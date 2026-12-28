@@ -148,7 +148,16 @@ export const en: Messages = {
   app: {
     openSidebar: 'Open menu',
     openSidebarDecisions: (n) => `Open menu, ${n === 1 ? '1 thing needs' : `${n} things need`} your decision`,
-    openSidebarUnread: (n) => `Open menu (${n} unread ${n === 1 ? 'notification' : 'notifications'})`,
+    openSidebarInbox: (counts) => {
+      if (!counts.total) return 'Open menu';
+      const parts: string[] = [];
+      if (counts.attention > 0) parts.push(`${counts.attention} needs attention`);
+      if (counts.notifications > 0)
+        parts.push(`${counts.notifications} unread ${counts.notifications === 1 ? 'notification' : 'notifications'}`);
+      if (counts.suggestions > 0) parts.push(`${counts.suggestions} ${counts.suggestions === 1 ? 'suggestion' : 'suggestions'}`);
+      if (parts.length === 1) return `Open menu (${parts[0]})`;
+      return `Open menu (${counts.total}: ${parts.join(', ')})`;
+    },
     collapseSidebar: 'Collapse sidebar',
     expandSidebar: 'Expand sidebar',
   },
@@ -248,6 +257,41 @@ export const en: Messages = {
     pinFailed: (message) => `Could not change the pin: ${message}`,
     sorting: 'Sorting…',
     search: 'Search',
+    askLead: 'Ask lead',
+    askLeadTitle: 'Ask the lead member',
+    askLeadIntro:
+      'Ask how to use Harness Relay or check progress across your chats, automations, and projects. Read-only: runs in the background without editing files or waking tasks.',
+    askLeadSubtitle: 'Runs in the background and notifies you when answered',
+    askLeadReadOnly: 'Read-only',
+    askLeadStatusRunning: 'Answering…',
+    askLeadStatusUnread: 'New reply',
+    askLeadStatusError: 'Couldn’t answer',
+    askLeadPlaceholder: 'Ask the lead member…',
+    askLeadFollowUpPlaceholder: 'Ask a follow-up (e.g. details of a project, chat, or automation)…',
+    askLeadSend: 'Ask',
+    askLeadStop: 'Stop',
+    askLeadClear: 'Clear',
+    askLeadAsking: 'The lead member is checking your workspace…',
+    askLeadRoutesTitle: 'Go straight here for details',
+    askLeadRouteGone: 'No longer available',
+    askLeadRouteKinds: {
+      chat: 'Chat',
+      automation: 'Automation',
+      project: 'Project',
+      settings: 'Settings',
+      action: 'Shortcut',
+    },
+    askLeadStarters: [
+      'What needs my attention right now?',
+      'Summarize my active projects and automations',
+      'How do I set up automations or connect apps?',
+      'How do Projects, Focus reading, and voice input work?',
+    ],
+    askLeadNoMembersTitle: 'Add your first member to ask the lead',
+    askLeadNoMembersBody:
+      'Ask the lead member runs read-only on your configured lead member. Add or sign in to a member in Settings, or take the guided tour to explore Harness Relay first.',
+    askLeadAddMember: 'Add your first member',
+    askLeadOpenTour: 'Take the guided tour',
     searchTitle: 'Search conversations',
     searchPlaceholder: 'Search conversations',
     clearSearch: 'Clear search',
@@ -279,6 +323,7 @@ export const en: Messages = {
       unknown: 'Status unknown',
       openReady: 'Model access set up',
       openNotReady: 'Model access not set up',
+      paused: 'Paused',
       accounts: (usable, total) => ` (default account; ${usable} of ${total} accounts ready)`,
     },
   },
@@ -426,6 +471,9 @@ export const en: Messages = {
       'Optionally cap this member below the conversation permission (e.g. a read-only reviewer). A member can never exceed the conversation permission.',
     memberPermissionCapped: (effective) => `Effective permission: ${effective} (capped by conversation permission)`,
     notLoggedIn: (p) => `${p} is not signed in.`,
+    paused: (p) => `${p} is paused: it will not participate in discussions or be assigned to new teams.`,
+    pausedBadge: 'Paused',
+    pausedPickerHint: (p) => `${p} is paused: resume it in Settings before assigning it.`,
     noBackend: (p) => `${p} cannot run yet: add an API key or endpoint under Settings → Members → Model connections.`,
     cliMissing: (p) => `${p} CLI not found.`,
     cliTooOld: (p, min) => `${p} is too old: Harness Relay needs ${min} or later. Update it first.`,
@@ -811,6 +859,7 @@ export const en: Messages = {
       `This chat is a thread of the project "${name}", and a branch of it joins the project too: its members see the project's goal, board and other chats, and can send them messages.`,
     topicStaysOut: (name) => `A new topic does not join the project "${name}": it goes to Chats, and you can move it in yourself.`,
     openProject: (name) => `Open the project "${name}"`,
+    backToProject: (name) => `Back to project "${name}"`,
     make: 'Make it a project',
     create: 'Create project',
     nameLabel: 'Project name',
@@ -1001,6 +1050,19 @@ export const en: Messages = {
       barTitle: 'Requirements clarification (read-only)',
       barHint: 'Once scope and details are clear, synthesize them into the project goal and brief, then plan tasks.',
       barHintWithTasks: 'Refine requirements anytime, update the project goal and brief, and let the lead member review existing tasks.',
+      barWaitingLeadHint: 'Waiting for the lead member’s clarifying questions; answer them before finalizing the goal and planning tasks.',
+      barWaitingLeadHintWithTasks:
+        'Waiting for the lead member’s clarifying questions; answer them before updating the goal and reviewing tasks.',
+      barNeedAnswerHint: 'Answer the lead member’s questions below first before finalizing the goal and planning tasks.',
+      barNeedAnswerHintWithTasks: 'Answer the lead member’s questions below first before updating the goal and reviewing tasks.',
+      dialogNeedAnswer:
+        'Return to the clarification chat and answer the lead member’s questions first before finalizing the goal and planning tasks.',
+      boardPendingTitle: 'Waiting for your answers to clarify requirements',
+      boardPendingHint: 'Answer the lead member’s questions in the clarification chat first before planning tasks.',
+      boardOpenChat: 'Answer questions',
+      boardStartClarify: 'Start clarification',
+      planBlockedByClarify: 'Answer the lead member’s questions in the clarification chat first before re-planning or starting tasks.',
+      settingsClarifyLock: 'Answer the lead member’s questions in the clarification chat first before switching to direct task planning.',
       finalize: 'Finalize goal & plan tasks',
       finalizeWithTasks: 'Update goal & review tasks',
       dialogTitle: (name: string) => `Finalize goal & brief for “${name}”`,
@@ -1017,6 +1079,21 @@ export const en: Messages = {
       barReviewDraft: 'Review & save',
       barFailedTitle: 'Couldn’t summarize goal & brief',
       barReviewError: 'Review',
+      barPlanPlanningTitle: 'Planning project tasks…',
+      barPlanPlanningHint:
+        'Goal and requirements brief are saved. The lead member is planning the tasks — open the project page to follow progress.',
+      barPlanStartingTitle: 'Starting project tasks…',
+      barPlanStartingHint: 'The task plan is confirmed — creating and starting the task chats now.',
+      barPlanProposedTitle: 'Goal finalized · plan awaiting review',
+      barPlanProposedHint:
+        'Goal and brief are saved and a task plan is waiting on the project page. Review and start tasks there, or keep discussing and update later.',
+      barOpenProject: 'Open project',
+      barReviewPlan: 'Review plan',
+      barUpdateGoal: 'Update goal & brief',
+      barCompletedTitle: 'Requirements clarified',
+      barCompletedHint:
+        'This project already has execution tasks. Use Project adjustments on the project page to update the goal, requirements brief, or tasks together.',
+      barOpenAdjustments: 'Open project adjustments',
       stripSynthesizing: (name: string) => `Summarizing goal & brief for “${name}”…`,
       stripReady: (name: string) => `Goal & brief ready for “${name}”`,
       stripFailed: (name: string) => `Couldn’t summarize goal & brief for “${name}”`,
@@ -1162,6 +1239,8 @@ export const en: Messages = {
     moveAcross: 'Move to the other project',
     goal: 'Goal',
     noGoal: 'No goal yet. Describe the outcome, deliverables, or schedule so members can plan and split the work.',
+    showFullGoal: 'Show full goal',
+    collapseGoal: 'Show less',
     progress: (done, total) => `${done} of ${total} done`,
     progressTasks: (done, total) => `${done} of ${total} ${total === 1 ? 'task' : 'tasks'} done`,
     progressPercent: (done, total, percent) => `${done} of ${total} ${total === 1 ? 'task' : 'tasks'} done (${percent})`,
@@ -1222,6 +1301,27 @@ export const en: Messages = {
       legendWeight: 'Thicker: more between them',
       legendBranch: 'Dashed: a task branched from another',
       legendDepends: 'Dotted: depends on (the arrow points to the task that waits)',
+      filterGroup: 'Filter tasks by status',
+      filterAll: 'All',
+      filterActive: 'Active',
+      filterAttention: 'Needs attention',
+      filterEmpty: 'No tasks match this filter.',
+      filterEmptyConnected: 'No direct connections among the matching tasks.',
+      showAllTasks: 'Show all tasks',
+      densityGroup: 'Node density',
+      densityCompact: 'Compact',
+      densityDetailed: 'Detailed',
+      zoomOut: 'Zoom out',
+      zoomIn: 'Zoom in',
+      zoomReset: (pct) => `Zoom ${pct}%, click to reset to 100%`,
+      fitView: 'Fit',
+      fitViewTitle: 'Fit the whole map into view',
+      expand: 'Expand',
+      fullscreenTitle: (name) => `Task map · ${name}`,
+      lineageCounts: (upstream, downstream) => `${upstream} upstream · ${downstream} downstream`,
+      isolateChain: 'Show only this chain',
+      isolatingChain: (title) => `Showing only "${title}" and its chain`,
+      viewDetails: 'Details',
     },
     depends: {
       legend: 'Depends on (optional)',
@@ -1256,6 +1356,9 @@ export const en: Messages = {
       'task-wakes': 'Back to you: other tasks triggered this task several times in a row; paused to avoid a loop.',
       'task-permission': 'Back to you: a lower-permission task messaged this task; paused for your confirmation.',
       'task-reply-cycle': 'Back to you: a message expecting a reply would form a circular wait; paused for you to break the loop.',
+      'task-reply-timeout': 'Back to you: waiting for another task to reply timed out.',
+      'expired-approval':
+        'Back to you: a pending approval expired during a server restart (not auto-executed); review and rerun if desired.',
       relay: 'Back to you: relay reached its hand-off limit; paused for you to check in.',
       'job-wakes': 'Back to you: background jobs woke the team too many times in a row; paused for you to check in.',
       checks: 'Back to you: team checks still fail after automatic fixes; waiting for you to fix or skip.',
@@ -1294,7 +1397,6 @@ export const en: Messages = {
     showMoreCards: (n) => `Show ${n} more ${n === 1 ? 'card' : 'cards'}`,
     showFewerCards: 'Show fewer cards',
     jumpToCard: (title, status) => `Jump to card "${title}" (${status}) on the board`,
-    noRecipients: 'Create a task to send project messages.',
     chooseRecipient: 'Choose another recipient',
     editCard: (title) => `Edit "${title}"`,
     openCard: (title) => `Open conversation for "${title}"`,
@@ -1324,13 +1426,15 @@ export const en: Messages = {
     byAgent: (name) => `Added by @${name}`,
     messages: 'Project messages',
     messagesHelp:
-      'Messages sent to you appear under “For me to handle”. A message to one task starts it when idle. All tasks receive a broadcast on their next turn.',
+      'Messages sent to you appear under “For me to handle”. By default, “Ask the project (Lead member)” logs your question here, opens the answer panel right away to show progress, and answers read-only in the background (you can close it or leave anytime and reopen it from the message link); a message to one task starts it when idle; broadcasts to all tasks wait for each task’s next turn.',
     noMessages: 'No messages yet. Members send one when another task’s work depends on theirs; you can send one from here too.',
     messageSearch: {
       label: 'Search messages',
       placeholder: 'Search text, task or member name',
       sender: 'Sender',
       recipient: 'Recipient',
+      sort: 'Sort',
+      orders: { newest: 'Newest first', oldest: 'Oldest first' },
       anySender: 'Any sender',
       anyRecipient: 'Any recipient',
       count: (n) => `${n} ${n === 1 ? 'result' : 'results'}`,
@@ -1342,6 +1446,7 @@ export const en: Messages = {
     },
     fromUser: 'You',
     toMe: 'Me',
+    toLead: 'Lead member',
     forMe: 'For me to handle',
     noneForMe: 'Nothing to handle',
     markHandled: 'Mark as handled',
@@ -1353,6 +1458,143 @@ export const en: Messages = {
     messageTo: 'To',
     messagePlaceholder: 'Write a project message',
     send: 'Send',
+    askProject: {
+      option: 'Ask the project (Lead member)',
+      panelTitle: 'Lead member answer',
+      readOnlyBadge: 'Read-only',
+      sideSubtitle: (project) => `Read-only Q&A for “${project}”\u00A0· never wakes tasks`,
+      contextLabel: 'Project message',
+      showInMessages: 'Show in project messages',
+      viewAnswer: 'View lead member answer',
+      viewProgress: 'View answer progress',
+      turnsCount: (n) => `${n} turns`,
+      statusStreaming: 'Answering',
+      statusError: 'Failed',
+      statusAborted: 'Stopped',
+      leadRole:
+        'Answers read-only across the project goal, brief, tasks, board cards, project messages, and project folder without editing files or waking tasks.',
+      placeholder: 'Ask about this project (read-only)…',
+      followUpPlaceholder: 'Ask a follow-up about this project (read-only)…',
+      ask: 'Ask',
+      asking: 'Lead member is reading the project…',
+      hint: 'Read-only: your question appears in Project messages while the lead member answers in the background across the goal, brief, tasks, board, and project folder—you can leave the page anytime, and no tasks are woken.',
+      idleBroadcastHint:
+        'No tasks are running right now. Messages to all tasks wait for each task’s next turn and won’t trigger a reply. Choose “Ask the project” for an immediate overview, or pick a specific task.',
+      namedTaskHint: 'Starts this task if it is idle.',
+      namedTaskHintWithPurpose: (purpose) => `${purpose} · Starts this task if it is idle.`,
+      suggestedTitle: 'Suggested tasks to follow up',
+      routeTo: (title) => `Send to “${title}”`,
+      routed: (title) => `Sent to “${title}”`,
+      taskGone: 'This task is no longer in the project.',
+      suggestedAdjustmentTitle: 'Suggested project adjustment review',
+      requestAdjustment: 'Ask lead to suggest adjustments',
+      adjustmentRequested: 'Adjustment review started',
+      adjustmentBusy: 'A project adjustment review or apply is already in progress.',
+      headerBtn: 'Ask lead',
+      headerBtnTitle: 'Ask the lead member about this project (read-only, never wakes tasks)',
+      headerBtnStreaming: 'Lead member is answering a project question…',
+      headerBtnUnread: 'New answer from the lead member',
+      headerBtnError: 'Lead member project answer did not finish',
+      quickLabel: 'Quick ask lead member',
+      startersLabel: 'Suggested questions',
+      quickPlaceholder: 'Ask the lead member anything about this project (read-only)…',
+      newQuestion: 'New question',
+      newQuestionTitle: 'Ask the lead member a new project question',
+      deleteThread: 'Delete this Q&A',
+      confirmDeleteThread: 'Delete this Q&A with the lead member and its attachments?',
+      historyLabel: 'Previous project Q&As',
+      panelWelcome:
+        'Ask the lead member about project progress, blockers, risks, or files. Runs read-only in the background without waking tasks, with one-click handoff to tasks or project adjustments when needed.',
+      diagnoseBtn: 'Ask lead to diagnose',
+      diagnoseTitle: 'Ask the lead member (read-only) to diagnose current blockers and stalls',
+      prioritizeBtn: 'Ask lead to prioritize',
+      prioritizeTitle: 'Ask the lead member (read-only) to prioritize pending items',
+      diagnosePrompt: (opts) => {
+        const parts: string[] = [];
+        if (opts.blockedCards > 0) parts.push(`${opts.blockedCards} blocked board card${opts.blockedCards === 1 ? '' : 's'}`);
+        if (opts.stalledTasks.length > 0) parts.push(`stalled upstream task(s) (${opts.stalledTasks.join(', ')})`);
+        if (opts.failedTasks.length > 0) parts.push(`failed task start(s) (${opts.failedTasks.join(', ')})`);
+        if (opts.attentionTasks > 0) parts.push(`${opts.attentionTasks} task${opts.attentionTasks === 1 ? '' : 's'} needing attention`);
+        const detail = parts.length ? `There are currently ${parts.join(', ')}. ` : '';
+        return `${detail}Diagnose where this project is stuck, what the root causes are, and what step I should take first.`;
+      },
+      prioritizePrompt: (count) =>
+        `There ${count === 1 ? 'is 1 item' : `are ${count} items`} in “For me to handle”. Prioritize them by impact, explain which one I should handle first, and recommend how to proceed.`,
+      starters: {
+        clarifying: [
+          {
+            label: 'Check missing details',
+            prompt:
+              'Review the current project goal, attachments, and project folder to identify any missing details, constraints, or acceptance criteria.',
+          },
+          {
+            label: 'Spot key risks & assumptions',
+            prompt: 'Before we split this into tasks, what are the biggest risks, hidden assumptions, or dependencies to clarify?',
+          },
+          {
+            label: 'Suggest task breakdown',
+            prompt: 'Based on the current goal and project folder, how would you split this project into clear execution tasks?',
+          },
+        ],
+        planning: [
+          {
+            label: 'Review plan & assumptions',
+            prompt: 'Review the current project goal, plan, and assumptions—are there any gaps or contradictions to fix first?',
+          },
+          {
+            label: 'Which tasks might stall?',
+            prompt: 'Given the current goal and planned split, which parts are most likely to stall or need early decisions from me?',
+          },
+          {
+            label: 'Check goal & folder alignment',
+            prompt: 'Compare the project goal with the files already in the project folder and summarize what is ready versus missing.',
+          },
+        ],
+        trouble: [
+          {
+            label: 'What is blocked right now?',
+            prompt: 'Diagnose where this project is blocked right now, listing stalled tasks, blocked cards, or pending decisions and why.',
+          },
+          {
+            label: 'What should I handle first?',
+            prompt:
+              'Across all pending and blocked items, which one has the highest impact and should I handle first? Give concrete next steps.',
+          },
+          {
+            label: 'How should we adjust tasks?',
+            prompt: 'Given the current blockers and task progress, should we add tasks, change responsibilities, or adjust dependencies?',
+          },
+        ],
+        complete: [
+          {
+            label: 'Check anything still missing',
+            prompt: 'Compare the project goal, brief, and delivered work to check whether anything is still missing or incomplete.',
+          },
+          {
+            label: 'Summarize deliverables & open items',
+            prompt: 'Summarize the key deliverables, files produced, and any final items waiting for my sign-off.',
+          },
+          {
+            label: 'Any remaining risks or follow-ups?',
+            prompt: 'Before wrapping up, check the tasks and project folder for any remaining risks, unshared changes, or cleanup work.',
+          },
+        ],
+        active: [
+          {
+            label: 'Summarize progress & risks',
+            prompt: 'Summarize overall progress across all tasks, what is on track, and the top risks to watch right now.',
+          },
+          {
+            label: 'Which task should move next?',
+            prompt: 'Based on dependencies and current status, which task should move forward next, and does anything need my input?',
+          },
+          {
+            label: 'Check gaps or conflicts across tasks',
+            prompt: 'Review task summaries, board cards, and project messages for any overlapping work, conflicts, or missing handoffs.',
+          },
+        ],
+      },
+    },
     turnBack: 'Make it a plain group',
     newTask: 'New task',
     newTaskIn: (name) => `New task in the project “${name}”`,
@@ -1779,6 +2021,16 @@ export const en: Messages = {
       stop: 'stop early',
       continue: 'continue',
     },
+    compactionStage: (name: string) => `Token compaction · @${name}`,
+    compactionBlocks: (n: number) => (n === 1 ? '1 block' : `${n} blocks`),
+    compactionBlocksWithPointers: (blocks: number, pointers: number) =>
+      `${blocks === 1 ? '1 block' : `${blocks} blocks`} (${pointers === 1 ? '1 pointer' : `${pointers} pointers`})`,
+    compactionCachedPatches: 'cached patches',
+    compactionCacheStable: 'cache stable',
+    compactionCacheDrift: (n: number) => (n === 1 ? '1 prefix drift' : `${n} prefix drifts`),
+    compactionSaved: (tokens: string) => `~${tokens} saved`,
+    compactionSubtotal: 'Estimated input saved',
+    compactionSubtotalValue: (tokens: string) => `~${tokens}`,
   },
   message: {
     openImage: (name) => `Open ${name}`,
@@ -2004,10 +2256,96 @@ export const en: Messages = {
     autoTidyHint: (changes: number, hours: number) =>
       `Once ${changes} notes were saved or changed, the lead member checks them against the conversations they came from, corrects, merges and sets aside, and pins the few every conversation needs; at most once in ${hours} hours, on the lead member's account. Notes you wrote stay as they are.`,
     tidyNow: 'Tidy up now',
+    previewTidy: 'Preview tidy (dry run)',
     tidying: 'The lead member is tidying the memory…',
     lastTidy: (when: string, changes: number) => `Last tidied ${when}: ${changes} ${changes === 1 ? 'change' : 'changes'}`,
     lastTidyFailed: (when: string, error: string) => `The last tidying failed (${when}): ${error}`,
     changedSince: (n: number) => `${n} ${n === 1 ? 'note' : 'notes'} changed since the last tidying`,
+    archiveRetention: 'Archived note retention (days)',
+    archiveRetentionHint:
+      'Archived notes older than this are purged automatically by the system (0 = keep forever; default env: RELAY_MEMORY_ARCHIVE_RETENTION_DAYS).',
+    legacyRanking: 'Use legacy keyword-only ranking (disable multi-signal scoring)',
+    legacyRankingHint:
+      'Reverts recall to legacy BM25-only scoring without recency, basis trust, or teammate query boosts (RELAY_MEMORY_LEGACY_RANKING).',
+    embeddingTitle: 'Local semantic vector recall (optional, loopback only)',
+    embeddingEnabled: 'Enable local vector hybrid recall (off by default)',
+    embeddingHint:
+      'Connects strictly to a loopback (127.0.0.1 / localhost / [::1]) Ollama or OpenAI-compatible server; falls back cleanly to lexical search when offline (RELAY_MEMORY_EMBEDDING_*).',
+    embeddingProvider: 'Local provider format',
+    embeddingUrl: 'Loopback endpoint URL',
+    embeddingModel: 'Embedding model name',
+    indexBadge: (mode: 'fts5' | 'scan') => (mode === 'fts5' ? 'Index: FTS5' : 'Index: scan fallback'),
+    purgedNotice: (n: number) => `System purged ${n} expired archived ${n === 1 ? 'note' : 'notes'} per retention policy.`,
+    proposalBanner: (op: 'archive' | 'pin') => (op === 'archive' ? 'Proposal: set this note aside' : 'Proposal: pin this note'),
+    proposalAccept: 'Accept proposal',
+    proposalReject: 'Reject proposal',
+    kindLabel: 'Kind',
+    kindNone: 'Unspecified',
+    kinds: { fact: 'Fact', preference: 'Preference', decision: 'Decision', temporary: 'Temporary' },
+    expiresOn: (day: string) => `Expires ${day}`,
+    groupScope: (id: string) => `Project group: ${id}`,
+    tidyPreviewTitle: 'Tidy preview (zero DB writes)',
+    tidyRunsTitle: (n: number) => `Tidy audit history (last ${n})`,
+    tidyRunLine: (when: string, scanned: number, rule: number, near: number, applied: number, dryRun: boolean) =>
+      `${when} · ${dryRun ? 'Dry run' : 'Applied'} · scanned ${scanned} · exact ${rule} · near ${near} · applied ${applied}`,
+    routingTitle: 'Per-task model routing (optional)',
+    routingSummary: 'Override member or model for memory tidy, review, approval checks, and other lead tasks',
+    routingHint: 'Leave empty to inherit the default lead member above; zero hardcoded defaults, only ready members can be selected.',
+    routingDocsLink: 'What each task kind does ↗',
+    advancedTitle: 'Advanced retrieval & tidy options',
+    advancedBadge: (days: number, index: 'fts5' | 'scan' | undefined, vectorOn: boolean) =>
+      `${days === 0 ? 'Keep archived forever' : `${days}d retention`}${index ? ` · ${index === 'fts5' ? 'FTS5' : 'Scan'}` : ''}${vectorOn ? ' · Vector on' : ''}`,
+    routingInherit: 'Inherit default lead',
+    routingKindLabels: {
+      tidy: 'Memory tidying',
+      review: 'Team result review',
+      approve: 'Approve for me review',
+      design: 'Auto-team design',
+      name: 'Chat naming & grouping',
+      suggest: 'Suggestions to explore',
+      draft: 'Drafting replies & plans',
+      'project-draft': 'Project task planning',
+      'data-draft': 'Data exploration planning',
+      doctor: 'System diagnostics',
+    } as Record<string, string>,
+    routingModelPlaceholder: 'Model (member default)',
+    routingMemberLabel: 'member',
+    attentionTitle: 'Needs your attention',
+    attentionKindLabels: {
+      approval: 'Approval',
+      confirm: 'Confirm team',
+      answer: 'Answer needed',
+      'to-user': 'Project message',
+      'task-review': 'Task review',
+      'reply-timeout': 'Reply timeout',
+      handback: 'Back to you',
+      blocked: 'Goal held up',
+      outbox: 'Pending send',
+      adjustments: 'Adjustments',
+      'ledger-review': 'Ledger pending',
+      'memory-review': 'Memory review',
+      brief: 'Brief ready',
+      'opening-error': 'Start failed',
+      stalled: 'Stalled task',
+      'expired-approval': 'Expired approval',
+    },
+    attentionEmpty: 'Nothing needs your attention right now.',
+    attentionRerun: 'Rerun turn',
+    attentionDismiss: 'Dismiss',
+    ledgerTitle: 'Project working state ledger',
+    ledgerHint:
+      'Shared constraints, open questions, corrections, and decisions across project threads. Agent proposals always wait for approval before zero-model injection.',
+    ledgerAddPlaceholder: 'Add a shared constraint, decision, or open question…',
+    ledgerAdd: 'Add entry',
+    ledgerApprove: 'Approve',
+    ledgerPending: 'Pending',
+    ledgerEmpty: 'No project working state ledger entries yet.',
+    ledgerCategories: {
+      constraint: 'Constraint',
+      open_question: 'Open question',
+      correction: 'Correction',
+      decision: 'Decision',
+    },
     filters: {
       active: (n: number) => `In use ${n}`,
       pending: (n: number) => `Waiting ${n}`,
@@ -2049,14 +2387,27 @@ export const en: Messages = {
     card: {
       title: 'Long-term memory',
       op: { saved: 'Saved', updated: 'Corrected', forgotten: 'Set aside' },
-      status: { active: 'In use', pending: 'Waiting for you', archived: 'Set aside', deleted: 'Deleted', skipped: 'Not saved' },
+      status: {
+        active: 'In use',
+        pending: 'Waiting for you',
+        proposed: 'Proposal waiting',
+        archived: 'Set aside',
+        deleted: 'Deleted',
+        skipped: 'Not saved',
+      },
       skipped: {
         unknown: 'No such note',
         'user-note': 'This note is yours: only you change it',
         full: 'Long-term memory is full',
         empty: 'It was empty',
+        proposed: 'A proposal is already waiting on this note',
       },
       manage: 'Manage in Settings',
+    },
+    recalled: {
+      title: (n: number) => `Recalled ${n} ${n === 1 ? 'memory' : 'memories'}`,
+      source: { pinned: 'Pinned', recalled: 'Recalled this turn' },
+      groupScope: 'Project group',
     },
   },
   suggestions: {
@@ -2354,9 +2705,37 @@ export const en: Messages = {
     alwaysEdits: 'Always allow file changes in this chat',
     alwaysExact: 'Always allow this exact command in this chat',
     flaggedOnce: 'What the lead member finds potentially unsafe can be allowed this once only, never always in this chat.',
+    outsideOnce: 'Commands outside the protected boundary can be allowed this once only, never always in this chat.',
     deny: 'Decline',
+    stayInSandbox: 'Keep inside this folder',
+    stayInSandboxNote:
+      'Do not run this outside the sandbox. Please use an approach that stays inside the current folder and temporary storage, or explain in plain words why that is not possible and what alternatives exist.',
+    grantFolder: (name) => `Allow "${name}" & stay protected`,
+    grantFolderHint: (path) =>
+      `Add only ${path} to this chat's protected folders and decline running outside the sandbox (takes effect next turn).`,
+    grantedFolderDone: (path) => `Added "${path}" to protected folders (next turn); declined outside-sandbox run`,
+    explainButton: 'Explain in plain words',
+    explainRetry: 'Try explaining again',
+    explainHeading: "Lead member's plain-language guide",
+    explainWhat: 'What it does',
+    explainWhyOutside: 'Why outside this folder',
+    explainRisk: 'Impact & risk',
+    explainSuggestion: 'Suggested choice',
+    approveForMeTip:
+      'Unsure how to judge these? Switch to "Approve for me" in Team settings so the lead member approves routine steps and only asks on risky ones — without opening full access.',
+    impacts: {
+      outside: 'Outside folder boundary',
+      folder: (name) => `Accesses "${name}"`,
+      network: 'Uses network',
+      delete: 'Deletes files',
+      admin: 'Admin privileges',
+      system: 'Changes system or packages',
+    },
+    showCommand: (n) => `Show full command (${n} lines)`,
+    hideCommand: 'Hide full command',
     notePlaceholder: 'Tell it what to do instead (optional, when declining)',
-    outsideSandbox: 'If you allow it, this command runs outside the sandbox.',
+    outsideSandbox:
+      "If you allow it, this command runs outside this folder's protected boundary (sandbox) and can access other files on this computer or the network.",
     readOnlySandbox:
       "This conversation is read-only: even if you allow it, Harness Relay's sandbox keeps it from writing files (only its own temporary and session folders are writable), so a file change does not happen. It still runs, though: it can read files and reach the hosts this run may reach (the model backend, and hosts you allowed). To let it change files, set the permission to “Allow file changes”.",
     allowed: 'Allowed',
@@ -3335,6 +3714,192 @@ export const en: Messages = {
     },
   },
 
+  tts: {
+    title: 'Voice output',
+    hint: 'Listen to member replies, round digests, and Lead Member answers. Code blocks, tables, and tool noise are translated into plain speech, and secret cards are never read aloud.',
+    pill: {
+      ready: 'Ready',
+      warming: 'Warming up',
+      installing: 'Installing',
+      needsModel: 'Model needed',
+      needsConfig: 'Connection needed',
+      off: 'Not installed',
+    },
+    listen: 'Listen',
+    stopListening: 'Stop listening',
+    listenTitle: 'Read this reply aloud',
+    stopListeningTitle: 'Stop reading this reply',
+    listenDigest: 'Listen',
+    listenDigestTitle: 'Read the round digest aloud (items needing you, review summary, and member key points)',
+    briefing: 'Spoken briefing',
+    briefingTitle: 'Turn this round into a natural spoken executive briefing and read it aloud',
+    briefingLoading: 'Preparing briefing…',
+    briefingError: (msg) => `Could not prepare spoken briefing: ${msg}`,
+    briefingSourceLlm: 'Spoken briefing',
+    briefingSourceDigest: 'Round summary',
+    autoReadMenu: 'Auto-read new replies',
+    autoReadOn: 'Auto-read new replies (On)',
+    autoReadOff: 'Auto-read new replies',
+    streamReadOn: 'Live streaming speech (On)',
+    streamReadOff: 'Live streaming speech',
+    strip: {
+      label: 'Voice output player',
+      loading: 'Synthesizing…',
+      paused: 'Paused',
+      playing: 'Speaking',
+      prev: 'Previous',
+      next: 'Next',
+      pause: 'Pause',
+      resume: 'Resume',
+      close: 'Close',
+      goToMessage: 'Go to message',
+      rate: (r) => `${r}×`,
+      rateTitle: 'Change playback speed',
+      depthFocus: 'Key points',
+      depthFull: 'Full reply',
+      depthTitle: 'Switch between key points and full reply',
+      queueMore: (n) => `${n} more queued`,
+      retry: 'Retry',
+      leadSpeaker: 'Lead member',
+      digestSpeaker: 'Round digest',
+      briefingSpeaker: 'Spoken briefing',
+    },
+    modeLabel: 'Voice engine',
+    modes: {
+      browser: 'System voice',
+      cloud: 'Cloud model',
+      local: 'Local neural voice',
+    },
+    modeHints: {
+      browser: 'Uses your browser and OS built-in voices with zero setup, offline and free.',
+      cloud:
+        'Synthesizes natural speech via OpenAI or any compatible /audio/speech endpoint in Model connections; keys stay on the server.',
+      local:
+        'Runs neural speech offline on this computer — Qwen3-TTS-12Hz-0.6B-Base on Apple Silicon (MLX) and NVIDIA CUDA GPUs (supports Chinese, English, Japanese, Korean and 10 languages with zero-shot 3–10s Taiwanese voice cloning), or lightweight Kokoro v1.1 on universal CPU (sherpa-onnx).',
+    },
+    depthLabel: 'Default reading depth',
+    depths: {
+      focus: 'Key points first (conclusion & decisions)',
+      full: 'Full reply (including step summaries)',
+    },
+    rateLabel: 'Default speed',
+    autoReadLabel: 'Hands-free mode',
+    autoReadCheck: 'Automatically read new member replies aloud (pauses while recording)',
+    streamReadLabel: 'Live streaming speech',
+    streamReadCheck:
+      'Speak member replies sentence by sentence while streaming without waiting for completion (works with both key-points and full depth; pauses while recording)',
+    distinctVoicesLabel: 'Distinct member voices',
+    distinctVoicesCheck: 'Assign different voices to different team members so you can hear who is speaking',
+    speakerCueLabel: 'Speaker change chime',
+    speakerCueCheck: 'Play a soft chime when switching to another speaker',
+    cloudBackend: 'Model connection',
+    cloudModel: 'Speech synthesis model',
+    cloudModelPlaceholder: 'e.g. gpt-4o-mini-tts, tts-1, or kokoro',
+    cloudVoice: 'Default voice',
+    cloudPrivacyNote: (label) =>
+      `In cloud mode, cleaned spoken text is sent to ${label} for synthesis (secret cards are skipped and secrets are masked).`,
+    localEngine: 'Local engine',
+    localBackendLabel: 'Inference backend',
+    localBackends: {
+      auto: 'Auto',
+      'mlx-metal': 'Apple Silicon GPU (MLX)',
+      'qwen-cuda': 'NVIDIA GPU (CUDA)',
+      'sherpa-cpu': 'CPU (sherpa-onnx)',
+    },
+    localHardwareDetected: (gpu, active) => `Detected hardware: ${gpu} · Active backend: ${active}`,
+    localGpuMemorySummary: (avail, total) => (total ? `~${avail} / ${total} GPU VRAM free` : `~${avail} GPU VRAM available`),
+    localUnifiedMemorySummary: (avail, total) => (total ? `~${avail} / ${total} unified memory available` : `~${avail} memory available`),
+    localRamSummary: (avail) => `~${avail} RAM available`,
+    localNeedMemory: (mem) => `~${mem} RAM`,
+    localNeedVram: (mem) => `~${mem} VRAM`,
+    localMemoryInsufficient: (need, avail) =>
+      `Not enough GPU memory for this model (needs ~${need}, ~${avail} available). Free memory or switch to CPU (sherpa-onnx).`,
+    localMlxModelTitle: 'Qwen3-TTS-12Hz-0.6B-Base (MLX Metal GPU)',
+    localMlxModelDesc:
+      'Supports Chinese, English, Japanese, Korean and 10 languages with cross-lingual zero-shot voice cloning (bf16 safetensors) running natively on Apple Silicon GPU with telemetry disabled',
+    localCudaModelTitle: 'Qwen3-TTS-12Hz-0.6B-Base (NVIDIA CUDA GPU)',
+    localCudaModelDesc:
+      'Supports Chinese, English, Japanese, Korean and 10 languages with cross-lingual zero-shot voice cloning (safetensors) running offline in an isolated PyTorch CUDA venv with telemetry disabled',
+    localGpuModelInfo: {
+      'qwen3-base-0.6b': [
+        'Qwen3-TTS-12Hz-0.6B-Base (Taiwanese voice clone · English & multilingual)',
+        'Supports Chinese, English, Japanese, Korean and 10 languages with cross-lingual zero-shot voice cloning (safetensors); ships with a built-in Taiwanese voice or record/upload your own 3–10s WAV, running offline in an isolated GPU venv with telemetry disabled',
+      ],
+    },
+    refVoiceLabel: 'Reference voice',
+    refVoiceBuiltinBadge: 'Built-in Taiwanese voice (ready to use)',
+    refVoiceCustomBadge: 'Custom reference clip',
+    refVoiceHint:
+      'Provide a clean 3–10s single-speaker WAV clip with an exact transcript to clone that voice offline across Chinese, English, Japanese, Korean, and 10 supported languages.',
+    refVoicePreview: 'Preview clip',
+    refVoicePreviewStop: 'Stop preview',
+    refVoiceRecord: 'Record 3–10s',
+    refVoiceRecordingStop: (sec) => `Stop recording (${sec} / 10s)`,
+    refVoiceRecordPrompt: 'Sample sentence to read aloud: "今天台北的天氣很舒服，我們一起確認一下專案進度和下週的排程。"',
+    refVoiceRecordSampleText: '今天台北的天氣很舒服，我們一起確認一下專案進度和下週的排程。',
+    refVoiceUpload: 'Upload WAV',
+    refVoiceReset: 'Use built-in Taiwanese voice',
+    refVoiceTranscriptLabel: 'Reference transcript',
+    refVoiceTranscriptPlaceholder: 'Enter the exact transcript spoken in the reference clip',
+    refVoiceSave: 'Save reference clip',
+    refVoiceSaveText: 'Save transcript',
+    refVoiceDiscard: 'Cancel',
+    refVoiceStagedRecord: (sec) => `Recorded ${sec}s clip (unsaved)`,
+    refVoiceStagedFile: (name, size) => `Selected ${name} (${size}, unsaved)`,
+    refVoiceSaved: 'Custom reference voice saved',
+    refVoiceResetDone: 'Restored built-in Taiwanese reference voice',
+    refVoiceTooShort: 'Recording is too short or silent. Please speak clearly for at least 3 seconds.',
+    refVoiceBadWav: 'Please choose a valid PCM WAV audio file (up to 5 MB).',
+    refVoiceNeedsText: 'Enter the exact transcript spoken in the clip before saving.',
+    refVoiceMicDenied: 'Microphone permission denied. Allow microphone access or upload a WAV file instead.',
+    localEngineMissing: (size) => `Not installed; installing downloads the official sherpa-onnx package from GitHub (${size}).`,
+    localUnsupported: 'No prebuilt sherpa-onnx TTS package is available for this platform. Use System voice or Cloud model instead.',
+    localModels: 'Local voice models',
+    localModelInfo: {
+      'kokoro-v1.1': [
+        'Kokoro v1.1 (full precision)',
+        'Bilingual Chinese & English with multiple voices; faster on modern CPUs and Apple Silicon with highest fidelity (recommended)',
+      ],
+      'kokoro-int8-v1.1': [
+        'Kokoro v1.1 (quantized)',
+        'Bilingual Chinese & English with smaller download size; may be slower on ARM64 CPUs',
+      ],
+    },
+    localInstall: 'Download and install',
+    localInstallSize: (size) => `Download and install (${size})`,
+    localCancel: 'Cancel install',
+    localDelete: 'Delete',
+    localUninstall: 'Remove all local voice output files',
+    localConfirmDelete: (name) => `Delete local voice model ${name}? Using it again requires downloading it again.`,
+    localConfirmUninstall: 'Delete all downloaded local voice output engine and model files?',
+    localRemoved: 'Local voice output files removed',
+    localProvided:
+      'The voice output engine and models come with this installation and are used as they are: nothing is downloaded or removed here.',
+    localWarming: 'Warming up model…',
+    localWarmedUp: (ms) => (ms >= 1000 ? `Warmed up in ${(ms / 1000).toFixed(1)}s` : `Warmed up in ${ms} ms`),
+    localWarmupFailed: 'Warm-up failed',
+    localWarmupRetry: 'Warm up again',
+    localSteps: {
+      engine: 'Download sherpa-onnx TTS engine',
+      mlxEngine: 'Set up Python environment for Apple Silicon GPU (MLX)',
+      cudaEngine: 'Set up Python PyTorch CUDA environment for Qwen3-TTS',
+      model: (name) => `Download the ${name} model`,
+      check: 'Verify speech engine',
+    },
+    briefingLabel: 'Spoken briefing model',
+    briefingHint:
+      'Turns a multi-member round into a natural spoken briefing when you press Spoken briefing. Falls back to the rule-based digest if no model connection is configured.',
+    briefingAuto: 'Auto-pick a configured model connection',
+    briefingDigestOnly: 'Rule-based digest only (no model call)',
+    briefingResolved: (label) => `Spoken briefings currently use ${label}.`,
+    briefingNoModel: 'No model connection configured yet; Spoken briefing will read the round summary directly.',
+    testButton: 'Test voice',
+    testStop: 'Stop test',
+    testSample:
+      'Hello, this is a voice output preview from Harness Relay. Once your team finishes a round, you can listen to the key conclusions and decisions hands-free.',
+    saved: 'Voice output settings saved',
+  },
+
   queue: {
     label: 'Messages waiting to be delivered',
     busy: (n) => `${n} waiting`,
@@ -3416,6 +3981,9 @@ export const en: Messages = {
     when: 'Tell me when',
     done: 'A reply is done (or ended with an error)',
     needs: 'I am needed: an approval, a team to confirm, a question, a team back to me at a limit, suggested project adjustments',
+    quietRuns: 'Keep quiet on empty background runs and alert once per repeated failure',
+    quietRunsHint:
+      'System-triggered unattended runs where every member passes with no file changes or action items stay silent; repeated identical failures alert once (RELAY_QUIET_RUNS). User-started runs and items needing you are never silenced.',
     test: 'Send a test notification',
     testSent:
       "Test notification sent: it may take a moment to arrive. If it never does, check that the browser and the system allow this site's notifications.",
@@ -3452,9 +4020,13 @@ export const en: Messages = {
       adjustments: () => 'The lead member suggested task adjustments',
       brief: () => 'Goal & brief are ready to review and save',
       briefError: () => 'Couldn’t summarize the goal & brief',
+      workspaceAsk: (agent) => (agent ? `${agent} answered your quick question` : 'The lead member answered your quick question'),
+      workspaceAskError: (agent) =>
+        agent ? `${agent} couldn’t finish answering your quick question` : 'The lead member couldn’t finish answering your quick question',
       auth: (agent) =>
         agent ? `${agent} sign-in expired — open Settings to sign in again` : 'A CLI sign-in expired — open Settings to sign in again',
     },
+    workspaceAskTitle: 'Ask the lead member',
     testTitle: 'Harness Relay',
     testBody: "Notifications are on: you'll be told here when a member finishes or needs you.",
   },
@@ -3640,6 +4212,7 @@ export const en: Messages = {
     creating: 'Creating the link…',
     created: 'Link created.',
     failed: "The link can't be created right now.",
+    installFirst: 'Install the GitHub CLI first to create the link.',
     signInFirst: 'Sign in to GitHub first to create the link.',
     copyLink: 'Copy',
     open: 'Open',
@@ -3690,12 +4263,11 @@ export const en: Messages = {
     },
     gh: {
       missingTitle: 'GitHub CLI (gh) not found',
-      missingIntro: 'Links are created and removed with the GitHub CLI on the computer that runs Harness Relay. On that computer:',
-      install: (min) => `Install the GitHub CLI (${min} or later): `,
-      installSite: 'download page, cli.github.com',
-      installOr: ', or with a command:',
-      linuxGuide: 'install guide',
-      login: 'Sign in to GitHub by running this command in a terminal (choose GitHub.com, then follow the steps in the browser): ',
+      missingIntro:
+        'This uses the GitHub CLI on the computer running Harness Relay. Install it and sign in directly from Settings → Tools → Common apps → GitHub:',
+      openSettings: 'Install GitHub CLI in Settings',
+      installInSettings: (min) =>
+        `In Settings → Tools → Common apps → GitHub, select "Install GitHub CLI" (${min} or later), then sign in to GitHub right there.`,
       signInHere: 'Sign in here: GitHub gives you a code to enter on its page, no terminal needed.',
       signInScope:
         "It signs in the GitHub CLI on that computer, with gh's usual access (repositories, organizations, gists), for every program there that uses gh, the members included.",
@@ -3705,7 +4277,6 @@ export const en: Messages = {
       loginHelp: 'About this command',
       noAccount: 'No GitHub account yet?',
       signup: 'Sign up for free',
-      restart: 'Still not found once it is installed? Restart Harness Relay so it reads the new PATH.',
       signedOutTitle: 'GitHub CLI (gh) is not signed in',
       signedOutIntro: 'gh is installed on the computer that runs Harness Relay, but not signed in to a GitHub account:',
       retryLink: 'Then come back and press "Create share link" again.',
@@ -3891,6 +4462,10 @@ export const en: Messages = {
         `Installs Cua ${version} (the official release, its checksum checked) into Harness Relay's own folder, apart from your other programs.`,
       where:
         "Each folder gets a Linux desktop, which the chats in it share: their files, the software installed and the accounts signed in to. On macOS and Windows it runs in Cua's own virtual machine, on Linux in this computer's Docker. Installing Cua here downloads its desktop image next (about 1.4 GB; on macOS and Windows Cua's virtual machine is set up too), so that each computer starts in seconds, the first one too. It is suspended after 30 idle minutes; deleting a chat leaves it: delete it here. Harness Relay turns Cua's usage statistics off when it starts it.",
+      whereWsl: (distro?: string) =>
+        `Each folder gets a Linux desktop, which the chats in it share: their files, the software installed and the accounts signed in to. Because Harness Relay is running in WSL2${distro ? ` (${distro})` : ''}, Cua runs those desktops in Docker inside WSL2 rather than Cua's Windows virtual machine. Once Docker is ready, downloading the desktop image (about 1.4 GB) lets each computer start in seconds, the first one too. It is suspended after 30 idle minutes; deleting a chat leaves it: delete it here. Harness Relay turns Cua's usage statistics off when it starts it.`,
+      whereLinux:
+        "Each folder gets a Linux desktop, which the chats in it share: their files, the software installed and the accounts signed in to. On Linux it runs in this computer's Docker or Podman. Once Docker or Podman is ready, downloading the desktop image (about 1.4 GB) lets each computer start in seconds, the first one too. It is suspended after 30 idle minutes; deleting a chat leaves it: delete it here. Harness Relay turns Cua's usage statistics off when it starts it.",
       check: 'Check whether this computer can run it',
       checking: 'Checking…',
       ready: (detail) => `Can run: ${detail}`,
@@ -3921,11 +4496,42 @@ export const en: Messages = {
       imageReady: 'The desktop image is downloaded: computers start in seconds, the first one too.',
       imageMissing:
         "Not downloaded yet: a computer's first start would download it (about 1.4 GB; on macOS and Windows Cua's virtual machine too) and take minutes. You can download it now.",
+      imageMissingLinux:
+        "Not downloaded yet: a computer's first start would download it (about 1.4 GB) and take minutes. You can download it now once Docker or Podman is ready.",
       imageDownload: 'Download the desktop image',
       imageDownloading: 'Downloading the desktop image…',
       imagePreparing: "Preparing… (on macOS and Windows this may first set up Cua's own virtual machine: a few minutes)",
+      imagePreparingLinux: 'Preparing…',
       imageFailed: 'The desktop image could not be downloaded.',
       imageRetry: 'Download again',
+      engine: {
+        title: 'Container engine (Docker)',
+        desktopWslIntro:
+          'Harness Relay is running in its own WSL2 Linux environment (HarnessRelay), where Cua needs Docker to download and run Linux desktops (systemctl is not active there). You can install and start Docker Engine inside HarnessRelay with one click—no Docker Desktop or administrator prompt needed.',
+        dockerDesktopHint: (distro: string) =>
+          `Already use Docker Desktop on Windows? Open Docker Desktop → Settings → Resources → WSL Integration, enable ${distro}, click Apply & restart, then click Check again.`,
+        wslMissing: (distro?: string) =>
+          `Harness Relay is running in WSL2${distro ? ` (${distro})` : ''}, where Cua needs Docker or Podman. Enable Docker Desktop's WSL integration for this distribution, or install and start Docker Engine inside WSL2.`,
+        wslStopped: (distro?: string) =>
+          `Docker is installed in WSL2${distro ? ` (${distro})` : ''}, but the Docker daemon is not running (WSL2 without systemd does not start it automatically). Start it with the command below, or enable Docker Desktop's WSL integration, then click Check again.`,
+        wslPermission: (distro?: string) =>
+          `This user cannot access the Docker socket in WSL2${distro ? ` (${distro})` : ''}. Add your user to the docker group, run wsl --shutdown in PowerShell, restart Harness Relay, and click Check again.`,
+        linuxMissing:
+          'On Linux, Cua needs Docker Engine or Podman. Install and start Docker (or enable your user Podman socket), then click Check again.',
+        linuxStopped:
+          'Docker is installed, but its daemon is not running. Start the Docker service with the command below, then click Check again.',
+        linuxPermission:
+          'This user cannot access the Docker socket. Add your user to the docker group, sign out and back in, restart Harness Relay, and click Check again.',
+        installDesktopWsl: 'Install and start Docker in WSL2',
+        installLinux: 'Install Docker Engine',
+        confirmDesktopWsl:
+          'Install and start Docker Engine inside Harness Relay’s WSL2 environment? First-time setup adds the relay user to the docker group and briefly restarts the Harness Relay server (replies in progress will stop).',
+        installing: 'Installing and starting Docker Engine…',
+        restarting: 'Restarting Harness Relay server so it can use Docker…',
+        failed: 'Could not set up Docker Engine:',
+        manualDesktopWsl: 'Or run this command in Windows Terminal',
+        manualCommand: 'Command to run in a terminal',
+      },
       previousKept: (version) =>
         `Cua ${version}, the version before the update, is kept beside it: if this version gives trouble, you can go back to it.`,
       rollback: (version) => `Roll back to Cua ${version}`,
@@ -3997,6 +4603,7 @@ export const en: Messages = {
       checks: 'Set protected paths, commit formats and check commands',
       jobs: 'Run long commands in the background, and wake the member when they end',
       ui: 'Let members reply with interactive cards, charts, calculators and sandboxed views',
+      cost: 'Cut token spend with tool-output compaction and a read-only workspace index',
     },
     defaultAccess: (n, total) => (!n ? 'Off' : n === total ? 'All CLIs' : n === 1 ? '1 CLI' : `${n} CLIs`),
     mcp: 'MCP servers',
@@ -5048,6 +5655,43 @@ export const en: Messages = {
         'Secrets, approvals and outgoing messages stay on their dedicated security cards and outbox',
       ],
     },
+    costOptimization: {
+      title: 'Token cost optimization',
+      hint: 'Reduce repeated input tokens automatically without changing your models or breaking prompt caches. Takes effect from the next turn. On by default.',
+      docsLabel: 'Supported agents & limits',
+      proxyLabel:
+        'Compact repeated tool outputs through Harness Relay’s local proxy (Claude Code, Codex API-key, Grok, open agents & backend-mode custom ACP on API keys, and custom endpoints)',
+      proxyFromEnv: 'Currently overridden by the environment variable RELAY_COST_PROXY; save here to take over.',
+      levelLabel: 'Compaction level',
+      levels: {
+        light: 'Light (cleanup + cross-tool pointers)',
+        medium: 'Medium (recommended: + test logs & grep grouping)',
+        heavy: 'Heavy (+ large JSON array summaries)',
+      },
+      indexLabel: 'Provide the read-only workspace_index SQLite lookup tool on workspaces',
+      indexFromEnv: 'Currently overridden by the environment variable RELAY_WORKSPACE_INDEX; save here to take over.',
+      minFilesLabel: 'Minimum files',
+      minFilesHint: 'Only attach workspace_index when a folder has at least this many indexable files (default 10; 0 = always).',
+      minFilesError: 'Minimum files must be a whole number between 0 and 100,000.',
+      maxFileKbLabel: 'Max file size (KB)',
+      maxFileKbHint: 'Skip files larger than this size when indexing (default 2048 KB = 2 MB).',
+      maxFileKbError: 'Max file size must be a whole number between 64 and 20,480 KB.',
+      maxFilesLabel: 'Max indexed files',
+      maxFilesHint: 'Cap how many files workspace_index tracks per workspace (default 10,000).',
+      maxFilesError: 'Max indexed files must be a whole number between 100 and 200,000.',
+      goodFor: 'Good for',
+      good: [
+        'Multi-turn edit → re-read → test loops where repeated file reads and verbose test logs pile up',
+        'Cross-file structural queries, sorting or counting files, and locating symbols in large repos',
+        'Long sessions where prompt-cache read tokens dominate the bill',
+      ],
+      safetyTitle: 'Safety boundaries',
+      safety: [
+        'Each tool output is compacted once and frozen by content hash so earlier prompt-cache prefixes never invalidate; error outputs are never modified',
+        'The loopback proxy listens only on 127.0.0.1, refuses browser Origin headers, and pins every upstream URL',
+        'workspace_index runs strictly read-only SELECT queries and skips symlinks, .env/key files, and protected paths',
+      ],
+    },
     hooksDefaultHint: 'New chats and automations start with these hooks. You can change them for each team.',
     checksDefaultHint:
       'New chats and automations start with these team checks, which you can change or remove there. Changing them here later leaves the chats and automations made before as they are. While these are unchanged, a template the lead member picks with team checks of its own adds them (its commit format, when it has one, takes the place of this one).',
@@ -5749,6 +6393,8 @@ export const en: Messages = {
       title: 'Available members',
       empty: 'No members yet.',
       canStart: (names) => `${names} can start.`,
+      canStartWithPaused: (names, pausedNames) => `${names} can start (${pausedNames} paused).`,
+      allPaused: (pausedNames) => `${pausedNames} paused: click Resume to join discussions and new teams again.`,
       add: '＋ Add a member',
       notReadyList: 'Members not ready yet',
       notReady: 'Not ready yet',
@@ -5758,6 +6404,13 @@ export const en: Messages = {
       connectFirst: 'Add a member',
       ready: 'Ready',
       readyAccount: (name) => `Ready · ${name}`,
+      paused: 'Paused',
+      pause: 'Pause',
+      resume: 'Resume',
+      pauseMember: (name) => `Pause ${name}`,
+      resumeMember: (name) => `Resume ${name}`,
+      pausedHint:
+        'Paused: sign-in, keys and settings are kept, but this member will not join existing team discussions or be assigned to new teams.',
       signIn: 'Sign in',
       install: 'Needs installation',
       update: 'Needs an update',
@@ -5861,6 +6514,7 @@ export const en: Messages = {
     },
     saveFirst: 'Save your changes first (Save, at the bottom of this card).',
     leadNotReady: (p) => `${p} is not available right now; sign in first or pick another member.`,
+    leadPaused: (p) => `${p} is paused right now: resume it first, or pick another lead member.`,
     leadNoBackend: (p) => `${p} needs a model. Set one up under Settings → Members → Model connections or pick another member.`,
     leadNotInstalled: (p) => `${p} was not found on this computer: install it (or set its executable on its card), or pick another member.`,
     goCard: (p) => `Go to ${p} →`,
@@ -5904,23 +6558,24 @@ export const en: Messages = {
       },
       /** Other words each one is found by (not shown), separated by commas: words people type. */
       keywords: {
-        overview: 'members, add a member, agents, assistants, install, CLI, ready',
+        overview: 'members, add a member, agents, assistants, install, CLI, ready, pause, resume, paused',
         memberAvatars: 'avatar, avatars, character, cartoon, mascot, outfit, costume, profile, role icon',
         lead: 'lead agent, auto team, team design, templates, planner',
         chatTitles: 'titles, rename, chat names, auto name',
+        routing: 'routing, model routing, per task, leadByKind, tidy model',
         longTerm: 'memory, remember, forget, notes',
         suggestions: 'suggest, explore, ideas, topics, inbox, auto explore',
         focus: 'key points, conclusion, summary, digest, fold, collapse, full reply, reading, TL;DR',
         config:
           'lead config, agent config, mcp, mcp server, skill, skills, hook, hooks, tool, tools, memory, instructions, plugins, subagents, override, custom',
         member:
-          'sign in, sign out, log in, login, log out, logout, account, API key, token, model, reasoning effort, executable, path, environment variables, env, install, update, roll back, usage, plan, quota, credits, limits, subagents',
-        openAgent: 'open source, open agent, model connection, endpoint, install, update, model, steps',
+          'sign in, sign out, log in, login, log out, logout, pause, resume, paused, account, API key, token, model, reasoning effort, executable, path, environment variables, env, install, update, roll back, usage, plan, quota, credits, limits, subagents',
+        openAgent: 'open source, open agent, model connection, endpoint, pause, resume, paused, install, update, model, steps',
         memberLimit: 'cost limit, per-turn limit, session limit, USD, steps, cap, budget',
         backends:
           'model connections, endpoint, API key, provider, OpenAI, Anthropic, xAI, Ollama, local Ollama, install, remove, warm up, memory check, vLLM, llama.cpp, OpenAI-compatible, local model, context window',
         customAcp:
-          'custom ACP, ACP harness, bring your own agent, connect harness, Agent Client Protocol, stdio, compatibility check, safety warnings, custom CLI',
+          'custom ACP, ACP harness, bring your own agent, connect harness, pause, resume, paused, Agent Client Protocol, stdio, compatibility check, safety warnings, custom CLI',
         templates: 'team templates, manage team templates, team, teams, templates, preset, presets, new template, built-in',
         apps: 'common apps, connect, integrations, services, connectors',
         recommended:
@@ -5945,18 +6600,20 @@ export const en: Messages = {
         version: 'version, update, upgrade, release, about',
         cwd: 'folders, working directory, directory, path, default folder, project, cwd, workspace',
         voice: 'voice, microphone, dictation, speech to text, transcription, meeting notes, speakers, whisper',
+        tts: 'voice output, listen, read aloud, spoken briefing, auto-read, speed, speaker voices, TTS, Kokoro, speech, audio',
         tools: 'tools, extensions, plugins, MCP, skills',
         mcp: 'MCP, servers, tools, plugins, connect tools',
         skills: 'skills, instructions, playbooks, SKILL.md',
         memory: 'memory, preferences, conventions, instructions, rules, CLAUDE.md, AGENTS.md',
         jobs: 'background jobs, long commands, jobs, wake',
         ui: 'interactive replies, cards, charts, canvas, widgets, generative UI',
+        cost: 'token, cost, optimization, proxy, compaction, pointers, workspace_index, cache, savings',
         hooks: 'hooks, tool calls, before, after, commands',
         checks: 'team checks, checks, protected paths, commit format, tests, lint',
         sandboxes: 'sandbox, isolation, security, permissions, bubblewrap, AppArmor, Seatbelt',
         env: 'environment variables, env, variables, PATH',
         limits:
-          'runtime limits, customize, team size, timeout, turn timeout, auto-team, auto-fix, max accounts, background jobs, RELAY_MAX_TEAM_AGENTS, RELAY_MAX_AUTO_TEAM_AGENTS, RELAY_TURN_TIMEOUT_MIN, RELAY_CHECK_AUTO_FIXES, RELAY_MAX_ACCOUNTS, RELAY_JOBS_PER_CHAT, RELAY_JOBS_RUNNING, RELAY_JOB_MAX_HOURS, RELAY_JOB_WAKES_IN_A_ROW, retry, retries, model switch, fallback model, restart, resume, continue, RELAY_TURN_RETRIES, RELAY_MODEL_SWITCHES, RELAY_RESTART_RESUMES, autonomous budget, soft budget, safety cap',
+          'runtime limits, customize, team size, timeout, turn timeout, auto-team, auto-fix, max accounts, background jobs, project plan tasks, project adjustments, task wakes, task dependencies, board cards, RELAY_MAX_TEAM_AGENTS, RELAY_MAX_AUTO_TEAM_AGENTS, RELAY_TURN_TIMEOUT_MIN, RELAY_CHECK_AUTO_FIXES, RELAY_MAX_ACCOUNTS, RELAY_PROJECT_PLAN_MAX_THREADS, RELAY_PROJECT_ADJUSTMENT_LIMIT, RELAY_PROJECT_TASK_WAKES, RELAY_PROJECT_MAX_DEPENDS_ON, RELAY_PROJECT_MAX_CARDS, RELAY_JOBS_PER_CHAT, RELAY_JOBS_RUNNING, RELAY_JOB_MAX_HOURS, RELAY_JOB_WAKES_IN_A_ROW, retry, retries, model switch, fallback model, restart, resume, continue, RELAY_TURN_RETRIES, RELAY_MODEL_SWITCHES, RELAY_RESTART_RESUMES, autonomous budget, soft budget, safety cap',
         handoffs: 'secrets, passwords, tokens, fixed commands, commands',
         sessions: 'work history, sessions, history, records, CLI home, home folder, AgentsView',
         publish: 'publish, deploy, hosting, cloud, database, Render, Neon, PostgreSQL',
@@ -6005,6 +6662,7 @@ export const en: Messages = {
       unknown: 'Status unknown',
       openReady: 'Ready',
       openNotReady: 'Not ready',
+      paused: 'Paused',
     },
     open: {
       intro: (p) =>
@@ -6110,6 +6768,10 @@ export const en: Messages = {
       removeTitle: (name: string) => `Remove ${name}?`,
       removeBody: (name: string) => `Removes "${name}" and its isolated Harness Relay session folder. Your CLI binary is not touched.`,
       removeConfirm: 'Remove',
+      connectionSection: 'Executable & ACP connection',
+      binMissing: (bin: string) => `Executable "${bin}" was not found. Make sure it is installed on PATH or update its path below.`,
+      backendIntro: (name: string) => `${name} uses the API keys or custom endpoints from Model connections below.`,
+      maxReached: (max: number) => `Maximum of ${max} custom ACP harnesses reached.`,
       teamWarningHint: (name: string, n: number) => `${name} was added with ${n} design/safety ${n === 1 ? 'warning' : 'warnings'}.`,
       validation: {
         needName: 'Enter a display name for this harness.',
@@ -6379,7 +7041,15 @@ export const en: Messages = {
   },
 
   inbox: {
-    open: (unread) => (unread ? `Notifications (${unread} unread)` : 'Notifications'),
+    openSummary: (counts) => {
+      if (!counts.total) return 'Notifications';
+      const parts: string[] = [];
+      if (counts.attention > 0) parts.push(`${counts.attention} needs attention`);
+      if (counts.notifications > 0) parts.push(`${counts.notifications} unread`);
+      if (counts.suggestions > 0) parts.push(`${counts.suggestions} ${counts.suggestions === 1 ? 'suggestion' : 'suggestions'}`);
+      if (parts.length === 1) return `Notifications (${parts[0]})`;
+      return `Notifications (${counts.total}: ${parts.join(', ')})`;
+    },
     title: 'Notifications',
     hint: 'Kept here whenever the team finishes a reply, runs into an error, needs you (an approval, a team to confirm, a question, a team back to you at a limit), or suggests project task adjustments, the same in every signed-in browser. Opening its chat or project marks it read. The topics the lead member suggests to explore wait here too, unless you turned that off in Settings → Members → Lead member.',
     empty: 'When the team is done, or needs you to decide, it shows up here.',
@@ -6391,6 +7061,13 @@ export const en: Messages = {
     loading: 'Loading…',
     failed: (msg) => `Could not load the notifications: ${msg}`,
     actionFailed: (msg) => `That did not work: ${msg}`,
+    tabsLabel: 'Inbox categories',
+    tabNotifications: 'Notifications',
+    tabAttention: 'Needs attention',
+    tabSuggestions: 'Suggestions',
+    attentionEmpty: 'Nothing needs your attention right now.',
+    attentionTruncated: (shown, total) => `Showing top ${shown} of ${total} items.`,
+    suggestionsEmpty: 'No suggestions to explore right now.',
   },
 
   star: {
@@ -6561,15 +7238,17 @@ export const en: Messages = {
 
   runtimeLimits: {
     title: 'Runtime limits',
-    hint: "Adjust the limits that shape team size, turn timeouts, automatic check fixes, recovery from failures, automations' retries and reminders, and background jobs on the fly. Saved values take effect immediately without restarting the server and override startup environment variables.",
+    hint: "Adjust the limits that shape team size, project planning and coordination, turn timeouts, automatic check fixes, recovery from failures, automations' retries and reminders, and background jobs on the fly. Saved values take effect immediately without restarting the server and override startup environment variables.",
     groups: {
       team: 'Teams & turns',
+      projects: 'Projects',
       recovery: 'Failures & restarts',
       automations: 'Automations',
       jobs: 'Background jobs',
     },
     groupHints: {
       team: 'Team size, turn time limit, check fixes, accounts',
+      projects: 'Initial planned tasks, adjustment proposals, cross-task wakes, dependencies, board cards',
       recovery: 'Retries, model switches, carrying on after a restart, silent turns, long chats',
       automations: 'Failed events sent again, and the reminder while it waits for you',
       jobs: 'How many at once, how long, wakes in a row',
@@ -6605,6 +7284,34 @@ export const en: Messages = {
         label: 'Max accounts per CLI',
         description: 'Accounts each CLI may hold (the default one included), for mixing subscriptions or keys.',
         unit: 'accounts',
+      },
+      projectPlanMaxThreads: {
+        label: 'Max tasks per initial project plan',
+        description:
+          'Most task chats the lead member may propose in a single initial project plan (never caps tasks you add or move in later).',
+        unit: 'tasks',
+      },
+      projectAdjustmentLimit: {
+        label: 'Max changes per project adjustment review',
+        description:
+          'Most changes (adding tasks, refining purposes, reopening cards, messaging tasks, updating goal/brief) proposed in one review.',
+        unit: 'changes',
+      },
+      projectTaskWakes: {
+        label: 'Project cross-task auto-wakes in a row',
+        description:
+          'Consecutive times other tasks’ named messages may wake a task automatically without you in between before pausing for you.',
+        unit: 'times',
+      },
+      projectMaxDependsOn: {
+        label: 'Max dependencies per project task',
+        description: 'Most upstream tasks a single project task may depend on.',
+        unit: 'tasks',
+      },
+      projectMaxCards: {
+        label: 'Max cards per project board',
+        description: 'Most cards a single project board may hold.',
+        unit: 'cards',
       },
       jobsPerChat: {
         label: 'Background jobs per chat',
@@ -6685,6 +7392,42 @@ export const en: Messages = {
         description:
           'Cumulative input + output token soft limit across all members applied automatically to autonomous or scheduled runs when no explicit conversation, project, or schedule budget is set (tracked per schedule across its runs, or per conversation for other autonomous wakes). Never unbounded.',
         unit: 'tokens',
+      },
+      expectReplyReminderHours: {
+        label: 'Reminder while waiting for a task reply',
+        description:
+          'Hours after an open expect-reply project message before Harness Relay posts a zero-model reminder to the receiving task. 0 turns reminders off.',
+        unit: 'hours',
+      },
+      expectReplyTimeoutHours: {
+        label: 'Hand-back timeout while waiting for a task reply',
+        description:
+          'Absolute hours after an open expect-reply project message before the sending task is handed back to you. 0 turns timeout hand-backs off.',
+        unit: 'hours',
+      },
+      taskWakeBatchSeconds: {
+        label: 'Cross-task wake coalescing window',
+        description:
+          'Seconds a system wake waits to batch multiple incoming project messages for the same task into a single run. 0 wakes immediately.',
+        unit: 'sec',
+      },
+      taskWakeWindowMinutes: {
+        label: 'Cross-task wake rate-limit window',
+        description:
+          'Rolling window length (minutes) used to throttle repeated system wakes on the same task; excess wakes defer without dropping messages.',
+        unit: 'min',
+      },
+      taskWakesPerWindow: {
+        label: 'Max cross-task wakes per window',
+        description:
+          'Maximum system-triggered wakes a single task may start inside the rolling window before subsequent wakes defer to the next open slot.',
+        unit: 'wakes',
+      },
+      globalMaxConcurrentRuns: {
+        label: 'Global max concurrent runs',
+        description:
+          'Maximum active runs across all conversations at once (0 = unlimited). Runs waiting for human approval or answers yield their seat immediately.',
+        unit: 'runs',
       },
     },
     rangeDefault: (min, max, def) => `Range ${min}–${max} · default ${def}`,
@@ -6782,12 +7525,12 @@ export const en: Messages = {
       },
       {
         title: 'Get a member ready',
-        body: 'Add members in Settings—keys, endpoints, Ollama, or custom ACP. Role-dressed avatars open profiles on click (toggle above). Lead has memory & agent config; use Search settings.',
+        body: 'Add members in Settings (keys, Ollama, or custom ACP). Pause without signing out; toggle avatars, route lead tasks by model, set lead agent config & memory, or use Search settings.',
         action: 'Open Settings',
       },
       {
         title: 'Apps & scenario kits',
-        body: 'Apply vetted offline skills, official HTTPS MCPs and built-in apps by workflow—on-demand to save tokens, never auto-upgraded. Auto team can also suggest tools when a task fits.',
+        body: 'Apply vetted offline skills, official HTTPS MCPs and built-in apps by workflow—on-demand to save tokens, for built-in or custom ACP members. Auto team can also suggest tools.',
         action: 'Open Tools',
       },
       {
@@ -6797,12 +7540,13 @@ export const en: Messages = {
       },
       {
         title: 'While the team works',
-        body: 'Follow replies, step in or stop; click Search to jump to active, waiting or new-reply chats. ⋯ → Files browses or edits writable folders. Long commands run as jobs that wake members.',
+        body: 'Follow replies, listen, or stop; use Search or Ask lead (voice in/out) to check progress. ⋯ → Files edits folders. Long commands run as jobs that wake members.',
         action: 'Open background jobs',
       },
       {
         title: 'After a reply',
-        body: 'Follow up on a reply or select any text to ask that member privately in a side panel; past follow-ups stay clickable, including on shared pages. / picks skills; replies can hold cards.',
+        body: 'Listen to any reply or round briefing, inspect recalled memories, or follow up privately in a side panel; past follow-ups stay clickable. / picks skills; replies hold cards.',
+        action: 'Open Voice output',
       },
       {
         title: 'Views & app previews',
@@ -6810,12 +7554,12 @@ export const en: Messages = {
       },
       {
         title: 'Automations',
-        body: 'Give the team a task on a schedule, or when something happens: a new mail, a pull request and more. Add a soft budget limit in More settings to cap unattended spend.',
+        body: 'Run tasks on a schedule, webhook, mail, or native file watch. Quiet background runs suppress empty alerts by default; Attention Digest surfaces issues. Add a soft budget in More settings.',
         action: 'New automation',
       },
       {
         title: 'Projects',
-        body: 'Choose New project or Make it a project. Clarify open-ended goals in a read-only chat to save a full brief, review plan assumptions, and track verified cards and budgets.',
+        body: 'Clarify requirements in one chat, track verified cards and the ledger, and ask the lead from the pinned header or blocker shortcuts—answers stream in a read-only side panel.',
       },
       {
         title: 'Connect other devices',
@@ -6829,7 +7573,7 @@ export const en: Messages = {
       },
       {
         title: 'Customize settings',
-        body: 'Manage team templates in Settings → Teams, your tool library (MCP, skills, memory, hooks, checks) in Settings → Tools, and runtime limits live in Advanced.',
+        body: 'Manage templates in Settings → Teams, tools (MCP, skills, memory, token cost optimization—in Question usage—hooks, checks) in Tools, quiet runs in Notifications, and 30 limits in Advanced.',
         action: ['Open Tool library', 'Open Runtime limits'],
       },
       {

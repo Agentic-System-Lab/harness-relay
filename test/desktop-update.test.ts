@@ -35,6 +35,9 @@ import {
   mirrorAsset,
   MIN_PART_BYTES,
   mayAskGitHub,
+  parseWinSignatureJson,
+  verifyWindowsInstaller,
+  winSignerCommonName,
   takesCandidates,
   MIN_CHECK_GAP_MS,
   newestRelease,
@@ -2911,6 +2914,110 @@ describe('putting the new version in place', () => {
     expect(macTeamIdentifier('Authority=Developer ID Application: Alice (ABCDE12345)\nTeamIdentifier=ABCDE12345\n')).toBe('ABCDE12345');
     expect(macTeamIdentifier('Signature=adhoc\nTeamIdentifier=not set\n')).toBeUndefined();
     expect(macTeamIdentifier('code object is not signed at all\n')).toBeUndefined();
+  });
+
+  it('verifies Windows installer Authenticode continuity when the running app is signed', async () => {
+    expect(winSignerCommonName('CN=Chih-Yu Yeh, L=Taipei, C=TW')).toBe('Chih-Yu Yeh');
+    expect(winSignerCommonName('C=TW, CN="Open Source Developer, Chih-Yu Yeh"')).toBe('Open Source Developer, Chih-Yu Yeh');
+    expect(winSignerCommonName('O=NoCN, C=TW')).toBeUndefined();
+
+    expect(parseWinSignatureJson('{"status":"Valid","subject":"CN=Chih-Yu Yeh, C=TW"}')).toEqual({
+      status: 'Valid',
+      subject: 'CN=Chih-Yu Yeh, C=TW',
+    });
+    expect(parseWinSignatureJson('not json')).toBeUndefined();
+
+    // Unsigned running app (pre-signing install / RC / dev) upgrades seamlessly to signed or unsigned installers.
+    await expect(
+      verifyWindowsInstaller({
+        installer: 'new.exe',
+        currentExe: 'cur.exe',
+        env: {},
+        probe: async (p) => (p === 'cur.exe' ? { status: 'NotSigned' } : { status: 'NotSigned' }),
+      }),
+    ).resolves.toBeUndefined();
+
+    // Validly signed running app accepts a valid installer from the same publisher CN (case-insensitive).
+    await expect(
+      verifyWindowsInstaller({
+        installer: 'new.exe',
+        currentExe: 'cur.exe',
+        env: {},
+        probe: async (p) =>
+          p === 'cur.exe'
+            ? { status: 'Valid', subject: 'CN=Chih-Yu Yeh, L=Taipei, C=TW' }
+            : { status: 'Valid', subject: 'CN=chih-yu yeh, L=Taipei, C=TW' },
+      }),
+    ).resolves.toBeUndefined();
+
+    // Validly signed running app rejects unsigned, tampered, or different-publisher installers.
+    for (const bad of [
+      { status: 'NotSigned' },
+      { status: 'HashMismatch', subject: 'CN=Chih-Yu Yeh, C=TW' },
+      { status: 'Valid', subject: 'CN=Someone Else, C=US' },
+      { status: 'Valid', subject: 'O=Missing CN, C=TW' },
+    ]) {
+      const err = await verifyWindowsInstaller({
+        installer: 'new.exe',
+        currentExe: 'cur.exe',
+        env: {},
+        probe: async (p) => (p === 'cur.exe' ? { status: 'Valid', subject: 'CN=Chih-Yu Yeh, C=TW' } : bad),
+      }).catch((e: unknown) => e);
+      expect(err).toBeInstanceOf(UpdateError);
+      expect((err as UpdateError).failure).toBe('verify');
+    }
+
+    // Tampered running app fails closed instead of skipping verification.
+    const tampered = await verifyWindowsInstaller({
+      installer: 'new.exe',
+      currentExe: 'cur.exe',
+      env: {},
+      probe: async () => ({ status: 'HashMismatch', subject: 'CN=Chih-Yu Yeh, C=TW' }),
+    }).catch((e: unknown) => e);
+    expect(tampered).toBeInstanceOf(UpdateError);
+    expect((tampered as UpdateError).failure).toBe('verify');
+
+    // Validly signed running app without a CN in Subject fails closed.
+    const noCn = await verifyWindowsInstaller({
+      installer: 'new.exe',
+      currentExe: 'cur.exe',
+      env: {},
+      probe: async () => ({ status: 'Valid', subject: 'O=NoCN, C=TW' }),
+    }).catch((e: unknown) => e);
+    expect(noCn).toBeInstanceOf(UpdateError);
+    expect((noCn as UpdateError).failure).toBe('verify');
+
+    // Probe failures (e.g. spawn ENOENT or timeout) are classified as UpdateError('verify'), not 'download'.
+    const probeErr = await verifyWindowsInstaller({
+      installer: 'new.exe',
+      currentExe: 'cur.exe',
+      env: {},
+      probe: async () => {
+        throw new Error('spawn ENOENT');
+      },
+    }).catch((e: unknown) => e);
+    expect(probeErr).toBeInstanceOf(UpdateError);
+    expect((probeErr as UpdateError).failure).toBe('verify');
+
+    // Explicit expectedSigner: valid matches, mismatched and empty fail closed.
+    await expect(
+      verifyWindowsInstaller({
+        installer: 'new.exe',
+        currentExe: 'cur.exe',
+        env: {},
+        expectedSigner: 'Chih-Yu Yeh',
+        probe: async () => ({ status: 'Valid', subject: 'CN=Chih-Yu Yeh, C=TW' }),
+      }),
+    ).resolves.toBeUndefined();
+    const emptyExpected = await verifyWindowsInstaller({
+      installer: 'new.exe',
+      currentExe: 'cur.exe',
+      env: {},
+      expectedSigner: '   ',
+      probe: async () => ({ status: 'Valid', subject: 'CN=Chih-Yu Yeh, C=TW' }),
+    }).catch((e: unknown) => e);
+    expect(emptyExpected).toBeInstanceOf(UpdateError);
+    expect((emptyExpected as UpdateError).failure).toBe('verify');
   });
 
   macIt(

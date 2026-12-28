@@ -1,6 +1,12 @@
+import type { AttentionDigest } from '../shared/attention';
 import type {
   AppPreviewRequest,
   AppPreviewSession,
+  ExpiredApprovalRecord,
+  LedgerCategory,
+  MemoryTidyPreview,
+  MemoryTidyRunRecord,
+  ProjectLedgerEntry,
   PublishedApp,
   PublishPlan,
   PublishRequest,
@@ -36,6 +42,8 @@ import type {
   DecisionPresetId,
   DecisionSetupStatus,
   LabSettings,
+  CostOptimizationSettingsView,
+  CostOptimizationUpdate,
   GenerativeUiSettingsView,
   JobsSettingsView,
   UiAnswerValue,
@@ -61,7 +69,10 @@ import type {
   CheckOutcome,
   Permission,
   PermissionLevel,
+  ProjectAskStartResponse,
+  ProjectAskThread,
   ProjectBriefSynthesis,
+  WorkspaceAskThread,
   ProjectStart,
   TaskReview,
   Conversation,
@@ -166,6 +177,12 @@ import type {
   SuggestionSettings,
   SuggestionsView,
   UpdateStatus,
+  TtsBriefingResult,
+  TtsGpuModelId,
+  TtsLocalBackendId,
+  TtsLocalModelId,
+  TtsSettingsUpdate,
+  TtsStatus,
   VoiceModelId,
   VoiceSettingsUpdate,
   VoiceStatus,
@@ -302,6 +319,44 @@ async function request<T>(method: string, path: string, body?: unknown, signal?:
     throw new ApiError(err.error ?? `${res.status} ${res.statusText}`, res.status, err.code, paths);
   }
   return data as T;
+}
+
+async function requestTtsAudioBlob(path: string, signal?: AbortSignal, o: Sending = {}): Promise<Blob> {
+  const key = readKey();
+  const res = await fetch(path, {
+    method: 'GET',
+    headers: headers(false, key),
+    signal,
+  });
+  if (!res.ok) {
+    const data = (await res.json().catch(() => ({}))) as { error?: string; code?: string };
+    if (res.status === 401 && (await signedOut(data.code, key, o))) return requestTtsAudioBlob(path, signal, { ...o, resent: true });
+    throw new ApiError(data.error ?? `${res.status} ${res.statusText}`, res.status, data.code);
+  }
+  return res.blob();
+}
+
+async function requestTtsAudio(
+  path: string,
+  body: unknown,
+  signal?: AbortSignal,
+  o: Sending = {},
+): Promise<{ blob: Blob; synthesizedRate?: number }> {
+  const key = readKey();
+  const res = await fetch(path, {
+    method: 'POST',
+    headers: headers(true, key),
+    body: JSON.stringify(body ?? {}),
+    signal,
+  });
+  if (!res.ok) {
+    const data = (await res.json().catch(() => ({}))) as { error?: string; code?: string };
+    if (res.status === 401 && (await signedOut(data.code, key, o))) return requestTtsAudio(path, body, signal, { ...o, resent: true });
+    throw new ApiError(data.error ?? `${res.status} ${res.statusText}`, res.status, data.code);
+  }
+  const rawRate = Number(res.headers.get('X-TTS-Synthesized-Rate'));
+  const synthesizedRate = Number.isFinite(rawRate) && rawRate >= 0.5 && rawRate <= 2 ? rawRate : undefined;
+  return { blob: await res.blob(), synthesizedRate };
 }
 
 // An uncertain delivery retains its ID across retries and reloads. Only the digest
@@ -486,6 +541,15 @@ export const api = {
   eventsUrl: (id: string) => {
     const key = readKey();
     return `/api/conversations/${id}/events${key ? `?key=${encodeURIComponent(key)}` : ''}`;
+  },
+  /** Global board/attention live updates (EventSource carries the session key in the query). */
+  globalEventsUrl: (groupId?: string) => {
+    const params = new URLSearchParams();
+    if (groupId) params.set('groupId', groupId);
+    const key = readKey();
+    if (key) params.set('key', key);
+    const qs = params.toString();
+    return `/api/events${qs ? `?${qs}` : ''}`;
   },
 
   // conversations
@@ -686,11 +750,12 @@ export const api = {
   /** The folder New project suggests for a project named `name` (in the default folder, or beside its repository). */
   projectFolder: (name: string) => request<{ path: string }>('GET', `/api/project-folder?name=${encodeURIComponent(name)}`),
   dropProjectPlan: (id: string) => request<{ ok: true }>('DELETE', `/api/groups/${encodeURIComponent(id)}/task/plan`),
-  reviewProject: (id: string, version: string | null, context: string, initial = false) =>
+  reviewProject: (id: string, version: string | null, context: string, initial = false, opts?: { briefUpdated?: boolean }) =>
     request<TaskBoard>('POST', `/api/groups/${encodeURIComponent(id)}/task/adjustments`, {
       version,
       ...(context ? { request: context } : {}),
       ...(initial ? { initial: true } : {}),
+      ...(opts?.briefUpdated ? { briefUpdated: true } : {}),
     }),
   applyProjectAdjustments: (id: string, version: string, ids: string[]) =>
     request<{ ids: string[] }>('POST', `/api/groups/${encodeURIComponent(id)}/task/adjustments/apply`, { version, ids }),
@@ -728,6 +793,73 @@ export const api = {
     request<TaskMessage[]>('GET', `/api/groups/${encodeURIComponent(id)}/task/messages`, undefined, signal),
   sendTaskMessage: (id: string, text: string, to?: string) =>
     request<TaskMessage>('POST', `/api/groups/${encodeURIComponent(id)}/task/messages`, { text, to }),
+  askProject: (id: string, question: string, threadId?: string, attachments?: AttachmentUpload[]) =>
+    request<ProjectAskStartResponse>('POST', `/api/groups/${encodeURIComponent(id)}/task/ask`, {
+      question,
+      ...(threadId ? { threadId } : {}),
+      ...(attachments?.length ? { attachments } : {}),
+    }),
+  editProjectAsk: (id: string, askId: string, messageId: string, question: string) =>
+    request<ProjectAskThread>(
+      'PUT',
+      `/api/groups/${encodeURIComponent(id)}/task/asks/${encodeURIComponent(askId)}/messages/${encodeURIComponent(messageId)}`,
+      { question },
+    ),
+  retryProjectAsk: (id: string, askId: string, messageId: string) =>
+    request<ProjectAskThread>(
+      'POST',
+      `/api/groups/${encodeURIComponent(id)}/task/asks/${encodeURIComponent(askId)}/messages/${encodeURIComponent(messageId)}/retry`,
+    ),
+  projectAskAttachmentUrl: (id: string, askId: string, attachmentId: string) =>
+    `/api/groups/${encodeURIComponent(id)}/task/asks/${encodeURIComponent(askId)}/attachments/${encodeURIComponent(attachmentId)}`,
+  projectAskThread: (id: string, askId: string, signal?: AbortSignal) =>
+    request<ProjectAskThread>('GET', `/api/groups/${encodeURIComponent(id)}/task/asks/${encodeURIComponent(askId)}`, undefined, signal),
+  /** Live SSE stream for Ask-the-Project text deltas and thread updates (uses header auth via fetch). */
+  projectAskEvents: async (id: string, askId: string, signal: AbortSignal, resent = false): Promise<Response> => {
+    const key = readKey();
+    const res = await fetch(`/api/groups/${encodeURIComponent(id)}/task/asks/${encodeURIComponent(askId)}/events`, {
+      headers: headers(false, key),
+      signal,
+    });
+    if (!res.ok) {
+      const err = (await res.json().catch(() => ({}))) as { error?: string; code?: string };
+      if (res.status === 401 && (await signedOut(err.code, key, { resent }))) {
+        return api.projectAskEvents(id, askId, signal, true);
+      }
+      throw new ApiError(err.error ?? `${res.status} ${res.statusText}`, res.status, err.code);
+    }
+    return res;
+  },
+  stopProjectAsk: (id: string, askId: string) =>
+    request<ProjectAskThread>('POST', `/api/groups/${encodeURIComponent(id)}/task/asks/${encodeURIComponent(askId)}/stop`),
+  deleteProjectAsk: (id: string, askId: string) =>
+    request<{ ok: true }>('DELETE', `/api/groups/${encodeURIComponent(id)}/task/asks/${encodeURIComponent(askId)}`),
+  workspaceAskThread: (signal?: AbortSignal) => request<WorkspaceAskThread>('GET', '/api/workspace/ask', undefined, signal),
+  /** Live SSE stream for global Ask-the-Lead text deltas and thread updates (uses header auth via fetch). */
+  workspaceAskEvents: async (signal: AbortSignal, resent = false): Promise<Response> => {
+    const key = readKey();
+    const res = await fetch('/api/workspace/ask/events', {
+      headers: headers(false, key),
+      signal,
+    });
+    if (!res.ok) {
+      const err = (await res.json().catch(() => ({}))) as { error?: string; code?: string };
+      if (res.status === 401 && (await signedOut(err.code, key, { resent }))) {
+        return api.workspaceAskEvents(signal, true);
+      }
+      throw new ApiError(err.error ?? `${res.status} ${res.statusText}`, res.status, err.code);
+    }
+    return res;
+  },
+  askWorkspace: (question: string, attachments?: AttachmentUpload[]) =>
+    request<WorkspaceAskThread>('POST', '/api/workspace/ask', { question, ...(attachments?.length ? { attachments } : {}) }),
+  editWorkspaceAsk: (messageId: string, question: string) =>
+    request<WorkspaceAskThread>('PUT', `/api/workspace/ask/messages/${encodeURIComponent(messageId)}`, { question }),
+  retryWorkspaceAsk: (messageId: string) =>
+    request<WorkspaceAskThread>('POST', `/api/workspace/ask/messages/${encodeURIComponent(messageId)}/retry`),
+  workspaceAskAttachmentUrl: (attachmentId: string) => `/api/workspace/ask/attachments/${encodeURIComponent(attachmentId)}`,
+  stopWorkspaceAsk: () => request<WorkspaceAskThread>('POST', '/api/workspace/ask/stop'),
+  clearWorkspaceAsk: () => request<WorkspaceAskThread>('DELETE', '/api/workspace/ask'),
   handleTaskMessage: (id: string, messageId: string) =>
     request<{ ok: true }>('PATCH', `/api/groups/${encodeURIComponent(id)}/task/messages/${encodeURIComponent(messageId)}`, {
       handled: true,
@@ -816,6 +948,12 @@ export const api = {
       `/api/conversations/${encodeURIComponent(id)}/side-follow-ups/${encodeURIComponent(threadId)}/messages/${encodeURIComponent(sideMessageId)}`,
       { text },
     ),
+  /** Retry a failed or stopped agent reply in a private side follow-up thread. */
+  retrySideFollowUp: (id: string, threadId: string, sideMessageId: string) =>
+    request<{ ok: true; threadId: string; userMessageId: string; agentMessageId: string }>(
+      'POST',
+      `/api/conversations/${encodeURIComponent(id)}/side-follow-ups/${encodeURIComponent(threadId)}/messages/${encodeURIComponent(sideMessageId)}/retry`,
+    ),
   /** A new conversation with the messages up to and including this agent reply; returns it. */
   branchPoint: (id: string, messageId?: string) =>
     request<BranchPoint | null>(
@@ -828,7 +966,9 @@ export const api = {
       `/api/conversations/${encodeURIComponent(id)}/messages/${encodeURIComponent(messageId)}/branch?kind=${kind}`,
     ),
   answerApproval: (id: string, approvalId: string, answer: ApprovalAnswer) =>
-    request<{ ok: true }>('POST', `/api/conversations/${id}/approvals/${approvalId}`, answer),
+    request<{ ok: true }>('POST', `/api/conversations/${encodeURIComponent(id)}/approvals/${encodeURIComponent(approvalId)}`, answer),
+  explainApproval: (id: string, approvalId: string) =>
+    request<{ ok: true }>('POST', `/api/conversations/${encodeURIComponent(id)}/approvals/${encodeURIComponent(approvalId)}/explain`, {}),
   /** The user's answer to a hand-over of the chat's browser: start it, decline it, hand it back or cancel it. */
   answerHandover: (id: string, handoverId: string, answer: HandoverAnswer) =>
     request<{ ok: true }>('POST', `/api/conversations/${encodeURIComponent(id)}/handovers/${encodeURIComponent(handoverId)}`, answer),
@@ -861,6 +1001,7 @@ export const api = {
   removeCua: () => request<ComputerSettingsView>('POST', '/api/computer/remove', {}),
   rollbackCua: () => request<ComputerSettingsView>('POST', '/api/computer/rollback', {}),
   downloadComputerImage: () => request<ComputerSettingsView>('POST', '/api/computer/image', {}),
+  setupComputerDocker: () => request<ComputerSettingsView>('POST', '/api/computer/docker/setup', {}),
   computerImage: () => request<{ image: ComputerSettingsView['image'] | null }>('GET', '/api/computer/image'),
   cancelComputerImage: () => request<{ image: ComputerSettingsView['image'] | null }>('DELETE', '/api/computer/image'),
   /** Delete one of this server's computers by its name (Settings' list). */
@@ -1125,6 +1266,39 @@ export const api = {
     request<MemoryView>('PATCH', `/api/memory/notes/${encodeURIComponent(id)}`, patch),
   deleteMemoryNote: (id: string) => request<MemoryView>('DELETE', `/api/memory/notes/${encodeURIComponent(id)}`),
   tidyMemory: () => request<MemoryView>('POST', '/api/memory/tidy'),
+  previewTidyMemory: () => request<{ preview: MemoryTidyPreview; view: MemoryView }>('POST', '/api/memory/tidy', { dryRun: true }),
+  memoryTidyRuns: (limit = 20) => request<{ runs: MemoryTidyRunRecord[] }>('GET', `/api/memory/tidy-runs?limit=${limit}`),
+  attention: (groupId?: string) =>
+    request<AttentionDigest>('GET', groupId ? `/api/groups/${encodeURIComponent(groupId)}/task/attention` : '/api/attention'),
+  dismissExpiredApproval: (convId: string, approvalId: string) =>
+    request<{ expiredApprovals: ExpiredApprovalRecord[] }>(
+      'POST',
+      `/api/conversations/${encodeURIComponent(convId)}/expired-approvals/${encodeURIComponent(approvalId)}/dismiss`,
+    ),
+  rerunExpiredApproval: (convId: string, approvalId: string) =>
+    request<{ ok: true; expiredApprovals: ExpiredApprovalRecord[] }>(
+      'POST',
+      `/api/conversations/${encodeURIComponent(convId)}/expired-approvals/${encodeURIComponent(approvalId)}/rerun`,
+    ),
+  projectLedger: (groupId: string) =>
+    request<{ entries: ProjectLedgerEntry[] }>('GET', `/api/groups/${encodeURIComponent(groupId)}/task/ledger`),
+  addProjectLedger: (groupId: string, b: { category: LedgerCategory; text: string }) =>
+    request<{ entry: ProjectLedgerEntry; entries: ProjectLedgerEntry[] }>(
+      'POST',
+      `/api/groups/${encodeURIComponent(groupId)}/task/ledger`,
+      b,
+    ),
+  updateProjectLedger: (groupId: string, entryId: string, b: { category?: LedgerCategory; text?: string; state?: 'active' | 'archived' }) =>
+    request<{ entry: ProjectLedgerEntry; entries: ProjectLedgerEntry[] }>(
+      'PATCH',
+      `/api/groups/${encodeURIComponent(groupId)}/task/ledger/${encodeURIComponent(entryId)}`,
+      b,
+    ),
+  deleteProjectLedger: (groupId: string, entryId: string) =>
+    request<{ entries: ProjectLedgerEntry[] }>(
+      'DELETE',
+      `/api/groups/${encodeURIComponent(groupId)}/task/ledger/${encodeURIComponent(entryId)}`,
+    ),
   // Suggestions to explore (Settings → Members → Lead member): each change answers with the whole view.
   suggestions: () => request<SuggestionsView>('GET', '/api/suggestions'),
   inboxSuggestions: () => request<SuggestionsView>('GET', '/api/suggestions/inbox'),
@@ -1300,6 +1474,9 @@ export const api = {
   // Settings → Tools → Tool library → Interactive replies (Generative UI)
   generativeUiSettings: () => request<GenerativeUiSettingsView>('GET', '/api/generative-ui/settings'),
   updateGenerativeUiSettings: (on: boolean) => request<GenerativeUiSettingsView>('PUT', '/api/generative-ui/settings', { on }),
+  costOptimizationSettings: () => request<CostOptimizationSettingsView>('GET', '/api/cost-optimization/settings'),
+  updateCostOptimizationSettings: (u: CostOptimizationUpdate) =>
+    request<CostOptimizationSettingsView>('PUT', '/api/cost-optimization/settings', u),
   answerUi: (convId: string, messageId: string, partId: string, values: Record<string, UiAnswerValue>) =>
     request<{ ok: true; queued: boolean; summary: string }>('POST', `/api/conversations/${convId}/messages/${messageId}/ui-answer`, {
       partId,
@@ -1448,6 +1625,28 @@ export const api = {
   prepareVoice: (opts?: { diarization?: boolean }) => request<{ ok: true }>('POST', '/api/voice/prepare', opts),
   /** `audio`: base64 16 kHz mono WAV. */
   transcribe: (audio: string) => request<{ text: string }>('POST', '/api/voice/transcribe', { audio }),
+
+  // voice output (TTS) & spoken briefings
+  tts: () => request<TtsStatus>('GET', '/api/tts'),
+  updateTts: (b: TtsSettingsUpdate) => request<TtsStatus>('PUT', '/api/tts/settings', b),
+  installTts: (model?: TtsLocalModelId, backend?: TtsLocalBackendId, gpuModel?: TtsGpuModelId) =>
+    request<TtsStatus>('POST', '/api/tts/install', {
+      ...(model ? { model } : {}),
+      ...(backend ? { backend } : {}),
+      ...(gpuModel ? { gpuModel } : {}),
+    }),
+  cancelTtsInstall: () => request<TtsStatus>('DELETE', '/api/tts/install'),
+  deleteTtsModel: (model: TtsLocalModelId) => request<TtsStatus>('DELETE', `/api/tts/models/${encodeURIComponent(model)}`),
+  deleteTtsGpuModel: (model: TtsGpuModelId) => request<TtsStatus>('DELETE', `/api/tts/gpu-models/${encodeURIComponent(model)}`),
+  saveTtsRefVoice: (audioBase64: string, text: string) => request<TtsStatus>('POST', '/api/tts/ref-voice', { audioBase64, text }),
+  resetTtsRefVoice: () => request<TtsStatus>('DELETE', '/api/tts/ref-voice'),
+  ttsRefVoiceAudio: (signal?: AbortSignal) => requestTtsAudioBlob('/api/tts/ref-voice/audio', signal),
+  uninstallTts: () => request<TtsStatus>('DELETE', '/api/tts'),
+  prepareTts: () => request<TtsStatus>('POST', '/api/tts/prepare'),
+  speakTts: (b: { text: string; speakerKey?: string; roster?: string[]; rate?: number; lang?: 'zh-TW' | 'en' }, signal?: AbortSignal) =>
+    requestTtsAudio('/api/tts/speak', b, signal),
+  conversationBriefing: (convId: string, b?: { lang?: 'zh-TW' | 'en' }, signal?: AbortSignal) =>
+    request<TtsBriefingResult>('POST', `/api/conversations/${encodeURIComponent(convId)}/briefing`, b ?? {}, signal),
 
   // meeting notes
   activeMeeting: () => request<{ active: ActiveMeetingSummary | null }>('GET', '/api/meetings/active'),

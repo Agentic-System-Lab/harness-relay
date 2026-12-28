@@ -1,7 +1,8 @@
-import { lstatSync, mkdirSync, readdirSync, rmSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, readdirSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
+import { projectAskUploadsAllowed } from '../shared/projectAsk';
 import { isFolderAttachment, isInlineImage } from '../shared/types';
-import { writeAttachmentsIn } from './attachments';
+import { safeFileName, stageProjectAskAttachments, writeAttachmentsIn, type AttachmentPart } from './attachments';
 import { questionDir } from './cliSubModel';
 import { projectInputsRoot } from './protect';
 import type { Store } from './store';
@@ -86,18 +87,17 @@ export class ProjectInputReaders {
 
 const readersByStore = new WeakMap<Store, ProjectInputReaders>();
 
-/** A run's own copies of the originals. Never start a CLI inside an uploaded folder or put an upload
- * in a working repository. Each upload has a generated parent, including two with the same name, and
- * each run its own folder of them, in its owner's slot (`ProjectInputReaders.next()`). */
-export function projectInputs(store: Store, group: string | null, owner?: string, root = projectInputsRoot()) {
-  if (!group || !store.hasProjectFiles(group)) return;
+function readersFor(store: Store, root: string): ProjectInputReaders {
   let readers = readersByStore.get(store);
   if (readers?.root !== root) {
     readers = new ProjectInputReaders(root, store.nextProjectInputGeneration());
     readersByStore.set(store, readers);
   }
-  const slot = readers.next(owner);
-  const own = questionDir(slot.files);
+  return readers;
+}
+
+function writeGoalFilesIn(slotFiles: string, store: Store, group: string) {
+  const own = questionDir(slotFiles);
   try {
     const parts = writeAttachmentsIn(own.cwd, store.storedFileData('project', group));
     const paths = parts.map((p) => ({ path: join(own.cwd, p.id, p.name), part: p }));
@@ -107,9 +107,91 @@ export function projectInputs(store: Store, group: string | null, owner?: string
       JSON.stringify({ name: part.name, kind: isFolderAttachment(part) ? 'folder' : 'file', path }),
     );
     const prompt = `\n\nThe user attached these files to the project's goal. Use them as source material. The paths are temporary for this turn. Refer to files by their names when communicating with other chats.\n${manifest.join('\n')}`;
-    return { ...own, prompt, images, denied: slot.denied };
+    return { ...own, prompt, images };
   } catch (err) {
     own.remove();
+    throw err;
+  }
+}
+
+/** A run's own copies of the originals. Never start a CLI inside an uploaded folder or put an upload
+ * in a working repository. Each upload has a generated parent, including two with the same name, and
+ * each run its own folder of them, in its owner's slot (`ProjectInputReaders.next()`). */
+export function projectInputs(store: Store, group: string | null, owner?: string, root = projectInputsRoot()) {
+  if (!group || !store.hasProjectFiles(group)) return;
+  const slot = readersFor(store, root).next(owner);
+  const goal = writeGoalFilesIn(slot.files, store, group);
+  return { ...goal, denied: slot.denied };
+}
+
+export interface ProjectAskUploadRequest {
+  groupId: string;
+  askId: string;
+  /** All attachments referenced by this Ask-the-Project turn and its prior history (staged read-only). */
+  allParts: readonly AttachmentPart[];
+  /** Attachments on the current turn (inline images passed directly to vision-capable CLIs). */
+  currentParts: readonly AttachmentPart[];
+}
+
+export interface StagedProjectRunInputs {
+  goal?: { cwd: string; prompt: string; images: { path: string; mimeType: string }[] };
+  askUploads?: {
+    cwd: string;
+    images: { path: string; mimeType: string }[];
+    pathFor: (a: Pick<AttachmentPart, 'id' | 'name'>) => string;
+  };
+  denied: string[];
+  remove: () => void;
+}
+
+/**
+ * Stages a project draft run's optional goal files AND optional Ask-the-Project user uploads inside ONE
+ * binary-tree `ProjectInputReaders` slot so a single `denied` list isolates both from every other
+ * conversation, execution task, project, and sibling Ask-the-Project thread (including future runs).
+ * Persisted originals under `projectAskAttachmentsRoot()` remain unconditionally denied to every sandbox.
+ */
+export async function stageProjectRunInputs(
+  store: Store,
+  group: string | null,
+  askUploads?: ProjectAskUploadRequest,
+  root = projectInputsRoot(),
+): Promise<StagedProjectRunInputs | undefined> {
+  const hasGoal = Boolean(group && store.hasProjectFiles(group));
+  const hasUploads = Boolean(
+    group &&
+    askUploads &&
+    projectAskUploadsAllowed(true, askUploads.groupId === group, Boolean(askUploads.askId), askUploads.allParts.length > 0),
+  );
+  if (!hasGoal && !hasUploads) return undefined;
+  const slot = readersFor(store, root).next();
+  let goalOwn: ReturnType<typeof writeGoalFilesIn> | undefined;
+  let askOwn: ReturnType<typeof questionDir> | undefined;
+  try {
+    if (hasGoal) goalOwn = writeGoalFilesIn(slot.files, store, group!);
+    let stagedAsk: StagedProjectRunInputs['askUploads'];
+    if (hasUploads && askUploads) {
+      askOwn = questionDir(slot.files);
+      await stageProjectAskAttachments(group!, askUploads.askId, askOwn.cwd, askUploads.allParts);
+      const askDir = askOwn.cwd;
+      const pathFor = (a: Pick<AttachmentPart, 'id' | 'name'>) => join(askDir, a.id, safeFileName(a.name));
+      const images = askUploads.currentParts
+        .filter((p) => isInlineImage(p.mimeType))
+        .map((p) => ({ path: pathFor(p), mimeType: p.mimeType }))
+        .filter((img) => existsSync(img.path));
+      stagedAsk = { cwd: askDir, images, pathFor };
+    }
+    return {
+      ...(goalOwn ? { goal: { cwd: goalOwn.cwd, prompt: goalOwn.prompt, images: goalOwn.images } } : {}),
+      ...(stagedAsk ? { askUploads: stagedAsk } : {}),
+      denied: slot.denied,
+      remove: () => {
+        goalOwn?.remove();
+        askOwn?.remove();
+      },
+    };
+  } catch (err) {
+    askOwn?.remove();
+    goalOwn?.remove();
     throw err;
   }
 }

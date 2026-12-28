@@ -453,6 +453,20 @@ def make_up_takes(s: MakeUpStep) -> Bool:
     case MakeUpMoot{}:
       False{}
 
+# Mirrors `makeUpTimerStillClaimed()` & `claimMatchesGeneration()` in src/shared/durable.ts
+# (M2 MC-2 / M2 MC-1): a claimed timer still authorizes starting/firing ONLY when its durable
+# status is still `TimerClaimed` AND its generation still matches the captured claim token.
+def make_up_timer_still_claimed(status: TimerStatus, gen_matches: Bool) -> Bool:
+  match status:
+    case TimerClaimed{}:
+      gen_matches
+    case TimerPending{}:
+      False{}
+    case TimerFired{}:
+      False{}
+    case TimerCancelled{}:
+      False{}
+
 # --- An automation waiting for the user, reminded ------------------------------
 
 def pause_reminder_sends(waiting_user: Bool, automation_on: Bool, reminder_on: Bool) -> Bool:
@@ -1068,3 +1082,78 @@ def prompt_fits_provider_cap(has_limit: Bool, exceeds_limit: Bool, multiple_mess
           True{}
         case True{}:
           action_handles_oversized(prompt_byte_action(True{}, True{}, multiple_messages))
+
+# --- Read-only background restart resume & manual Q&A retry -------------------
+
+type BackgroundResumeStep is Data:
+  BgResume{}
+  BgExhausted{}
+  BgUnavailable{}
+
+def bg_step_by_limit(under: Bool) -> BackgroundResumeStep:
+  match under:
+    case True{}:
+      BgResume{}
+    case False{}:
+      BgExhausted{}
+
+# Mirrors backgroundResumeStep() in src/shared/durable.ts:
+# used across Sidebar Ask-the-Lead, Project Ask-the-Lead, Side Follow-Up, and read-only brief/plan synthesis.
+def background_resume_step(
+  target_valid: Bool,
+  has_input: Bool,
+  provider_paused: Bool,
+  closing: Bool,
+  resumes: Nat,
+  limit: Nat
+) -> BackgroundResumeStep:
+  match target_valid:
+    case False{}:
+      BgUnavailable{}
+    case True{}:
+      match has_input:
+        case False{}:
+          BgUnavailable{}
+        case True{}:
+          match provider_paused:
+            case True{}:
+              BgUnavailable{}
+            case False{}:
+              match closing:
+                case True{}:
+                  BgUnavailable{}
+                case False{}:
+                  bg_step_by_limit(Nat.is_lt(resumes, limit))
+
+# Mirrors askRetryAllowed() in src/shared/durable.ts:
+# shared manual retry gate for Sidebar Ask-the-Lead, Project Ask-the-Lead, and Side Follow-Up.
+def ask_retry_allowed(
+  thread_exists: Bool,
+  same_owner: Bool,
+  target_is_agent: Bool,
+  target_retryable: Bool,
+  has_question: Bool,
+  thread_streaming: Bool,
+  provider_paused: Bool,
+  closing_or_deleting: Bool
+) -> Bool:
+  Bool.and(
+    thread_exists,
+    Bool.and(
+      same_owner,
+      Bool.and(
+        target_is_agent,
+        Bool.and(
+          target_retryable,
+          Bool.and(
+            has_question,
+            Bool.and(
+              Bool.not(thread_streaming),
+              Bool.and(Bool.not(provider_paused), Bool.not(closing_or_deleting))
+            )
+          )
+        )
+      )
+    )
+  )
+

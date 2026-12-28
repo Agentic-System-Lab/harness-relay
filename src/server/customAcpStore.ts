@@ -28,6 +28,7 @@ interface CustomAcpRow {
   default_effort: string;
   probe_json: string;
   warnings_acknowledged: number;
+  paused?: number;
   created_at: number;
   updated_at: number;
 }
@@ -79,6 +80,7 @@ function rowToView(r: CustomAcpRow): CustomAcpHarnessView {
     ...(r.default_effort ? { defaultEffort: r.default_effort } : {}),
     probe: parseProbe(r.probe_json),
     warningsAcknowledged: r.warnings_acknowledged !== 0,
+    ...(r.paused ? { paused: true } : {}),
     createdAt: r.created_at,
     updatedAt: r.updated_at,
   };
@@ -173,8 +175,8 @@ export class CustomAcpStore {
       .prepare(
         `INSERT INTO custom_acp_harnesses (
            id, name, bin, args_json, auth_mode, default_model, default_effort,
-           probe_json, warnings_acknowledged, created_at, updated_at
-         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+           probe_json, warnings_acknowledged, paused, created_at, updated_at
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT(id) DO UPDATE SET
            name = excluded.name,
            bin = excluded.bin,
@@ -184,6 +186,7 @@ export class CustomAcpStore {
            default_effort = excluded.default_effort,
            probe_json = excluded.probe_json,
            warnings_acknowledged = excluded.warnings_acknowledged,
+           paused = excluded.paused,
            updated_at = excluded.updated_at`,
       )
       .run(
@@ -196,6 +199,7 @@ export class CustomAcpStore {
         harness.defaultEffort ?? '',
         JSON.stringify(harness.probe),
         harness.warningsAcknowledged ? 1 : 0,
+        harness.paused ? 1 : 0,
         harness.createdAt,
         harness.updatedAt,
       );

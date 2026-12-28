@@ -89,6 +89,8 @@ export interface ApprovalRequest {
   command?: string;
   /** Allowing it runs the command outside the CLI's sandbox. */
   outsideSandbox?: boolean;
+  /** Path outside the sandbox that caused the CLI to ask for approval (e.g. Claude Code's `blocked_path`). */
+  blockedPath?: string;
   /**
    * Asked in a read-only conversation by an agent in Harness Relay's own sandbox, which keeps it from
    * writing whatever the answer: allowing it cannot lift read-only.
@@ -179,6 +181,11 @@ export interface RunOptions {
    */
   sandboxTerminal?: boolean;
   /**
+   * Optional loopback proxy base URL for first-party Codex OpenAI API-key turns (`openai_base_url`),
+   * set by the orchestrator when the loopback cost proxy is active.
+   */
+  codexOpenAiBaseUrl?: string;
+  /**
    * Whose state this run is, as a stable key from the orchestrator (`stateKeys`): one per member of a
    * conversation, and one each for the lead agent's runs for a conversation (designing, changing and
    * reviewing its team's work) and the group sorter's.
@@ -268,6 +275,11 @@ export const stateKeys = {
 export interface RunBackends {
   /** The API key of each API backend that has one. */
   apis: Partial<Record<ApiBackend, string>>;
+  /**
+   * Optional loopback proxy base URLs overriding the canonical API hosts for open agents' API
+   * backends (`openai`, `anthropic`, `xai`) during one turn (used by `LlmCostProxy`).
+   */
+  apiBaseUrls?: Partial<Record<ApiBackend, string>>;
   endpoints: RunEndpoint[];
   /**
    * The ids of endpoints deleted in Settings (and not added again): a Claude Code, Codex or Grok run

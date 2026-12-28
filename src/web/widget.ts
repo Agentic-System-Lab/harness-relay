@@ -24,7 +24,7 @@ export interface WidgetThemeTokens {
 }
 
 export const WIDGET_CSP =
-  "default-src 'none'; base-uri 'none'; form-action 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; media-src data: blob:";
+  "default-src 'none'; base-uri 'none'; form-action 'none'; frame-src 'none'; child-src 'none'; object-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; media-src data: blob:";
 
 /** Element or rectangular region selected inside an artifact for member annotation (never auto-sends). */
 export interface WidgetRegionSelection {
@@ -93,6 +93,11 @@ export function prepareWidgetHtml(
     `<meta http-equiv="Content-Security-Policy" content="${WIDGET_CSP}">` +
     `<style id="__relay_tokens">${cssVarBlock(tokens)}</style>` +
     `<script>(()=>{` +
+    // Block WebRTC ICE/STUN/TURN exfiltration (not governed by CSP default-src) and prevent recovering
+    // clean globals from about:blank subframes (including via window[0] / window.frames[0]).
+    `for(const k of ['RTCPeerConnection','webkitRTCPeerConnection','mozRTCPeerConnection','RTCSessionDescription','RTCIceCandidate','RTCDataChannel'])try{Object.defineProperty(window,k,{value:undefined,writable:false,configurable:false})}catch{}` +
+    `for(const P of [typeof HTMLIFrameElement!=='undefined'&&HTMLIFrameElement.prototype,typeof HTMLObjectElement!=='undefined'&&HTMLObjectElement.prototype]){if(!P)continue;for(const k of ['contentWindow','contentDocument'])try{Object.defineProperty(P,k,{get:()=>null,configurable:false})}catch{}}` +
+    `try{const blockedTag=t=>/^(iframe|frame|object|embed)$/i.test(String(t??''));const origCE=Document.prototype.createElement;Document.prototype.createElement=function(t,o){if(blockedTag(t))throw new DOMException('Subframes are disabled in isolated widgets','SecurityError');return origCE.call(this,t,o)};const origCENS=Document.prototype.createElementNS;Document.prototype.createElementNS=function(ns,t,o){if(blockedTag(t))throw new DOMException('Subframes are disabled in isolated widgets','SecurityError');return origCENS.call(this,ns,t,o)}}catch{}` +
     `const CH=${safeJson(channelId)};` +
     `const MAX=${UI_LIMITS.prefillMaxChars};` +
     // In-memory storage shim so scripts using localStorage/sessionStorage in an opaque origin never throw.
@@ -134,25 +139,35 @@ export function prepareWidgetHtml(
     `window.addEventListener('load',report);` +
     `})()</script>`;
 
-  // Strip any meta refresh redirects so untrusted markup cannot redirect the iframe.
+  // Strip any meta refresh redirects using a quoted-attribute-aware tag scan and numeric HTML-entity
+  // decoding so attributes like `<meta title=">" http-equiv="&#114;efresh" ...>` cannot evade the filter.
+  const decodeNumericEntities = (s: string) =>
+    s
+      .replace(/&#x([0-9a-f]+);?/gi, (_, h: string) => String.fromCodePoint(parseInt(h, 16) || 0))
+      .replace(/&#(\d+);?/g, (_, d: string) => String.fromCodePoint(parseInt(d, 10) || 0));
   const sanitized = rawHtml
     .replace(/^\uFEFF/, '')
     .trim()
-    .replace(/<meta\b[^>]*http-equiv\s*=\s*(?:"refresh"|'refresh'|refresh)[^>]*>/gi, '');
+    .replace(/<meta\b(?:[^>"']|"[^"]*"|'[^']*')*>/gi, (tag) =>
+      /\bhttp-equiv\s*=\s*(?:"[^"]*refresh[^"]*"|'[^']*refresh[^']*'|[^\s>]*refresh[^\s>]*)/i.test(decodeNumericEntities(tag)) ? '' : tag,
+    );
 
-  // Anchor document-start prefix strictly at index 0 (no comments or tags allowed before CSP)
-  // so comments like `<!-- <head> -->` or strings inside `<script>` can NEVER bypass CSP injection.
-  const headPrefix = /^(?:<!doctype\s+html[^>]*>\s*)?(?:<html(?:\s[^>]*)?>\s*)?<head(?:\s[^>]*)?>/i.exec(sanitized);
+  // Anchor document-start prefix strictly at index 0 with a strict attribute grammar forbidding `<`, `>`,
+  // and unclosed quotes so markup like `<head title='>'>` cannot swallow the injected CSP `<meta>` into
+  // an attribute value. Any non-conforming prefix falls through to the fresh `<!doctype html><html><head>` wrapper.
+  const SAFE_ATTRS = '(?:\\s+[a-zA-Z_:][\\w:.-]*(?:\\s*=\\s*(?:"[^"<>]*"|\'[^\'<>]*\'|[^\\s"\'=<>`]+))?)*\\s*';
+  const SAFE_DOCTYPE = '<!doctype\\s+html(?:\\s+[^<>\'"]*)?>';
+  const headPrefix = new RegExp(`^(?:${SAFE_DOCTYPE}\\s*)?(?:<html${SAFE_ATTRS}>\\s*)?<head${SAFE_ATTRS}>`, 'i').exec(sanitized);
   if (headPrefix) {
     const idx = headPrefix[0].length;
     return `${sanitized.slice(0, idx)}${injectedHead}${sanitized.slice(idx)}`;
   }
-  const htmlPrefix = /^(?:<!doctype\s+html[^>]*>\s*)?<html(?:\s[^>]*)?>/i.exec(sanitized);
+  const htmlPrefix = new RegExp(`^(?:${SAFE_DOCTYPE}\\s*)?<html${SAFE_ATTRS}>`, 'i').exec(sanitized);
   if (htmlPrefix) {
     const idx = htmlPrefix[0].length;
     return `${sanitized.slice(0, idx)}<head>${injectedHead}</head>${sanitized.slice(idx)}`;
   }
-  const doctype = /^<!doctype\s+html[^>]*>/i.exec(sanitized);
+  const doctype = new RegExp(`^${SAFE_DOCTYPE}`, 'i').exec(sanitized);
   if (doctype) {
     const rest = sanitized.slice(doctype[0].length);
     return `${doctype[0]}<html><head>${injectedHead}</head><body>${rest}</body></html>`;

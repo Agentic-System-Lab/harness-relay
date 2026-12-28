@@ -57,14 +57,39 @@ export function openPdf(data: Uint8Array): Promise<PDFDocumentProxy> {
 }
 
 /** Draws a page on a canvas `cssWidth` pixels wide (sharp on a high-density screen, at most twice). */
-export async function renderPage(doc: PDFDocumentProxy, pageNumber: number, canvas: HTMLCanvasElement, cssWidth: number): Promise<void> {
+export async function renderPage(
+  doc: PDFDocumentProxy,
+  pageNumber: number,
+  canvas: HTMLCanvasElement,
+  cssWidth: number,
+  signal?: AbortSignal,
+): Promise<void> {
+  if (signal?.aborted) return;
   const page = await doc.getPage(pageNumber);
+  if (signal?.aborted) return;
   const natural = page.getViewport({ scale: 1 });
   const ratio = Math.min(window.devicePixelRatio || 1, 2);
   const viewport = page.getViewport({ scale: (cssWidth / natural.width) * ratio });
   canvas.width = Math.floor(viewport.width);
   canvas.height = Math.floor(viewport.height);
-  await page.render({ canvas, viewport }).promise;
+  const task = page.render({ canvas, viewport });
+  const onAbort = () => task.cancel();
+  signal?.addEventListener('abort', onAbort, { once: true });
+  try {
+    await task.promise;
+  } finally {
+    signal?.removeEventListener('abort', onAbort);
+  }
+}
+
+/** Release pdf.js page caches for an offscreen page whose canvas has been cleared. */
+export async function cleanupPage(doc: PDFDocumentProxy, pageNumber: number): Promise<void> {
+  try {
+    const page = await doc.getPage(pageNumber);
+    page.cleanup();
+  } catch {
+    /* document already destroyed */
+  }
 }
 
 /** A page's size at scale 1, for the room its canvas takes before it is drawn. */
@@ -77,7 +102,9 @@ export async function pageSize(doc: PDFDocumentProxy, pageNumber: number): Promi
 export async function pdfFirstLines(data: Uint8Array, max = 3): Promise<string[]> {
   const doc = await openPdf(data);
   try {
-    const content = await (await doc.getPage(1)).getTextContent();
+    const page = await doc.getPage(1);
+    const content = await page.getTextContent();
+    page.cleanup();
     const pieces = content.items.flatMap((item) =>
       'str' in item
         ? [
@@ -98,8 +125,8 @@ export async function pdfFirstLines(data: Uint8Array, max = 3): Promise<string[]
 }
 
 /** A file's bytes through the app's download route (`url`), at most `maxBytes`. */
-export async function fileBytes(url: string, maxBytes: number): Promise<Uint8Array> {
-  const res = await fetch(url, { credentials: 'same-origin' });
+export async function fileBytes(url: string, maxBytes: number, signal?: AbortSignal): Promise<Uint8Array> {
+  const res = await fetch(url, { credentials: 'same-origin', signal });
   if (!res.ok) throw new Error(`${res.status}`);
   const size = Number(res.headers.get('content-length') ?? 0);
   if (size > maxBytes) {

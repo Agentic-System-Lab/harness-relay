@@ -2,6 +2,7 @@ import { useCallback, useEffect, useId, useMemo, useRef, useState, type MouseEve
 import {
   AGENT_LIMITS,
   LANGS,
+  LEAD_RUN_KINDS,
   MAX_ACCOUNT_LABEL,
   OPEN_PROVIDERS,
   PROVIDERS,
@@ -10,6 +11,7 @@ import {
   accountUsable,
   agentLimitValid,
   catalogFor,
+  customAcpSlug,
   cwdsOf,
   keyOnlyAccount,
   inheritedEffort,
@@ -26,6 +28,7 @@ import {
   type Lang,
   type LeadAgentSettings,
   type LeadNativeConfig,
+  type LeadRunKind,
   type LoginMethod,
   type LoginSessionView,
   type MemorySettings,
@@ -49,6 +52,9 @@ import {
   leadConfigurable,
   leadNativeCounts,
   leadUpdate,
+  routingDraftWith,
+  routingWithModel,
+  routingWithProvider,
   switchLeadNative,
   toggleLeadNative,
   type KeptLeadNative,
@@ -91,6 +97,7 @@ import {
   type SettingsEntry,
 } from '../settingsSearch';
 import { browserStorage, saveFocusReading } from '../focus';
+import { siteDocUrl } from '../siteDocs';
 import { avatarStorage, memberAvatarsPref, saveMemberAvatarsPref } from '../avatars';
 import { MemberAvatar } from './MemberAvatar';
 import { SettingsSearchField, SettingsSearchResults } from './SettingsSearch';
@@ -110,7 +117,7 @@ import {
 } from '../util';
 import { AccountPicker } from './AccountPicker';
 import { BackendsCard } from './BackendsSettings';
-import { CustomAcpSettings } from './CustomAcpSettings';
+import { CustomAcpMemberCard, CustomAcpSettings } from './CustomAcpSettings';
 import { LabsCard } from './LabsSettings';
 import { LimitsCard } from './LimitsSettings';
 import { LongTermMemorySection } from './LongTermMemory';
@@ -138,7 +145,9 @@ import { TemplateLibrary } from './TemplateLibrary';
 import { LibraryCategory, ToolsCard, useToolLibrary } from './ToolsSettings';
 import { VersionCard } from './VersionSettings';
 import { VoiceCard } from './VoiceSettings';
-import { CheckIcon, ChevronIcon } from './icons';
+import { TtsCard } from './TtsSettings';
+import { memberStaysInOverview } from '../../shared/memberPause';
+import { CheckIcon, ChevronIcon, PauseIcon, PlayIcon } from './icons';
 import { LogoSpinner } from './Logo';
 
 interface Props {
@@ -245,8 +254,9 @@ export function SettingsPage({
   const installs = useCliInstalls(() => void cliChanged());
   const ready = new Set<Provider>([
     ...PROVIDERS.filter((p) => memberReady(providers, installs.views, p)),
-    ...providers.filter((s) => isCustomAcpProvider(s.provider) && s.installed && s.auth.loggedIn).map((s) => s.provider),
+    ...providers.filter((s) => isCustomAcpProvider(s.provider) && s.installed && s.auth.loggedIn && !s.paused).map((s) => s.provider),
   ]);
+  const paused = new Set<Provider>(providers.filter((s) => s.paused).map((s) => s.provider));
   /** Whether the members not ready yet (and the model connections) show: "＋ Add a member" opened them. */
   // Open by default where nobody can start yet and where a link to the list arrives (the sidebar's ＋, the home
   // page's Add your first member); the user's own choice afterwards.
@@ -255,7 +265,7 @@ export function SettingsPage({
     if (section === 'overview') setAdding(true);
   }, [section]);
   // None ready (a fresh installation): the choices show at once, once the statuses came.
-  const noneReady = providers.length > 0 && ready.size === 0;
+  const noneReady = providers.length > 0 && ready.size === 0 && paused.size === 0;
   const addOpen = adding ?? noneReady;
 
   // Settings' search: while it has words, the settings that match show in place of the category. A result
@@ -376,6 +386,32 @@ export function SettingsPage({
     await Promise.all([cliChanged(), installs.refresh()]);
   }, [cliChanged, installs.refresh]);
 
+  const [pauseBusy, setPauseBusy] = useState<Provider | null>(null);
+  const togglePause = useCallback(
+    async (provider: Provider, nextPaused: boolean) => {
+      setPauseBusy(provider);
+      setMsg({ text: '' });
+      try {
+        if (isCustomAcpProvider(provider)) {
+          const slug = customAcpSlug(provider);
+          if (slug) {
+            const res = await api.customAcpUpdate(slug, { paused: nextPaused });
+            setSettings((prev) => (prev ? { ...prev, customAcp: res.harnesses } : prev));
+          }
+        } else {
+          const view = await api.updateProvider(provider, { paused: nextPaused });
+          setSettings(view);
+        }
+        await cliChanged();
+      } catch (e) {
+        setMsg({ text: (e as Error).message, error: true });
+      } finally {
+        setPauseBusy(null);
+      }
+    },
+    [cliChanged],
+  );
+
   // The CLIs' status, and whether there is a new version (the desktop app asks GitHub now).
   const refresh = async () => {
     setRefreshing(true);
@@ -407,19 +443,19 @@ export function SettingsPage({
   };
 
   /**
-   * A member's card: always while ready; the others once "＋ Add a member" opened them, or a link leads there.
-   * A card that was ready, or that a link led to, stays while Settings is open, so that it never goes from
+   * A member's card: always while ready or paused; the others once "＋ Add a member" opened them, or a link leads there.
+   * A card that was ready, paused, or that a link led to, stays while Settings is open, so that it never goes from
    * under the reader (a wrong executable path, a sign-out: its card says why); those ＋ Add a member listed go
    * again when it closes.
    */
-  const shownBefore = useRef(new Set<BuiltinProvider>());
-  const shown = (p: BuiltinProvider) => {
-    if (ready.has(p) || section === p) shownBefore.current.add(p);
+  const shownBefore = useRef(new Set<Provider>());
+  const shown = (p: Provider) => {
+    if (memberStaysInOverview({ ready: ready.has(p), paused: paused.has(p) }) || section === p) shownBefore.current.add(p);
     return addOpen || shownBefore.current.has(p);
   };
-  /** Lead member card: hidden while no member is ready yet (unless linked directly), kept once shown. */
+  /** Lead member card: hidden while no member is ready or paused yet (unless linked directly), kept once shown. */
   const leadShownBefore = useRef(false);
-  const leadShown = leadCardShown(ready.size, section, leadShownBefore.current);
+  const leadShown = leadCardShown(ready.size + paused.size, section, leadShownBefore.current);
   if (leadShown) leadShownBefore.current = true;
   const tools = useToolLibrary();
 
@@ -442,7 +478,7 @@ export function SettingsPage({
   }, []);
 
   // The settings that match the search, of those the page shows now.
-  const entries = useMemo(() => settingsEntries(t), [t]);
+  const entries = useMemo(() => settingsEntries(t, settings?.customAcp), [t, settings?.customAcp]);
   const envShown = Boolean(settings?.providers.some((p) => !isOpenProvider(p.provider) && p.environment));
   const hits = useMemo(
     () => searchSettings(entries, query).filter((entry) => entryShown(entry, { settings: loaded, env: envShown })),
@@ -551,6 +587,9 @@ export function SettingsPage({
                 providers={providers}
                 installs={installs.views}
                 ready={ready}
+                paused={paused}
+                pauseBusy={pauseBusy}
+                onTogglePause={togglePause}
                 adding={addOpen}
                 onAdd={() => setAdding(!addOpen)}
                 offerKitSetup={offerKitSetup}
@@ -561,6 +600,7 @@ export function SettingsPage({
               {settings && leadShown && (
                 <LeadCard
                   lead={settings.lead}
+                  leadByKind={settings.leadByKind}
                   chatTitles={settings.chatTitles}
                   focusReading={settings.focusReading}
                   providers={providers}
@@ -579,6 +619,8 @@ export function SettingsPage({
                     catalog={catalog.filter((x) => x.provider === p)}
                     settings={settings?.providers.find((x) => x.provider === p)}
                     install={installs.views.find((x) => x.provider === p)}
+                    pauseBusy={pauseBusy === p}
+                    onTogglePause={(next) => togglePause(p, next)}
                     onInstallView={installs.update}
                     onCliChanged={cardChanged}
                     onSettings={setSettings}
@@ -595,6 +637,8 @@ export function SettingsPage({
                     catalog={catalog.find((x) => x.provider === p)}
                     settings={settings?.providers.find((x) => x.provider === p)}
                     install={installs.views.find((x) => x.provider === p)}
+                    pauseBusy={pauseBusy === p}
+                    onTogglePause={(next) => togglePause(p, next)}
                     onInstallView={installs.update}
                     onCliChanged={cardChanged}
                     onSettings={setSettings}
@@ -602,13 +646,35 @@ export function SettingsPage({
                     onDefaults={() => refreshProviders()}
                   />
                 ))}
+                {(settings?.customAcp ?? []).map((h) => (
+                  <CustomAcpMemberCard
+                    key={h.id}
+                    hidden={!shown(h.provider)}
+                    harness={h}
+                    status={providers.find((x) => x.provider === h.provider)}
+                    catalog={catalog.find((x) => x.provider === h.provider)}
+                    pauseBusy={pauseBusy === h.provider}
+                    onTogglePause={(next) => togglePause(h.provider, next)}
+                    onHarnesses={(harnesses) => {
+                      setSettings((prev) => (prev ? { ...prev, customAcp: harnesses } : prev));
+                      void tools.reloadTools();
+                    }}
+                    onChanged={() => {
+                      void api.getSettings().then(setSettings, () => undefined);
+                      void tools.reloadTools();
+                      void cliChanged();
+                    }}
+                    onDefaults={() => refreshProviders()}
+                  />
+                ))}
               </div>
-              {/* User-connected custom ACP harnesses: hidden while Available members is still loading. */}
-              <div hidden={providers.length === 0 || (!addOpen && section !== 'custom-acp' && !settings?.customAcp?.length)}>
+              {/* Connect a new custom ACP harness: alongside other unadded members when "+ Add a member" is open or linked directly. */}
+              <div hidden={providers.length === 0 || (!addOpen && section !== 'custom-acp')}>
                 <CustomAcpSettings
                   harnesses={settings?.customAcp ?? []}
                   onChanged={() => {
                     void api.getSettings().then(setSettings, () => undefined);
+                    void tools.reloadTools();
                     void cliChanged();
                   }}
                 />
@@ -632,6 +698,7 @@ export function SettingsPage({
               <AccountSignInProvider>
                 <RecommendedTools
                   lib={tools.lib}
+                  customHarnesses={settings?.customAcp ?? []}
                   onLibraryChanged={tools.setLib}
                   autoExpand={section === 'apps' && !item}
                   onboarding={offerKitSetup}
@@ -645,7 +712,13 @@ export function SettingsPage({
             </CategoryPanel>
 
             <CategoryPanel category="notifications" shown={shownCategory}>
-              <NotificationsCard />
+              <NotificationsCard
+                quietRuns={settings?.quietRuns}
+                onQuietRuns={async (on) => {
+                  const view = await api.updateSettings({ quietRuns: on });
+                  setSettings(view);
+                }}
+              />
               <HomeScreenGuide phone={browsers.phone} />
             </CategoryPanel>
 
@@ -733,6 +806,7 @@ export function SettingsPage({
               </section>
 
               <VoiceCard refreshKey={backendsTick} active={category === 'advanced'} />
+              <TtsCard refreshKey={backendsTick} active={category === 'advanced'} />
 
               <SandboxSetupCard />
               <LimitsCard />
@@ -813,6 +887,9 @@ function MembersOverview({
   providers,
   installs,
   ready,
+  paused,
+  pauseBusy,
+  onTogglePause,
   adding,
   onAdd,
   offerKitSetup,
@@ -823,6 +900,9 @@ function MembersOverview({
   providers: ProviderStatus[];
   installs: CliInstallView[];
   ready: Set<Provider>;
+  paused: Set<Provider>;
+  pauseBusy: Provider | null;
+  onTogglePause: (provider: Provider, nextPaused: boolean) => Promise<void>;
   adding: boolean;
   onAdd: () => void;
   offerKitSetup?: boolean;
@@ -867,16 +947,22 @@ function MembersOverview({
       update: cliUpdate(status, install),
     };
   });
-  const readyStates = states.filter(({ provider }) => ready.has(provider));
+  const addedStates = states.filter(({ provider }) => memberStaysInOverview({ ready: ready.has(provider), paused: paused.has(provider) }));
   const customStatuses = providers.filter((s) => isCustomAcpProvider(s.provider));
-  const readyCustom = customStatuses.filter((s) => ready.has(s.provider));
-  const notReadyCustom = customStatuses.filter((s) => !ready.has(s.provider));
+  const addedCustom = customStatuses.filter((s) => memberStaysInOverview({ ready: ready.has(s.provider), paused: paused.has(s.provider) }));
+  const notReadyCustom = customStatuses.filter(
+    (s) => !memberStaysInOverview({ ready: ready.has(s.provider), paused: paused.has(s.provider) }),
+  );
   const readyNames = [
-    ...readyStates.map(({ provider }) => PROVIDER_LABEL[provider]),
-    ...readyCustom.map((s) => s.customAcp?.name || providerLabel(s.provider)),
+    ...states.filter(({ provider }) => ready.has(provider)).map(({ provider }) => PROVIDER_LABEL[provider]),
+    ...customStatuses.filter((s) => ready.has(s.provider)).map((s) => s.customAcp?.name || providerLabel(s.provider)),
+  ];
+  const pausedNames = [
+    ...states.filter(({ provider }) => paused.has(provider)).map(({ provider }) => PROVIDER_LABEL[provider]),
+    ...customStatuses.filter((s) => paused.has(s.provider)).map((s) => s.customAcp?.name || providerLabel(s.provider)),
   ];
   const others = states
-    .filter(({ provider }) => !ready.has(provider))
+    .filter(({ provider }) => !memberStaysInOverview({ ready: ready.has(provider), paused: paused.has(provider) }))
     .sort((left, right) => Number(!!right.installed) - Number(!!left.installed));
   const checking = !providers.length;
   const go = (target: SettingsSection) => (e: React.MouseEvent) => {
@@ -905,54 +991,115 @@ function MembersOverview({
         <p className="muted small" role="status">
           {t.settings.checking}
         </p>
+      ) : readyNames.length && pausedNames.length ? (
+        <p className="muted small" role="status">
+          {a.canStartWithPaused(readyNames.join(t.common.listSeparator), pausedNames.join(t.common.listSeparator))}
+        </p>
       ) : readyNames.length ? (
         <p className="muted small" role="status">
           {a.canStart(readyNames.join(t.common.listSeparator))}
+        </p>
+      ) : pausedNames.length ? (
+        <p className="muted small" role="status">
+          {a.allPaused(pausedNames.join(t.common.listSeparator))}
         </p>
       ) : (
         <p className="muted small" role="status">
           {a.empty}
         </p>
       )}
-      {readyNames.length > 0 && (
+      {addedStates.length + addedCustom.length > 0 && (
         <ul className="settings-member-list">
-          {readyStates.map(({ provider, state, update }) => (
-            <li key={provider} style={{ ['--accent' as string]: PROVIDER_COLOR[provider] }}>
-              <a href={settingsHref(provider)} onClick={go(provider)} className="settings-member-row">
-                {avatarsOn ? (
-                  <MemberAvatar provider={provider} name={PROVIDER_LABEL[provider]} outfit="default" size="sm" forceShow />
-                ) : (
-                  <i style={{ background: PROVIDER_COLOR[provider] }} aria-hidden="true" />
-                )}
-                <span className="settings-member-name">
-                  {PROVIDER_LABEL[provider]}
-                  {update?.to && <small>{a.updateAvailable(update.to)}</small>}
-                </span>
-                <span className="settings-member-state">
-                  <CheckIcon size={13} />
-                  {state.kind === 'ready' && state.account ? a.readyAccount(accountName(state.account, t)) : a.ready}
-                </span>
-                <ChevronIcon size={15} />
-              </a>
-            </li>
-          ))}
-          {readyCustom.map((s) => {
-            const label = s.customAcp?.name || providerLabel(s.provider);
+          {addedStates.map(({ provider, state, update }) => {
+            const isPaused = paused.has(provider);
+            const label = PROVIDER_LABEL[provider];
             return (
-              <li key={s.provider} style={{ ['--accent' as string]: providerColor(s.provider) }}>
-                <a href={settingsHref('custom-acp')} onClick={go('custom-acp')} className="settings-member-row">
+              <li
+                key={provider}
+                className={`settings-member-item${isPaused ? ' paused' : ''}`}
+                style={{ ['--accent' as string]: PROVIDER_COLOR[provider] }}
+              >
+                <a href={settingsHref(provider)} onClick={go(provider)} className="settings-member-row settings-member-link">
+                  {avatarsOn ? (
+                    <MemberAvatar provider={provider} name={label} outfit="default" size="sm" forceShow />
+                  ) : (
+                    <i style={{ background: PROVIDER_COLOR[provider] }} aria-hidden="true" />
+                  )}
+                  <span className="settings-member-name">
+                    {label}
+                    {update?.to && <small>{a.updateAvailable(update.to)}</small>}
+                  </span>
+                  <span className={`settings-member-state${isPaused ? ' paused' : ''}`}>
+                    {isPaused ? (
+                      <>
+                        <PauseIcon size={13} />
+                        {a.paused}
+                      </>
+                    ) : (
+                      <>
+                        <CheckIcon size={13} />
+                        {state.kind === 'ready' && state.account ? a.readyAccount(accountName(state.account, t)) : a.ready}
+                      </>
+                    )}
+                  </span>
+                  <ChevronIcon size={15} />
+                </a>
+                <button
+                  type="button"
+                  className="ghost small-button member-pause-btn"
+                  disabled={pauseBusy === provider}
+                  aria-label={isPaused ? a.resumeMember(label) : a.pauseMember(label)}
+                  title={isPaused ? a.resumeMember(label) : a.pauseMember(label)}
+                  onClick={() => void onTogglePause(provider, !isPaused)}
+                >
+                  {isPaused ? <PlayIcon size={13} /> : <PauseIcon size={13} />}
+                  <span>{isPaused ? a.resume : a.pause}</span>
+                </button>
+              </li>
+            );
+          })}
+          {addedCustom.map((s) => {
+            const label = s.customAcp?.name || providerLabel(s.provider);
+            const isPaused = paused.has(s.provider);
+            return (
+              <li
+                key={s.provider}
+                className={`settings-member-item${isPaused ? ' paused' : ''}`}
+                style={{ ['--accent' as string]: providerColor(s.provider) }}
+              >
+                <a href={settingsHref(s.provider)} onClick={go(s.provider)} className="settings-member-row settings-member-link">
                   {avatarsOn ? (
                     <MemberAvatar provider={s.provider} name={label} outfit="default" size="sm" forceShow />
                   ) : (
                     <i style={{ background: providerColor(s.provider) }} aria-hidden="true" />
                   )}
                   <span className="settings-member-name">{label}</span>
-                  <span className="settings-member-state">
-                    <CheckIcon size={13} />
-                    {a.ready}
+                  <span className={`settings-member-state${isPaused ? ' paused' : ''}`}>
+                    {isPaused ? (
+                      <>
+                        <PauseIcon size={13} />
+                        {a.paused}
+                      </>
+                    ) : (
+                      <>
+                        <CheckIcon size={13} />
+                        {a.ready}
+                      </>
+                    )}
                   </span>
                   <ChevronIcon size={15} />
                 </a>
+                <button
+                  type="button"
+                  className="ghost small-button member-pause-btn"
+                  disabled={pauseBusy === s.provider}
+                  aria-label={isPaused ? a.resumeMember(label) : a.pauseMember(label)}
+                  title={isPaused ? a.resumeMember(label) : a.pauseMember(label)}
+                  onClick={() => void onTogglePause(s.provider, !isPaused)}
+                >
+                  {isPaused ? <PlayIcon size={13} /> : <PauseIcon size={13} />}
+                  <span>{isPaused ? a.resume : a.pause}</span>
+                </button>
               </li>
             );
           })}
@@ -1010,7 +1157,7 @@ function MembersOverview({
               {notReadyCustom.map((s) => {
                 const label = s.customAcp?.name || providerLabel(s.provider);
                 const needsBackend = s.installed && s.customAcp?.authMode === 'backend' && !s.auth.loggedIn;
-                const target: SettingsSection = needsBackend ? 'backends' : 'custom-acp';
+                const target: SettingsSection = needsBackend ? 'backends' : s.provider;
                 const reason = !s.installed ? a.executable : needsBackend ? a.backend : a.unknown;
                 return (
                   <li key={s.provider} className="settings-member-row" style={{ ['--accent' as string]: providerColor(s.provider) }}>
@@ -1063,6 +1210,79 @@ function MembersOverview({
   );
 }
 
+const CUSTOM_ROUTING_MODEL = '__custom__';
+
+/** Compact model dropdown for a single per-task lead routing row, populated from the selected member's catalog. */
+function LeadRoutingModelSelect({
+  label,
+  provider,
+  catalog,
+  model,
+  onChange,
+}: {
+  label: string;
+  provider: Provider | '';
+  catalog?: ProviderModels;
+  model: string;
+  onChange: (model: string) => void;
+}) {
+  const t = useT();
+  const [customMode, setCustomMode] = useState(false);
+
+  if (!provider) {
+    return (
+      <select aria-label={`${label} ${t.models.model}`} disabled value="">
+        <option value="">{t.longTerm.routingModelPlaceholder}</option>
+      </select>
+    );
+  }
+
+  const models = catalog?.models ?? [];
+  const own = models.filter((m) => !m.endpoint);
+  const onEndpoints = models.filter((m) => m.endpoint);
+  const option = (m: (typeof models)[number]) => (
+    <option key={m.id} value={m.id}>
+      {(m.label && m.label !== m.id ? `${m.label} (${m.id})` : m.id) + (m.latest ? ` · ${t.models.latest}` : '')}
+    </option>
+  );
+  const known = !model || models.some((m) => m.id === model);
+  const custom = customMode || !known;
+
+  return (
+    <div className="lead-routing-model">
+      <select
+        aria-label={`${label} ${t.models.model}`}
+        value={custom ? CUSTOM_ROUTING_MODEL : model}
+        onChange={(e) => {
+          const v = e.target.value;
+          if (v === CUSTOM_ROUTING_MODEL) {
+            setCustomMode(true);
+            return;
+          }
+          setCustomMode(false);
+          onChange(v);
+        }}
+      >
+        <option value="">{inheritModelLabel(catalog, provider, t)}</option>
+        {own.map(option)}
+        {onEndpoints.length > 0 && <optgroup label={t.models.endpointModels}>{onEndpoints.map(option)}</optgroup>}
+        <option value={CUSTOM_ROUTING_MODEL}>{t.models.custom}</option>
+      </select>
+      {custom && (
+        <input
+          type="text"
+          aria-label={`${label} ${t.models.custom}`}
+          value={model}
+          placeholder={t.models.modelIdPlaceholder}
+          autoFocus={customMode && !model}
+          onChange={(e) => onChange(e.target.value.trim())}
+          spellCheck={false}
+        />
+      )}
+    </div>
+  );
+}
+
 /**
  * The agent that designs the team in auto-team conversations, and what it does besides, each on unless turned off
  * here, a folded row each: naming new chats (`ChatTitlesSection`), long-term memory (`LongTermMemorySection`),
@@ -1071,6 +1291,7 @@ function MembersOverview({
  */
 function LeadCard({
   lead: saved,
+  leadByKind: savedLeadByKind,
   chatTitles,
   focusReading,
   providers,
@@ -1079,6 +1300,7 @@ function LeadCard({
   onSettings,
 }: {
   lead: LeadAgentSettings;
+  leadByKind?: Partial<Record<LeadRunKind, LeadAgentSettings>>;
   /** Whether the lead agent names new chats, as saved (its row's draft until the card's Save). */
   chatTitles: boolean;
   /** Whether chats open in focus reading, as saved (its row's draft until the card's Save). */
@@ -1088,8 +1310,11 @@ function LeadCard({
   catalog: ProviderModels[];
   onSettings: (s: SettingsView) => void;
 }) {
-  const t = useT();
+  const { lang, t } = useI18n();
   const [lead, setLead] = useState<LeadAgentSettings>(saved);
+  const [routingDraft, setRoutingDraft] = useState<Partial<Record<LeadRunKind, LeadAgentSettings | null>>>({});
+  const savedRoutingKey = JSON.stringify(savedLeadByKind ?? null);
+  useEffect(() => setRoutingDraft({}), [savedRoutingKey]);
   // A failed save is shown as an error, so it cannot pass for "saved".
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -1122,7 +1347,14 @@ function LeadCard({
     (lead.effort ?? '') === (saved.effort ?? '') &&
     (lead.account ?? '') === (saved.account ?? '') &&
     sameLeadNative(lead.native, saved.native);
-  const unchanged = leadUnchanged && titles === chatTitles && focus === focusReading && !changes(memoryDraft) && !changes(suggestionsDraft);
+  const routingChanged = Object.keys(routingDraft).length > 0;
+  const unchanged =
+    leadUnchanged &&
+    !routingChanged &&
+    titles === chatTitles &&
+    focus === focusReading &&
+    !changes(memoryDraft) &&
+    !changes(suggestionsDraft);
 
   const [savedShown, flashSaved] = useSavedNote();
 
@@ -1131,14 +1363,16 @@ function LeadCard({
     setBusy(true);
     setError('');
     try {
-      if (!leadUnchanged || titles !== chatTitles || focus !== focusReading) {
+      if (!leadUnchanged || routingChanged || titles !== chatTitles || focus !== focusReading) {
         const view = await api.updateSettings({
           ...(leadUnchanged ? {} : { lead: leadUpdate(lead) }),
+          ...(routingChanged ? { leadByKind: routingDraft } : {}),
           ...(titles !== chatTitles ? { chatTitles: titles } : {}),
           ...(focus !== focusReading ? { focusReading: focus } : {}),
         });
         // The next chat this browser opens opens as it will stay (`focusReading()`).
         saveFocusReading(browserStorage(), view.focusReading);
+        setRoutingDraft({});
         onSettings(view);
       }
       // A draft changed again while it was saved stays, to be saved next.
@@ -1162,7 +1396,7 @@ function LeadCard({
 
   const customProviders = providers.filter((p) => isCustomAcpProvider(p.provider));
   const leadName = providerLabel(lead.provider, providers);
-  const leadSection = isBuiltinProvider(lead.provider) ? lead.provider : ('custom-acp' as const);
+  const leadSection: SettingsSection = lead.provider;
   return (
     <section className="card" id={sectionId('lead')} style={{ ['--accent' as string]: providerColor(lead.provider) }}>
       <SectionTitle section="lead">✦ {t.settings.lead}</SectionTitle>
@@ -1171,6 +1405,7 @@ function LeadCard({
         value={lead.provider}
         label={t.settings.lead}
         customProviders={customProviders}
+        providers={providers}
         onPick={(p) => {
           const own = switchLeadNative(keptNative.current, lead.provider, lead.native, p);
           keptNative.current = own.kept;
@@ -1194,8 +1429,15 @@ function LeadCard({
       />
       {status && accountState(status, lead.account) !== 'ok' && (
         <p className="warn-line">
-          {/* Not installed: its card (the executable path). An open agent without a backend: API Key. Else: sign in. */}
-          {!status.installed ? (
+          {/* Paused: its card (resume). Not installed: its card (the executable path). An open agent without a backend: API Key. Else: sign in. */}
+          {status.paused ? (
+            <>
+              {t.settings.leadPaused(leadName)}{' '}
+              <a href={settingsHref(lead.provider)} onClick={() => scrollToSection(leadSection)}>
+                {t.settings.goCard(leadName)}
+              </a>
+            </>
+          ) : !status.installed ? (
             <>
               {status.tooOld ? t.settings.leadTooOld(leadName, status.tooOld) : t.settings.leadNotInstalled(leadName)}{' '}
               <a href={settingsHref(lead.provider)} onClick={() => scrollToSection(leadSection)}>
@@ -1232,6 +1474,57 @@ function LeadCard({
             saved={saved.provider === lead.provider ? saved.native : undefined}
             onChange={(native) => setLead({ ...lead, native })}
           />
+        </LibraryCategory>
+        <LibraryCategory id={LEAD_ROWS.routing} title={t.longTerm.routingTitle} hint={t.longTerm.routingSummary}>
+          <div className="lead-routing-section">
+            <p className="muted small">
+              {t.longTerm.routingHint}{' '}
+              <a href={siteDocUrl(lang, 'leadModelRouting')} target="_blank" rel="noreferrer">
+                {t.longTerm.routingDocsLink}
+              </a>
+            </p>
+            <div className="lead-routing-list">
+              {LEAD_RUN_KINDS.map((kind) => {
+                const eff = kind in routingDraft ? routingDraft[kind] : savedLeadByKind?.[kind];
+                const curProvider = eff?.provider ?? '';
+                const curModel = eff?.model ?? '';
+                const kindLabel = t.longTerm.routingKindLabels[kind] ?? kind;
+                const rowCatalog = curProvider ? catalogFor(catalog, curProvider, eff?.account) : undefined;
+                const available = providers.filter((p) => accountState(p, undefined) === 'ok' || p.provider === curProvider);
+                return (
+                  <div key={kind} className="lead-routing-row">
+                    <span className="small lead-routing-label">{kindLabel}</span>
+                    <select
+                      aria-label={`${kindLabel} ${t.longTerm.routingMemberLabel}`}
+                      value={curProvider}
+                      onChange={(e) => {
+                        const nextP = e.target.value as Provider | '';
+                        setRoutingDraft((d) => routingDraftWith(savedLeadByKind, d, kind, routingWithProvider(eff, nextP)));
+                      }}
+                    >
+                      <option value="">{t.longTerm.routingInherit}</option>
+                      {available.map((p) => (
+                        <option key={p.provider} value={p.provider}>
+                          {providerLabel(p.provider, providers)}
+                        </option>
+                      ))}
+                    </select>
+                    <LeadRoutingModelSelect
+                      key={`${kind}|${curProvider}|${eff?.account ?? ''}`}
+                      label={kindLabel}
+                      provider={curProvider}
+                      catalog={rowCatalog}
+                      model={curModel}
+                      onChange={(model) => {
+                        if (!curProvider) return;
+                        setRoutingDraft((d) => routingDraftWith(savedLeadByKind, d, kind, routingWithModel(eff, model)));
+                      }}
+                    />
+                  </div>
+                );
+              })}
+            </div>
+          </div>
         </LibraryCategory>
         <LibraryCategory id={LEAD_ROWS.chatTitles} title={t.settings.chatTitles} hint={t.settings.chatTitlesSummary}>
           <ChatTitlesSection on={titles} onChange={setTitles} />
@@ -1385,13 +1678,14 @@ function LeadAgentConfigSection({
 }
 
 function statusPill(
-  s: (Pick<ProviderStatus, 'installed' | 'tooOld' | 'auth' | 'usingStoredApiKey'> & { provider?: Provider }) | undefined,
+  s: (Pick<ProviderStatus, 'installed' | 'tooOld' | 'auth' | 'usingStoredApiKey'> & { provider?: Provider; paused?: boolean }) | undefined,
   t: Messages,
 ): { text: string; cls: string } {
   const p = t.settings.pill;
   if (!s) return { text: p.checking, cls: '' };
   if (s.tooOld) return { text: p.tooOld, cls: 'warn' };
   if (!s.installed) return { text: p.notInstalled, cls: 'off' };
+  if (s.paused) return { text: p.paused, cls: 'paused' };
   // An open agent has no sign-in: it is ready once a model backend is set up (and its adapter is done).
   if (s.provider && isOpenProvider(s.provider))
     return s.auth.loggedIn ? { text: p.openReady, cls: 'ok' } : { text: p.openNotReady, cls: 'warn' };
@@ -1449,6 +1743,8 @@ function ProviderCard({
   catalog,
   settings,
   install,
+  pauseBusy,
+  onTogglePause,
   onInstallView,
   onCliChanged,
   onSettings,
@@ -1461,6 +1757,8 @@ function ProviderCard({
   /** This CLI's models, one entry per account (`catalogFor`). */
   catalog: ProviderModels[];
   settings?: ProviderSettingsView;
+  pauseBusy: boolean;
+  onTogglePause: (nextPaused: boolean) => Promise<void>;
   onSettings: (s: SettingsView) => void;
   onRefresh: () => Promise<void>;
   /** An account's defaults changed: the models again, without asking the CLIs again. */
@@ -1479,6 +1777,9 @@ function ProviderCard({
   // Just installed from here, its status still being checked again: not "not installed".
   const checking = statusBeforeInstall(status, install);
   const pill = statusPill(checking ? undefined : status, t);
+  const isPaused = Boolean(status?.paused ?? settings?.paused);
+  const canPause =
+    isPaused || Boolean(status?.installed && (status.usingStoredApiKey || status.auth.loggedIn || status.accounts.some(accountUsable)));
 
   // Method labels come from the server in the UI language.
   useEffect(() => {
@@ -1527,7 +1828,7 @@ function ProviderCard({
 
   return (
     <section
-      className="card provider-card"
+      className={`card provider-card${isPaused ? ' paused' : ''}`}
       id={sectionId(provider)}
       hidden={hidden}
       style={{ ['--accent' as string]: PROVIDER_COLOR[provider] }}
@@ -1535,11 +1836,35 @@ function ProviderCard({
       <header className="provider-head">
         <span className="provider-swatch" />
         <SectionTitle section={provider}>{PROVIDER_LABEL[provider]}</SectionTitle>
-        {/* Each account says how it is signed in, in its own block; here only whether the CLI is there. */}
-        {!status?.installed && <span className={`pill ${pill.cls}`}>{pill.text}</span>}
+        {/* Each account says how it is signed in, in its own block; here only whether the CLI is there or paused. */}
+        {(!status?.installed || isPaused) && <span className={`pill ${pill.cls}`}>{pill.text}</span>}
         {/* A CLI that is not installed is explained once, in the line below. */}
         {(status?.installed || status?.tooOld) && status.version && <span className="muted small">v{status.version}</span>}
+        {canPause && (
+          <div className="provider-head-actions">
+            <button
+              type="button"
+              className="ghost small-button member-pause-btn"
+              disabled={pauseBusy || busy}
+              aria-label={
+                isPaused
+                  ? t.settings.assistants.resumeMember(PROVIDER_LABEL[provider])
+                  : t.settings.assistants.pauseMember(PROVIDER_LABEL[provider])
+              }
+              title={
+                isPaused
+                  ? t.settings.assistants.resumeMember(PROVIDER_LABEL[provider])
+                  : t.settings.assistants.pauseMember(PROVIDER_LABEL[provider])
+              }
+              onClick={() => void onTogglePause(!isPaused)}
+            >
+              {isPaused ? <PlayIcon size={13} /> : <PauseIcon size={13} />}
+              <span>{isPaused ? t.settings.assistants.resume : t.settings.assistants.pause}</span>
+            </button>
+          </div>
+        )}
       </header>
+      {isPaused && <p className="muted small paused-member-note">{t.settings.assistants.pausedHint}</p>}
 
       <CliProblemLine provider={provider} status={status} install={install} checking={checking} />
       <CliInstall provider={provider} status={status} view={install} onView={onInstallView} onChanged={onCliChanged} />
@@ -2107,6 +2432,8 @@ function OpenAgentCard({
   catalog,
   settings,
   install,
+  pauseBusy,
+  onTogglePause,
   onInstallView,
   onCliChanged,
   onSettings,
@@ -2118,6 +2445,8 @@ function OpenAgentCard({
   status?: ProviderStatus;
   catalog?: ProviderModels;
   settings?: ProviderSettingsView;
+  pauseBusy: boolean;
+  onTogglePause: (nextPaused: boolean) => Promise<void>;
   onSettings: (s: SettingsView) => void;
   onRefresh: () => Promise<void>;
   onDefaults: () => Promise<void>;
@@ -2133,6 +2462,8 @@ function OpenAgentCard({
   const checking = statusBeforeInstall(status, install);
   const pill = statusPill(checking ? undefined : status, t);
   const label = providerLabel(provider);
+  const isPaused = Boolean(status?.paused ?? settings?.paused);
+  const canPause = isPaused || Boolean(status?.installed && status.auth.loggedIn);
   // An open agent has its default account only (no sign-in): its defaults and what it leaves out are that account's.
   const account = settings?.accounts[0];
 
@@ -2173,7 +2504,7 @@ function OpenAgentCard({
 
   return (
     <section
-      className="card provider-card"
+      className={`card provider-card${isPaused ? ' paused' : ''}`}
       id={sectionId(provider)}
       hidden={hidden}
       style={{ ['--accent' as string]: PROVIDER_COLOR[provider] }}
@@ -2186,7 +2517,23 @@ function OpenAgentCard({
           {status?.version && `v${status.version}`}
           {status?.installed && status.auth.detail && ` · ${status.auth.detail}`}
         </span>
+        {canPause && (
+          <div className="provider-head-actions">
+            <button
+              type="button"
+              className="ghost small-button member-pause-btn"
+              disabled={pauseBusy || busy}
+              aria-label={isPaused ? t.settings.assistants.resumeMember(label) : t.settings.assistants.pauseMember(label)}
+              title={isPaused ? t.settings.assistants.resumeMember(label) : t.settings.assistants.pauseMember(label)}
+              onClick={() => void onTogglePause(!isPaused)}
+            >
+              {isPaused ? <PlayIcon size={13} /> : <PauseIcon size={13} />}
+              <span>{isPaused ? t.settings.assistants.resume : t.settings.assistants.pause}</span>
+            </button>
+          </div>
+        )}
       </header>
+      {isPaused && <p className="muted small paused-member-note">{t.settings.assistants.pausedHint}</p>}
 
       <CliProblemLine provider={provider} status={status} install={install} checking={checking} />
       <CliInstall provider={provider} status={status} view={install} onView={onInstallView} onChanged={onCliChanged} />

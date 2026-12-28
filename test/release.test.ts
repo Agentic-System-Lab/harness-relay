@@ -1742,7 +1742,7 @@ describe('the release workflow', () => {
     expect(version).not.toMatch(/^ {4}needs:/m);
     expect(version).toContain('run: node scripts/release.ts check "$VERSION" --remote --own-tag');
     const check = job('check');
-    expect(check).toMatch(/^ {4}needs: \[tokens, version, signing\]$/m);
+    expect(check).toMatch(/^ {4}needs: \[tokens, version, signing, win_signing\]$/m);
     expect(check).not.toContain('release.ts check');
     const release = job('release');
     expect(release).toContain('node scripts/release.ts check "$VERSION" --remote --own-tag --today "$TODAY"');
@@ -1775,8 +1775,8 @@ describe('the release workflow', () => {
     expect(packaged).toBeGreaterThan(build.indexOf('- name: Make the installer'));
     expect(packaged).toBeLessThan(build.indexOf('uses: actions/upload-artifact'));
     expect(build).toContain('xvfb-run -a npx tsx desktop/scripts/check-package.ts');
-    expect(build).toMatch(/needs: \[version, check\]/);
-    expect(job('release')).toMatch(/needs: \[version, check, signing, build, sign_mac, e2e\]/);
+    expect(build).toMatch(/needs: \[version, win_signing, check\]/);
+    expect(job('release')).toMatch(/needs: \[version, check, signing, win_signing, build, sign_mac, sign_win, e2e\]/);
     // One installer of each kind goes up, named after the version.
     expect(build).toContain("-c.artifactName='Harness-Relay-${env.RELAY_VERSION}-${os}-${arch}.${ext}'");
     expect(build).toContain('RELAY_VERSION: ${{ needs.version.outputs.tag }}');
@@ -1813,7 +1813,9 @@ describe('the release workflow', () => {
 
   it('hands the write token to the copies’ step and the tokens job only, and the read token to the app’s build, the tokens job and the checks only', () => {
     expect(
-      workflow.match(/secrets\.[A-Z0-9_]+/g)?.filter((s) => !s.startsWith('secrets.MIRROR_') && !s.startsWith('secrets.APPLE_')),
+      workflow
+        .match(/secrets\.[A-Z0-9_]+/g)
+        ?.filter((s) => !s.startsWith('secrets.MIRROR_') && !s.startsWith('secrets.APPLE_') && !s.startsWith('secrets.CERTUM_')),
     ).toEqual([
       // That it is set at all, in the shell alone, in the tokens job.
       'secrets.UPDATES_TOKEN',
@@ -1863,8 +1865,19 @@ describe('the release workflow', () => {
     expect(tokensJob).not.toMatch(/-H "Authorization/);
     expect(tokensJob.match(/READ_TOKEN: \$\{\{ secrets\.UPDATES_READ_TOKEN \}\}/g)).toHaveLength(2);
     expect(tokensJob).not.toMatch(/\buses:|\bnode\b|\bgh\b|\bnpm\b/);
-    expect(job('check')).toMatch(/^\s+needs: \[tokens, version, signing\]$/m);
-    for (const name of ['version', 'signing', 'check', 'build', 'sign_mac', 'attest'])
+    expect(job('check')).toMatch(/^\s+needs: \[tokens, version, signing, win_signing\]$/m);
+    for (const name of [
+      'version',
+      'signing',
+      'win_signing',
+      'check',
+      'build',
+      'sign_mac',
+      'sign_win_app',
+      'pack_win',
+      'sign_win',
+      'attest',
+    ])
       expect(job(name), name).not.toContain('secrets.UPDATES_TOKEN');
     const checkJob = job('check');
     const source = checkJob.slice(checkJob.indexOf('- name: Check the update source'), checkJob.indexOf('- name: Install'));
@@ -1898,8 +1911,8 @@ describe('the release workflow', () => {
       expect(checked, name).toContain('RELAY_UPDATES_TOKEN: ${{ secrets.UPDATES_READ_TOKEN }}');
       expect(checked, name).toContain('RELAY_UPDATES_REPO: ${{ vars.UPDATES_REPO }}');
     }
-    // A build run again in a later attempt replaces what it uploaded.
-    expect(build.match(/overwrite: true/g)).toHaveLength(2);
+    // A build run again in a later attempt replaces what it uploaded (installer, update-source, and unpacked Windows stage).
+    expect(build.match(/overwrite: true/g)).toHaveLength(3);
   });
 
   it('uploads a release’s installers to the download mirror before publishing it, checks it serves them, and prunes it after', () => {
@@ -1984,15 +1997,26 @@ describe('the release workflow', () => {
     const outcome = (
       prerelease: string,
       e2eResult: string,
-      o: { build?: string; signing?: string; signMac?: string; signingEnabled?: string; cancelled?: boolean } = {},
+      o: {
+        build?: string;
+        signing?: string;
+        signMac?: string;
+        signingEnabled?: string;
+        winSigning?: string;
+        signWin?: string;
+        winSigningEnabled?: string;
+        cancelled?: boolean;
+      } = {},
     ) =>
       publishes(
         {
           version: { result: 'success', outputs: { prerelease } },
           check: { result: 'success' },
           signing: { result: o.signing ?? 'success', outputs: { enabled: o.signingEnabled ?? 'false' } },
+          win_signing: { result: o.winSigning ?? 'success', outputs: { enabled: o.winSigningEnabled ?? 'false' } },
           build: { result: o.build ?? 'success' },
           sign_mac: { result: o.signMac ?? (o.signingEnabled === 'true' ? 'success' : 'skipped') },
+          sign_win: { result: o.signWin ?? (o.winSigningEnabled === 'true' ? 'success' : 'skipped') },
           e2e: { result: e2eResult },
         },
         () => o.cancelled ?? false,
@@ -2012,6 +2036,13 @@ describe('the release workflow', () => {
     expect(outcome('false', 'skipped', { signingEnabled: 'true', signMac: 'skipped' })).toBe(false);
     expect(outcome('false', 'skipped', { signingEnabled: 'true', signMac: 'failure' })).toBe(false);
     expect(outcome('false', 'skipped', { signing: 'failure' })).toBe(false);
+    // Windows signing: skipped when disabled (including all RCs); required to succeed whenever enabled.
+    expect(outcome('false', 'skipped', { winSigningEnabled: 'true', signWin: 'success' })).toBe(true);
+    expect(outcome('false', 'skipped', { winSigningEnabled: 'true', signWin: 'skipped' })).toBe(false);
+    expect(outcome('false', 'skipped', { winSigningEnabled: 'true', signWin: 'failure' })).toBe(false);
+    expect(outcome('false', 'skipped', { winSigning: 'failure' })).toBe(false);
+    expect(outcome('false', 'skipped', { winSigningEnabled: 'false', signWin: 'failure' })).toBe(false);
+    expect(outcome('true', 'success', { winSigningEnabled: 'false', signWin: 'skipped' })).toBe(true);
   });
 
   it('isolates Apple signing secrets from jobs that install npm packages, and signs macOS in its own job when enabled', () => {
@@ -2026,7 +2057,20 @@ describe('the release workflow', () => {
       'secrets.APPLE_API_ISSUER',
     ];
     expect(workflow.match(/secrets\.APPLE_[A-Z0-9_]+/g)).toEqual([...appleSecrets, ...appleSecrets]);
-    for (const name of ['tokens', 'version', 'check', 'build', 'e2e', 'release', 'attest', 'docker']) {
+    for (const name of [
+      'tokens',
+      'version',
+      'win_signing',
+      'check',
+      'build',
+      'sign_win_app',
+      'pack_win',
+      'sign_win',
+      'e2e',
+      'release',
+      'attest',
+      'docker',
+    ]) {
       expect(job(name), name).not.toContain('secrets.APPLE_');
     }
 
@@ -2051,9 +2095,67 @@ describe('the release workflow', () => {
     expect(replaced).toBeLessThan(release.indexOf('- name: Publish\n'));
   });
 
+  it('isolates Certum Windows signing secrets from jobs that install npm packages, skips RCs, and signs app binaries + installers for final releases', () => {
+    const winSigning = job('win_signing');
+    expect(winSigning).toMatch(/^ {4}needs: \[version\]$/m);
+    expect(winSigning).not.toMatch(/\buses:|\bnode\b|\bgh\b|\bnpm\b/);
+    expect(winSigning).toContain('PRERELEASE: ${{ needs.version.outputs.prerelease }}');
+    expect(winSigning).toContain('CERTUM_CERT_ALIAS: ${{ vars.CERTUM_CERT_ALIAS }}');
+    expect(winSigning).toContain('CERTUM_CARD: ${{ vars.CERTUM_CARD }}');
+    const certumSecrets = ['secrets.CERTUM_EMAIL', 'secrets.CERTUM_TOTP_SECRET'];
+    expect(workflow.match(/secrets\.CERTUM_[A-Z0-9_]+/g)).toEqual([...certumSecrets, ...certumSecrets, ...certumSecrets]);
+    for (const name of ['tokens', 'version', 'signing', 'check', 'build', 'sign_mac', 'pack_win', 'e2e', 'release', 'attest', 'docker']) {
+      expect(job(name), name).not.toContain('secrets.CERTUM_');
+    }
+
+    const signWinApp = job('sign_win_app');
+    expect(signWinApp).toMatch(/^ {4}needs: \[version, win_signing, build\]$/m);
+    expect(signWinApp).toMatch(/^ {4}if: needs\.win_signing\.outputs\.enabled == 'true'$/m);
+    expect(signWinApp).toMatch(/^ {4}runs-on: windows-latest$/m);
+    expect(signWinApp).not.toMatch(/\bnpm\b|\bnpx\b/);
+    expect(signWinApp).not.toContain('cache:');
+    expect(signWinApp).toContain('node scripts/sign-win.ts sign-dir unpacked-x64/app unpacked-arm64/app');
+
+    const packWin = job('pack_win');
+    expect(packWin).toMatch(/^ {4}needs: \[version, win_signing, sign_win_app\]$/m);
+    expect(packWin).toMatch(/^ {4}if: needs\.win_signing\.outputs\.enabled == 'true'$/m);
+    expect(packWin).toMatch(/^ {4}runs-on: windows-latest$/m);
+    expect(packWin).not.toContain('secrets.');
+    expect(packWin).toContain('--prepackaged ../signed-x64/app --win nsis --x64');
+    expect(packWin).toContain('--prepackaged ../signed-arm64/app --win nsis --arm64');
+    expect(packWin).toContain('-c.nsis.packElevateHelper=false');
+    expect(packWin).toContain(
+      'node scripts/sign-win.ts verify-file "signed-x64/app/Harness Relay.exe" "signed-arm64/app/Harness Relay.exe"',
+    );
+    expect(readFileSync('desktop/electron-builder.yml', 'utf8')).toContain('packElevateHelper: false');
+
+    const signWin = job('sign_win');
+    expect(signWin).toMatch(/^ {4}needs: \[version, win_signing, pack_win\]$/m);
+    expect(signWin).toMatch(/^ {4}if: needs\.win_signing\.outputs\.enabled == 'true'$/m);
+    expect(signWin).toMatch(/^ {4}runs-on: windows-latest$/m);
+    expect(signWin).not.toMatch(/\bnpm\b|\bnpx\b/);
+    expect(signWin).not.toContain('cache:');
+    expect(signWin).toContain('node scripts/sign-win.ts sign-file "$x64" "$arm64"');
+    expect(signWin).toContain('name: signed-installer-Windows');
+    expect(signWin).toContain('name: signed-installer-Windows Arm64');
+
+    const release = job('release');
+    expect(release).toContain('pattern: signed-installer-Windows*');
+    expect(release).toContain('WINDOWS_SIGNED: ${{ needs.win_signing.outputs.enabled }}');
+    expect(release).toContain('signed with Certum Code Signing');
+    expect(release).toContain('Windows release candidates are not signed');
+    expect(release).toContain('The Windows installer is not signed yet');
+    expect(release).toContain('The installers are not signed yet');
+    const replacedWin = release.indexOf('- name: Replace the unsigned Windows installers with the signed ones');
+    expect(replacedWin).toBeGreaterThan(0);
+    expect(replacedWin).toBeLessThan(release.indexOf("- name: Copy the installers for the app's updates"));
+    expect(replacedWin).toBeLessThan(release.indexOf('- name: Upload the installers to the download mirror'));
+    expect(replacedWin).toBeLessThan(release.indexOf('- name: Publish\n'));
+  });
+
   it('attests all five published installers after release in a dedicated job with minimal permissions', () => {
     const attest = job('attest');
-    expect(attest).toMatch(/^ {4}needs: \[version, signing, release\]$/m);
+    expect(attest).toMatch(/^ {4}needs: \[version, signing, win_signing, release\]$/m);
     expect(attest).toMatch(/^ {4}if: \$\{\{ !cancelled\(\) && needs\.release\.result == 'success' \}\}$/m);
     expect(attest).toContain('contents: read');
     expect(attest).toContain('id-token: write');
@@ -2063,6 +2165,7 @@ describe('the release workflow', () => {
     expect(attest).toContain('uses: actions/attest@v4');
     expect(attest).toContain("subject-path: 'installers/*'");
     expect(attest).toContain('name: signed-installer-macOS');
+    expect(attest).toContain('pattern: signed-installer-Windows*');
     expect(attest).toContain('Check that the installers match the published release');
   });
 

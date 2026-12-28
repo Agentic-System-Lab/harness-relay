@@ -98,7 +98,10 @@ test('reviews project changes from the lead and applies only the changes the use
   expect(after.threads.find((th) => th.title === 'Verify decision owners')?.dependsOn).toEqual([thread]);
 });
 
-test('a failed project review can be retried and an empty review can be dismissed', async ({ page, relay }) => {
+test('a failed project review restores its request across reload, can be retried, and unreserved proposals can request again directly or be dismissed', async ({
+  page,
+  relay,
+}) => {
   const group = await relay.api<ConversationGroup>('/api/groups', { body: { name: 'Review retry' } });
   const base = `/api/groups/${group.id}/task`;
   await relay.api(base, { method: 'PUT', body: { task: true, goal: 'Review the meeting notes.' } });
@@ -111,9 +114,29 @@ test('a failed project review can be retried and an empty review can be dismisse
   await note.fill('e2e:adjustments=fail');
   await review.getByRole('button', { name: k.ask }).click();
   await expect(review.getByRole('alert')).toContainText(k.failed);
+
+  // Reloading keeps the failed manual request in the input box so the user can retry without re-typing.
+  await page.reload();
+  await page.getByRole('button', { name: k.state.failed }).click();
+  await expect(review).toBeVisible();
+  await expect(note).toHaveValue('e2e:adjustments=fail');
+
   await note.fill('Check the current plan');
   await review.getByRole('button', { name: en.dialogs.retry }).click();
   await expect(review.getByRole('status')).toHaveText(k.none);
+  // Once the review succeeds, the fulfilled request clears automatically so clicking Request again won't silently re-send it.
+  await expect(note).toHaveValue('');
+
+  // Even on an empty or existing unreserved proposal, the user can immediately request a new adjustment without dismissing first.
+  await note.fill('Need mobile support. e2e:adjustments');
+  await review.getByRole('button', { name: k.again }).click();
+  await expect(review.getByRole('checkbox')).toHaveCount(1);
+  await expect(note).toHaveValue('');
+  for (const width of [320, 390, 768, 1280]) {
+    await page.setViewportSize({ width, height: 844 });
+    expect(await review.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
+  }
   await review.getByRole('button', { name: k.discard }).click();
   await expect(review.getByRole('status')).toHaveText(k.dismissed);
   expect((await relay.api<TaskBoard>(base)).adjustmentPlan).toBeUndefined();
@@ -213,30 +236,40 @@ test('suggested project adjustments appear in notifications and For me to handle
   await relay.api(`${base}/adjustments`, { body: { version: null, request: 'Friday addendum arrived. e2e:adjustments' } });
   await expect.poll(async () => (await relay.api<TaskBoard>(base)).adjustmentPlan?.state, { timeout: 15_000 }).toBe('proposed');
 
-  // The bell badge shows the unread project adjustment notification; opening the inbox shows it with needs tone.
-  const bell = page.getByRole('button', { name: en.inbox.open(1) });
+  // The bell badge shows both the Needs-attention item and the unread project adjustment notification (sum = 2, amber).
+  const bell = page.getByRole('button', {
+    name: en.inbox.openSummary({ total: 2, attention: 1, notifications: 1, suggestions: 0 }),
+  });
   await expect(bell).toBeVisible({ timeout: 10_000 });
+  await expect(bell.locator('.inbox-badge')).toHaveText('2');
+  await expect(bell.locator('.inbox-badge')).toHaveAttribute('data-tone', 'attention');
   await bell.click();
   const inbox = page.getByRole('dialog', { name: en.inbox.title });
   await expect(inbox).toBeVisible();
+  await inbox.getByRole('tab', { name: new RegExp(en.inbox.tabNotifications) }).click();
   const notice = inbox.locator('.inbox-item').filter({ hasText: 'Weekly summary' });
   await expect(notice).toBeVisible();
   await expect(notice).toHaveClass(/unread/);
   await expect(notice.locator('.inbox-tone')).toHaveClass(/needs/);
   await expect(notice).toContainText(en.notifications.alert.adjustments());
 
-  // Clicking the notification navigates to the project with adjustments expanded and marks it read.
+  // Clicking the notification navigates to the project with adjustments expanded and marks it read (leaving 1 unresolved attention item).
   await notice.click();
   await expect(page).toHaveURL(new RegExp(`#/task/${group.id}/adjustments$`));
   const review = page.getByRole('region', { name: k.title });
   await expect(review).toBeVisible();
-  await expect(page.getByRole('button', { name: en.inbox.open(0), exact: true })).toBeVisible({ timeout: 10_000 });
+  const attnBell = page.getByRole('button', {
+    name: en.inbox.openSummary({ total: 1, attention: 1, notifications: 0, suggestions: 0 }),
+    exact: true,
+  });
+  await expect(attnBell).toBeVisible({ timeout: 10_000 });
 
   // Collapsing the panel and clicking the notification again while already on #/task/<id>/adjustments re-expands it.
   await page.getByRole('button', { name: k.count(3) }).click();
   await expect(review).toBeHidden();
-  await page.getByRole('button', { name: en.inbox.open(0), exact: true }).click();
+  await attnBell.click();
   await expect(inbox).toBeVisible();
+  await inbox.getByRole('tab', { name: new RegExp(en.inbox.tabNotifications) }).click();
   await inbox.locator('.inbox-item').filter({ hasText: 'Weekly summary' }).click();
   await expect(review).toBeVisible();
 

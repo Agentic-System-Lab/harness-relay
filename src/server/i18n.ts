@@ -662,6 +662,10 @@ const zhTW = {
   memoryReplyRemoved: '記下它的回覆已重試或因編輯而移除',
   memoryOff: '長期記憶已關閉。',
   memoryNothingToTidy: '還沒有記憶可以整理。',
+  memoryNoProposal: '這則記憶沒有待確認的變更提案。',
+  memoryPinnedFull: (max: number) => `釘選記憶已達上限 ${max} 則，請先解除一些釘選再接受。`,
+  memoryDryRunSummary: (scanned: number, rule: number, near: number) =>
+    `預覽掃描 ${scanned} 則使用中記憶：${rule} 則完全重複、${near} 則近重複候選。`,
 
   // Suggestions to explore (Settings → Members → Lead member)
   suggestions: {
@@ -712,6 +716,9 @@ const zhTW = {
     adjustments: (_agent?: string) => '首席成員建議調整任務',
     brief: (_agent?: string) => '目標與規格已整理完成，等你檢視並儲存',
     briefError: (_agent?: string) => '沒能自動整理目標與規格',
+    workspaceAsk: (agent?: string) => (agent ? `${agent} 已回答你的快速提問` : '首席成員已回答你的快速提問'),
+    workspaceAskError: (agent?: string) => (agent ? `${agent} 沒能完成這次快速提問` : '首席成員沒能完成這次快速提問'),
+    workspaceAskTitle: '快速問首席成員',
     auth: (agent?: string) => (agent ? `${agent} 的登入已過期，請前往設定重新登入` : '有 CLI 帳號的登入已過期，請前往設定重新登入'),
     commandOnlyNews: (name: string) => `固定指令「${name}」發現新結果`,
     commandOnlyChanged: (name: string) => `固定指令「${name}」內容已變更，需要你重新確認`,
@@ -938,7 +945,7 @@ const zhTW = {
   shareEmpty: '沒有可以分享的內容',
   shareTooLarge: (mb: string, max: string) => `這個分享頁有 ${mb} MB，超過分享頁能放的 ${max}。請改成分享到比較前面的某則回覆。`,
   shareNoGh: (min: string) =>
-    `找不到 GitHub CLI（gh）。請從 https://cli.github.com 安裝 ${min} 以上的版本，並在終端機執行 gh auth login 後再試一次。`,
+    `找不到 GitHub CLI（gh）。請到「設定 → 工具 → 常用 App → GitHub」安裝 ${min} 以上的版本並登入 GitHub，再試一次。`,
   ghTooOld: (min: string, version?: string) =>
     `GitHub CLI（gh）版本太舊${version ? `（目前是 ${version}）` : ''}：需要 ${min} 以上。請從 https://cli.github.com 更新 gh（用 Homebrew 裝的可以執行 brew upgrade gh）後再試一次。`,
   ghLoginTokenSet: (name: string) =>
@@ -1137,6 +1144,11 @@ const zhTW = {
     `權限較低的任務（${zhTW.permission[sender]}）傳來了專案訊息，因此不會自動啟動這個「${zhTW.permission[receiver]}」任務，已交還給你確認。確認訊息無誤後，可按「立即處理待讀訊息」或直接回覆讓團隊處理。`,
   taskWakeReplyCycle:
     '其他任務傳來了要求回覆的訊息，但會與目前等待中的回覆形成循環等待，已先暫停自動喚醒並交還給你。確認內容後可按「立即處理待讀訊息」或直接回覆打破僵局。',
+  taskReplyReminder: (fromTitle: string, hours: number, seq: number) =>
+    `Harness Relay 提醒：「${fromTitle}」仍在等你回覆它 ${hours} 小時前的訊息（#${seq}）。`,
+  taskReplyTimeout: (toTitle: string, hours: number) => `等待「${toTitle}」回覆已超過 ${hours} 小時仍未收到回覆，已先交還給你決定下一步。`,
+  expiredApprovalHandBack: (items: readonly { toolName: string; summary: string }[]) =>
+    `伺服器重啟前有 ${items.length} 個待核准的操作已過期（未自動執行）：${items.map((x) => `${x.toolName}（${x.summary}）`).join('；')}。請檢視後決定是否重新執行這個回合。`,
   taskReplyAsked: (agent: string, titles: readonly string[]) =>
     `有其他任務（${titles.map((title) => `「${title}」`).join('、')}）正在等待回覆，但這則回覆沒有送出 <task-message>；Harness Relay 已請 @${agent} 補回。`,
   // A reply's project blocks not sent or applied (`TaskUndone`): its writer asked again in the same reply, or told later.
@@ -1223,6 +1235,8 @@ const zhTW = {
     `每個對話同時執行的背景工作數（${perChat}）不能大於整台伺服器的上限（${running}）：請調高伺服器上限或調低對話上限。`,
   limitAutoTeamExceedsTeam: (autoMax: number, teamMax: number) =>
     `首席成員自動組隊的人數上限（${autoMax}）不能大於團隊成員總數上限（${teamMax}）：請調高團隊人數上限或調低自動組隊上限。`,
+  limitReplyTimeoutNotAfterReminder: (timeout: number, reminder: number) =>
+    `等待回覆逾時交還（${timeout} 小時）必須大於等待回覆提醒（${reminder} 小時）。`,
   decisionApprovedReason: '決策模型判定此操作安全且符合你的需求。',
   checksCommandNoFolder: (cwd: string) => (cwd ? `找不到要執行指令的資料夾「${cwd}」，或它不在對話的資料夾裡。` : '找不到對話的資料夾。'),
   checksCommandsAtEnd: '團隊做完這一輪後才會執行指令檢查。',
@@ -1401,6 +1415,11 @@ const zhTW = {
   approvalReviewTimeout: '首席成員太久沒有完成審查',
   approvalReviewFailed: (why: string) => `首席成員無法審查：${why}`,
   approvalReviewRefused: (why: string) => `首席成員認為可能不安全，而自動任務執行時可能沒人看著，已自動拒絕${why ? `：${why}` : ''}`,
+  approvalExplainTimeout: '首席成員太久沒有完成白話解說',
+  approvalExplainNoReply: '首席成員的解說裡沒有可以讀懂的內容',
+  approvalExplainFailed: (why: string) => `首席成員無法解說：${why}`,
+  approvalExplainUnsupported: '這個請求缺少可解說的內容，或目前無法由首席成員解說',
+  approvalGrantFolderUnavailable: '這個資料夾無法加入對話的保護範圍，請直接選擇允許或拒絕',
   scheduleConvBusy: '對話正在更新設定或套用結果',
   scheduleFolderWritten: '團隊正在資料夾裡寫，或剛寫完；寫完後的下一次檢查會送出',
   scheduleMissedNote: (when: string) => `自動任務 ${when} 的訊息沒有送出：當時 Harness Relay 沒有在執行。`,
@@ -1458,6 +1477,8 @@ const zhTW = {
   githubArchiveRun: '無法解壓縮或啟動下載的 GitHub CLI。請重新安裝或使用 GitHub 的官方安裝方式。',
   cuaArchiveDownload: '無法下載或驗證 Cua。請檢查網路連線和磁碟空間後重試。',
   cuaArchiveRun: '無法解壓縮或啟動下載的 Cua。請重試，或用 Cua 的官方安裝方式。',
+  browserArchiveDownload: '無法下載或驗證 Chromium。請檢查網路連線和磁碟空間後重試。',
+  browserArchiveRun: '無法解壓縮或啟動下載的 Chromium。請查看安裝紀錄後重試，或手動安裝瀏覽器。',
   computer: {
     notInstalled: '這台電腦還沒有安裝 Cua：到「設定 → 工具 → 電腦」安裝。',
     readOnly: '唯讀對話不能把檔案寫進資料夾。',
@@ -1474,6 +1495,9 @@ const zhTW = {
     stepRemove: '無法刪除電腦',
     stepList: '無法列出電腦',
     stepView: '無法取得 Cua 檢視器的連結',
+    noEngine:
+      '找不到可用的容器引擎（Docker 或 Podman）：在 Linux 與 WSL2 中，Cua 需要 Docker 或 Podman 才能下載並執行桌面電腦。請先完成上方的容器引擎設定，再重試。',
+    dockerBusy: '正在設定 WSL2 的 Docker 引擎，請稍候完成。',
     notOn: '電腦還沒開機',
     unknown: '這個 Harness Relay 沒有這台電腦',
     direct: {
@@ -1796,6 +1820,11 @@ const zhTW = {
 
   // HTTP
   unknownProvider: (p: string) => `未知的 CLI：${p}`,
+  memberPausedAssign: (name: string) => `${name} 已在「設定 → 成員」暫停，無法派進新隊伍。請先恢復它再試。`,
+  memberPausedTurn: (name: string) => `${name} 已在「設定 → 成員」暫停，恢復前無法繼續參與討論。`,
+  memberPausedSkippedNote: (names: string) => `已略過在「設定 → 成員」暫停的成員：${names}。`,
+  allMembersPaused: '這個隊伍的成員目前都已在「設定 → 成員」暫停。請先恢復成員或調整團隊再繼續討論。',
+  leadPaused: (name: string) => `首席成員 ${name} 已在「設定 → 成員」暫停。請先恢復它，或改選其他首席成員。`,
   dirNotFound: (cwd: string) => `資料夾不存在：${cwd}`,
   keyringFailed: (e: string) => `無法把 API key 存進金鑰儲存區：${e}`,
   noLogin: '沒有進行中的登入',
@@ -1827,6 +1856,20 @@ const zhTW = {
   projectPlanChanged: '規劃已變更。請重新查看專案看板。',
   projectPlanInterrupted: '伺服器在規劃或開始對話時停止。請查看專案裡已建立的對話，再繼續。',
   projectBriefInterrupted: '伺服器在背景整理專案目標與規格時停止。請重新整理或手動編輯。',
+  projectAskInterrupted: '伺服器在首席成員回答專案問題時停止。請按重試再試一次。',
+  projectAskNotFound: '找不到這則首席成員問答紀錄。',
+  projectAskBusy: '首席成員正在回答這個問題，請等回答完成或先停止。',
+  projectAskEmpty: '請輸入問題或附上檔案。',
+  workspaceAskInterrupted: '伺服器在首席成員回答快速提問時停止。請按重試再試一次。',
+  workspaceAskBusy: '首席成員正在回答上一個問題，請等回答完成或先停止。',
+  workspaceAskEmpty: '請輸入問題或附上檔案。',
+  sideFollowUpInterrupted: '伺服器在成員回答這則側欄追問時停止。請按重試再試一次。',
+  askResumedAfterRestart: 'Harness Relay 在回答中途停止，重啟後已自動繼續回答。',
+  askNotResumedAfterRestart: (limit: number) =>
+    limit > 0
+      ? `Harness Relay 連續中斷並已自動繼續 ${limit} 次，這次先停在這裡。請按重試再試一次。`
+      : '伺服器在回答中途停止。請按重試再試一次。',
+  askNotRetryable: '這則回覆目前無法重試。',
   projectPlanStarting: '這個規劃的對話已經在開始了',
   projectDiscoveryTitle: '需求釐清',
   projectDiscoveryPurpose: '與首席成員透過對話釐清專案範圍、限制與驗收標準，再整理成目標並規劃任務。',
@@ -1834,6 +1877,8 @@ const zhTW = {
     '首席成員：在動工前先透過簡潔、有結構的問題釐清專案需求、範圍、非目標、限制與驗收標準。只讀取資料夾與附加檔案，不修改檔案。',
   projectBriefEmpty: '這則對話還沒有可以整理的需求討論內容',
   projectBriefWrongGroup: '這個對話不屬於這個專案',
+  projectBriefNotDiscovery: '這個對話不是需求釐清對話',
+  projectClarificationNeedsAnswer: '請先在需求釐清對話中回答首席成員的問題，才能整理目標並規劃任務',
   projectRootInRepo: (root: string) =>
     `這個資料夾在另一個 git repository 裡（${root}）。請選那個 repository 的最上層資料夾，或一個不在 repository 裡的資料夾`,
   projectCopyTooBig: (files: number) => `原本的資料夾太大，無法複製到專案（最多 ${files.toLocaleString('zh-TW')} 個檔案）`,
@@ -1874,6 +1919,7 @@ const zhTW = {
     tooMany: `一個任務最多依賴 ${TASK_LIMITS.dependsOn} 個任務`,
     discovery: '需求釐清對話不是執行任務，不能設為依賴對象',
   },
+  taskDependsTooMany: (max: number) => `一個任務最多依賴 ${max} 個任務`,
   taskUserMessageNotFound: '這個專案中沒有這則給你的訊息',
   taskCardNotFound: '看板上沒有這張卡片',
   taskBoardFull: (max: number) => `看板最多放 ${max} 張卡片`,
@@ -2130,6 +2176,36 @@ const zhTW = {
   voiceModelBusy: '這個模型正在下載，不能刪除。',
   voiceNoSpace: (need: string, free: string) => `硬碟空間不足：需要約 ${need}，目前只剩 ${free}。`,
   voiceCancelled: '已取消安裝',
+  // Voice output (TTS)
+  ttsNotReady: '語音輸出還沒設定完成，請到「設定 → 進階 → 語音輸出」查看。',
+  ttsCloudNeedsOpenAiKey: '尚未設定 OpenAI API Key，請到「設定 → 成員 → 模型連線」新增。',
+  ttsCloudMissingEndpoint: (id: string) => `找不到模型連線「${id}」，請到「設定 → 成員 → 模型連線」確認或改選其他連線。`,
+  ttsCloudNeedsModel: '請輸入要使用的雲端語音合成模型名稱。',
+  ttsBusy: '本機語音輸出正在安裝中，請等它完成或先取消。',
+  ttsProvided: '語音輸出的檔案是這次安裝附帶的（RELAY_VOICE_PROVIDED），這裡不能下載或移除模型。',
+  ttsNoJob: '目前沒有進行中的語音輸出安裝',
+  ttsUnsupportedPlatform: (platform: string) => `本機神經語音引擎沒有提供 ${platform} 的預先編譯版本，請改用系統語音或雲端模型連線。`,
+  ttsBinNotFound: (bin: string) => `找不到 sherpa-onnx-offline-tts：${bin}`,
+  ttsDownloadFailed: (name: string, detail: string) => `下載 ${name} 失敗：${detail}`,
+  ttsChecksumMismatch: (name: string) => `${name} 下載後的內容與預期不符（SHA-256 不同），已刪除。請再試一次。`,
+  ttsExtractFailed: (detail: string) => `解壓縮語音輸出套件失敗：${detail}`,
+  ttsEngineBroken: (detail: string) => `本機語音引擎無法執行：${detail}`,
+  ttsMlxPythonRequired: '需要本機已安裝 Python 3 或 uv 才能建立 Apple Silicon MLX 環境。',
+  ttsCudaPythonRequired: '需要本機已安裝 Python 3 或 uv 才能建立 NVIDIA CUDA Qwen3-TTS 環境。',
+  ttsInsufficientMemory: (need: string, avail: string) =>
+    `GPU／系統可用記憶體不足（此模型約需 ${need}，目前可用約 ${avail}）。請釋放記憶體或改用 CPU（Kokoro v1.1）。`,
+  ttsRefVoiceInvalid: '請提供有效的 WAV 參考音檔（RIFF/WAVE 格式，建議 3–10 秒乾淨人聲）。',
+  ttsRefVoiceTooLarge: '參考音檔太大或過短（需介於 1 KB 到 5 MB 之間，建議 3–10 秒）。',
+  ttsRefVoiceNeedsText: '請輸入參考音檔中唸出的文字內容（供零樣本音色複製對齊使用）。',
+  ttsSpeakFailed: (detail: string) => `語音合成失敗：${detail}`,
+  ttsTimedOut: '本機語音合成逾時，請稍後再試，或在設定中改用「Kokoro v1.1（完整精度）」以加快速度。',
+  ttsTextEmpty: '沒有可朗讀的內容。',
+  ttsTextTooLong: (max: number) => `單次朗讀文字太長，最多 ${max} 字。`,
+  ttsSecretRefused: '偵測到疑似機密或金鑰內容，已阻止送往語音合成。',
+  ttsBriefingEmpty: '這一輪還沒有可以整理成語音簡報的成員回覆。',
+  ttsModelBusy: '這個語音模型正在下載，不能刪除。',
+  ttsNoSpace: (need: string, free: string) => `硬碟空間不足：需要約 ${need}，目前只剩 ${free}。`,
+  ttsCancelled: '已取消語音輸出安裝',
   customAcp: {
     notFound: (id: string) => `找不到自訂 ACP 成員「${id}」。`,
     duplicateId: (id: string) => `已經有名為「${id}」的自訂 ACP 成員，請換一個名稱或識別碼。`,
@@ -2759,6 +2835,10 @@ const en: ServerMessages = {
   memoryReplyRemoved: 'The reply that saved it was retried or edited away',
   memoryOff: 'Long-term memory is off.',
   memoryNothingToTidy: 'There are no notes to tidy yet.',
+  memoryNoProposal: 'This memory note has no pending proposal.',
+  memoryPinnedFull: (max: number) => `Pinned notes are at their limit (${max}): unpin one before accepting.`,
+  memoryDryRunSummary: (scanned: number, rule: number, near: number) =>
+    `Preview scanned ${scanned} active notes: ${rule} exact duplicate(s), ${near} near-duplicate candidate(s).`,
 
   suggestions: {
     notFound: 'Suggestion not found',
@@ -2809,6 +2889,10 @@ const en: ServerMessages = {
     adjustments: (_agent?: string) => 'The lead member suggested task adjustments',
     brief: (_agent?: string) => 'Goal & brief are ready to review and save',
     briefError: (_agent?: string) => 'Couldn’t summarize the goal & brief',
+    workspaceAsk: (agent?: string) => (agent ? `${agent} answered your quick question` : 'The lead member answered your quick question'),
+    workspaceAskError: (agent?: string) =>
+      agent ? `${agent} couldn’t finish answering your quick question` : 'The lead member couldn’t finish answering your quick question',
+    workspaceAskTitle: 'Ask the lead member',
     auth: (agent?: string) =>
       agent ? `${agent} sign-in expired — open Settings to sign in again` : 'A CLI sign-in expired — open Settings to sign in again',
     commandOnlyNews: (name: string) => `Fixed command "${name}" found something new`,
@@ -3043,7 +3127,7 @@ const en: ServerMessages = {
   shareEmpty: 'Nothing to share',
   shareTooLarge: (mb, max) => `This page is ${mb} MB, over the ${max} a shared page can hold. Share up to an earlier reply instead.`,
   shareNoGh: (min) =>
-    `GitHub CLI (gh) not found. Install ${min} or later from https://cli.github.com, run gh auth login in a terminal, then try again.`,
+    `GitHub CLI (gh) not found. Install ${min} or later and sign in from Settings → Tools → Common apps → GitHub, then try again.`,
   ghTooOld: (min, version) =>
     `GitHub CLI (gh) is too old${version ? ` (this one is ${version})` : ''}: Harness Relay needs ${min} or later. Update gh from https://cli.github.com (installed with Homebrew: brew upgrade gh), then try again.`,
   ghLoginTokenSet: (name) =>
@@ -3248,6 +3332,12 @@ const en: ServerMessages = {
     `A lower-permission task (${en.permission[sender]}) sent project messages to this "${en.permission[receiver]}" task, so Relay did not wake it automatically. Review the messages, then press "Process pending messages now" or reply to continue.`,
   taskWakeReplyCycle:
     'Another task sent a message expecting a reply that would close a circular wait-for loop, so Relay paused auto-wake and handed this chat back to you. Review the messages, then press "Process pending messages now" or reply to break the cycle.',
+  taskReplyReminder: (fromTitle, hours, seq) =>
+    `Harness Relay reminder: "${fromTitle}" is still waiting for your reply to its message from ${hours} hour(s) ago (#${seq}).`,
+  taskReplyTimeout: (toTitle, hours) =>
+    `Waiting for a reply from "${toTitle}" exceeded ${hours} hour(s) with no response; handed back to you to decide the next step.`,
+  expiredApprovalHandBack: (items) =>
+    `${items.length} pending approval request(s) expired across a server restart and were not auto-executed: ${items.map((x) => `${x.toolName} (${x.summary})`).join('; ')}. Review and rerun the turn if you still want to proceed.`,
   taskReplyAsked: (agent, titles) =>
     titles.length === 1
       ? `Task "${titles[0]}" is waiting for a reply, and this reply did not send a <task-message> back, so Harness Relay asked @${agent} to reply.`
@@ -3354,6 +3444,8 @@ const en: ServerMessages = {
     `Background jobs per chat (${perChat}) cannot exceed the server-wide limit (${running}): raise the server limit or lower the per-chat limit.`,
   limitAutoTeamExceedsTeam: (autoMax, teamMax) =>
     `Auto-team member limit (${autoMax}) cannot exceed the team member limit (${teamMax}): raise the team limit or lower the auto-team limit.`,
+  limitReplyTimeoutNotAfterReminder: (timeout, reminder) =>
+    `Reply timeout (${timeout}h) must be greater than reply reminder (${reminder}h).`,
   decisionApprovedReason: 'Approved by the decision model as safe and aligned with your request.',
   checksCommandNoFolder: (cwd) =>
     cwd ? `The folder "${cwd}" to run it in is not there, or not in the chat's folders.` : "The chat's folder is not there.",
@@ -3537,6 +3629,11 @@ const en: ServerMessages = {
   approvalReviewFailed: (why) => `The lead member could not review it: ${why}`,
   approvalReviewRefused: (why) =>
     `Refused automatically: the lead member judged it potentially unsafe, and nobody may be watching an automation run${why ? ` (${why})` : ''}`,
+  approvalExplainTimeout: 'The lead member took too long to explain it',
+  approvalExplainNoReply: "The lead member's explanation could not be read",
+  approvalExplainFailed: (why) => `The lead member could not explain it: ${why}`,
+  approvalExplainUnsupported: 'This request has no details to explain or cannot be explained right now',
+  approvalGrantFolderUnavailable: 'This folder cannot be added to protected access; choose Allow or Decline instead',
   scheduleConvBusy: 'the conversation is busy with a settings change or an apply',
   scheduleFolderWritten: 'the team writes in the folder, or just did; sent at the check after it is done',
   scheduleMissedNote: (when) => `The automation's message of ${when} was not sent: Harness Relay was not running then.`,
@@ -3599,6 +3696,9 @@ const en: ServerMessages = {
   githubArchiveRun: 'Relay could not unpack or start the downloaded GitHub CLI. Retry or install it using GitHub’s instructions.',
   cuaArchiveDownload: 'Relay could not download or verify Cua. Check your connection and available disk space, then try again.',
   cuaArchiveRun: 'Relay could not unpack or start the downloaded Cua. Retry, or install it using Cua’s instructions.',
+  browserArchiveDownload: 'Relay could not download or verify Chromium. Check your connection and available disk space, then try again.',
+  browserArchiveRun:
+    'Relay could not unpack or start the downloaded Chromium. Check the installation log and try again, or install a browser manually.',
   computer: {
     notInstalled: 'Cua is not installed here: install it in Settings → Tools → Computer.',
     readOnly: 'A read-only conversation cannot write files into its folder.',
@@ -3615,6 +3715,9 @@ const en: ServerMessages = {
     stepRemove: 'Could not delete the computer',
     stepList: 'Could not list the computers',
     stepView: "Could not get a link to Cua's viewer",
+    noEngine:
+      'No container engine (Docker or Podman) is reachable: on Linux and WSL2, Cua requires Docker or Podman to download and run Linux desktops. Finish the container engine setup above, then retry.',
+    dockerBusy: 'Docker Engine setup in WSL2 is already in progress.',
     notOn: 'The computer is not on',
     unknown: 'This Harness Relay has no such computer',
     direct: {
@@ -3949,6 +4052,11 @@ const en: ServerMessages = {
   connectorDiscoverFailed: (why) => `No calendars found: ${why}`,
 
   unknownProvider: (p) => `Unknown CLI: ${p}`,
+  memberPausedAssign: (name) => `${name} is paused in Settings → Members and cannot be assigned to a new team. Resume it first.`,
+  memberPausedTurn: (name) => `${name} is paused in Settings → Members and cannot participate in discussions until resumed.`,
+  memberPausedSkippedNote: (names) => `Skipped members paused in Settings → Members: ${names}.`,
+  allMembersPaused: 'All members in this team are paused in Settings → Members. Resume a member or update the team to continue.',
+  leadPaused: (name) => `Lead member ${name} is paused in Settings → Members. Resume it or choose another lead member.`,
   dirNotFound: (cwd) => `Folder not found: ${cwd}`,
   keyringFailed: (e) => `Could not save the API key to the credential store: ${e}`,
   noLogin: 'No sign-in in progress',
@@ -3983,6 +4091,20 @@ const en: ServerMessages = {
   projectPlanChanged: 'The plan has changed. Review the project board again.',
   projectPlanInterrupted: 'The server stopped while planning or starting chats. Review the chats already in the project before continuing.',
   projectBriefInterrupted: 'The server stopped while summarizing the project goal and brief. Try again or edit manually.',
+  projectAskInterrupted: 'The server stopped while the lead member was answering this project question. Click Retry to try again.',
+  projectAskNotFound: 'This lead member Q&A thread was not found in the project.',
+  projectAskBusy: 'The lead member is already answering in this thread. Wait for it to finish or stop it first.',
+  projectAskEmpty: 'Enter a question or attach a file first.',
+  workspaceAskInterrupted: 'The server stopped while the lead member was answering your question. Click Retry to try again.',
+  workspaceAskBusy: 'The lead member is already answering a question. Wait for it to finish or stop it first.',
+  workspaceAskEmpty: 'Enter a question or attach a file first.',
+  sideFollowUpInterrupted: 'The server stopped while the member was answering this follow-up. Click Retry to try again.',
+  askResumedAfterRestart: 'Harness Relay stopped while answering; automatically continuing after restart.',
+  askNotResumedAfterRestart: (limit: number) =>
+    limit > 0
+      ? `Harness Relay restarted ${limit} ${limit === 1 ? 'time' : 'times'} in a row while answering, so it did not resume automatically. Click Retry to try again.`
+      : 'The server stopped while answering. Click Retry to try again.',
+  askNotRetryable: 'This reply cannot be retried right now.',
   projectPlanStarting: 'The chats of this plan are starting already',
   projectDiscoveryTitle: 'Clarify requirements',
   projectDiscoveryPurpose: 'Clarify project scope, constraints, and acceptance criteria with the lead member before planning tasks.',
@@ -3990,6 +4112,8 @@ const en: ServerMessages = {
     'Lead member: clarify project requirements, scope, non-goals, constraints, and acceptance criteria through concise, structured questions before planning or implementation. Read-only.',
   projectBriefEmpty: 'This conversation has no discussion to summarize yet',
   projectBriefWrongGroup: 'This conversation does not belong to this project',
+  projectBriefNotDiscovery: 'This conversation is not a requirements-clarification chat',
+  projectClarificationNeedsAnswer: 'Answer the lead member’s questions in the clarification chat first before finalizing or planning tasks',
   projectRootInRepo: (root: string) =>
     `This folder is inside another git repository (${root}). Choose that repository's top folder, or a folder in no repository`,
   projectCopyTooBig: (files: number) =>
@@ -4035,6 +4159,7 @@ const en: ServerMessages = {
     tooMany: `A task can depend on at most ${TASK_LIMITS.dependsOn} tasks`,
     discovery: 'A requirements-clarification chat is not an execution task and cannot be depended on',
   },
+  taskDependsTooMany: (max) => `A task can depend on at most ${max} tasks`,
   taskUserMessageNotFound: 'This project has no such message addressed to you',
   taskCardNotFound: 'This card is not on the board',
   taskBoardFull: (max) => `A board holds at most ${max} cards`,
@@ -4298,6 +4423,37 @@ const en: ServerMessages = {
   voiceModelBusy: 'This model is being downloaded and cannot be deleted.',
   voiceNoSpace: (need, free) => `Not enough disk space: about ${need} is needed, ${free} is free.`,
   voiceCancelled: 'Install cancelled',
+  ttsNotReady: 'Voice output is not set up yet. See Settings → Advanced → Voice output.',
+  ttsCloudNeedsOpenAiKey: 'No OpenAI API key is set up yet. Add one in Settings → Members → Model connections.',
+  ttsCloudMissingEndpoint: (id) =>
+    `The model connection "${id}" was not found. Check Settings → Members → Model connections or pick another connection.`,
+  ttsCloudNeedsModel: 'Enter a cloud speech synthesis model name to use.',
+  ttsBusy: 'Local voice output is being installed. Wait for it to finish, or cancel it first.',
+  ttsProvided: "Voice output's files come with this installation (RELAY_VOICE_PROVIDED): models cannot be downloaded or removed here.",
+  ttsNoJob: 'No voice output install is running',
+  ttsUnsupportedPlatform: (platform) =>
+    `The local neural TTS engine has no prebuilt package for ${platform}. Use System voice or a Model connection instead.`,
+  ttsBinNotFound: (bin) => `sherpa-onnx-offline-tts not found: ${bin}`,
+  ttsDownloadFailed: (name, detail) => `Downloading ${name} failed: ${detail}`,
+  ttsChecksumMismatch: (name) => `${name} did not match its expected contents (SHA-256) and was deleted. Please try again.`,
+  ttsExtractFailed: (detail) => `Unpacking voice output package failed: ${detail}`,
+  ttsEngineBroken: (detail) => `The local voice engine does not run: ${detail}`,
+  ttsMlxPythonRequired: 'Python 3 or uv is required to set up Apple Silicon MLX.',
+  ttsCudaPythonRequired: 'Python 3 or uv is required to set up NVIDIA CUDA Qwen3-TTS.',
+  ttsInsufficientMemory: (need, avail) =>
+    `Not enough GPU/system memory for this model (needs ~${need}, ~${avail} available). Free memory or switch to CPU (Kokoro v1.1).`,
+  ttsRefVoiceInvalid: 'Please provide a valid WAV reference clip (RIFF/WAVE format, 3–10 seconds of clean speech).',
+  ttsRefVoiceTooLarge: 'Reference audio clip must be between 1 KB and 5 MB (3–10 seconds recommended).',
+  ttsRefVoiceNeedsText: 'Please enter the exact spoken text of the reference audio clip for voice cloning.',
+  ttsSpeakFailed: (detail) => `Speech synthesis failed: ${detail}`,
+  ttsTimedOut: 'Local speech synthesis timed out. Try again or switch to Kokoro v1.1 (full precision) in Settings for faster synthesis.',
+  ttsTextEmpty: 'Nothing to read aloud.',
+  ttsTextTooLong: (max) => `Text is too long to synthesize at once: at most ${max} characters.`,
+  ttsSecretRefused: 'Detected secret or credential-like text; refused to send to speech synthesis.',
+  ttsBriefingEmpty: 'There are no finished member replies in this round to summarize.',
+  ttsModelBusy: 'This speech model is being downloaded and cannot be deleted.',
+  ttsNoSpace: (need, free) => `Not enough disk space: about ${need} is needed, ${free} is free.`,
+  ttsCancelled: 'Voice output install cancelled',
   customAcp: {
     notFound: (id: string) => `Custom ACP harness "${id}" was not found.`,
     duplicateId: (id: string) => `A custom ACP harness with id "${id}" already exists. Choose a different name or id.`,

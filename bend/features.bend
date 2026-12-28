@@ -1208,6 +1208,568 @@ def resolve_seasonal(
             case SolarNone{}:
               SeasonNone{}
 
+# Global Ask the Lead Member (`POST /api/workspace/ask`, `src/shared/workspaceAsk.ts`, `src/server/workspaceAsk.ts`):
+# Strictly read-only, toolless/data-only workspace Q&A and verified internal routing across conversations,
+# automations, projects, settings, and built-in actions.
+type WorkspaceRouteKind is Data:
+  WRouteChat{}
+  WRouteAutomation{}
+  WRouteProject{}
+  WRouteSettings{}
+  WRouteAction{}
 
+type WorkspaceRouteEffect is Data:
+  WEffectGone{}
+  WEffectNavigate{}
+  WEffectOpenModal{}
+
+type WorkspaceAskRunPolicy is Data:
+  WAskRunPolicy{
+    perm: P.Permission,
+    attaches_host_files: Bool,
+    attaches_user_uploads: Bool,
+    fresh_state: Bool,
+    data_only: Bool,
+    toolless: Bool
+  }
+
+type WorkspaceAskLatestUnread is Data:
+  WAskUnreadNone{}
+  WAskUnreadReply{}
+  WAskUnreadError{}
+
+type WorkspaceAskButtonState is Data:
+  WAskBtnIdle{}
+  WAskBtnRunning{}
+  WAskBtnUnread{}
+  WAskBtnError{}
+
+# Mirrors `canRouteWorkspaceAsk()` in `src/shared/workspaceAsk.ts`:
+# every suggested route MUST pass live server existence / allowlist checks; hallucinated IDs,
+# unscheduled chats tagged as automations, non-project groups tagged as projects, and unknown
+# settings/action targets are ALWAYS rejected.
+def workspace_ask_route_allowed(
+  kind: WorkspaceRouteKind,
+  target_exists: Bool,
+  is_project: Bool,
+  has_schedule: Bool,
+  valid_settings: Bool,
+  valid_action: Bool
+) -> Bool:
+  match kind:
+    case WRouteChat{}:
+      target_exists
+    case WRouteAutomation{}:
+      Bool.and(target_exists, has_schedule)
+    case WRouteProject{}:
+      Bool.and(target_exists, is_project)
+    case WRouteSettings{}:
+      valid_settings
+    case WRouteAction{}:
+      valid_action
+
+# Mirrors `normalizeWorkspaceRouteKind()` in `src/shared/workspaceAsk.ts`:
+# scheduled conversations returned as `chat` are promoted to `automation` so UI classification stays accurate.
+def normalize_workspace_route_kind(kind: WorkspaceRouteKind, has_schedule: Bool) -> WorkspaceRouteKind:
+  match kind:
+    case WRouteChat{}:
+      match has_schedule:
+        case True{}:
+          WRouteAutomation{}
+        case False{}:
+          WRouteChat{}
+    case WRouteAutomation{}:
+      WRouteAutomation{}
+    case WRouteProject{}:
+      WRouteProject{}
+    case WRouteSettings{}:
+      WRouteSettings{}
+    case WRouteAction{}:
+      WRouteAction{}
+
+# Mirrors `workspaceAskRouteEffect()` in `src/shared/workspaceAsk.ts`:
+# resolves a route kind, live availability/allowlist check, and modal-action flag into the UI effect.
+def workspace_ask_route_effect(
+  kind: WorkspaceRouteKind,
+  allowed: Bool,
+  is_modal_action: Bool
+) -> WorkspaceRouteEffect:
+  match kind:
+    case WRouteAction{}:
+      match allowed:
+        case False{}:
+          WEffectGone{}
+        case True{}:
+          match is_modal_action:
+            case True{}:
+              WEffectOpenModal{}
+            case False{}:
+              WEffectNavigate{}
+    case WRouteChat{}:
+      match allowed:
+        case False{}:
+          WEffectGone{}
+        case True{}:
+          WEffectNavigate{}
+    case WRouteAutomation{}:
+      match allowed:
+        case False{}:
+          WEffectGone{}
+        case True{}:
+          WEffectNavigate{}
+    case WRouteProject{}:
+      match allowed:
+        case False{}:
+          WEffectGone{}
+        case True{}:
+          WEffectNavigate{}
+    case WRouteSettings{}:
+      match allowed:
+        case False{}:
+          WEffectGone{}
+        case True{}:
+          WEffectNavigate{}
+
+# Mirrors `workspaceRouteEffectWakes()` in `src/shared/workspaceAsk.ts`:
+# every UI effect of a workspace route is strictly read-only navigation or modal display and never wakes any chat/task.
+def workspace_route_effect_wakes(effect: WorkspaceRouteEffect) -> Bool:
+  match effect:
+    case WEffectGone{}:
+      False{}
+    case WEffectNavigate{}:
+      False{}
+    case WEffectOpenModal{}:
+      False{}
+
+# Mirrors `workspaceAskRunPolicy()` in `src/shared/workspaceAsk.ts`:
+# models the draft-runner isolation policy executed by `LeadDrafts.workspaceAsk()`.
+# For workspace Q&A (`is_workspace_ask == True`), host cwds and project groups are always stripped,
+# permission is always read-only, fresh_state and data_only are always true, isolated user uploads are
+# mounted read-only iff `has_attachments` is true, and toolless is enabled on sub-model CLIs only when
+# there are no attached files/folders to inspect.
+def workspace_ask_run_policy(
+  is_workspace_ask: Bool,
+  has_cwds: Bool,
+  has_project: Bool,
+  is_sub_model_cli: Bool,
+  has_attachments: Bool
+) -> WorkspaceAskRunPolicy:
+  match is_workspace_ask:
+    case True{}:
+      match has_attachments:
+        case True{}:
+          WAskRunPolicy{P.ReadOnly{}, False{}, True{}, True{}, True{}, False{}}
+        case False{}:
+          WAskRunPolicy{P.ReadOnly{}, False{}, False{}, True{}, True{}, is_sub_model_cli}
+    case False{}:
+      WAskRunPolicy{P.ReadOnly{}, Bool.or(has_cwds, has_project), False{}, True{}, False{}, False{}}
+
+def workspace_ask_policy_perm(p: WorkspaceAskRunPolicy) -> P.Permission:
+  match p:
+    case WAskRunPolicy{perm, attaches_host_files, attaches_user_uploads, fresh_state, data_only, toolless}:
+      perm
+
+def workspace_ask_policy_attaches_files(p: WorkspaceAskRunPolicy) -> Bool:
+  match p:
+    case WAskRunPolicy{perm, attaches_host_files, attaches_user_uploads, fresh_state, data_only, toolless}:
+      attaches_host_files
+
+def workspace_ask_policy_attaches_uploads(p: WorkspaceAskRunPolicy) -> Bool:
+  match p:
+    case WAskRunPolicy{perm, attaches_host_files, attaches_user_uploads, fresh_state, data_only, toolless}:
+      attaches_user_uploads
+
+def workspace_ask_policy_fresh(p: WorkspaceAskRunPolicy) -> Bool:
+  match p:
+    case WAskRunPolicy{perm, attaches_host_files, attaches_user_uploads, fresh_state, data_only, toolless}:
+      fresh_state
+
+def workspace_ask_policy_data_only(p: WorkspaceAskRunPolicy) -> Bool:
+  match p:
+    case WAskRunPolicy{perm, attaches_host_files, attaches_user_uploads, fresh_state, data_only, toolless}:
+      data_only
+
+def workspace_ask_policy_toolless(p: WorkspaceAskRunPolicy) -> Bool:
+  match p:
+    case WAskRunPolicy{perm, attaches_host_files, attaches_user_uploads, fresh_state, data_only, toolless}:
+      toolless
+
+# Mirrors `workspaceAskHasContent()` in `src/shared/workspaceAsk.ts`:
+# a workspace-ask send or edit has valid content iff it has text OR attached files/folders.
+def workspace_ask_has_content(has_text: Bool, has_attachments: Bool) -> Bool:
+  Bool.or(has_text, has_attachments)
+
+# Mirrors `workspaceAskUploadsAllowed()` in `src/shared/workspaceAsk.ts`:
+# ONLY a global Ask-the-Lead run with user uploads may read `workspaceAskAttachmentsRoot()`;
+# every other run (chats, side follow-ups, other drafts, attachment-free workspace asks) denies it.
+def workspace_ask_uploads_allowed(is_workspace_ask: Bool, has_attachments: Bool) -> Bool:
+  Bool.and(is_workspace_ask, has_attachments)
+
+# Mirrors `workspaceAskCanSend()` in `src/shared/workspaceAsk.ts`:
+# a background global Ask-the-Lead turn may start ONLY when no run is currently streaming,
+# the lead member is not paused, and the server is not shutting down.
+def workspace_ask_can_send(
+  is_streaming: Bool,
+  lead_paused: Bool,
+  closing: Bool
+) -> Bool:
+  match is_streaming lead_paused closing:
+    case False{} False{} False{}:
+      True{}
+    case _ _ _:
+      False{}
+
+# Mirrors `workspaceAskCommitAllowed()` in `src/shared/workspaceAsk.ts`:
+# a background global Ask-the-Lead run may commit its answer/error and notify ONLY when
+# it is still the active run, the server is not shutting down, and the target message is still streaming.
+def workspace_ask_commit_allowed(
+  is_current_run: Bool,
+  not_closing: Bool,
+  msg_still_streaming: Bool
+) -> Bool:
+  match is_current_run not_closing msg_still_streaming:
+    case True{} True{} True{}:
+      True{}
+    case _ _ _:
+      False{}
+
+# Mirrors `workspaceAskButtonStatus()` in `src/shared/workspaceAsk.ts`:
+# running always dominates; otherwise the newest unread notification kind (`workspaceAsks[0]?.kind`)
+# determines whether the button shows unread reply, error, or idle.
+def workspace_ask_button_status(
+  running: Bool,
+  latest_unread: WorkspaceAskLatestUnread
+) -> WorkspaceAskButtonState:
+  match running latest_unread:
+    case True{} _:
+      WAskBtnRunning{}
+    case False{} WAskUnreadError{}:
+      WAskBtnError{}
+    case False{} WAskUnreadReply{}:
+      WAskBtnUnread{}
+    case False{} WAskUnreadNone{}:
+      WAskBtnIdle{}
+
+
+
+
+
+
+# --- RFC-001 (M2), RFC-003 (B7), and P1 B1 (Project Ledger) formal models ---
+
+type MemoryOpKind is Data:
+  MemOpWrite{}
+  MemOpCorrect{}
+  MemOpArchive{}
+  MemOpPin{}
+  MemOpUnpin{}
+
+type MemoryVerdict is Data:
+  MemApply{}
+  MemReview{}
+  MemRefuse{}
+
+type PinnedBy is Data:
+  PinNone{}
+  PinLead{}
+  PinUser{}
+
+# Mirrors `memoryChangeReview()` in `src/shared/memory.ts`:
+# Single governance rule table for write, correct, archive, pin, and unpin.
+def memory_change_review(
+  actor: MemoryActor,
+  op: MemoryOpKind,
+  scope: MemoryScopeKind,
+  review_on: Bool,
+  users_own: Bool,
+  pinned_by: PinnedBy
+) -> MemoryVerdict:
+  match actor:
+    case MemActorUser{}:
+      MemApply{}
+    case MemActorAgent{}:
+      match op:
+        case MemOpUnpin{}:
+          MemRefuse{}
+        case MemOpCorrect{}:
+          match scope review_on users_own:
+            case _ _ True{}:
+              MemReview{}
+            case ScopeEverywhere{} _ False{}:
+              MemReview{}
+            case ScopeProject{} True{} False{}:
+              MemReview{}
+            case ScopeProject{} False{} False{}:
+              MemApply{}
+        case _:
+          match scope review_on users_own:
+            case _ _ True{}:
+              MemRefuse{}
+            case ScopeEverywhere{} _ False{}:
+              MemReview{}
+            case ScopeProject{} True{} False{}:
+              MemReview{}
+            case ScopeProject{} False{} False{}:
+              MemApply{}
+    case MemActorLead{}:
+      match op:
+        case MemOpUnpin{}:
+          match users_own pinned_by:
+            case False{} PinLead{}:
+              MemApply{}
+            case _ _:
+              MemRefuse{}
+        case MemOpCorrect{}:
+          match scope review_on users_own:
+            case _ _ True{}:
+              MemReview{}
+            case ScopeEverywhere{} _ False{}:
+              MemReview{}
+            case ScopeProject{} True{} False{}:
+              MemReview{}
+            case ScopeProject{} False{} False{}:
+              MemApply{}
+        case _:
+          match scope review_on users_own:
+            case _ _ True{}:
+              MemRefuse{}
+            case ScopeEverywhere{} _ False{}:
+              MemReview{}
+            case ScopeProject{} True{} False{}:
+              MemReview{}
+            case ScopeProject{} False{} False{}:
+              MemApply{}
+
+# Mirrors `countsTowardLimit()` in `src/shared/memory.ts`: archived notes never occupy capacity.
+def memory_counts_toward_limit(is_archived: Bool) -> Bool:
+  Bool.not(is_archived)
+
+# Mirrors `archiveExpired()` in `src/shared/memory.ts`: system retention purge condition.
+def memory_archive_expired(is_archived: Bool, has_ts: Bool, days_positive: Bool, past_cutoff: Bool) -> Bool:
+  Bool.and(is_archived, Bool.and(has_ts, Bool.and(days_positive, past_cutoff)))
+
+# Mirrors `quietOutcome()` in `src/shared/notify.ts` (RFC-003 B7):
+# User-requested runs and any run with NEEDS_KINDS, file changes, or to="user" are NEVER silenced.
+def quiet_outcome(
+  quiet_enabled: Bool,
+  quiet_origin: Bool,
+  user_requested: Bool,
+  all_pass: Bool,
+  no_changes: Bool,
+  no_needs: Bool,
+  no_to_user: Bool
+) -> Bool:
+  Bool.and(
+    quiet_enabled,
+    Bool.and(
+      quiet_origin,
+      Bool.and(
+        Bool.not(user_requested),
+        Bool.and(all_pass, Bool.and(no_changes, Bool.and(no_needs, no_to_user)))
+      )
+    )
+  )
+
+# Mirrors `alertFor()` with `lastSilent` (RFC-003 B7):
+# `new_need == True{}` is checked BEFORE `last_silent` so human-action alerts are NEVER silenced.
+def alert_transition_silent(
+  running: Bool,
+  new_need: Bool,
+  new_reply: Bool,
+  run_end: RunEndKind,
+  last_silent: Bool
+) -> AlertKind:
+  match new_need:
+    case True{}:
+      AlertNeed{}
+    case False{}:
+      match last_silent:
+        case True{}:
+          AlertNone{}
+        case False{}:
+          alert_transition(running, False{}, new_reply, run_end)
+
+# Mirrors `projectLedgerNeedsReview()` in `src/shared/projectLedger.ts` (P1 B1 A6):
+# Agent and lead writes to the shared project working state ledger ALWAYS enter `pending`,
+# regardless of `memory.review`; only direct user writes are immediately `active`.
+def project_ledger_needs_review(actor: MemoryActor) -> Bool:
+  match actor:
+    case MemActorUser{}:
+      False{}
+    case _:
+      True{}
+
+# Mirrors `turnRecalledSources()` in `src/shared/memory.ts`:
+# Which long-term memory sources are disclosed on a member reply.
+type TurnMemorySources is Data:
+  TurnMemNone{}
+  TurnMemPinnedOnly{}
+  TurnMemRecalledOnly{}
+  TurnMemBoth{}
+
+def turn_recalled_sources(enabled: Bool, is_fresh: Bool, has_pinned: Bool, has_recalled: Bool) -> TurnMemorySources:
+  match enabled:
+    case False{}:
+      TurnMemNone{}
+    case True{}:
+      match is_fresh:
+        case True{}:
+          match has_pinned:
+            case True{}:
+              match has_recalled:
+                case True{}:
+                  TurnMemBoth{}
+                case False{}:
+                  TurnMemPinnedOnly{}
+            case False{}:
+              match has_recalled:
+                case True{}:
+                  TurnMemRecalledOnly{}
+                case False{}:
+                  TurnMemNone{}
+        case False{}:
+          match has_recalled:
+            case True{}:
+              TurnMemRecalledOnly{}
+            case False{}:
+              TurnMemNone{}
+
+# Mirrors `canDeleteFromChatMenu()` and `chatDeleteConfirmKind()` in `src/web/chat.ts`:
+# Every conversation kind (regular chat, project task, discovery chat, automation chat, and meeting
+# notes chat) offers Delete conversation uniformly in the top-right `⋯` menu whenever loaded with a
+# delete handler and not already deleting; branched conversations always warn that child branches stay.
+type ChatKind is Data:
+  ChatNormal{}
+  ChatProject{}
+  ChatDiscovery{}
+  ChatAutomation{}
+  ChatMeeting{}
+
+type ChatDeleteConfirm is Data:
+  ConfirmPlain{}
+  ConfirmBranched{}
+
+def chat_menu_can_delete(
+  kind: ChatKind,
+  has_conv: Bool,
+  has_handler: Bool,
+  deleting: Bool
+) -> Bool:
+  match kind has_conv has_handler deleting:
+    case _ True{} True{} False{}:
+      True{}
+    case _ _ _ _:
+      False{}
+
+def chat_delete_confirm_kind(has_branches: Bool) -> ChatDeleteConfirm:
+  match has_branches:
+    case True{}:
+      ConfirmBranched{}
+    case False{}:
+      ConfirmPlain{}
+
+# Mirrors `defaultInboxTab()` and `inboxShowsNotificationActions()` in `src/web/inbox.ts`:
+# Single-row inbox category tabs order Needs attention -> Notifications -> Suggestions, defaulting
+# to Needs attention when present, else unread Notifications, else active Suggestions, else
+# read-only Notifications history, else Needs attention when all three are empty.
+# The bottom Clear-all / Mark-all-as-read footer is shown ONLY on the Notifications tab.
+type InboxTabKind is Data:
+  TabAttention{}
+  TabNotifications{}
+  TabSuggestions{}
+
+def default_inbox_tab(has_notif: Bool, has_attn: Bool, has_sugg: Bool, has_read_notif: Bool) -> InboxTabKind:
+  match has_notif has_attn has_sugg has_read_notif:
+    case _ True{} _ _:
+      TabAttention{}
+    case True{} False{} _ _:
+      TabNotifications{}
+    case False{} False{} True{} _:
+      TabSuggestions{}
+    case False{} False{} False{} True{}:
+      TabNotifications{}
+    case False{} False{} False{} False{}:
+      TabAttention{}
+
+def inbox_shows_notification_actions(tab: InboxTabKind) -> Bool:
+  match tab:
+    case TabNotifications{}:
+      True{}
+    case TabAttention{}:
+      False{}
+    case TabSuggestions{}:
+      False{}
+
+# Mirrors `inboxBellTone()`, `inboxCounts()`, `mobileMenuDotTone()`, and `shouldMarkSuggestionsRead()`
+# in `src/web/inbox.ts`:
+# - The bell badge sums all three tabs (Needs attention + unread Notifications + active Suggestions),
+#   showing whenever any of the three is non-zero and hiding only when all three are zero.
+# - The bell badge color encodes the highest-priority tier:
+#   Needs attention (amber) > unread Notifications (red) > unseen Suggestions (blue) > seen-only Suggestions (idle).
+# - Mobile menu dot highlights pending decisions / Needs attention (warn), unread Notifications (unread),
+#   or unseen Suggestions (info), staying quiet when only seen waiting Suggestions remain.
+# - Unseen Suggestions are marked seen ONLY once the initial tab is ready AND the Suggestions tab is active.
+type InboxBellTone is Data:
+  BellNone{}
+  BellAttention{}
+  BellUnread{}
+  BellSuggestions{}
+  BellIdle{}
+
+def inbox_bell_tone(
+  has_attn: Bool,
+  has_unread: Bool,
+  has_unseen_sugg: Bool,
+  has_any_sugg: Bool,
+) -> InboxBellTone:
+  match has_attn has_unread has_unseen_sugg has_any_sugg:
+    case True{} _ _ _:
+      BellAttention{}
+    case False{} True{} _ _:
+      BellUnread{}
+    case False{} False{} True{} _:
+      BellSuggestions{}
+    case False{} False{} False{} True{}:
+      BellIdle{}
+    case False{} False{} False{} False{}:
+      BellNone{}
+
+def inbox_bell_shows_badge(has_attn: Bool, has_unread: Bool, has_any_sugg: Bool) -> Bool:
+  match has_attn has_unread has_any_sugg:
+    case False{} False{} False{}:
+      False{}
+    case _ _ _:
+      True{}
+
+type MobileMenuDotTone is Data:
+  DotNone{}
+  DotWarn{}
+  DotUnread{}
+  DotInfo{}
+
+def mobile_menu_dot_tone(
+  has_deciding: Bool,
+  has_attn: Bool,
+  has_unread: Bool,
+  has_unseen_sugg: Bool,
+) -> MobileMenuDotTone:
+  match has_deciding has_attn has_unread has_unseen_sugg:
+    case True{} _ _ _:
+      DotWarn{}
+    case False{} True{} _ _:
+      DotWarn{}
+    case False{} False{} True{} _:
+      DotUnread{}
+    case False{} False{} False{} True{}:
+      DotInfo{}
+    case False{} False{} False{} False{}:
+      DotNone{}
+
+def inbox_marks_suggestions_read(tab_ready: Bool, tab: InboxTabKind, has_unseen: Bool) -> Bool:
+  match tab_ready tab has_unseen:
+    case True{} TabSuggestions{} True{}:
+      True{}
+    case _ _ _:
+      False{}
 
 

@@ -9,7 +9,7 @@ interface Props {
   notifications?: readonly InboxProjectBrief[];
   /** Currently running background brief syntheses (`InboxSummary.briefSynthesizing`). */
   synthesizing?: readonly ActiveBriefSynthesis[];
-  /** Navigate straight to `#/c/<conversationId>/brief` (and mark notification read when present). */
+  /** Navigate to `#/c/<conversationId>/brief` for ready/failed notifications, or `#/c/<conversationId>` while synthesizing. */
   onOpen: (conversationId: string, notificationId?: string) => void;
   /** Dismiss a ready/failed notification banner (marks it read without discarding the saved draft). */
   onDismiss: (notificationId: string) => void;
@@ -18,7 +18,8 @@ interface Props {
 /**
  * Slim cross-screen status & notification strip pinned above the main view when a project brief
  * synthesis is running in the background or finished/failed while the user is on another screen.
- * Clicking its action jumps directly to `#/c/<conversationId>/brief` with `ProjectBriefDialog` open.
+ * Clicking a ready/failed notice opens `#/c/<conversationId>/brief` (`ProjectBriefDialog`); clicking
+ * an active background synthesis jumps to `#/c/<conversationId>` where the discovery bar shows live progress.
  */
 export function GlobalBriefStrip({ currentChatId, notifications, synthesizing, onOpen, onDismiss }: Props) {
   const d = useT().taskGroup.discovery;

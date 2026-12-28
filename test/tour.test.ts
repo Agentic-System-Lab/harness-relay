@@ -82,7 +82,11 @@ describe('guided tour', () => {
     expect(TOUR_STEPS.at(-1)!.id).toBe('labs');
     const customizeIdx = TOUR_STEPS.findIndex((s) => s.id === 'customize');
     expect(en.tour.steps[customizeIdx]!.body).toContain('Settings → Teams');
+    expect(en.tour.steps[customizeIdx]!.body).toContain('token cost optimization');
+    expect(en.tour.steps[customizeIdx]!.body).toContain('Question usage');
     expect(zhTW.tour.steps[customizeIdx]!.body).toContain('設定 → 團隊');
+    expect(zhTW.tour.steps[customizeIdx]!.body).toContain('省 Token 優化');
+    expect(zhTW.tour.steps[customizeIdx]!.body).toContain('問題用量明細');
     expect(TOPIC_LINKS.customize).toEqual([
       { href: '#/settings/tools', section: 'tools' },
       { href: '#/settings/limits', section: 'limits' },
@@ -160,12 +164,15 @@ describe('guided tour', () => {
     expect(en.tour.steps[agents]!.body).toContain('Ollama');
     expect(en.tour.steps[agents]!.body).toContain('ACP');
     expect(en.tour.steps[agents]!.body).toContain('avatars');
+    expect(en.tour.steps[agents]!.body).toContain('Pause');
     expect(zhTW.tour.steps[agents]!.body).toContain('搜尋設定');
     expect(zhTW.tour.steps[agents]!.body).toContain('代理設定');
     expect(zhTW.tour.steps[agents]!.body).toContain('Ollama');
     expect(zhTW.tour.steps[agents]!.body).toContain('ACP');
     expect(zhTW.tour.steps[agents]!.body).toContain('卡通頭像');
-    expect(unread(parseGuide('20', guide({ seen: { agents: 73, chat: 64 } })))).toEqual([
+    expect(zhTW.tour.steps[agents]!.body).toContain('暫停');
+    expect(changed(parseGuide('20', guide({ seen: { agents: 80 } })), 'agents')).toBe(true);
+    expect(unread(parseGuide('20', guide({ seen: { agents: 81, chat: 64 } })))).toEqual([
       'apps',
       'team',
       'replies',
@@ -190,8 +197,8 @@ describe('guided tour', () => {
     expect(en.tour.steps[team]!.body).toContain('Search');
     expect(zhTW.tour.steps[team]!.body).toContain('耗時的指令會交給背景工作，跑完再叫醒成員。');
     expect(zhTW.tour.steps[team]!.body).toContain('搜尋');
-    // Labs moved on in 74 (Proactive assistant), so a browser that read it in 60 is asked again.
-    expect(changed(parseGuide(null, guide({ seen: { labs: 74 } })), 'labs')).toBe(false);
+    // Labs moved on in 84 (Proactive assistant), so a browser that read it in 60 is asked again.
+    expect(changed(parseGuide(null, guide({ seen: { labs: 84 } })), 'labs')).toBe(false);
     expect(changed(parseGuide(null, guide({ seen: { labs: 60 } })), 'labs')).toBe(true);
     const labs = TOUR_STEPS.findIndex((s) => s.id === 'labs');
     expect(en.tour.steps[labs]!.body).not.toContain('background jobs');
@@ -313,7 +320,11 @@ describe('guided tour', () => {
     // The topics changed? Raise TOUR_VERSION in src/web/tour.ts and give it to each topic changed, so
     // that browsers which read them are asked about them again, then update both values here. For a
     // change not worth asking about again (a typo), update only the fingerprint.
-    expect({ version: TOUR_VERSION, fingerprint }).toEqual({ version: 74, fingerprint: '95156da00731' });
+    expect({ version: TOUR_VERSION, fingerprint }).toEqual({ version: 84, fingerprint: '2bf7716c5cd4' });
+    const appsIdx = TOUR_STEPS.findIndex((s) => s.id === 'apps');
+    expect(en.tour.steps[appsIdx]!.body).toContain('custom ACP');
+    expect(zhTW.tour.steps[appsIdx]!.body).toContain('自訂 ACP');
+    expect(changed(parseGuide(null, guide({ seen: { apps: 69 } })), 'apps')).toBe(true);
   });
 
   it('offers the first-run scenario kit setup only until completed, skipped, onboarded, or a chat exists', () => {

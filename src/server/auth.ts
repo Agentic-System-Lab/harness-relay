@@ -1,7 +1,7 @@
 import { createHash, randomBytes, scryptSync, timingSafeEqual } from 'node:crypto';
 import { codeFromBytes, normalizeCode } from '../shared/auth';
 import type { AuthSessionView } from '../shared/types';
-import type { Database } from './db';
+import { prepareCached, type Database } from './db';
 import { DEV_WEB_PORT, devWebPort, isDevRun } from './ports';
 
 /*
@@ -30,6 +30,9 @@ export function sessionCookieName(env: NodeJS.ProcessEnv = process.env): string 
 /** The session cookie's name for this server (`sessionCookieName()`). */
 export const SESSION_COOKIE = sessionCookieName();
 
+/** Host-locked HTTPS cookie name (`__Host-` requires Secure, Path=/, and no Domain; blocks sibling cookie tossing). */
+export const HOST_SESSION_COOKIE = `__Host-${SESSION_COOKIE}`;
+
 /** How long a sign-in code works: the one printed at start, and the others (for another device, `npm run login`). */
 export const CODE_TTL_MS = {
   startup: 60 * 60_000,
@@ -38,7 +41,7 @@ export const CODE_TTL_MS = {
    * The links the desktop app opens: the browser uses one at once, and on Windows and Linux the link
    * is on the browser's command line for a moment, where other programs could read it.
    */
-  desktop: 60_000,
+  desktop: 20_000,
 };
 
 /** How long a browser stays signed in (the longest a browser keeps a cookie); the server holds to it too. */
@@ -96,11 +99,18 @@ interface SessionRow {
 
 export class AuthStore {
   private failures: number[] = [];
+  private revokeListeners = new Set<(id: string) => void>();
 
   constructor(
     private readonly db: Database,
     private readonly now: () => number = Date.now,
   ) {}
+
+  /** Registers a listener invoked synchronously whenever a session is revoked (`revoke()`). Returns an unsubscribe fn. */
+  onRevoke(fn: (id: string) => void): () => void {
+    this.revokeListeners.add(fn);
+    return () => this.revokeListeners.delete(fn);
+  }
 
   /** A new one-time code, working for `ttlMs`. Only its hash is stored; the oldest codes past `MAX_CODES` stop working. */
   createCode(ttlMs: number): { code: string; expiresAt: number } {
@@ -153,19 +163,20 @@ export class AuthStore {
     const dot = cookie?.indexOf('.') ?? -1;
     if (!cookie || dot < 1) return undefined;
     const id = cookie.slice(0, dot);
-    const row = this.db.prepare('SELECT * FROM auth_sessions WHERE id = ?').get(id) as SessionRow | undefined;
+    const row = prepareCached(this.db, 'SELECT * FROM auth_sessions WHERE id = ?').get(id) as SessionRow | undefined;
     if (!row || !matches(cookie.slice(dot + 1), row.cookie_hash)) return undefined;
     if (this.now() - row.created_at >= SESSION_MAX_AGE_S * 1000) return undefined;
     if (key !== null && !(key && matches(key, row.key_hash))) return undefined;
     const now = this.now();
-    if (now - row.last_used_at > TOUCH_EVERY_MS) this.db.prepare('UPDATE auth_sessions SET last_used_at = ? WHERE id = ?').run(now, id);
+    if (now - row.last_used_at > TOUCH_EVERY_MS)
+      prepareCached(this.db, 'UPDATE auth_sessions SET last_used_at = ? WHERE id = ?').run(now, id);
     return id;
   }
 
   /** An existing, unexpired browser can continue using the previews it opened. */
   hasSession(id: string): boolean {
     return Boolean(
-      this.db.prepare('SELECT 1 FROM auth_sessions WHERE id = ? AND created_at > ?').get(id, this.now() - SESSION_MAX_AGE_S * 1000),
+      prepareCached(this.db, 'SELECT 1 FROM auth_sessions WHERE id = ? AND created_at > ?').get(id, this.now() - SESSION_MAX_AGE_S * 1000),
     );
   }
 
@@ -190,7 +201,17 @@ export class AuthStore {
 
   /** Signs a browser out. False when there was no such session. */
   revoke(id: string): boolean {
-    return this.db.prepare('DELETE FROM auth_sessions WHERE id = ?').run(id).changes > 0;
+    const removed = this.db.prepare('DELETE FROM auth_sessions WHERE id = ?').run(id).changes > 0;
+    if (removed) {
+      for (const fn of [...this.revokeListeners]) {
+        try {
+          fn(id);
+        } catch {
+          /* listener failure never blocks revocation */
+        }
+      }
+    }
+    return removed;
   }
 
   private prune(): void {

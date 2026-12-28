@@ -882,14 +882,14 @@ describe('a run Harness Relay stopping cut off, whatever started it', () => {
       if (e.type === 'status') statuses.push(e.running);
     });
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
-    const wake = vi.spyOn(o2, 'wakeThread');
+    const wake = vi.spyOn(o2, 'requestTaskWake');
     const carrying = o2.resumeInterrupted();
     await vi.waitFor(() => expect(s2.durable.listRuns(other!.id)[0]).toMatchObject({ status: 'completed', resumes: 1 }));
     // Let go at once, with nothing to answer: no longer busy, and the chat is told so; a project's chat would take up
     // the messages sent to it meanwhile, as at a run's end.
     expect(o2.isRunning(quiet!.id)).toBe(false);
     expect(statuses.at(-1)).toBe(false);
-    expect(wake).toHaveBeenCalledWith(quiet!.id);
+    expect(wake).toHaveBeenCalledWith(quiet!.id, { kind: 'busy-end' });
     // Sent while the other still waits for its carry-on: queued, then answered once that one let go of it.
     await withLang('en', () => o2.send(failing!.id, 'are you there?'));
     expect(s2.get(failing!.id)!.queue).toHaveLength(1);
@@ -5648,7 +5648,8 @@ describe("the user's Stop", () => {
     expect(store.durable.getSignal(signal.id)).toMatchObject({ status: 'pending', attempts: 1 });
     expect(store.durable.liveTimers(conv.id).filter((t) => t.kind === 'signal_retry')).toHaveLength(1);
     expect(notes(conv)).toHaveLength(noted);
-    expect(timerLog()).toBe(2);
+    // While deferred under Stop, only `timer_scheduled` was logged (`timer_fired` is logged once the timer actually fires).
+    expect(timerLog()).toBe(1);
     // The user goes on; its next look sends it, in a run of its own.
     await withLang('en', () => o.send(conv.id, 'go on'));
     await finish(conv.id);
@@ -5659,6 +5660,7 @@ describe("the user's Stop", () => {
     await finish(conv.id);
     expect(calls).toHaveLength(3);
     expect(calls[2]!.prompt).toContain('THE EVENT');
+    expect(timerLog()).toBe(2);
   });
 
   it("holds an automation's message that the user's Stop turns away on its way (pressed after its own look): a time skipped, never tried again as busy", async () => {

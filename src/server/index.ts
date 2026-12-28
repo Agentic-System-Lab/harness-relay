@@ -1,8 +1,10 @@
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, realpathSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, realpathSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { AppPreviews, isPreviewHost } from './appPreviews';
 import { previewObserveTool } from './previewObserve';
+import { previewVerifyTool } from './previewVerify';
+import { memorySearchTool } from './memoryTools';
 import { startContainerPreview } from './previewContainer';
 import { cleanupPreviewRuntimes, startPreviewRuntime } from './previewRuntime';
 import { serve } from '@hono/node-server';
@@ -16,7 +18,7 @@ import { signInLink } from './signin';
 import { exitAfterRunDatabaseReads, exitOnUncaughtException, lockDataDir, openDatabase, runDatabaseReadsLeft } from './db';
 import { Hub } from './hub';
 import { Orchestrator } from './orchestrator';
-import { findTailscale, Tailscale } from './tailscale';
+import { findTailscale, resolvePhoneAddress, Tailscale } from './tailscale';
 import { desktopParent } from './parent';
 import { parentFolderPicker } from './folderPicker';
 import { Updates } from './updates';
@@ -30,6 +32,8 @@ import { Scheduler } from './scheduler';
 import { checkTrigger } from './watch';
 import { IdleWatcher } from './idle';
 import { GatewaySocketPathError, ToolGateway, guideTool, outboxTool } from './gateway';
+import { WorkspaceIndexRegistry, workspaceIndexTool } from './workspaceIndex';
+import { LlmCostProxy } from './llmCostProxy';
 import { jobTools } from './jobs';
 import { findBrowser } from './browser/find';
 import { BrowserService } from './browser/session';
@@ -49,6 +53,7 @@ import {
   agentFolderOptions,
   agentProtectedReads,
   clearRunTmp,
+  copilotPolicyCwdDir,
   cuaHomeDir,
   agentHomeWarnings,
   dataDirInTemp,
@@ -57,6 +62,8 @@ import {
   protectedReads,
   relayTmpDir,
   voiceDirProblem,
+  projectAskAttachmentsRoot,
+  workspaceAskAttachmentsRoot,
 } from './protect';
 import { prepareProjectInputs } from './projectInputs';
 import { CONFIG, CONFIG_PROBLEMS } from './config';
@@ -84,6 +91,7 @@ import {
 } from './relaySandbox';
 import { Store } from './store';
 import { MeetingService, meetingTranscriptTool } from './meetings';
+import { TtsService } from './tts';
 import { VoiceService } from './voice';
 import { DecisionModelManager } from './decisionSetup';
 import { ProactiveService } from './proactive';
@@ -95,7 +103,7 @@ import { CliInstaller } from './cliInstall';
 import { SandboxSetup } from './sandboxSetup';
 import { DesktopWsl } from './desktopWsl';
 import { commonAppDependencies } from './appDependencies';
-import { linuxRuntime, removeCuaRuntime } from './computer/cua';
+import { linuxRuntime, probeComputerEngine, removeCuaRuntime } from './computer/cua';
 import { cuaProcesses } from './computer/launch';
 import { cuaAvailable, findCua, previousCua, rollbackCua, uninstallCua, usableCua } from './computer/install';
 import { ComputerService } from './computer/session';
@@ -130,6 +138,17 @@ if (!lockDataDir(DATA_DIR)) {
 }
 
 prepareProjectInputs();
+// Kept in every sandbox's deny list from the first turn on (`protectedReads()`).
+for (const [label, dir] of [
+  ['Ask-the-Lead', workspaceAskAttachmentsRoot()],
+  ['Ask-the-Project', projectAskAttachmentsRoot()],
+] as const) {
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  const st = lstatSync(dir);
+  if (st.isSymbolicLink() || !st.isDirectory()) {
+    throw new Error(`Invalid ${label} attachments directory: ${dir}`);
+  }
+}
 const db = openDatabase(DB_FILE);
 const auth = new AuthStore(db);
 // The OS credential store, else the database encrypted with the key file: refuse to start without
@@ -152,6 +171,7 @@ const providers = new ProviderService(settings);
 // What each CLI loads by itself: Settings shows it, and the lead agent reads it when it designs a team.
 const native = new NativeSetupService(settings);
 const voice = new VoiceService(settings);
+const tts = new TtsService(settings);
 const decisionManager = new DecisionModelManager(DATA_DIR);
 const ollama = new OllamaManager(DATA_DIR);
 const meetings = new MeetingService(db, voice, hub);
@@ -242,8 +262,12 @@ const browser = new BrowserService({
   dataDir: DATA_DIR,
   // The browser set in Settings, else RELAY_BROWSER's, else one found on this computer.
   executable: () => findBrowser({ configured: settings.tools.browserPath() ?? CONFIG.browser }),
-  // Harness Relay's own ports, and the gateway's HTTP endpoint: never opened by its browser.
-  relayPorts: () => [...relayPorts(), ...(gateway.httpPort() ? [gateway.httpPort()!] : [])],
+  // Harness Relay's own ports, the gateway's HTTP endpoint, and the cost proxy: never opened by its browser.
+  relayPorts: () => [
+    ...relayPorts(),
+    ...(gateway.httpPort() ? [gateway.httpPort()!] : []),
+    ...(costProxy?.listeningPort() ? [costProxy.listeningPort()!] : []),
+  ],
   own: () => localAddresses(),
   // Where a hand-over's window opens (`browser_hand_over`): beside the desktop app, or on this computer when
   // it can show one (anywhere, headless, for the end-to-end tests).
@@ -261,6 +285,12 @@ const computer = new ComputerService({
   available: cuaAvailable,
   found: () => findCua(),
   runtime: () => linuxRuntime(process.env, process.platform),
+  engine: () =>
+    probeComputerEngine({
+      runtime: linuxRuntime(process.env, process.platform),
+      desktopWsl: desktopWsl.status(),
+      dockerView: () => appDependencies.dockerView(),
+    }),
   dataDir: DATA_DIR,
   handovers: browser.handovers,
   // One computer per working directory: the chats there share it (but beside Harness Relay, where one is every chat's).
@@ -275,10 +305,24 @@ const computer = new ComputerService({
   // What a copy to or from a computer never touches: the folders kept from agents, Cua's home too.
   protectedPaths: () => [...agentProtectedReads(), cuaHomeDir()],
 });
+const workspaceIndexRegistry = new WorkspaceIndexRegistry(16, {
+  protectedPaths: () => agentProtectedReads(),
+  limits: () => {
+    const c = settings.costOptimization();
+    return { maxFileBytes: c.workspaceIndexMaxFileKb * 1024, maxFiles: c.workspaceIndexMaxFiles };
+  },
+});
+const costProxy = new LlmCostProxy({ maxBodyBytes: CONFIG.costProxyMaxBodyMb * 1024 * 1024 });
 orchestrator.useMeetings(meetings);
+orchestrator.costProxy = costProxy;
 gateway.register([
   outboxTool((id) => outbox.list(id)),
   guideTool(),
+  workspaceIndexTool(workspaceIndexRegistry, {
+    offered: () => settings.costOptimization().workspaceIndex,
+    defaultMaxRows: () => CONFIG.workspaceIndexMaxRows,
+    defaultMaxChars: () => CONFIG.workspaceIndexMaxChars,
+  }),
   meetingTranscriptTool(meetings),
   // Background jobs (Settings → Tools → Tool library): granted only to turns of chats that may edit files while they are on.
   ...jobTools(() => settings.limits().jobMaxHours),
@@ -373,6 +417,7 @@ const alerts = new AlertWatcher({
     return plan?.version === version && suggestedAdjustments(plan).length > 0;
   },
   hasBriefSynthesis: (convId, version, kind) => briefHeldPushValid(store.briefSynthesis(convId), version, kind),
+  hasUnreadWorkspaceAsk: (notificationId) => store.hasUnreadWorkspaceAsk(notificationId),
   isAuthExpired: (provider, account) => Boolean(providers.runtimeExpiredInfo(provider, account)),
 });
 // The notification inbox (the sidebar's bell): every alert the team gives, kept whether or not a browser is open.
@@ -397,6 +442,8 @@ orchestrator.onProjectAdjustments = (proposed) =>
   void alerts.announceProjectAdjustments(proposed).catch((err) => console.warn('[alerts] could not push project adjustments:', err));
 orchestrator.onProjectBrief = (ev) =>
   void alerts.announceProjectBrief(ev).catch((err) => console.warn('[alerts] could not push project brief synthesis:', err));
+orchestrator.onWorkspaceAsk = (ev) =>
+  void alerts.announceWorkspaceAsk(ev).catch((err) => console.warn('[alerts] could not push workspace ask:', err));
 // An automation that still waits for the user's answer a while after it asked: reminded as its question was.
 orchestrator.onReminder = (convId) => {
   try {
@@ -428,7 +475,9 @@ orchestrator.onCommandOnly = (ev) => {
 providers.onAuthCleared = (provider, account) => orchestrator.clearAuthExpired(provider, account, 'signed_in');
 orchestrator.suggestions.start();
 // A conversation's event (a run starting or ending, a message): the watcher and the inbox read the states again.
-hub.subscribeAll(() => {
+// Pure streaming text deltas cannot change sidebar alert or inbox state; ignoring them avoids waking both 1.5s pollers on every token.
+hub.subscribeAll((_convId, e) => {
+  if (e.type === 'delta' || e.type === 'side_follow_up_delta') return;
   alerts.touch();
   inbox.touch();
 });
@@ -439,7 +488,7 @@ const parent = desktopParent();
 delete process.env.RELAY_PARENT;
 const extraHosts = (process.env.RELAY_ALLOWED_HOSTS ?? '')
   .split(',')
-  .map((h) => h.trim())
+  .map((h) => h.trim().toLowerCase())
   .filter(Boolean);
 // What the desktop app says of its updates, for the chat to show (only the version otherwise).
 const updates = new Updates(parent, relayVersion);
@@ -488,6 +537,17 @@ gateway.register([
     settings,
     secretValues: (conv) => orchestrator.secretValuesFor(conv),
   }),
+  previewVerifyTool({
+    owner: previewOwner,
+    previews,
+    getConversation: (id) => store.get(id),
+    settings,
+    secretValues: (conv) => orchestrator.secretValuesFor(conv),
+    runtime: (options) => startPreviewRuntime({ ...options, beforeDocker: beforePreviewDocker(options.signal) }),
+    container: (options) => startContainerPreview({ ...options, beforeDocker: beforePreviewDocker(options.signal) }),
+    findBrowserBin: () => findBrowser({ configured: settings.tools.browserPath() ?? CONFIG.browser }),
+  }),
+  memorySearchTool(orchestrator.memory, store),
 ]);
 const proactiveRouter = new ProactiveRouter({
   settings,
@@ -560,6 +620,7 @@ const app = createApp({
   orchestrator,
   providers,
   voice,
+  tts,
   decisionManager,
   ollama,
   meetings,
@@ -574,12 +635,16 @@ const app = createApp({
   desktopApp: Boolean(parent),
   // In WSL, where the desktop app runs it on Windows by default, Windows' folder dialog through the app.
   ...(parent?.pickFolder ? { folderPicker: parentFolderPicker(parent.pickFolder) } : {}),
-  phoneAddress: () => {
-    if (!extraHosts.some((name) => name.toLowerCase().endsWith('.ts.net'))) return undefined;
-    const bin = findTailscale(process.env);
-    if (bin) return new Tailscale(bin, process.env).servedUrl(servingPort());
-    return undefined;
-  },
+  phoneAddress: () =>
+    resolvePhoneAddress({
+      extraHosts,
+      port: servingPort(),
+      askParent: parent ? (port) => parent.phoneAddress(port) : undefined,
+      localServedUrl: (port) => {
+        const bin = findTailscale(process.env);
+        return bin ? new Tailscale(bin, process.env).servedUrl(port) : Promise.resolve(undefined);
+      },
+    }),
   updates,
   desktopWsl,
   desktopLang,
@@ -588,6 +653,7 @@ const app = createApp({
   scheduler,
   handovers: browser.handovers,
   computer,
+  isShuttingDown: () => shuttingDown,
 });
 
 // --- Static web app (production build) ------------------------------------------
@@ -614,6 +680,7 @@ try {
 // endpoint's key); none is running yet.
 try {
   clearRunTmp();
+  rmSync(copilotPolicyCwdDir(), { recursive: true, force: true });
 } catch (err) {
   console.error("[server] could not clear the turns' temporary folders:", err);
 }
@@ -653,6 +720,7 @@ await gateway
       err instanceof GatewaySocketPathError ? `${err.message}.` : err,
     ),
   );
+await costProxy.start().catch((err: unknown) => console.error('[server] could not start LLM cost proxy:', err));
 
 const port = apiPort();
 const host = process.env.HOST ?? DEFAULT_HOST;
@@ -679,6 +747,10 @@ const server = serve({ fetch: app.fetch, port, hostname: host }, (info) => {
     console.log(`Sign this browser in (once, within an hour): ${signInLink(code, { host, port: info.port, dev })}`);
   }
   proactive.syncDesktopConfig();
+  orchestrator.voiceStatus = () => {
+    const v = voice.status();
+    return { mode: v.mode, ready: v.ready };
+  };
   // The runs a stop of the server cut off carry on, or go back to their schedules (decided before it returns its
   // promise, so before the scheduler's first look below); the ones that carry on start each on its own.
   void orchestrator.resumeInterrupted().catch((err) => console.error('[orchestrator] could not carry on cut-off runs:', err));
@@ -716,17 +788,23 @@ async function shutdown(code = 0): Promise<void> {
   if (shuttingDown) return;
   shuttingDown = true;
   // Never hang on the way out (Node would wait for a stuck database read: `exitAfterRunDatabaseReads`).
+  // Budgets below total 4s (drain) + 1.5s (AgentsView) + 3s (killAll grace) = 8.5s < 10s, so `killAll()`
+  // finishes before force-exit and stays well inside Docker's 15s `stop_grace_period`.
   setTimeout(() => {
+    void killAll().catch(() => {});
     if (runDatabaseReadsLeft()) process.kill(process.pid, 'SIGKILL');
     process.exit(1);
   }, 10_000).unref();
-  server.close();
+  // Keep holding the listening socket (returning 503 via `isShuttingDown`) until every agent process
+  // group has exited (`killAll`), so a sandboxed command cannot squat the port during teardown.
   scheduler.stop();
   void idle.stop();
   alerts.stop();
   inbox.stop();
   orchestrator.stopAll();
   void gateway.stop();
+  workspaceIndexRegistry.closeAll();
+  void costProxy.stop();
   browser.closeAll();
   // The chats' computers are suspended, to wake with the next server.
   const computersStopped = computer.shutdown();
@@ -735,6 +813,7 @@ async function shutdown(code = 0): Promise<void> {
   nativeProactiveCapture?.stop();
   proactive.stop();
   voice.shutdown();
+  tts.shutdown();
   decisionManager.stop();
   ollama.stop();
   // Installs under way stop; each cleans up after itself (on Windows, the user's PATH put back).
@@ -749,14 +828,21 @@ async function shutdown(code = 0): Promise<void> {
     computersStopped,
   ]);
   // Let stopped runs write their final state while the database is still open.
-  await Promise.all([orchestrator.settled(5000), Promise.race([installsStopped, new Promise((r) => setTimeout(r, 5000))])]);
+  await Promise.all([orchestrator.settled(4000), Promise.race([installsStopped, new Promise((r) => setTimeout(r, 4000))])]);
   // And give AgentsView the last turns (each request times out on its own).
-  await Promise.race([agentsView.idle(), new Promise((r) => setTimeout(r, 3000))]);
+  await Promise.race([agentsView.idle(), new Promise((r) => setTimeout(r, 1500))]);
   // SIGTERM, then SIGKILL every agent process group that is still around (including subprocesses).
   await killAll();
+  // Every agent is gone: now it is safe to release the listening port.
+  server.close();
   // Every CLI gone: the runs stopped carry on in their sessions at the next start.
   orchestrator.stoppedCleanly();
   store.flushAll();
+  try {
+    db.exec('PRAGMA optimize; PRAGMA wal_checkpoint(TRUNCATE);');
+  } catch {
+    /* best-effort shutdown maintenance */
+  }
   db.close();
   await exitAfterRunDatabaseReads(code);
 }

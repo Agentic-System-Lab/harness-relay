@@ -47,15 +47,15 @@ import type { Store } from './store';
  * A pass is one read-only run of the lead agent with no session kept (`freshState`), in an empty folder of
  * its own, asked for a JSON object; what it is given is data, never instructions. It is on by default: nothing
  * runs while the user (or `RELAY_SUGGESTIONS=off`) has it off, and nothing outside Harness Relay is read while
- * `outside` is off (off by default — reading external CLI sessions is opt-in).
+ * `outside` is off (on by default; users can untick it anytime in Settings).
  */
 
 /**
  * Until the user changes them in Settings → Members → Lead member: on, unless the environment turned it off
- * (`RELAY_SUGGESTIONS=off`, `CONFIG.suggestions`), without reading the user's own sessions outside Harness Relay
- * (`outside: false`, opt-in) and without exploring by itself; a choice the user saved stays.
+ * (`RELAY_SUGGESTIONS=off`, `CONFIG.suggestions`), reading the user's own sessions outside Harness Relay
+ * (`outside: true`) and without exploring by itself; a choice the user saved stays.
  */
-const defaultSettings = (): SuggestionSettings => ({ enabled: CONFIG.suggestions, autoExplore: false, outside: false });
+const defaultSettings = (): SuggestionSettings => ({ enabled: CONFIG.suggestions, autoExplore: false, outside: true });
 
 /** How often the timer asks whether a pass is due (it also is after each run). */
 export const LOOK_CHECK_MS = 30 * 60_000;
@@ -241,12 +241,21 @@ export class Suggestions {
     return this.store.suggestions().filter((s) => inInbox(s, now));
   }
 
+  /** Single-pass inbox summary and total active count for `GET /api/notifications/summary`. */
+  inboxSummaryWithCount(): { waiting?: InboxSuggestions; count: number } {
+    this.noteLang();
+    const all = this.inbox();
+    const unseen = all.filter((s) => !s.read);
+    const newest = unseen[0];
+    return {
+      ...(newest ? { waiting: { unread: unseen.length, newest: newest.id, topic: newest.topic } } : {}),
+      count: all.length,
+    };
+  }
+
   /** The bell's part: how many of those the user has not seen, and the newest of them. */
   inboxSummary(): InboxSuggestions | undefined {
-    this.noteLang();
-    const unseen = this.inbox().filter((s) => !s.read);
-    const newest = unseen[0];
-    return newest ? { unread: unseen.length, newest: newest.id, topic: newest.topic } : undefined;
+    return this.inboxSummaryWithCount().waiting;
   }
 
   /** The user saw these in the inbox (or all). */
@@ -265,7 +274,7 @@ export class Suggestions {
   /** Explore: starts its chat (read-only, the lead agent designing the team), and returns it. */
   async explore(id: string): Promise<{ suggestion: Suggestion; conversationId: string }> {
     const s = this.find(id);
-    if (s.state === 'explored' && s.conversationId && this.store.get(s.conversationId)) {
+    if (s.state === 'explored' && s.conversationId && this.store.exists(s.conversationId)) {
       return { suggestion: s, conversationId: s.conversationId };
     }
     if (this.starting.has(id)) throw new HttpError(409, t().suggestions.starting);
@@ -466,7 +475,10 @@ export class Suggestions {
   }
 
   private async askLead(prompt: string, signal: AbortSignal): Promise<Record<string, any>> {
-    const lead = this.settings.lead;
+    const lead = this.settings.leadFor('suggest');
+    if (this.settings.isProviderPaused(lead.provider)) {
+      throw new AgentRunError(t().leadPaused(providerLabel(lead.provider, this.settings.customAcp.list())));
+    }
     const own = questionDir(this.hooks.tmp ?? draftsDir());
     // What it reads is the user's own words and the start of replies, which may quote a page or a mail: no
     // tool at all where the CLI can run so (`toolless`: none of its own nor Harness Relay's, no session kept),

@@ -1,6 +1,6 @@
 import { existsSync, lstatSync, mkdirSync, readdirSync, readlinkSync, rmSync, statSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
-import { basename, delimiter, dirname, isAbsolute, join, parse, posix, relative, resolve } from 'node:path';
+import { basename, delimiter, dirname, isAbsolute, join, parse, posix, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { isBuiltinProvider, PROVIDERS, type Provider } from '../shared/types';
 import { CONFIG } from './config';
@@ -205,9 +205,38 @@ export function relayTmpDir(dataDir = DATA_DIR): string {
   return join(dataDir, 'tmp');
 }
 
+/**
+ * Owner-only parent folder for Copilot's pre-turn sandbox policy check working directories
+ * (`prepareCopilotPolicyHome`): kept outside `os.tmpdir()` (so sandboxed agents cannot race-plant
+ * `.github/hooks`) and outside `relayTmpDir()` (which Copilot's own `deniedPaths` blocks).
+ */
+export function copilotPolicyCwdDir(dataDir = DATA_DIR): string {
+  return join(dataDir, 'copilot-policy-cwd');
+}
+
 /** Kept in every sandbox's deny list before the first agent starts, even before any goal is attached. */
 export function projectInputsRoot(dataDir = DATA_DIR): string {
   return join(dataDir, 'project-inputs');
+}
+
+/**
+ * Isolated attachments folder for global Ask-the-Lead uploads (`DATA_DIR/attachments/workspace-ask`):
+ * kept in every sandbox's deny list (`protectedReads()`) except when `LeadDrafts.workspaceAsk()`
+ * explicitly runs with user uploads (`workspaceAskUploadsAllowed(true, true)`).
+ */
+export function workspaceAskAttachmentsRoot(dataDir = DATA_DIR): string {
+  return join(dataDir, 'attachments', 'workspace-ask');
+}
+
+/**
+ * Isolated attachments folder for Ask-the-Project user uploads (`DATA_DIR/attachments/project-ask/<groupId>/<askId>`):
+ * unconditionally kept in every sandbox's deny list (`protectedReads()` / `agentProtectedReads()`) with no exemption.
+ * Authorized Ask-the-Project runs only receive a per-run staged read-only copy of their own thread's uploads inside
+ * a binary-tree `ProjectInputReaders` slot, so no other conversation, execution task, project, or sibling ask thread
+ * can ever read another thread's persisted uploads.
+ */
+export function projectAskAttachmentsRoot(dataDir = DATA_DIR): string {
+  return join(dataDir, 'attachments', 'project-ask');
 }
 
 /**
@@ -253,13 +282,22 @@ export function relayBrowserDir(dataDir = DATA_DIR): string {
  */
 export const RUN_TMP_PREFIXES = {
   claude: 'claude-',
+  claudeAgents: 'claude-agents-',
   cursor: 'cursor-',
   copilot: 'copilot-',
+  copilotAsk: 'relay-copilot-ask-',
   gateway: 'gateway-',
   hook: 'hook-',
   ask: 'ask-',
   interactive: 'interactive-',
   proactive: 'proactive-',
+  teams: 'relay-teams-',
+  diarize: 'relay-diarize-',
+  tts: 'relay-tts-',
+  index: 'relay-index-',
+  compose: 'relay-compose-',
+  hosted: 'relay-hosted-',
+  previewVerify: 'relay-preview-verify-',
 } as const;
 
 /**
@@ -287,6 +325,15 @@ export function clearRunTmp(root = relayTmpDir()): void {
     }
   }
   if (left.length) throw new Error(`could not remove ${left.join(', ')}`);
+}
+
+/**
+ * Whether `rel` (the result of `path.relative(root, target)`) escapes `root`: either `..`, starts with
+ * `..<sep>`, or is an absolute path (another Windows drive). A sibling name starting with `..` inside
+ * `root` (such as `..work` or `..env`) is NOT outside.
+ */
+export function isOutsideRel(rel: string): boolean {
+  return rel === '..' || rel.startsWith('../') || rel.startsWith('..\\') || isAbsolute(rel);
 }
 
 /**
@@ -416,6 +463,8 @@ export function protectedReads(
     env?: NodeJS.ProcessEnv;
     codespaceDir?: string;
     projectInputDenials?: readonly string[];
+    /** Whether this run is an Ask-the-Lead run with user uploads (`workspaceAskUploadsAllowed`). */
+    allowWorkspaceAskAttachments?: boolean;
     /** The token of the computer beside Harness Relay (`RELAY_COMPUTER_TOKEN_FILE`); default: this server's. */
     computerTokenFile?: string;
     /** The account folders Harness Relay keeps; default: the server's (`signInFolders`). */
@@ -433,6 +482,8 @@ export function protectedReads(
     // With it anything could drive the computer around the computer tools, as with Cua's home.
     ...(computerToken ? [computerToken] : []),
     ...(o.projectInputDenials?.length ? o.projectInputDenials : [projectInputsRoot(o.dataDir)]),
+    ...(o.allowWorkspaceAskAttachments ? [] : [workspaceAskAttachmentsRoot(o.dataDir)]),
+    projectAskAttachmentsRoot(o.dataDir),
   ];
   const codespace = platform === 'linux' ? codespaceSecretDirs(o.env, o.home, o.codespaceDir) : [];
   // Where $XDG_CONFIG_HOME is, from the environment given ('' when it names none: undefined would be the server's).
@@ -536,7 +587,7 @@ function folderKey(path: string, folderId: (path: string) => string | undefined)
  */
 function within(path: string, dir: string, folderId: (path: string) => string | undefined = driveFolderId): boolean {
   const rel = relative(dir, path);
-  if (rel === '' || (!rel.startsWith('..') && !isAbsolute(rel))) return true;
+  if (rel === '' || !isOutsideRel(rel)) return true;
   const id = onceEach(folderId);
   const target = folderKey(dir, id);
   if (target === undefined) return false;
@@ -558,6 +609,24 @@ export function voiceFolder(dataDir = DATA_DIR): string {
  */
 export function ollamaFolder(dataDir = DATA_DIR): string {
   return join(dataDir, 'ollama');
+}
+
+/**
+ * Where Harness Relay installs its managed System 1 decision-model runtime (`decisionSetup.ts`):
+ * `decision-model` in the data folder. It holds the unsandboxed `ollaya` binary, so it is one of
+ * the folders that agents below full access cannot edit (`agentFolders`).
+ */
+export function decisionModelFolder(dataDir = DATA_DIR): string {
+  return join(dataDir, 'decision-model');
+}
+
+/**
+ * Where Harness Relay installs its managed Linux Chromium binary (`browser/install.ts`):
+ * `browser-runtime` in the data folder. It holds the unsandboxed browser executable, so it is one of
+ * the folders that agents below full access cannot edit (`agentFolders`).
+ */
+export function managedBrowserFolder(dataDir = DATA_DIR): string {
+  return join(dataDir, 'browser-runtime');
 }
 
 /**
@@ -628,6 +697,8 @@ export interface AgentFolderOptions {
    */
   signInHomes?: string[];
   bins?: string[];
+  /** Harness Relay's data folder (`DATA_DIR` by default), for managed runtimes (`clis`, `ollama`, `decision-model`, `browser-runtime`). */
+  dataDir?: string;
   /** The folder of the CLIs Harness Relay installed (`cliFolder`, the data folder's by default). */
   clis?: string;
   /** How a folder is told from its spelling: `driveFolderId` (Windows drives in WSL) unless given. */
@@ -676,8 +747,10 @@ export function agentFolders(o: AgentFolderOptions = {}): string[] {
     ]),
     ...(o.agentHome ? [o.agentHome] : []),
     ...(o.accountsDir && o.accountsDir !== o.agentHome ? [o.accountsDir] : []),
-    o.clis ?? cliFolder(),
-    ollamaFolder(),
+    o.clis ?? cliFolder(o.dataDir),
+    ollamaFolder(o.dataDir),
+    decisionModelFolder(o.dataDir),
+    managedBrowserFolder(o.dataDir),
     ...(o.bins ?? []).map((bin) => dirname(bin)),
     // In WSL2, the Windows folders the desktop app names: also the Windows home, which holds AppData.
     ...windowsProtectedDirs(env),

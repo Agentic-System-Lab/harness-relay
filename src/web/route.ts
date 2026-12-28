@@ -3,13 +3,16 @@
 // #/task/<group id> (a project's page; #/task/<group id>/<section> opens it at a section), #/settings, #/settings/<section>, and #/settings/apps/<item> or
 // #/settings/tools/<item> for one row of Apps and tools.
 
+import { validCustomAcpId } from '../shared/customAcp';
 import {
   OPEN_PROVIDERS,
   PROVIDERS,
+  customAcpSlug,
   isBuiltinProvider,
   isCustomAcpProvider,
   isOpenProvider,
   type BuiltinProvider,
+  type CustomAcpProvider,
   type Provider,
 } from '../shared/types';
 import { prefersReducedMotion, scrollInContainer } from './scroll';
@@ -21,7 +24,7 @@ export type Route =
   | { page: 'schedule' }
   | { page: 'newProject' }
   | { page: 'chat'; id: string; messageId?: string; brief?: true }
-  | { page: 'task'; id: string; section?: ProjectSection; adjustments?: true }
+  | { page: 'task'; id: string; section?: ProjectSection; adjustments?: true; pendingSeq?: number; pendingLedgerId?: string }
   | { page: 'settings'; section?: SettingsSection; item?: SettingsItem };
 
 /**
@@ -60,23 +63,41 @@ export const CATEGORY_SECTIONS = {
   apps: ['apps', 'tools'],
   notifications: ['notifications', 'home-screen'],
   appearance: ['appearance', 'language', 'theme'],
-  advanced: ['advanced', 'version', 'cwd', 'voice', 'sandboxes', 'limits', 'handoffs', 'sessions', 'publish', 'shares', 'browsers', 'labs'],
+  advanced: [
+    'advanced',
+    'version',
+    'cwd',
+    'voice',
+    'tts',
+    'sandboxes',
+    'limits',
+    'handoffs',
+    'sessions',
+    'publish',
+    'shares',
+    'browsers',
+    'labs',
+  ],
 } as const;
 
 /** Every card of the settings page and every category's top, category by category. */
 export const SETTINGS_SECTIONS = SETTINGS_CATEGORIES.flatMap((c) => CATEGORY_SECTIONS[c]);
-/** `tour`: the Guided tour button in Settings' header; `agents`: older links to the agents' menu; `env`: older links to Environment variables (now on each member's card). */
-export type SettingsSection = (typeof CATEGORY_SECTIONS)[SettingsCategory][number] | 'tour' | 'agents' | 'env';
+/** `tour`: the Guided tour button in Settings' header; `agents`: older links to the agents' menu; `env`: older links to Environment variables (now on each member's card); `acp:<slug>`: a connected custom ACP member's own card. */
+export type SettingsSection = (typeof CATEGORY_SECTIONS)[SettingsCategory][number] | CustomAcpProvider | 'tour' | 'agents' | 'env';
 export const settingsCard = (section: SettingsSection) => (section === 'agents' || section === 'env' ? 'overview' : section);
 
 const isSection = (name: string): name is SettingsSection =>
-  name === 'tour' || name === 'agents' || name === 'env' || (SETTINGS_SECTIONS as readonly string[]).includes(name);
+  name === 'tour' ||
+  name === 'agents' ||
+  name === 'env' ||
+  (SETTINGS_SECTIONS as readonly string[]).includes(name) ||
+  (isCustomAcpProvider(name) && validCustomAcpId(customAcpSlug(name)));
 export const isCategory = (section: SettingsSection | undefined): section is SettingsCategory =>
   (SETTINGS_CATEGORIES as readonly string[]).includes(section ?? '');
 
 /** The category that holds a card (Members for none: the page opens there). */
 export function categoryOf(section: SettingsSection | undefined): SettingsCategory {
-  if (!section || section === 'agents' || section === 'env') return 'members';
+  if (!section || section === 'agents' || section === 'env' || isCustomAcpProvider(section)) return 'members';
   return SETTINGS_CATEGORIES.find((c) => (CATEGORY_SECTIONS[c] as readonly string[]).includes(section)) ?? 'members';
 }
 
@@ -98,7 +119,7 @@ export const APPS_ITEMS = [
   'browser',
   'computer',
 ] as const;
-export const LIBRARY_ITEMS = ['mcp', 'skills', 'memory', 'jobs', 'ui', 'hooks', 'checks'] as const;
+export const LIBRARY_ITEMS = ['mcp', 'skills', 'memory', 'jobs', 'ui', 'cost', 'hooks', 'checks'] as const;
 export type AppsItem = (typeof APPS_ITEMS)[number];
 export type LibraryItem = (typeof LIBRARY_ITEMS)[number];
 export type SettingsItem = AppsItem | LibraryItem;
@@ -140,13 +161,25 @@ export function routeFromHash(hash: string): Route {
   if (h.startsWith('task/') && h.length > 'task/'.length) {
     const rest = h.slice('task/'.length);
     const slash = rest.indexOf('/');
-    const section = slash < 0 ? '' : rest.slice(slash + 1);
+    const tail = slash < 0 ? '' : rest.slice(slash + 1);
     try {
       const id = decodeURIComponent(slash < 0 ? rest : rest.slice(0, slash));
       if (!id) return { page: 'home' };
-      // An unknown section (or none) opens the page at its top; `adjustments` opens the adjustments panel.
-      if (section === 'adjustments') return { page: 'task', id, adjustments: true };
-      return isProjectSection(section) ? { page: 'task', id, section } : { page: 'task', id };
+      // An unknown section (or none) opens the page at its top; `adjustments` opens the adjustments panel;
+      // `pending/<seq>` opens the For me to handle section and highlights that specific to-user message;
+      // `pending/ledger/<entryId>` opens For me to handle and highlights that pending working-state ledger entry.
+      if (tail === 'adjustments') return { page: 'task', id, adjustments: true };
+      const pendingMatch = /^pending\/([1-9]\d*)$/.exec(tail);
+      if (pendingMatch) {
+        const seq = Number(pendingMatch[1]);
+        if (Number.isSafeInteger(seq)) return { page: 'task', id, section: 'pending', pendingSeq: seq };
+      }
+      const pendingLedgerMatch = /^pending\/ledger\/([^/]+)$/.exec(tail);
+      if (pendingLedgerMatch) {
+        const entryId = decodeURIComponent(pendingLedgerMatch[1]!);
+        if (entryId) return { page: 'task', id, section: 'pending', pendingLedgerId: entryId };
+      }
+      return isProjectSection(tail) ? { page: 'task', id, section: tail } : { page: 'task', id };
     } catch {
       return { page: 'home' };
     }
@@ -180,7 +213,17 @@ export function hashFor(r: Route): string {
     if (r.brief) return `#/c/${r.id}/brief`;
     return r.messageId ? `#/c/${r.id}/${encodeURIComponent(r.messageId)}` : `#/c/${r.id}`;
   }
-  if (r.page === 'task') return `#/task/${encodeURIComponent(r.id)}${r.adjustments ? '/adjustments' : r.section ? `/${r.section}` : ''}`;
+  if (r.page === 'task') {
+    const base = `#/task/${encodeURIComponent(r.id)}`;
+    if (r.adjustments) return `${base}/adjustments`;
+    if (r.section === 'pending' && r.pendingSeq !== undefined && Number.isInteger(r.pendingSeq) && r.pendingSeq > 0) {
+      return `${base}/pending/${r.pendingSeq}`;
+    }
+    if (r.section === 'pending' && r.pendingLedgerId) {
+      return `${base}/pending/ledger/${encodeURIComponent(r.pendingLedgerId)}`;
+    }
+    return r.section ? `${base}/${r.section}` : base;
+  }
   if (r.page === 'settings') {
     if (r.item) return `#/settings/${itemTab(r.item)}/${r.item}`;
     return r.section ? `#/settings/${r.section}` : '#/settings';
@@ -191,15 +234,14 @@ export function hashFor(r: Route): string {
   return '#/';
 }
 
-/** The link to a card of the settings page (custom ACP providers route to the Custom ACP card). */
-export const settingsHref = (section: SettingsSection | Provider) =>
-  hashFor({ page: 'settings', section: isCustomAcpProvider(section) ? 'custom-acp' : (section as SettingsSection) });
+/** The link to a card of the settings page (including each connected custom ACP member's own card). */
+export const settingsHref = (section: SettingsSection | Provider) => hashFor({ page: 'settings', section: section as SettingsSection });
 
 /** The link to a row of Apps and tools, which opens it. */
 export const itemHref = (item: SettingsItem) => hashFor({ page: 'settings', section: itemTab(item), item });
 
-/** The element id of a settings card. */
-export const sectionId = (section: SettingsSection) => `settings-${settingsCard(section)}`;
+/** The element id of a settings card (`acp:foo` becomes `settings-acp-foo`). */
+export const sectionId = (section: SettingsSection) => `settings-${settingsCard(section).replace(/:/g, '-')}`;
 
 /**
  * Scrolls to a settings card. Links call it too, because following a link to the hash already in

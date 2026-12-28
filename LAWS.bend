@@ -17,6 +17,12 @@ import ./bend/wsl_setup.bend as Wsl
 import ./bend/custom_acp.bend as CustomAcp
 import ./bend/avatars.bend as Avatars
 import ./bend/proactive.bend as Proact
+import ./bend/member_pause.bend as MemberPause
+import ./bend/cost_optimization.bend as CostOpt
+import ./bend/voice_output.bend as VoiceOut
+import ./bend/desktop_icons.bend as DeskIcons
+import ./bend/ui_layout.bend as UiLayout
+import ./bend/task_map.bend as TaskMap
 
 # ============================================================================
 # Harness Relay Formal Laws (Bend 2)
@@ -85,13 +91,33 @@ law flagged_never_adds_allow_rule:
   for c: Bool
   for a: Bool
   for o: Bool
-  {Perm.may_add_allow_rule(c, a, True{}, o) == False{} : Bool}
+  for os: Bool
+  for inh: Bool
+  {Perm.may_add_allow_rule(c, a, True{}, o, os, inh) == False{} : Bool}
 
 law auto_reviewed_never_adds_allow_rule:
   for c: Bool
   for f: Bool
   for o: Bool
-  {Perm.may_add_allow_rule(c, True{}, f, o) == False{} : Bool}
+  for os: Bool
+  for inh: Bool
+  {Perm.may_add_allow_rule(c, True{}, f, o, os, inh) == False{} : Bool}
+
+law outside_sandbox_never_adds_allow_rule:
+  for c: Bool
+  for a: Bool
+  for f: Bool
+  for o: Bool
+  for inh: Bool
+  {Perm.may_add_allow_rule(c, a, f, o, True{}, inh) == False{} : Bool}
+
+law non_inheriting_never_adds_allow_rule:
+  for c: Bool
+  for a: Bool
+  for f: Bool
+  for o: Bool
+  for os: Bool
+  {Perm.may_add_allow_rule(c, a, f, o, os, False{}) == False{} : Bool}
 
 law sandbox_required_in_edit:
   for fx: Bool
@@ -4427,20 +4453,28 @@ law rec_cli_remove_requires_user_click:
   {Feat.rec_can_remove_cli(in_cat, is_cli, relay_managed, False{}) == False{} : Bool}
 
 # Saving a clarified project brief when execution tasks already exist NEVER starts a fresh initial
-# task plan (it reviews & adjusts existing tasks, or saves only when follow-up is unchecked).
+# task plan (it reviews & adjusts existing tasks, or saves only when follow-up is unchecked), and
+# saving before the user has answered the lead member NEVER triggers planning or adjustment review.
 law brief_save_with_tasks_never_plans:
   for f: Bool
-  {Proj.is_brief_save_plan(Proj.brief_save_action(True{}, f)) == False{} : Bool}
+  for a: Bool
+  {Proj.is_brief_save_plan(Proj.brief_save_action(True{}, f, a)) == False{} : Bool}
 
 law brief_save_without_followup_is_none:
   for t: Bool
-  {Proj.brief_save_action(t, False{}) == Proj.BriefSaveNone{} : Proj.BriefSaveAction}
+  for a: Bool
+  {Proj.brief_save_action(t, False{}, a) == Proj.BriefSaveNone{} : Proj.BriefSaveAction}
+
+law brief_save_unanswered_is_none:
+  for t: Bool
+  for f: Bool
+  {Proj.brief_save_action(t, f, False{}) == Proj.BriefSaveNone{} : Proj.BriefSaveAction}
 
 law brief_save_with_tasks_and_followup_adjusts:
-  {Proj.brief_save_action(True{}, True{}) == Proj.BriefSaveAdjust{} : Proj.BriefSaveAction}
+  {Proj.brief_save_action(True{}, True{}, True{}) == Proj.BriefSaveAdjust{} : Proj.BriefSaveAction}
 
 law brief_save_without_tasks_and_followup_plans:
-  {Proj.brief_save_action(False{}, True{}) == Proj.BriefSavePlan{} : Proj.BriefSaveAction}
+  {Proj.brief_save_action(False{}, True{}, True{}) == Proj.BriefSavePlan{} : Proj.BriefSaveAction}
 
 # Switching the global lead member NEVER overwrites a manually pinned discovery member, a
 # multi-member team, or a non-discovery conversation.
@@ -4826,18 +4860,111 @@ law forced_read_only_always_read_only:
   for e: Bool
   {Perm.effective_turn_permission(p, u, e, True{}) == Perm.ReadOnly{} : Perm.Permission}
 
-# Conversation always-allow rules NEVER auto-approve during unattended or forced read-only turns.
+# Conversation always-allow rules NEVER auto-approve during unattended, forced read-only, or outside-sandbox turns.
 law unattended_always_allow_never_applies:
   for fr: Bool
+  for os: Bool
   for cp: Perm.Permission
   for mp: Perm.MemberPerm
-  {Perm.allow_rule_applies(True{}, fr, cp, mp) == False{} : Bool}
+  {Perm.allow_rule_applies(True{}, fr, os, cp, mp) == False{} : Bool}
 
 law forced_read_only_always_allow_never_applies:
   for u: Bool
+  for os: Bool
   for cp: Perm.Permission
   for mp: Perm.MemberPerm
-  {Perm.allow_rule_applies(u, True{}, cp, mp) == False{} : Bool}
+  {Perm.allow_rule_applies(u, True{}, os, cp, mp) == False{} : Bool}
+
+law outside_sandbox_always_allow_never_applies:
+  for u: Bool
+  for fr: Bool
+  for cp: Perm.Permission
+  for mp: Perm.MemberPerm
+  {Perm.allow_rule_applies(u, fr, True{}, cp, mp) == False{} : Bool}
+
+# On-demand plain-language explanation only runs for attended pending requests with details.
+law explain_approval_never_unattended:
+  for p: Bool
+  for d: Bool
+  {Perm.may_explain_approval(p, True{}, d) == False{} : Bool}
+
+law explain_approval_requires_pending:
+  for u: Bool
+  for d: Bool
+  {Perm.may_explain_approval(False{}, u, d) == False{} : Bool}
+
+# Blocked-folder grants never widen project folders, unsafe folders, unattended turns, or non-edit permissions.
+law blocked_folder_grant_requires_edit:
+  for os: Bool
+  for u: Bool
+  for fr: Bool
+  for pf: Bool
+  for fs: Bool
+  for ul: Bool
+  {Perm.may_grant_blocked_folder(os, Perm.ReadOnly{}, u, fr, pf, fs, ul) == False{} : Bool}
+
+law blocked_folder_grant_never_full:
+  for os: Bool
+  for u: Bool
+  for fr: Bool
+  for pf: Bool
+  for fs: Bool
+  for ul: Bool
+  {Perm.may_grant_blocked_folder(os, Perm.Full{}, u, fr, pf, fs, ul) == False{} : Bool}
+
+law blocked_folder_grant_requires_outside_sandbox:
+  for p: Perm.Permission
+  for u: Bool
+  for fr: Bool
+  for pf: Bool
+  for fs: Bool
+  for ul: Bool
+  {Perm.may_grant_blocked_folder(False{}, p, u, fr, pf, fs, ul) == False{} : Bool}
+
+law blocked_folder_grant_never_forced_read_only:
+  for os: Bool
+  for p: Perm.Permission
+  for u: Bool
+  for pf: Bool
+  for fs: Bool
+  for ul: Bool
+  {Perm.may_grant_blocked_folder(os, p, u, True{}, pf, fs, ul) == False{} : Bool}
+
+law blocked_folder_grant_requires_under_limit:
+  for os: Bool
+  for p: Perm.Permission
+  for u: Bool
+  for fr: Bool
+  for pf: Bool
+  for fs: Bool
+  {Perm.may_grant_blocked_folder(os, p, u, fr, pf, fs, False{}) == False{} : Bool}
+
+law blocked_folder_grant_never_project_folder:
+  for os: Bool
+  for p: Perm.Permission
+  for u: Bool
+  for fr: Bool
+  for fs: Bool
+  for ul: Bool
+  {Perm.may_grant_blocked_folder(os, p, u, fr, True{}, fs, ul) == False{} : Bool}
+
+law blocked_folder_grant_never_unsafe_folder:
+  for os: Bool
+  for p: Perm.Permission
+  for u: Bool
+  for fr: Bool
+  for pf: Bool
+  for ul: Bool
+  {Perm.may_grant_blocked_folder(os, p, u, fr, pf, False{}, ul) == False{} : Bool}
+
+law blocked_folder_grant_never_unattended:
+  for os: Bool
+  for p: Perm.Permission
+  for fr: Bool
+  for pf: Bool
+  for fs: Bool
+  for ul: Bool
+  {Perm.may_grant_blocked_folder(os, p, True{}, fr, pf, fs, ul) == False{} : Bool}
 
 # Unattended run classification: schedules, refuseApprovals, and unclassified autonomous runs are
 # ALWAYS unattended; interactive continuations (teammate project wakes, user-watched background job
@@ -5558,6 +5685,67 @@ law custom_acp_never_selects_allow_always:
 law custom_acp_never_selects_reject_always:
   {CustomAcp.custom_acp_permission_option_safe(CustomAcp.OptRejectAlways{}) == False{} : Bool}
 
+# Below Full access, session permission config options NEVER select Auto or Bypass.
+law custom_acp_readonly_never_bypasses_perm_config:
+  {CustomAcp.custom_acp_permission_config_safe(CustomAcp.PermReadOnly{}, CustomAcp.PermCfgBypass{}) == False{} : Bool}
+
+law custom_acp_readonly_never_auto_perm_config:
+  {CustomAcp.custom_acp_permission_config_safe(CustomAcp.PermReadOnly{}, CustomAcp.PermCfgAuto{}) == False{} : Bool}
+
+law custom_acp_edit_never_bypasses_perm_config:
+  {CustomAcp.custom_acp_permission_config_safe(CustomAcp.PermEdit{}, CustomAcp.PermCfgBypass{}) == False{} : Bool}
+
+law custom_acp_edit_never_auto_perm_config:
+  {CustomAcp.custom_acp_permission_config_safe(CustomAcp.PermEdit{}, CustomAcp.PermCfgAuto{}) == False{} : Bool}
+
+law custom_acp_full_allows_bypass_perm_config:
+  {CustomAcp.custom_acp_permission_config_safe(CustomAcp.PermFull{}, CustomAcp.PermCfgBypass{}) == True{} : Bool}
+
+# Tool library access: built-in providers always allowed; custom ACP allowed iff configured; invalid/unconfigured never allowed.
+law custom_acp_tool_builtin_always_allowed:
+  for c: Bool
+  {CustomAcp.custom_acp_tool_provider_allowed(CustomAcp.ToolProvBuiltin{}, c) == True{} : Bool}
+
+law custom_acp_tool_configured_allowed:
+  {CustomAcp.custom_acp_tool_provider_allowed(CustomAcp.ToolProvCustomAcp{}, True{}) == True{} : Bool}
+
+law custom_acp_tool_unconfigured_never_allowed:
+  {CustomAcp.custom_acp_tool_provider_allowed(CustomAcp.ToolProvCustomAcp{}, False{}) == False{} : Bool}
+
+law custom_acp_tool_invalid_never_allowed:
+  for c: Bool
+  {CustomAcp.custom_acp_tool_provider_allowed(CustomAcp.ToolProvInvalid{}, c) == False{} : Bool}
+
+# Deletion pruning: deleting or unconfiguring a custom ACP harness ALWAYS revokes its prior tool grants.
+law custom_acp_deleted_never_retains_grants:
+  for g: Bool
+  for c: Bool
+  {CustomAcp.custom_acp_grant_retained(g, c, True{}) == False{} : Bool}
+
+law custom_acp_unconfigured_never_retains_grants:
+  for g: Bool
+  for p: Bool
+  {CustomAcp.custom_acp_grant_retained(g, False{}, p) == False{} : Bool}
+
+# Gateway boundary: custom ACP harnesses NEVER receive Relay gateway tools below Full access or when gateway is unavailable.
+law custom_acp_gateway_never_readonly:
+  for gw: Bool
+  for gr: Bool
+  {CustomAcp.custom_acp_gateway_allowed(CustomAcp.PermReadOnly{}, gw, gr) == False{} : Bool}
+
+law custom_acp_gateway_never_edit:
+  for gw: Bool
+  for gr: Bool
+  {CustomAcp.custom_acp_gateway_allowed(CustomAcp.PermEdit{}, gw, gr) == False{} : Bool}
+
+law custom_acp_gateway_full_requires_both:
+  {CustomAcp.custom_acp_gateway_allowed(CustomAcp.PermFull{}, True{}, True{}) == True{} : Bool}
+
+law custom_acp_gateway_unavailable_never_granted:
+  for perm: CustomAcp.CustomPermission
+  for gr: Bool
+  {CustomAcp.custom_acp_gateway_allowed(perm, False{}, gr) == False{} : Bool}
+
 # --- Delimited (CSV / TSV) file preview & Project-board HTML/App preview ----
 
 # Editing ALWAYS takes precedence over CSV/TSV table or source view, and hides the Preview/Source toggle.
@@ -5840,14 +6028,21 @@ law matching_brief_outcome_flushes_held_push:
 
 law brief_deep_link_never_autostarts_synthesis:
   for ex: Bool
-  {Proj.brief_synthesis_deep_link_autostarts(ex, True{}) == False{} : Bool}
+  for ans: Bool
+  {Proj.brief_synthesis_deep_link_autostarts(ex, True{}, ans) == False{} : Bool}
 
 law existing_brief_synthesis_never_autostarts_duplicate:
   for link: Bool
-  {Proj.brief_synthesis_deep_link_autostarts(True{}, link) == False{} : Bool}
+  for ans: Bool
+  {Proj.brief_synthesis_deep_link_autostarts(True{}, link, ans) == False{} : Bool}
+
+law unanswered_brief_dialog_never_autostarts_synthesis:
+  for ex: Bool
+  for link: Bool
+  {Proj.brief_synthesis_deep_link_autostarts(ex, link, False{}) == False{} : Bool}
 
 law manual_finalize_without_existing_starts_synthesis:
-  {Proj.brief_synthesis_deep_link_autostarts(False{}, False{}) == True{} : Bool}
+  {Proj.brief_synthesis_deep_link_autostarts(False{}, False{}, True{}) == True{} : Bool}
 
 # --- Default-disabled telemetry for coding agents and third-party tools ---
 
@@ -6090,6 +6285,3002 @@ law custom_unmatched_role_uses_fallback_outfit:
 
 law custom_acp_uses_acp_species:
   {Avatars.species_for_provider(False{}) == Avatars.SpeciesCustomAcp{} : Avatars.SpeciesClass}
+
+law disabled_avatars_never_link_shared_profile:
+  for has_profile: Bool
+  for inside_link: Bool
+  {Avatars.shared_member_profile_linked(False{}, has_profile, inside_link) == False{} : Bool}
+
+law missing_profile_never_links_shared_profile:
+  for enabled: Bool
+  for inside_link: Bool
+  {Avatars.shared_member_profile_linked(enabled, False{}, inside_link) == False{} : Bool}
+
+law nested_link_never_wraps_shared_profile:
+  for enabled: Bool
+  for has_profile: Bool
+  {Avatars.shared_member_profile_linked(enabled, has_profile, True{}) == False{} : Bool}
+
+law enabled_resolved_shared_profile_links:
+  {Avatars.shared_member_profile_linked(True{}, True{}, False{}) == True{} : Bool}
+
+law profile_role_body_scrolls_y:
+  {Avatars.profile_region_scrolls_y(Avatars.RegionRoleBody{}) == True{} : Bool}
+
+law profile_header_never_scrolls_y:
+  {Avatars.profile_region_scrolls_y(Avatars.RegionHeader{}) == False{} : Bool}
+
+law profile_stage_never_scrolls_y:
+  {Avatars.profile_region_scrolls_y(Avatars.RegionStage{}) == False{} : Bool}
+
+law profile_meta_never_scrolls_y:
+  {Avatars.profile_region_scrolls_y(Avatars.RegionMeta{}) == False{} : Bool}
+
+law profile_role_heading_never_scrolls_y:
+  {Avatars.profile_region_scrolls_y(Avatars.RegionRoleHeading{}) == False{} : Bool}
+
+# --- Pausing an added member (bend/member_pause.bend) -----------------------
+
+law paused_member_never_joins_new_team:
+  for installed: Bool
+  for too_old: Bool
+  for usable: Bool
+  {MemberPause.member_can_join_new_team(installed, too_old, usable, True{}) == False{} : Bool}
+
+law uninstalled_member_never_joins_new_team:
+  for too_old: Bool
+  for usable: Bool
+  for paused: Bool
+  {MemberPause.member_can_join_new_team(False{}, too_old, usable, paused) == False{} : Bool}
+
+law too_old_member_never_joins_new_team:
+  for installed: Bool
+  for usable: Bool
+  for paused: Bool
+  {MemberPause.member_can_join_new_team(installed, True{}, usable, paused) == False{} : Bool}
+
+law unusable_member_never_joins_new_team:
+  for installed: Bool
+  for too_old: Bool
+  for paused: Bool
+  {MemberPause.member_can_join_new_team(installed, too_old, False{}, paused) == False{} : Bool}
+
+law active_ready_member_can_join_new_team:
+  {MemberPause.member_can_join_new_team(True{}, False{}, True{}, False{}) == True{} : Bool}
+
+law paused_member_never_speaks:
+  {MemberPause.member_can_speak(True{}) == False{} : Bool}
+
+law resumed_member_can_speak:
+  {MemberPause.member_can_speak(False{}) == True{} : Bool}
+
+law paused_lead_never_runs:
+  for available: Bool
+  {MemberPause.lead_can_run(available, True{}) == False{} : Bool}
+
+law active_available_lead_can_run:
+  {MemberPause.lead_can_run(True{}, False{}) == True{} : Bool}
+
+law paused_member_never_newly_assigned:
+  {MemberPause.member_can_be_assigned(True{}, False{}) == False{} : Bool}
+
+law existing_paused_member_can_remain_in_team_metadata:
+  {MemberPause.member_can_be_assigned(True{}, True{}) == True{} : Bool}
+
+law active_member_always_assignable:
+  for same: Bool
+  {MemberPause.member_can_be_assigned(False{}, same) == True{} : Bool}
+
+law paused_member_stays_visible_in_overview:
+  for ready: Bool
+  {MemberPause.member_stays_in_overview(ready, True{}) == True{} : Bool}
+
+law paused_member_overview_is_paused:
+  for installed: Bool
+  for too_old: Bool
+  for usable: Bool
+  {MemberPause.member_overview_state(installed, too_old, usable, True{}) == MemberPause.OverviewPaused{} : MemberPause.MemberOverviewState}
+
+law active_ready_member_overview_is_ready:
+  {MemberPause.member_overview_state(True{}, False{}, True{}, False{}) == MemberPause.OverviewReady{} : MemberPause.MemberOverviewState}
+
+# --- Folder preview eligibility & collapsible project home goal -------------
+
+law folder_preview_rejects_non_file:
+  for e: Sec.FolderPreviewEntry
+  for sym: Bool
+  for safe: Bool
+  {Sec.folder_entry_qualifies(e, False{}, sym, safe) == False{} : Bool}
+
+law folder_preview_rejects_symlink:
+  for e: Sec.FolderPreviewEntry
+  for is_f: Bool
+  for safe: Bool
+  {Sec.folder_entry_qualifies(e, is_f, True{}, safe) == False{} : Bool}
+
+law folder_preview_rejects_unsafe_path:
+  for e: Sec.FolderPreviewEntry
+  for is_f: Bool
+  for sym: Bool
+  {Sec.folder_entry_qualifies(e, is_f, sym, False{}) == False{} : Bool}
+
+law folder_preview_rejects_other_html:
+  for is_f: Bool
+  for sym: Bool
+  for safe: Bool
+  {Sec.folder_entry_qualifies(Sec.EntryOtherHtml{}, is_f, sym, safe) == False{} : Bool}
+
+law folder_preview_rejects_other_file:
+  for is_f: Bool
+  for sym: Bool
+  for safe: Bool
+  {Sec.folder_entry_qualifies(Sec.EntryOther{}, is_f, sym, safe) == False{} : Bool}
+
+law folder_preview_accepts_compose:
+  {Sec.folder_entry_qualifies(Sec.EntryCompose{}, True{}, False{}, True{}) == True{} : Bool}
+
+law folder_preview_accepts_dockerfile:
+  {Sec.folder_entry_qualifies(Sec.EntryDockerfile{}, True{}, False{}, True{}) == True{} : Bool}
+
+law folder_preview_accepts_package_json:
+  {Sec.folder_entry_qualifies(Sec.EntryPackageJson{}, True{}, False{}, True{}) == True{} : Bool}
+
+law folder_preview_accepts_index_html:
+  {Sec.folder_entry_qualifies(Sec.EntryIndexHtml{}, True{}, False{}, True{}) == True{} : Bool}
+
+law preview_folder_button_hidden_without_preview:
+  for p: Bool
+  {Sec.preview_shows_folder_button(False{}, p) == False{} : Bool}
+
+law preview_folder_button_hidden_for_ineligible_folder:
+  for h: Bool
+  {Sec.preview_shows_folder_button(h, False{}) == False{} : Bool}
+
+law preview_folder_button_shown_when_eligible:
+  {Sec.preview_shows_folder_button(True{}, True{}) == True{} : Bool}
+
+law project_goal_empty_never_folds:
+  for ex: Bool
+  for op: Bool
+  {Proj.project_goal_folds(False{}, ex, op) == False{} : Bool}
+
+law project_goal_within_lines_never_folds:
+  for g: Bool
+  for op: Bool
+  {Proj.project_goal_folds(g, False{}, op) == False{} : Bool}
+
+law project_goal_opened_never_folds:
+  for g: Bool
+  for ex: Bool
+  {Proj.project_goal_folds(g, ex, True{}) == False{} : Bool}
+
+law project_goal_long_starts_folded:
+  {Proj.project_goal_folds(True{}, True{}, False{}) == True{} : Bool}
+
+law project_goal_empty_hides_toggle:
+  for ex: Bool
+  {Proj.project_goal_shows_toggle(False{}, ex) == False{} : Bool}
+
+law project_goal_within_lines_hides_toggle:
+  for g: Bool
+  {Proj.project_goal_shows_toggle(g, False{}) == False{} : Bool}
+
+law project_goal_long_shows_toggle:
+  {Proj.project_goal_shows_toggle(True{}, True{}) == True{} : Bool}
+
+law project_goal_folded_always_has_toggle:
+  for g: Bool
+  for ex: Bool
+  for op: Bool
+  {Bool.or(Bool.not(Proj.project_goal_folds(g, ex, op)), Proj.project_goal_shows_toggle(g, ex)) == True{} : Bool}
+
+# --- Security & Concurrency Audit Invariants ---------------------------------
+
+law card_answer_never_authorizes:
+  {Perm.is_user_message_for_approval(Perm.OriginCardAnswer{}) == False{} : Bool}
+
+law ui_reply_never_authorizes:
+  {Perm.is_user_message_for_approval(Perm.OriginUiReply{}) == False{} : Bool}
+
+law scheduled_never_resets_wakes_in_a_row:
+  for rest: List<&2, Proj.WakeMsg>
+  {Proj.wakes_in_a_row(Con{Proj.MsgScheduled{}, rest}) == Proj.wakes_in_a_row(rest) : Nat}
+
+law suggested_never_resets_wakes_in_a_row:
+  for rest: List<&2, Proj.WakeMsg>
+  {Proj.wakes_in_a_row(Con{Proj.MsgSuggested{}, rest}) == Proj.wakes_in_a_row(rest) : Nat}
+
+law deleted_sender_held_never_delivers:
+  for same_group: Bool
+  for still_sending: Bool
+  {Proj.send_out_delivers(True{}, same_group, still_sending) == False{} : Bool}
+
+law departed_sender_held_never_delivers:
+  for deleted: Bool
+  for still_sending: Bool
+  {Proj.send_out_delivers(deleted, False{}, still_sending) == False{} : Bool}
+
+law sending_sender_held_never_delivers:
+  for deleted: Bool
+  for same_group: Bool
+  {Proj.send_out_delivers(deleted, same_group, True{}) == False{} : Bool}
+
+law review_release_to_sending_checks_cycle:
+  {Proj.send_out_checks_cycle(True{}, False{}, Proj.HoldSending{}) == True{} : Bool}
+
+law review_release_to_none_checks_cycle:
+  {Proj.send_out_checks_cycle(True{}, False{}, Proj.HoldNone{}) == True{} : Bool}
+
+law cancelled_make_up_timer_never_starts:
+  for gen_matches: Bool
+  {Dur.make_up_timer_still_claimed(Dur.TimerCancelled{}, gen_matches) == False{} : Bool}
+
+law pending_make_up_timer_never_starts:
+  for gen_matches: Bool
+  {Dur.make_up_timer_still_claimed(Dur.TimerPending{}, gen_matches) == False{} : Bool}
+
+law fired_make_up_timer_never_starts:
+  for gen_matches: Bool
+  {Dur.make_up_timer_still_claimed(Dur.TimerFired{}, gen_matches) == False{} : Bool}
+
+law stale_generation_never_fires_claim:
+  for status: Dur.TimerStatus
+  {Dur.make_up_timer_still_claimed(status, False{}) == False{} : Bool}
+
+law matching_claimed_timer_may_start:
+  {Dur.make_up_timer_still_claimed(Dur.TimerClaimed{}, True{}) == True{} : Bool}
+
+law edit_empty_execute_never_auto_allows:
+  for is_publish: Bool
+  {CustomAcp.custom_acp_edit_execute_allowed(False{}, is_publish) == False{} : Bool}
+
+law edit_publish_never_auto_allows:
+  for has_command: Bool
+  {CustomAcp.custom_acp_edit_execute_allowed(has_command, True{}) == False{} : Bool}
+
+law edit_ordinary_execute_auto_allows:
+  {CustomAcp.custom_acp_edit_execute_allowed(True{}, False{}) == True{} : Bool}
+
+# --- 19. Cost optimization (workspace_index & loopback LLM cost proxy) -------
+
+law workspace_index_off_never_granted:
+  for meets_min: Bool
+  for has_gw: Bool
+  {CostOpt.workspace_index_granted(False{}, meets_min, has_gw) == False{} : Bool}
+
+law workspace_index_below_threshold_never_granted:
+  for enabled: Bool
+  for has_gw: Bool
+  {CostOpt.workspace_index_granted(enabled, False{}, has_gw) == False{} : Bool}
+
+law workspace_index_without_gateway_never_granted:
+  for enabled: Bool
+  for meets_min: Bool
+  {CostOpt.workspace_index_granted(enabled, meets_min, False{}) == False{} : Bool}
+
+law workspace_index_symlink_never_indexed:
+  for sens: Bool
+  for skip: Bool
+  for size: Bool
+  for prot: Bool
+  {CostOpt.workspace_file_indexable(True{}, sens, skip, size, prot) == False{} : Bool}
+
+law workspace_index_sensitive_never_indexed:
+  for sym: Bool
+  for skip: Bool
+  for size: Bool
+  for prot: Bool
+  {CostOpt.workspace_file_indexable(sym, True{}, skip, size, prot) == False{} : Bool}
+
+law workspace_index_protected_never_indexed:
+  for sym: Bool
+  for sens: Bool
+  for skip: Bool
+  for size: Bool
+  {CostOpt.workspace_file_indexable(sym, sens, skip, size, True{}) == False{} : Bool}
+
+law workspace_sql_write_keyword_always_rejected:
+  for sel: Bool
+  for single: Bool
+  for within: Bool
+  {CostOpt.workspace_sql_allowed(sel, single, True{}, within) == False{} : Bool}
+
+law workspace_sql_multi_statement_always_rejected:
+  for sel: Bool
+  for wr: Bool
+  for within: Bool
+  {CostOpt.workspace_sql_allowed(sel, False{}, wr, within) == False{} : Bool}
+
+law compaction_never_modifies_errors:
+  for off: Bool
+  for patched: Bool
+  for min_c: Bool
+  {CostOpt.compaction_may_modify(off, True{}, patched, min_c) == False{} : Bool}
+
+law compaction_never_remodifies_patched_block:
+  for off: Bool
+  for err: Bool
+  for min_c: Bool
+  {CostOpt.compaction_may_modify(off, err, True{}, min_c) == False{} : Bool}
+
+law compaction_off_never_modifies:
+  for err: Bool
+  for patched: Bool
+  for min_c: Bool
+  {CostOpt.compaction_may_modify(True{}, err, patched, min_c) == False{} : Bool}
+
+law proxy_never_admits_non_loopback_host:
+  for has_origin: Bool
+  for known: Bool
+  {CostOpt.proxy_request_admitted(False{}, has_origin, known) == False{} : Bool}
+
+law proxy_never_admits_browser_origin:
+  for loopback: Bool
+  for known: Bool
+  {CostOpt.proxy_request_admitted(loopback, True{}, known) == False{} : Bool}
+
+law proxy_never_admits_unknown_route:
+  for loopback: Bool
+  for has_origin: Bool
+  {CostOpt.proxy_request_admitted(loopback, has_origin, False{}) == False{} : Bool}
+
+law proxy_route_never_eligible_when_not_ready:
+  for custom: Bool
+  for first_party: Bool
+  for open_api: Bool
+  {CostOpt.proxy_route_eligible(False{}, custom, first_party, open_api) == False{} : Bool}
+
+law workspace_index_skip_dir_never_indexed:
+  for sym: Bool
+  for sens: Bool
+  for size: Bool
+  for prot: Bool
+  {CostOpt.workspace_file_indexable(sym, sens, True{}, size, prot) == False{} : Bool}
+
+law workspace_index_oversized_never_indexed:
+  for sym: Bool
+  for sens: Bool
+  for skip: Bool
+  for prot: Bool
+  {CostOpt.workspace_file_indexable(sym, sens, skip, False{}, prot) == False{} : Bool}
+
+law workspace_sql_non_select_always_rejected:
+  for single: Bool
+  for wr: Bool
+  for within: Bool
+  {CostOpt.workspace_sql_allowed(False{}, single, wr, within) == False{} : Bool}
+
+law workspace_sql_overlong_always_rejected:
+  for sel: Bool
+  for single: Bool
+  for wr: Bool
+  {CostOpt.workspace_sql_allowed(sel, single, wr, False{}) == False{} : Bool}
+
+law proxy_route_neither_target_never_eligible:
+  for ready: Bool
+  {CostOpt.proxy_route_eligible(ready, False{}, False{}, False{}) == False{} : Bool}
+
+law proxy_route_open_api_backend_eligible_when_ready:
+  for custom: Bool
+  for first_party: Bool
+  {CostOpt.proxy_route_eligible(True{}, custom, first_party, True{}) == True{} : Bool}
+
+law proxy_route_supported_first_party_eligible_when_ready:
+  for custom: Bool
+  for open_api: Bool
+  {CostOpt.proxy_route_eligible(True{}, custom, True{}, open_api) == True{} : Bool}
+
+law proxy_passthrough_never_counts_savings:
+  for ok: Bool
+  for saved: Bool
+  {CostOpt.proxy_call_counts_savings(True{}, ok, saved) == False{} : Bool}
+
+law proxy_failed_status_never_counts_savings:
+  for pass: Bool
+  for saved: Bool
+  {CostOpt.proxy_call_counts_savings(pass, False{}, saved) == False{} : Bool}
+
+law proxy_zero_saved_never_counts_savings:
+  for pass: Bool
+  for ok: Bool
+  {CostOpt.proxy_call_counts_savings(pass, ok, False{}) == False{} : Bool}
+
+law proxy_ok_call_with_savings_counts:
+  {CostOpt.proxy_call_counts_savings(False{}, True{}, True{}) == True{} : Bool}
+
+law missing_compaction_never_shows_row:
+  for saved: Bool
+  {CostOpt.compaction_row_shown(False{}, saved) == False{} : Bool}
+
+law zero_compaction_savings_never_shows_row:
+  for has: Bool
+  {CostOpt.compaction_row_shown(has, False{}) == False{} : Bool}
+
+law positive_compaction_savings_shows_row:
+  {CostOpt.compaction_row_shown(True{}, True{}) == True{} : Bool}
+
+law decision_row_never_alters_reported_subtotal:
+  for is_compaction: Bool
+  {CostOpt.row_counts_in_reported_subtotal(True{}, is_compaction) == False{} : Bool}
+
+law compaction_row_never_alters_reported_subtotal:
+  for is_decision: Bool
+  {CostOpt.row_counts_in_reported_subtotal(is_decision, True{}) == False{} : Bool}
+
+law billable_row_counts_in_reported_subtotal:
+  {CostOpt.row_counts_in_reported_subtotal(False{}, False{}) == True{} : Bool}
+
+law cache_drift_never_claims_stable:
+  for has_stable: Bool
+  {CostOpt.compaction_cache_stable(has_stable, True{}) == False{} : Bool}
+
+law zero_stable_turns_never_claims_stable:
+  for has_drift: Bool
+  {CostOpt.compaction_cache_stable(False{}, has_drift) == False{} : Bool}
+
+law stable_without_drift_claims_stable:
+  {CostOpt.compaction_cache_stable(True{}, False{}) == True{} : Bool}
+
+# --- Ask the Project (read-only lead Q&A & task routing) --------------------
+
+law project_composer_always_defaults_to_ask_lead:
+  for has_tasks: Bool
+  for any_active: Bool
+  {Proj.default_message_target(has_tasks, any_active) == Proj.TargetAskLead{} : Proj.MessageRecipientKind}
+
+law default_target_never_triggers_idle_broadcast_hint:
+  for has_tasks: Bool
+  for any_active: Bool
+  {Proj.composer_broadcast_idle_hint(Proj.default_message_target(has_tasks, any_active), any_active) == False{} : Bool}
+
+law default_target_never_wakes_task:
+  for has_tasks: Bool
+  for any_active: Bool
+  for recipient_exists: Bool
+  {Proj.composer_submit_wakes_task(Proj.default_message_target(has_tasks, any_active), recipient_exists) == False{} : Bool}
+
+law idle_broadcast_always_shows_warning_hint:
+  {Proj.composer_broadcast_idle_hint(Proj.TargetAllTasks{}, False{}) == True{} : Bool}
+
+law active_project_never_shows_idle_broadcast_hint:
+  for target: Proj.MessageRecipientKind
+  {Proj.composer_broadcast_idle_hint(target, True{}) == False{} : Bool}
+
+law ask_lead_never_shows_idle_broadcast_hint:
+  for any_active: Bool
+  {Proj.composer_broadcast_idle_hint(Proj.TargetAskLead{}, any_active) == False{} : Bool}
+
+law named_task_never_shows_idle_broadcast_hint:
+  for any_active: Bool
+  {Proj.composer_broadcast_idle_hint(Proj.TargetNamedTask{}, any_active) == False{} : Bool}
+
+law ask_lead_submit_never_wakes_task:
+  for recipient_exists: Bool
+  {Proj.composer_submit_wakes_task(Proj.TargetAskLead{}, recipient_exists) == False{} : Bool}
+
+law all_tasks_submit_never_wakes_task:
+  for recipient_exists: Bool
+  {Proj.composer_submit_wakes_task(Proj.TargetAllTasks{}, recipient_exists) == False{} : Bool}
+
+law named_task_submit_requires_existing_target:
+  {Proj.composer_submit_wakes_task(Proj.TargetNamedTask{}, False{}) == False{} : Bool}
+
+law named_task_submit_existing_wakes_task:
+  {Proj.composer_submit_wakes_task(Proj.TargetNamedTask{}, True{}) == True{} : Bool}
+
+law ask_project_route_refuses_missing_task:
+  for is_discovery: Bool
+  {Proj.ask_route_target_allowed(False{}, is_discovery) == False{} : Bool}
+
+law ask_project_route_refuses_discovery_task:
+  for exists: Bool
+  {Proj.ask_route_target_allowed(exists, True{}) == False{} : Bool}
+
+law ask_project_route_allows_existing_execution_task:
+  {Proj.ask_route_target_allowed(True{}, False{}) == True{} : Bool}
+
+law ask_route_without_user_confirmation_never_wakes_task:
+  for exists: Bool
+  for is_discovery: Bool
+  {Proj.ask_route_wakes_task(False{}, exists, is_discovery) == False{} : Bool}
+
+law ask_route_missing_task_never_wakes_task:
+  for user_confirmed: Bool
+  for is_discovery: Bool
+  {Proj.ask_route_wakes_task(user_confirmed, False{}, is_discovery) == False{} : Bool}
+
+law ask_route_discovery_never_wakes_task:
+  for user_confirmed: Bool
+  for exists: Bool
+  {Proj.ask_route_wakes_task(user_confirmed, exists, True{}) == False{} : Bool}
+
+law ask_route_confirmed_execution_task_wakes:
+  {Proj.ask_route_wakes_task(True{}, True{}, False{}) == True{} : Bool}
+
+law ask_adjustment_without_confirmation_never_starts:
+  for has_suggestion: Bool
+  for busy: Bool
+  {Proj.ask_adjustment_starts_review(False{}, has_suggestion, busy) == False{} : Bool}
+
+law ask_adjustment_without_suggestion_never_starts:
+  for confirmed: Bool
+  for busy: Bool
+  {Proj.ask_adjustment_starts_review(confirmed, False{}, busy) == False{} : Bool}
+
+law ask_adjustment_while_busy_never_starts:
+  for confirmed: Bool
+  for has_suggestion: Bool
+  {Proj.ask_adjustment_starts_review(confirmed, has_suggestion, True{}) == False{} : Bool}
+
+law ask_adjustment_confirmed_idle_starts:
+  {Proj.ask_adjustment_starts_review(True{}, True{}, False{}) == True{} : Bool}
+
+law lead_project_message_never_visible_to_tasks:
+  for to_user: Bool
+  for held: Bool
+  for is_self: Bool
+  for is_broadcast: Bool
+  for targets_thread: Bool
+  {Proj.task_message_visible_to_thread(to_user, True{}, held, is_self, is_broadcast, targets_thread) == False{} : Bool}
+
+law user_project_message_never_visible_to_tasks:
+  for to_lead: Bool
+  for held: Bool
+  for is_self: Bool
+  for is_broadcast: Bool
+  for targets_thread: Bool
+  {Proj.task_message_visible_to_thread(True{}, to_lead, held, is_self, is_broadcast, targets_thread) == False{} : Bool}
+
+law held_project_message_never_visible_to_tasks:
+  for to_user: Bool
+  for to_lead: Bool
+  for is_self: Bool
+  for is_broadcast: Bool
+  for targets_thread: Bool
+  {Proj.task_message_visible_to_thread(to_user, to_lead, True{}, is_self, is_broadcast, targets_thread) == False{} : Bool}
+
+law self_project_message_never_visible_to_tasks:
+  for to_user: Bool
+  for to_lead: Bool
+  for held: Bool
+  for is_broadcast: Bool
+  for targets_thread: Bool
+  {Proj.task_message_visible_to_thread(to_user, to_lead, held, True{}, is_broadcast, targets_thread) == False{} : Bool}
+
+law discovery_never_receives_task_message:
+  for to_user: Bool
+  for to_lead: Bool
+  for held: Bool
+  for is_self: Bool
+  for is_broadcast: Bool
+  for targets_thread: Bool
+  {Proj.task_message_visible_to_recipient(True{}, to_user, to_lead, held, is_self, is_broadcast, targets_thread) == False{} : Bool}
+
+law project_ask_stale_run_never_commits:
+  for not_closing: Bool
+  for is_project: Bool
+  for streaming: Bool
+  {Proj.project_ask_commit_allowed(False{}, not_closing, is_project, streaming) == False{} : Bool}
+
+law project_ask_closing_never_commits:
+  for current: Bool
+  for is_project: Bool
+  for streaming: Bool
+  {Proj.project_ask_commit_allowed(current, False{}, is_project, streaming) == False{} : Bool}
+
+law project_ask_demoted_group_never_commits:
+  for current: Bool
+  for not_closing: Bool
+  for streaming: Bool
+  {Proj.project_ask_commit_allowed(current, not_closing, False{}, streaming) == False{} : Bool}
+
+law project_ask_resolved_msg_never_commits:
+  for current: Bool
+  for not_closing: Bool
+  for is_project: Bool
+  {Proj.project_ask_commit_allowed(current, not_closing, is_project, False{}) == False{} : Bool}
+
+law project_ask_valid_run_commits:
+  {Proj.project_ask_commit_allowed(True{}, True{}, True{}, True{}) == True{} : Bool}
+
+law project_ask_streaming_blocks_followup:
+  for exists: Bool
+  for same_project: Bool
+  for paused: Bool
+  for closing: Bool
+  {Proj.project_ask_can_send(exists, same_project, True{}, paused, closing) == False{} : Bool}
+
+law project_ask_paused_lead_blocks_followup:
+  for exists: Bool
+  for same_project: Bool
+  for streaming: Bool
+  for closing: Bool
+  {Proj.project_ask_can_send(exists, same_project, streaming, True{}, closing) == False{} : Bool}
+
+law project_ask_cross_project_blocks_followup:
+  for exists: Bool
+  for streaming: Bool
+  for paused: Bool
+  for closing: Bool
+  {Proj.project_ask_can_send(exists, False{}, streaming, paused, closing) == False{} : Bool}
+
+law project_ask_missing_thread_blocks_followup:
+  for same_project: Bool
+  for streaming: Bool
+  for paused: Bool
+  for closing: Bool
+  {Proj.project_ask_can_send(False{}, same_project, streaming, paused, closing) == False{} : Bool}
+
+law project_ask_closing_blocks_followup:
+  for exists: Bool
+  for same_project: Bool
+  for streaming: Bool
+  for paused: Bool
+  {Proj.project_ask_can_send(exists, same_project, streaming, paused, True{}) == False{} : Bool}
+
+law project_ask_valid_followup_can_send:
+  {Proj.project_ask_can_send(True{}, True{}, False{}, False{}, False{}) == True{} : Bool}
+
+law project_message_default_sort_is_newest:
+  {Proj.default_message_sort() == Proj.MsgSortNewest{} : Proj.MsgSort}
+
+law project_message_newest_higher_ts_first:
+  for seq_cmp: Proj.MsgCmp
+  {Proj.project_message_time_order(Proj.MsgSortNewest{}, Proj.CmpGt{}, seq_cmp) == Proj.CmpLt{} : Proj.MsgCmp}
+
+law project_message_newest_lower_ts_after:
+  for seq_cmp: Proj.MsgCmp
+  {Proj.project_message_time_order(Proj.MsgSortNewest{}, Proj.CmpLt{}, seq_cmp) == Proj.CmpGt{} : Proj.MsgCmp}
+
+law project_message_newest_tie_higher_seq_first:
+  {Proj.project_message_time_order(Proj.MsgSortNewest{}, Proj.CmpEq{}, Proj.CmpGt{}) == Proj.CmpLt{} : Proj.MsgCmp}
+
+law project_message_oldest_lower_ts_first:
+  for seq_cmp: Proj.MsgCmp
+  {Proj.project_message_time_order(Proj.MsgSortOldest{}, Proj.CmpLt{}, seq_cmp) == Proj.CmpLt{} : Proj.MsgCmp}
+
+law project_message_oldest_higher_ts_after:
+  for seq_cmp: Proj.MsgCmp
+  {Proj.project_message_time_order(Proj.MsgSortOldest{}, Proj.CmpGt{}, seq_cmp) == Proj.CmpGt{} : Proj.MsgCmp}
+
+law project_message_oldest_tie_lower_seq_first:
+  {Proj.project_message_time_order(Proj.MsgSortOldest{}, Proj.CmpEq{}, Proj.CmpLt{}) == Proj.CmpLt{} : Proj.MsgCmp}
+
+law project_message_equal_ts_and_seq_is_equal:
+  for sort: Proj.MsgSort
+  {Proj.project_message_time_order(sort, Proj.CmpEq{}, Proj.CmpEq{}) == Proj.CmpEq{} : Proj.MsgCmp}
+
+law project_message_newest_and_oldest_are_reverse:
+  for ts_cmp: Proj.MsgCmp
+  for seq_cmp: Proj.MsgCmp
+  {Proj.project_message_time_order(Proj.MsgSortNewest{}, ts_cmp, seq_cmp) == Proj.flip_cmp(Proj.project_message_time_order(Proj.MsgSortOldest{}, ts_cmp, seq_cmp)) : Proj.MsgCmp}
+
+law project_ask_delta_applies_to_matching_streaming:
+  {Proj.project_ask_apply_delta(Proj.AskStreaming{}, True{}) == True{} : Bool}
+
+law project_ask_delta_wrong_id_ignored:
+  for status: Proj.AskMsgStatus
+  {Proj.project_ask_apply_delta(status, False{}) == False{} : Bool}
+
+law project_ask_delta_never_mutates_done:
+  for id_matches: Bool
+  {Proj.project_ask_apply_delta(Proj.AskDone{}, id_matches) == False{} : Bool}
+
+law project_ask_delta_never_mutates_error:
+  for id_matches: Bool
+  {Proj.project_ask_apply_delta(Proj.AskError{}, id_matches) == False{} : Bool}
+
+law project_ask_delta_never_mutates_aborted:
+  for id_matches: Bool
+  {Proj.project_ask_apply_delta(Proj.AskAborted{}, id_matches) == False{} : Bool}
+
+law project_ask_merge_never_regresses_done:
+  for prev_longer: Bool
+  {Proj.project_ask_merge_message(Proj.AskDone{}, Proj.AskStreaming{}, prev_longer) == Proj.MergeKeepPrev{} : Proj.AskMergeChoice}
+
+law project_ask_merge_never_regresses_error:
+  for prev_longer: Bool
+  {Proj.project_ask_merge_message(Proj.AskError{}, Proj.AskStreaming{}, prev_longer) == Proj.MergeKeepPrev{} : Proj.AskMergeChoice}
+
+law project_ask_merge_never_regresses_aborted:
+  for prev_longer: Bool
+  {Proj.project_ask_merge_message(Proj.AskAborted{}, Proj.AskStreaming{}, prev_longer) == Proj.MergeKeepPrev{} : Proj.AskMergeChoice}
+
+law project_ask_merge_never_shortens_live_stream:
+  {Proj.project_ask_merge_message(Proj.AskStreaming{}, Proj.AskStreaming{}, True{}) == Proj.MergeTakeNextKeepPrevText{} : Proj.AskMergeChoice}
+
+law project_ask_merge_accepts_done_transition:
+  for prev_longer: Bool
+  {Proj.project_ask_merge_message(Proj.AskStreaming{}, Proj.AskDone{}, prev_longer) == Proj.MergeTakeNext{} : Proj.AskMergeChoice}
+
+law project_ask_merge_accepts_error_transition:
+  for prev_longer: Bool
+  {Proj.project_ask_merge_message(Proj.AskStreaming{}, Proj.AskError{}, prev_longer) == Proj.MergeTakeNext{} : Proj.AskMergeChoice}
+
+law project_ask_merge_accepts_aborted_transition:
+  for prev_longer: Bool
+  {Proj.project_ask_merge_message(Proj.AskStreaming{}, Proj.AskAborted{}, prev_longer) == Proj.MergeTakeNext{} : Proj.AskMergeChoice}
+
+law project_ask_empty_without_text_or_attachments:
+  {Proj.project_ask_has_content(False{}, False{}) == False{} : Bool}
+
+law project_ask_accepts_attachments_only:
+  {Proj.project_ask_has_content(False{}, True{}) == True{} : Bool}
+
+law project_ask_accepts_text_only:
+  {Proj.project_ask_has_content(True{}, False{}) == True{} : Bool}
+
+law project_ask_edit_requires_existing_thread:
+  for same_proj: Bool
+  for is_user: Bool
+  for streaming: Bool
+  for paused: Bool
+  for closing: Bool
+  for has_content: Bool
+  {Proj.project_ask_can_edit(False{}, same_proj, is_user, streaming, paused, closing, has_content) == False{} : Bool}
+
+law project_ask_edit_requires_same_project:
+  for exists: Bool
+  for is_user: Bool
+  for streaming: Bool
+  for paused: Bool
+  for closing: Bool
+  for has_content: Bool
+  {Proj.project_ask_can_edit(exists, False{}, is_user, streaming, paused, closing, has_content) == False{} : Bool}
+
+law project_ask_edit_requires_user_message:
+  for exists: Bool
+  for same_proj: Bool
+  for streaming: Bool
+  for paused: Bool
+  for closing: Bool
+  for has_content: Bool
+  {Proj.project_ask_can_edit(exists, same_proj, False{}, streaming, paused, closing, has_content) == False{} : Bool}
+
+law project_ask_edit_refuses_while_streaming:
+  for exists: Bool
+  for same_proj: Bool
+  for is_user: Bool
+  for paused: Bool
+  for closing: Bool
+  for has_content: Bool
+  {Proj.project_ask_can_edit(exists, same_proj, is_user, True{}, paused, closing, has_content) == False{} : Bool}
+
+law project_ask_edit_refuses_when_lead_paused:
+  for exists: Bool
+  for same_proj: Bool
+  for is_user: Bool
+  for streaming: Bool
+  for closing: Bool
+  for has_content: Bool
+  {Proj.project_ask_can_edit(exists, same_proj, is_user, streaming, True{}, closing, has_content) == False{} : Bool}
+
+law project_ask_edit_refuses_when_closing_or_deleting:
+  for exists: Bool
+  for same_proj: Bool
+  for is_user: Bool
+  for streaming: Bool
+  for paused: Bool
+  for has_content: Bool
+  {Proj.project_ask_can_edit(exists, same_proj, is_user, streaming, paused, True{}, has_content) == False{} : Bool}
+
+law project_ask_edit_refuses_empty_content:
+  for exists: Bool
+  for same_proj: Bool
+  for is_user: Bool
+  for streaming: Bool
+  for paused: Bool
+  for closing: Bool
+  {Proj.project_ask_can_edit(exists, same_proj, is_user, streaming, paused, closing, False{}) == False{} : Bool}
+
+law project_ask_edit_allows_valid_user_message:
+  {Proj.project_ask_can_edit(True{}, True{}, True{}, False{}, False{}, False{}, True{}) == True{} : Bool}
+
+law project_ask_uploads_denied_to_other_runs:
+  for same_proj: Bool
+  for same_thread: Bool
+  for has_att: Bool
+  {Proj.project_ask_uploads_allowed(False{}, same_proj, same_thread, has_att) == False{} : Bool}
+
+law project_ask_uploads_denied_to_other_projects:
+  for is_ask: Bool
+  for same_thread: Bool
+  for has_att: Bool
+  {Proj.project_ask_uploads_allowed(is_ask, False{}, same_thread, has_att) == False{} : Bool}
+
+law project_ask_uploads_denied_to_sibling_threads:
+  for is_ask: Bool
+  for same_proj: Bool
+  for has_att: Bool
+  {Proj.project_ask_uploads_allowed(is_ask, same_proj, False{}, has_att) == False{} : Bool}
+
+law project_ask_uploads_denied_without_attachments:
+  for is_ask: Bool
+  for same_proj: Bool
+  for same_thread: Bool
+  {Proj.project_ask_uploads_allowed(is_ask, same_proj, same_thread, False{}) == False{} : Bool}
+
+law project_ask_uploads_allowed_only_for_owning_thread_with_attachments:
+  {Proj.project_ask_uploads_allowed(True{}, True{}, True{}, True{}) == True{} : Bool}
+
+law project_ask_toolless_disabled_with_uploads:
+  for is_sub: Bool
+  for has_folder: Bool
+  for has_goal: Bool
+  {Proj.project_ask_toolless(is_sub, has_folder, has_goal, True{}) == False{} : Bool}
+
+law project_ask_toolless_disabled_with_project_folder:
+  for is_sub: Bool
+  for has_goal: Bool
+  for has_uploads: Bool
+  {Proj.project_ask_toolless(is_sub, True{}, has_goal, has_uploads) == False{} : Bool}
+
+law project_ask_toolless_disabled_with_goal_files:
+  for is_sub: Bool
+  for has_folder: Bool
+  for has_uploads: Bool
+  {Proj.project_ask_toolless(is_sub, has_folder, True{}, has_uploads) == False{} : Bool}
+
+law project_ask_toolless_enabled_only_for_sub_model_without_files:
+  {Proj.project_ask_toolless(True{}, False{}, False{}, False{}) == True{} : Bool}
+
+law project_ask_auto_open_never_for_all_tasks:
+  for succeeded: Bool
+  for same_session: Bool
+  for same_project: Bool
+  for has_ask_id: Bool
+  {Proj.project_ask_auto_opens_panel(Proj.TargetAllTasks{}, succeeded, same_session, same_project, has_ask_id) == False{} : Bool}
+
+law project_ask_auto_open_never_for_named_task:
+  for succeeded: Bool
+  for same_session: Bool
+  for same_project: Bool
+  for has_ask_id: Bool
+  {Proj.project_ask_auto_opens_panel(Proj.TargetNamedTask{}, succeeded, same_session, same_project, has_ask_id) == False{} : Bool}
+
+law project_ask_auto_open_never_on_failure:
+  for target: Proj.MessageRecipientKind
+  for same_session: Bool
+  for same_project: Bool
+  for has_ask_id: Bool
+  {Proj.project_ask_auto_opens_panel(target, False{}, same_session, same_project, has_ask_id) == False{} : Bool}
+
+law project_ask_auto_open_never_across_project_switch:
+  for target: Proj.MessageRecipientKind
+  for succeeded: Bool
+  for same_project: Bool
+  for has_ask_id: Bool
+  {Proj.project_ask_auto_opens_panel(target, succeeded, False{}, same_project, has_ask_id) == False{} : Bool}
+
+law project_ask_auto_open_requires_same_project:
+  for target: Proj.MessageRecipientKind
+  for succeeded: Bool
+  for same_session: Bool
+  for has_ask_id: Bool
+  {Proj.project_ask_auto_opens_panel(target, succeeded, same_session, False{}, has_ask_id) == False{} : Bool}
+
+law project_ask_auto_open_requires_ask_id:
+  for target: Proj.MessageRecipientKind
+  for succeeded: Bool
+  for same_session: Bool
+  for same_project: Bool
+  {Proj.project_ask_auto_opens_panel(target, succeeded, same_session, same_project, False{}) == False{} : Bool}
+
+law project_ask_auto_open_opens_valid_ask:
+  {Proj.project_ask_auto_opens_panel(Proj.TargetAskLead{}, True{}, True{}, True{}, True{}) == True{} : Bool}
+
+# --- Global Ask the Lead Member (read-only workspace Q&A & verified routing) ---
+
+law workspace_ask_chat_route_requires_existing:
+  for is_proj: Bool
+  for has_sched: Bool
+  for valid_set: Bool
+  for valid_act: Bool
+  {Feat.workspace_ask_route_allowed(Feat.WRouteChat{}, False{}, is_proj, has_sched, valid_set, valid_act) == False{} : Bool}
+
+law workspace_ask_chat_route_allows_existing:
+  for is_proj: Bool
+  for has_sched: Bool
+  for valid_set: Bool
+  for valid_act: Bool
+  {Feat.workspace_ask_route_allowed(Feat.WRouteChat{}, True{}, is_proj, has_sched, valid_set, valid_act) == True{} : Bool}
+
+law workspace_ask_automation_route_requires_existing_and_schedule:
+  for target_exists: Bool
+  for is_proj: Bool
+  for valid_set: Bool
+  for valid_act: Bool
+  {Feat.workspace_ask_route_allowed(Feat.WRouteAutomation{}, target_exists, is_proj, False{}, valid_set, valid_act) == False{} : Bool}
+
+law workspace_ask_automation_route_refuses_missing_chat:
+  for is_proj: Bool
+  for has_sched: Bool
+  for valid_set: Bool
+  for valid_act: Bool
+  {Feat.workspace_ask_route_allowed(Feat.WRouteAutomation{}, False{}, is_proj, has_sched, valid_set, valid_act) == False{} : Bool}
+
+law workspace_ask_automation_route_allows_scheduled_existing:
+  for is_proj: Bool
+  for valid_set: Bool
+  for valid_act: Bool
+  {Feat.workspace_ask_route_allowed(Feat.WRouteAutomation{}, True{}, is_proj, True{}, valid_set, valid_act) == True{} : Bool}
+
+law workspace_ask_project_route_requires_project_group:
+  for target_exists: Bool
+  for has_sched: Bool
+  for valid_set: Bool
+  for valid_act: Bool
+  {Feat.workspace_ask_route_allowed(Feat.WRouteProject{}, target_exists, False{}, has_sched, valid_set, valid_act) == False{} : Bool}
+
+law workspace_ask_project_route_refuses_missing_group:
+  for is_proj: Bool
+  for has_sched: Bool
+  for valid_set: Bool
+  for valid_act: Bool
+  {Feat.workspace_ask_route_allowed(Feat.WRouteProject{}, False{}, is_proj, has_sched, valid_set, valid_act) == False{} : Bool}
+
+law workspace_ask_project_route_allows_project_group:
+  for has_sched: Bool
+  for valid_set: Bool
+  for valid_act: Bool
+  {Feat.workspace_ask_route_allowed(Feat.WRouteProject{}, True{}, True{}, has_sched, valid_set, valid_act) == True{} : Bool}
+
+law workspace_ask_settings_route_requires_allowlisted_target:
+  for target_exists: Bool
+  for is_proj: Bool
+  for has_sched: Bool
+  for valid_act: Bool
+  {Feat.workspace_ask_route_allowed(Feat.WRouteSettings{}, target_exists, is_proj, has_sched, False{}, valid_act) == False{} : Bool}
+
+law workspace_ask_settings_route_allows_allowlisted_target:
+  for target_exists: Bool
+  for is_proj: Bool
+  for has_sched: Bool
+  for valid_act: Bool
+  {Feat.workspace_ask_route_allowed(Feat.WRouteSettings{}, target_exists, is_proj, has_sched, True{}, valid_act) == True{} : Bool}
+
+law workspace_ask_action_route_requires_allowlisted_target:
+  for target_exists: Bool
+  for is_proj: Bool
+  for has_sched: Bool
+  for valid_set: Bool
+  {Feat.workspace_ask_route_allowed(Feat.WRouteAction{}, target_exists, is_proj, has_sched, valid_set, False{}) == False{} : Bool}
+
+law workspace_ask_action_route_allows_allowlisted_target:
+  for target_exists: Bool
+  for is_proj: Bool
+  for has_sched: Bool
+  for valid_set: Bool
+  {Feat.workspace_ask_route_allowed(Feat.WRouteAction{}, target_exists, is_proj, has_sched, valid_set, True{}) == True{} : Bool}
+
+law workspace_ask_scheduled_chat_normalizes_to_automation:
+  {Feat.normalize_workspace_route_kind(Feat.WRouteChat{}, True{}) == Feat.WRouteAutomation{} : Feat.WorkspaceRouteKind}
+
+law workspace_ask_unscheduled_chat_stays_chat:
+  {Feat.normalize_workspace_route_kind(Feat.WRouteChat{}, False{}) == Feat.WRouteChat{} : Feat.WorkspaceRouteKind}
+
+law workspace_ask_disallowed_route_is_gone:
+  for kind: Feat.WorkspaceRouteKind
+  for is_modal: Bool
+  {Feat.workspace_ask_route_effect(kind, False{}, is_modal) == Feat.WEffectGone{} : Feat.WorkspaceRouteEffect}
+
+law workspace_ask_modal_action_opens_modal:
+  {Feat.workspace_ask_route_effect(Feat.WRouteAction{}, True{}, True{}) == Feat.WEffectOpenModal{} : Feat.WorkspaceRouteEffect}
+
+law workspace_ask_navigation_action_navigates:
+  {Feat.workspace_ask_route_effect(Feat.WRouteAction{}, True{}, False{}) == Feat.WEffectNavigate{} : Feat.WorkspaceRouteEffect}
+
+law workspace_ask_no_route_effect_wakes:
+  for kind: Feat.WorkspaceRouteKind
+  for allowed: Bool
+  for is_modal: Bool
+  {Feat.workspace_route_effect_wakes(Feat.workspace_ask_route_effect(kind, allowed, is_modal)) == False{} : Bool}
+
+law workspace_ask_run_never_attaches_host_files:
+  for has_cwds: Bool
+  for has_proj: Bool
+  for is_sub: Bool
+  for has_att: Bool
+  {Feat.workspace_ask_policy_attaches_files(Feat.workspace_ask_run_policy(True{}, has_cwds, has_proj, is_sub, has_att)) == False{} : Bool}
+
+law workspace_ask_run_always_read_only:
+  for has_cwds: Bool
+  for has_proj: Bool
+  for is_sub: Bool
+  for has_att: Bool
+  {Feat.workspace_ask_policy_perm(Feat.workspace_ask_run_policy(True{}, has_cwds, has_proj, is_sub, has_att)) == Perm.ReadOnly{} : Perm.Permission}
+
+law workspace_ask_run_always_fresh_and_data_only:
+  for has_cwds: Bool
+  for has_proj: Bool
+  for is_sub: Bool
+  for has_att: Bool
+  {Bool.and(Feat.workspace_ask_policy_fresh(Feat.workspace_ask_run_policy(True{}, has_cwds, has_proj, is_sub, has_att)), Feat.workspace_ask_policy_data_only(Feat.workspace_ask_run_policy(True{}, has_cwds, has_proj, is_sub, has_att))) == True{} : Bool}
+
+law workspace_ask_run_toolless_on_sub_model_cli:
+  for has_cwds: Bool
+  for has_proj: Bool
+  {Feat.workspace_ask_policy_toolless(Feat.workspace_ask_run_policy(True{}, has_cwds, has_proj, True{}, False{})) == True{} : Bool}
+
+law workspace_ask_run_enables_readonly_tools_with_attachments:
+  for has_cwds: Bool
+  for has_proj: Bool
+  for is_sub: Bool
+  {Feat.workspace_ask_policy_toolless(Feat.workspace_ask_run_policy(True{}, has_cwds, has_proj, is_sub, True{})) == False{} : Bool}
+
+law workspace_ask_run_mounts_uploads_only_when_attached:
+  for has_cwds: Bool
+  for has_proj: Bool
+  for is_sub: Bool
+  for has_att: Bool
+  {Feat.workspace_ask_policy_attaches_uploads(Feat.workspace_ask_run_policy(True{}, has_cwds, has_proj, is_sub, has_att)) == has_att : Bool}
+
+law non_workspace_draft_never_mounts_workspace_uploads:
+  for has_cwds: Bool
+  for has_proj: Bool
+  for is_sub: Bool
+  for has_att: Bool
+  {Feat.workspace_ask_policy_attaches_uploads(Feat.workspace_ask_run_policy(False{}, has_cwds, has_proj, is_sub, has_att)) == False{} : Bool}
+
+law non_workspace_draft_may_attach_project_files:
+  for has_cwds: Bool
+  for is_sub: Bool
+  for has_att: Bool
+  {Feat.workspace_ask_policy_attaches_files(Feat.workspace_ask_run_policy(False{}, has_cwds, True{}, is_sub, has_att)) == True{} : Bool}
+
+law workspace_ask_empty_without_text_or_attachments:
+  {Feat.workspace_ask_has_content(False{}, False{}) == False{} : Bool}
+
+law workspace_ask_accepts_attachments_only:
+  {Feat.workspace_ask_has_content(False{}, True{}) == True{} : Bool}
+
+law workspace_ask_accepts_text_only:
+  {Feat.workspace_ask_has_content(True{}, False{}) == True{} : Bool}
+
+law workspace_ask_uploads_denied_to_other_runs:
+  for has_att: Bool
+  {Feat.workspace_ask_uploads_allowed(False{}, has_att) == False{} : Bool}
+
+law workspace_ask_uploads_denied_without_attachments:
+  {Feat.workspace_ask_uploads_allowed(True{}, False{}) == False{} : Bool}
+
+law workspace_ask_uploads_allowed_only_for_workspace_ask_with_attachments:
+  {Feat.workspace_ask_uploads_allowed(True{}, True{}) == True{} : Bool}
+
+# --- Voice output (TTS, spoken layering, secret scrubbing & oral briefings) -
+
+law tts_secret_card_never_spoken:
+  for depth: VoiceOut.SpeechDepth
+  {VoiceOut.tts_segment_spoken(VoiceOut.LayerSecretAct{}, depth) == False{} : Bool}
+
+law tts_thinking_never_spoken:
+  for depth: VoiceOut.SpeechDepth
+  {VoiceOut.tts_segment_spoken(VoiceOut.LayerThinking{}, depth) == False{} : Bool}
+
+law tts_non_secret_act_always_spoken:
+  for depth: VoiceOut.SpeechDepth
+  {VoiceOut.tts_segment_spoken(VoiceOut.LayerAct{}, depth) == True{} : Bool}
+
+law tts_know_always_spoken:
+  for depth: VoiceOut.SpeechDepth
+  {VoiceOut.tts_segment_spoken(VoiceOut.LayerKnow{}, depth) == True{} : Bool}
+
+law tts_detail_hidden_in_focus:
+  {VoiceOut.tts_segment_spoken(VoiceOut.LayerDetail{}, VoiceOut.DepthFocus{}) == False{} : Bool}
+
+law tts_detail_spoken_in_full:
+  {VoiceOut.tts_segment_spoken(VoiceOut.LayerDetail{}, VoiceOut.DepthFull{}) == True{} : Bool}
+
+law tts_cloud_never_sends_secrets:
+  for mode: VoiceOut.TtsMode
+  for ready: Bool
+  for has_text: Bool
+  for within_limit: Bool
+  for from_card: Bool
+  {VoiceOut.tts_cloud_may_send(mode, ready, has_text, within_limit, True{}, from_card) == False{} : Bool}
+
+law tts_cloud_never_sends_secret_card:
+  for mode: VoiceOut.TtsMode
+  for ready: Bool
+  for has_text: Bool
+  for within_limit: Bool
+  for has_secret: Bool
+  {VoiceOut.tts_cloud_may_send(mode, ready, has_text, within_limit, has_secret, True{}) == False{} : Bool}
+
+law tts_cloud_never_sends_outside_cloud_mode:
+  for ready: Bool
+  for has_text: Bool
+  for within_limit: Bool
+  for has_secret: Bool
+  for from_card: Bool
+  {Bool.and(
+    Bool.not(VoiceOut.tts_cloud_may_send(VoiceOut.TtsBrowser{}, ready, has_text, within_limit, has_secret, from_card)),
+    Bool.not(VoiceOut.tts_cloud_may_send(VoiceOut.TtsLocal{}, ready, has_text, within_limit, has_secret, from_card))
+  ) == True{} : Bool}
+
+law tts_cloud_refuses_unready_or_over_limit:
+  for has_text: Bool
+  for has_secret: Bool
+  for from_card: Bool
+  {Bool.and(
+    Bool.not(VoiceOut.tts_cloud_may_send(VoiceOut.TtsCloud{}, False{}, has_text, True{}, has_secret, from_card)),
+    Bool.not(VoiceOut.tts_cloud_may_send(VoiceOut.TtsCloud{}, True{}, has_text, False{}, has_secret, from_card))
+  ) == True{} : Bool}
+
+law tts_install_refuses_provided:
+  for busy: Bool
+  for supported: Bool
+  {VoiceOut.tts_install_gate(True{}, busy, supported) == VoiceOut.TtsInstallRefuseProvided{} : VoiceOut.TtsInstallOutcome}
+
+law tts_install_refuses_busy:
+  for supported: Bool
+  {VoiceOut.tts_install_gate(False{}, True{}, supported) == VoiceOut.TtsInstallRefuseBusy{} : VoiceOut.TtsInstallOutcome}
+
+law tts_install_publish_requires_sha256:
+  for dl: Bool
+  for ex: Bool
+  for pr: Bool
+  for nc: Bool
+  {VoiceOut.tts_install_may_publish(dl, False{}, ex, pr, nc) == False{} : Bool}
+
+law tts_install_publish_requires_not_cancelled:
+  for dl: Bool
+  for sha: Bool
+  for ex: Bool
+  for pr: Bool
+  {VoiceOut.tts_install_may_publish(dl, sha, ex, pr, False{}) == False{} : Bool}
+
+law tts_autoplay_never_runs_when_off:
+  for fa: Bool
+  for fin: Bool
+  for np: Bool
+  for ht: Bool
+  for cap: Bool
+  {VoiceOut.tts_may_autoplay(False{}, fa, fin, np, ht, cap) == False{} : Bool}
+
+law tts_autoplay_never_runs_during_capture:
+  for ar: Bool
+  for fa: Bool
+  for fin: Bool
+  for np: Bool
+  for ht: Bool
+  {VoiceOut.tts_may_autoplay(ar, fa, fin, np, ht, True{}) == False{} : Bool}
+
+law tts_autoplay_never_reads_user_or_pass:
+  for ar: Bool
+  for fin: Bool
+  for ht: Bool
+  for cap: Bool
+  {Bool.and(
+    Bool.not(VoiceOut.tts_may_autoplay(ar, False{}, fin, True{}, ht, cap)),
+    Bool.not(VoiceOut.tts_may_autoplay(ar, True{}, fin, False{}, ht, cap))
+  ) == True{} : Bool}
+
+law tts_capture_pauses_active_playback:
+  {VoiceOut.tts_playback_on_capture(True{}, True{}) == VoiceOut.PlaybackPause{} : VoiceOut.PlaybackOnCapture}
+
+law tts_briefing_empty_when_no_content:
+  for ready: Bool
+  for scrubbed: Bool
+  {VoiceOut.tts_briefing_route(False{}, ready, scrubbed) == VoiceOut.BriefingEmpty{} : VoiceOut.BriefingOutcome}
+
+law tts_briefing_never_calls_llm_unscrubbed:
+  for ready: Bool
+  {VoiceOut.tts_briefing_route(True{}, ready, False{}) == VoiceOut.BriefingDigestFallback{} : VoiceOut.BriefingOutcome}
+
+law tts_briefing_falls_back_without_model:
+  for scrubbed: Bool
+  {VoiceOut.tts_briefing_route(True{}, False{}, scrubbed) == VoiceOut.BriefingDigestFallback{} : VoiceOut.BriefingOutcome}
+
+law tts_warmup_only_in_local_when_ready:
+  for inst: Bool
+  for warming: Bool
+  for fresh: Bool
+  for force: Bool
+  {Bool.and(
+    Bool.and(
+      Bool.not(VoiceOut.tts_warmup_should_run(VoiceOut.TtsBrowser{}, True{}, inst, warming, fresh, force)),
+      Bool.not(VoiceOut.tts_warmup_should_run(VoiceOut.TtsCloud{}, True{}, inst, warming, fresh, force))
+    ),
+    Bool.and(
+      Bool.not(VoiceOut.tts_warmup_should_run(VoiceOut.TtsLocal{}, False{}, inst, warming, fresh, force)),
+      Bool.not(VoiceOut.tts_warmup_should_run(VoiceOut.TtsLocal{}, True{}, True{}, warming, fresh, force))
+    )
+  ) == True{} : Bool}
+
+law tts_warmup_skips_when_fresh_or_busy:
+  for warming: Bool
+  for fresh: Bool
+  {Bool.and(
+    Bool.not(VoiceOut.tts_warmup_should_run(VoiceOut.TtsLocal{}, True{}, False{}, True{}, fresh, False{})),
+    Bool.not(VoiceOut.tts_warmup_should_run(VoiceOut.TtsLocal{}, True{}, False{}, warming, True{}, False{}))
+  ) == True{} : Bool}
+
+law tts_worker_requires_relay_engine:
+  for has_lib: Bool
+  for has_python: Bool
+  for healthy: Bool
+  {VoiceOut.tts_local_exec_route(False{}, has_lib, has_python, healthy) == VoiceOut.LocalCli{} : VoiceOut.LocalExecRoute}
+
+law tts_worker_falls_back_when_unhealthy_or_missing:
+  for a: Bool
+  for b: Bool
+  {Bool.and(
+    Bool.and(
+      VoiceOut.is_local_cli(VoiceOut.tts_local_exec_route(True{}, False{}, a, b)),
+      VoiceOut.is_local_cli(VoiceOut.tts_local_exec_route(True{}, a, False{}, b))
+    ),
+    VoiceOut.is_local_cli(VoiceOut.tts_local_exec_route(True{}, a, b, False{}))
+  ) == True{} : Bool}
+
+law tts_timeout_never_generic_failure:
+  for exit_ok: Bool
+  for has_output: Bool
+  {VoiceOut.tts_local_failure_kind(False{}, True{}, exit_ok, has_output) == VoiceOut.LocalTimeout{} : VoiceOut.LocalFailureKind}
+
+law tts_ok_requires_exit_and_output:
+  for x: Bool
+  {Bool.and(
+    VoiceOut.is_local_failed(VoiceOut.tts_local_failure_kind(False{}, False{}, False{}, x)),
+    VoiceOut.is_local_failed(VoiceOut.tts_local_failure_kind(False{}, False{}, x, False{}))
+  ) == True{} : Bool}
+
+law tts_backend_cpu_pref_always_cpu:
+  for apple: Bool
+  for cuda: Bool
+  for mlx_i: Bool
+  for cuda_i: Bool
+  for cpu_i: Bool
+  for py: Bool
+  {VoiceOut.tts_select_local_backend(VoiceOut.BackendCpuPref{}, apple, cuda, mlx_i, cuda_i, cpu_i, py) == VoiceOut.BackendCpu{} : VoiceOut.LocalBackendId}
+
+law tts_backend_mlx_only_apple_silicon:
+  for pref: VoiceOut.LocalBackendPref
+  for cuda: Bool
+  for mlx_i: Bool
+  for cuda_i: Bool
+  for cpu_i: Bool
+  for py: Bool
+  {Bool.not(VoiceOut.is_backend_mlx(VoiceOut.tts_select_local_backend(pref, False{}, cuda, mlx_i, cuda_i, cpu_i, py))) == True{} : Bool}
+
+law tts_backend_cuda_only_linux_cuda:
+  for pref: VoiceOut.LocalBackendPref
+  for apple: Bool
+  for mlx_i: Bool
+  for cuda_i: Bool
+  for cpu_i: Bool
+  for py: Bool
+  {Bool.not(VoiceOut.is_backend_cuda(VoiceOut.tts_select_local_backend(pref, apple, False{}, mlx_i, cuda_i, cpu_i, py))) == True{} : Bool}
+
+law tts_backend_auto_prefers_installed_gpu:
+  for cpu_i: Bool
+  for py: Bool
+  {Bool.and(
+    VoiceOut.is_backend_mlx(VoiceOut.tts_select_local_backend(VoiceOut.BackendAuto{}, True{}, False{}, True{}, False{}, cpu_i, py)),
+    VoiceOut.is_backend_cuda(VoiceOut.tts_select_local_backend(VoiceOut.BackendAuto{}, False{}, True{}, False{}, True{}, cpu_i, py))
+  ) == True{} : Bool}
+
+law tts_backend_mlx_requires_install_or_python:
+  for pref: VoiceOut.LocalBackendPref
+  for apple: Bool
+  for cuda: Bool
+  for cuda_i: Bool
+  for cpu_i: Bool
+  {Bool.not(VoiceOut.is_backend_mlx(VoiceOut.tts_select_local_backend(pref, apple, cuda, False{}, cuda_i, cpu_i, False{}))) == True{} : Bool}
+
+law tts_backend_auto_keeps_installed_cpu:
+  for apple: Bool
+  for cuda: Bool
+  for py: Bool
+  {VoiceOut.tts_select_local_backend(VoiceOut.BackendAuto{}, apple, cuda, False{}, False{}, True{}, py) == VoiceOut.BackendCpu{} : VoiceOut.LocalBackendId}
+
+law tts_cuda_wheel_unsupported_platform_none:
+  for ver: VoiceOut.CudaVerBand
+  {Bool.and(
+    Bool.and(
+      VoiceOut.is_wheel_none(VoiceOut.tts_cuda_wheel_tag(VoiceOut.PlatDarwinArm64{}, ver)),
+      VoiceOut.is_wheel_none(VoiceOut.tts_cuda_wheel_tag(VoiceOut.PlatDarwinX64{}, ver))
+    ),
+    VoiceOut.is_wheel_none(VoiceOut.tts_cuda_wheel_tag(VoiceOut.PlatWinArm64{}, ver))
+  ) == True{} : Bool}
+
+law tts_cuda_wheel_below_12_1_none:
+  for plat: VoiceOut.TtsPlatform
+  {VoiceOut.tts_cuda_wheel_tag(plat, VoiceOut.CudaBelow12_1{}) == VoiceOut.WheelNone{} : VoiceOut.CudaWheelTag}
+
+law tts_cuda_arm64_no_legacy_wheels:
+  {Bool.and(
+    VoiceOut.is_wheel_none(VoiceOut.tts_cuda_wheel_tag(VoiceOut.PlatLinuxArm64{}, VoiceOut.Cuda12_1{})),
+    VoiceOut.is_wheel_none(VoiceOut.tts_cuda_wheel_tag(VoiceOut.PlatLinuxArm64{}, VoiceOut.Cuda12_4{}))
+  ) == True{} : Bool}
+
+law tts_cuda_13_uses_cu130:
+  {Bool.and(
+    Bool.and(
+      VoiceOut.is_wheel_cu130(VoiceOut.tts_cuda_wheel_tag(VoiceOut.PlatLinuxX64{}, VoiceOut.Cuda13Plus{})),
+      VoiceOut.is_wheel_cu130(VoiceOut.tts_cuda_wheel_tag(VoiceOut.PlatLinuxArm64{}, VoiceOut.Cuda13Plus{}))
+    ),
+    VoiceOut.is_wheel_cu130(VoiceOut.tts_cuda_wheel_tag(VoiceOut.PlatWinX64{}, VoiceOut.Cuda13Plus{}))
+  ) == True{} : Bool}
+
+law tts_cuda_memory_discrete_takes_precedence:
+  for plat: VoiceOut.TtsPlatform
+  for unified_na: Bool
+  {VoiceOut.tts_cuda_memory_source(plat, True{}, unified_na) == VoiceOut.MemDiscreteVram{} : VoiceOut.CudaMemSource}
+
+law tts_cuda_memory_x64_never_unified:
+  for has_vram: Bool
+  for unified_na: Bool
+  {Bool.and(
+    Bool.not(VoiceOut.is_mem_unified_ram(VoiceOut.tts_cuda_memory_source(VoiceOut.PlatLinuxX64{}, has_vram, unified_na))),
+    Bool.not(VoiceOut.is_mem_unified_ram(VoiceOut.tts_cuda_memory_source(VoiceOut.PlatWinX64{}, has_vram, unified_na)))
+  ) == True{} : Bool}
+
+law tts_cuda_memory_arm64_unified_fallback:
+  {VoiceOut.tts_cuda_memory_source(VoiceOut.PlatLinuxArm64{}, False{}, True{}) == VoiceOut.MemUnifiedRam{} : VoiceOut.CudaMemSource}
+
+law tts_cuda_memory_arm64_without_na_unknown:
+  {VoiceOut.tts_cuda_memory_source(VoiceOut.PlatLinuxArm64{}, False{}, False{}) == VoiceOut.MemUnknown{} : VoiceOut.CudaMemSource}
+
+# --- Ask the lead member (background panel & streaming) ---------------------
+
+law workspace_ask_refuses_while_streaming:
+  for lead_paused: Bool
+  for closing: Bool
+  {Feat.workspace_ask_can_send(True{}, lead_paused, closing) == False{} : Bool}
+
+law workspace_ask_refuses_when_lead_paused:
+  for is_streaming: Bool
+  for closing: Bool
+  {Feat.workspace_ask_can_send(is_streaming, True{}, closing) == False{} : Bool}
+
+law workspace_ask_refuses_when_closing:
+  for is_streaming: Bool
+  for lead_paused: Bool
+  {Feat.workspace_ask_can_send(is_streaming, lead_paused, True{}) == False{} : Bool}
+
+law workspace_ask_allows_when_ready:
+  {Feat.workspace_ask_can_send(False{}, False{}, False{}) == True{} : Bool}
+
+law workspace_ask_stale_run_never_commits:
+  for not_closing: Bool
+  for msg_streaming: Bool
+  {Feat.workspace_ask_commit_allowed(False{}, not_closing, msg_streaming) == False{} : Bool}
+
+law workspace_ask_stopped_message_never_commits:
+  for is_current: Bool
+  for not_closing: Bool
+  {Feat.workspace_ask_commit_allowed(is_current, not_closing, False{}) == False{} : Bool}
+
+law workspace_ask_closing_never_commits:
+  for is_current: Bool
+  for msg_streaming: Bool
+  {Feat.workspace_ask_commit_allowed(is_current, False{}, msg_streaming) == False{} : Bool}
+
+law workspace_ask_active_streaming_commits:
+  {Feat.workspace_ask_commit_allowed(True{}, True{}, True{}) == True{} : Bool}
+
+law workspace_ask_button_running_dominates:
+  for latest: Feat.WorkspaceAskLatestUnread
+  {Feat.workspace_ask_button_status(True{}, latest) == Feat.WAskBtnRunning{} : Feat.WorkspaceAskButtonState}
+
+law workspace_ask_button_unread_when_idle_with_reply:
+  {Feat.workspace_ask_button_status(False{}, Feat.WAskUnreadReply{}) == Feat.WAskBtnUnread{} : Feat.WorkspaceAskButtonState}
+
+law workspace_ask_button_error_when_idle_with_error:
+  {Feat.workspace_ask_button_status(False{}, Feat.WAskUnreadError{}) == Feat.WAskBtnError{} : Feat.WorkspaceAskButtonState}
+
+law workspace_ask_button_idle_when_clean:
+  {Feat.workspace_ask_button_status(False{}, Feat.WAskUnreadNone{}) == Feat.WAskBtnIdle{} : Feat.WorkspaceAskButtonState}
+
+# --- Tailscale pairing QR origin & route ------------------------------------
+
+law phone_origin_requires_https:
+  for ts: Bool
+  for path: Bool
+  for port: Bool
+  for allow: Bool
+  {Sec.phone_origin_allowed(False{}, ts, path, port, allow) == False{} : Bool}
+
+law phone_origin_requires_ts_net:
+  for https: Bool
+  for path: Bool
+  for port: Bool
+  for allow: Bool
+  {Sec.phone_origin_allowed(https, False{}, path, port, allow) == False{} : Bool}
+
+law phone_origin_rejects_path_or_creds:
+  for https: Bool
+  for ts: Bool
+  for port: Bool
+  for allow: Bool
+  {Sec.phone_origin_allowed(https, ts, True{}, port, allow) == False{} : Bool}
+
+law phone_origin_requires_valid_port:
+  for https: Bool
+  for ts: Bool
+  for path: Bool
+  for allow: Bool
+  {Sec.phone_origin_allowed(https, ts, path, False{}, allow) == False{} : Bool}
+
+law phone_origin_requires_allowlist:
+  for https: Bool
+  for ts: Bool
+  for path: Bool
+  for port: Bool
+  {Sec.phone_origin_allowed(https, ts, path, port, False{}) == False{} : Bool}
+
+law phone_origin_allows_valid_entry:
+  {Sec.phone_origin_allowed(True{}, True{}, False{}, True{}, True{}) == True{} : Bool}
+
+law tailscale_serve_rejects_funnel:
+  for http_tcp: Bool
+  for other: Bool
+  for target: Bool
+  {Sec.tailscale_serve_entry_allowed(True{}, http_tcp, other, target) == False{} : Bool}
+
+law tailscale_serve_rejects_http_or_tcp_forward:
+  for funnel: Bool
+  for other: Bool
+  for target: Bool
+  {Sec.tailscale_serve_entry_allowed(funnel, True{}, other, target) == False{} : Bool}
+
+law tailscale_serve_rejects_other_handlers:
+  for funnel: Bool
+  for http_tcp: Bool
+  for target: Bool
+  {Sec.tailscale_serve_entry_allowed(funnel, http_tcp, True{}, target) == False{} : Bool}
+
+law tailscale_serve_requires_target_port:
+  for funnel: Bool
+  for http_tcp: Bool
+  for other: Bool
+  {Sec.tailscale_serve_entry_allowed(funnel, http_tcp, other, False{}) == False{} : Bool}
+
+law tailscale_serve_allows_private_root_proxy:
+  {Sec.tailscale_serve_entry_allowed(False{}, False{}, False{}, True{}) == True{} : Bool}
+
+law phone_address_route_none_without_ts_net_host:
+  for has_parent: Bool
+  {Sec.phone_address_route(False{}, has_parent) == Sec.PhoneRouteNone{} : Sec.PhoneAddressRoute}
+
+law phone_address_route_uses_desktop_parent_when_present:
+  {Sec.phone_address_route(True{}, True{}) == Sec.PhoneRouteDesktopParent{} : Sec.PhoneAddressRoute}
+
+law phone_address_route_uses_local_tailscale_without_parent:
+  {Sec.phone_address_route(True{}, False{}) == Sec.PhoneRouteLocalTailscale{} : Sec.PhoneAddressRoute}
+
+# --- Windows Certum SimplySign Automated Code Signing -----------------------
+
+law win_signing_empty_config_disables:
+  for alias_valid: Bool
+  for secrets_valid: Bool
+  for card_valid: Bool
+  {Sec.win_signing_config_outcome(False{}, alias_valid, False{}, secrets_valid, card_valid) == Sec.WinSignDisabled{} : Sec.WinSignConfigOutcome}
+
+law win_signing_partial_config_without_alias_errors:
+  for alias_valid: Bool
+  for secrets_valid: Bool
+  for card_valid: Bool
+  {Sec.win_signing_config_outcome(False{}, alias_valid, True{}, secrets_valid, card_valid) == Sec.WinSignConfigError{} : Sec.WinSignConfigOutcome}
+
+law win_signing_invalid_alias_errors:
+  for has_other: Bool
+  for secrets_valid: Bool
+  for card_valid: Bool
+  {Sec.win_signing_config_outcome(True{}, False{}, has_other, secrets_valid, card_valid) == Sec.WinSignConfigError{} : Sec.WinSignConfigOutcome}
+
+law win_signing_invalid_secrets_errors:
+  for has_other: Bool
+  for alias_valid: Bool
+  for card_valid: Bool
+  {Sec.win_signing_config_outcome(True{}, alias_valid, has_other, False{}, card_valid) == Sec.WinSignConfigError{} : Sec.WinSignConfigOutcome}
+
+law win_signing_invalid_card_errors:
+  for has_other: Bool
+  for alias_valid: Bool
+  for secrets_valid: Bool
+  {Sec.win_signing_config_outcome(True{}, alias_valid, has_other, secrets_valid, False{}) == Sec.WinSignConfigError{} : Sec.WinSignConfigOutcome}
+
+law win_signing_valid_config_configures:
+  for has_other: Bool
+  {Sec.win_signing_config_outcome(True{}, True{}, has_other, True{}, True{}) == Sec.WinSignConfigured{} : Sec.WinSignConfigOutcome}
+
+law win_signing_never_runs_on_prerelease:
+  for cfg: Sec.WinSignConfigOutcome
+  {Sec.win_signing_runs(cfg, True{}) == False{} : Bool}
+
+law win_signing_never_runs_when_disabled:
+  for pre: Bool
+  {Sec.win_signing_runs(Sec.WinSignDisabled{}, pre) == False{} : Bool}
+
+law win_signing_never_runs_on_config_error:
+  for pre: Bool
+  {Sec.win_signing_runs(Sec.WinSignConfigError{}, pre) == False{} : Bool}
+
+law win_signing_runs_on_configured_final_release:
+  {Sec.win_signing_runs(Sec.WinSignConfigured{}, False{}) == True{} : Bool}
+
+law release_blocks_when_win_signing_enabled_and_not_succeeded:
+  for skipped: Bool
+  {Sec.release_win_signing_ok(True{}, False{}, skipped) == False{} : Bool}
+
+law release_allows_when_win_signing_enabled_and_succeeded:
+  for skipped: Bool
+  {Sec.release_win_signing_ok(True{}, True{}, skipped) == True{} : Bool}
+
+law release_blocks_when_win_signing_disabled_and_failed:
+  {Sec.release_win_signing_ok(False{}, False{}, False{}) == False{} : Bool}
+
+law release_allows_when_win_signing_disabled_and_skipped:
+  {Sec.release_win_signing_ok(False{}, False{}, True{}) == True{} : Bool}
+
+law certum_secrets_never_in_npm_jobs:
+  {Sec.certum_secrets_allowed_in_job(Sec.JobRunsNpm{}) == False{} : Bool}
+
+law certum_secrets_never_in_other_jobs:
+  {Sec.certum_secrets_allowed_in_job(Sec.JobOther{}) == False{} : Bool}
+
+law signed_win_app_rejects_unsigned_update:
+  for signer_matches: Bool
+  {Sec.win_update_allowed(Sec.WinCurValid{}, False{}, signer_matches) == False{} : Bool}
+
+law signed_win_app_rejects_mismatched_signer:
+  for installer_valid: Bool
+  {Sec.win_update_allowed(Sec.WinCurValid{}, installer_valid, False{}) == False{} : Bool}
+
+law tampered_win_app_fails_closed:
+  for installer_valid: Bool
+  for signer_matches: Bool
+  {Sec.win_update_allowed(Sec.WinCurInvalid{}, installer_valid, signer_matches) == False{} : Bool}
+
+law signed_win_app_accepts_matching_valid_update:
+  {Sec.win_update_allowed(Sec.WinCurValid{}, True{}, True{}) == True{} : Bool}
+
+law unsigned_win_app_upgrades_seamlessly:
+  for installer_valid: Bool
+  for signer_matches: Bool
+  {Sec.win_update_allowed(Sec.WinCurNotSigned{}, installer_valid, signer_matches) == True{} : Bool}
+
+# --- Desktop icons & Windows WSL transient install retry --------------------
+
+law desktop_ico_small_frames_are_always_dib:
+  {DeskIcons.ico_entry_encoding(False{}) == DeskIcons.EncDib{} : DeskIcons.IcoEncoding}
+
+law desktop_ico_256_frame_is_png:
+  {DeskIcons.ico_entry_encoding(True{}) == DeskIcons.EncPng{} : DeskIcons.IcoEncoding}
+
+law desktop_darwin_never_sets_window_icon:
+  for ico_on_disk: Bool
+  {DeskIcons.window_icon_kind(DeskIcons.PlatDarwin{}, ico_on_disk) == DeskIcons.WinIconNone{} : DeskIcons.WindowIconKind}
+
+law desktop_windows_prefers_ico_outside_asar:
+  {DeskIcons.window_icon_kind(DeskIcons.PlatWin32{}, True{}) == DeskIcons.WinIconIco{} : DeskIcons.WindowIconKind}
+
+law desktop_windows_falls_back_to_png_without_ico:
+  {DeskIcons.window_icon_kind(DeskIcons.PlatWin32{}, False{}) == DeskIcons.WinIconPng{} : DeskIcons.WindowIconKind}
+
+law desktop_linux_always_uses_png_window_icon:
+  for ico_on_disk: Bool
+  {DeskIcons.window_icon_kind(DeskIcons.PlatLinux{}, ico_on_disk) == DeskIcons.WinIconPng{} : DeskIcons.WindowIconKind}
+
+law desktop_darwin_uses_template_tray_icon:
+  {DeskIcons.tray_icon_kind(DeskIcons.PlatDarwin{}) == DeskIcons.TrayTemplate{} : DeskIcons.TrayIconKind}
+
+law desktop_windows_uses_color_tray_icon:
+  {DeskIcons.tray_icon_kind(DeskIcons.PlatWin32{}) == DeskIcons.TrayColor{} : DeskIcons.TrayIconKind}
+
+law desktop_linux_uses_color_tray_icon:
+  {DeskIcons.tray_icon_kind(DeskIcons.PlatLinux{}) == DeskIcons.TrayColor{} : DeskIcons.TrayIconKind}
+
+law desktop_packaged_icons_valid_when_complete:
+  {Bool.and(DeskIcons.packaged_icons_valid(DeskIcons.PlatDarwin{}, True{}, True{}, False{}), Bool.and(DeskIcons.packaged_icons_valid(DeskIcons.PlatWin32{}, True{}, True{}, False{}), DeskIcons.packaged_icons_valid(DeskIcons.PlatLinux{}, True{}, True{}, True{}))) == True{} : Bool}
+
+law desktop_packaged_icons_require_runtime_pngs:
+  for plat: DeskIcons.DesktopPlatform
+  for has_plat: Bool
+  for has_dn: Bool
+  {DeskIcons.packaged_icons_valid(plat, False{}, has_plat, has_dn) == False{} : Bool}
+
+law desktop_packaged_icons_require_platform_icon:
+  for plat: DeskIcons.DesktopPlatform
+  for has_rt: Bool
+  for has_dn: Bool
+  {DeskIcons.packaged_icons_valid(plat, has_rt, False{}, has_dn) == False{} : Bool}
+
+law desktop_linux_packaged_icons_require_desktop_name:
+  for has_rt: Bool
+  for has_plat: Bool
+  {DeskIcons.packaged_icons_valid(DeskIcons.PlatLinux{}, has_rt, has_plat, False{}) == False{} : Bool}
+
+law desktop_win_shortcut_prefers_versioned_ico:
+  {DeskIcons.shortcut_icon_source(True{}, True{}) == DeskIcons.IconVersionedIco{} : DeskIcons.ShortcutIconSource}
+
+law desktop_win_shortcut_falls_back_to_static_ico_on_copy_error:
+  {DeskIcons.shortcut_icon_source(True{}, False{}) == DeskIcons.IconStaticIco{} : DeskIcons.ShortcutIconSource}
+
+law desktop_win_shortcut_uses_exe_only_without_ico:
+  for copy_ok: Bool
+  {DeskIcons.shortcut_icon_source(False{}, copy_ok) == DeskIcons.IconAppExe{} : DeskIcons.ShortcutIconSource}
+
+law desktop_win_shortcut_never_creates_missing:
+  for owned: Bool
+  for tm: Bool
+  for fresh: Bool
+  for aumi: Bool
+  {DeskIcons.shortcut_repair_action(False{}, owned, tm, fresh, aumi) == DeskIcons.ShortcutSkip{} : DeskIcons.ShortcutRepairAction}
+
+law desktop_win_shortcut_never_modifies_unowned:
+  for tm: Bool
+  for fresh: Bool
+  for aumi: Bool
+  {DeskIcons.shortcut_repair_action(True{}, False{}, tm, fresh, aumi) == DeskIcons.ShortcutSkip{} : DeskIcons.ShortcutRepairAction}
+
+law desktop_win_shortcut_idempotent_when_healthy:
+  {DeskIcons.shortcut_repair_action(True{}, True{}, True{}, True{}, True{}) == DeskIcons.ShortcutOk{} : DeskIcons.ShortcutRepairAction}
+
+law desktop_win_shortcut_repairs_stale_icon:
+  for tm: Bool
+  for aumi: Bool
+  {DeskIcons.shortcut_repair_action(True{}, True{}, tm, False{}, aumi) == DeskIcons.ShortcutRepair{} : DeskIcons.ShortcutRepairAction}
+
+law desktop_win_shortcut_repairs_retargeted_exe:
+  for fresh: Bool
+  for aumi: Bool
+  {DeskIcons.shortcut_repair_action(True{}, True{}, False{}, fresh, aumi) == DeskIcons.ShortcutRepair{} : DeskIcons.ShortcutRepairAction}
+
+law desktop_win_shortcut_repairs_mismatched_aumi:
+  for tm: Bool
+  for fresh: Bool
+  {DeskIcons.shortcut_repair_action(True{}, True{}, tm, fresh, False{}) == DeskIcons.ShortcutRepair{} : DeskIcons.ShortcutRepairAction}
+
+law wsl_install_never_exceeds_max_attempts:
+  for prob: Wsl.WslProblemKind
+  for trans: Bool
+  {Wsl.wsl_should_retry_install(False{}, prob, trans) == False{} : Bool}
+
+law wsl_install_never_retries_non_transient:
+  for below: Bool
+  for prob: Wsl.WslProblemKind
+  {Wsl.wsl_should_retry_install(below, prob, False{}) == False{} : Bool}
+
+law wsl_install_never_retries_virtualization:
+  for below: Bool
+  for trans: Bool
+  {Wsl.wsl_should_retry_install(below, Wsl.ProbVirtualization{}, trans) == False{} : Bool}
+
+law wsl_install_never_retries_not_enabled:
+  for below: Bool
+  for trans: Bool
+  {Wsl.wsl_should_retry_install(below, Wsl.ProbNotEnabled{}, trans) == False{} : Bool}
+
+law wsl_install_never_retries_not_installed:
+  for below: Bool
+  for trans: Bool
+  {Wsl.wsl_should_retry_install(below, Wsl.ProbNotInstalled{}, trans) == False{} : Bool}
+
+law wsl_install_retries_transient_failed_within_budget:
+  {Wsl.wsl_should_retry_install(True{}, Wsl.ProbFailed{}, True{}) == True{} : Bool}
+
+# --- Desktop default working directory (`desktop/src/env.ts`) ---------------
+
+law default_folder_env_override_always_wins:
+  for saved: Inst.DefaultFolderSaved
+  for existing: Bool
+  {Inst.desktop_default_folder(True{}, saved, existing) == Inst.DefaultFolderDec{Inst.SourceEnv{}, False{}, Inst.PersistNone{}} : Inst.DefaultFolderDecision}
+
+law default_folder_fresh_install_uses_and_creates_chats:
+  {Inst.desktop_default_folder(False{}, Inst.SavedNone{}, False{}) == Inst.DefaultFolderDec{Inst.SourceChats{}, True{}, Inst.PersistChats{}} : Inst.DefaultFolderDecision}
+
+law default_folder_existing_install_never_switches_to_chats:
+  {Inst.desktop_default_folder(False{}, Inst.SavedNone{}, True{}) == Inst.DefaultFolderDec{Inst.SourceHome{}, False{}, Inst.PersistHome{}} : Inst.DefaultFolderDecision}
+
+law default_folder_saved_chats_persists_across_restarts:
+  for existing: Bool
+  {Inst.desktop_default_folder(False{}, Inst.SavedChats{}, existing) == Inst.DefaultFolderDec{Inst.SourceChats{}, False{}, Inst.PersistNone{}} : Inst.DefaultFolderDecision}
+
+law default_folder_saved_home_stays_home:
+  for existing: Bool
+  {Inst.desktop_default_folder(False{}, Inst.SavedHome{}, existing) == Inst.DefaultFolderDec{Inst.SourceHome{}, False{}, Inst.PersistNone{}} : Inst.DefaultFolderDecision}
+
+law default_folder_existing_data_never_creates_chats:
+  for has_env: Bool
+  for saved: Inst.DefaultFolderSaved
+  {Inst.df_create_chats(Inst.desktop_default_folder(has_env, saved, True{})) == False{} : Bool}
+
+law default_folder_create_failure_falls_back_to_home:
+  {Inst.desktop_default_folder_outcome(Inst.desktop_default_folder(False{}, Inst.SavedNone{}, False{}), False{}) == Inst.DefaultFolderDec{Inst.SourceHome{}, False{}, Inst.PersistNone{}} : Inst.DefaultFolderDecision}
+
+law default_folder_create_success_keeps_chats:
+  {Inst.desktop_default_folder_outcome(Inst.desktop_default_folder(False{}, Inst.SavedNone{}, False{}), True{}) == Inst.DefaultFolderDec{Inst.SourceChats{}, True{}, Inst.PersistChats{}} : Inst.DefaultFolderDecision}
+
+# --- GitHub CLI missing / signed-out guidance (`src/web/share.ts`) ----------
+
+law gh_help_missing_routes_to_settings:
+  {Inst.gh_help_decision(Inst.GhProbMissing{}, False{}) == Inst.GhHelpDec{Inst.GhHelpInstallSettings{}, True{}, False{}, False{}} : Inst.GhHelpDecision}
+
+law gh_help_signed_out_offers_signin:
+  {Inst.gh_help_decision(Inst.GhProbSignedOut{}, False{}) == Inst.GhHelpDec{Inst.GhHelpSignIn{}, False{}, True{}, True{}} : Inst.GhHelpDecision}
+
+law gh_help_signed_in_clears_actions:
+  for prob: Inst.GhProblemKind
+  {Inst.gh_help_decision(prob, True{}) == Inst.GhHelpDec{Inst.GhHelpSignedIn{}, False{}, False{}, False{}} : Inst.GhHelpDecision}
+
+law gh_help_missing_never_shows_signin_or_terminal:
+  for signed_in: Bool
+  {Inst.gh_help_shows_signin_or_terminal(Inst.gh_help_decision(Inst.GhProbMissing{}, signed_in)) == False{} : Bool}
+
+law gh_help_settings_and_terminal_exclusive:
+  for prob: Inst.GhProblemKind
+  for signed_in: Bool
+  {Inst.gh_help_settings_and_terminal_both(Inst.gh_help_decision(prob, signed_in)) == False{} : Bool}
+
+# --- Requirements clarification answer-before-plan & single-lead follow-up --
+
+law discovery_synthesis_requires_user_answer:
+  for d: Bool
+  for r: Bool
+  {Proj.discovery_can_start_synthesis(d, r, False{}) == False{} : Bool}
+
+law discovery_synthesis_requires_discovery_chat:
+  for r: Bool
+  for a: Bool
+  {Proj.discovery_can_start_synthesis(False{}, r, a) == False{} : Bool}
+
+law discovery_synthesis_requires_idle:
+  for d: Bool
+  for a: Bool
+  {Proj.discovery_can_start_synthesis(d, True{}, a) == False{} : Bool}
+
+law discovery_synthesis_allowed_when_answered_and_idle:
+  {Proj.discovery_can_start_synthesis(True{}, False{}, True{}) == True{} : Bool}
+
+law discovery_bar_blocks_new_finalize_before_answer:
+  for d: Bool
+  for c: Bool
+  for r: Bool
+  {Proj.discovery_bar_action_allowed(d, c, r, False{}, False{}) == False{} : Bool}
+
+law discovery_bar_requires_connection:
+  for d: Bool
+  for r: Bool
+  for a: Bool
+  for ex: Bool
+  {Proj.discovery_bar_action_allowed(d, False{}, r, a, ex) == False{} : Bool}
+
+law discovery_bar_requires_discovery:
+  for c: Bool
+  for r: Bool
+  for a: Bool
+  for ex: Bool
+  {Proj.discovery_bar_action_allowed(False{}, c, r, a, ex) == False{} : Bool}
+
+law discovery_bar_allows_answered_idle:
+  {Proj.discovery_bar_action_allowed(True{}, True{}, False{}, True{}, False{}) == True{} : Bool}
+
+law discovery_answered_step_empty_false:
+  for seen: Bool
+  {Proj.discovery_answered_step(Nil{}, seen) == False{} : Bool}
+
+law discovery_answered_step_after_lead_answers:
+  for tail: List<&2, Proj.DiscoveryMsgKind>
+  {Proj.discovery_answered_step(Con{Proj.DiscUserAnswer{}, tail}, True{}) == True{} : Bool}
+
+law clarify_project_blocks_plan_before_answer:
+  for hd: Bool
+  {Proj.project_clarification_blocks_plan(True{}, False{}, hd, False{}) == True{} : Bool}
+
+law unanswered_discovery_blocks_plan:
+  for sc: Bool
+  {Proj.project_clarification_blocks_plan(sc, False{}, True{}, False{}) == True{} : Bool}
+
+law answered_discovery_allows_plan:
+  for sc: Bool
+  for he: Bool
+  for hd: Bool
+  {Proj.project_clarification_blocks_plan(sc, he, hd, True{}) == False{} : Bool}
+
+law project_with_exec_tasks_allows_plan:
+  for sc: Bool
+  for hd: Bool
+  for ans: Bool
+  {Proj.project_clarification_blocks_plan(sc, True{}, hd, ans) == False{} : Bool}
+
+law non_clarify_without_discovery_allows_plan:
+  for he: Bool
+  for ans: Bool
+  {Proj.project_clarification_blocks_plan(False{}, he, False{}, ans) == False{} : Bool}
+
+law discovery_lead_only_not_answered:
+  {Proj.discovery_user_answered_lead(Con{Proj.DiscRelayOrEmpty{}, Con{Proj.DiscLeadDone{}, Nil{}}}) == False{} : Bool}
+
+law discovery_user_before_lead_not_answered:
+  {Proj.discovery_user_answered_lead(Con{Proj.DiscUserAnswer{}, Con{Proj.DiscLeadDone{}, Nil{}}}) == False{} : Bool}
+
+law discovery_user_after_lead_is_answered:
+  for tail: List<&2, Proj.DiscoveryMsgKind>
+  {Proj.discovery_user_answered_lead(Con{Proj.DiscRelayOrEmpty{}, Con{Proj.DiscLeadDone{}, Con{Proj.DiscUserAnswer{}, tail}}}) == True{} : Bool}
+
+law single_lead_discovery_hides_follow_up_route:
+  {Proj.discovery_shows_follow_up_route(True{}, False{}) == False{} : Bool}
+
+law non_discovery_keeps_follow_up_route:
+  for m: Bool
+  {Proj.discovery_shows_follow_up_route(False{}, m) == True{} : Bool}
+
+law multi_member_discovery_keeps_follow_up_route:
+  {Proj.discovery_shows_follow_up_route(True{}, True{}) == True{} : Bool}
+
+law discovery_bar_mode_synth_precedence:
+  for plan: Proj.DiscoveryPlanOpt
+  for he: Bool
+  {Proj.discovery_bar_mode(Proj.DiscSynthReady{}, plan, he) == Proj.BarReady{} : Proj.DiscoveryBarMode}
+
+law discovery_bar_mode_proposed_replaces_initial:
+  for he: Bool
+  {Proj.discovery_bar_mode(Proj.DiscSynthNone{}, Proj.DiscPlanProposed{}, he) == Proj.BarPlanProposed{} : Proj.DiscoveryBarMode}
+
+law discovery_bar_mode_planning_replaces_initial:
+  for he: Bool
+  {Proj.discovery_bar_mode(Proj.DiscSynthNone{}, Proj.DiscPlanPlanning{}, he) == Proj.BarPlanPlanning{} : Proj.DiscoveryBarMode}
+
+law discovery_bar_mode_starting_replaces_initial:
+  for he: Bool
+  {Proj.discovery_bar_mode(Proj.DiscSynthNone{}, Proj.DiscPlanStarting{}, he) == Proj.BarPlanStarting{} : Proj.DiscoveryBarMode}
+
+law discovery_bar_mode_with_tasks_when_no_plan:
+  {Proj.discovery_bar_mode(Proj.DiscSynthNone{}, Proj.DiscPlanNone{}, True{}) == Proj.BarWithTasks{} : Proj.DiscoveryBarMode}
+
+law discovery_bar_mode_initial_when_clean:
+  {Proj.discovery_bar_mode(Proj.DiscSynthNone{}, Proj.DiscPlanNone{}, False{}) == Proj.BarInitial{} : Proj.DiscoveryBarMode}
+
+# --- Harness Improvements v2 (RFC-001 M2, RFC-002 B5/B6, RFC-003 B7, P1 B1, P2 B12) ---
+
+# RFC-001 M2: Memory governance symmetry — archive & pin on `everywhere` always wait for review;
+# user-owned notes are refused for agent/lead archive/pin; only lead-pinned notes may be unpinned by lead.
+law memory_archive_everywhere_needs_review:
+  for rev: Bool
+  for pb: Feat.PinnedBy
+  {Feat.memory_change_review(Feat.MemActorAgent{}, Feat.MemOpArchive{}, Feat.ScopeEverywhere{}, rev, False{}, pb) == Feat.MemReview{} : Feat.MemoryVerdict}
+
+law memory_lead_pin_everywhere_needs_review:
+  for rev: Bool
+  for pb: Feat.PinnedBy
+  {Feat.memory_change_review(Feat.MemActorLead{}, Feat.MemOpPin{}, Feat.ScopeEverywhere{}, rev, False{}, pb) == Feat.MemReview{} : Feat.MemoryVerdict}
+
+law memory_agent_cannot_archive_user_note:
+  for sc: Feat.MemoryScopeKind
+  for rev: Bool
+  for pb: Feat.PinnedBy
+  {Feat.memory_change_review(Feat.MemActorAgent{}, Feat.MemOpArchive{}, sc, rev, True{}, pb) == Feat.MemRefuse{} : Feat.MemoryVerdict}
+
+law memory_lead_cannot_unpin_user_pin:
+  for sc: Feat.MemoryScopeKind
+  for rev: Bool
+  for uo: Bool
+  {Feat.memory_change_review(Feat.MemActorLead{}, Feat.MemOpUnpin{}, sc, rev, uo, Feat.PinUser{}) == Feat.MemRefuse{} : Feat.MemoryVerdict}
+
+law memory_archived_never_counts_toward_limit:
+  {Feat.memory_counts_toward_limit(True{}) == False{} : Bool}
+
+law memory_active_counts_toward_limit:
+  {Feat.memory_counts_toward_limit(False{}) == True{} : Bool}
+
+law memory_retention_zero_never_expires:
+  for a: Bool
+  for ts: Bool
+  for pc: Bool
+  {Feat.memory_archive_expired(a, ts, False{}, pc) == False{} : Bool}
+
+# RFC-002 B5/B6: Task wake decision & one-shot reply-timeout hand-back.
+law user_board_message_always_wakes_now:
+  for ap: Bool
+  for cap: Bool
+  for bz: Bool
+  {Proj.decide_task_wake_kind(True{}, ap, cap, bz) == Proj.WakeNow{} : Proj.WakeDecisionKind}
+
+law task_wake_over_window_cap_defers:
+  for bz: Bool
+  {Proj.decide_task_wake_kind(False{}, False{}, False{}, bz) == Proj.WakeDelay{} : Proj.WakeDecisionKind}
+
+law reply_timeout_already_handed_never_repeats:
+  for to: Bool
+  for res: Bool
+  {Proj.reply_timeout_hands_back_once(to, True{}, res) == False{} : Bool}
+
+law reply_timeout_resolved_never_hands_back:
+  for to: Bool
+  for ah: Bool
+  {Proj.reply_timeout_hands_back_once(to, ah, True{}) == False{} : Bool}
+
+# RFC-003 B7: Deterministic quiet runs & once-per-failure deduplication.
+law user_requested_run_never_silent:
+  for qe: Bool
+  for qo: Bool
+  for ap: Bool
+  for nc: Bool
+  for nn: Bool
+  for nt: Bool
+  {Feat.quiet_outcome(qe, qo, True{}, ap, nc, nn, nt) == False{} : Bool}
+
+law run_with_needs_never_silent:
+  for qe: Bool
+  for qo: Bool
+  for ur: Bool
+  for ap: Bool
+  for nc: Bool
+  for nt: Bool
+  {Feat.quiet_outcome(qe, qo, ur, ap, nc, False{}, nt) == False{} : Bool}
+
+law alert_need_never_silenced_by_last_silent:
+  for r: Bool
+  for nr: Bool
+  for re: Feat.RunEndKind
+  for ls: Bool
+  {Feat.alert_transition_silent(r, True{}, nr, re, ls) == Feat.AlertNeed{} : Feat.AlertKind}
+
+law repeat_failure_first_always_notifies:
+  for qe: Bool
+  {Auto.repeat_failure_notifies(qe, False{}) == True{} : Bool}
+
+law repeat_failure_same_silenced_when_quiet_on:
+  {Auto.repeat_failure_notifies(True{}, True{}) == False{} : Bool}
+
+# P1 B1 (A6): Project working state ledger — agent & lead writes ALWAYS pending; user writes active.
+law agent_project_ledger_always_pending:
+  {Feat.project_ledger_needs_review(Feat.MemActorAgent{}) == True{} : Bool}
+
+law lead_project_ledger_always_pending:
+  {Feat.project_ledger_needs_review(Feat.MemActorLead{}) == True{} : Bool}
+
+law user_project_ledger_immediately_active:
+  {Feat.project_ledger_needs_review(Feat.MemActorUser{}) == False{} : Bool}
+
+# P2 B12: Single global run concurrency gate — NO follow-up bypass (N16) + human-wait seat yielding.
+law admission_followup_never_bypasses_limit:
+  {Orch.admit_run(False{}, False{}, False{}, Orch.EntryFollowUp{}) == False{} : Bool}
+
+law admission_all_entries_blocked_at_limit:
+  for ep: Orch.RunEntryKind
+  {Orch.admit_run(False{}, False{}, False{}, ep) == False{} : Bool}
+
+law admission_unlimited_always_admits:
+  for hs: Bool
+  for ul: Bool
+  for ep: Orch.RunEntryKind
+  {Orch.admit_run(True{}, hs, ul, ep) == True{} : Bool}
+
+law human_approval_always_yields_seat:
+  for wu: Bool
+  {Orch.should_yield_seat(True{}, wu) == True{} : Bool}
+
+law human_waiting_user_always_yields_seat:
+  for wa: Bool
+  {Orch.should_yield_seat(wa, True{}) == True{} : Bool}
+
+# Single discovery-chat reuse: re-clarifying from PlanCard or re-entering clarify never creates a duplicate discovery chat.
+law discovery_clarify_creates_only_when_missing:
+  for fp: Bool
+  for hpc: Bool
+  {Proj.discovery_clarify_action(False{}, fp, hpc) == Proj.ClarifyCreateNew{} : Proj.DiscoveryClarifyAction}
+
+law discovery_clarify_reuses_with_plan_followup:
+  {Proj.discovery_clarify_action(True{}, True{}, True{}) == Proj.ClarifyReuseFollowUp{} : Proj.DiscoveryClarifyAction}
+
+law discovery_clarify_reuses_without_followup_when_not_from_plan:
+  for hpc: Bool
+  {Proj.discovery_clarify_action(True{}, False{}, hpc) == Proj.ClarifyReuseOnly{} : Proj.DiscoveryClarifyAction}
+
+law discovery_clarify_reuses_without_followup_when_plan_empty:
+  for fp: Bool
+  {Proj.discovery_clarify_action(True{}, fp, False{}) == Proj.ClarifyReuseOnly{} : Proj.DiscoveryClarifyAction}
+
+# Completed discovery chat composer visibility: once execution tasks exist and the discovery chat is idle,
+# the composer is hidden; active turns, non-discovery chats, and earlier discovery phases keep it shown.
+law discovery_composer_hidden_when_completed_idle:
+  {Proj.discovery_shows_composer(True{}, Proj.BarWithTasks{}, False{}) == False{} : Bool}
+
+law discovery_composer_kept_when_completed_active:
+  {Proj.discovery_shows_composer(True{}, Proj.BarWithTasks{}, True{}) == True{} : Bool}
+
+law discovery_composer_shown_for_non_discovery:
+  for mode: Proj.DiscoveryBarMode
+  for active: Bool
+  {Proj.discovery_shows_composer(False{}, mode, active) == True{} : Bool}
+
+law discovery_composer_shown_before_tasks:
+  for active: Bool
+  {Proj.discovery_shows_composer(True{}, Proj.BarInitial{}, active) == True{} : Bool}
+
+law discovery_composer_shown_while_plan_proposed:
+  for active: Bool
+  {Proj.discovery_shows_composer(True{}, Proj.BarPlanProposed{}, active) == True{} : Bool}
+
+# Completed discovery classification is the exact dual of composer visibility: a discovery chat is
+# considered completed iff it is in `BarWithTasks` mode (execution tasks exist, no active synthesis or
+# pending initial plan) and idle (`active == False`).
+law discovery_completed_dual_of_composer:
+  for is_discovery: Bool
+  for mode: Proj.DiscoveryBarMode
+  for active: Bool
+  {Proj.discovery_is_completed(is_discovery, mode, active) == Bool.not(Proj.discovery_shows_composer(is_discovery, mode, active)) : Bool}
+
+# Turn recalled-memory disclosure: never leaks when memory is off, never repeats pinned notes on resumed sessions,
+# and includes both budgeted pinned notes and turn-recalled notes on fresh sessions.
+law turn_recalled_disabled_never_leaks:
+  for is_fresh: Bool
+  for has_pinned: Bool
+  for has_recalled: Bool
+  {Feat.turn_recalled_sources(False{}, is_fresh, has_pinned, has_recalled) == Feat.TurnMemNone{} : Feat.TurnMemorySources}
+
+law turn_recalled_resumed_never_repeats_pinned_when_no_recall:
+  for has_pinned: Bool
+  {Feat.turn_recalled_sources(True{}, False{}, has_pinned, False{}) == Feat.TurnMemNone{} : Feat.TurnMemorySources}
+
+law turn_recalled_resumed_only_discloses_recalled:
+  for has_pinned: Bool
+  {Feat.turn_recalled_sources(True{}, False{}, has_pinned, True{}) == Feat.TurnMemRecalledOnly{} : Feat.TurnMemorySources}
+
+law turn_recalled_fresh_includes_both:
+  {Feat.turn_recalled_sources(True{}, True{}, True{}, True{}) == Feat.TurnMemBoth{} : Feat.TurnMemorySources}
+
+law turn_recalled_fresh_pinned_only:
+  {Feat.turn_recalled_sources(True{}, True{}, True{}, False{}) == Feat.TurnMemPinnedOnly{} : Feat.TurnMemorySources}
+
+law turn_recalled_fresh_recalled_only:
+  {Feat.turn_recalled_sources(True{}, True{}, False{}, True{}) == Feat.TurnMemRecalledOnly{} : Feat.TurnMemorySources}
+
+law turn_recalled_fresh_empty:
+  {Feat.turn_recalled_sources(True{}, True{}, False{}, False{}) == Feat.TurnMemNone{} : Feat.TurnMemorySources}
+
+# Project adjustments jump centering (`adjustmentJumpAlign`, `adjustmentJumpFollowsResize`):
+# centers whenever panel fits the visible scrollport, falls back to start when taller or non-positive,
+# and never fights user scroll or hidden panels on layout shifts.
+law adjustment_jump_centers_when_panel_fits:
+  {Proj.adjustment_jump_align(True{}, True{}, True{}) == Proj.JumpCenter{} : Proj.AdjustmentJumpAlign}
+
+law adjustment_jump_starts_when_taller_than_view:
+  for pp: Bool
+  for vp: Bool
+  {Proj.adjustment_jump_align(pp, vp, False{}) == Proj.JumpStart{} : Proj.AdjustmentJumpAlign}
+
+law adjustment_jump_starts_when_non_positive:
+  for fits: Bool
+  {Proj.adjustment_jump_align(False{}, True{}, fits) == Proj.JumpStart{} : Proj.AdjustmentJumpAlign}
+
+law adjustment_jump_starts_when_view_non_positive:
+  for pp: Bool
+  for fits: Bool
+  {Proj.adjustment_jump_align(pp, False{}, fits) == Proj.JumpStart{} : Proj.AdjustmentJumpAlign}
+
+law adjustment_jump_stops_after_user_interaction:
+  for hidden: Bool
+  {Proj.adjustment_jump_follows_resize(hidden, True{}) == False{} : Bool}
+
+law adjustment_jump_stops_when_hidden:
+  for interacted: Bool
+  {Proj.adjustment_jump_follows_resize(True{}, interacted) == False{} : Bool}
+
+# Chat top-right menu deletion (`canDeleteFromChatMenu`, `chatDeleteConfirmKind`):
+# uniformly available for regular, project, discovery, automation, and meeting conversations,
+# never re-entrant while deleting, and branched conversations always show the branch-preserving prompt.
+law chat_menu_delete_uniform_across_all_kinds:
+  for kind: Feat.ChatKind
+  {Feat.chat_menu_can_delete(kind, True{}, True{}, False{}) == True{} : Bool}
+
+law chat_menu_delete_blocks_reentry:
+  for kind: Feat.ChatKind
+  for hc: Bool
+  for hh: Bool
+  {Feat.chat_menu_can_delete(kind, hc, hh, True{}) == False{} : Bool}
+
+law chat_menu_delete_requires_loaded_conv:
+  for kind: Feat.ChatKind
+  for hh: Bool
+  for del: Bool
+  {Feat.chat_menu_can_delete(kind, False{}, hh, del) == False{} : Bool}
+
+law chat_delete_branched_uses_branched_confirm:
+  {Feat.chat_delete_confirm_kind(True{}) == Feat.ConfirmBranched{} : Feat.ChatDeleteConfirm}
+
+law chat_delete_unbranched_uses_plain_confirm:
+  {Feat.chat_delete_confirm_kind(False{}) == Feat.ConfirmPlain{} : Feat.ChatDeleteConfirm}
+
+# Inbox tabs, footer action visibility & `to-user` pending-section deep-link highlight:
+law inbox_tab_prefers_attention_when_present:
+  for notif: Bool
+  for sugg: Bool
+  for read_notif: Bool
+  {Feat.default_inbox_tab(notif, True{}, sugg, read_notif) == Feat.TabAttention{} : Feat.InboxTabKind}
+
+law inbox_tab_falls_back_to_notifications_when_no_attention:
+  for sugg: Bool
+  for read_notif: Bool
+  {Feat.default_inbox_tab(True{}, False{}, sugg, read_notif) == Feat.TabNotifications{} : Feat.InboxTabKind}
+
+law inbox_tab_falls_back_to_suggestions_when_only_suggestions:
+  for read_notif: Bool
+  {Feat.default_inbox_tab(False{}, False{}, True{}, read_notif) == Feat.TabSuggestions{} : Feat.InboxTabKind}
+
+law inbox_tab_falls_back_to_read_notifications_when_no_active_tabs:
+  {Feat.default_inbox_tab(False{}, False{}, False{}, True{}) == Feat.TabNotifications{} : Feat.InboxTabKind}
+
+law inbox_tab_empty_defaults_to_attention:
+  {Feat.default_inbox_tab(False{}, False{}, False{}, False{}) == Feat.TabAttention{} : Feat.InboxTabKind}
+
+law inbox_actions_shown_on_notifications_tab:
+  {Feat.inbox_shows_notification_actions(Feat.TabNotifications{}) == True{} : Bool}
+
+law inbox_actions_hidden_on_attention_tab:
+  {Feat.inbox_shows_notification_actions(Feat.TabAttention{}) == False{} : Bool}
+
+law inbox_actions_hidden_on_suggestions_tab:
+  {Feat.inbox_shows_notification_actions(Feat.TabSuggestions{}) == False{} : Bool}
+
+law attention_to_user_with_seq_always_targets_pending_highlight:
+  for has_conv: Bool
+  {Proj.attention_target(Proj.AttnToUser{}, True{}, has_conv, True{}) == Proj.TargetPendingWithSeq{} : Proj.AttentionTarget}
+
+law attention_to_user_without_seq_targets_pending_section:
+  for has_conv: Bool
+  {Proj.attention_target(Proj.AttnToUser{}, True{}, has_conv, False{}) == Proj.TargetPending{} : Proj.AttentionTarget}
+
+law attention_ledger_review_with_id_always_targets_pending_highlight:
+  for has_conv: Bool
+  {Proj.attention_target(Proj.AttnLedgerReview{}, True{}, has_conv, True{}) == Proj.TargetPendingWithLedger{} : Proj.AttentionTarget}
+
+law attention_ledger_review_without_id_targets_pending_section:
+  for has_conv: Bool
+  {Proj.attention_target(Proj.AttnLedgerReview{}, True{}, has_conv, False{}) == Proj.TargetPending{} : Proj.AttentionTarget}
+
+law attention_adjustments_targets_adjustments_panel:
+  for has_conv: Bool
+  for has_seq: Bool
+  {Proj.attention_target(Proj.AttnAdjustments{}, True{}, has_conv, has_seq) == Proj.TargetAdjustments{} : Proj.AttentionTarget}
+
+law pending_messages_auto_expand_for_deep_linked_target:
+  for user_exp: Bool
+  {Proj.pending_messages_expanded(user_exp, True{}, True{}) == True{} : Bool}
+
+law pending_messages_stay_collapsed_within_preview_unless_expanded:
+  for has_target: Bool
+  {Proj.pending_messages_expanded(False{}, has_target, False{}) == False{} : Bool}
+
+# End-to-end preview verification (`preview_verify`) & bounded preview forwarding queue:
+law preview_verify_denies_other_conversation:
+  for tier: Sec.GatewayTier
+  for mode: Sec.PreviewVerifyMode
+  for perm: Sec.PreviewVerifyPerm
+  for existing: Bool
+  for unattended: Bool
+  {Sec.preview_verify_allowed(False{}, tier, mode, perm, existing, unattended) == False{} : Bool}
+
+law preview_verify_denies_act_tier:
+  for same: Bool
+  for mode: Sec.PreviewVerifyMode
+  for perm: Sec.PreviewVerifyPerm
+  for existing: Bool
+  for unattended: Bool
+  {Sec.preview_verify_allowed(same, Sec.TierAct{}, mode, perm, existing, unattended) == False{} : Bool}
+
+law preview_verify_denies_send_tier:
+  for same: Bool
+  for mode: Sec.PreviewVerifyMode
+  for perm: Sec.PreviewVerifyPerm
+  for existing: Bool
+  for unattended: Bool
+  {Sec.preview_verify_allowed(same, Sec.TierSend{}, mode, perm, existing, unattended) == False{} : Bool}
+
+law preview_verify_container_requires_full_when_starting:
+  for same: Bool
+  for tier: Sec.GatewayTier
+  for unattended: Bool
+  {Sec.preview_verify_allowed(same, tier, Sec.PVModeContainer{}, Sec.PVPermReadOnly{}, False{}, unattended) == False{} : Bool}
+
+law preview_verify_container_denied_in_edit_when_starting:
+  for same: Bool
+  for tier: Sec.GatewayTier
+  for unattended: Bool
+  {Sec.preview_verify_allowed(same, tier, Sec.PVModeContainer{}, Sec.PVPermEdit{}, False{}, unattended) == False{} : Bool}
+
+law preview_verify_npm_build_denied_in_readonly_when_starting:
+  for same: Bool
+  for tier: Sec.GatewayTier
+  for unattended: Bool
+  {Sec.preview_verify_allowed(same, tier, Sec.PVModeBuild{}, Sec.PVPermReadOnly{}, False{}, unattended) == False{} : Bool}
+
+law preview_verify_npm_server_denied_in_readonly_when_starting:
+  for same: Bool
+  for tier: Sec.GatewayTier
+  for unattended: Bool
+  {Sec.preview_verify_allowed(same, tier, Sec.PVModeServer{}, Sec.PVPermReadOnly{}, False{}, unattended) == False{} : Bool}
+
+law preview_verify_unattended_denies_ephemeral_container:
+  for same: Bool
+  for tier: Sec.GatewayTier
+  for perm: Sec.PreviewVerifyPerm
+  {Sec.preview_verify_allowed(same, tier, Sec.PVModeContainer{}, perm, False{}, True{}) == False{} : Bool}
+
+law preview_verify_unattended_denies_ephemeral_build:
+  for same: Bool
+  for tier: Sec.GatewayTier
+  for perm: Sec.PreviewVerifyPerm
+  {Sec.preview_verify_allowed(same, tier, Sec.PVModeBuild{}, perm, False{}, True{}) == False{} : Bool}
+
+law preview_verify_unattended_denies_ephemeral_server:
+  for same: Bool
+  for tier: Sec.GatewayTier
+  for perm: Sec.PreviewVerifyPerm
+  {Sec.preview_verify_allowed(same, tier, Sec.PVModeServer{}, perm, False{}, True{}) == False{} : Bool}
+
+law preview_verify_static_allowed_in_same_conv_read:
+  for perm: Sec.PreviewVerifyPerm
+  for existing: Bool
+  for unattended: Bool
+  {Sec.preview_verify_allowed(True{}, Sec.TierRead{}, Sec.PVModeStatic{}, perm, existing, unattended) == True{} : Bool}
+
+law preview_verify_existing_allowed_in_same_conv_read:
+  for mode: Sec.PreviewVerifyMode
+  for perm: Sec.PreviewVerifyPerm
+  for unattended: Bool
+  {Sec.preview_verify_allowed(True{}, Sec.TierRead{}, mode, perm, True{}, unattended) == True{} : Bool}
+
+law preview_verify_proxy_blocks_foreign_host:
+  for port_ok: Bool
+  for sec: Bool
+  {Sec.preview_verify_proxy_allowed(False{}, port_ok, sec) == False{} : Bool}
+
+law preview_verify_proxy_blocks_foreign_port:
+  for host_ok: Bool
+  for sec: Bool
+  {Sec.preview_verify_proxy_allowed(host_ok, False{}, sec) == False{} : Bool}
+
+law preview_verify_proxy_allows_exact_ephemeral_target:
+  for sec: Bool
+  {Sec.preview_verify_proxy_allowed(True{}, True{}, sec) == True{} : Bool}
+
+law preview_forward_runs_under_active_cap:
+  for under_queue: Bool
+  {Sec.preview_forward_decision(True{}, under_queue) == Sec.ForwardRun{} : Sec.PreviewForwardDecision}
+
+law preview_forward_queues_at_active_cap_under_queue_cap:
+  {Sec.preview_forward_decision(False{}, True{}) == Sec.ForwardQueue{} : Sec.PreviewForwardDecision}
+
+law preview_forward_rejects_past_both_caps:
+  {Sec.preview_forward_decision(False{}, False{}) == Sec.ForwardReject{} : Sec.PreviewForwardDecision}
+
+# Project-page Ask-the-Lead discovery, contextual diagnosis & cross-reload unread:
+law project_ask_btn_streaming_always_wins:
+  for term: Proj.ProjectAskTerminal
+  for unread: Bool
+  for viewing: Bool
+  {Proj.project_ask_button_status(True{}, term, unread, viewing) == Proj.PAskBtnStreaming{} : Proj.ProjectAskBtnStatus}
+
+law project_ask_btn_unread_done_when_not_viewing:
+  {Proj.project_ask_button_status(False{}, Proj.PAskTermDone{}, True{}, False{}) == Proj.PAskBtnUnreadDone{} : Proj.ProjectAskBtnStatus}
+
+law project_ask_btn_unread_error_when_not_viewing:
+  {Proj.project_ask_button_status(False{}, Proj.PAskTermError{}, True{}, False{}) == Proj.PAskBtnUnreadError{} : Proj.ProjectAskBtnStatus}
+
+law project_ask_btn_viewing_clears_unread:
+  for term: Proj.ProjectAskTerminal
+  for unread: Bool
+  {Proj.project_ask_button_status(False{}, term, unread, True{}) == Proj.PAskBtnIdle{} : Proj.ProjectAskBtnStatus}
+
+law project_ask_btn_aborted_never_unread:
+  for unread: Bool
+  for viewing: Bool
+  {Proj.project_ask_button_status(False{}, Proj.PAskTermAborted{}, unread, viewing) == Proj.PAskBtnIdle{} : Proj.ProjectAskBtnStatus}
+
+law project_ask_btn_seen_is_idle:
+  for term: Proj.ProjectAskTerminal
+  for viewing: Bool
+  {Proj.project_ask_button_status(False{}, term, False{}, viewing) == Proj.PAskBtnIdle{} : Proj.ProjectAskBtnStatus}
+
+law project_ask_header_prefers_streaming:
+  for has_hist: Bool
+  {Proj.project_ask_header_open_target(True{}, has_hist) == Proj.PAskOpenStreaming{} : Proj.ProjectAskOpenTarget}
+
+law project_ask_header_falls_back_to_latest:
+  {Proj.project_ask_header_open_target(False{}, True{}) == Proj.PAskOpenLatest{} : Proj.ProjectAskOpenTarget}
+
+law project_ask_header_opens_new_when_empty:
+  {Proj.project_ask_header_open_target(False{}, False{}) == Proj.PAskOpenNew{} : Proj.ProjectAskOpenTarget}
+
+law project_ask_scenario_clarifying_always_clarifying:
+  for trouble: Bool
+  for complete: Bool
+  {Proj.project_ask_scenario(Proj.PAskPhaseClarifying{}, trouble, complete) == Proj.PAskScenClarifying{} : Proj.ProjectAskScenario}
+
+law project_ask_scenario_active_trouble_overrides_complete:
+  for complete: Bool
+  {Proj.project_ask_scenario(Proj.PAskPhaseActive{}, True{}, complete) == Proj.PAskScenTrouble{} : Proj.ProjectAskScenario}
+
+law project_ask_scenario_active_complete_without_trouble:
+  {Proj.project_ask_scenario(Proj.PAskPhaseActive{}, False{}, True{}) == Proj.PAskScenComplete{} : Proj.ProjectAskScenario}
+
+law project_ask_scenario_active_in_progress:
+  {Proj.project_ask_scenario(Proj.PAskPhaseActive{}, False{}, False{}) == Proj.PAskScenActive{} : Proj.ProjectAskScenario}
+
+law project_ask_diagnose_shown_only_on_active_trouble:
+  {Proj.project_ask_shows_diagnose(Proj.PAskPhaseActive{}, True{}) == True{} : Bool}
+
+law project_ask_diagnose_hidden_without_trouble:
+  for phase: Proj.ProjectAskPhase
+  {Proj.project_ask_shows_diagnose(phase, False{}) == False{} : Bool}
+
+law project_ask_diagnose_hidden_when_clarifying:
+  for trouble: Bool
+  {Proj.project_ask_shows_diagnose(Proj.PAskPhaseClarifying{}, trouble) == False{} : Bool}
+
+law project_ask_no_entry_ever_wakes_task:
+  for entry: Proj.ProjectAskEntry
+  {Proj.project_ask_entry_wakes_task(entry) == False{} : Bool}
+
+law project_ask_unread_requires_unseen_terminal_not_viewing:
+  {Proj.project_ask_is_unread(True{}, True{}, False{}) == True{} : Bool}
+
+law project_ask_unread_cleared_when_viewing:
+  for has_term: Bool
+  for after_seen: Bool
+  {Proj.project_ask_is_unread(has_term, after_seen, True{}) == False{} : Bool}
+
+law project_ask_unread_false_when_not_newer:
+  for has_term: Bool
+  for viewing: Bool
+  {Proj.project_ask_is_unread(has_term, False{}, viewing) == False{} : Bool}
+
+law project_ask_seen_reflexive_false:
+  for n: Nat
+  {Proj.project_ask_seen_advances(n, n) == False{} : Bool}
+
+law project_ask_seen_zero_never_advances:
+  for prev: Nat
+  {Proj.project_ask_seen_advances(0n, prev) == False{} : Bool}
+
+law project_ask_seen_succ_advances:
+  for n: Nat
+  {Proj.project_ask_seen_advances(1n+n, n) == True{} : Bool}
+
+# Project adjustment review timeout, request availability, and manual request persistence/restoration:
+
+law adjustment_timeout_missing_uses_default:
+  {Proj.adjustment_review_timeout(Proj.AdjTimeoutMissing{}) == Proj.AdjTimeoutUseDefault{} : Proj.AdjustmentTimeoutOutcome}
+
+law adjustment_timeout_non_positive_uses_default:
+  {Proj.adjustment_review_timeout(Proj.AdjTimeoutNonPositive{}) == Proj.AdjTimeoutUseDefault{} : Proj.AdjustmentTimeoutOutcome}
+
+law adjustment_timeout_within_limit_uses_configured:
+  {Proj.adjustment_review_timeout(Proj.AdjTimeoutWithinLimit{}) == Proj.AdjTimeoutUseConfigured{} : Proj.AdjustmentTimeoutOutcome}
+
+law adjustment_timeout_over_limit_clamps_to_max:
+  {Proj.adjustment_review_timeout(Proj.AdjTimeoutOverLimit{}) == Proj.AdjTimeoutClampMax{} : Proj.AdjustmentTimeoutOutcome}
+
+law adjustment_request_blocked_by_clarification:
+  for state: Proj.AdjustmentState
+  for has_launch: Bool
+  {Proj.adjustment_can_request(state, has_launch, True{}) == False{} : Bool}
+
+law adjustment_request_blocked_by_reserved_launch:
+  for state: Proj.AdjustmentState
+  for clarify: Bool
+  {Proj.adjustment_can_request(state, True{}, clarify) == False{} : Bool}
+
+law adjustment_request_allowed_when_none:
+  {Proj.adjustment_can_request(Proj.AdjNone{}, False{}, False{}) == True{} : Bool}
+
+law adjustment_request_allowed_when_failed:
+  {Proj.adjustment_can_request(Proj.AdjFailed{}, False{}, False{}) == True{} : Bool}
+
+law adjustment_request_allowed_when_unreserved_proposed:
+  {Proj.adjustment_can_request(Proj.AdjProposed{}, False{}, False{}) == True{} : Bool}
+
+law adjustment_request_blocked_while_planning:
+  for has_launch: Bool
+  for clarify: Bool
+  {Proj.adjustment_can_request(Proj.AdjPlanning{}, has_launch, clarify) == False{} : Bool}
+
+law adjustment_request_blocked_while_applying:
+  for has_launch: Bool
+  for clarify: Bool
+  {Proj.adjustment_can_request(Proj.AdjApplying{}, has_launch, clarify) == False{} : Bool}
+
+law automatic_adjustment_never_persists_request:
+  for has_request: Bool
+  {Proj.adjustment_persists_request(True{}, has_request) == False{} : Bool}
+
+law empty_adjustment_never_persists_request:
+  for automatic: Bool
+  {Proj.adjustment_persists_request(automatic, False{}) == False{} : Bool}
+
+law manual_adjustment_with_request_persists_it:
+  {Proj.adjustment_persists_request(False{}, True{}) == True{} : Bool}
+
+law adjustment_restore_never_overwrites_typed_input:
+  for state: Proj.AdjustmentState
+  for has_saved: Bool
+  {Proj.adjustment_restores_request(state, has_saved, True{}) == False{} : Bool}
+
+law adjustment_restore_requires_saved_request:
+  for state: Proj.AdjustmentState
+  for has_text: Bool
+  {Proj.adjustment_restores_request(state, False{}, has_text) == False{} : Bool}
+
+law adjustment_restore_recovers_failed_manual_request:
+  {Proj.adjustment_restores_request(Proj.AdjFailed{}, True{}, False{}) == True{} : Bool}
+
+law adjustment_restore_never_on_none:
+  for has_saved: Bool
+  for has_text: Bool
+  {Proj.adjustment_restores_request(Proj.AdjNone{}, has_saved, has_text) == False{} : Bool}
+
+law adjustment_restore_never_on_planning:
+  for has_saved: Bool
+  for has_text: Bool
+  {Proj.adjustment_restores_request(Proj.AdjPlanning{}, has_saved, has_text) == False{} : Bool}
+
+law adjustment_restore_never_on_proposed:
+  for has_saved: Bool
+  for has_text: Bool
+  {Proj.adjustment_restores_request(Proj.AdjProposed{}, has_saved, has_text) == False{} : Bool}
+
+law adjustment_restore_never_on_applying:
+  for has_saved: Bool
+  for has_text: Bool
+  {Proj.adjustment_restores_request(Proj.AdjApplying{}, has_saved, has_text) == False{} : Bool}
+
+# Inbox bell summed badge visibility, urgency-tiered tone, mobile menu dot, and lazy suggestion read gating:
+law inbox_bell_tone_attention_dominates:
+  for unread: Bool
+  for unseen: Bool
+  for any_sugg: Bool
+  {Feat.inbox_bell_tone(True{}, unread, unseen, any_sugg) == Feat.BellAttention{} : Feat.InboxBellTone}
+
+law inbox_bell_tone_unread_when_no_attention:
+  for unseen: Bool
+  for any_sugg: Bool
+  {Feat.inbox_bell_tone(False{}, True{}, unseen, any_sugg) == Feat.BellUnread{} : Feat.InboxBellTone}
+
+law inbox_bell_tone_unseen_suggestions_when_no_attention_or_unread:
+  for any_sugg: Bool
+  {Feat.inbox_bell_tone(False{}, False{}, True{}, any_sugg) == Feat.BellSuggestions{} : Feat.InboxBellTone}
+
+law inbox_bell_tone_idle_when_only_seen_suggestions:
+  {Feat.inbox_bell_tone(False{}, False{}, False{}, True{}) == Feat.BellIdle{} : Feat.InboxBellTone}
+
+law inbox_bell_tone_none_when_empty:
+  {Feat.inbox_bell_tone(False{}, False{}, False{}, False{}) == Feat.BellNone{} : Feat.InboxBellTone}
+
+law inbox_bell_shows_badge_when_attention:
+  for unread: Bool
+  for any_sugg: Bool
+  {Feat.inbox_bell_shows_badge(True{}, unread, any_sugg) == True{} : Bool}
+
+law inbox_bell_shows_badge_when_unread:
+  for attn: Bool
+  for any_sugg: Bool
+  {Feat.inbox_bell_shows_badge(attn, True{}, any_sugg) == True{} : Bool}
+
+law inbox_bell_shows_badge_when_suggestions:
+  for attn: Bool
+  for unread: Bool
+  {Feat.inbox_bell_shows_badge(attn, unread, True{}) == True{} : Bool}
+
+law inbox_bell_hides_badge_when_all_empty:
+  {Feat.inbox_bell_shows_badge(False{}, False{}, False{}) == False{} : Bool}
+
+law mobile_menu_dot_warn_on_deciding:
+  for attn: Bool
+  for unread: Bool
+  for unseen: Bool
+  {Feat.mobile_menu_dot_tone(True{}, attn, unread, unseen) == Feat.DotWarn{} : Feat.MobileMenuDotTone}
+
+law mobile_menu_dot_warn_on_attention:
+  for unread: Bool
+  for unseen: Bool
+  {Feat.mobile_menu_dot_tone(False{}, True{}, unread, unseen) == Feat.DotWarn{} : Feat.MobileMenuDotTone}
+
+law mobile_menu_dot_unread_when_no_urgent:
+  for unseen: Bool
+  {Feat.mobile_menu_dot_tone(False{}, False{}, True{}, unseen) == Feat.DotUnread{} : Feat.MobileMenuDotTone}
+
+law mobile_menu_dot_info_on_unseen_suggestions:
+  {Feat.mobile_menu_dot_tone(False{}, False{}, False{}, True{}) == Feat.DotInfo{} : Feat.MobileMenuDotTone}
+
+law mobile_menu_dot_none_when_quiet:
+  {Feat.mobile_menu_dot_tone(False{}, False{}, False{}, False{}) == Feat.DotNone{} : Feat.MobileMenuDotTone}
+
+law inbox_suggestions_never_marked_read_before_tab_ready:
+  for tab: Feat.InboxTabKind
+  for has_unseen: Bool
+  {Feat.inbox_marks_suggestions_read(False{}, tab, has_unseen) == False{} : Bool}
+
+law inbox_suggestions_never_marked_read_on_attention_tab:
+  for ready: Bool
+  for has_unseen: Bool
+  {Feat.inbox_marks_suggestions_read(ready, Feat.TabAttention{}, has_unseen) == False{} : Bool}
+
+law inbox_suggestions_never_marked_read_on_notifications_tab:
+  for ready: Bool
+  for has_unseen: Bool
+  {Feat.inbox_marks_suggestions_read(ready, Feat.TabNotifications{}, has_unseen) == False{} : Bool}
+
+law inbox_suggestions_marked_read_only_when_viewing_unseen:
+  {Feat.inbox_marks_suggestions_read(True{}, Feat.TabSuggestions{}, True{}) == True{} : Bool}
+
+law inbox_suggestions_not_marked_read_when_none_unseen:
+  for ready: Bool
+  for tab: Feat.InboxTabKind
+  {Feat.inbox_marks_suggestions_read(ready, tab, False{}) == False{} : Bool}
+
+# Direct background brief synthesis & Ask-the-Project thread deletion:
+
+law brief_dialog_hidden_while_synthesizing:
+  {Proj.brief_dialog_visible(Proj.BriefSynthRunning{}) == False{} : Bool}
+
+law brief_dialog_visible_when_ready_or_failed:
+  {Bool.and(
+    Proj.brief_dialog_visible(Proj.BriefSynthReady{}),
+    Proj.brief_dialog_visible(Proj.BriefSynthFailed{})
+  ) == True{} : Bool}
+
+law project_ask_delete_requires_same_project_and_exists:
+  {Proj.project_ask_delete_allowed(True{}, True{}) == True{} : Bool}
+
+law project_ask_delete_refuses_missing_or_foreign:
+  for ex: Bool
+  {Bool.and(
+    Bool.not(Proj.project_ask_delete_allowed(False{}, ex)),
+    Bool.not(Proj.project_ask_delete_allowed(ex, False{}))
+  ) == True{} : Bool}
+
+# --- WSL2 Docker Engine setup gate & Cua container engine probe/UI -----------
+
+law wsl_docker_setup_requires_parent:
+  for is_wsl: Bool
+  for phase: Wsl.WslDockerPhaseKind
+  {Wsl.wsl_docker_setup_gate(False{}, is_wsl, phase) == Wsl.DockerSetupUnavailable{} : Wsl.WslDockerSetupOutcomeKind}
+
+law wsl_docker_setup_requires_wsl_runtime:
+  for phase: Wsl.WslDockerPhaseKind
+  {Wsl.wsl_docker_setup_gate(True{}, False{}, phase) == Wsl.DockerSetupNotWsl{} : Wsl.WslDockerSetupOutcomeKind}
+
+law wsl_docker_setup_refuses_while_installing:
+  {Wsl.wsl_docker_setup_gate(True{}, True{}, Wsl.DockerPhaseInstalling{}) == Wsl.DockerSetupBusy{} : Wsl.WslDockerSetupOutcomeKind}
+
+law wsl_docker_setup_refuses_while_restarting:
+  {Wsl.wsl_docker_setup_gate(True{}, True{}, Wsl.DockerPhaseRestarting{}) == Wsl.DockerSetupBusy{} : Wsl.WslDockerSetupOutcomeKind}
+
+law wsl_docker_setup_starts_when_idle:
+  {Wsl.wsl_docker_setup_gate(True{}, True{}, Wsl.DockerPhaseIdle{}) == Wsl.DockerSetupStarted{} : Wsl.WslDockerSetupOutcomeKind}
+
+law wsl_docker_setup_retries_after_failed:
+  {Wsl.wsl_docker_setup_gate(True{}, True{}, Wsl.DockerPhaseFailed{}) == Wsl.DockerSetupStarted{} : Wsl.WslDockerSetupOutcomeKind}
+
+law cua_engine_probe_none_on_builtin:
+  for podman: Bool
+  for docker: Wsl.DockerProbeKind
+  for sock: Bool
+  {Wsl.cua_engine_probe_state(True{}, podman, docker, sock) == Wsl.EngineNone{} : Wsl.CuaEngineStateKind}
+
+law cua_engine_probe_ready_with_podman:
+  for docker: Wsl.DockerProbeKind
+  for sock: Bool
+  {Wsl.cua_engine_probe_state(False{}, True{}, docker, sock) == Wsl.EngineReady{} : Wsl.CuaEngineStateKind}
+
+law cua_engine_probe_ready_with_docker:
+  for podman: Bool
+  for sock: Bool
+  {Wsl.cua_engine_probe_state(False{}, podman, Wsl.DockerProbeReady{}, sock) == Wsl.EngineReady{} : Wsl.CuaEngineStateKind}
+
+law cua_engine_probe_ready_with_direct_sock:
+  for podman: Bool
+  {Wsl.cua_engine_probe_state(False{}, podman, Wsl.DockerProbeMissing{}, True{}) == Wsl.EngineReady{} : Wsl.CuaEngineStateKind}
+
+law cua_engine_probe_permission_without_podman:
+  for sock: Bool
+  {Wsl.cua_engine_probe_state(False{}, False{}, Wsl.DockerProbePermission{}, sock) == Wsl.EnginePermission{} : Wsl.CuaEngineStateKind}
+
+law cua_engine_probe_stopped_without_podman:
+  for sock: Bool
+  {Wsl.cua_engine_probe_state(False{}, False{}, Wsl.DockerProbeStopped{}, sock) == Wsl.EngineStopped{} : Wsl.CuaEngineStateKind}
+
+law cua_engine_ui_hidden_when_builtin:
+  for phase: Wsl.WslDockerPhaseKind
+  for can_inst: Bool
+  {Wsl.cua_ui_show_setup(Wsl.cua_engine_ui_state(Wsl.EngineNone{}, phase, can_inst)) == False{} : Bool}
+
+law cua_engine_ui_never_installs_while_installing:
+  for state: Wsl.CuaEngineStateKind
+  for can_inst: Bool
+  {Wsl.cua_ui_can_install(Wsl.cua_engine_ui_state(state, Wsl.DockerPhaseInstalling{}, can_inst)) == False{} : Bool}
+
+law cua_engine_ui_never_installs_while_restarting:
+  for state: Wsl.CuaEngineStateKind
+  for can_inst: Bool
+  {Wsl.cua_ui_can_install(Wsl.cua_engine_ui_state(state, Wsl.DockerPhaseRestarting{}, can_inst)) == False{} : Bool}
+
+law cua_engine_ui_hidden_when_ready_and_idle:
+  for can_inst: Bool
+  {Wsl.cua_ui_show_setup(Wsl.cua_engine_ui_state(Wsl.EngineReady{}, Wsl.DockerPhaseIdle{}, can_inst)) == False{} : Bool}
+
+law cua_engine_ui_never_installs_when_ready:
+  for phase: Wsl.WslDockerPhaseKind
+  for can_inst: Bool
+  {Wsl.cua_ui_can_install(Wsl.cua_engine_ui_state(Wsl.EngineReady{}, phase, can_inst)) == False{} : Bool}
+
+law cua_engine_ui_shows_setup_while_installing:
+  for can_inst: Bool
+  {Wsl.cua_ui_show_setup(Wsl.cua_engine_ui_state(Wsl.EngineReady{}, Wsl.DockerPhaseInstalling{}, can_inst)) == True{} : Bool}
+
+law cua_engine_ui_shows_setup_while_restarting:
+  for can_inst: Bool
+  {Wsl.cua_ui_show_setup(Wsl.cua_engine_ui_state(Wsl.EngineReady{}, Wsl.DockerPhaseRestarting{}, can_inst)) == True{} : Bool}
+
+law wsl_docker_restarts_when_group_changed:
+  for server_in_group: Bool
+  {Wsl.wsl_docker_needs_restart(True{}, server_in_group) == True{} : Bool}
+
+law wsl_docker_restarts_when_server_lacks_group:
+  for group_changed: Bool
+  {Wsl.wsl_docker_needs_restart(group_changed, False{}) == True{} : Bool}
+
+law wsl_docker_skips_restart_only_when_server_already_in_group:
+  {Wsl.wsl_docker_needs_restart(False{}, True{}) == False{} : Bool}
+
+# --- Linux browser installation strategy (`src/server/browser/install.ts`) ---
+
+law linux_browser_ubuntu_no_systemd_unsupported_package:
+  for has_pm: Bool
+  {Inst.linux_browser_package_supported(has_pm, True{}, False{}) == False{} : Bool}
+
+law linux_browser_unsupported_package_never_uses_package:
+  for has_admin: Bool
+  for has_build: Bool
+  for has_tools: Bool
+  for has_libs: Bool
+  {Inst.browser_mode_uses_package(Inst.linux_browser_mode_from_support(False{}, has_admin, has_build, has_tools, has_libs)) == False{} : Bool}
+
+law linux_browser_wsl2_uses_portable:
+  for has_pm: Bool
+  for has_admin: Bool
+  {Inst.linux_browser_install_mode(has_pm, has_admin, True{}, False{}, True{}, True{}, True{}) == Inst.BrowserModePortable{} : Inst.LinuxBrowserInstallMode}
+
+law linux_browser_portable_requires_libs:
+  for pkg_ok: Bool
+  for has_admin: Bool
+  for has_build: Bool
+  for has_tools: Bool
+  {Inst.browser_mode_is_portable(Inst.linux_browser_mode_from_support(pkg_ok, has_admin, has_build, has_tools, False{})) == False{} : Bool}
+
+law linux_browser_portable_requires_build:
+  for pkg_ok: Bool
+  for has_admin: Bool
+  for has_tools: Bool
+  for has_libs: Bool
+  {Inst.browser_mode_is_portable(Inst.linux_browser_mode_from_support(pkg_ok, has_admin, False{}, has_tools, has_libs)) == False{} : Bool}
+
+law linux_browser_portable_requires_tools:
+  for pkg_ok: Bool
+  for has_admin: Bool
+  for has_build: Bool
+  for has_libs: Bool
+  {Inst.browser_mode_is_portable(Inst.linux_browser_mode_from_support(pkg_ok, has_admin, has_build, False{}, has_libs)) == False{} : Bool}
+
+law linux_browser_auto_package_requires_admin:
+  for pkg_ok: Bool
+  for has_build: Bool
+  for has_tools: Bool
+  for has_libs: Bool
+  {Inst.browser_mode_is_auto_package(Inst.linux_browser_mode_from_support(pkg_ok, False{}, has_build, has_tools, has_libs)) == False{} : Bool}
+
+# --- UI layout: vertical-only scroll panes, wrapping buttons & side-panel headers (`src/web/sideFollowUp.ts`) ---
+
+law vertical_scroll_with_visible_x_computes_to_auto:
+  {UiLayout.effective_overflow_x(True{}, UiLayout.OverflowXVisible{}) == UiLayout.OverflowXAuto{} : UiLayout.OverflowXPolicy}
+
+law vertical_scroll_visible_x_never_locked:
+  for y_auto: Bool
+  {UiLayout.scroll_pane_horizontal_locked(UiLayout.AxisVerticalOnly{}, y_auto, UiLayout.OverflowXVisible{}) == False{} : Bool}
+
+law vertical_scroll_required_x_always_locked:
+  for y_auto: Bool
+  {UiLayout.scroll_pane_horizontal_locked(UiLayout.AxisVerticalOnly{}, y_auto, UiLayout.required_overflow_x(UiLayout.AxisVerticalOnly{})) == True{} : Bool}
+
+law dynamic_button_nowrap_never_valid:
+  for radius: UiLayout.RadiusPolicy
+  {UiLayout.button_wrap_valid(UiLayout.LabelDynamic{}, UiLayout.WrapNowrap{}, radius) == False{} : Bool}
+
+law dynamic_button_pill999_never_valid:
+  for wrap: UiLayout.WrapPolicy
+  {UiLayout.button_wrap_valid(UiLayout.LabelDynamic{}, wrap, UiLayout.RadiusPill999{}) == False{} : Bool}
+
+law dynamic_button_canonical_policy_valid:
+  for kind: UiLayout.ButtonLabelKind
+  {UiLayout.button_spec_valid(kind, UiLayout.button_policy(kind)) == True{} : Bool}
+
+law side_panel_meta_always_full_width:
+  for panel: UiLayout.SidePanelKind
+  for pointer: UiLayout.PointerKind
+  for ctrl: UiLayout.HeaderControlKind
+  {UiLayout.header_meta_full_width(UiLayout.side_panel_header_policy(panel, pointer, ctrl)) == True{} : Bool}
+
+law side_panel_header_controls_always_uniform_compact:
+  for panel: UiLayout.SidePanelKind
+  for pointer: UiLayout.PointerKind
+  for ctrl: UiLayout.HeaderControlKind
+  {UiLayout.header_visual_compact(UiLayout.side_panel_header_policy(panel, pointer, ctrl)) == True{} : Bool}
+
+law side_panel_coarse_pointer_always_reaches_44:
+  for panel: UiLayout.SidePanelKind
+  for ctrl: UiLayout.HeaderControlKind
+  {UiLayout.header_touch_reach_44(UiLayout.side_panel_header_policy(panel, UiLayout.PointerCoarse{}, ctrl)) == True{} : Bool}
+
+law side_panel_header_never_overlaps_adjacent:
+  for panel: UiLayout.SidePanelKind
+  for pointer: UiLayout.PointerKind
+  for ctrl: UiLayout.HeaderControlKind
+  {UiLayout.header_no_adjacent_overlap(UiLayout.side_panel_header_policy(panel, pointer, ctrl)) == True{} : Bool}
+
+# --- Task map: density, semantic zoom, lineage highlighting, filtering & fullscreen details (`src/web/taskMap.ts`) ---
+
+law task_map_complex_defaults_compact:
+  {TaskMap.resolved_density(TaskMap.CountAtLeast7{}, TaskMap.DensityAuto{}) == TaskMap.ModeCompact{} : TaskMap.DensityMode}
+
+law task_map_small_defaults_detailed:
+  {TaskMap.resolved_density(TaskMap.CountBelow7{}, TaskMap.DensityAuto{}) == TaskMap.ModeDetailed{} : TaskMap.DensityMode}
+
+law task_map_semantic_zoom_always_compacts:
+  for band: TaskMap.CountBand
+  for choice: TaskMap.DensityChoice
+  {TaskMap.effective_compact(band, choice, TaskMap.ZoomSemantic{}) == True{} : Bool}
+
+law task_map_bypass_shortcut_never_lit:
+  {TaskMap.edge_visual(TaskMap.EdgeShortcutBypass{}) == TaskMap.VisualOff{} : TaskMap.EdgeVisual}
+
+law task_map_direct_edge_always_on:
+  {TaskMap.edge_visual(TaskMap.EdgeDirect{}) == TaskMap.VisualOn{} : TaskMap.EdgeVisual}
+
+law task_map_chain_edge_soft_lit:
+  {TaskMap.edge_visual(TaskMap.EdgeChain{}) == TaskMap.VisualChain{} : TaskMap.EdgeVisual}
+
+law task_map_unrelated_node_always_dimmed:
+  {TaskMap.node_dimmed(TaskMap.RoleUnrelated{}) == True{} : Bool}
+
+law task_map_isolation_in_chain_always_visible:
+  for filt: TaskMap.MapFilter
+  for finished: Bool
+  for attention: Bool
+  {TaskMap.task_visible(TaskMap.IsoInChain{}, filt, finished, attention) == True{} : Bool}
+
+law task_map_isolation_outside_chain_always_hidden:
+  for filt: TaskMap.MapFilter
+  for finished: Bool
+  for attention: Bool
+  {TaskMap.task_visible(TaskMap.IsoOutsideChain{}, filt, finished, attention) == False{} : Bool}
+
+law task_map_active_filter_hides_finished:
+  for attention: Bool
+  {TaskMap.task_visible(TaskMap.IsoOff{}, TaskMap.FilterActive{}, True{}, attention) == False{} : Bool}
+
+law task_map_attention_filter_requires_attention:
+  for finished: Bool
+  {TaskMap.task_visible(TaskMap.IsoOff{}, TaskMap.FilterAttention{}, finished, False{}) == False{} : Bool}
+
+law task_map_fullscreen_wide_nonblocking:
+  {TaskMap.details_mode(True{}, TaskMap.ViewportWide{}, True{}) == TaskMap.DetailsSideBySide{} : TaskMap.DetailsMode}
+
+law task_map_inline_preserves_modal_drawer:
+  for width: TaskMap.ViewportWidth
+  {TaskMap.details_mode(False{}, width, True{}) == TaskMap.DetailsModalDrawer{} : TaskMap.DetailsMode}
+
+law task_map_fullscreen_wide_escape_closes_details_first:
+  {TaskMap.fullscreen_escape_action(TaskMap.ViewportWide{}, True{}) == TaskMap.EscCloseDetails{} : TaskMap.EscapeAction}
+
+law task_map_hidden_chosen_never_drives_focus:
+  for has_chosen: Bool
+  {TaskMap.resolve_focus(has_chosen, False{}, False{}, False{}) == TaskMap.FocusNone{} : TaskMap.FocusTarget}
+
+law task_map_visible_chosen_wins_over_hover:
+  for has_hovered: Bool
+  for hovered_visible: Bool
+  {TaskMap.resolve_focus(True{}, True{}, has_hovered, hovered_visible) == TaskMap.FocusChosen{} : TaskMap.FocusTarget}
+
+# --- Read-only background restart resume & manual Q&A retry (`src/shared/durable.ts`) ---
+
+law bg_resume_never_when_closing:
+  for tv: Bool
+  for hi: Bool
+  for pp: Bool
+  for r: Nat
+  for l: Nat
+  {Dur.background_resume_step(tv, hi, pp, True{}, r, l) == Dur.BgUnavailable{} : Dur.BackgroundResumeStep}
+
+law bg_resume_never_when_invalid_target:
+  for hi: Bool
+  for pp: Bool
+  for cl: Bool
+  for r: Nat
+  for l: Nat
+  {Dur.background_resume_step(False{}, hi, pp, cl, r, l) == Dur.BgUnavailable{} : Dur.BackgroundResumeStep}
+
+law bg_resume_never_when_no_input:
+  for tv: Bool
+  for pp: Bool
+  for cl: Bool
+  for r: Nat
+  for l: Nat
+  {Dur.background_resume_step(tv, False{}, pp, cl, r, l) == Dur.BgUnavailable{} : Dur.BackgroundResumeStep}
+
+law bg_resume_never_when_paused:
+  for tv: Bool
+  for hi: Bool
+  for cl: Bool
+  for r: Nat
+  for l: Nat
+  {Dur.background_resume_step(tv, hi, True{}, cl, r, l) == Dur.BgUnavailable{} : Dur.BackgroundResumeStep}
+
+law bg_resume_exhausted_when_limit_zero:
+  for r: Nat
+  {Dur.background_resume_step(True{}, True{}, False{}, False{}, r, 0n) == Dur.BgExhausted{} : Dur.BackgroundResumeStep}
+
+law bg_resume_exhausted_at_or_past_limit:
+  for n: Nat
+  for d: Nat
+  {Dur.background_resume_step(True{}, True{}, False{}, False{}, Nat.add(n, d), n) == Dur.BgExhausted{} : Dur.BackgroundResumeStep}
+
+law bg_resume_proceeds_when_valid_and_under_limit:
+  for r: Nat
+  for d: Nat
+  {Dur.background_resume_step(True{}, True{}, False{}, False{}, r, Nat.add(r, 1n+d)) == Dur.BgResume{} : Dur.BackgroundResumeStep}
+
+law ask_retry_requires_thread:
+  for so: Bool
+  for ta: Bool
+  for tr: Bool
+  for hq: Bool
+  for ts: Bool
+  for pp: Bool
+  for cl: Bool
+  {Dur.ask_retry_allowed(False{}, so, ta, tr, hq, ts, pp, cl) == False{} : Bool}
+
+law ask_retry_requires_same_owner:
+  for te: Bool
+  for ta: Bool
+  for tr: Bool
+  for hq: Bool
+  for ts: Bool
+  for pp: Bool
+  for cl: Bool
+  {Dur.ask_retry_allowed(te, False{}, ta, tr, hq, ts, pp, cl) == False{} : Bool}
+
+law ask_retry_requires_agent_target:
+  for te: Bool
+  for so: Bool
+  for tr: Bool
+  for hq: Bool
+  for ts: Bool
+  for pp: Bool
+  for cl: Bool
+  {Dur.ask_retry_allowed(te, so, False{}, tr, hq, ts, pp, cl) == False{} : Bool}
+
+law ask_retry_requires_retryable_status:
+  for te: Bool
+  for so: Bool
+  for ta: Bool
+  for hq: Bool
+  for ts: Bool
+  for pp: Bool
+  for cl: Bool
+  {Dur.ask_retry_allowed(te, so, ta, False{}, hq, ts, pp, cl) == False{} : Bool}
+
+law ask_retry_requires_question:
+  for te: Bool
+  for so: Bool
+  for ta: Bool
+  for tr: Bool
+  for ts: Bool
+  for pp: Bool
+  for cl: Bool
+  {Dur.ask_retry_allowed(te, so, ta, tr, False{}, ts, pp, cl) == False{} : Bool}
+
+law ask_retry_refused_while_streaming:
+  for te: Bool
+  for so: Bool
+  for ta: Bool
+  for tr: Bool
+  for hq: Bool
+  for pp: Bool
+  for cl: Bool
+  {Dur.ask_retry_allowed(te, so, ta, tr, hq, True{}, pp, cl) == False{} : Bool}
+
+law ask_retry_refused_when_paused:
+  for te: Bool
+  for so: Bool
+  for ta: Bool
+  for tr: Bool
+  for hq: Bool
+  for ts: Bool
+  for cl: Bool
+  {Dur.ask_retry_allowed(te, so, ta, tr, hq, ts, True{}, cl) == False{} : Bool}
+
+law ask_retry_refused_when_closing:
+  for te: Bool
+  for so: Bool
+  for ta: Bool
+  for tr: Bool
+  for hq: Bool
+  for ts: Bool
+  for pp: Bool
+  {Dur.ask_retry_allowed(te, so, ta, tr, hq, ts, pp, True{}) == False{} : Bool}
+
+law ask_retry_allows_valid:
+  {Dur.ask_retry_allowed(True{}, True{}, True{}, True{}, True{}, False{}, False{}, False{}) == True{} : Bool}
+
+# Completed requirements-clarification (`discovery`) chats are always finished and never need attention,
+# so they are hidden under both the Active ("未完成") and Needs attention ("需注意") quick filters while
+# remaining visible under All ("全部"). Incomplete discovery chats stay visible under Active.
+law task_map_completed_discovery_always_finished:
+  for done_signal: Bool
+  for held: Bool
+  for stalled: Bool
+  for unshared: Bool
+  {TaskMap.task_is_finished(True{}, done_signal, held, stalled, unshared) == True{} : Bool}
+
+law task_map_completed_discovery_never_attention:
+  for has_attention_signal: Bool
+  {TaskMap.task_needs_attention(True{}, has_attention_signal) == False{} : Bool}
+
+law task_map_completed_discovery_hidden_in_active_filter:
+  for done_signal: Bool
+  for held: Bool
+  for stalled: Bool
+  for unshared: Bool
+  for has_attention_signal: Bool
+  {TaskMap.task_visible(
+    TaskMap.IsoOff{},
+    TaskMap.FilterActive{},
+    TaskMap.task_is_finished(True{}, done_signal, held, stalled, unshared),
+    TaskMap.task_needs_attention(True{}, has_attention_signal)
+  ) == False{} : Bool}
+
+law task_map_completed_discovery_hidden_in_attention_filter:
+  for done_signal: Bool
+  for held: Bool
+  for stalled: Bool
+  for unshared: Bool
+  for has_attention_signal: Bool
+  {TaskMap.task_visible(
+    TaskMap.IsoOff{},
+    TaskMap.FilterAttention{},
+    TaskMap.task_is_finished(True{}, done_signal, held, stalled, unshared),
+    TaskMap.task_needs_attention(True{}, has_attention_signal)
+  ) == False{} : Bool}
+
+law task_map_completed_discovery_visible_in_all_filter:
+  for done_signal: Bool
+  for held: Bool
+  for stalled: Bool
+  for unshared: Bool
+  for has_attention_signal: Bool
+  {TaskMap.task_visible(
+    TaskMap.IsoOff{},
+    TaskMap.FilterAll{},
+    TaskMap.task_is_finished(True{}, done_signal, held, stalled, unshared),
+    TaskMap.task_needs_attention(True{}, has_attention_signal)
+  ) == True{} : Bool}
+
+law task_map_incomplete_discovery_visible_in_active_filter:
+  for held: Bool
+  for stalled: Bool
+  for unshared: Bool
+  for has_attention_signal: Bool
+  {TaskMap.task_visible(
+    TaskMap.IsoOff{},
+    TaskMap.FilterActive{},
+    TaskMap.task_is_finished(False{}, False{}, held, stalled, unshared),
+    TaskMap.task_needs_attention(False{}, has_attention_signal)
+  ) == True{} : Bool}
 
 # --- Labs Proactive assistant (`bend/proactive.bend`) -----------------------
 

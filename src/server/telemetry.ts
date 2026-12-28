@@ -92,6 +92,8 @@ export const TOOL_TELEMETRY_ENV: Readonly<Record<string, string>> = {
   VCPKG_DISABLE_METRICS: '1',
   GRADIO_ANALYTICS_ENABLED: 'False',
   STREAMLIT_BROWSER_GATHER_USAGE_STATS: 'false',
+  QWEN_TELEMETRY_ENABLED: 'false',
+  MCODE_DISABLE_TELEMETRY: '1',
 };
 
 /**

@@ -1161,3 +1161,55 @@ export function approvalExplanation(part: { kind: string; detail?: string }, wor
     );
   return words.explainLine(said, actions.length > EXPLAIN_LIMIT);
 }
+
+/** Deterministic, zero-latency scope/impact tags for an approval card so non-technical users can scan risk quickly. */
+export type ApprovalImpact =
+  | { key: 'outside'; tone: 'warn' }
+  | { key: 'folder'; tone: 'warn'; path: string }
+  | { key: 'network'; tone: 'warn' }
+  | { key: 'delete'; tone: 'danger' }
+  | { key: 'admin'; tone: 'danger' }
+  | { key: 'system'; tone: 'warn' };
+
+const NETWORK_ACTIONS = new Set<PlainAction>(['network', 'remote', 'git-push', 'git-fetch', 'publish', 'github']);
+const SYSTEM_ACTIONS = new Set<PlainAction>(['install', 'uninstall', 'permissions', 'docker', 'stop']);
+
+/**
+ * Extracts concrete, high-signal impact tags for a pending approval card. Only emitted when the
+ * request leaves the sandbox (`outsideSandbox`) or carries a notable destructive/admin action,
+ * keeping routine in-sandbox approvals clean.
+ */
+export function approvalImpacts(part: {
+  kind: string;
+  detail?: string;
+  outsideSandbox?: boolean;
+  blockedFolder?: string;
+}): ApprovalImpact[] {
+  const actions = part.kind === 'command' && part.detail ? explainCommand(part.detail) : [];
+  const plain = new Set<PlainAction>();
+  for (const a of actions) {
+    if (a.key !== 'code' && a.key !== 'program' && a.key !== 'script') plain.add(a.key);
+  }
+  const hasAdmin = plain.has('admin');
+  const hasDelete = plain.has('delete');
+  const hasNetwork = [...plain].some((k) => NETWORK_ACTIONS.has(k));
+  const hasSystem = [...plain].some((k) => SYSTEM_ACTIONS.has(k));
+
+  if (!part.outsideSandbox && !part.blockedFolder && !hasAdmin && !hasDelete) return [];
+
+  const out: ApprovalImpact[] = [];
+  if (part.outsideSandbox) out.push({ key: 'outside', tone: 'warn' });
+  if (part.blockedFolder) out.push({ key: 'folder', tone: 'warn', path: part.blockedFolder });
+  if (hasAdmin) out.push({ key: 'admin', tone: 'danger' });
+  if (hasDelete) out.push({ key: 'delete', tone: 'danger' });
+  if (hasNetwork) out.push({ key: 'network', tone: 'warn' });
+  if (hasSystem) out.push({ key: 'system', tone: 'warn' });
+  return out;
+}
+
+/** Short display name for a folder path (its last non-empty path segment). */
+export function folderShortName(path: string): string {
+  const trimmed = path.replace(/[\\/]+$/, '');
+  const parts = trimmed.split(/[\\/]/).filter(Boolean);
+  return parts[parts.length - 1] ?? path;
+}

@@ -64,8 +64,9 @@ function hooksReply(repair: Promise<void>, o: { others?: Record<string, string>;
   const tag = o.toAll ? '<task-message>' : '<task-message to="Compare">';
   fake.reply = (_name, prompt) => {
     if (prompt.startsWith(REPAIR)) return `${tag}Part B.</task-message>`;
-    if (prompt.includes('Sum up the hooks')) return `Done.\n\n${tag}Part A.</task-message>\n${tag}${SUMMARY}</task-message>`;
-    for (const [said, reply] of Object.entries(o.others ?? {})) if (prompt.includes(said)) return reply;
+    if (!prompt.includes('<user_words>') && prompt.includes('Sum up the hooks'))
+      return `Done.\n\n${tag}Part A.</task-message>\n${tag}${SUMMARY}</task-message>`;
+    for (const [said, reply] of Object.entries(o.others ?? {})) if (!prompt.includes('<user_words>') && prompt.includes(said)) return reply;
     return 'Read.';
   };
   fake.inTurn = async (_name, run) => {

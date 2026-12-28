@@ -3,12 +3,13 @@ import { lstatSync, readFileSync, realpathSync } from 'node:fs';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { parse as parseModule } from 'es-module-lexer/minimal/js';
 import type { AppPreviewRequest, Conversation } from '../shared/types';
-import { PREVIEW_NO_RECIPE, PREVIEW_RECIPES, inDependencies, isAppEntry } from '../shared/types';
+import { FOLDER_PREVIEW_ENTRIES, PREVIEW_NO_RECIPE, PREVIEW_RECIPES, inDependencies, isAppEntry } from '../shared/types';
 import { HttpError } from './errors';
 import { fileRoots, readPreview, resolveInRoot } from './files';
 import { mediaRoots, replyWorktrees } from './media';
 import { hasPreviewScript, parsePreviewPackage, previewNpmFileProblem } from './previewDockerPackages';
 import { isPreviewAsset, previewFolderParts, previewPrivatePath } from './previewFiles';
+import { isOutsideRel } from './protect';
 import type { SettingsStore } from './settings';
 import { t } from './i18n';
 
@@ -254,13 +255,37 @@ function projectMode(location: PreviewLocation): 'server' | 'build' | undefined 
   }
 }
 
+/**
+ * Whether `folder` inside `canonicalRoot` directly holds a safe, regular preview entry
+ * (`FOLDER_PREVIEW_ENTRIES`: compose file, `Dockerfile`, `package.json`, or `index.html`),
+ * applying the same folder, privacy, symlink, and regular-file checks as `detectPreviewTarget`.
+ */
+export function hasPreviewableFolderEntry(
+  canonicalRoot: string,
+  folder: string,
+  isPrivate: (path: string) => boolean = previewPrivatePath(),
+): boolean {
+  try {
+    if (folder.length > 4096 || /[\x00-\x1f]/.test(folder) || folder.split(/[\\/]/).some((p) => p === '..')) return false;
+    if (isAbsolute(folder) || /^[a-z]:|^[\\/]/i.test(folder)) return false;
+    const sub = relative(canonicalRoot, resolve(canonicalRoot, folder));
+    if (isAbsolute(sub) || /^[a-z]:|^[\\/]/i.test(sub) || isPrivate(canonicalRoot)) return false;
+    const selectedFolder = sub.split(sep).join('/');
+    previewFolderParts(selectedFolder);
+    const location: PreviewLocation = { root: canonicalRoot, folder: selectedFolder, isPrivate };
+    return FOLDER_PREVIEW_ENTRIES.some((name) => hasEntry(location, name));
+  } catch {
+    return false;
+  }
+}
+
 /** Resolve once in reply-root order before inspecting adjacent files. Never choose a different
  * worktree just because its project has a build or start script. */
 export function detectPreviewTarget(conv: Conversation, input: Partial<AppPreviewRequest>, lookup: Lookup, settings?: SettingsStore) {
   const { location, entry } = locatePreviewEntry(
     conv,
     input,
-    input.entry === undefined ? [...CONTAINER_ENTRIES, 'package.json', 'index.html'] : [input.entry],
+    input.entry === undefined ? [...FOLDER_PREVIEW_ENTRIES] : [input.entry],
     lookup,
     settings,
   );
@@ -301,7 +326,7 @@ export function detectPreviewTarget(conv: Conversation, input: Partial<AppPrevie
 /** A file or folder at or below a root. */
 function inside(root: string, path: string): boolean {
   const rel = relative(root, path);
-  return rel === '' || (!rel.startsWith('..') && !isAbsolute(rel));
+  return rel === '' || !isOutsideRel(rel);
 }
 
 /** A regular file there, not a link (what `hasEntry` accepts, before its finer checks). */
@@ -502,17 +527,55 @@ export function previewParent(host: string, origin: string | undefined): URL {
   return parent;
 }
 
+const MULTI_LABEL_PUBLIC_SUFFIXES = new Set([
+  'ts.net',
+  'co.uk',
+  'org.uk',
+  'ac.uk',
+  'gov.uk',
+  'com.au',
+  'net.au',
+  'org.au',
+  'co.jp',
+  'ne.jp',
+  'or.jp',
+  'co.nz',
+  'com.tw',
+  'org.tw',
+  'edu.tw',
+  'com.br',
+  'com.cn',
+  'com.hk',
+  'com.sg',
+  'co.in',
+  'co.kr',
+  'github.io',
+  'pages.dev',
+  'workers.dev',
+]);
+
+/** Best-effort registrable domain (eTLD+1) used to keep preview hosts on a distinct site from the parent UI. */
+function registrableDomain(hostname: string): string {
+  const labels = hostname.toLowerCase().replace(/\.$/, '').split('.').filter(Boolean);
+  if (labels.length <= 2) return labels.join('.');
+  const lastTwo = labels.slice(-2).join('.');
+  if (MULTI_LABEL_PUBLIC_SUFFIXES.has(lastTwo)) return labels.slice(-3).join('.');
+  return lastTwo;
+}
+
 export function previewAddress(parent: URL, port: number, domain?: string): URL {
   const local = ['localhost', '[::1]', '127.0.0.1'].includes(parent.hostname);
+  const cleanDomain = domain?.toLowerCase().replace(/\.$/, '');
   if (
     !local &&
-    (!domain ||
+    (!cleanDomain ||
       parent.protocol !== 'https:' ||
-      domain === parent.hostname ||
-      domain.endsWith('.' + parent.hostname) ||
-      parent.hostname.endsWith('.' + domain))
+      cleanDomain === parent.hostname ||
+      cleanDomain.endsWith('.' + parent.hostname) ||
+      parent.hostname.endsWith('.' + cleanDomain) ||
+      registrableDomain(cleanDomain) === registrableDomain(parent.hostname))
   )
     throw new HttpError(400, t().previewRemote);
   const label = 'p-' + randomBytes(24).toString('hex');
-  return new URL(local ? 'http://' + label + '.localhost:' + port : 'https://' + label + '.' + domain);
+  return new URL(local ? 'http://' + label + '.localhost:' + port : 'https://' + label + '.' + cleanDomain);
 }

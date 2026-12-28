@@ -108,6 +108,7 @@ export function statusBeforeInstall(status: ProviderStatus | undefined, view: Cl
 
 type AssistantReadiness =
   | { kind: 'ready'; account?: AccountStatus }
+  | { kind: 'paused' }
   | {
       kind:
         'checking' | 'signIn' | 'install' | 'update' | 'backend' | 'requirements' | 'executable' | 'installing' | 'updating' | 'unknown';
@@ -117,6 +118,7 @@ type AssistantReadiness =
 export function assistantReadiness(status: ProviderStatus | undefined, install: CliInstallView | undefined): AssistantReadiness {
   if (install?.job?.state === 'running') return { kind: install.job.update ? 'updating' : 'installing' };
   if (!status || statusBeforeInstall(status, install)) return { kind: 'checking' };
+  if (status.paused) return { kind: 'paused' };
   if (status.tooOld) return { kind: 'update' };
   if (!status.installed) {
     if (install?.installed || status.auth.detail) return { kind: 'executable' };

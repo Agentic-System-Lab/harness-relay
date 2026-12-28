@@ -1,7 +1,16 @@
 import { Suspense, lazy, useCallback, useEffect, useId, useRef, useState } from 'react';
 import { REVISE_REQUEST_MAX, type ProjectAdjustment, type ProjectAdjustmentPlan, type TaskThread } from '../../shared/types';
-import { adjustmentEditableKind, adjustmentProposalId, allAdjustmentsSelected, toggleAllAdjustments } from '../adjustmentEdit';
-import { api, ApiError } from '../api';
+import {
+  adjustmentCanRequest,
+  adjustmentClearedSubmittedRequest,
+  adjustmentEditableKind,
+  adjustmentProposalId,
+  adjustmentRestoredRequest,
+  adjustmentShowsRequestForm,
+  allAdjustmentsSelected,
+  toggleAllAdjustments,
+} from '../adjustmentEdit';
+import { api } from '../api';
 import { useT } from '../i18n';
 import { AdjustmentItemEditor, type AdjustmentSavePayload } from './AdjustmentItemEditor';
 import { ChevronIcon, PencilIcon } from './icons';
@@ -45,12 +54,14 @@ export function ProjectAdjustments({
   id,
   visible,
   plan,
+  clarificationPending = false,
   threads,
   reload,
 }: {
   id: string;
   visible: boolean;
   plan?: ProjectAdjustmentPlan;
+  clarificationPending?: boolean;
   threads: readonly Pick<TaskThread, 'id' | 'title' | 'role'>[];
   reload: () => Promise<void>;
 }) {
@@ -61,9 +72,35 @@ export function ProjectAdjustments({
   const [context, setContext] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<Error>();
-  const [staleTarget, setStaleTarget] = useState(false);
   const [notice, setNotice] = useState('');
   const working = plan?.state === 'planning' || plan?.state === 'applying';
+  const canRequest = adjustmentCanRequest(plan, clarificationPending);
+
+  // Restore a failed manual review's saved request once per failed version (e.g. after page reload or server restart),
+  // clear the fulfilled submitted request once per newly proposed version, and reset local input if reused across projects.
+  const restoredRequestVersion = useRef<string | undefined>(undefined);
+  const clearedProposalVersion = useRef<string | undefined>(undefined);
+  const prevProjectId = useRef(id);
+  useEffect(() => {
+    if (prevProjectId.current !== id) {
+      prevProjectId.current = id;
+      restoredRequestVersion.current = undefined;
+      clearedProposalVersion.current = undefined;
+      setContext('');
+    }
+    if (!plan) return;
+    if (plan.state === 'failed') {
+      if (restoredRequestVersion.current === plan.version) return;
+      restoredRequestVersion.current = plan.version;
+      setContext((prev) => adjustmentRestoredRequest(prev, plan) ?? prev);
+      return;
+    }
+    if (plan.state === 'proposed') {
+      if (clearedProposalVersion.current === plan.version) return;
+      clearedProposalVersion.current = plan.version;
+      setContext((prev) => (adjustmentClearedSubmittedRequest(prev, plan) ? '' : prev));
+    }
+  }, [id, plan]);
 
   // Track whether any suggestion editor is open so that if the proposal is replaced, applied, or dismissed
   // from elsewhere, we inform the user that unsaved edits were not kept.
@@ -76,17 +113,15 @@ export function ProjectAdjustments({
   useEffect(() => {
     if (proposalKey === shownProposal.current) return;
     shownProposal.current = proposalKey;
-    setStaleTarget(false);
     if (!editingRef.current) return;
     editingRef.current = false;
     setError(new Error(k.editLost));
   }, [proposalKey, k.editLost]);
 
-  async function change(action: () => Promise<unknown>, success = '') {
+  async function change(action: () => Promise<unknown>, success = '', onError?: () => void) {
     if (busy) return;
     setBusy(true);
     setError(undefined);
-    setStaleTarget(false);
     setNotice('');
     try {
       await action();
@@ -95,6 +130,7 @@ export function ProjectAdjustments({
         setContext('');
       }
     } catch (e) {
+      onError?.();
       setError(e instanceof Error ? e : new Error(String(e)));
     } finally {
       await reload();
@@ -109,12 +145,10 @@ export function ProjectAdjustments({
 
   async function saveEdit(itemId: string, edit: AdjustmentSavePayload, version: string): Promise<string | undefined> {
     setError(undefined);
-    setStaleTarget(false);
     try {
       await api.editProjectAdjustment(id, itemId, version, edit);
       return undefined;
     } catch (e) {
-      if (e instanceof ApiError && e.code === 'adjustment-target-changed') setStaleTarget(true);
       return e instanceof Error ? e.message : String(e);
     } finally {
       await reload();
@@ -154,16 +188,20 @@ export function ProjectAdjustments({
           {error && error.message !== plan?.error && <p>{error.message}</p>}
         </div>
       )}
-      {(!plan ||
-        plan.state === 'failed' ||
-        (plan.state === 'proposed' && (staleTarget || (error instanceof ApiError && error.code === 'adjustment-target-changed')))) && (
+      {adjustmentShowsRequestForm(plan) && (
         <form
           className="project-adjustment-request"
           onSubmit={(e) => {
             e.preventDefault();
+            if (!canRequest) return;
+            const wasEditing = editingRef.current;
             onEditing(false);
-            void change(() =>
-              api.reviewProject(id, plan?.version ?? null, context.trim(), Boolean(plan?.state === 'failed' && plan.initial)),
+            void change(
+              () => api.reviewProject(id, plan?.version ?? null, context.trim(), Boolean(plan?.state === 'failed' && plan.initial)),
+              '',
+              () => {
+                if (wasEditing) onEditing(true);
+              },
             );
           }}
         >
@@ -173,26 +211,35 @@ export function ProjectAdjustments({
             maxLength={REVISE_REQUEST_MAX}
             value={context}
             onChange={(e) => setContext(e.target.value)}
-            disabled={busy}
+            disabled={busy || !canRequest}
           />
-          <button type="submit" className="ghost small-button" disabled={busy}>
+          <button type="submit" className="ghost small-button" disabled={busy || !canRequest}>
             {plan?.state === 'failed' ? t.dialogs.retry : plan ? k.again : k.ask}
           </button>
         </form>
       )}
+      {clarificationPending && <p className="muted small task-plan-note">{t.taskGroup.discovery.planBlockedByClarify}</p>}
       {plan && plan.state !== 'applying' && (
         <AdjustmentChoices
           key={`${adjustmentProposalId(plan)}:${plan.retryIds ? 'retry' : 'open'}`}
           projectId={id}
           plan={plan}
+          clarificationPending={clarificationPending}
           threads={threads}
           busy={busy}
           onEditing={onEditing}
           onEdit={saveEdit}
           apply={(ids) => change(() => api.applyProjectAdjustments(id, plan.version, ids), k.applied(ids.length))}
           discard={() => {
+            const wasEditing = editingRef.current;
             onEditing(false);
-            return change(() => api.discardProjectAdjustments(id, plan.version), k.dismissed);
+            return change(
+              () => api.discardProjectAdjustments(id, plan.version),
+              k.dismissed,
+              () => {
+                if (wasEditing) onEditing(true);
+              },
+            );
           }}
         />
       )}
@@ -204,6 +251,7 @@ export function ProjectAdjustments({
 function AdjustmentChoices({
   projectId,
   plan,
+  clarificationPending = false,
   threads,
   busy,
   onEditing,
@@ -213,6 +261,7 @@ function AdjustmentChoices({
 }: {
   projectId: string;
   plan: ProjectAdjustmentPlan;
+  clarificationPending?: boolean;
   threads: readonly Pick<TaskThread, 'id' | 'title' | 'role'>[];
   busy: boolean;
   onEditing: (editing: boolean) => void;
@@ -342,7 +391,7 @@ function AdjustmentChoices({
           <button
             type="button"
             className="primary small-button"
-            disabled={busy || !ids.length || editing.size > 0}
+            disabled={busy || !ids.length || editing.size > 0 || (clarificationPending && !plan.retryIds)}
             onClick={() => void apply(ids)}
           >
             {plan.retryIds ? k.retryOpenings : k.apply(ids.length)}

@@ -10,6 +10,7 @@ import {
   mkdtempSync,
   openSync,
   readFileSync,
+  readSync,
   readdirSync,
   realpathSync,
   renameSync,
@@ -17,8 +18,9 @@ import {
   statSync,
   utimesSync,
   writeFileSync,
+  writeSync,
 } from 'node:fs';
-import { homedir, tmpdir } from 'node:os';
+import { homedir } from 'node:os';
 import { basename, dirname, isAbsolute, join, parse, relative, resolve, sep } from 'node:path';
 import { truncatedNote } from '../shared/diff';
 import type { FileChange } from '../shared/types';
@@ -26,6 +28,7 @@ import { HttpError } from './errors';
 import { tail } from './process';
 import { captureGit, gitCommand } from './gitProcess';
 import { t } from './i18n';
+import { isOutsideRel, relayTmpDir, RUN_TMP_PREFIXES } from './protect';
 import { DATA_DIR } from './settings';
 
 /**
@@ -325,12 +328,70 @@ function readRegular(path: string, max = SMALL_MAX): { bytes: Buffer; atime: Dat
 }
 
 /**
- * Writes a copy of an index with the time it was written: git takes a file changed in the same moment
- * as the index was written as possibly changed (racily clean), from that time alone.
+ * Stream-copies a regular index file (up to `max` bytes, never following a link or blocking on a pipe)
+ * in 64 KB chunks and restores its timestamps, avoiding loading multi-hundred-MB monorepo indexes whole into RAM.
+ * Source read/missing/non-regular errors return `false` (matching `readRegular()`); destination errors throw (matching `copyIndex()`).
  */
-function copyIndex(to: string, from: { bytes: Buffer; atime: Date; mtime: Date }, flag?: string): void {
-  writeFileSync(to, from.bytes, flag ? { flag } : undefined);
-  utimesSync(to, from.atime, from.mtime);
+function copyRegularIndex(fromPath: string, toPath: string, max: number, flag?: 'wx'): boolean {
+  let srcFd: number | undefined;
+  let dstFd: number | undefined;
+  let st: ReturnType<typeof fstatSync>;
+  try {
+    if (constants.O_NOFOLLOW === undefined && lstatSync(fromPath).isSymbolicLink()) return false;
+    srcFd = openSync(fromPath, constants.O_RDONLY | (constants.O_NONBLOCK ?? 0) | (constants.O_NOFOLLOW ?? 0));
+    st = fstatSync(srcFd);
+    if (!st.isFile() || st.size > max) {
+      closeSync(srcFd);
+      return false;
+    }
+  } catch {
+    if (srcFd !== undefined) closeSync(srcFd);
+    return false;
+  }
+
+  let created = false;
+  try {
+    const outFlags = constants.O_WRONLY | constants.O_CREAT | (flag === 'wx' ? constants.O_EXCL : constants.O_TRUNC);
+    dstFd = openSync(toPath, outFlags, 0o666);
+    created = true;
+    const chunk = Buffer.allocUnsafe(Math.min(64 * 1024, Math.max(1, st.size)));
+    let total = 0;
+    for (;;) {
+      let n: number;
+      try {
+        n = readSync(srcFd, chunk, 0, chunk.length, null);
+      } catch {
+        closeSync(dstFd);
+        dstFd = undefined;
+        rmSync(toPath, { force: true });
+        return false;
+      }
+      if (n === 0) break;
+      total += n;
+      if (total > max) {
+        closeSync(dstFd);
+        dstFd = undefined;
+        rmSync(toPath, { force: true });
+        return false;
+      }
+      let off = 0;
+      while (off < n) off += writeSync(dstFd, chunk, off, n - off);
+    }
+    closeSync(dstFd);
+    dstFd = undefined;
+    utimesSync(toPath, st.atime, st.mtime);
+    return true;
+  } catch (err) {
+    if (dstFd !== undefined) {
+      closeSync(dstFd);
+      dstFd = undefined;
+    }
+    if (created) rmSync(toPath, { force: true });
+    throw err;
+  } finally {
+    closeSync(srcFd);
+    if (dstFd !== undefined) closeSync(dstFd);
+  }
 }
 
 const smallFile = (path: string): string | undefined => regularFile(path)?.toString('utf8');
@@ -779,11 +840,10 @@ async function stagedTree(store: string, workTree: string, cache: string, s: Sta
   try {
     for (const again of [false, true]) {
       rmSync(index, { force: true });
-      const cached = again ? undefined : readRegular(cache, INDEX_MAX);
-      const start = cached ?? (again || !s.previous ? undefined : readRegular(s.previous, INDEX_MAX));
-      if (start) copyIndex(index, start);
+      const cached = again ? false : copyRegularIndex(cache, index, INDEX_MAX);
+      const start = cached || (!again && Boolean(s.previous) && copyRegularIndex(s.previous!, index, INDEX_MAX));
       try {
-        const tree = await stageOnce(workTree, at, s, !cached, Boolean(start));
+        const tree = await stageOnce(workTree, at, s, !cached, start);
         renameSync(index, cache);
         keepIndex(store, s.keep, tree);
         return tree;
@@ -1329,9 +1389,7 @@ async function takeSnapshot(root: string, exclude: string[]): Promise<{ commit: 
     trackedIgnored: async () => {
       const copy = `${cache}.${process.pid}.${randomBytes(4).toString('hex')}.theirs`;
       try {
-        const theirs = readRegular(resolve(root, indexPath!), INDEX_MAX);
-        if (!theirs) return [];
-        copyIndex(copy, theirs);
+        if (!copyRegularIndex(resolve(root, indexPath!), copy, INDEX_MAX)) return [];
         const r = await git(root, ['ls-files', '-z', '--cached', '--ignored', '--exclude-standard'], {
           gitDir: store,
           workTree: root,
@@ -1766,7 +1824,12 @@ async function checkout(
   const store = await storeOf(root);
   rmSync(path, { recursive: true, force: true });
   mkdirSync(path, { recursive: true });
-  const tmp = o.index ? undefined : mkdtempSync(join(tmpdir(), 'relay-index-'));
+  let tmp: string | undefined;
+  if (!o.index) {
+    const tmpRoot = relayTmpDir();
+    mkdirSync(tmpRoot, { recursive: true, mode: 0o700 });
+    tmp = mkdtempSync(join(tmpRoot, RUN_TMP_PREFIXES.index));
+  }
   const index = o.index ?? join(tmp!, 'index');
   try {
     mkdirSync(dirname(index), { recursive: true });
@@ -1794,8 +1857,7 @@ async function checkout(
     }
     await git(path, ['update-ref', ...(o.branch ? [] : ['--no-deref']), 'HEAD', commit], { gitDir: own, workTree: path });
     // The index of the files just written, so that its git finds them as they are (`git status` clean).
-    const written = readRegular(index, INDEX_MAX);
-    if (written) copyIndex(join(own, 'index'), written, 'wx');
+    copyRegularIndex(index, join(own, 'index'), INDEX_MAX, 'wx');
   } finally {
     if (tmp) rmSync(tmp, { recursive: true, force: true });
   }
@@ -1985,8 +2047,40 @@ export async function applyOnto(
 
 /** The same sub-directory of the worktree as the conversation's cwd is of the repository. */
 export function worktreeDir(root: string, cwd: string, worktreePath: string): string {
-  const rel = relative(root, realpathSync(cwd));
-  return rel && !rel.startsWith('..') ? join(worktreePath, rel) : worktreePath;
+  const realRoot = existsSync(root) ? realpathSync(root) : root;
+  const rel = relative(realRoot, realpathSync(cwd));
+  return rel && !isOutsideRel(rel) ? join(worktreePath, rel) : worktreePath;
+}
+
+/**
+ * Like `worktreeDir`, but walks every path component from `worktreePath` down to the resulting
+ * sub-directory and refuses any symbolic link or non-directory (and verifies the canonical path
+ * stays inside `worktreePath`). Used by read-only browse/media endpoints (`fileRoots`, `mediaRoots`)
+ * so an agent cannot replace a worktree subfolder with a link to a protected folder.
+ */
+export function safeWorktreeDir(root: string, cwd: string, worktreePath: string): string | undefined {
+  let dir: string;
+  let realWt: string;
+  try {
+    dir = worktreeDir(root, cwd, worktreePath);
+    realWt = realpathSync(worktreePath);
+    if (!statSync(realWt).isDirectory()) return undefined;
+  } catch {
+    return undefined;
+  }
+  let at = realWt;
+  for (const part of relative(worktreePath, dir).split(sep).filter(Boolean)) {
+    at = join(at, part);
+    if (!existsSync(at) || isLink(at) || !statSync(at).isDirectory()) return undefined;
+  }
+  try {
+    const realDir = realpathSync(at);
+    const rel = relative(realWt, realDir);
+    if (rel && isOutsideRel(rel)) return undefined;
+  } catch {
+    return undefined;
+  }
+  return dir;
 }
 
 /**

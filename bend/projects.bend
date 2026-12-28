@@ -531,15 +531,35 @@ def task_reads(hold: MessageHold) -> Bool:
 def release_wakes(named: Bool, before: MessageHold, after: MessageHold) -> Bool:
   Bool.and(named, Bool.and(Bool.not(task_reads(before)), task_reads(after)))
 
+# Mirrors `Store.sendOut()` (M3 MC-4): a held project message delivers ONLY when its sender
+# has not been deleted, is still a member of the message's project, and is not still sending.
+def send_out_delivers(sender_deleted: Bool, sender_same_group: Bool, still_sending: Bool) -> Bool:
+  match sender_deleted sender_same_group still_sending:
+    case False{} True{} False{}:
+      True{}
+    case _ _ _:
+      False{}
+
+# Mirrors `Store.sendOut()` (M3 MC-2): every open `expect-reply` edge undergoes cycle detection
+# regardless of whether the release lands in `HoldNone` or `HoldSending` (e.g. `HELD_REVIEW -> HELD_SENDING`).
+def send_out_checks_cycle(expect_reply: Bool, resolved: Bool, hold_after: MessageHold) -> Bool:
+  match expect_reply resolved:
+    case True{} False{}:
+      True{}
+    case _ _:
+      False{}
+
 # Inter-chat wake-up bounds (`Orchestrator.wakeThread()` + `wakesInARow()`).
-# Synthetic non-user messages (JobWake, AutoFix) MUST be skipped when counting
-# consecutive agent task wakes so they can never reset the cap.
+# Synthetic non-user messages (JobWake, AutoFix, Scheduled/Webhook, Suggested) MUST be skipped
+# when counting consecutive agent task wakes so they can never reset the cap.
 type WakeMsg is Data:
   MsgHuman{}
   MsgUserTaskWake{}
   MsgAgentTaskWake{}
   MsgJobWake{}
   MsgAutoFix{}
+  MsgScheduled{}
+  MsgSuggested{}
   MsgAgentOrSystem{}
 
 # Messages ordered newest-first (tail-to-head scan, matching `wakesInARow`).
@@ -552,6 +572,10 @@ def wakes_in_a_row(msgs_rev: List<&2, WakeMsg>) -> Nat:
     case Con{MsgJobWake{}, rest}:
       wakes_in_a_row(rest)
     case Con{MsgAutoFix{}, rest}:
+      wakes_in_a_row(rest)
+    case Con{MsgScheduled{}, rest}:
+      wakes_in_a_row(rest)
+    case Con{MsgSuggested{}, rest}:
       wakes_in_a_row(rest)
     case Con{MsgAgentOrSystem{}, rest}:
       wakes_in_a_row(rest)
@@ -1174,21 +1198,24 @@ def may_set_card_evidence(actor: EvidenceActor, requested: EvidenceKind) -> Bool
   evidence_kind_eq(requested, card_evidence_kind_for(actor))
 
 # Post-save follow-up action when saving a clarified project goal & brief from `ProjectBriefDialog`
-# (`briefSaveAction()` in src/web/briefFormat.ts): when the project already has execution tasks,
-# saving NEVER triggers a fresh initial task plan (`BriefSavePlan{}`) — it reviews & adjusts existing
-# tasks (`BriefSaveAdjust{}`) when follow-up is enabled, or saves only (`BriefSaveNone{}`).
+# (`briefSaveAction()` in src/web/briefFormat.ts): when the user has not answered the lead member's
+# questions yet (`user_answered_lead == False{}`) or follow-up is unchecked, saving NEVER triggers
+# initial planning or adjustment review (`BriefSaveNone{}`). When execution tasks already exist,
+# saving NEVER triggers a fresh initial task plan (`BriefSavePlan{}`).
 type BriefSaveAction is Data:
   BriefSaveNone{}
   BriefSavePlan{}
   BriefSaveAdjust{}
 
-def brief_save_action(has_execution_tasks: Bool, run_follow_up: Bool) -> BriefSaveAction:
-  match has_execution_tasks run_follow_up:
-    case _ False{}:
+def brief_save_action(has_execution_tasks: Bool, run_follow_up: Bool, user_answered_lead: Bool) -> BriefSaveAction:
+  match has_execution_tasks run_follow_up user_answered_lead:
+    case _ False{} _:
       BriefSaveNone{}
-    case False{} True{}:
+    case _ _ False{}:
+      BriefSaveNone{}
+    case False{} True{} True{}:
       BriefSavePlan{}
-    case True{} True{}:
+    case True{} True{} True{}:
       BriefSaveAdjust{}
 
 def is_brief_save_plan(action: BriefSaveAction) -> Bool:
@@ -1308,14 +1335,113 @@ def brief_synthesis_held_push_valid(current: BriefSynthState, ver_ok: Bool, targ
       False{}
 
 # Mirrors `briefDialogShouldAutoStart()` in `src/shared/notify.ts`:
-# Opening `ProjectBriefDialog` auto-starts a fresh synthesis ONLY when no stored synthesis exists
-# AND it was opened by explicit user click (never from a stale notification deep-link `#/c/<id>/brief`).
-def brief_synthesis_deep_link_autostarts(has_existing: Bool, opened_from_link: Bool) -> Bool:
-  match has_existing opened_from_link:
-    case False{} False{}:
+# Opening `ProjectBriefDialog` auto-starts a fresh synthesis ONLY when no stored synthesis exists,
+# it was opened by explicit user click (never from a stale notification deep-link `#/c/<id>/brief`),
+# AND the user has already answered the lead member's clarifying questions (`user_answered_lead`).
+def brief_synthesis_deep_link_autostarts(has_existing: Bool, opened_from_link: Bool, user_answered_lead: Bool) -> Bool:
+  match has_existing opened_from_link user_answered_lead:
+    case False{} False{} True{}:
       True{}
-    case _ _:
+    case _ _ _:
       False{}
+
+# Mirrors `briefDialogVisible()` in `src/shared/notify.ts`:
+# Brief synthesis always runs directly in the background without blocking the user in a modal, so
+# `ProjectBriefDialog` is NEVER visible while `BriefSynthRunning{}` is active.
+def brief_dialog_visible(state: BriefSynthState) -> Bool:
+  match state:
+    case BriefSynthRunning{}:
+      False{}
+    case BriefSynthIdle{}:
+      True{}
+    case BriefSynthReady{}:
+      True{}
+    case BriefSynthFailed{}:
+      True{}
+
+# Requirements clarification answer-before-plan invariants (`src/shared/projectDiscovery.ts`,
+# `Orchestrator.startProjectBriefSynthesis()`, `Orchestrator.planProject()`,
+# `Orchestrator.startPlannedThreads()`, `ChatView.tsx`, `ProjectBriefDialog.tsx`,
+# `TaskBoard.tsx`, `TaskDialogs.tsx`, `followUpSources()`).
+type DiscoveryMsgKind is Data:
+  DiscLeadDone{}
+  DiscLeadOther{}
+  DiscUserAnswer{}
+  DiscRelayOrEmpty{}
+  DiscSystem{}
+
+# Mirrors `hasUserAnsweredDiscoveryLead()` in `src/shared/projectDiscovery.ts`:
+# True ONLY when a genuine human user answer (`DiscUserAnswer{}`) appears strictly AFTER
+# a completed lead member reply (`DiscLeadDone{}`).
+def discovery_answered_step(msgs: List<&2, DiscoveryMsgKind>, seen_lead: Bool) -> Bool:
+  match msgs:
+    case Nil{}:
+      False{}
+    case Con{DiscLeadDone{}, rest}:
+      discovery_answered_step(rest, True{})
+    case Con{DiscLeadOther{}, rest}:
+      discovery_answered_step(rest, seen_lead)
+    case Con{DiscUserAnswer{}, rest}:
+      match seen_lead:
+        case True{}:
+          True{}
+        case False{}:
+          discovery_answered_step(rest, False{})
+    case Con{DiscRelayOrEmpty{}, rest}:
+      discovery_answered_step(rest, seen_lead)
+    case Con{DiscSystem{}, rest}:
+      discovery_answered_step(rest, seen_lead)
+
+def discovery_user_answered_lead(msgs: List<&2, DiscoveryMsgKind>) -> Bool:
+  discovery_answered_step(msgs, False{})
+
+# Mirrors `discoveryCanStartSynthesis()` in `src/shared/projectDiscovery.ts`.
+def discovery_can_start_synthesis(is_discovery: Bool, running: Bool, user_answered_lead: Bool) -> Bool:
+  match is_discovery running user_answered_lead:
+    case True{} False{} True{}:
+      True{}
+    case _ _ _:
+      False{}
+
+# Mirrors `discoveryBarActionAllowed()` in `src/shared/projectDiscovery.ts`.
+def discovery_bar_action_allowed(
+  is_discovery: Bool,
+  connected: Bool,
+  running: Bool,
+  user_answered_lead: Bool,
+  has_existing_synthesis: Bool
+) -> Bool:
+  match is_discovery connected running user_answered_lead has_existing_synthesis:
+    case True{} True{} _ _ True{}:
+      True{}
+    case True{} True{} False{} True{} False{}:
+      True{}
+    case _ _ _ _ _:
+      False{}
+
+# Mirrors `projectClarificationBlocksPlan()` in `src/shared/projectDiscovery.ts`.
+def project_clarification_blocks_plan(
+  start_clarify: Bool,
+  has_exec_tasks: Bool,
+  has_discovery: Bool,
+  any_discovery_answered: Bool
+) -> Bool:
+  match has_exec_tasks any_discovery_answered:
+    case True{} _:
+      False{}
+    case False{} True{}:
+      False{}
+    case False{} False{}:
+      Bool.or(start_clarify, has_discovery)
+
+# Mirrors `discoveryShowsFollowUpRoute()` in `src/shared/projectDiscovery.ts` and `followUpSources()`.
+# A single-lead requirements-clarification chat has no team to switch to, so the follow-up route bar is omitted.
+def discovery_shows_follow_up_route(is_discovery: Bool, multi_member: Bool) -> Bool:
+  match is_discovery multi_member:
+    case True{} False{}:
+      False{}
+    case _ _:
+      True{}
 
 # Hierarchical project progress model (`src/shared/projectProgress.ts`, `Orchestrator.taskBoard()`,
 # `Orchestrator.projectTaskProgress()`, `ProjectProgress` in `TaskBoard.tsx`, `SidebarGroups.tsx`).
@@ -1427,4 +1553,760 @@ def is_progress_phase_active(p: ProjectProgressPhase) -> Bool:
     case PhaseClarifying{}:
       False{}
     case PhaseNoTasks{}:
+      False{}
+
+# Collapsible project goal on the project home page (`projectGoalFolds()` and `projectGoalShowsToggle()` in
+# `src/web/taskGroups.ts`): folds past 5 lines behind "Show full goal", like folded member replies in chat.
+def project_goal_folds(has_goal: Bool, exceeds_lines: Bool, opened: Bool) -> Bool:
+  match has_goal exceeds_lines opened:
+    case True{} True{} False{}:
+      True{}
+    case _ _ _:
+      False{}
+
+def project_goal_shows_toggle(has_goal: Bool, exceeds_lines: Bool) -> Bool:
+  Bool.and(has_goal, exceeds_lines)
+
+# Ask the Project (read-only lead member Q&A & task routing, `src/shared/projectAsk.ts`):
+# The project message composer ALWAYS defaults to read-only Q&A with the lead member so questions on
+# the project page appear in Project Messages and never silently broadcast or wake execution tasks.
+type MessageRecipientKind is Data:
+  TargetAskLead{}
+  TargetAllTasks{}
+  TargetNamedTask{}
+
+def default_message_target(has_tasks: Bool, any_task_active: Bool) -> MessageRecipientKind:
+  TargetAskLead{}
+
+def composer_broadcast_idle_hint(target: MessageRecipientKind, any_task_active: Bool) -> Bool:
+  match target any_task_active:
+    case TargetAllTasks{} False{}:
+      True{}
+    case _ _:
+      False{}
+
+# Submitting the composer may wake a task ONLY when targeting a specific existing task:
+# asking the lead member (`TargetAskLead`) and broadcasting to all tasks (`TargetAllTasks`) NEVER wake any task.
+def composer_submit_wakes_task(target: MessageRecipientKind, recipient_exists: Bool) -> Bool:
+  match target recipient_exists:
+    case TargetNamedTask{} True{}:
+      True{}
+    case _ _:
+      False{}
+
+# Auto-opening the lead member's answer panel after submitting the project page's message composer
+# (`projectAskAutoOpensPanel` in `src/shared/projectAsk.ts`):
+# opens the answer progress panel directly ONLY when submitting an Ask-the-Project question
+# (`TargetAskLead`) that succeeded while still on the same project visit with a matching project
+# and non-empty ask thread id. Messages to tasks, failed submits, stale/switched-project responses,
+# and missing thread ids NEVER open the panel.
+def project_ask_auto_opens_panel(
+  target: MessageRecipientKind,
+  succeeded: Bool,
+  same_session: Bool,
+  same_project: Bool,
+  has_ask_id: Bool
+) -> Bool:
+  match target succeeded same_session same_project has_ask_id:
+    case TargetAskLead{} True{} True{} True{} True{}:
+      True{}
+    case _ _ _ _ _:
+      False{}
+
+# Only an existing, non-discovery execution task in the same project may be suggested as a route target.
+def ask_route_target_allowed(exists: Bool, is_discovery: Bool) -> Bool:
+  match exists is_discovery:
+    case True{} False{}:
+      True{}
+    case _ _:
+      False{}
+
+# A follow-up route from Ask the Project wakes a task ONLY when the user explicitly confirms
+# AND the target is an existing, non-discovery execution task in the same project.
+def ask_route_wakes_task(user_confirmed: Bool, exists: Bool, is_discovery: Bool) -> Bool:
+  Bool.and(user_confirmed, ask_route_target_allowed(exists, is_discovery))
+
+# A suggested Project Adjustment review from Ask the Project starts ONLY when the user explicitly confirms,
+# the lead reply included a valid adjustment suggestion, and no adjustment review/apply/retry is active.
+def ask_adjustment_starts_review(
+  user_confirmed: Bool,
+  has_suggestion: Bool,
+  adjustment_busy_or_retry: Bool
+) -> Bool:
+  match user_confirmed has_suggestion adjustment_busy_or_retry:
+    case True{} True{} False{}:
+      True{}
+    case _ _ _:
+      False{}
+
+# Whether a `task_messages` row is visible to (delivered to or counted as waiting for) a project task thread:
+# user-addressed (`to_user`), lead-addressed (`to_lead`), held, and self-sent messages are NEVER delivered to tasks.
+def task_message_visible_to_thread(
+  to_user: Bool,
+  to_lead: Bool,
+  held: Bool,
+  is_self: Bool,
+  is_broadcast: Bool,
+  targets_thread: Bool
+) -> Bool:
+  match to_user to_lead held is_self:
+    case False{} False{} False{} False{}:
+      Bool.or(is_broadcast, targets_thread)
+    case _ _ _ _:
+      False{}
+
+# Requirements-clarification (`discovery`) chats are not execution tasks and NEVER receive project messages
+# (`taskMessagesFor`, `taskWaiting`, `pendingTaskWake`, `pendingTaskWakeThreads`).
+# Mirrors `taskMessageVisibleToRecipient()` in `src/shared/projectAsk.ts`.
+def task_message_visible_to_recipient(
+  recipient_is_discovery: Bool,
+  to_user: Bool,
+  to_lead: Bool,
+  held: Bool,
+  is_self: Bool,
+  is_broadcast: Bool,
+  targets_thread: Bool
+) -> Bool:
+  match recipient_is_discovery:
+    case True{}:
+      False{}
+    case False{}:
+      task_message_visible_to_thread(to_user, to_lead, held, is_self, is_broadcast, targets_thread)
+
+# A background Ask-the-Project run may commit its answer/error to SQLite ONLY when it is still the active
+# run for its thread, the server/project is not shutting down or deleting, the group is still a project,
+# and the target agent message is still in `streaming` state.
+def project_ask_commit_allowed(
+  is_current_run: Bool,
+  not_closing_or_deleting: Bool,
+  group_is_project: Bool,
+  msg_still_streaming: Bool
+) -> Bool:
+  match is_current_run not_closing_or_deleting group_is_project msg_still_streaming:
+    case True{} True{} True{} True{}:
+      True{}
+    case _ _ _ _:
+      False{}
+
+# A follow-up turn on an existing Ask-the-Project thread may start ONLY when the thread exists in the
+# same project, no answer is currently streaming in that thread, the lead member is not paused, and
+# neither the server nor the project is shutting down/deleting.
+def project_ask_can_send(
+  thread_exists: Bool,
+  same_project: Bool,
+  is_streaming: Bool,
+  lead_paused: Bool,
+  closing_or_deleting: Bool
+) -> Bool:
+  match thread_exists same_project is_streaming lead_paused closing_or_deleting:
+    case True{} True{} False{} False{} False{}:
+      True{}
+    case _ _ _ _ _:
+      False{}
+
+# Project Messages time sorting (`defaultProjectMessageSort`, `projectMessageTimeOrder` in `src/shared/projectAsk.ts`):
+# defaults to newest first (`MsgSortNewest`), and supports switching to oldest first (`MsgSortOldest`).
+type MsgSort is Data:
+  MsgSortNewest{}
+  MsgSortOldest{}
+
+def default_message_sort() -> MsgSort:
+  MsgSortNewest{}
+
+type MsgCmp is Data:
+  CmpLt{}
+  CmpEq{}
+  CmpGt{}
+
+def flip_cmp(c: MsgCmp) -> MsgCmp:
+  match c:
+    case CmpLt{}:
+      CmpGt{}
+    case CmpEq{}:
+      CmpEq{}
+    case CmpGt{}:
+      CmpLt{}
+
+def project_message_time_order(sort: MsgSort, ts_cmp: MsgCmp, seq_cmp: MsgCmp) -> MsgCmp:
+  match sort ts_cmp:
+    case MsgSortNewest{} CmpEq{}:
+      flip_cmp(seq_cmp)
+    case MsgSortNewest{} other:
+      flip_cmp(other)
+    case MsgSortOldest{} CmpEq{}:
+      seq_cmp
+    case MsgSortOldest{} other:
+      other
+
+# Ask-the-Project live SSE streaming invariants (`projectAskApplyDelta`, `projectAskMergeMessage` in `src/shared/projectAsk.ts`):
+type AskMsgStatus is Data:
+  AskStreaming{}
+  AskDone{}
+  AskError{}
+  AskAborted{}
+
+type AskMergeChoice is Data:
+  MergeKeepPrev{}
+  MergeTakeNext{}
+  MergeTakeNextKeepPrevText{}
+
+# A live SSE text delta may update a message ONLY when it is still `streaming` and its id matches.
+def project_ask_apply_delta(status: AskMsgStatus, id_matches: Bool) -> Bool:
+  match status id_matches:
+    case AskStreaming{} True{}:
+      True{}
+    case _ _:
+      False{}
+
+# Monotonic snapshot merge for Ask-the-Project messages:
+# - Never regress a terminal message (`done` / `error` / `aborted`) back to `streaming`.
+# - Never shorten live streamed text when both snapshots are `streaming`.
+def project_ask_merge_message(
+  prev: AskMsgStatus,
+  next: AskMsgStatus,
+  prev_longer: Bool
+) -> AskMergeChoice:
+  match prev next prev_longer:
+    case AskDone{} AskStreaming{} _:
+      MergeKeepPrev{}
+    case AskError{} AskStreaming{} _:
+      MergeKeepPrev{}
+    case AskAborted{} AskStreaming{} _:
+      MergeKeepPrev{}
+    case AskStreaming{} AskStreaming{} True{}:
+      MergeTakeNextKeepPrevText{}
+    case _ _ _:
+      MergeTakeNext{}
+
+# Ask-the-Project upload & edit-and-resend invariants (`projectAskHasContent`, `projectAskCanEdit`,
+# `projectAskUploadsAllowed`, `projectAskToolless` in `src/shared/projectAsk.ts`):
+
+# An Ask-the-Project question (initial, follow-up, or edited) is non-empty iff it has text or attachments.
+def project_ask_has_content(has_text: Bool, has_attachments: Bool) -> Bool:
+  Bool.or(has_text, has_attachments)
+
+# Editing and re-asking a prior user question in an Ask-the-Project thread requires: the thread exists in
+# the same project, the target message is a user message in that thread, no answer is streaming, the lead
+# member is not paused, the server/project is not closing or deleting, and the resulting message has content.
+def project_ask_can_edit(
+  thread_exists: Bool,
+  same_project: Bool,
+  target_is_user: Bool,
+  is_streaming: Bool,
+  lead_paused: Bool,
+  closing_or_deleting: Bool,
+  has_content: Bool
+) -> Bool:
+  match thread_exists same_project target_is_user is_streaming lead_paused closing_or_deleting has_content:
+    case True{} True{} True{} False{} False{} False{} True{}:
+      True{}
+    case _ _ _ _ _ _ _:
+      False{}
+
+# Per-thread upload isolation: ONLY an Ask-the-Project run for the exact owning project and ask thread that
+# actually has uploaded attachments may mount a staged read-only copy of those attachments. Every other run
+# (chats, execution tasks, global Ask-the-Lead, other projects, sibling ask threads, or attachment-free asks)
+# is strictly denied.
+def project_ask_uploads_allowed(
+  is_project_ask: Bool,
+  same_project: Bool,
+  same_thread: Bool,
+  has_attachments: Bool
+) -> Bool:
+  match is_project_ask same_project same_thread has_attachments:
+    case True{} True{} True{} True{}:
+      True{}
+    case _ _ _ _:
+      False{}
+
+# Toolless mode on sub-model CLIs is allowed ONLY when there is no project folder, no goal attachments,
+# and no user-uploaded ask attachments to inspect.
+def project_ask_toolless(
+  is_sub_model: Bool,
+  has_project_folder: Bool,
+  has_goal_files: Bool,
+  has_uploads: Bool
+) -> Bool:
+  match is_sub_model has_project_folder has_goal_files has_uploads:
+    case True{} False{} False{} False{}:
+      True{}
+    case _ _ _ _:
+      False{}
+
+# Discovery bar display mode (`discoveryBarMode` in `src/shared/projectDiscovery.ts`):
+# Active brief synthesis takes precedence; otherwise a pending initial plan (`planning`, `starting`,
+# `proposed`) replaces the initial "Finalize goal & plan tasks" CTA so users are never misled into
+# clicking it again after already finalizing.
+type DiscoverySynthOpt is Data:
+  DiscSynthNone{}
+  DiscSynthRunning{}
+  DiscSynthReady{}
+  DiscSynthFailed{}
+
+type DiscoveryPlanOpt is Data:
+  DiscPlanNone{}
+  DiscPlanPlanning{}
+  DiscPlanStarting{}
+  DiscPlanProposed{}
+  DiscPlanFailed{}
+
+type DiscoveryBarMode is Data:
+  BarSynthesizing{}
+  BarReady{}
+  BarFailed{}
+  BarPlanPlanning{}
+  BarPlanStarting{}
+  BarPlanProposed{}
+  BarWithTasks{}
+  BarInitial{}
+
+def discovery_bar_mode(
+  synth: DiscoverySynthOpt,
+  plan: DiscoveryPlanOpt,
+  has_exec_tasks: Bool
+) -> DiscoveryBarMode:
+  match synth:
+    case DiscSynthRunning{}:
+      BarSynthesizing{}
+    case DiscSynthReady{}:
+      BarReady{}
+    case DiscSynthFailed{}:
+      BarFailed{}
+    case DiscSynthNone{}:
+      match plan:
+        case DiscPlanPlanning{}:
+          BarPlanPlanning{}
+        case DiscPlanStarting{}:
+          BarPlanStarting{}
+        case DiscPlanProposed{}:
+          BarPlanProposed{}
+        case _:
+          match has_exec_tasks:
+            case True{}:
+              BarWithTasks{}
+            case False{}:
+              BarInitial{}
+
+# --- RFC-002 (B5, B6) cross-thread wake coalescing, rate-limiting & reply-timeout models ---
+
+type WakeDecisionKind is Data:
+  WakeNow{}
+  WakeDelay{}
+
+# Mirrors `decideTaskWake()` in `src/shared/taskWake.ts`:
+# - User board messages (`by_user`) always bypass batching & rate limit (`WakeNow`).
+# - Otherwise rate-limit exhaustion (`under_window_cap == False`) defers (`WakeDelay`).
+# - Within cap: non-zero batch window defers normal task-messages to coalesce, while immediate/reminder/retry runs now.
+def decide_task_wake_kind(
+  by_user: Bool,
+  approved: Bool,
+  under_window_cap: Bool,
+  batch_zero: Bool
+) -> WakeDecisionKind:
+  match by_user approved:
+    case True{} _:
+      WakeNow{}
+    case False{} True{}:
+      WakeNow{}
+    case False{} False{}:
+      match under_window_cap batch_zero:
+        case False{} _:
+          WakeDelay{}
+        case True{} True{}:
+          WakeNow{}
+        case True{} False{}:
+          WakeDelay{}
+
+# Mirrors `replyTimeoutStep()` one-shot hand-back guarantee (RFC-002 B5):
+# A timed-out `expect-reply` hands back the sender AT MOST ONCE and never if already resolved.
+def reply_timeout_hands_back_once(timed_out: Bool, already_handed: Bool, resolved: Bool) -> Bool:
+  Bool.and(timed_out, Bool.and(Bool.not(already_handed), Bool.not(resolved)))
+
+# Single discovery-chat reuse invariant (`discoveryClarifyAction` in `src/shared/projectDiscovery.ts`):
+# A project that already has a discovery chat NEVER creates a second discovery chat when re-clarifying
+# from a proposed PlanCard or re-invoking clarify; it reuses the existing chat (posting a plan follow-up
+# only when pivoting from a plan that carries direction, assumptions, or open questions).
+type DiscoveryClarifyAction is Data:
+  ClarifyCreateNew{}
+  ClarifyReuseOnly{}
+  ClarifyReuseFollowUp{}
+
+def discovery_clarify_action(
+  has_existing: Bool,
+  from_plan: Bool,
+  has_plan_context: Bool
+) -> DiscoveryClarifyAction:
+  match has_existing from_plan has_plan_context:
+    case False{} _ _:
+      ClarifyCreateNew{}
+    case True{} True{} True{}:
+      ClarifyReuseFollowUp{}
+    case True{} _ _:
+      ClarifyReuseOnly{}
+
+# Composer visibility for completed discovery chats (`discoveryShowsComposer` in `src/shared/projectDiscovery.ts`):
+# Once a project requirements-clarification (`discovery`) chat reaches `BarWithTasks` (execution tasks exist)
+# and has no active turn or held workspace (`active == False`), the chat composer and re-run controls are omitted.
+# Non-discovery chats, non-completed discovery modes, and active turns keep the composer visible.
+def discovery_shows_composer(
+  is_discovery: Bool,
+  mode: DiscoveryBarMode,
+  active: Bool
+) -> Bool:
+  match is_discovery:
+    case False{}:
+      True{}
+    case True{}:
+      match mode:
+        case BarWithTasks{}:
+          active
+        case _:
+          True{}
+
+# Mirrors `discoveryIsCompleted()` in `src/shared/projectDiscovery.ts`:
+# A requirements-clarification (`discovery`) chat is a completed read-only record (matching ChatView's
+# "Requirements clarified" banner) iff it is a discovery chat in `BarWithTasks` mode (execution tasks exist,
+# no active brief synthesis or pending initial plan) and has no active run, queued message, or pending decision.
+def discovery_is_completed(
+  is_discovery: Bool,
+  mode: DiscoveryBarMode,
+  active: Bool
+) -> Bool:
+  match is_discovery:
+    case False{}:
+      False{}
+    case True{}:
+      match mode:
+        case BarWithTasks{}:
+          Bool.not(active)
+        case _:
+          False{}
+
+# Mirrors `adjustmentJumpAlign()` in `src/web/taskGroups.ts`:
+# Jumping to `#<id>-adjustments` centers the panel in the visible scrollport whenever its height is
+# positive and fits within the positive scrollport height, falling back to `JumpStart` only when
+# the panel is taller than the scrollport (or dimensions are non-positive) so its heading stays visible.
+type AdjustmentJumpAlign is Data:
+  JumpCenter{}
+  JumpStart{}
+
+def adjustment_jump_align(
+  panel_positive: Bool,
+  view_positive: Bool,
+  panel_fits_view: Bool
+) -> AdjustmentJumpAlign:
+  match panel_positive view_positive panel_fits_view:
+    case True{} True{} True{}:
+      JumpCenter{}
+    case _ _ _:
+      JumpStart{}
+
+# Mirrors `adjustmentJumpFollowsResize()` in `src/web/taskGroups.ts`:
+# Async layout-shift re-centering stays active only while the panel is visible and before the user interacts.
+def adjustment_jump_follows_resize(panel_hidden: Bool, user_interacted: Bool) -> Bool:
+  match panel_hidden user_interacted:
+    case False{} False{}:
+      True{}
+    case _ _:
+      False{}
+
+# Mirrors `pendingMessagesExpanded()` in `src/web/taskGroups.ts`:
+# Pending `to-user` messages expand beyond the preview slice when the user expanded them OR when a
+# targeted `pendingSeq` from the notification inbox sits beyond the preview slice.
+def pending_messages_expanded(
+  user_expanded: Bool,
+  has_target: Bool,
+  target_beyond_preview: Bool
+) -> Bool:
+  match user_expanded has_target target_beyond_preview:
+    case True{} _ _:
+      True{}
+    case False{} True{} True{}:
+      True{}
+    case False{} _ _:
+      False{}
+
+# Mirrors `attentionHref()` in `src/web/inbox.ts`:
+# Clicking a `to-user` or `ledger-review` item in the notification inbox ALWAYS routes to the project's
+# For me to handle section (with its seq or ledger entry id when present), NEVER the source conversation
+# even when `has_conv == True`.
+type AttentionRouteKind is Data:
+  AttnToUser{}
+  AttnLedgerReview{}
+  AttnAdjustments{}
+  AttnBrief{}
+  AttnOther{}
+
+type AttentionTarget is Data:
+  TargetPendingWithSeq{}
+  TargetPendingWithLedger{}
+  TargetPending{}
+  TargetAdjustments{}
+  TargetBrief{}
+  TargetChat{}
+  TargetProject{}
+  TargetLeadSettings{}
+
+def attention_target(
+  kind: AttentionRouteKind,
+  has_group: Bool,
+  has_conv: Bool,
+  has_item_id: Bool
+) -> AttentionTarget:
+  match kind has_group has_conv has_item_id:
+    case AttnToUser{} True{} _ True{}:
+      TargetPendingWithSeq{}
+    case AttnToUser{} True{} _ False{}:
+      TargetPending{}
+    case AttnLedgerReview{} True{} _ True{}:
+      TargetPendingWithLedger{}
+    case AttnLedgerReview{} True{} _ False{}:
+      TargetPending{}
+    case AttnAdjustments{} True{} _ _:
+      TargetAdjustments{}
+    case AttnBrief{} _ True{} _:
+      TargetBrief{}
+    case _ _ True{} _:
+      TargetChat{}
+    case _ True{} False{} _:
+      TargetProject{}
+    case _ False{} False{} _:
+      TargetLeadSettings{}
+
+# --- Project-page Ask-the-Lead discovery, auto-open, contextual diagnosis & cross-reload unread ---
+# Mirrors `projectAskButtonStatus`, `projectAskHeaderOpenTarget`, `projectAskAutoOpensPanel`,
+# `projectAskScenario`, `projectAskShowsDiagnose`, `projectAskEntryWakesTask`,
+# `projectAskIsUnread`, and `projectAskSeenAdvances` in `src/shared/projectAsk.ts`.
+
+type ProjectAskTerminal is Data:
+  PAskTermNone{}
+  PAskTermDone{}
+  PAskTermError{}
+  PAskTermAborted{}
+
+type ProjectAskBtnStatus is Data:
+  PAskBtnIdle{}
+  PAskBtnStreaming{}
+  PAskBtnUnreadDone{}
+  PAskBtnUnreadError{}
+
+# Header Ask-the-Lead button status:
+# - Any live streaming ask takes priority (`PAskBtnStreaming`).
+# - Otherwise, an unread terminal answer while the panel is not viewing it surfaces `PAskBtnUnreadDone`
+#   (for `done`) or `PAskBtnUnreadError` (for `error`), never for `aborted` or `none`.
+def project_ask_button_status(
+  has_streaming: Bool,
+  latest_terminal: ProjectAskTerminal,
+  unread: Bool,
+  viewing_latest: Bool
+) -> ProjectAskBtnStatus:
+  match has_streaming:
+    case True{}:
+      PAskBtnStreaming{}
+    case False{}:
+      match latest_terminal unread viewing_latest:
+        case PAskTermDone{} True{} False{}:
+          PAskBtnUnreadDone{}
+        case PAskTermError{} True{} False{}:
+          PAskBtnUnreadError{}
+        case _ _ _:
+          PAskBtnIdle{}
+
+type ProjectAskOpenTarget is Data:
+  PAskOpenStreaming{}
+  PAskOpenLatest{}
+  PAskOpenNew{}
+
+# Clicking the project header "Ask lead" button opens the active streaming thread first, else the most
+# recently updated thread, else blank new-question mode when the project has no ask history yet.
+def project_ask_header_open_target(has_streaming: Bool, has_history: Bool) -> ProjectAskOpenTarget:
+  match has_streaming has_history:
+    case True{} _:
+      PAskOpenStreaming{}
+    case False{} True{}:
+      PAskOpenLatest{}
+    case False{} False{}:
+      PAskOpenNew{}
+
+type ProjectAskPhase is Data:
+  PAskPhaseClarifying{}
+  PAskPhasePlanning{}
+  PAskPhasePlanReview{}
+  PAskPhaseEmpty{}
+  PAskPhaseActive{}
+
+type ProjectAskScenario is Data:
+  PAskScenClarifying{}
+  PAskScenPlanning{}
+  PAskScenTrouble{}
+  PAskScenComplete{}
+  PAskScenActive{}
+
+# Context-aware starter chip scenario classifier on the project page.
+def project_ask_scenario(
+  phase: ProjectAskPhase,
+  has_trouble: Bool,
+  is_complete: Bool
+) -> ProjectAskScenario:
+  match phase:
+    case PAskPhaseClarifying{}:
+      PAskScenClarifying{}
+    case PAskPhasePlanning{}:
+      PAskScenPlanning{}
+    case PAskPhasePlanReview{}:
+      PAskScenPlanning{}
+    case PAskPhaseEmpty{}:
+      PAskScenPlanning{}
+    case PAskPhaseActive{}:
+      match has_trouble is_complete:
+        case True{} _:
+          PAskScenTrouble{}
+        case False{} True{}:
+          PAskScenComplete{}
+        case False{} False{}:
+          PAskScenActive{}
+
+# Contextual "Ask lead to diagnose blockers" shortcut in Project Progress appears ONLY when the project
+# has active execution tasks (`PAskPhaseActive`) AND a concrete blocker/stall/failure signal (`has_trouble`).
+def project_ask_shows_diagnose(phase: ProjectAskPhase, has_trouble: Bool) -> Bool:
+  match phase has_trouble:
+    case PAskPhaseActive{} True{}:
+      True{}
+    case _ _:
+      False{}
+
+type ProjectAskEntry is Data:
+  PAskEntryHeader{}
+  PAskEntryQuickBar{}
+  PAskEntryStarterChip{}
+  PAskEntryDiagnose{}
+  PAskEntryPrioritize{}
+  PAskEntryComposerAsk{}
+
+# Every Ask-the-Project entry point is strictly read-only and NEVER wakes execution tasks.
+def project_ask_entry_wakes_task(entry: ProjectAskEntry) -> Bool:
+  match entry:
+    case PAskEntryHeader{}:
+      False{}
+    case PAskEntryQuickBar{}:
+      False{}
+    case PAskEntryStarterChip{}:
+      False{}
+    case PAskEntryDiagnose{}:
+      False{}
+    case PAskEntryPrioritize{}:
+      False{}
+    case PAskEntryComposerAsk{}:
+      False{}
+
+# Cross-reload unread state for a project's Ask-the-Lead history: unread iff a terminal ask exists,
+# its `updatedAt` is strictly newer than the browser's stored seen timestamp, and the user is not
+# currently viewing it in the open side panel.
+def project_ask_is_unread(
+  has_terminal: Bool,
+  updated_after_seen: Bool,
+  viewing_now: Bool
+) -> Bool:
+  match has_terminal updated_after_seen viewing_now:
+    case True{} True{} False{}:
+      True{}
+    case _ _ _:
+      False{}
+
+# Strict natural-number ordering for monotonic persisted seen timestamp updates:
+# `seen[groupId]` advances iff `next > prev` (never regresses, never advances on equal timestamps).
+def project_ask_seen_advances(next: Nat, prev: Nat) -> Bool:
+  match next prev:
+    case 0n _:
+      False{}
+    case 1n+next_p 0n:
+      True{}
+    case 1n+next_p 1n+prev_p:
+      project_ask_seen_advances(next_p, prev_p)
+
+# Mirrors `adjustmentReviewTimeoutMs()` in `src/server/projectAdjustments.ts`:
+# a project adjustment review follows the configured turn timeout (`turnTimeoutMinutes * 60_000`)
+# rather than a short hardcoded cutoff, falls back to the default turn timeout when missing or
+# invalid (non-positive / non-finite), and clamps values above Node's 32-bit signed `setTimeout`
+# limit (`MAX_ADJUSTMENT_TIMEOUT_MS = 2_147_483_647`) so timers can never overflow into 1 ms.
+type AdjustmentTimeoutInput is Data:
+  AdjTimeoutMissing{}
+  AdjTimeoutNonPositive{}
+  AdjTimeoutWithinLimit{}
+  AdjTimeoutOverLimit{}
+
+type AdjustmentTimeoutOutcome is Data:
+  AdjTimeoutUseDefault{}
+  AdjTimeoutUseConfigured{}
+  AdjTimeoutClampMax{}
+
+def adjustment_review_timeout(input: AdjustmentTimeoutInput) -> AdjustmentTimeoutOutcome:
+  match input:
+    case AdjTimeoutMissing{}:
+      AdjTimeoutUseDefault{}
+    case AdjTimeoutNonPositive{}:
+      AdjTimeoutUseDefault{}
+    case AdjTimeoutWithinLimit{}:
+      AdjTimeoutUseConfigured{}
+    case AdjTimeoutOverLimit{}:
+      AdjTimeoutClampMax{}
+
+# Mirrors `adjustmentCanRequest()` in `src/web/adjustmentEdit.ts`:
+# the user can request, retry, or refine a project adjustment whenever there is no active plan
+# (`AdjNone`), a previous review failed (`AdjFailed`), or a proposal is unreserved (`AdjProposed`
+# with `has_launch = False`), and NEVER while clarification awaits an answer, while a reserved
+# batch has pending/retryable openings (`has_launch = True`), or while a review/apply is active.
+def adjustment_can_request(
+  state: AdjustmentState,
+  has_launch: Bool,
+  clarification_pending: Bool
+) -> Bool:
+  match state has_launch clarification_pending:
+    case _ _ True{}:
+      False{}
+    case _ True{} False{}:
+      False{}
+    case AdjNone{} False{} False{}:
+      True{}
+    case AdjFailed{} False{} False{}:
+      True{}
+    case AdjProposed{} False{} False{}:
+      True{}
+    case AdjPlanning{} False{} False{}:
+      False{}
+    case AdjApplying{} False{} False{}:
+      False{}
+
+# Mirrors `persistedAdjustmentRequest()` in `src/server/projectAdjustments.ts`:
+# only a non-empty user-entered request on a manual review (`automatic = False`) is persisted on
+# `ProjectAdjustmentPlan` for reload/retry recovery; automatic background reviews never persist
+# their internal prompts.
+def adjustment_persists_request(automatic: Bool, has_request: Bool) -> Bool:
+  match automatic has_request:
+    case False{} True{}:
+      True{}
+    case _ _:
+      False{}
+
+# Mirrors `projectAskDeleteAllowed()` in `src/shared/projectAsk.ts`:
+# Deleting a persisted Ask-the-Project thread is permitted ONLY when it exists and belongs to the requested project.
+def project_ask_delete_allowed(exists: Bool, same_project: Bool) -> Bool:
+  match exists same_project:
+    case True{} True{}:
+      True{}
+    case _ _:
+      False{}
+
+# Mirrors `adjustmentRestoredRequest()` in `src/web/adjustmentEdit.ts`:
+# restores the persisted manual request into the input box ONLY when the plan is `AdjFailed`,
+# carries a saved request, and the user has not already typed text in the current tab.
+def adjustment_restores_request(
+  state: AdjustmentState,
+  has_saved_request: Bool,
+  input_has_text: Bool
+) -> Bool:
+  match state has_saved_request input_has_text:
+    case AdjFailed{} True{} False{}:
+      True{}
+    case _ _ _:
       False{}

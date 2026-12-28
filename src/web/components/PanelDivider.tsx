@@ -1,5 +1,11 @@
 import { type RefObject, useEffect, useRef, useState } from 'react';
 import { CHAT_MIN_WIDTH, PREVIEW_MIN_WIDTH, previewWidth } from '../appPreview';
+import { dialogsOpen } from '../dialogs';
+
+/** True while any modal dialog is open above the workspace, so background dividers stay inert. */
+function hasOpenModal(): boolean {
+  return dialogsOpen() > 0 || Boolean(document.querySelector('.modal-scrim, [role="dialog"][aria-modal="true"]'));
+}
 
 /**
  * The divider between the chat and a panel beside it (the app preview, the computer, meeting notes, an
@@ -51,7 +57,7 @@ export function PanelDivider({
   };
   const startResize = (event: React.PointerEvent<HTMLDivElement>) => {
     const container = panel.current?.offsetParent;
-    if (event.button !== 0 || !container) return;
+    if (event.button !== 0 || !container || hasOpenModal()) return;
     event.preventDefault();
     const handle = event.currentTarget;
     handle.setPointerCapture(event.pointerId);
@@ -92,8 +98,11 @@ export function PanelDivider({
       title={title}
       tabIndex={0}
       onPointerDown={startResize}
-      onDoubleClick={() => onResize(undefined, true)}
+      onDoubleClick={() => {
+        if (!hasOpenModal()) onResize(undefined, true);
+      }}
       onKeyDown={(e) => {
+        if (hasOpenModal()) return;
         const step = e.shiftKey ? 128 : 32;
         if (e.key === 'ArrowLeft') resizeBy(step);
         else if (e.key === 'ArrowRight') resizeBy(-step);

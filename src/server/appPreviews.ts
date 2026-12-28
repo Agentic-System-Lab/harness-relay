@@ -1,4 +1,4 @@
-import { randomBytes } from 'node:crypto';
+import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { STATUS_CODES, type IncomingMessage } from 'node:http';
 import type { Duplex } from 'node:stream';
 import { HttpError } from './errors';
@@ -53,6 +53,7 @@ interface Session {
   /** Bounded list of browser console / upstream runtime errors reported for this preview session. */
   consoleErrors: string[];
   unsubscribe?: () => void;
+  readyWaiters: Set<() => void>;
 }
 
 /** Read-only HTTP GET probe snapshot against a running preview's internal service. */
@@ -127,7 +128,7 @@ function appendObservedLog(current: string, chunk: string): string {
   const clean = stripAnsi(chunk);
   if (!clean) return current;
   const next = current + clean;
-  return next.length > OBSERVE_LOG_CAP ? next.slice(next.length - OBSERVE_LOG_CAP) : next;
+  return next.length > OBSERVE_LOG_CAP ? Buffer.from(next.slice(next.length - OBSERVE_LOG_CAP), 'utf8').toString('utf8') : next;
 }
 
 function pushConsoleError(list: string[], message: string): boolean {
@@ -188,6 +189,9 @@ function workspaceIn(root: string, folder: string): string {
   return folder.slice(prefix.length);
 }
 
+/** Maximum concurrent in-flight HTTP requests accepted per preview session (bounded for HTTP/2 asset fan-outs). */
+export const PREVIEW_MAX_INFLIGHT = 64;
+
 const COOKIE = '__Host-relay-preview';
 const OPEN = '/.relay-preview/open/';
 const IDLE = 30 * 60_000;
@@ -210,7 +214,7 @@ function headersFor(parent: string, address?: URL) {
     'referrer-policy': 'no-referrer',
     'permissions-policy': 'camera=(), microphone=(), geolocation=(), display-capture=(), usb=(), payment=()',
     'content-security-policy':
-      "sandbox allow-scripts allow-forms allow-same-origin; default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; font-src 'self' data:; connect-src 'self'" +
+      "sandbox allow-scripts allow-forms allow-same-origin; default-src 'none'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob: data:; font-src 'self' data:; connect-src 'self' blob: data:" +
       // Its own WebSocket origin, spelled out for the browsers whose 'self' leaves ws: out.
       (address ? ' ' + (address.protocol === 'https:' ? 'wss://' : 'ws://') + address.host : '') +
       "; form-action 'self'; base-uri 'self'; worker-src 'none'; frame-ancestors " +
@@ -265,16 +269,42 @@ function bridge(parent: string): string {
   );
 }
 
+/** Cap on buffered HTML responses for preview bridge injection (prevents OOM from huge upstream HTML). */
+const PREVIEW_HTML_MAX_BYTES = 16 * 1024 * 1024;
+
+function escapeHtml(text: string): string {
+  return text.replace(/[&<>"']/g, (ch) =>
+    ch === '&' ? '&amp;' : ch === '<' ? '&lt;' : ch === '>' ? '&gt;' : ch === '"' ? '&quot;' : '&#39;',
+  );
+}
+
+function sameSecret(a: string, b: string): boolean {
+  const x = Buffer.from(a);
+  const y = Buffer.from(b);
+  return x.length === y.length && timingSafeEqual(x, y);
+}
+
+function hasCookieToken(cookieHeader: string | undefined, expected: string): boolean {
+  if (!cookieHeader) return false;
+  const target = COOKIE + '=' + expected;
+  let matched = false;
+  for (const part of cookieHeader.split(/;\s*/)) {
+    if (sameSecret(part, target)) matched = true;
+  }
+  return matched;
+}
+
 function errorPage(session: Session, status = 403, message = session.cookieMessage): Response {
   const headers = headersFor(session.parent, session.address);
   headers.set('content-type', 'text/html; charset=utf-8');
+  const safeJson = (v: unknown) => JSON.stringify(v).replace(/<\/script/gi, '<\\/script');
   return new Response(
     '<!doctype html><meta charset="utf-8"><p>' +
-      message +
+      escapeHtml(message) +
       '</p><script>if(parent!==window)parent.postMessage({type:"relay-preview-error",message:' +
-      JSON.stringify(message) +
+      safeJson(message) +
       '},' +
-      JSON.stringify(session.parent) +
+      safeJson(session.parent) +
       ')</script>',
     { status, headers },
   );
@@ -337,6 +367,7 @@ export class AppPreviews {
       phase: target.mode === 'container' ? 'building' : 'starting',
       logText: '',
       consoleErrors: [],
+      readyWaiters: new Set(),
     };
     this.sessions.set(id, session);
     if (!this.timer) this.timer = setInterval(() => this.expire(), 60_000).unref();
@@ -372,6 +403,7 @@ export class AppPreviews {
         session.unsubscribe = session.service.terminal?.subscribe((event) => {
           if (event.type === 'page') {
             session.pageSeen = true;
+            for (const wake of session.readyWaiters) wake();
           } else if (event.type === 'output') {
             const decoded = Buffer.from(event.data, 'base64').toString('utf8');
             session.logText = appendObservedLog(session.logText, decoded);
@@ -379,6 +411,10 @@ export class AppPreviews {
             session.phase = event.phase;
             if (event.code !== undefined) session.exitCode = event.code;
             if (event.error) session.phaseError = event.error.slice(0, 1000);
+            if (event.phase === 'failed' || event.phase === 'exited') {
+              session.pageSeen = false;
+              for (const wake of session.readyWaiters) wake();
+            }
           }
         });
       } else {
@@ -400,6 +436,7 @@ export class AppPreviews {
       if (target.mode !== 'container') {
         session.pageSeen = true;
         session.phase = 'running';
+        for (const wake of session.readyWaiters) wake();
       }
     })();
     try {
@@ -431,6 +468,8 @@ export class AppPreviews {
           for (const tunnel of s.tunnels) tunnel.destroy();
           s.tunnels.clear();
           s.unsubscribe?.();
+          for (const wake of s.readyWaiters) wake();
+          s.readyWaiters.clear();
           s.closing = s.pending
             .catch(() => {})
             .then(() => (s.service ? s.service.stop() : s.retryCleanup?.()))
@@ -450,6 +489,57 @@ export class AppPreviews {
     );
   }
 
+  /**
+   * Waits until `conversation`'s active preview session serves its page (`pageSeen`) or finishes
+   * unsuccessfully (`failed` / `exited` / aborted). Used by `preview_verify` so container previews
+   * wait cleanly for their image build and startup without polling.
+   */
+  async waitForReady(
+    conversation: string,
+    signal: AbortSignal,
+  ): Promise<{
+    ready: boolean;
+    status: Session['phase'] | 'closed';
+    exitCode?: number;
+    phaseError?: string;
+    logs: string;
+    snapshotVersion: string;
+    previewId?: string;
+  }> {
+    const find = () => [...this.sessions.entries()].find(([, s]) => s.conversation === conversation && !s.closing);
+    const entry = find();
+    if (!entry) return { ready: false, status: 'closed', logs: '', snapshotVersion: 'none' };
+    const [previewId, s] = entry;
+    const snap = () => ({
+      ready: s.pageSeen && s.phase !== 'failed' && s.phase !== 'exited' && !s.controller.signal.aborted && !s.closing,
+      status: s.controller.signal.aborted || s.closing ? ('closed' as const) : s.phase,
+      ...(s.exitCode !== undefined ? { exitCode: s.exitCode } : {}),
+      ...(s.phaseError ? { phaseError: s.phaseError } : {}),
+      logs: s.logText,
+      snapshotVersion: s.digest ?? 'pending',
+      previewId,
+    });
+    const settled = () =>
+      s.pageSeen || s.phase === 'failed' || s.phase === 'exited' || s.controller.signal.aborted || Boolean(s.closing) || signal.aborted;
+    if (settled()) return snap();
+    await new Promise<void>((resolve) => {
+      const done = () => {
+        s.readyWaiters.delete(check);
+        signal.removeEventListener('abort', done);
+        s.controller.signal.removeEventListener('abort', done);
+        resolve();
+      };
+      const check = () => {
+        if (settled()) done();
+      };
+      s.readyWaiters.add(check);
+      signal.addEventListener('abort', done, { once: true });
+      s.controller.signal.addEventListener('abort', done, { once: true });
+      if (settled()) done();
+    });
+    return snap();
+  }
+
   /** Whether `conversation` currently has a live, active preview session. */
   hasSession(conversation: string): boolean {
     const now = this.now();
@@ -466,13 +556,20 @@ export class AppPreviews {
     return false;
   }
 
+  /** Immediately stops all preview sessions (and active WebSocket tunnels) owned by a revoked browser session. */
+  async revokeBrowser(browser: string): Promise<void> {
+    const owned = [...this.sessions].filter(([, s]) => s.browser === browser);
+    await Promise.allSettled(owned.map(([id, s]) => this.stop(s.conversation, id)));
+  }
+
   /**
    * Records a browser-reported console or runtime error for an active preview session,
    * restricted to the browser session that started the preview.
    */
   recordConsoleError(conversation: string, id: string, message: string, browser?: string): boolean {
     const s = this.sessions.get(id);
-    if (!s || s.conversation !== conversation || s.controller.signal.aborted || s.closing) throw new HttpError(404, t().previewTarget);
+    if (!s || s.conversation !== conversation || s.controller.signal.aborted || s.closing || s.live?.() === false)
+      throw new HttpError(404, t().previewTarget);
     if (s.browser !== browser) throw new HttpError(403, t().previewOrigin);
     return pushConsoleError(s.consoleErrors, message);
   }
@@ -503,7 +600,7 @@ export class AppPreviews {
     const logs = s.logText.length > maxLogs ? s.logText.slice(s.logText.length - maxLogs) : s.logText;
     const targetPath = [s.target.folder, s.target.entry].filter(Boolean).join('/') || s.target.entry;
     let probe: PreviewProbeResult | undefined;
-    if (o.probe !== false && s.service && s.pageSeen && s.requests < 12) {
+    if (o.probe !== false && s.service && s.pageSeen && s.requests < PREVIEW_MAX_INFLIGHT) {
       s.requests++;
       try {
         const upstream = new URL(urlPath, 'http://preview.invalid');
@@ -568,7 +665,7 @@ export class AppPreviews {
    */
   terminal(conversation: string, id: string, browser?: string): PreviewTerminal {
     const s = this.sessions.get(id);
-    if (!s || s.conversation !== conversation || s.controller.signal.aborted || s.closing || !s.service?.terminal)
+    if (!s || s.conversation !== conversation || s.controller.signal.aborted || s.closing || s.live?.() === false || !s.service?.terminal)
       throw new HttpError(404, t().previewTarget);
     if (s.browser !== browser) throw new HttpError(403, t().previewOrigin);
     s.idle = this.now() + IDLE;
@@ -582,7 +679,7 @@ export class AppPreviews {
    */
   tab(conversation: string, id: string, browser?: string): string {
     const s = this.sessions.get(id);
-    if (!s || s.conversation !== conversation || s.controller.signal.aborted || s.closing || !s.service)
+    if (!s || s.conversation !== conversation || s.controller.signal.aborted || s.closing || s.live?.() === false || !s.service)
       throw new HttpError(404, t().previewTarget);
     if (s.browser !== browser) throw new HttpError(403, t().previewOrigin);
     const now = this.now();
@@ -600,7 +697,7 @@ export class AppPreviews {
    */
   async publishSource(conversation: string, id: string, browser: string | undefined, signal?: AbortSignal): Promise<PreviewForPublish> {
     const s = this.sessions.get(id);
-    if (!s || s.conversation !== conversation || s.controller.signal.aborted || s.closing || !s.service)
+    if (!s || s.conversation !== conversation || s.controller.signal.aborted || s.closing || s.live?.() === false || !s.service)
       throw new HttpError(404, t().previewTarget);
     if (s.browser !== browser) throw new HttpError(403, t().previewOrigin);
     if (!s.pageSeen) throw new HttpError(409, t().publish.notReady);
@@ -651,9 +748,7 @@ export class AppPreviews {
       return refuse(400);
     const site = header('sec-fetch-site');
     if (header('origin') !== s.address.origin || (site && site !== 'same-origin')) return refuse(403);
-    const cookie = header('cookie')
-      ?.split(/;\s*/)
-      .includes(COOKIE + '=' + s.cookie);
+    const cookie = hasCookieToken(header('cookie'), s.cookie);
     // WebKit keeps no Secure cookie on plain-http `*.localhost`: there, after the ticket, the origin answers for it.
     const local = loopbackPeer && !s.ticket && s.address.hostname.endsWith('.localhost');
     if (!cookie && !local) return refuse(403);
@@ -681,7 +776,7 @@ export class AppPreviews {
     upstream.on('error', close);
     upstream.on('close', close);
     socket.on('close', close);
-    const lines = [`GET ${path} HTTP/1.1`, 'Host: preview.invalid', 'Connection: Upgrade', 'Upgrade: websocket'];
+    const lines = [`GET ${path} HTTP/1.1`, 'Host: localhost', 'Connection: Upgrade', 'Upgrade: websocket'];
     for (const name of ['sec-websocket-key', 'sec-websocket-version', 'sec-websocket-protocol', 'sec-websocket-extensions']) {
       const value = header(name);
       if (value !== undefined && value.length <= 4096 && !/[\r\n]/.test(value)) lines.push(`${name}: ${value}`);
@@ -744,21 +839,22 @@ export class AppPreviews {
     const url = new URL(request.url);
     if (url.pathname.startsWith(OPEN)) {
       const token = url.pathname.slice(OPEN.length);
-      const frame = Boolean(s.ticket) && token === s.ticket;
-      const tab = (s.tabTickets.get(token) ?? 0) > this.now();
-      if (request.method !== 'GET' || (!frame && !tab)) return new Response(null, { status: 403 });
+      const frame = Boolean(s.ticket) && sameSecret(token, s.ticket);
+      const now = this.now();
+      let matchedTab: string | undefined;
+      for (const [k, until] of s.tabTickets) {
+        if (until > now && sameSecret(token, k)) matchedTab = k;
+      }
+      if (request.method !== 'GET' || (!frame && !matchedTab)) return new Response(null, { status: 403 });
       if (frame) s.ticket = '';
-      else s.tabTickets.delete(token);
+      else s.tabTickets.delete(matchedTab!);
       const headers = headersFor(s.parent, s.address);
       headers.set('set-cookie', COOKIE + '=' + s.cookie + '; Path=/; HttpOnly; Secure; SameSite=None; Partitioned');
       headers.set('content-type', 'text/html; charset=utf-8');
       return new Response('<!doctype html><meta charset="utf-8"><script>location.replace("/")</script>', { headers });
     }
     const site = request.headers.get('sec-fetch-site');
-    const cookie = request.headers
-      .get('cookie')
-      ?.split(/;\s*/)
-      .includes(COOKIE + '=' + s.cookie);
+    const cookie = hasCookieToken(request.headers.get('cookie') ?? undefined, s.cookie);
     // A navigation the user made in this browser, which no other site can make: Firefox reloading the
     // frame, or a reload or the address bar in the page's own tab (see `tab`).
     const userNavigation =
@@ -777,7 +873,7 @@ export class AppPreviews {
     if ((origin && origin !== s.address.origin) || (!['GET', 'HEAD'].includes(request.method) && origin !== s.address.origin))
       return new Response(null, { status: 403 });
     if (!['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE'].includes(request.method)) return new Response(null, { status: 405 });
-    if (s.requests >= 12) return new Response(null, { status: 429 });
+    if (s.requests >= PREVIEW_MAX_INFLIGHT) return new Response(null, { status: 429 });
     s.idle = this.now() + IDLE;
     s.requests++;
     try {
@@ -818,7 +914,7 @@ export class AppPreviews {
       let body: BodyInit | null = res.body;
       if (request.method === 'HEAD' || [204, 205, 304].includes(res.status)) body = null;
       else if (safe.get('content-type')?.split(';')[0]?.trim().toLowerCase() === 'text/html') {
-        const html = await res.text();
+        const html = await readBoundedText(res, PREVIEW_HTML_MAX_BYTES);
         safe.set('content-type', 'text/html; charset=utf-8');
         const doctype = html.match(/^\s*<!doctype\s+html\s*>/i)?.[0] ?? '';
         body = doctype + bridge(s.parent) + html.slice(doctype.length);

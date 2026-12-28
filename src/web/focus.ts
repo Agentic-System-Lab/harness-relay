@@ -85,7 +85,7 @@ export function segmentLayer(kind: Segment['kind'], answer: boolean, notable = f
   if (KNOW_KINDS.has(kind)) return 'know';
   if (kind === 'approvals') return notable ? 'know' : 'detail';
   if (kind === 'text') return answer ? 'know' : 'detail';
-  return 'detail'; // activity, todo
+  return 'detail'; // activity, todo, memory-recalled
 }
 
 /**

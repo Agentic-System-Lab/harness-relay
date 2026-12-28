@@ -1,18 +1,20 @@
 import { randomUUID } from 'node:crypto';
 import { adjustmentSnippet } from '../shared/notify';
-import type { Conversation, PlannedThread, ProjectAdjustment, ProjectAdjustmentPlan } from '../shared/types';
+import type { Conversation, Lang, PlannedThread, ProjectAdjustment } from '../shared/types';
 import { HttpError } from './errors';
-import { t } from './i18n';
+import { currentLang, t, withLang } from './i18n';
 import type { LeadDrafts } from './leadDrafts';
 import {
   ADJUSTMENT_COOLDOWN,
   adjustmentEditable,
+  adjustmentReviewTimeoutMs,
   adjustmentTarget,
   editAdjustmentItem,
+  persistedAdjustmentRequest,
   shouldTriggerQuiescenceReview,
   type AdjustmentItemEdit,
 } from './projectAdjustments';
-import type { Store } from './store';
+import type { Store, StoredAdjustmentPlan } from './store';
 
 /** A newly proposed batch of project task adjustments, for push notifications. */
 export interface ProposedProjectAdjustments {
@@ -25,14 +27,23 @@ export interface ProposedProjectAdjustments {
 const QUIESCENCE_REVIEW_REQUEST =
   'All execution tasks in this project are now idle with no pending user decisions, while a stall signal remains (a blocked card, an unanswered expect-reply wait, or cross-task messaging with an in-progress card). Check whether any task stalled or forgot a handoff, and propose concrete adjustments (such as messaging a task to continue, clarifying a purpose, or adding a missing step) only if warranted.';
 
+const BRIEF_UPDATE_REVIEW_REQUEST =
+  'The user updated the project goal and requirements brief from the clarification chat. Compare current tasks with the updated goal and brief.';
+
 interface ProjectChats {
   unavailable(groupId: string): HttpError | undefined;
+  /** True while requirements clarification awaits the user's answer to the lead member before planning/adjusting tasks. */
+  clarificationPending?(groupId: string): boolean;
   create(groupId: string, threads: PlannedThread[]): Conversation[];
   open(groupId: string, id: string, message: string): Promise<void>;
   /** Wakes an existing task after a user-approved `kind: 'message'` adjustment was posted to it. */
   wake?(convId: string): void;
   /** Called once a review finishes with at least one suggested adjustment. */
   proposed?(proposal: ProposedProjectAdjustments): void;
+  /** Current maximum dependencies per task (`projectMaxDependsOn`). */
+  maxDepends?(): number;
+  /** Current turn timeout in milliseconds (`turnTimeoutMinutes * 60_000`). */
+  timeoutMs?(): number;
 }
 
 /** Planning never changes the board's work. Only apply() receives an explicit, versioned selection. */
@@ -57,6 +68,7 @@ export class AdjustmentReviews {
 
   /** Triggered only by a member posting a project message or reporting a card change. */
   activity(id: string): void {
+    if (this.chats.clarificationPending?.(id)) return;
     if (this.store.adjustmentReviewedAt(id) + ADJUSTMENT_COOLDOWN > Date.now() || this.store.taskPlan(id)) return;
     const current = this.store.storedAdjustments(id);
     if (current && !current.launch?.complete && (current.state === 'planning' || current.launch || current.items?.length)) return;
@@ -110,17 +122,41 @@ export class AdjustmentReviews {
     if (refused) throw refused;
   }
 
-  request(id: string, request: string, version: string | null, initial = false): void {
+  request(id: string, request: string, version: string | null, initial = false, opts?: { briefUpdated?: boolean }): void {
     const current = this.store.storedAdjustments(id);
     const visible = current && !current.launch?.complete ? current.version : null;
     if (version !== visible) throw new HttpError(409, t().projectAdjustmentPlanChanged, 'adjustment-plan-changed');
+    if (current && !current.launch?.complete && (current.state === 'planning' || current.state === 'applying')) {
+      throw new HttpError(409, t().projectPlanStarting);
+    }
     // Retrying a failed initial group-to-project review keeps its initial planning & adjustment prompt.
     const keepInitial = initial || Boolean(current?.state === 'failed' && current.initial);
-    this.startReview(id, request, false, keepInitial);
+    const promptRequest = opts?.briefUpdated && !request.trim() ? BRIEF_UPDATE_REVIEW_REQUEST : request;
+    this.startReview(id, promptRequest, false, keepInitial, request);
   }
 
-  private startReview(id: string, request: string, automatic: boolean, initial = false): void {
+  /** Resumes an interrupted read-only adjustment review after a server restart (`Orchestrator.resumeInterrupted()`). */
+  resumeReview(id: string, existing: StoredAdjustmentPlan, nextResumes: number): void {
+    const req = existing.promptRequest ?? existing.request ?? '';
+    const auto = Boolean(existing.automatic);
+    const initial = Boolean(existing.initial);
+    this.startReview(id, req, auto, initial, existing.request ?? req, {
+      version: existing.version,
+      resumes: nextResumes,
+      lang: existing.lang,
+    });
+  }
+
+  private startReview(
+    id: string,
+    request: string,
+    automatic: boolean,
+    initial = false,
+    userRequest = request,
+    resumeOpts?: { version: string; resumes: number; lang?: Lang },
+  ): void {
     this.ensureAvailable(id);
+    if (this.chats.clarificationPending?.(id)) throw new HttpError(409, t().projectClarificationNeedsAnswer);
     const board = this.store.adjustmentBoard(id);
     if (!board) throw new HttpError(404, t().groupNotFound);
     const current = this.store.storedAdjustments(id);
@@ -128,47 +164,66 @@ export class AdjustmentReviews {
     this.planning.get(id)?.abort();
     const controller = new AbortController();
     this.planning.set(id, controller);
-    const plan: ProjectAdjustmentPlan = { version: randomUUID(), state: 'planning', at: Date.now(), ...(initial ? { initial: true } : {}) };
+    const savedRequest = persistedAdjustmentRequest(automatic, userRequest);
+    const lang = resumeOpts?.lang ?? currentLang();
+    const plan: StoredAdjustmentPlan = {
+      version: resumeOpts?.version ?? randomUUID(),
+      state: 'planning',
+      at: Date.now(),
+      ...(savedRequest ? { request: savedRequest } : {}),
+      ...(initial ? { initial: true } : {}),
+      ...(request ? { promptRequest: request } : {}),
+      ...(automatic ? { automatic: true } : {}),
+      resumes: resumeOpts?.resumes ?? 0,
+      lang,
+    };
     this.store.setAdjustments(id, plan, true);
     this.store.readNotifications({ groupId: id });
     const mine = () => this.planning.get(id) === controller && this.store.storedAdjustments(id)?.version === plan.version;
     const timer = setTimeout(() => {
       if (mine()) {
-        this.store.setAdjustments(id, { ...plan, state: 'failed', error: t().projectAdjustmentTimeout });
+        this.store.setAdjustments(id, { ...plan, state: 'failed', error: withLang(lang, () => t().projectAdjustmentTimeout) });
         this.planning.delete(id);
       }
       controller.abort();
-    }, 3 * 60_000);
+    }, adjustmentReviewTimeoutMs(this.chats.timeoutMs?.()));
     timer.unref();
-    const review = this.drafts
-      .adjustments(board, request, controller.signal, initial)
-      .then((items) => {
-        if (!mine()) return;
-        const group = this.store.getGroup(id);
-        if (!group?.task) return;
-        const targets = Object.fromEntries(items.map((item) => [item.id, adjustmentTarget(board, item)]));
-        this.store.setAdjustments(id, automatic && !items.length ? null : { ...plan, state: 'proposed', items, targets });
-        this.store.readNotifications({ groupId: id });
-        if (items.length) {
-          const kept = this.store.addNotification({
-            id: randomUUID(),
-            groupId: id,
-            kind: 'adjustments',
-            text: adjustmentSnippet(items),
-            createdAt: Date.now(),
-          });
-          if (kept) this.chats.proposed?.({ groupId: id, name: group.name, version: plan.version, items });
-        }
-      })
-      .catch((err: Error) => {
-        if (mine()) this.store.setAdjustments(id, { ...plan, state: 'failed', error: err.message });
-      })
-      .finally(() => {
-        clearTimeout(timer);
-        this.reviews.delete(review);
-        if (this.planning.get(id) === controller) this.planning.delete(id);
-      });
+    const review = withLang(lang, () =>
+      this.drafts
+        .adjustments(board, request, controller.signal, initial)
+        .then((items) => {
+          if (!mine()) return;
+          const group = this.store.getGroup(id);
+          if (!group?.task) return;
+          const targets = Object.fromEntries(items.map((item) => [item.id, adjustmentTarget(board, item)]));
+          this.store.setAdjustments(id, automatic && !items.length ? null : { ...plan, state: 'proposed', items, targets });
+          this.store.readNotifications({ groupId: id });
+          if (items.length) {
+            const kept = this.store.addNotification({
+              id: randomUUID(),
+              groupId: id,
+              kind: 'adjustments',
+              text: adjustmentSnippet(items),
+              createdAt: Date.now(),
+            });
+            if (kept) this.chats.proposed?.({ groupId: id, name: group.name, version: plan.version, items });
+          }
+        })
+        .catch((err: Error) => {
+          if (mine() && !controller.signal.aborted) this.store.setAdjustments(id, { ...plan, state: 'failed', error: err.message });
+        })
+        .finally(() => {
+          clearTimeout(timer);
+          this.reviews.delete(review);
+          if (this.planning.get(id) === controller) this.planning.delete(id);
+        }),
+    );
     this.reviews.add(review);
+  }
+
+  stopAll(): void {
+    for (const c of this.planning.values()) c.abort();
+    this.planning.clear();
   }
 
   cancel(id: string): void {
@@ -205,7 +260,7 @@ export class AdjustmentReviews {
     if (adjustmentTarget(board, old) !== current.targets?.[old.id]) {
       throw new HttpError(409, t().projectAdjustmentTargetChanged(old.title), 'adjustment-target-changed');
     }
-    const result = editAdjustmentItem(current.items ?? [], itemId, edit, board);
+    const result = editAdjustmentItem(current.items ?? [], itemId, edit, board, this.chats.maxDepends?.());
     if (typeof result === 'string') {
       const title = (edit.title ?? '').replace(/\s+/g, ' ').trim();
       if (result === 'titleInPlan') throw new HttpError(409, t().projectAdjustmentTitleInPlan(title));
@@ -222,6 +277,9 @@ export class AdjustmentReviews {
     this.ensureAvailable(id);
     const changed = () => new HttpError(409, t().projectPlanChanged);
     const current = this.store.storedAdjustments(id);
+    if (!current?.launch && this.chats.clarificationPending?.(id)) {
+      throw new HttpError(409, t().projectClarificationNeedsAnswer);
+    }
     if (!ids.length || new Set(ids).size !== ids.length) throw changed();
     if (!current || current.version !== version) {
       const accepted = this.store.acceptedAdjustments(id);
@@ -242,7 +300,13 @@ export class AdjustmentReviews {
     const freshReserve = !current.launch;
     const plan = current.launch
       ? { ...current, state: 'applying' as const, error: undefined }
-      : this.store.reserveAdjustments(id, version, ids, additions.length ? this.chats.create(id, additions) : []);
+      : this.store.reserveAdjustments(
+          id,
+          version,
+          ids,
+          additions.length ? this.chats.create(id, additions) : [],
+          this.chats.maxDepends?.(),
+        );
     if (current.launch) this.store.setAdjustments(id, plan);
     if (freshReserve) {
       for (const item of messages) this.chats.wake?.(item.threadId);

@@ -667,7 +667,17 @@ describe('CliInstaller', () => {
     expect(v.job?.state).toBe('success');
     expect(calls.map((c) => basename(c.bin))).toEqual(['curl', 'bash']);
     const script = join(dir, 'install.sh');
-    expect(calls[0]!.args).toEqual(['-fsSL', '--retry', '3', '-o', script, 'https://antigravity.google/cli/install.sh']);
+    expect(calls[0]!.args).toEqual([
+      '-fsSL',
+      '--proto',
+      '=https',
+      '--tlsv1.2',
+      '--retry',
+      '3',
+      '-o',
+      script,
+      'https://antigravity.google/cli/install.sh',
+    ]);
     expect(calls[1]!.args).toEqual([script, '--dir', join(dir, 'bin')]);
     expect(calls[1]!.env).toMatchObject({ HOME: join(dir, 'home'), XDG_CONFIG_HOME: join(dir, 'home', '.config') });
     // The script itself does not stay.
@@ -764,7 +774,17 @@ describe('CliInstaller', () => {
       'C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe',
     ]);
     const file = join(dir, 'install.ps1');
-    expect(calls[0]!.args).toEqual(['-fsSL', '--retry', '3', '-o', file, 'https://antigravity.google/cli/install.ps1']);
+    expect(calls[0]!.args).toEqual([
+      '-fsSL',
+      '--proto',
+      '=https',
+      '--tlsv1.2',
+      '--retry',
+      '3',
+      '-o',
+      file,
+      'https://antigravity.google/cli/install.ps1',
+    ]);
     // Fixed text (`POWERSHELL_RUN_SCRIPT`), never `-File`; the script and its arguments in its environment.
     expect(calls[1]!.script).toBe(POWERSHELL_RUN_SCRIPT);
     expect(calls[1]!.args).toEqual(['-NoLogo', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass']);
@@ -1103,6 +1123,9 @@ describe('CliInstaller', () => {
     // The archive whole, then only Node and npm out of it, its top folder stripped.
     expect(calls[0]!.args).toEqual([
       '-fsSL',
+      '--proto',
+      '=https',
+      '--tlsv1.2',
       '--retry',
       '3',
       '-o',

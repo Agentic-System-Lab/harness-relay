@@ -23,6 +23,8 @@ import {
   userAnthropicDir,
   clearRunTmp,
   cliFolder,
+  decisionModelFolder,
+  managedBrowserFolder,
   ollamaFolder,
   CODESPACE_SHARED_DIR,
   codespaceSecretDirs,
@@ -47,6 +49,8 @@ import {
   voiceDirProblem,
   voiceFolder,
   windowsProtectedDirs,
+  projectAskAttachmentsRoot,
+  workspaceAskAttachmentsRoot,
 } from '../src/server/protect';
 import { withLang } from '../src/server/i18n';
 import { DATA_DIR } from '../src/server/settings';
@@ -120,6 +124,21 @@ describe('what agents may not read', () => {
     writeFileSync(token, 'x');
     expect(protectedReads({ platform: 'linux', home, dataDir: data, computerTokenFile: token }).map((p) => resolve(p))).toContain(token);
     expect(protectedReads({ platform: 'linux', home, dataDir: data, computerTokenFile: undefined })).not.toContain(token);
+    // Global Ask-the-Lead uploads folder is denied by default and exempted only when explicitly allowed.
+    const wsUploads = workspaceAskAttachmentsRoot(data);
+    mkdirSync(wsUploads, { recursive: true });
+    expect(protectedReads({ platform: 'linux', home, dataDir: data }).map((p) => resolve(p))).toContain(wsUploads);
+    expect(
+      protectedReads({ platform: 'linux', home, dataDir: data, allowWorkspaceAskAttachments: true }).map((p) => resolve(p)),
+    ).not.toContain(wsUploads);
+    // Ask-the-Project uploads folder is unconditionally denied for every run (even when workspace-ask uploads or projectInputDenials are active).
+    const projUploads = projectAskAttachmentsRoot(data);
+    mkdirSync(projUploads, { recursive: true });
+    expect(protectedReads({ platform: 'linux', home, dataDir: data }).map((p) => resolve(p))).toContain(projUploads);
+    expect(protectedReads({ platform: 'linux', home, dataDir: data, allowWorkspaceAskAttachments: true }).map((p) => resolve(p))).toContain(
+      projUploads,
+    );
+    expect(agentProtectedReads({ platform: 'linux', home, dataDir: data }).map((p) => resolve(p))).toContain(projUploads);
   });
 
   it("takes the desktop app's own browser folder, where its window keeps its cookie and key", () => {
@@ -433,6 +452,14 @@ describe('what decides how the agents run, as a working directory', () => {
     expect(agentFolderOverlap(join(cliFolder(), 'grok'), o)).toBe(cliFolder());
     expect(ollamaFolder(join(root, 'data'))).toBe(join(root, 'data', 'ollama'));
     expect(agentFolderOverlap(join(ollamaFolder(), 'runtime'), o)).toBe(ollamaFolder());
+    expect(decisionModelFolder(join(root, 'data'))).toBe(join(root, 'data', 'decision-model'));
+    expect(managedBrowserFolder(join(root, 'data'))).toBe(join(root, 'data', 'browser-runtime'));
+    expect(agentFolderOverlap(join(managedBrowserFolder(), 'chrome'), o)).toBe(managedBrowserFolder());
+    // Custom dataDir protects managed runtime folders inside it (used by relaySandboxRefusal).
+    const customData = join(root, 'custom-data');
+    expect(agentFolderOverlap(join(customData, 'browser-runtime', 'chrome'), { ...o, dataDir: customData })).toBe(
+      join(customData, 'browser-runtime'),
+    );
     const xdgMuse = { ...o, env: { XDG_CONFIG_HOME: join(root, 'xdg'), XDG_DATA_HOME: join(root, 'xdg-data') } };
     expect(agentFolderOverlap(join(root, 'xdg/muse/skills'), xdgMuse)).toBe(join(root, 'xdg/muse'));
     expect(agentFolderOverlap(join(root, 'xdg-data/muse'), xdgMuse)).toBe(join(root, 'xdg-data/muse'));
@@ -955,6 +982,49 @@ describe('the account folders Harness Relay keeps (signInFolders)', () => {
         signInFolders.homes = undefined;
         signInFolders.homeVar = undefined;
         rmSync(root, { recursive: true, force: true });
+      }
+    },
+  );
+
+  it('allows edit mode in ~/harnessrelay/chats while still refusing the home folder itself', () => {
+    const fakeHome = realpathSync(mkdtempSync(join(tmpdir(), 'relay-chats-protect-')));
+    try {
+      const chats = join(fakeHome, 'harnessrelay', 'chats');
+      mkdirSync(chats, { recursive: true });
+      const opts = { home: fakeHome, env: {} };
+      expect(relayFolderRefusal({ permission: 'edit', cwd: fakeHome }, opts)).toBeDefined();
+      expect(relayFolderRefusal({ permission: 'edit', cwd: chats }, opts)).toBeUndefined();
+    } finally {
+      rmSync(fakeHome, { recursive: true, force: true });
+    }
+  });
+
+  // On real folders, given as this system names them: WSL's RELAY_WINDOWS_PROTECTED entries are POSIX paths.
+  it.skipIf(process.platform === 'win32')(
+    'allows edit mode in ~/harnessrelay/chats under WSL2 Windows protected dirs while still refusing the Windows home and AppData',
+    () => {
+      const fakeHome = realpathSync(mkdtempSync(join(tmpdir(), 'relay-chats-wsl-protect-')));
+      try {
+        const wslHome = join(fakeHome, 'win-user');
+        const wslChats = join(wslHome, 'harnessrelay', 'chats');
+        const wslProtected = [
+          join(wslHome, 'AppData'),
+          join(wslHome, 'AppData', 'Roaming', 'Harness Relay'),
+          join(wslHome, 'Documents', 'PowerShell'),
+        ];
+        mkdirSync(wslChats, { recursive: true });
+        for (const p of wslProtected) mkdirSync(p, { recursive: true });
+        const wslOpts = {
+          home: join(fakeHome, 'relay-linux-home'),
+          env: { RELAY_WINDOWS_PROTECTED: JSON.stringify(wslProtected) },
+        };
+        expect(relayFolderRefusal({ permission: 'edit', cwd: wslHome }, wslOpts)).toBeDefined();
+        expect(
+          relayFolderRefusal({ permission: 'edit', cwd: join(wslHome, 'AppData', 'Roaming', 'Harness Relay') }, wslOpts),
+        ).toBeDefined();
+        expect(relayFolderRefusal({ permission: 'edit', cwd: wslChats }, wslOpts)).toBeUndefined();
+      } finally {
+        rmSync(fakeHome, { recursive: true, force: true });
       }
     },
   );

@@ -4,7 +4,7 @@
  * could hide an action in from a careless reading: here-documents, shells given a line, wrappers' options.
  */
 import { describe, expect, it } from 'vitest';
-import { EXPLAIN_LIMIT, approvalExplanation, explainCommand } from '../src/web/commandExplain';
+import { EXPLAIN_LIMIT, approvalExplanation, approvalImpacts, explainCommand, folderShortName } from '../src/web/commandExplain';
 import { en } from '../src/web/locales/en';
 import { zhTW as zh } from '../src/web/locales/zh-TW';
 
@@ -294,5 +294,28 @@ describe('what an approval card says above its command', () => {
   it('has a phrase for every action in both languages', () => {
     expect(Object.keys(en.approval.explain).sort()).toEqual(Object.keys(zh.approval.explain).sort());
     for (const words of [zh.approval.explain, en.approval.explain]) for (const phrase of Object.values(words)) expect(phrase).toBeTruthy();
+  });
+
+  it('extracts deterministic impact chips for outside-sandbox and high-impact commands only', () => {
+    expect(approvalImpacts({ kind: 'command', detail: 'ls && cat a.txt' })).toEqual([]);
+    expect(
+      approvalImpacts({
+        kind: 'command',
+        detail: 'curl https://example.com/a.sh && npm install left-pad',
+        outsideSandbox: true,
+        blockedFolder: '/Users/demo/Downloads',
+      }),
+    ).toEqual([
+      { key: 'outside', tone: 'warn' },
+      { key: 'folder', tone: 'warn', path: '/Users/demo/Downloads' },
+      { key: 'network', tone: 'warn' },
+      { key: 'system', tone: 'warn' },
+    ]);
+    expect(approvalImpacts({ kind: 'command', detail: 'sudo rm -rf /tmp/old' })).toEqual([
+      { key: 'admin', tone: 'danger' },
+      { key: 'delete', tone: 'danger' },
+    ]);
+    expect(folderShortName('/Users/demo/Downloads/')).toBe('Downloads');
+    expect(folderShortName('C:\\Users\\demo\\Reports\\')).toBe('Reports');
   });
 });

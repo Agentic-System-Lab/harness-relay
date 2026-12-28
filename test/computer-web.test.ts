@@ -7,6 +7,7 @@
 import { describe, expect, it } from 'vitest';
 import { COMPUTER_LIMITS, type ComputerInput, type ComputerSettingsView } from '../src/shared/types';
 import {
+  computerEngineState,
   computerEvent,
   computerKey,
   cuaRollback,
@@ -186,5 +187,54 @@ describe('updating Harness Relay’s own Cua in Settings', () => {
     const running = { state: 'running' as const, startedAt: 1, log: '' };
     for (const busy of [{ updating: true }, { rollback: running }, { removal: running }])
       expect(cuaRollback({ cua, installs: '0.31.22', previous: '0.31.2', computers: [], ...busy }).offered).toBe(false);
+  });
+
+  it('derives container engine setup state on WSL2 and Linux, and hides it when ready or builtin', () => {
+    expect(computerEngineState(undefined)).toEqual({
+      isWsl: false,
+      isLinux: false,
+      showSetup: false,
+      settingUp: false,
+      canInstall: false,
+    });
+    expect(
+      computerEngineState({
+        installs: '0.34.10',
+        computers: [],
+        engine: { state: 'missing', environment: 'desktop-wsl', distro: 'HarnessRelay', canInstall: true },
+      }),
+    ).toEqual({
+      isWsl: true,
+      isLinux: true,
+      showSetup: true,
+      settingUp: false,
+      canInstall: true,
+    });
+    expect(
+      computerEngineState({
+        installs: '0.34.10',
+        computers: [],
+        engine: { state: 'missing', environment: 'desktop-wsl', distro: 'HarnessRelay', canInstall: true, phase: 'restarting' },
+      }),
+    ).toEqual({
+      isWsl: true,
+      isLinux: true,
+      showSetup: true,
+      settingUp: true,
+      canInstall: false,
+    });
+    expect(
+      computerEngineState({
+        installs: '0.34.10',
+        computers: [],
+        engine: { state: 'ready', environment: 'linux' },
+      }),
+    ).toEqual({
+      isWsl: false,
+      isLinux: true,
+      showSetup: false,
+      settingUp: false,
+      canInstall: false,
+    });
   });
 });

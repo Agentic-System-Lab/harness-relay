@@ -2,14 +2,17 @@ import type { ChildProcess } from 'node:child_process';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import {
   chmodSync,
+  closeSync,
   constants,
   copyFileSync,
   existsSync,
+  fstatSync,
   lstatSync,
   mkdirSync,
+  openSync,
   readdirSync,
-  readFileSync,
   readlinkSync,
+  readSync,
   realpathSync,
   renameSync,
   rmSync,
@@ -19,7 +22,7 @@ import {
   type Stats,
 } from 'node:fs';
 import { homedir } from 'node:os';
-import { basename, dirname, join } from 'node:path';
+import { basename, dirname, join, relative } from 'node:path';
 import { endpointEffort, PROVIDER_LABEL, type NativeOnPart, type NativePart, type Permission, type TokenLimits } from '../../shared/types';
 import { endpointKeyEnv, endpointRunModel, ENDPOINT_KEY_ENV } from '../backends';
 import { outputReserve, runLimits } from '../contextWindow';
@@ -27,7 +30,7 @@ import { isPublishCommand } from '../commands';
 import { allowReadOnlyCommand } from '../readOnlyCommand';
 import { applyAgentTelemetryEnv } from '../telemetry';
 import { runProcess, tail } from '../process';
-import { commandPaths, patternPath, agentProtectedReads, realPath, relayTmpDir } from '../protect';
+import { commandPaths, isOutsideRel, patternPath, agentProtectedReads, realPath, relayTmpDir } from '../protect';
 import {
   JsonRpcConnection,
   RpcError,
@@ -364,31 +367,110 @@ function folderFingerprint(dir: string): string {
   return out.join('\n');
 }
 
+/** Default byte cap when reading Grok's settings files so a bloated or special file cannot OOM or hang the server. */
+const GROK_SETTING_MAX = 4 << 20;
+
+/** Whether `target` (canonicalized) stays inside `home` (canonicalized). */
+function withinGrokHome(home: string, target: string): boolean {
+  const realHome = realPath(home);
+  const realTarget = realPath(target);
+  const rel = relative(realHome, realTarget);
+  return rel !== '' && !isOutsideRel(rel);
+}
+
+/**
+ * Reads a regular file synchronously with `O_NONBLOCK` (and `O_NOFOLLOW` when `noFollow`), checking
+ * `fstatSync().isFile()` and size bounds so a FIFO or multi-GB file planted in `GROK_HOME` can
+ * never hang the event loop or OOM the server.
+ */
+function readGrokRegularSync(
+  path: string,
+  expect: { size?: number; max?: number },
+  noFollow: boolean,
+): { content: Buffer; mode: number } | undefined {
+  const max = expect.max ?? GROK_SETTING_MAX;
+  let fd: number;
+  try {
+    fd = openSync(path, constants.O_RDONLY | (noFollow ? (constants.O_NOFOLLOW ?? 0) : 0) | (constants.O_NONBLOCK ?? 0));
+  } catch {
+    return undefined;
+  }
+  try {
+    const st = fstatSync(fd);
+    if (!st.isFile()) return undefined;
+    if (expect.size !== undefined && st.size !== expect.size) return undefined;
+    if (st.size > max) return undefined;
+    const out = Buffer.allocUnsafe(st.size);
+    let off = 0;
+    while (off < st.size) {
+      const n = readSync(fd, out, off, st.size - off, null);
+      if (n === 0) break;
+      off += n;
+    }
+    const content = off === st.size ? out : out.subarray(0, off);
+    if (expect.size !== undefined && content.length !== expect.size) return undefined;
+    return { content, mode: st.mode & 0o7777 };
+  } catch {
+    return undefined;
+  } finally {
+    closeSync(fd);
+  }
+}
+
+/**
+ * Resolves where to write a Grok setting in `home`: a symlink whose canonical target stays inside
+ * `home` stays a symlink (its target is written); a symlink pointing outside `home` is NEVER
+ * followed (its own path in `home` is replaced so a sandboxed command cannot redirect unsandboxed
+ * server writes to host dotfiles or protected files).
+ */
+function grokWriteTarget(home: string, path: string): { file: string; followedLink: boolean } {
+  try {
+    const st = lstatSync(path);
+    if (st.isSymbolicLink()) {
+      const target = realpathSync(path);
+      if (withinGrokHome(home, target) && statSync(target).isFile()) return { file: target, followedLink: true };
+      return { file: path, followedLink: false };
+    }
+  } catch {
+    /* missing or dangling link: replace at path */
+  }
+  return { file: path, followedLink: false };
+}
+
 /**
  * A setting as it is now. A file of a size other than `size`, or over `max` bytes, is not read: it is
- * then undefined (a link's, too), since it has changed.
+ * then undefined (a link's, too), since it has changed. A symlink pointing outside `home` never has
+ * its target bytes read or restored (closing the server-side exfiltration/overwrite channel if an
+ * agent planted a link to a protected file).
  */
-function grokEntry(path: string, expect: { size?: number; max?: number } = {}): GrokEntry | undefined {
+function grokEntry(path: string, expect: { size?: number; max?: number } = {}, home?: string): GrokEntry | undefined {
   let st: Stats;
   try {
     st = lstatSync(path);
   } catch {
     return { kind: 'none' };
   }
-  const fits = (bytes: number) => (expect.size === undefined || bytes === expect.size) && (expect.max === undefined || bytes <= expect.max);
   if (st.isSymbolicLink()) {
-    let target: Stats | undefined;
+    const target = readlinkSync(path);
+    const real = realPath(path);
+    if (home && !withinGrokHome(home, real)) {
+      return { kind: 'link', target, real, content: null };
+    }
+    let targetStat: Stats | undefined;
     try {
-      target = statSync(path);
+      targetStat = statSync(path);
     } catch {
       // leads nowhere
     }
-    if (target?.isFile() && !fits(target.size)) return undefined;
-    return { kind: 'link', target: readlinkSync(path), real: realPath(path), content: target?.isFile() ? readFileSync(path) : null };
+    if (!targetStat?.isFile()) return { kind: 'link', target, real, content: null };
+    const read = readGrokRegularSync(path, expect, false);
+    if (!read) return undefined;
+    return { kind: 'link', target, real, content: read.content };
   }
   if (!st.isFile()) return { kind: 'other', type: st.mode & constants.S_IFMT };
-  if (!fits(st.size)) return undefined;
-  return { kind: 'file', content: readFileSync(path), mode: st.mode & 0o7777 };
+  const read = readGrokRegularSync(path, expect, true);
+  if (!read) return undefined;
+  return { kind: 'file', content: read.content, mode: read.mode };
 }
 
 /**
@@ -407,13 +489,13 @@ function outsideProfile(name: string, content: Buffer | null): string | null {
 }
 
 /** Whether a setting is as it was (for `sandbox.toml`, outside Harness Relay's block). */
-function sameEntry(name: string, before: GrokEntry, path: string): boolean {
+function sameEntry(name: string, before: GrokEntry, path: string, home?: string): boolean {
   const content = before.kind === 'file' || before.kind === 'link' ? before.content : null;
   // Harness Relay's own block may change its size by a little; other files are read only when their size is the same.
   const expect = content === null ? { max: 0 } : name === 'sandbox.toml' ? { max: content.length + (1 << 20) } : { size: content.length };
   let now: GrokEntry | undefined;
   try {
-    now = grokEntry(path, expect);
+    now = grokEntry(path, expect, home);
   } catch {
     return before.kind === 'other' && before.type === UNREADABLE;
   }
@@ -456,7 +538,7 @@ function asideName(path: string, now: number): string {
 function settingNow(home: string, name: string): GrokEntry {
   let entry: GrokEntry | undefined;
   try {
-    entry = grokEntry(join(home, name));
+    entry = grokEntry(join(home, name), {}, home);
   } catch {
     entry = undefined;
   }
@@ -482,7 +564,7 @@ export function restoreGrokSettings(before: GrokSettingsSnapshot, home = before.
   for (const [name, was] of before.entries) {
     const path = join(home, name);
     try {
-      if (sameEntry(name, was, path)) continue;
+      if (sameEntry(name, was, path, home)) continue;
     } catch {
       // unreadable now: put back below
     }
@@ -495,14 +577,17 @@ export function restoreGrokSettings(before: GrokSettingsSnapshot, home = before.
           return undefined;
         }
       })();
-      // Only the file a link leads to changed: keep a copy of it, and write it as it was.
+      // Only the file a link (inside GROK_HOME) leads to changed: keep a bounded copy of it, and write it as it was.
       if (was.kind === 'link' && current?.isSymbolicLink() && readlinkSync(path) === was.target) {
-        try {
-          copyFileSync(path, asideName(path, now), constants.COPYFILE_EXCL);
-        } catch {
-          // not kept
+        if (was.content && withinGrokHome(home, was.real)) {
+          try {
+            const changedCopy = readGrokRegularSync(path, { max: GROK_SETTING_MAX }, false);
+            if (changedCopy) writeFileSync(asideName(path, now), changedCopy.content, { flag: 'wx', mode: 0o600 });
+          } catch {
+            // not kept
+          }
+          replaceFile(was.real, was.content);
         }
-        if (was.content) replaceFile(was.real, was.content);
         continue;
       }
       if (was.kind === 'other') continue; // a folder or the like: named, not put back
@@ -512,7 +597,9 @@ export function restoreGrokSettings(before: GrokSettingsSnapshot, home = before.
         const temp = `${path}.relay-${randomBytes(6).toString('hex')}.tmp`;
         symlinkSync(was.target, temp);
         renameSync(temp, path);
-        if (was.content && !sameEntry(name, was, path)) replaceFile(was.real, was.content);
+        if (was.content && withinGrokHome(home, was.real) && !sameEntry(name, was, path, home)) {
+          replaceFile(was.real, was.content);
+        }
       }
     } catch (err) {
       console.error(`[grok] could not put back ${path}:`, (err as Error).message);
@@ -566,7 +653,7 @@ function writeGrokOwn(home: string, write: (wrote: GrokOwnWrite) => void): void 
     ? GROK_OWN.filter((name) => {
         const was = guard.snapshot.entries.get(name);
         try {
-          return was !== undefined && !sameEntry(name, was, join(home, name));
+          return was !== undefined && !sameEntry(name, was, join(home, name), home);
         } catch {
           return true;
         }
@@ -672,6 +759,100 @@ export function grokHome(env: NodeJS.ProcessEnv): string {
   return env.GROK_HOME || join(homedir(), '.grok');
 }
 
+export const GROK_CLI_CHAT_PROXY_UPSTREAM = 'https://cli-chat-proxy.grok.com/v1';
+export const GROK_XAI_API_UPSTREAM = 'https://api.x.ai/v1';
+
+/**
+ * Which first-party Grok upstreams (`GROK_CLI_CHAT_PROXY_BASE_URL` for `grok login` OAuth sessions,
+ * `GROK_XAI_API_BASE_URL` for `XAI_API_KEY` sessions) are eligible to route through the loopback
+ * cost proxy without overriding any user-configured custom URL in env or `<GROK_HOME>/config.toml`.
+ * Fails closed if `config.toml` exists but cannot be safely verified as a bounded regular file.
+ */
+export function grokFirstPartyProxyTargets(env: NodeJS.ProcessEnv, homeDir?: string): { cliChatProxy: boolean; xaiApi: boolean } {
+  if (env.GROK_MODELS_BASE_URL?.trim()) return { cliChatProxy: false, xaiApi: false };
+  const envCli = env.GROK_CLI_CHAT_PROXY_BASE_URL?.trim();
+  const envXai = env.GROK_XAI_API_BASE_URL?.trim();
+  const envXaiAlt = env.XAI_API_BASE_URL?.trim();
+  let cliChatProxy = !envCli || envCli.replace(/\/+$/, '') === GROK_CLI_CHAT_PROXY_UPSTREAM;
+  let xaiApi =
+    (!envXai || envXai.replace(/\/+$/, '') === GROK_XAI_API_UPSTREAM) &&
+    (!envXaiAlt || envXaiAlt.replace(/\/+$/, '') === GROK_XAI_API_UPSTREAM);
+
+  const cfgPath = join(homeDir ?? grokHome(env), 'config.toml');
+  let exists = false;
+  try {
+    lstatSync(cfgPath);
+    exists = true;
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code !== 'ENOENT') return { cliChatProxy: false, xaiApi: false };
+  }
+  if (exists) {
+    const read = readGrokRegularSync(cfgPath, { max: 262_144 }, false);
+    if (!read) return { cliChatProxy: false, xaiApi: false };
+    const normPath = (raw: string) =>
+      raw
+        .split('.')
+        .map((s) => s.trim().replace(/^(['"])(.*)\1$/, '$2'))
+        .filter(Boolean)
+        .join('.');
+    const parseStr = (raw: string): string | undefined => {
+      const t = raw.trim();
+      if (t.startsWith('"')) {
+        const m = /^"((?:[^"\\]|\\.)*)"\s*(?:#.*)?$/.exec(t);
+        return m ? m[1]!.replace(/\\(["\\])/g, '$1') : undefined;
+      }
+      if (t.startsWith("'")) {
+        const m = /^'([^']*)'\s*(?:#.*)?$/.exec(t);
+        return m ? m[1]! : undefined;
+      }
+      return undefined;
+    };
+    const entries = new Map<string, string>();
+    let section = '';
+    for (const rawLine of read.content.toString('utf8').split(/\r?\n/)) {
+      const line = rawLine.trim();
+      if (!line || line.startsWith('#')) continue;
+      const sec = /^\[([^\[\]]+)\]\s*(?:#.*)?$/.exec(line);
+      if (sec) {
+        section = normPath(sec[1]!);
+        continue;
+      }
+      const eq = line.indexOf('=');
+      if (eq <= 0) continue;
+      const key = normPath(line.slice(0, eq));
+      if (!key) continue;
+      const fullKey = section ? `${section}.${key}` : key;
+      const rhs = line.slice(eq + 1).trim();
+      const str = parseStr(rhs);
+      if (str !== undefined) {
+        entries.set(fullKey, str);
+        continue;
+      }
+      const inline = /^\{([^}]*)\}\s*(?:#.*)?$/.exec(rhs);
+      if (inline) {
+        for (const pair of inline[1]!.split(',')) {
+          const peq = pair.indexOf('=');
+          if (peq <= 0) continue;
+          const sk = normPath(pair.slice(0, peq));
+          const sv = parseStr(pair.slice(peq + 1));
+          if (sk && sv !== undefined) entries.set(`${fullKey}.${sk}`, sv);
+        }
+      }
+    }
+    if (entries.get('models_base_url')?.trim() || entries.get('endpoints.models_base_url')?.trim()) {
+      return { cliChatProxy: false, xaiApi: false };
+    }
+    const cfgCli = entries.get('endpoints.cli_chat_proxy_base_url')?.trim();
+    if (cfgCli && cfgCli.replace(/\/+$/, '') !== GROK_CLI_CHAT_PROXY_UPSTREAM) cliChatProxy = false;
+    for (const k of ['endpoints.xai_api_base_url', 'endpoints.api_base_url', 'api_base_url']) {
+      const cfgXai = entries.get(k)?.trim();
+      if (cfgXai && cfgXai.replace(/\/+$/, '') !== GROK_XAI_API_UPSTREAM) xaiApi = false;
+    }
+  }
+
+  return { cliChatProxy, xaiApi };
+}
+
 /**
  * Writes the profile (`name`, with the folders it may also write) into `<home>/sandbox.toml` when it
  * is not there as it should be (`keep`: profiles in use, which no pruning drops), and returns the file as written (nothing when it was as it should
@@ -687,14 +868,30 @@ export function writeGrokProfile(
   keep: ReadonlySet<string> = new Set(),
 ): string | undefined {
   const path = join(home, GROK_SANDBOX_FILE);
-  const file = existsSync(path) ? realpathSync(path) : path;
-  const existing = existsSync(file) ? readFileSync(file, 'utf8') : '';
+  const { file, followedLink } = grokWriteTarget(home, path);
+  const read = followedLink
+    ? readGrokRegularSync(file, {}, false)
+    : (() => {
+        try {
+          return lstatSync(file).isFile() ? readGrokRegularSync(file, {}, true) : undefined;
+        } catch {
+          return undefined;
+        }
+      })();
+  const existing = read ? read.content.toString('utf8') : '';
   const next = withGrokProfile(existing, grokProfileBlock(deny, readWrite, name), name, keep);
-  if (next === existing) return;
+  if (read && next === existing) return;
   mkdirSync(home, { recursive: true });
+  const mode = read ? read.mode & 0o777 : 0o600;
   const temp = `${file}.${process.pid}-${randomBytes(6).toString('hex')}.tmp`;
-  writeFileSync(temp, next, { flag: 'wx' });
-  renameSync(temp, file);
+  writeFileSync(temp, next, { flag: 'wx', mode });
+  try {
+    chmodSync(temp, mode);
+    renameSync(temp, file);
+  } catch (err) {
+    rmSync(temp, { force: true });
+    throw err;
+  }
   return next;
 }
 
@@ -820,14 +1017,23 @@ export function withGrokModels(current: string, block: string): string {
  */
 export function writeGrokModels(home: string, endpoints: readonly RunEndpoint[], add: boolean): string | undefined {
   const path = join(home, 'config.toml');
-  const file = existsSync(path) ? realpathSync(path) : path;
-  const existing = existsSync(file) ? readFileSync(file, 'utf8') : '';
+  const { file, followedLink } = grokWriteTarget(home, path);
+  const read = followedLink
+    ? readGrokRegularSync(file, {}, false)
+    : (() => {
+        try {
+          return lstatSync(file).isFile() ? readGrokRegularSync(file, {}, true) : undefined;
+        } catch {
+          return undefined;
+        }
+      })();
+  const existing = read ? read.content.toString('utf8') : '';
   // A stray table of Harness Relay's (Grok wrote its config again) is taken out even when no block is added.
   if (!add && !MODELS_SECTION.test(existing) && withoutStrayGrokModels(existing) === existing) return;
   const next = withGrokModels(existing, grokModelsBlock(endpoints));
-  if (next === existing) return;
+  if (read && next === existing) return;
   mkdirSync(home, { recursive: true });
-  const mode = existsSync(file) ? statSync(file).mode & 0o777 : 0o600;
+  const mode = read ? read.mode & 0o777 : 0o600;
   const temp = `${file}.${process.pid}-${randomBytes(6).toString('hex')}.tmp`;
   writeFileSync(temp, next, { flag: 'wx', mode });
   try {

@@ -124,19 +124,140 @@ a.group-board {
   gap: 32px;
 }
 
-/* Where a jump to a section (a phone's shortcut, a reply's Board link) leaves its heading: a little below the
-   page's top edge, and where the menu button floats, below its band (8 under it, below). */
+/* Where a jump to a section (a phone's shortcut, a reply's Board link) leaves its heading: 8px below the
+   sticky 56px top bar (which pins the project name + Ask lead / Files / Project settings once scrolled). */
 .task-page {
-  scroll-padding-top: 24px;
+  scroll-padding-top: 64px;
 }
 
 .task-page.has-plan-banner {
-  scroll-padding-top: calc(24px + var(--task-plan-banner-h, 0px));
+  scroll-padding-top: calc(64px + var(--task-plan-banner-h, 0px));
 }
 
-/* The band at the top of the page under a phone's menu button (TaskBoard's `band`): only where that button is. */
+/* Sticky top bar across all viewports (design §10.8):
+   - Desktop (>820px): invisible & non-interactive at the top of the page, fading in with project name +
+     Ask lead / Files / Project settings once scrolled past the header (`named`).
+   - Tablet & phone (<=820px): always opaque beneath the floating menu button, showing a hairline when
+     scrolled and revealing the project name + compact actions once scrolled past the header. */
 .task-band {
-  display: none;
+  position: sticky;
+  top: 0;
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  height: 56px;
+  margin-bottom: -56px;
+  background: transparent;
+  pointer-events: none;
+  container-type: inline-size;
+}
+
+.task-band-inner {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  max-width: 1120px;
+  height: 100%;
+  margin: 0 auto;
+  padding: 0 24px;
+  opacity: 0;
+  transition: opacity 0.15s ease;
+}
+
+.task-band.named {
+  background: var(--bg);
+  box-shadow: 0 1px 0 var(--border);
+  pointer-events: auto;
+}
+
+.task-band.named .task-band-inner {
+  opacity: 1;
+}
+
+.task-band-title {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.task-band-icon {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  color: var(--info);
+}
+
+.task-band-name {
+  min-width: 0;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.task-band-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+}
+
+.task-band-actions .small-button {
+  min-height: 30px;
+}
+
+/* Stay clear of the floating sidebar expand + bell + ask-lead buttons when the sidebar is collapsed. */
+@media (min-width: 821px) {
+  .sidebar-collapsed .task-band-inner {
+    padding-left: 132px;
+  }
+}
+
+@media (min-width: 821px) and (pointer: coarse) {
+  .sidebar-collapsed .task-band-inner {
+    padding-left: 160px;
+  }
+}
+
+/* When the sticky bar is narrow (phones or desktop with side panel open), collapse Files & Project settings
+   to compact icon buttons while keeping Ask lead labelled; below 360px collapse all three to icons. */
+@container (max-width: 560px) {
+  .task-band-actions .task-files .task-band-btn-label,
+  .task-band-actions .task-adjust .task-band-btn-label {
+    display: none;
+  }
+
+  .task-band-actions .task-files,
+  .task-band-actions .task-adjust {
+    padding: 0 9px;
+    justify-content: center;
+  }
+}
+
+@container (max-width: 360px) {
+  .task-band-actions .task-band-btn-label {
+    display: none;
+  }
+
+  .task-band-actions .task-ask-lead-btn,
+  .task-band-actions .task-files,
+  .task-band-actions .task-adjust {
+    padding: 0 9px;
+    justify-content: center;
+  }
+
+  .task-band-actions {
+    gap: 4px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .task-band-inner {
+    transition: none;
+  }
 }
 
 .task-kicker {
@@ -193,6 +314,10 @@ a.group-board {
   justify-content: space-between;
   flex-wrap: wrap;
   gap: 4px 12px;
+}
+
+.project-progress-head.is-phase {
+  justify-content: flex-start;
 }
 
 .project-progress-head h2,
@@ -480,7 +605,43 @@ a.group-board {
   min-width: 0;
 }
 
-.project-pending-head,
+.project-pending-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 12px;
+}
+
+.project-pending-head-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+}
+
+.ghost.project-pending-prioritize {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: left;
+  border-radius: 16px;
+  color: color-mix(in srgb, var(--info) 88%, var(--text));
+  border-color: color-mix(in srgb, var(--info) 42%, var(--border));
+  background: color-mix(in srgb, var(--info) 9%, var(--bg));
+  font-weight: 500;
+}
+
+@media (hover: hover) {
+  .ghost.project-pending-prioritize:hover:not(:disabled) {
+    border-color: color-mix(in srgb, var(--info) 68%, var(--border));
+    background: color-mix(in srgb, var(--info) 15%, var(--bg));
+  }
+}
+
 .project-pending-meta,
 .project-pending-actions {
   display: flex;
@@ -513,8 +674,24 @@ a.group-board {
   padding: 6px 12px;
 }
 
+.project-pending li.project-pending-highlight {
+  border-inline-start-color: var(--info);
+  background: color-mix(in srgb, var(--info) 12%, transparent);
+  border-radius: 8px;
+  box-shadow: inset 0 0 0 1.5px var(--info);
+  scroll-margin: 24px;
+}
+
 .project-pending-meta {
   overflow-wrap: anywhere;
+}
+
+.project-pending-ledger-head {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
 }
 
 .project-pending-items {
@@ -552,12 +729,38 @@ a.group-board {
   }
 }
 
+.task-goal-box {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
 .task-goal-text {
   margin: 0;
   min-width: 0;
   line-height: 1.75;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+}
+
+.task-goal-text.task-goal-folded {
+  max-height: var(--goal-cut, calc(5 * 1.75em));
+  overflow: hidden;
+  mask-image: linear-gradient(to bottom, #000 calc(100% - 48px), transparent);
+}
+
+.task-goal-box > .task-goal-toggle {
+  align-self: flex-start;
+  margin: 4px 0 0;
+}
+
+@media (pointer: coarse) {
+  .task-goal-box > .task-goal-toggle {
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
+    padding: 0;
+  }
 }
 
 .task-goal-label {
@@ -570,6 +773,12 @@ a.group-board {
   display: flex;
   flex-direction: column;
   gap: 8px;
+  border-radius: 10px;
+}
+
+.task-composer.dragging {
+  outline: 2px dashed var(--accent, var(--info));
+  outline-offset: 4px;
 }
 
 .task-composer textarea {
@@ -583,6 +792,33 @@ a.group-board {
   align-items: center;
   justify-content: flex-end;
   gap: 8px;
+}
+
+.task-form-actions.task-composer-actions-ask {
+  justify-content: space-between;
+}
+
+.task-composer-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+}
+
+.task-composer .mic-button {
+  position: relative;
+}
+
+.task-message-attachments {
+  margin-top: 2px;
+}
+
+.task-message-attachments .msg-attachments {
+  margin-bottom: 4px;
+}
+
+.task-message-attachments .msg-images > a {
+  max-width: min(260px, 100%);
 }
 
 .task-section {
@@ -951,6 +1187,7 @@ a.task-new-chat:hover {
   margin-inline: -12px;
   padding-inline: 12px;
   overflow-y: auto;
+  overflow-x: hidden;
 }
 
 .task-card {
@@ -1247,6 +1484,7 @@ a.task-new-chat:hover {
 .task-message-results {
   max-height: min(65vh, 36rem);
   overflow-y: auto;
+  overflow-x: hidden;
   border: 1px solid var(--border);
   border-radius: 12px;
   scroll-padding: 8px;
@@ -1361,17 +1599,52 @@ a.task-new-chat:hover {
   .project-messages .small-button,
   .task-message-search input,
   .task-message-search select,
-  .task-message-result {
+  .task-message-result,
+  .task-message-ask-link,
+  .project-ask-route-head .task-inline-link,
+  .project-ask-route-actions .small-button,
+  .task-composer .task-form-actions button {
     min-height: 44px;
+  }
+
+  .project-ask-route-actions .small-button {
+    padding-block: 8px;
+    border-radius: 22px;
   }
 }
 
-.task-composer-empty {
-  margin: 0;
+.task-message-ask-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+  margin-top: 2px;
+}
+
+.task-message-ask-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.task-message-ask-link {
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.task-message-ask-link.active {
+  font-weight: 600;
+}
+
+.task-message-ask-turns {
+  color: var(--muted);
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
 }
 
 .task-composer-to {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
 }
@@ -1382,9 +1655,126 @@ a.task-new-chat:hover {
 }
 
 .task-composer-to select {
-  flex: 1 1 auto;
+  flex: 1 1 14rem;
   min-width: 0;
-  max-width: 24rem;
+  max-width: 100%;
+}
+
+@media (min-width: 600px) {
+  .task-composer-to select {
+    max-width: 24rem;
+  }
+}
+
+.task-composer-hint {
+  margin: 0;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.task-composer-hint.warn {
+  color: var(--warn);
+  background: color-mix(in srgb, var(--warn) 10%, transparent);
+  border: 1px solid color-mix(in srgb, var(--warn) 32%, var(--border));
+  border-radius: 10px;
+  padding: 8px 10px;
+}
+
+.project-ask-typing {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.project-ask-routes {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 4px;
+  padding-top: 10px;
+  border-top: 1px dashed var(--border);
+  min-width: 0;
+  max-width: 100%;
+}
+
+.project-ask-routes-title {
+  margin: 0;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.project-ask-route-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.project-ask-route-item {
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface);
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.project-ask-route-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px 10px;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.project-ask-route-gone {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.project-ask-route-reason {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.project-ask-followup {
+  margin: 0;
+  padding: 6px 10px;
+  border-left: 2px solid var(--border);
+  color: var(--muted);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.project-ask-route-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  max-width: 100%;
+}
+
+/* Route & adjustment buttons can embed arbitrary task titles: wrap cleanly inside the card
+   with a half-line border radius (pill on one line, rounded box when wrapped; design language §4). */
+.project-ask-route-actions .small-button {
+  max-width: 100%;
+  min-width: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: left;
+  line-height: 1.35;
+  border-radius: 14px;
 }
 
 /* A reply's task card: what its blocks did, under its text. */
@@ -1398,6 +1788,8 @@ a.task-new-chat:hover {
   flex-direction: column;
   gap: 4px;
   font-size: 14px;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .task-part-head {
@@ -1467,52 +1859,29 @@ a.task-badge span {
   white-space: nowrap;
 }
 
-/* Where the menu button floats (820 and narrower, as in styles.css): the band under it, of the page's
-   colour from edge to edge and as high as the button with its margins, so that nothing scrolls beneath
-   the button; its words in the middle of the button's height, beside it. */
+/* Where the menu button floats (820 and narrower, as in styles.css): the band under it is always opaque
+   from edge to edge so nothing scrolls beneath the button; its words sit vertically centered beside it. */
 @media (max-width: 820px) {
   .task-band {
-    position: sticky;
-    top: 0;
-    z-index: 5;
-    display: flex;
-    align-items: center;
-    gap: 12px;
-    height: 56px;
-    margin-bottom: -56px;
-    padding: 0 16px 0 56px;
     background: var(--bg);
+    pointer-events: auto;
   }
 
-  .task-page {
-    scroll-padding-top: 64px;
-  }
-
-  .task-page.has-plan-banner {
-    scroll-padding-top: calc(64px + var(--task-plan-banner-h, 0px));
+  .task-band-inner {
+    max-width: none;
+    padding: 0 16px 0 56px;
   }
 
   .task-band.scrolled,
   .task-band.named {
     box-shadow: 0 1px 0 var(--border);
   }
+}
 
-  .task-band > * {
-    opacity: 0;
-    transition: opacity 0.15s ease;
-  }
-
-  .task-band.named > * {
-    opacity: 1;
-  }
-
-  .task-band-name {
-    flex: 1 1 auto;
-    min-width: 0;
-    font-weight: 600;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+@media (max-width: 360px) {
+  .task-band-inner {
+    padding: 0 12px 0 56px;
+    gap: 6px;
   }
 }
 
@@ -1535,7 +1904,8 @@ a.task-badge span {
   }
 
   .task-board .task-thread-more,
-  .task-map-drawer .task-thread-more {
+  .task-map-drawer .task-thread-more,
+  .task-map-fs-aside .task-thread-more {
     width: 44px;
     height: 44px;
   }
@@ -1701,10 +2071,16 @@ a.task-badge span {
   padding: 12px 4px 8px;
 }
 
-/* Stay clear of the floating sidebar expand + bell buttons when collapsed on mid-width desktops. */
-@media (min-width: 821px) and (max-width: 1140px) {
+/* Once scrolled past the header on desktop, dock cleanly beneath the 56px sticky project top bar. */
+.task-page.band-named .task-plan-sticky {
+  top: 56px;
+  padding-top: 8px;
+}
+
+/* Stay clear of the floating sidebar expand + bell + ask-lead buttons when collapsed on mid-width desktops. */
+@media (min-width: 821px) and (max-width: 1220px) {
   .sidebar-collapsed .task-plan-sticky {
-    top: 52px;
+    top: 56px;
   }
 
   .sidebar-collapsed .task-page.has-plan-banner {
@@ -1998,25 +2374,193 @@ a.task-badge span {
   }
 }
 
-/* The board's head: its kind on the left, the project's Files at the right. */
+/* The board's head: its kind on the left, Ask lead / Files / Project settings at the right. */
 .task-head-top {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
+  gap: 8px 12px;
 }
 
 .task-head-actions {
   display: flex;
+  flex-wrap: nowrap;
   align-items: center;
   gap: 6px;
+  max-width: 100%;
+  min-width: 0;
 }
 
+.task-head-actions .small-button {
+  min-width: 0;
+  flex: 0 1 auto;
+}
+
+.task-head-actions .small-button svg {
+  flex: none;
+}
+
+.task-head-actions .task-ask-lead-btn {
+  flex-shrink: 0;
+}
+
+.task-ask-lead-btn,
 .task-files,
 .task-adjust {
   display: inline-flex;
   align-items: center;
   gap: 6px;
+  white-space: nowrap;
+}
+
+/* Visually distinct info-tinted accent on the project page's Ask lead button (header & sticky bar)
+   so it stands out immediately beside neutral Files and Project settings buttons (design §10.8). */
+.ghost.task-ask-lead-btn {
+  color: color-mix(in srgb, var(--info) 88%, var(--text));
+  border-color: color-mix(in srgb, var(--info) 48%, var(--border));
+  background: color-mix(in srgb, var(--info) 11%, var(--bg));
+  font-weight: 600;
+}
+
+@media (hover: hover) {
+  .ghost.task-ask-lead-btn:hover:not(:disabled) {
+    border-color: color-mix(in srgb, var(--info) 75%, var(--border));
+    background: color-mix(in srgb, var(--info) 18%, var(--bg));
+  }
+}
+
+.ghost.task-ask-lead-btn:focus-visible {
+  outline: 2px solid var(--info);
+  outline-offset: 2px;
+}
+
+.ghost.task-ask-lead-btn.active {
+  border-color: var(--info);
+  background: color-mix(in srgb, var(--info) 20%, var(--bg));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--info) 35%, transparent);
+}
+
+.ghost.task-ask-lead-btn.unread {
+  border-color: color-mix(in srgb, var(--info) 65%, var(--border));
+  font-weight: 650;
+}
+
+.task-ask-btn-dot {
+  flex: none;
+}
+
+.project-progress-ask-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.project-progress-diagnose {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 13px;
+  color: color-mix(in srgb, var(--info) 88%, var(--text));
+  font-weight: 500;
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: left;
+  border-radius: 16px;
+}
+
+/* Right-hand Ask-the-Project side panel header actions & history switcher bar.
+   Header layout, uniform 28px control height, and >= 44px ::after touch reach inherit from
+   .side-follow-up-head / .side-follow-up-head-actions in styles.css. */
+.project-ask-new-btn {
+  gap: 4px;
+}
+
+.project-ask-history {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 24px 8px 14px;
+  border-bottom: 1px solid var(--border);
+  overflow-x: auto;
+  scrollbar-width: none;
+  overscroll-behavior-x: contain;
+  flex-shrink: 0;
+  -webkit-mask-image: linear-gradient(to right, #000 0, #000 calc(100% - 20px), transparent 100%);
+  mask-image: linear-gradient(to right, #000 0, #000 calc(100% - 20px), transparent 100%);
+}
+
+.project-ask-history::-webkit-scrollbar {
+  display: none;
+}
+
+.project-ask-history-pill {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-start;
+  text-align: left;
+  gap: 5px;
+  max-width: 13rem;
+  height: 30px;
+  padding: 0 10px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  font-size: 12.5px;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    border-color 140ms ease,
+    background-color 140ms ease;
+}
+
+@media (hover: hover) {
+  .project-ask-history-pill:hover:not(.active) {
+    border-color: color-mix(in srgb, var(--text) 30%, var(--border));
+    background: var(--surface-2);
+  }
+}
+
+.project-ask-history-pill:focus-visible {
+  outline: 2px solid var(--info);
+  outline-offset: 2px;
+}
+
+.project-ask-history-pill.active {
+  border-color: color-mix(in srgb, var(--text) 38%, var(--border));
+  background: var(--bg);
+  font-weight: 600;
+}
+
+.project-ask-history-pill.unread {
+  font-weight: 600;
+}
+
+.project-ask-pill-dot {
+  flex: none;
+}
+
+.project-ask-pill-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+
+.project-ask-pill-turns {
+  flex: none;
+  color: var(--muted);
+  font-size: 11.5px;
+}
+
+.project-ask-welcome {
+  padding: 4px 2px;
 }
 
 /* The project's folder, under its goal: a path breaks anywhere rather than run off. */
@@ -2028,10 +2572,51 @@ a.task-badge span {
   overflow-wrap: anywhere;
 }
 
-@media (hover: none) {
+@media (hover: none), (pointer: coarse) {
+  .task-ask-lead-btn,
   .task-files,
-  .task-adjust {
+  .task-adjust,
+  .project-pending-prioritize,
+  .project-progress-diagnose,
+  .project-ask-history-pill {
     min-height: 44px;
+  }
+
+  .project-pending-prioritize,
+  .project-progress-diagnose {
+    padding-block: 8px;
+    border-radius: 22px;
+  }
+
+  .task-band-actions .task-ask-lead-btn,
+  .task-band-actions .task-files,
+  .task-band-actions .task-adjust {
+    min-width: 44px;
+    min-height: 44px;
+  }
+}
+
+@media (max-width: 420px) {
+  .task-head-actions {
+    gap: 5px;
+  }
+
+  .task-head-actions .small-button {
+    padding: 0 9px;
+    gap: 4px;
+    font-size: 12.5px;
+  }
+}
+
+@media (max-width: 360px) {
+  .task-head-actions {
+    gap: 4px;
+  }
+
+  .task-head-actions .small-button {
+    padding: 0 7px;
+    gap: 4px;
+    font-size: 12px;
   }
 }
 
@@ -2195,7 +2780,8 @@ a.task-badge span {
   }
 
   .task-new-card input,
-  .task-message-search > input {
+  .task-message-search > input,
+  .task-message-sort {
     grid-column: 1 / -1;
   }
 
@@ -2224,7 +2810,8 @@ a.task-badge span {
   }
 
   .task-board :is(input:not([type='checkbox']), textarea, select),
-  .task-map-drawer :is(input:not([type='checkbox']), textarea, select) {
+  .task-map-drawer :is(input:not([type='checkbox']), textarea, select),
+  .task-map-fs-aside :is(input:not([type='checkbox']), textarea, select) {
     font-size: 16px;
   }
 
@@ -2547,6 +3134,181 @@ a.task-badge span {
   min-width: 0;
 }
 
+/* Unified toolbar above the map:
+   - Desktop (> 600px): Map/List + status filter on the left, density + zoom/fit + expand on the right (1 row on 1280px).
+   - Phone (<= 600px): 3 flush edge-to-edge grid rows (View+Expand / full-width Filter / Density+Zoom) so controls never staircase. */
+.task-map-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.task-map-slot-views {
+  flex: none;
+  max-width: 100%;
+}
+
+.segmented.task-map-filter,
+.segmented.task-map-density {
+  max-width: 100%;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scrollbar-width: none;
+}
+
+.segmented.task-map-density {
+  margin-inline-start: auto;
+}
+
+.segmented.task-map-filter button,
+.segmented.task-map-density button,
+.task-map-slot-views .segmented.task-views button {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-height: 28px;
+  padding: 4px 10px;
+}
+
+.task-map-filter-count {
+  font-size: 11px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  opacity: 0.78;
+}
+
+.task-map-zoom {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px;
+  border-radius: 10px;
+  background: var(--surface);
+  max-width: 100%;
+}
+
+.task-map-zoom .small-button {
+  min-height: 28px;
+  height: 28px;
+  border-color: transparent;
+  border-radius: 8px;
+  background: transparent;
+}
+
+@media (hover: hover) {
+  .task-map-zoom .small-button:not(:disabled):hover {
+    background: var(--bg);
+    border-color: var(--border);
+  }
+}
+
+.task-map-zoom .task-map-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 28px;
+  padding: 0;
+}
+
+.task-map-zoom .task-map-icon-btn svg,
+.task-map-fit-btn svg,
+.task-map-expand-btn svg {
+  flex: none;
+}
+
+.task-map-zoom .task-map-zoom-pct {
+  min-width: 44px;
+  padding: 0 5px;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  justify-content: center;
+}
+
+.task-map-zoom .task-map-fit-btn {
+  padding: 0 8px;
+}
+
+.task-map-fit-btn,
+.task-map-expand-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  white-space: nowrap;
+}
+
+.task-map-expand-btn {
+  min-height: 34px;
+  padding-inline: 11px;
+  border-radius: 10px;
+}
+
+/* Inline banner shown while isolating one task's upstream + downstream lineage. */
+.task-map-focus-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  padding: 8px 12px;
+  border: 1px solid color-mix(in srgb, var(--info) 35%, var(--border));
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--info) 7%, var(--surface));
+  min-width: 0;
+}
+
+.task-map-focus-text {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 10px;
+  min-width: 0;
+  font-size: 13px;
+}
+
+.task-map-focus-text strong {
+  overflow-wrap: anywhere;
+}
+
+.task-map-focus-actions {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.task-map-filter-empty {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface);
+}
+
+.task-map-filter-empty .task-empty {
+  margin: 0;
+}
+
+/* Lineage summary and one-click isolation inside the task details drawer/pane. */
+.task-map-details-lineage {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface);
+}
+
 /*
  * The map as a desktop shows it, on every screen: its columns side by side, in a box as wide as the page and at
  * most --task-map-height high, past which it scrolls inside that box (sideways too; never the page). A side past
@@ -2564,10 +3326,50 @@ a.task-badge span {
   }
 }
 
+.task-map-frame.expanded {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
 .task-map-view {
   max-height: var(--task-map-height);
   overflow: auto;
   overscroll-behavior-x: contain;
+}
+
+.task-map-frame.expanded .task-map-view {
+  flex: 1 1 auto;
+  height: 100%;
+  max-height: none;
+}
+
+.task-map-view.pannable {
+  cursor: grab;
+}
+
+.task-map-view.panning {
+  cursor: grabbing;
+  user-select: none;
+}
+
+/* Wrapper sizing the scaled map cleanly so native scrollbars and centering match the zoomed dimensions. */
+.task-map-stage {
+  min-width: 100%;
+  width: fit-content;
+}
+
+.task-map-stage.scaled {
+  min-width: 0;
+  margin-inline: auto;
+  /* Clip unscaled layout box of transformed child so native scrollWidth/scrollHeight match the scaled visual size. */
+  overflow: hidden;
+}
+
+.task-map-stage.scaled > .task-map {
+  width: max-content;
+  min-width: 0;
 }
 
 .task-map-more {
@@ -2624,6 +3426,10 @@ a.task-badge span {
   padding: 4px;
 }
 
+.task-map.compact {
+  column-gap: 44px;
+}
+
 .task-map-layer {
   position: relative;
   z-index: 1;
@@ -2631,6 +3437,10 @@ a.task-badge span {
   flex-direction: column;
   gap: 16px;
   min-width: 0;
+}
+
+.task-map.compact .task-map-layer {
+  gap: 14px;
 }
 
 .task-map-lines {
@@ -2644,7 +3454,7 @@ a.task-badge span {
   pointer-events: none;
 }
 
-/* A task: its state and title (three lines at most), then its members and its state in words. */
+/* A task: its state and title (three lines at most, two in compact density), then its members and its state in words. */
 .task-map-node {
   display: flex;
   flex-direction: column;
@@ -2667,6 +3477,15 @@ a.task-badge span {
     box-shadow 150ms;
 }
 
+.task-map-node.compact {
+  gap: 5px;
+  padding: 9px 11px;
+}
+
+.task-map.semantic-compact .task-map-node-title {
+  font-size: 15px;
+}
+
 @media (hover: hover) {
   .task-map-node:hover {
     border-color: color-mix(in srgb, var(--text) 35%, var(--border));
@@ -2678,8 +3497,14 @@ a.task-badge span {
   box-shadow: inset 0 0 0 1px var(--info);
 }
 
+/* Extended upstream/downstream lineage nodes (2-hop+): clearly visible while letting direct neighbors stand out most. */
+.task-map-node.chain {
+  border-color: color-mix(in srgb, var(--info) 42%, var(--border));
+  opacity: 0.88;
+}
+
 .task-map-node.dim {
-  opacity: 0.45;
+  opacity: 0.28;
 }
 
 .task-map-node-title {
@@ -2702,6 +3527,10 @@ a.task-badge span {
   -webkit-line-clamp: 3;
   overflow: hidden;
   overflow-wrap: anywhere;
+}
+
+.task-map-node.compact .task-map-node-name {
+  -webkit-line-clamp: 2;
 }
 
 .task-map-node-foot {
@@ -2760,8 +3589,16 @@ a.task-badge span {
   fill: var(--info);
 }
 
+.task-map-line.chain .task-map-path {
+  stroke: color-mix(in srgb, var(--info) 65%, var(--muted));
+}
+
+.task-map-line.chain .task-map-arrow {
+  fill: color-mix(in srgb, var(--info) 65%, var(--muted));
+}
+
 .task-map-line.off {
-  opacity: 0.35;
+  opacity: 0.22;
 }
 
 /* What the lines say, with a piece of each. */
@@ -2971,11 +3808,296 @@ a.task-badge span {
   transition: text-decoration-color 140ms ease;
 }
 
+/* Expanded fullscreen task map overlay: full-viewport canvas with a non-blocking side-by-side details pane on > 820px. */
+.task-map-fs-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 48;
+  display: flex;
+  background: var(--bg);
+}
+
+.task-map-fullscreen {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  background: var(--bg);
+  outline: none;
+}
+
+.drawer-head.task-map-fs-head {
+  flex: none;
+  gap: 12px;
+  padding: 12px 16px 12px 20px;
+  border-bottom: 1px solid var(--border);
+}
+
+.drawer-head.task-map-fs-head h2 {
+  margin: 0;
+  min-width: 0;
+  font-size: 16px;
+  line-height: 24px;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.task-map-fs-body {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+}
+
+.task-map-fs-main {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 14px 20px max(16px, env(safe-area-inset-bottom));
+  overflow-x: hidden;
+  overflow-y: auto;
+}
+
+.task-map-fs-aside {
+  flex: none;
+  width: min(440px, 38vw);
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  border-left: 1px solid var(--border);
+  background: var(--bg);
+}
+
+.task-map-fs-aside .drawer-head h3 {
+  margin: 0;
+  min-width: 0;
+  font-size: 15px;
+  line-height: 24px;
+  font-weight: 600;
+}
+
+/* Tablets / medium windows (601px-960px): balanced two-row grid so Expand never orphans onto a third row. */
+@media (min-width: 601px) and (max-width: 960px) {
+  .task-map-toolbar:not(.view-only):not(.in-fullscreen) {
+    display: grid;
+    grid-template-columns: auto auto minmax(0, 1fr);
+    align-items: center;
+    gap: 8px;
+  }
+
+  .task-map-toolbar:not(.view-only):not(.in-fullscreen) .task-map-slot-views {
+    grid-column: 1;
+    grid-row: 1;
+  }
+
+  .task-map-toolbar:not(.view-only):not(.in-fullscreen) .segmented.task-map-filter {
+    grid-column: 2;
+    grid-row: 1;
+  }
+
+  .task-map-toolbar:not(.view-only):not(.in-fullscreen) .task-map-expand-btn {
+    grid-column: 3;
+    grid-row: 1;
+    justify-self: end;
+  }
+
+  .task-map-toolbar:not(.view-only):not(.in-fullscreen) .segmented.task-map-density {
+    grid-column: 1;
+    grid-row: 2;
+    margin-inline-start: 0;
+    justify-self: start;
+  }
+
+  .task-map-toolbar:not(.view-only):not(.in-fullscreen) .task-map-zoom {
+    grid-column: 2 / -1;
+    grid-row: 2;
+    justify-self: end;
+  }
+}
+
+@media (max-width: 600px) {
+  .task-map-wrap {
+    gap: 10px;
+  }
+
+  /* Phones (<= 600px): strictly 2 flush rows so controls stay compact above the map.
+     - Inline Row 1: Map/List (left) + Compact/Detailed + Fit/Reset + Expand icons (right).
+     - Inline Row 2: Full-width status quick filter.
+     - Fullscreen: Row 1 full-width filter, Row 2 Compact/Detailed + full zoom controls. */
+  .task-map-toolbar:not(.view-only) {
+    display: grid;
+    grid-template-columns: auto 1fr auto auto;
+    align-items: center;
+    gap: 8px 6px;
+  }
+
+  .task-map-toolbar:not(.view-only):not(.in-fullscreen) .task-map-slot-views {
+    grid-column: 1;
+    grid-row: 1;
+  }
+
+  .task-map-slot-views .segmented.task-views button {
+    min-width: 0;
+    padding: 4px 10px;
+  }
+
+  .task-map-toolbar:not(.view-only):not(.in-fullscreen) .segmented.task-map-density {
+    grid-column: 2;
+    grid-row: 1;
+    margin-inline-start: auto;
+    justify-self: end;
+  }
+
+  .task-map-toolbar:not(.view-only):not(.in-fullscreen) .segmented.task-map-density button {
+    padding-inline: 8px;
+  }
+
+  .task-map-toolbar:not(.view-only):not(.in-fullscreen) .task-map-zoom {
+    grid-column: 3;
+    grid-row: 1;
+    padding: 0;
+    background: transparent;
+  }
+
+  /* Inline phone view keeps a single 1-tap Fit / Reset button; full steppers live inside Fullscreen. */
+  .task-map-toolbar:not(.view-only):not(.in-fullscreen) .task-map-zoom .task-map-icon-btn,
+  .task-map-toolbar:not(.view-only):not(.in-fullscreen) .task-map-fit-label,
+  .task-map-toolbar:not(.view-only):not(.in-fullscreen) .task-map-expand-label {
+    display: none;
+  }
+
+  .task-map-toolbar:not(.view-only):not(.in-fullscreen):not(.is-zoomed) .task-map-zoom .task-map-zoom-pct {
+    display: none;
+  }
+
+  .task-map-toolbar:not(.view-only):not(.in-fullscreen).is-zoomed .task-map-zoom .task-map-fit-btn {
+    display: none;
+  }
+
+  .task-map-toolbar:not(.view-only):not(.in-fullscreen) .task-map-zoom .task-map-fit-btn,
+  .task-map-toolbar:not(.view-only):not(.in-fullscreen) .task-map-zoom .task-map-zoom-pct,
+  .task-map-toolbar:not(.view-only):not(.in-fullscreen) .task-map-expand-btn {
+    min-width: 44px;
+    padding: 0;
+    justify-content: center;
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    background: var(--surface);
+  }
+
+  .task-map-toolbar:not(.view-only):not(.in-fullscreen) .task-map-zoom .task-map-zoom-pct.active {
+    padding-inline: 6px;
+    border-color: var(--info);
+    color: var(--info);
+    font-weight: 600;
+  }
+
+  .task-map-toolbar:not(.view-only):not(.in-fullscreen) .task-map-expand-btn {
+    grid-column: 4;
+    grid-row: 1;
+    justify-self: end;
+  }
+
+  .task-map-toolbar:not(.view-only) .segmented.task-map-filter {
+    grid-column: 1 / -1;
+    grid-row: 2;
+    width: 100%;
+  }
+
+  .task-map-toolbar:not(.view-only) .segmented.task-map-filter button {
+    flex: 1 0 auto;
+  }
+
+  /* Fullscreen on phones: Row 1 full-width filter, Row 2 density + full zoom controls. */
+  .task-map-toolbar.in-fullscreen {
+    grid-template-columns: auto minmax(0, 1fr);
+  }
+
+  .task-map-toolbar.in-fullscreen .segmented.task-map-filter {
+    grid-column: 1 / -1;
+    grid-row: 1;
+  }
+
+  .task-map-toolbar.in-fullscreen .segmented.task-map-density {
+    grid-column: 1;
+    grid-row: 2;
+    margin-inline-start: 0;
+  }
+
+  .task-map-toolbar.in-fullscreen .task-map-zoom {
+    grid-column: 2;
+    grid-row: 2;
+    justify-self: end;
+    overflow-x: auto;
+    overscroll-behavior-x: contain;
+    scrollbar-width: none;
+  }
+
+  .task-map-fs-main {
+    padding: 12px 12px max(14px, env(safe-area-inset-bottom));
+  }
+
+  .drawer-head.task-map-fs-head {
+    padding: 12px 12px 12px 16px;
+  }
+}
+
+/* Narrowest phones (<= 360px, e.g. 320px): keep strictly 2 rows with tighter segmented padding so Fit & Expand stay 44px wide without clipping or overflow. */
+@media (max-width: 360px) {
+  .task-map-toolbar:not(.view-only):not(.in-fullscreen) {
+    gap: 8px 4px;
+  }
+
+  .task-map-toolbar:not(.view-only):not(.in-fullscreen) .segmented.task-views,
+  .task-map-toolbar:not(.view-only):not(.in-fullscreen) .segmented.task-map-density {
+    padding: 3px 2px;
+  }
+
+  .task-map-slot-views .segmented.task-views button,
+  .task-map-toolbar:not(.view-only):not(.in-fullscreen) .segmented.task-map-density button {
+    padding-inline: 4px;
+    font-size: 11px;
+  }
+
+  .task-map-toolbar:not(.view-only):not(.in-fullscreen) .task-map-zoom .task-map-zoom-pct.active {
+    padding-inline: 4px;
+    font-size: 12px;
+  }
+}
+
 /* Touch: 44 to tap. */
 @media (pointer: coarse) {
   .segmented.task-views button,
+  .task-map-slot-views .segmented.task-views button,
+  .segmented.task-map-filter button,
+  .segmented.task-map-density button,
+  .task-map-zoom .small-button,
+  .task-map-focus-actions .small-button,
+  .task-map-details-lineage .small-button,
+  .task-map-filter-empty .small-button,
   .task-map-goto {
     min-height: 44px;
+    height: auto;
+  }
+
+  .task-map-expand-btn,
+  .task-map-toolbar:not(.view-only):not(.in-fullscreen) .task-map-zoom .task-map-fit-btn,
+  .task-map-toolbar:not(.view-only):not(.in-fullscreen) .task-map-zoom .task-map-zoom-pct {
+    min-height: 50px;
+    height: auto;
+  }
+
+  .task-map-zoom .task-map-icon-btn {
+    min-width: 44px;
+    width: 44px;
   }
 
   .task-map-relations ul {

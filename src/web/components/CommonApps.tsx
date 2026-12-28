@@ -1,6 +1,7 @@
 import { type ReactNode, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import {
   type ConnectorsView,
+  type McpServerView,
   type OAuthView,
   type ObsidianVault,
   type RelayToolGroup,
@@ -32,6 +33,7 @@ export function CommonApps({
   accountSettings,
   connectors,
   relayAccess,
+  mcpAccess,
   browserSettings,
   hostedAccounts,
   activeApps,
@@ -43,6 +45,7 @@ export function CommonApps({
   accountSettings: (kind: 'mail' | 'calendar') => ReactNode;
   connectors: ConnectorsView | null;
   relayAccess: (group: RelayToolGroup) => ReactNode;
+  mcpAccess?: (server: McpServerView) => ReactNode;
   browserSettings: ReactNode;
   hostedAccounts: HostedAccounts;
   activeApps: boolean;
@@ -174,6 +177,7 @@ export function CommonApps({
               }
             >
               {signIn}
+              {server?.oauth && mcpAccess?.(server)}
             </AppRow>
           );
         })}

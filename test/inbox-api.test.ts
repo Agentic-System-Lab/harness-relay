@@ -1,7 +1,7 @@
 import { mkdtempSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AUTH_KEY_HEADER } from '../src/shared/auth';
 import type { Conversation, InboxItem, InboxSummary } from '../src/shared/types';
 
@@ -157,5 +157,109 @@ describe('/api/notifications', () => {
     expect(readRes.status).toBe(200);
     expect(await readRes.json()).toEqual({ read: 1 });
     expect(await get<InboxSummary>('/api/notifications/summary')).toEqual({ unread: 3, unreadIn: ['c1', 'c2'], newest: 'p1' });
+  });
+
+  it('includes attentionCount and suggestionsCount in summary, keeping seen waiting suggestions countable until answered', async () => {
+    store.clearNotifications();
+    expect(await get<InboxSummary>('/api/notifications/summary')).toEqual({ unread: 0, unreadIn: [] });
+
+    // Create a project with a pending ledger entry and a pending to-user message -> attentionCount = 2.
+    store.createGroup({ id: 'g-attn', name: 'Ops' });
+    store.setTaskGroup('g-attn', true, 'Keep ops clean');
+    store.saveProjectLedgerEntry({
+      id: 'pl-1',
+      groupId: 'g-attn',
+      category: 'decision',
+      text: 'Pin release channel',
+      state: 'pending',
+      author: { kind: 'agent', name: 'Claude', provider: 'claude' },
+      createdAt: 10,
+      updatedAt: 10,
+    });
+    store.addTaskMessage('g-attn', {
+      from: { threadId: 'c1', title: 'First', name: 'Claude' },
+      toUser: true,
+      text: 'Please review rollout timing',
+    });
+
+    // Enable suggestions and add 2 waiting suggestions (1 unread, 1 already read).
+    const settingsRes = await send('PUT', '/api/suggestions/settings', { enabled: true });
+    expect(settingsRes.status).toBe(200);
+    store.saveSuggestion({
+      id: 's1',
+      topic: 'Cache CI artifacts',
+      why: 'Faster runs',
+      prompt: 'Analyze CI caching',
+      sources: [{ kind: 'chat', conversationId: 'c1', title: 'First' }],
+      state: 'waiting',
+      createdAt: 20,
+      read: false,
+    });
+    store.saveSuggestion({
+      id: 's2',
+      topic: 'Audit SQLite indexes',
+      why: 'Faster queries',
+      prompt: 'Audit indexes',
+      sources: [{ kind: 'chat', conversationId: 'c2', title: 'Second' }],
+      state: 'waiting',
+      createdAt: 19,
+      read: false,
+    });
+    store.readSuggestions(['s2'], 25);
+
+    const summary = await get<InboxSummary>('/api/notifications/summary');
+    expect(summary.unread).toBe(0);
+    expect(summary.attentionCount).toBe(2);
+    expect(summary.suggestionsCount).toBe(2);
+    expect(summary.suggestions).toEqual({ unread: 1, newest: 's1', topic: 'Cache CI artifacts' });
+
+    // Marking the remaining suggestion read clears `suggestions` (no repeat alert) while keeping `suggestionsCount: 2`.
+    const markRes = await send('POST', '/api/suggestions/read', { ids: ['s1'] });
+    expect(markRes.status).toBe(200);
+    const afterSeen = await get<InboxSummary>('/api/notifications/summary');
+    expect(afterSeen.suggestions).toBeUndefined();
+    expect(afterSeen.suggestionsCount).toBe(2);
+    expect(afterSeen.attentionCount).toBe(2);
+
+    // Declining both suggestions drops suggestionsCount to omitted (0).
+    expect((await send('POST', '/api/suggestions/s1/decline', {})).status).toBe(200);
+    expect((await send('POST', '/api/suggestions/s2/decline', {})).status).toBe(200);
+    const afterDecline = await get<InboxSummary>('/api/notifications/summary');
+    expect(afterDecline.suggestionsCount).toBeUndefined();
+    expect(afterDecline.attentionCount).toBe(2);
+  });
+
+  it('reports full un-truncated attentionCount when >50 attention items exist and avoids full taskBoard/usage flushes on summary poll', async () => {
+    store.clearNotifications();
+    store.createGroup({ id: 'g-many', name: 'Scale' });
+    store.setTaskGroup('g-many', true, 'Handle large queue');
+    for (let i = 0; i < 55; i++) {
+      store.saveProjectLedgerEntry({
+        id: `pl-${i}`,
+        groupId: 'g-many',
+        category: 'decision',
+        text: `Pending decision ${i}`,
+        state: 'pending',
+        author: { kind: 'agent', name: 'Claude', provider: 'claude' },
+        createdAt: 100 + i,
+        updatedAt: 100 + i,
+      });
+    }
+
+    const fullBoardSpy = vi.spyOn(store, 'taskBoard');
+    const usageSpy = vi.spyOn(store, 'projectUsage');
+    try {
+      const digest = await get<{ items: unknown[]; truncated: number }>('/api/attention');
+      expect(digest.items).toHaveLength(50);
+      expect(digest.truncated).toBe(5);
+
+      const summary = await get<InboxSummary>('/api/notifications/summary');
+      expect(summary.attentionCount).toBe(55);
+      expect(fullBoardSpy).not.toHaveBeenCalled();
+      expect(usageSpy).not.toHaveBeenCalled();
+    } finally {
+      fullBoardSpy.mockRestore();
+      usageSpy.mockRestore();
+    }
   });
 });

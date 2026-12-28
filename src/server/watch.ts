@@ -1,3 +1,4 @@
+import { watch as fsWatch, type FSWatcher } from 'node:fs';
 import { lstat, readdir } from 'node:fs/promises';
 import { join, sep } from 'node:path';
 import { triggerKey } from '../shared/schedule';
@@ -828,6 +829,76 @@ export async function checkFiles(
       files: listed.slice(0, n),
     })),
   };
+}
+
+/**
+ * Native OS file watcher layer with debounced notifications and safe fallback on EMFILE/ENOSPC/unsupported platforms (P2 B9).
+ * Works alongside `checkFiles()` reconciliation so anti-self-trigger (`file_watch_action`) and settlement guarantees never degrade.
+ */
+export class NativeFileWatcher {
+  private readonly watchers = new Map<string, FSWatcher>();
+  private readonly timers = new Map<string, NodeJS.Timeout>();
+  private degraded = false;
+
+  constructor(
+    private readonly onDirty: (dir: string) => void,
+    private readonly debounceMs = 400,
+  ) {}
+
+  get isDegraded(): boolean {
+    return this.degraded;
+  }
+
+  get watchedCount(): number {
+    return this.watchers.size;
+  }
+
+  /** Begin watching `dir`; returns false and degrades safely if the OS refuses (EMFILE/ENOSPC/unsupported). */
+  watchDir(dir: string): boolean {
+    if (this.watchers.has(dir)) return true;
+    try {
+      const w = fsWatch(dir, { persistent: false }, () => {
+        const existing = this.timers.get(dir);
+        if (existing) clearTimeout(existing);
+        const timer = setTimeout(() => {
+          this.timers.delete(dir);
+          this.onDirty(dir);
+        }, this.debounceMs);
+        timer.unref();
+        this.timers.set(dir, timer);
+      });
+      w.on('error', () => {
+        this.degraded = true;
+        this.unwatchDir(dir);
+      });
+      this.watchers.set(dir, w);
+      return true;
+    } catch {
+      this.degraded = true;
+      return false;
+    }
+  }
+
+  unwatchDir(dir: string): void {
+    const t = this.timers.get(dir);
+    if (t) {
+      clearTimeout(t);
+      this.timers.delete(dir);
+    }
+    const w = this.watchers.get(dir);
+    if (w) {
+      try {
+        w.close();
+      } catch {
+        /* ignore */
+      }
+      this.watchers.delete(dir);
+    }
+  }
+
+  close(): void {
+    for (const dir of [...this.watchers.keys()]) this.unwatchDir(dir);
+  }
 }
 
 /** Checks a trigger's source with the accounts in Settings (and gh, and the working directory). */

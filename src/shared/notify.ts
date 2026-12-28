@@ -12,12 +12,112 @@ import type {
   ChatMessage,
   Conversation,
   ConversationSummary,
+  DurableRunOrigin,
   HandBackReason,
+  MessagePart,
+  MessageStatus,
   ProjectAdjustment,
   ProjectAdjustmentPlan,
   ProjectBriefSynthesis,
   QuietHours,
+  SilentReason,
 } from './types';
+
+/** Runs Harness Relay may keep quiet: started by Harness Relay with no one there, never by the user. */
+export const QUIET_ORIGINS: readonly DurableRunOrigin[] = ['schedule', 'event', 'webhook', 'job', 'project_wake'];
+
+/** Only parts a reply kept quiet may contain: anything else is an action/artifact the user may need to see (fail-closed whitelist). */
+export const QUIET_PARTS: readonly MessagePart['type'][] = ['text', 'thinking'];
+
+export interface RunOutcomeFacts {
+  origin: DurableRunOrigin;
+  byUser: boolean;
+  stoppedByUser: boolean;
+  replies: readonly {
+    status: MessageStatus;
+    /** `isPass(textOf(m))` or empty text — NOT `messages.passed` (which short-circuits on `[PASS]`). */
+    textPassed: boolean;
+    /** Every part's type is in `QUIET_PARTS`. */
+    quietParts: boolean;
+    changedFiles: number;
+  }[];
+  needNow?: AlertKind;
+  needAtStart?: AlertKind;
+  checksFailed: boolean;
+  leadReviewWritten: boolean;
+  refusedApprovals: number;
+  quietRunsOff: boolean;
+}
+
+/**
+ * Deterministic silence decision (`quiet_outcome` in `bend/features.bend`):
+ * True ONLY when all conditions hold — system-originated, not user-requested, not stopped, no new need,
+ * at least one reply, every reply done with PASS/empty text, only `QUIET_PARTS` parts, zero file changes,
+ * checks did not fail, no lead review written, and zero refused approvals.
+ */
+export function quietOutcome(f: RunOutcomeFacts): boolean {
+  if (f.quietRunsOff || f.byUser || f.stoppedByUser || !QUIET_ORIGINS.includes(f.origin)) return false;
+  if (f.needNow !== undefined && f.needNow !== f.needAtStart) return false;
+  if (f.replies.length === 0) return false;
+  return (
+    f.replies.every((r) => r.status === 'done' && r.textPassed && r.quietParts && r.changedFiles === 0) &&
+    !f.checksFailed &&
+    !f.leadReviewWritten &&
+    f.refusedApprovals === 0
+  );
+}
+
+/** Strip run-to-run volatility (hex ids, numbers, filesystem paths, whitespace) before hashing a failure key. */
+export function normalizeFailure(s: string): string {
+  return s
+    .toLowerCase()
+    .replace(/(?:[a-z]:)?[\\/][^\s'"]+/g, '<path>')
+    .replace(/[0-9a-f]{8,}/g, '#')
+    .replace(/\d+/g, '#')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 200);
+}
+
+/** Deterministic 16-hex-character key for failure deduplication (zero Node dependencies, browser-safe). */
+export function failureKey(o: { channel: 'run' | 'command'; source: string; kind?: string; text: string }): string {
+  const input = `${o.channel}\0${o.source}\0${o.kind ?? ''}\0${normalizeFailure(o.text)}`;
+  let h1 = 0x811c9dc5;
+  let h2 = 0x9e3779b9;
+  for (let i = 0; i < input.length; i++) {
+    const c = input.charCodeAt(i);
+    h1 ^= c;
+    h1 = Math.imul(h1, 0x01000193);
+    h2 ^= c ^ (i & 0xff);
+    h2 = Math.imul(h2, 0x85ebca6b);
+  }
+  const hi = (h1 >>> 0).toString(16).padStart(8, '0');
+  const lo = (h2 >>> 0).toString(16).padStart(8, '0');
+  return `${hi}${lo}`;
+}
+
+export interface AlertDedupe {
+  key: string;
+  firstAt: number;
+  lastAt: number;
+  count: number;
+}
+
+/**
+ * Once-per-failure state machine (`repeat_failure_step` in `bend/automations.bend`):
+ * - `failed === undefined` (success): resets channel dedupe state.
+ * - Same failure key as `prev`: suppresses repeat alert (`alert: false`), increments count.
+ * - First or different failure key: alerts (`alert: true`), starts tracking new key.
+ */
+export function repeatFailureStep(
+  prev: AlertDedupe | undefined,
+  failed: string | undefined,
+  at: number,
+): { alert: boolean; next: AlertDedupe | undefined } {
+  if (failed === undefined) return { alert: false, next: undefined };
+  if (prev?.key === failed) return { alert: false, next: { ...prev, lastAt: at, count: prev.count + 1 } };
+  return { alert: true, next: { key: failed, firstAt: at, lastAt: at, count: 1 } };
+}
 
 /** The kinds that need the user, in the order the sidebar puts them. */
 export const NEEDS_KINDS: readonly AlertKind[] = ['approval', 'confirm', 'answer', 'blocked', 'handback', 'adjustments', 'brief', 'auth'];
@@ -102,7 +202,7 @@ export function needsOf(
 /** The parts of a summary the alerts read (`branchFrom`: only whether it is a branch). */
 export type AlertState = Pick<
   ConversationSummary,
-  'running' | 'waiting' | 'confirmTeam' | 'asking' | 'blocked' | 'handedBack' | 'lastStatus' | 'lastReplyId' | 'branchFrom'
+  'running' | 'waiting' | 'confirmTeam' | 'asking' | 'blocked' | 'handedBack' | 'lastStatus' | 'lastReplyId' | 'branchFrom' | 'lastSilent'
 >;
 
 /**
@@ -124,6 +224,7 @@ const stateOf = (c: AlertState): AlertState => ({
   ...(c.handedBack ? { handedBack: true } : {}),
   ...(c.lastStatus ? { lastStatus: c.lastStatus } : {}),
   ...(c.lastReplyId ? { lastReplyId: c.lastReplyId } : {}),
+  ...(c.lastSilent ? { lastSilent: c.lastSilent } : {}),
 });
 
 /**
@@ -150,7 +251,8 @@ export function alertFor(before: Seen | undefined, now: AlertState): AlertKind |
   const from = before.state.running ? before.runFrom : { reply: before.state.lastReplyId };
   const replied = !from || (now.lastReplyId !== undefined && now.lastReplyId !== from.reply);
   if (!replied) return undefined;
-  return now.lastStatus === 'done' || now.lastStatus === 'error' ? now.lastStatus : undefined;
+  const kind = now.lastStatus === 'done' || now.lastStatus === 'error' ? now.lastStatus : undefined;
+  return kind && !now.lastSilent ? kind : undefined;
 }
 
 /**
@@ -177,9 +279,9 @@ export function seenAfter(before: Seen | undefined, now: AlertState): Seen {
  * copied), nor while it runs (`madeSince()` follows that run from now on).
  */
 export function newConversationNews(
-  c: Pick<ConversationSummary, 'running' | 'branchFrom' | 'lastReplyId' | 'lastStatus'>,
+  c: Pick<ConversationSummary, 'running' | 'branchFrom' | 'lastReplyId' | 'lastStatus' | 'lastSilent'>,
 ): AlertKind | undefined {
-  if (c.running || c.branchFrom || !c.lastReplyId) return undefined;
+  if (c.running || c.branchFrom || !c.lastReplyId || c.lastSilent) return undefined;
   return c.lastStatus === 'done' || c.lastStatus === 'error' ? c.lastStatus : undefined;
 }
 
@@ -367,12 +469,23 @@ export function briefHeldPushValid(
 
 /**
  * Whether opening `ProjectBriefDialog` should automatically trigger a new background synthesis:
- * never when an existing synthesis already exists (synthesizing/ready/failed), and never when
- * opened from a notification deep-link (`#/c/<id>/brief`) whose draft was already saved or discarded.
+ * never when an existing synthesis already exists (synthesizing/ready/failed), never when opened
+ * from a notification deep-link (`#/c/<id>/brief`) whose draft was already saved or discarded, and
+ * never before the user has answered the lead member's questions (`userAnsweredLead`).
  * Mirrors `brief_synthesis_deep_link_autostarts` in `bend/projects.bend`.
  */
-export function briefDialogShouldAutoStart(hasExisting: boolean, openedFromLink: boolean): boolean {
-  return !hasExisting && !openedFromLink;
+export function briefDialogShouldAutoStart(hasExisting: boolean, openedFromLink: boolean, userAnsweredLead = true): boolean {
+  return !hasExisting && !openedFromLink && userAnsweredLead;
+}
+
+/**
+ * Whether `ProjectBriefDialog` may be displayed for a given synthesis state.
+ * Synthesis always runs directly in the background without blocking the user behind a modal:
+ * returns `false` while `synthState === 'synthesizing'` and `true` for `'ready'`, `'failed'`, or absent (`undefined`).
+ * Mirrors `brief_dialog_visible` in `bend/projects.bend`.
+ */
+export function briefDialogVisible(synthState: 'synthesizing' | 'ready' | 'failed' | undefined): boolean {
+  return synthState !== 'synthesizing';
 }
 
 /** Where a sign-in expired notification opens: Settings -> Members, where CLI sign-ins live. */
@@ -380,3 +493,9 @@ export const authAlertUrl = () => '/#/settings/members';
 
 /** One notification per CLI provider+account sign-in expiry: a newer alert replaces the one before. */
 export const authAlertTag = (provider: string, account = '') => `relay-auth-${provider}${account ? `-${account}` : ''}`;
+
+/** Where a global Ask-the-Lead completion/error notification opens: the right-hand Ask Lead side panel. */
+export const workspaceAskUrl = () => '/#/ask-lead';
+
+/** One notification for global Ask-the-Lead: a newer answer replaces the one before. */
+export const workspaceAskTag = () => 'relay-workspace-ask';

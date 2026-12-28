@@ -678,7 +678,7 @@ function UiNode({
               key={idx}
               type="button"
               className={`${b.style === 'primary' ? 'primary' : 'ghost'} small-button`}
-              disabled={b.behavior === 'submit' && (!editable || !onInstantSubmit)}
+              disabled={b.behavior === 'prefill' ? !onPrefill : !editable || !onInstantSubmit}
               onClick={() => {
                 if (b.behavior === 'prefill') {
                   onPrefill?.(b.prompt ?? b.label);

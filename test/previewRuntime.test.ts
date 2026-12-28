@@ -1,6 +1,13 @@
 import { beforeEach, expect, it, vi } from 'vitest';
 import type { SpawnOptions, SpawnResult } from '../src/server/process';
-import { cleanupPreviewRuntimes, startPreviewRuntime } from '../src/server/previewRuntime';
+import {
+  cleanupPreviewRuntimes,
+  PREVIEW_FORWARD_ACTIVE,
+  PREVIEW_FORWARD_QUEUE,
+  previewForwardDecision,
+  previewForwarder,
+  startPreviewRuntime,
+} from '../src/server/previewRuntime';
 import { runProcess } from '../src/server/process';
 import { isProgram } from '../src/server/executable';
 import { decodePreviewFiles, encodePreviewFiles } from '../src/server/previewDockerWire';
@@ -247,6 +254,57 @@ it.each([
   await expect(startPreviewRuntime({ ...options, beforeDocker })).rejects.toThrow();
   expect(beforeDocker).not.toHaveBeenCalled();
   expect(command).not.toHaveBeenCalled();
+});
+
+it('queues HTTP/2 request bursts in previewForwarder while capping live execs at 8 and rejecting past the total cap', async () => {
+  expect(previewForwardDecision(0, 0)).toBe('run');
+  expect(previewForwardDecision(PREVIEW_FORWARD_ACTIVE, 0)).toBe('queue');
+  expect(previewForwardDecision(PREVIEW_FORWARD_ACTIVE, PREVIEW_FORWARD_QUEUE)).toBe('reject');
+
+  let live = 0;
+  let peak = 0;
+  const resolvers: Array<() => void> = [];
+  const forward = previewForwarder(
+    async () => {
+      live++;
+      if (live > peak) peak = live;
+      await new Promise<void>((r) => resolvers.push(r));
+      live--;
+      return result(Buffer.from(JSON.stringify({ status: 200, headers: { 'content-type': 'text/plain' } }) + '\nok'));
+    },
+    new AbortController().signal,
+    4173,
+  );
+
+  // Fill all active + queued slots (8 active + 56 queued = 64 total).
+  const total = PREVIEW_FORWARD_ACTIVE + PREVIEW_FORWARD_QUEUE;
+  const reqs = Array.from({ length: total }, (_, i) => forward(new Request(`http://preview.invalid/asset-${i}`)));
+  await Promise.resolve();
+  expect(live).toBe(PREVIEW_FORWARD_ACTIVE);
+
+  // One more past total cap is immediately rejected with 429.
+  expect((await forward(new Request('http://preview.invalid/overflow'))).status).toBe(429);
+
+  // Aborting a queued request removes it cleanly without leaking slots.
+  const abortCtrl = new AbortController();
+  const drainOne = resolvers.shift()!;
+  drainOne();
+  await Promise.resolve();
+  await Promise.resolve();
+  // Now 1 slot freed -> 1 queued started, so 1 queue slot is free for an abortable request.
+  const abortedReq = forward(new Request('http://preview.invalid/abort-me', { signal: abortCtrl.signal }));
+  abortCtrl.abort();
+  await expect(abortedReq).rejects.toThrow();
+
+  // Drain all remaining active/queued requests and confirm peak concurrency never exceeded 8.
+  while (resolvers.length > 0 || live > 0) {
+    const next = resolvers.shift();
+    if (next) next();
+    await new Promise((r) => setTimeout(r, 0));
+  }
+  const responses = await Promise.all(reqs);
+  expect(responses.every((r) => r.status === 200)).toBe(true);
+  expect(peak).toBe(PREVIEW_FORWARD_ACTIVE);
 });
 it('retains a failed start for retry when Docker fails to remove its container', async () => {
   let failures = 0;

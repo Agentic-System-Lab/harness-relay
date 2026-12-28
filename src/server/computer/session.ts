@@ -23,6 +23,7 @@ import {
   HANDOVER_LIMITS,
   type ComputerAction,
   type ComputerControl,
+  type ComputerEngineView,
   type ComputerInput,
   type ComputerScreenEvent,
   type ComputerSettingsView,
@@ -33,13 +34,24 @@ import {
 import { attachmentsDir } from '../attachments';
 import { Handovers, type HandoverTicket, type HandoverWake } from '../browser/handover';
 import { dataLine, type GatewayContext, type GatewayResult } from '../gateway';
+import { isOutsideRel } from '../protect';
 import { InstallError, InstallJob } from '../cliInstall';
 import { fileKey, withheldFileKeys } from '../db';
 import { cuaGuardGate, cuaRollbackOffered } from '../../shared/installLifecycle';
 import { HttpError } from '../errors';
 import { hiddenNatively, isGit, within } from '../files';
 import { currentLang, t, withLang } from '../i18n';
-import { cuaFailure, cuaLogLine, DESKTOP_IMAGE, desktopImage, lastJson, PULL_LOG, PullProgress, type CuaRunner } from './cua';
+import {
+  cuaFailure,
+  cuaLogLine,
+  DESKTOP_IMAGE,
+  desktopImage,
+  lastJson,
+  NO_CONTAINER_ENGINE,
+  PULL_LOG,
+  PullProgress,
+  type CuaRunner,
+} from './cua';
 import type { InstallGuard } from '../appDependencies';
 import { CUA_VERSION, cuaOutdated, type findCua } from './install';
 import type { McpToolResult } from './mcp';
@@ -79,6 +91,8 @@ export interface ComputerDeps {
   found?: () => ReturnType<typeof findCua>;
   /** Where Linux computers run here (`linuxRuntime()`): `builtin` for Cua's own VM, else the container engine. */
   runtime?: () => string | undefined;
+  /** Container engine probe on Linux / WSL2 (`probeComputerEngine()`), undefined on macOS / native Windows. */
+  engine?: () => Promise<ComputerEngineView | undefined>;
   /** Starts `cua mcp` for sandbox `ref` (`local:<name>`). */
   startMcp: (ref: string, onExit: (why: string) => void) => Promise<ComputerMcp>;
   /** The data folder, which names this server's computers apart from another's on the same Cua home. */
@@ -502,6 +516,8 @@ export class ComputerService {
     const ms = this.deps.createMs ?? 45 * 60_000;
     const first = await this.deps.run(args([]), { signal, timeoutMs: ms });
     if (first.code === 0) return;
+    if (NO_CONTAINER_ENGINE.test(first.stderr || first.stdout) && this.deps.runtime?.() !== 'builtin')
+      throw new ComputerError(() => t().computer.noEngine);
     if (!GVISOR_FAILURE.test(first.stderr) || signal?.aborted) throw new ComputerError(() => cuaFailure(first, t().computer.stepCreate));
     // A failed create deletes what it made; one with runc instead.
     const again = await this.deps.run(args(['--runtime', 'runc']), { signal, timeoutMs: ms });
@@ -973,7 +989,15 @@ export class ComputerService {
   async settingsView(check: boolean, conversations: () => { id: string; title: string; cwd: string }[]): Promise<ComputerSettingsView> {
     const found = this.deps.found?.();
     const direct = this.deps.direct;
-    if (check && found && !found.tooOld && !this.updating)
+    const engine = direct ? undefined : await this.deps.engine?.().catch(() => undefined);
+    // Once a container engine becomes ready without a server restart, drop any stale `noEngine` image
+    // failure so Settings no longer points at a hidden setup card.
+    if (engine?.state === 'ready' && this.imageFailedNoEngine && this.imageJob?.state === 'failed') {
+      this.imageJob = undefined;
+      this.imageFailedNoEngine = false;
+    }
+    const engineBusy = engine?.phase === 'installing' || engine?.phase === 'restarting';
+    if (check && found && !found.tooOld && !this.updating && !engineBusy)
       this.runtime = await (direct ? this.reach(direct) : this.doctor()).catch((err: Error) => ({ ready: false, detail: err.message }));
     let computers: ComputerSettingsView['computers'] = [];
     // Beside Harness Relay: no computer of this machine's to list, and no image to download for one.
@@ -986,10 +1010,13 @@ export class ComputerService {
         entry.chats.push(conv.title);
         folders.set(name, entry);
       }
-      // While Cua is being updated its program may be swapped: the computers last listed, Cua not asked.
-      const listed = this.updating ? (this.listed ?? []) : await this.list().catch(() => []);
-      if (!this.updating) this.listed = listed;
-      await this.checkImage(listed.length > 0);
+      // While Cua is being updated or WSL2 Docker is installing/restarting, reuse the computers last listed.
+      const skipProbe = this.updating || engineBusy;
+      const listed = skipProbe ? (this.listed ?? []) : await this.list().catch(() => []);
+      if (!skipProbe) {
+        this.listed = listed;
+        await this.checkImage(listed.length > 0);
+      }
       computers = listed.map((x) => {
         const at = folders.get(x.name);
         const status = [...this.computers.values()].find((c) => c.name === x.name)?.status;
@@ -1014,12 +1041,18 @@ export class ComputerService {
       ...(previous ? { previous: previous.version } : {}),
       ...(this.updating ? { updating: true } : {}),
       ...(found && !found.tooOld && !direct ? { image: this.imageView() } : {}),
+      ...(engine ? { engine } : {}),
       ...(direct ? { direct: { address: direct.address, status: this.computers.get(DIRECT_KEY)?.status ?? 'off' } } : {}),
       ...(this.runtime ? { runtime: this.runtime } : {}),
       ...(this.removal ? { removal: this.removal.view() } : {}),
       ...(this.rollbackJob ? { rollback: this.rollbackJob.view() } : {}),
       computers,
     };
+  }
+
+  /** Whether Cua uses its built-in VM here (`darwin`, native `win32`, or explicit `CUA_RUNTIME_LINUX=builtin`). */
+  usesBuiltinRuntime(): boolean {
+    return this.deps.runtime?.() === 'builtin';
   }
 
   private runtime?: { ready: boolean; detail: string };
@@ -1203,6 +1236,8 @@ export class ComputerService {
 
   /** Settings' download of the desktop image: its job, while it runs and after. */
   private imageJob?: InstallJob;
+  /** Whether the latest `imageJob` failed specifically due to `NO_CONTAINER_ENGINE` (cleared once engine is ready). */
+  private imageFailedNoEngine = false;
   /** The panels last told of its progress (a start waiting for it), at most once a second. */
   private imageToldAt = 0;
   /** What `imageRecordPath()` holds (read once): the desktop image downloaded here, and with which cua. */
@@ -1232,6 +1267,7 @@ export class ComputerService {
    * `cua` found now: Settings then offers no download, and a computer's panel says its first start is quick.
    */
   private recordImage(): void {
+    this.imageFailedNoEngine = false;
     const found = this.deps.found?.();
     const cua = found && !found.tooOld ? found.version : CUA_VERSION;
     const record = { at: this.now(), cua };
@@ -1245,6 +1281,7 @@ export class ComputerService {
   }
 
   private forgetImage(): void {
+    this.imageFailedNoEngine = false;
     this.imageRecord = null;
     try {
       rmSync(this.imageRecordPath(), { force: true });
@@ -1356,6 +1393,7 @@ export class ComputerService {
     if (!this.deps.available()) throw new HttpError(409, t().computer.notInstalled);
     const job = new InstallJob();
     this.imageJob = job;
+    this.imageFailedNoEngine = false;
     job.ended = this.runImage(job);
   }
 
@@ -1389,7 +1427,13 @@ export class ComputerService {
         },
       });
       signal.throwIfAborted();
-      if (pulled.code !== 0) throw new ComputerError(() => cuaFailure(pulled, t().computer.image.stepPull));
+      if (pulled.code !== 0) {
+        if (NO_CONTAINER_ENGINE.test(pulled.stderr || pulled.stdout) && this.deps.runtime?.() !== 'builtin') {
+          this.imageFailedNoEngine = true;
+          throw new ComputerError(() => t().computer.noEngine);
+        }
+        throw new ComputerError(() => cuaFailure(pulled, t().computer.image.stepPull));
+      }
       const result = lastJson(pulled.stdout) as { reference?: unknown } | undefined;
       if (typeof result?.reference === 'string') job.append(dataLine(result.reference) + '\n');
       this.recordImage();
@@ -1770,7 +1814,7 @@ export function insideFolder(folder: string, path: string, create = false, rules
     if (!rules) return undefined;
     const under = (dir: string) => {
       const r = relative(dir, real);
-      return r === '' || (!r.startsWith('..') && !isAbsolute(r));
+      return r === '' || !isOutsideRel(r);
     };
     if (under(resolve(rules.dataDir)) || rules.protectedPaths().some(under)) return refused;
     try {

@@ -216,6 +216,10 @@ def job_wakes_in_a_row(msgs_rev: List<&2, Pr.WakeMsg>) -> Nat:
       0n
     case Con{Pr.MsgUserTaskWake{}, _}:
       0n
+    case Con{Pr.MsgScheduled{}, _}:
+      0n
+    case Con{Pr.MsgSuggested{}, _}:
+      0n
 
 # Whether a completed background job may wake its member.
 def can_wake_after_job(
@@ -307,3 +311,12 @@ def quiet_hours_defers(in_quiet: Bool, is_urgent: Bool) -> Bool:
       True{}
     case False{} False{}:
       False{}
+
+# Mirrors `repeatFailureStep()` in `src/shared/notify.ts` (RFC-003 B7):
+# First occurrence of a failure key ALWAYS notifies; identical consecutive failure while `quiet_enabled` is silent.
+def repeat_failure_notifies(quiet_enabled: Bool, same_as_prev: Bool) -> Bool:
+  match quiet_enabled same_as_prev:
+    case True{} True{}:
+      False{}
+    case _ _:
+      True{}

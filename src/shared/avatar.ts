@@ -239,3 +239,40 @@ export function memberProfileClickable(enabled: boolean, interactive: boolean): 
 export function modalAnimationActive(enabled: boolean, reducedMotion: boolean): boolean {
   return enabled && !reducedMotion;
 }
+
+/**
+ * Whether a member avatar or role name on a shared page becomes a `#member-profile-*` link
+ * opening the zero-JS `:target` character profile modal.
+ * Mirrors `shared_member_profile_linked` in `bend/avatars.bend`.
+ */
+export function sharedMemberProfileLinked(enabled: boolean, hasProfile: boolean, insideLink: boolean): boolean {
+  return enabled && hasProfile && !insideLink;
+}
+
+/** The structural regions of the member character profile modal (app and shared pages). */
+export type ProfileRegion = 'header' | 'stage' | 'meta' | 'role-heading' | 'role-body';
+
+/**
+ * Whether a region of the member profile modal allows vertical scrolling: only the role/identity
+ * body content scrolls on the y-axis while the dialog title, character stage, badges, and role
+ * heading stay fixed.
+ * Mirrors `profile_region_scrolls_y` in `bend/avatars.bend`.
+ */
+export function profileRegionScrollsY(region: ProfileRegion): boolean {
+  return region === 'role-body';
+}
+
+/**
+ * Deterministic HTML element id (`member-profile-<8-hex>`) for a member profile modal on a shared
+ * page, derived from a canonical profile key so repeated triggers for the same member share one
+ * deduplicated `:target` modal.
+ */
+export function memberProfileElementId(canonicalKey: string): string {
+  return `member-profile-${fnv1a(canonicalKey).toString(16).padStart(8, '0')}`;
+}
+
+/**
+ * Fragment target used by Close and backdrop scrim links on shared-page member profile modals.
+ * Matches no element id in the document so clicking Close clears `:target` without scrolling the page.
+ */
+export const SHARE_PROFILE_CLOSE_ID = 'share-profile-close';

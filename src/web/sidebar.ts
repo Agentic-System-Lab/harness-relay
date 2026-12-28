@@ -376,7 +376,7 @@ export const readCollapsedBranches = () => readKeys(COLLAPSED_BRANCHES);
 export const writeCollapsedBranches = (keys: Set<string>) => writeKeys(COLLAPSED_BRANCHES, keys);
 
 /** The CLIs' health at the sidebar's foot: how many of those shown are ready (their dot green). */
-export function readyCount(states: readonly ('ok' | 'warn' | 'off')[]): { ready: number; total: number } {
+export function readyCount(states: readonly ('ok' | 'paused' | 'warn' | 'off')[]): { ready: number; total: number } {
   return { ready: states.filter((s) => s === 'ok').length, total: states.length };
 }
 

@@ -13,8 +13,9 @@ import { mediaType } from '../shared/media';
 import { sideFollowUpMediaAllowed } from '../shared/sideFollowUp';
 import { attachmentsDir, sideAttachmentsDir, sideAttachmentsRoot } from './attachments';
 import { fileKey, withheldFileKeys } from './db';
+import { hiddenNatively, isGit, isProtectedRootLink, isSafeConfiguredRoot } from './files';
 import { DATA_DIR } from './settings';
-import { worktreeDir } from './workspace';
+import { safeWorktreeDir } from './workspace';
 
 export { mediaType };
 
@@ -78,13 +79,17 @@ export function replyWorktrees(
  * directory is taken inside every worktree of its repository.
  */
 export function mediaRoots(conv: Conversation, msg: ChatMessage, lookup?: (id: string) => Conversation | undefined): string[] {
-  const cwds = cwdsOf(conv.settings);
+  const allCwds = cwdsOf(conv.settings);
+  const cwds = allCwds.filter((p) => isSafeConfiguredRoot(p, allCwds));
   const own: string[] = [];
   for (const wt of replyWorktrees(conv, msg, lookup)) {
     for (const cwd of cwds) {
       try {
         // A working directory in another repository is not inside this worktree.
-        if (sameRepo(wt.root, cwd)) own.push(worktreeDir(wt.root, cwd, wt.path));
+        if (sameRepo(wt.root, cwd)) {
+          const dir = safeWorktreeDir(wt.root, cwd, wt.path);
+          if (dir) own.push(dir);
+        }
       } catch {
         /* not there */
       }
@@ -102,7 +107,8 @@ export function mediaRoots(conv: Conversation, msg: ChatMessage, lookup?: (id: s
  * conversation's attachments folder and never another side follow-up thread's folder.
  */
 export function sideFollowUpMediaRoots(conv: Conversation, thread: Pick<SideFollowUpThread, 'id'>): string[] {
-  return [...new Set(cwdsOf(conv.settings)), sideAttachmentsDir(conv.id, thread.id)];
+  const allCwds = cwdsOf(conv.settings);
+  return [...new Set(allCwds.filter((p) => isSafeConfiguredRoot(p, allCwds))), sideAttachmentsDir(conv.id, thread.id)];
 }
 
 /**
@@ -150,11 +156,14 @@ function sameRepo(root: string, cwd: string): boolean {
   return rel === '' || (rel !== '..' && !rel.startsWith(`..${sep}`) && !isAbsolute(rel));
 }
 
-/** Whether `real`, inside `root`, is in a `.git` folder (in any letter case: `.GIT` opens `.git` on macOS and Windows). */
+/** Lexical check for whether `path` inside `root` has a `.git` / hidden-Unicode segment (safe before confirming existence). */
+function inGitLexical(path: string, root: string): boolean {
+  return relative(root, path).split(sep).some(isGit);
+}
+
+/** Whether an existing `real` path inside `root` is in a `.git` folder (matching `files.ts` across NTFS, HFS+ and 8.3 short names). */
 function inGit(real: string, root: string): boolean {
-  return relative(root, real)
-    .split(sep)
-    .some((part) => part.toLowerCase() === '.git');
+  return inGitLexical(real, root) || hiddenNatively(root, real);
 }
 
 /**
@@ -167,6 +176,7 @@ function resolveIn(ref: string, roots: string[], accept: (real: string) => boole
   for (const root of roots) {
     try {
       const realRoot = realpathSync(root);
+      if (isProtectedRootLink(root, realRoot)) continue;
       const target = resolve(realRoot, ref);
       // Look nothing up outside the root, not even to follow a link: on Windows, \\host\… would
       // make this computer connect to another one (and offer it the user's credentials).
@@ -210,10 +220,11 @@ export function downloadProblem(ref: string, roots: string[]): 'missing' | 'outs
   for (const root of roots) {
     try {
       const realRoot = realpathSync(root);
+      if (isProtectedRootLink(root, realRoot)) continue;
       const target = resolve(realRoot, ref);
       const base = inside(target, realRoot) ? realRoot : inside(target, resolve(root)) ? resolve(root) : undefined;
       if (!base) continue;
-      if (inGit(target, base)) return 'outside';
+      if (inGitLexical(target, base)) return 'outside';
       within = true;
       let real: string;
       try {

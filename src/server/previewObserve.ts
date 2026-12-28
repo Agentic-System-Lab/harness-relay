@@ -1,8 +1,9 @@
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { maskValues } from '../shared/handoffs';
-import { PREVIEW_RECIPES, cwdsOf, isAppEntry, type Conversation } from '../shared/types';
+import { FOLDER_PREVIEW_ENTRIES, cwdsOf, isAppEntry, type Conversation } from '../shared/types';
 import { sanitizePreviewProbePath, type AppPreviews, type PreviewObservation } from './appPreviews';
+import { fileRoots } from './files';
 import { dataAttr, dataBody, type GatewayTool } from './gateway';
 import { appProblems, detectPreviewTarget, type AppProblem } from './previewTarget';
 import { redactKeyFormats } from './redact';
@@ -18,11 +19,15 @@ export interface PreviewObserveDeps {
   secretValues?: (conv: Conversation) => Promise<string[]> | string[];
 }
 
-/** Whether a conversation has a previewable app candidate in its working directory or recent agent edits. */
+const WEB_APP_INTENT_RE =
+  /\b(?:web\s*app|website|webpage|web\s*page|web\s*game|frontend|front-end|html|vite|react|vue|svelte|next\.?js|three\.?js|webgl|landing\s*page|dashboard|spa)\b|網頁|網站|前端|網頁預覽|預覽網站/i;
+
+/** Whether a conversation has a previewable app candidate in its working directory, worktrees, edits, or user request. */
 export function conversationHasPreviewCandidate(conv: Conversation): boolean {
   if (conv.settings.checks?.previewApp) return true;
-  for (const cwd of cwdsOf(conv.settings)) {
-    for (const entry of [...PREVIEW_RECIPES, 'package.json', 'index.html']) {
+  const dirs = new Set<string>([...cwdsOf(conv.settings), ...fileRoots(conv).map((r) => r.path)]);
+  for (const cwd of dirs) {
+    for (const entry of FOLDER_PREVIEW_ENTRIES) {
       try {
         if (existsSync(join(cwd, entry))) return true;
       } catch {
@@ -32,6 +37,9 @@ export function conversationHasPreviewCandidate(conv: Conversation): boolean {
   }
   for (let i = conv.messages.length - 1; i >= 0; i--) {
     const m = conv.messages[i]!;
+    if (m.author.kind === 'user' && conv.settings.permission !== 'read-only') {
+      if (m.parts.some((p) => p.type === 'text' && WEB_APP_INTENT_RE.test(p.text))) return true;
+    }
     if (m.author.kind !== 'agent' || !m.changes?.length) continue;
     for (const change of m.changes) {
       for (const file of change.files) {
@@ -116,7 +124,7 @@ function collectStaticDiagnostics(
     ...(!detectedTarget && detectedError ? { detectedError } : {}),
     problems: problems.slice(0, 10).map((p) => ({ shown: clean(p.shown), reason: clean(p.reason) })),
     note: detectedTarget
-      ? `No live preview is running in this conversation yet. Static check found a previewable ${detectedTarget.mode} target (${detectedTarget.entry}). Ask the user to open the preview panel if you need live runtime observation.`
+      ? `No live preview is running in this conversation yet. Static check found a previewable ${detectedTarget.mode} target (${detectedTarget.entry}). Run preview_verify to build, start, and verify this app end-to-end inside Relay's real preview environment before reporting it done, or ask the user to open the preview panel.`
       : 'No live preview is running in this conversation, and no runnable preview entrypoint was detected at the workspace root.',
   };
 }

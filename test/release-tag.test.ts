@@ -146,9 +146,10 @@ describe('the job that tags the commit', () => {
   const version = jobs.get('version')!;
 
   it('runs as the run starts, beside the tokens and signing jobs, and everything else waits for it', () => {
-    expect([...jobs.keys()].slice(0, 3)).toEqual(['tokens', 'version', 'signing']);
+    expect([...jobs.keys()].slice(0, 4)).toEqual(['tokens', 'version', 'signing', 'win_signing']);
     expect(version).not.toMatch(/^ {4}needs:/m);
-    expect(jobs.get('check')).toMatch(/^ {4}needs: \[tokens, version, signing\]$/m);
+    expect(jobs.get('win_signing')).toMatch(/^ {4}needs: \[version\]$/m);
+    expect(jobs.get('check')).toMatch(/^ {4}needs: \[tokens, version, signing, win_signing\]$/m);
     for (const [id, job] of jobs)
       if (id !== 'tokens' && id !== 'version' && id !== 'signing') expect(job, id).toMatch(/^ {4}needs: \[(?:[a-z_]+, )*version[,\]]/m);
   });

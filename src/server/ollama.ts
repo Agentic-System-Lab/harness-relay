@@ -31,6 +31,7 @@ import {
   type TokenLimits,
 } from '../shared/types';
 import { validContext } from '../shared/modelLimits';
+import { isOutsideRel } from './protect';
 import {
   computeEffectiveMemoryBudget,
   estimateMemoryFromModelName,
@@ -188,7 +189,7 @@ export function isStrictlyInsideDir(root: string, target: string): boolean {
   const absRoot = resolve(root);
   const absTarget = resolve(target);
   const lexRel = relative(absRoot, absTarget);
-  if (!lexRel || lexRel === '.' || lexRel.startsWith('..') || isAbsolute(lexRel)) return false;
+  if (!lexRel || lexRel === '.' || isOutsideRel(lexRel)) return false;
   const stat = lstatSync(absTarget, { throwIfNoEntry: false });
   if (stat?.isSymbolicLink()) return false;
   if (!existsSync(absRoot)) return true;
@@ -196,13 +197,13 @@ export function isStrictlyInsideDir(root: string, target: string): boolean {
   if (stat) {
     const realTarget = realpathSync(absTarget);
     const realRel = relative(realRoot, realTarget);
-    if (!realRel || realRel === '.' || realRel.startsWith('..') || isAbsolute(realRel)) return false;
+    if (!realRel || realRel === '.' || isOutsideRel(realRel)) return false;
   } else {
     const parent = dirname(absTarget);
     if (existsSync(parent)) {
       const realParent = realpathSync(parent);
       const parentRel = relative(realRoot, realParent);
-      if (parentRel.startsWith('..') || isAbsolute(parentRel)) return false;
+      if (isOutsideRel(parentRel)) return false;
     }
   }
   return true;

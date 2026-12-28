@@ -7,6 +7,7 @@
  * made goes ahead of it, which the server cannot see. Once the request reached the server, the server refuses it the same
  * way (`STOP_HELD`). Nothing of it is sent anywhere.
  */
+const MAX_STOP_MARKS = 200;
 const marks = new Map<string, number>();
 
 /**
@@ -22,7 +23,14 @@ export function sendsStop(asks: boolean, s: { running: boolean; locked: boolean;
 
 /** The user pressed a Stop in this chat. */
 export function markStop(convId: string): void {
-  marks.set(convId, (marks.get(convId) ?? 0) + 1);
+  const next = (marks.get(convId) ?? 0) + 1;
+  marks.delete(convId);
+  marks.set(convId, next);
+  while (marks.size > MAX_STOP_MARKS) {
+    const oldest = marks.keys().next().value;
+    if (oldest === undefined) break;
+    marks.delete(oldest);
+  }
 }
 
 /** How many Stops the user has pressed in this chat so far: taken as they press Send. */

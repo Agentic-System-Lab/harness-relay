@@ -78,6 +78,33 @@ export function PlusIcon({ size }: { size?: number }) {
   );
 }
 
+/** Horizontal bar: zoom out. */
+export function MinusIcon({ size }: { size?: number }) {
+  return (
+    <Svg size={size}>
+      <path d="M5 12h14" />
+    </Svg>
+  );
+}
+
+/** Four corners pointing out: expand a view to fill the screen. */
+export function ExpandIcon({ size }: { size?: number }) {
+  return (
+    <Svg size={size}>
+      <path d="M15 4h5v5M9 20H4v-5M20 4l-6 6M4 20l6-6" />
+    </Svg>
+  );
+}
+
+/** Four corner brackets around a frame: fit the whole map into view. */
+export function FitViewIcon({ size }: { size?: number }) {
+  return (
+    <Svg size={size}>
+      <path d="M4 9V5a1 1 0 0 1 1-1h4M20 9V5a1 1 0 0 0-1-1h-4M4 15v4a1 1 0 0 0 1 1h4M20 15v4a1 1 0 0 1-1 1h-4" />
+    </Svg>
+  );
+}
+
 export function PencilIcon({ size }: { size?: number }) {
   return (
     <Svg size={size}>
@@ -483,6 +510,74 @@ export function MeetingIcon({ size }: { size?: number }) {
       <path d="M12 3v18" />
       <path d="M16 7v10" />
       <path d="M20 10v4" />
+    </Svg>
+  );
+}
+
+/** Two vertical bars: pause an added member without signing out or deleting it. */
+export function PauseIcon({ size }: { size?: number }) {
+  return (
+    <Svg size={size}>
+      <rect x="6" y="5" width="4" height="14" rx="1" />
+      <rect x="14" y="5" width="4" height="14" rx="1" />
+    </Svg>
+  );
+}
+
+/** Play triangle: resume a paused member. */
+export function PlayIcon({ size }: { size?: number }) {
+  return (
+    <Svg size={size}>
+      <polygon points="7 5 19 12 7 19 7 5" />
+    </Svg>
+  );
+}
+
+/** Four-point sparkle: ask the lead member across the workspace. */
+export function SparkleIcon({ size }: { size?: number }) {
+  return (
+    <Svg size={size}>
+      <path d="M12 3l2.2 6.8L21 12l-6.8 2.2L12 21l-2.2-6.8L3 12l6.8-2.2L12 3z" />
+    </Svg>
+  );
+}
+
+/** Speaker with sound waves: listen / read aloud. */
+export function SpeakerIcon({ size }: { size?: number }) {
+  return (
+    <Svg size={size}>
+      <path d="M11 5L6 9H3v6h3l5 4V5Z" />
+      <path d="M15.5 8.5a5 5 0 0 1 0 7" />
+      <path d="M18.5 6a8.5 8.5 0 0 1 0 12" />
+    </Svg>
+  );
+}
+
+/** Rounded square: stop speaking. */
+export function StopSquareIcon({ size }: { size?: number }) {
+  return (
+    <Svg size={size}>
+      <rect x="6" y="6" width="12" height="12" rx="2" fill="currentColor" stroke="none" />
+    </Svg>
+  );
+}
+
+/** Previous speaker / item in playback queue. */
+export function SkipBackIcon({ size }: { size?: number }) {
+  return (
+    <Svg size={size}>
+      <path d="M19 20L9 12l10-8v16Z" />
+      <path d="M5 5v14" />
+    </Svg>
+  );
+}
+
+/** Next speaker / item in playback queue. */
+export function SkipForwardIcon({ size }: { size?: number }) {
+  return (
+    <Svg size={size}>
+      <path d="M5 4l10 8-10 8V4Z" />
+      <path d="M19 5v14" />
     </Svg>
   );
 }

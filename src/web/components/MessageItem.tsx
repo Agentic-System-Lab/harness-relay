@@ -1,6 +1,7 @@
 import {
   Fragment,
   memo,
+  useCallback,
   useEffect,
   useId,
   useLayoutEffect,
@@ -37,15 +38,9 @@ import {
 } from '../../shared/types';
 import { mostSerious, type ReplyMarks } from '../../shared/review';
 import { scrollInContainer } from '../scroll';
-import { isValidSideFollowUpQuote, sideFollowUpQuestionCount } from '../../shared/sideFollowUp';
-import {
-  resolveSideFollowUpThread,
-  selectionOccurrenceInReply,
-  selectionPopoverPosition,
-  threadsForMessage,
-  type SideFollowUpHighlight,
-  type SideFollowUpTarget,
-} from '../sideFollowUp';
+import { sideFollowUpQuestionCount } from '../../shared/sideFollowUp';
+import { resolveSideFollowUpThread, threadsForMessage, type SideFollowUpHighlight, type SideFollowUpTarget } from '../sideFollowUp';
+import { subscribeReplySelection, type ReplySelectionPrompt } from '../replySelection';
 import { splitAsk } from '../../shared/ask';
 import { withoutStepsTail } from '../../shared/steps';
 import { withoutGenerativeUiStreaming } from '../../shared/ui';
@@ -54,8 +49,8 @@ import { withoutMemoryBlocks } from '../../shared/memory';
 import { withoutTaskBlocks } from '../../shared/task';
 import '../taskBoard.css';
 import { withoutHandoffBlocks } from '../../shared/handoffs';
-import { cardEntry } from '../memory';
-import { approvalExplanation } from '../commandExplain';
+import { cardEntry, folderName } from '../memory';
+import { approvalExplanation, approvalImpacts, folderShortName } from '../commandExplain';
 import { api } from '../api';
 import { hashFor, settingsHref } from '../route';
 import { SkillPreviewDialog, type SkillPreviewTarget } from './SkillPreviewDialog';
@@ -88,6 +83,7 @@ import {
   type ToolItem,
   type ToolPart,
   type MemoryPart,
+  type MemoryRecalledPart,
   type TaskPart,
   type SchedulePart,
   type OutboxPart,
@@ -95,7 +91,7 @@ import {
 import { fallbackExplanation, mentionWarning, messageText, planChecksMentions, planHeadline, planWording, speaker } from '../copy';
 import { useI18n, useT } from '../i18n';
 import { providerColor, formatBytes, formatDuration, formatTokens, leadLabel, modelSummary } from '../util';
-import { MemberAvatar, MemberIdentity, useMemberAvatars, useOpenMemberProfile } from './MemberAvatar';
+import { MemberAvatarButton, MemberIdentity } from './MemberAvatar';
 import { ChangesCard, type ApplyState } from './ChangesCard';
 import { StepsCard } from './StepsCard';
 import { RelayUiCard, StreamingUiCard } from './RelayUi';
@@ -120,7 +116,11 @@ import {
   FollowUpIcon,
   RetryIcon,
   ShareIcon,
+  SpeakerIcon,
+  StopSquareIcon,
 } from './icons';
+import { ttsPlayer } from '../ttsPlayer';
+import { useTtsSnapshot } from '../useTts';
 import { AnimatedLogo, Logo, LogoSpinner } from './Logo';
 import { Markdown } from './Markdown';
 import { DocumentPreview, DocumentResult } from './DocumentPreview';
@@ -741,6 +741,52 @@ function TaskPartCard({ part }: { part: TaskPart }) {
 }
 
 /**
+ * Collapsible disclosure showing the exact long-term memory notes injected into this turn's prompt
+ * (budgeted pinned notes on fresh sessions plus turn-recalled notes). Dropped on shared pages.
+ */
+function MemoryRecalledDisclosure({ part, className }: { part: MemoryRecalledPart; className?: string }) {
+  const t = useT();
+  const r = t.longTerm.recalled;
+  const count = part.notes.length;
+  return (
+    <details className={`memory-recalled${className ? ` ${className}` : ''}`} aria-label={r.title(count)}>
+      <summary className="memory-recalled-summary">
+        <span className="memory-recalled-icon" aria-hidden>
+          <MemoryIcon size={14} />
+        </span>
+        <span className="memory-recalled-label">{r.title(count)}</span>
+        <svg className="memory-recalled-caret" width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+          <path d="M4 6l4 4 4-4" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
+        </svg>
+      </summary>
+      <ul className="memory-recalled-list">
+        {part.notes.map((n, i) => {
+          const scopeLabel =
+            n.scope === 'project' && n.cwd
+              ? t.longTerm.folder(folderName(n.cwd))
+              : n.scope === 'group'
+                ? r.groupScope
+                : t.longTerm.everywhere;
+          return (
+            <li key={`${n.id}-${i}`} className="memory-recalled-item">
+              <p className="memory-recalled-text">{n.text}</p>
+              <div className="memory-recalled-meta">
+                <span className={`memory-recalled-pill memory-recalled-source-${n.source}`}>{r.source[n.source]}</span>
+                <span className="memory-recalled-pill" title={n.cwd}>
+                  {scopeLabel}
+                </span>
+                {n.kind && <span className="memory-recalled-pill">{t.longTerm.kinds[n.kind]}</span>}
+                {n.basis && <span className="memory-recalled-pill">{t.longTerm.basis[n.basis]}</span>}
+              </div>
+            </li>
+          );
+        })}
+      </ul>
+    </details>
+  );
+}
+
+/**
  * What a reply saved to long-term memory: each note, where it stands now (the server updates the card
  * when the note changes), and what the user can do with it here; the rest is in Settings.
  */
@@ -909,9 +955,15 @@ function ApprovalDoneLine({
     ) : null;
   const said = (
     <span className="approval-outcome">
-      {outcomeText}
-      {why ? t.approval.withNote(why) : ''}
-      {part.note ? t.approval.withNote(part.note) : ''}
+      {part.grantedFolder ? (
+        t.approval.grantedFolderDone(part.grantedFolder)
+      ) : (
+        <>
+          {outcomeText}
+          {why ? t.approval.withNote(why) : ''}
+          {part.note ? t.approval.withNote(part.note) : ''}
+        </>
+      )}
       {countBadge}
     </span>
   );
@@ -1035,21 +1087,39 @@ function ApprovalCard({
   agentName,
   live,
   onAnswer,
+  onExplain,
+  showApproveForMeTip,
 }: {
   part: ApprovalPart;
   agentName: string;
   live: boolean;
   onAnswer: ((approvalId: string, answer: ApprovalAnswer) => Promise<void>) | undefined;
+  onExplain: ((approvalId: string) => Promise<void>) | undefined;
+  showApproveForMeTip?: boolean;
 }) {
   const t = useT();
   const [note, setNote] = useState('');
   const [sending, setSending] = useState(false);
+  const [requestingExplain, setRequestingExplain] = useState(false);
+  const [commandExpanded, setCommandExpanded] = useState(false);
   const status = effectiveApprovalStatus(part, live);
   // Read once per command, not at every render of a streaming reply (a long here-document takes a while),
   // and only while it waits: an answered card shows no such line.
   const explained = useMemo(
     () => (status === 'pending' ? approvalExplanation({ kind: part.kind, detail: part.detail }, t.approval) : undefined),
     [status, part.kind, part.detail, t],
+  );
+  const impacts = useMemo(
+    () =>
+      status === 'pending'
+        ? approvalImpacts({
+            kind: part.kind,
+            detail: part.detail,
+            outsideSandbox: part.outsideSandbox,
+            blockedFolder: part.blockedFolder,
+          })
+        : [],
+    [status, part.kind, part.detail, part.outsideSandbox, part.blockedFolder],
   );
   const heading = `@${agentName} ${t.approval.heading[part.kind]}${part.kind === 'other' && part.tool ? ` ${part.tool}` : ''}`;
 
@@ -1059,6 +1129,7 @@ function ApprovalCard({
   }
 
   const reviewing = part.review?.status === 'reviewing';
+  const explaining = requestingExplain || part.explain?.status === 'explaining';
   const answer = async (a: ApprovalAnswer) => {
     if (!onAnswer) return;
     setSending(true);
@@ -1068,6 +1139,41 @@ function ApprovalCard({
       setSending(false);
     }
   };
+  const triggerExplain = async () => {
+    if (!onExplain || explaining) return;
+    setRequestingExplain(true);
+    try {
+      await onExplain(part.id);
+    } finally {
+      setRequestingExplain(false);
+    }
+  };
+
+  // Multi-line commands (> 3 lines) on outside-sandbox cards preview the first 2 lines with a toggle
+  // so non-technical users see the plain-language guide and actions without scrolling past a long script.
+  const detailLines = part.detail ? part.detail.split('\n') : [];
+  const foldLongOutside = Boolean(part.outsideSandbox && detailLines.length > 3);
+  const shownDetail = foldLongOutside && !commandExpanded ? `${detailLines.slice(0, 2).join('\n')}\n…` : part.detail;
+
+  // Structured plain-language guide from either on-demand explain or Approve-for-me's flagged review.
+  const guide =
+    part.explain?.status === 'done'
+      ? {
+          summary: part.explain.summary,
+          whyOutside: part.explain.whyOutside,
+          risk: part.explain.risk,
+          suggestion: part.explain.suggestion,
+        }
+      : part.review?.status === 'flagged' && (part.review.summary || part.review.risk || part.review.suggestion)
+        ? {
+            summary: part.review.summary,
+            whyOutside: undefined,
+            risk: part.review.risk,
+            suggestion: part.review.suggestion,
+          }
+        : undefined;
+  const canAskExplain = Boolean(!reviewing && !part.noExplain && onExplain && part.detail?.trim() && !guide);
+  const blockedFolderName = part.blockedFolder ? folderShortName(part.blockedFolder) : undefined;
 
   // "Approve for me" still reviewing it: nothing waits for the user yet, so the card does not look as if
   // it did (no pause sign, no warning colour, its answers secondary), and says what happens next.
@@ -1085,9 +1191,29 @@ function ApprovalCard({
       {/* What the command does, in plain words, before the command itself: Harness Relay's own reading of
           it, never the agent's (its CLI's description, often a tool's title, stays under the command). */}
       {explained && <p className="approval-explain">{explained}</p>}
-      {part.detail && <pre className="approval-detail">{part.detail}</pre>}
+      {impacts.length > 0 && (
+        <ul className="approval-impacts" aria-label={t.approval.explainRisk}>
+          {impacts.map((imp) => (
+            <li key={imp.key} className={`approval-impact-chip ${imp.tone}`} title={imp.key === 'folder' ? imp.path : undefined}>
+              {imp.key === 'folder' ? t.approval.impacts.folder(folderShortName(imp.path)) : t.approval.impacts[imp.key]}
+            </li>
+          ))}
+        </ul>
+      )}
+      {shownDetail && <pre className="approval-detail">{shownDetail}</pre>}
+      {foldLongOutside && (
+        <button
+          type="button"
+          className="ghost small-button approval-cmd-toggle"
+          onClick={() => setCommandExpanded((v) => !v)}
+          aria-expanded={commandExpanded}
+        >
+          {commandExpanded ? t.approval.hideCommand : t.approval.showCommand(detailLines.length)}
+        </button>
+      )}
       {part.reason && part.reason !== part.detail && <p className="approval-reason">{part.reason}</p>}
       {part.outsideSandbox && <p className="approval-reason approval-sandbox">{t.approval.outsideSandbox}</p>}
+      {part.blockedFolder && <p className="approval-reason approval-grant-hint">{t.approval.grantFolderHint(part.blockedFolder)}</p>}
       {part.readOnlySandbox && <p className="approval-reason approval-sandbox">{t.approval.readOnlySandbox}</p>}
       {/* "Approve for me": what the lead agent says of it, or Harness Relay's reason it was never reviewed.
           One it approved goes through at once, so nothing is said of it here. */}
@@ -1102,7 +1228,45 @@ function ApprovalCard({
                 : t.approval.reviewFailed(part.review.reason ?? '')}
         </p>
       )}
-      {part.review?.status === 'flagged' && part.ruleLabel && <p className="muted small approval-once">{t.approval.flaggedOnce}</p>}
+      {guide && (
+        <div className="approval-plain-guide">
+          <strong className="approval-guide-title">{t.approval.explainHeading}</strong>
+          {guide.summary && (
+            <p className="approval-guide-row">
+              <span className="approval-guide-label">{t.approval.explainWhat}</span>
+              <span>{guide.summary}</span>
+            </p>
+          )}
+          {guide.whyOutside && (
+            <p className="approval-guide-row">
+              <span className="approval-guide-label">{t.approval.explainWhyOutside}</span>
+              <span>{guide.whyOutside}</span>
+            </p>
+          )}
+          {guide.risk && (
+            <p className="approval-guide-row">
+              <span className="approval-guide-label">{t.approval.explainRisk}</span>
+              <span>{guide.risk}</span>
+            </p>
+          )}
+          {guide.suggestion && (
+            <p className="approval-guide-row">
+              <span className="approval-guide-label">{t.approval.explainSuggestion}</span>
+              <span>{guide.suggestion}</span>
+            </p>
+          )}
+        </div>
+      )}
+      {part.explain?.status === 'failed' && part.explain.error && (
+        <p className="approval-reason approval-explain-error" role="status">
+          {part.explain.error}
+        </p>
+      )}
+      {part.outsideSandbox ? (
+        <p className="muted small approval-once">{t.approval.outsideOnce}</p>
+      ) : (
+        part.review?.status === 'flagged' && part.ruleLabel && <p className="muted small approval-once">{t.approval.flaggedOnce}</p>
+      )}
       {/* While the lead agent reviews, a reason to give when declining waits for its verdict. */}
       {!reviewing && (
         <input
@@ -1124,8 +1288,30 @@ function ApprovalCard({
         >
           {reviewing ? t.approval.allowNow : t.approval.allow}
         </button>
-        {/* One the lead agent flagged is allowed once only: a rule would let the next one like it through unreviewed. */}
-        {part.ruleLabel && part.review?.status !== 'flagged' && (
+        {!reviewing && part.blockedFolder && blockedFolderName && (
+          <button
+            type="button"
+            className="ghost small-button"
+            disabled={sending || !onAnswer}
+            title={part.blockedFolder}
+            onClick={() => answer({ allow: false, grantFolder: true })}
+          >
+            {t.approval.grantFolder(blockedFolderName)}
+          </button>
+        )}
+        {!reviewing && part.outsideSandbox && (
+          <button
+            type="button"
+            className="ghost small-button"
+            disabled={sending || !onAnswer}
+            onClick={() => answer({ allow: false, note: t.approval.stayInSandboxNote })}
+          >
+            {t.approval.stayInSandbox}
+          </button>
+        )}
+        {/* One the lead agent flagged or running outside the sandbox is allowed once only: a rule would let
+            the next one like it through unreviewed. */}
+        {part.ruleLabel && !part.outsideSandbox && part.review?.status !== 'flagged' && (
           <button
             type="button"
             className="ghost small-button"
@@ -1133,6 +1319,23 @@ function ApprovalCard({
             onClick={() => answer({ allow: true, always: true })}
           >
             {part.kind === 'edit' ? t.approval.alwaysEdits : part.ruleExact ? t.approval.alwaysExact : t.approval.always(part.ruleLabel)}
+          </button>
+        )}
+        {canAskExplain && (
+          <button
+            type="button"
+            className="ghost small-button approval-explain-btn"
+            disabled={sending || explaining}
+            aria-label={part.explain?.status === 'failed' ? t.approval.explainRetry : t.approval.explainButton}
+            onClick={() => void triggerExplain()}
+          >
+            {explaining ? (
+              <LogoSpinner size={14} />
+            ) : part.explain?.status === 'failed' ? (
+              t.approval.explainRetry
+            ) : (
+              t.approval.explainButton
+            )}
           </button>
         )}
         <button
@@ -1144,6 +1347,7 @@ function ApprovalCard({
           {reviewing ? t.approval.denyNow : t.approval.deny}
         </button>
       </div>
+      {!reviewing && part.outsideSandbox && showApproveForMeTip && <p className="muted small approval-tip">{t.approval.approveForMeTip}</p>}
     </section>
   );
 }
@@ -1202,8 +1406,8 @@ interface Props {
   onOpenFile?: (place: FilePlace) => void;
   /** The conversation's worktrees, as one string (`worktreesKey()`): where a result card looks for its file. */
   worktreesKey?: string;
-  /** Replace a user message and run the team again from it; resolves true once sent. */
-  onResend: (messageId: string, text: string) => Promise<boolean>;
+  /** Replace a user message and run the team again from it; resolves true once sent. Omitted when the conversation is read-only. */
+  onResend?: (messageId: string, text: string) => Promise<boolean>;
   /** Accept the team the lead agent designed for a question (auto team), so it answers. */
   onConfirmPlan: (messageId: string, applyRecommendations?: string[]) => Promise<void>;
   /** Apply recommended tools from an already-confirmed (or auto-confirmed) plan card. */
@@ -1235,8 +1439,10 @@ interface Props {
   onAdjustTeam: () => void;
   /** Answer an agent's approval request. */
   onApproval: ((approvalId: string, answer: ApprovalAnswer) => Promise<void>) | undefined;
-  /** Let the agent answer again (drops this reply and what follows). */
-  onRetry: (messageId: string) => Promise<void>;
+  onExplainApproval?: (approvalId: string) => Promise<void>;
+  showApproveForMeTip?: boolean;
+  /** Let the agent answer again (drops this reply and what follows). Omitted when the conversation is read-only. */
+  onRetry?: (messageId: string) => Promise<void>;
   /** Have the replies reviewed again (a failed or skipped review's card that ends the chat, the team not working). */
   onReviewAgain?: (messageId: string) => void;
   /** Process waiting project messages directly from an active `task-wakes`, `task-permission`, or `task-reply-cycle` hand-back note. */
@@ -1828,14 +2034,17 @@ function PlanActivity({ msg }: { msg: ChatMessage }) {
 /** The lead agent's review of the team's replies (lead review): what to look at closely, and what to do next. */
 function ReviewCard({
   msg,
+  convId,
   onUseStep,
   leadReview,
   readNext,
   onReviewAgain,
-}: Pick<Props, 'msg' | 'onUseStep' | 'leadReview' | 'readNext' | 'onReviewAgain'>) {
-  const t = useT();
+}: Pick<Props, 'msg' | 'convId' | 'onUseStep' | 'leadReview' | 'readNext' | 'onReviewAgain'>) {
+  const { t, lang } = useI18n();
+  const ttsSnap = useTtsSnapshot();
   const review = msg.review!;
   const lead = leadLabel(review.lead);
+  const speaking = ttsSnap.current?.sourceId === msg.id && ttsSnap.state !== 'idle';
   // A stopped or failed review that the next one reads back over says so (and that it waits for lead
   // review to be on again, when it is off); one it will not reach says nothing of a next review.
   const later = readNext && (
@@ -1936,8 +2145,31 @@ function ReviewCard({
         </div>
       )}
       {/* How many replies it read beside its time and cost: the header keeps to its title on a phone. */}
-      {(review.replyIds || hasMeta(msg.meta)) && (
+      {(review.replyIds || review.summary || hasMeta(msg.meta)) && (
         <div className="plan-actions">
+          {review.summary && (
+            <button
+              type="button"
+              className={`msg-action icon-action${speaking ? ' tts-active' : ''}`}
+              title={speaking ? t.tts.stopListeningTitle : t.tts.listenTitle}
+              aria-label={speaking ? t.tts.stopListening : t.tts.listen}
+              aria-pressed={speaking}
+              onClick={() =>
+                ttsPlayer.playText({
+                  sourceId: msg.id,
+                  text: review.summary ?? '',
+                  speakerKey: '__lead__',
+                  speakerName: t.tts.strip.leadSpeaker,
+                  provider: review.lead.provider,
+                  lang,
+                  conversationId: convId,
+                  messageId: msg.id,
+                })
+              }
+            >
+              {speaking ? <StopSquareIcon size={15} /> : <SpeakerIcon size={16} />}
+            </button>
+          )}
           {review.replyIds && <span className="muted small">{t.review.read(review.replyIds.length)}</span>}
           {hasMeta(msg.meta) && <MetaText m={msg.meta} />}
         </div>
@@ -2205,7 +2437,7 @@ function UserMessage({
   const ready = (draft.trim().length > 0 || hasFiles) && canEdit && !sending;
   const submit = async () => {
     // A ref, not state: a quick double Enter comes before the re-render that disables sending.
-    if (!ready || sendingRef.current) return;
+    if (!ready || !onResend || sendingRef.current) return;
     sendingRef.current = true;
     setSending(true);
     try {
@@ -2308,6 +2540,8 @@ export const MessageItem = memo(function MessageItem({
   onSavePlan,
   onAdjustTeam,
   onApproval,
+  onExplainApproval,
+  showApproveForMeTip,
   onRetry,
   waitingAnswer,
   othersWaiting,
@@ -2346,7 +2580,16 @@ export const MessageItem = memo(function MessageItem({
 
   if (msg.author.kind === 'system') {
     if (msg.review)
-      return <ReviewCard msg={msg} onUseStep={onUseStep} leadReview={leadReview} readNext={readNext} onReviewAgain={onReviewAgain} />;
+      return (
+        <ReviewCard
+          msg={msg}
+          convId={convId}
+          onUseStep={onUseStep}
+          leadReview={leadReview}
+          readNext={readNext}
+          onReviewAgain={onReviewAgain}
+        />
+      );
     if (msg.checks) {
       const none = async () => undefined;
       return (
@@ -2427,7 +2670,16 @@ export const MessageItem = memo(function MessageItem({
   }
 
   if (msg.author.kind === 'user') {
-    return <UserMessage msg={msg} convId={convId} mentionNames={mentionNames} agents={agents} canEdit={!running} onResend={onResend} />;
+    return (
+      <UserMessage
+        msg={msg}
+        convId={convId}
+        mentionNames={mentionNames}
+        agents={agents}
+        canEdit={!running && Boolean(onResend)}
+        onResend={onResend}
+      />
+    );
   }
   return (
     <AgentMessage
@@ -2444,6 +2696,8 @@ export const MessageItem = memo(function MessageItem({
       onOpenFile={onOpenFile}
       worktreesKey={worktreesKey}
       onApproval={onApproval}
+      onExplainApproval={onExplainApproval}
+      showApproveForMeTip={showApproveForMeTip}
       onRetry={onRetry}
       waitingAnswer={waitingAnswer}
       othersWaiting={othersWaiting}
@@ -2521,6 +2775,8 @@ function AgentMessage({
   onDiff,
   onApply,
   onApproval,
+  onExplainApproval,
+  showApproveForMeTip,
   onRetry,
   waitingAnswer,
   othersWaiting,
@@ -2558,6 +2814,8 @@ function AgentMessage({
   | 'onOpenFile'
   | 'worktreesKey'
   | 'onApproval'
+  | 'onExplainApproval'
+  | 'showApproveForMeTip'
   | 'onRetry'
   | 'waitingAnswer'
   | 'othersWaiting'
@@ -2579,7 +2837,9 @@ function AgentMessage({
   | 'hasSchedule'
   | 'commandsKey'
 >) {
-  const t = useT();
+  const { t, lang } = useI18n();
+  const ttsSnap = useTtsSnapshot();
+  const speaking = ttsSnap.current?.sourceId === msg.id && ttsSnap.state !== 'idle';
   const body = useRef<HTMLDivElement>(null);
   const live = msg.status === 'streaming';
   // The words the lead agent quotes, marked where the reply has them (again when the reply re-renders).
@@ -2622,8 +2882,6 @@ function AgentMessage({
   const matchedAgent = agents.find((a) => a.id === agentId);
   const targetName = matchedAgent?.name ?? name;
   const agentRole = matchedAgent?.role ?? '';
-  const avatarsEnabled = useMemberAvatars();
-  const openMemberProfile = useOpenMemberProfile();
   const profileTarget = useMemo(
     () => ({
       provider,
@@ -2687,73 +2945,36 @@ function AgentMessage({
     [onSideFollowUp, selectionThreads, msg.id],
   );
 
-  // Floating trigger when the user selects a passage of text inside this finished reply.
-  const [selectionPrompt, setSelectionPrompt] = useState<{
-    quote: string;
-    quoteOccurrence: number;
-    top: number;
-    left: number;
-  } | null>(null);
+  // Single shared delegated selection-listener hub across all mounted AgentMessages:
+  // replaces 6 global document/window listeners per message (600+ in long chats) with 6 total.
+  const [selectionPrompt, setSelectionPrompt] = useState<ReplySelectionPrompt | null>(null);
   const canSelectText = Boolean(onSideFollowUp && canSideFollowUp && copyable && !msg.passed && msg.status === 'done' && !live);
   useEffect(() => {
     if (!canSelectText) {
       setSelectionPrompt(null);
       return;
     }
-    const updateSelection = () => {
-      const el = body.current;
-      const sel = window.getSelection();
-      if (!el || !sel || sel.isCollapsed || sel.rangeCount === 0) {
-        setSelectionPrompt(null);
-        return;
-      }
-      const range = sel.getRangeAt(0);
-      const startEl =
-        range.startContainer.nodeType === Node.ELEMENT_NODE ? (range.startContainer as Element) : range.startContainer.parentElement;
-      const endEl = range.endContainer.nodeType === Node.ELEMENT_NODE ? (range.endContainer as Element) : range.endContainer.parentElement;
-      const startMd = startEl?.closest('.markdown');
-      const endMd = endEl?.closest('.markdown');
-      if (!startMd || startMd !== endMd || !el.contains(startMd)) {
-        setSelectionPrompt(null);
-        return;
-      }
-      const quote = sel.toString().trim();
-      if (!isValidSideFollowUpQuote(quote)) {
-        setSelectionPrompt(null);
-        return;
-      }
-      const rect = range.getBoundingClientRect();
-      if (rect.width === 0 && rect.height === 0) {
-        setSelectionPrompt(null);
-        return;
-      }
-      const pos = selectionPopoverPosition(
-        { top: rect.top, bottom: rect.bottom, left: rect.left, width: rect.width },
-        { width: window.innerWidth, height: window.innerHeight },
-      );
-      const quoteOccurrence = selectionOccurrenceInReply(el, range, quote);
-      setSelectionPrompt({ quote, quoteOccurrence, top: pos.top, left: pos.left });
-    };
-    const clear = () => setSelectionPrompt(null);
-    const onKey = (e: globalThis.KeyboardEvent) => {
-      if (e.key === 'Escape') setSelectionPrompt(null);
-      else updateSelection();
-    };
-    document.addEventListener('selectionchange', updateSelection);
-    document.addEventListener('mouseup', updateSelection);
-    document.addEventListener('touchend', updateSelection);
-    document.addEventListener('keyup', onKey);
-    window.addEventListener('scroll', clear, true);
-    window.addEventListener('resize', clear);
-    return () => {
-      document.removeEventListener('selectionchange', updateSelection);
-      document.removeEventListener('mouseup', updateSelection);
-      document.removeEventListener('touchend', updateSelection);
-      document.removeEventListener('keyup', onKey);
-      window.removeEventListener('scroll', clear, true);
-      window.removeEventListener('resize', clear);
-    };
+    return subscribeReplySelection({
+      getEl: () => body.current,
+      onSelection: setSelectionPrompt,
+    });
   }, [canSelectText]);
+
+  const handleFixUi = useCallback(
+    (kind: 'relay-ui' | 'relay-html') => {
+      onPrefill?.(kind === 'relay-html' ? t.generativeUi.fixCanvasPrompt(name) : t.generativeUi.fixCardPrompt(name));
+    },
+    [onPrefill, t.generativeUi, name],
+  );
+  const handleRetryUi = useCallback(() => {
+    void onRetry?.(msg.id);
+  }, [onRetry, msg.id]);
+  const handleExpandInlineArtifact = useCallback(
+    (kind: 'svg' | 'mermaid', code: string) => {
+      onExpandArtifact?.(inlineBlockArtifactKey(msg.id, kind, code));
+    },
+    [onExpandArtifact, msg.id],
+  );
 
   // Focus reading: the reply folds to its answer's opening (src/web/focus.ts). Everything stays in the page,
   // hidden by the stylesheet only under the chat's `focus-reading`, so a share and the review's marks have it all.
@@ -2853,27 +3074,11 @@ function AgentMessage({
   return (
     <div
       ref={root}
-      className={`msg-agent ${msg.passed ? 'passed' : ''}${folds ? ' focus-folded' : ''}`}
+      className={`msg-agent ${msg.passed ? 'passed' : ''}${folds ? ' focus-folded' : ''}${speaking ? ' tts-speaking-highlight' : ''}`}
       id={replyElementId(msg.id)}
       style={{ ['--accent' as string]: providerColor(provider) }}
     >
-      {avatarsEnabled ? (
-        <button
-          type="button"
-          className="msg-avatar-btn"
-          aria-haspopup="dialog"
-          aria-label={t.avatars.inspectMember(isLead ? name : `@${name}`)}
-          title={t.avatars.inspectMember(isLead ? name : `@${name}`)}
-          onClick={(e) => {
-            e.stopPropagation();
-            openMemberProfile(profileTarget);
-          }}
-        >
-          <MemberAvatar provider={provider} name={name} role={agentRole} isLead={isLead} size="md" />
-        </button>
-      ) : (
-        <MemberAvatar provider={provider} name={name} role={agentRole} isLead={isLead} size="md" />
-      )}
+      <MemberAvatarButton target={profileTarget} size="md" />
       <div className="msg-body" ref={body}>
         <div className="msg-head">
           <MemberIdentity target={profileTarget} at={!isLead} showAvatar={false} className="msg-name-identity" />
@@ -2922,20 +3127,11 @@ function AgentMessage({
                         mediaBase={api.mediaBase(convId, msg.id)}
                         downloadBase={api.downloadBase(convId, msg.id)}
                         onPreview={previewFile}
-                        onFixUi={
-                          onPrefill && !live
-                            ? (kind) =>
-                                onPrefill(kind === 'relay-html' ? t.generativeUi.fixCanvasPrompt(name) : t.generativeUi.fixCardPrompt(name))
-                            : undefined
-                        }
-                        onRetryUi={!running && !live ? () => void onRetry(msg.id) : undefined}
+                        onFixUi={onPrefill && !live ? handleFixUi : undefined}
+                        onRetryUi={!running && !live && onRetry ? handleRetryUi : undefined}
                         sideFollowUpHighlights={sideFollowUpHighlights}
                         onOpenSideFollowUp={openSelectionThread}
-                        onExpandArtifact={
-                          onExpandArtifact && !live
-                            ? (kind, code) => onExpandArtifact(inlineBlockArtifactKey(msg.id, kind, code))
-                            : undefined
-                        }
+                        onExpandArtifact={onExpandArtifact && !live ? handleExpandInlineArtifact : undefined}
                       />
                     )}
                     {streamed.previews.map((preview, pIdx) => (
@@ -2956,7 +3152,17 @@ function AgentMessage({
               case 'todo':
                 return <TodoList key={s.key} entries={s.entries} className={segClass(i)} />;
               case 'approval':
-                return <ApprovalCard key={s.key} part={s.part} agentName={name} live={live} onAnswer={onApproval} />;
+                return (
+                  <ApprovalCard
+                    key={s.key}
+                    part={s.part}
+                    agentName={name}
+                    live={live}
+                    onAnswer={onApproval}
+                    onExplain={onExplainApproval}
+                    showApproveForMeTip={showApproveForMeTip}
+                  />
+                );
               case 'approvals':
                 return <ApprovalGroup key={s.key} parts={s.parts} agentName={name} live={live} className={segClass(i)} />;
               case 'progress':
@@ -2977,6 +3183,8 @@ function AgentMessage({
                 );
               case 'memory':
                 return <MemoryCard key={s.key} part={s.part} />;
+              case 'memory-recalled':
+                return <MemoryRecalledDisclosure key={s.key} part={s.part} className={segClass(i)} />;
               case 'task':
                 return <TaskPartCard key={s.key} part={s.part} />;
               case 'secrets':
@@ -3114,7 +3322,27 @@ function AgentMessage({
             {copyable && (
               <CopyButton className="msg-action icon-action" iconOnly icon={<CopyIcon size={16} />} text={() => messageText(msg)} />
             )}
-            {!running && (
+            {copyable && (
+              <button
+                type="button"
+                className={`msg-action icon-action${speaking ? ' tts-active' : ''}`}
+                title={speaking ? t.tts.stopListeningTitle : t.tts.listenTitle}
+                aria-label={speaking ? t.tts.stopListening : t.tts.listen}
+                aria-pressed={speaking}
+                onClick={() =>
+                  ttsPlayer.playMessage(msg, {
+                    conversationId: convId,
+                    lang,
+                    roster: agents.map((a) => a.id),
+                    speakerName: name,
+                    leadLabel: t.tts.strip.leadSpeaker,
+                  })
+                }
+              >
+                {speaking ? <StopSquareIcon size={15} /> : <SpeakerIcon size={16} />}
+              </button>
+            )}
+            {!running && onRetry && (
               <button
                 type="button"
                 className="msg-action icon-action"

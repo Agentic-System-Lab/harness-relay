@@ -2,12 +2,14 @@ import { existsSync, mkdirSync, realpathSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { isAbsolute, parse, relative, resolve, sep } from 'node:path';
 import { randomUUID } from 'node:crypto';
-import { validateCustomAcpInput } from '../shared/customAcp';
+import { allToolProviders, validateCustomAcpInput } from '../shared/customAcp';
 import { recommendedToolById } from '../shared/recommendedTools';
 import { reservedMcpName } from './gateway';
+import { isLoopbackEmbeddingUrl } from './memoryEmbeddings';
 import { roundUsd } from '../shared/budget';
 import { commitPatternError, hasRules, tidyFolder, tidyPattern } from '../shared/checks';
 import {
+  LEAD_RUN_KINDS,
   LEAD_SKILL_AGENT_ID,
   ACCOUNT_ID_RE,
   AGENT_LIMITS,
@@ -30,6 +32,7 @@ import {
   MCP_NAME_RE,
   MAX_NATIVE_ITEM_ID,
   MAX_NATIVE_ITEMS,
+  MEMORY_KINDS,
   MEMORY_LIMITS,
   SUGGESTION_LIMITS,
   MEMORY_SCOPES,
@@ -47,6 +50,7 @@ import {
   type CustomAcpAuthMode,
   type CustomAcpCreateRequest,
   type CustomAcpProbeRequest,
+  type CustomAcpProvider,
   type CustomAcpUpdateRequest,
   SCHEDULE_KINDS,
   SCHEDULE_LIMITS,
@@ -57,6 +61,19 @@ import {
   VOICE_CLOUD_APIS,
   VOICE_LANGUAGES,
   VOICE_MODES,
+  TTS_GPU_MODELS,
+  TTS_LOCAL_BACKENDS,
+  TTS_LOCAL_MODELS,
+  TTS_MAX_CHARS,
+  TTS_MODES,
+  TTS_SPEECH_DEPTHS,
+  type TtsEngineMode,
+  type TtsGpuModelId,
+  type TtsLocalBackendId,
+  type TtsLocalBackendPref,
+  type TtsLocalModelId,
+  type TtsSettingsUpdate,
+  type TtsSpeechDepth,
   agentLimitValid,
   cwdSettings,
   cliSubModelId,
@@ -80,10 +97,12 @@ import {
   type LabSettings,
   type LeadAgentSettings,
   type LeadNativeConfig,
+  type LeadRunKind,
   type McpServerUpdate,
   type NativeItemsOff,
   type NativeOnPart,
   type NativePart,
+  type MemoryKind,
   type MemoryNoteCreate,
   type MemoryNoteUpdate,
   type MemoryScope,
@@ -619,6 +638,140 @@ export function validateVoiceUpdate(input: unknown): VoiceSettingsUpdate {
   return out;
 }
 
+export function validTtsModel(value: unknown): TtsLocalModelId {
+  if (typeof value !== 'string' || !(TTS_LOCAL_MODELS as readonly string[]).includes(value)) bad(t().invalidField('model'));
+  return value as TtsLocalModelId;
+}
+
+export function validTtsGpuModel(value: unknown): TtsGpuModelId {
+  if (typeof value !== 'string' || !(TTS_GPU_MODELS as readonly string[]).includes(value)) {
+    bad(t().invalidField('gpuModel'));
+  }
+  return value as TtsGpuModelId;
+}
+
+export function validTtsBackend(value: unknown): TtsLocalBackendId {
+  const normalized = value === 'sherpa-cuda' ? 'qwen-cuda' : value;
+  if (typeof normalized !== 'string' || normalized === 'auto' || !(TTS_LOCAL_BACKENDS as readonly string[]).includes(normalized)) {
+    bad(t().invalidField('backend'));
+  }
+  return normalized as TtsLocalBackendId;
+}
+
+/** A voice output (TTS) settings update. */
+export function validateTtsUpdate(input: unknown): TtsSettingsUpdate {
+  const u = (input ?? {}) as Record<string, unknown>;
+  const out: TtsSettingsUpdate = {};
+  if (u.mode !== undefined) {
+    if (!TTS_MODES.includes(u.mode as TtsEngineMode)) bad(t().invalidField('mode'));
+    out.mode = u.mode as TtsEngineMode;
+  }
+  if (u.speechDepth !== undefined) {
+    if (!TTS_SPEECH_DEPTHS.includes(u.speechDepth as TtsSpeechDepth)) bad(t().invalidField('speechDepth'));
+    out.speechDepth = u.speechDepth as TtsSpeechDepth;
+  }
+  if (u.autoRead !== undefined) {
+    if (typeof u.autoRead !== 'boolean') bad(t().invalidField('autoRead'));
+    out.autoRead = u.autoRead;
+  }
+  if (u.streamRead !== undefined) {
+    if (typeof u.streamRead !== 'boolean') bad(t().invalidField('streamRead'));
+    out.streamRead = u.streamRead;
+  }
+  if (u.rate !== undefined) {
+    if (typeof u.rate !== 'number' || !Number.isFinite(u.rate) || u.rate < 0.5 || u.rate > 2) bad(t().invalidField('rate'));
+    out.rate = Math.round(u.rate * 100) / 100;
+  }
+  if (u.distinctVoices !== undefined) {
+    if (typeof u.distinctVoices !== 'boolean') bad(t().invalidField('distinctVoices'));
+    out.distinctVoices = u.distinctVoices;
+  }
+  if (u.speakerCue !== undefined) {
+    if (typeof u.speakerCue !== 'boolean') bad(t().invalidField('speakerCue'));
+    out.speakerCue = u.speakerCue;
+  }
+  const cloudBackend = optionalString(u.cloudBackend, 'cloudBackend', 128);
+  if (cloudBackend !== undefined) out.cloudBackend = cloudBackend.trim();
+  const cloudModel = optionalString(u.cloudModel, 'cloudModel', 128);
+  if (cloudModel !== undefined) out.cloudModel = cloudModel.trim();
+  const cloudVoice = optionalString(u.cloudVoice, 'cloudVoice', 64);
+  if (cloudVoice !== undefined) out.cloudVoice = cloudVoice.trim();
+  if (u.localModel !== undefined) out.localModel = validTtsModel(u.localModel);
+  if (u.localGpuModel !== undefined) out.localGpuModel = validTtsGpuModel(u.localGpuModel);
+  if (u.localBackend !== undefined) {
+    const normalized = u.localBackend === 'sherpa-cuda' ? 'qwen-cuda' : u.localBackend;
+    if (typeof normalized !== 'string' || !(TTS_LOCAL_BACKENDS as readonly string[]).includes(normalized)) {
+      bad(t().invalidField('localBackend'));
+    }
+    out.localBackend = normalized as TtsLocalBackendPref;
+  }
+  const localBin = optionalString(u.localBin, 'localBin', 4096);
+  if (localBin !== undefined) out.localBin = localBin.trim();
+  const localRefVoiceText = optionalString(u.localRefVoiceText, 'localRefVoiceText', 300);
+  if (localRefVoiceText !== undefined) out.localRefVoiceText = localRefVoiceText.trim();
+  const briefingModel = optionalString(u.briefingModel, 'briefingModel', 192);
+  if (briefingModel !== undefined) out.briefingModel = briefingModel.trim();
+  return out;
+}
+
+/** Validates a user-uploaded or browser-recorded WAV reference audio payload for Qwen3-TTS Base voice cloning. */
+export function validateTtsRefVoice(input: unknown): { audio: Buffer; text: string } {
+  const b = (input ?? {}) as Record<string, unknown>;
+  if (typeof b.audioBase64 !== 'string' || !b.audioBase64.trim()) bad(t().ttsRefVoiceInvalid);
+  const b64 = b.audioBase64.replace(/^data:audio\/[^;]+;base64,/i, '').replace(/\s+/g, '');
+  // Cap raw base64 length (~6.8 MB -> ~5 MB decoded) before allocating a Buffer.
+  if (b64.length > 7_000_000 || !/^[A-Za-z0-9+/]+={0,2}$/.test(b64)) bad(t().ttsRefVoiceInvalid);
+  const audio = Buffer.from(b64, 'base64');
+  if (audio.length < 1024 || audio.length > 5 * 1024 * 1024) bad(t().ttsRefVoiceTooLarge);
+  if (audio.toString('ascii', 0, 4) !== 'RIFF' || audio.toString('ascii', 8, 12) !== 'WAVE') {
+    bad(t().ttsRefVoiceInvalid);
+  }
+  if (typeof b.text !== 'string' || !b.text.trim()) bad(t().ttsRefVoiceNeedsText);
+  const text = b.text.trim();
+  if (text.length > 300) bad(t().invalidField('text'));
+  return { audio, text };
+}
+
+export function validateTtsSpeak(input: unknown): {
+  text: string;
+  speakerKey?: string;
+  roster?: string[];
+  rate?: number;
+  lang?: 'zh-TW' | 'en';
+} {
+  const b = (input ?? {}) as Record<string, unknown>;
+  if (typeof b.text !== 'string') bad(t().invalidField('text'));
+  const text = b.text.trim();
+  if (!text) bad(t().ttsTextEmpty);
+  if (text.length > TTS_MAX_CHARS) bad(t().ttsTextTooLong(TTS_MAX_CHARS));
+  const speakerKey = optionalString(b.speakerKey, 'speakerKey', 128)?.trim();
+  let roster: string[] | undefined;
+  if (b.roster !== undefined) {
+    if (!Array.isArray(b.roster) || b.roster.length > 32) bad(t().invalidField('roster'));
+    roster = b.roster.map((v) => {
+      if (typeof v !== 'string' || v.length > 128) bad(t().invalidField('roster'));
+      return v;
+    });
+  }
+  let rate: number | undefined;
+  if (b.rate !== undefined) {
+    if (typeof b.rate !== 'number' || !Number.isFinite(b.rate) || b.rate < 0.5 || b.rate > 2) bad(t().invalidField('rate'));
+    rate = Math.round(b.rate * 100) / 100;
+  }
+  let lang: 'zh-TW' | 'en' | undefined;
+  if (b.lang !== undefined) {
+    if (b.lang !== 'zh-TW' && b.lang !== 'en') bad(t().invalidField('lang'));
+    lang = b.lang;
+  }
+  return {
+    text,
+    ...(speakerKey ? { speakerKey } : {}),
+    ...(roster ? { roster } : {}),
+    ...(rate !== undefined ? { rate } : {}),
+    ...(lang ? { lang } : {}),
+  };
+}
+
 /**
  * A provider settings update: what a CLI has once for all its accounts (its executable, and whether
  * its commands may use a terminal in the relay sandbox: `sandboxTerminal`, a boolean), and the
@@ -648,6 +801,10 @@ export function validateProviderUpdate(input: unknown): ProviderSettingsUpdate {
     if ('bad' in list) bad(t().badEnvName(list.bad));
     if ('tooMany' in list) bad(t().tooManyEnvNames(MAX_PASS_ENV));
     out.passEnv = list.names;
+  }
+  if (u.paused !== undefined) {
+    if (typeof u.paused !== 'boolean') bad(t().invalidField('paused'));
+    out.paused = u.paused;
   }
   return out;
 }
@@ -724,14 +881,40 @@ function validAgentLimits(provider: Provider, input: unknown, name: string): Pic
  * offers them).
  */
 const TOOL_KEY_RE = new RegExp(
-  `^(memory|memory:(${PROVIDERS.join('|')})|mcp:[A-Za-z0-9_-]{1,40}|skill:[^\\0]{1,4000}|relay:(${RELAY_TOOL_GROUPS.join('|')}))$`,
+  `^(memory|memory:(${PROVIDERS.join('|')}|acp:[a-z0-9](?:[a-z0-9-]{0,38}[a-z0-9])?)|mcp:[A-Za-z0-9_-]{1,40}|skill:[^\\0]{1,4000}|relay:(${RELAY_TOOL_GROUPS.join('|')}))$`,
 );
 
-/** The CLIs a library item is on for by default; absent = all of them. */
-function validProviders(input: unknown, field: string): BuiltinProvider[] {
-  if (input === undefined || input === null) return [...PROVIDERS];
-  if (!Array.isArray(input) || input.some((p) => typeof p !== 'string' || !isBuiltinProvider(p))) bad(t().invalidField(field));
-  return PROVIDERS.filter((p) => input.includes(p));
+/** The CLIs a library item is on for by default; absent = all built-in + configured custom ACP CLIs. */
+function validProviders(input: unknown, field: string, customProviders: readonly CustomAcpProvider[] = []): Provider[] {
+  if (input === undefined || input === null) return allToolProviders(customProviders);
+  if (
+    !Array.isArray(input) ||
+    input.length > PROVIDERS.length + CUSTOM_ACP_LIMITS.maxHarnesses ||
+    input.some((p) => typeof p !== 'string' || (!isBuiltinProvider(p) && !isCustomAcpProvider(p)))
+  ) {
+    bad(t().invalidField(field));
+  }
+  const seen = new Set<Provider>();
+  const out: Provider[] = [];
+  for (const p of PROVIDERS) {
+    if (input.includes(p)) {
+      seen.add(p);
+      out.push(p);
+    }
+  }
+  for (const p of customProviders) {
+    if (input.includes(p) && !seen.has(p)) {
+      seen.add(p);
+      out.push(p);
+    }
+  }
+  for (const p of input as Provider[]) {
+    if (isCustomAcpProvider(p) && !seen.has(p)) {
+      seen.add(p);
+      out.push(p);
+    }
+  }
+  return out;
 }
 
 /** An agent's tool exceptions: tool key -> boolean; anything else is dropped. */
@@ -764,7 +947,11 @@ function validVars(input: unknown, field: string): { name: string; value?: strin
 }
 
 /** The server's name (from the URL) and its settings. */
-export function validateMcpServer(nameInput: unknown, input: unknown): { name: string; update: McpServerUpdate } {
+export function validateMcpServer(
+  nameInput: unknown,
+  input: unknown,
+  customProviders: readonly CustomAcpProvider[] = [],
+): { name: string; update: McpServerUpdate } {
   const name = String(nameInput ?? '').trim();
   if (!MCP_NAME_RE.test(name)) bad(t().badMcpName(name));
   // The gateway's own name, or one its tools' names start with (`relay_…`, as OpenCode joins a server's
@@ -772,7 +959,7 @@ export function validateMcpServer(nameInput: unknown, input: unknown): { name: s
   if (reservedMcpName(name)) bad(t().mcpNameReserved(name));
   const b = (input ?? {}) as Partial<Record<keyof McpServerUpdate, unknown>>;
   const transport = b.transport === 'http' ? 'http' : b.transport === 'stdio' ? 'stdio' : bad(t().invalidField('transport'));
-  const providers = validProviders(b.providers, 'providers');
+  const providers = validProviders(b.providers, 'providers', customProviders);
   const update: McpServerUpdate = {
     transport,
     providers,
@@ -820,10 +1007,45 @@ export function validateMemorySettings(input: unknown): Partial<MemorySettings> 
   const b = (input ?? {}) as Record<string, unknown>;
   if (!b || typeof b !== 'object' || Array.isArray(b)) bad(t().invalidField('settings'));
   const out: Partial<MemorySettings> = {};
-  for (const key of ['enabled', 'review', 'autoTidy'] as const) {
+  for (const key of ['enabled', 'review', 'autoTidy', 'legacyRanking'] as const) {
     if (b[key] === undefined) continue;
     if (typeof b[key] !== 'boolean') bad(t().invalidField(key));
     out[key] = b[key];
+  }
+  if (b.archiveRetentionDays !== undefined) {
+    if (
+      typeof b.archiveRetentionDays !== 'number' ||
+      !Number.isInteger(b.archiveRetentionDays) ||
+      b.archiveRetentionDays < 0 ||
+      b.archiveRetentionDays > 365
+    ) {
+      bad(t().invalidField('archiveRetentionDays'));
+    }
+    out.archiveRetentionDays = b.archiveRetentionDays;
+  }
+  if (b.embedding !== undefined) {
+    if (!b.embedding || typeof b.embedding !== 'object' || Array.isArray(b.embedding)) {
+      bad(t().invalidField('embedding'));
+    }
+    const e = b.embedding as Record<string, unknown>;
+    if (typeof e.enabled !== 'boolean') bad(t().invalidField('embedding.enabled'));
+    const provider = e.provider === 'ollama' || e.provider === 'openai-local' ? e.provider : bad(t().invalidField('embedding.provider'));
+    const baseUrl = typeof e.baseUrl === 'string' ? e.baseUrl.trim() : '';
+    if (!isLoopbackEmbeddingUrl(baseUrl)) bad(t().invalidField('embedding.baseUrl'));
+    const model = typeof e.model === 'string' ? e.model.trim() : '';
+    if (!model || model.length > 160) bad(t().invalidField('embedding.model'));
+    out.embedding = { enabled: e.enabled, provider, baseUrl, model };
+  }
+  return out;
+}
+
+/** Optional per-LeadRunKind model/provider overrides (`SettingsUpdate.leadByKind`); null clears an override. */
+export function validateLeadByKind(input: unknown): Partial<Record<LeadRunKind, LeadAgentSettings | null>> {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) bad(t().invalidField('leadByKind'));
+  const out: Partial<Record<LeadRunKind, LeadAgentSettings | null>> = {};
+  for (const [k, v] of Object.entries(input as Record<string, unknown>)) {
+    if (!(LEAD_RUN_KINDS as readonly string[]).includes(k)) bad(t().invalidField('leadByKind'));
+    out[k as LeadRunKind] = v === null ? null : validateLead(v);
   }
   return out;
 }
@@ -883,6 +1105,14 @@ export function validateMemoryNoteCreate(input: unknown): MemoryNoteCreate {
     if (typeof b.pinned !== 'boolean') bad(t().invalidField('pinned'));
     out.pinned = b.pinned;
   }
+  if (b.kind !== undefined && b.kind !== null) {
+    if (typeof b.kind !== 'string' || !(MEMORY_KINDS as readonly string[]).includes(b.kind)) bad(t().invalidField('kind'));
+    out.kind = b.kind as MemoryKind;
+  }
+  if (b.expiresAt !== undefined && b.expiresAt !== null) {
+    if (typeof b.expiresAt !== 'number' || !Number.isFinite(b.expiresAt) || b.expiresAt <= 0) bad(t().invalidField('expiresAt'));
+    out.expiresAt = Math.floor(b.expiresAt);
+  }
   return out;
 }
 
@@ -899,17 +1129,32 @@ export function validateMemoryNoteUpdate(input: unknown): MemoryNoteUpdate {
     if (b.state !== 'active' && b.state !== 'archived') bad(t().invalidField('state'));
     out.state = b.state;
   }
+  if (b.proposal !== undefined) {
+    if (b.proposal !== 'accept' && b.proposal !== 'reject') bad(t().invalidField('proposal'));
+    out.proposal = b.proposal;
+  }
+  if (b.kind !== undefined) {
+    if (b.kind === null) out.kind = null;
+    else if (typeof b.kind === 'string' && (MEMORY_KINDS as readonly string[]).includes(b.kind)) out.kind = b.kind as MemoryKind;
+    else bad(t().invalidField('kind'));
+  }
+  if (b.expiresAt !== undefined) {
+    if (b.expiresAt === null) out.expiresAt = null;
+    else if (typeof b.expiresAt === 'number' && Number.isFinite(b.expiresAt) && b.expiresAt > 0) out.expiresAt = Math.floor(b.expiresAt);
+    else bad(t().invalidField('expiresAt'));
+  }
   return out;
 }
 
-export function validateToolLibraryUpdate(input: unknown): ToolLibraryUpdate {
+export function validateToolLibraryUpdate(input: unknown, customProviders: readonly CustomAcpProvider[] = []): ToolLibraryUpdate {
   const b = (input ?? {}) as Partial<Record<keyof ToolLibraryUpdate, unknown>>;
   const out: ToolLibraryUpdate = {};
   if (b.memory !== undefined) {
     if (!b.memory || typeof b.memory !== 'object' || Array.isArray(b.memory)) bad(t().invalidField('memory'));
     const memory: Partial<Record<MemoryScope, string>> = {};
     for (const [scope, text] of Object.entries(b.memory)) {
-      if (!MEMORY_SCOPES.includes(scope as MemoryScope) || typeof text !== 'string') bad(t().invalidField('memory'));
+      const validScope = scope === 'all' || isBuiltinProvider(scope) || isCustomAcpProvider(scope);
+      if (!validScope || typeof text !== 'string') bad(t().invalidField('memory'));
       if (text.length > TOOL_LIMITS.maxMemoryChars) bad(t().memoryTooLong(TOOL_LIMITS.maxMemoryChars));
       memory[scope as MemoryScope] = text;
     }
@@ -921,7 +1166,7 @@ export function validateToolLibraryUpdate(input: unknown): ToolLibraryUpdate {
       const s = (raw ?? {}) as { path?: unknown; providers?: unknown; onDemand?: unknown };
       const path = String(s.path ?? '').trim();
       if (!path || path.length > 4000 || path.includes('\0')) bad(t().invalidField('skills'));
-      const providers = validProviders(s.providers, 'providers');
+      const providers = validProviders(s.providers, 'providers', customProviders);
       return { path: expandPath(path), providers, ...(s.onDemand === true && !providers.length ? { onDemand: true } : {}) };
     });
   }
@@ -930,7 +1175,7 @@ export function validateToolLibraryUpdate(input: unknown): ToolLibraryUpdate {
     const groups: Partial<Record<RelayToolGroup, Provider[]>> = {};
     for (const [group, providers] of Object.entries(b.relayTools)) {
       if (!(RELAY_TOOL_GROUPS as readonly string[]).includes(group) || !Array.isArray(providers)) bad(t().invalidField('relayTools'));
-      groups[group as RelayToolGroup] = validProviders(providers, 'relayTools');
+      groups[group as RelayToolGroup] = validProviders(providers, 'relayTools', customProviders);
     }
     out.relayTools = groups;
   }
@@ -967,7 +1212,10 @@ export function validateToolLibraryUpdate(input: unknown): ToolLibraryUpdate {
   return out;
 }
 
-export function validateRecommendationApply(input: unknown): RecommendationApplyRequest {
+export function validateRecommendationApply(
+  input: unknown,
+  customProviders: readonly CustomAcpProvider[] = [],
+): RecommendationApplyRequest {
   const b = (input ?? {}) as Record<string, unknown>;
   if (!b || typeof b !== 'object' || Array.isArray(b)) bad(t().invalidField('itemIds'));
   if (!Array.isArray(b.itemIds) || !b.itemIds.length || b.itemIds.length > 50) bad(t().invalidField('itemIds'));
@@ -978,7 +1226,7 @@ export function validateRecommendationApply(input: unknown): RecommendationApply
   }
   const mode =
     b.mode === 'always' ? 'always' : b.mode === 'on-demand' || b.mode === undefined ? 'on-demand' : bad(t().invalidField('mode'));
-  const providers = b.providers !== undefined ? validProviders(b.providers, 'providers') : undefined;
+  const providers = b.providers !== undefined ? validProviders(b.providers, 'providers', customProviders) : undefined;
   return { itemIds, mode, ...(providers ? { providers } : {}) };
 }
 
@@ -1307,7 +1555,12 @@ function validSkillRequest(v: unknown): SkillRequest {
   if (typeof s.name !== 'string' || !s.name.trim() || s.name.length > SKILL_MENU_LIMITS.name) bad(t().skillUnavailable);
   if (s.source !== 'builtin' && s.source !== 'library' && s.source !== 'cli') bad(t().skillUnavailable);
   if (s.agentId !== undefined && (typeof s.agentId !== 'string' || !s.agentId)) bad(t().skillUnavailable);
-  if (s.provider !== undefined && !(PROVIDERS as readonly unknown[]).includes(s.provider)) bad(t().skillUnavailable);
+  if (
+    s.provider !== undefined &&
+    (typeof s.provider !== 'string' || (!isBuiltinProvider(s.provider) && !isCustomAcpProvider(s.provider)))
+  ) {
+    bad(t().skillUnavailable);
+  }
   if ((s.agentId === undefined) === (s.provider === undefined)) bad(t().skillUnavailable);
   return {
     name: s.name as string,
@@ -1529,10 +1782,11 @@ export function validEndpointLimits(input: unknown, models: readonly string[]): 
 /** How many notifications one `POST /api/notifications/read` may name. */
 export const INBOX_READ_MAX = 500;
 
-/** Which notifications to mark read: `{ ids }`, `{ conversationId }`, `{ groupId }` or `{ all: true }`. */
+/** Which notifications to mark read: `{ ids }`, `{ conversationId }`, `{ groupId }`, `{ workspaceAsk: true }` or `{ all: true }`. */
 export function validateInboxRead(input: unknown): InboxReadRequest {
-  const u = (input ?? {}) as { ids?: unknown; conversationId?: unknown; groupId?: unknown; all?: unknown };
+  const u = (input ?? {}) as { ids?: unknown; conversationId?: unknown; groupId?: unknown; workspaceAsk?: unknown; all?: unknown };
   if (u.all === true) return { all: true };
+  if (u.workspaceAsk === true) return { workspaceAsk: true };
   if (typeof u.conversationId === 'string' && u.conversationId.length > 0 && u.conversationId.length <= 64)
     return { conversationId: u.conversationId };
   if (typeof u.groupId === 'string' && u.groupId.length > 0 && u.groupId.length <= 64) return { groupId: u.groupId };
@@ -1545,7 +1799,15 @@ export function validateInboxRead(input: unknown): InboxReadRequest {
   }
   bad(
     t().invalidField(
-      u.ids !== undefined ? 'ids' : u.conversationId !== undefined ? 'conversationId' : u.groupId !== undefined ? 'groupId' : 'all',
+      u.ids !== undefined
+        ? 'ids'
+        : u.conversationId !== undefined
+          ? 'conversationId'
+          : u.groupId !== undefined
+            ? 'groupId'
+            : u.workspaceAsk !== undefined
+              ? 'workspaceAsk'
+              : 'all',
     ),
   );
 }
@@ -1826,5 +2088,9 @@ export function validateCustomAcpUpdate(input: unknown): CustomAcpUpdateRequest 
   if (b.defaultEffort !== undefined) out.defaultEffort = optionalString(b.defaultEffort, 'defaultEffort') ?? '';
   if (typeof b.probeId === 'string' && b.probeId.trim()) out.probeId = b.probeId.trim();
   if (b.acknowledgeWarnings === true) out.acknowledgeWarnings = true;
+  if (b.paused !== undefined) {
+    if (typeof b.paused !== 'boolean') bad(t().invalidField('paused'));
+    out.paused = b.paused;
+  }
   return out;
 }

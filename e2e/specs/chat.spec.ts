@@ -368,8 +368,10 @@ test.describe('a new chat', () => {
     await expect(loading.locator('.logo-spinner')).toBeVisible();
     await expect(dialog).not.toContainText('Loading', { useInnerText: true });
     release();
-    await expect(dialog).toContainText('When the team is done, or needs you to decide, it shows up here.');
+    await expect(dialog).toContainText('Nothing needs your attention right now.');
     await expect(loading).toHaveCount(0);
+    await dialog.getByRole('tab', { name: /Notifications/ }).click();
+    await expect(dialog).toContainText('When the team is done, or needs you to decide, it shows up here.');
   });
 
   for (const lang of ['en', 'zh-TW'] as const)

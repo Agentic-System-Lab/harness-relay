@@ -106,9 +106,13 @@ describe('a card', () => {
 });
 
 describe('the bell and the inbox', () => {
-  it('counts the suggestions not seen with the unread notifications', () => {
+  it('counts Needs attention, unread notifications, and active suggestions together', () => {
     expect(inboxCount({ unread: 2 })).toBe(2);
     expect(inboxCount({ unread: 2, suggestions: { unread: 3, newest: 's', topic: 't' } })).toBe(5);
+    expect(inboxCount({ unread: 0, attentionCount: 24, suggestionsCount: 5 })).toBe(29);
+    expect(inboxCount({ unread: 2, attentionCount: 24, suggestionsCount: 5, suggestions: { unread: 1, newest: 's', topic: 't' } })).toBe(
+      31,
+    );
     expect(unseenIds([s({ id: 'a' }), s({ id: 'b', read: true })])).toEqual(['a']);
   });
 

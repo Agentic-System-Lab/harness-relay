@@ -1,12 +1,19 @@
 import { useId, useRef, useState } from 'react';
 import { suggestedAdjustments } from '../../shared/notify';
 import { proposalUpdate } from '../../shared/scheduleProposal';
-import type { ConversationSummary, ProjectAdjustmentPlan, TaskMessage, TaskScheduleProposal, TaskThread } from '../../shared/types';
+import type {
+  ConversationSummary,
+  ProjectAdjustmentPlan,
+  ProjectLedgerEntry,
+  TaskMessage,
+  TaskScheduleProposal,
+  TaskThread,
+} from '../../shared/types';
 import { useI18n } from '../i18n';
 import { hashFor } from '../route';
 import { browserTimeZone, describeRepeat } from '../schedule';
-import { awaitsReview, awaitsShare, offersReadNow, type TaskDecision } from '../taskGroups';
-import { ArrowUpRightIcon, ClockIcon } from './icons';
+import { awaitsReview, awaitsShare, offersReadNow, pendingMessagesExpanded, type TaskDecision } from '../taskGroups';
+import { ArrowUpRightIcon, ClockIcon, SparkleIcon } from './icons';
 
 const PREVIEW = 3;
 
@@ -14,8 +21,8 @@ const PREVIEW = 3;
  * The board's For me to handle: suggested project task adjustments (when the lead proposed changes waiting for
  * review), the tasks that wait for the user's decision (an approval, a team to confirm, a question, a goal
  * held up, or a team handed back at one of Relay's limits), proposed automations waiting to be created or
- * dismissed, each linking straight to its task (and proposal message), and the messages members addressed to
- * the user, the oldest three first, each marked as handled here.
+ * dismissed, pending project working state ledger entries awaiting user approval, and the messages members
+ * addressed to the user, the oldest three first, each marked as handled here.
  */
 export function PendingProjectMessages({
   heading,
@@ -25,15 +32,24 @@ export function PendingProjectMessages({
   openingFailed = [],
   stalledBlockers = [],
   scheduleProposals = [],
+  pendingLedger = [],
+  highlightedLedgerId,
   waiting,
   messages,
+  targetSeq,
+  jumpToken,
+  highlightedSeq,
   threads,
   formatTime,
   onHandle,
+  onApproveLedger,
+  onDeleteLedger,
   onReadNow,
   onApprove,
   onShare,
   onStartNow,
+  onPrioritize,
+  prioritizing = false,
 }: {
   heading: string;
   adjustments?: ProjectAdjustmentPlan;
@@ -44,11 +60,25 @@ export function PendingProjectMessages({
   /** Idle upstream tasks blocking waiting downstream tasks without an existing user decision (`TaskThread.stalled`). */
   stalledBlockers?: TaskThread[];
   scheduleProposals?: TaskScheduleProposal[];
+  /** Pending project working state ledger proposals waiting for user approval. */
+  pendingLedger?: ProjectLedgerEntry[];
+  /** Transient highlight entry id for a jumped pending ledger proposal. */
+  highlightedLedgerId?: string;
   waiting: Record<string, number>;
   messages: TaskMessage[];
+  /** Pending `to-user` message seq targeted by an inbox jump (keeps the list expanded even after the highlight fades). */
+  targetSeq?: number;
+  /** Monotonic token for each inbox jump so clicking Show fewer can collapse and a fresh jump re-expands. */
+  jumpToken?: number;
+  /** Transient highlight seq for the jumped `to-user` message. */
+  highlightedSeq?: number;
   threads: TaskThread[];
   formatTime: (ms: number) => string;
   onHandle: (messageId: string) => Promise<boolean>;
+  /** Approves a pending project working state ledger entry directly from For me to handle. */
+  onApproveLedger?: (entryId: string) => Promise<boolean>;
+  /** Deletes/rejects a pending project working state ledger entry directly from For me to handle. */
+  onDeleteLedger?: (entryId: string) => Promise<boolean>;
   onReadNow: (convId: string) => Promise<boolean>;
   /** The user approves a finished task's work (`task-review`) from here: the project goes on. */
   onApprove?: (convId: string) => Promise<boolean>;
@@ -56,12 +86,18 @@ export function PendingProjectMessages({
   onShare?: (convId: string) => Promise<boolean>;
   /** Retries starting a held task whose automatic opening failed. */
   onStartNow?: (convId: string) => Promise<boolean>;
+  /** Asks the lead member (read-only) to prioritize pending items in For me to handle. */
+  onPrioritize?: (count: number) => void;
+  prioritizing?: boolean;
 }) {
   const { t, lang } = useI18n();
   const k = t.taskGroup;
   const list = useId();
   const title = useRef<HTMLHeadingElement>(null);
   const [all, setAll] = useState(false);
+  const [dismissedToken, setDismissedToken] = useState<number>();
+  const effectiveTarget = jumpToken !== undefined && dismissedToken === jumpToken ? undefined : targetSeq;
+  const showAll = pendingMessagesExpanded(messages, effectiveTarget, all, PREVIEW);
   const [saving, setSaving] = useState<string>();
   const [reading, setReading] = useState<string>();
   const zone = browserTimeZone();
@@ -72,14 +108,28 @@ export function PendingProjectMessages({
     openingFailed.length +
     stalledBlockers.length +
     scheduleProposals.length +
+    pendingLedger.length +
     messages.length;
   return (
     <section className="project-pending" aria-labelledby={heading}>
       <div className="project-pending-head">
-        <h2 id={heading} ref={title} tabIndex={-1}>
-          {k.forMe}
-        </h2>
-        {count > 0 ? <span className="group-count">{count}</span> : <span className="muted small">{k.noneForMe}</span>}
+        <div className="project-pending-head-title">
+          <h2 id={heading} ref={title} tabIndex={-1}>
+            {k.forMe}
+          </h2>
+          {count > 0 ? <span className="group-count">{count}</span> : <span className="muted small">{k.noneForMe}</span>}
+        </div>
+        {count > 0 && onPrioritize && (
+          <button
+            type="button"
+            className="ghost small-button project-pending-prioritize"
+            disabled={prioritizing}
+            title={k.askProject.prioritizeTitle}
+            onClick={() => onPrioritize(count)}
+          >
+            <SparkleIcon size={13} /> {k.askProject.prioritizeBtn}
+          </button>
+        )}
       </div>
       {count > 0 && (
         <ol id={list}>
@@ -299,11 +349,87 @@ export function PendingProjectMessages({
               </li>
             );
           })}
-          {(all ? messages : messages.slice(0, PREVIEW)).map((message) => {
+          {pendingLedger.map((entry) => {
+            const chat = entry.conversationId ? threads.find((thread) => thread.id === entry.conversationId) : undefined;
+            const authorLabel = entry.author.kind === 'agent' ? ` · @${entry.author.name}` : '';
+            const highlighted = highlightedLedgerId === entry.id;
+            return (
+              <li
+                key={`ledger-${entry.id}`}
+                id={`${heading}-ledger-${entry.id}`}
+                data-pending-ledger={entry.id}
+                className={`project-pending-ledger${highlighted ? ' project-pending-highlight' : ''}`}
+              >
+                <div className="project-pending-meta muted small">
+                  <span className="project-pending-ledger-head">
+                    <span>{`${t.longTerm.ledgerTitle}${authorLabel}`}</span>
+                    <span className={`ledger-cat-badge ledger-cat-${entry.category}`}>{t.longTerm.ledgerCategories[entry.category]}</span>
+                  </span>
+                  <time dateTime={new Date(entry.createdAt).toISOString()}>{formatTime(entry.createdAt)}</time>
+                </div>
+                <p className="task-message-text">{entry.text}</p>
+                <div className="project-pending-actions">
+                  {chat && (
+                    <a className="task-inline-link" href={hashFor({ page: 'chat', id: chat.id })}>
+                      <span className="task-link-text">{k.sourceTask}</span>
+                      <span className="task-link-icon" aria-hidden="true">
+                        <ArrowUpRightIcon size={13} />
+                      </span>
+                    </a>
+                  )}
+                  {onDeleteLedger && (
+                    <button
+                      type="button"
+                      className="ghost small-button"
+                      disabled={saving !== undefined}
+                      onClick={async () => {
+                        setSaving(entry.id);
+                        const ok = await onDeleteLedger(entry.id);
+                        setSaving(undefined);
+                        if (ok) {
+                          requestAnimationFrame(() => {
+                            if (document.activeElement === document.body) title.current?.focus({ preventScroll: true });
+                          });
+                        }
+                      }}
+                    >
+                      {t.longTerm.delete}
+                    </button>
+                  )}
+                  {onApproveLedger && (
+                    <button
+                      type="button"
+                      className="primary small-button"
+                      disabled={saving !== undefined}
+                      onClick={async () => {
+                        setSaving(entry.id);
+                        const ok = await onApproveLedger(entry.id);
+                        setSaving(undefined);
+                        if (ok) {
+                          requestAnimationFrame(() => {
+                            if (document.activeElement === document.body) title.current?.focus({ preventScroll: true });
+                          });
+                        }
+                      }}
+                    >
+                      {t.longTerm.ledgerApprove}
+                    </button>
+                  )}
+                </div>
+              </li>
+            );
+          })}
+          {(showAll ? messages : messages.slice(0, PREVIEW)).map((message) => {
             const from = message.from;
             const chat = from && threads.find((thread) => thread.id === from.threadId);
+            const highlighted = highlightedSeq === message.seq;
             return (
-              <li key={message.id}>
+              <li
+                key={message.id}
+                id={`${heading}-msg-${message.seq}`}
+                data-pending-seq={message.seq}
+                className={highlighted ? 'project-pending-highlight' : undefined}
+              >
                 <div className="project-pending-meta muted small">
                   <span>{from ? `${chat?.title ?? from.title} · @${from.name}` : k.fromUser}</span>
                   <time dateTime={new Date(message.createdAt).toISOString()}>{formatTime(message.createdAt)}</time>
@@ -342,8 +468,21 @@ export function PendingProjectMessages({
         </ol>
       )}
       {messages.length > PREVIEW && (
-        <button type="button" className="link-button" aria-controls={list} aria-expanded={all} onClick={() => setAll(!all)}>
-          {all ? k.fewerPending : k.showPending(messages.length - PREVIEW)}
+        <button
+          type="button"
+          className="link-button"
+          aria-controls={list}
+          aria-expanded={showAll}
+          onClick={() => {
+            if (showAll) {
+              setAll(false);
+              if (jumpToken !== undefined) setDismissedToken(jumpToken);
+            } else {
+              setAll(true);
+            }
+          }}
+        >
+          {showAll ? k.fewerPending : k.showPending(messages.length - PREVIEW)}
         </button>
       )}
     </section>

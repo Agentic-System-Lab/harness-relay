@@ -6,6 +6,7 @@ import { basename, dirname, isAbsolute, join, relative } from 'node:path';
 import {
   GATEWAY_SERVER_NAME,
   OPEN_PROVIDERS,
+  isCustomAcpProvider,
   type ApprovalAnswer,
   type GatewayTier,
   type HandoverPart,
@@ -52,6 +53,8 @@ export interface GatewayContext {
   messageId: string;
   /** The conversation's working directory, where a tool may write what the chat shows (a screenshot). */
   cwd: string;
+  /** Additional per-turn protected paths (e.g., `projectDenials()`) that read-only workspace tools must skip. */
+  protectedPaths?: readonly string[];
   permission: Permission;
   /** The turn's language: what a call shows the user (approval and outbox cards) is written in it. */
   lang?: Lang;
@@ -1141,6 +1144,25 @@ export const GATEWAY_SANDBOXED_MCP: readonly Provider[] = ['grok', 'muse', ...OP
 
 /** The CLIs that get the gateway in full access only: sandboxed MCP servers (above), and no HTTP way to the gateway. */
 export const GATEWAY_FULL_ACCESS_ONLY: readonly Provider[] = GATEWAY_SANDBOXED_MCP.filter((p) => !GATEWAY_OVER_HTTP.includes(p));
+
+/** Whether a provider receives Harness Relay's gateway over loopback HTTP (token kept in memory only). */
+export function isGatewayOverHttp(provider: Provider): boolean {
+  return GATEWAY_OVER_HTTP.includes(provider);
+}
+
+/**
+ * Whether a provider's MCP servers run inside its OS sandbox below full access (so the stdio gateway
+ * helper cannot run there): every CLI in `GATEWAY_SANDBOXED_MCP` plus every custom ACP harness
+ * (`acp:<slug>`), which runs inside Harness Relay's own OS sandbox below full access.
+ */
+export function isGatewaySandboxedMcp(provider: Provider): boolean {
+  return isCustomAcpProvider(provider) || GATEWAY_SANDBOXED_MCP.includes(provider);
+}
+
+/** Whether a provider may receive Harness Relay's own gateway tools in full access only. */
+export function isGatewayFullAccessOnly(provider: Provider): boolean {
+  return isGatewaySandboxedMcp(provider) && !isGatewayOverHttp(provider);
+}
 
 /** How the gateway's own approval names a tool (and keys "always allow" for it): `relay:<tool>`. */
 export const gatewayApprovalTool = (name: string) => `${GATEWAY_SERVER_NAME}:${name}`;

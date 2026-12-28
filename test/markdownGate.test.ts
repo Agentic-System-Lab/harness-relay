@@ -289,6 +289,71 @@ describe('the Markdown gate', () => {
     expect(gate.shown('> deep', plainOptions)).toBe('plain');
     expect(gate.shown('> deep', { mentions: ['Ann'] })).toBe('direct');
   });
+
+  it('spawns workers lazily on demand and terminates idle workers while keeping measured rate', async () => {
+    const made: FakeWorker[] = [];
+    const timers = new Map<number, { fn: () => void; ms: number }>();
+    let next = 1;
+    const gate = createMarkdownGate({
+      makeWorker: () => {
+        const w = new FakeWorker();
+        made.push(w);
+        return w;
+      },
+      setTimer: (fn, ms) => {
+        timers.set(next, { fn, ms });
+        return next++;
+      },
+      clearTimer: (h) => void timers.delete(h as number),
+      workers: 2,
+      lazy: true,
+      idleTerminateMs: 60_000,
+    });
+    // Zero workers spawned on boot or for short texts.
+    expect(made).toHaveLength(0);
+    expect(gate.shown('short **text**', plainOptions)).toBe('direct');
+    expect(made).toHaveLength(0);
+
+    // One long text spawns only 1 worker (not 2).
+    const first = gate.check(long('one'), plainOptions, 'k1');
+    expect(made).toHaveLength(1);
+    made[0]!.ready(0.002);
+    expect(made[0]!.posted).toHaveLength(1);
+
+    // A second concurrent long text while worker #1 is busy scales up to worker #2.
+    const second = gate.check(long('two'), plainOptions, 'k2');
+    expect(made).toHaveLength(2);
+    made[1]!.ready(0.002);
+    made[0]!.answer(true);
+    made[1]!.answer(true);
+    await expect(first).resolves.toEqual(treeOf(long('one')));
+    await expect(second).resolves.toEqual(treeOf(long('two')));
+
+    // Idle timer fires once all work settles, terminating both idle workers to reclaim RAM.
+    expect([...timers.values()].some((t) => t.ms === 60_000)).toBe(true);
+    for (const [id, t] of [...timers.entries()]) {
+      timers.delete(id);
+      t.fn();
+    }
+    expect(made[0]!.terminated).toBe(true);
+    expect(made[1]!.terminated).toBe(true);
+
+    // A later long text transparently respawns a single worker and succeeds.
+    const third = gate.check(long('three'), plainOptions, 'k3');
+    expect(made).toHaveLength(3);
+    made[2]!.ready(0.002);
+    made[2]!.answer(true);
+    await expect(third).resolves.toEqual(treeOf(long('three')));
+
+    // Timeout on the last queued text in lazy mode terminates the stuck worker without spawning an idle replacement.
+    const slow = gate.check(long('slow-lazy'), plainOptions, 'k4');
+    const timeoutEntry = [...timers.entries()].find(([, t]) => t.ms !== 60_000)!;
+    timers.delete(timeoutEntry[0]);
+    timeoutEntry[1].fn();
+    await expect(slow).resolves.toBe('plain');
+    expect(made[2]!.terminated).toBe(true);
+    expect(made).toHaveLength(3);
+  });
 });
 
 /**

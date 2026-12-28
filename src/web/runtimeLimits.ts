@@ -8,7 +8,7 @@ import {
   type ServerLimits,
 } from '../shared/types';
 
-export type LimitGroupId = 'team' | 'recovery' | 'automations' | 'jobs';
+export type LimitGroupId = 'team' | 'projects' | 'recovery' | 'automations' | 'jobs';
 
 /** The element id of a group of Runtime limits: a folded row, opened by Settings' search (`openAnchor()`). */
 export const limitGroupAnchor = (group: LimitGroupId) => `settings-limits-${group}`;
@@ -17,7 +17,11 @@ export const limitGroupAnchor = (group: LimitGroupId) => `settings-limits-${grou
 export const LIMIT_GROUPS: readonly { id: LimitGroupId; keys: readonly ServerLimitKey[] }[] = [
   {
     id: 'team',
-    keys: ['maxTeamAgents', 'maxAutoTeamAgents', 'turnTimeoutMinutes', 'checkAutoFixes', 'maxAccounts'],
+    keys: ['maxTeamAgents', 'maxAutoTeamAgents', 'turnTimeoutMinutes', 'checkAutoFixes', 'maxAccounts', 'globalMaxConcurrentRuns'],
+  },
+  {
+    id: 'projects',
+    keys: ['projectPlanMaxThreads', 'projectAdjustmentLimit', 'projectTaskWakes', 'projectMaxDependsOn', 'projectMaxCards'],
   },
   {
     id: 'recovery',
@@ -25,7 +29,18 @@ export const LIMIT_GROUPS: readonly { id: LimitGroupId; keys: readonly ServerLim
   },
   {
     id: 'automations',
-    keys: ['eventRetries', 'eventRetryMinutes', 'pauseReminderHours', 'autonomousBudgetUsd', 'autonomousBudgetTokens'],
+    keys: [
+      'eventRetries',
+      'eventRetryMinutes',
+      'pauseReminderHours',
+      'autonomousBudgetUsd',
+      'autonomousBudgetTokens',
+      'expectReplyReminderHours',
+      'expectReplyTimeoutHours',
+      'taskWakeBatchSeconds',
+      'taskWakeWindowMinutes',
+      'taskWakesPerWindow',
+    ],
   },
   {
     id: 'jobs',

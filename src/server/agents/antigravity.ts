@@ -21,7 +21,7 @@ import { isPublishCommand } from '../commands';
 import { findOnPath } from '../executable';
 import { t } from '../i18n';
 import { converse, runProcess, runSync, tail } from '../process';
-import { agentProtectedReads, patternPath, realPath } from '../protect';
+import { agentProtectedReads, isOutsideRel, patternPath, realPath } from '../protect';
 import { allowReadOnlyCommand, extractCommandCwd } from '../readOnlyCommand';
 import { googleOwnModel } from '../roleGuides';
 import { ANTIGRAVITY_HOME_ENV, ANTIGRAVITY_KEY_ONLY_ENV } from '../settings';
@@ -400,7 +400,7 @@ function ruleSpellings(path: string): string[] {
 /** Whether `outer` equals or encloses `inner` (real paths resolved). */
 function encloses(outer: string, inner: string): boolean {
   const rel = relative(realPath(resolve(outer)), realPath(resolve(inner)));
-  return rel === '' || (!rel.startsWith('..') && !isAbsolute(rel));
+  return rel === '' || !isOutsideRel(rel);
 }
 
 /** Submodule `.git/modules/<name>/hooks` and `…/config` paths inside `dir`, scanned safely to a shallow depth. */
@@ -759,7 +759,7 @@ async function antigravityProjectGate(o: RunOptions): Promise<void> {
   if (!files.length) return;
   const shown = files.map((f) => {
     const rel = relative(o.cwd, f);
-    return rel && !rel.startsWith('..') && !isAbsolute(rel) ? rel : f;
+    return rel && !isOutsideRel(rel) ? rel : f;
   });
   const answer = o.requestApproval
     ? await o.requestApproval({
@@ -998,7 +998,7 @@ function homePath(path: string, home = homedir()): string {
 /** Whether `path`, given in `cwd`, is `dir` or inside it, links on the way resolved. */
 function within(cwd: string, path: string, dir: string): boolean {
   const rel = relative(realPath(resolve(dir)), realPath(resolve(cwd, homePath(path))));
-  return rel === '' || (!rel.startsWith('..') && !isAbsolute(rel));
+  return rel === '' || !isOutsideRel(rel);
 }
 
 /**

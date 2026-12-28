@@ -269,6 +269,43 @@ export function buildDiscoveryOpeningMessage(o: {
   return lines.join('\n');
 }
 
+/**
+ * Builds a follow-up user-side prompt sent into an existing project clarification chat when the user
+ * clicks "Clarify with the lead member" from a proposed PlanCard, continuing the original clarification
+ * conversation instead of creating a duplicate discovery chat.
+ */
+export function buildDiscoveryPlanFollowUpMessage(o: {
+  plan: Pick<ProjectPlan, 'direction' | 'assumptions' | 'openQuestions'>;
+  lang: 'en' | 'zh-TW';
+}): string {
+  if (o.lang === 'zh-TW') {
+    const lines = ['剛才產出了任務規劃草案，我想回到這裡繼續和你釐清其中的方向、假設與待釐清問題，確認完再重新規劃：'];
+    if (o.plan.direction) lines.push(`- 規劃方向：${o.plan.direction}`);
+    if (o.plan.assumptions?.length) {
+      lines.push('- 假設：');
+      for (const a of o.plan.assumptions) lines.push(`  - ${a}`);
+    }
+    if (o.plan.openQuestions?.length) {
+      lines.push('- 待釐清問題：');
+      for (const q of o.plan.openQuestions) lines.push(`  - ${q}`);
+    }
+    return lines.join('\n');
+  }
+  const lines = [
+    "We just generated a draft task plan — let's continue clarifying its direction, assumptions, and open questions here before re-planning:",
+  ];
+  if (o.plan.direction) lines.push(`- Direction: ${o.plan.direction}`);
+  if (o.plan.assumptions?.length) {
+    lines.push('- Assumptions:');
+    for (const a of o.plan.assumptions) lines.push(`  - ${a}`);
+  }
+  if (o.plan.openQuestions?.length) {
+    lines.push('- Open questions:');
+    for (const q of o.plan.openQuestions) lines.push(`  - ${q}`);
+  }
+  return lines.join('\n');
+}
+
 const LEGACY_DISCOVERY_LEAD_NAMES = new Set(['Lead', 'Lead member', '首席成員']);
 
 /** Whether `conv`'s sole member tracks the configured global lead member (`settings.lead`). */

@@ -147,7 +147,9 @@ export function PublishDialog({
                 </a>
               </div>
             )}
-            {plan.github.problem && <GhHelp problem={plan.github.problem} retry={p.publish} onSignedIn={() => setReload((n) => n + 1)} />}
+            {plan.github.problem && (
+              <GhHelp problem={plan.github.problem} retry={p.publish} onSignedIn={() => setReload((n) => n + 1)} onNavigate={onClose} />
+            )}
             {renamable(plan) && (
               <label className="publish-name">
                 <span>{p.name}</span>

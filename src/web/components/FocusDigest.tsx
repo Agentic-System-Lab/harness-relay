@@ -1,7 +1,14 @@
+import { useEffect, useRef, useState } from 'react';
+import { buildRoundDigestScript } from '../../shared/speechScript';
+import { api } from '../api';
 import { asksForReview, type NeedsItem, type RoundDigest } from '../focus';
-import { useT } from '../i18n';
+import { useI18n } from '../i18n';
 import { replyElementId, revealMessage, revealQuote, reviewElementId } from '../review';
-import { Logo } from './Logo';
+import { ttsPlayer } from '../ttsPlayer';
+import { useTtsSnapshot } from '../useTts';
+import { SparkleIcon, SpeakerIcon, StopSquareIcon } from './icons';
+import { Logo, LogoSpinner } from './Logo';
+import '../tts.css';
 
 /** What a review kind's item says: its note, after whom it is about. */
 const REVIEW_KINDS = new Set<NeedsItem['kind']>(['risk', 'decision', 'conflict', 'verify']);
@@ -13,18 +20,38 @@ const REVIEW_KINDS = new Set<NeedsItem['kind']>(['risk', 'decision', 'conflict',
  * what needs the user. Neutral: the colour of a decision stays on its own card (one place on the screen).
  */
 export function FocusDigest({
+  convId,
+  convTitle,
   items,
   digest,
   running,
   leadReview,
 }: {
+  convId?: string;
+  convTitle?: string;
   items: NeedsItem[];
   digest: RoundDigest;
   running: boolean;
   /** Lead review is on for the chat: without it, the digest says how to get the lead member's review. */
   leadReview: boolean;
 }) {
-  const t = useT();
+  const { t, lang } = useI18n();
+  const ttsSnap = useTtsSnapshot();
+  const [briefingBusy, setBriefingBusy] = useState(false);
+  const [briefingError, setBriefingError] = useState('');
+  const briefingAbortRef = useRef<AbortController | null>(null);
+
+  useEffect(() => {
+    briefingAbortRef.current?.abort();
+    briefingAbortRef.current = null;
+    setBriefingBusy(false);
+    setBriefingError('');
+    return () => {
+      briefingAbortRef.current?.abort();
+      briefingAbortRef.current = null;
+    };
+  }, [convId]);
+
   const review = running ? undefined : digest.review;
   // One member's line says what its reply already shows above: the lines come with two or more.
   const lines = running || digest.lines.length < 2 ? [] : digest.lines;
@@ -57,12 +84,109 @@ export function FocusDigest({
     else revealMessage(item.anchor);
   };
 
+  const digestSourceId = `digest:${convId ?? 'current'}`;
+  const briefingSourceId = `briefing:${convId ?? 'current'}`;
+  const playingDigest = ttsSnap.current?.sourceId === digestSourceId && ttsSnap.state !== 'idle';
+  const playingBriefing = ttsSnap.current?.sourceId === briefingSourceId && ttsSnap.state !== 'idle';
+  const digestScript = buildRoundDigestScript({
+    lang,
+    needs: items.map((item) => label(item)),
+    reviewSummary: review?.summary || (note ? t.focus.reviewNote[note] : undefined),
+    memberLines: lines.map((l) => ({ name: l.agent, text: l.text })),
+  });
+
+  const onListenDigest = () => {
+    setBriefingError('');
+    if (playingDigest) {
+      ttsPlayer.stop();
+      return;
+    }
+    if (!digestScript) return;
+    ttsPlayer.playText({
+      sourceId: digestSourceId,
+      text: digestScript,
+      speakerKey: '__digest__',
+      speakerName: t.tts.strip.digestSpeaker,
+      lang,
+      kind: 'digest',
+      conversationId: convId,
+      conversationTitle: convTitle,
+      alreadySpokenProse: true,
+    });
+  };
+
+  const onListenBriefing = async () => {
+    if (!convId) return;
+    setBriefingError('');
+    if (playingBriefing) {
+      ttsPlayer.stop();
+      return;
+    }
+    briefingAbortRef.current?.abort();
+    const ac = new AbortController();
+    briefingAbortRef.current = ac;
+    setBriefingBusy(true);
+    try {
+      const res = await api.conversationBriefing(convId, { lang }, ac.signal);
+      if (ac.signal.aborted) return;
+      ttsPlayer.playText({
+        sourceId: briefingSourceId,
+        text: res.script,
+        speakerKey: '__briefing__',
+        speakerName: res.source === 'llm' ? t.tts.briefingSourceLlm : t.tts.briefingSourceDigest,
+        lang,
+        kind: 'briefing',
+        conversationId: convId,
+        conversationTitle: convTitle,
+        alreadySpokenProse: true,
+      });
+    } catch (err) {
+      if (ac.signal.aborted) return;
+      setBriefingError(t.tts.briefingError(err instanceof Error ? err.message : String(err)));
+    } finally {
+      if (briefingAbortRef.current === ac) {
+        briefingAbortRef.current = null;
+        setBriefingBusy(false);
+      }
+    }
+  };
+
   return (
     <section className="focus-digest" aria-label={t.focus.digest}>
       <header className="focus-digest-head">
-        <Logo size={18} />
-        <strong>{t.focus.digest}</strong>
+        <span className="focus-digest-title">
+          <Logo size={18} />
+          <strong>{t.focus.digest}</strong>
+        </span>
+        <span className="focus-digest-actions">
+          {Boolean(digestScript || playingDigest) && (
+            <button
+              type="button"
+              className={`ghost small-button focus-digest-listen-btn${playingDigest ? ' tts-active' : ''}`}
+              title={playingDigest ? t.tts.stopListeningTitle : t.tts.listenDigestTitle}
+              aria-pressed={playingDigest}
+              onClick={onListenDigest}
+            >
+              {playingDigest ? <StopSquareIcon size={13} /> : <SpeakerIcon size={14} />}
+              <span>{playingDigest ? t.tts.stopListening : t.tts.listenDigest}</span>
+            </button>
+          )}
+          {convId && !running && (
+            <button
+              type="button"
+              className={`ghost small-button focus-digest-listen-btn${playingBriefing ? ' tts-active' : ''}`}
+              title={playingBriefing ? t.tts.stopListeningTitle : t.tts.briefingTitle}
+              aria-pressed={playingBriefing}
+              disabled={briefingBusy}
+              onClick={() => void onListenBriefing()}
+            >
+              {briefingBusy ? <LogoSpinner size={13} /> : playingBriefing ? <StopSquareIcon size={13} /> : <SparkleIcon size={14} />}
+              <span>{briefingBusy ? t.tts.briefingLoading : playingBriefing ? t.tts.stopListening : t.tts.briefing}</span>
+            </button>
+          )}
+        </span>
       </header>
+      {briefingError && <p className="focus-digest-briefing-err">{briefingError}</p>}
       {items.length > 0 && (
         <div className="focus-section">
           <h4>{t.focus.needs(items.length)}</h4>

@@ -13,6 +13,10 @@ def is_by_user(origin: P.MessageOrigin) -> Bool:
       True{}
     case P.OriginUserTaskWake{}:
       True{}
+    case P.OriginCardAnswer{}:
+      True{}
+    case P.OriginUiReply{}:
+      True{}
     case P.OriginScheduled{}:
       False{}
     case P.OriginJobWake{}:
@@ -34,6 +38,10 @@ def goes_on_after_hand_back(origin: P.MessageOrigin) -> Bool:
     case P.OriginHuman{}:
       True{}
     case P.OriginUserTaskWake{}:
+      True{}
+    case P.OriginCardAnswer{}:
+      True{}
+    case P.OriginUiReply{}:
       True{}
     case P.OriginScheduled{}:
       False{}
@@ -618,3 +626,33 @@ def fresh_session_retry(k: ErrorKind, resumed: Bool, said: Bool, already: Bool, 
 # while it carried on fewer times in a row than `restartResumes`.
 def resumes_after_restart(resumes: Nat, limit: Nat) -> Bool:
   Nat.is_lt(resumes, limit)
+
+# --- P2 B12: Single global run concurrency admission gate & human-wait seat yielding ---
+
+type RunEntryKind is Data:
+  EntryUser{}
+  EntrySchedule{}
+  EntryEvent{}
+  EntryWebhook{}
+  EntryTaskWake{}
+  EntryJobWake{}
+  EntryFollowUp{}
+  EntryResume{}
+
+# Mirrors `admitRun()` in `src/shared/runAdmission.ts`:
+# ALL entry points — including `EntryFollowUp{}` (rejecting N16 bypass) — obey the exact same limit.
+def admit_run(limit_zero: Bool, has_seat: Bool, under_limit: Bool, entry: RunEntryKind) -> Bool:
+  match limit_zero:
+    case True{}:
+      True{}
+    case False{}:
+      match has_seat:
+        case True{}:
+          True{}
+        case False{}:
+          under_limit
+
+# Mirrors `shouldYieldSeat()` in `src/shared/runAdmission.ts`:
+# Waiting on human approval or `waiting_user` immediately yields the concurrency seat.
+def should_yield_seat(waiting_approval: Bool, waiting_user: Bool) -> Bool:
+  Bool.or(waiting_approval, waiting_user)

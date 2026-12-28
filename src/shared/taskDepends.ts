@@ -44,8 +44,9 @@ export function dependsProblem(
   id: string,
   dependsOn: readonly string[],
   disallowed?: ReadonlySet<string>,
+  maxDepends: number = TASK_LIMITS.dependsOn,
 ): DependsProblem | undefined {
-  if (new Set(dependsOn).size > TASK_LIMITS.dependsOn) return 'tooMany';
+  if (new Set(dependsOn).size > maxDepends) return 'tooMany';
   for (const on of dependsOn) {
     if (!tasks.has(on) || on === id) return on === id ? 'loop' : 'notInProject';
     if (disallowed?.has(on)) return 'discovery';
@@ -59,11 +60,12 @@ export function dependsProblem(
 /**
  * New tasks' dependencies by name (a plan's chats, the lead member's new tasks), each resolved by `find` to a
  * task's key (another new one, or one the project has) and kept in order while it closes no loop: one that
- * names no task, its own task or a task twice, and those past `TASK_LIMITS.dependsOn`, are left out.
+ * names no task, its own task or a task twice, and those past `maxDepends`, are left out.
  */
 export function keptDepends(
   items: readonly { key: string; dependsOn: readonly string[] }[],
   find: (name: string) => string | undefined,
+  maxDepends: number = TASK_LIMITS.dependsOn,
 ): string[][] {
   const graph = new Map<string, string[]>();
   return items.map(({ key, dependsOn }) => {
@@ -71,7 +73,7 @@ export function keptDepends(
     const names: string[] = [];
     for (const name of dependsOn) {
       const on = find(name);
-      if (on === undefined || kept.includes(on) || kept.length === TASK_LIMITS.dependsOn || closesLoop(graph, key, on)) continue;
+      if (on === undefined || kept.includes(on) || kept.length === maxDepends || closesLoop(graph, key, on)) continue;
       kept.push(on);
       names.push(name);
       graph.set(key, kept);

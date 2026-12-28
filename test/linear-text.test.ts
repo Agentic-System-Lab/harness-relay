@@ -11,6 +11,15 @@ import { findMentions, markdownLimitMs } from '../src/shared/mentions';
 import { splitMemory } from '../src/shared/memory';
 import { snippet } from '../src/shared/notify';
 import { splitSchedule } from '../src/shared/scheduleProposal';
+import {
+  containsLikelySecret,
+  extractStreamingTextDelta,
+  markdownToSpoken,
+  normalizeForKokoro,
+  normalizeZhTwTermsForSpeech,
+  scrubSecretsForSpeech,
+  splitIntoSpeechChunks,
+} from '../src/shared/speechScript';
 import { plainStep, splitSteps, unmention, withoutStepsTail } from '../src/shared/steps';
 import { messageTarget, splitTask, threadKey } from '../src/shared/task';
 import { splitProgress } from '../src/shared/tracking';
@@ -82,6 +91,13 @@ const READERS: [name: string, read: Reader][] = [
   ['fileNameProblem', fileNameProblem],
   ['inferFollowUp', (t) => inferFollowUp(FOLLOW_UP, [{ id: 'm', agent: { id: 'a' } as AgentConfig, text: t }])],
   ['evidence', (t) => evidence(t, true)],
+  ['markdownToSpoken', (t) => markdownToSpoken(t, 'en')],
+  ['normalizeForKokoro', (t) => normalizeForKokoro(t, 'zh-TW')],
+  ['normalizeZhTwTermsForSpeech', (t) => normalizeZhTwTermsForSpeech(t)],
+  ['scrubSecretsForSpeech', (t) => scrubSecretsForSpeech(t, 'en')],
+  ['containsLikelySecret', (t) => containsLikelySecret(t)],
+  ['extractStreamingTextDelta', (t) => extractStreamingTextDelta(t, 0, { lang: 'en' })],
+  ['splitIntoSpeechChunks', (t) => splitIntoSpeechChunks(t)],
   // The lead's answers.
   ['leadReply', (t) => leadReply(t)],
   ['parsePlanReply', parsePlanReply],

@@ -42,20 +42,31 @@ import {
   type PreviewSuggestion,
 } from '../appPreview';
 import { OPEN_COMPUTER } from '../computer';
-import { folderName } from '../memory';
+import { briefDialogVisible } from '../../shared/notify';
 import { highlightsByReply, mayReviewAgain, nextReviewStart, unfinishedReview } from '../../shared/review';
 import { conversationHeading } from '../../shared/conversationTitle';
 import { followUpSources, topicCutoff } from '../../shared/followUp';
+import {
+  discoveryBarActionAllowed,
+  discoveryBarMode,
+  discoveryShowsComposer,
+  discoveryShowsFollowUpRoute,
+  hasDiscoveryLeadReply,
+  hasUserAnsweredDiscoveryLead,
+} from '../../shared/projectDiscovery';
 import { checksHold, latestChecks } from '../../shared/checks';
 import { handBackNote, handBackOf } from '../../shared/handBack';
 import { replyBlocksGoal } from '../../shared/tracking';
 import { askingReplies } from '../../shared/ask';
 import { stepsOfMessage } from '../../shared/steps';
+import { createStreamSpeechCursor, extractStreamingMessageDelta, type StreamSpeechCursor } from '../../shared/speechScript';
 import {
   afterStreamError,
   BOTTOM_SLACK,
   applyStates as findApplyStates,
   branchSource,
+  canDeleteFromChatMenu,
+  chatDeleteConfirmKind,
   draftStatus,
   followsAfterScroll,
   isTeamResult,
@@ -113,11 +124,11 @@ import {
   type ScheduleDraft,
 } from '../schedule';
 import { providerColor, leadLabel, modelSummary } from '../util';
-import { MemberAvatar, MemberIdentity, useMemberAvatars, useOpenMemberProfile } from './MemberAvatar';
+import { MemberAvatarButton, MemberIdentity } from './MemberAvatar';
 import { DiffView } from './ChangesCard';
 import { Composer } from './Composer';
 import { Deferred, lazyPart } from './Deferred';
-import { pinnedAt, type PendingPins } from '../sidebar';
+import { branchCount, pinnedAt, type PendingPins } from '../sidebar';
 import {
   ArrowDownIcon,
   ArrowUpRightIcon,
@@ -133,11 +144,15 @@ import {
   PinIcon,
   PreviewIcon,
   ShareIcon,
+  SpeakerIcon,
+  TrashIcon,
   UsersIcon,
 } from './icons';
 import { parseMeetingTime } from '../../shared/meeting';
 import { autoOpenHtmlArtifact, collectArtifacts, followArtifactUpdate } from '../artifacts';
 import { meetingManager } from '../meetingManager';
+import { ttsPlayer } from '../ttsPlayer';
+import { useTtsSnapshot } from '../useTts';
 import { MeetingCard } from './MeetingCard';
 import { HtmlWidgetPanel } from './HtmlWidget';
 import { SideFollowUpPanel } from './SideFollowUpPanel';
@@ -195,7 +210,58 @@ function upsert(messages: ChatMessage[], m: ChatMessage): ChatMessage[] {
   return next;
 }
 
-function reducer(s: State, e: ServerEvent): State {
+type Action =
+  | ServerEvent
+  | {
+      type: 'delta-batch';
+      deltas: Extract<ServerEvent, { type: 'delta' | 'side_follow_up_delta' }>[];
+    };
+
+function applyDelta(s: State, e: Extract<ServerEvent, { type: 'delta' | 'side_follow_up_delta' }>): State {
+  if (!s.conv) return s;
+  if (e.type === 'delta') {
+    const msg = s.conv.messages.find((m) => m.id === e.messageId);
+    if (!msg) return s;
+    const parts = [...msg.parts];
+    const cur = parts[e.partIndex];
+    parts[e.partIndex] =
+      cur?.type === 'text' || cur?.type === 'thinking' ? { ...cur, text: cur.text + e.text } : { type: 'text', text: e.text };
+    return { ...s, conv: { ...s.conv, messages: upsert(s.conv.messages, { ...msg, parts }) } };
+  }
+  return {
+    ...s,
+    conv: { ...s.conv, sideFollowUps: appendSideFollowUpDelta(s.conv.sideFollowUps, e.threadId, e.messageId, e.text) },
+  };
+}
+
+function reducer(s: State, e: Action): State {
+  if (e.type === 'delta-batch') {
+    if (!s.conv || !e.deltas.length) return s;
+    // Coalesce consecutive deltas targeting the same message/part in one immutable update per animation frame.
+    let messages = s.conv.messages;
+    let messagesCloned = false;
+    let sideFollowUps = s.conv.sideFollowUps;
+    for (const d of e.deltas) {
+      if (d.type === 'delta') {
+        const idx = messages.findIndex((m) => m.id === d.messageId);
+        if (idx < 0) continue;
+        if (!messagesCloned) {
+          messages = [...messages];
+          messagesCloned = true;
+        }
+        const msg = messages[idx]!;
+        const parts = [...msg.parts];
+        const cur = parts[d.partIndex];
+        parts[d.partIndex] =
+          cur?.type === 'text' || cur?.type === 'thinking' ? { ...cur, text: cur.text + d.text } : { type: 'text', text: d.text };
+        messages[idx] = { ...msg, parts };
+      } else {
+        sideFollowUps = appendSideFollowUpDelta(sideFollowUps, d.threadId, d.messageId, d.text);
+      }
+    }
+    if (!messagesCloned && sideFollowUps === s.conv.sideFollowUps) return s;
+    return { ...s, conv: { ...s.conv, messages, sideFollowUps } };
+  }
   if (e.type === 'snapshot')
     return {
       conv: e.conversation,
@@ -218,15 +284,8 @@ function reducer(s: State, e: ServerEvent): State {
   switch (e.type) {
     case 'message':
       return { ...s, conv: { ...s.conv, messages: upsert(s.conv.messages, e.message) } };
-    case 'delta': {
-      const msg = s.conv.messages.find((m) => m.id === e.messageId);
-      if (!msg) return s;
-      const parts = [...msg.parts];
-      const cur = parts[e.partIndex];
-      parts[e.partIndex] =
-        cur?.type === 'text' || cur?.type === 'thinking' ? { ...cur, text: cur.text + e.text } : { type: 'text', text: e.text };
-      return { ...s, conv: { ...s.conv, messages: upsert(s.conv.messages, { ...msg, parts }) } };
-    }
+    case 'delta':
+      return applyDelta(s, e);
     case 'queue':
       return { ...s, conv: { ...s.conv, queue: e.queue } };
     case 'conversation':
@@ -284,6 +343,7 @@ interface Props {
   pins: PendingPins;
   onPin: (id: string, pinned: boolean) => void;
   onChanged: () => void;
+  onDeleted?: (id: string) => void;
 }
 
 /**
@@ -407,7 +467,7 @@ function TeamStatus({
 }: {
   states: { agent: AgentConfig; state: MemberState; messageId?: string }[];
   running: boolean;
-  onRetry: (messageId: string) => void;
+  onRetry?: (messageId: string) => void;
 }) {
   const { t, lang } = useI18n();
   const row = useRef<HTMLUListElement>(null);
@@ -473,7 +533,7 @@ function TeamStatus({
           />
           <span className="member-state-text">{t.chat.memberState[state]}</span>
           {/* Failed: Retry, once the rest of the team is done (9.3). */}
-          {state === 'error' && messageId && !running && (
+          {state === 'error' && messageId && !running && onRetry && (
             <button type="button" className="link-button member-retry" onClick={() => onRetry(messageId)}>
               {t.message.retry}
             </button>
@@ -556,11 +616,13 @@ export function ChatView({
   pins,
   onPin,
   onChanged,
+  onDeleted,
 }: Props) {
   const { t, lang } = useI18n();
   const [state, dispatch] = useReducer(reducer, { conv: null, running: false, active: [], command: false, held: false, preparing: false });
   const [error, setError] = useState('');
   const [openingBusy, setOpeningBusy] = useState(false);
+  const [deleting, setDeleting] = useState(false);
   const [connected, setConnected] = useState(false);
   /** The conversation is gone (deleted): stop reconnecting. */
   const [gone, setGone] = useState(false);
@@ -568,6 +630,8 @@ export function ChatView({
   const [teamFocusBudget, setTeamFocusBudget] = useState(false);
   const [briefDialogOpen, setBriefDialogOpen] = useState(() => Boolean(brief));
   const [briefOpenedFromLink, setBriefOpenedFromLink] = useState(() => Boolean(brief));
+  const [briefStarting, setBriefStarting] = useState(false);
+  const briefStartingRef = useRef(false);
   const [briefStopping, setBriefStopping] = useState(false);
 
   // Open `ProjectBriefDialog` when arriving via `#/c/<id>/brief` or clicking a brief notification while already here.
@@ -578,6 +642,10 @@ export function ChatView({
     }
   }, [brief]);
   useEffect(() => {
+    briefStartingRef.current = false;
+    setBriefStarting(false);
+  }, [id]);
+  useEffect(() => {
     const onOpenBrief = (e: Event) => {
       if ((e as CustomEvent<string>).detail !== id) return;
       setBriefOpenedFromLink(true);
@@ -587,8 +655,23 @@ export function ChatView({
     return () => window.removeEventListener(OPEN_BRIEF, onOpenBrief);
   }, [id]);
   const listedGroupId = conversations?.find((c) => c.id === id)?.groupId;
+  const briefDialogAllowed = briefDialogVisible(state.conv?.briefSynthesis?.state);
+  useEffect(() => {
+    if (!briefDialogOpen || briefDialogAllowed) return;
+    setBriefDialogOpen(false);
+    setBriefOpenedFromLink(false);
+    if (onClearBriefRoute) {
+      onClearBriefRoute(id);
+    } else if (window.location.hash === hashFor({ page: 'chat', id, brief: true })) {
+      history.replaceState(null, '', hashFor({ page: 'chat', id }));
+    }
+  }, [briefDialogOpen, briefDialogAllowed, id, onClearBriefRoute]);
   const briefDialogMounted = Boolean(
-    briefDialogOpen && state.conv?.taskRole === 'discovery' && listedGroupId && groups?.some((g) => g.id === listedGroupId && g.task),
+    briefDialogOpen &&
+    briefDialogAllowed &&
+    state.conv?.taskRole === 'discovery' &&
+    listedGroupId &&
+    groups?.some((g) => g.id === listedGroupId && g.task),
   );
   useEffect(() => {
     onBriefDialogChange?.(briefDialogMounted ? id : undefined);
@@ -618,15 +701,33 @@ export function ChatView({
   } | null>(null);
   const artifactDealt = useRef<{ convId: string; seen: DealtReplies } | null>(null);
 
+  // Only finished agent messages can contribute artifacts: stabilize the array reference across streaming
+  // token deltas so `collectArtifacts()`, `artifactVersionsByMsg`, and `React.memo(MessageItem)` stay warm.
+  const finishedAgentMsgsRef = useRef<ChatMessage[]>([]);
+  const finishedAgentMessages = useMemo(() => {
+    const msgs = state.conv?.messages ?? [];
+    const next: ChatMessage[] = [];
+    for (let i = 0; i < msgs.length; i++) {
+      const m = msgs[i]!;
+      if (m.author.kind === 'agent' && m.status === 'done') next.push(m);
+    }
+    const prev = finishedAgentMsgsRef.current;
+    if (prev.length === next.length && prev.every((m, i) => m === next[i])) return prev;
+    finishedAgentMsgsRef.current = next;
+    return next;
+  }, [state.conv?.messages]);
+
   const artifacts = useMemo(
     () =>
-      collectArtifacts(state.conv?.messages ?? [], {
+      collectArtifacts(finishedAgentMessages, {
         html: t.generativeUi.canvasTitle,
         svg: t.generativeUi.svgTitle,
         mermaid: t.message.diagram,
       }),
-    [state.conv?.messages, t.generativeUi.canvasTitle, t.generativeUi.svgTitle, t.message.diagram],
+    [finishedAgentMessages, t.generativeUi.canvasTitle, t.generativeUi.svgTitle, t.message.diagram],
   );
+  const artifactsRef = useRef(artifacts);
+  artifactsRef.current = artifacts;
 
   /** User tagged a member from the open artifact panel: follow the next artifact of the same kind even if renamed. */
   const [pendingArtifactUpdate, setPendingArtifactUpdate] = useState<{ kind: 'html' | 'svg' | 'mermaid'; afterKey: string } | null>(null);
@@ -646,28 +747,26 @@ export function ChatView({
     [closeArtifact],
   );
 
-  const selectArtifact = useCallback(
-    (key: string | null) => {
-      setPendingArtifactUpdate(null);
-      if (!key) {
-        setActiveArtifact(null);
-        return;
-      }
-      const ver = artifacts.byKey.get(key);
-      const grp = ver ? artifacts.byGroup.get(ver.groupKey) : undefined;
-      if (ver && grp) {
-        setActiveArtifact({
-          key: ver.key,
-          groupKey: grp.groupKey,
-          wasLatest: grp.latest.key === ver.key,
-          knownLatestKey: grp.latest.key,
-        });
-      } else {
-        setActiveArtifact({ key, groupKey: '', wasLatest: true, knownLatestKey: key });
-      }
-    },
-    [artifacts],
-  );
+  const selectArtifact = useCallback((key: string | null) => {
+    setPendingArtifactUpdate(null);
+    if (!key) {
+      setActiveArtifact(null);
+      return;
+    }
+    const cur = artifactsRef.current;
+    const ver = cur.byKey.get(key);
+    const grp = ver ? cur.byGroup.get(ver.groupKey) : undefined;
+    if (ver && grp) {
+      setActiveArtifact({
+        key: ver.key,
+        groupKey: grp.groupKey,
+        wasLatest: grp.latest.key === ver.key,
+        knownLatestKey: grp.latest.key,
+      });
+    } else {
+      setActiveArtifact({ key, groupKey: '', wasLatest: true, knownLatestKey: key });
+    }
+  }, []);
 
   const openArtifact = useCallback(
     (key: string) => {
@@ -892,6 +991,82 @@ export function ChatView({
     row.scrollTo({ left: chip.offsetLeft - (row.clientWidth - chip.offsetWidth) / 2, behavior: 'smooth' });
   }, [state.active]);
 
+  const ttsSnap = useTtsSnapshot();
+  const autoReadSeenRef = useRef<{ convId: string; ids: Set<string>; cursors: Map<string, StreamSpeechCursor> }>({
+    convId: '',
+    ids: new Set(),
+    cursors: new Map(),
+  });
+  useEffect(() => {
+    const c = state.conv;
+    if (!c) return;
+    // On first load of a conversation, seed every already-finished message so old history is never replayed.
+    if (autoReadSeenRef.current.convId !== c.id) {
+      autoReadSeenRef.current = {
+        convId: c.id,
+        ids: new Set(c.messages.filter((m) => m.status === 'done' || m.status === 'error').map((m) => m.id)),
+        cursors: new Map(),
+      };
+      return;
+    }
+    const roster = c.agents.map((a) => a.id);
+    for (const m of c.messages) {
+      if (m.author.kind !== 'agent') continue;
+      if (autoReadSeenRef.current.ids.has(m.id)) continue;
+      const finished = m.status === 'done' || m.status === 'error';
+      const agent = c.agents.find((a) => a.id === (m.author.kind === 'agent' ? m.author.agentId : ''));
+      const speakerName = agent?.name ?? m.agentName ?? m.author.agentId;
+      const existingCursor = autoReadSeenRef.current.cursors.get(m.id);
+
+      if (ttsSnap.streamRead || existingCursor) {
+        let cursor = existingCursor;
+        if (!cursor) {
+          cursor = createStreamSpeechCursor();
+          autoReadSeenRef.current.cursors.set(m.id, cursor);
+        }
+        const segments = extractStreamingMessageDelta(m, cursor, {
+          lang,
+          depth: ttsSnap.depth,
+          speakerName,
+          leadLabel: t.tts.strip.leadSpeaker,
+          finished,
+        });
+        if (segments.length > 0 || finished) {
+          ttsPlayer.streamPush({
+            sourceId: m.id,
+            conversationId: c.id,
+            conversationTitle: c.title,
+            messageId: m.id,
+            speakerKey: m.author.agentId,
+            speakerName,
+            provider: m.provider,
+            lang,
+            roster,
+            segments,
+            done: finished,
+            sourceMessage: finished ? m : undefined,
+          });
+        }
+        if (finished) {
+          autoReadSeenRef.current.ids.add(m.id);
+          autoReadSeenRef.current.cursors.delete(m.id);
+        }
+        continue;
+      }
+
+      if (!finished) continue;
+      autoReadSeenRef.current.ids.add(m.id);
+      ttsPlayer.enqueueAutoRead(m, {
+        conversationId: c.id,
+        conversationTitle: c.title,
+        lang,
+        roster,
+        speakerName,
+        leadLabel: t.tts.strip.leadSpeaker,
+      });
+    }
+  }, [state.conv, lang, t.tts.strip.leadSpeaker, ttsSnap.streamRead, ttsSnap.depth]);
+
   const [menuOpen, setMenuOpen] = useState(false);
   const menuId = useId();
   const moreRef = useRef<HTMLButtonElement>(null);
@@ -1033,9 +1208,22 @@ export function ChatView({
   useEffect(() => {
     let es: EventSource;
     let timer: number | undefined;
+    let rafId: number | undefined;
+    let pendingDeltas: Extract<ServerEvent, { type: 'delta' | 'side_follow_up_delta' }>[] = [];
     let closed = false;
+    const flushDeltas = () => {
+      if (rafId !== undefined) {
+        window.cancelAnimationFrame(rafId);
+        rafId = undefined;
+      }
+      if (!pendingDeltas.length) return;
+      const batch = pendingDeltas;
+      pendingDeltas = [];
+      dispatch({ type: 'delta-batch', deltas: batch });
+    };
     const connect = () => {
       if (closed) return;
+      flushDeltas();
       es?.close();
       window.clearTimeout(timer);
       timer = undefined;
@@ -1045,7 +1233,46 @@ export function ChatView({
       source.onmessage = (ev) => {
         if (closed || source !== es) return;
         const e = JSON.parse(ev.data) as ServerEvent;
-        if (e.type === 'snapshot') setConnected(true);
+        if (e.type === 'delta' || e.type === 'side_follow_up_delta') {
+          // Coalesce consecutive deltas targeting the same message/part in-place so background tabs (where
+          // requestAnimationFrame pauses) never accumulate tens of thousands of queued delta objects.
+          const last = pendingDeltas[pendingDeltas.length - 1];
+          if (last && last.type === e.type) {
+            if (last.type === 'delta' && e.type === 'delta' && last.messageId === e.messageId && last.partIndex === e.partIndex) {
+              last.text += e.text;
+            } else if (
+              last.type === 'side_follow_up_delta' &&
+              e.type === 'side_follow_up_delta' &&
+              last.threadId === e.threadId &&
+              last.messageId === e.messageId
+            ) {
+              last.text += e.text;
+            } else {
+              pendingDeltas.push({ ...e });
+            }
+          } else {
+            pendingDeltas.push({ ...e });
+          }
+          if (rafId === undefined) {
+            rafId = window.requestAnimationFrame(() => {
+              rafId = undefined;
+              if (!closed && source === es) flushDeltas();
+            });
+          }
+          return;
+        }
+        if (e.type === 'snapshot') {
+          // A fresh snapshot supersedes any queued deltas from before it; drop without an extra render.
+          if (rafId !== undefined) {
+            window.cancelAnimationFrame(rafId);
+            rafId = undefined;
+          }
+          pendingDeltas = [];
+          setConnected(true);
+        } else {
+          // Flush any queued deltas before non-delta events so exact event ordering is always preserved.
+          flushDeltas();
+        }
         if (e.type === 'meeting') {
           setMeeting(e.meeting);
           meetingManager.syncFromMeeting(e.meeting);
@@ -1123,6 +1350,11 @@ export function ChatView({
       window.removeEventListener('pageshow', restored);
       window.removeEventListener('relay:refresh-chat', connect);
       closed = true;
+      if (rafId !== undefined) {
+        window.cancelAnimationFrame(rafId);
+        rafId = undefined;
+      }
+      pendingDeltas = [];
       window.clearTimeout(timer);
       es.close();
     };
@@ -1490,6 +1722,20 @@ export function ChatView({
     }
   }, []);
 
+  const onExplainApproval = useCallback(async (approvalId: string) => {
+    const c = convRef.current;
+    if (!c) return;
+    try {
+      await api.explainApproval(c.id, approvalId);
+    } catch (e) {
+      if (e instanceof ApiError && e.status === 404) {
+        window.dispatchEvent(new Event('relay:refresh-chat'));
+        return;
+      }
+      setError((e as Error).message);
+    }
+  }, []);
+
   // Only each agent's (or the team's) latest result from its current worktree can be applied.
   const messages = state.conv?.messages;
   const worktrees = state.conv?.worktrees;
@@ -1504,8 +1750,17 @@ export function ChatView({
 
   // Stable while messages stream, so MessageItem (memoised) only re-renders the message that changed.
   const agents = state.conv?.agents;
+  const allowsFollowUpRoute = Boolean(
+    state.conv && discoveryShowsFollowUpRoute(state.conv.taskRole === 'discovery', state.conv.agents.length),
+  );
   const canFollowUp = Boolean(
-    state.conv && !state.running && !state.held && !state.conv.pause && !state.conv.queue?.length && !pendingPlan(state.conv.messages),
+    allowsFollowUpRoute &&
+    state.conv &&
+    !state.running &&
+    !state.held &&
+    !state.conv.pause &&
+    !state.conv.queue?.length &&
+    !pendingPlan(state.conv.messages),
   );
   const leadSource = useMemo(
     () => (lead ? { id: LEAD_SKILL_AGENT_ID, name: t.settings.lead, provider: lead.provider, role: '' } : undefined),
@@ -1760,6 +2015,16 @@ export function ChatView({
   const hasUserMessage = conv.messages.some((m) => m.author.kind === 'user');
   const waitingForTeam = autoTeam && conv.agents.length === 0;
   const task = taskGroup ? { group: taskGroup, purpose: listed?.taskPurpose } : undefined;
+  const isDiscovery = Boolean(taskGroup && conv.taskRole === 'discovery');
+  const hasExecutionTasks = Boolean(taskGroup && conversations?.some((c) => c.groupId === taskGroup.id && c.taskRole !== 'discovery'));
+  const discoveryMode = isDiscovery
+    ? discoveryBarMode({
+        synthState: conv.briefSynthesis?.state,
+        planState: taskGroup?.task?.planState,
+        hasExecutionTasks,
+      })
+    : 'initial';
+  const showComposer = discoveryShowsComposer(isDiscovery, discoveryMode, running || held || command || Boolean(conv.queue?.length));
   // The lead agent's team design waits for the user: once they confirm it, the team answers.
   const awaitingConfirm = Boolean(pendingPlan(conv.messages));
   // An active hand-back note whose pending project messages can be processed directly from the chat.
@@ -1796,6 +2061,8 @@ export function ChatView({
   const digestAt = focusOn ? digestBefore(conv.messages) : undefined;
   const focusDigest = focusOn ? (
     <FocusDigest
+      convId={id}
+      convTitle={conv.title}
       items={needsYou({ messages: conv.messages, pause: conv.pause, running })}
       digest={roundDigest(conv.messages)}
       running={running}
@@ -1809,7 +2076,7 @@ export function ChatView({
   const leadText = leadLabel(lead ?? { provider: 'claude' });
   // An agent asked the user something and the team waits: its latest questions, and who asked.
   const lastUser = conv.messages.findLastIndex((m) => m.author.kind === 'user');
-  const questions = running ? [] : askingReplies(conv.messages, conv.pause);
+  const questions = running || !showComposer ? [] : askingReplies(conv.messages, conv.pause);
   // Still waited for while the team replies to another card's answer: answered once that is over.
   const answerLaterIds = new Set(running ? askingReplies(conv.messages, conv.pause).map((m) => m.id) : []);
   // Each of them gave the user steps to take (a steps card), and asked nothing else.
@@ -1860,7 +2127,7 @@ export function ChatView({
       : {};
   };
 
-  const selectedMessage = followUpChoice ? conv.messages.find((m) => m.id === followUpChoice.id) : undefined;
+  const selectedMessage = allowsFollowUpRoute && followUpChoice ? conv.messages.find((m) => m.id === followUpChoice.id) : undefined;
   const selectedAuthor = selectedMessage?.author;
   const selectedMember =
     selectedAuthor?.kind === 'agent'
@@ -1922,6 +2189,28 @@ export function ChatView({
     if (!title?.trim() || title.trim() === heading) return;
     await api.updateConversation(conv.id, { title }).catch((e: Error) => setError(e.message));
   };
+  const canDelete = canDeleteFromChatMenu({ hasConversation: Boolean(conv), hasHandler: Boolean(onDeleted), deleting });
+  const deleteCurrent = async () => {
+    if (!canDelete || !onDeleted) return;
+    closeMenu(true);
+    const branches = branchCount(conversations ?? [], conv.id);
+    const message =
+      chatDeleteConfirmKind(branches) === 'branched'
+        ? t.sidebar.confirmDeleteBranched(conv.title, branches)
+        : t.sidebar.confirmDelete(conv.title);
+    if (!confirm(message)) return;
+    setDeleting(true);
+    setError('');
+    try {
+      await api.deleteConversation(conv.id);
+    } catch (e) {
+      setDeleting(false);
+      setError(t.sidebar.deleteFailed((e as Error).message));
+      return;
+    }
+    setGone(true);
+    onDeleted(conv.id);
+  };
 
   return (
     <div
@@ -1933,6 +2222,29 @@ export function ChatView({
         <div className="chat-head-top">
           {/* The title and a branch's "Continued from" share the row by what they need (styles.css). */}
           <div className="chat-title-row">
+            {task && (
+              <a
+                className="chat-project-back"
+                href={hashFor({ page: 'task', id: task.group.id })}
+                aria-label={t.taskGroup.backToProject(task.group.name)}
+                title={t.taskGroup.backToProject(task.group.name)}
+              >
+                <svg
+                  width={15}
+                  height={15}
+                  viewBox="0 0 16 16"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="1.9"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  aria-hidden="true"
+                >
+                  <path d="M10.25 3.5L5.75 8l4.5 4.5" />
+                </svg>
+                <span className="chat-project-back-name">{task.group.name}</span>
+              </a>
+            )}
             {(meeting || summary?.hasMeeting) && (
               <span className="chat-meeting-icon" title={t.meeting.panelTitle} aria-hidden="true">
                 <MeetingIcon size={17} />
@@ -1971,6 +2283,26 @@ export function ChatView({
             >
               <PinIcon size={16} upright={isPinned} />
               <span className="button-label">{pinLabel}</span>
+            </button>
+            <button
+              type="button"
+              className={`ghost small-button head-button ${ttsSnap.autoRead ? 'on' : ''}`}
+              aria-pressed={ttsSnap.autoRead}
+              title={ttsSnap.autoRead ? t.tts.autoReadOn : t.tts.autoReadOff}
+              onClick={openFromHead(() => ttsPlayer.setAutoRead(!ttsSnap.autoRead))}
+            >
+              <SpeakerIcon size={16} />
+              <span className="button-label">{ttsSnap.autoRead ? t.tts.autoReadOn : t.tts.autoReadOff}</span>
+            </button>
+            <button
+              type="button"
+              className={`ghost small-button head-button ${ttsSnap.streamRead ? 'on' : ''}`}
+              aria-pressed={ttsSnap.streamRead}
+              title={ttsSnap.streamRead ? t.tts.streamReadOn : t.tts.streamReadOff}
+              onClick={openFromHead(() => ttsPlayer.setStreamRead(!ttsSnap.streamRead))}
+            >
+              <SpeakerIcon size={16} />
+              <span className="button-label">{ttsSnap.streamRead ? t.tts.streamReadOn : t.tts.streamReadOff}</span>
             </button>
             <button
               className="ghost small-button head-button"
@@ -2088,6 +2420,21 @@ export function ChatView({
               <ComputerIcon size={16} />
               <span className="button-label">{t.computer.button}</span>
             </button>
+            {onDeleted && (
+              <>
+                <hr className="chat-head-actions-divider" aria-hidden="true" />
+                <button
+                  type="button"
+                  className="ghost small-button head-button danger delete-head-button"
+                  disabled={!canDelete}
+                  title={t.sidebar.deleteConversation}
+                  onClick={() => void deleteCurrent()}
+                >
+                  <TrashIcon size={16} />
+                  <span className="button-label">{t.sidebar.deleteConversation}</span>
+                </button>
+              </>
+            )}
           </div>
         </div>
         <div className="chat-head-sub">
@@ -2319,14 +2666,14 @@ export function ChatView({
                 sharesTeam={Boolean(projectFolder)}
                 running={running}
                 onPreview={openReplyPreview}
-                onPrefill={onUseStep}
+                onPrefill={showComposer ? onUseStep : undefined}
                 onExpandArtifact={openArtifact}
                 artifactVersions={artifactVersionsByMsg.get(m.id)}
                 onDiff={onDiff}
                 onApply={onApply}
                 onOpenFile={openFileInPanel}
                 worktreesKey={resultWorktrees}
-                onResend={onResend}
+                onResend={showComposer ? onResend : undefined}
                 onConfirmPlan={onConfirmPlan}
                 onApplyPlanRec={onApplyPlanRec}
                 onDismissPlanRec={onDismissPlanRec}
@@ -2338,11 +2685,13 @@ export function ChatView({
                 onSavePlan={onSavePlan}
                 onAdjustTeam={onAdjustTeam}
                 onApproval={connected ? onApproval : undefined}
-                onRetry={onRetry}
+                onExplainApproval={connected ? onExplainApproval : undefined}
+                showApproveForMeTip={conv.settings.permission === 'edit' && (conv.settings.approvals ?? 'ask') === 'ask'}
+                onRetry={showComposer ? onRetry : undefined}
                 waitingAnswer={askIds.has(m.id)}
                 othersWaiting={askIds.has(m.id) ? othersWaiting(m.id) : undefined}
                 answerLater={answerLaterIds.has(m.id)}
-                onSkipQuestion={onSkipQuestion}
+                onSkipQuestion={showComposer ? onSkipQuestion : undefined}
                 onSideFollowUp={openSideFollowUp}
                 canSideFollowUp={
                   i > cutoff &&
@@ -2358,10 +2707,11 @@ export function ChatView({
                 onBranch={onBranch}
                 marks={marks.get(m.id)}
                 focus={focusOn}
-                onUseStep={onUseStep}
+                onUseStep={showComposer ? onUseStep : undefined}
                 leadReview={m.plan || m.review ? Boolean(conv.settings.leadReview) : undefined}
                 readNext={m.review && m.review.status !== 'ready' ? i > nextReview : undefined}
                 onReviewAgain={
+                  showComposer &&
                   connected &&
                   mayReviewAgain({
                     busy: running,
@@ -2417,13 +2767,15 @@ export function ChatView({
                 <strong>{t.appPreview.notReadyTitle}</strong>
                 <span className="muted small">{notReady.problem}</span>
               </div>
-              <button
-                type="button"
-                className="ghost preview-fix"
-                onClick={() => onUseStep(`@${notReady.agentName} ${t.appPreview.notReadyDraft(notReady.problem)}`)}
-              >
-                {t.appPreview.askFix(notReady.agentName)}
-              </button>
+              {showComposer && (
+                <button
+                  type="button"
+                  className="ghost preview-fix"
+                  onClick={() => onUseStep(`@${notReady.agentName} ${t.appPreview.notReadyDraft(notReady.problem)}`)}
+                >
+                  {t.appPreview.askFix(notReady.agentName)}
+                </button>
+              )}
             </section>
           )}
           {readyCard && ready && (
@@ -2499,9 +2851,15 @@ export function ChatView({
             lead ? { provider: lead.provider, name: t.settings.lead } : undefined,
           );
           if (running && !designing && !reviewing && states.length)
-            return <TeamStatus states={states} running onRetry={(id) => void onRetry(id)} />;
+            return <TeamStatus states={states} running onRetry={showComposer ? (id) => void onRetry(id) : undefined} />;
           if (!running && !designing && failedRound(states))
-            return <TeamStatus states={states.filter((s) => s.state !== 'wait')} running={false} onRetry={(id) => void onRetry(id)} />;
+            return (
+              <TeamStatus
+                states={states.filter((s) => s.state !== 'wait')}
+                running={false}
+                onRetry={showComposer ? (id) => void onRetry(id) : undefined}
+              />
+            );
           return null;
         })()}
         {/* Not while a card waits for the user: then it is the user the team waits for. */}
@@ -2584,44 +2942,88 @@ export function ChatView({
             </div>
           </div>
         )}
-        {taskGroup &&
-          conv.taskRole === 'discovery' &&
+        {isDiscovery &&
+          taskGroup &&
           (() => {
             const d = t.taskGroup.discovery;
-            const hasExecutionTasks = Boolean(conversations?.some((c) => c.groupId === taskGroup.id && c.taskRole !== 'discovery'));
             const synth = conv.briefSynthesis;
             const synthState = synth?.state;
+            const mode = discoveryMode;
+            const hasLeadReply = hasDiscoveryLeadReply(conv.messages);
+            const answeredLead = hasUserAnsweredDiscoveryLead(conv.messages);
+            const canAct = discoveryBarActionAllowed(true, connected, running, answeredLead, Boolean(synthState));
             const barClass =
-              synthState === 'ready' ? 'discovery-bar ready' : synthState === 'failed' ? 'discovery-bar warn' : 'discovery-bar';
+              mode === 'ready' || mode === 'plan-proposed' || mode === 'with-tasks'
+                ? 'discovery-bar ready'
+                : mode === 'failed'
+                  ? 'discovery-bar warn'
+                  : 'discovery-bar';
+            const showSpinner = mode === 'synthesizing' || mode === 'plan-planning' || mode === 'plan-starting';
+            const title =
+              mode === 'synthesizing'
+                ? d.barSynthesizingTitle
+                : mode === 'ready'
+                  ? d.barReadyTitle
+                  : mode === 'failed'
+                    ? d.barFailedTitle
+                    : mode === 'plan-planning'
+                      ? d.barPlanPlanningTitle
+                      : mode === 'plan-starting'
+                        ? d.barPlanStartingTitle
+                        : mode === 'plan-proposed'
+                          ? d.barPlanProposedTitle
+                          : mode === 'with-tasks'
+                            ? d.barCompletedTitle
+                            : d.barTitle;
+            const hint =
+              mode === 'synthesizing'
+                ? d.barSynthesizingHint
+                : mode === 'ready'
+                  ? synth?.draft?.summary || d.barReadyHint
+                  : mode === 'failed'
+                    ? synth?.error || d.barFailedTitle
+                    : mode === 'plan-planning'
+                      ? d.barPlanPlanningHint
+                      : mode === 'plan-starting'
+                        ? d.barPlanStartingHint
+                        : mode === 'plan-proposed'
+                          ? d.barPlanProposedHint
+                          : mode === 'with-tasks'
+                            ? d.barCompletedHint
+                            : !answeredLead
+                              ? hasLeadReply
+                                ? d.barNeedAnswerHint
+                                : d.barWaitingLeadHint
+                              : d.barHint;
+            const openBriefDialog = () => {
+              setBriefOpenedFromLink(false);
+              setBriefDialogOpen(true);
+            };
+            const startBriefInBackground = (force = false) => {
+              if (briefStartingRef.current) return;
+              briefStartingRef.current = true;
+              setBriefStarting(true);
+              setError('');
+              void api
+                .synthesizeProjectBrief(taskGroup.id, conv.id, force)
+                .then(() => onChanged())
+                .catch((e: Error) => setError(e.message))
+                .finally(() => {
+                  briefStartingRef.current = false;
+                  setBriefStarting(false);
+                });
+            };
             return (
               <div className={barClass} role="region" aria-label={d.barLabel}>
                 <div className="discovery-bar-copy">
                   <strong className="discovery-bar-heading">
-                    {synthState === 'synthesizing' && <LogoSpinner size={14} />}
-                    <span>
-                      {synthState === 'synthesizing'
-                        ? d.barSynthesizingTitle
-                        : synthState === 'ready'
-                          ? d.barReadyTitle
-                          : synthState === 'failed'
-                            ? d.barFailedTitle
-                            : d.barTitle}
-                    </span>
+                    {showSpinner && <LogoSpinner size={14} />}
+                    <span>{title}</span>
                   </strong>
-                  <span className="muted small">
-                    {synthState === 'synthesizing'
-                      ? d.barSynthesizingHint
-                      : synthState === 'ready'
-                        ? synth?.draft?.summary || d.barReadyHint
-                        : synthState === 'failed'
-                          ? synth?.error || d.barFailedTitle
-                          : hasExecutionTasks
-                            ? d.barHintWithTasks
-                            : d.barHint}
-                  </span>
+                  <span className="muted small">{hint}</span>
                 </div>
                 <div className="discovery-bar-actions">
-                  {synthState === 'synthesizing' && (
+                  {mode === 'synthesizing' && (
                     <button
                       type="button"
                       className="ghost small-button"
@@ -2638,90 +3040,105 @@ export function ChatView({
                       {d.stopSynthesize}
                     </button>
                   )}
-                  <button
-                    type="button"
-                    className="primary small-button"
-                    disabled={
-                      !connected ||
-                      (!synthState && (running || !conv.messages.some((m) => m.author.kind === 'agent' && m.status === 'done')))
-                    }
-                    onClick={() => {
-                      setBriefOpenedFromLink(false);
-                      setBriefDialogOpen(true);
-                    }}
-                  >
-                    {synthState === 'synthesizing'
-                      ? d.barViewProgress
-                      : synthState === 'ready'
-                        ? d.barReviewDraft
-                        : synthState === 'failed'
-                          ? d.barReviewError
-                          : hasExecutionTasks
-                            ? d.finalizeWithTasks
-                            : d.finalize}
-                  </button>
+                  {(mode === 'plan-planning' || mode === 'plan-starting') && (
+                    <a className="primary small-button" href={hashFor({ page: 'task', id: taskGroup.id })}>
+                      {d.barOpenProject}
+                    </a>
+                  )}
+                  {mode === 'plan-proposed' && (
+                    <>
+                      <button
+                        type="button"
+                        className="ghost small-button"
+                        disabled={!canAct || briefStarting}
+                        onClick={() => startBriefInBackground(false)}
+                      >
+                        {d.barUpdateGoal}
+                      </button>
+                      <a className="primary small-button" href={hashFor({ page: 'task', id: taskGroup.id })}>
+                        {d.barReviewPlan}
+                      </a>
+                    </>
+                  )}
+                  {mode === 'with-tasks' && (
+                    <a className="primary small-button" href={hashFor({ page: 'task', id: taskGroup.id, adjustments: true })}>
+                      {d.barOpenAdjustments}
+                    </a>
+                  )}
+                  {(mode === 'initial' || mode === 'ready' || mode === 'failed') && (
+                    <button
+                      type="button"
+                      className="primary small-button"
+                      disabled={!canAct || (mode === 'initial' && briefStarting)}
+                      onClick={() => (mode === 'initial' ? startBriefInBackground(false) : openBriefDialog())}
+                    >
+                      {mode === 'ready' ? d.barReviewDraft : mode === 'failed' ? d.barReviewError : d.finalize}
+                    </button>
+                  )}
                 </div>
               </div>
             );
           })()}
-        <Composer
-          sources={sources}
-          followUpChoice={followUpChoice}
-          selectedName={selectedMember?.name}
-          selectedAgentId={selectedMember?.id}
-          onChooseFollowUp={chooseFollowUp}
-          autoFocus={focusComposer}
-          agents={conv.agents}
-          leadKey={lead ? `${lead.provider}:${lead.account ?? ''}` : ''}
-          running={running}
-          commandRunning={command}
-          held={held}
-          canContinue={hasUserMessage}
-          locked={awaitingConfirm || designing}
-          reviewing={reviewing}
-          steering={Boolean(conv.settings.steer)}
-          skipQuestion={questions.length > 0}
-          queued={Boolean(conv.queue?.length)}
-          autoTeam={autoTeam}
-          decisions={decisions.length}
-          decisionInView={decisionInView}
-          onDecisions={toDecision}
-          placeholder={
-            // Nothing can be sent while its folder is held: say why, and how it ends.
-            held
-              ? command
-                ? t.chat.placeholderCommand
-                : t.chat.placeholderHeld
-              : designing
-                ? t.chat.placeholderDesigning
-                : awaitingConfirm
-                  ? t.chat.placeholderConfirm
-                  : questions.length > 0
-                    ? t.chat.placeholderAnswer(askers)
-                    : reviewing
-                      ? t.chat.placeholderReviewing
-                      : running
-                        ? conv.settings.steer
-                          ? t.chat.placeholderSteer
-                          : t.chat.placeholderBusy
-                        : waitingForTeam
-                          ? t.chat.placeholderAuto
-                          : autoTeam
-                            ? t.chat.placeholderNext
-                            : conv.settings.mode === 'relay' && conv.agents[0]
-                              ? t.chat.placeholderRelay(conv.agents[0].name)
-                              : t.chat.placeholder
-          }
-          onSend={send}
-          loadSkills={loadSkills}
-          onStop={() => api.stop(conv.id).catch((e: Error) => setError(e.message))}
-          chatId={conv.id}
-          onContinue={() => send('', [])}
-          restore={restore}
-          attachFile={attachFile}
-        />
+        {showComposer && (
+          <Composer
+            sources={sources}
+            followUpChoice={allowsFollowUpRoute ? followUpChoice : undefined}
+            selectedName={allowsFollowUpRoute ? selectedMember?.name : undefined}
+            selectedAgentId={allowsFollowUpRoute ? selectedMember?.id : undefined}
+            onChooseFollowUp={chooseFollowUp}
+            autoFocus={focusComposer}
+            agents={conv.agents}
+            leadKey={lead ? `${lead.provider}:${lead.account ?? ''}` : ''}
+            running={running}
+            commandRunning={command}
+            held={held}
+            canContinue={hasUserMessage}
+            locked={awaitingConfirm || designing}
+            reviewing={reviewing}
+            steering={Boolean(conv.settings.steer)}
+            skipQuestion={questions.length > 0}
+            queued={Boolean(conv.queue?.length)}
+            autoTeam={autoTeam}
+            decisions={decisions.length}
+            decisionInView={decisionInView}
+            onDecisions={toDecision}
+            placeholder={
+              // Nothing can be sent while its folder is held: say why, and how it ends.
+              held
+                ? command
+                  ? t.chat.placeholderCommand
+                  : t.chat.placeholderHeld
+                : designing
+                  ? t.chat.placeholderDesigning
+                  : awaitingConfirm
+                    ? t.chat.placeholderConfirm
+                    : questions.length > 0
+                      ? t.chat.placeholderAnswer(askers)
+                      : reviewing
+                        ? t.chat.placeholderReviewing
+                        : running
+                          ? conv.settings.steer
+                            ? t.chat.placeholderSteer
+                            : t.chat.placeholderBusy
+                          : waitingForTeam
+                            ? t.chat.placeholderAuto
+                            : autoTeam
+                              ? t.chat.placeholderNext
+                              : conv.settings.mode === 'relay' && conv.agents[0]
+                                ? t.chat.placeholderRelay(conv.agents[0].name)
+                                : t.chat.placeholder
+            }
+            onSend={send}
+            loadSkills={loadSkills}
+            onStop={() => api.stop(conv.id).catch((e: Error) => setError(e.message))}
+            chatId={conv.id}
+            onContinue={() => send('', [])}
+            restore={restore}
+            attachFile={attachFile}
+          />
+        )}
         <p className="cwd-line muted small" title={cwdsOf(conv.settings).join('\n')}>
-          📁 {cwdsOf(conv.settings).map(folderName).join(' · ')}
+          📁 {cwdsOf(conv.settings).join(' · ')}
         </p>
       </div>
 
@@ -2753,6 +3170,7 @@ export function ChatView({
         </Deferred>
       )}
       {briefDialogOpen &&
+        briefDialogAllowed &&
         taskGroup &&
         conv.taskRole === 'discovery' &&
         (() => {
@@ -2775,6 +3193,7 @@ export function ChatView({
               synthesis={conv.briefSynthesis}
               openedFromLink={briefOpenedFromLink}
               latestMessageId={latestMessageId}
+              answeredLead={hasUserAnsweredDiscoveryLead(conv.messages)}
               hasExecutionTasks={Boolean(conversations?.some((c) => c.groupId === taskGroup.id && c.taskRole !== 'discovery'))}
               onClose={() => {
                 setBriefDialogOpen(false);
@@ -2846,8 +3265,8 @@ export function ChatView({
           agents={conv.agents}
           latestReplyId={latestFinishedReply?.id}
           onSelectKey={(key) => selectArtifact(key)}
-          onPrefill={onUseStep}
-          onSendMessage={connected ? (text) => send(text, []) : undefined}
+          onPrefill={showComposer ? onUseStep : undefined}
+          onSendMessage={showComposer && connected ? (text) => send(text, []) : undefined}
           onMemberRequested={(kind, afterKey) => setPendingArtifactUpdate({ kind, afterKey })}
           onPreviewFile={(messageId, path) => {
             const msg = conv.messages.find((m) => m.id === messageId);
@@ -2899,8 +3318,8 @@ export function ChatView({
               setAppPreview(null);
               setPreviewHidden(false);
             }}
-            onFeedback={onUseStep}
-            onSendMessage={connected ? (text) => send(text, []) : undefined}
+            onFeedback={showComposer ? onUseStep : undefined}
+            onSendMessage={showComposer && connected ? (text) => send(text, []) : undefined}
           />
         </Deferred>
       )}
@@ -2986,8 +3405,6 @@ function BranchFrom({
 
 function TeamIntro({ conv }: { conv: Conversation }) {
   const t = useT();
-  const avatarsEnabled = useMemberAvatars();
-  const openMemberProfile = useOpenMemberProfile();
   return (
     <div className="team-intro">
       <h2>{t.chat.teamReady}</h2>
@@ -3003,23 +3420,7 @@ function TeamIntro({ conv }: { conv: Conversation }) {
           return (
             <div key={a.id} className="intro-card" style={{ ['--accent' as string]: providerColor(a.provider) }}>
               <div className="intro-head">
-                {avatarsEnabled ? (
-                  <button
-                    type="button"
-                    className="msg-avatar-btn"
-                    aria-haspopup="dialog"
-                    aria-label={t.avatars.inspectMember(`@${a.name}`)}
-                    title={t.avatars.inspectMember(`@${a.name}`)}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      openMemberProfile(target);
-                    }}
-                  >
-                    <MemberAvatar provider={a.provider} name={a.name} role={a.role} size="md" />
-                  </button>
-                ) : (
-                  <MemberAvatar provider={a.provider} name={a.name} role={a.role} size="md" />
-                )}
+                <MemberAvatarButton target={target} size="md" />
                 <div className="intro-head-text">
                   <MemberIdentity target={target} showAvatar={false} className="intro-name-identity" />
                   <div className="muted small">

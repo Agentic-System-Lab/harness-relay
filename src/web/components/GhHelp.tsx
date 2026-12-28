@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
-import { GH_MIN_VERSION, GH_MISSING, GH_SIGNED_OUT, type CliLoginView } from '../../shared/types';
+import { GH_MIN_VERSION, type GH_MISSING, type GH_SIGNED_OUT, type CliLoginView } from '../../shared/types';
 import { api } from '../api';
 import { useT } from '../i18n';
-import { GH_INSTALL, GH_LINKS, ghLoginCommand } from '../share';
+import { itemHref, revealItem } from '../route';
+import { GH_LINKS, ghHelpView, ghLoginCommand } from '../share';
 import { CopyButton } from './CopyButton';
 import { CopyIcon } from './icons';
 import { LogoSpinner } from './Logo';
@@ -124,25 +125,32 @@ export function GhSignIn({ onSignedIn }: { onSignedIn?: () => void }) {
 }
 
 /**
- * What to do when the GitHub CLI that creates and removes shared links cannot be used: install it
- * (`GH_MISSING`) and sign in, or only sign in (`GH_SIGNED_OUT`), here or in a terminal. `retry`: how
- * to try again afterwards; `onSignedIn`: what to do once signed in here.
+ * What to do when the GitHub CLI that creates and removes shared links cannot be used: direct the user
+ * to Settings → Tools → Common apps → GitHub (`GH_MISSING`) to install it and sign in there, or sign in
+ * (`GH_SIGNED_OUT`) here or in a terminal. `retry`: how to try again afterwards; `onSignedIn`: what to do
+ * once signed in here; `onNavigate`: called after following the Settings link in the same tab (e.g. to
+ * close a persistent dialog).
  */
 export function GhHelp({
   problem,
   retry,
   onSignedIn,
+  onNavigate,
 }: {
   problem: typeof GH_MISSING | typeof GH_SIGNED_OUT;
   retry: string;
   onSignedIn?: () => void;
+  onNavigate?: () => void;
 }) {
   const g = useT().share.gh;
-  const missing = problem === GH_MISSING;
   const [signedIn, setSignedIn] = useState(false);
+  useEffect(() => {
+    setSignedIn(false);
+  }, [problem]);
+  const view = ghHelpView(problem, signedIn);
   // Signed in here: the help says so and how to go on, no longer that gh is signed out (the share
   // dialog goes on by itself, and this help goes with it).
-  if (signedIn) {
+  if (view.mode === 'signed-in') {
     return (
       <div className="gh-help" role="status">
         <p className="gh-signed-in">{g.signedIn}</p>
@@ -150,11 +158,30 @@ export function GhHelp({
       </div>
     );
   }
+  const missing = view.mode === 'install-in-settings';
   return (
     <div className="gh-help" role="alert">
       <strong>{missing ? g.missingTitle : g.signedOutTitle}</strong>
       <p>{missing ? g.missingIntro : g.signedOutIntro}</p>
-      {!missing && (
+      {view.settingsItem && (
+        <div className="gh-install-actions">
+          <a
+            className="primary button-link gh-install-link"
+            href={itemHref(view.settingsItem)}
+            onClick={(e) => {
+              if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+              const target = view.settingsItem;
+              requestAnimationFrame(() => {
+                onNavigate?.();
+                revealItem(target);
+              });
+            }}
+          >
+            {g.openSettings}
+          </a>
+        </div>
+      )}
+      {view.showSignIn && (
         <GhSignIn
           onSignedIn={() => {
             setSignedIn(true);
@@ -163,33 +190,22 @@ export function GhHelp({
         />
       )}
       <ol>
-        {missing && (
+        {missing ? (
           <li>
-            {g.install(GH_MIN_VERSION)}
-            <Link href={GH_LINKS.site}>{g.installSite}</Link>
-            {g.installOr}
-            <ul>
-              <li>
-                macOS: <Command text={GH_INSTALL.macos} />
-              </li>
-              <li>
-                Windows: <Command text={GH_INSTALL.windows} />
-              </li>
-              <li>
-                Linux: <Link href={GH_LINKS.linux}>{g.linuxGuide}</Link>
-              </li>
-            </ul>
+            {g.installInSettings(GH_MIN_VERSION)}
+            <br />
+            {g.noAccount} <Link href={GH_LINKS.signup}>{g.signup}</Link>
+          </li>
+        ) : (
+          <li>
+            {g.orTerminal}
+            <Command text={ghLoginCommand(location.hostname)} /> <Link href={GH_LINKS.login}>{g.loginHelp}</Link>
+            <br />
+            {g.noAccount} <Link href={GH_LINKS.signup}>{g.signup}</Link>
           </li>
         )}
-        <li>
-          {missing ? g.login : g.orTerminal}
-          <Command text={ghLoginCommand(location.hostname)} /> <Link href={GH_LINKS.login}>{g.loginHelp}</Link>
-          <br />
-          {g.noAccount} <Link href={GH_LINKS.signup}>{g.signup}</Link>
-        </li>
         <li>{retry}</li>
       </ol>
-      {missing && <p className="muted small">{g.restart}</p>}
     </div>
   );
 }

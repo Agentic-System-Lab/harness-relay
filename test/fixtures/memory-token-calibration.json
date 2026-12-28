@@ -1,0 +1,35 @@
+{
+  "description": "Offline calibration corpus comparing estimateTokens() against representative BPE (cl100k/o200k-class) and SentencePiece token counts across English, Traditional Chinese, Japanese, Korean, and mixed code/text.",
+  "samples": [
+    {
+      "name": "english-prose",
+      "text": "Always run npm run format, npm run typecheck, npm test, and npm run build before committing any change to this repository.",
+      "bpeTokens": 27,
+      "spTokens": 30
+    },
+    {
+      "name": "zh-tw-prose",
+      "text": "封存列不計入記憶上限，預設保留三十天且保留期內可完整還原，代理與首席成員永不執行硬刪除。",
+      "bpeTokens": 48,
+      "spTokens": 38
+    },
+    {
+      "name": "ja-prose",
+      "text": "設定画面からアーカイブの保持日数を変更できます。ゼロを設定すると自動削除を無効にします。",
+      "bpeTokens": 42,
+      "spTokens": 34
+    },
+    {
+      "name": "mixed-tech",
+      "text": "- [m_abc1234567] project /repo/app · checked · @Alice · 2026-12-26: 使用 durable_timers 處理 expect-reply 逾時提醒，絕不繞過 wakePermissionCeiling。",
+      "bpeTokens": 54,
+      "spTokens": 48
+    },
+    {
+      "name": "code-and-paths",
+      "text": "src/shared/memory.ts:fitSection() enforces MEMORY_LIMITS.pinnedTokens=1600 and recallTokens=1200 with grapheme-safe clipping.",
+      "bpeTokens": 33,
+      "spTokens": 37
+    }
+  ]
+}

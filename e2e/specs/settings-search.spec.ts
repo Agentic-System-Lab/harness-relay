@@ -73,13 +73,13 @@ test('Settings’ search finds a setting by its name or other words and opens it
 
   // ↓ moves to the results, End and Home to the last and the first.
   await s.field.fill('memory');
-  await expect(s.rows).toHaveCount(6);
+  await expect(s.rows).toHaveCount(7);
   await s.field.press('ArrowDown');
   await expect(s.rows.nth(0).getByRole('link')).toBeFocused();
   await page.keyboard.press('End');
-  await expect(s.rows.nth(5).getByRole('link')).toBeFocused();
+  await expect(s.rows.nth(6).getByRole('link')).toBeFocused();
   await page.keyboard.press('ArrowDown');
-  await expect(s.rows.nth(5).getByRole('link')).toBeFocused();
+  await expect(s.rows.nth(6).getByRole('link')).toBeFocused();
   await page.keyboard.press('Home');
   await expect(s.rows.nth(0).getByRole('link')).toBeFocused();
 
@@ -255,7 +255,7 @@ test.describe('in Chinese', () => {
     const s = settings(page, 'zh-TW');
     // Both memories: the tool library's and the lead member's, each saying where it is (plus the lead member's agent config and Ollama's memory-related entries).
     await s.field.fill('記憶');
-    await expect(s.status).toHaveText('找到 6 項設定');
+    await expect(s.status).toHaveText('找到 7 項設定');
     await expect(s.rows.nth(0).locator('.settings-result-title')).toHaveText('記憶');
     await expect(s.rows.nth(0).locator('.settings-result-where')).toHaveText('工具 › 工具庫');
     await expect(s.rows.nth(1).locator('.settings-result-title')).toHaveText('長期記憶');

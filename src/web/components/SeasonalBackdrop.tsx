@@ -1,3 +1,4 @@
+import { useEffect, useState } from 'react';
 import { useSeasonalTheme, type SeasonalThemeId } from '../seasonal';
 
 interface ParticleSpec {
@@ -159,12 +160,30 @@ function ParticleGlyph({ theme, alt }: { theme: SeasonalThemeId; alt: 0 | 1 }) {
  */
 export function SeasonalBackdrop({ intensity = 'subtle' }: { intensity?: 'hero' | 'subtle' }) {
   const theme = useSeasonalTheme();
+  const [paused, setPaused] = useState(() => (typeof document !== 'undefined' ? document.hidden || !document.hasFocus() : false));
+  useEffect(() => {
+    if (!theme) return;
+    const sync = () => setPaused(document.hidden || !document.hasFocus());
+    sync();
+    document.addEventListener('visibilitychange', sync);
+    window.addEventListener('blur', sync);
+    window.addEventListener('focus', sync);
+    return () => {
+      document.removeEventListener('visibilitychange', sync);
+      window.removeEventListener('blur', sync);
+      window.removeEventListener('focus', sync);
+    };
+  }, [theme]);
   if (!theme) return null;
   const rising = theme === 'lantern';
   const twinkling = theme === 'new-year';
 
   return (
-    <div className={`seasonal-backdrop seasonal-${intensity}`} data-seasonal-backdrop={theme} aria-hidden="true">
+    <div
+      className={`seasonal-backdrop seasonal-${intensity}${paused ? ' is-paused' : ''}`}
+      data-seasonal-backdrop={theme}
+      aria-hidden="true"
+    >
       <div className="seasonal-glow" />
       {theme === 'mid-autumn' && <div className="seasonal-moon" />}
       <div className="seasonal-particles">

@@ -48,6 +48,8 @@ export const { CHECKS_BRIEFING } = await import('../src/server/checksDraft');
 export const { SCHEDULE_BRIEFING } = await import('../src/server/scheduleDraft');
 export const { GROUPER_BRIEFING, ORGANIZER_BRIEFING } = await import('../src/server/grouping');
 const { ADJUSTMENT_BRIEFING, ADJUSTMENT_FILES_BRIEFING } = await import('../src/server/projectAdjustments');
+const { PROJECT_ASK_BRIEFING, PROJECT_FILES_ASK_BRIEFING } = await import('../src/server/projectAsk');
+const { WORKSPACE_ASK_BRIEFING } = await import('../src/server/workspaceAsk');
 export const { PROJECT_FILES_PLAN_BRIEFING, PROJECT_PLAN_BRIEFING } = await import('../src/server/projectPlan');
 // Harness Relay's own repositories (snapshots, kept refs, worktrees' git folders): the test's own, also
 // in a file that loaded a server module (and so DATA_DIR) before this one.
@@ -56,7 +58,7 @@ setRepoStore(join(root, 'data', 'repos'));
 export const { REVIEWER_BRIEFING } = await import('../src/server/reviewer');
 export const { TIDY_BRIEFING } = await import('../src/server/memory');
 export const { SUGGEST_BRIEFING } = await import('../src/server/suggestions');
-export const { APPROVAL_REVIEWER_BRIEFING } = await import('../src/server/approvalReview');
+export const { APPROVAL_EXPLAINER_BRIEFING, APPROVAL_REVIEWER_BRIEFING } = await import('../src/server/approvalReview');
 export const { withLang } = await import('../src/server/i18n');
 export const { attachmentPath, attachmentsDir, safeFileName } = await import('../src/server/attachments');
 export const { mediaRoots, resolveMedia } = await import('../src/server/media');
@@ -169,6 +171,12 @@ export interface Fake {
   approverGate: Promise<void> | undefined;
   /** When set, the fake lead agent's CLI fails with this message when asked to review an approval request. */
   approverFail: string | undefined;
+  /** What the fake lead agent replies when asked to explain a pending approval request in plain words. */
+  explainerReply: string;
+  /** When set, the fake lead agent waits for it before answering an approval explanation. */
+  explainerGate: Promise<void> | undefined;
+  /** When set, the fake lead agent's CLI fails with this message when explaining an approval request. */
+  explainerFail: string | undefined;
   /** What the fake lead agent replies when asked for a draft (a template, team checks, a schedule, the sidebar's groups). */
   draftReply: string;
   /** When set, the fake lead agent waits for it before answering a draft (or until it is stopped). */
@@ -227,6 +235,10 @@ const fresh = (): Fake => ({
   approverReply: '{"decision": "approve", "reason": "Installing a dependency the task needs."}',
   approverGate: undefined,
   approverFail: undefined,
+  explainerReply:
+    '{"summary": "Installs a project package.", "whyOutside": "It downloads from the internet.", "risk": "Can touch files and network while running.", "suggestion": "Allow once if expected."}',
+  explainerGate: undefined,
+  explainerFail: undefined,
   draftReply: '{"reason": "Kept as it is."}',
   draftGate: undefined,
   draftFail: undefined,
@@ -264,7 +276,10 @@ beforeAll(() => {
           PROJECT_PLAN_BRIEFING,
           ADJUSTMENT_BRIEFING,
           ADJUSTMENT_FILES_BRIEFING,
+          PROJECT_ASK_BRIEFING,
+          PROJECT_FILES_ASK_BRIEFING,
           PROJECT_FILES_PLAN_BRIEFING,
+          WORKSPACE_ASK_BRIEFING,
         ].includes(o.systemPrompt ?? '')
       ) {
         calls.push({
@@ -318,6 +333,31 @@ beforeAll(() => {
         o.onEvent({ type: 'text', text: fake.sorterReply });
         o.onEvent({ type: 'text_end' });
         return { sessionId: 'sorter-session', ...('sorter' in fake.structured ? { structured: fake.structured.sorter } : {}) };
+      }
+      if (o.systemPrompt === APPROVAL_EXPLAINER_BRIEFING) {
+        const call: Call = {
+          name: 'explainer',
+          prompt: o.prompt,
+          cwd: o.cwd,
+          stateKey: o.stateKey,
+          permission: o.permission,
+          model: o.model,
+          effort: o.effort,
+          nativeOff: o.nativeOff,
+          nativeItems: o.nativeItems,
+          nativeOn: o.nativeOn,
+          ...(o.requestApproval ? { asksApproval: true } : {}),
+        };
+        calls.push(call);
+        o.signal?.addEventListener('abort', () => (call.aborted = true), { once: true });
+        if (fake.explainerGate && !o.signal?.aborted) {
+          await Promise.race([fake.explainerGate, new Promise((r) => o.signal?.addEventListener('abort', r, { once: true }))]);
+        }
+        if (o.signal?.aborted) throw new AgentRunError('stopped', true);
+        if (fake.explainerFail) throw new Error(fake.explainerFail);
+        o.onEvent({ type: 'text', text: fake.explainerReply });
+        o.onEvent({ type: 'text_end' });
+        return { sessionId: 'explainer-session' };
       }
       if (o.systemPrompt === APPROVAL_REVIEWER_BRIEFING) {
         const call: Call = {
@@ -605,7 +645,9 @@ beforeEach(() => {
   });
   // A failed turn fails as it is (most tests fail one on purpose, "rate limited" say): the tests of Harness Relay's
   // own retries and model switches turn them on (test/orchestrator-recovery.test.ts), and wait for no retry.
-  settings.setLimits({ turnRetries: 0, modelSwitches: 0 });
+  // Cross-thread wake coalescing (`taskWakeBatchSeconds`, RFC-002) is 0 here so harness tests see immediate wakes;
+  // `test/task-wake-rfc002.test.ts` tests batching & rate limiting explicitly.
+  settings.setLimits({ turnRetries: 0, modelSwitches: 0, taskWakeBatchSeconds: 0 });
   orchestrator.retryWaitMs = () => 0;
   Object.assign(fake, fresh());
   project = join(root, `project-${++n}`);

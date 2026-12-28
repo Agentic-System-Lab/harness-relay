@@ -24,6 +24,20 @@ import {
   syncedDiscoveryLeadAgent,
   tracksDiscoveryLead,
 } from '../src/server/projectDiscovery';
+import {
+  discoveryBarActionAllowed,
+  discoveryBarMode,
+  discoveryCanStartSynthesis,
+  discoveryIsCompleted,
+  discoveryShowsComposer,
+  discoveryShowsFollowUpRoute,
+  hasDiscoveryLeadReply,
+  hasUserAnsweredDiscoveryLead,
+  isDiscoveryUserAnswer,
+  projectClarificationBlocksPlan,
+} from '../src/shared/projectDiscovery';
+import { taskMessageVisibleToRecipient } from '../src/shared/projectAsk';
+import { splitTask } from '../src/shared/task';
 import { adjustmentContext, adjustmentPrompt, decideAdjustments } from '../src/server/projectAdjustments';
 
 const root = realpathSync(mkdtempSync(join(tmpdir(), 'relay-project-discovery-')));
@@ -38,7 +52,7 @@ const { SettingsStore } = await import('../src/server/settings');
 const { Store } = await import('../src/server/store');
 const { removeTree } = await import('../src/server/fsRemove');
 const { runners } = await import('../src/server/agents');
-const { runEndStep } = await import('../src/server/taskGroups');
+const { applyTaskOps, runEndStep } = await import('../src/server/taskGroups');
 
 afterAll(() => removeTree(root, { restore: true }));
 
@@ -176,6 +190,81 @@ describe('project discovery pure helpers', () => {
     expect(fromPlanZh).toContain('只支援本地檔案');
     expect(fromPlanZh).toContain('需要支援 PDF 嗎？');
   });
+
+  it('requires a genuine user answer after a completed lead reply before allowing clarification finalize/plan', () => {
+    const opening = msg('m0', { kind: 'user' }, 'Auto opening', { suggested: true, openingSource: 'project' });
+    const leadStreaming = msg('m1s', { kind: 'agent', agentId: 'lead' }, 'Thinking...', { status: 'streaming' });
+    const leadError = msg('m1e', { kind: 'agent', agentId: 'lead' }, 'Failed', { status: 'error' });
+    const leadPassed = msg('m1p', { kind: 'agent', agentId: 'lead' }, '[PASS]', { passed: true });
+    const leadDone = msg('m1', { kind: 'agent', agentId: 'lead' }, 'What are your constraints?');
+    const userAnswer = msg('m2', { kind: 'user' }, 'OAuth2 only, p95 < 200ms.');
+    const userUiReply = msg('m2u', { kind: 'user' }, '', {
+      parts: [],
+      uiReply: { messageId: 'm1', partId: 'p1', values: { auth: 'oauth2' } },
+    });
+    const userCardAnswer = msg('m2c', { kind: 'user' }, '', { parts: [], cardAnswer: true });
+    const userAttachment = msg('m2a', { kind: 'user' }, '', {
+      parts: [{ type: 'attachment', id: 'f1', name: 'spec.txt', mimeType: 'text/plain', size: 12 }],
+    });
+    const leadAck = msg('m3', { kind: 'agent', agentId: 'lead' }, 'Great, ready to plan!');
+
+    // Synthetic/Relay-made/empty messages NEVER count as a user answer.
+    expect(isDiscoveryUserAnswer(opening)).toBe(false);
+    expect(isDiscoveryUserAnswer(msg('x1', { kind: 'user' }, 'Scheduled', { scheduled: true }))).toBe(false);
+    expect(isDiscoveryUserAnswer(msg('x2', { kind: 'user' }, 'Job done', { eventSource: 'job' }))).toBe(false);
+    expect(isDiscoveryUserAnswer(msg('x3', { kind: 'user' }, 'Fix checks', { autoFix: { attempt: 1, of: 2 } }))).toBe(false);
+    expect(isDiscoveryUserAnswer(msg('x4', { kind: 'user' }, 'Task wake', { taskWake: { byUser: true } }))).toBe(false);
+    expect(isDiscoveryUserAnswer(msg('x5', { kind: 'user' }, '   '))).toBe(false);
+    expect(isDiscoveryUserAnswer(leadDone)).toBe(false);
+
+    // Genuine user replies (text, uiReply, cardAnswer, attachment) count.
+    expect(isDiscoveryUserAnswer(userAnswer)).toBe(true);
+    expect(isDiscoveryUserAnswer(userUiReply)).toBe(true);
+    expect(isDiscoveryUserAnswer(userCardAnswer)).toBe(true);
+    expect(isDiscoveryUserAnswer(userAttachment)).toBe(true);
+
+    // Chronological ordering: user answer MUST come strictly after a completed non-passing lead reply.
+    expect(hasDiscoveryLeadReply([opening, leadStreaming, leadError, leadPassed])).toBe(false);
+    expect(hasDiscoveryLeadReply([opening, leadDone])).toBe(true);
+    expect(hasUserAnsweredDiscoveryLead([opening])).toBe(false);
+    expect(hasUserAnsweredDiscoveryLead([opening, leadStreaming])).toBe(false);
+    expect(hasUserAnsweredDiscoveryLead([opening, leadPassed, userAnswer])).toBe(false);
+    expect(hasUserAnsweredDiscoveryLead([opening, leadDone])).toBe(false);
+    expect(hasUserAnsweredDiscoveryLead([opening, leadError, userAnswer, leadDone])).toBe(false);
+    expect(hasUserAnsweredDiscoveryLead([opening, leadDone, msg('w', { kind: 'user' }, 'wake', { taskWake: { byUser: true } })])).toBe(
+      false,
+    );
+
+    expect(hasUserAnsweredDiscoveryLead([opening, leadDone, userAnswer])).toBe(true);
+    expect(hasUserAnsweredDiscoveryLead([opening, leadDone, userUiReply])).toBe(true);
+    expect(hasUserAnsweredDiscoveryLead([opening, leadDone, userCardAnswer])).toBe(true);
+    expect(hasUserAnsweredDiscoveryLead([opening, leadDone, userAttachment])).toBe(true);
+    // Subsequent lead confirmation does not re-lock the chat.
+    expect(hasUserAnsweredDiscoveryLead([opening, leadDone, userAnswer, leadAck])).toBe(true);
+
+    // Composite gates
+    expect(discoveryCanStartSynthesis(true, false, false)).toBe(false);
+    expect(discoveryCanStartSynthesis(true, true, true)).toBe(false);
+    expect(discoveryCanStartSynthesis(false, false, true)).toBe(false);
+    expect(discoveryCanStartSynthesis(true, false, true)).toBe(true);
+    expect(discoveryBarActionAllowed(true, true, false, false, false)).toBe(false);
+    expect(discoveryBarActionAllowed(true, true, false, true, false)).toBe(true);
+    expect(discoveryBarActionAllowed(true, true, false, false, true)).toBe(true);
+    expect(
+      projectClarificationBlocksPlan({ startClarify: true, hasExecTasks: false, hasDiscovery: true, anyDiscoveryAnswered: false }),
+    ).toBe(true);
+    expect(
+      projectClarificationBlocksPlan({ startClarify: true, hasExecTasks: false, hasDiscovery: true, anyDiscoveryAnswered: true }),
+    ).toBe(false);
+    expect(discoveryShowsFollowUpRoute(true, 1)).toBe(false);
+    expect(discoveryShowsFollowUpRoute(true, 2)).toBe(true);
+    expect(discoveryShowsFollowUpRoute(false, 1)).toBe(true);
+    expect(discoveryShowsComposer(true, 'with-tasks', false)).toBe(false);
+    expect(discoveryShowsComposer(true, 'with-tasks', true)).toBe(true);
+    expect(discoveryShowsComposer(true, 'initial', false)).toBe(true);
+    expect(discoveryShowsComposer(true, 'plan-proposed', false)).toBe(true);
+    expect(discoveryShowsComposer(false, 'with-tasks', false)).toBe(true);
+  });
 });
 
 describe('project discovery HTTP API & orchestrator workflow', () => {
@@ -257,17 +346,108 @@ describe('project discovery HTTP API & orchestrator workflow', () => {
       ).toBe(false);
       expect(prompts[0]).toContain('Discovery mode:');
 
-      // Board lists thread with role: 'discovery'
+      // Board lists thread with role: 'discovery' and marks clarificationPending until the user answers the lead member.
       const board = (await (await get(`/api/groups/${group.id}/task`)).json()) as TaskBoard;
       expect(board.threads.find((th) => th.id === conversationId)?.role).toBe('discovery');
+      expect(board.clarificationPending).toBe(true);
 
-      // Synthesize runs in the background and is strictly READ-ONLY: must NOT mutate task_goal or project_attachments!
+      // Before the user answers the lead member's questions, EVERY planning/synthesis entry point MUST refuse with 409 and leave zero side effects!
       const synthSpy = vi.spyOn(orchestrator.drafts, 'projectBrief').mockResolvedValue({
         goal: 'Build a customer portal with OAuth2 login and p95 < 200ms.',
         brief: '# Portal Brief\n\n## Decisions\n- OAuth2 SSO\n- p95 < 200ms',
         summary: 'Confirmed OAuth2 and latency target.',
         meta: { durationMs: 120 },
       });
+      const planSpy = vi.spyOn(orchestrator.drafts, 'project').mockResolvedValue({
+        direction: 'Split portal work',
+        threads: [{ title: 'Auth', purpose: 'OAuth2 login', message: 'Build OAuth2' }],
+        meta: { durationMs: 10 },
+      });
+      const adjSpy = vi
+        .spyOn(orchestrator.drafts, 'adjustments')
+        .mockResolvedValue([{ id: 'adj-1', kind: 'add', title: 'Bypass', purpose: 'Bypass', message: 'Run', reason: 'Test' }]);
+      const blockedCases: Array<{ label: string; method: string; path: string; body: unknown }> = [
+        {
+          label: 'POST /clarify/synthesize',
+          method: 'POST',
+          path: `/api/groups/${group.id}/task/clarify/synthesize`,
+          body: { conversationId },
+        },
+        { label: 'POST /task/plan', method: 'POST', path: `/api/groups/${group.id}/task/plan`, body: { mode: 'review' } },
+        {
+          label: 'POST /task/plan/start',
+          method: 'POST',
+          path: `/api/groups/${group.id}/task/plan/start`,
+          body: { threads: [{ title: 'Auth', purpose: 'OAuth2 login', message: 'Build OAuth2' }] },
+        },
+        {
+          label: 'POST /task/adjustments',
+          method: 'POST',
+          path: `/api/groups/${group.id}/task/adjustments`,
+          body: { version: null, request: 'Plan tasks now', initial: true },
+        },
+        {
+          label: 'PUT /task start=review',
+          method: 'PUT',
+          path: `/api/groups/${group.id}/task`,
+          body: { task: true, start: 'review' },
+        },
+        {
+          label: 'PUT /task start=auto',
+          method: 'PUT',
+          path: `/api/groups/${group.id}/task`,
+          body: { task: true, start: 'auto' },
+        },
+        {
+          label: 'PUT /task start=manual',
+          method: 'PUT',
+          path: `/api/groups/${group.id}/task`,
+          body: { task: true, start: 'manual' },
+        },
+      ];
+      for (const tc of blockedCases) {
+        const res = await send(tc.method, tc.path, tc.body);
+        expect(res.status, tc.label).toBe(409);
+      }
+      // Automatic activity adjustment review is also skipped while clarification is pending.
+      orchestrator.adjustments.activity(group.id);
+      await orchestrator.adjustments.settled();
+      // Even if a pre-existing unreserved adjustment proposal existed, apply() must refuse with 409 while clarification is pending.
+      store.setAdjustments(group.id, {
+        version: 'v-stale',
+        state: 'proposed',
+        at: Date.now(),
+        items: [{ id: 'adj-1', kind: 'add', title: 'Bypass', purpose: 'Bypass', message: 'Run', reason: 'Test' }],
+        targets: { 'adj-1': 't1' },
+      });
+      expect(
+        (await send('POST', `/api/groups/${group.id}/task/adjustments/apply`, { version: 'v-stale', ids: ['adj-1'] })).status,
+        'POST /task/adjustments/apply',
+      ).toBe(409);
+      store.setAdjustments(group.id, null);
+
+      expect(synthSpy).not.toHaveBeenCalled();
+      expect(planSpy).not.toHaveBeenCalled();
+      expect(adjSpy).not.toHaveBeenCalled();
+      expect(store.briefSynthesis(conversationId)).toBeUndefined();
+      expect(store.taskPlan(group.id)).toBeUndefined();
+      expect(store.getGroup(group.id)?.task?.start).toBe('clarify');
+      expect(store.notifications()).toHaveLength(0);
+      expect(store.taskThreads(group.id)).toHaveLength(1);
+
+      // Once the user answers the lead member's questions, clarificationPending clears and synthesis + planning are allowed.
+      const answerRes = await send('POST', `/api/conversations/${conversationId}/messages`, {
+        text: 'Use OAuth2 SSO and target p95 under 200ms.',
+      });
+      expect(answerRes.status).toBe(202);
+      await vi.waitFor(() => {
+        expect(orchestrator.isRunning(conversationId)).toBe(false);
+        expect(store.get(conversationId)!.messages.filter((m) => m.author.kind === 'agent' && m.status === 'done')).toHaveLength(2);
+      });
+      const boardAnswered = (await (await get(`/api/groups/${group.id}/task`)).json()) as TaskBoard;
+      expect(boardAnswered.clarificationPending).toBeUndefined();
+
+      // Synthesize runs in the background and is strictly READ-ONLY: must NOT mutate task_goal or project_attachments!
       const synthRes = await send('POST', `/api/groups/${group.id}/task/clarify/synthesize`, { conversationId });
       expect(synthRes.status).toBe(200);
       const started = (await synthRes.json()) as { state: string; version: string };
@@ -353,6 +533,83 @@ describe('project discovery HTTP API & orchestrator workflow', () => {
       const text = opening.parts.find((p) => p.type === 'text')!.text;
       expect(text).toContain('Stripe is the sole payment processor.');
       expect(text).toContain('Should annual plans support proration?');
+      // Pivoting into clarification drops the stale proposed plan and blocks re-planning until the user answers.
+      expect(store.taskPlan(group.id)).toBeUndefined();
+      const boardAfterPivot = (await (await get(`/api/groups/${group.id}/task`)).json()) as TaskBoard;
+      expect(boardAfterPivot.clarificationPending).toBe(true);
+      expect((await send('POST', `/api/groups/${group.id}/task/plan`, { mode: 'review' })).status).toBe(409);
+    } finally {
+      runners.claude = originalClaude;
+    }
+  });
+
+  it('reuses the existing discovery chat instead of creating a duplicate when re-clarifying from PlanCard or calling clarify again', async () => {
+    const originalClaude = runners.claude;
+    runners.claude = {
+      ...originalClaude,
+      run: async (opts) => {
+        opts.onEvent({ type: 'text', text: 'Continuing requirements clarification.' });
+        return { sessionId: 'sess-reuse' };
+      },
+    };
+    try {
+      const group = (await (await send('POST', '/api/groups', { name: 'Reuse Discovery' })).json()) as { id: string };
+      await send('PUT', `/api/groups/${group.id}/task`, { task: true, goal: 'Build notes app', start: 'clarify' });
+
+      // 1. Initial clarification creates the single discovery chat.
+      const firstRes = await send('POST', `/api/groups/${group.id}/task/clarify`, {});
+      expect(firstRes.status).toBe(201);
+      const { conversationId: firstId } = (await firstRes.json()) as { conversationId: string };
+      await vi.waitFor(() => {
+        expect(orchestrator.isRunning(firstId)).toBe(false);
+      });
+      const countAfterFirst = store.get(firstId)!.messages.length;
+
+      // 2. Calling clarify again without fromPlan returns the exact same chat without creating a duplicate or extra message.
+      const secondRes = await send('POST', `/api/groups/${group.id}/task/clarify`, {});
+      expect(secondRes.status).toBe(201);
+      const { conversationId: secondId } = (await secondRes.json()) as { conversationId: string };
+      expect(secondId).toBe(firstId);
+      expect(store.taskThreads(group.id).filter((th) => th.role === 'discovery')).toHaveLength(1);
+      expect(store.get(firstId)!.messages).toHaveLength(countAfterFirst);
+
+      // 3. After a proposed plan exists (and even with a stale brief synthesis present), clicking "Clarify with the
+      // lead member" (`fromPlan: true`) reuses the SAME discovery chat, clears the stale synthesis, seeds the plan's
+      // assumptions/open questions as a follow-up, and drops the stale proposed plan.
+      store.setBriefSynthesis(firstId, {
+        groupId: group.id,
+        conversationId: firstId,
+        version: 'v-stale',
+        state: 'ready',
+        at: Date.now(),
+        draft: { goal: 'Old goal', brief: '# Old brief', summary: 'Old' },
+      });
+      store.setTaskPlan(group.id, {
+        state: 'proposed',
+        mode: 'review',
+        version: 'v-plan-2',
+        direction: 'Split storage and editor.',
+        assumptions: ['Offline-first local SQLite.'],
+        openQuestions: ['Do we need markdown sync?'],
+        threads: [{ title: 'Editor', purpose: 'Build editor', message: 'Build editor' }],
+        at: Date.now(),
+      });
+      const fromPlanRes = await send('POST', `/api/groups/${group.id}/task/clarify`, { fromPlan: true });
+      expect(fromPlanRes.status).toBe(201);
+      const { conversationId: thirdId } = (await fromPlanRes.json()) as { conversationId: string };
+      expect(thirdId).toBe(firstId);
+      await vi.waitFor(() => {
+        expect(orchestrator.isRunning(firstId)).toBe(false);
+      });
+      expect(store.taskThreads(group.id).filter((th) => th.role === 'discovery')).toHaveLength(1);
+      expect(store.taskPlan(group.id)).toBeUndefined();
+      expect(store.briefSynthesis(firstId)).toBeUndefined();
+      const allTexts = store
+        .get(firstId)!
+        .messages.flatMap((m) => m.parts.filter((p) => p.type === 'text').map((p) => p.text))
+        .join('\n');
+      expect(allTexts).toContain('Offline-first local SQLite.');
+      expect(allTexts).toContain('Do we need markdown sync?');
     } finally {
       runners.claude = originalClaude;
     }
@@ -407,7 +664,10 @@ describe('project discovery HTTP API & orchestrator workflow', () => {
       updatedAt: 1,
       agents: [{ id: 'a1', name: 'Lead', provider: 'claude', role: '' }],
       settings: { mode: 'roundtable', rounds: 1, maxHops: 4, permission: 'read-only', cwd: envDir },
-      messages: [msg('m1', { kind: 'user' }, 'The staging key is ultra-secret-env-value-42')],
+      messages: [
+        msg('m0', { kind: 'agent', agentId: 'a1' }, 'Which staging credentials are used?'),
+        msg('m1', { kind: 'user' }, 'The staging key is ultra-secret-env-value-42'),
+      ],
       agentState: {},
       worktrees: {},
       taskRole: 'discovery',
@@ -424,8 +684,8 @@ describe('project discovery HTTP API & orchestrator workflow', () => {
     expect(res.status).toBe(200);
     expect(spy).toHaveBeenCalledTimes(1);
     const passedTranscript = spy.mock.calls[0]![0].transcript;
-    expect(passedTranscript[0]!.text).not.toContain('ultra-secret-env-value-42');
-    expect(passedTranscript[0]!.text).toContain('[redacted]');
+    expect(passedTranscript[1]!.text).not.toContain('ultra-secret-env-value-42');
+    expect(passedTranscript[1]!.text).toContain('[redacted]');
   });
 
   it('keeps a user folder named project-brief.md intact and allows project-brief.md alongside ATTACHMENT_LIMITS.maxFiles user files', async () => {
@@ -497,9 +757,29 @@ describe('project discovery HTTP API & orchestrator workflow', () => {
     });
     store.moveToGroup('c-empty', g1.id);
 
+    store.create({
+      id: 'c-unanswered',
+      title: 'Unanswered discovery',
+      createdAt: 1,
+      updatedAt: 1,
+      agents: [{ id: 'a1', name: 'Lead', provider: 'claude', role: '' }],
+      messages: [
+        msg('u0', { kind: 'user' }, 'Auto opening', { suggested: true, openingSource: 'project' }),
+        msg('a0', { kind: 'agent', agentId: 'a1' }, 'Question 1?'),
+      ],
+      agentState: {},
+      worktrees: {},
+      taskRole: 'discovery',
+      settings: { mode: 'roundtable', rounds: 1, maxHops: 4, permission: 'read-only', cwd: root },
+    });
+    store.moveToGroup('c-unanswered', g1.id);
+    store.setTaskRole('c-unanswered', 'discovery');
+
     expect((await send('POST', `/api/groups/${g1.id}/task/clarify/synthesize`, { conversationId: 'missing' })).status).toBe(404);
     expect((await send('POST', `/api/groups/${g1.id}/task/clarify/synthesize`, { conversationId: 'c-other' })).status).toBe(400);
+    // Non-discovery chat is rejected with 400; discovery chat without user answer after lead reply is rejected with 409.
     expect((await send('POST', `/api/groups/${g1.id}/task/clarify/synthesize`, { conversationId: 'c-empty' })).status).toBe(400);
+    expect((await send('POST', `/api/groups/${g1.id}/task/clarify/synthesize`, { conversationId: 'c-unanswered' })).status).toBe(409);
 
     vi.spyOn(orchestrator, 'isRunning').mockReturnValueOnce(true);
     expect((await send('POST', `/api/groups/${g1.id}/task/clarify/synthesize`, { conversationId: 'c-empty' })).status).toBe(409);
@@ -726,7 +1006,11 @@ describe('project discovery HTTP API & orchestrator workflow', () => {
       updatedAt: 1,
       agents: [{ id: 'a1', name: 'Lead', provider: 'claude', role: '' }],
       settings: { mode: 'roundtable', rounds: 1, maxHops: 4, permission: 'read-only', cwd: root },
-      messages: [msg('m1', { kind: 'user' }, 'Clarify scope'), msg('m2', { kind: 'agent', agentId: 'a1' }, 'Scope aligned!')],
+      messages: [
+        msg('m0', { kind: 'agent', agentId: 'a1' }, 'What scope should we target?'),
+        msg('m1', { kind: 'user' }, 'Clarify scope'),
+        msg('m2', { kind: 'agent', agentId: 'a1' }, 'Scope aligned!'),
+      ],
       agentState: {},
       worktrees: {},
       taskRole: 'discovery',
@@ -856,7 +1140,11 @@ describe('project discovery HTTP API & orchestrator workflow', () => {
       updatedAt: 1,
       agents: [{ id: 'a1', name: 'Lead', provider: 'claude', role: '' }],
       settings: { mode: 'roundtable', rounds: 1, maxHops: 4, permission: 'read-only', cwd: root },
-      messages: [msg('m1', { kind: 'user' }, 'Hi'), msg('m2', { kind: 'agent', agentId: 'a1' }, 'Hello')],
+      messages: [
+        msg('m0', { kind: 'agent', agentId: 'a1' }, 'What do you need?'),
+        msg('m1', { kind: 'user' }, 'Hi'),
+        msg('m2', { kind: 'agent', agentId: 'a1' }, 'Hello'),
+      ],
       agentState: {},
       worktrees: {},
       taskRole: 'discovery',
@@ -912,7 +1200,11 @@ describe('project discovery HTTP API & orchestrator workflow', () => {
         updatedAt: 1,
         agents: [{ id: 'a1', name: 'Lead', provider: 'claude', role: '' }],
         settings: { mode: 'roundtable', rounds: 1, maxHops: 4, permission: 'read-only', cwd: root },
-        messages: [msg('m1', { kind: 'user' }, 'Hi'), msg('m2', { kind: 'agent', agentId: 'a1' }, 'Hello')],
+        messages: [
+          msg('m0', { kind: 'agent', agentId: 'a1' }, 'What do you need?'),
+          msg('m1', { kind: 'user' }, 'Hi'),
+          msg('m2', { kind: 'agent', agentId: 'a1' }, 'Hello'),
+        ],
         agentState: {},
         worktrees: {},
         taskRole: 'discovery',
@@ -977,7 +1269,11 @@ describe('project discovery HTTP API & orchestrator workflow', () => {
         updatedAt: 1,
         agents: [{ id: 'a1', name: 'Lead', provider: 'claude', role: '' }],
         settings: { mode: 'roundtable', rounds: 1, maxHops: 4, permission: 'read-only', cwd: root },
-        messages: [msg('m1', { kind: 'user' }, 'Need X'), msg('m2', { kind: 'agent', agentId: 'a1' }, 'Got it')],
+        messages: [
+          msg('m0', { kind: 'agent', agentId: 'a1' }, 'What do you need?'),
+          msg('m1', { kind: 'user' }, 'Need X'),
+          msg('m2', { kind: 'agent', agentId: 'a1' }, 'Got it'),
+        ],
         agentState: {},
         worktrees: {},
         taskRole: 'discovery',
@@ -1051,5 +1347,109 @@ describe('project discovery HTTP API & orchestrator workflow', () => {
       state: 'ready',
       draft: { goal: 'Fresh two', brief: '# Fresh brief', summary: 'Fresh' },
     });
+  });
+
+  it('excludes discovery chats from project message waiting/delivery/wakes, exposes briefSynthesisState on TaskThread, and aligns discoveryIsCompleted', async () => {
+    // 1. Pure helpers: discoveryIsCompleted is the exact dual of discoveryShowsComposer, and discovery never receives task messages.
+    const modes = ['synthesizing', 'ready', 'failed', 'plan-planning', 'plan-starting', 'plan-proposed', 'with-tasks', 'initial'] as const;
+    for (const isDiscovery of [false, true]) {
+      for (const mode of modes) {
+        for (const active of [false, true]) {
+          expect(discoveryIsCompleted(isDiscovery, mode, active)).toBe(!discoveryShowsComposer(isDiscovery, mode, active));
+        }
+      }
+    }
+    expect(discoveryIsCompleted(true, discoveryBarMode({ hasExecutionTasks: true }), false)).toBe(true);
+    expect(discoveryIsCompleted(true, discoveryBarMode({ synthState: 'ready', hasExecutionTasks: true }), false)).toBe(false);
+    expect(discoveryIsCompleted(true, discoveryBarMode({ planState: 'proposed', hasExecutionTasks: true }), false)).toBe(false);
+    expect(taskMessageVisibleToRecipient(true, false, false, false, false, true, true)).toBe(false);
+    expect(taskMessageVisibleToRecipient(false, false, false, false, false, true, false)).toBe(true);
+
+    // 2. Store + HTTP API + applyTaskOps + Orchestrator: discovery chats never accumulate waiting counts or wakes.
+    const group = { id: 'g-disc-wait', name: 'Game' };
+    store.createGroup(group);
+    store.setTaskGroup(group.id, true, 'Build multiplayer game');
+    const discId = 'c-disc-wait';
+    const execId = 'c-exec-wait';
+    store.create({
+      id: discId,
+      title: 'Clarify requirements',
+      createdAt: 1,
+      updatedAt: 1,
+      agents: [{ id: 'a1', name: 'Claude', provider: 'claude', role: '' }],
+      settings: { mode: 'roundtable', rounds: 1, maxHops: 3, permission: 'read-only', cwd: root },
+      messages: [msg('m1', { kind: 'agent', agentId: 'a1' }, 'All set')],
+      agentState: {},
+      worktrees: {},
+      taskRole: 'discovery',
+    });
+    store.moveToGroup(discId, group.id);
+    store.setTaskRole(discId, 'discovery');
+    store.create({
+      id: execId,
+      title: 'Implement game',
+      createdAt: 2,
+      updatedAt: 2,
+      agents: [{ id: 'a2', name: 'Claude', provider: 'claude', role: '' }],
+      settings: { mode: 'roundtable', rounds: 1, maxHops: 3, permission: 'read-only', cwd: root },
+      messages: [],
+      agentState: {},
+      worktrees: {},
+    });
+    store.moveToGroup(execId, group.id);
+
+    // Expose briefSynthesisState on TaskThread while a synthesis row exists, and omit it once cleared.
+    store.setBriefSynthesis(discId, {
+      version: 'v1',
+      groupId: group.id,
+      conversationId: discId,
+      state: 'ready',
+      at: 10,
+      draft: { goal: 'G', brief: 'B', summary: 'S' },
+    });
+    expect(store.taskThreads(group.id).find((th) => th.id === discId)?.briefSynthesisState).toBe('ready');
+    store.setBriefSynthesis(discId, null);
+    expect(store.taskThreads(group.id).find((th) => th.id === discId)?.briefSynthesisState).toBeUndefined();
+
+    // Broadcast project messages accumulate only on execution threads, never on the discovery chat.
+    const broadcastRes = await send('POST', `/api/groups/${group.id}/task/messages`, { text: 'Milestone broadcast' });
+    expect(broadcastRes.status).toBe(200);
+    expect(store.taskWaiting(group.id)).toEqual({ [execId]: 1 });
+    expect(store.taskMessagesFor(group.id, discId, 0, 50)).toEqual({ messages: [], total: 0 });
+    expect(store.taskMessagesFor(group.id, execId, 0, 50).total).toBe(1);
+
+    // Directing a project message to a discovery chat via HTTP or agent `<task-message>` is refused.
+    const directRes = await send('POST', `/api/groups/${group.id}/task/messages`, { text: 'Ping discovery', to: discId });
+    expect(directRes.status).toBe(400);
+    const agentAttempt = applyTaskOps(
+      store,
+      store.get(execId)!,
+      { id: 'a2', name: 'Claude', provider: 'claude', role: '' },
+      splitTask('<task-message to="Clarify requirements">Hello discovery</task-message>').ops,
+    );
+    expect(agentAttempt?.actions[0]).toMatchObject({ kind: 'message', status: 'skipped', reason: 'unknown-thread' });
+
+    // Even if a legacy database already contains a directed row (including expect-reply) to a discovery chat,
+    // waiting/delivery/wakes, open reply expectations/graph, and readTaskMessages all exclude it.
+    store.addTaskMessage(group.id, {
+      from: { threadId: execId, title: 'Implement game', name: 'Claude' },
+      to: { threadId: discId, title: 'Clarify requirements' },
+      text: 'Legacy direct row',
+      expectReply: true,
+    });
+    expect(store.taskWaiting(group.id)[discId]).toBeUndefined();
+    expect(store.taskMessagesFor(group.id, discId, 0, 50)).toEqual({ messages: [], total: 0 });
+    expect(store.pendingTaskWake(discId)).toBeUndefined();
+    expect(store.pendingTaskWakeThreads().some((th) => th.id === discId)).toBe(false);
+    expect(store.openReplyExpectations(group.id).some((e) => e.to === discId)).toBe(false);
+    expect(store.openReplyExpectations().some((e) => e.to === discId)).toBe(false);
+    expect(store.openReplyWaitGraph(group.id, true).get(execId) ?? []).not.toContain(discId);
+    const readRes = await send('POST', `/api/conversations/${discId}/task-read`, { groupId: group.id });
+    expect(readRes.status).toBe(409);
+
+    // Board snapshot returned over HTTP reflects zero waiting messages for the discovery chat.
+    const board = (await (await get(`/api/groups/${group.id}/task`)).json()) as TaskBoard;
+    expect(board.waiting[discId]).toBeUndefined();
+    expect(board.waiting[execId]).toBe(1);
   });
 });

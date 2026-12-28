@@ -324,7 +324,15 @@ describe('the docs', () => {
     // On a narrow screen the search field and the docs' button share one row. The field stays the narrower
     // one until it is opened, then it fills the row, and a jumped-to heading clears the search and contents rows.
     const compact = '(max-width: 1180px), (hover: none) and (pointer: coarse)';
-    expect(css.slice(css.indexOf('@media ' + compact))).toMatch(/\.js \.doc-search \{[^}]*max-width: 42%;/);
+    const compactCss = css.slice(css.indexOf('@media ' + compact));
+    expect(compactCss).toMatch(/\.js \.doc-search \{[^}]*max-width: 42%;/);
+    // Sticky docs rows derive their top offset from the same --header-height token as .header-row,
+    // including the 60px phone header at 640px and below, so no gap opens between the bars.
+    expect(css).toMatch(/:root \{[^}]*--header-height: 64px;/s);
+    expect(css).toMatch(/\.header-row \{[^}]*height: var\(--header-height\);/s);
+    expect(css).toMatch(/@media \(max-width: 640px\) \{\s*:root \{\s*--header-height: 60px;/);
+    expect(compactCss).toMatch(/\.js \.doc-nav \{[^}]*top: var\(--header-height\);/s);
+    expect(compactCss).toMatch(/--doc-search-bottom: calc\(var\(--header-height\) \+ 62px\);/);
     expect(read('site/assets/site.js')).toContain("window.matchMedia('" + compact + "')");
     expect(css).toMatch(/\.js \.doc-search:focus-within,\s*\.js \.doc-search\.is-wide \{[^}]*max-width: 100%;/s);
     expect(css).toMatch(
@@ -514,6 +522,7 @@ describe('the docs', () => {
       'memory',
       'background-jobs',
       'interactive-replies',
+      'token-cost-optimization',
       'hooks',
       'default-team-checks',
       'own-setup',

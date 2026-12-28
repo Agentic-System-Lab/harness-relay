@@ -23,7 +23,7 @@ import { isPublishCommand } from '../commands';
 import { allowReadOnlyCommand } from '../readOnlyCommand';
 import { t } from '../i18n';
 import { converse, runProcess, stripAnsi, tail } from '../process';
-import { patternPath, agentProtectedReads, realPath, relayTmpDir, RUN_TMP_PREFIXES } from '../protect';
+import { copilotPolicyCwdDir, isOutsideRel, patternPath, agentProtectedReads, realPath, relayTmpDir, RUN_TMP_PREFIXES } from '../protect';
 import { PROJECT_AGENT_CONFIG } from '../relaySandbox';
 import { applyAgentTelemetryEnv, copilotTelemetryFlagAllowed } from '../telemetry';
 import {
@@ -425,8 +425,9 @@ export function prepareCopilotProbeHome(accountHome: string, tmp = relayTmpDir()
   mkdirSync(tmp, { recursive: true, mode: 0o700 });
   const dir = mkdtempSync(join(tmp, RUN_TMP_PREFIXES.copilot));
   chmodSync(dir, 0o700);
-  const cwd = mkdtempSync(join(tmpdir(), 'relay-copilot-ask-'));
-  mkdirSync(join(cwd, '.git'));
+  const cwd = mkdtempSync(join(tmp, RUN_TMP_PREFIXES.copilotAsk));
+  chmodSync(cwd, 0o700);
+  mkdirSync(join(cwd, '.git'), { mode: 0o700 });
   const done = () => {
     rmSync(dir, { recursive: true, force: true });
     rmSync(cwd, { recursive: true, force: true });
@@ -460,12 +461,19 @@ const ALL_PARTS: readonly NativePart[] = ['skills', 'mcp', 'memory', 'hooks', 'p
  * itself left out and nothing linked, and an empty repository of its own as the working directory, so
  * nothing runs when its session opens. Removed by `done()`.
  */
-export function prepareCopilotPolicyHome(accountHome: string, policy: CopilotRunPolicy, tmp = relayTmpDir()): CopilotRun {
+export function prepareCopilotPolicyHome(
+  accountHome: string,
+  policy: CopilotRunPolicy,
+  tmp = relayTmpDir(),
+  policyCwdRoot = copilotPolicyCwdDir(),
+): CopilotRun {
   mkdirSync(tmp, { recursive: true, mode: 0o700 });
   const dir = mkdtempSync(join(tmp, RUN_TMP_PREFIXES.copilot));
   chmodSync(dir, 0o700);
-  const cwd = mkdtempSync(join(tmpdir(), 'relay-copilot-check-'));
-  mkdirSync(join(cwd, '.git'));
+  mkdirSync(policyCwdRoot, { recursive: true, mode: 0o700 });
+  const cwd = mkdtempSync(join(policyCwdRoot, 'relay-copilot-check-'));
+  chmodSync(cwd, 0o700);
+  mkdirSync(join(cwd, '.git'), { mode: 0o700 });
   const done = () => {
     rmSync(dir, { recursive: true, force: true });
     rmSync(cwd, { recursive: true, force: true });
@@ -1076,7 +1084,7 @@ async function copilotProjectGate(o: RunOptions): Promise<string[]> {
   if (!files.length) return [];
   const shown = files.map((f) => {
     const rel = relative(o.cwd, f);
-    return rel && !rel.startsWith('..') && !isAbsolute(rel) ? rel : f;
+    return rel && !isOutsideRel(rel) ? rel : f;
   });
   const answer = o.requestApproval
     ? await o.requestApproval({
@@ -1138,7 +1146,7 @@ function homePath(path: string, home = homedir()): string {
 /** Whether `path`, given in `cwd`, is `dir` or inside it, links on the way resolved. */
 function within(cwd: string, path: string, dir: string): boolean {
   const rel = relative(realPath(resolve(dir)), realPath(resolve(cwd, homePath(path))));
-  return rel === '' || (!rel.startsWith('..') && !isAbsolute(rel));
+  return rel === '' || !isOutsideRel(rel);
 }
 
 /**

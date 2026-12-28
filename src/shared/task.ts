@@ -38,8 +38,8 @@ export type TaskOp =
       kind: 'message';
       text: string;
       to?: string;
-      /** Optional structured handoff fields parsed from `<task-message>` attributes (never includes server-only verification flags). */
-      handoff?: Omit<TaskMessageHandoff, 'artifactVerified' | 'changedFiles'>;
+      /** Optional structured handoff fields parsed from `<task-message>` attributes (never includes server-only flags or userWords). */
+      handoff?: Omit<TaskMessageHandoff, 'artifactVerified' | 'changedFiles' | 'userWords'>;
       /** True when the sender wrote `expect-reply="yes"` (or `"true"` / `"1"`) on `<task-message>`. */
       expectReply?: true;
     }
@@ -131,8 +131,8 @@ function attr(
   return undefined;
 }
 
-/** Optional structured handoff attributes on `<task-message>`. Never reads verification flags. */
-function messageHandoff(attrs: string): Omit<TaskMessageHandoff, 'artifactVerified' | 'changedFiles'> | undefined {
+/** Optional structured handoff attributes on `<task-message>`. Never reads verification flags or server-extracted userWords. */
+function messageHandoff(attrs: string): Omit<TaskMessageHandoff, 'artifactVerified' | 'changedFiles' | 'userWords'> | undefined {
   const owner = attr(attrs, 'owner');
   const criteria = attr(attrs, 'criteria');
   const scope = attr(attrs, 'scope');

@@ -464,6 +464,10 @@ export const Markdown = memo(function Markdown({
     const plugin = () => (tree: Root) => markSideFollowUpsInHast(tree, sideFollowUpHighlights);
     return [...rehypePlugins, plugin];
   }, [sideFollowUpHighlights]);
+  const remarkPlugins = useMemo(
+    () => [remarkGfm, remarkMath, [remarkRelay, options]] as Parameters<typeof ReactMarkdown>[0]['remarkPlugins'],
+    [options],
+  );
   const shown = useShownText(text, options);
   if (shown.as === 'plain') return <PlainText text={text} note />;
   if (shown.as === 'waiting') return <PlainText text={text} waiting />;
@@ -474,11 +478,7 @@ export const Markdown = memo(function Markdown({
           {shown.as === 'tree' ? (
             <DrawnTree tree={shown.tree} components={components} highlights={sideFollowUpHighlights} />
           ) : (
-            <ReactMarkdown
-              remarkPlugins={[remarkGfm, remarkMath, [remarkRelay, options]]}
-              rehypePlugins={rehypeWithFollowUps}
-              components={components}
-            >
+            <ReactMarkdown remarkPlugins={remarkPlugins} rehypePlugins={rehypeWithFollowUps} components={components}>
               {shown.text}
             </ReactMarkdown>
           )}

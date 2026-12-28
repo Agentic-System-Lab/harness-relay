@@ -21,7 +21,7 @@ const DIRECTIVES = {
   tool: 'list the working directory with a tool first',
   todo: 'show a to-do list',
   approve:
-    'run a command that needs approval (`env echo e2e-approval`; with `=readonly`, `echo e2e-approval`, which auto-allows as a pure file-reading command; with `=publish`, `npm publish e2e-approval`, which asks in edit mode too; with `=long`, `LONG_COMMAND`, a heredoc of six lines that an answered approval folds), then say whether it ran',
+    'run a command that needs approval (`env echo e2e-approval`; with `=readonly`, `echo e2e-approval`, which auto-allows as a pure file-reading command; with `=publish`, `npm publish e2e-approval`, which asks in edit mode too; with `=long`, `LONG_COMMAND`, a heredoc of six lines that an answered approval folds; with `=outside`, an outside-sandbox command with network+install impact; with `=outside-long`, a 6-line outside-sandbox Python script; with `=blocked`, an outside-sandbox command blocked on `../other/report.txt`)',
   flag: 'as the lead agent reviewing a request ("Approve for me"), find it potentially unsafe instead of approving it',
   slowapprove: 'as the lead agent reviewing a request ("Approve for me"), take `=<seconds>` (ten by default) to answer',
   bgask:
@@ -78,6 +78,8 @@ const DIRECTIVES = {
   mcp: "call the tool named on Harness Relay's own MCP server (`relay`), with the JSON object in the message as its arguments, and say what it answered (Claude Code's fake only)",
   retry:
     "report a retried request to its model first (`system`/`api_retry`), its error naming a long path with no space to break at (`RETRY_ERROR`), which Harness Relay notes in the reply (Claude Code's fake only)",
+  proxycompact:
+    "send two synthetic Anthropic `/v1/messages` requests with a repeated 60-line tool_result through `ANTHROPIC_BASE_URL` so Harness Relay's loopback compaction proxy compacts the second call (Claude Code's fake only)",
   subagent:
     "hand the look around to a subagent (Explore, on haiku) that lists the working directory and reads its README, the reading taking `=<seconds>` (one by default), and then a subagent of its own that searches; then report that the CLI compacted its context (Claude Code's fake only)",
   steer:
@@ -92,10 +94,22 @@ const DIRECTIVES = {
     "in a task group's thread, end the reply with a <task-message> block too long to send (what the user said, then about 5,600 characters) to the thread named `=<title>`, with _ for a space (every thread by default); asked again, it sends a short one instead",
   taskcard:
     'in a task group\'s thread, end the reply with a <task-card> block adding a card "In progress" on this thread (on the thread named `=<title>`, with _ for a space), titled with what the user said',
+  ledger:
+    'in a task group\'s thread, end the reply with a <ledger category="decision|constraint|open_question|correction"> block proposing what the user said (category defaults to `decision`)',
   taskread: 'say the task group its turn was told of (its name) and the task messages its turn was given, oldest first',
   adjustments:
     'in a project review request or goal: propose weekly-summary changes for available targets; =all also adds a message nudge; =fail returns an invalid reply',
   plan3: "in a project's goal: the lead agent's plan for its chats has a third chat, Test the game",
+  askfail:
+    'in an Ask-the-Project or Ask-the-Lead question: return an invalid/empty reply so error handling is exercised (`=once` fails once and succeeds on retry)',
+  askconn:
+    'in an Ask-the-Project or Ask-the-Lead question: exit with a transient ECONNRESET connection error (`=once` fails once so auto-retry succeeds)',
+  slowask: 'in an Ask-the-Project question: wait `=<seconds>` (ten by default) before replying so Stop cancellation can be exercised',
+  asknoroute: 'in an Ask-the-Project question: answer with no suggested follow-up tasks (`suggestedTasks: []`)',
+  askbadroute:
+    'in an Ask-the-Project question: include a hallucinated and discovery threadId alongside the valid task to verify server filtering',
+  askadjust:
+    'in an Ask-the-Project question: include a suggestedAdjustment payload so the user can launch a Project Adjustment review in one click',
   share:
     "in a project's chat working in the project's folder, end the reply with a <task-share> block sharing its team's worktree with it, saying what the user said",
   planfail: "in a project's goal: the lead agent answers with no plan for its chats, which then fails",
@@ -246,11 +260,39 @@ function approvalReply(prompt) {
   const said = [...prompt.matchAll(/<user_message>\n([\s\S]*?)\n<\/user_message>/g)].map((m) => m[1]);
   const d = directivesIn(said[said.length - 1] || '');
   const text = JSON.stringify(
-    d.flag
-      ? { decision: 'ask', reason: 'The fake lead agent was told to flag it.' }
-      : { decision: 'approve', reason: 'The fake lead agent finds it safe.' },
+    d.flag === 'guided'
+      ? {
+          decision: 'ask',
+          reason: 'The fake lead agent was told to flag it.',
+          summary: 'Downloads a package from the internet and runs a setup script.',
+          risk: 'Runs outside this folder and can touch other files or network services.',
+          suggestion: 'Only allow once if you trust this package, otherwise stay inside this folder.',
+        }
+      : d.flag
+        ? { decision: 'ask', reason: 'The fake lead agent was told to flag it.' }
+        : { decision: 'approve', reason: 'The fake lead agent finds it safe.' },
   );
   return { text, slow: slowMs(d.slowapprove) };
+}
+
+function approvalExplainReply(prompt) {
+  const outside = prompt.includes("outside the CLI's sandbox");
+  const isZh = /[\u4e00-\u9fff]/.test(prompt);
+  return JSON.stringify(
+    isZh
+      ? {
+          summary: '這條指令會下載並安裝專案需要的工具套件。',
+          whyOutside: outside ? '它需要連線下載外部檔案或存取目前資料夾以外的快取目錄。' : null,
+          risk: '執行期間可存取這台電腦其他檔案與網路，但一般套件安裝可在之後移除。',
+          suggestion: '如果這是你預期要安裝的工具，可以只允許這一次；不確定時可點「改在保護範圍內處理」。',
+        }
+      : {
+          summary: 'This command downloads and installs a helper package for the task.',
+          whyOutside: outside ? 'It needs network access or a folder outside this project directory.' : null,
+          risk: 'While running it can reach other files on this computer and the network, though installed packages can be removed later.',
+          suggestion: 'Allow once if you expected this step, or choose "Keep inside this folder" to ask for a safer approach.',
+        },
+  );
 }
 
 /** The lead agent's answer: the group a new conversation goes in (0: none). */
@@ -382,6 +424,205 @@ function projectBriefReply(prompt) {
     }),
     slow,
   };
+}
+
+/** Read-only Q&A against the whole project (`POST /api/groups/:id/task/ask`). */
+function projectAskReply(prompt) {
+  const project = JSON.parse(tag(prompt, 'project_data'));
+  const question = tag(prompt, 'user_question');
+  const prevRaw = tag(prompt, 'previous_qa');
+  let prevCount = 0;
+  if (prevRaw) {
+    try {
+      const parsed = JSON.parse(prevRaw);
+      if (Array.isArray(parsed)) prevCount = parsed.length;
+    } catch {
+      /* ignore */
+    }
+  }
+  const attachmentsBlock = tag(prompt, 'attachments');
+  const attachedNames = [];
+  if (attachmentsBlock) {
+    for (const line of attachmentsBlock.split('\n')) {
+      const m = /^- ([^(\n]+?)(?:\s*\(|:)/.exec(line.trim());
+      if (m) attachedNames.push(m[1].trim());
+    }
+  }
+  const d = directivesIn(question);
+  const slow = slowMs(d.slowask);
+  if (d.askconn && (d.askconn !== 'once' || firstTime(`proj-conn:${question}`))) {
+    return { type: 'fail', text: 'ECONNRESET: upstream model server connection lost' };
+  }
+  if (d.askfail && (d.askfail !== 'once' || firstTime(`proj-fail:${question}`))) {
+    return { text: 'Not valid JSON for ask project.', slow };
+  }
+  const zh = /[\u4e00-\u9fff]/.test(question);
+  const execThreads = (project.threads || []).filter((th) => th.role !== 'discovery');
+  const first = execThreads[0];
+  const discovery = (project.threads || []).find((th) => th.role === 'discovery');
+  const cleanQ = withoutDirectives(question) || question.trim();
+  const cardSummary = (project.cards || []).map((c) => `${c.title} (${c.status})`).join(', ');
+  const answer = zh
+    ? [
+        `### 專案「${project.name}」總覽回答`,
+        '',
+        `- **目標**：${project.goal}`,
+        `- **任務數**：${execThreads.length} 個執行任務（${execThreads.map((t) => t.title).join('、') || '無'}）`,
+        ...(cardSummary ? [`- **看板卡片**：${cardSummary}`] : []),
+        ...(attachedNames.length > 0 ? [`- **附加檔案**：${attachedNames.join('、')}`] : []),
+        ...(prevCount > 0 ? [`- **接續對話**：已參考先前 ${prevCount} 輪問答`] : []),
+        '',
+        `針對你的問題「${cleanQ}」，以上資訊來自唯讀彙整，沒有喚醒任何已完成的任務。`,
+      ].join('\n')
+    : [
+        `### Overview for “${project.name}”`,
+        '',
+        `- **Goal**: ${project.goal}`,
+        `- **Execution tasks**: ${execThreads.length} (${execThreads.map((t) => t.title).join(', ') || 'none'})`,
+        ...(cardSummary ? [`- **Board cards**: ${cardSummary}`] : []),
+        ...(attachedNames.length > 0 ? [`- **Attached files**: ${attachedNames.join(', ')}`] : []),
+        ...(prevCount > 0 ? [`- **Follow-up context**: built on ${prevCount} prior Q&A turn(s)`] : []),
+        '',
+        `Answered “${cleanQ}” in read-only mode without waking any finished tasks.`,
+      ].join('\n');
+  const suggestedTasks = [];
+  if (!d.asknoroute && first) {
+    if (d.askbadroute) {
+      suggestedTasks.push({ threadId: 'nonexistent-thread', reason: 'Ghost task', followUp: 'Should be filtered' });
+      if (discovery) suggestedTasks.push({ threadId: discovery.id, reason: 'Discovery chat', followUp: 'Should be filtered' });
+    }
+    suggestedTasks.push({
+      threadId: first.id,
+      reason: zh
+        ? `「${first.title}」負責此範圍，若需要進一步修改或查證細節可交給它處理。`
+        : `“${first.title}” owns this area if you want deeper details or follow-up changes.`,
+      followUp: zh ? `請針對「${cleanQ}」補充實作細節與確認結果。` : `Please follow up on “${cleanQ}” with implementation details.`,
+    });
+  }
+  const suggestedAdjustment = d.askadjust
+    ? {
+        reason: zh
+          ? '這項需求涉及新增或調整專案任務分工，建議請首席成員正式檢視並提出調整建議供你勾選套用。'
+          : 'This involves adding or re-scoping project tasks; launch a Project Adjustment review to inspect and approve concrete changes.',
+        request: zh ? `依使用者需求調整專案任務：${cleanQ} e2e:adjustments` : `Adjust project tasks per request: ${cleanQ} e2e:adjustments`,
+      }
+    : null;
+  return { text: json({ answer, suggestedTasks, suggestedAdjustment }), slow };
+}
+
+/** Global read-only Q&A against the entire workspace (`POST /api/workspace/ask`). */
+function workspaceAskReply(prompt) {
+  const ws = JSON.parse(tag(prompt, 'workspace_data'));
+  const question = tag(prompt, 'user_question');
+  const prevRaw = tag(prompt, 'previous_qa');
+  let prevCount = 0;
+  if (prevRaw) {
+    try {
+      const parsed = JSON.parse(prevRaw);
+      if (Array.isArray(parsed)) prevCount = parsed.length;
+    } catch {
+      /* ignore */
+    }
+  }
+  const attachmentsBlock = tag(prompt, 'attachments');
+  const attachedNames = [];
+  if (attachmentsBlock) {
+    for (const line of attachmentsBlock.split('\n')) {
+      const m = /^- ([^(\n]+?)(?:\s*\(|:)/.exec(line.trim());
+      if (m) attachedNames.push(m[1].trim());
+    }
+  }
+  const d = directivesIn(question);
+  const slow = slowMs(d.slowask);
+  if (d.askconn && (d.askconn !== 'once' || firstTime(`ws-conn:${question}`))) {
+    return { type: 'fail', text: 'ECONNRESET: upstream model server connection lost' };
+  }
+  if (d.askfail && (d.askfail !== 'once' || firstTime(`ws-fail:${question}`))) {
+    return { text: 'Not valid JSON for workspace ask.', slow };
+  }
+  const zh = /[\u4e00-\u9fff]/.test(question);
+  const cleanQ = withoutDirectives(question) || question.trim();
+  const counts = ws.counts || { conversations: 0, automations: 0, projects: 0, needsAttention: 0 };
+  const firstProject = (ws.projects || [])[0];
+  const firstAuto = (ws.automations || [])[0];
+  const firstPlainChat = (ws.conversations || []).find((c) => !c.automation);
+
+  const answer = zh
+    ? [
+        '### 工作區總覽與進度',
+        '',
+        `- **對話數**：${counts.conversations} 個（${counts.needsAttention} 個需要你留意）`,
+        `- **專案數**：${counts.projects} 個${firstProject ? `（包含「${firstProject.name}」）` : ''}`,
+        `- **自動任務**：${counts.automations} 個${firstAuto ? `（包含「${firstAuto.title}」）` : ''}`,
+        ...(attachedNames.length > 0 ? [`- **附加檔案**：${attachedNames.join('、')}`] : []),
+        ...(prevCount > 0 ? [`- **接續對話**：已參考先前 ${prevCount} 輪問答`] : []),
+        '',
+        `針對你的問題「${cleanQ}」，以上為唯讀彙整，沒有喚醒任何任務或對話；可以直接點下方入口查看細節。`,
+      ].join('\n')
+    : [
+        '### Workspace Overview',
+        '',
+        `- **Conversations**: ${counts.conversations} (${counts.needsAttention} needing attention)`,
+        `- **Projects**: ${counts.projects}${firstProject ? ` (including “${firstProject.name}”)` : ''}`,
+        `- **Automations**: ${counts.automations}${firstAuto ? ` (including “${firstAuto.title}”)` : ''}`,
+        ...(attachedNames.length > 0 ? [`- **Attached files**: ${attachedNames.join(', ')}`] : []),
+        ...(prevCount > 0 ? [`- **Follow-up context**: built on ${prevCount} prior Q&A turn(s)`] : []),
+        '',
+        `Answered “${cleanQ}” in read-only mode without waking any chat or task. Jump straight to the destinations below for full details.`,
+      ].join('\n');
+
+  const routes = [];
+  if (!d.asknoroute) {
+    if (d.askbadroute) {
+      routes.push({ kind: 'chat', target: 'nonexistent-chat', section: '', label: 'Ghost Chat', reason: 'Should be filtered' });
+      routes.push({ kind: 'settings', target: 'https://evil.example', section: '', label: 'Evil Link', reason: 'Should be filtered' });
+      if (firstPlainChat) {
+        routes.push({ kind: 'automation', target: firstPlainChat.id, section: '', label: 'Unscheduled', reason: 'Should be filtered' });
+      }
+    }
+    if (firstProject) {
+      routes.push({
+        kind: 'project',
+        target: firstProject.id,
+        section: 'board',
+        label: firstProject.name,
+        reason: zh ? '查看專案看板與各子任務進度。' : 'Inspect project board cards and subtask progress.',
+      });
+    }
+    if (firstAuto) {
+      routes.push({
+        kind: 'automation',
+        target: firstAuto.id,
+        section: '',
+        label: firstAuto.title,
+        reason: zh ? '檢查這個自動任務的排程與最近執行結果。' : 'Check this automation’s schedule and latest run.',
+      });
+    }
+    if (firstPlainChat) {
+      routes.push({
+        kind: 'chat',
+        target: firstPlainChat.id,
+        section: '',
+        label: firstPlainChat.title,
+        reason: zh ? '打開這個對話查看完整討論紀錄。' : 'Open this conversation for full details.',
+      });
+    }
+    routes.push({
+      kind: 'settings',
+      target: 'apps/mail',
+      section: '',
+      label: zh ? '郵件設定' : 'Mail settings',
+      reason: zh ? '在這裡連接郵件或設定常用 App。' : 'Connect Mail and common apps here.',
+    });
+    routes.push({
+      kind: 'action',
+      target: 'inbox',
+      section: '',
+      label: zh ? '通知收件匣' : 'Notification inbox',
+      reason: zh ? '集中查看等待你處理的事項與提醒。' : 'Review everything waiting for your attention.',
+    });
+  }
+  return { text: json({ answer, routes }), slow };
 }
 
 /** A weekly-summary or initial group-to-project review, referring to live IDs from the board the lead was given. */
@@ -633,6 +874,16 @@ function repairReply(prompt) {
 }
 
 function plan(prompt, turn) {
+  if (/^Answer this question about Harness Relay or the user's workspace/.test(prompt)) {
+    const reply = workspaceAskReply(prompt);
+    if (typeof reply === 'object' && reply.type === 'fail') return [reply];
+    return [{ type: 'text', ...(typeof reply === 'string' ? { text: reply } : reply) }];
+  }
+  if (/^Answer this question about a project in Harness Relay\./.test(prompt)) {
+    const reply = projectAskReply(prompt);
+    if (typeof reply === 'object' && reply.type === 'fail') return [reply];
+    return [{ type: 'text', ...(typeof reply === 'string' ? { text: reply } : reply) }];
+  }
   if (/^Review this (?:ongoing project for adjustments|project for initial task planning and adjustments)\./.test(prompt)) {
     const reply = adjustmentReply(prompt);
     return [{ type: 'text', ...(typeof reply === 'string' ? { text: reply } : reply) }];
@@ -662,6 +913,7 @@ function plan(prompt, turn) {
   if (/Reply with only this JSON object:\n\{"suggestions"/.test(prompt)) return [{ type: 'text', text: suggestReply(prompt) }];
   if (/Reply with only this JSON object: \{"decision": "approve" \| "ask"/.test(prompt))
     return [{ type: 'text', ...approvalReply(prompt) }];
+  if (/Reply with only this JSON object:\n\{"summary":/.test(prompt)) return [{ type: 'text', text: approvalExplainReply(prompt) }];
   if (/Reply with only this JSON object, in a ```json code block, with the whole team/.test(prompt)) {
     const d = directivesIn(tag(prompt, 'request'));
     return [{ type: 'text', text: reviseReply(prompt), slow: slowMs(d.slowrevise) }];
@@ -718,6 +970,7 @@ function plan(prompt, turn) {
     });
   }
   if (d.retry) steps.push({ type: 'retry', error: RETRY_ERROR });
+  if (d.proxycompact) steps.push({ type: 'proxycompact', mode: d.proxycompact === 'cached' ? 'cached' : 'full' });
   if (d.subagent) steps.push({ type: 'subagent', output: safeList(turn.cwd), wait: slowMs(d.subagent === true ? 1 : d.subagent) });
   if (d.approve) {
     const withdraw = d.withdraw ? { withdrawMs: slowMs(d.withdraw === true ? 1 : d.withdraw) } : {};
@@ -729,6 +982,28 @@ function plan(prompt, turn) {
       steps.push({ type: 'approve', command: 'env echo e2e-approval', ...withdraw });
       steps.push({ type: 'approve', command: 'env echo e2e-approval', ...withdraw });
       steps.push({ type: 'approve', command: 'npm publish e2e-approval', ...withdraw });
+    } else if (d.approve === 'outside') {
+      steps.push({
+        type: 'approve',
+        command: 'curl -fsSL https://example.com/setup.sh && npm install left-pad',
+        outsideSandbox: true,
+        ...withdraw,
+      });
+    } else if (d.approve === 'outside-long') {
+      steps.push({
+        type: 'approve',
+        command: LONG_COMMAND,
+        outsideSandbox: true,
+        ...withdraw,
+      });
+    } else if (d.approve === 'blocked') {
+      steps.push({
+        type: 'approve',
+        command: 'cp ../other/report.txt ./report.txt',
+        outsideSandbox: true,
+        blockedPath: '../other/report.txt',
+        ...withdraw,
+      });
     } else {
       steps.push({
         type: 'approve',
@@ -846,6 +1121,7 @@ function plan(prompt, turn) {
     text += `\n\n<task-message to="${typeof d.tasklong === 'string' ? d.tasklong.replace(/_/g, ' ') : 'all'}">${said}\n${'The full summary, line by line. '.repeat(176)}</task-message>`;
   if (d.taskcard)
     text += `\n\n<task-card status="doing"${typeof d.taskcard === 'string' ? ` thread="${d.taskcard.replace(/_/g, ' ')}"` : ''}>${said}</task-card>`;
+  if (d.ledger) text += `\n\n<ledger category="${typeof d.ledger === 'string' ? d.ledger : 'decision'}">${said}</ledger>`;
   if (d.share) text += `\n\n<task-share>${said}</task-share>`;
   if (d.secret) {
     const name = typeof d.secret === 'string' ? d.secret : 'E2E_TOKEN';

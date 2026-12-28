@@ -22,14 +22,21 @@ import {
   ADJUSTMENT_BRIEFING,
   ADJUSTMENT_COOLDOWN,
   ADJUSTMENT_FILES_BRIEFING,
+  ADJUSTMENT_REASON_CHARS,
+  ADJUSTMENT_SCHEMA,
+  DEFAULT_ADJUSTMENT_TIMEOUT_MS,
+  MAX_ADJUSTMENT_TIMEOUT_MS,
   adjustmentContext,
   adjustmentEditable,
   adjustmentPrompt,
+  adjustmentReviewTimeoutMs,
   adjustmentTarget,
   bidirectionalTaskLinks,
   decideAdjustments,
   editAdjustmentItem,
+  persistedAdjustmentRequest,
 } from '../src/server/projectAdjustments';
+import { AdjustmentReviews } from '../src/server/adjustmentReviews';
 import { projectRoot } from '../src/server/projectFolders';
 import { PROJECT_FILES_PLAN_BRIEFING, THREAD_EXCERPT_LIMITS } from '../src/server/projectPlan';
 import { repoStore } from '../src/server/workspace';
@@ -1631,5 +1638,344 @@ describe('adjusting an ongoing project', () => {
     expect(calls.filter((c) => c.name === 'drafter').length).toBe(drafterBefore + 1);
     expect(store.goalReviewPending('g')).toBe(false);
     await finish(retriedIds[0]!);
+  });
+
+  it('tells the lead all field length limits and normalizes/bounds overly long purpose, title, message, and reason fields without failing the review', () => {
+    const { chat } = setup();
+    const board = store.adjustmentBoard('g')!;
+    const ctx = adjustmentContext(board);
+
+    // Both ongoing and initial prompts communicate length limits for title, purpose, message, and reason.
+    for (const initial of [false, true]) {
+      const prompt = adjustmentPrompt(ctx, '', initial);
+      expect(prompt).toContain('at most 80 characters');
+      expect(prompt).toContain('at most 300 characters');
+      expect(prompt).toContain('at most 4000 characters');
+      expect(prompt).toContain(`at most ${ADJUSTMENT_REASON_CHARS} characters`);
+    }
+
+    // Recursive strict-structured-output compliance check across the whole ADJUSTMENT_SCHEMA.
+    const strictProblems = (schema: unknown, at = '$'): string[] => {
+      if (!schema || typeof schema !== 'object') return [];
+      const s = schema as Record<string, any>;
+      const out: string[] = [];
+      if (Array.isArray(s.anyOf)) s.anyOf.forEach((x: unknown, i: number) => out.push(...strictProblems(x, `${at}.anyOf[${i}]`)));
+      if (Array.isArray(s.type) && s.type.some((t: string) => t === 'object' || t === 'array')) {
+        out.push(`${at}: object or array in type list`);
+      }
+      if (s.type === 'object') {
+        const keys = Object.keys(s.properties ?? {});
+        if (s.additionalProperties !== false) out.push(`${at}: allows other properties`);
+        if (JSON.stringify([...(s.required ?? [])].sort()) !== JSON.stringify([...keys].sort())) {
+          out.push(`${at}: not every property required`);
+        }
+        for (const k of keys) out.push(...strictProblems(s.properties[k], `${at}.${k}`));
+      }
+      if (s.type === 'array') out.push(...strictProblems(s.items, `${at}[]`));
+      return out;
+    };
+    expect(ADJUSTMENT_SCHEMA.type).toBe('object');
+    expect(strictProblems(ADJUSTMENT_SCHEMA)).toEqual([]);
+
+    // Over-limit purpose (with newlines and CJK/surrogate pairs), title, message, and reason are normalized & bounded instead of failing the draft.
+    const longRawTitle = `🚀${'研究計畫第七版審閱與架構重組'.repeat(16)}`; // >200 UTF-16 units with leading surrogate pair
+    const longPurpose = `負責整併\n  失親兒童研究計畫第七版：${'詳細說明'.repeat(90)}🚀`;
+    const longAddPurpose = `新增獨立任務\n${'子任務說明'.repeat(80)}`;
+    const longMessage = `請依下列步驟處理：\n${'內容'.repeat(2100)}`;
+    const longReason = `因為研究主軸已大幅調整：${'理由'.repeat(450)}`;
+    const decided = decideAdjustments(
+      {
+        items: [
+          {
+            kind: 'purpose',
+            threadId: chat.id,
+            purpose: longPurpose,
+            reason: longReason,
+          },
+          {
+            kind: 'add',
+            title: `  ${longRawTitle}  `,
+            purpose: longAddPurpose,
+            message: longMessage,
+            dependsOn: [],
+            reason: longReason,
+          },
+          {
+            kind: 'add',
+            title: 'Follow-up step',
+            purpose: '',
+            message: 'Continue after the long-titled task.',
+            dependsOn: [longRawTitle],
+            reason: 'Optional empty purpose on add is accepted and >200-unit surrogate-pair long-titled dependency still resolves.',
+          },
+          {
+            kind: 'add',
+            title: 'Omitted purpose task',
+            message: 'Run without explicit purpose field.',
+            dependsOn: [],
+            reason: 'Omitted purpose on add defaults to empty string.',
+          },
+          {
+            kind: 'add',
+            title: `${'a'.repeat(79)} next`,
+            purpose: null,
+            message: 'Null purpose and trailing-space title boundary.',
+            dependsOn: [],
+            reason: 'Null purpose on add defaults to empty string and cut trims trailing spaces.',
+          },
+          {
+            kind: 'message',
+            threadId: chat.id,
+            message: longMessage,
+            reason: longReason,
+          },
+        ],
+      },
+      board,
+    );
+
+    expect(decided).toHaveLength(6);
+    const [purpItem, addLong, addFollowUp, addOmitted, addNullPurpose, msgItem] = decided;
+    expect(purpItem).toMatchObject({ kind: 'purpose', threadId: chat.id });
+    if (purpItem!.kind === 'purpose') {
+      expect(purpItem!.purpose.length).toBeLessThanOrEqual(300);
+      expect(purpItem!.purpose).not.toContain('\n');
+      expect(purpItem!.purpose).not.toContain('  ');
+      expect(purpItem!.reason.length).toBeLessThanOrEqual(ADJUSTMENT_REASON_CHARS);
+    }
+    expect(addLong).toMatchObject({ kind: 'add' });
+    if (addLong!.kind === 'add') {
+      expect(addLong!.title.length).toBeLessThanOrEqual(80);
+      expect(addLong!.purpose.length).toBeLessThanOrEqual(300);
+      expect(addLong!.purpose).not.toContain('\n');
+      expect(addLong!.message.length).toBeLessThanOrEqual(4000);
+    }
+    expect(addFollowUp).toMatchObject({
+      kind: 'add',
+      title: 'Follow-up step',
+      purpose: '',
+      dependsOn: [addLong!.kind === 'add' ? addLong!.title : ''],
+    });
+    expect(addOmitted).toMatchObject({ kind: 'add', title: 'Omitted purpose task', purpose: '' });
+    expect(addNullPurpose).toMatchObject({ kind: 'add', title: 'a'.repeat(79), purpose: '' });
+    expect(msgItem).toMatchObject({ kind: 'message', threadId: chat.id });
+    if (msgItem!.kind === 'message') {
+      expect(msgItem!.message.length).toBeLessThanOrEqual(4000);
+    }
+
+    // Cutting must not split surrogate pairs even on an odd UTF-16 boundary (where naive .slice(0, 300) would split a pair).
+    const hasLoneSurrogate = (s: string) => /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/.test(s);
+    const oddEmojiPurpose = `a${'🚀'.repeat(200)}`; // 401 UTF-16 units; index 299 is a high surrogate
+    const [emojiItem] = decideAdjustments(
+      { items: [{ kind: 'purpose', threadId: chat.id, purpose: oddEmojiPurpose, reason: 'Odd-boundary emoji test' }] },
+      board,
+    );
+    expect(emojiItem!.kind === 'purpose' && emojiItem!.purpose.length).toBe(299);
+    expect(emojiItem!.kind === 'purpose' && emojiItem!.purpose).toBe(`a${'🚀'.repeat(149)}`);
+    expect(emojiItem!.kind === 'purpose' && hasLoneSurrogate(emojiItem!.purpose)).toBe(false);
+
+    // adjustmentContext() also avoids lone surrogates when slicing an existing thread's purpose or title.
+    const emojiCtx = adjustmentContext({
+      ...board,
+      threads: [{ ...board.threads[0]!, purpose: oddEmojiPurpose }],
+    });
+    expect(emojiCtx.threads[0]!.purpose).toBe(`a${'🚀'.repeat(149)}`);
+    expect(hasLoneSurrogate(emojiCtx.threads[0]!.purpose)).toBe(false);
+
+    // Existing >80-char thread titles (including discovery chats) are still caught as duplicates after truncation
+    // and can never be aliased into a valid dependency target.
+    const longDiscoveryTitle = 'D'.repeat(100);
+    const boardWithLongDiscovery = {
+      ...board,
+      threads: [...board.threads, { id: 'disc-long', title: longDiscoveryTitle, role: 'discovery' as const }],
+    };
+    expect(() =>
+      decideAdjustments(
+        {
+          items: [
+            { kind: 'add', title: longDiscoveryTitle, purpose: 'Dup', message: 'Dup', dependsOn: [], reason: 'Dup of discovery' },
+            { kind: 'add', title: 'Downstream', purpose: 'Depends', message: 'Wait', dependsOn: [longDiscoveryTitle], reason: 'Dep' },
+          ],
+        },
+        boardWithLongDiscovery,
+      ),
+    ).toThrow('Duplicate task title');
+
+    // Empty/non-string purpose on kind:"purpose" and non-string purpose on kind:"add" are still rejected; collapsed no-op purpose is rejected.
+    expect(() => decideAdjustments({ items: [{ kind: 'purpose', threadId: chat.id, purpose: '   ', reason: 'Empty' }] }, board)).toThrow(
+      'Invalid adjustment field (purpose)',
+    );
+    expect(() =>
+      decideAdjustments({ items: [{ kind: 'purpose', threadId: chat.id, purpose: 'Review   compatibility\n', reason: 'No-op' }] }, board),
+    ).toThrow('Invalid task purpose target');
+    expect(() =>
+      decideAdjustments({ items: [{ kind: 'add', title: 'Bad type', purpose: 123, message: 'Do work', reason: 'Wrong type' }] }, board),
+    ).toThrow('Invalid adjustment field (purpose)');
+  });
+
+  it('follows configured turnTimeoutMinutes instead of a hardcoded 3-minute cutoff, clamps timer overflow, and recovers cleanly on actual timeout', async () => {
+    const { items } = setup();
+
+    // Pure timeout helper: missing/non-positive/non-finite -> default turn timeout; positive -> floored; > 32-bit max -> clamped.
+    expect(adjustmentReviewTimeoutMs()).toBe(DEFAULT_ADJUSTMENT_TIMEOUT_MS);
+    expect(adjustmentReviewTimeoutMs(0)).toBe(DEFAULT_ADJUSTMENT_TIMEOUT_MS);
+    expect(adjustmentReviewTimeoutMs(-5000)).toBe(DEFAULT_ADJUSTMENT_TIMEOUT_MS);
+    expect(adjustmentReviewTimeoutMs(Number.NaN)).toBe(DEFAULT_ADJUSTMENT_TIMEOUT_MS);
+    expect(adjustmentReviewTimeoutMs(Number.POSITIVE_INFINITY)).toBe(DEFAULT_ADJUSTMENT_TIMEOUT_MS);
+    expect(adjustmentReviewTimeoutMs(0.4)).toBe(1);
+    expect(adjustmentReviewTimeoutMs(10 * 60_000)).toBe(10 * 60_000);
+    expect(adjustmentReviewTimeoutMs(MAX_ADJUSTMENT_TIMEOUT_MS)).toBe(MAX_ADJUSTMENT_TIMEOUT_MS);
+    expect(adjustmentReviewTimeoutMs(MAX_ADJUSTMENT_TIMEOUT_MS + 10_000)).toBe(MAX_ADJUSTMENT_TIMEOUT_MS);
+
+    // 1. Live Orchestrator wires settings.limits().turnTimeoutMinutes into AdjustmentReviews (never a hardcoded 3-minute cutoff).
+    settings.setLimits({ ...settings.limits(), turnTimeoutMinutes: 15 });
+    const setTimeoutSpy = vi.spyOn(globalThis, 'setTimeout');
+    let releaseSlow!: () => void;
+    fake.draftGate = new Promise<void>((resolve) => (releaseSlow = resolve));
+    fake.draftReply = JSON.stringify({ items: [items[0]] });
+    try {
+      orchestrator.adjustments.request('g', '遊戲也要能用手機玩', null);
+      await vi.waitFor(() => expect(calls.some((c) => c.name === 'drafter')).toBe(true));
+      const adjustmentTimers = setTimeoutSpy.mock.calls.map((c) => c[1]).filter((ms): ms is number => typeof ms === 'number');
+      expect(adjustmentTimers).toContain(15 * 60_000);
+      expect(adjustmentTimers).not.toContain(3 * 60_000);
+    } finally {
+      setTimeoutSpy.mockRestore();
+      fake.draftGate = undefined;
+      releaseSlow();
+    }
+    await orchestrator.adjustments.settled();
+    expect(store.taskBoard('g')?.adjustmentPlan).toMatchObject({
+      state: 'proposed',
+      request: '遊戲也要能用手機玩',
+    });
+
+    // 2. When a review actually exceeds its configured timeout, it aborts the run, records a retryable timeout failure
+    //    preserving the manual request, and immediately succeeds on retry without needing a dismiss first.
+    store.setAdjustments('g', null);
+    let aborted = false;
+    let callsCount = 0;
+    const fakeDrafts = {
+      adjustments: vi.fn((_board: unknown, req: string, signal: AbortSignal) => {
+        callsCount++;
+        if (callsCount === 1) {
+          return new Promise<never>((_resolve, reject) => {
+            signal.addEventListener(
+              'abort',
+              () => {
+                aborted = true;
+                reject(new Error('aborted'));
+              },
+              { once: true },
+            );
+          });
+        }
+        expect(req).toBe('遊戲也要能用手機玩');
+        return Promise.resolve([
+          {
+            id: 'added-mobile',
+            kind: 'add' as const,
+            title: 'Mobile controls',
+            purpose: 'Add touch controls and responsive layout',
+            message: 'Make the game playable on phones.',
+            reason: 'User asked for mobile playability.',
+          },
+        ]);
+      }),
+    };
+    const reviews = new AdjustmentReviews(store, fakeDrafts as never, {
+      unavailable: () => undefined,
+      create: () => [],
+      open: async () => undefined,
+      timeoutMs: () => 40,
+    });
+    reviews.request('g', '遊戲也要能用手機玩', null);
+    await vi.waitFor(() => expect(store.taskBoard('g')?.adjustmentPlan?.state).toBe('failed'));
+    await reviews.settled();
+    expect(aborted).toBe(true);
+    const timedOut = store.taskBoard('g')!.adjustmentPlan!;
+    expect(timedOut).toMatchObject({ state: 'failed', request: '遊戲也要能用手機玩' });
+    expect(timedOut.error).toBeTruthy();
+
+    // Retry immediately with the failed plan's version and preserved request: succeeds cleanly.
+    reviews.request('g', timedOut.request!, timedOut.version);
+    await reviews.settled();
+    expect(store.taskBoard('g')?.adjustmentPlan).toMatchObject({
+      state: 'proposed',
+      request: '遊戲也要能用手機玩',
+      items: [expect.objectContaining({ title: 'Mobile controls' })],
+    });
+  });
+
+  it('persists manual adjustment requests across failures and restarts, omits automatic prompts, allows direct follow-up requests on unreserved proposals, and guides lead prompts away from handedBack/unread targets', async () => {
+    const { items } = setup();
+
+    expect(persistedAdjustmentRequest(false, '  遊戲也要能用手機玩  ')).toBe('遊戲也要能用手機玩');
+    expect(persistedAdjustmentRequest(false, '   ')).toBeUndefined();
+    expect(persistedAdjustmentRequest(true, 'Internal quiescence prompt')).toBeUndefined();
+
+    // Manual review persists trimmed request across failure and server restart recovery (`recoverTaskPlans`).
+    fake.draftReply = 'not valid json';
+    orchestrator.adjustments.request('g', '  遊戲也要能用手機玩  ', null);
+    await orchestrator.adjustments.settled();
+    expect(store.taskBoard('g')?.adjustmentPlan).toMatchObject({ state: 'failed', request: '遊戲也要能用手機玩' });
+
+    const saved = store.storedAdjustments('g')!;
+    store.setAdjustments('g', { ...saved, state: 'planning', error: undefined });
+    store.recoverTaskPlans();
+    expect(store.taskBoard('g')?.adjustmentPlan).toMatchObject({ state: 'failed', request: '遊戲也要能用手機玩' });
+
+    // Replacing an unreserved proposed plan (empty or non-empty) directly with a new manual request works without dismissing first.
+    const emptyPlan = await review([]);
+    expect(emptyPlan).toMatchObject({ state: 'proposed', items: [], request: 'Review the failure' });
+    fake.draftReply = JSON.stringify({ items: [items[0]] });
+    orchestrator.adjustments.request('g', 'Add phone touch controls', emptyPlan.version);
+    await orchestrator.adjustments.settled();
+    const refined = store.taskBoard('g')!.adjustmentPlan!;
+    expect(refined).toMatchObject({ state: 'proposed', request: 'Add phone touch controls' });
+    expect(refined.version).not.toBe(emptyPlan.version);
+    expect(refined.items).toHaveLength(1);
+
+    // Rejects manual request() while a review is already planning or applying even with a matching version.
+    store.setAdjustments('g', { version: 'v-plan', state: 'planning', at: Date.now() });
+    expect(() => orchestrator.adjustments.request('g', 'Another request', 'v-plan')).toThrow();
+    store.setAdjustments('g', { version: 'v-apply', state: 'applying', at: Date.now() });
+    expect(() => orchestrator.adjustments.request('g', 'Another request', 'v-apply')).toThrow();
+
+    // Clarification brief-update review supplies its internal prompt to the lead without persisting English text into plan.request.
+    store.setAdjustments('g', null);
+    let capturedBriefPrompt = '';
+    const adjSpy = vi.spyOn(orchestrator.drafts, 'adjustments').mockImplementationOnce(async (_board, req) => {
+      capturedBriefPrompt = req;
+      return [];
+    });
+    orchestrator.adjustments.request('g', '', null, false, { briefUpdated: true });
+    await orchestrator.adjustments.settled();
+    adjSpy.mockRestore();
+    expect(capturedBriefPrompt).toContain('updated the project goal and requirements brief');
+    expect(store.taskBoard('g')?.adjustmentPlan).toMatchObject({ state: 'proposed', items: [] });
+    expect(store.taskBoard('g')?.adjustmentPlan?.request).toBeUndefined();
+
+    // Automatic goal-change review never leaks internal prompt text into `plan.request`.
+    store.setAdjustments('g', null);
+    fake.draftReply = JSON.stringify({ items: [items[0]] });
+    store.setTaskGoal('g', 'Release the application on desktop and mobile');
+    orchestrator.adjustments.changedGoal('g');
+    await orchestrator.adjustments.settled();
+    expect(store.taskBoard('g')?.adjustmentPlan?.state).toBe('proposed');
+    expect(store.taskBoard('g')?.adjustmentPlan?.request).toBeUndefined();
+
+    // Both initial and ongoing prompts warn the lead against invalid targets and duplicate/unchanged items.
+    const board = store.adjustmentBoard('g')!;
+    for (const initial of [false, true]) {
+      const prompt = adjustmentPrompt(adjustmentContext(board), '遊戲也要能用手機玩', initial);
+      expect(prompt).toContain('"handedBack": true');
+      expect(prompt).toContain('"hasUnreadAgentWake": true');
+      expect(prompt).toContain('only when the updated text actually differs');
+      expect(prompt).toContain('at most one purpose change per thread');
+      expect(prompt).toContain('at most one message per thread');
+      expect(prompt).toContain('"status": "done"');
+      expect(prompt).toContain('not already used by an existing task or another add');
+    }
   });
 });

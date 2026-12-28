@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
   addDepId,
+  adjustmentCanRequest,
+  adjustmentClearedSubmittedRequest,
   adjustmentDependsGraph,
   adjustmentDependsTasks,
   adjustmentDependsTitles,
@@ -9,6 +11,8 @@ import {
   adjustmentMentionTooLong,
   adjustmentMentioning,
   adjustmentProposalId,
+  adjustmentRestoredRequest,
+  adjustmentShowsRequestForm,
   adjustmentTitleProblem,
   allAdjustmentsSelected,
   rebaseAdjustmentDraft,
@@ -275,5 +279,40 @@ describe('project adjustment editing helpers', () => {
     ];
     expect(adjustmentMentioning(guarded, 'a1', [])).toBe(0);
     expect(adjustmentMentioning(guarded, 'z1', [])).toBe(1);
+  });
+
+  it('keeps adjustment request available across empty, failed, and unreserved proposals, blocks active/reserved/clarification states, and restores failed manual requests without overwriting typed input', () => {
+    expect(adjustmentShowsRequestForm(undefined)).toBe(true);
+    expect(adjustmentShowsRequestForm({ state: 'failed' })).toBe(true);
+    expect(adjustmentShowsRequestForm({ state: 'proposed' })).toBe(true);
+    expect(adjustmentShowsRequestForm({ state: 'proposed', retryIds: [] })).toBe(true);
+    expect(adjustmentShowsRequestForm({ state: 'proposed', retryIds: ['a1'] })).toBe(false);
+    expect(adjustmentShowsRequestForm({ state: 'planning' })).toBe(false);
+    expect(adjustmentShowsRequestForm({ state: 'applying' })).toBe(false);
+
+    expect(adjustmentCanRequest(undefined, false)).toBe(true);
+    expect(adjustmentCanRequest({ state: 'failed' }, false)).toBe(true);
+    expect(adjustmentCanRequest({ state: 'proposed' }, false)).toBe(true);
+    expect(adjustmentCanRequest({ state: 'proposed', retryIds: ['a1'] }, false)).toBe(false);
+    expect(adjustmentCanRequest({ state: 'planning' }, false)).toBe(false);
+    expect(adjustmentCanRequest({ state: 'applying' }, false)).toBe(false);
+    expect(adjustmentCanRequest(undefined, true)).toBe(false);
+    expect(adjustmentCanRequest({ state: 'failed' }, true)).toBe(false);
+    expect(adjustmentCanRequest({ state: 'proposed' }, true)).toBe(false);
+
+    expect(adjustmentRestoredRequest('', { state: 'failed', request: '遊戲也要能用手機玩' })).toBe('遊戲也要能用手機玩');
+    expect(adjustmentRestoredRequest('   ', { state: 'failed', request: '  遊戲也要能用手機玩  ' })).toBe('遊戲也要能用手機玩');
+    expect(adjustmentRestoredRequest('Already typed', { state: 'failed', request: '遊戲也要能用手機玩' })).toBeUndefined();
+    expect(adjustmentRestoredRequest('', { state: 'failed', request: '   ' })).toBeUndefined();
+    expect(adjustmentRestoredRequest('', { state: 'proposed', request: '遊戲也要能用手機玩' })).toBeUndefined();
+    expect(adjustmentRestoredRequest('', undefined)).toBeUndefined();
+
+    expect(adjustmentClearedSubmittedRequest('遊戲也要能用手機玩', { state: 'proposed', request: '遊戲也要能用手機玩' })).toBe(true);
+    expect(adjustmentClearedSubmittedRequest('  遊戲也要能用手機玩  ', { state: 'proposed', request: '遊戲也要能用手機玩' })).toBe(true);
+    expect(adjustmentClearedSubmittedRequest('New draft text', { state: 'proposed', request: '遊戲也要能用手機玩' })).toBe(false);
+    expect(adjustmentClearedSubmittedRequest('遊戲也要能用手機玩', { state: 'failed', request: '遊戲也要能用手機玩' })).toBe(false);
+    expect(adjustmentClearedSubmittedRequest('遊戲也要能用手機玩', { state: 'planning', request: '遊戲也要能用手機玩' })).toBe(false);
+    expect(adjustmentClearedSubmittedRequest('', { state: 'proposed', request: '' })).toBe(false);
+    expect(adjustmentClearedSubmittedRequest('遊戲也要能用手機玩', undefined)).toBe(false);
   });
 });

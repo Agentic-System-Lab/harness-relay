@@ -13,18 +13,19 @@ import {
   type InboxSummary,
   type ProviderStatus,
 } from '../../shared/types';
+import type { WorkspaceAskButtonStatus } from '../../shared/workspaceAsk';
 import { api } from '../api';
 import { navigate, type Route } from '../App';
 import { hashFor, settingsHref } from '../route';
 import { useT, type Messages } from '../i18n';
+import { chatDeleteConfirmKind } from '../chat';
 import { branchCount, readHealthNames, readyCount, writeHealthNames, type PendingPins } from '../sidebar';
 import { Deferred, lazyPart } from './Deferred';
 import { InboxButton } from './InboxButton';
-import { inboxCount } from '../suggestions';
-import { ArrowDownIcon, ChevronIcon, PanelIcon, PlusIcon, ReportIcon, SearchIcon, SettingsIcon, StarIcon } from './icons';
+import { ArrowDownIcon, ChevronIcon, PanelIcon, PlusIcon, ReportIcon, SearchIcon, SettingsIcon, SparkleIcon, StarIcon } from './icons';
 import { MenuButton } from './MenuButton';
 import { createItems } from './createMenu';
-import { Logo } from './Logo';
+import { Logo, LogoSpinner } from './Logo';
 import { NewGroupBox, SidebarGroups } from './SidebarGroups';
 import { SearchDialog } from './SidebarSearch';
 
@@ -61,10 +62,17 @@ interface Props {
   onHome: () => void;
   /** Opens the problem/suggestion email report dialog. */
   onOpenReport: () => void;
+  /** Opens or toggles the global read-only Ask the Lead Member side panel. */
+  onOpenLeadAsk: () => void;
+  /** Whether the global Ask the Lead Member side panel is currently open. */
+  leadAskOpen?: boolean;
+  /** Live background status indicator for the Ask Lead button (`running`, `unread`, `error`, or `idle`). */
+  leadAskStatus?: WorkspaceAskButtonStatus;
 }
 
-export function providerState(p?: ProviderStatus): 'ok' | 'warn' | 'off' {
+export function providerState(p?: ProviderStatus): 'ok' | 'paused' | 'warn' | 'off' {
   if (!p || !p.installed) return 'off';
+  if (p.paused) return 'paused';
   if (p.auth.loggedIn === false && !p.usingStoredApiKey) return 'warn';
   return 'ok';
 }
@@ -89,6 +97,9 @@ export function Sidebar({
   newGroupToken,
   onNewMeeting,
   onOpenReport,
+  onOpenLeadAsk,
+  leadAskOpen = false,
+  leadAskStatus = 'idle',
 }: Props) {
   const t = useT();
   const [searching, setSearching] = useState(false);
@@ -110,7 +121,11 @@ export function Sidebar({
   const remove = async (c: ConversationSummary) => {
     // The conversations branched from it stay, under its place in the sidebar.
     const branches = branchCount(conversations, c.id);
-    if (!confirm(branches ? t.sidebar.confirmDeleteBranched(c.title, branches) : t.sidebar.confirmDelete(c.title))) return;
+    const prompt =
+      chatDeleteConfirmKind(branches) === 'branched'
+        ? t.sidebar.confirmDeleteBranched(c.title, branches)
+        : t.sidebar.confirmDelete(c.title);
+    if (!confirm(prompt)) return;
     try {
       await api.deleteConversation(c.id);
     } catch (e) {
@@ -173,7 +188,7 @@ export function Sidebar({
             Harness Relay
           </a>
           {/* The notification inbox, left of the collapse button (alone at the row's end on a phone). */}
-          <InboxButton unread={inboxCount(inbox)} onOpen={onOpenInbox} />
+          <InboxButton summary={inbox} onOpen={onOpenInbox} />
           <button
             className="icon-button collapse-sidebar"
             onClick={onCollapse}
@@ -200,8 +215,41 @@ export function Sidebar({
         )}
         <div className="sidebar-actions">
           <button type="button" className="sidebar-action" aria-haspopup="dialog" onClick={openSearch}>
-            <SearchIcon size={16} /> {t.sidebar.search}
+            <SearchIcon size={15} /> <span>{t.sidebar.search}</span>
           </button>
+          {(() => {
+            const statusText =
+              leadAskStatus === 'running'
+                ? t.sidebar.askLeadStatusRunning
+                : leadAskStatus === 'unread'
+                  ? t.sidebar.askLeadStatusUnread
+                  : leadAskStatus === 'error'
+                    ? t.sidebar.askLeadStatusError
+                    : '';
+            const label = statusText ? `${t.sidebar.askLead} · ${statusText}` : t.sidebar.askLeadTitle;
+            return (
+              <button
+                type="button"
+                className={`sidebar-action sidebar-action-lead${leadAskStatus !== 'idle' ? ` is-${leadAskStatus}` : ''}`}
+                aria-pressed={leadAskOpen}
+                aria-label={label}
+                title={label}
+                onClick={onOpenLeadAsk}
+              >
+                {leadAskStatus === 'running' ? (
+                  <span className="status-dot running" aria-hidden="true">
+                    <LogoSpinner size={12} />
+                  </span>
+                ) : (
+                  <SparkleIcon size={15} />
+                )}
+                <span>{t.sidebar.askLead}</span>
+                {(leadAskStatus === 'unread' || leadAskStatus === 'error') && (
+                  <span className={`status-dot ${leadAskStatus} lead-ask-btn-dot`} aria-hidden="true" />
+                )}
+              </button>
+            );
+          })()}
         </div>
       </div>
 
@@ -261,7 +309,7 @@ export function Sidebar({
             ...customShown.map((p) => ({
               id: p.provider,
               label: providerLabel(p.provider, providers),
-              href: settingsHref('custom-acp'),
+              href: settingsHref(p.provider),
               p,
               state: providerState(p),
             })),
@@ -347,6 +395,7 @@ function healthTitle(p: ProviderStatus | undefined, t: Messages): string {
   if (!p) return h.checking;
   if (p.tooOld) return h.tooOld;
   if (!p.installed) return h.notInstalled;
+  if (p.paused) return h.paused;
   if (isOpenProvider(p.provider)) return p.auth.loggedIn ? h.openReady : h.openNotReady;
   // The dot is the default account's; with more accounts, how many of them agents can run as.
   const more = p.accounts.length > 1 ? h.accounts(p.accounts.filter(accountUsable).length, p.accounts.length) : '';

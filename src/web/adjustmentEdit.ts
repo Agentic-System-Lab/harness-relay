@@ -16,6 +16,48 @@ import {
 
 export const cleanAdjustmentText = (value: string) => value.replace(/\s+/g, ' ').trim();
 
+/**
+ * Whether the Project Adjustments panel shows the request/retry form: always available unless a review is
+ * currently planning, an accepted batch is applying, or a reserved batch has failed openings waiting to retry
+ * (`retryIds`), so the user can always request, retry, or refine adjustments without dismissing first.
+ */
+export function adjustmentShowsRequestForm(plan?: Pick<ProjectAdjustmentPlan, 'state' | 'retryIds'>): boolean {
+  if (!plan) return true;
+  if (plan.retryIds?.length) return false;
+  return plan.state === 'failed' || plan.state === 'proposed';
+}
+
+/**
+ * Whether the user may submit a new/retry adjustment review (`adjustment_can_request` in `bend/projects.bend`):
+ * allowed when `adjustmentShowsRequestForm(plan)` holds and project clarification is not awaiting an answer.
+ */
+export function adjustmentCanRequest(plan?: Pick<ProjectAdjustmentPlan, 'state' | 'retryIds'>, clarificationPending = false): boolean {
+  return !clarificationPending && adjustmentShowsRequestForm(plan);
+}
+
+/**
+ * Restores the saved manual request into an empty input box when a review failed (e.g. after a reload or server
+ * restart), never overwriting text the user already typed in the current tab.
+ */
+export function adjustmentRestoredRequest(
+  currentInput: string,
+  plan?: Pick<ProjectAdjustmentPlan, 'state' | 'request'>,
+): string | undefined {
+  if (plan?.state !== 'failed' || currentInput.trim()) return undefined;
+  const saved = plan.request?.trim();
+  return saved || undefined;
+}
+
+/**
+ * Whether the local input holds the already-fulfilled manual request of a newly proposed review and should be
+ * cleared so it is not silently re-sent on a subsequent click or blocking restoration of a later failed review.
+ */
+export function adjustmentClearedSubmittedRequest(currentInput: string, plan?: Pick<ProjectAdjustmentPlan, 'state' | 'request'>): boolean {
+  if (plan?.state !== 'proposed') return false;
+  const saved = plan.request?.trim();
+  return Boolean(saved) && currentInput.trim() === saved;
+}
+
 /** Whether an adjustment item has user-editable action fields (`reopen` has none). */
 export function adjustmentEditableKind(item: ProjectAdjustment): item is Exclude<ProjectAdjustment, { kind: 'reopen' }> {
   return item.kind === 'add' || item.kind === 'purpose' || item.kind === 'message' || item.kind === 'goal' || item.kind === 'brief';

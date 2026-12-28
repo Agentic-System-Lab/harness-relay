@@ -600,7 +600,7 @@ export function opencodeContextConfig(l: TokenLimits | undefined): Record<string
 /** The run's config (`OPENCODE_CONFIG_CONTENT`): everything that differs between runs of one home. */
 export function opencodeRunConfig(
   o: Pick<RunOptions, 'permission' | 'nativeOff' | 'nativeItems' | 'limits'>,
-  run: Pick<BackendRun, 'kind' | 'backend' | 'model' | 'endpoint'>,
+  run: Pick<BackendRun, 'kind' | 'backend' | 'model' | 'endpoint' | 'apiBaseUrl'>,
   instructions: string[],
 ): Record<string, unknown> {
   const provider = opencodeProviderId(run);
@@ -634,7 +634,15 @@ export function opencodeRunConfig(
             },
           },
         }
-      : {}),
+      : run.apiBaseUrl
+        ? {
+            provider: {
+              [provider]: {
+                options: { baseURL: opencodeBaseUrl(run.apiBaseUrl) },
+              },
+            },
+          }
+        : {}),
     permission: opencodePermission(o),
     ...(instructions.length ? { instructions } : {}),
     experimental: { continue_loop_on_deny: true, openTelemetry: false },

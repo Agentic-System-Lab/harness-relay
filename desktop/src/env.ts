@@ -7,9 +7,9 @@
  * environment instead, the way a terminal would have it. Windows apps get the user's PATH from the
  * system when they start; a restart of the server reads it again (`windowsEnv`).
  */
-import { existsSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, statSync } from 'node:fs';
 import { userInfo } from 'node:os';
-import { posix } from 'node:path';
+import { join, posix } from 'node:path';
 import { capture, runShellScript } from '../../src/server/process';
 
 /** Marks the start and end of the environment in the shell's output (a profile may print more). */
@@ -208,6 +208,126 @@ function isElectronVar(k: string): boolean {
   return k.startsWith('ELECTRON_');
 }
 
+/** Subfolder created under the user's home directory as the default working directory for fresh desktop installs. */
+export const DEFAULT_CHATS_FOLDER = ['harnessrelay', 'chats'] as const;
+
+/** Path of the default chats folder under `home`: `~/harnessrelay/chats` (`C:\Users\you\harnessrelay\chats` on Windows). */
+export function defaultChatsDir(home: string, pathJoin: (...parts: string[]) => string = join): string {
+  return pathJoin(home, ...DEFAULT_CHATS_FOLDER);
+}
+
+export type DefaultFolderChoice = 'chats' | 'home';
+
+export interface DefaultFolderDecision {
+  /** Which source feeds `RELAY_DEFAULT_CWD` (`'env'` keeps the user's explicit `RELAY_DEFAULT_CWD`). */
+  source: 'env' | DefaultFolderChoice;
+  /** Concrete directory path to pass as `RELAY_DEFAULT_CWD`. */
+  cwd: string;
+  /** Whether to create `~/harnessrelay/chats` on disk before starting the server (fresh installs only). */
+  createChatsDir: boolean;
+  /** Value to persist in `desktop.json`'s `defaultFolder`, or undefined when unchanged / overridden by env. */
+  persist?: DefaultFolderChoice;
+}
+
+/**
+ * Decides the desktop app's fallback working directory (`RELAY_DEFAULT_CWD`).
+ * - An explicit `RELAY_DEFAULT_CWD` in the environment always wins (never creates `chats`, never locks `desktop.json`).
+ * - A saved choice in `desktop.json` (`'chats'` or `'home'`) is kept across restarts without recreating deleted folders.
+ * - On the first run of an upgraded existing install (`hasExistingData`), keeps the user's home folder (`'home'`).
+ * - On a fresh install (`!hasExistingData`), creates and uses `~/harnessrelay/chats` (`'chats'`).
+ * Mirrored formally in `bend/install_lifecycle.bend` (`desktop_default_folder`).
+ */
+export function resolveDefaultFolder(o: {
+  envDefaultCwd?: string;
+  saved?: DefaultFolderChoice;
+  hasExistingData: boolean;
+  home: string;
+  chatsDir?: string;
+}): DefaultFolderDecision {
+  const envCwd = o.envDefaultCwd?.trim();
+  if (envCwd) return { source: 'env', cwd: envCwd, createChatsDir: false };
+  const chats = o.chatsDir ?? defaultChatsDir(o.home);
+  if (o.saved === 'chats') return { source: 'chats', cwd: chats, createChatsDir: false };
+  if (o.saved === 'home') return { source: 'home', cwd: o.home, createChatsDir: false };
+  if (o.hasExistingData) return { source: 'home', cwd: o.home, createChatsDir: false, persist: 'home' };
+  return { source: 'chats', cwd: chats, createChatsDir: true, persist: 'chats' };
+}
+
+/**
+ * Applies the outcome of creating `~/harnessrelay/chats` to a `DefaultFolderDecision`.
+ * If creation failed (symlink, regular file in the way, permission error), falls back to `home`
+ * and never persists `'chats'`.
+ * Mirrored formally in `bend/install_lifecycle.bend` (`desktop_default_folder_outcome`).
+ */
+export function finalizeDefaultFolder(decision: DefaultFolderDecision, createOk: boolean, home: string): DefaultFolderDecision {
+  if (decision.source === 'chats' && decision.createChatsDir && decision.persist === 'chats' && !createOk) {
+    return { source: 'home', cwd: home, createChatsDir: false };
+  }
+  return decision;
+}
+
+export interface EnsureChatsDirResult {
+  ok: boolean;
+  path: string;
+  reason?: string;
+}
+
+/** Reads an environment variable by exact name first, then case-insensitively (for plain Windows env objects). */
+export function envVar(env: NodeJS.ProcessEnv, name: string): string | undefined {
+  if (env[name] !== undefined) return env[name];
+  const lower = name.toLowerCase();
+  for (const [k, v] of Object.entries(env)) {
+    if (k.toLowerCase() === lower && v !== undefined) return v;
+  }
+  return undefined;
+}
+
+/**
+ * Ensures `~/harnessrelay/chats` exists as real directories (creating each level if absent), never
+ * following symbolic links at either `harnessrelay` or `chats` and never creating `chats` inside an
+ * existing git repository at `~/harnessrelay`. Never throws; returns `{ ok: false }` if `home` is
+ * missing/not a directory, a symlink, git repo, or non-directory sits in the way, or creation fails.
+ */
+export function ensureDefaultChatsDir(home: string): EnsureChatsDirResult {
+  const parent = join(home, DEFAULT_CHATS_FOLDER[0]);
+  const chats = join(parent, DEFAULT_CHATS_FOLDER[1]);
+  try {
+    if (!statSync(home).isDirectory()) return { ok: false, path: chats, reason: 'home is not a directory' };
+  } catch (err) {
+    return { ok: false, path: chats, reason: (err as Error).message };
+  }
+  const ensureDir = (dir: string): string | undefined => {
+    try {
+      const st = lstatSync(dir);
+      if (st.isSymbolicLink()) return 'path is a symbolic link';
+      if (!st.isDirectory()) return 'path is not a directory';
+      return undefined;
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== 'ENOENT') return (err as Error).message;
+    }
+    try {
+      mkdirSync(dir);
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== 'EEXIST') return (err as Error).message;
+    }
+    try {
+      const st = lstatSync(dir);
+      if (st.isSymbolicLink()) return 'path is a symbolic link';
+      if (!st.isDirectory()) return 'path is not a directory';
+      return undefined;
+    } catch (err) {
+      return (err as Error).message;
+    }
+  };
+  const parentErr = ensureDir(parent);
+  if (parentErr) return { ok: false, path: chats, reason: parentErr };
+  // Never dump an untracked `chats` folder into an existing git clone at ~/harnessrelay.
+  if (existsSync(join(parent, '.git'))) return { ok: false, path: chats, reason: 'parent is a git repository' };
+  const chatsErr = ensureDir(chats);
+  if (chatsErr) return { ok: false, path: chats, reason: chatsErr };
+  return { ok: true, path: chats };
+}
+
 export interface ServerEnvOptions {
   /** The app's environment, with the login shell's merged in. */
   base: NodeJS.ProcessEnv;
@@ -216,8 +336,10 @@ export interface ServerEnvOptions {
   /** The built web app shipped with the server. */
   webDir: string;
   port: number;
-  /** The default working directory, unless RELAY_DEFAULT_CWD is set (the home folder). */
+  /** The fallback working directory, unless RELAY_DEFAULT_CWD or `defaultCwd` is set (the home folder). */
   home: string;
+  /** Preferred default working directory when `RELAY_DEFAULT_CWD` is unset (for fresh installs: `~/harnessrelay/chats`). */
+  defaultCwd?: string;
   /** Names the server must answer to besides localhost (this computer's tailnet name). */
   allowedHosts: string[];
   /** The chat window's browser folder (its cookie and key): agents below full access may not read it. */
@@ -244,7 +366,9 @@ export function serverEnv(o: ServerEnvOptions): NodeJS.ProcessEnv {
   env.RELAY_DATA_DIR = o.base.RELAY_DATA_DIR?.trim() || o.dataDir;
   if (ownData && !o.base.RELAY_KEYRING_SERVICE?.trim()) env.RELAY_KEYRING_SERVICE = DESKTOP_KEYRING_SERVICE;
   if (ownData) delete env.RELAY_SECRETS_KEY_FILE;
-  env.RELAY_DEFAULT_CWD = o.base.RELAY_DEFAULT_CWD?.trim() || o.home;
+  const envDefaultCwd = envVar(o.base, 'RELAY_DEFAULT_CWD')?.trim();
+  for (const k of Object.keys(env)) if (k.toLowerCase() === 'relay_default_cwd') delete env[k];
+  env.RELAY_DEFAULT_CWD = envDefaultCwd || o.defaultCwd?.trim() || o.home;
   env.RELAY_WEB_DIR = o.webDir;
   env.RELAY_APP_BROWSER_DIR = o.browserDir;
   env.PORT = String(o.port);

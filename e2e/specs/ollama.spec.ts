@@ -14,8 +14,8 @@ interface FakeOllama {
 
 async function startFakeOllama(): Promise<FakeOllama> {
   const tags = [
-    { name: 'tiny-coder:1b', size: 400 * 1024 * 1024, details: { parameter_size: '1B', quantization_level: 'Q4_K_M' } },
-    { name: 'tiny-chat:1b', size: 450 * 1024 * 1024, details: { parameter_size: '1B', quantization_level: 'Q4_K_M' } },
+    { name: 'tiny-coder:1b', size: 100 * 1024 * 1024, details: { parameter_size: '1B', quantization_level: 'Q4_K_M' } },
+    { name: 'tiny-chat:1b', size: 120 * 1024 * 1024, details: { parameter_size: '1B', quantization_level: 'Q4_K_M' } },
     { name: 'mega-giant:999b', size: 900 * GIB, details: { parameter_size: '999B', quantization_level: 'Q4_K_M' } },
   ];
   let warmupGate: Promise<void> | undefined;
@@ -56,13 +56,13 @@ async function startFakeOllama(): Promise<FakeOllama> {
     }
     if (url === '/api/pull' && req.method === 'POST') {
       const body = await readJson(req);
-      const model = typeof body.model === 'string' ? body.model : 'pulled:1b';
+      const model = typeof body.model === 'string' ? body.model : 'pulled:100m';
       if (!tags.some((t) => t.name === model)) {
-        tags.push({ name: model, size: 500 * 1024 * 1024, details: { parameter_size: '1B', quantization_level: 'Q4_K_M' } });
+        tags.push({ name: model, size: 100 * 1024 * 1024, details: { parameter_size: '100M', quantization_level: 'Q4_K_M' } });
       }
       res.end(
         [
-          JSON.stringify({ status: 'downloading', digest: 'sha256:e2e', total: 500 * 1024 * 1024, completed: 500 * 1024 * 1024 }),
+          JSON.stringify({ status: 'downloading', digest: 'sha256:e2e', total: 100 * 1024 * 1024, completed: 100 * 1024 * 1024 }),
           JSON.stringify({ status: 'success' }),
         ].join('\n') + '\n',
       );
@@ -202,23 +202,24 @@ test.describe('Local Ollama one-click install and quick-connect', () => {
       await expect(ollama).not.toContainText('ollama/tiny-coder:1b');
       fakeOllama.releaseWarmup();
 
-      // 3. Pull + warm-up a non-downloaded custom model (`pulled-mini:1b`) and verify Custom endpoints syncs
-      await customInput.fill('pulled-mini:1b');
+      // 3. Pull + warm-up a non-downloaded custom model (`pulled-mini:100m`) and verify Custom endpoints syncs
+      // Use a small tag so pre-pull name estimation (~0.6 GB) still fits on memory-constrained macOS CI runners.
+      await customInput.fill('pulled-mini:100m');
       await ollama.locator('.ollama-group', { hasText: 'Connect another Ollama model' }).getByRole('button', { name: 'Connect' }).click();
       const connectedGroup = ollama.locator('.ollama-group', { hasText: 'Connected Ollama models' });
-      await expect(connectedGroup).toContainText('ollama/pulled-mini:1b');
+      await expect(connectedGroup).toContainText('ollama/pulled-mini:100m');
       await expect(connectedGroup).toContainText(/Warmed up in \d+ ms/);
 
       // Connect a second model -> BOTH stay connected simultaneously
       await secondRow.getByRole('button', { name: 'Connect' }).click();
       await expect(connectedGroup).toContainText('Connected Ollama models (2)');
-      await expect(connectedGroup).toContainText('ollama/pulled-mini:1b');
+      await expect(connectedGroup).toContainText('ollama/pulled-mini:100m');
       await expect(connectedGroup).toContainText('ollama/tiny-chat:1b');
 
       // Custom endpoints section reflects the newly connected Ollama models immediately without reload
       const endpoints = page.locator('#settings-backends-endpoints');
       await endpoints.locator('summary').click();
-      await expect(endpoints).toContainText('pulled-mini:1b');
+      await expect(endpoints).toContainText('pulled-mini:100m');
       await expect(endpoints).toContainText('tiny-chat:1b');
 
       // 4. Responsive check across 1280, 820 (tablet), 390 (phone), 320 (narrow phone) in en & zh-TW
@@ -241,7 +242,7 @@ test.describe('Local Ollama one-click install and quick-connect', () => {
 
       // 5. Disconnect one model -> the other remains connected
       page.once('dialog', (d) => d.accept());
-      const rowToRemove = page.locator('#settings-backends-ollama .ollama-model-row', { hasText: 'ollama/pulled-mini:1b' });
+      const rowToRemove = page.locator('#settings-backends-ollama .ollama-model-row', { hasText: 'ollama/pulled-mini:100m' });
       await rowToRemove.getByRole('button', { name: '中斷連線' }).click();
       await expect(page.locator('#settings-backends-ollama')).toContainText('已連線的 Ollama 模型（1）');
       await expect(page.locator('#settings-backends-ollama')).toContainText('ollama/tiny-chat:1b');

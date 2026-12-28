@@ -29,6 +29,9 @@ import {
   leadConfigurable,
   leadNativeCounts,
   leadUpdate,
+  routingDraftWith,
+  routingWithModel,
+  routingWithProvider,
   switchLeadNative,
   toggleLeadNative,
 } from '../src/web/leadCard';
@@ -507,5 +510,27 @@ describe('lead-only agent config (native overrides)', () => {
     expect(leadConfigurable('pi')).toBe(true);
     // Antigravity has no switch for anything it loads by itself.
     expect(leadConfigurable('antigravity')).toBe(false);
+  });
+
+  it('resets model/account/effort when per-task routing switches to another member, and clears draft when reverted', () => {
+    const claudeHaiku = { provider: 'claude' as const, model: 'claude-haiku-4-5', account: 'work', effort: 'low' };
+    // Switching to another member drops the previous member's model/account/effort.
+    expect(routingWithProvider(claudeHaiku, 'grok')).toEqual({ provider: 'grok' });
+    // Keeping the same member preserves its fields.
+    expect(routingWithProvider(claudeHaiku, 'claude')).toEqual(claudeHaiku);
+    // Clearing member returns null (inherit default lead).
+    expect(routingWithProvider(claudeHaiku, '')).toBeNull();
+    // Picking a model updates model while keeping member/account/effort, and clearing model omits it.
+    expect(routingWithModel({ provider: 'grok' }, 'grok-4')).toEqual({ provider: 'grok', model: 'grok-4' });
+    expect(routingWithModel({ provider: 'grok', model: 'grok-4' }, '   ')).toEqual({ provider: 'grok' });
+    expect(routingWithModel(null, 'grok-4')).toBeNull();
+    // Draft stays empty when a row is edited back to its saved value.
+    const saved = { tidy: { provider: 'claude' as const, model: 'claude-haiku-4-5' } };
+    const d1 = routingDraftWith(saved, {}, 'tidy', { provider: 'grok' });
+    expect(d1).toEqual({ tidy: { provider: 'grok' } });
+    const d2 = routingDraftWith(saved, d1, 'tidy', { provider: 'claude', model: 'claude-haiku-4-5' });
+    expect(d2).toEqual({});
+    // Clearing an unsaved row leaves the draft empty.
+    expect(routingDraftWith(saved, {}, 'review', null)).toEqual({});
   });
 });

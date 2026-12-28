@@ -354,7 +354,7 @@ describe('the lead agent tidying the notes', () => {
       new Set(notes.map((n) => n.id)),
       'claude',
     );
-    expect(r).toEqual({ saved: [], archived: [], applied: 0 });
+    expect(r).toEqual({ saved: [], archived: [], proposed: [], mergedChecks: [], applied: 0 });
   });
 
   it('with review on, makes its corrections and merges wait for the user, the notes they replace still in use', () => {
@@ -519,19 +519,34 @@ describe('LongTermMemory', () => {
     ]);
   });
 
-  it('sets aside what an agent forgets, with its reason, and never deletes it', () => {
+  it('sets aside a folder note an agent forgets, proposes archiving an everywhere note, and never deletes either', () => {
     const { memory, conv, msg, alice, cards } = setup();
-    const [n] = memory.apply(conv, msg, alice, [{ kind: 'remember', text: 'stale' }]);
+    const [proj, globalNote] = memory.apply(conv, msg, alice, [
+      { kind: 'remember', scope: 'project', text: 'stale project fact' },
+      { kind: 'remember', scope: 'everywhere', text: 'stale global fact' },
+    ]);
+    memory.edit(globalNote!.id!, { state: 'active' });
+    cards.length = 0;
     const out = memory.apply(conv, msg, alice, [
-      { kind: 'forget', id: n!.id!, reason: 'no longer true' },
+      { kind: 'forget', id: proj!.id!, reason: 'no longer true' },
+      { kind: 'forget', id: globalNote!.id!, reason: 'outdated globally' },
       { kind: 'forget', id: 'm_nope' },
     ]);
     expect(out).toEqual([
-      { id: n!.id!, text: 'stale', op: 'forgotten', status: 'archived' },
+      { id: proj!.id!, text: 'stale project fact', op: 'forgotten', status: 'archived' },
+      { id: globalNote!.id!, text: 'stale global fact', op: 'forgotten', status: 'proposed', basis: 'inferred' },
       { id: 'm_nope', text: '', op: 'forgotten', status: 'skipped', skipped: 'unknown' },
     ]);
-    expect(memory.view().notes[0]).toMatchObject({ state: 'archived', reason: '@Alice: no longer true' });
-    expect(cards).toEqual([[n!.id!, 'archived']]);
+    const notes = memory.view().notes;
+    expect(notes.find((x) => x.id === proj!.id)).toMatchObject({ state: 'archived', reason: '@Alice: no longer true' });
+    expect(notes.find((x) => x.id === globalNote!.id)).toMatchObject({
+      state: 'active',
+      proposal: expect.objectContaining({ op: 'archive', reason: 'outdated globally' }),
+    });
+    expect(cards).toEqual([
+      [proj!.id!, 'archived'],
+      [globalNote!.id!, 'proposed'],
+    ]);
   });
 
   it('keeps new notes waiting for the user while review is on, and does nothing while memory is off', () => {
@@ -546,7 +561,7 @@ describe('LongTermMemory', () => {
     memory.updateSettings({ enabled: false });
     expect(memory.apply(conv, msg, alice, [{ kind: 'remember', text: 'off' }])).toEqual([]);
     expect(memory.forBriefing(conv)).toBeUndefined();
-    expect(memory.view().settings).toEqual({ enabled: false, review: true, autoTidy: true });
+    expect(memory.view().settings).toMatchObject({ enabled: false, review: true, autoTidy: true });
   });
 
   it(`stops saving agents' notes at ${MEMORY_LIMITS.maxNotes}`, () => {
@@ -658,7 +673,7 @@ describe('LongTermMemory', () => {
       const db = openDatabase(':memory:');
       const store = new Store(db);
       const memory = new LongTermMemory(store, new SettingsStore(db));
-      expect(memory.config).toEqual({ enabled: true, review: false, autoTidy: true });
+      expect(memory.config).toMatchObject({ enabled: true, review: false, autoTidy: true });
       expect(memory.forBriefing(conv)).toEqual({ pinned: [], review: false });
       // Turned off by the user: off from then on, after a restart too, whatever the default.
       memory.updateSettings({ enabled: false });
@@ -669,7 +684,7 @@ describe('LongTermMemory', () => {
       CONFIG.longTermMemory = false;
       const other = openDatabase(':memory:');
       const off = new LongTermMemory(new Store(other), new SettingsStore(other));
-      expect(off.config).toEqual({ enabled: false, review: false, autoTidy: true });
+      expect(off.config).toMatchObject({ enabled: false, review: false, autoTidy: true });
       expect(off.forBriefing(conv)).toBeUndefined();
       expect(off.view().notes).toEqual([]);
       // Turned on by the user: on, whatever the environment says.
@@ -683,7 +698,7 @@ describe('LongTermMemory', () => {
   it('keeps its settings across a restart', () => {
     const { db, store, memory } = setup();
     memory.updateSettings({ autoTidy: false });
-    expect(new LongTermMemory(store, new SettingsStore(db)).config).toEqual({ enabled: true, review: false, autoTidy: false });
+    expect(new LongTermMemory(store, new SettingsStore(db)).config).toMatchObject({ enabled: true, review: false, autoTidy: false });
   });
 });
 

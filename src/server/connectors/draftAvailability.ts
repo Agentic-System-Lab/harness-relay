@@ -1,5 +1,7 @@
 import { APP_SERVERS, DRAFT_APPS, LOCAL_DRAFT_APPS, type DraftApp, type DraftAppAvailability, type DraftAppState } from '../../shared/apps';
 import {
+  customAcpSlug,
+  isCustomAcpProvider,
   isEndpointCli,
   isOpenProvider,
   parseBackendModel,
@@ -11,7 +13,7 @@ import {
 import { belowFullAccessRefusal } from '../agents/open';
 import { openAgents } from '../agents/index';
 import { sandboxAvailable, type SandboxAvailability } from '../relaySandbox';
-import { GATEWAY_FULL_ACCESS_ONLY, GATEWAY_OVER_HTTP } from '../gateway';
+import { isGatewayFullAccessOnly, isGatewayOverHttp } from '../gateway';
 import type { OAuthService } from '../oauth/service';
 import { agentFolderOptions } from '../protect';
 import type { ProviderService } from '../providers';
@@ -62,11 +64,17 @@ export function draftAvailability(
     let sandboxReady: Promise<SandboxAvailability> | undefined;
     const sandboxOnce = () => (sandboxReady ??= sandbox());
     const canRun = async (p: Provider) => {
+      if (settings.isProviderPaused(p)) return false;
       const configured = await accountsFor(p);
       if (!configured.length) return false;
       if (permission !== 'full' && isOpenProvider(p)) {
         const here = { platform, sandboxTerminal: settings.sandboxTerminal(p), sandboxAvailable: sandboxOnce };
         if (await belowFullAccessRefusal(openAgents[p].process, here)) return false;
+      }
+      if (permission !== 'full' && isCustomAcpProvider(p)) {
+        if (platform === 'win32') return false;
+        if (settings.customAcp.get(customAcpSlug(p))?.probe.capabilities.sandboxOk === false) return false;
+        if (!(await sandboxOnce()).ok) return false;
       }
       return configured.some((a) => {
         const signedIn = a.auth.loggedIn === true || a.usingStoredApiKey;
@@ -93,9 +101,7 @@ export function draftAvailability(
       if (!gateway.available) return 'unavailable';
       const configured = tools.relayProviders(group);
       return assistant(
-        configured.filter(
-          (p) => (!gateway.reason || GATEWAY_OVER_HTTP.includes(p)) && (permission === 'full' || !GATEWAY_FULL_ACCESS_ONLY.includes(p)),
-        ),
+        configured.filter((p) => (!gateway.reason || isGatewayOverHttp(p)) && (permission === 'full' || !isGatewayFullAccessOnly(p))),
       );
     };
     const official = (app: keyof typeof APP_SERVERS): Promise<DraftAppState> | DraftAppState => {

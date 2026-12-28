@@ -43,6 +43,21 @@ describe('client routes', () => {
     expect(routeFromHash('#/task/g1/adjustments')).toEqual({ page: 'task', id: 'g1', adjustments: true });
     expect(routeFromHash('#/task/a%2Fb/adjustments')).toEqual({ page: 'task', id: 'a/b', adjustments: true });
     expect(hashFor({ page: 'task', id: 'a/b', adjustments: true })).toBe('#/task/a%2Fb/adjustments');
+    expect(routeFromHash('#/task/g1/pending/7')).toEqual({ page: 'task', id: 'g1', section: 'pending', pendingSeq: 7 });
+    expect(hashFor({ page: 'task', id: 'g1', section: 'pending', pendingSeq: 7 })).toBe('#/task/g1/pending/7');
+    expect(routeFromHash('#/task/g1/pending/ledger/pl_123')).toEqual({
+      page: 'task',
+      id: 'g1',
+      section: 'pending',
+      pendingLedgerId: 'pl_123',
+    });
+    expect(routeFromHash('#/task/a%2Fb/pending/ledger/pl%2F1')).toEqual({
+      page: 'task',
+      id: 'a/b',
+      section: 'pending',
+      pendingLedgerId: 'pl/1',
+    });
+    expect(hashFor({ page: 'task', id: 'a/b', section: 'pending', pendingLedgerId: 'pl/1' })).toBe('#/task/a%2Fb/pending/ledger/pl%2F1');
     expect(routeFromHash('#/task/g1/overview')).toEqual({ page: 'task', id: 'g1' });
     expect(routeFromHash('#/task/g1/nope')).toEqual({ page: 'task', id: 'g1' });
     expect(routeFromHash('#/task/g%201/board')).toEqual({ page: 'task', id: 'g 1', section: 'board' });
@@ -108,7 +123,7 @@ describe('client routes', () => {
       'browser',
       'computer',
     ]);
-    expect(LIBRARY_ITEMS).toEqual(['mcp', 'skills', 'memory', 'jobs', 'ui', 'hooks', 'checks']);
+    expect(LIBRARY_ITEMS).toEqual(['mcp', 'skills', 'memory', 'jobs', 'ui', 'cost', 'hooks', 'checks']);
     expect(itemHref('computer')).toBe('#/settings/apps/computer');
     expect(itemHref('mcp')).toBe('#/settings/tools/mcp');
     expect(itemHref('jobs')).toBe('#/settings/tools/jobs');
@@ -171,6 +186,7 @@ describe('client routes', () => {
         'version',
         'cwd',
         'voice',
+        'tts',
         'sandboxes',
         'limits',
         'handoffs',

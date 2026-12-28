@@ -311,6 +311,8 @@ describe('unshareGist', () => {
     };
     await expect(unshareGist(ID, missing)).rejects.toMatchObject({ message: t().shareNoGh(GH_MIN_VERSION), code: GH_MISSING });
     expect(t().shareNoGh(GH_MIN_VERSION)).toContain('2.66.0');
+    expect(t().shareNoGh(GH_MIN_VERSION)).toContain('設定 → 工具 → 常用 App → GitHub');
+    expect(withLang('en', () => t().shareNoGh(GH_MIN_VERSION))).toContain('Settings → Tools → Common apps → GitHub');
   });
 
   // What a gh before 2.66.0 says: it has no --yes for gist delete.

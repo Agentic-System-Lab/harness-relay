@@ -328,6 +328,11 @@ export function namesChromium(env: NodeJS.ProcessEnv): boolean {
   return `${env.RELAY_PACKAGES ?? ''} ${env.RELAY_APT_PACKAGES ?? ''}`.split(/\s+/).includes('chromium');
 }
 
+/** Reads the pinned Chromium version that `scripts/docker/browser.ts` installs (from `src/server/browser/release.ts`). */
+export function pinnedBrowserVersion(root: string): string {
+  return /version: '([^']+)'/.exec(readFileSync(join(root, 'src', 'server', 'browser', 'release.ts'), 'utf8'))?.[1] ?? '?';
+}
+
 /**
  * The image's Chromium (RELAY_PACKAGES=chromium): on the PATH, the version scripts/docker/browser.ts
  * installs, and the browser tools' own (BROWSER_CHECK) opening pages with it.
@@ -339,7 +344,7 @@ async function checkBrowser(
   workspace: string,
   internet: boolean,
 ): Promise<void> {
-  const version = /version: '([^']+)'/.exec(readFileSync(join(root, 'scripts', 'docker', 'browser.ts'), 'utf8'))?.[1] ?? '?';
+  const version = pinnedBrowserVersion(root);
   const said = exec(['sh', '-c', 'chromium --version && readlink -f "$(command -v chromium)"']);
   const [line, target] = said.stdout.trim().split('\n');
   check(

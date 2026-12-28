@@ -75,12 +75,10 @@ test.describe('suggestions to explore in a new install', () => {
     await page.goto(`${relay.base}/#/settings/lead`);
     const part = await leadSuggestions(page);
     const enabled = part.getByRole('checkbox', { name: 'Suggest topics to explore from my chats' });
-    // On with nothing turned on; it asks before exploring, and outside sessions are opt-in (off by default).
+    // On with nothing turned on; it asks before exploring, and outside sessions are on by default.
     await expect(enabled).toBeChecked();
     await expect(part.getByRole('checkbox', { name: "Explore without asking, and tell me when it's done" })).not.toBeChecked();
-    await expect(
-      part.getByRole('checkbox', { name: /Also read my own sessions with these programs outside Harness Relay/ }),
-    ).not.toBeChecked();
+    await expect(part.getByRole('checkbox', { name: /Also read my own sessions with these programs outside Harness Relay/ })).toBeChecked();
 
     await part.getByRole('button', { name: 'Look now' }).click();
     await expect(part.getByRole('status')).toContainText('1 chat, 1 suggestion', { timeout: TURN_MS });
@@ -91,28 +89,35 @@ test.describe('suggestions to explore in a new install', () => {
     const title = (await relay.api<Conversation>(`/api/conversations/${id}`)).title;
     await expect(card).toContainText(`From: "${title}"`);
 
-    // The bell counts it with the unread notifications, until the inbox shows it.
-    const bellSays = async (suggestions: number) => {
+    // The bell counts waiting suggestions alongside unread notifications; opening the Suggestions tab marks it seen
+    // (clearing `suggestions.unread` and switching the bell tone to calm `idle` if no unread notifications remain),
+    // and declining it removes it from the bell count.
+    const bellHas = async (unseenSuggestions: number, waitingSuggestions: number) => {
       const s = await relay.api<InboxSummary>('/api/notifications/summary');
-      const n = s.unread + suggestions;
+      const total = (s.attentionCount ?? 0) + s.unread + waitingSuggestions;
       return (
-        (await bell(page).getAttribute('aria-label')) === (n ? `Notifications (${n} unread)` : 'Notifications') &&
-        (s.suggestions?.unread ?? 0) === suggestions
+        (s.suggestions?.unread ?? 0) === unseenSuggestions &&
+        (s.suggestionsCount ?? 0) === waitingSuggestions &&
+        (total > 0
+          ? (await bell(page).locator('.inbox-badge').textContent()) === String(total)
+          : (await bell(page).locator('.inbox-badge').count()) === 0)
       );
     };
-    await expect.poll(() => bellSays(1), { timeout: 15_000 }).toBe(true);
+    await expect.poll(() => bellHas(1, 1), { timeout: 15_000 }).toBe(true);
     await bell(page).click();
     const dialog = inbox(page);
-    await expect(dialog.getByRole('heading', { name: 'Worth exploring' })).toBeVisible();
+    const suggestionsTab = dialog.getByRole('tab', { name: /Suggestions/ });
+    await suggestionsTab.click();
+    await expect(suggestionsTab).toHaveAttribute('aria-selected', 'true');
     const waiting = dialog.getByRole('article', { name: TOPIC });
     await expect(waiting.getByRole('button', { name: 'Explore' })).toBeVisible();
-    await expect.poll(() => bellSays(0), { timeout: 15_000 }).toBe(true);
+    await expect.poll(() => bellHas(0, 1), { timeout: 15_000 }).toBe(true);
 
     await waiting.getByRole('button', { name: 'Not interested' }).click();
     await waiting.getByLabel('Why not? (optional)').fill('I know CI caching well');
     await waiting.getByRole('button', { name: 'Mark not interested' }).click();
-    await expect(dialog.getByRole('heading', { name: 'Worth exploring' })).toHaveCount(0);
     await expect(dialog.getByRole('article')).toHaveCount(0);
+    await expect.poll(() => bellHas(0, 0), { timeout: 15_000 }).toBe(true);
     await dialog.getByRole('button', { name: 'Close' }).click();
 
     // The lead member's card lists it with the user's reason; the next pass is told of it, and suggests nothing like it.
@@ -153,6 +158,9 @@ test.describe('suggestions to explore', () => {
     await lookNow(relay);
     await page.goto(`${relay.base}/#/`);
     await bell(page).click();
+    await inbox(page)
+      .getByRole('tab', { name: /Suggestions/ })
+      .click();
     await inbox(page).getByRole('article', { name: TOPIC }).getByRole('button', { name: 'Explore' }).click();
     await expect(inbox(page)).toHaveCount(0);
     await expect(page).toHaveURL(/#\/c\//);
@@ -197,10 +205,8 @@ test.describe('suggestions to explore', () => {
     await expect(part.getByRole('checkbox')).toHaveCount(1);
     await part.getByRole('checkbox', { name: 'Suggest topics to explore from my chats' }).click();
     await part.getByRole('checkbox', { name: "Explore without asking, and tell me when it's done" }).click();
-    // Outside sessions are off by default (opt-in): tick it to read the user's external Claude Code session.
+    // Outside sessions are on by default; verify it is checked and lists the external folder.
     const outside = part.getByRole('checkbox', { name: /Also read my own sessions with these programs outside Harness Relay/ });
-    await expect(outside).not.toBeChecked();
-    await outside.click();
     await expect(outside).toBeChecked();
     await expect(part).toContainText(`Claude Code: ${join(relay.home, '.claude', 'projects')}`);
     // Nothing applies until the card's Save: no look yet, as the row says.
@@ -227,6 +233,9 @@ test.describe('suggestions to explore', () => {
     // The sidebar has its chat; the inbox shows it explored, with its chat.
     await expect(page.locator('.sidebar').getByText('Outside: “Add a dark mode to my site”')).toBeVisible();
     await bell(page).click();
+    await inbox(page)
+      .getByRole('tab', { name: /Suggestions/ })
+      .click();
     const card = inbox(page).getByRole('article', { name: s.topic });
     await expect(card).toContainText('Explored for you');
     await expect(card).toContainText('From: Claude Code (site)');
@@ -247,6 +256,9 @@ test.describe('suggestions to explore on a phone', () => {
     await lookNow(relay);
     await page.goto(`${relay.base}/#/inbox`);
     // The link opens the inbox over the start page.
+    await inbox(page)
+      .getByRole('tab', { name: /Suggestions/ })
+      .click();
     const card = inbox(page).getByRole('article', { name: TOPIC });
     await expect(card).toBeVisible();
     await expect(page).toHaveURL(/#\/$/);

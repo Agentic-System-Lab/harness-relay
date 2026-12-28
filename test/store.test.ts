@@ -49,9 +49,37 @@ function reopen(): Database {
   return db;
 }
 
-/** What a rewind to before schema 90 takes away: its tables and indexes, which can be recreated when replayed. */
-const UNDO_SCHEMA_90 =
+/** What a rewind to before schema 105 takes away: Labs Proactive tables and indexes, which can be recreated when replayed. */
+const UNDO_SCHEMA_105 =
   'DROP INDEX IF EXISTS idx_proactive_feedback_created; DROP INDEX IF EXISTS idx_proactive_items_state_created; DROP TABLE IF EXISTS proactive_calibration; DROP TABLE IF EXISTS proactive_feedback; DROP TABLE IF EXISTS proactive_items;';
+/** What a rewind to before schema 104 takes away: ask & side follow-up restart-resume and recovery-notice columns, and what came after (105). */
+const UNDO_SCHEMA_104 = `${UNDO_SCHEMA_105} ALTER TABLE side_follow_up_messages DROP COLUMN notices_json; ALTER TABLE side_follow_up_messages DROP COLUMN lang; ALTER TABLE side_follow_up_messages DROP COLUMN resumes; ALTER TABLE project_ask_messages DROP COLUMN notices_json; ALTER TABLE project_ask_messages DROP COLUMN lang; ALTER TABLE project_ask_messages DROP COLUMN resumes; ALTER TABLE workspace_ask_messages DROP COLUMN notices_json; ALTER TABLE workspace_ask_messages DROP COLUMN lang; ALTER TABLE workspace_ask_messages DROP COLUMN resumes;`;
+/** What a rewind to before schema 103 takes away: P2 Wave 5 memory kind/expires_at & background_jobs table. */
+const UNDO_SCHEMA_103 = `${UNDO_SCHEMA_104} DROP INDEX IF EXISTS background_jobs_status; DROP TABLE IF EXISTS background_jobs; DROP INDEX IF EXISTS memories_expires; ALTER TABLE memories DROP COLUMN expires_at; ALTER TABLE memories DROP COLUMN kind;`;
+/** What a rewind to before schema 102 takes away: P1 Wave 4 tables (`memory_tidy_runs`, `project_ledger`, `expired_approvals`). */
+const UNDO_SCHEMA_102 = `${UNDO_SCHEMA_103} DROP INDEX IF EXISTS expired_approvals_active; DROP TABLE IF EXISTS expired_approvals; DROP INDEX IF EXISTS project_ledger_group_state; DROP TABLE IF EXISTS project_ledger; DROP INDEX IF EXISTS memory_tidy_runs_started; DROP TABLE IF EXISTS memory_tidy_runs;`;
+/** What a rewind to before schema 101 takes away: P1 Wave 3 memory scope columns & memory_embeddings table. */
+const UNDO_SCHEMA_101 = `${UNDO_SCHEMA_102} DROP TABLE IF EXISTS memory_embeddings; DROP INDEX IF EXISTS memories_group; DROP INDEX IF EXISTS memories_norm_cwd; ALTER TABLE memories DROP COLUMN group_id; ALTER TABLE memories DROP COLUMN normalized_cwd;`;
+/** What a rewind to before schema 100 takes away: RFC-003 messages.silent and alert_dedupe table. */
+const UNDO_SCHEMA_100 = `${UNDO_SCHEMA_101} DROP TABLE IF EXISTS alert_dedupe; ALTER TABLE messages DROP COLUMN silent;`;
+/** What a rewind to before schema 99 takes away: RFC-002 reply clock columns, wake_reasons, and agent_task_views. */
+const UNDO_SCHEMA_99 = `${UNDO_SCHEMA_100} DROP TABLE IF EXISTS agent_task_views; DROP INDEX IF EXISTS durable_runs_wakes; ALTER TABLE durable_runs DROP COLUMN wake_reasons; ALTER TABLE task_messages DROP COLUMN reminder_of; ALTER TABLE task_messages DROP COLUMN reply_timeout_handed_at; ALTER TABLE task_messages DROP COLUMN reply_timed_out_at;`;
+/** What a rewind to before schema 98 takes away: RFC-001 memory columns, indexes, and derived FTS table. */
+const UNDO_SCHEMA_98 = `${UNDO_SCHEMA_99} DROP TABLE IF EXISTS memories_fts; DROP INDEX IF EXISTS memories_proposed; DROP INDEX IF EXISTS memories_archived; DROP INDEX IF EXISTS memories_live; DROP INDEX IF EXISTS memories_seq; ALTER TABLE memories DROP COLUMN proposed_at; ALTER TABLE memories DROP COLUMN proposed_reason; ALTER TABLE memories DROP COLUMN proposed_by; ALTER TABLE memories DROP COLUMN proposed_op; ALTER TABLE memories DROP COLUMN archived_at; ALTER TABLE memories DROP COLUMN terms_len; ALTER TABLE memories DROP COLUMN seq;`;
+/** What a rewind to before schema 97 takes away: its column, and what came after (98..105), which cannot be added twice. */
+const UNDO_SCHEMA_97 = `${UNDO_SCHEMA_98} ALTER TABLE project_ask_messages DROP COLUMN attachments_json;`;
+/** What a rewind to before schema 96 takes away: its column, and what came after (97), which cannot be added twice. */
+const UNDO_SCHEMA_96 = `${UNDO_SCHEMA_97} ALTER TABLE workspace_ask_messages DROP COLUMN attachments_json;`;
+/** What a rewind to before schema 94 takes away: its column, and what came after (96), which cannot be added twice. */
+const UNDO_SCHEMA_94 = `${UNDO_SCHEMA_96} ALTER TABLE messages DROP COLUMN compaction;`;
+/** What a rewind to before schema 93 takes away: its columns, indexes, and tables, and what came after (94), which cannot be added twice. */
+const UNDO_SCHEMA_93 = `${UNDO_SCHEMA_94} DROP INDEX IF EXISTS task_messages_ask; ALTER TABLE task_messages DROP COLUMN to_lead; ALTER TABLE task_messages DROP COLUMN ask_id; DROP INDEX IF EXISTS project_ask_messages_by_thread; DROP INDEX IF EXISTS project_ask_messages_by_group; DROP TABLE IF EXISTS project_ask_messages; DROP INDEX IF EXISTS project_ask_threads_by_group; DROP INDEX IF EXISTS project_ask_threads_by_message; DROP TABLE IF EXISTS project_ask_threads;`;
+/** What a rewind to before schema 92 takes away: its indexes, and what came after (93), dropped before earlier columns are dropped. */
+const UNDO_SCHEMA_92 = `${UNDO_SCHEMA_93} DROP INDEX IF EXISTS conversations_by_group; DROP INDEX IF EXISTS conversations_by_updated; DROP INDEX IF EXISTS messages_conv_author_seq; DROP INDEX IF EXISTS messages_with_plan; DROP INDEX IF EXISTS notifications_unread; DROP INDEX IF EXISTS schedules_by_made; DROP INDEX IF EXISTS schedules_by_last_chat; DROP INDEX IF EXISTS task_cards_by_conversation; DROP INDEX IF EXISTS cli_sessions_by_created; DROP INDEX IF EXISTS outbox_by_status;`;
+/** What a rewind to before schema 91 takes away: its columns, and what came after (92), which cannot be added twice. */
+const UNDO_SCHEMA_91 = `${UNDO_SCHEMA_92} ALTER TABLE durable_timers DROP COLUMN generation; ALTER TABLE messages DROP COLUMN card_answer;`;
+/** What a rewind to before schema 90 takes away: its columns, and what came after (91), which cannot be added twice. */
+const UNDO_SCHEMA_90 = `${UNDO_SCHEMA_91} ALTER TABLE provider_settings DROP COLUMN paused; ALTER TABLE custom_acp_harnesses DROP COLUMN paused;`;
 /** What a rewind to before schema 89 takes away: its table and index, and what came after (90). */
 const UNDO_SCHEMA_89 = `${UNDO_SCHEMA_90} DROP INDEX IF EXISTS project_brief_syntheses_by_group; DROP TABLE IF EXISTS project_brief_syntheses;`;
 /** What a rewind to before schema 88 takes away: its table, and what came after (89). */
@@ -1573,7 +1601,8 @@ describe('Store (SQLite)', () => {
         .prepare(
           `SELECT t.name AS table_name, c.name AS column_name, c.pk
                   FROM sqlite_schema AS t JOIN pragma_table_info(t.name) AS c
-                  WHERE t.type = 'table' ORDER BY t.name, c.name`,
+                  WHERE t.type = 'table' AND t.name != 'memories_fts' AND t.name NOT LIKE 'memories_fts_%'
+                  ORDER BY t.name, c.name`,
         )
         .all();
     const latestVersion = schemaVersion();
@@ -2170,6 +2199,84 @@ describe('Store (SQLite)', () => {
     store.saveMessage(conv.id, plan, true);
     expect(store.list(() => false).find((c) => c.id === 'auto')?.confirmTeam).toBeUndefined();
     expect(new Store(db).list(() => false).find((c) => c.id === 'auto')?.confirmTeam).toBeUndefined();
+  });
+
+  it('suppresses stale asking flag on idle completed project discovery chats once execution tasks exist', () => {
+    const store = new Store(db);
+    store.createGroup({ id: 'disc-proj', name: 'Proj' });
+    store.setTaskGroup('disc-proj', true, 'Clarify', 1000);
+    const disc: Conversation = {
+      ...sampleConversation(),
+      id: 'disc-1',
+      pause: { mode: 'roundtable', askers: ['a1'], rest: [], participants: ['a1'], round: 1, rounds: 1 },
+    };
+    store.create(disc);
+    store.moveToGroup('disc-1', 'disc-proj');
+    store.setTaskRole('disc-1', 'discovery');
+    store.saveMeta(disc);
+    // Before any execution tasks exist, discovery still reports asking: true.
+    expect(store.list(() => false).find((c) => c.id === 'disc-1')?.asking).toBe(true);
+    expect(new Store(db).list(() => false).find((c) => c.id === 'disc-1')?.asking).toBe(true);
+
+    // Once an execution task exists in the project, an idle discovery chat no longer reports stale asking, blocked, or handedBack.
+    const execTask: Conversation = {
+      ...sampleConversation(),
+      id: 'exec-1',
+    };
+    store.create(execTask);
+    store.moveToGroup('exec-1', 'disc-proj');
+    expect(store.list(() => false).find((c) => c.id === 'disc-1')?.asking).toBeUndefined();
+    expect(new Store(db).list(() => false).find((c) => c.id === 'disc-1')?.asking).toBeUndefined();
+
+    // Also suppress stale handedBack / blocked once completed, but preserve them while a brief synthesis draft is still active.
+    const blkMsg: ChatMessage = {
+      id: 'blk-1',
+      author: { kind: 'agent', agentId: 'a1' },
+      parts: [{ type: 'progress', status: 'blocked', text: 'Wait' }],
+      status: 'done',
+      createdAt: 2,
+    };
+    const hbMsg: ChatMessage = {
+      id: 'hb-1',
+      author: { kind: 'system' },
+      parts: [{ type: 'text', text: 'Handed back', handBack: 'budget' }],
+      status: 'done',
+      createdAt: 3,
+    };
+    disc.messages.push(blkMsg, hbMsg);
+    store.saveMessage('disc-1', blkMsg, true);
+    store.saveMessage('disc-1', hbMsg, true);
+    for (const s of [store, new Store(db)]) {
+      const summary = s.list(() => false).find((c) => c.id === 'disc-1')!;
+      expect(summary.asking).toBeUndefined();
+      expect(summary.handedBack).toBeUndefined();
+      expect(summary.blocked).toBeUndefined();
+    }
+    store.setBriefSynthesis('disc-1', {
+      version: 'v1',
+      groupId: 'disc-proj',
+      conversationId: 'disc-1',
+      state: 'ready',
+      at: 4,
+      draft: { goal: 'G', brief: 'B', summary: 'S' },
+    });
+    expect(store.list(() => false).find((c) => c.id === 'disc-1')).toMatchObject({
+      asking: true,
+      handedBack: true,
+      blocked: true,
+    });
+    store.setBriefSynthesis('disc-1', null);
+
+    // If the discovery chat is still running or waiting, asking remains visible.
+    expect(store.list((id) => id === 'disc-1').find((c) => c.id === 'disc-1')?.asking).toBe(true);
+    expect(
+      store
+        .list(
+          () => false,
+          (id) => id === 'disc-1',
+        )
+        .find((c) => c.id === 'disc-1')?.asking,
+    ).toBe(true);
   });
 
   it("keeps each member's own limit, only the one its CLI has, in conversations and templates", () => {
@@ -4921,6 +5028,250 @@ describe('Store schedules', () => {
       groupId: 'g89',
       state: 'ready',
       draft: { goal: 'Refined goal', brief: '# Spec', summary: 'Ready' },
+    });
+  });
+
+  it('migrates schema 89 to 90 and adds paused columns to provider_settings and custom_acp_harnesses', () => {
+    const settings = new SettingsStore(db);
+    settings.update('claude', { bin: '/custom/claude' });
+
+    db.exec(`${UNDO_SCHEMA_90} PRAGMA user_version = 89;`);
+    expect(db.prepare("SELECT 1 FROM pragma_table_info('provider_settings') WHERE name = 'paused'").get()).toBeUndefined();
+    expect(db.prepare("SELECT 1 FROM pragma_table_info('custom_acp_harnesses') WHERE name = 'paused'").get()).toBeUndefined();
+
+    const reopened = reopen();
+    expect(Number((reopened.prepare('PRAGMA user_version').get() as { user_version: number }).user_version)).toBeGreaterThanOrEqual(90);
+    expect(reopened.prepare("SELECT 1 FROM pragma_table_info('provider_settings') WHERE name = 'paused'").get()).toBeDefined();
+    expect(reopened.prepare("SELECT 1 FROM pragma_table_info('custom_acp_harnesses') WHERE name = 'paused'").get()).toBeDefined();
+
+    const migrated = new SettingsStore(reopened);
+    expect(migrated.bin('claude')).toBe('/custom/claude');
+    expect(migrated.isProviderPaused('claude')).toBe(false);
+    migrated.update('claude', { paused: true });
+
+    const again = new SettingsStore(reopen());
+    expect(again.bin('claude')).toBe('/custom/claude');
+    expect(again.isProviderPaused('claude')).toBe(true);
+  });
+
+  it('migrates schema 92 to 93 and persists Ask-the-Project threads with strict task isolation across restarts', () => {
+    const store = new Store(db);
+    store.createGroup({ id: 'g93', name: 'Ask93' });
+    store.setTaskGroup('g93', true, 'Ship v2');
+
+    db.exec(`${UNDO_SCHEMA_93} PRAGMA user_version = 92;`);
+    expect(db.prepare("SELECT 1 FROM pragma_table_info('task_messages') WHERE name = 'to_lead'").get()).toBeUndefined();
+    expect(db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'project_ask_threads'").get()).toBeUndefined();
+
+    const reopened = reopen();
+    expect(Number((reopened.prepare('PRAGMA user_version').get() as { user_version: number }).user_version)).toBeGreaterThanOrEqual(93);
+    expect(reopened.prepare("SELECT 1 FROM pragma_table_info('task_messages') WHERE name = 'to_lead'").get()).toBeDefined();
+    expect(reopened.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'project_ask_threads'").get()).toBeDefined();
+    expect(reopened.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'project_ask_messages'").get()).toBeDefined();
+
+    const migrated = new Store(reopened);
+    const created = migrated.createProjectAsk('g93', { question: 'Status?', leadProvider: 'claude', leadName: 'Claude Code' });
+    migrated.finishProjectAskMessage('g93', created.thread.id, created.agentMessageId, {
+      status: 'done',
+      text: 'All on track.',
+      suggestedAdjustment: { reason: 'Add QA task', request: 'Add a QA verification task' },
+    });
+
+    const again = new Store(reopen());
+    const loaded = again.projectAskThread('g93', created.thread.id);
+    expect(loaded?.messages).toHaveLength(2);
+    expect(loaded?.messages[1]?.text).toBe('All on track.');
+    expect(loaded?.messages[1]?.suggestedAdjustment).toEqual({ reason: 'Add QA task', request: 'Add a QA verification task' });
+    const msgs = again.taskMessages('g93', 'all');
+    expect(msgs).toHaveLength(1);
+    expect(msgs[0]?.toLead).toBe(true);
+    expect(msgs[0]?.ask?.status).toBe('done');
+
+    // SQLite CHECK constraint rejects invalid `to_lead = 1` combinations with `to_user = 1` or `to_conversation_id`.
+    expect(() =>
+      db
+        .prepare(`INSERT INTO task_messages (id, group_id, to_user, to_lead, text, created_at) VALUES ('bad1', 'g93', 1, 1, 'bad', 1)`)
+        .run(),
+    ).toThrow();
+    expect(() =>
+      db
+        .prepare(
+          `INSERT INTO task_messages (id, group_id, to_conversation_id, to_user, to_lead, text, created_at) VALUES ('bad2', 'g93', 'c1', 0, 1, 'bad', 1)`,
+        )
+        .run(),
+    ).toThrow();
+
+    // `recoverTaskPlans()` updates only actually-streaming threads and does NOT bump historical interrupted threads on later restarts.
+    const oldInterrupted = again.createProjectAsk('g93', {
+      question: 'Interrupted once',
+      leadProvider: 'claude',
+      leadName: 'Claude Code',
+      now: 1000,
+    });
+    again.recoverTaskPlans();
+    const afterFirstRecover = again.projectAskThread('g93', oldInterrupted.thread.id)!;
+    expect(afterFirstRecover.messages[1]?.status).toBe('error');
+    const firstUpdatedAt = afterFirstRecover.updatedAt;
+    // Pin updated_at back in time to verify a second restart with no streaming rows leaves it untouched.
+    db.prepare('UPDATE project_ask_threads SET updated_at = 2000 WHERE id = ?').run(oldInterrupted.thread.id);
+    again.recoverTaskPlans();
+    expect(again.projectAskThread('g93', oldInterrupted.thread.id)!.updatedAt).toBe(2000);
+    expect(firstUpdatedAt).toBeGreaterThanOrEqual(1000);
+
+    // `trimTaskHistory()` protects active streaming asks past `messagesKept` (500) and prunes finished orphaned asks.
+    const finishedOld = again.createProjectAsk('g93', { question: 'Old finished ask', leadProvider: 'claude', leadName: 'Claude Code' });
+    again.finishProjectAskMessage('g93', finishedOld.thread.id, finishedOld.agentMessageId, { status: 'done', text: 'Done.' });
+    const streamingOld = again.createProjectAsk('g93', {
+      question: 'Still streaming ask',
+      leadProvider: 'claude',
+      leadName: 'Claude Code',
+    });
+    for (let i = 0; i < 505; i++) again.addTaskMessage('g93', { text: `Flood ${i}` });
+    expect(again.projectAskThread('g93', finishedOld.thread.id)).toBeUndefined();
+    expect(again.projectAskThread('g93', streamingOld.thread.id)).toBeDefined();
+
+    // Deleting the group cascades `project_ask_threads` and `project_ask_messages`.
+    again.deleteGroup('g93');
+    expect(db.prepare('SELECT COUNT(*) AS n FROM project_ask_threads WHERE group_id = ?').get('g93')).toEqual({ n: 0 });
+    expect(db.prepare('SELECT COUNT(*) AS n FROM project_ask_messages WHERE group_id = ?').get('g93')).toEqual({ n: 0 });
+  });
+
+  it('migrates schema 93 to 94 adding messages.compaction without disturbing pre-existing rows', () => {
+    db.exec(`${UNDO_SCHEMA_94} PRAGMA user_version = 93;`);
+    const beforeCols = (db.prepare('PRAGMA table_info(messages)').all() as { name: string }[]).map((c) => c.name);
+    expect(beforeCols).not.toContain('compaction');
+
+    db.prepare(
+      `INSERT INTO conversations (id, title, created_at, updated_at, mode, rounds, max_hops, cwd, permission) VALUES ('c93', 'Old chat', 100, 100, 'roundtable', 1, 4, '/tmp', 'read-only')`,
+    ).run();
+    db.prepare(
+      `INSERT INTO messages (id, conversation_id, seq, author_kind, agent_id, agent_name, provider, created_at, status, passed, input_tokens, output_tokens)
+       VALUES ('m_old', 'c93', 0, 'agent', 'a1', 'Claude', 'claude', 100, 'done', 0, 500, 50)`,
+    ).run();
+
+    const upgraded = new Store(reopen());
+    const afterCols = (db.prepare('PRAGMA table_info(messages)').all() as { name: string }[]).map((c) => c.name);
+    expect(afterCols).toContain('compaction');
+    const oldConv = upgraded.get('c93')!;
+    expect(oldConv.messages[0]!.meta?.inputTokens).toBe(500);
+    expect(oldConv.messages[0]!.meta?.compaction).toBeUndefined();
+
+    // New messages persist compaction metrics across database reopen.
+    const compaction = {
+      level: 'medium' as const,
+      llmCalls: 3,
+      compactedBlocks: 2,
+      pointerHits: 1,
+      savedChars: 6_000,
+      requestSavedChars: 12_000,
+      prefixStableTurns: 2,
+      prefixDriftTurns: 0,
+    };
+    const nextMsg: ChatMessage = {
+      id: 'm_new',
+      author: { kind: 'agent', agentId: 'a1' },
+      agentName: 'Claude',
+      provider: 'claude',
+      createdAt: 200,
+      status: 'done',
+      parts: [{ type: 'text', text: 'Compacted reply' }],
+      meta: { round: 2, inputTokens: 1200, outputTokens: 80, compaction },
+    };
+    oldConv.messages.push(nextMsg);
+    upgraded.saveMessage('c93', nextMsg, true);
+    const reloaded = new Store(reopen()).get('c93')!;
+    expect(reloaded.messages[1]!.meta?.compaction).toEqual(compaction);
+  });
+
+  it('repairs pre-merge harness-improvements-v2 databases at schema 102 and intermediate schema 97 without duplicate column errors', () => {
+    // 1. Pre-merge DB at schema 102 (migrations 98..103 present, main's migration 97 missing, 104 not yet run).
+    db.exec(`${UNDO_SCHEMA_104} ALTER TABLE project_ask_messages DROP COLUMN attachments_json; PRAGMA user_version = 102;`);
+    const repaired102 = reopen();
+    expect(Number((repaired102.prepare('PRAGMA user_version').get() as { user_version: number }).user_version)).toBeGreaterThanOrEqual(104);
+    const askCols = (repaired102.prepare("PRAGMA table_info('project_ask_messages')").all() as { name: string }[]).map((c) => c.name);
+    expect(askCols).toContain('attachments_json');
+    expect(askCols).toContain('resumes');
+    expect(askCols).toContain('notices_json');
+    const memCols = (repaired102.prepare("PRAGMA table_info('memories')").all() as { name: string }[]).map((c) => c.name);
+    expect(memCols).toContain('kind');
+
+    // 2. Intermediate pre-merge DB at schema 97 (only migration 98 applied, 97 & 99..104 missing).
+    repaired102.exec(`${UNDO_SCHEMA_99} ALTER TABLE project_ask_messages DROP COLUMN attachments_json; PRAGMA user_version = 97;`);
+    const repaired97 = reopen();
+    expect(Number((repaired97.prepare('PRAGMA user_version').get() as { user_version: number }).user_version)).toBeGreaterThanOrEqual(104);
+    const askCols2 = (repaired97.prepare("PRAGMA table_info('project_ask_messages')").all() as { name: string }[]).map((c) => c.name);
+    expect(askCols2).toContain('attachments_json');
+    expect(askCols2).toContain('notices_json');
+    const memCols2 = (repaired97.prepare("PRAGMA table_info('memories')").all() as { name: string }[]).map((c) => c.name);
+    expect(memCols2).toContain('kind');
+  });
+
+  it('migrates schema 103 to 104 adding resumes, lang, and notices_json columns to workspace_ask, project_ask, and side_follow_up messages', () => {
+    db.exec(`${UNDO_SCHEMA_104} PRAGMA user_version = 103;`);
+    const upgraded = reopen();
+    expect(Number((upgraded.prepare('PRAGMA user_version').get() as { user_version: number }).user_version)).toBeGreaterThanOrEqual(104);
+    for (const table of ['workspace_ask_messages', 'project_ask_messages', 'side_follow_up_messages']) {
+      const cols = (upgraded.prepare(`PRAGMA table_info('${table}')`).all() as { name: string }[]).map((c) => c.name);
+      expect(cols, table).toEqual(expect.arrayContaining(['resumes', 'lang', 'notices_json']));
+    }
+  });
+
+  it('migrates schema 104 to 105 creating proactive_items, proactive_feedback, and proactive_calibration tables', () => {
+    db.exec(`${UNDO_SCHEMA_105} PRAGMA user_version = 104;`);
+    expect(db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'proactive_items'").get()).toBeUndefined();
+    const upgraded = reopen();
+    expect(Number((upgraded.prepare('PRAGMA user_version').get() as { user_version: number }).user_version)).toBeGreaterThanOrEqual(105);
+    for (const table of ['proactive_items', 'proactive_feedback', 'proactive_calibration']) {
+      expect(upgraded.prepare(`SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = '${table}'`).get(), table).toBeDefined();
+    }
+  });
+
+  it('round-trips memory-recalled message parts and sanitizes malformed persisted entries', () => {
+    const store = new Store(db);
+    const conv = { ...sampleConversation(), id: 'c_mem_rec' };
+    store.create(conv);
+    const validMsg: ChatMessage = {
+      id: 'm_rec_1',
+      author: { kind: 'agent', agentId: 'a1' },
+      agentName: 'Claude',
+      provider: 'claude',
+      createdAt: 100,
+      status: 'done',
+      parts: [
+        {
+          type: 'memory-recalled',
+          notes: [
+            { id: 'm_1', text: 'Always test first.', source: 'pinned', scope: 'global', basis: 'user', kind: 'preference' },
+            { id: 'm_2', text: 'Use pnpm here.', source: 'recalled', scope: 'project', cwd: '/repo/app', basis: 'checked', kind: 'fact' },
+          ],
+        },
+        { type: 'text', text: 'Done.' },
+      ],
+    };
+    conv.messages.push(validMsg);
+    store.saveMessage(conv.id, validMsg, true);
+
+    const reloaded = new Store(reopen()).get(conv.id)!;
+    expect(reloaded.messages[0]!.parts[0]).toEqual(validMsg.parts[0]);
+
+    // Corrupt r.data directly with null, missing fields, and unknown enum values — must sanitize cleanly without throwing.
+    db.prepare("UPDATE message_parts SET data = ? WHERE message_id = ? AND type = 'memory-recalled'").run(
+      JSON.stringify({
+        notes: [
+          null,
+          'bad',
+          { id: '', text: 'empty id', source: 'pinned', scope: 'global' },
+          { id: 'm_bad_src', text: 'bad source', source: 'unknown', scope: 'global' },
+          { id: 'm_bad_scope', text: 'bad scope', source: 'pinned', scope: 'mars' },
+          { id: 'm_ok', text: 'Valid with bad enums', source: 'recalled', scope: 'group', groupId: 'g1', basis: 'bogus', kind: 'bogus' },
+        ],
+      }),
+      validMsg.id,
+    );
+    const sanitized = new Store(reopen()).get(conv.id)!.messages[0]!.parts[0];
+    expect(sanitized).toEqual({
+      type: 'memory-recalled',
+      notes: [{ id: 'm_ok', text: 'Valid with bad enums', source: 'recalled', scope: 'group', groupId: 'g1' }],
     });
   });
 });

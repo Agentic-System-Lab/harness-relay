@@ -273,3 +273,216 @@ def portable_swap_outcome(
       SwapRestoredPrevious{}
     case False{} _ _:
       SwapCleanAbort{}
+
+# --- 5. Desktop default working directory resolution (`desktop/src/env.ts`) --
+
+type DefaultFolderSaved is Data:
+  SavedNone{}
+  SavedChats{}
+  SavedHome{}
+
+type DefaultFolderSource is Data:
+  SourceEnv{}
+  SourceChats{}
+  SourceHome{}
+
+type DefaultFolderPersist is Data:
+  PersistNone{}
+  PersistChats{}
+  PersistHome{}
+
+type DefaultFolderDecision is Data:
+  DefaultFolderDec{
+    source: DefaultFolderSource,
+    create_chats_dir: Bool,
+    persist: DefaultFolderPersist
+  }
+
+# Mirrors `resolveDefaultFolder()` in `desktop/src/env.ts`.
+# Explicit `RELAY_DEFAULT_CWD` always wins; saved desktop preference is preserved without recreating
+# directories; existing installs keep home; fresh installs create and persist `~/harnessrelay/chats`.
+def desktop_default_folder(
+  has_env_override: Bool,
+  saved: DefaultFolderSaved,
+  has_existing_data: Bool
+) -> DefaultFolderDecision:
+  match has_env_override saved has_existing_data:
+    case True{} _ _:
+      DefaultFolderDec{SourceEnv{}, False{}, PersistNone{}}
+    case False{} SavedChats{} _:
+      DefaultFolderDec{SourceChats{}, False{}, PersistNone{}}
+    case False{} SavedHome{} _:
+      DefaultFolderDec{SourceHome{}, False{}, PersistNone{}}
+    case False{} SavedNone{} True{}:
+      DefaultFolderDec{SourceHome{}, False{}, PersistHome{}}
+    case False{} SavedNone{} False{}:
+      DefaultFolderDec{SourceChats{}, True{}, PersistChats{}}
+
+# Mirrors `finalizeDefaultFolder()` in `desktop/src/env.ts`.
+# If creating `~/harnessrelay/chats` fails (symlink, file in the way, permission denied),
+# fall back to `SourceHome` and never persist `PersistChats`.
+def desktop_default_folder_outcome(
+  dec: DefaultFolderDecision,
+  create_ok: Bool
+) -> DefaultFolderDecision:
+  match dec create_ok:
+    case DefaultFolderDec{SourceChats{}, True{}, PersistChats{}} False{}:
+      DefaultFolderDec{SourceHome{}, False{}, PersistNone{}}
+    case d _:
+      d
+
+def df_source(d: DefaultFolderDecision) -> DefaultFolderSource:
+  match d:
+    case DefaultFolderDec{s, _, _}:
+      s
+
+def df_create_chats(d: DefaultFolderDecision) -> Bool:
+  match d:
+    case DefaultFolderDec{_, c, _}:
+      c
+
+def df_persist(d: DefaultFolderDecision) -> DefaultFolderPersist:
+  match d:
+    case DefaultFolderDec{_, _, p}:
+      p
+
+# --- 5. GitHub CLI missing / signed-out guidance (`src/web/share.ts`, `GhHelp.tsx`) ---
+
+type GhProblemKind is Data:
+  GhProbMissing{}
+  GhProbSignedOut{}
+
+type GhHelpMode is Data:
+  GhHelpSignedIn{}
+  GhHelpInstallSettings{}
+  GhHelpSignIn{}
+
+type GhHelpDecision is Data:
+  GhHelpDec{
+    mode: GhHelpMode,
+    routes_to_github_settings: Bool,
+    shows_inline_signin: Bool,
+    shows_terminal_login: Bool
+  }
+
+# Mirrors `ghHelpView()` in `src/web/share.ts`.
+# Missing `gh` ALWAYS directs the user to Settings -> Tools -> Common apps -> GitHub
+# (`itemHref('github')`) instead of terminal install/login commands; signed-out `gh` offers
+# inline sign-in plus the terminal fallback; once signed in, all remediation actions clear.
+def gh_help_decision(problem: GhProblemKind, signed_in: Bool) -> GhHelpDecision:
+  match problem signed_in:
+    case _ True{}:
+      GhHelpDec{GhHelpSignedIn{}, False{}, False{}, False{}}
+    case GhProbMissing{} False{}:
+      GhHelpDec{GhHelpInstallSettings{}, True{}, False{}, False{}}
+    case GhProbSignedOut{} False{}:
+      GhHelpDec{GhHelpSignIn{}, False{}, True{}, True{}}
+
+def gh_help_mode(d: GhHelpDecision) -> GhHelpMode:
+  match d:
+    case GhHelpDec{m, _, _, _}:
+      m
+
+def gh_help_routes_to_settings(d: GhHelpDecision) -> Bool:
+  match d:
+    case GhHelpDec{_, r, _, _}:
+      r
+
+def gh_help_shows_signin(d: GhHelpDecision) -> Bool:
+  match d:
+    case GhHelpDec{_, _, s, _}:
+      s
+
+def gh_help_shows_terminal(d: GhHelpDecision) -> Bool:
+  match d:
+    case GhHelpDec{_, _, _, t}:
+      t
+
+def gh_help_shows_signin_or_terminal(d: GhHelpDecision) -> Bool:
+  match d:
+    case GhHelpDec{_, _, s, t}:
+      Bool.or(s, t)
+
+def gh_help_settings_and_terminal_both(d: GhHelpDecision) -> Bool:
+  match d:
+    case GhHelpDec{_, r, _, t}:
+      Bool.and(r, t)
+
+# --- 6. Linux browser installation strategy (`src/server/browser/install.ts`) ---
+
+type LinuxBrowserInstallMode is Data:
+  BrowserModePackage{}
+  BrowserModePortable{}
+  BrowserModeManualPackage{}
+  BrowserModeNone{}
+
+def linux_browser_package_supported(
+  has_pm: Bool,
+  is_ubuntu: Bool,
+  has_systemd: Bool
+) -> Bool:
+  match has_pm is_ubuntu has_systemd:
+    case False{} _ _:
+      False{}
+    case True{} True{} False{}:
+      False{}
+    case True{} _ _:
+      True{}
+
+def linux_browser_mode_from_support(
+  pkg_supported: Bool,
+  has_admin: Bool,
+  has_build: Bool,
+  has_tools: Bool,
+  has_libs: Bool
+) -> LinuxBrowserInstallMode:
+  match pkg_supported has_admin has_build has_tools has_libs:
+    case True{} True{} _ _ _:
+      BrowserModePackage{}
+    case _ _ True{} True{} True{}:
+      BrowserModePortable{}
+    case True{} False{} _ _ _:
+      BrowserModeManualPackage{}
+    case False{} _ _ _ _:
+      BrowserModeNone{}
+
+# Mirrors `linuxBrowserInstallMode()` in `src/shared/installLifecycle.ts`.
+def linux_browser_install_mode(
+  has_pm: Bool,
+  has_admin: Bool,
+  is_ubuntu: Bool,
+  has_systemd: Bool,
+  has_build: Bool,
+  has_tools: Bool,
+  has_libs: Bool
+) -> LinuxBrowserInstallMode:
+  linux_browser_mode_from_support(
+    linux_browser_package_supported(has_pm, is_ubuntu, has_systemd),
+    has_admin,
+    has_build,
+    has_tools,
+    has_libs
+  )
+
+def browser_mode_uses_package(m: LinuxBrowserInstallMode) -> Bool:
+  match m:
+    case BrowserModePackage{}:
+      True{}
+    case BrowserModeManualPackage{}:
+      True{}
+    case _:
+      False{}
+
+def browser_mode_is_portable(m: LinuxBrowserInstallMode) -> Bool:
+  match m:
+    case BrowserModePortable{}:
+      True{}
+    case _:
+      False{}
+
+def browser_mode_is_auto_package(m: LinuxBrowserInstallMode) -> Bool:
+  match m:
+    case BrowserModePackage{}:
+      True{}
+    case _:
+      False{}

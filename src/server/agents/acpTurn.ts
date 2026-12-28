@@ -374,6 +374,15 @@ export function acpPermissionDecision(
       label: t().openRefusedReadOnly(cli),
     };
   }
+  if (permission === 'edit' && (info.anonymous || (info.kind === 'execute' && !info.command))) {
+    return {
+      allow: false,
+      reason:
+        `Not run: "${what}" did not declare enough detail to verify whether it publishes outside this machine. ` +
+        'Include the tool kind and command in the request or leave it for the user to approve.',
+      label: t().grokRefusedPublish,
+    };
+  }
   if (info.command && isPublishCommand(info.command)) {
     return {
       allow: false,
@@ -467,17 +476,19 @@ export function acpMcpServers(servers: McpServerSpec[], caps: AcpAgentCapabiliti
 }
 
 /**
- * Tokens from the prompt's answer (`usage`, or `_meta.usage`; `acpTokens`), and the cost of the last
+ * Tokens from the prompt's answer (`usage`, or `_meta.usage`, or a `session/update` `_meta.usage`
+ * fallback when the prompt response omits `usage`; `acpTokens`), and the cost of the last
  * `usage_update` in USD.
  */
 export function acpUsage(
   result: Record<string, any> | undefined,
   last: AcpUsageUpdate | undefined,
+  metaUsage?: Record<string, any>,
 ): Pick<RunResult, 'costUsd' | 'inputTokens' | 'outputTokens'> {
   const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : undefined);
   const cost = last?.cost;
   return {
-    ...acpTokens(result?.usage ?? result?._meta?.usage),
+    ...acpTokens(result?.usage ?? result?._meta?.usage ?? metaUsage),
     costUsd: cost && (cost.currency ?? 'USD').toUpperCase() === 'USD' ? num(cost.amount) : undefined,
   };
 }
@@ -520,6 +531,7 @@ export function createAcpUpdateHandler(
   let inText = false;
   let lastFailure: { tool: string; reason?: string } | undefined;
   let lastUsage: AcpUsageUpdate | undefined;
+  let lastMetaUsage: Record<string, any> | undefined;
 
   const closeText = () => {
     if (inText) {
@@ -588,6 +600,9 @@ export function createAcpUpdateHandler(
   function handle(u: Record<string, any> | undefined): void {
     if (!u) return;
     note(u);
+    if (u._meta && typeof u._meta.usage === 'object' && u._meta.usage !== null) {
+      lastMetaUsage = u._meta.usage as Record<string, any>;
+    }
     switch (u.sessionUpdate) {
       case 'agent_message_chunk': {
         const text = u.content?.type === undefined || u.content?.type === 'text' ? u.content?.text : undefined;
@@ -666,6 +681,9 @@ export function createAcpUpdateHandler(
     },
     get lastUsage() {
       return lastUsage;
+    },
+    get lastMetaUsage() {
+      return lastMetaUsage;
     },
     note,
     /** What the turn saw of a tool call in its updates (for the permission request about it). */

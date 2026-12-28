@@ -1,10 +1,23 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { createHash, randomUUID } from 'node:crypto';
-import { existsSync, mkdirSync, readdirSync, realpathSync, rmSync, statSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync } from 'node:fs';
+import { homedir } from 'node:os';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
+import { mergeCompactionUsage } from '../shared/compaction';
 import { isDefaultMeetingTitle, isMeetingSummaryRequest, meetingSummaryTitleFrom } from '../shared/meeting';
+import { projectLedgerNeedsReview, splitLedgerBlocks } from '../shared/projectLedger';
+import { RunAdmissionGate, type RunEntryPoint } from '../shared/runAdmission';
 import { taskProgressDone } from '../shared/projectProgress';
+import {
+  projectAskCanEdit,
+  projectAskCanSend,
+  projectAskCommitAllowed,
+  projectAskDeleteAllowed,
+  projectAskHasContent,
+} from '../shared/projectAsk';
+import { workspaceAskCanSend, workspaceAskCommitAllowed, workspaceAskHasContent } from '../shared/workspaceAsk';
+import { sanitizeAskHistory } from './projectAsk';
 import {
   canApplyPlanRecommendation,
   canAutoProceedPlan,
@@ -15,6 +28,12 @@ import {
 import { proactiveDelegatePermission } from '../shared/proactive';
 import type { ProactiveItem } from '../shared/types';
 import type { AppPreviews } from './appPreviews';
+import { claudeProviderSwitch } from './agentEnv';
+import { claudeEndpointUrl, claudeUserSettings } from './agents/claude';
+import { codexFirstPartyOpenAiEligible } from './agents/codex';
+import { GROK_CLI_CHAT_PROXY_UPSTREAM, GROK_XAI_API_UPSTREAM, grokFirstPartyProxyTargets } from './agents/grok';
+import { diffProxyMetrics, proxyRouteEligible, type LlmCostProxy, type ProxyRouteHandle, type ProxyRouteMetrics } from './llmCostProxy';
+import { workspaceHasMinFiles, workspaceIndexGranted } from './workspaceIndex';
 import { conversationHasPreviewCandidate } from './previewObserve';
 import type {
   Suggestion,
@@ -24,6 +43,7 @@ import type {
   BudgetUsage,
   CheckCommand,
   CheckOutcome,
+  CompactionUsage,
   DurableCheckpoint,
   DurableRunOrigin,
   DurableRunRecord,
@@ -85,10 +105,18 @@ import type {
   SecretAsk,
   ShareWorkOptions,
   HandoffBlock,
+  ProjectAskHistoryEntry,
+  ProjectAskStartResponse,
+  ProjectAskStreamEvent,
+  ProjectAskThread,
   ProjectBriefDraft,
   ProjectBriefSynthesis,
   StepsPart,
   TaskUndone,
+  WorkspaceAskHistoryEntry,
+  WorkspaceAskReply,
+  WorkspaceAskStreamEvent,
+  WorkspaceAskThread,
 } from '../shared/types';
 import { titleFrom } from '../shared/conversationTitle';
 import {
@@ -98,6 +126,7 @@ import {
   FIXED_COMMAND_NEWS,
   HANDOFF_LIMITS,
   INTERACTIVE_LIMITS,
+  MAX_CWDS,
   STOP_HELD,
   attachmentLabel,
   applyConvPermissionToAgents,
@@ -107,8 +136,12 @@ import {
   effectiveTurnPermission,
   isAutonomousBudgetRun,
   isEffortAllowed,
+  isSubModelCli,
   isUnattendedRun,
   levelSettings,
+  mayAddAllowRule,
+  mayExplainApproval,
+  mayGrantBlockedFolder,
   memberInheritsConvAllowRules,
   normalizeAutoTeamMemberPermission,
   normalizePlannedMemberPermission,
@@ -128,8 +161,32 @@ import type {
   SideFollowUpKind,
   SideFollowUpMessage,
   SideFollowUpThread,
+  WakeReason,
 } from '../shared/types';
-import { JobManager, JobRefused, defaultJobDeps, jobEventText, jobLine, jobWakesInARow, type Job, type JobPlace } from './jobs';
+import { failureKey, needsOf, QUIET_ORIGINS, QUIET_PARTS, quietOutcome, repeatFailureStep } from '../shared/notify';
+import { buildAttention, type AttentionDigest } from '../shared/attention';
+import type { AlertKind, ConversationSummary } from '../shared/types';
+import {
+  decideTaskWake,
+  formatWakeHeader,
+  mergeWakePayload,
+  reasonsForCauses,
+  TASK_WAKE_RETRY_DELAYS,
+  wakeReasonsOf,
+  type TaskWakeTimerPayload,
+  type WakeCause,
+} from '../shared/taskWake';
+import {
+  JobManager,
+  JobRefused,
+  defaultJobDeps,
+  jobEventText,
+  jobLine,
+  jobWakesInARow,
+  reconcileDetachedJobs,
+  type Job,
+  type JobPlace,
+} from './jobs';
 import { checkProposal, interactiveLine, maskValues, refusedHostsToTell, splitHandoffs, withoutHandoffBlocks } from '../shared/handoffs';
 import { askingReplies, splitAsk } from '../shared/ask';
 import { splitSteps, stepsAnswerText, stepsOfMessage, withoutStepsTail } from '../shared/steps';
@@ -160,6 +217,7 @@ import {
   GIT_MISSING,
   HOOK_PROVIDERS,
   LEAD_SKILL_AGENT_ID,
+  LEDGER_LIMITS,
   leadRecord,
   MEMORY_LIMITS,
   TASK_LIMITS,
@@ -175,8 +233,11 @@ import {
   cwdsOf,
   isCustomAcpProvider,
   isEndpointCli,
+  API_BACKENDS,
+  isApiBackend,
   isOpenProvider,
   parseBackendModel,
+  type ApiBackend,
   pendingPlan,
   permissionAbove,
   planSavable,
@@ -199,6 +260,7 @@ import {
   sideFollowUpSettings,
   sideFollowUpTarget,
 } from '../shared/sideFollowUp';
+import { activeSpeakers, firstDisallowedPausedProvider, memberCanSpeak } from '../shared/memberPause';
 import { AgentRunError, providerPromptLimit, runnerFor, runners, type AgentEvent, type RunResult } from './agents';
 import { promptByteLength, promptContentByteLength } from './promptFit';
 import { appProblems } from './previewTarget';
@@ -206,9 +268,9 @@ import { withSubModelTokens, type SubModelTokens } from './runCode';
 import { emptyStateFolder, removeConversationState } from './agents/open';
 import { stateKeys, type ApprovalRequest, type RunOptions, type SteerTurn } from './agents/types';
 import {
-  GATEWAY_FULL_ACCESS_ONLY,
-  GATEWAY_OVER_HTTP,
-  GATEWAY_SANDBOXED_MCP,
+  isGatewayFullAccessOnly,
+  isGatewayOverHttp,
+  isGatewaySandboxedMcp,
   gatewayToolNamed,
   reservedMcpName,
   type GatewayJobs,
@@ -220,19 +282,26 @@ import type { TraceSink } from './agentsview';
 import { approvalKeys, exactLineRule, isAllowed } from './approvals';
 import { HttpError } from './errors';
 import { AutoGrouper } from './grouping';
-import { LeadDrafts } from './leadDrafts';
+import { draftsDir, LeadDrafts } from './leadDrafts';
 import { projectInputs } from './projectInputs';
-import type { ProjectBriefAlertEvent } from './alerts';
+import type { ProjectBriefAlertEvent, WorkspaceAskAlertEvent } from './alerts';
 import { AdjustmentReviews, type ProposedProjectAdjustments } from './adjustmentReviews';
 import { quiescenceHasSignal } from './projectAdjustments';
 import {
   briefSynthesisCommitAllowed,
   briefSynthesisStartAction,
   buildDiscoveryOpeningMessage,
+  buildDiscoveryPlanFollowUpMessage,
   clarificationTranscript,
   latestCompletedMessageId,
   syncedDiscoveryLeadAgent,
 } from './projectDiscovery';
+import {
+  discoveryCanStartSynthesis,
+  discoveryClarifyAction,
+  hasUserAnsweredDiscoveryLead,
+  projectClarificationBlocksPlan,
+} from '../shared/projectDiscovery';
 import { snippet } from '../shared/notify';
 import { editPlannedThread, needsPlanOpening, planEditable, projectTitleKey, type PlannedThreadEdit } from './projectPlan';
 import { doctorSection, skillSection, type DoctorCli } from './doctor';
@@ -242,7 +311,7 @@ import { assignSkills, leadOnlySkills, skillOf, skillRequestOf, skillsOf, skillT
 import type { SkillInfo } from './tools';
 import { LongTermMemory, memorySeenKey, type MemoryCardRef } from './memory';
 import { Suggestions } from './suggestions';
-import { splitMemory, type MemoryOp } from '../shared/memory';
+import { collectTurnRecalledNotes, mergeRecalledMemoryNotes, splitMemory, type MemoryOp } from '../shared/memory';
 import { mayReviewAgain, reviewStart, unfinishedReview } from '../shared/review';
 import { findThread, splitTask, type TaskOp } from '../shared/task';
 import {
@@ -269,6 +338,13 @@ import {
 } from './taskGroups';
 import { handBackNote, handBackOf, handBackReason, handedBack, pendingJobHandBack, relayMade, withoutHandBack } from '../shared/handBack';
 import { knownSecrets } from './projectSecrets';
+import {
+  extractQueryTokens,
+  sanitizeWorkspaceAskHistory,
+  selectHighlightConversationIds,
+  type WorkspaceProjectBoardStats,
+  type WorkspaceSetupSnapshot,
+} from './workspaceAsk';
 import {
   defaultFixedCommandDeps,
   dropPin,
@@ -325,13 +401,17 @@ import {
   copyShownFiles,
   decodeAttachments,
   imageInputs,
+  projectAskAttachmentsDir,
   removeAttachments,
+  removeProjectAskAttachments,
   removeSideAttachments,
   removeSideGeneratedMedia,
+  removeWorkspaceAskAttachments,
   saveAttachments,
   sideAttachmentsDir,
   sideAttachmentsRoot,
   sideImageInputs,
+  workspaceAskAttachmentsDir,
   writeAttachments,
   writeAttachmentsIn,
   type AttachmentPart,
@@ -347,6 +427,7 @@ import {
 } from './generatedMedia';
 import { mediaRoots, sideFollowUpMediaRoots } from './media';
 import {
+  budgetedPinnedNotes,
   buildBriefing,
   buildSideFollowUpBriefing,
   buildSideFollowUpPrompt,
@@ -370,11 +451,14 @@ import {
 } from './prompt';
 import {
   DURABLE_LIMITS,
+  askRetryAllowed,
+  backgroundResumeStep,
   cutOffKind,
   designOf,
   makeUpStep,
   eventSignalAttempts,
   pauseReminderSends,
+  makeUpTimerStillClaimed,
   recoveryStep as durableRecoveryStep,
   heldForUser as holdsForUser,
   signalRetryDelayMs,
@@ -396,9 +480,9 @@ import {
 } from '../shared/durable';
 import { compactFreshHistory, compactHistoryToBytes } from './continueAsNew';
 import { withOutputActivity } from './process';
-import { limitRetryTime, StartClaims, type TimerOptions } from './durableRuns';
+import { limitRetryTime, StartClaims, type TimerClaimToken, type TimerOptions } from './durableRuns';
 import { TurnHeartbeat } from './heartbeat';
-import { endpointModel } from './backends';
+import { API_BACKEND_UPSTREAM, endpointModel } from './backends';
 import { checkModel } from './modelCheck';
 import {
   COOLDOWN_MS,
@@ -425,15 +509,20 @@ import {
   type FirstQuestionExample,
 } from './decisionModel';
 import {
+  APPROVAL_EXPLAINER_BRIEFING,
+  APPROVAL_EXPLAIN_SCHEMA,
   APPROVAL_REVIEWER_BRIEFING,
   APPROVAL_REVIEW_LIMITS,
   APPROVAL_SCHEMA,
   NoDecision,
+  buildApprovalExplainPrompt,
   buildApprovalPrompt,
   neverReviewed,
   nothingToReview,
+  parseApprovalExplainReply,
   parseApprovalReply,
   reviewKey,
+  type ApprovalExplainVerdict,
   type ApprovalVerdict,
 } from './approvalReview';
 import {
@@ -477,7 +566,8 @@ import {
   type CheckCommandPlace,
 } from './checkCommands';
 import { privateRoots } from './agents/open';
-import { agentProtectedReads, protectedReads } from './protect';
+import { agentProtectedReads, copilotPolicyCwdDir, isOutsideRel, protectedReads, relaySandboxDirs } from './protect';
+import { questionDir } from './cliSubModel';
 import {
   importChatFiles,
   type ChatFileImport,
@@ -492,7 +582,7 @@ import {
 } from './projectFolders';
 import { redactKeyFormats, redactValues } from './redact';
 import { DATA_DIR, OPEN_HOMES_DIR, type SettingsStore } from './settings';
-import type { SendingHold, Store, StoredProjectPlan, TaskRequest } from './store';
+import type { SendingHold, Store, StoredProjectPlan, TaskRequest, ThreadRuntimeSummary } from './store';
 import {
   applyOnto,
   applyPatch,
@@ -524,12 +614,153 @@ import {
 } from './workspace';
 import { currentLang, isBranchTitle, isDefaultTitle, runForAgent, t, withLang } from './i18n';
 import { foldCase, sameFolder, validateAgents, validateSettings } from './validate';
-import { agentFolderOptions, relayFolderRefusal } from './protect';
+import { agentFolderOptions, relayFolderRefusal, tempFolders } from './protect';
 import { scheduleTime } from './scheduler';
 import { guardByName, realPath, scanGuard, writeGuard, type WriteGuard } from './writeGuard';
 import { costOf, coverAll, protectedPathsMax, unseen, type Unseen } from './treeScan';
 import { turnHooks, type TurnHooks } from './hooks';
 import type { MeetingService } from './meetings';
+
+/** Sensitive directory names never offered as one-click blocked-folder grants. */
+const BLOCKED_FOLDER_DENY_NAMES = new Set([
+  '.git',
+  '.ssh',
+  '.gnupg',
+  '.aws',
+  '.kube',
+  '.docker',
+  '.config',
+  '.claude',
+  '.codex',
+  '.grok',
+  '.gemini',
+  '.copilot',
+  '.cursor',
+  '.agents',
+  '.opencode',
+  '.goose',
+  '.cline',
+  '.openhands',
+  '.pi',
+]);
+
+/** Top-level OS subtrees never offered as one-click blocked-folder grants (blocks descendants too). */
+const BLOCKED_FOLDER_SYSTEM_TREES = new Set([
+  '/etc',
+  '/private/etc',
+  '/usr',
+  '/bin',
+  '/sbin',
+  '/root',
+  '/boot',
+  '/run',
+  '/System',
+  '/Library',
+  '/Applications',
+  '/proc',
+  '/sys',
+  '/dev',
+]);
+
+/** Exact OS root paths never offered as grants (without blocking temp folders inside `/private/var/folders`). */
+const BLOCKED_FOLDER_EXACT_ROOTS = new Set(['/var', '/private/var']);
+
+/** Windows OS / user-profile trees never offered as one-click blocked-folder grants. */
+function windowsBlockedTrees(): string[] {
+  if (process.platform !== 'win32') return [];
+  return [
+    process.env.SystemRoot || 'C:\\Windows',
+    process.env.ProgramFiles || 'C:\\Program Files',
+    process.env['ProgramFiles(x86)'] || 'C:\\Program Files (x86)',
+    process.env.ProgramData || 'C:\\ProgramData',
+    process.env.APPDATA,
+    process.env.LOCALAPPDATA,
+  ].filter((p): p is string => Boolean(p && p.trim()));
+}
+
+/**
+ * Resolves a sandbox-blocked path into a safe, existing directory candidate that may be added to
+ * `conv.settings.extraCwds` instead of running outside the sandbox. Returns undefined whenever the
+ * path is missing, already covered by or enclosing `cwds`, a filesystem/temp/OS root, a sensitive
+ * dot-folder, refused by `relayFolderRefusal()`, or overlapping any protected path.
+ */
+export function resolveBlockedFolderCandidate(
+  blockedPath: string | undefined,
+  cwds: readonly string[],
+  protectedList: readonly string[],
+  refusalFn: (dir: string) => string | undefined,
+): string | undefined {
+  const raw = blockedPath?.trim();
+  if (!raw || !isAbsolute(raw)) return undefined;
+  // Reject raw paths targeting sensitive dot-directories or OS/home trees before any parent fallback,
+  // so a non-existent sensitive path (e.g. ~/.local on Windows or a missing .ssh folder) never degrades
+  // into granting its parent directory (such as homedir() or a sibling project).
+  const rawResolved = resolve(raw);
+  const rawFolded = foldCase(rawResolved);
+  const rawSegments = rawResolved.split(/[\\/]+/).filter(Boolean);
+  if (rawSegments.some((seg) => BLOCKED_FOLDER_DENY_NAMES.has(seg.toLowerCase()))) return undefined;
+  const sysTrees = [...BLOCKED_FOLDER_SYSTEM_TREES, ...windowsBlockedTrees()];
+  const homeSensitives = [join(homedir(), 'Library'), join(homedir(), '.local')];
+  for (const tree of [...sysTrees, ...homeSensitives]) {
+    for (const base of [tree, realPath(tree)]) {
+      if (!isOutsideRel(relative(foldCase(base), rawFolded))) return undefined;
+    }
+  }
+  let target: string | undefined;
+  try {
+    if (statSync(raw).isDirectory()) target = raw;
+  } catch {
+    // Non-existent path: try its parent directory below.
+  }
+  if (!target) {
+    const parent = dirname(raw);
+    if (!parent || parent === raw) return undefined;
+    try {
+      if (statSync(parent).isDirectory()) target = parent;
+    } catch {
+      return undefined;
+    }
+  }
+  if (!target) return undefined;
+  const canonical = realPath(target);
+  const canFolded = foldCase(canonical);
+  // Never grant a filesystem root (e.g. `/` or `C:\`) or the user's home directory itself.
+  if (dirname(canonical) === canonical) return undefined;
+  if (sameFolder(canonical, realPath(homedir()))) return undefined;
+  // Never grant a shared temp root, top-level OS directory, ~/Library, ~/.local, or Windows OS/AppData trees.
+  if (tempFolders().some((tf) => sameFolder(canonical, tf))) return undefined;
+  for (const exactRoot of BLOCKED_FOLDER_EXACT_ROOTS) {
+    if (sameFolder(canonical, exactRoot)) return undefined;
+  }
+  for (const sysTree of sysTrees) {
+    if (!isOutsideRel(relative(foldCase(realPath(sysTree)), canFolded))) return undefined;
+  }
+  for (const homeSensitive of homeSensitives) {
+    if (!isOutsideRel(relative(foldCase(realPath(homeSensitive)), canFolded))) return undefined;
+  }
+  // Never grant a path inside sensitive dot-directories (.git, .ssh, .aws, agent configs, etc.).
+  const segments = canonical.split(/[\\/]+/).filter(Boolean);
+  if (segments.some((seg) => BLOCKED_FOLDER_DENY_NAMES.has(seg.toLowerCase()))) return undefined;
+  // Reject both paths already covered by `cwds` AND ancestors enclosing any `cwd` (which would widen to sibling projects).
+  if (
+    cwds.some((c) => {
+      const rc = foldCase(realPath(c));
+      return !isOutsideRel(relative(rc, canFolded)) || !isOutsideRel(relative(canFolded, rc));
+    })
+  )
+    return undefined;
+  // Must pass Relay/home/agent-config folder protection.
+  if (refusalFn(canonical) !== undefined) return undefined;
+  // Must not lie inside OR enclose any protected path (DATA_DIR, ~/.claude, sign-in homes, sandbox run dirs).
+  for (const prot of protectedList) {
+    if (!prot) continue;
+    const rp = foldCase(realPath(prot));
+    if (!isOutsideRel(relative(rp, canFolded)) || !isOutsideRel(relative(canFolded, rp))) {
+      return undefined;
+    }
+  }
+  return canonical;
+}
 
 /** Folders as the user knows them: relative to the first of `bases` that holds each, else as they are. */
 export function shownIn(paths: readonly string[], bases: readonly string[]): string[] {
@@ -817,6 +1048,19 @@ interface Run {
   meetingPromptedSeq?: number;
   /** The run's record (`durable_runs`, `DurableRunStore`): what a restart carries on, and its log. */
   durableRunId: string;
+  /** Durable run origin (`DurableRunOrigin`), used by RFC-002 `<wake>` headers and RFC-003 `quietOutcome()`. */
+  origin: DurableRunOrigin;
+  /** Structured wake reasons for system-triggered runs (`<wake reasons="..."/>`). */
+  wakeReasons?: WakeReason[];
+  /**
+   * Whether a real user request initiated this run (persisted in `DurableCheckpoint.userRequested`;
+   * undefined on pre-RFC-003 checkpoints fails closed to `true` so it is never silenced).
+   */
+  userRequested?: boolean;
+  /** Conversation need at run start (`needsOf(summary)`), used by `quietOutcome()` to detect new needs. */
+  needAtStart?: AlertKind;
+  /** Index in `conv.messages` where this run's agent replies begin (`conv.messages.slice(replyStart)`). */
+  replyStart: number;
   /** The signal that started it (`durable_signals`): settled, or tried again, once the run ends. */
   signalId?: string;
   /**
@@ -825,6 +1069,8 @@ interface Run {
    * keeps running out wakes a member once.
    */
   madeUp?: boolean;
+  /** Precomputed schedule written atomically into the initial durable checkpoint in `createRun()`. */
+  precomputedSchedule?: Schedule;
 }
 
 /** A member's running turn that can take a message now (steering). */
@@ -856,7 +1102,7 @@ interface StartOptions {
    * Carry on a run Harness Relay stopping cut off: its record (carried on already: `DurableRunStore.carryOn()`), where
    * its turns stood, and who speaks now (`resumeInterrupted()`).
    */
-  restart?: { runId: string; record: RunResume; schedule: Schedule; cutOff: string[] };
+  restart?: { runId: string; record: RunResume; schedule: Schedule; cutOff: string[]; userRequested?: boolean };
   openingSource?: ChatMessage['openingSource'];
   followUp?: FollowUpSource;
   /** The skill the user picked for this message (`/name`), kept on it: it goes to that member alone (`only`). */
@@ -922,6 +1168,8 @@ interface StartOptions {
   taskWake?: ChatMessage['taskWake'];
   /** The user's message carries structured values submitted from an interactive `ui` card (`answerUi`). */
   uiReply?: ChatMessage['uiReply'];
+  /** Posted from a handoff/command card (`answerCard`): excluded from "Approve for me" user-words evidence. */
+  cardAnswer?: true;
   /** The lead agent designs the team for the conversation's schedule, and nobody answers (`designForSchedule`). */
   designSchedule?: boolean;
   checkPlan?: ChatMessage;
@@ -934,17 +1182,27 @@ interface StartOptions {
   signalId?: string;
   /** What started it, when the options alone do not say (`DurableRunOrigin`). */
   origin?: DurableRunOrigin;
+  /** Structured wake reasons from `requestTaskWake()` (RFC-002). */
+  wakeReasons?: readonly WakeReason[];
+  /** Current retry attempt when re-trying a transient `startInBackground()` failure for `project_wake`. */
+  wakeRetryAttempt?: number;
+  /** Explicitly carried `userRequested` provenance (e.g. via `answerNext`). */
+  userRequested?: boolean;
   /**
    * A member's turn taken again once its plan's usage limit reset (`makeUpTurn()`, `Run.madeUp`), with the message its
    * failed reply answered (`question`, none when it answered none): the run posts nothing of its own, so it answers that
    * one, never the chat's newest message guessed in its place.
    */
-  madeUp?: { question: string | undefined };
+  madeUp?: {
+    question: string | undefined;
+    /** Each member it takes again, by its claimed timer token: one whose timer is cancelled meanwhile takes no turn. */
+    takes?: { timerId: string; generation: number; agentId: string; agentName: string; messageId: string | undefined; tries: number }[];
+  };
   /**
    * The timers whose handler starts this run (`handleDurableTimer()`): claimed until its record exists, which fires them
    * (`createRun()`), so Harness Relay stopping before then leaves them to fire again.
    */
-  claims?: readonly string[];
+  claims?: readonly TimerClaimToken[];
   /**
    * The automation whose run this carries on, where no message of it starts this one (`Run.unattended`): a turn put
    * off in an automation's run is taken again as that run would have taken it.
@@ -1573,9 +1831,9 @@ function questionOf(m: ChatMessage): string {
   return textOf(m) + (files.length ? `\n\n(Attached files: ${files.join(', ')})` : '');
 }
 
-/** Whether the agent said or did anything in its reply yet: Harness Relay's own notes (`notice`) are not its words. */
+/** Whether the agent said or did anything in its reply yet: Harness Relay's own notes (`notice`) and input context (`memory-recalled`) are not its words. */
 function agentSaid(msg: ChatMessage): boolean {
-  return msg.parts.some((p) => p.type !== 'notice');
+  return msg.parts.some((p) => p.type !== 'notice' && p.type !== 'memory-recalled');
 }
 
 /**
@@ -1804,6 +2062,10 @@ const SHARED_FILES_LISTED = 50;
  */
 export class Orchestrator {
   private runs = new Map<string, Run>();
+  /** Global run concurrency admission gate with human-wait seat yielding (P2 B12). */
+  readonly admission = new RunAdmissionGate();
+  /** Conversations in the post-run cleanup window (`afterRunEnd` + `trace`) after `runs.delete`, kept pinned in `Store.cache`. */
+  private finishing = new Set<string>();
   /**
    * A member's turn moved to another account of its CLI (`moveTo`), by conversation and member: its next turns start
    * there while its own account's model is passed over, in the session they have there, rather than a fresh one each.
@@ -1819,6 +2081,40 @@ export class Orchestrator {
    */
   private reserved = new Map<string, Promise<void>>();
   /** Runs started without waiting for them (`startInBackground()`), until each is set up or fails. */
+  private wakeTimers = new Map<string, NodeJS.Timeout>();
+  /** In-process fast-wake timer for `task_wake` coalescing/deferral; `durable_timers` remains the source of truth. */
+  private armSoon(dedupeKey: string, wakeAt: number): void {
+    const prev = this.wakeTimers.get(dedupeKey);
+    if (prev) clearTimeout(prev);
+    if (this.closing) return;
+    const now = this.clock();
+    const delay = Math.max(1, Math.min(2_147_000_000, wakeAt - now));
+    const handle = setTimeout(() => {
+      this.wakeTimers.delete(dedupeKey);
+      if (this.closing) return;
+      const tNow = this.clock();
+      const pending = this.store.durable.timerByKey(dedupeKey);
+      if (!pending || pending.status !== 'pending') return;
+      if (pending.wakeAt > tNow) {
+        this.armSoon(dedupeKey, pending.wakeAt);
+        return;
+      }
+      const claimed = this.store.durable.claimTimer(pending.id, tNow);
+      if (claimed) void this.handleDurableTimer(claimed);
+    }, delay);
+    handle.unref?.();
+    this.wakeTimers.set(dedupeKey, handle);
+  }
+
+  private clearWakeTimers(): void {
+    for (const handle of this.wakeTimers.values()) clearTimeout(handle);
+    this.wakeTimers.clear();
+    if (this.detachedJobPoll) {
+      clearInterval(this.detachedJobPoll);
+      this.detachedJobPoll = undefined;
+    }
+  }
+
   private starting = new Map<string, Promise<void>>();
   /**
    * Conversations whose run is being set up, by what holds each meanwhile (a message sent then waits in the queue):
@@ -1856,7 +2152,14 @@ export class Orchestrator {
    */
   private approvals = new Map<
     string,
-    { convId: string; reviewing?: boolean; resolve: (a: ApprovalAnswer & { expired?: boolean; unattended?: boolean }) => void }
+    {
+      convId: string;
+      reviewing?: boolean;
+      done: boolean;
+      resolve: (a: ApprovalAnswer & { expired?: boolean; unattended?: boolean }) => void;
+      explain?: () => void;
+      grantFolder?: () => string;
+    }
   >();
   /** Hand-overs of the chat's browser waiting for the user or in their hands (`browser_hand_over`), by card id: their conversation. */
   private handovers = new Map<string, string>();
@@ -1878,11 +2181,85 @@ export class Orchestrator {
   private revisions = new Map<string, Set<{ abort: AbortController; done: Promise<unknown> }>>();
   /** Branches being made, by the conversation they come from: deleting it, and shutdown, wait for them. */
   private branching = new Map<string, Set<Promise<Conversation>>>();
+  /** Active agent turns, so pausing a member aborts only its own in-flight turn without stopping teammates. */
+  private activeTurns = new Set<{ provider: Provider; abort: AbortController }>();
   /** Active isolated side follow-up turns, keyed by `${convId}\0${threadId}`. */
   private sideFollowUpRuns = new Map<
     string,
-    { convId: string; threadId: string; messageId: string; abort: AbortController; done: Promise<void> }
+    {
+      convId: string;
+      threadId: string;
+      messageId: string;
+      provider: Provider;
+      abort: AbortController;
+      done: Promise<void>;
+      userStopped: boolean;
+      finalizeMedia?: () => void;
+      persistAborted: () => void;
+    }
   >();
+  /** User-stopped side follow-up turns still tearing down their CLI process (awaited by `sideFollowUpsSettled()`). */
+  private stoppingSideFollowUps = new Set<Promise<void>>();
+
+  private isPaused(p: Provider): boolean {
+    return this.settings.isProviderPaused(p);
+  }
+
+  private pausedLabel(p: Provider): string {
+    return providerLabel(p, this.settings.customAcp.list());
+  }
+
+  /**
+   * Called when the user pauses a member in Settings → Members: aborts any in-flight turn or side
+   * follow-up running on that provider and cancels pending usage-reset make-up timers for it,
+   * leaving teammates and all saved credentials/sessions untouched.
+   */
+  pauseProvider(p: Provider): void {
+    for (const turn of this.activeTurns) {
+      if (turn.provider === p) turn.abort.abort();
+    }
+    for (const side of this.sideFollowUpRuns.values()) {
+      if (side.provider === p) side.abort.abort();
+    }
+    for (const summary of this.store.list(() => false)) {
+      const usageTimers = this.store.durable.liveTimers(summary.id).filter((timer) => timer.kind === 'usage_reset');
+      if (!usageTimers.length) continue;
+      const conv = this.store.get(summary.id);
+      if (!conv) continue;
+      for (const timer of usageTimers) {
+        const agentId = typeof timer.payload.agentId === 'string' ? timer.payload.agentId : undefined;
+        const provider =
+          (typeof timer.payload.provider === 'string' ? (timer.payload.provider as Provider) : undefined) ??
+          (agentId ? this.agentById(conv, agentId)?.provider : undefined);
+        if (provider === p) {
+          this.store.durable.cancelTimer(timer.id);
+          const msg = conv.messages.find((m) => m.id === timer.payload.messageId);
+          if (msg) this.clearLimitRetry(conv, msg);
+        }
+      }
+    }
+  }
+
+  /**
+   * Runs a provider CLI call with an extra `AbortController` registered in `activeTurns`, so pausing
+   * that provider in Settings immediately aborts in-flight lead operations (design, review, revision)
+   * and model checks without affecting other providers.
+   */
+  private async withProviderAbort<T>(
+    provider: Provider,
+    parent: AbortSignal,
+    fn: (signal: AbortSignal, pauseAbort: AbortController) => Promise<T>,
+  ): Promise<T> {
+    const pauseAbort = new AbortController();
+    const active = { provider, abort: pauseAbort };
+    this.activeTurns.add(active);
+    if (this.isPaused(provider)) pauseAbort.abort();
+    try {
+      return await fn(AbortSignal.any([parent, pauseAbort.signal]), pauseAbort);
+    } finally {
+      this.activeTurns.delete(active);
+    }
+  }
   /**
    * Each conversation's latest note of its schedule's skipped times (`noteSkipped()`): the note; the
    * schedule as the scheduler left it, which any save of the user's (and switching it off or on, and
@@ -2002,6 +2379,12 @@ export class Orchestrator {
   /** Harness Relay's own tools (`gateway.ts`), when the server runs them, and their outbox. */
   gateway?: ToolGateway;
   outbox?: Outbox;
+  /** Optional Phase 2 loopback LLM compaction proxy (controlled live by `SettingsStore.costOptimization()`). */
+  costProxy?: LlmCostProxy;
+  private readonly costProxyRoutes = new Map<
+    string,
+    { handle: ProxyRouteHandle; sessionId?: string; level: 'light' | 'medium' | 'heavy' }
+  >();
   /** Told when a conversation is deleted (its browser closes, and its profile goes). */
   onDelete?: (convId: string) => void;
   /** New suggestions to explore (waiting, or explored without asking): the push notifications. */
@@ -2010,11 +2393,23 @@ export class Orchestrator {
   onProjectAdjustments?: (proposed: ProposedProjectAdjustments) => void;
   /** Background project brief synthesis finished or failed: the push notifications. */
   onProjectBrief?: (ev: ProjectBriefAlertEvent) => void;
+  /** Background global Ask-the-Lead finished or failed: the push notifications. */
+  onWorkspaceAsk?: (ev: WorkspaceAskAlertEvent) => void;
+  /** Optional voice-input status supplier for restarted background global Ask-the-Lead runs. */
+  voiceStatus?: () => { mode: 'local' | 'cloud'; ready: boolean };
   /** An automation still waits for the user's answer, a while after it asked (`pause_reminder`): reminded by a notification. */
   onReminder?: (convId: string) => void;
   /** In-flight background project brief synthesis jobs, keyed by discovery conversation id. */
   private briefSyntheses = new Map<string, { groupId: string; abort: AbortController }>();
   private briefSynthesisJobs = new Set<Promise<void>>();
+  /** In-flight background Ask-the-Project Q&A runs, keyed by `project_ask_threads.id`. */
+  private projectAsks = new Map<string, { groupId: string; messageId: string; abort: AbortController; streamingText: string }>();
+  private projectAskJobs = new Set<Promise<void>>();
+  private projectAskListeners = new Map<string, Set<{ onEvent: (ev: ProjectAskStreamEvent) => void; onClose?: () => void }>>();
+  /** In-flight background global Ask-the-Lead run (single-flight), with live partial answer buffer. */
+  private workspaceAskRun?: { messageId: string; abort: AbortController; streamingText: string };
+  private workspaceAskJobs = new Set<Promise<void>>();
+  private workspaceAskListeners = new Set<(ev: WorkspaceAskStreamEvent) => void>();
 
   private readonly planner: PlannerSource;
   private readonly hasPlanner: boolean;
@@ -2049,6 +2444,22 @@ export class Orchestrator {
       (p, chosen, account) => this.modelFor(p, chosen, account),
       undefined,
       (p, model, chosen, account) => this.effortFor(p, model, chosen, account),
+      {
+        catalogOf: (p, account) => this.catalogOf(p, account),
+        accountsOf: (p) => this.accountsOf(p),
+        placeOf: (p, model) => this.placeOf(p, model),
+        cooling: (p, a) => this.cooling(p, a),
+        passOver: (p, a, kind) => this.passOver(p, a, kind),
+        passedOverKeys: () => this.passedOverKeys(),
+        retryWaitMs: (n) => this.retryWaitMs(n),
+        withProviderAbort: (p, signal, fn) => this.withProviderAbort(p, signal ?? new AbortController().signal, fn),
+        onAuthExpired: (p, account, detail) => {
+          const id = this.settings.resolveAccount(p, account);
+          this.authAlerts.recordFailure(p, id, detail, false);
+        },
+        onAuthSucceeded: (p, account) => this.clearAuthExpired(p, account, 'turn_succeeded'),
+        clock: () => this.clock(),
+      },
     );
     this.adjustments = new AdjustmentReviews(store, this.drafts, {
       unavailable: (id) => {
@@ -2056,12 +2467,15 @@ export class Orchestrator {
         if (this.deletingProjects.has(id)) return new HttpError(409, t().projectPlanChanged);
         return undefined;
       },
+      clarificationPending: (id) => this.projectClarificationPending(id),
       create: (id, threads) => this.plannedChats(id, threads),
       open: (group, id, message) => this.openPlannedChat(group, id, message, true),
       wake: (convId) => {
         this.wakeThread(convId);
       },
       proposed: (proposal) => this.onProjectAdjustments?.(proposal),
+      maxDepends: () => this.settings.limits().projectMaxDependsOn,
+      timeoutMs: () => this.settings.limits().turnTimeoutMinutes * 60_000,
     });
     this.memory = new LongTermMemory(store, settings, {
       cardChanged: (note, status) => this.updateMemoryCard(note, status),
@@ -2075,10 +2489,50 @@ export class Orchestrator {
       effortFor: (p, model, chosen, account) => this.effortFor(p, model, chosen, account),
     });
     this.useJobs(new JobManager({ ...defaultJobDeps(), limits: () => this.settings.limits() }));
-    store.recoverTaskPlans();
+    this.jobs.onPersist = (rec) => this.store.saveBackgroundJob(rec);
+    this.jobs.onStatusChange = (id, status, exitCode, endedAt) => this.store.updateBackgroundJobStatus(id, status, exitCode, endedAt);
+    store.recoverTaskPlans({ deferResumable: true });
     for (const id of store.pendingGoalReviews()) this.adjustments.changedGoal(id);
     this.syncDiscoveryLeads();
     this.unsubscribeLead = settings.onLeadChange?.(() => this.syncDiscoveryLeads());
+    this.store.setPinCheck((id) => this.isPinned(id));
+  }
+
+  /** Whether `convId` has any live in-memory orchestrator/SSE holder and must stay resident in `Store.cache`. */
+  isPinned(convId: string): boolean {
+    if (
+      this.runs.has(convId) ||
+      this.finishing.has(convId) ||
+      this.reserved.has(convId) ||
+      this.starting.has(convId) ||
+      this.claims.has(convId) ||
+      this.designing.has(convId) ||
+      this.reviewing.has(convId) ||
+      this.reviewOnly.has(convId) ||
+      this.deleting.has(convId) ||
+      this.checking.has(convId) ||
+      this.sendingFound.has(convId) ||
+      this.opening.has(convId) ||
+      this.folderHolds.has(convId) ||
+      this.preparingTracking.has(convId) ||
+      this.heldFolders.has(convId) ||
+      this.filesHolds.has(convId) ||
+      this.steering.has(convId) ||
+      this.revisions.has(convId) ||
+      this.branching.has(convId) ||
+      this.briefSyntheses.has(convId) ||
+      this.hub.hasSubscribers(convId)
+    ) {
+      return true;
+    }
+    for (const sh of this.sharing) if (sh.convId === convId) return true;
+    for (const a of this.approvals.values()) if (a.convId === convId) return true;
+    for (const c of this.handovers.values()) if (c === convId) return true;
+    for (const s of this.sideFollowUpRuns.values()) if (s.convId === convId) return true;
+    for (const r of this.commandRuns.values()) if (r.convId === convId) return true;
+    for (const i of this.interactive.values()) if (i.convId === convId) return true;
+    if (this.jobs?.running(convId).length) return true;
+    return false;
   }
 
   /** The background jobs' manager (one with stand-ins, in tests): its cards and ends come here. */
@@ -2331,6 +2785,12 @@ export class Orchestrator {
       this.stops.delete(convId);
       this.stopRequests.delete(convId);
       for (const key of this.secretsAnswered) if (key.startsWith(`${convId}\n`)) this.secretsAnswered.delete(key);
+      for (const [key, entry] of this.costProxyRoutes) {
+        if (key.startsWith(`${convId}\0`)) {
+          entry.handle.close();
+          this.costProxyRoutes.delete(key);
+        }
+      }
       this.onDelete?.(convId);
     } finally {
       this.deleting.delete(convId);
@@ -2350,6 +2810,9 @@ export class Orchestrator {
       this.grouper.settled(),
       this.drafts.settled(),
       this.adjustments.settled(),
+      this.briefSynthesesSettled(),
+      this.projectAsksSettled(),
+      this.workspaceAsksSettled(),
       this.memory.settled(),
       this.suggestions.settled(),
     ]);
@@ -2713,7 +3176,7 @@ export class Orchestrator {
     const act = this.userAct(convId, false);
     if (!this.outdated(convId, act)) {
       try {
-        await this.send(convId, text, undefined, false, undefined, { by: act });
+        await this.send(convId, text, undefined, false, undefined, { by: act, cardAnswer: true });
         return true;
       } catch (err) {
         if (!(err instanceof HttpError)) throw err;
@@ -2725,7 +3188,7 @@ export class Orchestrator {
     const conv = this.store.get(convId);
     if (!conv) return false;
     try {
-      this.enqueue(conv, text, undefined, { act: this.outdated(convId, act) ? undefined : act });
+      this.enqueue(conv, text, undefined, { act: this.outdated(convId, act) ? undefined : act, cardAnswer: true });
       return true;
     } catch {
       /* the queue is full: the card says what was decided */
@@ -3147,7 +3610,10 @@ export class Orchestrator {
         job.automation || job.unattended
           ? { unattended: job.automation ?? conv.id, ...(job.unattended ? { refuseApprovals: true } : {}) }
           : undefined;
-      if (jobEndChecksTask(replying, this.jobs.running(conv.id).length, false)) this.taskRunEnded(conv, jobUnattended);
+      if (jobEndChecksTask(replying, this.jobs.running(conv.id).length, false)) {
+        // RFC-002 F3(a): silent job end checks pending cross-thread wakes (still respects Stop gate in wakeThread).
+        if (!this.requestTaskWake(conv.id, { kind: 'busy-end' })) this.taskRunEnded(conv, jobUnattended);
+      }
       return;
     }
     const limit = this.jobs.limits.jobWakesInARow;
@@ -3236,7 +3702,7 @@ export class Orchestrator {
    * The `queue_retry` timer fired: the job's wake held in the queue goes now (`retryJobWake()`), or is looked at again
    * later, or given up. Whether a run starts, taking over `claims`.
    */
-  private jobWakeDue(conv: Conversation, tries: number, claims?: readonly string[]): boolean {
+  private jobWakeDue(conv: Conversation, tries: number, claims?: readonly TimerClaimToken[]): boolean {
     if (!conv.queue?.some((m) => m.eventSource === 'job')) return false;
     if (this.mayStart(conv)) return this.startNext(conv, undefined, claims);
     if (tries < DURABLE_LIMITS.queueRetries) this.retryJobWake(conv.id, tries + 1);
@@ -3796,7 +4262,45 @@ export class Orchestrator {
     provenance?: { permission?: Permission; unattended?: string; refuseApprovals?: boolean },
   ): Promise<{ shares: string[]; undone: TaskUndone[] }> {
     const none = { shares: [], undone: [] };
-    if (!this.store.taskGroupOf(conv.id)) return none;
+    const taskGroup = this.store.taskGroupOf(conv.id);
+    if (!taskGroup) return none;
+    // P1 B1: extract `<ledger category="...">` blocks from finished agent replies; ALWAYS enters `pending` (A6).
+    if (finished) {
+      const ledgerNow = Date.now();
+      let remainingLedgerRoom = Math.max(0, LEDGER_LIMITS.maxEntriesPerProject - this.store.projectLedger(taskGroup.id).length);
+      let insertedLedger = 0;
+      for (let i = from; i < msg.parts.length; i++) {
+        const part = msg.parts[i]!;
+        if (part.type !== 'text') continue;
+        const lSplit = splitLedgerBlocks(part.text);
+        if (!lSplit.ops.length) continue;
+        for (const lop of lSplit.ops) {
+          if (remainingLedgerRoom <= 0) break;
+          this.store.saveProjectLedgerEntry({
+            id: `pl_${randomUUID().replace(/-/g, '').slice(0, 10)}`,
+            groupId: taskGroup.id,
+            category: lop.category,
+            text: lop.text,
+            state: projectLedgerNeedsReview('agent') ? 'pending' : 'active',
+            author: { kind: 'agent', name: agent.name, provider: agent.provider },
+            conversationId: conv.id,
+            messageId: msg.id,
+            createdAt: ledgerNow,
+            updatedAt: ledgerNow,
+          });
+          remainingLedgerRoom--;
+          insertedLedger++;
+        }
+        if (lSplit.text) part.text = lSplit.text;
+        else {
+          msg.parts.splice(i, 1);
+          i--;
+        }
+      }
+      if (insertedLedger > 0) {
+        this.hub.emitGlobal({ type: 'board_changed', groupId: taskGroup.id, at: ledgerNow });
+      }
+    }
     const ops: TaskOp[] = [];
     const splits: { part: Extract<MessagePart, { type: 'text' }>; text: string }[] = [];
     for (let i = from; i < msg.parts.length; i++) {
@@ -3811,7 +4315,18 @@ export class Orchestrator {
     // A share is done once the reply's other blocks are (`shareFromReply()`): what changed, said once, however many.
     const shares = finished ? ops.flatMap((op) => (op.kind === 'share' ? [op.text] : [])) : [];
     const known = await this.threadSecrets(conv, agent);
-    const done = applyTaskOps(this.store, conv, agent, ops, Date.now(), known, msg.id, finished, provenance);
+    const done = applyTaskOps(
+      this.store,
+      conv,
+      agent,
+      ops,
+      Date.now(),
+      known,
+      msg.id,
+      finished,
+      provenance,
+      this.settings.limits().projectMaxCards,
+    );
     // Out of the text once applied: should that throw, they are still there, for the turn's failure to find and tell.
     for (const { part, text } of splits) {
       if (text) part.text = text;
@@ -3872,7 +4387,10 @@ export class Orchestrator {
     return {
       type: 'notice',
       text: t().taskUndone(agent.name, untold.length),
-      forAgent: undoneNote(untold, { shares: sharesWithProject(this.store, conv, agent) }),
+      forAgent: undoneNote(untold, {
+        shares: sharesWithProject(this.store, conv, agent),
+        maxCards: this.settings.limits().projectMaxCards,
+      }),
     };
   }
 
@@ -4159,12 +4677,33 @@ export class Orchestrator {
   /** The user's answer to an approval request shown in the chat. */
   answerApproval(convId: string, approvalId: string, answer: ApprovalAnswer): void {
     const pending = this.approvals.get(approvalId);
-    if (!pending || pending.convId !== convId) throw new HttpError(404, t().approvalNotFound);
+    if (!pending || pending.convId !== convId || pending.done) throw new HttpError(404, t().approvalNotFound);
+    if (answer.grantFolder) {
+      if (!pending.grantFolder) throw new HttpError(409, t().approvalGrantFolderUnavailable);
+      const folder = pending.grantFolder();
+      pending.resolve({
+        allow: false,
+        grantFolder: true,
+        note: `The user declined running outside the sandbox and instead added ${folder} to this conversation's allowed folders. Your current turn's sandbox cannot see the new folder yet; do not retry outside the sandbox — briefly tell the user you can now work with ${folder} on the next turn.`,
+      });
+      return;
+    }
     pending.resolve({
       allow: Boolean(answer.allow),
       always: Boolean(answer.always),
       note: answer.note ? String(answer.note).slice(0, 2000) : undefined,
     });
+  }
+
+  /**
+   * Starts an on-demand plain-language explanation of a pending approval request using the read-only
+   * lead member. Never approves or executes the request; idempotent while already explaining or done.
+   */
+  explainApproval(convId: string, approvalId: string): void {
+    const pending = this.approvals.get(approvalId);
+    if (!pending || pending.convId !== convId || pending.done) throw new HttpError(404, t().approvalNotFound);
+    if (!pending.explain) throw new HttpError(400, t().approvalExplainUnsupported);
+    pending.explain();
   }
 
   /**
@@ -4196,7 +4735,13 @@ export class Orchestrator {
     const verdict = this.reviewApproval(conv, agent, req, dirs, signal, msg, readRoot).then((v): ApprovalReview => {
       if ('failed' in v) return { status: 'failed', reason: v.failed };
       if (v.approve && key !== undefined) (run.reviewed ??= new Map()).set(key, v.reason);
-      return { status: v.approve ? 'approved' : 'flagged', ...(v.reason ? { reason: v.reason } : {}) };
+      return {
+        status: v.approve ? 'approved' : 'flagged',
+        ...(v.reason ? { reason: v.reason } : {}),
+        ...(!v.approve && v.summary ? { summary: v.summary } : {}),
+        ...(!v.approve && v.risk ? { risk: v.risk } : {}),
+        ...(!v.approve && v.suggestion ? { suggestion: v.suggestion } : {}),
+      };
     });
     return { first: { status: 'reviewing' }, verdict, stop: () => stop.abort() };
   }
@@ -4282,7 +4827,11 @@ export class Orchestrator {
     } catch {
       return { failed: timeout.aborted && !signal.aborted ? t().approvalReviewTimeout : t().approvalReviewFailed('stopped') };
     }
-    const lead = this.settings.lead;
+    const lead = this.settings.leadFor('approve');
+    if (this.isPaused(lead.provider)) {
+      release();
+      return { failed: t().leadPaused(this.pausedLabel(lead.provider)) };
+    }
     try {
       let reply = '';
       const leadModel = await this.modelFor(lead.provider, lead.model, lead.account);
@@ -4324,6 +4873,115 @@ export class Orchestrator {
   }
 
   /**
+   * Read-only, toolless lead-agent explanation of a pending approval request for non-technical users.
+   * Mirrors `reviewApproval()`'s isolation and concurrency slot, and NEVER approves or modifies anything.
+   */
+  private async runApprovalExplain(
+    conv: Conversation,
+    agent: AgentConfig,
+    req: ApprovalRequest,
+    dirs: string[],
+    signal: AbortSignal,
+    readRoot?: string,
+  ): Promise<ApprovalExplainVerdict | { failed: string }> {
+    const timeout = AbortSignal.timeout(APPROVAL_REVIEW_LIMITS.timeoutMs);
+    const both = AbortSignal.any([signal, timeout]);
+    const group = this.store.taskGroupOf(conv.id);
+    const input = {
+      request: req,
+      messages: conv.messages,
+      agent: { name: agent.name, provider: agent.provider },
+      permission: effectiveMemberPermission(conv.settings.permission, agent.permission),
+      cwds: dirs,
+      ...(group ? { project: { name: group.name, goal: group.task.goal, ...(readRoot ? { root: readRoot } : {}) } } : {}),
+    };
+    let release: () => void;
+    try {
+      release = await this.reviewSlot(both);
+    } catch {
+      return { failed: timeout.aborted && !signal.aborted ? t().approvalExplainTimeout : t().approvalExplainFailed('stopped') };
+    }
+    const lead = this.settings.leadFor('approve');
+    if (this.isPaused(lead.provider)) {
+      release();
+      return { failed: t().leadPaused(this.pausedLabel(lead.provider)) };
+    }
+    const own = questionDir(draftsDir());
+    const toolless = isSubModelCli(lead.provider);
+    try {
+      let reply = '';
+      const leadModel = await this.modelFor(lead.provider, lead.model, lead.account);
+      const leadEffort = await this.effortFor(lead.provider, leadModel, lead.effort, lead.account);
+      const leadRunner = runnerFor(lead.provider, this.settings.customAcp);
+      if (!leadRunner) throw new AgentRunError(t().unknownProvider(lead.provider));
+      const result = await leadRunner.run({
+        bin: this.settings.bin(lead.provider),
+        env: this.settings.env(lead.provider, lead.account),
+        backends: this.settings.backendsFor(lead.provider),
+        ...this.settings.leadRunNative(lead, 'approve'),
+        sandboxTerminal: this.settings.sandboxTerminal(lead.provider),
+        prompt: buildApprovalExplainPrompt(input),
+        systemPrompt: APPROVAL_EXPLAINER_BRIEFING,
+        ...(toolless ? { toolless: true } : { outputSchema: APPROVAL_EXPLAIN_SCHEMA }),
+        cwd: own.cwd,
+        permission: 'read-only',
+        timeoutMs: this.settings.limits().turnTimeoutMinutes * 60_000,
+        model: leadModel,
+        effort: leadEffort,
+        signal: both,
+        onEvent: (e) => {
+          if (e.type === 'text') reply += e.text;
+          else if (e.type === 'text_end') reply += '\n';
+        },
+      });
+      if (both.aborted) throw new Error('stopped');
+      if (result.sessionId) this.linkSession(conv, lead.provider, result.sessionId);
+      return parseApprovalExplainReply(reply, result.structured);
+    } catch (err) {
+      if (!signal.aborted) console.warn('[orchestrator] approval explain failed:', (err as Error).message);
+      if (timeout.aborted && !signal.aborted) return { failed: t().approvalExplainTimeout };
+      if (err instanceof NoDecision) return { failed: t().approvalExplainNoReply };
+      return { failed: t().approvalExplainFailed((err as Error).message.trim().slice(0, 300)) };
+    } finally {
+      own.remove();
+      release();
+    }
+  }
+
+  /**
+   * Computes a safe blocked-folder grant candidate for an outside-sandbox approval request, applying
+   * `mayGrantBlockedFolder()` and full path/protection validation. Called both when creating the card
+   * and again when the user clicks "Add folder & stay protected".
+   */
+  private blockedFolderForGrant(
+    conv: Conversation,
+    run: Run,
+    agent: AgentConfig,
+    req: ApprovalRequest,
+    unattendedRun: boolean,
+  ): string | undefined {
+    const effPerm = effectiveMemberPermission(conv.settings.permission, agent.permission);
+    const isProjectFolder = Boolean(this.store.taskGroupOf(conv.id)?.task.root);
+    const currentCwds = cwdsOf(conv.settings);
+    const candidate = resolveBlockedFolderCandidate(
+      req.blockedPath,
+      currentCwds,
+      [DATA_DIR, ...agentProtectedReads(), ...relaySandboxDirs(), copilotPolicyCwdDir(), ...this.settings.signInHomes()],
+      (dir) => relayFolderRefusal({ permission: 'edit', cwd: dir }, agentFolderOptions(this.settings)),
+    );
+    const allowed = mayGrantBlockedFolder({
+      outsideSandbox: Boolean(req.outsideSandbox),
+      effectivePermission: effPerm,
+      unattended: unattendedRun,
+      forcedReadOnly: Boolean(run.forcedReadOnly),
+      isProjectFolder,
+      folderSafe: candidate !== undefined,
+      underLimit: currentCwds.length < MAX_CWDS,
+    });
+    return allowed ? candidate : undefined;
+  }
+
+  /**
    * Post a user message (or, with empty text, let the team continue) and start the team's turn.
    *
    * While the team replies (or its run is being set up, or the lead agent's team design waits for
@@ -4347,6 +5005,7 @@ export class Orchestrator {
       only,
       soleMember,
       uiReply,
+      cardAnswer,
       refuseApprovals,
       unattended,
       projectOpening,
@@ -4367,6 +5026,7 @@ export class Orchestrator {
       only?: AgentConfig[];
       soleMember?: AgentConfig;
       uiReply?: ChatMessage['uiReply'];
+      cardAnswer?: true;
       refuseApprovals?: boolean;
       unattended?: string;
       /** True only for user-approved project plan/adjustment openings (`openPlannedChat()`). */
@@ -4520,6 +5180,32 @@ export class Orchestrator {
       // The user pressed Stop while this was handled (a second one after Stop-and-send, say): refused, for them to do
       // again, as anything of theirs so outdated is (`refuseOutdated()`).
       this.refuseOutdated(conv.id, act);
+      // Refuse interactive sends that target only paused members (or when every member of a manual team is paused)
+      // so the user keeps their draft and gets a clear explanation instead of spawning a paused CLI.
+      if (picked && this.isPaused(picked.agent.provider)) {
+        throw new HttpError(409, t().memberPausedTurn(this.pausedLabel(picked.agent.provider)));
+      }
+      if (source && this.isPaused(source.agent.provider)) {
+        throw new HttpError(409, t().memberPausedTurn(this.pausedLabel(source.agent.provider)));
+      }
+      if (soleMember && this.isPaused(soleMember.provider)) {
+        throw new HttpError(409, t().memberPausedTurn(this.pausedLabel(soleMember.provider)));
+      }
+      if (only?.length && activeSpeakers(only, (p) => this.isPaused(p)).length === 0) {
+        throw new HttpError(409, only.length === 1 ? t().memberPausedTurn(this.pausedLabel(only[0]!.provider)) : t().allMembersPaused);
+      }
+      if (!picked && !uses && !source && !soleMember && !only?.length && conv.agents.length > 0) {
+        const mentioned = text ? parseMentions(text, conv.agents) : [];
+        if (mentioned.length > 0 || !conv.settings.autoTeam || Boolean(conv.pause)) {
+          const targets = mentioned.length ? mentioned : conv.agents;
+          if (activeSpeakers(targets, (p) => this.isPaused(p)).length === 0) {
+            throw new HttpError(
+              409,
+              targets.length === 1 ? t().memberPausedTurn(this.pausedLabel(targets[0]!.provider)) : t().allMembersPaused,
+            );
+          }
+        }
+      }
       const files = saveAttachments(conv.id, uploads);
       try {
         await this.start(conv, text, {
@@ -4540,6 +5226,7 @@ export class Orchestrator {
           ...(content ? { question: 'new' as const } : {}),
           ...(answers ? { answers } : {}),
           ...(uiReply ? { uiReply } : {}),
+          ...(cardAnswer ? { cardAnswer: true } : {}),
           ...(source ? { followUp: source } : {}),
         });
       } catch (err) {
@@ -4843,6 +5530,15 @@ export class Orchestrator {
       const coming = conv.agents.length === 0 && (this.designing.has(convId) || Boolean(pendingPlan(conv.messages)));
       return { result: coming ? 'busy' : 'skipped', reason: t().scheduleNoTeam };
     }
+    // Skip before running fixed commands, consuming held events, or creating empty newChat threads if every
+    // speaker (or the lead for lead-only built-in skills) is currently paused in Settings → Members.
+    if (leadOnlySkills(s.skills)) {
+      if (this.isPaused(this.settings.lead.provider)) {
+        return { result: 'skipped', reason: t().leadPaused(this.pausedLabel(this.settings.lead.provider)) };
+      }
+    } else if (conv.agents.length > 0 && activeSpeakers(conv.agents, (p) => this.isPaused(p)).length === 0) {
+      return { result: 'skipped', reason: t().allMembersPaused };
+    }
     // A schedule that tracks a goal: its runs are followed (`TrackedRun`). Only a time the scheduler sends
     // (`retries`) is tried again: not Run now, nor a webhook's call, whose body a retry would not have.
     const tracking = s.goal
@@ -4929,6 +5625,8 @@ export class Orchestrator {
         : u;
     });
     const members = uses.map((u) => (u.unused || !u.agentId ? undefined : this.agentById(conv, u.agentId)));
+    const pausedMember = members.find((m) => m && this.isPaused(m.provider));
+    if (pausedMember) return { result: 'skipped', reason: t().memberPausedTurn(this.pausedLabel(pausedMember.provider)) };
     const offered = await Promise.all(uses.map((u, i) => (members[i] ? this.offers(conv.settings, members[i], u) : false)));
     const lacking = uses.filter((_, i) => !offered[i]).map((u) => `/${u.name}`);
     if (lacking.length) return { result: 'failed', reason: t().scheduleSkillGone(lacking.join(', ')) };
@@ -4980,7 +5678,7 @@ export class Orchestrator {
     const plan = conv.messages.findLast((m) => m.plan?.forSchedule && m.plan.status === 'ready' && m.plan.confirmedAt)?.plan;
     const reqs = requested.map((r): SkillRequest => {
       if (r.agentId || !r.provider) return r;
-      if (r.source === 'builtin' && r.provider === this.settings.lead.provider) {
+      if (r.source === 'builtin' && r.provider === this.settings.leadFor('doctor').provider) {
         return { name: r.name, source: 'builtin', agentId: LEAD_SKILL_AGENT_ID };
       }
       const [use] = assignSkills([{ name: r.name, source: r.source, provider: r.provider }], conv.agents, plan?.skills);
@@ -5182,10 +5880,13 @@ export class Orchestrator {
     if (run.stopped) return { result: 'skipped', reason: t().handoffs.commandStopped(cmd.name) };
     switch (run.status) {
       case 'passed':
+        // Reset repeat-failure dedupe on command recovery.
+        this.store.saveAlertDedupe(now.id, 'command', undefined);
         // It ended with 0, but the sandbox refused it hosts: what it was to do may not have been done.
         if (refusedHostsToTell(run).length) this.systemNote(now, t().handoffs.scheduleRunNote(cmd.name, run));
         return { result: 'ran' };
       case 'news':
+        this.store.saveAlertDedupe(now.id, 'command', undefined);
         this.systemNote(now, t().handoffs.scheduleRunNote(cmd.name, run));
         this.onCommandOnly?.({
           convId: now.id,
@@ -5209,13 +5910,22 @@ export class Orchestrator {
       default: {
         const line = t().handoffs.runLine(run);
         this.systemNote(now, t().handoffs.scheduleRunNote(cmd.name, run));
-        this.onCommandOnly?.({
-          convId: now.id,
-          convTitle: now.title,
-          status: 'failed',
-          commandName: cmd.name,
-          detail: line,
-        });
+        let shouldAlert = true;
+        if (this.settings.quietRuns) {
+          const key = failureKey({ channel: 'command', source: cmd.name, text: line });
+          const step = repeatFailureStep(this.store.alertDedupe(now.id, 'command'), key, this.clock());
+          this.store.saveAlertDedupe(now.id, 'command', step.next);
+          shouldAlert = step.alert;
+        }
+        if (shouldAlert) {
+          this.onCommandOnly?.({
+            convId: now.id,
+            convTitle: now.title,
+            status: 'failed',
+            commandName: cmd.name,
+            detail: line,
+          });
+        }
         return { result: 'failed', reason: line, noted: true };
       }
     }
@@ -6078,6 +6788,7 @@ export class Orchestrator {
     this.dropProjectPlan(id);
     this.adjustments.cancel(id);
     this.clearProjectBriefSyntheses(id, { includeRunning: true });
+    this.cancelProjectAsks(id);
   }
 
   /** Group deletion awaits each chat's cleanup. A stale board cannot launch more chats during those waits. */
@@ -6097,20 +6808,56 @@ export class Orchestrator {
    * proposed for the user's review on its board, or, with `auto`, its chats started at once
    * (`startPlannedThreads()`). A failure is kept too, with why. A plan already under way is stopped first.
    */
-  planProject(groupId: string, mode: 'review' | 'auto', request = ''): void {
+  /**
+   * Whether `groupId` is waiting for the user to answer the lead member's questions in a
+   * requirements-clarification (`discovery`) chat before task planning is allowed.
+   * Mirrors `project_clarification_blocks_plan` in `bend/projects.bend`.
+   */
+  projectClarificationPending(groupId: string): boolean {
+    const group = this.store.getGroup(groupId);
+    if (!group?.task) return false;
+    const threads = this.store.taskThreads(groupId);
+    const hasExecTasks = threads.some((th) => th.role !== 'discovery');
+    const discoveryThreads = threads.filter((th) => th.role === 'discovery');
+    const hasDiscovery = discoveryThreads.length > 0;
+    const startClarify = group.task.start === 'clarify';
+    if (hasExecTasks || (!startClarify && !hasDiscovery)) return false;
+    const anyDiscoveryAnswered = discoveryThreads.some((th) => {
+      const conv = this.store.get(th.id);
+      return conv ? hasUserAnsweredDiscoveryLead(conv.messages) : false;
+    });
+    return projectClarificationBlocksPlan({ startClarify, hasExecTasks, hasDiscovery, anyDiscoveryAnswered });
+  }
+
+  planProject(
+    groupId: string,
+    mode: 'review' | 'auto',
+    request = '',
+    resumeOpts?: { version: string; resumes: number; lang?: Lang },
+  ): void {
     if (this.closing) throw new HttpError(503, t().shuttingDown);
     if (this.startingPlans.has(groupId) || this.deletingProjects.has(groupId)) throw new HttpError(409, t().projectPlanStarting);
     const group = this.store.getGroup(groupId);
     if (!group?.task) throw new HttpError(404, t().groupNotFound);
+    if (this.projectClarificationPending(groupId)) throw new HttpError(409, t().projectClarificationNeedsAnswer);
     // A project that already has conversations never auto-starts new tasks without user review (`effective_project_start`).
     const effectiveMode: 'review' | 'auto' = mode === 'auto' && this.store.taskThreads(groupId).length > 0 ? 'review' : mode;
     this.planning.get(groupId)?.abort();
     const abort = new AbortController();
     this.planning.set(groupId, abort);
-    const version = randomUUID();
-    this.store.setTaskPlan(groupId, { state: 'planning', mode: effectiveMode, version, at: Date.now() });
+    const version = resumeOpts?.version ?? randomUUID();
+    const lang = resumeOpts?.lang ?? currentLang();
+    this.store.setTaskPlan(groupId, {
+      state: 'planning',
+      mode: effectiveMode,
+      version,
+      at: Date.now(),
+      ...(request ? { planRequest: request } : {}),
+      resumes: resumeOpts?.resumes ?? 0,
+      lang,
+    });
     const mine = () => this.planning.get(groupId) === abort;
-    void (async () => {
+    void withLang(lang, async () => {
       try {
         const plan = await this.drafts.project({ groupId, name: group.name, goal: group.task!.goal, request }, abort.signal);
         if (!mine() || !this.store.getGroup(groupId)?.task) return;
@@ -6134,7 +6881,7 @@ export class Orchestrator {
       } finally {
         if (mine()) this.planning.delete(groupId);
       }
-    })();
+    });
   }
 
   /** Sets a project's plan aside: stops it while it is being made, and forgets it. */
@@ -6147,8 +6894,11 @@ export class Orchestrator {
   }
 
   /**
-   * Starts a read-only 1-on-1 requirements-clarification chat with the configured lead member inside a project
-   * (`start: 'clarify'`, or pivoting from a proposed PlanCard's assumptions and open questions).
+   * Starts (or continues an existing) read-only 1-on-1 requirements-clarification chat with the configured lead
+   * member inside a project (`start: 'clarify'`, or pivoting from a proposed PlanCard's assumptions and open questions).
+   * A project never spawns a duplicate discovery chat when one already exists: re-clarifying from a proposed plan
+   * returns the existing discovery chat and, when the plan carries direction/assumptions/open questions, posts a
+   * seeded follow-up message there to continue the same conversation.
    */
   async startProjectClarification(groupId: string, options: { fromPlan?: boolean } = {}): Promise<Conversation> {
     if (this.closing) throw new HttpError(503, t().shuttingDown);
@@ -6156,11 +6906,49 @@ export class Orchestrator {
     const group = this.store.getGroup(groupId);
     if (!group?.task) throw new HttpError(404, t().groupNotFound);
     const existing = this.store.taskThreads(groupId);
+    const existingDiscovery = [...existing]
+      .reverse()
+      .map((th) => (th.role === 'discovery' ? this.store.get(th.id) : undefined))
+      .find((conv): conv is Conversation => Boolean(conv && !this.deleting.has(conv.id)));
+    const plan = options.fromPlan ? this.store.taskPlan(groupId) : undefined;
+    const hasPlanContext = Boolean(plan && (plan.direction || plan.assumptions?.length || plan.openQuestions?.length));
+    const action = discoveryClarifyAction({
+      hasExistingDiscovery: Boolean(existingDiscovery),
+      fromPlan: Boolean(options.fromPlan),
+      hasPlanContext,
+    });
+    if (action !== 'create-new' && existingDiscovery) {
+      this.syncDiscoveryLead(existingDiscovery);
+      if (action === 'reuse-follow-up' && plan) {
+        const targetProvider = existingDiscovery.agents[0]?.provider ?? this.settings.lead.provider;
+        if (this.isPaused(targetProvider)) {
+          throw new HttpError(409, t().leadPaused(this.pausedLabel(targetProvider)));
+        }
+        this.cancelBriefSynthesisForConversation(existingDiscovery.id);
+        const followUp = buildDiscoveryPlanFollowUpMessage({ plan, lang: currentLang() });
+        await this.send(existingDiscovery.id, followUp, undefined, false, undefined, {
+          followUp: 'team',
+          openingSource: 'project',
+        });
+      } else if (options.fromPlan) {
+        this.cancelBriefSynthesisForConversation(existingDiscovery.id);
+      }
+      if (options.fromPlan) {
+        const hasExecTasks = this.store.taskThreads(groupId).some((th) => th.role !== 'discovery');
+        if (!hasExecTasks && !this.startingPlans.has(groupId) && !this.store.storedTaskPlan(groupId)?.launch) {
+          this.dropProjectPlan(groupId);
+        }
+      }
+      return this.store.get(existingDiscovery.id) ?? existingDiscovery;
+    }
     const used = new Set(existing.map((th) => projectTitleKey(th.title)));
     const baseTitle = t().projectDiscoveryTitle;
     let title = baseTitle;
     for (let n = 2; used.has(projectTitleKey(title)); n++) title = `${baseTitle} ${n}`;
     const lead = this.settings.lead;
+    if (this.isPaused(lead.provider)) {
+      throw new HttpError(409, t().leadPaused(this.pausedLabel(lead.provider)));
+    }
     const member: AgentConfig = {
       id: randomUUID(),
       name: t().leadSkillName,
@@ -6212,6 +7000,12 @@ export class Orchestrator {
       // Mark the auto-seeded opening with `openingSource: 'project'` so Relay-generated text and any
       // lead-authored plan direction/assumptions/openQuestions stay `OriginSuggested{}` (never trusted as user words).
       await this.send(chat.id, opening, undefined, false, undefined, { followUp: 'team', openingSource: 'project' });
+      // Opening clarification before execution tasks exist aborts any in-flight plan and clears any stale
+      // unreserved plan so the board shows the clarification banner and cannot re-plan/start before the user answers.
+      const hasExecTasks = this.store.taskThreads(groupId).some((th) => th.role !== 'discovery');
+      if (!hasExecTasks && !this.startingPlans.has(groupId) && !this.store.storedTaskPlan(groupId)?.launch) {
+        this.dropProjectPlan(groupId);
+      }
     } catch (err) {
       if (!this.runs.has(chat.id)) this.store.delete(chat.id);
       throw err;
@@ -6249,7 +7043,11 @@ export class Orchestrator {
    * or failed so the user can leave the screen and jump straight back into `ProjectBriefDialog`.
    * Never writes the project goal or `project-brief.md`; only the user's explicit save does.
    */
-  async startProjectBriefSynthesis(groupId: string, convId: string, options: { force?: boolean } = {}): Promise<ProjectBriefSynthesis> {
+  async startProjectBriefSynthesis(
+    groupId: string,
+    convId: string,
+    options: { force?: boolean; resume?: { version: string; resumes: number; lang?: Lang } } = {},
+  ): Promise<ProjectBriefSynthesis> {
     if (this.closing) throw new HttpError(503, t().shuttingDown);
     if (this.deletingProjects.has(groupId)) throw new HttpError(409, t().projectPlanStarting);
     const group = this.store.getGroup(groupId);
@@ -6257,12 +7055,20 @@ export class Orchestrator {
     const conv = this.store.get(convId);
     if (!conv || this.deleting.has(convId)) throw new HttpError(404, t().conversationNotFound);
     if (this.store.groupOf(convId) !== groupId) throw new HttpError(400, t().projectBriefWrongGroup);
-    const force = options.force === true;
+    const force = options.force === true || Boolean(options.resume);
+    const answered = hasUserAnsweredDiscoveryLead(conv.messages);
     const existing = this.store.briefSynthesis(convId);
-    if (briefSynthesisStartAction(existing, force) === 'reuse' && this.briefSyntheses.has(convId)) {
+    if (
+      conv.taskRole === 'discovery' &&
+      answered &&
+      briefSynthesisStartAction(existing, force) === 'reuse' &&
+      this.briefSyntheses.has(convId)
+    ) {
       return existing!;
     }
     if (this.isRunning(convId)) throw new HttpError(409, t().busy);
+    if (conv.taskRole !== 'discovery') throw new HttpError(400, t().projectBriefNotDiscovery);
+    if (!discoveryCanStartSynthesis(true, false, answered)) throw new HttpError(409, t().projectClarificationNeedsAnswer);
     const known = await this.threadSecrets(conv);
     if (group.task.root && !cwdsOf(conv.settings).includes(group.task.root)) {
       known.push(...(await knownSecrets({ folders: [group.task.root], env: {}, saved: [] })));
@@ -6274,11 +7080,19 @@ export class Orchestrator {
     const latestConv = this.store.get(convId);
     if (!latestConv || this.deleting.has(convId)) throw new HttpError(404, t().conversationNotFound);
     if (this.store.groupOf(convId) !== groupId) throw new HttpError(400, t().projectBriefWrongGroup);
+    const latestAnswered = hasUserAnsweredDiscoveryLead(latestConv.messages);
     const afterAwait = this.store.briefSynthesis(convId);
-    if (briefSynthesisStartAction(afterAwait, force) === 'reuse' && this.briefSyntheses.has(convId)) {
+    if (
+      latestConv.taskRole === 'discovery' &&
+      latestAnswered &&
+      briefSynthesisStartAction(afterAwait, force) === 'reuse' &&
+      this.briefSyntheses.has(convId)
+    ) {
       return afterAwait!;
     }
     if (this.isRunning(convId)) throw new HttpError(409, t().busy);
+    if (latestConv.taskRole !== 'discovery') throw new HttpError(400, t().projectBriefNotDiscovery);
+    if (!discoveryCanStartSynthesis(true, false, latestAnswered)) throw new HttpError(409, t().projectClarificationNeedsAnswer);
     const transcript = clarificationTranscript(latestConv.messages, undefined, known);
     if (!transcript.length) throw new HttpError(400, t().projectBriefEmpty);
 
@@ -6286,7 +7100,8 @@ export class Orchestrator {
     this.briefSyntheses.get(convId)?.abort.abort();
     const controller = new AbortController();
     this.briefSyntheses.set(convId, { groupId, abort: controller });
-    const version = randomUUID();
+    const version = options.resume?.version ?? randomUUID();
+    const lang = options.resume?.lang ?? currentLang();
     const synthesis: ProjectBriefSynthesis = {
       version,
       groupId,
@@ -6295,7 +7110,11 @@ export class Orchestrator {
       ...(sourceMessageId ? { sourceMessageId } : {}),
       at: Date.now(),
     };
-    this.store.setBriefSynthesis(convId, synthesis);
+    this.store.setBriefSynthesis(convId, {
+      ...synthesis,
+      resumes: options.resume?.resumes ?? 0,
+      lang,
+    });
     this.store.readBriefNotifications(convId);
     this.emitConversation(latestConv);
 
@@ -6310,84 +7129,89 @@ export class Orchestrator {
         Boolean(this.store.getGroup(groupId)?.task),
       );
 
-    const job = this.drafts
-      .projectBrief({ groupId, conversationId: convId, name: latestGroup.name, goal: latestGroup.task.goal, transcript }, controller.signal)
-      .then((draft) => {
-        if (!mine()) return;
-        const grp = this.store.getGroup(groupId);
-        if (!grp?.task) return;
-        const ready: ProjectBriefSynthesis = {
-          version,
-          groupId,
-          conversationId: convId,
-          state: 'ready',
-          draft,
-          ...(sourceMessageId ? { sourceMessageId } : {}),
-          at: Date.now(),
-        };
-        this.store.setBriefSynthesis(convId, ready);
-        this.store.readBriefNotifications(convId);
-        const detail = snippet(draft.summary || draft.goal);
-        const kept = this.store.addNotification({
-          id: randomUUID(),
-          conversationId: convId,
-          kind: 'brief',
-          ...(detail ? { text: detail } : {}),
-          createdAt: Date.now(),
-        });
-        const updatedConv = this.store.get(convId);
-        if (updatedConv) this.emitConversation(updatedConv);
-        if (kept) {
-          this.onProjectBrief?.({
-            groupId,
-            groupName: grp.name,
-            conversationId: convId,
+    const job = withLang(lang, () =>
+      this.drafts
+        .projectBrief(
+          { groupId, conversationId: convId, name: latestGroup.name, goal: latestGroup.task!.goal, transcript },
+          controller.signal,
+        )
+        .then((draft) => {
+          if (!mine()) return;
+          const grp = this.store.getGroup(groupId);
+          if (!grp?.task) return;
+          const ready: ProjectBriefSynthesis = {
             version,
+            groupId,
+            conversationId: convId,
+            state: 'ready',
+            draft,
+            ...(sourceMessageId ? { sourceMessageId } : {}),
+            at: Date.now(),
+          };
+          this.store.setBriefSynthesis(convId, ready);
+          this.store.readBriefNotifications(convId);
+          const detail = snippet(draft.summary || draft.goal);
+          const kept = this.store.addNotification({
+            id: randomUUID(),
+            conversationId: convId,
             kind: 'brief',
-            ...(detail ? { detail } : {}),
+            ...(detail ? { text: detail } : {}),
+            createdAt: Date.now(),
           });
-        }
-      })
-      .catch((err: Error) => {
-        if (!mine()) return;
-        const grp = this.store.getGroup(groupId);
-        if (!grp?.task) return;
-        const failed: ProjectBriefSynthesis = {
-          version,
-          groupId,
-          conversationId: convId,
-          state: 'failed',
-          error: err.message,
-          ...(sourceMessageId ? { sourceMessageId } : {}),
-          at: Date.now(),
-        };
-        this.store.setBriefSynthesis(convId, failed);
-        this.store.readBriefNotifications(convId);
-        const detail = snippet(err.message);
-        const kept = this.store.addNotification({
-          id: randomUUID(),
-          conversationId: convId,
-          kind: 'briefError',
-          ...(detail ? { text: detail } : {}),
-          createdAt: Date.now(),
-        });
-        const updatedConv = this.store.get(convId);
-        if (updatedConv) this.emitConversation(updatedConv);
-        if (kept) {
-          this.onProjectBrief?.({
-            groupId,
-            groupName: grp.name,
-            conversationId: convId,
+          const updatedConv = this.store.get(convId);
+          if (updatedConv) this.emitConversation(updatedConv);
+          if (kept) {
+            this.onProjectBrief?.({
+              groupId,
+              groupName: grp.name,
+              conversationId: convId,
+              version,
+              kind: 'brief',
+              ...(detail ? { detail } : {}),
+            });
+          }
+        })
+        .catch((err: Error) => {
+          if (!mine()) return;
+          const grp = this.store.getGroup(groupId);
+          if (!grp?.task) return;
+          const failed: ProjectBriefSynthesis = {
             version,
+            groupId,
+            conversationId: convId,
+            state: 'failed',
+            error: err.message,
+            ...(sourceMessageId ? { sourceMessageId } : {}),
+            at: Date.now(),
+          };
+          this.store.setBriefSynthesis(convId, failed);
+          this.store.readBriefNotifications(convId);
+          const detail = snippet(err.message);
+          const kept = this.store.addNotification({
+            id: randomUUID(),
+            conversationId: convId,
             kind: 'briefError',
-            ...(detail ? { detail } : {}),
+            ...(detail ? { text: detail } : {}),
+            createdAt: Date.now(),
           });
-        }
-      })
-      .finally(() => {
-        this.briefSynthesisJobs.delete(job);
-        if (this.briefSyntheses.get(convId)?.abort === controller) this.briefSyntheses.delete(convId);
-      });
+          const updatedConv = this.store.get(convId);
+          if (updatedConv) this.emitConversation(updatedConv);
+          if (kept) {
+            this.onProjectBrief?.({
+              groupId,
+              groupName: grp.name,
+              conversationId: convId,
+              version,
+              kind: 'briefError',
+              ...(detail ? { detail } : {}),
+            });
+          }
+        })
+        .finally(() => {
+          this.briefSynthesisJobs.delete(job);
+          if (this.briefSyntheses.get(convId)?.abort === controller) this.briefSyntheses.delete(convId);
+        }),
+    );
     this.briefSynthesisJobs.add(job);
     return synthesis;
   }
@@ -6447,7 +7271,11 @@ export class Orchestrator {
     const plan = this.store.storedTaskPlan(groupId);
     if (!plan || !planEditable(plan, version)) throw new HttpError(409, t().projectPlanChanged);
     const projectTitles = this.store.taskThreads(groupId).map((thread) => thread.title);
-    const threads = editPlannedThread(plan.threads ?? [], index, edit, projectTitles);
+    const liveLimits = this.settings.limits();
+    const threads = editPlannedThread(plan.threads ?? [], index, edit, projectTitles, {
+      maxThreads: liveLimits.projectPlanMaxThreads,
+      maxDepends: liveLimits.projectMaxDependsOn,
+    });
     if (typeof threads === 'string') {
       const title = edit.title.replace(/\s+/g, ' ').trim();
       if (threads === 'titleInPlan') throw new HttpError(409, t().projectPlanTitleInPlan(title));
@@ -6479,6 +7307,9 @@ export class Orchestrator {
     const group = this.store.getGroup(groupId);
     if (!group?.task) throw new HttpError(404, t().groupNotFound);
     let prior = this.store.storedTaskPlan(groupId);
+    if (!prior?.launch && this.projectClarificationPending(groupId)) {
+      throw new HttpError(409, t().projectClarificationNeedsAnswer);
+    }
     const priorVersion = prior && (prior.version ?? String(prior.at));
     if (version !== undefined && version !== priorVersion) throw new HttpError(409, t().projectPlanChanged);
     const previous = prior?.threads;
@@ -6627,7 +7458,7 @@ export class Orchestrator {
       error: undefined,
       launch: { ids: chats.map((c) => c.id), suggested },
     };
-    this.store.createPlanChats(groupId, chats, plan);
+    this.store.createPlanChats(groupId, chats, plan, this.settings.limits().projectMaxDependsOn);
     return plan;
   }
 
@@ -6889,8 +7720,8 @@ export class Orchestrator {
   private async stopReview(convId: string): Promise<void> {
     const run = this.runs.get(convId);
     if (!run) return;
-    this.stopHold(convId, 'stop', true);
     run.abort.abort();
+    this.stopHold(convId, 'stop', true);
     await run.done;
   }
 
@@ -6912,6 +7743,7 @@ export class Orchestrator {
       request,
       job,
       act,
+      cardAnswer,
     }: {
       scheduled?: boolean;
       event?: ScheduledEvent;
@@ -6920,6 +7752,7 @@ export class Orchestrator {
       job?: { event: string; wake: NonNullable<ChatMessage['job']> };
       /** The user sent it (`Act`); none for anything else (an automation's message, a job's end, a retry). */
       act?: Act;
+      cardAnswer?: true;
     },
   ): void {
     this.refuseOutdated(conv.id, act);
@@ -6947,6 +7780,7 @@ export class Orchestrator {
       ...(job ? { event: job.event, eventSource: 'job' as const, job: job.wake } : {}),
       // A tracking schedule's message: the run that sends it is that time's run (`carriedTracking`).
       ...(scheduled && tracked ? { tracked } : {}),
+      ...(cardAnswer ? { cardAnswer: true as const } : {}),
     });
     try {
       this.saveQueue(conv, request);
@@ -7012,7 +7846,7 @@ export class Orchestrator {
    * team answers. Returns whether it starts; a run that fails to start says why in the chat, and its
    * messages keep waiting.
    */
-  private startQueued(conv: Conversation, act: Act | undefined, claims?: readonly string[]): boolean {
+  private startQueued(conv: Conversation, act: Act | undefined, claims?: readonly TimerClaimToken[]): boolean {
     if (!conv.queue?.length || !this.mayStart(conv)) return false;
     const holds = this.userHolds(conv);
     // The user stopped the team: what waits is theirs to send (their next message or Continue takes it along), or goes
@@ -7053,10 +7887,18 @@ export class Orchestrator {
     conv: Conversation,
     refuseApprovals: boolean,
     act: Act | undefined,
-    carry?: { unattended?: string; autonomous?: boolean; projectWake?: boolean; watchedJobWake?: boolean; forcedReadOnly?: boolean },
+    carry?: {
+      unattended?: string;
+      autonomous?: boolean;
+      projectWake?: boolean;
+      watchedJobWake?: boolean;
+      forcedReadOnly?: boolean;
+      userRequested?: boolean;
+    },
   ): boolean {
     const design = conv.messages.findLast((m) => m.plan?.status === 'ready');
     if (design?.plan?.forSchedule) return this.startNext(conv, act);
+    if (!stopGate(conv.heldByStop !== undefined, this.actorOf(conv.id, act)).starts) return false;
     if (!this.mayStart(conv)) return false;
     // A plan saved before schema 45 still belongs to the question before it, even if other
     // messages queued while it waited for confirmation.
@@ -7074,6 +7916,7 @@ export class Orchestrator {
       ...(carry?.projectWake ? { projectWake: true } : {}),
       ...(carry?.watchedJobWake ? { watchedJobWake: true } : {}),
       ...(carry?.forcedReadOnly ? { forcedReadOnly: true } : {}),
+      ...(carry?.userRequested !== undefined ? { userRequested: carry.userRequested } : {}),
     });
     return true;
   }
@@ -7125,7 +7968,14 @@ export class Orchestrator {
         if (this.closing) return;
         // Not found (deleted meanwhile), held back by the user's Stop, or already handed back at a soft budget cap: no failure to tell.
         const quiet = err instanceof HttpError && (err.status === 404 || err.code === STOP_HELD || err.code === BUDGET_EXCEEDED);
-        if (!quiet) this.systemNote(conv, t().runFailed((err as Error).message));
+        // RFC-002 F3(b): transient start failures on a system project wake schedule up to 3 durable retries (30s, 2m, 10m).
+        const isTransient = !quiet && !(err instanceof HttpError && err.status >= 400 && err.status < 500);
+        const attempt = (opts.wakeRetryAttempt ?? 0) + 1;
+        if (opts.taskWake && !('byUser' in opts.taskWake) && isTransient && attempt <= TASK_WAKE_RETRY_DELAYS.length) {
+          this.requestTaskWake(conv.id, { kind: 'retry', attempt });
+        } else if (!quiet) {
+          this.systemNote(conv, t().runFailed((err as Error).message));
+        }
         if (!this.deleting.has(conv.id)) this.endHandOverOf(conv.id);
         this.emitStatus(conv.id);
       })
@@ -7192,6 +8042,24 @@ export class Orchestrator {
       )
         ? followUpSource(original, conv.agents, this.leadSkillMember())
         : undefined;
+    if (kept && this.isPaused(kept.agent.provider)) {
+      throw new HttpError(409, t().memberPausedTurn(this.pausedLabel(kept.agent.provider)));
+    }
+    if (source && this.isPaused(source.agent.provider)) {
+      throw new HttpError(409, t().memberPausedTurn(this.pausedLabel(source.agent.provider)));
+    }
+    if (!kept && !uses && !source && conv.agents.length > 0) {
+      const mentioned = text ? parseMentions(text, conv.agents) : [];
+      if (mentioned.length > 0 || !conv.settings.autoTeam) {
+        const targets = mentioned.length ? mentioned : conv.agents;
+        if (activeSpeakers(targets, (p) => this.isPaused(p)).length === 0) {
+          throw new HttpError(
+            409,
+            targets.length === 1 ? t().memberPausedTurn(this.pausedLabel(targets[0]!.provider)) : t().allMembersPaused,
+          );
+        }
+      }
+    }
     await this.start(conv, text, {
       act,
       ...(source ? { followUp: source } : {}),
@@ -7222,6 +8090,9 @@ export class Orchestrator {
     };
     const first = agentOf(target);
     if (!first) throw new HttpError(400, t().retryAgentGone(target.agentName ?? 'agent'));
+    if (this.isPaused(first.provider)) {
+      throw new HttpError(409, t().memberPausedTurn(this.pausedLabel(first.provider)));
+    }
     // A reply to a message sent with this member's skill: it answers again alone, with the skill, checked
     // again as a new pick is (`resolveSkill()`), as the run the skill started did (`Run.direct`).
     const asked = skillOf(conv.messages.find((m) => m.id === target.usageQuestionId));
@@ -7234,7 +8105,7 @@ export class Orchestrator {
       for (const m of conv.messages.slice(index + 1)) {
         if (m.author.kind === 'user') break; // a later message started another run
         const a = agentOf(m);
-        if (a && m.meta?.round === target.meta?.round && !again.some((x) => x.id === a.id)) again.push(a);
+        if (a && !this.isPaused(a.provider) && m.meta?.round === target.meta?.round && !again.some((x) => x.id === a.id)) again.push(a);
       }
     }
     const sourceId = followUpId(conv.messages.find((m) => m.id === target.usageQuestionId));
@@ -7521,7 +8392,7 @@ export class Orchestrator {
    * always uses the lead's CLI, account, model and effort, even in a chat whose team has no member on it.
    */
   private leadSkillMember(): AgentConfig {
-    const lead = this.settings.lead;
+    const lead = this.settings.leadFor('doctor');
     return {
       id: LEAD_SKILL_AGENT_ID,
       name: t().leadSkillName,
@@ -7554,6 +8425,7 @@ export class Orchestrator {
   private fastLeadMember(conv: Conversation): AgentConfig | undefined {
     if (conv.agents.length || pendingPlan(conv.messages)) return undefined;
     const lead = this.settings.lead;
+    if (this.isPaused(lead.provider)) return undefined;
     return {
       id: randomUUID(),
       name: providerLabel(lead.provider, this.settings.customAcp.list()).split(' ')[0]!,
@@ -7568,6 +8440,7 @@ export class Orchestrator {
   async leadAlone(conv: Conversation, { ignoreBusy = false }: { ignoreBusy?: boolean } = {}): Promise<AgentConfig | undefined> {
     if (conv.agents.length || pendingPlan(conv.messages) || (!ignoreBusy && this.isBusy(conv.id))) return undefined;
     const lead = this.settings.lead;
+    if (this.isPaused(lead.provider)) return undefined;
     try {
       const ctx = await this.planner.context(conv.settings.cwd, conv.settings.extraCwds, true, conv.settings.permission);
       if (!memberAvailable(ctx, lead, false, conv.settings.permission)) return undefined;
@@ -7645,10 +8518,12 @@ export class Orchestrator {
 
   /** Whether the configured lead member's CLI is currently available to run built-in skills at `permission`. */
   private async leadSkillAvailable(permission: Permission = 'read-only'): Promise<boolean> {
+    const doctorLead = this.settings.leadFor('doctor');
+    if (this.isPaused(doctorLead.provider)) return false;
     if (!this.hasPlanner) return true;
     try {
       const ctx = await this.planner.context(undefined, undefined, false, permission);
-      return ctx.available.includes(this.settings.lead.provider);
+      return ctx.available.includes(doctorLead.provider);
     } catch {
       return false;
     }
@@ -7665,9 +8540,10 @@ export class Orchestrator {
     if (!conv) throw new HttpError(404, t().conversationNotFound);
     if (conv.agents.length) {
       const lead = this.leadSkillMember();
+      const active = activeSpeakers(conv.agents, (p) => this.isPaused(p));
       const [leadOk, members] = await Promise.all([
         this.leadSkillAvailable(conv.settings.permission),
-        Promise.all(conv.agents.map((a) => this.memberSkills(conv.settings, a, false))),
+        Promise.all(active.map((a) => this.memberSkills(conv.settings, a, false))),
       ]);
       return { groups: [...(leadOk ? [leadSkillGroup(lead.provider, lead.name, t().doctorDescription)] : []), ...members] };
     }
@@ -7692,8 +8568,8 @@ export class Orchestrator {
   private async teamlessMenu(settings: SkillSettings): Promise<SkillMenu> {
     // Which CLIs and accounts the lead agent could choose: no CLI asked what it loads here (that is `known()`'s).
     const ctx = await this.planner.context(undefined, undefined, false, settings.permission);
-    const lead = this.settings.lead.provider;
-    const order = [...ctx.available].sort((a, b) => Number(b === lead) - Number(a === lead));
+    const lead = this.settings.leadFor('doctor').provider;
+    const order = [...ctx.available].filter((p) => !this.isPaused(p)).sort((a, b) => Number(b === lead) - Number(a === lead));
     const groups = await Promise.all(
       order.map(async (p) => {
         const member = this.newMemberOn(ctx, p);
@@ -7720,7 +8596,7 @@ export class Orchestrator {
       if (req.agentId) {
         if (req.agentId !== LEAD_SKILL_AGENT_ID || (!conv.agents.length && !conv.settings.autoTeam)) return undefined;
       } else if (req.provider && !conv.agents.length && conv.settings.autoTeam) {
-        if (req.provider !== this.settings.lead.provider) return undefined;
+        if (req.provider !== this.settings.leadFor('doctor').provider) return undefined;
       } else {
         return undefined;
       }
@@ -7732,10 +8608,11 @@ export class Orchestrator {
     let sole = false;
     if (req.agentId) agent = conv.agents.find((a) => a.id === req.agentId);
     else if (req.provider && !conv.agents.length && conv.settings.autoTeam) {
+      if (this.isPaused(req.provider)) return undefined;
       agent = await this.skillMember(req.provider, conv.settings.permission);
       sole = true;
     }
-    if (!agent || !(await this.offers(conv.settings, agent, req))) return undefined;
+    if (!agent || this.isPaused(agent.provider) || !(await this.offers(conv.settings, agent, req))) return undefined;
     return { agent, sole, skill: { name: req.name, source: req.source, agentId: agent.id, agentName: agent.name } };
   }
 
@@ -7755,7 +8632,7 @@ export class Orchestrator {
   private async offers(settings: SkillSettings, agent: AgentConfig, req: Pick<SkillRequest, 'name' | 'source'>): Promise<boolean> {
     if (req.source === 'builtin')
       return isDoctor(req.name) && agent.id === LEAD_SKILL_AGENT_ID && (await this.leadSkillAvailable(settings.permission));
-    if (agent.id === LEAD_SKILL_AGENT_ID) return false;
+    if (agent.id === LEAD_SKILL_AGENT_ID || this.isPaused(agent.provider)) return false;
     if (req.source === 'library') return this.librarySkills(settings, agent).some((k) => k.name === req.name);
     return (await this.memberSkills(settings, agent, false)).skills.some((k) => k.source === 'cli' && k.name === req.name);
   }
@@ -7777,7 +8654,7 @@ export class Orchestrator {
           if (req.agentId) {
             if (req.agentId !== LEAD_SKILL_AGENT_ID || (!conv.agents.length && !conv.settings.autoTeam)) return undefined;
           } else if (req.provider && conv.settings.autoTeam) {
-            if (req.provider !== this.settings.lead.provider) return undefined;
+            if (req.provider !== this.settings.leadFor('doctor').provider) return undefined;
           } else {
             return undefined;
           }
@@ -7786,12 +8663,13 @@ export class Orchestrator {
           return { name: DOCTOR_SKILL, source: 'builtin', provider: lead.provider, agentId: lead.id, agentName: lead.name };
         }
         const member = req.agentId ? conv.agents.find((a) => a.id === req.agentId) : undefined;
+        if (!member && req.provider && this.isPaused(req.provider)) return undefined;
         const agent =
           member ??
           (req.provider && !req.agentId && conv.settings.autoTeam
             ? await this.skillMember(req.provider, conv.settings.permission)
             : undefined);
-        if (!agent || !(await this.offers(conv.settings, agent, req))) return undefined;
+        if (!agent || this.isPaused(agent.provider) || !(await this.offers(conv.settings, agent, req))) return undefined;
         return {
           name: req.name,
           source: req.source,
@@ -7934,8 +8812,8 @@ export class Orchestrator {
       pair.members.push(a);
       pairs.set(key, pair);
     }
-    // Always include the configured lead's own (provider, account) pair even if team members use another account.
-    const lead = this.settings.lead;
+    // Always include the configured doctor lead's own (provider, account) pair even if team members use another account.
+    const lead = this.settings.leadFor('doctor');
     const leadAccount = this.settings.resolveAccount(lead.provider, lead.account);
     const leadKey = `${lead.provider}\0${leadAccount}`;
     if (!pairs.has(leadKey) && (!ctx || ctx.available.includes(lead.provider))) {
@@ -8177,7 +9055,7 @@ export class Orchestrator {
       ? new Set((conv.queue ?? []).filter((m) => (m.scheduled ? !conv.pause : !opts.scheduledQueueOnly)).map((m) => m.id))
       : undefined;
     let lockRoots: string[] | undefined;
-    let run: Run;
+    let run: Run | undefined;
     let posted: ChatMessage[] = [];
     let resume: Schedule | undefined;
     let tracking: TrackedRun | undefined;
@@ -8201,6 +9079,7 @@ export class Orchestrator {
         relayFolderRefusal({ ...conv.settings, permission: 'edit' }, agentFolderOptions(this.settings)) === undefined;
       const fastCeiling = effectiveTurnPermission(conv.settings.permission, fastUnattended, fastEditAllowed, forcedReadOnly);
       const membersRunnableAtFastCeiling = async (members: readonly AgentConfig[]): Promise<boolean> => {
+        if (members.some((a) => this.isPaused(a.provider))) return false;
         const needsCheck = members.some(
           (a) => isOpenProvider(a.provider) && effectiveMemberPermission(fastCeiling, a.permission) !== 'full',
         );
@@ -8275,6 +9154,22 @@ export class Orchestrator {
         throw new HttpError(404, t().conversationNotFound);
       }
       if (this.closing) throw new HttpError(503, t().shuttingDown);
+      // A turn taken again that the user called off while this run was set up (the reply's Cancel cancels the claimed
+      // timer, `LIVE`): its member takes no turn, and with none left no run starts. Nothing is awaited from here to the
+      // run's record, so a Cancel lands before this check or finds the timer fired by `createRun()`.
+      let keptTakes: NonNullable<NonNullable<StartOptions['madeUp']>['takes']> | undefined;
+      if (opts.madeUp?.takes) {
+        const claimed = new Map(
+          this.store.durable
+            .liveTimers(convId)
+            .filter((x) => makeUpTimerStillClaimed(x.status))
+            .map((x) => [x.id, x.generation ?? 0]),
+        );
+        keptTakes = opts.madeUp.takes.filter((x) => claimed.get(x.timerId) === x.generation);
+        const still = new Set(keptTakes.map((x) => x.agentId));
+        only = only?.filter((a) => still.has(a.id));
+        if (!only?.length) throw new HttpError(404, t().messageNotFound);
+      }
       /** Why the team moves into its own worktrees now: another conversation is writing in its folders. */
       let teamNote: string | undefined;
       let dropTeamWorktrees = false;
@@ -8334,6 +9229,7 @@ export class Orchestrator {
           ...(opts.taskWake ? { taskWake: opts.taskWake } : {}),
           ...(opts.openingSource ? { openingSource: opts.openingSource } : {}),
           ...(opts.uiReply ? { uiReply: opts.uiReply } : {}),
+          ...(opts.cardAnswer ? { cardAnswer: true } : {}),
         },
         opts.followUp,
         opts.skill,
@@ -8362,36 +9258,6 @@ export class Orchestrator {
       // Whether it ends the user's Stop (`stopGate()`): their act, unless they pressed Stop while it was on its way or set
       // up (which stops it below when it was the team's Stop: `claim.stopped`), the hold kept (`actorOf()`).
       const goesOn = !opts.restart && conv.heldByStop !== undefined && this.actorOf(convId, opts.act) === 'user';
-      runId =
-        opts.restart?.runId ??
-        this.store.durable.createRun({
-          conversationId: convId,
-          origin: origin!,
-          phase: planning ? 'planning' : opts.reviewOnly ? 'lead_review' : 'turns',
-          // What it designs, for a restart that cuts it off to say what to press (`cutOffKind()`).
-          checkpoint: {
-            ...(signalId ? { signalId } : {}),
-            // Stopped by the user while it was set up (`claims.stop()`): never carried on by a restart either.
-            ...(claim.stopped ? { stopped: true as const } : {}),
-            ...(planning
-              ? {
-                  design: designOf({
-                    checkPlan: Boolean(opts.checkPlan),
-                    designSchedule: Boolean(opts.designSchedule),
-                    skillsDesign: Boolean(opts.skillsDesign),
-                  }),
-                }
-              : {}),
-            lang: currentLang(),
-          },
-          // The run takes the signal that started it with its record: its end settles it (`endRunRecord()`).
-          ...(signalId ? { signalId } : {}),
-          ...(opts.claims ? { claims: opts.claims } : {}),
-          // The user goes on (`stopGate()`): their act ends the Stop's hold, written with this record, so that the two
-          // are never apart.
-          ...(goesOn ? { alongside: () => this.store.saveHeldByStop({ ...conv, heldByStop: undefined }) } : {}),
-        }).id;
-      if (goesOn) delete conv.heldByStop;
       const noHumanPosted = posted.every((m) => !byUser(m));
       const postedAutomation = noHumanPosted ? posted.find((m) => m.scheduled || m.job?.automation) : undefined;
       const schedApprovals = (opts.scheduleSource ? this.store.get(opts.scheduleSource) : conv)?.schedule?.approvals;
@@ -8411,7 +9277,7 @@ export class Orchestrator {
         !runRefuseApprovals &&
         !opts.autoFix &&
         ((posted.length > 0 && posted.every(isWatchedJobMsg)) || (watchedJobStart && posted.length === 0));
-      run = {
+      const builtRun: Run = {
         followUp: opts.followUp?.text.slice(0, 600) ?? ((resume && pausedFollowUp) || restarted?.followUp ? '' : undefined),
         ...(runDirect(Boolean(opts.skill), Boolean(resume), Boolean(pausedDirect)) || restarted?.direct ? { direct: true as const } : {}),
         usageQuestionId:
@@ -8461,30 +9327,121 @@ export class Orchestrator {
               cutOff: new Set(opts.restart!.cutOff),
             }
           : {}),
-        durableRunId: runId,
+        durableRunId: opts.restart?.runId ?? '',
+        origin: origin!,
+        ...(opts.wakeReasons?.length ? { wakeReasons: [...opts.wakeReasons] } : {}),
+        userRequested: opts.restart
+          ? opts.restart.userRequested
+          : Boolean(
+              opts.userRequested ||
+              opts.request ||
+              (opts.taskWake && 'byUser' in opts.taskWake) ||
+              opts.wakeReasons?.includes('approved') ||
+              !QUIET_ORIGINS.includes(origin!),
+            ),
+        needAtStart: needsOf({
+          running: false,
+          waiting: this.isWaiting(conv.id),
+          confirmTeam: Boolean(pendingPlan(conv.messages)),
+          asking: Boolean(conv.pause),
+          blocked: false,
+          handedBack: handedBack(conv.messages),
+        }),
+        replyStart: conv.messages.length,
         ...(signalId ? { signalId } : {}),
         ...(origin === 'usage_reset' ? { madeUp: true } : {}),
         done: Promise.resolve(),
       };
-      // What the run's record holds is written before the run is registered: one that cannot be written leaves no run
-      // (the record ends below, its signal given back), never one registered that nothing ends.
-      // A tracking schedule's message goes out now (or one that waited in the queue): its time is in flight.
-      // Persist unattended provenance on the durable checkpoint immediately at run start (and clear on human arrival)
-      // so a crash after `clearCheckpoint()` during `checks` or `lead_review` still propagates unattended taint.
-      const initialUnattendedEnd = this.unattendedProvenance(conv, run);
-      if (initialUnattendedEnd) this.store.durable.patchCheckpoint(runId, { unattendedEnd: initialUnattendedEnd });
+      const runWakeReasons = wakeReasonsOf({
+        origin: origin!,
+        causes: opts.wakeReasons,
+        cutOff: Boolean(opts.restart),
+      });
+      if (runWakeReasons.length) builtRun.wakeReasons = runWakeReasons;
+      // Precompute the starting turn schedule and initial `resume` checkpoint synchronously so `createRun()`
+      // writes the run record, starting checkpoint, unattended provenance, and Stop release in ONE SQLite
+      // transaction — closing the SIGKILL window between `createRun()` and `execute()`'s starting checkpoint.
+      const initialUnattendedEnd = this.unattendedProvenance(conv, builtRun);
+      let initialResume: RunResume | undefined;
+      if (!opts.restart && !planning && !opts.reviewOnly && !builtRun.tracking?.retries) {
+        this.assignSkillsFor(conv, builtRun);
+        const s = this.turnSchedule(conv, posted, builtRun, only, resume);
+        builtRun.precomputedSchedule = s;
+        initialResume = this.buildResumeCheckpoint(conv, builtRun, s, startPlace(conv.settings.mode, s));
+      }
+      const inFlightTracking = tracking?.retries && this.store.get(tracking.sourceId)?.schedule?.goal ? tracking : undefined;
+      runId =
+        opts.restart?.runId ??
+        this.store.durable.createRun({
+          conversationId: convId,
+          origin: origin!,
+          ...(runWakeReasons.length ? { wakeReasons: runWakeReasons } : {}),
+          phase: planning ? 'planning' : opts.reviewOnly ? 'lead_review' : 'turns',
+          // What it designs, for a restart that cuts it off to say what to press (`cutOffKind()`).
+          checkpoint: {
+            ...(signalId ? { signalId } : {}),
+            // Stopped by the user while it was set up (`claims.stop()`): never carried on by a restart either.
+            ...(claim.stopped ? { stopped: true as const } : {}),
+            ...(initialResume ? { resume: initialResume } : {}),
+            ...(initialUnattendedEnd ? { unattendedEnd: initialUnattendedEnd } : {}),
+            ...(inFlightTracking ? { tracking: inFlightTracking } : {}),
+            userRequested: builtRun.userRequested !== false,
+            ...(planning
+              ? {
+                  design: designOf({
+                    checkPlan: Boolean(opts.checkPlan),
+                    designSchedule: Boolean(opts.designSchedule),
+                    skillsDesign: Boolean(opts.skillsDesign),
+                  }),
+                }
+              : {}),
+            lang: currentLang(),
+          },
+          // The run takes the signal that started it with its record: its end settles it (`endRunRecord()`).
+          ...(signalId ? { signalId } : {}),
+          ...(opts.claims ? { claims: opts.claims } : {}),
+          // The user goes on (`stopGate()`): their act ends the Stop's hold, written with this record, so that the two
+          // are never apart.
+          ...(goesOn ? { alongside: () => this.store.saveHeldByStop({ ...conv, heldByStop: undefined }) } : {}),
+        }).id;
+      builtRun.durableRunId = runId;
+      run = builtRun;
+      if (goesOn) delete conv.heldByStop;
+      // Log `turn_made_up` (`step: 'take'`) and clear the reply's retry label as soon as `createRun()` committed.
+      if (keptTakes) {
+        for (const tk of keptTakes) {
+          this.store.durable.appendEvent(conv.id, runId, 'turn_made_up', {
+            agent: tk.agentName,
+            step: 'take',
+            tries: tk.tries,
+          });
+          const msg = tk.messageId ? conv.messages.find((m) => m.id === tk.messageId) : undefined;
+          if (msg) this.clearLimitRetry(conv, msg);
+        }
+      }
+      // For restarted runs (which skipped `createRun()`), still persist unattended provenance.
+      if (opts.restart && initialUnattendedEnd) {
+        this.store.durable.patchCheckpoint(runId, { unattendedEnd: initialUnattendedEnd });
+      }
       this.markInFlight(tracking, runId);
       if (preDecision && run.usageQuestionId) this.recordDecision(conv, run.usageQuestionId, preDecision);
-      this.runs.set(convId, run);
+      // Persist human interaction BEFORE registering `run` in `this.runs` so a DB write failure never
+      // leaves a ghost run registered in `this.runs` that `execute()` will never run.
       if (posted.some(byUser)) this.noteHumanInteraction(conv);
+      this.runs.set(convId, run);
       // Stopped while it was being set up: it ends as a run stopped does, its record and signal with it.
       if (claim.stopped) run.abort.abort();
     } catch (err) {
+      if (run && this.runs.get(convId) === run) this.runs.delete(convId);
       // No run after all: its record ends (a carried-on one too), every signal delivered to it given back to whoever
       // started it, which fails it as a run that failed (`abortStart()`), unless the server is stopping (the next start
       // decides).
       if (runId && !this.runs.has(convId) && !this.closing) {
-        this.store.durable.abortStart(runId);
+        try {
+          this.store.durable.abortStart(runId);
+        } catch (abortErr) {
+          console.error('[orchestrator] abortStart failed after start error:', (abortErr as Error).message);
+        }
       }
       if (lockRoots && !this.runs.has(convId)) this.unlockDirs(lockRoots, convId);
       this.designing.delete(convId);
@@ -8497,12 +9454,42 @@ export class Orchestrator {
       this.claims.unclaim(convId, claim);
       release();
       // No run after all: a hand-back that came meanwhile is written now (the run's end would have).
-      if (!this.runs.has(convId)) this.takeHandBack(conv, false);
+      if (!this.runs.has(convId)) {
+        this.takeHandBack(conv, false);
+        this.replyTimeoutStep(conv);
+      }
     }
     this.emitStatus(conv.id);
 
+    const activeRun = run!;
+    const entryPoint: RunEntryPoint =
+      activeRun.followUp !== undefined
+        ? 'follow-up'
+        : activeRun.origin === 'schedule'
+          ? 'schedule'
+          : activeRun.origin === 'event'
+            ? 'event'
+            : activeRun.origin === 'webhook'
+              ? 'webhook'
+              : activeRun.origin === 'project_wake'
+                ? 'task-wake'
+                : activeRun.origin === 'job'
+                  ? 'job-wake'
+                  : opts.restart
+                    ? 'resume'
+                    : 'user';
     let runThrew: string | undefined;
-    run.done = this.execute(conv, posted, run, only, resume)
+    activeRun.done = (async () => {
+      if (activeRun.abort.signal.aborted) return;
+      try {
+        await this.admission.acquire(convId, entryPoint, this.settings.limits().globalMaxConcurrentRuns, activeRun.abort.signal);
+      } catch (err) {
+        if (activeRun.abort.signal.aborted) return;
+        throw err;
+      }
+      if (activeRun.abort.signal.aborted) return;
+      return this.execute(conv, posted, activeRun, only, resume);
+    })()
       .catch((err) => {
         runThrew = (err as Error).message;
         console.error('[orchestrator] run failed:', err);
@@ -8512,70 +9499,82 @@ export class Orchestrator {
         try {
           // A review stopped says so on its card; one asked for again and stopped left its card as it was, its button
           // still there.
-          if (run.abort.signal.aborted && !run.reviewing && !run.reviewOnly) this.systemNote(conv, t().stoppedNote);
+          if (activeRun.abort.signal.aborted && !activeRun.reviewing && !activeRun.reviewOnly) this.systemNote(conv, t().stoppedNote);
           // A hand-back that came while the team worked: now, before anything that waits may start.
-          this.takeHandBack(conv, run.abort.signal.aborted);
-          if (run.meetingPromptedSeq !== undefined && run.meetingPromptedSeq >= 0) {
-            this.meetings?.markPrompted(conv.id, run.meetingPromptedSeq);
+          this.takeHandBack(conv, activeRun.abort.signal.aborted);
+          // RFC-002: absolute expect-reply timeout hand-back runs BEFORE store.flush() and endRunRecord().
+          this.replyTimeoutStep(conv);
+          // RFC-003: deterministic quiet-pass & once-per-failure silence settlement BEFORE store.flush() and runs.delete().
+          this.settleRunOutcome(conv, activeRun, runThrew);
+          if (activeRun.meetingPromptedSeq !== undefined && activeRun.meetingPromptedSeq >= 0) {
+            this.meetings?.markPrompted(conv.id, activeRun.meetingPromptedSeq);
           }
           // A meeting chat that kept its default title is named after its summary, whatever started the run that
           // answered the summary request: the summarize button, the queue, a team designed for it, Continue, a retry.
-          if (!run.abort.signal.aborted && !run.designs) this.nameMeetingChat(conv);
+          if (!activeRun.abort.signal.aborted && !activeRun.designs) this.nameMeetingChat(conv);
           conv.updatedAt = Date.now();
           this.store.flush(conv.id);
           this.store.saveMeta(conv);
-          if (this.hasBudgetScope(conv, run.unattended)) this.emitConversation(conv);
+          if (this.hasBudgetScope(conv, activeRun.unattended)) this.emitConversation(conv);
         } catch (err) {
           console.error('[orchestrator] could not save the end of a run:', err);
         } finally {
           // Its record's end never keeps the chat held: a database that refuses it leaves the record for the next start.
           try {
-            this.endRunRecord(conv, run, runThrew);
+            this.endRunRecord(conv, activeRun, runThrew);
           } catch (err) {
             console.error("[orchestrator] could not save a run's record at its end:", err);
           }
-          if (run.lockRoots) this.unlockDirs(run.lockRoots, conv.id);
+          if (activeRun.lockRoots) this.unlockDirs(activeRun.lockRoots, conv.id);
+          this.finishing.add(convId);
           this.runs.delete(convId);
+          this.admission.release(convId, this.settings.limits().globalMaxConcurrentRuns);
           this.designing.delete(convId);
           this.reviewOnly.delete(convId);
-          if (!this.closing && !this.deleting.has(conv.id)) this.syncDiscoveryLead(conv);
-          // Checked before anything else starts in the folder (`checkCommandPin()` looks at once).
-          for (const id of run.pinChecks ?? []) void this.checkCommandPin(conv.id, id);
-          if (run.tracking) this.trackedRunEnded(conv, run);
-          // The lead agent tidies the long-term memory now and then, once runs have saved enough notes.
-          if (!this.closing) this.memory.maybeTidy();
-          // And looks through the chats for topics to suggest, once a day at most, when enough is new.
-          if (!this.closing) this.suggestions.maybeLook();
-          // What its end starts (`afterRunEnd()`). A stopped run's own next steps (a design's answer, a fix) never start;
-          // what waits starts as wherever the chat comes free, which the Stop holds until the user goes on (a message
-          // they sent as it wound down).
-          const next = run.abort.signal.aborted
-            ? this.startNext(conv, undefined)
-            : this.afterRunEnd(
-                conv,
-                {
-                  ...(run.answerNext
-                    ? {
-                        answerNext: {
-                          refuseApprovals: Boolean(run.refuseApprovals),
-                          ...(run.unattended ? { unattended: run.unattended } : {}),
-                          ...(this.isAutonomousRun(run) ? { autonomous: true } : {}),
-                          ...(run.projectWake && !this.isUnattendedRun(run) ? { projectWake: true } : {}),
-                          ...(run.watchedJobWake && !this.isUnattendedRun(run) ? { watchedJobWake: true } : {}),
-                          ...(run.forcedReadOnly ? { forcedReadOnly: true } : {}),
-                        },
-                      }
-                    : {}),
-                  ...(run.autoFixNext ? { autoFixNext: run.autoFixNext } : {}),
-                },
-                this.unattendedProvenance(conv, run),
-              );
-          if (!next) {
-            // Nothing took over from it: its record ends as it ended.
-            if (!this.closing && !this.deleting.has(conv.id)) this.endHandOverOf(conv.id);
-            this.emitStatus(conv.id);
+          this.hub.emitGlobal({ type: 'attention_changed', conversationId: convId, at: Date.now() });
+          try {
+            if (!this.closing && !this.deleting.has(conv.id)) this.syncDiscoveryLead(conv);
+            // Checked before anything else starts in the folder (`checkCommandPin()` looks at once).
+            for (const id of activeRun.pinChecks ?? []) void this.checkCommandPin(conv.id, id);
+            if (activeRun.tracking) this.trackedRunEnded(conv, activeRun);
+            // The lead agent tidies the long-term memory now and then, once runs have saved enough notes.
+            if (!this.closing) this.memory.maybeTidy();
+            // And looks through the chats for topics to suggest, once a day at most, when enough is new.
+            if (!this.closing) this.suggestions.maybeLook();
+            // What its end starts (`afterRunEnd()`). A stopped run's own next steps (a design's answer, a fix) never start;
+            // what waits starts as wherever the chat comes free, which the Stop holds until the user goes on (a message
+            // they sent as it wound down).
+            const next = run.abort.signal.aborted
+              ? this.startNext(conv, undefined)
+              : this.afterRunEnd(
+                  conv,
+                  {
+                    ...(run.answerNext
+                      ? {
+                          answerNext: {
+                            refuseApprovals: Boolean(run.refuseApprovals),
+                            ...(run.unattended ? { unattended: run.unattended } : {}),
+                            ...(this.isAutonomousRun(run) ? { autonomous: true } : {}),
+                            ...(run.projectWake && !this.isUnattendedRun(run) ? { projectWake: true } : {}),
+                            ...(run.watchedJobWake && !this.isUnattendedRun(run) ? { watchedJobWake: true } : {}),
+                            ...(run.forcedReadOnly ? { forcedReadOnly: true } : {}),
+                            ...(run.userRequested !== undefined ? { userRequested: run.userRequested } : {}),
+                          },
+                        }
+                      : {}),
+                    ...(run.autoFixNext ? { autoFixNext: run.autoFixNext } : {}),
+                  },
+                  this.unattendedProvenance(conv, run),
+                );
+            if (!next) {
+              // Nothing took over from it: its record ends as it ended.
+              if (!this.closing && !this.deleting.has(conv.id)) this.endHandOverOf(conv.id);
+              this.emitStatus(conv.id);
+            }
+            this.trace(conv);
+          } finally {
+            this.finishing.delete(convId);
           }
-          this.trace(conv);
         }
       });
   }
@@ -8597,6 +9596,7 @@ export class Orchestrator {
         projectWake?: boolean;
         watchedJobWake?: boolean;
         forcedReadOnly?: boolean;
+        userRequested?: boolean;
       };
       autoFixNext?: NonNullable<Run['autoFixNext']>;
     },
@@ -8609,6 +9609,7 @@ export class Orchestrator {
           ...(next.answerNext.projectWake ? { projectWake: true } : {}),
           ...(next.answerNext.watchedJobWake ? { watchedJobWake: true } : {}),
           ...(next.answerNext.forcedReadOnly ? { forcedReadOnly: true } : {}),
+          ...(next.answerNext.userRequested !== undefined ? { userRequested: next.answerNext.userRequested } : {}),
         })
       : next.autoFixNext
         ? this.startAutoFix(conv, next.autoFixNext)
@@ -8624,8 +9625,8 @@ export class Orchestrator {
    * first (`startQueued()`, which nothing else calls), then a turn put off until a usage limit reset whose reset came,
    * then a project's messages. Whether something started; a run it starts takes over `claims`.
    */
-  private startNext(conv: Conversation, act: Act | undefined, claims?: readonly string[]): boolean {
-    return this.startQueued(conv, act, claims) || this.takeMadeUpTurn(conv) || this.wakeThread(conv.id);
+  private startNext(conv: Conversation, act: Act | undefined, claims?: readonly TimerClaimToken[]): boolean {
+    return this.startQueued(conv, act, claims) || this.takeMadeUpTurn(conv) || this.requestTaskWake(conv.id, { kind: 'busy-end' });
   }
 
   /**
@@ -8688,6 +9689,7 @@ export class Orchestrator {
                 ...(run.projectWake && !this.isUnattendedRun(run) ? { projectWake: true } : {}),
                 ...(run.watchedJobWake && !this.isUnattendedRun(run) ? { watchedJobWake: true } : {}),
                 ...(run.forcedReadOnly ? { forcedReadOnly: true } : {}),
+                ...(run.userRequested !== undefined ? { userRequested: run.userRequested } : {}),
               },
             }
           : {}),
@@ -8799,7 +9801,7 @@ export class Orchestrator {
     scheduled = false,
     event: ScheduledEvent = {},
     request?: TaskRequest,
-    marks: Pick<ChatMessage, 'autoFix' | 'taskWake' | 'openingSource' | 'uiReply'> = {},
+    marks: Pick<ChatMessage, 'autoFix' | 'taskWake' | 'openingSource' | 'uiReply' | 'cardAnswer'> = {},
     source?: FollowUpSource,
     skill?: SkillInvocation,
     skills?: SkillUse[],
@@ -8840,6 +9842,7 @@ export class Orchestrator {
         ...(marks.taskWake ? { taskWake: marks.taskWake } : {}),
         ...(marks.openingSource ? { suggested: true, openingSource: marks.openingSource } : {}),
         ...(marks.uiReply ? { uiReply: marks.uiReply } : {}),
+        ...(marks.cardAnswer ? { cardAnswer: true as const } : {}),
       };
       conv.messages.push(msg);
       try {
@@ -8903,11 +9906,11 @@ export class Orchestrator {
   private stopActive(convId: string): Promise<void> | undefined {
     const winding = this.stopTeam(convId);
     if (winding) return winding;
-    // Else a fixed command's run its cards follow (`commandRunning()`): the chat's Stop is there even where
-    // the chat has no card of it (a run of a command saved from another chat of the folder, or removed since).
+    // Else a fixed command's run its cards follow (`commandRunning()`): abort live runs first so a
+    // full disk never leaves a publishing command running, then persist the Stop hold.
     const runs = [...this.commandRuns.values()].filter((r) => r.convId === convId);
-    if (runs.length) this.stopHold(convId, 'stop');
     for (const r of runs) r.abort.abort();
+    if (runs.length) this.stopHold(convId, 'stop');
     return undefined;
   }
 
@@ -8925,10 +9928,12 @@ export class Orchestrator {
     const run = this.runs.get(convId);
     const reserved = this.reserved.get(convId);
     const starting = this.starting.get(convId);
-    this.stopHold(convId, 'stop', true);
+    // Abort live work and claims BEFORE persisting Stop to SQLite so an ENOSPC/EIO write failure
+    // never leaves running CLIs alive; `stopHold()` logs and falls back to `durable.markStopped()`.
     run?.abort.abort();
     this.checking.get(convId)?.abort();
     const claims = this.claims.stop(convId);
+    this.stopHold(convId, 'stop', true);
     return Promise.all([run?.done, reserved, claims, starting]).then(async () => {
       // A setup stopped before it finished registers its run already aborted (unless it threw): wait for that aborted
       // run to wind down too, never for a fresh run someone else started meanwhile.
@@ -8957,6 +9962,15 @@ export class Orchestrator {
       this.store.saveStop(conv, marks);
     } catch (err) {
       console.warn("[orchestrator] could not save the user's Stop:", (err as Error).message);
+      // Best-effort fallback: if `saveHeldByStop` failed, still try to mark the durable run stopped
+      // so a restart does not carry on a run the user explicitly stopped.
+      if (marks) {
+        try {
+          this.store.durable.markStopped(conv.id);
+        } catch {
+          /* disk/DB unavailable */
+        }
+      }
     }
   }
 
@@ -9076,19 +10090,29 @@ export class Orchestrator {
     for (const r of this.sideFollowUpRuns.values()) r.abort.abort();
     for (const b of this.briefSyntheses.values()) b.abort.abort();
     this.briefSyntheses.clear();
+    for (const p of this.planning.values()) p.abort();
+    this.planning.clear();
+    this.adjustments.stopAll();
+    for (const a of this.projectAsks.values()) a.abort.abort();
+    this.projectAsks.clear();
+    this.workspaceAskRun?.abort.abort();
+    this.workspaceAskRun = undefined;
+    this.clearWakeTimers();
     this.grouper.stopAll();
     this.drafts.stopAll();
     this.memory.stopAll();
     this.suggestions.stopAll();
     this.stopInteractive();
     for (const r of this.commandRuns.values()) r.abort.abort();
+    for (const entry of this.costProxyRoutes.values()) entry.handle.close();
+    this.costProxyRoutes.clear();
     // Background jobs never outlive the server: their cards say so, and nobody is woken. A job's wake that waits in a
     // held conversation's queue keeps its timer (`queue_retry`): looked at again once the server is back.
     this.jobs.stopAll(() => t().jobs.serverStopped);
   }
 
-  emitConversation(conv: Conversation): void {
-    const statuses = this.budgetStatusesFor(conv);
+  emitConversation(conv: Conversation, precomputedBudgetStatuses?: ReturnType<Orchestrator['budgetStatusesFor']>): void {
+    const statuses = precomputedBudgetStatuses ?? this.budgetStatusesFor(conv);
     const heldOpening = this.heldOpeningInfo(conv.id);
     const briefSynthesis = this.store.briefSynthesis(conv.id);
     this.hub.emit(conv.id, {
@@ -9835,18 +10859,22 @@ export class Orchestrator {
       usage.push(entry);
       let ok = false;
       try {
+        if (this.isPaused(a.provider)) throw new AgentRunError(t().memberPausedTurn(this.pausedLabel(a.provider)));
         const runner = runnerFor(a.provider, this.settings.customAcp);
         if (!runner) throw new AgentRunError(t().unknownProvider(a.provider));
         const account = this.settings.resolveAccount(a.provider, a.account);
-        const result = await checkModel(runner, {
-          bin: this.settings.bin(a.provider),
-          env: this.settings.env(a.provider, account),
-          backends: this.settings.backendsFor(a.provider),
-          permission: effectiveMemberPermission(ceilingPermission, a.permission) === 'full' ? 'full' : 'read-only',
-          sandboxTerminal: this.settings.sandboxTerminal(a.provider),
-          model: await this.modelFor(a.provider, a.model, account),
-          signal,
-        });
+        const modelName = await this.modelFor(a.provider, a.model, account);
+        const result = await this.withProviderAbort(a.provider, signal, (probeSignal) =>
+          checkModel(runner, {
+            bin: this.settings.bin(a.provider),
+            env: this.settings.env(a.provider, account),
+            backends: this.settings.backendsFor(a.provider),
+            permission: effectiveMemberPermission(ceilingPermission, a.permission) === 'full' ? 'full' : 'read-only',
+            sandboxTerminal: this.settings.sandboxTerminal(a.provider),
+            model: modelName,
+            signal: probeSignal,
+          }),
+        );
         ok = result.ok;
         Object.assign(entry, reportedUsage(result.usage));
       } catch {
@@ -9909,7 +10937,7 @@ export class Orchestrator {
    */
   private async designTeam(conv: Conversation, run: Run): Promise<void> {
     const stages: PlanUsage[] = [];
-    const lead = this.settings.lead;
+    const lead = this.settings.leadFor('design');
     const msg: ChatMessage = {
       id: randomUUID(),
       author: { kind: 'system' },
@@ -9968,6 +10996,10 @@ export class Orchestrator {
       };
       this.activity(conv.id, msg, { type: 'tool_end', id: discovery, ok: true });
       run.abort.signal.throwIfAborted();
+      if (this.isPaused(lead.provider)) {
+        msg.plan!.leadUnavailable = true;
+        throw new Error(t().leadPaused(this.pausedLabel(lead.provider)));
+      }
       if (!memberAvailable(ctx, lead, false, 'read-only')) msg.plan!.leadUnavailable = true;
       if (ctx.staffing && !ctx.available.length) throw new PlanUnavailableError(t().planNoAvailableModel(run.designFor !== undefined));
       if (msg.plan!.leadUnavailable) throw new Error(t().planLeadUnavailable);
@@ -9978,43 +11010,124 @@ export class Orchestrator {
       const leadEffort = await this.effortFor(lead.provider, leadModel, lead.effort, lead.account);
       const leadRunner = runnerFor(lead.provider, this.settings.customAcp);
       if (!leadRunner) throw new AgentRunError(t().unknownProvider(lead.provider));
-      const leadRun = leadRunner.run({
-        bin: this.settings.bin(lead.provider),
-        env: this.settings.env(lead.provider, lead.account),
-        backends: this.settings.backendsFor(lead.provider),
-        ...this.settings.leadRunNative(lead, 'design'),
-        sandboxTerminal: this.settings.sandboxTerminal(lead.provider),
-        prompt: buildPlannerPrompt(question, { ...conv.settings, permission: designPerm }, ctx, {
-          history,
-          current,
-          ...(run.designFor !== undefined ? { schedule: { newChat: Boolean(conv.schedule?.newChat) } } : {}),
-          ...(project ? { project } : {}),
-          ...(skills?.length ? { skills } : {}),
-          ...(budgets.length ? { budgets } : {}),
-        }),
-        systemPrompt: PLANNER_BRIEFING,
-        outputSchema: planSchema(ctx.available),
-        cwd: conv.settings.cwd,
-        permission: 'read-only',
-        timeoutMs: liveLimits.turnTimeoutMinutes * 60_000,
-        stateKey: stateKeys.lead(conv.id),
-        model: leadModel,
-        effort: leadEffort,
-        signal: run.abort.signal,
-        onEvent: (e) => {
-          if (e.type === 'text') reply += e.text;
-          else if (e.type === 'text_end') reply += '\n';
-          else this.activity(conv.id, msg, e);
-        },
+      const planCtx = ctx;
+      const planPrompt = buildPlannerPrompt(question, { ...conv.settings, permission: designPerm }, planCtx, {
+        history,
+        current,
+        ...(run.designFor !== undefined ? { schedule: { newChat: Boolean(conv.schedule?.newChat) } } : {}),
+        ...(project ? { project } : {}),
+        ...(skills?.length ? { skills } : {}),
+        ...(budgets.length ? { budgets } : {}),
       });
-      result = await leadRun.catch((err: unknown) => {
-        if (err instanceof AgentRunError) Object.assign(planning, reportedUsage(err.usage));
-        if (!run.abort.signal.aborted) msg.plan!.leadUnavailable = true;
-        throw err;
-      });
+      const planOutputSchema = planSchema(planCtx.available);
+      const retryLimit = liveLimits.turnRetries;
+      let retries = 0;
+      let spent: ReportedUsage = {};
+      for (;;) {
+        if (this.isPaused(lead.provider)) {
+          msg.plan!.leadUnavailable = true;
+          throw new AgentRunError(t().leadPaused(this.pausedLabel(lead.provider)));
+        }
+        reply = '';
+        const heartbeat = new TurnHeartbeat({
+          heartbeatMs: this.settings.limits().turnHeartbeatMinutes * 60_000,
+          now: this.clock,
+        });
+        try {
+          result = await this.withProviderAbort(lead.provider, run.abort.signal, (leadSignal, pauseAbort) => {
+            const attemptSignal = AbortSignal.any([leadSignal, heartbeat.signal]);
+            return withOutputActivity(
+              () => heartbeat.alive(),
+              () =>
+                leadRunner.run({
+                  bin: this.settings.bin(lead.provider),
+                  env: this.settings.env(lead.provider, lead.account),
+                  backends: this.settings.backendsFor(lead.provider),
+                  ...this.settings.leadRunNative(lead, 'design'),
+                  sandboxTerminal: this.settings.sandboxTerminal(lead.provider),
+                  prompt: planPrompt,
+                  systemPrompt: PLANNER_BRIEFING,
+                  outputSchema: planOutputSchema,
+                  cwd: conv.settings.cwd,
+                  permission: 'read-only',
+                  timeoutMs: this.settings.limits().turnTimeoutMinutes * 60_000,
+                  stateKey: stateKeys.lead(conv.id),
+                  model: leadModel,
+                  effort: leadEffort,
+                  signal: attemptSignal,
+                  onEvent: (e) => {
+                    heartbeat.alive();
+                    if (e.type === 'tool_start') heartbeat.beat({ start: e.id });
+                    else if (e.type === 'tool_end') heartbeat.beat({ end: e.id });
+                    if (e.type === 'text') reply += e.text;
+                    else if (e.type === 'text_end') reply += '\n';
+                    else this.activity(conv.id, msg, e);
+                  },
+                }),
+            ).catch((err: unknown) => {
+              if (pauseAbort.signal.aborted && !run.abort.signal.aborted) {
+                msg.plan!.leadUnavailable = true;
+                throw new AgentRunError(t().leadPaused(this.pausedLabel(lead.provider)));
+              }
+              if (heartbeat.timedOut && !leadSignal.aborted) {
+                throw new AgentRunError(
+                  t().turnHeartbeatTimeout(this.settings.limits().turnHeartbeatMinutes),
+                  false,
+                  undefined,
+                  'connection',
+                );
+              }
+              throw err;
+            });
+          });
+          spent = addUsage(spent, result);
+          Object.assign(planning, spent);
+          this.clearAuthExpired(lead.provider, lead.account ?? '', 'turn_succeeded');
+          break;
+        } catch (err) {
+          if (err instanceof AgentRunError && err.usage) {
+            spent = addUsage(spent, err.usage);
+            Object.assign(planning, spent);
+          }
+          if (this.isPaused(lead.provider) && !run.abort.signal.aborted) {
+            msg.plan!.leadUnavailable = true;
+            throw err;
+          }
+          if (run.abort.signal.aborted || (err instanceof AgentRunError && err.aborted)) throw err;
+          const kind = classifyRunError((err as Error).message, err instanceof AgentRunError ? err.kind : undefined);
+          const step = recoveryStep({
+            kind,
+            aborted: false,
+            said: false,
+            canContinue: false,
+            retries,
+            retryLimit,
+            switches: 0,
+            switchLimit: 0,
+            hasFallback: false,
+          });
+          if (step !== 'retry') {
+            if (kind === 'auth') this.reportAuthExpired(conv, lead.provider, lead.account ?? '', (err as Error).message, run.durableRunId);
+            msg.plan!.leadUnavailable = true;
+            throw err;
+          }
+          retries++;
+          console.warn(`[orchestrator] team design failed (${kind}), trying again (${retries}/${retryLimit}):`, (err as Error).message);
+          await this.withProviderAbort(lead.provider, run.abort.signal, (waitSignal, pauseAbort) =>
+            waitOrStop(this.retryWaitMs(retries), waitSignal).catch((waitErr) => {
+              if (pauseAbort.signal.aborted && !run.abort.signal.aborted) {
+                msg.plan!.leadUnavailable = true;
+                throw new AgentRunError(t().leadPaused(this.pausedLabel(lead.provider)));
+              }
+              throw waitErr;
+            }),
+          );
+        } finally {
+          heartbeat.dispose();
+        }
+      }
       // The lead agent's session belongs to this conversation too.
       if (result.sessionId) this.linkSession(conv, lead.provider, result.sessionId);
-      Object.assign(planning, reportedUsage(result));
       const answer = leadReply(reply, result.structured);
       decision = decidePlan(answer, ctx, lead, current, designPerm);
       rawSkills = answer.skills;
@@ -10126,7 +11239,7 @@ export class Orchestrator {
     // Reviewed again: what came before its card, which reads as it did when the card was made.
     const material = reviewMaterial(again ? conv.messages.slice(0, conv.messages.indexOf(again)) : conv.messages);
     if (!material.replies.length) return;
-    const lead = this.settings.lead;
+    const lead = this.settings.leadFor('review');
     const replyIds = material.replies.map((m) => m.id);
     // In parallel mode with write access, what each member changed is in its own worktrees until it is
     // applied: the lead is told where, and may read them, as it may the other working directories.
@@ -10177,34 +11290,70 @@ export class Orchestrator {
     const retryLimit = this.settings.limits().turnRetries;
     let retries = 0;
     try {
+      if (this.isPaused(lead.provider)) {
+        throw new AgentRunError(t().leadPaused(this.pausedLabel(lead.provider)));
+      }
       for (;;) {
+        if (this.isPaused(lead.provider)) {
+          failure = t().leadPaused(this.pausedLabel(lead.provider));
+          break;
+        }
+        const heartbeat = new TurnHeartbeat({
+          heartbeatMs: this.settings.limits().turnHeartbeatMinutes * 60_000,
+          now: this.clock,
+        });
         try {
           let reply = '';
           const reviewModel = await this.modelFor(lead.provider, lead.model, lead.account);
           const reviewEffort = await this.effortFor(lead.provider, reviewModel, lead.effort, lead.account);
           const reviewRunner = runnerFor(lead.provider, this.settings.customAcp);
           if (!reviewRunner) throw new AgentRunError(t().unknownProvider(lead.provider));
-          const result = await reviewRunner.run({
-            bin: this.settings.bin(lead.provider),
-            env: this.settings.env(lead.provider, lead.account),
-            backends: this.settings.backendsFor(lead.provider),
-            ...this.settings.leadRunNative(lead, 'review'),
-            sandboxTerminal: this.settings.sandboxTerminal(lead.provider),
-            prompt: buildReviewPrompt(material, conv.agents, conv.settings, worktrees, team),
-            systemPrompt: REVIEWER_BRIEFING,
-            outputSchema: REVIEW_SCHEMA,
-            cwd: conv.settings.cwd,
-            ...(addDirs.length ? { addDirs } : {}),
-            permission: 'read-only',
-            timeoutMs: this.settings.limits().turnTimeoutMinutes * 60_000,
-            stateKey: stateKeys.review(conv.id),
-            model: reviewModel,
-            effort: reviewEffort,
-            signal,
-            onEvent: (e) => {
-              if (e.type === 'text') reply += e.text;
-              else if (e.type === 'text_end') reply += '\n';
-            },
+          let pausedDuringReview = false;
+          const result = await this.withProviderAbort(lead.provider, signal, (reviewSignal, pauseAbort) => {
+            const attemptSignal = AbortSignal.any([reviewSignal, heartbeat.signal]);
+            return withOutputActivity(
+              () => heartbeat.alive(),
+              () =>
+                reviewRunner.run({
+                  bin: this.settings.bin(lead.provider),
+                  env: this.settings.env(lead.provider, lead.account),
+                  backends: this.settings.backendsFor(lead.provider),
+                  ...this.settings.leadRunNative(lead, 'review'),
+                  sandboxTerminal: this.settings.sandboxTerminal(lead.provider),
+                  prompt: buildReviewPrompt(material, conv.agents, conv.settings, worktrees, team),
+                  systemPrompt: REVIEWER_BRIEFING,
+                  outputSchema: REVIEW_SCHEMA,
+                  cwd: conv.settings.cwd,
+                  ...(addDirs.length ? { addDirs } : {}),
+                  permission: 'read-only',
+                  timeoutMs: this.settings.limits().turnTimeoutMinutes * 60_000,
+                  stateKey: stateKeys.review(conv.id),
+                  model: reviewModel,
+                  effort: reviewEffort,
+                  signal: attemptSignal,
+                  onEvent: (e) => {
+                    heartbeat.alive();
+                    if (e.type === 'tool_start') heartbeat.beat({ start: e.id });
+                    else if (e.type === 'tool_end') heartbeat.beat({ end: e.id });
+                    if (e.type === 'text') reply += e.text;
+                    else if (e.type === 'text_end') reply += '\n';
+                  },
+                }),
+            ).catch((err: unknown) => {
+              if (pauseAbort.signal.aborted && !signal.aborted) pausedDuringReview = true;
+              if (heartbeat.timedOut && !reviewSignal.aborted) {
+                throw new AgentRunError(
+                  t().turnHeartbeatTimeout(this.settings.limits().turnHeartbeatMinutes),
+                  false,
+                  undefined,
+                  'connection',
+                );
+              }
+              throw err;
+            });
+          }).catch((err: unknown) => {
+            if (pausedDuringReview) throw new AgentRunError(t().leadPaused(this.pausedLabel(lead.provider)));
+            throw err;
           });
           spent = addUsage(spent, result);
           this.clearAuthExpired(lead.provider, lead.account ?? '', 'turn_succeeded');
@@ -10214,6 +11363,10 @@ export class Orchestrator {
           break;
         } catch (err) {
           if (err instanceof AgentRunError && err.usage) spent = addUsage(spent, err.usage);
+          if (this.isPaused(lead.provider) && !signal.aborted) {
+            failure = t().leadPaused(this.pausedLabel(lead.provider));
+            break;
+          }
           if (signal.aborted || (err instanceof AgentRunError && err.aborted)) break;
           const kind = classifyRunError((err as Error).message, err instanceof AgentRunError ? err.kind : undefined);
           const step = recoveryStep({
@@ -10236,8 +11389,19 @@ export class Orchestrator {
           retries++;
           console.warn(`[orchestrator] lead review failed (${kind}), trying again (${retries}/${retryLimit}):`, (err as Error).message);
           // Stopped while it waits: its card says so, as for a review stopped under way.
-          await waitOrStop(this.retryWaitMs(retries), signal).catch(() => undefined);
+          let pausedDuringWait = false;
+          await this.withProviderAbort(lead.provider, signal, (waitSignal, pauseAbort) =>
+            waitOrStop(this.retryWaitMs(retries), waitSignal).catch(() => {
+              if (pauseAbort.signal.aborted && !signal.aborted) pausedDuringWait = true;
+            }),
+          );
+          if (pausedDuringWait || (this.isPaused(lead.provider) && !signal.aborted)) {
+            failure = t().leadPaused(this.pausedLabel(lead.provider));
+            break;
+          }
           if (signal.aborted) break;
+        } finally {
+          heartbeat.dispose();
         }
       }
     } finally {
@@ -10330,7 +11494,7 @@ export class Orchestrator {
         for (const folder of folders.filter((f) => f.root === wt.root)) {
           for (const f of files) {
             const rel = relative(folder.cwd, join(wt.root, f.path));
-            if (!rel || rel.startsWith('..') || isAbsolute(rel)) continue;
+            if (!rel || isOutsideRel(rel)) continue;
             out.push({ cwd: folder.cwd, path: rel.split(sep).join('/'), change: status[f.status], by });
           }
         }
@@ -10929,59 +12093,80 @@ export class Orchestrator {
     return taskDone(this.taskSettled(conv), handedBack(conv.messages));
   }
 
+  private projectNeedsUserSummary(s: ThreadRuntimeSummary): boolean {
+    return Boolean(s.paused || s.pendingPlan || this.isWaiting(s.id) || s.lastReplyBlocked);
+  }
+
+  private taskSettledSummary(s: ThreadRuntimeSummary): boolean {
+    if (this.isRunning(s.id) || this.deleting.has(s.id) || s.queued) return false;
+    if (s.lastNonSystem?.authorKind !== 'agent' || s.lastNonSystem.status !== 'done') return false;
+    if (s.heldByStop || this.projectNeedsUserSummary(s)) return false;
+    return !this.jobs?.running(s.id).length;
+  }
+
+  private taskFinishedSummary(s: ThreadRuntimeSummary): boolean {
+    return taskDone(this.taskSettledSummary(s), s.handedBack);
+  }
+
   /**
    * Populates live runtime fields on a project's `TaskThread[]` (held openings, `waitsFor`, `replyExpectedBy`,
    * `stalled`, `blockingCount`, and `finished` for execution tasks) so `taskBoard()` and `projectTaskProgress()`
-   * share one authoritative calculation.
+   * share one authoritative calculation without hydrating every uncached project chat into `Store.cache`.
    */
   private enrichTaskThreads(groupId: string, threads: TaskThread[]): void {
+    const neededIds = new Set<string>();
+    for (const thread of threads) {
+      neededIds.add(thread.id);
+      if (thread.held && thread.dependsOn) for (const on of thread.dependsOn) neededIds.add(on);
+    }
+    const summaries = this.store.threadRuntimeSummaries([...neededIds]);
     const dependentCounts = new Map<string, number>();
     for (const thread of threads) {
       if (!thread.held) continue;
       // Started by the user writing in it: it waits for nothing (`releaseOpenings()` forgets its first message).
-      if (this.userWroteIn(thread.id)) {
+      if (summaries.get(thread.id)?.userWrote) {
         delete thread.held;
         delete thread.openingError;
         continue;
       }
       thread.waitsFor = (thread.dependsOn ?? []).filter((on) => {
-        const dep = this.store.get(on);
-        return dep !== undefined && !this.taskFinished(dep);
+        const dep = summaries.get(on);
+        return dep !== undefined && !this.taskFinishedSummary(dep);
       });
       for (const on of thread.waitsFor) dependentCounts.set(on, (dependentCounts.get(on) ?? 0) + 1);
     }
     const awaitingReplies = this.store.openReplyExpectationsFor(groupId);
     for (const thread of threads) {
-      const conv = this.store.get(thread.id);
-      if (conv && thread.role !== 'discovery') {
-        thread.finished = this.taskFinished(conv);
+      const summary = summaries.get(thread.id);
+      if (summary && thread.role !== 'discovery') {
+        thread.finished = this.taskFinishedSummary(summary);
       }
       const blockingCount = dependentCounts.get(thread.id) ?? 0;
       const waitingSenders = awaitingReplies.get(thread.id) ?? [];
       if (waitingSenders.length) thread.replyExpectedBy = waitingSenders;
       if (!blockingCount && !waitingSenders.length) continue;
-      if (!conv) continue;
-      const last = conv.messages.findLast((m) => m.author.kind !== 'system');
-      const hasAnyAgentReply = conv.messages.some((m) => m.author.kind === 'agent');
-      const designFailed = latestDesignSinceReply(conv.messages)?.status === 'failed';
+      if (!summary) continue;
+      const last = summary.lastNonSystem;
+      const hasAnyAgentReply = summary.hasAnyAgentReply;
       const lastReplyStatus =
-        last?.author.kind === 'agent'
+        last?.authorKind === 'agent'
           ? last.status
-          : last?.author.kind === 'user' && (designFailed || hasAnyAgentReply)
+          : last?.authorKind === 'user' && (summary.designFailedSinceReply || hasAnyAgentReply)
             ? 'error'
             : undefined;
+      const stopped = Boolean(last?.authorKind === 'agent' && last.status === 'aborted' && !last.interrupted);
       const stalled = taskStallReason({
         hasDependents: blockingCount > 0,
         hasAwaitingReplies: waitingSenders.length > 0,
         held: Boolean(thread.held),
-        running: this.isRunning(conv.id),
-        queued: Boolean(conv.queue?.length),
-        needsUser: this.projectNeedsUser(conv),
-        handedBack: handedBack(conv.messages),
-        runningJobs: this.jobs?.running(conv.id).length ?? 0,
+        running: this.isRunning(summary.id),
+        queued: summary.queued,
+        needsUser: this.projectNeedsUserSummary(summary),
+        handedBack: summary.handedBack,
+        runningJobs: this.jobs?.running(summary.id).length ?? 0,
         lastReplyStatus,
-        stoppedLast: stoppedLast(conv.messages),
-        heldByStop: conv.heldByStop !== undefined,
+        stoppedLast: stopped,
+        heldByStop: summary.heldByStop,
         hasAnyAgentReply,
       });
       if (stalled) {
@@ -11001,10 +12186,7 @@ export class Orchestrator {
     const exec = threads.filter((th) => th.role !== 'discovery');
     if (!exec.length) return undefined;
     this.enrichTaskThreads(groupId, threads);
-    const unfinishedThreads = new Set<string>();
-    for (const card of this.store.taskCards(groupId)) {
-      if (card.threadId && card.status !== 'done') unfinishedThreads.add(card.threadId);
-    }
+    const unfinishedThreads = this.store.unfinishedCardThreadIds(groupId, new Set(threads.map((th) => th.id)));
     let done = 0;
     for (const th of exec) {
       if (
@@ -11022,16 +12204,18 @@ export class Orchestrator {
     return { done, total: exec.length };
   }
 
-  /** Attaches live execution-task progress to a project group (`ConversationGroup.task.progress`). */
+  /** Attaches live execution-task progress and pending plan state to a project group (`ConversationGroup.task`). */
   groupWithProgress(group: ConversationGroup): ConversationGroup {
     if (!group.task) return group;
     const progress = this.projectTaskProgress(group.id);
-    const { progress: _, ...restTask } = group.task;
+    const planState = this.store.taskPlan(group.id)?.state;
+    const { progress: _p, planState: _ps, ...restTask } = group.task;
     return {
       ...group,
       task: {
         ...restTask,
         ...(progress ? { progress } : {}),
+        ...(planState ? { planState } : {}),
       },
     };
   }
@@ -11055,8 +12239,1081 @@ export class Orchestrator {
    */
   taskBoard(groupId: string): TaskBoard | undefined {
     const board = this.store.taskBoard(groupId);
+    if (board) {
+      this.enrichTaskThreads(groupId, board.threads);
+      if (this.projectClarificationPending(groupId)) board.clarificationPending = true;
+    }
+    return board;
+  }
+
+  /** Lightweight read-only board slice for `attentionDigest()` (zero DB writes, no budget-usage flush). */
+  private attentionBoard(groupId: string): Pick<TaskBoard, 'threads' | 'pendingForUser' | 'adjustmentPlan'> | undefined {
+    const board = this.store.taskBoardForAttention(groupId);
     if (board) this.enrichTaskThreads(groupId, board.threads);
     return board;
+  }
+
+  /**
+   * Zero-model, read-only cross-conversation attention digest (RFC-003 B10):
+   * `GET /api/groups/:id/task/attention` and `GET /api/attention`.
+   * Performs zero LLM calls and zero database writes.
+   */
+  attentionDigest(scope: AttentionDigest['scope']): AttentionDigest {
+    const allConvs = this.store.list(
+      (id) => this.isRunning(id),
+      (id) => this.isWaiting(id),
+      (id) => this.grouper.isSorting(id),
+    );
+    const boards: { groupId: string; groupName: string; board: Pick<TaskBoard, 'threads' | 'pendingForUser' | 'adjustmentPlan'> }[] = [];
+    let conversations: ConversationSummary[];
+    let convIds: string[] | undefined;
+
+    if (scope.kind === 'project') {
+      const group = this.store.getGroup(scope.groupId);
+      const board = this.attentionBoard(scope.groupId);
+      if (group && board) boards.push({ groupId: group.id, groupName: group.name, board });
+      const threadIds = new Set(board?.threads.map((th) => th.id) ?? []);
+      conversations = allConvs.filter((c) => c.groupId === scope.groupId || threadIds.has(c.id));
+      convIds = conversations.map((c) => c.id);
+    } else {
+      conversations = allConvs;
+      for (const g of this.store.listGroups()) {
+        if (!g.task) continue;
+        const board = this.attentionBoard(g.id);
+        if (board) boards.push({ groupId: g.id, groupName: g.name, board });
+      }
+    }
+
+    const replyTimeouts = this.store.timedOutReplyEvents(scope.kind === 'project' ? scope.groupId : undefined);
+    const outbox = this.store.pendingOutboxForAttention(convIds);
+    const briefs = this.store.unreadBriefsForAttention(
+      scope.kind === 'project' ? { groupId: scope.groupId, convIds: convIds ?? [] } : undefined,
+    );
+    const memoryReview = scope.kind === 'all' ? this.store.pendingMemoryReviewSummary() : undefined;
+    const ledgerPending = boards.flatMap(({ groupId, groupName }) =>
+      this.store
+        .projectLedger(groupId)
+        .filter((e) => e.state === 'pending')
+        .map((e) => ({
+          id: e.id,
+          groupId,
+          groupName,
+          category: e.category,
+          text: e.text,
+          createdAt: e.createdAt,
+          ...(e.conversationId ? { conversationId: e.conversationId } : {}),
+        })),
+    );
+    const titleById = new Map(allConvs.map((c) => [c.id, c.title]));
+    const expiredApprovals = this.store.expiredApprovals(convIds).map((e) => ({
+      id: e.id,
+      conversationId: e.conversationId,
+      title: titleById.get(e.conversationId) ?? e.conversationId,
+      toolName: e.toolName,
+      summary: e.summary,
+      expiredAt: e.expiredAt,
+    }));
+
+    return buildAttention(
+      {
+        conversations,
+        boards,
+        replyTimeouts,
+        outbox,
+        briefs,
+        ledgerPending,
+        expiredApprovals,
+        ...(memoryReview ? { memoryReview } : {}),
+      },
+      scope,
+      this.clock(),
+    );
+  }
+
+  /**
+   * User-clicked one-click rerun for a restart-expired approval (P1 B11).
+   * Dismisses the expired approval record and re-runs the interrupted agent turn cleanly via `retry()`.
+   * NEVER auto-executes tools directly and NEVER mutates `allowRules`.
+   */
+  async rerunExpiredApproval(convId: string, approvalId: string): Promise<void> {
+    const rec = this.store.expiredApproval(approvalId);
+    if (!rec || rec.conversationId !== convId || rec.dismissedAt !== undefined) {
+      throw new HttpError(404, t().messageNotFound);
+    }
+    this.store.dismissExpiredApproval(approvalId, this.clock());
+    await this.retry(convId, rec.messageId);
+  }
+
+  /**
+   * Starts a persisted, read-only background Ask-the-Project Q&A run via the lead member
+   * (`POST /api/groups/:id/task/ask`):
+   * - For a fresh question (`threadId` omitted), atomically records a `You → Lead member` row in
+   *   `task_messages` (`to_lead = 1`, never delivered to or waking execution tasks) and a linked
+   *   `project_ask_threads` record, then returns immediately while the lead answers in the background.
+   * - For a follow-up inside an existing `ProjectAskThread` (`threadId` set), appends the follow-up turn
+   *   with bounded prior Q&A history and returns immediately while the lead answers in the background.
+   * Leaving the project page never cancels the run; the user can open or revisit the answer anytime
+   * from Project Messages in the right-hand side panel.
+   */
+  startProjectAsk(groupId: string, question: string, threadId?: string, attachments?: AttachmentUpload[]): ProjectAskStartResponse {
+    const decoded = decodeAttachments(attachments);
+    if (!projectAskHasContent(Boolean(question.trim()), decoded.length > 0)) {
+      throw new HttpError(400, t().projectAskEmpty);
+    }
+    if (this.closing) throw new HttpError(503, t().shuttingDown);
+    if (this.deletingProjects.has(groupId)) throw new HttpError(409, t().projectPlanStarting);
+    const board = this.taskBoard(groupId);
+    if (!board) throw new HttpError(409, t().notTaskGroup);
+    const lead = this.settings.lead;
+    const leadPaused = this.settings.isProviderPaused(lead.provider);
+    if (leadPaused) {
+      throw new HttpError(409, t().leadPaused(providerLabel(lead.provider, this.settings.customAcp.list())));
+    }
+    const leadProvider = lead.provider;
+    const leadName = providerLabel(lead.provider, this.settings.customAcp.list());
+
+    if (threadId) {
+      const existing = this.store.projectAskThread(groupId, threadId);
+      const isStreaming = Boolean(existing?.messages.some((m) => m.status === 'streaming'));
+      if (!projectAskCanSend(Boolean(existing), existing?.groupId === groupId, isStreaming, leadPaused, false)) {
+        if (!existing) throw new HttpError(404, t().projectAskNotFound);
+        throw new HttpError(409, t().projectAskBusy);
+      }
+    }
+
+    // Write isolated attachments before persisting the turn so any disk error leaves no orphan DB row.
+    const targetAskId = threadId ?? randomUUID();
+    const savedFiles = decoded.length ? writeAttachmentsIn(projectAskAttachmentsDir(groupId, targetAskId), decoded) : [];
+    const rollbackFiles = () => {
+      if (!savedFiles.length) return;
+      if (threadId) removeProjectAskAttachments(groupId, targetAskId, savedFiles);
+      else removeProjectAskAttachments(groupId, targetAskId);
+    };
+
+    let thread: ProjectAskThread;
+    let message: ReturnType<Store['createProjectAsk']>['message'] | undefined;
+    let agentMessageId: string;
+
+    const lang = currentLang();
+    try {
+      if (threadId) {
+        const appended = this.store.appendProjectAskTurn(groupId, threadId, {
+          question,
+          ...(savedFiles.length ? { attachments: savedFiles } : {}),
+          leadProvider,
+          leadName,
+          lang,
+        });
+        if (!appended.ok) {
+          rollbackFiles();
+          throw new HttpError(
+            appended.reason === 'not-found' ? 404 : 409,
+            appended.reason === 'not-found' ? t().projectAskNotFound : t().projectAskBusy,
+          );
+        }
+        thread = appended.thread;
+        agentMessageId = appended.agentMessageId;
+      } else {
+        const created = this.store.createProjectAsk(groupId, {
+          threadId: targetAskId,
+          question,
+          ...(savedFiles.length ? { attachments: savedFiles } : {}),
+          leadProvider,
+          leadName,
+          lang,
+        });
+        thread = created.thread;
+        message = created.message;
+        agentMessageId = created.agentMessageId;
+      }
+    } catch (err) {
+      rollbackFiles();
+      throw err;
+    }
+
+    this.runProjectAskTurn(groupId, thread, agentMessageId, question, message?.id, savedFiles, lang);
+    return { thread, ...(message ? { message } : {}) };
+  }
+
+  /**
+   * Edits an earlier user question in a persisted Ask-the-Project thread, drops its answer and any later turns,
+   * keeps any attachments on the edited message, removes dropped turns' attachments from disk, syncs the
+   * originating Project Messages row when editing the first question, and starts a fresh background read-only run
+   * (`PUT /api/groups/:id/task/asks/:askId/messages/:messageId`).
+   */
+  editProjectAsk(groupId: string, askId: string, messageId: string, question: string): ProjectAskThread {
+    if (this.closing) throw new HttpError(503, t().shuttingDown);
+    if (this.deletingProjects.has(groupId)) throw new HttpError(409, t().projectPlanStarting);
+    const board = this.taskBoard(groupId);
+    if (!board) throw new HttpError(409, t().notTaskGroup);
+    const lead = this.settings.lead;
+    const leadPaused = this.settings.isProviderPaused(lead.provider);
+    if (leadPaused) {
+      throw new HttpError(409, t().leadPaused(providerLabel(lead.provider, this.settings.customAcp.list())));
+    }
+    const existing = this.store.projectAskThread(groupId, askId);
+    const isStreaming = Boolean(existing?.messages.some((m) => m.status === 'streaming'));
+    const target = existing?.messages.find((m) => m.id === messageId);
+    const hasContent = projectAskHasContent(Boolean(question.trim()), Boolean(target?.attachments?.length));
+    if (
+      !projectAskCanEdit(
+        Boolean(existing),
+        existing?.groupId === groupId,
+        target?.role === 'user',
+        isStreaming,
+        leadPaused,
+        false,
+        hasContent,
+      )
+    ) {
+      if (!existing) throw new HttpError(404, t().projectAskNotFound);
+      if (isStreaming) throw new HttpError(409, t().projectAskBusy);
+      if (target?.role !== 'user') throw new HttpError(404, t().messageNotFound);
+      throw new HttpError(400, t().projectAskEmpty);
+    }
+    const leadProvider = lead.provider;
+    const leadName = providerLabel(lead.provider, this.settings.customAcp.list());
+    const lang = currentLang();
+    const edited = this.store.editProjectAskTurn(groupId, askId, { messageId, question, leadProvider, leadName, lang });
+    if (!edited.ok) {
+      if (edited.reason === 'not-found') throw new HttpError(404, t().messageNotFound);
+      if (edited.reason === 'empty') throw new HttpError(400, t().projectAskEmpty);
+      throw new HttpError(409, t().projectAskBusy);
+    }
+    if (edited.droppedAttachments.length) removeProjectAskAttachments(groupId, askId, edited.droppedAttachments);
+    this.runProjectAskTurn(
+      groupId,
+      edited.thread,
+      edited.agentMessageId,
+      question,
+      edited.isFirstQuestion ? edited.taskMessageId : undefined,
+      edited.keptAttachments,
+      lang,
+    );
+    return edited.thread;
+  }
+
+  /**
+   * Retries a failed or stopped agent reply in a persisted Ask-the-Project thread (`POST .../asks/:askId/messages/:messageId/retry`),
+   * atomically replacing that agent message with a new streaming placeholder while keeping the user's question,
+   * attachments, and surrounding turns intact.
+   */
+  retryProjectAsk(groupId: string, askId: string, messageId: string): ProjectAskThread {
+    if (this.closing) throw new HttpError(503, t().shuttingDown);
+    if (this.deletingProjects.has(groupId)) throw new HttpError(409, t().projectPlanStarting);
+    const board = this.taskBoard(groupId);
+    if (!board) throw new HttpError(409, t().notTaskGroup);
+    const lead = this.settings.lead;
+    const leadProvider = lead.provider;
+    const leadName = providerLabel(leadProvider, this.settings.customAcp.list());
+    const leadPaused = this.settings.isProviderPaused(leadProvider);
+    if (leadPaused) throw new HttpError(409, t().leadPaused(leadName));
+    const existing = this.store.projectAskThread(groupId, askId);
+    const isStreaming = Boolean(existing?.messages.some((m) => m.status === 'streaming')) || this.projectAsks.has(askId);
+    const idx = existing ? existing.messages.findIndex((m) => m.id === messageId) : -1;
+    const target = idx >= 0 ? existing!.messages[idx] : undefined;
+    const userBefore = idx > 0 ? existing!.messages[idx - 1] : undefined;
+    const hasUserQuestion = Boolean(
+      userBefore && userBefore.role === 'user' && (userBefore.text.trim() || (userBefore.attachments?.length ?? 0) > 0),
+    );
+    if (
+      !askRetryAllowed({
+        threadExists: Boolean(existing),
+        sameOwner: existing?.groupId === groupId,
+        targetIsAgent: target?.role === 'agent',
+        targetRetryable: target?.status === 'error' || target?.status === 'aborted',
+        hasQuestion: hasUserQuestion,
+        threadStreaming: isStreaming,
+        providerPaused: leadPaused,
+        closingOrDeleting: this.closing || this.deletingProjects.has(groupId),
+      })
+    ) {
+      if (!existing) throw new HttpError(404, t().projectAskNotFound);
+      if (isStreaming) throw new HttpError(409, t().projectAskBusy);
+      if (!target) throw new HttpError(404, t().messageNotFound);
+      throw new HttpError(409, t().askNotRetryable);
+    }
+    const lang = currentLang();
+    const retried = this.store.retryProjectAskTurn(groupId, askId, { messageId, leadProvider, leadName, lang });
+    if (!retried.ok) {
+      if (retried.reason === 'not-found') throw new HttpError(404, t().messageNotFound);
+      if (retried.reason === 'busy') throw new HttpError(409, t().projectAskBusy);
+      throw new HttpError(409, t().askNotRetryable);
+    }
+    this.runProjectAskTurn(
+      groupId,
+      retried.thread,
+      retried.agentMessageId,
+      retried.question,
+      retried.isFirstQuestion ? retried.taskMessageId : undefined,
+      retried.attachments,
+      lang,
+    );
+    return retried.thread;
+  }
+
+  /** Removes persisted Ask-the-Project uploaded attachments for a deleted or demoted project. */
+  removeProjectAskFiles(groupId: string): void {
+    removeProjectAskAttachments(groupId);
+  }
+
+  private runProjectAskTurn(
+    groupId: string,
+    thread: ProjectAskThread,
+    agentMessageId: string,
+    question: string,
+    excludeMessageId: string | undefined,
+    attachments: readonly AttachmentPart[] = [],
+    explicitLang?: Lang,
+  ): void {
+    const askId = thread.id;
+    const controller = new AbortController();
+    const runState = { groupId, messageId: agentMessageId, abort: controller, streamingText: '' };
+    this.projectAsks.set(askId, runState);
+    const lang = explicitLang ?? currentLang();
+    this.emitProjectAsk(groupId, askId, { type: 'thread', thread });
+
+    const mine = () =>
+      projectAskCommitAllowed(
+        !controller.signal.aborted && this.projectAsks.get(askId)?.abort === controller,
+        !this.closing && !this.deletingProjects.has(groupId),
+        Boolean(this.store.getGroup(groupId)?.task),
+        this.store.projectAskMessageStatus(askId, agentMessageId) === 'streaming',
+      );
+
+    let lastEmitAt = 0;
+    let flushTimer: ReturnType<typeof setTimeout> | undefined;
+    const emitDelta = (text: string) => {
+      if (!mine()) return;
+      runState.streamingText = text;
+      const now = Date.now();
+      if (now - lastEmitAt >= 40) {
+        lastEmitAt = now;
+        clearTimeout(flushTimer);
+        flushTimer = undefined;
+        this.emitProjectAsk(groupId, askId, { type: 'delta', messageId: agentMessageId, text });
+      } else if (!flushTimer) {
+        flushTimer = setTimeout(() => {
+          flushTimer = undefined;
+          if (!mine()) return;
+          lastEmitAt = Date.now();
+          this.emitProjectAsk(groupId, askId, { type: 'delta', messageId: agentMessageId, text: runState.streamingText });
+        }, 40);
+      }
+    };
+    const onNotice = (text: string) => {
+      if (!mine()) return;
+      if (!this.store.appendProjectAskNotice(groupId, askId, agentMessageId, text)) return;
+      const current = this.store.projectAskThread(groupId, askId);
+      if (!current) return;
+      const merged = runState.streamingText
+        ? {
+            ...current,
+            messages: current.messages.map((m) =>
+              m.id === agentMessageId && m.status === 'streaming' ? { ...m, text: runState.streamingText } : m,
+            ),
+          }
+        : current;
+      this.emitProjectAsk(groupId, askId, { type: 'thread', thread: merged });
+    };
+    const onResetStream = () => {
+      if (!mine()) return;
+      clearTimeout(flushTimer);
+      flushTimer = undefined;
+      runState.streamingText = '';
+      this.emitProjectAsk(groupId, askId, { type: 'delta', messageId: agentMessageId, text: '' });
+    };
+
+    const job = withLang(lang, async () => {
+      try {
+        const freshBoard = this.taskBoard(groupId);
+        if (!freshBoard || !mine()) return;
+        const brief = this.store.projectBriefText(groupId);
+        const savedSecrets: string[] = [];
+        for (const entry of this.settings.handoffs.folders()) {
+          if (!entry.secrets.length) continue;
+          try {
+            for (const val of Object.values(this.settings.handoffs.values(entry.folder))) {
+              if (val) savedSecrets.push(val);
+            }
+          } catch {
+            // Keyring locked or unavailable: continue with pattern-based and project-folder redaction.
+          }
+        }
+        const known =
+          freshBoard.root || savedSecrets.length
+            ? await knownSecrets({ folders: freshBoard.root ? [freshBoard.root] : [], env: {}, saved: savedSecrets })
+            : [];
+        if (!mine()) return;
+        const rawHistory = this.store.projectAskHistory(groupId, askId, agentMessageId);
+        const cleanedHistory = sanitizeAskHistory(rawHistory, known);
+        const reply = await this.drafts.projectAsk(
+          brief ? { ...freshBoard, brief } : freshBoard,
+          question,
+          cleanedHistory,
+          controller.signal,
+          known,
+          { askId, excludeMessageId, onPartialAnswer: emitDelta, onNotice, onResetStream, attachments },
+        );
+        clearTimeout(flushTimer);
+        flushTimer = undefined;
+        if (!mine()) return;
+        const committed = this.store.finishProjectAskMessage(groupId, askId, agentMessageId, {
+          status: 'done',
+          text: reply.answer,
+          suggestedTasks: reply.suggestedTasks,
+          suggestedAdjustment: reply.suggestedAdjustment,
+          meta: reply.meta,
+        });
+        if (!committed) return;
+        if (this.projectAsks.get(askId)?.abort === controller) this.projectAsks.delete(askId);
+        const updated = this.store.projectAskThread(groupId, askId);
+        if (updated) this.emitProjectAsk(groupId, askId, { type: 'thread', thread: updated });
+        this.hub.emitGlobal({ type: 'board_changed', groupId, at: Date.now() });
+      } catch (err) {
+        clearTimeout(flushTimer);
+        flushTimer = undefined;
+        if (!mine()) return;
+        const detail = err instanceof Error ? err.message : String(err);
+        const committed = this.store.finishProjectAskMessage(groupId, askId, agentMessageId, {
+          status: 'error',
+          error: detail,
+        });
+        if (!committed) return;
+        if (this.projectAsks.get(askId)?.abort === controller) this.projectAsks.delete(askId);
+        const updated = this.store.projectAskThread(groupId, askId);
+        if (updated) this.emitProjectAsk(groupId, askId, { type: 'thread', thread: updated });
+        this.hub.emitGlobal({ type: 'board_changed', groupId, at: Date.now() });
+      }
+    }).finally(() => {
+      clearTimeout(flushTimer);
+      flushTimer = undefined;
+      this.projectAskJobs.delete(job);
+      if (this.projectAsks.get(askId)?.abort === controller) this.projectAsks.delete(askId);
+    });
+    this.projectAskJobs.add(job);
+  }
+
+  /** Subscribes to live Ask-the-Project stream events (text deltas and thread transitions) for one thread. */
+  subscribeProjectAsk(groupId: string, askId: string, listener: (ev: ProjectAskStreamEvent) => void, onClose?: () => void): () => void {
+    const key = `${groupId}\0${askId}`;
+    let set = this.projectAskListeners.get(key);
+    if (!set) {
+      set = new Set();
+      this.projectAskListeners.set(key, set);
+    }
+    const entry = { onEvent: listener, onClose };
+    set.add(entry);
+    return () => {
+      const current = this.projectAskListeners.get(key);
+      if (!current) return;
+      current.delete(entry);
+      if (current.size === 0) this.projectAskListeners.delete(key);
+    };
+  }
+
+  private emitProjectAsk(groupId: string, askId: string, ev: ProjectAskStreamEvent): void {
+    const set = this.projectAskListeners.get(`${groupId}\0${askId}`);
+    if (!set) return;
+    for (const entry of [...set]) {
+      try {
+        entry.onEvent(ev);
+      } catch {
+        /* isolate subscriber errors */
+      }
+    }
+  }
+
+  /** Reads a persisted Ask-the-Project thread belonging to `groupId`, merging any in-flight live streamed text (`GET /api/groups/:id/task/asks/:askId`). */
+  projectAskThread(groupId: string, askId: string): ProjectAskThread {
+    if (!this.store.getGroup(groupId)?.task) throw new HttpError(409, t().notTaskGroup);
+    const thread = this.store.projectAskThread(groupId, askId);
+    if (!thread) throw new HttpError(404, t().projectAskNotFound);
+    const active = this.projectAsks.get(askId);
+    if (!active || active.groupId !== groupId || !active.streamingText) return thread;
+    return {
+      ...thread,
+      messages: thread.messages.map((m) =>
+        m.id === active.messageId && m.status === 'streaming' ? { ...m, text: active.streamingText } : m,
+      ),
+    };
+  }
+
+  /** Stops an in-flight background Ask-the-Project run and returns the updated thread (`POST .../asks/:askId/stop`). */
+  stopProjectAsk(groupId: string, askId: string): ProjectAskThread {
+    if (!this.store.getGroup(groupId)?.task) throw new HttpError(409, t().notTaskGroup);
+    const existing = this.store.projectAskThread(groupId, askId);
+    if (!existing) throw new HttpError(404, t().projectAskNotFound);
+    const active = this.projectAsks.get(askId);
+    const hadActive = Boolean(active && active.groupId === groupId) || existing.messages.some((m) => m.status === 'streaming');
+    let partialText: string | undefined;
+    if (active && active.groupId === groupId) {
+      partialText = active.streamingText || undefined;
+      this.projectAsks.delete(askId);
+      active.abort.abort();
+    }
+    const updated = this.store.stopProjectAskThread(groupId, askId, Date.now(), partialText) ?? existing;
+    if (hadActive) this.emitProjectAsk(groupId, askId, { type: 'thread', thread: updated });
+    return updated;
+  }
+
+  /**
+   * Deletes one persisted Ask-the-Project thread (`DELETE /api/groups/:id/task/asks/:askId`),
+   * aborting any in-flight run, closing SSE subscribers, removing the linked `You → Lead member`
+   * project message and disk attachments, and notifying live board subscribers.
+   */
+  deleteProjectAsk(groupId: string, askId: string): void {
+    if (!this.store.getGroup(groupId)?.task) throw new HttpError(409, t().notTaskGroup);
+    const existing = this.store.projectAskThread(groupId, askId);
+    if (!projectAskDeleteAllowed(Boolean(existing), existing?.groupId === groupId)) {
+      throw new HttpError(404, t().projectAskNotFound);
+    }
+    const active = this.projectAsks.get(askId);
+    if (active && active.groupId === groupId) {
+      this.projectAsks.delete(askId);
+      active.abort.abort();
+    }
+    const key = `${groupId}\0${askId}`;
+    const subs = this.projectAskListeners.get(key);
+    if (subs) {
+      this.projectAskListeners.delete(key);
+      for (const sub of [...subs]) {
+        try {
+          sub.onClose?.();
+        } catch {
+          /* isolate subscriber errors */
+        }
+      }
+    }
+    this.store.deleteProjectAskThread(groupId, askId);
+    this.hub.emitGlobal({ type: 'board_changed', groupId, at: Date.now() });
+  }
+
+  /** Cancels all in-flight Ask-the-Project background runs belonging to `groupId` and closes active SSE subscribers. */
+  cancelProjectAsks(groupId: string): void {
+    for (const [askId, entry] of [...this.projectAsks.entries()]) {
+      if (entry.groupId !== groupId) continue;
+      this.projectAsks.delete(askId);
+      entry.abort.abort();
+    }
+    const prefix = `${groupId}\0`;
+    for (const [key, set] of [...this.projectAskListeners.entries()]) {
+      if (!key.startsWith(prefix)) continue;
+      this.projectAskListeners.delete(key);
+      for (const sub of [...set]) {
+        try {
+          sub.onClose?.();
+        } catch {
+          /* isolate subscriber errors */
+        }
+      }
+    }
+  }
+
+  /** Waits for all in-flight background Ask-the-Project jobs to settle (tests & graceful teardown). */
+  async projectAsksSettled(): Promise<void> {
+    await Promise.allSettled([...this.projectAskJobs]);
+  }
+
+  private workspaceAskFallbackLead(): { provider: Provider; name: string } {
+    const lead = this.settings.lead;
+    return { provider: lead.provider, name: providerLabel(lead.provider, this.settings.customAcp.list()) };
+  }
+
+  /** Subscribes to live global Ask-the-Lead stream events (text deltas and thread transitions). */
+  subscribeWorkspaceAsk(listener: (ev: WorkspaceAskStreamEvent) => void): () => void {
+    this.workspaceAskListeners.add(listener);
+    return () => {
+      this.workspaceAskListeners.delete(listener);
+    };
+  }
+
+  private emitWorkspaceAsk(ev: WorkspaceAskStreamEvent): void {
+    for (const listener of this.workspaceAskListeners) {
+      try {
+        listener(ev);
+      } catch {
+        /* isolate subscriber errors */
+      }
+    }
+  }
+
+  /** Reads the persisted global Ask-the-Lead thread, merging any in-flight live streamed text (`GET /api/workspace/ask`). */
+  workspaceAskThread(): WorkspaceAskThread {
+    const thread = this.store.workspaceAskThread(this.workspaceAskFallbackLead());
+    const active = this.workspaceAskRun;
+    if (!active?.streamingText) return thread;
+    return {
+      ...thread,
+      messages: thread.messages.map((m) =>
+        m.id === active.messageId && m.status === 'streaming' ? { ...m, text: active.streamingText } : m,
+      ),
+    };
+  }
+
+  /**
+   * Starts a persisted background global Ask-the-Lead run (`POST /api/workspace/ask`):
+   * immediately saves the user's question + streaming lead placeholder and returns the updated thread
+   * so closing the side panel, navigating, or reloading never interrupts the run. Streams partial
+   * answer deltas live over SSE, and records/announces inbox & push notifications when finished.
+   */
+  startWorkspaceAsk(
+    question: string,
+    voice: { mode: 'local' | 'cloud'; ready: boolean } = { mode: 'local', ready: false },
+    attachments?: AttachmentUpload[],
+  ): WorkspaceAskThread {
+    const decoded = decodeAttachments(attachments);
+    if (!workspaceAskHasContent(Boolean(question.trim()), decoded.length > 0)) {
+      throw new HttpError(400, t().workspaceAskEmpty);
+    }
+    const lead = this.settings.lead;
+    const leadName = providerLabel(lead.provider, this.settings.customAcp.list());
+    const leadPaused = this.settings.isProviderPaused(lead.provider);
+    const isStreaming = this.store.workspaceAskRunning();
+    if (!workspaceAskCanSend(isStreaming, leadPaused, this.closing)) {
+      if (this.closing) throw new HttpError(503, t().shuttingDown);
+      if (leadPaused) throw new HttpError(409, t().leadPaused(leadName));
+      throw new HttpError(409, t().workspaceAskBusy);
+    }
+    // Write isolated attachments before persisting the turn so any disk error leaves no orphan DB row.
+    const savedFiles = decoded.length ? writeAttachmentsIn(workspaceAskAttachmentsDir(), decoded) : [];
+    const lang = currentLang();
+    let appended: ReturnType<Store['appendWorkspaceAskTurn']>;
+    try {
+      appended = this.store.appendWorkspaceAskTurn({
+        question,
+        ...(savedFiles.length ? { attachments: savedFiles } : {}),
+        leadProvider: lead.provider,
+        leadName,
+        lang,
+      });
+    } catch (err) {
+      if (savedFiles.length) removeWorkspaceAskAttachments(savedFiles);
+      throw err;
+    }
+    if (!appended.ok) {
+      if (savedFiles.length) removeWorkspaceAskAttachments(savedFiles);
+      throw new HttpError(409, t().workspaceAskBusy);
+    }
+    return this.runWorkspaceAskTurn(question, appended.thread, appended.agentMessageId, leadName, voice, savedFiles, lang);
+  }
+
+  /**
+   * Edits a previous user question in the global Ask-the-Lead thread, drops its answer and any later turns,
+   * keeps any attachments on the edited message, removes dropped turns' attachments from disk, and starts a
+   * fresh background read-only run (`PUT /api/workspace/ask/messages/:messageId`).
+   */
+  editWorkspaceAsk(
+    messageId: string,
+    question: string,
+    voice: { mode: 'local' | 'cloud'; ready: boolean } = { mode: 'local', ready: false },
+  ): WorkspaceAskThread {
+    const lead = this.settings.lead;
+    const leadName = providerLabel(lead.provider, this.settings.customAcp.list());
+    const leadPaused = this.settings.isProviderPaused(lead.provider);
+    const isStreaming = this.store.workspaceAskRunning();
+    if (!workspaceAskCanSend(isStreaming, leadPaused, this.closing)) {
+      if (this.closing) throw new HttpError(503, t().shuttingDown);
+      if (leadPaused) throw new HttpError(409, t().leadPaused(leadName));
+      throw new HttpError(409, t().workspaceAskBusy);
+    }
+    const lang = currentLang();
+    const edited = this.store.editWorkspaceAskTurn({ messageId, question, leadProvider: lead.provider, leadName, lang });
+    if (!edited.ok) {
+      if (edited.reason === 'notFound') throw new HttpError(404, t().messageNotFound);
+      if (edited.reason === 'empty') throw new HttpError(400, t().workspaceAskEmpty);
+      throw new HttpError(409, t().workspaceAskBusy);
+    }
+    if (edited.droppedAttachments.length) removeWorkspaceAskAttachments(edited.droppedAttachments);
+    return this.runWorkspaceAskTurn(question, edited.thread, edited.agentMessageId, leadName, voice, edited.keptAttachments, lang);
+  }
+
+  /**
+   * Retries a failed or stopped agent reply in the global Ask-the-Lead thread (`POST /api/workspace/ask/messages/:messageId/retry`),
+   * atomically replacing that agent message with a fresh streaming placeholder while keeping the user's question,
+   * attachments, and surrounding turns intact.
+   */
+  retryWorkspaceAsk(
+    messageId: string,
+    voice: { mode: 'local' | 'cloud'; ready: boolean } = { mode: 'local', ready: false },
+  ): WorkspaceAskThread {
+    if (this.closing) throw new HttpError(503, t().shuttingDown);
+    const lead = this.settings.lead;
+    const leadName = providerLabel(lead.provider, this.settings.customAcp.list());
+    const leadPaused = this.settings.isProviderPaused(lead.provider);
+    if (leadPaused) throw new HttpError(409, t().leadPaused(leadName));
+    const current = this.store.workspaceAskThread(this.workspaceAskFallbackLead());
+    const isStreaming = this.store.workspaceAskRunning() || Boolean(this.workspaceAskRun);
+    const idx = current.messages.findIndex((m) => m.id === messageId);
+    const target = idx >= 0 ? current.messages[idx] : undefined;
+    const userBefore = idx > 0 ? current.messages[idx - 1] : undefined;
+    const hasUserQuestion = Boolean(
+      userBefore && userBefore.role === 'user' && (userBefore.text.trim() || (userBefore.attachments?.length ?? 0) > 0),
+    );
+    if (
+      !askRetryAllowed({
+        threadExists: true,
+        sameOwner: true,
+        targetIsAgent: target?.role === 'agent',
+        targetRetryable: target?.status === 'error' || target?.status === 'aborted',
+        hasQuestion: hasUserQuestion,
+        threadStreaming: isStreaming,
+        providerPaused: leadPaused,
+        closingOrDeleting: this.closing,
+      })
+    ) {
+      if (isStreaming) throw new HttpError(409, t().workspaceAskBusy);
+      if (!target) throw new HttpError(404, t().messageNotFound);
+      throw new HttpError(409, t().askNotRetryable);
+    }
+    const lang = currentLang();
+    const retried = this.store.retryWorkspaceAskTurn({ messageId, leadProvider: lead.provider, leadName, lang });
+    if (!retried.ok) {
+      if (retried.reason === 'notFound') throw new HttpError(404, t().messageNotFound);
+      if (retried.reason === 'busy') throw new HttpError(409, t().workspaceAskBusy);
+      throw new HttpError(409, t().askNotRetryable);
+    }
+    return this.runWorkspaceAskTurn(retried.question, retried.thread, retried.agentMessageId, leadName, voice, retried.attachments, lang);
+  }
+
+  private runWorkspaceAskTurn(
+    question: string,
+    thread: WorkspaceAskThread,
+    agentMessageId: string,
+    leadName: string,
+    voice: { mode: 'local' | 'cloud'; ready: boolean },
+    attachments: readonly AttachmentPart[] = [],
+    explicitLang?: Lang,
+  ): WorkspaceAskThread {
+    const controller = new AbortController();
+    const runState = { messageId: agentMessageId, abort: controller, streamingText: '' };
+    this.workspaceAskRun = runState;
+    const lang = explicitLang ?? currentLang();
+    this.emitWorkspaceAsk({ type: 'thread', thread });
+
+    const mine = () =>
+      workspaceAskCommitAllowed(
+        !controller.signal.aborted && this.workspaceAskRun?.abort === controller,
+        !this.closing,
+        this.store.workspaceAskMessageStatus(agentMessageId) === 'streaming',
+      );
+
+    let lastEmitAt = 0;
+    let flushTimer: ReturnType<typeof setTimeout> | undefined;
+    const emitDelta = (text: string) => {
+      if (!mine()) return;
+      runState.streamingText = text;
+      const now = Date.now();
+      if (now - lastEmitAt >= 40) {
+        lastEmitAt = now;
+        clearTimeout(flushTimer);
+        flushTimer = undefined;
+        this.emitWorkspaceAsk({ type: 'delta', messageId: agentMessageId, text });
+      } else if (!flushTimer) {
+        flushTimer = setTimeout(() => {
+          flushTimer = undefined;
+          if (!mine()) return;
+          lastEmitAt = Date.now();
+          this.emitWorkspaceAsk({ type: 'delta', messageId: agentMessageId, text: runState.streamingText });
+        }, 40);
+      }
+    };
+    const onNotice = (text: string) => {
+      if (!mine()) return;
+      if (!this.store.appendWorkspaceAskNotice(agentMessageId, text)) return;
+      this.emitWorkspaceAsk({ type: 'thread', thread: this.workspaceAskThread() });
+    };
+    const onResetStream = () => {
+      if (!mine()) return;
+      clearTimeout(flushTimer);
+      flushTimer = undefined;
+      runState.streamingText = '';
+      this.emitWorkspaceAsk({ type: 'delta', messageId: agentMessageId, text: '' });
+    };
+
+    const job = withLang(lang, async () => {
+      try {
+        if (!mine()) return;
+        const rawHistory = this.store.workspaceAskHistory(agentMessageId);
+        const history = sanitizeWorkspaceAskHistory(rawHistory);
+        const reply = await this.askWorkspace(question, history, voice, controller.signal, emitDelta, attachments, {
+          onNotice,
+          onResetStream,
+        });
+        clearTimeout(flushTimer);
+        flushTimer = undefined;
+        if (!mine()) return;
+        const committed = this.store.finishWorkspaceAskMessage(agentMessageId, {
+          status: 'done',
+          text: reply.answer,
+          routes: reply.routes,
+          meta: reply.meta,
+        });
+        if (!committed) return;
+        if (this.workspaceAskRun?.abort === controller) this.workspaceAskRun = undefined;
+        this.emitWorkspaceAsk({ type: 'thread', thread: this.workspaceAskThread() });
+        const detail = snippet(reply.answer);
+        const notificationId = randomUUID();
+        this.store.addNotification({
+          id: notificationId,
+          workspaceAsk: true,
+          kind: 'workspaceAsk',
+          agent: leadName,
+          ...(detail ? { text: detail } : {}),
+          createdAt: Date.now(),
+        });
+        this.onWorkspaceAsk?.({
+          notificationId,
+          messageId: agentMessageId,
+          kind: 'workspaceAsk',
+          agent: leadName,
+          ...(detail ? { detail } : {}),
+        });
+      } catch (err) {
+        clearTimeout(flushTimer);
+        flushTimer = undefined;
+        if (!mine()) return;
+        const detail = err instanceof Error ? err.message : String(err);
+        const committed = this.store.finishWorkspaceAskMessage(agentMessageId, {
+          status: 'error',
+          error: detail,
+        });
+        if (!committed) return;
+        if (this.workspaceAskRun?.abort === controller) this.workspaceAskRun = undefined;
+        this.emitWorkspaceAsk({ type: 'thread', thread: this.workspaceAskThread() });
+        const shortErr = snippet(detail);
+        const notificationId = randomUUID();
+        this.store.addNotification({
+          id: notificationId,
+          workspaceAsk: true,
+          kind: 'workspaceAskError',
+          agent: leadName,
+          ...(shortErr ? { text: shortErr } : {}),
+          createdAt: Date.now(),
+        });
+        this.onWorkspaceAsk?.({
+          notificationId,
+          messageId: agentMessageId,
+          kind: 'workspaceAskError',
+          agent: leadName,
+          ...(shortErr ? { detail: shortErr } : {}),
+        });
+      }
+    }).finally(() => {
+      clearTimeout(flushTimer);
+      flushTimer = undefined;
+      this.workspaceAskJobs.delete(job);
+      if (this.workspaceAskRun?.abort === controller) this.workspaceAskRun = undefined;
+    });
+    this.workspaceAskJobs.add(job);
+    return thread;
+  }
+
+  /** Stops an in-flight background global Ask-the-Lead run and returns the updated thread (`POST /api/workspace/ask/stop`). */
+  stopWorkspaceAsk(): WorkspaceAskThread {
+    let partialText: string | undefined;
+    const hadActive = Boolean(this.workspaceAskRun) || this.store.workspaceAskRunning();
+    if (this.workspaceAskRun) {
+      const active = this.workspaceAskRun;
+      partialText = active.streamingText || undefined;
+      this.workspaceAskRun = undefined;
+      active.abort.abort();
+    }
+    const thread = this.store.stopWorkspaceAsk(this.workspaceAskFallbackLead(), Date.now(), partialText);
+    if (hadActive) this.emitWorkspaceAsk({ type: 'thread', thread });
+    return thread;
+  }
+
+  /** Clears persisted global Ask-the-Lead history (and its uploaded attachments) unless a run is currently streaming (`DELETE /api/workspace/ask`). */
+  clearWorkspaceAsk(): WorkspaceAskThread {
+    const res = this.store.clearWorkspaceAsk(this.workspaceAskFallbackLead());
+    if (!res.ok) throw new HttpError(409, t().workspaceAskBusy);
+    removeWorkspaceAskAttachments();
+    this.emitWorkspaceAsk({ type: 'thread', thread: res.thread });
+    return res.thread;
+  }
+
+  /** Waits for all in-flight background global Ask-the-Lead jobs to settle (tests & graceful teardown). */
+  async workspaceAsksSettled(): Promise<void> {
+    await Promise.allSettled([...this.workspaceAskJobs]);
+  }
+
+  /**
+   * Global read-only Q&A against the entire Harness Relay workspace via the lead member
+   * (`POST /api/workspace/ask`): synthesizes across conversations, automations, projects,
+   * inbox notifications, and setup capabilities without touching disk, mutating state, or
+   * waking any conversation, automation, or project task.
+   */
+  async askWorkspace(
+    question: string,
+    history: readonly WorkspaceAskHistoryEntry[] = [],
+    voice: { mode: 'local' | 'cloud'; ready: boolean } = { mode: 'local', ready: false },
+    signal?: AbortSignal,
+    onPartialAnswer?: (text: string) => void,
+    attachments?: readonly AttachmentPart[],
+    opts: { onNotice?: (text: string) => void; onResetStream?: () => void } = {},
+  ): Promise<WorkspaceAskReply> {
+    const conversations = this.store.list(
+      (id) => this.isRunning(id),
+      (id) => this.isWaiting(id),
+      (id) => this.isSorting(id),
+    );
+    const groups = this.listGroups();
+    const notifications = this.store.notifications();
+
+    // Extract distinctive search tokens once (skip raw stop-word-heavy natural-language full-table LIKE scans).
+    const tokens = extractQueryTokens(question);
+    const lastTurn = history.at(-1);
+    const historyTokens = lastTurn ? extractQueryTokens(`${lastTurn.question} ${lastTurn.answer.slice(0, 400)}`) : [];
+    const seenHits = new Set<string>();
+    const searchHits: ReturnType<Store['search']> = [];
+    const addHits = (hits: ReturnType<Store['search']>) => {
+      for (const h of hits) {
+        if (searchHits.length >= 15 || seenHits.has(h.id)) continue;
+        seenHits.add(h.id);
+        searchHits.push(h);
+      }
+    };
+    if (tokens.length >= 2) addHits(this.store.search(`${tokens[0]} ${tokens[1]}`, 10));
+    if (searchHits.length < 10) {
+      for (const tok of tokens.slice(0, 2)) {
+        addHits(this.store.search(tok, 8));
+        if (searchHits.length >= 15) break;
+      }
+    }
+
+    // Lightweight batched card-status summaries for top question-matching / active / recent projects (capped at 10),
+    // plus focused drill-down details (brief, cards, pending/recent messages) for up to 2 matched projects so
+    // follow-up questions like "Tell me details about Project X" get rich context without full board hydration.
+    const convsByGroup = new Map<string, typeof conversations>();
+    for (const c of conversations) {
+      if (!c.groupId) continue;
+      const list = convsByGroup.get(c.groupId);
+      if (list) list.push(c);
+      else convsByGroup.set(c.groupId, [c]);
+    }
+    const scoredProjects = groups
+      .filter((g) => Boolean(g.task))
+      .map((g) => {
+        const threads = convsByGroup.get(g.id) ?? [];
+        const hay = `${g.name} ${g.task?.goal ?? ''}`.toLowerCase();
+        const directMatch = tokens.some((tok) => hay.includes(tok)) || threads.some((th) => seenHits.has(th.id));
+        const followUpMatch = !directMatch && historyTokens.some((tok) => hay.includes(tok));
+        const active = threads.some((th) => th.running || th.waiting || th.confirmTeam || th.asking || th.blocked || th.handedBack);
+        const updated = threads.reduce((m, th) => Math.max(m, th.updatedAt), g.task?.since ?? 0);
+        return { g, directMatch, followUpMatch, matched: directMatch || followUpMatch, active, updated };
+      })
+      .sort((a, b) => {
+        if (a.directMatch !== b.directMatch) return a.directMatch ? -1 : 1;
+        if (a.followUpMatch !== b.followUpMatch) return a.followUpMatch ? -1 : 1;
+        if (a.active !== b.active) return a.active ? -1 : 1;
+        return b.updated - a.updated;
+      });
+    const projectGroups = scoredProjects.slice(0, 10).map((x) => x.g);
+    const focusedProjectIds = scoredProjects
+      .filter((x) => x.directMatch)
+      .slice(0, 2)
+      .map((x) => x.g.id);
+    if (!focusedProjectIds.length) {
+      focusedProjectIds.push(
+        ...scoredProjects
+          .filter((x) => x.followUpMatch)
+          .slice(0, 2)
+          .map((x) => x.g.id),
+      );
+    }
+    const projectBoards: Record<string, WorkspaceProjectBoardStats> = this.store.workspaceProjectStats(projectGroups.map((g) => g.id));
+    const projectDetails = focusedProjectIds.length ? this.store.workspaceProjectDetails(focusedProjectIds) : undefined;
+
+    // Read recent excerpts for at most 12 high-signal conversations (boosting focused project threads)
+    // without hydrating cold chats into Store.cache.
+    const highlightIds = selectHighlightConversationIds(
+      conversations,
+      searchHits,
+      question,
+      12,
+      tokens,
+      focusedProjectIds.length ? new Set(focusedProjectIds) : undefined,
+    );
+    const excerpts = highlightIds.length ? this.store.workspaceExcerpts(highlightIds) : {};
+
+    // Collect saved handoff secrets and project folder `.env` secrets so exact secret values are
+    // scrubbed from the workspace snapshot, question, follow-up history, and lead model reply.
+    const savedSecrets: string[] = [];
+    for (const entry of this.settings.handoffs.folders()) {
+      if (!entry.secrets.length) continue;
+      try {
+        for (const val of Object.values(this.settings.handoffs.values(entry.folder))) {
+          if (val) savedSecrets.push(val);
+        }
+      } catch {
+        // Keyring locked or unavailable: continue with pattern-based and remaining folder redaction.
+      }
+    }
+    const highlightIdSet = new Set(highlightIds);
+    const groupById = new Map(groups.map((g) => [g.id, g]));
+    const secretFolders = new Set<string>();
+    for (const g of projectGroups) {
+      if (g.task?.root) secretFolders.add(g.task.root);
+    }
+    for (const c of conversations) {
+      if (!highlightIdSet.has(c.id) || !c.groupId) continue;
+      const root = groupById.get(c.groupId)?.task?.root;
+      if (root) secretFolders.add(root);
+    }
+    const known =
+      secretFolders.size || savedSecrets.length ? await knownSecrets({ folders: [...secretFolders], env: {}, saved: savedSecrets }) : [];
+    const cleanedHistory = known.length
+      ? history.map((h) => ({
+          question: redactValues(h.question, known).text,
+          answer: redactValues(h.answer, known).text,
+          ...(h.attachments?.length ? { attachments: h.attachments } : {}),
+        }))
+      : history;
+
+    const customList = this.settings.customAcp.list();
+    const lead = this.settings.lead;
+    const readyApps = this.settings.relayConnectionReady();
+    const costOpt = this.settings.costOptimization();
+    const setup: WorkspaceSetupSnapshot = {
+      lead: `${providerLabel(lead.provider, customList)}${lead.model ? ` (${lead.model})` : ''}`,
+      focusReading: this.settings.focusReading,
+      longTermMemory: this.memory.config.enabled,
+      suggestions: this.suggestions.view().settings.enabled,
+      costOptimization: costOpt.costProxy !== 'off' || costOpt.workspaceIndex,
+      voiceMode: voice.mode,
+      voiceReady: voice.ready,
+      connectedApps: Object.entries(readyApps)
+        .filter(([, ready]) => Boolean(ready))
+        .map(([name]) => name),
+      pausedProviders: [
+        ...PROVIDERS.filter((p) => this.settings.isProviderPaused(p)),
+        ...customList.map((h) => h.provider).filter((p) => this.settings.isProviderPaused(p)),
+      ].map((p) => providerLabel(p, customList)),
+      customAcpCount: customList.length,
+    };
+
+    const reply = await this.drafts.workspaceAsk(
+      {
+        conversations,
+        groups,
+        notifications,
+        searchHits,
+        excerpts,
+        projectBoards,
+        ...(projectDetails ? { projectDetails } : {}),
+        setup,
+        question,
+        queryTokens: tokens,
+        knownSecretValues: known,
+      },
+      cleanedHistory,
+      signal,
+      onPartialAnswer,
+      attachments,
+      opts,
+    );
+    return { ...reply, provider: lead.provider };
   }
 
   /** Pending held opening details for `ChatView`, when this chat waits for dependencies and the user hasn't written yet. */
@@ -11119,9 +13376,7 @@ export class Orchestrator {
 
   /** Whether the user wrote in a chat themselves: not Relay's wakes, nor a plan's first message, nor a suggestion. */
   private userWroteIn(convId: string): boolean {
-    return Boolean(
-      this.store.get(convId)?.messages.some((m) => m.author.kind === 'user' && !m.taskWake && !m.openingSource && !m.suggested),
-    );
+    return Boolean(this.store.threadRuntimeSummaries([convId]).get(convId)?.userWrote);
   }
 
   /** Whether a task of the project depends on one that is not finished (`taskFinished()`): it waits to start. */
@@ -11285,6 +13540,7 @@ export class Orchestrator {
    */
   private goOn(groupId: string, approved: readonly string[], from?: string): void {
     const released = this.store.releaseTaskMessages(groupId, from) > 0;
+    if (released) this.armReplyClocksForGroup(groupId);
     for (const thread of this.store.taskThreads(groupId)) {
       if (released && (!from || thread.id === from)) this.clearHeldTags(thread.id);
     }
@@ -11292,7 +13548,8 @@ export class Orchestrator {
     // they would not count as finished (`waitsForDepends()` decides at once, `sendOpening()` sends later).
     this.releaseOpenings(groupId);
     for (const thread of this.store.taskThreads(groupId)) {
-      if ((released && thread.id !== from) || approved.includes(thread.id)) this.wakeThread(thread.id);
+      if (approved.includes(thread.id)) this.requestTaskWake(thread.id, { kind: 'approved' });
+      else if (released && thread.id !== from) this.requestTaskWake(thread.id, { kind: 'task-message' });
     }
   }
 
@@ -11448,7 +13705,218 @@ export class Orchestrator {
    * goes on when they say so. Messages to every chat never start one: they wait for each chat's next turn.
    * Whether it started.
    */
-  wakeThread(convId: string): boolean {
+  /** Single system entry point for waking a project thread (RFC-002): decides when (`decideTaskWake`), then `wakeThread()` checks gates. */
+  requestTaskWake(convId: string, cause: WakeCause): boolean {
+    if (this.closing || this.deleting.has(convId)) return false;
+    const pending = this.store.pendingTaskWake(convId);
+    if (!pending) return false;
+    const byUser = Boolean(pending.request);
+    const conv = this.store.get(convId);
+    // If consecutive autonomous wakes are already exhausted, pass directly to `wakeThread()` so it immediately
+    // hands back (`task-wakes`) rather than deferring behind a rolling rate-limit window.
+    if (!byUser && conv && wakesInARow(conv.messages) >= TASK_LIMITS.wakes) {
+      return this.wakeThread(convId, { reasons: reasonsForCauses([cause]) });
+    }
+    const now = this.clock();
+    const limits = this.settings.limits();
+    const batchMs = limits.taskWakeBatchSeconds * 1000;
+    const windowMs = limits.taskWakeWindowMinutes * 60_000;
+    const perWindow = limits.taskWakesPerWindow;
+    const key = `task-wake:${convId}`;
+    const existingTimer = this.store.durable.timerByKey(key);
+    const d = decideTaskWake({
+      now,
+      cause,
+      byUser,
+      batchMs,
+      windowMs,
+      perWindow,
+      recentStarts: this.store.durable.recentWakeStarts(convId, now - windowMs),
+      pendingAt: existingTimer?.status === 'pending' ? existingTimer.wakeAt : undefined,
+    });
+    if (d.do === 'now') {
+      return this.wakeThread(convId, {
+        reasons: reasonsForCauses([cause]),
+        ...(cause.kind === 'retry' ? { retryAttempt: cause.attempt } : {}),
+      });
+    }
+    this.store.durable.coalesceTimer({
+      kind: 'task_wake',
+      conversationId: convId,
+      dedupeKey: key,
+      wakeAt: d.wakeAt,
+      merge: (prev) => mergeWakePayload(prev, cause, now) as unknown as Record<string, unknown>,
+    });
+    this.armSoon(key, d.wakeAt);
+    return false;
+  }
+
+  /** Arm `reply_reminder` and `reply_timeout` durable timers for open `expect-reply` messages in `groupId` (or all groups). */
+  armReplyClocksForGroup(groupId?: string, now = this.clock()): void {
+    if (this.closing) return;
+    const limits = this.settings.limits();
+    const remindH = limits.expectReplyReminderHours;
+    const timeoutH = limits.expectReplyTimeoutHours;
+    if (remindH <= 0 && timeoutH <= 0) return;
+    const upgradeAt = this.store.replyClockUpgradeAt(now);
+    const open = this.store.openReplyExpectations(groupId);
+    for (const exp of open) {
+      const originAt = Math.max(exp.createdAt, upgradeAt);
+      const timeoutAt = timeoutH > 0 ? originAt + timeoutH * 3_600_000 : undefined;
+      const remindAt = remindH > 0 && (!timeoutAt || remindH < timeoutH) ? originAt + remindH * 3_600_000 : undefined;
+      if (remindAt !== undefined) {
+        const rk = `reply-remind:${exp.groupId}:${exp.seq}`;
+        if (!this.store.durable.timerByKey(rk)) {
+          this.store.durable.scheduleTimer({
+            kind: 'reply_reminder',
+            conversationId: exp.from,
+            dedupeKey: rk,
+            wakeAt: remindAt,
+            payload: { groupId: exp.groupId, seq: exp.seq, hours: remindH },
+          });
+        }
+      }
+      if (timeoutAt !== undefined) {
+        const tk = `reply-timeout:${exp.groupId}:${exp.seq}`;
+        if (!this.store.durable.timerByKey(tk)) {
+          this.store.durable.scheduleTimer({
+            kind: 'reply_timeout',
+            conversationId: exp.from,
+            dedupeKey: tk,
+            wakeAt: timeoutAt,
+            payload: { groupId: exp.groupId, seq: exp.seq, hours: timeoutH },
+          });
+        }
+      }
+    }
+  }
+
+  /** Startup reconciliation: schedule clocks for pre-existing open expectations (never for already timed-out rows). */
+  reconcileReplyTimers(now = this.clock()): void {
+    this.armReplyClocksForGroup(undefined, now);
+  }
+
+  /** Startup reconciliation: hand back senders whose `expect-reply` timed out before a crash (`reply_timeout_handed_at IS NULL`). */
+  reconcileReplyTimeouts(now = this.clock()): void {
+    if (this.closing) return;
+    const seen = new Set<string>();
+    for (const item of this.store.pendingReplyTimeouts()) {
+      if (seen.has(item.from)) continue;
+      seen.add(item.from);
+      const conv = this.store.get(item.from);
+      if (!conv || this.deleting.has(conv.id)) continue;
+      // If a durable run is still `running` for this sender, its recovery or run-end hook handles the hand-back.
+      if (this.store.durable.activeRun(conv.id)?.status === 'running' || this.runs.has(conv.id)) continue;
+      this.replyTimeoutStep(conv, now);
+    }
+  }
+
+  /**
+   * Idempotent absolute-deadline timeout hand-back for `conv` (RFC-002 §3.3.4):
+   * called right after `takeHandBack()` (before `store.flush()` and `endRunRecord()`), and immediately when idle.
+   */
+  /**
+   * Deterministic quiet-pass & once-per-failure settlement (RFC-003 B7):
+   * Runs inside the outer `finally` BEFORE `store.flush()` and `runs.delete()`, wrapped in `try/catch`
+   * so any unexpected error fails open to notifying normally.
+   */
+  private settleRunOutcome(conv: Conversation, run: Run, runThrew?: string): void {
+    try {
+      const slice = conv.messages.slice(run.replyStart);
+      const replies = slice.filter((m) => m.author.kind === 'agent');
+      if (!replies.length) return;
+      const byUser = run.userRequested !== false || Boolean(run.wakeReasons?.includes('approved'));
+      const last = replies[replies.length - 1]!;
+      const summary = this.store
+        .list(
+          (id) => id !== conv.id && this.isRunning(id),
+          (id) => this.isWaiting(id),
+        )
+        .find((c) => c.id === conv.id);
+      const needNow = summary ? needsOf({ ...summary, running: false }) : undefined;
+      const checksFailed = slice.some((m) => m.checks?.status === 'failed');
+      const leadReviewWritten = slice.some((m) => m.review?.status === 'ready');
+      let refusedApprovals = 0;
+      for (const r of replies) {
+        for (const p of r.parts) if (p.type === 'approval' && p.status === 'denied') refusedApprovals++;
+      }
+      const isQuietPass = quietOutcome({
+        origin: run.origin,
+        byUser,
+        stoppedByUser: run.abort.signal.aborted,
+        replies: replies.map((r) => {
+          const txt = textOf(r).trim();
+          return {
+            status: r.status,
+            textPassed: !txt || isPass(txt),
+            quietParts: r.parts.every((p) => QUIET_PARTS.includes(p.type)),
+            changedFiles: (r.changes ?? []).reduce((n, ch) => n + ch.files.length, 0),
+          };
+        }),
+        needNow,
+        needAtStart: run.needAtStart,
+        checksFailed,
+        leadReviewWritten,
+        refusedApprovals,
+        quietRunsOff: !this.settings.quietRuns,
+      });
+
+      const dedupeConvId = run.unattended && this.store.get(run.unattended) ? run.unattended : conv.id;
+      if (isQuietPass) {
+        last.silent = 'quiet-pass';
+        this.store.saveMessage(conv.id, last);
+        this.store.saveAlertDedupe(dedupeConvId, 'run', undefined);
+        if (run.durableRunId) {
+          this.store.durable.logEvent(conv.id, run.durableRunId, 'alert_silenced', { reason: 'quiet-pass' });
+        }
+        return;
+      }
+
+      if (this.settings.quietRuns && QUIET_ORIGINS.includes(run.origin) && !byUser) {
+        if (last.status === 'error') {
+          const key = failureKey({
+            channel: 'run',
+            source: run.unattended ?? run.origin,
+            kind: runThrew ? 'run' : 'reply',
+            text: last.error ?? runThrew ?? 'error',
+          });
+          const step = repeatFailureStep(this.store.alertDedupe(dedupeConvId, 'run'), key, this.clock());
+          this.store.saveAlertDedupe(dedupeConvId, 'run', step.next);
+          if (!step.alert) {
+            last.silent = 'repeat-failure';
+            this.store.saveMessage(conv.id, last);
+            if (run.durableRunId) {
+              this.store.durable.logEvent(conv.id, run.durableRunId, 'alert_silenced', { reason: 'repeat-failure' });
+            }
+          }
+        } else if (last.status === 'done') {
+          this.store.saveAlertDedupe(dedupeConvId, 'run', undefined);
+        }
+      }
+    } catch (err) {
+      console.error('[orchestrator] settleRunOutcome failed (falling back to notify):', err);
+    }
+  }
+
+  replyTimeoutStep(conv: Conversation, now = this.clock()): void {
+    if (this.deleting.has(conv.id)) return;
+    const due = this.store.pendingReplyTimeouts(conv.id);
+    if (!due.length) return;
+    const limits = this.settings.limits();
+    for (const item of due) {
+      if (!handedBack(conv.messages)) {
+        const hours = Math.max(1, Math.round((item.timedOutAt - item.sentAt) / 3_600_000) || limits.expectReplyTimeoutHours || 1);
+        this.handBack(conv, 'task-reply-timeout', t().taskReplyTimeout(item.toTitle || item.to, hours));
+        this.emitStatus(conv.id);
+      }
+      this.store.markReplyTimeoutHanded(item.groupId, item.seq, now);
+    }
+  }
+
+  wakeThread(
+    convId: string,
+    opts?: { claims?: readonly TimerClaimToken[]; reasons?: readonly WakeReason[]; retryAttempt?: number },
+  ): boolean {
     const conv = this.store.get(convId);
     if (!conv || this.deleting.has(convId) || this.isRunning(convId)) return false;
     const group = this.store.taskGroupOf(convId);
@@ -11489,10 +13957,11 @@ export class Orchestrator {
       this.handleBudgetExceeded(conv, budgetHit);
       return false;
     }
+    const wakeCap = this.settings.limits().projectTaskWakes;
     const attempt = wakesInARow(conv.messages) + 1;
     // The wakes in a row ran out: Relay hands the chat back (once; the messages wait for the user).
-    if (!byUser && attempt > TASK_LIMITS.wakes) {
-      this.handBack(conv, 'task-wakes', t().taskWakeLimit(TASK_LIMITS.wakes));
+    if (!byUser && attempt > wakeCap) {
+      this.handBack(conv, 'task-wakes', t().taskWakeLimit(wakeCap));
       this.emitStatus(conv.id);
       return false;
     }
@@ -11503,9 +13972,12 @@ export class Orchestrator {
         act: undefined,
         keepTeam: true,
         request: pending.request,
-        taskWake: byUser && !wakeUnattended ? { byUser: true } : { attempt, of: TASK_LIMITS.wakes },
+        taskWake: byUser && !wakeUnattended ? { byUser: true } : { attempt, of: wakeCap },
         ...(wakeUnattended ? { unattended: wakeUnattended } : {}),
         ...(wakeRefuseApprovals ? { refuseApprovals: true } : {}),
+        ...(opts?.claims ? { claims: opts.claims } : {}),
+        ...(opts?.reasons?.length ? { wakeReasons: opts.reasons } : {}),
+        ...(opts?.retryAttempt ? { wakeRetryAttempt: opts.retryAttempt } : {}),
       },
       t().taskWakeMessage(group.name),
     );
@@ -11520,15 +13992,19 @@ export class Orchestrator {
    */
   private doneSending(conv: Conversation, msg: ChatMessage, sending: SendingHold, wake: boolean): void {
     const named = this.store.releaseSending(sending);
+    const group = this.store.taskGroupOf(conv.id);
+    if (group) this.armReplyClocksForGroup(group.id);
     if (wake) this.wakeRecipients(conv, msg);
-    for (const id of named) if (id !== conv.id) this.wakeThread(id);
+    for (const id of named) if (id !== conv.id) this.requestTaskWake(id, { kind: 'task-message' });
   }
 
-  /** The chats a finished reply sent project messages to by name take them up now (`wakeThread()`). */
+  /** The chats a finished reply sent project messages to by name take them up now (`requestTaskWake()`). */
   private wakeRecipients(conv: Conversation, msg: ChatMessage): void {
     const part = msg.parts.find((p) => p.type === 'task');
     if (part?.type !== 'task' || !part.actions.some((a) => a.kind === 'message' && a.status === 'sent' && a.to)) return;
-    for (const thread of this.store.taskThreads(part.groupId)) if (thread.id !== conv.id) this.wakeThread(thread.id);
+    for (const thread of this.store.taskThreads(part.groupId)) {
+      if (thread.id !== conv.id) this.requestTaskWake(thread.id, { kind: 'task-message' });
+    }
   }
 
   /**
@@ -11543,6 +14019,7 @@ export class Orchestrator {
     if (
       !msg?.checks ||
       !agent ||
+      this.isPaused(agent.provider) ||
       !checksFailed(msg.checks) ||
       msg.checks.skippedAt ||
       latestChecks(conv.messages) !== msg ||
@@ -11833,6 +14310,7 @@ export class Orchestrator {
     if (!checksFailed(msg.checks!)) throw new HttpError(409, t().checksPassedAlready);
     const agent = conv.agents.find((a) => a.id === agentId);
     if (!agent) throw new HttpError(404, t().invalidField('agentId'));
+    if (this.isPaused(agent.provider)) throw new HttpError(409, t().memberPausedTurn(this.pausedLabel(agent.provider)));
     if (pendingPlan(conv.messages)) throw new HttpError(409, t().planAwaitingConfirm);
     await this.start(conv, t().checksFixMessage(agent.name), {
       act,
@@ -12098,6 +14576,10 @@ export class Orchestrator {
     if (answer === 'decline' && conv.agents.length === 0) throw new HttpError(400, t().planNoCurrentTeam);
     // Not while something else holds the conversation: the team could not answer now.
     this.checkAvailable(convId, t().busy);
+    if (answer === 'confirm' && msg.plan.agents?.length) {
+      const paused = firstDisallowedPausedProvider(msg.plan.agents, (p) => this.isPaused(p));
+      if (paused) throw new HttpError(409, t().memberPausedAssign(this.pausedLabel(paused)));
+    }
     if (msg.plan.recommendedTools?.length) {
       if (answer === 'confirm' && applyRecommendations?.length) {
         this.applyRecommendedIdsToPlan(msg.plan, applyRecommendations, msg.plan.agents ?? [], connectionReady);
@@ -12248,7 +14730,10 @@ export class Orchestrator {
     place: Pick<Conversation['settings'], 'permission' | 'cwd' | 'extraCwds'>,
     signal: AbortSignal,
   ): Promise<TeamRevision> {
-    const lead = this.settings.lead;
+    const lead = this.settings.leadFor('design');
+    if (this.isPaused(lead.provider)) {
+      throw new HttpError(409, t().leadPaused(this.pausedLabel(lead.provider)));
+    }
     const started = Date.now();
     const stopped = () => new HttpError(409, t().reviseStopped);
     const waiting = pendingPlan(conv.messages)?.plan;
@@ -12276,39 +14761,118 @@ export class Orchestrator {
       const leadEffort = await this.effortFor(lead.provider, leadModel, lead.effort, lead.account);
       const leadRunner = runnerFor(lead.provider, this.settings.customAcp);
       if (!leadRunner) throw new AgentRunError(t().unknownProvider(lead.provider));
-      result = await leadRunner.run({
-        bin: this.settings.bin(lead.provider),
-        env: this.settings.env(lead.provider, lead.account),
-        backends: this.settings.backendsFor(lead.provider),
-        ...this.settings.leadRunNative(lead, 'design'),
-        sandboxTerminal: this.settings.sandboxTerminal(lead.provider),
-        prompt: buildRevisePrompt(request, draft, { ...place, permission: revisePerm }, ctx, {
-          history: historyForLead(conv.messages),
-          pending: waiting ? (waiting.forSchedule ? 'schedule' : 'question') : undefined,
-          // Shown while it is on, or when the waiting design is for it.
-          schedule:
-            conv.schedule && (conv.schedule.enabled || waiting?.forSchedule)
-              ? { text: conv.schedule.text, on: conv.schedule.enabled }
-              : undefined,
-          // Told only when the drawer names another folder (not the same one spelled another way).
-          savedCwd: sameFolder(place.cwd, conv.settings.cwd) ? undefined : conv.settings.cwd,
-          ...(budgets.length ? { budgets } : {}),
-        }),
-        systemPrompt: REVISER_BRIEFING,
-        outputSchema: revisionSchema(ctx.available),
-        cwd: conv.settings.cwd,
-        stateKey: stateKeys.revise(conv.id),
-        permission: 'read-only',
-        timeoutMs: liveLimits.turnTimeoutMinutes * 60_000,
-        model: leadModel,
-        effort: leadEffort,
-        signal,
-        onEvent: (e) => {
-          if (e.type === 'text') reply += e.text;
-          else if (e.type === 'text_end') reply += '\n';
-        },
+      const revisePrompt = buildRevisePrompt(request, draft, { ...place, permission: revisePerm }, ctx, {
+        history: historyForLead(conv.messages),
+        pending: waiting ? (waiting.forSchedule ? 'schedule' : 'question') : undefined,
+        // Shown while it is on, or when the waiting design is for it.
+        schedule:
+          conv.schedule && (conv.schedule.enabled || waiting?.forSchedule)
+            ? { text: conv.schedule.text, on: conv.schedule.enabled }
+            : undefined,
+        // Told only when the drawer names another folder (not the same one spelled another way).
+        savedCwd: sameFolder(place.cwd, conv.settings.cwd) ? undefined : conv.settings.cwd,
+        ...(budgets.length ? { budgets } : {}),
       });
+      const reviseOutputSchema = revisionSchema(ctx.available);
+      const retryLimit = liveLimits.turnRetries;
+      let retries = 0;
+      let spent: ReportedUsage = {};
+      for (;;) {
+        if (this.isPaused(lead.provider)) {
+          throw new HttpError(409, t().leadPaused(this.pausedLabel(lead.provider)));
+        }
+        reply = '';
+        const heartbeat = new TurnHeartbeat({
+          heartbeatMs: this.settings.limits().turnHeartbeatMinutes * 60_000,
+          now: this.clock,
+        });
+        try {
+          const attemptResult = await this.withProviderAbort(lead.provider, signal, (reviseSignal, pauseAbort) => {
+            const attemptSignal = AbortSignal.any([reviseSignal, heartbeat.signal]);
+            return withOutputActivity(
+              () => heartbeat.alive(),
+              () =>
+                leadRunner.run({
+                  bin: this.settings.bin(lead.provider),
+                  env: this.settings.env(lead.provider, lead.account),
+                  backends: this.settings.backendsFor(lead.provider),
+                  ...this.settings.leadRunNative(lead, 'design'),
+                  sandboxTerminal: this.settings.sandboxTerminal(lead.provider),
+                  prompt: revisePrompt,
+                  systemPrompt: REVISER_BRIEFING,
+                  outputSchema: reviseOutputSchema,
+                  cwd: conv.settings.cwd,
+                  stateKey: stateKeys.revise(conv.id),
+                  permission: 'read-only',
+                  timeoutMs: this.settings.limits().turnTimeoutMinutes * 60_000,
+                  model: leadModel,
+                  effort: leadEffort,
+                  signal: attemptSignal,
+                  onEvent: (e) => {
+                    heartbeat.alive();
+                    if (e.type === 'tool_start') heartbeat.beat({ start: e.id });
+                    else if (e.type === 'tool_end') heartbeat.beat({ end: e.id });
+                    if (e.type === 'text') reply += e.text;
+                    else if (e.type === 'text_end') reply += '\n';
+                  },
+                }),
+            ).catch((err: unknown) => {
+              if (pauseAbort.signal.aborted && !signal.aborted) {
+                throw new HttpError(409, t().leadPaused(this.pausedLabel(lead.provider)));
+              }
+              if (heartbeat.timedOut && !reviseSignal.aborted) {
+                throw new AgentRunError(
+                  t().turnHeartbeatTimeout(this.settings.limits().turnHeartbeatMinutes),
+                  false,
+                  undefined,
+                  'connection',
+                );
+              }
+              throw err;
+            });
+          });
+          spent = addUsage(spent, attemptResult);
+          result = { ...attemptResult, ...spent };
+          this.clearAuthExpired(lead.provider, lead.account ?? '', 'turn_succeeded');
+          break;
+        } catch (err) {
+          if (err instanceof AgentRunError && err.usage) spent = addUsage(spent, err.usage);
+          if (err instanceof HttpError || signal.aborted || (err instanceof AgentRunError && err.aborted)) throw err;
+          if (this.isPaused(lead.provider)) {
+            throw new HttpError(409, t().leadPaused(this.pausedLabel(lead.provider)));
+          }
+          const kind = classifyRunError((err as Error).message, err instanceof AgentRunError ? err.kind : undefined);
+          const step = recoveryStep({
+            kind,
+            aborted: false,
+            said: false,
+            canContinue: false,
+            retries,
+            retryLimit,
+            switches: 0,
+            switchLimit: 0,
+            hasFallback: false,
+          });
+          if (step !== 'retry') {
+            if (kind === 'auth') this.reportAuthExpired(conv, lead.provider, lead.account ?? '', (err as Error).message);
+            throw err;
+          }
+          retries++;
+          console.warn(`[orchestrator] team revision failed (${kind}), trying again (${retries}/${retryLimit}):`, (err as Error).message);
+          await this.withProviderAbort(lead.provider, signal, (waitSignal, pauseAbort) =>
+            waitOrStop(this.retryWaitMs(retries), waitSignal).catch((waitErr) => {
+              if (pauseAbort.signal.aborted && !signal.aborted) {
+                throw new HttpError(409, t().leadPaused(this.pausedLabel(lead.provider)));
+              }
+              throw waitErr;
+            }),
+          );
+        } finally {
+          heartbeat.dispose();
+        }
+      }
     } catch (err) {
+      if (err instanceof HttpError) throw err;
       if (signal.aborted) throw stopped();
       console.warn('[orchestrator] team revision failed:', (err as Error).message);
       throw new HttpError(503, t().reviseFailed((err as Error).message));
@@ -12403,13 +14967,17 @@ export class Orchestrator {
       await this.reviewReplies(conv, run, card);
       return;
     }
-    // A message with several skills: who uses each, now that the team that answers it is known.
-    this.assignSkillsFor(conv, run);
-    const s = this.turnSchedule(conv, posted, run, only, resume);
-    // Where its turns start, in its record before anything of the run is awaited (its worktrees, its checks): Harness
-    // Relay stopping while it is set up carries it on from there, as between two turns, so that no run is left with
-    // nothing to carry on. A run a restart carries on keeps the place its record holds, and whom the stop cut off.
-    if (!run.cutOff) this.checkpoint(conv, run, s, startPlace(conv.settings.mode, s), { starting: true });
+    // Reuse the schedule precomputed atomically with `createRun()` when present (skipping a second
+    // transaction for `{ starting: true }`), else compute and checkpoint it now (e.g. restarted runs).
+    let s: Schedule;
+    if (run.precomputedSchedule) {
+      s = run.precomputedSchedule;
+      delete run.precomputedSchedule;
+    } else {
+      this.assignSkillsFor(conv, run);
+      s = this.turnSchedule(conv, posted, run, only, resume);
+      if (!run.cutOff) this.checkpoint(conv, run, s, startPlace(conv.settings.mode, s), { starting: true });
+    }
     // Before the checks, which look in the team's own worktrees when it works there.
     if (run.ws.team) await this.prepareTeamWorktrees(conv, rootsOf(run.ws));
     else if (run.dropTeamWorktrees) {
@@ -12576,8 +15144,27 @@ export class Orchestrator {
     const waitAgain = (waiting: RunPause, asked: AgentConfig[]) =>
       this.pauseFor(conv, { ...waiting, askers: [...new Set([...waiting.askers, ...ids(asked)])] }, run);
 
+    if (!s.first.length && !s.participants.length) {
+      if (conv.agents.length && conv.agents.every((a) => this.isPaused(a.provider))) {
+        this.systemNote(conv, t().allMembersPaused);
+      } else if (conv.agents.some((a) => this.isPaused(a.provider))) {
+        const pausedMentioned = [
+          ...new Set(
+            posted
+              .flatMap((m) => parseMentions(textOf(m), conv.agents))
+              .filter((a) => this.isPaused(a.provider))
+              .map((a) => `@${a.name}`),
+          ),
+        ];
+        if (pausedMentioned.length) {
+          this.systemNote(conv, t().memberPausedSkippedNote(pausedMentioned.join(', ')));
+        }
+      }
+      return;
+    }
+
     if (mode === 'relay') {
-      const queue = [...s.first];
+      const queue = s.first.filter((q) => memberCanSpeak(this.isPaused(q.agent.provider)));
       let hopsLeft = s.hopsLeft;
       while (queue.length && !aborted()) {
         const budgetHit = this.checkBudgetHit(conv, { scheduleSourceId: run.unattended, autonomous: this.isAutonomousRun(run) });
@@ -12592,6 +15179,7 @@ export class Orchestrator {
           break;
         }
         const { agent, handedBy } = queue.shift()!;
+        if (!memberCanSpeak(this.isPaused(agent.provider))) continue;
         const relayStand = (active: { agent: AgentConfig; handedBy?: string }[], left: number) => ({
           mode,
           active: active.map((q) => q.agent.id),
@@ -12616,7 +15204,7 @@ export class Orchestrator {
         const msg = await this.turn(conv, agent, run, { mode, round: 1, rounds: 1, handedBy, hopsLeft, answered: answered(agent) });
         await run.checks?.checkpoint(agent.name);
         if (relayHandsOff(spoke(msg), run.followUp !== undefined, Boolean(run.direct))) {
-          for (const next of parseMentions(textOf(msg), conv.agents, agent.id)) {
+          for (const next of activeSpeakers(parseMentions(textOf(msg), conv.agents, agent.id), (p) => this.isPaused(p))) {
             if (!queue.some((q) => q.agent.id === next.id)) queue.push({ agent: next, handedBy: agent.name });
           }
         }
@@ -12663,7 +15251,7 @@ export class Orchestrator {
         );
         if (roundDecision === 'stop') break;
       }
-      const speakers = round === s.round ? s.first.map((f) => f.agent) : s.participants;
+      const speakers = activeSpeakers(round === s.round ? s.first.map((f) => f.agent) : s.participants, (p) => this.isPaused(p));
       const info = (a: AgentConfig): TurnInfo => ({ mode, round, rounds: s.rounds, answered: answered(a) });
       const pause = (askers: AgentConfig[], rest: AgentConfig[]) =>
         this.pauseFor(
@@ -12720,6 +15308,7 @@ export class Orchestrator {
       } else {
         for (const [i, a] of speakers.entries()) {
           if (aborted()) break;
+          if (!memberCanSpeak(this.isPaused(a.provider))) continue;
           const budgetHit = this.checkBudgetHit(conv, { scheduleSourceId: run.unattended, autonomous: this.isAutonomousRun(run) });
           if (budgetHit) {
             this.handleBudgetExceeded(conv, budgetHit, run.durableRunId);
@@ -12820,19 +15409,33 @@ export class Orchestrator {
    * team's `maxHops` are (`relayHops()`).
    */
   private schedule(conv: Conversation, posted: ChatMessage[], only?: AgentConfig[], skilled: AgentConfig[] = []): Schedule {
-    const mentioned = only ?? mentionsOf(posted, conv.agents);
-    const extra = !only ? skilled.filter((a) => !conv.agents.some((m) => m.id === a.id)) : [];
-    const pool = extra.length ? [...extra, ...conv.agents] : conv.agents;
-    const named = only ?? (mentioned.length ? relayStarters(pool, mentioned, skilled) : []);
-    const participants = named.length ? named : pool;
+    const active = (list: readonly AgentConfig[]) => activeSpeakers(list, (p) => this.isPaused(p));
+    const activeOnly = only ? active(only) : undefined;
+    const activeSkilled = active(skilled);
+    const activeAgents = active(conv.agents);
+    const rawMentioned = only ? undefined : mentionsOf(posted, conv.agents);
+    const explicitlyTargeted = Boolean(only || rawMentioned?.length);
+    const mentioned = activeOnly ?? active(rawMentioned ?? []);
+    const extra = !activeOnly ? activeSkilled.filter((a) => !activeAgents.some((m) => m.id === a.id)) : [];
+    const pool = extra.length ? [...extra, ...activeAgents] : activeAgents;
+    const named = activeOnly ?? (mentioned.length ? relayStarters(pool, mentioned, activeSkilled) : []);
+    const participants = explicitlyTargeted ? named : pool;
     const relay = conv.settings.mode === 'relay';
-    const first = !relay ? participants : (only ?? relayStarters(pool, mentioned, skilled));
+    const first = !relay
+      ? participants
+      : activeOnly
+        ? activeOnly
+        : explicitlyTargeted
+          ? mentioned.length || activeSkilled.length
+            ? relayStarters(pool, mentioned, activeSkilled)
+            : []
+          : relayStarters(pool, [], activeSkilled);
     return {
       participants,
       round: 1,
       rounds: only ? 1 : conv.settings.rounds,
       first: first.map((agent) => ({ agent })),
-      hopsLeft: relay ? relayHops(conv.settings.maxHops, first, only ?? skilled) : conv.settings.maxHops,
+      hopsLeft: relay ? relayHops(conv.settings.maxHops, first, activeOnly ?? activeSkilled) : conv.settings.maxHops,
       answering: new Set(),
     };
   }
@@ -12843,6 +15446,34 @@ export class Orchestrator {
    * for good. None for a tracking schedule's run its schedule counts on (it tries it again by itself, `retry_tracked`),
    * nor for one that designs the team, nor once the server is stopping (what it stood at then is what carries on).
    */
+  private buildResumeCheckpoint(
+    _conv: Conversation,
+    run: Run,
+    s: Schedule,
+    at: Pick<RunResume, 'mode' | 'active' | 'rest' | 'handedBy' | 'participants' | 'round' | 'rounds' | 'hopsLeft'>,
+  ): RunResume {
+    return {
+      ...at,
+      // Whom the user's answer is for, and whether the chat waits for the others meanwhile: as the schedule has it.
+      ...(s.answering.size ? { answering: [...s.answering] } : {}),
+      ...(s.waiting ? { answersOne: true as const } : {}),
+      ...(run.followUp !== undefined ? { followUp: true } : {}),
+      ...(run.direct ? { direct: true } : {}),
+      ...(run.refuseApprovals ? { refuseApprovals: true } : {}),
+      ...(run.unattended ? { unattended: run.unattended } : {}),
+      ...(this.isAutonomousRun(run) ? { autonomous: true } : {}),
+      ...(run.projectWake && !this.isUnattendedRun(run) ? { projectWake: true } : {}),
+      ...(run.watchedJobWake && !this.isUnattendedRun(run) ? { watchedJobWake: true } : {}),
+      ...(run.forcedReadOnly ? { forcedReadOnly: true } : {}),
+      ...(run.scheduledQueueOnly ? { scheduledQueueOnly: true } : {}),
+      ...(run.fixChecks ? { fixChecks: run.fixChecks } : {}),
+      ...(run.autoFix ? { autoFix: run.autoFix } : {}),
+      ...(run.usageQuestionId ? { question: run.usageQuestionId } : {}),
+      lang: currentLang(),
+      at: Date.now(),
+    };
+  }
+
   private checkpoint(
     conv: Conversation,
     run: Run,
@@ -12855,26 +15486,7 @@ export class Orchestrator {
       // A turn of it begins (not where its turns start, written before it is set up: `startPlace()`): a restart that
       // ends the run settles what started it with it (`signalAtRestart()`).
       ...(opts.starting ? {} : { began: true }),
-      resume: {
-        ...at,
-        // Whom the user's answer is for, and whether the chat waits for the others meanwhile: as the schedule has it.
-        ...(s.answering.size ? { answering: [...s.answering] } : {}),
-        ...(s.waiting ? { answersOne: true as const } : {}),
-        ...(run.followUp !== undefined ? { followUp: true } : {}),
-        ...(run.direct ? { direct: true } : {}),
-        ...(run.refuseApprovals ? { refuseApprovals: true } : {}),
-        ...(run.unattended ? { unattended: run.unattended } : {}),
-        ...(this.isAutonomousRun(run) ? { autonomous: true } : {}),
-        ...(run.projectWake && !this.isUnattendedRun(run) ? { projectWake: true } : {}),
-        ...(run.watchedJobWake && !this.isUnattendedRun(run) ? { watchedJobWake: true } : {}),
-        ...(run.forcedReadOnly ? { forcedReadOnly: true } : {}),
-        ...(run.scheduledQueueOnly ? { scheduledQueueOnly: true } : {}),
-        ...(run.fixChecks ? { fixChecks: run.fixChecks } : {}),
-        ...(run.autoFix ? { autoFix: run.autoFix } : {}),
-        ...(run.usageQuestionId ? { question: run.usageQuestionId } : {}),
-        lang: currentLang(),
-        at: Date.now(),
-      },
+      resume: this.buildResumeCheckpoint(conv, run, s, at),
     });
   }
 
@@ -12894,7 +15506,10 @@ export class Orchestrator {
    */
   private restartSchedule(conv: Conversation, r: RunResume): { schedule: Schedule; cutOff: string[] } | undefined {
     if (!resumeReadable(r)) return undefined;
-    const byId = (id: string) => this.agentById(conv, id);
+    const byId = (id: string) => {
+      const a = this.agentById(conv, id);
+      return a && memberCanSpeak(this.isPaused(a.provider)) ? a : undefined;
+    };
     const answered = (id: string) =>
       conv.messages.some((m) => m.author.kind === 'agent' && m.author.agentId === id && m.createdAt >= r.at && m.status !== 'aborted');
     const cutOff = r.active.filter((id) => !answered(id) && byId(id));
@@ -12948,6 +15563,9 @@ export class Orchestrator {
         }
       }
     }
+    // Decide and launch/settle interrupted read-only background runs (sidebar Ask-the-Lead, Project Ask-the-Lead,
+    // Private Side Follow-Up, project brief synthesis, adjustment reviews, and task plans) bounded by `restartResumes`.
+    carry.push(...this.prepareBackgroundResumes());
     // Each starts on its own, none waiting for another, and lets go of its conversation however it ends: when Harness
     // Relay is stopping (the next start carries it on), or when its start throws.
     await Promise.all(
@@ -12959,12 +15577,398 @@ export class Orchestrator {
     );
     // A first message that waited, whose tasks finished before the stop (or whose send failed), goes now.
     this.releaseAllOpenings();
+    // Reconcile open expect-reply clocks and any timed-out waits whose hand-back was interrupted by a crash.
+    this.reconcileReplyTimers();
+    this.reconcileReplyTimeouts();
+    // Reconcile detached background jobs that completed across server restart (P2 B13).
+    this.reconcileDetachedBackgroundJobs();
     // And a chat sent project messages by name that Harness Relay stopping kept from waking takes them up.
     this.wakePending();
   }
 
   /**
-   * At startup: the project chats a project message sent by name waits for take it up (`wakeThread()`, with all it
+   * Decides synchronously at startup what becomes of each read-only background run left in flight by a
+   * server stop/crash (`backgroundResumeStep()` in `src/shared/durable.ts`, proved in `bend/durable.bend`),
+   * bounded by `ServerLimits.restartResumes`. Resumes runs synchronously where possible and returns any
+   * async starters (e.g. project brief synthesis) for `resumeInterrupted()` to await alongside team runs.
+   */
+  private prepareBackgroundResumes(): (() => Promise<void>)[] {
+    if (this.closing) return [];
+    const asyncStarts: (() => Promise<void>)[] = [];
+    const limit = this.settings.limits().restartResumes;
+    const lead = this.settings.lead;
+    const leadName = providerLabel(lead.provider, this.settings.customAcp.list());
+    const leadPaused = this.settings.isProviderPaused(lead.provider);
+
+    // 1. Sidebar global Ask-the-Lead
+    const ws = this.store.interruptedWorkspaceAsk();
+    if (ws && !this.workspaceAskRun) {
+      const lang: Lang = ws.lang === 'en' ? 'en' : 'zh-TW';
+      const hasInput = Boolean(ws.question.trim() || ws.attachments.length > 0);
+      const step = backgroundResumeStep({
+        targetValid: true,
+        hasInput,
+        providerPaused: leadPaused,
+        closing: this.closing,
+        resumes: ws.resumes,
+        limit,
+      });
+      withLang(lang, () => {
+        if (step === 'resume') {
+          if (!this.store.bumpWorkspaceAskResume(ws.agentMessageId, t().askResumedAfterRestart)) return;
+          const thread = this.workspaceAskThread();
+          const voice = this.voiceStatus?.() ?? { mode: 'local', ready: false };
+          this.runWorkspaceAskTurn(ws.question, thread, ws.agentMessageId, leadName, voice, ws.attachments, lang);
+        } else {
+          const error = leadPaused
+            ? t().leadPaused(leadName)
+            : step === 'exhausted' && limit > 0
+              ? t().askNotResumedAfterRestart(limit)
+              : t().workspaceAskInterrupted;
+          if (!this.store.finishWorkspaceAskMessage(ws.agentMessageId, { status: 'error', error })) return;
+          this.emitWorkspaceAsk({ type: 'thread', thread: this.workspaceAskThread() });
+          const shortErr = snippet(error);
+          const notificationId = randomUUID();
+          this.store.addNotification({
+            id: notificationId,
+            workspaceAsk: true,
+            kind: 'workspaceAskError',
+            agent: leadName,
+            ...(shortErr ? { text: shortErr } : {}),
+            createdAt: Date.now(),
+          });
+          this.onWorkspaceAsk?.({
+            notificationId,
+            messageId: ws.agentMessageId,
+            kind: 'workspaceAskError',
+            agent: leadName,
+            ...(shortErr ? { detail: shortErr } : {}),
+          });
+        }
+      });
+    }
+
+    // 2. Project Ask-the-Lead
+    for (const ask of this.store.interruptedProjectAsks()) {
+      if (this.projectAsks.has(ask.threadId)) continue;
+      const lang: Lang = ask.lang === 'en' ? 'en' : 'zh-TW';
+      const group = this.store.getGroup(ask.groupId);
+      const targetValid = Boolean(group?.task) && !this.deletingProjects.has(ask.groupId);
+      const hasInput = Boolean(ask.question.trim() || ask.attachments.length > 0);
+      const step = backgroundResumeStep({
+        targetValid,
+        hasInput,
+        providerPaused: leadPaused,
+        closing: this.closing,
+        resumes: ask.resumes,
+        limit,
+      });
+      withLang(lang, () => {
+        if (step === 'resume') {
+          if (!this.store.bumpProjectAskResume(ask.groupId, ask.threadId, ask.agentMessageId, t().askResumedAfterRestart)) return;
+          const thread = this.store.projectAskThread(ask.groupId, ask.threadId);
+          if (!thread) return;
+          this.runProjectAskTurn(
+            ask.groupId,
+            thread,
+            ask.agentMessageId,
+            ask.question,
+            ask.isFirstQuestion ? ask.taskMessageId : undefined,
+            ask.attachments,
+            lang,
+          );
+        } else {
+          const error = leadPaused
+            ? t().leadPaused(leadName)
+            : step === 'exhausted' && limit > 0
+              ? t().askNotResumedAfterRestart(limit)
+              : t().projectAskInterrupted;
+          if (!this.store.finishProjectAskMessage(ask.groupId, ask.threadId, ask.agentMessageId, { status: 'error', error })) return;
+          const updated = this.store.projectAskThread(ask.groupId, ask.threadId);
+          if (updated) this.emitProjectAsk(ask.groupId, ask.threadId, { type: 'thread', thread: updated });
+          this.hub.emitGlobal({ type: 'board_changed', groupId: ask.groupId, at: Date.now() });
+        }
+      });
+    }
+
+    // 3. Private Side Follow-Up
+    for (const sf of this.store.interruptedSideFollowUps()) {
+      const lang: Lang = sf.lang === 'en' ? 'en' : 'zh-TW';
+      const conv = this.deleting.has(sf.conversationId) ? undefined : this.store.get(sf.conversationId);
+      const thread = conv?.sideFollowUps?.find((th) => th.id === sf.threadId);
+      const agentIdx = thread ? thread.messages.findIndex((m) => m.id === sf.agentMessageId) : -1;
+      const agentMsg = agentIdx >= 0 ? thread!.messages[agentIdx] : undefined;
+      const userMsg = agentIdx > 0 ? thread!.messages[agentIdx - 1] : undefined;
+      const at = conv && thread ? conv.messages.findIndex((m) => m.id === thread.messageId) : -1;
+      const reply = at >= 0 && conv ? conv.messages[at] : undefined;
+      const target = conv && thread ? sideFollowUpTarget(conv, thread.messageId, this.leadSkillMember()) : undefined;
+      const budgetHit = conv ? this.checkBudgetHit(conv) : undefined;
+      const runKey = this.sideFollowUpKey(sf.conversationId, sf.threadId);
+      const targetValid = Boolean(
+        conv &&
+        thread &&
+        reply &&
+        target &&
+        agentMsg &&
+        agentMsg.status === 'streaming' &&
+        !budgetHit &&
+        !this.sideFollowUpRuns.has(runKey),
+      );
+      const hasInput = Boolean(userMsg && userMsg.role === 'user' && (userMsg.text.trim() || (userMsg.attachments?.length ?? 0) > 0));
+      const providerPaused = target ? this.isPaused(target.agent.provider) : false;
+      const step = backgroundResumeStep({
+        targetValid,
+        hasInput,
+        providerPaused,
+        closing: this.closing,
+        resumes: sf.resumes,
+        limit,
+      });
+      withLang(lang, () => {
+        if (step === 'resume' && conv && thread && reply && target && agentMsg && userMsg) {
+          const notice = t().askResumedAfterRestart;
+          if (!this.store.bumpSideFollowUpResume(conv.id, thread.id, agentMsg.id, notice)) return;
+          agentMsg.notices = [...(agentMsg.notices ?? []), notice];
+          this.hub.emit(conv.id, { type: 'side_follow_up_message', threadId: thread.id, message: { ...agentMsg } });
+          const isLatest = agentIdx === thread.messages.length - 1;
+          this.startSideFollowUpTurn({
+            conv,
+            reply,
+            agent: target.agent,
+            thread,
+            userMsg,
+            agentMsg,
+            agentSeq: agentIdx,
+            startFreshSession: true,
+            preserveSavedSession: !isLatest,
+            explicitLang: lang,
+          });
+        } else if (conv && thread && agentMsg && agentMsg.status === 'streaming') {
+          const error =
+            providerPaused && target
+              ? t().memberPausedTurn(this.pausedLabel(target.agent.provider))
+              : step === 'exhausted' && limit > 0
+                ? t().askNotResumedAfterRestart(limit)
+                : budgetHit
+                  ? t().budgetReached(budgetHit)
+                  : t().sideFollowUpInterrupted;
+          agentMsg.status = 'error';
+          agentMsg.error = error;
+          thread.updatedAt = this.clock();
+          this.store.saveSideFollowUpMessage(conv.id, agentMsg, agentIdx, { lang });
+          this.hub.emit(conv.id, { type: 'side_follow_up_message', threadId: thread.id, message: { ...agentMsg } });
+        }
+      });
+    }
+
+    // 4. Project Brief Syntheses (read-only)
+    for (const synth of this.store.interruptedBriefSyntheses()) {
+      if (this.briefSyntheses.has(synth.conversationId)) continue;
+      const lang: Lang = synth.lang === 'en' ? 'en' : 'zh-TW';
+      const group = this.store.getGroup(synth.groupId);
+      const conv = this.deleting.has(synth.conversationId) ? undefined : this.store.get(synth.conversationId);
+      const targetValid = Boolean(
+        group?.task &&
+        !this.deletingProjects.has(synth.groupId) &&
+        conv &&
+        conv.taskRole === 'discovery' &&
+        this.store.groupOf(synth.conversationId) === synth.groupId &&
+        !this.isRunning(synth.conversationId),
+      );
+      const hasInput = Boolean(conv && hasUserAnsweredDiscoveryLead(conv.messages));
+      const step = backgroundResumeStep({
+        targetValid,
+        hasInput,
+        providerPaused: leadPaused,
+        closing: this.closing,
+        resumes: synth.resumes ?? 0,
+        limit,
+      });
+      if (step === 'resume') {
+        const nextResumes = (synth.resumes ?? 0) + 1;
+        // Persist the incremented resume count synchronously before any async secret-scan awaits so an
+        // early crash during startup cannot bypass `restartResumes`.
+        this.store.setBriefSynthesis(synth.conversationId, { ...synth, resumes: nextResumes, lang });
+        asyncStarts.push(() =>
+          withLang(lang, async () => {
+            try {
+              await this.startProjectBriefSynthesis(synth.groupId, synth.conversationId, {
+                resume: { version: synth.version, resumes: nextResumes, lang },
+              });
+            } catch (err) {
+              if (this.closing) return;
+              const cur = this.store.briefSynthesis(synth.conversationId);
+              if (cur?.state === 'synthesizing' && cur.version === synth.version) {
+                this.store.setBriefSynthesis(synth.conversationId, {
+                  ...cur,
+                  state: 'failed',
+                  error: err instanceof Error ? err.message : t().projectBriefInterrupted,
+                  at: Date.now(),
+                });
+                const updatedConv = this.store.get(synth.conversationId);
+                if (updatedConv) this.emitConversation(updatedConv);
+              }
+            }
+          }),
+        );
+      } else {
+        withLang(lang, () => {
+          const error = leadPaused
+            ? t().leadPaused(leadName)
+            : step === 'exhausted' && limit > 0
+              ? t().askNotResumedAfterRestart(limit)
+              : t().projectBriefInterrupted;
+          const { resumes: _r, lang: _l, ...pub } = synth;
+          this.store.setBriefSynthesis(synth.conversationId, { ...pub, state: 'failed', error, at: Date.now() });
+          if (conv) this.emitConversation(conv);
+        });
+      }
+    }
+
+    // 5. Read-only Project Adjustment Reviews (planning, no launch yet)
+    for (const { groupId, plan } of this.store.interruptedAdjustmentReviews()) {
+      if (this.adjustments.active(groupId)) continue;
+      const lang: Lang = plan.lang === 'en' ? 'en' : 'zh-TW';
+      const group = this.store.getGroup(groupId);
+      const targetValid = Boolean(
+        group?.task &&
+        !this.deletingProjects.has(groupId) &&
+        !this.startingPlans.has(groupId) &&
+        !this.projectClarificationPending(groupId),
+      );
+      const step = backgroundResumeStep({
+        targetValid,
+        hasInput: true,
+        providerPaused: leadPaused,
+        closing: this.closing,
+        resumes: plan.resumes ?? 0,
+        limit,
+      });
+      withLang(lang, () => {
+        if (step === 'resume') {
+          try {
+            this.adjustments.resumeReview(groupId, plan, (plan.resumes ?? 0) + 1);
+            return;
+          } catch (err) {
+            if (this.closing) return;
+            this.store.setAdjustments(groupId, {
+              ...plan,
+              state: 'failed',
+              error: err instanceof Error ? err.message : t().projectPlanInterrupted,
+            });
+            return;
+          }
+        }
+        const error = leadPaused
+          ? t().leadPaused(leadName)
+          : step === 'exhausted' && limit > 0
+            ? t().askNotResumedAfterRestart(limit)
+            : t().projectPlanInterrupted;
+        this.store.setAdjustments(groupId, { ...plan, state: 'failed', error });
+      });
+    }
+
+    // 6. Read-only Project Task Plans (planning, no launch yet)
+    for (const { groupId, plan } of this.store.interruptedTaskPlans()) {
+      if (this.planning.has(groupId)) continue;
+      const lang: Lang = plan.lang === 'en' ? 'en' : 'zh-TW';
+      const group = this.store.getGroup(groupId);
+      const targetValid = Boolean(
+        group?.task &&
+        !this.deletingProjects.has(groupId) &&
+        !this.startingPlans.has(groupId) &&
+        !this.projectClarificationPending(groupId),
+      );
+      const step = backgroundResumeStep({
+        targetValid,
+        hasInput: true,
+        providerPaused: leadPaused,
+        closing: this.closing,
+        resumes: plan.resumes ?? 0,
+        limit,
+      });
+      const version = plan.version ?? randomUUID();
+      withLang(lang, () => {
+        if (step === 'resume') {
+          try {
+            this.planProject(groupId, plan.mode, plan.planRequest ?? '', {
+              version,
+              resumes: (plan.resumes ?? 0) + 1,
+              lang,
+            });
+            return;
+          } catch (err) {
+            if (this.closing) return;
+            this.store.setTaskPlan(groupId, {
+              state: 'failed',
+              mode: plan.mode,
+              version,
+              error: err instanceof Error ? err.message : t().projectPlanInterrupted,
+              at: Date.now(),
+            });
+            return;
+          }
+        }
+        const error = leadPaused
+          ? t().leadPaused(leadName)
+          : step === 'exhausted' && limit > 0
+            ? t().askNotResumedAfterRestart(limit)
+            : t().projectPlanInterrupted;
+        this.store.setTaskPlan(groupId, {
+          state: 'failed',
+          mode: plan.mode,
+          version,
+          error,
+          at: Date.now(),
+        });
+      });
+    }
+
+    return asyncStarts;
+  }
+
+  private detachedJobPoll?: NodeJS.Timeout;
+
+  private reconcileDetachedBackgroundJobs(): void {
+    const running = this.store.runningBackgroundJobs(true);
+    if (!running.length) {
+      if (this.detachedJobPoll) {
+        clearInterval(this.detachedJobPoll);
+        this.detachedJobPoll = undefined;
+      }
+      return;
+    }
+    const { stillRunning } = reconcileDetachedJobs(running, (rec, outcome) => {
+      this.store.updateBackgroundJobStatus(rec.id, outcome.status, outcome.exitCode, outcome.endedAt);
+      const conv = this.store.get(rec.conversationId);
+      if (conv) {
+        const part = conv.messages
+          .flatMap((m) => m.parts)
+          .find((p): p is Extract<MessagePart, { type: 'job' }> => p.type === 'job' && p.id === rec.id);
+        if (part && part.status === 'running') {
+          part.status = outcome.status;
+          part.endedAt = outcome.endedAt;
+          if (outcome.exitCode !== undefined) part.exitCode = outcome.exitCode;
+          this.store.flush(conv.id);
+          this.emitConversation(conv);
+        }
+      }
+      this.hub.emitGlobal({ type: 'attention_changed', conversationId: rec.conversationId, at: outcome.endedAt });
+    });
+    if (stillRunning.length && !this.detachedJobPoll && !this.closing) {
+      this.detachedJobPoll = setInterval(() => {
+        if (this.closing) return;
+        this.reconcileDetachedBackgroundJobs();
+      }, 10_000);
+      this.detachedJobPoll.unref();
+    } else if (!stillRunning.length && this.detachedJobPoll) {
+      clearInterval(this.detachedJobPoll);
+      this.detachedJobPoll = undefined;
+    }
+  }
+
+  /**
+   * At startup: the project chats a project message sent by name waits for take it up (`requestTaskWake()`, with all it
    * refuses: a run, a question or the user's messages waiting, a hand-back, the wakes in a row). Harness Relay stopping
    * keeps a wake from starting, after the reply that sent the messages is done (a reply whose turn asked again).
    */
@@ -12975,8 +15979,8 @@ export class Orchestrator {
       const written = from ? this.store.get(from)?.messages.findLast((m) => m.parts.some((p) => p.type === 'task')) : undefined;
       const card = written?.parts.find((p) => p.type === 'task');
       const lang = card?.type === 'task' ? card.lang : undefined;
-      if (lang) withLang(lang, () => this.wakeThread(id));
-      else this.wakeThread(id);
+      if (lang) withLang(lang, () => this.requestTaskWake(id, { kind: 'restart' }));
+      else this.requestTaskWake(id, { kind: 'restart' });
     }
   }
 
@@ -12994,6 +15998,14 @@ export class Orchestrator {
     const conv = this.store.get(rec.conversationId);
     if (!conv || this.deleting.has(conv.id)) {
       durable.transition(runId, 'aborted', { detail: { reason: 'gone' } });
+      return undefined;
+    }
+    // P1 B11: if this run was waiting on a human approval that expired across restart, NEVER auto-retry the turn.
+    // Surface a readable hand-back card listing tool name + masked summary so the user decides whether to rerun.
+    const expired = this.store.expiredApprovals([conv.id]);
+    if (expired.length > 0) {
+      durable.transition(runId, 'aborted', { detail: { reason: 'expired-approval' } });
+      this.handBack(conv, 'expired-approval', t().expiredApprovalHandBack(expired));
       return undefined;
     }
     const cp = rec.checkpoint;
@@ -13038,6 +16050,7 @@ export class Orchestrator {
     const end = (reason: string) => {
       durable.transition(runId, handedOver ?? 'aborted', { detail: { reason, step } });
       this.takeHandBack(conv, false);
+      this.replyTimeoutStep(conv);
     };
     const recoveredUnattended =
       cp.unattendedEnd ??
@@ -13064,6 +16077,7 @@ export class Orchestrator {
       case 'wait_user':
         durable.transition(runId, 'waiting_user', { patch: { resume: null }, detail: { step } });
         this.takeHandBack(conv, false);
+        this.replyTimeoutStep(conv);
         this.taskRunEnded(conv, recoveredUnattended);
         return undefined;
       case 'stopped':
@@ -13073,6 +16087,7 @@ export class Orchestrator {
         // else (the user went on, a message of theirs waiting) now (`startNext()`, `stopGate()`).
         durable.transition(runId, 'aborted', { detail: { reason: 'stopped', step } });
         this.takeHandBack(conv, false);
+        this.replyTimeoutStep(conv);
         if (!this.startNext(conv, undefined)) this.taskRunEnded(conv, recoveredUnattended);
         return undefined;
       case 'retry_tracked': {
@@ -13093,6 +16108,7 @@ export class Orchestrator {
         const note = restart || !next ? t().notResumedAfterRestart(shown) : t().stepNotTakenAfterRestart(next, shown);
         this.systemNote(conv, note, [], project);
         this.takeHandBack(conv, false);
+        this.replyTimeoutStep(conv);
         return undefined;
       }
       // The step its end was about to take, as the run's end takes it (`afterRunEnd()`), handed over as there: the record
@@ -13102,6 +16118,7 @@ export class Orchestrator {
       case 'auto_fix':
       case 'drain_queue': {
         this.takeHandBack(conv, false);
+        this.replyTimeoutStep(conv);
         // Counted as a restart the run carried on, in the write that hands it over: a start that never gets past it
         // (a crash each time) ends at the restart limit, handed back (`recoveryStep()`).
         durable.takeRecoveryStep(runId, step);
@@ -13185,7 +16202,7 @@ export class Orchestrator {
       await this.start(conv, '', {
         // Not a new start: a run the user stopped never gets here (`recoveryStep()`'s `stopped`).
         act: undefined,
-        restart: { runId, record: cp.resume!, ...restart },
+        restart: { runId, record: cp.resume!, ...restart, ...(cp.userRequested !== undefined ? { userRequested: cp.userRequested } : {}) },
         ...(cp.signalId ? { signalId: cp.signalId } : {}),
         // A tracking schedule's message that joined the run (`deliverBefore()`): its goal is still reported on at the
         // end. (One its schedule counts on is never carried on: it is tried again, `retry_tracked`.)
@@ -13216,8 +16233,9 @@ export class Orchestrator {
   async handleDurableTimer(timer: DurableTimerRecord): Promise<void> {
     // Every timer claimed for this (it, and the turns taken with it): fired with the record of the run it starts
     // (`createRun()`), or once its handler is done; left claimed when Harness Relay stops meanwhile, pending again at
-    // the next start (`releaseClaims()`).
-    const claims = [timer.id];
+    // the next start (`releaseClaims()`). Each token carries its claim `generation` so a stale callback never fires a
+    // rescheduled/reclaimed occurrence (ABA-safe).
+    const claims: TimerClaimToken[] = [{ id: timer.id, generation: timer.generation ?? 0 }];
     let started = false;
     try {
       started = await this.actOnTimer(timer, claims);
@@ -13230,7 +16248,7 @@ export class Orchestrator {
    * A timer handler's claims are fired once it is done: once the run it started in the background is set up (its record
    * fired them already) or could not start, when it started one; never while Harness Relay stops (`releaseClaims()`).
    */
-  private fireClaimsOnceStarted(convId: string | undefined, claims: readonly string[], started: boolean): void {
+  private fireClaimsOnceStarted(convId: string | undefined, claims: readonly TimerClaimToken[], started: boolean): void {
     const fire = () => {
       if (this.closing) return;
       try {
@@ -13245,7 +16263,7 @@ export class Orchestrator {
   }
 
   /** What a timer that came due does (`handleDurableTimer()`); whether it started a run in the background. */
-  private async actOnTimer(timer: DurableTimerRecord, claims: string[]): Promise<boolean> {
+  private async actOnTimer(timer: DurableTimerRecord, claims: TimerClaimToken[]): Promise<boolean> {
     if (this.closing || !timer.conversationId) return false;
     const conv = this.store.get(timer.conversationId);
     if (!conv || this.deleting.has(conv.id)) return false;
@@ -13278,6 +16296,77 @@ export class Orchestrator {
           return false;
         case 'model_cooldown':
           return false;
+        case 'task_wake': {
+          const pending = this.store.pendingTaskWake(conv.id);
+          if (!pending) return false;
+          const now = this.clock();
+          const limits = this.settings.limits();
+          const windowMs = limits.taskWakeWindowMinutes * 60_000;
+          const payload = timer.payload as Partial<TaskWakeTimerPayload>;
+          const again = decideTaskWake({
+            now,
+            cause: { kind: 'task-message' },
+            byUser: Boolean(pending.request),
+            batchMs: 0,
+            windowMs,
+            perWindow: limits.taskWakesPerWindow,
+            recentStarts: this.store.durable.recentWakeStarts(conv.id, now - windowMs),
+          });
+          if (again.do !== 'now') {
+            // Re-arm BEFORE returning false so this row moves from `claimed` -> `pending` with `generation + 1`
+            // and `fireClaims()` never marks the deferred wake as fired.
+            const key = timer.dedupeKey ?? `task-wake:${conv.id}`;
+            this.store.durable.coalesceTimer({
+              kind: 'task_wake',
+              conversationId: conv.id,
+              dedupeKey: key,
+              wakeAt: again.wakeAt,
+              merge: (p) => p ?? timer.payload,
+            });
+            this.armSoon(key, again.wakeAt);
+            return false;
+          }
+          const reasons = Array.isArray(payload.reasons) ? (payload.reasons as WakeReason[]) : undefined;
+          const retryAttempt = typeof payload.attempt === 'number' ? payload.attempt : undefined;
+          return this.wakeThread(conv.id, { claims, reasons, retryAttempt });
+        }
+        case 'reply_reminder': {
+          const groupId = typeof timer.payload.groupId === 'string' ? timer.payload.groupId : undefined;
+          const seq = typeof timer.payload.seq === 'number' ? timer.payload.seq : undefined;
+          if (!groupId || seq === undefined) return false;
+          const orig = this.store.taskMessageRow(groupId, seq);
+          if (
+            !orig ||
+            orig.expect_reply !== 1 ||
+            orig.reply_resolved_at !== null ||
+            orig.held !== null ||
+            orig.reply_timed_out_at != null
+          ) {
+            return false;
+          }
+          const now = this.clock();
+          const hours = Math.max(
+            1,
+            typeof timer.payload.hours === 'number' ? timer.payload.hours : Math.round((now - orig.created_at) / 3_600_000) || 1,
+          );
+          const posted = this.store.postReplyReminder(groupId, seq, t().taskReplyReminder(orig.from_title ?? '', hours, seq), now);
+          if (posted) this.requestTaskWake(posted.to, { kind: 'reply-reminder', seq });
+          return false;
+        }
+        case 'reply_timeout': {
+          const groupId = typeof timer.payload.groupId === 'string' ? timer.payload.groupId : undefined;
+          const seq = typeof timer.payload.seq === 'number' ? timer.payload.seq : undefined;
+          if (!groupId || seq === undefined) return false;
+          const now = this.clock();
+          if (!this.store.markReplyTimedOut(groupId, seq, now)) return false;
+          // One-shot timer: never reschedules. If sender is idle, hand back now; if running, `replyTimeoutStep()` handles it at run end.
+          if (!this.runs.has(conv.id) && !this.claims.has(conv.id)) {
+            this.replyTimeoutStep(conv, now);
+          }
+          return false;
+        }
+        case 'schedule_retry':
+          return false;
       }
     });
   }
@@ -13293,7 +16382,7 @@ export class Orchestrator {
    * with a note; dropped without a word when the reply is gone, or its member left or spoke since. (The user's Cancel,
    * or a turn the member took meanwhile, cancelled the timer: it never fires then.)
    */
-  private makeUpTurn(conv: Conversation, timer: DurableTimerRecord, claims: string[]): boolean {
+  private makeUpTurn(conv: Conversation, timer: DurableTimerRecord, claims: TimerClaimToken[]): boolean {
     const durable = this.store.durable;
     if (this.makeUpStepFor(conv, timer) !== 'take') return false;
     const budgetHit = this.checkBudgetHit(conv, {
@@ -13308,6 +16397,8 @@ export class Orchestrator {
       }),
     });
     if (budgetHit) {
+      const msg = conv.messages.find((m) => m.id === timer.payload.messageId);
+      if (msg) this.clearLimitRetry(conv, msg);
       this.handleBudgetExceeded(conv, budgetHit);
       return false;
     }
@@ -13319,16 +16410,28 @@ export class Orchestrator {
       // Its reset came: due, or looked at again later (its timer set again for its next look).
       if (other.kind !== 'usage_reset' || limitRetryTime(other) > now || !takenAlike(other, timer, questionOf)) continue;
       const claimed = durable.claimTimer(other.id, now, other.wakeAt);
-      if (claimed) claims.push(claimed.id);
+      if (claimed) claims.push({ id: claimed.id, generation: claimed.generation ?? 0 });
       if (claimed && this.makeUpStepFor(conv, claimed) === 'take') taken.push(claimed);
     }
     for (const t of taken) this.liftUsageCooldowns(t.payload.provider, t.payload.account);
     const { refuseApprovals, unattended, autonomous, projectWake, watchedJobWake, autoFix, forcedReadOnly } = timer.payload;
+    const takes = taken.map((t) => {
+      const agentId = String(t.payload.agentId);
+      const agent = this.agentById(conv, agentId);
+      return {
+        timerId: t.id,
+        generation: t.generation ?? 0,
+        agentId,
+        agentName: agent?.name ?? agentId,
+        messageId: typeof t.payload.messageId === 'string' ? t.payload.messageId : undefined,
+        tries: typeof t.payload.tries === 'number' ? t.payload.tries : 0,
+      };
+    });
     this.startInBackground(conv, {
       // Harness Relay's own start.
       act: undefined,
       only: taken.map((t) => this.agentById(conv, String(t.payload.agentId))!),
-      madeUp: { question: questionOf(timer) },
+      madeUp: { question: questionOf(timer), takes },
       claims: [...claims],
       ...(refuseApprovals === true ? { refuseApprovals: true } : {}),
       ...(typeof unattended === 'string' ? { unattended } : {}),
@@ -13360,7 +16463,7 @@ export class Orchestrator {
       if (claimed) break;
     }
     if (!claimed) return false;
-    const claims = [claimed.id];
+    const claims: TimerClaimToken[] = [{ id: claimed.id, generation: claimed.generation ?? 0 }];
     let started = false;
     try {
       started = withLang(claimed.payload.lang === 'en' ? 'en' : 'zh-TW', () => this.makeUpTurn(conv, claimed, claims));
@@ -13389,6 +16492,7 @@ export class Orchestrator {
     const looked = this.makeUpStepOf(conv, timer);
     // While the user's Stop holds the chat, Harness Relay's own tries wait for them, never given up meanwhile.
     const step = looked === 'give_up' && conv.heldByStop !== undefined ? 'later' : looked;
+    if (step === 'take') return step;
     if (step !== 'later') {
       this.endMakeUp(conv, timer, step);
       return step;
@@ -13411,10 +16515,11 @@ export class Orchestrator {
 
   private makeUpStepOf(conv: Conversation, timer: DurableTimerRecord): MakeUpStep {
     const agentId = typeof timer.payload.agentId === 'string' ? timer.payload.agentId : undefined;
+    const agent = agentId ? this.agentById(conv, agentId) : undefined;
     const index = conv.messages.findIndex((m) => m.id === timer.payload.messageId);
     return makeUpStep({
       pending: index >= 0,
-      member: Boolean(agentId && this.agentById(conv, agentId)),
+      member: Boolean(agent && memberCanSpeak(this.isPaused(agent.provider))),
       spokeSince: index >= 0 && conv.messages.slice(index + 1).some((m) => m.author.kind === 'agent' && m.author.agentId === agentId),
       // Something holds the chat (a run, or the user's word: `heldForUser()`), or messages wait: those go first, and a
       // turn taken again takes none of them (`deliverBefore()`), so it waits behind them.
@@ -13715,6 +16820,9 @@ export class Orchestrator {
       });
     }
     this.emitConversation(conv);
+    // P2 B12: waiting on a human answer yields the global execution seat immediately.
+    this.admission.yieldSeat(conv.id, this.settings.limits().globalMaxConcurrentRuns);
+    this.hub.emitGlobal({ type: 'attention_changed', conversationId: conv.id, at: Date.now() });
   }
 
   /**
@@ -13743,7 +16851,11 @@ export class Orchestrator {
     if (only || planning || pause.mode !== conv.settings.mode) return undefined;
     const replies = posted.filter(byUser);
     if (replies.some((m) => parseMentions(textOf(m), conv.agents).some((a) => !pause.askers.includes(a.id)))) return undefined;
-    const byId = (id: string) => this.agentById(conv, id);
+    const byId = (id: string) => {
+      const a = this.agentById(conv, id);
+      return a && memberCanSpeak(this.isPaused(a.provider)) ? a : undefined;
+    };
+    const activeFallback = () => activeSpeakers(conv.agents, (p) => this.isPaused(p));
     // An answer to one of several agents that wait (a steps card): it alone goes on, in the round it
     // asked in, and the team keeps waiting for the others.
     const alone = answers && replies.length && pause.mode !== 'relay' && pause.askers.length > 1 ? byId(answers) : undefined;
@@ -13754,7 +16866,7 @@ export class Orchestrator {
       const participants = pause.participants.flatMap((id) => byId(id) ?? []);
       return {
         schedule: {
-          participants: participants.length ? participants : conv.agents,
+          participants: participants.length ? participants : activeFallback(),
           round: pause.round,
           rounds: pause.rounds,
           first: [{ agent: alone }],
@@ -13777,7 +16889,7 @@ export class Orchestrator {
     const participants = pause.participants.flatMap((id) => byId(id) ?? []);
     return {
       schedule: {
-        participants: participants.length ? participants : conv.agents,
+        participants: participants.length ? participants : activeFallback(),
         round: pause.round,
         rounds: pause.rounds,
         first,
@@ -13797,7 +16909,7 @@ export class Orchestrator {
     // A turn of its put off until its plan's usage limit resets is moot now that it takes one (`makeUpTurn()`).
     this.dropLimitRetry(conv, agent.id);
     const agentRunner = runnerFor(agent.provider, this.settings.customAcp);
-    if (!agentRunner) {
+    if (!agentRunner || !memberCanSpeak(this.isPaused(agent.provider))) {
       const msg: ChatMessage = {
         id: randomUUID(),
         author: { kind: 'agent', agentId: agent.id },
@@ -13806,7 +16918,7 @@ export class Orchestrator {
         parts: [],
         createdAt: this.clock(),
         status: 'error',
-        error: t().unknownProvider(agent.provider),
+        error: !agentRunner ? t().unknownProvider(agent.provider) : t().memberPausedTurn(this.pausedLabel(agent.provider)),
       };
       conv.messages.push(msg);
       this.store.saveMessage(conv.id, msg, true);
@@ -13930,8 +17042,8 @@ export class Orchestrator {
     const roots = rootsOf(run.ws);
     /** Its worktree of each repository, in parallel mode (or the team's, which it works in). */
     const wts: AgentWorktree[] = [];
-    let cwd = conv.settings.cwd;
-    let addDirs = conv.settings.extraCwds ?? [];
+    let cwd = run.ws.folders?.[0]?.cwd ?? conv.settings.cwd;
+    let addDirs = run.ws.folders ? run.ws.folders.slice(1).map((f) => f.cwd) : (conv.settings.extraCwds ?? []);
     let workspace: BriefingWorkspace = { kind: 'shared' };
     let before: Map<string, { commit: string; tree?: string }> | undefined;
     let setupError: unknown = notEmptied;
@@ -14060,7 +17172,8 @@ export class Orchestrator {
     /** The session a fresh retry set aside while the member said nothing in the one replacing it, and its account. */
     let kept: (Pick<AgentSessionState, 'sessionId' | 'seen'> & { account: string }) | undefined;
     /** The member said or did something in the running attempt: a part of the reply that was not there as it began. */
-    const saidInAttempt = () => Boolean(running && msg.parts.some((p) => p.type !== 'notice' && !running!.partsBefore.has(p)));
+    const saidInAttempt = () =>
+      Boolean(running && msg.parts.some((p) => p.type !== 'notice' && p.type !== 'memory-recalled' && !running!.partsBefore.has(p)));
     /**
      * What the member's session record holds now (`attemptSession()`, the one decision of it). With `aside`, what the
      * turn would leave of it if it ended now, a crash included: the session a fresh retry set aside (in the account the
@@ -14162,8 +17275,8 @@ export class Orchestrator {
     const generatedMedia: SavedGeneratedMedia[] = [];
     /** Active attempt's working directories and environment, for validating file-backed generated media (`savedPath`). */
     let activeMediaContext: { cwd: string; addDirs?: readonly string[]; env?: NodeJS.ProcessEnv } = {
-      cwd: conv.settings.cwd,
-      addDirs: conv.settings.extraCwds,
+      cwd,
+      addDirs,
     };
     const takeEvent = (e: AgentEvent) => {
       activeHeartbeat?.beat(e.type === 'tool_start' ? { start: e.id } : e.type === 'tool_end' ? { end: e.id } : undefined);
@@ -14258,7 +17371,16 @@ export class Orchestrator {
             // Keys come from the command as it will run; `detail` may be tidied up for display.
             // A request nothing tells apart gets no keys: no "always allow" (it would allow every such request).
             // A member capped stricter than the conversation (or a forced read-only turn) neither inherits nor writes conversation-wide allow rules.
-            const keys = req.noRule || !inheritsConvRules ? [] : approvalKeys(req.kind, req.command ?? req.detail, req.tool);
+            // Commands running outside the sandbox NEVER inherit or persist conversation-wide allow rules.
+            const outsideSandbox = Boolean(req.outsideSandbox);
+            const keys =
+              req.noRule || !inheritsConvRules || outsideSandbox ? [] : approvalKeys(req.kind, req.command ?? req.detail, req.tool);
+            const blockedFolder = this.blockedFolderForGrant(conv, run, agent, req, unattendedRun);
+            const canExplain = mayExplainApproval({
+              isPending: true,
+              unattended: unattendedRun,
+              hasDetails: !nothingToReview(req),
+            });
             const part: Extract<MessagePart, { type: 'approval' }> = {
               type: 'approval',
               id: randomUUID(),
@@ -14268,13 +17390,21 @@ export class Orchestrator {
               reason: req.reason,
               ruleLabel: keys.join(', ') || undefined,
               ...(req.kind === 'command' && keys.length && exactLineRule(req.command ?? req.detail ?? '') ? { ruleExact: true } : {}),
-              ...(req.outsideSandbox ? { outsideSandbox: true } : {}),
+              ...(outsideSandbox ? { outsideSandbox: true } : {}),
+              ...(blockedFolder ? { blockedFolder } : {}),
+              ...(!canExplain ? { noExplain: true } : {}),
               ...(req.readOnlySandbox ? { readOnlySandbox: true } : {}),
               status: 'pending',
             };
             textOpen = false;
             msg.parts.push(part);
-            const allowRuleOk = allowRuleApplies(conv.settings.permission, agent.permission, unattendedRun, Boolean(run.forcedReadOnly));
+            const allowRuleOk = allowRuleApplies(
+              conv.settings.permission,
+              agent.permission,
+              unattendedRun,
+              Boolean(run.forcedReadOnly),
+              outsideSandbox,
+            );
             if (allowRuleOk && isAllowed(conv.allowRules, req.kind, keys)) {
               const busy = req.noLock ? undefined : this.lockForApproval(conv, run);
               Object.assign(part, busy ? { status: 'denied', note: busy } : { status: 'allowed', always: true, auto: true });
@@ -14304,21 +17434,71 @@ export class Orchestrator {
             // On the watchdog of the attempt that asks: an answer never ends a wait on another attempt's.
             const endWait = activeHeartbeat?.waitStarted();
             type Answer = ApprovalAnswer & { expired?: boolean; withdrawn?: boolean };
+            let explainStop: AbortController | undefined;
+            let grantedFolder: string | undefined;
+            let yieldedApprovalSeat = false;
             let answer: Answer;
             try {
               answer = await new Promise<Answer>((resolve) => {
-                const onAbort = () => resolve({ allow: false, expired: true });
+                const onAbort = () => pending.resolve({ allow: false, expired: true });
                 const onWithdrawn = () => pending.resolve({ allow: false, withdrawn: true });
                 run.abort.signal.addEventListener('abort', onAbort, { once: true });
                 withdrawn?.addEventListener('abort', onWithdrawn, { once: true });
+                const startExplain = canExplain
+                  ? () => {
+                      if (pending.done || this.approvals.get(part.id) !== pending) return;
+                      if (part.explain?.status === 'explaining' || part.explain?.status === 'done') return;
+                      explainStop?.abort();
+                      explainStop = new AbortController();
+                      const explainSignal = AbortSignal.any([run.abort.signal, explainStop.signal]);
+                      part.explain = { status: 'explaining' };
+                      this.hub.emit(conv.id, { type: 'message', message: msg });
+                      saveReply(true);
+                      const lang = currentLang();
+                      void withLang(lang, () => this.runApprovalExplain(conv, agent, req, [cwd, ...addDirs], explainSignal, readRoot)).then(
+                        (res) => {
+                          if (pending.done || this.approvals.get(part.id) !== pending || explainSignal.aborted) return;
+                          part.explain =
+                            'failed' in res
+                              ? { status: 'failed', error: res.failed }
+                              : {
+                                  status: 'done',
+                                  ...(res.summary ? { summary: res.summary } : {}),
+                                  ...(res.whyOutside ? { whyOutside: res.whyOutside } : {}),
+                                  ...(res.risk ? { risk: res.risk } : {}),
+                                  ...(res.suggestion ? { suggestion: res.suggestion } : {}),
+                                };
+                          this.hub.emit(conv.id, { type: 'message', message: msg });
+                          saveReply(true);
+                        },
+                      );
+                    }
+                  : undefined;
+                const grantFolder = blockedFolder
+                  ? () => {
+                      // Re-check all safety gates at answer time (state may have changed while waiting).
+                      const verified = this.blockedFolderForGrant(conv, run, agent, req, unattendedRun);
+                      if (!verified) throw new HttpError(409, t().approvalGrantFolderUnavailable);
+                      const nextExtra = [...(conv.settings.extraCwds ?? []), verified];
+                      conv.settings = { ...conv.settings, extraCwds: nextExtra };
+                      this.store.saveMeta(conv);
+                      this.emitConversation(conv);
+                      this.warmTracking(conv);
+                      grantedFolder = verified;
+                      return verified;
+                    }
+                  : undefined;
                 const pending = {
                   convId: conv.id,
                   reviewing,
+                  explain: startExplain,
+                  grantFolder,
                   /** Answered: a verdict that lands in the same moment changes nothing. */
                   done: false,
                   resolve: (a: Answer) => {
                     if (pending.done) return;
                     pending.done = true;
+                    this.approvals.delete(part.id);
                     run.abort.signal.removeEventListener('abort', onAbort);
                     withdrawn?.removeEventListener('abort', onWithdrawn);
                     resolve(a);
@@ -14330,25 +17510,37 @@ export class Orchestrator {
                 else if (withdrawn?.aborted) onWithdrawn();
                 // Approved before it was shown (the same request earlier in the run): it goes through at once.
                 else if (part.review?.status === 'approved') pending.resolve({ allow: true });
-                else if (reviewing)
-                  void review!.verdict.then((v) => {
-                    // Answered meanwhile (by the user, or the run ended): the review is moot.
-                    if (pending.done || this.approvals.get(part.id) !== pending) return;
-                    part.review = v;
-                    if (v.status === 'approved') return pending.resolve({ allow: true });
-                    // Now it waits for the user.
-                    pending.reviewing = false;
-                    this.hub.emit(conv.id, { type: 'message', message: msg });
-                    saveReply(true);
-                    this.emitStatus(conv.id);
-                  });
+                else {
+                  // P2 B12: waiting on human approval yields the global execution seat immediately.
+                  yieldedApprovalSeat = this.admission.yieldSeat(conv.id, this.settings.limits().globalMaxConcurrentRuns);
+                  this.hub.emitGlobal({ type: 'attention_changed', conversationId: conv.id, at: Date.now() });
+                  if (reviewing)
+                    void review!.verdict.then((v) => {
+                      // Answered meanwhile (by the user, or the run ended): the review is moot.
+                      if (pending.done || this.approvals.get(part.id) !== pending) return;
+                      part.review = v;
+                      if (v.status === 'approved') return pending.resolve({ allow: true });
+                      // Now it waits for the user.
+                      pending.reviewing = false;
+                      this.hub.emit(conv.id, { type: 'message', message: msg });
+                      saveReply(true);
+                      this.emitStatus(conv.id);
+                    });
+                }
               });
             } finally {
               endWait?.();
             }
+            if (yieldedApprovalSeat && !run.abort.signal.aborted && !turnOver) {
+              await this.admission
+                .reacquire(conv.id, 'resume', this.settings.limits().globalMaxConcurrentRuns, run.abort.signal)
+                .catch(() => undefined);
+            }
             review?.stop();
+            explainStop?.abort();
             // The user answered before the lead agent did.
             if (part.review?.status === 'reviewing') delete part.review;
+            if (part.explain?.status === 'explaining') delete part.explain;
             waiting.delete(part.id);
             this.approvals.delete(part.id);
             const busy = answer.allow && !req.noLock ? this.lockForApproval(conv, run) : undefined;
@@ -14356,21 +17548,35 @@ export class Orchestrator {
             // What the reviewer would have approved, the lock refused: not approved after all.
             if (busy && part.review?.status === 'approved') delete part.review;
             part.status = answer.expired ? 'expired' : answer.withdrawn ? 'withdrawn' : answer.allow ? 'allowed' : 'denied';
-            // One the lead agent flagged is allowed this once only: a rule would let every request like it
-            // through from now on, unreviewed, which is what it warned about. A member capped stricter than
-            // the conversation never persists conversation-wide allow rules either.
-            if (inheritsConvRules && answer.allow && answer.always && part.review?.status !== 'flagged') {
+            // One the lead agent flagged, or one running outside the sandbox, is allowed this once only:
+            // a rule would let every request like it through from now on, unreviewed. A member capped
+            // stricter than the conversation never persists conversation-wide allow rules either.
+            if (
+              answer.allow &&
+              mayAddAllowRule({
+                userClickedAlways: Boolean(answer.always),
+                wasAutoReviewed: part.review?.status === 'approved',
+                wasFlagged: part.review?.status === 'flagged',
+                isOpaque: keys.length === 0,
+                outsideSandbox,
+                inheritsConvRules,
+              })
+            ) {
               part.always = true;
               const rules = conv.allowRules ?? [];
               for (const key of keys) if (!isAllowed(rules, req.kind, [key])) rules.push({ kind: req.kind, key });
               conv.allowRules = rules;
               this.store.saveMeta(conv);
             }
-            if (!answer.allow && answer.note?.trim()) part.note = answer.note.trim();
+            if (grantedFolder) {
+              part.grantedFolder = grantedFolder;
+            } else if (!answer.allow && answer.note?.trim()) {
+              part.note = answer.note.trim();
+            }
             this.hub.emit(conv.id, { type: 'message', message: msg });
             saveReply(true);
             this.emitStatus(conv.id);
-            return { allow: answer.allow, note: part.note };
+            return { allow: answer.allow, note: answer.note?.trim() || part.note };
           };
 
     // Harness Relay's own tools, in a turn that has them: a CLI's own question about one (its name exactly
@@ -14440,9 +17646,11 @@ export class Orchestrator {
     const subModel: SubModelTokens = { inputTokens: 0, outputTokens: 0 };
     /** The newest of the task's messages this turn's prompt gave (`taskNow()`): taken once the turn ends well. */
     let taskReadSeq: number | undefined;
+    let taskViewCommit: { groupId: string; digest: string; view: import('../shared/taskWake').TaskBoardView } | undefined;
     /** Active project threads whose `expect-reply="yes"` messages were delivered in this turn. */
     let taskExpectingReplies: { threadId: string; title: string }[] = [];
     let spent: ReportedUsage = {};
+    let compaction: CompactionUsage | undefined;
     // `repair`: the turn's reply left out cards it needs (`handoffGaps()`), and this one more run of the same
     // session asks for them, in the same reply: its prompt alone, nothing of the chat delivered nor seen.
     // `recovery`: an attempt after one that failed (`turn()`'s loop), told it carries on or is sent again.
@@ -14476,6 +17684,8 @@ export class Orchestrator {
       let fitPromptForProvider: ((suffix: string) => string) | undefined;
       /** Deferred `history_compacted` detail so one attempt logs at most one event reflecting what is actually sent. */
       let compactedEvent: { agent: string; omitted: number; kept: number; reason?: string } | undefined;
+      const isFreshAttempt = !state.sessionId;
+      let recalled: ReturnType<LongTermMemory['recall']> = [];
       if (repair !== undefined) prompt = repair;
       else {
         const seen = new Set(state.seen);
@@ -14488,7 +17698,7 @@ export class Orchestrator {
           (m) => m.id !== msg.id && isForwardable(m) && (!m.checks || m.id === latest) && (!seen.has(m.id) || m.id === run.fixChecks),
         );
         // Long-term memory's notes that match what was said, once per session (kept in `seen` with the messages).
-        const recalled = this.memory.recall(conv, delta, seen);
+        recalled = await this.memory.recallAsync(conv, delta, seen);
         // What Harness Relay noted about its last reply (cards left out of it), told once.
         const noted = notesForAgent(conv, agent.id, msg.id, seen);
         // How what it put in the outbox ended (sent, failed, discarded), and the runs the user tried from the
@@ -14502,8 +17712,9 @@ export class Orchestrator {
         const scheduled = this.scheduleNow(conv, seen);
         // Its task group, told when it changed since this session last heard it, and the task's messages
         // for this thread that came since its last turn (`task:` and `task-read:` keys).
-        const tasked = taskNow(this.store, conv, seen, agent);
+        const tasked = taskNow(this.store, conv, seen, agent, this.settings.limits().projectTaskWakes);
         taskReadSeq = tasked?.readSeq;
+        taskViewCommit = tasked?.viewCommit;
         taskExpectingReplies = tasked?.expectingReplies ?? [];
         // Its background jobs still running, told each turn: their ends come as messages of their own.
         const jobsRunning = this.jobs.running(conv.id);
@@ -14533,9 +17744,14 @@ export class Orchestrator {
         if (fresh.omitted) {
           compactedEvent = { agent: agent.name, omitted: fresh.omitted, kept: fresh.kept.length };
         }
+        const wakeHeader = formatWakeHeader(
+          wakeReasonsOf({ origin: run.origin, causes: run.wakeReasons, cutOff: Boolean(info.cutOff) }),
+          tasked?.messageCount ?? 0,
+        );
         const turnBase: TurnInfo = {
           ...info,
           ...recovery,
+          ...(wakeHeader ? { wakeHeader } : {}),
           notes: [...noted.notes, ...outcomes.notes, ...tried.notes, ...(brought ? [brought] : [])],
           ...(handoffs ? { handoffs: handoffs.text } : {}),
           ...(scheduled ? { schedule: scheduled.text } : {}),
@@ -14747,6 +17963,15 @@ export class Orchestrator {
       const jobsOn = permission !== 'read-only' && this.jobsOn(conv, agent);
       const hasMeeting = Boolean(this.meetings?.hasMeeting(conv.id));
       const hasPreview = Boolean(this.previews && (this.previews.hasSession(conv.id) || conversationHasPreviewCandidate(conv)));
+      const costOpt = this.settings.costOptimization();
+      const indexProtected = denied.length ? [...agentProtectedReads(), ...denied] : agentProtectedReads();
+      const hasWorkspaceIndex = workspaceIndexGranted({
+        enabled: costOpt.workspaceIndex,
+        fileCountMeetsMin: costOpt.workspaceIndex
+          ? workspaceHasMinFiles(cwd, costOpt.workspaceIndexMinFiles, indexProtected, costOpt.workspaceIndexMaxFileKb * 1024)
+          : false,
+        hasGateway: Boolean(this.gateway),
+      });
       const meetingDelta =
         hasMeeting && repair === undefined
           ? this.meetings?.forPrompt(conv.id, currentLang(), run.meetingPromptedBy?.get(agent.id))
@@ -14756,9 +17981,11 @@ export class Orchestrator {
         ...(jobsOn ? (['jobs'] as const) : []),
         ...(hasMeeting ? (['meeting'] as const) : []),
         ...(hasPreview ? (['preview'] as const) : []),
+        ...(hasWorkspaceIndex ? (['workspace'] as const) : []),
+        ...(this.memory.config.enabled ? (['memory'] as const) : []),
       ];
       const relay =
-        this.gateway && this.outbox && groups.length && (full || !GATEWAY_FULL_ACCESS_ONLY.includes(agent.provider))
+        this.gateway && this.outbox && groups.length && (full || !isGatewayFullAccessOnly(agent.provider))
           ? this.gateway.grant(
               {
                 convId: conv.id,
@@ -14766,6 +17993,7 @@ export class Orchestrator {
                 agentName: agent.name,
                 messageId: msg.id,
                 cwd,
+                ...(denied.length ? { protectedPaths: denied } : {}),
                 permission,
                 lang: currentLang(),
                 unattended: unattendedRun,
@@ -14799,7 +18027,7 @@ export class Orchestrator {
                 signal: turnSignal,
               },
               groups,
-              { http: GATEWAY_OVER_HTTP.includes(agent.provider), fallback: full || !GATEWAY_SANDBOXED_MCP.includes(agent.provider) },
+              { http: isGatewayOverHttp(agent.provider), fallback: full || !isGatewaySandboxedMcp(agent.provider) },
             )
           : undefined;
       let inputs: ReturnType<typeof projectInputs>;
@@ -14808,7 +18036,10 @@ export class Orchestrator {
         heartbeatMs: heartbeatMin * 60_000,
         now: this.clock,
       });
-      const attemptSignal = AbortSignal.any([run.abort.signal, activeHeartbeat.signal]);
+      const pauseAbort = new AbortController();
+      const activeTurn = { provider: agent.provider, abort: pauseAbort };
+      this.activeTurns.add(activeTurn);
+      const attemptSignal = AbortSignal.any([run.abort.signal, activeHeartbeat.signal, pauseAbort.signal]);
       this.store.durable.appendEvent(conv.id, run.durableRunId, 'turn_started', {
         agent: agent.name,
         provider: agent.provider,
@@ -14819,7 +18050,11 @@ export class Orchestrator {
       // it changes; as it begins, what the turn's record was, as saved (its last attempt's, or the session a fresh retry
       // set aside).
       running = { before, given, partsBefore, saidSaved: false };
+      const attemptRoutes: Array<{ handle: ProxyRouteHandle; before: ProxyRouteMetrics }> = [];
       try {
+        if (!memberCanSpeak(this.isPaused(agent.provider))) {
+          throw new AgentRunError(t().memberPausedTurn(this.pausedLabel(agent.provider)), false);
+        }
         // What it gives its session counts once the member says something in it (`attemptSession()`): a failure before
         // then, its CLI started or not, gives the session nothing.
         state.seen = given;
@@ -14829,8 +18064,191 @@ export class Orchestrator {
         if (compactedEvent) this.store.durable.appendEvent(conv.id, run.durableRunId, 'history_compacted', compactedEvent);
         const heartbeat = activeHeartbeat;
         const effort = await this.effortFor(agent.provider, model, effortChoice, account);
-        const attemptEnv = this.settings.env(agent.provider, account);
+        const attemptEnv = { ...this.settings.env(agent.provider, account) };
+        let attemptBackends = this.settings.backendsFor(agent.provider);
+        let codexOpenAiBaseUrl: string | undefined;
+        const proxyReady = Boolean(costOpt.costProxy !== 'off' && this.costProxy && this.costProxy.listeningPort() !== undefined);
+        if (proxyReady && this.costProxy && costOpt.costProxy !== 'off') {
+          const proxy = this.costProxy;
+          const level = costOpt.costProxy;
+          const routeFor = (upstream: string): ProxyRouteHandle => {
+            const trackRoute = (handle: ProxyRouteHandle): ProxyRouteHandle => {
+              if (!attemptRoutes.some((r) => r.handle === handle)) {
+                attemptRoutes.push({ handle, before: handle.metrics() });
+              }
+              return handle;
+            };
+            const key = `${conv.id}\0${agent.id}\0${upstream}`;
+            const existing = this.costProxyRoutes.get(key);
+            if (existing && existing.level === level) {
+              // Adopt a Turn 1 (`sessionId === undefined`) route once Turn 2 assigns the session ID,
+              // keeping the same BlockPatchStore and prompt-cache prefix intact across Turn 1 -> Turn 2.
+              if (existing.sessionId === undefined && state.sessionId !== undefined) {
+                existing.sessionId = state.sessionId;
+              }
+              if (existing.sessionId === state.sessionId) {
+                // Refresh LRU position so active routes are not evicted.
+                this.costProxyRoutes.delete(key);
+                this.costProxyRoutes.set(key, existing);
+                return trackRoute(existing.handle);
+              }
+            }
+            if (existing) {
+              existing.handle.close();
+              this.costProxyRoutes.delete(key);
+            }
+            // Cap idle cost-proxy routes so BlockPatchStore memory stays bounded on long-lived servers.
+            const MAX_COST_PROXY_ROUTES = 32;
+            if (this.costProxyRoutes.size >= MAX_COST_PROXY_ROUTES) {
+              for (const [oldKey, oldRoute] of this.costProxyRoutes) {
+                if (this.costProxyRoutes.size < MAX_COST_PROXY_ROUTES) break;
+                const oldConvId = oldKey.slice(0, oldKey.indexOf('\0'));
+                if (oldConvId === conv.id || this.runs.has(oldConvId)) continue;
+                oldRoute.handle.close();
+                this.costProxyRoutes.delete(oldKey);
+              }
+            }
+            const handle = proxy.createRoute(upstream, { level });
+            this.costProxyRoutes.set(key, { handle, sessionId: state.sessionId, level });
+            return trackRoute(handle);
+          };
+          const activeEndpoint = endpointModel(attemptBackends, model);
+          if (
+            proxyRouteEligible({
+              proxyReady,
+              isCustomEndpoint: Boolean(activeEndpoint),
+              isSupportedFirstParty: false,
+              isOpenApiBackend: false,
+            })
+          ) {
+            const targetId = activeEndpoint!.endpoint.id;
+            attemptBackends = {
+              ...attemptBackends,
+              endpoints: attemptBackends.endpoints.map((ep) => {
+                if (ep.id !== targetId) return ep;
+                const upstream = agent.provider === 'claude' ? claudeEndpointUrl(ep.baseUrl) : ep.baseUrl;
+                return { ...ep, baseUrl: routeFor(upstream).baseUrl };
+              }),
+            };
+          } else if ((isOpenProvider(agent.provider) || isCustomAcpProvider(agent.provider)) && !activeEndpoint && attemptBackends) {
+            const parsedModel = model ? parseBackendModel(model) : undefined;
+            const targetApis: ApiBackend[] =
+              parsedModel && isApiBackend(parsedModel.backend)
+                ? attemptBackends.apis[parsedModel.backend]
+                  ? [parsedModel.backend]
+                  : []
+                : !model
+                  ? API_BACKENDS.filter((id) => Boolean(attemptBackends!.apis[id]))
+                  : [];
+            if (
+              proxyRouteEligible({
+                proxyReady,
+                isCustomEndpoint: false,
+                isSupportedFirstParty: false,
+                isOpenApiBackend: targetApis.length > 0,
+              })
+            ) {
+              const apiBaseUrls: Partial<Record<ApiBackend, string>> = { ...attemptBackends.apiBaseUrls };
+              for (const apiId of targetApis) apiBaseUrls[apiId] = routeFor(API_BACKEND_UPSTREAM[apiId]).baseUrl;
+              attemptBackends = { ...attemptBackends, apiBaseUrls };
+            }
+          } else if (!activeEndpoint) {
+            if (agent.provider === 'claude') {
+              let claudeSettingsEnv: Record<string, string> = {};
+              try {
+                const raw = JSON.parse(readFileSync(claudeUserSettings(attemptEnv), 'utf8')) as { env?: unknown };
+                if (raw?.env && typeof raw.env === 'object' && !Array.isArray(raw.env)) {
+                  for (const [k, v] of Object.entries(raw.env as Record<string, unknown>)) {
+                    if (typeof v === 'string') claudeSettingsEnv[k] = v;
+                  }
+                }
+              } catch {
+                claudeSettingsEnv = {};
+              }
+              const combinedClaudeEnv: Record<string, string | undefined> = { ...claudeSettingsEnv, ...attemptEnv };
+              const existingBase = combinedClaudeEnv.ANTHROPIC_BASE_URL?.trim();
+              const existingApiUrl = combinedClaudeEnv.ANTHROPIC_API_URL?.trim();
+              const isTruthySwitch = (v: string | undefined): boolean => {
+                const s = v?.trim().toLowerCase();
+                return Boolean(s && s !== '0' && s !== 'false' && s !== 'no' && s !== 'off');
+              };
+              const claudeCloudSwitch = Object.entries(combinedClaudeEnv).some(
+                ([k, v]) => claudeProviderSwitch(process.platform === 'win32' ? k.toUpperCase() : k) && isTruthySwitch(v),
+              );
+              const isClaudeFirstParty =
+                !claudeCloudSwitch &&
+                !existingApiUrl &&
+                (!existingBase || existingBase.replace(/\/+$/, '') === 'https://api.anthropic.com');
+              if (
+                proxyRouteEligible({
+                  proxyReady,
+                  isCustomEndpoint: false,
+                  isSupportedFirstParty: isClaudeFirstParty,
+                  isOpenApiBackend: false,
+                })
+              ) {
+                attemptEnv.ANTHROPIC_BASE_URL = routeFor('https://api.anthropic.com').baseUrl;
+              }
+            } else if (agent.provider === 'codex') {
+              const isCodexFirstParty = codexFirstPartyOpenAiEligible(attemptEnv);
+              if (
+                proxyRouteEligible({
+                  proxyReady,
+                  isCustomEndpoint: false,
+                  isSupportedFirstParty: isCodexFirstParty,
+                  isOpenApiBackend: false,
+                })
+              ) {
+                codexOpenAiBaseUrl = routeFor(API_BACKEND_UPSTREAM.openai).baseUrl;
+              }
+            } else if (agent.provider === 'grok') {
+              const targets = grokFirstPartyProxyTargets(attemptEnv);
+              const isGrokFirstParty = targets.cliChatProxy || targets.xaiApi;
+              if (
+                proxyRouteEligible({
+                  proxyReady,
+                  isCustomEndpoint: false,
+                  isSupportedFirstParty: isGrokFirstParty,
+                  isOpenApiBackend: false,
+                })
+              ) {
+                if (targets.cliChatProxy) attemptEnv.GROK_CLI_CHAT_PROXY_BASE_URL = routeFor(GROK_CLI_CHAT_PROXY_UPSTREAM).baseUrl;
+                if (targets.xaiApi) attemptEnv.GROK_XAI_API_BASE_URL = routeFor(GROK_XAI_API_UPSTREAM).baseUrl;
+              }
+            }
+          }
+        }
         activeMediaContext = { cwd, addDirs, env: attemptEnv };
+        const longTermBriefing = this.memory.forBriefing(conv);
+        if (repair === undefined) {
+          const injectedMemory = collectTurnRecalledNotes(
+            this.memory.config.enabled,
+            isFreshAttempt,
+            longTermBriefing ? budgetedPinnedNotes(longTermBriefing.pinned) : [],
+            recalled,
+          );
+          const existingIdx = msg.parts.findIndex((p) => p.type === 'memory-recalled');
+          const existingPart = existingIdx >= 0 ? (msg.parts[existingIdx] as Extract<MessagePart, { type: 'memory-recalled' }>) : undefined;
+          let memoryChanged = false;
+          if (agentSaid(msg)) {
+            if (injectedMemory.length) {
+              if (existingPart) existingPart.notes = mergeRecalledMemoryNotes(existingPart.notes, injectedMemory);
+              else msg.parts.push({ type: 'memory-recalled', notes: injectedMemory });
+              memoryChanged = true;
+            }
+          } else if (injectedMemory.length) {
+            if (existingPart) existingPart.notes = injectedMemory;
+            else msg.parts.push({ type: 'memory-recalled', notes: injectedMemory });
+            memoryChanged = true;
+          } else if (existingIdx >= 0) {
+            msg.parts.splice(existingIdx, 1);
+            memoryChanged = true;
+          }
+          if (memoryChanged) {
+            this.hub.emit(conv.id, { type: 'message', message: msg });
+            saveReply(true);
+          }
+        }
         // Any output of the CLI's process (and of what it starts) is a sign of life for the watchdog, events or not.
         const result = await withOutputActivity(
           () => heartbeat.alive(),
@@ -14838,7 +18256,8 @@ export class Orchestrator {
             agentRunner.run({
               bin: this.settings.bin(agent.provider),
               env: attemptEnv,
-              backends: this.settings.backendsFor(agent.provider),
+              backends: attemptBackends,
+              ...(codexOpenAiBaseUrl ? { codexOpenAiBaseUrl } : {}),
               nativeOff,
               nativeItems,
               nativeOn,
@@ -14854,7 +18273,8 @@ export class Orchestrator {
                   ...(relay && jobsOn ? { jobs: { sandboxed: !full, perChat: this.jobs.limits.jobsPerChat } } : {}),
                   ...(hasMeeting ? { meeting: true } : {}),
                   ...(relay && hasPreview ? { preview: true } : {}),
-                  longTerm: this.memory.forBriefing(conv),
+                  ...(relay && hasWorkspaceIndex ? { workspaceIndex: true } : {}),
+                  longTerm: longTermBriefing,
                   generativeUi: this.settings.generativeUiOn(),
                 },
                 nativeOff,
@@ -14919,6 +18339,10 @@ export class Orchestrator {
         state.seen = now.seen;
         // What its CLI asked and no longer waits for (the CLI is gone): expired now, not when the turn ends.
         for (const id of waiting) this.approvals.get(id)?.resolve({ allow: false, expired: true });
+        if (pauseAbort.signal.aborted && !run.abort.signal.aborted) {
+          const usage = err instanceof AgentRunError ? err.usage : undefined;
+          throw new AgentRunError(t().memberPausedTurn(this.pausedLabel(agent.provider)), false, usage);
+        }
         if (activeHeartbeat?.timedOut && !run.abort.signal.aborted) {
           this.store.durable.appendEvent(conv.id, run.durableRunId, 'turn_heartbeat_timeout', {
             agent: agent.name,
@@ -14930,6 +18354,10 @@ export class Orchestrator {
         }
         throw err;
       } finally {
+        for (const { handle, before: routeBefore } of attemptRoutes) {
+          compaction = mergeCompactionUsage(compaction, diffProxyMetrics(routeBefore, handle.metrics()));
+        }
+        this.activeTurns.delete(activeTurn);
         activeHeartbeat?.dispose();
         activeHeartbeat = undefined;
         turnEnd.abort();
@@ -15070,7 +18498,7 @@ export class Orchestrator {
           await attempt(fresh, undefined, recovery);
           break;
         } catch (err) {
-          if ((err instanceof AgentRunError && err.aborted) || run.abort.signal.aborted) throw err;
+          if ((err instanceof AgentRunError && err.aborted) || run.abort.signal.aborted || this.isPaused(agent.provider)) throw err;
           const kind = classifyRunError((err as Error).message, err instanceof AgentRunError ? err.kind : undefined);
           const said = agentSaid(msg);
           // A stale or missing CLI session (e.g. the working directory changed): start over in a fresh session, once.
@@ -15285,7 +18713,8 @@ export class Orchestrator {
         saveReply(true);
         let failed = false;
         try {
-          await attempt(false, replyRepairPrompt(cardGaps, first, { shares, missingReplies }));
+          const maxCards = this.settings.limits().projectMaxCards;
+          await attempt(false, replyRepairPrompt(cardGaps, first, { shares, missingReplies, maxCards }));
         } catch (err) {
           // Stopped, or its CLI failed: the reply stands as it was, what that run wrote of the hand-off
           // and steps blocks taken out unacted (as from a reply that failed), what it spent added, and
@@ -15404,6 +18833,9 @@ export class Orchestrator {
       if (!state.seen.includes(msg.id)) state.seen.push(msg.id);
       // The task's messages this turn was given were taken: they no longer wait for this thread.
       if (taskReadSeq) this.store.markTaskRead(conv.id, taskReadSeq);
+      if (taskViewCommit) {
+        this.store.saveAgentTaskView(conv.id, agent.id, taskViewCommit.groupId, taskViewCommit.digest, taskViewCommit.view);
+      }
     } catch (err) {
       outcome = 'failed';
       const aborted = err instanceof AgentRunError && err.aborted;
@@ -15469,7 +18901,13 @@ export class Orchestrator {
     } finally {
       // Never left sending, however the turn ended: what it held goes out (`doneSending()`).
       if (sending && !sending.done) this.doneSending(conv, msg, sending, false);
-      msg.meta = { ...msg.meta, durationMs: Date.now() - started, costUsd: spent.costUsd, ...withSubModelTokens(spent, subModel) };
+      msg.meta = {
+        ...msg.meta,
+        durationMs: Date.now() - started,
+        costUsd: spent.costUsd,
+        ...withSubModelTokens(spent, subModel),
+        ...(compaction ? { compaction } : {}),
+      };
       // The CLI is gone: requests it was still waiting on can no longer be answered, nor can new ones.
       turnOver = true;
       for (const id of waiting) this.approvals.get(id)?.resolve({ allow: false, expired: true });
@@ -15921,6 +19359,9 @@ export class Orchestrator {
     if (budgetHit) throw new HttpError(409, t().budgetReached(budgetHit), BUDGET_EXCEEDED);
     if (threadBusy) throw new HttpError(409, t().sideFollowUpBusy);
     if (!allowed || !reply || !target) throw new HttpError(409, t().sideFollowUpUnavailable);
+    if (this.isPaused(target.agent.provider)) {
+      throw new HttpError(409, t().memberPausedTurn(this.pausedLabel(target.agent.provider)));
+    }
 
     const now = this.clock();
     const isNew = !existing;
@@ -15967,16 +19408,17 @@ export class Orchestrator {
       createdAt: now + 1,
       status: 'streaming',
     };
+    const lang = currentLang();
     const userSeq = thread.messages.length;
     const agentSeq = userSeq + 1;
     thread.messages.push(userMsg, agentMsg);
     thread.updatedAt = now + 1;
     this.store.saveSideFollowUpMessage(conv.id, userMsg, userSeq);
-    this.store.saveSideFollowUpMessage(conv.id, agentMsg, agentSeq);
+    this.store.saveSideFollowUpMessage(conv.id, agentMsg, agentSeq, { lang });
     this.hub.emit(conv.id, { type: 'side_follow_up_message', threadId: thread.id, message: userMsg });
     this.hub.emit(conv.id, { type: 'side_follow_up_message', threadId: thread.id, message: agentMsg });
 
-    this.startSideFollowUpTurn({ conv, reply, agent: target.agent, thread, userMsg, agentMsg, agentSeq });
+    this.startSideFollowUpTurn({ conv, reply, agent: target.agent, thread, userMsg, agentMsg, agentSeq, explicitLang: lang });
     return { threadId: thread.id, userMessageId: userMsg.id, agentMessageId: agentMsg.id };
   }
 
@@ -16007,7 +19449,8 @@ export class Orchestrator {
     if (!question && !keptFiles.length) throw new HttpError(400, t().sideFollowUpEmpty);
     if (question.length > SIDE_FOLLOW_UP_QUESTION_MAX) throw new HttpError(400, t().sideFollowUpTooLong(SIDE_FOLLOW_UP_QUESTION_MAX));
 
-    const threadBusy = this.sideFollowUpRuns.has(this.sideFollowUpKey(convId, thread.id));
+    const threadBusy =
+      this.sideFollowUpRuns.has(this.sideFollowUpKey(convId, thread.id)) || thread.messages.some((m) => m.status === 'streaming');
     const budgetHit = this.checkBudgetHit(conv);
     const at = conv.messages.findIndex((m) => m.id === thread.messageId);
     const reply = at >= 0 ? conv.messages[at] : undefined;
@@ -16033,8 +19476,12 @@ export class Orchestrator {
     if (budgetHit) throw new HttpError(409, t().budgetReached(budgetHit), BUDGET_EXCEEDED);
     if (threadBusy) throw new HttpError(409, t().sideFollowUpBusy);
     if (!allowed || !reply || !target) throw new HttpError(409, t().sideFollowUpUnavailable);
+    if (this.isPaused(target.agent.provider)) {
+      throw new HttpError(409, t().memberPausedTurn(this.pausedLabel(target.agent.provider)));
+    }
 
     const now = this.clock();
+    const lang = currentLang();
     const userMsg: SideFollowUpMessage = {
       id: randomUUID(),
       threadId: thread.id,
@@ -16062,6 +19509,7 @@ export class Orchestrator {
       target.agent.name,
       target.agent.provider,
       now + 1,
+      lang,
     );
     if (!replaced) throw new HttpError(404, t().sideFollowUpNotFound);
 
@@ -16089,10 +19537,126 @@ export class Orchestrator {
     if (dropGenerated.size) removeSideGeneratedMedia(conv.id, thread.id, dropGenerated);
 
     this.hub.emit(conv.id, { type: 'side_follow_up_thread', thread: { ...thread, messages: [...thread.messages] } });
-    if (this.budgetStatusesFor(conv).length) this.emitConversation(conv);
+    const preBudgets = this.budgetStatusesFor(conv);
+    if (preBudgets.length) this.emitConversation(conv, preBudgets);
 
-    this.startSideFollowUpTurn({ conv, reply, agent: target.agent, thread, userMsg, agentMsg, agentSeq: index + 1 });
+    this.startSideFollowUpTurn({ conv, reply, agent: target.agent, thread, userMsg, agentMsg, agentSeq: index + 1, explicitLang: lang });
     return { threadId: thread.id, userMessageId: userMsg.id, agentMessageId: agentMsg.id };
+  }
+
+  /**
+   * Retries a failed or stopped agent reply in a private side follow-up thread
+   * (`POST /api/conversations/:id/side-follow-ups/:threadId/messages/:sideMessageId/retry`),
+   * atomically replacing that agent message with a fresh streaming placeholder while keeping the
+   * user's question, attachments, and surrounding turns intact.
+   */
+  async retrySideFollowUp(
+    convId: string,
+    threadId: string,
+    sideMessageId: string,
+  ): Promise<{ threadId: string; userMessageId: string; agentMessageId: string }> {
+    if (this.closing) throw new HttpError(503, t().shuttingDown);
+    const convDeleted = this.deleting.has(convId);
+    const conv = convDeleted ? undefined : this.store.get(convId);
+    if (!conv) throw new HttpError(404, t().conversationNotFound);
+
+    const thread = conv.sideFollowUps?.find((th) => th.id === threadId);
+    if (!thread) throw new HttpError(404, t().sideFollowUpNotFound);
+    const index = thread.messages.findIndex((m) => m.id === sideMessageId);
+    const targetMsg = index >= 0 ? thread.messages[index] : undefined;
+    const userMsg = index > 0 ? thread.messages[index - 1] : undefined;
+    const hasUserQuestion = Boolean(userMsg && userMsg.role === 'user' && (userMsg.text.trim() || (userMsg.attachments?.length ?? 0) > 0));
+    const threadBusy =
+      this.sideFollowUpRuns.has(this.sideFollowUpKey(convId, thread.id)) || thread.messages.some((m) => m.status === 'streaming');
+    const budgetHit = this.checkBudgetHit(conv);
+    const at = conv.messages.findIndex((m) => m.id === thread.messageId);
+    const reply = at >= 0 ? conv.messages[at] : undefined;
+    const target = sideFollowUpTarget(conv, thread.messageId, this.leadSkillMember());
+    const validQuote = thread.kind === 'selection' ? isValidSideFollowUpQuote(thread.quote) : true;
+    const providerPaused = target ? this.isPaused(target.agent.provider) : false;
+
+    const allowed = sideFollowUpMayStart({
+      replyExists: Boolean(reply),
+      isAgentReply: reply?.author.kind === 'agent',
+      isDone: reply?.status === 'done',
+      isPassed: Boolean(reply?.passed),
+      hasReplyText: Boolean(target?.text),
+      afterCutoff: at > topicCutoff(conv),
+      memberPresent: Boolean(target?.agent),
+      hasQuestion: hasUserQuestion,
+      isSelection: thread.kind === 'selection',
+      hasValidQuote: validQuote,
+      threadBusy,
+      convDeleted,
+      budgetExceeded: Boolean(budgetHit),
+    });
+
+    if (budgetHit) throw new HttpError(409, t().budgetReached(budgetHit), BUDGET_EXCEEDED);
+    if (providerPaused && target) throw new HttpError(409, t().memberPausedTurn(this.pausedLabel(target.agent.provider)));
+    if (
+      !askRetryAllowed({
+        threadExists: Boolean(thread),
+        sameOwner: true,
+        targetIsAgent: targetMsg?.role === 'agent',
+        targetRetryable: targetMsg?.status === 'error' || targetMsg?.status === 'aborted',
+        hasQuestion: hasUserQuestion,
+        threadStreaming: threadBusy,
+        providerPaused,
+        closingOrDeleting: this.closing || convDeleted,
+      })
+    ) {
+      if (threadBusy) throw new HttpError(409, t().sideFollowUpBusy);
+      if (!targetMsg) throw new HttpError(404, t().messageNotFound);
+      throw new HttpError(409, t().askNotRetryable);
+    }
+    if (!allowed || !reply || !target || !userMsg) throw new HttpError(409, t().sideFollowUpUnavailable);
+
+    const now = this.clock();
+    const lang = currentLang();
+    const newAgentMsg: SideFollowUpMessage = {
+      id: randomUUID(),
+      threadId: thread.id,
+      role: 'agent',
+      text: '',
+      createdAt: now,
+      status: 'streaming',
+    };
+    const replaced = this.store.replaceSideFollowUpMessageForRetry(
+      conv.id,
+      thread.id,
+      sideMessageId,
+      index,
+      newAgentMsg,
+      target.agent.name,
+      target.agent.provider,
+      now,
+      lang,
+    );
+    if (!replaced) throw new HttpError(409, t().askNotRetryable);
+
+    thread.messages[index] = newAgentMsg;
+    thread.agentName = target.agent.name;
+    thread.provider = target.agent.provider;
+    thread.updatedAt = now;
+
+    this.hub.emit(conv.id, { type: 'side_follow_up_thread', thread: { ...thread, messages: [...thread.messages] } });
+    const preBudgets = this.budgetStatusesFor(conv);
+    if (preBudgets.length) this.emitConversation(conv, preBudgets);
+
+    const isEarlierTurn = index !== thread.messages.length - 1;
+    this.startSideFollowUpTurn({
+      conv,
+      reply,
+      agent: target.agent,
+      thread,
+      userMsg,
+      agentMsg: newAgentMsg,
+      agentSeq: index,
+      startFreshSession: isEarlierTurn,
+      preserveSavedSession: isEarlierTurn,
+      explicitLang: lang,
+    });
+    return { threadId: thread.id, userMessageId: userMsg.id, agentMessageId: newAgentMsg.id };
   }
 
   private startSideFollowUpTurn(args: {
@@ -16103,27 +19667,73 @@ export class Orchestrator {
     userMsg: SideFollowUpMessage;
     agentMsg: SideFollowUpMessage;
     agentSeq: number;
+    startFreshSession?: boolean;
+    preserveSavedSession?: boolean;
+    explicitLang?: Lang;
   }): void {
     const abort = new AbortController();
     const runKey = this.sideFollowUpKey(args.conv.id, args.thread.id);
-    const done = this.runSideFollowUpTurn({ ...args, abort })
+    const lang = args.explicitLang ?? currentLang();
+    const runEntry: {
+      convId: string;
+      threadId: string;
+      messageId: string;
+      provider: Provider;
+      abort: AbortController;
+      done: Promise<void>;
+      userStopped: boolean;
+      finalizeMedia?: () => void;
+      persistAborted: () => void;
+    } = {
+      convId: args.conv.id,
+      threadId: args.thread.id,
+      messageId: args.reply.id,
+      provider: args.agent.provider,
+      abort,
+      done: Promise.resolve(),
+      userStopped: false,
+      persistAborted: () => {
+        if (this.deleting.has(args.conv.id) || !args.conv.sideFollowUps?.some((th) => th.id === args.thread.id)) return;
+        if (args.agentMsg.status !== 'streaming') return;
+        runEntry.finalizeMedia?.();
+        args.agentMsg.status = 'aborted';
+        args.thread.updatedAt = this.clock();
+        this.store.saveSideFollowUpMessage(args.conv.id, args.agentMsg, args.agentSeq, { lang });
+        this.hub.emit(args.conv.id, { type: 'side_follow_up_message', threadId: args.thread.id, message: { ...args.agentMsg } });
+      },
+    };
+    this.sideFollowUpRuns.set(runKey, runEntry);
+    const done = this.runSideFollowUpTurn({
+      ...args,
+      abort,
+      explicitLang: lang,
+      isUserStopped: () => runEntry.userStopped,
+      setFinalizeMedia: (fn) => {
+        runEntry.finalizeMedia = fn;
+      },
+    })
       .catch(() => undefined)
       .finally(() => {
         if (this.sideFollowUpRuns.get(runKey)?.abort === abort) this.sideFollowUpRuns.delete(runKey);
       });
-    this.sideFollowUpRuns.set(runKey, {
-      convId: args.conv.id,
-      threadId: args.thread.id,
-      messageId: args.reply.id,
-      abort,
-      done,
-    });
+    runEntry.done = done;
+  }
+
+  /** Waits for all in-flight private side follow-up jobs to settle (tests & graceful teardown). */
+  async sideFollowUpsSettled(): Promise<void> {
+    await Promise.allSettled([...[...this.sideFollowUpRuns.values()].map((r) => r.done), ...this.stoppingSideFollowUps]);
   }
 
   /** Stops an in-flight private side follow-up turn on one thread. */
   stopSideFollowUp(convId: string, threadId: string): boolean {
-    const run = this.sideFollowUpRuns.get(this.sideFollowUpKey(convId, threadId));
+    const runKey = this.sideFollowUpKey(convId, threadId);
+    const run = this.sideFollowUpRuns.get(runKey);
     if (!run) return false;
+    run.userStopped = true;
+    this.sideFollowUpRuns.delete(runKey);
+    this.stoppingSideFollowUps.add(run.done);
+    void run.done.finally(() => this.stoppingSideFollowUps.delete(run.done));
+    run.persistAborted();
     run.abort.abort();
     return true;
   }
@@ -16137,6 +19747,11 @@ export class Orchestrator {
     agentMsg,
     agentSeq,
     abort,
+    startFreshSession,
+    preserveSavedSession,
+    explicitLang,
+    isUserStopped,
+    setFinalizeMedia,
   }: {
     conv: Conversation;
     reply: ChatMessage;
@@ -16146,201 +19761,393 @@ export class Orchestrator {
     agentMsg: SideFollowUpMessage;
     agentSeq: number;
     abort: AbortController;
+    startFreshSession?: boolean;
+    preserveSavedSession?: boolean;
+    explicitLang?: Lang;
+    isUserStopped: () => boolean;
+    setFinalizeMedia: (fn: () => void) => void;
   }): Promise<void> {
-    const started = this.clock();
-    const threadAlive = () => !this.deleting.has(conv.id) && Boolean(conv.sideFollowUps?.some((th) => th.id === thread.id));
-    const sideRunner = runnerFor(agent.provider, this.settings.customAcp);
-    if (!sideRunner) {
-      agentMsg.status = 'error';
-      agentMsg.error = t().unknownProvider(agent.provider);
-      agentMsg.meta = { durationMs: this.clock() - started };
-      thread.updatedAt = this.clock();
-      this.store.saveSideFollowUpMessage(conv.id, agentMsg, agentSeq);
-      this.hub.emit(conv.id, { type: 'side_follow_up_message', threadId: thread.id, message: { ...agentMsg } });
-      return;
-    }
-    const { permission } = sideFollowUpSettings(conv.settings.permission, agent.permission);
-    const account = agent.account ?? '';
-    const model = await this.modelFor(agent.provider, agent.model, account);
-    const effort = await this.effortFor(agent.provider, model, agent.effort, account);
-    const baseLimits = agentLimitsFor(agent.provider, agent.limits) ?? this.settings.defaultLimits(agent.provider, account);
-    let limits = baseLimits;
-    if (agent.provider === 'claude') {
-      const effUsd = effectiveClaudeBudgetUsd(this.budgetEntries(conv), baseLimits?.usd, 0);
-      if (effUsd !== undefined && effUsd > 0) limits = { ...(baseLimits ?? {}), usd: effUsd };
-    }
-    const { nativeOff, nativeItems } =
-      agent.id === LEAD_SKILL_AGENT_ID
-        ? this.settings.leadSkillNative(agent.provider, account, permission)
-        : this.settings.runNative(agent.provider, account, permission);
-    const prevSessionId = this.store.getSideFollowUpSession(conv.id, thread.id);
-    const systemPrompt = buildSideFollowUpBriefing(agent);
-    const denial = process.platform === 'win32' ? undefined : await this.projectDenials(conv, isOpenProvider(agent.provider));
-    const siblingSideDirs: string[] = [];
-    if (process.platform !== 'win32') {
-      const sideRoot = sideAttachmentsRoot(conv.id);
-      try {
-        for (const entry of readdirSync(sideRoot)) {
-          if (entry === thread.id) continue;
-          siblingSideDirs.push(join(sideRoot, entry));
-        }
-      } catch {
-        /* no side attachments root on disk yet */
-      }
-    }
-    const protectedPaths = [
-      ...(isOpenProvider(agent.provider) ? protectedReads : agentProtectedReads)(),
-      ...(denial?.paths ?? []),
-      ...siblingSideDirs,
-    ];
-    const heartbeatMin = this.settings.limits().turnHeartbeatMinutes;
-    const timeoutMs = this.settings.limits().turnTimeoutMinutes * 60_000;
-    const stateKey = stateKeys.sideFollowUp(conv.id, thread.id);
-    const sideDir = sideAttachmentsDir(conv.id, thread.id);
-    const generatedMedia: SavedGeneratedMedia[] = [];
-    const cleanupGeneratedMedia = () => {
-      if (!generatedMedia.length) return;
-      removeSideGeneratedMedia(
-        conv.id,
-        thread.id,
-        generatedMedia.map((item) => item.filename),
-      );
-      generatedMedia.length = 0;
-    };
-
-    const invoke = async (sessionId: string | undefined): Promise<RunResult> => {
-      const heartbeat = new TurnHeartbeat({ heartbeatMs: heartbeatMin * 60_000, now: this.clock });
-      const attemptSignal = AbortSignal.any([abort.signal, heartbeat.signal]);
-      const attemptEnv = this.settings.env(agent.provider, account);
-      let activeSessionId = sessionId;
-      const prompt = buildSideFollowUpPrompt({
-        conv,
-        reply,
-        thread,
-        question: userMsg.text,
-        attachments: userMsg.attachments,
-        currentUserMessageId: userMsg.id,
-        fresh: !sessionId,
-      });
-      const hasSideAttachments = thread.messages.some((m) => (m.attachments?.length ?? 0) > 0);
-      const userImages = userMsg.attachments?.length ? sideImageInputs(conv.id, thread.id, userMsg.attachments) : [];
-      const onEvent = (e: AgentEvent) => {
-        heartbeat.alive();
-        if (!threadAlive()) return;
-        if (e.type === 'session' && e.sessionId) {
-          activeSessionId = e.sessionId;
-          this.store.saveSideFollowUpSession(conv.id, thread.id, e.sessionId);
-        } else if (e.type === 'text' && e.text) {
-          agentMsg.text += e.text;
-          this.hub.emit(conv.id, { type: 'side_follow_up_delta', threadId: thread.id, messageId: agentMsg.id, text: e.text });
-        } else if (e.type === 'media') {
-          const saved = persistGeneratedMedia(e, {
-            dir: sideDir,
-            allowedPathRoots: allowedGeneratedMediaRoots({
-              provider: agent.provider,
-              cwd: conv.settings.cwd,
-              addDirs: conv.settings.extraCwds,
-              env: attemptEnv,
-              sessionId: activeSessionId,
-            }),
-            alreadySavedCount: generatedMedia.length,
-          });
-          if (saved) generatedMedia.push(saved);
-        }
-      };
-      try {
-        return await withOutputActivity(
-          () => heartbeat.alive(),
-          () =>
-            sideRunner.run({
-              bin: this.settings.bin(agent.provider),
-              env: attemptEnv,
-              backends: this.settings.backendsFor(agent.provider),
-              nativeOff,
-              nativeItems,
-              sandboxTerminal: this.settings.sandboxTerminal(agent.provider),
-              prompt,
-              systemPrompt,
-              sessionId,
-              cwd: conv.settings.cwd,
-              ...(conv.settings.extraCwds?.length ? { addDirs: conv.settings.extraCwds } : {}),
-              permission,
-              timeoutMs,
-              stateKey,
-              model,
-              effort,
-              ...(limits ? { limits } : {}),
-              signal: attemptSignal,
-              onEvent,
-              ...(userImages.length ? { images: userImages } : {}),
-              ...(hasSideAttachments ? { attachmentsDir: sideDir } : {}),
-              protectedPaths,
-            }),
-        );
-      } finally {
-        heartbeat.dispose();
-      }
-    };
-
-    try {
-      let result: RunResult;
-      try {
-        result = await invoke(prevSessionId);
-      } catch (err) {
-        // Stale side-thread session: retry once fresh with full side-thread history if nothing streamed yet.
-        if (prevSessionId && !abort.signal.aborted && !agentMsg.text && !generatedMedia.length && threadAlive()) {
-          cleanupGeneratedMedia();
-          this.store.saveSideFollowUpSession(conv.id, thread.id, undefined);
-          result = await invoke(undefined);
-        } else {
-          throw err;
-        }
-      }
-      if (!threadAlive()) {
-        cleanupGeneratedMedia();
-        return;
-      }
-      if (result.sessionId) this.store.saveSideFollowUpSession(conv.id, thread.id, result.sessionId);
-      agentMsg.text = finalizeGeneratedMediaText(agentMsg.text, generatedMedia, sideFollowUpMediaRoots(conv, thread));
-      agentMsg.status = 'done';
-      agentMsg.meta = {
-        durationMs: this.clock() - started,
-        ...(result.costUsd !== undefined ? { costUsd: result.costUsd } : {}),
-        ...(result.inputTokens !== undefined ? { inputTokens: result.inputTokens } : {}),
-        ...(result.outputTokens !== undefined ? { outputTokens: result.outputTokens } : {}),
-      };
-      thread.updatedAt = this.clock();
-      this.store.saveSideFollowUpMessage(conv.id, agentMsg, agentSeq);
-      this.hub.emit(conv.id, { type: 'side_follow_up_message', threadId: thread.id, message: { ...agentMsg } });
-      if (this.budgetStatusesFor(conv).length) this.emitConversation(conv);
-    } catch (err) {
-      if (!threadAlive()) {
-        cleanupGeneratedMedia();
-        return;
-      }
-      agentMsg.text = finalizeGeneratedMediaText(agentMsg.text, generatedMedia, sideFollowUpMediaRoots(conv, thread));
-      if (abort.signal.aborted) {
-        agentMsg.status = 'aborted';
-      } else {
+    const lang = explicitLang ?? currentLang();
+    return withLang(lang, async () => {
+      const started = this.clock();
+      const threadAlive = () => !this.deleting.has(conv.id) && Boolean(conv.sideFollowUps?.some((th) => th.id === thread.id));
+      const stillOwnMessage = () => threadAlive() && thread.messages[agentSeq]?.id === agentMsg.id;
+      const sideRunner = runnerFor(agent.provider, this.settings.customAcp);
+      if (!sideRunner || !memberCanSpeak(this.isPaused(agent.provider))) {
+        if (!stillOwnMessage()) return;
         agentMsg.status = 'error';
-        agentMsg.error = err instanceof Error ? err.message : String(err);
+        agentMsg.error = !sideRunner ? t().unknownProvider(agent.provider) : t().memberPausedTurn(this.pausedLabel(agent.provider));
+        agentMsg.meta = { durationMs: this.clock() - started };
+        thread.updatedAt = this.clock();
+        this.store.saveSideFollowUpMessage(conv.id, agentMsg, agentSeq, { lang });
+        this.hub.emit(conv.id, { type: 'side_follow_up_message', threadId: thread.id, message: { ...agentMsg } });
+        return;
       }
-      const hasUsage = err instanceof AgentRunError && Boolean(err.usage);
-      agentMsg.meta = {
-        durationMs: this.clock() - started,
-        ...(err instanceof AgentRunError && err.usage
-          ? {
-              ...(err.usage.costUsd !== undefined ? { costUsd: err.usage.costUsd } : {}),
-              ...(err.usage.inputTokens !== undefined ? { inputTokens: err.usage.inputTokens } : {}),
-              ...(err.usage.outputTokens !== undefined ? { outputTokens: err.usage.outputTokens } : {}),
-            }
-          : {}),
+      const { permission } = sideFollowUpSettings(conv.settings.permission, agent.permission);
+      let account = agent.account ?? '';
+      let modelChoice = agent.model;
+      let effortChoice = agent.effort;
+      const systemPrompt = buildSideFollowUpBriefing(agent);
+      const denial = process.platform === 'win32' ? undefined : await this.projectDenials(conv, isOpenProvider(agent.provider));
+      const siblingSideDirs: string[] = [];
+      if (process.platform !== 'win32') {
+        const sideRoot = sideAttachmentsRoot(conv.id);
+        try {
+          for (const entry of readdirSync(sideRoot)) {
+            if (entry === thread.id) continue;
+            siblingSideDirs.push(join(sideRoot, entry));
+          }
+        } catch {
+          /* no side attachments root on disk yet */
+        }
+      }
+      const protectedPaths = [
+        ...(isOpenProvider(agent.provider) ? protectedReads : agentProtectedReads)(),
+        ...(denial?.paths ?? []),
+        ...siblingSideDirs,
+      ];
+      const stateKey = stateKeys.sideFollowUp(conv.id, thread.id);
+      const sideDir = sideAttachmentsDir(conv.id, thread.id);
+      const generatedMedia: SavedGeneratedMedia[] = [];
+      setFinalizeMedia(() => {
+        if (!generatedMedia.length) return;
+        agentMsg.text = finalizeGeneratedMediaText(agentMsg.text, generatedMedia, sideFollowUpMediaRoots(conv, thread));
+        generatedMedia.length = 0;
+      });
+      const cleanupGeneratedMedia = () => {
+        if (!generatedMedia.length) return;
+        removeSideGeneratedMedia(
+          conv.id,
+          thread.id,
+          generatedMedia.map((item) => item.filename),
+        );
+        generatedMedia.length = 0;
       };
-      thread.updatedAt = this.clock();
-      this.store.saveSideFollowUpMessage(conv.id, agentMsg, agentSeq);
-      this.hub.emit(conv.id, { type: 'side_follow_up_message', threadId: thread.id, message: { ...agentMsg } });
-      if (hasUsage && this.budgetStatusesFor(conv).length) this.emitConversation(conv);
-    }
+      const recoveryNotice = (text: string) => {
+        if (!stillOwnMessage() || this.closing || isUserStopped()) return;
+        agentMsg.notices = [...(agentMsg.notices ?? []), text];
+        thread.updatedAt = this.clock();
+        this.store.saveSideFollowUpMessage(conv.id, agentMsg, agentSeq, { lang });
+        this.hub.emit(conv.id, { type: 'side_follow_up_message', threadId: thread.id, message: { ...agentMsg } });
+      };
+
+      const modelsOf = (catalog: ProviderModels | undefined): AccountModels | undefined =>
+        catalog ? { ids: catalog.models.map((m) => m.id), defaultModel: catalog.defaultModel } : undefined;
+      const effectiveOf = async (a: Assignment) => {
+        const catalog = await this.catalogOf(agent.provider, a.account);
+        return { current: effectiveAssignment(a, modelsOf(catalog)), catalog };
+      };
+      const triedAssignments = new Set<string>();
+      const fallbacksFor = async (kind: RunErrorKind, current: Assignment, catalog: ProviderModels | undefined) =>
+        fallbackChoices({
+          provider: agent.provider,
+          kind,
+          current,
+          accounts: await this.accountsOf(agent.provider),
+          models: (a) => (a === current.account ? modelsOf(catalog) : undefined),
+          placeOf: (m) => this.placeOf(agent.provider, m),
+          passedOver: new Set([...triedAssignments, ...this.passedOverKeys()]),
+        });
+      const named = (a: Assignment, withAccount: boolean) =>
+        t().assignment(
+          a.model || t().defaultModelLabel,
+          withAccount ? this.settings.accountLabel(agent.provider, a.account) || t().defaultAccountLabel : undefined,
+        );
+
+      let sessionId = startFreshSession ? undefined : this.store.getSideFollowUpSession(conv.id, thread.id);
+      if (startFreshSession && !preserveSavedSession) {
+        this.store.saveSideFollowUpSession(conv.id, thread.id, undefined);
+      }
+      let spent: ReportedUsage = {};
+      let ranModel: string | undefined;
+
+      const invoke = async (useSessionId: string | undefined, continueMidReply = false): Promise<RunResult> => {
+        const liveLimits = this.settings.limits();
+        const heartbeat = new TurnHeartbeat({ heartbeatMs: liveLimits.turnHeartbeatMinutes * 60_000, now: this.clock });
+        const model = await this.modelFor(agent.provider, modelChoice, account);
+        ranModel = model;
+        const effort = await this.effortFor(agent.provider, model, effortChoice, account);
+        const baseLimits = agentLimitsFor(agent.provider, agent.limits) ?? this.settings.defaultLimits(agent.provider, account);
+        let limits = baseLimits;
+        if (agent.provider === 'claude') {
+          const effUsd = effectiveClaudeBudgetUsd(this.budgetEntries(conv), baseLimits?.usd, spent.costUsd ?? 0);
+          if (effUsd === 0) throw new AgentRunError(t().claudeBudgetReached(baseLimits?.usd ?? 0), false);
+          if (effUsd !== undefined && effUsd > 0) limits = { ...(baseLimits ?? {}), usd: effUsd };
+        }
+        const { nativeOff, nativeItems } =
+          agent.id === LEAD_SKILL_AGENT_ID
+            ? this.settings.leadSkillNative(agent.provider, account, permission)
+            : this.settings.runNative(agent.provider, account, permission);
+        const attemptEnv = this.settings.env(agent.provider, account);
+        let activeSessionId = useSessionId;
+        const prompt = continueMidReply
+          ? 'Your previous reply was interrupted before finishing. Continue directly from where you stopped without repeating what you already wrote.'
+          : buildSideFollowUpPrompt({
+              conv,
+              reply,
+              thread,
+              question: userMsg.text,
+              attachments: userMsg.attachments,
+              currentUserMessageId: userMsg.id,
+              fresh: !useSessionId,
+            });
+        const hasSideAttachments = thread.messages.some((m) => (m.attachments?.length ?? 0) > 0);
+        const userImages = !continueMidReply && userMsg.attachments?.length ? sideImageInputs(conv.id, thread.id, userMsg.attachments) : [];
+        const onEvent = (e: AgentEvent) => {
+          heartbeat.alive();
+          if (e.type === 'tool_start') heartbeat.beat({ start: e.id });
+          else if (e.type === 'tool_end') heartbeat.beat({ end: e.id });
+          if (!stillOwnMessage() || isUserStopped()) return;
+          if (e.type === 'session' && e.sessionId) {
+            activeSessionId = e.sessionId;
+            sessionId = e.sessionId;
+            if (!preserveSavedSession) this.store.saveSideFollowUpSession(conv.id, thread.id, e.sessionId);
+          } else if (e.type === 'text' && e.text) {
+            agentMsg.text += e.text;
+            this.hub.emit(conv.id, { type: 'side_follow_up_delta', threadId: thread.id, messageId: agentMsg.id, text: e.text });
+          } else if (e.type === 'media') {
+            const saved = persistGeneratedMedia(e, {
+              dir: sideDir,
+              allowedPathRoots: allowedGeneratedMediaRoots({
+                provider: agent.provider,
+                cwd: conv.settings.cwd,
+                addDirs: conv.settings.extraCwds,
+                env: attemptEnv,
+                sessionId: activeSessionId,
+              }),
+              alreadySavedCount: generatedMedia.length,
+            });
+            if (saved) generatedMedia.push(saved);
+          }
+        };
+        try {
+          return await this.withProviderAbort(agent.provider, abort.signal, (sideSignal, pauseAbort) => {
+            const attemptSignal = AbortSignal.any([sideSignal, heartbeat.signal]);
+            return withOutputActivity(
+              () => heartbeat.alive(),
+              () =>
+                sideRunner.run({
+                  bin: this.settings.bin(agent.provider),
+                  env: attemptEnv,
+                  backends: this.settings.backendsFor(agent.provider),
+                  nativeOff,
+                  nativeItems,
+                  sandboxTerminal: this.settings.sandboxTerminal(agent.provider),
+                  prompt,
+                  systemPrompt,
+                  sessionId: useSessionId,
+                  cwd: conv.settings.cwd,
+                  ...(conv.settings.extraCwds?.length ? { addDirs: conv.settings.extraCwds } : {}),
+                  permission,
+                  timeoutMs: liveLimits.turnTimeoutMinutes * 60_000,
+                  stateKey,
+                  model,
+                  effort,
+                  ...(limits ? { limits } : {}),
+                  signal: attemptSignal,
+                  onEvent,
+                  ...(userImages.length ? { images: userImages } : {}),
+                  ...(hasSideAttachments ? { attachmentsDir: sideDir } : {}),
+                  protectedPaths,
+                }),
+            ).catch((err: unknown) => {
+              if (pauseAbort.signal.aborted && !isUserStopped() && this.isPaused(agent.provider)) {
+                throw new AgentRunError(t().memberPausedTurn(this.pausedLabel(agent.provider)));
+              }
+              if (heartbeat.timedOut && !sideSignal.aborted) {
+                throw new AgentRunError(t().turnHeartbeatTimeout(liveLimits.turnHeartbeatMinutes), false, undefined, 'connection');
+              }
+              throw err;
+            });
+          });
+        } finally {
+          heartbeat.dispose();
+        }
+      };
+
+      try {
+        const limits = this.settings.limits();
+        let retries = 0;
+        let switches = 0;
+        let retriedFreshSession = false;
+
+        if (limits.modelSwitches > 0) {
+          const { current, catalog } = await effectiveOf({
+            account,
+            model: await this.modelFor(agent.provider, modelChoice, account),
+          });
+          const cooling = this.cooling(agent.provider, current);
+          if (cooling) {
+            const choices = await fallbacksFor(cooling.kind, current, catalog);
+            if (choices[0]) {
+              switches++;
+              const next = choices[0];
+              const withAccount = next.account !== account;
+              recoveryNotice(t().turnPassedOver(t().runErrorKinds[cooling.kind], named(current, withAccount), named(next, withAccount)));
+              if (next.account !== account) {
+                account = next.account;
+                sessionId = undefined;
+              }
+              modelChoice = next.model;
+              const nextCatalog = next.account === current.account ? catalog : await this.catalogOf(agent.provider, next.account);
+              if (effortChoice && !isEffortAllowed(nextCatalog, next.model, effortChoice, agent.provider)) effortChoice = undefined;
+            }
+          }
+        }
+
+        let result: RunResult;
+        let continueMidReply = false;
+        for (;;) {
+          if (this.isPaused(agent.provider)) {
+            throw new AgentRunError(t().memberPausedTurn(this.pausedLabel(agent.provider)));
+          }
+          if (retries > 0 || switches > 0) {
+            const retryHit = this.checkBudgetHit(conv, { extra: spent });
+            if (retryHit) throw new AgentRunError(t().budgetReached(retryHit), false);
+          }
+          const attemptedSession = sessionId;
+          try {
+            result = await invoke(attemptedSession, continueMidReply);
+            spent = addUsage(spent, result);
+            this.clearAuthExpired(agent.provider, account, 'turn_succeeded');
+            break;
+          } catch (err) {
+            if (err instanceof AgentRunError && err.usage) spent = addUsage(spent, err.usage);
+            if (
+              this.closing ||
+              abort.signal.aborted ||
+              (err instanceof AgentRunError && err.aborted) ||
+              this.isPaused(agent.provider) ||
+              !stillOwnMessage()
+            ) {
+              throw err;
+            }
+            const said = Boolean(agentMsg.text || generatedMedia.length);
+            const kind = classifyRunError((err as Error).message, err instanceof AgentRunError ? err.kind : undefined);
+            // Stale side-thread session: retry once fresh with full side-thread history if nothing streamed yet.
+            if (attemptedSession && !said && !retriedFreshSession && freshSessionRetry(kind, true, false, false)) {
+              retriedFreshSession = true;
+              cleanupGeneratedMedia();
+              sessionId = undefined;
+              if (!preserveSavedSession) this.store.saveSideFollowUpSession(conv.id, thread.id, undefined);
+              continue;
+            }
+            const { current, catalog } = await effectiveOf({ account, model: ranModel });
+            triedAssignments.add(recoveryKey(agent.provider, current));
+            const stepOf = (hasFallback: boolean) =>
+              recoveryStep({
+                kind,
+                aborted: false,
+                said,
+                canContinue: Boolean(sessionId),
+                retries,
+                retryLimit: limits.turnRetries,
+                switches,
+                switchLimit: limits.modelSwitches,
+                hasFallback,
+              });
+            let step = stepOf(true);
+            const choices =
+              step === 'switch' ? (await fallbacksFor(kind, current, catalog)).filter((a) => !said || a.account === account) : [];
+            if (step === 'switch' && !choices.length) step = stepOf(false);
+            if (step === 'fail') {
+              if (SWITCHED_KINDS.includes(kind) && (!RETRIED_KINDS.includes(kind) || retries >= limits.turnRetries)) {
+                this.passOver(agent.provider, current, kind);
+              }
+              if (kind === 'auth') {
+                this.reportAuthExpired(conv, agent.provider, account, (err as Error).message);
+              }
+              throw err;
+            }
+            const why = t().runErrorKinds[kind];
+            if (step === 'retry') {
+              retries++;
+              const wait = this.retryWaitMs(retries);
+              recoveryNotice(t().turnRetrying(why, Math.round(wait / 1000), retries, limits.turnRetries));
+              if (said) continueMidReply = true;
+              else cleanupGeneratedMedia();
+              await this.withProviderAbort(agent.provider, abort.signal, (waitSignal, pauseAbort) =>
+                waitOrStop(wait, waitSignal).catch((waitErr) => {
+                  if (pauseAbort.signal.aborted && !isUserStopped() && this.isPaused(agent.provider)) {
+                    throw new AgentRunError(t().memberPausedTurn(this.pausedLabel(agent.provider)));
+                  }
+                  throw waitErr;
+                }),
+              );
+            } else {
+              switches++;
+              this.passOver(agent.provider, current, kind);
+              const next = choices[0]!;
+              const withAccount = next.account !== account;
+              recoveryNotice(t().turnSwitching(why, named(current, withAccount), named(next, withAccount)));
+              if (next.account !== account) {
+                account = next.account;
+                sessionId = undefined;
+              }
+              modelChoice = next.model;
+              const nextCatalog = next.account === current.account ? catalog : await this.catalogOf(agent.provider, next.account);
+              if (effortChoice && !isEffortAllowed(nextCatalog, next.model, effortChoice, agent.provider)) effortChoice = undefined;
+              if (said) continueMidReply = true;
+              else cleanupGeneratedMedia();
+            }
+          }
+        }
+        if (!stillOwnMessage() || isUserStopped()) {
+          cleanupGeneratedMedia();
+          return;
+        }
+        if (result.sessionId && !preserveSavedSession) this.store.saveSideFollowUpSession(conv.id, thread.id, result.sessionId);
+        agentMsg.text = finalizeGeneratedMediaText(agentMsg.text, generatedMedia, sideFollowUpMediaRoots(conv, thread));
+        agentMsg.status = 'done';
+        agentMsg.meta = {
+          durationMs: this.clock() - started,
+          ...(spent.costUsd !== undefined ? { costUsd: spent.costUsd } : {}),
+          ...(spent.inputTokens !== undefined ? { inputTokens: spent.inputTokens } : {}),
+          ...(spent.outputTokens !== undefined ? { outputTokens: spent.outputTokens } : {}),
+        };
+        thread.updatedAt = this.clock();
+        this.store.saveSideFollowUpMessage(conv.id, agentMsg, agentSeq, { lang });
+        this.hub.emit(conv.id, { type: 'side_follow_up_message', threadId: thread.id, message: { ...agentMsg } });
+        const doneBudgets = this.budgetStatusesFor(conv);
+        if (doneBudgets.length) this.emitConversation(conv, doneBudgets);
+      } catch (err) {
+        if (!stillOwnMessage()) {
+          cleanupGeneratedMedia();
+          return;
+        }
+        if (this.closing) {
+          // On server shutdown (`this.closing`), leave `status = 'streaming'` in SQLite so the next startup resumes it;
+          // if the user already stopped it, `stopSideFollowUp` synchronously persisted `status = 'aborted'`.
+          cleanupGeneratedMedia();
+          return;
+        }
+        agentMsg.text = finalizeGeneratedMediaText(agentMsg.text, generatedMedia, sideFollowUpMediaRoots(conv, thread));
+        if (isUserStopped() || (abort.signal.aborted && !this.isPaused(agent.provider))) {
+          agentMsg.status = 'aborted';
+        } else {
+          agentMsg.status = 'error';
+          agentMsg.error = this.isPaused(agent.provider)
+            ? t().memberPausedTurn(this.pausedLabel(agent.provider))
+            : err instanceof Error
+              ? err.message
+              : String(err);
+        }
+        const hasUsage = Boolean(spent.costUsd !== undefined || spent.inputTokens !== undefined || spent.outputTokens !== undefined);
+        agentMsg.meta = {
+          durationMs: this.clock() - started,
+          ...(spent.costUsd !== undefined ? { costUsd: spent.costUsd } : {}),
+          ...(spent.inputTokens !== undefined ? { inputTokens: spent.inputTokens } : {}),
+          ...(spent.outputTokens !== undefined ? { outputTokens: spent.outputTokens } : {}),
+        };
+        thread.updatedAt = this.clock();
+        this.store.saveSideFollowUpMessage(conv.id, agentMsg, agentSeq, { lang });
+        this.hub.emit(conv.id, { type: 'side_follow_up_message', threadId: thread.id, message: { ...agentMsg } });
+        if (hasUsage) {
+          const errBudgets = this.budgetStatusesFor(conv);
+          if (errBudgets.length) this.emitConversation(conv, errBudgets);
+        }
+      }
+    });
   }
 
   /** Record a sign-in expiry when no usable fallback account remains, emitting a deduplicated alert. */

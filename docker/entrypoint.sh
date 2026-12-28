@@ -12,12 +12,9 @@ failed=0
 # Whether this user can write in the folder $1, by writing there: a shell's own `[ -w ]` can go by the
 # permission bits alone (BusyBox's does), which say yes on a read-only mount.
 writable() {
-  probe="$1/.relay-write-check.$$"
-  if (: >"$probe") 2>/dev/null; then
-    rm -f "$probe"
-    return 0
-  fi
-  return 1
+  probe="$(mktemp "$1/.relay-write-check.XXXXXX" 2>/dev/null)" || return 1
+  rm -f "$probe"
+  return 0
 }
 
 if [ "$uid" = 0 ]; then

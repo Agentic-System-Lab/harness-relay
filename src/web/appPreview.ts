@@ -4,6 +4,7 @@ import {
   TEAM_WORKTREE,
   inDependencies,
   isAppEntry,
+  isFolderPreviewEntry,
   type AppPreviewRequest,
   type AppPreviewSession,
   type ChatMessage,
@@ -40,6 +41,16 @@ export function previewShowsProblemsBar(hasChat: boolean, hasProblems: boolean, 
 /** Whether `AppPreview` offers the Edit tab (`bend/security.bend`: `preview_shows_edit_tab`): never on a read-only project board. */
 export function previewShowsEditTab(hasChat: boolean, hasFolder: boolean): boolean {
   return hasChat && hasFolder;
+}
+
+/** Whether a folder's direct entries include a regular, non-symlink file that makes the folder previewable (`FOLDER_PREVIEW_ENTRIES`). */
+export function hasFolderPreviewEntry(entries: readonly Pick<FileEntry, 'name' | 'kind' | 'link'>[]): boolean {
+  return entries.some((entry) => entry.kind === 'file' && !entry.link && isFolderPreviewEntry(entry.name));
+}
+
+/** Whether Files shows "Preview this folder" for the current folder (`bend/security.bend`: `preview_shows_folder_button`). */
+export function previewShowsFolderButton(hasPreview: boolean, folderPreviewable: boolean): boolean {
+  return hasPreview && folderPreviewable;
 }
 
 /** Complete SSE messages' data in what was read so far, and what is left for the next read. */

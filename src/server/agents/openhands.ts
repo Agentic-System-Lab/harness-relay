@@ -51,7 +51,14 @@ import {
   type AcpTurnDeps,
 } from './acpTurn';
 import { extractContentMedia, extractMediaPathFromRawOutput } from './media';
-import type { OpenAgentDefinition, OpenCatalog, OpenHomeLayout, OpenRunContext, OpenSandboxNeeds } from './open';
+import {
+  readPlainFileSync,
+  type OpenAgentDefinition,
+  type OpenCatalog,
+  type OpenHomeLayout,
+  type OpenRunContext,
+  type OpenSandboxNeeds,
+} from './open';
 import { AgentRunError, type AgentRunner, type McpServerSpec, type RunOptions, type RunResult } from './types';
 
 /*
@@ -262,9 +269,10 @@ export function openhandsSentEffort(effort: string | undefined, info: LitellmMod
 
 /** One LLM of the settings (the agent's, or the condenser's). No key: LiteLLM takes it from the environment. */
 function llmSettings(run: BackendRun, effort: string | null, usageId: 'agent' | 'condenser'): Record<string, unknown> {
+  const baseUrl = run.kind === 'endpoint' ? run.endpoint?.baseUrl : run.apiBaseUrl;
   return {
     model: openhandsModel(run),
-    ...(run.kind === 'endpoint' && run.endpoint ? { base_url: run.endpoint.baseUrl } : {}),
+    ...(baseUrl ? { base_url: baseUrl } : {}),
     usage_id: usageId,
     reasoning_effort: effort,
     extended_thinking_budget: (effort && THINKING_BUDGET[effort]) || null,
@@ -493,13 +501,16 @@ export function openhandsEventLog(sessionDir: string): OpenhandsEventLog {
     if (!m || !entry.isFile() || byIndex.has(Number(m[1]))) return unsound;
     byIndex.set(Number(m[1]), entry.name);
   }
+  const OPENHANDS_STATE_MAX = 16 * 1024 * 1024;
   const events: Record<string, any>[] = [];
   for (let i = 0; i < byIndex.size; i++) {
     const name = byIndex.get(i);
     if (!name) return unsound; // a gap: OpenHands would read only the events before it
     let e: unknown;
     try {
-      e = JSON.parse(readFileSync(join(dir, name), 'utf8'));
+      const raw = readPlainFileSync(join(dir, name), OPENHANDS_STATE_MAX);
+      if (!raw) return unsound;
+      e = JSON.parse(raw.toString('utf8'));
     } catch {
       return unsound;
     }
@@ -526,12 +537,17 @@ export function openhandsEventLog(sessionDir: string): OpenhandsEventLog {
     }
   }
   let waiting = false;
-  try {
-    const state = JSON.parse(readFileSync(join(sessionDir, 'base_state.json'), 'utf8')) as unknown;
-    if (!isObject(state)) return unsound;
-    waiting = String(state.execution_status).toLowerCase() === 'waiting_for_confirmation';
-  } catch (err) {
-    if ((err as NodeJS.ErrnoException).code !== 'ENOENT') return unsound;
+  const baseState = join(sessionDir, 'base_state.json');
+  if (lstatSync(baseState, { throwIfNoEntry: false })) {
+    const raw = readPlainFileSync(baseState, OPENHANDS_STATE_MAX);
+    if (!raw) return unsound;
+    try {
+      const state = JSON.parse(raw.toString('utf8')) as unknown;
+      if (!isObject(state)) return unsound;
+      waiting = String(state.execution_status).toLowerCase() === 'waiting_for_confirmation';
+    } catch {
+      return unsound;
+    }
   }
   const last = events[events.length - 1];
   const rejectedByRelay = last?.kind === 'UserRejectObservation' && last.rejection_reason === LEFTOVER_REASON;
@@ -555,9 +571,12 @@ export function openhandsResumable(log: OpenhandsEventLog): boolean {
 export function openhandsEndTurn(ctx: Pick<OpenRunContext, 'home'>, sessionId: string): void {
   let status: unknown;
   try {
-    const state = JSON.parse(
-      readFileSync(join(openhandsSessionDir(join(ctx.home.state, 'conversations'), sessionId), 'base_state.json'), 'utf8'),
-    ) as unknown;
+    const raw = readPlainFileSync(
+      join(openhandsSessionDir(join(ctx.home.state, 'conversations'), sessionId), 'base_state.json'),
+      16 * 1024 * 1024,
+    );
+    if (!raw) return;
+    const state = JSON.parse(raw.toString('utf8')) as unknown;
     status = isObject(state) ? state.execution_status : undefined;
   } catch {
     return; // nothing to tell
@@ -619,7 +638,9 @@ export function openhandsSessionHas(sessionDir: string, text: string): boolean {
         ? x.some(found)
         : Boolean(x) && typeof x === 'object' && Object.values(x as object).some(found);
   try {
-    return found(JSON.parse(readFileSync(join(events, first), 'utf8')));
+    const raw = readPlainFileSync(join(events, first), 16 * 1024 * 1024);
+    if (!raw) return false;
+    return found(JSON.parse(raw.toString('utf8')));
   } catch {
     return false;
   }
@@ -688,7 +709,8 @@ export function prepareOpenhands(ctx: OpenRunContext, uid = process.getuid?.() ?
       throw new AgentRunError(t().openResumeFailed(CLI, t().openhandsLeftover(log.actions.length)));
     }
     try {
-      before = openhandsSavedMetrics(JSON.parse(readFileSync(saved, 'utf8')));
+      const raw = readPlainFileSync(saved, 16 * 1024 * 1024);
+      before = raw ? openhandsSavedMetrics(JSON.parse(raw.toString('utf8'))) : undefined;
     } catch {
       before = undefined; // the turn's usage is then not known
     }

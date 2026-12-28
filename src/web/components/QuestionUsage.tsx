@@ -1,7 +1,15 @@
 import { useState, type ReactNode } from 'react';
+import { compactionCacheStatus, estimateCompactionSavedTokens } from '../../shared/compaction';
 import { providerLabel, type ChatMessage, type DecisionUsage, type ReportedUsage } from '../../shared/types';
 import { useI18n } from '../i18n';
-import { formatDecisionPercent, reportedSubtotal, usageRows, type UsageRow } from '../questionUsage';
+import {
+  formatDecisionPercent,
+  reportedSubtotal,
+  totalEstimatedSavedTokens,
+  usageRows,
+  type CompactionUsageRow,
+  type UsageRow,
+} from '../questionUsage';
 
 export function QuestionUsage({ messages }: { messages: ChatMessage[] }) {
   const { t, lang } = useI18n();
@@ -35,8 +43,35 @@ export function QuestionUsage({ messages }: { messages: ChatMessage[] }) {
       </>
     );
   };
+  const compactionStage = (row: CompactionUsageRow): ReactNode => {
+    const blockDetail =
+      row.compactedBlocks > 0
+        ? row.pointerHits > 0
+          ? labels.compactionBlocksWithPointers(row.compactedBlocks, row.pointerHits)
+          : labels.compactionBlocks(row.compactedBlocks)
+        : labels.compactionCachedPatches;
+    const cacheStatus = compactionCacheStatus(row);
+    return (
+      <>
+        {labels.compactionStage(row.name)} · {blockDetail}
+        {cacheStatus === 'stable' && (
+          <>
+            {' · '}
+            <span className="question-usage-compaction-saved">{labels.compactionCacheStable}</span>
+          </>
+        )}
+        {cacheStatus === 'drift' && (
+          <>
+            {' · '}
+            <span className="question-usage-compaction-drift">{labels.compactionCacheDrift(row.prefixDriftTurns)}</span>
+          </>
+        )}
+      </>
+    );
+  };
   const stage = (row: UsageRow): ReactNode => {
     if (row.kind === 'decision') return decisionStage(row);
+    if (row.kind === 'compaction') return compactionStage(row);
     if (row.kind === 'member') return `@${row.name}${row.round ? ` · ${t.message.round(row.round)}` : ''}`;
     if (row.kind === 'modelCheck') return `${labels.modelCheck} · ${providerLabel(row.provider)}${row.model ? ` / ${row.model}` : ''}`;
     return labels[row.kind];
@@ -47,7 +82,18 @@ export function QuestionUsage({ messages }: { messages: ChatMessage[] }) {
       ? value.toLocaleString(lang, { style: 'currency', currency: 'USD', currencyDisplay: 'narrowSymbol', maximumFractionDigits: 6 })
       : value.toLocaleString(lang);
   };
+  const cell = (row: UsageRow, key: keyof ReportedUsage): ReactNode => {
+    if (row.kind === 'compaction') {
+      if (key === 'inputTokens') {
+        const saved = estimateCompactionSavedTokens(row.requestSavedChars);
+        return <span className="question-usage-compaction-saved">{labels.compactionSaved(saved.toLocaleString(lang))}</span>;
+      }
+      return labels.notApplicable;
+    }
+    return number((row as ReportedUsage)[key], key, row.kind === 'decision' ? labels.notApplicable : labels.unknown);
+  };
   const decisionOnly = rows.length > 0 && rows.every((r) => r.kind === 'decision');
+  const savedTotal = totalEstimatedSavedTokens(rows);
   const metrics = ['inputTokens', 'outputTokens', 'costUsd'] as const;
   return (
     <details className="question-usage" onToggle={(e) => setOpen(e.currentTarget.open)}>
@@ -67,10 +113,10 @@ export function QuestionUsage({ messages }: { messages: ChatMessage[] }) {
             </thead>
             <tbody>
               {rows.map((row, i) => (
-                <tr key={i}>
+                <tr key={i} className={row.kind === 'compaction' ? 'question-usage-compaction-row' : undefined}>
                   <th scope="row">{stage(row)}</th>
                   {metrics.map((k) => (
-                    <td key={k}>{number(row[k], k, row.kind === 'decision' ? labels.notApplicable : labels.unknown)}</td>
+                    <td key={k}>{cell(row, k)}</td>
                   ))}
                 </tr>
               ))}
@@ -82,6 +128,18 @@ export function QuestionUsage({ messages }: { messages: ChatMessage[] }) {
                   <td key={k}>{number(reportedSubtotal(rows, k), k, decisionOnly ? labels.notApplicable : labels.unknown)}</td>
                 ))}
               </tr>
+              {savedTotal > 0 && (
+                <tr className="question-usage-saved-subtotal">
+                  <th scope="row">{labels.compactionSubtotal}</th>
+                  <td>
+                    <span className="question-usage-compaction-saved">
+                      {labels.compactionSubtotalValue(savedTotal.toLocaleString(lang))}
+                    </span>
+                  </td>
+                  <td>{labels.notApplicable}</td>
+                  <td>{labels.notApplicable}</td>
+                </tr>
+              )}
             </tfoot>
           </table>
         </div>

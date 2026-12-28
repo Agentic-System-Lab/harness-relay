@@ -45,6 +45,7 @@ import {
 import { open, type FileHandle } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
+import { powershellExe } from './wsl';
 import { compareSemver, parseVersion, semverOf } from '../../scripts/release';
 import {
   INSTALLERS,
@@ -1455,6 +1456,156 @@ export function removeMacLeftovers(app: string): void {
  * and starting the app when it is done.
  */
 export const WINDOWS_INSTALLER_ARGS = ['--updated', '/S', '--force-run'];
+
+/**
+ * Extracts the Common Name (`CN`) RDN from a Windows Authenticode `SignerCertificate.Subject` string,
+ * handling both quoted values containing commas and unquoted values.
+ */
+export function winSignerCommonName(subject: string): string | undefined {
+  let i = 0;
+  const len = subject.length;
+  while (i < len) {
+    while (i < len && (subject[i] === ' ' || subject[i] === '\t' || subject[i] === ',' || subject[i] === ';')) i++;
+    const eq = subject.indexOf('=', i);
+    if (eq < 0) break;
+    const key = subject.slice(i, eq).trim().toUpperCase();
+    i = eq + 1;
+    while (i < len && (subject[i] === ' ' || subject[i] === '\t')) i++;
+    let value = '';
+    if (i < len && subject[i] === '"') {
+      i++;
+      while (i < len) {
+        if (subject[i] === '"') {
+          if (subject[i + 1] === '"') {
+            value += '"';
+            i += 2;
+          } else {
+            i++;
+            break;
+          }
+        } else if (subject[i] === '\\' && i + 1 < len) {
+          value += subject[i + 1];
+          i += 2;
+        } else {
+          value += subject[i];
+          i++;
+        }
+      }
+      while (i < len && subject[i] !== ',' && subject[i] !== ';') i++;
+    } else {
+      while (i < len && subject[i] !== ',' && subject[i] !== ';') {
+        if (subject[i] === '\\' && i + 1 < len) {
+          value += subject[i + 1];
+          i += 2;
+        } else {
+          value += subject[i];
+          i++;
+        }
+      }
+      value = value.trim();
+    }
+    if (key === 'CN') return value || undefined;
+    if (i < len && (subject[i] === ',' || subject[i] === ';')) i++;
+  }
+  return undefined;
+}
+
+export interface WinSignatureInfo {
+  status: string;
+  subject?: string;
+}
+
+/** Parses the compact JSON emitted by our fixed PowerShell `Get-AuthenticodeSignature` probe. */
+export function parseWinSignatureJson(stdout: string): WinSignatureInfo | undefined {
+  const trimmed = stdout.trim();
+  if (!trimmed) return undefined;
+  try {
+    const parsed = JSON.parse(trimmed) as { status?: unknown; subject?: unknown };
+    if (typeof parsed?.status !== 'string' || !parsed.status) return undefined;
+    return {
+      status: parsed.status,
+      subject: typeof parsed.subject === 'string' ? parsed.subject : undefined,
+    };
+  } catch {
+    return undefined;
+  }
+}
+
+const WIN_SIGNATURE_PS = [
+  '$ErrorActionPreference = "Stop"',
+  '[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)',
+  '$sig = Get-AuthenticodeSignature -LiteralPath $env:RELAY_SIGNATURE_PATH',
+  '[pscustomobject]@{ status = $sig.Status.ToString(); subject = if ($sig.SignerCertificate) { $sig.SignerCertificate.Subject } else { $null } } | ConvertTo-Json -Compress',
+].join('\n');
+
+export type WinSignatureProbe = (filePath: string, env: NodeJS.ProcessEnv) => Promise<WinSignatureInfo>;
+
+async function probeWinSignature(filePath: string, env: NodeJS.ProcessEnv): Promise<WinSignatureInfo> {
+  let res: { code: number | null; stdout: string; stderr: string; timedOut: boolean };
+  try {
+    res = await capture(
+      powershellExe(env),
+      ['-NoProfile', '-NonInteractive', '-Command', WIN_SIGNATURE_PS],
+      { ...env, RELAY_SIGNATURE_PATH: filePath },
+      { timeoutMs: 30_000 },
+    );
+  } catch (err) {
+    throw new UpdateError('verify', err instanceof Error ? err.message : String(err));
+  }
+  if (res.timedOut) throw new UpdateError('verify', 'Get-AuthenticodeSignature timed out');
+  if (res.code !== 0) throw new UpdateError('verify', res.stderr.trim() || `Get-AuthenticodeSignature: exit code ${res.code}`);
+  const parsed = parseWinSignatureJson(res.stdout);
+  if (!parsed) throw new UpdateError('verify', 'could not parse Get-AuthenticodeSignature output');
+  return parsed;
+}
+
+/**
+ * Verifies a downloaded Windows installer before running it: when the currently running app binary
+ * carries a valid Authenticode signature (a signed final release), the downloaded installer must also
+ * carry a valid Authenticode signature from the same publisher Common Name (`CN`). An unsigned running
+ * app (pre-signing install, release candidate, or dev build) upgrades without requiring a signature so
+ * unsigned-to-signed transitions work seamlessly.
+ */
+export async function verifyWindowsInstaller(o: {
+  installer: string;
+  currentExe: string;
+  env: NodeJS.ProcessEnv;
+  expectedSigner?: string;
+  probe?: WinSignatureProbe;
+}): Promise<void> {
+  const probe = o.probe ?? probeWinSignature;
+  let expectedSigner = o.expectedSigner?.trim();
+  if (o.expectedSigner !== undefined && !expectedSigner) {
+    throw new UpdateError('verify', 'expected signer CN is empty');
+  }
+  if (expectedSigner === undefined) {
+    let current: WinSignatureInfo;
+    try {
+      current = await probe(o.currentExe, o.env);
+    } catch (err) {
+      throw err instanceof UpdateError ? err : new UpdateError('verify', err instanceof Error ? err.message : String(err));
+    }
+    if (current.status === 'NotSigned') return;
+    if (current.status !== 'Valid') {
+      throw new UpdateError('verify', `running app signature status is ${current.status}`);
+    }
+    expectedSigner = current.subject ? winSignerCommonName(current.subject) : undefined;
+    if (!expectedSigner) throw new UpdateError('verify', 'signed running app is missing a publisher CN');
+  }
+  let downloaded: WinSignatureInfo;
+  try {
+    downloaded = await probe(o.installer, o.env);
+  } catch (err) {
+    throw err instanceof UpdateError ? err : new UpdateError('verify', err instanceof Error ? err.message : String(err));
+  }
+  if (downloaded.status !== 'Valid') {
+    throw new UpdateError('verify', `installer signature status is ${downloaded.status}`);
+  }
+  const gotSigner = downloaded.subject ? winSignerCommonName(downloaded.subject) : undefined;
+  if (!gotSigner || gotSigner.toLowerCase() !== expectedSigner.toLowerCase()) {
+    throw new UpdateError('verify', `installer signer ${gotSigner ?? 'unknown'}, expected ${expectedSigner}`);
+  }
+}
 
 // --- Linux ----------------------------------------------------------------------------------
 

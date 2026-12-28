@@ -90,7 +90,9 @@ export function indexPage(html) {
   const sections = [];
   const lead = html.match(/<p\b[^>]*\bclass="[^"]*\blead\b[^"]*"[^>]*>([\s\S]*?)<\/p>/i)?.[1];
   if (lead && plainText(lead)) sections.push({ id: '', heading: '', subheadings: [], text: plainText(lead) });
-  const body = extractElement(html, 'div', 'doc-body');
+  let body = extractElement(html, 'div', 'doc-body');
+  const gallery = extractElement(body, 'div', 'avatar-gallery');
+  if (gallery) body = body.replace(gallery, '');
   for (const match of body.matchAll(/<section\b([^>]*)>([\s\S]*?)<\/section>/gi)) {
     const id = /\bid="([^"]*)"/i.exec(match[1])?.[1] ?? '';
     const heading = plainText(match[2].match(/<h2\b[^>]*>([\s\S]*?)<\/h2>/i)?.[1] ?? '');
@@ -556,7 +558,15 @@ function renderBlock(node, ctx) {
     return pre ? renderPre(pre, 'bash') : '';
   }
   if (node.tag === 'pre') return renderPre(node);
-  if (SKIP.has(node.tag) || hasClass(node, 'doc-actions') || hasClass(node, 'doc-search') || hasClass(node, 'doc-state')) return '';
+  if (
+    SKIP.has(node.tag) ||
+    'hidden' in node.attrs ||
+    hasClass(node, 'doc-actions') ||
+    hasClass(node, 'doc-search') ||
+    hasClass(node, 'doc-state') ||
+    hasClass(node, 'avatar-gallery')
+  )
+    return '';
   // The previous and next links, and the breadcrumbs above the title, are the page's chrome.
   if (node.tag === 'nav' && (hasClass(node, 'doc-pager') || hasClass(node, 'doc-crumbs'))) return '';
   if (hasClass(node, 'doc-note')) return quote(renderBlocks(node.children, ctx));

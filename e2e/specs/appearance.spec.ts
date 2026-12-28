@@ -207,11 +207,13 @@ test.describe('the guided tour', () => {
     await appShown(page);
     await expect(nudge(page)).toContainText(`The guided tour has ${titles.length - 2} topics you have not read.`);
     await nudge(page).getByRole('button', { name: 'Show me' }).click();
-    // Getting a member ready changed since: it tells of one-click Ollama, custom ACP, role-dressed avatars, the lead member's memory and agent config, and Settings' search, now.
+    // Getting a member ready changed since: it tells of Ollama, custom ACP, pausing members, avatars, lead agent config, and Settings' search, now.
     await expect(shown(page)).toHaveText('Get a member ready');
     await expect(tour(page)).toContainText('custom ACP');
-    await expect(tour(page)).toContainText('Role-dressed avatars open profiles on click');
-    await expect(tour(page)).toContainText('Lead has memory & agent config; use Search settings.');
+    await expect(tour(page)).toContainText('Pause without signing out;');
+    await expect(tour(page)).toContainText(
+      'toggle avatars, route lead tasks by model, set lead agent config & memory, or use Search settings.',
+    );
     // Apps & scenario kits sits right under Get a member ready and updated since version 47.
     await expect(listed(page, 'Apps & scenario kits')).toContainText('Updated');
     await tour(page).getByRole('button', { name: 'Next' }).click();
@@ -232,13 +234,15 @@ test.describe('the guided tour', () => {
     // The chat's computer is new since then: unread, not updated.
     await expect(listed(page, 'Computer')).not.toContainText('Updated');
     await tour(page).getByRole('button', { name: 'Next' }).click();
-    await expect(tour(page)).toContainText('click Search to jump to active, waiting or new-reply chats.');
+    await expect(tour(page)).toContainText('Follow replies, listen, or stop; use Search or Ask lead (voice in/out) to check progress.');
     await expect(tour(page)).toContainText('Long commands run as jobs that wake members.');
     await tour(page).getByRole('button', { name: 'Next' }).click();
     await expect(shown(page)).toHaveText('After a reply');
-    await expect(tour(page)).toContainText('ask that member privately in a side panel');
-    await expect(tour(page)).toContainText('past follow-ups stay clickable, including on shared pages');
-    await expect(tour(page)).toContainText('/ picks skills; replies can hold cards');
+    await expect(tour(page)).toContainText('Listen to any reply or round briefing');
+    await expect(tour(page)).toContainText('inspect recalled memories');
+    await expect(tour(page)).toContainText('follow up privately in a side panel');
+    await expect(tour(page)).toContainText('past follow-ups stay clickable');
+    await expect(tour(page)).toContainText('/ picks skills; replies hold cards');
     // Views & app previews: dedicated topic for interactive views, SVGs, diagrams, live app previews, region tagging, and auto-refresh.
     await listed(page, 'Views & app previews').click();
     await expect(tour(page)).toContainText('interactive views, SVGs, diagrams, and live app previews');
@@ -247,27 +251,28 @@ test.describe('the guided tour', () => {
     await expect(tour(page)).toContainText('take control any time');
     // Settings' Computer (Cua) row itself, not only its card.
     await expect(tour(page).getByRole('link', { name: 'Install Cua' })).toHaveAttribute('href', /#\/settings\/apps\/computer$/);
-    // Projects: both ways to create one, read-only requirements clarification, full brief, plan assumptions, verified cards and budgets.
+    // Projects: requirements clarification, verified cards, ledger, pinned header / blocker shortcuts, and read-only side panel answers.
     await listed(page, 'Projects').click();
-    await expect(tour(page)).toContainText('New project');
-    await expect(tour(page)).toContainText('Make it a project');
-    await expect(tour(page)).toContainText('read-only chat');
-    await expect(tour(page)).toContainText('full brief');
-    await expect(tour(page)).toContainText('plan assumptions');
-    await expect(tour(page)).toContainText('verified cards and budgets');
-    // Automations: schedules, events, and optional soft budget limit in More settings.
+    await expect(tour(page)).toContainText('Clarify requirements in one chat');
+    await expect(tour(page)).toContainText('verified cards');
+    await expect(tour(page)).toContainText('ledger');
+    await expect(tour(page)).toContainText('ask the lead from the pinned header or blocker shortcuts');
+    await expect(tour(page)).toContainText('read-only side panel');
+    // Automations: schedules, events, quiet runs, Attention Digest, and optional soft budget in More settings.
     await listed(page, 'Automations').click();
-    await expect(tour(page)).toContainText('soft budget limit');
+    await expect(tour(page)).toContainText('Quiet background runs');
+    await expect(tour(page)).toContainText('Attention Digest');
+    await expect(tour(page)).toContainText('soft budget');
     // Labs: its ways of using the tools only (long-term memory and suggestions are the lead member's now, background jobs the tool library's).
     await listed(page, 'Labs').click();
     await expect(tour(page)).toContainText('CodeAct');
     await expect(tour(page)).toContainText('RLM');
     await expect(tour(page)).not.toContainText('long-term memory');
     await expect(tour(page)).not.toContainText('background jobs');
-    // Customize settings (the last topic): Tool library and live Runtime limits under Advanced.
+    // Customize settings (the last topic): Tools, Notifications quiet runs, and 30 limits under Advanced.
     await listed(page, 'Customize settings').click();
-    await expect(tour(page)).toContainText('tool library');
-    await expect(tour(page)).toContainText('runtime limits');
+    await expect(tour(page)).toContainText('tools (MCP, skills, memory');
+    await expect(tour(page)).toContainText('30 limits in Advanced');
     await expect(tour(page).getByRole('link', { name: 'Open Tool library' })).toHaveAttribute('href', /#\/settings\/tools$/);
     await expect(tour(page).getByRole('link', { name: 'Open Runtime limits' })).toHaveAttribute('href', /#\/settings\/limits$/);
     await tour(page).getByRole('link', { name: 'Open Runtime limits' }).click();

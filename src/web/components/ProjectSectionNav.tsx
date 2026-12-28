@@ -8,7 +8,17 @@ type Section = (typeof sections)[number];
  * The project page's section shortcuts (a phone's bottom row), marking the section on screen. `start`: the section
  * a link opened the page at (#/task/<id>/board), which it goes to as its shortcut would, on any width.
  */
-export function ProjectSectionNav({ id, page, start }: { id: string; page: RefObject<HTMLDivElement | null>; start?: ProjectSection }) {
+export function ProjectSectionNav({
+  id,
+  page,
+  start,
+  suppressOverviewReset,
+}: {
+  id: string;
+  page: RefObject<HTMLDivElement | null>;
+  start?: ProjectSection;
+  suppressOverviewReset?: boolean;
+}) {
   const k = useT().taskGroup;
   const labels = { overview: k.overview, pending: k.pendingNav, threads: k.threads, board: k.board, messages: k.messagesNav };
   const nav = useRef<HTMLElement>(null);
@@ -53,7 +63,7 @@ export function ProjectSectionNav({ id, page, start }: { id: string; page: RefOb
     const before = opened.current;
     opened.current = start;
     // The project's own link (the sidebar's) while the address named a section: its top, as the address says now.
-    if (!start && before) jump('overview');
+    if (!start && before && !suppressOverviewReset) jump('overview');
     if (!start || !scroller) return;
     jump(start);
     const resize = new ResizeObserver(() => {

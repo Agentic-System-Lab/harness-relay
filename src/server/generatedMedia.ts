@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 import type { ChatMessage, Provider } from '../shared/types';
 import { localMediaPath } from '../shared/media';
 import { fileKey, withheldFileKeys } from './db';
+import { hiddenNatively, isGit } from './files';
 import { resolveMedia } from './media';
 import { ANTIGRAVITY_HOME_ENV } from './settings';
 import { GENERATED_MEDIA_MIME_TYPES, mediaKindFromPath, normalizeMediaMime, type GeneratedMediaKind } from './agents/media';
@@ -353,9 +354,7 @@ function inside(path: string, root: string): boolean {
 }
 
 function inGit(real: string, root: string): boolean {
-  return relative(root, real)
-    .split(sep)
-    .some((part) => part.toLowerCase() === '.git');
+  return relative(root, real).split(sep).some(isGit) || hiddenNatively(root, real);
 }
 
 const SAFE_SEGMENT_RE = /^[A-Za-z0-9._-]+$/;

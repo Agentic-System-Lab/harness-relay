@@ -210,9 +210,14 @@
             <li><a href="../automations/">Automations</a></li>
             <li><a href="../tools/">Tools</a></li>
           </ul>
+          <p class="doc-nav-title">Settings</p>
+          <ul>
+            <li><a href="../settings/">All settings</a></li>
+          </ul>
           <p class="doc-nav-title">More</p>
           <ul>
             <li><a href="../phone/">Use it from your phone</a></li>
+            <li><a href="../avatars/">Characters and outfits</a></li>
             <li><a href="../troubleshooting/">Troubleshooting</a></li>
           </ul>
           <a class="doc-nav-out" href="https://github.com/Agentic-System-Lab/harness-relay#documentation">
@@ -289,11 +294,11 @@
               and the project’s page shows its plan: how it would go about the goal, any key assumptions or open questions it spotted, and each task’s title, what it handles and its
               first message. Untick the tasks you don’t want. To change one yourself, click the pencil at its top right, edit its
               title, what it handles, its first message and what it depends on, and click <b>Save</b> (renamed, the tasks that depend
-              on it follow, and so can the messages that name it, never inside another task’s title); write what should change and click <b>Plan again</b>; or click <b>Clarify with the lead member</b> to open a read-only chat seeded with the goal and open questions before planning again. When it
+              on it follow, and so can the messages that name it, never inside another task’s title); write what should change and click <b>Plan again</b>; or click <b>Clarify with the lead member</b> to open (or return to and continue in) the project’s single read-only clarification chat seeded with the plan’s direction, assumptions, and open questions before planning again. When it
               looks right, click <b>Start</b>.
             </li>
             <li>
-              <b>Clarify requirements first (default for new projects)</b>: under <b>How it starts</b>, <b>Clarify requirements with the lead member first</b> is selected by default so you can align on scope, non-goals, constraints and acceptance criteria before splitting tasks. Harness Relay opens a read-only 1-on-1 chat with the lead member (automatically following switches to your Lead member in Settings, without modifying files or triggering per-turn task review). When you’re ready, click <b>Finalize goal &amp; plan tasks</b> above the composer to synthesize in the background—you can click <b>Continue in background</b> or close the dialog and work on anything else while it runs (only clicking <b>Stop</b> cancels it). A slim top status bar tracks progress across screens, and when it finishes (or fails) Harness Relay alerts you in the strip, the notification inbox and browser/push notifications; clicking any notification jumps straight back to the dialog with the synthesized goal and formatted <b>Preview</b> of the detailed requirements brief ready to review (no Markdown needed—switch to <b>Edit</b> with a simple formatting toolbar, or <b>Remove</b> and <b>Undo</b> anytime), then save and plan tasks; on the project page, click the <b>Requirements brief</b> chip to read it formatted in place. You can return to the same clarification chat anytime while tasks are running—clicking <b>Update goal &amp; review tasks</b> updates the goal and brief and defaults to <b>Save &amp; review tasks</b> so the lead member reviews and adjusts existing tasks.
+              <b>Clarify requirements first (default for new projects)</b>: under <b>How it starts</b>, <b>Clarify requirements with the lead member first</b> is selected by default so you can align on scope, non-goals, constraints and acceptance criteria before splitting tasks. Harness Relay opens a read-only 1-on-1 chat with the lead member (automatically following switches to your Lead member in Settings, without modifying files, showing a team-switch bar, or triggering per-turn task review). Answer the lead member’s clarifying questions first—task planning and <b>Finalize goal &amp; plan tasks</b> unlock once you have replied. When you’re ready, click <b>Finalize goal &amp; plan tasks</b> above the composer to run synthesis directly in the background without opening a blocking dialog—you can keep working here or switch screens while it runs (only clicking <b>Stop</b> on the bar cancels it). A slim top status bar tracks progress across screens, and when it finishes (or fails) Harness Relay updates the bar to <b>Review &amp; save</b> without popping up a modal unasked and alerts you in the strip, the notification inbox and browser/push notifications; clicking any of them opens the review dialog with the synthesized goal and formatted <b>Preview</b> of the detailed requirements brief ready to review (no Markdown needed—switch to <b>Edit</b> with a simple formatting toolbar, or <b>Remove</b> and <b>Undo</b> anytime), then save and plan tasks; on the project page, click the <b>Requirements brief</b> chip to read it formatted in place. Once the brief is saved and a plan is waiting for review, the discovery bar switches to <b>Review plan</b> (plus a secondary <b>Update goal &amp; brief</b> button); once execution tasks have started, the discovery bar marks clarification complete and routes directly to <b>Open project adjustments</b> on the project page (centering the adjustments panel on screen across every device size) while hiding the chat input and re-run controls once idle so scope changes stay in one place.
             </li>
             <li>
               <b>Task review</b>: below <b>How it starts</b>, choose how the project goes on once a task is done. With
@@ -349,18 +354,23 @@
           <h2 id="progress-title">See progress and what needs you</h2>
           <ul>
             <li>
-              Open a project to see its progress (tracked across execution tasks first—with assigned board cards
+              Open a project to see its goal (goals longer than 5 lines fold cleanly with <b>Show full goal</b>, matching folded member replies in chat), progress (tracked across execution tasks first—with assigned board cards
               contributing bounded sub-progress while a task is still running or awaiting review, and a separate
               <b>Board cards</b> breakdown underneath—so unfinished or unstarted tasks without cards never cause a false
               100%; the sidebar’s project badge uses the same execution-task count), creation and update times, any saved <b>Automations</b> (showing each
               automation’s summary, cadence, and status—click any item to jump straight to its task), and what waits for you
               in <b>For me to handle</b>: suggested project adjustments from the lead member (with <b>Review suggestions</b>
               to expand them), tasks that need your decision, proposed automations waiting to be created or dismissed (with
-              their cadence, summary, and <b>Review automation</b> linking directly to the proposal in that task), and
-              requests from members. Open the source task for context or mark a request as handled. A task Harness Relay
+              their cadence, summary, and <b>Review automation</b> linking directly to the proposal in that task), pending
+              <b>Project working state ledger</b> entries proposed by members (also shown in the notification inbox’s
+              <b>Needs attention</b> tab as <b>Ledger pending</b>, jumping straight here with a highlight so you can
+              <b>Approve</b> or <b>Delete</b> them in place), and requests from members. Open the source task for context or mark a request as handled. A task Harness Relay
               stopped at one of its limits says <b>Back to you</b>, with <b>Pick it up</b>: it leaves the list once you let
               its team continue. Until then, a message another task sends it by name waits for you; one you send it from the
               board starts it.
+            </li>
+            <li>
+              <b>Ask the lead member right from the pinned header</b>: click the highlighted <b>Ask lead</b> button at the top right beside <b>Files</b> and <b>Project settings</b>—all three stay pinned on one row alongside the project icon and name as you scroll—(showing a spinner while answering, or a green/red unread dot that persists across reloads) to open the right-hand read-only Q&amp;A panel directly, complete with 3 dynamic context-aware starter prompts, in-panel <b>New question</b>, a history switcher across previous Q&amp;As, and one-click thread deletion. Whenever blockers, stalled tasks, failed starts, or pending items appear, <b>Project progress</b> adds <b>Ask lead to diagnose</b> and <b>For me to handle</b> adds <b>Ask lead to prioritize</b>. Every entry point runs read-only in the background, never wakes tasks, and automatically opens the side panel as soon as you ask.
             </li>
             <li>
               Below them come <b>Tasks</b>, the <b>Board</b> and <b>Project messages</b>, in that order. On a phone, the
@@ -407,9 +417,14 @@
               it is idle and its last turn did not fail; its row then says <i>Done · 5 new messages kept for its next turn</i>,
               nothing it is behind on), says
               <b>Unshared changes</b> while its team has changes not shared
-              with the project yet, and—when cards are assigned to it—shows a segmented status bar, completion ratio, and a
-              prioritized preview of its cards with status dots. On a phone as on a computer, the tasks stand in columns; a map larger than its space
-              scrolls inside it, sideways too (with a mouse, Shift and the wheel), and fades out at the edges where there is
+              with the project yet, and—when cards are assigned to it—shows a segmented status bar, completion ratio, and (in detailed density) a
+              prioritized preview of its cards with status dots. As a project grows, the toolbar above the map offers status quick filters
+              (<b>All</b>, <b>Active</b>, <b>Needs attention</b>—completed requirements-clarification chats remain under <b>All</b>, are excluded from <b>Active</b> and <b>Needs attention</b>, and never accumulate unread project broadcast counts), <b>Compact / Detailed</b> density switching (defaulting to Compact at 7+ linked tasks),
+              zoom controls with one-click <b>Fit</b>, drag-to-pan on empty canvas (and <code>Ctrl</code>/<code>⌘</code> + wheel to zoom), and
+              <b>Expand</b> for a full-screen canvas where task details sit side by side on desktop without covering the graph. Hovering or selecting a
+              task highlights its entire upstream and downstream chain, and <b>Show only this chain</b> inside task details isolates and re-lays out just
+              that lineage. On a phone as on a computer, the tasks stand in columns; a map larger than its space
+              scrolls inside it, sideways too (with a mouse, drag empty canvas or use Shift and the wheel), and fades out at the edges where there is
               more. Select a task to open its details in a right-side drawer on desktop and tablet (or a bottom sheet rising from the bottom on a phone), showing its row (with the list’s actions, its underlined task link, and all of its assigned cards—each clickable link marked with an underline and right arrow), what it depends on and what it sent and received,
               then move on to another task from there. Your browser remembers the view you chose.
             </li>
@@ -441,6 +456,13 @@
               (backed by passing team checks or a verified project share ref), or <b>Approved</b> (confirmed by you via task review
               or the <b>Approve</b> button on the card). Agents see these labels too so self-reported claims stay separate from verified evidence and user approval.
             </li>
+            <li>
+              Below the cards, the <b>Working state ledger</b> keeps project-wide decisions, hard constraints, open questions, and
+              corrections visible to every task within a fixed prompt budget (preserving constraints and open questions). You can
+              add entries directly; anything proposed by an agent waits for your approval before entering prompts. Cross-thread wake
+              batching, rolling rate limits, reply reminder/timeout clocks, and global concurrent run limits can be adjusted under
+              <b>Settings → Advanced → Runtime limits</b>.
+            </li>
           </ul>
           <figure class="doc-figure">
             <img src="../../assets/media/docs/conversations-project-card-edit-en.webp" width="952" height="479" loading="lazy" alt="In the weekly summary board, one card is open for editing with fields for status and assigned task and buttons to cancel or save." />
@@ -453,7 +475,7 @@
           <ul>
             <li>
               In <b>Project messages</b>, search by text, sender or recipient, or open a match in context.
-              Choose <b>Me</b> in the recipient filter to find requests from members. Send a message to one task or all tasks.
+              <b>Project messages</b> can be sorted by time (<b>Newest first</b> by default, or <b>Oldest first</b>, across both the dated feed and search results) and support text search plus sender/recipient filters. Choose <b>Me</b> in the recipient filter to find requests from members, or <b>Lead member</b> to find your read-only questions. The composer supports voice input across every recipient (asking the project, messaging one task, or broadcasting to all tasks) and defaults to <b>Ask the project (Lead member)</b>: you can also attach files, folders, or clipboard-pasted images/files (strictly isolated to that Ask-the-Project thread so they never upload to or affect other chats, tasks, or projects), and your question appears directly at the top of Project messages and immediately opens the right-hand lead answer panel (reusing the side follow-up interface) while the lead member answers read-only in the background without waking tasks. Answers automatically retry transient model server failures (with fallback model/account switching and recovery notices), continue automatically after a Harness Relay restart, and offer a one-click <b>Retry</b> button whenever a run fails or is stopped. You can close the panel or leave the page anytime and return via the sticky top bar’s <b>Ask lead</b> button (which stays pinned alongside <b>Files</b> and <b>Project settings</b> as you scroll) or the message link to watch the reply stream live, switch between previous Q&amp;As or start a <b>New question</b>, ask follow-ups (with file/folder/paste uploads), edit an earlier question to re-ask while keeping its attachments, stop (keeping any text streamed so far), click <b>Send to “…”</b> on a suggested task, or click <b>Ask lead to suggest adjustments</b> to launch a Project Adjustment review when tasks or goals need changes. You can also send a message to one task (starting it when idle) or broadcast to all tasks (read on their next turn, with an inline reminder whenever no tasks are currently running).
             </li>
             <li>
               A project message holds up to 4,000 characters, a card or a task’s purpose its own limit, and none is sent or applied cut.
@@ -472,7 +494,7 @@
 
         <section id="review" aria-labelledby="review-title">
           <h2 id="review-title">Review the division of work</h2>
-          <p>When a member updates a card or sends a project message—or when every execution task goes idle without pending user decisions or stops while a blocked card, an unanswered reply expectation, or cross-task messaging with an in-progress card remains—the lead member can review the work (including any heavy two-way messaging pairs between tasks). You can also describe a change or a blocker under <b>Tasks → Review tasks</b> and ask for a review. To change the goal itself, use <b>Project settings</b> at the top right of the project’s page. If the project already has tasks, saving a new goal requests a fresh review. Whenever the lead member proposes changes—including adding tasks, refining purposes, reopening cards, messaging tasks, or updating the <b>project goal</b> and <b>requirements brief</b> so they never contradict the adjusted tasks—they also appear in <b>For me to handle</b> and in notifications (clicking a notification opens the project with its suggestions expanded). Each suggestion explains why it would help. Before applying, you can click the pencil on any suggested new task, purpose change, message, project goal, or requirements brief to edit it by hand (the brief editor offers Preview/Edit and formatting tools, saving keeps your checked selections, and renaming a new task can update dependent suggestions and mentions automatically). Pick individual suggestions or click <b>Select all</b> / <b>Deselect all</b> to toggle them all at once, then apply them. For example, you can add a task to verify a new payment method, update the goal and brief to match, send a nudge message to wake a stalled task, clarify overlapping purposes, or leave a completed card as it is.</p>
+          <p>When a member updates a card or sends a project message—or when every execution task goes idle without pending user decisions or stops while a blocked card, an unanswered reply expectation, or cross-task messaging with an in-progress card remains—the lead member can review the work (including any heavy two-way messaging pairs between tasks). You can also describe a change or a blocker under <b>Tasks → Review tasks</b> and ask for a review; if a manual review fails or times out, your instruction stays saved across reloads for easy retry, and you can request a fresh review directly on unapplied suggestions without dismissing them first. To change the goal itself, use <b>Project settings</b> at the top right of the project’s page. If the project already has tasks, saving a new goal requests a fresh review. Whenever the lead member proposes changes—including adding tasks, refining purposes, reopening cards, messaging tasks, or updating the <b>project goal</b> and <b>requirements brief</b> so they never contradict the adjusted tasks—they also appear in <b>For me to handle</b> and in notifications (clicking a notification opens the project with its suggestions expanded). Each suggestion explains why it would help. Before applying, you can click the pencil on any suggested new task, purpose change, message, project goal, or requirements brief to edit it by hand (the brief editor offers Preview/Edit and formatting tools, saving keeps your checked selections, and renaming a new task can update dependent suggestions and mentions automatically). Pick individual suggestions or click <b>Select all</b> / <b>Deselect all</b> to toggle them all at once, then apply them. For example, you can add a task to verify a new payment method, update the goal and brief to match, send a nudge message to wake a stalled task, clarify overlapping purposes, or leave a completed card as it is.</p>
           <figure class="doc-figure">
             <img src="../../assets/media/docs/conversations-project-review-request-en.webp" width="956" height="201" loading="lazy" alt="Expanded review under Tasks, with the optional context field and the request button beside it on desktop." />
             <figcaption>On desktop, request a review beside the context field. On phones and tablets, the button sits below it on the right.</figcaption>

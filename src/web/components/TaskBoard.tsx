@@ -1,5 +1,8 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
+  LEDGER_CATEGORIES,
+  PROJECT_ASK_LIMITS,
+  PROJECT_ASK_TARGET,
   PROJECT_BRIEF_FILENAME,
   TASK_CARD_STATUSES,
   TASK_LIMITS,
@@ -7,7 +10,11 @@ import {
   isFolderAttachment,
   type Conversation,
   type ConversationSummary,
+  type LedgerCategory,
   type PlannedThread,
+  type ProjectAskEntryKind,
+  type ProjectAskThread,
+  type ProjectLedgerEntry,
   type ProjectPlan,
   type TaskAutomation,
   type TaskPartAction,
@@ -16,20 +23,40 @@ import {
   type TaskCardStatus,
   type TaskThread,
 } from '../../shared/types';
-import { api, projectFilesId } from '../api';
+import {
+  composerShowsIdleBroadcastHint,
+  defaultProjectMessageTarget,
+  messageTargetKind,
+  projectAskEntryWakesTask,
+  projectAskScenario,
+  projectAskShowsDiagnose,
+  resolveAutoOpenProjectAsk,
+  summarizeProjectAsks,
+} from '../../shared/projectAsk';
+import { api, projectFilesId, type AttachmentUpload } from '../api';
 import { PREVIEW_WIDTH_KEY, storedPreviewWidth, type PreviewSelection } from '../appPreview';
 import { navigate } from '../App';
+import {
+  buildProjectDiagnosePrompt,
+  buildProjectPrioritizePrompt,
+  projectAskStarters,
+  readProjectAskSeen,
+  writeProjectAskSeen,
+} from '../projectAsk';
 import { BudgetBadge } from './BudgetFields';
 import { checkBudgetScope, emptyBudgetUsage } from '../../shared/budget';
-import { OPEN_ADJUSTMENTS } from '../alerts';
+import { OPEN_ADJUSTMENTS, OPEN_PENDING_LEDGER, OPEN_PENDING_MESSAGE } from '../alerts';
 import { useI18n, useT } from '../i18n';
 import { hashFor, type ProjectSection } from '../route';
-import { prefersReducedMotion, scrollInContainer } from '../scroll';
+import { parseScrollEdge, prefersReducedMotion, scrollInContainer } from '../scroll';
 import { siteDocUrl } from '../siteDocs';
 import {
   CARD_SORTS,
   COLUMN_CARDS,
   DESKTOP,
+  PROJECT_GOAL_FOLD_LINES,
+  adjustmentJumpAlign,
+  adjustmentJumpFollowsResize,
   awaitsReview,
   heldBy,
   boardCardsHeight,
@@ -38,6 +65,9 @@ import {
   cardsByThread,
   decisionThreads,
   previewCardCount,
+  projectGoalExceedsLines,
+  projectGoalFolds,
+  projectGoalShowsToggle,
   projectProgress,
   offersReadNow,
   taskAutomationState,
@@ -50,6 +80,7 @@ import {
 import { describeRepeat, scheduleTrouble } from '../schedule';
 import { hasUnshared, type TaskView } from '../taskMap';
 import { convStatus, formatBytes, relativeTime, statusLabel } from '../util';
+import { insertTranscript } from '../voice';
 import '../taskBoard.css';
 import {
   ArrowUpRightIcon,
@@ -62,10 +93,12 @@ import {
   PencilIcon,
   PlusIcon,
   SlidersIcon,
+  SparkleIcon,
   TrashIcon,
 } from './icons';
 import { Deferred, lazyPart } from './Deferred';
 import { ProjectMessages } from './ProjectMessages';
+import { ProjectAskPanel } from './ProjectAskPanel';
 import { ProjectSectionNav } from './ProjectSectionNav';
 import { PendingProjectMessages } from './PendingProjectMessages';
 import { ProjectAdjustments, ProjectAdjustmentToggle } from './ProjectAdjustments';
@@ -74,7 +107,9 @@ import { ProjectBriefViewerDialog } from './ProjectBriefDialog';
 import { Loading } from './Loading';
 import { LogoSpinner } from './Logo';
 import { MemberDots } from './MemberDots';
+import { AttachmentPicker, AttachmentTray, readUploads, useMessageFiles, type PendingFile } from './MessageFiles';
 import { MenuButton, type MenuItem } from './MenuButton';
+import { VoiceButton } from './VoiceInput';
 import { TaskMap } from './TaskMap';
 import { DependsEditor } from './TaskDepends';
 import { PlanThreadEditor } from './PlanThreadEditor';
@@ -96,6 +131,10 @@ interface Props {
   section?: ProjectSection;
   /** Opened from a project adjustment notification (#/task/<id>/adjustments): expand and jump to the panel. */
   adjustments?: true;
+  /** Opened from an inbox `to-user` attention item (#/task/<id>/pending/<seq>): scroll to and highlight it. */
+  pendingSeq?: number;
+  /** Opened from an inbox `ledger-review` attention item (#/task/<id>/pending/ledger/<entryId>): scroll to and highlight it. */
+  pendingLedgerId?: string;
   /** Refresh the sidebar's conversation list after an action that changes a task's status. */
   onChanged?: () => void | Promise<void>;
 }
@@ -121,7 +160,95 @@ function projectConv(id: string, name: string, root: string): Conversation {
   };
 }
 
-function ProjectProgress({ board, threads }: { board: Board; threads: readonly ConversationSummary[] }) {
+/** Project goal in the page header: folds past 5 lines behind "Show full goal", like folded member replies in chat. */
+function ProjectGoal({ groupId, goal }: { groupId: string; goal: string }) {
+  const t = useT();
+  const k = t.taskGroup;
+  const textId = useId();
+  const boxRef = useRef<HTMLDivElement>(null);
+  const textRef = useRef<HTMLParagraphElement>(null);
+  const [overflows, setOverflows] = useState(false);
+  const [cutPx, setCutPx] = useState<number | undefined>(undefined);
+  const [opened, setOpened] = useState(false);
+
+  useEffect(() => {
+    setOpened(false);
+  }, [groupId]);
+
+  useEffect(() => {
+    if (!overflows) setOpened(false);
+  }, [overflows]);
+
+  useLayoutEffect(() => {
+    const el = textRef.current;
+    if (!goal || !el) {
+      setOverflows(false);
+      setCutPx(undefined);
+      return;
+    }
+    let live = true;
+    const measure = () => {
+      if (!live || !el.isConnected) return;
+      const style = getComputedStyle(el);
+      const lineHeight = parseFloat(style.lineHeight) || parseFloat(style.fontSize) * 1.75;
+      const next = projectGoalExceedsLines(el.scrollHeight, lineHeight, PROJECT_GOAL_FOLD_LINES);
+      const nextCut = next ? Math.ceil(lineHeight * PROJECT_GOAL_FOLD_LINES) : undefined;
+      setOverflows(next);
+      setCutPx((was) => (was === nextCut ? was : nextCut));
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    void document.fonts?.ready.then(() => {
+      if (live) measure();
+    });
+    return () => {
+      live = false;
+      observer.disconnect();
+    };
+  }, [goal, k.goal]);
+
+  const folds = projectGoalFolds(Boolean(goal), overflows, opened);
+  const showToggle = projectGoalShowsToggle(Boolean(goal), overflows);
+
+  const toggle = () => {
+    if (opened) requestAnimationFrame(() => scrollInContainer(boxRef.current, { block: 'nearest' }));
+    setOpened((o) => !o);
+  };
+
+  return (
+    <div ref={boxRef} className={`task-goal-box${folds ? ' folded' : ''}`}>
+      <p
+        ref={textRef}
+        id={textId}
+        className={goal ? `task-goal task-goal-text${folds ? ' task-goal-folded' : ''}` : 'task-goal task-goal-text muted'}
+        style={folds && cutPx !== undefined ? { ['--goal-cut' as string]: `${cutPx}px` } : undefined}
+      >
+        <span className="task-goal-label">{k.goal}</span>
+        {goal || k.noGoal}
+      </p>
+      {showToggle && (
+        <button type="button" className="show-more task-goal-toggle" onClick={toggle} aria-expanded={!folds} aria-controls={textId}>
+          {folds ? k.showFullGoal : k.collapseGoal}
+        </button>
+      )}
+    </div>
+  );
+}
+
+function ProjectProgress({
+  board,
+  threads,
+  showDiagnose = false,
+  diagnoseBusy = false,
+  onDiagnose,
+}: {
+  board: Board;
+  threads: readonly ConversationSummary[];
+  showDiagnose?: boolean;
+  diagnoseBusy?: boolean;
+  onDiagnose?: () => void;
+}) {
   const { t, lang } = useI18n();
   const k = t.taskGroup;
   const summary = projectProgress(board, threads);
@@ -135,7 +262,7 @@ function ProjectProgress({ board, threads }: { board: Board; threads: readonly C
   }
   return (
     <section className="project-progress" aria-labelledby={heading}>
-      <div className="project-progress-head">
+      <div className={`project-progress-head${summary.phase === 'active' ? '' : ' is-phase'}`}>
         <h2 id={heading}>{k.projectProgress}</h2>
         {summary.phase === 'active' ? (
           percentText !== undefined && (
@@ -197,6 +324,20 @@ function ProjectProgress({ board, threads }: { board: Board; threads: readonly C
           )}
         </div>
       )}
+      {showDiagnose && onDiagnose && (
+        <div className="project-progress-ask-row">
+          <button
+            type="button"
+            className="link-button task-inline-link project-progress-diagnose"
+            disabled={diagnoseBusy}
+            title={k.askProject.diagnoseTitle}
+            onClick={onDiagnose}
+          >
+            <SparkleIcon size={13} />
+            <span className="task-link-text">{k.askProject.diagnoseBtn}</span>
+          </button>
+        </div>
+      )}
     </section>
   );
 }
@@ -247,7 +388,7 @@ function ProjectAutomations({ automations }: { automations: TaskAutomation[] }) 
   );
 }
 
-export function TaskBoard({ id, conversations, seen, section, adjustments, onChanged }: Props) {
+export function TaskBoard({ id, conversations, seen, section, adjustments, pendingSeq, pendingLedgerId, onChanged }: Props) {
   const { t, lang } = useI18n();
   const cardTime = useMemo(() => new Intl.DateTimeFormat(lang, { dateStyle: 'medium', timeStyle: 'short' }), [lang]);
   const k = t.taskGroup;
@@ -256,6 +397,36 @@ export function TaskBoard({ id, conversations, seen, section, adjustments, onCha
   /** The project's Files panel, an app preview opened from it, and the dialog that sets an older project's folder. */
   const [files, setFiles] = useState(false);
   const [appPreview, setAppPreview] = useState<PreviewSelection | null>(null);
+  const [askPanel, setAskPanel] = useState<{ open: boolean; askId: string | null }>({ open: false, askId: null });
+  const [openAskSeed, setOpenAskSeed] = useState<ProjectAskThread | null>(null);
+  const [askSeenAt, setAskSeenAt] = useState<number>(() => readProjectAskSeen(id));
+  const [quickAskBusy, setQuickAskBusy] = useState(false);
+  const quickAskBusyRef = useRef(false);
+  const currentGroupIdRef = useRef(id);
+  currentGroupIdRef.current = id;
+  const projectSessionRef = useRef(0);
+  const panelIntentRef = useRef(0);
+  const openAsk = useCallback((askId: string | null, seed: ProjectAskThread | null = null) => {
+    panelIntentRef.current += 1;
+    setAppPreview(null);
+    setOpenAskSeed(seed);
+    setAskPanel({ open: true, askId });
+  }, []);
+  const closeAsk = useCallback(() => {
+    panelIntentRef.current += 1;
+    setAskPanel({ open: false, askId: null });
+    setOpenAskSeed(null);
+  }, []);
+  const markAskSeen = useCallback(
+    (updatedAt: number) => {
+      const next = writeProjectAskSeen(id, updatedAt);
+      setAskSeenAt((prev) => Math.max(prev, next));
+    },
+    [id],
+  );
+  const [routedAskKeys, setRoutedAskKeys] = useState<ReadonlySet<string>>(() => new Set());
+  const [requestedAdjustmentKeys, setRequestedAdjustmentKeys] = useState<ReadonlySet<string>>(() => new Set());
+  const [jumpMessage, setJumpMessage] = useState<{ id: string; seq: number } | null>(null);
   const [previewWidth, setPreviewWidth] = useState<number | undefined>(() => {
     try {
       return storedPreviewWidth(localStorage.getItem(PREVIEW_WIDTH_KEY));
@@ -283,6 +454,28 @@ export function TaskBoard({ id, conversations, seen, section, adjustments, onCha
     setReviewOpen(true);
     setReviewJumpSeq((n) => n + 1);
   }, []);
+  /** Pending `to-user` message jumped to from the notification inbox: expanded, scrolled into view, and highlighted. */
+  const [pendingJump, setPendingJump] = useState<{ seq: number; token: number } | null>(() =>
+    pendingSeq !== undefined ? { seq: pendingSeq, token: 1 } : null,
+  );
+  const [highlightedPendingSeq, setHighlightedPendingSeq] = useState<number | undefined>(pendingSeq);
+  const jumpedPendingToken = useRef(0);
+  const pendingHighlightTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const focusPendingMessage = useCallback((seq: number) => {
+    setHighlightedPendingSeq(seq);
+    setPendingJump((prev) => ({ seq, token: (prev?.token ?? 0) + 1 }));
+  }, []);
+  /** Pending working-state ledger entry jumped to from the notification inbox: scrolled into view and highlighted. */
+  const [pendingLedgerJump, setPendingLedgerJump] = useState<{ entryId: string; token: number } | null>(() =>
+    pendingLedgerId ? { entryId: pendingLedgerId, token: 1 } : null,
+  );
+  const [highlightedLedgerId, setHighlightedLedgerId] = useState<string | undefined>(pendingLedgerId);
+  const jumpedLedgerToken = useRef(0);
+  const ledgerHighlightTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const focusPendingLedger = useCallback((entryId: string) => {
+    setHighlightedLedgerId(entryId);
+    setPendingLedgerJump((prev) => ({ entryId, token: (prev?.token ?? 0) + 1 }));
+  }, []);
   /** Project settings' drawer, open (for this project's page only). */
   const [adjustingFor, setAdjustingFor] = useState<string | null>(null);
   /** Card jumped to from a task row (list or map details): briefly highlighted and scrolled into view on the board. */
@@ -290,12 +483,30 @@ export function TaskBoard({ id, conversations, seen, section, adjustments, onCha
   const [highlightedCardId, setHighlightedCardId] = useState<string | null>(null);
   const highlightTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   useEffect(() => {
+    projectSessionRef.current += 1;
+    panelIntentRef.current += 1;
     clearTimeout(highlightTimer.current);
+    clearTimeout(pendingHighlightTimer.current);
+    clearTimeout(ledgerHighlightTimer.current);
     setHighlightedCardId(null);
     setJumpTarget(null);
     setViewingBriefId(null);
     setAppPreview(null);
-    return () => clearTimeout(highlightTimer.current);
+    setAskPanel({ open: false, askId: null });
+    setOpenAskSeed(null);
+    setAskSeenAt(readProjectAskSeen(id));
+    setQuickAskBusy(false);
+    quickAskBusyRef.current = false;
+    setRoutedAskKeys(new Set());
+    setRequestedAdjustmentKeys(new Set());
+    setJumpMessage(null);
+    return () => {
+      projectSessionRef.current += 1;
+      panelIntentRef.current += 1;
+      clearTimeout(highlightTimer.current);
+      clearTimeout(pendingHighlightTimer.current);
+      clearTimeout(ledgerHighlightTimer.current);
+    };
   }, [id]);
   useEffect(() => {
     if (!board?.root) setAppPreview(null);
@@ -309,33 +520,108 @@ export function TaskBoard({ id, conversations, seen, section, adjustments, onCha
   /** The tasks as their map or as a list, always opening on the map. */
   const [view, setView] = useState<TaskView>('map');
   const adjustButton = useRef<HTMLButtonElement>(null);
+  const bandAdjustButton = useRef<HTMLButtonElement>(null);
   const asked = useRef(0);
+  const lastBoardJson = useRef('');
 
   const load = useCallback(async () => {
     const n = ++asked.current;
     try {
       const next = await api.taskBoard(id);
-      if (n === asked.current) setBoard(next);
+      if (n === asked.current) {
+        const json = JSON.stringify(next);
+        if (json !== lastBoardJson.current) {
+          lastBoardJson.current = json;
+          setBoard(next);
+        }
+      }
     } catch (e) {
       const status = (e as { status?: number }).status;
-      if (n === asked.current && (status === 404 || status === 409)) setBoard(null);
+      if (n === asked.current && (status === 404 || status === 409)) {
+        lastBoardJson.current = '';
+        setBoard(null);
+      }
     }
   }, [id]);
 
+  const [ledger, setLedger] = useState<ProjectLedgerEntry[]>([]);
+  const [ledgerLoaded, setLedgerLoaded] = useState(false);
+  const [ledgerCat, setLedgerCat] = useState<LedgerCategory>('constraint');
+  const [ledgerText, setLedgerText] = useState('');
+  const [ledgerBusy, setLedgerBusy] = useState(false);
+  const ledgerAsked = useRef(0);
+
+  const applyLedger = useCallback((entries: ProjectLedgerEntry[]) => {
+    ledgerAsked.current += 1;
+    setLedger(entries);
+    setLedgerLoaded(true);
+  }, []);
+
+  const loadLedger = useCallback(async () => {
+    const n = ++ledgerAsked.current;
+    try {
+      const res = await api.projectLedger(id);
+      if (n !== ledgerAsked.current) return;
+      setLedger(res.entries);
+    } catch {
+      /* ignore when not a task group */
+    } finally {
+      if (n === ledgerAsked.current) setLedgerLoaded(true);
+    }
+  }, [id]);
+
+  const hasStreamingAsk = Boolean(
+    board?.asks?.some((a) => a.status === 'streaming') || board?.messages.some((m) => m.ask?.status === 'streaming'),
+  );
   useEffect(() => {
+    lastBoardJson.current = '';
     setBoard(undefined);
+    setLedgerLoaded(false);
     void load();
+    void loadLedger();
+    // P2 B9: subscribe to global SSE push events for immediate TaskBoard & Ledger refresh (with polling fallback).
+    let es: EventSource | undefined;
+    if (typeof EventSource !== 'undefined') {
+      try {
+        es = new EventSource(api.globalEventsUrl(id));
+        es.onmessage = () => {
+          if (document.visibilityState === 'visible') {
+            void load();
+            void loadLedger();
+          }
+        };
+      } catch {
+        /* fallback to polling */
+      }
+    }
+    const timer = setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        void load();
+        void loadLedger();
+      }
+    }, POLL_MS);
+    return () => {
+      clearInterval(timer);
+      es?.close();
+    };
+  }, [id, load, loadLedger]);
+
+  // Poll slightly faster while any Ask-the-Project run is answering in the background so status updates promptly.
+  useEffect(() => {
+    if (!hasStreamingAsk) return;
     const timer = setInterval(() => {
       if (document.visibilityState === 'visible') void load();
-    }, POLL_MS);
+    }, 1200);
     return () => clearInterval(timer);
-  }, [load]);
+  }, [hasStreamingAsk, load]);
 
-  // Opened from a notification (#/task/<id>/adjustments, or clicking it again while already there): expand and focus.
+  // Opened from a notification or clarification CTA (#/task/<id>/adjustments, or clicking it again while already there): expand and focus.
   const boardLoaded = useRef(false);
   boardLoaded.current = Boolean(board);
+  const openedWithAdjustments = useRef(Boolean(adjustments));
   useEffect(() => {
     if (!adjustments) return;
+    openedWithAdjustments.current = true;
     openAdjustments();
     if (boardLoaded.current) void load();
   }, [adjustments, load, openAdjustments]);
@@ -349,21 +635,199 @@ export function TaskBoard({ id, conversations, seen, section, adjustments, onCha
     window.addEventListener(OPEN_ADJUSTMENTS, onOpen);
     return () => window.removeEventListener(OPEN_ADJUSTMENTS, onOpen);
   }, [id, load, openAdjustments]);
+  const pageRef = useRef<HTMLDivElement>(null);
   const hasBoard = Boolean(board);
   useEffect(() => {
     if (!hasBoard || !reviewOpen || reviewJumpSeq <= jumpedReviewSeq.current) return;
     const panel = document.getElementById(`${id}-adjustments`);
-    if (!panel || panel.hidden) return;
+    const scroller = pageRef.current;
+    if (!panel || panel.hidden || !scroller) return;
     jumpedReviewSeq.current = reviewJumpSeq;
+    const fromRoute = openedWithAdjustments.current;
+    openedWithAdjustments.current = false;
+    const alignPanel = (behavior: ScrollBehavior) => {
+      const cs = getComputedStyle(scroller);
+      const viewHeight =
+        scroller.clientHeight -
+        parseScrollEdge(cs.scrollPaddingTop, scroller.clientHeight, false) -
+        parseScrollEdge(cs.scrollPaddingBottom, scroller.clientHeight, false);
+      const block = adjustmentJumpAlign(panel.getBoundingClientRect().height, viewHeight);
+      scrollInContainer(panel, { block, behavior, container: scroller });
+    };
     const reduced = prefersReducedMotion();
-    scrollInContainer(panel, { block: 'start', behavior: reduced ? 'instant' : 'smooth' });
+    const immediate = fromRoute || reduced;
+    alignPanel(immediate ? 'instant' : 'smooth');
     panel.querySelector<HTMLElement>('h3')?.focus({ preventScroll: true });
+    if (!immediate) return;
+    // Keep the panel centered while async content above or inside it settles (goal fold, task map, ledger, fonts),
+    // stopping immediately on the first user scroll, touch, click, or key press.
+    let interacted = false;
+    const events = ['wheel', 'touchstart', 'pointerdown', 'keydown'] as const;
+    const frame = requestAnimationFrame(() => {
+      if (adjustmentJumpFollowsResize(Boolean(panel.hidden), interacted)) alignPanel('instant');
+    });
+    const resize = new ResizeObserver(() => {
+      if (adjustmentJumpFollowsResize(Boolean(panel.hidden), interacted)) alignPanel('instant');
+    });
+    for (const child of scroller.children) resize.observe(child);
+    resize.observe(panel);
+    const stop = () => {
+      interacted = true;
+      cancelAnimationFrame(frame);
+      clearTimeout(timer);
+      resize.disconnect();
+      for (const e of events) scroller.removeEventListener(e, stop);
+    };
+    for (const e of events) scroller.addEventListener(e, stop, { passive: true });
+    const timer = setTimeout(stop, 2500);
+    return stop;
   }, [hasBoard, reviewOpen, reviewJumpSeq, id]);
+
+  // Opened from an inbox `to-user` item (#/task/<id>/pending/<seq>, or re-clicked while already there):
+  // reveal it in For me to handle, scroll it into view, and highlight it clearly.
+  const openedWithPendingSeq = useRef(pendingSeq !== undefined);
+  useEffect(() => {
+    if (pendingSeq === undefined) return;
+    openedWithPendingSeq.current = true;
+    focusPendingMessage(pendingSeq);
+    if (boardLoaded.current) void load();
+  }, [pendingSeq, load, focusPendingMessage]);
+  useEffect(() => {
+    const onOpen = (e: Event) => {
+      const detail = (e as CustomEvent<{ groupId?: string; seq?: number }>).detail;
+      if (!detail || (detail.groupId && detail.groupId !== id) || detail.seq === undefined) return;
+      focusPendingMessage(detail.seq);
+      void load();
+    };
+    window.addEventListener(OPEN_PENDING_MESSAGE, onOpen);
+    return () => window.removeEventListener(OPEN_PENDING_MESSAGE, onOpen);
+  }, [id, load, focusPendingMessage]);
+  useEffect(() => {
+    if (!hasBoard || !pendingJump || pendingJump.token <= jumpedPendingToken.current) return;
+    const scroller = pageRef.current;
+    if (!scroller) return;
+    const targetEl = document.getElementById(`${id}-pending-msg-${pendingJump.seq}`) ?? document.getElementById(`${id}-pending`);
+    if (!targetEl) return;
+    jumpedPendingToken.current = pendingJump.token;
+    const fromRoute = openedWithPendingSeq.current;
+    openedWithPendingSeq.current = false;
+    const alignTarget = (behavior: ScrollBehavior) => {
+      const currentEl = document.getElementById(`${id}-pending-msg-${pendingJump.seq}`) ?? document.getElementById(`${id}-pending`);
+      if (!currentEl) return;
+      const cs = getComputedStyle(scroller);
+      const viewHeight =
+        scroller.clientHeight -
+        parseScrollEdge(cs.scrollPaddingTop, scroller.clientHeight, false) -
+        parseScrollEdge(cs.scrollPaddingBottom, scroller.clientHeight, false);
+      const block = adjustmentJumpAlign(currentEl.getBoundingClientRect().height, viewHeight);
+      scrollInContainer(currentEl, { block, behavior, container: scroller });
+    };
+    const reduced = prefersReducedMotion();
+    const immediate = fromRoute || reduced;
+    alignTarget(immediate ? 'instant' : 'smooth');
+    document.getElementById(`${id}-pending`)?.focus({ preventScroll: true });
+    clearTimeout(pendingHighlightTimer.current);
+    pendingHighlightTimer.current = setTimeout(() => setHighlightedPendingSeq(undefined), 4000);
+    if (!immediate) return;
+    let interacted = false;
+    const events = ['wheel', 'touchstart', 'pointerdown', 'keydown'] as const;
+    const frame = requestAnimationFrame(() => {
+      if (adjustmentJumpFollowsResize(false, interacted)) alignTarget('instant');
+    });
+    const resize = new ResizeObserver(() => {
+      if (adjustmentJumpFollowsResize(false, interacted)) alignTarget('instant');
+    });
+    for (const child of scroller.children) resize.observe(child);
+    resize.observe(targetEl);
+    const stop = () => {
+      interacted = true;
+      cancelAnimationFrame(frame);
+      clearTimeout(timer);
+      resize.disconnect();
+      for (const e of events) scroller.removeEventListener(e, stop);
+    };
+    for (const e of events) scroller.addEventListener(e, stop, { passive: true });
+    const timer = setTimeout(stop, 2500);
+    return stop;
+  }, [hasBoard, pendingJump, id]);
+
+  // Opened from an inbox `ledger-review` item (#/task/<id>/pending/ledger/<entryId>, or re-clicked while already there):
+  // scroll to and highlight the pending working-state ledger entry inside For me to handle.
+  const openedWithPendingLedger = useRef(Boolean(pendingLedgerId));
+  useEffect(() => {
+    if (!pendingLedgerId) return;
+    openedWithPendingLedger.current = true;
+    focusPendingLedger(pendingLedgerId);
+    if (boardLoaded.current) {
+      void load();
+      void loadLedger();
+    }
+  }, [pendingLedgerId, load, loadLedger, focusPendingLedger]);
+  useEffect(() => {
+    const onOpen = (e: Event) => {
+      const detail = (e as CustomEvent<{ groupId?: string; entryId?: string }>).detail;
+      if (!detail || (detail.groupId && detail.groupId !== id) || !detail.entryId) return;
+      focusPendingLedger(detail.entryId);
+      void load();
+      void loadLedger();
+    };
+    window.addEventListener(OPEN_PENDING_LEDGER, onOpen);
+    return () => window.removeEventListener(OPEN_PENDING_LEDGER, onOpen);
+  }, [id, load, loadLedger, focusPendingLedger]);
+  useEffect(() => {
+    if (!hasBoard || !ledgerLoaded || !pendingLedgerJump || pendingLedgerJump.token <= jumpedLedgerToken.current) return;
+    const scroller = pageRef.current;
+    if (!scroller) return;
+    const targetEl =
+      document.getElementById(`${id}-pending-ledger-${pendingLedgerJump.entryId}`) ?? document.getElementById(`${id}-pending`);
+    if (!targetEl) return;
+    jumpedLedgerToken.current = pendingLedgerJump.token;
+    const fromRoute = openedWithPendingLedger.current;
+    openedWithPendingLedger.current = false;
+    const alignTarget = (behavior: ScrollBehavior) => {
+      const currentEl =
+        document.getElementById(`${id}-pending-ledger-${pendingLedgerJump.entryId}`) ?? document.getElementById(`${id}-pending`);
+      if (!currentEl) return;
+      const cs = getComputedStyle(scroller);
+      const viewHeight =
+        scroller.clientHeight -
+        parseScrollEdge(cs.scrollPaddingTop, scroller.clientHeight, false) -
+        parseScrollEdge(cs.scrollPaddingBottom, scroller.clientHeight, false);
+      const block = adjustmentJumpAlign(currentEl.getBoundingClientRect().height, viewHeight);
+      scrollInContainer(currentEl, { block, behavior, container: scroller });
+    };
+    const reduced = prefersReducedMotion();
+    const immediate = fromRoute || reduced;
+    alignTarget(immediate ? 'instant' : 'smooth');
+    document.getElementById(`${id}-pending`)?.focus({ preventScroll: true });
+    clearTimeout(ledgerHighlightTimer.current);
+    ledgerHighlightTimer.current = setTimeout(() => setHighlightedLedgerId(undefined), 4000);
+    if (!immediate) return;
+    let interacted = false;
+    const events = ['wheel', 'touchstart', 'pointerdown', 'keydown'] as const;
+    const frame = requestAnimationFrame(() => {
+      if (adjustmentJumpFollowsResize(false, interacted)) alignTarget('instant');
+    });
+    const resize = new ResizeObserver(() => {
+      if (adjustmentJumpFollowsResize(false, interacted)) alignTarget('instant');
+    });
+    for (const child of scroller.children) resize.observe(child);
+    resize.observe(targetEl);
+    const stop = () => {
+      interacted = true;
+      cancelAnimationFrame(frame);
+      clearTimeout(timer);
+      resize.disconnect();
+      for (const e of events) scroller.removeEventListener(e, stop);
+    };
+    for (const e of events) scroller.addEventListener(e, stop, { passive: true });
+    const timer = setTimeout(stop, 2500);
+    return stop;
+  }, [hasBoard, ledgerLoaded, pendingLedgerJump, id]);
 
   // On a phone the page keeps a band of its colour at its top as it scrolls, under the menu button
   // (design 10.8), so that nothing passes beneath the button: a hairline under it once the page has
   // scrolled, and the task's name in it once the title has gone under it.
-  const pageRef = useRef<HTMLDivElement>(null);
   const bandRef = useRef<HTMLDivElement>(null);
   const titleRef = useRef<HTMLHeadingElement>(null);
   const planBannerRef = useRef<HTMLDivElement>(null);
@@ -424,19 +888,26 @@ export function TaskBoard({ id, conversations, seen, section, adjustments, onCha
     setError(k.plan.editLost);
   }, [planKey, k]);
 
-  /** Runs a change, shows its error, and loads the board again; resolves with whether the change was made. */
-  const act = async (change: () => Promise<unknown>): Promise<boolean> => {
-    setError('');
-    let done = true;
+  /** Runs a change, shows its error (unless `silentError` is set), and loads the board again; resolves with `{ ok, error }`. */
+  const actResult = async (
+    change: () => Promise<unknown>,
+    opts?: { silentError?: boolean },
+  ): Promise<{ ok: true } | { ok: false; error?: string }> => {
+    if (!opts?.silentError) setError('');
+    let result: { ok: true } | { ok: false; error?: string } = { ok: true };
     try {
       await change();
     } catch (e) {
-      setError(k.failed((e as Error).message));
-      done = false;
+      const msg = (e as Error).message;
+      if (!opts?.silentError) setError(k.failed(msg));
+      result = { ok: false, error: msg };
     }
-    await Promise.all([load(), done ? onChanged?.() : undefined]);
-    return done;
+    await Promise.all([load(), result.ok ? onChanged?.() : undefined]);
+    return result;
   };
+
+  /** Runs a change, shows its error, and loads the board again; resolves with whether the change was made. */
+  const act = async (change: () => Promise<unknown>): Promise<boolean> => (await actResult(change)).ok;
 
   if (board === undefined) return <Loading page />;
   if (board === null) {
@@ -488,16 +959,137 @@ export function TaskBoard({ id, conversations, seen, section, adjustments, onCha
   const titleOf = (threadId: string | undefined) =>
     threadId ? (conversations.find((c) => c.id === threadId)?.title ?? purposes.get(threadId)?.title) : undefined;
 
+  const progressSummary = projectProgress(board, threads);
+  const decisions = decisionThreads(threads);
+  const openingFailed = board.threads.filter((th) => Boolean(th.held && th.openingError));
+  const stalledBlockers = board.threads.filter((th) => Boolean(th.stalled));
+  const blockedCards = board.cards.filter((c) => c.status === 'blocked').length;
+  const hasTrouble = blockedCards > 0 || stalledBlockers.length > 0 || openingFailed.length > 0 || decisions.length > 0;
+  const askScenario = projectAskScenario(progressSummary.phase, hasTrouble, progressSummary.percent === 100);
+  const askStarters = projectAskStarters(askScenario, k.askProject);
+  const showDiagnose = projectAskShowsDiagnose(progressSummary.phase, hasTrouble);
+  const askOverview = summarizeProjectAsks(board.messages, askSeenAt, askPanel.open ? askPanel.askId : null, board.asks);
+
+  /** Starts a read-only Ask-the-Project question and auto-opens the right-hand side panel on success. */
+  const startProjectAsk = async (
+    question: string,
+    attachments?: AttachmentUpload[],
+    opts?: { silentError?: boolean; entry?: ProjectAskEntryKind },
+  ): Promise<{ ok: true } | { ok: false; error?: string }> => {
+    const session = projectSessionRef.current;
+    const intent = panelIntentRef.current;
+    // Verified invariant: every Ask-the-Project entry point is read-only and never wakes tasks.
+    void projectAskEntryWakesTask(opts?.entry ?? 'quick-bar');
+    let startedRes: { thread: ProjectAskThread } | undefined;
+    const res = await actResult(async () => {
+      startedRes = await api.askProject(id, question, undefined, attachments);
+    }, opts);
+    const stillActive = session === projectSessionRef.current && intent === panelIntentRef.current;
+    const autoOpen = resolveAutoOpenProjectAsk('ask-lead', startedRes, stillActive, currentGroupIdRef.current);
+    if (res.ok && autoOpen) openAsk(autoOpen.id, autoOpen);
+    return res;
+  };
+
+  const submitQuickAsk = async (
+    question: string,
+    opts?: { silentError?: boolean; entry?: ProjectAskEntryKind },
+  ): Promise<{ ok: true } | { ok: false; error?: string }> => {
+    if (quickAskBusyRef.current) return { ok: false };
+    const session = projectSessionRef.current;
+    quickAskBusyRef.current = true;
+    setQuickAskBusy(true);
+    try {
+      return await startProjectAsk(question, undefined, opts);
+    } finally {
+      if (session === projectSessionRef.current) {
+        quickAskBusyRef.current = false;
+        setQuickAskBusy(false);
+      }
+    }
+  };
+
+  const askHeaderTitle =
+    askOverview.buttonStatus === 'streaming'
+      ? k.askProject.headerBtnStreaming
+      : askOverview.buttonStatus === 'unread-done'
+        ? k.askProject.headerBtnUnread
+        : askOverview.buttonStatus === 'unread-error'
+          ? k.askProject.headerBtnError
+          : k.askProject.headerBtnTitle;
+
+  const toggleAskPanel = () => {
+    if (askPanel.open) {
+      closeAsk();
+      return;
+    }
+    openAsk(askOverview.headerTargetId);
+  };
+
+  const sidePanelOpen = askPanel.open || Boolean(appPreview && board.root);
   return (
     <>
       <div
         ref={pageRef}
-        className={`page scroll task-page${hasPinnedBanner ? ' has-plan-banner' : ''}${appPreview && board.root ? ' previewing' : ''}`}
+        className={`page scroll task-page${hasPinnedBanner ? ' has-plan-banner' : ''}${band === 'named' ? ' band-named' : ''}${sidePanelOpen ? ' previewing' : ''}`}
         style={previewWidth === undefined ? undefined : { ['--preview-width' as string]: `${previewWidth}px` }}
       >
-        {/* The same name as the title, for the eye only (the title is the heading). */}
-        <div ref={bandRef} className={`task-band ${band}`} aria-hidden="true">
-          <span className="task-band-name">{board.name}</span>
+        {/* Sticky top bar: shows the project icon + name (visual only, title is h1) plus pinned Ask lead, Files, and Project settings once scrolled past the header. */}
+        <div ref={bandRef} className={`task-band ${band}`}>
+          <div className="task-band-inner">
+            <span className="task-band-title" aria-hidden="true">
+              <span className="task-band-icon">
+                <BoardIcon size={15} />
+              </span>
+              <span className="task-band-name">{board.name}</span>
+            </span>
+            {band === 'named' && (
+              <div className="task-band-actions">
+                <button
+                  type="button"
+                  className={`ghost small-button task-ask-lead-btn${askPanel.open ? ' active' : ''}${askOverview.buttonStatus === 'unread-done' || askOverview.buttonStatus === 'unread-error' ? ' unread' : ''}`}
+                  aria-expanded={askPanel.open}
+                  aria-label={
+                    askOverview.buttonStatus !== 'idle' ? `${k.askProject.headerBtn} · ${askHeaderTitle}` : k.askProject.headerBtn
+                  }
+                  title={askHeaderTitle}
+                  onClick={toggleAskPanel}
+                >
+                  {askOverview.buttonStatus === 'streaming' ? <LogoSpinner size={14} /> : <SparkleIcon size={14} />}
+                  <span className="task-band-btn-label">{k.askProject.headerBtn}</span>
+                  {(askOverview.buttonStatus === 'unread-done' || askOverview.buttonStatus === 'unread-error') && (
+                    <span
+                      className={`status-dot ${askOverview.buttonStatus === 'unread-error' ? 'error' : 'unread'} task-ask-btn-dot`}
+                      aria-hidden="true"
+                    />
+                  )}
+                </button>
+                {board.root && (
+                  <button
+                    type="button"
+                    className="ghost small-button task-files"
+                    onClick={() => setFiles(true)}
+                    aria-label={k.filesTitle(board.name)}
+                    title={k.filesTitle(board.name)}
+                  >
+                    <FolderIcon size={14} />
+                    <span className="task-band-btn-label">{k.files}</span>
+                  </button>
+                )}
+                <button
+                  ref={bandAdjustButton}
+                  type="button"
+                  className="ghost small-button task-adjust"
+                  onClick={() => setAdjustingFor(id)}
+                  aria-haspopup="dialog"
+                  aria-label={k.settings.open}
+                  title={k.settings.open}
+                >
+                  <SlidersIcon size={14} />
+                  <span className="task-band-btn-label">{k.settings.open}</span>
+                </button>
+              </div>
+            )}
+          </div>
         </div>
         <div className="page-inner task-board">
           {hasPinnedBanner && (
@@ -524,7 +1116,24 @@ export function TaskBoard({ id, conversations, seen, section, adjustments, onCha
               <span className="task-kicker">
                 <BoardIcon size={14} /> {k.label}
               </span>
-              <div className="task-head-actions">
+              <div className="task-head-actions" aria-hidden={band === 'named' || undefined} inert={band === 'named' || undefined}>
+                <button
+                  type="button"
+                  className={`ghost small-button task-ask-lead-btn${askPanel.open ? ' active' : ''}${askOverview.buttonStatus === 'unread-done' || askOverview.buttonStatus === 'unread-error' ? ' unread' : ''}`}
+                  aria-expanded={askPanel.open}
+                  title={askHeaderTitle}
+                  onClick={toggleAskPanel}
+                >
+                  {askOverview.buttonStatus === 'streaming' ? <LogoSpinner size={14} /> : <SparkleIcon size={14} />}
+                  <span>{k.askProject.headerBtn}</span>
+                  {(askOverview.buttonStatus === 'unread-done' || askOverview.buttonStatus === 'unread-error') && (
+                    <span
+                      className={`status-dot ${askOverview.buttonStatus === 'unread-error' ? 'error' : 'unread'} task-ask-btn-dot`}
+                      aria-hidden="true"
+                    />
+                  )}
+                  {askOverview.buttonStatus !== 'idle' && <span className="visually-hidden"> · {askHeaderTitle}</span>}
+                </button>
                 {/* The whole project's files, every chat's folder in it (only read here). */}
                 {board.root && (
                   <button
@@ -532,8 +1141,9 @@ export function TaskBoard({ id, conversations, seen, section, adjustments, onCha
                     className="ghost small-button task-files"
                     onClick={() => setFiles(true)}
                     aria-label={k.filesTitle(board.name)}
+                    title={k.filesTitle(board.name)}
                   >
-                    <FolderIcon size={14} /> {k.files}
+                    <FolderIcon size={14} /> <span className="ellipsis">{k.files}</span>
                   </button>
                 )}
                 {/* Its name, goal, default permission, how it starts and its task review, in a drawer as a chat's team settings. */}
@@ -543,8 +1153,9 @@ export function TaskBoard({ id, conversations, seen, section, adjustments, onCha
                   className="ghost small-button task-adjust"
                   onClick={() => setAdjustingFor(id)}
                   aria-haspopup="dialog"
+                  title={k.settings.open}
                 >
-                  <SlidersIcon size={14} /> {k.settings.open}
+                  <SlidersIcon size={14} /> <span className="ellipsis">{k.settings.open}</span>
                 </button>
               </div>
             </div>
@@ -553,10 +1164,7 @@ export function TaskBoard({ id, conversations, seen, section, adjustments, onCha
                 {board.name}
               </h1>
             </div>
-            <p className={board.goal ? 'task-goal task-goal-text' : 'task-goal task-goal-text muted'}>
-              <span className="task-goal-label">{k.goal}</span>
-              {board.goal || k.noGoal}
-            </p>
+            <ProjectGoal groupId={id} goal={board.goal} />
             <dl className="project-dates">
               <div>
                 <dt>{k.projectCreated}</dt>
@@ -656,7 +1264,26 @@ export function TaskBoard({ id, conversations, seen, section, adjustments, onCha
                 </>
               )}
             </p>
-            <ProjectProgress board={board} threads={threads} />
+            <ProjectProgress
+              board={board}
+              threads={threads}
+              showDiagnose={showDiagnose}
+              diagnoseBusy={quickAskBusy}
+              onDiagnose={() =>
+                void submitQuickAsk(
+                  buildProjectDiagnosePrompt(
+                    {
+                      blockedCards,
+                      stalledTasks: stalledBlockers.map((th) => th.title),
+                      failedTasks: openingFailed.map((th) => th.title),
+                      attentionTasks: decisions.length,
+                    },
+                    k.askProject,
+                  ),
+                  { entry: 'diagnose' },
+                )
+              }
+            />
             <ProjectAutomations automations={board.automations} />
           </header>
           {files && board.root && (
@@ -666,6 +1293,7 @@ export function TaskBoard({ id, conversations, seen, section, adjustments, onCha
                 onClose={() => setFiles(false)}
                 onPreview={(target) => {
                   setFiles(false);
+                  closeAsk();
                   setAppPreview(target);
                 }}
               />
@@ -677,7 +1305,7 @@ export function TaskBoard({ id, conversations, seen, section, adjustments, onCha
               board={board}
               onClose={() => {
                 setAdjustingFor(null);
-                adjustButton.current?.focus();
+                requestAnimationFrame(() => (bandAdjustButton.current ?? adjustButton.current)?.focus({ preventScroll: true }));
               }}
               onDone={() => void Promise.all([load(), onChanged?.()])}
             />
@@ -692,15 +1320,32 @@ export function TaskBoard({ id, conversations, seen, section, adjustments, onCha
             heading={`${id}-pending`}
             adjustments={board.adjustmentPlan}
             onReviewAdjustments={openAdjustments}
-            decisions={decisionThreads(threads)}
-            openingFailed={board.threads.filter((th) => Boolean(th.held && th.openingError))}
-            stalledBlockers={board.threads.filter((th) => Boolean(th.stalled))}
+            decisions={decisions}
+            openingFailed={openingFailed}
+            stalledBlockers={stalledBlockers}
             scheduleProposals={board.scheduleProposals}
+            pendingLedger={ledger.filter((e) => e.state === 'pending')}
+            highlightedLedgerId={highlightedLedgerId}
             waiting={board.waiting}
             messages={board.pendingForUser}
+            targetSeq={pendingJump?.seq}
+            jumpToken={pendingJump?.token}
+            highlightedSeq={highlightedPendingSeq}
             threads={board.threads}
             formatTime={cardTime.format}
             onHandle={(messageId) => act(() => api.handleTaskMessage(board.groupId, messageId))}
+            onApproveLedger={(entryId) =>
+              act(async () => {
+                const res = await api.updateProjectLedger(id, entryId, { state: 'active' });
+                applyLedger(res.entries);
+              })
+            }
+            onDeleteLedger={(entryId) =>
+              act(async () => {
+                const res = await api.deleteProjectLedger(id, entryId);
+                applyLedger(res.entries);
+              })
+            }
             onReadNow={(convId) => act(() => api.readTaskMessages(id, convId))}
             onApprove={(convId) => act(() => api.approveTask(convId))}
             onShare={(convId) =>
@@ -710,11 +1355,46 @@ export function TaskBoard({ id, conversations, seen, section, adjustments, onCha
               })
             }
             onStartNow={(convId) => act(() => api.openTaskNow(convId))}
+            onPrioritize={(count) => void submitQuickAsk(buildProjectPrioritizePrompt(count, k.askProject), { entry: 'prioritize' })}
+            prioritizing={quickAskBusy}
           />
+
+          {board.clarificationPending && !board.plan && (
+            <div className="discovery-bar task-clarify-banner" role="region" aria-label={k.discovery.barLabel}>
+              <div className="discovery-bar-copy">
+                <strong className="discovery-bar-heading">{k.discovery.boardPendingTitle}</strong>
+                <span className="muted small">{k.discovery.boardPendingHint}</span>
+              </div>
+              <div className="discovery-bar-actions">
+                {(() => {
+                  const discoveryThread = board.threads.findLast((th) => th.role === 'discovery');
+                  return discoveryThread ? (
+                    <a className="primary small-button" href={hashFor({ page: 'chat', id: discoveryThread.id })}>
+                      {k.discovery.boardOpenChat}
+                    </a>
+                  ) : (
+                    <button
+                      type="button"
+                      className="primary small-button"
+                      onClick={() =>
+                        void act(async () => {
+                          const res = await api.startProjectClarification(id);
+                          navigate({ page: 'chat', id: res.conversationId });
+                        })
+                      }
+                    >
+                      {k.discovery.boardStartClarify}
+                    </button>
+                  );
+                })()}
+              </div>
+            </div>
+          )}
 
           {board.plan && !planWorking && (
             <PlanCard
               plan={board.plan}
+              clarificationPending={Boolean(board.clarificationPending)}
               onStart={(threads, version) => act(() => api.startProjectPlan(id, threads, version))}
               onPlan={(ask) => act(() => api.planProject(id, board.plan?.mode ?? 'review', ask))}
               onClarify={async () => {
@@ -776,39 +1456,142 @@ export function TaskBoard({ id, conversations, seen, section, adjustments, onCha
               id={id}
               visible={reviewOpen}
               plan={board.adjustmentPlan}
+              clarificationPending={Boolean(board.clarificationPending)}
               threads={board.threads}
               reload={async () => {
                 await Promise.all([load(), onChanged?.()]);
               }}
             />
-            {threads.length > 0 && (
-              <div className="segmented task-views" role="radiogroup" aria-label={k.views}>
-                {(['map', 'list'] as const).map((v) => (
-                  <button
-                    key={v}
-                    type="button"
-                    role="radio"
-                    aria-checked={view === v}
-                    className={view === v ? 'on' : ''}
-                    onClick={() => setView(v)}
-                  >
-                    {v === 'map' ? k.viewMap : k.viewList}
-                  </button>
+            {(() => {
+              const viewSwitch = threads.length > 0 && (
+                <div className="segmented task-views" role="radiogroup" aria-label={k.views}>
+                  {(['map', 'list'] as const).map((v) => (
+                    <button
+                      key={v}
+                      type="button"
+                      role="radio"
+                      aria-checked={view === v}
+                      className={view === v ? 'on' : ''}
+                      onClick={() => setView(v)}
+                    >
+                      {v === 'map' ? k.viewMap : k.viewList}
+                    </button>
+                  ))}
+                </div>
+              );
+              return threads.length && view === 'map' ? (
+                <TaskMap
+                  name={board.name}
+                  threads={threads}
+                  board={board}
+                  seen={seen}
+                  viewSwitch={viewSwitch}
+                  renderTask={(c: ConversationSummary, onJumpCard: () => void) => row(c, true, onJumpCard)}
+                />
+              ) : threads.length ? (
+                <>
+                  {viewSwitch}
+                  <ul className="task-threads">{threads.map((c) => row(c))}</ul>
+                </>
+              ) : (
+                <p className="task-empty">{k.noThreads}</p>
+              );
+            })()}
+          </section>
+
+          <section className="task-section project-ledger-section" aria-labelledby={`${id}-ledger`}>
+            <div className="task-section-head">
+              <h2 id={`${id}-ledger`} tabIndex={-1}>
+                {t.longTerm.ledgerTitle}
+              </h2>
+            </div>
+            <p className="muted small">{t.longTerm.ledgerHint}</p>
+            <div className="project-ledger-add">
+              <select
+                aria-label={t.longTerm.ledgerTitle}
+                value={ledgerCat}
+                onChange={(e) => setLedgerCat(e.target.value as LedgerCategory)}
+              >
+                {LEDGER_CATEGORIES.map((cat) => (
+                  <option key={cat} value={cat}>
+                    {t.longTerm.ledgerCategories[cat]}
+                  </option>
                 ))}
-              </div>
-            )}
-            {threads.length && view === 'map' ? (
-              <TaskMap
-                name={board.name}
-                threads={threads}
-                board={board}
-                seen={seen}
-                renderTask={(c: ConversationSummary, onJumpCard: () => void) => row(c, true, onJumpCard)}
+              </select>
+              <input
+                type="text"
+                value={ledgerText}
+                placeholder={t.longTerm.ledgerAddPlaceholder}
+                onChange={(e) => setLedgerText(e.target.value)}
               />
-            ) : threads.length ? (
-              <ul className="task-threads">{threads.map((c) => row(c))}</ul>
+              <button
+                type="button"
+                className="primary small-button"
+                disabled={ledgerBusy || !ledgerText.trim()}
+                onClick={async () => {
+                  setLedgerBusy(true);
+                  try {
+                    const res = await api.addProjectLedger(id, { category: ledgerCat, text: ledgerText.trim() });
+                    applyLedger(res.entries);
+                    setLedgerText('');
+                  } finally {
+                    setLedgerBusy(false);
+                  }
+                }}
+              >
+                {t.longTerm.ledgerAdd}
+              </button>
+            </div>
+            {ledger.length === 0 ? (
+              <p className="muted small">{t.longTerm.ledgerEmpty}</p>
             ) : (
-              <p className="task-empty">{k.noThreads}</p>
+              <ul className="project-ledger-list">
+                {ledger.map((entry) => (
+                  <li key={entry.id} className={`project-ledger-item project-ledger-${entry.state}`}>
+                    <span className={`ledger-cat-badge ledger-cat-${entry.category}`}>{t.longTerm.ledgerCategories[entry.category]}</span>
+                    {entry.state === 'pending' && <span className="ledger-pending-badge">{t.longTerm.ledgerPending}</span>}
+                    <span className="project-ledger-text">{entry.text}</span>
+                    <div className="button-row">
+                      {entry.state === 'pending' && (
+                        <button
+                          type="button"
+                          className="primary small-button"
+                          disabled={ledgerBusy}
+                          onClick={async () => {
+                            setLedgerBusy(true);
+                            try {
+                              const res = await api.updateProjectLedger(id, entry.id, { state: 'active' });
+                              applyLedger(res.entries);
+                              await onChanged?.();
+                            } finally {
+                              setLedgerBusy(false);
+                            }
+                          }}
+                        >
+                          {t.longTerm.ledgerApprove}
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        className="ghost small-button"
+                        disabled={ledgerBusy}
+                        onClick={async () => {
+                          setLedgerBusy(true);
+                          try {
+                            const res = await api.deleteProjectLedger(id, entry.id);
+                            applyLedger(res.entries);
+                            await onChanged?.();
+                          } finally {
+                            setLedgerBusy(false);
+                          }
+                        }}
+                      >
+                        {t.longTerm.delete}
+                      </button>
+                    </div>
+                  </li>
+                ))}
+              </ul>
             )}
           </section>
 
@@ -856,11 +1639,74 @@ export function TaskBoard({ id, conversations, seen, section, adjustments, onCha
             </CardBrowser>
           </section>
 
-          <ProjectMessages key={board.groupId} id={board.groupId} recent={board.messages} pending={board.pendingForUser} titleOf={titleOf}>
-            <MessageComposer threads={board.threads} onSend={(text, to) => act(() => api.sendTaskMessage(id, text, to))} />
+          <ProjectMessages
+            key={board.groupId}
+            id={board.groupId}
+            recent={board.messages}
+            pending={board.pendingForUser}
+            updatedAt={board.updatedAt}
+            titleOf={titleOf}
+            openAskId={askPanel.open ? askPanel.askId : null}
+            onOpenAsk={(askId) => openAsk(askId)}
+            jumpMessage={jumpMessage}
+          >
+            <MessageComposer
+              projectId={board.groupId}
+              threads={board.threads.filter((th) => th.role !== 'discovery')}
+              anyTaskActive={threads.some(
+                (c) => (purposes.get(c.id)?.role ?? c.taskRole) !== 'discovery' && (c.running || c.hasQueuedMessages),
+              )}
+              onSend={(text, to) => act(() => api.sendTaskMessage(id, text, to))}
+              onAsk={(question, attachments) => startProjectAsk(question, attachments, { entry: 'composer-ask' }).then((r) => r.ok)}
+            />
           </ProjectMessages>
         </div>
-        {appPreview && board.root && (
+        {askPanel.open ? (
+          <ProjectAskPanel
+            groupId={id}
+            projectName={board.name}
+            askId={askPanel.askId}
+            initialThread={openAskSeed}
+            askThreads={askOverview.threads}
+            starters={askStarters}
+            threads={board.threads}
+            adjustmentPlan={board.adjustmentPlan}
+            clarificationPending={Boolean(board.clarificationPending)}
+            routedKeys={routedAskKeys}
+            onMarkRouted={(key) =>
+              setRoutedAskKeys((prev) => {
+                const next = new Set(prev);
+                next.add(key);
+                return next;
+              })
+            }
+            onRoute={(task) => actResult(() => api.sendTaskMessage(id, task.followUp, task.threadId))}
+            requestedAdjustmentKeys={requestedAdjustmentKeys}
+            onMarkAdjustmentRequested={(key) =>
+              setRequestedAdjustmentKeys((prev) => {
+                const next = new Set(prev);
+                next.add(key);
+                return next;
+              })
+            }
+            onRequestAdjustment={async (request) => {
+              const res = await actResult(() => api.reviewProject(id, board.adjustmentPlan?.version ?? null, request));
+              if (res.ok) openAdjustments();
+              return res;
+            }}
+            onSelectAsk={(nextId) => openAsk(nextId)}
+            onCreatedAsk={(created) => openAsk(created.id, created)}
+            onDeletedAsk={(deletedId) => {
+              const nextRemaining = askOverview.threads.find((th) => th.threadId !== deletedId);
+              openAsk(nextRemaining ? nextRemaining.threadId : null);
+            }}
+            onMarkSeen={markAskSeen}
+            onJumpMessage={(messageId) => setJumpMessage((was) => ({ id: messageId, seq: (was?.seq ?? 0) + 1 }))}
+            onUpdated={load}
+            onResize={resizePreview}
+            onClose={closeAsk}
+          />
+        ) : appPreview && board.root ? (
           <Deferred onClose={() => setAppPreview(null)}>
             <AppPreview
               key={JSON.stringify(appPreview.request)}
@@ -870,9 +1716,14 @@ export function TaskBoard({ id, conversations, seen, section, adjustments, onCha
               onClose={() => setAppPreview(null)}
             />
           </Deferred>
-        )}
+        ) : null}
       </div>
-      <ProjectSectionNav id={id} page={pageRef} start={section} />
+      <ProjectSectionNav
+        id={id}
+        page={pageRef}
+        start={pendingSeq !== undefined || pendingLedgerId !== undefined ? undefined : section}
+        suppressOverviewReset={Boolean(adjustments || pendingSeq !== undefined || pendingLedgerId !== undefined)}
+      />
       {viewingBriefId && (
         <ProjectBriefViewerDialog groupId={id} groupName={board.name} fileId={viewingBriefId} onClose={() => setViewingBriefId(null)} />
       )}
@@ -947,6 +1798,7 @@ function AdjustmentWorkingBanner({ plan, onDismiss }: { plan: NonNullable<Board[
  */
 function PlanCard({
   plan,
+  clarificationPending = false,
   projectTitles,
   onStart,
   onPlan,
@@ -956,6 +1808,8 @@ function PlanCard({
   onEditing,
 }: {
   plan: ProjectPlan;
+  /** True while requirements clarification awaits the user's answer to the lead member before planning tasks. */
+  clarificationPending?: boolean;
   /** The project's tasks' titles, which a planned chat renamed may not take. */
   projectTitles: readonly string[];
   onStart: (threads: PlannedThread[], version: string) => Promise<boolean>;
@@ -1020,7 +1874,7 @@ function PlanCard({
       <button
         type="button"
         className="ghost small-button"
-        disabled={busy}
+        disabled={busy || clarificationPending}
         onClick={() => replace(() => onPlan(ask.trim()).then((ok) => (setAsk(''), ok)))}
       >
         {k.again}
@@ -1035,6 +1889,7 @@ function PlanCard({
           {k.failed(plan.error ?? '')}
         </p>
         {again}
+        {clarificationPending && <p className="muted small task-plan-note">{t.taskGroup.discovery.planBlockedByClarify}</p>}
         <div className="task-plan-actions">
           <button type="button" className="ghost" disabled={busy} onClick={() => replace(onDismiss)}>
             {k.dismiss}
@@ -1149,6 +2004,7 @@ function PlanCard({
       {again}
       {/* What starts is the plan as saved: a chat still being changed would start as it was. */}
       {editing.size > 0 && <p className="muted small task-plan-note">{k.finishEditing}</p>}
+      {clarificationPending && <p className="muted small task-plan-note">{t.taskGroup.discovery.planBlockedByClarify}</p>}
       <div className="task-plan-actions">
         <button type="button" className="ghost" disabled={busy} onClick={() => replace(onDismiss)}>
           {k.dismiss}
@@ -1161,7 +2017,7 @@ function PlanCard({
         <button
           type="button"
           className="primary"
-          disabled={busy || !kept.length || editing.size > 0}
+          disabled={busy || !kept.length || editing.size > 0 || (clarificationPending && !plan.retryStart)}
           onClick={() => run(() => onStart(kept, plan.version ?? String(plan.at)))}
         >
           {plan.retryStart ? t.dialogs.retry : k.start(kept.length)}
@@ -1997,41 +2853,151 @@ function CardItem({
   );
 }
 
-/** Send a message to one task or all the tasks in this project. */
-function MessageComposer({ threads, onSend }: { threads: TaskThread[]; onSend: (text: string, to?: string) => Promise<boolean> }) {
+/** Send a message to the lead member (Ask the project, default), all tasks, or one specific task. */
+function MessageComposer({
+  projectId,
+  threads,
+  anyTaskActive,
+  onSend,
+  onAsk,
+}: {
+  projectId: string;
+  threads: TaskThread[];
+  anyTaskActive: boolean;
+  onSend: (text: string, to?: string) => Promise<boolean>;
+  onAsk: (question: string, attachments?: AttachmentUpload[]) => Promise<boolean>;
+}) {
   const { t } = useI18n();
   const k = t.taskGroup;
   const [text, setText] = useState('');
-  const [to, setTo] = useState('');
+  const [files, setFiles] = useState<PendingFile[]>([]);
+  const [notice, setNotice] = useState('');
+  const [pickedTo, setPickedTo] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const field = useId();
-  if (!threads.length) return <p className="muted small task-composer-empty">{k.noRecipients}</p>;
-  const recipientGone = Boolean(to && !threads.some((thread) => thread.id === to));
+  const inputRef = useRef<HTMLTextAreaElement>(null);
+  const textRef = useRef(text);
+  textRef.current = text;
+  const busyRef = useRef(busy);
+  busyRef.current = busy;
+  const { addFiles, removeFile, onPaste, dragging, dropZone } = useMessageFiles(files, setFiles, setNotice);
+
+  useEffect(() => {
+    setPickedTo(null);
+    setText('');
+    setFiles([]);
+    setNotice('');
+  }, [projectId]);
+
+  const defaultTo = defaultProjectMessageTarget(threads.length > 0, anyTaskActive) === 'ask-lead' ? PROJECT_ASK_TARGET : '';
+  const to = pickedTo ?? defaultTo;
+  const targetKind = messageTargetKind(to);
+  const askMode = targetKind === 'ask-lead';
+  const maxChars = askMode ? PROJECT_ASK_LIMITS.questionChars : TASK_LIMITS.messageChars;
+  const toRef = useRef(to);
+  toRef.current = to;
+  const pickedToRef = useRef(pickedTo);
+  pickedToRef.current = pickedTo;
+  const maxCharsRef = useRef(maxChars);
+  maxCharsRef.current = maxChars;
+  useEffect(() => {
+    if (pickedTo === null && askMode && files.length > 0) setPickedTo(PROJECT_ASK_TARGET);
+  }, [pickedTo, askMode, files.length]);
+  const composerSessionRef = useRef(0);
+  useEffect(() => {
+    composerSessionRef.current += 1;
+    return () => {
+      composerSessionRef.current += 1;
+    };
+  }, [projectId]);
+  useEffect(() => {
+    if (!askMode) {
+      setFiles([]);
+      setNotice('');
+    }
+  }, [askMode]);
+  const insertVoice = (spoken: string) => {
+    if (busyRef.current) return;
+    const el = inputRef.current;
+    const from = el?.selectionStart ?? textRef.current.length;
+    const end = el?.selectionEnd ?? from;
+    const next = insertTranscript(textRef.current, from, end, spoken);
+    const bounded = next.text.slice(0, maxCharsRef.current);
+    if (pickedToRef.current === null && bounded.trim()) setPickedTo(toRef.current);
+    setText(bounded);
+    setNotice('');
+    requestAnimationFrame(() => {
+      el?.focus({ preventScroll: true });
+      const pos = Math.min(next.caret, bounded.length);
+      el?.setSelectionRange(pos, pos);
+    });
+  };
+  const recipientGone = Boolean(
+    (targetKind === 'named-task' && !threads.some((thread) => thread.id === to)) || (targetKind === 'all-tasks' && !threads.length),
+  );
+  const selectedThread = targetKind === 'named-task' ? threads.find((thread) => thread.id === to) : undefined;
+  const idleBroadcast = threads.length > 0 && composerShowsIdleBroadcastHint(targetKind, anyTaskActive);
+  const canSubmit = !busy && !recipientGone && (Boolean(text.trim()) || (askMode && files.length > 0));
+
   return (
     <form
-      className="task-composer"
+      className={`task-composer${askMode && dragging ? ' dragging' : ''}`}
+      {...(askMode ? dropZone : {})}
       onSubmit={(e) => {
         e.preventDefault();
         const value = text.trim();
-        if (!value || busy || recipientGone) return;
+        if (!canSubmit) return;
+        const submitSession = composerSessionRef.current;
         setBusy(true);
-        void onSend(value, to || undefined).then((sent) => {
-          setBusy(false);
-          if (sent) setText('');
-        });
+        setNotice('');
+        void (async () => {
+          try {
+            let sent: boolean;
+            if (askMode) {
+              const uploads = files.length ? await readUploads(files, t.composer.readFailed) : undefined;
+              if (composerSessionRef.current !== submitSession) return;
+              sent = await onAsk(value, uploads);
+            } else {
+              sent = await onSend(value, to || undefined);
+            }
+            if (composerSessionRef.current !== submitSession) return;
+            if (sent) {
+              setText('');
+              setFiles([]);
+              setNotice('');
+            }
+          } catch (err) {
+            if (composerSessionRef.current === submitSession) setNotice((err as Error).message);
+          } finally {
+            if (composerSessionRef.current === submitSession) setBusy(false);
+          }
+        })();
       }}
     >
       <div className="task-composer-to">
         <label htmlFor={`${field}-to`} className="small">
           {k.messageTo}
         </label>
-        <select id={`${field}-to`} disabled={busy} value={to} onChange={(e) => setTo(e.target.value)}>
+        <select
+          id={`${field}-to`}
+          disabled={busy}
+          value={to}
+          onChange={(e) => {
+            const next = e.target.value;
+            setPickedTo(next);
+            setNotice('');
+            if (messageTargetKind(next) !== 'ask-lead') {
+              setFiles([]);
+            }
+          }}
+        >
           {recipientGone && (
             <option value={to} disabled>
               {k.chooseRecipient}
             </option>
           )}
-          <option value="">{k.toAll}</option>
+          <option value={PROJECT_ASK_TARGET}>{k.askProject.option}</option>
+          {threads.length > 0 && <option value="">{k.toAll}</option>}
           {threads.map((c) => (
             <option key={c.id} value={c.id}>
               {c.title}
@@ -2039,19 +3005,66 @@ function MessageComposer({ threads, onSend }: { threads: TaskThread[]; onSend: (
           ))}
         </select>
       </div>
+      {askMode && <p className="task-composer-hint muted small">{k.askProject.hint}</p>}
+      {idleBroadcast && (
+        <p className="task-composer-hint warn small" role="status">
+          {k.askProject.idleBroadcastHint}
+        </p>
+      )}
+      {selectedThread && (
+        <p className="task-composer-hint muted small">
+          {selectedThread.purpose ? k.askProject.namedTaskHintWithPurpose(selectedThread.purpose) : k.askProject.namedTaskHint}
+        </p>
+      )}
+      {notice && (
+        <div className="error-line" role="alert">
+          <span>{notice}</span>
+          <button
+            type="button"
+            className="icon-button side-follow-up-alert-close"
+            onClick={() => setNotice('')}
+            aria-label={t.common.close}
+          >
+            <svg
+              width={14}
+              height={14}
+              viewBox="0 0 16 16"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.8"
+              strokeLinecap="round"
+              aria-hidden="true"
+            >
+              <path d="M4 4l8 8M12 4l-8 8" />
+            </svg>
+          </button>
+        </div>
+      )}
+      {askMode && <AttachmentTray files={files} removeFile={removeFile} />}
       <textarea
+        ref={inputRef}
         rows={2}
         value={text}
         disabled={busy}
-        maxLength={TASK_LIMITS.messageChars}
-        placeholder={k.messagePlaceholder}
-        aria-label={k.messagePlaceholder}
-        onChange={(e) => setText(e.target.value)}
+        maxLength={maxChars}
+        placeholder={askMode ? k.askProject.placeholder : k.messagePlaceholder}
+        aria-label={askMode ? k.askProject.placeholder : k.messagePlaceholder}
+        onPaste={askMode ? onPaste : undefined}
+        onChange={(e) => {
+          const next = e.target.value;
+          if (pickedTo === null && next.trim()) setPickedTo(to);
+          setText(next);
+          if (notice) setNotice('');
+        }}
       />
-      <div className="task-form-actions">
-        <button type="submit" className="primary" disabled={busy || recipientGone || !text.trim()}>
-          {k.send}
-        </button>
+      <div className={`task-form-actions${askMode ? ' task-composer-actions-ask' : ''}`}>
+        {askMode && <AttachmentPicker addFiles={addFiles} onNotice={setNotice} />}
+        <div className="task-composer-right">
+          <VoiceButton onText={insertVoice} onError={setNotice} />
+          <button type="submit" className="primary" disabled={!canSubmit}>
+            {askMode ? k.askProject.ask : k.send}
+          </button>
+        </div>
       </div>
     </form>
   );

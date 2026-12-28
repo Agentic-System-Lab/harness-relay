@@ -441,3 +441,65 @@ export function forgetsMadeGroup(err: unknown): boolean {
   const e = err as { status?: unknown; code?: unknown } | null;
   return e?.status === 404 && e.code === undefined;
 }
+
+/** Maximum number of visible lines for a project's goal on the project page before folding behind "Show full goal". */
+export const PROJECT_GOAL_FOLD_LINES = 5;
+
+/**
+ * Whether a rendered project goal exceeds `maxLines` lines (with a small subpixel rounding tolerance
+ * so an exact 5-line goal stays unfolded).
+ */
+export function projectGoalExceedsLines(scrollHeight: number, lineHeight: number, maxLines = PROJECT_GOAL_FOLD_LINES): boolean {
+  if (!(scrollHeight > 0 && lineHeight > 0 && maxLines > 0)) return false;
+  const limit = lineHeight * maxLines;
+  const tolerance = Math.max(2, lineHeight * 0.25);
+  return scrollHeight > limit + tolerance;
+}
+
+/** Whether the project goal on the project page is currently folded (`bend/projects.bend`: `project_goal_folds`). */
+export function projectGoalFolds(hasGoal: boolean, overflows: boolean, opened: boolean): boolean {
+  return hasGoal && overflows && !opened;
+}
+
+/** Whether the project goal shows its "Show full goal" / "Show less" toggle (`bend/projects.bend`: `project_goal_shows_toggle`). */
+export function projectGoalShowsToggle(hasGoal: boolean, overflows: boolean): boolean {
+  return hasGoal && overflows;
+}
+
+/**
+ * Vertical scroll alignment when jumping to the Project adjustments panel (`#<id>-adjustments`):
+ * center the panel in the visible scrollport whenever it fits across phone, tablet, and desktop,
+ * and fall back to `'start'` only when the panel itself is taller than the available scrollport
+ * (or dimensions are non-positive) so its heading and primary controls are never clipped above the top edge.
+ * Mirrors `adjustment_jump_align` in `bend/projects.bend`.
+ */
+export function adjustmentJumpAlign(panelHeight: number, viewHeight: number): 'center' | 'start' {
+  return panelHeight > 0 && viewHeight > 0 && panelHeight <= viewHeight ? 'center' : 'start';
+}
+
+/**
+ * Whether an initial adjustments-route jump should keep re-centering the panel on async layout shifts
+ * (`ResizeObserver`): only while the panel stays visible and the user has not yet scrolled, touched,
+ * clicked, or pressed a key. Mirrors `adjustment_jump_follows_resize` in `bend/projects.bend`.
+ */
+export function adjustmentJumpFollowsResize(panelHidden: boolean, userInteracted: boolean): boolean {
+  return !panelHidden && !userInteracted;
+}
+
+/**
+ * Whether `PendingProjectMessages` shows every pending `to-user` message instead of the first `previewCount`:
+ * true when the user clicked Show more, or when a deep-linked `targetSeq` sits beyond the preview slice so
+ * jumping from the notification inbox always reveals and highlights the targeted item.
+ * Mirrors `pending_messages_expanded` in `bend/projects.bend`.
+ */
+export function pendingMessagesExpanded(
+  messages: readonly { seq: number }[],
+  targetSeq: number | undefined,
+  userExpanded: boolean,
+  previewCount = 3,
+): boolean {
+  if (userExpanded) return true;
+  if (targetSeq === undefined) return false;
+  const idx = messages.findIndex((m) => m.seq === targetSeq);
+  return idx >= previewCount;
+}

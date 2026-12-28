@@ -20,7 +20,6 @@ import { useI18n } from '../i18n';
 import { useLimits } from '../limits';
 import { settingsHref } from '../route';
 import { leadLabel } from '../util';
-import { folderName } from '../memory';
 import { readUploads, type PendingFile } from './MessageFiles';
 import { TaskInput } from './TaskInput';
 import { CreationPage } from './CreationPage';
@@ -286,7 +285,7 @@ export function NewChat({
           <span className="muted small" title={cwdsOf(team.settings).join('\n')}>
             {[
               t.permissions[permissionLevel(team.settings)].label,
-              ...cwdsOf(team.settings).map(folderName),
+              ...cwdsOf(team.settings),
               team.settings.autoConfirm ? t.newChat.startImmediately : t.newChat.waitForMe,
               team.settings.leadReview ? t.team.leadReviewLine.on : t.team.leadReviewLine.off,
               ...(budgetSummary ? [budgetSummary] : []),

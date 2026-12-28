@@ -214,4 +214,93 @@ describe('apps that can be selected in a new draft', () => {
     expect((await read('edit', 'slack')).slack).toBe('ready');
     expect(hosted).not.toHaveBeenCalled();
   });
+
+  it('treats custom ACP harnesses as full-access-only for Relay gateway tools and sandbox-gated for remote MCP apps', async () => {
+    const customProvider = 'acp:qwen-code' as const;
+    settings.customAcp.save({
+      id: 'qwen-code',
+      name: 'Qwen Code',
+      bin: process.execPath,
+      args: [],
+      authMode: 'own',
+      probe: {
+        verdict: 'pass',
+        checkedAt: Date.now(),
+        checks: [],
+        capabilities: {
+          sessionResume: true,
+          loadSession: false,
+          mcpHttp: true,
+          imagePrompt: false,
+          sandboxOk: true,
+          modes: [],
+          models: [],
+          efforts: [],
+          modelVia: 'none',
+        },
+      },
+      warningsAcknowledged: false,
+      createdAt: Date.now(),
+      updatedAt: Date.now(),
+    });
+    settings.tools.browserStatus = () => ({ using: 'browser' });
+    settings.tools.update({ relayTools: { browser: [customProvider] } });
+    vi.spyOn(settings.tools, 'signedInAppServers').mockReturnValue([[customProvider]]);
+
+    // Linux with working sandbox: browser (Relay gateway) is full-access-only, while Notion (HTTP MCP) works in edit too.
+    const linuxOk = draftAvailability(
+      settings,
+      settings.oauth,
+      { status },
+      { status: teams },
+      { check: hosted },
+      github,
+      'linux',
+      async () => ({ ok: true }) as const,
+    );
+    expect(await linuxOk('edit', 'local')).toMatchObject({ browser: 'needs-assistant', notion: 'ready' });
+    expect(await linuxOk('full', 'local')).toMatchObject({ browser: 'ready', notion: 'ready' });
+
+    // Without sandbox (or on native Windows), even Notion MCP cannot run below full access for custom ACP.
+    const linuxNoSandbox = draftAvailability(
+      settings,
+      settings.oauth,
+      { status },
+      { status: teams },
+      { check: hosted },
+      github,
+      'linux',
+      async () => ({ ok: false, reason: 'no bwrap' }) as const,
+    );
+    expect(await linuxNoSandbox('edit', 'local')).toMatchObject({ browser: 'needs-assistant', notion: 'needs-assistant' });
+    expect(await linuxNoSandbox('full', 'local')).toMatchObject({ browser: 'ready', notion: 'ready' });
+
+    const winRead = draftAvailability(
+      settings,
+      settings.oauth,
+      { status },
+      { status: teams },
+      { check: hosted },
+      github,
+      'win32',
+      async () => ({ ok: true }) as const,
+    );
+    expect(await winRead('edit', 'local')).toMatchObject({ browser: 'needs-assistant', notion: 'needs-assistant' });
+    expect(await winRead('full', 'local')).toMatchObject({ browser: 'ready', notion: 'ready' });
+
+    // A custom ACP harness whose own sandbox probe failed (sandboxOk: false) is refused below full access
+    // even when the host OS sandbox itself is available (matching ProviderService.refusedBelowFullAccess).
+    const saved = settings.customAcp.get('qwen-code')!;
+    settings.customAcp.save({
+      ...saved,
+      probe: {
+        ...saved.probe,
+        capabilities: { ...saved.probe.capabilities, sandboxOk: false },
+      },
+      warningsAcknowledged: true,
+    });
+    expect(await linuxOk('read-only', 'local')).toMatchObject({ browser: 'needs-assistant', notion: 'needs-assistant' });
+    expect(await linuxOk('edit', 'local')).toMatchObject({ browser: 'needs-assistant', notion: 'needs-assistant' });
+    expect(await linuxOk('full', 'local')).toMatchObject({ browser: 'ready', notion: 'ready' });
+  });
 });

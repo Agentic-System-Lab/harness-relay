@@ -7,7 +7,26 @@ import { afterAll, describe, expect, it } from 'vitest';
 import { autostartFile, desktopEntry, execArg, execLine, isAutostartOn, setAutostart } from '../desktop/src/autostart';
 import { DESKTOP_MESSAGES, appLang, asDesktopLang, pickLang } from '../desktop/src/i18n';
 import type { ManualReason, UpdateFailure } from '../desktop/src/update';
-import { DESKTOP_ICONS, encodePngRgba, rasterizeIcon } from '../desktop/src/icons';
+import {
+  buildWindowsIco,
+  DESKTOP_ICONS,
+  encodeIco,
+  encodeIcoDib,
+  encodePngRgba,
+  hasValidWindowsIconSet,
+  icoEncodingForSize,
+  inspectIcns,
+  inspectIco,
+  inspectPeIcons,
+  LINUX_ICON_SIZES,
+  packagedIconsValid,
+  pngDimensions,
+  rasterizeIcon,
+  REQUIRED_ICNS_TYPES,
+  trayIconPath,
+  WINDOWS_ICO_SIZES,
+  windowIconPath,
+} from '../desktop/src/icons';
 import {
   buildPickerInitScript,
   CANCEL_TITLE,
@@ -27,14 +46,21 @@ import {
   displayMediaDecision,
   guardContents,
   HIDDEN_ARG,
+  ie4uinitExe,
+  isHarnessRelayShortcut,
   launchCommand,
   linkAction,
   needsRestartFor,
   permissionAllowed,
   permissionChecked,
+  planWindowsShortcutRepair,
   reopenAction,
+  resolveWindowsShortcutIcon,
+  shortcutIconSource,
+  shortcutRepairAction,
   startedAtLogin,
   tailnetName,
+  windowsShortcutCandidates,
 } from '../desktop/src/lifecycle';
 import { packagedApps } from '../desktop/scripts/packaged';
 import { appManifest } from '../desktop/src/manifest';
@@ -64,11 +90,14 @@ describe('open at login on Linux', () => {
     const entry = desktopEntry({
       name: 'Harness Relay',
       comment: 'Open\nHarness Relay',
+      icon: 'harness-relay',
       exec: ['/opt/Harness Relay/harness-relay', '--hidden'],
     });
-    expect(entry).toContain('[Desktop Entry]\nType=Application\nName=Harness Relay\nComment=Open Harness Relay\n');
+    expect(entry).toContain('[Desktop Entry]\nType=Application\nName=Harness Relay\nComment=Open Harness Relay\nIcon=harness-relay\n');
     expect(entry).toContain('Exec="/opt/Harness Relay/harness-relay" --hidden\n');
     expect(entry).toContain('X-GNOME-Autostart-enabled=true');
+    // Without an icon, the Icon= line is omitted.
+    expect(desktopEntry({ name: 'Harness Relay', comment: 'Open', exec: ['/opt/harness-relay'] })).not.toContain('Icon=');
   });
 
   it('puts it in $XDG_CONFIG_HOME/autostart, or ~/.config/autostart', () => {
@@ -116,6 +145,15 @@ describe("the desktop app's settings", () => {
     // How many times WSL2 could not be set up in a row: a count, nothing else.
     expect(parsePrefs('{"wslFailed": 2}').wslFailed).toBe(2);
     for (const bad of ['0', '-1', '1.5', '"2"', '1000']) expect('wslFailed' in parsePrefs(`{"wslFailed": ${bad}}`), bad).toBe(false);
+  });
+
+  it('keeps the fallback defaultFolder choice (chats or home), and ignores invalid values', () => {
+    expect(parsePrefs('{"defaultFolder": "chats"}').defaultFolder).toBe('chats');
+    expect(parsePrefs('{"defaultFolder": "home"}').defaultFolder).toBe('home');
+    expect('defaultFolder' in parsePrefs('{}')).toBe(false);
+    for (const bad of ['"CHATS"', '"desktop"', 'true', '1', 'null']) {
+      expect('defaultFolder' in parsePrefs(`{"defaultFolder": ${bad}}`), bad).toBe(false);
+    }
   });
 
   it("keeps this computer's tailnet name, when it is a host name", () => {
@@ -251,6 +289,538 @@ describe("the desktop app's icons", () => {
       expect(icon.size).toBe(base.size * 2);
     }
   });
+
+  it('encodes Windows ICO with 32-bit BGRA DIB frames for sizes < 256 and PNG for 256', () => {
+    const ico = buildWindowsIco();
+    const parsed = inspectIco(ico);
+    expect(parsed.ok, parsed.error).toBe(true);
+    expect(parsed.entries.map((e) => e.size)).toEqual([...WINDOWS_ICO_SIZES]);
+    expect(hasValidWindowsIconSet(parsed.entries)).toBe(true);
+    for (const entry of parsed.entries) {
+      expect(entry.bitCount).toBe(32);
+      expect(entry.encoding).toBe(icoEncodingForSize(entry.size));
+    }
+    // Verify DIB pixel order (bottom-up BGRA) and 1-bit AND transparency mask on a 2x2 synthetic frame.
+    const rgba = Buffer.from([
+      0,
+      0,
+      0,
+      0, // (0,0) top-left: transparent
+      0xd9,
+      0x77,
+      0x57,
+      255, // (1,0) top-right: Claude orange
+      0x10,
+      0xa3,
+      0x7f,
+      255, // (0,1) bottom-left: Codex green
+      0x7c,
+      0x5c,
+      0xff,
+      255, // (1,1) bottom-right: Grok purple
+    ]);
+    const dib = encodeIcoDib(2, rgba);
+    expect(dib.readUInt32LE(0)).toBe(40); // BITMAPINFOHEADER
+    expect(dib.readInt32LE(4)).toBe(2); // width
+    expect(dib.readInt32LE(8)).toBe(4); // height * 2 (XOR + AND)
+    expect(dib.readUInt16LE(14)).toBe(32); // 32-bit BGRA
+    // First row in DIB is bottom row (y = 1): Codex green then Grok purple in BGRA order.
+    expect([...dib.subarray(40, 44)]).toEqual([0x7f, 0xa3, 0x10, 255]);
+    expect([...dib.subarray(44, 48)]).toEqual([0xff, 0x5c, 0x7c, 255]);
+    // Second row in DIB is top row (y = 0): transparent then Claude orange.
+    expect([...dib.subarray(48, 52)]).toEqual([0, 0, 0, 0]);
+    expect([...dib.subarray(52, 56)]).toEqual([0x57, 0x77, 0xd9, 255]);
+    // AND mask starts at 40 + 16 = 56 (4 bytes per row): bottom row all opaque (0x00), top row bit 7 = 1 (0x80).
+    expect(dib[56]).toBe(0x00);
+    expect(dib[60]).toBe(0x80);
+
+    // Rejects all-PNG ICO where small frames lack DIB encoding.
+    const allPngEntries = WINDOWS_ICO_SIZES.map((s) => ({
+      size: s,
+      width: s,
+      height: s,
+      bitCount: 32,
+      dataSize: 100,
+      encoding: 'png' as const,
+    }));
+    expect(hasValidWindowsIconSet(allPngEntries)).toBe(false);
+    // Rejects truncated or invalid ICO buffers and mismatched PNG input buffers.
+    expect(inspectIco(Buffer.alloc(4)).ok).toBe(false);
+    expect(inspectIco(Buffer.from([0, 0, 2, 0, 1, 0])).ok).toBe(false);
+    expect(() => encodeIco([])).toThrow();
+    expect(() => encodePngRgba(16, Buffer.alloc(10))).toThrow(RangeError);
+    // Rejects a header-only 40-byte DIB payload inside an ICO.
+    const truncDib = Buffer.alloc(40);
+    truncDib.writeUInt32LE(40, 0);
+    truncDib.writeInt32LE(16, 4);
+    truncDib.writeInt32LE(32, 8);
+    truncDib.writeUInt16LE(1, 12);
+    truncDib.writeUInt16LE(32, 14);
+    const fakeIco = Buffer.alloc(6 + 16 + 40);
+    fakeIco.writeUInt16LE(1, 2);
+    fakeIco.writeUInt16LE(1, 4);
+    fakeIco[6] = 16;
+    fakeIco[7] = 16;
+    fakeIco.writeUInt16LE(1, 10);
+    fakeIco.writeUInt16LE(32, 12);
+    fakeIco.writeUInt32LE(40, 14);
+    fakeIco.writeUInt32LE(22, 18);
+    truncDib.copy(fakeIco, 22);
+    expect(inspectIco(fakeIco).ok).toBe(false);
+  });
+
+  it('resolves runtime window and tray icon paths cleanly on macOS, Windows, and Linux', () => {
+    expect(windowIconPath({ platform: 'darwin', packaged: true, appPath: '/app.asar', resourcesPath: '/res' })).toBeUndefined();
+    expect(
+      windowIconPath({
+        platform: 'win32',
+        packaged: true,
+        appPath: 'C:\\App\\resources\\app.asar',
+        resourcesPath: 'C:\\App\\resources',
+        exists: (p) => p === join('C:\\App\\resources', 'icon.ico'),
+      }),
+    ).toBe(join('C:\\App\\resources', 'icon.ico'));
+    expect(
+      windowIconPath({
+        platform: 'win32',
+        packaged: false,
+        appPath: 'C:\\repo\\desktop\\build\\app',
+        resourcesPath: 'C:\\electron\\resources',
+        exists: (p) => p === join('C:\\repo\\desktop\\build\\app', '..', 'resources', 'icon.ico'),
+      }),
+    ).toBe(join('C:\\repo\\desktop\\build\\app', '..', 'resources', 'icon.ico'));
+    // Falls back to app.png when icon.ico is missing on disk.
+    expect(
+      windowIconPath({
+        platform: 'win32',
+        packaged: true,
+        appPath: 'C:\\App\\resources\\app.asar',
+        resourcesPath: 'C:\\App\\resources',
+        exists: () => false,
+      }),
+    ).toBe(join('C:\\App\\resources\\app.asar', 'icons', 'app.png'));
+    expect(windowIconPath({ platform: 'linux', packaged: true, appPath: '/opt/app.asar', resourcesPath: '/opt' })).toBe(
+      join('/opt/app.asar', 'icons', 'app.png'),
+    );
+    expect(trayIconPath({ platform: 'darwin', appPath: '/app' })).toEqual({
+      path: join('/app', 'icons', 'trayTemplate.png'),
+      template: true,
+    });
+    expect(trayIconPath({ platform: 'win32', appPath: '/app' })).toEqual({ path: join('/app', 'icons', 'tray.png'), template: false });
+    expect(trayIconPath({ platform: 'linux', appPath: '/app' })).toEqual({ path: join('/app', 'icons', 'tray.png'), template: false });
+  });
+
+  it('inspects PNG dimensions, macOS ICNS chunks, and Win32 PE RT_GROUP_ICON / RT_ICON resources', () => {
+    const png16 = encodePngRgba(16, rasterizeIcon({ size: 16, style: 'app' }));
+    expect(pngDimensions(png16)).toEqual({ width: 16, height: 16 });
+    expect(pngDimensions(Buffer.from('not-a-png'))).toBeUndefined();
+
+    // Minimal valid ICNS with all required chunk types.
+    const icnsBody = Buffer.concat(
+      REQUIRED_ICNS_TYPES.map((t) => {
+        const hdr = Buffer.alloc(8);
+        hdr.write(t, 0, 'ascii');
+        hdr.writeUInt32BE(12, 4);
+        return Buffer.concat([hdr, Buffer.alloc(4)]);
+      }),
+    );
+    const icnsHdr = Buffer.alloc(8);
+    icnsHdr.write('icns', 0, 'ascii');
+    icnsHdr.writeUInt32BE(8 + icnsBody.length, 4);
+    const icns = inspectIcns(Buffer.concat([icnsHdr, icnsBody]));
+    expect(icns).toEqual({ ok: true, types: [...REQUIRED_ICNS_TYPES] });
+    expect(inspectIcns(Buffer.from('bad!')).ok).toBe(false);
+
+    // Minimal valid PE32+ executable with a .rsrc section embedding buildWindowsIco() frames.
+    const ico = buildWindowsIco();
+    const icoInfo = inspectIco(ico);
+    expect(icoInfo.ok).toBe(true);
+    const payloads: { size: number; data: Buffer }[] = [];
+    for (let i = 0; i < icoInfo.entries.length; i++) {
+      const off = 6 + i * 16;
+      const dataSize = ico.readUInt32LE(off + 8);
+      const dataOffset = ico.readUInt32LE(off + 12);
+      payloads.push({ size: icoInfo.entries[i]!.size, data: ico.subarray(dataOffset, dataOffset + dataSize) });
+    }
+    const grpBuf = Buffer.alloc(6 + payloads.length * 14);
+    grpBuf.writeUInt16LE(1, 2);
+    grpBuf.writeUInt16LE(payloads.length, 4);
+    payloads.forEach((p, idx) => {
+      const o = 6 + idx * 14;
+      const dim = p.size === 256 ? 0 : p.size;
+      grpBuf[o] = dim;
+      grpBuf[o + 1] = dim;
+      grpBuf.writeUInt16LE(1, o + 4);
+      grpBuf.writeUInt16LE(32, o + 6);
+      grpBuf.writeUInt32LE(p.data.length, o + 8);
+      grpBuf.writeUInt16LE(idx + 1, o + 12);
+    });
+
+    // Lay out a minimal 3-level .rsrc section at VA 0x1000, file offset 0x200.
+    const rsrcVa = 0x1000;
+    const rsrcRawPtr = 0x200;
+    const chunks: Buffer[] = [];
+    let cursor = 0;
+    const reserve = (n: number) => {
+      const at = cursor;
+      cursor += n;
+      chunks.push(Buffer.alloc(n));
+      return at;
+    };
+    const writeDir = (at: number, entries: { id: number; isDir: boolean; target: number }[]) => {
+      const b = Buffer.alloc(16 + entries.length * 8);
+      b.writeUInt16LE(entries.length, 14);
+      entries.forEach((e, i) => {
+        b.writeUInt32LE(e.id, 16 + i * 8);
+        b.writeUInt32LE(((e.isDir ? 0x80000000 : 0) | e.target) >>> 0, 16 + i * 8 + 4);
+      });
+      b.copy(rsrcOut, at);
+    };
+    const writeLeaf = (at: number, dataRva: number, dataSize: number) => {
+      rsrcOut.writeUInt32LE(dataRva, at);
+      rsrcOut.writeUInt32LE(dataSize, at + 4);
+    };
+    const rootOff = reserve(16 + 2 * 8);
+    const rtIconIdDirOff = reserve(16 + payloads.length * 8);
+    const rtIconLangDirOffs = payloads.map(() => reserve(16 + 8));
+    const rtIconLeafOffs = payloads.map(() => reserve(16));
+    const rtGroupIdDirOff = reserve(16 + 8);
+    const rtGroupLangDirOff = reserve(16 + 8);
+    const rtGroupLeafOff = reserve(16);
+    const rtIconDataOffs = payloads.map((p) => reserve(p.data.length));
+    const rtGroupDataOff = reserve(grpBuf.length);
+    const rsrcOut = Buffer.alloc(cursor);
+    writeDir(rootOff, [
+      { id: 3, isDir: true, target: rtIconIdDirOff },
+      { id: 14, isDir: true, target: rtGroupIdDirOff },
+    ]);
+    writeDir(
+      rtIconIdDirOff,
+      payloads.map((_, i) => ({ id: i + 1, isDir: true, target: rtIconLangDirOffs[i]! })),
+    );
+    payloads.forEach((p, i) => {
+      writeDir(rtIconLangDirOffs[i]!, [{ id: 1033, isDir: false, target: rtIconLeafOffs[i]! }]);
+      writeLeaf(rtIconLeafOffs[i]!, rsrcVa + rtIconDataOffs[i]!, p.data.length);
+      p.data.copy(rsrcOut, rtIconDataOffs[i]!);
+    });
+    writeDir(rtGroupIdDirOff, [{ id: 1, isDir: true, target: rtGroupLangDirOff }]);
+    writeDir(rtGroupLangDirOff, [{ id: 1033, isDir: false, target: rtGroupLeafOff }]);
+    writeLeaf(rtGroupLeafOff, rsrcVa + rtGroupDataOff, grpBuf.length);
+    grpBuf.copy(rsrcOut, rtGroupDataOff);
+
+    const pe = Buffer.alloc(rsrcRawPtr + rsrcOut.length);
+    pe.write('MZ', 0, 'latin1');
+    pe.writeUInt32LE(0x80, 0x3c); // e_lfanew
+    pe.write('PE\0\0', 0x80, 'latin1');
+    pe.writeUInt16LE(1, 0x80 + 6); // NumberOfSections
+    pe.writeUInt16LE(240, 0x80 + 20); // SizeOfOptionalHeader (PE32+)
+    const opt = 0x80 + 24;
+    pe.writeUInt16LE(0x20b, opt); // PE32+
+    pe.writeUInt32LE(16, opt + 108); // NumberOfRvaAndSizes
+    pe.writeUInt32LE(rsrcVa, opt + 112 + 16); // Resource directory RVA
+    pe.writeUInt32LE(rsrcOut.length, opt + 112 + 20); // Resource directory size
+    const sec = opt + 240;
+    pe.write('.rsrc', sec, 'latin1');
+    pe.writeUInt32LE(rsrcOut.length, sec + 8);
+    pe.writeUInt32LE(rsrcVa, sec + 12);
+    pe.writeUInt32LE(rsrcOut.length, sec + 16);
+    pe.writeUInt32LE(rsrcRawPtr, sec + 20);
+    rsrcOut.copy(pe, rsrcRawPtr);
+
+    const inspected = inspectPeIcons(pe);
+    expect(inspected.ok, inspected.error).toBe(true);
+    expect(inspected.groups).toHaveLength(1);
+    expect(inspected.groups[0]!.id).toBe(1);
+    expect(hasValidWindowsIconSet(inspected.groups[0]!.entries)).toBe(true);
+
+    // PE32 (0x10b) with language-fallback lookup (group lang 1033 referencing RT_ICON lang 0).
+    const pe32 = Buffer.alloc(rsrcRawPtr + rsrcOut.length);
+    pe32.write('MZ', 0, 'latin1');
+    pe32.writeUInt32LE(0x80, 0x3c);
+    pe32.write('PE\0\0', 0x80, 'latin1');
+    pe32.writeUInt16LE(1, 0x80 + 6);
+    pe32.writeUInt16LE(224, 0x80 + 20); // SizeOfOptionalHeader (PE32)
+    pe32.writeUInt16LE(0x10b, opt);
+    pe32.writeUInt32LE(16, opt + 92);
+    pe32.writeUInt32LE(rsrcVa, opt + 96 + 16);
+    pe32.writeUInt32LE(rsrcOut.length, opt + 96 + 20);
+    const sec32 = opt + 224;
+    pe32.write('.rsrc', sec32, 'latin1');
+    pe32.writeUInt32LE(rsrcOut.length, sec32 + 8);
+    pe32.writeUInt32LE(rsrcVa, sec32 + 12);
+    pe32.writeUInt32LE(rsrcOut.length, sec32 + 16);
+    pe32.writeUInt32LE(rsrcRawPtr, sec32 + 20);
+    // Patch RT_ICON lang IDs in rsrc copy from 1033 to 0 to exercise fallback lookup.
+    const rsrcLang0 = Buffer.from(rsrcOut);
+    for (const langDirOff of rtIconLangDirOffs) rsrcLang0.writeUInt32LE(0, langDirOff + 16);
+    rsrcLang0.copy(pe32, rsrcRawPtr);
+    const inspected32 = inspectPeIcons(pe32);
+    expect(inspected32.ok, inspected32.error).toBe(true);
+    expect(hasValidWindowsIconSet(inspected32.groups[0]!.entries)).toBe(true);
+
+    // Malformed / edge-case PE inputs must return { ok: false } without throwing.
+    expect(inspectPeIcons(Buffer.from('not-a-pe')).ok).toBe(false);
+    // optSize === 0 at EOF must not throw RangeError.
+    const zeroOpt = Buffer.alloc(0x80 + 24);
+    zeroOpt.write('MZ', 0, 'latin1');
+    zeroOpt.writeUInt32LE(0x80, 0x3c);
+    zeroOpt.write('PE\0\0', 0x80, 'latin1');
+    expect(inspectPeIcons(zeroOpt).ok).toBe(false);
+    // Section with rawSize === 0 and VirtualSize > 0 must not map into raw file offset 0.
+    const bssPe = Buffer.from(pe);
+    bssPe.writeUInt32LE(0, sec + 16); // rawSize = 0
+    bssPe.writeUInt32LE(0, sec + 20); // rawPtr = 0
+    expect(inspectPeIcons(bssPe).ok).toBe(false);
+    // Truncated RT_ICON DIB payload (40-byte header only) must fail validation.
+    const badDibPe = Buffer.from(pe);
+    badDibPe.writeUInt32LE(40, rsrcRawPtr + rtIconLeafOffs[0]! + 4);
+    expect(inspectPeIcons(badDibPe).ok).toBe(false);
+  });
+
+  it('keeps packaging icon config wired for macOS, Windows (ICO + NSIS refresh), and Linux (hicolor + desktopName)', () => {
+    const builderCfg = readFileSync(join(process.cwd(), 'desktop', 'electron-builder.yml'), 'utf8');
+    expect(builderCfg).toContain('icon: icon.png');
+    expect(builderCfg).toContain('icon: icon.ico');
+    expect(builderCfg).toContain('to: icon.ico');
+    expect(builderCfg).toContain('include: nsis/installer.nsh');
+    expect(builderCfg).toContain('installerIcon: icon.ico');
+    expect(builderCfg).toContain('uninstallerIcon: icon.ico');
+    expect(builderCfg).toContain('installerHeaderIcon: icon.ico');
+    expect(builderCfg).toContain('icon: icons');
+    expect(builderCfg).toContain('syncDesktopName: true');
+    const nsh = readFileSync(join(process.cwd(), 'desktop', 'nsis', 'installer.nsh'), 'utf8');
+    expect(nsh).toContain('!macro customInstall');
+    expect(nsh).toContain('GetTickCount');
+    expect(nsh).toContain('CopyFileW');
+    expect(nsh).toContain('icon-${VERSION}-$R9.ico');
+    expect(nsh).toContain('!insertmacro _relayWriteShortcut "$newStartMenuLink" "$R8" "true"');
+    expect(nsh).toContain('!insertmacro _relayWriteShortcut "$newDesktopLink" "$R8" "true"');
+    expect(nsh).toContain('$PROFILE\\Desktop\\${SHORTCUT_NAME}.lnk');
+    expect(nsh).toContain('User Pinned\\TaskBar\\${SHORTCUT_NAME}.lnk');
+    expect(nsh).toContain('WriteRegStr SHELL_CONTEXT "${UNINSTALL_REGISTRY_KEY}" "DisplayIcon" "$R8"');
+    expect(nsh).toContain('SHChangeNotify(i 0x00002000, i 0x1005');
+    expect(nsh).toContain('SHChangeNotify(i 0x08000000, i 0x1000, p 0, p 0)');
+    expect(nsh).toContain('ie4uinit.exe" -show');
+    // Must refresh existing shortcuts on both fresh installs and updates (not gated on $keepShortcuts == "true").
+    expect(nsh).not.toContain('$keepShortcuts == "true"');
+    const releaseYml = readFileSync(join(process.cwd(), '.github', 'workflows', 'release.yml'), 'utf8');
+    expect(releaseYml).toContain('cp desktop/build/resources/icon.png desktop/build/resources/icon.ico "$stage/meta/resources/"');
+    expect(releaseYml).toContain('cp signed-x64/meta/resources/icon.png signed-x64/meta/resources/icon.ico desktop/build/resources/');
+    expect(releaseYml).toContain('cp signed-arm64/meta/resources/icon.png signed-arm64/meta/resources/icon.ico desktop/build/resources/');
+    expect(LINUX_ICON_SIZES).toEqual([16, 24, 32, 48, 64, 128, 256, 512]);
+    expect(packagedIconsValid({ platform: 'win32', hasRuntimePngs: true, hasPlatformIcon: true, hasDesktopName: false })).toBe(true);
+    expect(packagedIconsValid({ platform: 'linux', hasRuntimePngs: true, hasPlatformIcon: true, hasDesktopName: false })).toBe(false);
+    expect(packagedIconsValid({ platform: 'linux', hasRuntimePngs: true, hasPlatformIcon: true, hasDesktopName: true })).toBe(true);
+  });
+
+  it('cache-busts and self-heals Windows shortcut icons without touching deleted or unrelated shortcuts', () => {
+    const resDir = 'C:\\Users\\Alice\\AppData\\Local\\Programs\\harness-relay\\resources';
+    const exe = 'C:\\Users\\Alice\\AppData\\Local\\Programs\\harness-relay\\Harness Relay.exe';
+    const appId = 'io.github.agentic-system-lab.harness-relay';
+
+    // Pure source selection.
+    expect(shortcutIconSource({ hasResourcesIco: true, versionedCopyOk: true })).toBe('versioned-ico');
+    expect(shortcutIconSource({ hasResourcesIco: true, versionedCopyOk: false })).toBe('static-ico');
+    expect(shortcutIconSource({ hasResourcesIco: false, versionedCopyOk: true })).toBe('app-exe');
+    expect(shortcutIconSource({ hasResourcesIco: false, versionedCopyOk: false })).toBe('app-exe');
+
+    // Prefers an existing per-install versioned icon written by NSIS customInstall (semver matching app.getVersion()),
+    // preferring tick-busted NSIS copies over static version copies, using numeric tick ordering, and enforcing version boundaries.
+    expect(
+      resolveWindowsShortcutIcon({
+        resourcesPath: resDir,
+        version: '2026.1226.3',
+        readdir: () => ['app.asar', 'icon.ico', 'icon-2026.1226.3.ico', 'icon-2026.1226.3-90000.ico', 'icon-2026.1226.3-100000.ico'],
+        exists: () => true,
+        copyFile: () => {
+          throw new Error('should not copy when NSIS versioned icon already exists');
+        },
+      }),
+    ).toBe(`${resDir}\\icon-2026.1226.3-100000.ico`);
+
+    // Version prefix boundary: 2026.1226.1 must not confuse 2026.1226.10-999.ico with its own version.
+    expect(
+      resolveWindowsShortcutIcon({
+        resourcesPath: resDir,
+        version: '2026.1226.1',
+        readdir: () => ['icon.ico', 'icon-2026.1226.1-50.ico', 'icon-2026.1226.10-999.ico'],
+        exists: () => true,
+      }),
+    ).toBe(`${resDir}\\icon-2026.1226.1-50.ico`);
+
+    // Dev versions with spaces/parentheses sanitize cleanly without trailing hyphens.
+    const devCopied: string[] = [];
+    expect(
+      resolveWindowsShortcutIcon({
+        resourcesPath: resDir,
+        version: '2026-12-26-dev (a9c718be)',
+        readdir: () => ['icon.ico'],
+        exists: (p) => p === `${resDir}\\icon.ico` || devCopied.includes(p),
+        copyFile: (_src, dst) => devCopied.push(dst),
+      }),
+    ).toBe(`${resDir}\\icon-2026-12-26-dev-a9c718be.ico`);
+
+    // Creates a versioned icon from icon.ico when none exists yet; falls back to static icon.ico on EACCES.
+    const copied: string[] = [];
+    expect(
+      resolveWindowsShortcutIcon({
+        resourcesPath: resDir,
+        version: '2026.1226.3',
+        readdir: () => ['icon.ico'],
+        exists: (p) => p === `${resDir}\\icon.ico` || copied.includes(p),
+        copyFile: (_src, dst) => copied.push(dst),
+      }),
+    ).toBe(`${resDir}\\icon-2026.1226.3.ico`);
+    expect(
+      resolveWindowsShortcutIcon({
+        resourcesPath: resDir,
+        version: '2026-12-26.3',
+        readdir: () => ['icon.ico'],
+        exists: (p) => p === `${resDir}\\icon.ico`,
+        copyFile: () => {
+          throw new Error('EACCES');
+        },
+      }),
+    ).toBe(`${resDir}\\icon.ico`);
+    expect(
+      resolveWindowsShortcutIcon({
+        resourcesPath: resDir,
+        version: '2026-12-26.3',
+        readdir: () => [],
+        exists: () => false,
+      }),
+    ).toBeUndefined();
+
+    // Ownership checks: matches expected exe, matching AUMI, or NSIS old-install retargeted exe, never unrelated apps.
+    expect(isHarnessRelayShortcut({ target: exe }, exe, appId)).toBe(true);
+    expect(isHarnessRelayShortcut({ target: 'C:\\Some\\Other.exe', appUserModelId: appId }, exe, appId)).toBe(true);
+    expect(
+      isHarnessRelayShortcut({ target: 'C:\\Users\\Alice\\AppData\\Local\\Temp\\ns42.tmp\\old-install\\Harness Relay.exe' }, exe, appId),
+    ).toBe(true);
+    expect(isHarnessRelayShortcut({ target: 'C:\\Program Files\\Other\\Harness Relay.exe' }, exe, appId)).toBe(false);
+    expect(isHarnessRelayShortcut({ target: 'C:\\Windows\\notepad.exe', appUserModelId: 'com.other.app' }, exe, appId)).toBe(false);
+
+    const freshIcon = `${resDir}\\icon-2026.1226.3-98765.ico`;
+    // Repairs shortcut still pointing at Harness Relay.exe,0 (poisoned Explorer icon cache key).
+    expect(
+      planWindowsShortcutRepair({
+        exists: true,
+        details: { target: exe, icon: exe, iconIndex: 0, appUserModelId: appId },
+        expectedExe: exe,
+        expectedIcon: freshIcon,
+        expectedAppId: appId,
+        iconExists: () => true,
+      }),
+    ).toEqual({
+      action: 'repair',
+      update: {
+        target: exe,
+        cwd: 'C:\\Users\\Alice\\AppData\\Local\\Programs\\harness-relay',
+        icon: freshIcon,
+        iconIndex: 0,
+        appUserModelId: appId,
+      },
+    });
+    // Repairs shortcut pointing at a missing/old versioned .ico, non-zero iconIndex, retargeted exe, or missing AUMI.
+    expect(
+      planWindowsShortcutRepair({
+        exists: true,
+        details: { target: exe, icon: freshIcon, iconIndex: 0, appUserModelId: appId },
+        expectedExe: exe,
+        expectedIcon: freshIcon,
+        expectedAppId: appId,
+        iconExists: () => false,
+      }).action,
+    ).toBe('repair');
+    expect(
+      planWindowsShortcutRepair({
+        exists: true,
+        details: { target: exe, icon: freshIcon, iconIndex: 1, appUserModelId: appId },
+        expectedExe: exe,
+        expectedIcon: freshIcon,
+        expectedAppId: appId,
+        iconExists: () => true,
+      }).action,
+    ).toBe('repair');
+    expect(
+      planWindowsShortcutRepair({
+        exists: true,
+        details: {
+          target: 'C:\\Users\\Alice\\AppData\\Local\\Temp\\ns99.tmp\\old-install\\Harness Relay.exe',
+          icon: '',
+          appUserModelId: appId,
+        },
+        expectedExe: exe,
+        expectedIcon: freshIcon,
+        expectedAppId: appId,
+        iconExists: () => true,
+      }).action,
+    ).toBe('repair');
+    expect(
+      planWindowsShortcutRepair({
+        exists: true,
+        details: { target: exe, icon: freshIcon, iconIndex: 0, appUserModelId: '' },
+        expectedExe: exe,
+        expectedIcon: freshIcon,
+        expectedAppId: appId,
+        iconExists: () => true,
+      }).action,
+    ).toBe('repair');
+
+    // Healthy shortcut is a no-op (idempotent).
+    expect(
+      planWindowsShortcutRepair({
+        exists: true,
+        details: { target: exe, icon: freshIcon, iconIndex: 0, appUserModelId: appId },
+        expectedExe: exe,
+        expectedIcon: freshIcon,
+        expectedAppId: appId,
+        iconExists: () => true,
+      }),
+    ).toEqual({ action: 'ok' });
+
+    // Missing shortcut (user deleted it) or unrelated shortcut is always skipped.
+    expect(
+      planWindowsShortcutRepair({
+        exists: false,
+        expectedExe: exe,
+        expectedIcon: freshIcon,
+        expectedAppId: appId,
+      }),
+    ).toEqual({ action: 'skip' });
+    expect(
+      planWindowsShortcutRepair({
+        exists: true,
+        details: { target: 'C:\\Tools\\Custom.exe', icon: 'C:\\Tools\\Custom.exe', iconIndex: 0 },
+        expectedExe: exe,
+        expectedIcon: freshIcon,
+        expectedAppId: appId,
+      }),
+    ).toEqual({ action: 'skip' });
+    expect(shortcutRepairAction({ exists: true, owned: true, targetMatches: true, iconIsFreshIco: true, aumiMatches: true })).toBe('ok');
+
+    // Candidate deduplication: local desktop matches profile desktop (3 paths), OneDrive desktop differs (4 paths).
+    expect(
+      windowsShortcutCandidates({
+        desktopDir: 'C:\\Users\\Alice\\Desktop',
+        profileDir: 'C:\\Users\\Alice',
+        appDataDir: 'C:\\Users\\Alice\\AppData\\Roaming',
+      }),
+    ).toEqual([
+      'C:\\Users\\Alice\\Desktop\\Harness Relay.lnk',
+      'C:\\Users\\Alice\\AppData\\Roaming\\Microsoft\\Windows\\Start Menu\\Programs\\Harness Relay.lnk',
+      'C:\\Users\\Alice\\AppData\\Roaming\\Microsoft\\Internet Explorer\\Quick Launch\\User Pinned\\TaskBar\\Harness Relay.lnk',
+    ]);
+    expect(
+      windowsShortcutCandidates({
+        desktopDir: 'C:\\Users\\Alice\\OneDrive\\Desktop',
+        profileDir: 'C:\\Users\\Alice',
+        appDataDir: 'C:\\Users\\Alice\\AppData\\Roaming',
+      }),
+    ).toHaveLength(4);
+    expect(ie4uinitExe({ SystemRoot: 'D:\\Win' })).toBe('D:\\Win\\System32\\ie4uinit.exe');
+    expect(ie4uinitExe({})).toBe('C:\\Windows\\System32\\ie4uinit.exe');
+  });
 });
 
 describe("the server's log", () => {
@@ -360,6 +930,7 @@ describe("the app folder's package.json", () => {
     expect(m).toMatchObject({
       name: 'harness-relay',
       productName: 'Harness Relay',
+      desktopName: 'harness-relay.desktop',
       version: '1.2.3',
       main: 'main.cjs',
       license: 'SUL-1.0',

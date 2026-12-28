@@ -30,9 +30,14 @@ test('New project with Clarify requirements opens a read-only discovery chat, sy
   // Must NOT hand back for task-review even though projects default to manual task review.
   await expect(page.getByRole('button', { name: en.taskGroup.approve })).toHaveCount(0);
 
-  // Discovery bar is visible above the composer and stays clean at 320px and 390px narrow widths too.
+  // Single-lead discovery chats have no team to switch to, so the "@Lead answers next · Ask the whole team" route is omitted.
+  await expect(page.locator('.follow-up-route')).toHaveCount(0);
+
+  // Discovery bar is visible above the composer, stays clean at 320px and 390px, and keeps Finalize DISABLED until the user answers.
   const bar = page.getByRole('region', { name: en.taskGroup.discovery.barLabel });
   await expect(bar).toBeVisible();
+  await expect(bar).toContainText(en.taskGroup.discovery.barNeedAnswerHint);
+  await expect(bar.getByRole('button', { name: en.taskGroup.discovery.finalize })).toBeDisabled();
   for (const width of [320, 390]) {
     await page.setViewportSize({ width, height: 740 });
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth);
@@ -42,11 +47,62 @@ test('New project with Clarify requirements opens a read-only discovery chat, sy
   }
   await page.setViewportSize({ width: 1280, height: 800 });
 
+  // Visiting #/c/<id>/brief directly before answering shows the answer-first notice (never auto-starts synthesis or allows Save & plan).
+  const clarifyChatId = page.url().match(/#\/c\/([^/]+)$/)![1]!;
+  await page.goto(`${relay.base}/#/c/${clarifyChatId}/brief`);
+  const earlyDialog = page.getByRole('dialog');
+  await expect(earlyDialog).toBeVisible();
+  await expect(earlyDialog).toContainText(en.taskGroup.discovery.dialogNeedAnswer);
+  await expect(earlyDialog.getByRole('button', { name: en.taskGroup.discovery.saveAndPlan })).toHaveCount(0);
+  await earlyDialog.locator('.relay-dialog-primary').click();
+  await expect(earlyDialog).toHaveCount(0);
+
+  // On the project page before answering, the clarification banner directs the user back to answer (clean across 320px–1280px), and Project settings locks direct planning.
+  const createdGroup = (await relay.api<ConversationGroup[]>('/api/groups')).find((g) => g.name === 'Discovery app')!;
+  await page.goto(`${relay.base}/#/task/${createdGroup.id}`);
+  const boardBanner = page.getByRole('region', { name: en.taskGroup.discovery.barLabel });
+  await expect(boardBanner).toContainText(en.taskGroup.discovery.boardPendingTitle);
+  await expect(boardBanner).toContainText(en.taskGroup.discovery.boardPendingHint);
+  for (const width of [320, 390, 768, 1280]) {
+    await page.setViewportSize({ width, height: 740 });
+    const overflow = await page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth);
+    expect(overflow).toBe(false);
+    if (width <= 600) {
+      const linkBox = await boardBanner.getByRole('link', { name: en.taskGroup.discovery.boardOpenChat }).boundingBox();
+      expect(Math.round(linkBox?.height ?? 0)).toBeGreaterThanOrEqual(44);
+    }
+  }
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.getByRole('button', { name: en.taskGroup.settings.open }).click();
+  const settingsDrawer = page.getByRole('dialog', { name: en.taskGroup.settings.open });
+  await expect(settingsDrawer).toContainText(en.taskGroup.discovery.settingsClarifyLock);
+  await expect(settingsDrawer.getByRole('radio', { name: new RegExp(en.taskGroup.start.review.label) })).toBeDisabled();
+  await expect(settingsDrawer.getByRole('radio', { name: new RegExp(en.taskGroup.start.auto.label) })).toBeDisabled();
+  await expect(settingsDrawer.getByRole('radio', { name: new RegExp(en.taskGroup.start.manual.label) })).toBeDisabled();
+  await settingsDrawer.getByRole('button', { name: en.common.cancel }).click();
+  await expect(settingsDrawer).toHaveCount(0);
+
+  // Project adjustments also stays locked while clarification awaits the user's answer.
+  await page.getByRole('button', { name: en.taskGroup.adjustments.toggle }).click();
+  await expect(page.getByRole('button', { name: en.taskGroup.adjustments.ask })).toBeDisabled();
+
+  // Click "Answer questions" on the project page banner -> returns to the clarification chat.
+  await boardBanner.getByRole('link', { name: en.taskGroup.discovery.boardOpenChat }).click();
+  await expect(page).toHaveURL(new RegExp(`#/c/${clarifyChatId}$`));
+
   // User answers a follow-up clarification turn, then clicks Finalize goal & plan tasks.
   await send(page, 'Use OAuth2 login, no mobile app needed, target p95 under 200ms.');
   await finishedReply(page, 'Lead member');
+  await expect(page.locator('.follow-up-route')).toHaveCount(0);
+  await expect(bar.getByRole('button', { name: en.taskGroup.discovery.finalize })).toBeEnabled();
 
+  // Clicking Finalize runs synthesis directly in the background (no modal) and flips the bar to Review & save when ready.
   await bar.getByRole('button', { name: en.taskGroup.discovery.finalize }).click();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  const reviewDraftBtn = bar.getByRole('button', { name: en.taskGroup.discovery.barReviewDraft });
+  await expect(reviewDraftBtn).toBeVisible({ timeout: TURN_MS });
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await reviewDraftBtn.click();
   const dialog = page.getByRole('dialog');
   await expect(dialog).toBeVisible();
 
@@ -120,6 +176,14 @@ test('New project with Clarify requirements opens a read-only discovery chat, sy
   const group = (await relay.api<ConversationGroup[]>('/api/groups')).find((g) => g.name === 'Discovery app')!;
   const board = await relay.api<TaskBoard>(`/api/groups/${group.id}/task`);
   expect(board.goalAttachments?.some((a) => a.name === 'project-brief.md')).toBe(true);
+  const originalDiscoveryId = board.threads.find((th) => th.role === 'discovery')?.id;
+  expect(originalDiscoveryId).toBeTruthy();
+
+  // Clicking "Clarify with the lead member" on PlanCard reuses the original discovery chat instead of creating a duplicate.
+  await plan.getByRole('button', { name: en.taskGroup.plan.clarify }).click();
+  await expect(page).toHaveURL(new RegExp(`#/c/${originalDiscoveryId}$`), { timeout: TURN_MS });
+  const boardAfterReclarify = await relay.api<TaskBoard>(`/api/groups/${group.id}/task`);
+  expect(boardAfterReclarify.threads.filter((th) => th.role === 'discovery')).toHaveLength(1);
 });
 
 test('PlanCard displays key assumptions and open questions and lets the user pivot into a seeded clarification chat', async ({
@@ -164,9 +228,15 @@ test('Brief synthesis failure offers Try again and Fill in myself manual fallbac
 
   await page.goto(`${relay.base}/#/c/${conversationId}`);
   await finishedReply(page, 'Lead member');
+  await send(page, 'Standalone binary with JSON output and zero runtime dependencies.');
+  await finishedReply(page, 'Lead member');
 
   const bar = page.getByRole('region', { name: en.taskGroup.discovery.barLabel });
   await bar.getByRole('button', { name: en.taskGroup.discovery.finalize }).click();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  const reviewErrBtn = bar.getByRole('button', { name: en.taskGroup.discovery.barReviewError });
+  await expect(reviewErrBtn).toBeVisible({ timeout: TURN_MS });
+  await reviewErrBtn.click();
   const dialog = page.getByRole('dialog');
   await expect(dialog).toBeVisible();
 
@@ -203,6 +273,15 @@ test('Re-clarifying a project that already has execution tasks defaults to revie
     body: {},
   });
 
+  await page.goto(`${relay.base}/#/c/${conversationId}`);
+  await finishedReply(page, 'Lead member');
+  // Before execution tasks exist, the discovery chat composer is visible so the user can answer the lead member.
+  await expect(page.locator('.composer')).toHaveCount(1);
+  await send(page, 'Focus on APAC and EU launch channels first. e2e:ask');
+  await finishedReply(page, 'Lead member');
+  // While still in discovery before execution tasks exist, the lead's follow-up question shows the waiting banner.
+  await expect(page.locator('.approval-banner')).toBeVisible();
+
   // Add an active execution task inside the same project.
   const execTask = await relay.api<{ id: string }>('/api/conversations', {
     body: {
@@ -216,29 +295,98 @@ test('Re-clarifying a project that already has execution tasks defaults to revie
     body: { groupId: group.id, confirmTask: true },
   });
 
-  await page.goto(`${relay.base}/#/c/${conversationId}`);
-  await finishedReply(page, 'Lead member');
-
-  // Discovery bar switches copy to "Update goal & review tasks" when execution tasks exist.
+  // Once execution tasks exist and the discovery chat is idle, the bar switches to the completed state,
+  // routes straight to Project adjustments (primary CTA, no duplicate update button), and hides the chat composer,
+  // unanswered-question prompts, and re-run actions.
   const bar = page.getByRole('region', { name: en.taskGroup.discovery.barLabel });
-  await expect(bar).toContainText(en.taskGroup.discovery.barHintWithTasks);
-  await bar.getByRole('button', { name: en.taskGroup.discovery.finalizeWithTasks }).click();
+  await expect(bar).toContainText(en.taskGroup.discovery.barCompletedTitle, { timeout: TURN_MS });
+  await expect(bar).toContainText(en.taskGroup.discovery.barCompletedHint);
+  await expect(bar.getByRole('button', { name: en.taskGroup.discovery.finalize })).toHaveCount(0);
+  await expect(bar.getByRole('button', { name: en.taskGroup.discovery.finalizeWithTasks })).toHaveCount(0);
+  await expect(bar.getByRole('link', { name: en.taskGroup.discovery.barOpenAdjustments })).toHaveClass(/\bprimary\b/);
+  await expect(page.locator('.composer')).toHaveCount(0);
+  await expect(page.locator('.approval-banner')).toHaveCount(0);
+  await expect(page.locator('.ask-card')).toHaveCount(0);
+  await expect(page.getByRole('button', { name: en.message.retry, exact: true })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: en.message.edit, exact: true })).toHaveCount(0);
+  // Read-only and extension actions (copy, branch) remain available on the completed record.
+  await expect(page.getByRole('button', { name: en.message.branch, exact: true }).first()).toBeVisible();
+  // And the completed discovery chat no longer surfaces as a stale "Answer needed" item in Needs attention.
+  const attnAfter = await relay.api<{ items: { kind: string; ref: { conversationId?: string } }[] }>('/api/attention');
+  expect(attnAfter.items.some((i) => i.kind === 'answer' && i.ref.conversationId === conversationId)).toBe(false);
 
-  const dialog = page.getByRole('dialog');
-  await expect(dialog).toBeVisible();
-  await expect(dialog.getByRole('textbox', { name: en.taskGroup.discovery.goalLabel })).toHaveValue(
-    /Launch global marketing campaign \(clarified scope/,
-    { timeout: TURN_MS },
-  );
-  // Checkbox & primary action automatically switch to reviewing and adjusting existing tasks instead of planning from scratch.
-  const reviewCheckbox = dialog.getByRole('checkbox', { name: en.taskGroup.discovery.reviewAfter });
-  await expect(reviewCheckbox).toBeChecked();
-  await dialog.getByRole('button', { name: en.taskGroup.discovery.saveAndReview }).click();
+  // Clicking "Go to Project adjustments" centers the Project adjustments panel in the visible screen across all device sizes.
+  const viewports = [
+    { width: 320, height: 740 },
+    { width: 390, height: 844 },
+    { width: 768, height: 1024 },
+    { width: 1024, height: 768 },
+    { width: 1280, height: 800 },
+  ];
+  for (const vp of viewports) {
+    await page.setViewportSize(vp);
+    await page.goto(`${relay.base}/#/c/${conversationId}`);
+    await expect(bar.getByRole('link', { name: en.taskGroup.discovery.barOpenAdjustments })).toBeVisible({ timeout: TURN_MS });
+    await bar.getByRole('link', { name: en.taskGroup.discovery.barOpenAdjustments }).click();
 
-  // Navigates straight to #/task/<id>/adjustments and opens Project adjustments (not a fresh PlanCard).
-  await expect(page).toHaveURL(new RegExp(`#/task/${group.id}/adjustments$`), { timeout: TURN_MS });
-  await expect(page.getByRole('heading', { name: en.taskGroup.adjustments.title })).toBeVisible({ timeout: TURN_MS });
-  await expect(page.getByRole('region', { name: en.taskGroup.plan.title })).toHaveCount(0);
+    // Navigates straight to #/task/<id>/adjustments and opens Project adjustments (not a fresh PlanCard).
+    await expect(page).toHaveURL(new RegExp(`#/task/${group.id}/adjustments$`), { timeout: TURN_MS });
+    const panel = page.locator(`[id="${group.id}-adjustments"]`);
+    await expect(panel).toBeVisible({ timeout: TURN_MS });
+    await expect(page.getByRole('region', { name: en.taskGroup.plan.title })).toHaveCount(0);
+
+    // Wait for centering to settle and assert the panel sits in the vertical middle of the visible scrollport with zero horizontal overflow.
+    await expect
+      .poll(
+        async () =>
+          page.evaluate((panelId) => {
+            const el = document.getElementById(panelId);
+            const scroller = document.querySelector<HTMLElement>('.task-page');
+            if (!el || !scroller) return null;
+            const r = el.getBoundingClientRect();
+            const sr = scroller.getBoundingClientRect();
+            const cs = getComputedStyle(scroller);
+            const padTop = Number.parseFloat(cs.scrollPaddingTop) || 0;
+            const padBot = Number.parseFloat(cs.scrollPaddingBottom) || 0;
+            const viewTop = sr.top + padTop;
+            const viewBottom = sr.top + scroller.clientHeight - padBot;
+            const viewMid = (viewTop + viewBottom) / 2;
+            const panelMid = (r.top + r.bottom) / 2;
+            const maxScroll = Math.max(0, scroller.scrollHeight - scroller.clientHeight);
+            const clampedEdge = scroller.scrollTop <= 1 || scroller.scrollTop >= maxScroll - 1;
+            const overflow = document.documentElement.scrollWidth > document.documentElement.clientWidth + 1;
+            return {
+              diff: Math.abs(panelMid - viewMid),
+              inView: r.top >= viewTop - 2 && r.bottom <= viewBottom + 2,
+              clampedEdge,
+              overflow,
+            };
+          }, `${group.id}-adjustments`),
+        { timeout: 5000 },
+      )
+      .toEqual(expect.objectContaining({ overflow: false, inView: true }));
+
+    const metrics = await page.evaluate((panelId) => {
+      const el = document.getElementById(panelId)!;
+      const scroller = document.querySelector<HTMLElement>('.task-page')!;
+      const r = el.getBoundingClientRect();
+      const sr = scroller.getBoundingClientRect();
+      const cs = getComputedStyle(scroller);
+      const padTop = Number.parseFloat(cs.scrollPaddingTop) || 0;
+      const padBot = Number.parseFloat(cs.scrollPaddingBottom) || 0;
+      const viewMid = (sr.top + padTop + sr.top + scroller.clientHeight - padBot) / 2;
+      const panelMid = (r.top + r.bottom) / 2;
+      const maxScroll = Math.max(0, scroller.scrollHeight - scroller.clientHeight);
+      return {
+        diff: Math.abs(panelMid - viewMid),
+        clamped: scroller.scrollTop <= 1 || scroller.scrollTop >= maxScroll - 1,
+      };
+    }, `${group.id}-adjustments`);
+    if (!metrics.clamped) {
+      expect(metrics.diff, `centered at ${vp.width}x${vp.height}`).toBeLessThanOrEqual(24);
+    }
+  }
+  await page.setViewportSize({ width: 1280, height: 800 });
 });
 
 test('Background brief synthesis keeps running after leaving the screen, notifies via strip and inbox, and clicking jumps directly back to the brief dialog', async ({
@@ -258,25 +406,27 @@ test('Background brief synthesis keeps running after leaving the screen, notifie
 
   await page.goto(`${relay.base}/#/c/${conversationId}`);
   await finishedReply(page, 'Lead member');
+  await send(page, 'iOS and Android, offline sync required.');
+  await finishedReply(page, 'Lead member');
 
-  // Start synthesis -> dialog shows background hint, Stop, and Continue in background.
+  // Start synthesis -> runs directly in the background without opening any modal; discovery bar shows progress & Stop only.
   const bar = page.getByRole('region', { name: en.taskGroup.discovery.barLabel });
   await bar.getByRole('button', { name: en.taskGroup.discovery.finalize }).click();
-  const dialog = page.getByRole('dialog');
-  await expect(dialog).toBeVisible();
-  await expect(dialog).toContainText(en.taskGroup.discovery.synthesizingHint);
-  await expect(dialog.getByRole('button', { name: en.taskGroup.discovery.stopSynthesize })).toBeVisible();
-  await dialog.getByRole('button', { name: en.taskGroup.discovery.continueInBackground }).click();
-  await expect(dialog).toHaveCount(0);
-
-  // Discovery bar shows active background progress while still in the chat.
+  await expect(page.getByRole('dialog')).toHaveCount(0);
   await expect(bar).toContainText(en.taskGroup.discovery.barSynthesizingTitle);
-  await expect(bar.getByRole('button', { name: en.taskGroup.discovery.barViewProgress })).toBeVisible();
+  await expect(bar.getByRole('button', { name: en.taskGroup.discovery.stopSynthesize })).toBeVisible();
+  await expect(bar.getByRole('button', { name: en.taskGroup.discovery.barViewProgress })).toHaveCount(0);
 
   // Navigate away to Home — synthesis continues in the background and GlobalBriefStrip tracks it.
   await page.goto(`${relay.base}/#/`);
   const strip = page.locator('.global-brief-strip');
   await expect(strip).toContainText(en.taskGroup.discovery.stripSynthesizing('Background Brief App'), { timeout: TURN_MS });
+
+  // Clicking View on the synthesizing strip jumps to the discovery chat without opening a modal.
+  await strip.getByRole('button', { name: en.taskGroup.discovery.stripView }).click();
+  await expect(page).toHaveURL(new RegExp(`#/c/${conversationId}$`));
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await page.goto(`${relay.base}/#/`);
 
   // Wait for background synthesis to finish while still on Home -> strip switches to ready with Review & save.
   await expect(strip).toContainText(en.taskGroup.discovery.stripReady('Background Brief App'), { timeout: TURN_MS });
@@ -307,6 +457,7 @@ test('Background brief synthesis keeps running after leaving the screen, notifie
     .click();
   const inbox = page.getByRole('dialog', { name: en.inbox.title });
   await expect(inbox).toBeVisible();
+  await inbox.getByRole('tab', { name: new RegExp(en.inbox.tabNotifications) }).click();
   const briefNotice = inbox.locator(`a.inbox-item[href="#/c/${conversationId}/brief"]`);
   await expect(briefNotice).toContainText('Background Brief App');
   await expect(briefNotice).toContainText(en.notifications.alert.brief());
@@ -350,6 +501,16 @@ test('Background brief synthesis keeps running after leaving the screen, notifie
   );
   expect(afterSave.synthesis).toBeNull();
 
+  // Wait for the proposed plan to arrive so "Awaiting plan review" renders neatly right beside "Project progress" (not flung far right).
+  await expect(page.getByRole('region', { name: en.taskGroup.plan.title })).toBeVisible({ timeout: TURN_MS });
+  const progressGap = await page.locator('.project-progress-head.is-phase').evaluate((el) => {
+    const h2 = el.querySelector('h2')!;
+    const phase = el.querySelector('.project-progress-phase')!;
+    return phase.getBoundingClientRect().left - h2.getBoundingClientRect().right;
+  });
+  expect(progressGap).toBeGreaterThanOrEqual(4);
+  expect(progressGap).toBeLessThanOrEqual(24);
+
   // Visiting a stale #/c/<id>/brief deep-link after the draft was saved opens the dialog with noDraftNotice without auto-starting synthesis.
   await page.goto(`${relay.base}/#/c/${conversationId}/brief`);
   const staleDialog = page.getByRole('dialog');
@@ -360,16 +521,32 @@ test('Background brief synthesis keeps running after leaving the screen, notifie
   );
   expect(afterStale.synthesis).toBeNull();
 
-  // Re-summarizing from the noDraftNotice banner produces a ready draft, and Discard draft clears it cleanly.
+  // Re-summarizing from the noDraftNotice banner closes the dialog and runs in the background;
+  // once ready, opening Review & save lets the user Discard draft cleanly.
+  // Because a proposed plan is already waiting on the project board, the bar switches to "Review plan" + secondary "Update goal & brief"
+  // instead of misleadingly re-showing the initial "Finalize goal & plan tasks" CTA.
   await staleDialog.getByRole('button', { name: en.taskGroup.discovery.resummarize }).click();
-  await expect(staleDialog.getByRole('button', { name: en.taskGroup.discovery.discardDraft })).toBeVisible({ timeout: TURN_MS });
-  await staleDialog.getByRole('button', { name: en.taskGroup.discovery.discardDraft }).click();
   await expect(staleDialog).toHaveCount(0);
-  await expect(bar.getByRole('button', { name: en.taskGroup.discovery.finalize })).toBeVisible();
+  await expect(bar.getByRole('button', { name: en.taskGroup.discovery.barReviewDraft })).toBeVisible({ timeout: TURN_MS });
+  await bar.getByRole('button', { name: en.taskGroup.discovery.barReviewDraft }).click();
+  const refreshedDialog = page.getByRole('dialog');
+  await expect(refreshedDialog.getByRole('button', { name: en.taskGroup.discovery.discardDraft })).toBeVisible({ timeout: TURN_MS });
+  await refreshedDialog.getByRole('button', { name: en.taskGroup.discovery.discardDraft }).click();
+  await expect(refreshedDialog).toHaveCount(0);
+  await expect(bar).toContainText(en.taskGroup.discovery.barPlanProposedTitle);
+  await expect(bar.getByRole('link', { name: en.taskGroup.discovery.barReviewPlan })).toBeVisible();
+  await expect(bar.getByRole('button', { name: en.taskGroup.discovery.barUpdateGoal })).toBeVisible();
+  await expect(bar.getByRole('button', { name: en.taskGroup.discovery.finalize })).toHaveCount(0);
   const afterDiscard = await relay.api<{ synthesis: unknown }>(
     `/api/groups/${group.id}/task/clarify/synthesize?conversationId=${encodeURIComponent(conversationId)}`,
   );
   expect(afterDiscard.synthesis).toBeNull();
+
+  // Top navbar back-to-project link returns directly to the project home.
+  const backLink = page.locator('.chat-head .chat-project-back');
+  await expect(backLink).toBeVisible();
+  await backLink.click();
+  await expect(page).toHaveURL(new RegExp(`#/task/${group.id}$`));
 });
 
 test('Background brief synthesis supports explicit Stop cancellation and notifies on background failure with deep-link recovery', async ({
@@ -390,12 +567,13 @@ test('Background brief synthesis supports explicit Stop cancellation and notifie
 
   await page.goto(`${relay.base}/#/c/${stopConvId}`);
   await finishedReply(page, 'Lead member');
+  await send(page, 'Use incremental delta sync.');
+  await finishedReply(page, 'Lead member');
   const stopBar = page.getByRole('region', { name: en.taskGroup.discovery.barLabel });
   await stopBar.getByRole('button', { name: en.taskGroup.discovery.finalize }).click();
-  const stopDialog = page.getByRole('dialog');
-  await expect(stopDialog.getByRole('button', { name: en.taskGroup.discovery.stopSynthesize })).toBeVisible();
-  await stopDialog.getByRole('button', { name: en.taskGroup.discovery.stopSynthesize }).click();
-  await expect(stopDialog).toHaveCount(0);
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await expect(stopBar.getByRole('button', { name: en.taskGroup.discovery.stopSynthesize })).toBeVisible();
+  await stopBar.getByRole('button', { name: en.taskGroup.discovery.stopSynthesize }).click();
   await expect(stopBar.getByRole('button', { name: en.taskGroup.discovery.finalize })).toBeVisible();
   const stoppedState = await relay.api<{ synthesis: unknown }>(
     `/api/groups/${stopGroup.id}/task/clarify/synthesize?conversationId=${encodeURIComponent(stopConvId)}`,
@@ -415,9 +593,12 @@ test('Background brief synthesis supports explicit Stop cancellation and notifie
 
   await page.goto(`${relay.base}/#/c/${failConvId}`);
   await finishedReply(page, 'Lead member');
+  await send(page, 'Support JSON and YAML inputs.');
+  await finishedReply(page, 'Lead member');
   const failBar = page.getByRole('region', { name: en.taskGroup.discovery.barLabel });
   await failBar.getByRole('button', { name: en.taskGroup.discovery.finalize }).click();
-  await page.getByRole('dialog').getByRole('button', { name: en.taskGroup.discovery.continueInBackground }).click();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await expect(failBar.getByRole('button', { name: en.taskGroup.discovery.stopSynthesize })).toBeVisible();
 
   // Leave for the project board while synthesis runs and fails.
   await page.goto(`${relay.base}/#/task/${failGroup.id}`);

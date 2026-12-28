@@ -1,7 +1,7 @@
 import type { HttpBindings } from '@hono/node-server';
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
-import { createReadStream, existsSync, realpathSync, statSync } from 'node:fs';
-import { readFile, rm, stat } from 'node:fs/promises';
+import { constants, existsSync, lstatSync, realpathSync, statSync } from 'node:fs';
+import { lstat, open, rm, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { Readable } from 'node:stream';
@@ -10,21 +10,24 @@ import { bodyLimit } from 'hono/body-limit';
 import { deleteCookie, getCookie, setCookie } from 'hono/cookie';
 import { streamSSE } from 'hono/streaming';
 import { AUTH_KEY_HEADER, RELAY_FOLDER, SIGNED_OUT, browserLabel, mobileBrowserLabel } from '../shared/auth';
-import { CODE_TTL_MS, SESSION_COOKIE, SESSION_MAX_AGE_S, type AuthStore } from './auth';
+import { CODE_TTL_MS, HOST_SESSION_COOKIE, SESSION_COOKIE, SESSION_MAX_AGE_S, type AuthStore } from './auth';
 import { AppPreviews, isPreviewHost } from './appPreviews';
 import {
   appProblems,
   changedPreviewTarget,
   detectPreviewTarget,
+  hasPreviewableFolderEntry,
   previewAddress,
   previewParent,
   previewTarget,
   projectPreviewOwner,
   projectPreviewRequestAllowed,
 } from './previewTarget';
+import { previewPrivatePath } from './previewFiles';
 import { AppPublisher } from './publish';
 import type { AppPreviewRequest, CommandProposal, PreviewTerminalEvent, PublishRequest, SkillRequest } from '../shared/types';
 import { canAdmitCustomAcp, customAcpFingerprint } from '../shared/customAcp';
+import { firstDisallowedPausedProvider } from '../shared/memberPause';
 import {
   CUSTOM_ACP_LIMITS,
   HANDOFF_LIMITS,
@@ -49,6 +52,7 @@ import { canInstallRecommendedCli, canRemoveRecommendedCli, recommendedToolById 
 import { aboutInfo, relayVersion } from './about';
 import { CliInstaller } from './cliInstall';
 import { SandboxSetup } from './sandboxSetup';
+import { composerSubmitWakesTask, messageTargetKind } from '../shared/projectAsk';
 import { commonAppDependencies, type AppDependencies } from './appDependencies';
 import { GitInstall } from './gitInstall';
 import { CONFIG, ENV_LIMITS, limitsOf } from './config';
@@ -72,6 +76,8 @@ import {
   type FileUploadRequest,
   keyOnlyAccount,
   GROUP_LIMITS,
+  PROJECT_ASK_LIMITS,
+  WORKSPACE_ASK_LIMITS,
   PROJECT_BRIEF_LIMITS,
   PROJECT_PLAN_LIMITS,
   TASK_LIMITS,
@@ -110,6 +116,10 @@ import {
   type Lang,
   type PickedFolders,
   type ProactiveFeedbackType,
+  LEDGER_CATEGORIES,
+  LEDGER_LIMITS,
+  type LedgerCategory,
+  type ProjectLedgerEntry,
   type Provider,
   type ServerEvent,
   type ReportScreenshots,
@@ -125,6 +135,9 @@ import {
   CWD_MISSING,
   type Permission,
   type PermissionLevel,
+  type CostOptimizationSettingsView,
+  type CostOptimizationUpdate,
+  type CostProxyLevel,
   type GenerativeUiSettingsView,
   type JobsSettingsView,
   UI_LIMITS,
@@ -151,6 +164,7 @@ import { gatewayNode, sandboxAvailable, servingPort } from './relaySandbox';
 import { checksEnvironment } from './checkCommands';
 import { Handovers, checkInputs, type HandoverRefusal } from './browser/handover';
 import { checkComputerInputs } from './computer/input';
+import { processInGroup } from './computer/cua';
 import { ComputerService } from './computer/session';
 import { discoverCalendars } from './connectors/caldav';
 import { calendarBackend } from './connectors/calendar';
@@ -165,13 +179,29 @@ import {
   checkFolderNames,
   decodeAttachments,
   isInlineImage,
+  projectAskAttachmentPath,
+  projectAskAttachmentsDir,
   safeFileName,
   sideAttachmentPath,
   sideAttachmentsDir,
+  workspaceAskAttachmentPath,
+  workspaceAskAttachmentsDir,
   type AttachmentPart,
   type AttachmentUpload,
 } from './attachments';
-import { fileInRoot, fileRoots, listFolder, mediaInRoot, previewFile, readPreview, zipPlan, type ZipPlan } from './files';
+import {
+  fileInRoot,
+  fileRoots,
+  isProtectedRootLink,
+  isSafeConfiguredRoot,
+  listFolder,
+  mediaInRoot,
+  previewFile,
+  readPreview,
+  zipPlan,
+  type ZipPlan,
+} from './files';
+import { fileKey, withheldFileKeys } from './db';
 import { createFolder, deletePath, rootReadOnly, saveText, uploadFile } from './fileEdit';
 import { zipStream } from './zip';
 import { copyGrokTrust, restoreGrokTrustAll, trustGrokFolderAll } from './grokTrust';
@@ -226,6 +256,7 @@ import {
   validateCustomAcpProbe,
   validateCustomAcpUpdate,
   validateLead,
+  validateLeadByKind,
   validateNativeItems,
   validateNativeOff,
   validDecisionModel,
@@ -262,11 +293,18 @@ import {
   validateMailAccount,
   validateCalendarAccount,
   validateVoiceUpdate,
+  validTtsBackend,
+  validTtsGpuModel,
+  validTtsModel,
+  validateTtsRefVoice,
+  validateTtsSpeak,
+  validateTtsUpdate,
   validSkillPath,
   validSkillRequests,
 } from './validate';
 import { buildMeetingSummaryPrompt, meetingSummaryInstructions, meetingSummaryTemplate } from '../shared/meeting';
 import { MeetingService } from './meetings';
+import { TtsService } from './tts';
 import { VoiceService } from './voice';
 import { existingFolder, systemFolderPicker, type FolderPicker } from './folderPicker';
 import { eventFromPayload, eventRefusal, nextRun, validTimeZone, watchOf, type EventFrom } from '../shared/schedule';
@@ -293,6 +331,8 @@ export interface AppDeps {
   providers: ProviderService;
   /** Voice input; created on demand when not given (it does nothing until used). */
   voice?: VoiceService;
+  /** Voice output (TTS) & spoken briefings; created on demand when not given. */
+  tts?: TtsService;
   /** Managed System 1 decision model daemon (`ollaya`); created on demand when not given. */
   decisionManager?: DecisionModelManager;
   /** Local Ollama one-click installer/uninstaller and quick-connect model manager; created on demand when not given. */
@@ -377,6 +417,8 @@ export interface AppDeps {
    * request's language, or undefined when they can (a fake in tests: the real one starts a sandbox).
    */
   labsUnavailable?: () => Promise<string | undefined>;
+  /** Returns true once the server has entered shutdown draining (rejects new requests with 503 while agents stop). */
+  isShuttingDown?: () => boolean;
 }
 
 /** A recording of the longest allowed length (16 kHz, 16-bit mono WAV) in base64, with room to spare. */
@@ -483,6 +525,26 @@ export function isLoopbackWebhookRequest(peer: string | undefined, hasIncoming: 
   return peer === '127.0.0.1' || peer === '::1' || peer === '::ffff:127.0.0.1';
 }
 
+/**
+ * Validates a candidate Tailscale pairing origin for `POST /api/auth/codes`:
+ * must be an `https://<name>.ts.net[:port]` origin (no path, query, fragment or credentials,
+ * valid port 1–65535 when present) whose hostname (case-insensitive) is in `extraHosts`.
+ * Mirrors `phone_origin_allowed` in `bend/security.bend`.
+ */
+export function allowedPhoneOrigin(url: string | undefined, extraHosts: readonly string[]): string | undefined {
+  if (!url) return undefined;
+  const m = /^https:\/\/([a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)*\.ts\.net)(?::([1-9]\d{0,4}))?$/i.exec(url);
+  if (!m) return undefined;
+  const host = m[1]!.toLowerCase();
+  const portStr = m[2];
+  if (portStr !== undefined) {
+    const port = Number(portStr);
+    if (!Number.isInteger(port) || port < 1 || port > 65535) return undefined;
+  }
+  const allowed = extraHosts.some((h) => h.trim().toLowerCase() === host);
+  return allowed ? `https://${host}${portStr ? `:${portStr}` : ''}` : undefined;
+}
+
 const FORWARDED_HEADERS = ['forwarded', 'x-forwarded-for', 'x-forwarded-host', 'x-forwarded-proto'] as const;
 
 export function createApp({
@@ -493,6 +555,7 @@ export function createApp({
   orchestrator,
   providers,
   voice = new VoiceService(settings),
+  tts = new TtsService(settings),
   decisionManager = new DecisionModelManager(),
   ollama = new OllamaManager(DATA_DIR),
   probeCustomAcp = probeCustomAcpHarness,
@@ -544,6 +607,7 @@ export function createApp({
     const sandbox = await sandboxAvailable();
     return sandbox.ok ? undefined : sandbox.reason;
   },
+  isShuttingDown,
 }: AppDeps): Hono {
   const app = new Hono();
   const baseLimits = limits ?? limitsOf(CONFIG);
@@ -578,11 +642,49 @@ export function createApp({
 
   // This server launches coding agents that can edit files, so only the local UI may talk to it:
   // block DNS-rebinding (Host) and cross-site requests (Origin / non-JSON simple POSTs).
+  const allowedExtraHosts = new Set(extraHosts.map((h) => h.trim().toLowerCase()).filter(Boolean));
   const LOCAL_HOST = /^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/i;
-  const hostAllowed = (h: string) => LOCAL_HOST.test(h) || extraHosts.includes(h.replace(/:\d+$/, ''));
+  const hostAllowed = (h: string) => LOCAL_HOST.test(h) || allowedExtraHosts.has(h.replace(/:\d+$/, '').toLowerCase());
+
+  // Immediately tear down previews and open SSE streams whenever a browser session is revoked.
+  auth?.onRevoke((id) => void previews.revokeBrowser(id));
+
+  /** Whether this request arrived over HTTPS (remote Tailscale/proxy HTTPS uses `__Host-` + `Secure` cookies). */
+  function isHttpsRequest(c: Context): boolean {
+    if (c.req.url.startsWith('https://')) return true;
+    const origin = c.req.header('origin');
+    if (origin?.startsWith('https://')) return true;
+    const xfProto = c.req.header('x-forwarded-proto')?.split(',')[0]?.trim().toLowerCase();
+    const host = (c.req.header('host') ?? '').replace(/:\d+$/, '').toLowerCase();
+    return xfProto === 'https' && allowedExtraHosts.has(host);
+  }
+
+  /**
+   * Reads the session cookie:
+   * - On HTTPS requests, strictly requires the host-locked `__Host-` cookie (blocks sibling-domain
+   *   `relay_session` cookie tossing).
+   * - On plain-HTTP requests (including behind reverse proxies that strip `X-Forwarded-Proto` on `GET`
+   *   after setting `__Host-relay_session` on `POST /api/auth/login`), checks `__Host-relay_session`
+   *   first (browsers only store/send `__Host-` over HTTPS per RFC 6265bis) before falling back to
+   *   `relay_session`.
+   */
+  function sessionCookieOf(c: Context): string | undefined {
+    if (isHttpsRequest(c)) return getCookie(c, HOST_SESSION_COOKIE);
+    return getCookie(c, HOST_SESSION_COOKIE) ?? getCookie(c, SESSION_COOKIE);
+  }
+
+  /** Subscribes `onRevoked` to fire if the current request's session is revoked while an SSE stream is open. */
+  function watchSessionRevoke(c: Context, onRevoked: () => void): () => void {
+    const sid = sessions.get(c.req.raw);
+    if (!auth || !sid) return () => {};
+    return auth.onRevoke((revokedId) => {
+      if (revokedId === sid) onRevoked();
+    });
+  }
 
   // Preview hostnames serve only the selected app, even when its paths start with /api.
   app.use('*', async (c, next) => {
+    if (isShuttingDown?.()) return c.json({ error: 'Server is shutting down' }, 503);
     const host = (c.req.header('host') ?? '').toLowerCase();
     if (isPreviewHost(host, CONFIG.previewDomain)) {
       const peer = (c.env as Partial<HttpBindings> | undefined)?.incoming?.socket.remoteAddress;
@@ -617,7 +719,7 @@ export function createApp({
     return withLang(parseLang(c.req.header('x-relay-lang'), c.req.header('accept-language')), async () => {
       // A schedule's webhook takes its own token instead (checked by its route), for programs, not browsers.
       if (auth && !OPEN.has(`${c.req.method} ${c.req.path}`) && !(c.req.method === 'POST' && HOOK_PATH.test(c.req.path))) {
-        const session = auth.check(getCookie(c, SESSION_COOKIE), requestKey(c));
+        const session = auth.check(sessionCookieOf(c), requestKey(c));
         if (!session) return c.json({ error: desktopApp ? t().signedOutDesktop : t().signedOut, code: SIGNED_OUT }, 401);
         sessions.set(c.req.raw, session);
       }
@@ -655,18 +757,20 @@ export function createApp({
    */
   function requestKey(c: Context): string | null | undefined {
     if (['GET', 'HEAD'].includes(c.req.method) && BROWSER_LOADS.test(c.req.path)) return null;
-    if (c.req.method === 'GET' && /^\/api\/conversations\/[^/]+\/events$/.test(c.req.path)) return c.req.query('key');
+    if (c.req.method === 'GET' && (c.req.path === '/api/events' || /^\/api\/conversations\/[^/]+\/events$/.test(c.req.path))) {
+      return c.req.query('key');
+    }
     return c.req.header(AUTH_KEY_HEADER);
   }
   // (A project's files, on its board, load the same way: `/api/groups/:id/files/…`.)
   const BROWSER_LOADS =
-    /^\/api\/(conversations\/[^/]+\/(attachments\/[^/]+|messages\/[^/]+\/(media|download)|side-follow-ups\/[^/]+\/messages\/[^/]+\/media|files\/(raw|download|zip))|groups\/[^/]+\/files\/(raw|download|zip))$/;
+    /^\/api\/(conversations\/[^/]+\/(attachments\/[^/]+|messages\/[^/]+\/(media|download)|side-follow-ups\/[^/]+\/messages\/[^/]+\/media|files\/(raw|download|zip))|groups\/[^/]+\/(files\/(raw|download|zip)|task\/asks\/[^/]+\/attachments\/[^/]+)|workspace\/ask\/attachments\/[^/]+)$/;
 
   // --- Signing in ---------------------------------------------------------------------
 
   const deviceLabel = (c: Context) => browserLabel(c.req.header('user-agent'), c.req.header('X-Relay-iPad') === '1');
   app.get('/api/auth', (c) => {
-    const session = auth?.check(getCookie(c, SESSION_COOKIE), c.req.header(AUTH_KEY_HEADER));
+    const session = auth?.check(sessionCookieOf(c), c.req.header(AUTH_KEY_HEADER));
     if (session && c.req.header('X-Relay-iPad') === '1') {
       const label = deviceLabel(c);
       if (mobileBrowserLabel(label)) auth?.noteIpad(session, label);
@@ -681,21 +785,33 @@ export function createApp({
     // that hold their bodies back cannot all get past the limit together.
     if (auth.tooManyFailures()) throw new HttpError(429, t().signInTooMany);
     // A browser signed in already (a sign-in link opened in it again): its new session replaces that one.
-    const previous = auth.check(getCookie(c, SESSION_COOKIE), null);
+    const previous = auth.check(sessionCookieOf(c), null);
     const signedIn = typeof code === 'string' ? auth.redeem(code, deviceLabel(c)) : undefined;
     if (!signedIn) throw new HttpError(400, t().signInWrongCode);
     if (previous) auth.revoke(previous);
     // HttpOnly: no page script reads it. Strict: no other site's request carries it.
-    setCookie(c, SESSION_COOKIE, signedIn.cookie, { path: '/api', httpOnly: true, sameSite: 'Strict', maxAge: SESSION_MAX_AGE_S });
+    // On HTTPS, lock to this exact host with `__Host-` + `Secure` + `Path=/` (blocks sibling cookie tossing).
+    if (isHttpsRequest(c)) {
+      setCookie(c, HOST_SESSION_COOKIE, signedIn.cookie, {
+        path: '/',
+        httpOnly: true,
+        secure: true,
+        sameSite: 'Strict',
+        maxAge: SESSION_MAX_AGE_S,
+      });
+    } else {
+      setCookie(c, SESSION_COOKIE, signedIn.cookie, { path: '/api', httpOnly: true, sameSite: 'Strict', maxAge: SESSION_MAX_AGE_S });
+    }
     return c.json({ key: signedIn.key });
   });
 
   /** A code for another device (a phone), from a browser that is signed in. */
   app.post('/api/auth/codes', async (c) => {
     if (!auth) throw new HttpError(404, 'Signing in is off');
-    const url = await phoneAddress?.();
-    const origin =
-      url && /^https:\/\/[a-z0-9.-]+\.ts\.net(?::\d{1,5})?$/i.test(url) && hostAllowed(url.slice('https://'.length)) ? url : undefined;
+    const url = await Promise.resolve()
+      .then(() => phoneAddress?.())
+      .catch(() => undefined);
+    const origin = allowedPhoneOrigin(url, extraHosts);
     return c.json({ ...auth.createCode(CODE_TTL_MS.device), ...(origin ? { phoneUrl: origin } : {}) });
   });
 
@@ -712,7 +828,12 @@ export function createApp({
     if (!auth) throw new HttpError(404, 'Signing in is off');
     const id = c.req.param('id');
     if (!auth.revoke(id)) throw new HttpError(404, t().signInNoSession);
-    if (id === sessions.get(c.req.raw)) deleteCookie(c, SESSION_COOKIE, { path: '/api' });
+    if (id === sessions.get(c.req.raw)) {
+      deleteCookie(c, SESSION_COOKIE, { path: '/api' });
+      if (isHttpsRequest(c) || getCookie(c, HOST_SESSION_COOKIE) !== undefined) {
+        deleteCookie(c, HOST_SESSION_COOKIE, { path: '/', secure: true });
+      }
+    }
     return c.json({ ok: true });
   });
 
@@ -786,6 +907,21 @@ export function createApp({
   }
 
   /**
+   * Refuses assigning a paused member to a new team (or newly adding / switching a member onto a
+   * paused provider when editing an existing team). Existing members already on that provider may
+   * stay in place while unrelated team settings are edited, though they remain paused from speaking.
+   */
+  function assertNoPausedAssignment(
+    next: readonly Pick<AgentConfig, 'id' | 'provider'>[],
+    existing?: readonly Pick<AgentConfig, 'id' | 'provider'>[],
+  ): void {
+    const paused = firstDisallowedPausedProvider(next, (p) => settings.isProviderPaused(p), existing);
+    if (paused) {
+      throw new HttpError(409, t().memberPausedAssign(providerLabel(paused, settings.customAcp.list())));
+    }
+  }
+
+  /**
    * The account a request is for: the `:account` path parameter, else the `account` query parameter;
    * empty or `default` = the CLI's default account (returned as empty), anything else one it has.
    */
@@ -827,20 +963,40 @@ export function createApp({
       defaultExtraCwds?: unknown;
       createCwd?: unknown;
       lead?: unknown;
+      leadByKind?: unknown;
       agentHome?: unknown;
       agentsViewUrl?: unknown;
       agentsViewLink?: unknown;
       chatTitles?: unknown;
       focusReading?: unknown;
+      quietRuns?: unknown;
       memberAvatars?: unknown;
       checksDefault?: unknown;
     }>(c);
     if (b.chatTitles !== undefined && typeof b.chatTitles !== 'boolean') throw new HttpError(400, t().invalidField('chatTitles'));
     if (b.focusReading !== undefined && typeof b.focusReading !== 'boolean') throw new HttpError(400, t().invalidField('focusReading'));
+    if (b.quietRuns !== undefined && typeof b.quietRuns !== 'boolean') throw new HttpError(400, t().invalidField('quietRuns'));
     if (b.memberAvatars !== undefined && typeof b.memberAvatars !== 'boolean') throw new HttpError(400, t().invalidField('memberAvatars'));
     // Validate everything before saving anything; the folders last, since creating them is a side effect.
     const lead = b.lead !== undefined ? validateLead(b.lead) : undefined;
-    if (lead) assertKnownProviders([lead.provider]);
+    if (lead) {
+      assertKnownProviders([lead.provider]);
+      if (lead.provider !== settings.lead.provider && settings.isProviderPaused(lead.provider)) {
+        throw new HttpError(409, t().memberPausedAssign(providerLabel(lead.provider, settings.customAcp.list())));
+      }
+    }
+    const leadByKind = b.leadByKind !== undefined ? validateLeadByKind(b.leadByKind) : undefined;
+    if (leadByKind) {
+      const providersToCheck = Object.values(leadByKind)
+        .filter((v): v is NonNullable<typeof v> => Boolean(v))
+        .map((v) => v.provider);
+      if (providersToCheck.length) assertKnownProviders(providersToCheck);
+      for (const v of Object.values(leadByKind)) {
+        if (v && settings.isProviderPaused(v.provider)) {
+          throw new HttpError(409, t().memberPausedAssign(providerLabel(v.provider, settings.customAcp.list())));
+        }
+      }
+    }
     // The team checks new chats start with: `null`, or a list without rules, for none.
     let checksDefault: CheckList | null | undefined;
     if (b.checksDefault === null) checksDefault = null;
@@ -866,11 +1022,13 @@ export function createApp({
       const leftOut = (b.lead as { native?: unknown }).native === undefined;
       settings.setLead(leftOut && saved.provider === lead.provider && saved.native ? { ...lead, native: saved.native } : lead);
     }
+    if (leadByKind !== undefined) settings.setLeadByKind(leadByKind);
     if (viewUrl !== undefined) settings.setAgentsViewUrl(viewUrl);
     if (viewLink !== undefined) settings.setAgentsViewLink(viewLink);
     if (checksDefault !== undefined) settings.setChecksDefault(checksDefault ?? undefined);
     if (typeof b.chatTitles === 'boolean') settings.setChatTitles(b.chatTitles);
     if (typeof b.focusReading === 'boolean') settings.setFocusReading(b.focusReading);
+    if (typeof b.quietRuns === 'boolean') settings.setQuietRuns(b.quietRuns);
     if (typeof b.memberAvatars === 'boolean') settings.setMemberAvatars(b.memberAvatars);
     if (home !== undefined && home !== settings.agentHome) {
       settings.setAgentHome(home);
@@ -1089,6 +1247,48 @@ export function createApp({
     return c.json(generativeUiView());
   });
 
+  // --- Token cost optimization: Settings → Tools → Tool library ---------------------------------------
+  const costOptView = (): CostOptimizationSettingsView => settings.costOptimization();
+  app.get('/api/cost-optimization/settings', (c) => c.json(costOptView()));
+  app.put('/api/cost-optimization/settings', async (c) => {
+    const b = await body<{
+      costProxy?: unknown;
+      workspaceIndex?: unknown;
+      workspaceIndexMinFiles?: unknown;
+      workspaceIndexMaxFileKb?: unknown;
+      workspaceIndexMaxFiles?: unknown;
+    }>(c);
+    const update: CostOptimizationUpdate = {};
+    if (b.costProxy !== undefined) {
+      if (b.costProxy !== 'off' && b.costProxy !== 'light' && b.costProxy !== 'medium' && b.costProxy !== 'heavy') {
+        throw new HttpError(400, t().invalidField('costProxy'));
+      }
+      update.costProxy = b.costProxy as CostProxyLevel;
+    }
+    if (b.workspaceIndex !== undefined) {
+      if (typeof b.workspaceIndex !== 'boolean') throw new HttpError(400, t().invalidField('workspaceIndex'));
+      update.workspaceIndex = b.workspaceIndex;
+    }
+    const wholeIn = (val: unknown, field: string, min: number, max: number): number => {
+      if (typeof val !== 'number' || !Number.isSafeInteger(val) || val < min || val > max) {
+        throw new HttpError(400, t().invalidField(field));
+      }
+      return val;
+    };
+    if (b.workspaceIndexMinFiles !== undefined) {
+      update.workspaceIndexMinFiles = wholeIn(b.workspaceIndexMinFiles, 'workspaceIndexMinFiles', 0, 100_000);
+    }
+    if (b.workspaceIndexMaxFileKb !== undefined) {
+      update.workspaceIndexMaxFileKb = wholeIn(b.workspaceIndexMaxFileKb, 'workspaceIndexMaxFileKb', 64, 20_480);
+    }
+    if (b.workspaceIndexMaxFiles !== undefined) {
+      update.workspaceIndexMaxFiles = wholeIn(b.workspaceIndexMaxFiles, 'workspaceIndexMaxFiles', 100, 200_000);
+    }
+    if (!Object.keys(update).length) throw new HttpError(400, t().invalidField('costProxy'));
+    settings.setCostOptimization(update);
+    return c.json(costOptView());
+  });
+
   app.post('/api/backends/endpoint-models', async (c) => {
     const { baseUrl, endpointId, apiKey } = validateEndpointCatalog(await body<unknown>(c));
     const key = apiKey === undefined ? settings.backends.endpointCatalogKey(endpointId, baseUrl) : apiKey;
@@ -1263,6 +1463,7 @@ export function createApp({
       warningsAck = report.verdict === 'warnings' && Boolean(patch.acknowledgeWarnings);
     }
 
+    const nextPaused = patch.paused !== undefined ? patch.paused : Boolean(existing.paused);
     const harness = settings.customAcp.save({
       id,
       name: nextName,
@@ -1285,9 +1486,11 @@ export function createApp({
           : {}),
       probe: report,
       warningsAcknowledged: warningsAck,
+      ...(nextPaused ? { paused: true } : {}),
       createdAt: existing.createdAt,
       updatedAt: Date.now(),
     });
+    if (patch.paused === true && !existing.paused) orchestrator.pauseProvider(existing.provider);
     providers.invalidate();
     return c.json({ harness, harnesses: settings.customAcp.list() });
   });
@@ -1299,6 +1502,7 @@ export function createApp({
     if (orchestrator.anyRunning()) throw new HttpError(409, t().customAcp.busy);
     settings.customAcp.remove(id);
     settings.resetLeadIfProvider(existing.provider);
+    settings.tools.pruneProvider(existing.provider);
     for (const dir of settings.openAgentHomes(existing.provider)) {
       await rm(dir, { recursive: true, force: true }).catch(() => undefined);
     }
@@ -1478,7 +1682,16 @@ export function createApp({
 
   app.get('/api/tools', (c) => c.json(settings.tools.view()));
 
-  app.put('/api/tools', async (c) => c.json(settings.tools.update(validateToolLibraryUpdate(await body<unknown>(c)))));
+  app.put('/api/tools', async (c) => {
+    const custom = settings.customAcp.list().map((h) => h.provider);
+    const update = validateToolLibraryUpdate(await body<unknown>(c), custom);
+    assertKnownProviders([
+      ...(update.skills?.flatMap((s) => s.providers ?? []) ?? []),
+      ...Object.values(update.relayTools ?? {}).flatMap((list) => list ?? []),
+      ...Object.keys(update.memory ?? {}).filter((k): k is Provider => k !== 'all'),
+    ]);
+    return c.json(settings.tools.update(update));
+  });
 
   const recommendationReadiness = async () => {
     const [gh, tm] = await Promise.all([
@@ -1522,7 +1735,9 @@ export function createApp({
   });
 
   app.post('/api/tools/recommendations/apply', async (c) => {
-    const req = validateRecommendationApply(await body<unknown>(c));
+    const custom = settings.customAcp.list().map((h) => h.provider);
+    const req = validateRecommendationApply(await body<unknown>(c), custom);
+    assertKnownProviders(req.providers ?? []);
     return c.json(settings.tools.applyRecommendations(req, await recommendationReadiness(), cliProbe));
   });
 
@@ -1641,9 +1856,19 @@ export function createApp({
     memory.remove(c.req.param('id'));
     return c.json(memory.view());
   });
-  app.post('/api/memory/tidy', (c) => {
+  app.post('/api/memory/tidy', async (c) => {
+    const b = await body<{ dryRun?: unknown }>(c).catch(() => ({ dryRun: undefined }));
+    if (b && b.dryRun === true) {
+      const preview = memory.dryRunTidy();
+      return c.json({ preview, view: memory.view() });
+    }
     memory.tidyNow();
     return c.json(memory.view());
+  });
+  app.get('/api/memory/tidy-runs', (c) => {
+    const raw = Number(c.req.query('limit') ?? 20);
+    const limit = Number.isInteger(raw) && raw > 0 ? Math.min(200, raw) : 20;
+    return c.json({ runs: memory.tidyRuns(limit) });
   });
 
   // Suggestions to explore (src/server/suggestions.ts): each change answers with the whole view, as the lead member's card in Settings shows it.
@@ -1755,7 +1980,9 @@ export function createApp({
 
   // Adds a server, or (with `previousName`) replaces or renames one.
   app.put('/api/tools/mcp/:name', async (c) => {
-    const { name, update } = validateMcpServer(c.req.param('name'), await body<unknown>(c));
+    const custom = settings.customAcp.list().map((h) => h.provider);
+    const { name, update } = validateMcpServer(c.req.param('name'), await body<unknown>(c), custom);
+    assertKnownProviders(update.providers ?? []);
     return c.json(settings.tools.saveServer(name, update));
   });
 
@@ -1800,7 +2027,9 @@ export function createApp({
       await providers.codexApiKeyLogin(b.apiKey);
       delete b.apiKey;
     }
+    const wasPaused = settings.isProviderPaused(p);
     settings.update(p, b);
+    if (b.paused === true && !wasPaused) orchestrator.pauseProvider(p);
     if (apiKeyChanged) providers.clearAuthExpired(p, '');
     providers.invalidate(p);
     return c.json(settingsView());
@@ -1893,6 +2122,9 @@ export function createApp({
     if ('error' in res) throw new HttpError(400, res.error);
     if ('autonomousBudgetUsd' in b || 'autonomousBudgetTokens' in b) {
       orchestrator.clearAutonomousBudgetHandBacks();
+    }
+    if ('globalMaxConcurrentRuns' in b) {
+      orchestrator.admission.updateLimit(res.effective.globalMaxConcurrentRuns);
     }
     return c.json(res);
   });
@@ -2176,6 +2408,77 @@ export function createApp({
     return c.json({ text: await voice.transcribe(Buffer.from(b.audio, 'base64')) });
   });
 
+  // --- Voice output (TTS) & spoken oral briefings -----------------------------------
+
+  app.get('/api/tts', (c) => c.json(tts.status()));
+
+  app.put('/api/tts/settings', async (c) => c.json(tts.update(validateTtsUpdate(await body<unknown>(c)))));
+
+  app.post('/api/tts/install', async (c) => {
+    const b = await body<{ model?: unknown; backend?: unknown; gpuModel?: unknown }>(c).catch(
+      () => ({}) as { model?: unknown; backend?: unknown; gpuModel?: unknown },
+    );
+    const model = b.model === undefined ? tts.status().local.model : validTtsModel(b.model);
+    const backend = b.backend === undefined ? undefined : validTtsBackend(b.backend);
+    const gpuModel = b.gpuModel === undefined ? undefined : validTtsGpuModel(b.gpuModel);
+    return c.json(tts.install(model, backend, gpuModel));
+  });
+
+  app.delete('/api/tts/install', (c) => c.json(tts.cancel()));
+
+  app.delete('/api/tts/models/:model', (c) => c.json(tts.deleteModel(validTtsModel(c.req.param('model')))));
+
+  app.delete('/api/tts/gpu-models/:model', (c) => c.json(tts.deleteGpuModel(validTtsGpuModel(c.req.param('model')))));
+
+  app.post(
+    '/api/tts/ref-voice',
+    bodyLimit({ maxSize: 7 * 1024 * 1024, onError: (c) => c.json({ error: t().ttsRefVoiceTooLarge }, 413) }),
+    async (c) => {
+      const { audio, text } = validateTtsRefVoice(await body<unknown>(c));
+      return c.json(tts.saveRefVoice(audio, text));
+    },
+  );
+
+  app.delete('/api/tts/ref-voice', (c) => c.json(tts.resetRefVoice()));
+
+  app.get('/api/tts/ref-voice/audio', () => {
+    const { audio, contentType } = tts.refVoiceAudio();
+    return new Response(new Uint8Array(audio), {
+      status: 200,
+      headers: {
+        'Content-Type': contentType,
+        'Cache-Control': 'no-store',
+        'X-Content-Type-Options': 'nosniff',
+      },
+    });
+  });
+
+  app.delete('/api/tts', (c) => c.json(tts.uninstall()));
+
+  app.post('/api/tts/prepare', (c) => c.json(tts.prepare()));
+
+  app.post('/api/tts/speak', async (c) => {
+    const input = validateTtsSpeak(await body<unknown>(c));
+    const result = await tts.speak(input, c.req.raw.signal);
+    return new Response(new Uint8Array(result.audio), {
+      status: 200,
+      headers: {
+        'Content-Type': result.contentType,
+        'Cache-Control': 'no-store',
+        'X-Content-Type-Options': 'nosniff',
+        'X-TTS-Cache': result.cached ? 'hit' : 'miss',
+        'X-TTS-Synthesized-Rate': String(result.synthesizedRate),
+      },
+    });
+  });
+
+  app.post('/api/conversations/:id/briefing', async (c) => {
+    const conv = getConv(c.req.param('id'));
+    const b = await body<{ lang?: unknown }>(c).catch(() => ({}) as { lang?: unknown });
+    const lang = b?.lang === 'zh-TW' || b?.lang === 'en' ? b.lang : currentLang();
+    return c.json(await tts.briefing(conv.id, conv.messages, lang, c.req.raw.signal));
+  });
+
   // --- Meeting notes -------------------------------------------------------------
 
   if (!orchestrator.meetings) orchestrator.useMeetings(meetings);
@@ -2297,10 +2600,12 @@ export function createApp({
     let only: Conversation['agents'] | undefined;
     if (runner === 'lead' && conv.agents.length > 0) {
       const lead = settings.lead;
+      const active = conv.agents.filter((a) => !settings.isProviderPaused(a.provider));
+      const pool = active.length ? active : conv.agents;
       const match =
-        conv.agents.find((a) => a.provider === lead.provider && (a.account ?? '') === (lead.account ?? '')) ??
-        conv.agents.find((a) => a.provider === lead.provider) ??
-        conv.agents[0]!;
+        pool.find((a) => a.provider === lead.provider && (a.account ?? '') === (lead.account ?? '')) ??
+        pool.find((a) => a.provider === lead.provider) ??
+        pool[0]!;
       only = [match];
     }
     // In a chat with no team yet, the lead member alone: no team is designed for the summary (`leadAlone()`).
@@ -2341,9 +2646,11 @@ export function createApp({
     if (!name) throw new HttpError(400, t().presetNameRequired);
     // A template has no working directories: only the default one is checked, as it always was.
     const s = validateSettings({ ...b.settings, cwd: settings.defaultCwd, extraCwds: [] }, defaultCwds());
+    const id = typeof b.id === 'string' && /^user-[\w-]{1,80}$/.test(b.id) ? b.id : `user-${randomUUID()}`;
+    const existingPreset = store.listPresets().find((p) => p.id === id);
     const preset: TeamPreset = {
       // Only ids of user templates can be reused (to update one); never a built-in template's.
-      id: typeof b.id === 'string' && /^user-[\w-]{1,80}$/.test(b.id) ? b.id : `user-${randomUUID()}`,
+      id,
       name,
       description:
         String(b.description ?? '')
@@ -2352,6 +2659,7 @@ export function createApp({
       agents: (() => {
         const list = validateAgents(b.agents, getLimits().maxTeamAgents);
         assertKnownProviders(list.map((a) => a.provider));
+        assertNoPausedAssignment(list, existingPreset?.agents);
         return list;
       })(),
       // A template's own list: never marked as Settings' default (`fromDefault`), which it would replace.
@@ -2404,7 +2712,7 @@ export function createApp({
     const checked = checkReorganize(
       await body<unknown>(c),
       store.listGroups(),
-      (id) => Boolean(store.get(id)),
+      (id) => store.exists(id),
       () => randomUUID(),
       (id) => store.familyGroupOf(id),
     );
@@ -2443,6 +2751,7 @@ export function createApp({
       }
       await previews.stop(projectPreviewOwner(id));
       store.deleteGroup(id);
+      orchestrator.removeProjectAskFiles(id);
     });
     // The chats it kept: a review they waited for is settled.
     orchestrator.leftProject(id, threads);
@@ -2530,6 +2839,9 @@ export function createApp({
           })());
     const attachments = b.attachments === undefined ? undefined : decodeAttachments(b.attachments);
     if (attachments?.length) checkFolderNames(attachments);
+    if (b.task && start !== undefined && start !== 'clarify' && orchestrator.projectClarificationPending(group.id)) {
+      throw new HttpError(409, t().projectClarificationNeedsAnswer);
+    }
     // Its folder (docs/architecture.md, "Project folders"), set once: a folder where edit mode is allowed, made a
     // repository's own top folder. Multiple projects may share a folder. Checked before anything changes.
     let root: string | undefined;
@@ -2592,6 +2904,7 @@ export function createApp({
     }
     // A plain group again: a review its chats waited for is settled, and any board preview stops.
     if (!b.task) {
+      orchestrator.removeProjectAskFiles(group.id);
       await previews.stop(projectPreviewOwner(group.id));
       orchestrator.leftProject(group.id, threads);
     }
@@ -2605,6 +2918,158 @@ export function createApp({
   });
 
   app.get('/api/groups/:id/task', (c) => c.json(orchestrator.taskBoard(getTaskGroup(c.req.param('id')).id)));
+  app.get('/api/groups/:id/task/attention', (c) =>
+    c.json(orchestrator.attentionDigest({ kind: 'project', groupId: getTaskGroup(c.req.param('id')).id })),
+  );
+  app.get('/api/attention', (c) => c.json(orchestrator.attentionDigest({ kind: 'all' })));
+
+  // P2 B9: Global/project SSE push stream for TaskBoard & Attention updates (reduces polling).
+  app.get('/api/events', (c) => {
+    const groupFilter = c.req.query('groupId');
+    const res = streamSSE(c, async (stream) => {
+      let closed = false;
+      let wake: (() => void) | undefined;
+      const queue: string[] = [];
+      const push = (payload: string) => {
+        if (closed || stream.aborted) return;
+        if (queue.length < 200) queue.push(payload);
+        const w = wake;
+        wake = undefined;
+        w?.();
+      };
+      const unsub = hub.subscribeGlobal((e) => {
+        if (groupFilter && e.groupId && e.groupId !== groupFilter) return;
+        push(JSON.stringify(e));
+      });
+      const heartbeat = setInterval(() => {
+        if (!closed && !stream.aborted) void stream.writeSSE({ event: 'ping', data: '' }).catch(() => undefined);
+      }, 25_000);
+      heartbeat.unref();
+      const unsubRevoke = watchSessionRevoke(c, () => {
+        closed = true;
+        clearInterval(heartbeat);
+        unsub();
+        stream.abort();
+        wake?.();
+      });
+      stream.onAbort(() => {
+        closed = true;
+        clearInterval(heartbeat);
+        unsub();
+        unsubRevoke();
+        wake?.();
+      });
+      try {
+        await stream.writeSSE({ event: 'ready', data: JSON.stringify({ at: Date.now() }) });
+        while (!closed && !stream.aborted) {
+          if (queue.length === 0) {
+            await new Promise<void>((r) => {
+              wake = r;
+            });
+            continue;
+          }
+          const next = queue.shift()!;
+          await stream.writeSSE({ data: next });
+        }
+      } finally {
+        closed = true;
+        clearInterval(heartbeat);
+        unsub();
+        unsubRevoke();
+      }
+    });
+    res.headers.set('cache-control', 'no-store');
+    return res;
+  });
+
+  // P1 B1: Project Working State Ledger CRUD (user writes are immediately active; agent writes enter pending).
+  app.get('/api/groups/:id/task/ledger', (c) => {
+    const group = getTaskGroup(c.req.param('id'));
+    const includeArchived = c.req.query('archived') === '1';
+    return c.json({ entries: store.projectLedger(group.id, includeArchived) });
+  });
+  app.post('/api/groups/:id/task/ledger', async (c) => {
+    const group = getTaskGroup(c.req.param('id'));
+    const b = await body<{ category?: unknown; text?: unknown }>(c);
+    if (typeof b.category !== 'string' || !(LEDGER_CATEGORIES as readonly string[]).includes(b.category)) {
+      throw new HttpError(400, t().invalidField('category'));
+    }
+    const text = typeof b.text === 'string' ? b.text.trim() : '';
+    if (!text || text.length > LEDGER_LIMITS.maxEntryChars) throw new HttpError(400, t().invalidField('text'));
+    const existing = store.projectLedger(group.id);
+    if (existing.length >= LEDGER_LIMITS.maxEntriesPerProject) {
+      throw new HttpError(409, t().invalidField('ledger'));
+    }
+    const now = Date.now();
+    const entry: ProjectLedgerEntry = {
+      id: `pl_${randomUUID().replace(/-/g, '').slice(0, 10)}`,
+      groupId: group.id,
+      category: b.category as LedgerCategory,
+      text,
+      state: 'active',
+      author: { kind: 'user' },
+      createdAt: now,
+      updatedAt: now,
+    };
+    store.saveProjectLedgerEntry(entry);
+    hub.emitGlobal({ type: 'board_changed', groupId: group.id, at: now });
+    return c.json({ entry, entries: store.projectLedger(group.id) }, 201);
+  });
+  app.patch('/api/groups/:id/task/ledger/:entryId', async (c) => {
+    const group = getTaskGroup(c.req.param('id'));
+    const existing = store.projectLedgerEntry(c.req.param('entryId'));
+    if (!existing || existing.groupId !== group.id) throw new HttpError(404, t().messageNotFound);
+    const b = await body<{ category?: unknown; text?: unknown; state?: unknown }>(c);
+    const next: ProjectLedgerEntry = { ...existing, updatedAt: Date.now() };
+    if (b.category !== undefined) {
+      if (typeof b.category !== 'string' || !(LEDGER_CATEGORIES as readonly string[]).includes(b.category)) {
+        throw new HttpError(400, t().invalidField('category'));
+      }
+      next.category = b.category as LedgerCategory;
+    }
+    if (b.text !== undefined) {
+      const text = typeof b.text === 'string' ? b.text.trim() : '';
+      if (!text || text.length > LEDGER_LIMITS.maxEntryChars) throw new HttpError(400, t().invalidField('text'));
+      next.text = text;
+      next.author = { kind: 'user' };
+    }
+    if (b.state !== undefined) {
+      if (b.state !== 'active' && b.state !== 'archived') throw new HttpError(400, t().invalidField('state'));
+      next.state = b.state;
+    }
+    store.saveProjectLedgerEntry(next);
+    hub.emitGlobal({ type: 'board_changed', groupId: group.id, at: next.updatedAt });
+    return c.json({ entry: next, entries: store.projectLedger(group.id) });
+  });
+  app.delete('/api/groups/:id/task/ledger/:entryId', (c) => {
+    const group = getTaskGroup(c.req.param('id'));
+    const existing = store.projectLedgerEntry(c.req.param('entryId'));
+    if (!existing || existing.groupId !== group.id) throw new HttpError(404, t().messageNotFound);
+    store.deleteProjectLedgerEntry(existing.id);
+    hub.emitGlobal({ type: 'board_changed', groupId: group.id, at: Date.now() });
+    return c.json({ entries: store.projectLedger(group.id) });
+  });
+
+  // P1 B11: Restart-surviving readable expired approvals (inspect, dismiss, or user-clicked turn rerun).
+  app.get('/api/conversations/:id/expired-approvals', (c) => {
+    const id = c.req.param('id');
+    if (!store.get(id)) throw new HttpError(404, t().conversationNotFound);
+    return c.json({ expiredApprovals: store.expiredApprovals([id]) });
+  });
+  app.post('/api/conversations/:id/expired-approvals/:approvalId/dismiss', (c) => {
+    const id = c.req.param('id');
+    const approvalId = c.req.param('approvalId');
+    const rec = store.expiredApproval(approvalId);
+    if (!rec || rec.conversationId !== id) throw new HttpError(404, t().messageNotFound);
+    store.dismissExpiredApproval(approvalId);
+    return c.json({ expiredApprovals: store.expiredApprovals([id]) });
+  });
+  app.post('/api/conversations/:id/expired-approvals/:approvalId/rerun', async (c) => {
+    const id = c.req.param('id');
+    const approvalId = c.req.param('approvalId');
+    await orchestrator.rerunExpiredApproval(id, approvalId);
+    return c.json({ ok: true, expiredApprovals: store.expiredApprovals([id]) });
+  });
 
   // Only the signed-in browser can download an original from the project it belongs to.
   app.get('/api/groups/:id/task/attachments/:attachmentId', (c) => {
@@ -2618,7 +3083,11 @@ export function createApp({
       'Content-Security-Policy': "default-src 'none'; sandbox",
       'Cache-Control': 'no-store',
     };
-    if (!file.files) return c.body(new Uint8Array(file.bytes), 200, headers);
+    if (!file.files)
+      return new Response(new Uint8Array(file.bytes.buffer as ArrayBuffer, file.bytes.byteOffset, file.bytes.byteLength), {
+        status: 200,
+        headers,
+      });
     const entries = file.files.map((f) => ({
       name: `${file.name}/${f.path}`,
       mtime: group.task!.since,
@@ -2659,9 +3128,14 @@ export function createApp({
     const group = getTaskGroup(c.req.param('id'));
     const b = await body<{ threads?: unknown; version?: unknown }>(c);
     if (b.version !== undefined && (typeof b.version !== 'string' || !b.version)) throw new HttpError(400, t().invalidField('version'));
+    const liveLimits = settings.limits();
+    const priorThreads = store.taskPlan(group.id)?.threads?.length ?? 0;
     let threads: PlannedThread[];
     try {
-      threads = plannedThreads(b.threads);
+      threads = plannedThreads(b.threads, [], {
+        maxThreads: Math.max(liveLimits.projectPlanMaxThreads, priorThreads),
+        maxDepends: liveLimits.projectMaxDependsOn,
+      });
     } catch {
       throw new HttpError(400, t().invalidField('threads'));
     }
@@ -2685,10 +3159,16 @@ export function createApp({
       renameMentions?: unknown;
     }>(c);
     if (typeof b.version !== 'string' || !b.version) throw new HttpError(400, t().invalidField('version'));
+    const liveLimits = settings.limits();
+    const maxPlanDepends = Math.max(
+      liveLimits.projectPlanMaxThreads,
+      liveLimits.projectMaxDependsOn,
+      store.taskPlan(group.id)?.threads?.length ?? 0,
+    );
     const dependsOn = b.dependsOn ?? [];
     if (
       !Array.isArray(dependsOn) ||
-      dependsOn.length > PROJECT_PLAN_LIMITS.threads ||
+      dependsOn.length > maxPlanDepends ||
       !dependsOn.every((title) => typeof title === 'string' && [...title].length <= PROJECT_PLAN_LIMITS.title)
     ) {
       throw new HttpError(400, t().invalidField('dependsOn'));
@@ -2767,11 +3247,16 @@ export function createApp({
 
   app.post('/api/groups/:id/task/adjustments', async (c) => {
     const group = getTaskGroup(c.req.param('id'));
-    const b = await body<{ request?: unknown; version?: unknown; initial?: unknown }>(c);
+    const b = await body<{ request?: unknown; version?: unknown; initial?: unknown; briefUpdated?: unknown }>(c);
     if (b.version !== null && (typeof b.version !== 'string' || !b.version)) throw new HttpError(400, t().invalidField('version'));
     if (b.initial !== undefined && typeof b.initial !== 'boolean') throw new HttpError(400, t().invalidField('initial'));
+    if (b.briefUpdated !== undefined && typeof b.briefUpdated !== 'boolean') {
+      throw new HttpError(400, t().invalidField('briefUpdated'));
+    }
     const request = b.request === undefined ? '' : taskText(b.request, 'request', REVISE_REQUEST_MAX);
-    orchestrator.adjustments.request(group.id, request, b.version, b.initial === true);
+    orchestrator.adjustments.request(group.id, request, b.version, b.initial === true, {
+      briefUpdated: b.briefUpdated === true,
+    });
     return c.json(orchestrator.taskBoard(group.id));
   });
 
@@ -2795,9 +3280,10 @@ export function createApp({
     }
     let dependsOn: string[] | undefined;
     if (b.dependsOn !== undefined) {
+      const maxDepends = settings.limits().projectMaxDependsOn;
       if (
         !Array.isArray(b.dependsOn) ||
-        b.dependsOn.length > TASK_LIMITS.dependsOn ||
+        b.dependsOn.length > maxDepends ||
         !b.dependsOn.every((title) => typeof title === 'string' && [...title].length <= CHAT_TITLE_CHARS)
       ) {
         throw new HttpError(400, t().invalidField('dependsOn'));
@@ -2835,10 +3321,15 @@ export function createApp({
     const group = getTaskGroup(c.req.param('id'));
     const b = await body<{ version?: unknown; ids?: unknown }>(c);
     if (typeof b.version !== 'string' || !b.version) throw new HttpError(400, t().invalidField('version'));
+    const maxItems = Math.max(
+      settings.limits().projectAdjustmentLimit,
+      ADJUSTMENT_LIMIT,
+      store.storedAdjustments(group.id)?.items?.length ?? 0,
+    );
     if (
       !Array.isArray(b.ids) ||
       !b.ids.length ||
-      b.ids.length > ADJUSTMENT_LIMIT ||
+      b.ids.length > maxItems ||
       !b.ids.every((i) => typeof i === 'string' && i) ||
       new Set(b.ids).size !== b.ids.length
     )
@@ -2857,14 +3348,20 @@ export function createApp({
   app.post('/api/groups/:id/task/cards', async (c) => {
     const group = getTaskGroup(c.req.param('id'));
     const b = await body<{ title?: unknown; notes?: unknown; status?: unknown; threadId?: unknown }>(c);
-    const card = store.addTaskCard(group.id, {
-      title: taskText(b.title, 'title', TASK_LIMITS.cardTitleChars, true),
-      notes: taskText(b.notes, 'notes', TASK_LIMITS.cardNotesChars) || undefined,
-      status: b.status === undefined ? 'todo' : cardStatus(b.status),
-      threadId: threadOf(store, group.id, b.threadId, 'threadId') ?? undefined,
-      author: { kind: 'user' },
-    });
-    if (!card) throw new HttpError(409, t().taskBoardFull(TASK_LIMITS.cards));
+    const maxCards = settings.limits().projectMaxCards;
+    const card = store.addTaskCard(
+      group.id,
+      {
+        title: taskText(b.title, 'title', TASK_LIMITS.cardTitleChars, true),
+        notes: taskText(b.notes, 'notes', TASK_LIMITS.cardNotesChars) || undefined,
+        status: b.status === undefined ? 'todo' : cardStatus(b.status),
+        threadId: threadOf(store, group.id, b.threadId, 'threadId') ?? undefined,
+        author: { kind: 'user' },
+      },
+      Date.now(),
+      maxCards,
+    );
+    if (!card) throw new HttpError(409, t().taskBoardFull(maxCards));
     return c.json(card);
   });
 
@@ -2915,22 +3412,171 @@ export function createApp({
   // The search uses this history when the board preview reaches its message limit.
   app.get('/api/groups/:id/task/messages', (c) => c.json(store.taskMessages(getTaskGroup(c.req.param('id')).id, 'all')));
 
-  // A person sends to project tasks. Only a member can address the project user.
+  // A person sends to project tasks. Only a member can address the project user; lead questions go via /task/ask.
   app.post('/api/groups/:id/task/messages', async (c) => {
-    const b = await body<{ text?: unknown; to?: unknown; toUser?: unknown }>(c);
+    const b = await body<{ text?: unknown; to?: unknown; toUser?: unknown; toLead?: unknown }>(c);
     const group = getTaskGroup(c.req.param('id'));
     if (b.toUser !== undefined && b.toUser !== false) throw new HttpError(400, t().invalidField('toUser'));
+    if (b.toLead !== undefined && b.toLead !== false) throw new HttpError(400, t().invalidField('toLead'));
     const text = taskText(b.text, 'text', TASK_LIMITS.messageChars, true);
     const to = threadOf(store, group.id, b.to, 'to');
-    const title = to ? store.taskThreads(group.id).find((th) => th.id === to)!.title : undefined;
+    const target = to ? store.taskThreads(group.id).find((th) => th.id === to) : undefined;
+    if (target?.role === 'discovery') throw new HttpError(400, t().invalidField('to'));
+    const title = target?.title;
     const sent = store.addTaskMessage(group.id, {
       text,
       ...(to ? { to: { threadId: to, title: title! } } : {}),
     });
     // Sent to a chat by name, it starts that chat's turn when its team is not at work; to every chat, it
-    // waits for each one's next turn.
-    if (to) orchestrator.wakeThread(to);
+    // waits for each one's next turn (`composerSubmitWakesTask()`).
+    if (composerSubmitWakesTask(messageTargetKind(to ?? ''), Boolean(to))) orchestrator.wakeThread(to!);
     return c.json(sent);
+  });
+
+  // Read-only background Q&A against the whole project via the lead member: never wakes execution tasks.
+  app.post('/api/groups/:id/task/ask', async (c) => {
+    const b = await body<{ question?: unknown; threadId?: unknown; attachments?: AttachmentUpload[] }>(c);
+    const group = getTaskGroup(c.req.param('id'));
+    const question = taskText(b.question, 'question', PROJECT_ASK_LIMITS.questionChars, false);
+    if (b.threadId !== undefined && (typeof b.threadId !== 'string' || !b.threadId.trim())) {
+      throw new HttpError(400, t().invalidField('threadId'));
+    }
+    const threadId = typeof b.threadId === 'string' ? b.threadId.trim() : undefined;
+    return c.json(orchestrator.startProjectAsk(group.id, question, threadId, b.attachments));
+  });
+
+  app.get('/api/groups/:id/task/asks/:askId', (c) => {
+    const group = getTaskGroup(c.req.param('id'));
+    return c.json(orchestrator.projectAskThread(group.id, c.req.param('askId')));
+  });
+
+  app.put('/api/groups/:id/task/asks/:askId/messages/:messageId', async (c) => {
+    const group = getTaskGroup(c.req.param('id'));
+    const b = await body<{ question?: unknown }>(c);
+    const question = taskText(b.question, 'question', PROJECT_ASK_LIMITS.questionChars, false);
+    return c.json(orchestrator.editProjectAsk(group.id, c.req.param('askId'), c.req.param('messageId'), question));
+  });
+
+  app.post('/api/groups/:id/task/asks/:askId/messages/:messageId/retry', (c) => {
+    const group = getTaskGroup(c.req.param('id'));
+    return c.json(orchestrator.retryProjectAsk(group.id, c.req.param('askId'), c.req.param('messageId')));
+  });
+
+  app.get('/api/groups/:id/task/asks/:askId/attachments/:attachmentId', async (c) => {
+    const group = getTaskGroup(c.req.param('id'));
+    const askId = c.req.param('askId');
+    const part = store.projectAskAttachment(group.id, askId, c.req.param('attachmentId'));
+    if (!part) throw new HttpError(404, t().attachmentNotFound);
+    return serveAttachment(c, projectAskAttachmentsDir(group.id, askId), projectAskAttachmentPath(group.id, askId, part), part);
+  });
+
+  app.get('/api/groups/:id/task/asks/:askId/events', (c) => {
+    const group = getTaskGroup(c.req.param('id'));
+    const askId = c.req.param('askId');
+    // Validate project & thread ownership before opening the SSE stream (404 on missing/cross-project).
+    orchestrator.projectAskThread(group.id, askId);
+    const SSE_MAX_QUEUE_BYTES = 2 * 1024 * 1024;
+    const SSE_MAX_QUEUE_EVENTS = 500;
+    const res = streamSSE(c, async (stream) => {
+      let closed = false;
+      let wake: (() => void) | undefined;
+      const queue: string[] = [];
+      let queuedBytes = 0;
+      const notify = () => {
+        const w = wake;
+        wake = undefined;
+        w?.();
+      };
+      const enqueue = (payload: string) => {
+        if (closed || stream.aborted) return;
+        const bytes = Buffer.byteLength(payload);
+        if (queue.length > 0 && (queue.length >= SSE_MAX_QUEUE_EVENTS || queuedBytes + bytes > SSE_MAX_QUEUE_BYTES)) {
+          closed = true;
+          queue.length = 0;
+          queuedBytes = 0;
+          unsubscribe();
+          stream.abort();
+          notify();
+          return;
+        }
+        queue.push(payload);
+        queuedBytes += bytes;
+        notify();
+      };
+      const unsubscribe = orchestrator.subscribeProjectAsk(
+        group.id,
+        askId,
+        (ev) => {
+          if (closed) return;
+          enqueue(JSON.stringify(ev));
+        },
+        () => {
+          closed = true;
+          unsubscribe();
+          notify();
+        },
+      );
+      const unsubRevoke = watchSessionRevoke(c, () => {
+        closed = true;
+        unsubscribe();
+        notify();
+      });
+      stream.onAbort(() => {
+        closed = true;
+        unsubscribe();
+        notify();
+      });
+      try {
+        let initialThread: ReturnType<typeof orchestrator.projectAskThread>;
+        try {
+          initialThread = orchestrator.projectAskThread(group.id, askId);
+        } catch {
+          return;
+        }
+        const initial = JSON.stringify({ type: 'thread', thread: initialThread });
+        if (!closed && !stream.aborted) await stream.writeSSE({ data: initial });
+        while (!stream.aborted && !closed) {
+          if (queue.length) {
+            const next = queue.shift()!;
+            queuedBytes = Math.max(0, queuedBytes - Buffer.byteLength(next));
+            await stream.writeSSE({ data: next });
+            continue;
+          }
+          let timedOut = false;
+          await new Promise<void>((resolve) => {
+            const timer = setTimeout(() => {
+              timedOut = true;
+              resolve();
+            }, 15_000);
+            wake = () => {
+              clearTimeout(timer);
+              resolve();
+            };
+          });
+          if (timedOut && !stream.aborted && !closed) {
+            await stream.writeSSE({ event: 'ping', data: '' });
+          }
+        }
+      } finally {
+        closed = true;
+        unsubscribe();
+        unsubRevoke();
+        notify();
+      }
+    });
+    res.headers.set('cache-control', 'no-store');
+    return res;
+  });
+
+  app.post('/api/groups/:id/task/asks/:askId/stop', (c) => {
+    const group = getTaskGroup(c.req.param('id'));
+    return c.json(orchestrator.stopProjectAsk(group.id, c.req.param('askId')));
+  });
+
+  app.delete('/api/groups/:id/task/asks/:askId', (c) => {
+    const group = getTaskGroup(c.req.param('id'));
+    orchestrator.deleteProjectAsk(group.id, c.req.param('askId'));
+    return c.json({ ok: true });
   });
 
   app.patch('/api/groups/:id/task/messages/:messageId', async (c) => {
@@ -2983,28 +3629,29 @@ export function createApp({
   /** Every notification kept, the newest first. */
   app.get('/api/notifications', (c) => c.json(store.notifications()));
 
-  /** How many are unread and where, and the newest one's id: asked with each poll of the conversations. */
+  /** How many items are in each inbox tab (Needs attention, unread Notifications, Suggestions) and where: asked with each poll. */
   app.get('/api/notifications/summary', (c) => {
-    const waiting = orchestrator.suggestions.inboxSummary();
+    const { waiting, count: suggestionsCount } = orchestrator.suggestions.inboxSummaryWithCount();
     const waitingProactive = proactive?.inboxSummary();
+    const attention = orchestrator.attentionDigest({ kind: 'all' });
+    const attentionCount = attention.items.length + attention.truncated;
     return c.json({
       ...store.notificationSummary(),
+      ...(attentionCount > 0 ? { attentionCount } : {}),
       ...(waiting ? { suggestions: waiting } : {}),
+      ...(suggestionsCount > 0 ? { suggestionsCount } : {}),
       ...(waitingProactive ? { proactive: waitingProactive } : {}),
     });
   });
 
   /**
    * Marks notifications read: `{ ids }`, `{ conversationId }` (its chat was opened), `{ groupId }` (its project
-   * was opened) or `{ all: true }`, which marks the suggestions and proactive items the inbox shows seen too.
+   * was opened), `{ workspaceAsk: true }` (global Ask Lead panel was opened), or `{ all: true }` (all notifications).
+   * Suggestions and proactive items are marked seen separately when the Suggestions tab is viewed.
    */
   app.post('/api/notifications/read', async (c) => {
     const which = validateInboxRead(await body<unknown>(c));
     const read = store.readNotifications(which);
-    if ('all' in which) {
-      orchestrator.suggestions.markRead('all');
-      proactive?.markRead();
-    }
     return c.json({ read });
   });
 
@@ -3040,6 +3687,118 @@ export function createApp({
 
   // Conversations whose title or messages contain every word of `q`.
   app.get('/api/search', (c) => c.json(store.search(c.req.query('q') ?? '')));
+
+  // Global read-only background Q&A against the entire Harness Relay workspace via the lead member:
+  // never touches host files, mutates workspace state, or wakes any chat, automation, or project task.
+  app.get('/api/workspace/ask', (c) => c.json(orchestrator.workspaceAskThread()));
+
+  app.get('/api/workspace/ask/events', (c) => {
+    const SSE_MAX_QUEUE_BYTES = 2 * 1024 * 1024;
+    const SSE_MAX_QUEUE_EVENTS = 500;
+    const res = streamSSE(c, async (stream) => {
+      let closed = false;
+      let wake: (() => void) | undefined;
+      const queue: string[] = [];
+      let queuedBytes = 0;
+      const notify = () => {
+        const w = wake;
+        wake = undefined;
+        w?.();
+      };
+      const enqueue = (payload: string) => {
+        if (closed || stream.aborted) return;
+        const bytes = Buffer.byteLength(payload);
+        if (queue.length > 0 && (queue.length >= SSE_MAX_QUEUE_EVENTS || queuedBytes + bytes > SSE_MAX_QUEUE_BYTES)) {
+          closed = true;
+          queue.length = 0;
+          queuedBytes = 0;
+          unsubscribe();
+          stream.abort();
+          notify();
+          return;
+        }
+        queue.push(payload);
+        queuedBytes += bytes;
+        notify();
+      };
+      const unsubscribe = orchestrator.subscribeWorkspaceAsk((ev) => {
+        if (closed) return;
+        enqueue(JSON.stringify(ev));
+      });
+      const unsubRevoke = watchSessionRevoke(c, () => {
+        closed = true;
+        unsubscribe();
+        notify();
+      });
+      stream.onAbort(() => {
+        closed = true;
+        unsubscribe();
+        notify();
+      });
+      try {
+        const initial = JSON.stringify({ type: 'thread', thread: orchestrator.workspaceAskThread() });
+        if (!closed && !stream.aborted) await stream.writeSSE({ data: initial });
+        while (!stream.aborted && !closed) {
+          if (queue.length) {
+            const next = queue.shift()!;
+            queuedBytes = Math.max(0, queuedBytes - Buffer.byteLength(next));
+            await stream.writeSSE({ data: next });
+            continue;
+          }
+          let timedOut = false;
+          await new Promise<void>((resolve) => {
+            const timer = setTimeout(() => {
+              timedOut = true;
+              resolve();
+            }, 15_000);
+            wake = () => {
+              clearTimeout(timer);
+              resolve();
+            };
+          });
+          if (timedOut && !stream.aborted && !closed) {
+            await stream.writeSSE({ event: 'ping', data: '' });
+          }
+        }
+      } finally {
+        closed = true;
+        unsubscribe();
+        unsubRevoke();
+        notify();
+      }
+    });
+    res.headers.set('cache-control', 'no-store');
+    return res;
+  });
+
+  app.post('/api/workspace/ask', async (c) => {
+    const b = await body<{ question?: unknown; attachments?: AttachmentUpload[] }>(c);
+    const question = taskText(b.question, 'question', WORKSPACE_ASK_LIMITS.questionChars, false);
+    const v = voice.status();
+    return c.json(orchestrator.startWorkspaceAsk(question, { mode: v.mode, ready: v.ready }, b.attachments));
+  });
+
+  app.put('/api/workspace/ask/messages/:messageId', async (c) => {
+    const b = await body<{ question?: unknown }>(c);
+    const question = taskText(b.question, 'question', WORKSPACE_ASK_LIMITS.questionChars, false);
+    const v = voice.status();
+    return c.json(orchestrator.editWorkspaceAsk(c.req.param('messageId'), question, { mode: v.mode, ready: v.ready }));
+  });
+
+  app.post('/api/workspace/ask/messages/:messageId/retry', (c) => {
+    const v = voice.status();
+    return c.json(orchestrator.retryWorkspaceAsk(c.req.param('messageId'), { mode: v.mode, ready: v.ready }));
+  });
+
+  app.get('/api/workspace/ask/attachments/:attachmentId', async (c) => {
+    const part = store.workspaceAskAttachment(c.req.param('attachmentId'));
+    if (!part) throw new HttpError(404, t().attachmentNotFound);
+    return serveAttachment(c, workspaceAskAttachmentsDir(), workspaceAskAttachmentPath(part), part);
+  });
+
+  app.post('/api/workspace/ask/stop', (c) => c.json(orchestrator.stopWorkspaceAsk()));
+
+  app.delete('/api/workspace/ask', (c) => c.json(orchestrator.clearWorkspaceAsk()));
 
   // The working directories the working directory box offers: the default one, then the conversations'
   // own, the most recently used first; only folders that still exist.
@@ -3271,6 +4030,7 @@ export function createApp({
       // The agents first: creating a missing working directory is a side effect.
       const agents = b.settings?.autoTeam === true ? [] : validateAgents(b.agents, getLimits().maxTeamAgents);
       assertKnownProviders(agents.map((a) => a.provider));
+      assertNoPausedAssignment(agents);
       // In a project with a folder: that folder alone, whatever folders were sent (its team works in its own worktree of it).
       const root = groupId ? store.getGroup(groupId)?.task?.root : undefined;
       const asked = root ? { ...(b.settings ?? {}), cwd: root, extraCwds: undefined } : b.settings;
@@ -3457,6 +4217,7 @@ export function createApp({
       async () => {
         const agents = b.agents ? applyDiscoveryLeadEdit(conv, validateAgents(b.agents, getLimits().maxTeamAgents)) : conv.agents;
         assertKnownProviders(agents.map((a) => a.provider));
+        if (b.agents) assertNoPausedAssignment(agents, conv.agents);
         // After the agents: creating a missing working directory is a side effect.
         if (b.settings) refuseRelayFolderFirst(b.settings, conv.settings);
         const next = b.settings ? validateSettings(b.settings, conv.settings, b.createCwd === true) : { ...conv.settings };
@@ -3571,8 +4332,16 @@ export function createApp({
     if (!groupId || !store.getGroup(groupId)?.task) throw new HttpError(400, t().taskDepends.notInProject);
     const threads = store.taskThreads(groupId);
     const discovery = new Set(threads.filter((th) => th.role === 'discovery').map((th) => th.id));
-    const problem = dependsProblem(new Set(threads.map((thread) => thread.id)), dependsGraph(threads), id, dependsOn, discovery);
-    if (problem) throw new HttpError(400, t().taskDepends[problem]);
+    const maxDepends = settings.limits().projectMaxDependsOn;
+    const problem = dependsProblem(
+      new Set(threads.map((thread) => thread.id)),
+      dependsGraph(threads),
+      id,
+      dependsOn,
+      discovery,
+      maxDepends,
+    );
+    if (problem) throw new HttpError(400, problem === 'tooMany' ? t().taskDependsTooMany(maxDepends) : t().taskDepends[problem]);
     return dependsOn;
   }
 
@@ -3836,6 +4605,8 @@ export function createApp({
     if (Buffer.byteLength(event) > TRACKING_LIMITS.eventBytes)
       event = Buffer.from(event).subarray(0, TRACKING_LIMITS.eventBytes).toString('utf8') + '\n…';
     const now = Date.now();
+    // Prune stale rate-limit timestamps so deleted or one-off webhooks don't accumulate indefinitely.
+    for (const [k, ts] of hookCalls) if (now - ts >= TRACKING_LIMITS.hookIntervalMs) hookCalls.delete(k);
     const last = hookCalls.get(id);
     if (last !== undefined && now - last < TRACKING_LIMITS.hookIntervalMs)
       throw new HttpError(429, t().hookTooOften(TRACKING_LIMITS.hookIntervalMs / 1000));
@@ -4157,6 +4928,12 @@ export function createApp({
     return c.json({ ok: true, ...res }, 202);
   });
 
+  // Retry a failed or stopped agent reply in a private side follow-up thread.
+  app.post('/api/conversations/:id/side-follow-ups/:threadId/messages/:sideMessageId/retry', async (c) => {
+    const res = await orchestrator.retrySideFollowUp(c.req.param('id'), c.req.param('threadId'), c.req.param('sideMessageId'));
+    return c.json({ ok: true, ...res }, 202);
+  });
+
   // The message box's `/` menu: the skills of the agents a message can be for (`Orchestrator.skillMenu()`).
   app.get('/api/conversations/:id/skills', async (c) => c.json(await orchestrator.skillMenu(getConv(c.req.param('id')).id)));
 
@@ -4204,6 +4981,69 @@ export function createApp({
     return c.json({ run, events: store.durable.runEvents(run.id) });
   });
 
+  const serveAttachment = async (c: Context, rootDir: string, filePath: string, part: AttachmentPart): Promise<Response> => {
+    const partDir = join(rootDir, part.id);
+    const isRealDir = (dir: string) => {
+      try {
+        const s = lstatSync(dir);
+        return !s.isSymbolicLink() && s.isDirectory();
+      } catch {
+        return false;
+      }
+    };
+    if (!isRealDir(rootDir) || !isRealDir(partDir)) throw new HttpError(404, t().attachmentNotFound);
+    if (isFolderAttachment(part)) {
+      if (!isRealDir(filePath)) throw new HttpError(404, t().attachmentNotFound);
+      let plan: ZipPlan | null;
+      try {
+        plan = await zipPlan(partDir, safeFileName(part.name));
+      } catch {
+        throw new HttpError(404, t().attachmentNotFound);
+      }
+      if (!plan) throw new HttpError(413, t().zipTooBig(FILE_LIMITS.zipItems, FILE_LIMITS.zipBytes / 1024 ** 3));
+      return new Response(Readable.toWeb(Readable.from(zipStream(plan.entries))) as ReadableStream, {
+        headers: {
+          'Content-Type': 'application/zip',
+          'Content-Disposition': contentDisposition('attachment', `${plan.name}.zip`),
+          'X-Content-Type-Options': 'nosniff',
+          'Content-Security-Policy': "default-src 'none'; sandbox",
+          // Agents in edit mode may change what is in it: zipped afresh each time.
+          'Cache-Control': 'no-store',
+        },
+      });
+    }
+    let fh: Awaited<ReturnType<typeof open>>;
+    try {
+      fh = await openRegularNoFollow(filePath);
+    } catch {
+      throw new HttpError(404, t().attachmentNotFound);
+    }
+    let handedOff = false;
+    try {
+      const { size } = await fh.stat();
+      const inline = isInlineImage(part.mimeType);
+      const headers: Record<string, string> = {
+        'Content-Type': inline ? part.mimeType : 'application/octet-stream',
+        'Content-Disposition': contentDisposition(inline ? 'inline' : 'attachment', part.name),
+        'Content-Length': String(size),
+        'X-Content-Type-Options': 'nosniff',
+        'Content-Security-Policy': "default-src 'none'; sandbox",
+        'Cache-Control': 'private, max-age=31536000, immutable',
+      };
+      if (size <= 256 * 1024) {
+        const data = await fh.readFile();
+        return new Response(new Uint8Array(data.buffer as ArrayBuffer, data.byteOffset, data.byteLength), { status: 200, headers });
+      }
+      const stream = fh.createReadStream({ autoClose: true });
+      const body = Readable.toWeb(stream) as ReadableStream;
+      handedOff = true;
+      c.req.raw.signal?.addEventListener('abort', () => stream.destroy(), { once: true });
+      return new Response(body, { status: 200, headers });
+    } finally {
+      if (!handedOff) await fh.close().catch(() => {});
+    }
+  };
+
   // A file attached to a user message. Only common image types are shown inline; anything else
   // is a download, so an attached HTML or SVG file can never run in this origin. An attached folder
   // is a ZIP file of it, zipped as it is sent.
@@ -4228,39 +5068,7 @@ export function createApp({
     if (!part) throw new HttpError(404, t().attachmentNotFound);
     const rootDir = sideThreadId ? sideAttachmentsDir(conv.id, sideThreadId) : attachmentsDir(conv.id);
     const filePath = sideThreadId ? sideAttachmentPath(conv.id, sideThreadId, part) : attachmentPath(conv.id, part);
-    if (isFolderAttachment(part)) {
-      let plan: ZipPlan | null;
-      try {
-        plan = await zipPlan(join(rootDir, part.id), safeFileName(part.name));
-      } catch {
-        throw new HttpError(404, t().attachmentNotFound);
-      }
-      if (!plan) throw new HttpError(413, t().zipTooBig(FILE_LIMITS.zipItems, FILE_LIMITS.zipBytes / 1024 ** 3));
-      return new Response(Readable.toWeb(Readable.from(zipStream(plan.entries))) as ReadableStream, {
-        headers: {
-          'Content-Type': 'application/zip',
-          'Content-Disposition': contentDisposition('attachment', `${plan.name}.zip`),
-          'X-Content-Type-Options': 'nosniff',
-          'Content-Security-Policy': "default-src 'none'; sandbox",
-          // Agents in edit mode may change what is in it: zipped afresh each time.
-          'Cache-Control': 'no-store',
-        },
-      });
-    }
-    let data: Buffer;
-    try {
-      data = await readFile(filePath);
-    } catch {
-      throw new HttpError(404, t().attachmentNotFound);
-    }
-    const inline = isInlineImage(part.mimeType);
-    return c.body(new Uint8Array(data), 200, {
-      'Content-Type': inline ? part.mimeType : 'application/octet-stream',
-      'Content-Disposition': contentDisposition(inline ? 'inline' : 'attachment', part.name),
-      'X-Content-Type-Options': 'nosniff',
-      'Content-Security-Policy': "default-src 'none'; sandbox",
-      'Cache-Control': 'private, max-age=31536000, immutable',
-    });
+    return serveAttachment(c, rootDir, filePath, part);
   });
 
   // An image, video or audio file a reply embeds, e.g. ![chart](out/chart.png), or plays from a link
@@ -4307,22 +5115,20 @@ export function createApp({
       );
     // Re-check extension after symlink resolution so a symlink like `preview.html -> .env` is refused.
     if (!file || !/\.html?$/i.test(file)) throw new HttpError(404, t().generativeUi.widgetNotFound);
-    let st;
+    let fh: Awaited<ReturnType<typeof open>>;
     try {
-      st = await stat(file);
-    } catch (err) {
-      if ((err as NodeJS.ErrnoException).code === 'ENOENT') throw new HttpError(404, t().generativeUi.widgetNotFound);
-      throw err;
+      fh = await openRegularNoFollow(file);
+    } catch {
+      throw new HttpError(404, t().generativeUi.widgetNotFound);
     }
-    if (st.size > UI_LIMITS.htmlFileBytes) throw new HttpError(413, t().generativeUi.widgetTooLarge);
-    let html: string;
     try {
-      html = await readFile(file, 'utf8');
-    } catch (err) {
-      if ((err as NodeJS.ErrnoException).code === 'ENOENT') throw new HttpError(404, t().generativeUi.widgetNotFound);
-      throw err;
+      const st = await fh.stat();
+      if (st.size > UI_LIMITS.htmlFileBytes) throw new HttpError(413, t().generativeUi.widgetTooLarge);
+      const html = await fh.readFile('utf8');
+      return c.json({ html });
+    } finally {
+      await fh.close().catch(() => {});
     }
-    return c.json({ html });
   });
 
   // A file a reply links to, e.g. [Slides](out/deck.pptx): any file inside the same folders as its
@@ -4364,7 +5170,7 @@ export function createApp({
       return { ownerId, conv, alive: () => Boolean(store.getGroup(group.id)?.task?.root) };
     }
     const conv = getConv(id);
-    return { ownerId: conv.id, conv, alive: () => Boolean(store.get(conv.id)) };
+    return { ownerId: conv.id, conv, alive: () => store.exists(conv.id) };
   };
   const previewPost = (suffix: string, handler: (c: Context) => Response | Promise<Response>) => {
     app.post(`/api/conversations/:id${suffix}`, handler);
@@ -4446,38 +5252,49 @@ export function createApp({
         }
         wake?.();
       });
+      let revoked = false;
+      const unsubRevoke = watchSessionRevoke(c, () => {
+        revoked = true;
+        closed = true;
+        wake?.();
+      });
       stream.onAbort(() => {
         closed = true;
         wake?.();
       });
       let ping = Date.now();
-      while (!stream.aborted) {
-        while (queue.length) {
-          const event = queue.shift()!;
-          if (event.type === 'output') queued -= event.data.length;
-          await stream.writeSSE({ data: JSON.stringify(event) });
-        }
-        if (closed) break;
-        await new Promise<void>((resolve) => {
-          const timer = setTimeout(resolve, 15_000);
-          wake = () => {
-            clearTimeout(timer);
-            resolve();
-          };
-        });
-        wake = undefined;
-        if (Date.now() - ping >= 15_000) {
-          ping = Date.now();
-          // Still this browser's, still running: that also keeps it from expiring as idle.
-          try {
-            previews.terminal(ownerId, previewId, browser);
-          } catch {
-            break;
+      try {
+        while (!stream.aborted && !revoked) {
+          while (queue.length && !revoked) {
+            const event = queue.shift()!;
+            if (event.type === 'output') queued -= event.data.length;
+            await stream.writeSSE({ data: JSON.stringify(event) });
           }
-          await stream.writeSSE({ event: 'ping', data: '' });
+          if (closed || revoked) break;
+          await new Promise<void>((resolve) => {
+            const timer = setTimeout(resolve, 15_000);
+            wake = () => {
+              clearTimeout(timer);
+              resolve();
+            };
+          });
+          wake = undefined;
+          if (revoked || stream.aborted) break;
+          if (Date.now() - ping >= 15_000) {
+            ping = Date.now();
+            // Still this browser's, still running: that also keeps it from expiring as idle.
+            try {
+              previews.terminal(ownerId, previewId, browser);
+            } catch {
+              break;
+            }
+            await stream.writeSSE({ event: 'ping', data: '' });
+          }
         }
+      } finally {
+        unsubRevoke();
+        unsubscribe();
       }
-      unsubscribe();
     });
   });
   previewPost('/preview/:previewId/terminal', async (c) => {
@@ -4537,7 +5354,7 @@ export function createApp({
 
   // --- Publishing a previewed app (Render, Neon), only ever on the user's own request ----------------
 
-  const conversationGone = (id: string) => !store.get(id);
+  const conversationGone = (id: string) => !store.exists(id);
   app.get('/api/publish', (c) => c.json(publisher.view(conversationGone)));
   app.put('/api/publish/render', async (c) => {
     await publisher.setRenderKey((await body<{ apiKey?: unknown }>(c))?.apiKey);
@@ -4594,7 +5411,7 @@ export function createApp({
     const id = c.req.param('id') ?? '';
     if (c.req.path.startsWith('/api/groups/')) {
       const root = getTaskGroup(id).task?.root;
-      if (!root) throw new HttpError(404, t().fileRootNotFound);
+      if (!root || !isSafeConfiguredRoot(root, [root])) throw new HttpError(404, t().fileRootNotFound);
       return [{ id: 'cwd', path: root }];
     }
     const conv = getConv(id);
@@ -4617,24 +5434,27 @@ export function createApp({
 
   filesGet('/files', (c) => {
     const { roots, root, path } = fileTarget(c);
+    const selected = roots.find((r) => r.id === root)!;
     let canonicalRoot: string;
     try {
-      canonicalRoot = realpathSync.native(rootPath(roots, root));
+      canonicalRoot = realpathSync.native(selected.path);
     } catch {
       throw new HttpError(404, t().fileRootNotFound);
     }
+    if (isProtectedRootLink(selected.path, canonicalRoot)) throw new HttpError(404, t().fileRootNotFound);
+    const isGroup = c.req.path.startsWith('/api/groups/');
     // A project's folder on its board is only read: files change from one of its chats.
-    const readOnly = c.req.path.startsWith('/api/groups/')
-      ? t().projectFilesReadOnly
-      : rootReadOnly(
-          roots.find((r) => r.id === root)!,
-          agentFolderOptions(settings),
-        );
+    const readOnly = isGroup ? t().projectFilesReadOnly : rootReadOnly(selected, agentFolderOptions(settings));
+    const listed = listFolder(canonicalRoot, path);
+    const worktrees =
+      !isGroup && selected.agentId ? (getConv(c.req.param('id') ?? '').worktrees[selected.agentId] ?? []).map((w) => w.path) : [];
+    const previewable = hasPreviewableFolderEntry(canonicalRoot, listed.path, previewPrivatePath(settings, worktrees));
     return c.json({
       roots,
       root,
       canonicalRoot,
-      ...listFolder(canonicalRoot, path),
+      ...listed,
+      previewable,
       writable: !readOnly,
       ...(readOnly ? { readOnly } : {}),
     });
@@ -4753,39 +5573,93 @@ export function createApp({
   });
 
   /**
+   * Opens a single regular file without following symlinks and without blocking on a FIFO, verifies
+   * `fstat` is a regular file and not withheld (`withheldFileKeys`), and on Windows re-verifies
+   * `lstat` matches the opened inode. Caller owns closing the returned `FileHandle`.
+   */
+  async function openRegularNoFollow(file: string): Promise<Awaited<ReturnType<typeof open>>> {
+    const flags = constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0);
+    const fh = await open(file, flags);
+    try {
+      const st = await fh.stat({ bigint: true });
+      if (!st.isFile() || withheldFileKeys().has(fileKey(st))) {
+        throw Object.assign(new Error('Refused non-regular or withheld file'), { code: 'ELOOP' });
+      }
+      if (!constants.O_NOFOLLOW) {
+        const ls = await lstat(file, { bigint: true });
+        if (ls.isSymbolicLink() || !ls.isFile() || ls.dev !== st.dev || ls.ino !== st.ino) {
+          throw Object.assign(new Error('Refused symbolic link'), { code: 'ELOOP' });
+        }
+      }
+      return fh;
+    } catch (err) {
+      await fh.close().catch(() => {});
+      throw err;
+    }
+  }
+
+  /**
    * An image, video or audio file to show, or (`download`) any file to save, so that it can never run in this
-   * origin: a download has no type the browser could render, and both are sandboxed.
+   * origin: a download has no type the browser could render, and both are sandboxed. Uses one opened file
+   * descriptor for stat and streaming so a concurrent swap to a symlink or FIFO cannot race between checks.
    */
   async function sendFile(c: Context, file: string, download = false): Promise<Response> {
-    const { size, mtimeMs } = await stat(file);
-    const etag = `W/"${size}-${Math.floor(mtimeMs)}"`;
-    const lastModified = new Date(mtimeMs).toUTCString();
-    const headers: Record<string, string> = {
-      'Content-Type': download ? 'application/octet-stream' : mediaType(file)!,
-      'Content-Disposition': contentDisposition(download ? 'attachment' : 'inline', basename(file)),
-      'X-Content-Type-Options': 'nosniff',
-      'Content-Security-Policy': "default-src 'none'; sandbox",
-      // Agents may write the file again: check before reusing a cached copy.
-      'Cache-Control': 'private, no-cache',
-      ETag: etag,
-      'Last-Modified': lastModified,
-      'Accept-Ranges': 'bytes',
-    };
-    if (c.req.header('if-none-match') === etag) return new Response(null, { status: 304, headers });
-    // Videos are fetched in ranges (Safari plays nothing otherwise, and seeking needs them), and a
-    // download can go on where it stopped. A download's range of a file that changed since (If-Range,
-    // which may not name a weak ETag) is the whole file again; video seeking stays as it was.
-    const ifRange = download ? c.req.header('if-range') : undefined;
-    const range = !ifRange || ifRange === lastModified ? byteRange(c.req.header('range'), size) : null;
-    if (range === 'invalid') return new Response(null, { status: 416, headers: { ...headers, 'Content-Range': `bytes */${size}` } });
-    const { start, end } = range ?? { start: 0, end: size - 1 };
-    if (range) headers['Content-Range'] = `bytes ${start}-${end}/${size}`;
-    headers['Content-Length'] = String(size ? end - start + 1 : 0);
-    const status = range ? 206 : 200;
-    // HEAD (asked to check that a file is there) gets the headers only: no file is opened.
-    if (c.req.method === 'HEAD') return new Response(null, { status, headers });
-    const body = size ? (Readable.toWeb(createReadStream(file, { start, end })) as ReadableStream) : null;
-    return new Response(body, { status, headers });
+    let fh: Awaited<ReturnType<typeof open>>;
+    try {
+      fh = await openRegularNoFollow(file);
+    } catch {
+      throw new HttpError(404, t().fileNotFound);
+    }
+    let handedOff = false;
+    try {
+      const { size, mtimeMs } = await fh.stat();
+      const etag = `W/"${size}-${Math.floor(mtimeMs)}"`;
+      const lastModified = new Date(mtimeMs).toUTCString();
+      const headers: Record<string, string> = {
+        'Content-Type': download ? 'application/octet-stream' : mediaType(file)!,
+        'Content-Disposition': contentDisposition(download ? 'attachment' : 'inline', basename(file)),
+        'X-Content-Type-Options': 'nosniff',
+        'Content-Security-Policy': "default-src 'none'; sandbox",
+        // Agents may write the file again: check before reusing a cached copy.
+        'Cache-Control': 'private, no-cache',
+        ETag: etag,
+        'Last-Modified': lastModified,
+        'Accept-Ranges': 'bytes',
+      };
+      if (c.req.header('if-none-match') === etag) return new Response(null, { status: 304, headers });
+      // Videos are fetched in ranges (Safari plays nothing otherwise, and seeking needs them), and a
+      // download can go on where it stopped. A download's range of a file that changed since (If-Range,
+      // which may not name a weak ETag) is the whole file again; video seeking stays as it was.
+      const ifRange = download ? c.req.header('if-range') : undefined;
+      const range = !ifRange || ifRange === lastModified ? byteRange(c.req.header('range'), size) : null;
+      if (range === 'invalid') return new Response(null, { status: 416, headers: { ...headers, 'Content-Range': `bytes */${size}` } });
+      const { start, end } = range ?? { start: 0, end: size - 1 };
+      if (range) headers['Content-Range'] = `bytes ${start}-${end}/${size}`;
+      headers['Content-Length'] = String(size ? end - start + 1 : 0);
+      const status = range ? 206 : 200;
+      // HEAD (asked to check that a file is there) gets the headers only.
+      if (c.req.method === 'HEAD' || !size) return new Response(null, { status, headers });
+      const length = end - start + 1;
+      // Read small files/slices directly so the FileHandle is closed immediately rather than waiting on Response consumption.
+      if (length <= 256 * 1024) {
+        const buf = Buffer.allocUnsafe(length);
+        let filled = 0;
+        while (filled < length) {
+          const { bytesRead } = await fh.read(buf, filled, length - filled, start + filled);
+          if (bytesRead === 0) break;
+          filled += bytesRead;
+        }
+        headers['Content-Length'] = String(filled);
+        return new Response(new Uint8Array(buf.buffer, buf.byteOffset, filled), { status, headers });
+      }
+      const stream = fh.createReadStream({ start, end, autoClose: true });
+      const body = Readable.toWeb(stream) as ReadableStream;
+      handedOff = true;
+      c.req.raw.signal?.addEventListener('abort', () => stream.destroy(), { once: true });
+      return new Response(body, { status, headers });
+    } finally {
+      if (!handedOff) await fh.close().catch(() => {});
+    }
   }
 
   // Edit one of the user's messages: everything after it is dropped and the team answers again.
@@ -5025,28 +5899,38 @@ export function createApp({
     const unwatch = watching as () => void;
     c.header('cache-control', 'no-store');
     return streamSSE(c, async (stream) => {
+      let revoked = false;
+      const unsubRevoke = watchSessionRevoke(c, () => {
+        revoked = true;
+        unwatch();
+        wake?.();
+      });
       stream.onAbort(() => {
         unwatch();
         wake?.();
       });
-      while (!stream.aborted) {
-        while (!stream.aborted && (queue.length || (frame && !ended))) {
-          const next = queue.length ? queue.shift()! : frame!;
-          if (next === frame) frame = undefined;
-          await stream.writeSSE({ data: JSON.stringify(next) });
+      try {
+        while (!stream.aborted && !revoked) {
+          while (!stream.aborted && !revoked && (queue.length || (frame && !ended))) {
+            const next = queue.length ? queue.shift()! : frame!;
+            if (next === frame) frame = undefined;
+            await stream.writeSSE({ data: JSON.stringify(next) });
+          }
+          if (ended || revoked) break;
+          await new Promise<void>((resolve) => {
+            const timer = setTimeout(resolve, 15_000);
+            wake = () => {
+              clearTimeout(timer);
+              resolve();
+            };
+          });
+          wake = undefined;
+          if (!stream.aborted && !revoked && !queue.length && !frame && !ended) await stream.writeSSE({ event: 'ping', data: '' });
         }
-        if (ended) break;
-        await new Promise<void>((resolve) => {
-          const timer = setTimeout(resolve, 15_000);
-          wake = () => {
-            clearTimeout(timer);
-            resolve();
-          };
-        });
-        wake = undefined;
-        if (!stream.aborted && !queue.length && !frame && !ended) await stream.writeSSE({ event: 'ping', data: '' });
+      } finally {
+        unsubRevoke();
+        unwatch();
       }
-      unwatch();
     });
   });
 
@@ -5098,6 +5982,25 @@ export function createApp({
     return c.json(await computer.settingsView(false, () => store.folders()));
   });
 
+  // Settings' guided container engine setup for Cua on Linux / WSL2: inside the Windows desktop app's
+  // `HarnessRelay` WSL2 distro this asks the desktop app to install and start Docker Engine (`docker.io`)
+  // as root (no UAC needed); on native Linux / standalone WSL2 it delegates to `appDependencies.installDocker()`.
+  app.post('/api/computer/docker/setup', async (c) => {
+    computer.refuseDirectImage();
+    if (computer.usesBuiltinRuntime()) throw new HttpError(400, t().appInstallManual);
+    if (desktopWsl?.status()?.runtime === 'wsl') {
+      const outcome = desktopWsl.setupDocker(processInGroup('docker'));
+      if (outcome === 'busy') throw new HttpError(409, t().computer.dockerBusy);
+      if (outcome !== 'started') throw new HttpError(400, t().appInstallManual);
+      return c.json(await computer.settingsView(false, () => store.folders()));
+    }
+    if (!appDependencies) throw new HttpError(400, t().appInstallManual);
+    const view = await appDependencies.dockerView();
+    if (view.state !== 'missing' || !view.canInstall) throw new HttpError(400, view.detail ?? t().appInstallManual);
+    await appDependencies.installDocker();
+    return c.json(await computer.settingsView(false, () => store.folders()));
+  });
+
   // The desktop image's download alone, which Settings polls while it runs (the computers are not listed).
   app.get('/api/computer/image', (c) => c.json({ image: computer.imageState() ?? null }));
 
@@ -5143,28 +6046,39 @@ export function createApp({
     });
     c.header('cache-control', 'no-store');
     return streamSSE(c, async (stream) => {
+      let revoked = false;
+      const unsubRevoke = watchSessionRevoke(c, () => {
+        revoked = true;
+        unwatch();
+        wake?.();
+      });
       stream.onAbort(() => {
         unwatch();
         wake?.();
       });
-      while (!stream.aborted) {
-        while (!stream.aborted && (state || frame)) {
-          const next = state ?? frame!;
-          if (next === state) state = undefined;
-          else frame = undefined;
-          await stream.writeSSE({ data: JSON.stringify(next) });
+      try {
+        while (!stream.aborted && !revoked) {
+          while (!stream.aborted && !revoked && (state || frame)) {
+            const next = state ?? frame!;
+            if (next === state) state = undefined;
+            else frame = undefined;
+            await stream.writeSSE({ data: JSON.stringify(next) });
+          }
+          if (revoked) break;
+          await new Promise<void>((resolve) => {
+            const timer = setTimeout(resolve, 15_000);
+            wake = () => {
+              clearTimeout(timer);
+              resolve();
+            };
+          });
+          wake = undefined;
+          if (!stream.aborted && !revoked && !state && !frame) await stream.writeSSE({ event: 'ping', data: '' });
         }
-        await new Promise<void>((resolve) => {
-          const timer = setTimeout(resolve, 15_000);
-          wake = () => {
-            clearTimeout(timer);
-            resolve();
-          };
-        });
-        wake = undefined;
-        if (!stream.aborted && !state && !frame) await stream.writeSSE({ event: 'ping', data: '' });
+      } finally {
+        unsubRevoke();
+        unwatch();
       }
-      unwatch();
     });
   });
 
@@ -5193,7 +6107,19 @@ export function createApp({
   // Answer an agent's request to do something its permission does not cover.
   app.post('/api/conversations/:id/approvals/:approvalId', async (c) => {
     const b = await body<ApprovalAnswer>(c);
+    if (b.grantFolder !== undefined && typeof b.grantFolder !== 'boolean') {
+      throw new HttpError(400, t().invalidField('grantFolder'));
+    }
+    if (b.grantFolder && b.allow) {
+      throw new HttpError(400, t().invalidField('grantFolder'));
+    }
     orchestrator.answerApproval(c.req.param('id'), c.req.param('approvalId'), b);
+    return c.json({ ok: true });
+  });
+
+  // Ask the read-only lead member for a plain-language explanation of a pending approval request.
+  app.post('/api/conversations/:id/approvals/:approvalId/explain', (c) => {
+    orchestrator.explainApproval(c.req.param('id'), c.req.param('approvalId'));
     return c.json({ ok: true });
   });
 
@@ -5415,33 +6341,96 @@ export function createApp({
 
   app.get('/api/conversations/:id/events', (c) => {
     const conv = getConv(c.req.param('id'));
+    const SSE_MAX_QUEUE_BYTES = 4 * 1024 * 1024;
+    const SSE_MAX_QUEUE_EVENTS = 2_000;
     return streamSSE(c, async (stream) => {
-      const send = (e: ServerEvent) => stream.writeSSE({ data: JSON.stringify(e) });
-      // The snapshot is serialized synchronously right after subscribing, so every event the listener
-      // receives happened after it — deltas included. Events that arrive while the snapshot is still
-      // being written wait in the queue, so they reach the client in order.
-      const queue: ServerEvent[] = [];
-      let ready = false;
-      const unsubscribe = hub.subscribe(conv.id, (e) => (ready ? void send(e) : queue.push(e)));
-      stream.onAbort(unsubscribe);
-      await send({
-        type: 'snapshot',
-        conversation: clientConv(conv),
-        running: orchestrator.isRunning(conv.id),
-        activeAgentIds: orchestrator.activeAgentIds(conv.id),
-        commandRunning: orchestrator.commandRunning(conv.id),
-        folderHeld: orchestrator.folderHeld(conv.id),
-        preparing: orchestrator.isPreparing(conv.id),
+      let closed = false;
+      let overflowed = false;
+      let wake: (() => void) | undefined;
+      // The snapshot is queued first after subscribing so every event the listener receives happened
+      // after it. All writes flow through one serial bounded queue so slow/stalled clients cannot
+      // accumulate unbounded in-flight write promises in server RAM.
+      const queue: string[] = [];
+      let queuedBytes = 0;
+      const notify = () => {
+        const w = wake;
+        wake = undefined;
+        w?.();
+      };
+      const enqueue = (payload: string) => {
+        if (closed || stream.aborted) return;
+        const bytes = Buffer.byteLength(payload);
+        // Allow a single event when the backlog is empty so legitimate large events never disconnect healthy clients;
+        // once a slow/stalled client builds a backlog past the cap, clear immediately and abort so RAM frees at once.
+        if (queue.length > 0 && (queue.length >= SSE_MAX_QUEUE_EVENTS || queuedBytes + bytes > SSE_MAX_QUEUE_BYTES)) {
+          overflowed = true;
+          closed = true;
+          queue.length = 0;
+          queuedBytes = 0;
+          unsubscribe();
+          stream.abort();
+          notify();
+          return;
+        }
+        queue.push(payload);
+        queuedBytes += bytes;
+        notify();
+      };
+      const unsubscribe = hub.subscribe(conv.id, (e) => {
+        if (closed) return;
+        enqueue(JSON.stringify(e));
       });
-      while (queue.length) await send(queue.shift()!);
-      ready = true;
-      // Opened: its folders' change tracking prepared ahead of the first turn (once each).
-      orchestrator.warmTracking(conv);
-      while (!stream.aborted) {
-        await stream.sleep(15_000);
-        if (!stream.aborted) await stream.writeSSE({ event: 'ping', data: '' });
+      const unsubRevoke = watchSessionRevoke(c, () => {
+        closed = true;
+        unsubscribe();
+        notify();
+      });
+      stream.onAbort(() => {
+        closed = true;
+        unsubscribe();
+        notify();
+      });
+      try {
+        const snapshot = JSON.stringify({
+          type: 'snapshot',
+          conversation: clientConv(conv),
+          running: orchestrator.isRunning(conv.id),
+          activeAgentIds: orchestrator.activeAgentIds(conv.id),
+          commandRunning: orchestrator.commandRunning(conv.id),
+          folderHeld: orchestrator.folderHeld(conv.id),
+          preparing: orchestrator.isPreparing(conv.id),
+        });
+        if (!closed && !stream.aborted) await stream.writeSSE({ data: snapshot });
+        // Opened: its folders' change tracking prepared ahead of the first turn (once each).
+        if (!closed && !stream.aborted) orchestrator.warmTracking(conv);
+        while (!stream.aborted && !closed) {
+          if (queue.length) {
+            const next = queue.shift()!;
+            queuedBytes = Math.max(0, queuedBytes - Buffer.byteLength(next));
+            await stream.writeSSE({ data: next });
+            continue;
+          }
+          let timedOut = false;
+          await new Promise<void>((resolve) => {
+            const timer = setTimeout(() => {
+              timedOut = true;
+              resolve();
+            }, 15_000);
+            wake = () => {
+              clearTimeout(timer);
+              resolve();
+            };
+          });
+          wake = undefined;
+          if (timedOut && !stream.aborted && !closed && !queue.length) {
+            await stream.writeSSE({ event: 'ping', data: '' });
+          }
+        }
+        if (overflowed) queue.length = 0;
+      } finally {
+        unsubRevoke();
+        unsubscribe();
       }
-      unsubscribe();
     });
   });
 

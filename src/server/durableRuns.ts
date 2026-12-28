@@ -18,6 +18,7 @@
  * The rules each decision follows are in `src/shared/durable.ts`.
  */
 import { randomUUID } from 'node:crypto';
+import { WAKE_REASONS } from '../shared/types';
 import type {
   DurableCheckpoint,
   DurableConversationView,
@@ -35,6 +36,7 @@ import type {
   RunEventKind,
   RunEventRecord,
   TrackedRun,
+  WakeReason,
 } from '../shared/types';
 import {
   DURABLE_LIMITS,
@@ -64,6 +66,7 @@ interface RunRow {
   status: string;
   phase: string;
   origin: string;
+  wake_reasons?: string | null;
   checkpoint: string | null;
   resumes: number;
   clean: number;
@@ -80,10 +83,14 @@ interface TimerRow {
   dedupe_key: string | null;
   wake_at: number;
   status: string;
+  generation: number;
   payload: string;
   created_at: number;
   updated_at: number;
 }
+
+/** A timer claim token: either a bare timer id (legacy/tests) or `{ id, generation }` for ABA-safe firing. */
+export type TimerClaimToken = string | { id: string; generation: number };
 
 interface SignalRow {
   id: string;
@@ -109,12 +116,17 @@ interface EventRow {
 }
 
 function toRun(r: RunRow): DurableRunRecord {
+  const rawReasons = r.wake_reasons ? parseJson<unknown>(r.wake_reasons, undefined) : undefined;
+  const wakeReasons = Array.isArray(rawReasons)
+    ? rawReasons.filter((x): x is WakeReason => typeof x === 'string' && (WAKE_REASONS as readonly string[]).includes(x))
+    : undefined;
   return {
     id: r.id,
     conversationId: r.conversation_id,
     status: r.status as DurableRunStatus,
     phase: r.phase as DurableRunPhase,
     origin: r.origin as DurableRunOrigin,
+    ...(wakeReasons?.length ? { wakeReasons } : {}),
     checkpoint: parseJson<DurableCheckpoint>(r.checkpoint, { at: r.updated_at }),
     resumes: r.resumes,
     clean: Boolean(r.clean),
@@ -133,6 +145,7 @@ function toTimer(r: TimerRow): DurableTimerRecord {
     ...(r.dedupe_key !== null ? { dedupeKey: r.dedupe_key } : {}),
     wakeAt: r.wake_at,
     status: r.status as DurableTimerStatus,
+    generation: r.generation ?? 0,
     payload: parseJson<Record<string, unknown>>(r.payload, {}),
     createdAt: r.created_at,
     updatedAt: r.updated_at,
@@ -235,6 +248,7 @@ export class DurableRunStore {
   createRun(opts: {
     conversationId: string;
     origin: DurableRunOrigin;
+    wakeReasons?: readonly WakeReason[];
     phase?: DurableRunPhase;
     checkpoint?: Omit<DurableCheckpoint, 'at'>;
     /** Carried over from a record kept before (tests, and what a migration found). */
@@ -244,19 +258,21 @@ export class DurableRunStore {
      * The timers whose handler starts this run (`claimTimer()`): fired with its record, never before, so that Harness
      * Relay stopping before the record exists leaves them to fire again (`releaseClaims()`).
      */
-    claims?: readonly string[];
+    claims?: readonly TimerClaimToken[];
     /** The signal that starts it, delivered to it with its record (`deliverSignal()`), its retry timer taken over. */
     signalId?: string;
     /** Written with its record, in the same transaction (the user's Stop that its start ends: `Orchestrator.start()`). */
     alongside?: () => void;
   }): DurableRunRecord {
     const ts = this.now();
+    const wakeReasons = opts.wakeReasons?.length ? [...opts.wakeReasons] : undefined;
     const rec: DurableRunRecord = {
       id: randomUUID(),
       conversationId: opts.conversationId,
       status: 'running',
       phase: opts.phase ?? 'turns',
       origin: opts.origin,
+      ...(wakeReasons ? { wakeReasons } : {}),
       checkpoint: { ...opts.checkpoint, at: ts },
       resumes: opts.resumes ?? 0,
       clean: opts.clean ?? false,
@@ -266,19 +282,42 @@ export class DurableRunStore {
     transaction(this.db, () => {
       this.settleOthers(opts.conversationId, ts);
       // What its timers' handler starts is this run now: they are fired with its record, never before.
-      const fire = this.db.prepare(`UPDATE durable_timers SET status = 'fired', updated_at = ? WHERE id = ? AND status = 'claimed'`);
-      for (const id of opts.claims ?? []) fire.run(ts, id);
+      for (const token of opts.claims ?? []) this.fireClaimedTimer(token, rec.id, ts);
       this.db
         .prepare(
-          `INSERT INTO durable_runs (id, conversation_id, status, phase, origin, checkpoint, resumes, clean, started_at, updated_at, ended_at)
-           VALUES (?, ?, 'running', ?, ?, ?, ?, ?, ?, ?, NULL)`,
+          `INSERT INTO durable_runs (id, conversation_id, status, phase, origin, wake_reasons, checkpoint, resumes, clean, started_at, updated_at, ended_at)
+           VALUES (?, ?, 'running', ?, ?, ?, ?, ?, ?, ?, ?, NULL)`,
         )
-        .run(rec.id, rec.conversationId, rec.phase, rec.origin, JSON.stringify(rec.checkpoint), rec.resumes, rec.clean ? 1 : 0, ts, ts);
+        .run(
+          rec.id,
+          rec.conversationId,
+          rec.phase,
+          rec.origin,
+          wakeReasons ? JSON.stringify(wakeReasons) : null,
+          JSON.stringify(rec.checkpoint),
+          rec.resumes,
+          rec.clean ? 1 : 0,
+          ts,
+          ts,
+        );
       this.log(rec.conversationId, rec.id, 'run_started', { origin: rec.origin, phase: rec.phase }, ts);
       if (opts.signalId) this.deliverInner(opts.signalId, rec.id, ts);
       opts.alongside?.();
     });
     return rec;
+  }
+
+  /** Timestamps of `project_wake` runs started for `conversationId` at or after `sinceMs`, ascending. */
+  recentWakeStarts(conversationId: string, sinceMs: number): number[] {
+    const rows = this.db
+      .prepare(
+        `SELECT started_at FROM durable_runs
+         WHERE conversation_id = ? AND origin = 'project_wake' AND started_at >= ?
+           AND COALESCE(json_extract(checkpoint, '$.userRequested'), 0) != 1
+         ORDER BY started_at ASC`,
+      )
+      .all(conversationId, sinceMs) as { started_at: number }[];
+    return rows.map((r) => Number(r.started_at));
   }
 
   /**
@@ -544,30 +583,92 @@ export class DurableRunStore {
 
   // Timers ----------------------------------------------------------------------------------------
 
+  /** Append one event to `run_events` (e.g. `alert_silenced`). */
+  logEvent(conversationId: string, runId: string | undefined, kind: RunEventKind, detail?: Record<string, unknown>): void {
+    this.log(conversationId, runId, kind, detail, this.now());
+  }
+
   /** Sets a timer; with `dedupeKey`, the one timer of that key, set again (pending, with this time and payload). */
   scheduleTimer(opts: TimerOptions): DurableTimerRecord {
     return transaction(this.db, () => this.setTimer(opts, this.now()));
   }
 
+  /**
+   * Coalesce a deduped timer (`coalesce_keeps_earliest_pending` in `bend/projects.bend`):
+   * - When a `pending` row already exists for `dedupeKey`: updates `wake_at = opts.wakeAt` and merges its
+   *   payload while keeping `generation` unchanged (nothing claimed it).
+   * - Otherwise (absent / claimed / fired / cancelled): resets to `pending`, `generation + 1`, and merges
+   *   from `undefined` so any stale `fireClaims()` on the prior generation is a no-op.
+   */
+  coalesceTimer(opts: {
+    kind: DurableTimerKind;
+    conversationId?: string;
+    runId?: string;
+    dedupeKey: string;
+    wakeAt: number;
+    merge: (prev: Record<string, unknown> | undefined) => Record<string, unknown>;
+  }): DurableTimerRecord {
+    return transaction(this.db, () => {
+      const ts = this.now();
+      const existing = this.db.prepare('SELECT * FROM durable_timers WHERE dedupe_key = ?').get(opts.dedupeKey) as unknown as
+        TimerRow | undefined;
+      if (existing && existing.status === 'pending') {
+        const prevPayload = parseJson<Record<string, unknown>>(existing.payload, {});
+        const nextPayload = opts.merge(prevPayload);
+        this.db
+          .prepare('UPDATE durable_timers SET wake_at = ?, payload = ?, updated_at = ? WHERE id = ?')
+          .run(opts.wakeAt, JSON.stringify(nextPayload), ts, existing.id);
+        return {
+          ...toTimer(existing),
+          wakeAt: opts.wakeAt,
+          payload: nextPayload,
+          updatedAt: ts,
+        };
+      }
+      const nextPayload = opts.merge(undefined);
+      return this.setTimer(
+        {
+          kind: opts.kind,
+          conversationId: opts.conversationId,
+          runId: opts.runId,
+          dedupeKey: opts.dedupeKey,
+          wakeAt: opts.wakeAt,
+          payload: nextPayload,
+        },
+        ts,
+      );
+    });
+  }
+
+  /** Cancel any live (`pending` or `claimed`) timer with `dedupeKey`. */
+  cancelTimerByKey(dedupeKey: string): number {
+    return Number(
+      this.db
+        .prepare(`UPDATE durable_timers SET status = 'cancelled', updated_at = ? WHERE dedupe_key = ? AND ${LIVE}`)
+        .run(this.now(), dedupeKey).changes,
+    );
+  }
+
   private setTimer(opts: TimerOptions, ts: number): DurableTimerRecord {
     const payload = opts.payload ?? {};
     const existing = opts.dedupeKey
-      ? (this.db.prepare('SELECT id, created_at FROM durable_timers WHERE dedupe_key = ?').get(opts.dedupeKey) as unknown as
-          { id: string; created_at: number } | undefined)
+      ? (this.db.prepare('SELECT id, created_at, generation FROM durable_timers WHERE dedupe_key = ?').get(opts.dedupeKey) as unknown as
+          { id: string; created_at: number; generation: number } | undefined)
       : undefined;
     const id = existing?.id ?? randomUUID();
+    const generation = existing ? (existing.generation ?? 0) + 1 : 0;
     if (existing) {
       this.db
         .prepare(
-          `UPDATE durable_timers SET kind = ?, conversation_id = ?, run_id = ?, wake_at = ?, status = 'pending', payload = ?, updated_at = ?
+          `UPDATE durable_timers SET kind = ?, conversation_id = ?, run_id = ?, wake_at = ?, status = 'pending', generation = ?, payload = ?, updated_at = ?
             WHERE id = ?`,
         )
-        .run(opts.kind, nul(opts.conversationId), nul(opts.runId), opts.wakeAt, JSON.stringify(payload), ts, id);
+        .run(opts.kind, nul(opts.conversationId), nul(opts.runId), opts.wakeAt, generation, JSON.stringify(payload), ts, id);
     } else {
       this.db
         .prepare(
-          `INSERT INTO durable_timers (id, kind, conversation_id, run_id, dedupe_key, wake_at, status, payload, created_at, updated_at)
-           VALUES (?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?)`,
+          `INSERT INTO durable_timers (id, kind, conversation_id, run_id, dedupe_key, wake_at, status, generation, payload, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, 'pending', 0, ?, ?, ?)`,
         )
         .run(id, opts.kind, nul(opts.conversationId), nul(opts.runId), nul(opts.dedupeKey), opts.wakeAt, JSON.stringify(payload), ts, ts);
     }
@@ -582,6 +683,7 @@ export class DurableRunStore {
       ...(opts.dedupeKey ? { dedupeKey: opts.dedupeKey } : {}),
       wakeAt: opts.wakeAt,
       status: 'pending',
+      generation,
       payload,
       createdAt: existing?.created_at ?? ts,
       updatedAt: ts,
@@ -605,29 +707,49 @@ export class DurableRunStore {
    * next start (`releaseClaims()`). `dueBy`: taken early, up to that time (a turn put off until a usage limit reset,
    * whose reset came, taken before the next look its timer was set again for).
    */
+  /**
+   * Transitions one claimed timer to `fired` inside the caller's transaction (matching `generation`
+   * when provided for ABA safety) and logs `timer_fired` once on the actual commit.
+   */
+  private fireClaimedTimer(token: TimerClaimToken, _runId: string | undefined, ts: number): void {
+    const id = typeof token === 'string' ? token : token.id;
+    const expectedGen = typeof token === 'string' ? undefined : token.generation;
+    const res =
+      expectedGen === undefined
+        ? this.db.prepare(`UPDATE durable_timers SET status = 'fired', updated_at = ? WHERE id = ? AND status = 'claimed'`).run(ts, id)
+        : this.db
+            .prepare(`UPDATE durable_timers SET status = 'fired', updated_at = ? WHERE id = ? AND status = 'claimed' AND generation = ?`)
+            .run(ts, id, expectedGen);
+    if (Number(res.changes) !== 1) return;
+    const row = this.db.prepare('SELECT * FROM durable_timers WHERE id = ?').get(id) as unknown as TimerRow | undefined;
+    if (!row) return;
+    const timer = toTimer(row);
+    if (timer.conversationId && timer.kind !== 'model_cooldown') {
+      this.log(timer.conversationId, timer.runId, 'timer_fired', { timerId: id, kind: timer.kind }, ts);
+    }
+  }
+
   claimTimer(timerId: string, now = this.now(), dueBy = now): DurableTimerRecord | undefined {
     let claimed: DurableTimerRecord | undefined;
     transaction(this.db, () => {
       const res = this.db
-        .prepare(`UPDATE durable_timers SET status = 'claimed', updated_at = ? WHERE id = ? AND status = 'pending' AND wake_at <= ?`)
+        .prepare(
+          `UPDATE durable_timers SET status = 'claimed', generation = generation + 1, updated_at = ? WHERE id = ? AND status = 'pending' AND wake_at <= ?`,
+        )
         .run(now, timerId, Math.max(now, dueBy));
       if (Number(res.changes) !== 1) return;
       const row = this.db.prepare('SELECT * FROM durable_timers WHERE id = ?').get(timerId) as unknown as TimerRow;
       claimed = toTimer(row);
-      if (claimed.conversationId && !looksAgain(claimed.payload)) {
-        this.log(claimed.conversationId, claimed.runId, 'timer_fired', { timerId, kind: claimed.kind }, now);
-      }
     });
     return claimed;
   }
 
   /** Claims whose handler is done, nothing having taken them over (no run's record, no new time): fired now. */
-  fireClaims(timerIds: readonly string[]): void {
+  fireClaims(timerIds: readonly TimerClaimToken[]): void {
     if (!timerIds.length) return;
     const ts = this.now();
     transaction(this.db, () => {
-      const stmt = this.db.prepare(`UPDATE durable_timers SET status = 'fired', updated_at = ? WHERE id = ? AND status = 'claimed'`);
-      for (const id of timerIds) stmt.run(ts, id);
+      for (const token of timerIds) this.fireClaimedTimer(token, undefined, ts);
     });
   }
 
@@ -840,9 +962,10 @@ export class DurableRunStore {
     this.db
       .prepare(`UPDATE durable_signals SET status = 'delivered', attempts = ?, run_id = ?, updated_at = ? WHERE id = ?`)
       .run(attempts, runId, ts, signalId);
-    this.db
-      .prepare(`UPDATE durable_timers SET status = 'fired', updated_at = ? WHERE dedupe_key = ? AND status = 'claimed'`)
-      .run(ts, `signal-retry:${signalId}`);
+    const retryRow = this.db
+      .prepare(`SELECT id FROM durable_timers WHERE dedupe_key = ? AND status = 'claimed'`)
+      .get(`signal-retry:${signalId}`) as { id: string } | undefined;
+    if (retryRow) this.fireClaimedTimer(retryRow.id, runId, ts);
     this.log(cur.conversationId, runId, 'signal_delivered', { signalId, kind: cur.kind, attempts }, ts);
     return { ...cur, status: 'delivered', attempts, runId, updatedAt: ts };
   }

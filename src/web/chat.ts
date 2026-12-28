@@ -455,7 +455,15 @@ export interface GroupedApproval {
 /** Deduplication key for resolved approvals: every field shown on a resolved line. */
 function approvalDedupeKey(part: ApprovalPart, outcome: ApprovalOutcome): string {
   const why = outcome === 'reviewApproved' && part.review?.reason ? part.review.reason : '';
-  return JSON.stringify([part.kind, part.kind === 'other' ? (part.tool ?? '') : '', part.detail ?? '', outcome, why, part.note ?? '']);
+  return JSON.stringify([
+    part.kind,
+    part.kind === 'other' ? (part.tool ?? '') : '',
+    part.detail ?? '',
+    outcome,
+    why,
+    part.note ?? '',
+    part.grantedFolder ?? '',
+  ]);
 }
 
 /** Deduplicate identical resolved approvals in a stretch, preserving first-appearance order. */
@@ -557,6 +565,8 @@ export type Segment =
   | { kind: 'handover'; part: HandoverPart; key: number }
   /** What the reply saved to long-term memory. */
   | { kind: 'memory'; part: MemoryPart; key: number }
+  /** Long-term memory notes injected into this turn's prompt (collapsible disclosure). */
+  | { kind: 'memory-recalled'; part: MemoryRecalledPart; key: number }
   /** What the reply did in its task group (messages to other threads, cards, its thread's purpose). */
   | { kind: 'task'; part: TaskPart; key: number }
   /** A schedule the reply proposed, for the user to create or dismiss. */
@@ -581,6 +591,7 @@ export type Segment =
 
 export type OutboxPart = Extract<MessagePart, { type: 'outbox' }>;
 export type MemoryPart = Extract<MessagePart, { type: 'memory' }>;
+export type MemoryRecalledPart = Extract<MessagePart, { type: 'memory-recalled' }>;
 export type TaskPart = Extract<MessagePart, { type: 'task' }>;
 export type SchedulePart = Extract<MessagePart, { type: 'schedule' }>;
 
@@ -662,6 +673,9 @@ export function segments(parts: MessagePart[], live = true): Segment[] {
       case 'memory':
         if (p.notes.length) pushOther({ kind: 'memory', part: p, key: i });
         break;
+      case 'memory-recalled':
+        if (p.notes.length) pushOther({ kind: 'memory-recalled', part: p, key: i });
+        break;
       case 'task':
         if (p.actions.length) pushOther({ kind: 'task', part: p, key: i });
         break;
@@ -713,7 +727,7 @@ export function shownSegments(segs: Segment[], passed: boolean, live: boolean): 
     shown: passed
       ? segs.filter((s) => s.kind === 'notice' || s.kind === 'memory' || s.kind === 'task' || s.kind === 'schedule' || s.kind === 'job')
       : segs,
-    typing: live && segs.every((s) => s.kind === 'notice'),
+    typing: live && segs.every((s) => s.kind === 'notice' || s.kind === 'memory-recalled'),
   };
 }
 
@@ -1055,4 +1069,23 @@ export function statusEdges(o: { scroll: number; width: number; end: number }): 
 export function aroundNames(sentence: (names: string) => string): [before: string, after: string] {
   const [before = '', after = ''] = sentence('\u0000').split('\u0000');
   return [before, after];
+}
+
+/**
+ * Whether the chat header's top-right `⋯` menu can invoke Delete conversation.
+ * Uniform across every conversation kind (regular chat, project task, discovery chat, automation chat,
+ * and meeting notes chat): enabled whenever a loaded conversation and delete handler exist and no delete
+ * request is already in flight. Mirrors `chat_menu_can_delete` in `bend/features.bend`.
+ */
+export function canDeleteFromChatMenu(o: { hasConversation: boolean; hasHandler: boolean; deleting: boolean }): boolean {
+  return o.hasConversation && o.hasHandler && !o.deleting;
+}
+
+/**
+ * Which confirmation message to show before deleting a conversation (shared by the sidebar row menu and
+ * the chat header's top-right `⋯` menu): `'branched'` when child conversations branch from it so the user
+ * knows they are kept, else `'plain'`. Mirrors `chat_delete_confirm_kind` in `bend/features.bend`.
+ */
+export function chatDeleteConfirmKind(branchDescendants: number): 'plain' | 'branched' {
+  return branchDescendants > 0 ? 'branched' : 'plain';
 }

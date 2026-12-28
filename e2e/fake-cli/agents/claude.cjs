@@ -564,9 +564,9 @@ async function claudeTurn(steps, o) {
     return a && a.decision === 'block' && a.reason ? `The team's after hook said: ${String(a.reason).split('\n').slice(-1)[0]} ` : '';
   };
   /** Asks (or not) to use a tool beyond what it may do by itself: { ok, note, withdrawn }. */
-  const permission = async (tool_name, input, withdrawMs) => {
+  const permission = async (tool_name, input, withdrawMs, extra = {}) => {
     if (!o.asks) return { ok: false, message: `Permission to use ${tool_name} has been denied.` };
-    const answer = await o.ask({ tool_name, input, tool_use_id: `toolu_ask_${++n}_${process.pid}` }, withdrawMs);
+    const answer = await o.ask({ tool_name, input, tool_use_id: `toolu_ask_${++n}_${process.pid}`, ...extra }, withdrawMs);
     return {
       ok: answer.behavior === 'allow',
       withdrawn: Boolean(answer.withdrawn),
@@ -606,6 +606,33 @@ async function claudeTurn(steps, o) {
         error_status: 500,
         error: step.error,
       });
+    // Send synthetic Anthropic `/v1/messages` calls through `ANTHROPIC_BASE_URL` (the loopback cost proxy)
+    // with a repeated 60-line file read so the proxy records real cross-tool pointer compaction metrics
+    // on Turn 1, and cached-patch reuse on resumed Turn 2 (`e2e:proxycompact=cached`).
+    if (step.type === 'proxycompact' && process.env.ANTHROPIC_BASE_URL) {
+      const base = process.env.ANTHROPIC_BASE_URL.replace(/\/+$/, '');
+      const bigFile = Array.from({ length: 60 }, (_, i) => `${i + 1}→export const line_${i} = "compaction_e2e_payload_${i}";`).join('\n');
+      const m1 = [
+        { role: 'assistant', content: [{ type: 'tool_use', id: 'e2e_c1', name: 'Read', input: { file_path: 'src/app.ts' } }] },
+        { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'e2e_c1', content: bigFile }] },
+      ];
+      const m2 = [
+        ...m1,
+        { role: 'assistant', content: [{ type: 'tool_use', id: 'e2e_c2', name: 'Read', input: { file_path: 'src/app.ts' } }] },
+        { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'e2e_c2', content: bigFile }] },
+      ];
+      const m3 = [...m2, { role: 'assistant', content: [{ type: 'text', text: 'Turn 1 done.' }] }, { role: 'user', content: 'Follow up' }];
+      const calls = step.mode === 'cached' ? [m3] : [m1, m2];
+      for (const messages of calls) {
+        const res = await fetch(`${base}/v1/messages`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ model: 'e2e-compact', messages }),
+        });
+        const body = await res.text();
+        if (!res.ok) throw new Error(`proxycompact upstream returned HTTP ${res.status}: ${body}`);
+      }
+    }
     if (step.type === 'mcp') {
       const spec = o.mcpSpecs[step.server];
       const name = `mcp__${step.server}__${step.tool}`;
@@ -714,14 +741,19 @@ async function claudeTurn(steps, o) {
       full += 'Started a background job. ';
     }
     if (step.type === 'approve') {
-      const input = { command: step.command, description: 'Print a line (an e2e check)' };
+      const input = {
+        command: step.command,
+        description: 'Print a line (an e2e check)',
+        ...(step.outsideSandbox ? { dangerouslyDisableSandbox: true } : {}),
+      };
+      const extra = step.blockedPath ? { blocked_path: path.resolve(process.cwd(), step.blockedPath) } : {};
       const refused = await hookBefore('Bash', input);
       if (refused) {
         await tool('Bash', input, async () => ({ content: refused, isError: true }));
         full += `The team's hook refused the command: ${refused.split('\n').slice(-1)[0]} `;
         continue;
       }
-      const p = o.mode === 'bypassPermissions' ? { ok: true } : await permission('Bash', input, step.withdrawMs);
+      const p = o.mode === 'bypassPermissions' ? { ok: true } : await permission('Bash', input, step.withdrawMs, extra);
       await tool('Bash', input, async () => (p.ok ? { content: 'e2e-approval', isError: false } : { content: p.message, isError: true }));
       if (p.withdrawn) full += 'It stopped waiting for an answer and decided by its own rule. ';
       full += p.ok ? 'The command ran: e2e-approval. ' : declined('command', noteIn(p.message));

@@ -34,7 +34,7 @@ import { t } from '../i18n';
 import { isPublishCommand } from '../commands';
 import { allowReadOnlyCommand } from '../readOnlyCommand';
 import { runProcess, tail } from '../process';
-import { patternPath, agentProtectedReads, realPath } from '../protect';
+import { isOutsideRel, patternPath, agentProtectedReads, realPath } from '../protect';
 import { DATA_DIR, MUSE_HOME_ENV, MUSE_KEY_ONLY_ENV } from '../settings';
 import { applyAgentTelemetryEnv, telemetryDisabled } from '../telemetry';
 import {
@@ -763,7 +763,7 @@ export function musePaths(call: MuseToolCall): string[] {
 /** Whether `path`, given in `cwd`, is `dir` or inside it, links on the way resolved. */
 function within(cwd: string, path: string, dir: string): boolean {
   const rel = relative(realPath(resolve(dir)), realPath(resolve(cwd, path)));
-  return rel === '' || (!rel.startsWith('..') && !isAbsolute(rel));
+  return rel === '' || !isOutsideRel(rel);
 }
 
 /** Its shell tools: `bash` (and `bash_input`) on macOS and Linux, `powershell` on Windows (seen with muse 1.4.18). */

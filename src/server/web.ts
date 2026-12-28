@@ -3,7 +3,7 @@ import { join, resolve } from 'node:path';
 import { serveStatic } from '@hono/node-server/serve-static';
 import type { Hono } from 'hono';
 import { CONFIG } from './config';
-import { previewFramePolicy } from './ports';
+import { uiCspPolicy } from './ports';
 import { servingPort } from './relaySandbox';
 
 /**
@@ -28,8 +28,12 @@ export function serveWebApp(app: Hono, dir: string): boolean {
   app.use('/*', async (c, next) => {
     await next();
     if (!c.res.ok) return;
-    if (c.res.headers.get('content-type')?.startsWith('text/html'))
-      c.header('Content-Security-Policy', previewFramePolicy(servingPort(), CONFIG.previewDomain));
+    if (c.res.headers.get('content-type')?.startsWith('text/html')) {
+      c.header('Content-Security-Policy', uiCspPolicy(servingPort(), CONFIG.previewDomain));
+      c.header('X-Frame-Options', 'DENY');
+      c.header('X-Content-Type-Options', 'nosniff');
+      c.header('Referrer-Policy', 'no-referrer');
+    }
     const asset = c.req.path.startsWith('/assets/');
     const avatar = c.req.path.startsWith('/avatars/');
     c.header('Cache-Control', asset ? 'private, max-age=31536000, immutable' : avatar ? 'private, max-age=86400' : 'no-cache');

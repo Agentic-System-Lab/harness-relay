@@ -664,4 +664,133 @@ describe('AlertWatcher', () => {
       },
     ]);
   });
+
+  it('pushes background global Ask-the-Lead notifications, respects prefs/hold/quiet-hours, and drops already-read ones', async () => {
+    const unread = new Set(['n1', 'n2', 'n3', 'n4', 'n5', 'n6']);
+    push.subscribe('phone', { endpoint: PHONE, keys: key(1) }, { done: true, needs: false, sound: true }, 'en');
+    push.subscribe(
+      'laptop',
+      { endpoint: 'https://fcm.googleapis.com/laptop', keys: key(2) },
+      { done: false, needs: true, sound: true },
+      'en',
+    );
+    const wsWatcher = new AlertWatcher({
+      list: () => [],
+      get: () => undefined,
+      push,
+      now: () => clock,
+      hasUnreadWorkspaceAsk: (id) => unread.has(id),
+    });
+
+    // Subscribers with done=false (laptop) are skipped; done=true (phone) receives both completion and error.
+    await wsWatcher.announceWorkspaceAsk({
+      notificationId: 'n1',
+      messageId: 'm1',
+      kind: 'workspaceAsk',
+      agent: 'Claude Code',
+      detail: 'All projects are healthy.',
+    });
+    await wsWatcher.announceWorkspaceAsk({
+      notificationId: 'n2',
+      messageId: 'm2',
+      kind: 'workspaceAskError',
+      agent: 'Claude Code',
+      detail: 'Lead member timed out.',
+    });
+
+    expect(push.payloads).toEqual([
+      {
+        endpoint: PHONE,
+        urgency: 'normal',
+        ttl: pushTtlS(false),
+        payload: {
+          title: 'Ask the lead member',
+          body: 'Claude Code answered your quick question\nAll projects are healthy.',
+          tag: 'relay-workspace-ask',
+          url: '/#/ask-lead',
+          silent: false,
+          kind: 'workspaceAsk',
+        },
+      },
+      {
+        endpoint: PHONE,
+        urgency: 'normal',
+        ttl: pushTtlS(false),
+        payload: {
+          title: 'Ask the lead member',
+          body: 'Claude Code couldn’t finish answering your quick question\nLead member timed out.',
+          tag: 'relay-workspace-ask',
+          url: '/#/ask-lead',
+          silent: false,
+          kind: 'workspaceAskError',
+        },
+      },
+    ]);
+
+    // Held while foreground: flushed on background only if still unread; dropped if read/cleared before flush.
+    push.payloads.length = 0;
+    wsWatcher.seen('phone', 'tab1', true);
+    await wsWatcher.announceWorkspaceAsk({
+      notificationId: 'n3',
+      messageId: 'm3',
+      kind: 'workspaceAsk',
+      agent: 'Claude Code',
+      detail: 'Already read in panel',
+    });
+    await wsWatcher.announceWorkspaceAsk({
+      notificationId: 'n4',
+      messageId: 'm4',
+      kind: 'workspaceAsk',
+      agent: 'Claude Code',
+      detail: 'Still unread when backgrounded',
+    });
+    expect(push.payloads).toEqual([]);
+    unread.delete('n3');
+    wsWatcher.seen('phone', 'tab1', false);
+    await new Promise((r) => setTimeout(r, 0));
+    expect(push.payloads.map((p) => p.payload.body)).toEqual(['Claude Code answered your quick question\nStill unread when backgrounded']);
+
+    // Deferred during quiet hours: dropped if read before quiet hours end, delivered otherwise.
+    push.payloads.length = 0;
+    clock = Date.UTC(2026, 5, 1, 23, 0, 0);
+    push.subscribe(
+      'phone',
+      { endpoint: PHONE, keys: key(1) },
+      { done: true, needs: false, sound: true, quietHours: { enabled: true, startHour: 22, endHour: 7, timeZone: 'UTC' } },
+      'en',
+    );
+    await wsWatcher.announceWorkspaceAsk({
+      notificationId: 'n5',
+      messageId: 'm5',
+      kind: 'workspaceAsk',
+      agent: 'Claude Code',
+      detail: 'Read before morning',
+    });
+    await wsWatcher.announceWorkspaceAsk({
+      notificationId: 'n6',
+      messageId: 'm6',
+      kind: 'workspaceAskError',
+      agent: 'Claude Code',
+      detail: 'Still unread in morning',
+    });
+    expect(push.payloads).toEqual([]);
+    unread.delete('n5');
+    clock = Date.UTC(2026, 5, 2, 7, 5, 0);
+    await wsWatcher.check();
+    expect(push.payloads).toEqual([
+      {
+        endpoint: PHONE,
+        urgency: 'normal',
+        ttl: pushTtlS(false),
+        payload: {
+          title: 'Ask the lead member',
+          body: 'Claude Code couldn’t finish answering your quick question\nStill unread in morning',
+          tag: 'relay-workspace-ask',
+          url: '/#/ask-lead',
+          silent: false,
+          kind: 'workspaceAskError',
+        },
+      },
+    ]);
+  });
 });

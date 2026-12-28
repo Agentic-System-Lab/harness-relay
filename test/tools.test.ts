@@ -438,4 +438,90 @@ describe('ToolLibrary', () => {
       pi: '',
     });
   });
+
+  it('grants MCP servers, skills, relay tools, shared/per-CLI memory, and scenario recommendations to configured custom ACP CLIs and prunes them on deletion', () => {
+    const dir = join(root, 'custom-acp-tools');
+    const s = skill(join(dir, 'deploy'), 'name: deploy\ndescription: Ship builds');
+    let customList: Array<`acp:${string}`> = ['acp:qwen-code', 'acp:minimax'];
+    const lib = new ToolLibrary(db, undefined, join(root, 'data'), () => customList);
+    lib.browserStatus = () => ({ using: '/usr/bin/chromium' });
+
+    // Default saveServer / update skills include configured custom ACP CLIs, and unknown custom ACPs are dropped.
+    lib.saveServer('docs', { transport: 'http', url: 'https://docs.example.test/mcp' });
+    expect(lib.view().mcpServers[0]!.providers).toEqual([...PROVIDERS, 'acp:qwen-code', 'acp:minimax']);
+
+    lib.saveServer('acp-only', {
+      transport: 'http',
+      url: 'https://acp.example.test/mcp',
+      providers: ['acp:qwen-code', 'acp:ghost' as `acp:${string}`],
+    });
+    expect(lib.view().mcpServers.find((m) => m.name === 'acp-only')!.providers).toEqual(['acp:qwen-code']);
+
+    lib.update({
+      skills: [{ path: s, providers: ['acp:qwen-code'] }],
+      relayTools: { browser: ['acp:qwen-code'], mail: ['claude', 'acp:minimax'] },
+      memory: { all: 'Global rule.', 'acp:qwen-code': 'Use Qwen style.', 'acp:ghost': 'Must be ignored.' },
+    });
+
+    // Reload from SQLite: configured custom ACP grants and memory persist; onDemandRelay stays clear when only custom ACP holds grant.
+    const reloaded = new ToolLibrary(db, undefined, join(root, 'data'), () => customList);
+    reloaded.browserStatus = () => ({ using: '/usr/bin/chromium' });
+    const view = reloaded.view();
+    expect(view.skills[0]!.providers).toEqual(['acp:qwen-code']);
+    expect(view.relayTools.find((g) => g.group === 'browser')!.providers).toEqual(['acp:qwen-code']);
+    expect(view.relayTools.find((g) => g.group === 'mail')!.providers).toEqual(['claude', 'acp:minimax']);
+    expect(view.memory['acp:qwen-code']).toBe('Use Qwen style.');
+    expect(view.memory['acp:minimax']).toBe('');
+    expect('acp:ghost' in view.memory).toBe(false);
+
+    // forAgent delivers MCP servers, skills, relay groups, and both global + per-CLI memory to custom ACP agents.
+    const qwenTools = reloaded.forAgent(agent('acp:qwen-code'));
+    expect(qwenTools.mcpServers.map((m) => m.name)).toEqual(['docs', 'acp-only']);
+    expect(qwenTools.skills.map((sk) => sk.name)).toEqual(['deploy']);
+    expect(qwenTools.relayGroups).toEqual(['browser']);
+    expect(qwenTools.memory).toBe('Global rule.\n\nUse Qwen style.');
+
+    // Per-member override can turn off per-CLI memory while keeping global memory.
+    const qwenNoOwnMem = reloaded.forAgent(agent('acp:qwen-code', { 'memory:acp:qwen-code': false }));
+    expect(qwenNoOwnMem.memory).toBe('Global rule.');
+
+    // Applying a scenario recommendation with mode='always' includes all configured custom ACP CLIs by default.
+    const applied = reloaded.applyRecommendations({ itemIds: ['skill:code-review', 'relay:browser'], mode: 'always' }, { browser: true });
+    expect(applied.library.skills.find((sk) => sk.name === 'code-review')!.providers).toEqual([
+      ...PROVIDERS,
+      'acp:qwen-code',
+      'acp:minimax',
+    ]);
+    expect(applied.library.relayTools.find((g) => g.group === 'browser')!.providers).toEqual([
+      ...PROVIDERS,
+      'acp:qwen-code',
+      'acp:minimax',
+    ]);
+
+    // Applying a recommendation specifically to a single custom ACP CLI marks it 'always' in recommendationsView.
+    const acpOnlyRec = reloaded.applyRecommendations(
+      { itemIds: ['skill:code-review'], mode: 'always', providers: ['acp:qwen-code'] },
+      { browser: true },
+    );
+    expect(acpOnlyRec.recommendations.items.find((i) => i.id === 'skill:code-review')!.status).toBe('always');
+
+    // Pruning on deletion revokes all grants & per-CLI memory so re-adding the same slug never inherits stale permissions.
+    expect(reloaded.pruneProvider('acp:qwen-code')).toBe(true);
+    expect(reloaded.pruneProvider('acp:qwen-code')).toBe(false);
+    customList = ['acp:minimax'];
+    const afterPrune = new ToolLibrary(db, undefined, join(root, 'data'), () => customList);
+    expect(afterPrune.view().mcpServers.find((m) => m.name === 'acp-only')!.providers).toEqual([]);
+    expect(afterPrune.view().skills.find((sk) => sk.name === 'deploy')!.providers).toEqual([]);
+    expect(afterPrune.view().relayTools.find((g) => g.group === 'browser')!.providers).not.toContain('acp:qwen-code');
+    expect('acp:qwen-code' in afterPrune.view().memory).toBe(false);
+
+    // Re-adding the same slug starts clean with zero inherited grants or memory.
+    customList = ['acp:qwen-code', 'acp:minimax'];
+    const readded = new ToolLibrary(db, undefined, join(root, 'data'), () => customList);
+    const cleanTools = readded.forAgent(agent('acp:qwen-code'));
+    expect(cleanTools.mcpServers).toEqual([]);
+    expect(cleanTools.skills).toEqual([]);
+    expect(cleanTools.relayGroups).toEqual([]);
+    expect(cleanTools.memory).toBe('Global rule.');
+  });
 });

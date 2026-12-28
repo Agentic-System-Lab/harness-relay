@@ -17,7 +17,9 @@ import {
 } from 'node:fs';
 import { basename, dirname, isAbsolute, join, relative, sep } from 'node:path';
 import {
+  customAcpSlug,
   isBuiltinProvider,
+  isCustomAcpProvider,
   MEMORY_SCOPES,
   PROVIDERS,
   RELAY_TOOL_GROUPS,
@@ -25,6 +27,8 @@ import {
   agentHasTool,
   toolKey,
   type AgentConfig,
+  type BuiltinMemoryScope,
+  type CustomAcpProvider,
   type KeyStorage,
   type MaskedVar,
   type McpServerUpdate,
@@ -47,6 +51,7 @@ import {
   type ToolLibraryView,
 } from '../shared/types';
 import { APP_SERVERS, isSlackMcp } from '../shared/apps';
+import { allToolProviders, customAcpToolProviderAllowed, filterKnownToolProviders } from '../shared/customAcp';
 import {
   RECOMMENDED_TOOLS,
   SCENARIO_KITS,
@@ -159,11 +164,13 @@ interface Secrets {
   headers: Record<string, string>;
 }
 
+type StoredMemory = Record<BuiltinMemoryScope, string> & Partial<Record<CustomAcpProvider, string>>;
+
 interface Stored {
   obsidianVaults?: ObsidianVault[];
   mcpServers: StoredServer[];
   skills: { path: string; providers: Provider[]; onDemand?: boolean }[];
-  memory: Record<MemoryScope, string>;
+  memory: StoredMemory;
   /** Harness Relay's own tool groups, by the CLIs whose agents get each (none at first). */
   relayTools?: Partial<Record<RelayToolGroup, Provider[]>>;
   /** Harness Relay's own tool groups enabled in on-demand mode (lead agent may attach per task). */
@@ -218,12 +225,12 @@ const oauthSecretName = (serverId: string) => `mcp-oauth.${serverId}`;
 const SKILL_FILE = 'SKILL.md';
 const MAX_DESCRIPTION = 1024;
 
-const emptyMemory = (): Record<MemoryScope, string> => Object.fromEntries(MEMORY_SCOPES.map((s) => [s, ''])) as Record<MemoryScope, string>;
+const emptyMemory = (): StoredMemory => Object.fromEntries(MEMORY_SCOPES.map((s) => [s, ''])) as StoredMemory;
 
 /** An item's CLIs as stored; data saved before items had them has `enabled` instead. */
-function storedProviders(v: { providers?: unknown; enabled?: unknown }): Provider[] {
-  if (Array.isArray(v.providers)) return PROVIDERS.filter((p) => (v.providers as unknown[]).includes(p));
-  return v.enabled === false ? [] : [...PROVIDERS];
+function storedProviders(v: { providers?: unknown; enabled?: unknown }, custom: readonly CustomAcpProvider[]): Provider[] {
+  if (Array.isArray(v.providers)) return filterKnownToolProviders(v.providers, custom);
+  return v.enabled === false ? [] : allToolProviders(custom);
 }
 
 /** Whether two URLs name the same MCP server: the same canonical URL (`canonicalResource()`), else the same text. */
@@ -355,22 +362,32 @@ export class ToolLibrary {
     private db: Database,
     private keyring?: SecretStore,
     private dataDir = DATA_DIR,
+    private customAcpProviders: () => readonly CustomAcpProvider[] = () => [],
   ) {
     const row = db.prepare('SELECT value FROM app_settings WHERE key = ?').get(SETTINGS_KEY) as { value: string } | undefined;
     if (row) {
       try {
+        const custom = this.customAcpProviders();
+        const customIds = new Set(custom.filter(isCustomAcpProvider).map(customAcpSlug));
         const v = JSON.parse(row.value) as Partial<Stored> & { memory?: unknown; obsidianVault?: unknown; obsidianVaultId?: unknown };
         const memory = emptyMemory();
         if (typeof v.memory === 'string') memory.all = v.memory;
         else if (v.memory && typeof v.memory === 'object') {
+          const rawMem = v.memory as Record<string, unknown>;
           for (const scope of MEMORY_SCOPES) {
-            const text = (v.memory as Record<string, unknown>)[scope];
+            const text = rawMem[scope];
             if (typeof text === 'string') memory[scope] = text;
           }
+          for (const [scope, text] of Object.entries(rawMem)) {
+            if (isCustomAcpProvider(scope) && customIds.has(customAcpSlug(scope)) && typeof text === 'string') {
+              memory[scope] = text;
+            }
+          }
         }
+        const relayTools = storedRelayTools(v.relayTools, custom);
         this.data = {
           mcpServers: (Array.isArray(v.mcpServers) ? v.mcpServers : []).map((s) => {
-            const providers = storedProviders(s);
+            const providers = storedProviders(s, custom);
             return {
               ...s,
               id: typeof s.id === 'string' && s.id ? s.id : s.name,
@@ -379,7 +396,7 @@ export class ToolLibrary {
             };
           }),
           skills: (Array.isArray(v.skills) ? v.skills : []).map((s) => {
-            const providers = storedProviders(s);
+            const providers = storedProviders(s, custom);
             return {
               path: s.path,
               providers,
@@ -394,8 +411,8 @@ export class ToolLibrary {
             : typeof v.obsidianVault === 'string' && v.obsidianVault
               ? [{ id: typeof v.obsidianVaultId === 'string' && v.obsidianVaultId ? v.obsidianVaultId : 'legacy', path: v.obsidianVault }]
               : [],
-          relayTools: storedRelayTools(v.relayTools),
-          onDemandRelay: storedOnDemandRelay(v.onDemandRelay, v.relayTools),
+          relayTools,
+          onDemandRelay: storedOnDemandRelay(v.onDemandRelay, relayTools),
           disabledRecommendations: storedDisabledRecommendations(v.disabledRecommendations),
           ...(v.secrets ? { secrets: v.secrets } : {}),
           ...(typeof v.browser === 'string' && v.browser ? { browser: v.browser } : {}),
@@ -441,6 +458,58 @@ export class ToolLibrary {
   private leftInDb = new Set<string>();
   /** Servers (ids) whose values could not be read from the credential store (it may be locked). */
   private unreadable = new Set<string>();
+
+  private knownProviders(): Provider[] {
+    return allToolProviders(this.customAcpProviders());
+  }
+
+  private filterProviders(list: readonly unknown[]): Provider[] {
+    return filterKnownToolProviders(list, this.customAcpProviders());
+  }
+
+  private configuredCustomIds(): Set<string> {
+    return new Set(this.customAcpProviders().filter(isCustomAcpProvider).map(customAcpSlug));
+  }
+
+  /**
+   * Removes a deleted custom ACP harness from all tool access lists (MCP servers, skills, Relay
+   * tool groups) and deletes its per-CLI shared memory so a future harness with the same slug
+   * never inherits stale grants or notes.
+   */
+  pruneProvider(provider: CustomAcpProvider): boolean {
+    let changed = false;
+    for (const s of this.data.mcpServers) {
+      const next = s.providers.filter((p) => p !== provider);
+      if (next.length !== s.providers.length) {
+        s.providers = next;
+        changed = true;
+      }
+    }
+    for (const s of this.data.skills) {
+      const next = s.providers.filter((p) => p !== provider);
+      if (next.length !== s.providers.length) {
+        s.providers = next;
+        changed = true;
+      }
+    }
+    if (this.data.relayTools) {
+      for (const group of RELAY_TOOL_GROUPS) {
+        const list = this.data.relayTools[group];
+        if (!list) continue;
+        const next = list.filter((p) => p !== provider);
+        if (next.length !== list.length) {
+          this.data.relayTools[group] = next;
+          changed = true;
+        }
+      }
+    }
+    if (Object.prototype.hasOwnProperty.call(this.data.memory, provider)) {
+      delete this.data.memory[provider];
+      changed = true;
+    }
+    if (changed) this.save();
+    return changed;
+  }
 
   private save(): void {
     const stored: Stored = {
@@ -490,7 +559,7 @@ export class ToolLibrary {
 
   /** The draft picker only needs default grants. Reading them does not load skills or credentials. */
   relayProviders(group: RelayToolGroup): Provider[] {
-    return [...(this.data.relayTools?.[group] ?? [])];
+    return this.filterProviders(this.data.relayTools?.[group] ?? []);
   }
 
   signedInAppServers(app: keyof typeof APP_SERVERS) {
@@ -502,18 +571,23 @@ export class ToolLibrary {
           !this.unreadable.has(server.id) &&
           (server.app === app || sameMcpUrl(server.url, APP_SERVERS[app]) || (app === 'slack' && isSlackMcp(server.url))),
       )
-      .map((server) => server.providers);
+      .map((server) => this.filterProviders(server.providers));
   }
 
   view(): ToolLibraryView {
     const masked = (names: string[], values: Record<string, string>): MaskedVar[] =>
       names.map((name) => ({ name, masked: mask(values[name] ?? '') }));
     const obsidianVaults = this.obsidianVaults();
+    const custom = this.customAcpProviders().filter(isCustomAcpProvider);
+    const memory = emptyMemory();
+    for (const scope of MEMORY_SCOPES) memory[scope] = this.data.memory[scope] ?? '';
+    for (const p of custom) memory[p] = this.data.memory[p] ?? '';
     return {
       obsidianVaults,
       ...(obsidianVaults.length === 1 ? { obsidianVault: obsidianVaults[0].path } : {}),
       mcpServers: this.data.mcpServers.map<McpServerView>((s) => {
         const secrets = this.secrets.get(s.id) ?? { env: {}, headers: {} };
+        const providers = this.filterProviders(s.providers);
         return {
           id: s.id,
           ...(s.app ? { app: s.app } : {}),
@@ -524,24 +598,27 @@ export class ToolLibrary {
           url: s.url,
           env: masked(s.env, secrets.env),
           headers: masked(s.headers, secrets.headers),
-          providers: [...s.providers],
-          ...(s.onDemand && !s.providers.length ? { onDemand: true } : {}),
+          providers,
+          ...(s.onDemand && !providers.length ? { onDemand: true } : {}),
           ...(s.oauth
             ? { oauth: { status: s.oauth.status, signedInAt: s.oauth.signedInAt, ...(s.oauth.error ? { error: s.oauth.error } : {}) } }
             : {}),
         };
       }),
-      skills: this.skills().map(({ dir, providers, onDemand, name, description, problem }) => ({
-        path: dir,
-        name,
-        description,
-        providers: [...providers],
-        ...(onDemand && !providers.length ? { onDemand: true } : {}),
-        ...(problem ? { problem } : {}),
-      })),
-      memory: { ...this.data.memory },
+      skills: this.skills().map(({ dir, providers: rawProviders, onDemand, name, description, problem }) => {
+        const providers = this.filterProviders(rawProviders);
+        return {
+          path: dir,
+          name,
+          description,
+          providers,
+          ...(onDemand && !providers.length ? { onDemand: true } : {}),
+          ...(problem ? { problem } : {}),
+        };
+      }),
+      memory,
       relayTools: RELAY_TOOL_GROUPS.map((group) => {
-        const providers = [...(this.data.relayTools?.[group] ?? [])];
+        const providers = this.filterProviders(this.data.relayTools?.[group] ?? []);
         const onDemand = !providers.length && Boolean(this.data.onDemandRelay?.includes(group));
         return { group, providers, ...(onDemand ? { onDemand: true } : {}) };
       }),
@@ -639,7 +716,7 @@ export class ToolLibrary {
     }
     const pick = (from: Record<string, string>) => Object.fromEntries(vars.map((v) => [v.name, v.value ?? from[v.name] ?? '']));
     const secrets: Secrets = { env: http ? {} : pick(old.env), headers: http ? pick(old.headers) : {} };
-    const providers = u.providers ?? [...PROVIDERS];
+    const providers = u.providers !== undefined ? this.filterProviders(u.providers) : this.knownProviders();
     const server: StoredServer = {
       id,
       name,
@@ -797,7 +874,7 @@ export class ToolLibrary {
       for (const s of u.skills) {
         const paths = known.has(s.path) ? [s.path] : findSkills(s.path);
         if (!paths.length) throw new HttpError(400, t().noSkillsIn(s.path));
-        const providers = s.providers ?? [...PROVIDERS];
+        const providers = s.providers !== undefined ? this.filterProviders(s.providers) : this.knownProviders();
         for (const path of paths) {
           if (seen.has(path)) continue;
           seen.add(path);
@@ -807,14 +884,24 @@ export class ToolLibrary {
       if (next.length > TOOL_LIMITS.maxSkills) throw new HttpError(400, t().tooManySkills(TOOL_LIMITS.maxSkills));
       this.data.skills = next;
     }
-    if (u.memory) this.data.memory = { ...this.data.memory, ...u.memory };
+    if (u.memory) {
+      const configuredIds = this.configuredCustomIds();
+      const nextMemory: StoredMemory = { ...this.data.memory };
+      for (const [scope, text] of Object.entries(u.memory)) {
+        if (typeof text !== 'string') continue;
+        if (scope === 'all' || customAcpToolProviderAllowed(scope, configuredIds)) {
+          nextMemory[scope as MemoryScope] = text;
+        }
+      }
+      this.data.memory = nextMemory;
+    }
     if (u.relayTools) {
       const next = { ...(this.data.relayTools ?? {}) };
       const onDemand = new Set(this.data.onDemandRelay ?? []);
       for (const group of RELAY_TOOL_GROUPS) {
         const providers = u.relayTools[group];
         if (providers) {
-          const clean = PROVIDERS.filter((p) => providers.includes(p));
+          const clean = this.filterProviders(providers);
           next[group] = clean;
           if (clean.length) onDemand.delete(group);
         }
@@ -897,7 +984,8 @@ export class ToolLibrary {
    */
   forAgent(agent: Pick<AgentConfig, 'tools' | 'provider'>): AgentTools {
     this.readAgain();
-    const on = (key: string, providers: Provider[]) => agentHasTool(agent, key, providers.includes(agent.provider));
+    const configuredIds = this.configuredCustomIds();
+    const on = (key: string, providers: Provider[]) => agentHasTool(agent, key, this.filterProviders(providers).includes(agent.provider));
     const given = this.data.mcpServers.filter(
       (s) => canHandCatalogMcpToAgent(Boolean(s.app), Boolean(s.oauth), this.unreadable.has(s.id)) && on(toolKey('mcp', s.id), s.providers),
     );
@@ -917,10 +1005,10 @@ export class ToolLibrary {
     const skills = this.skills()
       .filter((s) => !s.problem && on(toolKey('skill', s.dir), s.providers))
       .map(({ name, description, dir, file }) => ({ name, description, dir, file }));
-    const scopes: MemoryScope[] = isBuiltinProvider(agent.provider) ? ['all', agent.provider] : ['all'];
+    const scopes: MemoryScope[] = customAcpToolProviderAllowed(agent.provider, configuredIds) ? ['all', agent.provider] : ['all'];
     const memory = scopes
       .filter((scope) => agentHasTool(agent, toolKey('memory', scope), true))
-      .map((scope) => this.data.memory[scope].trim())
+      .map((scope) => (this.data.memory[scope] ?? '').trim())
       .filter(Boolean)
       .join('\n\n');
     const relayGroups = RELAY_TOOL_GROUPS.filter((g) => on(toolKey('relay', g), this.data.relayTools?.[g] ?? []));
@@ -970,9 +1058,10 @@ export class ToolLibrary {
       if (spec.kind === 'skill') {
         const dir = recommendedSkillDir(spec.slug, this.dataDir)!;
         const entry = this.data.skills.find((s) => s.path === dir);
+        const activeProviders = entry ? this.filterProviders(entry.providers) : [];
         let status: RecommendedToolStatus = 'not-applied';
         if (disabled) status = 'disabled';
-        else if (entry) status = entry.providers.length ? 'always' : entry.onDemand ? 'on-demand' : 'not-applied';
+        else if (entry) status = activeProviders.length ? 'always' : entry.onDemand ? 'on-demand' : 'not-applied';
         return {
           id: spec.id,
           kind: 'skill',
@@ -995,11 +1084,12 @@ export class ToolLibrary {
       }
       if (spec.kind === 'mcp') {
         const server = this.findRecommendedMcp(spec);
+        const activeProviders = server ? this.filterProviders(server.providers) : [];
         let status: RecommendedToolStatus = 'not-applied';
         if (disabled) status = 'disabled';
         else if (server) {
           if (spec.auth === 'oauth' && server.oauth?.status !== 'signed-in') status = 'needs-signin';
-          else status = server.providers.length ? 'always' : server.onDemand ? 'on-demand' : 'not-applied';
+          else status = activeProviders.length ? 'always' : server.onDemand ? 'on-demand' : 'not-applied';
         }
         return {
           id: spec.id,
@@ -1035,7 +1125,7 @@ export class ToolLibrary {
         };
       }
       const connected = this.relayConnected(spec.group, connectionReady);
-      const providers = this.data.relayTools?.[spec.group] ?? [];
+      const providers = this.filterProviders(this.data.relayTools?.[spec.group] ?? []);
       const onDemand = Boolean(this.data.onDemandRelay?.includes(spec.group));
       let status: RecommendedToolStatus = 'not-applied';
       if (disabled) status = 'disabled';
@@ -1079,8 +1169,7 @@ export class ToolLibrary {
       return spec;
     });
     const mode = req.mode === 'always' ? 'always' : 'on-demand';
-    const targetProviders =
-      mode === 'always' ? (req.providers?.length ? PROVIDERS.filter((p) => req.providers!.includes(p)) : [...PROVIDERS]) : [];
+    const targetProviders = mode === 'always' ? (req.providers?.length ? this.filterProviders(req.providers) : this.knownProviders()) : [];
     const disabled = new Set(this.data.disabledRecommendations ?? []);
     const applied: string[] = [];
     const needsSignIn: string[] = [];
@@ -1264,7 +1353,9 @@ export class ToolLibrary {
     }
     if (spec.kind === 'cli') return undefined;
     const connected = this.relayConnected(spec.group, connectionReady);
-    const active = Boolean((this.data.relayTools?.[spec.group]?.length ?? 0) > 0 || this.data.onDemandRelay?.includes(spec.group));
+    const active = Boolean(
+      this.filterProviders(this.data.relayTools?.[spec.group] ?? []).length > 0 || this.data.onDemandRelay?.includes(spec.group),
+    );
     if (!active) return undefined;
     return { key: toolKey('relay', spec.group), name: `relay:${spec.group}`, usable: connected };
   }
@@ -1530,19 +1621,18 @@ function readSkillRawText(dir: string, expectedParent?: string): string | undefi
 }
 
 /** The tool groups' CLIs as stored, leaving out what cannot be read. */
-function storedRelayTools(v: unknown): Partial<Record<RelayToolGroup, Provider[]>> {
+function storedRelayTools(v: unknown, custom: readonly CustomAcpProvider[]): Partial<Record<RelayToolGroup, Provider[]>> {
   if (!v || typeof v !== 'object') return {};
   const out: Partial<Record<RelayToolGroup, Provider[]>> = {};
   for (const group of RELAY_TOOL_GROUPS) {
     const list = (v as Record<string, unknown>)[group];
-    if (Array.isArray(list)) out[group] = PROVIDERS.filter((p) => list.includes(p));
+    if (Array.isArray(list)) out[group] = filterKnownToolProviders(list, custom);
   }
   return out;
 }
 
-function storedOnDemandRelay(v: unknown, relayTools: unknown): RelayToolGroup[] {
+function storedOnDemandRelay(v: unknown, granted: Partial<Record<RelayToolGroup, Provider[]>>): RelayToolGroup[] {
   if (!Array.isArray(v)) return [];
-  const granted = storedRelayTools(relayTools);
   return RELAY_TOOL_GROUPS.filter((g) => v.includes(g) && !(granted[g]?.length ?? 0));
 }
 

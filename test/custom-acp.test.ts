@@ -1,9 +1,16 @@
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createApp } from '../src/server/app';
-import { customAcpRunner, answerCustomAcpPermission, pickCustomAcpMode } from '../src/server/agents/customAcp';
+import {
+  answerCustomAcpPermission,
+  customAcpRunner,
+  pickCustomAcpMode,
+  pickCustomAcpPermissionConfig,
+  prepareCustomAcpOwnHome,
+  resolveCustomAcpModelId,
+} from '../src/server/agents/customAcp';
 import { privateRoots } from '../src/server/agents/open';
 import { planSchema, revisionSchema } from '../src/server/planner';
 import { OPEN_AGENT_HOME_ENV } from '../src/server/settings';
@@ -16,7 +23,7 @@ import { Orchestrator } from '../src/server/orchestrator';
 import { ProviderService } from '../src/server/providers';
 import type { RelaySandboxCommand, sandboxCommand } from '../src/server/relaySandbox';
 import { SettingsStore } from '../src/server/settings';
-import { Store } from '../src/server/store';
+import { skillUsesOf, Store } from '../src/server/store';
 import { evaluateCustomAcpVerdict } from '../src/shared/customAcp';
 import type { AgentEvent } from '../src/server/agents/types';
 import type { CustomAcpHarnessView, CustomAcpProbeReport } from '../src/shared/types';
@@ -751,6 +758,182 @@ describe('Custom ACP harness automated probe, store, HTTP API, and runtime runne
         rmSync(dir, { recursive: true, force: true });
       }
     });
+
+    it('accepts configured custom ACP CLIs across all tool library endpoints, refuses unknown ones, and prunes grants on deletion', async () => {
+      const { dir, db, json, settings } = await setupApi();
+      try {
+        const skillDir = join(dir, 'my-skill');
+        mkdirSync(skillDir, { recursive: true });
+        writeFileSync(join(skillDir, 'SKILL.md'), '---\nname: my-skill\ndescription: Custom ACP skill\n---\nUse it.');
+        settings.tools.browserStatus = () => ({ using: '/usr/bin/chromium' });
+
+        // 1. Table-driven check: BEFORE creating the custom ACP harness, EVERY tool endpoint MUST reject `acp:missing-cli` (HTTP 400) and save nothing.
+        const rejectedCases: Array<{ label: string; path: string; method: string; body: unknown }> = [
+          {
+            label: 'PUT /api/tools (relayTools)',
+            path: '/api/tools',
+            method: 'PUT',
+            body: { relayTools: { browser: ['acp:missing-cli'] } },
+          },
+          {
+            label: 'PUT /api/tools (skills)',
+            path: '/api/tools',
+            method: 'PUT',
+            body: { skills: [{ path: skillDir, providers: ['acp:missing-cli'] }] },
+          },
+          {
+            label: 'PUT /api/tools (memory)',
+            path: '/api/tools',
+            method: 'PUT',
+            body: { memory: { 'acp:missing-cli': 'Should fail' } },
+          },
+          {
+            label: 'PUT /api/tools/mcp/:name',
+            path: '/api/tools/mcp/demo',
+            method: 'PUT',
+            body: { transport: 'http', url: 'https://demo.example.test/mcp', providers: ['acp:missing-cli'] },
+          },
+          {
+            label: 'POST /api/tools/recommendations/apply',
+            path: '/api/tools/recommendations/apply',
+            method: 'POST',
+            body: { itemIds: ['skill:code-review'], mode: 'always', providers: ['acp:missing-cli'] },
+          },
+        ];
+        for (const tc of rejectedCases) {
+          const res = await json(tc.path, tc.method, tc.body);
+          expect(res.status, tc.label).toBe(400);
+        }
+        const emptyTools = (await (await json('/api/tools', 'GET')).json()) as import('../src/shared/types').ToolLibraryView;
+        expect(emptyTools.mcpServers).toEqual([]);
+        expect(emptyTools.skills).toEqual([]);
+        expect(emptyTools.relayTools.find((g) => g.group === 'browser')!.providers).toEqual([]);
+
+        // 2. Admit a real custom ACP harness (`acp:good-cli`).
+        const probeRes = await json('/api/custom-acp/probe', 'POST', {
+          bin: process.execPath,
+          args: [fullPassScript],
+          authMode: 'backend',
+        });
+        expect(probeRes.status).toBe(200);
+        const { probeId } = (await probeRes.json()) as { probeId: string };
+        const createRes = await json('/api/custom-acp', 'POST', {
+          id: 'good-cli',
+          name: 'Good CLI',
+          bin: process.execPath,
+          args: [fullPassScript],
+          authMode: 'backend',
+          probeId,
+          acknowledgeWarnings: true,
+        });
+        expect(createRes.status).toBe(201);
+
+        // 3. Grant MCP server, skill, relay tool, per-CLI memory, and recommended kit item to `acp:good-cli`.
+        const mcpRes = await json('/api/tools/mcp/demo', 'PUT', {
+          transport: 'http',
+          url: 'https://demo.example.test/mcp',
+          providers: ['claude', 'acp:good-cli'],
+        });
+        expect(mcpRes.status).toBe(200);
+        const toolsRes = await json('/api/tools', 'PUT', {
+          skills: [{ path: skillDir, providers: ['acp:good-cli'] }],
+          relayTools: { browser: ['acp:good-cli'] },
+          memory: { 'acp:good-cli': 'Always be concise.' },
+        });
+        expect(toolsRes.status).toBe(200);
+        const recRes = await json('/api/tools/recommendations/apply', 'POST', {
+          itemIds: ['skill:code-review'],
+          mode: 'always',
+        });
+        expect(recRes.status).toBe(200);
+
+        const view = (await (await json('/api/tools', 'GET')).json()) as import('../src/shared/types').ToolLibraryView;
+        expect(view.mcpServers.find((s) => s.name === 'demo')!.providers).toEqual(['claude', 'acp:good-cli']);
+        expect(view.skills.find((s) => s.name === 'my-skill')!.providers).toEqual(['acp:good-cli']);
+        expect(view.skills.find((s) => s.name === 'code-review')!.providers).toContain('acp:good-cli');
+        expect(view.relayTools.find((g) => g.group === 'browser')!.providers).toEqual(['acp:good-cli']);
+        expect(view.memory['acp:good-cli']).toBe('Always be concise.');
+
+        // 4. Deleting the custom ACP harness prunes it from every tool grant and deletes its per-CLI memory.
+        const delRes = await json('/api/custom-acp/good-cli', 'DELETE');
+        expect(delRes.status).toBe(200);
+        const afterDel = (await (await json('/api/tools', 'GET')).json()) as import('../src/shared/types').ToolLibraryView;
+        expect(afterDel.mcpServers.find((s) => s.name === 'demo')!.providers).toEqual(['claude']);
+        expect(afterDel.skills.find((s) => s.name === 'my-skill')!.providers).toEqual([]);
+        expect(afterDel.skills.find((s) => s.name === 'code-review')!.providers).not.toContain('acp:good-cli');
+        expect(afterDel.relayTools.find((g) => g.group === 'browser')!.providers).toEqual([]);
+        expect('acp:good-cli' in afterDel.memory).toBe(false);
+      } finally {
+        db.close();
+        rmSync(dir, { recursive: true, force: true });
+      }
+    });
+
+    it('preserves custom ACP providers in skillUsesOf and SQLite message/memory persistence', () => {
+      const parsed = skillUsesOf([
+        { name: 'code-review', source: 'library', provider: 'acp:good-cli', agentId: 'a1', agentName: 'Good' },
+        { name: 'bad-skill', source: 'library', provider: 'acp:INVALID!' },
+        { name: 'unknown-skill', source: 'library', provider: 'not-a-provider' },
+      ]);
+      expect(parsed).toEqual([{ name: 'code-review', source: 'library', provider: 'acp:good-cli', agentId: 'a1', agentName: 'Good' }]);
+
+      const dir = mkdtempSync(join(tmpdir(), 'relay-custom-acp-store-'));
+      const db = openDatabase(join(dir, 'relay.db'));
+      try {
+        const store = new Store(db);
+        const now = Date.now();
+        store.create({
+          id: 'conv-acp-skill',
+          title: 'ACP skills',
+          createdAt: now,
+          updatedAt: now,
+          settings: { cwd: dir, mode: 'roundtable', permission: 'full', rounds: 2, maxHops: 6 },
+          agents: [{ id: 'a1', name: 'Good', provider: 'acp:good-cli', role: 'reviewer' }],
+          messages: [
+            {
+              id: 'm1',
+              author: { kind: 'user' },
+              createdAt: now,
+              status: 'done',
+              parts: [
+                {
+                  type: 'text',
+                  text: '/code-review check this',
+                  skills: [{ name: 'code-review', source: 'library', provider: 'acp:good-cli', agentId: 'a1', agentName: 'Good' }],
+                },
+              ],
+            },
+          ],
+          agentState: {},
+          worktrees: {},
+        });
+        const reloaded = new Store(db).get('conv-acp-skill')!;
+        const firstPart = reloaded.messages[0]!.parts[0]!;
+        expect(firstPart.type).toBe('text');
+        if (firstPart.type === 'text') {
+          expect(firstPart.skills).toEqual([
+            { name: 'code-review', source: 'library', provider: 'acp:good-cli', agentId: 'a1', agentName: 'Good' },
+          ]);
+        }
+
+        store.saveMemoryNote({
+          id: 'note-acp-1',
+          text: 'Custom ACP remembers repo conventions.',
+          cwd: dir,
+          kind: 'fact',
+          basis: 'inferred',
+          state: 'active',
+          author: { kind: 'agent', name: 'Good', provider: 'acp:good-cli' },
+          createdAt: now,
+          updatedAt: now,
+        });
+        const loadedNote = new Store(db).memoryNote('note-acp-1');
+        expect(loadedNote?.author).toEqual({ kind: 'agent', name: 'Good', provider: 'acp:good-cli' });
+      } finally {
+        db.close();
+        rmSync(dir, { recursive: true, force: true });
+      }
+    });
   });
 
   describe('runtime runner (customAcpRunner)', () => {
@@ -1090,6 +1273,405 @@ rl.on('close', () => process.exit(0));
       expect(parsed.key).toBe('ep-secret-123');
       expect(parsed.leakedAnthropic).toBeNull();
       expect(parsed.xdgSet).toBe(true);
+    });
+
+    it('supports Qwen-style runtime env/model IDs, _meta.usage fallback, and strips synthetic probe models in backend mode', async () => {
+      const qwenLikeScript = writeFakeAcpScript(
+        root,
+        'qwen-like',
+        `
+import readline from 'node:readline';
+const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
+function send(msg) { process.stdout.write(JSON.stringify(msg) + '\\n'); }
+rl.on('line', (line) => {
+  if (!line.trim()) return;
+  const req = JSON.parse(line);
+  if (req.method === 'initialize') {
+    send({
+      jsonrpc: '2.0',
+      id: req.id,
+      result: {
+        protocolVersion: 1,
+        agentInfo: { name: 'qwen-code', version: '0.31.1' },
+        agentCapabilities: { loadSession: true, sessionCapabilities: { resume: {} }, mcpCapabilities: { http: true }, promptCapabilities: { image: true } },
+      },
+    });
+  } else if (req.method === 'session/new') {
+    if (!process.env.OPENAI_API_KEY || !process.env.OPENAI_MODEL) {
+      send({ jsonrpc: '2.0', id: req.id, error: { code: -32000, message: 'Authentication required' } });
+      return;
+    }
+    const m = process.env.OPENAI_MODEL;
+    send({
+      jsonrpc: '2.0',
+      id: req.id,
+      result: {
+        sessionId: 'qwen-sess-1',
+        modes: {
+          currentModeId: 'auto',
+          availableModes: [
+            { id: 'plan', name: 'Plan' },
+            { id: 'auto-edit', name: 'Auto Edit' },
+            { id: 'default', name: 'Default' },
+            { id: 'yolo', name: 'YOLO' },
+          ],
+        },
+        models: {
+          currentModelId: '$runtime|openai|' + m + '(openai)',
+          availableModels: [{ modelId: '$runtime|openai|' + m + '(openai)', name: m, _meta: { baseModelId: m } }],
+        },
+      },
+    });
+  } else if (req.method === 'session/set_mode') {
+    send({ jsonrpc: '2.0', id: req.id, result: {} });
+  } else if (req.method === 'session/set_model') {
+    // Would fail if Harness Relay tried to pass raw 'llama3' instead of recognizing the active runtime model id!
+    send({ jsonrpc: '2.0', id: req.id, error: { code: -32602, message: 'Model not found: ' + req.params.modelId } });
+  } else if (req.method === 'session/prompt') {
+    send({
+      jsonrpc: '2.0',
+      method: 'session/update',
+      params: {
+        sessionId: req.params.sessionId,
+        update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Qwen reply for ' + process.env.OPENAI_MODEL } },
+      },
+    });
+    send({
+      jsonrpc: '2.0',
+      method: 'session/update',
+      params: {
+        sessionId: req.params.sessionId,
+        update: {
+          sessionUpdate: 'agent_message_chunk',
+          content: { type: 'text', text: '' },
+          _meta: { usage: { inputTokens: 21, outputTokens: 9, totalTokens: 30 } },
+        },
+      },
+    });
+    send({ jsonrpc: '2.0', id: req.id, result: { stopReason: 'end_turn' } });
+  }
+});
+rl.on('close', () => process.exit(0));
+`,
+      );
+
+      // 1. Automated backend-mode probe passes without real API keys and strips the synthetic placeholder model.
+      const report = await probeCustomAcpHarness(
+        { bin: process.execPath, args: [qwenLikeScript], authMode: 'backend' },
+        {
+          ...mockSandboxPassDeps(),
+          sandboxCommand: async (bin, args, env) =>
+            ({
+              bin,
+              args,
+              env,
+              failure: () => undefined,
+              dispose: async () => undefined,
+            }) as unknown as RelaySandboxCommand,
+        },
+      );
+      expect(report.verdict).toBe('pass');
+      expect(report.capabilities.sandboxOk).toBe(true);
+      expect(report.capabilities.models).toEqual([]);
+      expect(report.capabilities.defaultModel).toBeUndefined();
+
+      // 2. pickCustomAcpMode prefers 'default' over 'auto-edit'/'acceptEdits'/'dontAsk' below full.
+      expect(
+        pickCustomAcpMode('edit', [
+          { id: 'plan', name: 'Plan' },
+          { id: 'auto-edit', name: 'Auto Edit' },
+          { id: 'acceptEdits', name: 'Accept edits' },
+          { id: 'dontAsk', name: "Don't ask" },
+          { id: 'default', name: 'Default' },
+          { id: 'yolo', name: 'YOLO' },
+        ]),
+      ).toBe('default');
+      expect(
+        pickCustomAcpMode('read-only', [
+          { id: 'dontAsk', name: "Don't ask" },
+          { id: 'never-ask', name: 'Never ask' },
+          { id: 'plan', name: 'Plan' },
+        ]),
+      ).toBe('plan');
+      expect(
+        pickCustomAcpMode('edit', [
+          { id: 'acceptEdits', name: 'Accept edits' },
+          { id: 'auto-edit', name: 'Auto edit' },
+        ]),
+      ).toBeUndefined();
+
+      // 3. resolveCustomAcpModelId matches preferred exact id first (disambiguating multi-provider models),
+      //    Qwen runtime IDs via _meta.baseModelId, and MiniMax IDs via suffix.
+      expect(
+        resolveCustomAcpModelId(
+          'gpt-5',
+          {
+            models: {
+              currentModelId: 'openrouter/gpt-5',
+              availableModels: [
+                { modelId: 'openai/gpt-5', name: 'gpt-5' },
+                { modelId: 'openrouter/gpt-5', name: 'gpt-5' },
+              ],
+            },
+          },
+          'openai/gpt-5',
+        ),
+      ).toEqual({ target: 'set_model', modelId: 'openai/gpt-5' });
+      expect(
+        resolveCustomAcpModelId('llama3', {
+          models: {
+            currentModelId: '$runtime|openai|llama3(openai)',
+            availableModels: [{ modelId: '$runtime|openai|llama3(openai)', name: 'llama3', _meta: { baseModelId: 'llama3' } } as any],
+          },
+        }),
+      ).toEqual({ target: 'set_model', modelId: '$runtime|openai|llama3(openai)' });
+      expect(
+        resolveCustomAcpModelId('test-model', {
+          models: {
+            currentModelId: 'minimax/MiniMax-M4',
+            availableModels: [{ modelId: 'custom_provider:mock/test-model', name: 'test-model' }],
+          },
+        }),
+      ).toEqual({ target: 'set_model', modelId: 'custom_provider:mock/test-model' });
+
+      // 4. Runtime turn injects OPENAI_MODEL, skips redundant set_model, and reads _meta.usage fallback.
+      const harness = makeHarness(qwenLikeScript, { authMode: 'backend', defaultModel: 'local/llama3' });
+      const runner = customAcpRunner(harness, { platform: 'darwin', runTmpDir: join(root, 'run-tmp') });
+      const events: AgentEvent[] = [];
+      const res = await runner.run({
+        bin: harness.bin,
+        prompt: 'Hi Qwen',
+        systemPrompt: '',
+        cwd: root,
+        permission: 'full',
+        model: 'local/llama3',
+        backends: {
+          apis: {},
+          endpoints: [{ id: 'local', name: 'Local', baseUrl: 'http://127.0.0.1:11434/v1', apiKey: 'k', models: ['llama3'] }],
+        },
+        env: { ...process.env },
+        signal: new AbortController().signal,
+        onEvent: (e) => events.push(e),
+      });
+      expect(
+        events
+          .filter((e) => e.type === 'text')
+          .map((e) => e.text)
+          .join(''),
+      ).toBe('Qwen reply for llama3');
+      expect(res.inputTokens).toBe(21);
+      expect(res.outputTokens).toBe(9);
+    });
+
+    it('applies MiniMax-style permissionMode configOption safely and seeds own-mode sandbox homes without following symlinks', async () => {
+      const mcodeLikeScript = writeFakeAcpScript(
+        root,
+        'mcode-like',
+        `
+import readline from 'node:readline';
+const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
+let permMode = 'auto';
+function send(msg) { process.stdout.write(JSON.stringify(msg) + '\\n'); }
+rl.on('line', (line) => {
+  if (!line.trim()) return;
+  const req = JSON.parse(line);
+  if (req.method === 'initialize') {
+    send({ jsonrpc: '2.0', id: req.id, result: { protocolVersion: 1, agentInfo: { name: 'minimax-code', version: '0.9.2' }, agentCapabilities: {} } });
+  } else if (req.method === 'session/new') {
+    send({
+      jsonrpc: '2.0',
+      id: req.id,
+      result: {
+        sessionId: 'mvs-1',
+        modes: { currentModeId: 'default', availableModes: [{ id: 'default', name: 'Default' }, { id: 'plan', name: 'Plan' }] },
+        configOptions: [
+          {
+            id: 'permissionMode',
+            category: '_permission',
+            currentValue: permMode,
+            options: [
+              { value: 'default', name: 'Ask' },
+              { value: 'auto', name: 'Auto' },
+              { value: 'bypassPermissions', name: 'Full access' },
+            ],
+          },
+        ],
+      },
+    });
+  } else if (req.method === 'session/set_mode') {
+    send({ jsonrpc: '2.0', id: req.id, result: {} });
+  } else if (req.method === 'session/set_config_option') {
+    if (req.params.configId === 'permissionMode') permMode = req.params.value;
+    send({ jsonrpc: '2.0', id: req.id, result: {} });
+  } else if (req.method === 'session/prompt') {
+    send({
+      jsonrpc: '2.0',
+      method: 'session/update',
+      params: { sessionId: req.params.sessionId, update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'permMode:' + permMode } } },
+    });
+    send({ jsonrpc: '2.0', id: req.id, result: { stopReason: 'end_turn' } });
+  }
+});
+rl.on('close', () => process.exit(0));
+`,
+      );
+
+      // 1. In read-only/edit, permissionMode is forced from 'auto' to 'default' (Ask) and never picks
+      //    bypass/negated-ask/auto options (including 'Auto (default)' or 'dontAsk'); in full, picks bypassPermissions.
+      expect(
+        pickCustomAcpPermissionConfig('edit', [
+          {
+            id: 'permissionMode',
+            category: '_permission',
+            currentValue: 'auto',
+            options: [
+              { value: 'auto', name: 'Auto (default)' },
+              { value: 'dontAsk', name: "Don't ask" },
+              { value: 'never-ask', name: 'Never ask' },
+              { value: 'acceptEdits', name: 'Accept edits' },
+              { value: 'default', name: 'Ask' },
+            ],
+          },
+        ])?.value,
+      ).toBe('default');
+      expect(
+        pickCustomAcpPermissionConfig('read-only', [
+          {
+            id: 'permissionMode',
+            category: '_permission',
+            currentValue: 'auto',
+            options: [
+              { value: 'auto', name: 'Auto (default)' },
+              { value: 'dontAsk', name: "Don't ask" },
+              { value: 'acceptEdits', name: 'Accept edits' },
+            ],
+          },
+        ]),
+      ).toBeUndefined();
+
+      const harness = makeHarness(mcodeLikeScript, { authMode: 'own' });
+      const runner = customAcpRunner(harness, {
+        platform: 'darwin',
+        runTmpDir: join(root, 'run-tmp'),
+        sandboxAvailable: async () => ({ ok: true }),
+        makeRunDirs: makeMockRunDirs,
+        sandboxCommand: mockSandboxCommand,
+      });
+
+      const roEvents: AgentEvent[] = [];
+      await runner.run({
+        bin: harness.bin,
+        prompt: 'Check perm',
+        systemPrompt: '',
+        cwd: root,
+        permission: 'read-only',
+        env: { ...process.env },
+        signal: new AbortController().signal,
+        onEvent: (e) => roEvents.push(e),
+      });
+      expect(
+        roEvents
+          .filter((e) => e.type === 'text')
+          .map((e) => e.text)
+          .join(''),
+      ).toBe('permMode:default');
+
+      const fullEvents: AgentEvent[] = [];
+      await runner.run({
+        bin: harness.bin,
+        prompt: 'Check perm full',
+        systemPrompt: '',
+        cwd: root,
+        permission: 'full',
+        env: { ...process.env },
+        signal: new AbortController().signal,
+        onEvent: (e) => fullEvents.push(e),
+      });
+      expect(
+        fullEvents
+          .filter((e) => e.type === 'text')
+          .map((e) => e.text)
+          .join(''),
+      ).toBe('permMode:bypassPermissions');
+
+      // 2. prepareCustomAcpOwnHome seeds .minimax (respecting --profile) and .qwen (marking settings.json read-only) while skipping symlinks.
+      const fakeHome = mkdtempSync(join(root, 'own-home-'));
+      const stateDir = mkdtempSync(join(root, 'own-state-'));
+      const tmpDir = mkdtempSync(join(root, 'own-tmp-'));
+      const secretOutside = join(root, 'outside-secret.txt');
+      writeFileSync(secretOutside, 'TOP_SECRET');
+      mkdirSync(join(fakeHome, '.minimax-work', 'auth'), { recursive: true });
+      writeFileSync(join(fakeHome, '.minimax-work', 'config.yaml'), 'defaultModel: minimax/MiniMax-M4\n');
+      writeFileSync(join(fakeHome, '.minimax-work', 'auth', 'token.json'), '{"ok":true}');
+      if (process.platform !== 'win32') {
+        symlinkSync(secretOutside, join(fakeHome, '.minimax-work', 'auth', 'evil-link.json'));
+      }
+      const seededMini = prepareCustomAcpOwnHome(fakeHome, stateDir, tmpDir, 'mcode', ['acp', '--profile', 'work'], 'minimax-code');
+      expect(seededMini?.envPatch.HOME).toBe(stateDir);
+      expect(seededMini?.envPatch.MINIMAX_DATA_DIR).toBe(join(stateDir, '.minimax-work'));
+      expect(seededMini?.readOnly).toEqual([join(stateDir, '.minimax-work', 'config.yaml')]);
+      expect(readFileSync(join(stateDir, '.minimax-work', 'config.yaml'), 'utf8')).toContain('MiniMax-M4');
+      expect(readFileSync(join(stateDir, '.minimax-work', 'auth', 'token.json'), 'utf8')).toBe('{"ok":true}');
+      expect(existsSync(join(stateDir, '.minimax-work', 'auth', 'evil-link.json'))).toBe(false);
+
+      // 3. Even when $HOME/.qwen/settings.json is absent, settings.json is created empty and pinned read-only.
+      const emptyQwenHome = mkdtempSync(join(root, 'empty-qwen-home-'));
+      const emptyQwenState = mkdtempSync(join(root, 'empty-qwen-state-'));
+      const seededEmptyQwen = prepareCustomAcpOwnHome(emptyQwenHome, emptyQwenState, tmpDir, 'qwen', ['--acp'], 'qwen-code');
+      expect(seededEmptyQwen?.readOnly).toEqual([join(emptyQwenState, '.qwen', 'settings.json')]);
+      expect(readFileSync(join(emptyQwenState, '.qwen', 'settings.json'), 'utf8')).toBe('{}\n');
+
+      // 4. Destination symlink resistance: symlinks planted in a reused stateDir (dirs & files) are
+      //    replaced safely and NEVER write into outside canary targets.
+      mkdirSync(join(fakeHome, '.qwen'), { recursive: true });
+      writeFileSync(join(fakeHome, '.qwen', 'settings.json'), '{"model":{"name":"qwen"}}');
+      writeFileSync(join(fakeHome, '.qwen', 'oauth_creds.json'), '{"token":"seeded"}');
+      if (process.platform !== 'win32') {
+        const victimDir = mkdtempSync(join(root, 'victim-dir-'));
+        const victimFile = join(victimDir, 'canary.txt');
+        writeFileSync(victimFile, 'UNTOUCHED');
+        const poisonedState = mkdtempSync(join(root, 'poisoned-state-'));
+
+        // Plant directory symlinks at .qwen, .minimax-work, and config
+        symlinkSync(victimDir, join(poisonedState, '.qwen'));
+        symlinkSync(victimDir, join(poisonedState, '.minimax-work'));
+        symlinkSync(victimDir, join(poisonedState, 'config'));
+
+        const resQwen = prepareCustomAcpOwnHome(fakeHome, poisonedState, tmpDir, 'qwen', ['--acp'], 'qwen-code');
+        expect(resQwen?.readOnly).toEqual([join(poisonedState, '.qwen', 'settings.json')]);
+        expect(lstatSync(join(poisonedState, '.qwen')).isDirectory()).toBe(true);
+        expect(lstatSync(join(poisonedState, '.qwen')).isSymbolicLink()).toBe(false);
+        expect(lstatSync(join(poisonedState, 'config')).isSymbolicLink()).toBe(false);
+        expect(existsSync(join(victimDir, 'settings.json'))).toBe(false);
+        expect(existsSync(join(victimDir, 'oauth_creds.json'))).toBe(false);
+
+        const resMini = prepareCustomAcpOwnHome(fakeHome, poisonedState, tmpDir, 'mcode', ['acp', '--profile', 'work'], 'minimax-code');
+        expect(resMini?.envPatch.MINIMAX_DATA_DIR).toBe(join(poisonedState, '.minimax-work'));
+        expect(lstatSync(join(poisonedState, '.minimax-work')).isSymbolicLink()).toBe(false);
+        expect(existsSync(join(victimDir, 'config.yaml'))).toBe(false);
+        expect(existsSync(join(victimDir, 'auth'))).toBe(false);
+
+        // Now plant file symlinks + nested auth dir symlink inside real directories for a second turn
+        rmSync(join(poisonedState, '.qwen', 'oauth_creds.json'));
+        symlinkSync(victimFile, join(poisonedState, '.qwen', 'oauth_creds.json'));
+        rmSync(join(poisonedState, '.minimax-work', 'config.yaml'));
+        symlinkSync(victimFile, join(poisonedState, '.minimax-work', 'config.yaml'));
+        rmSync(join(poisonedState, '.minimax-work', 'auth'), { recursive: true, force: true });
+        symlinkSync(victimDir, join(poisonedState, '.minimax-work', 'auth'));
+
+        prepareCustomAcpOwnHome(fakeHome, poisonedState, tmpDir, 'qwen', ['--acp'], 'qwen-code');
+        prepareCustomAcpOwnHome(fakeHome, poisonedState, tmpDir, 'mcode', ['acp', '--profile', 'work'], 'minimax-code');
+
+        expect(readFileSync(victimFile, 'utf8')).toBe('UNTOUCHED');
+        expect(existsSync(join(victimDir, 'token.json'))).toBe(false);
+        expect(lstatSync(join(poisonedState, '.qwen', 'oauth_creds.json')).isSymbolicLink()).toBe(false);
+        expect(lstatSync(join(poisonedState, '.minimax-work', 'config.yaml')).isSymbolicLink()).toBe(false);
+        expect(lstatSync(join(poisonedState, '.minimax-work', 'auth')).isSymbolicLink()).toBe(false);
+      }
+
+      const seededQwen = prepareCustomAcpOwnHome(fakeHome, stateDir, tmpDir, 'qwen', ['--acp'], 'qwen-code');
+      expect(seededQwen?.readOnly).toEqual([join(stateDir, '.qwen', 'settings.json')]);
+      expect(lstatSync(join(stateDir, '.qwen', 'settings.json')).isFile()).toBe(true);
     });
   });
 });

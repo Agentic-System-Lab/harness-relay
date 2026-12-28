@@ -35,6 +35,32 @@ export function previewFramePolicy(port: number, domain?: string): string {
   return 'frame-src about: http://*.localhost:' + port + (domain ? ' https://*.' + domain : '');
 }
 
+/**
+ * Full Content-Security-Policy for the main Harness Relay UI:
+ * - Blocks remote images/media/connections/fonts (`img-src 'self' data: blob:`, `connect-src 'self'`,
+ *   etc.) so agent-rendered diagrams (Mermaid live DOM) or markup can never trigger outbound network requests.
+ * - Blocks framing the UI from any origin (`frame-ancestors 'none'`), closing same-site localhost clickjacking.
+ * - Preserves inline theme/language bootstrap scripts, pdf.js WASM, AudioWorklet/worker blobs, and preview frames.
+ */
+export function uiCspPolicy(port: number, domain?: string, opts: { dev?: boolean } = {}): string {
+  const connect = opts.dev ? "connect-src 'self' ws: wss:" : "connect-src 'self'";
+  return [
+    "default-src 'self'",
+    "script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval' blob:",
+    "style-src 'self' 'unsafe-inline'",
+    "img-src 'self' data: blob:",
+    "font-src 'self' data:",
+    "media-src 'self' blob: data:",
+    connect,
+    "worker-src 'self' blob:",
+    "object-src 'none'",
+    "base-uri 'self'",
+    "form-action 'self'",
+    "frame-ancestors 'none'",
+    previewFramePolicy(port, domain),
+  ].join('; ');
+}
+
 /** A port written as a whole number from 0 to 65535 (spaces around it forgiven), else undefined. */
 export function portNumber(value: string | undefined): number | undefined {
   const text = value?.trim() ?? '';

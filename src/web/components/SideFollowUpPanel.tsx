@@ -13,7 +13,7 @@ import { sideFollowUpQuestionCount, sideFollowUpReplyStepCounts } from '../../sh
 import { api } from '../api';
 import { enterSends, isImeComposing, isTouchScreen } from '../chat';
 import { messageText, speaker } from '../copy';
-import { useT } from '../i18n';
+import { useI18n, useT } from '../i18n';
 import { clip, plainLine } from '../plainText';
 import { revealMessage, revealQuote, replyElementId, unfoldReply } from '../review';
 import { prefersReducedMotion, scrollInContainer } from '../scroll';
@@ -24,12 +24,14 @@ import {
   threadsForMessage,
   type SideFollowUpTarget,
 } from '../sideFollowUp';
+import { ttsPlayer } from '../ttsPlayer';
+import { useTtsSnapshot } from '../useTts';
 import { providerColor, formatBytes, modelSummary } from '../util';
-import { MemberAvatar, MemberIdentity, useMemberAvatars, useOpenMemberProfile } from './MemberAvatar';
+import { MemberAvatarButton, MemberIdentity } from './MemberAvatar';
 import { insertTranscript } from '../voice';
 import { CopyButton } from './CopyButton';
 import { DialogClose } from './DialogShell';
-import { CopyIcon, FolderIcon, FollowUpIcon, PaperclipIcon, PencilIcon } from './icons';
+import { CopyIcon, FolderIcon, FollowUpIcon, PaperclipIcon, PencilIcon, RetryIcon, SpeakerIcon, StopSquareIcon } from './icons';
 import { LogoSpinner } from './Logo';
 import { Markdown } from './Markdown';
 import { AttachmentPicker, AttachmentTray, readUploads, useMessageFiles, type PendingFile } from './MessageFiles';
@@ -68,7 +70,8 @@ export function SideFollowUpPanel({
   onResize,
   onClose,
 }: Props) {
-  const t = useT();
+  const { t, lang } = useI18n();
+  const ttsSnap = useTtsSnapshot();
   const s = t.sideFollowUp;
   const panelRef = useRef<HTMLElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
@@ -132,13 +135,13 @@ export function SideFollowUpPanel({
     if (draft) el.style.height = `${Math.min(144, el.scrollHeight)}px`;
   }, [draft, canSend]);
 
-  // Keep the latest side follow-up answer visible as messages arrive or stream.
+  // Keep the latest side follow-up answer and recovery notices visible as they arrive or stream.
   const lastMsg = messages.at(-1);
   useEffect(() => {
     const el = listRef.current;
     if (!el) return;
     el.scrollTop = el.scrollHeight;
-  }, [messages.length, lastMsg?.text.length, lastMsg?.status]);
+  }, [messages.length, lastMsg?.text.length, lastMsg?.notices?.length, lastMsg?.status]);
 
   const busy = sending || resending || streaming;
   const canSubmit = (Boolean(draft.trim()) || files.length > 0) && !busy && canSend && connected;
@@ -217,6 +220,21 @@ export function SideFollowUpPanel({
     }
   };
 
+  const retryMessage = async (sideMessageId: string): Promise<void> => {
+    if (!thread || busy || sendingRef.current || resendingRef.current || !canSend || !connected) return;
+    resendingRef.current = true;
+    setResending(true);
+    setError('');
+    try {
+      await api.retrySideFollowUp(convId, thread.id, sideMessageId);
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      resendingRef.current = false;
+      setResending(false);
+    }
+  };
+
   const showInReply = () => {
     if (narrow) onClose();
     if (kind === 'selection' && thread) {
@@ -240,8 +258,6 @@ export function SideFollowUpPanel({
   const showSwitcher = replyThreads.all.length > 1 || (replyThreads.all.length === 1 && !thread);
   const matchedAgent = agents.find((a) => a.id === (reply.author.kind === 'agent' ? reply.author.agentId : ''));
   const agentRole = matchedAgent?.role ?? '';
-  const avatarsEnabled = useMemberAvatars();
-  const openMemberProfile = useOpenMemberProfile();
   const profileTarget = useMemo(
     () => ({
       provider,
@@ -269,31 +285,14 @@ export function SideFollowUpPanel({
       >
         <header className="side-follow-up-head">
           <div className="side-follow-up-identity">
-            {avatarsEnabled ? (
-              <button
-                type="button"
-                className="msg-avatar-btn side-follow-up-avatar-btn"
-                aria-haspopup="dialog"
-                aria-label={t.avatars.inspectMember(isLead ? name : `@${name}`)}
-                onClick={(e) => {
-                  e.stopPropagation();
-                  openMemberProfile(profileTarget);
-                }}
-              >
-                <MemberAvatar provider={provider} name={name} role={agentRole} isLead={isLead} className="side-follow-up-avatar" />
-              </button>
-            ) : (
-              <MemberAvatar provider={provider} name={name} role={agentRole} isLead={isLead} className="side-follow-up-avatar" />
-            )}
-            <div className="side-follow-up-titles">
-              <div className="side-follow-up-title-row">
-                <MemberIdentity target={profileTarget} at={!isLead} showAvatar={false} className="ellipsis side-followup-identity" />
-                <span className="provider-tag">{providerLabel(provider)}</span>
-              </div>
-              <span className="side-follow-up-privacy">{s.privateNote}</span>
-            </div>
+            <MemberAvatarButton target={profileTarget} className="side-follow-up-avatar-btn" avatarClassName="side-follow-up-avatar" />
+            <MemberIdentity target={profileTarget} at={!isLead} showAvatar={false} className="ellipsis side-followup-identity" />
           </div>
           <DialogClose onClick={onClose} />
+          <div className="side-follow-up-head-meta">
+            <span className="provider-tag">{providerLabel(provider)}</span>
+            <span className="side-follow-up-privacy">{s.privateNote}</span>
+          </div>
         </header>
 
         {showSwitcher && (
@@ -358,6 +357,15 @@ export function SideFollowUpPanel({
                 <SideUserMessage key={m.id} m={m} convId={convId} canEdit={canSend && connected && !busy} onResend={resend} />
               ) : (
                 <div key={m.id} className="side-follow-up-msg agent">
+                  {m.notices && m.notices.length > 0 && (
+                    <div className="side-follow-up-notices">
+                      {m.notices.map((notice, idx) => (
+                        <p key={`${m.id}:notice:${idx}`} className="warn-line small msg-notice" role="note">
+                          {notice}
+                        </p>
+                      ))}
+                    </div>
+                  )}
                   {m.text ? (
                     <Markdown text={m.text} mediaBase={thread ? api.sideFollowUpMediaBase(convId, thread.id, m.id) : undefined} />
                   ) : m.status === 'streaming' ? (
@@ -372,10 +380,52 @@ export function SideFollowUpPanel({
                   )}
                   {m.status === 'error' && <div className="msg-error">⚠ {m.error}</div>}
                   {m.status === 'aborted' && <p className="muted small">{s.stopped}</p>}
+                  {(m.status === 'error' || m.status === 'aborted') && !busy && canSend && connected && (
+                    <div className="side-follow-up-retry-row">
+                      <button
+                        type="button"
+                        className="ghost small-button side-follow-up-retry-btn"
+                        title={t.message.retryTitle}
+                        onClick={() => void retryMessage(m.id)}
+                      >
+                        <RetryIcon size={14} />
+                        <span>{t.message.retry}</span>
+                      </button>
+                    </div>
+                  )}
                   {m.status !== 'streaming' && (m.text || hasSideFollowUpMeta(m.meta)) && (
                     <div className="side-follow-up-msg-foot">
                       {m.text && (
-                        <CopyButton className="msg-action icon-action" iconOnly icon={<CopyIcon size={14} />} text={() => m.text} />
+                        <>
+                          <CopyButton className="msg-action icon-action" iconOnly icon={<CopyIcon size={16} />} text={() => m.text} />
+                          {(() => {
+                            const sourceId = `side-follow-up:${thread?.id ?? 'new'}:${m.id}`;
+                            const speaking = ttsSnap.current?.sourceId === sourceId && ttsSnap.state !== 'idle';
+                            return (
+                              <button
+                                type="button"
+                                className={`msg-action icon-action${speaking ? ' tts-active' : ''}`}
+                                title={speaking ? t.tts.stopListeningTitle : t.tts.listenTitle}
+                                aria-label={speaking ? t.tts.stopListening : t.tts.listen}
+                                aria-pressed={speaking}
+                                onClick={() =>
+                                  ttsPlayer.playText({
+                                    sourceId,
+                                    text: m.text,
+                                    speakerKey: matchedAgent?.id || name,
+                                    speakerName: name,
+                                    provider,
+                                    lang,
+                                    conversationId: convId,
+                                    messageId: reply.id,
+                                  })
+                                }
+                              >
+                                {speaking ? <StopSquareIcon size={15} /> : <SpeakerIcon size={16} />}
+                              </button>
+                            );
+                          })()}
+                        </>
                       )}
                       {hasSideFollowUpMeta(m.meta) && <span className="msg-meta">{formatSideFollowUpMeta(m.meta, t.message)}</span>}
                     </div>
@@ -524,7 +574,7 @@ function SideUserMessage({
         </div>
         {(m.text || canEdit) && (
           <div className="msg-actions side-follow-up-user-actions">
-            {m.text && <CopyButton className="msg-action icon-action" iconOnly icon={<CopyIcon size={14} />} text={() => m.text} />}
+            {m.text && <CopyButton className="msg-action icon-action" iconOnly icon={<CopyIcon size={16} />} text={() => m.text} />}
             {canEdit && (
               <button
                 type="button"
@@ -533,7 +583,7 @@ function SideUserMessage({
                 aria-label={t.message.edit}
                 onClick={() => setDraft(m.text)}
               >
-                <PencilIcon size={14} />
+                <PencilIcon size={16} />
               </button>
             )}
           </div>

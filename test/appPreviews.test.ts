@@ -6,7 +6,7 @@ import { connect, type Socket } from 'node:net';
 import { duplexPair, type Duplex } from 'node:stream';
 import { runInNewContext } from 'node:vm';
 import { afterAll, describe, expect, it, vi } from 'vitest';
-import { AppPreviews } from '../src/server/appPreviews';
+import { AppPreviews, PREVIEW_MAX_INFLIGHT } from '../src/server/appPreviews';
 import { previewAddress, previewParent, type PreviewTarget } from '../src/server/previewTarget';
 import { readConfig } from '../src/server/config';
 import { PUBLISH_CHANGED } from '../src/shared/types';
@@ -145,6 +145,48 @@ describe('container previews', () => {
     expect(() => service.terminal('chat', plain.id, undefined)).toThrow(expect.objectContaining({ status: 404 }));
     await service.close();
   });
+
+  it('tracks container waitForReady() across building, page-ready, post-page crash, and abort', async () => {
+    mkdirSync(join(root, 'svc-ready'), { recursive: true });
+    writeFileSync(join(root, 'svc-ready', 'Dockerfile'), 'FROM scratch');
+    let emit!: (event: { type: string; phase?: string; code?: number; error?: string }) => void;
+    const service = new AppPreviews('relay', vi.fn(), Date.now, () => ({
+      request: async () => new Response('ok'),
+      stop: async () => {},
+      terminal: {
+        subscribe(cb) {
+          emit = cb as typeof emit;
+          return () => {};
+        },
+        input: () => true,
+        resize: async () => {},
+        run: async () => {},
+      },
+    }));
+    try {
+      await service.start(
+        'chat-ready',
+        { root, folder: 'svc-ready', entry: 'Dockerfile', mode: 'container' },
+        address(),
+        parent,
+        new AbortController().signal,
+      );
+      const waiting = service.waitForReady('chat-ready', new AbortController().signal);
+      emit({ type: 'phase', phase: 'running' });
+      emit({ type: 'page' });
+      expect(await waiting).toMatchObject({ ready: true, status: 'running' });
+
+      // If the container crashes after serving a page, waitForReady() must report ready: false.
+      emit({ type: 'phase', phase: 'exited', code: 137 });
+      expect(await service.waitForReady('chat-ready', new AbortController().signal)).toMatchObject({
+        ready: false,
+        status: 'exited',
+        exitCode: 137,
+      });
+    } finally {
+      await service.close();
+    }
+  });
 });
 
 describe('a preview still closing', () => {
@@ -263,7 +305,7 @@ describe('preview request and response boundaries', () => {
       const html = await diagnostic.text();
       expect(html).toContain('relay-preview-error');
       expect(html).not.toContain('internal detail');
-      const waiting = Array.from({ length: 12 }, () => view(service, url, '/wait', { headers }));
+      const waiting = Array.from({ length: PREVIEW_MAX_INFLIGHT }, () => view(service, url, '/wait', { headers }));
       expect((await view(service, url, '/wait', { headers })).status).toBe(429);
       held.resolve(new Response(null, { status: 204 }));
       expect((await Promise.all(waiting)).every((r) => r.status === 204)).toBe(true);
@@ -523,7 +565,7 @@ describe('WebSockets to the app', () => {
       // What the app got: Relay's handshake, without the browser's cookie, origin or anything else.
       expect(app.handshakes[0]!.split('\r\n')).toEqual([
         'GET /_stcore/stream?x=1 HTTP/1.1',
-        'Host: preview.invalid',
+        'Host: localhost',
         'Connection: Upgrade',
         'Upgrade: websocket',
         'sec-websocket-key: dGhlIHNhbXBsZSBub25jZQ==',
@@ -641,14 +683,19 @@ describe('WebSockets to the app', () => {
     }
   });
 
-  it('names its own WebSocket origin in the page’s content security policy', async () => {
+  it('names its own WebSocket origin and allows WebAssembly and same-document blob/data fetches in CSP', async () => {
     const service = new AppPreviews('relay', async () => ({
       request: async () => new Response('<p>page</p>', { headers: { 'content-type': 'text/html' } }),
       stop: async () => {},
     }));
     const url = new URL((await service.start('chat', target, address(), parent, new AbortController().signal)).url);
     const entry = await view(service, url, url.pathname);
-    expect(entry.headers.get('content-security-policy')).toContain(`connect-src 'self' ws://${url.host};`);
+    const csp = entry.headers.get('content-security-policy') ?? '';
+    expect(csp).toContain("script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval';");
+    expect(csp).toContain(`connect-src 'self' blob: data: ws://${url.host};`);
+    expect(csp).toContain("media-src 'self' blob: data:;");
+    expect(csp).toContain("default-src 'none';");
+    expect(csp).toContain("worker-src 'none';");
     await service.close();
   });
 });

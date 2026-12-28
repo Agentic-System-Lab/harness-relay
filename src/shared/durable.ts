@@ -210,6 +210,22 @@ export function cutOffKind(
   return design === 'skills' && !hasTeam ? 'automation' : (design ?? 'message');
 }
 
+/**
+ * Whether a claimed usage-limit make-up timer is still eligible to authorize a new run after async
+ * setup (`Orchestrator.start()`). Mirrors `make_up_timer_still_claimed` in `bend/durable.bend`.
+ */
+export function makeUpTimerStillClaimed(status: DurableTimerStatus): boolean {
+  return status === 'claimed';
+}
+
+/**
+ * Whether a timer claim token's generation still matches the live timer row before firing it.
+ * Mirrors `claim_matches_generation` in `bend/durable.bend`.
+ */
+export function claimMatchesGeneration(status: DurableTimerStatus, expectedGen: number, actualGen: number): boolean {
+  return status === 'claimed' && expectedGen === actualGen;
+}
+
 /** Whether a timer fires at `now`: once, never before its time, never once claimed, fired or cancelled. */
 export function timerIsDue(status: DurableTimerStatus, wakeAt: number, now: number): boolean {
   return status === 'pending' && wakeAt <= now;
@@ -518,4 +534,70 @@ export function promptByteAction(hasLimit: boolean, exceedsLimit: boolean, multi
 export function promptFitsProviderCap(hasLimit: boolean, exceedsLimit: boolean, multipleMessages: boolean): boolean {
   const action = promptByteAction(hasLimit, exceedsLimit, multipleMessages);
   return !(hasLimit && exceedsLimit && action === 'pass');
+}
+
+/** What a restart does with an interrupted read-only background run (Ask the Lead, Ask the Project, Side Follow-Up, brief synthesis, or read-only project planning). */
+export type BackgroundResumeStep = 'resume' | 'exhausted' | 'unavailable';
+
+export interface BackgroundResumeInput {
+  /** Target record (thread/group/conversation) still exists and is eligible to answer. */
+  targetValid: boolean;
+  /** Underlying user question, attachments, or discovery transcript is still present. */
+  hasInput: boolean;
+  /** Assigned provider/member is currently paused or unavailable. */
+  providerPaused: boolean;
+  /** Server is shutting down. */
+  closing: boolean;
+  /** Restarts in a row this message/run has already auto-resumed. */
+  resumes: number;
+  /** `ServerLimits.restartResumes` (0: never auto-resume). */
+  limit: number;
+}
+
+/**
+ * Pure restart-recovery gate for read-only background Q&A and synthesis runs
+ * (`background_resume_step` in `bend/durable.bend`):
+ * - `'unavailable'` when shutting down, the target no longer exists, no input remains, or the provider is paused;
+ * - `'resume'` when valid and `resumes < limit` (`resumesAfterRestart`);
+ * - `'exhausted'` once `resumes >= limit` (including `limit === 0`), so repeated crashes never loop forever.
+ */
+export function backgroundResumeStep(i: BackgroundResumeInput): BackgroundResumeStep {
+  if (i.closing || !i.targetValid || !i.hasInput || i.providerPaused) return 'unavailable';
+  return resumesAfterRestart(i.resumes, i.limit) ? 'resume' : 'exhausted';
+}
+
+export interface AskRetryInput {
+  /** Target thread exists. */
+  threadExists: boolean;
+  /** Thread belongs to the requested project/conversation (always true for global workspace Ask-the-Lead). */
+  sameOwner: boolean;
+  /** Target message is an agent reply inside that thread. */
+  targetIsAgent: boolean;
+  /** Target agent reply is in a retryable terminal failure/stopped state (`'error'` or `'aborted'`). */
+  targetRetryable: boolean;
+  /** Preceding user question still has text or attachments to answer. */
+  hasQuestion: boolean;
+  /** Another answer is currently streaming in the same thread. */
+  threadStreaming: boolean;
+  /** Lead member / target member provider is paused or unavailable. */
+  providerPaused: boolean;
+  /** Server is shutting down or the owning project/conversation is being deleted. */
+  closingOrDeleting: boolean;
+}
+
+/**
+ * Pure manual retry gate shared by Sidebar Ask-the-Lead, Project Ask-the-Lead, and Private Side Follow-Up
+ * (`ask_retry_allowed` in `bend/durable.bend`).
+ */
+export function askRetryAllowed(i: AskRetryInput): boolean {
+  return (
+    i.threadExists &&
+    i.sameOwner &&
+    i.targetIsAgent &&
+    i.targetRetryable &&
+    i.hasQuestion &&
+    !i.threadStreaming &&
+    !i.providerPaused &&
+    !i.closingOrDeleting
+  );
 }

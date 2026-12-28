@@ -2,9 +2,30 @@ import { chmodSync, closeSync, lstatSync, mkdirSync, openSync, statSync } from '
 import { createRequire } from 'node:module';
 import { Worker } from 'node:worker_threads';
 import { dirname, join } from 'node:path';
-import type { DatabaseSync as DatabaseSyncType } from 'node:sqlite';
+import type { DatabaseSync as DatabaseSyncType, StatementSync as StatementSyncType } from 'node:sqlite';
 
 export type Database = DatabaseSyncType;
+export type Statement = StatementSyncType;
+
+/**
+ * Per-connection cache of compiled SQLite statements for static SQL strings.
+ * WeakMap-keyed on the Database handle so closed/GC'd databases (e.g. in tests) release all cached statements.
+ */
+const statementCaches = new WeakMap<Database, Map<string, Statement>>();
+
+export function prepareCached(db: Database, sql: string): Statement {
+  let cache = statementCaches.get(db);
+  if (!cache) {
+    cache = new Map();
+    statementCaches.set(db, cache);
+  }
+  let stmt = cache.get(sql);
+  if (!stmt) {
+    stmt = db.prepare(sql);
+    cache.set(sql, stmt);
+  }
+  return stmt;
+}
 
 // node:sqlite is stable enough for us but may still print an ExperimentalWarning on load.
 // Load it with that one warning filtered instead of passing a global --no-warnings flag.
@@ -1138,8 +1159,247 @@ const MIGRATIONS: string[] = [
     data            TEXT NOT NULL
   );
   CREATE INDEX IF NOT EXISTS project_brief_syntheses_by_group ON project_brief_syntheses(group_id);`,
-  // 90: Labs Proactive assistant — waiting/answered items (never storing raw screenshots),
-  //     implicit/explicit feedback events, and local EMA threshold calibration buckets.
+  // 90: whether an added member (built-in CLI, open agent, or custom ACP harness) is paused
+  //     (`provider_settings.paused`, `custom_acp_harnesses.paused`, 0/1). Paused members keep their
+  //     credentials and configuration intact but cannot speak in teams or be dispatched into new teams.
+  `ALTER TABLE provider_settings ADD COLUMN paused INTEGER NOT NULL DEFAULT 0;
+  ALTER TABLE custom_acp_harnesses ADD COLUMN paused INTEGER NOT NULL DEFAULT 0;`,
+  // 91: durable timer claim generation (`durable_timers.generation`) for ABA-safe claim firing,
+  //     and card-answer provenance (`messages.card_answer`) so fixed/interactive command outputs
+  //     posted from cards are excluded from "Approve for me" user-words evidence.
+  `ALTER TABLE durable_timers ADD COLUMN generation INTEGER NOT NULL DEFAULT 0;
+  ALTER TABLE messages ADD COLUMN card_answer INTEGER;`,
+  // 92: covering and partial indexes for hot conversation, message, notification, schedule, task card,
+  //     CLI session and outbox queries (avoids repeated full-table scans during sidebar polling and turns).
+  `CREATE INDEX IF NOT EXISTS conversations_by_group ON conversations(group_id);
+  CREATE INDEX IF NOT EXISTS conversations_by_updated ON conversations(updated_at DESC);
+  CREATE INDEX IF NOT EXISTS messages_conv_author_seq ON messages(conversation_id, author_kind, seq);
+  CREATE INDEX IF NOT EXISTS messages_with_plan ON messages(conversation_id) WHERE plan IS NOT NULL;
+  CREATE INDEX IF NOT EXISTS notifications_unread ON notifications(created_at DESC) WHERE read_at IS NULL;
+  CREATE INDEX IF NOT EXISTS schedules_by_made ON schedules(made_id) WHERE made_id IS NOT NULL;
+  CREATE INDEX IF NOT EXISTS schedules_by_last_chat ON schedules(last_chat_id) WHERE last_chat_id IS NOT NULL;
+  CREATE INDEX IF NOT EXISTS task_cards_by_conversation ON task_cards(conversation_id) WHERE conversation_id IS NOT NULL;
+  CREATE INDEX IF NOT EXISTS cli_sessions_by_created ON cli_sessions(created_at);
+  CREATE INDEX IF NOT EXISTS outbox_by_status ON outbox(status);`,
+  // 93: persisted background Ask-the-Project threads (`project_ask_threads`, `project_ask_messages`)
+  //     and lead-addressed project messages (`task_messages.to_lead`, `task_messages.ask_id`) so
+  //     questions to the lead member appear in Project Messages, keep answering after leaving the screen,
+  //     and open in the right-hand side panel without ever entering or waking execution tasks.
+  `ALTER TABLE task_messages ADD COLUMN to_lead INTEGER NOT NULL DEFAULT 0
+    CHECK (to_lead IN (0, 1) AND (to_lead = 0 OR (to_conversation_id IS NULL AND to_user = 0)));
+  ALTER TABLE task_messages ADD COLUMN ask_id TEXT;
+  CREATE INDEX IF NOT EXISTS task_messages_ask ON task_messages(group_id, ask_id) WHERE ask_id IS NOT NULL;
+  CREATE TABLE IF NOT EXISTS project_ask_threads (
+    id            TEXT PRIMARY KEY,
+    group_id      TEXT NOT NULL REFERENCES conversation_groups(id) ON DELETE CASCADE,
+    message_id    TEXT NOT NULL,
+    lead_provider TEXT NOT NULL,
+    lead_name     TEXT NOT NULL,
+    created_at    INTEGER NOT NULL,
+    updated_at    INTEGER NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS project_ask_threads_by_group ON project_ask_threads(group_id, updated_at);
+  CREATE INDEX IF NOT EXISTS project_ask_threads_by_message ON project_ask_threads(message_id);
+  CREATE TABLE IF NOT EXISTS project_ask_messages (
+    id                   TEXT PRIMARY KEY,
+    thread_id            TEXT NOT NULL REFERENCES project_ask_threads(id) ON DELETE CASCADE,
+    group_id             TEXT NOT NULL REFERENCES conversation_groups(id) ON DELETE CASCADE,
+    seq                  INTEGER NOT NULL,
+    role                 TEXT NOT NULL CHECK (role IN ('user', 'agent')),
+    text                 TEXT NOT NULL,
+    status               TEXT NOT NULL CHECK (status IN ('streaming', 'done', 'error', 'aborted')),
+    error                TEXT,
+    suggested_tasks_json TEXT,
+    suggested_adjustment_json TEXT,
+    created_at           INTEGER NOT NULL,
+    duration_ms          INTEGER,
+    cost_usd             REAL,
+    input_tokens         INTEGER,
+    output_tokens        INTEGER
+  );
+  CREATE INDEX IF NOT EXISTS project_ask_messages_by_thread ON project_ask_messages(thread_id, seq);
+  CREATE INDEX IF NOT EXISTS project_ask_messages_by_group ON project_ask_messages(group_id, thread_id, seq);`,
+  // 94: per-turn loopback tool-output compaction proxy metrics (`ChatMessage.meta.compaction`, JSON).
+  `ALTER TABLE messages ADD COLUMN compaction TEXT;`,
+  // 95: persisted global Ask-the-Lead background Q&A (`workspace_ask_state`, `workspace_ask_messages`)
+  //     and global workspace-ask notifications (`conversation_id IS NULL AND group_id IS NULL` for
+  //     `kind IN ('workspaceAsk', 'workspaceAskError')`) so Ask the Lead runs in the background, survives
+  //     closing the side panel or reloading, and notifies the user when the lead member finishes.
+  `CREATE TABLE IF NOT EXISTS workspace_ask_state (
+    id            INTEGER PRIMARY KEY CHECK (id = 1),
+    lead_provider TEXT NOT NULL,
+    lead_name     TEXT NOT NULL,
+    updated_at    INTEGER NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS workspace_ask_messages (
+    id            TEXT PRIMARY KEY,
+    seq           INTEGER NOT NULL,
+    role          TEXT NOT NULL CHECK (role IN ('user', 'agent')),
+    text          TEXT NOT NULL,
+    status        TEXT NOT NULL CHECK (status IN ('streaming', 'done', 'error', 'aborted')),
+    error         TEXT,
+    routes_json   TEXT,
+    created_at    INTEGER NOT NULL,
+    duration_ms   INTEGER,
+    cost_usd      REAL,
+    input_tokens  INTEGER,
+    output_tokens INTEGER
+  );
+  CREATE INDEX IF NOT EXISTS workspace_ask_messages_by_seq ON workspace_ask_messages(seq);
+  CREATE TABLE notifications_v95 (
+    id              TEXT PRIMARY KEY,
+    conversation_id TEXT REFERENCES conversations(id) ON DELETE CASCADE,
+    group_id        TEXT REFERENCES conversation_groups(id) ON DELETE CASCADE,
+    kind            TEXT NOT NULL,
+    agent           TEXT,
+    text            TEXT,
+    created_at      INTEGER NOT NULL,
+    read_at         INTEGER,
+    CHECK (
+      ((conversation_id IS NOT NULL) != (group_id IS NOT NULL))
+      OR (conversation_id IS NULL AND group_id IS NULL AND kind IN ('workspaceAsk', 'workspaceAskError'))
+    )
+  );
+  INSERT INTO notifications_v95 (id, conversation_id, group_id, kind, agent, text, created_at, read_at)
+    SELECT id, conversation_id, group_id, kind, agent, text, created_at, read_at FROM notifications;
+  DROP TABLE notifications;
+  ALTER TABLE notifications_v95 RENAME TO notifications;
+  CREATE INDEX notifications_by_conversation ON notifications(conversation_id);
+  CREATE INDEX notifications_by_group ON notifications(group_id);
+  CREATE INDEX notifications_unread ON notifications(created_at DESC) WHERE read_at IS NULL;`,
+  // 96: user-uploaded files and folders on global Ask-the-Lead messages (`WorkspaceAskMessage.attachments`, JSON).
+  `ALTER TABLE workspace_ask_messages ADD COLUMN attachments_json TEXT;`,
+  // 97: user-uploaded files and folders on Ask-the-Project messages (`ProjectAskMessage.attachments`, JSON).
+  `ALTER TABLE project_ask_messages ADD COLUMN attachments_json TEXT;`,
+  // 98: memory lifecycle, retention clock, review proposals, and lexical index keys (RFC-001).
+  `ALTER TABLE memories ADD COLUMN seq INTEGER;
+  UPDATE memories SET seq = rowid WHERE seq IS NULL;
+  CREATE UNIQUE INDEX IF NOT EXISTS memories_seq ON memories(seq);
+  ALTER TABLE memories ADD COLUMN terms_len INTEGER;
+  ALTER TABLE memories ADD COLUMN archived_at INTEGER;
+  UPDATE memories SET archived_at = CAST(strftime('%s','now') AS INTEGER) * 1000 WHERE state = 'archived' AND archived_at IS NULL;
+  ALTER TABLE memories ADD COLUMN proposed_op TEXT;
+  ALTER TABLE memories ADD COLUMN proposed_by TEXT;
+  ALTER TABLE memories ADD COLUMN proposed_reason TEXT;
+  ALTER TABLE memories ADD COLUMN proposed_at INTEGER;
+  CREATE INDEX IF NOT EXISTS memories_live ON memories(state, pinned, cwd);
+  CREATE INDEX IF NOT EXISTS memories_archived ON memories(archived_at) WHERE state = 'archived';
+  CREATE INDEX IF NOT EXISTS memories_proposed ON memories(proposed_at) WHERE proposed_op IS NOT NULL;`,
+  // 99: reply clocks, wake reasons, and per-session task board snapshots for `<task_delta>` (RFC-002).
+  `ALTER TABLE task_messages ADD COLUMN reply_timed_out_at INTEGER;
+  ALTER TABLE task_messages ADD COLUMN reply_timeout_handed_at INTEGER;
+  ALTER TABLE task_messages ADD COLUMN reminder_of INTEGER;
+  ALTER TABLE durable_runs ADD COLUMN wake_reasons TEXT;
+  CREATE INDEX IF NOT EXISTS durable_runs_wakes ON durable_runs(conversation_id, origin, started_at);
+  CREATE TABLE IF NOT EXISTS agent_task_views (
+    conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
+    agent_id        TEXT NOT NULL,
+    group_id        TEXT NOT NULL,
+    digest          TEXT NOT NULL,
+    view            TEXT NOT NULL,
+    updated_at      INTEGER NOT NULL,
+    PRIMARY KEY (conversation_id, agent_id)
+  );`,
+  // 100: deterministic quiet runs and once-per-failure alert deduplication (RFC-003).
+  `ALTER TABLE messages ADD COLUMN silent TEXT;
+  CREATE TABLE IF NOT EXISTS alert_dedupe (
+    conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
+    channel         TEXT NOT NULL,
+    key             TEXT NOT NULL,
+    first_at        INTEGER NOT NULL,
+    last_at         INTEGER NOT NULL,
+    count           INTEGER NOT NULL DEFAULT 1,
+    PRIMARY KEY (conversation_id, channel)
+  );`,
+  // 101: P1 M4 scope normalization & group_id, M1b optional local memory embeddings.
+  `ALTER TABLE memories ADD COLUMN normalized_cwd TEXT;
+  ALTER TABLE memories ADD COLUMN group_id TEXT;
+  CREATE INDEX IF NOT EXISTS memories_norm_cwd ON memories(normalized_cwd) WHERE normalized_cwd IS NOT NULL;
+  CREATE INDEX IF NOT EXISTS memories_group ON memories(group_id) WHERE group_id IS NOT NULL;
+  CREATE TABLE IF NOT EXISTS memory_embeddings (
+    note_id    TEXT PRIMARY KEY REFERENCES memories(id) ON DELETE CASCADE,
+    model      TEXT NOT NULL,
+    dim        INTEGER NOT NULL,
+    vector     TEXT NOT NULL,
+    text_hash  TEXT NOT NULL,
+    updated_at INTEGER NOT NULL
+  );`,
+  // 102: P1 Wave 4 — M3 tidy audit log, B1 project working state ledger, B11 restart-surviving expired approvals.
+  `CREATE TABLE IF NOT EXISTS memory_tidy_runs (
+    id           TEXT PRIMARY KEY,
+    started_at   INTEGER NOT NULL,
+    ended_at     INTEGER NOT NULL,
+    auto         INTEGER NOT NULL DEFAULT 0,
+    dry_run      INTEGER NOT NULL DEFAULT 0,
+    scanned      INTEGER NOT NULL DEFAULT 0,
+    rule_deduped INTEGER NOT NULL DEFAULT 0,
+    near_deduped INTEGER NOT NULL DEFAULT 0,
+    llm_called   INTEGER NOT NULL DEFAULT 0,
+    applied      INTEGER NOT NULL DEFAULT 0,
+    summary      TEXT,
+    error        TEXT
+  );
+  CREATE INDEX IF NOT EXISTS memory_tidy_runs_started ON memory_tidy_runs(started_at DESC);
+  CREATE TABLE IF NOT EXISTS project_ledger (
+    id              TEXT PRIMARY KEY,
+    group_id        TEXT NOT NULL REFERENCES conversation_groups(id) ON DELETE CASCADE,
+    category        TEXT NOT NULL CHECK (category IN ('constraint', 'decision', 'open_question', 'correction')),
+    text            TEXT NOT NULL,
+    state           TEXT NOT NULL CHECK (state IN ('active', 'pending', 'archived')),
+    author          TEXT NOT NULL,
+    conversation_id TEXT REFERENCES conversations(id) ON DELETE SET NULL,
+    message_id      TEXT,
+    created_at      INTEGER NOT NULL,
+    updated_at      INTEGER NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS project_ledger_group_state ON project_ledger(group_id, state, updated_at DESC);
+  CREATE TABLE IF NOT EXISTS expired_approvals (
+    id              TEXT PRIMARY KEY,
+    conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
+    message_id      TEXT NOT NULL,
+    part_idx        INTEGER NOT NULL,
+    tool_name       TEXT NOT NULL,
+    summary         TEXT NOT NULL,
+    created_at      INTEGER NOT NULL,
+    expired_at      INTEGER NOT NULL,
+    dismissed_at    INTEGER
+  );
+  CREATE INDEX IF NOT EXISTS expired_approvals_active ON expired_approvals(conversation_id, dismissed_at) WHERE dismissed_at IS NULL;`,
+  // 103: P2 Wave 5 — M6 memory kind & expires_at, B13 detached background_jobs tracking.
+  `ALTER TABLE memories ADD COLUMN kind TEXT;
+  ALTER TABLE memories ADD COLUMN expires_at INTEGER;
+  CREATE INDEX IF NOT EXISTS memories_expires ON memories(expires_at) WHERE state = 'active' AND expires_at IS NOT NULL;
+  CREATE TABLE IF NOT EXISTS background_jobs (
+    id              TEXT PRIMARY KEY,
+    conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
+    message_id      TEXT NOT NULL,
+    agent_id        TEXT NOT NULL,
+    name            TEXT NOT NULL,
+    pid             INTEGER,
+    status_file     TEXT NOT NULL,
+    output_file     TEXT NOT NULL,
+    cwd             TEXT NOT NULL,
+    wake            INTEGER NOT NULL DEFAULT 1,
+    detached        INTEGER NOT NULL DEFAULT 0,
+    started_at      INTEGER NOT NULL,
+    status          TEXT NOT NULL,
+    exit_code       INTEGER,
+    ended_at        INTEGER
+  );
+  CREATE INDEX IF NOT EXISTS background_jobs_status ON background_jobs(status, started_at DESC);`,
+  // 104: restart-resume count, request language, and recovery notices on persisted Ask-the-Lead,
+  // Ask-the-Project, and private side follow-up messages so interrupted runs auto-resume safely after restart.
+  `ALTER TABLE workspace_ask_messages ADD COLUMN resumes INTEGER NOT NULL DEFAULT 0;
+  ALTER TABLE workspace_ask_messages ADD COLUMN lang TEXT;
+  ALTER TABLE workspace_ask_messages ADD COLUMN notices_json TEXT;
+  ALTER TABLE project_ask_messages ADD COLUMN resumes INTEGER NOT NULL DEFAULT 0;
+  ALTER TABLE project_ask_messages ADD COLUMN lang TEXT;
+  ALTER TABLE project_ask_messages ADD COLUMN notices_json TEXT;
+  ALTER TABLE side_follow_up_messages ADD COLUMN resumes INTEGER NOT NULL DEFAULT 0;
+  ALTER TABLE side_follow_up_messages ADD COLUMN lang TEXT;
+  ALTER TABLE side_follow_up_messages ADD COLUMN notices_json TEXT;`,
+  // 105: Labs Proactive assistant — waiting/answered items (never storing raw screenshots),
+  //      implicit/explicit feedback events, and local EMA threshold calibration buckets.
   `CREATE TABLE IF NOT EXISTS proactive_items (
     id TEXT PRIMARY KEY,
     created_at INTEGER NOT NULL,
@@ -1243,13 +1503,40 @@ function repairMissingCustomAcpTable(db: Database, version: number): number {
   if (hasTable) return version;
   transaction(db, () => {
     db.exec(CUSTOM_ACP_HARNESSES_DDL);
+    // Databases already at version >= 90 will not replay migration 90, so bring the recreated table up to its schema-90 shape.
+    if (version >= 90) db.exec('ALTER TABLE custom_acp_harnesses ADD COLUMN paused INTEGER NOT NULL DEFAULT 0;');
   });
   return version;
 }
 
+/**
+ * On the `harness-improvements-v2` branch before `main`'s migration 97 (`project_ask_messages.attachments_json`)
+ * was merged in, migrations 98–103 had numbers 97–102. A data folder migrated by that build already has
+ * `memories.seq` (and up through `memories.kind` / `background_jobs` at version 102) without
+ * `project_ask_messages.attachments_json`. Apply migration 97 and advance `user_version` by 1 so the
+ * remaining migrations (if any) run without replaying an already-applied step.
+ */
+function repairEarlyHarnessImprovementsNumbering(db: Database, version: number): number {
+  if (version < 97 || version > 102) return version;
+  const has = (sql: string) => Boolean(db.prepare(sql).get());
+  const early =
+    has("SELECT 1 FROM pragma_table_info('memories') WHERE name = 'seq'") &&
+    !has("SELECT 1 FROM pragma_table_info('project_ask_messages') WHERE name = 'attachments_json'");
+  if (!early) return version;
+  const nextVersion = version + 1;
+  transaction(db, () => {
+    db.exec(MIGRATIONS[96]!);
+    db.exec(`PRAGMA user_version = ${nextVersion}`);
+  });
+  return nextVersion;
+}
+
 function migrate(db: Database): void {
   const initial = Number((db.prepare('PRAGMA user_version').get() as { user_version: number }).user_version);
-  const current = repairMissingCustomAcpTable(db, repairEarlyMeetingsNumbering(db, repairEarlyNumbering(db, initial)));
+  const current = repairEarlyHarnessImprovementsNumbering(
+    db,
+    repairMissingCustomAcpTable(db, repairEarlyMeetingsNumbering(db, repairEarlyNumbering(db, initial))),
+  );
   for (let v = current; v < MIGRATIONS.length; v++) {
     transaction(db, () => {
       db.exec(MIGRATIONS[v]!);
@@ -1543,7 +1830,11 @@ export function openDatabase(file: string): Database {
   }
   const db = new DatabaseSync(file);
   // secure_delete: overwrite deleted content (removed API keys, deleted chats) instead of leaving it in free pages.
-  db.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000; PRAGMA secure_delete = ON;');
+  // synchronous = NORMAL is SQLite's recommended WAL durability mode (crash-safe, avoids per-commit fsync stalls).
+  // cache_size = -16000 caps the SQLite page cache at ~16 MiB and journal_size_limit caps WAL retention at 64 MiB.
+  db.exec(
+    'PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000; PRAGMA secure_delete = ON; PRAGMA temp_store = MEMORY; PRAGMA cache_size = -16000; PRAGMA journal_size_limit = 67108864;',
+  );
   migrate(db);
   return db;
 }
@@ -1595,7 +1886,13 @@ export function transaction<T>(db: Database, fn: () => T): T {
     db.exec('COMMIT');
     return result;
   } catch (err) {
-    db.exec('ROLLBACK');
+    // On SQLITE_FULL / SQLITE_IOERR SQLite may already have rolled the transaction back automatically;
+    // swallowing rollback errors preserves the original write failure.
+    try {
+      db.exec('ROLLBACK');
+    } catch {
+      /* already rolled back */
+    }
     throw err;
   }
 }

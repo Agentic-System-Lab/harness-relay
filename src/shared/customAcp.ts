@@ -1,13 +1,18 @@
 import {
   CUSTOM_ACP_ID_RE,
   CUSTOM_ACP_LIMITS,
+  PROVIDERS,
+  customAcpSlug,
   isBuiltinProvider,
+  isCustomAcpProvider,
   type CustomAcpAdmissionOutcome,
   type CustomAcpAuthMode,
   type CustomAcpBlockerId,
+  type CustomAcpProvider,
   type CustomAcpVerdict,
   type CustomAcpWarningId,
   type Permission,
+  type Provider,
 } from './types';
 
 /**
@@ -128,6 +133,90 @@ export function customAcpClientRequestAllowed(method: string): boolean {
  */
 export function customAcpPermissionOptionSafe(kind: string): boolean {
   return kind === 'allow_once' || kind === 'reject_once';
+}
+
+/**
+ * Classifies an ACP session permission config option value (e.g. MiniMax Code's `permissionMode`:
+ * `default` / `auto` / `bypassPermissions`) into a coarse security kind for Bend verification.
+ */
+export type CustomAcpPermConfigKind = 'ask' | 'auto' | 'bypass' | 'other';
+
+export function classifyCustomAcpPermConfig(value: string, label?: string): CustomAcpPermConfigKind {
+  const combined = `${value} ${label ?? ''}`;
+  if (
+    /\b(bypass|bypass[-_ ]?permissions|yolo|full|full[-_ ]?access|always[-_ ]?allow|auto[-_ ]?approve|dangerously|dont[-_ ]?ask|don't\s+ask|never[-_ ]?ask|no[-_ ]?(?:ask|prompt|confirm)|skip[-_ ]?permissions|unrestricted)\b/i.test(
+      combined,
+    )
+  ) {
+    return 'bypass';
+  }
+  if (/\b(auto|auto[-_ ]?edit|auto[-_ ]?accept|accept[-_ ]?edits?|smart)\b/i.test(combined)) return 'auto';
+  if (/\b(ask|default|prompt|confirm|manual)\b/i.test(combined)) return 'ask';
+  return 'other';
+}
+
+/**
+ * Whether an ACP permission config option value is safe to select under Harness Relay's permission.
+ * Below Full access (`read-only` / `edit`), ONLY explicit ask/default modes are safe so the CLI asks
+ * Harness Relay over `session/request_permission` instead of silently bypassing or auto-approving.
+ * Mirrors `custom_acp_permission_config_safe` in `bend/custom_acp.bend`.
+ */
+export function customAcpPermissionConfigSafe(permission: Permission, value: string, label?: string): boolean {
+  const kind = classifyCustomAcpPermConfig(value, label);
+  if (permission === 'full') return kind === 'bypass';
+  return kind === 'ask';
+}
+
+/**
+ * Whether a provider id may be granted access to a Tool Library item (MCP server, skill,
+ * Relay tool group, or per-CLI memory scope).
+ * Mirrors `custom_acp_tool_provider_allowed` in `bend/custom_acp.bend`:
+ * - Built-in providers are always allowed.
+ * - Custom ACP providers (`acp:<slug>`) are allowed iff `<slug>` is currently configured.
+ * - Invalid, unconfigured, or deleted provider ids are NEVER allowed.
+ */
+export function customAcpToolProviderAllowed(provider: string, configuredCustomIds: ReadonlySet<string>): boolean {
+  if (isBuiltinProvider(provider)) return true;
+  if (isCustomAcpProvider(provider)) return configuredCustomIds.has(customAcpSlug(provider));
+  return false;
+}
+
+/**
+ * Whether a custom ACP harness may receive Harness Relay's own gateway tools (`relayTools`).
+ * Mirrors `custom_acp_gateway_allowed` in `bend/custom_acp.bend`:
+ * Custom ACP harnesses run inside Harness Relay's OS sandbox below Full access and are never
+ * in `GATEWAY_OVER_HTTP`, so gateway tools are NEVER granted in `read-only` or `edit` mode.
+ */
+export function customAcpGatewayAllowed(permission: Permission, gatewayAvailable: boolean, grantedByTools: boolean): boolean {
+  return permission === 'full' && gatewayAvailable && grantedByTools;
+}
+
+/** Canonical ordered list of tool-eligible providers: built-in CLIs followed by configured custom ACP harnesses. */
+export function allToolProviders(customProviders: readonly CustomAcpProvider[] = []): Provider[] {
+  const seen = new Set<string>(PROVIDERS);
+  const out: Provider[] = [...PROVIDERS];
+  for (const p of customProviders) {
+    if (isCustomAcpProvider(p) && !seen.has(p)) {
+      seen.add(p);
+      out.push(p);
+    }
+  }
+  return out;
+}
+
+/** Filters a provider list down to currently valid tool providers in canonical order (deduplicated). */
+export function filterKnownToolProviders(input: readonly unknown[], customProviders: readonly CustomAcpProvider[] = []): Provider[] {
+  const allowed = allToolProviders(customProviders);
+  const wanted = new Set(input.filter((p): p is string => typeof p === 'string'));
+  return allowed.filter((p) => wanted.has(p));
+}
+
+/** Synthetic model id injected during offline `backend`-mode ACP probes (never a real model). */
+export const CUSTOM_ACP_PROBE_MODEL = 'relay-probe-model';
+
+/** True when an advertised model entry came solely from Harness Relay's synthetic backend probe placeholder. */
+export function isSyntheticProbeModel(id: string, label?: string): boolean {
+  return id.includes(CUSTOM_ACP_PROBE_MODEL) || Boolean(label && label.includes(CUSTOM_ACP_PROBE_MODEL));
 }
 
 /** Canonical fingerprint binding a server-verified probe to the exact executable, args, and auth mode. */

@@ -2,7 +2,6 @@ import { createHash, randomUUID } from 'node:crypto';
 import {
   closeSync,
   constants,
-  copyFileSync,
   ftruncateSync,
   fstatSync,
   fsyncSync,
@@ -332,13 +331,25 @@ export function noteWriteTools(select: (id: unknown) => ObsidianVault, unavailab
             try {
               linkSync(temp, full);
             } catch (error) {
-              // FAT and some network vaults do not support hard links. Exclusive copy still refuses an occupied name.
+              // FAT and some network vaults do not support hard links. Write exclusively from the
+              // validated `after` bytes in memory rather than reopening `temp` by path.
               const code = (error as NodeJS.ErrnoException).code;
               if (code === 'EEXIST') throw new Error(t().obsidianExists);
               if (code !== 'ENOTSUP' && code !== 'EOPNOTSUPP' && code !== 'EPERM') throw error;
               destination();
               checkTemp();
-              copyFileSync(temp, full, constants.COPYFILE_EXCL);
+              let out: number;
+              try {
+                out = openSync(full, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | (constants.O_NOFOLLOW ?? 0), 0o600);
+              } catch (createErr) {
+                if ((createErr as NodeJS.ErrnoException).code === 'EEXIST') throw new Error(t().obsidianExists);
+                throw createErr;
+              }
+              try {
+                replaceText(out, after);
+              } finally {
+                closeSync(out);
+              }
             }
           } else {
             validate(original(note.vault, path));

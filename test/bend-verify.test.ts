@@ -14,15 +14,149 @@ import { tmpdir } from 'node:os';
 import { basename, dirname, join, relative, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import {
+  applyProjectAskDelta,
+  askAdjustmentStartsReview,
+  askRouteWakesTask,
+  canRouteAskToTask,
+  compareProjectMessagesByTime,
+  composerShowsIdleBroadcastHint,
+  composerSubmitWakesTask,
+  defaultProjectMessageSort,
+  defaultProjectMessageTarget,
+  mergeProjectAskThread,
+  projectAskApplyDelta,
+  projectAskAutoOpensPanel,
+  projectAskButtonStatus,
+  projectAskCanEdit,
+  projectAskCanSend,
+  projectAskCommitAllowed,
+  projectAskDeleteAllowed,
+  projectAskEntryWakesTask,
+  projectAskHasContent,
+  projectAskHeaderOpenTarget,
+  projectAskIsUnread,
+  projectAskMergeMessage,
+  projectAskScenario,
+  projectAskSeenAdvances,
+  projectAskShowsDiagnose,
+  projectAskToolless,
+  projectAskUploadsAllowed,
+  projectMessageTimeOrder,
+  resolveAutoOpenProjectAsk,
+  taskMessageVisibleToRecipient,
+  taskMessageVisibleToThread,
+} from '../src/shared/projectAsk';
+import {
+  classifyMapTask,
+  defaultMapDensity,
+  effectiveMapCompact,
+  filterMapTaskIds,
+  mapDetailsMode,
+  mapEdgeKey,
+  mapEdgeVisual,
+  mapFocusTarget,
+  mapFullscreenEscapeAction,
+  mapNodeDimmed,
+  mapTaskFinished,
+  mapTaskNeedsAttention,
+  mapTaskVisible,
+  resolveMapDensity,
+  resolveMapFocus,
+  taskLineage,
+  type MapDetailsMode,
+  type MapEdgeRole,
+  type MapEdgeVisual,
+  type MapFocusTarget,
+  type MapFullscreenEscapeAction,
+  type MapLineageRole,
+  type TaskMapDensity,
+  type TaskMapDensityChoice,
+  type TaskMapFilter,
+} from '../src/web/taskMap';
+import { messageRows } from '../src/web/projectMessages';
+import {
+  buttonStylePolicy,
+  buttonWrapValid,
+  effectiveOverflowX,
+  requiredOverflowX,
+  scrollPaneHorizontalLocked,
+  sidePanelHeaderPolicy,
+  type ButtonLabelKind,
+  type HeaderControlKind,
+  type OverflowXPolicy,
+  type PointerKind,
+  type RadiusPolicy,
+  type ScrollPaneAxis,
+  type SidePanelKind,
+  type WrapPolicy,
+} from '../src/web/sideFollowUp';
+import {
+  canRouteWorkspaceAsk,
+  normalizeWorkspaceRouteKind,
+  workspaceAskRouteEffect,
+  workspaceAskButtonStatus,
+  workspaceAskCanSend,
+  workspaceAskCommitAllowed,
+  workspaceAskHasContent,
+  workspaceAskRunPolicy,
+  workspaceAskUploadsAllowed,
+  workspaceRouteEffectWakes,
+} from '../src/shared/workspaceAsk';
+import { decideWorkspaceAsk } from '../src/server/workspaceAsk';
+import { resolveWorkspaceRoute } from '../src/web/workspaceAsk';
+import {
+  extractMessageSpeech,
+  ttsBriefingRoute,
+  ttsCloudMaySend,
+  ttsInstallGate,
+  ttsInstallMayPublish,
+  ttsLocalExecRoute,
+  ttsLocalFailureKind,
+  ttsMayAutoPlay,
+  ttsPlaybackOnCapture,
+  ttsSegmentSpoken,
+  ttsCudaMemorySource,
+  ttsCudaPlatformSupported,
+  ttsResolveCudaWheelTag,
+  ttsSelectLocalBackend,
+  ttsWarmupShouldRun,
+} from '../src/shared/speechScript';
+import { TtsService } from '../src/server/tts';
+import {
   classifyTaskProgress,
   computeProjectProgress,
   projectAllowsComplete,
   projectProgressPhase,
   taskProgressDone,
 } from '../src/shared/projectProgress';
+import {
+  leadCanRun,
+  memberCanBeAssigned,
+  memberCanJoinNewTeam,
+  memberCanSpeak,
+  memberOverviewState,
+  memberStaysInOverview,
+} from '../src/shared/memberPause';
+import { compactionCacheStable, compactionRowShown } from '../src/shared/compaction';
+import { workspaceFileIndexable, workspaceIndexGranted, workspaceSqlAllowed } from '../src/server/workspaceIndex';
+import { compactionMayModify } from '../src/server/toolOutputCompact';
+import { proxyCallCountsSavings, proxyRequestAdmitted, proxyRouteEligible } from '../src/server/llmCostProxy';
+import { rowCountsInReportedSubtotal } from '../src/web/questionUsage';
+import { assistantReadiness } from '../src/web/clis';
+import { readyProviders } from '../src/web/templates';
 import { prepareProjectInputs, ProjectInputReaders } from '../src/server/projectInputs';
 import { StartClaims } from '../src/server/durableRuns';
-import { projectInputsRoot, protectedReads, agentProtectedReads, realPath, signInFolders } from '../src/server/protect';
+import { shouldRunWinSigning, validateWinSigningConfig } from '../scripts/sign-win';
+import { verifyWindowsInstaller } from '../desktop/src/update';
+import {
+  projectInputsRoot,
+  projectAskAttachmentsRoot,
+  protectedReads,
+  agentProtectedReads,
+  realPath,
+  signInFolders,
+  workspaceAskAttachmentsRoot,
+} from '../src/server/protect';
 import { CLAUDE_PROVIDER_SWITCHES, MODEL_KEY_VARS, ownKeyVars, type SignInProvider } from '../src/server/agentEnv';
 import { claudeAutoAllowsReadOnly, claudeEndpointEnv, claudeEndpointProcessEnv, claudeSandboxSettings } from '../src/server/agents/claude';
 import { antigravityApprovalRequest, antigravityPermissionDecision, antigravitySandboxEnabled } from '../src/server/agents/antigravity';
@@ -86,19 +220,38 @@ import {
 import { CUA_MIN_VERSION, CUA_VERSION } from '../src/server/computer/release';
 import { CLINE_EMPTY_ENV, clineHome, clineProbeEnv, prepareCline } from '../src/server/agents/cline';
 import { cuaOutdated, cuaPreviousFolder, findCua, previousCua } from '../src/server/computer/install';
+import { probeComputerEngine } from '../src/server/computer/cua';
 import { ComputerService } from '../src/server/computer/session';
+import { DesktopWsl } from '../src/server/desktopWsl';
+import { computerEngineState } from '../src/web/computer';
 import { Handovers } from '../src/server/browser/handover';
 import { installPortableArchive, publishPortableDirectory } from '../src/server/portableInstall';
-import { afterWslSetupCommand, migrationGate, rebootFailureOutcome, serverRuntime, wslActionFor, WSL_TRIES } from '../desktop/src/wsl';
+import {
+  afterWslSetupCommand,
+  migrationGate,
+  rebootFailureOutcome,
+  serverRuntime,
+  shouldRetryWslInstall,
+  wslActionFor,
+  wslDockerNeedsRestart,
+  WSL_TRIES,
+} from '../desktop/src/wsl';
+import { icoEncodingForSize, packagedIconsValid, trayIconPath, windowIconPath } from '../desktop/src/icons';
+import { planWindowsShortcutRepair, resolveWindowsShortcutIcon, shortcutIconSource, shortcutRepairAction } from '../desktop/src/lifecycle';
 import {
   canAdmitCustomAcp,
   customAcpClientRequestAllowed,
+  customAcpGatewayAllowed,
+  customAcpPermissionConfigSafe,
   customAcpPermissionOptionSafe,
   customAcpSandboxRequired,
+  customAcpToolProviderAllowed,
   evaluateCustomAcpVerdict,
   type CustomAcpProbeFacts,
 } from '../src/shared/customAcp';
-import { answerCustomAcpPermission } from '../src/server/agents/customAcp';
+import { answerCustomAcpPermission, pickCustomAcpPermissionConfig } from '../src/server/agents/customAcp';
+import { isGatewayFullAccessOnly, isGatewayOverHttp, isGatewaySandboxedMcp } from '../src/server/gateway';
+import { ToolLibrary } from '../src/server/tools';
 import {
   delimitedRecordEmitted,
   delimitedShowsSourceToggle,
@@ -107,9 +260,15 @@ import {
   type DelimitedView,
 } from '../src/web/delimited';
 import { copyableText } from '../src/web/files';
-import { previewAcceptsSelectMessage, previewShowsEditTab, previewShowsProblemsBar } from '../src/web/appPreview';
-import { projectPreviewOwner, projectPreviewRequestAllowed } from '../src/server/previewTarget';
-import type { CustomAcpAdmissionOutcome, CustomAcpVerdict, WslProblem, WslSetupAction } from '../src/shared/types';
+import {
+  hasFolderPreviewEntry,
+  previewAcceptsSelectMessage,
+  previewShowsEditTab,
+  previewShowsFolderButton,
+  previewShowsProblemsBar,
+} from '../src/web/appPreview';
+import { hasPreviewableFolderEntry, projectPreviewOwner, projectPreviewRequestAllowed } from '../src/server/previewTarget';
+import type { CustomAcpAdmissionOutcome, CustomAcpVerdict, ProviderStatus, WslProblem, WslSetupAction } from '../src/shared/types';
 import { beforeAll, afterAll, describe, expect, it, vi } from 'vitest';
 import { checkBendProofs, compileBendModules, findBendBinary } from '../scripts/bend-check';
 import { mayReviewAgain } from '../src/shared/review';
@@ -148,6 +307,9 @@ import {
   isAutonomousBudgetRun,
   isUnattendedRun,
   levelSettings,
+  mayAddAllowRule,
+  mayExplainApproval,
+  mayGrantBlockedFolder,
   memberInheritsConvAllowRules,
   memberPermissionOnConvChange,
   normalizeAutoTeamMemberPermission,
@@ -180,12 +342,16 @@ import {
   resolveRunEffort,
   inheritedEffort,
   isEffortAllowed,
+  type AppPreviewRequest,
   type ProviderModels,
 } from '../src/shared/types';
 import { providerRefusedAtPermission, plannerContext, memberAvailable, fitAgents } from '../src/server/planner';
-import { createApp, isLoopbackWebhookRequest } from '../src/server/app';
+import { allowedPhoneOrigin, createApp, isLoopbackWebhookRequest } from '../src/server/app';
+import { phoneAddressRoute, resolvePhoneAddress, servedUrl } from '../src/server/tailscale';
 import { ProviderService } from '../src/server/providers';
 import { AppPreviews, previewObserveAllowed } from '../src/server/appPreviews';
+import { previewForwardDecision } from '../src/server/previewRuntime';
+import { previewVerifyAllowed, previewVerifyProxyAllowed } from '../src/server/previewVerify';
 import { previewFrameError, previewFrameSelect, startsByItself } from '../src/web/appPreview';
 import { neverReviewed, nothingToReview, userMessages, userWords } from '../src/server/approvalReview';
 import {
@@ -205,7 +371,7 @@ import {
 import { Hub } from '../src/server/hub';
 import { ACCOUNT_DROPPED_ENV, AGENT_HOME_ENV, CREDENTIAL_ENV, SettingsStore, antigravityOtherSignIn } from '../src/server/settings';
 import { autoFixStep, blocking, compilePattern, isProtected, needsFix, sharePreCheckDecision } from '../src/shared/checks';
-import { memoryNeedsReview } from '../src/shared/memory';
+import { memoryNeedsReview, turnRecalledSources } from '../src/shared/memory';
 import {
   COOLDOWN_STEPS,
   nextCooldownStep,
@@ -221,9 +387,23 @@ import { LongTermMemory, applyTidy } from '../src/server/memory';
 import { endpointProblem } from '../src/server/push';
 import { retryDelayMs } from '../src/shared/tracking';
 import {
+  discoveryBarActionAllowed,
+  discoveryBarMode,
+  discoveryCanStartSynthesis,
+  discoveryClarifyAction,
+  discoveryIsCompleted,
+  discoveryShowsComposer,
+  discoveryShowsFollowUpRoute,
+  hasUserAnsweredDiscoveryLead,
+  projectClarificationBlocksPlan,
+  type DiscoveryMessageLike,
+} from '../src/shared/projectDiscovery';
+import { followUpSources } from '../src/shared/followUp';
+import {
   AlertTracker,
   alertFor,
   briefDialogShouldAutoStart,
+  briefDialogVisible,
   briefHeldPushValid,
   commandOnlyAlertKind,
   needsOf,
@@ -294,7 +474,10 @@ import {
   memberAvatarShown,
   memberProfileClickable,
   modalAnimationActive,
+  profileRegionScrollsY,
   resolveAvatarOutfit,
+  sharedMemberProfileLinked,
+  type ProfileRegion,
 } from '../src/shared/avatar';
 import { notesKept, Store } from '../src/server/store';
 import { openDatabase } from '../src/server/db';
@@ -322,16 +505,32 @@ import {
   withdrawnOnPass,
 } from '../src/server/taskGroups';
 import { asksAgain, handoffCardBlock, wakesAfter, wakesBefore } from '../src/server/handoffGaps';
-import { normalizeProjectStart, projectStartOptions } from '../src/web/taskGroups';
+import {
+  PROJECT_GOAL_FOLD_LINES,
+  adjustmentJumpAlign,
+  adjustmentJumpFollowsResize,
+  normalizeProjectStart,
+  pendingMessagesExpanded,
+  projectGoalExceedsLines,
+  projectGoalFolds,
+  projectGoalShowsToggle,
+  projectStartOptions,
+} from '../src/web/taskGroups';
 import { closesLoop, dependsGraph, dependsProblem } from '../src/shared/taskDepends';
 import { needsPlanOpening, planEditable } from '../src/server/projectPlan';
 import {
+  DEFAULT_ADJUSTMENT_TIMEOUT_MS,
+  MAX_ADJUSTMENT_TIMEOUT_MS,
   adjustmentEditable,
+  adjustmentReviewTimeoutMs,
   adjustmentTarget,
   canTargetAdjustmentMessage,
+  persistedAdjustmentRequest,
   quiescenceHasSignal,
   shouldTriggerQuiescenceReview,
 } from '../src/server/projectAdjustments';
+import { AdjustmentReviews } from '../src/server/adjustmentReviews';
+import { adjustmentCanRequest, adjustmentRestoredRequest } from '../src/web/adjustmentEdit';
 import {
   buildMeetingSummaryPrompt,
   isMeetingSummaryRequest,
@@ -355,7 +554,26 @@ import {
   type NeedsItem,
 } from '../src/web/focus';
 import { SEARCH_SECTION_ORDER, searchThreadBucket, searchThreadSections, type SearchThreadSectionKey } from '../src/web/sidebar';
-import { approvalDisplayMode, approvalNeedsAttention, approvalOutcome, isApprovalPending, segments, type Segment } from '../src/web/chat';
+import {
+  approvalDisplayMode,
+  approvalNeedsAttention,
+  approvalOutcome,
+  canDeleteFromChatMenu,
+  chatDeleteConfirmKind,
+  isApprovalPending,
+  segments,
+  type Segment,
+} from '../src/web/chat';
+import {
+  attentionHref,
+  badgeText,
+  defaultInboxTab,
+  inboxBellTone,
+  inboxCounts,
+  inboxShowsNotificationActions,
+  mobileMenuDotTone,
+  shouldMarkSuggestionsRead,
+} from '../src/web/inbox';
 import { decideApproval, decideLeadReviewNeeded, decideRoundContinue, type DecisionDeps } from '../src/server/decisionModel';
 import { recommendedDecisionPreset } from '../src/server/decisionSetup';
 import { validLabs } from '../src/server/validate';
@@ -391,6 +609,8 @@ import {
   type StopActor,
   type StopHoldEvent,
   attemptSession,
+  claimMatchesGeneration,
+  makeUpTimerStillClaimed,
   resumesAfterStep,
   signalAtRestart,
   signalFailsWithRun,
@@ -401,6 +621,9 @@ import {
   replacedRunStatus,
   timerIsDue,
   usageResetWakeAt,
+  askRetryAllowed,
+  backgroundResumeStep,
+  type BackgroundResumeStep,
   type PendingStep,
 } from '../src/shared/durable';
 import type { DurableRunPhase, DurableRunStatus, DurableSignalStatus, DurableTimerStatus } from '../src/shared/types';
@@ -470,6 +693,8 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
     ['OriginUserTaskWake', { taskWake: { byUser: true } }, false],
     ['OriginAgentTaskWake', { taskWake: { attempt: 1, of: 3 } }, false],
     ['OriginSuggested', { suggested: true }, false],
+    ['OriginCardAnswer', { cardAnswer: true }, false],
+    ['OriginUiReply', { uiReply: { messageId: 'm0', partId: 'p1', values: {} } }, false],
   ];
   let outDir: string;
   beforeAll(() => {
@@ -1738,10 +1963,11 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
     expect(source.match(/\bwakeRecipients\(conv, msg\)/g)).toHaveLength(1);
     // What goes out wakes the chats it names, whatever reply lets it go (`release_wakes`), as a review's release does.
     expect(source).toContain(
-      'const named = this.store.releaseSending(sending);\n    if (wake) this.wakeRecipients(conv, msg);\n    for (const id of named) if (id !== conv.id) this.wakeThread(id);',
+      "const named = this.store.releaseSending(sending);\n    const group = this.store.taskGroupOf(conv.id);\n    if (group) this.armReplyClocksForGroup(group.id);\n    if (wake) this.wakeRecipients(conv, msg);\n    for (const id of named) if (id !== conv.id) this.requestTaskWake(id, { kind: 'task-message' });",
     );
     expect(source).toContain('const released = this.store.releaseTaskMessages(groupId, from) > 0;');
-    expect(source).toContain('if ((released && thread.id !== from) || approved.includes(thread.id)) this.wakeThread(thread.id);');
+    expect(source).toContain("if (approved.includes(thread.id)) this.requestTaskWake(thread.id, { kind: 'approved' });");
+    expect(source).toContain("else if (released && thread.id !== from) this.requestTaskWake(thread.id, { kind: 'task-message' });");
     expect(source.match(/\bthis\.doneSending\(/g)).toHaveLength(4);
     expect(source).toContain(
       'sending = this.store.holdSending(conv.id);\n      const task = await this.takeTask(conv, msg, agent, true, 0, turnProvenance);',
@@ -1772,7 +1998,9 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
     }
     expect(stored).toContain('    });\n    // A reply that was sending ended with the server');
     expect(source.match(/= applyTaskOps\(/g)).toHaveLength(1);
-    expect(source).toContain('applyTaskOps(this.store, conv, agent, ops, Date.now(), known, msg.id, finished, provenance)');
+    expect(source).toMatch(
+      /applyTaskOps\(\s*this\.store,\s*conv,\s*agent,\s*ops,\s*Date\.now\(\),\s*known,\s*msg\.id,\s*finished,\s*provenance,\s*this\.settings\.limits\(\)\.projectMaxCards,?\s*\)/,
+    );
     expect(source).toContain('attempt(false, replyRepairPrompt(');
     // Each run of a reply takes its hand-off cards with the reply's run's unattended state, and blocks them through it alone.
     expect(source).toContain('const handoffRun = { automation: automationHandoff };');
@@ -1949,6 +2177,13 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
         agents: [{ id: 'a1', name: 'Lead', provider: 'claude', role: '' }],
         settings: { mode: 'roundtable', rounds: 1, maxHops: 4, permission: 'read-only', cwd: synthDir },
         messages: [
+          {
+            id: 'm0',
+            createdAt: 0,
+            status: 'done',
+            author: { kind: 'agent', agentId: 'a1' },
+            parts: [{ type: 'text', text: 'What is the scope?' }],
+          },
           {
             id: 'm1',
             createdAt: 1,
@@ -2842,6 +3077,18 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
                   });
                   store.moveToGroup(id, 'project');
                   const writer = `${id}-writer`;
+                  store.create({
+                    id: writer,
+                    title: 'Writer',
+                    createdAt: 1,
+                    updatedAt: 1,
+                    agents: [{ id: 'a', name: 'Alice', provider: 'claude', role: '' }],
+                    messages: [],
+                    agentState: {},
+                    worktrees: {},
+                    settings: { mode: 'relay', rounds: 1, maxHops: 1, permission: 'read-only', cwd: tmpdir() },
+                  });
+                  store.moveToGroup(writer, 'project');
                   const sending = orchMod.reply_sending!(asksBlocks, { $: stage }) as boolean;
                   // Each reply that sends holds its chat's messages (a parallel run's two members at once).
                   const holds = sending ? [store.holdSending(writer), ...(parallel ? [store.holdSending(writer)] : [])] : [];
@@ -3381,6 +3628,7 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
       schedule: { tag: 'SegAsk' },
       progress: { tag: 'SegNote' },
       memory: { tag: 'SegNote' },
+      'memory-recalled': { tag: 'SegActivity' },
       task: { tag: 'SegNote' },
       notice: { tag: 'SegNote' },
       job: { tag: 'SegNote' },
@@ -5177,7 +5425,7 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
       const hub = new Hub();
       const orch = new Orchestrator(store, hub, settings);
       const waitIdle = async (convId: string) => {
-        for (let i = 0; i < 200; i++) {
+        for (let i = 0; i < 1000; i++) {
           if (!orch.isRunning(convId)) return;
           await new Promise((r) => setTimeout(r, 10));
         }
@@ -6028,7 +6276,7 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
     const projects = await load('projects');
     const bools = [false, true] as const;
 
-    // 1. briefSaveAction vs Proj.brief_save_action (all 4 combinations)
+    // 1. briefSaveAction vs Proj.brief_save_action (all 8 combinations)
     const tagToAction = (v: unknown) => {
       const tag = (v as { $?: string })?.$;
       if (tag === 'BriefSavePlan') return 'plan';
@@ -6037,10 +6285,12 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
     };
     for (const hasExecutionTasks of bools) {
       for (const runFollowUp of bools) {
-        const bendVal = projects.brief_save_action!(hasExecutionTasks, runFollowUp);
-        const actual = briefSaveAction(hasExecutionTasks, runFollowUp);
-        expect(actual, JSON.stringify({ hasExecutionTasks, runFollowUp })).toBe(tagToAction(bendVal));
-        expect(actual === 'plan').toBe(projects.is_brief_save_plan!(bendVal));
+        for (const userAnsweredLead of bools) {
+          const bendVal = projects.brief_save_action!(hasExecutionTasks, runFollowUp, userAnsweredLead);
+          const actual = briefSaveAction(hasExecutionTasks, runFollowUp, userAnsweredLead);
+          expect(actual, JSON.stringify({ hasExecutionTasks, runFollowUp, userAnsweredLead })).toBe(tagToAction(bendVal));
+          expect(actual === 'plan').toBe(projects.is_brief_save_plan!(bendVal));
+        }
       }
     }
 
@@ -6114,10 +6364,293 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
     }
     for (const hasExisting of bools) {
       for (const openedFromLink of bools) {
-        expect(briefDialogShouldAutoStart(hasExisting, openedFromLink), JSON.stringify({ hasExisting, openedFromLink })).toBe(
-          projects.brief_synthesis_deep_link_autostarts!(hasExisting, openedFromLink),
-        );
+        for (const userAnsweredLead of bools) {
+          expect(
+            briefDialogShouldAutoStart(hasExisting, openedFromLink, userAnsweredLead),
+            JSON.stringify({ hasExisting, openedFromLink, userAnsweredLead }),
+          ).toBe(projects.brief_synthesis_deep_link_autostarts!(hasExisting, openedFromLink, userAnsweredLead));
+        }
       }
+    }
+    for (const [state, tag] of synthStates) {
+      expect(briefDialogVisible(state), JSON.stringify({ state })).toBe(projects.brief_dialog_visible!({ $: tag }));
+    }
+
+    // 4. Discovery clarification answer-before-plan & single-lead follow-up route vs Bend projects.bend
+    for (const isDiscovery of bools) {
+      for (const running of bools) {
+        for (const userAnsweredLead of bools) {
+          expect(
+            discoveryCanStartSynthesis(isDiscovery, running, userAnsweredLead),
+            JSON.stringify({ isDiscovery, running, userAnsweredLead }),
+          ).toBe(projects.discovery_can_start_synthesis!(isDiscovery, running, userAnsweredLead));
+        }
+      }
+    }
+    for (const isDiscovery of bools) {
+      for (const connected of bools) {
+        for (const running of bools) {
+          for (const userAnsweredLead of bools) {
+            for (const hasExistingSynthesis of bools) {
+              expect(
+                discoveryBarActionAllowed(isDiscovery, connected, running, userAnsweredLead, hasExistingSynthesis),
+                JSON.stringify({ isDiscovery, connected, running, userAnsweredLead, hasExistingSynthesis }),
+              ).toBe(projects.discovery_bar_action_allowed!(isDiscovery, connected, running, userAnsweredLead, hasExistingSynthesis));
+            }
+          }
+        }
+      }
+    }
+    for (const startClarify of bools) {
+      for (const hasExecTasks of bools) {
+        for (const hasDiscovery of bools) {
+          for (const anyDiscoveryAnswered of bools) {
+            expect(
+              projectClarificationBlocksPlan({ startClarify, hasExecTasks, hasDiscovery, anyDiscoveryAnswered }),
+              JSON.stringify({ startClarify, hasExecTasks, hasDiscovery, anyDiscoveryAnswered }),
+            ).toBe(projects.project_clarification_blocks_plan!(startClarify, hasExecTasks, hasDiscovery, anyDiscoveryAnswered));
+          }
+        }
+      }
+    }
+    const discKinds = ['DiscLeadDone', 'DiscLeadOther', 'DiscUserAnswer', 'DiscRelayOrEmpty', 'DiscSystem'] as const;
+    const msgOfKind = (kind: (typeof discKinds)[number]): DiscoveryMessageLike => {
+      switch (kind) {
+        case 'DiscLeadDone':
+          return { author: { kind: 'agent', agentId: 'a1' }, status: 'done', parts: [{ type: 'text', text: 'Q?' }] };
+        case 'DiscLeadOther':
+          return { author: { kind: 'agent', agentId: 'a1' }, status: 'error', parts: [{ type: 'text', text: 'err' }] };
+        case 'DiscUserAnswer':
+          return { author: { kind: 'user' }, status: 'done', parts: [{ type: 'text', text: 'Answer' }] };
+        case 'DiscRelayOrEmpty':
+          return {
+            author: { kind: 'user' },
+            status: 'done',
+            suggested: true,
+            openingSource: 'project',
+            parts: [{ type: 'text', text: 'Auto opening' }],
+          };
+        case 'DiscSystem':
+          return { author: { kind: 'system' }, status: 'done', parts: [{ type: 'text', text: 'Notice' }] };
+      }
+    };
+    const toBendList = (seq: readonly (typeof discKinds)[number][]): unknown =>
+      seq.reduceRight<unknown>((tail, k) => ({ $: 'Con', head: { $: k }, tail }), { $: 'Nil' });
+    const checkSeq = (seq: (typeof discKinds)[number][]) => {
+      expect(hasUserAnsweredDiscoveryLead(seq.map(msgOfKind)), seq.join(',')).toBe(projects.discovery_user_answered_lead!(toBendList(seq)));
+      if (seq.length < 4) {
+        for (const k of discKinds) checkSeq([...seq, k]);
+      }
+    };
+    checkSeq([]);
+
+    for (const isDiscovery of bools) {
+      for (const multiMember of bools) {
+        const expected = projects.discovery_shows_follow_up_route!(isDiscovery, multiMember);
+        expect(discoveryShowsFollowUpRoute(isDiscovery, multiMember ? 2 : 1), JSON.stringify({ isDiscovery, multiMember })).toBe(expected);
+        const agents: AgentConfig[] = multiMember
+          ? [
+              { id: 'a1', name: 'Lead', provider: 'claude', role: '' },
+              { id: 'a2', name: 'Helper', provider: 'codex', role: '' },
+            ]
+          : [{ id: 'a1', name: 'Lead', provider: 'claude', role: '' }];
+        const sources = followUpSources({
+          ...(isDiscovery ? { taskRole: 'discovery' as const } : {}),
+          agents,
+          messages: [
+            { id: 'u1', author: { kind: 'user' }, createdAt: 1, status: 'done', parts: [{ type: 'text', text: 'Hi' }] },
+            { id: 'r1', author: { kind: 'agent', agentId: 'a1' }, createdAt: 2, status: 'done', parts: [{ type: 'text', text: 'Reply' }] },
+          ],
+        });
+        expect(sources.length > 0, JSON.stringify({ isDiscovery, multiMember })).toBe(expected);
+      }
+    }
+
+    const synthPairs = [
+      [undefined, { $: 'DiscSynthNone' }],
+      ['synthesizing', { $: 'DiscSynthRunning' }],
+      ['ready', { $: 'DiscSynthReady' }],
+      ['failed', { $: 'DiscSynthFailed' }],
+    ] as const;
+    const planPairs = [
+      [undefined, { $: 'DiscPlanNone' }],
+      ['planning', { $: 'DiscPlanPlanning' }],
+      ['starting', { $: 'DiscPlanStarting' }],
+      ['proposed', { $: 'DiscPlanProposed' }],
+      ['failed', { $: 'DiscPlanFailed' }],
+    ] as const;
+    const modeTag: Record<string, string> = {
+      synthesizing: 'BarSynthesizing',
+      ready: 'BarReady',
+      failed: 'BarFailed',
+      'plan-planning': 'BarPlanPlanning',
+      'plan-starting': 'BarPlanStarting',
+      'plan-proposed': 'BarPlanProposed',
+      'with-tasks': 'BarWithTasks',
+      initial: 'BarInitial',
+    };
+    for (const [synthState, bendSynth] of synthPairs) {
+      for (const [planState, bendPlan] of planPairs) {
+        for (const hasExecutionTasks of bools) {
+          const tsMode = discoveryBarMode({ synthState, planState, hasExecutionTasks });
+          const bendMode = projects.discovery_bar_mode!(bendSynth, bendPlan, hasExecutionTasks) as { $: string };
+          expect(modeTag[tsMode], JSON.stringify({ synthState, planState, hasExecutionTasks })).toBe(bendMode.$);
+        }
+      }
+    }
+
+    // 4b. discovery_shows_composer and discovery_is_completed across all 2 x 8 x 2 = 32 combinations.
+    const modePairs = [
+      ['synthesizing', { $: 'BarSynthesizing' }],
+      ['ready', { $: 'BarReady' }],
+      ['failed', { $: 'BarFailed' }],
+      ['plan-planning', { $: 'BarPlanPlanning' }],
+      ['plan-starting', { $: 'BarPlanStarting' }],
+      ['plan-proposed', { $: 'BarPlanProposed' }],
+      ['with-tasks', { $: 'BarWithTasks' }],
+      ['initial', { $: 'BarInitial' }],
+    ] as const;
+    for (const isDiscovery of bools) {
+      for (const [tsMode, bendMode] of modePairs) {
+        for (const active of bools) {
+          expect(discoveryShowsComposer(isDiscovery, tsMode, active), JSON.stringify({ isDiscovery, tsMode, active })).toBe(
+            projects.discovery_shows_composer!(isDiscovery, bendMode, active),
+          );
+          expect(discoveryIsCompleted(isDiscovery, tsMode, active), JSON.stringify({ isDiscovery, tsMode, active })).toBe(
+            projects.discovery_is_completed!(isDiscovery, bendMode, active),
+          );
+        }
+      }
+    }
+
+    // 5. Runtime HTTP + Orchestrator cross-check for project_clarification_blocks_plan across all 16 combinations.
+    const gateDb = openDatabase(':memory:');
+    const gateDir = mkdtempSync(join(tmpdir(), 'relay-bend-clarify-gate-'));
+    try {
+      const store = new Store(gateDb);
+      const settings = new SettingsStore(gateDb);
+      const hub = new Hub();
+      const orch = new Orchestrator(store, hub, settings);
+      const app = createApp({ auth: null, store, settings, hub, orchestrator: orch, providers: new ProviderService(settings) });
+      const planSpy = vi.spyOn(orch.drafts, 'project').mockResolvedValue({
+        direction: 'Split cleanly',
+        threads: [{ title: 'Task A', purpose: 'Do A', message: 'Start A' }],
+        meta: { durationMs: 10 },
+      });
+      const headers = { Host: '127.0.0.1:8789', Origin: 'http://127.0.0.1:8789', 'Content-Type': 'application/json' };
+      let idx = 0;
+      for (const startClarify of bools) {
+        for (const hasExecTasks of bools) {
+          for (const hasDiscovery of bools) {
+            for (const anyDiscoveryAnswered of bools) {
+              if (!hasDiscovery && anyDiscoveryAnswered) continue;
+              const gid = `g-clarify-gate-${idx++}`;
+              store.createGroup({ id: gid, name: gid });
+              store.setTaskGroup(gid, true, 'Ship feature', 1, { start: startClarify ? 'clarify' : 'review' });
+              if (hasExecTasks) {
+                const execId = `${gid}-exec`;
+                store.create({
+                  id: execId,
+                  title: 'Exec task',
+                  createdAt: 1,
+                  updatedAt: 1,
+                  agents: [],
+                  settings: { mode: 'roundtable', rounds: 1, maxHops: 4, permission: 'read-only', cwd: gateDir },
+                  messages: [],
+                  agentState: {},
+                  worktrees: {},
+                });
+                store.moveToGroup(execId, gid);
+              }
+              if (hasDiscovery) {
+                const discId = `${gid}-disc`;
+                const msgs: ChatMessage[] = [
+                  {
+                    id: `${discId}-open`,
+                    createdAt: 1,
+                    status: 'done',
+                    author: { kind: 'user' },
+                    suggested: true,
+                    openingSource: 'project',
+                    parts: [{ type: 'text', text: 'Opening' }],
+                  },
+                  {
+                    id: `${discId}-lead`,
+                    createdAt: 2,
+                    status: 'done',
+                    author: { kind: 'agent', agentId: 'a1' },
+                    parts: [{ type: 'text', text: 'What are the constraints?' }],
+                  },
+                  ...(anyDiscoveryAnswered
+                    ? [
+                        {
+                          id: `${discId}-ans`,
+                          createdAt: 3,
+                          status: 'done' as const,
+                          author: { kind: 'user' as const },
+                          parts: [{ type: 'text' as const, text: 'Keep it local only.' }],
+                        },
+                      ]
+                    : []),
+                ];
+                store.create({
+                  id: discId,
+                  title: 'Clarify',
+                  createdAt: 1,
+                  updatedAt: 1,
+                  agents: [{ id: 'a1', name: 'Lead', provider: 'claude', role: '' }],
+                  settings: { mode: 'roundtable', rounds: 1, maxHops: 4, permission: 'read-only', cwd: gateDir },
+                  messages: msgs,
+                  agentState: {},
+                  worktrees: {},
+                  taskRole: 'discovery',
+                });
+                store.moveToGroup(discId, gid);
+                store.setTaskRole(discId, 'discovery');
+              }
+              const blocked = projects.project_clarification_blocks_plan!(startClarify, hasExecTasks, hasDiscovery, anyDiscoveryAnswered);
+              const boardRes = await app.request(`/api/groups/${gid}/task`, { headers: { Host: headers.Host } });
+              expect(boardRes.status).toBe(200);
+              const board = (await boardRes.json()) as { clarificationPending?: boolean };
+              expect(Boolean(board.clarificationPending), gid).toBe(blocked);
+
+              const callsBefore = planSpy.mock.calls.length;
+              const planRes = await app.request(`/api/groups/${gid}/task/plan`, {
+                method: 'POST',
+                headers,
+                body: JSON.stringify({ mode: 'review' }),
+              });
+              expect(planRes.status, gid).toBe(blocked ? 409 : 200);
+              if (blocked) {
+                expect(store.taskPlan(gid), gid).toBeUndefined();
+                expect(planSpy.mock.calls.length, gid).toBe(callsBefore);
+                const startRes = await app.request(`/api/groups/${gid}/task/plan/start`, {
+                  method: 'POST',
+                  headers,
+                  body: JSON.stringify({ threads: [{ title: 'Bypass', purpose: 'Bypass', message: 'Do it' }] }),
+                });
+                expect(startRes.status, gid).toBe(409);
+                const adjRes = await app.request(`/api/groups/${gid}/task/adjustments`, {
+                  method: 'POST',
+                  headers,
+                  body: JSON.stringify({ version: null, request: 'Bypass via adjustments', initial: true }),
+                });
+                expect(adjRes.status, gid).toBe(409);
+                const putStartRes = await app.request(`/api/groups/${gid}/task`, {
+                  method: 'PUT',
+                  headers,
+                  body: JSON.stringify({ task: true, start: 'review' }),
+                });
+                expect(putStartRes.status, gid).toBe(409);
+              }
+            }
+          }
+        }
+      }
+      orch.stopAll();
+    } finally {
+      gateDb.close();
+      rmSync(gateDir, { recursive: true, force: true });
     }
     // Ready brief notification is urgent (`NEEDS_KINDS`) and never deferred during quiet hours.
     const quietNow = new Date('2026-06-01T23:00:00Z').getTime();
@@ -6686,13 +7219,108 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
 
     for (const unattended of bools)
       for (const forcedReadOnly of bools)
-        for (const convPerm of perms)
-          for (const memPerm of [undefined, ...perms] as (Permission | undefined)[]) {
-            const tsAllow = allowRuleApplies(convPerm, memPerm, unattended, forcedReadOnly);
-            const bendAllow = perm.allow_rule_applies!(unattended, forcedReadOnly, toPerm(convPerm), toMemberPerm(memPerm));
-            expect(tsAllow, JSON.stringify({ unattended, forcedReadOnly, convPerm, memPerm })).toBe(bendAllow);
-            if (unattended || forcedReadOnly) expect(tsAllow).toBe(false);
-          }
+        for (const outsideSandbox of bools)
+          for (const convPerm of perms)
+            for (const memPerm of [undefined, ...perms] as (Permission | undefined)[]) {
+              const tsAllow = allowRuleApplies(convPerm, memPerm, unattended, forcedReadOnly, outsideSandbox);
+              const bendAllow = perm.allow_rule_applies!(
+                unattended,
+                forcedReadOnly,
+                outsideSandbox,
+                toPerm(convPerm),
+                toMemberPerm(memPerm),
+              );
+              expect(tsAllow, JSON.stringify({ unattended, forcedReadOnly, outsideSandbox, convPerm, memPerm })).toBe(bendAllow);
+              if (unattended || forcedReadOnly || outsideSandbox) expect(tsAllow).toBe(false);
+            }
+
+    for (const userClickedAlways of bools)
+      for (const wasAutoReviewed of bools)
+        for (const wasFlagged of bools)
+          for (const isOpaque of bools)
+            for (const outsideSandbox of bools)
+              for (const inheritsConvRules of bools) {
+                const tsAdd = mayAddAllowRule({
+                  userClickedAlways,
+                  wasAutoReviewed,
+                  wasFlagged,
+                  isOpaque,
+                  outsideSandbox,
+                  inheritsConvRules,
+                });
+                const bendAdd = perm.may_add_allow_rule!(
+                  userClickedAlways,
+                  wasAutoReviewed,
+                  wasFlagged,
+                  isOpaque,
+                  outsideSandbox,
+                  inheritsConvRules,
+                );
+                expect(
+                  tsAdd,
+                  JSON.stringify({ userClickedAlways, wasAutoReviewed, wasFlagged, isOpaque, outsideSandbox, inheritsConvRules }),
+                ).toBe(bendAdd);
+                if (outsideSandbox || wasFlagged || wasAutoReviewed || isOpaque || !inheritsConvRules) expect(tsAdd).toBe(false);
+              }
+
+    for (const isPending of bools)
+      for (const unattended of bools)
+        for (const hasDetails of bools) {
+          const tsExplain = mayExplainApproval({ isPending, unattended, hasDetails });
+          const bendExplain = perm.may_explain_approval!(isPending, unattended, hasDetails);
+          expect(tsExplain, JSON.stringify({ isPending, unattended, hasDetails })).toBe(bendExplain);
+          if (!isPending || unattended || !hasDetails) expect(tsExplain).toBe(false);
+        }
+
+    for (const outsideSandbox of bools)
+      for (const effectivePermission of perms)
+        for (const unattended of bools)
+          for (const forcedReadOnly of bools)
+            for (const isProjectFolder of bools)
+              for (const folderSafe of bools)
+                for (const underLimit of bools) {
+                  const tsGrant = mayGrantBlockedFolder({
+                    outsideSandbox,
+                    effectivePermission,
+                    unattended,
+                    forcedReadOnly,
+                    isProjectFolder,
+                    folderSafe,
+                    underLimit,
+                  });
+                  const bendGrant = perm.may_grant_blocked_folder!(
+                    outsideSandbox,
+                    toPerm(effectivePermission),
+                    unattended,
+                    forcedReadOnly,
+                    isProjectFolder,
+                    folderSafe,
+                    underLimit,
+                  );
+                  expect(
+                    tsGrant,
+                    JSON.stringify({
+                      outsideSandbox,
+                      effectivePermission,
+                      unattended,
+                      forcedReadOnly,
+                      isProjectFolder,
+                      folderSafe,
+                      underLimit,
+                    }),
+                  ).toBe(bendGrant);
+                  if (
+                    !outsideSandbox ||
+                    effectivePermission !== 'edit' ||
+                    unattended ||
+                    forcedReadOnly ||
+                    isProjectFolder ||
+                    !folderSafe ||
+                    !underLimit
+                  ) {
+                    expect(tsGrant).toBe(false);
+                  }
+                }
 
     // 2. budget_auth.bend: scope_exceeded_metrics (including unmeteredTurns when cost=0 and tokens=0)
     for (const hasLimit of bools)
@@ -7716,6 +8344,112 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
         expect(denyAns.outcome.outcome).toBe('cancelled');
       }
     }
+
+    // 6. Exhaustive check of `customAcpPermissionConfigSafe()` & `pickCustomAcpPermissionConfig()` against Bend.
+    const cfgKinds: Array<[string, string | undefined, string]> = [
+      ['default', 'Ask', 'PermCfgAsk'],
+      ['auto', 'Auto', 'PermCfgAuto'],
+      ['auto', 'Auto (default)', 'PermCfgAuto'],
+      ['acceptEdits', 'Accept edits', 'PermCfgAuto'],
+      ['bypassPermissions', 'Full access', 'PermCfgBypass'],
+      ['dontAsk', "Don't ask", 'PermCfgBypass'],
+      ['never-ask', 'Never ask', 'PermCfgBypass'],
+      ['custom-mode', 'Custom', 'PermCfgOther'],
+    ];
+    for (const [perm, permTag] of perms) {
+      for (const [val, label, cfgTag] of cfgKinds) {
+        const tsSafe = customAcpPermissionConfigSafe(perm, val, label);
+        const bendSafe = Boolean(customAcp.custom_acp_permission_config_safe!({ $: permTag }, { $: cfgTag }));
+        expect(tsSafe, `${perm} + ${val}`).toBe(bendSafe);
+      }
+      const picked = pickCustomAcpPermissionConfig(perm, [
+        {
+          id: 'permissionMode',
+          category: '_permission',
+          currentValue: 'auto',
+          options: [
+            { value: 'auto', name: 'Auto' },
+            { value: 'bypassPermissions', name: 'Full access' },
+            { value: 'default', name: 'Ask' },
+          ],
+        },
+      ]);
+      expect(picked?.value).toBe(perm === 'full' ? 'bypassPermissions' : 'default');
+    }
+
+    // 7. Exhaustive check of `customAcpToolProviderAllowed()` & real `ToolLibrary` against `custom_acp_tool_provider_allowed`.
+    const provKinds: Array<[string, string]> = [
+      ['claude', 'ToolProvBuiltin'],
+      ['acp:my-cli', 'ToolProvCustomAcp'],
+      ['acp:BAD!', 'ToolProvInvalid'],
+      ['unknown-provider', 'ToolProvInvalid'],
+    ];
+    for (const [provider, provTag] of provKinds) {
+      for (const configured of [false, true]) {
+        const configuredIds = configured ? new Set(['my-cli']) : new Set<string>();
+        const tsAllowed = customAcpToolProviderAllowed(provider, configuredIds);
+        const bendAllowed = Boolean(customAcp.custom_acp_tool_provider_allowed!({ $: provTag }, configured));
+        expect(tsAllowed, `${provider} configured=${configured}`).toBe(bendAllowed);
+      }
+    }
+
+    // 8. Exhaustive check of `custom_acp_grant_retained` driven against real `ToolLibrary` + `pruneProvider()`.
+    for (const hadGrant of [false, true]) {
+      for (const stillConfigured of [false, true]) {
+        for (const pruned of [false, true]) {
+          const db = openDatabase(':memory:');
+          try {
+            let activeCustom: Array<`acp:${string}`> = ['acp:my-cli'];
+            const lib = new ToolLibrary(db, undefined, undefined, () => activeCustom);
+            lib.saveServer('srv', {
+              transport: 'http',
+              url: 'https://example.com/mcp',
+              providers: hadGrant ? ['claude', 'acp:my-cli'] : ['claude'],
+            });
+            lib.update({
+              relayTools: { browser: hadGrant ? ['claude', 'acp:my-cli'] : ['claude'] },
+              memory: { 'acp:my-cli': hadGrant ? 'Custom note' : '' },
+            });
+            if (pruned) lib.pruneProvider('acp:my-cli');
+            if (!stillConfigured) activeCustom = [];
+            const agentTools = lib.forAgent({ provider: 'acp:my-cli' });
+            const hasMcp = agentTools.mcpServers.some((s) => s.name === 'srv');
+            const hasRelay = agentTools.relayGroups.includes('browser');
+            const hasCustomMem = Boolean(agentTools.memory?.includes('Custom note'));
+            const bendRetained = Boolean(customAcp.custom_acp_grant_retained!(hadGrant, stillConfigured, pruned));
+            expect(hasMcp, `mcp grant=${hadGrant} cfg=${stillConfigured} pruned=${pruned}`).toBe(bendRetained);
+            expect(hasRelay, `relay grant=${hadGrant} cfg=${stillConfigured} pruned=${pruned}`).toBe(bendRetained);
+            expect(hasCustomMem, `mem grant=${hadGrant} cfg=${stillConfigured} pruned=${pruned}`).toBe(bendRetained);
+            // Also verify re-adding the same slug after pruning never resurrects old grants.
+            if (pruned && !stillConfigured) {
+              activeCustom = ['acp:my-cli'];
+              const afterReadd = lib.forAgent({ provider: 'acp:my-cli' });
+              expect(afterReadd.mcpServers).toEqual([]);
+              expect(afterReadd.relayGroups).toEqual([]);
+              expect(afterReadd.memory).toBeUndefined();
+            }
+          } finally {
+            db.close();
+          }
+        }
+      }
+    }
+
+    // 9. Exhaustive 12-case check of `customAcpGatewayAllowed()` & real `gateway.ts` predicates against `custom_acp_gateway_allowed`.
+    expect(isGatewayOverHttp('acp:my-cli')).toBe(false);
+    expect(isGatewaySandboxedMcp('acp:my-cli')).toBe(true);
+    expect(isGatewayFullAccessOnly('acp:my-cli')).toBe(true);
+    for (const [perm, permTag] of perms) {
+      for (const gwAvail of [false, true]) {
+        for (const granted of [false, true]) {
+          const tsAllowed = customAcpGatewayAllowed(perm, gwAvail, granted);
+          const runtimeAllowed = gwAvail && granted && (perm === 'full' || !isGatewayFullAccessOnly('acp:my-cli'));
+          const bendAllowed = Boolean(customAcp.custom_acp_gateway_allowed!({ $: permTag }, gwAvail, granted));
+          expect(tsAllowed, `${perm} gw=${gwAvail} granted=${granted}`).toBe(bendAllowed);
+          expect(runtimeAllowed, `runtime ${perm} gw=${gwAvail} granted=${granted}`).toBe(bendAllowed);
+        }
+      }
+    }
   });
 
   it('cross-checks Bend CSV/TSV preview state machine, truncation, copy rules and project-board preview gate against real TS code', async () => {
@@ -8491,6 +9225,3347 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
       const tsClass =
         out === 'lead' ? 'OutfitLead' : out === 'default' ? 'OutfitDefault' : tc.expectedOutfit ? 'OutfitMatched' : 'OutfitRoleFallback';
       expect(tsClass).toBe(bendClass);
+    }
+
+    // 5. Shared-page member profile clickability (`sharedMemberProfileLinked`) vs `shared_member_profile_linked`.
+    for (const enabled of [false, true]) {
+      for (const hasProfile of [false, true]) {
+        for (const insideLink of [false, true]) {
+          expect(sharedMemberProfileLinked(enabled, hasProfile, insideLink)).toBe(
+            avatars.shared_member_profile_linked!(enabled, hasProfile, insideLink),
+          );
+        }
+      }
+    }
+
+    // 6. Profile modal scroll region (`profileRegionScrollsY`) vs `profile_region_scrolls_y`, anchored to real CSS.
+    const regionCases: Array<[ProfileRegion, string]> = [
+      ['header', 'RegionHeader'],
+      ['stage', 'RegionStage'],
+      ['meta', 'RegionMeta'],
+      ['role-heading', 'RegionRoleHeading'],
+      ['role-body', 'RegionRoleBody'],
+    ];
+    for (const [region, bendCtor] of regionCases) {
+      expect(profileRegionScrollsY(region)).toBe(avatars.profile_region_scrolls_y!({ $: bendCtor }));
+    }
+    const dialogsCss = readFileSync(join(process.cwd(), 'src/web/dialogs.css'), 'utf8');
+    const stylesCss = readFileSync(join(process.cwd(), 'src/web/styles.css'), 'utf8');
+    const memberAvatarSrc = readFileSync(join(process.cwd(), 'src/web/components/MemberAvatar.tsx'), 'utf8');
+    const shareSrc = readFileSync(join(process.cwd(), 'src/web/share.ts'), 'utf8');
+    expect(dialogsCss).toMatch(/\.member-profile-dialog\s+\.relay-dialog-body\s*\{[^}]*overflow:\s*hidden/);
+    expect(stylesCss).toMatch(/\.member-profile-stage\s*\{[^}]*flex:\s*none/);
+    expect(stylesCss).toMatch(/\.member-profile-meta\s*\{[^}]*flex:\s*none/);
+    expect(stylesCss).toMatch(/\.member-profile-role\s*\{[^}]*min-height:\s*0[^}]*overflow:\s*hidden/);
+    expect(stylesCss).toMatch(/\.member-profile-role\s+h3\s*\{[^}]*flex:\s*none/);
+    expect(stylesCss).toMatch(/\.member-profile-role-body\s*\{[^}]*overflow-y:\s*auto/);
+    expect(memberAvatarSrc).toContain('className="member-profile-role-body"');
+    expect(shareSrc).toContain('class="member-profile-role-body"');
+  });
+
+  it('cross-checks member pause invariants against bend/member_pause.bend', async () => {
+    const mp = await load('member_pause');
+
+    // 1. Exhaustive truth-table cross-check across all 6 Bend functions vs src/shared/memberPause.ts.
+    for (const installed of [false, true]) {
+      for (const tooOld of [false, true]) {
+        for (const usable of [false, true]) {
+          for (const paused of [false, true]) {
+            const input = { installed, tooOld, usable, paused };
+            expect(memberCanJoinNewTeam(input)).toBe(mp.member_can_join_new_team!(installed, tooOld, usable, paused));
+
+            const bendOverview = (mp.member_overview_state!(installed, tooOld, usable, paused) as { $: string }).$;
+            const tsOverview = memberOverviewState(input);
+            const expectedTag = tsOverview === 'paused' ? 'OverviewPaused' : tsOverview === 'ready' ? 'OverviewReady' : 'OverviewNotReady';
+            expect(expectedTag).toBe(bendOverview);
+
+            // Real client helpers: assistantReadiness & readyProviders agree with Bend.
+            const status: ProviderStatus = {
+              provider: 'claude',
+              bin: 'claude',
+              installed,
+              tooOld: tooOld ? '1.0.0' : undefined,
+              auth: { loggedIn: usable },
+              usingStoredApiKey: false,
+              accounts: [{ id: '', label: '', auth: { loggedIn: usable }, usingStoredApiKey: false }],
+              ...(paused ? { paused: true } : {}),
+            };
+            const readiness = assistantReadiness(status, undefined);
+            expect(readiness.kind === 'ready').toBe(mp.member_can_join_new_team!(installed, tooOld, usable, paused));
+            if (paused) expect(readiness.kind).toBe('paused');
+            expect((readyProviders([status]) ?? []).includes('claude')).toBe(
+              mp.member_can_join_new_team!(installed, tooOld, usable, paused),
+            );
+          }
+        }
+      }
+    }
+
+    for (const paused of [false, true]) {
+      expect(memberCanSpeak(paused)).toBe(mp.member_can_speak!(paused));
+      for (const available of [false, true]) {
+        expect(leadCanRun({ available, paused })).toBe(mp.lead_can_run!(available, paused));
+      }
+      for (const already of [false, true]) {
+        expect(memberCanBeAssigned({ paused, alreadyOnSameProvider: already })).toBe(mp.member_can_be_assigned!(paused, already));
+      }
+      for (const ready of [false, true]) {
+        expect(memberStaysInOverview({ ready, paused })).toBe(mp.member_stays_in_overview!(ready, paused));
+      }
+    }
+
+    // 2. Real server plannerContext & SettingsStore agree with Bend's member_can_join_new_team.
+    const dir = mkdtempSync(join(tmpdir(), 'relay-bend-member-pause-'));
+    try {
+      const db = openDatabase(join(dir, 'relay.db'));
+      try {
+        const s = new SettingsStore(db);
+        expect(s.isProviderPaused('claude')).toBe(false);
+        s.update('claude', { paused: true });
+        expect(s.isProviderPaused('claude')).toBe(true);
+        const statuses: ProviderStatus[] = [
+          {
+            provider: 'claude',
+            bin: 'claude',
+            installed: true,
+            auth: { loggedIn: true },
+            usingStoredApiKey: false,
+            accounts: [{ id: '', label: '', auth: { loggedIn: true }, usingStoredApiKey: false }],
+            paused: true,
+          },
+          {
+            provider: 'codex',
+            bin: 'codex',
+            installed: true,
+            auth: { loggedIn: true },
+            usingStoredApiKey: false,
+            accounts: [{ id: '', label: '', auth: { loggedIn: true }, usingStoredApiKey: false }],
+          },
+        ];
+        // adoptFirstLead skips paused claude and adopts codex.
+        s.adoptFirstLead(statuses);
+        expect(s.lead.provider).toBe('codex');
+
+        const emptyMemory = Object.fromEntries(
+          ['all', 'claude', 'codex', 'grok', 'antigravity', 'copilot', 'muse', 'opencode', 'goose', 'cline', 'openhands', 'pi'].map((k) => [
+            k,
+            '',
+          ]),
+        ) as Record<import('../src/shared/types').MemoryScope, string>;
+        const ctx = await plannerContext({
+          statuses: async () => statuses,
+          catalog: async () => [],
+          presets: () => [],
+          library: () => ({ mcpServers: [], skills: [], memory: emptyMemory }),
+          native: async () => ({ agents: [], builtinTools: [], mcpServers: [], plugins: [], skills: [] }),
+        });
+        expect(ctx.available.includes('claude')).toBe(mp.member_can_join_new_team!(true, false, true, true));
+        expect(ctx.available.includes('codex')).toBe(mp.member_can_join_new_team!(true, false, true, false));
+        expect(ctx.paused).toEqual(['claude']);
+      } finally {
+        db.close();
+      }
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('checks folder_entry_qualifies, preview_shows_folder_button, project_goal_folds, and project_goal_shows_toggle', async () => {
+    const sec = await load('security');
+    const proj = await load('projects');
+    const bools = [false, true] as const;
+
+    // 1. Exhaustive cross-check of `previewShowsFolderButton()` vs `preview_shows_folder_button`.
+    for (const hasPreview of bools) {
+      for (const folderPreviewable of bools) {
+        expect(previewShowsFolderButton(hasPreview, folderPreviewable)).toBe(
+          Boolean(sec.preview_shows_folder_button!(hasPreview, folderPreviewable)),
+        );
+      }
+    }
+
+    // 2. Exhaustive cross-check of `folder_entry_qualifies` against real `hasFolderPreviewEntry()` and
+    //    real filesystem `hasPreviewableFolderEntry()`.
+    const entryCases: readonly { tag: string; name: string }[] = [
+      { tag: 'EntryCompose', name: 'compose.yaml' },
+      { tag: 'EntryDockerfile', name: 'Dockerfile' },
+      { tag: 'EntryPackageJson', name: 'package.json' },
+      { tag: 'EntryIndexHtml', name: 'index.html' },
+      { tag: 'EntryOtherHtml', name: 'about.html' },
+      { tag: 'EntryOther', name: 'main.go' },
+    ];
+    const tmp = realpathSync(mkdtempSync(join(tmpdir(), 'relay-bend-folder-preview-')));
+    try {
+      const targetFile = join(tmp, 'link-target.txt');
+      writeFileSync(targetFile, 'target');
+      let caseIdx = 0;
+      for (const { tag, name } of entryCases) {
+        for (const isFile of bools) {
+          for (const isSymlink of bools) {
+            for (const pathSafe of bools) {
+              const bendExpected = Boolean(sec.folder_entry_qualifies!({ $: tag }, isFile, isSymlink, pathSafe));
+              // Pure client-side entry filter (when pathSafe is true).
+              if (pathSafe) {
+                const entry = { name, kind: isFile ? ('file' as const) : ('dir' as const), ...(isSymlink ? { link: true } : {}) };
+                expect(hasFolderPreviewEntry([entry])).toBe(bendExpected);
+              }
+              // Real filesystem server check (`hasPreviewableFolderEntry`).
+              const sub = `case-${++caseIdx}`;
+              const dirPath = join(tmp, sub);
+              mkdirSync(dirPath);
+              const entryPath = join(dirPath, name);
+              if (isSymlink) {
+                if (isFile) symlinkSync(targetFile, entryPath);
+                else {
+                  const realSub = join(tmp, `dir-target-${caseIdx}`);
+                  mkdirSync(realSub);
+                  symlinkSync(realSub, entryPath, process.platform === 'win32' ? 'junction' : 'dir');
+                }
+              } else if (isFile) {
+                writeFileSync(entryPath, 'x');
+              } else {
+                mkdirSync(entryPath);
+              }
+              const isPrivate = pathSafe ? () => false : (p: string) => p === entryPath;
+              expect(hasPreviewableFolderEntry(tmp, sub, isPrivate)).toBe(bendExpected);
+            }
+          }
+        }
+      }
+    } finally {
+      rmSync(tmp, { recursive: true, force: true });
+    }
+
+    // 3. Exhaustive cross-check of `projectGoalFolds()` and `projectGoalShowsToggle()` vs `bend/projects.bend`.
+    expect(PROJECT_GOAL_FOLD_LINES).toBe(5);
+    for (const hasGoal of bools) {
+      for (const exceedsLines of bools) {
+        const lineHeight = 26;
+        const measuredHeight = exceedsLines ? lineHeight * 6 : lineHeight * 5;
+        const measuredExceeds = projectGoalExceedsLines(measuredHeight, lineHeight, PROJECT_GOAL_FOLD_LINES);
+        expect(measuredExceeds).toBe(exceedsLines);
+        expect(projectGoalShowsToggle(hasGoal, measuredExceeds)).toBe(Boolean(proj.project_goal_shows_toggle!(hasGoal, exceedsLines)));
+        for (const opened of bools) {
+          const folded = projectGoalFolds(hasGoal, measuredExceeds, opened);
+          expect(folded).toBe(Boolean(proj.project_goal_folds!(hasGoal, exceedsLines, opened)));
+          // Invariant: a folded goal always exposes its toggle.
+          if (folded) expect(projectGoalShowsToggle(hasGoal, measuredExceeds)).toBe(true);
+        }
+      }
+    }
+  });
+
+  it('cross-checks security and concurrency audit invariants (card/UI approval origin, wake cap, timer claims, ACP empty execute, sendOut)', async () => {
+    const permMod = await load('permissions');
+    const orchMod = await load('orchestrator');
+    const projMod = await load('projects');
+    const autoMod = await load('automations');
+    const durMod = await load('durable');
+    const acpMod = await load('custom_acp');
+    const bools = [false, true];
+    const list = (items: { $: string }[]): unknown => items.reduceRight<unknown>((tail, head) => ({ $: 'Con', head, tail }), { $: 'Nil' });
+
+    // 1. SEC-09: cardAnswer and uiReply are user-initiated (byUser=true) yet NEVER authorize Approve-for-me.
+    for (const [tag, extra] of [
+      ['OriginCardAnswer', { cardAnswer: true as const }],
+      ['OriginUiReply', { uiReply: { messageId: 'm0', partId: 'p1', values: {} } }],
+    ] as const) {
+      const msg = mkUser(extra);
+      expect(userMessages([msg])).toHaveLength(0);
+      expect(permMod.is_user_message_for_approval!({ $: tag })).toBe(false);
+      expect(orchMod.is_by_user!({ $: tag })).toBe(true);
+      expect(orchMod.goes_on_after_hand_back!({ $: tag })).toBe(true);
+    }
+
+    // 2. M3 MC-5: scheduled/webhook and suggested messages never reset wakesInARow (while jobWakesInARow breaks on them).
+    const mixedTs: ChatMessage[] = [
+      mkUser({ taskWake: { attempt: 1, of: 3 } }),
+      mkUser({ scheduled: true }),
+      mkUser({ taskWake: { attempt: 2, of: 3 } }),
+      mkUser({ suggested: true }),
+      mkUser({ taskWake: { attempt: 3, of: 3 } }),
+    ];
+    const mixedBend = list([
+      { $: 'MsgAgentTaskWake' },
+      { $: 'MsgSuggested' },
+      { $: 'MsgAgentTaskWake' },
+      { $: 'MsgScheduled' },
+      { $: 'MsgAgentTaskWake' },
+    ]);
+    expect(wakesInARow(mixedTs)).toBe(3);
+    expect(projMod.wakes_in_a_row!(mixedBend)).toBe(3);
+    expect(jobWakesInARow([mkUser({ eventSource: 'job' }), mkUser({ scheduled: true })])).toBe(0);
+    expect(autoMod.job_wakes_in_a_row!(list([{ $: 'MsgScheduled' }, { $: 'MsgJobWake' }]))).toBe(0);
+
+    // 3. M2 MC-2 / M2 MC-1: makeUpTimerStillClaimed & claimMatchesGeneration match Bend model across all statuses.
+    const statusMap: [DurableTimerStatus, string][] = [
+      ['pending', 'TimerPending'],
+      ['claimed', 'TimerClaimed'],
+      ['fired', 'TimerFired'],
+      ['cancelled', 'TimerCancelled'],
+    ];
+    for (const [tsStatus, bendTag] of statusMap) {
+      for (const genMatches of bools) {
+        const actualGen = genMatches ? 4 : 5;
+        const tsAllowed = makeUpTimerStillClaimed(tsStatus) && claimMatchesGeneration(tsStatus, 4, actualGen);
+        const bendAllowed = durMod.make_up_timer_still_claimed!({ $: bendTag }, genMatches);
+        expect(tsAllowed, JSON.stringify({ tsStatus, genMatches })).toBe(bendAllowed);
+      }
+    }
+
+    // 4. SEC-103: edit-mode execute with empty command or publish command never auto-allows.
+    for (const hasCommand of bools) {
+      for (const isPublish of bools) {
+        const cmd = !hasCommand ? undefined : isPublish ? 'git push origin main' : 'npm test';
+        const decision = acpPermissionDecision('edit', { kind: 'execute', title: 'Bash', ...(cmd ? { command: cmd } : {}) }, 'Custom');
+        const bendAllowed = acpMod.custom_acp_edit_execute_allowed!(hasCommand, isPublish);
+        expect(decision.allow, JSON.stringify({ hasCommand, isPublish })).toBe(bendAllowed);
+      }
+    }
+
+    // 5. M3 MC-4 & M3 MC-2: send_out_delivers and send_out_checks_cycle cross-checked against real Store.
+    const dir = mkdtempSync(join(tmpdir(), 'relay-bend-sendout-'));
+    try {
+      const db = openDatabase(join(dir, 'relay.db'));
+      try {
+        const store = new Store(db);
+        store.createGroup({ id: 'proj', name: 'Proj', task: { goal: 'Ship', review: 'manual', since: 1 } });
+        store.createGroup({ id: 'other', name: 'Other' });
+        let n = 0;
+        for (const deleted of bools) {
+          for (const sameGroup of bools) {
+            for (const stillSending of bools) {
+              const fromId = `from-${n}`;
+              const toId = `to-${n}`;
+              n++;
+              for (const cid of [fromId, toId]) {
+                store.create({
+                  id: cid,
+                  title: cid,
+                  createdAt: 1,
+                  updatedAt: 1,
+                  agents: [{ id: 'a', name: 'Alice', provider: 'claude', role: '' }],
+                  messages: [],
+                  agentState: {},
+                  worktrees: {},
+                  settings: { mode: 'relay', rounds: 1, maxHops: 1, permission: 'read-only', cwd: dir },
+                });
+                store.moveToGroup(cid, 'proj');
+              }
+              const hold = stillSending ? store.holdSending(fromId) : undefined;
+              store.addTaskMessage('proj', {
+                from: { threadId: fromId, title: fromId, name: 'Alice' },
+                to: { threadId: toId, title: toId },
+                text: `msg-${n}`,
+                held: true,
+              });
+              if (deleted) store.delete(fromId);
+              else if (!sameGroup) store.moveToGroup(fromId, 'other');
+              store.releaseTaskMessages('proj', fromId);
+              const readable = store.taskMessagesFor('proj', toId, 0, 50).messages.some((m) => m.text === `msg-${n}`);
+              expect(readable, JSON.stringify({ deleted, sameGroup, stillSending })).toBe(
+                projMod.send_out_delivers!(deleted, sameGroup, stillSending),
+              );
+              if (hold) store.releaseSending(hold);
+            }
+          }
+        }
+        // Cross-check M3 MC-2: releasing a HELD_REVIEW expect-reply into HELD_SENDING vs HoldNone runs cycle detection.
+        for (const stillSending of bools) {
+          const a = `cyc-a-${stillSending}`;
+          const b = `cyc-b-${stillSending}`;
+          for (const cid of [a, b]) {
+            store.create({
+              id: cid,
+              title: cid,
+              createdAt: 1,
+              updatedAt: 1,
+              agents: [{ id: 'a', name: 'Alice', provider: 'claude', role: '' }],
+              messages: [],
+              agentState: {},
+              worktrees: {},
+              settings: { mode: 'relay', rounds: 1, maxHops: 1, permission: 'read-only', cwd: dir },
+            });
+            store.moveToGroup(cid, 'proj');
+          }
+          store.addTaskMessage('proj', {
+            from: { threadId: b, title: b, name: 'Bob' },
+            to: { threadId: a, title: a },
+            text: 'wait-a',
+            expectReply: true,
+          });
+          const holdA = stillSending ? store.holdSending(a) : undefined;
+          store.addTaskMessage('proj', {
+            from: { threadId: a, title: a, name: 'Alice' },
+            to: { threadId: b, title: b },
+            text: 'wait-b',
+            expectReply: true,
+            held: true,
+          });
+          store.releaseTaskMessages('proj', a);
+          const sent = store.taskMessages('proj', 'all').find((m) => m.from?.threadId === a && m.to?.threadId === b);
+          const holdTag = stillSending ? 'HoldSending' : 'HoldNone';
+          expect(Boolean(sent?.replyCycle), holdTag).toBe(projMod.send_out_checks_cycle!(true, false, { $: holdTag }));
+          if (holdA) store.releaseSending(holdA);
+        }
+      } finally {
+        db.close();
+      }
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('cross-checks cost optimization (workspace_index & LLM cost proxy) against bend/cost_optimization.bend', async () => {
+    const co = await load('cost_optimization');
+
+    for (const enabled of [false, true]) {
+      for (const fileCountMeetsMin of [false, true]) {
+        for (const hasGateway of [false, true]) {
+          expect(workspaceIndexGranted({ enabled, fileCountMeetsMin, hasGateway })).toBe(
+            co.workspace_index_granted!(enabled, fileCountMeetsMin, hasGateway),
+          );
+        }
+      }
+    }
+
+    for (const isSymlink of [false, true]) {
+      for (const isSensitive of [false, true]) {
+        for (const inSkipDir of [false, true]) {
+          for (const withinSize of [false, true]) {
+            for (const protectedPath of [false, true]) {
+              expect(workspaceFileIndexable({ isSymlink, isSensitive, inSkipDir, withinSize, protectedPath })).toBe(
+                co.workspace_file_indexable!(isSymlink, isSensitive, inSkipDir, withinSize, protectedPath),
+              );
+            }
+          }
+        }
+      }
+    }
+
+    for (const startsSelectOrWith of [false, true]) {
+      for (const singleStatement of [false, true]) {
+        for (const hasWriteKeyword of [false, true]) {
+          for (const withinLength of [false, true]) {
+            expect(workspaceSqlAllowed({ startsSelectOrWith, singleStatement, hasWriteKeyword, withinLength })).toBe(
+              co.workspace_sql_allowed!(startsSelectOrWith, singleStatement, hasWriteKeyword, withinLength),
+            );
+          }
+        }
+      }
+    }
+
+    for (const levelOff of [false, true]) {
+      for (const isError of [false, true]) {
+        for (const alreadyPatched of [false, true]) {
+          for (const meetsMinChars of [false, true]) {
+            expect(compactionMayModify({ levelOff, isError, alreadyPatched, meetsMinChars })).toBe(
+              co.compaction_may_modify!(levelOff, isError, alreadyPatched, meetsMinChars),
+            );
+          }
+        }
+      }
+    }
+
+    for (const loopbackHost of [false, true]) {
+      for (const hasOrigin of [false, true]) {
+        for (const knownRoute of [false, true]) {
+          expect(proxyRequestAdmitted({ loopbackHost, hasOrigin, knownRoute })).toBe(
+            co.proxy_request_admitted!(loopbackHost, hasOrigin, knownRoute),
+          );
+        }
+      }
+    }
+
+    for (const proxyReady of [false, true]) {
+      for (const isCustomEndpoint of [false, true]) {
+        for (const isSupportedFirstParty of [false, true]) {
+          for (const isOpenApiBackend of [false, true]) {
+            expect(proxyRouteEligible({ proxyReady, isCustomEndpoint, isSupportedFirstParty, isOpenApiBackend })).toBe(
+              co.proxy_route_eligible!(proxyReady, isCustomEndpoint, isSupportedFirstParty, isOpenApiBackend),
+            );
+          }
+        }
+      }
+    }
+
+    for (const isPassthrough of [false, true]) {
+      for (const statusOk of [false, true]) {
+        for (const hasSavedChars of [false, true]) {
+          expect(proxyCallCountsSavings({ isPassthrough, statusOk, hasSavedChars })).toBe(
+            co.proxy_call_counts_savings!(isPassthrough, statusOk, hasSavedChars),
+          );
+        }
+      }
+    }
+
+    for (const hasCompaction of [false, true]) {
+      for (const hasSavedChars of [false, true]) {
+        const compaction = hasCompaction
+          ? {
+              llmCalls: 1,
+              compactedBlocks: 1,
+              pointerHits: 0,
+              savedChars: hasSavedChars ? 1000 : 0,
+              requestSavedChars: hasSavedChars ? 1000 : 0,
+              prefixStableTurns: 0,
+              prefixDriftTurns: 0,
+            }
+          : undefined;
+        expect(compactionRowShown(compaction)).toBe(co.compaction_row_shown!(hasCompaction, hasSavedChars));
+      }
+    }
+
+    for (const kind of ['planning', 'combined', 'modelCheck', 'member', 'review', 'decision', 'compaction'] as const) {
+      expect(rowCountsInReportedSubtotal({ kind })).toBe(co.row_counts_in_reported_subtotal!(kind === 'decision', kind === 'compaction'));
+    }
+
+    for (const hasStable of [false, true]) {
+      for (const hasDrift of [false, true]) {
+        expect(compactionCacheStable({ hasStable, hasDrift })).toBe(co.compaction_cache_stable!(hasStable, hasDrift));
+      }
+    }
+  });
+
+  it('projects.bend matches Ask the Project composer defaults, idle broadcast hint, and routing gates', async () => {
+    const projMod = await load('projects');
+    const bools = [false, true] as const;
+    const tagToTarget = {
+      TargetAskLead: 'ask-lead',
+      TargetAllTasks: 'all-tasks',
+      TargetNamedTask: 'named-task',
+    } as const;
+    const targetToTag = {
+      'ask-lead': 'TargetAskLead',
+      'all-tasks': 'TargetAllTasks',
+      'named-task': 'TargetNamedTask',
+    } as const;
+    for (const hasTasks of bools) {
+      for (const anyTaskActive of bools) {
+        const bendOut = projMod.default_message_target!(hasTasks, anyTaskActive) as { $: keyof typeof tagToTarget };
+        expect(defaultProjectMessageTarget(hasTasks, anyTaskActive)).toBe(tagToTarget[bendOut.$]);
+      }
+    }
+    for (const target of ['ask-lead', 'all-tasks', 'named-task'] as const) {
+      for (const anyTaskActive of bools) {
+        expect(composerShowsIdleBroadcastHint(target, anyTaskActive)).toBe(
+          projMod.composer_broadcast_idle_hint!({ $: targetToTag[target] }, anyTaskActive),
+        );
+      }
+      for (const recipientExists of bools) {
+        expect(composerSubmitWakesTask(target, recipientExists)).toBe(
+          projMod.composer_submit_wakes_task!({ $: targetToTag[target] }, recipientExists),
+        );
+      }
+      for (const succeeded of bools) {
+        for (const sameSession of bools) {
+          for (const sameProject of bools) {
+            for (const hasAskId of bools) {
+              const expected = projMod.project_ask_auto_opens_panel!(
+                { $: targetToTag[target] },
+                succeeded,
+                sameSession,
+                sameProject,
+                hasAskId,
+              );
+              expect(projectAskAutoOpensPanel(target, succeeded, sameSession, sameProject, hasAskId)).toBe(expected);
+              const fakeThread = succeeded
+                ? {
+                    id: hasAskId ? 'ask-1' : '   ',
+                    groupId: sameProject ? 'p1' : 'p2',
+                    messageId: 'm1',
+                    leadProvider: 'claude' as const,
+                    leadName: 'Claude Code',
+                    createdAt: 1,
+                    updatedAt: 1,
+                    messages: [],
+                  }
+                : undefined;
+              const resolved = resolveAutoOpenProjectAsk(target, fakeThread ? { thread: fakeThread } : null, sameSession, 'p1');
+              expect(Boolean(resolved)).toBe(expected);
+            }
+          }
+        }
+      }
+    }
+    for (const exists of bools) {
+      for (const isDiscovery of bools) {
+        expect(canRouteAskToTask(exists, isDiscovery)).toBe(projMod.ask_route_target_allowed!(exists, isDiscovery));
+        for (const confirmed of bools) {
+          expect(askRouteWakesTask(confirmed, exists, isDiscovery)).toBe(projMod.ask_route_wakes_task!(confirmed, exists, isDiscovery));
+        }
+      }
+    }
+    for (const confirmed of bools) {
+      for (const hasSuggestion of bools) {
+        for (const busyOrRetry of bools) {
+          expect(askAdjustmentStartsReview(confirmed, hasSuggestion, busyOrRetry)).toBe(
+            projMod.ask_adjustment_starts_review!(confirmed, hasSuggestion, busyOrRetry),
+          );
+        }
+      }
+    }
+    for (const toUser of bools) {
+      for (const toLead of bools) {
+        for (const held of bools) {
+          for (const isSelf of bools) {
+            for (const isBroadcast of bools) {
+              for (const targetsThread of bools) {
+                expect(taskMessageVisibleToThread(toUser, toLead, held, isSelf, isBroadcast, targetsThread)).toBe(
+                  projMod.task_message_visible_to_thread!(toUser, toLead, held, isSelf, isBroadcast, targetsThread),
+                );
+                for (const recipientIsDiscovery of bools) {
+                  expect(
+                    taskMessageVisibleToRecipient(recipientIsDiscovery, toUser, toLead, held, isSelf, isBroadcast, targetsThread),
+                  ).toBe(
+                    projMod.task_message_visible_to_recipient!(
+                      recipientIsDiscovery,
+                      toUser,
+                      toLead,
+                      held,
+                      isSelf,
+                      isBroadcast,
+                      targetsThread,
+                    ),
+                  );
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+    for (const isCurrentRun of bools) {
+      for (const notClosing of bools) {
+        for (const isProject of bools) {
+          for (const streaming of bools) {
+            expect(projectAskCommitAllowed(isCurrentRun, notClosing, isProject, streaming)).toBe(
+              projMod.project_ask_commit_allowed!(isCurrentRun, notClosing, isProject, streaming),
+            );
+          }
+        }
+      }
+    }
+    for (const exists of bools) {
+      for (const sameProject of bools) {
+        for (const streaming of bools) {
+          for (const paused of bools) {
+            for (const closing of bools) {
+              expect(projectAskCanSend(exists, sameProject, streaming, paused, closing)).toBe(
+                projMod.project_ask_can_send!(exists, sameProject, streaming, paused, closing),
+              );
+            }
+          }
+        }
+      }
+    }
+    // Cross-check Project Messages time sorting (default newest first + oldest first) against `bend/projects.bend`.
+    const sortToTag = { newest: 'MsgSortNewest', oldest: 'MsgSortOldest' } as const;
+    const tagToSort = { MsgSortNewest: 'newest', MsgSortOldest: 'oldest' } as const;
+    expect(defaultProjectMessageSort()).toBe(tagToSort[(projMod.default_message_sort!() as { $: keyof typeof tagToSort }).$]);
+    const cmpToTag = { lt: 'CmpLt', eq: 'CmpEq', gt: 'CmpGt' } as const;
+    const tagToCmp = { CmpLt: 'lt', CmpEq: 'eq', CmpGt: 'gt' } as const;
+    for (const sort of ['newest', 'oldest'] as const) {
+      for (const tsCmp of ['lt', 'eq', 'gt'] as const) {
+        for (const seqCmp of ['lt', 'eq', 'gt'] as const) {
+          const expected =
+            tagToCmp[
+              (
+                projMod.project_message_time_order!({ $: sortToTag[sort] }, { $: cmpToTag[tsCmp] }, { $: cmpToTag[seqCmp] }) as {
+                  $: keyof typeof tagToCmp;
+                }
+              ).$
+            ];
+          expect(projectMessageTimeOrder(sort, tsCmp, seqCmp)).toBe(expected);
+          const aTs = tsCmp === 'gt' ? 20 : tsCmp === 'lt' ? 10 : 15;
+          const bTs = 15;
+          const aSeq = seqCmp === 'gt' ? 2 : seqCmp === 'lt' ? 0 : 1;
+          const bSeq = 1;
+          const sign = compareProjectMessagesByTime({ createdAt: aTs, seq: aSeq }, { createdAt: bTs, seq: bSeq }, sort);
+          expect(sign < 0 ? 'lt' : sign > 0 ? 'gt' : 'eq').toBe(expected);
+        }
+      }
+    }
+    const sampleMsgs = [
+      { id: 'old', seq: 1, createdAt: 1000, text: 'old' },
+      { id: 'tie-a', seq: 2, createdAt: 2000, text: 'tie-a' },
+      { id: 'tie-b', seq: 3, createdAt: 2000, text: 'tie-b' },
+      { id: 'new', seq: 4, createdAt: 3000, text: 'new' },
+    ];
+    const rowLabels = { fromUser: 'You', toAll: 'All', toMe: 'Me', toLead: 'Lead' };
+    expect(messageRows(sampleMsgs, () => undefined, rowLabels).map((r) => r.message.id)).toEqual(['new', 'tie-b', 'tie-a', 'old']);
+    expect(messageRows(sampleMsgs, () => undefined, rowLabels, 'oldest').map((r) => r.message.id)).toEqual([
+      'old',
+      'tie-a',
+      'tie-b',
+      'new',
+    ]);
+
+    // Cross-check Ask-the-Project streaming delta & monotonic merge invariants against `bend/projects.bend`.
+    const statusToTag = {
+      streaming: 'AskStreaming',
+      done: 'AskDone',
+      error: 'AskError',
+      aborted: 'AskAborted',
+    } as const;
+    const mergeTagToChoice = {
+      MergeKeepPrev: 'keep-prev',
+      MergeTakeNext: 'take-next',
+      MergeTakeNextKeepPrevText: 'take-next-keep-prev-text',
+    } as const;
+    const statuses = ['streaming', 'done', 'error', 'aborted'] as const;
+    for (const status of statuses) {
+      for (const idMatches of bools) {
+        const expected = projMod.project_ask_apply_delta!({ $: statusToTag[status] }, idMatches);
+        expect(projectAskApplyDelta(status, idMatches)).toBe(expected);
+        const sample = {
+          id: 't1',
+          groupId: 'p1',
+          messageId: 'm1',
+          leadProvider: 'claude' as const,
+          leadName: 'Claude Code',
+          createdAt: 1,
+          updatedAt: 1,
+          messages: [{ id: 'a1', seq: 2, role: 'agent' as const, text: 'old', status, createdAt: 1 }],
+        };
+        const after = applyProjectAskDelta(sample, idMatches ? 'a1' : 'other', 'new')!;
+        expect(after.messages[0]!.text === 'new').toBe(expected);
+      }
+      for (const nextStatus of statuses) {
+        for (const prevLonger of bools) {
+          const expected =
+            mergeTagToChoice[
+              (
+                projMod.project_ask_merge_message!({ $: statusToTag[status] }, { $: statusToTag[nextStatus] }, prevLonger) as {
+                  $: keyof typeof mergeTagToChoice;
+                }
+              ).$
+            ];
+          expect(projectAskMergeMessage(status, nextStatus, prevLonger)).toBe(expected);
+          const prevText = prevLonger ? 'longer live text' : 'short';
+          const nextText = prevLonger ? 'short' : 'longer next text';
+          const merged = mergeProjectAskThread(
+            {
+              id: 't1',
+              groupId: 'p1',
+              messageId: 'm1',
+              leadProvider: 'claude',
+              leadName: 'Claude Code',
+              createdAt: 1,
+              updatedAt: 2,
+              messages: [{ id: 'a1', seq: 2, role: 'agent', text: prevText, status, createdAt: 1 }],
+            },
+            {
+              id: 't1',
+              groupId: 'p1',
+              messageId: 'm1',
+              leadProvider: 'claude',
+              leadName: 'Claude Code',
+              createdAt: 1,
+              updatedAt: 2,
+              messages: [{ id: 'a1', seq: 2, role: 'agent', text: nextText, status: nextStatus, createdAt: 1 }],
+            },
+          );
+          if (expected === 'keep-prev') {
+            expect(merged.messages[0]!.status).toBe(status);
+            expect(merged.messages[0]!.text).toBe(prevText);
+          } else if (expected === 'take-next-keep-prev-text') {
+            expect(merged.messages[0]!.status).toBe(nextStatus);
+            expect(merged.messages[0]!.text).toBe(prevText);
+          } else {
+            expect(merged.messages[0]!.status).toBe(nextStatus);
+            expect(merged.messages[0]!.text).toBe(nextText);
+          }
+        }
+      }
+    }
+    // Cross-check real Store SQL isolation for `toLead` project messages against `task_message_visible_to_thread`.
+    const db = openDatabase(':memory:');
+    try {
+      const s = new Store(db);
+      s.createGroup({ id: 'p-ask', name: 'Ask Isolation' });
+      s.setTaskGroup('p-ask', true, 'Goal');
+      s.create({
+        id: 'c-exec',
+        title: 'Exec',
+        createdAt: 1,
+        updatedAt: 1,
+        agents: [],
+        settings: { mode: 'relay', rounds: 1, maxHops: 1, permission: 'read-only', cwd: '/tmp' },
+        messages: [],
+        agentState: {},
+        worktrees: {},
+      });
+      s.moveToGroup('c-exec', 'p-ask');
+      s.createProjectAsk('p-ask', { question: 'Overview?', leadProvider: 'claude', leadName: 'Claude Code' });
+      const visible = s.taskMessagesFor('p-ask', 'c-exec', 0, 50);
+      expect(visible.total).toBe(0);
+      expect(s.taskWaiting('p-ask')).toEqual({});
+      expect(s.pendingTaskWake('c-exec')).toBeUndefined();
+      expect(projMod.task_message_visible_to_thread!(false, true, false, false, true, true)).toBe(false);
+
+      // Cross-check real Store SQL isolation for `discovery` threads against `task_message_visible_to_recipient`:
+      // broadcast and directed project messages never accumulate in `taskWaiting`, `taskMessagesFor`,
+      // `pendingTaskWake`, or `pendingTaskWakeThreads` for a discovery chat, while execution threads still see them.
+      s.create({
+        id: 'c-disc',
+        title: 'Clarify',
+        createdAt: 0,
+        updatedAt: 0,
+        agents: [],
+        settings: { mode: 'relay', rounds: 1, maxHops: 1, permission: 'read-only', cwd: '/tmp' },
+        messages: [],
+        agentState: {},
+        worktrees: {},
+        taskRole: 'discovery',
+      });
+      s.moveToGroup('c-disc', 'p-ask');
+      s.setTaskRole('c-disc', 'discovery');
+      s.addTaskMessage('p-ask', { text: 'Broadcast progress update' });
+      s.addTaskMessage('p-ask', { text: 'Direct to discovery', to: { threadId: 'c-disc', title: 'Clarify' } });
+      expect(s.taskMessagesFor('p-ask', 'c-disc', 0, 50)).toEqual({ messages: [], total: 0 });
+      expect(s.taskWaiting('p-ask')['c-disc']).toBeUndefined();
+      expect(s.taskWaiting('p-ask')['c-exec']).toBe(1);
+      expect(s.pendingTaskWake('c-disc')).toBeUndefined();
+      expect(s.pendingTaskWakeThreads().some((th) => th.id === 'c-disc')).toBe(false);
+      expect(projMod.task_message_visible_to_recipient!(true, false, false, false, false, true, true)).toBe(false);
+      expect(projMod.task_message_visible_to_recipient!(false, false, false, false, false, true, false)).toBe(true);
+
+      // Cross-check Ask-the-Project upload, edit-and-resend, and toolless Bend invariants exhaustively.
+      for (const hasText of bools) {
+        for (const hasAtt of bools) {
+          expect(projectAskHasContent(hasText, hasAtt)).toBe(projMod.project_ask_has_content!(hasText, hasAtt));
+        }
+      }
+      for (const exists of bools) {
+        for (const sameProj of bools) {
+          for (const isUser of bools) {
+            for (const streaming of bools) {
+              for (const paused of bools) {
+                for (const closing of bools) {
+                  for (const hasContent of bools) {
+                    expect(projectAskCanEdit(exists, sameProj, isUser, streaming, paused, closing, hasContent)).toBe(
+                      projMod.project_ask_can_edit!(exists, sameProj, isUser, streaming, paused, closing, hasContent),
+                    );
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+      for (const isAsk of bools) {
+        for (const sameProj of bools) {
+          for (const sameThread of bools) {
+            for (const hasAtt of bools) {
+              expect(projectAskUploadsAllowed(isAsk, sameProj, sameThread, hasAtt)).toBe(
+                projMod.project_ask_uploads_allowed!(isAsk, sameProj, sameThread, hasAtt),
+              );
+            }
+          }
+        }
+      }
+      for (const isSub of bools) {
+        for (const hasFolder of bools) {
+          for (const hasGoal of bools) {
+            for (const hasUploads of bools) {
+              expect(projectAskToolless(isSub, hasFolder, hasGoal, hasUploads)).toBe(
+                projMod.project_ask_toolless!(isSub, hasFolder, hasGoal, hasUploads),
+              );
+            }
+          }
+        }
+      }
+      // Cross-check real Store.editProjectAskTurn & protectedReads denial of persisted project-ask uploads root.
+      const created = s.createProjectAsk('p-ask', {
+        question: '',
+        attachments: [{ type: 'attachment', id: 'att-1', name: 'spec.md', mimeType: 'text/markdown', size: 12 }],
+        leadProvider: 'claude',
+        leadName: 'Claude Code',
+      });
+      // Still streaming -> edit refused (`busy`).
+      expect(
+        s.editProjectAskTurn('p-ask', created.thread.id, {
+          messageId: created.thread.messages[0]!.id,
+          question: 'Updated',
+          leadProvider: 'claude',
+          leadName: 'Claude Code',
+        }),
+      ).toEqual({ ok: false, reason: 'busy' });
+      s.finishProjectAskMessage('p-ask', created.thread.id, created.agentMessageId, { status: 'done', text: 'Answer' });
+      // Agent message -> refused (`not-found`); user message with kept attachment + empty text -> allowed.
+      expect(
+        s.editProjectAskTurn('p-ask', created.thread.id, {
+          messageId: created.agentMessageId,
+          question: 'Updated',
+          leadProvider: 'claude',
+          leadName: 'Claude Code',
+        }),
+      ).toEqual({ ok: false, reason: 'not-found' });
+      const edited = s.editProjectAskTurn('p-ask', created.thread.id, {
+        messageId: created.thread.messages[0]!.id,
+        question: '',
+        leadProvider: 'claude',
+        leadName: 'Claude Code',
+      });
+      expect(edited.ok).toBe(true);
+      if (edited.ok) expect(edited.keptAttachments).toHaveLength(1);
+      // Persisted project-ask uploads root is unconditionally denied by protectedReads() on Unix.
+      const tmpProjAskDir = mkdtempSync(join(tmpdir(), 'relay-bend-proj-ask-'));
+      try {
+        const projRoot = projectAskAttachmentsRoot(tmpProjAskDir);
+        mkdirSync(projRoot, { recursive: true });
+        for (const allowWs of bools) {
+          const denied = protectedReads({ platform: 'linux', dataDir: tmpProjAskDir, allowWorkspaceAskAttachments: allowWs });
+          expect(denied).toContain(realPath(projRoot));
+        }
+      } finally {
+        rmSync(tmpProjAskDir, { recursive: true, force: true });
+      }
+    } finally {
+      db.close();
+    }
+  });
+
+  it('features.bend matches global Ask the Lead Member routing allowlist, normalization, UI effects, and run isolation policy', async () => {
+    const featMod = await load('features');
+    const bools = [false, true] as const;
+    const kinds = [
+      ['chat', 'WRouteChat'],
+      ['automation', 'WRouteAutomation'],
+      ['project', 'WRouteProject'],
+      ['settings', 'WRouteSettings'],
+      ['action', 'WRouteAction'],
+    ] as const;
+    const tagToKind: Record<string, (typeof kinds)[number][0]> = {
+      WRouteChat: 'chat',
+      WRouteAutomation: 'automation',
+      WRouteProject: 'project',
+      WRouteSettings: 'settings',
+      WRouteAction: 'action',
+    };
+    const tagToEffect: Record<string, 'gone' | 'navigate' | 'open-modal'> = {
+      WEffectGone: 'gone',
+      WEffectNavigate: 'navigate',
+      WEffectOpenModal: 'open-modal',
+    };
+
+    for (const [kind, tag] of kinds) {
+      for (const hasSchedule of bools) {
+        const bendKind = featMod.normalize_workspace_route_kind!({ $: tag }, hasSchedule) as { $: string };
+        expect(normalizeWorkspaceRouteKind(kind, hasSchedule)).toBe(tagToKind[bendKind.$]);
+      }
+      for (const allowed of bools) {
+        for (const isModal of bools) {
+          const bendEffect = featMod.workspace_ask_route_effect!({ $: tag }, allowed, isModal) as { $: string };
+          const tsEffect = workspaceAskRouteEffect(kind, allowed, isModal);
+          expect(tsEffect).toBe(tagToEffect[bendEffect.$]);
+          expect(workspaceRouteEffectWakes(tsEffect)).toBe(featMod.workspace_route_effect_wakes!(bendEffect));
+        }
+      }
+      for (const targetExists of bools) {
+        for (const isProject of bools) {
+          for (const hasSchedule of bools) {
+            for (const validSettings of bools) {
+              for (const validAction of bools) {
+                expect(canRouteWorkspaceAsk(kind, { targetExists, isProject, hasSchedule, validSettings, validAction })).toBe(
+                  featMod.workspace_ask_route_allowed!({ $: tag }, targetExists, isProject, hasSchedule, validSettings, validAction),
+                );
+              }
+            }
+          }
+        }
+      }
+    }
+
+    for (const isWorkspaceAsk of bools) {
+      for (const hasCwds of bools) {
+        for (const hasProject of bools) {
+          for (const isSubModelCli of bools) {
+            for (const hasAttachments of bools) {
+              const bendPolicy = featMod.workspace_ask_run_policy!(isWorkspaceAsk, hasCwds, hasProject, isSubModelCli, hasAttachments);
+              const tsPolicy = workspaceAskRunPolicy({
+                isWorkspaceAsk,
+                hasCwds,
+                hasProject,
+                isSubModelCli,
+                hasAttachments,
+              });
+              const bendPerm = featMod.workspace_ask_policy_perm!(bendPolicy) as { $: string };
+              expect(tsPolicy.permission).toBe(bendPerm.$ === 'ReadOnly' ? 'read-only' : 'other');
+              expect(tsPolicy.attachesHostFiles).toBe(featMod.workspace_ask_policy_attaches_files!(bendPolicy));
+              expect(tsPolicy.attachesUserUploads).toBe(featMod.workspace_ask_policy_attaches_uploads!(bendPolicy));
+              expect(tsPolicy.freshState).toBe(featMod.workspace_ask_policy_fresh!(bendPolicy));
+              expect(tsPolicy.dataOnly).toBe(featMod.workspace_ask_policy_data_only!(bendPolicy));
+              expect(tsPolicy.toolless).toBe(featMod.workspace_ask_policy_toolless!(bendPolicy));
+            }
+          }
+        }
+      }
+    }
+
+    // Cross-check workspaceAskHasContent and workspaceAskUploadsAllowed exhaustively against Bend,
+    // and drive real `protectedReads()` to verify sandbox isolation matches the Bend gate.
+    const tmpUploadDir = mkdtempSync(join(tmpdir(), 'relay-bend-ws-ask-'));
+    try {
+      const uploadsDir = workspaceAskAttachmentsRoot(tmpUploadDir);
+      mkdirSync(uploadsDir, { recursive: true });
+      const resolvedUploadsDir = realPath(uploadsDir);
+      for (const a of bools) {
+        for (const b of bools) {
+          expect(workspaceAskHasContent(a, b)).toBe(featMod.workspace_ask_has_content!(a, b));
+          const bendAllowed = featMod.workspace_ask_uploads_allowed!(a, b);
+          expect(workspaceAskUploadsAllowed(a, b)).toBe(bendAllowed);
+          if (process.platform !== 'win32') {
+            const denied = protectedReads({
+              platform: process.platform,
+              home: tmpUploadDir,
+              dataDir: tmpUploadDir,
+              allowWorkspaceAskAttachments: workspaceAskUploadsAllowed(a, b),
+            });
+            expect(denied.includes(resolvedUploadsDir)).toBe(!bendAllowed);
+          }
+        }
+      }
+    } finally {
+      rmSync(tmpUploadDir, { recursive: true, force: true });
+    }
+
+    // Drive real `decideWorkspaceAsk()` and `resolveWorkspaceRoute()` to verify Bend models match production code.
+    const live = {
+      conversations: [
+        { id: 'c1', title: 'Chat 1' },
+        { id: 'a1', title: 'Auto 1', schedule: { enabled: true } },
+      ],
+      groups: [
+        { id: 'p1', name: 'Proj 1', task: { goal: 'Ship', since: 1 } },
+        { id: 'g1', name: 'Plain 1' },
+      ],
+    };
+    const decided = decideWorkspaceAsk(
+      {
+        answer: 'Checked.',
+        routes: [
+          { kind: 'chat', target: 'c1', section: '', label: 'x', reason: 'ok' },
+          { kind: 'chat', target: 'a1', section: '', label: 'x', reason: 'promoted to automation' },
+          { kind: 'chat', target: 'missing', section: '', label: 'x', reason: 'no' },
+          { kind: 'automation', target: 'c1', section: '', label: 'x', reason: 'no schedule' },
+          { kind: 'project', target: 'g1', section: '', label: 'x', reason: 'not project' },
+          { kind: 'project', target: 'p1', section: 'board', label: 'x', reason: 'ok' },
+          { kind: 'settings', target: 'https://evil.test', section: '', label: 'x', reason: 'no' },
+          { kind: 'settings', target: 'voice', section: '', label: 'x', reason: 'ok' },
+          { kind: 'action', target: 'bad', section: '', label: 'x', reason: 'no' },
+          { kind: 'action', target: 'inbox', section: '', label: 'x', reason: 'ok' },
+        ],
+      },
+      live,
+      'Check',
+    );
+    expect(decided.routes.map((r) => `${r.kind}:${r.target}`)).toEqual([
+      'chat:c1',
+      'automation:a1',
+      'project:p1',
+      'settings:voice',
+      'action:inbox',
+    ]);
+    expect(resolveWorkspaceRoute(decided.routes[0]!, live).gone).toBe(false);
+    expect(resolveWorkspaceRoute(decided.routes[0]!, { conversations: [], groups: [] }).gone).toBe(true);
+    expect(resolveWorkspaceRoute(decided.routes[4]!, live)).toEqual({ action: 'inbox', gone: false });
+
+    // Exhaustively cross-check background send/commit gates and newest-unread button status projection against Bend.
+    const btnTagToStatus: Record<string, ReturnType<typeof workspaceAskButtonStatus>> = {
+      WAskBtnIdle: 'idle',
+      WAskBtnRunning: 'running',
+      WAskBtnUnread: 'unread',
+      WAskBtnError: 'error',
+    };
+    const latestUnreadCases: readonly [
+      readonly { id: string; kind: 'workspaceAsk' | 'workspaceAskError' }[],
+      { $: 'WAskUnreadNone' | 'WAskUnreadReply' | 'WAskUnreadError' },
+    ][] = [
+      [[], { $: 'WAskUnreadNone' }],
+      [[{ id: 'n1', kind: 'workspaceAsk' }], { $: 'WAskUnreadReply' }],
+      [
+        [
+          { id: 'n2', kind: 'workspaceAsk' },
+          { id: 'n1', kind: 'workspaceAskError' },
+        ],
+        { $: 'WAskUnreadReply' },
+      ],
+      [[{ id: 'n1', kind: 'workspaceAskError' }], { $: 'WAskUnreadError' }],
+      [
+        [
+          { id: 'n2', kind: 'workspaceAskError' },
+          { id: 'n1', kind: 'workspaceAsk' },
+        ],
+        { $: 'WAskUnreadError' },
+      ],
+    ];
+    for (const a of bools) {
+      for (const b of bools) {
+        for (const c of bools) {
+          expect(workspaceAskCanSend(a, b, c)).toBe(featMod.workspace_ask_can_send!(a, b, c));
+          expect(workspaceAskCommitAllowed(a, b, c)).toBe(featMod.workspace_ask_commit_allowed!(a, b, c));
+        }
+      }
+      for (const [workspaceAsks, bendLatest] of latestUnreadCases) {
+        const bendBtn = featMod.workspace_ask_button_status!(a, bendLatest) as { $: string };
+        expect(workspaceAskButtonStatus(a, workspaceAsks[0]?.kind)).toBe(btnTagToStatus[bendBtn.$]);
+      }
+    }
+  });
+
+  it('cross-checks voice output (TTS layering, secret scrubbing, local install, capture mutex & briefings) against bend/voice_output.bend', async () => {
+    const vo = await load('voice_output');
+    const bools = [false, true] as const;
+
+    // 1. Spoken layering: tts_segment_spoken
+    const layers = [
+      ['act', 'LayerAct'],
+      ['secret-act', 'LayerSecretAct'],
+      ['thinking', 'LayerThinking'],
+      ['know', 'LayerKnow'],
+      ['detail', 'LayerDetail'],
+    ] as const;
+    const depths = [
+      ['focus', 'DepthFocus'],
+      ['full', 'DepthFull'],
+    ] as const;
+    for (const [layer, lTag] of layers) {
+      for (const [depth, dTag] of depths) {
+        expect(ttsSegmentSpoken(layer, depth)).toBe(vo.tts_segment_spoken!({ $: lTag }, { $: dTag }));
+      }
+    }
+
+    // 2. Cloud TTS secret & readiness gate: tts_cloud_may_send
+    const modes = [
+      ['browser', 'TtsBrowser'],
+      ['cloud', 'TtsCloud'],
+      ['local', 'TtsLocal'],
+    ] as const;
+    for (const [mode, mTag] of modes) {
+      for (const backendReady of bools) {
+        for (const hasText of bools) {
+          for (const withinLimit of bools) {
+            for (const hasSecret of bools) {
+              for (const fromSecretCard of bools) {
+                expect(ttsCloudMaySend({ mode, backendReady, hasText, withinLimit, hasSecret, fromSecretCard })).toBe(
+                  vo.tts_cloud_may_send!({ $: mTag }, backendReady, hasText, withinLimit, hasSecret, fromSecretCard),
+                );
+              }
+            }
+          }
+        }
+      }
+    }
+
+    // 3. Local TTS install gate & atomic publish
+    const installTagMap: Record<string, ReturnType<typeof ttsInstallGate>> = {
+      TtsInstallAllow: 'allow',
+      TtsInstallRefuseProvided: 'refuse-provided',
+      TtsInstallRefuseBusy: 'refuse-busy',
+      TtsInstallRefuseUnsupported: 'refuse-unsupported',
+    };
+    for (const provided of bools) {
+      for (const busy of bools) {
+        for (const supported of bools) {
+          const bendRes = vo.tts_install_gate!(provided, busy, supported) as { $: string };
+          expect(ttsInstallGate({ provided, busy, supported })).toBe(installTagMap[bendRes.$]);
+        }
+      }
+    }
+    for (const downloadOk of bools) {
+      for (const sha256Ok of bools) {
+        for (const extractOk of bools) {
+          for (const probeOk of bools) {
+            for (const notCancelled of bools) {
+              expect(ttsInstallMayPublish({ downloadOk, sha256Ok, extractOk, probeOk, notCancelled })).toBe(
+                vo.tts_install_may_publish!(downloadOk, sha256Ok, extractOk, probeOk, notCancelled),
+              );
+            }
+          }
+        }
+      }
+    }
+
+    // 4. Auto-read & audio capture mutual exclusion
+    for (const autoRead of bools) {
+      for (const fromAgent of bools) {
+        for (const finished of bools) {
+          for (const notPassOnly of bools) {
+            for (const hasText of bools) {
+              for (const captureActive of bools) {
+                expect(ttsMayAutoPlay({ autoRead, fromAgent, finished, notPassOnly, hasText, captureActive })).toBe(
+                  vo.tts_may_autoplay!(autoRead, fromAgent, finished, notPassOnly, hasText, captureActive),
+                );
+              }
+            }
+          }
+        }
+      }
+    }
+    for (const ttsActive of bools) {
+      for (const captureStarting of bools) {
+        const bendCap = vo.tts_playback_on_capture!(ttsActive, captureStarting) as { $: string };
+        expect(ttsPlaybackOnCapture(ttsActive, captureStarting)).toBe(bendCap.$ === 'PlaybackPause' ? 'pause' : 'noop');
+      }
+    }
+
+    // 5. Oral round briefing route
+    const briefTagMap: Record<string, ReturnType<typeof ttsBriefingRoute>> = {
+      BriefingLlm: 'llm',
+      BriefingDigestFallback: 'digest',
+      BriefingEmpty: 'empty',
+    };
+    for (const hasContent of bools) {
+      for (const modelReady of bools) {
+        for (const secretsScrubbed of bools) {
+          const bendBrief = vo.tts_briefing_route!(hasContent, modelReady, secretsScrubbed) as { $: string };
+          expect(ttsBriefingRoute({ hasContent, modelReady, secretsScrubbed })).toBe(briefTagMap[bendBrief.$]);
+        }
+      }
+    }
+
+    // 6. Local neural TTS warmup gate: tts_warmup_should_run
+    for (const [mode, mTag] of modes) {
+      for (const localReady of bools) {
+        for (const installing of bools) {
+          for (const alreadyWarming of bools) {
+            for (const warmFresh of bools) {
+              for (const force of bools) {
+                expect(ttsWarmupShouldRun({ mode, localReady, installing, alreadyWarming, warmFresh, force })).toBe(
+                  vo.tts_warmup_should_run!({ $: mTag }, localReady, installing, alreadyWarming, warmFresh, force),
+                );
+              }
+            }
+          }
+        }
+      }
+    }
+
+    // 7. Local C API resident worker route gate: tts_local_exec_route
+    const execRouteTagMap: Record<string, ReturnType<typeof ttsLocalExecRoute>> = {
+      LocalWorker: 'worker',
+      LocalCli: 'cli',
+    };
+    for (const relayEngine of bools) {
+      for (const hasLib of bools) {
+        for (const hasPython of bools) {
+          for (const workerHealthy of bools) {
+            const bendRoute = vo.tts_local_exec_route!(relayEngine, hasLib, hasPython, workerHealthy) as { $: string };
+            expect(ttsLocalExecRoute({ relayEngine, hasLib, hasPython, workerHealthy })).toBe(execRouteTagMap[bendRoute.$]);
+          }
+        }
+      }
+    }
+
+    // 8. Local synthesis outcome classification: tts_local_failure_kind
+    const failureTagMap: Record<string, ReturnType<typeof ttsLocalFailureKind>> = {
+      LocalOk: 'ok',
+      LocalCancelled: 'cancelled',
+      LocalTimeout: 'timeout',
+      LocalFailed: 'failed',
+    };
+    for (const aborted of bools) {
+      for (const timedOut of bools) {
+        for (const exitOk of bools) {
+          for (const hasOutput of bools) {
+            const bendFailure = vo.tts_local_failure_kind!(aborted, timedOut, exitOk, hasOutput) as { $: string };
+            expect(ttsLocalFailureKind({ aborted, timedOut, exitOk, hasOutput })).toBe(failureTagMap[bendFailure.$]);
+          }
+        }
+      }
+    }
+
+    // 9. Platform & GPU differentiated local backend selection: tts_select_local_backend (all 256 states)
+    const backendPrefs: Array<['auto' | 'sherpa-cpu' | 'qwen-cuda' | 'mlx-metal', string]> = [
+      ['auto', 'BackendAuto'],
+      ['sherpa-cpu', 'BackendCpuPref'],
+      ['qwen-cuda', 'BackendCudaPref'],
+      ['mlx-metal', 'BackendMlxPref'],
+    ];
+    const backendTagMap: Record<string, ReturnType<typeof ttsSelectLocalBackend>> = {
+      BackendCpu: 'sherpa-cpu',
+      BackendCuda: 'qwen-cuda',
+      BackendMlx: 'mlx-metal',
+    };
+    for (const [pref, pTag] of backendPrefs) {
+      for (const isAppleSilicon of bools) {
+        for (const hasLinuxCuda of bools) {
+          for (const mlxInstalled of bools) {
+            for (const cudaInstalled of bools) {
+              for (const cpuInstalled of bools) {
+                for (const hasMlxPython of bools) {
+                  const bendBackend = vo.tts_select_local_backend!(
+                    { $: pTag },
+                    isAppleSilicon,
+                    hasLinuxCuda,
+                    mlxInstalled,
+                    cudaInstalled,
+                    cpuInstalled,
+                    hasMlxPython,
+                  ) as { $: string };
+                  expect(
+                    ttsSelectLocalBackend({
+                      pref,
+                      isAppleSilicon,
+                      hasLinuxCuda,
+                      mlxInstalled,
+                      cudaInstalled,
+                      cpuInstalled,
+                      hasMlxPython,
+                    }),
+                  ).toBe(backendTagMap[bendBackend.$]);
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+
+    // 10. CUDA platform support, wheel tag selection & unified-memory source (all states)
+    const ttsPlatforms: Array<[string, string, string]> = [
+      ['darwin', 'arm64', 'PlatDarwinArm64'],
+      ['darwin', 'x64', 'PlatDarwinX64'],
+      ['linux', 'x64', 'PlatLinuxX64'],
+      ['linux', 'arm64', 'PlatLinuxArm64'],
+      ['win32', 'x64', 'PlatWinX64'],
+      ['win32', 'arm64', 'PlatWinArm64'],
+    ];
+    const cudaVerBands: Array<[number, number, string]> = [
+      [11, 8, 'CudaBelow12_1'],
+      [12, 0, 'CudaBelow12_1'],
+      [12, 1, 'Cuda12_1'],
+      [12, 4, 'Cuda12_4'],
+      [12, 6, 'Cuda12_6'],
+      [12, 8, 'Cuda12_8'],
+      [13, 0, 'Cuda13Plus'],
+    ];
+    const wheelTagMap: Record<string, ReturnType<typeof ttsResolveCudaWheelTag>> = {
+      WheelNone: undefined,
+      WheelCu121: 'cu121',
+      WheelCu124: 'cu124',
+      WheelCu126: 'cu126',
+      WheelCu128: 'cu128',
+      WheelCu130: 'cu130',
+    };
+    const memSourceMap: Record<string, ReturnType<typeof ttsCudaMemorySource>> = {
+      MemDiscreteVram: 'discrete-vram',
+      MemUnifiedRam: 'unified-ram',
+      MemUnknown: 'unknown',
+    };
+    for (const [plat, arch, pTag] of ttsPlatforms) {
+      expect(ttsCudaPlatformSupported(plat, arch)).toBe(vo.tts_cuda_platform_supported!({ $: pTag }));
+      for (const [major, minor, vTag] of cudaVerBands) {
+        const bendWheel = vo.tts_cuda_wheel_tag!({ $: pTag }, { $: vTag }) as { $: string };
+        expect(ttsResolveCudaWheelTag(plat, arch, major, minor)).toBe(wheelTagMap[bendWheel.$]);
+      }
+      for (const hasDiscreteVram of bools) {
+        for (const unifiedNa of bools) {
+          const bendMem = vo.tts_cuda_memory_source!({ $: pTag }, hasDiscreteVram, unifiedNa) as { $: string };
+          expect(ttsCudaMemorySource(plat, arch, hasDiscreteVram, unifiedNa)).toBe(memSourceMap[bendMem.$]);
+        }
+      }
+    }
+
+    // Drive real production code (`extractMessageSpeech` & `TtsService`) to confirm invariants hold end-to-end.
+    const spoken = extractMessageSpeech(
+      {
+        id: 'm-sec',
+        author: { kind: 'agent', agentId: 'a1' },
+        agentName: 'Claude',
+        status: 'done',
+        parts: [
+          { type: 'thinking', text: 'Internal private chain-of-thought reasoning.' },
+          { type: 'text', text: 'Done.' },
+          { type: 'secrets', id: 's1', folder: '/repo', asks: [{ name: 'SUPER_SECRET', label: 'Super Secret', status: 'waiting' }] },
+        ],
+      },
+      { lang: 'en', depth: 'full' },
+    );
+    const spokenJoined = spoken.map((u) => u.text).join(' ');
+    expect(spokenJoined).not.toContain('SUPER_SECRET');
+    expect(spokenJoined).not.toContain('chain-of-thought');
+
+    const tmp = mkdtempSync(join(tmpdir(), 'relay-bend-tts-'));
+    const db = openDatabase(join(tmp, 'relay.db'));
+    try {
+      const settings = new SettingsStore(db);
+      settings.backends.setApiKey('openai', 'sk-bend-verify-key-1234567890');
+      let sent = 0;
+      const tts = new TtsService(settings, {
+        dir: join(tmp, 'tts'),
+        provided: true,
+        send: async () => {
+          sent++;
+          return new Response(new Uint8Array([1, 2]), { status: 200 });
+        },
+      });
+      tts.update({ mode: 'cloud' });
+      expect(() => tts.install('kokoro-int8-v1.1')).toThrow();
+      const fakeSecret = `sk-proj-${'abcdefghijklmnopqrstuvwxyz123456'}`;
+      await expect(tts.speak({ text: `Secret ${fakeSecret}` })).rejects.toThrow();
+      expect(sent).toBe(0);
+
+      // Verify live TtsService.status().local.activeBackend obeys the Bend cpu-pref law even on GPU hosts.
+      const gpuTts = new TtsService(settings, {
+        dir: join(tmp, 'tts-gpu'),
+        platform: 'darwin',
+        arch: 'arm64',
+        pythonBin: '/usr/bin/python3',
+      });
+      gpuTts.update({ mode: 'local', localBackend: 'auto' });
+      expect(gpuTts.status().local.activeBackend).toBe('mlx-metal');
+      gpuTts.update({ localBackend: 'sherpa-cpu' });
+      expect(gpuTts.status().local.activeBackend).toBe('sherpa-cpu');
+      gpuTts.shutdown();
+
+      // Drive live TtsService for Bend CUDA memory-source invariants (arm64 unified vs discrete, x64 never unified).
+      const gib = 1024 ** 3;
+      const armUnified = new TtsService(settings, {
+        dir: join(tmp, 'tts-arm-unified'),
+        platform: 'linux',
+        arch: 'arm64',
+        pythonBin: '/usr/bin/python3',
+        hardware: {
+          platform: 'linux-arm64',
+          gpu: 'cuda',
+          gpuLabel: 'NVIDIA CUDA (13.x)',
+          cudaMajor: 13,
+          cudaWheelTag: 'cu130',
+          recommendedBackend: 'qwen-cuda',
+        },
+        probeMemory: () => ({ totalRamBytes: 121 * gib, availableRamBytes: 100 * gib, unifiedMemory: true }),
+      });
+      armUnified.update({ mode: 'local', localBackend: 'auto' });
+      expect(armUnified.status().local.activeBackend).toBe('qwen-cuda');
+      expect(armUnified.status().local.hardware.unifiedMemory).toBe(true);
+      expect(armUnified.status().local.hardware.gpuMemoryTotalBytes).toBe(121 * gib);
+      armUnified.shutdown();
+
+      const x64NoUnified = new TtsService(settings, {
+        dir: join(tmp, 'tts-x64-nounified'),
+        platform: 'linux',
+        arch: 'x64',
+        pythonBin: '/usr/bin/python3',
+        hardware: {
+          platform: 'linux-x64',
+          gpu: 'cuda',
+          gpuLabel: 'NVIDIA CUDA (12.x)',
+          cudaMajor: 12,
+          cudaWheelTag: 'cu128',
+          recommendedBackend: 'qwen-cuda',
+        },
+        probeMemory: () => ({ totalRamBytes: 64 * gib, availableRamBytes: 50 * gib, unifiedMemory: true }),
+      });
+      expect(x64NoUnified.status().local.hardware.unifiedMemory).toBeUndefined();
+      expect(x64NoUnified.status().local.hardware.gpuMemoryAvailableBytes).toBeUndefined();
+      x64NoUnified.shutdown();
+    } finally {
+      db.close();
+      rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
+  it('cross-checks Tailscale pairing QR origin, Serve admission, and lookup route against security.bend', async () => {
+    const sec = await load('security');
+    const bools = [false, true] as const;
+
+    // 1. phone_origin_allowed vs allowedPhoneOrigin() across all 32 boolean combinations.
+    for (const isHttps of bools) {
+      for (const isTsNet of bools) {
+        for (const hasPathOrCreds of bools) {
+          for (const portValid of bools) {
+            for (const hostInAllowlist of bools) {
+              const bendAllowed = sec.phone_origin_allowed!(isHttps, isTsNet, hasPathOrCreds, portValid, hostInAllowlist);
+              const scheme = isHttps ? 'https' : 'http';
+              const host = isTsNet ? 'DESKTOP-WIN.tail1234.ts.net' : 'desktop-win.example.com';
+              const port = portValid ? ':8443' : ':70000';
+              const suffix = hasPathOrCreds ? '/extra' : '';
+              const url = `${scheme}://${host}${port}${suffix}`;
+              const extraHosts = hostInAllowlist ? [host.toLowerCase()] : ['other.tail1234.ts.net'];
+              const tsAllowed = Boolean(allowedPhoneOrigin(url, extraHosts));
+              expect(tsAllowed, JSON.stringify({ isHttps, isTsNet, hasPathOrCreds, portValid, hostInAllowlist })).toBe(bendAllowed);
+            }
+          }
+        }
+      }
+    }
+
+    // 2. tailscale_serve_entry_allowed vs servedUrl() for both background and Foreground configs (HTTP & TCPForward).
+    for (const foreground of bools) {
+      for (const tcpKind of ['https', 'http', 'tcp-forward'] as const) {
+        const isHttpOrTcp = tcpKind !== 'https';
+        for (const isFunnel of bools) {
+          for (const hasOtherHandlers of bools) {
+            for (const proxiesTarget of bools) {
+              const bendAllowed = sec.tailscale_serve_entry_allowed!(isFunnel, isHttpOrTcp, hasOtherHandlers, proxiesTarget);
+              const hostPort = 'win-box.tail1234.ts.net:443';
+              const tcpListener =
+                tcpKind === 'http' ? { HTTP: true } : tcpKind === 'tcp-forward' ? { TCPForward: '127.0.0.1:22' } : { HTTPS: true };
+              const layer = {
+                TCP: { '443': tcpListener },
+                Web: {
+                  [hostPort]: {
+                    Handlers: {
+                      '/': { Proxy: proxiesTarget ? 'http://127.0.0.1:8787' : 'http://127.0.0.1:9999' },
+                      ...(hasOtherHandlers ? { '/other': { Proxy: 'http://127.0.0.1:3000' } } : {}),
+                    },
+                  },
+                },
+                ...(isFunnel ? { AllowFunnel: { [hostPort]: true } } : {}),
+              };
+              const json = JSON.stringify(foreground ? { Foreground: { s1: layer } } : layer);
+              const tsAllowed = Boolean(servedUrl(json, 8787));
+              expect(tsAllowed, JSON.stringify({ foreground, tcpKind, isFunnel, hasOtherHandlers, proxiesTarget })).toBe(bendAllowed);
+            }
+          }
+        }
+      }
+    }
+
+    // 3. phone_address_route vs phoneAddressRoute() and resolvePhoneAddress().
+    const routeTag = (v: unknown) => {
+      const tag = (v as { $?: string })?.$;
+      return tag === 'PhoneRouteNone' ? 'none' : tag === 'PhoneRouteDesktopParent' ? 'desktop-parent' : 'local-tailscale';
+    };
+    for (const hasTsNet of bools) {
+      for (const hasParent of bools) {
+        const bendRoute = routeTag(sec.phone_address_route!(hasTsNet, hasParent));
+        const extraHosts = hasTsNet ? ['WIN-PC.tail1234.ts.net'] : ['example.com'];
+        expect(phoneAddressRoute(extraHosts, hasParent)).toBe(bendRoute);
+        let called: 'none' | 'desktop-parent' | 'local-tailscale' = 'none';
+        await resolvePhoneAddress({
+          extraHosts,
+          port: 8787,
+          ...(hasParent
+            ? {
+                askParent: async () => {
+                  called = 'desktop-parent';
+                  return 'https://win-pc.tail1234.ts.net';
+                },
+              }
+            : {}),
+          localServedUrl: async () => {
+            called = 'local-tailscale';
+            return 'https://win-pc.tail1234.ts.net';
+          },
+        });
+        expect(called).toBe(bendRoute);
+      }
+    }
+  });
+
+  it('cross-checks Windows Certum SimplySign signing & update continuity against security.bend', async () => {
+    const sec = await load('security');
+    const VALID_SEED = 'JBSWY3DPEHPK3PXP';
+
+    // 1. win_signing_config_outcome + win_signing_runs vs validateWinSigningConfig + shouldRunWinSigning
+    for (const hasAlias of [false, true]) {
+      for (const aliasValid of [false, true]) {
+        for (const hasAnyOther of [false, true]) {
+          for (const secretsValid of [false, true]) {
+            for (const cardValid of [false, true]) {
+              const env: NodeJS.ProcessEnv = {};
+              if (hasAlias) env.CERTUM_CERT_ALIAS = aliasValid ? 'Chih-Yu Yeh' : 'bad|alias';
+              if (hasAlias) {
+                if (secretsValid) {
+                  env.CERTUM_EMAIL = 'dev@example.com';
+                  env.CERTUM_TOTP_SECRET = VALID_SEED;
+                } else {
+                  env.CERTUM_EMAIL = 'not-an-email';
+                  env.CERTUM_TOTP_SECRET = 'short';
+                }
+                if (!cardValid) env.CERTUM_CARD = '1234';
+                else if (hasAnyOther) env.CERTUM_CARD = '1234567890123456';
+              } else if (hasAnyOther) {
+                env.CERTUM_EMAIL = 'dev@example.com';
+              }
+
+              const bendOutcome = sec.win_signing_config_outcome!(hasAlias, aliasValid, hasAnyOther, secretsValid, cardValid) as {
+                $: string;
+              };
+              for (const prerelease of [false, true]) {
+                const tsRes = validateWinSigningConfig(env, { prerelease });
+                const tsTag = !tsRes.ok ? 'WinSignConfigError' : tsRes.value.configured ? 'WinSignConfigured' : 'WinSignDisabled';
+                expect(tsTag).toBe(bendOutcome.$);
+
+                const bendRuns = Boolean(sec.win_signing_runs!(bendOutcome, prerelease));
+                const tsRuns = tsRes.ok ? shouldRunWinSigning(tsRes.value.configured, prerelease) : false;
+                expect(tsRuns).toBe(bendRuns);
+                if (tsRes.ok) expect(tsRes.value.enabled).toBe(bendRuns);
+              }
+            }
+          }
+        }
+      }
+    }
+
+    // 2. win_update_allowed vs verifyWindowsInstaller
+    const currentCases = [
+      { tag: 'WinCurNotSigned', sig: { status: 'NotSigned' } },
+      { tag: 'WinCurValid', sig: { status: 'Valid', subject: 'CN=Chih-Yu Yeh, C=TW' } },
+      { tag: 'WinCurInvalid', sig: { status: 'HashMismatch', subject: 'CN=Chih-Yu Yeh, C=TW' } },
+    ] as const;
+    for (const cur of currentCases) {
+      for (const installerValid of [false, true]) {
+        for (const signerMatches of [false, true]) {
+          const bendAllowed = Boolean(sec.win_update_allowed!({ $: cur.tag }, installerValid, signerMatches));
+          const installerSig = installerValid
+            ? { status: 'Valid', subject: signerMatches ? 'CN=Chih-Yu Yeh, C=TW' : 'CN=Other Person, C=US' }
+            : { status: 'NotSigned' };
+          let tsAllowed = true;
+          try {
+            await verifyWindowsInstaller({
+              installer: 'new.exe',
+              currentExe: 'cur.exe',
+              env: {},
+              probe: async (p) => (p === 'cur.exe' ? cur.sig : installerSig),
+            });
+          } catch {
+            tsAllowed = false;
+          }
+          expect(tsAllowed, `${cur.tag}/${installerValid}/${signerMatches}`).toBe(bendAllowed);
+        }
+      }
+    }
+  });
+
+  it('cross-checks Bend desktop_icons and wsl_should_retry_install against real TS code', async () => {
+    const deskIcons = await load('desktop_icons');
+    const wsl = await load('wsl_setup');
+    const bools = [false, true];
+    const platforms = [
+      { ts: 'darwin' as const, bend: { $: 'PlatDarwin' } },
+      { ts: 'win32' as const, bend: { $: 'PlatWin32' } },
+      { ts: 'linux' as const, bend: { $: 'PlatLinux' } },
+    ];
+
+    // 1. ICO frame encoding: < 256 must be DIB, 256 must be PNG.
+    for (const size of [16, 24, 32, 48, 64, 128, 256]) {
+      const bendEnc = (deskIcons.ico_entry_encoding!(size >= 256) as { $: string }).$;
+      expect(icoEncodingForSize(size)).toBe(bendEnc === 'EncPng' ? 'png' : 'dib');
+    }
+
+    // 2. Runtime BrowserWindow icon path resolution across platforms, packaged/dev modes, and icon.ico presence.
+    for (const plat of platforms) {
+      for (const packaged of bools) {
+        for (const icoOnDisk of bools) {
+          const bendKind = (deskIcons.window_icon_kind!(plat.bend, icoOnDisk) as { $: string }).$;
+          const resolved = windowIconPath({
+            platform: plat.ts,
+            packaged,
+            appPath: '/app.asar',
+            resourcesPath: '/res',
+            exists: () => icoOnDisk,
+          });
+          const tsKind = resolved === undefined ? 'WinIconNone' : resolved.endsWith('.ico') ? 'WinIconIco' : 'WinIconPng';
+          expect(tsKind, `${plat.ts} packaged=${packaged} icoOnDisk=${icoOnDisk}`).toBe(bendKind);
+        }
+      }
+    }
+
+    // 3. Tray icon style across platforms.
+    for (const plat of platforms) {
+      const bendTray = (deskIcons.tray_icon_kind!(plat.bend) as { $: string }).$;
+      const tsTray = trayIconPath({ platform: plat.ts, appPath: '/app' }).template ? 'TrayTemplate' : 'TrayColor';
+      expect(tsTray, plat.ts).toBe(bendTray);
+    }
+
+    // 4. Packaged icon completeness gate across platforms.
+    for (const plat of platforms) {
+      for (const hasRuntimePngs of bools) {
+        for (const hasPlatformIcon of bools) {
+          for (const hasDesktopName of bools) {
+            const bendOk = Boolean(deskIcons.packaged_icons_valid!(plat.bend, hasRuntimePngs, hasPlatformIcon, hasDesktopName));
+            const tsOk = packagedIconsValid({ platform: plat.ts, hasRuntimePngs, hasPlatformIcon, hasDesktopName });
+            expect(tsOk, `${plat.ts} rt=${hasRuntimePngs} plat=${hasPlatformIcon} dn=${hasDesktopName}`).toBe(bendOk);
+          }
+        }
+      }
+    }
+
+    // 4b. Windows shortcut icon cache-busting source selection across all inputs, cross-checked against
+    // both `shortcutIconSource` and real `resolveWindowsShortcutIcon`.
+    const iconSrcMap = {
+      IconVersionedIco: 'versioned-ico',
+      IconStaticIco: 'static-ico',
+      IconAppExe: 'app-exe',
+    } as const;
+    for (const hasResourcesIco of bools) {
+      for (const versionedCopyOk of bools) {
+        const bendSrc = (deskIcons.shortcut_icon_source!(hasResourcesIco, versionedCopyOk) as { $: keyof typeof iconSrcMap }).$;
+        expect(shortcutIconSource({ hasResourcesIco, versionedCopyOk }), `ico=${hasResourcesIco} copy=${versionedCopyOk}`).toBe(
+          iconSrcMap[bendSrc],
+        );
+        const copied = new Set<string>();
+        const resolved = resolveWindowsShortcutIcon({
+          resourcesPath: 'C:\\Users\\Alice\\AppData\\Local\\Programs\\harness-relay\\resources',
+          version: '2026-12-26.3',
+          readdir: () => (hasResourcesIco ? ['icon.ico'] : []),
+          exists: (p) => (p.toLowerCase().endsWith('\\icon.ico') ? hasResourcesIco : copied.has(p)),
+          copyFile: (_src, dst) => {
+            if (!versionedCopyOk) throw new Error('EACCES');
+            copied.add(dst);
+          },
+        });
+        const actualKind =
+          resolved === undefined ? 'app-exe' : resolved.toLowerCase().endsWith('\\icon.ico') ? 'static-ico' : 'versioned-ico';
+        expect(actualKind, `resolveWindowsShortcutIcon ico=${hasResourcesIco} copy=${versionedCopyOk}`).toBe(iconSrcMap[bendSrc]);
+      }
+    }
+
+    // 4c. Runtime Windows shortcut self-heal gate across all 2^5 = 32 combinations, cross-checked
+    // against both `shortcutRepairAction` and real `planWindowsShortcutRepair`.
+    const repairMap = {
+      ShortcutSkip: 'skip',
+      ShortcutOk: 'ok',
+      ShortcutRepair: 'repair',
+    } as const;
+    const expectedExe = 'C:\\Users\\Alice\\AppData\\Local\\Programs\\harness-relay\\Harness Relay.exe';
+    const expectedIcon = 'C:\\Users\\Alice\\AppData\\Local\\Programs\\harness-relay\\resources\\icon-2026.1226.3-42.ico';
+    const expectedAppId = 'io.github.agentic-system-lab.harness-relay';
+    for (const exists of bools) {
+      for (const owned of bools) {
+        for (const targetMatches of bools) {
+          for (const iconIsFreshIco of bools) {
+            for (const aumiMatches of bools) {
+              const bendAct = (
+                deskIcons.shortcut_repair_action!(exists, owned, targetMatches, iconIsFreshIco, aumiMatches) as {
+                  $: keyof typeof repairMap;
+                }
+              ).$;
+              expect(
+                shortcutRepairAction({ exists, owned, targetMatches, iconIsFreshIco, aumiMatches }),
+                `e=${exists} o=${owned} t=${targetMatches} i=${iconIsFreshIco} a=${aumiMatches}`,
+              ).toBe(repairMap[bendAct]);
+
+              // Drive the real `planWindowsShortcutRepair` over feasible combinations:
+              // (an unowned shortcut cannot simultaneously match expectedExe or expectedAppId).
+              if (!owned && (targetMatches || aumiMatches)) continue;
+              const target = !owned
+                ? 'C:\\Other\\OtherApp.exe'
+                : targetMatches
+                  ? expectedExe
+                  : 'C:\\Users\\Alice\\AppData\\Local\\Temp\\ns1234.tmp\\old-install\\Harness Relay.exe';
+              const icon = iconIsFreshIco ? expectedIcon : expectedExe;
+              const appUserModelId = !owned ? 'com.other.app' : aumiMatches ? expectedAppId : '';
+              const plan = planWindowsShortcutRepair({
+                exists,
+                details: exists ? { target, icon, iconIndex: 0, appUserModelId } : undefined,
+                expectedExe,
+                expectedIcon,
+                expectedAppId,
+                iconExists: () => true,
+              });
+              expect(
+                plan.action,
+                `planWindowsShortcutRepair e=${exists} o=${owned} t=${targetMatches} i=${iconIsFreshIco} a=${aumiMatches}`,
+              ).toBe(repairMap[bendAct]);
+            }
+          }
+        }
+      }
+    }
+
+    // 5. WSL transient install retry gate across all problem kinds, attempt budgets, and transient flags.
+    const problems: { ts: WslProblem; bend: { $: string } }[] = [
+      { ts: 'not-installed', bend: { $: 'ProbNotInstalled' } },
+      { ts: 'not-enabled', bend: { $: 'ProbNotEnabled' } },
+      { ts: 'old', bend: { $: 'ProbOld' } },
+      { ts: 'wsl1', bend: { $: 'ProbWsl1' } },
+      { ts: 'virtualization', bend: { $: 'ProbVirtualization' } },
+      { ts: 'failed', bend: { $: 'ProbFailed' } },
+    ];
+    for (const belowMax of bools) {
+      for (const prob of problems) {
+        for (const isTransient of bools) {
+          const bendRetry = Boolean(wsl.wsl_should_retry_install!(belowMax, prob.bend, isTransient));
+          const tsRetry = shouldRetryWslInstall({
+            attempt: belowMax ? 1 : 3,
+            maxAttempts: 3,
+            problem: prob.ts,
+            transient: isTransient,
+          });
+          expect(tsRetry, `below=${belowMax} prob=${prob.ts} trans=${isTransient}`).toBe(bendRetry);
+        }
+      }
+    }
+  });
+
+  it('cross-checks Bend desktop_default_folder and desktop_default_folder_outcome against real TS code', async () => {
+    const inst = await load('install_lifecycle');
+    const { finalizeDefaultFolder, resolveDefaultFolder } = await import('../desktop/src/env');
+
+    const savedCases = [
+      { tag: 'SavedNone', value: undefined },
+      { tag: 'SavedChats', value: 'chats' as const },
+      { tag: 'SavedHome', value: 'home' as const },
+    ];
+    const sourceToTag = { env: 'SourceEnv', chats: 'SourceChats', home: 'SourceHome' } as const;
+    const persistToTag = (p?: 'chats' | 'home') => (p === 'chats' ? 'PersistChats' : p === 'home' ? 'PersistHome' : 'PersistNone');
+
+    const home = '/Users/alice';
+    const chats = '/Users/alice/harnessrelay/chats';
+
+    for (const hasEnv of [false, true]) {
+      for (const saved of savedCases) {
+        for (const hasExistingData of [false, true]) {
+          const bendDec = inst.desktop_default_folder!(hasEnv, { $: saved.tag }, hasExistingData);
+          const tsDec = resolveDefaultFolder({
+            envDefaultCwd: hasEnv ? '/custom/env' : undefined,
+            saved: saved.value,
+            hasExistingData,
+            home,
+            chatsDir: chats,
+          });
+          expect(sourceToTag[tsDec.source], `${hasEnv}/${saved.tag}/${hasExistingData}`).toBe(
+            (inst.df_source!(bendDec) as { $: string }).$,
+          );
+          expect(tsDec.createChatsDir, `${hasEnv}/${saved.tag}/${hasExistingData}`).toBe(Boolean(inst.df_create_chats!(bendDec)));
+          expect(persistToTag(tsDec.persist), `${hasEnv}/${saved.tag}/${hasExistingData}`).toBe(
+            (inst.df_persist!(bendDec) as { $: string }).$,
+          );
+
+          for (const createOk of [false, true]) {
+            const bendOut = inst.desktop_default_folder_outcome!(bendDec, createOk);
+            const tsOut = finalizeDefaultFolder(tsDec, createOk, home);
+            expect(sourceToTag[tsOut.source], `out:${hasEnv}/${saved.tag}/${hasExistingData}/${createOk}`).toBe(
+              (inst.df_source!(bendOut) as { $: string }).$,
+            );
+            expect(tsOut.createChatsDir, `out:${hasEnv}/${saved.tag}/${hasExistingData}/${createOk}`).toBe(
+              Boolean(inst.df_create_chats!(bendOut)),
+            );
+            expect(persistToTag(tsOut.persist), `out:${hasEnv}/${saved.tag}/${hasExistingData}/${createOk}`).toBe(
+              (inst.df_persist!(bendOut) as { $: string }).$,
+            );
+          }
+        }
+      }
+    }
+  });
+
+  it('cross-checks Bend gh_help_decision against real ghHelpView and itemHref', async () => {
+    const inst = await load('install_lifecycle');
+    const { ghHelpView } = await import('../src/web/share');
+    const { itemHref } = await import('../src/web/route');
+    const modeToTag = {
+      'signed-in': 'GhHelpSignedIn',
+      'install-in-settings': 'GhHelpInstallSettings',
+      'sign-in': 'GhHelpSignIn',
+    } as const;
+    const problems = [
+      { ts: 'gh-missing' as const, bend: { $: 'GhProbMissing' } },
+      { ts: 'gh-signed-out' as const, bend: { $: 'GhProbSignedOut' } },
+    ];
+    for (const prob of problems) {
+      for (const signedIn of [false, true]) {
+        const bendDec = inst.gh_help_decision!(prob.bend, signedIn);
+        const tsView = ghHelpView(prob.ts, signedIn);
+        expect(modeToTag[tsView.mode], `${prob.ts}/${signedIn}:mode`).toBe((inst.gh_help_mode!(bendDec) as { $: string }).$);
+        const routesToSettings = tsView.settingsItem === 'github';
+        expect(routesToSettings, `${prob.ts}/${signedIn}:settings`).toBe(Boolean(inst.gh_help_routes_to_settings!(bendDec)));
+        if (routesToSettings) {
+          expect(itemHref(tsView.settingsItem!)).toBe('#/settings/apps/github');
+        }
+        expect(tsView.showSignIn, `${prob.ts}/${signedIn}:signin`).toBe(Boolean(inst.gh_help_shows_signin!(bendDec)));
+        expect(tsView.showTerminalLogin, `${prob.ts}/${signedIn}:terminal`).toBe(Boolean(inst.gh_help_shows_terminal!(bendDec)));
+      }
+    }
+  });
+
+  it('cross-checks Bend memory_change_review, project_ledger_needs_review, and quiet_outcome against real TypeScript functions', async () => {
+    const feat = await load('features');
+    const { memoryChangeReview, countsTowardLimit } = await import('../src/shared/memory');
+    const { projectLedgerNeedsReview } = await import('../src/shared/projectLedger');
+    const { quietOutcome } = await import('../src/shared/notify');
+
+    const actors = [
+      { ts: 'user' as const, bend: { $: 'MemActorUser' } },
+      { ts: 'agent' as const, bend: { $: 'MemActorAgent' } },
+      { ts: 'lead' as const, bend: { $: 'MemActorLead' } },
+    ];
+    const ops = [
+      { ts: 'write' as const, bend: { $: 'MemOpWrite' } },
+      { ts: 'correct' as const, bend: { $: 'MemOpCorrect' } },
+      { ts: 'archive' as const, bend: { $: 'MemOpArchive' } },
+      { ts: 'pin' as const, bend: { $: 'MemOpPin' } },
+      { ts: 'unpin' as const, bend: { $: 'MemOpUnpin' } },
+    ];
+    const scopes = [
+      { ts: undefined, bend: { $: 'ScopeEverywhere' } },
+      { ts: '/tmp/proj', bend: { $: 'ScopeProject' } },
+    ];
+    const pins = [
+      { ts: undefined, bend: { $: 'PinNone' } },
+      { ts: 'lead' as const, bend: { $: 'PinLead' } },
+      { ts: 'user' as const, bend: { $: 'PinUser' } },
+    ];
+    const verdictTag = { apply: 'MemApply', review: 'MemReview', refuse: 'MemRefuse' } as const;
+
+    for (const a of actors) {
+      expect(projectLedgerNeedsReview(a.ts)).toBe(Boolean(feat.project_ledger_needs_review!(a.bend)));
+      for (const op of ops) {
+        for (const sc of scopes) {
+          for (const rev of [false, true]) {
+            for (const uo of [false, true]) {
+              for (const pb of pins) {
+                const ts = memoryChangeReview({ actor: a.ts, op: op.ts, cwd: sc.ts, review: rev, usersOwn: uo, pinnedBy: pb.ts });
+                const bend = feat.memory_change_review!(a.bend, op.bend, sc.bend, rev, uo, pb.bend) as { $: string };
+                expect(verdictTag[ts], `${a.ts}/${op.ts}/${sc.ts}/${rev}/${uo}/${pb.ts}`).toBe(bend.$);
+              }
+            }
+          }
+        }
+      }
+    }
+
+    expect(countsTowardLimit({ state: 'archived' })).toBe(Boolean(feat.memory_counts_toward_limit!(true)));
+    expect(countsTowardLimit({ state: 'active' })).toBe(Boolean(feat.memory_counts_toward_limit!(false)));
+
+    for (const qe of [false, true]) {
+      for (const qo of [false, true]) {
+        for (const ur of [false, true]) {
+          for (const ap of [false, true]) {
+            for (const nc of [false, true]) {
+              for (const nn of [false, true]) {
+                for (const nt of [false, true]) {
+                  const ts = quietOutcome({
+                    origin: qo ? 'schedule' : 'user',
+                    byUser: ur,
+                    stoppedByUser: false,
+                    replies: [{ status: 'done', textPassed: ap, quietParts: nt, changedFiles: nc ? 0 : 1 }],
+                    needNow: nn ? undefined : 'approval',
+                    needAtStart: undefined,
+                    checksFailed: false,
+                    leadReviewWritten: false,
+                    refusedApprovals: 0,
+                    quietRunsOff: !qe,
+                  });
+                  const bend = Boolean(feat.quiet_outcome!(qe, qo, ur, ap, nc, nn, nt));
+                  expect(ts).toBe(bend);
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  });
+
+  it('cross-checks Bend decide_task_wake_kind, repeat_failure_notifies, admit_run, and should_yield_seat against real TypeScript functions', async () => {
+    const proj = await load('projects');
+    const auto = await load('automations');
+    const orch = await load('orchestrator');
+    const feat = await load('features');
+    const { decideTaskWake } = await import('../src/shared/taskWake');
+    const { repeatFailureStep } = await import('../src/shared/notify');
+    const { admitRun, shouldYieldSeat } = await import('../src/shared/runAdmission');
+
+    for (const byUser of [false, true]) {
+      for (const approved of [false, true]) {
+        for (const underCap of [false, true]) {
+          for (const batchZero of [false, true]) {
+            const ts = decideTaskWake({
+              now: 100_000,
+              cause: approved ? { kind: 'approved' } : { kind: 'task-message' },
+              byUser,
+              batchMs: batchZero ? 0 : 3000,
+              windowMs: 60_000,
+              perWindow: 3,
+              recentStarts: underCap ? [90_000] : [70_000, 80_000, 90_000],
+            });
+            const bend = proj.decide_task_wake_kind!(byUser, approved, underCap, batchZero) as { $: string };
+            expect(ts.do === 'now' ? 'WakeNow' : 'WakeDelay').toBe(bend.$);
+          }
+        }
+      }
+    }
+
+    for (const qe of [false, true]) {
+      for (const same of [false, true]) {
+        const ts = repeatFailureStep(same ? { key: 'k1', firstAt: 1000, lastAt: 2000, count: 1 } : undefined, 'k1', 3000);
+        const tsNotifies = qe ? ts.alert : true;
+        const bend = Boolean(auto.repeat_failure_notifies!(qe, same));
+        expect(tsNotifies).toBe(bend);
+      }
+    }
+
+    const entries = [
+      { ts: 'user' as const, bend: { $: 'EntryUser' } },
+      { ts: 'schedule' as const, bend: { $: 'EntrySchedule' } },
+      { ts: 'event' as const, bend: { $: 'EntryEvent' } },
+      { ts: 'webhook' as const, bend: { $: 'EntryWebhook' } },
+      { ts: 'task-wake' as const, bend: { $: 'EntryTaskWake' } },
+      { ts: 'job-wake' as const, bend: { $: 'EntryJobWake' } },
+      { ts: 'follow-up' as const, bend: { $: 'EntryFollowUp' } },
+      { ts: 'resume' as const, bend: { $: 'EntryResume' } },
+    ];
+    for (const ep of entries) {
+      for (const limitZero of [false, true]) {
+        for (const hasSeat of [false, true]) {
+          for (const underLimit of [false, true]) {
+            const ts = admitRun({
+              limit: limitZero ? 0 : 2,
+              activeSeats: underLimit ? 1 : 2,
+              entryPoint: ep.ts,
+              hasSeat,
+            });
+            const bend = Boolean(orch.admit_run!(limitZero, hasSeat, underLimit, ep.bend));
+            expect(ts === 'admit').toBe(bend);
+          }
+        }
+      }
+    }
+
+    for (const wa of [false, true]) {
+      for (const wu of [false, true]) {
+        expect(shouldYieldSeat({ waitingApproval: wa, waitingUser: wu })).toBe(Boolean(orch.should_yield_seat!(wa, wu)));
+      }
+    }
+
+    const clarifyTag = (a: ReturnType<typeof discoveryClarifyAction>) =>
+      a === 'create-new' ? 'ClarifyCreateNew' : a === 'reuse-follow-up' ? 'ClarifyReuseFollowUp' : 'ClarifyReuseOnly';
+    for (const hasExistingDiscovery of [false, true]) {
+      for (const fromPlan of [false, true]) {
+        for (const hasPlanContext of [false, true]) {
+          const ts = discoveryClarifyAction({ hasExistingDiscovery, fromPlan, hasPlanContext });
+          const bend = proj.discovery_clarify_action!(hasExistingDiscovery, fromPlan, hasPlanContext) as { $: string };
+          expect(clarifyTag(ts)).toBe(bend.$);
+        }
+      }
+    }
+
+    const recalledTag = (s: ReturnType<typeof turnRecalledSources>) =>
+      s === 'none'
+        ? 'TurnMemNone'
+        : s === 'pinned-only'
+          ? 'TurnMemPinnedOnly'
+          : s === 'recalled-only'
+            ? 'TurnMemRecalledOnly'
+            : 'TurnMemBoth';
+    for (const enabled of [false, true]) {
+      for (const isFresh of [false, true]) {
+        for (const hasPinned of [false, true]) {
+          for (const hasRecalled of [false, true]) {
+            const ts = turnRecalledSources(enabled, isFresh, hasPinned, hasRecalled);
+            const bend = feat.turn_recalled_sources!(enabled, isFresh, hasPinned, hasRecalled) as { $: string };
+            expect(recalledTag(ts)).toBe(bend.$);
+          }
+        }
+      }
+    }
+
+    // Adjustment jump centering & resize-follow cross-checks.
+    for (const panelPos of [false, true]) {
+      for (const viewPos of [false, true]) {
+        for (const fits of [false, true]) {
+          const panelHeight = !panelPos ? 0 : fits ? 240 : 900;
+          const viewHeight = !viewPos ? 0 : 600;
+          const ts = adjustmentJumpAlign(panelHeight, viewHeight);
+          const bend = proj.adjustment_jump_align!(panelPos, viewPos, fits) as { $: string };
+          expect(ts === 'center' ? 'JumpCenter' : 'JumpStart').toBe(bend.$);
+        }
+      }
+    }
+    for (const panelHidden of [false, true]) {
+      for (const userInteracted of [false, true]) {
+        expect(adjustmentJumpFollowsResize(panelHidden, userInteracted)).toBe(
+          Boolean(proj.adjustment_jump_follows_resize!(panelHidden, userInteracted)),
+        );
+      }
+    }
+
+    // Pending to-user message expansion cross-checks.
+    const seqMsgs = [{ seq: 1 }, { seq: 2 }, { seq: 3 }, { seq: 4 }];
+    for (const userExpanded of [false, true]) {
+      for (const hasTarget of [false, true]) {
+        for (const beyond of [false, true]) {
+          const targetSeq = !hasTarget ? undefined : beyond ? 4 : 2;
+          expect(pendingMessagesExpanded(seqMsgs, targetSeq, userExpanded, 3)).toBe(
+            Boolean(proj.pending_messages_expanded!(userExpanded, hasTarget, beyond)),
+          );
+        }
+      }
+    }
+
+    // Attention item routing cross-checks (`to-user` & `ledger-review` -> project pending highlight).
+    const attnKinds = [
+      { ts: 'to-user' as const, bend: { $: 'AttnToUser' } },
+      { ts: 'ledger-review' as const, bend: { $: 'AttnLedgerReview' } },
+      { ts: 'adjustments' as const, bend: { $: 'AttnAdjustments' } },
+      { ts: 'brief' as const, bend: { $: 'AttnBrief' } },
+      { ts: 'answer' as const, bend: { $: 'AttnOther' } },
+    ];
+    const classifyHref = (href: string): string => {
+      if (href === '#/task/g1/pending/7') return 'TargetPendingWithSeq';
+      if (href === '#/task/g1/pending/ledger/pl_7') return 'TargetPendingWithLedger';
+      if (href === '#/task/g1/pending') return 'TargetPending';
+      if (href === '#/task/g1/adjustments') return 'TargetAdjustments';
+      if (href === '#/c/c1/brief') return 'TargetBrief';
+      if (href === '#/c/c1') return 'TargetChat';
+      if (href === '#/task/g1') return 'TargetProject';
+      return 'TargetLeadSettings';
+    };
+    for (const k of attnKinds) {
+      for (const hasGroup of [false, true]) {
+        for (const hasConv of [false, true]) {
+          for (const hasItemId of [false, true]) {
+            const href = attentionHref({
+              kind: k.ts,
+              ref: {
+                ...(hasGroup ? { groupId: 'g1' } : {}),
+                ...(hasConv ? { conversationId: 'c1' } : {}),
+                ...(hasItemId && k.ts === 'to-user' ? { taskSeq: 7 } : {}),
+                ...(hasItemId && k.ts === 'ledger-review' ? { ledgerEntryId: 'pl_7' } : {}),
+              },
+            });
+            const bend = proj.attention_target!(k.bend, hasGroup, hasConv, hasItemId) as { $: string };
+            expect(classifyHref(href)).toBe(bend.$);
+          }
+        }
+      }
+    }
+
+    // Chat top-right menu deletion & confirmation cross-checks across all conversation kinds.
+    const chatKinds = ['ChatNormal', 'ChatProject', 'ChatDiscovery', 'ChatAutomation', 'ChatMeeting'];
+    for (const kind of chatKinds) {
+      for (const hasConversation of [false, true]) {
+        for (const hasHandler of [false, true]) {
+          for (const deleting of [false, true]) {
+            const ts = canDeleteFromChatMenu({ hasConversation, hasHandler, deleting });
+            const bend = Boolean(feat.chat_menu_can_delete!({ $: kind }, hasConversation, hasHandler, deleting));
+            expect(ts).toBe(bend);
+          }
+        }
+      }
+    }
+    for (const hasBranches of [false, true]) {
+      const ts = chatDeleteConfirmKind(hasBranches ? 2 : 0);
+      const bend = feat.chat_delete_confirm_kind!(hasBranches) as { $: string };
+      expect(ts === 'branched' ? 'ConfirmBranched' : 'ConfirmPlain').toBe(bend.$);
+    }
+
+    // Default inbox category tab & notification footer visibility cross-checks (all 16 states including read-only history).
+    for (const hasNotif of [false, true]) {
+      for (const hasAttn of [false, true]) {
+        for (const hasSugg of [false, true]) {
+          for (const hasReadNotif of [false, true]) {
+            const ts = defaultInboxTab({
+              notifications: hasNotif ? 2 : 0,
+              attention: hasAttn ? 5 : 0,
+              suggestions: hasSugg ? 1 : 0,
+              readNotifications: hasReadNotif ? 3 : 0,
+            });
+            const bend = feat.default_inbox_tab!(hasNotif, hasAttn, hasSugg, hasReadNotif) as { $: string };
+            expect(ts === 'notifications' ? 'TabNotifications' : ts === 'attention' ? 'TabAttention' : 'TabSuggestions').toBe(bend.$);
+          }
+        }
+      }
+    }
+    const inboxTabs: { ts: 'attention' | 'notifications' | 'suggestions'; bend: { $: string } }[] = [
+      { ts: 'attention', bend: { $: 'TabAttention' } },
+      { ts: 'notifications', bend: { $: 'TabNotifications' } },
+      { ts: 'suggestions', bend: { $: 'TabSuggestions' } },
+    ];
+    for (const tab of inboxTabs) {
+      expect(inboxShowsNotificationActions(tab.ts)).toBe(Boolean(feat.inbox_shows_notification_actions!(tab.bend)));
+    }
+
+    // Inbox bell tone, badge visibility, mobile menu dot tone, and lazy suggestion-read gating cross-checks.
+    const bellToneTag = {
+      none: 'BellNone',
+      attention: 'BellAttention',
+      unread: 'BellUnread',
+      suggestions: 'BellSuggestions',
+      idle: 'BellIdle',
+    } as const;
+    for (const hasAttn of [false, true]) {
+      for (const hasUnread of [false, true]) {
+        for (const hasUnseen of [false, true]) {
+          for (const hasAnySugg of [false, true]) {
+            if (hasUnseen && !hasAnySugg) continue;
+            const counts = inboxCounts({
+              unread: hasUnread ? 2 : 0,
+              ...(hasAttn ? { attentionCount: 4 } : {}),
+              ...(hasAnySugg ? { suggestionsCount: 5 } : {}),
+              ...(hasUnseen ? { suggestions: { unread: 1, newest: 's1', topic: 't' } } : {}),
+            });
+            expect(counts.total).toBe(counts.attention + counts.notifications + counts.suggestions);
+            const tsTone = inboxBellTone(counts);
+            const bendTone = feat.inbox_bell_tone!(hasAttn, hasUnread, hasUnseen, hasAnySugg) as { $: string };
+            expect(bellToneTag[tsTone]).toBe(bendTone.$);
+            const tsBadgeVisible = badgeText(counts.total).length > 0;
+            expect(tsBadgeVisible).toBe(Boolean(feat.inbox_bell_shows_badge!(hasAttn, hasUnread, hasAnySugg)));
+          }
+        }
+      }
+    }
+
+    const dotToneTag = {
+      none: 'DotNone',
+      warn: 'DotWarn',
+      unread: 'DotUnread',
+      info: 'DotInfo',
+    } as const;
+    for (const hasDeciding of [false, true]) {
+      for (const hasAttn of [false, true]) {
+        for (const hasUnread of [false, true]) {
+          for (const hasUnseen of [false, true]) {
+            const tsDot = mobileMenuDotTone(hasDeciding ? 1 : 0, {
+              attention: hasAttn ? 3 : 0,
+              notifications: hasUnread ? 2 : 0,
+              unseenSuggestions: hasUnseen ? 1 : 0,
+            });
+            const bendDot = feat.mobile_menu_dot_tone!(hasDeciding, hasAttn, hasUnread, hasUnseen) as { $: string };
+            expect(dotToneTag[tsDot]).toBe(bendDot.$);
+          }
+        }
+      }
+    }
+
+    for (const tabReady of [false, true]) {
+      for (const tab of inboxTabs) {
+        for (const hasUnseen of [false, true]) {
+          expect(shouldMarkSuggestionsRead(tabReady, tab.ts, hasUnseen ? 2 : 0)).toBe(
+            Boolean(feat.inbox_marks_suggestions_read!(tabReady, tab.bend, hasUnseen)),
+          );
+        }
+      }
+    }
+
+    // Project-page Ask-the-Lead discovery, auto-open, contextual diagnosis & cross-reload unread cross-checks.
+    const termKinds: { ts: 'none' | 'done' | 'error' | 'aborted'; bend: { $: string } }[] = [
+      { ts: 'none', bend: { $: 'PAskTermNone' } },
+      { ts: 'done', bend: { $: 'PAskTermDone' } },
+      { ts: 'error', bend: { $: 'PAskTermError' } },
+      { ts: 'aborted', bend: { $: 'PAskTermAborted' } },
+    ];
+    const btnTag: Record<string, string> = {
+      idle: 'PAskBtnIdle',
+      streaming: 'PAskBtnStreaming',
+      'unread-done': 'PAskBtnUnreadDone',
+      'unread-error': 'PAskBtnUnreadError',
+    };
+    for (const hasStreaming of [false, true]) {
+      for (const term of termKinds) {
+        for (const unread of [false, true]) {
+          for (const viewing of [false, true]) {
+            const ts = projectAskButtonStatus(hasStreaming, term.ts, unread, viewing);
+            const bend = proj.project_ask_button_status!(hasStreaming, term.bend, unread, viewing) as { $: string };
+            expect(btnTag[ts]).toBe(bend.$);
+          }
+        }
+      }
+    }
+
+    const openTag: Record<string, string> = {
+      streaming: 'PAskOpenStreaming',
+      latest: 'PAskOpenLatest',
+      new: 'PAskOpenNew',
+    };
+    for (const hasStreaming of [false, true]) {
+      for (const hasHistory of [false, true]) {
+        const ts = projectAskHeaderOpenTarget(hasStreaming, hasHistory);
+        const bend = proj.project_ask_header_open_target!(hasStreaming, hasHistory) as { $: string };
+        expect(openTag[ts]).toBe(bend.$);
+      }
+    }
+
+    const phases: {
+      ts: 'clarifying' | 'planning' | 'plan-review' | 'no-tasks' | 'active';
+      bend: { $: string };
+    }[] = [
+      { ts: 'clarifying', bend: { $: 'PAskPhaseClarifying' } },
+      { ts: 'planning', bend: { $: 'PAskPhasePlanning' } },
+      { ts: 'plan-review', bend: { $: 'PAskPhasePlanReview' } },
+      { ts: 'no-tasks', bend: { $: 'PAskPhaseEmpty' } },
+      { ts: 'active', bend: { $: 'PAskPhaseActive' } },
+    ];
+    const scenTag: Record<string, string> = {
+      clarifying: 'PAskScenClarifying',
+      planning: 'PAskScenPlanning',
+      trouble: 'PAskScenTrouble',
+      complete: 'PAskScenComplete',
+      active: 'PAskScenActive',
+    };
+    for (const phase of phases) {
+      for (const hasTrouble of [false, true]) {
+        expect(projectAskShowsDiagnose(phase.ts, hasTrouble)).toBe(Boolean(proj.project_ask_shows_diagnose!(phase.bend, hasTrouble)));
+        for (const isComplete of [false, true]) {
+          const ts = projectAskScenario(phase.ts, hasTrouble, isComplete);
+          const bend = proj.project_ask_scenario!(phase.bend, hasTrouble, isComplete) as { $: string };
+          expect(scenTag[ts]).toBe(bend.$);
+        }
+      }
+    }
+
+    const entryKinds: {
+      ts: 'header' | 'quick-bar' | 'starter-chip' | 'diagnose' | 'prioritize' | 'composer-ask';
+      bend: { $: string };
+    }[] = [
+      { ts: 'header', bend: { $: 'PAskEntryHeader' } },
+      { ts: 'quick-bar', bend: { $: 'PAskEntryQuickBar' } },
+      { ts: 'starter-chip', bend: { $: 'PAskEntryStarterChip' } },
+      { ts: 'diagnose', bend: { $: 'PAskEntryDiagnose' } },
+      { ts: 'prioritize', bend: { $: 'PAskEntryPrioritize' } },
+      { ts: 'composer-ask', bend: { $: 'PAskEntryComposerAsk' } },
+    ];
+    for (const entry of entryKinds) {
+      expect(projectAskEntryWakesTask(entry.ts)).toBe(Boolean(proj.project_ask_entry_wakes_task!(entry.bend)));
+      expect(projectAskEntryWakesTask(entry.ts)).toBe(false);
+    }
+
+    for (const hasTerm of [false, true]) {
+      for (const afterSeen of [false, true]) {
+        for (const viewing of [false, true]) {
+          expect(projectAskIsUnread(hasTerm, afterSeen, viewing)).toBe(Boolean(proj.project_ask_is_unread!(hasTerm, afterSeen, viewing)));
+        }
+      }
+    }
+    for (const next of [0, 1, 2, 5]) {
+      for (const prev of [0, 1, 2, 5]) {
+        expect(projectAskSeenAdvances(next, prev)).toBe(Boolean(proj.project_ask_seen_advances!(next, prev)));
+      }
+    }
+    for (const exists of [false, true]) {
+      for (const sameProject of [false, true]) {
+        expect(projectAskDeleteAllowed(exists, sameProject)).toBe(Boolean(proj.project_ask_delete_allowed!(exists, sameProject)));
+      }
+    }
+  });
+
+  it('cross-checks preview_verify access/proxy gates and previewForwardDecision against bend/security.bend', async () => {
+    const sec = await load('security');
+    const tiers: [GatewayTier, { $: string }][] = [
+      ['read', { $: 'TierRead' }],
+      ['act', { $: 'TierAct' }],
+      ['send', { $: 'TierSend' }],
+    ];
+    const modes: [AppPreviewRequest['mode'], { $: string }][] = [
+      ['static', { $: 'PVModeStatic' }],
+      ['build', { $: 'PVModeBuild' }],
+      ['server', { $: 'PVModeServer' }],
+      ['container', { $: 'PVModeContainer' }],
+    ];
+    const perms: [Permission, { $: string }][] = [
+      ['read-only', { $: 'PVPermReadOnly' }],
+      ['edit', { $: 'PVPermEdit' }],
+      ['full', { $: 'PVPermFull' }],
+    ];
+    for (const sameConv of [false, true]) {
+      for (const [tier, bendTier] of tiers) {
+        for (const [mode, bendMode] of modes) {
+          for (const [perm, bendPerm] of perms) {
+            for (const existing of [false, true]) {
+              for (const unattended of [false, true]) {
+                const expected = Boolean(sec.preview_verify_allowed!(sameConv, bendTier, bendMode, bendPerm, existing, unattended));
+                const actual = previewVerifyAllowed(sameConv ? 'conv-a' : 'conv-b', 'conv-a', tier, mode, perm, existing, unattended);
+                expect(actual, JSON.stringify({ sameConv, tier, mode, perm, existing, unattended })).toBe(expected);
+              }
+            }
+          }
+        }
+      }
+    }
+    expect(previewVerifyAllowed(undefined, 'conv-a', 'read', 'static', 'full', false, false)).toBe(false);
+
+    for (const hostMatches of [false, true]) {
+      for (const portMatches of [false, true]) {
+        for (const secure of [false, true]) {
+          const expected = Boolean(sec.preview_verify_proxy_allowed!(hostMatches, portMatches, secure));
+          const actual = previewVerifyProxyAllowed(
+            hostMatches ? 'p-abc.localhost' : 'evil.example',
+            portMatches ? 41234 : 8787,
+            'p-abc.localhost',
+            41234,
+            secure,
+          );
+          expect(actual, JSON.stringify({ hostMatches, portMatches, secure })).toBe(expected);
+        }
+      }
+    }
+
+    const decisionTag = { run: 'ForwardRun', queue: 'ForwardQueue', reject: 'ForwardReject' } as const;
+    for (const [active, queued, underActive, underQueue] of [
+      [0, 0, true, true],
+      [7, 0, true, true],
+      [7, 56, true, false],
+      [8, 0, false, true],
+      [8, 55, false, true],
+      [8, 56, false, false],
+    ] as const) {
+      const actual = previewForwardDecision(active, queued);
+      const bend = sec.preview_forward_decision!(underActive, underQueue) as { $: string };
+      expect(decisionTag[actual]).toBe(bend.$);
+    }
+  });
+
+  it('cross-checks project adjustment timeout, request availability, manual request persistence, and failed-request restoration against Bend models (driving real AdjustmentReviews)', async () => {
+    const proj = await load('projects');
+
+    // 1. adjustmentReviewTimeoutMs vs Bend adjustment_review_timeout across every input class.
+    const timeoutCases: { input: number | undefined; bend: { $: string }; expected: number }[] = [
+      { input: undefined, bend: { $: 'AdjTimeoutMissing' }, expected: DEFAULT_ADJUSTMENT_TIMEOUT_MS },
+      { input: 0, bend: { $: 'AdjTimeoutNonPositive' }, expected: DEFAULT_ADJUSTMENT_TIMEOUT_MS },
+      { input: -60_000, bend: { $: 'AdjTimeoutNonPositive' }, expected: DEFAULT_ADJUSTMENT_TIMEOUT_MS },
+      { input: Number.NaN, bend: { $: 'AdjTimeoutNonPositive' }, expected: DEFAULT_ADJUSTMENT_TIMEOUT_MS },
+      { input: Number.POSITIVE_INFINITY, bend: { $: 'AdjTimeoutNonPositive' }, expected: DEFAULT_ADJUSTMENT_TIMEOUT_MS },
+      { input: Number.NEGATIVE_INFINITY, bend: { $: 'AdjTimeoutNonPositive' }, expected: DEFAULT_ADJUSTMENT_TIMEOUT_MS },
+      { input: 0.4, bend: { $: 'AdjTimeoutWithinLimit' }, expected: 1 },
+      { input: 60_000, bend: { $: 'AdjTimeoutWithinLimit' }, expected: 60_000 },
+      { input: 15 * 60_000, bend: { $: 'AdjTimeoutWithinLimit' }, expected: 15 * 60_000 },
+      { input: MAX_ADJUSTMENT_TIMEOUT_MS, bend: { $: 'AdjTimeoutWithinLimit' }, expected: MAX_ADJUSTMENT_TIMEOUT_MS },
+      { input: MAX_ADJUSTMENT_TIMEOUT_MS + 1, bend: { $: 'AdjTimeoutOverLimit' }, expected: MAX_ADJUSTMENT_TIMEOUT_MS },
+      { input: 10_000_000_000, bend: { $: 'AdjTimeoutOverLimit' }, expected: MAX_ADJUSTMENT_TIMEOUT_MS },
+    ];
+    for (const c of timeoutCases) {
+      const actual = adjustmentReviewTimeoutMs(c.input);
+      expect(actual).toBe(c.expected);
+      const outcome = proj.adjustment_review_timeout!(c.bend) as { $: string };
+      const actualClass =
+        c.input === undefined || !Number.isFinite(c.input) || c.input <= 0
+          ? actual === DEFAULT_ADJUSTMENT_TIMEOUT_MS
+            ? 'AdjTimeoutUseDefault'
+            : 'Mismatch'
+          : c.input > MAX_ADJUSTMENT_TIMEOUT_MS
+            ? actual === MAX_ADJUSTMENT_TIMEOUT_MS
+              ? 'AdjTimeoutClampMax'
+              : 'Mismatch'
+            : actual === Math.max(1, Math.floor(c.input))
+              ? 'AdjTimeoutUseConfigured'
+              : 'Mismatch';
+      expect(actualClass).toBe(outcome.$);
+    }
+
+    // 2. adjustmentCanRequest vs Bend adjustment_can_request across all 5 × 2 × 2 = 20 states.
+    const states: {
+      tag: 'AdjNone' | 'AdjPlanning' | 'AdjProposed' | 'AdjApplying' | 'AdjFailed';
+      state?: 'planning' | 'proposed' | 'applying' | 'failed';
+    }[] = [
+      { tag: 'AdjNone', state: undefined },
+      { tag: 'AdjPlanning', state: 'planning' },
+      { tag: 'AdjProposed', state: 'proposed' },
+      { tag: 'AdjApplying', state: 'applying' },
+      { tag: 'AdjFailed', state: 'failed' },
+    ];
+    for (const s of states) {
+      for (const hasLaunch of [false, true]) {
+        for (const clarify of [false, true]) {
+          const plan = s.state
+            ? { state: s.state, ...(hasLaunch ? { retryIds: ['i1'] } : {}) }
+            : hasLaunch
+              ? { state: 'proposed' as const, retryIds: ['i1'] }
+              : undefined;
+          const expected = Boolean(proj.adjustment_can_request!({ $: s.tag }, hasLaunch, clarify));
+          if (s.state !== undefined || !hasLaunch) {
+            expect(adjustmentCanRequest(plan, clarify)).toBe(expected);
+          }
+        }
+      }
+    }
+
+    // 2a. persistedAdjustmentRequest vs Bend adjustment_persists_request (2 × 2 = 4 states).
+    for (const automatic of [false, true]) {
+      for (const hasRequest of [false, true]) {
+        const saved = persistedAdjustmentRequest(automatic, hasRequest ? '遊戲也要能用手機玩' : '   ');
+        expect(Boolean(saved)).toBe(Boolean(proj.adjustment_persists_request!(automatic, hasRequest)));
+      }
+    }
+
+    // 2b. Drive real AdjustmentReviews on SQLite store to cross-check request acceptance/rejection
+    //     across ALL 5 AdjustmentState constructors (including AdjPlanning and AdjApplying with/without launch,
+    //     clarificationPending, and reserved launch) and manual vs automatic request persistence.
+    const db = openDatabase(':memory:');
+    try {
+      const store = new Store(db);
+      const group = 'bend-adj-req';
+      store.createGroup({ id: group, name: 'Game' });
+      store.setTaskGroup(group, true, 'Build web game', 1);
+      const task: Conversation = {
+        id: 'bend-adj-task',
+        title: 'Core gameplay',
+        createdAt: 1,
+        updatedAt: 1,
+        agents: [],
+        settings: { mode: 'relay', rounds: 1, maxHops: 5, permission: 'read-only', cwd: tmpdir() },
+        messages: [],
+        agentState: {},
+        worktrees: {},
+      };
+      store.create(task);
+      store.moveToGroup(task.id, group);
+
+      let clarifyPending = false;
+      const fakeDrafts = {
+        adjustments: (_board: unknown, _req: string, signal: AbortSignal) =>
+          new Promise<never[]>((resolve, reject) => {
+            if (signal.aborted) return reject(new Error('aborted'));
+            signal.addEventListener('abort', () => reject(new Error('aborted')), { once: true });
+            queueMicrotask(() => {
+              if (!signal.aborted) resolve([]);
+            });
+          }),
+      };
+      const reviews = new AdjustmentReviews(store, fakeDrafts as never, {
+        unavailable: () => undefined,
+        clarificationPending: () => clarifyPending,
+        create: () => [],
+        open: async () => undefined,
+        timeoutMs: () => 10 * 60_000,
+      });
+
+      const serverCases = [
+        { tag: 'AdjNone' as const, plan: null, version: null, hasLaunch: false },
+        {
+          tag: 'AdjPlanning' as const,
+          plan: { version: 'vpl', state: 'planning' as const, at: 1 },
+          version: 'vpl',
+          hasLaunch: false,
+        },
+        {
+          tag: 'AdjPlanning' as const,
+          plan: { version: 'vpl-l', state: 'planning' as const, at: 1, launch: { selected: ['x'], ids: ['c1'] } },
+          version: 'vpl-l',
+          hasLaunch: true,
+        },
+        {
+          tag: 'AdjFailed' as const,
+          plan: { version: 'vf', state: 'failed' as const, at: 1, error: 'timeout' },
+          version: 'vf',
+          hasLaunch: false,
+        },
+        {
+          tag: 'AdjFailed' as const,
+          plan: { version: 'vf-l', state: 'failed' as const, at: 1, error: 'timeout', launch: { selected: ['x'], ids: ['c1'] } },
+          version: 'vf-l',
+          hasLaunch: true,
+        },
+        {
+          tag: 'AdjProposed' as const,
+          plan: { version: 'vp', state: 'proposed' as const, at: 1, items: [] },
+          version: 'vp',
+          hasLaunch: false,
+        },
+        {
+          tag: 'AdjProposed' as const,
+          plan: { version: 'vr', state: 'proposed' as const, at: 1, items: [], launch: { selected: ['x'], ids: ['c1'] } },
+          version: 'vr',
+          hasLaunch: true,
+        },
+        {
+          tag: 'AdjApplying' as const,
+          plan: { version: 'va-nol', state: 'applying' as const, at: 1, items: [] },
+          version: 'va-nol',
+          hasLaunch: false,
+        },
+        {
+          tag: 'AdjApplying' as const,
+          plan: { version: 'va', state: 'applying' as const, at: 1, items: [], launch: { selected: ['x'], ids: ['c1'] } },
+          version: 'va',
+          hasLaunch: true,
+        },
+      ];
+      for (const clarify of [false, true]) {
+        clarifyPending = clarify;
+        for (const sc of serverCases) {
+          store.setAdjustments(group, sc.plan);
+          let accepted = true;
+          try {
+            reviews.request(group, '遊戲也要能用手機玩', sc.version);
+          } catch {
+            accepted = false;
+          }
+          const bendAllowed = Boolean(proj.adjustment_can_request!({ $: sc.tag }, sc.hasLaunch, clarify));
+          expect(accepted).toBe(bendAllowed);
+          if (accepted) {
+            expect(store.storedAdjustments(group)?.request).toBe('遊戲也要能用手機玩');
+            reviews.cancel(group);
+            await reviews.settled();
+          }
+        }
+      }
+
+      // Automatic goal-change review never persists its internal prompt onto `plan.request`.
+      clarifyPending = false;
+      store.setAdjustments(group, null);
+      store.setTaskGoal(group, 'Build web & mobile game');
+      reviews.changedGoal(group);
+      expect(store.storedAdjustments(group)?.request).toBeUndefined();
+      reviews.cancel(group);
+      await reviews.settled();
+    } finally {
+      db.close();
+    }
+
+    // 3. adjustmentRestoredRequest vs Bend adjustment_restores_request across all 5 × 2 × 2 = 20 states.
+    for (const s of states) {
+      for (const hasSaved of [false, true]) {
+        for (const inputHasText of [false, true]) {
+          const plan = s.state ? { state: s.state, ...(hasSaved ? { request: '遊戲也要能用手機玩' } : {}) } : undefined;
+          const restored = adjustmentRestoredRequest(inputHasText ? 'Typed locally' : '', plan);
+          expect(Boolean(restored)).toBe(Boolean(proj.adjustment_restores_request!({ $: s.tag }, hasSaved, inputHasText)));
+        }
+      }
+    }
+  });
+
+  it('cross-checks Bend WSL2 Docker setup gate, Cua container engine probe, and UI state against real TS code', async () => {
+    const wsl = await load('wsl_setup');
+    const bools = [false, true];
+    const phases = [
+      { ts: 'idle' as const, bend: { $: 'DockerPhaseIdle' } },
+      { ts: 'installing' as const, bend: { $: 'DockerPhaseInstalling' } },
+      { ts: 'restarting' as const, bend: { $: 'DockerPhaseRestarting' } },
+      { ts: 'failed' as const, bend: { $: 'DockerPhaseFailed' } },
+    ];
+    const outcomeTag = (o: ReturnType<DesktopWsl['setupDocker']>) =>
+      ({
+        started: 'DockerSetupStarted',
+        unavailable: 'DockerSetupUnavailable',
+        'not-wsl': 'DockerSetupNotWsl',
+        busy: 'DockerSetupBusy',
+      })[o];
+
+    // 1. DesktopWsl.setupDocker() vs Bend wsl_docker_setup_gate across all 2 × 2 × 4 = 16 states.
+    for (const hasParent of bools) {
+      for (const isWslRuntime of bools) {
+        for (const phase of phases) {
+          let listener: ((s: import('../src/shared/types').DesktopWslStatus) => void) | undefined;
+          const sent: unknown[] = [];
+          const dw = hasParent
+            ? new DesktopWsl({
+                send: (m) => sent.push(m),
+                onWsl: (fn) => {
+                  listener = fn;
+                },
+              })
+            : new DesktopWsl();
+          listener?.({
+            runtime: isWslRuntime ? 'wsl' : 'native',
+            phase: 'idle',
+            hasNativeData: false,
+            hasWslData: true,
+            nativeWorktrees: 0,
+            ...(phase.ts !== 'idle' ? { dockerPhase: phase.ts } : {}),
+          });
+          const tsOutcome = dw.setupDocker();
+          const bendOutcome = wsl.wsl_docker_setup_gate!(hasParent, isWslRuntime, phase.bend) as { $: string };
+          expect(outcomeTag(tsOutcome)).toBe(bendOutcome.$);
+          expect(sent).toEqual(tsOutcome === 'started' ? [{ type: 'wsl-docker-setup', serverInDockerGroup: false }] : []);
+        }
+      }
+    }
+
+    // 1b. wslDockerNeedsRestart() vs Bend wsl_docker_needs_restart across all 2 × 2 = 4 states.
+    for (const groupChanged of bools) {
+      for (const serverInDockerGroup of bools) {
+        expect(wslDockerNeedsRestart({ groupChanged, serverInDockerGroup })).toBe(
+          Boolean(wsl.wsl_docker_needs_restart!(groupChanged, serverInDockerGroup)),
+        );
+      }
+    }
+
+    // 2. probeComputerEngine() vs Bend cua_engine_probe_state across all 2 × 2 × 4 × 2 = 32 states.
+    const dockerProbes = [
+      { view: { state: 'ready' as const }, bend: { $: 'DockerProbeReady' } },
+      { view: { state: 'missing' as const }, bend: { $: 'DockerProbeMissing' } },
+      { view: { state: 'unavailable' as const, help: 'linux-access' as const }, bend: { $: 'DockerProbePermission' } },
+      { view: { state: 'unavailable' as const }, bend: { $: 'DockerProbeStopped' } },
+    ];
+    const engineStateTag = (s: import('../src/shared/types').ComputerEngineView['state'] | undefined) =>
+      s === undefined
+        ? 'EngineNone'
+        : {
+            ready: 'EngineReady',
+            missing: 'EngineMissing',
+            permission: 'EnginePermission',
+            stopped: 'EngineStopped',
+          }[s];
+
+    for (const isBuiltin of bools) {
+      for (const podmanReady of bools) {
+        for (const dp of dockerProbes) {
+          for (const directSockReady of bools) {
+            const probed = await probeComputerEngine({
+              platform: isBuiltin ? 'darwin' : 'linux',
+              wsl: !isBuiltin,
+              env: podmanReady ? { XDG_RUNTIME_DIR: '/run/user/1000' } : {},
+              dockerView: async () => dp.view,
+              socketAccessible: (p) =>
+                (podmanReady && p === '/run/user/1000/podman/podman.sock') || (directSockReady && p === '/var/run/docker.sock'),
+            });
+            const bendState = wsl.cua_engine_probe_state!(isBuiltin, podmanReady, dp.bend, directSockReady) as { $: string };
+            expect(engineStateTag(probed?.state)).toBe(bendState.$);
+          }
+        }
+      }
+    }
+
+    // 3. computerEngineState() vs Bend cua_engine_ui_state across all 5 × 4 × 2 = 40 states.
+    const engineStates = [
+      { ts: undefined, bend: { $: 'EngineNone' } },
+      { ts: 'ready' as const, bend: { $: 'EngineReady' } },
+      { ts: 'missing' as const, bend: { $: 'EngineMissing' } },
+      { ts: 'permission' as const, bend: { $: 'EnginePermission' } },
+      { ts: 'stopped' as const, bend: { $: 'EngineStopped' } },
+    ];
+    for (const st of engineStates) {
+      for (const phase of phases) {
+        for (const canInstallFlag of bools) {
+          const view: import('../src/shared/types').ComputerSettingsView = {
+            installs: '0.34.10',
+            computers: [],
+            ...(st.ts
+              ? {
+                  engine: {
+                    state: st.ts,
+                    environment: 'desktop-wsl',
+                    distro: 'HarnessRelay',
+                    ...(canInstallFlag ? { canInstall: true } : {}),
+                    ...(phase.ts !== 'idle' ? { phase: phase.ts } : {}),
+                  },
+                }
+              : {}),
+          };
+          const tsUi = computerEngineState(view);
+          const bendUi = wsl.cua_engine_ui_state!(st.bend, phase.bend, canInstallFlag);
+          expect(tsUi.showSetup).toBe(Boolean(wsl.cua_ui_show_setup!(bendUi)));
+          expect(tsUi.settingUp).toBe(Boolean(wsl.cua_ui_setting_up!(bendUi)));
+          expect(tsUi.canInstall).toBe(Boolean(wsl.cua_ui_can_install!(bendUi)));
+        }
+      }
+    }
+  });
+
+  it('cross-checks Bend linux_browser_install_mode against real TS linuxBrowserInstallMode and browserInstallPlan across all 128 states', async () => {
+    const inst = await load('install_lifecycle');
+    const { linuxBrowserInstallMode } = await import('../src/shared/installLifecycle');
+    const { browserInstallPlan } = await import('../src/server/browser/install');
+    const modeToTag = {
+      package: 'BrowserModePackage',
+      portable: 'BrowserModePortable',
+      manual_package: 'BrowserModeManualPackage',
+      none: 'BrowserModeNone',
+    } as const;
+    const bools = [false, true];
+    for (const hasPm of bools) {
+      for (const hasAdmin of bools) {
+        for (const isUbuntu of bools) {
+          for (const hasSystemd of bools) {
+            for (const hasBuild of bools) {
+              for (const hasTools of bools) {
+                for (const hasLibs of bools) {
+                  const label = `pm=${hasPm} admin=${hasAdmin} ubuntu=${isUbuntu} systemd=${hasSystemd} build=${hasBuild} tools=${hasTools} libs=${hasLibs}`;
+                  const tsMode = linuxBrowserInstallMode(hasPm, hasAdmin, isUbuntu, hasSystemd, hasBuild, hasTools, hasLibs);
+                  const bendMode = inst.linux_browser_install_mode!(hasPm, hasAdmin, isUbuntu, hasSystemd, hasBuild, hasTools, hasLibs) as {
+                    $: string;
+                  };
+                  expect(modeToTag[tsMode], label).toBe(bendMode.$);
+
+                  let packageCalled = false;
+                  const linux = {
+                    packageManager: () => (hasPm ? ('apt' as const) : undefined),
+                    adminWay: () => (hasAdmin ? ('pkexec' as const) : undefined),
+                    install: async () => {
+                      packageCalled = true;
+                    },
+                  };
+                  const plan = browserInstallPlan(linux, {
+                    platform: 'linux',
+                    arch: hasBuild ? 'x64' : 'arm',
+                    osRelease: () => (isUbuntu ? 'ID=ubuntu' : 'ID=debian'),
+                    hasSystemd: () => hasSystemd,
+                    hasChromiumLibs: () => hasLibs,
+                    archiveTool: (n) => (hasTools ? `/usr/bin/${n}` : undefined),
+                  });
+                  if (bendMode.$ === 'BrowserModeNone') {
+                    expect(plan, label).toEqual({});
+                  } else if (bendMode.$ === 'BrowserModeManualPackage') {
+                    expect(plan.install, label).toBeUndefined();
+                    expect(plan.command, label).toBe(
+                      isUbuntu ? 'sudo apt-get install -y chromium-browser' : 'sudo apt-get install -y chromium',
+                    );
+                  } else if (bendMode.$ === 'BrowserModePackage') {
+                    expect(plan.install, label).toBeTypeOf('function');
+                    expect(plan.command, label).toBeUndefined();
+                    await plan.install!({} as never);
+                    expect(packageCalled, label).toBe(true);
+                  } else {
+                    expect(plan.install, label).toBeTypeOf('function');
+                    expect(plan.command, label).toBeUndefined();
+                    expect(packageCalled, label).toBe(false);
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  });
+
+  it('cross-checks Bend ui_layout against TS policy helpers and real CSS stylesheets', async () => {
+    const ui = await load('ui_layout');
+
+    const axisTag: Record<ScrollPaneAxis, string> = {
+      'vertical-only': 'AxisVerticalOnly',
+      horizontal: 'AxisHorizontal',
+      both: 'AxisBoth',
+    };
+    const overflowTag: Record<OverflowXPolicy, string> = {
+      hidden: 'OverflowXHidden',
+      clip: 'OverflowXClip',
+      auto: 'OverflowXAuto',
+      visible: 'OverflowXVisible',
+    };
+    const labelTag: Record<ButtonLabelKind, string> = {
+      dynamic: 'LabelDynamic',
+      'fixed-short': 'LabelFixedShort',
+    };
+    const wrapTag: Record<WrapPolicy, string> = {
+      normal: 'WrapNormal',
+      nowrap: 'WrapNowrap',
+    };
+    const radiusTag: Record<RadiusPolicy, string> = {
+      'rounded-box': 'RadiusRoundedBox',
+      'pill-999': 'RadiusPill999',
+    };
+    const panelTag: Record<SidePanelKind, string> = {
+      'project-ask': 'PanelProjectAsk',
+      'lead-ask': 'PanelLeadAsk',
+      'side-follow-up': 'PanelSideFollowUp',
+    };
+    const pointerTag: Record<PointerKind, string> = {
+      fine: 'PointerFine',
+      coarse: 'PointerCoarse',
+    };
+    const ctrlTag: Record<HeaderControlKind, string> = {
+      close: 'CtrlClose',
+      'new-question': 'CtrlNewQuestion',
+      clear: 'CtrlClear',
+      delete: 'CtrlDelete',
+    };
+
+    // 1. Exhaustive scroll-pane horizontal-overflow cross-check.
+    const axes: ScrollPaneAxis[] = ['vertical-only', 'horizontal', 'both'];
+    const overflows: OverflowXPolicy[] = ['hidden', 'clip', 'auto', 'visible'];
+    for (const axis of axes) {
+      const reqTs = requiredOverflowX(axis);
+      const reqBend = ui.required_overflow_x!({ $: axisTag[axis] }) as { $: string };
+      expect(overflowTag[reqTs], `requiredOverflowX(${axis})`).toBe(reqBend.$);
+      for (const yAuto of [false, true]) {
+        for (const x of overflows) {
+          const effTs = effectiveOverflowX(yAuto, x);
+          const effBend = ui.effective_overflow_x!(yAuto, { $: overflowTag[x] }) as { $: string };
+          expect(overflowTag[effTs], `effectiveOverflowX(${yAuto}, ${x})`).toBe(effBend.$);
+
+          const lockedTs = scrollPaneHorizontalLocked(axis, yAuto, x);
+          const lockedBend = ui.scroll_pane_horizontal_locked!({ $: axisTag[axis] }, yAuto, { $: overflowTag[x] });
+          expect(lockedTs, `scrollPaneHorizontalLocked(${axis}, ${yAuto}, ${x})`).toBe(lockedBend);
+        }
+      }
+    }
+
+    // 2. Exhaustive dynamic-label button wrapping & border-radius cross-check.
+    const labels: ButtonLabelKind[] = ['dynamic', 'fixed-short'];
+    const wraps: WrapPolicy[] = ['normal', 'nowrap'];
+    const radii: RadiusPolicy[] = ['rounded-box', 'pill-999'];
+    for (const kind of labels) {
+      const polTs = buttonStylePolicy(kind);
+      const polBend = ui.button_policy!({ $: labelTag[kind] }) as { wrap: { $: string }; radius: { $: string } };
+      expect(wrapTag[polTs.wrap], `buttonStylePolicy(${kind}).wrap`).toBe(polBend.wrap.$);
+      expect(radiusTag[polTs.radius], `buttonStylePolicy(${kind}).radius`).toBe(polBend.radius.$);
+      for (const wrap of wraps) {
+        for (const radius of radii) {
+          const validTs = buttonWrapValid(kind, wrap, radius);
+          const validBend = ui.button_wrap_valid!({ $: labelTag[kind] }, { $: wrapTag[wrap] }, { $: radiusTag[radius] });
+          expect(validTs, `buttonWrapValid(${kind}, ${wrap}, ${radius})`).toBe(validBend);
+        }
+      }
+    }
+
+    // 3. Exhaustive unified side-panel header contract cross-check.
+    const panels: SidePanelKind[] = ['project-ask', 'lead-ask', 'side-follow-up'];
+    const pointers: PointerKind[] = ['fine', 'coarse'];
+    const ctrls: HeaderControlKind[] = ['close', 'new-question', 'clear', 'delete'];
+    for (const panel of panels) {
+      for (const pointer of pointers) {
+        for (const ctrl of ctrls) {
+          const ts = sidePanelHeaderPolicy(panel, pointer, ctrl);
+          const bendSpec = ui.side_panel_header_policy!({ $: panelTag[panel] }, { $: pointerTag[pointer] }, { $: ctrlTag[ctrl] });
+          expect(ts.metaFullWidth, `${panel}/${pointer}/${ctrl} metaFullWidth`).toBe(ui.header_meta_full_width!(bendSpec));
+          expect(ts.visualCompact28, `${panel}/${pointer}/${ctrl} visualCompact28`).toBe(ui.header_visual_compact!(bendSpec));
+          expect(ts.touchReach44, `${panel}/${pointer}/${ctrl} touchReach44`).toBe(ui.header_touch_reach_44!(bendSpec));
+          expect(ts.noAdjacentOverlap, `${panel}/${pointer}/${ctrl} noAdjacentOverlap`).toBe(ui.header_no_adjacent_overlap!(bendSpec));
+        }
+      }
+    }
+
+    // 4. Verify real production CSS stylesheets satisfy the Bend-proven invariants.
+    const cssFiles = {
+      styles: readFileSync(join(process.cwd(), 'src/web/styles.css'), 'utf8'),
+      taskBoard: readFileSync(join(process.cwd(), 'src/web/taskBoard.css'), 'utf8'),
+      dialogs: readFileSync(join(process.cwd(), 'src/web/dialogs.css'), 'utf8'),
+      meetings: readFileSync(join(process.cwd(), 'src/web/meetings.css'), 'utf8'),
+      generativeUi: readFileSync(join(process.cwd(), 'src/web/generativeUi.css'), 'utf8'),
+    };
+    const stripComments = (css: string): string => css.replace(/\/\*[\s\S]*?\*\//g, '');
+    // Extract top-level rules (outside @media / @supports / @keyframes) so an @media declaration
+    // cannot mask a missing base declaration.
+    const topLevelCss = (css: string): string => {
+      const clean = stripComments(css);
+      let out = '';
+      let i = 0;
+      while (i < clean.length) {
+        if (clean[i] === '@') {
+          const rest = clean.slice(i);
+          const atMatch = /^@(?:media|supports|keyframes|container)\b[^{]*\{/.exec(rest);
+          if (atMatch) {
+            i += atMatch[0].length;
+            let depth = 1;
+            while (i < clean.length && depth > 0) {
+              if (clean[i] === '{') depth++;
+              else if (clean[i] === '}') depth--;
+              i++;
+            }
+            out += '\n';
+            continue;
+          }
+        }
+        out += clean[i++];
+      }
+      return out;
+    };
+    const ruleBody = (css: string, selector: string): string => {
+      const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const re = new RegExp(`(?:^|\\n)\\s*${escaped}\\s*\\{([^}]*)\\}`, 'g');
+      const bodies: string[] = [];
+      for (const m of css.matchAll(re)) bodies.push(m[1] ?? '');
+      expect(bodies.length, `CSS rule ${selector} must exist`).toBeGreaterThan(0);
+      return bodies.join('\n');
+    };
+    const declaredOverflowX = (body: string): OverflowXPolicy => {
+      let last: OverflowXPolicy = 'visible';
+      for (const m of body.matchAll(/overflow-x:\s*(hidden|clip|auto|visible)\s*;/g)) {
+        last = m[1] as OverflowXPolicy;
+      }
+      return last;
+    };
+    const topLevelFiles = Object.fromEntries(Object.entries(cssFiles).map(([k, v]) => [k, topLevelCss(v)])) as Record<
+      keyof typeof cssFiles,
+      string
+    >;
+
+    // Every registered vertical-only scroll container must declare overflow-x: hidden (or clip)
+    // in its unconditional base rule, with no @media override reopening horizontal scroll.
+    const verticalScrollPanes: [keyof typeof cssFiles, string][] = [
+      ['styles', '.side-follow-up-messages'],
+      ['styles', '.side-follow-up-quote'],
+      ['styles', '.messages'],
+      ['styles', '.scroll'],
+      ['styles', '.page-center'],
+      ['styles', '.drawer'],
+      ['styles', '.app-preview'],
+      ['styles', '.inbox-body'],
+      ['styles', '.tour-body'],
+      ['styles', '.tour-list'],
+      ['styles', '.template-editor-body'],
+      ['styles', '.add-card-list'],
+      ['styles', '.file-list'],
+      ['styles', '.skill-picker-list'],
+      ['styles', '.native-list'],
+      ['styles', '.share-file-list'],
+      ['styles', '.group-organizer-body'],
+      ['styles', '.modal.sandbox-dialog'],
+      ['styles', '.modal.publish-dialog'],
+      ['styles', '.queue-tray ul'],
+      ['styles', '.held-opening-preview p'],
+      ['styles', '.cwd-menu'],
+      ['styles', '.new-chat-page .page-head'],
+      ['styles', '.chat-head-actions'],
+      ['styles', '.menu-pop'],
+      ['dialogs', '.relay-dialog-body'],
+      ['dialogs', '.dialog-details > pre'],
+      ['taskBoard', '.task-column-cards'],
+      ['taskBoard', '.task-message-results'],
+      ['taskBoard', '.task-map-fs-main'],
+      ['taskBoard', '.task-map-drawer-body'],
+      ['meetings', '.meeting-panel-body'],
+      ['generativeUi', '.ui-widget-editor'],
+    ];
+    for (const [file, sel] of verticalScrollPanes) {
+      const baseBody = ruleBody(topLevelFiles[file], sel);
+      const baseX = declaredOverflowX(baseBody);
+      expect(scrollPaneHorizontalLocked('vertical-only', true, baseX), `${file} ${sel} base overflow-x=${baseX}`).toBe(true);
+      const fullBody = ruleBody(cssFiles[file], sel);
+      const fullX = declaredOverflowX(fullBody);
+      expect(scrollPaneHorizontalLocked('vertical-only', true, fullX), `${file} ${sel} full overflow-x=${fullX}`).toBe(true);
+    }
+
+    // Dynamic-label buttons must allow wrapping with rounded-box radius (never nowrap / 999px pill).
+    const dynamicButtons: [keyof typeof cssFiles, string][] = [
+      ['taskBoard', '.project-ask-route-actions .small-button'],
+      ['taskBoard', '.ghost.project-pending-prioritize'],
+      ['taskBoard', '.project-progress-diagnose'],
+      ['dialogs', '.lead-ask-empty-actions > *'],
+      ['styles', '.approval-actions button'],
+      ['styles', '.changes-actions .changes-result'],
+    ];
+    for (const [file, sel] of dynamicButtons) {
+      const body = ruleBody(topLevelFiles[file], sel);
+      const wrap: WrapPolicy = /white-space:\s*normal\s*;/.test(body) ? 'normal' : 'nowrap';
+      const radius: RadiusPolicy = /border-radius:\s*999px\s*;/.test(body)
+        ? 'pill-999'
+        : /border-radius:\s*\d+px\s*;/.test(body)
+          ? 'rounded-box'
+          : 'pill-999';
+      expect(buttonWrapValid('dynamic', wrap, radius), `${file} ${sel} wrap=${wrap} radius=${radius}`).toBe(true);
+      expect(body, `${file} ${sel} overflow-wrap`).toMatch(/overflow-wrap:\s*anywhere\s*;/);
+    }
+
+    // Unified side-panel header: full-width meta row + block-level ellipsis on title + uniform 28px controls
+    // + vertically centered coarse ::after 44px touch reach (never overlapping wrapped rows).
+    const metaBody = ruleBody(topLevelFiles.styles, '.side-follow-up-head-meta');
+    expect(metaBody).toMatch(/flex:\s*1\s+0\s+100%\s*;/);
+    expect(cssFiles.styles).toMatch(
+      /\.side-follow-up-identity \.member-identity-btn \.member-identity-name,[\s\S]*?\.side-follow-up-identity \.member-identity-name\s*\{[^}]*display:\s*block\s*;[^}]*overflow:\s*hidden\s*;[^}]*text-overflow:\s*ellipsis\s*;[^}]*white-space:\s*nowrap\s*;/,
+    );
+    expect(cssFiles.styles).toMatch(
+      /\.side-follow-up-head > \.relay-dialog-close,\s*\.side-follow-up-head-actions > button\s*\{[^}]*height:\s*28px\s*;/,
+    );
+    expect(cssFiles.styles).toMatch(
+      /\.side-follow-up-head > \.relay-dialog-close::after,\s*\.side-follow-up-head-actions > \.small-button::after\s*\{[^}]*top:\s*50%\s*;[^}]*transform:\s*translateY\(-50%\)\s*;[^}]*height:\s*44px\s*;/,
+    );
+    expect(cssFiles.styles).toMatch(
+      /\.side-follow-up-head-actions > \.icon-button::after\s*\{[^}]*top:\s*50%\s*;[^}]*transform:\s*translateY\(-50%\)\s*;[^}]*height:\s*44px\s*;/,
+    );
+    // Regression guard: none of the side-panel header controls may be visually inflated to 44px height.
+    expect(cssFiles.styles).not.toMatch(/\.side-follow-up-head > button[^{]*\{[^}]*min-height:\s*44px/);
+    expect(cssFiles.taskBoard).not.toMatch(/\.project-ask-new-btn[^{]*\{[^}]*min-height:\s*44px/);
+    expect(cssFiles.taskBoard).not.toMatch(/\.project-ask-delete-btn[^{]*\{[^}]*min-height:\s*44px/);
+    expect(cssFiles.dialogs).not.toMatch(/\.lead-ask-clear[^{]*\{[^}]*min-height:\s*44px/);
+  });
+
+  it('cross-checks Bend task_map against TS density, semantic zoom, lineage, filter, and fullscreen helpers', async () => {
+    const tm = await load('task_map');
+
+    const densityModeTag: Record<TaskMapDensity, string> = { compact: 'ModeCompact', detailed: 'ModeDetailed' };
+    const edgeVisualTag: Record<MapEdgeVisual, string> = { on: 'VisualOn', chain: 'VisualChain', off: 'VisualOff' };
+    const detailsModeTag: Record<MapDetailsMode, string> = {
+      hidden: 'DetailsHidden',
+      'modal-drawer': 'DetailsModalDrawer',
+      'side-by-side': 'DetailsSideBySide',
+      'modal-sheet': 'DetailsModalSheet',
+    };
+    const escTag: Record<MapFullscreenEscapeAction, string> = {
+      'close-details': 'EscCloseDetails',
+      'close-fullscreen': 'EscCloseFullscreen',
+    };
+
+    // 1. Default density, resolved density, and semantic zoom compaction.
+    const countCases: { count: number; tag: string }[] = [
+      { count: 0, tag: 'CountBelow7' },
+      { count: 6, tag: 'CountBelow7' },
+      { count: 7, tag: 'CountAtLeast7' },
+      { count: 14, tag: 'CountAtLeast7' },
+    ];
+    const choiceCases: { choice: TaskMapDensityChoice; tag: string }[] = [
+      { choice: null, tag: 'DensityAuto' },
+      { choice: 'compact', tag: 'DensityCompact' },
+      { choice: 'detailed', tag: 'DensityDetailed' },
+    ];
+    const zoomCases: { scale: number; tag: string }[] = [
+      { scale: 0.5, tag: 'ZoomSemantic' },
+      { scale: 0.68, tag: 'ZoomSemantic' },
+      { scale: 0.85, tag: 'ZoomNormal' },
+      { scale: 1.0, tag: 'ZoomNormal' },
+      { scale: 1.3, tag: 'ZoomIn' },
+    ];
+    for (const c of countCases) {
+      const defBend = tm.default_density!({ $: c.tag }) as { $: string };
+      expect(densityModeTag[defaultMapDensity(c.count)]).toBe(defBend.$);
+      for (const ch of choiceCases) {
+        const resBend = tm.resolved_density!({ $: c.tag }, { $: ch.tag }) as { $: string };
+        expect(densityModeTag[resolveMapDensity(c.count, ch.choice)]).toBe(resBend.$);
+        for (const z of zoomCases) {
+          const effBend = tm.effective_compact!({ $: c.tag }, { $: ch.tag }, { $: z.tag });
+          expect(effectiveMapCompact(c.count, ch.choice, z.scale), `c=${c.count} ch=${String(ch.choice)} z=${z.scale}`).toBe(effBend);
+        }
+      }
+    }
+
+    // 2. Lineage edge highlight & node dimming roles.
+    const edgeRoles: { role: MapEdgeRole; tag: string }[] = [
+      { role: 'direct', tag: 'EdgeDirect' },
+      { role: 'chain', tag: 'EdgeChain' },
+      { role: 'shortcut-bypass', tag: 'EdgeShortcutBypass' },
+      { role: 'unrelated', tag: 'EdgeUnrelated' },
+    ];
+    for (const e of edgeRoles) {
+      const bend = tm.edge_visual!({ $: e.tag }) as { $: string };
+      expect(edgeVisualTag[mapEdgeVisual(e.role)], e.role).toBe(bend.$);
+    }
+
+    const nodeRoles: { role: MapLineageRole; tag: string }[] = [
+      { role: 'focus', tag: 'RoleFocus' },
+      { role: 'direct', tag: 'RoleDirect' },
+      { role: 'extended', tag: 'RoleExtended' },
+      { role: 'unrelated', tag: 'RoleUnrelated' },
+    ];
+    for (const n of nodeRoles) {
+      expect(mapNodeDimmed(n.role), n.role).toBe(tm.node_dimmed!({ $: n.tag }));
+    }
+
+    // 3. Exhaustive task_is_finished, task_needs_attention, and isolation + status quick filter visibility matrix.
+    for (const completedDiscovery of [false, true]) {
+      for (const doneSignal of [false, true]) {
+        for (const held of [false, true]) {
+          for (const stalled of [false, true]) {
+            for (const unshared of [false, true]) {
+              const bendFin = tm.task_is_finished!(completedDiscovery, doneSignal, held, stalled, unshared);
+              expect(
+                mapTaskFinished(completedDiscovery, doneSignal, held, stalled, unshared),
+                `fin ${completedDiscovery}/${doneSignal}/${held}/${stalled}/${unshared}`,
+              ).toBe(bendFin);
+              for (const hasAttentionSignal of [false, true]) {
+                const bendAttn = tm.task_needs_attention!(completedDiscovery, hasAttentionSignal);
+                expect(
+                  mapTaskNeedsAttention(completedDiscovery, hasAttentionSignal),
+                  `attn ${completedDiscovery}/${hasAttentionSignal}`,
+                ).toBe(bendAttn);
+                const classified = classifyMapTask({
+                  completedDiscovery,
+                  doneCards: doneSignal,
+                  doneByThread: false,
+                  held,
+                  openingError: false,
+                  stalled,
+                  unshared,
+                  hasDecision: hasAttentionSignal,
+                  lastError: false,
+                  hasBlockedCard: false,
+                  hasActionableWaiting: false,
+                });
+                expect(classified).toEqual({
+                  finished: bendFin,
+                  attention: mapTaskNeedsAttention(completedDiscovery, hasAttentionSignal || stalled || unshared),
+                });
+              }
+            }
+          }
+        }
+      }
+    }
+
+    const isoCases: { iso: 'off' | 'in-chain' | 'outside-chain'; tag: string }[] = [
+      { iso: 'off', tag: 'IsoOff' },
+      { iso: 'in-chain', tag: 'IsoInChain' },
+      { iso: 'outside-chain', tag: 'IsoOutsideChain' },
+    ];
+    const filterCases: { filt: TaskMapFilter; tag: string }[] = [
+      { filt: 'all', tag: 'FilterAll' },
+      { filt: 'active', tag: 'FilterActive' },
+      { filt: 'attention', tag: 'FilterAttention' },
+    ];
+    for (const iso of isoCases) {
+      for (const filt of filterCases) {
+        for (const finished of [false, true]) {
+          for (const attention of [false, true]) {
+            const bend = tm.task_visible!({ $: iso.tag }, { $: filt.tag }, finished, attention);
+            expect(mapTaskVisible(iso.iso, filt.filt, finished, attention), `${iso.iso}/${filt.filt}/${finished}/${attention}`).toBe(bend);
+            const isolatedSet = iso.iso === 'off' ? null : iso.iso === 'in-chain' ? new Set(['t1']) : new Set(['other']);
+            const filtered = filterMapTaskIds([{ id: 't1', finished, attention }], filt.filt, isolatedSet);
+            expect(filtered.has('t1'), `filterMapTaskIds ${iso.iso}/${filt.filt}/${finished}/${attention}`).toBe(bend);
+          }
+        }
+      }
+    }
+
+    // 3b. Cross-check real taskLineage() against Bend edge_visual on a graph with direct, chain, bypassing shortcut, and unrelated edges.
+    const realLineage = taskLineage('b', [
+      { from: 'a', to: 'b' },
+      { from: 'b', to: 'c' },
+      { from: 'c', to: 'd' },
+      { from: 'a', to: 'c' }, // shortcut bypassing b
+      { from: 'x', to: 'y' }, // unrelated
+    ]);
+    const classifyEdge = (from: string, to: string): MapEdgeVisual => {
+      const k = mapEdgeKey(from, to);
+      return realLineage.directEdges.has(k) ? 'on' : realLineage.chainEdges.has(k) ? 'chain' : 'off';
+    };
+    expect(edgeVisualTag[classifyEdge('a', 'b')]).toBe((tm.edge_visual!({ $: 'EdgeDirect' }) as { $: string }).$);
+    expect(edgeVisualTag[classifyEdge('c', 'd')]).toBe((tm.edge_visual!({ $: 'EdgeChain' }) as { $: string }).$);
+    expect(edgeVisualTag[classifyEdge('a', 'c')]).toBe((tm.edge_visual!({ $: 'EdgeShortcutBypass' }) as { $: string }).$);
+    expect(edgeVisualTag[classifyEdge('x', 'y')]).toBe((tm.edge_visual!({ $: 'EdgeUnrelated' }) as { $: string }).$);
+
+    // 4. Exhaustive fullscreen details presentation, Escape key, and focus visibility policies.
+    const focusTag: Record<MapFocusTarget, string> = { none: 'FocusNone', chosen: 'FocusChosen', hovered: 'FocusHovered' };
+    for (const hasChosen of [false, true]) {
+      for (const chosenVis of [false, true]) {
+        for (const hasHovered of [false, true]) {
+          for (const hoveredVis of [false, true]) {
+            const bendFocus = tm.resolve_focus!(hasChosen, chosenVis, hasHovered, hoveredVis) as { $: string };
+            expect(focusTag[mapFocusTarget(hasChosen, chosenVis, hasHovered, hoveredVis)]).toBe(bendFocus.$);
+            const visSet = new Set<string>();
+            if (chosenVis) visSet.add('c1');
+            if (hoveredVis) visSet.add('h1');
+            const resolved = resolveMapFocus(hasChosen ? 'c1' : null, hasHovered ? 'h1' : null, visSet);
+            const expectedId = bendFocus.$ === 'FocusChosen' ? 'c1' : bendFocus.$ === 'FocusHovered' ? 'h1' : null;
+            expect(resolved).toBe(expectedId);
+          }
+        }
+      }
+    }
+    for (const expanded of [false, true]) {
+      for (const narrow of [false, true]) {
+        const widthTag = narrow ? 'ViewportNarrow' : 'ViewportWide';
+        for (const hasChosen of [false, true]) {
+          const dmBend = tm.details_mode!(expanded, { $: widthTag }, hasChosen) as { $: string };
+          expect(detailsModeTag[mapDetailsMode(expanded, narrow, hasChosen)], `${expanded}/${widthTag}/${hasChosen}`).toBe(dmBend.$);
+          if (expanded) {
+            const escBend = tm.fullscreen_escape_action!({ $: widthTag }, hasChosen) as { $: string };
+            expect(escTag[mapFullscreenEscapeAction(narrow, hasChosen)], `${widthTag}/${hasChosen}`).toBe(escBend.$);
+          }
+        }
+      }
+    }
+
+    // 5. Verify fullscreen side-by-side aside keeps coarse touch target for task ⋯ button in real taskBoard.css.
+    const taskBoardCss = readFileSync(join(process.cwd(), 'src/web/taskBoard.css'), 'utf8');
+    expect(taskBoardCss).toMatch(/\.task-map-fs-aside \.task-thread-more\s*\{[^}]*width:\s*44px\s*;[^}]*height:\s*44px\s*;/);
+  });
+
+  it('cross-checks background_resume_step and ask_retry_allowed against bend/durable.bend and real Store', async () => {
+    const dur = await load('durable');
+    const bgTag: Record<string, BackgroundResumeStep> = {
+      BgResume: 'resume',
+      BgExhausted: 'exhausted',
+      BgUnavailable: 'unavailable',
+    };
+    const bools = [false, true];
+    const seenBg = new Set<BackgroundResumeStep>();
+    for (const targetValid of bools) {
+      for (const hasInput of bools) {
+        for (const providerPaused of bools) {
+          for (const closing of bools) {
+            for (const resumes of [0, 1, 2, 3, 4]) {
+              for (const limit of [0, 1, 2, 3]) {
+                const ts = backgroundResumeStep({ targetValid, hasInput, providerPaused, closing, resumes, limit });
+                const bend =
+                  bgTag[(dur.background_resume_step!(targetValid, hasInput, providerPaused, closing, resumes, limit) as { $: string }).$];
+                expect(ts, JSON.stringify({ targetValid, hasInput, providerPaused, closing, resumes, limit })).toBe(bend);
+                seenBg.add(ts);
+              }
+            }
+          }
+        }
+      }
+    }
+    expect([...seenBg].sort()).toEqual(['exhausted', 'resume', 'unavailable']);
+
+    // Exhaustive 2^8 = 256 combinations for ask_retry_allowed.
+    let allowedCount = 0;
+    for (const threadExists of bools)
+      for (const sameOwner of bools)
+        for (const targetIsAgent of bools)
+          for (const targetRetryable of bools)
+            for (const hasQuestion of bools)
+              for (const threadStreaming of bools)
+                for (const providerPaused of bools)
+                  for (const closingOrDeleting of bools) {
+                    const ts = askRetryAllowed({
+                      threadExists,
+                      sameOwner,
+                      targetIsAgent,
+                      targetRetryable,
+                      hasQuestion,
+                      threadStreaming,
+                      providerPaused,
+                      closingOrDeleting,
+                    });
+                    const bend = dur.ask_retry_allowed!(
+                      threadExists,
+                      sameOwner,
+                      targetIsAgent,
+                      targetRetryable,
+                      hasQuestion,
+                      threadStreaming,
+                      providerPaused,
+                      closingOrDeleting,
+                    );
+                    expect(ts).toBe(bend);
+                    if (ts) allowedCount++;
+                  }
+    expect(allowedCount).toBe(1);
+
+    // Cross-check real Store retryProjectAskTurn and retryWorkspaceAskTurn against ask_retry_allowed.
+    const dir = mkdtempSync(join(tmpdir(), 'relay-bend-ask-retry-'));
+    try {
+      const db = openDatabase(join(dir, 'relay.db'));
+      try {
+        const store = new Store(db);
+        store.createGroup({ id: 'g1', name: 'Proj', task: { goal: 'Ship', review: 'manual', since: 1 } });
+        const created = store.createProjectAsk('g1', {
+          threadId: 'ask-1',
+          question: 'Status?',
+          leadProvider: 'claude',
+          leadName: 'Claude Code',
+          now: 100,
+        });
+        // While streaming: retry must be refused (matches ask_retry_allowed(..., threadStreaming=true) === false).
+        expect(
+          store.retryProjectAskTurn('g1', 'ask-1', {
+            messageId: created.agentMessageId,
+            leadProvider: 'claude',
+            leadName: 'Claude Code',
+            now: 110,
+          }).ok,
+        ).toBe(dur.ask_retry_allowed!(true, true, true, false, true, true, false, false));
+
+        // Finish as error: retry must be allowed and produce a fresh agent UUID (preserving Bend monotonic merge invariant).
+        store.finishProjectAskMessage('g1', 'ask-1', created.agentMessageId, { status: 'error', error: '503 overloaded' });
+        const retried = store.retryProjectAskTurn('g1', 'ask-1', {
+          messageId: created.agentMessageId,
+          leadProvider: 'claude',
+          leadName: 'Claude Code',
+          now: 130,
+        });
+        expect(retried.ok).toBe(dur.ask_retry_allowed!(true, true, true, true, true, false, false, false));
+        if (retried.ok) {
+          expect(retried.agentMessageId).not.toBe(created.agentMessageId);
+          expect(retried.question).toBe('Status?');
+        }
+
+        // Workspace ask: done reply cannot be retried, aborted reply can.
+        const ws = store.appendWorkspaceAskTurn({ question: 'Overview?', leadProvider: 'claude', leadName: 'Claude Code', now: 200 });
+        expect(ws.ok).toBe(true);
+        if (ws.ok) {
+          store.finishWorkspaceAskMessage(ws.agentMessageId, { status: 'done', text: 'All good.' });
+          expect(
+            store.retryWorkspaceAskTurn({ messageId: ws.agentMessageId, leadProvider: 'claude', leadName: 'Claude Code', now: 220 }).ok,
+          ).toBe(dur.ask_retry_allowed!(true, true, true, false, true, false, false, false));
+
+          const ws2 = store.appendWorkspaceAskTurn({ question: 'Again?', leadProvider: 'claude', leadName: 'Claude Code', now: 230 });
+          expect(ws2.ok).toBe(true);
+          if (ws2.ok) {
+            store.stopWorkspaceAsk({ provider: 'claude', name: 'Claude Code' }, 240);
+            const wsRetried = store.retryWorkspaceAskTurn({
+              messageId: ws2.agentMessageId,
+              leadProvider: 'claude',
+              leadName: 'Claude Code',
+              now: 250,
+            });
+            expect(wsRetried.ok).toBe(dur.ask_retry_allowed!(true, true, true, true, true, false, false, false));
+            if (wsRetried.ok) expect(wsRetried.agentMessageId).not.toBe(ws2.agentMessageId);
+          }
+        }
+      } finally {
+        db.close();
+      }
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
     }
   });
 

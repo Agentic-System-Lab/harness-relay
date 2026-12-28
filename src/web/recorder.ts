@@ -1,5 +1,6 @@
 // Records the microphone in the browser and hands back 16 kHz mono samples for whisper.cpp.
 
+import { ttsPlayer } from './ttsPlayer';
 import { WHISPER_RATE } from './voice';
 
 export function canRecord(): boolean {
@@ -15,15 +16,21 @@ export class Recorder {
 
   /** Asks for the microphone (the browser prompts the first time) and starts recording. */
   async start(): Promise<void> {
-    this.stream = await navigator.mediaDevices.getUserMedia({
-      audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true },
-    });
-    const recorder = new MediaRecorder(this.stream);
-    this.recorder = recorder;
-    this.chunks = [];
-    recorder.ondataavailable = (e) => e.data.size && this.chunks.push(e.data);
-    this.stopped = new Promise((resolve) => (recorder.onstop = () => resolve()));
-    recorder.start(250);
+    ttsPlayer.setCaptureActive(true);
+    try {
+      this.stream = await navigator.mediaDevices.getUserMedia({
+        audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+      });
+      const recorder = new MediaRecorder(this.stream);
+      this.recorder = recorder;
+      this.chunks = [];
+      recorder.ondataavailable = (e) => e.data.size && this.chunks.push(e.data);
+      this.stopped = new Promise((resolve) => (recorder.onstop = () => resolve()));
+      recorder.start(250);
+    } catch (err) {
+      this.release();
+      throw err;
+    }
   }
 
   /** Stops recording and decodes it to 16 kHz mono. */
@@ -48,6 +55,7 @@ export class Recorder {
   private release(): void {
     this.stream?.getTracks().forEach((track) => track.stop());
     this.stream = undefined;
+    ttsPlayer.setCaptureActive(false);
   }
 }
 

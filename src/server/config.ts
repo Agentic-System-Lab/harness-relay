@@ -1,13 +1,21 @@
 import { homedir } from 'node:os';
 import { isAbsolute, join, resolve } from 'node:path';
 import {
+  DEFAULT_COST_PROXY_MAX_BODY_MB,
   DEFAULT_LIMITS,
+  DEFAULT_WORKSPACE_INDEX_MAX_CHARS,
+  DEFAULT_WORKSPACE_INDEX_MAX_FILE_KB,
+  DEFAULT_WORKSPACE_INDEX_MAX_FILES,
+  DEFAULT_WORKSPACE_INDEX_MAX_ROWS,
+  DEFAULT_WORKSPACE_INDEX_MIN_FILES,
   SERVER_LIMIT_KEYS,
   SERVER_LIMIT_SPECS,
   parseBackendModel,
   parseCliSubModel,
   SUB_MODEL_CLIS,
+  type CostProxyLevel,
   type MailServer,
+  type MemoryEmbeddingSettings,
   type ServerLimits,
 } from '../shared/types';
 import { parseDirectComputer, type DirectComputer } from './computer/direct';
@@ -84,6 +92,11 @@ export interface ServerConfig extends ServerLimits {
    */
   focusReading: boolean;
   /**
+   * Whether deterministic quiet runs and once-per-failure alert deduplication are enabled (`SettingsStore.quietRuns`):
+   * on unless `RELAY_QUIET_RUNS=off`.
+   */
+  quietRuns: boolean;
+  /**
    * Whether member cartoon character avatars with role-matched outfits and clickable profile dialogs are on
    * (`SettingsStore.memberAvatars`), until it is changed in Settings → Members → Available members: on unless
    * `RELAY_MEMBER_AVATARS=off`.
@@ -94,6 +107,12 @@ export interface ServerConfig extends ServerLimits {
    * member: on unless `RELAY_LONG_TERM_MEMORY=off`.
    */
   longTermMemory: boolean;
+  /** Default days archived memory notes stay restorable (`RELAY_MEMORY_ARCHIVE_RETENTION_DAYS`, 0–365, default 30). */
+  memoryArchiveRetentionDays: number;
+  /** Whether to use legacy BM25-only memory ranking (`RELAY_MEMORY_LEGACY_RANKING=on`, default off). */
+  memoryLegacyRanking: boolean;
+  /** Optional local-only embedding server defaults for long-term memory (`RELAY_MEMORY_EMBEDDING_*`, off by default). */
+  memoryEmbedding: MemoryEmbeddingSettings;
   /**
    * Whether the lead agent suggests topics to explore from the user's chats (`Suggestions.config`), until it is
    * changed in Settings → Members → Lead member: on unless `RELAY_SUGGESTIONS=off`.
@@ -137,6 +156,48 @@ export interface ServerConfig extends ServerLimits {
    * coding agents and third-party libraries/tools unless explicitly opted in (`src/server/telemetry.ts`).
    */
   telemetry: boolean;
+  /**
+   * Phase 1 cost optimization (`RELAY_WORKSPACE_INDEX=off` turns it off until changed in Settings →
+   * Tools → Tool library): expose the read-only SQLite `workspace_index` gateway tool when the
+   * workspace meets `workspaceIndexMinFiles`. On by default.
+   */
+  workspaceIndex: boolean;
+  /**
+   * Minimum indexable file count (`RELAY_WORKSPACE_INDEX_MIN_FILES`, default 10, 0 = always) required
+   * before `workspace_index` is attached to a turn, avoiding MCP schema overhead on tiny folders.
+   */
+  workspaceIndexMinFiles: number;
+  /**
+   * Maximum single file size in KB (`RELAY_WORKSPACE_INDEX_MAX_FILE_KB`, default 2048 = 2 MB) indexed
+   * by `workspace_index`. Larger files are skipped so generated bundles or blobs never slow indexing.
+   */
+  workspaceIndexMaxFileKb: number;
+  /**
+   * Maximum number of files indexed in a single `workspace_index` database (`RELAY_WORKSPACE_INDEX_MAX_FILES`,
+   * default 10,000).
+   */
+  workspaceIndexMaxFiles: number;
+  /**
+   * Default row cap (`RELAY_WORKSPACE_INDEX_MAX_ROWS`, default 100) for a `workspace_index` SQL query when
+   * the agent omits `max_rows`.
+   */
+  workspaceIndexMaxRows: number;
+  /**
+   * Default serialized character cap (`RELAY_WORKSPACE_INDEX_MAX_CHARS`, default 16,000) for a single
+   * `workspace_index` SQL response.
+   */
+  workspaceIndexMaxChars: number;
+  /**
+   * Phase 2 cost optimization (`RELAY_COST_PROXY=off|light|medium|heavy|on`, until changed in
+   * Settings → Tools → Tool library): route eligible LLM API traffic through Harness Relay's loopback
+   * tool-output compaction proxy (`src/server/llmCostProxy.ts`). On (`'medium'`) by default.
+   */
+  costProxy: CostProxyLevel;
+  /**
+   * Maximum request body size in MB accepted by the loopback LLM compaction proxy
+   * (`RELAY_COST_PROXY_MAX_BODY_MB`, default 32).
+   */
+  costProxyMaxBodyMb: number;
 }
 
 /**
@@ -158,6 +219,12 @@ const RANGES = {
   RELAY_TURN_RETRIES: [SERVER_LIMIT_SPECS.turnRetries.min, SERVER_LIMIT_SPECS.turnRetries.max],
   RELAY_MODEL_SWITCHES: [SERVER_LIMIT_SPECS.modelSwitches.min, SERVER_LIMIT_SPECS.modelSwitches.max],
   RELAY_RESTART_RESUMES: [SERVER_LIMIT_SPECS.restartResumes.min, SERVER_LIMIT_SPECS.restartResumes.max],
+  RELAY_WORKSPACE_INDEX_MIN_FILES: [0, 100_000],
+  RELAY_WORKSPACE_INDEX_MAX_FILE_KB: [64, 20_480],
+  RELAY_WORKSPACE_INDEX_MAX_FILES: [100, 200_000],
+  RELAY_WORKSPACE_INDEX_MAX_ROWS: [10, 500],
+  RELAY_WORKSPACE_INDEX_MAX_CHARS: [1_000, 64_000],
+  RELAY_COST_PROXY_MAX_BODY_MB: [1, 256],
   RELAY_TURN_HEARTBEAT_MIN: [SERVER_LIMIT_SPECS.turnHeartbeatMinutes.min, SERVER_LIMIT_SPECS.turnHeartbeatMinutes.max],
   RELAY_FRESH_HISTORY_MAX_CHARS: [SERVER_LIMIT_SPECS.freshHistoryMaxChars.min, SERVER_LIMIT_SPECS.freshHistoryMaxChars.max],
   RELAY_EVENT_RETRIES: [SERVER_LIMIT_SPECS.eventRetries.min, SERVER_LIMIT_SPECS.eventRetries.max],
@@ -165,6 +232,17 @@ const RANGES = {
   RELAY_PAUSE_REMINDER_HOURS: [SERVER_LIMIT_SPECS.pauseReminderHours.min, SERVER_LIMIT_SPECS.pauseReminderHours.max],
   RELAY_AUTONOMOUS_BUDGET_USD: [SERVER_LIMIT_SPECS.autonomousBudgetUsd.min, SERVER_LIMIT_SPECS.autonomousBudgetUsd.max],
   RELAY_AUTONOMOUS_BUDGET_TOKENS: [SERVER_LIMIT_SPECS.autonomousBudgetTokens.min, SERVER_LIMIT_SPECS.autonomousBudgetTokens.max],
+  RELAY_PROJECT_PLAN_MAX_THREADS: [SERVER_LIMIT_SPECS.projectPlanMaxThreads.min, SERVER_LIMIT_SPECS.projectPlanMaxThreads.max],
+  RELAY_PROJECT_ADJUSTMENT_LIMIT: [SERVER_LIMIT_SPECS.projectAdjustmentLimit.min, SERVER_LIMIT_SPECS.projectAdjustmentLimit.max],
+  RELAY_PROJECT_TASK_WAKES: [SERVER_LIMIT_SPECS.projectTaskWakes.min, SERVER_LIMIT_SPECS.projectTaskWakes.max],
+  RELAY_PROJECT_MAX_DEPENDS_ON: [SERVER_LIMIT_SPECS.projectMaxDependsOn.min, SERVER_LIMIT_SPECS.projectMaxDependsOn.max],
+  RELAY_PROJECT_MAX_CARDS: [SERVER_LIMIT_SPECS.projectMaxCards.min, SERVER_LIMIT_SPECS.projectMaxCards.max],
+  RELAY_EXPECT_REPLY_REMINDER_HOURS: [SERVER_LIMIT_SPECS.expectReplyReminderHours.min, SERVER_LIMIT_SPECS.expectReplyReminderHours.max],
+  RELAY_EXPECT_REPLY_TIMEOUT_HOURS: [SERVER_LIMIT_SPECS.expectReplyTimeoutHours.min, SERVER_LIMIT_SPECS.expectReplyTimeoutHours.max],
+  RELAY_TASK_WAKE_BATCH_SECONDS: [SERVER_LIMIT_SPECS.taskWakeBatchSeconds.min, SERVER_LIMIT_SPECS.taskWakeBatchSeconds.max],
+  RELAY_TASK_WAKE_WINDOW_MINUTES: [SERVER_LIMIT_SPECS.taskWakeWindowMinutes.min, SERVER_LIMIT_SPECS.taskWakeWindowMinutes.max],
+  RELAY_TASK_WAKES_PER_WINDOW: [SERVER_LIMIT_SPECS.taskWakesPerWindow.min, SERVER_LIMIT_SPECS.taskWakesPerWindow.max],
+  RELAY_MAX_CONCURRENT_RUNS: [SERVER_LIMIT_SPECS.globalMaxConcurrentRuns.min, SERVER_LIMIT_SPECS.globalMaxConcurrentRuns.max],
 } as const;
 
 /** Parses a whole-number environment variable within `[min, max]`; returns undefined when unset, NaN when invalid. */
@@ -303,8 +381,36 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): { config: Serv
   const onUnlessOff = (name: string): boolean => (env[name]?.trim() ? onOff(name) : true);
   const chatTitles = onUnlessOff('RELAY_CHAT_TITLES');
   const focusReading = onUnlessOff('RELAY_FOCUS_READING');
+  const quietRuns = onUnlessOff('RELAY_QUIET_RUNS');
   const memberAvatars = onUnlessOff('RELAY_MEMBER_AVATARS');
   const longTermMemory = onUnlessOff('RELAY_LONG_TERM_MEMORY');
+  const memoryArchiveRetentionDays = (() => {
+    const raw = env.RELAY_MEMORY_ARCHIVE_RETENTION_DAYS?.trim();
+    if (!raw) return 30;
+    const n = Number(raw);
+    if (!Number.isInteger(n) || n < 0 || n > 365) {
+      problems.push(`RELAY_MEMORY_ARCHIVE_RETENTION_DAYS=${raw} must be a whole number from 0 to 365.`);
+      return 30;
+    }
+    return n;
+  })();
+  const memoryLegacyRanking = onOff('RELAY_MEMORY_LEGACY_RANKING');
+  const memoryEmbeddingEnabled = onOff('RELAY_MEMORY_EMBEDDING_ENABLED');
+  const memoryEmbeddingProvider = (() => {
+    const raw = env.RELAY_MEMORY_EMBEDDING_PROVIDER?.trim().toLowerCase();
+    if (!raw || raw === 'ollama') return 'ollama' as const;
+    if (raw === 'openai-local' || raw === 'openai-compat') return 'openai-local' as const;
+    problems.push(`RELAY_MEMORY_EMBEDDING_PROVIDER=${env.RELAY_MEMORY_EMBEDDING_PROVIDER} must be ollama or openai-local.`);
+    return 'ollama' as const;
+  })();
+  const memoryEmbeddingUrl = local('RELAY_MEMORY_EMBEDDING_URL') ?? 'http://127.0.0.1:11434';
+  const memoryEmbeddingModel = env.RELAY_MEMORY_EMBEDDING_MODEL?.trim() || 'nomic-embed-text';
+  const memoryEmbedding: MemoryEmbeddingSettings = {
+    enabled: memoryEmbeddingEnabled,
+    provider: memoryEmbeddingProvider,
+    baseUrl: memoryEmbeddingUrl,
+    model: memoryEmbeddingModel,
+  };
   const suggestions = onUnlessOff('RELAY_SUGGESTIONS');
   const backgroundJobs = onUnlessOff('RELAY_BACKGROUND_JOBS');
   const generativeUi = onUnlessOff('RELAY_GENERATIVE_UI');
@@ -337,6 +443,23 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): { config: Serv
   };
   const directComputer = computer();
 
+  const costProxy = (): CostProxyLevel => {
+    const raw = env.RELAY_COST_PROXY?.trim().toLowerCase();
+    if (!raw || raw === 'on') return 'medium';
+    if (raw === 'off') return 'off';
+    if (raw === 'light' || raw === 'medium' || raw === 'heavy') return raw;
+    problems.push(`RELAY_COST_PROXY=${env.RELAY_COST_PROXY} must be off, on, light, medium, or heavy.`);
+    return 'medium';
+  };
+  const costProxyLevel = costProxy();
+  const workspaceIndex = onUnlessOff('RELAY_WORKSPACE_INDEX');
+  const workspaceIndexMinFiles = whole('RELAY_WORKSPACE_INDEX_MIN_FILES', DEFAULT_WORKSPACE_INDEX_MIN_FILES);
+  const workspaceIndexMaxFileKb = whole('RELAY_WORKSPACE_INDEX_MAX_FILE_KB', DEFAULT_WORKSPACE_INDEX_MAX_FILE_KB);
+  const workspaceIndexMaxFiles = whole('RELAY_WORKSPACE_INDEX_MAX_FILES', DEFAULT_WORKSPACE_INDEX_MAX_FILES);
+  const workspaceIndexMaxRows = whole('RELAY_WORKSPACE_INDEX_MAX_ROWS', DEFAULT_WORKSPACE_INDEX_MAX_ROWS);
+  const workspaceIndexMaxChars = whole('RELAY_WORKSPACE_INDEX_MAX_CHARS', DEFAULT_WORKSPACE_INDEX_MAX_CHARS);
+  const costProxyMaxBodyMb = whole('RELAY_COST_PROXY_MAX_BODY_MB', DEFAULT_COST_PROXY_MAX_BODY_MB);
+
   const maxTeamAgents = whole('RELAY_MAX_TEAM_AGENTS', DEFAULT_LIMITS.maxTeamAgents);
   const autoProblemsBefore = problems.length;
   const maxAutoTeamAgents = whole('RELAY_MAX_AUTO_TEAM_AGENTS', DEFAULT_LIMITS.maxAutoTeamAgents);
@@ -364,6 +487,13 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): { config: Serv
   )
     problems.push('RELAY_PREVIEW_DOMAIN must be a DNS domain for the dedicated HTTPS preview hosts.');
 
+  const expectReplyReminderHours = whole('RELAY_EXPECT_REPLY_REMINDER_HOURS', DEFAULT_LIMITS.expectReplyReminderHours);
+  const expectReplyTimeoutHours = whole('RELAY_EXPECT_REPLY_TIMEOUT_HOURS', DEFAULT_LIMITS.expectReplyTimeoutHours);
+  if (expectReplyReminderHours > 0 && expectReplyTimeoutHours > 0 && expectReplyTimeoutHours <= expectReplyReminderHours) {
+    problems.push(
+      `RELAY_EXPECT_REPLY_TIMEOUT_HOURS=${expectReplyTimeoutHours} must be greater than RELAY_EXPECT_REPLY_REMINDER_HOURS=${expectReplyReminderHours} when both are enabled.`,
+    );
+  }
   const config: ServerConfig = {
     ...(previewDomain ? { previewDomain } : {}),
     maxAccounts: whole('RELAY_MAX_ACCOUNTS', DEFAULT_LIMITS.maxAccounts),
@@ -386,6 +516,17 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): { config: Serv
     pauseReminderHours: whole('RELAY_PAUSE_REMINDER_HOURS', DEFAULT_LIMITS.pauseReminderHours),
     autonomousBudgetUsd: whole('RELAY_AUTONOMOUS_BUDGET_USD', DEFAULT_LIMITS.autonomousBudgetUsd),
     autonomousBudgetTokens: whole('RELAY_AUTONOMOUS_BUDGET_TOKENS', DEFAULT_LIMITS.autonomousBudgetTokens),
+    projectPlanMaxThreads: whole('RELAY_PROJECT_PLAN_MAX_THREADS', DEFAULT_LIMITS.projectPlanMaxThreads),
+    projectAdjustmentLimit: whole('RELAY_PROJECT_ADJUSTMENT_LIMIT', DEFAULT_LIMITS.projectAdjustmentLimit),
+    projectTaskWakes: whole('RELAY_PROJECT_TASK_WAKES', DEFAULT_LIMITS.projectTaskWakes),
+    projectMaxDependsOn: whole('RELAY_PROJECT_MAX_DEPENDS_ON', DEFAULT_LIMITS.projectMaxDependsOn),
+    projectMaxCards: whole('RELAY_PROJECT_MAX_CARDS', DEFAULT_LIMITS.projectMaxCards),
+    expectReplyReminderHours,
+    expectReplyTimeoutHours,
+    taskWakeBatchSeconds: whole('RELAY_TASK_WAKE_BATCH_SECONDS', DEFAULT_LIMITS.taskWakeBatchSeconds),
+    taskWakeWindowMinutes: whole('RELAY_TASK_WAKE_WINDOW_MINUTES', DEFAULT_LIMITS.taskWakeWindowMinutes),
+    taskWakesPerWindow: whole('RELAY_TASK_WAKES_PER_WINDOW', DEFAULT_LIMITS.taskWakesPerWindow),
+    globalMaxConcurrentRuns: whole('RELAY_MAX_CONCURRENT_RUNS', DEFAULT_LIMITS.globalMaxConcurrentRuns),
     voiceModelBaseUrl: base('RELAY_VOICE_MODEL_BASE_URL'),
     voiceEngineBaseUrl: base('RELAY_VOICE_ENGINE_BASE_URL'),
     voiceDir,
@@ -399,8 +540,12 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): { config: Serv
     runCode: runCode || Boolean(rlmModel),
     chatTitles,
     focusReading,
+    quietRuns,
     memberAvatars,
     longTermMemory,
+    memoryArchiveRetentionDays,
+    memoryLegacyRanking,
+    memoryEmbedding,
     suggestions,
     backgroundJobs,
     generativeUi,
@@ -410,6 +555,14 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): { config: Serv
     publishGitDir: folder('RELAY_PUBLISH_GIT_DIR'),
     headlessWindows: onOff('RELAY_HEADLESS_WINDOWS'),
     telemetry: onOff('RELAY_TELEMETRY'),
+    workspaceIndex,
+    workspaceIndexMinFiles,
+    workspaceIndexMaxFileKb,
+    workspaceIndexMaxFiles,
+    workspaceIndexMaxRows,
+    workspaceIndexMaxChars,
+    costProxy: costProxyLevel,
+    costProxyMaxBodyMb,
   };
   return { config, problems };
 }
@@ -436,6 +589,17 @@ export function limitsOf(c: ServerLimits): ServerLimits {
     pauseReminderHours: c.pauseReminderHours,
     autonomousBudgetUsd: c.autonomousBudgetUsd,
     autonomousBudgetTokens: c.autonomousBudgetTokens,
+    projectPlanMaxThreads: c.projectPlanMaxThreads,
+    projectAdjustmentLimit: c.projectAdjustmentLimit,
+    projectTaskWakes: c.projectTaskWakes,
+    projectMaxDependsOn: c.projectMaxDependsOn,
+    projectMaxCards: c.projectMaxCards,
+    expectReplyReminderHours: c.expectReplyReminderHours,
+    expectReplyTimeoutHours: c.expectReplyTimeoutHours,
+    taskWakeBatchSeconds: c.taskWakeBatchSeconds,
+    taskWakeWindowMinutes: c.taskWakeWindowMinutes,
+    taskWakesPerWindow: c.taskWakesPerWindow,
+    globalMaxConcurrentRuns: c.globalMaxConcurrentRuns,
   };
 }
 

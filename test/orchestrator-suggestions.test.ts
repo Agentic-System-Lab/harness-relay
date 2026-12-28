@@ -443,8 +443,8 @@ describe('a pass by itself', () => {
     });
     try {
       // Off in the tests (`RELAY_SUGGESTIONS=off`, test/setup.ts) for the orchestrator's own, so that the chats below
-      // start no pass of their own; this one is on as a new install's is, with outside sessions opt-in (`outside: false`).
-      expect(own.config).toEqual({ enabled: true, autoExplore: false, outside: false });
+      // start no pass of their own; this one is on as a new install's is, with outside sessions on by default (`outside: true`).
+      expect(own.config).toEqual({ enabled: true, autoExplore: false, outside: true });
       // A chat from before it came on by itself (the server's start): never read by a pass by itself.
       await chat('Old plans', 'What did we decide about the database last month?', 'And the backups?', 'And the region?');
       own.start();
@@ -505,7 +505,7 @@ describe('the HTTP API', () => {
     expect(((await (await req(a, '/api/suggestions')).json()) as SuggestionsView).settings).toEqual({
       enabled: false,
       autoExplore: false,
-      outside: false,
+      outside: true,
     });
     expect((await req(a, '/api/suggestions/look', 'POST')).status).toBe(409);
     expect((await req(a, '/api/suggestions/settings', 'PUT', { enabled: 'yes' })).status).toBe(400);
@@ -523,10 +523,19 @@ describe('the HTTP API', () => {
     expect(inbox.suggestions).toHaveLength(1);
     const id = inbox.suggestions[0]!.id;
 
-    // Mark all read reads the suggestions too.
+    // Marking all notifications read stays scoped to Notifications and does NOT mark suggestions seen.
     expect((await req(a, '/api/notifications/read', 'POST', { all: true })).status).toBe(200);
-    expect(((await (await req(a, '/api/notifications/summary')).json()) as { suggestions?: unknown }).suggestions).toBeUndefined();
+    expect(
+      (await (await req(a, '/api/notifications/summary')).json()) as { suggestions?: { unread: number }; suggestionsCount?: number },
+    ).toMatchObject({ suggestions: { unread: 1 }, suggestionsCount: 1 });
     expect((await req(a, '/api/suggestions/read', 'POST', { ids: 'x' })).status).toBe(400);
+    expect((await req(a, '/api/suggestions/read', 'POST', { ids: [id] })).status).toBe(200);
+    const afterSeen = (await (await req(a, '/api/notifications/summary')).json()) as {
+      suggestions?: unknown;
+      suggestionsCount?: number;
+    };
+    expect(afterSeen.suggestions).toBeUndefined();
+    expect(afterSeen.suggestionsCount).toBe(1);
 
     expect((await req(a, `/api/suggestions/${id}/decline`, 'POST', { reason: 'x'.repeat(SUGGESTION_LIMITS.reasonChars + 1) })).status).toBe(
       400,

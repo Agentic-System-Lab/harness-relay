@@ -1,0 +1,487 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Settings · Harness Relay docs</title>
+    <meta
+      name="description"
+      content="Harness Relay docs: a complete guide to every category and option in Settings — Members, Teams, Tools, Notifications, Appearance, and Advanced runtime limits."
+    />
+    <link rel="canonical" href="https://harnessrelay.app/docs/settings/" />
+    <link rel="alternate" hreflang="en" href="https://harnessrelay.app/docs/settings/" />
+    <link rel="alternate" hreflang="zh-TW" href="https://harnessrelay.app/zh-TW/docs/settings/" />
+    <link rel="alternate" hreflang="x-default" href="https://harnessrelay.app/docs/settings/" />
+    <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)" />
+    <meta name="theme-color" content="#141415" media="(prefers-color-scheme: dark)" />
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="Harness Relay" />
+    <meta property="og:title" content="Settings · Harness Relay docs" />
+    <meta
+      property="og:description"
+      content="Every category and option in Harness Relay Settings, organized from Members and Teams to Tools, Notifications, Appearance, and Advanced runtime limits."
+    />
+    <meta property="og:url" content="https://harnessrelay.app/docs/settings/" />
+    <meta property="og:image" content="https://harnessrelay.app/assets/media/og-en.png?v=7636bce607" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta property="og:locale" content="en_US" />
+    <meta property="og:locale:alternate" content="zh_TW" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <link rel="icon" href="../../favicon.svg" type="image/svg+xml" />
+    <link rel="preload" href="../../assets/fonts/bricolage-grotesque-latin.woff2" as="font" type="font/woff2" crossorigin />
+    <link rel="stylesheet" href="../../assets/site.css" />
+    <script>
+      document.documentElement.classList.add('js');
+      try {
+        var theme = localStorage.getItem('harness-relay.theme');
+        if (theme === 'light' || theme === 'dark') document.documentElement.setAttribute('data-theme', theme);
+      } catch (e) {}
+      try {
+        var lang = localStorage.getItem('harness-relay.lang');
+        var browserZh = /^zh/i.test((navigator.languages || [])[0] || navigator.language || '');
+        if (lang === 'zh-TW' || (!lang && browserZh)) location.replace('../../zh-TW/docs/settings/' + location.hash);
+      } catch (e) {}
+    </script>
+    <script src="../../assets/site.js" defer></script>
+    <script type="module" src="../../assets/theme.js"></script>
+    <script type="module" src="../../assets/docs.js"></script>
+    <!-- What search and answer engines read about the page (test/site-docs.test.ts keeps it in step with the page). -->
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@type": "WebPage",
+        "@id": "https://harnessrelay.app/docs/settings/#webpage",
+        "url": "https://harnessrelay.app/docs/settings/",
+        "name": "Settings · Harness Relay docs",
+        "description": "Harness Relay docs: a complete guide to every category and option in Settings — Members, Teams, Tools, Notifications, Appearance, and Advanced runtime limits.",
+        "inLanguage": "en",
+        "isPartOf": {
+          "@id": "https://harnessrelay.app/#website"
+        },
+        "about": {
+          "@id": "https://harnessrelay.app/#app"
+        }
+      }
+    </script>
+  </head>
+  <body>
+    <svg width="0" height="0" style="position: absolute" aria-hidden="true">
+      <defs>
+        <symbol id="i-github" viewBox="0 0 16 16">
+          <path
+            fill="currentColor"
+            d="M8 0c4.42 0 8 3.58 8 8a8.01 8.01 0 0 1-5.45 7.59c-.4.08-.55-.17-.55-.38 0-.27.01-1.13.01-2.2 0-.75-.25-1.23-.54-1.48 1.78-.2 3.65-.88 3.65-3.95 0-.88-.31-1.59-.82-2.15.08-.2.36-1.02-.08-2.12 0 0-.67-.22-2.2.82-.64-.18-1.32-.27-2-.27-.68 0-1.36.09-2 .27-1.53-1.03-2.2-.82-2.2-.82-.44 1.1-.16 1.92-.08 2.12-.51.56-.82 1.28-.82 2.15 0 3.06 1.86 3.75 3.64 3.95-.23.2-.44.55-.51 1.07-.46.21-1.61.55-2.33-.66-.15-.24-.6-.83-1.23-.82-.67.01-.27.38.01.53.34.19.73.9.82 1.13.16.45.68 1.31 2.69.94 0 .67.01 1.3.01 1.49 0 .21-.15.45-.55.38A8 8 0 0 1 0 8c0-4.42 3.58-8 8-8Z"
+          />
+        </symbol>
+        <symbol id="i-star" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round">
+          <path d="M12 3.86 14.22 9.8l6.34.28-4.97 3.95 1.7 6.11L12 16.64l-5.29 3.5 1.7-6.11-4.97-3.95 6.34-.28Z" />
+        </symbol>
+        <symbol id="i-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+          <circle cx="12" cy="12" r="4" />
+          <path d="M12 2.75v1.5M12 19.75v1.5M2.75 12h1.5M19.75 12h1.5M5.46 5.46l1.06 1.06M17.48 17.48l1.06 1.06M5.46 18.54l1.06-1.06M17.48 6.52l1.06-1.06" />
+        </symbol>
+        <symbol id="i-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M20 13.6A8 8 0 1 1 10.4 4a6.25 6.25 0 0 0 9.6 9.6Z" />
+        </symbol>
+        <symbol id="i-mark" viewBox="0 0 32 32">
+          <circle cx="9" cy="16" r="6" fill="#d97757" />
+          <circle cx="23" cy="10" r="5" fill="#10a37f" />
+          <circle cx="23" cy="23" r="5" fill="#7c5cff" />
+        </symbol>
+        <symbol id="i-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+          <path d="m6.5 9.5 5.5 5.5 5.5-5.5" />
+        </symbol>
+        <symbol id="i-info" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+          <circle cx="12" cy="12" r="8.75" />
+          <path d="M12 11v5.5M12 7.6v.1" />
+        </symbol>
+        <symbol id="i-spark" viewBox="0 0 24 24">
+          <path fill="currentColor" d="M12 2.5c.8 5.9 3.6 8.7 9.5 9.5-5.9.8-8.7 3.6-9.5 9.5-.8-5.9-3.6-8.7-9.5-9.5 5.9-.8 8.7-3.6 9.5-9.5Z" />
+        </symbol>
+        <symbol id="i-shield" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M12 3.5 5 6.2v5.3c0 4.3 2.9 7.7 7 9 4.1-1.3 7-4.7 7-9V6.2Z" />
+          <path d="m9 12 2.2 2.2L15.2 10" />
+        </symbol>
+        <symbol id="i-download" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M12 4v11m-4.5-4.5L12 15l4.5-4.5M5 19.5h14" />
+        </symbol>
+        <symbol id="i-os-mac" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M15 6v12a3 3 0 1 0 3-3H6a3 3 0 1 0 3 3V6a3 3 0 1 0-3 3h12a3 3 0 1 0-3-3" />
+        </symbol>
+        <symbol id="i-os-win" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+          <rect x="3.5" y="4.5" width="17" height="15" rx="2" />
+          <path d="M12 4.5v15M3.5 12h17" />
+        </symbol>
+        <symbol id="i-os-linux" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M12 3c-2.3 0-3.6 1.9-3.6 4.4 0 1.5.4 2.4-.7 3.8C6.4 12.9 5.4 14.8 5.4 17c0 2.6 2.9 4 6.6 4s6.6-1.4 6.6-4c0-2.2-1-4.1-2.3-5.8-1.1-1.4-.7-2.3-.7-3.8C15.6 4.9 14.3 3 12 3Z" />
+          <path d="M9.6 14.6c0-1.6 1-2.7 2.4-2.7s2.4 1.1 2.4 2.7v1.6c0 1.5-1 2.6-2.4 2.6s-2.4-1.1-2.4-2.6Z" />
+          <path d="M10.6 9.2 12 10.3l1.4-1.1" />
+        </symbol>
+        <symbol id="i-search" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+          <circle cx="11" cy="11" r="6.25" />
+          <path d="m16 16 4.25 4.25" />
+        </symbol>
+        <symbol id="i-copy" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+          <rect x="8.5" y="8.5" width="11" height="12" rx="2" />
+          <path d="M15.5 8.5V6.2A1.7 1.7 0 0 0 13.8 4.5H6.2A1.7 1.7 0 0 0 4.5 6.2v9.3a1.7 1.7 0 0 0 1.7 1.7H8.5" />
+        </symbol>
+        <symbol id="i-check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M5 12.5l4.5 4.5L19 7.5" />
+        </symbol>
+      </defs>
+    </svg>
+
+    <a class="skip" href="#main">Skip to content</a>
+
+    <header class="site-header">
+      <div class="wrap header-row">
+        <a class="brand" href="../../" aria-label="Harness Relay, home">
+          <svg aria-hidden="true"><use href="#i-mark" /></svg>
+          <span>Harness Relay</span>
+        </a>
+        <div class="header-tools">
+          <details class="explore">
+            <summary>Explore</summary>
+            <nav aria-label="Explore">
+              <a href="../../use-cases/">Use cases</a>
+              <a href="../../#agents">Members</a>
+              <a href="../../#teams">Teams</a>
+              <a href="../../#more">Features</a>
+              <a href="../../#safety">Safety</a>
+              <a href="../../#faq">FAQ</a>
+              <a href="../../#start">Quick start</a>
+              <a href="../" aria-current="true">Docs</a>
+              <a href="https://harnessrelay.substack.com/">Blog</a>
+            </nav>
+          </details>
+          <nav class="lang" aria-label="Language">
+            <a href="./" hreflang="en" lang="en" aria-current="page" data-lang="en">EN</a>
+            <a href="../../zh-TW/docs/settings/" hreflang="zh-TW" lang="zh-Hant-TW" data-lang="zh-TW">中文</a>
+          </nav>
+          <a class="btn btn-ghost" href="https://github.com/Agentic-System-Lab/harness-relay">
+            <svg aria-hidden="true"><use href="#i-github" /></svg>
+            <span class="gh-label">GitHub</span>
+            <span class="stars" data-stars hidden><svg aria-hidden="true"><use href="#i-star" /></svg><span class="stars-n"></span><span class="visually-hidden"> stars</span></span>
+          </a>
+          <button class="btn btn-ghost theme-toggle" type="button" data-theme-toggle data-to-dark="Switch to dark theme" data-to-light="Switch to light theme" aria-label="Switch to dark theme">
+            <svg class="i-moon" aria-hidden="true"><use href="#i-moon" /></svg>
+            <svg class="i-sun" aria-hidden="true"><use href="#i-sun" /></svg>
+          </button>
+        </div>
+      </div>
+    </header>
+
+    <main id="main" class="wrap doc-layout">
+      <nav class="doc-nav" aria-label="Docs" data-doc-nav>
+        <form class="doc-search" role="search" data-doc-search data-empty="No matching pages. Try another word, or look in Get started on the left." data-pending="Searching…" data-failed="Search isn't available right now. The pages on the left still open." data-results="{n} matching pages" data-results-one="1 matching page">
+          <div class="doc-search-field">
+            <svg aria-hidden="true"><use href="#i-search" /></svg>
+            <label class="visually-hidden" for="doc-q">Search the docs</label>
+            <input id="doc-q" type="search" placeholder="Search" autocomplete="off" spellcheck="false" enterkeyhint="search" data-doc-search-input aria-autocomplete="list" aria-controls="doc-search-results" aria-expanded="false" />
+          </div>
+          <p class="visually-hidden" role="status" data-doc-search-status></p>
+          <div class="doc-search-panel" id="doc-search-results" hidden data-doc-search-panel></div>
+        </form>
+        <button class="doc-nav-toggle" type="button" aria-expanded="false" aria-controls="doc-pages" data-doc-nav-toggle>
+          <span>Docs</span>
+          <b>All settings</b>
+          <svg aria-hidden="true"><use href="#i-chevron" /></svg>
+        </button>
+        <div class="doc-nav-list" id="doc-pages">
+          <p class="doc-nav-title">Get started</p>
+          <ul>
+            <li><a href="../">Overview</a></li>
+            <li><a href="../install/">Install</a></li>
+            <li><a href="../agents/">Add members</a></li>
+            <li><a href="../first-chat/">Your first chat</a></li>
+          </ul>
+          <p class="doc-nav-title">Work with your team</p>
+          <ul>
+            <li><a href="../teams/">Teams and modes</a></li>
+            <li><a href="../permissions/">Permissions and approvals</a></li>
+            <li><a href="../conversations/">Conversations</a></li>
+            <li><a href="../meetings/">Meeting notes</a></li>
+            <li><a href="../projects/">Projects</a></li>
+            <li><a href="../automations/">Automations</a></li>
+            <li><a href="../tools/">Tools</a></li>
+          </ul>
+          <p class="doc-nav-title">Settings</p>
+          <ul>
+            <li><a href="../settings/" aria-current="page">All settings</a></li>
+          </ul>
+          <p class="doc-nav-title">More</p>
+          <ul>
+            <li><a href="../phone/">Use it from your phone</a></li>
+            <li><a href="../avatars/">Characters and outfits</a></li>
+            <li><a href="../troubleshooting/">Troubleshooting</a></li>
+          </ul>
+          <a class="doc-nav-out" href="https://github.com/Agentic-System-Lab/harness-relay#documentation">
+            <svg aria-hidden="true"><use href="#i-github" /></svg>
+            Technical docs on GitHub
+          </a>
+        </div>
+      </nav>
+
+      <header class="doc-head">
+        <nav class="doc-crumbs" aria-label="Breadcrumb">
+          <ol>
+            <li><a href="../">Docs</a></li>
+            <li>Settings</li>
+          </ol>
+        </nav>
+        <div class="doc-title-row">
+          <h1>Settings reference</h1>
+          <div class="doc-actions">
+            <button class="doc-copy" type="button" data-doc-copy data-copied="Copied" data-failed="Could not copy">
+              <svg aria-hidden="true"><use href="#i-copy" /></svg>
+              <span>Copy page</span>
+            </button>
+          </div>
+        </div>
+        <p class="lead">By the end of this page, you will know what every category and option in Settings controls and where to find it.</p>
+      </header>
+
+      <nav class="doc-toc" aria-label="On this page">
+        <p class="doc-toc-title">On this page</p>
+        <ol>
+          <li><a href="#categories">Six categories at a glance</a></li>
+          <li>
+            <details>
+              <summary>Members</summary>
+              <ol>
+                <li><a href="#members" aria-label="Members overview">Overview</a></li>
+                <li><a href="#members-lead">Lead member, per-task routing &amp; long-term memory</a></li>
+                <li><a href="#members-cards">Member cards, model connections &amp; custom harnesses</a></li>
+              </ol>
+            </details>
+          </li>
+          <li><a href="#teams">Teams</a></li>
+          <li><a href="#tools">Tools</a></li>
+          <li><a href="#notifications">Notifications</a></li>
+          <li><a href="#appearance">Appearance</a></li>
+          <li>
+            <details>
+              <summary>Advanced</summary>
+              <ol>
+                <li><a href="#advanced" aria-label="Advanced overview">Overview</a></li>
+                <li><a href="#advanced-limits">Runtime limits</a></li>
+              </ol>
+            </details>
+          </li>
+          <li><a href="#trouble">If something goes wrong</a></li>
+        </ol>
+      </nav>
+
+      <div class="doc-body">
+        <section id="categories" aria-labelledby="categories-title">
+          <h2 id="categories-title">Six categories at a glance</h2>
+          <p>
+            Open <b>Settings</b> from the bottom-left of the sidebar (or type any keyword into <b>Search settings</b> at the
+            top of the Settings rail — including environment variable names). Everything is organized into six categories:
+          </p>
+          <ul>
+            <li><b><a href="#members">Members</a></b>: choose your lead member, per-task model routing, long-term memory, sign-in accounts, local/custom model connections, and member avatars.</li>
+            <li><b><a href="#teams">Teams</a></b>: default working folder, file permissions, collaboration modes, team templates, and team checks.</li>
+            <li><b><a href="#tools">Tools</a></b>: recommended tool kits, connected apps (mail, calendar, chat, docs, GitHub, computer), voice input/output, and token &amp; cost optimization.</li>
+            <li><b><a href="#notifications">Notifications</a></b>: desktop/push alerts, sound cues, quiet background runs (on by default), and pairing your phone or another device.</li>
+            <li><b><a href="#appearance">Appearance</a></b>: light/dark/system theme, interface language (English or Traditional Chinese), and seasonal accents.</li>
+            <li><b><a href="#advanced">Advanced</a></b>: tool library (shared memory, MCP servers, skills, background jobs), Labs, cloud publishing, CLI install folder, and live <b>Runtime limits</b>.</li>
+          </ul>
+        </section>
+
+        <section id="members" aria-labelledby="members-title">
+          <h2 id="members-title">Members</h2>
+          <p>
+            <b>Settings → Members</b> manages every coding agent Harness Relay runs, plus the lead member that coordinates your
+            workspace. Detailed sign-in and account setup instructions live on the <a href="../agents/">Add members</a> page.
+          </p>
+
+          <h3 id="members-lead">Lead member, per-task routing &amp; long-term memory</h3>
+          <p>
+            The <b>Lead member</b> card selects the default member, model, and reasoning effort used for background coordination,
+            followed by six expandable rows saved together with the card's <b>Save</b> button:
+          </p>
+          <ul>
+            <li><b>Agent config</b>: choose which native CLI features (MCP servers, skills, hooks, tools, instructions, memory, plugins, subagents) the lead member loads in its own runs.</li>
+            <li><b>Per-task model routing (optional)</b>: override the member or model individually for each of the ten background lead tasks (<a href="../agents/#lead-model-routing">see every task kind explained</a>). Leave any row empty to inherit the default lead member.</li>
+            <li><b>Name new chats</b>: automatically title new conversations from their first message and sort them into your groups.</li>
+            <li><b>Long-term memory</b>: toggle memory read/write, whether folder-scoped writes wait for approval (global writes always wait), automatic tidying, and manage your notes directly. Click <b>Advanced retrieval &amp; tidy options</b> to adjust archived retention days (default 30, <code>RELAY_MEMORY_ARCHIVE_RETENTION_DAYS</code>), legacy keyword-only ranking (<code>RELAY_MEMORY_LEGACY_RANKING</code>), optional loopback-only local vector recall (<code>RELAY_MEMORY_EMBEDDING_*</code>), dry-run tidy previews, and tidy audit history.</li>
+            <li><b>Suggestions to explore</b>: periodically suggest follow-up topics from your recent chats (and, on by default until unticked, your own outside CLI sessions).</li>
+            <li><b>Focus reading</b>: fold verbose replies to their conclusions and summarize each round.</li>
+          </ul>
+          <figure class="doc-figure">
+            <a href="../../assets/media/docs/settings-lead-routing-en.webp">
+              <img
+                src="../../assets/media/docs/settings-lead-routing-en.webp"
+                width="1280"
+                height="900"
+                alt="Settings → Members → Lead member with Per-task model routing expanded, showing all ten task kinds with member and model selectors and a documentation link."
+                loading="lazy"
+              />
+            </a>
+            <figcaption>Per-task model routing inside the Lead member card: choosing a member automatically loads its available models into the dropdown beside it, with a direct link to what each task kind does.</figcaption>
+          </figure>
+          <figure class="doc-figure">
+            <a href="../../assets/media/docs/settings-memory-overview-en.webp">
+              <img
+                src="../../assets/media/docs/settings-memory-overview-en.webp"
+                width="1280"
+                height="900"
+                alt="Settings → Members → Lead member → Long-term memory default view showing the three core switches, Tidy up now, the folded Advanced retrieval & tidy options pill (30d retention · FTS5), Add a note, and active notes."
+                loading="lazy"
+              />
+            </a>
+            <figcaption>Simplified Long-term memory view: core switches and your notes stay front and center while tuning options stay folded.</figcaption>
+          </figure>
+          <figure class="doc-figure">
+            <a href="../../assets/media/docs/settings-memory-advanced-en.webp">
+              <img
+                src="../../assets/media/docs/settings-memory-advanced-en.webp"
+                width="1280"
+                height="900"
+                alt="Expanded Advanced retrieval & tidy options inside Long-term memory showing FTS5 index badge, retention days input, legacy ranking toggle, local vector hybrid recall toggle, and dry-run Preview tidy output."
+                loading="lazy"
+              />
+            </a>
+            <figcaption>Expanding Advanced retrieval &amp; tidy options exposes retention days, ranking mode, local vector search, and dry-run previews.</figcaption>
+          </figure>
+
+          <h3 id="members-cards">Member cards, model connections &amp; custom harnesses</h3>
+          <ul>
+            <li><b>Member cards</b> (Claude Code, Codex, Grok, Antigravity, Copilot, Muse Code, and open agents OpenCode, Goose, Cline, OpenHands, Pi): sign in or manage multiple accounts, set API keys, check plan usage, pause/resume a member, choose default model and effort, pass selected environment variables, and set per-turn safety/cost limits.</li>
+            <li><b>Model connections</b>: configure OpenAI/Anthropic/xAI API keys for open-source members, install or connect one-click local Ollama models, or attach custom OpenAI-compatible endpoints (vLLM, LM Studio, llama.cpp).</li>
+            <li><b>Member characters</b>: toggle illustrated member avatars and role outfits (<a href="../avatars/">Characters and outfits</a>).</li>
+            <li><b>Custom ACP harnesses</b>: register your own ACP-compatible coding-agent CLI.</li>
+          </ul>
+        </section>
+
+        <section id="teams" aria-labelledby="teams-title">
+          <h2 id="teams-title">Teams</h2>
+          <p>
+            <b>Settings → Teams</b> defines how new conversations start and how teams verify their work (see <a href="../teams/">Teams and modes</a> and <a href="../permissions/">Permissions and approvals</a>):
+          </p>
+          <ul>
+            <li><b>Default workspace &amp; permissions</b>: default working directory, default file permission (Read-only, Allow file changes, Approve for me, Full access), and default collaboration mode (Roundtable, Parallel, Relay).</li>
+            <li><b>Team templates</b>: browse the five built-in templates and create, edit, or draft custom multi-member templates with roles and per-member permissions.</li>
+            <li><b>Team checks</b>: configure protected paths, commit format rules, preview-app checks, and verification commands (such as <code>npm test</code>) that run automatically after edits.</li>
+          </ul>
+        </section>
+
+        <section id="tools" aria-labelledby="tools-title">
+          <h2 id="tools-title">Tools</h2>
+          <p>
+            <b>Settings → Tools</b> connects external services, speech models, and efficiency controls (full walkthrough on the <a href="../tools/">Tools</a> page):
+          </p>
+          <ul>
+            <li><b>Recommended kits &amp; Common apps</b>: one-click kits and guided setup for Mail, Calendar, Microsoft Teams, Slack, Google Drive, Notion, Heptabase, Obsidian, GitHub, Browser, and Computer control.</li>
+            <li><b>OAuth sign-in settings</b>: configure your own Google or Microsoft OAuth app credentials stored in your OS credential store.</li>
+            <li><b>Voice input &amp; voice output</b>: choose local offline <code>whisper.cpp</code> or cloud speech-to-text, plus text-to-speech playback voices.</li>
+            <li><b>Token &amp; cost optimization</b>: enable prompt compression, workspace indexing, and cost-proxy controls.</li>
+          </ul>
+        </section>
+
+        <section id="notifications" aria-labelledby="notifications-title">
+          <h2 id="notifications-title">Notifications</h2>
+          <p>
+            <b>Settings → Notifications</b> controls when and how Harness Relay gets your attention, per browser or phone:
+          </p>
+          <ul>
+            <li><b>Show system notifications &amp; Play a sound</b>: choose whether to alert on finished replies, items needing your decision, or both, and send a test notification.</li>
+            <li><b>Keep quiet on empty background runs</b> (<b>on by default</b>, <code>RELAY_QUIET_RUNS</code>): routine passing background runs with no file changes or pending decisions stay out of your inbox and sound alerts, and identical repeated failures alert only once. User-started turns and anything needing your decision are never silenced.</li>
+            <li><b>Open on another device</b>: pair your phone or tablet over Tailscale with a one-time sign-in link (<a href="../phone/">Use it from your phone</a>).</li>
+          </ul>
+          <figure class="doc-figure">
+            <a href="../../assets/media/docs/settings-notifications-en.webp">
+              <img
+                src="../../assets/media/docs/settings-notifications-en.webp"
+                width="1280"
+                height="900"
+                alt="Settings → Notifications showing system notifications, sound alerts, Keep quiet on empty background runs enabled by default, and Open on another device pairing."
+                loading="lazy"
+              />
+            </a>
+            <figcaption>Notification controls, including Quiet background runs (enabled by default) and device pairing.</figcaption>
+          </figure>
+        </section>
+
+        <section id="appearance" aria-labelledby="appearance-title">
+          <h2 id="appearance-title">Appearance</h2>
+          <p>
+            <b>Settings → Appearance</b> personalizes how Harness Relay looks on this browser or desktop app:
+          </p>
+          <ul>
+            <li><b>Theme</b>: follow your operating system, or force Light or Dark mode.</li>
+            <li><b>Language</b>: switch the entire interface and server messages between <b>English</b> and <b>繁體中文</b> immediately.</li>
+            <li><b>Seasonal theme accents</b>: optionally enable subtle seasonal visual touches.</li>
+          </ul>
+        </section>
+
+        <section id="advanced" aria-labelledby="advanced-title">
+          <h2 id="advanced-title">Advanced</h2>
+          <p>
+            <b>Settings → Advanced</b> holds power-user integrations, experimental features, deployment targets, and server-wide
+            operational bounds:
+          </p>
+          <ul>
+            <li><b>Tool library</b>: user-written shared memory files, custom MCP servers (stdio and HTTP), custom skills, hooks, and background job settings.</li>
+            <li><b>Labs</b>: opt-in experimental features including sandboxed <code>run_code</code> execution and RLM mode.</li>
+            <li><b>Publish to cloud</b>: save credentials for one-click publishing to Render, Neon, and Cloudflare.</li>
+            <li><b>CLI &amp; data folder</b>: inspect or relocate where Harness Relay stores installed CLIs and runtime data, plus app updates.</li>
+          </ul>
+
+          <h3 id="advanced-limits">Runtime limits</h3>
+          <p>
+            <b>Settings → Advanced → Runtime limits</b> exposes all 30 environment-backed operational limits across five groups for live editing
+            without restarting the server (each row shows its <code>RELAY_*</code> variable name, valid range, and whether the
+            current value comes from the default, your environment, or a custom override):
+          </p>
+          <ul>
+            <li><b>Teams &amp; turns</b>: max accounts, max team members, max auto-designed members, turn timeout, team check auto-fixes, and <b>Global max concurrent runs</b> (<code>RELAY_MAX_CONCURRENT_RUNS</code>, 0 = unlimited).</li>
+            <li><b>Projects</b>: initial plan task cap (<code>RELAY_PROJECT_PLAN_MAX_THREADS</code>), adjustment review change cap (<code>RELAY_PROJECT_ADJUSTMENT_LIMIT</code>), consecutive automatic task wakes (<code>RELAY_PROJECT_TASK_WAKES</code>), max upstream dependencies (<code>RELAY_PROJECT_MAX_DEPENDS_ON</code>), and max board cards (<code>RELAY_PROJECT_MAX_CARDS</code>).</li>
+            <li><b>Failures &amp; restarts</b>: automatic turn retries, model switches on failure, restart resume attempts, turn heartbeat, and fresh history character budget.</li>
+            <li><b>Automations &amp; project coordination</b>: event retries and retry interval, pause reminder hours, 24-hour autonomous USD and token budgets, <b>expect-reply reminder hours</b> (<code>RELAY_EXPECT_REPLY_REMINDER_HOURS</code>), <b>expect-reply timeout hours</b> (<code>RELAY_EXPECT_REPLY_TIMEOUT_HOURS</code>), <b>cross-thread wake batch window</b> (<code>RELAY_TASK_WAKE_BATCH_SECONDS</code>), <b>wake rate-limit window</b> (<code>RELAY_TASK_WAKE_WINDOW_MINUTES</code>), and <b>max system wakes per window</b> (<code>RELAY_TASK_WAKES_PER_WINDOW</code>).</li>
+            <li><b>Background jobs</b>: max concurrent jobs per chat and server-wide, max job duration, and consecutive job wakes.</li>
+          </ul>
+          <figure class="doc-figure">
+            <a href="../../assets/media/docs/settings-runtime-limits-en.webp">
+              <img
+                src="../../assets/media/docs/settings-runtime-limits-en.webp"
+                width="1280"
+                height="900"
+                alt="Settings → Advanced → Runtime limits showing live controls for expect-reply reminder/timeout hours, cross-thread wake batch window, wake rate-limit window, max system wakes per window, and background job limits."
+                loading="lazy"
+              />
+            </a>
+            <figcaption>Live Runtime limits in Settings → Advanced: override any RELAY_* limit and reset individually or all at once.</figcaption>
+          </figure>
+        </section>
+
+        <section id="trouble" aria-labelledby="trouble-title">
+          <h2 id="trouble-title">If something goes wrong</h2>
+          <p>If a setting won't save or says a value needs fixing, check the inline range or cross-field message under that field, or click <b>Reset</b> to return to the environment or default value.</p>
+        </section>
+
+        <p class="doc-next"><a href="../phone/">Next → Use it from your phone</a></p>
+
+        <nav class="doc-pager" aria-label="Pages">
+          <a href="../tools/" rel="prev"><span>Previous</span><b>Tools</b></a>
+          <a href="../phone/" rel="next"><span>Next</span><b>Use it from your phone</b></a>
+        </nav>
+      </div>
+    </main>
+
+    <footer class="site-footer">
+      <div class="wrap footer-row">
+        <a class="brand" href="../../" aria-label="Harness Relay, home">
+          <svg aria-hidden="true"><use href="#i-mark" /></svg>
+          <span>Harness Relay</span>
+        </a>
+        <nav class="footer-links" aria-label="Footer">
+          <a href="../">Docs</a>
+          <a href="https://github.com/Agentic-System-Lab/harness-relay/blob/main/LICENSE">Sustainable Use License</a>
+        </nav>
+      </div>
+    </footer>
+  </body>
+</html>
