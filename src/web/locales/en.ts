@@ -432,7 +432,7 @@ export const en: Messages = {
     fullInProject:
       'Full access has no sandbox: this chat’s members can read the other chats’ worktrees and change the project’s folder directly, past the checks a share goes through. Use Full access anyway?',
     cwdInProject:
-      'This chat works in the project’s folder: it isn’t changed here. Its team makes changes in this chat’s own worktree, then shares them with the project.',
+      'This chat works in the project’s folders and can’t be changed on its own. Its team edits in its own worktrees and shares back; add or remove extra folders in Project settings.',
     members: 'Team members',
     currentMembers: 'Current team',
     currentNote:
@@ -880,11 +880,11 @@ export const en: Messages = {
     goalHelp:
       'Describe the outcome, deliverables, audience, or schedule you want (including recurring automations) so members can plan and split the work. Put reference files in the project folder or attach them below for members to read.',
     goalExamplesLink: 'See goal examples',
-    rootLabel: 'Project folder',
-    rootPlaceholder: 'Choose a folder',
+    rootLabel: 'Project folders',
+    rootPlaceholder: 'Choose one or more folders',
     rootHelp:
-      'The project’s tasks all work in this folder: members read it, but change only their task’s own git worktree, then share with it.',
-    confirmCreateRoot: (path) => `This folder isn’t there yet. Create it?\n\n${path}`,
+      'Every task in the project shares the primary folder and any extra folders (up to 8): members read them, edit only their own git worktrees, and share changes back together. Extra folders can be added or removed later in Project settings.',
+    confirmCreateRoot: (path) => `These folder(s) aren’t there yet. Create them?\n\n${path}`,
     files: 'Files',
     filesTitle: (name) => `Files of “${name}”`,
     setRoot: 'Set the project folder',
@@ -894,6 +894,7 @@ export const en: Messages = {
     shareAnywayChecks: (detail) =>
       `Team checks did not pass on the candidate share:\n\n${detail}\n\nShare with the project anyway? The failure is kept.`,
     rootLine: 'Folder',
+    rootSummary: (count) => `Folders (${count})`,
     noRoot: 'This project has no folder yet: its tasks work in their own working directories.',
     start: {
       legend: 'How it starts',
@@ -938,11 +939,14 @@ export const en: Messages = {
     settings: {
       open: 'Project settings',
       intro: (name) =>
-        `The name, goal, file permission, lead review, how it starts and task review of “${name}”. Below each: what changing it does to the tasks that follow.`,
+        `The name, goal, project folders, file permission, lead review, how it starts and task review of “${name}”. Below each: what changing it does to the tasks that follow.`,
       nameHelp: 'Renaming interrupts no task: each task’s members see the new name from their next turn.',
       goalHelp:
         'Saving a new goal asks the lead member to review the current division of work once (applying task adjustments automatically when going on automatically, or proposing them for you to decide on under manual review); tasks at work aren’t interrupted, and their members see the new goal from their next turn.',
       goalHelpNoTasks: 'No tasks yet: the lead member plans them for the new goal.',
+      foldersHelp:
+        'The primary folder stays fixed; add or remove extra folders anytime while tasks are idle. Changes sync across every task, the Files panel, and App previews.',
+      confirmRemoveExtraRoots: (detail) => `${detail}\n\nRemove these extra folders anyway and discard those unshared worktree changes?`,
       permissionHelp: 'Applies only to tasks started from now on; tasks already started keep their own.',
       leadReviewHelp: 'Applies only to tasks started from now on; tasks already started keep their own.',
       startHelp:
@@ -7498,7 +7502,7 @@ export const en: Messages = {
       },
       {
         title: 'Projects',
-        body: 'Clarify scope first, track verified cards & ledger, ask the lead read-only from the header; tasks auto-advance & auto-apply task adjustments by default (goals still ask first).',
+        body: 'Share primary & extra folders; clarify scope first, track verified cards & ledger, ask the lead read-only from the header; tasks auto-advance & auto-apply adjustments (goals ask first).',
       },
       {
         title: 'Connect other devices',

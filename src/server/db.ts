@@ -1398,6 +1398,13 @@ const MIGRATIONS: string[] = [
   ALTER TABLE side_follow_up_messages ADD COLUMN resumes INTEGER NOT NULL DEFAULT 0;
   ALTER TABLE side_follow_up_messages ADD COLUMN lang TEXT;
   ALTER TABLE side_follow_up_messages ADD COLUMN notices_json TEXT;`,
+  // 105: additional project folders (`conversation_groups.task_extra_roots`, JSON array of repo roots shared by all project tasks).
+  `ALTER TABLE conversation_groups ADD COLUMN task_extra_roots TEXT;
+  DROP TRIGGER IF EXISTS task_updated_group;
+  CREATE TRIGGER task_updated_group AFTER UPDATE OF name, task_goal, task_root, task_extra_roots, task_plan ON conversation_groups
+  WHEN OLD.task_since IS NOT NULL AND NEW.task_since IS NOT NULL
+    AND (OLD.name IS NOT NEW.name OR OLD.task_goal IS NOT NEW.task_goal OR OLD.task_root IS NOT NEW.task_root OR OLD.task_extra_roots IS NOT NEW.task_extra_roots OR OLD.task_plan IS NOT NEW.task_plan)
+  BEGIN ${touchProject('NEW.id')} END;`,
 ];
 
 /**

@@ -8,7 +8,9 @@ import {
   TASK_CARD_STATUSES,
   TASK_LIMITS,
   TASK_PROGRESS_BUCKETS,
+  cwdSettings,
   isFolderAttachment,
+  projectRootsOf,
   type Conversation,
   type ConversationSummary,
   type LedgerCategory,
@@ -95,6 +97,7 @@ import {
 import {
   ArrowUpRightIcon,
   BoardIcon,
+  ChevronIcon,
   ClockIcon,
   FolderIcon,
   MailIcon,
@@ -156,15 +159,15 @@ interface Props {
  * columns, and the messages the threads send each other. The board's data is the server's
  * (`GET /api/groups/:id/task`), looked at again every few seconds; the threads' state is the sidebar's list.
  */
-/** The project's folder as the Files panel takes it: its reads go to the project's own routes (`projectFilesId()`). */
-function projectConv(id: string, name: string, root: string): Conversation {
+/** The project's folder(s) as the Files panel takes them: reads go to the project's own routes (`projectFilesId()`). */
+function projectConv(id: string, name: string, root: string, extraRoots?: readonly string[]): Conversation {
   return {
     id: projectFilesId(id),
     title: name,
     createdAt: 0,
     updatedAt: 0,
     agents: [],
-    settings: { mode: 'relay', rounds: 1, maxHops: 1, permission: 'read-only', cwd: root },
+    settings: { mode: 'relay', rounds: 1, maxHops: 1, permission: 'read-only', ...cwdSettings([root, ...(extraRoots ?? [])]) },
     messages: [],
     agentState: {},
     worktrees: {},
@@ -561,6 +564,8 @@ export function TaskBoard({ id, conversations, seen, section, adjustments, pendi
   const [ledgerBusy, setLedgerBusy] = useState(false);
   const [ledgerError, setLedgerError] = useState('');
   const ledgerAsked = useRef(0);
+  const [rootsOpen, setRootsOpen] = useState(false);
+  const rootsListId = useId();
   const ledgerSearchRef = useRef<HTMLInputElement>(null);
   const ledgerFilterRefs = useRef<Partial<Record<LedgerCategoryFilter, HTMLButtonElement | null>>>({});
 
@@ -594,6 +599,7 @@ export function TaskBoard({ id, conversations, seen, section, adjustments, pendi
   useEffect(() => {
     lastBoardJson.current = '';
     setBoard(undefined);
+    setRootsOpen(false);
     setLedger([]);
     setLedgerLoaded(false);
     setLedgerError('');
@@ -1271,11 +1277,46 @@ export function TaskBoard({ id, conversations, seen, section, adjustments, pendi
                 })}
               </div>
             )}
-            <p className="task-root muted small">
+            <div className="task-root muted small">
               {board.root ? (
-                <>
-                  {k.rootLine} <code>{board.root}</code>
-                </>
+                (() => {
+                  const roots = projectRootsOf(board);
+                  if (roots.length === 1) {
+                    return (
+                      <>
+                        <span className="task-root-label">{k.rootLine}</span>
+                        <div className="task-root-list">
+                          <code className="task-root-chip" dir="auto">
+                            {roots[0]}
+                          </code>
+                        </div>
+                      </>
+                    );
+                  }
+                  return (
+                    <>
+                      <button
+                        type="button"
+                        className="task-root-toggle"
+                        aria-expanded={rootsOpen}
+                        aria-controls={rootsListId}
+                        onClick={() => setRootsOpen((o) => !o)}
+                      >
+                        <ChevronIcon size={13} />
+                        <span>{k.rootSummary(roots.length)}</span>
+                      </button>
+                      {rootsOpen && (
+                        <div id={rootsListId} className="task-root-list">
+                          {roots.map((dir) => (
+                            <code key={dir} className="task-root-chip" dir="auto">
+                              {dir}
+                            </code>
+                          ))}
+                        </div>
+                      )}
+                    </>
+                  );
+                })()
               ) : (
                 <>
                   {k.noRoot}{' '}
@@ -1284,7 +1325,7 @@ export function TaskBoard({ id, conversations, seen, section, adjustments, pendi
                   </button>
                 </>
               )}
-            </p>
+            </div>
             <ProjectProgress
               board={board}
               threads={threads}
@@ -1310,7 +1351,7 @@ export function TaskBoard({ id, conversations, seen, section, adjustments, pendi
           {files && board.root && (
             <Deferred onClose={() => setFiles(false)}>
               <FileBrowser
-                conv={projectConv(id, board.name, board.root)}
+                conv={projectConv(id, board.name, board.root, board.extraRoots)}
                 onClose={() => setFiles(false)}
                 onPreview={(target) => {
                   setFiles(false);

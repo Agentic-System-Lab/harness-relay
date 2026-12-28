@@ -121,7 +121,9 @@ export function NewProject({
       clearTimeout(wait);
     };
   }, [named, chosen]);
-  const folder = chosen ? draft.root![0] : suggestion;
+  const folders = chosen ? draft.root! : suggestion ? [suggestion] : [];
+  const folder = folders[0];
+  const extraFolders = folders.slice(1);
   const budgetDraft = draft.budget ?? budgetToDraft(undefined);
   const parsedBudget = parseBudgetDraft(budgetDraft);
   const budgetProblem =
@@ -153,6 +155,7 @@ export function NewProject({
             update({ made: { id, name: named } });
           }
           return api.setTaskGroup(id, true, keptGoal, folder, create || !chosen, attachments, draft.permission, {
+            ...(extraFolders.length ? { extraRoots: extraFolders } : {}),
             leadReview: draft.leadReview,
             review: draft.review,
             start: skilled ? 'manual' : draft.start,
@@ -171,10 +174,10 @@ export function NewProject({
       return;
     }
     if (skilled) {
-      // Its first task, in its folder as New task starts one there, the goal sent with the skills picked.
+      // Its first task, in its folder(s) as New task starts one there, the goal sent with the skills picked.
       try {
         const settings = await api.getSettings();
-        const team = autoTeam([folder], lastAutoConfirm(), settings.checksDefault, false, draft.permission, draft.leadReview);
+        const team = autoTeam(folders, lastAutoConfirm(), settings.checksDefault, false, draft.permission, draft.leadReview);
         const skills = skillRequests(fullGoal, picks);
         const chat = await api.createConversation({
           firstMessage: fullGoal,
@@ -258,7 +261,7 @@ export function NewProject({
             files={draft.files}
             onFiles={(files) => edit({ files })}
             apps={appChoices.selection}
-            skills={newChatSkills({ cwd: folder || undefined, extraCwds: [], permission: effectivePermission }, picks, (skills) =>
+            skills={newChatSkills({ cwd: folder || undefined, extraCwds: extraFolders, permission: effectivePermission }, picks, (skills) =>
               update({ skills }),
             )}
           />
@@ -268,7 +271,7 @@ export function NewProject({
             </p>
           )}
         </div>
-        <ProjectFolderField id="project-root" value={folder ? [folder] : []} onChange={(root) => edit({ root })} />
+        <ProjectFolderField id="project-root" value={folders} onChange={(root) => edit({ root })} />
         <details className="chat-options more-settings">
           <summary>
             <strong>{t.newChat.options}</strong>

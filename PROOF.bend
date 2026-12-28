@@ -1006,6 +1006,9 @@ def Laws.project_chat_extra_cwds_refused(changed):
     case True{}:
       {==}
 
+def Laws.project_chat_cwd_unchanged_allowed():
+  {==}
+
 def Laws.secret_segment_detected_anywhere(pre, post):
   match pre:
     case Nil{}:
@@ -12638,6 +12641,79 @@ def Laws.memory_ui_kind_none_excludes_fact():
   {==}
 
 def Laws.memory_ui_kind_fact_excludes_none():
+  {==}
+
+def Laws.project_extra_roots_require_primary_root(is_proj, busy, unshared, conf):
+  {==}
+
+def Laws.project_extra_roots_require_project(has_root, busy, unshared, conf):
+  match has_root:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.project_extra_roots_refused_while_busy(has_root, is_proj, unshared, conf):
+  match has_root:
+    case True{}:
+      match is_proj:
+        case True{}:
+          {==}
+        case False{}:
+          {==}
+    case False{}:
+      {==}
+
+def Laws.project_extra_roots_unshared_removal_needs_confirm():
+  {==}
+
+def Laws.project_extra_roots_confirmed_removal_allowed():
+  {==}
+
+def Laws.project_extra_roots_clean_update_allowed(conf):
+  match conf:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.project_extra_root_refuses_over_limit(nd, nn, ed):
+  {==}
+
+def Laws.project_extra_root_refuses_duplicate(lim, nn, ed):
+  match lim:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.project_extra_root_refuses_nested(lim, nd, ed):
+  match lim:
+    case True{}:
+      match nd:
+        case True{}:
+          {==}
+        case False{}:
+          {==}
+    case False{}:
+      {==}
+
+def Laws.project_extra_root_refuses_disallowed_edit(lim, nd, nn):
+  match lim:
+    case True{}:
+      match nd:
+        case True{}:
+          match nn:
+            case True{}:
+              {==}
+            case False{}:
+              {==}
+        case False{}:
+          {==}
+    case False{}:
+      {==}
+
+def Laws.project_extra_root_valid_all_pass():
   {==}
 
 def Laws.ledger_ui_add_text_preserves_search(add, search, has_text):

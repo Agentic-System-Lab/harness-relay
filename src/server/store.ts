@@ -443,6 +443,7 @@ interface GroupRow {
   task_updated_at: number | null;
   task_goal: string | null;
   task_root: string | null;
+  task_extra_roots: string | null;
   task_permission: string | null;
   task_lead_review: number | null;
   task_review: string | null;
@@ -451,7 +452,15 @@ interface GroupRow {
 }
 
 /** The columns a group is read with (`Orchestrator.listGroups()` adds live execution-task progress for projects). */
-const GROUP_COLUMNS = `g.id, g.name, g.task_since, g.task_updated_at, g.task_goal, g.task_root, g.task_permission, g.task_lead_review, g.task_review, g.task_start, g.task_budget`;
+const GROUP_COLUMNS = `g.id, g.name, g.task_since, g.task_updated_at, g.task_goal, g.task_root, g.task_extra_roots, g.task_permission, g.task_lead_review, g.task_review, g.task_start, g.task_budget`;
+
+function parseExtraRoots(value: string | null | undefined): string[] | undefined {
+  if (!value) return undefined;
+  const parsed = parseJson<unknown>(value, null);
+  if (!Array.isArray(parsed)) return undefined;
+  const list = parsed.filter((d): d is string => typeof d === 'string' && d.length > 0);
+  return list.length ? list : undefined;
+}
 
 function parsePermissionLevel(value: string | null): PermissionLevel | undefined {
   return PERMISSION_LEVELS.find((p) => p === value);
@@ -479,8 +488,9 @@ function groupOfRow(r: GroupRow): ConversationGroup {
   const permission = parsePermissionLevel(r.task_permission);
   const leadReview = Boolean(r.task_lead_review);
   const budget = parseBudget(r.task_budget);
+  const extraRoots = r.task_root ? parseExtraRoots(r.task_extra_roots) : undefined;
   if (r.task_since !== null) {
-    const root = r.task_root ? { root: r.task_root } : {};
+    const root = r.task_root ? { root: r.task_root, ...(extraRoots ? { extraRoots } : {}) } : {};
     const start = parseProjectStart(r.task_start);
     return {
       id: r.id,
@@ -502,6 +512,7 @@ function groupOfRow(r: GroupRow): ConversationGroup {
     name: r.name,
     ...(r.task_goal ? { keptGoal: r.task_goal } : {}),
     ...(r.task_root ? { keptRoot: r.task_root } : {}),
+    ...(extraRoots ? { keptExtraRoots: extraRoots } : {}),
     ...(permission ? { keptPermission: permission } : {}),
     ...(leadReview ? { keptLeadReview: true } : {}),
     ...(budget ? { keptBudget: budget } : {}),
@@ -3712,24 +3723,65 @@ export class Store {
    * after the transaction succeeds, so a rejected move can discard its staged file imports. */
   putProjectFolders(
     root: string,
-    chats: readonly { conv: Conversation; copied: boolean; worktree?: AgentWorktree }[],
+    chats: readonly { conv: Conversation; copied: boolean; worktree?: AgentWorktree; worktrees?: readonly AgentWorktree[] }[],
     move?: { id: string; groupId: string | null },
+    extraRoots: readonly string[] = [],
   ): void {
+    const extraJson = extraRoots.length ? JSON.stringify(extraRoots) : null;
     transaction(this.db, () => {
       if (move) this.relocate(this.family(move.id), move.groupId);
       const folder = this.db.prepare(
-        'UPDATE conversations SET cwd = ?, extra_cwds = NULL, task_unshared = CASE WHEN ? THEN 1 ELSE COALESCE(task_unshared, 0) END WHERE id = ?',
+        'UPDATE conversations SET cwd = ?, extra_cwds = ?, task_unshared = CASE WHEN ? THEN 1 ELSE COALESCE(task_unshared, 0) END WHERE id = ?',
       );
-      for (const { conv, copied, worktree } of chats) {
-        folder.run(root, copied ? 1 : 0, conv.id);
-        if (worktree) this.saveWorktree(conv.id, TEAM_WORKTREE, worktree);
+      for (const { conv, copied, worktree, worktrees } of chats) {
+        folder.run(root, extraJson, copied ? 1 : 0, conv.id);
+        for (const wt of worktrees ?? (worktree ? [worktree] : [])) {
+          this.saveWorktree(conv.id, TEAM_WORKTREE, wt);
+        }
       }
     });
-    for (const { conv, worktree } of chats) {
+    for (const { conv, worktree, worktrees } of chats) {
       const { extraCwds: _extra, ...rest } = conv.settings;
-      conv.settings = { ...rest, cwd: root };
-      if (worktree) {
-        conv.worktrees[TEAM_WORKTREE] = [...(conv.worktrees[TEAM_WORKTREE] ?? []).filter((w) => w.root !== root), worktree];
+      conv.settings = extraRoots.length ? { ...rest, cwd: root, extraCwds: [...extraRoots] } : { ...rest, cwd: root };
+      const added = worktrees ?? (worktree ? [worktree] : []);
+      if (added.length) {
+        const addedRoots = new Set(added.map((w) => w.root));
+        conv.worktrees[TEAM_WORKTREE] = [...(conv.worktrees[TEAM_WORKTREE] ?? []).filter((w) => !addedRoots.has(w.root)), ...added];
+      }
+    }
+  }
+
+  /**
+   * Atomically updates a project's extra folders (`task_extra_roots`) and syncs `extra_cwds` (plus dropped worktree
+   * rows and recomputed `task_unshared`) across all chats working in the project's primary folder.
+   */
+  updateProjectExtraRoots(
+    groupId: string,
+    extraRoots: readonly string[],
+    chats: readonly { conv: Conversation; removedRoots: readonly string[]; unshared?: boolean }[],
+  ): void {
+    const extraJson = extraRoots.length ? JSON.stringify(extraRoots) : null;
+    transaction(this.db, () => {
+      this.db.prepare('UPDATE conversation_groups SET task_extra_roots = ? WHERE id = ?').run(extraJson, groupId);
+      const setCwds = this.db.prepare('UPDATE conversations SET extra_cwds = ? WHERE id = ?');
+      const setUnshared = this.db.prepare('UPDATE conversations SET task_unshared = ? WHERE id = ?');
+      const dropWt = this.db.prepare('DELETE FROM agent_worktrees WHERE conversation_id = ? AND repo_root = ?');
+      for (const { conv, removedRoots, unshared } of chats) {
+        setCwds.run(extraJson, conv.id);
+        if (unshared !== undefined) setUnshared.run(unshared ? 1 : 0, conv.id);
+        for (const r of removedRoots) dropWt.run(conv.id, r);
+      }
+    });
+    for (const { conv, removedRoots } of chats) {
+      const { extraCwds: _extra, ...rest } = conv.settings;
+      conv.settings = extraRoots.length ? { ...rest, extraCwds: [...extraRoots] } : rest;
+      if (removedRoots.length) {
+        const removed = new Set(removedRoots);
+        for (const [owner, list] of Object.entries(conv.worktrees)) {
+          const kept = list.filter((w) => !removed.has(w.root));
+          if (kept.length) conv.worktrees[owner] = kept;
+          else delete conv.worktrees[owner];
+        }
       }
     }
   }
@@ -3916,6 +3968,7 @@ export class Store {
     now = Date.now(),
     options: {
       root?: string;
+      extraRoots?: readonly string[];
       permission?: PermissionLevel;
       leadReview?: boolean;
       review?: TaskReview;
@@ -3976,6 +4029,7 @@ export class Store {
         this.writeProjectBrief(id, options.brief, now);
       }
       if (options.root) this.setTaskRoot(id, options.root);
+      if (options.extraRoots !== undefined) this.setTaskExtraRoots(id, options.extraRoots);
       if (options.permission !== undefined) {
         this.db.prepare('UPDATE conversation_groups SET task_permission = ? WHERE id = ?').run(options.permission, id);
       }
@@ -4027,6 +4081,13 @@ export class Store {
   /** A project's folder, set once (docs/architecture.md, "Project folders"). */
   setTaskRoot(id: string, root: string): void {
     this.db.prepare('UPDATE conversation_groups SET task_root = ? WHERE id = ?').run(root, id);
+  }
+
+  /** A project's extra folders (`task_extra_roots`), stored as a JSON array (NULL when empty). */
+  setTaskExtraRoots(id: string, extraRoots: readonly string[]): void {
+    this.db
+      .prepare('UPDATE conversation_groups SET task_extra_roots = ? WHERE id = ?')
+      .run(extraRoots.length ? JSON.stringify(extraRoots) : null, id);
   }
 
   /** Reserve the selected chats and save their ids as one transaction, before any opening message. */
@@ -7473,6 +7534,7 @@ export class Store {
       ...(plan ? { plan } : {}),
       ...(adjustmentPlan ? { adjustmentPlan } : {}),
       ...(group.task_root ? { root: group.task_root } : {}),
+      ...(group.task_root && parseExtraRoots(group.task_extra_roots) ? { extraRoots: parseExtraRoots(group.task_extra_roots) } : {}),
       ...(parsePermissionLevel(group.task_permission) ? { permission: parsePermissionLevel(group.task_permission) } : {}),
       ...(group.task_lead_review ? { leadReview: true } : {}),
       ...(parseTaskReview(group.task_review) === 'manual' ? { review: 'manual' as const } : {}),

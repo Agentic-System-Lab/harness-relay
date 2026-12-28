@@ -96,6 +96,9 @@ import {
   TRACKING_LIMITS,
   VOICE_MAX_SECONDS,
   cwdsOf,
+  cwdSettings,
+  MAX_CWDS,
+  projectRootsOf,
   pendingPlan,
   PUSH_GONE,
   PUSH_TAKEN,
@@ -150,7 +153,7 @@ import {
 import { ADJUSTMENT_LIMIT, CHAT_TITLE_CHARS } from './projectAdjustments';
 import { applyDiscoveryLeadEdit } from './projectDiscovery';
 import { plannedThreads } from './projectPlan';
-import { projectRoot } from './projectFolders';
+import { canChangeProjectCwd, projectExtraRootValid, projectFolderNesting, projectRoot } from './projectFolders';
 import { repoRoot } from './workspace';
 import { testDecisionEndpoint } from './decisionModel';
 import { DecisionModelManager, detectDecisionHardware, managedDecisionPreset } from './decisionSetup';
@@ -2676,7 +2679,9 @@ export function createApp({
       task?: unknown;
       goal?: unknown;
       root?: unknown;
+      extraRoots?: unknown;
       createRoot?: unknown;
+      confirmRemoveExtraRoots?: unknown;
       permission?: unknown;
       leadReview?: unknown;
       review?: unknown;
@@ -2694,7 +2699,9 @@ export function createApp({
         b.start !== undefined ||
         b.budget !== undefined ||
         b.brief !== undefined ||
-        b.skipAdjustmentReview !== undefined)
+        b.skipAdjustmentReview !== undefined ||
+        b.extraRoots !== undefined ||
+        b.confirmRemoveExtraRoots !== undefined)
     )
       throw new HttpError(
         400,
@@ -2707,9 +2714,16 @@ export function createApp({
                 ? 'brief'
                 : b.skipAdjustmentReview !== undefined
                   ? 'skipAdjustmentReview'
-                  : 'budget',
+                  : b.extraRoots !== undefined
+                    ? 'extraRoots'
+                    : b.confirmRemoveExtraRoots !== undefined
+                      ? 'confirmRemoveExtraRoots'
+                      : 'budget',
         ),
       );
+    if (b.confirmRemoveExtraRoots !== undefined && typeof b.confirmRemoveExtraRoots !== 'boolean') {
+      throw new HttpError(400, t().invalidField('confirmRemoveExtraRoots'));
+    }
     if (b.skipAdjustmentReview !== undefined && typeof b.skipAdjustmentReview !== 'boolean') {
       throw new HttpError(400, t().invalidField('skipAdjustmentReview'));
     }
@@ -2746,37 +2760,150 @@ export function createApp({
     if (b.task && start !== undefined && start !== 'clarify' && orchestrator.projectClarificationPending(group.id)) {
       throw new HttpError(409, t().projectClarificationNeedsAnswer);
     }
-    // Its folder (docs/architecture.md, "Project folders"), set once: a folder where edit mode is allowed, made a
-    // repository's own top folder. Multiple projects may share a folder. Checked before anything changes.
+    // Its folder(s) (docs/architecture.md, "Project folders"): primary root set once, extraRoots editable anytime.
+    // Every folder must allow edit mode, be a repository's own top folder, and never duplicate or nest with another.
     let root: string | undefined;
+    let extraRoots: string[] | undefined;
+    let extraRootsChanged = false;
+    const sameRoot = (a: string, b: string) => foldCase(realPath(a)) === foldCase(realPath(b));
     const requestedRoot = b.root === undefined || b.root === null || b.root === '' ? (!group.task ? group.keptRoot : undefined) : b.root;
-    if (b.task && requestedRoot !== undefined) {
-      if (typeof requestedRoot !== 'string') throw new HttpError(400, t().invalidField('root'));
-      const expanded = expandPath(requestedRoot.trim());
-      // Refused before it is made, then as it is (links resolved).
-      const before = relayFolderRefusal({ permission: 'edit', cwd: expanded }, agentFolderOptions(settings));
-      if (before) throw new HttpError(400, before);
-      const sameRoot = (a: string, b: string) => foldCase(realPath(a)) === foldCase(realPath(b));
-      const candidate = realPath(expanded);
-      const hadBefore = group.keptRoot ?? group.task?.root;
-      if (hadBefore && !sameRoot(hadBefore, candidate)) throw new HttpError(409, t().projectRootSet);
-      // Never mkdirSync a new folder inside an existing repository (which projectRoot() would reject anyway).
-      if (b.createRoot === true && !existsSync(candidate)) {
-        let anc = dirname(candidate);
-        while (anc && !existsSync(anc) && dirname(anc) !== anc) anc = dirname(anc);
-        if (existsSync(anc)) {
-          const parentRepo = await repoRoot(anc).catch(() => null);
-          if (parentRepo) throw new HttpError(400, t().projectRootInRepo(parentRepo));
+    const requestedExtraRootsRaw =
+      b.extraRoots !== undefined ? b.extraRoots : !group.task && requestedRoot !== undefined ? group.keptExtraRoots : undefined;
+    let requestedExtraRoots: string[] | undefined;
+    if (b.task && requestedExtraRootsRaw !== undefined) {
+      if (!Array.isArray(requestedExtraRootsRaw) || requestedExtraRootsRaw.some((d) => typeof d !== 'string')) {
+        throw new HttpError(400, t().invalidField('extraRoots'));
+      }
+      requestedExtraRoots = requestedExtraRootsRaw.map((d) => d.trim()).filter(Boolean);
+    }
+    if (b.task && (requestedRoot !== undefined || requestedExtraRoots !== undefined)) {
+      const validateExtraList = (list: readonly string[], checkRefusal: boolean) => {
+        const withinLimit = list.length <= MAX_CWDS;
+        let firstEditRefusal: string | undefined;
+        let dupDir: string | undefined;
+        for (let i = 1; i < list.length; i++) {
+          const dir = list[i]!;
+          if (checkRefusal && !firstEditRefusal) {
+            firstEditRefusal = relayFolderRefusal({ permission: 'edit', cwd: dir }, agentFolderOptions(settings)) ?? undefined;
+          }
+          if (!dupDir && list.slice(0, i).some((prev) => sameRoot(prev, dir))) dupDir = dir;
+        }
+        const nested = projectFolderNesting(list);
+        if (
+          !projectExtraRootValid({
+            withinLimit,
+            notDuplicate: !dupDir,
+            notNested: !nested,
+            editAllowed: !firstEditRefusal,
+          })
+        ) {
+          if (!withinLimit) throw new HttpError(400, t().tooManyCwds(MAX_CWDS));
+          if (firstEditRefusal) throw new HttpError(400, firstEditRefusal);
+          if (dupDir) throw new HttpError(400, t().cwdTwice(dupDir));
+          throw new HttpError(400, t().projectFoldersNested(nested![0], nested![1]));
+        }
+      };
+
+      let expandedRoot: string | undefined;
+      if (requestedRoot !== undefined) {
+        if (typeof requestedRoot !== 'string' || !requestedRoot.trim()) throw new HttpError(400, t().invalidField('root'));
+        expandedRoot = expandPath(requestedRoot.trim());
+        // Refused before it is made, then as it is (links resolved).
+        const before = relayFolderRefusal({ permission: 'edit', cwd: expandedRoot }, agentFolderOptions(settings));
+        if (before) throw new HttpError(400, before);
+        const candidate = realPath(expandedRoot);
+        const hadBefore = group.keptRoot ?? group.task?.root;
+        if (hadBefore && !sameRoot(hadBefore, candidate)) throw new HttpError(409, t().projectRootSet);
+      }
+
+      const effectiveCandidateRoot = expandedRoot ?? group.task?.root;
+      if (requestedExtraRoots !== undefined) {
+        if (!effectiveCandidateRoot) {
+          if (requestedExtraRoots.length > 0) throw new HttpError(400, t().projectExtraRootsRequireRoot);
+        } else {
+          const allCandidate = [effectiveCandidateRoot, ...requestedExtraRoots.map((d) => expandPath(d))];
+          validateExtraList(allCandidate, true);
+          // Check project busy state and unshared-removal confirmation BEFORE creating any directories on disk.
+          const prevExtrasBefore = group.task?.extraRoots ?? [];
+          const willChangeExtras =
+            Boolean(group.task?.root) &&
+            (prevExtrasBefore.length !== allCandidate.length - 1 || prevExtrasBefore.some((r, i) => !sameRoot(r, allCandidate[i + 1]!)));
+          if (willChangeExtras) {
+            if (orchestrator.isProjectFoldersBusy(group.id)) throw new HttpError(409, t().projectFoldersBusy);
+            if (b.confirmRemoveExtraRoots !== true) {
+              await orchestrator.checkRemovedExtraRootsUnshared(group.id, allCandidate.slice(1));
+            }
+          }
         }
       }
-      const asked = validDirectories(requestedRoot, undefined, b.createRoot === true, 'root').cwd;
-      const refused = relayFolderRefusal({ permission: 'edit', cwd: asked }, agentFolderOptions(settings));
-      if (refused) throw new HttpError(400, refused);
-      const resolvedRoot = await projectRoot(asked);
-      root = resolvedRoot;
-      const latest = getGroup(group.id);
-      const had = latest.keptRoot ?? latest.task?.root;
-      if (had && !sameRoot(had, resolvedRoot)) throw new HttpError(409, t().projectRootSet);
+
+      // Check every candidate root/extraRoot for existing-repo-subdir or missing-under-repo conflicts BEFORE creating any directory.
+      const toCheck: string[] = [
+        ...(expandedRoot !== undefined ? [expandedRoot] : []),
+        ...(effectiveCandidateRoot && requestedExtraRoots ? requestedExtraRoots.map((d) => expandPath(d)) : []),
+      ];
+      for (const dir of toCheck) {
+        const candidate = realPath(dir);
+        if (existsSync(candidate)) {
+          if (statSync(candidate).isDirectory()) {
+            const parentRepo = await repoRoot(candidate).catch(() => null);
+            if (parentRepo && !sameRoot(parentRepo, candidate)) throw new HttpError(400, t().projectRootInRepo(parentRepo));
+          }
+        } else if (b.createRoot === true) {
+          let anc = dirname(candidate);
+          while (anc && !existsSync(anc) && dirname(anc) !== anc) anc = dirname(anc);
+          if (existsSync(anc)) {
+            const parentRepo = await repoRoot(anc).catch(() => null);
+            if (parentRepo) throw new HttpError(400, t().projectRootInRepo(parentRepo));
+          }
+        }
+      }
+
+      // Validate (and optionally create) primary + extra folders together so a single 404 CWD_MISSING names all missing paths.
+      let validatedExtras: string[] | undefined;
+      if (requestedRoot !== undefined) {
+        const validated = validDirectories(
+          requestedRoot,
+          requestedExtraRoots !== undefined ? requestedExtraRoots : undefined,
+          b.createRoot === true,
+          'root',
+        );
+        const refused = relayFolderRefusal({ permission: 'edit', cwd: validated.cwd }, agentFolderOptions(settings));
+        if (refused) throw new HttpError(400, refused);
+        const resolvedRoot = await projectRoot(validated.cwd);
+        root = resolvedRoot;
+        const latest = getGroup(group.id);
+        const had = latest.keptRoot ?? latest.task?.root;
+        if (had && !sameRoot(had, resolvedRoot)) throw new HttpError(409, t().projectRootSet);
+        if (requestedExtraRoots !== undefined) validatedExtras = validated.extraCwds ?? [];
+      } else if (requestedExtraRoots !== undefined && effectiveCandidateRoot) {
+        const validated = validDirectories(effectiveCandidateRoot, requestedExtraRoots, b.createRoot === true, 'extraRoots');
+        validatedExtras = validated.extraCwds ?? [];
+      }
+
+      if (validatedExtras !== undefined) {
+        const effectiveRoot = root ?? group.task!.root!;
+        const resolvedExtras: string[] = [];
+        for (const asked of validatedExtras) {
+          const refused = relayFolderRefusal({ permission: 'edit', cwd: asked }, agentFolderOptions(settings));
+          if (refused) throw new HttpError(400, refused);
+          resolvedExtras.push(await projectRoot(asked));
+        }
+        validateExtraList([effectiveRoot, ...resolvedExtras], false);
+        extraRoots = resolvedExtras;
+        const prevExtras = group.task?.extraRoots ?? [];
+        extraRootsChanged =
+          Boolean(group.task?.root) &&
+          (prevExtras.length !== resolvedExtras.length || prevExtras.some((r, i) => !sameRoot(r, resolvedExtras[i]!)));
+      }
+    }
+    // Updating extra folders on an active project syncs every project chat atomically first (refusing while busy or
+    // when removing a folder with unshared changes unless confirmed), before any other metadata writes.
+    if (b.task && extraRootsChanged && extraRoots !== undefined) {
+      await orchestrator.updateProjectExtraRoots(group.id, extraRoots, {
+        confirmRemove: b.confirmRemoveExtraRoots === true,
+      });
+      await previews.stop(projectPreviewOwner(group.id));
     }
     // A plain group again: the lead agent's plan for its chats, under way or waiting, goes with the project.
     if (!b.task) orchestrator.prepareProjectRemoval(group.id);
@@ -2785,6 +2912,7 @@ export function createApp({
     if (
       !store.setTaskGroup(group.id, b.task, goal, Date.now(), {
         root,
+        ...(extraRoots !== undefined && !extraRootsChanged ? { extraRoots } : {}),
         permission,
         leadReview,
         review,
@@ -3813,6 +3941,7 @@ export function createApp({
   ): Promise<void> {
     let deferredOpening = false;
     if (!resume) {
+      if (groupId && orchestrator.isUpdatingProjectFolders(groupId)) throw new HttpError(409, t().projectFoldersBusy);
       store.create(conv, request);
       // Started in a group or a project (its board's New chat): in it before its first turn, which then knows
       // the project and the tasks it depends on. No warning: a new chat holds nothing to share yet. In a project
@@ -3828,10 +3957,10 @@ export function createApp({
         );
         const still = dependsOn?.filter((on) => store.groupOf(on) === groupId && !discoveryIds.has(on));
         if (still?.length) store.setTaskDepends(conv.id, groupId, still);
-        const root = store.getGroup(groupId)?.task?.root;
-        if (root) {
+        const groupTask = store.getGroup(groupId)?.task;
+        if (groupTask?.root) {
           try {
-            await orchestrator.giveProjectFolder(conv.id, root);
+            await orchestrator.giveProjectFolder(conv.id, groupTask.root, undefined, groupTask.extraRoots ?? []);
           } catch (err) {
             store.delete(conv.id);
             throw err;
@@ -3914,6 +4043,7 @@ export function createApp({
     }
     const groupId = b.groupId === undefined || b.groupId === null || b.groupId === '' ? undefined : String(b.groupId);
     if (groupId !== undefined && !store.getGroup(groupId)) throw new HttpError(404, t().groupNotFound);
+    if (groupId !== undefined && orchestrator.isUpdatingProjectFolders(groupId)) throw new HttpError(409, t().projectFoldersBusy);
     // A task of a project: the project's tasks it depends on (none in another group, nor in none).
     const dependsOn = b.dependsOn === undefined ? undefined : taskDependsOn(b.dependsOn, groupId);
     const firstMessage = b.firstMessage?.trim();
@@ -3933,9 +4063,11 @@ export function createApp({
       const agents = b.settings?.autoTeam === true ? [] : validateAgents(b.agents, getLimits().maxTeamAgents);
       assertKnownProviders(agents.map((a) => a.provider));
       assertNoPausedAssignment(agents);
-      // In a project with a folder: that folder alone, whatever folders were sent (its team works in its own worktree of it).
-      const root = groupId ? store.getGroup(groupId)?.task?.root : undefined;
-      const asked = root ? { ...(b.settings ?? {}), cwd: root, extraCwds: undefined } : b.settings;
+      // In a project with folder(s): those folders alone, whatever folders were sent (its team works in its own worktree of each).
+      const projectRoots = groupId ? projectRootsOf(store.getGroup(groupId)?.task) : [];
+      const asked = projectRoots.length
+        ? { ...(b.settings ?? {}), cwd: projectRoots[0], extraCwds: projectRoots.length > 1 ? projectRoots.slice(1) : undefined }
+        : b.settings;
       refuseRelayFolderFirst(asked, defaultCwds());
       const s = validateSettings(asked, defaultCwds(), b.createCwd === true);
       const budget = b.budget === undefined ? undefined : validateBudget(b.budget, 'budget');
@@ -4123,8 +4255,8 @@ export function createApp({
         // After the agents: creating a missing working directory is a side effect.
         if (b.settings) refuseRelayFolderFirst(b.settings, conv.settings);
         const next = b.settings ? validateSettings(b.settings, conv.settings, b.createCwd === true) : { ...conv.settings };
-        // A project's chat works in the project's folder alone (its team's worktree of it is what it shares): never another.
-        if (projectFolderOf(store, conv) && (next.cwd !== conv.settings.cwd || next.extraCwds?.length)) {
+        // A project's chat works in the project's folder(s) alone (managed in Project settings): never changed per-chat.
+        if (!canChangeProjectCwd(Boolean(projectFolderOf(store, conv)), cwdsOf(conv.settings), cwdsOf(next))) {
           throw new HttpError(409, t().projectCwdFixed);
         }
         refuseRelayFolder(next);
@@ -4171,10 +4303,12 @@ export function createApp({
     if (b.confirmTask !== true && changesTask(store, conv.id, groupId)) throw new HttpError(409, t().taskMoveUnconfirmed);
     // Into a project with a folder: prepare every moving chat's worktree first so any failure leaves
     // the group, prior project metadata, and every chat's settings untouched.
-    const root = groupId ? store.getGroup(groupId)?.task?.root : undefined;
+    const task = groupId ? store.getGroup(groupId)?.task : undefined;
+    const root = task?.root;
+    const extraRoots = task?.extraRoots ?? [];
     const left = store.taskGroupOf(conv.id)?.id;
     const before = left ? store.taskThreads(left).map((thread) => thread.id) : [];
-    await orchestrator.moveFamilyToProject(conv.id, groupId, root);
+    await orchestrator.moveFamilyToProject(conv.id, groupId, root, extraRoots);
     if (left && left !== groupId) {
       for (const id of before) {
         if (store.groupOf(id) !== left) orchestrator.cancelBriefSynthesisForConversation(id);
@@ -5052,9 +5186,9 @@ export function createApp({
     const id = c.req.param('id') ?? '';
     if (c.req.path.startsWith('/api/groups/')) {
       const group = getTaskGroup(id);
-      const root = group.task?.root;
-      if (!root) throw new HttpError(404, t().fileRootNotFound);
-      if (input && !projectPreviewRequestAllowed(true, input)) throw new HttpError(400, t().previewTarget);
+      const roots = projectRootsOf(group.task);
+      if (!roots.length) throw new HttpError(404, t().fileRootNotFound);
+      if (input && !projectPreviewRequestAllowed(true, input, roots.length)) throw new HttpError(400, t().previewTarget);
       const ownerId = projectPreviewOwner(group.id);
       const conv: Conversation = {
         id: ownerId,
@@ -5062,7 +5196,7 @@ export function createApp({
         createdAt: 0,
         updatedAt: 0,
         agents: [],
-        settings: { mode: 'relay', rounds: 1, maxHops: 1, permission: 'read-only', cwd: root },
+        settings: { mode: 'relay', rounds: 1, maxHops: 1, permission: 'read-only', ...cwdSettings(roots) },
         messages: [],
         agentState: {},
         worktrees: {},
@@ -5310,9 +5444,9 @@ export function createApp({
   function scopeRoots(c: Context): ReturnType<typeof fileRoots> {
     const id = c.req.param('id') ?? '';
     if (c.req.path.startsWith('/api/groups/')) {
-      const root = getTaskGroup(id).task?.root;
-      if (!root || !isSafeConfiguredRoot(root, [root])) throw new HttpError(404, t().fileRootNotFound);
-      return [{ id: 'cwd', path: root }];
+      const roots = projectRootsOf(getTaskGroup(id).task);
+      if (!roots.length || roots.some((r) => !isSafeConfiguredRoot(r, roots))) throw new HttpError(404, t().fileRootNotFound);
+      return roots.map((path, i) => ({ id: i === 0 ? 'cwd' : `cwd:${i}`, path, ...(i ? { cwd: i } : {}) }));
     }
     const conv = getConv(id);
     return fileRoots(conv);

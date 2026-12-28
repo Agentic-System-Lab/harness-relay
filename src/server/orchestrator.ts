@@ -125,10 +125,13 @@ import {
   HANDOFF_LIMITS,
   INTERACTIVE_LIMITS,
   MAX_CWDS,
+  PROJECT_EXTRA_ROOT_UNSHARED,
   STOP_HELD,
   attachmentLabel,
   applyConvPermissionToAgents,
   allowRuleApplies,
+  cwdSettings,
+  projectRootsOf,
   effectiveMemberApprovals,
   effectiveMemberPermission,
   effectiveTurnPermission,
@@ -321,6 +324,7 @@ import {
   openingGoes,
   outstandingBlocks,
   projectFolderOf,
+  projectFoldersOf,
   runEndStep,
   stoppedLast,
   taskDone,
@@ -567,6 +571,7 @@ import { privateRoots } from './agents/open';
 import { agentProtectedReads, copilotPolicyCwdDir, isOutsideRel, protectedReads, relaySandboxDirs } from './protect';
 import { questionDir } from './cliSubModel';
 import {
+  canUpdateProjectExtraRoots,
   importChatFiles,
   type ChatFileImport,
   projectBroughtNote,
@@ -574,6 +579,7 @@ import {
   projectHead,
   projectReadDirs,
   projectRebaseHead,
+  projectRootLabels,
   secretScan,
   secretScanPaths,
   secretsInChange,
@@ -842,13 +848,16 @@ export function scheduleForClient(s: ConversationSchedule): ConversationSchedule
   return { ...rest, watches: rest.watches.map(({ seen: _seen, files: _files, heldFiles: _held, ...watch }) => watch) };
 }
 
-/** A reversible import of one chat’s files into its project worktree. */
+/** A reversible import of one chat’s files into its project worktree(s). */
 interface ProjectFolderImport {
   conv: Conversation;
   copied: boolean;
   files?: ChatFileImport;
+  imports?: ChatFileImport[];
   worktree?: AgentWorktree;
+  worktrees?: AgentWorktree[];
   previous?: AgentWorktree;
+  previousWorktrees?: AgentWorktree[];
 }
 
 /** Where agents of one run write. */
@@ -2463,6 +2472,7 @@ export class Orchestrator {
       unavailable: (id) => {
         if (this.closing) return new HttpError(503, t().shuttingDown);
         if (this.deletingProjects.has(id)) return new HttpError(409, t().projectPlanChanged);
+        if (this.updatingProjectFolders.has(id)) return new HttpError(409, t().projectFoldersBusy);
         return undefined;
       },
       clarificationPending: (id) => this.projectClarificationPending(id),
@@ -4738,7 +4748,7 @@ export class Orchestrator {
     req: ApprovalRequest,
     dirs: string[],
     msg: ChatMessage,
-    readRoot?: string,
+    readRoots?: readonly string[],
   ): { first: ApprovalReview; verdict: Promise<ApprovalReview>; stop: () => void } | undefined {
     if (nothingToReview(req)) return undefined;
     const settled = (first: ApprovalReview) => ({ first, verdict: Promise.resolve(first), stop: () => {} });
@@ -4749,7 +4759,7 @@ export class Orchestrator {
     if (known !== undefined) return settled({ status: 'approved', ...(known ? { reason: known } : {}) });
     const stop = new AbortController();
     const signal = AbortSignal.any([run.abort.signal, stop.signal]);
-    const verdict = this.reviewApproval(conv, agent, req, dirs, signal, msg, readRoot).then((v): ApprovalReview => {
+    const verdict = this.reviewApproval(conv, agent, req, dirs, signal, msg, readRoots).then((v): ApprovalReview => {
       if ('failed' in v) return { status: 'failed', reason: v.failed };
       if (v.approve && key !== undefined) (run.reviewed ??= new Map()).set(key, v.reason);
       return {
@@ -4814,21 +4824,30 @@ export class Orchestrator {
     dirs: string[],
     signal: AbortSignal,
     msg: ChatMessage,
-    readRoot?: string,
+    readRoots?: readonly string[],
   ): Promise<ApprovalVerdict | { failed: string }> {
     const timeout = AbortSignal.timeout(APPROVAL_REVIEW_LIMITS.timeoutMs);
     const both = AbortSignal.any([signal, timeout]);
     // The project the chat is in: its goal is the user's own words, for every chat of it (the lead's openings too). Its
-    // folder is named only when the turn's run was given it to read (`readRoot`): not on Windows, nor where it was kept
+    // folder(s) are named only when the turn's run was given them to read (`readRoots`): not on Windows, nor where kept
     // whole, nor on a drive whose rules hold only as spelled.
     const group = this.store.taskGroupOf(conv.id);
+    const [readRoot, ...readExtra] = readRoots ?? [];
     const input = {
       request: req,
       messages: conv.messages,
       agent: { name: agent.name, provider: agent.provider },
       permission: effectiveMemberPermission(conv.settings.permission, agent.permission),
       cwds: dirs,
-      ...(group ? { project: { name: group.name, goal: group.task.goal, ...(readRoot ? { root: readRoot } : {}) } } : {}),
+      ...(group
+        ? {
+            project: {
+              name: group.name,
+              goal: group.task.goal,
+              ...(readRoot ? { root: readRoot, ...(readExtra.length ? { extraRoots: readExtra } : {}) } : {}),
+            },
+          }
+        : {}),
     };
     // Fast fail-closed triage runs before taking a slow CLI review slot so ~30ms decisions never queue behind CLI turns.
     const fastVerdict = await decideApproval(this.settings.decisionModel(), input, both, undefined, (trace) =>
@@ -4899,18 +4918,27 @@ export class Orchestrator {
     req: ApprovalRequest,
     dirs: string[],
     signal: AbortSignal,
-    readRoot?: string,
+    readRoots?: readonly string[],
   ): Promise<ApprovalExplainVerdict | { failed: string }> {
     const timeout = AbortSignal.timeout(APPROVAL_REVIEW_LIMITS.timeoutMs);
     const both = AbortSignal.any([signal, timeout]);
     const group = this.store.taskGroupOf(conv.id);
+    const [readRoot, ...readExtra] = readRoots ?? [];
     const input = {
       request: req,
       messages: conv.messages,
       agent: { name: agent.name, provider: agent.provider },
       permission: effectiveMemberPermission(conv.settings.permission, agent.permission),
       cwds: dirs,
-      ...(group ? { project: { name: group.name, goal: group.task.goal, ...(readRoot ? { root: readRoot } : {}) } } : {}),
+      ...(group
+        ? {
+            project: {
+              name: group.name,
+              goal: group.task.goal,
+              ...(readRoot ? { root: readRoot, ...(readExtra.length ? { extraRoots: readExtra } : {}) } : {}),
+            },
+          }
+        : {}),
     };
     let release: () => void;
     try {
@@ -6070,20 +6098,29 @@ export class Orchestrator {
   }
 
   /**
-   * Moves a conversation family to `groupId` (`null`: Chats). When entering a project with a folder (`root`),
+   * Moves a conversation family to `groupId` (`null`: Chats). When entering a project with folder(s) (`root`, `extraRoots`),
    * prepares every moving chat's worktree and copies its files FIRST so any failure (e.g. 413 copy limit)
    * leaves the database group, prior project metadata, and every chat's settings untouched.
    */
-  async moveFamilyToProject(convId: string, groupId: string | null, root?: string): Promise<void> {
+  async moveFamilyToProject(convId: string, groupId: string | null, root?: string, extraRoots: readonly string[] = []): Promise<void> {
+    const fromGroup = this.store.groupOf(convId);
+    if ((groupId && this.updatingProjectFolders.has(groupId)) || (fromGroup && this.updatingProjectFolders.has(fromGroup))) {
+      throw new HttpError(409, t().projectFoldersBusy);
+    }
     const family = this.store.family(convId);
     this.checkFamilyMove(family);
     if (!root) {
       this.store.moveToGroup(convId, groupId);
       return;
     }
+    const targetRoots = [root, ...extraRoots];
+    const matchesTarget = (s: { cwd: string; extraCwds?: readonly string[] }) => {
+      const cur = cwdsOf(s);
+      return cur.length === targetRoots.length && cur.every((d, i) => sameFolder(d, targetRoots[i]!));
+    };
     const moving = family.filter((id) => {
       const s = this.store.get(id)?.settings;
-      return Boolean(s && (!sameFolder(s.cwd, root) || s.extraCwds?.length));
+      return Boolean(s && !matchesTarget(s));
     });
     if (moving.some((id) => this.isBusy(id) || this.isRunning(id))) throw new HttpError(409, t().projectBusyMove);
     // Reserve every moving chat for the full async preparation + commit window so no run, settings change,
@@ -6095,12 +6132,16 @@ export class Orchestrator {
         const conv = this.store.get(id);
         if (conv) prepared.push(await this.prepareProjectImport(conv, root, conv.settings.cwd));
       }
+      const curFromGroup = this.store.groupOf(convId);
+      if ((groupId && this.updatingProjectFolders.has(groupId)) || (curFromGroup && this.updatingProjectFolders.has(curFromGroup))) {
+        throw new HttpError(409, t().projectFoldersBusy);
+      }
       if (moving.some((id) => this.isRunning(id) || this.deleting.has(id) || !this.store.get(id))) {
         throw new HttpError(409, t().projectBusyMove);
       }
       this.checkFamilyMove(this.store.family(convId), moving);
       for (const id of family) this.ensureWorktreeSlot(id);
-      this.store.putProjectFolders(root, prepared, { id: convId, groupId });
+      this.store.putProjectFolders(root, prepared, { id: convId, groupId }, extraRoots);
     } catch (err) {
       const failures: unknown[] = [];
       for (const p of prepared.reverse()) {
@@ -6124,22 +6165,30 @@ export class Orchestrator {
   }
 
   /**
-   * Puts a chat of a project that has a folder to work in it (docs/architecture.md, "Project folders"): the
-   * project's folder becomes its only working directory, where its team never writes: it works
-   * in its own worktree of it (`TEAM_WORKTREE`, made before its first turn that writes), which it shares back
-   * (`shareWork()`). `copyFrom`: a folder whose work it brings along (a chat moving in: its old folder, whose
-   * files git does not ignore are copied, the old folder not changed; a branch: the worktree of the chat it was
-   * branched from), copied into that worktree, made now from the project as it is (also for a branch that works
-   * in the project's folder already). Returns whether its working directory changed.
+   * Puts a chat of a project that has folder(s) to work in them (docs/architecture.md, "Project folders"): the
+   * project's folders (`root` + `extraRoots`) become its working directories, where its team never writes: it works
+   * in its own worktree of each (`TEAM_WORKTREE`, made before its first turn that writes), which it shares back
+   * (`shareWork()`). `copyFrom`: a folder (imported into the primary `root`) or a per-root map (for branches of a
+   * multi-folder project chat). Returns whether its working directories changed.
    */
-  async giveProjectFolder(convId: string, root: string, copyFrom?: string): Promise<boolean> {
+  async giveProjectFolder(
+    convId: string,
+    root: string,
+    copyFrom?: string | ReadonlyMap<string, string>,
+    extraRoots: readonly string[] = [],
+  ): Promise<boolean> {
     const conv = this.store.get(convId);
     if (!conv) return false;
     this.ensureWorktreeSlot(conv.id);
-    const moves = conv.settings.cwd !== root || Boolean(conv.settings.extraCwds?.length);
-    const p = await this.prepareProjectImport(conv, root, copyFrom);
+    const targetRoots = [root, ...extraRoots];
+    const cur = cwdsOf(conv.settings);
+    const moves = cur.length !== targetRoots.length || cur.some((d, i) => d !== targetRoots[i]);
+    const p =
+      typeof copyFrom === 'string' || copyFrom === undefined
+        ? await this.prepareProjectImport(conv, root, copyFrom)
+        : await this.prepareMultiProjectImport(conv, copyFrom);
     try {
-      this.store.putProjectFolders(root, [p]);
+      this.store.putProjectFolders(root, [p], undefined, extraRoots);
     } catch (err) {
       await this.finishProjectImport(p, false);
       throw err;
@@ -6147,8 +6196,223 @@ export class Orchestrator {
     await this.finishProjectImport(p, true).catch((err: unknown) =>
       console.warn('[project] Could not remove a completed import backup', err),
     );
-    if (moves || p.worktree) this.emitConversation(conv);
+    if (moves || p.worktree || p.worktrees?.length) this.emitConversation(conv);
     return moves;
+  }
+
+  /** Whether a project-level extra-folder update is currently in progress for `groupId`. */
+  isUpdatingProjectFolders(groupId: string): boolean {
+    return this.updatingProjectFolders.has(groupId);
+  }
+
+  /** Whether any thread or lifecycle operation in `groupId` currently blocks modifying project folders. */
+  isProjectFoldersBusy(groupId: string): boolean {
+    if (
+      this.updatingProjectFolders.has(groupId) ||
+      this.deletingProjects.has(groupId) ||
+      this.startingPlans.has(groupId) ||
+      this.adjustments.active(groupId)
+    )
+      return true;
+    const threadIds = this.store.taskThreads(groupId).map((th) => th.id);
+    return (
+      threadIds.some(
+        (id) =>
+          this.isBusy(id) ||
+          this.isRunning(id) ||
+          this.checking.has(id) ||
+          this.opening.has(id) ||
+          this.reserved.has(id) ||
+          this.deleting.has(id),
+      ) || [...this.sharing].some((s) => s.groupId === groupId || threadIds.includes(s.convId))
+    );
+  }
+
+  /** Finds unshared worktree edits across `removedRoots` for `affectedChats`. */
+  private async findUnsharedRemovedExtraRoots(
+    root: string,
+    currentExtra: readonly string[],
+    removedRoots: readonly string[],
+    affectedChats: readonly Conversation[],
+  ): Promise<string[]> {
+    if (!removedRoots.length) return [];
+    const labels = projectRootLabels([root, ...currentExtra]);
+    const unsharedHits: string[] = [];
+    for (const conv of affectedChats) {
+      for (const removed of removedRoots) {
+        const wts = Object.values(conv.worktrees ?? {})
+          .flat()
+          .filter((w) => sameFolder(w.root, removed));
+        for (const wt of wts) {
+          if (wt.needsReset || !existsSync(wt.path)) continue;
+          const dirty = await worktreeChanged(wt.root, wt.path, wt.branch, wt.base).catch(() => true);
+          if (dirty) {
+            unsharedHits.push(`${conv.title} (${labels.get(removed) ?? basename(removed)})`);
+            break;
+          }
+        }
+      }
+    }
+    return [...new Set(unsharedHits)];
+  }
+
+  /**
+   * Read-only pre-check used before creating any newly added directories on disk: throws
+   * `409 project-extra-root-unshared` if removing an extra folder would discard unshared worktree edits.
+   */
+  async checkRemovedExtraRootsUnshared(groupId: string, nextExtraRoots: readonly string[]): Promise<void> {
+    const group = this.store.getGroup(groupId);
+    const root = group?.task?.root;
+    if (!group?.task || !root) return;
+    const currentExtra = group.task.extraRoots ?? [];
+    const removedRoots = currentExtra.filter((r) => !nextExtraRoots.some((n) => sameFolder(n, r)));
+    if (!removedRoots.length) return;
+    const affectedChats: Conversation[] = [];
+    for (const th of this.store.taskThreads(groupId)) {
+      const conv = this.store.get(th.id);
+      if (conv && projectFolderOf(this.store, conv) !== undefined) affectedChats.push(conv);
+    }
+    const unsharedHits = await this.findUnsharedRemovedExtraRoots(root, currentExtra, removedRoots, affectedChats);
+    if (
+      !canUpdateProjectExtraRoots({
+        hasRoot: true,
+        isProject: true,
+        anyThreadBusy: false,
+        anyUnsharedRemoved: unsharedHits.length > 0,
+        userConfirmedRemove: false,
+      })
+    ) {
+      throw new HttpError(409, t().projectExtraRootUnshared(unsharedHits.join(', ')), PROJECT_EXTRA_ROOT_UNSHARED);
+    }
+  }
+
+  /**
+   * Updates a project's extra folders (`task_extra_roots`) after creation and syncs every project chat's `extraCwds`
+   * atomically. Refuses (409) while any project thread is running, busy, sharing, checking, opening, or reserved,
+   * while another folder update is active on `groupId`, or while removing an extra folder would discard unshared
+   * worktree changes without explicit confirmation (`confirmRemove: true`).
+   */
+  async updateProjectExtraRoots(groupId: string, nextExtraRoots: readonly string[], opts: { confirmRemove?: boolean } = {}): Promise<void> {
+    const group = this.store.getGroup(groupId);
+    const root = group?.task?.root;
+    const isProject = Boolean(group?.task);
+    if (!isProject || !root) throw new HttpError(400, t().projectExtraRootsRequireRoot);
+    if (this.updatingProjectFolders.has(groupId)) throw new HttpError(409, t().projectFoldersBusy);
+    const anyThreadBusy = this.isProjectFoldersBusy(groupId);
+    if (
+      !canUpdateProjectExtraRoots({
+        hasRoot: true,
+        isProject: true,
+        anyThreadBusy,
+        anyUnsharedRemoved: false,
+        userConfirmedRemove: true,
+      })
+    ) {
+      throw new HttpError(409, t().projectFoldersBusy);
+    }
+    // Project-level lock covers the entire reserve + async git inspection + atomic commit window so concurrent
+    // extra-root updates, new chats, moves, branches, plan starts, and deletions cannot interleave.
+    this.updatingProjectFolders.add(groupId);
+    const toRemoveOnDisk: AgentWorktree[] = [];
+    const updatedConvs: Conversation[] = [];
+    const clearedUnsharedConvs: Conversation[] = [];
+    let releases: (() => void)[] = [];
+    try {
+      const threadIds = this.store.taskThreads(groupId).map((th) => th.id);
+      releases = threadIds.map((id) => this.reserve(id));
+      const checkStillIdle = () => {
+        const latest = this.store.getGroup(groupId);
+        if (!latest?.task?.root || latest.task.root !== root) throw new HttpError(400, t().projectExtraRootsRequireRoot);
+        const latestThreadIds = this.store.taskThreads(groupId).map((th) => th.id);
+        const stillBusy =
+          this.deletingProjects.has(groupId) ||
+          this.startingPlans.has(groupId) ||
+          this.adjustments.active(groupId) ||
+          latestThreadIds.some((id) => !threadIds.includes(id)) ||
+          threadIds.some(
+            (id) =>
+              this.isRunning(id) || this.checking.has(id) || this.opening.has(id) || this.deleting.has(id) || this.folderHolds.has(id),
+          ) ||
+          [...this.sharing].some((s) => s.groupId === groupId || threadIds.includes(s.convId));
+        if (stillBusy) throw new HttpError(409, t().projectFoldersBusy);
+        return latest;
+      };
+
+      const latest = checkStillIdle();
+      const currentExtra = latest.task!.extraRoots ?? [];
+      const removedRoots = currentExtra.filter((r) => !nextExtraRoots.some((n) => sameFolder(n, r)));
+      const remainingRoots = [root, ...nextExtraRoots];
+      const affectedChats: Conversation[] = [];
+      for (const id of threadIds) {
+        const conv = this.store.get(id);
+        if (conv && projectFolderOf(this.store, conv) !== undefined) affectedChats.push(conv);
+      }
+
+      // Check for unshared worktree changes in any folder being removed.
+      const unsharedHits = await this.findUnsharedRemovedExtraRoots(root, currentExtra, removedRoots, affectedChats);
+      if (
+        !canUpdateProjectExtraRoots({
+          hasRoot: true,
+          isProject: true,
+          anyThreadBusy: false,
+          anyUnsharedRemoved: unsharedHits.length > 0,
+          userConfirmedRemove: Boolean(opts.confirmRemove),
+        })
+      ) {
+        throw new HttpError(409, t().projectExtraRootUnshared(unsharedHits.join(', ')), PROJECT_EXTRA_ROOT_UNSHARED);
+      }
+
+      // Compute updated unshared flags and collect disk worktrees to clean up after commit.
+      const chatUpdates: { conv: Conversation; removedRoots: string[]; unshared?: boolean }[] = [];
+      for (const conv of affectedChats) {
+        const droppedForConv: string[] = [];
+        for (const removed of removedRoots) {
+          for (const list of Object.values(conv.worktrees ?? {})) {
+            for (const wt of list) {
+              if (sameFolder(wt.root, removed)) {
+                toRemoveOnDisk.push(wt);
+                if (!droppedForConv.includes(wt.root)) droppedForConv.push(wt.root);
+              }
+            }
+          }
+        }
+        let unshared: boolean | undefined;
+        if (droppedForConv.length && this.store.taskUnshared(conv.id) === true) {
+          let stillDirty = false;
+          for (const rem of remainingRoots) {
+            const wt = this.projectWorktree(conv, rem);
+            if (wt && (await worktreeChanged(wt.root, wt.path, wt.branch, wt.base).catch(() => true))) {
+              stillDirty = true;
+              break;
+            }
+          }
+          unshared = stillDirty;
+          if (!stillDirty) clearedUnsharedConvs.push(conv);
+        }
+        chatUpdates.push({ conv, removedRoots: droppedForConv, ...(unshared !== undefined ? { unshared } : {}) });
+        updatedConvs.push(conv);
+      }
+
+      // Final synchronous re-check right after all async git probes and right before the atomic DB commit.
+      checkStillIdle();
+      this.store.updateProjectExtraRoots(groupId, nextExtraRoots, chatUpdates);
+    } finally {
+      for (const release of releases) release();
+      this.updatingProjectFolders.delete(groupId);
+    }
+
+    for (const wt of toRemoveOnDisk) {
+      await removeWorktree(wt.root, wt.path, wt.branch).catch(() => {});
+      if (basename(dirname(wt.path)).startsWith(`${TEAM_WORKTREE}-`)) rmSync(dirname(wt.path), { recursive: true, force: true });
+    }
+    for (const conv of clearedUnsharedConvs) {
+      this.clearReviewUnshared(conv);
+      this.settleHandBack(conv, 'task-unshared');
+    }
+    for (const conv of updatedConvs) {
+      this.emitConversation(conv);
+      this.warmTracking(conv);
+    }
   }
 
   /** The team's own worktree of the project's folder a chat works in, when it has one not to be made again. */
@@ -6184,13 +6448,53 @@ export class Orchestrator {
     }
   }
 
+  /** Prepare reversible imports across multiple project roots (used when branching a multi-folder project chat). */
+  private async prepareMultiProjectImport(conv: Conversation, copyFrom: ReadonlyMap<string, string>): Promise<ProjectFolderImport> {
+    const p: ProjectFolderImport = { conv, copied: false, imports: [], worktrees: [], previousWorktrees: [] };
+    try {
+      for (const [root, from] of copyFrom) {
+        if (!from || !existsSync(from) || sameFolder(from, root)) continue;
+        let wt = this.projectWorktree(conv, root);
+        if (!wt) {
+          const prev = conv.worktrees[TEAM_WORKTREE]?.find((w) => w.root === root);
+          if (prev) p.previousWorktrees!.push(prev);
+          const hash = createHash('sha256').update(root).digest('hex').slice(0, 8);
+          let place = this.teamPlace(conv, hash, root);
+          if (prev || existsSync(place.path)) {
+            const suffix = randomUUID();
+            place = this.teamPlace(conv, hash + '-' + suffix, root);
+            place.branch += '-' + suffix;
+          }
+          const base = (await projectHead(root, this.snapshotExcludes())).commit;
+          wt = { root, ...place, base, needsReset: false };
+          p.worktrees!.push(wt);
+          await createWorktree(root, wt.path, wt.branch, base, true);
+        }
+        const imp = await importChatFiles(from, wt.path, [wt.path, root]);
+        p.imports!.push(imp);
+        if (imp.count > 0) p.copied = true;
+      }
+      return p;
+    } catch (err) {
+      await this.finishProjectImport(p, false);
+      throw err;
+    }
+  }
+
   private async finishProjectImport(p: ProjectFolderImport, committed: boolean): Promise<void> {
-    if (committed) p.files?.commit();
-    else p.files?.rollback();
-    const gone = committed ? p.previous : p.worktree;
-    if (gone) {
-      await removeWorktree(gone.root, gone.path, gone.branch);
-      if (basename(dirname(gone.path)).startsWith(`${TEAM_WORKTREE}-`)) rmSync(dirname(gone.path), { recursive: true, force: true });
+    if (committed) {
+      p.files?.commit();
+      for (const imp of p.imports ?? []) imp.commit();
+    } else {
+      p.files?.rollback();
+      for (const imp of [...(p.imports ?? [])].reverse()) imp.rollback();
+    }
+    const gone = committed
+      ? [...(p.previous ? [p.previous] : []), ...(p.previousWorktrees ?? [])]
+      : [...(p.worktree ? [p.worktree] : []), ...(p.worktrees ?? [])];
+    for (const wt of gone) {
+      await removeWorktree(wt.root, wt.path, wt.branch);
+      if (basename(dirname(wt.path)).startsWith(`${TEAM_WORKTREE}-`)) rmSync(dirname(wt.path), { recursive: true, force: true });
     }
   }
 
@@ -6239,12 +6543,13 @@ export class Orchestrator {
     const holds = (dir: string, path: string) => path === dir || path.startsWith(dir + sep);
     const worktrees = join(DATA_DIR, 'worktrees');
     const group = this.store.taskGroupOf(conv.id);
-    const root = group?.task?.root;
-    // Reserve sibling project threads' worktree directories (including other projects sharing the same folder)
+    const projectRoots = projectRootsOf(group?.task);
+    // Reserve sibling project threads' worktree directories (including other projects sharing any of these folders)
     // now so sandboxes deny them even before their first write turn.
-    if (group && root) {
+    if (group && projectRoots.length) {
       for (const g of this.store.listGroups()) {
-        if (!g.task?.root || !sameFolder(g.task.root, root)) continue;
+        const gRoots = projectRootsOf(g.task);
+        if (!gRoots.length || !gRoots.some((gr) => projectRoots.some((pr) => sameFolder(gr, pr)))) continue;
         for (const th of this.store.taskThreads(g.id)) {
           if (th.id !== conv.id) this.ensureWorktreeSlot(th.id);
         }
@@ -6259,25 +6564,26 @@ export class Orchestrator {
     } catch {
       // No worktrees yet.
     }
-    if (!root) return { paths: theirs, whole: unseen([], { paths: [], folded: [] }) };
+    if (!projectRoots.length) return { paths: theirs, whole: unseen([], { paths: [], folded: [] }) };
+    const rootSet = new Set(projectRoots);
     const legacy = Object.values(conv.worktrees ?? {})
       .flat()
-      .filter((w) => w.root === root && !isolatedProjectCheckout(root, w.path));
-    // Its working directory is the project's folder alone (`giveProjectFolder()`): the walks of it and of old checkouts.
-    const scans = await Promise.all([secretScan(root), ...legacy.map((w) => secretScan(w.path, true))]);
-    const roots = [root, ...legacy.map((w) => w.path)];
-    const fixed = [...theirs, ...projectGitPaths(root), ...legacy.map((w) => join(w.path, '.git'))];
+      .filter((w) => rootSet.has(w.root) && !isolatedProjectCheckout(w.root, w.path));
+    // Walk every project folder and any legacy checkouts together under one shared sandbox budget.
+    const scans = await Promise.all([...projectRoots.map((r) => secretScan(r)), ...legacy.map((w) => secretScan(w.path, true))]);
+    const roots = [...projectRoots, ...legacy.map((w) => w.path)];
+    const fixed = [...new Set([...theirs, ...projectRoots.flatMap((r) => projectGitPaths(r)), ...legacy.map((w) => join(w.path, '.git'))])];
     // One budget for them all, the other chats' folders and the project's git folders counted first: a run's sandbox
-    // is told so many paths at most. (At worst the project's folder whole, which the team, in its own worktree, never
+    // is told so many paths at most. (At worst a project's folder whole, which the team, in its own worktree, never
     // reads, and the user is told.)
     const max = protectedPathsMax().secrets;
-    const used = costOf(root, fixed);
+    const used = costOf(projectRoots[0]!, fixed);
     const cover = await coverAll(
       scans.map((scan, i) => ({ root: resolve(roots[i]!), paths: secretScanPaths(scan), names: literal })),
       {
         paths: Math.max(1, max.paths - used.paths),
         nodes: Math.max(1, max.nodes - used.nodes),
-        bytes: Math.max(Buffer.byteLength(root), max.bytes - used.bytes),
+        bytes: Math.max(Buffer.byteLength(projectRoots[0]!), max.bytes - used.bytes),
       },
     );
     return { paths: [...fixed, ...cover.paths], whole: unseen(scans, cover) };
@@ -6306,16 +6612,21 @@ export class Orchestrator {
     return next;
   }
 
+  /** Acquire per-folder project locks in canonical sorted order so multi-folder shares/syncs never deadlock. */
+  private inProjects<T>(roots: readonly string[], run: () => Promise<T>): Promise<T> {
+    const unique = [...new Map(roots.map((r) => [foldCase(realOf(r)), r])).entries()]
+      .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+      .map(([, r]) => r);
+    const step = (idx: number): Promise<T> => (idx >= unique.length ? run() : this.inProject(unique[idx]!, () => step(idx + 1)));
+    return step(0);
+  }
+
   /**
-   * Shares what a chat's team changed in its worktree of the project's folder (docs/architecture.md, "Project
-   * folders"): its files recorded on its branch (`commitWorktree()`), the change since the project's snapshot the
-   * worktree is based on checked (a file whose name says it holds secrets, a line holding a key in its maker's
-   * format or a value the chat knows is secret, unless the user said to share anyway: `force`; then the project's
-   * changes since, by `checkPatch()`), applied to the project's folder (with its lock: never while another
-   * conversation writes there), which is then recorded; the other chats' changes come back into the worktree
-   * (`applyOnto()`), after which it is based on the project as it is, and a project message tells the other
-   * chats. `by`: the agent that wrote `<task-share>`, or the user (the board, a reply's Apply). Never applies
-   * anything partly.
+   * Shares what a chat's team changed in its worktree(s) of the project's folder(s) (docs/architecture.md, "Project
+   * folders"): every changed worktree is recorded on its branch (`commitWorktree()`), checked for secrets (unless
+   * the user passed `force`), locked and checked for conflicts (`checkPatch()`) and pre-share team checks
+   * (`checkBeforeShare()`) BEFORE any root is written — so a problem in any folder leaves every folder untouched.
+   * Passing patches are applied all together, each worktree rebased, and a project message summarizes what was shared.
    */
   async shareWork(
     convId: string,
@@ -6328,7 +6639,7 @@ export class Orchestrator {
     const opts: ShareWorkOptions = typeof options === 'boolean' ? { force: options } : options;
     const conv = this.store.get(convId);
     const group = this.store.taskGroupOf(convId);
-    const root = conv ? projectFolderOf(this.store, conv) : undefined;
+    const roots = conv ? projectFoldersOf(this.store, conv) : [];
     const said = async () => {
       const known = conv ? await this.threadSecrets(conv, by) : [];
       const blanked = redactValues(redactKeyFormats(summary.trim()).text, known).text;
@@ -6339,7 +6650,7 @@ export class Orchestrator {
       });
       return { known, blanked, result };
     };
-    if (!conv || !group || !root) return (await said()).result({ status: 'skipped', reason: 'no-folder' });
+    if (!conv || !group || !roots.length) return (await said()).result({ status: 'skipped', reason: 'no-folder' });
     if (by && (turn?.permission === 'read-only' || !sharesWithProject(this.store, conv, by))) {
       return (await said()).result({
         status: 'refused',
@@ -6357,10 +6668,13 @@ export class Orchestrator {
     this.sharing.add(share);
     const runShare = async () => {
       const { known, blanked, result } = await said();
-      return await this.inProject(root, async () => {
+      return await this.inProjects(roots, async () => {
         const current = this.store.taskGroupOf(convId);
-        if (current?.id !== group.id || current.task.root !== root) return result({ status: 'skipped', reason: 'no-folder' });
-        const done = await this.shareInProject(conv, group, root, blanked, known, result, by, opts, signal, turn);
+        const currentRoots = projectRootsOf(current?.task);
+        if (current?.id !== group.id || currentRoots.length !== roots.length || currentRoots.some((r, i) => r !== roots[i])) {
+          return result({ status: 'skipped', reason: 'no-folder' });
+        }
+        const done = await this.shareInProject(conv, group, roots, blanked, known, result, by, opts, signal, turn);
         if (done.status === 'shared' || done.reason === 'nothing') this.store.setTaskUnshared(convId, false);
         return done;
       });
@@ -6383,11 +6697,11 @@ export class Orchestrator {
     return done;
   }
 
-  /** `shareWork()` in the project's folder, its other writers held off. */
+  /** `shareWork()` across the project's folder(s), their other writers held off. */
   private async shareInProject(
     conv: Conversation,
     group: { id: string },
-    root: string,
+    roots: readonly string[],
     blanked: string,
     known: string[],
     result: (r: Omit<Extract<TaskPartAction, { kind: 'share' }>, 'kind' | 'text'>) => Extract<TaskPartAction, { kind: 'share' }>,
@@ -6398,46 +6712,76 @@ export class Orchestrator {
   ): Promise<Extract<TaskPartAction, { kind: 'share' }>> {
     const convId = conv.id;
     const byUser = !by;
-    // Its team never wrote there (or its work was dropped): nothing of its own to share.
-    const wt = this.projectWorktree(conv, root);
-    if (!wt) return result({ status: 'skipped', reason: 'nothing' });
-    await commitWorktree(root, wt.path, wt.branch, blanked || 'Shared with the project');
-    const tip = await worktreeHead(root, wt.branch);
-    const changed = await diffFiles(root, wt.base, tip);
-    const files = changed.map((f) => f.path);
-    if (!changed.length) return result({ status: 'skipped', reason: 'nothing' });
-    // Secret scan: only an explicit user override (`force`) bypasses it, never an agent `<task-share>`.
-    if (!resolveShareOverrides(byUser, opts, false).force) {
-      const found = await secretsInChange(root, wt.base, tip, changed, known);
-      if (found.length) return result({ status: 'refused', reason: 'secret', files, detail: found.join('\n') });
+    const multi = roots.length > 1;
+    const labels = projectRootLabels(roots);
+    const displayPath = (root: string, path: string) => (multi ? `${labels.get(root) ?? basename(root)}/${path}` : path);
+
+    const entries: { root: string; wt: AgentWorktree; tip: string; changed: FileChange[] }[] = [];
+    for (const root of roots) {
+      const wt = this.projectWorktree(conv, root);
+      if (!wt) continue;
+      await commitWorktree(root, wt.path, wt.branch, blanked || 'Shared with the project');
+      const tip = await worktreeHead(root, wt.branch);
+      const changed = await diffFiles(root, wt.base, tip);
+      if (changed.length) entries.push({ root, wt, tip, changed });
     }
-    // The project's folder is written: never while something else writes in it (a conversation outside the project,
-    // or this one's own write there: an action approved in a read-only turn, a member's parallel result applied).
-    const taken = this.dirLocks.get(root) === conv.id ? { title: conv.title } : this.lockHolder([root], conv);
-    if (taken) return result({ status: 'refused', reason: 'busy', files, detail: taken.title });
-    this.lockDirs([root], conv);
-    let card: ChatMessage | undefined;
-    try {
-      let patch;
-      try {
-        patch = await checkPatch(root, wt.base, tip);
-      } catch (err) {
-        if (err instanceof HttpError && err.status === 409)
-          return result({ status: 'refused', reason: 'conflict', files, detail: err.message });
-        throw err;
+    if (!entries.length) return result({ status: 'skipped', reason: 'nothing' });
+    const files = entries.flatMap((e) => e.changed.map((f) => displayPath(e.root, f.path)));
+
+    // Secret scan across EVERY changed folder: only an explicit user override (`force`) bypasses it, never an agent `<task-share>`.
+    if (!resolveShareOverrides(byUser, opts, false).force) {
+      const secretFindings: string[] = [];
+      for (const e of entries) {
+        const found = await secretsInChange(e.root, e.wt.base, e.tip, e.changed, known);
+        for (const line of found) secretFindings.push(multi ? `[${labels.get(e.root) ?? basename(e.root)}] ${line}` : line);
       }
-      if (!patch) return result({ status: 'skipped', reason: 'nothing' });
-      // Pre-share team checks (`share_precheck_result` in `bend/projects.bend`): evaluate configured checks on an
-      // isolated candidate merged copy (`rootSnap` + `patch`) BEFORE writing to the project root, bound to the exact
-      // candidate version (`<rootTree>:<tip>:<checksDigest>`). Only an explicit user override bound to the latest
-      // non-stale `when: 'share'` check card for this exact candidate and check configuration may skip.
+      if (secretFindings.length) return result({ status: 'refused', reason: 'secret', files, detail: secretFindings.join('\n') });
+    }
+
+    // Lock all target project folders (including unchanged roots when pre-share commands run on non-Windows).
+    const hasCmds = Boolean(
+      hasApplyChecks(conv.settings.checks) && conv.settings.checks?.commands?.length && this.checkCommandDeps.platform !== 'win32',
+    );
+    const lockTargets = hasCmds ? [...roots] : entries.map((e) => e.root);
+    for (const r of lockTargets) {
+      const taken = this.dirLocks.get(r) === conv.id ? { title: conv.title } : this.lockHolder([r], conv);
+      if (taken) return result({ status: 'refused', reason: 'busy', files, detail: taken.title });
+    }
+    this.lockDirs(lockTargets, conv);
+    let card: ChatMessage | undefined;
+    const checked: { entry: (typeof entries)[number]; patch: CheckedPatch }[] = [];
+    try {
+      // Check EVERY patch before running checks or applying ANY root (all-or-nothing).
+      for (const entry of entries) {
+        let patch: CheckedPatch | null;
+        try {
+          patch = await checkPatch(entry.root, entry.wt.base, entry.tip);
+        } catch (err) {
+          if (err instanceof HttpError && err.status === 409) {
+            const detail = multi ? `[${labels.get(entry.root) ?? basename(entry.root)}] ${err.message}` : err.message;
+            return result({ status: 'refused', reason: 'conflict', files, detail });
+          }
+          throw err;
+        }
+        if (patch) checked.push({ entry, patch });
+      }
+      if (!checked.length) return result({ status: 'skipped', reason: 'nothing' });
+      // Pre-share team checks (`share_precheck_result` in `bend/projects.bend`): evaluate configured checks on
+      // isolated candidate merged copies BEFORE writing to any project root, bound to the exact candidate version.
       if (hasApplyChecks(conv.settings.checks)) {
-        const rootSnap = await snapshot(root, this.snapshotExcludes());
+        const rootSnaps = new Map<string, { commit: string; tree: string }>();
+        for (const r of roots) {
+          rootSnaps.set(r, await snapshot(r, this.snapshotExcludes()));
+        }
         const checksDigest = createHash('sha256')
           .update(JSON.stringify(conv.settings.checks ?? null))
           .digest('hex')
           .slice(0, 16);
-        const shareVersion = `${rootSnap.tree}:${tip}:${checksDigest}`;
+        const tipsByRoot = new Map(checked.map(({ entry }) => [entry.root, entry.tip]));
+        const shareVersion =
+          roots.length === 1
+            ? `${rootSnaps.get(roots[0]!)!.tree}:${checked[0]!.entry.tip}:${checksDigest}`
+            : `${roots.map((r) => `${rootSnaps.get(r)!.tree}@${tipsByRoot.get(r) ?? '-'}`).join(',')}:${checksDigest}`;
         const of = { agentId: TEAM_WORKTREE, name: t().teamName, heads: shareVersion };
         const latest = latestChecks(conv.messages);
         const mine =
@@ -6459,19 +6803,7 @@ export class Orchestrator {
             this.emitStatus(convId);
           }
           try {
-            card = await this.checkBeforeShare(
-              conv,
-              root,
-              rootSnap.commit,
-              of,
-              patch,
-              wt.base,
-              tip,
-              by,
-              checkSignal,
-              eff.confirmChecks,
-              turn,
-            );
+            card = await this.checkBeforeShare(conv, roots, rootSnaps, of, checked, by, checkSignal, eff.confirmChecks, turn);
           } finally {
             if (ownAbort) {
               this.checking.delete(convId);
@@ -6523,9 +6855,11 @@ export class Orchestrator {
           }
         }
       }
-      await applyPatch(patch);
+      for (const { patch } of checked) {
+        await applyPatch(patch);
+      }
     } finally {
-      this.unlockDirs([root], conv.id);
+      this.unlockDirs(lockTargets, conv.id);
     }
     if (card?.checks) {
       this.markChecksStale(conv, card);
@@ -6533,12 +6867,16 @@ export class Orchestrator {
       this.hub.emit(conv.id, { type: 'message', message: card });
       this.store.saveMessage(conv.id, card, true);
     }
-    const head = await projectRebaseHead(root, this.snapshotExcludes(), tip);
-    // The others' changes since its worktree's base come back (the worktree as recorded, `tip`, to the project now).
-    const back = await applyOnto(root, tip, head.commit, wt.path).catch(() => ({ conflict: '' }));
-    if (!back || 'files' in back) await this.rebaseProjectWorktree(conv, wt, head.commit, 'Brought the project in after sharing');
+    const shareRefs: string[] = [];
+    for (const { entry } of checked) {
+      const head = await projectRebaseHead(entry.root, this.snapshotExcludes(), entry.tip);
+      shareRefs.push(multi ? `${labels.get(entry.root) ?? basename(entry.root)}:${head.commit.slice(0, 12)}` : head.commit.slice(0, 12));
+      // The others' changes since its worktree's base come back (the worktree as recorded, `tip`, to the project now).
+      const back = await applyOnto(entry.root, entry.tip, head.commit, entry.wt.path).catch(() => ({ conflict: '' }));
+      if (!back || 'files' in back) await this.rebaseProjectWorktree(conv, entry.wt, head.commit, 'Brought the project in after sharing');
+    }
     const shareAt = Date.now();
-    const shareRef = head.commit.slice(0, 12);
+    const shareRef = shareRefs.join(', ');
     this.store.addTaskMessage(
       group.id,
       {
@@ -6556,7 +6894,7 @@ export class Orchestrator {
             ? `${files.slice(0, SHARED_FILES_LISTED).join(', ')}${t().projectSharedMore(files.length - SHARED_FILES_LISTED)}`
             : files.join(', ')
         }`,
-        // Authoritative delivery version recorded by Harness Relay after applying to the project folder.
+        // Authoritative delivery version recorded by Harness Relay after applying to the project folder(s).
         handoff: {
           owner: by ? `${conv.title} (@${by.name})` : conv.title,
           artifact: shareRef,
@@ -6581,20 +6919,17 @@ export class Orchestrator {
   }
 
   /**
-   * Team checks of a project chat's candidate share before writing to the project root, posted as a `when: 'share'`
-   * card: evaluates protected paths against the patch and runs configured commands inside an isolated check tree
-   * (`rootCommit` with `patch` applied on top and installed dependencies linked via `linkDependencies()`), never
-   * modifying the project root before checks pass. Commands wait for user confirmation when check/test config files
-   * changed in the candidate (`confirm`). Cleans up the check tree in `finally`.
+   * Team checks of a project chat's candidate share before writing to any project root, posted as a `when: 'share'`
+   * card: evaluates protected paths against every checked patch and runs configured commands inside isolated check
+   * trees (one per project root, with candidate patches applied and installed dependencies linked via
+   * `linkDependencies()`), never modifying any project root before checks pass.
    */
   private async checkBeforeShare(
     conv: Conversation,
-    root: string,
-    rootCommit: string,
+    roots: readonly string[],
+    rootSnaps: ReadonlyMap<string, { commit: string; tree: string }>,
     of: { agentId: string; name: string; heads: string },
-    patch: CheckedPatch,
-    base: string,
-    head: string,
+    checked: readonly { entry: { root: string; wt: AgentWorktree; tip: string }; patch: CheckedPatch }[],
     by: AgentConfig | undefined,
     signal: AbortSignal,
     confirm: boolean,
@@ -6606,8 +6941,10 @@ export class Orchestrator {
     const patterns = listPatterns(list);
     if (patterns.length) {
       const status = { A: 'added', M: 'changed', D: 'removed' } as const;
-      const findings = patch.files.flatMap((file) =>
-        isProtected(file.path, patterns) ? [{ path: file.path, change: status[file.status], ...(by ? { by: by.name } : {}) }] : [],
+      const findings = checked.flatMap(({ patch }) =>
+        patch.files.flatMap((file) =>
+          isProtected(file.path, patterns) ? [{ path: file.path, change: status[file.status], ...(by ? { by: by.name } : {}) }] : [],
+        ),
       );
       outcomes.push({ rule: 'paths', status: findings.length ? 'failed' : 'passed', ...(findings.length ? { findings } : {}) });
     }
@@ -6652,9 +6989,12 @@ export class Orchestrator {
     );
     if (!commands.length || windows) return msg;
     let why: string | undefined;
-    const span = new Map<string, { base: string; head: string; files: Set<string> }>([
-      [root, { base, head, files: new Set(patch.files.map((f) => f.path)) }],
-    ]);
+    const span = new Map<string, { base: string; head: string; files: Set<string> }>(
+      checked.map(({ entry, patch }) => [
+        entry.root,
+        { base: entry.wt.base, head: entry.tip, files: new Set(patch.files.map((f) => f.path)) },
+      ]),
+    );
     const gate = confirm ? [] : await this.configChangesIn(conv, span, commands).catch((err: Error) => ((why = err.message), []));
     const unattendedShare = Boolean(turn?.unattended || turn?.refuseApprovals);
     if (gate.length) {
@@ -6662,22 +7002,28 @@ export class Orchestrator {
       return msg;
     }
     const trees = join(checkTreesDir(), `${conv.id.slice(0, 8)}-${randomUUID().slice(0, 8)}`);
-    const path = join(trees, '0');
-    let made = false;
+    const patchByRoot = new Map(checked.map(({ entry, patch }) => [entry.root, patch]));
+    const made: { root: string; path: string }[] = [];
     try {
       if (why) throw new Error(why);
-      await addCheckTree(root, path, rootCommit);
-      made = true;
-      await applyPatchIn(path, patch);
-      linkDependencies(root, path, this.snapshotExcludes());
-      const copies = [{ userCwd: root, cwd: path }];
+      const copies: { userCwd: string; cwd: string }[] = [];
+      for (let i = 0; i < roots.length; i++) {
+        const r = roots[i]!;
+        const path = join(trees, String(i));
+        await addCheckTree(r, path, rootSnaps.get(r)!.commit);
+        made.push({ root: r, path });
+        const patch = patchByRoot.get(r);
+        if (patch) await applyPatchIn(path, patch);
+        linkDependencies(r, path, this.snapshotExcludes());
+        copies.push({ userCwd: r, cwd: path });
+      }
       // In the sandbox whenever it starts here or the share comes from an unattended turn; with interactive full access and none, as the agents run.
       const effectivePerm = turn?.permission ?? conv.settings.permission;
       const sandboxed = unattendedShare || effectivePerm !== 'full' || (await this.checkCommandDeps.sandboxAvailable()).ok;
       await this.runResultCommands(conv, msg, commands, {
         signal,
         startedAt: started,
-        cwds: [path],
+        cwds: copies.map((c) => c.cwd),
         mapCommand: (command) => mapCheckFolder(command, copies),
         as: sandboxed ? 'edit' : 'full',
       });
@@ -6685,7 +7031,7 @@ export class Orchestrator {
       why = (err as Error).message;
     } finally {
       this.settleCommands(conv, msg, started, why);
-      if (made) await removeWorktree(root, path).catch(() => undefined);
+      for (const m of made) await removeWorktree(m.root, m.path).catch(() => undefined);
       rmSync(trees, { recursive: true, force: true });
     }
     return msg;
@@ -6702,29 +7048,42 @@ export class Orchestrator {
   }
 
   /**
-   * Brings the project's changes since a chat's team worktree's base into it, before a member's turn
-   * (`applyOnto()`): then it is based on the project as it is. Returns what its turn is told: the files brought
+   * Brings the project's changes since a chat's team worktree(s)' bases into them, before a member's turn
+   * (`applyOnto()`): then each is based on the project as it is. Returns what its turn is told: the files brought
    * in, or (the team changed the same lines) that they could not be; nothing when nothing changed, or the
-   * chat's team has no worktree of the project's folder (it is made from the project as it is).
+   * chat's team has no worktrees of the project's folders yet.
    */
   private async bringProjectIn(conv: Conversation): Promise<string | undefined> {
-    const root = projectFolderOf(this.store, conv);
-    if (!root || !this.projectWorktree(conv, root)) return undefined;
-    return this.inProject(root, async () => {
-      const wt = this.projectWorktree(conv, root);
-      if (!wt) return undefined;
-      const head = await projectRebaseHead(root, this.snapshotExcludes(), wt.base);
-      if (head.tree === (await treeOf(root, wt.base))) return undefined;
-      const brought = await applyOnto(root, wt.base, head.commit, wt.path);
-      if (!brought) {
-        await this.rebaseProjectWorktree(conv, wt, head.commit, 'Brought the project in');
-        return undefined;
+    const roots = projectFoldersOf(this.store, conv);
+    const activeRoots = roots.filter((r) => Boolean(this.projectWorktree(conv, r)));
+    if (!activeRoots.length) return undefined;
+    const multi = roots.length > 1;
+    const labels = projectRootLabels(roots);
+    return this.inProjects(activeRoots, async () => {
+      const broughtFiles: string[] = [];
+      const conflicts: string[] = [];
+      for (const root of activeRoots) {
+        const wt = this.projectWorktree(conv, root);
+        if (!wt) continue;
+        const head = await projectRebaseHead(root, this.snapshotExcludes(), wt.base);
+        if (head.tree === (await treeOf(root, wt.base))) continue;
+        const brought = await applyOnto(root, wt.base, head.commit, wt.path);
+        if (!brought) {
+          await this.rebaseProjectWorktree(conv, wt, head.commit, 'Brought the project in');
+          continue;
+        }
+        if ('files' in brought) {
+          await this.rebaseProjectWorktree(conv, wt, head.commit, 'Brought the project in');
+          const label = labels.get(root) ?? basename(root);
+          for (const f of brought.files) broughtFiles.push(multi ? `${label}/${f.path}` : f.path);
+        } else {
+          conflicts.push(projectConflictNote(brought.conflict, multi ? (labels.get(root) ?? basename(root)) : undefined));
+        }
       }
-      if ('files' in brought) {
-        await this.rebaseProjectWorktree(conv, wt, head.commit, 'Brought the project in');
-        return projectBroughtNote(brought.files.map((f) => f.path));
-      }
-      return projectConflictNote(brought.conflict);
+      const notes: string[] = [];
+      if (broughtFiles.length) notes.push(projectBroughtNote(broughtFiles));
+      notes.push(...conflicts);
+      return notes.length ? notes.join('\n') : undefined;
     });
   }
 
@@ -6732,11 +7091,14 @@ export class Orchestrator {
   private planning = new Map<string, AbortController>();
   private startingPlans = new Map<string, Promise<string[]>>();
   private deletingProjects = new Set<string>();
+  /** Projects currently applying an atomic extra-folder update (`updateProjectExtraRoots()`). */
+  private updatingProjectFolders = new Set<string>();
   /** The chats whose first message, kept while the tasks they depend on were unfinished, is being sent (`sendOpening()`). */
   private opening = new Set<string>();
 
   /** Called synchronously before demotion or deletion can clear project state. */
   prepareProjectRemoval(id: string): void {
+    if (this.updatingProjectFolders.has(id)) throw new HttpError(409, t().projectFoldersBusy);
     if ([...this.sharing].some((share) => share.groupId === id)) throw new HttpError(409, t().projectSharing);
     if (this.adjustments.active(id)) throw new HttpError(409, t().projectPlanStarting);
     this.dropProjectPlan(id);
@@ -6790,6 +7152,7 @@ export class Orchestrator {
     resumeOpts?: { version: string; resumes: number; lang?: Lang },
   ): void {
     if (this.closing) throw new HttpError(503, t().shuttingDown);
+    if (this.updatingProjectFolders.has(groupId)) throw new HttpError(409, t().projectFoldersBusy);
     if (this.startingPlans.has(groupId) || this.deletingProjects.has(groupId)) throw new HttpError(409, t().projectPlanStarting);
     const group = this.store.getGroup(groupId);
     if (!group?.task) throw new HttpError(404, t().groupNotFound);
@@ -6856,6 +7219,7 @@ export class Orchestrator {
    */
   async startProjectClarification(groupId: string, options: { fromPlan?: boolean } = {}): Promise<Conversation> {
     if (this.closing) throw new HttpError(503, t().shuttingDown);
+    if (this.updatingProjectFolders.has(groupId)) throw new HttpError(409, t().projectFoldersBusy);
     if (this.deletingProjects.has(groupId)) throw new HttpError(409, t().projectPlanStarting);
     const group = this.store.getGroup(groupId);
     if (!group?.task) throw new HttpError(404, t().groupNotFound);
@@ -6913,8 +7277,10 @@ export class Orchestrator {
       ...(lead.effort ? { effort: lead.effort } : {}),
       ...(lead.account ? { account: lead.account } : {}),
     };
-    const root = group.task.root;
-    const where = root ? { cwd: root, extraCwds: [] } : { cwd: this.settings.defaultCwd, extraCwds: this.settings.defaultExtraCwds };
+    const projectRoots = projectRootsOf(group.task);
+    const where = projectRoots.length
+      ? cwdSettings(projectRoots)
+      : { cwd: this.settings.defaultCwd, extraCwds: this.settings.defaultExtraCwds };
     const settings = validateSettings(
       {
         mode: 'roundtable',
@@ -7024,8 +7390,10 @@ export class Orchestrator {
     if (conv.taskRole !== 'discovery') throw new HttpError(400, t().projectBriefNotDiscovery);
     if (!discoveryCanStartSynthesis(true, false, answered)) throw new HttpError(409, t().projectClarificationNeedsAnswer);
     const known = await this.threadSecrets(conv);
-    if (group.task.root && !cwdsOf(conv.settings).includes(group.task.root)) {
-      known.push(...(await knownSecrets({ folders: [group.task.root], env: {}, saved: [] })));
+    const convCwds = cwdsOf(conv.settings);
+    const missingProjectRoots = projectRootsOf(group.task).filter((r) => !convCwds.includes(r));
+    if (missingProjectRoots.length) {
+      known.push(...(await knownSecrets({ folders: missingProjectRoots, env: {}, saved: [] })));
     }
     if (this.closing) throw new HttpError(503, t().shuttingDown);
     if (this.deletingProjects.has(groupId)) throw new HttpError(409, t().projectPlanStarting);
@@ -7257,6 +7625,7 @@ export class Orchestrator {
   /** Reserve one batch for the selected tasks. Recover the same chat IDs and opening-message receipts on retry. */
   async startPlannedThreads(groupId: string, threads: readonly PlannedThread[], suggested: boolean, version?: string): Promise<string[]> {
     if (this.closing) throw new HttpError(503, t().shuttingDown);
+    if (this.updatingProjectFolders.has(groupId)) throw new HttpError(409, t().projectFoldersBusy);
     if (this.deletingProjects.has(groupId)) throw new HttpError(409, t().projectPlanChanged);
     const group = this.store.getGroup(groupId);
     if (!group?.task) throw new HttpError(404, t().groupNotFound);
@@ -7336,8 +7705,8 @@ export class Orchestrator {
       this.store.holdTaskOpening(groupId, id, message, suggested, currentLang());
       return;
     }
-    const root = this.store.getGroup(groupId)?.task?.root;
-    if (root) await this.giveProjectFolder(id, root);
+    const groupTask = this.store.getGroup(groupId)?.task;
+    if (groupTask?.root) await this.giveProjectFolder(id, groupTask.root, undefined, groupTask.extraRoots ?? []);
     if (this.store.groupOf(id) !== groupId) return;
     // A chat that waited: the user started it meanwhile by writing in it (also while its folder was being made), so it
     // is theirs, and the plan's first message is never sent into the conversation under way (`sendOpening()` forgets
@@ -7362,8 +7731,10 @@ export class Orchestrator {
   private effectiveProjectPermission(groupId: string): Permission {
     const task = this.store.getGroup(groupId)?.task;
     if (!task) return 'read-only';
-    const root = task.root;
-    const where = root ? { cwd: root, extraCwds: [] } : { cwd: this.settings.defaultCwd, extraCwds: this.settings.defaultExtraCwds };
+    const projectRoots = projectRootsOf(task);
+    const where = projectRoots.length
+      ? cwdSettings(projectRoots)
+      : { cwd: this.settings.defaultCwd, extraCwds: this.settings.defaultExtraCwds };
     const level = task.permission ?? 'auto';
     const resolved = levelSettings(level, {}).permission;
     if (
@@ -7376,10 +7747,12 @@ export class Orchestrator {
   }
 
   private plannedChats(groupId: string, threads: readonly PlannedThread[]): Conversation[] {
-    // In the project's folder when it has one, its team in its own worktree of it; else the default folders.
+    // In the project's folder(s) when it has any, its team in its own worktree of each; else the default folders.
     const task = this.store.getGroup(groupId)?.task;
-    const root = task?.root;
-    const where = root ? { cwd: root, extraCwds: [] } : { cwd: this.settings.defaultCwd, extraCwds: this.settings.defaultExtraCwds };
+    const projectRoots = projectRootsOf(task);
+    const where = projectRoots.length
+      ? cwdSettings(projectRoots)
+      : { cwd: this.settings.defaultCwd, extraCwds: this.settings.defaultExtraCwds };
     const checks = this.settings.checksDefault;
     const base = {
       mode: 'roundtable' as const,
@@ -8132,6 +8505,8 @@ export class Orchestrator {
     const conv = this.store.get(convId);
     if (!conv || this.deleting.has(convId)) throw new HttpError(404, t().conversationNotFound);
     if (this.closing) throw new HttpError(503, t().shuttingDown);
+    const parentGroup = this.store.groupOf(convId);
+    if (parentGroup && this.updatingProjectFolders.has(parentGroup)) throw new HttpError(409, t().projectFoldersBusy);
     const index = this.branchIndex(conv, messageId);
     // Deleting this conversation, and shutdown, wait for it: its attached files are being copied.
     const work = this.makeBranch(conv, index, kind);
@@ -8171,6 +8546,8 @@ export class Orchestrator {
       // they were: a conversation it comes from that was deleted meanwhile, which only this
       // conversation waits for, is then known as deleted, with where it came from (`via`).
       if (copied.every((m, i) => conv.messages[i]?.id === m.id)) branch = origin();
+      const curParentGroup = this.store.groupOf(conv.id);
+      if (curParentGroup && this.updatingProjectFolders.has(curParentGroup)) throw new HttpError(409, t().projectFoldersBusy);
       const now = Date.now();
       chat = {
         id,
@@ -8196,12 +8573,24 @@ export class Orchestrator {
       this.store.setTaskRole(id, conv.taskRole);
       chat = this.store.get(id) ?? chat;
     }
-    // A branch that joined a project with a folder works in it, its team's worktree of it with its source's work:
-    // its source's team's worktree when it worked there too, else its source's folder.
-    const joined = this.store.taskGroupOf(id)?.task?.root;
+    // A branch that joined a project with folder(s) works in them, its team's worktree(s) with its source's work:
+    // its source's team worktree(s) when it worked there too, else its source's folder into the primary root.
+    const joinedTask = this.store.taskGroupOf(id)?.task;
+    const joined = joinedTask?.root;
     if (joined) {
-      const from = conv.settings.cwd === joined ? this.projectWorktree(conv, joined)?.path : conv.settings.cwd;
-      await this.giveProjectFolder(id, joined, from).catch((err) =>
+      const extraRoots = joinedTask?.extraRoots ?? [];
+      let copyFrom: string | Map<string, string> | undefined;
+      if (conv.settings.cwd === joined) {
+        const byRoot = new Map<string, string>();
+        for (const r of [joined, ...extraRoots]) {
+          const wtPath = this.projectWorktree(conv, r)?.path;
+          if (wtPath) byRoot.set(r, wtPath);
+        }
+        copyFrom = byRoot.size ? byRoot : undefined;
+      } else {
+        copyFrom = conv.settings.cwd;
+      }
+      await this.giveProjectFolder(id, joined, copyFrom, extraRoots).catch((err) =>
         console.warn('[orchestrator] could not give a branch its project folder:', (err as Error).message),
       );
       // Its source's worktree copied: it has to share what its source had not.
@@ -10371,7 +10760,7 @@ export class Orchestrator {
     bases: Map<string, string>,
     where: (hash: string, root: string) => { path: string; branch: string },
   ): Promise<void> {
-    const project = projectFolderOf(this.store, conv);
+    const projectRoots = new Set(projectFoldersOf(this.store, conv));
     const had = conv.worktrees[id] ?? [];
     for (const gone of had.filter((w) => !roots.includes(w.root))) {
       await removeWorktree(gone.root, gone.path, gone.branch).catch(() => {});
@@ -10384,15 +10773,16 @@ export class Orchestrator {
         next.push(cur);
         continue;
       }
+      const isProjectRoot = projectRoots.has(root);
       let base = bases.get(root);
       if (!base) {
-        const take = root === project ? projectHead : snapshot;
+        const take = isProjectRoot ? projectHead : snapshot;
         base = (await take(root, this.snapshotExcludes())).commit;
         bases.set(root, base);
       }
       const place = cur ?? where(createHash('sha256').update(root).digest('hex').slice(0, 8), root);
       const wt: AgentWorktree = { root, path: place.path, branch: place.branch, base, needsReset: false };
-      await createWorktree(root, wt.path, wt.branch, base, root === project);
+      await createWorktree(root, wt.path, wt.branch, base, isProjectRoot);
       next.push(wt);
       this.store.saveWorktree(conv.id, id, wt);
     }
@@ -11814,21 +12204,46 @@ export class Orchestrator {
     // final state (no agent turn or file edits happened afterwards, and previewApp covered every changed reply in
     // this run when enabled), keep that card as the latest check result rather than shadowing it with a `when: 'run'`
     // card that marks commands N/A.
-    const projRoot = run.ws.team ? projectFolderOf(this.store, conv) : undefined;
-    if (projRoot) {
+    const projRoots = run.ws.team ? projectFoldersOf(this.store, conv) : [];
+    if (projRoots.length) {
       const runMsgs = conv.messages.slice(run.from);
       const lastShareIdx = runMsgs.findLastIndex((m) => m.checks?.when === 'share' && !m.checks.historical);
       const lastAgentIdx = runMsgs.findLastIndex((m) => m.author.kind === 'agent');
       if (lastShareIdx > lastAgentIdx) {
         const shareCard = runMsgs[lastShareIdx]!;
-        const wt = this.projectWorktree(conv, projRoot);
-        const tip = wt ? await worktreeHead(projRoot, wt.branch).catch(() => undefined) : undefined;
-        const checkedTip = shareCard.checks?.applyOf?.heads?.split(':')[1];
+        let tipsMatch = false;
+        const heads = shareCard.checks?.applyOf?.heads;
+        if (projRoots.length === 1) {
+          const wt = this.projectWorktree(conv, projRoots[0]!);
+          const tip = wt ? await worktreeHead(projRoots[0]!, wt.branch).catch(() => undefined) : undefined;
+          const checkedTip = heads?.split(':')[1];
+          tipsMatch = Boolean(tip && checkedTip && tip === checkedTip);
+        } else if (heads) {
+          const checkedParts = heads.split(':')[0]?.split(',') ?? [];
+          if (checkedParts.length === projRoots.length) {
+            tipsMatch = true;
+            for (let i = 0; i < projRoots.length; i++) {
+              const r = projRoots[i]!;
+              const checkedTip = checkedParts[i]?.split('@')[1];
+              const wt = this.projectWorktree(conv, r);
+              const tip = wt ? await worktreeHead(r, wt.branch).catch(() => undefined) : undefined;
+              if (checkedTip === '-') {
+                if (wt && (await worktreeChanged(wt.root, wt.path, wt.branch, wt.base).catch(() => true))) {
+                  tipsMatch = false;
+                  break;
+                }
+              } else if (!tip || tip !== checkedTip) {
+                tipsMatch = false;
+                break;
+              }
+            }
+          }
+        }
         const checkedApps = new Set(shareCard.checks?.appReplies ?? []);
         const previewCovered =
           !conv.settings.checks?.previewApp ||
           replies.filter((r) => r.changes?.some((c) => c.files.length)).every((r) => checkedApps.has(r.id));
-        if (previewCovered && (shareCard.checks?.applied || (tip && checkedTip && tip === checkedTip))) return;
+        if (previewCovered && (shareCard.checks?.applied || tipsMatch)) return;
       }
     }
     const started = Date.now();
@@ -13223,12 +13638,11 @@ export class Orchestrator {
     const groupById = new Map(groups.map((g) => [g.id, g]));
     const secretFolders = new Set<string>();
     for (const g of projectGroups) {
-      if (g.task?.root) secretFolders.add(g.task.root);
+      for (const r of projectRootsOf(g.task)) secretFolders.add(r);
     }
     for (const c of conversations) {
       if (!highlightIdSet.has(c.id) || !c.groupId) continue;
-      const root = groupById.get(c.groupId)?.task?.root;
-      if (root) secretFolders.add(root);
+      for (const r of projectRootsOf(groupById.get(c.groupId)?.task)) secretFolders.add(r);
     }
     const known =
       secretFolders.size || savedSecrets.length ? await knownSecrets({ folders: [...secretFolders], env: {}, saved: savedSecrets }) : [];
@@ -17207,8 +17621,8 @@ export class Orchestrator {
     const waiting = new Set<string>();
     /** The turn's cleanup has started: a request that comes now is refused without asking. */
     let turnOver = false;
-    /** The project's folder, when this attempt's run was given it to read (`projectReadDirs()`): the review is told so. */
-    let readRoot: string | undefined;
+    /** The project's folder(s), when this attempt's run was given them to read (`projectReadDirs()`): the review is told so. */
+    let readRoots: string[] = [];
     /**
      * The model and effort this turn runs on: the member's own, until its model keeps failing and the turn moves to
      * another (`moveTo`); `ranModel` the one its latest attempt ran (the effective one, the CLI's default named).
@@ -17399,7 +17813,7 @@ export class Orchestrator {
             }
             const review =
               memberApprovals === 'auto' && !unattendedRun
-                ? this.startReview(conv, run, agent, req, [cwd, ...addDirs], msg, readRoot)
+                ? this.startReview(conv, run, agent, req, [cwd, ...addDirs], msg, readRoots)
                 : undefined;
             if (review) part.review = review.first;
             const reviewing = part.review?.status === 'reviewing';
@@ -17431,23 +17845,23 @@ export class Orchestrator {
                       this.hub.emit(conv.id, { type: 'message', message: msg });
                       saveReply(true);
                       const lang = currentLang();
-                      void withLang(lang, () => this.runApprovalExplain(conv, agent, req, [cwd, ...addDirs], explainSignal, readRoot)).then(
-                        (res) => {
-                          if (pending.done || this.approvals.get(part.id) !== pending || explainSignal.aborted) return;
-                          part.explain =
-                            'failed' in res
-                              ? { status: 'failed', error: res.failed }
-                              : {
-                                  status: 'done',
-                                  ...(res.summary ? { summary: res.summary } : {}),
-                                  ...(res.whyOutside ? { whyOutside: res.whyOutside } : {}),
-                                  ...(res.risk ? { risk: res.risk } : {}),
-                                  ...(res.suggestion ? { suggestion: res.suggestion } : {}),
-                                };
-                          this.hub.emit(conv.id, { type: 'message', message: msg });
-                          saveReply(true);
-                        },
-                      );
+                      void withLang(lang, () =>
+                        this.runApprovalExplain(conv, agent, req, [cwd, ...addDirs], explainSignal, readRoots),
+                      ).then((res) => {
+                        if (pending.done || this.approvals.get(part.id) !== pending || explainSignal.aborted) return;
+                        part.explain =
+                          'failed' in res
+                            ? { status: 'failed', error: res.failed }
+                            : {
+                                status: 'done',
+                                ...(res.summary ? { summary: res.summary } : {}),
+                                ...(res.whyOutside ? { whyOutside: res.whyOutside } : {}),
+                                ...(res.risk ? { risk: res.risk } : {}),
+                                ...(res.suggestion ? { suggestion: res.suggestion } : {}),
+                              };
+                        this.hub.emit(conv.id, { type: 'message', message: msg });
+                        saveReply(true);
+                      });
                     }
                   : undefined;
                 const grantFolder = blockedFolder
@@ -17871,10 +18285,10 @@ export class Orchestrator {
       const sideRoot = sideAttachmentsRoot(conv.id);
       const sideDeny = permission === 'full' || process.platform === 'win32' || !existsSync(sideRoot) ? [] : [sideRoot];
       const denied = [...(denial?.paths ?? []), ...sideDeny];
-      // The project's folder, read as part of the project (never written: the team works in its worktree), where the
-      // run's sandbox keeps its secret files from it whatever their spelling. The review is told only then.
-      const projectRead = projectReadDirs(this.store.taskGroupOf(conv.id)?.task.root, denial?.paths);
-      readRoot = projectRead[0];
+      // The project's folder(s), read as part of the project (never written: the team works in its worktrees), where the
+      // run's sandbox keeps their secret files from it whatever their spelling. The review is told only then.
+      const projectRead = projectReadDirs(projectRootsOf(this.store.taskGroupOf(conv.id)?.task), denial?.paths);
+      readRoots = projectRead;
       // A folder kept from the run whole in place of what it holds (not looked through, or holding secret files no
       // sandbox can be told one by one): the user is told which and why, once while it stays so.
       const secretsWhole = denial?.whole.paths ?? [];
@@ -17885,6 +18299,7 @@ export class Orchestrator {
       if (repair === undefined) {
         // Told apart for the members whose sandbox takes every path as a name, whose folders kept whole may differ;
         // the same folders, for the same reasons, are told once.
+        const projectFolders = projectFoldersOf(this.store, conv);
         this.tellOnce(
           conv,
           msg,
@@ -17892,7 +18307,7 @@ export class Orchestrator {
           secretsWhole.length
             ? t().secretsWhole(
                 secretsWhole.length,
-                shownIn(secretsWhole.slice(0, 3), [projectFolderOf(this.store, conv) ?? cwd]),
+                shownIn(secretsWhole.slice(0, 3), projectFolders.length ? projectFolders : [cwd]),
                 denial!.whole,
               )
             : undefined,

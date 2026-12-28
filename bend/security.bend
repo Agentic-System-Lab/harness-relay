@@ -269,8 +269,9 @@ def cline_trust_workspace_allowed(k: ClineExecKind) -> Bool:
       False{}
 
 # Project-board app preview gate (`projectPreviewRequestAllowed()` in src/server/previewTarget.ts):
-# `/api/groups/:id/preview*` serves ONLY from the project's own root folder (`root` absent or `'cwd'`),
-# never a chat reply (`messageId`) or an agent worktree, and only when the project has a folder.
+# `/api/groups/:id/preview*` serves ONLY from the project's own root folder(s) (`root` absent, `'cwd'`, or `'cwd:N'`
+# for a valid extra project folder index), never a chat reply (`messageId`) or an agent worktree, and only when the
+# project has a folder.
 def project_preview_allowed(has_root: Bool, has_message_id: Bool, root_is_cwd: Bool) -> Bool:
   match has_root:
     case False{}:

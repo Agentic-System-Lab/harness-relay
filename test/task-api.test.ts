@@ -1690,6 +1690,170 @@ describe('task groups API', () => {
     });
   });
 
+  it('supports multi-folder projects: create with extraRoots, validate constraints, add/remove afterwards, sync chats, Files and Preview', async () => {
+    const primary = join(root, 'mf-frontend');
+    const extraA = join(root, 'mf-backend');
+    const extraB = join(root, 'mf-shared');
+    const nested = join(primary, 'packages');
+    mkdirSync(nested, { recursive: true });
+    mkdirSync(extraA, { recursive: true });
+    mkdirSync(extraB, { recursive: true });
+    writeFileSync(join(primary, 'index.html'), '<h1>Frontend</h1>\n');
+    writeFileSync(join(extraA, 'index.html'), '<h1>Backend</h1>\n');
+    writeFileSync(join(extraB, 'lib.ts'), 'export const v = 1;\n');
+
+    const group = await json<ConversationGroup>(await send('POST', '/api/groups', { name: 'Multi-repo' }));
+    // Refuses extraRoots without primary root, nested folders, duplicates, and over MAX_CWDS.
+    await json(await send('PUT', `/api/groups/${group.id}/task`, { task: true, goal: 'Ship', extraRoots: [extraA] }), 400);
+    await json(await send('PUT', `/api/groups/${group.id}/task`, { task: true, goal: 'Ship', root: primary, extraRoots: [nested] }), 400);
+    await json(await send('PUT', `/api/groups/${group.id}/task`, { task: true, goal: 'Ship', root: primary, extraRoots: [primary] }), 400);
+    await json(
+      await send('PUT', `/api/groups/${group.id}/task`, {
+        task: true,
+        goal: 'Ship',
+        root: primary,
+        extraRoots: Array.from({ length: 8 }, (_, i) => join(root, `mf-too-many-${i}`)),
+        createRoot: true,
+      }),
+      400,
+    );
+
+    // Create project with primary + extraA.
+    const created = await json<ConversationGroup>(
+      await send('PUT', `/api/groups/${group.id}/task`, { task: true, goal: 'Ship fullstack', root: primary, extraRoots: [extraA] }),
+    );
+    const realPrimary = realpathSync(primary);
+    const realA = realpathSync(extraA);
+    const realB = realpathSync(extraB);
+    expect(created.task?.root).toBe(realPrimary);
+    expect(created.task?.extraRoots).toEqual([realA]);
+
+    // New chat in the project gets both primary and extraA, whatever folders were sent.
+    const agents = [{ id: 'a', name: 'Alice', provider: 'claude', role: '' }];
+    const chat = await json<Conversation>(
+      await send('POST', '/api/conversations', {
+        title: 'API work',
+        agents,
+        settings: { mode: 'relay', rounds: 1, maxHops: 5, permission: 'read-only', cwd: root },
+        groupId: group.id,
+      }),
+    );
+    expect(chat.settings.cwd).toBe(realPrimary);
+    expect(chat.settings.extraCwds).toEqual([realA]);
+
+    // Saving non-folder settings on a multi-folder project chat succeeds; changing cwd or extraCwds returns 409.
+    const patched = await json<Conversation>(
+      await send('PATCH', `/api/conversations/${chat.id}`, {
+        settings: { ...chat.settings, rounds: 2 },
+      }),
+    );
+    expect(patched.settings.rounds).toBe(2);
+    expect(patched.settings.extraCwds).toEqual([realA]);
+    await json(
+      await send('PATCH', `/api/conversations/${chat.id}`, {
+        settings: { ...patched.settings, extraCwds: [realB] },
+      }),
+      409,
+    );
+
+    // Board Files exposes both roots (cwd and cwd:1 with cwd index 1), read-only.
+    const filesPrimary = await json<{
+      roots: { id: string; path: string; cwd?: number }[];
+      entries: { name: string }[];
+      writable: boolean;
+    }>(await get(`/api/groups/${group.id}/files`));
+    expect(filesPrimary.writable).toBe(false);
+    expect(filesPrimary.roots.map((r) => ({ id: r.id, cwd: r.cwd }))).toEqual([
+      { id: 'cwd', cwd: undefined },
+      { id: 'cwd:1', cwd: 1 },
+    ]);
+    expect(filesPrimary.entries.some((e) => e.name === 'index.html')).toBe(true);
+    const filesExtra = await json<{ root: string; entries: { name: string }[] }>(await get(`/api/groups/${group.id}/files?root=cwd:1`));
+    expect(filesExtra.root).toBe('cwd:1');
+    expect(filesExtra.entries.some((e) => e.name === 'index.html')).toBe(true);
+
+    // Board App Preview accepts cwd and cwd:1, refuses out-of-range cwd:2 and worktrees.
+    await json(
+      await send('POST', `/api/groups/${group.id}/preview/target`, { root: 'cwd:1', folder: '', entry: 'index.html', mode: 'static' }),
+      200,
+    );
+    await json(
+      await send('POST', `/api/groups/${group.id}/preview/target`, { root: 'cwd:2', folder: '', entry: 'index.html', mode: 'static' }),
+      400,
+    );
+    await json(
+      await send('POST', `/api/groups/${group.id}/preview/target`, { root: '@team', folder: '', entry: 'index.html', mode: 'static' }),
+      400,
+    );
+
+    // Add extraB after creation: syncs existing chat's extraCwds immediately.
+    const added = await json<ConversationGroup>(
+      await send('PUT', `/api/groups/${group.id}/task`, { task: true, extraRoots: [extraA, extraB] }),
+    );
+    expect(added.task?.extraRoots).toEqual([realA, realB]);
+    expect(store.get(chat.id)?.settings.extraCwds).toEqual([realA, realB]);
+
+    // Remove extraA after creation: syncs existing chat's extraCwds immediately.
+    const removed = await json<ConversationGroup>(await send('PUT', `/api/groups/${group.id}/task`, { task: true, extraRoots: [extraB] }));
+    expect(removed.task?.extraRoots).toEqual([realB]);
+    expect(store.get(chat.id)?.settings.extraCwds).toEqual([realB]);
+
+    // Combined 404 CWD_MISSING reports both missing root and missing extraRoots without touching disk;
+    // invalid extraRoots with createRoot: true never creates root on disk.
+    const missingGroup = await json<ConversationGroup>(await send('POST', '/api/groups', { name: 'MissingBoth' }));
+    const missingPrimary = join(root, 'mf-missing-primary');
+    const missingExtra = join(root, 'mf-missing-extra');
+    const missingRes = await json<{ code?: string; paths?: string[] }>(
+      await send('PUT', `/api/groups/${missingGroup.id}/task`, {
+        task: true,
+        goal: 'Missing folders check',
+        root: missingPrimary,
+        extraRoots: [missingExtra],
+      }),
+      404,
+    );
+    expect(missingRes.code).toBe('cwd-missing');
+    expect(missingRes.paths).toEqual([missingPrimary, missingExtra]);
+    expect(existsSync(missingPrimary)).toBe(false);
+    expect(existsSync(missingExtra)).toBe(false);
+
+    // Invalid nested extraRoots with createRoot: true must fail BEFORE creating missingPrimary on disk.
+    await json(
+      await send('PUT', `/api/groups/${missingGroup.id}/task`, {
+        task: true,
+        goal: 'Nested check',
+        root: missingPrimary,
+        extraRoots: [join(missingPrimary, 'sub')],
+        createRoot: true,
+      }),
+      400,
+    );
+    expect(existsSync(missingPrimary)).toBe(false);
+
+    // Busy project refuses extraRoots update with 409 BEFORE creating a newly requested missing extra folder on disk.
+    const busyExtra = join(root, 'mf-busy-extra');
+    const busySpy = vi.spyOn(orchestrator, 'isProjectFoldersBusy').mockReturnValue(true);
+    try {
+      await json(
+        await send('PUT', `/api/groups/${group.id}/task`, {
+          task: true,
+          extraRoots: [extraB, busyExtra],
+          createRoot: true,
+        }),
+        409,
+      );
+      expect(existsSync(busyExtra)).toBe(false);
+    } finally {
+      busySpy.mockRestore();
+    }
+
+    // Demoting to plain group preserves keptRoot and keptExtraRoots; extraRoots refused on task: false.
+    await json(await send('PUT', `/api/groups/${group.id}/task`, { task: false, extraRoots: [] }), 400);
+    const plain = await json<ConversationGroup>(await send('PUT', `/api/groups/${group.id}/task`, { task: false }));
+    expect(plain.keptRoot).toBe(realPrimary);
+    expect(plain.keptExtraRoots).toEqual([realB]);
+  });
+
   it('promotes pending project working state ledger entries via PUT /api/groups/:id/task when switching manual -> auto and preserves active/archived across switches', async () => {
     const group = await json<ConversationGroup>(await send('POST', '/api/groups', { name: 'Ledger HTTP Switch' }));
     await json(
