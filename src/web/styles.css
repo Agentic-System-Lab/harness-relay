@@ -11240,6 +11240,264 @@ mark.side-follow-up-mark.flash {
   }
 }
 
+/* Office / OpenDocument / RTF / Apple iWork preview (OfficePreview, design language 10.3):
+   explicit native-Office difference notice at the top, zero horizontal scroll at every width. */
+.office-preview {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  overflow: hidden auto;
+}
+
+.office-notice {
+  margin: 0;
+  padding: 9px 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--muted);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+  flex-shrink: 0;
+}
+
+.office-doc,
+.office-slides,
+.office-cover-wrap {
+  flex: 1;
+  min-height: 0;
+  overflow: hidden auto;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 16px 20px;
+}
+
+.office-doc {
+  min-width: 0;
+  line-height: 1.65;
+  overflow-wrap: anywhere;
+}
+
+.office-heading {
+  min-width: 0;
+  margin: 18px 0 8px;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+
+.office-doc > .office-heading:first-child {
+  margin-top: 0;
+}
+
+.office-para {
+  min-width: 0;
+  margin: 0 0 10px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.office-list {
+  margin: 0 0 12px;
+  padding-left: 22px;
+}
+
+.office-list li {
+  min-width: 0;
+  margin: 3px 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.office-doc code,
+.office-slide-body code {
+  font-family: var(--mono);
+  font-size: 0.9em;
+  background: var(--surface);
+  padding: 1px 4px;
+  border-radius: 4px;
+  overflow-wrap: anywhere;
+}
+
+.office-image-wrap {
+  margin: 12px 0;
+}
+
+.office-image-wrap img,
+.office-cover-image {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+}
+
+.office-cover-wrap {
+  display: flex;
+  justify-content: center;
+  align-items: flex-start;
+  background: var(--surface);
+}
+
+.office-table-wrap {
+  margin: 12px 0;
+}
+
+.office-table-wrap table {
+  border-collapse: collapse;
+  width: 100%;
+  display: table;
+  overflow: visible;
+  font-size: 14px;
+}
+
+.office-table-wrap :is(th, td) {
+  border: 1px solid var(--border);
+  padding: 6px 10px;
+  text-align: left;
+  vertical-align: top;
+  min-width: 0;
+  white-space: pre-wrap;
+  overflow-wrap: break-word;
+}
+
+.office-table-wrap th {
+  background: var(--surface);
+  font-weight: 600;
+}
+
+.office-table-wrap table.stacked,
+.office-table-wrap table.stacked :is(tbody, tr, th, td),
+.office-table-wrap table.stacked thead {
+  display: block;
+}
+
+.office-table-wrap table.stacked:has(tbody) thead {
+  display: none;
+}
+
+.office-table-wrap table.stacked tr {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 4px 0;
+}
+
+.office-table-wrap table.stacked tr + tr {
+  margin-top: 8px;
+}
+
+.office-table-wrap table.stacked :is(th, td) {
+  border: none;
+  padding: 6px 12px;
+  background: none;
+  overflow-wrap: anywhere;
+}
+
+.office-table-wrap table.stacked [data-label]::before {
+  content: attr(data-label);
+  display: block;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.office-sheet-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.office-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.office-tab.on {
+  background: var(--surface);
+  border-color: var(--accent);
+  color: var(--fg);
+  font-weight: 600;
+}
+
+.office-empty-sheet {
+  margin: 0;
+  padding: 16px 20px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+}
+
+.office-slides {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  background: var(--surface);
+  padding: 12px;
+}
+
+.office-slide {
+  min-width: 0;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 14px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.office-slide-head {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.office-slide-title {
+  min-width: 0;
+  margin: 0;
+  font-size: 16px;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+
+.office-slide-body {
+  min-width: 0;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+
+.office-slide-notes {
+  min-width: 0;
+  border-top: 1px solid var(--border);
+  padding-top: 8px;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.office-slide-notes-label {
+  display: block;
+  font-weight: 600;
+  margin-bottom: 4px;
+}
+
+.office-slide-notes p {
+  min-width: 0;
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+@media (pointer: coarse) {
+  .office-tab {
+    min-height: 44px;
+    min-width: 44px;
+  }
+}
+
 /* In Files nothing scrolls sideways (design language 10.3), where a reply's code block or table would in its own
    box: a document's code blocks wrap; a table keeps to the panel's width, its cells wrapping between words, and
    one that does not fit even so goes a row under another, each cell under its column's name
@@ -11452,7 +11710,14 @@ mark.side-follow-up-mark.flash {
   .preview.reads-as-page > .preview-markdown,
   .preview.reads-as-page > .notebook-preview,
   .preview.reads-as-page > .table-preview,
-  .preview.reads-as-page > .pdf-preview {
+  .preview.reads-as-page > .pdf-preview,
+  .preview.reads-as-page > .office-preview,
+  .preview.reads-as-page > .office-preview > .office-doc,
+  .preview.reads-as-page > .office-preview > .office-slides,
+  .preview.reads-as-page > .office-preview > .office-cover-wrap,
+  .preview.reads-as-page > .office-preview > .office-sheet-body,
+  .preview.reads-as-page > .office-preview > .office-sheet-body > .table-preview,
+  .preview.reads-as-page > .office-preview > .pdf-preview {
     flex: none;
     overflow: visible;
   }
@@ -11461,7 +11726,9 @@ mark.side-follow-up-mark.flash {
      hold what scrolled inside it, would be cut open at the top as the pane scrolls. */
   .preview.reads-as-page > .preview-markdown,
   .preview.reads-as-page > .notebook-preview,
-  .preview.reads-as-page > .table-preview {
+  .preview.reads-as-page > .table-preview,
+  .preview.reads-as-page > .office-preview > .office-doc,
+  .preview.reads-as-page > .office-preview > .office-sheet-body > .table-preview {
     border: none;
     border-top: 1px solid var(--border);
     border-radius: 0;

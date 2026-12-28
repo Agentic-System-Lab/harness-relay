@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import type { FileRoot, MessageChanges } from '../../shared/types';
 import { ApiError, api } from '../api';
 import { useT } from '../i18n';
+import { officeFormat } from '../officeKind';
 import { RESULT_LIMIT, locateResult, previewLines, resultFiles, type ResultFile } from '../results';
 import { formatBytes } from '../util';
 import { DownloadIcon } from './icons';
@@ -13,8 +14,8 @@ export interface FilePlace {
   path: string;
 }
 
-/** The largest PDF whose first lines a card reads (its bytes come to the page whole). */
-const PDF_LINES_MAX_BYTES = 10 * 1024 * 1024;
+/** The largest PDF or Office file whose opening lines a card reads (its bytes come to the page whole). */
+const BINARY_LINES_MAX_BYTES = 10 * 1024 * 1024;
 
 /**
  * Each conversation's roots, asked once a while, and again once its worktrees changed (`worktreesKey()`:
@@ -47,7 +48,9 @@ async function placeOf(convId: string, file: ResultFile, worktrees: string): Pro
 }
 
 type Preview =
-  { state: 'loading' } | { state: 'missing' } | { state: 'ready'; place?: FilePlace; size?: number; lines: string[]; image: boolean };
+  | { state: 'loading' }
+  | { state: 'missing' }
+  | { state: 'ready'; place?: FilePlace; size?: number; lines: string[]; image: boolean; blobImageUrl?: string };
 
 /**
  * The files a member's reply made (the documents its turn added or changed: the design language's
@@ -98,6 +101,7 @@ function ResultCard({
   const [preview, setPreview] = useState<Preview>({ state: 'loading' });
   useEffect(() => {
     let stop = false;
+    let blobUrl: string | undefined;
     const ac = new AbortController();
     void (async () => {
       try {
@@ -111,12 +115,39 @@ function ResultCard({
         const ready = { state: 'ready' as const, place, size: p.size, image: p.kind === 'image' };
         setPreview({ ...ready, lines: file.lines && p.kind === 'text' ? previewLines(p.text ?? '', file.ext) : [] });
         // A PDF's first lines, read from its first page by pdf.js (loaded now), when it is not too large.
-        if (file.ext === 'pdf' && p.size <= PDF_LINES_MAX_BYTES) {
-          const pdf = await import('../pdf');
-          const bytes = await pdf.fileBytes(api.downloadFileUrl(convId, place.root, place.path), PDF_LINES_MAX_BYTES, ac.signal);
-          if (stop) return;
-          const lines = await pdf.pdfFirstLines(bytes).catch(() => []);
-          if (!stop && lines.length) setPreview({ ...ready, lines });
+        if (file.ext === 'pdf' && p.size <= BINARY_LINES_MAX_BYTES) {
+          try {
+            const pdf = await import('../pdf');
+            const bytes = await pdf.fileBytes(api.downloadFileUrl(convId, place.root, place.path), BINARY_LINES_MAX_BYTES, ac.signal);
+            if (stop) return;
+            const lines = await pdf.pdfFirstLines(bytes).catch(() => []);
+            if (!stop && lines.length) setPreview({ ...ready, lines });
+          } catch {
+            // Keep the ready card with place, size, and Open/Download actions.
+          }
+        } else if (officeFormat(file.name) && p.size <= BINARY_LINES_MAX_BYTES) {
+          // Office / OpenDocument / RTF / Apple iWork opening lines (or embedded iWork cover image).
+          try {
+            const office = await import('../office');
+            const bytes = await office.officeFileBytes(
+              api.downloadFileUrl(convId, place.root, place.path),
+              BINARY_LINES_MAX_BYTES,
+              ac.signal,
+            );
+            if (stop) return;
+            const card = await office.officeCardPreview(bytes, file.name);
+            if (stop) return;
+            if (card.lines.length) {
+              setPreview({ ...ready, lines: card.lines });
+            } else if (card.image) {
+              const copy = new Uint8Array(card.image.bytes.byteLength);
+              copy.set(card.image.bytes);
+              blobUrl = URL.createObjectURL(new Blob([copy], { type: card.image.mimeType }));
+              setPreview({ ...ready, lines: [], blobImageUrl: blobUrl });
+            }
+          } catch {
+            // Keep the ready card with place, size, and Open/Download actions.
+          }
         }
       } catch (e) {
         if (!stop)
@@ -126,8 +157,9 @@ function ResultCard({
     return () => {
       stop = true;
       ac.abort();
+      if (blobUrl) URL.revokeObjectURL(blobUrl);
     };
-  }, [convId, file.path, file.worktree, file.lines, file.ext, worktrees]);
+  }, [convId, file.path, file.name, file.worktree, file.lines, file.ext, worktrees]);
 
   const ready = preview.state === 'ready' ? preview : undefined;
   const place = ready?.place;
@@ -151,6 +183,7 @@ function ResultCard({
         </div>
       )}
       {ready?.image && place && <img className="result-card-image" src={api.rawFileUrl(convId, place.root, place.path)} alt="" />}
+      {!ready?.image && ready?.blobImageUrl && <img className="result-card-image" src={ready.blobImageUrl} alt="" />}
       {place && (
         <div className="result-card-actions">
           <button type="button" className="ghost small-button" onClick={() => onOpen(place)}>

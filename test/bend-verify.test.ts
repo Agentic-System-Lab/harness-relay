@@ -268,7 +268,9 @@ import {
   readDelimited,
   type DelimitedView,
 } from '../src/web/delimited';
-import { copyableText } from '../src/web/files';
+import { copyableText, isFileEditable, previewReadsAsPage } from '../src/web/files';
+import { officeAllowsTextActions, officeNoticeKind, safeOfficeHref, safeOfficeImageMime } from '../src/web/officeKind';
+import { normalizeZipPath } from '../src/web/zipRead';
 import {
   hasFolderPreviewEntry,
   previewAcceptsSelectMessage,
@@ -13299,6 +13301,136 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
     ];
     for (const c of svgLabelCases) {
       expect(clipSvgLabel(c.label, c.budget).endsWith('…')).toBe(Boolean(ps.svg_label_uses_ellipsis!(c.nonEmpty, c.hasBudget, c.exceeds)));
+    }
+  });
+
+  it('office preview notice, text-action guards, reads-as-page, link/image allowlists, and ZIP gate match bend/features.bend', async () => {
+    const features = await load('features');
+
+    // 1. Every rendered Office data kind maps to an explicit notice kind.
+    const dataKinds = [
+      { ts: 'document' as const, bend: { $: 'OfficeDataDocument' }, noticeTag: 'OfficeNoticeDocument', fmt: 'docx' as const },
+      { ts: 'spreadsheet' as const, bend: { $: 'OfficeDataSpreadsheet' }, noticeTag: 'OfficeNoticeSpreadsheet', fmt: 'xlsx' as const },
+      { ts: 'presentation' as const, bend: { $: 'OfficeDataPresentation' }, noticeTag: 'OfficeNoticePresentation', fmt: 'pptx' as const },
+      { ts: 'embedded-pdf' as const, bend: { $: 'OfficeDataEmbeddedPdf' }, noticeTag: 'OfficeNoticeIworkPdf', fmt: 'pages' as const },
+      { ts: 'embedded-image' as const, bend: { $: 'OfficeDataEmbeddedImage' }, noticeTag: 'OfficeNoticeIworkImage', fmt: 'pages' as const },
+    ];
+    const noticeTagMap: Record<string, string> = {
+      document: 'OfficeNoticeDocument',
+      spreadsheet: 'OfficeNoticeSpreadsheet',
+      presentation: 'OfficeNoticePresentation',
+      'iwork-pdf': 'OfficeNoticeIworkPdf',
+      'iwork-image': 'OfficeNoticeIworkImage',
+    };
+    for (const dk of dataKinds) {
+      const tsNotice = officeNoticeKind(dk.fmt, dk.ts);
+      const bendNotice = features.office_notice_kind!(dk.bend) as { $: string };
+      expect(noticeTagMap[tsNotice]).toBe(bendNotice.$);
+      expect(bendNotice.$).toBe(dk.noticeTag);
+      expect(Boolean(features.office_notice_is_explicit!(bendNotice))).toBe(true);
+    }
+
+    // 2. Exhaustive cross-check of office_allows_text_actions and office_copy_allowed (2^8 = 256 cases).
+    for (const isOffice of [false, true]) {
+      expect(officeAllowsTextActions(isOffice)).toBe(Boolean(features.office_allows_text_actions!(isOffice)));
+    }
+    for (const editing of [false, true]) {
+      for (const pdf of [false, true]) {
+        for (const office of [false, true]) {
+          for (const failed of [false, true]) {
+            for (const isText of [false, true]) {
+              for (const truncated of [false, true]) {
+                for (const whole of [false, true]) {
+                  for (const hasText of [false, true]) {
+                    const tsCopy =
+                      copyableText(
+                        {
+                          path: office ? 'memo.rtf' : 'notes.txt',
+                          size: hasText ? 10 : 0,
+                          mtime: 0,
+                          kind: isText ? 'text' : 'binary',
+                          ...(isText ? { text: hasText ? '{\\rtf1 hi}' : '' } : {}),
+                          ...(truncated ? { truncated: true } : {}),
+                          ...(whole ? { whole: true } : {}),
+                        },
+                        { editing, pdf, office, failed },
+                      ) !== undefined;
+                    const bendCopy = Boolean(
+                      features.office_copy_allowed!(editing, pdf, office, failed, isText, truncated, whole, hasText),
+                    );
+                    expect(tsCopy).toBe(bendCopy);
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+
+    // 3. Exhaustive cross-check of isFileEditable against office_editable (2^4 = 16 cases).
+    for (const pdf of [false, true]) {
+      for (const office of [false, true]) {
+        for (const failed of [false, true]) {
+          for (const canEditPreview of [false, true]) {
+            const tsEditable = isFileEditable({ pdf, office, failed, canEditPreview });
+            const bendEditable = Boolean(features.office_editable!(pdf, office, failed, canEditPreview));
+            expect(tsEditable).toBe(bendEditable);
+          }
+        }
+      }
+    }
+
+    // 4. Exhaustive cross-check of previewReadsAsPage against office_reads_as_page (2^4 = 16 cases).
+    for (const editing of [false, true]) {
+      for (const pdf of [false, true]) {
+        for (const office of [false, true]) {
+          for (const isMedia of [false, true]) {
+            const tsReads = previewReadsAsPage(isMedia ? 'image' : 'binary', { editing, pdf, office });
+            const bendReads = Boolean(features.office_reads_as_page!(editing, pdf, office, isMedia));
+            expect(tsReads).toBe(bendReads);
+          }
+        }
+      }
+    }
+
+    // 4. Hyperlink allowlist parity against office_href_allowed.
+    const hrefCases: Array<{ url: string; bend: { $: string } }> = [
+      { url: 'http://example.com', bend: { $: 'HrefHttp' } },
+      { url: 'https://example.com/doc', bend: { $: 'HrefHttps' } },
+      { url: 'mailto:a@example.com', bend: { $: 'HrefMailto' } },
+      { url: 'javascript:alert(1)', bend: { $: 'HrefJavascript' } },
+      { url: 'data:text/html,hi', bend: { $: 'HrefData' } },
+      { url: 'file:///etc/passwd', bend: { $: 'HrefFile' } },
+      { url: 'vbscript:msgbox(1)', bend: { $: 'HrefOther' } },
+    ];
+    for (const hc of hrefCases) {
+      expect(safeOfficeHref(hc.url) !== undefined, hc.url).toBe(Boolean(features.office_href_allowed!(hc.bend)));
+    }
+
+    // 5. Embedded image allowlist parity against office_image_allowed.
+    const imgCases: Array<{ external: boolean; path: string; bend: { $: string } }> = [
+      { external: false, path: 'word/media/pic.png', bend: { $: 'ImgRaster' } },
+      { external: true, path: 'https://evil.example/pic.png', bend: { $: 'ImgRaster' } },
+      { external: false, path: 'word/media/pic.svg', bend: { $: 'ImgSvg' } },
+      { external: true, path: 'https://evil.example/pic.svg', bend: { $: 'ImgSvg' } },
+      { external: false, path: 'word/media/obj.emf', bend: { $: 'ImgOther' } },
+    ];
+    for (const ic of imgCases) {
+      const tsOk = !ic.external && safeOfficeImageMime(ic.path) !== undefined;
+      expect(tsOk).toBe(Boolean(features.office_image_allowed!(ic.external, ic.bend)));
+    }
+
+    // 6. ZIP entry safety gate parity against office_zip_entry_allowed (2^3 = 8 cases).
+    for (const encrypted of [false, true]) {
+      for (const safePath of [false, true]) {
+        for (const withinBudget of [false, true]) {
+          const pathOk = normalizeZipPath(safePath ? 'word/document.xml' : '../secret.xml') !== null;
+          expect(pathOk).toBe(safePath);
+          const tsOk = !encrypted && pathOk && withinBudget;
+          expect(tsOk).toBe(Boolean(features.office_zip_entry_allowed!(encrypted, safePath, withinBudget)));
+        }
+      }
     }
   });
 });

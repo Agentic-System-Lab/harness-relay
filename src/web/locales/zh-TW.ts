@@ -6158,6 +6158,32 @@ export const zhTW = {
     downloadHint: (name: string) => `把 ${name} 下載到這台裝置`,
     pdfPages: (n: number) => `${n} 頁`,
     pdfPage: (n: number, total: number) => `第 ${n} 頁，共 ${total} 頁`,
+    officeSheets: (n: number) => `${n} 個工作表`,
+    officeSlides: (n: number) => `${n} 張投影片`,
+    officeSlideOf: (n: number, total: number) => `第 ${n} / ${total} 張投影片`,
+    officeSheetTabs: '工作表',
+    officeNotes: '備忘稿',
+    officeImage: '內嵌圖片',
+    officeCoverPreview: '封面預覽',
+    officeEmptySheet: '這個工作表沒有資料。',
+    officeEmptyDoc: '這份文件沒有可顯示的內容。',
+    officeMoreBlocks: (n: number) => `再顯示 ${n} 個區塊`,
+    officeMoreSlides: (n: number) => `再顯示 ${n} 張投影片`,
+    officeEncrypted: '這份檔案已加密或設有密碼保護，無法在這裡預覽。請下載後以原生 Office 開啟。',
+    officeTooLarge: (size: string) => `這份檔案超過預覽上限（${size}），請下載後以原生 Office 開啟。`,
+    officeTruncated: '檔案內容較多，僅顯示前段部分；完整內容請下載後以原生 Office 檢視。',
+    officeNotice: {
+      document:
+        '簡化預覽（與原生 Office 不同）：只顯示文字、清單、表格與內嵌圖片；不還原原始分頁、版面配置、頁首頁尾、浮動圖文、追蹤修訂、註解、數學公式或巨集。若需完整版面請下載後以原生軟體開啟。',
+      spreadsheet:
+        '簡化預覽（與原生 Office 不同）：只顯示工作表儲存格文字與已快取的公式結果；不會重新計算公式，亦不顯示圖表、條件格式、合併儲存格樣式、樞紐分析表或巨集。完整資料與計算請下載後以原生試算表開啟。',
+      presentation:
+        '簡化預覽（與原生 Office 不同）：依投影片順序顯示文字、表格、內嵌圖片與備忘稿；不還原投影片版面位置、主題背景、圖形箭頭、轉場動畫或影音。完整簡報效果請下載後以原生簡報軟體開啟。',
+      iworkPdf:
+        '內嵌預覽（與原生 Mac iWork 可能略有差異）：顯示檔案內建的 QuickLook PDF 預覽，不含互動功能、公式或動畫；若需完整檢視或編輯，請下載後以 Mac 的 Pages／Numbers／Keynote 開啟。',
+      iworkImage:
+        '僅內嵌封面預覽圖（非完整內容）：現代 Mac iWork（.pages／.numbers／.key）採用專有二進位格式，無法在這裡完整解析所有頁面、工作表或投影片；請下載後以 Mac 開啟，或匯出成 PDF／Office 格式。',
+    },
     lines: (n: number) => `${n} 行`,
     back: '返回列表',
     linkHint: '符號連結',

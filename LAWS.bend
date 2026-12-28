@@ -9785,3 +9785,68 @@ law project_share_svg_label_fits_without_ellipsis:
 law project_share_svg_label_truncates_with_ellipsis:
   {ProjShare.svg_label_uses_ellipsis(True{}, True{}, True{}) == True{} : Bool}
 
+# --- Office / OpenDocument / RTF / Apple iWork file preview (`bend/features.bend`) ---
+
+law office_every_preview_has_explicit_notice:
+  for data: Feat.OfficeDataKind
+  {Feat.office_notice_is_explicit(Feat.office_notice_kind(data)) == True{} : Bool}
+
+law office_never_allows_copy_contents:
+  for ed: Bool
+  for pdf: Bool
+  for failed: Bool
+  for is_text: Bool
+  for truncated: Bool
+  for whole: Bool
+  for has_text: Bool
+  {Feat.office_copy_allowed(ed, pdf, True{}, failed, is_text, truncated, whole, has_text) == False{} : Bool}
+
+law office_never_opens_text_editor:
+  for is_pdf: Bool
+  for has_error: Bool
+  for can_edit: Bool
+  {Feat.office_editable(is_pdf, True{}, has_error, can_edit) == False{} : Bool}
+
+law office_reads_as_page_when_not_editing:
+  for pdf: Bool
+  for is_media: Bool
+  {Feat.office_reads_as_page(False{}, pdf, True{}, is_media) == True{} : Bool}
+
+law office_href_rejects_javascript:
+  {Feat.office_href_allowed(Feat.HrefJavascript{}) == False{} : Bool}
+
+law office_href_rejects_data:
+  {Feat.office_href_allowed(Feat.HrefData{}) == False{} : Bool}
+
+law office_href_rejects_file:
+  {Feat.office_href_allowed(Feat.HrefFile{}) == False{} : Bool}
+
+law office_href_allows_https:
+  {Feat.office_href_allowed(Feat.HrefHttps{}) == True{} : Bool}
+
+law office_image_rejects_external:
+  for k: Feat.OfficeImageKind
+  {Feat.office_image_allowed(True{}, k) == False{} : Bool}
+
+law office_image_rejects_svg:
+  for ext: Bool
+  {Feat.office_image_allowed(ext, Feat.ImgSvg{}) == False{} : Bool}
+
+law office_image_allows_local_raster:
+  {Feat.office_image_allowed(False{}, Feat.ImgRaster{}) == True{} : Bool}
+
+law office_zip_rejects_encrypted:
+  for safe_path: Bool
+  for within_budget: Bool
+  {Feat.office_zip_entry_allowed(True{}, safe_path, within_budget) == False{} : Bool}
+
+law office_zip_rejects_path_escape:
+  for encrypted: Bool
+  for within_budget: Bool
+  {Feat.office_zip_entry_allowed(encrypted, False{}, within_budget) == False{} : Bool}
+
+law office_zip_rejects_over_budget:
+  for encrypted: Bool
+  for safe_path: Bool
+  {Feat.office_zip_entry_allowed(encrypted, safe_path, False{}) == False{} : Bool}
+
