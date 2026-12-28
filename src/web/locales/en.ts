@@ -7444,7 +7444,7 @@ export const en: Messages = {
       },
       {
         title: 'Apps & scenario kits',
-        body: 'Apply vetted offline skills, official HTTPS MCPs and built-in apps by workflow—on-demand to save tokens, never auto-upgraded. Auto team can also suggest tools when a task fits.',
+        body: 'Apply vetted offline skills, official HTTPS MCPs and built-in apps by workflow—on-demand to save tokens, for built-in or custom ACP members. Auto team can also suggest tools.',
         action: 'Open Tools',
       },
       {

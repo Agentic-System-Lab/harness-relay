@@ -1405,6 +1405,7 @@ export function createApp({
     if (orchestrator.anyRunning()) throw new HttpError(409, t().customAcp.busy);
     settings.customAcp.remove(id);
     settings.resetLeadIfProvider(existing.provider);
+    settings.tools.pruneProvider(existing.provider);
     for (const dir of settings.openAgentHomes(existing.provider)) {
       await rm(dir, { recursive: true, force: true }).catch(() => undefined);
     }
@@ -1584,7 +1585,16 @@ export function createApp({
 
   app.get('/api/tools', (c) => c.json(settings.tools.view()));
 
-  app.put('/api/tools', async (c) => c.json(settings.tools.update(validateToolLibraryUpdate(await body<unknown>(c)))));
+  app.put('/api/tools', async (c) => {
+    const custom = settings.customAcp.list().map((h) => h.provider);
+    const update = validateToolLibraryUpdate(await body<unknown>(c), custom);
+    assertKnownProviders([
+      ...(update.skills?.flatMap((s) => s.providers ?? []) ?? []),
+      ...Object.values(update.relayTools ?? {}).flatMap((list) => list ?? []),
+      ...Object.keys(update.memory ?? {}).filter((k): k is Provider => k !== 'all'),
+    ]);
+    return c.json(settings.tools.update(update));
+  });
 
   const recommendationReadiness = async () => {
     const [gh, tm] = await Promise.all([
@@ -1628,7 +1638,9 @@ export function createApp({
   });
 
   app.post('/api/tools/recommendations/apply', async (c) => {
-    const req = validateRecommendationApply(await body<unknown>(c));
+    const custom = settings.customAcp.list().map((h) => h.provider);
+    const req = validateRecommendationApply(await body<unknown>(c), custom);
+    assertKnownProviders(req.providers ?? []);
     return c.json(settings.tools.applyRecommendations(req, await recommendationReadiness(), cliProbe));
   });
 
@@ -1871,7 +1883,9 @@ export function createApp({
 
   // Adds a server, or (with `previousName`) replaces or renames one.
   app.put('/api/tools/mcp/:name', async (c) => {
-    const { name, update } = validateMcpServer(c.req.param('name'), await body<unknown>(c));
+    const custom = settings.customAcp.list().map((h) => h.provider);
+    const { name, update } = validateMcpServer(c.req.param('name'), await body<unknown>(c), custom);
+    assertKnownProviders(update.providers ?? []);
     return c.json(settings.tools.saveServer(name, update));
   });
 

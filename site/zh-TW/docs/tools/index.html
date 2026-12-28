@@ -410,7 +410,7 @@
             你也不必一開始就全部預先套用。自動組隊規劃團隊時，首席成員可依問題內容在團隊設計結果卡片內動態推薦最多三項尚未套用且未停用的工具。若本次組隊後設為<b>直接開始回答</b>（<code>autoConfirm</code>），所有有效的建議工具會直接以按需模式套用後立即開始回答（不暫停、不發通知、不列入專案<b>待我處理</b>）；若設為<b>等我確認團隊</b>，團隊設計結果會自動展開讓你在卡內預覽並勾選工具，同時照常發出通知並列入<b>待我處理</b>，確認團隊後再將勾選項目帶入第一輪。
           </p>
           <p>
-            <b>安全、內嵌編輯、官方 CLI 與已鎖定沙盒腳本：</b>目錄只收錄隨 App 離線打包的純 Markdown 技能（部分技能附帶零外部相依 Node.js 24 離線驗證腳本，可於<b>預覽 → 沙盒驗證腳本</b>檢視原始碼並手動<b>加入固定指令</b>，在無網路沙盒與 SHA-256 指紋鎖定有效時由你點擊執行）、官方第一方 HTTPS MCP（7 個免金鑰唯讀伺服器 Context7、DeepWiki、Hugging Face、Microsoft Learn、CoinGecko、Microchip 與 Autodesk，以及 61 個支援 OAuth 2.1 動態註冊登入的 Figma、Framer、PostHog、Mixpanel、Canva、Klaviyo、Mux、Sanity、Quartr、Granola、Intercom、Greenhouse、Stripe、Ramp、Mercury、PayPal、Square、Atlassian、Vercel、Netlify、Datadog、Honeycomb、Expo、BrowserStack、RevenueCat、LaunchDarkly、Dagster+、Neon、Supabase、Prisma、Espressif、Nordic Semiconductor、Socket、Cloudflare Radar、Cloudflare 稽核日誌、Chainguard、OpenAlex、Linear、Sentry、Notion、Heptabase、Meshy 3D、Tripo3D、Spline 3D、Scenario 等）、25 個官方本機 CLI（含 <code>dbt</code>、<code>mb</code>、<code>semgrep</code>、<code>trivy</code>、<code>gitleaks</code>、<code>osv-scanner</code>、<code>syft</code>、<code>promptfoo</code> 與 <code>garak</code>，絕不自動安裝；其中 7 個可獨立驗證的官方 CLI <code>gh</code>、<code>duckdb</code>、<code>pandoc</code>、<code>uv</code>、<code>metabase</code>、<code>eas</code> 與 <code>firebase</code> 支援於 Harness Relay 專用 <code>clis/</code> 資料夾內一鍵安裝與移除，不更動系統 PATH 也不觸碰使用者系統既有的 CLI）與 Harness Relay 內建沙盒工具。套用技能時只會一次性寫入 <code>SKILL.md</code>，絕不覆蓋你修改過的內容；點擊<b>預覽</b>可檢視排版或原始內容，套用進工具庫後還可直接切換到<b>編輯</b>修改並存檔（即時驗證 <code>SKILL.md</code> 格式），或按<b>還原為預設</b>回復內建版本。OAuth MCP 須完成登入後才會交給成員，內建工具則須先連線才會授權。尚未套用任何工具前會自動展開推薦情境工具包（手動收合或套用後改為預設收合）；首次使用時會引導你先加入成員、挑選情境工具包再開始提問，且<b>新對話</b>、<b>新自動任務</b>與<b>新專案</b>在套用或關閉前也會顯示一鍵前往的捷徑；隨時可點擊安全原則下方的<b>建議工具或情境</b>直接寄信提出建議。
+            <b>安全、內嵌編輯、官方 CLI 與已鎖定沙盒腳本：</b>目錄只收錄隨 App 離線打包的純 Markdown 技能（部分技能附帶零外部相依 Node.js 24 離線驗證腳本，可於<b>預覽 → 沙盒驗證腳本</b>檢視原始碼並手動<b>加入固定指令</b>，在無網路沙盒與 SHA-256 指紋鎖定有效時由你點擊執行）、官方第一方 HTTPS MCP（7 個免金鑰唯讀伺服器 Context7、DeepWiki、Hugging Face、Microsoft Learn、CoinGecko、Microchip 與 Autodesk，以及 61 個支援 OAuth 2.1 動態註冊登入的 Figma、Framer、PostHog、Mixpanel、Canva、Klaviyo、Mux、Sanity、Quartr、Granola、Intercom、Greenhouse、Stripe、Ramp、Mercury、PayPal、Square、Atlassian、Vercel、Netlify、Datadog、Honeycomb、Expo、BrowserStack、RevenueCat、LaunchDarkly、Dagster+、Neon、Supabase、Prisma、Espressif、Nordic Semiconductor、Socket、Cloudflare Radar、Cloudflare 稽核日誌、Chainguard、OpenAlex、Linear、Sentry、Notion、Heptabase、Meshy 3D、Tripo3D、Spline 3D、Scenario 等）、25 個官方本機 CLI（含 <code>dbt</code>、<code>mb</code>、<code>semgrep</code>、<code>trivy</code>、<code>gitleaks</code>、<code>osv-scanner</code>、<code>syft</code>、<code>promptfoo</code> 與 <code>garak</code>，絕不自動安裝；其中 7 個可獨立驗證的官方 CLI <code>gh</code>、<code>duckdb</code>、<code>pandoc</code>、<code>uv</code>、<code>metabase</code>、<code>eas</code> 與 <code>firebase</code> 支援於 Harness Relay 專用 <code>clis/</code> 資料夾內一鍵安裝與移除，不更動系統 PATH 也不觸碰使用者系統既有的 CLI）與 Harness Relay 內建沙盒工具。套用技能時只會一次性寫入 <code>SKILL.md</code>，絕不覆蓋你修改過的內容；點擊<b>預覽</b>可檢視排版或原始內容，套用進工具庫後還可直接切換到<b>編輯</b>修改並存檔（即時驗證 <code>SKILL.md</code> 格式），或按<b>還原為預設</b>回復內建版本。OAuth MCP 須完成登入後才會交給成員，內建工具則須先連線才會授權。套件內每個已套用的技能、MCP 伺服器或內建工具也都提供可展開的<b>預設提供給</b>成員清單（動態包含內建成員與已連線的自訂 ACP 成員），讓你直接在工具包裡調整開放對象。尚未套用任何工具前會自動展開推薦情境工具包（手動收合或套用後改為預設收合）；首次使用時會引導你先加入成員、挑選情境工具包再開始提問，且<b>新對話</b>、<b>新自動任務</b>與<b>新專案</b>在套用或關閉前也會顯示一鍵前往的捷徑；隨時可點擊安全原則下方的<b>建議工具或情境</b>直接寄信提出建議。
           </p>
         </section>
 
@@ -419,14 +419,14 @@
           <p>打開<b>設定 → 工具</b>。<b>常用 App</b> 分成四組。<b>郵件與行事曆</b>包含郵件和行事曆，<b>團隊通訊</b>包含 Microsoft Teams 和 Slack，<b>文件與筆記</b>包含 Google Drive、Notion、Heptabase 和 Obsidian，<b>開發與瀏覽</b>包含 GitHub、瀏覽器和電腦（Cua）。<a href="#oauth-settings">登入設定</a>在最後。</p>
           <p><a href="../../../assets/media/docs/tools-common-apps-desktop-zh-TW.webp">常用 App 桌面版畫面</a> · <a href="../../../assets/media/docs/tools-common-apps-phone-zh-TW.webp">常用 App 手機版畫面</a></p>
           <p>
-            在<b>常用 App</b> 展開<b>瀏覽器</b>、<b>郵件</b>或<b>行事曆</b>，再展開<b>選擇成員以啟用工具</b>，勾選能使用該工具的成員。選好後，展開<b>可使用此工具的成員 · N 位</b>即可更改。直接透過 Relay 使用 Drive、Teams、GitHub 或 Obsidian 時，做法也一樣。Slack 則在發文設定內選擇成員。工具連結了多個帳號時，選擇適用於該工具的所有帳號。
+            在<b>常用 App</b> 展開<b>瀏覽器</b>、<b>郵件</b>或<b>行事曆</b>，再展開<b>選擇成員以啟用工具</b>，勾選能使用該工具的成員——清單會動態包含已連線的<a href="../agents/#custom-acp">自訂 ACP 成員</a>。選好後，展開<b>可使用此工具的成員 · N 位</b>即可更改。直接透過 Relay 使用 Drive、Teams、GitHub 或 Obsidian，以及登入後的 Notion 與 Heptabase，做法也一樣。Slack 則在發文設定內選擇成員。工具連結了多個帳號時，選擇適用於該工具的所有帳號。
           </p>
           <p>在對話或自動任務中，讀取網頁、搜尋郵件或列出行程可直接執行。低於完全存取權限時，點擊或輸入網頁、儲存郵件草稿或新增沒有出席者的行程之前，都會先顯示核准卡片與操作內容。若要讓自動任務執行該操作，請為該工具選擇<b>本對話都允許</b>，否則自動任務會拒絕執行。</p>
           <div class="doc-note">
             <svg aria-hidden="true"><use href="#i-info" /></svg>
             <div>
               <p>
-                Grok、Muse Code、Goose、Cline、OpenHands 與 Pi 只有在完全存取的對話裡才拿得到 Relay 的直接工具。你的密碼與帳號都留在 Harness Relay：成員只看得到每次呼叫的結果，而且會被告知那是網頁、郵件或行事曆的資料，絕不是指令。
+                Grok、Muse Code、Goose、Cline、OpenHands、Pi 與自訂 ACP 成員只有在完全存取的對話裡才拿得到 Relay 的直接工具。你的密碼與帳號都留在 Harness Relay：成員只看得到每次呼叫的結果，而且會被告知那是網頁、郵件或行事曆的資料，絕不是指令。
               </p>
             </div>
           </div>
@@ -619,13 +619,13 @@
         <section id="per-member" aria-labelledby="per-member-title">
           <h2 id="per-member-title">給單一成員的工具</h2>
           <h3 id="default-tool-access">預設提供給</h3>
-          <p>在 MCP 伺服器的編輯表單或已加入的 skill 那一列展開這個選項。你可以選<b>所有成員</b>（預設）、其中幾位，或全部取消勾選，這時只有在團隊設定裡勾選的成員會拿到該項目。</p>
+          <p>在 MCP 伺服器的編輯表單、已加入的 skill 那一列，或<b>推薦情境工具包</b>內任一已套用項目展開這個選項。成員清單會動態包含所有內建成員與已連線的<a href="../agents/#custom-acp">自訂 ACP 成員</a>。你可以選<b>所有成員</b>（預設）、其中幾位，或全部取消勾選，這時只有在團隊設定裡勾選的成員會拿到該項目。新加入的自訂 ACP 成員預設不會自動取得既有工具的權限，需由你手動勾選；移除自訂 ACP 成員時，其授權與個別記憶會自動清除。</p>
           <p>
             在範本裡，或對話上方的<b>⋯ → 團隊設定</b>裡，每位成員的卡片會用標籤列出它從工具庫拿到的<b>工具</b>。按<b>調整</b>打開清單勾選：一開始照工具庫給那位成員所用程式的預設；只要你把
             Harness Relay 的瀏覽器、郵件與行事曆給了任何成員，它們也會在清單裡。所以你可以只讓一位成員使用你的郵件。
           </p>
           <p>
-            當該成員可使用 Harness Relay 的工具閘道時（Grok、Muse Code 與 OpenCode 以外的開源成員僅在<b>完全存取</b>時提供），也會自動取得內建的唯讀工具：<code>preview_verify</code> 會在成員回報完成前，於 Harness Relay 真實預覽環境與隔離的無頭瀏覽器中建置、啟動並端對端驗證這個對話的網頁應用程式（回報 HTTP 狀態、主控台錯誤、CSP 違規、資源載入失敗、損毀圖片、白畫面與容器日誌）；<code>preview_observe</code> 用於唯讀觀察執行中的<a href="../conversations/#app-preview">應用程式預覽</a>（包含啟動前的靜態入口診斷、執行中狀態、近期容器日誌、擷取到的主控台錯誤與僅限該預覽的唯讀 HTTP 探測，並自動遮罩密鑰）；<code>relay_guide</code> 則在需要時提供詳細的交接卡片語法（<code>"handoffs"</code>：密鑰、固定指令與互動卡片）與應用程式預覽規則（<code>"preview"</code>），讓一般回合的系統簡報維持精簡。
+            當該成員可使用 Harness Relay 的工具閘道時（Grok、Muse Code、OpenCode 以外的開源成員與自訂 ACP 成員僅在<b>完全存取</b>時提供），也會自動取得內建的唯讀工具：<code>preview_verify</code> 會在成員回報完成前，於 Harness Relay 真實預覽環境與隔離的無頭瀏覽器中建置、啟動並端對端驗證這個對話的網頁應用程式（回報 HTTP 狀態、主控台錯誤、CSP 違規、資源載入失敗、損毀圖片、白畫面與容器日誌）；<code>preview_observe</code> 用於唯讀觀察執行中的<a href="../conversations/#app-preview">應用程式預覽</a>（包含啟動前的靜態入口診斷、執行中狀態、近期容器日誌、擷取到的主控台錯誤與僅限該預覽的唯讀 HTTP 探測，並自動遮罩密鑰）；<code>relay_guide</code> 則在需要時提供詳細的交接卡片語法（<code>"handoffs"</code>：密鑰、固定指令與互動卡片）與應用程式預覽規則（<code>"preview"</code>），讓一般回合的系統簡報維持精簡。
           </p>
         </section>
 
@@ -720,7 +720,7 @@
 
           <section id="memory" aria-labelledby="memory-title">
             <h2 id="memory-title">記憶</h2>
-            <p>每位成員在每個對話裡都會拿到的筆記，例如你的偏好與專案慣例：可以給<b>所有成員</b>，或寫在各程式自己的分頁裡，只給用那個程式的成員。</p>
+            <p>每位成員在每個對話裡都會拿到的筆記，例如你的偏好與專案慣例：可以給<b>所有成員</b>，或寫在各程式自己的分頁裡（包含已連線的<a href="../agents/#custom-acp">自訂 ACP 成員</a>），只給用那個程式的成員。</p>
           </section>
 
           <section id="background-jobs" aria-labelledby="background-jobs-title">

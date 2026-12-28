@@ -237,13 +237,17 @@ import { planWindowsShortcutRepair, resolveWindowsShortcutIcon, shortcutIconSour
 import {
   canAdmitCustomAcp,
   customAcpClientRequestAllowed,
+  customAcpGatewayAllowed,
   customAcpPermissionConfigSafe,
   customAcpPermissionOptionSafe,
   customAcpSandboxRequired,
+  customAcpToolProviderAllowed,
   evaluateCustomAcpVerdict,
   type CustomAcpProbeFacts,
 } from '../src/shared/customAcp';
 import { answerCustomAcpPermission, pickCustomAcpPermissionConfig } from '../src/server/agents/customAcp';
+import { isGatewayFullAccessOnly, isGatewayOverHttp, isGatewaySandboxedMcp } from '../src/server/gateway';
+import { ToolLibrary } from '../src/server/tools';
 import {
   delimitedRecordEmitted,
   delimitedShowsSourceToggle,
@@ -8349,6 +8353,80 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
         },
       ]);
       expect(picked?.value).toBe(perm === 'full' ? 'bypassPermissions' : 'default');
+    }
+
+    // 7. Exhaustive check of `customAcpToolProviderAllowed()` & real `ToolLibrary` against `custom_acp_tool_provider_allowed`.
+    const provKinds: Array<[string, string]> = [
+      ['claude', 'ToolProvBuiltin'],
+      ['acp:my-cli', 'ToolProvCustomAcp'],
+      ['acp:BAD!', 'ToolProvInvalid'],
+      ['unknown-provider', 'ToolProvInvalid'],
+    ];
+    for (const [provider, provTag] of provKinds) {
+      for (const configured of [false, true]) {
+        const configuredIds = configured ? new Set(['my-cli']) : new Set<string>();
+        const tsAllowed = customAcpToolProviderAllowed(provider, configuredIds);
+        const bendAllowed = Boolean(customAcp.custom_acp_tool_provider_allowed!({ $: provTag }, configured));
+        expect(tsAllowed, `${provider} configured=${configured}`).toBe(bendAllowed);
+      }
+    }
+
+    // 8. Exhaustive check of `custom_acp_grant_retained` driven against real `ToolLibrary` + `pruneProvider()`.
+    for (const hadGrant of [false, true]) {
+      for (const stillConfigured of [false, true]) {
+        for (const pruned of [false, true]) {
+          const db = openDatabase(':memory:');
+          try {
+            let activeCustom: Array<`acp:${string}`> = ['acp:my-cli'];
+            const lib = new ToolLibrary(db, undefined, undefined, () => activeCustom);
+            lib.saveServer('srv', {
+              transport: 'http',
+              url: 'https://example.com/mcp',
+              providers: hadGrant ? ['claude', 'acp:my-cli'] : ['claude'],
+            });
+            lib.update({
+              relayTools: { browser: hadGrant ? ['claude', 'acp:my-cli'] : ['claude'] },
+              memory: { 'acp:my-cli': hadGrant ? 'Custom note' : '' },
+            });
+            if (pruned) lib.pruneProvider('acp:my-cli');
+            if (!stillConfigured) activeCustom = [];
+            const agentTools = lib.forAgent({ provider: 'acp:my-cli' });
+            const hasMcp = agentTools.mcpServers.some((s) => s.name === 'srv');
+            const hasRelay = agentTools.relayGroups.includes('browser');
+            const hasCustomMem = Boolean(agentTools.memory?.includes('Custom note'));
+            const bendRetained = Boolean(customAcp.custom_acp_grant_retained!(hadGrant, stillConfigured, pruned));
+            expect(hasMcp, `mcp grant=${hadGrant} cfg=${stillConfigured} pruned=${pruned}`).toBe(bendRetained);
+            expect(hasRelay, `relay grant=${hadGrant} cfg=${stillConfigured} pruned=${pruned}`).toBe(bendRetained);
+            expect(hasCustomMem, `mem grant=${hadGrant} cfg=${stillConfigured} pruned=${pruned}`).toBe(bendRetained);
+            // Also verify re-adding the same slug after pruning never resurrects old grants.
+            if (pruned && !stillConfigured) {
+              activeCustom = ['acp:my-cli'];
+              const afterReadd = lib.forAgent({ provider: 'acp:my-cli' });
+              expect(afterReadd.mcpServers).toEqual([]);
+              expect(afterReadd.relayGroups).toEqual([]);
+              expect(afterReadd.memory).toBeUndefined();
+            }
+          } finally {
+            db.close();
+          }
+        }
+      }
+    }
+
+    // 9. Exhaustive 12-case check of `customAcpGatewayAllowed()` & real `gateway.ts` predicates against `custom_acp_gateway_allowed`.
+    expect(isGatewayOverHttp('acp:my-cli')).toBe(false);
+    expect(isGatewaySandboxedMcp('acp:my-cli')).toBe(true);
+    expect(isGatewayFullAccessOnly('acp:my-cli')).toBe(true);
+    for (const [perm, permTag] of perms) {
+      for (const gwAvail of [false, true]) {
+        for (const granted of [false, true]) {
+          const tsAllowed = customAcpGatewayAllowed(perm, gwAvail, granted);
+          const runtimeAllowed = gwAvail && granted && (perm === 'full' || !isGatewayFullAccessOnly('acp:my-cli'));
+          const bendAllowed = Boolean(customAcp.custom_acp_gateway_allowed!({ $: permTag }, gwAvail, granted));
+          expect(tsAllowed, `${perm} gw=${gwAvail} granted=${granted}`).toBe(bendAllowed);
+          expect(runtimeAllowed, `runtime ${perm} gw=${gwAvail} granted=${granted}`).toBe(bendAllowed);
+        }
+      }
     }
   });
 

@@ -5,12 +5,15 @@ import { zhTW } from '../src/web/locales/zh-TW';
 import {
   defaultOn,
   emptyLibraryText,
+  givenToText,
   hasTool,
   itemsFor,
+  memoryScopeChoices,
   noneForCliText,
   ownSetupText,
   setTool,
   toolItems,
+  toolProviderChoices,
   toolsHintText,
 } from '../src/web/tools';
 
@@ -156,5 +159,66 @@ describe("what a member's Tools say about its CLI's own setup", () => {
     expect(noneForCliText(en, 'claude')).not.toContain('is empty');
     expect(noneForCliText(zhTW, 'claude')).toMatch(/^工具庫裡還沒有給這個 CLI 的項目，只有給其他 CLI 的記憶。Claude Code 也會載入/);
     expect(noneForCliText(zhTW, 'claude')).not.toContain('空的');
+  });
+});
+
+describe('custom ACP providers in tool library UI helpers', () => {
+  const custom = [
+    { id: 'qwen-code', provider: 'acp:qwen-code' as const, name: 'Qwen Code' },
+    { id: 'minimax', provider: 'acp:minimax' as const, name: 'MiniMax CLI' },
+  ];
+
+  it('dynamically appends configured custom ACP CLIs to provider and memory scope choices', () => {
+    expect(toolProviderChoices([])).toEqual(PROVIDERS);
+    expect(toolProviderChoices(custom)).toEqual([...PROVIDERS, 'acp:qwen-code', 'acp:minimax']);
+    expect(memoryScopeChoices(custom)).toEqual(['all', ...PROVIDERS, 'acp:qwen-code', 'acp:minimax']);
+  });
+
+  it('formats givenToText with custom ACP display names and treats all-members strictly against dynamic choices', () => {
+    const choices = toolProviderChoices(custom);
+    // Built-in CLIs alone are no longer "All members" once custom ACP CLIs exist.
+    expect(givenToText(PROVIDERS, en, choices, false, custom)).not.toBe(en.tools.allMembers);
+    expect(givenToText(choices, en, choices, false, custom)).toBe(en.tools.allMembers);
+    expect(givenToText(['claude', 'acp:qwen-code'], en, choices, false, custom)).toBe(en.tools.onlyFor('Claude Code, Qwen Code'));
+    expect(givenToText(['acp:minimax'], zhTW, choices, false, custom)).toBe(zhTW.tools.onlyFor('MiniMax CLI'));
+    expect(givenToText([], en, choices, true, custom)).toBe(en.tools.onDemand);
+    expect(givenToText([], en, choices, false, custom)).toBe(en.tools.offByDefault);
+  });
+
+  it('includes shared memory, custom ACP per-CLI memory, MCP, skills, and relay tools for custom ACP members', () => {
+    const withCustom: ToolLibraryView = {
+      ...lib,
+      mcpServers: [{ ...lib.mcpServers[0]!, providers: ['claude', 'acp:qwen-code'] }],
+      skills: [{ path: '/s/commit', name: 'commit', description: '', providers: ['acp:qwen-code'] }],
+      relayTools: [{ group: 'browser', providers: ['acp:qwen-code'] }],
+      memory: { ...lib.memory, 'acp:qwen-code': 'Custom ACP note.' },
+    };
+    const allItems = toolItems(withCustom);
+    const qwenItems = itemsFor(allItems, 'acp:qwen-code');
+    expect(qwenItems.map((i) => i.key)).toEqual(['mcp:gh1', 'skill:/s/commit', 'memory', 'memory:acp:qwen-code', 'relay:browser']);
+    // Global shared memory defaults on for custom ACP members too.
+    expect(
+      defaultOn(
+        allItems.find((i) => i.key === 'memory')!,
+        'acp:qwen-code',
+      ),
+    ).toBe(true);
+    expect(
+      hasTool(
+        { provider: 'acp:qwen-code' },
+        allItems.find((i) => i.key === 'memory')!,
+      ),
+    ).toBe(true);
+    expect(
+      hasTool(
+        { provider: 'acp:qwen-code' },
+        allItems.find((i) => i.key === 'memory:acp:qwen-code')!,
+      ),
+    ).toBe(true);
+    expect(itemsFor(allItems, 'claude').map((i) => i.key)).not.toContain('memory:acp:qwen-code');
+    expect(itemsFor(allItems, 'acp:minimax').map((i) => i.key)).not.toContain('memory:acp:qwen-code');
+    // Custom ACP display name is used in TeamEditor hint text.
+    expect(ownSetupText(en, 'acp:qwen-code', custom)).toContain('Qwen Code');
+    expect(ownSetupText(zhTW, 'acp:qwen-code', custom)).toContain('Qwen Code');
   });
 });

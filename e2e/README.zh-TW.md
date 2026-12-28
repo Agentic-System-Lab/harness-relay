@@ -88,7 +88,7 @@ Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。�
 | [自動任務](#自動任務) | [`schedule.spec.ts`](specs/schedule.spec.ts) | 13 | [使用者說明 → 自動任務](../docs/user-guide.zh-TW.md#自動任務)、[架構 → 排程](../docs/architecture.zh-TW.md#排程) |
 | [設定](#設定) | [`settings.spec.ts`](specs/settings.spec.ts) | 28 | [使用者說明 → 登入](../docs/user-guide.zh-TW.md#登入)、[實驗室](../docs/user-guide.zh-TW.md#實驗室)、[首席 agent](../docs/user-guide.zh-TW.md#首席成員)、[開源 agent → 模型來源](../docs/open-agents.zh-TW.md#模型來源) |
 | [暫停與恢復成員](#暫停與恢復成員) | [`member-pause.spec.ts`](specs/member-pause.spec.ts) | 2 | [使用者說明 → 暫停與恢復成員](../docs/user-guide.zh-TW.md#暫停與恢復成員)、[架構 → Provider](../docs/architecture.zh-TW.md#provider狀態登入與模型) |
-| [自訂 ACP harness](#自訂-acp-harness) | [`custom-acp.spec.ts`](specs/custom-acp.spec.ts) | 4 | [使用者說明 → 自訂 ACP harness](../docs/user-guide.zh-TW.md#自訂-acp-harness)、[開源 agent → 自訂 ACP harness](../docs/open-agents.zh-TW.md#自訂-acp-harness) |
+| [自訂 ACP harness](#自訂-acp-harness) | [`custom-acp.spec.ts`](specs/custom-acp.spec.ts) | 6 | [使用者說明 → 自訂 ACP harness](../docs/user-guide.zh-TW.md#自訂-acp-harness)、[開源 agent → 自訂 ACP harness](../docs/open-agents.zh-TW.md#自訂-acp-harness) |
 | [本機 Ollama](#本機-ollama) | [`ollama.spec.ts`](specs/ollama.spec.ts) | 2 | [使用者說明 → 模型連線](../docs/user-guide.zh-TW.md#模型連線)、[開源 agent → 模型來源](../docs/open-agents.zh-TW.md#模型來源) |
 | [搜尋設定](#搜尋設定) | [`settings-search.spec.ts`](specs/settings-search.spec.ts) | 4 | [使用者說明 → 搜尋設定](../docs/user-guide.zh-TW.md#搜尋設定) |
 | [安裝 CLI](#安裝-cli) | [`install.spec.ts`](specs/install.spec.ts) | 5 | [使用者說明 → 從設定頁安裝 CLI](../docs/user-guide.zh-TW.md#從設定頁安裝-cli)、[架構 → 從設定頁安裝 CLI](../docs/architecture.zh-TW.md#從設定頁安裝-cli) |
@@ -963,6 +963,8 @@ Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。�
 | 對設計／安全性偏離顯示警告，確認勾選後可新增並於對話中回覆 | 自訂 ACP | 最小化 ACP CLI 觸發設計／安全警告，未勾選確認前停用**仍要新增**；勾選後在 `.provider-list` 中呈現與內建成員一致的 `.provider-card`（`#settings-acp-<slug>`，含色塊、版本、預設模型與思考程度選單、暫停／恢復與「可用的成員」深連結 `#/settings/acp:<slug>`），也能作為 `acp:<slug>` 成員在對話中即時串流回覆。 |
 | 編輯與透過確認對話框移除已連接的自訂 ACP harness | 自訂 ACP | 展開該成員卡片內的 **執行檔與 ACP 連線**，僅改顯示名稱不改指令可直接儲存；移除時開啟確認對話框並自成員卡片移除。 |
 | 320px、390px、768px、1280px 各尺寸裝置零橫向捲動 | 自訂 ACP | 驗證自動檢查表單與已連接的自訂 ACP 成員卡片在 1280px、768px、390px、320px 皆無橫向捲動、窄螢幕觸控目標 ≥ 44px，並驗證深色主題與繁體中文介面。 |
+| 推薦情境工具包、常用 App 與工具庫動態包含自訂 ACP 成員，跨尺寸零溢位且移除時即時清除 | 自訂 ACP | 接上兩個自訂 ACP 成員（短名稱與長名稱），在推薦情境工具包以常駐與按需模式套用技能並直接切換成員授權、在常用 App（瀏覽器、郵件）啟用自訂 ACP 成員並驗證未登入與已登入 Notion 的 `.app-chat-access`、驗證工具庫 MCP 伺服器（`Only Qwen Code`）、Skills 與各程式記憶分頁、驗證 1280px／768px／390px／320px 在英文淺色與繁中深色皆零橫向捲動與長標籤換行，並移除自訂 ACP 成員確認各處無需重整即即時清除。 |
+| 觸控裝置 `.provider-picks` 按鈕符合 44px 觸控高度且零溢位 | 自訂 ACP | 於觸控模擬（`hasTouch: true`、375×812）下驗證自訂 ACP 成員的 `.provider-picks button` 高度 ≥ 44px 且無橫向捲動。 |
 
 ## 本機 Ollama
 

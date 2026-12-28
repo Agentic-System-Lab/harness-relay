@@ -7445,6 +7445,52 @@ def Laws.custom_acp_edit_never_auto_perm_config():
 def Laws.custom_acp_full_allows_bypass_perm_config():
   {==}
 
+def Laws.custom_acp_tool_builtin_always_allowed(c):
+  {==}
+
+def Laws.custom_acp_tool_configured_allowed():
+  {==}
+
+def Laws.custom_acp_tool_unconfigured_never_allowed():
+  {==}
+
+def Laws.custom_acp_tool_invalid_never_allowed(c):
+  {==}
+
+def Laws.custom_acp_deleted_never_retains_grants(g, c):
+  match g c:
+    case True{} True{}:
+      {==}
+    case True{} False{}:
+      {==}
+    case False{} _:
+      {==}
+
+def Laws.custom_acp_unconfigured_never_retains_grants(g, p):
+  match g:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.custom_acp_gateway_never_readonly(gw, gr):
+  {==}
+
+def Laws.custom_acp_gateway_never_edit(gw, gr):
+  {==}
+
+def Laws.custom_acp_gateway_full_requires_both():
+  {==}
+
+def Laws.custom_acp_gateway_unavailable_never_granted(perm, gr):
+  match perm:
+    case CustomAcp.PermFull{}:
+      {==}
+    case CustomAcp.PermReadOnly{}:
+      {==}
+    case CustomAcp.PermEdit{}:
+      {==}
+
 def Laws.delimited_editing_always_wins(d, tx, em, p, s):
   {==}
 

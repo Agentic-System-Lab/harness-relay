@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, realpathSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { isAbsolute, parse, relative, resolve, sep } from 'node:path';
 import { randomUUID } from 'node:crypto';
-import { validateCustomAcpInput } from '../shared/customAcp';
+import { allToolProviders, validateCustomAcpInput } from '../shared/customAcp';
 import { recommendedToolById } from '../shared/recommendedTools';
 import { reservedMcpName } from './gateway';
 import { isLoopbackEmbeddingUrl } from './memoryEmbeddings';
@@ -48,6 +48,7 @@ import {
   type CustomAcpAuthMode,
   type CustomAcpCreateRequest,
   type CustomAcpProbeRequest,
+  type CustomAcpProvider,
   type CustomAcpUpdateRequest,
   SCHEDULE_KINDS,
   SCHEDULE_LIMITS,
@@ -788,14 +789,40 @@ function validAgentLimits(provider: Provider, input: unknown, name: string): Pic
  * offers them).
  */
 const TOOL_KEY_RE = new RegExp(
-  `^(memory|memory:(${PROVIDERS.join('|')})|mcp:[A-Za-z0-9_-]{1,40}|skill:[^\\0]{1,4000}|relay:(${RELAY_TOOL_GROUPS.join('|')}))$`,
+  `^(memory|memory:(${PROVIDERS.join('|')}|acp:[a-z0-9](?:[a-z0-9-]{0,38}[a-z0-9])?)|mcp:[A-Za-z0-9_-]{1,40}|skill:[^\\0]{1,4000}|relay:(${RELAY_TOOL_GROUPS.join('|')}))$`,
 );
 
-/** The CLIs a library item is on for by default; absent = all of them. */
-function validProviders(input: unknown, field: string): BuiltinProvider[] {
-  if (input === undefined || input === null) return [...PROVIDERS];
-  if (!Array.isArray(input) || input.some((p) => typeof p !== 'string' || !isBuiltinProvider(p))) bad(t().invalidField(field));
-  return PROVIDERS.filter((p) => input.includes(p));
+/** The CLIs a library item is on for by default; absent = all built-in + configured custom ACP CLIs. */
+function validProviders(input: unknown, field: string, customProviders: readonly CustomAcpProvider[] = []): Provider[] {
+  if (input === undefined || input === null) return allToolProviders(customProviders);
+  if (
+    !Array.isArray(input) ||
+    input.length > PROVIDERS.length + CUSTOM_ACP_LIMITS.maxHarnesses ||
+    input.some((p) => typeof p !== 'string' || (!isBuiltinProvider(p) && !isCustomAcpProvider(p)))
+  ) {
+    bad(t().invalidField(field));
+  }
+  const seen = new Set<Provider>();
+  const out: Provider[] = [];
+  for (const p of PROVIDERS) {
+    if (input.includes(p)) {
+      seen.add(p);
+      out.push(p);
+    }
+  }
+  for (const p of customProviders) {
+    if (input.includes(p) && !seen.has(p)) {
+      seen.add(p);
+      out.push(p);
+    }
+  }
+  for (const p of input as Provider[]) {
+    if (isCustomAcpProvider(p) && !seen.has(p)) {
+      seen.add(p);
+      out.push(p);
+    }
+  }
+  return out;
 }
 
 /** An agent's tool exceptions: tool key -> boolean; anything else is dropped. */
@@ -828,7 +855,11 @@ function validVars(input: unknown, field: string): { name: string; value?: strin
 }
 
 /** The server's name (from the URL) and its settings. */
-export function validateMcpServer(nameInput: unknown, input: unknown): { name: string; update: McpServerUpdate } {
+export function validateMcpServer(
+  nameInput: unknown,
+  input: unknown,
+  customProviders: readonly CustomAcpProvider[] = [],
+): { name: string; update: McpServerUpdate } {
   const name = String(nameInput ?? '').trim();
   if (!MCP_NAME_RE.test(name)) bad(t().badMcpName(name));
   // The gateway's own name, or one its tools' names start with (`relay_…`, as OpenCode joins a server's
@@ -836,7 +867,7 @@ export function validateMcpServer(nameInput: unknown, input: unknown): { name: s
   if (reservedMcpName(name)) bad(t().mcpNameReserved(name));
   const b = (input ?? {}) as Partial<Record<keyof McpServerUpdate, unknown>>;
   const transport = b.transport === 'http' ? 'http' : b.transport === 'stdio' ? 'stdio' : bad(t().invalidField('transport'));
-  const providers = validProviders(b.providers, 'providers');
+  const providers = validProviders(b.providers, 'providers', customProviders);
   const update: McpServerUpdate = {
     transport,
     providers,
@@ -1023,14 +1054,15 @@ export function validateMemoryNoteUpdate(input: unknown): MemoryNoteUpdate {
   return out;
 }
 
-export function validateToolLibraryUpdate(input: unknown): ToolLibraryUpdate {
+export function validateToolLibraryUpdate(input: unknown, customProviders: readonly CustomAcpProvider[] = []): ToolLibraryUpdate {
   const b = (input ?? {}) as Partial<Record<keyof ToolLibraryUpdate, unknown>>;
   const out: ToolLibraryUpdate = {};
   if (b.memory !== undefined) {
     if (!b.memory || typeof b.memory !== 'object' || Array.isArray(b.memory)) bad(t().invalidField('memory'));
     const memory: Partial<Record<MemoryScope, string>> = {};
     for (const [scope, text] of Object.entries(b.memory)) {
-      if (!MEMORY_SCOPES.includes(scope as MemoryScope) || typeof text !== 'string') bad(t().invalidField('memory'));
+      const validScope = scope === 'all' || isBuiltinProvider(scope) || isCustomAcpProvider(scope);
+      if (!validScope || typeof text !== 'string') bad(t().invalidField('memory'));
       if (text.length > TOOL_LIMITS.maxMemoryChars) bad(t().memoryTooLong(TOOL_LIMITS.maxMemoryChars));
       memory[scope as MemoryScope] = text;
     }
@@ -1042,7 +1074,7 @@ export function validateToolLibraryUpdate(input: unknown): ToolLibraryUpdate {
       const s = (raw ?? {}) as { path?: unknown; providers?: unknown; onDemand?: unknown };
       const path = String(s.path ?? '').trim();
       if (!path || path.length > 4000 || path.includes('\0')) bad(t().invalidField('skills'));
-      const providers = validProviders(s.providers, 'providers');
+      const providers = validProviders(s.providers, 'providers', customProviders);
       return { path: expandPath(path), providers, ...(s.onDemand === true && !providers.length ? { onDemand: true } : {}) };
     });
   }
@@ -1051,7 +1083,7 @@ export function validateToolLibraryUpdate(input: unknown): ToolLibraryUpdate {
     const groups: Partial<Record<RelayToolGroup, Provider[]>> = {};
     for (const [group, providers] of Object.entries(b.relayTools)) {
       if (!(RELAY_TOOL_GROUPS as readonly string[]).includes(group) || !Array.isArray(providers)) bad(t().invalidField('relayTools'));
-      groups[group as RelayToolGroup] = validProviders(providers, 'relayTools');
+      groups[group as RelayToolGroup] = validProviders(providers, 'relayTools', customProviders);
     }
     out.relayTools = groups;
   }
@@ -1088,7 +1120,10 @@ export function validateToolLibraryUpdate(input: unknown): ToolLibraryUpdate {
   return out;
 }
 
-export function validateRecommendationApply(input: unknown): RecommendationApplyRequest {
+export function validateRecommendationApply(
+  input: unknown,
+  customProviders: readonly CustomAcpProvider[] = [],
+): RecommendationApplyRequest {
   const b = (input ?? {}) as Record<string, unknown>;
   if (!b || typeof b !== 'object' || Array.isArray(b)) bad(t().invalidField('itemIds'));
   if (!Array.isArray(b.itemIds) || !b.itemIds.length || b.itemIds.length > 50) bad(t().invalidField('itemIds'));
@@ -1099,7 +1134,7 @@ export function validateRecommendationApply(input: unknown): RecommendationApply
   }
   const mode =
     b.mode === 'always' ? 'always' : b.mode === 'on-demand' || b.mode === undefined ? 'on-demand' : bad(t().invalidField('mode'));
-  const providers = b.providers !== undefined ? validProviders(b.providers, 'providers') : undefined;
+  const providers = b.providers !== undefined ? validProviders(b.providers, 'providers', customProviders) : undefined;
   return { itemIds, mode, ...(providers ? { providers } : {}) };
 }
 
@@ -1428,7 +1463,12 @@ function validSkillRequest(v: unknown): SkillRequest {
   if (typeof s.name !== 'string' || !s.name.trim() || s.name.length > SKILL_MENU_LIMITS.name) bad(t().skillUnavailable);
   if (s.source !== 'builtin' && s.source !== 'library' && s.source !== 'cli') bad(t().skillUnavailable);
   if (s.agentId !== undefined && (typeof s.agentId !== 'string' || !s.agentId)) bad(t().skillUnavailable);
-  if (s.provider !== undefined && !(PROVIDERS as readonly unknown[]).includes(s.provider)) bad(t().skillUnavailable);
+  if (
+    s.provider !== undefined &&
+    (typeof s.provider !== 'string' || (!isBuiltinProvider(s.provider) && !isCustomAcpProvider(s.provider)))
+  ) {
+    bad(t().skillUnavailable);
+  }
   if ((s.agentId === undefined) === (s.provider === undefined)) bad(t().skillUnavailable);
   return {
     name: s.name as string,

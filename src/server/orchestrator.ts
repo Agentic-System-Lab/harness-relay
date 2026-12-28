@@ -266,9 +266,9 @@ import { withSubModelTokens, type SubModelTokens } from './runCode';
 import { emptyStateFolder, removeConversationState } from './agents/open';
 import { stateKeys, type ApprovalRequest, type RunOptions, type SteerTurn } from './agents/types';
 import {
-  GATEWAY_FULL_ACCESS_ONLY,
-  GATEWAY_OVER_HTTP,
-  GATEWAY_SANDBOXED_MCP,
+  isGatewayFullAccessOnly,
+  isGatewayOverHttp,
+  isGatewaySandboxedMcp,
   gatewayToolNamed,
   reservedMcpName,
   type GatewayJobs,
@@ -17178,7 +17178,7 @@ export class Orchestrator {
         ...(this.memory.config.enabled ? (['memory'] as const) : []),
       ];
       const relay =
-        this.gateway && this.outbox && groups.length && (full || !GATEWAY_FULL_ACCESS_ONLY.includes(agent.provider))
+        this.gateway && this.outbox && groups.length && (full || !isGatewayFullAccessOnly(agent.provider))
           ? this.gateway.grant(
               {
                 convId: conv.id,
@@ -17220,7 +17220,7 @@ export class Orchestrator {
                 signal: turnSignal,
               },
               groups,
-              { http: GATEWAY_OVER_HTTP.includes(agent.provider), fallback: full || !GATEWAY_SANDBOXED_MCP.includes(agent.provider) },
+              { http: isGatewayOverHttp(agent.provider), fallback: full || !isGatewaySandboxedMcp(agent.provider) },
             )
           : undefined;
       let inputs: ReturnType<typeof projectInputs>;
