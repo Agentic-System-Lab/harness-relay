@@ -1798,6 +1798,55 @@ describe('task groups API', () => {
     expect(removed.task?.extraRoots).toEqual([realB]);
     expect(store.get(chat.id)?.settings.extraCwds).toEqual([realB]);
 
+    // Combined 404 CWD_MISSING reports both missing root and missing extraRoots without touching disk;
+    // invalid extraRoots with createRoot: true never creates root on disk.
+    const missingGroup = await json<ConversationGroup>(await send('POST', '/api/groups', { name: 'MissingBoth' }));
+    const missingPrimary = join(root, 'mf-missing-primary');
+    const missingExtra = join(root, 'mf-missing-extra');
+    const missingRes = await json<{ code?: string; paths?: string[] }>(
+      await send('PUT', `/api/groups/${missingGroup.id}/task`, {
+        task: true,
+        goal: 'Missing folders check',
+        root: missingPrimary,
+        extraRoots: [missingExtra],
+      }),
+      404,
+    );
+    expect(missingRes.code).toBe('cwd-missing');
+    expect(missingRes.paths).toEqual([missingPrimary, missingExtra]);
+    expect(existsSync(missingPrimary)).toBe(false);
+    expect(existsSync(missingExtra)).toBe(false);
+
+    // Invalid nested extraRoots with createRoot: true must fail BEFORE creating missingPrimary on disk.
+    await json(
+      await send('PUT', `/api/groups/${missingGroup.id}/task`, {
+        task: true,
+        goal: 'Nested check',
+        root: missingPrimary,
+        extraRoots: [join(missingPrimary, 'sub')],
+        createRoot: true,
+      }),
+      400,
+    );
+    expect(existsSync(missingPrimary)).toBe(false);
+
+    // Busy project refuses extraRoots update with 409 BEFORE creating a newly requested missing extra folder on disk.
+    const busyExtra = join(root, 'mf-busy-extra');
+    const busySpy = vi.spyOn(orchestrator, 'isProjectFoldersBusy').mockReturnValue(true);
+    try {
+      await json(
+        await send('PUT', `/api/groups/${group.id}/task`, {
+          task: true,
+          extraRoots: [extraB, busyExtra],
+          createRoot: true,
+        }),
+        409,
+      );
+      expect(existsSync(busyExtra)).toBe(false);
+    } finally {
+      busySpy.mockRestore();
+    }
+
     // Demoting to plain group preserves keptRoot and keptExtraRoots; extraRoots refused on task: false.
     await json(await send('PUT', `/api/groups/${group.id}/task`, { task: false, extraRoots: [] }), 400);
     const plain = await json<ConversationGroup>(await send('PUT', `/api/groups/${group.id}/task`, { task: false }));

@@ -2222,24 +2222,67 @@ describe('sharing a chat’s team worktree with its project', () => {
     expect(readFileSync(join(bobWebWt, 'page.ts'), 'utf8')).toContain('home');
     expect(readFileSync(join(bobApiWt, 'route.ts'), 'utf8')).toContain('/home');
 
-    // All-or-nothing atomicity: if extra root holds a secret while primary root is clean, NEITHER folder is modified.
+    // Second share from Alice across both folders, then Bob's next turn invokes bringProjectIn() on his existing worktrees.
     const aliceWebWt = teamWorktree(alice.id, realPrimary)!.path;
     const aliceApiWt = teamWorktree(alice.id, realExtra)!.path;
+    writeFileSync(join(aliceWebWt, 'page.ts'), 'export const page = "v2";\n');
+    writeFileSync(join(aliceApiWt, 'route.ts'), 'export const route = "/v2";\n');
+    const sharedV2 = await orchestrator.shareWork(alice.id, 'Update both to v2');
+    expect(sharedV2).toMatchObject({ status: 'shared' });
+    await orchestrator.send(bob.id, '@Bob pull v2');
+    await finish(bob.id);
+    expect(readFileSync(join(bobWebWt, 'page.ts'), 'utf8')).toContain('v2');
+    expect(readFileSync(join(bobApiWt, 'route.ts'), 'utf8')).toContain('/v2');
+
+    // Conflict in extra root refuses atomically without touching primary root.
+    writeFileSync(join(bobWebWt, 'solo-primary.ts'), 'export const primaryOnly = 1;\n');
+    writeFileSync(join(bobApiWt, 'route.ts'), 'export const route = "/bob-conflict";\n');
+    writeFileSync(join(realExtra, 'route.ts'), 'export const route = "/external-change";\n');
+    const conflict = await orchestrator.shareWork(bob.id, 'Conflicting extra root share');
+    expect(conflict).toMatchObject({ status: 'refused', reason: 'conflict' });
+    expect(existsSync(join(realPrimary, 'solo-primary.ts'))).toBe(false);
+    expect(readFileSync(join(realExtra, 'route.ts'), 'utf8')).toContain('/external-change');
+
+    // Move an existing plain chat into the multi-folder project: syncs both cwd and extraCwds.
+    const outsiderDir = join(project, 'mf-outsider');
+    mkdirSync(outsiderDir, { recursive: true });
+    writeFileSync(join(outsiderDir, 'notes.txt'), 'outsider notes\n');
+    const outsider = conversation({ mode: 'relay', permission: 'edit', cwd: outsiderDir });
+    await orchestrator.moveFamilyToProject(outsider.id, g, realPrimary, [realExtra]);
+    expect(store.get(outsider.id)?.settings.cwd).toBe(realPrimary);
+    expect(store.get(outsider.id)?.settings.extraCwds).toEqual([realExtra]);
+
+    // Give outsider an unshared edit ONLY in realExtra (primary root clean), then verify removing realExtra clears task_unshared.
+    const outsiderShareRes = await orchestrator.shareWork(outsider.id, 'Share imported outsider notes');
+    expect(outsiderShareRes).toMatchObject({ status: 'shared' });
+    fake.during = (_name, _cwd, addDirs) => {
+      if (addDirs?.[0]) writeFileSync(join(addDirs[0], 'extra-only-draft.txt'), 'draft\n');
+    };
+    fake.reply = () => 'Wrote draft in extra folder only.';
+    await orchestrator.send(outsider.id, '@Alice draft in extra');
+    await finish(outsider.id);
+    fake.during = undefined;
+    fake.reply = undefined;
+    expect(store.taskUnshared(outsider.id)).toBe(true);
+
+    // All-or-nothing atomicity: if extra root holds a secret while primary root is clean, NEITHER folder is modified.
     writeFileSync(join(aliceWebWt, 'clean.ts'), 'export const ok = true;\n');
+    writeFileSync(join(aliceApiWt, 'shared-extra.txt'), 'copied-to-branch\n');
     writeFileSync(join(aliceApiWt, 'leaked.pem'), '-----BEGIN PRIVATE KEY-----\nabc\n-----END PRIVATE KEY-----\n');
     const refused = await orchestrator.shareWork(alice.id, 'Attempt with secret in extra');
     expect(refused).toMatchObject({ status: 'refused', reason: 'secret' });
     expect(existsSync(join(realPrimary, 'clean.ts'))).toBe(false);
     expect(existsSync(join(realExtra, 'leaked.pem'))).toBe(false);
 
-    // Branching Alice copies worktrees for ALL project roots.
+    // Branching Alice copies worktrees (including non-secret files) for ALL project roots.
     const branch = await orchestrator.branch(alice.id, store.get(alice.id)!.messages.at(-1)!.id, 'child');
     expect(branch.settings.cwd).toBe(realPrimary);
     expect(branch.settings.extraCwds).toEqual([realExtra]);
     expect(readFileSync(join(teamWorktree(branch.id, realPrimary)!.path, 'clean.ts'), 'utf8')).toContain('ok = true');
+    expect(readFileSync(join(teamWorktree(branch.id, realExtra)!.path, 'shared-extra.txt'), 'utf8')).toContain('copied-to-branch');
 
-    // Removing extra root while Alice has unshared changes in mf-api refuses with 409 (project-extra-root-unshared),
-    // leaving extraRoots and worktrees intact, and succeeds once confirmed.
+    // Removing extra root while chats have unshared changes in mf-api refuses with 409 (project-extra-root-unshared),
+    // leaving extraRoots and worktrees intact, and succeeds once confirmed (clearing outsider's task_unshared).
     await expect(orchestrator.updateProjectExtraRoots(g, [], { confirmRemove: false })).rejects.toMatchObject({
       status: 409,
       code: 'project-extra-root-unshared',
@@ -2251,6 +2294,8 @@ describe('sharing a chat’s team worktree with its project', () => {
     expect(store.getGroup(g)?.task?.extraRoots).toBeUndefined();
     expect(store.get(alice.id)?.settings.extraCwds).toBeUndefined();
     expect(store.get(bob.id)?.settings.extraCwds).toBeUndefined();
+    expect(store.get(outsider.id)?.settings.extraCwds).toBeUndefined();
+    expect(store.taskUnshared(outsider.id)).toBe(false);
     expect(existsSync(aliceApiWt)).toBe(false);
   });
 });

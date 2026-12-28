@@ -24,6 +24,7 @@ import { HttpError } from './errors';
 import { t } from './i18n';
 import type { FileChange } from '../shared/types';
 import { redactKeyFormats } from './redact';
+import { realPath } from './protect';
 import { costOf, coverAll, coverPaths, protectedPathsMax, scanTree, scanTreeSync, type ScanJudge, type TreeScan } from './treeScan';
 import { foldCase } from './validate';
 import { DEFAULT_EXCLUDES, addedLinesIn, ensureRepo, filteredSnapshot, projectGitPaths, snapshot, unignoredFiles } from './workspace';
@@ -130,13 +131,7 @@ export function projectRootLabels(roots: readonly string[]): Map<string, string>
  * the other (resolving symlinks when present and folding case on macOS/Windows), or `undefined` when disjoint.
  */
 export function projectFolderNesting(dirs: readonly string[]): [string, string] | undefined {
-  const norm = dirs.map((d) => {
-    try {
-      return foldCase(realpathSync(d));
-    } catch {
-      return foldCase(resolve(d));
-    }
-  });
+  const norm = dirs.map((d) => foldCase(realPath(d)));
   for (let i = 0; i < norm.length; i++) {
     for (let j = i + 1; j < norm.length; j++) {
       if (within(norm[i]!, norm[j]!) || within(norm[j]!, norm[i]!)) return [dirs[i]!, dirs[j]!];

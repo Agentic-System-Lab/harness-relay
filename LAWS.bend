@@ -758,6 +758,9 @@ law project_chat_extra_cwds_refused:
   for changed: Bool
   {Proj.can_change_project_cwd(True{}, changed, True{}) == False{} : Bool}
 
+law project_chat_cwd_unchanged_allowed:
+  {Proj.can_change_project_cwd(True{}, False{}, False{}) == True{} : Bool}
+
 law secret_segment_detected_anywhere:
   for pre: List<&2, Proj.PathSeg>
   for post: List<&2, Proj.PathSeg>

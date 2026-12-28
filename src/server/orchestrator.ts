@@ -2472,6 +2472,7 @@ export class Orchestrator {
       unavailable: (id) => {
         if (this.closing) return new HttpError(503, t().shuttingDown);
         if (this.deletingProjects.has(id)) return new HttpError(409, t().projectPlanChanged);
+        if (this.updatingProjectFolders.has(id)) return new HttpError(409, t().projectFoldersBusy);
         return undefined;
       },
       clarificationPending: (id) => this.projectClarificationPending(id),
@@ -6084,6 +6085,10 @@ export class Orchestrator {
    * leaves the database group, prior project metadata, and every chat's settings untouched.
    */
   async moveFamilyToProject(convId: string, groupId: string | null, root?: string, extraRoots: readonly string[] = []): Promise<void> {
+    const fromGroup = this.store.groupOf(convId);
+    if ((groupId && this.updatingProjectFolders.has(groupId)) || (fromGroup && this.updatingProjectFolders.has(fromGroup))) {
+      throw new HttpError(409, t().projectFoldersBusy);
+    }
     const family = this.store.family(convId);
     this.checkFamilyMove(family);
     if (!root) {
@@ -6108,6 +6113,10 @@ export class Orchestrator {
       for (const id of moving) {
         const conv = this.store.get(id);
         if (conv) prepared.push(await this.prepareProjectImport(conv, root, conv.settings.cwd));
+      }
+      const curFromGroup = this.store.groupOf(convId);
+      if ((groupId && this.updatingProjectFolders.has(groupId)) || (curFromGroup && this.updatingProjectFolders.has(curFromGroup))) {
+        throw new HttpError(409, t().projectFoldersBusy);
       }
       if (moving.some((id) => this.isRunning(id) || this.deleting.has(id) || !this.store.get(id))) {
         throw new HttpError(409, t().projectBusyMove);
@@ -6173,9 +6182,20 @@ export class Orchestrator {
     return moves;
   }
 
+  /** Whether a project-level extra-folder update is currently in progress for `groupId`. */
+  isUpdatingProjectFolders(groupId: string): boolean {
+    return this.updatingProjectFolders.has(groupId);
+  }
+
   /** Whether any thread or lifecycle operation in `groupId` currently blocks modifying project folders. */
   isProjectFoldersBusy(groupId: string): boolean {
-    if (this.deletingProjects.has(groupId) || this.startingPlans.has(groupId) || this.adjustments.active(groupId)) return true;
+    if (
+      this.updatingProjectFolders.has(groupId) ||
+      this.deletingProjects.has(groupId) ||
+      this.startingPlans.has(groupId) ||
+      this.adjustments.active(groupId)
+    )
+      return true;
     const threadIds = this.store.taskThreads(groupId).map((th) => th.id);
     return (
       threadIds.some(
@@ -6190,18 +6210,76 @@ export class Orchestrator {
     );
   }
 
+  /** Finds unshared worktree edits across `removedRoots` for `affectedChats`. */
+  private async findUnsharedRemovedExtraRoots(
+    root: string,
+    currentExtra: readonly string[],
+    removedRoots: readonly string[],
+    affectedChats: readonly Conversation[],
+  ): Promise<string[]> {
+    if (!removedRoots.length) return [];
+    const labels = projectRootLabels([root, ...currentExtra]);
+    const unsharedHits: string[] = [];
+    for (const conv of affectedChats) {
+      for (const removed of removedRoots) {
+        const wts = Object.values(conv.worktrees ?? {})
+          .flat()
+          .filter((w) => sameFolder(w.root, removed));
+        for (const wt of wts) {
+          if (wt.needsReset || !existsSync(wt.path)) continue;
+          const dirty = await worktreeChanged(wt.root, wt.path, wt.branch, wt.base).catch(() => true);
+          if (dirty) {
+            unsharedHits.push(`${conv.title} (${labels.get(removed) ?? basename(removed)})`);
+            break;
+          }
+        }
+      }
+    }
+    return [...new Set(unsharedHits)];
+  }
+
+  /**
+   * Read-only pre-check used before creating any newly added directories on disk: throws
+   * `409 project-extra-root-unshared` if removing an extra folder would discard unshared worktree edits.
+   */
+  async checkRemovedExtraRootsUnshared(groupId: string, nextExtraRoots: readonly string[]): Promise<void> {
+    const group = this.store.getGroup(groupId);
+    const root = group?.task?.root;
+    if (!group?.task || !root) return;
+    const currentExtra = group.task.extraRoots ?? [];
+    const removedRoots = currentExtra.filter((r) => !nextExtraRoots.some((n) => sameFolder(n, r)));
+    if (!removedRoots.length) return;
+    const affectedChats: Conversation[] = [];
+    for (const th of this.store.taskThreads(groupId)) {
+      const conv = this.store.get(th.id);
+      if (conv && projectFolderOf(this.store, conv) !== undefined) affectedChats.push(conv);
+    }
+    const unsharedHits = await this.findUnsharedRemovedExtraRoots(root, currentExtra, removedRoots, affectedChats);
+    if (
+      !canUpdateProjectExtraRoots({
+        hasRoot: true,
+        isProject: true,
+        anyThreadBusy: false,
+        anyUnsharedRemoved: unsharedHits.length > 0,
+        userConfirmedRemove: false,
+      })
+    ) {
+      throw new HttpError(409, t().projectExtraRootUnshared(unsharedHits.join(', ')), PROJECT_EXTRA_ROOT_UNSHARED);
+    }
+  }
+
   /**
    * Updates a project's extra folders (`task_extra_roots`) after creation and syncs every project chat's `extraCwds`
-   * atomically. Refuses (409) while any project thread is running, busy, sharing, checking, opening, or reserved, or
-   * while removing an extra folder would discard unshared worktree changes without explicit confirmation
-   * (`confirmRemove: true`).
+   * atomically. Refuses (409) while any project thread is running, busy, sharing, checking, opening, or reserved,
+   * while another folder update is active on `groupId`, or while removing an extra folder would discard unshared
+   * worktree changes without explicit confirmation (`confirmRemove: true`).
    */
   async updateProjectExtraRoots(groupId: string, nextExtraRoots: readonly string[], opts: { confirmRemove?: boolean } = {}): Promise<void> {
     const group = this.store.getGroup(groupId);
     const root = group?.task?.root;
     const isProject = Boolean(group?.task);
     if (!isProject || !root) throw new HttpError(400, t().projectExtraRootsRequireRoot);
-    const threadIds = this.store.taskThreads(groupId).map((th) => th.id);
+    if (this.updatingProjectFolders.has(groupId)) throw new HttpError(409, t().projectFoldersBusy);
     const anyThreadBusy = this.isProjectFoldersBusy(groupId);
     if (
       !canUpdateProjectExtraRoots({
@@ -6214,28 +6292,38 @@ export class Orchestrator {
     ) {
       throw new HttpError(409, t().projectFoldersBusy);
     }
-    const releases = threadIds.map((id) => this.reserve(id));
+    // Project-level lock covers the entire reserve + async git inspection + atomic commit window so concurrent
+    // extra-root updates, new chats, moves, branches, plan starts, and deletions cannot interleave.
+    this.updatingProjectFolders.add(groupId);
     const toRemoveOnDisk: AgentWorktree[] = [];
     const updatedConvs: Conversation[] = [];
     const clearedUnsharedConvs: Conversation[] = [];
+    let releases: (() => void)[] = [];
     try {
-      // Re-check after reserving every thread so no concurrent run, share, or project lifecycle transition raced in.
-      const latest = this.store.getGroup(groupId);
-      if (!latest?.task?.root || latest.task.root !== root) throw new HttpError(400, t().projectExtraRootsRequireRoot);
-      const latestThreadIds = this.store.taskThreads(groupId).map((th) => th.id);
-      const stillBusy =
-        this.deletingProjects.has(groupId) ||
-        this.startingPlans.has(groupId) ||
-        this.adjustments.active(groupId) ||
-        latestThreadIds.some((id) => !threadIds.includes(id)) ||
-        threadIds.some((id) => this.isRunning(id) || this.checking.has(id) || this.opening.has(id) || this.deleting.has(id)) ||
-        [...this.sharing].some((s) => s.groupId === groupId || threadIds.includes(s.convId));
-      if (stillBusy) throw new HttpError(409, t().projectFoldersBusy);
+      const threadIds = this.store.taskThreads(groupId).map((th) => th.id);
+      releases = threadIds.map((id) => this.reserve(id));
+      const checkStillIdle = () => {
+        const latest = this.store.getGroup(groupId);
+        if (!latest?.task?.root || latest.task.root !== root) throw new HttpError(400, t().projectExtraRootsRequireRoot);
+        const latestThreadIds = this.store.taskThreads(groupId).map((th) => th.id);
+        const stillBusy =
+          this.deletingProjects.has(groupId) ||
+          this.startingPlans.has(groupId) ||
+          this.adjustments.active(groupId) ||
+          latestThreadIds.some((id) => !threadIds.includes(id)) ||
+          threadIds.some(
+            (id) =>
+              this.isRunning(id) || this.checking.has(id) || this.opening.has(id) || this.deleting.has(id) || this.folderHolds.has(id),
+          ) ||
+          [...this.sharing].some((s) => s.groupId === groupId || threadIds.includes(s.convId));
+        if (stillBusy) throw new HttpError(409, t().projectFoldersBusy);
+        return latest;
+      };
 
-      const currentExtra = latest.task.extraRoots ?? [];
+      const latest = checkStillIdle();
+      const currentExtra = latest.task!.extraRoots ?? [];
       const removedRoots = currentExtra.filter((r) => !nextExtraRoots.some((n) => sameFolder(n, r)));
       const remainingRoots = [root, ...nextExtraRoots];
-      const labels = projectRootLabels([root, ...currentExtra]);
       const affectedChats: Conversation[] = [];
       for (const id of threadIds) {
         const conv = this.store.get(id);
@@ -6243,24 +6331,7 @@ export class Orchestrator {
       }
 
       // Check for unshared worktree changes in any folder being removed.
-      const unsharedHits: string[] = [];
-      if (removedRoots.length) {
-        for (const conv of affectedChats) {
-          for (const removed of removedRoots) {
-            const wts = Object.values(conv.worktrees ?? {})
-              .flat()
-              .filter((w) => sameFolder(w.root, removed));
-            for (const wt of wts) {
-              if (wt.needsReset || !existsSync(wt.path)) continue;
-              const dirty = await worktreeChanged(wt.root, wt.path, wt.branch, wt.base).catch(() => true);
-              if (dirty) {
-                unsharedHits.push(`${conv.title} (${labels.get(removed) ?? basename(removed)})`);
-                break;
-              }
-            }
-          }
-        }
-      }
+      const unsharedHits = await this.findUnsharedRemovedExtraRoots(root, currentExtra, removedRoots, affectedChats);
       if (
         !canUpdateProjectExtraRoots({
           hasRoot: true,
@@ -6270,7 +6341,7 @@ export class Orchestrator {
           userConfirmedRemove: Boolean(opts.confirmRemove),
         })
       ) {
-        throw new HttpError(409, t().projectExtraRootUnshared([...new Set(unsharedHits)].join(', ')), PROJECT_EXTRA_ROOT_UNSHARED);
+        throw new HttpError(409, t().projectExtraRootUnshared(unsharedHits.join(', ')), PROJECT_EXTRA_ROOT_UNSHARED);
       }
 
       // Compute updated unshared flags and collect disk worktrees to clean up after commit.
@@ -6304,9 +6375,12 @@ export class Orchestrator {
         updatedConvs.push(conv);
       }
 
+      // Final synchronous re-check right after all async git probes and right before the atomic DB commit.
+      checkStillIdle();
       this.store.updateProjectExtraRoots(groupId, nextExtraRoots, chatUpdates);
     } finally {
       for (const release of releases) release();
+      this.updatingProjectFolders.delete(groupId);
     }
 
     for (const wt of toRemoveOnDisk) {
@@ -6999,11 +7073,14 @@ export class Orchestrator {
   private planning = new Map<string, AbortController>();
   private startingPlans = new Map<string, Promise<string[]>>();
   private deletingProjects = new Set<string>();
+  /** Projects currently applying an atomic extra-folder update (`updateProjectExtraRoots()`). */
+  private updatingProjectFolders = new Set<string>();
   /** The chats whose first message, kept while the tasks they depend on were unfinished, is being sent (`sendOpening()`). */
   private opening = new Set<string>();
 
   /** Called synchronously before demotion or deletion can clear project state. */
   prepareProjectRemoval(id: string): void {
+    if (this.updatingProjectFolders.has(id)) throw new HttpError(409, t().projectFoldersBusy);
     if ([...this.sharing].some((share) => share.groupId === id)) throw new HttpError(409, t().projectSharing);
     if (this.adjustments.active(id)) throw new HttpError(409, t().projectPlanStarting);
     this.dropProjectPlan(id);
@@ -7057,6 +7134,7 @@ export class Orchestrator {
     resumeOpts?: { version: string; resumes: number; lang?: Lang },
   ): void {
     if (this.closing) throw new HttpError(503, t().shuttingDown);
+    if (this.updatingProjectFolders.has(groupId)) throw new HttpError(409, t().projectFoldersBusy);
     if (this.startingPlans.has(groupId) || this.deletingProjects.has(groupId)) throw new HttpError(409, t().projectPlanStarting);
     const group = this.store.getGroup(groupId);
     if (!group?.task) throw new HttpError(404, t().groupNotFound);
@@ -7123,6 +7201,7 @@ export class Orchestrator {
    */
   async startProjectClarification(groupId: string, options: { fromPlan?: boolean } = {}): Promise<Conversation> {
     if (this.closing) throw new HttpError(503, t().shuttingDown);
+    if (this.updatingProjectFolders.has(groupId)) throw new HttpError(409, t().projectFoldersBusy);
     if (this.deletingProjects.has(groupId)) throw new HttpError(409, t().projectPlanStarting);
     const group = this.store.getGroup(groupId);
     if (!group?.task) throw new HttpError(404, t().groupNotFound);
@@ -7528,6 +7607,7 @@ export class Orchestrator {
   /** Reserve one batch for the selected tasks. Recover the same chat IDs and opening-message receipts on retry. */
   async startPlannedThreads(groupId: string, threads: readonly PlannedThread[], suggested: boolean, version?: string): Promise<string[]> {
     if (this.closing) throw new HttpError(503, t().shuttingDown);
+    if (this.updatingProjectFolders.has(groupId)) throw new HttpError(409, t().projectFoldersBusy);
     if (this.deletingProjects.has(groupId)) throw new HttpError(409, t().projectPlanChanged);
     const group = this.store.getGroup(groupId);
     if (!group?.task) throw new HttpError(404, t().groupNotFound);
@@ -8407,6 +8487,8 @@ export class Orchestrator {
     const conv = this.store.get(convId);
     if (!conv || this.deleting.has(convId)) throw new HttpError(404, t().conversationNotFound);
     if (this.closing) throw new HttpError(503, t().shuttingDown);
+    const parentGroup = this.store.groupOf(convId);
+    if (parentGroup && this.updatingProjectFolders.has(parentGroup)) throw new HttpError(409, t().projectFoldersBusy);
     const index = this.branchIndex(conv, messageId);
     // Deleting this conversation, and shutdown, wait for it: its attached files are being copied.
     const work = this.makeBranch(conv, index, kind);
@@ -8446,6 +8528,8 @@ export class Orchestrator {
       // they were: a conversation it comes from that was deleted meanwhile, which only this
       // conversation waits for, is then known as deleted, with where it came from (`via`).
       if (copied.every((m, i) => conv.messages[i]?.id === m.id)) branch = origin();
+      const curParentGroup = this.store.groupOf(conv.id);
+      if (curParentGroup && this.updatingProjectFolders.has(curParentGroup)) throw new HttpError(409, t().projectFoldersBusy);
       const now = Date.now();
       chat = {
         id,

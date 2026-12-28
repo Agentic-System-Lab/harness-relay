@@ -1948,13 +1948,16 @@ async function folderTree(root: string, path: string, tip: string): Promise<stri
 }
 
 /**
- * Whether a worktree holds anything since `base`, the snapshot it was made from: a result recorded on
- * top of it, or files changed since (a turn the server did not see through).
+ * Whether a worktree's current files differ from `base`, the snapshot it is based on (comparing git tree
+ * hashes so a worktree rebased onto a matching shared snapshot reports clean even when commit SHAs differ).
  */
 export async function worktreeChanged(root: string, path: string, branch: string, base: string): Promise<boolean> {
   const tip = await worktreeTip(root, branch);
-  if (tip.commit !== base) return true;
-  return (await folderTree(root, path, tip.commit)) !== tip.tree;
+  const currentTree = await folderTree(root, path, tip.commit);
+  if (tip.commit === base) return currentTree !== tip.tree;
+  const r = await inStore(root, ['rev-parse', `${base}^{tree}`], { allowFail: true });
+  const baseTree = r.code === 0 ? r.stdout.trim() : '';
+  return !baseTree || currentTree !== baseTree;
 }
 
 /**

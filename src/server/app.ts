@@ -2775,95 +2775,120 @@ export function createApp({
       }
       requestedExtraRoots = requestedExtraRootsRaw.map((d) => d.trim()).filter(Boolean);
     }
-    if (b.task && requestedRoot !== undefined) {
-      if (typeof requestedRoot !== 'string') throw new HttpError(400, t().invalidField('root'));
-      const expanded = expandPath(requestedRoot.trim());
-      // Refused before it is made, then as it is (links resolved).
-      const before = relayFolderRefusal({ permission: 'edit', cwd: expanded }, agentFolderOptions(settings));
-      if (before) throw new HttpError(400, before);
-      const candidate = realPath(expanded);
-      const hadBefore = group.keptRoot ?? group.task?.root;
-      if (hadBefore && !sameRoot(hadBefore, candidate)) throw new HttpError(409, t().projectRootSet);
-      // Never mkdirSync a new folder inside an existing repository (which projectRoot() would reject anyway).
-      if (b.createRoot === true && !existsSync(candidate)) {
-        let anc = dirname(candidate);
-        while (anc && !existsSync(anc) && dirname(anc) !== anc) anc = dirname(anc);
-        if (existsSync(anc)) {
-          const parentRepo = await repoRoot(anc).catch(() => null);
-          if (parentRepo) throw new HttpError(400, t().projectRootInRepo(parentRepo));
+    if (b.task && (requestedRoot !== undefined || requestedExtraRoots !== undefined)) {
+      const validateExtraList = (list: readonly string[], checkRefusal: boolean) => {
+        const withinLimit = list.length <= MAX_CWDS;
+        let firstEditRefusal: string | undefined;
+        let dupDir: string | undefined;
+        for (let i = 1; i < list.length; i++) {
+          const dir = list[i]!;
+          if (checkRefusal && !firstEditRefusal) {
+            firstEditRefusal = relayFolderRefusal({ permission: 'edit', cwd: dir }, agentFolderOptions(settings)) ?? undefined;
+          }
+          if (!dupDir && list.slice(0, i).some((prev) => sameRoot(prev, dir))) dupDir = dir;
         }
-      }
-      const asked = validDirectories(requestedRoot, undefined, b.createRoot === true, 'root').cwd;
-      const refused = relayFolderRefusal({ permission: 'edit', cwd: asked }, agentFolderOptions(settings));
-      if (refused) throw new HttpError(400, refused);
-      const resolvedRoot = await projectRoot(asked);
-      root = resolvedRoot;
-      const latest = getGroup(group.id);
-      const had = latest.keptRoot ?? latest.task?.root;
-      if (had && !sameRoot(had, resolvedRoot)) throw new HttpError(409, t().projectRootSet);
-    }
-    if (b.task && requestedExtraRoots !== undefined) {
-      const effectiveRoot = root ?? group.task?.root;
-      if (!effectiveRoot) {
-        if (requestedExtraRoots.length > 0) throw new HttpError(400, t().projectExtraRootsRequireRoot);
-      } else {
-        const allExpanded = [effectiveRoot, ...requestedExtraRoots.map((d) => expandPath(d))];
+        const nested = projectFolderNesting(list);
         if (
-          !projectExtraRootValid({ withinLimit: allExpanded.length <= MAX_CWDS, notDuplicate: true, notNested: true, editAllowed: true })
+          !projectExtraRootValid({
+            withinLimit,
+            notDuplicate: !dupDir,
+            notNested: !nested,
+            editAllowed: !firstEditRefusal,
+          })
         ) {
-          throw new HttpError(400, t().tooManyCwds(MAX_CWDS));
+          if (!withinLimit) throw new HttpError(400, t().tooManyCwds(MAX_CWDS));
+          if (firstEditRefusal) throw new HttpError(400, firstEditRefusal);
+          if (dupDir) throw new HttpError(400, t().cwdTwice(dupDir));
+          throw new HttpError(400, t().projectFoldersNested(nested![0], nested![1]));
         }
-        for (let i = 1; i < allExpanded.length; i++) {
-          const dir = allExpanded[i]!;
-          const before = relayFolderRefusal({ permission: 'edit', cwd: dir }, agentFolderOptions(settings));
-          if (!projectExtraRootValid({ withinLimit: true, notDuplicate: true, notNested: true, editAllowed: !before })) {
-            throw new HttpError(400, before!);
-          }
-          const dup = allExpanded.slice(0, i).some((prev) => sameRoot(prev, dir));
-          if (!projectExtraRootValid({ withinLimit: true, notDuplicate: !dup, notNested: true, editAllowed: true })) {
-            throw new HttpError(400, t().cwdTwice(dir));
-          }
-        }
-        const nestedBefore = projectFolderNesting(allExpanded);
-        if (!projectExtraRootValid({ withinLimit: true, notDuplicate: true, notNested: !nestedBefore, editAllowed: true })) {
-          throw new HttpError(400, t().projectFoldersNested(nestedBefore![0], nestedBefore![1]));
-        }
-        // Check project busy state BEFORE creating missing directories or initializing git repos on disk.
-        const prevExtrasBefore = group.task?.extraRoots ?? [];
-        const willChangeExtras =
-          Boolean(group.task?.root) &&
-          (prevExtrasBefore.length !== allExpanded.length - 1 || prevExtrasBefore.some((r, i) => !sameRoot(r, allExpanded[i + 1]!)));
-        if (willChangeExtras && orchestrator.isProjectFoldersBusy(group.id)) {
-          throw new HttpError(409, t().projectFoldersBusy);
-        }
-        if (b.createRoot === true) {
-          for (const dir of allExpanded.slice(1)) {
-            const candidate = realPath(dir);
-            if (!existsSync(candidate)) {
-              let anc = dirname(candidate);
-              while (anc && !existsSync(anc) && dirname(anc) !== anc) anc = dirname(anc);
-              if (existsSync(anc)) {
-                const parentRepo = await repoRoot(anc).catch(() => null);
-                if (parentRepo) throw new HttpError(400, t().projectRootInRepo(parentRepo));
-              }
+      };
+
+      let expandedRoot: string | undefined;
+      if (requestedRoot !== undefined) {
+        if (typeof requestedRoot !== 'string' || !requestedRoot.trim()) throw new HttpError(400, t().invalidField('root'));
+        expandedRoot = expandPath(requestedRoot.trim());
+        // Refused before it is made, then as it is (links resolved).
+        const before = relayFolderRefusal({ permission: 'edit', cwd: expandedRoot }, agentFolderOptions(settings));
+        if (before) throw new HttpError(400, before);
+        const candidate = realPath(expandedRoot);
+        const hadBefore = group.keptRoot ?? group.task?.root;
+        if (hadBefore && !sameRoot(hadBefore, candidate)) throw new HttpError(409, t().projectRootSet);
+      }
+
+      const effectiveCandidateRoot = expandedRoot ?? group.task?.root;
+      if (requestedExtraRoots !== undefined) {
+        if (!effectiveCandidateRoot) {
+          if (requestedExtraRoots.length > 0) throw new HttpError(400, t().projectExtraRootsRequireRoot);
+        } else {
+          const allCandidate = [effectiveCandidateRoot, ...requestedExtraRoots.map((d) => expandPath(d))];
+          validateExtraList(allCandidate, true);
+          // Check project busy state and unshared-removal confirmation BEFORE creating any directories on disk.
+          const prevExtrasBefore = group.task?.extraRoots ?? [];
+          const willChangeExtras =
+            Boolean(group.task?.root) &&
+            (prevExtrasBefore.length !== allCandidate.length - 1 || prevExtrasBefore.some((r, i) => !sameRoot(r, allCandidate[i + 1]!)));
+          if (willChangeExtras) {
+            if (orchestrator.isProjectFoldersBusy(group.id)) throw new HttpError(409, t().projectFoldersBusy);
+            if (b.confirmRemoveExtraRoots !== true) {
+              await orchestrator.checkRemovedExtraRootsUnshared(group.id, allCandidate.slice(1));
             }
           }
         }
-        const validated = validDirectories(effectiveRoot, requestedExtraRoots, b.createRoot === true, 'extraRoots');
+      }
+
+      // Check every candidate root/extraRoot for existing-repo-subdir or missing-under-repo conflicts BEFORE creating any directory.
+      const toCheck: string[] = [
+        ...(expandedRoot !== undefined ? [expandedRoot] : []),
+        ...(effectiveCandidateRoot && requestedExtraRoots ? requestedExtraRoots.map((d) => expandPath(d)) : []),
+      ];
+      for (const dir of toCheck) {
+        const candidate = realPath(dir);
+        if (existsSync(candidate)) {
+          if (statSync(candidate).isDirectory()) {
+            const parentRepo = await repoRoot(candidate).catch(() => null);
+            if (parentRepo && !sameRoot(parentRepo, candidate)) throw new HttpError(400, t().projectRootInRepo(parentRepo));
+          }
+        } else if (b.createRoot === true) {
+          let anc = dirname(candidate);
+          while (anc && !existsSync(anc) && dirname(anc) !== anc) anc = dirname(anc);
+          if (existsSync(anc)) {
+            const parentRepo = await repoRoot(anc).catch(() => null);
+            if (parentRepo) throw new HttpError(400, t().projectRootInRepo(parentRepo));
+          }
+        }
+      }
+
+      // Validate (and optionally create) primary + extra folders together so a single 404 CWD_MISSING names all missing paths.
+      let validatedExtras: string[] | undefined;
+      if (requestedRoot !== undefined) {
+        const validated = validDirectories(
+          requestedRoot,
+          requestedExtraRoots !== undefined ? requestedExtraRoots : undefined,
+          b.createRoot === true,
+          'root',
+        );
+        const refused = relayFolderRefusal({ permission: 'edit', cwd: validated.cwd }, agentFolderOptions(settings));
+        if (refused) throw new HttpError(400, refused);
+        const resolvedRoot = await projectRoot(validated.cwd);
+        root = resolvedRoot;
+        const latest = getGroup(group.id);
+        const had = latest.keptRoot ?? latest.task?.root;
+        if (had && !sameRoot(had, resolvedRoot)) throw new HttpError(409, t().projectRootSet);
+        if (requestedExtraRoots !== undefined) validatedExtras = validated.extraCwds ?? [];
+      } else if (requestedExtraRoots !== undefined && effectiveCandidateRoot) {
+        const validated = validDirectories(effectiveCandidateRoot, requestedExtraRoots, b.createRoot === true, 'extraRoots');
+        validatedExtras = validated.extraCwds ?? [];
+      }
+
+      if (validatedExtras !== undefined) {
+        const effectiveRoot = root ?? group.task!.root!;
         const resolvedExtras: string[] = [];
-        for (const asked of validated.extraCwds ?? []) {
+        for (const asked of validatedExtras) {
           const refused = relayFolderRefusal({ permission: 'edit', cwd: asked }, agentFolderOptions(settings));
           if (refused) throw new HttpError(400, refused);
           resolvedExtras.push(await projectRoot(asked));
         }
-        const allResolved = [effectiveRoot, ...resolvedExtras];
-        for (let i = 1; i < allResolved.length; i++) {
-          if (allResolved.slice(0, i).some((prev) => sameRoot(prev, allResolved[i]!))) {
-            throw new HttpError(400, t().cwdTwice(allResolved[i]!));
-          }
-        }
-        const nestedAfter = projectFolderNesting(allResolved);
-        if (nestedAfter) throw new HttpError(400, t().projectFoldersNested(nestedAfter[0], nestedAfter[1]));
+        validateExtraList([effectiveRoot, ...resolvedExtras], false);
         extraRoots = resolvedExtras;
         const prevExtras = group.task?.extraRoots ?? [];
         extraRootsChanged =
@@ -3915,6 +3940,7 @@ export function createApp({
   ): Promise<void> {
     let deferredOpening = false;
     if (!resume) {
+      if (groupId && orchestrator.isUpdatingProjectFolders(groupId)) throw new HttpError(409, t().projectFoldersBusy);
       store.create(conv, request);
       // Started in a group or a project (its board's New chat): in it before its first turn, which then knows
       // the project and the tasks it depends on. No warning: a new chat holds nothing to share yet. In a project
@@ -4016,6 +4042,7 @@ export function createApp({
     }
     const groupId = b.groupId === undefined || b.groupId === null || b.groupId === '' ? undefined : String(b.groupId);
     if (groupId !== undefined && !store.getGroup(groupId)) throw new HttpError(404, t().groupNotFound);
+    if (groupId !== undefined && orchestrator.isUpdatingProjectFolders(groupId)) throw new HttpError(409, t().projectFoldersBusy);
     // A task of a project: the project's tasks it depends on (none in another group, nor in none).
     const dependsOn = b.dependsOn === undefined ? undefined : taskDependsOn(b.dependsOn, groupId);
     const firstMessage = b.firstMessage?.trim();

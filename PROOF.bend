@@ -1006,6 +1006,9 @@ def Laws.project_chat_extra_cwds_refused(changed):
     case True{}:
       {==}
 
+def Laws.project_chat_cwd_unchanged_allowed():
+  {==}
+
 def Laws.secret_segment_detected_anywhere(pre, post):
   match pre:
     case Nil{}:

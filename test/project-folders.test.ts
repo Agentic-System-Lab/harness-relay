@@ -352,7 +352,7 @@ describe('multi-folder project helpers', () => {
     expect(colliding.get('/work/api')).toBe('api');
   });
 
-  it('detects overlapping or nested folders while allowing disjoint sibling folders', () => {
+  it('detects overlapping or nested folders (including non-existent paths through symlinked ancestors) while allowing disjoint sibling folders', () => {
     const a = join(dir, 'repo-a');
     const b = join(dir, 'repo-b');
     const sub = join(a, 'nested');
@@ -362,6 +362,13 @@ describe('multi-folder project helpers', () => {
     expect(projectFolderNesting([a, sub])).toEqual([a, sub]);
     expect(projectFolderNesting([sub, a])).toEqual([sub, a]);
     expect(projectFolderNesting([a, a])).toEqual([a, a]);
+    if (process.platform !== 'win32') {
+      const link = join(dir, 'link-to-dir');
+      symlinkSync(dir, link);
+      const missingParent = join(link, 'new-parent');
+      const missingChild = join(dir, 'new-parent', 'sub');
+      expect(projectFolderNesting([missingParent, missingChild])).toEqual([missingParent, missingChild]);
+    }
   });
 
   it('evaluates projectReadDirs and projectRootDenials across multiple roots independently under one shared budget', async () => {
@@ -381,6 +388,7 @@ describe('multi-folder project helpers', () => {
 
   it('enforces canChangeProjectCwd, canUpdateProjectExtraRoots, and projectExtraRootValid', () => {
     expect(canChangeProjectCwd(true, ['/a', '/b'], ['/a', '/b'])).toBe(true);
+    expect(canChangeProjectCwd(true, ['/a', '/b'], ['/b', '/a'])).toBe(false);
     expect(canChangeProjectCwd(true, ['/a', '/b'], ['/a'])).toBe(false);
     expect(canChangeProjectCwd(true, ['/a', '/b'], ['/a', '/b', '/c'])).toBe(false);
     expect(canChangeProjectCwd(true, ['/a', '/b'], ['/x', '/b'])).toBe(false);

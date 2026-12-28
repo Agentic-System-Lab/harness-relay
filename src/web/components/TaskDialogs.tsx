@@ -260,8 +260,10 @@ export function TaskGroupDialog({
       <ProjectFolderField
         id="project-root"
         value={folders}
+        lockedCount={kept ? 1 : 0}
         onChange={(next) => {
-          setRoot(next);
+          const guarded = kept && next[0] !== kept ? [kept, ...next.filter((d) => d !== kept)] : next;
+          setRoot(guarded);
           setChosen(true);
           setError('');
         }}
