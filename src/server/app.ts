@@ -3358,6 +3358,11 @@ export function createApp({
     return c.json(orchestrator.editProjectAsk(group.id, c.req.param('askId'), c.req.param('messageId'), question));
   });
 
+  app.post('/api/groups/:id/task/asks/:askId/messages/:messageId/retry', (c) => {
+    const group = getTaskGroup(c.req.param('id'));
+    return c.json(orchestrator.retryProjectAsk(group.id, c.req.param('askId'), c.req.param('messageId')));
+  });
+
   app.get('/api/groups/:id/task/asks/:askId/attachments/:attachmentId', async (c) => {
     const group = getTaskGroup(c.req.param('id'));
     const askId = c.req.param('askId');
@@ -3677,6 +3682,11 @@ export function createApp({
     const question = taskText(b.question, 'question', WORKSPACE_ASK_LIMITS.questionChars, false);
     const v = voice.status();
     return c.json(orchestrator.editWorkspaceAsk(c.req.param('messageId'), question, { mode: v.mode, ready: v.ready }));
+  });
+
+  app.post('/api/workspace/ask/messages/:messageId/retry', (c) => {
+    const v = voice.status();
+    return c.json(orchestrator.retryWorkspaceAsk(c.req.param('messageId'), { mode: v.mode, ready: v.ready }));
   });
 
   app.get('/api/workspace/ask/attachments/:attachmentId', async (c) => {
@@ -4812,6 +4822,12 @@ export function createApp({
       c.req.param('sideMessageId'),
       typeof b.text === 'string' ? b.text : '',
     );
+    return c.json({ ok: true, ...res }, 202);
+  });
+
+  // Retry a failed or stopped agent reply in a private side follow-up thread.
+  app.post('/api/conversations/:id/side-follow-ups/:threadId/messages/:sideMessageId/retry', async (c) => {
+    const res = await orchestrator.retrySideFollowUp(c.req.param('id'), c.req.param('threadId'), c.req.param('sideMessageId'));
     return c.json({ ok: true, ...res }, 202);
   });
 

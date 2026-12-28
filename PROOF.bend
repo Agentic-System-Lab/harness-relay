@@ -12237,3 +12237,151 @@ def Laws.task_map_visible_chosen_wins_over_hover(has_hovered, hovered_visible):
       {==}
     case False{} False{}:
       {==}
+
+def Laws.bg_resume_never_when_closing(tv, hi, pp, r, l):
+  match tv hi pp:
+    case False{} _ _:
+      {==}
+    case True{} False{} _:
+      {==}
+    case True{} True{} True{}:
+      {==}
+    case True{} True{} False{}:
+      {==}
+
+def Laws.bg_resume_never_when_invalid_target(hi, pp, cl, r, l):
+  {==}
+
+def Laws.bg_resume_never_when_no_input(tv, pp, cl, r, l):
+  match tv:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.bg_resume_never_when_paused(tv, hi, cl, r, l):
+  match tv hi:
+    case False{} _:
+      {==}
+    case True{} False{}:
+      {==}
+    case True{} True{}:
+      {==}
+
+def Laws.bg_resume_exhausted_when_limit_zero(r):
+  match r:
+    case 0n:
+      {==}
+    case 1n+_:
+      {==}
+
+def Laws.bg_resume_exhausted_at_or_past_limit(n, d):
+  match n:
+    case 0n:
+      Laws.bg_resume_exhausted_when_limit_zero(d)
+    case 1n+k:
+      Laws.bg_resume_exhausted_at_or_past_limit(k, d)
+
+def Laws.bg_resume_proceeds_when_valid_and_under_limit(r, d):
+  match r:
+    case 0n:
+      {==}
+    case 1n+k:
+      Laws.bg_resume_proceeds_when_valid_and_under_limit(k, d)
+
+def Laws.ask_retry_requires_thread(so, ta, tr, hq, ts, pp, cl):
+  {==}
+
+def Laws.ask_retry_requires_same_owner(te, ta, tr, hq, ts, pp, cl):
+  match te:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.ask_retry_requires_agent_target(te, so, tr, hq, ts, pp, cl):
+  match te so:
+    case False{} _:
+      {==}
+    case True{} False{}:
+      {==}
+    case True{} True{}:
+      {==}
+
+def Laws.ask_retry_requires_retryable_status(te, so, ta, hq, ts, pp, cl):
+  match te so ta:
+    case False{} _ _:
+      {==}
+    case True{} False{} _:
+      {==}
+    case True{} True{} False{}:
+      {==}
+    case True{} True{} True{}:
+      {==}
+
+def Laws.ask_retry_requires_question(te, so, ta, tr, ts, pp, cl):
+  match te so ta tr:
+    case False{} _ _ _:
+      {==}
+    case True{} False{} _ _:
+      {==}
+    case True{} True{} False{} _:
+      {==}
+    case True{} True{} True{} False{}:
+      {==}
+    case True{} True{} True{} True{}:
+      {==}
+
+def Laws.ask_retry_refused_while_streaming(te, so, ta, tr, hq, pp, cl):
+  match te so ta tr hq:
+    case False{} _ _ _ _:
+      {==}
+    case True{} False{} _ _ _:
+      {==}
+    case True{} True{} False{} _ _:
+      {==}
+    case True{} True{} True{} False{} _:
+      {==}
+    case True{} True{} True{} True{} False{}:
+      {==}
+    case True{} True{} True{} True{} True{}:
+      {==}
+
+def Laws.ask_retry_refused_when_paused(te, so, ta, tr, hq, ts, cl):
+  match te so ta tr hq ts:
+    case False{} _ _ _ _ _:
+      {==}
+    case True{} False{} _ _ _ _:
+      {==}
+    case True{} True{} False{} _ _ _:
+      {==}
+    case True{} True{} True{} False{} _ _:
+      {==}
+    case True{} True{} True{} True{} False{} _:
+      {==}
+    case True{} True{} True{} True{} True{} True{}:
+      {==}
+    case True{} True{} True{} True{} True{} False{}:
+      {==}
+
+def Laws.ask_retry_refused_when_closing(te, so, ta, tr, hq, ts, pp):
+  match te so ta tr hq ts pp:
+    case False{} _ _ _ _ _ _:
+      {==}
+    case True{} False{} _ _ _ _ _:
+      {==}
+    case True{} True{} False{} _ _ _ _:
+      {==}
+    case True{} True{} True{} False{} _ _ _:
+      {==}
+    case True{} True{} True{} True{} False{} _ _:
+      {==}
+    case True{} True{} True{} True{} True{} True{} _:
+      {==}
+    case True{} True{} True{} True{} True{} False{} True{}:
+      {==}
+    case True{} True{} True{} True{} True{} False{} False{}:
+      {==}
+
+def Laws.ask_retry_allows_valid():
+  {==}

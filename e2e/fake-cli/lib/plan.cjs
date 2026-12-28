@@ -100,7 +100,10 @@ const DIRECTIVES = {
   adjustments:
     'in a project review request or goal: propose weekly-summary changes for available targets; =all also adds a message nudge; =fail returns an invalid reply',
   plan3: "in a project's goal: the lead agent's plan for its chats has a third chat, Test the game",
-  askfail: 'in an Ask-the-Project question: return an invalid/empty reply so error handling is exercised',
+  askfail:
+    'in an Ask-the-Project or Ask-the-Lead question: return an invalid/empty reply so error handling is exercised (`=once` fails once and succeeds on retry)',
+  askconn:
+    'in an Ask-the-Project or Ask-the-Lead question: exit with a transient ECONNRESET connection error (`=once` fails once so auto-retry succeeds)',
   slowask: 'in an Ask-the-Project question: wait `=<seconds>` (ten by default) before replying so Stop cancellation can be exercised',
   asknoroute: 'in an Ask-the-Project question: answer with no suggested follow-up tasks (`suggestedTasks: []`)',
   askbadroute:
@@ -447,7 +450,12 @@ function projectAskReply(prompt) {
   }
   const d = directivesIn(question);
   const slow = slowMs(d.slowask);
-  if (d.askfail) return { text: 'Not valid JSON for ask project.', slow };
+  if (d.askconn && (d.askconn !== 'once' || firstTime(`proj-conn:${question}`))) {
+    return { type: 'fail', text: 'ECONNRESET: upstream model server connection lost' };
+  }
+  if (d.askfail && (d.askfail !== 'once' || firstTime(`proj-fail:${question}`))) {
+    return { text: 'Not valid JSON for ask project.', slow };
+  }
   const zh = /[\u4e00-\u9fff]/.test(question);
   const execThreads = (project.threads || []).filter((th) => th.role !== 'discovery');
   const first = execThreads[0];
@@ -526,7 +534,12 @@ function workspaceAskReply(prompt) {
   }
   const d = directivesIn(question);
   const slow = slowMs(d.slowask);
-  if (d.askfail) return { text: 'Not valid JSON for workspace ask.', slow };
+  if (d.askconn && (d.askconn !== 'once' || firstTime(`ws-conn:${question}`))) {
+    return { type: 'fail', text: 'ECONNRESET: upstream model server connection lost' };
+  }
+  if (d.askfail && (d.askfail !== 'once' || firstTime(`ws-fail:${question}`))) {
+    return { text: 'Not valid JSON for workspace ask.', slow };
+  }
   const zh = /[\u4e00-\u9fff]/.test(question);
   const cleanQ = withoutDirectives(question) || question.trim();
   const counts = ws.counts || { conversations: 0, automations: 0, projects: 0, needsAttention: 0 };
@@ -863,10 +876,12 @@ function repairReply(prompt) {
 function plan(prompt, turn) {
   if (/^Answer this question about Harness Relay or the user's workspace/.test(prompt)) {
     const reply = workspaceAskReply(prompt);
+    if (typeof reply === 'object' && reply.type === 'fail') return [reply];
     return [{ type: 'text', ...(typeof reply === 'string' ? { text: reply } : reply) }];
   }
   if (/^Answer this question about a project in Harness Relay\./.test(prompt)) {
     const reply = projectAskReply(prompt);
+    if (typeof reply === 'object' && reply.type === 'fail') return [reply];
     return [{ type: 'text', ...(typeof reply === 'string' ? { text: reply } : reply) }];
   }
   if (/^Review this (?:ongoing project for adjustments|project for initial task planning and adjustments)\./.test(prompt)) {

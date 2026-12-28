@@ -69,11 +69,25 @@ import { createApp } from '../src/server/app';
 import { projectAskAttachmentPath, projectAskAttachmentsDir, projectAskProjectAttachmentsDir } from '../src/server/attachments';
 import { AuthStore, SESSION_COOKIE } from '../src/server/auth';
 import { HandoffStore } from '../src/server/handoffs';
+import { t, withLang } from '../src/server/i18n';
 import { projectAskAttachmentsRoot, realPath } from '../src/server/protect';
 import { ProviderService } from '../src/server/providers';
 import type { SecretStore } from '../src/server/secrets';
 import { messageRows, searchMessages } from '../src/web/projectMessages';
-import { Hub, calls, db, fake, orchestrator, project, runners, settings, store } from './orchestrator-harness';
+import {
+  AgentRunError,
+  Hub,
+  Orchestrator,
+  Store,
+  calls,
+  db,
+  fake,
+  orchestrator,
+  project,
+  runners,
+  settings,
+  store,
+} from './orchestrator-harness';
 
 describe('Ask the Project — pure logic & server validation', () => {
   it('computes composer target defaults, idle broadcast warning, submit wake gate, and routing gates', () => {
@@ -1915,6 +1929,303 @@ describe('Ask the Project — isolated file/folder uploads & inline edit-and-res
       expect(store.taskBoard('p-del')!.asks ?? []).toHaveLength(0);
     } finally {
       runners.claude = origRunner;
+    }
+  });
+
+  it('auto-retries transient failures with persisted notices, auto-resumes across restart bounded by restartResumes, and allows manual retry via HTTP API', async () => {
+    const app = makeApp();
+    settings.setDefaultCwd(project);
+    settings.setLimits({ turnRetries: 2, modelSwitches: 1, restartResumes: 2 });
+    store.createGroup({ id: 'p-rec', name: 'Recovery Project' });
+    store.setTaskGroup('p-rec', true, 'Verify ask recovery');
+    store.createGroup({ id: 'p-other-rec', name: 'Other Project' });
+    store.setTaskGroup('p-other-rec', true, 'Other');
+
+    const origRunner = runners.claude;
+    let attempts = 0;
+    try {
+      // 1. Transient overloaded error -> auto-retries, persists recovery notice, finishes cleanly.
+      runners.claude = {
+        ...origRunner,
+        async run(req) {
+          attempts++;
+          if (attempts === 1) throw new AgentRunError('529 overloaded_error', false, undefined, 'overloaded');
+          const body = JSON.stringify({ answer: 'Project ask recovered on retry.', suggestedTasks: [], suggestedAdjustment: null });
+          req.onEvent({ type: 'text', text: body });
+          return { text: body, structured: { answer: 'Project ask recovered on retry.', suggestedTasks: [], suggestedAdjustment: null } };
+        },
+      };
+      const res1 = await app.request('/api/groups/p-rec/task/ask', {
+        method: 'POST',
+        headers: { ...HOST, 'content-type': 'application/json', 'x-relay-lang': 'en' },
+        body: JSON.stringify({ question: 'Why did it overload?' }),
+      });
+      expect(res1.status).toBe(200);
+      const started1 = (await res1.json()) as ProjectAskStartResponse;
+      await orchestrator.projectAsksSettled();
+
+      const th1 = store.projectAskThread('p-rec', started1.thread.id)!;
+      expect(attempts).toBe(2);
+      expect(th1.messages[1]!.status).toBe('done');
+      expect(th1.messages[1]!.text).toBe('Project ask recovered on retry.');
+      expect(th1.messages[1]!.notices?.length).toBeGreaterThanOrEqual(1);
+
+      // 2. Terminal error -> manual POST .../retry succeeds with a new UUID while keeping question + attachments.
+      let failMode = true;
+      runners.claude = {
+        ...origRunner,
+        async run(req) {
+          if (failMode) throw new AgentRunError('network timeout', false, undefined, 'connection');
+          const body = JSON.stringify({ answer: 'Project manual retry succeeded.', suggestedTasks: [], suggestedAdjustment: null });
+          req.onEvent({ type: 'text', text: body });
+          return { text: body, structured: { answer: 'Project manual retry succeeded.', suggestedTasks: [], suggestedAdjustment: null } };
+        },
+      };
+      const res2 = await app.request('/api/groups/p-rec/task/ask', {
+        method: 'POST',
+        headers: { ...HOST, 'content-type': 'application/json', 'x-relay-lang': 'en' },
+        body: JSON.stringify({
+          threadId: th1.id,
+          question: 'Retry this follow-up',
+          attachments: [{ name: 'log.txt', type: 'text/plain', data: Buffer.from('error log').toString('base64') }],
+        }),
+      });
+      expect(res2.status).toBe(200);
+      await orchestrator.projectAsksSettled();
+
+      const failedTh = store.projectAskThread('p-rec', th1.id)!;
+      const failedAgent = failedTh.messages.at(-1)!;
+      expect(failedAgent.status).toBe('error');
+
+      const postHeaders = { ...HOST, 'content-type': 'application/json', 'x-relay-lang': 'en' };
+      // Refusal cases: cross-project 404, done message 409, user message 409, paused lead 409.
+      expect(
+        (
+          await app.request(`/api/groups/p-other-rec/task/asks/${th1.id}/messages/${failedAgent.id}/retry`, {
+            method: 'POST',
+            headers: postHeaders,
+          })
+        ).status,
+      ).toBe(404);
+      expect(
+        (
+          await app.request(`/api/groups/p-rec/task/asks/${th1.id}/messages/${th1.messages[1]!.id}/retry`, {
+            method: 'POST',
+            headers: postHeaders,
+          })
+        ).status,
+      ).toBe(409);
+      expect(
+        (
+          await app.request(`/api/groups/p-rec/task/asks/${th1.id}/messages/${th1.messages[0]!.id}/retry`, {
+            method: 'POST',
+            headers: postHeaders,
+          })
+        ).status,
+      ).toBe(409);
+
+      settings.update('claude', { paused: true });
+      expect(
+        (
+          await app.request(`/api/groups/p-rec/task/asks/${th1.id}/messages/${failedAgent.id}/retry`, {
+            method: 'POST',
+            headers: postHeaders,
+          })
+        ).status,
+      ).toBe(409);
+      settings.update('claude', { paused: false });
+
+      failMode = false;
+      const retryRes = await app.request(`/api/groups/p-rec/task/asks/${th1.id}/messages/${failedAgent.id}/retry`, {
+        method: 'POST',
+        headers: postHeaders,
+      });
+      expect(retryRes.status).toBe(200);
+      await orchestrator.projectAsksSettled();
+
+      const afterRetry = store.projectAskThread('p-rec', th1.id)!;
+      const retriedAgent = afterRetry.messages.at(-1)!;
+      expect(retriedAgent.id).not.toBe(failedAgent.id);
+      expect(retriedAgent.status).toBe('done');
+      expect(retriedAgent.text).toBe('Project manual retry succeeded.');
+      expect(afterRetry.messages.at(-2)!.attachments).toHaveLength(1);
+
+      // 3. Server stop & restart auto-resume for Project Ask + read-only project task plan.
+      let releaseHold!: () => void;
+      let enteredHold!: () => void;
+      const holdEntered = new Promise<void>((r) => {
+        enteredHold = r;
+      });
+      runners.claude = {
+        ...origRunner,
+        async run(req) {
+          enteredHold();
+          await new Promise<void>((resolve) => {
+            releaseHold = resolve;
+            if (req.signal.aborted) return resolve();
+            req.signal.addEventListener('abort', () => resolve(), { once: true });
+          });
+          throw new AgentRunError('aborted', true);
+        },
+      };
+      const holdRes = await app.request('/api/groups/p-rec/task/ask', {
+        method: 'POST',
+        headers: postHeaders,
+        body: JSON.stringify({ question: 'Resume this project ask after restart' }),
+      });
+      expect(holdRes.status).toBe(200);
+      const heldAsk = (await holdRes.json()) as ProjectAskStartResponse;
+      const heldAgentId = heldAsk.thread.messages[1]!.id;
+
+      // Also persist an interrupted read-only task plan in another project to verify restart auto-resume.
+      store.createGroup({ id: 'p-plan-rec', name: 'Plan Recovery' });
+      store.setTaskGroup('p-plan-rec', true, 'Ship resilient planning');
+      store.setTaskPlan('p-plan-rec', {
+        state: 'planning',
+        mode: 'review',
+        version: 'v-plan-1',
+        at: Date.now(),
+        resumes: 0,
+        lang: 'en',
+      });
+
+      await holdEntered;
+      orchestrator.stopAll();
+      releaseHold?.();
+      await orchestrator.projectAsksSettled();
+      expect(store.projectAskMessageStatus(heldAsk.thread.id, heldAgentId)).toBe('streaming');
+
+      // Simulated restart: resumeInterrupted() finishes both the project ask AND the interrupted task plan!
+      runners.claude = {
+        ...origRunner,
+        async run(req) {
+          if (req.prompt.includes('Ship resilient planning')) {
+            const plan = {
+              direction: 'Split into focused tasks',
+              assumptions: [],
+              openQuestions: [],
+              threads: [{ title: 'Core work', purpose: 'Build core', message: 'Please build the core module.', dependsOn: [] }],
+            };
+            const text = JSON.stringify(plan);
+            return { text, structured: plan };
+          }
+          const body = JSON.stringify({ answer: 'Project ask finished after restart!', suggestedTasks: [], suggestedAdjustment: null });
+          req.onEvent({ type: 'text', text: body });
+          return {
+            text: body,
+            structured: { answer: 'Project ask finished after restart!', suggestedTasks: [], suggestedAdjustment: null },
+          };
+        },
+      };
+      const store2 = new Store(db);
+      const orch2 = new Orchestrator(store2, new Hub(), settings, {
+        context: async () => ({ available: ['claude'], catalog: [], presets: store2.listPresets() }),
+      });
+      orch2.retryWaitMs = () => 0;
+      await orch2.resumeInterrupted();
+      await orch2.projectAsksSettled();
+      // Wait briefly for fire-and-forget planProject promise to commit.
+      await new Promise((r) => setTimeout(r, 50));
+
+      const resumedAsk = store2.projectAskThread('p-rec', heldAsk.thread.id)!;
+      expect(resumedAsk.messages[1]!.status).toBe('done');
+      expect(resumedAsk.messages[1]!.text).toBe('Project ask finished after restart!');
+      expect(resumedAsk.messages[1]!.notices?.some((n) => n.includes('automatically continuing after restart'))).toBe(true);
+      expect(store2.taskPlan('p-plan-rec')?.state).toBe('proposed');
+
+      // 4. Exhausted restartResumes limit fails cleanly instead of looping.
+      const exhausted = store2.createProjectAsk('p-rec', {
+        question: 'Exhausted project ask',
+        leadProvider: 'claude',
+        leadName: 'Claude Code',
+        lang: 'en',
+      });
+      db.prepare('UPDATE project_ask_messages SET resumes = 2 WHERE id = ?').run(exhausted.agentMessageId);
+      const store3 = new Store(db);
+      const orch3 = new Orchestrator(store3, new Hub(), settings, {
+        context: async () => ({ available: ['claude'], catalog: [], presets: store3.listPresets() }),
+      });
+      await orch3.resumeInterrupted();
+      const exhaustedTh = store3.projectAskThread('p-rec', exhausted.thread.id)!;
+      expect(exhaustedTh.messages[1]!.status).toBe('error');
+      expect(exhaustedTh.messages[1]!.error).toContain('Retry');
+
+      // 5. zh-TW askNotResumedAfterRestart(0) matches en fallback instead of rendering "0 次".
+      const zhZero = withLang('zh-TW', () => t().askNotResumedAfterRestart(0));
+      expect(zhZero).not.toContain('0');
+      expect(zhZero).toContain('重試');
+
+      // 6. Interrupted brief synthesis synchronously persists incremented resumes before async startup completes.
+      const discId = 'disc-brief-rec';
+      store3.create({
+        id: discId,
+        title: 'Clarify requirements',
+        createdAt: 1,
+        updatedAt: 1,
+        agents: [],
+        settings: { cwd: project, permission: 'read-only', mode: 'roundtable', rounds: 1, maxHops: 2 },
+        messages: [
+          {
+            id: 'dm-1',
+            author: { kind: 'user' },
+            parts: [{ type: 'text', text: 'Initial project idea' }],
+            createdAt: 1,
+            status: 'done',
+          },
+          {
+            id: 'dm-2',
+            author: { kind: 'agent', agentId: 'lead' },
+            parts: [{ type: 'text', text: 'What are the key constraints?' }],
+            createdAt: 2,
+            status: 'done',
+          },
+          {
+            id: 'dm-3',
+            author: { kind: 'user' },
+            parts: [{ type: 'text', text: 'Must stay fast and local-first.' }],
+            createdAt: 3,
+            status: 'done',
+          },
+        ],
+        agentState: {},
+        worktrees: {},
+      });
+      store3.moveToGroup(discId, 'p-rec');
+      store3.setTaskRole(discId, 'discovery');
+      store3.setBriefSynthesis(discId, {
+        version: 'v-brief-rec',
+        groupId: 'p-rec',
+        conversationId: discId,
+        state: 'synthesizing',
+        at: Date.now(),
+        resumes: 0,
+        lang: 'en',
+      });
+      let releaseBrief!: () => void;
+      runners.claude = {
+        ...origRunner,
+        async run(req) {
+          await new Promise<void>((resolve) => {
+            releaseBrief = resolve;
+            if (req.signal.aborted) return resolve();
+            req.signal.addEventListener('abort', () => resolve(), { once: true });
+          });
+          throw new AgentRunError('aborted', true);
+        },
+      };
+      const store4 = new Store(db);
+      const orch4 = new Orchestrator(store4, new Hub(), settings, {
+        context: async () => ({ available: ['claude'], catalog: [], presets: store4.listPresets() }),
+      });
+      const resumePromise = orch4.resumeInterrupted();
+      // Synchronously persisted before async secret scan / runner completes.
+      expect(store4.interruptedBriefSyntheses().find((s) => s.conversationId === discId)?.resumes).toBe(1);
+      orch4.stopAll();
+      releaseBrief?.();
+      await resumePromise;
+    } finally {
+      runners.claude = origRunner;
+      settings.update('claude', { paused: false });
     }
   });
 });

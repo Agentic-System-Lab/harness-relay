@@ -605,6 +605,9 @@ import {
   replacedRunStatus,
   timerIsDue,
   usageResetWakeAt,
+  askRetryAllowed,
+  backgroundResumeStep,
+  type BackgroundResumeStep,
   type PendingStep,
 } from '../src/shared/durable';
 import type { DurableRunPhase, DurableRunStatus, DurableSignalStatus, DurableTimerStatus } from '../src/shared/types';
@@ -12331,5 +12334,137 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
     // 5. Verify fullscreen side-by-side aside keeps coarse touch target for task ⋯ button in real taskBoard.css.
     const taskBoardCss = readFileSync(join(process.cwd(), 'src/web/taskBoard.css'), 'utf8');
     expect(taskBoardCss).toMatch(/\.task-map-fs-aside \.task-thread-more\s*\{[^}]*width:\s*44px\s*;[^}]*height:\s*44px\s*;/);
+  });
+
+  it('cross-checks background_resume_step and ask_retry_allowed against bend/durable.bend and real Store', async () => {
+    const dur = await load('durable');
+    const bgTag: Record<string, BackgroundResumeStep> = {
+      BgResume: 'resume',
+      BgExhausted: 'exhausted',
+      BgUnavailable: 'unavailable',
+    };
+    const bools = [false, true];
+    const seenBg = new Set<BackgroundResumeStep>();
+    for (const targetValid of bools) {
+      for (const hasInput of bools) {
+        for (const providerPaused of bools) {
+          for (const closing of bools) {
+            for (const resumes of [0, 1, 2, 3, 4]) {
+              for (const limit of [0, 1, 2, 3]) {
+                const ts = backgroundResumeStep({ targetValid, hasInput, providerPaused, closing, resumes, limit });
+                const bend =
+                  bgTag[(dur.background_resume_step!(targetValid, hasInput, providerPaused, closing, resumes, limit) as { $: string }).$];
+                expect(ts, JSON.stringify({ targetValid, hasInput, providerPaused, closing, resumes, limit })).toBe(bend);
+                seenBg.add(ts);
+              }
+            }
+          }
+        }
+      }
+    }
+    expect([...seenBg].sort()).toEqual(['exhausted', 'resume', 'unavailable']);
+
+    // Exhaustive 2^8 = 256 combinations for ask_retry_allowed.
+    let allowedCount = 0;
+    for (const threadExists of bools)
+      for (const sameOwner of bools)
+        for (const targetIsAgent of bools)
+          for (const targetRetryable of bools)
+            for (const hasQuestion of bools)
+              for (const threadStreaming of bools)
+                for (const providerPaused of bools)
+                  for (const closingOrDeleting of bools) {
+                    const ts = askRetryAllowed({
+                      threadExists,
+                      sameOwner,
+                      targetIsAgent,
+                      targetRetryable,
+                      hasQuestion,
+                      threadStreaming,
+                      providerPaused,
+                      closingOrDeleting,
+                    });
+                    const bend = dur.ask_retry_allowed!(
+                      threadExists,
+                      sameOwner,
+                      targetIsAgent,
+                      targetRetryable,
+                      hasQuestion,
+                      threadStreaming,
+                      providerPaused,
+                      closingOrDeleting,
+                    );
+                    expect(ts).toBe(bend);
+                    if (ts) allowedCount++;
+                  }
+    expect(allowedCount).toBe(1);
+
+    // Cross-check real Store retryProjectAskTurn and retryWorkspaceAskTurn against ask_retry_allowed.
+    const dir = mkdtempSync(join(tmpdir(), 'relay-bend-ask-retry-'));
+    try {
+      const db = openDatabase(join(dir, 'relay.db'));
+      try {
+        const store = new Store(db);
+        store.createGroup({ id: 'g1', name: 'Proj', task: { goal: 'Ship', review: 'manual', since: 1 } });
+        const created = store.createProjectAsk('g1', {
+          threadId: 'ask-1',
+          question: 'Status?',
+          leadProvider: 'claude',
+          leadName: 'Claude Code',
+          now: 100,
+        });
+        // While streaming: retry must be refused (matches ask_retry_allowed(..., threadStreaming=true) === false).
+        expect(
+          store.retryProjectAskTurn('g1', 'ask-1', {
+            messageId: created.agentMessageId,
+            leadProvider: 'claude',
+            leadName: 'Claude Code',
+            now: 110,
+          }).ok,
+        ).toBe(dur.ask_retry_allowed!(true, true, true, false, true, true, false, false));
+
+        // Finish as error: retry must be allowed and produce a fresh agent UUID (preserving Bend monotonic merge invariant).
+        store.finishProjectAskMessage('g1', 'ask-1', created.agentMessageId, { status: 'error', error: '503 overloaded' });
+        const retried = store.retryProjectAskTurn('g1', 'ask-1', {
+          messageId: created.agentMessageId,
+          leadProvider: 'claude',
+          leadName: 'Claude Code',
+          now: 130,
+        });
+        expect(retried.ok).toBe(dur.ask_retry_allowed!(true, true, true, true, true, false, false, false));
+        if (retried.ok) {
+          expect(retried.agentMessageId).not.toBe(created.agentMessageId);
+          expect(retried.question).toBe('Status?');
+        }
+
+        // Workspace ask: done reply cannot be retried, aborted reply can.
+        const ws = store.appendWorkspaceAskTurn({ question: 'Overview?', leadProvider: 'claude', leadName: 'Claude Code', now: 200 });
+        expect(ws.ok).toBe(true);
+        if (ws.ok) {
+          store.finishWorkspaceAskMessage(ws.agentMessageId, { status: 'done', text: 'All good.' });
+          expect(
+            store.retryWorkspaceAskTurn({ messageId: ws.agentMessageId, leadProvider: 'claude', leadName: 'Claude Code', now: 220 }).ok,
+          ).toBe(dur.ask_retry_allowed!(true, true, true, false, true, false, false, false));
+
+          const ws2 = store.appendWorkspaceAskTurn({ question: 'Again?', leadProvider: 'claude', leadName: 'Claude Code', now: 230 });
+          expect(ws2.ok).toBe(true);
+          if (ws2.ok) {
+            store.stopWorkspaceAsk({ provider: 'claude', name: 'Claude Code' }, 240);
+            const wsRetried = store.retryWorkspaceAskTurn({
+              messageId: ws2.agentMessageId,
+              leadProvider: 'claude',
+              leadName: 'Claude Code',
+              now: 250,
+            });
+            expect(wsRetried.ok).toBe(dur.ask_retry_allowed!(true, true, true, true, true, false, false, false));
+            if (wsRetried.ok) expect(wsRetried.agentMessageId).not.toBe(ws2.agentMessageId);
+          }
+        }
+      } finally {
+        db.close();
+      }
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

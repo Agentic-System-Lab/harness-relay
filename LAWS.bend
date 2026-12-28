@@ -9063,3 +9063,134 @@ law task_map_visible_chosen_wins_over_hover:
   for has_hovered: Bool
   for hovered_visible: Bool
   {TaskMap.resolve_focus(True{}, True{}, has_hovered, hovered_visible) == TaskMap.FocusChosen{} : TaskMap.FocusTarget}
+
+# --- Read-only background restart resume & manual Q&A retry (`src/shared/durable.ts`) ---
+
+law bg_resume_never_when_closing:
+  for tv: Bool
+  for hi: Bool
+  for pp: Bool
+  for r: Nat
+  for l: Nat
+  {Dur.background_resume_step(tv, hi, pp, True{}, r, l) == Dur.BgUnavailable{} : Dur.BackgroundResumeStep}
+
+law bg_resume_never_when_invalid_target:
+  for hi: Bool
+  for pp: Bool
+  for cl: Bool
+  for r: Nat
+  for l: Nat
+  {Dur.background_resume_step(False{}, hi, pp, cl, r, l) == Dur.BgUnavailable{} : Dur.BackgroundResumeStep}
+
+law bg_resume_never_when_no_input:
+  for tv: Bool
+  for pp: Bool
+  for cl: Bool
+  for r: Nat
+  for l: Nat
+  {Dur.background_resume_step(tv, False{}, pp, cl, r, l) == Dur.BgUnavailable{} : Dur.BackgroundResumeStep}
+
+law bg_resume_never_when_paused:
+  for tv: Bool
+  for hi: Bool
+  for cl: Bool
+  for r: Nat
+  for l: Nat
+  {Dur.background_resume_step(tv, hi, True{}, cl, r, l) == Dur.BgUnavailable{} : Dur.BackgroundResumeStep}
+
+law bg_resume_exhausted_when_limit_zero:
+  for r: Nat
+  {Dur.background_resume_step(True{}, True{}, False{}, False{}, r, 0n) == Dur.BgExhausted{} : Dur.BackgroundResumeStep}
+
+law bg_resume_exhausted_at_or_past_limit:
+  for n: Nat
+  for d: Nat
+  {Dur.background_resume_step(True{}, True{}, False{}, False{}, Nat.add(n, d), n) == Dur.BgExhausted{} : Dur.BackgroundResumeStep}
+
+law bg_resume_proceeds_when_valid_and_under_limit:
+  for r: Nat
+  for d: Nat
+  {Dur.background_resume_step(True{}, True{}, False{}, False{}, r, Nat.add(r, 1n+d)) == Dur.BgResume{} : Dur.BackgroundResumeStep}
+
+law ask_retry_requires_thread:
+  for so: Bool
+  for ta: Bool
+  for tr: Bool
+  for hq: Bool
+  for ts: Bool
+  for pp: Bool
+  for cl: Bool
+  {Dur.ask_retry_allowed(False{}, so, ta, tr, hq, ts, pp, cl) == False{} : Bool}
+
+law ask_retry_requires_same_owner:
+  for te: Bool
+  for ta: Bool
+  for tr: Bool
+  for hq: Bool
+  for ts: Bool
+  for pp: Bool
+  for cl: Bool
+  {Dur.ask_retry_allowed(te, False{}, ta, tr, hq, ts, pp, cl) == False{} : Bool}
+
+law ask_retry_requires_agent_target:
+  for te: Bool
+  for so: Bool
+  for tr: Bool
+  for hq: Bool
+  for ts: Bool
+  for pp: Bool
+  for cl: Bool
+  {Dur.ask_retry_allowed(te, so, False{}, tr, hq, ts, pp, cl) == False{} : Bool}
+
+law ask_retry_requires_retryable_status:
+  for te: Bool
+  for so: Bool
+  for ta: Bool
+  for hq: Bool
+  for ts: Bool
+  for pp: Bool
+  for cl: Bool
+  {Dur.ask_retry_allowed(te, so, ta, False{}, hq, ts, pp, cl) == False{} : Bool}
+
+law ask_retry_requires_question:
+  for te: Bool
+  for so: Bool
+  for ta: Bool
+  for tr: Bool
+  for ts: Bool
+  for pp: Bool
+  for cl: Bool
+  {Dur.ask_retry_allowed(te, so, ta, tr, False{}, ts, pp, cl) == False{} : Bool}
+
+law ask_retry_refused_while_streaming:
+  for te: Bool
+  for so: Bool
+  for ta: Bool
+  for tr: Bool
+  for hq: Bool
+  for pp: Bool
+  for cl: Bool
+  {Dur.ask_retry_allowed(te, so, ta, tr, hq, True{}, pp, cl) == False{} : Bool}
+
+law ask_retry_refused_when_paused:
+  for te: Bool
+  for so: Bool
+  for ta: Bool
+  for tr: Bool
+  for hq: Bool
+  for ts: Bool
+  for cl: Bool
+  {Dur.ask_retry_allowed(te, so, ta, tr, hq, ts, True{}, cl) == False{} : Bool}
+
+law ask_retry_refused_when_closing:
+  for te: Bool
+  for so: Bool
+  for ta: Bool
+  for tr: Bool
+  for hq: Bool
+  for ts: Bool
+  for pp: Bool
+  {Dur.ask_retry_allowed(te, so, ta, tr, hq, ts, pp, True{}) == False{} : Bool}
+
+law ask_retry_allows_valid:
+  {Dur.ask_retry_allowed(True{}, True{}, True{}, True{}, True{}, False{}, False{}, False{}) == True{} : Bool}
