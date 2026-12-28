@@ -302,6 +302,7 @@ def project_writes_in_root(in_project_folder: Bool) -> Bool:
 type GoalWriter is Data:
   GoalByUser{}
   GoalByAdjustmentApply{current_version: Bool, selected: Bool, targets_current: Bool}
+  GoalByAutoAdjustment{}
   GoalByLead{}
   GoalByAgentReply{}
   GoalByDiscoverySynthesis{}
@@ -312,6 +313,8 @@ def may_write_project_goal(writer: GoalWriter) -> Bool:
       True{}
     case GoalByAdjustmentApply{current_version, selected, targets_current}:
       applies_adjustment(current_version, selected, targets_current)
+    case GoalByAutoAdjustment{}:
+      False{}
     case GoalByLead{}:
       False{}
     case GoalByAgentReply{}:
@@ -2307,3 +2310,57 @@ def adjustment_restores_request(
       True{}
     case _ _ _:
       False{}
+
+# Kinds of proposed project adjustments (`ProjectAdjustment['kind']` in `src/shared/types.ts`).
+type AdjustmentKind is Data:
+  AdjAdd{}
+  AdjReopen{}
+  AdjPurpose{}
+  AdjMessage{}
+  AdjGoal{}
+  AdjBrief{}
+
+# Mirrors `shouldAutoApplyAdjustments()` in `src/server/projectAdjustments.ts`:
+# automatic background adjustment reviews (`activity`, `quiescent`, `changedGoal`) auto-apply
+# eligible task adjustments ONLY when the project runs in `ReviewAuto` mode and the review is
+# not an initial group-conversion review (`initial = False`). Manual reviews and `ReviewManual`
+# projects always wait for explicit user confirmation.
+def adjustment_auto_applies(
+  mode: TaskReviewMode,
+  automatic: Bool,
+  initial: Bool
+) -> Bool:
+  match mode automatic initial:
+    case ReviewAuto{} True{} False{}:
+      True{}
+    case _ _ _:
+      False{}
+
+# Mirrors `canAutoApplyAdjustmentItem()` in `src/server/projectAdjustments.ts`:
+# autonomous adjustment auto-apply may apply board/task execution items (`add`, `reopen`, `message`,
+# and `purpose` on tasks whose purpose is not user-owned), and NEVER auto-applies `goal`, `brief`,
+# or a `purpose` targeting a user-owned purpose (preserving `may_write_project_goal` and
+# `write_owned_field`).
+def adjustment_item_auto_applicable(
+  kind: AdjustmentKind,
+  purpose_by_user: Bool
+) -> Bool:
+  match kind purpose_by_user:
+    case AdjGoal{} _:
+      False{}
+    case AdjBrief{} _:
+      False{}
+    case AdjPurpose{} True{}:
+      False{}
+    case _ _:
+      True{}
+
+# Combined gate for whether one adjustment item may auto-apply without explicit user confirmation.
+def auto_apply_item_permitted(
+  mode: TaskReviewMode,
+  automatic: Bool,
+  initial: Bool,
+  kind: AdjustmentKind,
+  purpose_by_user: Bool
+) -> Bool:
+  Bool.and(adjustment_auto_applies(mode, automatic, initial), adjustment_item_auto_applicable(kind, purpose_by_user))

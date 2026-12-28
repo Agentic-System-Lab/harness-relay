@@ -9277,3 +9277,59 @@ law task_map_incomplete_discovery_visible_in_active_filter:
     TaskMap.task_is_finished(False{}, False{}, held, stalled, unshared),
     TaskMap.task_needs_attention(False{}, has_attention_signal)
   ) == True{} : Bool}
+
+# --- Project auto-advance adjustment auto-apply invariants ---
+
+law manual_review_never_auto_applies_adjustments:
+  for automatic: Bool
+  for initial: Bool
+  {Proj.adjustment_auto_applies(Proj.ReviewManual{}, automatic, initial) == False{} : Bool}
+
+law manual_request_never_auto_applies_adjustments:
+  for mode: Proj.TaskReviewMode
+  for initial: Bool
+  {Proj.adjustment_auto_applies(mode, False{}, initial) == False{} : Bool}
+
+law initial_review_never_auto_applies_adjustments:
+  for mode: Proj.TaskReviewMode
+  for automatic: Bool
+  {Proj.adjustment_auto_applies(mode, automatic, True{}) == False{} : Bool}
+
+law auto_review_auto_applies_automatic_non_initial:
+  {Proj.adjustment_auto_applies(Proj.ReviewAuto{}, True{}, False{}) == True{} : Bool}
+
+law auto_adjustment_never_applies_goal:
+  for purpose_by_user: Bool
+  {Proj.adjustment_item_auto_applicable(Proj.AdjGoal{}, purpose_by_user) == False{} : Bool}
+
+law auto_adjustment_never_applies_brief:
+  for purpose_by_user: Bool
+  {Proj.adjustment_item_auto_applicable(Proj.AdjBrief{}, purpose_by_user) == False{} : Bool}
+
+law auto_adjustment_never_overwrites_user_purpose:
+  {Proj.adjustment_item_auto_applicable(Proj.AdjPurpose{}, True{}) == False{} : Bool}
+
+law auto_adjustment_never_writes_project_goal:
+  {Proj.may_write_project_goal(Proj.GoalByAutoAdjustment{}) == False{} : Bool}
+
+law auto_adjustment_applies_board_task_items:
+  {Bool.and(
+    Bool.and(
+      Proj.auto_apply_item_permitted(Proj.ReviewAuto{}, True{}, False{}, Proj.AdjAdd{}, False{}),
+      Proj.auto_apply_item_permitted(Proj.ReviewAuto{}, True{}, False{}, Proj.AdjReopen{}, False{})
+    ),
+    Bool.and(
+      Proj.auto_apply_item_permitted(Proj.ReviewAuto{}, True{}, False{}, Proj.AdjMessage{}, False{}),
+      Proj.auto_apply_item_permitted(Proj.ReviewAuto{}, True{}, False{}, Proj.AdjPurpose{}, False{})
+    )
+  ) == True{} : Bool}
+
+law auto_adjustment_item_never_permits_goal_or_brief:
+  for mode: Proj.TaskReviewMode
+  for automatic: Bool
+  for initial: Bool
+  for purpose_by_user: Bool
+  {Bool.or(
+    Proj.auto_apply_item_permitted(mode, automatic, initial, Proj.AdjGoal{}, purpose_by_user),
+    Proj.auto_apply_item_permitted(mode, automatic, initial, Proj.AdjBrief{}, purpose_by_user)
+  ) == False{} : Bool}

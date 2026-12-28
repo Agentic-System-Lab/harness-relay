@@ -130,7 +130,7 @@ describe('task groups API', () => {
     ]);
     const group = await taskGroup();
     const path = `/api/groups/${group.id}/task`;
-    const edit = (goal: string) => send('PUT', path, { task: true, goal });
+    const edit = (goal: string) => send('PUT', path, { task: true, goal, review: 'manual' });
     const manual = (version: string | null) => send('POST', path + '/adjustments', { version });
     await json(await edit('Review the old export'));
     expect(draft).not.toHaveBeenCalled(); // Project creation and editing before the first task.

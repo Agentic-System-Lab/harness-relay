@@ -21,13 +21,14 @@ test('New project with Clarify requirements opens a read-only discovery chat, sy
   await expect(more.locator('> summary')).toContainText(en.taskGroup.start.clarify.label);
   await more.locator('> summary').click();
   await expect(more.getByRole('radio', { name: new RegExp(en.taskGroup.start.clarify.label) })).toBeChecked();
+  await more.getByRole('radio', { name: new RegExp(en.taskGroup.review.manual.label) }).check();
   await form.getByRole('button', { name: en.taskGroup.create }).click();
 
   // Navigates straight into the read-only clarification chat with the lead member.
   await expect(page).toHaveURL(/#\/c\/[^/]+$/, { timeout: TURN_MS });
   await finishedReply(page, 'Lead member');
 
-  // Must NOT hand back for task-review even though projects default to manual task review.
+  // Must NOT hand back for task-review even when the project uses manual task review.
   await expect(page.getByRole('button', { name: en.taskGroup.approve })).toHaveCount(0);
 
   // Single-lead discovery chats have no team to switch to, so the "@Lead answers next · Ask the whole team" route is omitted.

@@ -38,7 +38,7 @@ export interface NewProjectDraft {
   budget?: BudgetDraft;
   /** How it starts: clarify requirements with the lead member first, by default. */
   start: ProjectStart;
-  /** How its tasks go on once one finishes: the user reviews each one first, by default. */
+  /** How its tasks go on once one finishes: automatically advancing (and auto-applying eligible task adjustments), by default. */
   review: TaskReview;
   /** Skills picked with `/` in the goal: it then starts with one task sending the goal with them, not a plan. */
   skills?: SkillPick[];
@@ -54,7 +54,7 @@ export const emptyProjectDraft: NewProjectDraft = {
   permission: 'auto',
   leadReview: false,
   start: 'clarify',
-  review: 'manual',
+  review: 'auto',
 };
 
 /**

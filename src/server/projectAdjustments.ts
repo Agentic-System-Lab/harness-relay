@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import {
+  ADJUSTMENT_LEAD_SENDER,
   DEFAULT_TURN_TIMEOUT_MIN,
   PROJECT_BRIEF_LIMITS,
   PROJECT_PLAN_LIMITS,
@@ -8,6 +9,7 @@ import {
   type ProjectAdjustmentPlan,
   type TaskBoard,
   type TaskLink,
+  type TaskReview,
 } from '../shared/types';
 import { dependsProblem, keptDepends, renameTitleMentions } from '../shared/taskDepends';
 import { projectTitleKey, type ThreadExcerptMessage } from './projectPlan';
@@ -45,6 +47,29 @@ export function persistedAdjustmentRequest(automatic: boolean, request: string):
   if (automatic) return undefined;
   const trimmed = request.trim();
   return trimmed || undefined;
+}
+
+/**
+ * Whether an adjustment review should automatically apply eligible task adjustments (`adjustment_auto_applies` in
+ * `bend/projects.bend`): only when the project runs in `auto` task-review mode (`review !== 'manual'`), the review
+ * was triggered automatically (`activity`, `quiescent`, `changedGoal`), and it is NOT an initial group-conversion
+ * review (`initial === false`). Manual user requests and `manual`-review projects always wait for user confirmation.
+ */
+export function shouldAutoApplyAdjustments(review: TaskReview | undefined, automatic: boolean, initial: boolean): boolean {
+  return review !== 'manual' && automatic && !initial;
+}
+
+/**
+ * Whether one proposed adjustment item may be applied autonomously without explicit human confirmation
+ * (`adjustment_item_auto_applicable` in `bend/projects.bend`): allows board/task execution items (`add`, `reopen`,
+ * `message`, and `purpose` on tasks whose purpose was not written by the user), and NEVER auto-applies `goal`,
+ * `brief`, or a `purpose` targeting a user-owned purpose (preserving `may_write_project_goal` and
+ * `write_owned_field`).
+ */
+export function canAutoApplyAdjustmentItem(kind: ProjectAdjustment['kind'], purposeByUser = false): boolean {
+  if (kind === 'goal' || kind === 'brief') return false;
+  if (kind === 'purpose' && purposeByUser) return false;
+  return true;
 }
 
 const string = { type: 'string' };
@@ -277,7 +302,7 @@ export function adjustmentContext(
       .slice(0, 40)
       .map(({ id, title, status, threadId, notes }) => ({ id, title, status, threadId, notes: notes?.slice(0, 400) })),
     messages: board.messages.slice(-ADJUSTMENT_MESSAGES).map(({ from, to, toUser, toLead, text }) => ({
-      from: from?.threadId ?? 'user',
+      from: from?.threadId === ADJUSTMENT_LEAD_SENDER ? 'lead' : (from?.threadId ?? 'user'),
       to: toLead ? 'lead' : toUser ? 'user' : (to?.threadId ?? 'all'),
       text: text.slice(0, 600),
     })),

@@ -6128,13 +6128,18 @@ export const PROJECT_STARTS = ['clarify', 'review', 'auto', 'manual'] as const;
 export type ProjectStart = (typeof PROJECT_STARTS)[number];
 
 /**
- * How a project's tasks go on once one finishes (New project, Project settings): `manual`, the default, notifies the user
- * and hands the task back for their review (`HandBackReason` `task-review`); its messages to the other tasks are held
- * and the tasks that depend on it wait until the user approves it. `auto`: they go on at once, the tasks that depend on
- * it starting once it finishes. A project made before the choice is `auto`.
+ * How a project's tasks go on once one finishes (New project, Project settings): `auto`, the default, lets finished
+ * tasks' messages go out at once, starts dependent tasks once upstream work is done, and automatically applies
+ * eligible automatic project adjustment suggestions (goal, brief, and user-written task purposes still wait for user
+ * confirmation). `manual` notifies the user and hands each finished task back for review (`HandBackReason`
+ * `task-review`), holding its messages and dependent tasks until approved, and keeps all adjustment suggestions for
+ * user review. A project made before the choice is `auto`.
  */
-export const TASK_REVIEWS = ['manual', 'auto'] as const;
+export const TASK_REVIEWS = ['auto', 'manual'] as const;
 export type TaskReview = (typeof TASK_REVIEWS)[number];
+
+/** Synthetic `TaskMessage.from.threadId` recorded when an automatic project adjustment sends a lead-originated nudge. */
+export const ADJUSTMENT_LEAD_SENDER = '@lead';
 
 /** A chat the lead member plans for a project: its title, what it handles, and its first message. */
 export interface PlannedThread {

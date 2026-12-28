@@ -320,7 +320,10 @@ describe('guided tour', () => {
     // The topics changed? Raise TOUR_VERSION in src/web/tour.ts and give it to each topic changed, so
     // that browsers which read them are asked about them again, then update both values here. For a
     // change not worth asking about again (a typo), update only the fingerprint.
-    expect({ version: TOUR_VERSION, fingerprint }).toEqual({ version: 83, fingerprint: '979cb25af998' });
+    expect({ version: TOUR_VERSION, fingerprint }).toEqual({ version: 84, fingerprint: '2f790930174f' });
+    const tasksIdx = TOUR_STEPS.findIndex((s) => s.id === 'tasks');
+    expect(en.tour.steps[tasksIdx]!.body).toContain('auto-advance');
+    expect(zhTW.tour.steps[tasksIdx]!.body).toContain('自動往下進行');
     const appsIdx = TOUR_STEPS.findIndex((s) => s.id === 'apps');
     expect(en.tour.steps[appsIdx]!.body).toContain('custom ACP');
     expect(zhTW.tour.steps[appsIdx]!.body).toContain('自訂 ACP');
