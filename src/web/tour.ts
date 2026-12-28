@@ -10,20 +10,20 @@ export const KITS_SETUP_KEY = 'relay:kits-setup-done';
 export const KITS_COLLAPSED_KEY = 'relay:kits-collapsed';
 /** Set when the user dismisses the scenario tool-kit shortcut in New chat / automation / project. */
 export const KITS_PROMPT_DISMISSED_KEY = 'relay:kits-prompt-dismissed';
-export const TOUR_VERSION = 83;
+export const TOUR_VERSION = 84;
 
 /** Ordered like tour.steps in both locales. Topics added after the checklist also record when they first appeared. */
 export const TOUR_STEPS = [
   { id: 'welcome', revision: 17 },
   { id: 'agents', revision: 81 }, // signing in, pausing/resuming members without signing out or deleting, member character avatars & clickable role profiles, the open agents' model connections (incl. one-click local Ollama install & quick-connect), custom ACP harnesses with automated compatibility checks, per-task lead model routing (auto-populated member model dropdown), simplified long-term memory (FTS5/optional local vector recall, retention & dry-run tidy), suggestions and agent config, Settings' search
-  { id: 'apps', revision: 69 }, // recommended scenario kits, on-demand tool scoping, Auto Team tool suggestions, common apps and the tool library
+  { id: 'apps', revision: 83 }, // recommended scenario kits, on-demand tool scoping, Auto Team tool suggestions, common apps and the tool library (for built-in and custom ACP CLIs)
   { id: 'chat', revision: 64 }, // examples, meeting notes, More settings, per-member read-only cap in Team settings, attachments, local/cloud voice input
   { id: 'team', revision: 80 }, // replies as they come, Search modal quick-switch, Ask the Lead Member (read-only text/voice Q&A with audio playback & routing), auto-read, the Files panel, background jobs (their row)
   { id: 'replies', revision: 81, introduced: 47 }, // collapsible recalled-memory disclosure & memory cards, voice output (listen to replies, round digests & spoken briefings, distinct member voices), interactive cards & canvases, private side follow-ups (whole reply or selected text with history cues & share page), whoever answered alone answers next, skills picked with /, share through a reply, each stage's usage
   { id: 'previews', revision: 66, introduced: 66 }, // unified interactive views (HTML, SVG, Mermaid) and live App Previews: version history, live editing, Point & ask @member tagging, auto-refresh
   { id: 'automations', revision: 81 }, // scheduled/event/native file-watch tasks, quiet background runs (on by default), once-per-failure alert deduplication, Attention Digest inbox, and optional soft budget limits in More settings
   { id: 'tasks', revision: 82, introduced: 55 }, // task groups: single reusable requirements-clarification chat & direct-background lossless brief, plan assumptions/questions, verified cards, Project Working State Ledger, accented sticky header Ask-the-Lead button + contextual diagnose/prioritize + auto-opening side panel with starter prompts, history switcher, thread deletion & cross-reload unread badge, project budget, board and member requests
-  { id: 'phone', revision: 83 }, // Tailscale phone pairing, Home Screen install, Android PWA Share Target, and iPhone Apple Shortcut one-tap pairing & file sharing
+  { id: 'phone', revision: 84 }, // Tailscale phone pairing, Home Screen install, Android PWA Share Target, and iPhone Apple Shortcut one-tap pairing & file sharing
   { id: 'computer', revision: 49, introduced: 49 }, // the chat's Cua computer: watched, taken control of
   { id: 'customize', revision: 81, introduced: 62 }, // Settings → Teams (team templates), Settings → Tools (tool library incl. Token cost optimization & Question usage savings), Settings → Notifications (quiet background runs), and Settings → Advanced (30 live runtime limits)
   { id: 'labs', revision: 60, introduced: 48 }, // CodeAct, RLM, and Decision model (Laya / SystemOne or fast model connection)

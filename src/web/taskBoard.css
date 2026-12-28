@@ -624,7 +624,11 @@ a.group-board {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  white-space: nowrap;
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: left;
+  border-radius: 16px;
   color: color-mix(in srgb, var(--info) 88%, var(--text));
   border-color: color-mix(in srgb, var(--info) 42%, var(--border));
   background: color-mix(in srgb, var(--info) 9%, var(--bg));
@@ -1183,6 +1187,7 @@ a.task-new-chat:hover {
   margin-inline: -12px;
   padding-inline: 12px;
   overflow-y: auto;
+  overflow-x: hidden;
 }
 
 .task-card {
@@ -1479,6 +1484,7 @@ a.task-new-chat:hover {
 .task-message-results {
   max-height: min(65vh, 36rem);
   overflow-y: auto;
+  overflow-x: hidden;
   border: 1px solid var(--border);
   border-radius: 12px;
   scroll-padding: 8px;
@@ -1600,6 +1606,11 @@ a.task-new-chat:hover {
   .task-composer .task-form-actions button {
     min-height: 44px;
   }
+
+  .project-ask-route-actions .small-button {
+    padding-block: 8px;
+    border-radius: 22px;
+  }
 }
 
 .task-message-ask-row {
@@ -1682,11 +1693,14 @@ a.task-new-chat:hover {
   margin-top: 4px;
   padding-top: 10px;
   border-top: 1px dashed var(--border);
+  min-width: 0;
+  max-width: 100%;
 }
 
 .project-ask-routes-title {
   margin: 0;
   font-weight: 600;
+  overflow-wrap: anywhere;
 }
 
 .project-ask-route-list {
@@ -1696,6 +1710,8 @@ a.task-new-chat:hover {
   display: flex;
   flex-direction: column;
   gap: 8px;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .project-ask-route-item {
@@ -1707,6 +1723,7 @@ a.task-new-chat:hover {
   flex-direction: column;
   gap: 6px;
   min-width: 0;
+  max-width: 100%;
 }
 
 .project-ask-route-head {
@@ -1715,9 +1732,16 @@ a.task-new-chat:hover {
   align-items: baseline;
   gap: 6px 10px;
   min-width: 0;
+  max-width: 100%;
+}
+
+.project-ask-route-gone {
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .project-ask-route-reason {
+  min-width: 0;
   overflow-wrap: anywhere;
 }
 
@@ -1728,6 +1752,8 @@ a.task-new-chat:hover {
   color: var(--muted);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .project-ask-route-actions {
@@ -1735,6 +1761,20 @@ a.task-new-chat:hover {
   flex-wrap: wrap;
   align-items: center;
   gap: 8px;
+  min-width: 0;
+  max-width: 100%;
+}
+
+/* Route & adjustment buttons can embed arbitrary task titles: wrap cleanly inside the card
+   with a half-line border radius (pill on one line, rounded box when wrapped; design language §4). */
+.project-ask-route-actions .small-button {
+  max-width: 100%;
+  min-width: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: left;
+  line-height: 1.35;
+  border-radius: 14px;
 }
 
 /* A reply's task card: what its blocks did, under its text. */
@@ -1748,6 +1788,8 @@ a.task-new-chat:hover {
   flex-direction: column;
   gap: 4px;
   font-size: 14px;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .task-part-head {
@@ -1862,7 +1904,8 @@ a.task-badge span {
   }
 
   .task-board .task-thread-more,
-  .task-map-drawer .task-thread-more {
+  .task-map-drawer .task-thread-more,
+  .task-map-fs-aside .task-thread-more {
     width: 44px;
     height: 44px;
   }
@@ -2421,48 +2464,18 @@ a.task-badge span {
   font-size: 13px;
   color: color-mix(in srgb, var(--info) 88%, var(--text));
   font-weight: 500;
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: left;
+  border-radius: 16px;
 }
 
-/* Right-hand Ask-the-Project side panel header actions & history switcher bar. */
-.project-ask-side-panel {
-  container-type: inline-size;
-}
-
-.project-ask-side-panel .side-follow-up-head {
-  align-items: flex-start;
-  flex-wrap: wrap;
-  row-gap: 8px;
-}
-
-.project-ask-side-panel .side-follow-up-identity {
-  align-items: flex-start;
-  min-width: 0;
-}
-
-.project-ask-head-actions {
-  flex: none;
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  margin-inline-start: auto;
-}
-
-@container (max-width: 380px) {
-  .project-ask-side-panel .side-follow-up-identity {
-    flex: 1 1 100%;
-  }
-
-  .project-ask-head-actions {
-    width: 100%;
-    justify-content: flex-end;
-  }
-}
-
+/* Right-hand Ask-the-Project side panel header actions & history switcher bar.
+   Header layout, uniform 28px control height, and >= 44px ::after touch reach inherit from
+   .side-follow-up-head / .side-follow-up-head-actions in styles.css. */
 .project-ask-new-btn {
-  display: inline-flex;
-  align-items: center;
   gap: 4px;
-  white-space: nowrap;
 }
 
 .project-ask-history {
@@ -2565,16 +2578,14 @@ a.task-badge span {
   .task-adjust,
   .project-pending-prioritize,
   .project-progress-diagnose,
-  .project-ask-history-pill,
-  .project-ask-new-btn {
+  .project-ask-history-pill {
     min-height: 44px;
   }
 
-  .icon-button.project-ask-delete-btn {
-    width: 44px;
-    height: 44px;
-    min-width: 44px;
-    min-height: 44px;
+  .project-pending-prioritize,
+  .project-progress-diagnose {
+    padding-block: 8px;
+    border-radius: 22px;
   }
 
   .task-band-actions .task-ask-lead-btn,
@@ -2799,7 +2810,8 @@ a.task-badge span {
   }
 
   .task-board :is(input:not([type='checkbox']), textarea, select),
-  .task-map-drawer :is(input:not([type='checkbox']), textarea, select) {
+  .task-map-drawer :is(input:not([type='checkbox']), textarea, select),
+  .task-map-fs-aside :is(input:not([type='checkbox']), textarea, select) {
     font-size: 16px;
   }
 
@@ -3122,6 +3134,181 @@ a.task-badge span {
   min-width: 0;
 }
 
+/* Unified toolbar above the map:
+   - Desktop (> 600px): Map/List + status filter on the left, density + zoom/fit + expand on the right (1 row on 1280px).
+   - Phone (<= 600px): 3 flush edge-to-edge grid rows (View+Expand / full-width Filter / Density+Zoom) so controls never staircase. */
+.task-map-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.task-map-slot-views {
+  flex: none;
+  max-width: 100%;
+}
+
+.segmented.task-map-filter,
+.segmented.task-map-density {
+  max-width: 100%;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scrollbar-width: none;
+}
+
+.segmented.task-map-density {
+  margin-inline-start: auto;
+}
+
+.segmented.task-map-filter button,
+.segmented.task-map-density button,
+.task-map-slot-views .segmented.task-views button {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-height: 28px;
+  padding: 4px 10px;
+}
+
+.task-map-filter-count {
+  font-size: 11px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  opacity: 0.78;
+}
+
+.task-map-zoom {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px;
+  border-radius: 10px;
+  background: var(--surface);
+  max-width: 100%;
+}
+
+.task-map-zoom .small-button {
+  min-height: 28px;
+  height: 28px;
+  border-color: transparent;
+  border-radius: 8px;
+  background: transparent;
+}
+
+@media (hover: hover) {
+  .task-map-zoom .small-button:not(:disabled):hover {
+    background: var(--bg);
+    border-color: var(--border);
+  }
+}
+
+.task-map-zoom .task-map-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 28px;
+  padding: 0;
+}
+
+.task-map-zoom .task-map-icon-btn svg,
+.task-map-fit-btn svg,
+.task-map-expand-btn svg {
+  flex: none;
+}
+
+.task-map-zoom .task-map-zoom-pct {
+  min-width: 44px;
+  padding: 0 5px;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  justify-content: center;
+}
+
+.task-map-zoom .task-map-fit-btn {
+  padding: 0 8px;
+}
+
+.task-map-fit-btn,
+.task-map-expand-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  white-space: nowrap;
+}
+
+.task-map-expand-btn {
+  min-height: 34px;
+  padding-inline: 11px;
+  border-radius: 10px;
+}
+
+/* Inline banner shown while isolating one task's upstream + downstream lineage. */
+.task-map-focus-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  padding: 8px 12px;
+  border: 1px solid color-mix(in srgb, var(--info) 35%, var(--border));
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--info) 7%, var(--surface));
+  min-width: 0;
+}
+
+.task-map-focus-text {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 10px;
+  min-width: 0;
+  font-size: 13px;
+}
+
+.task-map-focus-text strong {
+  overflow-wrap: anywhere;
+}
+
+.task-map-focus-actions {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.task-map-filter-empty {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface);
+}
+
+.task-map-filter-empty .task-empty {
+  margin: 0;
+}
+
+/* Lineage summary and one-click isolation inside the task details drawer/pane. */
+.task-map-details-lineage {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface);
+}
+
 /*
  * The map as a desktop shows it, on every screen: its columns side by side, in a box as wide as the page and at
  * most --task-map-height high, past which it scrolls inside that box (sideways too; never the page). A side past
@@ -3139,10 +3326,50 @@ a.task-badge span {
   }
 }
 
+.task-map-frame.expanded {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
 .task-map-view {
   max-height: var(--task-map-height);
   overflow: auto;
   overscroll-behavior-x: contain;
+}
+
+.task-map-frame.expanded .task-map-view {
+  flex: 1 1 auto;
+  height: 100%;
+  max-height: none;
+}
+
+.task-map-view.pannable {
+  cursor: grab;
+}
+
+.task-map-view.panning {
+  cursor: grabbing;
+  user-select: none;
+}
+
+/* Wrapper sizing the scaled map cleanly so native scrollbars and centering match the zoomed dimensions. */
+.task-map-stage {
+  min-width: 100%;
+  width: fit-content;
+}
+
+.task-map-stage.scaled {
+  min-width: 0;
+  margin-inline: auto;
+  /* Clip unscaled layout box of transformed child so native scrollWidth/scrollHeight match the scaled visual size. */
+  overflow: hidden;
+}
+
+.task-map-stage.scaled > .task-map {
+  width: max-content;
+  min-width: 0;
 }
 
 .task-map-more {
@@ -3199,6 +3426,10 @@ a.task-badge span {
   padding: 4px;
 }
 
+.task-map.compact {
+  column-gap: 44px;
+}
+
 .task-map-layer {
   position: relative;
   z-index: 1;
@@ -3206,6 +3437,10 @@ a.task-badge span {
   flex-direction: column;
   gap: 16px;
   min-width: 0;
+}
+
+.task-map.compact .task-map-layer {
+  gap: 14px;
 }
 
 .task-map-lines {
@@ -3219,7 +3454,7 @@ a.task-badge span {
   pointer-events: none;
 }
 
-/* A task: its state and title (three lines at most), then its members and its state in words. */
+/* A task: its state and title (three lines at most, two in compact density), then its members and its state in words. */
 .task-map-node {
   display: flex;
   flex-direction: column;
@@ -3242,6 +3477,15 @@ a.task-badge span {
     box-shadow 150ms;
 }
 
+.task-map-node.compact {
+  gap: 5px;
+  padding: 9px 11px;
+}
+
+.task-map.semantic-compact .task-map-node-title {
+  font-size: 15px;
+}
+
 @media (hover: hover) {
   .task-map-node:hover {
     border-color: color-mix(in srgb, var(--text) 35%, var(--border));
@@ -3253,8 +3497,14 @@ a.task-badge span {
   box-shadow: inset 0 0 0 1px var(--info);
 }
 
+/* Extended upstream/downstream lineage nodes (2-hop+): clearly visible while letting direct neighbors stand out most. */
+.task-map-node.chain {
+  border-color: color-mix(in srgb, var(--info) 42%, var(--border));
+  opacity: 0.88;
+}
+
 .task-map-node.dim {
-  opacity: 0.45;
+  opacity: 0.28;
 }
 
 .task-map-node-title {
@@ -3277,6 +3527,10 @@ a.task-badge span {
   -webkit-line-clamp: 3;
   overflow: hidden;
   overflow-wrap: anywhere;
+}
+
+.task-map-node.compact .task-map-node-name {
+  -webkit-line-clamp: 2;
 }
 
 .task-map-node-foot {
@@ -3335,8 +3589,16 @@ a.task-badge span {
   fill: var(--info);
 }
 
+.task-map-line.chain .task-map-path {
+  stroke: color-mix(in srgb, var(--info) 65%, var(--muted));
+}
+
+.task-map-line.chain .task-map-arrow {
+  fill: color-mix(in srgb, var(--info) 65%, var(--muted));
+}
+
 .task-map-line.off {
-  opacity: 0.35;
+  opacity: 0.22;
 }
 
 /* What the lines say, with a piece of each. */
@@ -3546,11 +3808,296 @@ a.task-badge span {
   transition: text-decoration-color 140ms ease;
 }
 
+/* Expanded fullscreen task map overlay: full-viewport canvas with a non-blocking side-by-side details pane on > 820px. */
+.task-map-fs-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 48;
+  display: flex;
+  background: var(--bg);
+}
+
+.task-map-fullscreen {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  background: var(--bg);
+  outline: none;
+}
+
+.drawer-head.task-map-fs-head {
+  flex: none;
+  gap: 12px;
+  padding: 12px 16px 12px 20px;
+  border-bottom: 1px solid var(--border);
+}
+
+.drawer-head.task-map-fs-head h2 {
+  margin: 0;
+  min-width: 0;
+  font-size: 16px;
+  line-height: 24px;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.task-map-fs-body {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+}
+
+.task-map-fs-main {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 14px 20px max(16px, env(safe-area-inset-bottom));
+  overflow-x: hidden;
+  overflow-y: auto;
+}
+
+.task-map-fs-aside {
+  flex: none;
+  width: min(440px, 38vw);
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  border-left: 1px solid var(--border);
+  background: var(--bg);
+}
+
+.task-map-fs-aside .drawer-head h3 {
+  margin: 0;
+  min-width: 0;
+  font-size: 15px;
+  line-height: 24px;
+  font-weight: 600;
+}
+
+/* Tablets / medium windows (601px-960px): balanced two-row grid so Expand never orphans onto a third row. */
+@media (min-width: 601px) and (max-width: 960px) {
+  .task-map-toolbar:not(.view-only):not(.in-fullscreen) {
+    display: grid;
+    grid-template-columns: auto auto minmax(0, 1fr);
+    align-items: center;
+    gap: 8px;
+  }
+
+  .task-map-toolbar:not(.view-only):not(.in-fullscreen) .task-map-slot-views {
+    grid-column: 1;
+    grid-row: 1;
+  }
+
+  .task-map-toolbar:not(.view-only):not(.in-fullscreen) .segmented.task-map-filter {
+    grid-column: 2;
+    grid-row: 1;
+  }
+
+  .task-map-toolbar:not(.view-only):not(.in-fullscreen) .task-map-expand-btn {
+    grid-column: 3;
+    grid-row: 1;
+    justify-self: end;
+  }
+
+  .task-map-toolbar:not(.view-only):not(.in-fullscreen) .segmented.task-map-density {
+    grid-column: 1;
+    grid-row: 2;
+    margin-inline-start: 0;
+    justify-self: start;
+  }
+
+  .task-map-toolbar:not(.view-only):not(.in-fullscreen) .task-map-zoom {
+    grid-column: 2 / -1;
+    grid-row: 2;
+    justify-self: end;
+  }
+}
+
+@media (max-width: 600px) {
+  .task-map-wrap {
+    gap: 10px;
+  }
+
+  /* Phones (<= 600px): strictly 2 flush rows so controls stay compact above the map.
+     - Inline Row 1: Map/List (left) + Compact/Detailed + Fit/Reset + Expand icons (right).
+     - Inline Row 2: Full-width status quick filter.
+     - Fullscreen: Row 1 full-width filter, Row 2 Compact/Detailed + full zoom controls. */
+  .task-map-toolbar:not(.view-only) {
+    display: grid;
+    grid-template-columns: auto 1fr auto auto;
+    align-items: center;
+    gap: 8px 6px;
+  }
+
+  .task-map-toolbar:not(.view-only):not(.in-fullscreen) .task-map-slot-views {
+    grid-column: 1;
+    grid-row: 1;
+  }
+
+  .task-map-slot-views .segmented.task-views button {
+    min-width: 0;
+    padding: 4px 10px;
+  }
+
+  .task-map-toolbar:not(.view-only):not(.in-fullscreen) .segmented.task-map-density {
+    grid-column: 2;
+    grid-row: 1;
+    margin-inline-start: auto;
+    justify-self: end;
+  }
+
+  .task-map-toolbar:not(.view-only):not(.in-fullscreen) .segmented.task-map-density button {
+    padding-inline: 8px;
+  }
+
+  .task-map-toolbar:not(.view-only):not(.in-fullscreen) .task-map-zoom {
+    grid-column: 3;
+    grid-row: 1;
+    padding: 0;
+    background: transparent;
+  }
+
+  /* Inline phone view keeps a single 1-tap Fit / Reset button; full steppers live inside Fullscreen. */
+  .task-map-toolbar:not(.view-only):not(.in-fullscreen) .task-map-zoom .task-map-icon-btn,
+  .task-map-toolbar:not(.view-only):not(.in-fullscreen) .task-map-fit-label,
+  .task-map-toolbar:not(.view-only):not(.in-fullscreen) .task-map-expand-label {
+    display: none;
+  }
+
+  .task-map-toolbar:not(.view-only):not(.in-fullscreen):not(.is-zoomed) .task-map-zoom .task-map-zoom-pct {
+    display: none;
+  }
+
+  .task-map-toolbar:not(.view-only):not(.in-fullscreen).is-zoomed .task-map-zoom .task-map-fit-btn {
+    display: none;
+  }
+
+  .task-map-toolbar:not(.view-only):not(.in-fullscreen) .task-map-zoom .task-map-fit-btn,
+  .task-map-toolbar:not(.view-only):not(.in-fullscreen) .task-map-zoom .task-map-zoom-pct,
+  .task-map-toolbar:not(.view-only):not(.in-fullscreen) .task-map-expand-btn {
+    min-width: 44px;
+    padding: 0;
+    justify-content: center;
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    background: var(--surface);
+  }
+
+  .task-map-toolbar:not(.view-only):not(.in-fullscreen) .task-map-zoom .task-map-zoom-pct.active {
+    padding-inline: 6px;
+    border-color: var(--info);
+    color: var(--info);
+    font-weight: 600;
+  }
+
+  .task-map-toolbar:not(.view-only):not(.in-fullscreen) .task-map-expand-btn {
+    grid-column: 4;
+    grid-row: 1;
+    justify-self: end;
+  }
+
+  .task-map-toolbar:not(.view-only) .segmented.task-map-filter {
+    grid-column: 1 / -1;
+    grid-row: 2;
+    width: 100%;
+  }
+
+  .task-map-toolbar:not(.view-only) .segmented.task-map-filter button {
+    flex: 1 0 auto;
+  }
+
+  /* Fullscreen on phones: Row 1 full-width filter, Row 2 density + full zoom controls. */
+  .task-map-toolbar.in-fullscreen {
+    grid-template-columns: auto minmax(0, 1fr);
+  }
+
+  .task-map-toolbar.in-fullscreen .segmented.task-map-filter {
+    grid-column: 1 / -1;
+    grid-row: 1;
+  }
+
+  .task-map-toolbar.in-fullscreen .segmented.task-map-density {
+    grid-column: 1;
+    grid-row: 2;
+    margin-inline-start: 0;
+  }
+
+  .task-map-toolbar.in-fullscreen .task-map-zoom {
+    grid-column: 2;
+    grid-row: 2;
+    justify-self: end;
+    overflow-x: auto;
+    overscroll-behavior-x: contain;
+    scrollbar-width: none;
+  }
+
+  .task-map-fs-main {
+    padding: 12px 12px max(14px, env(safe-area-inset-bottom));
+  }
+
+  .drawer-head.task-map-fs-head {
+    padding: 12px 12px 12px 16px;
+  }
+}
+
+/* Narrowest phones (<= 360px, e.g. 320px): keep strictly 2 rows with tighter segmented padding so Fit & Expand stay 44px wide without clipping or overflow. */
+@media (max-width: 360px) {
+  .task-map-toolbar:not(.view-only):not(.in-fullscreen) {
+    gap: 8px 4px;
+  }
+
+  .task-map-toolbar:not(.view-only):not(.in-fullscreen) .segmented.task-views,
+  .task-map-toolbar:not(.view-only):not(.in-fullscreen) .segmented.task-map-density {
+    padding: 3px 2px;
+  }
+
+  .task-map-slot-views .segmented.task-views button,
+  .task-map-toolbar:not(.view-only):not(.in-fullscreen) .segmented.task-map-density button {
+    padding-inline: 4px;
+    font-size: 11px;
+  }
+
+  .task-map-toolbar:not(.view-only):not(.in-fullscreen) .task-map-zoom .task-map-zoom-pct.active {
+    padding-inline: 4px;
+    font-size: 12px;
+  }
+}
+
 /* Touch: 44 to tap. */
 @media (pointer: coarse) {
   .segmented.task-views button,
+  .task-map-slot-views .segmented.task-views button,
+  .segmented.task-map-filter button,
+  .segmented.task-map-density button,
+  .task-map-zoom .small-button,
+  .task-map-focus-actions .small-button,
+  .task-map-details-lineage .small-button,
+  .task-map-filter-empty .small-button,
   .task-map-goto {
     min-height: 44px;
+    height: auto;
+  }
+
+  .task-map-expand-btn,
+  .task-map-toolbar:not(.view-only):not(.in-fullscreen) .task-map-zoom .task-map-fit-btn,
+  .task-map-toolbar:not(.view-only):not(.in-fullscreen) .task-map-zoom .task-map-zoom-pct {
+    min-height: 50px;
+    height: auto;
+  }
+
+  .task-map-zoom .task-map-icon-btn {
+    min-width: 44px;
+    width: 44px;
   }
 
   .task-map-relations ul {

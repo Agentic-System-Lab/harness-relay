@@ -1387,7 +1387,18 @@ const MIGRATIONS: string[] = [
     ended_at        INTEGER
   );
   CREATE INDEX IF NOT EXISTS background_jobs_status ON background_jobs(status, started_at DESC);`,
-  // 104: Phone share intake tokens (SHA-256 hashes only) and single-use temporary share intake staging batches.
+  // 104: restart-resume count, request language, and recovery notices on persisted Ask-the-Lead,
+  // Ask-the-Project, and private side follow-up messages so interrupted runs auto-resume safely after restart.
+  `ALTER TABLE workspace_ask_messages ADD COLUMN resumes INTEGER NOT NULL DEFAULT 0;
+  ALTER TABLE workspace_ask_messages ADD COLUMN lang TEXT;
+  ALTER TABLE workspace_ask_messages ADD COLUMN notices_json TEXT;
+  ALTER TABLE project_ask_messages ADD COLUMN resumes INTEGER NOT NULL DEFAULT 0;
+  ALTER TABLE project_ask_messages ADD COLUMN lang TEXT;
+  ALTER TABLE project_ask_messages ADD COLUMN notices_json TEXT;
+  ALTER TABLE side_follow_up_messages ADD COLUMN resumes INTEGER NOT NULL DEFAULT 0;
+  ALTER TABLE side_follow_up_messages ADD COLUMN lang TEXT;
+  ALTER TABLE side_follow_up_messages ADD COLUMN notices_json TEXT;`,
+  // 105: Phone share intake tokens (SHA-256 hashes only) and single-use temporary share intake staging batches.
   `CREATE TABLE IF NOT EXISTS share_intake_tokens (
     id           TEXT PRIMARY KEY,
     token_hash   TEXT NOT NULL UNIQUE,

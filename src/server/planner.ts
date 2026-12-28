@@ -12,6 +12,7 @@ import {
   effectiveMemberPermission,
   effortsFor,
   isApiBackend,
+  isCustomAcpProvider,
   isEffortAllowed,
   isEndpointCli,
   isOpenProvider,
@@ -219,16 +220,17 @@ export function libraryForLead(
       }
     }
   }
-  const memory = view.memory.all.trim();
+  const customMemoryScopes = Object.keys(view.memory).filter(isCustomAcpProvider);
+  const memory = (view.memory.all ?? '').trim();
   if (memory)
     items.push({
       name: 'memory',
       key: toolKey('memory'),
       about: shorten(memory.replace(/\s+/g, ' '), TOOL_ABOUT_MAX),
-      providers: [...PROVIDERS],
+      providers: [...PROVIDERS, ...customMemoryScopes],
     });
-  for (const p of PROVIDERS) {
-    const part = view.memory[p].trim();
+  for (const p of [...PROVIDERS, ...customMemoryScopes]) {
+    const part = (view.memory[p] ?? '').trim();
     if (part)
       items.push({
         name: `memory:${p}`,
@@ -273,7 +275,10 @@ export function memberLibraryTools(
 ): string[] | undefined {
   if (!library) return undefined;
   return library
-    .filter((i) => (!i.only || i.only === agent.provider) && (agent.tools?.[i.key] ?? i.providers.includes(agent.provider)))
+    .filter(
+      (i) =>
+        (!i.only || i.only === agent.provider) && (agent.tools?.[i.key] ?? (i.key === 'memory' || i.providers.includes(agent.provider))),
+    )
     .map((i) => i.name);
 }
 
@@ -995,7 +1000,7 @@ function agentsForLead(ctx: PlannerContext, guided: boolean, convPermission?: Pe
       } else if (ctx.native) {
         lines.push('  Its own tools, skills and MCP servers: unknown (it was not asked)');
       }
-      const given = ctx.library?.filter((i) => i.providers.includes(p)).map((i) => i.name) ?? [];
+      const given = ctx.library?.filter((i) => i.key === 'memory' || i.providers.includes(p)).map((i) => i.name) ?? [];
       if (given.length) lines.push(`  New members get from the tool library: ${given.join(', ')}`);
       return lines.join('\n');
     })

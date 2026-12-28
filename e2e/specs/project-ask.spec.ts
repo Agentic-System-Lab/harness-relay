@@ -391,17 +391,17 @@ test.describe('Ask the Project (persisted background lead Q&A & right-hand side 
     relay,
   }) => {
     const { groupId } = await createCompletedProject(relay, {
-      name: '產品改版專案',
-      goal: '完成登入授權與帳單頁面改版，並補齊端對端測試與部署文件。',
+      name: '遊戲',
+      goal: '完成登入授權與行動版版面優化，並補齊端對端測試與部署文件。',
       tasks: [
-        { title: '登入授權 API', purpose: '實作 OAuth 登入與 session 更新' },
-        { title: '帳單設定頁面', purpose: '建立訂閱方案與發票紀錄介面' },
+        { title: '行動版 E2E 驗收、README 更新與 GitHub Pages 重部署', purpose: '完成行動版 E2E 驗收與重部署' },
+        { title: 'Cross_Platform_Layout_Verification_Without_Spaces_v2', purpose: '建立訂閱方案與發票紀錄介面' },
       ],
     });
 
     for (const [lang, question, viewLabel] of [
-      ['zh-TW', '這次改版完成了哪些項目？', '查看首席成員回答'],
-      ['en', 'What was completed in this release?', 'View lead member answer'],
+      ['zh-TW', '這次改版完成了哪些項目？ e2e:askadjust', '查看首席成員回答'],
+      ['en', 'What was completed in this release? e2e:askadjust', 'View lead member answer'],
     ] as const) {
       await page.setViewportSize({ width: 1280, height: 800 });
       await page.goto(`${relay.base}/#/task/${groupId}`);
@@ -411,11 +411,13 @@ test.describe('Ask the Project (persisted background lead Q&A & right-hand side 
       await expect(composer.getByRole('combobox')).toHaveValue('__lead__');
       await composer.getByRole('textbox').fill(question);
       await composer.getByRole('button', { name: lang === 'zh-TW' ? '詢問' : 'Ask', exact: true }).click();
-      // Asking opens the lead answer panel directly; verify zero horizontal overflow across all widths while open.
+      // Asking opens the lead answer panel directly; verify zero horizontal overflow across all widths while open,
+      // including inside `.side-follow-up-messages` with long task-title route buttons and adjustment cards.
       const panel = page.locator('.project-ask-side-panel');
       await expect(panel).toBeVisible();
       await expect(panel.locator('.side-follow-up-msg.agent')).toHaveCount(1, { timeout: TURN_MS });
       await expect(panel.locator('.side-follow-up-msg.agent .side-follow-up-msg-foot')).toBeVisible({ timeout: TURN_MS });
+      await expect(panel.locator('.project-ask-route-actions .small-button').first()).toBeVisible();
 
       for (const vp of [
         { width: 1280, height: 800 },
@@ -424,8 +426,42 @@ test.describe('Ask the Project (persisted background lead Q&A & right-hand side 
         { width: 320, height: 568 },
       ]) {
         await page.setViewportSize(vp);
-        const overflowOpen = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
-        expect(overflowOpen, `${lang} open panel at ${vp.width}x${vp.height}`).toBeLessThanOrEqual(1);
+        const metrics = await page.evaluate(() => {
+          const panelEl = document.querySelector<HTMLElement>('.project-ask-side-panel')!;
+          const msgs = panelEl.querySelector<HTMLElement>('.side-follow-up-messages')!;
+          const head = panelEl.querySelector<HTMLElement>('.side-follow-up-head')!;
+          const meta = panelEl.querySelector<HTMLElement>('.side-follow-up-head-meta')!;
+          const panelRect = panelEl.getBoundingClientRect();
+          const metaRect = meta.getBoundingClientRect();
+          const headBtns = [...head.querySelectorAll<HTMLElement>('.side-follow-up-head-actions > button')].map((b) =>
+            b.getBoundingClientRect(),
+          );
+          const routeBtns = [...panelEl.querySelectorAll<HTMLElement>('.project-ask-route-actions .small-button')].map((b) => ({
+            rightOverflow: b.getBoundingClientRect().right - panelRect.right,
+          }));
+          return {
+            docOverflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+            panelOverflow: panelEl.scrollWidth - panelEl.clientWidth,
+            messagesOverflow: msgs.scrollWidth - msgs.clientWidth,
+            messagesOverflowX: getComputedStyle(msgs).overflowX,
+            headOverflow: head.scrollWidth - head.clientWidth,
+            metaWidthRatio: metaRect.width / panelRect.width,
+            maxBtnHeightDiff: headBtns.length ? Math.max(...headBtns.map((r) => r.height)) - Math.min(...headBtns.map((r) => r.height)) : 0,
+            maxBtnCenterDiff: headBtns.length
+              ? Math.max(...headBtns.map((r) => r.top + r.height / 2)) - Math.min(...headBtns.map((r) => r.top + r.height / 2))
+              : 0,
+            maxRouteBtnRightOverflow: routeBtns.length ? Math.max(...routeBtns.map((r) => r.rightOverflow)) : 0,
+          };
+        });
+        expect(metrics.docOverflow, `${lang} doc at ${vp.width}x${vp.height}`).toBeLessThanOrEqual(1);
+        expect(metrics.panelOverflow, `${lang} panel at ${vp.width}x${vp.height}`).toBeLessThanOrEqual(1);
+        expect(metrics.messagesOverflow, `${lang} messages scrollWidth at ${vp.width}x${vp.height}`).toBeLessThanOrEqual(1);
+        expect(metrics.messagesOverflowX, `${lang} messages overflow-x at ${vp.width}x${vp.height}`).toBe('hidden');
+        expect(metrics.headOverflow, `${lang} head at ${vp.width}x${vp.height}`).toBeLessThanOrEqual(1);
+        expect(metrics.metaWidthRatio, `${lang} full-width meta row at ${vp.width}x${vp.height}`).toBeGreaterThan(0.8);
+        expect(metrics.maxBtnHeightDiff, `${lang} uniform header button height at ${vp.width}x${vp.height}`).toBeLessThanOrEqual(1);
+        expect(metrics.maxBtnCenterDiff, `${lang} aligned header button centerlines at ${vp.width}x${vp.height}`).toBeLessThanOrEqual(1);
+        expect(metrics.maxRouteBtnRightOverflow, `${lang} route button inside panel at ${vp.width}x${vp.height}`).toBeLessThanOrEqual(1);
       }
 
       // Close the panel and verify zero horizontal overflow across all widths while closed, and the row link remains available.
@@ -848,6 +884,63 @@ test.describe('Ask the Project (persisted background lead Q&A & right-hand side 
     await expect(page.locator('.file-browser')).toBeVisible();
     await page.locator('.file-browser').getByRole('button', { name: 'Close', exact: true }).click();
   });
+
+  test('auto-retries transient connection failures with live notices and allows one-click Retry after failure without waking tasks', async ({
+    page,
+    relay,
+  }) => {
+    const { groupId, ids } = await createCompletedProject(relay);
+    const beforeCounts = new Map<string, number>();
+    for (const id of Object.values(ids)) {
+      beforeCounts.set(id, (await relay.api<Conversation>(`/api/conversations/${id}`)).messages.length);
+    }
+
+    await page.goto(`${relay.base}/#/task/${groupId}/messages`);
+    const composer = page.locator('.task-composer');
+    await expect(composer).toBeVisible();
+
+    // 1. Transient connection failure auto-retries, renders a recovery notice, and finishes cleanly.
+    await composer.getByRole('textbox').fill('Check project recovery e2e:askconn=once');
+    await composer.getByRole('button', { name: 'Ask', exact: true }).click();
+    const panel = page.locator('.project-ask-side-panel');
+    await expect(panel).toBeVisible();
+    const firstAgent = panel.locator('.side-follow-up-msg.agent').first();
+    await expect(firstAgent.locator('.side-follow-up-notices .msg-notice')).toBeVisible({ timeout: TURN_MS });
+    await expect(firstAgent).toContainText('Overview for “Launch v2”', { timeout: TURN_MS });
+    await expect(firstAgent.locator('.side-follow-up-msg-foot')).toBeVisible({ timeout: TURN_MS });
+
+    // 2. Non-retryable follow-up error shows Retry button; clicking Retry succeeds without waking any task.
+    const panelInput = panel.locator('.side-follow-up-composer textarea');
+    await panelInput.fill('Break project once e2e:askfail=once');
+    await panel.locator('button.primary.side-follow-up-send').click();
+    const secondAgent = panel.locator('.side-follow-up-msg.agent').nth(1);
+    await expect(secondAgent.locator('.msg-error')).toBeVisible({ timeout: TURN_MS });
+    const retryBtn = secondAgent.locator('.side-follow-up-retry-btn');
+    await expect(retryBtn).toBeVisible();
+
+    // Zero horizontal overflow at 320px with recovery notice and Retry button visible.
+    await page.setViewportSize({ width: 320, height: 568 });
+    const overflow = await page.evaluate(() => {
+      const msgs = document.querySelector<HTMLElement>('.project-ask-side-panel .side-follow-up-messages')!;
+      return {
+        doc: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+        messages: msgs.scrollWidth - msgs.clientWidth,
+      };
+    });
+    expect(overflow.doc).toBeLessThanOrEqual(1);
+    expect(overflow.messages).toBeLessThanOrEqual(1);
+
+    await retryBtn.click();
+    await expect(secondAgent).toContainText('Overview for “Launch v2”', { timeout: TURN_MS });
+    await expect(secondAgent.locator('.side-follow-up-msg-foot')).toBeVisible({ timeout: TURN_MS });
+    await expect(secondAgent.locator('.msg-error')).toHaveCount(0);
+
+    // No execution task was woken during auto-retry or manual Retry.
+    for (const [title, id] of Object.entries(ids)) {
+      const after = (await relay.api<Conversation>(`/api/conversations/${id}`)).messages.length;
+      expect(after, `task ${title} must stay idle`).toBe(beforeCounts.get(id));
+    }
+  });
 });
 
 test.describe('Ask the Project — touch targets (mobile & tablet)', () => {
@@ -895,8 +988,91 @@ test.describe('Ask the Project — touch targets (mobile & tablet)', () => {
     // On mobile touch (<= 1100px), submitting Ask directly opens the full-screen lead answer dialog.
     const panel = page.locator('.project-ask-side-panel');
     await expect(panel).toBeVisible();
-    expect((await panel.locator('.project-ask-new-btn').boundingBox())?.height ?? 0).toBeGreaterThanOrEqual(44);
-    expect((await panel.locator('.project-ask-delete-btn').boundingBox())?.height ?? 0).toBeGreaterThanOrEqual(44);
+    // Header controls (Delete, + New question, Close) keep uniform compact visual height matching DialogClose
+    // while reaching >= 44px x 44px via ::after with zero horizontal or vertical overlap (including wrapped 320px).
+    const assertHeaderTouch = async (label: string) => {
+      const headerTouch = await panel.evaluate((el) => {
+        const afterRect = (node: HTMLElement) => {
+          const r = node.getBoundingClientRect();
+          const s = getComputedStyle(node, '::after');
+          const h = parseFloat(s.height) || 0;
+          const leftOff = parseFloat(s.left) || 0;
+          const rightOff = parseFloat(s.right) || 0;
+          const m = s.transform && s.transform !== 'none' ? new DOMMatrixReadOnly(s.transform) : null;
+          const tx = m ? m.m41 : 0;
+          const ty = m ? m.m42 : 0;
+          const top = r.top + (parseFloat(s.top) || 0) + ty;
+          const left = r.left + leftOff + tx;
+          const right = r.right - rightOff + tx;
+          return { left, right, top, bottom: top + h, width: right - left, height: h };
+        };
+        const identity = el.querySelector<HTMLElement>('.side-follow-up-identity')!;
+        const identityRect = identity.getBoundingClientRect();
+        const identityBtn = identity.querySelector<HTMLElement>('.side-followup-identity');
+        const identityAfter = identityBtn ? afterRect(identityBtn) : null;
+        const metaRect = el.querySelector<HTMLElement>('.side-follow-up-head-meta')!.getBoundingClientRect();
+        const btns = [...el.querySelectorAll<HTMLElement>('.side-follow-up-head-actions > button')].map((b) => {
+          const r = b.getBoundingClientRect();
+          const reach = afterRect(b);
+          return {
+            height: r.height,
+            top: r.top,
+            centerY: r.top + r.height / 2,
+            reachWidth: reach.width,
+            reachHeight: reach.height,
+            reachLeft: reach.left,
+            reachRight: reach.right,
+            reachTop: reach.top,
+            reachBottom: reach.bottom,
+          };
+        });
+        let overlaps = 0;
+        for (let i = 0; i + 1 < btns.length; i++) {
+          if (btns[i]!.reachRight > btns[i + 1]!.reachLeft + 0.5) overlaps++;
+        }
+        const wrapped = btns.length > 0 && btns[0]!.top >= identityRect.bottom - 1;
+        return {
+          btns,
+          overlaps,
+          wrapped,
+          identityBottom: identityRect.bottom,
+          identityAfter,
+          metaTop: metaRect.top,
+          docOverflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+        };
+      });
+      expect(headerTouch.btns, `${label} button count`).toHaveLength(3);
+      expect(headerTouch.overlaps, `${label} adjacent horizontal overlap`).toBe(0);
+      expect(headerTouch.docOverflow, `${label} doc overflow`).toBeLessThanOrEqual(1);
+      for (const b of headerTouch.btns) {
+        expect(b.height, `${label} compact visual height`).toBeLessThanOrEqual(30);
+        expect(Math.abs(b.height - headerTouch.btns[0]!.height), `${label} height uniformity`).toBeLessThanOrEqual(1);
+        expect(Math.abs(b.centerY - headerTouch.btns[0]!.centerY), `${label} baseline alignment`).toBeLessThanOrEqual(1);
+        expect(b.reachWidth, `${label} touch reach width`).toBeGreaterThanOrEqual(44);
+        expect(b.reachHeight, `${label} touch reach height`).toBeGreaterThanOrEqual(44);
+        expect(b.reachTop, `${label} no top viewport clip`).toBeGreaterThanOrEqual(-0.5);
+        expect(b.reachBottom, `${label} no overlap with meta row`).toBeLessThanOrEqual(headerTouch.metaTop + 0.5);
+        if (headerTouch.wrapped) {
+          expect(b.reachTop, `${label} wrapped buttons clear Row 1 identity`).toBeGreaterThanOrEqual(headerTouch.identityBottom - 0.5);
+          if (headerTouch.identityAfter) {
+            expect(b.reachTop, `${label} wrapped buttons clear Row 1 identity ::after`).toBeGreaterThanOrEqual(
+              headerTouch.identityAfter.bottom - 0.5,
+            );
+          }
+        }
+      }
+      if (headerTouch.identityAfter) {
+        expect(headerTouch.identityAfter.height, `${label} identity touch reach height`).toBeGreaterThanOrEqual(44);
+        expect(headerTouch.identityAfter.top, `${label} identity no top clip`).toBeGreaterThanOrEqual(-0.5);
+      }
+      return headerTouch;
+    };
+    await assertHeaderTouch('Pixel 7 412px');
+    // At 320px EN touch, the 3 action buttons wrap onto Row 2: verify zero vertical ::after overlap with Row 1 or meta.
+    await page.setViewportSize({ width: 320, height: 568 });
+    const narrowTouch = await assertHeaderTouch('320px EN touch');
+    expect(narrowTouch.wrapped).toBe(true);
+    await page.setViewportSize({ width: 412, height: 915 });
     // Open blank mode so history pill is shown and verify >= 44px touch target on .project-ask-history-pill, then return.
     await panel.locator('.project-ask-new-btn').click();
     const historyPill = panel.locator('.project-ask-history-pill').first();
@@ -946,14 +1122,40 @@ test.describe('Ask the Project — touch targets (mobile & tablet)', () => {
     const adjustBox = await adjustBtn.boundingBox();
     expect(adjustBox?.height ?? 0).toBeGreaterThanOrEqual(44);
 
-    const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
-    expect(overflow).toBeLessThanOrEqual(1);
+    // Send a failing follow-up so the Retry button renders and verify its >= 44px mobile touch height.
+    await panel.locator('.side-follow-up-composer textarea').fill('Check mobile retry touch target e2e:askfail=once');
+    await panel.locator('button.primary.side-follow-up-send').click();
+    const retryBtn = panel.locator('.side-follow-up-retry-btn').first();
+    await expect(retryBtn).toBeVisible({ timeout: TURN_MS });
+    const retryBox = await retryBtn.boundingBox();
+    expect(retryBox?.height ?? 0).toBeGreaterThanOrEqual(44);
+
+    const mobileOverflow = await page.evaluate(() => {
+      const msgs = document.querySelector<HTMLElement>('.project-ask-side-panel .side-follow-up-messages')!;
+      return {
+        doc: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+        messages: msgs.scrollWidth - msgs.clientWidth,
+        messagesOverflowX: getComputedStyle(msgs).overflowX,
+      };
+    });
+    expect(mobileOverflow.doc).toBeLessThanOrEqual(1);
+    expect(mobileOverflow.messages).toBeLessThanOrEqual(1);
+    expect(mobileOverflow.messagesOverflowX).toBe('hidden');
 
     // Tablet viewport (768x1024, touch) keeps the exact same compact context spacing and zero horizontal overflow.
     await page.setViewportSize({ width: 768, height: 1024 });
     await assertContextSpacing();
-    const tabletOverflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
-    expect(tabletOverflow).toBeLessThanOrEqual(1);
+    const tabletOverflow = await page.evaluate(() => {
+      const msgs = document.querySelector<HTMLElement>('.project-ask-side-panel .side-follow-up-messages')!;
+      return {
+        doc: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+        messages: msgs.scrollWidth - msgs.clientWidth,
+        messagesOverflowX: getComputedStyle(msgs).overflowX,
+      };
+    });
+    expect(tabletOverflow.doc).toBeLessThanOrEqual(1);
+    expect(tabletOverflow.messages).toBeLessThanOrEqual(1);
+    expect(tabletOverflow.messagesOverflowX).toBe('hidden');
 
     // Closing the full-screen dialog returns to Project messages where the answer link meets >= 44px touch height and re-opens the panel.
     await panel.getByRole('button', { name: 'Close', exact: true }).click();

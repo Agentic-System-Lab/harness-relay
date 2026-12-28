@@ -266,9 +266,9 @@ import { withSubModelTokens, type SubModelTokens } from './runCode';
 import { emptyStateFolder, removeConversationState } from './agents/open';
 import { stateKeys, type ApprovalRequest, type RunOptions, type SteerTurn } from './agents/types';
 import {
-  GATEWAY_FULL_ACCESS_ONLY,
-  GATEWAY_OVER_HTTP,
-  GATEWAY_SANDBOXED_MCP,
+  isGatewayFullAccessOnly,
+  isGatewayOverHttp,
+  isGatewaySandboxedMcp,
   gatewayToolNamed,
   reservedMcpName,
   type GatewayJobs,
@@ -449,6 +449,8 @@ import {
 } from './prompt';
 import {
   DURABLE_LIMITS,
+  askRetryAllowed,
+  backgroundResumeStep,
   cutOffKind,
   designOf,
   makeUpStep,
@@ -2182,8 +2184,20 @@ export class Orchestrator {
   /** Active isolated side follow-up turns, keyed by `${convId}\0${threadId}`. */
   private sideFollowUpRuns = new Map<
     string,
-    { convId: string; threadId: string; messageId: string; provider: Provider; abort: AbortController; done: Promise<void> }
+    {
+      convId: string;
+      threadId: string;
+      messageId: string;
+      provider: Provider;
+      abort: AbortController;
+      done: Promise<void>;
+      userStopped: boolean;
+      finalizeMedia?: () => void;
+      persistAborted: () => void;
+    }
   >();
+  /** User-stopped side follow-up turns still tearing down their CLI process (awaited by `sideFollowUpsSettled()`). */
+  private stoppingSideFollowUps = new Set<Promise<void>>();
 
   private isPaused(p: Provider): boolean {
     return this.settings.isProviderPaused(p);
@@ -2237,6 +2251,7 @@ export class Orchestrator {
     const pauseAbort = new AbortController();
     const active = { provider, abort: pauseAbort };
     this.activeTurns.add(active);
+    if (this.isPaused(provider)) pauseAbort.abort();
     try {
       return await fn(AbortSignal.any([parent, pauseAbort.signal]), pauseAbort);
     } finally {
@@ -2378,6 +2393,8 @@ export class Orchestrator {
   onProjectBrief?: (ev: ProjectBriefAlertEvent) => void;
   /** Background global Ask-the-Lead finished or failed: the push notifications. */
   onWorkspaceAsk?: (ev: WorkspaceAskAlertEvent) => void;
+  /** Optional voice-input status supplier for restarted background global Ask-the-Lead runs. */
+  voiceStatus?: () => { mode: 'local' | 'cloud'; ready: boolean };
   /** An automation still waits for the user's answer, a while after it asked (`pause_reminder`): reminded by a notification. */
   onReminder?: (convId: string) => void;
   /** In-flight background project brief synthesis jobs, keyed by discovery conversation id. */
@@ -2425,6 +2442,22 @@ export class Orchestrator {
       (p, chosen, account) => this.modelFor(p, chosen, account),
       undefined,
       (p, model, chosen, account) => this.effortFor(p, model, chosen, account),
+      {
+        catalogOf: (p, account) => this.catalogOf(p, account),
+        accountsOf: (p) => this.accountsOf(p),
+        placeOf: (p, model) => this.placeOf(p, model),
+        cooling: (p, a) => this.cooling(p, a),
+        passOver: (p, a, kind) => this.passOver(p, a, kind),
+        passedOverKeys: () => this.passedOverKeys(),
+        retryWaitMs: (n) => this.retryWaitMs(n),
+        withProviderAbort: (p, signal, fn) => this.withProviderAbort(p, signal ?? new AbortController().signal, fn),
+        onAuthExpired: (p, account, detail) => {
+          const id = this.settings.resolveAccount(p, account);
+          this.authAlerts.recordFailure(p, id, detail, false);
+        },
+        onAuthSucceeded: (p, account) => this.clearAuthExpired(p, account, 'turn_succeeded'),
+        clock: () => this.clock(),
+      },
     );
     this.adjustments = new AdjustmentReviews(store, this.drafts, {
       unavailable: (id) => {
@@ -2456,7 +2489,7 @@ export class Orchestrator {
     this.useJobs(new JobManager({ ...defaultJobDeps(), limits: () => this.settings.limits() }));
     this.jobs.onPersist = (rec) => this.store.saveBackgroundJob(rec);
     this.jobs.onStatusChange = (id, status, exitCode, endedAt) => this.store.updateBackgroundJobStatus(id, status, exitCode, endedAt);
-    store.recoverTaskPlans();
+    store.recoverTaskPlans({ deferResumable: true });
     for (const id of store.pendingGoalReviews()) this.adjustments.changedGoal(id);
     this.syncDiscoveryLeads();
     this.unsubscribeLead = settings.onLeadChange?.(() => this.syncDiscoveryLeads());
@@ -6731,7 +6764,12 @@ export class Orchestrator {
     return projectClarificationBlocksPlan({ startClarify, hasExecTasks, hasDiscovery, anyDiscoveryAnswered });
   }
 
-  planProject(groupId: string, mode: 'review' | 'auto', request = ''): void {
+  planProject(
+    groupId: string,
+    mode: 'review' | 'auto',
+    request = '',
+    resumeOpts?: { version: string; resumes: number; lang?: Lang },
+  ): void {
     if (this.closing) throw new HttpError(503, t().shuttingDown);
     if (this.startingPlans.has(groupId) || this.deletingProjects.has(groupId)) throw new HttpError(409, t().projectPlanStarting);
     const group = this.store.getGroup(groupId);
@@ -6742,10 +6780,19 @@ export class Orchestrator {
     this.planning.get(groupId)?.abort();
     const abort = new AbortController();
     this.planning.set(groupId, abort);
-    const version = randomUUID();
-    this.store.setTaskPlan(groupId, { state: 'planning', mode: effectiveMode, version, at: Date.now() });
+    const version = resumeOpts?.version ?? randomUUID();
+    const lang = resumeOpts?.lang ?? currentLang();
+    this.store.setTaskPlan(groupId, {
+      state: 'planning',
+      mode: effectiveMode,
+      version,
+      at: Date.now(),
+      ...(request ? { planRequest: request } : {}),
+      resumes: resumeOpts?.resumes ?? 0,
+      lang,
+    });
     const mine = () => this.planning.get(groupId) === abort;
-    void (async () => {
+    void withLang(lang, async () => {
       try {
         const plan = await this.drafts.project({ groupId, name: group.name, goal: group.task!.goal, request }, abort.signal);
         if (!mine() || !this.store.getGroup(groupId)?.task) return;
@@ -6769,7 +6816,7 @@ export class Orchestrator {
       } finally {
         if (mine()) this.planning.delete(groupId);
       }
-    })();
+    });
   }
 
   /** Sets a project's plan aside: stops it while it is being made, and forgets it. */
@@ -6931,7 +6978,11 @@ export class Orchestrator {
    * or failed so the user can leave the screen and jump straight back into `ProjectBriefDialog`.
    * Never writes the project goal or `project-brief.md`; only the user's explicit save does.
    */
-  async startProjectBriefSynthesis(groupId: string, convId: string, options: { force?: boolean } = {}): Promise<ProjectBriefSynthesis> {
+  async startProjectBriefSynthesis(
+    groupId: string,
+    convId: string,
+    options: { force?: boolean; resume?: { version: string; resumes: number; lang?: Lang } } = {},
+  ): Promise<ProjectBriefSynthesis> {
     if (this.closing) throw new HttpError(503, t().shuttingDown);
     if (this.deletingProjects.has(groupId)) throw new HttpError(409, t().projectPlanStarting);
     const group = this.store.getGroup(groupId);
@@ -6939,7 +6990,7 @@ export class Orchestrator {
     const conv = this.store.get(convId);
     if (!conv || this.deleting.has(convId)) throw new HttpError(404, t().conversationNotFound);
     if (this.store.groupOf(convId) !== groupId) throw new HttpError(400, t().projectBriefWrongGroup);
-    const force = options.force === true;
+    const force = options.force === true || Boolean(options.resume);
     const answered = hasUserAnsweredDiscoveryLead(conv.messages);
     const existing = this.store.briefSynthesis(convId);
     if (
@@ -6984,7 +7035,8 @@ export class Orchestrator {
     this.briefSyntheses.get(convId)?.abort.abort();
     const controller = new AbortController();
     this.briefSyntheses.set(convId, { groupId, abort: controller });
-    const version = randomUUID();
+    const version = options.resume?.version ?? randomUUID();
+    const lang = options.resume?.lang ?? currentLang();
     const synthesis: ProjectBriefSynthesis = {
       version,
       groupId,
@@ -6993,7 +7045,11 @@ export class Orchestrator {
       ...(sourceMessageId ? { sourceMessageId } : {}),
       at: Date.now(),
     };
-    this.store.setBriefSynthesis(convId, synthesis);
+    this.store.setBriefSynthesis(convId, {
+      ...synthesis,
+      resumes: options.resume?.resumes ?? 0,
+      lang,
+    });
     this.store.readBriefNotifications(convId);
     this.emitConversation(latestConv);
 
@@ -7008,84 +7064,89 @@ export class Orchestrator {
         Boolean(this.store.getGroup(groupId)?.task),
       );
 
-    const job = this.drafts
-      .projectBrief({ groupId, conversationId: convId, name: latestGroup.name, goal: latestGroup.task.goal, transcript }, controller.signal)
-      .then((draft) => {
-        if (!mine()) return;
-        const grp = this.store.getGroup(groupId);
-        if (!grp?.task) return;
-        const ready: ProjectBriefSynthesis = {
-          version,
-          groupId,
-          conversationId: convId,
-          state: 'ready',
-          draft,
-          ...(sourceMessageId ? { sourceMessageId } : {}),
-          at: Date.now(),
-        };
-        this.store.setBriefSynthesis(convId, ready);
-        this.store.readBriefNotifications(convId);
-        const detail = snippet(draft.summary || draft.goal);
-        const kept = this.store.addNotification({
-          id: randomUUID(),
-          conversationId: convId,
-          kind: 'brief',
-          ...(detail ? { text: detail } : {}),
-          createdAt: Date.now(),
-        });
-        const updatedConv = this.store.get(convId);
-        if (updatedConv) this.emitConversation(updatedConv);
-        if (kept) {
-          this.onProjectBrief?.({
-            groupId,
-            groupName: grp.name,
-            conversationId: convId,
+    const job = withLang(lang, () =>
+      this.drafts
+        .projectBrief(
+          { groupId, conversationId: convId, name: latestGroup.name, goal: latestGroup.task!.goal, transcript },
+          controller.signal,
+        )
+        .then((draft) => {
+          if (!mine()) return;
+          const grp = this.store.getGroup(groupId);
+          if (!grp?.task) return;
+          const ready: ProjectBriefSynthesis = {
             version,
+            groupId,
+            conversationId: convId,
+            state: 'ready',
+            draft,
+            ...(sourceMessageId ? { sourceMessageId } : {}),
+            at: Date.now(),
+          };
+          this.store.setBriefSynthesis(convId, ready);
+          this.store.readBriefNotifications(convId);
+          const detail = snippet(draft.summary || draft.goal);
+          const kept = this.store.addNotification({
+            id: randomUUID(),
+            conversationId: convId,
             kind: 'brief',
-            ...(detail ? { detail } : {}),
+            ...(detail ? { text: detail } : {}),
+            createdAt: Date.now(),
           });
-        }
-      })
-      .catch((err: Error) => {
-        if (!mine()) return;
-        const grp = this.store.getGroup(groupId);
-        if (!grp?.task) return;
-        const failed: ProjectBriefSynthesis = {
-          version,
-          groupId,
-          conversationId: convId,
-          state: 'failed',
-          error: err.message,
-          ...(sourceMessageId ? { sourceMessageId } : {}),
-          at: Date.now(),
-        };
-        this.store.setBriefSynthesis(convId, failed);
-        this.store.readBriefNotifications(convId);
-        const detail = snippet(err.message);
-        const kept = this.store.addNotification({
-          id: randomUUID(),
-          conversationId: convId,
-          kind: 'briefError',
-          ...(detail ? { text: detail } : {}),
-          createdAt: Date.now(),
-        });
-        const updatedConv = this.store.get(convId);
-        if (updatedConv) this.emitConversation(updatedConv);
-        if (kept) {
-          this.onProjectBrief?.({
-            groupId,
-            groupName: grp.name,
-            conversationId: convId,
+          const updatedConv = this.store.get(convId);
+          if (updatedConv) this.emitConversation(updatedConv);
+          if (kept) {
+            this.onProjectBrief?.({
+              groupId,
+              groupName: grp.name,
+              conversationId: convId,
+              version,
+              kind: 'brief',
+              ...(detail ? { detail } : {}),
+            });
+          }
+        })
+        .catch((err: Error) => {
+          if (!mine()) return;
+          const grp = this.store.getGroup(groupId);
+          if (!grp?.task) return;
+          const failed: ProjectBriefSynthesis = {
             version,
+            groupId,
+            conversationId: convId,
+            state: 'failed',
+            error: err.message,
+            ...(sourceMessageId ? { sourceMessageId } : {}),
+            at: Date.now(),
+          };
+          this.store.setBriefSynthesis(convId, failed);
+          this.store.readBriefNotifications(convId);
+          const detail = snippet(err.message);
+          const kept = this.store.addNotification({
+            id: randomUUID(),
+            conversationId: convId,
             kind: 'briefError',
-            ...(detail ? { detail } : {}),
+            ...(detail ? { text: detail } : {}),
+            createdAt: Date.now(),
           });
-        }
-      })
-      .finally(() => {
-        this.briefSynthesisJobs.delete(job);
-        if (this.briefSyntheses.get(convId)?.abort === controller) this.briefSyntheses.delete(convId);
-      });
+          const updatedConv = this.store.get(convId);
+          if (updatedConv) this.emitConversation(updatedConv);
+          if (kept) {
+            this.onProjectBrief?.({
+              groupId,
+              groupName: grp.name,
+              conversationId: convId,
+              version,
+              kind: 'briefError',
+              ...(detail ? { detail } : {}),
+            });
+          }
+        })
+        .finally(() => {
+          this.briefSynthesisJobs.delete(job);
+          if (this.briefSyntheses.get(convId)?.abort === controller) this.briefSyntheses.delete(convId);
+        }),
+    );
     this.briefSynthesisJobs.add(job);
     return synthesis;
   }
@@ -9963,6 +10024,9 @@ export class Orchestrator {
     for (const r of this.sideFollowUpRuns.values()) r.abort.abort();
     for (const b of this.briefSyntheses.values()) b.abort.abort();
     this.briefSyntheses.clear();
+    for (const p of this.planning.values()) p.abort();
+    this.planning.clear();
+    this.adjustments.stopAll();
     for (const a of this.projectAsks.values()) a.abort.abort();
     this.projectAsks.clear();
     this.workspaceAskRun?.abort.abort();
@@ -10881,50 +10945,123 @@ export class Orchestrator {
       const leadRunner = runnerFor(lead.provider, this.settings.customAcp);
       if (!leadRunner) throw new AgentRunError(t().unknownProvider(lead.provider));
       const planCtx = ctx;
-      result = await this.withProviderAbort(lead.provider, run.abort.signal, (leadSignal, pauseAbort) =>
-        leadRunner
-          .run({
-            bin: this.settings.bin(lead.provider),
-            env: this.settings.env(lead.provider, lead.account),
-            backends: this.settings.backendsFor(lead.provider),
-            ...this.settings.leadRunNative(lead, 'design'),
-            sandboxTerminal: this.settings.sandboxTerminal(lead.provider),
-            prompt: buildPlannerPrompt(question, { ...conv.settings, permission: designPerm }, planCtx, {
-              history,
-              current,
-              ...(run.designFor !== undefined ? { schedule: { newChat: Boolean(conv.schedule?.newChat) } } : {}),
-              ...(project ? { project } : {}),
-              ...(skills?.length ? { skills } : {}),
-              ...(budgets.length ? { budgets } : {}),
-            }),
-            systemPrompt: PLANNER_BRIEFING,
-            outputSchema: planSchema(planCtx.available),
-            cwd: conv.settings.cwd,
-            permission: 'read-only',
-            timeoutMs: liveLimits.turnTimeoutMinutes * 60_000,
-            stateKey: stateKeys.lead(conv.id),
-            model: leadModel,
-            effort: leadEffort,
-            signal: leadSignal,
-            onEvent: (e) => {
-              if (e.type === 'text') reply += e.text;
-              else if (e.type === 'text_end') reply += '\n';
-              else this.activity(conv.id, msg, e);
-            },
-          })
-          .catch((err: unknown) => {
-            if (err instanceof AgentRunError) Object.assign(planning, reportedUsage(err.usage));
-            if (pauseAbort.signal.aborted && !run.abort.signal.aborted) {
-              msg.plan!.leadUnavailable = true;
-              throw new AgentRunError(t().leadPaused(this.pausedLabel(lead.provider)));
-            }
-            if (!run.abort.signal.aborted) msg.plan!.leadUnavailable = true;
+      const planPrompt = buildPlannerPrompt(question, { ...conv.settings, permission: designPerm }, planCtx, {
+        history,
+        current,
+        ...(run.designFor !== undefined ? { schedule: { newChat: Boolean(conv.schedule?.newChat) } } : {}),
+        ...(project ? { project } : {}),
+        ...(skills?.length ? { skills } : {}),
+        ...(budgets.length ? { budgets } : {}),
+      });
+      const planOutputSchema = planSchema(planCtx.available);
+      const retryLimit = liveLimits.turnRetries;
+      let retries = 0;
+      let spent: ReportedUsage = {};
+      for (;;) {
+        if (this.isPaused(lead.provider)) {
+          msg.plan!.leadUnavailable = true;
+          throw new AgentRunError(t().leadPaused(this.pausedLabel(lead.provider)));
+        }
+        reply = '';
+        const heartbeat = new TurnHeartbeat({
+          heartbeatMs: this.settings.limits().turnHeartbeatMinutes * 60_000,
+          now: this.clock,
+        });
+        try {
+          result = await this.withProviderAbort(lead.provider, run.abort.signal, (leadSignal, pauseAbort) => {
+            const attemptSignal = AbortSignal.any([leadSignal, heartbeat.signal]);
+            return withOutputActivity(
+              () => heartbeat.alive(),
+              () =>
+                leadRunner.run({
+                  bin: this.settings.bin(lead.provider),
+                  env: this.settings.env(lead.provider, lead.account),
+                  backends: this.settings.backendsFor(lead.provider),
+                  ...this.settings.leadRunNative(lead, 'design'),
+                  sandboxTerminal: this.settings.sandboxTerminal(lead.provider),
+                  prompt: planPrompt,
+                  systemPrompt: PLANNER_BRIEFING,
+                  outputSchema: planOutputSchema,
+                  cwd: conv.settings.cwd,
+                  permission: 'read-only',
+                  timeoutMs: this.settings.limits().turnTimeoutMinutes * 60_000,
+                  stateKey: stateKeys.lead(conv.id),
+                  model: leadModel,
+                  effort: leadEffort,
+                  signal: attemptSignal,
+                  onEvent: (e) => {
+                    heartbeat.alive();
+                    if (e.type === 'tool_start') heartbeat.beat({ start: e.id });
+                    else if (e.type === 'tool_end') heartbeat.beat({ end: e.id });
+                    if (e.type === 'text') reply += e.text;
+                    else if (e.type === 'text_end') reply += '\n';
+                    else this.activity(conv.id, msg, e);
+                  },
+                }),
+            ).catch((err: unknown) => {
+              if (pauseAbort.signal.aborted && !run.abort.signal.aborted) {
+                msg.plan!.leadUnavailable = true;
+                throw new AgentRunError(t().leadPaused(this.pausedLabel(lead.provider)));
+              }
+              if (heartbeat.timedOut && !leadSignal.aborted) {
+                throw new AgentRunError(
+                  t().turnHeartbeatTimeout(this.settings.limits().turnHeartbeatMinutes),
+                  false,
+                  undefined,
+                  'connection',
+                );
+              }
+              throw err;
+            });
+          });
+          spent = addUsage(spent, result);
+          Object.assign(planning, spent);
+          this.clearAuthExpired(lead.provider, lead.account ?? '', 'turn_succeeded');
+          break;
+        } catch (err) {
+          if (err instanceof AgentRunError && err.usage) {
+            spent = addUsage(spent, err.usage);
+            Object.assign(planning, spent);
+          }
+          if (this.isPaused(lead.provider) && !run.abort.signal.aborted) {
+            msg.plan!.leadUnavailable = true;
             throw err;
-          }),
-      );
+          }
+          if (run.abort.signal.aborted || (err instanceof AgentRunError && err.aborted)) throw err;
+          const kind = classifyRunError((err as Error).message, err instanceof AgentRunError ? err.kind : undefined);
+          const step = recoveryStep({
+            kind,
+            aborted: false,
+            said: false,
+            canContinue: false,
+            retries,
+            retryLimit,
+            switches: 0,
+            switchLimit: 0,
+            hasFallback: false,
+          });
+          if (step !== 'retry') {
+            if (kind === 'auth') this.reportAuthExpired(conv, lead.provider, lead.account ?? '', (err as Error).message, run.durableRunId);
+            msg.plan!.leadUnavailable = true;
+            throw err;
+          }
+          retries++;
+          console.warn(`[orchestrator] team design failed (${kind}), trying again (${retries}/${retryLimit}):`, (err as Error).message);
+          await this.withProviderAbort(lead.provider, run.abort.signal, (waitSignal, pauseAbort) =>
+            waitOrStop(this.retryWaitMs(retries), waitSignal).catch((waitErr) => {
+              if (pauseAbort.signal.aborted && !run.abort.signal.aborted) {
+                msg.plan!.leadUnavailable = true;
+                throw new AgentRunError(t().leadPaused(this.pausedLabel(lead.provider)));
+              }
+              throw waitErr;
+            }),
+          );
+        } finally {
+          heartbeat.dispose();
+        }
+      }
       // The lead agent's session belongs to this conversation too.
       if (result.sessionId) this.linkSession(conv, lead.provider, result.sessionId);
-      Object.assign(planning, reportedUsage(result));
       const answer = leadReply(reply, result.structured);
       decision = decidePlan(answer, ctx, lead, current, designPerm);
       rawSkills = answer.skills;
@@ -11091,6 +11228,14 @@ export class Orchestrator {
         throw new AgentRunError(t().leadPaused(this.pausedLabel(lead.provider)));
       }
       for (;;) {
+        if (this.isPaused(lead.provider)) {
+          failure = t().leadPaused(this.pausedLabel(lead.provider));
+          break;
+        }
+        const heartbeat = new TurnHeartbeat({
+          heartbeatMs: this.settings.limits().turnHeartbeatMinutes * 60_000,
+          now: this.clock,
+        });
         try {
           let reply = '';
           const reviewModel = await this.modelFor(lead.provider, lead.model, lead.account);
@@ -11098,35 +11243,49 @@ export class Orchestrator {
           const reviewRunner = runnerFor(lead.provider, this.settings.customAcp);
           if (!reviewRunner) throw new AgentRunError(t().unknownProvider(lead.provider));
           let pausedDuringReview = false;
-          const result = await this.withProviderAbort(lead.provider, signal, (reviewSignal, pauseAbort) =>
-            reviewRunner
-              .run({
-                bin: this.settings.bin(lead.provider),
-                env: this.settings.env(lead.provider, lead.account),
-                backends: this.settings.backendsFor(lead.provider),
-                ...this.settings.leadRunNative(lead, 'review'),
-                sandboxTerminal: this.settings.sandboxTerminal(lead.provider),
-                prompt: buildReviewPrompt(material, conv.agents, conv.settings, worktrees, team),
-                systemPrompt: REVIEWER_BRIEFING,
-                outputSchema: REVIEW_SCHEMA,
-                cwd: conv.settings.cwd,
-                ...(addDirs.length ? { addDirs } : {}),
-                permission: 'read-only',
-                timeoutMs: this.settings.limits().turnTimeoutMinutes * 60_000,
-                stateKey: stateKeys.review(conv.id),
-                model: reviewModel,
-                effort: reviewEffort,
-                signal: reviewSignal,
-                onEvent: (e) => {
-                  if (e.type === 'text') reply += e.text;
-                  else if (e.type === 'text_end') reply += '\n';
-                },
-              })
-              .catch((err: unknown) => {
-                if (pauseAbort.signal.aborted && !signal.aborted) pausedDuringReview = true;
-                throw err;
-              }),
-          ).catch((err: unknown) => {
+          const result = await this.withProviderAbort(lead.provider, signal, (reviewSignal, pauseAbort) => {
+            const attemptSignal = AbortSignal.any([reviewSignal, heartbeat.signal]);
+            return withOutputActivity(
+              () => heartbeat.alive(),
+              () =>
+                reviewRunner.run({
+                  bin: this.settings.bin(lead.provider),
+                  env: this.settings.env(lead.provider, lead.account),
+                  backends: this.settings.backendsFor(lead.provider),
+                  ...this.settings.leadRunNative(lead, 'review'),
+                  sandboxTerminal: this.settings.sandboxTerminal(lead.provider),
+                  prompt: buildReviewPrompt(material, conv.agents, conv.settings, worktrees, team),
+                  systemPrompt: REVIEWER_BRIEFING,
+                  outputSchema: REVIEW_SCHEMA,
+                  cwd: conv.settings.cwd,
+                  ...(addDirs.length ? { addDirs } : {}),
+                  permission: 'read-only',
+                  timeoutMs: this.settings.limits().turnTimeoutMinutes * 60_000,
+                  stateKey: stateKeys.review(conv.id),
+                  model: reviewModel,
+                  effort: reviewEffort,
+                  signal: attemptSignal,
+                  onEvent: (e) => {
+                    heartbeat.alive();
+                    if (e.type === 'tool_start') heartbeat.beat({ start: e.id });
+                    else if (e.type === 'tool_end') heartbeat.beat({ end: e.id });
+                    if (e.type === 'text') reply += e.text;
+                    else if (e.type === 'text_end') reply += '\n';
+                  },
+                }),
+            ).catch((err: unknown) => {
+              if (pauseAbort.signal.aborted && !signal.aborted) pausedDuringReview = true;
+              if (heartbeat.timedOut && !reviewSignal.aborted) {
+                throw new AgentRunError(
+                  t().turnHeartbeatTimeout(this.settings.limits().turnHeartbeatMinutes),
+                  false,
+                  undefined,
+                  'connection',
+                );
+              }
+              throw err;
+            });
+          }).catch((err: unknown) => {
             if (pausedDuringReview) throw new AgentRunError(t().leadPaused(this.pausedLabel(lead.provider)));
             throw err;
           });
@@ -11164,8 +11323,19 @@ export class Orchestrator {
           retries++;
           console.warn(`[orchestrator] lead review failed (${kind}), trying again (${retries}/${retryLimit}):`, (err as Error).message);
           // Stopped while it waits: its card says so, as for a review stopped under way.
-          await waitOrStop(this.retryWaitMs(retries), signal).catch(() => undefined);
+          let pausedDuringWait = false;
+          await this.withProviderAbort(lead.provider, signal, (waitSignal, pauseAbort) =>
+            waitOrStop(this.retryWaitMs(retries), waitSignal).catch(() => {
+              if (pauseAbort.signal.aborted && !signal.aborted) pausedDuringWait = true;
+            }),
+          );
+          if (pausedDuringWait || (this.isPaused(lead.provider) && !signal.aborted)) {
+            failure = t().leadPaused(this.pausedLabel(lead.provider));
+            break;
+          }
           if (signal.aborted) break;
+        } finally {
+          heartbeat.dispose();
         }
       }
     } finally {
@@ -12158,6 +12328,7 @@ export class Orchestrator {
     let message: ReturnType<Store['createProjectAsk']>['message'] | undefined;
     let agentMessageId: string;
 
+    const lang = currentLang();
     try {
       if (threadId) {
         const appended = this.store.appendProjectAskTurn(groupId, threadId, {
@@ -12165,6 +12336,7 @@ export class Orchestrator {
           ...(savedFiles.length ? { attachments: savedFiles } : {}),
           leadProvider,
           leadName,
+          lang,
         });
         if (!appended.ok) {
           rollbackFiles();
@@ -12182,6 +12354,7 @@ export class Orchestrator {
           ...(savedFiles.length ? { attachments: savedFiles } : {}),
           leadProvider,
           leadName,
+          lang,
         });
         thread = created.thread;
         message = created.message;
@@ -12192,7 +12365,7 @@ export class Orchestrator {
       throw err;
     }
 
-    this.runProjectAskTurn(groupId, thread, agentMessageId, question, message?.id, savedFiles);
+    this.runProjectAskTurn(groupId, thread, agentMessageId, question, message?.id, savedFiles, lang);
     return { thread, ...(message ? { message } : {}) };
   }
 
@@ -12234,7 +12407,8 @@ export class Orchestrator {
     }
     const leadProvider = lead.provider;
     const leadName = providerLabel(lead.provider, this.settings.customAcp.list());
-    const edited = this.store.editProjectAskTurn(groupId, askId, { messageId, question, leadProvider, leadName });
+    const lang = currentLang();
+    const edited = this.store.editProjectAskTurn(groupId, askId, { messageId, question, leadProvider, leadName, lang });
     if (!edited.ok) {
       if (edited.reason === 'not-found') throw new HttpError(404, t().messageNotFound);
       if (edited.reason === 'empty') throw new HttpError(400, t().projectAskEmpty);
@@ -12248,8 +12422,68 @@ export class Orchestrator {
       question,
       edited.isFirstQuestion ? edited.taskMessageId : undefined,
       edited.keptAttachments,
+      lang,
     );
     return edited.thread;
+  }
+
+  /**
+   * Retries a failed or stopped agent reply in a persisted Ask-the-Project thread (`POST .../asks/:askId/messages/:messageId/retry`),
+   * atomically replacing that agent message with a new streaming placeholder while keeping the user's question,
+   * attachments, and surrounding turns intact.
+   */
+  retryProjectAsk(groupId: string, askId: string, messageId: string): ProjectAskThread {
+    if (this.closing) throw new HttpError(503, t().shuttingDown);
+    if (this.deletingProjects.has(groupId)) throw new HttpError(409, t().projectPlanStarting);
+    const board = this.taskBoard(groupId);
+    if (!board) throw new HttpError(409, t().notTaskGroup);
+    const lead = this.settings.lead;
+    const leadProvider = lead.provider;
+    const leadName = providerLabel(leadProvider, this.settings.customAcp.list());
+    const leadPaused = this.settings.isProviderPaused(leadProvider);
+    if (leadPaused) throw new HttpError(409, t().leadPaused(leadName));
+    const existing = this.store.projectAskThread(groupId, askId);
+    const isStreaming = Boolean(existing?.messages.some((m) => m.status === 'streaming')) || this.projectAsks.has(askId);
+    const idx = existing ? existing.messages.findIndex((m) => m.id === messageId) : -1;
+    const target = idx >= 0 ? existing!.messages[idx] : undefined;
+    const userBefore = idx > 0 ? existing!.messages[idx - 1] : undefined;
+    const hasUserQuestion = Boolean(
+      userBefore && userBefore.role === 'user' && (userBefore.text.trim() || (userBefore.attachments?.length ?? 0) > 0),
+    );
+    if (
+      !askRetryAllowed({
+        threadExists: Boolean(existing),
+        sameOwner: existing?.groupId === groupId,
+        targetIsAgent: target?.role === 'agent',
+        targetRetryable: target?.status === 'error' || target?.status === 'aborted',
+        hasQuestion: hasUserQuestion,
+        threadStreaming: isStreaming,
+        providerPaused: leadPaused,
+        closingOrDeleting: this.closing || this.deletingProjects.has(groupId),
+      })
+    ) {
+      if (!existing) throw new HttpError(404, t().projectAskNotFound);
+      if (isStreaming) throw new HttpError(409, t().projectAskBusy);
+      if (!target) throw new HttpError(404, t().messageNotFound);
+      throw new HttpError(409, t().askNotRetryable);
+    }
+    const lang = currentLang();
+    const retried = this.store.retryProjectAskTurn(groupId, askId, { messageId, leadProvider, leadName, lang });
+    if (!retried.ok) {
+      if (retried.reason === 'not-found') throw new HttpError(404, t().messageNotFound);
+      if (retried.reason === 'busy') throw new HttpError(409, t().projectAskBusy);
+      throw new HttpError(409, t().askNotRetryable);
+    }
+    this.runProjectAskTurn(
+      groupId,
+      retried.thread,
+      retried.agentMessageId,
+      retried.question,
+      retried.isFirstQuestion ? retried.taskMessageId : undefined,
+      retried.attachments,
+      lang,
+    );
+    return retried.thread;
   }
 
   /** Removes persisted Ask-the-Project uploaded attachments for a deleted or demoted project. */
@@ -12264,12 +12498,13 @@ export class Orchestrator {
     question: string,
     excludeMessageId: string | undefined,
     attachments: readonly AttachmentPart[] = [],
+    explicitLang?: Lang,
   ): void {
     const askId = thread.id;
     const controller = new AbortController();
     const runState = { groupId, messageId: agentMessageId, abort: controller, streamingText: '' };
     this.projectAsks.set(askId, runState);
-    const lang = currentLang();
+    const lang = explicitLang ?? currentLang();
     this.emitProjectAsk(groupId, askId, { type: 'thread', thread });
 
     const mine = () =>
@@ -12299,6 +12534,28 @@ export class Orchestrator {
           this.emitProjectAsk(groupId, askId, { type: 'delta', messageId: agentMessageId, text: runState.streamingText });
         }, 40);
       }
+    };
+    const onNotice = (text: string) => {
+      if (!mine()) return;
+      if (!this.store.appendProjectAskNotice(groupId, askId, agentMessageId, text)) return;
+      const current = this.store.projectAskThread(groupId, askId);
+      if (!current) return;
+      const merged = runState.streamingText
+        ? {
+            ...current,
+            messages: current.messages.map((m) =>
+              m.id === agentMessageId && m.status === 'streaming' ? { ...m, text: runState.streamingText } : m,
+            ),
+          }
+        : current;
+      this.emitProjectAsk(groupId, askId, { type: 'thread', thread: merged });
+    };
+    const onResetStream = () => {
+      if (!mine()) return;
+      clearTimeout(flushTimer);
+      flushTimer = undefined;
+      runState.streamingText = '';
+      this.emitProjectAsk(groupId, askId, { type: 'delta', messageId: agentMessageId, text: '' });
     };
 
     const job = withLang(lang, async () => {
@@ -12330,7 +12587,7 @@ export class Orchestrator {
           cleanedHistory,
           controller.signal,
           known,
-          { askId, excludeMessageId, onPartialAnswer: emitDelta, attachments },
+          { askId, excludeMessageId, onPartialAnswer: emitDelta, onNotice, onResetStream, attachments },
         );
         clearTimeout(flushTimer);
         flushTimer = undefined;
@@ -12346,6 +12603,7 @@ export class Orchestrator {
         if (this.projectAsks.get(askId)?.abort === controller) this.projectAsks.delete(askId);
         const updated = this.store.projectAskThread(groupId, askId);
         if (updated) this.emitProjectAsk(groupId, askId, { type: 'thread', thread: updated });
+        this.hub.emitGlobal({ type: 'board_changed', groupId, at: Date.now() });
       } catch (err) {
         clearTimeout(flushTimer);
         flushTimer = undefined;
@@ -12359,6 +12617,7 @@ export class Orchestrator {
         if (this.projectAsks.get(askId)?.abort === controller) this.projectAsks.delete(askId);
         const updated = this.store.projectAskThread(groupId, askId);
         if (updated) this.emitProjectAsk(groupId, askId, { type: 'thread', thread: updated });
+        this.hub.emitGlobal({ type: 'board_changed', groupId, at: Date.now() });
       }
     }).finally(() => {
       clearTimeout(flushTimer);
@@ -12552,6 +12811,7 @@ export class Orchestrator {
     }
     // Write isolated attachments before persisting the turn so any disk error leaves no orphan DB row.
     const savedFiles = decoded.length ? writeAttachmentsIn(workspaceAskAttachmentsDir(), decoded) : [];
+    const lang = currentLang();
     let appended: ReturnType<Store['appendWorkspaceAskTurn']>;
     try {
       appended = this.store.appendWorkspaceAskTurn({
@@ -12559,6 +12819,7 @@ export class Orchestrator {
         ...(savedFiles.length ? { attachments: savedFiles } : {}),
         leadProvider: lead.provider,
         leadName,
+        lang,
       });
     } catch (err) {
       if (savedFiles.length) removeWorkspaceAskAttachments(savedFiles);
@@ -12568,7 +12829,7 @@ export class Orchestrator {
       if (savedFiles.length) removeWorkspaceAskAttachments(savedFiles);
       throw new HttpError(409, t().workspaceAskBusy);
     }
-    return this.runWorkspaceAskTurn(question, appended.thread, appended.agentMessageId, leadName, voice, savedFiles);
+    return this.runWorkspaceAskTurn(question, appended.thread, appended.agentMessageId, leadName, voice, savedFiles, lang);
   }
 
   /**
@@ -12590,14 +12851,63 @@ export class Orchestrator {
       if (leadPaused) throw new HttpError(409, t().leadPaused(leadName));
       throw new HttpError(409, t().workspaceAskBusy);
     }
-    const edited = this.store.editWorkspaceAskTurn({ messageId, question, leadProvider: lead.provider, leadName });
+    const lang = currentLang();
+    const edited = this.store.editWorkspaceAskTurn({ messageId, question, leadProvider: lead.provider, leadName, lang });
     if (!edited.ok) {
       if (edited.reason === 'notFound') throw new HttpError(404, t().messageNotFound);
       if (edited.reason === 'empty') throw new HttpError(400, t().workspaceAskEmpty);
       throw new HttpError(409, t().workspaceAskBusy);
     }
     if (edited.droppedAttachments.length) removeWorkspaceAskAttachments(edited.droppedAttachments);
-    return this.runWorkspaceAskTurn(question, edited.thread, edited.agentMessageId, leadName, voice, edited.keptAttachments);
+    return this.runWorkspaceAskTurn(question, edited.thread, edited.agentMessageId, leadName, voice, edited.keptAttachments, lang);
+  }
+
+  /**
+   * Retries a failed or stopped agent reply in the global Ask-the-Lead thread (`POST /api/workspace/ask/messages/:messageId/retry`),
+   * atomically replacing that agent message with a fresh streaming placeholder while keeping the user's question,
+   * attachments, and surrounding turns intact.
+   */
+  retryWorkspaceAsk(
+    messageId: string,
+    voice: { mode: 'local' | 'cloud'; ready: boolean } = { mode: 'local', ready: false },
+  ): WorkspaceAskThread {
+    if (this.closing) throw new HttpError(503, t().shuttingDown);
+    const lead = this.settings.lead;
+    const leadName = providerLabel(lead.provider, this.settings.customAcp.list());
+    const leadPaused = this.settings.isProviderPaused(lead.provider);
+    if (leadPaused) throw new HttpError(409, t().leadPaused(leadName));
+    const current = this.store.workspaceAskThread(this.workspaceAskFallbackLead());
+    const isStreaming = this.store.workspaceAskRunning() || Boolean(this.workspaceAskRun);
+    const idx = current.messages.findIndex((m) => m.id === messageId);
+    const target = idx >= 0 ? current.messages[idx] : undefined;
+    const userBefore = idx > 0 ? current.messages[idx - 1] : undefined;
+    const hasUserQuestion = Boolean(
+      userBefore && userBefore.role === 'user' && (userBefore.text.trim() || (userBefore.attachments?.length ?? 0) > 0),
+    );
+    if (
+      !askRetryAllowed({
+        threadExists: true,
+        sameOwner: true,
+        targetIsAgent: target?.role === 'agent',
+        targetRetryable: target?.status === 'error' || target?.status === 'aborted',
+        hasQuestion: hasUserQuestion,
+        threadStreaming: isStreaming,
+        providerPaused: leadPaused,
+        closingOrDeleting: this.closing,
+      })
+    ) {
+      if (isStreaming) throw new HttpError(409, t().workspaceAskBusy);
+      if (!target) throw new HttpError(404, t().messageNotFound);
+      throw new HttpError(409, t().askNotRetryable);
+    }
+    const lang = currentLang();
+    const retried = this.store.retryWorkspaceAskTurn({ messageId, leadProvider: lead.provider, leadName, lang });
+    if (!retried.ok) {
+      if (retried.reason === 'notFound') throw new HttpError(404, t().messageNotFound);
+      if (retried.reason === 'busy') throw new HttpError(409, t().workspaceAskBusy);
+      throw new HttpError(409, t().askNotRetryable);
+    }
+    return this.runWorkspaceAskTurn(retried.question, retried.thread, retried.agentMessageId, leadName, voice, retried.attachments, lang);
   }
 
   private runWorkspaceAskTurn(
@@ -12607,11 +12917,12 @@ export class Orchestrator {
     leadName: string,
     voice: { mode: 'local' | 'cloud'; ready: boolean },
     attachments: readonly AttachmentPart[] = [],
+    explicitLang?: Lang,
   ): WorkspaceAskThread {
     const controller = new AbortController();
     const runState = { messageId: agentMessageId, abort: controller, streamingText: '' };
     this.workspaceAskRun = runState;
-    const lang = currentLang();
+    const lang = explicitLang ?? currentLang();
     this.emitWorkspaceAsk({ type: 'thread', thread });
 
     const mine = () =>
@@ -12641,13 +12952,28 @@ export class Orchestrator {
         }, 40);
       }
     };
+    const onNotice = (text: string) => {
+      if (!mine()) return;
+      if (!this.store.appendWorkspaceAskNotice(agentMessageId, text)) return;
+      this.emitWorkspaceAsk({ type: 'thread', thread: this.workspaceAskThread() });
+    };
+    const onResetStream = () => {
+      if (!mine()) return;
+      clearTimeout(flushTimer);
+      flushTimer = undefined;
+      runState.streamingText = '';
+      this.emitWorkspaceAsk({ type: 'delta', messageId: agentMessageId, text: '' });
+    };
 
     const job = withLang(lang, async () => {
       try {
         if (!mine()) return;
         const rawHistory = this.store.workspaceAskHistory(agentMessageId);
         const history = sanitizeWorkspaceAskHistory(rawHistory);
-        const reply = await this.askWorkspace(question, history, voice, controller.signal, emitDelta, attachments);
+        const reply = await this.askWorkspace(question, history, voice, controller.signal, emitDelta, attachments, {
+          onNotice,
+          onResetStream,
+        });
         clearTimeout(flushTimer);
         flushTimer = undefined;
         if (!mine()) return;
@@ -12759,6 +13085,7 @@ export class Orchestrator {
     signal?: AbortSignal,
     onPartialAnswer?: (text: string) => void,
     attachments?: readonly AttachmentPart[],
+    opts: { onNotice?: (text: string) => void; onResetStream?: () => void } = {},
   ): Promise<WorkspaceAskReply> {
     const conversations = this.store.list(
       (id) => this.isRunning(id),
@@ -12918,6 +13245,7 @@ export class Orchestrator {
       signal,
       onPartialAnswer,
       attachments,
+      opts,
     );
     return { ...reply, provider: lead.provider };
   }
@@ -14367,47 +14695,116 @@ export class Orchestrator {
       const leadEffort = await this.effortFor(lead.provider, leadModel, lead.effort, lead.account);
       const leadRunner = runnerFor(lead.provider, this.settings.customAcp);
       if (!leadRunner) throw new AgentRunError(t().unknownProvider(lead.provider));
-      result = await this.withProviderAbort(lead.provider, signal, (reviseSignal, pauseAbort) =>
-        leadRunner
-          .run({
-            bin: this.settings.bin(lead.provider),
-            env: this.settings.env(lead.provider, lead.account),
-            backends: this.settings.backendsFor(lead.provider),
-            ...this.settings.leadRunNative(lead, 'design'),
-            sandboxTerminal: this.settings.sandboxTerminal(lead.provider),
-            prompt: buildRevisePrompt(request, draft, { ...place, permission: revisePerm }, ctx, {
-              history: historyForLead(conv.messages),
-              pending: waiting ? (waiting.forSchedule ? 'schedule' : 'question') : undefined,
-              // Shown while it is on, or when the waiting design is for it.
-              schedule:
-                conv.schedule && (conv.schedule.enabled || waiting?.forSchedule)
-                  ? { text: conv.schedule.text, on: conv.schedule.enabled }
-                  : undefined,
-              // Told only when the drawer names another folder (not the same one spelled another way).
-              savedCwd: sameFolder(place.cwd, conv.settings.cwd) ? undefined : conv.settings.cwd,
-              ...(budgets.length ? { budgets } : {}),
-            }),
-            systemPrompt: REVISER_BRIEFING,
-            outputSchema: revisionSchema(ctx.available),
-            cwd: conv.settings.cwd,
-            stateKey: stateKeys.revise(conv.id),
-            permission: 'read-only',
-            timeoutMs: liveLimits.turnTimeoutMinutes * 60_000,
-            model: leadModel,
-            effort: leadEffort,
-            signal: reviseSignal,
-            onEvent: (e) => {
-              if (e.type === 'text') reply += e.text;
-              else if (e.type === 'text_end') reply += '\n';
-            },
-          })
-          .catch((err: unknown) => {
-            if (pauseAbort.signal.aborted && !signal.aborted) {
-              throw new HttpError(409, t().leadPaused(this.pausedLabel(lead.provider)));
-            }
+      const revisePrompt = buildRevisePrompt(request, draft, { ...place, permission: revisePerm }, ctx, {
+        history: historyForLead(conv.messages),
+        pending: waiting ? (waiting.forSchedule ? 'schedule' : 'question') : undefined,
+        // Shown while it is on, or when the waiting design is for it.
+        schedule:
+          conv.schedule && (conv.schedule.enabled || waiting?.forSchedule)
+            ? { text: conv.schedule.text, on: conv.schedule.enabled }
+            : undefined,
+        // Told only when the drawer names another folder (not the same one spelled another way).
+        savedCwd: sameFolder(place.cwd, conv.settings.cwd) ? undefined : conv.settings.cwd,
+        ...(budgets.length ? { budgets } : {}),
+      });
+      const reviseOutputSchema = revisionSchema(ctx.available);
+      const retryLimit = liveLimits.turnRetries;
+      let retries = 0;
+      let spent: ReportedUsage = {};
+      for (;;) {
+        if (this.isPaused(lead.provider)) {
+          throw new HttpError(409, t().leadPaused(this.pausedLabel(lead.provider)));
+        }
+        reply = '';
+        const heartbeat = new TurnHeartbeat({
+          heartbeatMs: this.settings.limits().turnHeartbeatMinutes * 60_000,
+          now: this.clock,
+        });
+        try {
+          const attemptResult = await this.withProviderAbort(lead.provider, signal, (reviseSignal, pauseAbort) => {
+            const attemptSignal = AbortSignal.any([reviseSignal, heartbeat.signal]);
+            return withOutputActivity(
+              () => heartbeat.alive(),
+              () =>
+                leadRunner.run({
+                  bin: this.settings.bin(lead.provider),
+                  env: this.settings.env(lead.provider, lead.account),
+                  backends: this.settings.backendsFor(lead.provider),
+                  ...this.settings.leadRunNative(lead, 'design'),
+                  sandboxTerminal: this.settings.sandboxTerminal(lead.provider),
+                  prompt: revisePrompt,
+                  systemPrompt: REVISER_BRIEFING,
+                  outputSchema: reviseOutputSchema,
+                  cwd: conv.settings.cwd,
+                  stateKey: stateKeys.revise(conv.id),
+                  permission: 'read-only',
+                  timeoutMs: this.settings.limits().turnTimeoutMinutes * 60_000,
+                  model: leadModel,
+                  effort: leadEffort,
+                  signal: attemptSignal,
+                  onEvent: (e) => {
+                    heartbeat.alive();
+                    if (e.type === 'tool_start') heartbeat.beat({ start: e.id });
+                    else if (e.type === 'tool_end') heartbeat.beat({ end: e.id });
+                    if (e.type === 'text') reply += e.text;
+                    else if (e.type === 'text_end') reply += '\n';
+                  },
+                }),
+            ).catch((err: unknown) => {
+              if (pauseAbort.signal.aborted && !signal.aborted) {
+                throw new HttpError(409, t().leadPaused(this.pausedLabel(lead.provider)));
+              }
+              if (heartbeat.timedOut && !reviseSignal.aborted) {
+                throw new AgentRunError(
+                  t().turnHeartbeatTimeout(this.settings.limits().turnHeartbeatMinutes),
+                  false,
+                  undefined,
+                  'connection',
+                );
+              }
+              throw err;
+            });
+          });
+          spent = addUsage(spent, attemptResult);
+          result = { ...attemptResult, ...spent };
+          this.clearAuthExpired(lead.provider, lead.account ?? '', 'turn_succeeded');
+          break;
+        } catch (err) {
+          if (err instanceof AgentRunError && err.usage) spent = addUsage(spent, err.usage);
+          if (err instanceof HttpError || signal.aborted || (err instanceof AgentRunError && err.aborted)) throw err;
+          if (this.isPaused(lead.provider)) {
+            throw new HttpError(409, t().leadPaused(this.pausedLabel(lead.provider)));
+          }
+          const kind = classifyRunError((err as Error).message, err instanceof AgentRunError ? err.kind : undefined);
+          const step = recoveryStep({
+            kind,
+            aborted: false,
+            said: false,
+            canContinue: false,
+            retries,
+            retryLimit,
+            switches: 0,
+            switchLimit: 0,
+            hasFallback: false,
+          });
+          if (step !== 'retry') {
+            if (kind === 'auth') this.reportAuthExpired(conv, lead.provider, lead.account ?? '', (err as Error).message);
             throw err;
-          }),
-      );
+          }
+          retries++;
+          console.warn(`[orchestrator] team revision failed (${kind}), trying again (${retries}/${retryLimit}):`, (err as Error).message);
+          await this.withProviderAbort(lead.provider, signal, (waitSignal, pauseAbort) =>
+            waitOrStop(this.retryWaitMs(retries), waitSignal).catch((waitErr) => {
+              if (pauseAbort.signal.aborted && !signal.aborted) {
+                throw new HttpError(409, t().leadPaused(this.pausedLabel(lead.provider)));
+              }
+              throw waitErr;
+            }),
+          );
+        } finally {
+          heartbeat.dispose();
+        }
+      }
     } catch (err) {
       if (err instanceof HttpError) throw err;
       if (signal.aborted) throw stopped();
@@ -15100,6 +15497,9 @@ export class Orchestrator {
         }
       }
     }
+    // Decide and launch/settle interrupted read-only background runs (sidebar Ask-the-Lead, Project Ask-the-Lead,
+    // Private Side Follow-Up, project brief synthesis, adjustment reviews, and task plans) bounded by `restartResumes`.
+    carry.push(...this.prepareBackgroundResumes());
     // Each starts on its own, none waiting for another, and lets go of its conversation however it ends: when Harness
     // Relay is stopping (the next start carries it on), or when its start throws.
     await Promise.all(
@@ -15118,6 +15518,347 @@ export class Orchestrator {
     this.reconcileDetachedBackgroundJobs();
     // And a chat sent project messages by name that Harness Relay stopping kept from waking takes them up.
     this.wakePending();
+  }
+
+  /**
+   * Decides synchronously at startup what becomes of each read-only background run left in flight by a
+   * server stop/crash (`backgroundResumeStep()` in `src/shared/durable.ts`, proved in `bend/durable.bend`),
+   * bounded by `ServerLimits.restartResumes`. Resumes runs synchronously where possible and returns any
+   * async starters (e.g. project brief synthesis) for `resumeInterrupted()` to await alongside team runs.
+   */
+  private prepareBackgroundResumes(): (() => Promise<void>)[] {
+    if (this.closing) return [];
+    const asyncStarts: (() => Promise<void>)[] = [];
+    const limit = this.settings.limits().restartResumes;
+    const lead = this.settings.lead;
+    const leadName = providerLabel(lead.provider, this.settings.customAcp.list());
+    const leadPaused = this.settings.isProviderPaused(lead.provider);
+
+    // 1. Sidebar global Ask-the-Lead
+    const ws = this.store.interruptedWorkspaceAsk();
+    if (ws && !this.workspaceAskRun) {
+      const lang: Lang = ws.lang === 'en' ? 'en' : 'zh-TW';
+      const hasInput = Boolean(ws.question.trim() || ws.attachments.length > 0);
+      const step = backgroundResumeStep({
+        targetValid: true,
+        hasInput,
+        providerPaused: leadPaused,
+        closing: this.closing,
+        resumes: ws.resumes,
+        limit,
+      });
+      withLang(lang, () => {
+        if (step === 'resume') {
+          if (!this.store.bumpWorkspaceAskResume(ws.agentMessageId, t().askResumedAfterRestart)) return;
+          const thread = this.workspaceAskThread();
+          const voice = this.voiceStatus?.() ?? { mode: 'local', ready: false };
+          this.runWorkspaceAskTurn(ws.question, thread, ws.agentMessageId, leadName, voice, ws.attachments, lang);
+        } else {
+          const error = leadPaused
+            ? t().leadPaused(leadName)
+            : step === 'exhausted' && limit > 0
+              ? t().askNotResumedAfterRestart(limit)
+              : t().workspaceAskInterrupted;
+          if (!this.store.finishWorkspaceAskMessage(ws.agentMessageId, { status: 'error', error })) return;
+          this.emitWorkspaceAsk({ type: 'thread', thread: this.workspaceAskThread() });
+          const shortErr = snippet(error);
+          const notificationId = randomUUID();
+          this.store.addNotification({
+            id: notificationId,
+            workspaceAsk: true,
+            kind: 'workspaceAskError',
+            agent: leadName,
+            ...(shortErr ? { text: shortErr } : {}),
+            createdAt: Date.now(),
+          });
+          this.onWorkspaceAsk?.({
+            notificationId,
+            messageId: ws.agentMessageId,
+            kind: 'workspaceAskError',
+            agent: leadName,
+            ...(shortErr ? { detail: shortErr } : {}),
+          });
+        }
+      });
+    }
+
+    // 2. Project Ask-the-Lead
+    for (const ask of this.store.interruptedProjectAsks()) {
+      if (this.projectAsks.has(ask.threadId)) continue;
+      const lang: Lang = ask.lang === 'en' ? 'en' : 'zh-TW';
+      const group = this.store.getGroup(ask.groupId);
+      const targetValid = Boolean(group?.task) && !this.deletingProjects.has(ask.groupId);
+      const hasInput = Boolean(ask.question.trim() || ask.attachments.length > 0);
+      const step = backgroundResumeStep({
+        targetValid,
+        hasInput,
+        providerPaused: leadPaused,
+        closing: this.closing,
+        resumes: ask.resumes,
+        limit,
+      });
+      withLang(lang, () => {
+        if (step === 'resume') {
+          if (!this.store.bumpProjectAskResume(ask.groupId, ask.threadId, ask.agentMessageId, t().askResumedAfterRestart)) return;
+          const thread = this.store.projectAskThread(ask.groupId, ask.threadId);
+          if (!thread) return;
+          this.runProjectAskTurn(
+            ask.groupId,
+            thread,
+            ask.agentMessageId,
+            ask.question,
+            ask.isFirstQuestion ? ask.taskMessageId : undefined,
+            ask.attachments,
+            lang,
+          );
+        } else {
+          const error = leadPaused
+            ? t().leadPaused(leadName)
+            : step === 'exhausted' && limit > 0
+              ? t().askNotResumedAfterRestart(limit)
+              : t().projectAskInterrupted;
+          if (!this.store.finishProjectAskMessage(ask.groupId, ask.threadId, ask.agentMessageId, { status: 'error', error })) return;
+          const updated = this.store.projectAskThread(ask.groupId, ask.threadId);
+          if (updated) this.emitProjectAsk(ask.groupId, ask.threadId, { type: 'thread', thread: updated });
+          this.hub.emitGlobal({ type: 'board_changed', groupId: ask.groupId, at: Date.now() });
+        }
+      });
+    }
+
+    // 3. Private Side Follow-Up
+    for (const sf of this.store.interruptedSideFollowUps()) {
+      const lang: Lang = sf.lang === 'en' ? 'en' : 'zh-TW';
+      const conv = this.deleting.has(sf.conversationId) ? undefined : this.store.get(sf.conversationId);
+      const thread = conv?.sideFollowUps?.find((th) => th.id === sf.threadId);
+      const agentIdx = thread ? thread.messages.findIndex((m) => m.id === sf.agentMessageId) : -1;
+      const agentMsg = agentIdx >= 0 ? thread!.messages[agentIdx] : undefined;
+      const userMsg = agentIdx > 0 ? thread!.messages[agentIdx - 1] : undefined;
+      const at = conv && thread ? conv.messages.findIndex((m) => m.id === thread.messageId) : -1;
+      const reply = at >= 0 && conv ? conv.messages[at] : undefined;
+      const target = conv && thread ? sideFollowUpTarget(conv, thread.messageId, this.leadSkillMember()) : undefined;
+      const budgetHit = conv ? this.checkBudgetHit(conv) : undefined;
+      const runKey = this.sideFollowUpKey(sf.conversationId, sf.threadId);
+      const targetValid = Boolean(
+        conv &&
+        thread &&
+        reply &&
+        target &&
+        agentMsg &&
+        agentMsg.status === 'streaming' &&
+        !budgetHit &&
+        !this.sideFollowUpRuns.has(runKey),
+      );
+      const hasInput = Boolean(userMsg && userMsg.role === 'user' && (userMsg.text.trim() || (userMsg.attachments?.length ?? 0) > 0));
+      const providerPaused = target ? this.isPaused(target.agent.provider) : false;
+      const step = backgroundResumeStep({
+        targetValid,
+        hasInput,
+        providerPaused,
+        closing: this.closing,
+        resumes: sf.resumes,
+        limit,
+      });
+      withLang(lang, () => {
+        if (step === 'resume' && conv && thread && reply && target && agentMsg && userMsg) {
+          const notice = t().askResumedAfterRestart;
+          if (!this.store.bumpSideFollowUpResume(conv.id, thread.id, agentMsg.id, notice)) return;
+          agentMsg.notices = [...(agentMsg.notices ?? []), notice];
+          this.hub.emit(conv.id, { type: 'side_follow_up_message', threadId: thread.id, message: { ...agentMsg } });
+          const isLatest = agentIdx === thread.messages.length - 1;
+          this.startSideFollowUpTurn({
+            conv,
+            reply,
+            agent: target.agent,
+            thread,
+            userMsg,
+            agentMsg,
+            agentSeq: agentIdx,
+            startFreshSession: true,
+            preserveSavedSession: !isLatest,
+            explicitLang: lang,
+          });
+        } else if (conv && thread && agentMsg && agentMsg.status === 'streaming') {
+          const error =
+            providerPaused && target
+              ? t().memberPausedTurn(this.pausedLabel(target.agent.provider))
+              : step === 'exhausted' && limit > 0
+                ? t().askNotResumedAfterRestart(limit)
+                : budgetHit
+                  ? t().budgetReached(budgetHit)
+                  : t().sideFollowUpInterrupted;
+          agentMsg.status = 'error';
+          agentMsg.error = error;
+          thread.updatedAt = this.clock();
+          this.store.saveSideFollowUpMessage(conv.id, agentMsg, agentIdx, { lang });
+          this.hub.emit(conv.id, { type: 'side_follow_up_message', threadId: thread.id, message: { ...agentMsg } });
+        }
+      });
+    }
+
+    // 4. Project Brief Syntheses (read-only)
+    for (const synth of this.store.interruptedBriefSyntheses()) {
+      if (this.briefSyntheses.has(synth.conversationId)) continue;
+      const lang: Lang = synth.lang === 'en' ? 'en' : 'zh-TW';
+      const group = this.store.getGroup(synth.groupId);
+      const conv = this.deleting.has(synth.conversationId) ? undefined : this.store.get(synth.conversationId);
+      const targetValid = Boolean(
+        group?.task &&
+        !this.deletingProjects.has(synth.groupId) &&
+        conv &&
+        conv.taskRole === 'discovery' &&
+        this.store.groupOf(synth.conversationId) === synth.groupId &&
+        !this.isRunning(synth.conversationId),
+      );
+      const hasInput = Boolean(conv && hasUserAnsweredDiscoveryLead(conv.messages));
+      const step = backgroundResumeStep({
+        targetValid,
+        hasInput,
+        providerPaused: leadPaused,
+        closing: this.closing,
+        resumes: synth.resumes ?? 0,
+        limit,
+      });
+      if (step === 'resume') {
+        const nextResumes = (synth.resumes ?? 0) + 1;
+        // Persist the incremented resume count synchronously before any async secret-scan awaits so an
+        // early crash during startup cannot bypass `restartResumes`.
+        this.store.setBriefSynthesis(synth.conversationId, { ...synth, resumes: nextResumes, lang });
+        asyncStarts.push(() =>
+          withLang(lang, async () => {
+            try {
+              await this.startProjectBriefSynthesis(synth.groupId, synth.conversationId, {
+                resume: { version: synth.version, resumes: nextResumes, lang },
+              });
+            } catch (err) {
+              if (this.closing) return;
+              const cur = this.store.briefSynthesis(synth.conversationId);
+              if (cur?.state === 'synthesizing' && cur.version === synth.version) {
+                this.store.setBriefSynthesis(synth.conversationId, {
+                  ...cur,
+                  state: 'failed',
+                  error: err instanceof Error ? err.message : t().projectBriefInterrupted,
+                  at: Date.now(),
+                });
+                const updatedConv = this.store.get(synth.conversationId);
+                if (updatedConv) this.emitConversation(updatedConv);
+              }
+            }
+          }),
+        );
+      } else {
+        withLang(lang, () => {
+          const error = leadPaused
+            ? t().leadPaused(leadName)
+            : step === 'exhausted' && limit > 0
+              ? t().askNotResumedAfterRestart(limit)
+              : t().projectBriefInterrupted;
+          const { resumes: _r, lang: _l, ...pub } = synth;
+          this.store.setBriefSynthesis(synth.conversationId, { ...pub, state: 'failed', error, at: Date.now() });
+          if (conv) this.emitConversation(conv);
+        });
+      }
+    }
+
+    // 5. Read-only Project Adjustment Reviews (planning, no launch yet)
+    for (const { groupId, plan } of this.store.interruptedAdjustmentReviews()) {
+      if (this.adjustments.active(groupId)) continue;
+      const lang: Lang = plan.lang === 'en' ? 'en' : 'zh-TW';
+      const group = this.store.getGroup(groupId);
+      const targetValid = Boolean(
+        group?.task &&
+        !this.deletingProjects.has(groupId) &&
+        !this.startingPlans.has(groupId) &&
+        !this.projectClarificationPending(groupId),
+      );
+      const step = backgroundResumeStep({
+        targetValid,
+        hasInput: true,
+        providerPaused: leadPaused,
+        closing: this.closing,
+        resumes: plan.resumes ?? 0,
+        limit,
+      });
+      withLang(lang, () => {
+        if (step === 'resume') {
+          try {
+            this.adjustments.resumeReview(groupId, plan, (plan.resumes ?? 0) + 1);
+            return;
+          } catch (err) {
+            if (this.closing) return;
+            this.store.setAdjustments(groupId, {
+              ...plan,
+              state: 'failed',
+              error: err instanceof Error ? err.message : t().projectPlanInterrupted,
+            });
+            return;
+          }
+        }
+        const error = leadPaused
+          ? t().leadPaused(leadName)
+          : step === 'exhausted' && limit > 0
+            ? t().askNotResumedAfterRestart(limit)
+            : t().projectPlanInterrupted;
+        this.store.setAdjustments(groupId, { ...plan, state: 'failed', error });
+      });
+    }
+
+    // 6. Read-only Project Task Plans (planning, no launch yet)
+    for (const { groupId, plan } of this.store.interruptedTaskPlans()) {
+      if (this.planning.has(groupId)) continue;
+      const lang: Lang = plan.lang === 'en' ? 'en' : 'zh-TW';
+      const group = this.store.getGroup(groupId);
+      const targetValid = Boolean(
+        group?.task &&
+        !this.deletingProjects.has(groupId) &&
+        !this.startingPlans.has(groupId) &&
+        !this.projectClarificationPending(groupId),
+      );
+      const step = backgroundResumeStep({
+        targetValid,
+        hasInput: true,
+        providerPaused: leadPaused,
+        closing: this.closing,
+        resumes: plan.resumes ?? 0,
+        limit,
+      });
+      const version = plan.version ?? randomUUID();
+      withLang(lang, () => {
+        if (step === 'resume') {
+          try {
+            this.planProject(groupId, plan.mode, plan.planRequest ?? '', {
+              version,
+              resumes: (plan.resumes ?? 0) + 1,
+              lang,
+            });
+            return;
+          } catch (err) {
+            if (this.closing) return;
+            this.store.setTaskPlan(groupId, {
+              state: 'failed',
+              mode: plan.mode,
+              version,
+              error: err instanceof Error ? err.message : t().projectPlanInterrupted,
+              at: Date.now(),
+            });
+            return;
+          }
+        }
+        const error = leadPaused
+          ? t().leadPaused(leadName)
+          : step === 'exhausted' && limit > 0
+            ? t().askNotResumedAfterRestart(limit)
+            : t().projectPlanInterrupted;
+        this.store.setTaskPlan(groupId, {
+          state: 'failed',
+          mode: plan.mode,
+          version,
+          error,
+          at: Date.now(),
+        });
+      });
+    }
+
+    return asyncStarts;
   }
 
   private detachedJobPoll?: NodeJS.Timeout;
@@ -17178,7 +17919,7 @@ export class Orchestrator {
         ...(this.memory.config.enabled ? (['memory'] as const) : []),
       ];
       const relay =
-        this.gateway && this.outbox && groups.length && (full || !GATEWAY_FULL_ACCESS_ONLY.includes(agent.provider))
+        this.gateway && this.outbox && groups.length && (full || !isGatewayFullAccessOnly(agent.provider))
           ? this.gateway.grant(
               {
                 convId: conv.id,
@@ -17220,7 +17961,7 @@ export class Orchestrator {
                 signal: turnSignal,
               },
               groups,
-              { http: GATEWAY_OVER_HTTP.includes(agent.provider), fallback: full || !GATEWAY_SANDBOXED_MCP.includes(agent.provider) },
+              { http: isGatewayOverHttp(agent.provider), fallback: full || !isGatewaySandboxedMcp(agent.provider) },
             )
           : undefined;
       let inputs: ReturnType<typeof projectInputs>;
@@ -18601,16 +19342,17 @@ export class Orchestrator {
       createdAt: now + 1,
       status: 'streaming',
     };
+    const lang = currentLang();
     const userSeq = thread.messages.length;
     const agentSeq = userSeq + 1;
     thread.messages.push(userMsg, agentMsg);
     thread.updatedAt = now + 1;
     this.store.saveSideFollowUpMessage(conv.id, userMsg, userSeq);
-    this.store.saveSideFollowUpMessage(conv.id, agentMsg, agentSeq);
+    this.store.saveSideFollowUpMessage(conv.id, agentMsg, agentSeq, { lang });
     this.hub.emit(conv.id, { type: 'side_follow_up_message', threadId: thread.id, message: userMsg });
     this.hub.emit(conv.id, { type: 'side_follow_up_message', threadId: thread.id, message: agentMsg });
 
-    this.startSideFollowUpTurn({ conv, reply, agent: target.agent, thread, userMsg, agentMsg, agentSeq });
+    this.startSideFollowUpTurn({ conv, reply, agent: target.agent, thread, userMsg, agentMsg, agentSeq, explicitLang: lang });
     return { threadId: thread.id, userMessageId: userMsg.id, agentMessageId: agentMsg.id };
   }
 
@@ -18641,7 +19383,8 @@ export class Orchestrator {
     if (!question && !keptFiles.length) throw new HttpError(400, t().sideFollowUpEmpty);
     if (question.length > SIDE_FOLLOW_UP_QUESTION_MAX) throw new HttpError(400, t().sideFollowUpTooLong(SIDE_FOLLOW_UP_QUESTION_MAX));
 
-    const threadBusy = this.sideFollowUpRuns.has(this.sideFollowUpKey(convId, thread.id));
+    const threadBusy =
+      this.sideFollowUpRuns.has(this.sideFollowUpKey(convId, thread.id)) || thread.messages.some((m) => m.status === 'streaming');
     const budgetHit = this.checkBudgetHit(conv);
     const at = conv.messages.findIndex((m) => m.id === thread.messageId);
     const reply = at >= 0 ? conv.messages[at] : undefined;
@@ -18672,6 +19415,7 @@ export class Orchestrator {
     }
 
     const now = this.clock();
+    const lang = currentLang();
     const userMsg: SideFollowUpMessage = {
       id: randomUUID(),
       threadId: thread.id,
@@ -18699,6 +19443,7 @@ export class Orchestrator {
       target.agent.name,
       target.agent.provider,
       now + 1,
+      lang,
     );
     if (!replaced) throw new HttpError(404, t().sideFollowUpNotFound);
 
@@ -18729,8 +19474,123 @@ export class Orchestrator {
     const preBudgets = this.budgetStatusesFor(conv);
     if (preBudgets.length) this.emitConversation(conv, preBudgets);
 
-    this.startSideFollowUpTurn({ conv, reply, agent: target.agent, thread, userMsg, agentMsg, agentSeq: index + 1 });
+    this.startSideFollowUpTurn({ conv, reply, agent: target.agent, thread, userMsg, agentMsg, agentSeq: index + 1, explicitLang: lang });
     return { threadId: thread.id, userMessageId: userMsg.id, agentMessageId: agentMsg.id };
+  }
+
+  /**
+   * Retries a failed or stopped agent reply in a private side follow-up thread
+   * (`POST /api/conversations/:id/side-follow-ups/:threadId/messages/:sideMessageId/retry`),
+   * atomically replacing that agent message with a fresh streaming placeholder while keeping the
+   * user's question, attachments, and surrounding turns intact.
+   */
+  async retrySideFollowUp(
+    convId: string,
+    threadId: string,
+    sideMessageId: string,
+  ): Promise<{ threadId: string; userMessageId: string; agentMessageId: string }> {
+    if (this.closing) throw new HttpError(503, t().shuttingDown);
+    const convDeleted = this.deleting.has(convId);
+    const conv = convDeleted ? undefined : this.store.get(convId);
+    if (!conv) throw new HttpError(404, t().conversationNotFound);
+
+    const thread = conv.sideFollowUps?.find((th) => th.id === threadId);
+    if (!thread) throw new HttpError(404, t().sideFollowUpNotFound);
+    const index = thread.messages.findIndex((m) => m.id === sideMessageId);
+    const targetMsg = index >= 0 ? thread.messages[index] : undefined;
+    const userMsg = index > 0 ? thread.messages[index - 1] : undefined;
+    const hasUserQuestion = Boolean(userMsg && userMsg.role === 'user' && (userMsg.text.trim() || (userMsg.attachments?.length ?? 0) > 0));
+    const threadBusy =
+      this.sideFollowUpRuns.has(this.sideFollowUpKey(convId, thread.id)) || thread.messages.some((m) => m.status === 'streaming');
+    const budgetHit = this.checkBudgetHit(conv);
+    const at = conv.messages.findIndex((m) => m.id === thread.messageId);
+    const reply = at >= 0 ? conv.messages[at] : undefined;
+    const target = sideFollowUpTarget(conv, thread.messageId, this.leadSkillMember());
+    const validQuote = thread.kind === 'selection' ? isValidSideFollowUpQuote(thread.quote) : true;
+    const providerPaused = target ? this.isPaused(target.agent.provider) : false;
+
+    const allowed = sideFollowUpMayStart({
+      replyExists: Boolean(reply),
+      isAgentReply: reply?.author.kind === 'agent',
+      isDone: reply?.status === 'done',
+      isPassed: Boolean(reply?.passed),
+      hasReplyText: Boolean(target?.text),
+      afterCutoff: at > topicCutoff(conv),
+      memberPresent: Boolean(target?.agent),
+      hasQuestion: hasUserQuestion,
+      isSelection: thread.kind === 'selection',
+      hasValidQuote: validQuote,
+      threadBusy,
+      convDeleted,
+      budgetExceeded: Boolean(budgetHit),
+    });
+
+    if (budgetHit) throw new HttpError(409, t().budgetReached(budgetHit), BUDGET_EXCEEDED);
+    if (providerPaused && target) throw new HttpError(409, t().memberPausedTurn(this.pausedLabel(target.agent.provider)));
+    if (
+      !askRetryAllowed({
+        threadExists: Boolean(thread),
+        sameOwner: true,
+        targetIsAgent: targetMsg?.role === 'agent',
+        targetRetryable: targetMsg?.status === 'error' || targetMsg?.status === 'aborted',
+        hasQuestion: hasUserQuestion,
+        threadStreaming: threadBusy,
+        providerPaused,
+        closingOrDeleting: this.closing || convDeleted,
+      })
+    ) {
+      if (threadBusy) throw new HttpError(409, t().sideFollowUpBusy);
+      if (!targetMsg) throw new HttpError(404, t().messageNotFound);
+      throw new HttpError(409, t().askNotRetryable);
+    }
+    if (!allowed || !reply || !target || !userMsg) throw new HttpError(409, t().sideFollowUpUnavailable);
+
+    const now = this.clock();
+    const lang = currentLang();
+    const newAgentMsg: SideFollowUpMessage = {
+      id: randomUUID(),
+      threadId: thread.id,
+      role: 'agent',
+      text: '',
+      createdAt: now,
+      status: 'streaming',
+    };
+    const replaced = this.store.replaceSideFollowUpMessageForRetry(
+      conv.id,
+      thread.id,
+      sideMessageId,
+      index,
+      newAgentMsg,
+      target.agent.name,
+      target.agent.provider,
+      now,
+      lang,
+    );
+    if (!replaced) throw new HttpError(409, t().askNotRetryable);
+
+    thread.messages[index] = newAgentMsg;
+    thread.agentName = target.agent.name;
+    thread.provider = target.agent.provider;
+    thread.updatedAt = now;
+
+    this.hub.emit(conv.id, { type: 'side_follow_up_thread', thread: { ...thread, messages: [...thread.messages] } });
+    const preBudgets = this.budgetStatusesFor(conv);
+    if (preBudgets.length) this.emitConversation(conv, preBudgets);
+
+    const isEarlierTurn = index !== thread.messages.length - 1;
+    this.startSideFollowUpTurn({
+      conv,
+      reply,
+      agent: target.agent,
+      thread,
+      userMsg,
+      agentMsg: newAgentMsg,
+      agentSeq: index,
+      startFreshSession: isEarlierTurn,
+      preserveSavedSession: isEarlierTurn,
+      explicitLang: lang,
+    });
+    return { threadId: thread.id, userMessageId: userMsg.id, agentMessageId: newAgentMsg.id };
   }
 
   private startSideFollowUpTurn(args: {
@@ -18741,28 +19601,73 @@ export class Orchestrator {
     userMsg: SideFollowUpMessage;
     agentMsg: SideFollowUpMessage;
     agentSeq: number;
+    startFreshSession?: boolean;
+    preserveSavedSession?: boolean;
+    explicitLang?: Lang;
   }): void {
     const abort = new AbortController();
     const runKey = this.sideFollowUpKey(args.conv.id, args.thread.id);
-    const done = this.runSideFollowUpTurn({ ...args, abort })
-      .catch(() => undefined)
-      .finally(() => {
-        if (this.sideFollowUpRuns.get(runKey)?.abort === abort) this.sideFollowUpRuns.delete(runKey);
-      });
-    this.sideFollowUpRuns.set(runKey, {
+    const lang = args.explicitLang ?? currentLang();
+    const runEntry: {
+      convId: string;
+      threadId: string;
+      messageId: string;
+      provider: Provider;
+      abort: AbortController;
+      done: Promise<void>;
+      userStopped: boolean;
+      finalizeMedia?: () => void;
+      persistAborted: () => void;
+    } = {
       convId: args.conv.id,
       threadId: args.thread.id,
       messageId: args.reply.id,
       provider: args.agent.provider,
       abort,
-      done,
-    });
+      done: Promise.resolve(),
+      userStopped: false,
+      persistAborted: () => {
+        if (this.deleting.has(args.conv.id) || !args.conv.sideFollowUps?.some((th) => th.id === args.thread.id)) return;
+        if (args.agentMsg.status !== 'streaming') return;
+        runEntry.finalizeMedia?.();
+        args.agentMsg.status = 'aborted';
+        args.thread.updatedAt = this.clock();
+        this.store.saveSideFollowUpMessage(args.conv.id, args.agentMsg, args.agentSeq, { lang });
+        this.hub.emit(args.conv.id, { type: 'side_follow_up_message', threadId: args.thread.id, message: { ...args.agentMsg } });
+      },
+    };
+    this.sideFollowUpRuns.set(runKey, runEntry);
+    const done = this.runSideFollowUpTurn({
+      ...args,
+      abort,
+      explicitLang: lang,
+      isUserStopped: () => runEntry.userStopped,
+      setFinalizeMedia: (fn) => {
+        runEntry.finalizeMedia = fn;
+      },
+    })
+      .catch(() => undefined)
+      .finally(() => {
+        if (this.sideFollowUpRuns.get(runKey)?.abort === abort) this.sideFollowUpRuns.delete(runKey);
+      });
+    runEntry.done = done;
+  }
+
+  /** Waits for all in-flight private side follow-up jobs to settle (tests & graceful teardown). */
+  async sideFollowUpsSettled(): Promise<void> {
+    await Promise.allSettled([...[...this.sideFollowUpRuns.values()].map((r) => r.done), ...this.stoppingSideFollowUps]);
   }
 
   /** Stops an in-flight private side follow-up turn on one thread. */
   stopSideFollowUp(convId: string, threadId: string): boolean {
-    const run = this.sideFollowUpRuns.get(this.sideFollowUpKey(convId, threadId));
+    const runKey = this.sideFollowUpKey(convId, threadId);
+    const run = this.sideFollowUpRuns.get(runKey);
     if (!run) return false;
+    run.userStopped = true;
+    this.sideFollowUpRuns.delete(runKey);
+    this.stoppingSideFollowUps.add(run.done);
+    void run.done.finally(() => this.stoppingSideFollowUps.delete(run.done));
+    run.persistAborted();
     run.abort.abort();
     return true;
   }
@@ -18776,6 +19681,11 @@ export class Orchestrator {
     agentMsg,
     agentSeq,
     abort,
+    startFreshSession,
+    preserveSavedSession,
+    explicitLang,
+    isUserStopped,
+    setFinalizeMedia,
   }: {
     conv: Conversation;
     reply: ChatMessage;
@@ -18785,205 +19695,393 @@ export class Orchestrator {
     agentMsg: SideFollowUpMessage;
     agentSeq: number;
     abort: AbortController;
+    startFreshSession?: boolean;
+    preserveSavedSession?: boolean;
+    explicitLang?: Lang;
+    isUserStopped: () => boolean;
+    setFinalizeMedia: (fn: () => void) => void;
   }): Promise<void> {
-    const started = this.clock();
-    const threadAlive = () => !this.deleting.has(conv.id) && Boolean(conv.sideFollowUps?.some((th) => th.id === thread.id));
-    const sideRunner = runnerFor(agent.provider, this.settings.customAcp);
-    if (!sideRunner || !memberCanSpeak(this.isPaused(agent.provider))) {
-      agentMsg.status = 'error';
-      agentMsg.error = !sideRunner ? t().unknownProvider(agent.provider) : t().memberPausedTurn(this.pausedLabel(agent.provider));
-      agentMsg.meta = { durationMs: this.clock() - started };
-      thread.updatedAt = this.clock();
-      this.store.saveSideFollowUpMessage(conv.id, agentMsg, agentSeq);
-      this.hub.emit(conv.id, { type: 'side_follow_up_message', threadId: thread.id, message: { ...agentMsg } });
-      return;
-    }
-    const { permission } = sideFollowUpSettings(conv.settings.permission, agent.permission);
-    const account = agent.account ?? '';
-    const model = await this.modelFor(agent.provider, agent.model, account);
-    const effort = await this.effortFor(agent.provider, model, agent.effort, account);
-    const baseLimits = agentLimitsFor(agent.provider, agent.limits) ?? this.settings.defaultLimits(agent.provider, account);
-    let limits = baseLimits;
-    if (agent.provider === 'claude') {
-      const effUsd = effectiveClaudeBudgetUsd(this.budgetEntries(conv), baseLimits?.usd, 0);
-      if (effUsd !== undefined && effUsd > 0) limits = { ...(baseLimits ?? {}), usd: effUsd };
-    }
-    const { nativeOff, nativeItems } =
-      agent.id === LEAD_SKILL_AGENT_ID
-        ? this.settings.leadSkillNative(agent.provider, account, permission)
-        : this.settings.runNative(agent.provider, account, permission);
-    const prevSessionId = this.store.getSideFollowUpSession(conv.id, thread.id);
-    const systemPrompt = buildSideFollowUpBriefing(agent);
-    const denial = process.platform === 'win32' ? undefined : await this.projectDenials(conv, isOpenProvider(agent.provider));
-    const siblingSideDirs: string[] = [];
-    if (process.platform !== 'win32') {
-      const sideRoot = sideAttachmentsRoot(conv.id);
-      try {
-        for (const entry of readdirSync(sideRoot)) {
-          if (entry === thread.id) continue;
-          siblingSideDirs.push(join(sideRoot, entry));
-        }
-      } catch {
-        /* no side attachments root on disk yet */
-      }
-    }
-    const protectedPaths = [
-      ...(isOpenProvider(agent.provider) ? protectedReads : agentProtectedReads)(),
-      ...(denial?.paths ?? []),
-      ...siblingSideDirs,
-    ];
-    const heartbeatMin = this.settings.limits().turnHeartbeatMinutes;
-    const timeoutMs = this.settings.limits().turnTimeoutMinutes * 60_000;
-    const stateKey = stateKeys.sideFollowUp(conv.id, thread.id);
-    const sideDir = sideAttachmentsDir(conv.id, thread.id);
-    const generatedMedia: SavedGeneratedMedia[] = [];
-    const cleanupGeneratedMedia = () => {
-      if (!generatedMedia.length) return;
-      removeSideGeneratedMedia(
-        conv.id,
-        thread.id,
-        generatedMedia.map((item) => item.filename),
-      );
-      generatedMedia.length = 0;
-    };
-
-    const invoke = async (sessionId: string | undefined): Promise<RunResult> => {
-      const heartbeat = new TurnHeartbeat({ heartbeatMs: heartbeatMin * 60_000, now: this.clock });
-      const attemptSignal = AbortSignal.any([abort.signal, heartbeat.signal]);
-      const attemptEnv = this.settings.env(agent.provider, account);
-      let activeSessionId = sessionId;
-      const prompt = buildSideFollowUpPrompt({
-        conv,
-        reply,
-        thread,
-        question: userMsg.text,
-        attachments: userMsg.attachments,
-        currentUserMessageId: userMsg.id,
-        fresh: !sessionId,
-      });
-      const hasSideAttachments = thread.messages.some((m) => (m.attachments?.length ?? 0) > 0);
-      const userImages = userMsg.attachments?.length ? sideImageInputs(conv.id, thread.id, userMsg.attachments) : [];
-      const onEvent = (e: AgentEvent) => {
-        heartbeat.alive();
-        if (!threadAlive()) return;
-        if (e.type === 'session' && e.sessionId) {
-          activeSessionId = e.sessionId;
-          this.store.saveSideFollowUpSession(conv.id, thread.id, e.sessionId);
-        } else if (e.type === 'text' && e.text) {
-          agentMsg.text += e.text;
-          this.hub.emit(conv.id, { type: 'side_follow_up_delta', threadId: thread.id, messageId: agentMsg.id, text: e.text });
-        } else if (e.type === 'media') {
-          const saved = persistGeneratedMedia(e, {
-            dir: sideDir,
-            allowedPathRoots: allowedGeneratedMediaRoots({
-              provider: agent.provider,
-              cwd: conv.settings.cwd,
-              addDirs: conv.settings.extraCwds,
-              env: attemptEnv,
-              sessionId: activeSessionId,
-            }),
-            alreadySavedCount: generatedMedia.length,
-          });
-          if (saved) generatedMedia.push(saved);
-        }
-      };
-      try {
-        return await withOutputActivity(
-          () => heartbeat.alive(),
-          () =>
-            sideRunner.run({
-              bin: this.settings.bin(agent.provider),
-              env: attemptEnv,
-              backends: this.settings.backendsFor(agent.provider),
-              nativeOff,
-              nativeItems,
-              sandboxTerminal: this.settings.sandboxTerminal(agent.provider),
-              prompt,
-              systemPrompt,
-              sessionId,
-              cwd: conv.settings.cwd,
-              ...(conv.settings.extraCwds?.length ? { addDirs: conv.settings.extraCwds } : {}),
-              permission,
-              timeoutMs,
-              stateKey,
-              model,
-              effort,
-              ...(limits ? { limits } : {}),
-              signal: attemptSignal,
-              onEvent,
-              ...(userImages.length ? { images: userImages } : {}),
-              ...(hasSideAttachments ? { attachmentsDir: sideDir } : {}),
-              protectedPaths,
-            }),
-        );
-      } finally {
-        heartbeat.dispose();
-      }
-    };
-
-    try {
-      let result: RunResult;
-      try {
-        result = await invoke(prevSessionId);
-      } catch (err) {
-        // Stale side-thread session: retry once fresh with full side-thread history if nothing streamed yet.
-        if (prevSessionId && !abort.signal.aborted && !agentMsg.text && !generatedMedia.length && threadAlive()) {
-          cleanupGeneratedMedia();
-          this.store.saveSideFollowUpSession(conv.id, thread.id, undefined);
-          result = await invoke(undefined);
-        } else {
-          throw err;
-        }
-      }
-      if (!threadAlive()) {
-        cleanupGeneratedMedia();
-        return;
-      }
-      if (result.sessionId) this.store.saveSideFollowUpSession(conv.id, thread.id, result.sessionId);
-      agentMsg.text = finalizeGeneratedMediaText(agentMsg.text, generatedMedia, sideFollowUpMediaRoots(conv, thread));
-      agentMsg.status = 'done';
-      agentMsg.meta = {
-        durationMs: this.clock() - started,
-        ...(result.costUsd !== undefined ? { costUsd: result.costUsd } : {}),
-        ...(result.inputTokens !== undefined ? { inputTokens: result.inputTokens } : {}),
-        ...(result.outputTokens !== undefined ? { outputTokens: result.outputTokens } : {}),
-      };
-      thread.updatedAt = this.clock();
-      this.store.saveSideFollowUpMessage(conv.id, agentMsg, agentSeq);
-      this.hub.emit(conv.id, { type: 'side_follow_up_message', threadId: thread.id, message: { ...agentMsg } });
-      const doneBudgets = this.budgetStatusesFor(conv);
-      if (doneBudgets.length) this.emitConversation(conv, doneBudgets);
-    } catch (err) {
-      if (!threadAlive()) {
-        cleanupGeneratedMedia();
-        return;
-      }
-      agentMsg.text = finalizeGeneratedMediaText(agentMsg.text, generatedMedia, sideFollowUpMediaRoots(conv, thread));
-      if (abort.signal.aborted) {
-        agentMsg.status = 'aborted';
-      } else {
+    const lang = explicitLang ?? currentLang();
+    return withLang(lang, async () => {
+      const started = this.clock();
+      const threadAlive = () => !this.deleting.has(conv.id) && Boolean(conv.sideFollowUps?.some((th) => th.id === thread.id));
+      const stillOwnMessage = () => threadAlive() && thread.messages[agentSeq]?.id === agentMsg.id;
+      const sideRunner = runnerFor(agent.provider, this.settings.customAcp);
+      if (!sideRunner || !memberCanSpeak(this.isPaused(agent.provider))) {
+        if (!stillOwnMessage()) return;
         agentMsg.status = 'error';
-        agentMsg.error = err instanceof Error ? err.message : String(err);
+        agentMsg.error = !sideRunner ? t().unknownProvider(agent.provider) : t().memberPausedTurn(this.pausedLabel(agent.provider));
+        agentMsg.meta = { durationMs: this.clock() - started };
+        thread.updatedAt = this.clock();
+        this.store.saveSideFollowUpMessage(conv.id, agentMsg, agentSeq, { lang });
+        this.hub.emit(conv.id, { type: 'side_follow_up_message', threadId: thread.id, message: { ...agentMsg } });
+        return;
       }
-      const hasUsage = err instanceof AgentRunError && Boolean(err.usage);
-      agentMsg.meta = {
-        durationMs: this.clock() - started,
-        ...(err instanceof AgentRunError && err.usage
-          ? {
-              ...(err.usage.costUsd !== undefined ? { costUsd: err.usage.costUsd } : {}),
-              ...(err.usage.inputTokens !== undefined ? { inputTokens: err.usage.inputTokens } : {}),
-              ...(err.usage.outputTokens !== undefined ? { outputTokens: err.usage.outputTokens } : {}),
-            }
-          : {}),
+      const { permission } = sideFollowUpSettings(conv.settings.permission, agent.permission);
+      let account = agent.account ?? '';
+      let modelChoice = agent.model;
+      let effortChoice = agent.effort;
+      const systemPrompt = buildSideFollowUpBriefing(agent);
+      const denial = process.platform === 'win32' ? undefined : await this.projectDenials(conv, isOpenProvider(agent.provider));
+      const siblingSideDirs: string[] = [];
+      if (process.platform !== 'win32') {
+        const sideRoot = sideAttachmentsRoot(conv.id);
+        try {
+          for (const entry of readdirSync(sideRoot)) {
+            if (entry === thread.id) continue;
+            siblingSideDirs.push(join(sideRoot, entry));
+          }
+        } catch {
+          /* no side attachments root on disk yet */
+        }
+      }
+      const protectedPaths = [
+        ...(isOpenProvider(agent.provider) ? protectedReads : agentProtectedReads)(),
+        ...(denial?.paths ?? []),
+        ...siblingSideDirs,
+      ];
+      const stateKey = stateKeys.sideFollowUp(conv.id, thread.id);
+      const sideDir = sideAttachmentsDir(conv.id, thread.id);
+      const generatedMedia: SavedGeneratedMedia[] = [];
+      setFinalizeMedia(() => {
+        if (!generatedMedia.length) return;
+        agentMsg.text = finalizeGeneratedMediaText(agentMsg.text, generatedMedia, sideFollowUpMediaRoots(conv, thread));
+        generatedMedia.length = 0;
+      });
+      const cleanupGeneratedMedia = () => {
+        if (!generatedMedia.length) return;
+        removeSideGeneratedMedia(
+          conv.id,
+          thread.id,
+          generatedMedia.map((item) => item.filename),
+        );
+        generatedMedia.length = 0;
       };
-      thread.updatedAt = this.clock();
-      this.store.saveSideFollowUpMessage(conv.id, agentMsg, agentSeq);
-      this.hub.emit(conv.id, { type: 'side_follow_up_message', threadId: thread.id, message: { ...agentMsg } });
-      if (hasUsage) {
-        const errBudgets = this.budgetStatusesFor(conv);
-        if (errBudgets.length) this.emitConversation(conv, errBudgets);
+      const recoveryNotice = (text: string) => {
+        if (!stillOwnMessage() || this.closing || isUserStopped()) return;
+        agentMsg.notices = [...(agentMsg.notices ?? []), text];
+        thread.updatedAt = this.clock();
+        this.store.saveSideFollowUpMessage(conv.id, agentMsg, agentSeq, { lang });
+        this.hub.emit(conv.id, { type: 'side_follow_up_message', threadId: thread.id, message: { ...agentMsg } });
+      };
+
+      const modelsOf = (catalog: ProviderModels | undefined): AccountModels | undefined =>
+        catalog ? { ids: catalog.models.map((m) => m.id), defaultModel: catalog.defaultModel } : undefined;
+      const effectiveOf = async (a: Assignment) => {
+        const catalog = await this.catalogOf(agent.provider, a.account);
+        return { current: effectiveAssignment(a, modelsOf(catalog)), catalog };
+      };
+      const triedAssignments = new Set<string>();
+      const fallbacksFor = async (kind: RunErrorKind, current: Assignment, catalog: ProviderModels | undefined) =>
+        fallbackChoices({
+          provider: agent.provider,
+          kind,
+          current,
+          accounts: await this.accountsOf(agent.provider),
+          models: (a) => (a === current.account ? modelsOf(catalog) : undefined),
+          placeOf: (m) => this.placeOf(agent.provider, m),
+          passedOver: new Set([...triedAssignments, ...this.passedOverKeys()]),
+        });
+      const named = (a: Assignment, withAccount: boolean) =>
+        t().assignment(
+          a.model || t().defaultModelLabel,
+          withAccount ? this.settings.accountLabel(agent.provider, a.account) || t().defaultAccountLabel : undefined,
+        );
+
+      let sessionId = startFreshSession ? undefined : this.store.getSideFollowUpSession(conv.id, thread.id);
+      if (startFreshSession && !preserveSavedSession) {
+        this.store.saveSideFollowUpSession(conv.id, thread.id, undefined);
       }
-    }
+      let spent: ReportedUsage = {};
+      let ranModel: string | undefined;
+
+      const invoke = async (useSessionId: string | undefined, continueMidReply = false): Promise<RunResult> => {
+        const liveLimits = this.settings.limits();
+        const heartbeat = new TurnHeartbeat({ heartbeatMs: liveLimits.turnHeartbeatMinutes * 60_000, now: this.clock });
+        const model = await this.modelFor(agent.provider, modelChoice, account);
+        ranModel = model;
+        const effort = await this.effortFor(agent.provider, model, effortChoice, account);
+        const baseLimits = agentLimitsFor(agent.provider, agent.limits) ?? this.settings.defaultLimits(agent.provider, account);
+        let limits = baseLimits;
+        if (agent.provider === 'claude') {
+          const effUsd = effectiveClaudeBudgetUsd(this.budgetEntries(conv), baseLimits?.usd, spent.costUsd ?? 0);
+          if (effUsd === 0) throw new AgentRunError(t().claudeBudgetReached(baseLimits?.usd ?? 0), false);
+          if (effUsd !== undefined && effUsd > 0) limits = { ...(baseLimits ?? {}), usd: effUsd };
+        }
+        const { nativeOff, nativeItems } =
+          agent.id === LEAD_SKILL_AGENT_ID
+            ? this.settings.leadSkillNative(agent.provider, account, permission)
+            : this.settings.runNative(agent.provider, account, permission);
+        const attemptEnv = this.settings.env(agent.provider, account);
+        let activeSessionId = useSessionId;
+        const prompt = continueMidReply
+          ? 'Your previous reply was interrupted before finishing. Continue directly from where you stopped without repeating what you already wrote.'
+          : buildSideFollowUpPrompt({
+              conv,
+              reply,
+              thread,
+              question: userMsg.text,
+              attachments: userMsg.attachments,
+              currentUserMessageId: userMsg.id,
+              fresh: !useSessionId,
+            });
+        const hasSideAttachments = thread.messages.some((m) => (m.attachments?.length ?? 0) > 0);
+        const userImages = !continueMidReply && userMsg.attachments?.length ? sideImageInputs(conv.id, thread.id, userMsg.attachments) : [];
+        const onEvent = (e: AgentEvent) => {
+          heartbeat.alive();
+          if (e.type === 'tool_start') heartbeat.beat({ start: e.id });
+          else if (e.type === 'tool_end') heartbeat.beat({ end: e.id });
+          if (!stillOwnMessage() || isUserStopped()) return;
+          if (e.type === 'session' && e.sessionId) {
+            activeSessionId = e.sessionId;
+            sessionId = e.sessionId;
+            if (!preserveSavedSession) this.store.saveSideFollowUpSession(conv.id, thread.id, e.sessionId);
+          } else if (e.type === 'text' && e.text) {
+            agentMsg.text += e.text;
+            this.hub.emit(conv.id, { type: 'side_follow_up_delta', threadId: thread.id, messageId: agentMsg.id, text: e.text });
+          } else if (e.type === 'media') {
+            const saved = persistGeneratedMedia(e, {
+              dir: sideDir,
+              allowedPathRoots: allowedGeneratedMediaRoots({
+                provider: agent.provider,
+                cwd: conv.settings.cwd,
+                addDirs: conv.settings.extraCwds,
+                env: attemptEnv,
+                sessionId: activeSessionId,
+              }),
+              alreadySavedCount: generatedMedia.length,
+            });
+            if (saved) generatedMedia.push(saved);
+          }
+        };
+        try {
+          return await this.withProviderAbort(agent.provider, abort.signal, (sideSignal, pauseAbort) => {
+            const attemptSignal = AbortSignal.any([sideSignal, heartbeat.signal]);
+            return withOutputActivity(
+              () => heartbeat.alive(),
+              () =>
+                sideRunner.run({
+                  bin: this.settings.bin(agent.provider),
+                  env: attemptEnv,
+                  backends: this.settings.backendsFor(agent.provider),
+                  nativeOff,
+                  nativeItems,
+                  sandboxTerminal: this.settings.sandboxTerminal(agent.provider),
+                  prompt,
+                  systemPrompt,
+                  sessionId: useSessionId,
+                  cwd: conv.settings.cwd,
+                  ...(conv.settings.extraCwds?.length ? { addDirs: conv.settings.extraCwds } : {}),
+                  permission,
+                  timeoutMs: liveLimits.turnTimeoutMinutes * 60_000,
+                  stateKey,
+                  model,
+                  effort,
+                  ...(limits ? { limits } : {}),
+                  signal: attemptSignal,
+                  onEvent,
+                  ...(userImages.length ? { images: userImages } : {}),
+                  ...(hasSideAttachments ? { attachmentsDir: sideDir } : {}),
+                  protectedPaths,
+                }),
+            ).catch((err: unknown) => {
+              if (pauseAbort.signal.aborted && !isUserStopped() && this.isPaused(agent.provider)) {
+                throw new AgentRunError(t().memberPausedTurn(this.pausedLabel(agent.provider)));
+              }
+              if (heartbeat.timedOut && !sideSignal.aborted) {
+                throw new AgentRunError(t().turnHeartbeatTimeout(liveLimits.turnHeartbeatMinutes), false, undefined, 'connection');
+              }
+              throw err;
+            });
+          });
+        } finally {
+          heartbeat.dispose();
+        }
+      };
+
+      try {
+        const limits = this.settings.limits();
+        let retries = 0;
+        let switches = 0;
+        let retriedFreshSession = false;
+
+        if (limits.modelSwitches > 0) {
+          const { current, catalog } = await effectiveOf({
+            account,
+            model: await this.modelFor(agent.provider, modelChoice, account),
+          });
+          const cooling = this.cooling(agent.provider, current);
+          if (cooling) {
+            const choices = await fallbacksFor(cooling.kind, current, catalog);
+            if (choices[0]) {
+              switches++;
+              const next = choices[0];
+              const withAccount = next.account !== account;
+              recoveryNotice(t().turnPassedOver(t().runErrorKinds[cooling.kind], named(current, withAccount), named(next, withAccount)));
+              if (next.account !== account) {
+                account = next.account;
+                sessionId = undefined;
+              }
+              modelChoice = next.model;
+              const nextCatalog = next.account === current.account ? catalog : await this.catalogOf(agent.provider, next.account);
+              if (effortChoice && !isEffortAllowed(nextCatalog, next.model, effortChoice, agent.provider)) effortChoice = undefined;
+            }
+          }
+        }
+
+        let result: RunResult;
+        let continueMidReply = false;
+        for (;;) {
+          if (this.isPaused(agent.provider)) {
+            throw new AgentRunError(t().memberPausedTurn(this.pausedLabel(agent.provider)));
+          }
+          if (retries > 0 || switches > 0) {
+            const retryHit = this.checkBudgetHit(conv, { extra: spent });
+            if (retryHit) throw new AgentRunError(t().budgetReached(retryHit), false);
+          }
+          const attemptedSession = sessionId;
+          try {
+            result = await invoke(attemptedSession, continueMidReply);
+            spent = addUsage(spent, result);
+            this.clearAuthExpired(agent.provider, account, 'turn_succeeded');
+            break;
+          } catch (err) {
+            if (err instanceof AgentRunError && err.usage) spent = addUsage(spent, err.usage);
+            if (
+              this.closing ||
+              abort.signal.aborted ||
+              (err instanceof AgentRunError && err.aborted) ||
+              this.isPaused(agent.provider) ||
+              !stillOwnMessage()
+            ) {
+              throw err;
+            }
+            const said = Boolean(agentMsg.text || generatedMedia.length);
+            const kind = classifyRunError((err as Error).message, err instanceof AgentRunError ? err.kind : undefined);
+            // Stale side-thread session: retry once fresh with full side-thread history if nothing streamed yet.
+            if (attemptedSession && !said && !retriedFreshSession && freshSessionRetry(kind, true, false, false)) {
+              retriedFreshSession = true;
+              cleanupGeneratedMedia();
+              sessionId = undefined;
+              if (!preserveSavedSession) this.store.saveSideFollowUpSession(conv.id, thread.id, undefined);
+              continue;
+            }
+            const { current, catalog } = await effectiveOf({ account, model: ranModel });
+            triedAssignments.add(recoveryKey(agent.provider, current));
+            const stepOf = (hasFallback: boolean) =>
+              recoveryStep({
+                kind,
+                aborted: false,
+                said,
+                canContinue: Boolean(sessionId),
+                retries,
+                retryLimit: limits.turnRetries,
+                switches,
+                switchLimit: limits.modelSwitches,
+                hasFallback,
+              });
+            let step = stepOf(true);
+            const choices =
+              step === 'switch' ? (await fallbacksFor(kind, current, catalog)).filter((a) => !said || a.account === account) : [];
+            if (step === 'switch' && !choices.length) step = stepOf(false);
+            if (step === 'fail') {
+              if (SWITCHED_KINDS.includes(kind) && (!RETRIED_KINDS.includes(kind) || retries >= limits.turnRetries)) {
+                this.passOver(agent.provider, current, kind);
+              }
+              if (kind === 'auth') {
+                this.reportAuthExpired(conv, agent.provider, account, (err as Error).message);
+              }
+              throw err;
+            }
+            const why = t().runErrorKinds[kind];
+            if (step === 'retry') {
+              retries++;
+              const wait = this.retryWaitMs(retries);
+              recoveryNotice(t().turnRetrying(why, Math.round(wait / 1000), retries, limits.turnRetries));
+              if (said) continueMidReply = true;
+              else cleanupGeneratedMedia();
+              await this.withProviderAbort(agent.provider, abort.signal, (waitSignal, pauseAbort) =>
+                waitOrStop(wait, waitSignal).catch((waitErr) => {
+                  if (pauseAbort.signal.aborted && !isUserStopped() && this.isPaused(agent.provider)) {
+                    throw new AgentRunError(t().memberPausedTurn(this.pausedLabel(agent.provider)));
+                  }
+                  throw waitErr;
+                }),
+              );
+            } else {
+              switches++;
+              this.passOver(agent.provider, current, kind);
+              const next = choices[0]!;
+              const withAccount = next.account !== account;
+              recoveryNotice(t().turnSwitching(why, named(current, withAccount), named(next, withAccount)));
+              if (next.account !== account) {
+                account = next.account;
+                sessionId = undefined;
+              }
+              modelChoice = next.model;
+              const nextCatalog = next.account === current.account ? catalog : await this.catalogOf(agent.provider, next.account);
+              if (effortChoice && !isEffortAllowed(nextCatalog, next.model, effortChoice, agent.provider)) effortChoice = undefined;
+              if (said) continueMidReply = true;
+              else cleanupGeneratedMedia();
+            }
+          }
+        }
+        if (!stillOwnMessage() || isUserStopped()) {
+          cleanupGeneratedMedia();
+          return;
+        }
+        if (result.sessionId && !preserveSavedSession) this.store.saveSideFollowUpSession(conv.id, thread.id, result.sessionId);
+        agentMsg.text = finalizeGeneratedMediaText(agentMsg.text, generatedMedia, sideFollowUpMediaRoots(conv, thread));
+        agentMsg.status = 'done';
+        agentMsg.meta = {
+          durationMs: this.clock() - started,
+          ...(spent.costUsd !== undefined ? { costUsd: spent.costUsd } : {}),
+          ...(spent.inputTokens !== undefined ? { inputTokens: spent.inputTokens } : {}),
+          ...(spent.outputTokens !== undefined ? { outputTokens: spent.outputTokens } : {}),
+        };
+        thread.updatedAt = this.clock();
+        this.store.saveSideFollowUpMessage(conv.id, agentMsg, agentSeq, { lang });
+        this.hub.emit(conv.id, { type: 'side_follow_up_message', threadId: thread.id, message: { ...agentMsg } });
+        const doneBudgets = this.budgetStatusesFor(conv);
+        if (doneBudgets.length) this.emitConversation(conv, doneBudgets);
+      } catch (err) {
+        if (!stillOwnMessage()) {
+          cleanupGeneratedMedia();
+          return;
+        }
+        if (this.closing) {
+          // On server shutdown (`this.closing`), leave `status = 'streaming'` in SQLite so the next startup resumes it;
+          // if the user already stopped it, `stopSideFollowUp` synchronously persisted `status = 'aborted'`.
+          cleanupGeneratedMedia();
+          return;
+        }
+        agentMsg.text = finalizeGeneratedMediaText(agentMsg.text, generatedMedia, sideFollowUpMediaRoots(conv, thread));
+        if (isUserStopped() || (abort.signal.aborted && !this.isPaused(agent.provider))) {
+          agentMsg.status = 'aborted';
+        } else {
+          agentMsg.status = 'error';
+          agentMsg.error = this.isPaused(agent.provider)
+            ? t().memberPausedTurn(this.pausedLabel(agent.provider))
+            : err instanceof Error
+              ? err.message
+              : String(err);
+        }
+        const hasUsage = Boolean(spent.costUsd !== undefined || spent.inputTokens !== undefined || spent.outputTokens !== undefined);
+        agentMsg.meta = {
+          durationMs: this.clock() - started,
+          ...(spent.costUsd !== undefined ? { costUsd: spent.costUsd } : {}),
+          ...(spent.inputTokens !== undefined ? { inputTokens: spent.inputTokens } : {}),
+          ...(spent.outputTokens !== undefined ? { outputTokens: spent.outputTokens } : {}),
+        };
+        thread.updatedAt = this.clock();
+        this.store.saveSideFollowUpMessage(conv.id, agentMsg, agentSeq, { lang });
+        this.hub.emit(conv.id, { type: 'side_follow_up_message', threadId: thread.id, message: { ...agentMsg } });
+        if (hasUsage) {
+          const errBudgets = this.budgetStatusesFor(conv);
+          if (errBudgets.length) this.emitConversation(conv, errBudgets);
+        }
+      }
+    });
   }
 
   /** Record a sign-in expiry when no usable fallback account remains, emitting a deduplicated alert. */

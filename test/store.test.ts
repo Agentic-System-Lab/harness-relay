@@ -49,9 +49,13 @@ function reopen(): Database {
   return db;
 }
 
+/** What a rewind to before schema 105 takes away: phone share intake tokens and single-use temporary staging batches. */
+const UNDO_SCHEMA_105 =
+  'DROP INDEX IF EXISTS share_intakes_expires; DROP TABLE IF EXISTS share_intakes; DROP INDEX IF EXISTS share_intake_tokens_active; DROP TABLE IF EXISTS share_intake_tokens;';
+/** What a rewind to before schema 104 takes away: ask & side follow-up restart-resume and recovery-notice columns. */
+const UNDO_SCHEMA_104 = `${UNDO_SCHEMA_105} ALTER TABLE side_follow_up_messages DROP COLUMN notices_json; ALTER TABLE side_follow_up_messages DROP COLUMN lang; ALTER TABLE side_follow_up_messages DROP COLUMN resumes; ALTER TABLE project_ask_messages DROP COLUMN notices_json; ALTER TABLE project_ask_messages DROP COLUMN lang; ALTER TABLE project_ask_messages DROP COLUMN resumes; ALTER TABLE workspace_ask_messages DROP COLUMN notices_json; ALTER TABLE workspace_ask_messages DROP COLUMN lang; ALTER TABLE workspace_ask_messages DROP COLUMN resumes;`;
 /** What a rewind to before schema 103 takes away: P2 Wave 5 memory kind/expires_at & background_jobs table. */
-const UNDO_SCHEMA_103 =
-  'DROP INDEX IF EXISTS background_jobs_status; DROP TABLE IF EXISTS background_jobs; DROP INDEX IF EXISTS memories_expires; ALTER TABLE memories DROP COLUMN expires_at; ALTER TABLE memories DROP COLUMN kind;';
+const UNDO_SCHEMA_103 = `${UNDO_SCHEMA_104} DROP INDEX IF EXISTS background_jobs_status; DROP TABLE IF EXISTS background_jobs; DROP INDEX IF EXISTS memories_expires; ALTER TABLE memories DROP COLUMN expires_at; ALTER TABLE memories DROP COLUMN kind;`;
 /** What a rewind to before schema 102 takes away: P1 Wave 4 tables (`memory_tidy_runs`, `project_ledger`, `expired_approvals`). */
 const UNDO_SCHEMA_102 = `${UNDO_SCHEMA_103} DROP INDEX IF EXISTS expired_approvals_active; DROP TABLE IF EXISTS expired_approvals; DROP INDEX IF EXISTS project_ledger_group_state; DROP TABLE IF EXISTS project_ledger; DROP INDEX IF EXISTS memory_tidy_runs_started; DROP TABLE IF EXISTS memory_tidy_runs;`;
 /** What a rewind to before schema 101 takes away: P1 Wave 3 memory scope columns & memory_embeddings table. */
@@ -2214,7 +2218,7 @@ describe('Store (SQLite)', () => {
     expect(store.list(() => false).find((c) => c.id === 'disc-1')?.asking).toBe(true);
     expect(new Store(db).list(() => false).find((c) => c.id === 'disc-1')?.asking).toBe(true);
 
-    // Once an execution task exists in the project, an idle discovery chat no longer reports asking: true.
+    // Once an execution task exists in the project, an idle discovery chat no longer reports stale asking, blocked, or handedBack.
     const execTask: Conversation = {
       ...sampleConversation(),
       id: 'exec-1',
@@ -2223,6 +2227,45 @@ describe('Store (SQLite)', () => {
     store.moveToGroup('exec-1', 'disc-proj');
     expect(store.list(() => false).find((c) => c.id === 'disc-1')?.asking).toBeUndefined();
     expect(new Store(db).list(() => false).find((c) => c.id === 'disc-1')?.asking).toBeUndefined();
+
+    // Also suppress stale handedBack / blocked once completed, but preserve them while a brief synthesis draft is still active.
+    const blkMsg: ChatMessage = {
+      id: 'blk-1',
+      author: { kind: 'agent', agentId: 'a1' },
+      parts: [{ type: 'progress', status: 'blocked', text: 'Wait' }],
+      status: 'done',
+      createdAt: 2,
+    };
+    const hbMsg: ChatMessage = {
+      id: 'hb-1',
+      author: { kind: 'system' },
+      parts: [{ type: 'text', text: 'Handed back', handBack: 'budget' }],
+      status: 'done',
+      createdAt: 3,
+    };
+    disc.messages.push(blkMsg, hbMsg);
+    store.saveMessage('disc-1', blkMsg, true);
+    store.saveMessage('disc-1', hbMsg, true);
+    for (const s of [store, new Store(db)]) {
+      const summary = s.list(() => false).find((c) => c.id === 'disc-1')!;
+      expect(summary.asking).toBeUndefined();
+      expect(summary.handedBack).toBeUndefined();
+      expect(summary.blocked).toBeUndefined();
+    }
+    store.setBriefSynthesis('disc-1', {
+      version: 'v1',
+      groupId: 'disc-proj',
+      conversationId: 'disc-1',
+      state: 'ready',
+      at: 4,
+      draft: { goal: 'G', brief: 'B', summary: 'S' },
+    });
+    expect(store.list(() => false).find((c) => c.id === 'disc-1')).toMatchObject({
+      asking: true,
+      handedBack: true,
+      blocked: true,
+    });
+    store.setBriefSynthesis('disc-1', null);
 
     // If the discovery chat is still running or waiting, asking remains visible.
     expect(store.list((id) => id === 'disc-1').find((c) => c.id === 'disc-1')?.asking).toBe(true);
@@ -5141,23 +5184,42 @@ describe('Store schedules', () => {
   });
 
   it('repairs pre-merge harness-improvements-v2 databases at schema 102 and intermediate schema 97 without duplicate column errors', () => {
-    // 1. Pre-merge DB at schema 102 (migrations 98..103 present, main's migration 97 missing).
-    db.exec('ALTER TABLE project_ask_messages DROP COLUMN attachments_json; PRAGMA user_version = 102;');
+    // 1. Pre-merge DB at schema 102 (migrations 98..103 present, main's migration 97 missing, 104..105 not yet run).
+    db.exec(`${UNDO_SCHEMA_104} ALTER TABLE project_ask_messages DROP COLUMN attachments_json; PRAGMA user_version = 102;`);
     const repaired102 = reopen();
-    expect(Number((repaired102.prepare('PRAGMA user_version').get() as { user_version: number }).user_version)).toBe(104);
+    expect(Number((repaired102.prepare('PRAGMA user_version').get() as { user_version: number }).user_version)).toBe(105);
     const askCols = (repaired102.prepare("PRAGMA table_info('project_ask_messages')").all() as { name: string }[]).map((c) => c.name);
     expect(askCols).toContain('attachments_json');
+    expect(askCols).toContain('resumes');
+    expect(askCols).toContain('notices_json');
     const memCols = (repaired102.prepare("PRAGMA table_info('memories')").all() as { name: string }[]).map((c) => c.name);
     expect(memCols).toContain('kind');
 
-    // 2. Intermediate pre-merge DB at schema 97 (only migration 98 applied, 97 & 99..104 missing).
+    // 2. Intermediate pre-merge DB at schema 97 (only migration 98 applied, 97 & 99..105 missing).
     repaired102.exec(`${UNDO_SCHEMA_99} ALTER TABLE project_ask_messages DROP COLUMN attachments_json; PRAGMA user_version = 97;`);
     const repaired97 = reopen();
-    expect(Number((repaired97.prepare('PRAGMA user_version').get() as { user_version: number }).user_version)).toBe(104);
+    expect(Number((repaired97.prepare('PRAGMA user_version').get() as { user_version: number }).user_version)).toBe(105);
     const askCols2 = (repaired97.prepare("PRAGMA table_info('project_ask_messages')").all() as { name: string }[]).map((c) => c.name);
     expect(askCols2).toContain('attachments_json');
+    expect(askCols2).toContain('notices_json');
     const memCols2 = (repaired97.prepare("PRAGMA table_info('memories')").all() as { name: string }[]).map((c) => c.name);
     expect(memCols2).toContain('kind');
+  });
+
+  it('migrates schema 103 to 105 adding ask/side-follow-up recovery columns (104) and phone share intake tables (105)', () => {
+    db.exec(`${UNDO_SCHEMA_104} PRAGMA user_version = 103;`);
+    const upgraded = reopen();
+    expect(Number((upgraded.prepare('PRAGMA user_version').get() as { user_version: number }).user_version)).toBe(105);
+    for (const table of ['workspace_ask_messages', 'project_ask_messages', 'side_follow_up_messages']) {
+      const cols = (upgraded.prepare(`PRAGMA table_info('${table}')`).all() as { name: string }[]).map((c) => c.name);
+      expect(cols, table).toEqual(expect.arrayContaining(['resumes', 'lang', 'notices_json']));
+    }
+    const shareTables = (
+      upgraded
+        .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name IN ('share_intake_tokens', 'share_intakes')")
+        .all() as { name: string }[]
+    ).map((r) => r.name);
+    expect(shareTables).toEqual(expect.arrayContaining(['share_intake_tokens', 'share_intakes']));
   });
 
   it('round-trips memory-recalled message parts and sanitizes malformed persisted entries', () => {

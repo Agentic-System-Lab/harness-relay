@@ -821,9 +821,13 @@
             <p>
               Once connected, each custom ACP member gets its own built-in-style member card in <b>Settings → Members</b>
               (with status badge, Pause/Resume, default model &amp; effort picker, and collapsible executable &amp;
-              connection settings). Below full access, custom ACP harnesses always run inside Harness Relay’s OS sandbox
-              (fail-closed) and never receive host <code>fs/*</code> / <code>terminal/*</code> access, auto/bypass
-              permission modes, or permanent <code>allow_always</code> rules.
+              connection settings), and dynamically appears in member pickers across <b>Settings → Tools</b>
+              (<a href="../tools/#recommended-kits">Recommended scenario kits</a>, <a href="../tools/#common-apps">Common apps</a>
+              including signed-in Notion and Heptabase, and the Tool library’s MCP servers, skills, and per-CLI memory).
+              Below full access, custom ACP harnesses always run inside Harness Relay’s OS sandbox (fail-closed), receive
+              Relay’s direct gateway tools only in full-access conversations, and never receive host <code>fs/*</code> /
+              <code>terminal/*</code> access, auto/bypass permission modes, or permanent <code>allow_always</code> rules.
+              Removing a custom ACP harness automatically prunes its tool grants and per-CLI memory.
             </p>
           </section>
         </details>

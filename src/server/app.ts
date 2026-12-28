@@ -1546,6 +1546,7 @@ export function createApp({
     if (orchestrator.anyRunning()) throw new HttpError(409, t().customAcp.busy);
     settings.customAcp.remove(id);
     settings.resetLeadIfProvider(existing.provider);
+    settings.tools.pruneProvider(existing.provider);
     for (const dir of settings.openAgentHomes(existing.provider)) {
       await rm(dir, { recursive: true, force: true }).catch(() => undefined);
     }
@@ -1725,7 +1726,16 @@ export function createApp({
 
   app.get('/api/tools', (c) => c.json(settings.tools.view()));
 
-  app.put('/api/tools', async (c) => c.json(settings.tools.update(validateToolLibraryUpdate(await body<unknown>(c)))));
+  app.put('/api/tools', async (c) => {
+    const custom = settings.customAcp.list().map((h) => h.provider);
+    const update = validateToolLibraryUpdate(await body<unknown>(c), custom);
+    assertKnownProviders([
+      ...(update.skills?.flatMap((s) => s.providers ?? []) ?? []),
+      ...Object.values(update.relayTools ?? {}).flatMap((list) => list ?? []),
+      ...Object.keys(update.memory ?? {}).filter((k): k is Provider => k !== 'all'),
+    ]);
+    return c.json(settings.tools.update(update));
+  });
 
   const recommendationReadiness = async () => {
     const [gh, tm] = await Promise.all([
@@ -1769,7 +1779,9 @@ export function createApp({
   });
 
   app.post('/api/tools/recommendations/apply', async (c) => {
-    const req = validateRecommendationApply(await body<unknown>(c));
+    const custom = settings.customAcp.list().map((h) => h.provider);
+    const req = validateRecommendationApply(await body<unknown>(c), custom);
+    assertKnownProviders(req.providers ?? []);
     return c.json(settings.tools.applyRecommendations(req, await recommendationReadiness(), cliProbe));
   });
 
@@ -2012,7 +2024,9 @@ export function createApp({
 
   // Adds a server, or (with `previousName`) replaces or renames one.
   app.put('/api/tools/mcp/:name', async (c) => {
-    const { name, update } = validateMcpServer(c.req.param('name'), await body<unknown>(c));
+    const custom = settings.customAcp.list().map((h) => h.provider);
+    const { name, update } = validateMcpServer(c.req.param('name'), await body<unknown>(c), custom);
+    assertKnownProviders(update.providers ?? []);
     return c.json(settings.tools.saveServer(name, update));
   });
 
@@ -3450,7 +3464,9 @@ export function createApp({
     if (b.toLead !== undefined && b.toLead !== false) throw new HttpError(400, t().invalidField('toLead'));
     const text = taskText(b.text, 'text', TASK_LIMITS.messageChars, true);
     const to = threadOf(store, group.id, b.to, 'to');
-    const title = to ? store.taskThreads(group.id).find((th) => th.id === to)!.title : undefined;
+    const target = to ? store.taskThreads(group.id).find((th) => th.id === to) : undefined;
+    if (target?.role === 'discovery') throw new HttpError(400, t().invalidField('to'));
+    const title = target?.title;
     const sent = store.addTaskMessage(group.id, {
       text,
       ...(to ? { to: { threadId: to, title: title! } } : {}),
@@ -3483,6 +3499,11 @@ export function createApp({
     const b = await body<{ question?: unknown }>(c);
     const question = taskText(b.question, 'question', PROJECT_ASK_LIMITS.questionChars, false);
     return c.json(orchestrator.editProjectAsk(group.id, c.req.param('askId'), c.req.param('messageId'), question));
+  });
+
+  app.post('/api/groups/:id/task/asks/:askId/messages/:messageId/retry', (c) => {
+    const group = getTaskGroup(c.req.param('id'));
+    return c.json(orchestrator.retryProjectAsk(group.id, c.req.param('askId'), c.req.param('messageId')));
   });
 
   app.get('/api/groups/:id/task/asks/:askId/attachments/:attachmentId', async (c) => {
@@ -3804,6 +3825,11 @@ export function createApp({
     const question = taskText(b.question, 'question', WORKSPACE_ASK_LIMITS.questionChars, false);
     const v = voice.status();
     return c.json(orchestrator.editWorkspaceAsk(c.req.param('messageId'), question, { mode: v.mode, ready: v.ready }));
+  });
+
+  app.post('/api/workspace/ask/messages/:messageId/retry', (c) => {
+    const v = voice.status();
+    return c.json(orchestrator.retryWorkspaceAsk(c.req.param('messageId'), { mode: v.mode, ready: v.ready }));
   });
 
   app.get('/api/workspace/ask/attachments/:attachmentId', async (c) => {
@@ -4939,6 +4965,12 @@ export function createApp({
       c.req.param('sideMessageId'),
       typeof b.text === 'string' ? b.text : '',
     );
+    return c.json({ ok: true, ...res }, 202);
+  });
+
+  // Retry a failed or stopped agent reply in a private side follow-up thread.
+  app.post('/api/conversations/:id/side-follow-ups/:threadId/messages/:sideMessageId/retry', async (c) => {
+    const res = await orchestrator.retrySideFollowUp(c.req.param('id'), c.req.param('threadId'), c.req.param('sideMessageId'));
     return c.json({ ok: true, ...res }, 202);
   });
 

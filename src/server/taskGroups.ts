@@ -548,7 +548,13 @@ export function applyTaskOps(
       }
       const hidden = hiddenOf(totalHidden);
       const target = messageTarget(op.to);
-      const to = target === 'thread' ? findThread(threads, op.to!) : undefined;
+      const to =
+        target === 'thread'
+          ? findThread(
+              threads.filter((th) => th.role !== 'discovery'),
+              op.to!,
+            )
+          : undefined;
       const addressed = target !== 'thread' || (to !== undefined && to.id !== conv.id);
       const recipient =
         target === 'user'

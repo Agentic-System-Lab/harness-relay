@@ -1773,6 +1773,9 @@ test.describe('projects', () => {
       await page.setViewportSize({ width, height });
       await mapNode(page, 'Plan').click();
       await expect(details).toBeVisible();
+      await expect
+        .poll(() => details.evaluate((el) => Math.abs(el.getBoundingClientRect().bottom - window.innerHeight)))
+        .toBeLessThanOrEqual(1);
       const scrollState = await details.evaluate((el) => {
         const head = el.querySelector<HTMLElement>('.task-map-drawer-head')!;
         const body = el.querySelector<HTMLElement>('.task-map-drawer-body')!;
@@ -1860,6 +1863,253 @@ test.describe('projects', () => {
     await expect(page.locator('.task-thread').filter({ hasText: title }).locator('.task-depends-line')).toHaveText(
       'Depends on: Research, Plan',
     );
+  });
+
+  test('complex task map defaults to compact density, zooms and fits to view, highlights full lineage, isolates a chain, filters status, and expands fullscreen with side-by-side details', async ({
+    page,
+    relay,
+  }) => {
+    test.setTimeout(60_000);
+    // 8 linked tasks arranged in two parallel chains:
+    // Chain 1 (4 layers): Spec -> Core -> UI -> Release
+    // Chain 2 (4 layers): Audio -> Mix -> VFX -> QA (with Spec -> QA cross-link)
+    const names = ['Spec', 'Core', 'UI', 'Release', 'Audio', 'Mix', 'VFX', 'QA'];
+    const { id, chats } = await projectWithChats(relay, 'BigGame', names);
+    const dep = (child: string, parents: string[]) =>
+      relay.api(`/api/conversations/${chats[child]}/task-depends`, {
+        method: 'PUT',
+        body: { dependsOn: parents.map((p) => chats[p]!) },
+      });
+    await dep('Core', ['Spec']);
+    await dep('UI', ['Core']);
+    await dep('Release', ['UI']);
+    await dep('Mix', ['Audio']);
+    await dep('VFX', ['Mix']);
+    await dep('QA', ['VFX']);
+
+    // Assign cards so we can verify compact vs detailed card list preview AND Active / Needs attention filters:
+    // Spec has 1 done card (finished), Core has 1 blocked card (attention), UI has 1 doing card (active).
+    await relay.api(`/api/groups/${id}/task/cards`, { method: 'POST', body: { title: 'Spec doc', status: 'done', threadId: chats.Spec } });
+    await relay.api(`/api/groups/${id}/task/cards`, {
+      method: 'POST',
+      body: { title: 'Physics fix', status: 'blocked', threadId: chats.Core },
+    });
+    await relay.api(`/api/groups/${id}/task/cards`, { method: 'POST', body: { title: 'HUD layout', status: 'doing', threadId: chats.UI } });
+
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await page.goto(`${relay.base}/#/task/${id}`);
+    const map = page.getByRole('group', { name: 'Map of the tasks in "BigGame"' });
+    await expect(map.locator('.task-map-node')).toHaveCount(8);
+
+    // 1. 8 linked tasks (>= 7) defaults to Compact density: progress bar shows, inline card preview list is hidden.
+    const densityGroup = page.getByRole('radiogroup', { name: 'Node density' });
+    await expect(densityGroup.getByRole('radio', { name: 'Compact' })).toBeChecked();
+    await expect(map).toHaveClass(/\bcompact\b/);
+    await expect(map.locator('.task-map-node-card-list')).toHaveCount(0);
+    await expect(mapNode(page, 'Core').locator('.task-map-node-cards-ratio')).toHaveText('0/1');
+
+    // Switching to Detailed reveals the inline assigned card preview titles.
+    await densityGroup.getByRole('radio', { name: 'Detailed' }).click();
+    await expect(map).not.toHaveClass(/\bcompact\b/);
+    await expect(mapNode(page, 'Core').locator('.task-map-node-card-list')).toContainText('Physics fix');
+    await densityGroup.getByRole('radio', { name: 'Compact' }).click();
+
+    // 2. Full upstream & downstream lineage highlighting on hover: hovering Core lights Spec (direct), UI (direct),
+    // and Release (2-hop downstream chain), while Audio/Mix/VFX/QA dim.
+    await mapNode(page, 'Core').hover();
+    await expect(map.locator('.task-map-line.on')).toHaveCount(2); // Spec->Core, Core->UI
+    await expect(map.locator('.task-map-line.chain')).toHaveCount(1); // UI->Release
+    await expect(map.locator('.task-map-line.off')).toHaveCount(3); // Audio->Mix->VFX->QA
+    await expect(mapNode(page, 'Release')).toHaveClass(/\bchain\b/);
+    await expect(mapNode(page, 'Release')).not.toHaveClass(/\bdim\b/);
+    await expect(mapNode(page, 'Audio')).toHaveClass(/\bdim\b/);
+    await page.mouse.move(1, 1);
+
+    // 3. Clicking Core opens the details drawer showing transitive upstream/downstream counts + "Show only this chain".
+    await mapNode(page, 'Core').click();
+    const details = page.getByRole('dialog', { name: 'Task details', exact: true });
+    await expect(details).toBeVisible();
+    await expect(details).toContainText('1 upstream · 2 downstream');
+    await details.getByRole('button', { name: 'Show only this chain' }).click();
+    // Inline isolation closes the modal drawer and re-lays out ONLY the 4 tasks in Core's chain.
+    await expect(details).toHaveCount(0);
+    await expect(map.locator('.task-map-node')).toHaveCount(4);
+    await expect(page.locator('.task-map-focus-bar')).toContainText('Showing only "Core" and its chain');
+    await expect(mapNode(page, 'Audio')).toHaveCount(0);
+    await page.locator('.task-map-focus-bar').getByRole('button', { name: 'Show all tasks' }).click();
+    await expect(map.locator('.task-map-node')).toHaveCount(8);
+
+    // 4. Status quick filters: Active hides finished Spec (all cards done), Needs attention shows blocked Core.
+    const filterGroup = page.getByRole('radiogroup', { name: 'Filter tasks by status' });
+    await filterGroup.getByRole('radio', { name: /Active/ }).click();
+    await expect(mapNode(page, 'Spec')).toHaveCount(0);
+    await expect(mapNode(page, 'Core')).toHaveCount(1);
+    await filterGroup.getByRole('radio', { name: /Needs attention/ }).click();
+    await expect(page.locator('.task-map-unlinked .task-map-node-name')).toHaveText(['Core']);
+    await page.getByRole('button', { name: 'Show all tasks' }).click();
+    await expect(map.locator('.task-map-node')).toHaveCount(8);
+
+    // 5. Zoom controls & Fit to view: zoom icons stay uncrushed (>= 12px), zoom out drops below 100%, reset returns to 100%,
+    // Fit on an already-fitting map stays at 100%, Fit on a narrow viewport fits cleanly, and repeated Fit clicks are idempotent.
+    for (const label of ['Zoom out', 'Zoom in']) {
+      const iconBox = await page.getByRole('button', { name: label }).locator('svg').boundingBox();
+      expect(iconBox?.width ?? 0, `${label} icon width`).toBeGreaterThanOrEqual(12);
+    }
+    await page.getByRole('button', { name: 'Fit' }).click();
+    await expect(page.locator('.task-map-zoom-pct')).toHaveText('100%');
+    await page.getByRole('button', { name: 'Zoom out' }).click();
+    await expect(page.locator('.task-map-zoom-pct')).toHaveText('85%');
+    await page.locator('.task-map-zoom-pct').click();
+    await expect(page.locator('.task-map-zoom-pct')).toHaveText('100%');
+
+    await page.setViewportSize({ width: 640, height: 800 });
+    const view = page.locator('.task-map-view');
+    await expect.poll(() => view.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeGreaterThan(0);
+    // Drag-to-pan on empty canvas margin moves scrollLeft smoothly without selecting a node.
+    const viewBox = (await view.boundingBox())!;
+    await page.mouse.move(viewBox.x + viewBox.width - 20, viewBox.y + 8);
+    await page.mouse.down();
+    await page.mouse.move(viewBox.x + 20, viewBox.y + 8, { steps: 6 });
+    await page.mouse.up();
+    await expect.poll(() => view.evaluate((el) => el.scrollLeft)).toBeGreaterThan(20);
+    await page.getByRole('button', { name: 'Fit' }).click();
+    await expect.poll(() => page.locator('.task-map-zoom-pct').textContent()).not.toBe('100%');
+    const fittedPct = await page.locator('.task-map-zoom-pct').textContent();
+    await expect.poll(() => view.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(2);
+    // Clicking Fit repeatedly must stay idempotent (never progressively shrink toward 35%).
+    await page.getByRole('button', { name: 'Fit' }).click();
+    await page.getByRole('button', { name: 'Fit' }).click();
+    await expect(page.locator('.task-map-zoom-pct')).toHaveText(fittedPct!);
+    await page.locator('.task-map-zoom-pct').click();
+
+    // 6. Fullscreen expanded canvas: desktop (> 820px) shows non-blocking side-by-side details without scrim;
+    // filtering out the selected task clears selection (never dimming the remaining visible map);
+    // Escape closes details pane first, then closes fullscreen and restores focus to the Expand button.
+    await page.setViewportSize({ width: 1280, height: 900 });
+    const expandBtn = page.getByRole('button', { name: 'Expand' });
+    await expandBtn.click();
+    const fs = page.getByRole('dialog', { name: 'Task map · BigGame' });
+    await expect(fs).toBeVisible();
+    await fs.locator('.task-map-node').filter({ hasText: 'Spec' }).click();
+    const aside = fs.locator('.task-map-fs-aside');
+    await expect(aside).toBeVisible();
+    await expect(page.locator('.task-map-drawer-scrim')).toHaveCount(0);
+    // Filtering to Active hides finished Spec: selection clears automatically so zero visible nodes remain dimmed.
+    await fs
+      .getByRole('radiogroup', { name: 'Filter tasks by status' })
+      .getByRole('radio', { name: /Active/ })
+      .click();
+    await expect(aside).toHaveCount(0);
+    await expect(fs.locator('.task-map-node.dim')).toHaveCount(0);
+    await fs.getByRole('radiogroup', { name: 'Filter tasks by status' }).getByRole('radio', { name: 'All' }).click();
+    // Navigating to a linked task inside the side-by-side details updates selection live on the left canvas.
+    await fs.locator('.task-map-node').filter({ hasText: 'Core' }).click();
+    await expect(aside).toBeVisible();
+    await aside.getByRole('button', { name: 'UI' }).click();
+    await expect(fs.locator('.task-map-node').filter({ hasText: 'UI' })).toHaveAttribute('aria-pressed', 'true');
+    // First Escape closes the side-by-side details pane; second Escape closes fullscreen and returns focus to Expand.
+    await page.keyboard.press('Escape');
+    await expect(aside).toHaveCount(0);
+    await expect(fs).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(fs).toHaveCount(0);
+    await expect(expandBtn).toBeFocused();
+
+    // Narrow phone (320px): toolbar wraps cleanly with zero page horizontal overflow, and fullscreen details use bottom sheet.
+    await page.setViewportSize({ width: 320, height: 640 });
+    expect(await page.locator('.task-page').evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(0);
+    await page.getByRole('button', { name: 'Expand' }).click();
+    await expect(fs).toBeVisible();
+    expect(await fs.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(0);
+    await fs.locator('.task-map-node').filter({ hasText: 'Core' }).click();
+    await expect(page.getByRole('dialog', { name: 'Task details', exact: true })).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(page.getByRole('dialog', { name: 'Task details', exact: true })).toHaveCount(0);
+    await page.keyboard.press('Escape');
+    await expect(fs).toHaveCount(0);
+  });
+
+  test('completed requirements-clarification chat is excluded from Active and Needs attention filters and never accumulates waiting broadcast counts', async ({
+    page,
+    relay,
+  }) => {
+    const project = await relay.api<{ id: string }>('/api/groups', { body: { name: 'Game' } });
+    await relay.api(`/api/groups/${project.id}/task`, {
+      method: 'PUT',
+      body: { task: true, goal: 'Ship LAN multiplayer', start: 'clarify' },
+    });
+    const clarify = await relay.api<{ conversationId: string }>(`/api/groups/${project.id}/task/clarify`, { method: 'POST', body: {} });
+    const discId = clarify.conversationId;
+    await page.goto(`${relay.base}/#/c/${discId}`);
+    await finishedReply(page, 'Lead member');
+
+    // Create two linked execution tasks: Spec (all cards done => finished) -> LAN E2E (blocked card => needs attention).
+    const makeTask = async (title: string) => {
+      const created = await relay.api<Conversation>('/api/conversations', {
+        body: {
+          title,
+          groupId: project.id,
+          agents: [{ id: 'm1', name: 'Claude', provider: 'claude', role: 'You are Claude.' }],
+          settings: { mode: 'relay', rounds: 1, maxHops: 4, permission: 'read-only', cwd: relay.workDir },
+        },
+      });
+      return created.id;
+    };
+    const specId = await makeTask('Spec');
+    const e2eId = await makeTask('LAN E2E');
+    await relay.api(`/api/conversations/${e2eId}/task-depends`, { method: 'PUT', body: { dependsOn: [specId] } });
+    await relay.api(`/api/groups/${project.id}/task/cards`, {
+      method: 'POST',
+      body: { title: 'Spec card', status: 'done', threadId: specId },
+    });
+    await relay.api(`/api/groups/${project.id}/task/cards`, {
+      method: 'POST',
+      body: { title: 'E2E check', status: 'blocked', threadId: e2eId },
+    });
+
+    // Send broadcast project messages: they must never accumulate on the discovery chat.
+    for (let i = 1; i <= 3; i++) {
+      await relay.api(`/api/groups/${project.id}/task/messages`, { body: { text: `Broadcast update ${i}` } });
+    }
+
+    // Confirm inside the discovery chat that requirements clarification shows completed and hides the composer.
+    await page.goto(`${relay.base}/#/c/${discId}`);
+    await expect(page.locator('.discovery-bar-heading')).toContainText('Requirements clarified');
+    await expect(page.locator('.composer')).toHaveCount(0);
+
+    // Open the project Task Map on desktop and mobile widths: completed discovery appears under All (with zero
+    // waiting-message badge), and is excluded from both Active and Needs attention filters & counts.
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await page.goto(`${relay.base}/#/task/${project.id}`);
+    const filterGroup = page.getByRole('radiogroup', { name: 'Filter tasks by status' });
+    await expect(filterGroup.getByRole('radio', { name: /Active/ })).toContainText('1');
+    await expect(filterGroup.getByRole('radio', { name: /Needs attention/ })).toContainText('1');
+
+    // All shows Clarify requirements as an unlinked completed node with no waiting mail badge.
+    const discNode = page.locator('.task-map-unlinked .task-map-node').filter({ hasText: 'Clarify requirements' });
+    await expect(discNode).toHaveCount(1);
+    await expect(discNode.locator('.task-map-waiting')).toHaveCount(0);
+
+    // Active hides both finished Spec and completed Clarify requirements, showing only LAN E2E.
+    await filterGroup.getByRole('radio', { name: /Active/ }).click();
+    await expect(page.locator('.task-map-unlinked .task-map-node-name')).toHaveText(['LAN E2E']);
+
+    // Needs attention hides completed Clarify requirements too, showing only LAN E2E.
+    await filterGroup.getByRole('radio', { name: /Needs attention/ }).click();
+    await expect(page.locator('.task-map-unlinked .task-map-node-name')).toHaveText(['LAN E2E']);
+
+    // Mobile width (390px) keeps the same clean filter counts and layout without horizontal overflow.
+    await page.setViewportSize({ width: 390, height: 844 });
+    await expect(page.locator('.task-map-unlinked .task-map-node-name')).toHaveText(['LAN E2E']);
+    expect(await page.locator('.task-page').evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(0);
+
+    // List view & MessageComposer: discovery row shows no waiting messages, and composer omits discovery from recipients.
+    await showTaskList(page);
+    const discRow = page.locator('.task-thread').filter({ hasText: 'Clarify requirements' });
+    await expect(discRow).toHaveCount(1);
+    await expect(discRow.locator('.task-waiting-count')).toHaveCount(0);
+    const toSelect = page.locator('.task-composer-to select');
+    await expect(toSelect.locator('option', { hasText: 'Clarify requirements' })).toHaveCount(0);
   });
 
   test.describe('on a phone, by touch', () => {
@@ -1955,14 +2205,33 @@ test.describe('projects', () => {
       for (const control of [
         views.getByRole('radio', { name: '關聯圖' }),
         views.getByRole('radio', { name: '列表' }),
+        page.getByRole('radiogroup', { name: '篩選任務狀態' }).getByRole('radio', { name: '全部' }),
+        page.getByRole('radiogroup', { name: '節點顯示密度' }).getByRole('radio', { name: '詳細' }),
+        page.getByRole('button', { name: '全覽' }),
+        page.getByRole('button', { name: '放大檢視' }),
         mapNode(page, '市場研究'),
         mapNode(page, '定位'),
         details.getByRole('link', { name: '定位', exact: true }),
         details.getByRole('button', { name: '「定位」的更多動作' }),
         details.getByRole('button', { name: '市場研究' }),
+        details.getByRole('button', { name: '只看相關任務' }),
       ]) {
         expect((await control.boundingBox())!.height, await control.evaluate((el) => el.outerHTML.slice(0, 80))).toBeGreaterThanOrEqual(44);
       }
+      // Phone inline toolbar stays strictly 2 rows: Row 1 holds views, density, Fit and Expand; Row 2 holds the status filter.
+      const row1Boxes = await Promise.all([
+        views.getByRole('radio', { name: '關聯圖' }).boundingBox(),
+        page.getByRole('radiogroup', { name: '節點顯示密度' }).getByRole('radio', { name: '詳細' }).boundingBox(),
+        page.getByRole('button', { name: '全覽' }).boundingBox(),
+        page.getByRole('button', { name: '放大檢視' }).boundingBox(),
+      ]);
+      const row2Box = (await page.getByRole('radiogroup', { name: '篩選任務狀態' }).boundingBox())!;
+      for (const box of row1Boxes) {
+        expect(Math.abs(box!.y + box!.height / 2 - (row1Boxes[0]!.y + row1Boxes[0]!.height / 2))).toBeLessThanOrEqual(4);
+      }
+      expect(row1Boxes[2]!.width).toBeGreaterThanOrEqual(44);
+      expect(row1Boxes[3]!.width).toBeGreaterThanOrEqual(44);
+      expect(row2Box.y).toBeGreaterThanOrEqual(row1Boxes[0]!.y + row1Boxes[0]!.height - 4);
       expect(await page.locator('.task-page').evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(0);
       // Its line runs from 市場研究's right edge to its arrow at 定位's left (its shape, without its stroke).
       const ends = await map.evaluate((el) => {
@@ -1992,6 +2261,7 @@ test.describe('projects', () => {
         )
         .toEqual({ bottom: expect.any(Number), overflowX: 0 });
       expect(await details.evaluate((el) => Math.abs(el.getBoundingClientRect().bottom - window.innerHeight))).toBeLessThanOrEqual(1);
+      expect(await page.locator('.task-page').evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(0);
       await expectLinkAffordance(details.getByRole('link', { name: '市場研究', exact: true }), '.conv-title-text');
       await expectLinkAffordance(details.getByRole('button', { name: '定位' }), '.task-map-goto-text');
       await page.setViewportSize({ width: 1024, height: 768 });
@@ -2011,6 +2281,18 @@ test.describe('projects', () => {
       expect(tabletSheet.overflowX).toBeLessThanOrEqual(0);
       await details.getByRole('button', { name: '關閉' }).tap();
       await expect(details).toHaveCount(0);
+      // At tablet touch width (1024x768), fullscreen opens a side-by-side details aside whose ⋯ button keeps >= 44x44 touch target.
+      await page.getByRole('button', { name: '放大檢視' }).tap();
+      const fsTablet = page.getByRole('dialog', { name: '任務關聯圖 · 產品化' });
+      await expect(fsTablet).toBeVisible();
+      await fsTablet.locator('.task-map-node').filter({ hasText: '定位' }).tap();
+      const tabletAside = fsTablet.locator('.task-map-fs-aside');
+      await expect(tabletAside).toBeVisible();
+      const moreBox = (await tabletAside.getByRole('button', { name: '「定位」的更多動作' }).boundingBox())!;
+      expect(moreBox.width).toBeGreaterThanOrEqual(44);
+      expect(moreBox.height).toBeGreaterThanOrEqual(44);
+      await fsTablet.locator('.task-map-fs-head').getByRole('button', { name: '關閉' }).tap();
+      await expect(fsTablet).toHaveCount(0);
       // On the narrowest phone, the same columns in the same box; on a tablet, where they fit, nothing to scroll.
       const board = page.locator('.task-page');
       for (const [width, height, scrolls] of [
@@ -2030,6 +2312,7 @@ test.describe('projects', () => {
       // A finger's swipe scrolls the map, not the page, and back the other way scrolls it back without opening the sidebar.
       if (browserName === 'chromium') {
         // The tablet had no overflow. Wait for the phone layout to expose the scrollable columns again.
+        await view.scrollIntoViewIfNeeded();
         await expect(page.locator('.task-map-more.right')).toBeVisible();
         await browserSwipe(page, ...(await middle(view, 0.5, 0.2)), -150);
         await expect.poll(() => view.evaluate((el) => el.scrollLeft)).toBeGreaterThan(0);

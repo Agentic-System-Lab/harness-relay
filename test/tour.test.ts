@@ -322,7 +322,15 @@ describe('guided tour', () => {
     // The topics changed? Raise TOUR_VERSION in src/web/tour.ts and give it to each topic changed, so
     // that browsers which read them are asked about them again, then update both values here. For a
     // change not worth asking about again (a typo), update only the fingerprint.
-    expect({ version: TOUR_VERSION, fingerprint }).toEqual({ version: 83, fingerprint: '199b2d62728f' });
+    expect({ version: TOUR_VERSION, fingerprint }).toEqual({ version: 84, fingerprint: '2a15838b6fdb' });
+    const appsIdx = TOUR_STEPS.findIndex((s) => s.id === 'apps');
+    expect(en.tour.steps[appsIdx]!.body).toContain('custom ACP');
+    expect(zhTW.tour.steps[appsIdx]!.body).toContain('自訂 ACP');
+    expect(changed(parseGuide(null, guide({ seen: { apps: 69 } })), 'apps')).toBe(true);
+    const phoneIdx = TOUR_STEPS.findIndex((s) => s.id === 'phone');
+    expect(en.tour.steps[phoneIdx]!.body).toContain('iPhone Shortcut');
+    expect(zhTW.tour.steps[phoneIdx]!.body).toContain('iPhone Apple 捷徑');
+    expect(changed(parseGuide(null, guide({ seen: { phone: 23 } })), 'phone')).toBe(true);
   });
 
   it('offers the first-run scenario kit setup only until completed, skipped, onboarded, or a chat exists', () => {

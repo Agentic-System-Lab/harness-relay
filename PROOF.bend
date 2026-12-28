@@ -19,6 +19,8 @@ import ./bend/member_pause.bend as MemberPause
 import ./bend/cost_optimization.bend as CostOpt
 import ./bend/voice_output.bend as VoiceOut
 import ./bend/desktop_icons.bend as DeskIcons
+import ./bend/ui_layout.bend as UiLayout
+import ./bend/task_map.bend as TaskMap
 import ./LAWS.bend as Laws
 
 # ============================================================================
@@ -7559,6 +7561,52 @@ def Laws.custom_acp_edit_never_auto_perm_config():
 def Laws.custom_acp_full_allows_bypass_perm_config():
   {==}
 
+def Laws.custom_acp_tool_builtin_always_allowed(c):
+  {==}
+
+def Laws.custom_acp_tool_configured_allowed():
+  {==}
+
+def Laws.custom_acp_tool_unconfigured_never_allowed():
+  {==}
+
+def Laws.custom_acp_tool_invalid_never_allowed(c):
+  {==}
+
+def Laws.custom_acp_deleted_never_retains_grants(g, c):
+  match g c:
+    case True{} True{}:
+      {==}
+    case True{} False{}:
+      {==}
+    case False{} _:
+      {==}
+
+def Laws.custom_acp_unconfigured_never_retains_grants(g, p):
+  match g:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.custom_acp_gateway_never_readonly(gw, gr):
+  {==}
+
+def Laws.custom_acp_gateway_never_edit(gw, gr):
+  {==}
+
+def Laws.custom_acp_gateway_full_requires_both():
+  {==}
+
+def Laws.custom_acp_gateway_unavailable_never_granted(perm, gr):
+  match perm:
+    case CustomAcp.PermFull{}:
+      {==}
+    case CustomAcp.PermReadOnly{}:
+      {==}
+    case CustomAcp.PermEdit{}:
+      {==}
+
 def Laws.delimited_editing_always_wins(d, tx, em, p, s):
   {==}
 
@@ -9244,6 +9292,9 @@ def Laws.self_project_message_never_visible_to_tasks(to_user, to_lead, held, is_
       {==}
     case False{} False{} False{}:
       {==}
+
+def Laws.discovery_never_receives_task_message(to_user, to_lead, held, is_self, is_broadcast, targets_thread):
+  {==}
 
 def Laws.project_ask_stale_run_never_commits(not_closing, is_project, streaming):
   {==}
@@ -11041,6 +11092,31 @@ def Laws.discovery_composer_shown_before_tasks(active):
 def Laws.discovery_composer_shown_while_plan_proposed(active):
   {==}
 
+def Laws.discovery_completed_dual_of_composer(is_discovery, mode, active):
+  match is_discovery:
+    case False{}:
+      {==}
+    case True{}:
+      match mode active:
+        case Proj.BarWithTasks{} True{}:
+          {==}
+        case Proj.BarWithTasks{} False{}:
+          {==}
+        case Proj.BarSynthesizing{} _:
+          {==}
+        case Proj.BarReady{} _:
+          {==}
+        case Proj.BarFailed{} _:
+          {==}
+        case Proj.BarPlanPlanning{} _:
+          {==}
+        case Proj.BarPlanStarting{} _:
+          {==}
+        case Proj.BarPlanProposed{} _:
+          {==}
+        case Proj.BarInitial{} _:
+          {==}
+
 def Laws.turn_recalled_disabled_never_leaks(is_fresh, has_pinned, has_recalled):
   {==}
 
@@ -12158,4 +12234,318 @@ def Laws.linux_browser_auto_package_requires_admin(pkg_ok, has_build, has_tools,
     case False{} False{} False{} True{}:
       {==}
     case False{} False{} False{} False{}:
+      {==}
+
+# --- UI layout: vertical-only scroll panes, wrapping buttons & side-panel headers ---
+
+def Laws.vertical_scroll_with_visible_x_computes_to_auto():
+  {==}
+
+def Laws.vertical_scroll_visible_x_never_locked(y_auto):
+  match y_auto:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.vertical_scroll_required_x_always_locked(y_auto):
+  match y_auto:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.dynamic_button_nowrap_never_valid(radius):
+  match radius:
+    case UiLayout.RadiusRoundedBox{}:
+      {==}
+    case UiLayout.RadiusPill999{}:
+      {==}
+
+def Laws.dynamic_button_pill999_never_valid(wrap):
+  match wrap:
+    case UiLayout.WrapNormal{}:
+      {==}
+    case UiLayout.WrapNowrap{}:
+      {==}
+
+def Laws.dynamic_button_canonical_policy_valid(kind):
+  match kind:
+    case UiLayout.LabelDynamic{}:
+      {==}
+    case UiLayout.LabelFixedShort{}:
+      {==}
+
+def Laws.side_panel_meta_always_full_width(panel, pointer, ctrl):
+  match panel pointer ctrl:
+    case _ UiLayout.PointerFine{} _:
+      {==}
+    case _ UiLayout.PointerCoarse{} _:
+      {==}
+
+def Laws.side_panel_header_controls_always_uniform_compact(panel, pointer, ctrl):
+  match panel pointer ctrl:
+    case _ UiLayout.PointerFine{} _:
+      {==}
+    case _ UiLayout.PointerCoarse{} _:
+      {==}
+
+def Laws.side_panel_coarse_pointer_always_reaches_44(panel, ctrl):
+  match panel ctrl:
+    case _ _:
+      {==}
+
+def Laws.side_panel_header_never_overlaps_adjacent(panel, pointer, ctrl):
+  match panel pointer ctrl:
+    case _ UiLayout.PointerFine{} _:
+      {==}
+    case _ UiLayout.PointerCoarse{} _:
+      {==}
+
+# --- Task map: density, semantic zoom, lineage highlighting, filtering & fullscreen details ---
+
+def Laws.task_map_complex_defaults_compact():
+  {==}
+
+def Laws.task_map_small_defaults_detailed():
+  {==}
+
+def Laws.task_map_semantic_zoom_always_compacts(band, choice):
+  match band choice:
+    case _ _:
+      {==}
+
+def Laws.task_map_bypass_shortcut_never_lit():
+  {==}
+
+def Laws.task_map_direct_edge_always_on():
+  {==}
+
+def Laws.task_map_chain_edge_soft_lit():
+  {==}
+
+def Laws.task_map_unrelated_node_always_dimmed():
+  {==}
+
+def Laws.task_map_isolation_in_chain_always_visible(filt, finished, attention):
+  match filt finished attention:
+    case _ _ _:
+      {==}
+
+def Laws.task_map_isolation_outside_chain_always_hidden(filt, finished, attention):
+  match filt finished attention:
+    case _ _ _:
+      {==}
+
+def Laws.task_map_active_filter_hides_finished(attention):
+  match attention:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.task_map_attention_filter_requires_attention(finished):
+  match finished:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.task_map_fullscreen_wide_nonblocking():
+  {==}
+
+def Laws.task_map_inline_preserves_modal_drawer(width):
+  match width:
+    case TaskMap.ViewportWide{}:
+      {==}
+    case TaskMap.ViewportNarrow{}:
+      {==}
+
+def Laws.task_map_fullscreen_wide_escape_closes_details_first():
+  {==}
+
+def Laws.task_map_hidden_chosen_never_drives_focus(has_chosen):
+  match has_chosen:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.task_map_visible_chosen_wins_over_hover(has_hovered, hovered_visible):
+  match has_hovered hovered_visible:
+    case True{} True{}:
+      {==}
+    case True{} False{}:
+      {==}
+    case False{} True{}:
+      {==}
+    case False{} False{}:
+      {==}
+
+def Laws.bg_resume_never_when_closing(tv, hi, pp, r, l):
+  match tv hi pp:
+    case False{} _ _:
+      {==}
+    case True{} False{} _:
+      {==}
+    case True{} True{} True{}:
+      {==}
+    case True{} True{} False{}:
+      {==}
+
+def Laws.bg_resume_never_when_invalid_target(hi, pp, cl, r, l):
+  {==}
+
+def Laws.bg_resume_never_when_no_input(tv, pp, cl, r, l):
+  match tv:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.bg_resume_never_when_paused(tv, hi, cl, r, l):
+  match tv hi:
+    case False{} _:
+      {==}
+    case True{} False{}:
+      {==}
+    case True{} True{}:
+      {==}
+
+def Laws.bg_resume_exhausted_when_limit_zero(r):
+  match r:
+    case 0n:
+      {==}
+    case 1n+_:
+      {==}
+
+def Laws.bg_resume_exhausted_at_or_past_limit(n, d):
+  match n:
+    case 0n:
+      Laws.bg_resume_exhausted_when_limit_zero(d)
+    case 1n+k:
+      Laws.bg_resume_exhausted_at_or_past_limit(k, d)
+
+def Laws.bg_resume_proceeds_when_valid_and_under_limit(r, d):
+  match r:
+    case 0n:
+      {==}
+    case 1n+k:
+      Laws.bg_resume_proceeds_when_valid_and_under_limit(k, d)
+
+def Laws.ask_retry_requires_thread(so, ta, tr, hq, ts, pp, cl):
+  {==}
+
+def Laws.ask_retry_requires_same_owner(te, ta, tr, hq, ts, pp, cl):
+  match te:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.ask_retry_requires_agent_target(te, so, tr, hq, ts, pp, cl):
+  match te so:
+    case False{} _:
+      {==}
+    case True{} False{}:
+      {==}
+    case True{} True{}:
+      {==}
+
+def Laws.ask_retry_requires_retryable_status(te, so, ta, hq, ts, pp, cl):
+  match te so ta:
+    case False{} _ _:
+      {==}
+    case True{} False{} _:
+      {==}
+    case True{} True{} False{}:
+      {==}
+    case True{} True{} True{}:
+      {==}
+
+def Laws.ask_retry_requires_question(te, so, ta, tr, ts, pp, cl):
+  match te so ta tr:
+    case False{} _ _ _:
+      {==}
+    case True{} False{} _ _:
+      {==}
+    case True{} True{} False{} _:
+      {==}
+    case True{} True{} True{} False{}:
+      {==}
+    case True{} True{} True{} True{}:
+      {==}
+
+def Laws.ask_retry_refused_while_streaming(te, so, ta, tr, hq, pp, cl):
+  match te so ta tr hq:
+    case False{} _ _ _ _:
+      {==}
+    case True{} False{} _ _ _:
+      {==}
+    case True{} True{} False{} _ _:
+      {==}
+    case True{} True{} True{} False{} _:
+      {==}
+    case True{} True{} True{} True{} False{}:
+      {==}
+    case True{} True{} True{} True{} True{}:
+      {==}
+
+def Laws.ask_retry_refused_when_paused(te, so, ta, tr, hq, ts, cl):
+  match te so ta tr hq ts:
+    case False{} _ _ _ _ _:
+      {==}
+    case True{} False{} _ _ _ _:
+      {==}
+    case True{} True{} False{} _ _ _:
+      {==}
+    case True{} True{} True{} False{} _ _:
+      {==}
+    case True{} True{} True{} True{} False{} _:
+      {==}
+    case True{} True{} True{} True{} True{} True{}:
+      {==}
+    case True{} True{} True{} True{} True{} False{}:
+      {==}
+
+def Laws.ask_retry_refused_when_closing(te, so, ta, tr, hq, ts, pp):
+  match te so ta tr hq ts pp:
+    case False{} _ _ _ _ _ _:
+      {==}
+    case True{} False{} _ _ _ _ _:
+      {==}
+    case True{} True{} False{} _ _ _ _:
+      {==}
+    case True{} True{} True{} False{} _ _ _:
+      {==}
+    case True{} True{} True{} True{} False{} _ _:
+      {==}
+    case True{} True{} True{} True{} True{} True{} _:
+      {==}
+    case True{} True{} True{} True{} True{} False{} True{}:
+      {==}
+    case True{} True{} True{} True{} True{} False{} False{}:
+      {==}
+
+def Laws.ask_retry_allows_valid():
+  {==}
+
+def Laws.task_map_completed_discovery_always_finished(done_signal, held, stalled, unshared):
+  {==}
+
+def Laws.task_map_completed_discovery_never_attention(has_attention_signal):
+  {==}
+
+def Laws.task_map_completed_discovery_hidden_in_active_filter(done_signal, held, stalled, unshared, has_attention_signal):
+  {==}
+
+def Laws.task_map_completed_discovery_hidden_in_attention_filter(done_signal, held, stalled, unshared, has_attention_signal):
+  {==}
+
+def Laws.task_map_completed_discovery_visible_in_all_filter(done_signal, held, stalled, unshared, has_attention_signal):
+  {==}
+
+def Laws.task_map_incomplete_discovery_visible_in_active_filter(held, stalled, unshared, has_attention_signal):
+  match held stalled unshared:
+    case _ _ _:
       {==}

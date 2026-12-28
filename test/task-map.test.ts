@@ -8,16 +8,41 @@ import { describe, expect, it } from 'vitest';
 import type { ConversationSummary, TaskCard, TaskLink } from '../src/shared/types';
 import {
   ARROW,
+  MAP_COMPACT_THRESHOLD,
   MAP_SIZES,
+  MAP_ZOOM,
   arrowPath,
+  clampZoom,
+  classifyMapTask,
+  classifyMapThread,
+  countMapFilters,
+  defaultMapDensity,
+  effectiveMapCompact,
+  filterMapTaskIds,
+  fitZoom,
   hasUnshared,
+  isSemanticCompact,
   isWaypoint,
+  mapDetailsMode,
+  mapEdgeKey,
+  mapEdgeVisual,
+  mapFocusTarget,
+  mapFullscreenEscapeAction,
   mapLines,
+  mapNodeDimmed,
+  mapTaskFinished,
+  mapTaskNeedsAttention,
+  mapTaskVisible,
   moreToSee,
+  refineFitZoom,
   relationsOf,
+  resolveMapDensity,
+  resolveMapFocus,
   scrollToShow,
+  taskLineage,
   taskMapLayout,
   taskRelations,
+  zoomPercent,
   type Box,
   type MapEdge,
   type TaskRelation,
@@ -382,5 +407,403 @@ describe('unshared changes', () => {
     expect(hasUnshared({ unshared: true })).toBe(false);
     expect(hasUnshared({ folder: false, unshared: true })).toBe(false);
     expect(hasUnshared(undefined)).toBe(false);
+  });
+});
+
+describe('density, zoom, and fit-to-view helpers', () => {
+  it('defaults to detailed on small graphs and compact once linked tasks reach the threshold', () => {
+    expect(defaultMapDensity(0)).toBe('detailed');
+    expect(defaultMapDensity(MAP_COMPACT_THRESHOLD - 1)).toBe('detailed');
+    expect(defaultMapDensity(MAP_COMPACT_THRESHOLD)).toBe('compact');
+    expect(defaultMapDensity(18)).toBe('compact');
+  });
+
+  it('clamps zoom scales into bounds, formats percentages, and detects semantic-compact zoom', () => {
+    expect(clampZoom(0.1)).toBe(MAP_ZOOM.min);
+    expect(clampZoom(2.5)).toBe(MAP_ZOOM.max);
+    expect(clampZoom(Number.NaN)).toBe(1);
+    expect(clampZoom(0.754)).toBe(0.75);
+    expect(zoomPercent(0.68)).toBe(68);
+    expect(isSemanticCompact(0.68)).toBe(true);
+    expect(isSemanticCompact(0.69)).toBe(false);
+  });
+
+  it('computes fitZoom so the entire canvas fits inside the viewport without scaling above 100%, stays 100% when already fitting, and clamps semantic-compact refinements against hysteresis', () => {
+    // Already fits (including exact match): returns 100% with no spurious shrink.
+    expect(fitZoom(400, 300, 800, 600)).toBe(1);
+    expect(fitZoom(800, 560, 800, 560)).toBe(1);
+    // Wider than the viewport: floors to whole percent so it does not overflow by 1px.
+    expect(fitZoom(1200, 400, 616, 560, 16)).toBe(0.5);
+    // Very large graph: respects minimum zoom floor.
+    expect(fitZoom(5000, 4000, 500, 400)).toBe(MAP_ZOOM.min);
+    // Invalid sizes fall back to 1.
+    expect(fitZoom(0, 400, 800, 600)).toBe(1);
+    // Second-pass refinement after crossing into semantic-compact never oscillates back above semanticCompact.
+    expect(refineFitZoom(0.64, 700, 300, 800, 350)).toBe(MAP_ZOOM.semanticCompact);
+    expect(refineFitZoom(0.64, 1200, 300, 616, 560)).toBe(0.5);
+    expect(refineFitZoom(0.85, 700, 300, 800, 350)).toBe(1);
+  });
+
+  it('resolves user density overrides and semantic zoom compaction', () => {
+    expect(resolveMapDensity(3, null)).toBe('detailed');
+    expect(resolveMapDensity(3, 'compact')).toBe('compact');
+    expect(resolveMapDensity(10, 'detailed')).toBe('detailed');
+    expect(effectiveMapCompact(3, 'detailed', 0.65)).toBe(true);
+    expect(effectiveMapCompact(3, 'detailed', 0.85)).toBe(false);
+    expect(effectiveMapCompact(10, null, 1)).toBe(true);
+  });
+});
+
+describe('full upstream and downstream lineage', () => {
+  it('traces transitive ancestors and descendants, separating direct 1-hop edges from 2-hop+ chain edges and excluding bypassing shortcuts', () => {
+    // A -> B -> C -> D, plus a shortcut A -> C that bypasses B, and a sibling branch B -> E.
+    const edges: MapEdge[] = [
+      { from: 'a', to: 'b', forward: rel('a', 'b', 1) },
+      { from: 'b', to: 'c', forward: rel('b', 'c', 2) },
+      { from: 'c', to: 'd', forward: rel('c', 'd', 3) },
+      { from: 'a', to: 'c', forward: rel('a', 'c', 4) },
+      { from: 'b', to: 'e', forward: rel('b', 'e', 5) },
+    ];
+    const fromB = taskLineage('b', edges);
+    expect([...fromB.upstream]).toEqual(['a']);
+    expect([...fromB.downstream].sort()).toEqual(['c', 'd', 'e']);
+    expect([...fromB.direct].sort()).toEqual(['a', 'c', 'e']);
+    expect([...fromB.nodes].sort()).toEqual(['a', 'b', 'c', 'd', 'e']);
+    expect([...fromB.directEdges].sort()).toEqual([mapEdgeKey('a', 'b'), mapEdgeKey('b', 'c'), mapEdgeKey('b', 'e')]);
+    // c -> d is part of B's downstream chain; shortcut a -> c bypasses B so it is NOT highlighted.
+    expect([...fromB.chainEdges]).toEqual([mapEdgeKey('c', 'd')]);
+
+    // Focusing D walks all the way back to A through C and B (and includes A -> C since C is an ancestor of D).
+    const fromD = taskLineage('d', edges);
+    expect([...fromD.upstream].sort()).toEqual(['a', 'b', 'c']);
+    expect([...fromD.downstream]).toEqual([]);
+    expect([...fromD.direct]).toEqual(['c']);
+    expect([...fromD.directEdges]).toEqual([mapEdgeKey('c', 'd')]);
+    expect([...fromD.chainEdges].sort()).toEqual([mapEdgeKey('a', 'b'), mapEdgeKey('a', 'c'), mapEdgeKey('b', 'c')]);
+  });
+
+  it('handles bidirectional/back-only edges, disconnected components, and cyclic raw inputs defensively without including focus in upstream/downstream', () => {
+    const edges: MapEdge[] = [
+      { from: 'a', to: 'b', back: rel('b', 'a', 1) },
+      { from: 'b', to: 'a', forward: rel('b', 'a', 2) },
+      { from: 'x', to: 'y', forward: rel('x', 'y', 3) },
+    ];
+    const fromA = taskLineage('a', edges);
+    expect(fromA.upstream.has('a')).toBe(false);
+    expect(fromA.downstream.has('a')).toBe(false);
+    expect(fromA.nodes.has('b')).toBe(true);
+    expect(fromA.nodes.has('x')).toBe(false);
+    expect(fromA.nodes.has('y')).toBe(false);
+  });
+
+  it('returns only the focused task when it has no edges', () => {
+    const solo = taskLineage('x', []);
+    expect([...solo.nodes]).toEqual(['x']);
+    expect(solo.upstream.size).toBe(0);
+    expect(solo.downstream.size).toBe(0);
+    expect(solo.directEdges.size).toBe(0);
+    expect(solo.chainEdges.size).toBe(0);
+  });
+
+  it('maps edge roles, node roles, focus visibility, fullscreen details modes, and Escape actions accurately', () => {
+    expect(mapEdgeVisual('direct')).toBe('on');
+    expect(mapEdgeVisual('chain')).toBe('chain');
+    expect(mapEdgeVisual('shortcut-bypass')).toBe('off');
+    expect(mapEdgeVisual('unrelated')).toBe('off');
+    expect(mapNodeDimmed('focus')).toBe(false);
+    expect(mapNodeDimmed('direct')).toBe(false);
+    expect(mapNodeDimmed('extended')).toBe(false);
+    expect(mapNodeDimmed('unrelated')).toBe(true);
+
+    const visible = new Set(['b', 'c']);
+    expect(mapFocusTarget(true, false, false, false)).toBe('none');
+    expect(resolveMapFocus('a', null, visible)).toBeNull();
+    expect(resolveMapFocus('a', 'b', visible)).toBe('b');
+    expect(resolveMapFocus('b', 'c', visible)).toBe('b');
+
+    expect(mapDetailsMode(false, false, false)).toBe('hidden');
+    expect(mapDetailsMode(false, false, true)).toBe('modal-drawer');
+    expect(mapDetailsMode(true, false, true)).toBe('side-by-side');
+    expect(mapDetailsMode(true, true, true)).toBe('modal-sheet');
+    expect(mapFullscreenEscapeAction(false, true)).toBe('close-details');
+    expect(mapFullscreenEscapeAction(false, false)).toBe('close-fullscreen');
+    expect(mapFullscreenEscapeAction(true, true)).toBe('close-fullscreen');
+  });
+});
+
+describe('status quick filters and isolation precedence', () => {
+  const states = [
+    { id: 'done', finished: true, attention: false },
+    { id: 'doing', finished: false, attention: false },
+    { id: 'stuck', finished: false, attention: true },
+  ];
+
+  it('filters all, active (unfinished), and needs-attention tasks with accurate counts, and lets isolation override status filters', () => {
+    expect(countMapFilters(states)).toEqual({ all: 3, active: 2, attention: 1 });
+    expect([...filterMapTaskIds(states, 'all')]).toEqual(['done', 'doing', 'stuck']);
+    expect([...filterMapTaskIds(states, 'active')]).toEqual(['doing', 'stuck']);
+    expect([...filterMapTaskIds(states, 'attention')]).toEqual(['stuck']);
+    // Isolation overrides even the Attention filter so finished upstream tasks stay visible in the isolated chain.
+    expect([...filterMapTaskIds(states, 'attention', new Set(['done', 'doing']))]).toEqual(['done', 'doing']);
+    expect(mapTaskVisible('in-chain', 'attention', true, false)).toBe(true);
+    expect(mapTaskVisible('outside-chain', 'all', false, true)).toBe(false);
+  });
+
+  it('classifies completed discovery chats as finished and not needing attention, while keeping active discovery chats visible', () => {
+    // Completed discovery chat (execution tasks exist, idle, no active synthesis/plan):
+    // always finished and never needs attention, even with a historical error or stale flags.
+    const completedDisc = classifyMapTask({
+      completedDiscovery: true,
+      doneCards: false,
+      doneByThread: false,
+      held: false,
+      openingError: false,
+      stalled: false,
+      unshared: false,
+      hasDecision: false,
+      lastError: true,
+      hasBlockedCard: false,
+      hasActionableWaiting: true,
+      discoveryBriefNeedsUser: false,
+    });
+    expect(completedDisc).toEqual({ finished: true, attention: false });
+    expect(mapTaskFinished(true, false, true, true, true)).toBe(true);
+    expect(mapTaskNeedsAttention(true, true)).toBe(false);
+
+    // Still-clarifying discovery chat (before execution tasks exist): stays Active, and surfaces in Needs attention
+    // when awaiting user answer or when brief synthesis is ready/failed.
+    const clarifyingIdle = classifyMapTask({
+      completedDiscovery: false,
+      doneCards: false,
+      doneByThread: false,
+      held: false,
+      openingError: false,
+      stalled: false,
+      unshared: false,
+      hasDecision: false,
+      lastError: false,
+      hasBlockedCard: false,
+      hasActionableWaiting: false,
+      discoveryBriefNeedsUser: false,
+    });
+    expect(clarifyingIdle).toEqual({ finished: false, attention: false });
+
+    const clarifyingReadyBrief = classifyMapTask({
+      completedDiscovery: false,
+      doneCards: false,
+      doneByThread: false,
+      held: false,
+      openingError: false,
+      stalled: false,
+      unshared: false,
+      hasDecision: false,
+      lastError: false,
+      hasBlockedCard: false,
+      hasActionableWaiting: false,
+      discoveryBriefNeedsUser: true,
+    });
+    expect(clarifyingReadyBrief).toEqual({ finished: false, attention: true });
+
+    // End-to-end filter counts with a completed discovery chat alongside one active/attention execution task:
+    const mixed = [
+      { id: 'disc', ...completedDisc },
+      {
+        id: 'exec-done',
+        ...classifyMapTask({
+          completedDiscovery: false,
+          doneCards: true,
+          doneByThread: true,
+          held: false,
+          openingError: false,
+          stalled: false,
+          unshared: false,
+          hasDecision: false,
+          lastError: false,
+          hasBlockedCard: false,
+          hasActionableWaiting: false,
+        }),
+      },
+      {
+        id: 'exec-work',
+        ...classifyMapTask({
+          completedDiscovery: false,
+          doneCards: false,
+          doneByThread: false,
+          held: false,
+          openingError: false,
+          stalled: false,
+          unshared: true,
+          hasDecision: false,
+          lastError: false,
+          hasBlockedCard: false,
+          hasActionableWaiting: false,
+        }),
+      },
+    ];
+    expect(countMapFilters(mixed)).toEqual({ all: 3, active: 1, attention: 1 });
+    expect([...filterMapTaskIds(mixed, 'all')]).toEqual(['disc', 'exec-done', 'exec-work']);
+    expect([...filterMapTaskIds(mixed, 'active')]).toEqual(['exec-work']);
+    expect([...filterMapTaskIds(mixed, 'attention')]).toEqual(['exec-work']);
+  });
+
+  it('kills single-signal mutations in classifyMapTask for doneByThread and every attention input', () => {
+    const clean = {
+      completedDiscovery: false,
+      doneCards: false,
+      doneByThread: false,
+      held: false,
+      openingError: false,
+      stalled: false,
+      unshared: false,
+      hasDecision: false,
+      lastError: false,
+      hasBlockedCard: false,
+      hasActionableWaiting: false,
+      discoveryBriefNeedsUser: false,
+    };
+    expect(classifyMapTask(clean)).toEqual({ finished: false, attention: false });
+    // doneByThread alone (without doneCards) marks an execution task finished when unblocked.
+    expect(classifyMapTask({ ...clean, doneByThread: true })).toEqual({ finished: true, attention: false });
+    expect(classifyMapTask({ ...clean, doneByThread: true, held: true })).toEqual({ finished: false, attention: false });
+    // Each attention signal on its own triggers attention when not a completed discovery chat,
+    // and is suppressed when completedDiscovery is true.
+    for (const key of [
+      'hasDecision',
+      'lastError',
+      'openingError',
+      'stalled',
+      'unshared',
+      'hasBlockedCard',
+      'hasActionableWaiting',
+      'discoveryBriefNeedsUser',
+    ] as const) {
+      expect(classifyMapTask({ ...clean, [key]: true }).attention, `${key} active`).toBe(true);
+      expect(classifyMapTask({ ...clean, completedDiscovery: true, [key]: true }), `${key} completed discovery`).toEqual({
+        finished: true,
+        attention: false,
+      });
+    }
+  });
+
+  it('classifies project threads via classifyMapThread with ChatView parity across stale flags, active turns, synthesis, and plans', () => {
+    const baseConv = (id: string, over: Partial<ConversationSummary> = {}): ConversationSummary => ({
+      id,
+      title: id,
+      createdAt: 1,
+      updatedAt: 1,
+      agents: [{ name: 'Lead', provider: 'claude' }],
+      running: false,
+      ...over,
+    });
+
+    // Completed discovery chat: finished & no attention even with stale handedBack, blocked, asking, lastStatus: 'error', or legacy waiting.
+    for (const stale of [
+      {},
+      { handedBack: true, handBackReason: 'budget' as const },
+      { blocked: true },
+      { asking: true },
+      { lastStatus: 'error' as const },
+    ]) {
+      expect(
+        classifyMapThread({
+          conv: baseConv('disc', { taskRole: 'discovery', ...stale }),
+          meta: { role: 'discovery' },
+          seenAt: 1,
+          cards: [],
+          waitingCount: 34,
+          hasExecutionTasks: true,
+        }),
+        JSON.stringify(stale),
+      ).toEqual({ id: 'disc', finished: true, attention: false });
+    }
+
+    // Live activity (running / waiting approval / queued) keeps a 'with-tasks' discovery chat active.
+    expect(
+      classifyMapThread({
+        conv: baseConv('disc', { taskRole: 'discovery', running: true }),
+        meta: { role: 'discovery' },
+        seenAt: 1,
+        cards: [],
+        waitingCount: 0,
+        hasExecutionTasks: true,
+      }),
+    ).toEqual({ id: 'disc', finished: false, attention: false });
+    expect(
+      classifyMapThread({
+        conv: baseConv('disc', { taskRole: 'discovery', waiting: true }),
+        meta: { role: 'discovery' },
+        seenAt: 1,
+        cards: [],
+        waitingCount: 0,
+        hasExecutionTasks: true,
+      }),
+    ).toEqual({ id: 'disc', finished: false, attention: true });
+
+    // Active brief synthesis or pending initial plan keeps discovery out of completed state (matching ChatView).
+    expect(
+      classifyMapThread({
+        conv: baseConv('disc', { taskRole: 'discovery' }),
+        meta: { role: 'discovery', briefSynthesisState: 'synthesizing' },
+        seenAt: 1,
+        cards: [],
+        waitingCount: 0,
+        hasExecutionTasks: true,
+      }),
+    ).toEqual({ id: 'disc', finished: false, attention: false });
+    expect(
+      classifyMapThread({
+        conv: baseConv('disc', { taskRole: 'discovery' }),
+        meta: { role: 'discovery', briefSynthesisState: 'ready' },
+        seenAt: 1,
+        cards: [],
+        waitingCount: 0,
+        hasExecutionTasks: true,
+      }),
+    ).toEqual({ id: 'disc', finished: false, attention: true });
+    expect(
+      classifyMapThread({
+        conv: baseConv('disc', { taskRole: 'discovery' }),
+        meta: { role: 'discovery', briefSynthesisState: 'failed' },
+        seenAt: 1,
+        cards: [],
+        waitingCount: 0,
+        hasExecutionTasks: true,
+      }),
+    ).toEqual({ id: 'disc', finished: false, attention: true });
+    expect(
+      classifyMapThread({
+        conv: baseConv('disc', { taskRole: 'discovery' }),
+        meta: { role: 'discovery' },
+        seenAt: 1,
+        cards: [],
+        waitingCount: 0,
+        hasExecutionTasks: true,
+        planState: 'proposed',
+      }),
+    ).toEqual({ id: 'disc', finished: false, attention: false });
+
+    // Pre-execution discovery chat awaiting the user's answer stays in both Active and Needs attention.
+    expect(
+      classifyMapThread({
+        conv: baseConv('disc', { taskRole: 'discovery', asking: true }),
+        meta: { role: 'discovery' },
+        seenAt: 1,
+        cards: [],
+        waitingCount: 0,
+        hasExecutionTasks: false,
+      }),
+    ).toEqual({ id: 'disc', finished: false, attention: true });
+
+    // Cardless execution task finished by server `meta.finished` is finished (not Active, not Attention).
+    expect(
+      classifyMapThread({
+        conv: baseConv('exec', { lastStatus: 'done' }),
+        meta: { finished: true },
+        seenAt: 1,
+        cards: [],
+        waitingCount: 0,
+        hasExecutionTasks: true,
+      }),
+    ).toEqual({ id: 'exec', finished: true, attention: false });
   });
 });

@@ -1,14 +1,24 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
-import type { RecommendedApplyMode, RecommendedToolView, RecommendationsView, ScenarioKitId, ToolLibraryView } from '../../shared/types';
+import type {
+  CustomAcpHarnessView,
+  Provider,
+  RecommendedApplyMode,
+  RecommendedToolView,
+  RecommendationsView,
+  ScenarioKitId,
+  ToolLibraryView,
+} from '../../shared/types';
 import { api } from '../api';
 import { useT } from '../i18n';
 import { RECOMMENDED_TOOLS_ANCHOR, hashFor, itemHref, openAnchor, peekPendingAnchor, takePendingAnchor, type AppsItem } from '../route';
 import { scrollInContainer, prefersReducedMotion } from '../scroll';
+import { toolProviderChoices } from '../tools';
 import { readKitsCollapsed, shouldAutoExpandKits, writeKitsCollapsed } from '../tour';
 import { MailIcon } from './icons';
 import { AppSignIn } from './McpSignIn';
 import { Loading } from './Loading';
 import { SkillPreviewDialog, type SkillPreviewTarget } from './SkillPreviewDialog';
+import { ProviderPicks } from './ToolsSettings';
 
 /**
  * Curated scenario tool kits in Settings → Tools (`#recommended-tools`):
@@ -18,6 +28,7 @@ import { SkillPreviewDialog, type SkillPreviewTarget } from './SkillPreviewDialo
  */
 export function RecommendedTools({
   lib,
+  customHarnesses = [],
   onLibraryChanged,
   autoExpand,
   onboarding,
@@ -26,6 +37,7 @@ export function RecommendedTools({
   selectedKitRequest,
 }: {
   lib: ToolLibraryView | null;
+  customHarnesses?: readonly CustomAcpHarnessView[];
   onLibraryChanged: (next: ToolLibraryView) => void;
   /** Auto-expand when visiting Settings → Tools directly with zero applied tools (unless collapsed by the user). */
   autoExpand?: boolean;
@@ -37,6 +49,7 @@ export function RecommendedTools({
 }) {
   const t = useT();
   const r = t.tools.recommendations;
+  const allProviders = useMemo(() => toolProviderChoices(customHarnesses), [customHarnesses]);
   const kitSelectId = useId();
   const kitPanelTitleId = useId();
   const [view, setView] = useState<RecommendationsView | null>(null);
@@ -247,6 +260,52 @@ export function RecommendedTools({
   );
   const summaryMeta = view ? r.summaryMeta(view.kits.length, totalApplied) : '';
 
+  const setItemProviders = async (item: RecommendedToolView, providers: Provider[]) => {
+    if (!lib) return;
+    setBusyId(`access:${item.id}`);
+    setError('');
+    setNotice('');
+    try {
+      let updated: ToolLibraryView | undefined;
+      if (item.kind === 'skill' && item.skillPath) {
+        updated = await api.updateTools({
+          skills: lib.skills.map((s) =>
+            s.path === item.skillPath
+              ? { path: s.path, providers, ...(providers.length ? {} : { onDemand: true }) }
+              : { path: s.path, providers: s.providers, ...(s.onDemand ? { onDemand: true } : {}) },
+          ),
+        });
+      } else if (item.kind === 'mcp' && item.serverName) {
+        const server = lib.mcpServers.find((s) => s.name === item.serverName);
+        if (server) {
+          updated = await api.saveMcpServer(server.name, {
+            transport: server.transport,
+            ...(server.transport === 'http'
+              ? { url: server.url, headers: server.headers.map((h) => ({ name: h.name })) }
+              : { command: server.command, args: server.args, env: server.env.map((e) => ({ name: e.name })) }),
+            providers,
+            ...(providers.length ? {} : { onDemand: true }),
+            previousName: server.name,
+          });
+        }
+      } else if (item.kind === 'relay' && item.group) {
+        updated = await api.updateTools({
+          relayTools: { [item.group]: providers },
+          ...(providers.length ? {} : { relayToolsOnDemand: { [item.group]: true } }),
+        });
+      }
+      if (!aliveRef.current || !updated) return;
+      reqIdRef.current++;
+      selfLibRef.current = updated;
+      onLibraryChanged(updated);
+      await reload();
+    } catch (e) {
+      if (aliveRef.current) setError((e as Error).message);
+    } finally {
+      if (aliveRef.current) setBusyId(null);
+    }
+  };
+
   return (
     <details
       ref={detailsRef}
@@ -413,6 +472,19 @@ export function RecommendedTools({
                   {activeItems.map((item) => {
                     const copy = itemCopy(item);
                     const server = item.serverName ? lib?.mcpServers.find((s) => s.name === item.serverName) : undefined;
+                    const skillEntry = item.skillPath ? lib?.skills.find((s) => s.path === item.skillPath) : undefined;
+                    const relayEntry = item.group ? lib?.relayTools.find((g) => g.group === item.group) : undefined;
+                    const rawProviders =
+                      item.kind === 'skill'
+                        ? skillEntry?.providers
+                        : item.kind === 'mcp'
+                          ? server?.providers
+                          : item.kind === 'relay'
+                            ? relayEntry?.providers
+                            : undefined;
+                    const activeProviders = rawProviders ? allProviders.filter((p) => rawProviders.includes(p)) : undefined;
+                    const showAccess =
+                      activeProviders !== undefined && item.kind !== 'cli' && (item.status === 'always' || item.status === 'on-demand');
                     const rowBusy = busyId !== null;
                     return (
                       <li key={item.id} className={`lib-row rec-row rec-status-${item.status}`}>
@@ -443,6 +515,25 @@ export function RecommendedTools({
                               </>
                             ) : null}
                           </span>
+                          {showAccess && (
+                            <details className="sub library-access">
+                              <summary>
+                                {t.tools.givenTo} ·{' '}
+                                {!activeProviders.length
+                                  ? r.status['on-demand']
+                                  : t.tools.defaultAccess(activeProviders.length, allProviders.length)}
+                              </summary>
+                              <fieldset className="sub-body app-access-controls" disabled={rowBusy} aria-label={t.tools.givenTo}>
+                                <ProviderPicks
+                                  value={activeProviders}
+                                  choices={allProviders}
+                                  customHarnesses={customHarnesses}
+                                  label={`${copy.name}: ${t.tools.givenTo}`}
+                                  onChange={(next) => void setItemProviders(item, next)}
+                                />
+                              </fieldset>
+                            </details>
+                          )}
                         </div>
                         <div className="rec-row-actions">
                           {item.kind === 'skill' && (

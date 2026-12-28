@@ -43,9 +43,53 @@ import {
   projectAskUploadsAllowed,
   projectMessageTimeOrder,
   resolveAutoOpenProjectAsk,
+  taskMessageVisibleToRecipient,
   taskMessageVisibleToThread,
 } from '../src/shared/projectAsk';
+import {
+  classifyMapTask,
+  defaultMapDensity,
+  effectiveMapCompact,
+  filterMapTaskIds,
+  mapDetailsMode,
+  mapEdgeKey,
+  mapEdgeVisual,
+  mapFocusTarget,
+  mapFullscreenEscapeAction,
+  mapNodeDimmed,
+  mapTaskFinished,
+  mapTaskNeedsAttention,
+  mapTaskVisible,
+  resolveMapDensity,
+  resolveMapFocus,
+  taskLineage,
+  type MapDetailsMode,
+  type MapEdgeRole,
+  type MapEdgeVisual,
+  type MapFocusTarget,
+  type MapFullscreenEscapeAction,
+  type MapLineageRole,
+  type TaskMapDensity,
+  type TaskMapDensityChoice,
+  type TaskMapFilter,
+} from '../src/web/taskMap';
 import { messageRows } from '../src/web/projectMessages';
+import {
+  buttonStylePolicy,
+  buttonWrapValid,
+  effectiveOverflowX,
+  requiredOverflowX,
+  scrollPaneHorizontalLocked,
+  sidePanelHeaderPolicy,
+  type ButtonLabelKind,
+  type HeaderControlKind,
+  type OverflowXPolicy,
+  type PointerKind,
+  type RadiusPolicy,
+  type ScrollPaneAxis,
+  type SidePanelKind,
+  type WrapPolicy,
+} from '../src/web/sideFollowUp';
 import {
   canRouteWorkspaceAsk,
   normalizeWorkspaceRouteKind,
@@ -199,13 +243,17 @@ import { planWindowsShortcutRepair, resolveWindowsShortcutIcon, shortcutIconSour
 import {
   canAdmitCustomAcp,
   customAcpClientRequestAllowed,
+  customAcpGatewayAllowed,
   customAcpPermissionConfigSafe,
   customAcpPermissionOptionSafe,
   customAcpSandboxRequired,
+  customAcpToolProviderAllowed,
   evaluateCustomAcpVerdict,
   type CustomAcpProbeFacts,
 } from '../src/shared/customAcp';
 import { answerCustomAcpPermission, pickCustomAcpPermissionConfig } from '../src/server/agents/customAcp';
+import { isGatewayFullAccessOnly, isGatewayOverHttp, isGatewaySandboxedMcp } from '../src/server/gateway';
+import { ToolLibrary } from '../src/server/tools';
 import {
   delimitedRecordEmitted,
   delimitedShowsSourceToggle,
@@ -334,6 +382,7 @@ import {
   discoveryBarMode,
   discoveryCanStartSynthesis,
   discoveryClarifyAction,
+  discoveryIsCompleted,
   discoveryShowsComposer,
   discoveryShowsFollowUpRoute,
   hasUserAnsweredDiscoveryLead,
@@ -563,6 +612,9 @@ import {
   replacedRunStatus,
   timerIsDue,
   usageResetWakeAt,
+  askRetryAllowed,
+  backgroundResumeStep,
+  type BackgroundResumeStep,
   type PendingStep,
 } from '../src/shared/durable';
 import type { DurableRunPhase, DurableRunStatus, DurableSignalStatus, DurableTimerStatus } from '../src/shared/types';
@@ -6516,7 +6568,7 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
       }
     }
 
-    // 4b. discovery_shows_composer across all 2 x 8 x 2 = 32 combinations.
+    // 4b. discovery_shows_composer and discovery_is_completed across all 2 x 8 x 2 = 32 combinations.
     const modePairs = [
       ['synthesizing', { $: 'BarSynthesizing' }],
       ['ready', { $: 'BarReady' }],
@@ -6532,6 +6584,9 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
         for (const active of bools) {
           expect(discoveryShowsComposer(isDiscovery, tsMode, active), JSON.stringify({ isDiscovery, tsMode, active })).toBe(
             projects.discovery_shows_composer!(isDiscovery, bendMode, active),
+          );
+          expect(discoveryIsCompleted(isDiscovery, tsMode, active), JSON.stringify({ isDiscovery, tsMode, active })).toBe(
+            projects.discovery_is_completed!(isDiscovery, bendMode, active),
           );
         }
       }
@@ -8390,6 +8445,80 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
       ]);
       expect(picked?.value).toBe(perm === 'full' ? 'bypassPermissions' : 'default');
     }
+
+    // 7. Exhaustive check of `customAcpToolProviderAllowed()` & real `ToolLibrary` against `custom_acp_tool_provider_allowed`.
+    const provKinds: Array<[string, string]> = [
+      ['claude', 'ToolProvBuiltin'],
+      ['acp:my-cli', 'ToolProvCustomAcp'],
+      ['acp:BAD!', 'ToolProvInvalid'],
+      ['unknown-provider', 'ToolProvInvalid'],
+    ];
+    for (const [provider, provTag] of provKinds) {
+      for (const configured of [false, true]) {
+        const configuredIds = configured ? new Set(['my-cli']) : new Set<string>();
+        const tsAllowed = customAcpToolProviderAllowed(provider, configuredIds);
+        const bendAllowed = Boolean(customAcp.custom_acp_tool_provider_allowed!({ $: provTag }, configured));
+        expect(tsAllowed, `${provider} configured=${configured}`).toBe(bendAllowed);
+      }
+    }
+
+    // 8. Exhaustive check of `custom_acp_grant_retained` driven against real `ToolLibrary` + `pruneProvider()`.
+    for (const hadGrant of [false, true]) {
+      for (const stillConfigured of [false, true]) {
+        for (const pruned of [false, true]) {
+          const db = openDatabase(':memory:');
+          try {
+            let activeCustom: Array<`acp:${string}`> = ['acp:my-cli'];
+            const lib = new ToolLibrary(db, undefined, undefined, () => activeCustom);
+            lib.saveServer('srv', {
+              transport: 'http',
+              url: 'https://example.com/mcp',
+              providers: hadGrant ? ['claude', 'acp:my-cli'] : ['claude'],
+            });
+            lib.update({
+              relayTools: { browser: hadGrant ? ['claude', 'acp:my-cli'] : ['claude'] },
+              memory: { 'acp:my-cli': hadGrant ? 'Custom note' : '' },
+            });
+            if (pruned) lib.pruneProvider('acp:my-cli');
+            if (!stillConfigured) activeCustom = [];
+            const agentTools = lib.forAgent({ provider: 'acp:my-cli' });
+            const hasMcp = agentTools.mcpServers.some((s) => s.name === 'srv');
+            const hasRelay = agentTools.relayGroups.includes('browser');
+            const hasCustomMem = Boolean(agentTools.memory?.includes('Custom note'));
+            const bendRetained = Boolean(customAcp.custom_acp_grant_retained!(hadGrant, stillConfigured, pruned));
+            expect(hasMcp, `mcp grant=${hadGrant} cfg=${stillConfigured} pruned=${pruned}`).toBe(bendRetained);
+            expect(hasRelay, `relay grant=${hadGrant} cfg=${stillConfigured} pruned=${pruned}`).toBe(bendRetained);
+            expect(hasCustomMem, `mem grant=${hadGrant} cfg=${stillConfigured} pruned=${pruned}`).toBe(bendRetained);
+            // Also verify re-adding the same slug after pruning never resurrects old grants.
+            if (pruned && !stillConfigured) {
+              activeCustom = ['acp:my-cli'];
+              const afterReadd = lib.forAgent({ provider: 'acp:my-cli' });
+              expect(afterReadd.mcpServers).toEqual([]);
+              expect(afterReadd.relayGroups).toEqual([]);
+              expect(afterReadd.memory).toBeUndefined();
+            }
+          } finally {
+            db.close();
+          }
+        }
+      }
+    }
+
+    // 9. Exhaustive 12-case check of `customAcpGatewayAllowed()` & real `gateway.ts` predicates against `custom_acp_gateway_allowed`.
+    expect(isGatewayOverHttp('acp:my-cli')).toBe(false);
+    expect(isGatewaySandboxedMcp('acp:my-cli')).toBe(true);
+    expect(isGatewayFullAccessOnly('acp:my-cli')).toBe(true);
+    for (const [perm, permTag] of perms) {
+      for (const gwAvail of [false, true]) {
+        for (const granted of [false, true]) {
+          const tsAllowed = customAcpGatewayAllowed(perm, gwAvail, granted);
+          const runtimeAllowed = gwAvail && granted && (perm === 'full' || !isGatewayFullAccessOnly('acp:my-cli'));
+          const bendAllowed = Boolean(customAcp.custom_acp_gateway_allowed!({ $: permTag }, gwAvail, granted));
+          expect(tsAllowed, `${perm} gw=${gwAvail} granted=${granted}`).toBe(bendAllowed);
+          expect(runtimeAllowed, `runtime ${perm} gw=${gwAvail} granted=${granted}`).toBe(bendAllowed);
+        }
+      }
+    }
   });
 
   it('cross-checks Bend CSV/TSV preview state machine, truncation, copy rules and project-board preview gate against real TS code', async () => {
@@ -9754,6 +9883,21 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
                 expect(taskMessageVisibleToThread(toUser, toLead, held, isSelf, isBroadcast, targetsThread)).toBe(
                   projMod.task_message_visible_to_thread!(toUser, toLead, held, isSelf, isBroadcast, targetsThread),
                 );
+                for (const recipientIsDiscovery of bools) {
+                  expect(
+                    taskMessageVisibleToRecipient(recipientIsDiscovery, toUser, toLead, held, isSelf, isBroadcast, targetsThread),
+                  ).toBe(
+                    projMod.task_message_visible_to_recipient!(
+                      recipientIsDiscovery,
+                      toUser,
+                      toLead,
+                      held,
+                      isSelf,
+                      isBroadcast,
+                      targetsThread,
+                    ),
+                  );
+                }
               }
             }
           }
@@ -9928,6 +10072,33 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
       expect(s.taskWaiting('p-ask')).toEqual({});
       expect(s.pendingTaskWake('c-exec')).toBeUndefined();
       expect(projMod.task_message_visible_to_thread!(false, true, false, false, true, true)).toBe(false);
+
+      // Cross-check real Store SQL isolation for `discovery` threads against `task_message_visible_to_recipient`:
+      // broadcast and directed project messages never accumulate in `taskWaiting`, `taskMessagesFor`,
+      // `pendingTaskWake`, or `pendingTaskWakeThreads` for a discovery chat, while execution threads still see them.
+      s.create({
+        id: 'c-disc',
+        title: 'Clarify',
+        createdAt: 0,
+        updatedAt: 0,
+        agents: [],
+        settings: { mode: 'relay', rounds: 1, maxHops: 1, permission: 'read-only', cwd: '/tmp' },
+        messages: [],
+        agentState: {},
+        worktrees: {},
+        taskRole: 'discovery',
+      });
+      s.moveToGroup('c-disc', 'p-ask');
+      s.setTaskRole('c-disc', 'discovery');
+      s.addTaskMessage('p-ask', { text: 'Broadcast progress update' });
+      s.addTaskMessage('p-ask', { text: 'Direct to discovery', to: { threadId: 'c-disc', title: 'Clarify' } });
+      expect(s.taskMessagesFor('p-ask', 'c-disc', 0, 50)).toEqual({ messages: [], total: 0 });
+      expect(s.taskWaiting('p-ask')['c-disc']).toBeUndefined();
+      expect(s.taskWaiting('p-ask')['c-exec']).toBe(1);
+      expect(s.pendingTaskWake('c-disc')).toBeUndefined();
+      expect(s.pendingTaskWakeThreads().some((th) => th.id === 'c-disc')).toBe(false);
+      expect(projMod.task_message_visible_to_recipient!(true, false, false, false, false, true, true)).toBe(false);
+      expect(projMod.task_message_visible_to_recipient!(false, false, false, false, false, true, false)).toBe(true);
 
       // Cross-check Ask-the-Project upload, edit-and-resend, and toolless Bend invariants exhaustively.
       for (const hasText of bools) {
@@ -11901,6 +12072,569 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
           }
         }
       }
+    }
+  });
+
+  it('cross-checks Bend ui_layout against TS policy helpers and real CSS stylesheets', async () => {
+    const ui = await load('ui_layout');
+
+    const axisTag: Record<ScrollPaneAxis, string> = {
+      'vertical-only': 'AxisVerticalOnly',
+      horizontal: 'AxisHorizontal',
+      both: 'AxisBoth',
+    };
+    const overflowTag: Record<OverflowXPolicy, string> = {
+      hidden: 'OverflowXHidden',
+      clip: 'OverflowXClip',
+      auto: 'OverflowXAuto',
+      visible: 'OverflowXVisible',
+    };
+    const labelTag: Record<ButtonLabelKind, string> = {
+      dynamic: 'LabelDynamic',
+      'fixed-short': 'LabelFixedShort',
+    };
+    const wrapTag: Record<WrapPolicy, string> = {
+      normal: 'WrapNormal',
+      nowrap: 'WrapNowrap',
+    };
+    const radiusTag: Record<RadiusPolicy, string> = {
+      'rounded-box': 'RadiusRoundedBox',
+      'pill-999': 'RadiusPill999',
+    };
+    const panelTag: Record<SidePanelKind, string> = {
+      'project-ask': 'PanelProjectAsk',
+      'lead-ask': 'PanelLeadAsk',
+      'side-follow-up': 'PanelSideFollowUp',
+    };
+    const pointerTag: Record<PointerKind, string> = {
+      fine: 'PointerFine',
+      coarse: 'PointerCoarse',
+    };
+    const ctrlTag: Record<HeaderControlKind, string> = {
+      close: 'CtrlClose',
+      'new-question': 'CtrlNewQuestion',
+      clear: 'CtrlClear',
+      delete: 'CtrlDelete',
+    };
+
+    // 1. Exhaustive scroll-pane horizontal-overflow cross-check.
+    const axes: ScrollPaneAxis[] = ['vertical-only', 'horizontal', 'both'];
+    const overflows: OverflowXPolicy[] = ['hidden', 'clip', 'auto', 'visible'];
+    for (const axis of axes) {
+      const reqTs = requiredOverflowX(axis);
+      const reqBend = ui.required_overflow_x!({ $: axisTag[axis] }) as { $: string };
+      expect(overflowTag[reqTs], `requiredOverflowX(${axis})`).toBe(reqBend.$);
+      for (const yAuto of [false, true]) {
+        for (const x of overflows) {
+          const effTs = effectiveOverflowX(yAuto, x);
+          const effBend = ui.effective_overflow_x!(yAuto, { $: overflowTag[x] }) as { $: string };
+          expect(overflowTag[effTs], `effectiveOverflowX(${yAuto}, ${x})`).toBe(effBend.$);
+
+          const lockedTs = scrollPaneHorizontalLocked(axis, yAuto, x);
+          const lockedBend = ui.scroll_pane_horizontal_locked!({ $: axisTag[axis] }, yAuto, { $: overflowTag[x] });
+          expect(lockedTs, `scrollPaneHorizontalLocked(${axis}, ${yAuto}, ${x})`).toBe(lockedBend);
+        }
+      }
+    }
+
+    // 2. Exhaustive dynamic-label button wrapping & border-radius cross-check.
+    const labels: ButtonLabelKind[] = ['dynamic', 'fixed-short'];
+    const wraps: WrapPolicy[] = ['normal', 'nowrap'];
+    const radii: RadiusPolicy[] = ['rounded-box', 'pill-999'];
+    for (const kind of labels) {
+      const polTs = buttonStylePolicy(kind);
+      const polBend = ui.button_policy!({ $: labelTag[kind] }) as { wrap: { $: string }; radius: { $: string } };
+      expect(wrapTag[polTs.wrap], `buttonStylePolicy(${kind}).wrap`).toBe(polBend.wrap.$);
+      expect(radiusTag[polTs.radius], `buttonStylePolicy(${kind}).radius`).toBe(polBend.radius.$);
+      for (const wrap of wraps) {
+        for (const radius of radii) {
+          const validTs = buttonWrapValid(kind, wrap, radius);
+          const validBend = ui.button_wrap_valid!({ $: labelTag[kind] }, { $: wrapTag[wrap] }, { $: radiusTag[radius] });
+          expect(validTs, `buttonWrapValid(${kind}, ${wrap}, ${radius})`).toBe(validBend);
+        }
+      }
+    }
+
+    // 3. Exhaustive unified side-panel header contract cross-check.
+    const panels: SidePanelKind[] = ['project-ask', 'lead-ask', 'side-follow-up'];
+    const pointers: PointerKind[] = ['fine', 'coarse'];
+    const ctrls: HeaderControlKind[] = ['close', 'new-question', 'clear', 'delete'];
+    for (const panel of panels) {
+      for (const pointer of pointers) {
+        for (const ctrl of ctrls) {
+          const ts = sidePanelHeaderPolicy(panel, pointer, ctrl);
+          const bendSpec = ui.side_panel_header_policy!({ $: panelTag[panel] }, { $: pointerTag[pointer] }, { $: ctrlTag[ctrl] });
+          expect(ts.metaFullWidth, `${panel}/${pointer}/${ctrl} metaFullWidth`).toBe(ui.header_meta_full_width!(bendSpec));
+          expect(ts.visualCompact28, `${panel}/${pointer}/${ctrl} visualCompact28`).toBe(ui.header_visual_compact!(bendSpec));
+          expect(ts.touchReach44, `${panel}/${pointer}/${ctrl} touchReach44`).toBe(ui.header_touch_reach_44!(bendSpec));
+          expect(ts.noAdjacentOverlap, `${panel}/${pointer}/${ctrl} noAdjacentOverlap`).toBe(ui.header_no_adjacent_overlap!(bendSpec));
+        }
+      }
+    }
+
+    // 4. Verify real production CSS stylesheets satisfy the Bend-proven invariants.
+    const cssFiles = {
+      styles: readFileSync(join(process.cwd(), 'src/web/styles.css'), 'utf8'),
+      taskBoard: readFileSync(join(process.cwd(), 'src/web/taskBoard.css'), 'utf8'),
+      dialogs: readFileSync(join(process.cwd(), 'src/web/dialogs.css'), 'utf8'),
+      meetings: readFileSync(join(process.cwd(), 'src/web/meetings.css'), 'utf8'),
+      generativeUi: readFileSync(join(process.cwd(), 'src/web/generativeUi.css'), 'utf8'),
+    };
+    const stripComments = (css: string): string => css.replace(/\/\*[\s\S]*?\*\//g, '');
+    // Extract top-level rules (outside @media / @supports / @keyframes) so an @media declaration
+    // cannot mask a missing base declaration.
+    const topLevelCss = (css: string): string => {
+      const clean = stripComments(css);
+      let out = '';
+      let i = 0;
+      while (i < clean.length) {
+        if (clean[i] === '@') {
+          const rest = clean.slice(i);
+          const atMatch = /^@(?:media|supports|keyframes|container)\b[^{]*\{/.exec(rest);
+          if (atMatch) {
+            i += atMatch[0].length;
+            let depth = 1;
+            while (i < clean.length && depth > 0) {
+              if (clean[i] === '{') depth++;
+              else if (clean[i] === '}') depth--;
+              i++;
+            }
+            out += '\n';
+            continue;
+          }
+        }
+        out += clean[i++];
+      }
+      return out;
+    };
+    const ruleBody = (css: string, selector: string): string => {
+      const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const re = new RegExp(`(?:^|\\n)\\s*${escaped}\\s*\\{([^}]*)\\}`, 'g');
+      const bodies: string[] = [];
+      for (const m of css.matchAll(re)) bodies.push(m[1] ?? '');
+      expect(bodies.length, `CSS rule ${selector} must exist`).toBeGreaterThan(0);
+      return bodies.join('\n');
+    };
+    const declaredOverflowX = (body: string): OverflowXPolicy => {
+      let last: OverflowXPolicy = 'visible';
+      for (const m of body.matchAll(/overflow-x:\s*(hidden|clip|auto|visible)\s*;/g)) {
+        last = m[1] as OverflowXPolicy;
+      }
+      return last;
+    };
+    const topLevelFiles = Object.fromEntries(Object.entries(cssFiles).map(([k, v]) => [k, topLevelCss(v)])) as Record<
+      keyof typeof cssFiles,
+      string
+    >;
+
+    // Every registered vertical-only scroll container must declare overflow-x: hidden (or clip)
+    // in its unconditional base rule, with no @media override reopening horizontal scroll.
+    const verticalScrollPanes: [keyof typeof cssFiles, string][] = [
+      ['styles', '.side-follow-up-messages'],
+      ['styles', '.side-follow-up-quote'],
+      ['styles', '.messages'],
+      ['styles', '.scroll'],
+      ['styles', '.page-center'],
+      ['styles', '.drawer'],
+      ['styles', '.app-preview'],
+      ['styles', '.inbox-body'],
+      ['styles', '.tour-body'],
+      ['styles', '.tour-list'],
+      ['styles', '.template-editor-body'],
+      ['styles', '.add-card-list'],
+      ['styles', '.file-list'],
+      ['styles', '.skill-picker-list'],
+      ['styles', '.native-list'],
+      ['styles', '.share-file-list'],
+      ['styles', '.group-organizer-body'],
+      ['styles', '.modal.sandbox-dialog'],
+      ['styles', '.modal.publish-dialog'],
+      ['styles', '.queue-tray ul'],
+      ['styles', '.held-opening-preview p'],
+      ['styles', '.cwd-menu'],
+      ['styles', '.new-chat-page .page-head'],
+      ['styles', '.chat-head-actions'],
+      ['styles', '.menu-pop'],
+      ['dialogs', '.relay-dialog-body'],
+      ['dialogs', '.dialog-details > pre'],
+      ['taskBoard', '.task-column-cards'],
+      ['taskBoard', '.task-message-results'],
+      ['taskBoard', '.task-map-fs-main'],
+      ['taskBoard', '.task-map-drawer-body'],
+      ['meetings', '.meeting-panel-body'],
+      ['generativeUi', '.ui-widget-editor'],
+    ];
+    for (const [file, sel] of verticalScrollPanes) {
+      const baseBody = ruleBody(topLevelFiles[file], sel);
+      const baseX = declaredOverflowX(baseBody);
+      expect(scrollPaneHorizontalLocked('vertical-only', true, baseX), `${file} ${sel} base overflow-x=${baseX}`).toBe(true);
+      const fullBody = ruleBody(cssFiles[file], sel);
+      const fullX = declaredOverflowX(fullBody);
+      expect(scrollPaneHorizontalLocked('vertical-only', true, fullX), `${file} ${sel} full overflow-x=${fullX}`).toBe(true);
+    }
+
+    // Dynamic-label buttons must allow wrapping with rounded-box radius (never nowrap / 999px pill).
+    const dynamicButtons: [keyof typeof cssFiles, string][] = [
+      ['taskBoard', '.project-ask-route-actions .small-button'],
+      ['taskBoard', '.ghost.project-pending-prioritize'],
+      ['taskBoard', '.project-progress-diagnose'],
+      ['dialogs', '.lead-ask-empty-actions > *'],
+      ['styles', '.approval-actions button'],
+      ['styles', '.changes-actions .changes-result'],
+    ];
+    for (const [file, sel] of dynamicButtons) {
+      const body = ruleBody(topLevelFiles[file], sel);
+      const wrap: WrapPolicy = /white-space:\s*normal\s*;/.test(body) ? 'normal' : 'nowrap';
+      const radius: RadiusPolicy = /border-radius:\s*999px\s*;/.test(body)
+        ? 'pill-999'
+        : /border-radius:\s*\d+px\s*;/.test(body)
+          ? 'rounded-box'
+          : 'pill-999';
+      expect(buttonWrapValid('dynamic', wrap, radius), `${file} ${sel} wrap=${wrap} radius=${radius}`).toBe(true);
+      expect(body, `${file} ${sel} overflow-wrap`).toMatch(/overflow-wrap:\s*anywhere\s*;/);
+    }
+
+    // Unified side-panel header: full-width meta row + block-level ellipsis on title + uniform 28px controls
+    // + vertically centered coarse ::after 44px touch reach (never overlapping wrapped rows).
+    const metaBody = ruleBody(topLevelFiles.styles, '.side-follow-up-head-meta');
+    expect(metaBody).toMatch(/flex:\s*1\s+0\s+100%\s*;/);
+    expect(cssFiles.styles).toMatch(
+      /\.side-follow-up-identity \.member-identity-btn \.member-identity-name,[\s\S]*?\.side-follow-up-identity \.member-identity-name\s*\{[^}]*display:\s*block\s*;[^}]*overflow:\s*hidden\s*;[^}]*text-overflow:\s*ellipsis\s*;[^}]*white-space:\s*nowrap\s*;/,
+    );
+    expect(cssFiles.styles).toMatch(
+      /\.side-follow-up-head > \.relay-dialog-close,\s*\.side-follow-up-head-actions > button\s*\{[^}]*height:\s*28px\s*;/,
+    );
+    expect(cssFiles.styles).toMatch(
+      /\.side-follow-up-head > \.relay-dialog-close::after,\s*\.side-follow-up-head-actions > \.small-button::after\s*\{[^}]*top:\s*50%\s*;[^}]*transform:\s*translateY\(-50%\)\s*;[^}]*height:\s*44px\s*;/,
+    );
+    expect(cssFiles.styles).toMatch(
+      /\.side-follow-up-head-actions > \.icon-button::after\s*\{[^}]*top:\s*50%\s*;[^}]*transform:\s*translateY\(-50%\)\s*;[^}]*height:\s*44px\s*;/,
+    );
+    // Regression guard: none of the side-panel header controls may be visually inflated to 44px height.
+    expect(cssFiles.styles).not.toMatch(/\.side-follow-up-head > button[^{]*\{[^}]*min-height:\s*44px/);
+    expect(cssFiles.taskBoard).not.toMatch(/\.project-ask-new-btn[^{]*\{[^}]*min-height:\s*44px/);
+    expect(cssFiles.taskBoard).not.toMatch(/\.project-ask-delete-btn[^{]*\{[^}]*min-height:\s*44px/);
+    expect(cssFiles.dialogs).not.toMatch(/\.lead-ask-clear[^{]*\{[^}]*min-height:\s*44px/);
+  });
+
+  it('cross-checks Bend task_map against TS density, semantic zoom, lineage, filter, and fullscreen helpers', async () => {
+    const tm = await load('task_map');
+
+    const densityModeTag: Record<TaskMapDensity, string> = { compact: 'ModeCompact', detailed: 'ModeDetailed' };
+    const edgeVisualTag: Record<MapEdgeVisual, string> = { on: 'VisualOn', chain: 'VisualChain', off: 'VisualOff' };
+    const detailsModeTag: Record<MapDetailsMode, string> = {
+      hidden: 'DetailsHidden',
+      'modal-drawer': 'DetailsModalDrawer',
+      'side-by-side': 'DetailsSideBySide',
+      'modal-sheet': 'DetailsModalSheet',
+    };
+    const escTag: Record<MapFullscreenEscapeAction, string> = {
+      'close-details': 'EscCloseDetails',
+      'close-fullscreen': 'EscCloseFullscreen',
+    };
+
+    // 1. Default density, resolved density, and semantic zoom compaction.
+    const countCases: { count: number; tag: string }[] = [
+      { count: 0, tag: 'CountBelow7' },
+      { count: 6, tag: 'CountBelow7' },
+      { count: 7, tag: 'CountAtLeast7' },
+      { count: 14, tag: 'CountAtLeast7' },
+    ];
+    const choiceCases: { choice: TaskMapDensityChoice; tag: string }[] = [
+      { choice: null, tag: 'DensityAuto' },
+      { choice: 'compact', tag: 'DensityCompact' },
+      { choice: 'detailed', tag: 'DensityDetailed' },
+    ];
+    const zoomCases: { scale: number; tag: string }[] = [
+      { scale: 0.5, tag: 'ZoomSemantic' },
+      { scale: 0.68, tag: 'ZoomSemantic' },
+      { scale: 0.85, tag: 'ZoomNormal' },
+      { scale: 1.0, tag: 'ZoomNormal' },
+      { scale: 1.3, tag: 'ZoomIn' },
+    ];
+    for (const c of countCases) {
+      const defBend = tm.default_density!({ $: c.tag }) as { $: string };
+      expect(densityModeTag[defaultMapDensity(c.count)]).toBe(defBend.$);
+      for (const ch of choiceCases) {
+        const resBend = tm.resolved_density!({ $: c.tag }, { $: ch.tag }) as { $: string };
+        expect(densityModeTag[resolveMapDensity(c.count, ch.choice)]).toBe(resBend.$);
+        for (const z of zoomCases) {
+          const effBend = tm.effective_compact!({ $: c.tag }, { $: ch.tag }, { $: z.tag });
+          expect(effectiveMapCompact(c.count, ch.choice, z.scale), `c=${c.count} ch=${String(ch.choice)} z=${z.scale}`).toBe(effBend);
+        }
+      }
+    }
+
+    // 2. Lineage edge highlight & node dimming roles.
+    const edgeRoles: { role: MapEdgeRole; tag: string }[] = [
+      { role: 'direct', tag: 'EdgeDirect' },
+      { role: 'chain', tag: 'EdgeChain' },
+      { role: 'shortcut-bypass', tag: 'EdgeShortcutBypass' },
+      { role: 'unrelated', tag: 'EdgeUnrelated' },
+    ];
+    for (const e of edgeRoles) {
+      const bend = tm.edge_visual!({ $: e.tag }) as { $: string };
+      expect(edgeVisualTag[mapEdgeVisual(e.role)], e.role).toBe(bend.$);
+    }
+
+    const nodeRoles: { role: MapLineageRole; tag: string }[] = [
+      { role: 'focus', tag: 'RoleFocus' },
+      { role: 'direct', tag: 'RoleDirect' },
+      { role: 'extended', tag: 'RoleExtended' },
+      { role: 'unrelated', tag: 'RoleUnrelated' },
+    ];
+    for (const n of nodeRoles) {
+      expect(mapNodeDimmed(n.role), n.role).toBe(tm.node_dimmed!({ $: n.tag }));
+    }
+
+    // 3. Exhaustive task_is_finished, task_needs_attention, and isolation + status quick filter visibility matrix.
+    for (const completedDiscovery of [false, true]) {
+      for (const doneSignal of [false, true]) {
+        for (const held of [false, true]) {
+          for (const stalled of [false, true]) {
+            for (const unshared of [false, true]) {
+              const bendFin = tm.task_is_finished!(completedDiscovery, doneSignal, held, stalled, unshared);
+              expect(
+                mapTaskFinished(completedDiscovery, doneSignal, held, stalled, unshared),
+                `fin ${completedDiscovery}/${doneSignal}/${held}/${stalled}/${unshared}`,
+              ).toBe(bendFin);
+              for (const hasAttentionSignal of [false, true]) {
+                const bendAttn = tm.task_needs_attention!(completedDiscovery, hasAttentionSignal);
+                expect(
+                  mapTaskNeedsAttention(completedDiscovery, hasAttentionSignal),
+                  `attn ${completedDiscovery}/${hasAttentionSignal}`,
+                ).toBe(bendAttn);
+                const classified = classifyMapTask({
+                  completedDiscovery,
+                  doneCards: doneSignal,
+                  doneByThread: false,
+                  held,
+                  openingError: false,
+                  stalled,
+                  unshared,
+                  hasDecision: hasAttentionSignal,
+                  lastError: false,
+                  hasBlockedCard: false,
+                  hasActionableWaiting: false,
+                });
+                expect(classified).toEqual({
+                  finished: bendFin,
+                  attention: mapTaskNeedsAttention(completedDiscovery, hasAttentionSignal || stalled || unshared),
+                });
+              }
+            }
+          }
+        }
+      }
+    }
+
+    const isoCases: { iso: 'off' | 'in-chain' | 'outside-chain'; tag: string }[] = [
+      { iso: 'off', tag: 'IsoOff' },
+      { iso: 'in-chain', tag: 'IsoInChain' },
+      { iso: 'outside-chain', tag: 'IsoOutsideChain' },
+    ];
+    const filterCases: { filt: TaskMapFilter; tag: string }[] = [
+      { filt: 'all', tag: 'FilterAll' },
+      { filt: 'active', tag: 'FilterActive' },
+      { filt: 'attention', tag: 'FilterAttention' },
+    ];
+    for (const iso of isoCases) {
+      for (const filt of filterCases) {
+        for (const finished of [false, true]) {
+          for (const attention of [false, true]) {
+            const bend = tm.task_visible!({ $: iso.tag }, { $: filt.tag }, finished, attention);
+            expect(mapTaskVisible(iso.iso, filt.filt, finished, attention), `${iso.iso}/${filt.filt}/${finished}/${attention}`).toBe(bend);
+            const isolatedSet = iso.iso === 'off' ? null : iso.iso === 'in-chain' ? new Set(['t1']) : new Set(['other']);
+            const filtered = filterMapTaskIds([{ id: 't1', finished, attention }], filt.filt, isolatedSet);
+            expect(filtered.has('t1'), `filterMapTaskIds ${iso.iso}/${filt.filt}/${finished}/${attention}`).toBe(bend);
+          }
+        }
+      }
+    }
+
+    // 3b. Cross-check real taskLineage() against Bend edge_visual on a graph with direct, chain, bypassing shortcut, and unrelated edges.
+    const realLineage = taskLineage('b', [
+      { from: 'a', to: 'b' },
+      { from: 'b', to: 'c' },
+      { from: 'c', to: 'd' },
+      { from: 'a', to: 'c' }, // shortcut bypassing b
+      { from: 'x', to: 'y' }, // unrelated
+    ]);
+    const classifyEdge = (from: string, to: string): MapEdgeVisual => {
+      const k = mapEdgeKey(from, to);
+      return realLineage.directEdges.has(k) ? 'on' : realLineage.chainEdges.has(k) ? 'chain' : 'off';
+    };
+    expect(edgeVisualTag[classifyEdge('a', 'b')]).toBe((tm.edge_visual!({ $: 'EdgeDirect' }) as { $: string }).$);
+    expect(edgeVisualTag[classifyEdge('c', 'd')]).toBe((tm.edge_visual!({ $: 'EdgeChain' }) as { $: string }).$);
+    expect(edgeVisualTag[classifyEdge('a', 'c')]).toBe((tm.edge_visual!({ $: 'EdgeShortcutBypass' }) as { $: string }).$);
+    expect(edgeVisualTag[classifyEdge('x', 'y')]).toBe((tm.edge_visual!({ $: 'EdgeUnrelated' }) as { $: string }).$);
+
+    // 4. Exhaustive fullscreen details presentation, Escape key, and focus visibility policies.
+    const focusTag: Record<MapFocusTarget, string> = { none: 'FocusNone', chosen: 'FocusChosen', hovered: 'FocusHovered' };
+    for (const hasChosen of [false, true]) {
+      for (const chosenVis of [false, true]) {
+        for (const hasHovered of [false, true]) {
+          for (const hoveredVis of [false, true]) {
+            const bendFocus = tm.resolve_focus!(hasChosen, chosenVis, hasHovered, hoveredVis) as { $: string };
+            expect(focusTag[mapFocusTarget(hasChosen, chosenVis, hasHovered, hoveredVis)]).toBe(bendFocus.$);
+            const visSet = new Set<string>();
+            if (chosenVis) visSet.add('c1');
+            if (hoveredVis) visSet.add('h1');
+            const resolved = resolveMapFocus(hasChosen ? 'c1' : null, hasHovered ? 'h1' : null, visSet);
+            const expectedId = bendFocus.$ === 'FocusChosen' ? 'c1' : bendFocus.$ === 'FocusHovered' ? 'h1' : null;
+            expect(resolved).toBe(expectedId);
+          }
+        }
+      }
+    }
+    for (const expanded of [false, true]) {
+      for (const narrow of [false, true]) {
+        const widthTag = narrow ? 'ViewportNarrow' : 'ViewportWide';
+        for (const hasChosen of [false, true]) {
+          const dmBend = tm.details_mode!(expanded, { $: widthTag }, hasChosen) as { $: string };
+          expect(detailsModeTag[mapDetailsMode(expanded, narrow, hasChosen)], `${expanded}/${widthTag}/${hasChosen}`).toBe(dmBend.$);
+          if (expanded) {
+            const escBend = tm.fullscreen_escape_action!({ $: widthTag }, hasChosen) as { $: string };
+            expect(escTag[mapFullscreenEscapeAction(narrow, hasChosen)], `${widthTag}/${hasChosen}`).toBe(escBend.$);
+          }
+        }
+      }
+    }
+
+    // 5. Verify fullscreen side-by-side aside keeps coarse touch target for task ⋯ button in real taskBoard.css.
+    const taskBoardCss = readFileSync(join(process.cwd(), 'src/web/taskBoard.css'), 'utf8');
+    expect(taskBoardCss).toMatch(/\.task-map-fs-aside \.task-thread-more\s*\{[^}]*width:\s*44px\s*;[^}]*height:\s*44px\s*;/);
+  });
+
+  it('cross-checks background_resume_step and ask_retry_allowed against bend/durable.bend and real Store', async () => {
+    const dur = await load('durable');
+    const bgTag: Record<string, BackgroundResumeStep> = {
+      BgResume: 'resume',
+      BgExhausted: 'exhausted',
+      BgUnavailable: 'unavailable',
+    };
+    const bools = [false, true];
+    const seenBg = new Set<BackgroundResumeStep>();
+    for (const targetValid of bools) {
+      for (const hasInput of bools) {
+        for (const providerPaused of bools) {
+          for (const closing of bools) {
+            for (const resumes of [0, 1, 2, 3, 4]) {
+              for (const limit of [0, 1, 2, 3]) {
+                const ts = backgroundResumeStep({ targetValid, hasInput, providerPaused, closing, resumes, limit });
+                const bend =
+                  bgTag[(dur.background_resume_step!(targetValid, hasInput, providerPaused, closing, resumes, limit) as { $: string }).$];
+                expect(ts, JSON.stringify({ targetValid, hasInput, providerPaused, closing, resumes, limit })).toBe(bend);
+                seenBg.add(ts);
+              }
+            }
+          }
+        }
+      }
+    }
+    expect([...seenBg].sort()).toEqual(['exhausted', 'resume', 'unavailable']);
+
+    // Exhaustive 2^8 = 256 combinations for ask_retry_allowed.
+    let allowedCount = 0;
+    for (const threadExists of bools)
+      for (const sameOwner of bools)
+        for (const targetIsAgent of bools)
+          for (const targetRetryable of bools)
+            for (const hasQuestion of bools)
+              for (const threadStreaming of bools)
+                for (const providerPaused of bools)
+                  for (const closingOrDeleting of bools) {
+                    const ts = askRetryAllowed({
+                      threadExists,
+                      sameOwner,
+                      targetIsAgent,
+                      targetRetryable,
+                      hasQuestion,
+                      threadStreaming,
+                      providerPaused,
+                      closingOrDeleting,
+                    });
+                    const bend = dur.ask_retry_allowed!(
+                      threadExists,
+                      sameOwner,
+                      targetIsAgent,
+                      targetRetryable,
+                      hasQuestion,
+                      threadStreaming,
+                      providerPaused,
+                      closingOrDeleting,
+                    );
+                    expect(ts).toBe(bend);
+                    if (ts) allowedCount++;
+                  }
+    expect(allowedCount).toBe(1);
+
+    // Cross-check real Store retryProjectAskTurn and retryWorkspaceAskTurn against ask_retry_allowed.
+    const dir = mkdtempSync(join(tmpdir(), 'relay-bend-ask-retry-'));
+    try {
+      const db = openDatabase(join(dir, 'relay.db'));
+      try {
+        const store = new Store(db);
+        store.createGroup({ id: 'g1', name: 'Proj', task: { goal: 'Ship', review: 'manual', since: 1 } });
+        const created = store.createProjectAsk('g1', {
+          threadId: 'ask-1',
+          question: 'Status?',
+          leadProvider: 'claude',
+          leadName: 'Claude Code',
+          now: 100,
+        });
+        // While streaming: retry must be refused (matches ask_retry_allowed(..., threadStreaming=true) === false).
+        expect(
+          store.retryProjectAskTurn('g1', 'ask-1', {
+            messageId: created.agentMessageId,
+            leadProvider: 'claude',
+            leadName: 'Claude Code',
+            now: 110,
+          }).ok,
+        ).toBe(dur.ask_retry_allowed!(true, true, true, false, true, true, false, false));
+
+        // Finish as error: retry must be allowed and produce a fresh agent UUID (preserving Bend monotonic merge invariant).
+        store.finishProjectAskMessage('g1', 'ask-1', created.agentMessageId, { status: 'error', error: '503 overloaded' });
+        const retried = store.retryProjectAskTurn('g1', 'ask-1', {
+          messageId: created.agentMessageId,
+          leadProvider: 'claude',
+          leadName: 'Claude Code',
+          now: 130,
+        });
+        expect(retried.ok).toBe(dur.ask_retry_allowed!(true, true, true, true, true, false, false, false));
+        if (retried.ok) {
+          expect(retried.agentMessageId).not.toBe(created.agentMessageId);
+          expect(retried.question).toBe('Status?');
+        }
+
+        // Workspace ask: done reply cannot be retried, aborted reply can.
+        const ws = store.appendWorkspaceAskTurn({ question: 'Overview?', leadProvider: 'claude', leadName: 'Claude Code', now: 200 });
+        expect(ws.ok).toBe(true);
+        if (ws.ok) {
+          store.finishWorkspaceAskMessage(ws.agentMessageId, { status: 'done', text: 'All good.' });
+          expect(
+            store.retryWorkspaceAskTurn({ messageId: ws.agentMessageId, leadProvider: 'claude', leadName: 'Claude Code', now: 220 }).ok,
+          ).toBe(dur.ask_retry_allowed!(true, true, true, false, true, false, false, false));
+
+          const ws2 = store.appendWorkspaceAskTurn({ question: 'Again?', leadProvider: 'claude', leadName: 'Claude Code', now: 230 });
+          expect(ws2.ok).toBe(true);
+          if (ws2.ok) {
+            store.stopWorkspaceAsk({ provider: 'claude', name: 'Claude Code' }, 240);
+            const wsRetried = store.retryWorkspaceAskTurn({
+              messageId: ws2.agentMessageId,
+              leadProvider: 'claude',
+              leadName: 'Claude Code',
+              now: 250,
+            });
+            expect(wsRetried.ok).toBe(dur.ask_retry_allowed!(true, true, true, true, true, false, false, false));
+            if (wsRetried.ok) expect(wsRetried.agentMessageId).not.toBe(ws2.agentMessageId);
+          }
+        }
+      } finally {
+        db.close();
+      }
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
     }
   });
 });

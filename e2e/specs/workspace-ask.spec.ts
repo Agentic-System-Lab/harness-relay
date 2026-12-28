@@ -315,15 +315,38 @@ test.describe('Ask the Lead Member (side follow-up panel, background execution, 
     await seedRichWorkspace(relay);
 
     const checkNoOverflow = async (label: string) => {
-      const overflow = await page.evaluate(() => ({
-        doc: document.documentElement.scrollWidth - document.documentElement.clientWidth,
-        panel: (() => {
-          const el = document.querySelector('.lead-ask-panel');
-          return el ? el.scrollWidth - el.clientWidth : 0;
-        })(),
-      }));
+      const overflow = await page.evaluate(() => {
+        const panel = document.querySelector<HTMLElement>('.lead-ask-panel');
+        const msgs = panel?.querySelector<HTMLElement>('.side-follow-up-messages');
+        const head = panel?.querySelector<HTMLElement>('.side-follow-up-head');
+        const titleName = head?.querySelector<HTMLElement>('.side-follow-up-identity .member-identity-name');
+        const titleStyle = titleName ? getComputedStyle(titleName) : null;
+        const headBtns = head
+          ? [...head.querySelectorAll<HTMLElement>('.side-follow-up-head-actions > button')].map((b) => b.getBoundingClientRect())
+          : [];
+        return {
+          doc: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+          panel: panel ? panel.scrollWidth - panel.clientWidth : 0,
+          messages: msgs ? msgs.scrollWidth - msgs.clientWidth : 0,
+          messagesOverflowX: msgs ? getComputedStyle(msgs).overflowX : 'hidden',
+          head: head ? head.scrollWidth - head.clientWidth : 0,
+          btnHeightDiff: headBtns.length ? Math.max(...headBtns.map((r) => r.height)) - Math.min(...headBtns.map((r) => r.height)) : 0,
+          titleDisplay: titleStyle?.display ?? '',
+          titleOverflowX: titleStyle?.overflowX ?? '',
+          titleTextOverflow: titleStyle?.textOverflow ?? '',
+          titleWhiteSpace: titleStyle?.whiteSpace ?? '',
+        };
+      });
       expect(overflow.doc, `${label} doc`).toBeLessThanOrEqual(1);
       expect(overflow.panel, `${label} panel`).toBeLessThanOrEqual(1);
+      expect(overflow.messages, `${label} messages`).toBeLessThanOrEqual(1);
+      expect(overflow.messagesOverflowX, `${label} messages overflow-x`).toBe('hidden');
+      expect(overflow.head, `${label} head`).toBeLessThanOrEqual(1);
+      expect(overflow.btnHeightDiff, `${label} header button height diff`).toBeLessThanOrEqual(1);
+      expect(overflow.titleDisplay, `${label} title display`).toBe('block');
+      expect(overflow.titleOverflowX, `${label} title overflow-x`).toBe('hidden');
+      expect(overflow.titleTextOverflow, `${label} title text-overflow`).toBe('ellipsis');
+      expect(overflow.titleWhiteSpace, `${label} title white-space`).toBe('nowrap');
     };
 
     for (const [lang, theme] of [
@@ -491,6 +514,50 @@ test.describe('Ask the Lead Member (side follow-up panel, background execution, 
       rmSync(folderRoot, { recursive: true, force: true });
     }
   });
+
+  test('auto-retries transient connection failures with live notices and allows one-click Retry after failure', async ({ page, relay }) => {
+    await seedRichWorkspace(relay);
+    await page.goto(relay.base);
+
+    await page.locator('.sidebar-actions .sidebar-action-lead').click();
+    const panel = page.locator('.lead-ask-panel');
+    await expect(panel).toBeVisible();
+    const input = panel.locator('.side-follow-up-composer textarea');
+
+    // 1. Transient connection failure auto-retries, renders a recovery notice, and finishes cleanly.
+    await input.fill('Check auto recovery e2e:askconn=once');
+    await panel.locator('button.primary.side-follow-up-send').click();
+    const firstAgent = panel.locator('.side-follow-up-msg.agent').first();
+    await expect(firstAgent.locator('.side-follow-up-notices .msg-notice')).toBeVisible({ timeout: TURN_MS });
+    await expect(firstAgent).toContainText('Workspace Overview', { timeout: TURN_MS });
+    await expect(firstAgent.locator('.side-follow-up-msg-foot')).toBeVisible({ timeout: TURN_MS });
+
+    // 2. Non-retryable error displays inline error + Retry button; clicking Retry re-runs and succeeds.
+    await input.fill('Break once e2e:askfail=once');
+    await panel.locator('button.primary.side-follow-up-send').click();
+    const secondAgent = panel.locator('.side-follow-up-msg.agent').nth(1);
+    await expect(secondAgent.locator('.msg-error')).toBeVisible({ timeout: TURN_MS });
+    const retryBtn = secondAgent.locator('.side-follow-up-retry-btn');
+    await expect(retryBtn).toBeVisible();
+
+    // Verify zero horizontal overflow at 320px while both notice and Retry button are visible.
+    await page.setViewportSize({ width: 320, height: 568 });
+    const overflow = await page.evaluate(() => {
+      const msgs = document.querySelector<HTMLElement>('.lead-ask-panel .side-follow-up-messages')!;
+      return {
+        doc: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+        messages: msgs.scrollWidth - msgs.clientWidth,
+      };
+    });
+    expect(overflow.doc).toBeLessThanOrEqual(1);
+    expect(overflow.messages).toBeLessThanOrEqual(1);
+
+    await retryBtn.click();
+    await expect(secondAgent).toContainText('Workspace Overview', { timeout: TURN_MS });
+    await expect(secondAgent.locator('.side-follow-up-msg-foot')).toBeVisible({ timeout: TURN_MS });
+    await expect(secondAgent.locator('.msg-error')).toHaveCount(0);
+    await expect(panel.locator('.side-follow-up-msg.user').nth(1)).toContainText('Break once');
+  });
 });
 
 test.describe('Ask the Lead Member — touch targets (mobile)', () => {
@@ -524,8 +591,42 @@ test.describe('Ask the Lead Member — touch targets (mobile)', () => {
     await expect(routeCard).toBeVisible({ timeout: TURN_MS });
     expect((await routeCard.boundingBox())!.height).toBeGreaterThanOrEqual(44);
 
-    const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
-    expect(overflow).toBeLessThanOrEqual(1);
+    const overflow = await page.evaluate(() => {
+      const panelEl = document.querySelector<HTMLElement>('.lead-ask-panel')!;
+      const msgs = panelEl.querySelector<HTMLElement>('.side-follow-up-messages')!;
+      const btns = [...panelEl.querySelectorAll<HTMLElement>('.side-follow-up-head-actions > button')].map((b) => {
+        const rect = b.getBoundingClientRect();
+        const after = getComputedStyle(b, '::after');
+        return {
+          height: rect.height,
+          width: rect.width,
+          afterHeight: parseFloat(after.height) || 0,
+        };
+      });
+      return {
+        doc: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+        messages: msgs.scrollWidth - msgs.clientWidth,
+        messagesOverflowX: getComputedStyle(msgs).overflowX,
+        btns,
+      };
+    });
+    expect(overflow.doc).toBeLessThanOrEqual(1);
+    expect(overflow.messages).toBeLessThanOrEqual(1);
+    expect(overflow.messagesOverflowX).toBe('hidden');
+    for (const b of overflow.btns) {
+      expect(b.height).toBeLessThanOrEqual(30);
+      expect(b.width).toBeGreaterThanOrEqual(44);
+      expect(b.afterHeight).toBeGreaterThanOrEqual(44);
+    }
+
+    // A failed follow-up shows a >= 44px touch Retry button that recovers on tap.
+    await panel.locator('.side-follow-up-composer textarea').fill('Mobile retry check e2e:askfail=once');
+    await panel.locator('.side-follow-up-send').click();
+    const retryBtn = panel.locator('.side-follow-up-retry-btn').first();
+    await expect(retryBtn).toBeVisible({ timeout: TURN_MS });
+    expect((await retryBtn.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+    await retryBtn.click();
+    await expect(panel.locator('.side-follow-up-msg.agent').nth(1)).toContainText('Workspace Overview', { timeout: TURN_MS });
 
     // Tapping a route card on mobile closes the full-screen overlay and navigates to the destination.
     await routeCard.click();

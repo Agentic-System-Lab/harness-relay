@@ -31,7 +31,7 @@ import { MemberAvatarButton, MemberIdentity } from './MemberAvatar';
 import { insertTranscript } from '../voice';
 import { CopyButton } from './CopyButton';
 import { DialogClose } from './DialogShell';
-import { CopyIcon, FolderIcon, FollowUpIcon, PaperclipIcon, PencilIcon, SpeakerIcon, StopSquareIcon } from './icons';
+import { CopyIcon, FolderIcon, FollowUpIcon, PaperclipIcon, PencilIcon, RetryIcon, SpeakerIcon, StopSquareIcon } from './icons';
 import { LogoSpinner } from './Logo';
 import { Markdown } from './Markdown';
 import { AttachmentPicker, AttachmentTray, readUploads, useMessageFiles, type PendingFile } from './MessageFiles';
@@ -135,13 +135,13 @@ export function SideFollowUpPanel({
     if (draft) el.style.height = `${Math.min(144, el.scrollHeight)}px`;
   }, [draft, canSend]);
 
-  // Keep the latest side follow-up answer visible as messages arrive or stream.
+  // Keep the latest side follow-up answer and recovery notices visible as they arrive or stream.
   const lastMsg = messages.at(-1);
   useEffect(() => {
     const el = listRef.current;
     if (!el) return;
     el.scrollTop = el.scrollHeight;
-  }, [messages.length, lastMsg?.text.length, lastMsg?.status]);
+  }, [messages.length, lastMsg?.text.length, lastMsg?.notices?.length, lastMsg?.status]);
 
   const busy = sending || resending || streaming;
   const canSubmit = (Boolean(draft.trim()) || files.length > 0) && !busy && canSend && connected;
@@ -220,6 +220,21 @@ export function SideFollowUpPanel({
     }
   };
 
+  const retryMessage = async (sideMessageId: string): Promise<void> => {
+    if (!thread || busy || sendingRef.current || resendingRef.current || !canSend || !connected) return;
+    resendingRef.current = true;
+    setResending(true);
+    setError('');
+    try {
+      await api.retrySideFollowUp(convId, thread.id, sideMessageId);
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      resendingRef.current = false;
+      setResending(false);
+    }
+  };
+
   const showInReply = () => {
     if (narrow) onClose();
     if (kind === 'selection' && thread) {
@@ -271,15 +286,13 @@ export function SideFollowUpPanel({
         <header className="side-follow-up-head">
           <div className="side-follow-up-identity">
             <MemberAvatarButton target={profileTarget} className="side-follow-up-avatar-btn" avatarClassName="side-follow-up-avatar" />
-            <div className="side-follow-up-titles">
-              <div className="side-follow-up-title-row">
-                <MemberIdentity target={profileTarget} at={!isLead} showAvatar={false} className="ellipsis side-followup-identity" />
-                <span className="provider-tag">{providerLabel(provider)}</span>
-              </div>
-              <span className="side-follow-up-privacy">{s.privateNote}</span>
-            </div>
+            <MemberIdentity target={profileTarget} at={!isLead} showAvatar={false} className="ellipsis side-followup-identity" />
           </div>
           <DialogClose onClick={onClose} />
+          <div className="side-follow-up-head-meta">
+            <span className="provider-tag">{providerLabel(provider)}</span>
+            <span className="side-follow-up-privacy">{s.privateNote}</span>
+          </div>
         </header>
 
         {showSwitcher && (
@@ -344,6 +357,15 @@ export function SideFollowUpPanel({
                 <SideUserMessage key={m.id} m={m} convId={convId} canEdit={canSend && connected && !busy} onResend={resend} />
               ) : (
                 <div key={m.id} className="side-follow-up-msg agent">
+                  {m.notices && m.notices.length > 0 && (
+                    <div className="side-follow-up-notices">
+                      {m.notices.map((notice, idx) => (
+                        <p key={`${m.id}:notice:${idx}`} className="warn-line small msg-notice" role="note">
+                          {notice}
+                        </p>
+                      ))}
+                    </div>
+                  )}
                   {m.text ? (
                     <Markdown text={m.text} mediaBase={thread ? api.sideFollowUpMediaBase(convId, thread.id, m.id) : undefined} />
                   ) : m.status === 'streaming' ? (
@@ -358,6 +380,19 @@ export function SideFollowUpPanel({
                   )}
                   {m.status === 'error' && <div className="msg-error">⚠ {m.error}</div>}
                   {m.status === 'aborted' && <p className="muted small">{s.stopped}</p>}
+                  {(m.status === 'error' || m.status === 'aborted') && !busy && canSend && connected && (
+                    <div className="side-follow-up-retry-row">
+                      <button
+                        type="button"
+                        className="ghost small-button side-follow-up-retry-btn"
+                        title={t.message.retryTitle}
+                        onClick={() => void retryMessage(m.id)}
+                      >
+                        <RetryIcon size={14} />
+                        <span>{t.message.retry}</span>
+                      </button>
+                    </div>
+                  )}
                   {m.status !== 'streaming' && (m.text || hasSideFollowUpMeta(m.meta)) && (
                     <div className="side-follow-up-msg-foot">
                       {m.text && (
