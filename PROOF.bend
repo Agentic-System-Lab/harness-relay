@@ -10917,14 +10917,38 @@ def Laws.repeat_failure_first_always_notifies(qe):
 def Laws.repeat_failure_same_silenced_when_quiet_on():
   {==}
 
-def Laws.agent_project_ledger_always_pending():
+def Laws.agent_project_ledger_pending_when_manual():
   {==}
 
-def Laws.lead_project_ledger_always_pending():
+def Laws.lead_project_ledger_pending_when_manual():
   {==}
 
-def Laws.user_project_ledger_immediately_active():
+def Laws.agent_project_ledger_active_when_auto():
   {==}
+
+def Laws.lead_project_ledger_active_when_auto():
+  {==}
+
+def Laws.user_project_ledger_immediately_active(manual_review):
+  {==}
+
+def Laws.ledger_auto_switch_promotes_pending():
+  {==}
+
+def Laws.ledger_auto_switch_preserves_active():
+  {==}
+
+def Laws.ledger_auto_switch_preserves_archived():
+  {==}
+
+def Laws.ledger_manual_switch_preserves_all_states(st):
+  match st:
+    case Feat.MemUiActive{}:
+      {==}
+    case Feat.MemUiPending{}:
+      {==}
+    case Feat.MemUiArchived{}:
+      {==}
 
 def Laws.admission_followup_never_bypasses_limit():
   {==}
@@ -12614,4 +12638,79 @@ def Laws.memory_ui_kind_none_excludes_fact():
   {==}
 
 def Laws.memory_ui_kind_fact_excludes_none():
+  {==}
+
+def Laws.ledger_ui_add_text_preserves_search(add, search, has_text):
+  match add search:
+    case Feat.LedgerUiAddDraft{_, _} Feat.LedgerUiSearchState{_, _}:
+      {==}
+
+def Laws.ledger_ui_add_category_preserves_search(add, search, cat):
+  match add search:
+    case Feat.LedgerUiAddDraft{_, _} Feat.LedgerUiSearchState{_, _}:
+      {==}
+
+def Laws.ledger_ui_clear_add_preserves_search(add, search):
+  match add search:
+    case Feat.LedgerUiAddDraft{_, _} Feat.LedgerUiSearchState{_, _}:
+      {==}
+
+def Laws.ledger_ui_clear_add_postcondition(at, ac, search):
+  match search:
+    case Feat.LedgerUiSearchState{_, _}:
+      {==}
+
+def Laws.ledger_ui_search_query_preserves_add(add, search, has_query):
+  match add search:
+    case Feat.LedgerUiAddDraft{_, _} Feat.LedgerUiSearchState{_, _}:
+      {==}
+
+def Laws.ledger_ui_search_category_preserves_add(add, search, cat):
+  match add search:
+    case Feat.LedgerUiAddDraft{_, _} Feat.LedgerUiSearchState{_, _}:
+      {==}
+
+def Laws.ledger_ui_reset_search_preserves_add(add, search):
+  match add search:
+    case Feat.LedgerUiAddDraft{_, _} Feat.LedgerUiSearchState{_, _}:
+      {==}
+
+def Laws.ledger_ui_reset_search_clears_all_filters(add, search):
+  match add search:
+    case Feat.LedgerUiAddDraft{_, _} Feat.LedgerUiSearchState{_, _}:
+      {==}
+
+def Laws.ledger_ui_category_all_matches_every_category(cat):
+  match cat:
+    case Feat.LedgerCatConstraint{}:
+      {==}
+    case Feat.LedgerCatDecision{}:
+      {==}
+    case Feat.LedgerCatOpenQuestion{}:
+      {==}
+    case Feat.LedgerCatCorrection{}:
+      {==}
+
+def Laws.ledger_ui_constraint_filter_excludes_decision():
+  {==}
+
+def Laws.ledger_ui_decision_filter_excludes_open_question():
+  {==}
+
+def Laws.ledger_ui_open_question_filter_excludes_correction():
+  {==}
+
+def Laws.ledger_ui_correction_filter_excludes_constraint():
+  {==}
+
+def Laws.ledger_ui_text_mismatch_excludes_entry(cat, cf):
+  {==}
+
+def Laws.ledger_ui_empty_kind_empty_when_unfiltered():
+  {==}
+
+def Laws.ledger_ui_empty_kind_no_match_on_query(cf):
+  {==}
+
+def Laws.ledger_ui_empty_kind_no_match_on_category_filter():
   {==}

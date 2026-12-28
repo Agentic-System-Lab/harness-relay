@@ -1589,15 +1589,16 @@ def alert_transition_silent(
         case False{}:
           alert_transition(running, False{}, new_reply, run_end)
 
-# Mirrors `projectLedgerNeedsReview()` in `src/shared/projectLedger.ts` (P1 B1 A6):
-# Agent and lead writes to the shared project working state ledger ALWAYS enter `pending`,
-# regardless of `memory.review`; only direct user writes are immediately `active`.
-def project_ledger_needs_review(actor: MemoryActor) -> Bool:
+# Mirrors `projectLedgerNeedsReview()` in `src/shared/projectLedger.ts` (P1 B1):
+# Direct user writes are ALWAYS immediately `active`.
+# Agent and lead writes wait as `pending` when project task review is `manual` (`manual_review = True`),
+# and become immediately `active` when project task review is `auto` (`manual_review = False`).
+def project_ledger_needs_review(actor: MemoryActor, manual_review: Bool) -> Bool:
   match actor:
     case MemActorUser{}:
       False{}
     case _:
-      True{}
+      manual_review
 
 # Mirrors `turnRecalledSources()` in `src/shared/memory.ts`:
 # Which long-term memory sources are disclosed on a member reply.
@@ -1947,6 +1948,112 @@ def memory_ui_empty_kind(
   kind: MemoryUiKindFilter,
 ) -> MemoryUiEmptyKind:
   memory_ui_empty_from_active(memory_ui_has_active_filter(has_query, scope, kind))
+
+# Mirrors `Store.approvePendingProjectLedger()` called by `Orchestrator.taskReviewChanged()`:
+# Switching a project to `auto` task review promotes ONLY `pending` ledger entries to `active`,
+# leaving `active` entries active and `archived` entries archived. Switching to `manual` changes no state.
+def project_ledger_state_on_auto_switch(
+  entry_state: MemoryUiNoteState,
+  switch_to_auto: Bool,
+) -> MemoryUiNoteState:
+  match entry_state switch_to_auto:
+    case MemUiPending{} True{}:
+      MemUiActive{}
+    case s _:
+      s
+
+# Mirrors `src/web/projectLedger.ts` (`ledgerPanelReducer`, `matchesLedgerCategory`,
+# `hasActiveLedgerFilters`, `ledgerEmptyKind`, `shownLedgerEntries`):
+# Strict separation between the Add-entry form and the Search & category filter controls, plus
+# exact category/text filtering and empty-state selection.
+type LedgerUiCategory is Data:
+  LedgerCatConstraint{}
+  LedgerCatDecision{}
+  LedgerCatOpenQuestion{}
+  LedgerCatCorrection{}
+
+type LedgerUiCategoryFilter is Data:
+  LedgerFilterAll{}
+  LedgerFilterConstraint{}
+  LedgerFilterDecision{}
+  LedgerFilterOpenQuestion{}
+  LedgerFilterCorrection{}
+
+type LedgerUiAddDraft is Data:
+  LedgerUiAddDraft{has_text: Bool, category: LedgerUiCategory}
+
+type LedgerUiSearchState is Data:
+  LedgerUiSearchState{has_query: Bool, category: LedgerUiCategoryFilter}
+
+type LedgerUiPanelState is Data:
+  LedgerUiPanelState{add: LedgerUiAddDraft, search: LedgerUiSearchState}
+
+type LedgerUiAction is Data:
+  LedgerActSetAddText{has_text: Bool}
+  LedgerActSetAddCategory{category: LedgerUiCategory}
+  LedgerActClearAddSubmit{}
+  LedgerActSetSearchQuery{has_query: Bool}
+  LedgerActSetSearchCategory{category: LedgerUiCategoryFilter}
+  LedgerActResetSearch{}
+
+def ledger_ui_panel_add(st: LedgerUiPanelState) -> LedgerUiAddDraft:
+  match st:
+    case LedgerUiPanelState{add, _}:
+      add
+
+def ledger_ui_panel_search(st: LedgerUiPanelState) -> LedgerUiSearchState:
+  match st:
+    case LedgerUiPanelState{_, search}:
+      search
+
+def ledger_ui_reduce(st: LedgerUiPanelState, act: LedgerUiAction) -> LedgerUiPanelState:
+  match st:
+    case LedgerUiPanelState{LedgerUiAddDraft{at, ac}, LedgerUiSearchState{sq, sc}}:
+      match act:
+        case LedgerActSetAddText{t}:
+          LedgerUiPanelState{LedgerUiAddDraft{t, ac}, LedgerUiSearchState{sq, sc}}
+        case LedgerActSetAddCategory{c}:
+          LedgerUiPanelState{LedgerUiAddDraft{at, c}, LedgerUiSearchState{sq, sc}}
+        case LedgerActClearAddSubmit{}:
+          LedgerUiPanelState{LedgerUiAddDraft{False{}, ac}, LedgerUiSearchState{sq, sc}}
+        case LedgerActSetSearchQuery{q}:
+          LedgerUiPanelState{LedgerUiAddDraft{at, ac}, LedgerUiSearchState{q, sc}}
+        case LedgerActSetSearchCategory{c}:
+          LedgerUiPanelState{LedgerUiAddDraft{at, ac}, LedgerUiSearchState{sq, c}}
+        case LedgerActResetSearch{}:
+          LedgerUiPanelState{LedgerUiAddDraft{at, ac}, LedgerUiSearchState{False{}, LedgerFilterAll{}}}
+
+def ledger_ui_matches_category(cat: LedgerUiCategory, filter: LedgerUiCategoryFilter) -> Bool:
+  match cat filter:
+    case _ LedgerFilterAll{}:
+      True{}
+    case LedgerCatConstraint{} LedgerFilterConstraint{}:
+      True{}
+    case LedgerCatDecision{} LedgerFilterDecision{}:
+      True{}
+    case LedgerCatOpenQuestion{} LedgerFilterOpenQuestion{}:
+      True{}
+    case LedgerCatCorrection{} LedgerFilterCorrection{}:
+      True{}
+    case _ _:
+      False{}
+
+def ledger_ui_entry_matches(
+  cat: LedgerUiCategory,
+  cat_filter: LedgerUiCategoryFilter,
+  text_ok: Bool,
+) -> Bool:
+  Bool.and(text_ok, ledger_ui_matches_category(cat, cat_filter))
+
+def ledger_ui_has_active_filter(has_query: Bool, cat_filter: LedgerUiCategoryFilter) -> Bool:
+  match has_query cat_filter:
+    case False{} LedgerFilterAll{}:
+      False{}
+    case _ _:
+      True{}
+
+def ledger_ui_empty_kind(has_query: Bool, cat_filter: LedgerUiCategoryFilter) -> MemoryUiEmptyKind:
+  memory_ui_empty_from_active(ledger_ui_has_active_filter(has_query, cat_filter))
 
 
 

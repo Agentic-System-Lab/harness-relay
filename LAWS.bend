@@ -8222,15 +8222,36 @@ law repeat_failure_first_always_notifies:
 law repeat_failure_same_silenced_when_quiet_on:
   {Auto.repeat_failure_notifies(True{}, True{}) == False{} : Bool}
 
-# P1 B1 (A6): Project working state ledger — agent & lead writes ALWAYS pending; user writes active.
-law agent_project_ledger_always_pending:
-  {Feat.project_ledger_needs_review(Feat.MemActorAgent{}) == True{} : Bool}
+# P1 B1: Project working state ledger — user writes always active; agent & lead writes pending under manual
+# task review and immediately active under auto task review ("Go on automatically when each task is done").
+law agent_project_ledger_pending_when_manual:
+  {Feat.project_ledger_needs_review(Feat.MemActorAgent{}, True{}) == True{} : Bool}
 
-law lead_project_ledger_always_pending:
-  {Feat.project_ledger_needs_review(Feat.MemActorLead{}) == True{} : Bool}
+law lead_project_ledger_pending_when_manual:
+  {Feat.project_ledger_needs_review(Feat.MemActorLead{}, True{}) == True{} : Bool}
+
+law agent_project_ledger_active_when_auto:
+  {Feat.project_ledger_needs_review(Feat.MemActorAgent{}, False{}) == False{} : Bool}
+
+law lead_project_ledger_active_when_auto:
+  {Feat.project_ledger_needs_review(Feat.MemActorLead{}, False{}) == False{} : Bool}
 
 law user_project_ledger_immediately_active:
-  {Feat.project_ledger_needs_review(Feat.MemActorUser{}) == False{} : Bool}
+  for manual_review: Bool
+  {Feat.project_ledger_needs_review(Feat.MemActorUser{}, manual_review) == False{} : Bool}
+
+law ledger_auto_switch_promotes_pending:
+  {Feat.project_ledger_state_on_auto_switch(Feat.MemUiPending{}, True{}) == Feat.MemUiActive{} : Feat.MemoryUiNoteState}
+
+law ledger_auto_switch_preserves_active:
+  {Feat.project_ledger_state_on_auto_switch(Feat.MemUiActive{}, True{}) == Feat.MemUiActive{} : Feat.MemoryUiNoteState}
+
+law ledger_auto_switch_preserves_archived:
+  {Feat.project_ledger_state_on_auto_switch(Feat.MemUiArchived{}, True{}) == Feat.MemUiArchived{} : Feat.MemoryUiNoteState}
+
+law ledger_manual_switch_preserves_all_states:
+  for st: Feat.MemoryUiNoteState
+  {Feat.project_ledger_state_on_auto_switch(st, False{}) == st : Feat.MemoryUiNoteState}
 
 # P2 B12: Single global run concurrency gate — NO follow-up bypass (N16) + human-wait seat yielding.
 law admission_followup_never_bypasses_limit:
@@ -9463,3 +9484,81 @@ law memory_ui_kind_none_excludes_fact:
 
 law memory_ui_kind_fact_excludes_none:
   {Feat.memory_ui_matches_kind(Feat.MemUiKindNone{}, Feat.MemFilterKindFact{}) == False{} : Bool}
+
+# Project working state ledger UI (src/web/projectLedger.ts): Add-entry vs. Search/filter isolation
+# and exact category/text filtering.
+law ledger_ui_add_text_preserves_search:
+  for add: Feat.LedgerUiAddDraft
+  for search: Feat.LedgerUiSearchState
+  for has_text: Bool
+  {Feat.ledger_ui_panel_search(Feat.ledger_ui_reduce(Feat.LedgerUiPanelState{add, search}, Feat.LedgerActSetAddText{has_text})) == search : Feat.LedgerUiSearchState}
+
+law ledger_ui_add_category_preserves_search:
+  for add: Feat.LedgerUiAddDraft
+  for search: Feat.LedgerUiSearchState
+  for cat: Feat.LedgerUiCategory
+  {Feat.ledger_ui_panel_search(Feat.ledger_ui_reduce(Feat.LedgerUiPanelState{add, search}, Feat.LedgerActSetAddCategory{cat})) == search : Feat.LedgerUiSearchState}
+
+law ledger_ui_clear_add_preserves_search:
+  for add: Feat.LedgerUiAddDraft
+  for search: Feat.LedgerUiSearchState
+  {Feat.ledger_ui_panel_search(Feat.ledger_ui_reduce(Feat.LedgerUiPanelState{add, search}, Feat.LedgerActClearAddSubmit{})) == search : Feat.LedgerUiSearchState}
+
+law ledger_ui_clear_add_postcondition:
+  for at: Bool
+  for ac: Feat.LedgerUiCategory
+  for search: Feat.LedgerUiSearchState
+  {Feat.ledger_ui_panel_add(Feat.ledger_ui_reduce(Feat.LedgerUiPanelState{Feat.LedgerUiAddDraft{at, ac}, search}, Feat.LedgerActClearAddSubmit{})) == Feat.LedgerUiAddDraft{False{}, ac} : Feat.LedgerUiAddDraft}
+
+law ledger_ui_search_query_preserves_add:
+  for add: Feat.LedgerUiAddDraft
+  for search: Feat.LedgerUiSearchState
+  for has_query: Bool
+  {Feat.ledger_ui_panel_add(Feat.ledger_ui_reduce(Feat.LedgerUiPanelState{add, search}, Feat.LedgerActSetSearchQuery{has_query})) == add : Feat.LedgerUiAddDraft}
+
+law ledger_ui_search_category_preserves_add:
+  for add: Feat.LedgerUiAddDraft
+  for search: Feat.LedgerUiSearchState
+  for cat: Feat.LedgerUiCategoryFilter
+  {Feat.ledger_ui_panel_add(Feat.ledger_ui_reduce(Feat.LedgerUiPanelState{add, search}, Feat.LedgerActSetSearchCategory{cat})) == add : Feat.LedgerUiAddDraft}
+
+law ledger_ui_reset_search_preserves_add:
+  for add: Feat.LedgerUiAddDraft
+  for search: Feat.LedgerUiSearchState
+  {Feat.ledger_ui_panel_add(Feat.ledger_ui_reduce(Feat.LedgerUiPanelState{add, search}, Feat.LedgerActResetSearch{})) == add : Feat.LedgerUiAddDraft}
+
+law ledger_ui_reset_search_clears_all_filters:
+  for add: Feat.LedgerUiAddDraft
+  for search: Feat.LedgerUiSearchState
+  {Feat.ledger_ui_panel_search(Feat.ledger_ui_reduce(Feat.LedgerUiPanelState{add, search}, Feat.LedgerActResetSearch{})) == Feat.LedgerUiSearchState{False{}, Feat.LedgerFilterAll{}} : Feat.LedgerUiSearchState}
+
+law ledger_ui_category_all_matches_every_category:
+  for cat: Feat.LedgerUiCategory
+  {Feat.ledger_ui_matches_category(cat, Feat.LedgerFilterAll{}) == True{} : Bool}
+
+law ledger_ui_constraint_filter_excludes_decision:
+  {Feat.ledger_ui_matches_category(Feat.LedgerCatDecision{}, Feat.LedgerFilterConstraint{}) == False{} : Bool}
+
+law ledger_ui_decision_filter_excludes_open_question:
+  {Feat.ledger_ui_matches_category(Feat.LedgerCatOpenQuestion{}, Feat.LedgerFilterDecision{}) == False{} : Bool}
+
+law ledger_ui_open_question_filter_excludes_correction:
+  {Feat.ledger_ui_matches_category(Feat.LedgerCatCorrection{}, Feat.LedgerFilterOpenQuestion{}) == False{} : Bool}
+
+law ledger_ui_correction_filter_excludes_constraint:
+  {Feat.ledger_ui_matches_category(Feat.LedgerCatConstraint{}, Feat.LedgerFilterCorrection{}) == False{} : Bool}
+
+law ledger_ui_text_mismatch_excludes_entry:
+  for cat: Feat.LedgerUiCategory
+  for cf: Feat.LedgerUiCategoryFilter
+  {Feat.ledger_ui_entry_matches(cat, cf, False{}) == False{} : Bool}
+
+law ledger_ui_empty_kind_empty_when_unfiltered:
+  {Feat.ledger_ui_empty_kind(False{}, Feat.LedgerFilterAll{}) == Feat.MemUiEmptyState{} : Feat.MemoryUiEmptyKind}
+
+law ledger_ui_empty_kind_no_match_on_query:
+  for cf: Feat.LedgerUiCategoryFilter
+  {Feat.ledger_ui_empty_kind(True{}, cf) == Feat.MemUiNoMatch{} : Feat.MemoryUiEmptyKind}
+
+law ledger_ui_empty_kind_no_match_on_category_filter:
+  {Feat.ledger_ui_empty_kind(False{}, Feat.LedgerFilterConstraint{}) == Feat.MemUiNoMatch{} : Feat.MemoryUiEmptyKind}

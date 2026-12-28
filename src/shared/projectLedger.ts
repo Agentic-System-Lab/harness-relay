@@ -1,22 +1,25 @@
 import { estimateTokens } from './memory';
-import { LEDGER_CATEGORIES, LEDGER_LIMITS, type LedgerCategory, type ProjectLedgerEntry } from './types';
+import { LEDGER_CATEGORIES, LEDGER_LIMITS, type LedgerCategory, type ProjectLedgerEntry, type TaskReview } from './types';
 
 /*
  * Project Working State Ledger (P1 B1):
  * - Structured 4-category shared state per project group (`constraint`, `decision`, `open_question`, `correction`).
- * - Strict governance invariant (A6): agent/lead writes ALWAYS enter `pending` regardless of `memory.review`,
- *   proved by a dedicated Bend law (`agent_project_ledger_always_pending`).
+ * - Governance invariant (mirrored in `bend/features.bend`): direct user writes are always immediately `active`;
+ *   agent/lead writes enter `pending` under `manual` task review and become immediately `active` under `auto`
+ *   ("Go on automatically when each task is done"), regardless of `memory.review`.
  * - Zero-model deterministic injection under a fixed token budget with GUARANTEED minimum token floors
  *   for BOTH `constraint` AND `open_question` (never dropping either category when another overflows).
  */
 
 /**
  * Governance gate for project working state ledger writes (mirrored in `bend/features.bend`).
- * Unlike project-scoped memory notes, agent/lead writes to the shared project ledger ALWAYS wait for
- * user approval (`pending`), regardless of the `memory.review` toggle. Only the user writes `active` directly.
+ * Direct user writes are always immediately `active`. Agent/lead writes wait for user approval (`pending`)
+ * when the project's task review mode is `manual`, and become immediately `active` when the project runs in
+ * `auto` task-review mode (`Go on automatically when each task is done`).
  */
-export function projectLedgerNeedsReview(actor: 'user' | 'agent' | 'lead'): boolean {
-  return actor !== 'user';
+export function projectLedgerNeedsReview(actor: 'user' | 'agent' | 'lead', taskReview: TaskReview = 'auto'): boolean {
+  if (actor === 'user') return false;
+  return taskReview === 'manual';
 }
 
 export interface LedgerOp {

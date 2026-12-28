@@ -2157,4 +2157,101 @@ describe('sharing a chat’s team worktree with its project', () => {
     expect(orchestrator.wakeThread(a.id)).toBe(false);
     expect(store.get(a.id)!.messages.some((m) => handBackOf(m) === 'task-reply-cycle')).toBe(true);
   });
+
+  it('activates agent <ledger> writes immediately under auto review (masking secrets and injecting into sibling threads), holds them pending under manual review, and promotes pending entries when switching manual -> auto', async () => {
+    // 1. Auto task review (default): agent ledger write becomes active immediately, masks secrets, and is injected into sibling turns.
+    const gAuto = taskGroup();
+    const a1 = conversation({ mode: 'relay', permission: 'read-only' });
+    const a2 = conversation({ mode: 'relay', permission: 'read-only' });
+    a1.title = 'Writer';
+    a2.title = 'Reader';
+    store.saveMeta(a1);
+    store.saveMeta(a2);
+    store.moveToGroup(a1.id, gAuto);
+    store.moveToGroup(a2.id, gAuto);
+
+    const leaked = ['sk', 'proj', 'A1b2C3d4E5f6G7h8I9j0K1l2M3n4'].join('-');
+    fake.reply = (_name, prompt) => {
+      if (prompt.includes('record constraint')) {
+        return `Recorded.\n<ledger category="constraint">Keep local bind only; never ship ${leaked}</ledger>`;
+      }
+      return 'Read it.';
+    };
+
+    await orchestrator.send(a1.id, '@Alice record constraint');
+    await finish(a1.id);
+
+    const autoEntries = store.projectLedger(gAuto);
+    expect(autoEntries).toHaveLength(1);
+    expect(autoEntries[0]?.state).toBe('active');
+    expect(autoEntries[0]?.category).toBe('constraint');
+    expect(autoEntries[0]?.text).not.toContain(leaked);
+    expect(autoEntries[0]?.text).toContain('[redacted]');
+    expect(orchestrator.attentionDigest({ kind: 'project', groupId: gAuto }).items.filter((i) => i.kind === 'ledger-review')).toHaveLength(
+      0,
+    );
+
+    calls.length = 0;
+    await orchestrator.send(a2.id, '@Alice check ledger');
+    await finish(a2.id);
+    expect(calls[0]?.prompt).toContain('<project_ledger>');
+    expect(calls[0]?.prompt).toContain('Keep local bind only');
+    expect(calls[0]?.prompt).not.toContain(leaked);
+
+    // 2. Manual task review: agent ledger write waits as pending (not injected into sibling turns yet) and surfaces ledger-review;
+    //    switching manual -> auto promotes pending entries BEFORE waking/starting sibling turns, while leaving archived entries archived.
+    const gManual = 'g_ledger_manual';
+    store.createGroup({ id: gManual, name: 'Manual Ledger' });
+    store.setTaskGroup(gManual, true, 'Review carefully', 50, { review: 'manual' });
+    const m1 = conversation({ mode: 'relay', permission: 'read-only' });
+    const m2 = conversation({ mode: 'relay', permission: 'read-only' });
+    m1.title = 'Proposer';
+    m2.title = 'Follower';
+    store.saveMeta(m1);
+    store.saveMeta(m2);
+    store.moveToGroup(m1.id, gManual);
+    store.moveToGroup(m2.id, gManual);
+
+    store.saveProjectLedgerEntry({
+      id: 'pl_manual_arch',
+      groupId: gManual,
+      category: 'correction',
+      text: 'Old archived note',
+      state: 'archived',
+      author: { kind: 'user' },
+      createdAt: 10,
+      updatedAt: 10,
+    });
+
+    fake.reply = (_name, prompt) => {
+      if (prompt.includes('propose db')) {
+        return 'Done.\n<ledger category="decision">Use SQLite WAL mode</ledger>\n<task-message to="Follower">Ready for Follower</task-message>';
+      }
+      return 'Follower saw ledger.';
+    };
+
+    await orchestrator.send(m1.id, '@Alice propose db');
+    await finish(m1.id);
+
+    expect(store.projectLedger(gManual)).toHaveLength(1);
+    expect(store.projectLedger(gManual)[0]?.state).toBe('pending');
+    expect(
+      orchestrator.attentionDigest({ kind: 'project', groupId: gManual }).items.filter((i) => i.kind === 'ledger-review'),
+    ).toHaveLength(1);
+
+    // Switch project manual -> auto: pending ledger entry activates BEFORE Follower is woken by the released message!
+    calls.length = 0;
+    store.setTaskGroup(gManual, true, 'Review carefully', 50, { review: 'auto' });
+    orchestrator.taskReviewChanged(gManual);
+    await finish(m2.id);
+
+    const allManual = store.projectLedger(gManual, true);
+    expect(allManual.find((e) => e.text === 'Use SQLite WAL mode')?.state).toBe('active');
+    expect(allManual.find((e) => e.id === 'pl_manual_arch')?.state).toBe('archived');
+    expect(
+      orchestrator.attentionDigest({ kind: 'project', groupId: gManual }).items.filter((i) => i.kind === 'ledger-review'),
+    ).toHaveLength(0);
+    // Follower's woken turn received the promoted ledger entry right away!
+    expect(calls.some((c) => c.prompt.includes('<project_ledger>') && c.prompt.includes('Use SQLite WAL mode'))).toBe(true);
+  });
 });

@@ -6,7 +6,7 @@
 
 它們如何運作、怎麼執行單一測試、怎麼撰寫新測試，見開發者說明的[端對端測試](../docs/developer-guide.zh-TW.md#端對端測試)。這一頁是情境清單：新增、修改或刪除端對端測試時，請在同一個 commit 裡一起修改這一頁與[英文版](README.md)（見 [AGENTS.md](../AGENTS.md) 的「Documentation」）。
 
-目前共有 78 個 spec 檔、946 個測試，在每個執行的瀏覽器中各跑一次（預設是 Chromium）。有些只在某些系統上執行，或只在 Harness Relay 自己的沙箱能運作的地方執行：見[平台與瀏覽器](#平台與瀏覽器)。
+目前共有 78 個 spec 檔、949 個測試，在每個執行的瀏覽器中各跑一次（預設是 Chromium）。有些只在某些系統上執行，或只在 Harness Relay 自己的沙箱能運作的地方執行：見[平台與瀏覽器](#平台與瀏覽器)。
 
 ## 執行
 
@@ -82,7 +82,7 @@ Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。�
 | [需要登入的 MCP 伺服器](#需要登入的-mcp-伺服器) | [`mcp-oauth.spec.ts`](specs/mcp-oauth.spec.ts) | 5 | [使用者說明 → 工具庫](../docs/user-guide.zh-TW.md#工具庫mcp-伺服器skill-與記憶)、[架構 → 自己登入的 MCP 伺服器](../docs/architecture.zh-TW.md#自己登入的-mcp-伺服器) |
 | [修改對話的歷史](#修改對話的歷史) | [`history.spec.ts`](specs/history.spec.ts) | 4 | [使用者說明 → 複製、編輯與重試](../docs/user-guide.zh-TW.md#複製編輯與重試)、[分支對話](../docs/user-guide.zh-TW.md#分支對話) |
 | [複製與分享](#複製與分享) | [`share.spec.ts`](specs/share.spec.ts) | 24 | [使用者說明 → 分享對話](../docs/user-guide.zh-TW.md#分享對話)、[架構 → 分享對話](../docs/architecture.zh-TW.md#分享對話) |
-| [專案](#專案) | [`task-groups.spec.ts`](specs/task-groups.spec.ts), [`project-goal.spec.ts`](specs/project-goal.spec.ts), [`project-adjustments.spec.ts`](specs/project-adjustments.spec.ts), [`task-review.spec.ts`](specs/task-review.spec.ts), [`project-discovery.spec.ts`](specs/project-discovery.spec.ts), [`project-ask.spec.ts`](specs/project-ask.spec.ts) | 70 | [使用者說明 → 專案](../docs/user-guide.zh-TW.md#專案)、[架構 → 專案](../docs/architecture.zh-TW.md#專案) |
+| [專案](#專案) | [`task-groups.spec.ts`](specs/task-groups.spec.ts), [`project-goal.spec.ts`](specs/project-goal.spec.ts), [`project-adjustments.spec.ts`](specs/project-adjustments.spec.ts), [`task-review.spec.ts`](specs/task-review.spec.ts), [`project-discovery.spec.ts`](specs/project-discovery.spec.ts), [`project-ask.spec.ts`](specs/project-ask.spec.ts) | 72 | [使用者說明 → 專案](../docs/user-guide.zh-TW.md#專案)、[架構 → 專案](../docs/architecture.zh-TW.md#專案) |
 | [側邊欄](#側邊欄) | [`sidebar.spec.ts`](specs/sidebar.spec.ts), [`workspace-ask.spec.ts`](specs/workspace-ask.spec.ts) | 24 | [使用者說明 → 群組](../docs/user-guide.zh-TW.md#群組)、[釘選的對話](../docs/user-guide.zh-TW.md#釘選的對話)、[搜尋](../docs/user-guide.zh-TW.md#搜尋)、[快速問首席成員](../docs/user-guide.zh-TW.md#快速問首席成員)、[在 GitHub 給 Harness Relay 一顆星星](../docs/user-guide.zh-TW.md#在-github-給-harness-relay-一顆星星) |
 | [首席 agent 在團隊之外的協助](#首席-agent-在團隊之外的協助) | [`lead-drafts.spec.ts`](specs/lead-drafts.spec.ts) | 8 | [使用者說明 → 範本](../docs/user-guide.zh-TW.md#範本)、[團隊檢查](../docs/user-guide.zh-TW.md#團隊檢查)、[自動任務](../docs/user-guide.zh-TW.md#自動任務)、[群組](../docs/user-guide.zh-TW.md#群組)、[架構 → 自動組隊](../docs/architecture.zh-TW.md#自動組隊) |
 | [自動任務](#自動任務) | [`schedule.spec.ts`](specs/schedule.spec.ts) | 13 | [使用者說明 → 自動任務](../docs/user-guide.zh-TW.md#自動任務)、[架構 → 排程](../docs/architecture.zh-TW.md#排程) |
@@ -108,7 +108,7 @@ Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。�
 | [通知與提示音](#通知與提示音) | [`notifications.spec.ts`](specs/notifications.spec.ts) | 10 | [使用者說明 → 通知與提示音](../docs/user-guide.zh-TW.md#通知與提示音)、[通知收件匣](../docs/user-guide.zh-TW.md#通知收件匣)、[架構 → 通知](../docs/architecture.zh-TW.md#通知) |
 | [環境變數設定的上限](#環境變數設定的上限) | [`limits.spec.ts`](specs/limits.spec.ts) | 6 | [開發者說明 → 環境變數](../docs/developer-guide.zh-TW.md#環境變數) |
 | [語言](#語言) | [`i18n.spec.ts`](specs/i18n.spec.ts) | 7 | [架構 → 語言](../docs/architecture.zh-TW.md#語言) |
-| [在手機上](#在手機上) | [`mobile.spec.ts`](specs/mobile.spec.ts) | 53 | [用手機連線](../docs/remote-access.zh-TW.md) |
+| [在手機上](#在手機上) | [`mobile.spec.ts`](specs/mobile.spec.ts) | 54 | [用手機連線](../docs/remote-access.zh-TW.md) |
 
 測試以英文介面執行，所以下面括號裡附上測試實際操作的英文標籤。
 
@@ -834,6 +834,8 @@ Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。�
 | [專案設定和對話的團隊設定一樣是抽屜，一起修改名稱、目標、權限、開始方式與審核](specs/task-review.spec.ts) | — | 頁首在日期旁顯示檔案權限、首席成員審閱與任務審核；**專案設定** 從側邊打開抽屜（不是置中的對話框），有一句說明，焦點在名稱，每一欄都以修改的影響作為說明（包含位於檔案權限下方的**團隊回答後，請首席成員審閱回覆**，以及一直都在的審核那一行）；打了名稱後按 Esc 會先問，按 **繼續編輯** 留著；沒有修改時「儲存」停用；審核改成自動往下進行時說明切換的後果（role=status）；儲存後頁首顯示新名稱、目標、權限、首席成員審閱與審核，焦點回到按鈕，專案有新的目標、權限、首席成員審閱，不再審核。 |
 | [啟用首席成員審閱的專案會審閱規劃出的任務並預勾新任務，關閉時不影響既有任務](specs/task-review.spec.ts) | Claude Code | 建立新專案時勾選**團隊回答後，請首席成員審閱回覆**並選擇規劃後直接開始，規劃出的任務會帶 `settings.leadReview: true` 並在團隊回覆後產生首席審閱卡片；點選**新任務**會在更多設定中預先勾選首席成員審閱；在**專案設定**取消勾選並儲存後，已開始的任務維持原審閱設定，之後的新任務則回到預設不勾選。同時驗證**轉成專案**對話框將該選項置於**檔案權限**下方、勾選後按 Esc 會詢問放棄、儲存 `leadReview: true`、改回一般群組再開啟時自動帶入 `keptLeadReview`，以及取消勾選後清除。 |
 | [展開過長的預定第一則訊息於左側內捲動且不擠壓頂端標題列，頂端返回連結可直回專案首頁](specs/task-review.spec.ts) | — | 開啟帶有 40 行預定第一則訊息的等待中專案任務，展開 `.held-opening-preview`，驗證 `.held-opening-preview p` 於區域內上下捲動（`scrollHeight > clientHeight`、`scrollTop > 0`），頂端 `.chat-head` 高度與位置絲毫不受擠壓且 1280px 與 390px 皆無橫向溢位，並驗證點擊 `.chat-project-back` 可直接回到 `#/task/<id>`。 |
+| [自動往下進行模式立即啟用成員寫入的專案工作狀態帳本，且從手動審核切回自動時一併啟用待確認條目](specs/task-review.spec.ts) | Claude Code | 在 `auto` 自動往下進行專案中，成員透過 `<ledger category="constraint">`（`e2e:ledger=constraint`）寫入的條目會立即轉為 `active`、不帶待確認標籤也不進入**待我處理**；在 `manual` 手動審核專案中，`<ledger category="decision">` 先進入 `pending` 並顯示於**待我處理**，於**專案設定**切回自動往下進行並儲存後立即生效並清空**待我處理**。 |
+| [專案工作狀態帳本支援搜尋、類型篩選、獨立新增草稿、固定高度捲動與多尺寸響應式排版](specs/task-review.spec.ts) | — | 建立涵蓋 4 種類型的 10 筆帳本條目，驗證 `.project-ledger-scroll` 在桌機固定上限 280px（手機 ≤ 240px）並可正常垂直捲動、桌機新增列垂直置中誤差 ≤ 1px、新增草稿與搜尋篩選彼此隔離，測試帶筆數的類型篩選膠囊、複合關鍵字與雙語中繼詞搜尋、Esc 清除、清除鍵還原焦點、無符合結果＋重設篩選，以及 1280px、768px、390px、320px 零橫向溢位。 |
 | [新專案選「先與首席成員對話釐清需求」會開啟唯讀釐清對話、整理無損規格並規劃任務](specs/project-discovery.spec.ts) | Claude Code | 建立新專案選**先與首席成員對話釐清需求，再規劃任務**（Clarify requirements with the lead member first）會直接開啟唯讀一對一需求釐清對話，不觸發 `task-review` 人工審核交還，省略單一首席成員多餘的追問切換列（`.follow-up-route`），在使用者尚未回答首席成員問題前維持停用**整理目標並規劃任務**（顯示先作答提示、`#/c/<id>/brief` 直達僅顯示先作答視窗、專案頁顯示導回作答的需求釐清橫幅，且專案設定鎖定直接規劃選項），於使用者回答後才開放，在 320px、390px 與 1280px 下需求釐清列與整理規格對話框皆無橫向捲動且窄螢幕按鈕高度 ≥ 44px；點**整理目標並規劃任務**（Finalize goal & plan tasks）預設以排版好的**預覽**方式呈現完整需求規格（支援一鍵**移除規格／復原**，以及附友善排版工具列的**編輯**模式），使用者確認儲存後回到專案頁顯示更新目標、點開即排版閱讀的**需求規格**膠囊（附**下載檔案**）、需求釐清標籤與首席成員規劃卡。 |
 | [規劃卡顯示關鍵假設與待釐清問題，並可一鍵轉進帶入上下文的釐清對話](specs/project-discovery.spec.ts) | Claude Code | 專案目標帶 `e2e:planquestions` 規劃後，規劃卡呈現**這次規劃的假設**（Key assumptions）、**建議先釐清的問題**（Worth clarifying first）與**改與首席成員對話釐清**（Clarify with the lead member）；點選後開啟唯讀釐清對話並自動帶入假設與待釐清問題。 |
 | [規格整理失敗時提供重新整理與改由自己填寫的降級流程](specs/project-discovery.spec.ts) | Claude Code | 整理規格失敗時（`e2e:brieffail`），對話框顯示錯誤與**重新整理**、**改由我自己填寫**按鈕；點選**改由我自己填寫**後可自行編輯並儲存專案目標與 `project-brief.md`。 |
@@ -1266,6 +1268,7 @@ Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。�
 | 自動任務給訊息的內容在手機與平板寬度展開、收合時，文字和箭頭都留在訊息右緣 | Claude Code | Webhook 送來一段長文字；在 320px、390px、412px、768px 與 1024px、中英文介面下，點**Webhook 傳來的內容**（What the webhook sent）展開和收合時，文字都貼著訊息右緣，箭頭緊鄰在旁，頁面不會左右捲動。 |
 | 含長標題、路徑、表格與程式碼區塊的專案調整建議在手機與平板寬度無橫向溢位 | Claude Code | 在觸控裝置的繁體中文與英文介面下，於 320px、390px、412px、768px 與 1024px 寬度確認展開的**專案調整建議**（含長連字號專案名稱、長路徑與網址、寬 Markdown 表格與長程式碼區塊）在頁面、區段、建議清單、細節與需求規格預覽框皆完全無橫向捲動，且每顆編輯鉛筆按鈕皆留在視窗範圍內並具 ≥ 44×44px 觸控目標。 |
 | 階層式專案進度在手機與平板觸控寬度下於中英文介面皆無橫向溢位 | — | 在觸控裝置的繁體中文與英文介面下，於 320px、390px、412px、768px 與 1024px 寬度確認含多任務與部分卡片的專案不會誤顯示 100%，且 `.project-progress`、標題列、分段進度條、任務狀態與 **看板卡片** 明細皆收束於視窗內無橫向溢位。 |
+| 專案工作狀態帳本卡片於手機與平板支援搜尋、類型篩選、固定高度捲動與 ≥ 44px 觸控目標 | — | 在觸控裝置的 8 筆帳本條目專案上，驗證 `.project-ledger-scroll` 固定上限 ≤ 240px 並可垂直捲動、關鍵字搜尋正常篩選，且所有互動控制項（新增類型選單／輸入框／按鈕、搜尋欄、清除鍵、重設鍵、類型篩選膠囊與條目按鈕）在 390px 與 320px 皆達 ≥ 44px 觸控高度且零橫向溢位。 |
 
 ## 各 CLI 一覽
 
