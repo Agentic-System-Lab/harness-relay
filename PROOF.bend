@@ -13154,3 +13154,98 @@ def Laws.office_zip_rejects_over_budget(encrypted, safe_path):
       {==}
     case False{} True{}:
       {==}
+
+# --- Sidebar pinning & drag-and-drop reordering -----------------------------
+
+def Laws.sidebar_repin_preserves_order():
+  {==}
+
+def Laws.sidebar_new_pin_goes_to_top():
+  {==}
+
+def Laws.sidebar_unpin_clears_pinned():
+  {==}
+
+def Laws.sidebar_unpin_unpinned_is_noop():
+  {==}
+
+def Laws.sidebar_reorder_rejects_out_of_scope(seen):
+  {==}
+
+def Laws.sidebar_reorder_rejects_duplicates(in_scope):
+  match in_scope:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.sidebar_move_across_groups_resets_sort_order():
+  {==}
+
+def Laws.sidebar_move_same_group_keeps_sort_order():
+  {==}
+
+def Laws.sidebar_single_item_never_steps(dir):
+  match dir:
+    case Feat.StepUp{}:
+      {==}
+    case Feat.StepDown{}:
+      {==}
+
+def Laws.sidebar_project_drag_never_drops_in_pinned(same, proj):
+  {==}
+
+def Laws.sidebar_project_drag_never_drops_in_groups(same, proj):
+  {==}
+
+def Laws.sidebar_project_drag_never_drops_in_chats(same, proj):
+  {==}
+
+def Laws.sidebar_project_drag_reorders_projects(same, proj):
+  {==}
+
+def Laws.sidebar_group_drag_never_drops_in_pinned(same, proj):
+  {==}
+
+def Laws.sidebar_group_drag_never_drops_in_projects(same, proj):
+  {==}
+
+def Laws.sidebar_group_drag_never_drops_in_chats(same, proj):
+  {==}
+
+def Laws.sidebar_group_drag_reorders_groups(same, proj):
+  {==}
+
+def Laws.sidebar_pinned_group_drag_reorders_pinned(same, proj):
+  {==}
+
+def Laws.sidebar_pinned_group_drag_never_drops_in_projects(same, proj):
+  {==}
+
+def Laws.sidebar_pinned_group_drag_never_drops_in_groups(same, proj):
+  {==}
+
+def Laws.sidebar_pinned_group_drag_never_drops_in_chats(same, proj):
+  {==}
+
+def Laws.sidebar_pinned_conv_reorders_in_pinned(same, proj):
+  {==}
+
+def Laws.sidebar_conv_never_drops_in_pinned(same, proj):
+  {==}
+
+def Laws.sidebar_conv_same_project_reorders_without_confirm(proj):
+  {==}
+
+def Laws.sidebar_conv_same_group_reorders_without_confirm(proj):
+  {==}
+
+def Laws.sidebar_conv_same_chats_reorders_without_confirm(proj):
+  {==}
+
+def Laws.sidebar_conv_cross_project_always_confirms():
+  {==}
+
+def Laws.sidebar_pinned_conv_cross_project_always_confirms():
+  {==}
+

@@ -6,6 +6,7 @@ import type {
   LedgerCategory,
   MemoryTidyPreview,
   MemoryTidyRunRecord,
+  PinnedItemRef,
   ProjectLedgerEntry,
   PublishedApp,
   PublishPlan,
@@ -616,6 +617,11 @@ export const api = {
   discardTaskOpening: (id: string) => request<{ ok: true }>('DELETE', `/api/conversations/${encodeURIComponent(id)}/task-opening`),
   /** Pin it to the top of the sidebar, or unpin it. */
   pinConversation: (id: string, pinned: boolean) => request<{ ok: true }>('PUT', `/api/conversations/${id}/pin`, { pinned }),
+  /** Reorder top-level conversation families within a single sidebar section (`groupId`, or `null` for Chats). */
+  reorderConversations: (groupId: string | null, ids: string[]) =>
+    request<{ ok: true }>('PUT', '/api/conversations/order', { groupId, ids }),
+  /** Reorder pinned items (conversations, groups, and projects together) in the Pinned section. */
+  reorderPinned: (items: PinnedItemRef[]) => request<{ ok: true }>('PUT', '/api/pinned/order', { items }),
   /** Set the conversation's schedule (it replaces the one there was). */
   saveSchedule: (id: string, b: ScheduleSubmission) =>
     writeSchedule(id, () => request<ConversationSchedule>('PUT', `/api/conversations/${id}/schedule`, b)),
@@ -659,6 +665,10 @@ export const api = {
   listGroups: () => request<ConversationGroup[]>('GET', '/api/groups'),
   createGroup: (name: string) => request<ConversationGroup>('POST', '/api/groups', { name }),
   renameGroup: (id: string, name: string) => request<ConversationGroup>('PATCH', `/api/groups/${id}`, { name }),
+  /** Pin a group or project to the top of the sidebar, or unpin it. */
+  pinGroup: (id: string, pinned: boolean) => request<{ ok: true }>('PUT', `/api/groups/${encodeURIComponent(id)}/pin`, { pinned }),
+  /** Reorder projects (`kind: 'project'`) or plain groups (`kind: 'group'`) in the sidebar. */
+  reorderGroups: (kind: 'project' | 'group', ids: string[]) => request<{ ok: true }>('PUT', '/api/groups/order', { kind, ids }),
   /** Its conversations go to the default group ("Other"); a task group's board goes with it. */
   /** `chats`: its chats deleted with it, else they go back to Chats. */
   deleteGroup: (id: string, chats = false) =>

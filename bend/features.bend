@@ -2242,3 +2242,129 @@ def office_zip_entry_allowed(encrypted: Bool, safe_path: Bool, within_budget: Bo
       False{}
     case False{}:
       Bool.and(safe_path, within_budget)
+
+# --- Sidebar pinning (conversations, groups, projects) & drag-and-drop reordering ---
+
+# Pin toggle effect (`sidebarPinEffect()` in `src/shared/sidebarOrder.ts`):
+# re-pinning an already pinned item is a no-op so its pinnedAt & pinPosition stay intact.
+type SidebarPinEffect is Data:
+  PinNoop{}
+  PinPrependTop{}
+  PinClear{}
+
+def sidebar_pin_effect(already_pinned: Bool, pin_on: Bool) -> SidebarPinEffect:
+  match already_pinned:
+    case True{}:
+      match pin_on:
+        case True{}:
+          PinNoop{}
+        case False{}:
+          PinClear{}
+    case False{}:
+      match pin_on:
+        case True{}:
+          PinPrependTop{}
+        case False{}:
+          PinNoop{}
+
+# Whether a requested id in a reorder payload is accepted into the in-place slot permutation
+# (`sidebarReorderAcceptsItem()` in `src/shared/sidebarOrder.ts`).
+def sidebar_reorder_accepts_item(in_target_scope: Bool, already_seen: Bool) -> Bool:
+  match in_target_scope:
+    case False{}:
+      False{}
+    case True{}:
+      Bool.not(already_seen)
+
+# Whether relocating a conversation resets its manual `sort_order` (`sidebarMoveResetsSortOrder()`).
+def sidebar_move_resets_sort_order(changed_group: Bool) -> Bool:
+  changed_group
+
+# Step direction for accessible touch/keyboard reordering (`sidebarCanStepMove()`).
+type SidebarStepDir is Data:
+  StepUp{}
+  StepDown{}
+
+def sidebar_can_step_move(has_prev: Bool, has_next: Bool, dir: SidebarStepDir) -> Bool:
+  match has_prev has_next dir:
+    case True{} _ StepUp{}:
+      True{}
+    case False{} _ StepUp{}:
+      False{}
+    case _ True{} StepDown{}:
+      True{}
+    case _ False{} StepDown{}:
+      False{}
+
+# Drag-and-drop scope isolation & project boundary gate (`sidebarDropAction()` in `src/shared/sidebarOrder.ts`).
+type SidebarDragKind is Data:
+  DragPinnedConv{}
+  DragPinnedGroup{}
+  DragProject{}
+  DragGroup{}
+  DragConv{}
+
+type SidebarDropZone is Data:
+  ZonePinned{}
+  ZoneProjects{}
+  ZoneGroups{}
+  ZoneChats{}
+
+type SidebarDropOutcome is Data:
+  DropIgnore{}
+  DropReorderPinned{}
+  DropReorderProjects{}
+  DropReorderGroups{}
+  DropReorderConvs{}
+  DropMoveGroup{}
+  DropConfirmProjectMove{}
+
+def sidebar_drop_action(drag: SidebarDragKind, zone: SidebarDropZone, same_section: Bool, involves_project: Bool) -> SidebarDropOutcome:
+  match drag:
+    case DragProject{}:
+      match zone:
+        case ZoneProjects{}:
+          DropReorderProjects{}
+        case _:
+          DropIgnore{}
+    case DragGroup{}:
+      match zone:
+        case ZoneGroups{}:
+          DropReorderGroups{}
+        case _:
+          DropIgnore{}
+    case DragPinnedGroup{}:
+      match zone:
+        case ZonePinned{}:
+          DropReorderPinned{}
+        case _:
+          DropIgnore{}
+    case DragPinnedConv{}:
+      match zone:
+        case ZonePinned{}:
+          DropReorderPinned{}
+        case _:
+          match same_section:
+            case True{}:
+              DropIgnore{}
+            case False{}:
+              match involves_project:
+                case True{}:
+                  DropConfirmProjectMove{}
+                case False{}:
+                  DropMoveGroup{}
+    case DragConv{}:
+      match zone:
+        case ZonePinned{}:
+          DropIgnore{}
+        case _:
+          match same_section:
+            case True{}:
+              DropReorderConvs{}
+            case False{}:
+              match involves_project:
+                case True{}:
+                  DropConfirmProjectMove{}
+                case False{}:
+                  DropMoveGroup{}
+

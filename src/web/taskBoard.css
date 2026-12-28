@@ -276,6 +276,28 @@ a.group-board {
   overflow-wrap: anywhere;
 }
 
+.page-title-row.task-title-row {
+  justify-content: flex-start;
+  align-items: center;
+  gap: 8px;
+}
+
+.task-pin {
+  flex: none;
+  color: var(--muted);
+}
+
+.task-pin.pinned {
+  color: var(--star-edge);
+}
+
+@media (hover: none), (pointer: coarse) {
+  .task-pin {
+    min-width: 44px;
+    min-height: 44px;
+  }
+}
+
 .project-dates,
 .project-dates > div,
 .project-status-counts,

@@ -3376,6 +3376,80 @@ describe('sidebar groups', () => {
     expect((await listed()).pinnedAt).toBeUndefined();
   });
 
+  it('pins projects and groups and reorders projects, groups, conversations, and pinned items via HTTP API', async () => {
+    const g1 = (await (await create('Design')).json()) as { id: string };
+    const g2 = (await (await create('Docs')).json()) as { id: string };
+    const p1 = (await (await create('Launch')).json()) as { id: string };
+    const p2 = (await (await create('Mobile')).json()) as { id: string };
+    expect((await app.request(`/api/groups/${p1.id}/task`, json('PUT', { task: true, goal: 'Ship 1' }))).status).toBe(200);
+    expect((await app.request(`/api/groups/${p2.id}/task`, json('PUT', { task: true, goal: 'Ship 2' }))).status).toBe(200);
+
+    const c1 = await createConversation();
+    const c2 = await createConversation();
+    const gc1 = await createConversation();
+    const gc2 = await createConversation();
+    expect((await app.request(`/api/conversations/${gc1.id}/group`, json('PUT', { groupId: g1.id }))).status).toBe(200);
+    expect((await app.request(`/api/conversations/${gc2.id}/group`, json('PUT', { groupId: g1.id }))).status).toBe(200);
+
+    // Pin group, project, and conversation; validate errors.
+    expect((await app.request(`/api/groups/${g1.id}/pin`, json('PUT', { pinned: 'yes' }))).status).toBe(400);
+    expect((await app.request('/api/groups/nope/pin', json('PUT', { pinned: true }))).status).toBe(404);
+    expect((await app.request(`/api/groups/${g1.id}/pin`, json('PUT', { pinned: true }))).status).toBe(200);
+    expect((await app.request(`/api/groups/${p1.id}/pin`, json('PUT', { pinned: true }))).status).toBe(200);
+    expect((await app.request(`/api/conversations/${c1.id}/pin`, json('PUT', { pinned: true }))).status).toBe(200);
+
+    // Reorder projects and plain groups separately.
+    expect((await app.request('/api/groups/order', json('PUT', { kind: 'bad', ids: [] }))).status).toBe(400);
+    expect((await app.request('/api/groups/order', json('PUT', { kind: 'project', ids: [p1.id, p2.id] }))).status).toBe(200);
+    expect((await app.request('/api/groups/order', json('PUT', { kind: 'group', ids: [g2.id, g1.id] }))).status).toBe(200);
+    const groupsAfter = (await (await get('/api/groups')).json()) as {
+      id: string;
+      task?: unknown;
+      pinnedAt?: number;
+      pinPosition?: number;
+    }[];
+    expect(groupsAfter.filter((g) => g.task).map((g) => g.id)).toEqual([p1.id, p2.id]);
+    expect(groupsAfter.filter((g) => !g.task).map((g) => g.id)).toEqual([g2.id, g1.id]);
+
+    // Reorder conversations in Chats and inside a group; validate errors.
+    expect((await app.request('/api/conversations/order', json('PUT', { groupId: 'nope', ids: [] }))).status).toBe(404);
+    expect((await app.request('/api/conversations/order', json('PUT', { groupId: 123, ids: [] }))).status).toBe(400);
+    expect((await app.request('/api/conversations/order', json('PUT', { groupId: null, ids: [c1.id, c2.id] }))).status).toBe(200);
+    expect((await app.request('/api/conversations/order', json('PUT', { groupId: g1.id, ids: [gc2.id, gc1.id] }))).status).toBe(200);
+    const convsAfter = (await (await get('/api/conversations')).json()) as ConversationSummary[];
+    expect(convsAfter.find((c) => c.id === c1.id)?.sortOrder).toBe(0);
+    expect(convsAfter.find((c) => c.id === c2.id)?.sortOrder).toBe(1);
+    expect(convsAfter.find((c) => c.id === gc2.id)?.sortOrder).toBe(0);
+    expect(convsAfter.find((c) => c.id === gc1.id)?.sortOrder).toBe(1);
+
+    // Reorder mixed pinned items; validate errors.
+    expect((await app.request('/api/pinned/order', json('PUT', { items: [{ kind: 'bad', id: 'x' }] }))).status).toBe(400);
+    expect(
+      (
+        await app.request(
+          '/api/pinned/order',
+          json('PUT', {
+            items: [
+              { kind: 'group', id: g1.id },
+              { kind: 'conversation', id: c1.id },
+              { kind: 'group', id: p1.id },
+            ],
+          }),
+        )
+      ).status,
+    ).toBe(200);
+    const gAfterPinOrder = (await (await get('/api/groups')).json()) as { id: string; pinPosition?: number }[];
+    const cAfterPinOrder = (await (await get('/api/conversations')).json()) as ConversationSummary[];
+    expect(gAfterPinOrder.find((g) => g.id === g1.id)?.pinPosition).toBe(0);
+    expect(cAfterPinOrder.find((c) => c.id === c1.id)?.pinPosition).toBe(1);
+    expect(gAfterPinOrder.find((g) => g.id === p1.id)?.pinPosition).toBe(2);
+
+    // Unpin group.
+    expect((await app.request(`/api/groups/${g1.id}/pin`, json('PUT', { pinned: false }))).status).toBe(200);
+    const gUnpinned = (await (await get('/api/groups')).json()) as { id: string; pinnedAt?: number }[];
+    expect(gUnpinned.find((g) => g.id === g1.id)?.pinnedAt).toBeUndefined();
+  });
+
   it('moves a branched conversation with its family, and lists where each was branched from', async () => {
     const original = await createConversation();
     const branch = await createConversation();

@@ -14,6 +14,15 @@ import { tmpdir } from 'node:os';
 import { basename, dirname, join, relative, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import {
+  applyReorder,
+  sidebarCanStepMove,
+  sidebarDropAction,
+  sidebarMoveResetsSortOrder,
+  sidebarPinEffect,
+  sidebarReorderAcceptsItem,
+} from '../src/shared/sidebarOrder';
+import type { SidebarDragKind, SidebarDropZone, SidebarStepDirection } from '../src/shared/types';
+import {
   classifyViewerLink,
   projectLedgerShareable,
   projectMessageShareable,
@@ -13429,6 +13438,92 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
           expect(pathOk).toBe(safePath);
           const tsOk = !encrypted && pathOk && withinBudget;
           expect(tsOk).toBe(Boolean(features.office_zip_entry_allowed!(encrypted, safePath, withinBudget)));
+        }
+      }
+    }
+  });
+
+  it('sidebar pinning and drag-and-drop reordering match Bend 2 model exhaustively', async () => {
+    const features = await load('features');
+    // 1. Pin effect parity (2^2 = 4 cases).
+    const pinEffectTag: Record<ReturnType<typeof sidebarPinEffect>, string> = {
+      noop: 'PinNoop',
+      'prepend-top': 'PinPrependTop',
+      clear: 'PinClear',
+    };
+    for (const alreadyPinned of [false, true]) {
+      for (const pinOn of [false, true]) {
+        const ts = sidebarPinEffect(alreadyPinned, pinOn);
+        const bend = features.sidebar_pin_effect!(alreadyPinned, pinOn) as { $: string };
+        expect(pinEffectTag[ts]).toBe(bend.$);
+      }
+    }
+
+    // 2. Reorder item admission gate parity (2^2 = 4 cases) + real applyReorder check.
+    for (const inScope of [false, true]) {
+      for (const seen of [false, true]) {
+        const ts = sidebarReorderAcceptsItem(inScope, seen);
+        const bend = Boolean(features.sidebar_reorder_accepts_item!(inScope, seen));
+        expect(ts).toBe(bend);
+      }
+    }
+    expect(applyReorder(['a', 'b'], ['outsider', 'b', 'b', 'a'])).toEqual(['b', 'a']);
+
+    // 3. Move across groups resets sort_order parity (2 cases).
+    for (const changedGroup of [false, true]) {
+      expect(sidebarMoveResetsSortOrder(changedGroup)).toBe(Boolean(features.sidebar_move_resets_sort_order!(changedGroup)));
+    }
+
+    // 4. Accessible step-move gate parity (2^2 * 2 = 8 cases).
+    const stepCases: Array<{ hasPrev: boolean; hasNext: boolean; index: number; length: number }> = [
+      { hasPrev: false, hasNext: false, index: 0, length: 1 },
+      { hasPrev: false, hasNext: true, index: 0, length: 2 },
+      { hasPrev: true, hasNext: false, index: 1, length: 2 },
+      { hasPrev: true, hasNext: true, index: 1, length: 3 },
+    ];
+    const dirBend: Record<SidebarStepDirection, { $: string }> = {
+      up: { $: 'StepUp' },
+      down: { $: 'StepDown' },
+    };
+    for (const sc of stepCases) {
+      for (const dir of ['up', 'down'] as const) {
+        const ts = sidebarCanStepMove(sc.index, sc.length, dir);
+        const bend = Boolean(features.sidebar_can_step_move!(sc.hasPrev, sc.hasNext, dirBend[dir]));
+        expect(ts).toBe(bend);
+      }
+    }
+
+    // 5. Exhaustive drag-and-drop scope isolation & project boundary gate (5 * 4 * 2 * 2 = 80 cases).
+    const drags: Array<{ ts: SidebarDragKind; bend: { $: string } }> = [
+      { ts: 'pinned-conv', bend: { $: 'DragPinnedConv' } },
+      { ts: 'pinned-group', bend: { $: 'DragPinnedGroup' } },
+      { ts: 'project', bend: { $: 'DragProject' } },
+      { ts: 'group', bend: { $: 'DragGroup' } },
+      { ts: 'conversation', bend: { $: 'DragConv' } },
+    ];
+    const zones: Array<{ ts: SidebarDropZone; bend: { $: string } }> = [
+      { ts: 'pinned', bend: { $: 'ZonePinned' } },
+      { ts: 'projects', bend: { $: 'ZoneProjects' } },
+      { ts: 'groups', bend: { $: 'ZoneGroups' } },
+      { ts: 'chats', bend: { $: 'ZoneChats' } },
+    ];
+    const outcomeTag: Record<ReturnType<typeof sidebarDropAction>, string> = {
+      ignore: 'DropIgnore',
+      'reorder-pinned': 'DropReorderPinned',
+      'reorder-projects': 'DropReorderProjects',
+      'reorder-groups': 'DropReorderGroups',
+      'reorder-conversations': 'DropReorderConvs',
+      'move-group': 'DropMoveGroup',
+      'confirm-project-move': 'DropConfirmProjectMove',
+    };
+    for (const d of drags) {
+      for (const z of zones) {
+        for (const sameSection of [false, true]) {
+          for (const involvesProject of [false, true]) {
+            const ts = sidebarDropAction(d.ts, z.ts, sameSection, involvesProject);
+            const bend = features.sidebar_drop_action!(d.bend, z.bend, sameSection, involvesProject) as { $: string };
+            expect(outcomeTag[ts], `${d.ts} -> ${z.ts} same=${sameSection} proj=${involvesProject}`).toBe(bend.$);
+          }
         }
       }
     }

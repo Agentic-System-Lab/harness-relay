@@ -751,6 +751,7 @@ p {
 /* Groups ----------------------------------------------------------------------------- */
 
 .conv-group {
+  position: relative;
   border-radius: 10px;
   padding-bottom: 4px;
   transition:
@@ -768,6 +769,11 @@ p {
   align-items: center;
   gap: 2px;
   padding-right: 4px;
+  border-radius: 8px;
+}
+
+.group-head:hover {
+  background: var(--surface-2);
 }
 
 /* The sidebar's sections (design 8.4): Pinned, Projects, Groups, Chats, each a small muted title, always there
@@ -841,6 +847,17 @@ p {
   color: var(--info);
 }
 
+.pinned-group-folder {
+  display: inline-grid;
+  place-items: center;
+  flex-shrink: 0;
+  color: var(--muted);
+}
+
+.pinned-group-children {
+  margin-left: 16px;
+}
+
 .group-count,
 .group-none,
 .group-drop-hint {
@@ -886,7 +903,8 @@ p {
 
 .group-head:hover .group-more,
 .group-head:focus-within .group-more,
-.conv-group.menu-open .group-more {
+.conv-group.menu-open .group-more,
+.pinned-group-node.menu-open .group-more {
   position: static;
   opacity: 1;
   pointer-events: auto;
@@ -941,8 +959,40 @@ p {
   color: var(--danger);
 }
 
-.conv-item.dragging {
+.conv-node {
+  position: relative;
+}
+
+.conv-item.dragging,
+.conv-group.dragging,
+.pinned-group-node.dragging {
   opacity: 0.45;
+}
+
+/* Crisp insertion indicator line when dragging to reorder projects, groups, chats, or pinned items. */
+.conv-node.drop-before::before,
+.conv-group.drop-before::before,
+.conv-node.drop-after::after,
+.conv-group.drop-after::after {
+  content: '';
+  position: absolute;
+  left: 4px;
+  right: 4px;
+  height: 2px;
+  border-radius: 2px;
+  background: var(--info);
+  pointer-events: none;
+  z-index: 3;
+}
+
+.conv-node.drop-before::before,
+.conv-group.drop-before::before {
+  top: -1px;
+}
+
+.conv-node.drop-after::after,
+.conv-group.drop-after::after {
+  bottom: -1px;
 }
 
 /* Branched conversations: each under the one it came from, with a line down their side. Deeper than
@@ -1034,19 +1084,25 @@ p {
 
 .conv-item:hover .conv-pin,
 .conv-item:focus-within .conv-pin,
-.conv-item.pinned .conv-pin {
+.conv-item.pinned .conv-pin,
+.group-head:hover .conv-pin,
+.group-head:focus-within .conv-pin,
+.group-head.pinned .conv-pin {
   opacity: 1;
   pointer-events: auto;
 }
 
 /* Pinned: upright (PinIcon's `upright`) and yellow, the star's colours, with the same deeper edge
    that shows on light and dark alike. */
-.conv-item.pinned .conv-pin {
+.conv-item.pinned .conv-pin,
+.group-head.pinned .conv-pin {
   color: var(--star-edge);
 }
 
 .conv-item.pinned .conv-pin svg,
-.head-button.pinned svg {
+.group-head.pinned .conv-pin svg,
+.head-button.pinned svg,
+.task-pin.pinned svg {
   fill: var(--star);
   stroke: var(--star-edge);
 }

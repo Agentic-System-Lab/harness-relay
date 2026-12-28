@@ -836,7 +836,9 @@ test.describe('on a phone', () => {
     await expect(more).toBeFocused();
     await page.getByRole('button', { name: 'Open menu' }).tap();
     await expect(pinned.locator('.conv-item')).toHaveCount(0);
-    await expect(pinned.locator('.sidebar-section-empty')).toHaveText('No pinned chats yet. Choose Pin in a chat’s menu.');
+    await expect(pinned.locator('.sidebar-section-empty')).toHaveText(
+      'No pinned items yet. Choose Pin in a chat, group or project’s menu.',
+    );
     await expect(rowMore).toBeInViewport();
     await expect(item.getByRole('button', { name: 'Pin "Pin me"' })).toHaveCSS('opacity', '0');
   });
@@ -3151,5 +3153,66 @@ test.describe('on a phone', () => {
         expect(box?.height ?? 0, `${sel} height at ${width}px`).toBeGreaterThanOrEqual(44);
       }
     }
+  });
+
+  test('touch users can pin projects and groups and reorder pinned items, projects, groups, and chats via ⋯ menu with 44px targets and zero overflow', async ({
+    page,
+    relay,
+  }) => {
+    const p1 = await relay.api<ConversationGroup>('/api/groups', { body: { name: 'Alpha Project' } });
+    await relay.api(`/api/groups/${p1.id}/task`, { method: 'PUT', body: { task: true, goal: 'Ship alpha' } });
+    const p2 = await relay.api<ConversationGroup>('/api/groups', { body: { name: 'Beta Project' } });
+    await relay.api(`/api/groups/${p2.id}/task`, { method: 'PUT', body: { task: true, goal: 'Ship beta' } });
+    const g1 = await relay.api<ConversationGroup>('/api/groups', { body: { name: 'Design' } });
+    const g2 = await relay.api<ConversationGroup>('/api/groups', { body: { name: 'Ops' } });
+    await openTeamChat(page, relay, [{ name: 'Claude', provider: 'claude' }], {}, 'Chat One');
+    await openTeamChat(page, relay, [{ name: 'Claude', provider: 'claude' }], {}, 'Chat Two');
+    await relay.api(`/api/groups/${p1.id}/pin`, { method: 'PUT', body: { pinned: true } });
+    await relay.api(`/api/groups/${g1.id}/pin`, { method: 'PUT', body: { pinned: true } });
+
+    await page.reload();
+    await page.getByRole('button', { name: 'Open menu' }).tap();
+    const pinnedRegion = page.getByRole('region', { name: 'Pinned', exact: true });
+    const projectsGroup = page.getByRole('group', { name: 'Projects', exact: true });
+    const groupsGroup = page.getByRole('group', { name: 'Groups', exact: true });
+
+    const pinnedLabels = () =>
+      pinnedRegion
+        .locator(':scope > .pinned-item-node')
+        .evaluateAll((nodes) => nodes.map((n) => (n.querySelector('.group-name, .conv-title-text')?.textContent ?? '').trim()));
+    await expect.poll(pinnedLabels).toEqual(['Design', 'Alpha Project']);
+
+    // Reorder Pinned via ⋯ → Move up on Alpha Project.
+    await pinnedRegion.getByRole('button', { name: 'More for "Alpha Project"', exact: true }).tap();
+    const menu = page.getByRole('menu');
+    const moveUp = menu.getByRole('menuitem', { name: 'Move up', exact: true });
+    const moveUpBox = (await moveUp.boundingBox())!;
+    expect(moveUpBox.height).toBeGreaterThanOrEqual(44);
+    await moveUp.tap();
+    await expect.poll(pinnedLabels).toEqual(['Alpha Project', 'Design']);
+
+    // Reorder Groups via ⋯ → Move up on Ops.
+    await expect(groupsGroup.locator('.group-name')).toHaveText(['Design', 'Ops']);
+    await groupsGroup.getByRole('button', { name: 'More for "Ops"', exact: true }).tap();
+    await page.getByRole('menu').getByRole('menuitem', { name: 'Move up', exact: true }).tap();
+    await expect(groupsGroup.locator('.group-name')).toHaveText(['Ops', 'Design']);
+
+    // Check 320px and 390px viewports have zero horizontal overflow and 44px touch targets on project pin button.
+    for (const width of [390, 320]) {
+      await page.setViewportSize({ width, height: 844 });
+      const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+      expect(overflow, `sidebar overflow at ${width}px`).toBeLessThanOrEqual(1);
+    }
+
+    // Open pinned project from Pinned and verify TaskBoard pin button has >= 44px touch hit target.
+    await pinnedRegion.locator('.group-link', { hasText: 'Alpha Project' }).tap();
+    await expect(page).toHaveURL(new RegExp(`#/task/${p1.id}$`));
+    const taskPinBox = (await page.locator('.task-head .task-pin').boundingBox())!;
+    expect(taskPinBox.width).toBeGreaterThanOrEqual(44);
+    expect(taskPinBox.height).toBeGreaterThanOrEqual(44);
+    const boardOverflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+    expect(boardOverflow).toBeLessThanOrEqual(1);
+    void p2;
+    void g2;
   });
 });

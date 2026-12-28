@@ -83,7 +83,7 @@ Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。�
 | [修改對話的歷史](#修改對話的歷史) | [`history.spec.ts`](specs/history.spec.ts) | 4 | [使用者說明 → 複製、編輯與重試](../docs/user-guide.zh-TW.md#複製編輯與重試)、[分支對話](../docs/user-guide.zh-TW.md#分支對話) |
 | [複製與分享](#複製與分享) | [`share.spec.ts`](specs/share.spec.ts) | 24 | [使用者說明 → 分享對話](../docs/user-guide.zh-TW.md#分享對話)、[架構 → 分享對話](../docs/architecture.zh-TW.md#分享對話) |
 | [專案](#專案) | [`task-groups.spec.ts`](specs/task-groups.spec.ts), [`project-goal.spec.ts`](specs/project-goal.spec.ts), [`project-adjustments.spec.ts`](specs/project-adjustments.spec.ts), [`task-review.spec.ts`](specs/task-review.spec.ts), [`project-discovery.spec.ts`](specs/project-discovery.spec.ts), [`project-ask.spec.ts`](specs/project-ask.spec.ts), [`project-share.spec.ts`](specs/project-share.spec.ts) | 77 | [使用者說明 → 專案](../docs/user-guide.zh-TW.md#專案)、[架構 → 專案](../docs/architecture.zh-TW.md#專案) |
-| [側邊欄](#側邊欄) | [`sidebar.spec.ts`](specs/sidebar.spec.ts), [`workspace-ask.spec.ts`](specs/workspace-ask.spec.ts) | 24 | [使用者說明 → 群組](../docs/user-guide.zh-TW.md#群組)、[釘選的對話](../docs/user-guide.zh-TW.md#釘選的對話)、[搜尋](../docs/user-guide.zh-TW.md#搜尋)、[快速問首席成員](../docs/user-guide.zh-TW.md#快速問首席成員)、[在 GitHub 給 Harness Relay 一顆星星](../docs/user-guide.zh-TW.md#在-github-給-harness-relay-一顆星星) |
+| [側邊欄](#側邊欄) | [`sidebar.spec.ts`](specs/sidebar.spec.ts), [`workspace-ask.spec.ts`](specs/workspace-ask.spec.ts) | 25 | [使用者說明 → 群組](../docs/user-guide.zh-TW.md#群組)、[釘選的對話](../docs/user-guide.zh-TW.md#釘選的對話)、[搜尋](../docs/user-guide.zh-TW.md#搜尋)、[快速問首席成員](../docs/user-guide.zh-TW.md#快速問首席成員)、[在 GitHub 給 Harness Relay 一顆星星](../docs/user-guide.zh-TW.md#在-github-給-harness-relay-一顆星星) |
 | [首席 agent 在團隊之外的協助](#首席-agent-在團隊之外的協助) | [`lead-drafts.spec.ts`](specs/lead-drafts.spec.ts) | 8 | [使用者說明 → 範本](../docs/user-guide.zh-TW.md#範本)、[團隊檢查](../docs/user-guide.zh-TW.md#團隊檢查)、[自動任務](../docs/user-guide.zh-TW.md#自動任務)、[群組](../docs/user-guide.zh-TW.md#群組)、[架構 → 自動組隊](../docs/architecture.zh-TW.md#自動組隊) |
 | [自動任務](#自動任務) | [`schedule.spec.ts`](specs/schedule.spec.ts) | 13 | [使用者說明 → 自動任務](../docs/user-guide.zh-TW.md#自動任務)、[架構 → 排程](../docs/architecture.zh-TW.md#排程) |
 | [設定](#設定) | [`settings.spec.ts`](specs/settings.spec.ts) | 28 | [使用者說明 → 登入](../docs/user-guide.zh-TW.md#登入)、[實驗室](../docs/user-guide.zh-TW.md#實驗室)、[首席 agent](../docs/user-guide.zh-TW.md#首席成員)、[開源 agent → 模型來源](../docs/open-agents.zh-TW.md#模型來源) |
@@ -108,7 +108,7 @@ Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。�
 | [通知與提示音](#通知與提示音) | [`notifications.spec.ts`](specs/notifications.spec.ts) | 10 | [使用者說明 → 通知與提示音](../docs/user-guide.zh-TW.md#通知與提示音)、[通知收件匣](../docs/user-guide.zh-TW.md#通知收件匣)、[架構 → 通知](../docs/architecture.zh-TW.md#通知) |
 | [環境變數設定的上限](#環境變數設定的上限) | [`limits.spec.ts`](specs/limits.spec.ts) | 6 | [開發者說明 → 環境變數](../docs/developer-guide.zh-TW.md#環境變數) |
 | [語言](#語言) | [`i18n.spec.ts`](specs/i18n.spec.ts) | 7 | [架構 → 語言](../docs/architecture.zh-TW.md#語言) |
-| [在手機上](#在手機上) | [`mobile.spec.ts`](specs/mobile.spec.ts) | 55 | [用手機連線](../docs/remote-access.zh-TW.md) |
+| [在手機上](#在手機上) | [`mobile.spec.ts`](specs/mobile.spec.ts) | 56 | [用手機連線](../docs/remote-access.zh-TW.md) |
 
 測試以英文介面執行，所以下面括號裡附上測試實際操作的英文標籤。
 
@@ -194,7 +194,7 @@ Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。�
 | 列出內建範本，打開其中一個可看到成員 | — | 「三方辯論」（Three-way debate）標為內建，對話框直接打開在摘要（**Confirm this team**），那一句話寫出 Proposer、Pragmatist 與 Skeptic。 |
 | 新範本只放這裡已安裝 CLI 的成員，在各 CLI 狀態還沒到時打開也一樣，狀態到之前選的範例也會把角色給它們 | — | 重新載入後擋住 `/api/providers`，**＋ 新增範本**打開在 **What should this team do together?**；按 **Next** 後沒有成員；狀態到了之後，Claude Code、Codex 與 Grok（測試伺服器的）各一列，關閉時不會詢問。再擋一次，先選一個範例（它的兩個角色），按 **Next** 沒有成員；狀態到了之後，Claude Code 與 Codex 依序帶著範例的角色（以前團隊會一直是空的：選了範例算是改過，狀態的成員就不再替換；在狀態來得晚的 Windows 上看到）。 |
 | 範本裡用了這裡沒安裝的 CLI 的成員改用已安裝的，會說明，也能照這樣儲存 | — | 沒有安裝 Grok 時：新範本第二步只有 Claude Code 與 Codex；「三方辯論」打開在摘要，第二步裡 Skeptic 改用 Claude Code（另外兩個 CLI 都已用到），對話框列出 Skeptic 被改過，雖然沒有其他修改，**另存成我的範本**（Save as my template）也可以按。 |
-| 範本的成員一列一位：上移、下移（或 Alt + 方向鍵）調整順序，加入成員列出每個程式 | — | 內建接力範本的第二步（摘要上的 **Change**）列出 @Architect、@Builder、@Reviewer：第一位不能上移，最後一位不能下移；**Move down @Architect** 把它移到第二，焦點留在那個按鈕上，Alt + ↑ 再移回去。**Detailed settings @Builder** 打開它的名稱；**＋ Add a member** 列出十一個 CLI，加入一位 Codex 的成員，它的設定隨即打開；再把 @Architect 往下移一次，摘要依列的順序寫出四位成員，@Architect 排第二，**另存成我的範本**可以按。 |
+| 範本的成員一列一位：上移、下移（或 Alt + 方向鍵）調整順序，加入成員列出每個程式 | — | 內建接力範本的第二步（摘要上的 **Change**）列出 @Architect、@Builder、@Reviewer：第一位不能上移，最後一位不能下移；**Move down @Architect** 把它移到第二，焦點留在那個按鈕上，Alt + ↑ 再移回去。**Detailed settings @Builder** 打開它的名稱；**＋ Add a member** 列出十一個 CLI，加入一位 Codex 的成員，它的設定隨即打開；再把 @Architect 下移一次，摘要依列的順序寫出四位成員，@Architect 排第二，**另存成我的範本**可以按。 |
 | 有修改就關閉的範本會留成草稿，範本庫提供繼續填寫或放棄 | — | 在**設定 → 團隊 → ＋ 新增範本**按 **Write, then check**，會填好說明，並把職責交給兩位成員，它們的列上看得到；摘要寫著 *First @Claude (Write a first draft), then @Codex (Check the content and the details).* 命名為「Draft pair」後按 Esc 關閉，不會詢問：**團隊範本**顯示 **1 unfinished draft**，卡片寫出名稱和第 3 步；**Continue** 帶回名稱。打開另一個範本會先問 *Discard this unfinished draft? It cannot be undone.*：拒絕時什麼都不會打開，草稿還在。繼續並按 **Create** 建立後，「Draft pair」成為範本，草稿也消失。 |
 | 首席 agent 直接使用範本 | Claude Code、Codex、Grok | 卡片寫著使用「三方辯論」；兩輪中每位成員先以自己的 CLI 回答，再 PASS（共六則回答）。 |
 | 把首席 agent 設計的團隊存成範本 | Claude Code、Grok | **存成範本**（Save as template）預設帶入團隊的名稱，卡片顯示已儲存，**設定 → 團隊**也出現這個範本。 |
@@ -1276,6 +1276,7 @@ Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。�
 | 階層式專案進度在手機與平板觸控寬度下於中英文介面皆無橫向溢位 | — | 在觸控裝置的繁體中文與英文介面下，於 320px、390px、412px、768px 與 1024px 寬度確認含多任務與部分卡片的專案不會誤顯示 100%，且 `.project-progress`、標題列、分段進度條、任務狀態與 **看板卡片** 明細皆收束於視窗內無橫向溢位。 |
 | 專案工作狀態帳本卡片於手機與平板支援搜尋、類型篩選、固定高度捲動與 ≥ 44px 觸控目標 | — | 在觸控裝置的 8 筆帳本條目專案上，驗證 `.project-ledger-scroll` 固定上限 ≤ 240px 並可垂直捲動、關鍵字搜尋正常篩選，且所有互動控制項（新增類型選單／輸入框／按鈕、搜尋欄、清除鍵、重設鍵、類型篩選膠囊與條目按鈕）在 390px 與 320px 皆達 ≥ 44px 觸控高度且零橫向溢位。 |
 | Office 與 Apple iWork 預覽於手機與平板寬度自動將寬表格卡片化、顯示原廠差異提示、維持 ≥ 44px 觸控目標且零橫向溢位 | Claude Code | 在觸控裝置的英文與繁體中文介面下，於 390px、320px 與 768px 寬度於「檔案」開啟 `.docx`、`.xlsx`、`.pptx` 與 `.pages`：確認顯示明確的 `.office-notice` 差異說明、驗證文件內寬表格自動卡片化（`table.stacked` 並帶 `data-label` 欄名）、試算表分頁鈕高度 ≥ 44px 且可正常切換，且頁面、對話框與預覽容器皆零橫向溢位。 |
+| 觸控裝置可釘選專案與群組，並透過 ⋯ 選單以 ≥ 44px 目標與零溢位調整已釘選、專案、群組與對話排序 | — | 於 Pixel 7 觸控裝置（與 320×568 窄螢幕）從專案頁首釘選專案（驗證 `.task-pin` 達 ≥ 44×44px）、從側邊欄 `⋯` 釘選群組與對話，透過 `⋯ → 上移／下移`（驗證選單列高 ≥ 44px）調整混合已釘選、專案、群組與獨立對話順序，確認重整後持久保存且全程零橫向溢位。 |
 
 ## 各 CLI 一覽
 
@@ -1489,3 +1490,4 @@ CI 會檢查端對端測試花了多久（[`scripts/e2e-budget.ts`](../scripts/e
 - [用手機連線](../docs/remote-access.zh-TW.md)：[在手機上](#在手機上)代表的使用情境。
 - [開發者說明 → 實機測試](../docs/developer-guide.zh-TW.md#實機測試)：第二套測試，用真正的 CLI。
 - 程式碼：[`playwright.config.ts`](../playwright.config.ts)、[`fixtures.ts`](fixtures.ts)、[`global-setup.ts`](global-setup.ts)、[`support/`](support/)（`relay.ts`、`app.ts`、`clis.ts` 與 `clis/` 裡各 CLI 的資料、`fake-cli.ts`、`sandbox.ts`）、[`fake-cli/`](fake-cli/) 與 [`specs/`](specs/)。
+s`](fixtures.ts)、[`global-setup.ts`](global-setup.ts)、[`support/`](support/)（`relay.ts`、`app.ts`、`clis.ts` 與 `clis/` 裡各 CLI 的資料、`fake-cli.ts`、`sandbox.ts`）、[`fake-cli/`](fake-cli/) 與 [`specs/`](specs/)。

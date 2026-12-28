@@ -204,7 +204,7 @@ export const en: Messages = {
     deleteProject: 'Delete project',
     dropToMove: 'Drop to move it here',
     dropToConfirm: 'Drop, then confirm',
-    noPinned: 'No pinned chats yet. Choose Pin in a chat’s menu.',
+    noPinned: 'No pinned items yet. Choose Pin in a chat, group or project’s menu.',
     noProjects: 'No projects yet. Choose New project in the menu beside New chat.',
     noGroups: 'No groups yet. Choose New group in the menu beside New chat.',
     noChats: 'No chats yet. Start one with New chat above.',
@@ -251,6 +251,9 @@ export const en: Messages = {
     hideBranches: (n) => (n === 1 ? 'Hide 1 branched conversation' : `Hide ${n} branched conversations`),
     deletedChat: 'Deleted conversation',
     moveFailed: (message) => `Could not move the conversation: ${message}`,
+    moveUp: 'Move up',
+    moveDown: 'Move down',
+    reorderFailed: (message) => `Could not update order: ${message}`,
     pinned: 'Pinned',
     pin: (title) => `Pin "${title}"`,
     unpin: (title) => `Unpin "${title}"`,
@@ -7601,7 +7604,7 @@ export const en: Messages = {
       },
       {
         title: 'While the team works',
-        body: 'Follow replies, listen, or stop; use Search or Ask lead (voice in/out) to check progress. ⋯ → Files edits folders. Long commands run as jobs that wake members.',
+        body: 'Follow replies, listen, or stop; use Search or Ask lead to check progress. Pin chats, groups & projects and drag to reorder them. Long commands run as jobs that wake members.',
         action: 'Open background jobs',
       },
       {
