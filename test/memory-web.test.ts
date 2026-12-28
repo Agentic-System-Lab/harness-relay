@@ -8,11 +8,20 @@ import { en } from '../src/web/locales/en';
 import {
   authorText,
   cardEntry,
+  DEFAULT_MEMORY_SEARCH,
   firstFilter,
   folderName,
   folderOptions,
+  groupOptions,
+  hasActiveSearchFilters,
+  INITIAL_MEMORY_PANEL_STATE,
+  matchesKindFilter,
+  matchesScopeFilter,
   memoryCounts,
+  memoryEmptyKind,
   memoryManaged,
+  memoryPanelReducer,
+  noteScopeKey,
   replacedBy,
   shownNotes,
   tidyStatus,
@@ -48,6 +57,88 @@ describe('long-term memory in Settings', () => {
     expect(shownNotes(notes, 'active', 'PNPM app').map((n) => n.id)).toEqual(['m_1']);
     expect(shownNotes(notes, 'active', 'npm yarn')).toEqual([]);
     expect(shownNotes(notes, 'archived', 'm_3').map((n) => n.id)).toEqual(['m_3']);
+  });
+
+  it('filters notes by scope and kind pickers and lets text search match scope and kind in both languages', () => {
+    const rich = [
+      note({ id: 'm_global_pref', text: 'Uses pnpm', kind: 'preference' }),
+      note({ id: 'm_folder_fact', text: 'API runs on port 8787', cwd: '/work/app', kind: 'fact' }),
+      note({ id: 'm_folder_none', text: 'Keep migrations idempotent', cwd: '/work/lib' }),
+      note({ id: 'm_group_dec', text: 'Ship on Fridays', groupId: 'proj_1', kind: 'decision' }),
+      note({ id: 'm_temp', text: 'Freeze deploys until Monday', kind: 'temporary' }),
+    ];
+
+    expect(noteScopeKey(rich[0]!)).toBe('everywhere');
+    expect(noteScopeKey(rich[1]!)).toBe('folder:/work/app');
+    expect(noteScopeKey(rich[3]!)).toBe('group:proj_1');
+    expect(groupOptions(rich)).toEqual(['proj_1']);
+
+    // Scope filter picker
+    expect(shownNotes(rich, 'active', { scope: 'everywhere' }).map((n) => n.id)).toEqual(['m_global_pref', 'm_temp']);
+    expect(shownNotes(rich, 'active', { scope: 'folder:/work/app' }).map((n) => n.id)).toEqual(['m_folder_fact']);
+    expect(shownNotes(rich, 'active', { scope: 'group:proj_1' }).map((n) => n.id)).toEqual(['m_group_dec']);
+    expect(matchesScopeFilter(rich[0]!, 'all')).toBe(true);
+
+    // Kind filter picker
+    expect(shownNotes(rich, 'active', { kind: 'preference' }).map((n) => n.id)).toEqual(['m_global_pref']);
+    expect(shownNotes(rich, 'active', { kind: 'none' }).map((n) => n.id)).toEqual(['m_folder_none']);
+    expect(shownNotes(rich, 'active', { kind: 'temporary' }).map((n) => n.id)).toEqual(['m_temp']);
+    expect(matchesKindFilter(rich[2]!, 'all')).toBe(true);
+
+    // Combined scope + kind + text
+    expect(shownNotes(rich, 'active', { scope: 'everywhere', kind: 'preference', query: 'pnpm' }).map((n) => n.id)).toEqual([
+      'm_global_pref',
+    ]);
+    expect(shownNotes(rich, 'active', { scope: 'folder:/work/app', kind: 'preference' })).toEqual([]);
+
+    // Text search matching scope and kind labels (EN and zh-TW)
+    expect(shownNotes(rich, 'active', '偏好').map((n) => n.id)).toEqual(['m_global_pref']);
+    expect(shownNotes(rich, 'active', 'preference pnpm').map((n) => n.id)).toEqual(['m_global_pref']);
+    expect(shownNotes(rich, 'active', '事實').map((n) => n.id)).toEqual(['m_folder_fact']);
+    expect(shownNotes(rich, 'active', '未指定').map((n) => n.id)).toEqual(['m_folder_none']);
+    expect(shownNotes(rich, 'active', 'unspecified').map((n) => n.id)).toEqual(['m_folder_none']);
+    expect(shownNotes(rich, 'active', '所有對話 暫時').map((n) => n.id)).toEqual(['m_temp']);
+    expect(shownNotes(rich, 'active', 'every conversation').map((n) => n.id)).toEqual(['m_global_pref', 'm_temp']);
+    expect(shownNotes(rich, 'active', '專案群組 決策').map((n) => n.id)).toEqual(['m_group_dec']);
+    expect(shownNotes(rich, 'active', '資料夾 lib').map((n) => n.id)).toEqual(['m_folder_none']);
+    // Avoid generic false positives: "all" must not match global notes whose text does not contain "all".
+    expect(shownNotes(rich, 'active', 'all')).toEqual([]);
+
+    // Active-filter detection and empty-state selection
+    expect(hasActiveSearchFilters(DEFAULT_MEMORY_SEARCH)).toBe(false);
+    expect(memoryEmptyKind(DEFAULT_MEMORY_SEARCH)).toBe('empty');
+    expect(hasActiveSearchFilters({ scope: 'everywhere' })).toBe(true);
+    expect(memoryEmptyKind({ scope: 'everywhere' })).toBe('no-match');
+    expect(hasActiveSearchFilters({ kind: 'fact' })).toBe(true);
+    expect(memoryEmptyKind({ kind: 'fact' })).toBe('no-match');
+    expect(hasActiveSearchFilters({ query: '  ' })).toBe(false);
+  });
+
+  it('keeps the Add-a-note draft strictly isolated from Search filters across all reducer actions', () => {
+    let s = INITIAL_MEMORY_PANEL_STATE;
+    s = memoryPanelReducer(s, { type: 'set-search-query', query: 'deploy' });
+    s = memoryPanelReducer(s, { type: 'set-search-scope', scope: 'folder:/work/app' });
+    s = memoryPanelReducer(s, { type: 'set-search-kind', kind: 'decision' });
+    const searchBefore = s.search;
+
+    // Changing Add-a-note controls never mutates Search filters.
+    s = memoryPanelReducer(s, { type: 'set-add-text', text: 'Use pnpm' });
+    s = memoryPanelReducer(s, { type: 'set-add-cwd', cwd: '/work/lib' });
+    s = memoryPanelReducer(s, { type: 'set-add-kind', kind: 'preference' });
+    expect(s.search).toEqual(searchBefore);
+
+    // Submitting/clearing Add-a-note preserves Search filters and Add cwd.
+    const afterSubmit = memoryPanelReducer(s, { type: 'clear-add-after-submit' });
+    expect(afterSubmit.add).toEqual({ text: '', cwd: '/work/lib', kind: '' });
+    expect(afterSubmit.search).toEqual(searchBefore);
+
+    // Changing or resetting Search filters never mutates Add-a-note draft.
+    const addBefore = s.add;
+    const s2 = memoryPanelReducer(s, { type: 'set-search-scope', scope: 'everywhere' });
+    const s3 = memoryPanelReducer(s2, { type: 'set-search-kind', kind: 'none' });
+    const s4 = memoryPanelReducer(s3, { type: 'reset-search' });
+    expect(s4.add).toEqual(addBefore);
+    expect(s4.search).toEqual(DEFAULT_MEMORY_SEARCH);
   });
 
   it('shows only its switch while it is off with no notes kept, and everything while it is on or holds notes', () => {

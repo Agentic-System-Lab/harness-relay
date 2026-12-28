@@ -1772,4 +1772,181 @@ def inbox_marks_suggestions_read(tab_ready: Bool, tab: InboxTabKind, has_unseen:
     case _ _ _:
       False{}
 
+# Mirrors `src/web/memory.ts` (`memoryPanelReducer`, `matchesScopeFilter`, `matchesKindFilter`,
+# `hasActiveSearchFilters`, `memoryEmptyKind`, `shownNotes`):
+# Strict separation between the top Add-a-note form and the bottom Search & browse section, plus
+# exact scope/kind/state/text filtering and empty-state selection.
+type MemoryUiNoteState is Data:
+  MemUiActive{}
+  MemUiPending{}
+  MemUiArchived{}
+
+type MemoryUiNoteScope is Data:
+  MemUiEverywhere{}
+  MemUiFolderA{}
+  MemUiFolderB{}
+  MemUiGroupA{}
+
+type MemoryUiScopeFilter is Data:
+  MemFilterScopeAll{}
+  MemFilterScopeEverywhere{}
+  MemFilterScopeFolderA{}
+  MemFilterScopeFolderB{}
+  MemFilterScopeGroupA{}
+
+type MemoryUiNoteKind is Data:
+  MemUiKindNone{}
+  MemUiKindFact{}
+  MemUiKindPref{}
+  MemUiKindDec{}
+  MemUiKindTemp{}
+
+type MemoryUiKindFilter is Data:
+  MemFilterKindAll{}
+  MemFilterKindNone{}
+  MemFilterKindFact{}
+  MemFilterKindPref{}
+  MemFilterKindDec{}
+  MemFilterKindTemp{}
+
+type MemoryUiEmptyKind is Data:
+  MemUiEmptyState{}
+  MemUiNoMatch{}
+
+type MemoryUiAddDraft is Data:
+  MemUiAddDraft{has_text: Bool, scope: MemoryUiNoteScope, kind: MemoryUiNoteKind}
+
+type MemoryUiSearchState is Data:
+  MemUiSearchState{has_query: Bool, scope: MemoryUiScopeFilter, kind: MemoryUiKindFilter}
+
+type MemoryUiPanelState is Data:
+  MemUiPanelState{add: MemoryUiAddDraft, search: MemoryUiSearchState}
+
+type MemoryUiAction is Data:
+  MemActSetAddText{has_text: Bool}
+  MemActSetAddScope{scope: MemoryUiNoteScope}
+  MemActSetAddKind{kind: MemoryUiNoteKind}
+  MemActClearAddSubmit{}
+  MemActSetSearchQuery{has_query: Bool}
+  MemActSetSearchScope{scope: MemoryUiScopeFilter}
+  MemActSetSearchKind{kind: MemoryUiKindFilter}
+  MemActResetSearch{}
+
+def memory_ui_panel_add(st: MemoryUiPanelState) -> MemoryUiAddDraft:
+  match st:
+    case MemUiPanelState{add, _}:
+      add
+
+def memory_ui_panel_search(st: MemoryUiPanelState) -> MemoryUiSearchState:
+  match st:
+    case MemUiPanelState{_, search}:
+      search
+
+def memory_ui_reduce(st: MemoryUiPanelState, act: MemoryUiAction) -> MemoryUiPanelState:
+  match st:
+    case MemUiPanelState{MemUiAddDraft{at, asc, ak}, MemUiSearchState{sq, ssc, sk}}:
+      match act:
+        case MemActSetAddText{t}:
+          MemUiPanelState{MemUiAddDraft{t, asc, ak}, MemUiSearchState{sq, ssc, sk}}
+        case MemActSetAddScope{sc}:
+          MemUiPanelState{MemUiAddDraft{at, sc, ak}, MemUiSearchState{sq, ssc, sk}}
+        case MemActSetAddKind{k}:
+          MemUiPanelState{MemUiAddDraft{at, asc, k}, MemUiSearchState{sq, ssc, sk}}
+        case MemActClearAddSubmit{}:
+          MemUiPanelState{MemUiAddDraft{False{}, asc, MemUiKindNone{}}, MemUiSearchState{sq, ssc, sk}}
+        case MemActSetSearchQuery{q}:
+          MemUiPanelState{MemUiAddDraft{at, asc, ak}, MemUiSearchState{q, ssc, sk}}
+        case MemActSetSearchScope{sc}:
+          MemUiPanelState{MemUiAddDraft{at, asc, ak}, MemUiSearchState{sq, sc, sk}}
+        case MemActSetSearchKind{k}:
+          MemUiPanelState{MemUiAddDraft{at, asc, ak}, MemUiSearchState{sq, ssc, k}}
+        case MemActResetSearch{}:
+          MemUiPanelState{MemUiAddDraft{at, asc, ak}, MemUiSearchState{False{}, MemFilterScopeAll{}, MemFilterKindAll{}}}
+
+def memory_ui_state_eq(a: MemoryUiNoteState, b: MemoryUiNoteState) -> Bool:
+  match a b:
+    case MemUiActive{} MemUiActive{}:
+      True{}
+    case MemUiPending{} MemUiPending{}:
+      True{}
+    case MemUiArchived{} MemUiArchived{}:
+      True{}
+    case _ _:
+      False{}
+
+def memory_ui_matches_scope(note_scope: MemoryUiNoteScope, filter: MemoryUiScopeFilter) -> Bool:
+  match note_scope filter:
+    case _ MemFilterScopeAll{}:
+      True{}
+    case MemUiEverywhere{} MemFilterScopeEverywhere{}:
+      True{}
+    case MemUiFolderA{} MemFilterScopeFolderA{}:
+      True{}
+    case MemUiFolderB{} MemFilterScopeFolderB{}:
+      True{}
+    case MemUiGroupA{} MemFilterScopeGroupA{}:
+      True{}
+    case _ _:
+      False{}
+
+def memory_ui_matches_kind(note_kind: MemoryUiNoteKind, filter: MemoryUiKindFilter) -> Bool:
+  match note_kind filter:
+    case _ MemFilterKindAll{}:
+      True{}
+    case MemUiKindNone{} MemFilterKindNone{}:
+      True{}
+    case MemUiKindFact{} MemFilterKindFact{}:
+      True{}
+    case MemUiKindPref{} MemFilterKindPref{}:
+      True{}
+    case MemUiKindDec{} MemFilterKindDec{}:
+      True{}
+    case MemUiKindTemp{} MemFilterKindTemp{}:
+      True{}
+    case _ _:
+      False{}
+
+def memory_ui_note_matches(
+  note_state: MemoryUiNoteState,
+  note_scope: MemoryUiNoteScope,
+  note_kind: MemoryUiNoteKind,
+  tab: MemoryUiNoteState,
+  scope_filter: MemoryUiScopeFilter,
+  kind_filter: MemoryUiKindFilter,
+  text_ok: Bool,
+) -> Bool:
+  Bool.and(
+    text_ok,
+    Bool.and(
+      memory_ui_state_eq(note_state, tab),
+      Bool.and(memory_ui_matches_scope(note_scope, scope_filter), memory_ui_matches_kind(note_kind, kind_filter))
+    )
+  )
+
+def memory_ui_has_active_filter(
+  has_query: Bool,
+  scope: MemoryUiScopeFilter,
+  kind: MemoryUiKindFilter,
+) -> Bool:
+  match has_query scope kind:
+    case False{} MemFilterScopeAll{} MemFilterKindAll{}:
+      False{}
+    case _ _ _:
+      True{}
+
+def memory_ui_empty_from_active(active: Bool) -> MemoryUiEmptyKind:
+  match active:
+    case True{}:
+      MemUiNoMatch{}
+    case False{}:
+      MemUiEmptyState{}
+
+def memory_ui_empty_kind(
+  has_query: Bool,
+  scope: MemoryUiScopeFilter,
+  kind: MemoryUiKindFilter,
+) -> MemoryUiEmptyKind:
+  memory_ui_empty_from_active(memory_ui_has_active_filter(has_query, scope, kind))
+
+
 

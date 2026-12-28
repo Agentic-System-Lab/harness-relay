@@ -12557,4 +12557,163 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
       rmSync(dir, { recursive: true, force: true });
     }
   });
+
+  it('cross-checks long-term memory Settings UI isolation and scope/kind search filters against Bend features.bend', async () => {
+    const feat = await load('features');
+    const { hasActiveSearchFilters, matchesKindFilter, matchesScopeFilter, memoryEmptyKind, memoryPanelReducer, shownNotes } =
+      await import('../src/web/memory');
+    type ScopeFilter = import('../src/web/memory').MemoryScopeFilter;
+    type KindFilter = import('../src/web/memory').MemoryKindFilter;
+    type PanelState = import('../src/web/memory').MemoryPanelState;
+    type PanelAction = import('../src/web/memory').MemoryPanelAction;
+    type MemoryNote = import('../src/shared/types').MemoryNote;
+    type MemoryKind = import('../src/shared/types').MemoryKind;
+
+    const noteScopes = [
+      { cwd: undefined, groupId: undefined, bend: { $: 'MemUiEverywhere' }, addCwd: '' },
+      { cwd: '/work/a', groupId: undefined, bend: { $: 'MemUiFolderA' }, addCwd: '/work/a' },
+      { cwd: '/work/b', groupId: undefined, bend: { $: 'MemUiFolderB' }, addCwd: '/work/b' },
+      { cwd: undefined, groupId: 'g_1', bend: { $: 'MemUiGroupA' }, addCwd: '' },
+    ] as const;
+    const scopeFilters: { ts: ScopeFilter; bend: { $: string } }[] = [
+      { ts: 'all', bend: { $: 'MemFilterScopeAll' } },
+      { ts: 'everywhere', bend: { $: 'MemFilterScopeEverywhere' } },
+      { ts: 'folder:/work/a', bend: { $: 'MemFilterScopeFolderA' } },
+      { ts: 'folder:/work/b', bend: { $: 'MemFilterScopeFolderB' } },
+      { ts: 'group:g_1', bend: { $: 'MemFilterScopeGroupA' } },
+    ];
+    const noteKinds: { ts: MemoryNote['kind']; addKind: MemoryKind | ''; bend: { $: string } }[] = [
+      { ts: undefined, addKind: '', bend: { $: 'MemUiKindNone' } },
+      { ts: 'fact', addKind: 'fact', bend: { $: 'MemUiKindFact' } },
+      { ts: 'preference', addKind: 'preference', bend: { $: 'MemUiKindPref' } },
+      { ts: 'decision', addKind: 'decision', bend: { $: 'MemUiKindDec' } },
+      { ts: 'temporary', addKind: 'temporary', bend: { $: 'MemUiKindTemp' } },
+    ];
+    const kindFilters: { ts: KindFilter; bend: { $: string } }[] = [
+      { ts: 'all', bend: { $: 'MemFilterKindAll' } },
+      { ts: 'none', bend: { $: 'MemFilterKindNone' } },
+      { ts: 'fact', bend: { $: 'MemFilterKindFact' } },
+      { ts: 'preference', bend: { $: 'MemFilterKindPref' } },
+      { ts: 'decision', bend: { $: 'MemFilterKindDec' } },
+      { ts: 'temporary', bend: { $: 'MemFilterKindTemp' } },
+    ];
+    const states: { ts: MemoryNote['state']; bend: { $: string } }[] = [
+      { ts: 'active', bend: { $: 'MemUiActive' } },
+      { ts: 'pending', bend: { $: 'MemUiPending' } },
+      { ts: 'archived', bend: { $: 'MemUiArchived' } },
+    ];
+
+    // 1. Exhaustive scope filter matrix (4 × 5 = 20 states).
+    for (const sc of noteScopes) {
+      for (const sf of scopeFilters) {
+        expect(matchesScopeFilter({ cwd: sc.cwd, groupId: sc.groupId }, sf.ts)).toBe(
+          Boolean(feat.memory_ui_matches_scope!(sc.bend, sf.bend)),
+        );
+      }
+    }
+
+    // 2. Exhaustive kind filter matrix (5 × 6 = 30 states).
+    for (const nk of noteKinds) {
+      for (const kf of kindFilters) {
+        expect(matchesKindFilter({ kind: nk.ts }, kf.ts)).toBe(Boolean(feat.memory_ui_matches_kind!(nk.bend, kf.bend)));
+      }
+    }
+
+    // 3. Exhaustive active-filter & empty-kind matrix (2 × 5 × 6 = 60 states).
+    for (const hasQuery of [false, true]) {
+      for (const sf of scopeFilters) {
+        for (const kf of kindFilters) {
+          const filter = { query: hasQuery ? 'pnpm' : '   ', scope: sf.ts, kind: kf.ts };
+          expect(hasActiveSearchFilters(filter)).toBe(Boolean(feat.memory_ui_has_active_filter!(hasQuery, sf.bend, kf.bend)));
+          const bendEmpty = feat.memory_ui_empty_kind!(hasQuery, sf.bend, kf.bend) as { $: string };
+          expect(memoryEmptyKind(filter)).toBe(bendEmpty.$ === 'MemUiNoMatch' ? 'no-match' : 'empty');
+        }
+      }
+    }
+
+    // 4. Exhaustive shownNotes cross-check across state × scope × kind × tab × filters × text match.
+    for (const ns of states) {
+      for (const nsc of noteScopes) {
+        for (const nk of noteKinds) {
+          const sample: MemoryNote = {
+            id: 'm_bend',
+            text: 'Uses pnpm for builds',
+            ...(nsc.cwd ? { cwd: nsc.cwd } : {}),
+            ...(nsc.groupId ? { groupId: nsc.groupId } : {}),
+            ...(nk.ts ? { kind: nk.ts } : {}),
+            basis: 'user',
+            state: ns.ts,
+            author: { kind: 'user' },
+            createdAt: 1,
+            updatedAt: 1,
+          };
+          for (const tab of states) {
+            for (const sf of scopeFilters) {
+              for (const kf of kindFilters) {
+                for (const textOk of [true, false]) {
+                  const query = textOk ? 'pnpm' : 'definitely-absent-token';
+                  const actual = shownNotes([sample], tab.ts, { query, scope: sf.ts, kind: kf.ts }).length === 1;
+                  const expected = Boolean(feat.memory_ui_note_matches!(ns.bend, nsc.bend, nk.bend, tab.bend, sf.bend, kf.bend, textOk));
+                  expect(actual).toBe(expected);
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+
+    // 5. Cross-check Add-a-note vs Search/browse isolation reducer across all 8 action kinds.
+    const toBendScope = (cwd: string) =>
+      cwd === '/work/a' ? { $: 'MemUiFolderA' } : cwd === '/work/b' ? { $: 'MemUiFolderB' } : { $: 'MemUiEverywhere' };
+    const toBendKind = (k: MemoryKind | '') => noteKinds.find((x) => x.addKind === k)!.bend;
+    const toBendScopeFilter = (s: ScopeFilter) => scopeFilters.find((x) => x.ts === s)!.bend;
+    const toBendKindFilter = (k: KindFilter) => kindFilters.find((x) => x.ts === k)!.bend;
+
+    const initial: PanelState = {
+      add: { text: 'Use pnpm', cwd: '/work/a', kind: 'preference' },
+      search: { query: 'deploy', scope: 'folder:/work/b', kind: 'decision' },
+    };
+    const toBendState = (st: PanelState) => ({
+      $: 'MemUiPanelState',
+      add: {
+        $: 'MemUiAddDraft',
+        has_text: Boolean(st.add.text.trim()),
+        scope: toBendScope(st.add.cwd),
+        kind: toBendKind(st.add.kind),
+      },
+      search: {
+        $: 'MemUiSearchState',
+        has_query: Boolean(st.search.query.trim()),
+        scope: toBendScopeFilter(st.search.scope),
+        kind: toBendKindFilter(st.search.kind),
+      },
+    });
+    const actions: { ts: PanelAction; bend: Record<string, unknown> }[] = [
+      { ts: { type: 'set-add-text', text: '' }, bend: { $: 'MemActSetAddText', has_text: false } },
+      { ts: { type: 'set-add-cwd', cwd: '/work/b' }, bend: { $: 'MemActSetAddScope', scope: { $: 'MemUiFolderB' } } },
+      { ts: { type: 'set-add-kind', kind: 'fact' }, bend: { $: 'MemActSetAddKind', kind: { $: 'MemUiKindFact' } } },
+      { ts: { type: 'clear-add-after-submit' }, bend: { $: 'MemActClearAddSubmit' } },
+      { ts: { type: 'set-search-query', query: '' }, bend: { $: 'MemActSetSearchQuery', has_query: false } },
+      {
+        ts: { type: 'set-search-scope', scope: 'everywhere' },
+        bend: { $: 'MemActSetSearchScope', scope: { $: 'MemFilterScopeEverywhere' } },
+      },
+      { ts: { type: 'set-search-kind', kind: 'none' }, bend: { $: 'MemActSetSearchKind', kind: { $: 'MemFilterKindNone' } } },
+      { ts: { type: 'reset-search' }, bend: { $: 'MemActResetSearch' } },
+    ];
+    for (const act of actions) {
+      const nextTs = memoryPanelReducer(initial, act.ts);
+      const nextBend = feat.memory_ui_reduce!(toBendState(initial), act.bend) as {
+        add: { has_text: boolean; scope: { $: string }; kind: { $: string } };
+        search: { has_query: boolean; scope: { $: string }; kind: { $: string } };
+      };
+      expect(Boolean(nextTs.add.text.trim())).toBe(Boolean(nextBend.add.has_text));
+      expect(toBendScope(nextTs.add.cwd).$).toBe(nextBend.add.scope.$);
+      expect(toBendKind(nextTs.add.kind).$).toBe(nextBend.add.kind.$);
+      expect(Boolean(nextTs.search.query.trim())).toBe(Boolean(nextBend.search.has_query));
+      expect(toBendScopeFilter(nextTs.search.scope).$).toBe(nextBend.search.scope.$);
+      expect(toBendKindFilter(nextTs.search.kind).$).toBe(nextBend.search.kind.$);
+    }
+  });
 });
