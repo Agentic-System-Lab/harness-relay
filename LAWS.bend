@@ -9970,4 +9970,34 @@ law sidebar_conv_cross_project_always_confirms:
 law sidebar_pinned_conv_cross_project_always_confirms:
   {Feat.sidebar_drop_action(Feat.DragPinnedConv{}, Feat.ZoneProjects{}, False{}, True{}) == Feat.DropConfirmProjectMove{} : Feat.SidebarDropOutcome}
 
+law sidebar_conv_leaving_project_to_groups_confirms:
+  {Feat.sidebar_drop_action(Feat.DragConv{}, Feat.ZoneGroups{}, False{}, True{}) == Feat.DropConfirmProjectMove{} : Feat.SidebarDropOutcome}
 
+law sidebar_conv_leaving_project_to_chats_confirms:
+  {Feat.sidebar_drop_action(Feat.DragConv{}, Feat.ZoneChats{}, False{}, True{}) == Feat.DropConfirmProjectMove{} : Feat.SidebarDropOutcome}
+
+law sidebar_pinned_conv_leaving_project_to_groups_confirms:
+  {Feat.sidebar_drop_action(Feat.DragPinnedConv{}, Feat.ZoneGroups{}, False{}, True{}) == Feat.DropConfirmProjectMove{} : Feat.SidebarDropOutcome}
+
+law sidebar_pinned_conv_leaving_project_to_chats_confirms:
+  {Feat.sidebar_drop_action(Feat.DragPinnedConv{}, Feat.ZoneChats{}, False{}, True{}) == Feat.DropConfirmProjectMove{} : Feat.SidebarDropOutcome}
+
+law sidebar_pinned_conv_same_projects_ignores:
+  for proj: Bool
+  {Feat.sidebar_drop_action(Feat.DragPinnedConv{}, Feat.ZoneProjects{}, True{}, proj) == Feat.DropIgnore{} : Feat.SidebarDropOutcome}
+
+law sidebar_pinned_conv_same_groups_ignores:
+  for proj: Bool
+  {Feat.sidebar_drop_action(Feat.DragPinnedConv{}, Feat.ZoneGroups{}, True{}, proj) == Feat.DropIgnore{} : Feat.SidebarDropOutcome}
+
+law sidebar_pinned_conv_same_chats_ignores:
+  for proj: Bool
+  {Feat.sidebar_drop_action(Feat.DragPinnedConv{}, Feat.ZoneChats{}, True{}, proj) == Feat.DropIgnore{} : Feat.SidebarDropOutcome}
+
+law sidebar_first_item_never_steps_up:
+  for has_next: Bool
+  {Feat.sidebar_can_step_move(False{}, has_next, Feat.StepUp{}) == False{} : Bool}
+
+law sidebar_last_item_never_steps_down:
+  for has_prev: Bool
+  {Feat.sidebar_can_step_move(has_prev, False{}, Feat.StepDown{}) == False{} : Bool}

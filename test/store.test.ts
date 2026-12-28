@@ -2643,6 +2643,81 @@ describe('Store groups', () => {
     expect(afterDelete.get('g_a')?.sortOrder).toBeUndefined();
   });
 
+  it('preserves pinned order when deleting a pinned group or converting between project and plain group without position collision', () => {
+    const store = new Store(db);
+    store.createGroup({ id: 'p_early', name: 'EarlyProj' });
+    store.setTaskGroup('p_early', true, 'Early goal', 100);
+    store.createGroup({ id: 'g_a', name: 'GroupA' });
+    store.createGroup({ id: 'g_b', name: 'GroupB' });
+    store.create({ ...sampleConversation(), id: 'c_pin', updatedAt: 100 });
+
+    // Reorder plain groups so g_b is #0 and g_a is #1.
+    store.reorderGroups('group', ['g_b', 'g_a']);
+    // Pin c_pin, g_a, p_early and give explicit order [g_a, p_early, c_pin].
+    store.setPinned('c_pin', true, 100);
+    store.setGroupPinned('g_a', true, 200);
+    store.setGroupPinned('p_early', true, 300);
+    store.reorderPinned([
+      { kind: 'group', id: 'g_a' },
+      { kind: 'group', id: 'p_early' },
+      { kind: 'conversation', id: 'c_pin' },
+    ]);
+
+    // Convert pinned plain group g_a into a project: keeps its pin and pinPosition.
+    store.setTaskGroup('g_a', true, 'Promoted goal', 400);
+    const promoted = store.getGroup('g_a')!;
+    expect(promoted.task).toBeDefined();
+    expect(promoted.pinnedAt).toBe(200);
+    expect(promoted.pinPosition).toBe(0);
+
+    // Convert early project p_early back to plain group: must NOT collide with reordered g_b (position 0).
+    store.setTaskGroup('p_early', false);
+    const plainAfterRevert = store.listGroups().filter((g) => !g.task);
+    expect(plainAfterRevert.map((g) => g.id)).toEqual(['g_b', 'p_early']);
+    // Still pinned in its existing slot (1).
+    expect(store.getGroup('p_early')?.pinPosition).toBe(1);
+
+    // Delete pinned group p_early: remaining pinned items keep their relative order (g_a before c_pin).
+    store.deleteGroup('p_early');
+    const remGroups = store.listGroups();
+    const remConvs = store.list(() => false);
+    expect(remGroups.find((g) => g.id === 'p_early')).toBeUndefined();
+    expect(remGroups.find((g) => g.id === 'g_a')?.pinPosition).toBeLessThan(remConvs.find((c) => c.id === 'c_pin')!.pinPosition!);
+  });
+
+  it('preserves branched family sortOrder on placeBranch and parent delete, and resets sortOrder on auto-sort into a group', () => {
+    const store = new Store(db);
+    store.createGroup({ id: 'g_dest', name: 'Dest' });
+    store.create({ ...sampleConversation(), id: 'c_top', updatedAt: 3000 });
+    store.create({ ...sampleConversation(), id: 'c_parent', updatedAt: 2000 });
+    store.create({ ...sampleConversation(), id: 'c_auto', updatedAt: 1000 });
+
+    // Manually order Chats: c_parent first (0), c_auto second (1), c_top third (2).
+    store.reorderConversations(null, ['c_parent', 'c_auto', 'c_top']);
+
+    // Branch off c_parent -> c_child inherits family sortOrder (0).
+    store.create({
+      ...sampleConversation(),
+      id: 'c_child',
+      updatedAt: 500,
+      branch: { fromId: 'c_parent', fromTitle: 'Parent', afterId: 'm1' },
+    });
+    store.placeBranch('c_child', 'c_parent', false);
+    expect(store.list(() => false).find((c) => c.id === 'c_child')?.sortOrder).toBe(0);
+
+    // Delete c_parent -> c_child survives with sortOrder 0 intact.
+    store.delete('c_parent');
+    const afterDel = new Map(store.list(() => false).map((c) => [c.id, c]));
+    expect(afterDel.get('c_child')?.sortOrder).toBe(0);
+    expect(afterDel.get('c_top')?.sortOrder).toBe(2);
+
+    // Auto-sorting c_auto from Chats into g_dest clears its stale Chats sortOrder.
+    expect(store.sortIntoGroup('c_auto', 'g_dest')).toBe(true);
+    const afterAuto = new Map(store.list(() => false).map((c) => [c.id, c]));
+    expect(afterAuto.get('c_auto')?.groupId).toBe('g_dest');
+    expect(afterAuto.get('c_auto')?.sortOrder).toBeUndefined();
+  });
+
   it('sorts a conversation automatically only once, never over the user, and never into a deleted group', () => {
     const store = new Store(db);
     store.createGroup({ id: 'g1', name: 'Backend' });

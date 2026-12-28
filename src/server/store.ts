@@ -2982,8 +2982,15 @@ export class Store {
         )
         .run(Date.now(), id, id);
       this.db.prepare('UPDATE task_cards SET source_thread_id = NULL, source_message_id = NULL WHERE source_thread_id = ?').run(id);
+      const deletedOrder = (
+        this.db.prepare('SELECT sort_order FROM conversations WHERE id = ?').get(id) as { sort_order: number | null } | undefined
+      )?.sort_order;
       const save = this.db.prepare('UPDATE conversations SET branch = ? WHERE id = ?');
-      for (const [convId, branch] of below) save.run(JSON.stringify(branch), convId);
+      const inheritOrder = this.db.prepare('UPDATE conversations SET sort_order = COALESCE(sort_order, ?) WHERE id = ?');
+      for (const [convId, branch] of below) {
+        save.run(JSON.stringify(branch), convId);
+        if (deletedOrder !== null && deletedOrder !== undefined) inheritOrder.run(deletedOrder, convId);
+      }
       this.db.prepare('DELETE FROM conversations WHERE id = ?').run(id);
     });
     for (const [convId, branch] of below) {
@@ -4104,7 +4111,21 @@ export class Store {
   placeBranch(convId: string, groupFrom = convId, topic = false): void {
     const found = this.familyGroupOf(groupFrom);
     const groupId = topic && found && this.getGroup(found)?.task ? null : found;
-    transaction(this.db, () => this.relocate([convId], groupId));
+    transaction(this.db, () => {
+      this.relocate([convId], groupId);
+      if (!topic) {
+        const famOrder = this.family(groupFrom)
+          .map(
+            (id) =>
+              (this.db.prepare('SELECT sort_order FROM conversations WHERE id = ?').get(id) as { sort_order: number | null } | undefined)
+                ?.sort_order,
+          )
+          .find((o): o is number => o !== null && o !== undefined);
+        if (famOrder !== undefined) {
+          this.db.prepare('UPDATE conversations SET sort_order = ? WHERE id = ?').run(famOrder, convId);
+        }
+      }
+    });
   }
 
   /**
@@ -4114,12 +4135,21 @@ export class Store {
    */
   sortIntoGroup(convId: string, groupId: string | null): boolean {
     if (this.deleted.has(convId)) return false;
+    const resetOrder = sidebarMoveResetsSortOrder(groupId !== null);
     const sort = this.db.prepare(
-      `UPDATE conversations SET group_id = ?, group_source = 'auto'
-       WHERE id = ? AND group_source IS NULL
-         AND (? IS NULL OR EXISTS (SELECT 1 FROM conversation_groups WHERE id = ? AND task_since IS NULL))`,
+      resetOrder
+        ? `UPDATE conversations SET group_id = ?, group_source = 'auto', sort_order = NULL
+           WHERE id = ? AND group_source IS NULL
+             AND (? IS NULL OR EXISTS (SELECT 1 FROM conversation_groups WHERE id = ? AND task_since IS NULL))`
+        : `UPDATE conversations SET group_id = ?, group_source = 'auto'
+           WHERE id = ? AND group_source IS NULL
+             AND (? IS NULL OR EXISTS (SELECT 1 FROM conversation_groups WHERE id = ? AND task_since IS NULL))`,
     );
-    const along = this.db.prepare('UPDATE conversations SET group_id = ? WHERE id = ?');
+    const along = this.db.prepare(
+      resetOrder
+        ? 'UPDATE conversations SET group_id = ?, sort_order = NULL WHERE id = ?'
+        : 'UPDATE conversations SET group_id = ? WHERE id = ?',
+    );
     const others = this.family(convId).filter((id) => id !== convId);
     return transaction(this.db, () => {
       if (!sort.run(groupId, convId, groupId, groupId).changes) return false;
@@ -4247,11 +4277,17 @@ export class Store {
           const cached = this.cache.get(cid);
           if (cached) delete cached.taskRole;
         }
+        const nextPlainPos =
+          ((
+            this.db.prepare('SELECT MAX(position) AS m FROM conversation_groups WHERE task_since IS NULL AND id != ?').get(id) as {
+              m: number | null;
+            }
+          ).m ?? -1) + 1;
         this.db
           .prepare(
-            'UPDATE conversation_groups SET task_since = NULL, task_position = NULL, task_updated_at = NULL, task_plan = NULL WHERE id = ?',
+            'UPDATE conversation_groups SET task_since = NULL, task_position = NULL, task_updated_at = NULL, task_plan = NULL, position = ? WHERE id = ?',
           )
-          .run(id);
+          .run(nextPlainPos, id);
         return true;
       }
       const nextTaskPos = was.task

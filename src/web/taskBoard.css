@@ -279,7 +279,13 @@ a.group-board {
 .page-title-row.task-title-row {
   justify-content: flex-start;
   align-items: center;
-  gap: 8px;
+  flex-wrap: nowrap;
+  gap: 6px;
+}
+
+.page-title-row.task-title-row h1 {
+  flex: 1;
+  min-width: 0;
 }
 
 .task-pin {

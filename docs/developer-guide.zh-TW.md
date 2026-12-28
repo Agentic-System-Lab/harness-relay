@@ -749,12 +749,12 @@ Docker 映像檔（`Dockerfile`，[用 Docker 執行](docker.zh-TW.md)）設定�
 | `PUT /api/conversations/:id/task-purpose` | `{ purpose }`（最多 300 字；`''` 清掉）→ `{ ok }`：使用者寫的專案裡這條線負責什麼（agent 寫的不會蓋掉它）；對話不在專案裡時回 409 |
 | `PUT /api/conversations/:id/task-depends` | `{ dependsOn }`（專案其他任務的 id；`[]`：不依賴）→ `{ ok }`：專案任務依賴的任務，取代原本的；別的專案的任務、自己、會繞成一圈或超過 `TASK_LIMITS.dependsOn` 個時回 400，對話不在專案裡時回 409 |
 | `PUT /api/conversations/:id/pin` | `{ pinned }` → `{ ok }`：把對話釘選在側邊欄最上面（`true`，跨對話、群組與專案取得新的頂端 `pinPosition`）或取消釘選（`false`）；已釘選的對話再釘選一次，會保留原本的位置與時間。兩者都不算動態：`updatedAt` 不變。`pinned` 不是布林值時回 400。對話列表帶有 `pinnedAt`、`pinPosition` 與 `sortOrder` |
-| `PUT /api/conversations/order` | `{ groupId: string \| null, ids: string[] }` → `{ ok }`：以原地槽位重排保存同一範圍（`null` 為獨立「對話」，或指定群組／專案 ID）內的對話（含整個分支家族）自訂順序（`sort_order`，schema 107），不跨組也不改 `updatedAt`；輸入無效或超過 500 筆回 400，群組不存在回 404 |
-| `PUT /api/pinned/order` | `{ items: [{ kind: 'conversation' \| 'group', id }] }` → `{ ok }`：以原地槽位重排保存「已釘選」區段內混合項目（對話、專案與一般群組）的順序（`pin_position`，schema 107），絕不把未釘選項目誤釘選並保留併發新增；輸入無效或超過 500 筆回 400 |
+| `PUT /api/conversations/order` | `{ groupId: string \| null, ids: string[] }` → `{ ok }`：以原地槽位重排保存同一範圍（`null` 為獨立「對話」，或指定群組／專案 ID）內的對話（含整個分支家族）自訂順序（`sort_order`，schema 107），不跨組也不改 `updatedAt`；輸入無效或超過 2000 筆回 400，群組不存在回 404 |
+| `PUT /api/pinned/order` | `{ items: [{ kind: 'conversation' \| 'group', id }] }` → `{ ok }`：以原地槽位重排保存「已釘選」區段內混合項目（對話、專案與一般群組）的順序（`pin_position`，schema 107），絕不把未釘選項目誤釘選並保留併發新增；輸入無效或超過 2000 筆回 400 |
 | `GET /api/groups` | → `ConversationGroup[]`，專案在前（依 `task_position`、其次最新 `task_since`），一般群組在後（依 `position`、其次建立順序；預設群組「對話」不在清單中）；已釘選的專案或群組帶有 `pinnedAt` 與 `pinPosition`；專案帶著它的 `task`（`{ goal, since }`；看板有卡片時另有 `progress: { done, total }`，完成的與全部的卡片數，就是側邊欄的「1/5」）；曾是專案的一般群組帶著它的目標 `keptGoal`，以及它的資料夾 `keptRoot` |
 | `POST /api/groups` | `{ name }` → `ConversationGroup`（名稱空白、太長或重複——包括「對話」／Chats，以及以前的「其他」／Other——或超過 50 個群組時回 400） |
 | `PATCH /api/groups/:id` | `{ name }` → `ConversationGroup` |
-| `PUT /api/groups/:id/pin` | `{ pinned }` → `ConversationGroup`：將專案或一般群組釘選在側邊欄最上方（`true`，與已釘選對話共用全域頂端 `pinPosition`）或取消釘選（`false`）；已釘選時重複釘選為無操作。`pinned` 非布林值回 400，群組不存在回 404 |
+| `PUT /api/groups/:id/pin` | `{ pinned }` → `{ ok }`：將專案或一般群組釘選在側邊欄最上方（`true`，與已釘選對話共用全域頂端 `pinPosition`）或取消釘選（`false`）；已釘選時重複釘選為無操作。`pinned` 非布林值回 400，群組不存在回 404 |
 | `PUT /api/groups/order` | `{ kind: 'project' \| 'group', ids: string[] }` → `{ ok }`：以原地槽位重排保存專案之間（`task_position`，schema 107）或一般群組之間（`position`）的順序，絕不混排專案與一般群組；輸入無效或超過 500 筆回 400 |
 | `DELETE /api/groups/:id` | 可帶 `?chats=delete` → 刪除群組；裡面的對話會移回「對話」（並清除原群組的 `sort_order`），帶 `chats=delete` 時先刪除這些對話，每個都和 `DELETE /api/conversations/:id` 一樣（先停下執行、移除它的 worktree）；專案的規劃先放下，看板一起刪除；`chats` 是其他值時回 400 |
 | `POST /api/groups/suggest` | `{ request? }`（使用者想怎麼分，如果有說：最多 4000 字）→ `GroupSuggestion`（`create`：新群組，各帶一個 `key`；`rename`：`{ id, from, name }`；`move`：`{ convId, title, from, to }`，`to` 是群組的 id、新群組的 key，或 `null` 表示「對話」；`reason`、`meta`）：首席 agent 讀取群組，以及每個分支家族各一個對話（最早的那個，取最近使用的 300 個家族），建議怎麼整理，唯讀，在自己的空資料夾裡執行；只回傳能採用的建議（名稱已被使用、編號對不到、搬了等於沒搬，以及沒有對話要搬進去的新群組都會略過）；什麼都不會改變（還沒有對話或說明太長時 400；首席 agent 的 CLI 失敗或回覆無法使用時 503；被停止時 409：請求關閉，或來了更新的請求） |

@@ -414,7 +414,10 @@ export function SidebarGroups({
     await onChanged();
   };
 
+  const reorderSeq = useRef({ projects: 0, groups: 0, pinned: 0, convs: new Map<string, number>() });
+
   const reorderProjects = async (nextIds: string[]) => {
+    const seq = ++reorderSeq.current.projects;
     setPendingProjectOrder(nextIds);
     try {
       await api.reorderGroups('project', nextIds);
@@ -422,11 +425,12 @@ export function SidebarGroups({
     } catch (e) {
       alert(t.sidebar.reorderFailed((e as Error).message));
     } finally {
-      setPendingProjectOrder(undefined);
+      if (reorderSeq.current.projects === seq) setPendingProjectOrder(undefined);
     }
   };
 
   const reorderPlainGroups = async (nextIds: string[]) => {
+    const seq = ++reorderSeq.current.groups;
     setPendingGroupOrder(nextIds);
     try {
       await api.reorderGroups('group', nextIds);
@@ -434,11 +438,12 @@ export function SidebarGroups({
     } catch (e) {
       alert(t.sidebar.reorderFailed((e as Error).message));
     } finally {
-      setPendingGroupOrder(undefined);
+      if (reorderSeq.current.groups === seq) setPendingGroupOrder(undefined);
     }
   };
 
   const reorderPinnedList = async (nextRefs: PinnedItemRef[]) => {
+    const seq = ++reorderSeq.current.pinned;
     setPendingPinnedOrder(nextRefs);
     try {
       await api.reorderPinned(nextRefs);
@@ -446,7 +451,7 @@ export function SidebarGroups({
     } catch (e) {
       alert(t.sidebar.reorderFailed((e as Error).message));
     } finally {
-      setPendingPinnedOrder(undefined);
+      if (reorderSeq.current.pinned === seq) setPendingPinnedOrder(undefined);
     }
   };
 
@@ -459,6 +464,8 @@ export function SidebarGroups({
     });
     const validLiveIds = liveIds.filter((id): id is string => Boolean(id));
     if (validLiveIds.length < 2) return;
+    const seq = (reorderSeq.current.convs.get(key) ?? 0) + 1;
+    reorderSeq.current.convs.set(key, seq);
     setPendingConvOrders((prev) => ({ ...prev, [key]: nextTreeIds }));
     try {
       await api.reorderConversations(section.group?.id ?? null, validLiveIds);
@@ -466,7 +473,9 @@ export function SidebarGroups({
     } catch (e) {
       alert(t.sidebar.reorderFailed((e as Error).message));
     } finally {
-      setPendingConvOrders(({ [key]: _done, ...rest }) => rest);
+      if (reorderSeq.current.convs.get(key) === seq) {
+        setPendingConvOrders(({ [key]: _done, ...rest }) => rest);
+      }
     }
   };
 
@@ -567,6 +576,10 @@ export function SidebarGroups({
               ? cur
               : { scope: 'groups', targetId: section.group!.id, edge },
           );
+          return;
+        }
+        if (outcome === 'reorder-conversations') {
+          setReorderDrop((cur) => (cur?.scope === 'conversations' && cur.sectionKey === key ? null : cur));
           return;
         }
         if (outcome === 'move-group' || outcome === 'confirm-project-move') {
@@ -700,6 +713,7 @@ export function SidebarGroups({
       pinnedIndex?: number;
       section?: GroupSection;
       treeIndex?: number;
+      treeId?: string;
       menuKeyPrefix?: string;
     },
   ) => {
@@ -720,11 +734,12 @@ export function SidebarGroups({
         const nextRefs = nextKeys.map(parsePinnedRefKey).filter((r): r is PinnedItemRef => Boolean(r));
         void reorderPinnedList(nextRefs);
       });
-    } else if (!inPinned && depth === 0 && options?.section && options.treeIndex !== undefined && node) {
+    } else if (!inPinned && options?.section && options.treeIndex !== undefined && (options.treeId ?? node?.id)) {
       const sec = options.section;
+      const targetTreeId = options.treeId ?? node!.id;
       const treeIds = sec.trees.map((tr) => tr.id);
       reorderMenu = stepItems(options.treeIndex, treeIds.length, (dir) => {
-        const next = stepReorder(treeIds, node.id, dir);
+        const next = stepReorder(treeIds, targetTreeId, dir);
         if (next) void reorderSectionConversations(sec, next);
       });
     }
@@ -863,7 +878,7 @@ export function SidebarGroups({
   const renderNode = (
     node: ConvNode,
     depth = 0,
-    ctx?: { section: GroupSection; treeIndex: number; inPinnedGroup?: boolean },
+    ctx?: { section: GroupSection; treeIndex: number; inPinnedGroup?: boolean; deletedRootTreeId?: string; deletedRootLiveId?: string },
   ): ReactNode => {
     const sec = ctx?.section;
     const secKey = sec ? sectionKey(sec) : undefined;
@@ -877,7 +892,11 @@ export function SidebarGroups({
       ? {
           onDragOver: (e: DragEvent<HTMLDivElement>) => {
             const active = dragRef.current;
-            if (!active || active.kind !== 'conversation' || active.fromSection !== secKey || active.treeId === node.id) return;
+            if (!active || active.kind !== 'conversation' || active.fromSection !== secKey) return;
+            if (active.treeId === node.id) {
+              setReorderDrop((cur) => (cur?.scope === 'conversations' && cur.sectionKey === secKey ? null : cur));
+              return;
+            }
             const zone: SidebarDropZone = sec!.group ? (sec!.group.task ? 'projects' : 'groups') : 'chats';
             if (sidebarDropAction('conversation', zone, true, Boolean(sec!.group?.task)) !== 'reorder-conversations') return;
             e.preventDefault();
@@ -890,6 +909,13 @@ export function SidebarGroups({
                 ? cur
                 : { scope: 'conversations', sectionKey: secKey!, targetTreeId: node.id, edge },
             );
+          },
+          onDragLeave: (e: DragEvent<HTMLDivElement>) => {
+            if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+              setReorderDrop((cur) =>
+                cur?.scope === 'conversations' && cur.sectionKey === secKey && cur.targetTreeId === node.id ? null : cur,
+              );
+            }
           },
           onDrop: (e: DragEvent<HTMLDivElement>) => {
             const active = dragRef.current;
@@ -912,17 +938,23 @@ export function SidebarGroups({
         }
       : {};
 
+    const deletedRootTreeId = depth === 0 && !node.conv && sec && !ctx?.inPinnedGroup ? node.id : ctx?.deletedRootTreeId;
+    const deletedRootLiveId = depth === 0 && !node.conv && sec && !ctx?.inPinnedGroup ? liveIdOfTree(node) : ctx?.deletedRootLiveId;
+    const allowRowReorder =
+      Boolean(sec && !ctx?.inPinnedGroup) &&
+      (depth === 0 || (Boolean(node.conv) && deletedRootLiveId !== undefined && node.conv!.id === deletedRootLiveId));
+
     return (
       <div key={node.id} className={`conv-node ${dropIndicator ? `drop-${dropIndicator}` : ''}`} {...nodeReorderProps}>
         {node.conv
           ? conversationRow(node.conv, node, depth, {
-              ...(sec && depth === 0 && !ctx?.inPinnedGroup ? { section: sec, treeIndex: ctx.treeIndex } : {}),
+              ...(allowRowReorder && sec && ctx ? { section: sec, treeIndex: ctx.treeIndex, treeId: deletedRootTreeId ?? node.id } : {}),
               ...(ctx?.inPinnedGroup ? { menuKeyPrefix: 'pinned-child:' } : {}),
             })
           : deletedRow(node)}
         {node.children.length > 0 && !folded.has(node.id) && (
           <div className={`conv-children ${depth >= MAX_INDENT ? 'flat' : ''}`}>
-            {node.children.map((child) => renderNode(child, depth + 1, ctx ? { ...ctx } : undefined))}
+            {node.children.map((child) => renderNode(child, depth + 1, ctx ? { ...ctx, deletedRootTreeId, deletedRootLiveId } : undefined))}
           </div>
         )}
       </div>

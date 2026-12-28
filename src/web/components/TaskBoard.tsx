@@ -1240,9 +1240,6 @@ export function TaskBoard({
               </div>
             </div>
             <div className="page-title-row task-title-row">
-              <h1 ref={titleRef} id={`${id}-overview`} tabIndex={-1}>
-                {board.name}
-              </h1>
               {onPin && (
                 <button
                   type="button"
@@ -1256,6 +1253,9 @@ export function TaskBoard({
                   <PinIcon size={15} upright={pinned} />
                 </button>
               )}
+              <h1 ref={titleRef} id={`${id}-overview`} tabIndex={-1}>
+                {board.name}
+              </h1>
             </div>
             <ProjectGoal groupId={id} goal={board.goal} />
             <dl className="project-dates">

@@ -13249,3 +13249,37 @@ def Laws.sidebar_conv_cross_project_always_confirms():
 def Laws.sidebar_pinned_conv_cross_project_always_confirms():
   {==}
 
+def Laws.sidebar_conv_leaving_project_to_groups_confirms():
+  {==}
+
+def Laws.sidebar_conv_leaving_project_to_chats_confirms():
+  {==}
+
+def Laws.sidebar_pinned_conv_leaving_project_to_groups_confirms():
+  {==}
+
+def Laws.sidebar_pinned_conv_leaving_project_to_chats_confirms():
+  {==}
+
+def Laws.sidebar_pinned_conv_same_projects_ignores(proj):
+  {==}
+
+def Laws.sidebar_pinned_conv_same_groups_ignores(proj):
+  {==}
+
+def Laws.sidebar_pinned_conv_same_chats_ignores(proj):
+  {==}
+
+def Laws.sidebar_first_item_never_steps_up(has_next):
+  match has_next:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.sidebar_last_item_never_steps_down(has_prev):
+  match has_prev:
+    case False{}:
+      {==}
+    case True{}:
+      {==}

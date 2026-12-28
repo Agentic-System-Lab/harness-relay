@@ -1102,6 +1102,7 @@ p {
 .conv-item.pinned .conv-pin svg,
 .group-head.pinned .conv-pin svg,
 .head-button.pinned svg,
+.chat-pin.pinned svg,
 .task-pin.pinned svg {
   fill: var(--star);
   stroke: var(--star-edge);
@@ -3452,6 +3453,22 @@ details.sub .model-picker {
 @media (pointer: coarse) and (max-width: 520px) {
   .chat-project-back {
     padding: 0;
+  }
+}
+
+.chat-pin {
+  flex: none;
+  color: var(--muted);
+}
+
+.chat-pin.pinned {
+  color: var(--star-edge);
+}
+
+@media (hover: none), (pointer: coarse) {
+  .chat-pin {
+    min-width: 44px;
+    min-height: 44px;
   }
 }
 

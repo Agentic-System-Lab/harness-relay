@@ -3444,10 +3444,30 @@ describe('sidebar groups', () => {
     expect(cAfterPinOrder.find((c) => c.id === c1.id)?.pinPosition).toBe(1);
     expect(gAfterPinOrder.find((g) => g.id === p1.id)?.pinPosition).toBe(2);
 
-    // Unpin group.
+    // Payload limit boundaries, empty IDs, and duplicate IDs.
+    expect((await app.request('/api/groups/order', json('PUT', { kind: 'group', ids: Array(501).fill('x') }))).status).toBe(400);
+    expect((await app.request('/api/groups/order', json('PUT', { kind: 'group', ids: [''] }))).status).toBe(400);
+    expect((await app.request('/api/conversations/order', json('PUT', { groupId: null, ids: Array(2001).fill('x') }))).status).toBe(400);
+    expect((await app.request('/api/conversations/order', json('PUT', { groupId: null, ids: [''] }))).status).toBe(400);
+    expect(
+      (
+        await app.request(
+          '/api/pinned/order',
+          json('PUT', { items: Array.from({ length: 2001 }, () => ({ kind: 'conversation', id: 'x' })) }),
+        )
+      ).status,
+    ).toBe(400);
+    expect((await app.request('/api/pinned/order', json('PUT', { items: [{ kind: 'conversation', id: '' }] }))).status).toBe(400);
+    // Duplicate IDs are deduplicated safely without error.
+    expect((await app.request('/api/groups/order', json('PUT', { kind: 'group', ids: [g1.id, g1.id, g2.id] }))).status).toBe(200);
+
+    // Unpin group, and deleting a still-pinned project removes it cleanly.
     expect((await app.request(`/api/groups/${g1.id}/pin`, json('PUT', { pinned: false }))).status).toBe(200);
     const gUnpinned = (await (await get('/api/groups')).json()) as { id: string; pinnedAt?: number }[];
     expect(gUnpinned.find((g) => g.id === g1.id)?.pinnedAt).toBeUndefined();
+    expect((await app.request(`/api/groups/${p1.id}`, json('DELETE', {}))).status).toBe(200);
+    const gAfterDel = (await (await get('/api/groups')).json()) as { id: string }[];
+    expect(gAfterDel.some((g) => g.id === p1.id)).toBe(false);
   });
 
   it('moves a branched conversation with its family, and lists where each was branched from', async () => {
