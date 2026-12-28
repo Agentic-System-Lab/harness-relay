@@ -494,6 +494,14 @@ function AdjustmentChoice({
             <p>{item.message}</p>
           </details>
         )}
+        {item.kind === 'relay' && (
+          <details className="task-plan-message" open>
+            <summary>
+              {k.message} · {t.taskGroup.crossProject.intentShort[item.intent]}
+            </summary>
+            <p>{item.message}</p>
+          </details>
+        )}
         {item.kind === 'brief' && (
           <>
             {item.previous && (

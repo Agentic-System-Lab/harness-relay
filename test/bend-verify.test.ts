@@ -14,6 +14,16 @@ import { tmpdir } from 'node:os';
 import { basename, dirname, join, relative, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import {
+  canCreateProjectLink,
+  crossProjectAdjustmentRelayAutoApplies,
+  crossProjectLinkAllowsIntent,
+  crossProjectPermissionBlocked,
+  crossProjectRequestAutoApplies,
+  crossProjectSendDisposition,
+  crossProjectTargetAction,
+} from '../src/shared/crossProject';
+import { ledgerEntryExternallyVisible } from '../src/shared/projectLedger';
+import {
   classifyViewerLink,
   projectLedgerShareable,
   projectMessageShareable,
@@ -13431,6 +13441,178 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
           expect(tsOk).toBe(Boolean(features.office_zip_entry_allowed!(encrypted, safePath, withinBudget)));
         }
       }
+    }
+  });
+
+  it('cross-project links, shared ledger, and semi-auto Lead relay match bend/projects.bend', async () => {
+    const proj = await load('projects');
+
+    // 1. canCreateProjectLink (2^6 = 64 cases)
+    for (const sameProject of [false, true]) {
+      for (const fromIsProject of [false, true]) {
+        for (const toIsProject of [false, true]) {
+          for (const alreadyLinked of [false, true]) {
+            for (const underLimit of [false, true]) {
+              for (const closesDependsCycle of [false, true]) {
+                const ts = canCreateProjectLink({
+                  sameProject,
+                  fromIsProject,
+                  toIsProject,
+                  alreadyLinked,
+                  underLimit,
+                  closesDependsCycle,
+                });
+                const bend = Boolean(
+                  proj.can_create_project_link!(sameProject, fromIsProject, toIsProject, alreadyLinked, underLimit, closesDependsCycle),
+                );
+                expect(ts).toBe(bend);
+              }
+            }
+          }
+        }
+      }
+    }
+
+    // 2. ledgerEntryExternallyVisible (3 * 2 = 6 cases)
+    const ledgerStates = [
+      ['active', { $: 'LvActive' }],
+      ['pending', { $: 'LvPending' }],
+      ['archived', { $: 'LvArchived' }],
+    ] as const;
+    for (const [state, bState] of ledgerStates) {
+      for (const shared of [false, true]) {
+        expect(ledgerEntryExternallyVisible(state, shared)).toBe(Boolean(proj.ledger_entry_externally_visible!(bState, shared)));
+      }
+    }
+
+    // 3. crossProjectLinkAllowsIntent (3 * 3 * 3 * 4 = 108 cases)
+    const rels = [
+      ['depends-on', { $: 'RelDependsOn' }],
+      ['peer', { $: 'RelPeer' }],
+      ['reference', { $: 'RelReference' }],
+    ] as const;
+    const dirs = [
+      ['outgoing', { $: 'DirOutgoing' }],
+      ['incoming', { $: 'DirIncoming' }],
+      ['peer', { $: 'DirPeer' }],
+    ] as const;
+    const intents = [
+      ['question', { $: 'XpQuestion' }],
+      ['notice', { $: 'XpNotice' }],
+      ['request', { $: 'XpRequest' }],
+    ] as const;
+    const origins = [
+      ['user', { $: 'XpUser' }],
+      ['lead', { $: 'XpLead' }],
+      ['task', { $: 'XpTask' }],
+      ['system', { $: 'XpSystem' }],
+    ] as const;
+    for (const [rel, bRel] of rels) {
+      for (const [dir, bDir] of dirs) {
+        for (const [intent, bIntent] of intents) {
+          for (const [origin, bOrigin] of origins) {
+            expect(crossProjectLinkAllowsIntent(rel, dir, intent, origin)).toBe(
+              Boolean(proj.cross_project_link_allows_intent!(bRel, bDir, bIntent, bOrigin)),
+            );
+          }
+        }
+      }
+    }
+
+    // 4. crossProjectPermissionBlocked (3 * 3 * 3 = 27 cases)
+    const perms = [
+      ['read-only', { $: 'ReadOnly' }],
+      ['edit', { $: 'Edit' }],
+      ['full', { $: 'Full' }],
+    ] as const;
+    for (const [intent, bIntent] of intents) {
+      for (const [fp, bFp] of perms) {
+        for (const [tp, bTp] of perms) {
+          expect(crossProjectPermissionBlocked(intent, fp, tp)).toBe(Boolean(proj.cross_project_permission_blocked!(bIntent, bFp, bTp)));
+        }
+      }
+    }
+
+    // 5. crossProjectSendDisposition (exhaustive over all combinations)
+    const reviews = [
+      ['auto', { $: 'ReviewAuto' }],
+      ['manual', { $: 'ReviewManual' }],
+    ] as const;
+    const sendMap: Record<string, string> = {
+      XpReject: 'reject',
+      XpHold: 'hold',
+      XpHandBack: 'hand_back',
+      XpSkip: 'skip',
+      XpSend: 'send',
+    };
+    for (const hasLink of [false, true]) {
+      for (const intentAllowed of [false, true]) {
+        for (const [origin, bOrigin] of origins) {
+          for (const [intent, bIntent] of intents) {
+            for (const [senderReview, bRev] of reviews) {
+              for (const hopExceeded of [false, true]) {
+                for (const closesCycle of [false, true]) {
+                  for (const permissionBlocked of [false, true]) {
+                    for (const inCooldown of [false, true]) {
+                      const ts = crossProjectSendDisposition({
+                        hasLink,
+                        intentAllowed,
+                        origin,
+                        intent,
+                        senderReview,
+                        hopExceeded,
+                        closesCycle,
+                        permissionBlocked,
+                        inCooldown,
+                      });
+                      const raw = proj.cross_project_send_disposition!(
+                        hasLink,
+                        intentAllowed,
+                        bOrigin,
+                        bIntent,
+                        bRev,
+                        hopExceeded,
+                        closesCycle,
+                        permissionBlocked,
+                        inCooldown,
+                      ) as { $: string };
+                      expect(ts).toBe(sendMap[raw.$]);
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+
+    // 6. crossProjectTargetAction (3 * 2 * 2 * 2 = 24 cases)
+    const targetMap: Record<string, string> = {
+      XpAutoAnswer: 'auto_answer',
+      XpDeliverOnly: 'deliver_only',
+      XpProposeAdjustment: 'propose_adjustment',
+      XpTargetHandBack: 'hand_back',
+    };
+    for (const [intent, bIntent] of intents) {
+      for (const hopExceeded of [false, true]) {
+        for (const closesCycle of [false, true]) {
+          for (const leadPaused of [false, true]) {
+            const ts = crossProjectTargetAction({ intent, hopExceeded, closesCycle, leadPaused });
+            const raw = proj.cross_project_target_action!(bIntent, hopExceeded, closesCycle, leadPaused) as { $: string };
+            expect(ts).toBe(targetMap[raw.$]);
+          }
+        }
+      }
+    }
+
+    // 7. Semi-auto invariants: crossProjectRequestAutoApplies & crossProjectAdjustmentRelayAutoApplies
+    for (const [rev, bRev] of reviews) {
+      expect(crossProjectRequestAutoApplies(rev)).toBe(Boolean(proj.cross_project_request_auto_applies!(bRev)));
+      expect(crossProjectRequestAutoApplies(rev)).toBe(false);
+    }
+    for (const [intent, bIntent] of intents) {
+      expect(crossProjectAdjustmentRelayAutoApplies(intent)).toBe(Boolean(proj.cross_project_adjustment_relay_auto_applies!(bIntent)));
     }
   });
 });

@@ -1,6 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import { adjustmentSnippet } from '../shared/notify';
-import type { Conversation, Lang, Permission, PlannedThread, ProjectAdjustment } from '../shared/types';
+import { crossProjectRequestAutoApplies } from '../shared/crossProject';
+import type { Conversation, CrossProjectRelay, Lang, Permission, PlannedThread, ProjectAdjustment } from '../shared/types';
+import { buildCrossProjectRequestPrompt } from './crossProject';
 import { HttpError } from './errors';
 import { currentLang, t, withLang } from './i18n';
 import type { LeadDrafts } from './leadDrafts';
@@ -41,6 +43,8 @@ interface ProjectChats {
   open(groupId: string, id: string, message: string): Promise<void>;
   /** Wakes an existing task after a user-approved `kind: 'message'` adjustment was posted to it. */
   wake?(convId: string): void;
+  /** Dispatches a cross-project `kind: 'relay'` adjustment item once approved (or auto-applied for read-only intents). */
+  dispatchRelay?(groupId: string, item: Extract<ProjectAdjustment, { kind: 'relay' }>, origin: 'user' | 'lead'): void;
   /** Called once a review finishes with at least one suggested adjustment. */
   proposed?(proposal: ProposedProjectAdjustments): void;
   /** Current maximum dependencies per task (`projectMaxDependsOn`). */
@@ -145,6 +149,36 @@ export class AdjustmentReviews {
     this.startReview(id, promptRequest, false, keepInitial, request);
   }
 
+  /**
+   * Triggered by an incoming cross-project `request` relay from a linked project: runs a read-only adjustment
+   * review on the target project with `forceProposed: true` so resulting proposals NEVER auto-apply even when
+   * the target project runs in `auto` task-review mode (`crossProjectRequestAutoApplies() === false`).
+   */
+  requestCrossProject(
+    id: string,
+    relay: CrossProjectRelay,
+    onDone?: (outcome: { status: 'proposed' | 'delivered' | 'failed'; version?: string; error?: string }) => void,
+  ): boolean {
+    if (this.chats.unavailable(id) || this.chats.clarificationPending?.(id)) {
+      onDone?.({ status: 'failed', error: t().projectClarificationNeedsAnswer });
+      return false;
+    }
+    const current = this.store.storedAdjustments(id);
+    if (this.active(id) || (current?.launch && !current.launch.complete)) {
+      onDone?.({ status: 'failed', error: t().projectPlanStarting });
+      return false;
+    }
+    try {
+      this.startReview(id, buildCrossProjectRequestPrompt(relay), true, false, '', {
+        forceProposed: true,
+        onCrossProjectDone: onDone,
+      });
+      return true;
+    } catch (err) {
+      onDone?.({ status: 'failed', error: (err as Error).message });
+      return false;
+    }
+  }
   /** Resumes an interrupted read-only adjustment review after a server restart (`Orchestrator.resumeInterrupted()`). */
   resumeReview(id: string, existing: StoredAdjustmentPlan, nextResumes: number): void {
     const req = existing.promptRequest ?? existing.request ?? '';
@@ -154,6 +188,7 @@ export class AdjustmentReviews {
       version: existing.version,
       resumes: nextResumes,
       lang: existing.lang,
+      forceProposed: Boolean(existing.forceProposed),
     });
   }
 
@@ -179,7 +214,8 @@ export class AdjustmentReviews {
     const manualItems: ProjectAdjustment[] = [];
     for (const item of items) {
       const purposeByUser = item.kind === 'purpose' && purposeByOf.get(item.threadId) === 'user';
-      if (canAutoApplyAdjustmentItem(item.kind, purposeByUser)) autoItems.push(item);
+      const relayIntent = item.kind === 'relay' ? item.intent : undefined;
+      if (canAutoApplyAdjustmentItem(item.kind, purposeByUser, relayIntent)) autoItems.push(item);
       else manualItems.push(item);
     }
     return { autoItems, manualItems };
@@ -208,6 +244,7 @@ export class AdjustmentReviews {
     const ids = autoItems.map((item) => item.id);
     const additions = autoItems.filter((item) => item.kind === 'add');
     const messages = autoItems.filter((item): item is Extract<ProjectAdjustment, { kind: 'message' }> => item.kind === 'message');
+    const relays = autoItems.filter((item): item is Extract<ProjectAdjustment, { kind: 'relay' }> => item.kind === 'relay');
     const leadPerm = this.chats.projectPermission?.(id) ?? 'read-only';
     const plan = this.store.reserveAutoAdjustments(
       id,
@@ -218,6 +255,7 @@ export class AdjustmentReviews {
       leadPerm,
     );
     for (const item of messages) this.chats.wake?.(item.threadId);
+    for (const item of relays) this.chats.dispatchRelay?.(id, item, 'lead');
     this.store.readNotifications({ groupId: id });
     const launch = plan.launch!;
     const work = Promise.resolve().then(async () => {
@@ -251,6 +289,7 @@ export class AdjustmentReviews {
     if (!group?.task) return;
     const current = this.store.storedAdjustments(id);
     if (!current || current.state !== 'proposed' || current.launch || !current.items?.length) return;
+    if (current.forceProposed && !crossProjectRequestAutoApplies(group.task.review ?? 'auto')) return;
     if (!shouldAutoApplyAdjustments(group.task.review, Boolean(current.automatic), Boolean(current.initial))) return;
     const board = this.store.adjustmentBoard(id);
     if (!board) return;
@@ -281,7 +320,13 @@ export class AdjustmentReviews {
     automatic: boolean,
     initial = false,
     userRequest = request,
-    resumeOpts?: { version: string; resumes: number; lang?: Lang },
+    resumeOpts?: {
+      version?: string;
+      resumes?: number;
+      lang?: Lang;
+      forceProposed?: boolean;
+      onCrossProjectDone?: (outcome: { status: 'proposed' | 'delivered' | 'failed'; version?: string; error?: string }) => void;
+    },
   ): void {
     this.ensureAvailable(id);
     if (this.chats.clarificationPending?.(id)) throw new HttpError(409, t().projectClarificationNeedsAnswer);
@@ -302,6 +347,7 @@ export class AdjustmentReviews {
       ...(initial ? { initial: true } : {}),
       ...(request ? { promptRequest: request } : {}),
       ...(automatic ? { automatic: true } : {}),
+      ...(resumeOpts?.forceProposed ? { forceProposed: true } : {}),
       resumes: resumeOpts?.resumes ?? 0,
       lang,
     };
@@ -310,8 +356,10 @@ export class AdjustmentReviews {
     const mine = () => this.planning.get(id) === controller && this.store.storedAdjustments(id)?.version === plan.version;
     const timer = setTimeout(() => {
       if (mine()) {
-        this.store.setAdjustments(id, { ...plan, state: 'failed', error: withLang(lang, () => t().projectAdjustmentTimeout) });
+        const errMsg = withLang(lang, () => t().projectAdjustmentTimeout);
+        this.store.setAdjustments(id, { ...plan, state: 'failed', error: errMsg });
         this.planning.delete(id);
+        resumeOpts?.onCrossProjectDone?.({ status: 'failed', error: errMsg });
       }
       controller.abort();
     }, adjustmentReviewTimeoutMs(this.chats.timeoutMs?.()));
@@ -332,9 +380,13 @@ export class AdjustmentReviews {
           this.store.setAdjustments(id, automatic && !items.length ? null : proposed);
           if (!items.length) {
             this.store.readNotifications({ groupId: id });
+            resumeOpts?.onCrossProjectDone?.({ status: 'delivered' });
             return;
           }
-          if (shouldAutoApplyAdjustments(group.task.review, automatic, initial)) {
+          const allowAuto =
+            (!resumeOpts?.forceProposed || crossProjectRequestAutoApplies(group.task.review ?? 'auto')) &&
+            shouldAutoApplyAdjustments(group.task.review, automatic, initial);
+          if (allowAuto) {
             const liveBoard = this.store.adjustmentBoard(id) ?? board;
             const { autoItems } = this.partitionAutoItems(liveBoard, items);
             if (autoItems.length) {
@@ -349,9 +401,13 @@ export class AdjustmentReviews {
             }
           }
           this.notifyProposed(id, group.name, plan.version, items);
+          resumeOpts?.onCrossProjectDone?.({ status: 'proposed', version: plan.version });
         })
         .catch((err: Error) => {
-          if (mine() && !controller.signal.aborted) this.store.setAdjustments(id, { ...plan, state: 'failed', error: err.message });
+          if (mine() && !controller.signal.aborted) {
+            this.store.setAdjustments(id, { ...plan, state: 'failed', error: err.message });
+            resumeOpts?.onCrossProjectDone?.({ status: 'failed', error: err.message });
+          }
         })
         .finally(() => {
           clearTimeout(timer);
@@ -438,6 +494,7 @@ export class AdjustmentReviews {
     }
     const additions = selected.filter((item) => item.kind === 'add');
     const messages = selected.filter((item): item is Extract<ProjectAdjustment, { kind: 'message' }> => item.kind === 'message');
+    const relays = selected.filter((item): item is Extract<ProjectAdjustment, { kind: 'relay' }> => item.kind === 'relay');
     const freshReserve = !current.launch;
     const plan = current.launch
       ? { ...current, state: 'applying' as const, error: undefined }
@@ -451,6 +508,7 @@ export class AdjustmentReviews {
     if (current.launch) this.store.setAdjustments(id, plan);
     if (freshReserve) {
       for (const item of messages) this.chats.wake?.(item.threadId);
+      for (const item of relays) this.chats.dispatchRelay?.(id, item, 'user');
     }
     this.store.readNotifications({ groupId: id });
     const launch = plan.launch!;

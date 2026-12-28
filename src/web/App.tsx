@@ -98,6 +98,7 @@ import { markKitsSetupDone, pendingTour, readGuide, readKitsSetupDone, shouldOff
 // Loaded when first opened, not with the page: Settings and its panels, and the guided tour.
 const SettingsPage = lazyPart(() => import('./components/SettingsPage').then((m) => m.SettingsPage));
 const TaskBoard = lazyPart(() => import('./components/TaskBoard').then((m) => m.TaskBoard));
+const ProjectsMapView = lazyPart(() => import('./components/ProjectsMapView').then((m) => m.ProjectsMapView));
 const Onboarding = lazyPart(() => import('./components/Onboarding').then((m) => m.Onboarding));
 const ReportDialog = lazyPart(() => import('./components/ReportDialog').then((m) => m.ReportDialog));
 const SandboxSetupDialog = lazyPart(() => import('./components/SandboxSetupDialog').then((m) => m.SandboxSetupDialog));
@@ -1151,9 +1152,15 @@ function RelayApp() {
                   pendingSeq={route.pendingSeq}
                   pendingLedgerId={route.pendingLedgerId}
                   conversations={conversations}
+                  groups={groups}
                   seen={seen ?? {}}
                   onChanged={refreshConversations}
                 />
+              </Deferred>
+            )}
+            {route.page === 'projectsMap' && (
+              <Deferred inPage>
+                <ProjectsMapView onChanged={refreshConversations} />
               </Deferred>
             )}
             {route.page === 'settings' && (

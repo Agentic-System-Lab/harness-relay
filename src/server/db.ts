@@ -1409,6 +1409,49 @@ const MIGRATIONS: string[] = [
   `ALTER TABLE shares ADD COLUMN kind TEXT NOT NULL DEFAULT 'conversation';
   ALTER TABLE shares ADD COLUMN group_id TEXT;
   ALTER TABLE shares ADD COLUMN tasks INTEGER NOT NULL DEFAULT 0;`,
+  // 107: cross-project links, shared ledger visibility flag, and Lead-to-Lead cross-project relays.
+  `ALTER TABLE project_ledger ADD COLUMN shared INTEGER NOT NULL DEFAULT 0;
+  CREATE TABLE IF NOT EXISTS project_links (
+    id            TEXT PRIMARY KEY,
+    from_group_id TEXT NOT NULL REFERENCES conversation_groups(id) ON DELETE CASCADE,
+    to_group_id   TEXT NOT NULL REFERENCES conversation_groups(id) ON DELETE CASCADE,
+    relation      TEXT NOT NULL CHECK (relation IN ('depends-on', 'peer', 'reference')),
+    note          TEXT NOT NULL DEFAULT '',
+    created_at    INTEGER NOT NULL,
+    updated_at    INTEGER NOT NULL,
+    CHECK (from_group_id <> to_group_id)
+  );
+  CREATE INDEX IF NOT EXISTS project_links_from ON project_links(from_group_id);
+  CREATE INDEX IF NOT EXISTS project_links_to ON project_links(to_group_id);
+  CREATE TABLE IF NOT EXISTS project_relays (
+    id                  TEXT PRIMARY KEY,
+    thread_id           TEXT NOT NULL,
+    from_group_id       TEXT NOT NULL REFERENCES conversation_groups(id) ON DELETE CASCADE,
+    from_group_name     TEXT NOT NULL,
+    to_group_id         TEXT NOT NULL REFERENCES conversation_groups(id) ON DELETE CASCADE,
+    to_group_name       TEXT NOT NULL,
+    intent              TEXT NOT NULL CHECK (intent IN ('question', 'notice', 'request')),
+    origin              TEXT NOT NULL CHECK (origin IN ('user', 'lead', 'task', 'system')),
+    source_thread_id    TEXT,
+    source_thread_title TEXT,
+    source_agent_name   TEXT,
+    from_permission     TEXT NOT NULL DEFAULT 'read-only',
+    hop                 INTEGER NOT NULL DEFAULT 0,
+    chain_json          TEXT NOT NULL DEFAULT '[]',
+    text                TEXT NOT NULL,
+    status              TEXT NOT NULL CHECK (status IN ('pending_send', 'answering', 'answered', 'proposed', 'delivered', 'handed_back', 'dismissed', 'failed')),
+    reply_text          TEXT,
+    adjustment_version  TEXT,
+    hand_back_reason    TEXT,
+    error               TEXT,
+    hidden              INTEGER NOT NULL DEFAULT 0,
+    created_at          INTEGER NOT NULL,
+    updated_at          INTEGER NOT NULL,
+    answered_at         INTEGER
+  );
+  CREATE INDEX IF NOT EXISTS project_relays_from ON project_relays(from_group_id, updated_at DESC);
+  CREATE INDEX IF NOT EXISTS project_relays_to ON project_relays(to_group_id, updated_at DESC);
+  CREATE INDEX IF NOT EXISTS project_relays_thread ON project_relays(thread_id, created_at ASC);`,
 ];
 
 /**

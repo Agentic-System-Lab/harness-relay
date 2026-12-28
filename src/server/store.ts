@@ -10,6 +10,7 @@ import type { TaskBoardView } from '../shared/taskWake';
 import type { AlertDedupe } from '../shared/notify';
 import type { SilentReason } from '../shared/types';
 import { projectAskHasContent } from '../shared/projectAsk';
+import { crossProjectRequestAutoApplies } from '../shared/crossProject';
 import { discoveryBarMode, discoveryIsCompleted } from '../shared/projectDiscovery';
 import { workspaceAskHasContent } from '../shared/workspaceAsk';
 import { emptyBudgetUsage, normalizeBudgetLimit, roundUsd } from '../shared/budget';
@@ -38,11 +39,19 @@ import type {
   ConversationGroup,
   ConversationSchedule,
   ConversationSummary,
+  CrossProjectHandBackReason,
+  CrossProjectIntent,
+  CrossProjectOrigin,
+  CrossProjectRelay,
+  CrossProjectStatus,
   AlertKind,
   ActiveBriefSynthesis,
   DetachedJobRecord,
   ExpiredApprovalRecord,
   InboxItem,
+  LinkedProjectSummary,
+  ProjectLink,
+  ProjectLinkRelation,
   InboxProjectAdjustment,
   InboxProjectBrief,
   LedgerCategory,
@@ -144,6 +153,7 @@ import type {
 import {
   ALERT_KINDS,
   ATTACHMENT_LIMITS,
+  CROSS_PROJECT_LIMITS,
   HAND_BACK_REASONS,
   type HandBackReason,
   FOLDER_MIME_TYPE,
@@ -1627,6 +1637,8 @@ export interface StoredAdjustmentPlan extends ProjectAdjustmentPlan {
   remaining?: { items: ProjectAdjustment[]; targets: Record<string, string> };
   promptRequest?: string;
   automatic?: boolean;
+  /** True when triggered by an incoming cross-project `request`: never auto-applies even in `auto` review mode. */
+  forceProposed?: boolean;
   resumes?: number;
   lang?: Lang;
 }
@@ -4013,6 +4025,8 @@ export class Store {
         this.db.prepare('DELETE FROM task_messages WHERE group_id = ?').run(id);
         this.db.prepare('DELETE FROM task_dependencies WHERE group_id = ?').run(id);
         this.db.prepare('DELETE FROM task_openings WHERE group_id = ?').run(id);
+        this.db.prepare('DELETE FROM project_links WHERE from_group_id = ? OR to_group_id = ?').run(id, id);
+        this.db.prepare('DELETE FROM project_relays WHERE from_group_id = ? OR to_group_id = ?').run(id, id);
         const memberIds = (this.db.prepare('SELECT id FROM conversations WHERE group_id = ?').all(id) as { id: string }[]).map((r) => r.id);
         this.db.prepare(`UPDATE conversations SET ${LEFT_TASK} WHERE group_id = ?`).run(id);
         for (const cid of memberIds) {
@@ -4472,6 +4486,7 @@ export class Store {
     }
     const unreadAgentWakeSeq = this.unreadAgentWakeSeqByThread(id);
     const brief = this.projectBriefText(id);
+    const linkedProjects = this.linkedProjectSummaries(id);
     return {
       groupId: id,
       name: group.name,
@@ -4485,6 +4500,7 @@ export class Store {
       ...(openReplyWaits.length ? { openReplyWaits } : {}),
       ...(handedBackThreads.length ? { handedBackThreads } : {}),
       ...(Object.keys(unreadAgentWakeSeq).length ? { unreadAgentWakeSeq } : {}),
+      ...(linkedProjects.length ? { linkedProjects } : {}),
     };
   }
 
@@ -4536,7 +4552,17 @@ export class Store {
   private publicAdjustments(id: string): ProjectAdjustmentPlan | undefined {
     const stored = this.storedAdjustments(id);
     if (!stored || stored.launch?.complete) return undefined;
-    const { targets, launch, remaining: _rem, promptRequest: _pr, automatic: _auto, resumes: _res, lang: _lang, ...plan } = stored;
+    const {
+      targets,
+      launch,
+      remaining: _rem,
+      promptRequest: _pr,
+      automatic: _auto,
+      forceProposed: _fp,
+      resumes: _res,
+      lang: _lang,
+      ...plan
+    } = stored;
     return launch ? { ...plan, retryIds: launch.selected } : plan;
   }
 
@@ -4636,6 +4662,7 @@ export class Store {
       if (!group?.task || !board || !plan?.items || plan.version !== version || plan.state !== 'proposed' || plan.launch) {
         throw changed();
       }
+      if (plan.forceProposed && !crossProjectRequestAutoApplies(group.task.review ?? 'auto')) throw changed();
       if (!shouldAutoApplyAdjustments(group.task.review, Boolean(plan.automatic), Boolean(plan.initial))) throw changed();
       const items = plan.items.filter((item) => ids.includes(item.id));
       if (!ids.length || items.length !== ids.length) throw changed();
@@ -4643,7 +4670,8 @@ export class Store {
       if (stale) throw new HttpError(409, t().projectAdjustmentTargetChanged(stale.title), 'adjustment-target-changed');
       for (const item of items) {
         const purposeByUser = item.kind === 'purpose' && board.threads.find((th) => th.id === item.threadId)?.purposeBy === 'user';
-        if (!canAutoApplyAdjustmentItem(item.kind, purposeByUser)) throw changed();
+        const relayIntent = item.kind === 'relay' ? item.intent : undefined;
+        if (!canAutoApplyAdjustmentItem(item.kind, purposeByUser, relayIntent)) throw changed();
       }
       const additions = items.filter((item) => item.kind === 'add');
       if (additions.length !== chats.length) throw changed();
@@ -8974,6 +9002,7 @@ export class Store {
       category: LedgerCategory;
       text: string;
       state: LedgerState;
+      shared: number;
       author: string;
       conversation_id: string | null;
       message_id: string | null;
@@ -8986,12 +9015,18 @@ export class Store {
       category: r.category,
       text: r.text,
       state: r.state,
+      ...(r.shared ? { shared: true } : {}),
       author: memoryAuthorOf(r.author),
       ...(r.conversation_id ? { conversationId: r.conversation_id } : {}),
       ...(r.message_id ? { messageId: r.message_id } : {}),
       createdAt: r.created_at,
       updatedAt: r.updated_at,
     }));
+  }
+
+  /** Only `active` ledger entries explicitly marked `shared = 1`, for linked projects' read-only surface. */
+  sharedProjectLedger(groupId: string): ProjectLedgerEntry[] {
+    return this.projectLedger(groupId).filter((e) => e.state === 'active' && e.shared === true);
   }
 
   projectLedgerEntry(id: string): ProjectLedgerEntry | undefined {
@@ -9002,6 +9037,7 @@ export class Store {
           category: LedgerCategory;
           text: string;
           state: LedgerState;
+          shared: number;
           author: string;
           conversation_id: string | null;
           message_id: string | null;
@@ -9016,6 +9052,7 @@ export class Store {
       category: r.category,
       text: r.text,
       state: r.state,
+      ...(r.shared ? { shared: true } : {}),
       author: memoryAuthorOf(r.author),
       ...(r.conversation_id ? { conversationId: r.conversation_id } : {}),
       ...(r.message_id ? { messageId: r.message_id } : {}),
@@ -9027,10 +9064,10 @@ export class Store {
   saveProjectLedgerEntry(entry: ProjectLedgerEntry): void {
     this.db
       .prepare(
-        `INSERT INTO project_ledger (id, group_id, category, text, state, author, conversation_id, message_id, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `INSERT INTO project_ledger (id, group_id, category, text, state, shared, author, conversation_id, message_id, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT(id) DO UPDATE SET
-           category = excluded.category, text = excluded.text, state = excluded.state,
+           category = excluded.category, text = excluded.text, state = excluded.state, shared = excluded.shared,
            author = excluded.author, updated_at = excluded.updated_at`,
       )
       .run(
@@ -9039,6 +9076,7 @@ export class Store {
         entry.category,
         entry.text,
         entry.state,
+        entry.shared ? 1 : 0,
         JSON.stringify(entry.author),
         entry.conversationId && !this.deleted.has(entry.conversationId) ? entry.conversationId : null,
         entry.conversationId && !this.deleted.has(entry.conversationId) ? nul(entry.messageId) : null,
@@ -9061,6 +9099,308 @@ export class Store {
         .prepare("UPDATE project_ledger SET state = 'active', updated_at = ? WHERE group_id = ? AND state = 'pending'")
         .run(now, groupId).changes,
     );
+  }
+
+  // --- Cross-project links & Lead-to-Lead relays ------------------------------------------------
+
+  private mapProjectLinkRow(r: {
+    id: string;
+    from_group_id: string;
+    to_group_id: string;
+    relation: ProjectLinkRelation;
+    note: string;
+    created_at: number;
+    updated_at: number;
+  }): ProjectLink {
+    return {
+      id: r.id,
+      fromGroupId: r.from_group_id,
+      toGroupId: r.to_group_id,
+      relation: r.relation,
+      ...(r.note ? { note: r.note } : {}),
+      createdAt: r.created_at,
+      updatedAt: r.updated_at,
+    };
+  }
+
+  projectLinks(groupId?: string): ProjectLink[] {
+    const rows = (
+      groupId
+        ? this.db
+            .prepare('SELECT * FROM project_links WHERE from_group_id = ? OR to_group_id = ? ORDER BY created_at ASC, rowid ASC')
+            .all(groupId, groupId)
+        : this.db.prepare('SELECT * FROM project_links ORDER BY created_at ASC, rowid ASC').all()
+    ) as {
+      id: string;
+      from_group_id: string;
+      to_group_id: string;
+      relation: ProjectLinkRelation;
+      note: string;
+      created_at: number;
+      updated_at: number;
+    }[];
+    return rows.map((r) => this.mapProjectLinkRow(r));
+  }
+
+  projectLinkById(id: string): ProjectLink | undefined {
+    const r = this.db.prepare('SELECT * FROM project_links WHERE id = ?').get(id) as
+      | {
+          id: string;
+          from_group_id: string;
+          to_group_id: string;
+          relation: ProjectLinkRelation;
+          note: string;
+          created_at: number;
+          updated_at: number;
+        }
+      | undefined;
+    return r ? this.mapProjectLinkRow(r) : undefined;
+  }
+
+  projectLinkBetween(a: string, b: string): ProjectLink | undefined {
+    const r = this.db
+      .prepare(
+        'SELECT * FROM project_links WHERE (from_group_id = ? AND to_group_id = ?) OR (from_group_id = ? AND to_group_id = ?) LIMIT 1',
+      )
+      .get(a, b, b, a) as
+      | {
+          id: string;
+          from_group_id: string;
+          to_group_id: string;
+          relation: ProjectLinkRelation;
+          note: string;
+          created_at: number;
+          updated_at: number;
+        }
+      | undefined;
+    return r ? this.mapProjectLinkRow(r) : undefined;
+  }
+
+  saveProjectLink(link: ProjectLink): ProjectLink {
+    this.db
+      .prepare(
+        `INSERT INTO project_links (id, from_group_id, to_group_id, relation, note, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(id) DO UPDATE SET relation = excluded.relation, note = excluded.note, updated_at = excluded.updated_at`,
+      )
+      .run(link.id, link.fromGroupId, link.toGroupId, link.relation, link.note ?? '', link.createdAt, link.updatedAt);
+    return link;
+  }
+
+  deleteProjectLink(id: string): boolean {
+    return Number(this.db.prepare('DELETE FROM project_links WHERE id = ?').run(id).changes) > 0;
+  }
+
+  private mapProjectRelayRow(r: {
+    id: string;
+    thread_id: string;
+    from_group_id: string;
+    from_group_name: string;
+    to_group_id: string;
+    to_group_name: string;
+    intent: CrossProjectIntent;
+    origin: CrossProjectOrigin;
+    source_thread_id: string | null;
+    source_thread_title: string | null;
+    source_agent_name: string | null;
+    from_permission: Permission;
+    hop: number;
+    chain_json: string;
+    text: string;
+    status: CrossProjectStatus;
+    reply_text: string | null;
+    adjustment_version: string | null;
+    hand_back_reason: CrossProjectHandBackReason | null;
+    error: string | null;
+    hidden: number;
+    created_at: number;
+    updated_at: number;
+    answered_at: number | null;
+  }): CrossProjectRelay {
+    const parsedChain = parseJson<string[]>(r.chain_json, []);
+    return {
+      id: r.id,
+      threadId: r.thread_id,
+      fromGroupId: r.from_group_id,
+      fromGroupName: r.from_group_name,
+      toGroupId: r.to_group_id,
+      toGroupName: r.to_group_name,
+      intent: r.intent,
+      origin: r.origin,
+      ...(r.source_thread_id ? { sourceThreadId: r.source_thread_id } : {}),
+      ...(r.source_thread_title ? { sourceThreadTitle: r.source_thread_title } : {}),
+      ...(r.source_agent_name ? { sourceAgentName: r.source_agent_name } : {}),
+      fromPermission: r.from_permission,
+      hop: r.hop,
+      chain: Array.isArray(parsedChain) ? parsedChain.filter((x): x is string => typeof x === 'string') : [],
+      text: r.text,
+      status: r.status,
+      ...(r.reply_text ? { replyText: r.reply_text } : {}),
+      ...(r.adjustment_version ? { adjustmentVersion: r.adjustment_version } : {}),
+      ...(r.hand_back_reason ? { handBackReason: r.hand_back_reason } : {}),
+      ...(r.error ? { error: r.error } : {}),
+      ...(r.hidden ? { hidden: r.hidden } : {}),
+      createdAt: r.created_at,
+      updatedAt: r.updated_at,
+      ...(r.answered_at !== null ? { answeredAt: r.answered_at } : {}),
+    };
+  }
+
+  projectRelays(groupId?: string, limit: number = CROSS_PROJECT_LIMITS.relaysShown): CrossProjectRelay[] {
+    const rows = (
+      groupId
+        ? this.db
+            .prepare(
+              `SELECT * FROM (
+                 SELECT * FROM project_relays WHERE from_group_id = ? OR to_group_id = ?
+                 ORDER BY created_at DESC, id DESC LIMIT ?
+               ) ORDER BY created_at ASC, id ASC`,
+            )
+            .all(groupId, groupId, limit)
+        : this.db
+            .prepare(
+              `SELECT * FROM (
+                 SELECT * FROM project_relays ORDER BY created_at DESC, id DESC LIMIT ?
+               ) ORDER BY created_at ASC, id ASC`,
+            )
+            .all(limit)
+    ) as Parameters<Store['mapProjectRelayRow']>[0][];
+    return rows.map((r) => this.mapProjectRelayRow(r));
+  }
+
+  projectRelay(id: string): CrossProjectRelay | undefined {
+    const r = this.db.prepare('SELECT * FROM project_relays WHERE id = ?').get(id) as
+      Parameters<Store['mapProjectRelayRow']>[0] | undefined;
+    return r ? this.mapProjectRelayRow(r) : undefined;
+  }
+
+  projectRelayThread(threadId: string): CrossProjectRelay[] {
+    const rows = this.db
+      .prepare('SELECT * FROM project_relays WHERE thread_id = ? ORDER BY created_at ASC, rowid ASC')
+      .all(threadId) as Parameters<Store['mapProjectRelayRow']>[0][];
+    return rows.map((r) => this.mapProjectRelayRow(r));
+  }
+
+  saveProjectRelay(relay: CrossProjectRelay): void {
+    this.db
+      .prepare(
+        `INSERT INTO project_relays (
+           id, thread_id, from_group_id, from_group_name, to_group_id, to_group_name,
+           intent, origin, source_thread_id, source_thread_title, source_agent_name,
+           from_permission, hop, chain_json, text, status, reply_text, adjustment_version,
+           hand_back_reason, error, hidden, created_at, updated_at, answered_at
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(id) DO UPDATE SET
+           from_group_name = excluded.from_group_name,
+           to_group_name = excluded.to_group_name,
+           status = excluded.status,
+           reply_text = excluded.reply_text,
+           adjustment_version = excluded.adjustment_version,
+           hand_back_reason = excluded.hand_back_reason,
+           error = excluded.error,
+           hidden = excluded.hidden,
+           updated_at = excluded.updated_at,
+           answered_at = excluded.answered_at`,
+      )
+      .run(
+        relay.id,
+        relay.threadId,
+        relay.fromGroupId,
+        relay.fromGroupName,
+        relay.toGroupId,
+        relay.toGroupName,
+        relay.intent,
+        relay.origin,
+        nul(relay.sourceThreadId),
+        nul(relay.sourceThreadTitle),
+        nul(relay.sourceAgentName),
+        relay.fromPermission,
+        relay.hop,
+        JSON.stringify(relay.chain),
+        relay.text,
+        relay.status,
+        nul(relay.replyText),
+        nul(relay.adjustmentVersion),
+        nul(relay.handBackReason),
+        nul(relay.error),
+        relay.hidden ?? 0,
+        relay.createdAt,
+        relay.updatedAt,
+        nul(relay.answeredAt),
+      );
+    // Keep bounded history per project pair.
+    this.db
+      .prepare(
+        `DELETE FROM project_relays
+         WHERE ((from_group_id = ? AND to_group_id = ?) OR (from_group_id = ? AND to_group_id = ?))
+           AND id NOT IN (
+             SELECT id FROM project_relays
+             WHERE (from_group_id = ? AND to_group_id = ?) OR (from_group_id = ? AND to_group_id = ?)
+             ORDER BY created_at DESC, rowid DESC LIMIT ?
+           )`,
+      )
+      .run(
+        relay.fromGroupId,
+        relay.toGroupId,
+        relay.toGroupId,
+        relay.fromGroupId,
+        relay.fromGroupId,
+        relay.toGroupId,
+        relay.toGroupId,
+        relay.fromGroupId,
+        CROSS_PROJECT_LIMITS.relaysKept,
+      );
+  }
+
+  lastSystemRelayAt(fromGroupId: string, toGroupId: string): number | undefined {
+    const r = this.db
+      .prepare("SELECT MAX(created_at) AS at FROM project_relays WHERE from_group_id = ? AND to_group_id = ? AND origin = 'system'")
+      .get(fromGroupId, toGroupId) as { at: number | null } | undefined;
+    return typeof r?.at === 'number' ? r.at : undefined;
+  }
+
+  interruptedCrossProjectRelays(): CrossProjectRelay[] {
+    const rows = this.db.prepare("SELECT * FROM project_relays WHERE status = 'answering' ORDER BY created_at ASC").all() as Parameters<
+      Store['mapProjectRelayRow']
+    >[0][];
+    return rows.map((r) => this.mapProjectRelayRow(r));
+  }
+
+  /** Builds read-only summaries of all projects explicitly linked to `groupId` (only active projects, only `active && shared` ledger). */
+  linkedProjectSummaries(
+    groupId: string,
+    progressOf?: (projectId: string) => { done: number; total: number } | undefined,
+  ): LinkedProjectSummary[] {
+    const links = this.projectLinks(groupId);
+    if (!links.length) return [];
+    const relays = this.projectRelays(groupId, CROSS_PROJECT_LIMITS.relaysKept);
+    const out: LinkedProjectSummary[] = [];
+    for (const link of links) {
+      const outgoing = link.fromGroupId === groupId;
+      const otherId = outgoing ? link.toGroupId : link.fromGroupId;
+      const other = this.getGroup(otherId);
+      if (!other?.task) continue;
+      const direction: 'outgoing' | 'incoming' | 'peer' = link.relation === 'peer' ? 'peer' : outgoing ? 'outgoing' : 'incoming';
+      const pendingRelayCount = relays.filter(
+        (r) =>
+          ((r.fromGroupId === groupId && r.toGroupId === otherId) || (r.fromGroupId === otherId && r.toGroupId === groupId)) &&
+          (r.status === 'pending_send' || r.status === 'answering' || r.status === 'handed_back' || r.status === 'failed'),
+      ).length;
+      const progress = progressOf?.(otherId);
+      out.push({
+        link,
+        projectId: otherId,
+        name: other.name,
+        goal: other.task.goal,
+        direction,
+        ...(progress ? { progress } : {}),
+        ...(other.task.permission ? { permission: other.task.permission } : {}),
+        ...(other.task.review ? { review: other.task.review } : {}),
+        sharedLedger: this.sharedProjectLedger(otherId),
+        pendingRelayCount,
+      });
+    }
+    return out;
   }
 
   // --- Restart-surviving expired approvals (P1 B11) ---------------------------------------------

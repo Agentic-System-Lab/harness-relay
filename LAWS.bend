@@ -9850,3 +9850,91 @@ law office_zip_rejects_over_budget:
   for safe_path: Bool
   {Feat.office_zip_entry_allowed(encrypted, safe_path, False{}) == False{} : Bool}
 
+# --- Cross-project links, shared ledger surface, and Lead-to-Lead relays ----------------------
+
+law cross_project_no_self_link:
+  for fp: Bool
+  for tp: Bool
+  for dup: Bool
+  for lim: Bool
+  for cyc: Bool
+  {Proj.can_create_project_link(True{}, fp, tp, dup, lim, cyc) == False{} : Bool}
+
+law cross_project_no_depends_cycle:
+  for same: Bool
+  for fp: Bool
+  for tp: Bool
+  for dup: Bool
+  for lim: Bool
+  {Proj.can_create_project_link(same, fp, tp, dup, lim, True{}) == False{} : Bool}
+
+law cross_project_ledger_pending_never_shared:
+  for shared: Bool
+  {Proj.ledger_entry_externally_visible(Proj.LvPending{}, shared) == False{} : Bool}
+
+law cross_project_ledger_archived_never_shared:
+  for shared: Bool
+  {Proj.ledger_entry_externally_visible(Proj.LvArchived{}, shared) == False{} : Bool}
+
+law cross_project_ledger_unshared_never_visible:
+  for state: Proj.LedgerVisState
+  {Proj.ledger_entry_externally_visible(state, False{}) == False{} : Bool}
+
+law cross_project_unlinked_always_rejected:
+  for allowed: Bool
+  for origin: Proj.CrossProjectOrigin
+  for intent: Proj.CrossProjectIntent
+  for rev: Proj.TaskReviewMode
+  for hop: Bool
+  for cyc: Bool
+  for pb: Bool
+  for cd: Bool
+  {Proj.cross_project_send_disposition(False{}, allowed, origin, intent, rev, hop, cyc, pb, cd) == Proj.XpReject{} : Proj.CrossProjectSendOutcome}
+
+law cross_project_system_never_requests:
+  for has_link: Bool
+  for allowed: Bool
+  for rev: Proj.TaskReviewMode
+  for hop: Bool
+  for cyc: Bool
+  for pb: Bool
+  for cd: Bool
+  {Proj.cross_project_send_disposition(has_link, allowed, Proj.XpSystem{}, Proj.XpRequest{}, rev, hop, cyc, pb, cd) == Proj.XpReject{} : Proj.CrossProjectSendOutcome}
+
+law cross_project_task_manual_holds:
+  for intent: Proj.CrossProjectIntent
+  for pb: Bool
+  for cd: Bool
+  {Proj.cross_project_send_disposition(True{}, True{}, Proj.XpTask{}, intent, Proj.ReviewManual{}, False{}, False{}, pb, cd) == Proj.XpHold{} : Proj.CrossProjectSendOutcome}
+
+law cross_project_autonomous_hop_cap_hands_back:
+  for intent: Proj.CrossProjectIntent
+  for rev: Proj.TaskReviewMode
+  for cyc: Bool
+  for pb: Bool
+  for cd: Bool
+  {Proj.cross_project_send_disposition(True{}, True{}, Proj.XpLead{}, intent, rev, True{}, cyc, pb, cd) == Proj.XpHandBack{} : Proj.CrossProjectSendOutcome}
+
+law cross_project_request_never_auto_applies:
+  for mode: Proj.TaskReviewMode
+  {Proj.cross_project_request_auto_applies(mode) == False{} : Bool}
+
+law cross_project_request_always_proposes:
+  {Proj.cross_project_target_action(Proj.XpRequest{}, False{}, False{}, False{}) == Proj.XpProposeAdjustment{} : Proj.CrossProjectTargetOutcome}
+
+law cross_project_question_auto_answers:
+  {Proj.cross_project_target_action(Proj.XpQuestion{}, False{}, False{}, False{}) == Proj.XpAutoAnswer{} : Proj.CrossProjectTargetOutcome}
+
+law cross_project_target_cycle_hands_back:
+  for intent: Proj.CrossProjectIntent
+  for hop: Bool
+  for paused: Bool
+  {Proj.cross_project_target_action(intent, hop, True{}, paused) == Proj.XpTargetHandBack{} : Proj.CrossProjectTargetOutcome}
+
+law cross_project_adjustment_request_never_auto:
+  {Proj.cross_project_adjustment_relay_auto_applies(Proj.XpRequest{}) == False{} : Bool}
+
+law cross_project_reference_blocks_autonomous_request:
+  for dir: Proj.LinkDirection
+  {Proj.cross_project_link_allows_intent(Proj.RelReference{}, dir, Proj.XpRequest{}, Proj.XpLead{}) == False{} : Bool}
+

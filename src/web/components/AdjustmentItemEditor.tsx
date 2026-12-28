@@ -290,14 +290,14 @@ export function AdjustmentItemEditor({
         </label>
       )}
 
-      {item.kind === 'message' && (
+      {(item.kind === 'message' || item.kind === 'relay') && (
         <label className="task-plan-field">
           <span>{k.messageLabel}</span>
           <textarea
             autoFocus
             rows={6}
             value={message}
-            maxLength={TASK_LIMITS.messageChars}
+            maxLength={item.kind === 'relay' ? 2000 : TASK_LIMITS.messageChars}
             disabled={busy}
             onChange={(e) => setMessage(e.target.value)}
           />

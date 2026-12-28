@@ -258,6 +258,7 @@
           <li><a href="#review">Review the division of work</a></li>
           <li><a href="#membership">Move tasks and manage the project</a></li>
           <li><a href="#share">Share a project</a></li>
+          <li><a href="#cross-project">Link related projects &amp; lead-to-lead relay</a></li>
           <li><a href="#trouble">If something goes wrong</a></li>
         </ol>
       </nav>
@@ -576,6 +577,54 @@
               into a second secret gist (with secret-name warnings left unchecked by default). Local folder paths, tool
               calls, thinking, pending ledger drafts, and held messages are never included. Manage or delete every shared
               project and conversation link under <b>Settings → Advanced → Shared conversations</b>.
+            </li>
+          </ul>
+        </section>
+
+        <section id="cross-project" aria-labelledby="cross-project-title">
+          <h2 id="cross-project-title">Link related projects &amp; lead-to-lead relay</h2>
+          <p>
+            By default, separate projects stay strictly isolated. When two projects are related—such as an upstream API or
+            SDK project and a downstream application—explicitly connect them from the project board’s
+            <b>Linked projects &amp; lead relay</b> section or the global <b>Cross-project map</b>
+            (<code>#/projects/map</code>, also accessible beside the <b>Projects</b> heading in the sidebar).
+          </p>
+          <ul>
+            <li>
+              <b>Explicit links:</b> choose <b>Depends on (upstream)</b> (acyclic dependency), <b>Peer collaboration</b>,
+              or <b>Read-only reference</b>, with an optional relationship note. Turning a project back into a plain group
+              or deleting it removes its links and relays automatically.
+            </li>
+            <li>
+              <b>Shared working-state surface:</b> mark any active entry in the <b>Project working state ledger</b> as
+              <b>Shared</b> (or let an execution task publish a shared ledger entry) to
+              expose that contract read-only to explicitly linked projects. Pending and archived entries are never shared
+              externally. Publishing a shared entry or finishing an upstream project’s tasks sends a cooldown-gated
+              one-way notice to linked downstream projects.
+            </li>
+            <li>
+              <b>Semi-automatic lead-to-lead relays:</b> coordinate across linked projects through their lead members
+              without letting one project’s tasks directly wake or edit another project’s files:
+              <ul>
+                <li>
+                  <b>Question (read-only):</b> answered automatically by the target project’s lead reading only the target
+                  project’s board and folders—never waking target tasks or modifying files.
+                </li>
+                <li>
+                  <b>Notice:</b> delivered one-way to the linked project’s relay timeline.
+                </li>
+                <li>
+                  <b>Request:</b> triggers a read-only adjustment review on the target project and always stays
+                  <b>proposed</b> for your explicit confirmation—even when the target project uses automatic task review.
+                </li>
+              </ul>
+            </li>
+            <li>
+              <b>Three ways to initiate, guarded by safety rails:</b> send manually from the board or Cross-project map,
+              approve a lead-proposed relay adjustment, or let an execution task ask the lead to forward a cross-project
+              relay (held for approval under manual review or when a request crosses
+              upward in file permissions). Secrets are redacted before leaving the source project, and hop caps and cycle
+              detection hand autonomous chains back to you.
             </li>
           </ul>
         </section>

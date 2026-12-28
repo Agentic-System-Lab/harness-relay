@@ -22,9 +22,21 @@ export function projectLedgerNeedsReview(actor: 'user' | 'agent' | 'lead', taskR
   return taskReview === 'manual';
 }
 
+/**
+ * Whether a project ledger entry is visible on the project's external shared surface for linked projects
+ * (mirrored in `bend/projects.bend`: `ledger_entry_externally_visible`).
+ * ONLY `active` entries explicitly marked `shared: true` are ever exposed across project boundaries;
+ * `pending` and `archived` entries are never shared externally.
+ */
+export function ledgerEntryExternallyVisible(state: ProjectLedgerEntry['state'], shared: boolean): boolean {
+  return state === 'active' && shared;
+}
+
 export interface LedgerOp {
   category: LedgerCategory;
   text: string;
+  /** True when the block explicitly set `shared="yes"` / `"true"` / `"1"`. */
+  shared?: boolean;
 }
 
 const FENCE_RE = /^[ \t]{0,3}(`{3,}|~{3,})/;
@@ -58,6 +70,14 @@ function parseCategory(attrs: string): LedgerCategory | undefined {
   return undefined;
 }
 
+function parseShared(attrs: string): boolean {
+  for (const m of attrs.matchAll(/(?<![\w-])shared\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`/]+))/gi)) {
+    const val = (m[1] ?? m[2] ?? m[3] ?? '').trim().toLowerCase();
+    return val === 'yes' || val === 'true' || val === '1';
+  }
+  return false;
+}
+
 /**
  * Extracts `<ledger category="constraint|decision|open_question|correction">...</ledger>` blocks
  * outside fenced code blocks and returns the cleaned reply text plus parsed ops.
@@ -86,9 +106,10 @@ export function splitLedgerBlocks(text: string): { text: string; ops: LedgerOp[]
     const single = LEDGER_OPEN_RE.exec(line);
     if (single) {
       const cat = parseCategory(single[1] ?? '');
+      const shared = parseShared(single[1] ?? '');
       const body = (single[2] ?? '').trim().slice(0, RAW_LEDGER_CAP).trim();
       if (cat && body) {
-        ops.push({ category: cat, text: body });
+        ops.push({ category: cat, text: body, ...(shared ? { shared: true } : {}) });
         continue;
       }
       kept.push(line);
@@ -98,6 +119,7 @@ export function splitLedgerBlocks(text: string): { text: string; ops: LedgerOp[]
     const open = LEDGER_OPEN_LINE_RE.exec(line);
     if (open) {
       const cat = parseCategory(open[1] ?? '');
+      const shared = parseShared(open[1] ?? '');
       if (cat) {
         const buf: string[] = [];
         if (open[2]?.trim()) buf.push(open[2].trim());
@@ -114,7 +136,7 @@ export function splitLedgerBlocks(text: string): { text: string; ops: LedgerOp[]
         }
         if (closed >= 0) {
           const body = buf.join('\n').trim().slice(0, RAW_LEDGER_CAP).trim();
-          if (body) ops.push({ category: cat, text: body });
+          if (body) ops.push({ category: cat, text: body, ...(shared ? { shared: true } : {}) });
           i = closed;
           continue;
         }
