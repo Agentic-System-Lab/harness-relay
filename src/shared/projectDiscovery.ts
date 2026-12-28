@@ -172,3 +172,14 @@ export function discoveryShowsComposer(isDiscovery: boolean, mode: DiscoveryBarM
   if (mode !== 'with-tasks') return true;
   return active;
 }
+
+/**
+ * Whether a project requirements-clarification (`discovery`) chat is finished as a completed read-only record
+ * (matching `ChatView`'s "Requirements clarified" banner): true iff it is a discovery chat in `'with-tasks'`
+ * mode (execution tasks exist, with no active brief synthesis or pending initial plan) and has no active run,
+ * queued message, or pending user decision (`!active`).
+ * Exact dual of `discoveryShowsComposer()`. Mirrors `discovery_is_completed` in `bend/projects.bend`.
+ */
+export function discoveryIsCompleted(isDiscovery: boolean, mode: DiscoveryBarMode, active: boolean): boolean {
+  return isDiscovery && mode === 'with-tasks' && !active;
+}

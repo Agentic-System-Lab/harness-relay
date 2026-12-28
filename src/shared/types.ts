@@ -5781,6 +5781,8 @@ export interface TaskThread {
   purposeBy?: 'user' | 'agent';
   /** Special role inside the project (`'discovery'` for a requirements clarification chat). */
   role?: TaskThreadRole;
+  /** Active background brief synthesis state for a discovery chat (`'synthesizing' | 'ready' | 'failed'`), when present. */
+  briefSynthesisState?: ProjectBriefSynthesis['state'];
   /** It works in the project's folder (docs/architecture.md, "Project folders"): its team's worktree of it can be shared. */
   folder?: boolean;
   /**

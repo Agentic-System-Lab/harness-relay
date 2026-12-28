@@ -1652,8 +1652,8 @@ export function TaskBoard({ id, conversations, seen, section, adjustments, pendi
           >
             <MessageComposer
               projectId={board.groupId}
-              threads={board.threads}
-              anyTaskActive={threads.some((c) => c.running || c.hasQueuedMessages)}
+              threads={board.threads.filter((th) => th.role !== 'discovery')}
+              anyTaskActive={threads.some((c) => c.taskRole !== 'discovery' && (c.running || c.hasQueuedMessages))}
               onSend={(text, to) => act(() => api.sendTaskMessage(id, text, to))}
               onAsk={(question, attachments) => startProjectAsk(question, attachments, { entry: 'composer-ask' }).then((r) => r.ok)}
             />

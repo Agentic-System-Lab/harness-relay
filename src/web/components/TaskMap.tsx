@@ -12,6 +12,7 @@ import {
   type RefObject,
 } from 'react';
 import { createPortal } from 'react-dom';
+import { discoveryBarMode, discoveryIsCompleted } from '../../shared/projectDiscovery';
 import { dependsGraph } from '../../shared/taskDepends';
 import { TASK_CARD_STATUSES, type ConversationSummary, type TaskBoard, type TaskCardStatus } from '../../shared/types';
 import { useI18n } from '../i18n';
@@ -22,6 +23,7 @@ import {
   MAP_ZOOM,
   arrowPath,
   clampZoom,
+  classifyMapTask,
   countMapFilters,
   effectiveMapCompact,
   filterMapTaskIds,
@@ -108,7 +110,7 @@ interface Props {
   name: string;
   /** Its tasks (the project's chats), the oldest first. */
   threads: ConversationSummary[];
-  board: Pick<TaskBoard, 'links' | 'cards' | 'threads' | 'waiting'>;
+  board: Pick<TaskBoard, 'links' | 'cards' | 'threads' | 'waiting' | 'plan'>;
   seen: Record<string, number>;
   /** Optional Map/List view switch rendered inline on the top toolbar row to keep controls compact. */
   viewSwitch?: ReactNode;
@@ -155,37 +157,79 @@ export function TaskMap({ name, threads, board, seen, viewSwitch, renderTask }: 
   const threadMeta = useMemo(() => new Map(board.threads.map((th) => [th.id, th])), [board.threads]);
   /** Cards assigned to each task, prioritized so blocked and in-progress cards surface first. */
   const assignedCards = useMemo(() => cardsByThread(board.cards), [board.cards]);
+  /** Whether the project already has at least one execution task (non-discovery chat). */
+  const hasExecutionTasks = useMemo(
+    () =>
+      threads.some((c) => (threadMeta.get(c.id)?.role ?? c.taskRole) !== 'discovery') ||
+      board.threads.some((th) => th.role !== 'discovery'),
+    [threads, threadMeta, board.threads],
+  );
 
   const taskStates = useMemo<MapTaskState[]>(() => {
     return threads.map((conv) => {
+      const meta = threadMeta.get(conv.id);
+      const isDiscovery = (meta?.role ?? conv.taskRole) === 'discovery';
       const status = convStatus(conv, seen[conv.id]);
       const decision = taskDecision(status);
       const cards = assignedCards.get(conv.id) ?? [];
-      const waiting = board.waiting[conv.id] ?? 0;
+      const waiting = isDiscovery ? 0 : (board.waiting[conv.id] ?? 0);
+      const discMode = isDiscovery
+        ? discoveryBarMode({
+            synthState: meta?.briefSynthesisState,
+            planState: board.plan?.state,
+            hasExecutionTasks,
+          })
+        : 'initial';
+      const discActive = Boolean(
+        conv.running ||
+        conv.hasQueuedMessages ||
+        decision ||
+        held.has(conv.id) ||
+        stalled.has(conv.id) ||
+        unshared.has(conv.id) ||
+        cards.some((card) => card.status !== 'done'),
+      );
+      const completedDiscovery = discoveryIsCompleted(isDiscovery, discMode, discActive);
       const doneCards = taskFinished(conv, cards, decision);
       const later = waiting > 0 && doneCards;
       // Align with Project progress: also recognize server-reported `TaskThread.finished` for completed tasks without cards.
       const doneByThread = Boolean(
-        threadMeta.get(conv.id)?.finished &&
+        meta?.finished &&
         cards.every((card) => card.status === 'done') &&
         !conv.running &&
         !conv.hasQueuedMessages &&
         conv.lastStatus !== 'error' &&
         !decision,
       );
-      const finished = (doneCards || doneByThread) && !held.has(conv.id) && !stalled.has(conv.id) && !unshared.has(conv.id);
-      const attention = Boolean(
-        decision ||
-        conv.lastStatus === 'error' ||
-        openingErrors.has(conv.id) ||
-        stalled.has(conv.id) ||
-        unshared.has(conv.id) ||
-        cards.some((card) => card.status === 'blocked') ||
-        (waiting > 0 && !later),
-      );
+      const { finished, attention } = classifyMapTask({
+        completedDiscovery,
+        doneCards,
+        doneByThread,
+        held: held.has(conv.id),
+        openingError: openingErrors.has(conv.id),
+        stalled: stalled.has(conv.id),
+        unshared: unshared.has(conv.id),
+        hasDecision: Boolean(decision),
+        lastError: conv.lastStatus === 'error',
+        hasBlockedCard: cards.some((card) => card.status === 'blocked'),
+        hasActionableWaiting: waiting > 0 && !later,
+        discoveryBriefNeedsUser: isDiscovery && (discMode === 'ready' || discMode === 'failed'),
+      });
       return { id: conv.id, finished, attention };
     });
-  }, [threads, seen, assignedCards, threadMeta, board.waiting, held, stalled, unshared, openingErrors]);
+  }, [
+    threads,
+    seen,
+    assignedCards,
+    threadMeta,
+    board.waiting,
+    board.plan?.state,
+    hasExecutionTasks,
+    held,
+    stalled,
+    unshared,
+    openingErrors,
+  ]);
   const filterCounts = useMemo(() => countMapFilters(taskStates), [taskStates]);
 
   const [filter, setFilter] = useState<TaskMapFilter>('all');
@@ -577,9 +621,10 @@ export function TaskMap({ name, threads, board, seen, viewSwitch, renderTask }: 
 
   const node = (id: string) => {
     const conv = byId.get(id)!;
+    const isDiscovery = (threadMeta.get(id)?.role ?? conv.taskRole) === 'discovery';
     const status = convStatus(conv, seen[id]);
     const on = chosen === id;
-    const waiting = board.waiting[id] ?? 0;
+    const waiting = isDiscovery ? 0 : (board.waiting[id] ?? 0);
     const cards = assignedCards.get(id) ?? [];
     // Its cards all done and nothing going on: the messages waiting for it are kept for its next turn, in muted.
     const later = waiting > 0 && taskFinished(conv, cards, taskDecision(status));

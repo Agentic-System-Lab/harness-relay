@@ -13,6 +13,7 @@ import {
   MAP_ZOOM,
   arrowPath,
   clampZoom,
+  classifyMapTask,
   countMapFilters,
   defaultMapDensity,
   effectiveMapCompact,
@@ -28,6 +29,8 @@ import {
   mapFullscreenEscapeAction,
   mapLines,
   mapNodeDimmed,
+  mapTaskFinished,
+  mapTaskNeedsAttention,
   mapTaskVisible,
   moreToSee,
   refineFitZoom,
@@ -543,5 +546,102 @@ describe('status quick filters and isolation precedence', () => {
     expect([...filterMapTaskIds(states, 'attention', new Set(['done', 'doing']))]).toEqual(['done', 'doing']);
     expect(mapTaskVisible('in-chain', 'attention', true, false)).toBe(true);
     expect(mapTaskVisible('outside-chain', 'all', false, true)).toBe(false);
+  });
+
+  it('classifies completed discovery chats as finished and not needing attention, while keeping active discovery chats visible', () => {
+    // Completed discovery chat (execution tasks exist, idle, no active synthesis/plan):
+    // always finished and never needs attention, even with a historical error or stale flags.
+    const completedDisc = classifyMapTask({
+      completedDiscovery: true,
+      doneCards: false,
+      doneByThread: false,
+      held: false,
+      openingError: false,
+      stalled: false,
+      unshared: false,
+      hasDecision: false,
+      lastError: true,
+      hasBlockedCard: false,
+      hasActionableWaiting: true,
+      discoveryBriefNeedsUser: false,
+    });
+    expect(completedDisc).toEqual({ finished: true, attention: false });
+    expect(mapTaskFinished(true, false, true, true, true)).toBe(true);
+    expect(mapTaskNeedsAttention(true, true)).toBe(false);
+
+    // Still-clarifying discovery chat (before execution tasks exist): stays Active, and surfaces in Needs attention
+    // when awaiting user answer or when brief synthesis is ready/failed.
+    const clarifyingIdle = classifyMapTask({
+      completedDiscovery: false,
+      doneCards: false,
+      doneByThread: false,
+      held: false,
+      openingError: false,
+      stalled: false,
+      unshared: false,
+      hasDecision: false,
+      lastError: false,
+      hasBlockedCard: false,
+      hasActionableWaiting: false,
+      discoveryBriefNeedsUser: false,
+    });
+    expect(clarifyingIdle).toEqual({ finished: false, attention: false });
+
+    const clarifyingReadyBrief = classifyMapTask({
+      completedDiscovery: false,
+      doneCards: false,
+      doneByThread: false,
+      held: false,
+      openingError: false,
+      stalled: false,
+      unshared: false,
+      hasDecision: false,
+      lastError: false,
+      hasBlockedCard: false,
+      hasActionableWaiting: false,
+      discoveryBriefNeedsUser: true,
+    });
+    expect(clarifyingReadyBrief).toEqual({ finished: false, attention: true });
+
+    // End-to-end filter counts with a completed discovery chat alongside one active/attention execution task:
+    const mixed = [
+      { id: 'disc', ...completedDisc },
+      {
+        id: 'exec-done',
+        ...classifyMapTask({
+          completedDiscovery: false,
+          doneCards: true,
+          doneByThread: true,
+          held: false,
+          openingError: false,
+          stalled: false,
+          unshared: false,
+          hasDecision: false,
+          lastError: false,
+          hasBlockedCard: false,
+          hasActionableWaiting: false,
+        }),
+      },
+      {
+        id: 'exec-work',
+        ...classifyMapTask({
+          completedDiscovery: false,
+          doneCards: false,
+          doneByThread: false,
+          held: false,
+          openingError: false,
+          stalled: false,
+          unshared: true,
+          hasDecision: false,
+          lastError: false,
+          hasBlockedCard: false,
+          hasActionableWaiting: false,
+        }),
+      },
+    ];
+    expect(countMapFilters(mixed)).toEqual({ all: 3, active: 1, attention: 1 });
+    expect([...filterMapTaskIds(mixed, 'all')]).toEqual(['disc', 'exec-done', 'exec-work']);
+    expect([...filterMapTaskIds(mixed, 'active')]).toEqual(['exec-work']);
+    expect([...filterMapTaskIds(mixed, 'attention')]).toEqual(['exec-work']);
   });
 });

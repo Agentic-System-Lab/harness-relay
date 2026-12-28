@@ -26,7 +26,9 @@ import {
 } from '../src/server/projectDiscovery';
 import {
   discoveryBarActionAllowed,
+  discoveryBarMode,
   discoveryCanStartSynthesis,
+  discoveryIsCompleted,
   discoveryShowsComposer,
   discoveryShowsFollowUpRoute,
   hasDiscoveryLeadReply,
@@ -34,6 +36,8 @@ import {
   isDiscoveryUserAnswer,
   projectClarificationBlocksPlan,
 } from '../src/shared/projectDiscovery';
+import { taskMessageVisibleToRecipient } from '../src/shared/projectAsk';
+import { splitTask } from '../src/shared/task';
 import { adjustmentContext, adjustmentPrompt, decideAdjustments } from '../src/server/projectAdjustments';
 
 const root = realpathSync(mkdtempSync(join(tmpdir(), 'relay-project-discovery-')));
@@ -48,7 +52,7 @@ const { SettingsStore } = await import('../src/server/settings');
 const { Store } = await import('../src/server/store');
 const { removeTree } = await import('../src/server/fsRemove');
 const { runners } = await import('../src/server/agents');
-const { runEndStep } = await import('../src/server/taskGroups');
+const { applyTaskOps, runEndStep } = await import('../src/server/taskGroups');
 
 afterAll(() => removeTree(root, { restore: true }));
 
@@ -1343,5 +1347,104 @@ describe('project discovery HTTP API & orchestrator workflow', () => {
       state: 'ready',
       draft: { goal: 'Fresh two', brief: '# Fresh brief', summary: 'Fresh' },
     });
+  });
+
+  it('excludes discovery chats from project message waiting/delivery/wakes, exposes briefSynthesisState on TaskThread, and aligns discoveryIsCompleted', async () => {
+    // 1. Pure helpers: discoveryIsCompleted is the exact dual of discoveryShowsComposer, and discovery never receives task messages.
+    const modes = ['synthesizing', 'ready', 'failed', 'plan-planning', 'plan-starting', 'plan-proposed', 'with-tasks', 'initial'] as const;
+    for (const isDiscovery of [false, true]) {
+      for (const mode of modes) {
+        for (const active of [false, true]) {
+          expect(discoveryIsCompleted(isDiscovery, mode, active)).toBe(!discoveryShowsComposer(isDiscovery, mode, active));
+        }
+      }
+    }
+    expect(discoveryIsCompleted(true, discoveryBarMode({ hasExecutionTasks: true }), false)).toBe(true);
+    expect(discoveryIsCompleted(true, discoveryBarMode({ synthState: 'ready', hasExecutionTasks: true }), false)).toBe(false);
+    expect(discoveryIsCompleted(true, discoveryBarMode({ planState: 'proposed', hasExecutionTasks: true }), false)).toBe(false);
+    expect(taskMessageVisibleToRecipient(true, false, false, false, false, true, true)).toBe(false);
+    expect(taskMessageVisibleToRecipient(false, false, false, false, false, true, false)).toBe(true);
+
+    // 2. Store + HTTP API + applyTaskOps + Orchestrator: discovery chats never accumulate waiting counts or wakes.
+    const group = { id: 'g-disc-wait', name: 'Game' };
+    store.createGroup(group);
+    store.setTaskGroup(group.id, true, 'Build multiplayer game');
+    const discId = 'c-disc-wait';
+    const execId = 'c-exec-wait';
+    store.create({
+      id: discId,
+      title: 'Clarify requirements',
+      createdAt: 1,
+      updatedAt: 1,
+      agents: [{ id: 'a1', name: 'Claude', provider: 'claude', role: '' }],
+      settings: { mode: 'roundtable', rounds: 1, maxHops: 3, permission: 'read-only', cwd: root },
+      messages: [msg('m1', { kind: 'agent', agentId: 'a1' }, 'All set')],
+      agentState: {},
+      worktrees: {},
+      taskRole: 'discovery',
+    });
+    store.moveToGroup(discId, group.id);
+    store.setTaskRole(discId, 'discovery');
+    store.create({
+      id: execId,
+      title: 'Implement game',
+      createdAt: 2,
+      updatedAt: 2,
+      agents: [{ id: 'a2', name: 'Claude', provider: 'claude', role: '' }],
+      settings: { mode: 'roundtable', rounds: 1, maxHops: 3, permission: 'read-only', cwd: root },
+      messages: [],
+      agentState: {},
+      worktrees: {},
+    });
+    store.moveToGroup(execId, group.id);
+
+    // Expose briefSynthesisState on TaskThread while a synthesis row exists, and omit it once cleared.
+    store.setBriefSynthesis(discId, {
+      version: 'v1',
+      groupId: group.id,
+      conversationId: discId,
+      state: 'ready',
+      at: 10,
+      draft: { goal: 'G', brief: 'B', summary: 'S' },
+    });
+    expect(store.taskThreads(group.id).find((th) => th.id === discId)?.briefSynthesisState).toBe('ready');
+    store.setBriefSynthesis(discId, null);
+    expect(store.taskThreads(group.id).find((th) => th.id === discId)?.briefSynthesisState).toBeUndefined();
+
+    // Broadcast project messages accumulate only on execution threads, never on the discovery chat.
+    const broadcastRes = await send('POST', `/api/groups/${group.id}/task/messages`, { text: 'Milestone broadcast' });
+    expect(broadcastRes.status).toBe(200);
+    expect(store.taskWaiting(group.id)).toEqual({ [execId]: 1 });
+    expect(store.taskMessagesFor(group.id, discId, 0, 50)).toEqual({ messages: [], total: 0 });
+    expect(store.taskMessagesFor(group.id, execId, 0, 50).total).toBe(1);
+
+    // Directing a project message to a discovery chat via HTTP or agent `<task-message>` is refused.
+    const directRes = await send('POST', `/api/groups/${group.id}/task/messages`, { text: 'Ping discovery', to: discId });
+    expect(directRes.status).toBe(400);
+    const agentAttempt = applyTaskOps(
+      store,
+      store.get(execId)!,
+      { id: 'a2', name: 'Claude', provider: 'claude', role: '' },
+      splitTask('<task-message to="Clarify requirements">Hello discovery</task-message>').ops,
+    );
+    expect(agentAttempt?.actions[0]).toMatchObject({ kind: 'message', status: 'skipped', reason: 'unknown-thread' });
+
+    // Even if a legacy database already contains a directed row to a discovery chat, waiting/delivery/wakes and readTaskMessages all exclude it.
+    store.addTaskMessage(group.id, {
+      from: { threadId: execId, title: 'Implement game', name: 'Claude' },
+      to: { threadId: discId, title: 'Clarify requirements' },
+      text: 'Legacy direct row',
+    });
+    expect(store.taskWaiting(group.id)[discId]).toBeUndefined();
+    expect(store.taskMessagesFor(group.id, discId, 0, 50)).toEqual({ messages: [], total: 0 });
+    expect(store.pendingTaskWake(discId)).toBeUndefined();
+    expect(store.pendingTaskWakeThreads().some((th) => th.id === discId)).toBe(false);
+    const readRes = await send('POST', `/api/conversations/${discId}/task-read`, { groupId: group.id });
+    expect(readRes.status).toBe(409);
+
+    // Board snapshot returned over HTTP reflects zero waiting messages for the discovery chat.
+    const board = (await (await get(`/api/groups/${group.id}/task`)).json()) as TaskBoard;
+    expect(board.waiting[discId]).toBeUndefined();
+    expect(board.waiting[execId]).toBe(1);
   });
 });

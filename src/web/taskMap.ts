@@ -325,6 +325,72 @@ export function mapNodeDimmed(role: MapLineageRole): boolean {
   return role === 'unrelated';
 }
 
+/**
+ * Whether a task counts as finished for the map's status quick filters (`task_is_finished` in `bend/task_map.bend`).
+ * A completed requirements-clarification (`discovery`) chat is always classified as finished so it is excluded from
+ * the Active ("未完成") filter; any other task requires `doneSignal` (`doneCards || doneByThread`) and no active
+ * blocker (`!held && !stalled && !unshared`).
+ */
+export function mapTaskFinished(
+  completedDiscovery: boolean,
+  doneSignal: boolean,
+  held: boolean,
+  stalled: boolean,
+  unshared: boolean,
+): boolean {
+  if (completedDiscovery) return true;
+  return doneSignal && !held && !stalled && !unshared;
+}
+
+/**
+ * Whether a task counts as needing attention for the map's status quick filters (`task_needs_attention` in
+ * `bend/task_map.bend`). A completed requirements-clarification (`discovery`) chat never needs attention so it is
+ * excluded from the Needs attention ("需注意") filter.
+ */
+export function mapTaskNeedsAttention(completedDiscovery: boolean, hasAttentionSignal: boolean): boolean {
+  return !completedDiscovery && hasAttentionSignal;
+}
+
+/** Inputs to classify a single project thread for the Task Map's status quick filters. */
+export interface MapTaskClassifyInput {
+  completedDiscovery: boolean;
+  doneCards: boolean;
+  doneByThread: boolean;
+  held: boolean;
+  openingError: boolean;
+  stalled: boolean;
+  unshared: boolean;
+  hasDecision: boolean;
+  lastError: boolean;
+  hasBlockedCard: boolean;
+  hasActionableWaiting: boolean;
+  /** True when a discovery chat has a ready or failed brief synthesis awaiting the user's review. */
+  discoveryBriefNeedsUser?: boolean;
+}
+
+/** Classifies one task into `{ finished, attention }` using the Bend-verified Task Map classification rules. */
+export function classifyMapTask(input: MapTaskClassifyInput): { finished: boolean; attention: boolean } {
+  const finished = mapTaskFinished(
+    input.completedDiscovery,
+    input.doneCards || input.doneByThread,
+    input.held,
+    input.stalled,
+    input.unshared,
+  );
+  const hasAttentionSignal = Boolean(
+    input.hasDecision ||
+    input.lastError ||
+    input.openingError ||
+    input.stalled ||
+    input.unshared ||
+    input.hasBlockedCard ||
+    input.hasActionableWaiting ||
+    input.discoveryBriefNeedsUser,
+  );
+  const attention = mapTaskNeedsAttention(input.completedDiscovery, hasAttentionSignal);
+  return { finished, attention };
+}
+
 /** Whether a task is visible under lineage isolation and status quick filtering (`bend/task_map.bend`). */
 export function mapTaskVisible(
   isolation: 'off' | 'in-chain' | 'outside-chain',

@@ -9177,6 +9177,9 @@ def Laws.self_project_message_never_visible_to_tasks(to_user, to_lead, held, is_
     case False{} False{} False{}:
       {==}
 
+def Laws.discovery_never_receives_task_message(to_user, to_lead, held, is_self, is_broadcast, targets_thread):
+  {==}
+
 def Laws.project_ask_stale_run_never_commits(not_closing, is_project, streaming):
   {==}
 
@@ -10973,6 +10976,31 @@ def Laws.discovery_composer_shown_before_tasks(active):
 def Laws.discovery_composer_shown_while_plan_proposed(active):
   {==}
 
+def Laws.discovery_completed_dual_of_composer(is_discovery, mode, active):
+  match is_discovery:
+    case False{}:
+      {==}
+    case True{}:
+      match mode active:
+        case Proj.BarWithTasks{} True{}:
+          {==}
+        case Proj.BarWithTasks{} False{}:
+          {==}
+        case Proj.BarSynthesizing{} _:
+          {==}
+        case Proj.BarReady{} _:
+          {==}
+        case Proj.BarFailed{} _:
+          {==}
+        case Proj.BarPlanPlanning{} _:
+          {==}
+        case Proj.BarPlanStarting{} _:
+          {==}
+        case Proj.BarPlanProposed{} _:
+          {==}
+        case Proj.BarInitial{} _:
+          {==}
+
 def Laws.turn_recalled_disabled_never_leaks(is_fresh, has_pinned, has_recalled):
   {==}
 
@@ -12385,3 +12413,23 @@ def Laws.ask_retry_refused_when_closing(te, so, ta, tr, hq, ts, pp):
 
 def Laws.ask_retry_allows_valid():
   {==}
+
+def Laws.task_map_completed_discovery_always_finished(done_signal, held, stalled, unshared):
+  {==}
+
+def Laws.task_map_completed_discovery_never_attention(has_attention_signal):
+  {==}
+
+def Laws.task_map_completed_discovery_hidden_in_active_filter(done_signal, held, stalled, unshared, has_attention_signal):
+  {==}
+
+def Laws.task_map_completed_discovery_hidden_in_attention_filter(done_signal, held, stalled, unshared, has_attention_signal):
+  {==}
+
+def Laws.task_map_completed_discovery_visible_in_all_filter(done_signal, held, stalled, unshared, has_attention_signal):
+  {==}
+
+def Laws.task_map_incomplete_discovery_visible_in_active_filter(held, stalled, unshared, has_attention_signal):
+  match held stalled unshared:
+    case _ _ _:
+      {==}

@@ -1652,6 +1652,24 @@ def task_message_visible_to_thread(
     case _ _ _ _:
       False{}
 
+# Requirements-clarification (`discovery`) chats are not execution tasks and NEVER receive project messages
+# (`taskMessagesFor`, `taskWaiting`, `pendingTaskWake`, `pendingTaskWakeThreads`).
+# Mirrors `taskMessageVisibleToRecipient()` in `src/shared/projectAsk.ts`.
+def task_message_visible_to_recipient(
+  recipient_is_discovery: Bool,
+  to_user: Bool,
+  to_lead: Bool,
+  held: Bool,
+  is_self: Bool,
+  is_broadcast: Bool,
+  targets_thread: Bool
+) -> Bool:
+  match recipient_is_discovery:
+    case True{}:
+      False{}
+    case False{}:
+      task_message_visible_to_thread(to_user, to_lead, held, is_self, is_broadcast, targets_thread)
+
 # A background Ask-the-Project run may commit its answer/error to SQLite ONLY when it is still the active
 # run for its thread, the server/project is not shutting down or deleting, the group is still a project,
 # and the target agent message is still in `streaming` state.
@@ -1941,6 +1959,25 @@ def discovery_shows_composer(
           active
         case _:
           True{}
+
+# Mirrors `discoveryIsCompleted()` in `src/shared/projectDiscovery.ts`:
+# A requirements-clarification (`discovery`) chat is a completed read-only record (matching ChatView's
+# "Requirements clarified" banner) iff it is a discovery chat in `BarWithTasks` mode (execution tasks exist,
+# no active brief synthesis or pending initial plan) and has no active run, queued message, or pending decision.
+def discovery_is_completed(
+  is_discovery: Bool,
+  mode: DiscoveryBarMode,
+  active: Bool
+) -> Bool:
+  match is_discovery:
+    case False{}:
+      False{}
+    case True{}:
+      match mode:
+        case BarWithTasks{}:
+          Bool.not(active)
+        case _:
+          False{}
 
 # Mirrors `adjustmentJumpAlign()` in `src/web/taskGroups.ts`:
 # Jumping to `#<id>-adjustments` centers the panel in the visible scrollport whenever its height is
