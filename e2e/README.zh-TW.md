@@ -83,7 +83,7 @@ Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。�
 | [修改對話的歷史](#修改對話的歷史) | [`history.spec.ts`](specs/history.spec.ts) | 4 | [使用者說明 → 複製、編輯與重試](../docs/user-guide.zh-TW.md#複製編輯與重試)、[分支對話](../docs/user-guide.zh-TW.md#分支對話) |
 | [複製與分享](#複製與分享) | [`share.spec.ts`](specs/share.spec.ts) | 24 | [使用者說明 → 分享對話](../docs/user-guide.zh-TW.md#分享對話)、[架構 → 分享對話](../docs/architecture.zh-TW.md#分享對話) |
 | [專案](#專案) | [`task-groups.spec.ts`](specs/task-groups.spec.ts), [`project-goal.spec.ts`](specs/project-goal.spec.ts), [`project-adjustments.spec.ts`](specs/project-adjustments.spec.ts), [`task-review.spec.ts`](specs/task-review.spec.ts), [`project-discovery.spec.ts`](specs/project-discovery.spec.ts), [`project-ask.spec.ts`](specs/project-ask.spec.ts), [`project-share.spec.ts`](specs/project-share.spec.ts) | 77 | [使用者說明 → 專案](../docs/user-guide.zh-TW.md#專案)、[架構 → 專案](../docs/architecture.zh-TW.md#專案) |
-| [側邊欄](#側邊欄) | [`sidebar.spec.ts`](specs/sidebar.spec.ts), [`workspace-ask.spec.ts`](specs/workspace-ask.spec.ts) | 24 | [使用者說明 → 群組](../docs/user-guide.zh-TW.md#群組)、[釘選的對話](../docs/user-guide.zh-TW.md#釘選的對話)、[搜尋](../docs/user-guide.zh-TW.md#搜尋)、[快速問首席成員](../docs/user-guide.zh-TW.md#快速問首席成員)、[在 GitHub 給 Harness Relay 一顆星星](../docs/user-guide.zh-TW.md#在-github-給-harness-relay-一顆星星) |
+| [側邊欄](#側邊欄) | [`sidebar.spec.ts`](specs/sidebar.spec.ts), [`workspace-ask.spec.ts`](specs/workspace-ask.spec.ts) | 25 | [使用者說明 → 群組](../docs/user-guide.zh-TW.md#群組)、[釘選的對話](../docs/user-guide.zh-TW.md#釘選的對話)、[搜尋](../docs/user-guide.zh-TW.md#搜尋)、[快速問首席成員](../docs/user-guide.zh-TW.md#快速問首席成員)、[在 GitHub 給 Harness Relay 一顆星星](../docs/user-guide.zh-TW.md#在-github-給-harness-relay-一顆星星) |
 | [首席 agent 在團隊之外的協助](#首席-agent-在團隊之外的協助) | [`lead-drafts.spec.ts`](specs/lead-drafts.spec.ts) | 8 | [使用者說明 → 範本](../docs/user-guide.zh-TW.md#範本)、[團隊檢查](../docs/user-guide.zh-TW.md#團隊檢查)、[自動任務](../docs/user-guide.zh-TW.md#自動任務)、[群組](../docs/user-guide.zh-TW.md#群組)、[架構 → 自動組隊](../docs/architecture.zh-TW.md#自動組隊) |
 | [自動任務](#自動任務) | [`schedule.spec.ts`](specs/schedule.spec.ts) | 13 | [使用者說明 → 自動任務](../docs/user-guide.zh-TW.md#自動任務)、[架構 → 排程](../docs/architecture.zh-TW.md#排程) |
 | [設定](#設定) | [`settings.spec.ts`](specs/settings.spec.ts) | 28 | [使用者說明 → 登入](../docs/user-guide.zh-TW.md#登入)、[實驗室](../docs/user-guide.zh-TW.md#實驗室)、[首席 agent](../docs/user-guide.zh-TW.md#首席成員)、[開源 agent → 模型來源](../docs/open-agents.zh-TW.md#模型來源) |
@@ -108,7 +108,7 @@ Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。�
 | [通知與提示音](#通知與提示音) | [`notifications.spec.ts`](specs/notifications.spec.ts) | 10 | [使用者說明 → 通知與提示音](../docs/user-guide.zh-TW.md#通知與提示音)、[通知收件匣](../docs/user-guide.zh-TW.md#通知收件匣)、[架構 → 通知](../docs/architecture.zh-TW.md#通知) |
 | [環境變數設定的上限](#環境變數設定的上限) | [`limits.spec.ts`](specs/limits.spec.ts) | 6 | [開發者說明 → 環境變數](../docs/developer-guide.zh-TW.md#環境變數) |
 | [語言](#語言) | [`i18n.spec.ts`](specs/i18n.spec.ts) | 7 | [架構 → 語言](../docs/architecture.zh-TW.md#語言) |
-| [在手機上](#在手機上) | [`mobile.spec.ts`](specs/mobile.spec.ts) | 55 | [用手機連線](../docs/remote-access.zh-TW.md) |
+| [在手機上](#在手機上) | [`mobile.spec.ts`](specs/mobile.spec.ts) | 56 | [用手機連線](../docs/remote-access.zh-TW.md) |
 
 測試以英文介面執行，所以下面括號裡附上測試實際操作的英文標籤。
 
@@ -1276,6 +1276,7 @@ Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。�
 | 階層式專案進度在手機與平板觸控寬度下於中英文介面皆無橫向溢位 | — | 在觸控裝置的繁體中文與英文介面下，於 320px、390px、412px、768px 與 1024px 寬度確認含多任務與部分卡片的專案不會誤顯示 100%，且 `.project-progress`、標題列、分段進度條、任務狀態與 **看板卡片** 明細皆收束於視窗內無橫向溢位。 |
 | 專案工作狀態帳本卡片於手機與平板支援搜尋、類型篩選、固定高度捲動與 ≥ 44px 觸控目標 | — | 在觸控裝置的 8 筆帳本條目專案上，驗證 `.project-ledger-scroll` 固定上限 ≤ 240px 並可垂直捲動、關鍵字搜尋正常篩選，且所有互動控制項（新增類型選單／輸入框／按鈕、搜尋欄、清除鍵、重設鍵、類型篩選膠囊與條目按鈕）在 390px 與 320px 皆達 ≥ 44px 觸控高度且零橫向溢位。 |
 | Office 與 Apple iWork 預覽於手機與平板寬度自動將寬表格卡片化、顯示原廠差異提示、維持 ≥ 44px 觸控目標且零橫向溢位 | Claude Code | 在觸控裝置的英文與繁體中文介面下，於 390px、320px 與 768px 寬度於「檔案」開啟 `.docx`、`.xlsx`、`.pptx` 與 `.pages`：確認顯示明確的 `.office-notice` 差異說明、驗證文件內寬表格自動卡片化（`table.stacked` 並帶 `data-label` 欄名）、試算表分頁鈕高度 ≥ 44px 且可正常切換，且頁面、對話框與預覽容器皆零橫向溢位。 |
+| 觸控裝置可釘選專案與群組，並透過 ⋯ 選單以 ≥ 44px 目標與零溢位調整已釘選、專案、群組與對話排序 | — | 於 Pixel 7 觸控裝置（與 320×568 窄螢幕）從專案頁首釘選專案（驗證 `.task-pin` 達 ≥ 44×44px）、從側邊欄 `⋯` 釘選群組與對話，透過 `⋯ → 上移／下移`（驗證選單列高 ≥ 44px）調整混合已釘選、專案、群組與獨立對話順序，確認重整後持久保存且全程零橫向溢位。 |
 
 ## 各 CLI 一覽
 

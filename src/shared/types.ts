@@ -5711,10 +5711,17 @@ export interface ConversationSummary {
    */
   groupId?: string;
   /**
-   * When the user pinned it (absent: not pinned). The sidebar lists the pinned conversations above
-   * the groups, the one pinned last first; each stays in its group too.
+   * When the user pinned it (absent: not pinned). The sidebar lists pinned items above Projects,
+   * ordered by `pinPosition` (or newest pinned first when absent); each stays in its own section too.
    */
   pinnedAt?: number;
+  /** Explicit position among pinned items in the sidebar (lower comes first; absent when unpinned or legacy). */
+  pinPosition?: number;
+  /**
+   * Explicit custom position among top-level conversation families inside its sidebar section (group, project, or Chats).
+   * Lower comes first; absent means ordered by latest activity (`updatedAt` descending) above manually ordered items.
+   */
+  sortOrder?: number;
   /** It has a local/cloud meeting notes session attached (shows a meeting icon in the sidebar). */
   hasMeeting?: boolean;
   /** The lead agent is sorting it into one of the user's groups (by its first message). */
@@ -5753,6 +5760,13 @@ export interface ConversationGroup {
   id: string;
   name: string;
   /**
+   * When the user pinned this project or group (absent: not pinned). Pinned projects and groups appear
+   * under Pinned at the top of the sidebar alongside pinned chats, while staying in Projects or Groups.
+   */
+  pinnedAt?: number;
+  /** Explicit position among pinned items in the sidebar (lower comes first; absent when unpinned). */
+  pinPosition?: number;
+  /**
    * The user made it a task group (docs/architecture.md, "Task groups"): its conversations are the
    * task's threads, whose agents see the task's goal, its other threads and its board, and send each
    * other messages. Absent: a plain group.
@@ -5774,6 +5788,34 @@ export interface ConversationGroup {
   /** The cumulative soft spending limit it had as a project, offered again when it is made one. */
   keptBudget?: BudgetLimit;
 }
+
+/** What kind of item a reference in the sidebar's Pinned section points to. */
+export type PinnedItemKind = 'conversation' | 'group';
+
+/** Identifies a single item (chat, plain group, or project) in the Pinned section. */
+export interface PinnedItemRef {
+  kind: PinnedItemKind;
+  id: string;
+}
+
+/** What kind of sidebar drag is in progress. */
+export type SidebarDragKind = 'pinned-conv' | 'pinned-group' | 'project' | 'group' | 'conversation';
+
+/** Which section of the sidebar a drag is hovering or dropping over. */
+export type SidebarDropZone = 'pinned' | 'projects' | 'groups' | 'chats';
+
+/** Whether dropping places the dragged item above or below the target row. */
+export type SidebarDropEdge = 'before' | 'after';
+
+/** Resolved action for a sidebar drag-and-drop gesture (proved in `bend/features.bend`). */
+export type SidebarDropOutcome =
+  'ignore' | 'reorder-pinned' | 'reorder-projects' | 'reorder-groups' | 'reorder-conversations' | 'move-group' | 'confirm-project-move';
+
+/** Effect of a pin/unpin toggle on stored pin metadata (proved in `bend/features.bend`). */
+export type SidebarPinEffect = 'noop' | 'prepend-top' | 'clear';
+
+/** Step direction for keyboard/touch menu reordering (`Move up` / `Move down`). */
+export type SidebarStepDirection = 'up' | 'down';
 
 /** The longest group name, and the most groups there can be. */
 export const GROUP_LIMITS = { maxName: 40, maxGroups: 50 };

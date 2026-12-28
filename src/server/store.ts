@@ -15,6 +15,16 @@ import { workspaceAskHasContent } from '../shared/workspaceAsk';
 import { emptyBudgetUsage, normalizeBudgetLimit, roundUsd } from '../shared/budget';
 import { parseCompactionUsage } from '../shared/compaction';
 import {
+  applyReorder,
+  compareConversationFamilies,
+  comparePinnedEntries,
+  parsePinnedRefKey,
+  pinnedRefKey,
+  sidebarMoveResetsSortOrder,
+  sidebarPinEffect,
+} from '../shared/sidebarOrder';
+import type { PinnedItemRef } from '../shared/types';
+import {
   adjustmentTarget,
   ADJUSTMENT_MESSAGES,
   canAutoApplyAdjustmentItem,
@@ -451,6 +461,9 @@ const opt = <T>(v: T | null): T | undefined => (v === null ? undefined : v);
 interface GroupRow {
   id: string;
   name: string;
+  pinned_at: number | null;
+  pin_position: number | null;
+  task_position: number | null;
   task_since: number | null;
   task_updated_at: number | null;
   task_goal: string | null;
@@ -464,7 +477,7 @@ interface GroupRow {
 }
 
 /** The columns a group is read with (`Orchestrator.listGroups()` adds live execution-task progress for projects). */
-const GROUP_COLUMNS = `g.id, g.name, g.task_since, g.task_updated_at, g.task_goal, g.task_root, g.task_extra_roots, g.task_permission, g.task_lead_review, g.task_review, g.task_start, g.task_budget`;
+const GROUP_COLUMNS = `g.id, g.name, g.pinned_at, g.pin_position, g.task_position, g.task_since, g.task_updated_at, g.task_goal, g.task_root, g.task_extra_roots, g.task_permission, g.task_lead_review, g.task_review, g.task_start, g.task_budget`;
 
 function parseExtraRoots(value: string | null | undefined): string[] | undefined {
   if (!value) return undefined;
@@ -501,12 +514,17 @@ function groupOfRow(r: GroupRow): ConversationGroup {
   const leadReview = Boolean(r.task_lead_review);
   const budget = parseBudget(r.task_budget);
   const extraRoots = r.task_root ? parseExtraRoots(r.task_extra_roots) : undefined;
+  const pin = {
+    ...(r.pinned_at !== null ? { pinnedAt: r.pinned_at } : {}),
+    ...(r.pinned_at !== null && r.pin_position !== null ? { pinPosition: r.pin_position } : {}),
+  };
   if (r.task_since !== null) {
     const root = r.task_root ? { root: r.task_root, ...(extraRoots ? { extraRoots } : {}) } : {};
     const start = parseProjectStart(r.task_start);
     return {
       id: r.id,
       name: r.name,
+      ...pin,
       task: {
         goal: r.task_goal ?? '',
         since: r.task_since,
@@ -522,6 +540,7 @@ function groupOfRow(r: GroupRow): ConversationGroup {
   return {
     id: r.id,
     name: r.name,
+    ...pin,
     ...(r.task_goal ? { keptGoal: r.task_goal } : {}),
     ...(r.task_root ? { keptRoot: r.task_root } : {}),
     ...(extraRoots ? { keptExtraRoots: extraRoots } : {}),
@@ -2096,7 +2115,7 @@ export class Store {
   ): ConversationSummary[] {
     const rows = this.db
       .prepare(
-        `SELECT c.id, c.title, c.created_at, c.updated_at, c.group_id, c.pinned_at, c.branch, c.pause IS NOT NULL AS asking, c.queue IS NOT NULL AS queued,
+        `SELECT c.id, c.title, c.created_at, c.updated_at, c.group_id, c.pinned_at, c.pin_position, c.sort_order, c.branch, c.pause IS NOT NULL AS asking, c.queue IS NOT NULL AS queued,
                 CASE WHEN g.task_since IS NOT NULL THEN c.task_purpose END AS task_purpose,
                 CASE WHEN g.task_since IS NOT NULL THEN c.task_role END AS task_role,
                 EXISTS (SELECT 1 FROM meetings m WHERE m.conversation_id = c.id) AS has_meeting
@@ -2105,6 +2124,8 @@ export class Store {
       .all() as (Pick<ConversationRow, 'id' | 'title' | 'created_at' | 'updated_at' | 'branch'> & {
       group_id: string | null;
       pinned_at: number | null;
+      pin_position: number | null;
+      sort_order: number | null;
       asking: number;
       queued: number;
       task_purpose: string | null;
@@ -2272,6 +2293,8 @@ export class Store {
           ...(r.task_purpose ? { taskPurpose: r.task_purpose } : {}),
           ...(taskRole ? { taskRole } : {}),
           ...(r.pinned_at !== null ? { pinnedAt: r.pinned_at } : {}),
+          ...(r.pinned_at !== null && r.pin_position !== null ? { pinPosition: r.pin_position } : {}),
+          ...(r.sort_order !== null ? { sortOrder: r.sort_order } : {}),
           ...(r.has_meeting ? { hasMeeting: true } : {}),
           ...(sorting(r.id) ? { sorting: true } : {}),
           ...scheduleOf(live, schedules.get(r.id)),
@@ -2959,8 +2982,15 @@ export class Store {
         )
         .run(Date.now(), id, id);
       this.db.prepare('UPDATE task_cards SET source_thread_id = NULL, source_message_id = NULL WHERE source_thread_id = ?').run(id);
+      const deletedOrder = (
+        this.db.prepare('SELECT sort_order FROM conversations WHERE id = ?').get(id) as { sort_order: number | null } | undefined
+      )?.sort_order;
       const save = this.db.prepare('UPDATE conversations SET branch = ? WHERE id = ?');
-      for (const [convId, branch] of below) save.run(JSON.stringify(branch), convId);
+      const inheritOrder = this.db.prepare('UPDATE conversations SET sort_order = COALESCE(sort_order, ?) WHERE id = ?');
+      for (const [convId, branch] of below) {
+        save.run(JSON.stringify(branch), convId);
+        if (deletedOrder !== null && deletedOrder !== undefined) inheritOrder.run(deletedOrder, convId);
+      }
       this.db.prepare('DELETE FROM conversations WHERE id = ?').run(id);
     });
     for (const [convId, branch] of below) {
@@ -3592,10 +3622,22 @@ export class Store {
 
   // Groups -------------------------------------------------------------------------
 
-  /** The user's groups, in the order they were made. (The default group, "Other", is not stored.) */
+  /**
+   * The user's projects (in their sidebar order, newest first by default) followed by plain groups
+   * (in their sidebar order, creation order by default). The default group, "Other", is not stored.
+   */
   listGroups(): ConversationGroup[] {
     return (
-      this.db.prepare(`SELECT ${GROUP_COLUMNS} FROM conversation_groups g ORDER BY g.position, g.created_at`).all() as unknown as GroupRow[]
+      this.db
+        .prepare(
+          `SELECT ${GROUP_COLUMNS} FROM conversation_groups g
+           ORDER BY
+             CASE WHEN g.task_since IS NOT NULL THEN 0 ELSE 1 END,
+             CASE WHEN g.task_since IS NOT NULL THEN COALESCE(g.task_position, 2147483647) ELSE g.position END,
+             CASE WHEN g.task_since IS NOT NULL THEN -g.task_since ELSE g.created_at END,
+             g.id`,
+        )
+        .all() as unknown as GroupRow[]
     ).map(groupOfRow);
   }
 
@@ -3624,12 +3666,13 @@ export class Store {
 
   /**
    * Its conversations go to the default group (the foreign key sets their group to NULL), no longer
-   * threads of a task; its task board's cards and messages go with it (`ON DELETE CASCADE`).
+   * threads of a task and with their manual group sort order cleared; its task board's cards and
+   * messages go with it (`ON DELETE CASCADE`).
    */
   deleteGroup(id: string): void {
     transaction(this.db, () => {
       const memberIds = (this.db.prepare('SELECT id FROM conversations WHERE group_id = ?').all(id) as { id: string }[]).map((r) => r.id);
-      this.db.prepare(`UPDATE conversations SET ${LEFT_TASK} WHERE group_id = ?`).run(id);
+      this.db.prepare(`UPDATE conversations SET ${LEFT_TASK}, sort_order = NULL WHERE group_id = ?`).run(id);
       for (const cid of memberIds) {
         const cached = this.cache.get(cid);
         if (cached) delete cached.taskRole;
@@ -3811,7 +3854,10 @@ export class Store {
     const from = this.db.prepare(
       `SELECT c.group_id, g.task_since FROM conversations c LEFT JOIN conversation_groups g ON g.id = c.group_id WHERE c.id = ?`,
     );
-    const update = this.db.prepare("UPDATE conversations SET group_id = ?, group_source = 'user' WHERE id = ?");
+    const updateKeepOrder = this.db.prepare("UPDATE conversations SET group_id = ?, group_source = 'user' WHERE id = ?");
+    const updateResetOrder = this.db.prepare(
+      "UPDATE conversations SET group_id = ?, group_source = 'user', sort_order = NULL WHERE id = ?",
+    );
     const left = this.db.prepare(`UPDATE conversations SET ${LEFT_TASK} WHERE id = ?`);
     const unassign = this.db.prepare('UPDATE task_cards SET conversation_id = NULL WHERE group_id = ? AND conversation_id = ?');
     const clearSource = this.db.prepare(
@@ -3833,8 +3879,9 @@ export class Store {
     for (const id of ids) {
       const was = from.get(id) as { group_id: string | null; task_since: number | null } | undefined;
       if (!was) continue;
-      if (was.group_id === groupId) {
-        update.run(groupId, id);
+      const changed = was.group_id !== groupId;
+      if (!changed) {
+        updateKeepOrder.run(groupId, id);
         continue;
       }
       if (was.group_id !== null) {
@@ -3850,9 +3897,25 @@ export class Store {
         const cached = this.cache.get(id);
         if (cached) delete cached.taskRole;
       }
-      update.run(groupId, id);
+      if (sidebarMoveResetsSortOrder(changed)) updateResetOrder.run(groupId, id);
+      else updateKeepOrder.run(groupId, id);
       if (intoTask) joined.run(newest, newest, id);
     }
+  }
+
+  /**
+   * The next `pin_position` at the top of the Pinned section across both conversations and groups/projects:
+   * strictly less than every existing pinned item's `pin_position`, or `0` when nothing is pinned yet.
+   */
+  private nextTopPinPosition(): number {
+    const convMin = (
+      this.db.prepare('SELECT MIN(pin_position) AS m FROM conversations WHERE pinned_at IS NOT NULL').get() as { m: number | null }
+    ).m;
+    const groupMin = (
+      this.db.prepare('SELECT MIN(pin_position) AS m FROM conversation_groups WHERE pinned_at IS NOT NULL').get() as { m: number | null }
+    ).m;
+    const mins = [convMin, groupMin].filter((v): v is number => v !== null);
+    return mins.length ? Math.min(...mins) - 1 : 0;
   }
 
   /**
@@ -3862,10 +3925,182 @@ export class Store {
    */
   setPinned(convId: string, pinned: boolean, now = Date.now()): boolean {
     if (this.deleted.has(convId)) return false;
-    const update = pinned
-      ? this.db.prepare('UPDATE conversations SET pinned_at = COALESCE(pinned_at, ?) WHERE id = ?').run(now, convId)
-      : this.db.prepare('UPDATE conversations SET pinned_at = NULL WHERE id = ?').run(convId);
-    return update.changes > 0;
+    return transaction(this.db, () => {
+      const row = this.db.prepare('SELECT pinned_at FROM conversations WHERE id = ?').get(convId) as
+        { pinned_at: number | null } | undefined;
+      if (!row) return false;
+      const effect = sidebarPinEffect(row.pinned_at !== null, pinned);
+      if (effect === 'prepend-top') {
+        const pos = this.nextTopPinPosition();
+        this.db.prepare('UPDATE conversations SET pinned_at = ?, pin_position = ? WHERE id = ?').run(now, pos, convId);
+      } else if (effect === 'clear') {
+        this.db.prepare('UPDATE conversations SET pinned_at = NULL, pin_position = NULL WHERE id = ?').run(convId);
+      }
+      return true;
+    });
+  }
+
+  /**
+   * The user pins a group or project to the top of the sidebar, or unpins it. Pinning one that is pinned
+   * already keeps when it was pinned and its place among pinned items. Returns whether the group existed.
+   */
+  setGroupPinned(groupId: string, pinned: boolean, now = Date.now()): boolean {
+    return transaction(this.db, () => {
+      const row = this.db.prepare('SELECT pinned_at FROM conversation_groups WHERE id = ?').get(groupId) as
+        { pinned_at: number | null } | undefined;
+      if (!row) return false;
+      const effect = sidebarPinEffect(row.pinned_at !== null, pinned);
+      if (effect === 'prepend-top') {
+        const pos = this.nextTopPinPosition();
+        this.db.prepare('UPDATE conversation_groups SET pinned_at = ?, pin_position = ? WHERE id = ?').run(now, pos, groupId);
+      } else if (effect === 'clear') {
+        this.db.prepare('UPDATE conversation_groups SET pinned_at = NULL, pin_position = NULL WHERE id = ?').run(groupId);
+      }
+      return true;
+    });
+  }
+
+  /**
+   * Reorders either all projects (`kind === 'project'`) or all plain groups (`kind === 'group'`) via in-place
+   * slot permutation: unknown ids or ids of the opposite kind are ignored, and concurrently added items keep their slots.
+   */
+  reorderGroups(kind: 'project' | 'group', ids: readonly string[]): void {
+    transaction(this.db, () => {
+      const rows = (
+        kind === 'project'
+          ? this.db
+              .prepare(
+                `SELECT id FROM conversation_groups
+                 WHERE task_since IS NOT NULL
+                 ORDER BY COALESCE(task_position, 2147483647), task_since DESC, id`,
+              )
+              .all()
+          : this.db
+              .prepare(
+                `SELECT id FROM conversation_groups
+                 WHERE task_since IS NULL
+                 ORDER BY position, created_at, id`,
+              )
+              .all()
+      ) as { id: string }[];
+      const current = rows.map((r) => r.id);
+      const present = new Set(current);
+      const matched = new Set(ids.filter((id) => present.has(id)));
+      if (matched.size < 2) return;
+      const next = applyReorder(current, ids);
+      const update =
+        kind === 'project'
+          ? this.db.prepare('UPDATE conversation_groups SET task_position = ? WHERE id = ?')
+          : this.db.prepare('UPDATE conversation_groups SET position = ? WHERE id = ?');
+      next.forEach((id, idx) => update.run(idx, id));
+    });
+  }
+
+  /**
+   * Reorders top-level conversation families within one sidebar section (`groupId`, or `null` for Chats).
+   * Strictly ignores conversations belonging to other groups or missing ids (never crosses group/project boundaries)
+   * and preserves each conversation's `updated_at`.
+   */
+  reorderConversations(groupId: string | null, ids: readonly string[]): void {
+    transaction(this.db, () => {
+      const rows = this.db.prepare('SELECT id, created_at, updated_at, group_id, sort_order, branch FROM conversations').all() as {
+        id: string;
+        created_at: number;
+        updated_at: number;
+        group_id: string | null;
+        sort_order: number | null;
+        branch: string | null;
+      }[];
+      const members = rows.map((r) => {
+        const live = this.cache.get(r.id);
+        const branch = live ? live.branch : branchOf(r.branch).branch;
+        return {
+          id: r.id,
+          createdAt: r.created_at,
+          updatedAt: live ? live.updatedAt : r.updated_at,
+          groupId: r.group_id,
+          sortOrder: r.sort_order ?? undefined,
+          ...(branch && !branch.independent ? { fromId: branch.fromId, ...(branch.via ? { via: branch.via.map((v) => v.id) } : {}) } : {}),
+        };
+      });
+      const fam = families(members);
+      const byFamily = new Map<string, typeof members>();
+      for (const m of members) {
+        const key = fam.top.get(m.id)!;
+        const list = byFamily.get(key);
+        if (list) list.push(m);
+        else byFamily.set(key, [m]);
+      }
+      const inScope: { key: string; sortOrder?: number; latestUpdatedAt: number; memberIds: string[] }[] = [];
+      for (const [key, list] of byFamily) {
+        const ordered = byAge(list);
+        const effectiveGroup = ordered[0]!.groupId;
+        if (effectiveGroup !== groupId) continue;
+        const sortOrder = ordered.find((m) => m.sortOrder !== undefined)?.sortOrder;
+        const latestUpdatedAt = Math.max(...list.map((m) => m.updatedAt));
+        inScope.push({ key, sortOrder, latestUpdatedAt, memberIds: list.map((m) => m.id) });
+      }
+      inScope.sort(compareConversationFamilies);
+      const currentKeys = inScope.map((f) => f.key);
+      const present = new Set(currentKeys);
+      const requestedKeys: string[] = [];
+      for (const id of ids) {
+        const key = fam.top.get(id);
+        if (key && present.has(key)) requestedKeys.push(key);
+      }
+      if (new Set(requestedKeys).size < 2) return;
+      const nextKeys = applyReorder(currentKeys, requestedKeys);
+      const membersByKey = new Map(inScope.map((f) => [f.key, f.memberIds]));
+      const update = this.db.prepare('UPDATE conversations SET sort_order = ? WHERE id = ?');
+      nextKeys.forEach((key, idx) => {
+        for (const cid of membersByKey.get(key) ?? []) update.run(idx, cid);
+      });
+    });
+  }
+
+  /**
+   * Reorders currently pinned items (conversations, groups, and projects together) in the Pinned section.
+   * Strictly ignores any unpinned or nonexistent item (never pins an unpinned item) and preserves concurrent pins.
+   */
+  reorderPinned(items: readonly PinnedItemRef[]): void {
+    transaction(this.db, () => {
+      const convRows = this.db.prepare('SELECT id, pinned_at, pin_position FROM conversations WHERE pinned_at IS NOT NULL').all() as {
+        id: string;
+        pinned_at: number;
+        pin_position: number | null;
+      }[];
+      const groupRows = this.db
+        .prepare('SELECT id, pinned_at, pin_position FROM conversation_groups WHERE pinned_at IS NOT NULL')
+        .all() as { id: string; pinned_at: number; pin_position: number | null }[];
+      const entries = [
+        ...convRows.map((r) => ({
+          kind: 'conversation' as const,
+          id: r.id,
+          pinnedAt: r.pinned_at,
+          ...(r.pin_position !== null ? { pinPosition: r.pin_position } : {}),
+        })),
+        ...groupRows.map((r) => ({
+          kind: 'group' as const,
+          id: r.id,
+          pinnedAt: r.pinned_at,
+          ...(r.pin_position !== null ? { pinPosition: r.pin_position } : {}),
+        })),
+      ].sort(comparePinnedEntries);
+      const currentKeys = entries.map((e) => pinnedRefKey({ kind: e.kind, id: e.id }));
+      const present = new Set(currentKeys);
+      const requestedKeys = items.map(pinnedRefKey);
+      const matched = new Set(requestedKeys.filter((k) => present.has(k)));
+      if (matched.size < 2) return;
+      const nextKeys = applyReorder(currentKeys, requestedKeys);
+      const updateConv = this.db.prepare('UPDATE conversations SET pin_position = ? WHERE id = ?');
+      const updateGroup = this.db.prepare('UPDATE conversation_groups SET pin_position = ? WHERE id = ?');
+      nextKeys.forEach((key, idx) => {
+        const ref = parsePinnedRefKey(key);
+        if (!ref) return;
+        if (ref.kind === 'conversation') updateConv.run(idx, ref.id);
+        else updateGroup.run(idx, ref.id);
+      });
+    });
   }
 
   /**
@@ -3876,7 +4111,21 @@ export class Store {
   placeBranch(convId: string, groupFrom = convId, topic = false): void {
     const found = this.familyGroupOf(groupFrom);
     const groupId = topic && found && this.getGroup(found)?.task ? null : found;
-    transaction(this.db, () => this.relocate([convId], groupId));
+    transaction(this.db, () => {
+      this.relocate([convId], groupId);
+      if (!topic) {
+        const famOrder = this.family(groupFrom)
+          .map(
+            (id) =>
+              (this.db.prepare('SELECT sort_order FROM conversations WHERE id = ?').get(id) as { sort_order: number | null } | undefined)
+                ?.sort_order,
+          )
+          .find((o): o is number => o !== null && o !== undefined);
+        if (famOrder !== undefined) {
+          this.db.prepare('UPDATE conversations SET sort_order = ? WHERE id = ?').run(famOrder, convId);
+        }
+      }
+    });
   }
 
   /**
@@ -3886,12 +4135,21 @@ export class Store {
    */
   sortIntoGroup(convId: string, groupId: string | null): boolean {
     if (this.deleted.has(convId)) return false;
+    const resetOrder = sidebarMoveResetsSortOrder(groupId !== null);
     const sort = this.db.prepare(
-      `UPDATE conversations SET group_id = ?, group_source = 'auto'
-       WHERE id = ? AND group_source IS NULL
-         AND (? IS NULL OR EXISTS (SELECT 1 FROM conversation_groups WHERE id = ? AND task_since IS NULL))`,
+      resetOrder
+        ? `UPDATE conversations SET group_id = ?, group_source = 'auto', sort_order = NULL
+           WHERE id = ? AND group_source IS NULL
+             AND (? IS NULL OR EXISTS (SELECT 1 FROM conversation_groups WHERE id = ? AND task_since IS NULL))`
+        : `UPDATE conversations SET group_id = ?, group_source = 'auto'
+           WHERE id = ? AND group_source IS NULL
+             AND (? IS NULL OR EXISTS (SELECT 1 FROM conversation_groups WHERE id = ? AND task_since IS NULL))`,
     );
-    const along = this.db.prepare('UPDATE conversations SET group_id = ? WHERE id = ?');
+    const along = this.db.prepare(
+      resetOrder
+        ? 'UPDATE conversations SET group_id = ?, sort_order = NULL WHERE id = ?'
+        : 'UPDATE conversations SET group_id = ? WHERE id = ?',
+    );
     const others = this.family(convId).filter((id) => id !== convId);
     return transaction(this.db, () => {
       if (!sort.run(groupId, convId, groupId, groupId).changes) return false;
@@ -4019,14 +4277,34 @@ export class Store {
           const cached = this.cache.get(cid);
           if (cached) delete cached.taskRole;
         }
-        this.db.prepare('UPDATE conversation_groups SET task_since = NULL, task_updated_at = NULL, task_plan = NULL WHERE id = ?').run(id);
+        const nextPlainPos =
+          ((
+            this.db.prepare('SELECT MAX(position) AS m FROM conversation_groups WHERE task_since IS NULL AND id != ?').get(id) as {
+              m: number | null;
+            }
+          ).m ?? -1) + 1;
+        this.db
+          .prepare(
+            'UPDATE conversation_groups SET task_since = NULL, task_position = NULL, task_updated_at = NULL, task_plan = NULL, position = ? WHERE id = ?',
+          )
+          .run(nextPlainPos, id);
         return true;
       }
+      const nextTaskPos = was.task
+        ? null
+        : (() => {
+            const minTaskPos = (
+              this.db.prepare('SELECT MIN(task_position) AS m FROM conversation_groups WHERE task_since IS NOT NULL').get() as {
+                m: number | null;
+              }
+            ).m;
+            return minTaskPos !== null ? minTaskPos - 1 : 0;
+          })();
       this.db
         .prepare(
-          'UPDATE conversation_groups SET task_since = COALESCE(task_since, ?), task_updated_at = COALESCE(task_updated_at, ?), task_goal = COALESCE(?, task_goal) WHERE id = ?',
+          'UPDATE conversation_groups SET task_since = COALESCE(task_since, ?), task_position = COALESCE(task_position, ?), task_updated_at = COALESCE(task_updated_at, ?), task_goal = COALESCE(?, task_goal) WHERE id = ?',
         )
-        .run(now, now, nul(goal), id);
+        .run(now, nextTaskPos, now, nul(goal), id);
       if (options.skipAdjustmentReview) {
         this.db.prepare('UPDATE project_adjustments SET review_goal = 0 WHERE group_id = ?').run(id);
       }

@@ -2245,6 +2245,17 @@ export function ChatView({
                 <span className="chat-project-back-name">{task.group.name}</span>
               </a>
             )}
+            <button
+              type="button"
+              className={`icon-button chat-pin ${isPinned ? 'pinned' : ''}`}
+              disabled={!summary || id in pins}
+              aria-pressed={isPinned}
+              aria-label={isPinned ? t.sidebar.unpin(conv.title) : t.sidebar.pin(conv.title)}
+              title={isPinned ? t.sidebar.unpin(conv.title) : t.sidebar.pin(conv.title)}
+              onClick={() => onPin(id, !isPinned)}
+            >
+              <PinIcon size={14} upright={isPinned} />
+            </button>
             {(meeting || summary?.hasMeeting) && (
               <span className="chat-meeting-icon" title={t.meeting.panelTitle} aria-hidden="true">
                 <MeetingIcon size={17} />

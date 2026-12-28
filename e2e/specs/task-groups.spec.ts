@@ -896,6 +896,7 @@ test.describe('projects', () => {
     // Its ⋯ makes it a plain group, after the board's own warning: under Groups then, its chat still in it.
     const menu = await rowMenu(page, launch);
     await expect(menu.locator('.menu-pop-label')).toHaveText([
+      'Pin',
       'New task',
       'Share project',
       'Rename project',

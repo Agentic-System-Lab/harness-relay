@@ -75,7 +75,7 @@ import { PREVIEW_WIDTH_KEY, storedPreviewWidth } from './appPreview';
 import { EMPTY_INBOX, inboxCounts, mobileMenuDotTone, readOnView, readViewKey, sameSummary } from './inbox';
 import { refreshLimits } from './limits';
 import { latestLoader, newerStatuses } from './refresh';
-import { pendingPinTime, type PendingPins } from './sidebar';
+import { groupPinnedAt, pendingPinTime, pendingTopPinPosition, type PendingPins } from './sidebar';
 import { askOnNewChat, readAsked, writeAsked } from './sandboxSetup';
 import { readNoticeSeen, showNotice, withheldByCli, writeNoticeSeen } from './agentEnv';
 import { useSandboxSetup } from './useSandboxSetup';
@@ -313,6 +313,7 @@ function RelayApp() {
   /** The chats waiting for the user's decision: the menu button says so while the drawer is closed (10.6). */
   const deciding = conversations.filter((c) => c.waiting).length;
   const [pins, setPins] = useState<PendingPins>({});
+  const [groupPins, setGroupPins] = useState<PendingPins>({});
   const [groups, setGroups] = useState<ConversationGroup[]>([]);
   const [providers, setProviders] = useState<ProviderStatus[]>([]);
   const [catalog, setCatalog] = useState<ProviderModels[]>([]);
@@ -447,18 +448,63 @@ function RelayApp() {
 
   const pinConversation = async (id: string, pinned: boolean) => {
     if (id in pins) return;
-    const at = pinned ? pendingPinTime(conversations, pins) : undefined;
+    const at = pinned ? pendingPinTime(conversations, pins, Date.now(), groups, groupPins) : undefined;
+    const pos = pinned ? pendingTopPinPosition(conversations, groups) : undefined;
     setPins((p) => ({ ...p, [id]: at ?? null }));
     try {
       await api.pinConversation(id, pinned);
       // The write is confirmed. Ignore any list requested before it, then refresh for the server's timestamp.
       shown.current = asked.current + 1;
       lastListJson.current = '';
-      setConversations((list) => list.map((c) => (c.id === id ? { ...c, pinnedAt: at } : c)));
+      setConversations((list) =>
+        list.map((c) => {
+          if (c.id !== id) return c;
+          if (!pinned) {
+            const { pinnedAt: _a, pinPosition: _p, ...rest } = c;
+            return rest;
+          }
+          return {
+            ...c,
+            pinnedAt: c.pinnedAt ?? at,
+            ...(c.pinPosition !== undefined ? {} : pos !== undefined ? { pinPosition: pos } : {}),
+          };
+        }),
+      );
     } catch (e) {
       alert(t.sidebar.pinFailed((e as Error).message));
     } finally {
       setPins(({ [id]: _done, ...others }) => others);
+    }
+    refreshConversations();
+  };
+
+  const pinGroup = async (id: string, pinned: boolean) => {
+    if (id in groupPins) return;
+    const at = pinned ? pendingPinTime(conversations, pins, Date.now(), groups, groupPins) : undefined;
+    const pos = pinned ? pendingTopPinPosition(conversations, groups) : undefined;
+    setGroupPins((p) => ({ ...p, [id]: at ?? null }));
+    try {
+      await api.pinGroup(id, pinned);
+      shown.current = asked.current + 1;
+      lastGroupsJson.current = '';
+      setGroups((list) =>
+        list.map((g) => {
+          if (g.id !== id) return g;
+          if (!pinned) {
+            const { pinnedAt: _a, pinPosition: _p, ...rest } = g;
+            return rest;
+          }
+          return {
+            ...g,
+            pinnedAt: g.pinnedAt ?? at,
+            ...(g.pinPosition !== undefined ? {} : pos !== undefined ? { pinPosition: pos } : {}),
+          };
+        }),
+      );
+    } catch (e) {
+      alert(t.sidebar.pinFailed((e as Error).message));
+    } finally {
+      setGroupPins(({ [id]: _done, ...others }) => others);
     }
     refreshConversations();
   };
@@ -953,6 +999,8 @@ function RelayApp() {
           conversations={conversations}
           pins={pins}
           onPin={pinConversation}
+          groupPins={groupPins}
+          onPinGroup={pinGroup}
           groups={groups}
           seen={seen ?? {}}
           providers={providers}
@@ -1152,6 +1200,12 @@ function RelayApp() {
                   pendingLedgerId={route.pendingLedgerId}
                   conversations={conversations}
                   seen={seen ?? {}}
+                  pinned={(() => {
+                    const g = groups.find((x) => x.id === route.id);
+                    return g ? groupPinnedAt(g, groupPins) !== undefined : false;
+                  })()}
+                  pinDisabled={route.id in groupPins}
+                  onPin={(on) => pinGroup(route.id, on)}
                   onChanged={refreshConversations}
                 />
               </Deferred>

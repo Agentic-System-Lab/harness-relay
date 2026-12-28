@@ -124,6 +124,15 @@ export function DownloadIcon({ size }: { size?: number }) {
   );
 }
 
+/** An arrow pointing up: moving a sidebar item up in its list. */
+export function ArrowUpIcon({ size }: { size?: number }) {
+  return (
+    <Svg size={size}>
+      <path d="M12 19V5M5 12l7-7 7 7" />
+    </Svg>
+  );
+}
+
 /** An arrow pointing down: to the end of the messages. */
 export function ArrowDownIcon({ size }: { size?: number }) {
   return (

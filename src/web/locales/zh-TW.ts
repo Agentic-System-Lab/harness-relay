@@ -273,7 +273,7 @@ export const zhTW = {
     dropToConfirm: '放開後先確認',
     /** Each section's line when it holds nothing yet. */
     /** Without the ⋯ character: in the sidebar's list, Safari stops its smooth scroll back to the top over it. */
-    noPinned: '還沒有釘選的對話。在對話的選單選「釘選」。',
+    noPinned: '還沒有釘選的項目。在對話、群組或專案的選單選「釘選」。',
     noProjects: '還沒有專案。在「新對話」旁的選單選「新專案」。',
     noGroups: '還沒有群組。在「新對話」旁的選單選「新群組」。',
     noChats: '還沒有對話。按上方「新對話」開始。',
@@ -319,6 +319,9 @@ export const zhTW = {
     hideBranches: (n: number) => `收合 ${n} 個分支對話`,
     deletedChat: '已刪除的對話',
     moveFailed: (message: string) => `無法移動對話：${message}`,
+    moveUp: '上移',
+    moveDown: '下移',
+    reorderFailed: (message: string) => `無法更新排序：${message}`,
     pinned: '已釘選',
     pin: (title: string) => `釘選「${title}」`,
     unpin: (title: string) => `取消釘選「${title}」`,
@@ -7411,7 +7414,7 @@ export const zhTW = {
       },
       {
         title: '團隊工作時',
-        body: '回覆即時顯示，可插話、停止或自動朗讀；點「搜尋」快切對話，或「問首席成員」（支援語音輸入與朗讀）查進度並直達頁面。「⋯ → 檔案」可瀏覽資料夾。耗時的指令會交給背景工作，跑完再叫醒成員。',
+        body: '回覆即時顯示，可插話或朗讀；「搜尋」快切對話、「問首席成員」查進度；對話、群組與專案皆可釘選並拖曳排序。「⋯ → 檔案」瀏覽資料夾。耗時的指令會交給背景工作，跑完再叫醒成員。',
         action: '開啟背景工作設定',
       },
       {
