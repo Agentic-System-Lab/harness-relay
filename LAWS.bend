@@ -22,6 +22,7 @@ import ./bend/voice_output.bend as VoiceOut
 import ./bend/desktop_icons.bend as DeskIcons
 import ./bend/ui_layout.bend as UiLayout
 import ./bend/task_map.bend as TaskMap
+import ./bend/project_share.bend as ProjShare
 
 # ============================================================================
 # Harness Relay Formal Laws (Bend 2)
@@ -9633,3 +9634,61 @@ law ledger_ui_empty_kind_no_match_on_query:
 law ledger_ui_empty_kind_no_match_on_any_category_filter:
   for cat: Feat.LedgerUiCategory
   {Feat.ledger_ui_empty_kind(False{}, Feat.ledger_ui_filter_of(cat)) == Feat.MemUiNoMatch{} : Feat.MemoryUiEmptyKind}
+
+# --- Project Sharing (multi-file gist + same-gist top-frame viewer navigation) ---
+
+law project_share_top_target_only_valid_same_gist:
+  for i: ProjShare.LinkInput
+  {ProjShare.link_uses_top_target(ProjShare.viewer_link_mode(i)) == ProjShare.is_valid_project_page_input(i) : Bool}
+
+law project_share_unsafe_link_always_blocked:
+  {ProjShare.viewer_link_mode(ProjShare.InUnsafeScheme{}) == ProjShare.LinkBlocked{} : ProjShare.ViewerLinkMode}
+
+law project_share_invalid_page_link_blocked:
+  {ProjShare.viewer_link_mode(ProjShare.InInvalidProjectPage{}) == ProjShare.LinkBlocked{} : ProjShare.ViewerLinkMode}
+
+law project_share_external_always_blank_noopener:
+  {ProjShare.link_uses_blank_noopener(ProjShare.viewer_link_mode(ProjShare.InExternalSafe{})) == True{} : Bool}
+
+law project_share_upload_mode_single_without_subpages:
+  {ProjShare.project_share_upload_mode(False{}) == ProjShare.UploadSingleGist{} : ProjShare.UploadMode}
+
+law project_share_upload_mode_git_with_subpages:
+  {ProjShare.project_share_upload_mode(True{}) == ProjShare.UploadMultiPageGit{} : ProjShare.UploadMode}
+
+law project_share_streaming_task_never_shareable:
+  for has_messages: Bool
+  {ProjShare.project_task_shareable(True{}, has_messages) == False{} : Bool}
+
+law project_share_empty_task_never_shareable:
+  for streaming: Bool
+  {ProjShare.project_task_shareable(streaming, False{}) == False{} : Bool}
+
+law project_share_cannot_create_when_streaming_selected:
+  for busy: Bool
+  for has_content: Bool
+  for files_ready: Bool
+  for files_over: Bool
+  {ProjShare.project_share_can_create(busy, has_content, True{}, files_ready, files_over) == False{} : Bool}
+
+law project_share_cannot_create_without_content:
+  for busy: Bool
+  for streaming: Bool
+  for files_ready: Bool
+  for files_over: Bool
+  {ProjShare.project_share_can_create(busy, False{}, streaming, files_ready, files_over) == False{} : Bool}
+
+law project_share_cannot_create_over_file_limit:
+  for busy: Bool
+  for has_content: Bool
+  for streaming: Bool
+  for files_ready: Bool
+  {ProjShare.project_share_can_create(busy, has_content, streaming, files_ready, True{}) == False{} : Bool}
+
+law project_share_ledger_only_active:
+  for s: ProjShare.LedgerEntryStatus
+  {ProjShare.project_ledger_shareable(s) == ProjShare.is_ledger_active(s) : Bool}
+
+law project_share_held_message_never_shared:
+  for has_text: Bool
+  {ProjShare.project_message_shareable(True{}, has_text) == False{} : Bool}

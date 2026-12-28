@@ -123,6 +123,7 @@ import {
   LEDGER_LIMITS,
   type LedgerCategory,
   type ProjectLedgerEntry,
+  type ProjectSharePageInput,
   type Provider,
   type ServerEvent,
   type ReportScreenshots,
@@ -218,11 +219,15 @@ import { DATA_DIR, type SettingsStore } from './settings';
 import { fileLinkCount, fileLinksIn, megabytesOver, replaceFileLinks, shareFileHref, shareSize } from '../shared/share';
 import {
   ShareError,
+  findProjectShareFiles,
   findShareFiles,
   gistDescription,
   gistFileNames,
+  parseProjectShareFileRefs,
+  parseProjectSharePages,
   parseShareFileRefs,
   readShareFiles,
+  shareProjectToGist,
   shareToGist,
   GhLogin,
   unshareGist,
@@ -374,6 +379,14 @@ export interface AppDeps {
   gists?: {
     /** `onFilesGist`: told of the files gist as soon as it is made, as it would be left without a page. */
     create(html: string, description: string, files?: GistUpload[], onFilesGist?: (gist: ShareLink) => void): Promise<ShareLink>;
+    /** Multi-page project gist (`index.html` + `task-<n>.html` subpages) + optional files gist. */
+    createProject?(
+      indexHtml: string,
+      pages: ProjectSharePageInput[],
+      description: string,
+      files?: GistUpload[],
+      onFilesGist?: (gist: ShareLink) => void,
+    ): Promise<ShareLink>;
     remove(id: string): Promise<void>;
   };
   /** The desktop app's updates (`updates.ts`); none when it is not given. */
@@ -573,6 +586,8 @@ export function createApp({
   folderPicker = systemFolderPicker(),
   gists = {
     create: (html, description, files, onFilesGist) => shareToGist(html, description, undefined, files, { onFilesGist }),
+    createProject: (indexHtml, pages, description, files, onFilesGist) =>
+      shareProjectToGist(indexHtml, pages, description, undefined, files, { onFilesGist }),
     remove: unshareGist,
   },
   screenshotGists = { upload: (files) => uploadScreenshots(files), remove: unshareGist },
@@ -4827,6 +4842,128 @@ export function createApp({
     if (!refs) throw new HttpError(400, t().shareBadFiles);
     const found = await findShareFiles(conv, refs, typeof b.upTo === 'string' ? b.upTo : undefined, (id) => store.get(id));
     return c.json({ files: found.map((f) => f.info) });
+  });
+
+  /** Resolves a task conversation strictly belonging to project `groupId` (and optionally in `allowedIds`). */
+  function projectTaskConv(groupId: string, convId: string, allowedIds?: ReadonlySet<string>): Conversation | undefined {
+    if (allowedIds && !allowedIds.has(convId)) return undefined;
+    const threads = store.taskThreads(groupId);
+    if (!threads.some((th) => th.id === convId)) return undefined;
+    return store.get(convId);
+  }
+
+  // Measures files linked across a project's tasks and goal attachments before creating a project share.
+  app.post('/api/groups/:id/task/share/files', async (c) => {
+    const group = getTaskGroup(c.req.param('id'));
+    const b = await body<{ files?: unknown; taskIds?: unknown }>(c);
+    const refs = parseProjectShareFileRefs(b.files);
+    if (!refs) throw new HttpError(400, t().shareBadFiles);
+    let allowedIds: Set<string> | undefined;
+    if (b.taskIds !== undefined) {
+      if (!Array.isArray(b.taskIds) || !b.taskIds.every((x) => typeof x === 'string')) throw new HttpError(400, t().shareBadPages);
+      allowedIds = new Set(b.taskIds);
+    }
+    const found = await findProjectShareFiles(refs, {
+      taskConv: (convId) => projectTaskConv(group.id, convId, allowedIds),
+      lookupConv: (convId) => store.get(convId),
+      storedGoalFile: (attachmentId) => {
+        const [file] = store.storedFileData('project', group.id, attachmentId);
+        return file;
+      },
+    });
+    return c.json({ files: found.map((f) => f.info) });
+  });
+
+  // Shares a project as one multi-file secret gist (`index.html` hub + per-task `task-<n>.html` pages)
+  // plus an optional second secret gist for linked files across its tasks and goal attachments.
+  app.post('/api/groups/:id/task/share', async (c) => {
+    const group = getTaskGroup(c.req.param('id'));
+    const b = await body<{ indexHtml?: unknown; pages?: unknown; files?: unknown; taskIds?: unknown }>(c);
+    if (typeof b.indexHtml !== 'string' || !b.indexHtml.trim()) throw new HttpError(400, t().shareEmpty);
+    const pages = parseProjectSharePages(b.pages);
+    if (!pages) throw new HttpError(400, t().shareBadPages);
+    const refs = parseProjectShareFileRefs(b.files);
+    if (!refs) throw new HttpError(400, t().shareBadFiles);
+    let allowedIds: Set<string> | undefined;
+    if (b.taskIds !== undefined) {
+      if (!Array.isArray(b.taskIds) || !b.taskIds.every((x) => typeof x === 'string')) throw new HttpError(400, t().shareBadPages);
+      allowedIds = new Set(b.taskIds);
+    }
+    const allHtml = [b.indexHtml, ...pages.map((p) => p.html)];
+    const linkedSet = new Set<number>();
+    for (const doc of allHtml) {
+      for (const n of fileLinksIn(doc)) linkedSet.add(n);
+      const bytes = Buffer.byteLength(doc) + fileLinkCount(doc) * SHARE_FILE_URL_MAX;
+      if (bytes > SHARE_MAX_BYTES) throw new HttpError(413, t().shareTooLarge(megabytesOver(bytes), shareSize(SHARE_MAX_BYTES)));
+    }
+    const linked = [...linkedSet];
+    if (linked.some((n) => n >= refs.length)) throw new HttpError(400, t().shareBadFiles);
+
+    const found = await findProjectShareFiles(
+      linked.map((n) => refs[n]!),
+      {
+        taskConv: (convId) => projectTaskConv(group.id, convId, allowedIds),
+        lookupConv: (convId) => store.get(convId),
+        storedGoalFile: (attachmentId) => {
+          const [file] = store.storedFileData('project', group.id, attachmentId);
+          return file;
+        },
+      },
+    );
+    refuseShareFiles(found);
+    await readShareFiles(found);
+    refuseShareFiles(found);
+    const names = gistFileNames(found.map((f) => f.info.name));
+    const files: GistUpload[] = found.map((f, i) => ({ name: names[i]!, data: f.data! }));
+    const fileOf = new Map<number, number>();
+    found.forEach((f, i) => f.info.refs.forEach((r) => fileOf.set(linked[r]!, i)));
+    const rewrite = (doc: string) => replaceFileLinks(doc, (n) => shareFileHref(fileOf.get(n)!));
+    const indexHtml = rewrite(b.indexHtml);
+    const rewrittenPages = pages.map((p) => ({ file: p.file, html: rewrite(p.html) }));
+
+    const record = (link: ShareLink): SharedPage => ({
+      ...link,
+      kind: 'project',
+      conversationId: group.id,
+      groupId: group.id,
+      title: group.name,
+      createdAt: Date.now(),
+      ...(rewrittenPages.length ? { tasks: rewrittenPages.length } : {}),
+      ...(files.length ? { files: files.length } : {}),
+    });
+
+    let pending: string | undefined;
+    const onFilesGist = (gist: ShareLink) => {
+      pending = gist.id;
+      making.add(gist.id);
+      store.addShare({ ...record(gist), unfinished: true });
+    };
+    const createProject =
+      gists.createProject ??
+      ((html, subpages, description, uploadFiles, onFiles) =>
+        subpages.length === 0
+          ? gists.create(html, description, uploadFiles, onFiles)
+          : shareProjectToGist(html, subpages, description, undefined, uploadFiles, { onFilesGist: onFiles }));
+    let link: ShareLink;
+    try {
+      link = await gistCall(
+        async () => {
+          try {
+            return await createProject(indexHtml, rewrittenPages, gistDescription(group.name), files, onFilesGist);
+          } catch (err) {
+            if (pending && err instanceof ShareError && !err.leftover) store.deleteShare(pending);
+            throw err;
+          }
+        },
+        (leftover) => store.addShare({ ...record(leftover), unfinished: true }),
+      );
+    } finally {
+      if (pending) making.delete(pending);
+    }
+    const shared = record(link);
+    if (pending && pending !== link.id) store.replaceShare(pending, shared);
+    else store.addShare(shared);
+    return c.json(shared);
   });
 
   /** A gist call, its trouble reported to the user (gh missing, not signed in…), a gist it left behind to `leftover`. */

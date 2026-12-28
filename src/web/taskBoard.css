@@ -2407,6 +2407,7 @@ a.task-badge span {
 
 .task-ask-lead-btn,
 .task-files,
+.task-share,
 .task-adjust {
   display: inline-flex;
   align-items: center;
@@ -2659,6 +2660,7 @@ a.task-badge span {
 
   .task-band-actions .task-ask-lead-btn,
   .task-band-actions .task-files,
+  .task-band-actions .task-share,
   .task-band-actions .task-adjust {
     min-width: 44px;
     min-height: 44px;
@@ -2675,6 +2677,55 @@ a.task-badge span {
     gap: 4px;
     font-size: 12.5px;
   }
+
+  .task-head-actions .task-share-label {
+    display: none;
+  }
+}
+
+/* Project share dialog sections, task checklist, and Settings project badge */
+.project-share-sections {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.project-share-sections legend {
+  font-size: 13.5px;
+  font-weight: 600;
+  margin-bottom: 6px;
+  padding: 0;
+}
+
+.project-share-tasks {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.project-share-tasks-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.share-project-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 7px;
+  margin-inline-end: 6px;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--info) 35%, var(--border));
+  background: color-mix(in srgb, var(--info) 10%, var(--bg));
+  color: color-mix(in srgb, var(--info) 88%, var(--text));
+  font-size: 11.5px;
+  font-weight: 600;
+  vertical-align: 1px;
 }
 
 @media (max-width: 360px) {

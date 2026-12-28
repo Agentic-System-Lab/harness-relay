@@ -14,6 +14,15 @@ import { tmpdir } from 'node:os';
 import { basename, dirname, join, relative, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import {
+  classifyViewerLink,
+  projectLedgerShareable,
+  projectMessageShareable,
+  projectShareCanCreate,
+  projectShareUploadMode,
+  projectTaskShareable,
+} from '../src/shared/projectShare';
+import { linkPlan as viewerLinkPlan } from '../site/assets/share.js';
+import {
   applyProjectAskDelta,
   askAdjustmentStartsReview,
   askRouteWakesTask,
@@ -13136,6 +13145,80 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
         expect(toBendCat(nextTs.add.category).$).toBe(nextBend.add.category.$);
         expect(Boolean(nextTs.search.query.trim())).toBe(Boolean(nextBend.search.has_query));
         expect(toBendCatFilter(nextTs.search.category).$).toBe(nextBend.search.category.$);
+      }
+    }
+  });
+
+  it('cross-checks project sharing invariants against bend/project_share.bend', async () => {
+    const ps = await load('project_share');
+    const gist = { owner: 'alice', id: 'a1b2c3d4e5f60718293a4b5c6d7e8f90' };
+    const base = 'https://harnessrelay.app/share/';
+
+    // 1. Viewer link classification & target=_top / target=_blank+noopener policy across all 6 link classes.
+    const linkCases: Array<{ href: string; bend: { $: string } }> = [
+      { href: '', bend: { $: 'InEmpty' } },
+      { href: '#board', bend: { $: 'InHashAnchor' } },
+      { href: 'relay-share-page:task-1.html#msg-abc', bend: { $: 'InValidProjectPage' } },
+      { href: 'relay-share-page:../evil.html', bend: { $: 'InInvalidProjectPage' } },
+      { href: 'https://example.com/report', bend: { $: 'InExternalSafe' } },
+      { href: 'javascript:alert(1)', bend: { $: 'InUnsafeScheme' } },
+    ];
+    const modeMap: Record<string, string> = {
+      'same-page': 'LinkSamePage',
+      'same-gist-top': 'LinkSameGistTop',
+      'external-blank': 'LinkExternalBlank',
+      blocked: 'LinkBlocked',
+    };
+    for (const tc of linkCases) {
+      const bendMode = ps.viewer_link_mode!(tc.bend) as { $: string };
+      expect(modeMap[classifyViewerLink(tc.href)]).toBe(bendMode.$);
+      const plan = viewerLinkPlan(tc.href, gist, base);
+      const actualTop = Boolean(plan && !plan.blocked && plan.target === '_top');
+      const actualBlankNoopener = Boolean(plan && !plan.blocked && plan.target === '_blank' && plan.rel === 'noopener noreferrer');
+      expect(actualTop).toBe(Boolean(ps.link_uses_top_target!(bendMode)));
+      expect(actualBlankNoopener).toBe(Boolean(ps.link_uses_blank_noopener!(bendMode)));
+    }
+
+    // 2. Upload transport mode (0 subpages -> single-gist; >=1 subpages -> multi-page-git).
+    for (const hasSubpages of [false, true]) {
+      const bendUpload = ps.project_share_upload_mode!(hasSubpages) as { $: string };
+      expect(projectShareUploadMode(hasSubpages ? 2 : 0)).toBe(bendUpload.$ === 'UploadMultiPageGit' ? 'multi-page-git' : 'single-gist');
+    }
+
+    // 3. Task shareability (exhaustive 2×2).
+    for (const streaming of [false, true]) {
+      for (const hasMessages of [false, true]) {
+        expect(projectTaskShareable(streaming, hasMessages ? 3 : 0)).toBe(Boolean(ps.project_task_shareable!(streaming, hasMessages)));
+      }
+    }
+
+    // 4. Share creation gate (exhaustive 2^5 = 32 combinations).
+    for (const busy of [false, true]) {
+      for (const hasContent of [false, true]) {
+        for (const selectedStreaming of [false, true]) {
+          for (const filesReady of [false, true]) {
+            for (const filesOverLimit of [false, true]) {
+              expect(projectShareCanCreate({ busy, hasContent, selectedStreaming, filesReady, filesOverLimit })).toBe(
+                Boolean(ps.project_share_can_create!(busy, hasContent, selectedStreaming, filesReady, filesOverLimit)),
+              );
+            }
+          }
+        }
+      }
+    }
+
+    // 5. Ledger & message privacy filters (exhaustive).
+    const ledgerStates: Array<{ ts: 'active' | 'pending' | 'archived'; bend: { $: string } }> = [
+      { ts: 'active', bend: { $: 'LedgerActive' } },
+      { ts: 'pending', bend: { $: 'LedgerPending' } },
+      { ts: 'archived', bend: { $: 'LedgerArchived' } },
+    ];
+    for (const ls of ledgerStates) {
+      expect(projectLedgerShareable(ls.ts)).toBe(Boolean(ps.project_ledger_shareable!(ls.bend)));
+    }
+    for (const held of [false, true]) {
+      for (const hasText of [false, true]) {
+        expect(projectMessageShareable(held, hasText)).toBe(Boolean(ps.project_message_shareable!(held, hasText)));
       }
     }
   });

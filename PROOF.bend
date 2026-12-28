@@ -21,6 +21,7 @@ import ./bend/voice_output.bend as VoiceOut
 import ./bend/desktop_icons.bend as DeskIcons
 import ./bend/ui_layout.bend as UiLayout
 import ./bend/task_map.bend as TaskMap
+import ./bend/project_share.bend as ProjShare
 import ./LAWS.bend as Laws
 
 # ============================================================================
@@ -12872,3 +12873,88 @@ def Laws.ledger_ui_empty_kind_no_match_on_any_category_filter(cat):
       {==}
     case Feat.LedgerCatCorrection{}:
       {==}
+
+# --- Project Sharing Proofs ---
+
+def Laws.project_share_top_target_only_valid_same_gist(i):
+  match i:
+    case ProjShare.InEmpty{}:
+      {==}
+    case ProjShare.InHashAnchor{}:
+      {==}
+    case ProjShare.InValidProjectPage{}:
+      {==}
+    case ProjShare.InInvalidProjectPage{}:
+      {==}
+    case ProjShare.InExternalSafe{}:
+      {==}
+    case ProjShare.InUnsafeScheme{}:
+      {==}
+
+def Laws.project_share_unsafe_link_always_blocked():
+  {==}
+
+def Laws.project_share_invalid_page_link_blocked():
+  {==}
+
+def Laws.project_share_external_always_blank_noopener():
+  {==}
+
+def Laws.project_share_upload_mode_single_without_subpages():
+  {==}
+
+def Laws.project_share_upload_mode_git_with_subpages():
+  {==}
+
+def Laws.project_share_streaming_task_never_shareable(has_messages):
+  {==}
+
+def Laws.project_share_empty_task_never_shareable(streaming):
+  match streaming:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.project_share_cannot_create_when_streaming_selected(busy, has_content, files_ready, files_over):
+  match busy has_content:
+    case True{} True{}:
+      {==}
+    case True{} False{}:
+      {==}
+    case False{} True{}:
+      {==}
+    case False{} False{}:
+      {==}
+
+def Laws.project_share_cannot_create_without_content(busy, streaming, files_ready, files_over):
+  match busy:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.project_share_cannot_create_over_file_limit(busy, has_content, streaming, files_ready):
+  match busy has_content streaming files_ready:
+    case True{} _ _ _:
+      {==}
+    case False{} False{} _ _:
+      {==}
+    case False{} True{} True{} _:
+      {==}
+    case False{} True{} False{} False{}:
+      {==}
+    case False{} True{} False{} True{}:
+      {==}
+
+def Laws.project_share_ledger_only_active(s):
+  match s:
+    case ProjShare.LedgerActive{}:
+      {==}
+    case ProjShare.LedgerPending{}:
+      {==}
+    case ProjShare.LedgerArchived{}:
+      {==}
+
+def Laws.project_share_held_message_never_shared(has_text):
+  {==}

@@ -9,6 +9,7 @@ import { constants } from 'node:fs';
 import { lstat, mkdir, mkdtemp, open, readdir, rm, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileName } from '../shared/media';
+import { isProjectTaskFile, projectShareUploadMode } from '../shared/projectShare';
 import { megabytesOver, replaceFileLinks, shareLinkUrl, shareSize } from '../shared/share';
 import {
   GH_MIN_VERSION,
@@ -19,8 +20,11 @@ import {
   SHARE_FILE_MAX_BYTES,
   SHARE_FILES_MAX_BYTES,
   SHARE_MAX_BYTES,
+  SHARE_PROJECT_TASKS_MAX,
   type CliLoginView,
   type Conversation,
+  type ProjectShareFileRef,
+  type ProjectSharePageInput,
   type ShareFileInfo,
   type ShareFileRef,
   type ShareLink,
@@ -580,6 +584,52 @@ function checkNames(files: GistUpload[]): void {
   }
 }
 
+/** Strict page names for a multi-page project gist: `index.html` plus unique `task-<n>.html` subpages. */
+function checkPageNames(pages: GistUpload[]): void {
+  const seen = new Set<string>();
+  let hasIndex = false;
+  for (const { name } of pages) {
+    const key = name.toLowerCase();
+    if (name === SHARE_FILE) hasIndex = true;
+    else if (!isProjectTaskFile(name)) throw new Error(`not a project share page name: ${JSON.stringify(name)}`);
+    if (seen.has(key)) throw new Error(`duplicate project share page name: ${JSON.stringify(name)}`);
+    seen.add(key);
+  }
+  if (!hasIndex) throw new Error('project share gist missing index.html');
+}
+
+async function pushBlobsToGist(
+  id: string,
+  entries: GistUpload[],
+  commitMessage: string,
+  run: (o: SpawnOptions) => Promise<SpawnResult> = runProcess,
+  root: string = shareTmpRoot(),
+  resolvedGit?: GistGit,
+): Promise<void> {
+  const git = resolvedGit ?? (await gistGit(run));
+  await mkdir(root, { recursive: true, mode: 0o700 });
+  const dir = await mkdtemp(join(root, CLONE_PREFIX));
+  try {
+    const repo = join(dir, 'gist.git');
+    const config = gitConfig(ghBin());
+    // `--template=`: no hooks or other files from the user's templates.
+    await git([...config, 'clone', '--bare', '--quiet', '--template=', gistGitUrl(id), repo], { timeoutMs: 120_000 });
+    const at = [...config, '--git-dir', repo];
+    const branch = checked(await git([...at, 'symbolic-ref', 'HEAD']), BRANCH);
+    let tree = '';
+    for (const f of entries) {
+      const blob = checked(await git([...at, 'hash-object', '-w', '--no-filters', '--stdin'], { stdin: f.data }), OBJECT_ID);
+      // `mktree -z` takes each name as it is (checked names hold no slash, control character or NUL).
+      tree += `100644 blob ${blob}\t${f.name}\0`;
+    }
+    const treeId = checked(await git([...at, 'mktree', '-z'], { stdin: tree }), OBJECT_ID);
+    const commit = checked(await git([...at, 'commit-tree', treeId, '-p', 'HEAD', '-m', commitMessage]), OBJECT_ID);
+    await git([...at, 'push', '--quiet', '--no-verify', gistGitUrl(id), `${commit}:${branch}`], { timeoutMs: PUSH_TIMEOUT_MS });
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}
+
 /**
  * Pushes the files into the gist (made with only its placeholder) as one commit that holds them
  * alone. A bare clone in a temporary folder of its own under `root` (see shareTmpRoot: out of the
@@ -595,31 +645,19 @@ export async function pushToGist(
   resolvedGit?: GistGit,
 ): Promise<void> {
   checkNames(files);
-  const git = resolvedGit ?? (await gistGit(run));
-  await mkdir(root, { recursive: true, mode: 0o700 });
-  const dir = await mkdtemp(join(root, CLONE_PREFIX));
-  try {
-    const repo = join(dir, 'gist.git');
-    const config = gitConfig(ghBin());
-    // `--template=`: no hooks or other files from the user's templates.
-    await git([...config, 'clone', '--bare', '--quiet', '--template=', gistGitUrl(id), repo], { timeoutMs: 120_000 });
-    const at = [...config, '--git-dir', repo];
-    const branch = checked(await git([...at, 'symbolic-ref', 'HEAD']), BRANCH);
-    let tree = '';
-    for (const f of files) {
-      const blob = checked(await git([...at, 'hash-object', '-w', '--no-filters', '--stdin'], { stdin: f.data }), OBJECT_ID);
-      // `mktree -z` takes each name as it is (gistFileNames leaves no slash, control character or NUL in one).
-      tree += `100644 blob ${blob}\t${f.name}\0`;
-    }
-    const treeId = checked(await git([...at, 'mktree', '-z'], { stdin: tree }), OBJECT_ID);
-    const commit = checked(
-      await git([...at, 'commit-tree', treeId, '-p', 'HEAD', '-m', 'Files shared with a Harness Relay page']),
-      OBJECT_ID,
-    );
-    await git([...at, 'push', '--quiet', '--no-verify', gistGitUrl(id), `${commit}:${branch}`], { timeoutMs: PUSH_TIMEOUT_MS });
-  } finally {
-    await rm(dir, { recursive: true, force: true });
-  }
+  return pushBlobsToGist(id, files, 'Files shared with a Harness Relay page', run, root, resolvedGit);
+}
+
+/** Pushes a shared project's `index.html` and `task-<n>.html` pages into one secret gist commit. */
+export async function pushPagesToGist(
+  id: string,
+  pages: GistUpload[],
+  run: (o: SpawnOptions) => Promise<SpawnResult> = runProcess,
+  root: string = shareTmpRoot(),
+  resolvedGit?: GistGit,
+): Promise<void> {
+  checkPageNames(pages);
+  return pushBlobsToGist(id, pages, 'Project shared from Harness Relay', run, root, resolvedGit);
 }
 
 /** How many times the gist is read back for its files' raw URLs, while GitHub does not list them all yet. */
@@ -741,6 +779,112 @@ export async function shareToGist(
   }
 }
 
+/**
+ * Creates a multi-page secret gist (`index.html` + `task-<n>.html`):
+ * - When all UTF-8 HTML pages fit together inside `SHARE_MAX_BYTES`, uploads them atomically in
+ *   one `gh api gists --method POST` call (no git clone/push round-trip needed).
+ * - When the combined multi-page project exceeds `SHARE_MAX_BYTES` (while each individual page is
+ *   within `SHARE_MAX_BYTES`), creates the gist with an `index.html` stub and pushes all pages in
+ *   one hardened git plumbing commit (`pushPagesToGist`).
+ */
+async function createMultiPageGist(
+  pages: GistUpload[],
+  description: string,
+  run: (o: SpawnOptions) => Promise<SpawnResult>,
+  o: ShareOptions = {},
+): Promise<ShareLink> {
+  checkPageNames(pages);
+  const filesObj: Record<string, { content: string }> = {};
+  for (const p of pages) filesObj[p.name] = { content: p.data.toString('utf8') };
+  const inlineBody = JSON.stringify({ description, public: false, files: filesObj });
+  if (Buffer.byteLength(inlineBody) <= SHARE_MAX_BYTES) {
+    const r = await gh(run, createGistArgs(), inlineBody, PAGE_TIMEOUT_MS);
+    const created = r.code === 0 ? parseCreatedGist(r.stdout) : undefined;
+    if (!created?.id) {
+      throw r.code !== 0 && !r.timedOut
+        ? await ghFailure(run, r)
+        : new ShareError(t().shareFailed(r.timedOut ? t().timedOut : t().shareNoUrl));
+    }
+    if (!created.link) {
+      await gh(run, deleteGistArgs(created.id)).catch(() => undefined);
+      throw new ShareError(t().shareNotGithub);
+    }
+    return created.link;
+  }
+
+  const git = await gistGit(run);
+  await git(['--version'], { timeoutMs: 4000 });
+  const stubBody = JSON.stringify({
+    description,
+    public: false,
+    files: { [SHARE_FILE]: { content: '<!-- Harness Relay project share -->\n' } },
+  });
+  const r = await gh(run, createGistArgs(), stubBody, PAGE_TIMEOUT_MS);
+  const created = r.code === 0 ? parseCreatedGist(r.stdout) : undefined;
+  if (!created?.id) {
+    throw r.code !== 0 && !r.timedOut
+      ? await ghFailure(run, r)
+      : new ShareError(t().shareFailed(r.timedOut ? t().timedOut : t().shareNoUrl));
+  }
+  const link = created.link;
+  try {
+    if (!link) throw new ShareError(t().shareNotGithub);
+    await pushPagesToGist(created.id, pages, run, o.tmpRoot, git);
+    return link;
+  } catch (err) {
+    const reason = err instanceof ShareError ? err : new ShareError((err as Error).message);
+    const d = await gh(run, deleteGistArgs(created.id)).catch(() => undefined);
+    if (d?.code === 0) throw reason;
+    throw new ShareError(t().shareFilesLeftover(reason.message), undefined, leftoverLink(created.id, created.htmlUrl));
+  }
+}
+
+/**
+ * Shares a project as one secret page gist (`index.html` alone via `gh gist create`, or
+ * `[index.html, task-1.html, ...]` pushed via git when task subpages are included), plus an optional
+ * second secret gist for linked files (`filesToGist`), whose raw URLs replace `relay-share-file:<n>`
+ * across `index.html` and every task subpage.
+ */
+export async function shareProjectToGist(
+  indexHtml: string,
+  subpages: ProjectSharePageInput[],
+  description: string,
+  run: (o: SpawnOptions) => Promise<SpawnResult> = runProcess,
+  files: GistUpload[] = [],
+  o: ShareOptions = {},
+): Promise<ShareLink> {
+  const uploadPages = async (index: string, subs: ProjectSharePageInput[]): Promise<ShareLink> => {
+    if (projectShareUploadMode(subs.length) === 'single-gist') return createPageGist(index, description, run);
+    const entries: GistUpload[] = [
+      { name: SHARE_FILE, data: Buffer.from(index, 'utf8') },
+      ...subs.map((p) => ({ name: p.file, data: Buffer.from(p.html, 'utf8') })),
+    ];
+    return createMultiPageGist(entries, description, run, o);
+  };
+  if (!files.length) return uploadPages(indexHtml, subpages);
+  const words = shareWords();
+  const { gist, urls } = await filesToGist(description, files, run, o, words);
+  const rewrittenIndex = replaceFileLinks(indexHtml, (n) => urls[n]);
+  const indexBytes = Buffer.byteLength(rewrittenIndex);
+  if (indexBytes > SHARE_MAX_BYTES) {
+    return dropFilesGist(run, gist, new ShareError(t().shareTooLarge(megabytesOver(indexBytes), shareSize(SHARE_MAX_BYTES))), words);
+  }
+  const rewrittenSubs: ProjectSharePageInput[] = [];
+  for (const sub of subpages) {
+    const html = replaceFileLinks(sub.html, (n) => urls[n]);
+    const bytes = Buffer.byteLength(html);
+    if (bytes > SHARE_MAX_BYTES) {
+      return dropFilesGist(run, gist, new ShareError(t().shareTooLarge(megabytesOver(bytes), shareSize(SHARE_MAX_BYTES))), words);
+    }
+    rewrittenSubs.push({ file: sub.file, html });
+  }
+  try {
+    return { ...(await uploadPages(rewrittenIndex, rewrittenSubs)), filesGist: gist.id };
+  } catch (err) {
+    return dropFilesGist(run, gist, err instanceof ShareError ? err : new ShareError((err as Error).message), words);
+  }
+}
+
 // --- The files a shared page links to -------------------------------------------------
 
 /** The longest a file's name in the gist may be, percent-encoded as it is in its raw URL. */
@@ -819,6 +963,113 @@ export function parseShareFileRefs(v: unknown): ShareFileRef[] | undefined {
     refs.push({ messageId: r.messageId, path: r.path });
   }
   return refs;
+}
+
+/** Parses cross-task + goal attachment file refs for a project share request. */
+export function parseProjectShareFileRefs(v: unknown): ProjectShareFileRef[] | undefined {
+  if (v === undefined) return [];
+  if (!Array.isArray(v) || v.length > SHARE_FILE_LINKS_MAX) return undefined;
+  const refs: ProjectShareFileRef[] = [];
+  for (const raw of v as Record<string, unknown>[]) {
+    if (!raw || typeof raw !== 'object') return undefined;
+    if (raw.kind === 'reply') {
+      if (typeof raw.conversationId !== 'string' || !raw.conversationId || raw.conversationId.length > 200) return undefined;
+      if (typeof raw.messageId !== 'string' || !raw.messageId || raw.messageId.length > 200) return undefined;
+      if (typeof raw.path !== 'string' || !raw.path || raw.path.length > 4096) return undefined;
+      refs.push({ kind: 'reply', conversationId: raw.conversationId, messageId: raw.messageId, path: raw.path });
+    } else if (raw.kind === 'goal') {
+      if (typeof raw.attachmentId !== 'string' || !raw.attachmentId || raw.attachmentId.length > 200) return undefined;
+      if (typeof raw.name !== 'string' || !raw.name || raw.name.length > 400) return undefined;
+      refs.push({ kind: 'goal', attachmentId: raw.attachmentId, name: raw.name });
+    } else {
+      return undefined;
+    }
+  }
+  return refs;
+}
+
+/** Parses the task subpages array of a project share request (`task-1.html`..`task-9999.html`, unique, non-empty). */
+export function parseProjectSharePages(v: unknown): ProjectSharePageInput[] | undefined {
+  if (v === undefined) return [];
+  if (!Array.isArray(v) || v.length > SHARE_PROJECT_TASKS_MAX) return undefined;
+  const seen = new Set<string>();
+  const pages: ProjectSharePageInput[] = [];
+  for (const raw of v as { file?: unknown; html?: unknown }[]) {
+    if (!raw || typeof raw !== 'object') return undefined;
+    if (typeof raw.file !== 'string' || !isProjectTaskFile(raw.file)) return undefined;
+    if (typeof raw.html !== 'string' || !raw.html.trim()) return undefined;
+    const key = raw.file.toLowerCase();
+    if (seen.has(key)) return undefined;
+    seen.add(key);
+    pages.push({ file: raw.file, html: raw.html });
+  }
+  return pages;
+}
+
+/**
+ * Resolves and measures files linked from a shared project (reply file links across its tasks plus
+ * regular-file goal attachments). Each reply link is strictly validated against its own task's
+ * `mediaRoots` (`resolveDownload`, never `.git`, never outside); each goal attachment is strictly
+ * read from `storedGoalFile(attachmentId)` scoped to `groupId`.
+ */
+export async function findProjectShareFiles(
+  refs: ProjectShareFileRef[],
+  o: {
+    taskConv: (convId: string) => Conversation | undefined;
+    lookupConv: (convId: string) => Conversation | undefined;
+    storedGoalFile: (attachmentId: string) => { name: string; bytes: Uint8Array; files?: unknown } | undefined;
+  },
+): Promise<FoundShareFile[]> {
+  const found = new Map<string, FoundShareFile>();
+  for (const [i, ref] of refs.entries()) {
+    if (ref.kind === 'goal') {
+      const stored = o.storedGoalFile(ref.attachmentId);
+      const isRegular = stored && !stored.files;
+      const key = isRegular ? `goal\0${ref.attachmentId}` : `missing\0goal\0${ref.attachmentId}`;
+      const known = found.get(key);
+      if (known) {
+        known.info.refs.push(i);
+        continue;
+      }
+      if (!isRegular) {
+        found.set(key, { info: { name: fileName(ref.name), path: ref.name, refs: [i], problem: 'missing' } });
+        continue;
+      }
+      const size = stored.bytes.byteLength;
+      const tooLarge = size > SHARE_FILE_MAX_BYTES;
+      found.set(key, {
+        info: {
+          name: fileName(stored.name),
+          path: stored.name,
+          size,
+          refs: [i],
+          ...(tooLarge ? { problem: 'too-large' } : {}),
+        },
+        ...(tooLarge ? {} : { data: Buffer.from(stored.bytes.buffer, stored.bytes.byteOffset, stored.bytes.byteLength) }),
+      });
+      continue;
+    }
+    const conv = o.taskConv(ref.conversationId);
+    const msg = conv?.messages.find((m) => m.id === ref.messageId);
+    const roots = conv && msg ? mediaRoots(conv, msg, o.lookupConv) : [];
+    const real = msg ? resolveDownload(ref.path, roots) : undefined;
+    const problem = real ? undefined : msg ? downloadProblem(ref.path, roots) : 'missing';
+    const key = real ?? `${problem}\0${ref.conversationId}\0${ref.path}`;
+    const known = found.get(key);
+    if (known) {
+      known.info.refs.push(i);
+      continue;
+    }
+    const file: FoundShareFile = {
+      info: { name: fileName(ref.path), path: ref.path, refs: [i], ...(problem ? { problem } : {}) },
+    };
+    if (real) {
+      file.real = real;
+      await measureShareFile(file);
+    }
+    found.set(key, file);
+  }
+  return [...found.values()];
 }
 
 /**
@@ -951,6 +1202,22 @@ export async function readShareFiles(found: FoundShareFile[], max = SHARE_FILE_M
   let left = total;
   for (const f of found) {
     const room = Math.min(max, left);
+    // In-memory project goal attachment (already loaded from SQLite/attachment store, no disk path).
+    if (f.data && !f.real) {
+      f.info.size = f.data.length;
+      if (f.data.length > max) {
+        f.info.problem = 'too-large';
+        f.data = undefined;
+        return;
+      }
+      if (f.data.length > room) {
+        f.info.size = room + 1;
+        f.data = undefined;
+        return;
+      }
+      left -= f.data.length;
+      continue;
+    }
     await readShareFile(f, room);
     if (f.info.problem === 'too-large' && room < max) {
       delete f.info.problem; // it may fit on its own: it is the total that is too large

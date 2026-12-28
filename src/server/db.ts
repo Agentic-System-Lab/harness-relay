@@ -1405,6 +1405,10 @@ const MIGRATIONS: string[] = [
   WHEN OLD.task_since IS NOT NULL AND NEW.task_since IS NOT NULL
     AND (OLD.name IS NOT NEW.name OR OLD.task_goal IS NOT NEW.task_goal OR OLD.task_root IS NOT NEW.task_root OR OLD.task_extra_roots IS NOT NEW.task_extra_roots OR OLD.task_plan IS NOT NEW.task_plan)
   BEGIN ${touchProject('NEW.id')} END;`,
+  // 106: project shares (multi-page secret gists stored alongside conversation shares in `shares`).
+  `ALTER TABLE shares ADD COLUMN kind TEXT NOT NULL DEFAULT 'conversation';
+  ALTER TABLE shares ADD COLUMN group_id TEXT;
+  ALTER TABLE shares ADD COLUMN tasks INTEGER NOT NULL DEFAULT 0;`,
 ];
 
 /**

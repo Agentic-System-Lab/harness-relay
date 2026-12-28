@@ -499,7 +499,7 @@ test.describe('sharing as a secret gist', () => {
     await expect(shared.page).toHaveTitle('Pelican facts · Harness Relay');
     await expect(shared.frame.getByText('Hello from Claude (Claude Code). You said: “What do pelicans eat?”.')).toBeVisible();
     expect(await shared.page.locator('#share-frame').getAttribute('sandbox')).toBe(
-      'allow-downloads allow-popups allow-popups-to-escape-sandbox',
+      'allow-downloads allow-popups allow-popups-to-escape-sandbox allow-top-navigation-by-user-activation',
     );
     expect(shared.rawCalls).toEqual([`https://gist.githubusercontent.com/relay-e2e/${gistId}/raw/index.html`]);
     expect(shared.apiCalls).toEqual([]);

@@ -2422,6 +2422,36 @@ export interface ZipCheck {
  */
 export const SHARE_MAX_BYTES = 10_000_000;
 
+/** Maximum number of task conversation subpages included in a single shared project gist. */
+export const SHARE_PROJECT_TASKS_MAX = 50;
+
+/** Whether a shared page is a single conversation or a multi-page project. */
+export type ShareKind = 'conversation' | 'project';
+
+/** Which optional overview sections a project share includes on `index.html`. */
+export interface ProjectShareSections {
+  goal: boolean;
+  map: boolean;
+  board: boolean;
+  messages: boolean;
+  ledger: boolean;
+}
+
+/**
+ * A file linked from a shared project: either a reply's file link inside one of the project's
+ * included tasks (`kind: 'reply'`), or one of the project's own goal attachments (`kind: 'goal'`).
+ */
+export type ProjectShareFileRef =
+  { kind: 'reply'; conversationId: string; messageId: string; path: string } | { kind: 'goal'; attachmentId: string; name: string };
+
+/** One task conversation HTML subpage uploaded alongside `index.html` in a project share gist. */
+export interface ProjectSharePageInput {
+  /** Gist filename (`task-1.html`..`task-9999.html`). */
+  file: string;
+  /** The rendered zero-JS HTML document for this task conversation. */
+  html: string;
+}
+
 /**
  * Where a shared conversation can be read: the page (`url`, on Harness Relay's viewer, `shareViewerUrl()`
  * in src/shared/share.ts; on gistpreview.github.io for a share made before it) and its gist (`id`, and
@@ -2807,16 +2837,24 @@ export interface AlertPayload {
   kind: AlertKind | 'test';
 }
 
-/** A conversation put on the web, as Harness Relay keeps track of it (Settings lists them to remove). */
+/** A conversation or project put on the web, as Harness Relay keeps track of it (Settings lists them to remove). */
 export interface SharedPage extends ShareLink {
+  /** Whether this share is a single conversation (default) or a multi-page project. */
+  kind?: ShareKind;
   conversationId: string;
-  /** The conversation's title when it was shared. */
+  /** The project's group id when `kind === 'project'`. */
+  groupId?: string;
+  /** The conversation's or project's title when it was shared. */
   title: string;
   /** Shared up to and including this agent reply; the whole conversation without it. */
   upTo?: { messageId: string; agentName: string };
   createdAt: number;
   /** The conversation was deleted since (its page is still on the web). */
   conversationGone?: boolean;
+  /** The project was deleted or turned back into a plain group since (its page is still on the web). */
+  groupGone?: boolean;
+  /** How many task conversation subpages went along with a project share. */
+  tasks?: number;
   /** How many files its replies link to went along, in the files gist (none: left out). */
   files?: number;
   /**

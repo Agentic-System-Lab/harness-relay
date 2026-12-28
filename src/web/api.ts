@@ -110,6 +110,8 @@ import type {
   NativePart,
   NativeSetup,
   PickedFolders,
+  ProjectShareFileRef,
+  ProjectSharePageInput,
   Provider,
   ProviderAccountUpdate,
   ProviderModels,
@@ -1206,6 +1208,14 @@ export const api = {
   /** The files these links of the shared messages point to: each once, with its size, or why it cannot go along. */
   shareFiles: (id: string, files: ShareFileRef[], upTo?: string) =>
     request<{ files: ShareFileInfo[] }>('POST', `/api/conversations/${id}/share/files`, { files, upTo }),
+  /** Put a project's multi-file shared pages (`index.html` + `task-<n>.html`) on the web as a secret gist. */
+  shareProject: (
+    groupId: string,
+    payload: { indexHtml: string; pages: ProjectSharePageInput[]; files?: ProjectShareFileRef[]; taskIds?: string[] },
+  ) => request<SharedPage>('POST', `/api/groups/${encodeURIComponent(groupId)}/task/share`, payload),
+  /** Check files linked across a project's tasks and goal attachments before creating a project share. */
+  shareProjectFiles: (groupId: string, files: ProjectShareFileRef[], taskIds?: string[]) =>
+    request<{ files: ShareFileInfo[] }>('POST', `/api/groups/${encodeURIComponent(groupId)}/task/share/files`, { files, taskIds }),
   /** The conversations shared so far, the newest first. */
   listShares: () => request<SharedPage[]>('GET', '/api/shares'),
   /** Delete a share's gist (its link stops working) and forget it. */

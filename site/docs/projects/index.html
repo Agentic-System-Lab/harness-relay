@@ -257,6 +257,7 @@
           <li><a href="#messages">Send and find project messages</a></li>
           <li><a href="#review">Review the division of work</a></li>
           <li><a href="#membership">Move tasks and manage the project</a></li>
+          <li><a href="#share">Share a project</a></li>
           <li><a href="#trouble">If something goes wrong</a></li>
         </ol>
       </nav>
@@ -550,6 +551,31 @@
             <li>
               <b>Make it a plain group</b>, in the project's <b>⋯</b>, stops the sharing and deletes the board’s cards, goal attachments and
               project messages (asked first); the group keeps its goal. Deleting a project removes its board and messages. By default its chats move back to <b>Chats</b>. Choosing <b>Also delete the chats in it</b> permanently deletes those chats and their unshared changes.
+            </li>
+          </ul>
+        </section>
+
+        <section id="share" aria-labelledby="share-title">
+          <h2 id="share-title">Share a project</h2>
+          <p>
+            Click <b>Share</b> in the project header (or <b>⋯ → Share project</b> in the sidebar) to share the project as a
+            secret GitHub gist or copy it as Markdown. Choose which overview sections to include—goal, progress, and
+            requirements specification, static SVG task dependency map, Kanban board cards, cross-task messages, and active
+            project working state ledger entries—and check which task conversations to attach.
+          </p>
+          <ul>
+            <li>
+              <b>Multi-page secret gist:</b> the project hub (<code>index.html</code>) and each checked task conversation
+              (<code>task-1.html</code>, …) go into one secret gist so every task keeps its own 10 MB budget. Clicking a
+              task from the overview, map, or a board card’s source link switches pages in the same tab on
+              <code>harnessrelay.app/share/</code> with a back-to-project bar and browser history support—with zero
+              JavaScript running inside the shared pages.
+            </li>
+            <li>
+              <b>Linked files &amp; privacy:</b> files linked across selected tasks and goal attachments can optionally go
+              into a second secret gist (with secret-name warnings left unchecked by default). Local folder paths, tool
+              calls, thinking, pending ledger drafts, and held messages are never included. Manage or delete every shared
+              project and conversation link under <b>Settings → Advanced → Shared conversations</b>.
             </li>
           </ul>
         </section>

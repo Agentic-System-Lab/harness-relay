@@ -219,18 +219,23 @@ function identifiedFiles(ownerId: string, files: AttachmentData[]): Map<string, 
 
 interface ShareRow {
   id: string;
+  kind: string | null;
   conversation_id: string;
+  group_id: string | null;
   title: string;
   up_to_message_id: string | null;
   up_to_agent: string | null;
   url: string;
   gist_url: string;
   created_at: number;
+  tasks: number;
   files: number;
   files_gist: string | null;
   unfinished: number;
   /** How many conversations have its conversation's id: 0 once it was deleted. */
   live: number;
+  /** How many live projects have its group's id: 0 once it was deleted or turned back into a plain group. */
+  group_live: number;
 }
 
 /** How many notifications the inbox keeps: past them, the oldest go. */
@@ -251,20 +256,27 @@ interface NotificationRow {
   read_at: number | null;
 }
 
-/** A share with whether its conversation is still there. */
-const SHARE_SELECT = 'SELECT s.*, (SELECT COUNT(*) FROM conversations c WHERE c.id = s.conversation_id) AS live FROM shares s';
+/** A share with whether its conversation or project is still there. */
+const SHARE_SELECT = `SELECT s.*,
+  (SELECT COUNT(*) FROM conversations c WHERE c.id = s.conversation_id) AS live,
+  (SELECT COUNT(*) FROM conversation_groups g WHERE g.id = s.group_id AND g.task_since IS NOT NULL) AS group_live
+  FROM shares s`;
 
 function shareFromRow(r: ShareRow): SharedPage {
+  const isProject = r.kind === 'project';
   return {
     id: r.id,
+    ...(isProject ? { kind: 'project' as const } : {}),
     conversationId: r.conversation_id,
+    ...(r.group_id ? { groupId: r.group_id } : {}),
     title: r.title,
     ...(r.up_to_message_id ? { upTo: { messageId: r.up_to_message_id, agentName: r.up_to_agent ?? '' } } : {}),
     // A link kept from before share links names the same gist on one, which link previews can read.
     url: shareLinkOf(r.url),
     gistUrl: r.gist_url,
     createdAt: r.created_at,
-    ...(r.live ? {} : { conversationGone: true }),
+    ...(isProject ? (r.group_live ? {} : { groupGone: true }) : r.live ? {} : { conversationGone: true }),
+    ...(r.tasks ? { tasks: r.tasks } : {}),
     ...(r.files ? { files: r.files } : {}),
     ...(r.files_gist ? { filesGist: r.files_gist } : {}),
     ...(r.unfinished ? { unfinished: true } : {}),
@@ -3535,18 +3547,21 @@ export class Store {
   addShare(s: SharedPage): void {
     this.db
       .prepare(
-        `INSERT OR REPLACE INTO shares (id, conversation_id, title, up_to_message_id, up_to_agent, url, gist_url, created_at, files, files_gist, unfinished)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT OR REPLACE INTO shares (id, kind, conversation_id, group_id, title, up_to_message_id, up_to_agent, url, gist_url, created_at, tasks, files, files_gist, unfinished)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         s.id,
+        s.kind ?? 'conversation',
         s.conversationId,
+        nul(s.groupId),
         s.title,
         nul(s.upTo?.messageId),
         nul(s.upTo?.agentName),
         s.url,
         s.gistUrl,
         s.createdAt,
+        s.tasks ?? 0,
         s.files ?? 0,
         nul(s.filesGist),
         s.unfinished ? 1 : 0,

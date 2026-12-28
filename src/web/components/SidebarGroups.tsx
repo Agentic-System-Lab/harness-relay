@@ -44,6 +44,7 @@ import {
   PencilIcon,
   PinIcon,
   PlusIcon,
+  ShareIcon,
   TrashIcon,
 } from './icons';
 import { MenuButton, type MenuItem } from './MenuButton';
@@ -578,6 +579,12 @@ export function SidebarGroups({
               label: t.taskGroup.newTask,
               icon: <PlusIcon size={14} />,
               onSelect: () => navigate({ page: 'new', group: group.id }),
+            },
+            {
+              key: 'share',
+              label: t.share.project.menuItem,
+              icon: <ShareIcon size={14} />,
+              onSelect: () => navigate({ page: 'task', id: group.id, share: true }),
             },
           ]
         : []),

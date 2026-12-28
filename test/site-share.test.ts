@@ -236,7 +236,7 @@ describe('what the viewer reads', () => {
     expect(failureOf(503)).toEqual({ kind: 'failed', detail: 'HTTP 503' });
   });
 
-  it("points the page's own links at its frame, and opens every other one in a tab that never learns what opened it", () => {
+  it("points the page's own links at its frame, rewrites strictly validated same-gist project subpages to top, opens safe external links in a new tab, and blocks unsafe schemes", () => {
     expect(linkPlan('#quote-1-0')).toEqual({ href: 'about:srcdoc#quote-1-0' });
     expect(linkPlan('#')).toEqual({ href: 'about:srcdoc#' });
     const out = { target: '_blank', rel: 'noopener noreferrer' };
@@ -245,8 +245,58 @@ describe('what the viewer reads', () => {
       ...out,
     });
     expect(linkPlan('https://example.com/#top')).toEqual({ href: 'https://example.com/#top', ...out });
-    expect(linkPlan('')).toEqual({ href: '', ...out });
+    expect(linkPlan('mailto:hi@example.com')).toEqual({ href: 'mailto:hi@example.com', ...out });
+    // Same-gist project subpages navigate top window cleanly inside the viewer.
+    const gist = { owner: 'me', id: ID };
+    const base = 'https://harnessrelay.app/share/';
+    expect(linkPlan('relay-share-page:task-1.html', gist, base)).toEqual({
+      href: `${base}#me/${ID}/task-1.html`,
+      target: '_top',
+    });
+    expect(linkPlan('relay-share-page:task-2.html#msg-abc', gist, base)).toEqual({
+      href: `${base}#me/${ID}/task-2.html/msg-abc`,
+      target: '_top',
+    });
+    expect(linkPlan('relay-share-page:index.html', gist, base)).toEqual({
+      href: `${base}#me/${ID}`,
+      target: '_top',
+    });
+    // Unsafe schemes and malformed/unwhitelisted project page targets are strictly blocked.
+    for (const bad of [
+      '',
+      'javascript:alert(1)',
+      'data:text/html,<h1>x</h1>',
+      'relay-share-page:task-0.html',
+      'relay-share-page:../other.html',
+      'relay-share-page:evil.html',
+      'relay-share-page:task-1.html#bad/anchor',
+    ]) {
+      expect(linkPlan(bad, gist, base), bad).toEqual({ blocked: true });
+    }
+    // Without a gist context, relay-share-page: is also blocked.
+    expect(linkPlan('relay-share-page:task-1.html')).toEqual({ blocked: true });
     expect(linkPlan(null)).toBeUndefined();
+  });
+
+  it('parses and resolves project subpages (`task-<n>.html` and optional anchor) in gistOf, rawUrl, and pageFromApi', () => {
+    expect(gistOf(`#me/${ID}/task-1.html`)).toEqual({ owner: 'me', id: ID, file: 'task-1.html' });
+    expect(gistOf(`#me/${ID}/task-12.html/msg-abc_1`)).toEqual({
+      owner: 'me',
+      id: ID,
+      file: 'task-12.html',
+      anchor: 'msg-abc_1',
+    });
+    expect(gistOf(`#${ID}/task-3.html`)).toEqual({ id: ID, file: 'task-3.html' });
+    expect(gistOf(`#${ID}/task-3.html/msg-9`)).toEqual({ id: ID, file: 'task-3.html', anchor: 'msg-9' });
+    // Rejects arbitrary filenames and malformed anchors.
+    for (const bad of [`#me/${ID}/task-0.html`, `#me/${ID}/other.html`, `#me/${ID}/task-1.html/bad anchor`, `#me/${ID}/task-1.html/a/b`]) {
+      expect(gistOf(bad), bad).toBeUndefined();
+    }
+    expect(rawUrl({ owner: 'me', id: ID, file: 'task-2.html' })).toBe(`https://gist.githubusercontent.com/me/${ID}/raw/task-2.html`);
+    const taskRaw = `https://gist.githubusercontent.com/New-Name/${ID}/raw/0123abcd/task-2.html`;
+    expect(
+      pageFromApi({ id: ID, owner: { login: 'New-Name' }, files: { 'task-2.html': { raw_url: taskRaw } } }, ID, 'task-2.html'),
+    ).toEqual({ owner: 'New-Name', raw: taskRaw });
   });
 
   it("takes out of a page shared before the info bar's link to start a team of one's own, which the app no longer writes", () => {
@@ -355,9 +405,15 @@ describe('the viewer page', () => {
     const frames = [...html.matchAll(/<iframe\b[^>]*>/gi)].map((m) => m[0]);
     expect(frames).toHaveLength(1);
     const sandbox = /\ssandbox="([^"]*)"/.exec(frames[0]!)?.[1];
-    // Its links open in a tab of their own, as a normal page, where the files that went along download:
-    // nothing else (no scripts, forms, same origin, or moving this page elsewhere).
-    expect(sandbox?.split(/\s+/).sort()).toEqual(['allow-downloads', 'allow-popups', 'allow-popups-to-escape-sandbox']);
+    // Its links open in a tab of their own (allow-popups-to-escape-sandbox), linked files download
+    // (allow-downloads), and validated same-gist project subpage links navigate the viewer frame on
+    // user click (allow-top-navigation-by-user-activation); no scripts, forms, or same-origin access.
+    expect(sandbox?.split(/\s+/).sort()).toEqual([
+      'allow-downloads',
+      'allow-popups',
+      'allow-popups-to-escape-sandbox',
+      'allow-top-navigation-by-user-activation',
+    ]);
     expect(frames[0]).toContain('id="share-frame"');
     expect(frames[0]).toContain('referrerpolicy="no-referrer"');
   });

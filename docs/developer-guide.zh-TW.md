@@ -296,6 +296,8 @@ src/
     star.ts                Harness Relay 在 GitHub 上的 repo（REPO、REPO_URL），星星對話框打開的連結，與網站的 REPO 相同
     report.ts              用電子郵件回報問題：信件的主旨與內容、一起附上的資訊、截圖的連結、mailto 與 Gmail 連結（報告太長放不進連結時改用剪貼簿）
     sharePage.tsx          從畫面上的聊天室做出分享頁（複製、拿掉不要的、樣式、圖片轉成 data URL 並控制在 10 MB 內、附檔的佔位連結）；要分享的訊息裡的檔案連結
+    projectShare.ts        純專案分享建構器：靜態 SVG 任務依賴地圖、專案總覽 HTML、任務子頁頂部導覽列、OG 摘要／成員、Markdown 匯出與跨任務附檔選取邏輯
+    projectSharePage.tsx   離屏 React 任務對話渲染器與多頁專案分享打包器（`index.html`＋`task-<n>.html`）
     tools.ts               團隊編輯器的工具選擇：工具庫項目、依 CLI 的預設、成員的例外設定
     leadCard.ts            設定 → 成員 → 首席成員：整張卡片唯一的「儲存」，各列的草稿（和已儲存的設定不同的部分），自訂代理設定那一列的輔助函式
     memory.ts              設定 → 成員 → 首席成員 → 長期記憶的純邏輯：新增表單與搜尋篩選隔離 reducer（`memoryPanelReducer`，對應 `bend/features.bend`）、依狀態／適用範圍／類型篩選與中英文適用範圍／類型關鍵字比對、資料夾與專案群組選項、記憶作者、取代關係與整理狀態文字
@@ -382,7 +384,7 @@ src/
                            BackendsSettings（設定 → 成員 → 模型連線）、
                            CustomAcpSettings（設定 → 成員 → 自訂 ACP harness：自動化檢查、阻擋與警告顯示、一鍵寄信回報、已連接清單）、
                            SessionsSettings（設定 → 進階 → 成員的工作紀錄）、
-                           SharesSettings（設定 → 進階 → 分享的對話）、ShareDialog（複製或分享對話）、
+                           SharesSettings（設定 → 進階 → 分享的對話）、ShareDialog（複製或分享對話）、ProjectShareDialog（將專案複製為 Markdown 或分享成多頁 secret gist）、
                            SignIn（登入頁）、BrowsersSettings（已登入的瀏覽器）、HomeScreenGuide 與 PhonePairing（設定 → 通知 → 在其他裝置打開）、
                            NotificationsSettings（設定 → 通知）、
                            InboxButton（側邊欄收合按鈕旁的鈴鐺）、InboxDialog（它打開的通知收件匣，主動提議探索的提議在通知上方）、
@@ -901,6 +903,8 @@ Docker 映像檔（`Dockerfile`，[用 Docker 執行](docker.zh-TW.md)）設定�
 | `POST /api/conversations/:id/stop` | 中止執行和它的團隊檢查指令；沒有的話，中止這個對話的固定指令執行（它的 status 帶 `commandRunning`，輸入框會為此顯示停止）；不論有沒有東西在跑都會計入，所以使用者在它之前做、還在途中的事會被拒絕（`STOP_HELD`），已經決定的事除外（卡片的回答會在佇列裡等，算 Harness Relay 的） |
 | `POST /api/conversations/:id/share` | `{ html, upTo?, files? }` → `SharedPage`：用使用者的 `gh`（`gh gist create`）把介面做好的頁面（`sharePage.tsx`）放成 secret gist，在 `url`（它的分享連結 `https://share.harnessrelay.app/<擁有者>/<id>`，連結預覽讀它，它再把讀者送到 Harness Relay 的分享頁 `site/share/#<擁有者>/<id>`）閱讀，並留下紀錄；頁面的 head 寫有它的說明與瀏覽器畫的卡片（`<meta name="description">`、`<meta name="share-card">`）；`upTo`：頁面結束的那則 agent 回覆。`files`：`ShareFileRef[]`（`{ messageId, path }`，最多 100 個），也就是頁面上佔位連結（`relay-share-file:<n>`）所指的連結：這些檔案照 `…/download` 的方式找，先放進另一個 secret gist（`gh api gists --method POST` 建立只有佔位檔的 gist，說明含這次分享的代號，並立刻記錄成沒有完成的分享；再用 git 把檔案推進去，由 `gh` 幫 git 登入，並用 `gh api gists/<id>` 讀回它們的 raw 網址），再建立頁面的 gist，每個佔位連結換成對應檔案的 raw 網址；回應的 `files` 與 `filesGist` 是附上的檔案數與它們的 gist。空的頁面、不是檔案清單的 `files`（或它沒涵蓋某個佔位連結）回 400，超過 `SHARE_MAX_BYTES`（10 MB，每個檔案連結另計 512 bytes）、超過 20 個或合計 100 MB 的檔案回 413，有檔案不能附上（任一種 `ShareFileProblem`）回 409 並附 `code: share-file-refused`，沒有 `gh`、沒有登入或失敗，或 git 推不上檔案時回 502 並說明原因（不留紀錄；只有頁面傳不上去、放附檔的 gist 也刪不掉時，以 `unfinished` 記錄那個 gist：`id` 與 `gistUrl` 是它的，`url` 是空的，也不附 gh 的 `code`），前兩種另附 `code: gh-missing` 或 `gh-signed-out`（介面據此列出處理步驟） |
 | `POST /api/conversations/:id/share/files` | `{ files, upTo? }` → `{ files: ShareFileInfo[] }`：要分享的訊息（到 `upTo` 為止）裡這些連結指向的檔案，每個一次，附上指向它的連結（`refs`）、`size`，不能放進 gist 時附上 `problem`（`missing`、`outside`：不在對話的資料夾裡或在 `.git` 裡、`too-large`：超過 50 MB）；只照 `…/download` 的方式找、只量大小不讀內容，檔案內容完全不會傳出。不是檔案清單時回 400 |
+| `POST /api/groups/:id/task/share` | `{ indexHtml, pages?, files?, taskIds? }` → `SharedPage`：將專案總覽（`index.html`）與各任務對話子頁（唯一且合規的 `task-<n>.html`，每頁各自 ≤ 10 MB）上傳成一個 secret gist（`shareProjectToGist()`：0 個子頁走 `gh gist create`，≥1 個子頁走 `gh api`＋`pushPagesToGist()`），可選將跨任務回覆檔案與一般檔案目標附件放進第二個 files gist，並以 `kind: 'project'`、`groupId`、`tasks` 寫入 `shares` |
+| `POST /api/groups/:id/task/share/files` | `{ files, taskIds? }` → `{ files: ShareFileInfo[] }`：依各任務自己的 `mediaRoots` 與 `store.storedFileData` 驗證並量測跨任務回覆連結檔與一般檔案目標附件的大小與問題，不傳出檔案內容 |
 | `GET /api/shares` | → `SharedPage[]`，最新的在前，每個 `url` 都是分享連結（分享連結出現之前以分享頁網址記下的，給出同一個 gist 的分享連結）；對話刪除後帶 `conversationGone`，有附上檔案時帶 `files` 與 `filesGist`，只留下放附檔的 gist、沒有頁面的帶 `unfinished`（分享還在建立中時不列出） |
 | `DELETE /api/shares/:id` | → `{ ok }`：刪除分享的 gist，先刪放附檔的、再刪頁面的（`gh gist delete --yes`；用 `gh api gists/:id` 也找不到的視為已刪除，屬於另一個帳號的則拒絕），兩個都刪掉之後才刪除紀錄。不存在的分享回 404，還在建立中的分享的放附檔 gist 回 409，任一個 `gh` 失敗時回 502 並說明原因（與同樣的 code；保留紀錄，可以再移除一次） |
 | `POST /api/gh/login` | `{}` → `CliLoginView`：開始 gh 自己的登入，供分享使用（`gh auth login --web --hostname github.com`，在分享用的 gh 環境裡執行，`ghEnv()`），並停止已經在跑的那一個；GitHub 的一次性代碼與裝置頁面，依 gh 印出的內容放在 `codes` 與 `urls`。設了 `GH_TOKEN`（或在 codespace 以外設了 `GITHUB_TOKEN`）時回 409，因為 gh 會改用它登入；沒有 gh 可以啟動時回 400 與 `code: "gh-missing"` |

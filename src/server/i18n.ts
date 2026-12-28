@@ -961,6 +961,7 @@ const zhTW = {
   shareNoFileUrl: 'GitHub 沒有回傳上傳檔案的網址',
   shareNotGithub: 'gist 不在 github.com 上，分享頁只能顯示 github.com 的 gist',
   shareBadFiles: '要附上的檔案清單格式不對',
+  shareBadPages: '要分享的專案子頁格式不對',
   shareFileProblem: {
     missing: '找不到這個檔案（或它是資料夾）',
     outside: '它不在這個對話的資料夾裡（或在 .git 裡）',
@@ -3134,6 +3135,7 @@ const en: ServerMessages = {
   shareNoFileUrl: 'GitHub returned no address for the uploaded files',
   shareNotGithub: 'the gist is not on github.com, the only place a shared page can show gists from',
   shareBadFiles: 'The list of files to include is not valid',
+  shareBadPages: 'The list of project pages to share is not valid',
   shareFileProblem: {
     missing: 'it is not there (or it is a folder)',
     outside: "it is outside this chat's folders (or in .git)",
