@@ -12481,3 +12481,137 @@ def Laws.auto_adjustment_item_never_permits_goal_or_brief(mode, automatic, initi
       {==}
     case Proj.ReviewAuto{} True{} False{}:
       {==}
+
+def Laws.memory_ui_add_text_preserves_search(add, search, t):
+  match add search:
+    case Feat.MemUiAddDraft{_, _, _} Feat.MemUiSearchState{_, _, _}:
+      {==}
+
+def Laws.memory_ui_add_scope_preserves_search(add, search, sc):
+  match add search:
+    case Feat.MemUiAddDraft{_, _, _} Feat.MemUiSearchState{_, _, _}:
+      {==}
+
+def Laws.memory_ui_add_kind_preserves_search(add, search, k):
+  match add search:
+    case Feat.MemUiAddDraft{_, _, _} Feat.MemUiSearchState{_, _, _}:
+      {==}
+
+def Laws.memory_ui_clear_add_preserves_search(add, search):
+  match add search:
+    case Feat.MemUiAddDraft{_, _, _} Feat.MemUiSearchState{_, _, _}:
+      {==}
+
+def Laws.memory_ui_search_query_preserves_add(add, search, q):
+  match add search:
+    case Feat.MemUiAddDraft{_, _, _} Feat.MemUiSearchState{_, _, _}:
+      {==}
+
+def Laws.memory_ui_search_scope_preserves_add(add, search, sc):
+  match add search:
+    case Feat.MemUiAddDraft{_, _, _} Feat.MemUiSearchState{_, _, _}:
+      {==}
+
+def Laws.memory_ui_search_kind_preserves_add(add, search, k):
+  match add search:
+    case Feat.MemUiAddDraft{_, _, _} Feat.MemUiSearchState{_, _, _}:
+      {==}
+
+def Laws.memory_ui_reset_search_preserves_add(add, search):
+  match add search:
+    case Feat.MemUiAddDraft{_, _, _} Feat.MemUiSearchState{_, _, _}:
+      {==}
+
+def Laws.memory_ui_reset_search_clears_all_filters(add, search):
+  match add search:
+    case Feat.MemUiAddDraft{_, _, _} Feat.MemUiSearchState{_, _, _}:
+      {==}
+
+def Laws.memory_ui_scope_all_matches_every_scope(sc):
+  match sc:
+    case Feat.MemUiEverywhere{}:
+      {==}
+    case Feat.MemUiFolderA{}:
+      {==}
+    case Feat.MemUiFolderB{}:
+      {==}
+    case Feat.MemUiGroupA{}:
+      {==}
+
+def Laws.memory_ui_kind_all_matches_every_kind(k):
+  match k:
+    case Feat.MemUiKindNone{}:
+      {==}
+    case Feat.MemUiKindFact{}:
+      {==}
+    case Feat.MemUiKindPref{}:
+      {==}
+    case Feat.MemUiKindDec{}:
+      {==}
+    case Feat.MemUiKindTemp{}:
+      {==}
+
+def Laws.memory_ui_everywhere_filter_excludes_folder():
+  {==}
+
+def Laws.memory_ui_everywhere_filter_excludes_group():
+  {==}
+
+def Laws.memory_ui_text_mismatch_excludes_note(ns, nsc, nk, tab, sf, kf):
+  {==}
+
+def Laws.memory_ui_empty_kind_empty_when_unfiltered():
+  {==}
+
+def Laws.memory_ui_empty_kind_no_match_on_query(sf, kf):
+  {==}
+
+def Laws.memory_ui_empty_kind_no_match_on_scope_filter(kf):
+  {==}
+
+def Laws.memory_ui_empty_kind_no_match_on_kind_filter(sf):
+  match sf:
+    case Feat.MemFilterScopeAll{}:
+      {==}
+    case Feat.MemFilterScopeEverywhere{}:
+      {==}
+    case Feat.MemFilterScopeFolderA{}:
+      {==}
+    case Feat.MemFilterScopeFolderB{}:
+      {==}
+    case Feat.MemFilterScopeGroupA{}:
+      {==}
+
+def Laws.memory_ui_clear_add_postcondition(at, asc, ak, search):
+  match search:
+    case Feat.MemUiSearchState{_, _, _}:
+      {==}
+
+def Laws.memory_ui_state_mismatch_active_pending(nsc, nk, sf, kf, text_ok):
+  match text_ok:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.memory_ui_state_mismatch_active_archived(nsc, nk, sf, kf, text_ok):
+  match text_ok:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.memory_ui_folder_a_filter_excludes_everywhere():
+  {==}
+
+def Laws.memory_ui_folder_a_filter_excludes_folder_b():
+  {==}
+
+def Laws.memory_ui_folder_a_filter_excludes_group():
+  {==}
+
+def Laws.memory_ui_kind_none_excludes_fact():
+  {==}
+
+def Laws.memory_ui_kind_fact_excludes_none():
+  {==}

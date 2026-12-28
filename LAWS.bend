@@ -9333,3 +9333,133 @@ law auto_adjustment_item_never_permits_goal_or_brief:
     Proj.auto_apply_item_permitted(mode, automatic, initial, Proj.AdjGoal{}, purpose_by_user),
     Proj.auto_apply_item_permitted(mode, automatic, initial, Proj.AdjBrief{}, purpose_by_user)
   ) == False{} : Bool}
+
+# --- Long-term memory Settings UI: strict Add-a-note vs Search/browse isolation and scope/kind filtering ---
+
+law memory_ui_add_text_preserves_search:
+  for add: Feat.MemoryUiAddDraft
+  for search: Feat.MemoryUiSearchState
+  for t: Bool
+  {Feat.memory_ui_panel_search(Feat.memory_ui_reduce(Feat.MemUiPanelState{add, search}, Feat.MemActSetAddText{t})) == search : Feat.MemoryUiSearchState}
+
+law memory_ui_add_scope_preserves_search:
+  for add: Feat.MemoryUiAddDraft
+  for search: Feat.MemoryUiSearchState
+  for sc: Feat.MemoryUiNoteScope
+  {Feat.memory_ui_panel_search(Feat.memory_ui_reduce(Feat.MemUiPanelState{add, search}, Feat.MemActSetAddScope{sc})) == search : Feat.MemoryUiSearchState}
+
+law memory_ui_add_kind_preserves_search:
+  for add: Feat.MemoryUiAddDraft
+  for search: Feat.MemoryUiSearchState
+  for k: Feat.MemoryUiNoteKind
+  {Feat.memory_ui_panel_search(Feat.memory_ui_reduce(Feat.MemUiPanelState{add, search}, Feat.MemActSetAddKind{k})) == search : Feat.MemoryUiSearchState}
+
+law memory_ui_clear_add_preserves_search:
+  for add: Feat.MemoryUiAddDraft
+  for search: Feat.MemoryUiSearchState
+  {Feat.memory_ui_panel_search(Feat.memory_ui_reduce(Feat.MemUiPanelState{add, search}, Feat.MemActClearAddSubmit{})) == search : Feat.MemoryUiSearchState}
+
+law memory_ui_search_query_preserves_add:
+  for add: Feat.MemoryUiAddDraft
+  for search: Feat.MemoryUiSearchState
+  for q: Bool
+  {Feat.memory_ui_panel_add(Feat.memory_ui_reduce(Feat.MemUiPanelState{add, search}, Feat.MemActSetSearchQuery{q})) == add : Feat.MemoryUiAddDraft}
+
+law memory_ui_search_scope_preserves_add:
+  for add: Feat.MemoryUiAddDraft
+  for search: Feat.MemoryUiSearchState
+  for sc: Feat.MemoryUiScopeFilter
+  {Feat.memory_ui_panel_add(Feat.memory_ui_reduce(Feat.MemUiPanelState{add, search}, Feat.MemActSetSearchScope{sc})) == add : Feat.MemoryUiAddDraft}
+
+law memory_ui_search_kind_preserves_add:
+  for add: Feat.MemoryUiAddDraft
+  for search: Feat.MemoryUiSearchState
+  for k: Feat.MemoryUiKindFilter
+  {Feat.memory_ui_panel_add(Feat.memory_ui_reduce(Feat.MemUiPanelState{add, search}, Feat.MemActSetSearchKind{k})) == add : Feat.MemoryUiAddDraft}
+
+law memory_ui_reset_search_preserves_add:
+  for add: Feat.MemoryUiAddDraft
+  for search: Feat.MemoryUiSearchState
+  {Feat.memory_ui_panel_add(Feat.memory_ui_reduce(Feat.MemUiPanelState{add, search}, Feat.MemActResetSearch{})) == add : Feat.MemoryUiAddDraft}
+
+law memory_ui_reset_search_clears_all_filters:
+  for add: Feat.MemoryUiAddDraft
+  for search: Feat.MemoryUiSearchState
+  {Feat.memory_ui_panel_search(Feat.memory_ui_reduce(Feat.MemUiPanelState{add, search}, Feat.MemActResetSearch{})) == Feat.MemUiSearchState{False{}, Feat.MemFilterScopeAll{}, Feat.MemFilterKindAll{}} : Feat.MemoryUiSearchState}
+
+law memory_ui_scope_all_matches_every_scope:
+  for sc: Feat.MemoryUiNoteScope
+  {Feat.memory_ui_matches_scope(sc, Feat.MemFilterScopeAll{}) == True{} : Bool}
+
+law memory_ui_kind_all_matches_every_kind:
+  for k: Feat.MemoryUiNoteKind
+  {Feat.memory_ui_matches_kind(k, Feat.MemFilterKindAll{}) == True{} : Bool}
+
+law memory_ui_everywhere_filter_excludes_folder:
+  {Feat.memory_ui_matches_scope(Feat.MemUiFolderA{}, Feat.MemFilterScopeEverywhere{}) == False{} : Bool}
+
+law memory_ui_everywhere_filter_excludes_group:
+  {Feat.memory_ui_matches_scope(Feat.MemUiGroupA{}, Feat.MemFilterScopeEverywhere{}) == False{} : Bool}
+
+law memory_ui_text_mismatch_excludes_note:
+  for ns: Feat.MemoryUiNoteState
+  for nsc: Feat.MemoryUiNoteScope
+  for nk: Feat.MemoryUiNoteKind
+  for tab: Feat.MemoryUiNoteState
+  for sf: Feat.MemoryUiScopeFilter
+  for kf: Feat.MemoryUiKindFilter
+  {Feat.memory_ui_note_matches(ns, nsc, nk, tab, sf, kf, False{}) == False{} : Bool}
+
+law memory_ui_empty_kind_empty_when_unfiltered:
+  {Feat.memory_ui_empty_kind(False{}, Feat.MemFilterScopeAll{}, Feat.MemFilterKindAll{}) == Feat.MemUiEmptyState{} : Feat.MemoryUiEmptyKind}
+
+law memory_ui_empty_kind_no_match_on_query:
+  for sf: Feat.MemoryUiScopeFilter
+  for kf: Feat.MemoryUiKindFilter
+  {Feat.memory_ui_empty_kind(True{}, sf, kf) == Feat.MemUiNoMatch{} : Feat.MemoryUiEmptyKind}
+
+law memory_ui_empty_kind_no_match_on_scope_filter:
+  for kf: Feat.MemoryUiKindFilter
+  {Feat.memory_ui_empty_kind(False{}, Feat.MemFilterScopeEverywhere{}, kf) == Feat.MemUiNoMatch{} : Feat.MemoryUiEmptyKind}
+
+law memory_ui_empty_kind_no_match_on_kind_filter:
+  for sf: Feat.MemoryUiScopeFilter
+  {Feat.memory_ui_empty_kind(False{}, sf, Feat.MemFilterKindFact{}) == Feat.MemUiNoMatch{} : Feat.MemoryUiEmptyKind}
+
+law memory_ui_clear_add_postcondition:
+  for at: Bool
+  for asc: Feat.MemoryUiNoteScope
+  for ak: Feat.MemoryUiNoteKind
+  for search: Feat.MemoryUiSearchState
+  {Feat.memory_ui_panel_add(Feat.memory_ui_reduce(Feat.MemUiPanelState{Feat.MemUiAddDraft{at, asc, ak}, search}, Feat.MemActClearAddSubmit{})) == Feat.MemUiAddDraft{False{}, asc, Feat.MemUiKindNone{}} : Feat.MemoryUiAddDraft}
+
+law memory_ui_state_mismatch_active_pending:
+  for nsc: Feat.MemoryUiNoteScope
+  for nk: Feat.MemoryUiNoteKind
+  for sf: Feat.MemoryUiScopeFilter
+  for kf: Feat.MemoryUiKindFilter
+  for text_ok: Bool
+  {Feat.memory_ui_note_matches(Feat.MemUiActive{}, nsc, nk, Feat.MemUiPending{}, sf, kf, text_ok) == False{} : Bool}
+
+law memory_ui_state_mismatch_active_archived:
+  for nsc: Feat.MemoryUiNoteScope
+  for nk: Feat.MemoryUiNoteKind
+  for sf: Feat.MemoryUiScopeFilter
+  for kf: Feat.MemoryUiKindFilter
+  for text_ok: Bool
+  {Feat.memory_ui_note_matches(Feat.MemUiActive{}, nsc, nk, Feat.MemUiArchived{}, sf, kf, text_ok) == False{} : Bool}
+
+law memory_ui_folder_a_filter_excludes_everywhere:
+  {Feat.memory_ui_matches_scope(Feat.MemUiEverywhere{}, Feat.MemFilterScopeFolderA{}) == False{} : Bool}
+
+law memory_ui_folder_a_filter_excludes_folder_b:
+  {Feat.memory_ui_matches_scope(Feat.MemUiFolderB{}, Feat.MemFilterScopeFolderA{}) == False{} : Bool}
+
+law memory_ui_folder_a_filter_excludes_group:
+  {Feat.memory_ui_matches_scope(Feat.MemUiGroupA{}, Feat.MemFilterScopeFolderA{}) == False{} : Bool}
+
+law memory_ui_kind_none_excludes_fact:
+  {Feat.memory_ui_matches_kind(Feat.MemUiKindFact{}, Feat.MemFilterKindNone{}) == False{} : Bool}
+
+law memory_ui_kind_fact_excludes_none:
+  {Feat.memory_ui_matches_kind(Feat.MemUiKindNone{}, Feat.MemFilterKindFact{}) == False{} : Bool}

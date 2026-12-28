@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useId, useReducer, useRef, useState } from 'react';
 import {
   MEMORY_KINDS,
   MEMORY_LIMITS,
@@ -12,20 +12,36 @@ import {
 } from '../../shared/types';
 import { api } from '../api';
 import { useI18n } from '../i18n';
-import { authorText, firstFilter, folderOptions, memoryCounts, memoryManaged, replacedBy, shownNotes, tidyStatus } from '../memory';
+import {
+  authorText,
+  firstFilter,
+  folderOptions,
+  groupOptions,
+  hasActiveSearchFilters,
+  INITIAL_MEMORY_PANEL_STATE,
+  memoryCounts,
+  memoryEmptyKind,
+  memoryManaged,
+  memoryPanelReducer,
+  replacedBy,
+  shownNotes,
+  tidyStatus,
+  type MemoryKindFilter,
+  type MemoryScopeFilter,
+} from '../memory';
 import { changes, draftWith } from '../leadCard';
-import { PinIcon } from './icons';
+import { PinIcon, SearchIcon } from './icons';
 import { Loading } from './Loading';
 
 /** How often the view is read again while the lead agent tidies the notes. */
 const TIDY_POLL_MS = 3000;
 
 /**
- * Settings → Members → Lead member → Long-term memory: its switches, the lead agent's tidying, and every note, by
- * state, to keep, change, pin, set aside, restore or delete. On by default; turned off with no notes kept, only
- * its explanation and the switch that turns it on again (`memoryManaged()`). Its switches are the lead card's
- * draft (`settingsDraft`, saved by the card's one Save, which hands back the view it saved as `saved`); its notes and
- * tidying act at once.
+ * Settings → Members → Lead member → Long-term memory: its switches, the lead agent's tidying, an isolated
+ * Add-a-note card, and a visually separated Search & browse section with state tabs, text search, and
+ * scope/kind filters. On by default; turned off with no notes kept, only its explanation and the switch
+ * that turns it on again (`memoryManaged()`). Its switches are the lead card's draft (`settingsDraft`, saved
+ * by the card's one Save, which hands back the view it saved as `saved`); its notes and tidying act at once.
  */
 export function LongTermMemorySection({
   settingsDraft,
@@ -38,14 +54,15 @@ export function LongTermMemorySection({
 }) {
   const { t, lang } = useI18n();
   const m = t.longTerm;
+  const settingsHeadingId = useId();
+  const addHeadingId = useId();
+  const browseHeadingId = useId();
+  const searchInputRef = useRef<HTMLInputElement>(null);
   const [view, setView] = useState<MemoryView>();
   const [folders, setFolders] = useState<string[]>([]);
   const [error, setError] = useState('');
   const [filter, setFilter] = useState<MemoryState>();
-  const [query, setQuery] = useState('');
-  const [draft, setDraft] = useState('');
-  const [draftCwd, setDraftCwd] = useState('');
-  const [draftKind, setDraftKind] = useState<MemoryKind | ''>('');
+  const [panel, dispatch] = useReducer(memoryPanelReducer, INITIAL_MEMORY_PANEL_STATE);
   const [preview, setPreview] = useState<MemoryTidyPreview>();
   const [busy, setBusy] = useState(false);
 
@@ -92,7 +109,9 @@ export function LongTermMemorySection({
 
   const counts = memoryCounts(view.notes);
   const state = filter ?? firstFilter(counts);
-  const notes = shownNotes(view.notes, state, query);
+  const notes = shownNotes(view.notes, state, panel.search);
+  const isFiltered = hasActiveSearchFilters(panel.search);
+  const emptyKind = memoryEmptyKind(panel.search);
   const when = (ms: number) => new Date(ms).toLocaleString(lang, { dateStyle: 'medium', timeStyle: 'short' });
   // As the user set them, saved or not; what acts at once (Tidy up now) follows what is saved.
   const settings = { ...view.settings, ...settingsDraft };
@@ -110,17 +129,29 @@ export function LongTermMemorySection({
   // Tidy up now acts on what is saved: not while a switch here waits for the card's Save.
   const unsaved = changes(settingsDraft);
   const options = folderOptions(view.notes, folders);
+  const groups = groupOptions(view.notes);
+  // Keep a selected folder/group visible in both Add-a-note and Search pickers even if its last note was deleted.
+  const addFolderOptions = panel.add.cwd && !options.includes(panel.add.cwd) ? [panel.add.cwd, ...options] : options;
+  const selectedFolder = panel.search.scope.startsWith('folder:') ? panel.search.scope.slice('folder:'.length) : undefined;
+  const searchFolderOptions = selectedFolder && !options.includes(selectedFolder) ? [selectedFolder, ...options] : options;
+  const selectedGroup = panel.search.scope.startsWith('group:') ? panel.search.scope.slice('group:'.length) : undefined;
+  const searchGroupOptions = selectedGroup && !groups.includes(selectedGroup) ? [selectedGroup, ...groups] : groups;
 
   return (
     <div className="long-term-memory">
       <p className="muted small">{m.hint}</p>
       {view.purgedSinceView ? <p className="warn-line small">{m.purgedNotice(view.purgedSinceView)}</p> : null}
-      <label className="check-row">
-        <input type="checkbox" checked={settings.enabled} disabled={busy} onChange={(e) => setting({ enabled: e.target.checked })} />
-        <span>{m.enabled}</span>
-      </label>
-      {managed && (
-        <>
+      <section className="memory-settings-section" aria-labelledby={managed ? settingsHeadingId : undefined}>
+        {managed && (
+          <h4 id={settingsHeadingId} className="memory-section-title">
+            {m.settingsTitle}
+          </h4>
+        )}
+        <label key="memory-enabled-toggle" className="check-row">
+          <input type="checkbox" checked={settings.enabled} disabled={busy} onChange={(e) => setting({ enabled: e.target.checked })} />
+          <span>{m.enabled}</span>
+        </label>
+        {managed && (
           <fieldset className="memory-options" disabled={!settings.enabled || busy}>
             <label className="check-row">
               <input type="checkbox" checked={settings.review} onChange={(e) => setting({ review: e.target.checked })} />
@@ -281,32 +312,44 @@ export function LongTermMemorySection({
               </div>
             </details>
           </fieldset>
-
-          <div className="memory-add">
+        )}
+      </section>
+      {managed && (
+        <>
+          <section className="memory-add" aria-labelledby={addHeadingId}>
+            <div className="memory-panel-head">
+              <h4 id={addHeadingId} className="memory-section-title">
+                {m.addTitle}
+              </h4>
+              <span className="muted small">{m.addScopeHint}</span>
+            </div>
             <textarea
               className="memory-note-input"
               rows={2}
-              value={draft}
+              value={panel.add.text}
               maxLength={MEMORY_LIMITS.noteChars}
               aria-label={m.add}
               placeholder={m.addPlaceholder}
-              onChange={(e) => setDraft(e.target.value)}
+              onChange={(e) => dispatch({ type: 'set-add-text', text: e.target.value })}
             />
-            <div className="button-row">
-              <label className="memory-scope">
-                <span className="small">{m.scope}</span>
-                <select value={draftCwd} onChange={(e) => setDraftCwd(e.target.value)}>
+            <div className="memory-add-controls">
+              <label className="memory-field">
+                <span className="memory-field-label">{m.scope}</span>
+                <select value={panel.add.cwd} onChange={(e) => dispatch({ type: 'set-add-cwd', cwd: e.target.value })}>
                   <option value="">{m.everywhere}</option>
-                  {options.map((f) => (
+                  {addFolderOptions.map((f) => (
                     <option key={f} value={f} title={f}>
                       {m.folder(f)}
                     </option>
                   ))}
                 </select>
               </label>
-              <label className="memory-scope">
-                <span className="small">{m.kindLabel}</span>
-                <select value={draftKind} onChange={(e) => setDraftKind(e.target.value as MemoryKind | '')}>
+              <label className="memory-field">
+                <span className="memory-field-label">{m.kindLabel}</span>
+                <select
+                  value={panel.add.kind}
+                  onChange={(e) => dispatch({ type: 'set-add-kind', kind: e.target.value as MemoryKind | '' })}
+                >
                   <option value="">{m.kindNone}</option>
                   {MEMORY_KINDS.map((k) => (
                     <option key={k} value={k}>
@@ -317,20 +360,19 @@ export function LongTermMemorySection({
               </label>
               <button
                 type="button"
-                className="primary"
-                disabled={busy || !draft.trim()}
+                className="primary memory-add-submit"
+                disabled={busy || !panel.add.text.trim()}
                 onClick={async () => {
                   if (
                     await run(() =>
                       api.addMemoryNote({
-                        text: draft,
-                        ...(draftCwd ? { cwd: draftCwd } : {}),
-                        ...(draftKind ? { kind: draftKind } : {}),
+                        text: panel.add.text,
+                        ...(panel.add.cwd ? { cwd: panel.add.cwd } : {}),
+                        ...(panel.add.kind ? { kind: panel.add.kind } : {}),
                       }),
                     )
                   ) {
-                    setDraft('');
-                    setDraftKind('');
+                    dispatch({ type: 'clear-add-after-submit' });
                     setFilter('active');
                   }
                 }}
@@ -338,45 +380,151 @@ export function LongTermMemorySection({
                 {m.add}
               </button>
             </div>
-          </div>
+          </section>
 
-          <div className="memory-list-head">
-            <div className="segmented" role="tablist" aria-label={m.title}>
-              {(['active', 'pending', 'archived'] as const).map((s) => (
-                <button
-                  key={s}
-                  type="button"
-                  role="tab"
-                  aria-selected={state === s}
-                  className={state === s ? 'on' : ''}
-                  onClick={() => setFilter(s)}
-                >
-                  {m.filters[s](counts[s])}
-                </button>
-              ))}
+          {error && <p className="error-line">{error}</p>}
+
+          <section className="memory-browse-section" aria-labelledby={browseHeadingId}>
+            <div className="memory-panel-head">
+              <h4 id={browseHeadingId} className="memory-section-title">
+                {m.browseTitle}
+              </h4>
+              <div className="memory-filter-status">
+                <span className="muted small" aria-live="polite">
+                  {isFiltered ? m.matchCount(notes.length, counts[state]) : ''}
+                </span>
+                {isFiltered && (
+                  <button
+                    type="button"
+                    className="ghost small-button memory-filter-reset"
+                    onClick={() => dispatch({ type: 'reset-search' })}
+                  >
+                    {m.resetFilters}
+                  </button>
+                )}
+              </div>
             </div>
-            <input
-              type="search"
-              className="memory-search"
-              value={query}
-              placeholder={m.search}
-              aria-label={m.search}
-              onChange={(e) => setQuery(e.target.value)}
-            />
-          </div>
+
+            <div className="memory-list-head">
+              <div className="segmented" role="tablist" aria-label={m.title}>
+                {(['active', 'pending', 'archived'] as const).map((s) => (
+                  <button
+                    key={s}
+                    type="button"
+                    role="tab"
+                    aria-selected={state === s}
+                    className={state === s ? 'on' : ''}
+                    onClick={() => setFilter(s)}
+                  >
+                    {m.filters[s](counts[s])}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="memory-search-panel" role="search" aria-label={m.search}>
+              <div
+                className="memory-search-box"
+                onClick={(e) => {
+                  if ((e.target as HTMLElement).closest('button')) return;
+                  searchInputRef.current?.focus();
+                }}
+              >
+                <SearchIcon size={16} />
+                <input
+                  ref={searchInputRef}
+                  type="search"
+                  className="memory-search"
+                  value={panel.search.query}
+                  placeholder={m.searchPlaceholder}
+                  aria-label={m.search}
+                  enterKeyHint="search"
+                  autoComplete="off"
+                  spellCheck={false}
+                  onChange={(e) => dispatch({ type: 'set-search-query', query: e.target.value })}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Escape' && !e.nativeEvent.isComposing && e.keyCode !== 229 && panel.search.query) {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      dispatch({ type: 'set-search-query', query: '' });
+                    }
+                  }}
+                />
+                {panel.search.query && (
+                  <button
+                    type="button"
+                    className="icon-button memory-search-clear"
+                    aria-label={m.clearSearch}
+                    title={m.clearSearch}
+                    onClick={() => {
+                      dispatch({ type: 'set-search-query', query: '' });
+                      searchInputRef.current?.focus();
+                    }}
+                  >
+                    ×
+                  </button>
+                )}
+              </div>
+
+              <div className="memory-filter-grid">
+                <label className="memory-field">
+                  <span className="memory-field-label">{m.filterScope}</span>
+                  <select
+                    value={panel.search.scope}
+                    onChange={(e) => dispatch({ type: 'set-search-scope', scope: e.target.value as MemoryScopeFilter })}
+                  >
+                    <option value="all">{m.allScopes}</option>
+                    <option value="everywhere">{m.everywhere}</option>
+                    {searchFolderOptions.map((f) => (
+                      <option key={f} value={`folder:${f}`} title={f}>
+                        {m.folder(f)}
+                      </option>
+                    ))}
+                    {searchGroupOptions.map((g) => (
+                      <option key={g} value={`group:${g}`} title={g}>
+                        {m.groupScope(g)}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label className="memory-field">
+                  <span className="memory-field-label">{m.filterKind}</span>
+                  <select
+                    value={panel.search.kind}
+                    onChange={(e) => dispatch({ type: 'set-search-kind', kind: e.target.value as MemoryKindFilter })}
+                  >
+                    <option value="all">{m.allKinds}</option>
+                    <option value="none">{m.kindNone}</option>
+                    {MEMORY_KINDS.map((k) => (
+                      <option key={k} value={k}>
+                        {m.kinds[k]}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              </div>
+            </div>
+
+            {notes.length ? (
+              <ul className="memory-list">
+                {notes.map((n) => (
+                  <NoteRow key={n.id} note={n} view={view} options={options} when={when} busy={busy} run={run} />
+                ))}
+              </ul>
+            ) : emptyKind === 'no-match' ? (
+              <div className="memory-empty-state">
+                <p className="muted small">{m.noMatch}</p>
+                <button type="button" className="ghost small-button memory-filter-reset" onClick={() => dispatch({ type: 'reset-search' })}>
+                  {m.resetFilters}
+                </button>
+              </div>
+            ) : (
+              <p className="muted small">{m.empty[state]}</p>
+            )}
+          </section>
         </>
       )}
-      {error && <p className="error-line">{error}</p>}
-      {managed &&
-        (notes.length ? (
-          <ul className="memory-list">
-            {notes.map((n) => (
-              <NoteRow key={n.id} note={n} view={view} options={options} when={when} busy={busy} run={run} />
-            ))}
-          </ul>
-        ) : (
-          <p className="muted small">{query.trim() ? m.noMatch : m.empty[state]}</p>
-        ))}
+      {!managed && error && <p className="error-line">{error}</p>}
     </div>
   );
 }
@@ -417,7 +565,7 @@ function NoteRow({
             aria-label={m.edit}
             onChange={(e) => setText(e.target.value)}
           />
-          <div className="button-row">
+          <div className="button-row memory-edit-controls">
             <label className="memory-scope">
               <span className="small">{m.scope}</span>
               <select value={cwd} onChange={(e) => setCwd(e.target.value)}>
