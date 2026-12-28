@@ -895,7 +895,13 @@ test.describe('projects', () => {
 
     // Its ⋯ makes it a plain group, after the board's own warning: under Groups then, its chat still in it.
     const menu = await rowMenu(page, launch);
-    await expect(menu.locator('.menu-pop-label')).toHaveText(['New task', 'Rename project', 'Make it a plain group', 'Delete project']);
+    await expect(menu.locator('.menu-pop-label')).toHaveText([
+      'New task',
+      'Share project',
+      'Rename project',
+      'Make it a plain group',
+      'Delete project',
+    ]);
     page.once('dialog', (d) => {
       expect(d.message()).toContain('cannot be undone');
       void d.accept();
@@ -940,6 +946,7 @@ test.describe('projects', () => {
       'For me to handle',
       'Tasks',
       'Project working state ledger',
+      'Linked projects & lead relay',
       'Board',
       'Project messages',
     ]);
@@ -990,6 +997,7 @@ test.describe('projects', () => {
       'The lead member’s plan',
       'Tasks',
       'Project working state ledger',
+      'Linked projects & lead relay',
       'Board',
       'Project messages',
     ]);
@@ -2439,7 +2447,15 @@ test.describe('projects', () => {
       const nav = page.getByRole('navigation', { name: '專案頁區段' });
       // The shortcuts in the order of the page's sections: the tasks before the board.
       await expect(nav.getByRole('button')).toHaveText(['總覽', '待處理', '任務', '看板', '訊息']);
-      await expect(page.locator('.task-board h2')).toHaveText(['專案進度', '待我處理', '任務', '專案工作狀態帳本', '看板', '專案訊息']);
+      await expect(page.locator('.task-board h2')).toHaveText([
+        '專案進度',
+        '待我處理',
+        '任務',
+        '專案工作狀態帳本',
+        '關聯專案與首席通訊',
+        '看板',
+        '專案訊息',
+      ]);
       for (const [label, heading] of [
         ['訊息', '專案訊息'],
         ['任務', '任務'],

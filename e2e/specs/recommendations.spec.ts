@@ -106,6 +106,24 @@ test.describe('recommended scenario tool kits in Settings', () => {
     await expect(section.locator('.kit-panel')).toContainText('Meshy 3D');
     await expect(section.locator('.kit-panel')).toContainText('Blender CLI');
 
+    // Check Manim Community and HyperFrames skills & CLIs across Marketing, Deep Research, and Product Design kits.
+    await kitSelect.selectOption('marketing-research');
+    await expect(section.locator('.kit-panel .kit-panel-stats')).toHaveText(/^0\/16 applied · \d+\/3 CLIs installed$/);
+    await expect(section.locator('.kit-panel')).toContainText('manim-math-animation');
+    await expect(section.locator('.kit-panel')).toContainText('hyperframes-video');
+    await expect(section.locator('.kit-panel')).toContainText('Manim Community CLI');
+    await expect(section.locator('.kit-panel')).toContainText('HyperFrames CLI');
+
+    await kitSelect.selectOption('deep-research');
+    await expect(section.locator('.kit-panel .kit-panel-stats')).toHaveText(/^0\/15 applied · \d+\/2 CLIs installed$/);
+    await expect(section.locator('.kit-panel')).toContainText('manim-math-animation');
+    await expect(section.locator('.kit-panel')).toContainText('Manim Community CLI');
+
+    await kitSelect.selectOption('product-design');
+    await expect(section.locator('.kit-panel .kit-panel-stats')).toHaveText(/^0\/16 applied · \d+\/2 CLIs installed$/);
+    await expect(section.locator('.kit-panel')).toContainText('hyperframes-video');
+    await expect(section.locator('.kit-panel')).toContainText('HyperFrames CLI');
+
     // Switch to Finance & Legal Review kit (four offline skills + Stripe + Notion + Drive + Mail + DuckDB/Pandoc CLIs).
     await kitSelect.selectOption('finance-legal');
     await expect(section.locator('.kit-panel')).toContainText('contract-redline');

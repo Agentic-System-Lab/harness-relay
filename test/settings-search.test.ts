@@ -348,6 +348,12 @@ describe('settings search: ranking', () => {
     expect(ids(searchSettings(entries.en, 'Microchip'))).toContain('apps#recommended-kit:hardware-design');
     expect(ids(searchSettings(entries.en, 'OWASP'))).toContain('apps#recommended-kit:cybersecurity');
     expect(ids(searchSettings(entries.en, 'Semgrep'))).toContain('apps#recommended-kit:cybersecurity');
+    expect(ids(searchSettings(entries.en, 'Manim'))).toContain('apps#recommended-kit:marketing-research');
+    expect(ids(searchSettings(entries.en, 'Manim'))).toContain('apps#recommended-kit:deep-research');
+    expect(ids(searchSettings(entries.en, 'HyperFrames'))).toContain('apps#recommended-kit:marketing-research');
+    expect(ids(searchSettings(entries.en, 'HyperFrames'))).toContain('apps#recommended-kit:product-design');
+    expect(ids(searchSettings(entries['zh-TW'], '數學動畫'))).toContain('apps#recommended-kit:deep-research');
+    expect(ids(searchSettings(entries['zh-TW'], '程式化影片'))).toContain('apps#recommended-kit:marketing-research');
     expect(ids(searchSettings(entries.en, 'Trivy'))).toContain('apps#recommended-kit:cybersecurity');
     expect(ids(searchSettings(entries.en, 'Socket'))).toContain('apps#recommended-kit:cybersecurity');
     expect(ids(searchSettings(entries.en, 'Promptfoo'))).toContain('apps#recommended-kit:cybersecurity');
