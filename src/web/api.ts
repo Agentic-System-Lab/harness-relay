@@ -7,6 +7,7 @@ import type {
   MemoryTidyPreview,
   MemoryTidyRunRecord,
   PinnedItemRef,
+  PreviewStartProgress,
   ProjectLedgerEntry,
   PublishedApp,
   PublishPlan,
@@ -16,6 +17,7 @@ import type {
   SaveRecommendedCommandRequest,
   SaveRecommendedCommandResult,
 } from '../shared/types';
+import { parsePreviewStartEvent, sseMessages } from './appPreview';
 import type { DraftApp, DraftAppAvailability } from '../shared/apps';
 import { AUTH_KEY_HEADER, SIGNED_OUT } from '../shared/auth';
 import { CWD_MISSING, DEFAULT_ACCOUNT, GIT_MISSING, STOP_HELD } from '../shared/types';
@@ -1383,8 +1385,52 @@ export const api = {
   /** A single-use address that opens a running preview's page in a tab of its own. */
   appPreviewTab: (id: string, session: string) =>
     request<{ url: string }>('POST', `${filesBase(id)}/preview/${encodeURIComponent(session)}/tab`, {}),
-  startAppPreview: (id: string, target: AppPreviewRequest, signal: AbortSignal) =>
-    request<AppPreviewSession>('POST', `${filesBase(id)}/preview`, target, signal),
+  startAppPreview: async (
+    id: string,
+    target: AppPreviewRequest,
+    signal: AbortSignal,
+    onProgress?: (progress: PreviewStartProgress) => void,
+  ): Promise<AppPreviewSession> => {
+    if (!onProgress) return request<AppPreviewSession>('POST', `${filesBase(id)}/preview`, target, signal);
+    const res = await fetch(`${filesBase(id)}/preview`, {
+      method: 'POST',
+      headers: { ...headers(true, readKey()), Accept: 'text/event-stream, application/json' },
+      body: JSON.stringify(target),
+      signal,
+    });
+    if (!res.ok) {
+      const err = (await res.json().catch(() => ({}))) as { error?: string; code?: string };
+      throw new ApiError(err.error ?? `${res.status} ${res.statusText}`, res.status, err.code);
+    }
+    const contentType = res.headers.get('content-type')?.toLowerCase() ?? '';
+    if (!contentType.includes('text/event-stream') || !res.body) {
+      return (await res.json()) as AppPreviewSession;
+    }
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = '';
+    let session: AppPreviewSession | undefined;
+    try {
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (value) buffer += decoder.decode(value, { stream: !done });
+        const { messages, rest } = sseMessages(buffer);
+        buffer = rest;
+        for (const msg of messages) {
+          const event = parsePreviewStartEvent(msg);
+          if (!event) continue;
+          if (event.type === 'progress') onProgress(event);
+          else if (event.type === 'ready') session = event.session;
+          else if (event.type === 'error') throw new ApiError(event.message, event.status, event.code);
+        }
+        if (done) break;
+      }
+    } finally {
+      reader.releaseLock();
+    }
+    if (!session) throw new ApiError('Preview stream ended unexpectedly.', 502);
+    return session;
+  },
   /**
    * A container preview's terminal, as the server streams it (SSE). Read with fetch, not EventSource,
    * so that the key goes in its header like every other request's.

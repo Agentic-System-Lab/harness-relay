@@ -10001,3 +10001,95 @@ law sidebar_first_item_never_steps_up:
 law sidebar_last_item_never_steps_down:
   for has_prev: Bool
   {Feat.sidebar_can_step_move(has_prev, False{}, Feat.StepDown{}) == False{} : Bool}
+
+# --- App preview blank-screen prevention, clean snapshots & secret-name boundary ----
+
+law preview_secret_withholds_dirs:
+  for strict: Bool
+  for ext: Sec.PreviewTokenExtKind
+  for bare: Bool
+  for auth: Bool
+  {Sec.preview_secret_file_allowed(True{}, False{}, strict, ext, bare, auth) == False{} : Bool}
+
+law preview_secret_withholds_strict_secrets:
+  for is_f: Bool
+  for ext: Sec.PreviewTokenExtKind
+  for bare: Bool
+  for auth: Bool
+  {Sec.preview_secret_file_allowed(True{}, is_f, True{}, ext, bare, auth) == False{} : Bool}
+
+law preview_secret_withholds_data_token_files:
+  for is_f: Bool
+  for strict: Bool
+  for bare: Bool
+  for auth: Bool
+  {Sec.preview_secret_file_allowed(True{}, is_f, strict, Sec.TokenExtOther{}, bare, auth) == False{} : Bool}
+
+law preview_secret_withholds_auth_qualified_code_tokens:
+  for bare: Bool
+  {Sec.preview_secret_file_allowed(True{}, True{}, False{}, Sec.TokenExtCode{}, bare, True{}) == False{} : Bool}
+
+law preview_secret_withholds_bare_code_token:
+  for auth: Bool
+  {Sec.preview_secret_file_allowed(True{}, True{}, False{}, Sec.TokenExtCode{}, True{}, auth) == False{} : Bool}
+
+law preview_secret_allows_style_tokens:
+  for bare: Bool
+  for auth: Bool
+  {Sec.preview_secret_file_allowed(True{}, True{}, False{}, Sec.TokenExtStyle{}, bare, auth) == True{} : Bool}
+
+law preview_secret_allows_non_auth_code_tokens:
+  {Sec.preview_secret_file_allowed(True{}, True{}, False{}, Sec.TokenExtCode{}, False{}, False{}) == True{} : Bool}
+
+law preview_dist_excluded_in_npm_build:
+  {Sec.preview_excludes_dist_dir(Sec.PVModeBuild{}, True{}, True{}) == True{} : Bool}
+
+law preview_dist_excluded_in_npm_server:
+  {Sec.preview_excludes_dist_dir(Sec.PVModeServer{}, True{}, True{}) == True{} : Bool}
+
+law preview_dist_kept_in_static:
+  for is_d: Bool
+  for has_m: Bool
+  {Sec.preview_excludes_dist_dir(Sec.PVModeStatic{}, is_d, has_m) == False{} : Bool}
+
+law preview_dist_kept_in_container:
+  for is_d: Bool
+  for has_m: Bool
+  {Sec.preview_excludes_dist_dir(Sec.PVModeContainer{}, is_d, has_m) == False{} : Bool}
+
+law preview_dist_kept_without_sibling_manifest:
+  for mode: Sec.PreviewVerifyMode
+  for is_d: Bool
+  {Sec.preview_excludes_dist_dir(mode, is_d, False{}) == False{} : Bool}
+
+law preview_server_builds_when_build_script_exists:
+  {Sec.preview_server_runs_build(Sec.PVModeServer{}, True{}) == True{} : Bool}
+
+law preview_server_skips_build_without_build_script:
+  {Sec.preview_server_runs_build(Sec.PVModeServer{}, False{}) == False{} : Bool}
+
+law preview_build_mode_always_builds:
+  for has_b: Bool
+  {Sec.preview_server_runs_build(Sec.PVModeBuild{}, has_b) == True{} : Bool}
+
+law preview_error_page_never_wraps_ok_responses:
+  for nav: Bool
+  for html: Bool
+  for vis: Bool
+  {Sec.preview_error_page_needed(False{}, nav, html, vis) == False{} : Bool}
+
+law preview_error_page_never_wraps_api_requests:
+  for err: Bool
+  for html: Bool
+  for vis: Bool
+  {Sec.preview_error_page_needed(err, False{}, html, vis) == False{} : Bool}
+
+law preview_error_page_wraps_empty_or_non_html_doc_errors:
+  for vis: Bool
+  {Sec.preview_error_page_needed(True{}, True{}, False{}, vis) == True{} : Bool}
+
+law preview_error_page_wraps_blank_html_doc_errors:
+  {Sec.preview_error_page_needed(True{}, True{}, True{}, False{}) == True{} : Bool}
+
+law preview_error_page_preserves_visible_html_doc_errors:
+  {Sec.preview_error_page_needed(True{}, True{}, True{}, True{}) == False{} : Bool}

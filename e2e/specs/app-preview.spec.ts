@@ -1550,3 +1550,61 @@ test('Point & ask supports voice input (Escape cancels recording without exiting
     await page.unrouteAll({ behavior: 'ignoreErrors' });
   }
 });
+
+test('App preview streams live startup progress bar without overflow at 320px and loads tokens.css', async ({ page, relay }) => {
+  const dir = join(relay.workDir, 'progress-preview');
+  mkdirSync(join(dir, 'styles'), { recursive: true });
+  writeFileSync(join(dir, 'styles', 'tokens.css'), ':root { --brand: #1d4ed8; } body { color: var(--brand); }');
+  writeFileSync(
+    join(dir, 'index.html'),
+    '<!doctype html><link rel="stylesheet" href="styles/tokens.css"><main id="ok">Tokens loaded</main>',
+  );
+
+  await page.setViewportSize({ width: 320, height: 640 });
+  await openTeamChat(page, relay, [{ name: 'Claude', provider: 'claude' }]);
+
+  // Intercept POST /preview once to hold the SSE startup stream long enough to assert the live progress bar and stage text.
+  let releaseStream!: () => void;
+  const held = new Promise<void>((r) => (releaseStream = r));
+  let intercepted = false;
+  await page.route('**/api/conversations/*/preview', async (route) => {
+    if (route.request().method() !== 'POST' || intercepted) return route.continue();
+    intercepted = true;
+    const realRes = await route.fetch({ headers: { ...route.request().headers(), accept: 'application/json' } });
+    const session = (await realRes.json()) as Record<string, unknown>;
+    const body = [
+      `data: ${JSON.stringify({ type: 'progress', stage: 'packages', step: 'prepare', done: 12, total: 24 })}\n\n`,
+      `data: ${JSON.stringify({ type: 'progress', stage: 'build', step: 'build' })}\n\n`,
+    ].join('');
+    await held;
+    await route.fulfill({
+      status: 200,
+      headers: { 'content-type': 'text/event-stream; charset=utf-8', 'cache-control': 'no-store' },
+      body: body + `data: ${JSON.stringify({ type: 'ready', session })}\n\n`,
+    });
+  });
+
+  try {
+    await chooseChatAction(page, 'Files');
+    const files = page.getByRole('dialog', { name: 'Files' });
+    await files.getByRole('button', { name: 'progress-preview', exact: true }).click();
+    await files.getByRole('button', { name: 'Preview this folder' }).click();
+
+    const previewPanel = page.getByLabel('App preview', { exact: true });
+    await expect(previewPanel.locator('.preview-progress')).toBeVisible();
+    await expect(previewPanel.locator('.preview-progress')).toHaveAttribute('role', 'progressbar');
+    // No horizontal overflow at 320px while showing the step rail and progress bar.
+    const overflow320 = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+    expect(overflow320).toBeLessThanOrEqual(1);
+
+    releaseStream();
+    const frame = previewPanel.frameLocator('iframe');
+    await expect(frame.locator('#ok')).toHaveText('Tokens loaded');
+    // Verify styles/tokens.css was NOT stripped by secret filtering.
+    const color = await frame.locator('#ok').evaluate((el) => getComputedStyle(el).color);
+    expect(color).toBe('rgb(29, 78, 216)');
+  } finally {
+    releaseStream();
+    await page.unrouteAll({ behavior: 'ignoreErrors' });
+  }
+});

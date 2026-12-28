@@ -630,3 +630,72 @@ def preview_forward_decision(under_active_cap: Bool, under_queue_cap: Bool) -> P
       ForwardQueue{}
     case False{} False{}:
       ForwardReject{}
+
+# Preview snapshot secret-name filter (`isPreviewSecretName()`, src/server/previewFiles.ts).
+# Returns True when a file/directory entry is ALLOWED into a preview snapshot (not withheld as secret):
+# - Non-secret names are always allowed.
+# - Directories, strict secrets (dotfiles, keys/certs, SSH keys, secret/credential/password/api-key/private-key),
+#   and non-code/non-style extensions (e.g. token.json, api-token.txt) are always withheld.
+# - Stylesheets matching only `token` (e.g. tokens.css) and source code modules matching only `token`
+#   without an auth qualifier or bare singular `token.<ext>` (e.g. tokens.ts, inlineTokens.ts) are allowed.
+type PreviewTokenExtKind is Data:
+  TokenExtStyle{}
+  TokenExtCode{}
+  TokenExtOther{}
+
+def preview_secret_file_allowed(
+  looks_secret: Bool,
+  is_file: Bool,
+  strict_secret: Bool,
+  ext_kind: PreviewTokenExtKind,
+  bare_token: Bool,
+  has_auth_qualifier: Bool
+) -> Bool:
+  match looks_secret is_file strict_secret ext_kind bare_token has_auth_qualifier:
+    case False{} _ _ _ _ _:
+      True{}
+    case True{} True{} False{} TokenExtStyle{} _ _:
+      True{}
+    case True{} True{} False{} TokenExtCode{} False{} False{}:
+      True{}
+    case _ _ _ _ _ _:
+      False{}
+
+# Exclusion of host-generated `dist/` folders from npm preview snapshots (`isExcludedNpmBuildDir()`, src/server/previewFiles.ts).
+# Only npm modes (`build`/`server`) exclude a `dist` directory next to `package.json`, preventing stale local
+# build artifacts from masking broken builds in `preview_verify`, while keeping static/container modes intact.
+def preview_excludes_dist_dir(mode: PreviewVerifyMode, is_dist_name: Bool, has_sibling_manifest: Bool) -> Bool:
+  match mode is_dist_name has_sibling_manifest:
+    case PVModeBuild{} True{} True{}:
+      True{}
+    case PVModeServer{} True{} True{}:
+      True{}
+    case _ _ _:
+      False{}
+
+# Whether the npm preview runtime runs `npm run build` before serving (`startPreviewRuntime()`, src/server/previewRuntime.ts).
+# `build` mode always builds; `server` mode builds whenever `package.json` defines a `build` script.
+def preview_server_runs_build(mode: PreviewVerifyMode, has_build_script: Bool) -> Bool:
+  match mode has_build_script:
+    case PVModeBuild{} _:
+      True{}
+    case PVModeServer{} True{}:
+      True{}
+    case _ _:
+      False{}
+
+# Diagnostic error-page fallback for failed document navigations (`shouldRenderPreviewErrorPage()`, src/server/appPreviews.ts).
+# Prevents silent blank iframes on empty/non-HTML 4xx/5xx document responses while never altering API responses or healthy pages.
+def preview_error_page_needed(
+  is_error_status: Bool,
+  is_doc_nav: Bool,
+  is_html: Bool,
+  has_visible_body: Bool
+) -> Bool:
+  match is_error_status is_doc_nav is_html has_visible_body:
+    case True{} True{} False{} _:
+      True{}
+    case True{} True{} True{} False{}:
+      True{}
+    case _ _ _ _:
+      False{}

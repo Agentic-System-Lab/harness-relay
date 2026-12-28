@@ -4,8 +4,11 @@ import { dirname, join } from 'node:path';
 import { afterAll, describe, expect, it, vi } from 'vitest';
 import { withholdFile } from '../src/server/db';
 import {
+  isExcludedNpmBuildDir,
   isPreviewAsset,
+  isPreviewSecretName,
   pageReferences,
+  parseByteRange,
   previewFileResponse,
   previewPrivatePath,
   previewSnapshot,
@@ -436,5 +439,148 @@ describe('public preview files', () => {
       expect(get(path).status, path).toBe(404);
     }
     expect(get('/page.html', 'POST').status).toBe(405);
+  });
+
+  it('supports RFC 9110 byte Range requests (206 Partial Content, 416, and Accept-Ranges) for media seeking', async () => {
+    const clip = Buffer.from('0123456789abcdef');
+    const mediaFiles = new Map([
+      ['clip.mp4', clip],
+      ['empty.mp4', Buffer.alloc(0)],
+    ]);
+    const full = previewFileResponse(mediaFiles, new Request('http://preview.invalid/clip.mp4'));
+    expect(full.status).toBe(200);
+    expect(full.headers.get('Accept-Ranges')).toBe('bytes');
+    expect(full.headers.get('Content-Length')).toBe('16');
+    expect(await full.text()).toBe('0123456789abcdef');
+
+    const slice = previewFileResponse(mediaFiles, new Request('http://preview.invalid/clip.mp4', { headers: { Range: 'bytes=4-9' } }));
+    expect(slice.status).toBe(206);
+    expect(slice.headers.get('Accept-Ranges')).toBe('bytes');
+    expect(slice.headers.get('Content-Range')).toBe('bytes 4-9/16');
+    expect(slice.headers.get('Content-Length')).toBe('6');
+    expect(await slice.text()).toBe('456789');
+
+    const openEnded = previewFileResponse(mediaFiles, new Request('http://preview.invalid/clip.mp4', { headers: { Range: 'bytes=12-' } }));
+    expect(openEnded.status).toBe(206);
+    expect(openEnded.headers.get('Content-Range')).toBe('bytes 12-15/16');
+    expect(await openEnded.text()).toBe('cdef');
+
+    const suffix = previewFileResponse(mediaFiles, new Request('http://preview.invalid/clip.mp4', { headers: { Range: 'bytes=-4' } }));
+    expect(suffix.status).toBe(206);
+    expect(suffix.headers.get('Content-Range')).toBe('bytes 12-15/16');
+    expect(await suffix.text()).toBe('cdef');
+
+    const headRange = previewFileResponse(
+      mediaFiles,
+      new Request('http://preview.invalid/clip.mp4', { method: 'HEAD', headers: { Range: 'bytes=0-3' } }),
+    );
+    expect(headRange.status).toBe(206);
+    expect(headRange.headers.get('Content-Range')).toBe('bytes 0-3/16');
+    expect(headRange.headers.get('Content-Length')).toBe('4');
+    expect(await headRange.text()).toBe('');
+
+    const bad = previewFileResponse(mediaFiles, new Request('http://preview.invalid/clip.mp4', { headers: { Range: 'bytes=99-120' } }));
+    expect(bad.status).toBe(416);
+    expect(bad.headers.get('Content-Range')).toBe('bytes */16');
+
+    const emptyRange = previewFileResponse(
+      mediaFiles,
+      new Request('http://preview.invalid/empty.mp4', { headers: { Range: 'bytes=0-0' } }),
+    );
+    expect(emptyRange.status).toBe(416);
+    expect(emptyRange.headers.get('Content-Range')).toBe('bytes */0');
+
+    // Multi-range or invalid range headers fall back to 200 full body cleanly.
+    expect(parseByteRange('bytes=0-1, 4-5', 16)).toBe('ignore');
+    expect(parseByteRange('items=0-3', 16)).toBe('ignore');
+    expect(parseByteRange('bytes=-0', 16)).toBe('unsatisfiable');
+    const multi = previewFileResponse(mediaFiles, new Request('http://preview.invalid/clip.mp4', { headers: { Range: 'bytes=0-1, 4-5' } }));
+    expect(multi.status).toBe(200);
+    expect(await multi.text()).toBe('0123456789abcdef');
+  });
+});
+
+describe('preview snapshot clean-build and token-filename boundaries', () => {
+  it('allows design-token stylesheets and non-auth tokenizer source files while withholding real token/secret files', async () => {
+    for (const allowed of [
+      'tokens.css',
+      'design-tokens.scss',
+      'tokens.ts',
+      'inlineTokens.ts',
+      'inlineTokens.test.ts',
+      'tokenizer.ts',
+      'validTokens.ts',
+      'syntaxTokens.tsx',
+    ]) {
+      expect(isPreviewSecretName(allowed, true), allowed).toBe(false);
+    }
+    for (const withheld of [
+      'token.json',
+      'tokens.json',
+      'api-token.txt',
+      'token.ts',
+      'authToken.ts',
+      'api_token.js',
+      'idToken.ts',
+      'githubToken.mjs',
+      'refresh_token.py',
+      'secretTokens.ts',
+      '.token',
+      'credentials.json',
+      'app.pem',
+    ]) {
+      expect(isPreviewSecretName(withheld, true), withheld).toBe(true);
+    }
+    // Directories matching token/secret remain withheld.
+    expect(isPreviewSecretName('tokens', false)).toBe(true);
+    expect(isPreviewSecretName('secrets', false)).toBe(true);
+
+    for (const name of [
+      'package.json',
+      'src/styles/tokens.css',
+      'src/theme/tokens.ts',
+      'src/lib/inlineTokens.ts',
+      'src/authToken.ts',
+      'token.json',
+      'tokens/oauth.json',
+    ]) {
+      put('design-app/' + name);
+    }
+    const snap = await previewSnapshot(root, 'design-app', 'server');
+    expect([...snap.keys()].sort()).toEqual(['package.json', 'src/lib/inlineTokens.ts', 'src/styles/tokens.css', 'src/theme/tokens.ts']);
+  });
+
+  it('excludes host dist/ build outputs in npm build/server snapshots while preserving static, container, and nested src/dist/', async () => {
+    expect(isExcludedNpmBuildDir('build', 'dist', true)).toBe(true);
+    expect(isExcludedNpmBuildDir('server', 'dist', true)).toBe(true);
+    expect(isExcludedNpmBuildDir('static', 'dist', true)).toBe(false);
+    expect(isExcludedNpmBuildDir('container', 'dist', true)).toBe(false);
+    expect(isExcludedNpmBuildDir('server', 'dist', false)).toBe(false);
+    expect(isExcludedNpmBuildDir('server', 'src', true)).toBe(false);
+
+    for (const name of [
+      'package.json',
+      'index.html',
+      'dist/index.html',
+      'dist/stale.js',
+      'src/dist/helper.ts',
+      'apps/web/package.json',
+      'apps/web/dist/index.html',
+      'apps/web/src/main.ts',
+    ]) {
+      put('dist-app/' + name);
+    }
+    for (const mode of ['build', 'server'] as const) {
+      const snap = await previewSnapshot(root, 'dist-app', mode);
+      expect(snap.has('dist/index.html'), mode).toBe(false);
+      expect(snap.has('apps/web/dist/index.html'), mode).toBe(false);
+      expect(snap.has('src/dist/helper.ts'), mode).toBe(true);
+      expect(snap.has('apps/web/src/main.ts'), mode).toBe(true);
+    }
+    // Static and container modes still retain dist/ when previewing built folders or Dockerfiles.
+    const staticSnap = await previewSnapshot(root, 'dist-app', 'static');
+    expect(staticSnap.has('dist/index.html')).toBe(true);
+    const containerSnap = await previewSnapshot(root, 'dist-app', 'container');
+    expect(containerSnap.has('dist/index.html')).toBe(true);
   });
 });

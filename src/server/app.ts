@@ -5460,7 +5460,70 @@ export function createApp({
     const browser = sessions.get(c.req.raw);
     const live = browser && auth ? () => auth.hasSession(browser) : undefined;
     c.header('cache-control', 'no-store');
-    return c.json(await previews.start(ownerId, target, address, parent.origin, c.req.raw.signal, live, alive, browser));
+    const wantsStream = c.req.header('accept')?.toLowerCase().includes('text/event-stream') ?? false;
+    if (!wantsStream) {
+      return c.json(await previews.start(ownerId, target, address, parent.origin, c.req.raw.signal, live, alive, browser));
+    }
+    return streamSSE(c, async (stream) => {
+      const ctrl = new AbortController();
+      const abort = () => ctrl.abort();
+      c.req.raw.signal.addEventListener('abort', abort, { once: true });
+      stream.onAbort(abort);
+      const unsubRevoke = watchSessionRevoke(c, abort);
+      const queue: string[] = [];
+      let done = false;
+      let wake: (() => void) | undefined;
+      const push = (payload: unknown) => {
+        queue.push(JSON.stringify(payload));
+        wake?.();
+      };
+      const running = previews
+        .start(ownerId, target, address, parent.origin, ctrl.signal, live, alive, browser, (progress) => {
+          push({ type: 'progress', ...progress });
+        })
+        .then(
+          (session) => {
+            push({ type: 'ready', session });
+          },
+          (err: unknown) => {
+            if (ctrl.signal.aborted) return;
+            const status = err instanceof HttpError ? err.status : 500;
+            const message = err instanceof Error ? err.message : t().previewFailed;
+            const code = err instanceof HttpError ? err.code : undefined;
+            push({ type: 'error', status, message, ...(code ? { code } : {}) });
+          },
+        )
+        .finally(() => {
+          done = true;
+          wake?.();
+        });
+      let ping = Date.now();
+      try {
+        while (!stream.aborted && !ctrl.signal.aborted) {
+          while (queue.length && !stream.aborted && !ctrl.signal.aborted) {
+            await stream.writeSSE({ data: queue.shift()! });
+          }
+          if (done || stream.aborted || ctrl.signal.aborted) break;
+          await new Promise<void>((resolve) => {
+            const timer = setTimeout(resolve, 15_000);
+            wake = () => {
+              clearTimeout(timer);
+              resolve();
+            };
+          });
+          wake = undefined;
+          if (!done && !stream.aborted && !ctrl.signal.aborted && Date.now() - ping >= 15_000) {
+            ping = Date.now();
+            await stream.writeSSE({ event: 'ping', data: '' });
+          }
+        }
+      } finally {
+        if (!done) ctrl.abort();
+        unsubRevoke();
+        c.req.raw.signal.removeEventListener('abort', abort);
+        await running.catch(() => {});
+      }
+    });
   });
   // A container preview's terminal: what it shows, as SSE, for the browser that started it.
   const PREVIEW_STREAM_QUEUE = 2 * 1024 * 1024;

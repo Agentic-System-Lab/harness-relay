@@ -20,10 +20,129 @@ const pageTooLarge = () => new HttpError(413, t().previewPageLimit);
 
 // Reject Windows devices, alternate data streams, short-name aliases and trimmed names on every host.
 // Names from both the browser and directory entries will also be used inside a Linux container.
-function safeName(name: string): boolean {
+const STRICT_SECRET_NAMES = [
+  /\.(pem|key|p12|pfx|jks|keystore|gpg|asc|ovpn|kdbx)$/i,
+  /^id_(rsa|dsa|ecdsa|ed25519)/i,
+  /secret|credential|passw(or)?d|api[-_]?key|private[-_]?key/i,
+];
+const STYLE_TOKEN_EXTS = new Set(['.css', '.scss', '.sass', '.less']);
+const CODE_TOKEN_EXTS = new Set([
+  '.ts',
+  '.tsx',
+  '.mts',
+  '.cts',
+  '.js',
+  '.jsx',
+  '.mjs',
+  '.cjs',
+  '.vue',
+  '.svelte',
+  '.astro',
+  '.py',
+  '.go',
+  '.rs',
+  '.rb',
+  '.java',
+  '.kt',
+  '.c',
+  '.h',
+  '.cpp',
+]);
+const AUTH_TOKEN_QUALIFIERS = new Set([
+  'auth',
+  'access',
+  'refresh',
+  'bearer',
+  'oauth',
+  'api',
+  'session',
+  'jwt',
+  'pat',
+  'bot',
+  'github',
+  'gitlab',
+  'npm',
+  'slack',
+  'discord',
+  'openai',
+  'anthropic',
+  'google',
+  'aws',
+  'azure',
+  'gcp',
+  'client',
+  'service',
+  'user',
+  'admin',
+  'login',
+  'csrf',
+  'xsrf',
+  'signing',
+  'verify',
+  'invite',
+  'reset',
+  'recovery',
+  'enroll',
+  'device',
+  'id',
+  'cred',
+  'creds',
+  'key',
+  'keys',
+  'pass',
+  'vault',
+  'store',
+  'cache',
+  'cfg',
+  'conf',
+  'config',
+  'env',
+  'prod',
+  'live',
+]);
+
+/**
+ * Whether `name` looks like a secret file that must be withheld from preview snapshots.
+ * Mirrors `preview_secret_file_allowed` in `bend/security.bend`:
+ * - Dotfiles, keys/certs, SSH keys, and secret/credential/password/api-key/private-key names are ALWAYS withheld.
+ * - Directories always follow `looksSecret()` strictly.
+ * - Regular stylesheet/source files whose only trigger is the word `token` (e.g. `tokens.css`, `tokens.ts`,
+ *   `inlineTokens.ts`, `tokenizer.ts`) are allowed unless they are a bare `token.<ext>` or carry an auth qualifier.
+ */
+export function isPreviewSecretName(name: string, isFile = false): boolean {
+  if (!looksSecret(name)) return false;
+  if (!isFile || name.startsWith('.') || STRICT_SECRET_NAMES.some((re) => re.test(name))) return true;
+  const ext = extname(name).toLowerCase();
+  if (STYLE_TOKEN_EXTS.has(ext)) return false;
+  if (!CODE_TOKEN_EXTS.has(ext)) return true;
+  const stem = name.slice(0, name.length - ext.length);
+  const words = stem
+    .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
+    .replace(/([A-Z]+)([A-Z][a-z])/g, '$1 $2')
+    .toLowerCase()
+    .split(/[^a-z0-9]+/)
+    .filter(Boolean);
+  if (words.length === 1 && words[0] === 'token') return true;
+  return words.some((w) => AUTH_TOKEN_QUALIFIERS.has(w));
+}
+
+/**
+ * Whether a directory inside an npm preview snapshot (`build` or `server` mode) is a generated build output
+ * folder (`dist` next to `package.json`) that must be excluded so containers build cleanly from source and
+ * never pass `preview_verify` on stale host artifacts. Mirrors `preview_excludes_dist_dir` in `bend/security.bend`.
+ */
+export function isExcludedNpmBuildDir(
+  mode: 'static' | 'build' | 'server' | 'container',
+  dirName: string,
+  hasSiblingManifest: boolean,
+): boolean {
+  return (mode === 'build' || mode === 'server') && dirName === 'dist' && hasSiblingManifest;
+}
+
+function safeName(name: string, isFile = false): boolean {
   return (
     !!name &&
-    !looksSecret(name) &&
+    !isPreviewSecretName(name, isFile) &&
     !/[\\/:*?"<>|\x00-\x1f\x7f]/.test(name) &&
     !/[ .]$|~\d/i.test(name) &&
     !/^(?:con|prn|aux|nul|com[1-9¹²³]|lpt[1-9¹²³])(?:\.|$)/i.test(name) &&
@@ -58,7 +177,7 @@ function pageMedia(file: string): string | undefined {
 const privateSource = /^(?:src|server|backend|api|test|tests|config|db|database|migrations|private|coverage)$/i;
 function publicType(path: string): string | undefined {
   const names = path.split('/');
-  if (!names.every(safeName) || names.slice(0, -1).some((n) => privateSource.test(n))) return;
+  if (!names.every((n, i) => safeName(n, i === names.length - 1)) || names.slice(0, -1).some((n) => privateSource.test(n))) return;
   const file = names.at(-1)!;
   if (/(?:^|[.-])(?:config|server|backend|test|spec)(?:[.-]|$)/i.test(file)) return;
   return PUBLIC_TYPES.get(extname(file).toLowerCase()) ?? pageMedia(file);
@@ -270,7 +389,7 @@ export function resolvePageReference(from: string, ref: string): string | undefi
 /** Only folders that may be copied into a preview may be inspected during project detection. */
 export function previewFolderParts(folder: string): string[] {
   const parts = !folder || folder === '.' ? [] : folder.split('/');
-  if (!parts.every(safeName) || parts.length > limits.depth) throw missing();
+  if (!parts.every((part) => safeName(part, false)) || parts.length > limits.depth) throw missing();
   return parts;
 }
 
@@ -342,14 +461,24 @@ export async function previewSnapshot(
         total += Buffer.byteLength(item.name);
         if (++items > limits.items || total > limits.totalBytes) throw tooLarge();
         const container = mode === 'container';
-        const dotfile = container && item.isFile() && CONTAINER_DOTFILES.has(item.name);
-        if ((!safeName(item.name) && !dotfile) || item.isSymbolicLink()) continue;
+        const isFile = item.isFile();
+        const dotfile = container && isFile && CONTAINER_DOTFILES.has(item.name);
+        if ((!safeName(item.name, isFile) && !dotfile) || item.isSymbolicLink()) continue;
         const path = join(dir, item.name);
         const name = prefix + item.name;
         if (item.isDirectory()) {
+          if ((mode === 'build' || mode === 'server') && item.name === 'dist') {
+            const hasSiblingManifest =
+              level === 0 ||
+              (await lstat(join(dir, 'package.json')).then(
+                (s) => s.isFile(),
+                () => false,
+              ));
+            if (isExcludedNpmBuildDir(mode, item.name, hasSiblingManifest)) continue;
+          }
           if (container ? !CONTAINER_SKIPPED.test(item.name) : mode !== 'static' || !privateSource.test(item.name))
             await walk(path, name + '/', level + 1, selecting);
-        } else if (item.isFile() && (container || (mode === 'static' ? isPreviewAsset(name) : sourceFile(name)))) {
+        } else if (isFile && (container || (mode === 'static' ? isPreviewAsset(name) : sourceFile(name)))) {
           await readFile(path, name, await lstat(path, { bigint: true }));
         }
       }
@@ -492,7 +621,30 @@ export async function previewSnapshot(
   }
 }
 
-/** Only caller-supplied public paths, typed by Relay. No redirects or directory listing. */
+/** Parses a single RFC 9110 `bytes=` Range header for a resource of `size` bytes. */
+export function parseByteRange(header: string, size: number): { start: number; end: number } | 'unsatisfiable' | 'ignore' {
+  const trimmed = header.trim();
+  if (!/^bytes=/i.test(trimmed)) return 'ignore';
+  const spec = trimmed.slice(6).trim();
+  if (!spec || spec.includes(',')) return 'ignore';
+  const m = /^(\d*)-(\d*)$/.exec(spec);
+  if (!m) return 'ignore';
+  const [, rawStart = '', rawEnd = ''] = m;
+  if (!rawStart && !rawEnd) return 'ignore';
+  if (size <= 0) return 'unsatisfiable';
+  if (!rawStart) {
+    const suffix = Number(rawEnd);
+    if (!Number.isSafeInteger(suffix) || suffix <= 0) return 'unsatisfiable';
+    return { start: Math.max(0, size - suffix), end: size - 1 };
+  }
+  const start = Number(rawStart);
+  if (!Number.isSafeInteger(start) || start < 0 || start >= size) return 'unsatisfiable';
+  const end = rawEnd ? Math.min(size - 1, Number(rawEnd)) : size - 1;
+  if (!Number.isSafeInteger(end) || end < start) return 'unsatisfiable';
+  return { start, end };
+}
+
+/** Only caller-supplied public paths, typed by Relay. No redirects or directory listing. Supports HTTP byte ranges. */
 export function previewFileResponse(files: ReadonlyMap<string, Buffer>, request: Request, entry = 'index.html'): Response {
   if (request.method !== 'GET' && request.method !== 'HEAD') return new Response(null, { status: 405, headers: { Allow: 'GET, HEAD' } });
   const url = new URL(request.url);
@@ -501,7 +653,7 @@ export function previewFileResponse(files: ReadonlyMap<string, Buffer>, request:
     const names = url.pathname.slice(1).split('/').map(decodeURIComponent);
     const directory = !names.at(-1);
     if (directory) names.pop();
-    if (!names.every(safeName)) return new Response(null, { status: 404 });
+    if (!names.every((n, i) => safeName(n, !directory && i === names.length - 1))) return new Response(null, { status: 404 });
     path = names.length ? (directory ? [...names, 'index.html'] : names).join('/') : entry;
   } catch {
     return new Response(null, { status: 404 });
@@ -509,6 +661,47 @@ export function previewFileResponse(files: ReadonlyMap<string, Buffer>, request:
   const type = publicType(path);
   const data = type && files.get(path);
   if (!type || !data) return new Response(null, { status: 404 });
+  const baseHeaders = {
+    'Content-Type': type,
+    'Accept-Ranges': 'bytes',
+    'Cache-Control': 'no-store',
+    'X-Content-Type-Options': 'nosniff',
+  };
+  const rangeHeader = request.headers.get('range');
+  if (rangeHeader) {
+    const parsed = parseByteRange(rangeHeader, data.length);
+    if (parsed === 'unsatisfiable') {
+      return new Response(null, {
+        status: 416,
+        headers: {
+          'Content-Range': `bytes */${data.length}`,
+          'Accept-Ranges': 'bytes',
+          'Cache-Control': 'no-store',
+          'X-Content-Type-Options': 'nosniff',
+        },
+      });
+    }
+    if (parsed !== 'ignore') {
+      const slice = data.subarray(parsed.start, parsed.end + 1);
+      const body =
+        request.method === 'HEAD'
+          ? null
+          : new ReadableStream<Uint8Array>({
+              start(controller) {
+                controller.enqueue(slice);
+                controller.close();
+              },
+            });
+      return new Response(body, {
+        status: 206,
+        headers: {
+          ...baseHeaders,
+          'Content-Range': `bytes ${parsed.start}-${parsed.end}/${data.length}`,
+          'Content-Length': String(slice.length),
+        },
+      });
+    }
+  }
   // Assets are immutable. Stream the saved buffer to HTTP without copying it for each request.
   const body =
     request.method === 'HEAD'
@@ -521,10 +714,8 @@ export function previewFileResponse(files: ReadonlyMap<string, Buffer>, request:
         });
   return new Response(body, {
     headers: {
-      'Content-Type': type,
+      ...baseHeaders,
       'Content-Length': String(data.length),
-      'Cache-Control': 'no-store',
-      'X-Content-Type-Options': 'nosniff',
     },
   });
 }

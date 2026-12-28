@@ -93,6 +93,26 @@ describe('what each kind of preview publishes as on Render', () => {
       },
       databaseOptional: true,
     });
+    // When the server project also declares a build script, Render runs npm run build just as the preview did.
+    const builtServer = publishSpec({
+      mode: 'server',
+      entry: 'package.json',
+      files: files({ 'package.json': '{"scripts":{"build":"vite build","start":"vite preview"}}' }),
+    });
+    expect(builtServer.commands).toEqual({
+      build: 'npm ci --include=dev && npm run build',
+      start: 'npm start',
+    });
+    const builtWorkspaceServer = publishSpec({
+      mode: 'server',
+      entry: 'package.json',
+      workspace: 'apps/web',
+      files: files({ 'apps/web/package.json': '{"scripts":{"build":"vite build","start":"vite preview"}}' }),
+    });
+    expect(builtWorkspaceServer.commands).toEqual({
+      build: 'npm ci --include=dev --workspace=apps/web --include-workspace-root && npm run build --workspace=apps/web',
+      start: 'npm start --workspace=apps/web',
+    });
   });
 
   it("refuses a workspace folder Render's shell would read as more than a path", () => {

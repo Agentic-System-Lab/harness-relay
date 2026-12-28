@@ -4,7 +4,7 @@ import type { Duplex } from 'node:stream';
 import { HttpError } from './errors';
 import { t } from './i18n';
 import { join } from 'node:path';
-import { PUBLISH_CHANGED, type AppPreviewRequest, type GatewayTier } from '../shared/types';
+import { PUBLISH_CHANGED, type AppPreviewRequest, type GatewayTier, type PreviewStartProgress } from '../shared/types';
 import { IFRAME_REGION_CAPTURE_JS } from '../shared/ui';
 import { previewDigest, previewFileResponse, previewSnapshot } from './previewFiles';
 import type { PreviewForPublish } from './publish';
@@ -223,7 +223,7 @@ function headersFor(parent: string, address?: URL) {
   });
 }
 
-function bridge(parent: string): string {
+function bridge(parent: string, initialError?: string): string {
   return (
     '<script>(()=>{const relay=' +
     JSON.stringify(parent) +
@@ -246,6 +246,7 @@ function bridge(parent: string): string {
     'addEventListener("click",e=>{if(annotOn||Date.now()<suppressClick){e.preventDefault();e.stopPropagation()}},true);' +
     'let count=0;' +
     'const report=value=>{if(parent!==window&&count++<50)parent.postMessage({type:"relay-preview-error",message:String(value).slice(0,2048)},relay)};' +
+    (initialError ? 'report(' + JSON.stringify(initialError).replace(/<\/script/gi, '<\\/script') + ');' : '') +
     'const str=v=>typeof v==="string"?v:v&&typeof v.baseVal==="string"?v.baseVal:"";' +
     'const isProxyScript=(el,resolved)=>{' +
     'if(String(el.tagName||"").toLowerCase()!=="script")return false;' +
@@ -270,6 +271,38 @@ function bridge(parent: string): string {
     'addEventListener("unhandledrejection",e=>report(e.reason));' +
     'const original=console.error;console.error=(...args)=>{original.apply(console,args);report(args.join(" "))}})()</script>'
   );
+}
+
+/** Whether a preview request is a browser document navigation (iframe or top-level tab), never an API fetch/XHR. */
+export function isDocumentNavigation(request: Request): boolean {
+  if (request.method !== 'GET') return false;
+  const mode = request.headers.get('sec-fetch-mode')?.toLowerCase();
+  const dest = request.headers.get('sec-fetch-dest')?.toLowerCase();
+  if (mode === 'navigate' || dest === 'iframe' || dest === 'document') return true;
+  if (mode || dest) return false;
+  return Boolean(request.headers.get('accept')?.toLowerCase().includes('text/html'));
+}
+
+/**
+ * Whether an upstream HTTP error on a document navigation would otherwise render a silent blank screen
+ * (empty body or non-HTML error response) and must be wrapped in Relay's diagnostic error page.
+ * Mirrors `preview_error_page_needed` in `bend/security.bend`.
+ */
+export function shouldRenderPreviewErrorPage(
+  status: number,
+  isDocNav: boolean,
+  contentType: string | undefined,
+  bodyText: string,
+): boolean {
+  if (status < 400 || !isDocNav) return false;
+  const mime = contentType?.split(';')[0]?.trim().toLowerCase() ?? '';
+  if (mime !== 'text/html') return true;
+  const visible = bodyText
+    .replace(/<script\b[\s\S]*?<\/script>/gi, '')
+    .replace(/<style\b[\s\S]*?<\/style>/gi, '')
+    .replace(/<[^>]*>/g, '')
+    .trim();
+  return visible.length === 0;
 }
 
 /** Cap on buffered HTML responses for preview bridge injection (prevents OOM from huge upstream HTML). */
@@ -297,15 +330,21 @@ function hasCookieToken(cookieHeader: string | undefined, expected: string): boo
   return matched;
 }
 
-function errorPage(session: Session, status = 403, message = session.cookieMessage): Response {
+function errorPage(session: Session, status = 403, message = session.cookieMessage, detail?: string): Response {
   const headers = headersFor(session.parent, session.address);
   headers.set('content-type', 'text/html; charset=utf-8');
   const safeJson = (v: unknown) => JSON.stringify(v).replace(/<\/script/gi, '<\\/script');
+  const trimmedDetail = detail?.trim().slice(0, 1024);
+  const reported = trimmedDetail ? `${message}: ${trimmedDetail.replace(/[\r\n]+/g, ' ').slice(0, 300)}` : message;
   return new Response(
-    '<!doctype html><meta charset="utf-8"><p>' +
+    '<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">' +
+      '<style>:root{color-scheme:light dark}body{margin:0;padding:24px 20px;font:14px/1.6 system-ui,-apple-system,sans-serif;background:#fff;color:#111827}main{max-width:560px;overflow-wrap:anywhere}h1{margin:0 0 8px;font-size:16px;font-weight:600}pre{margin:12px 0 0;padding:12px;border-radius:8px;background:#f3f4f6;white-space:pre-wrap;overflow-wrap:anywhere;font:12px/1.5 ui-monospace,SFMono-Regular,monospace}@media(prefers-color-scheme:dark){body{background:#111827;color:#f3f4f6}pre{background:#1f2937}}</style>' +
+      '<main><h1>' +
       escapeHtml(message) +
-      '</p><script>if(parent!==window)parent.postMessage({type:"relay-preview-error",message:' +
-      safeJson(message) +
+      '</h1>' +
+      (trimmedDetail ? '<pre>' + escapeHtml(trimmedDetail) + '</pre>' : '') +
+      '</main><script>if(parent!==window)parent.postMessage({type:"relay-preview-error",message:' +
+      safeJson(reported) +
       '},' +
       safeJson(session.parent) +
       ')</script>',
@@ -334,6 +373,7 @@ export class AppPreviews {
     live?: () => boolean,
     exists?: () => boolean,
     browser?: string,
+    onProgress?: (progress: PreviewStartProgress) => void,
   ) {
     signal.throwIfAborted();
     const previous = [...this.sessions.values()].find((s) => s.conversation === conversation);
@@ -379,6 +419,7 @@ export class AppPreviews {
     if (signal.aborted) cancel();
     session.pending = (async () => {
       const lifetime = session.controller.signal;
+      onProgress?.({ stage: 'snapshot', step: 'prepare' });
       // A workspace member installs and runs from its workspace root's copy, lockfile included.
       const files = await previewSnapshot(
         target.root,
@@ -393,6 +434,7 @@ export class AppPreviews {
       lifetime.throwIfAborted();
       if (target.mode === 'static') {
         if (!files.has(target.entry)) throw new HttpError(404, t().previewTarget);
+        onProgress?.({ stage: 'start', step: 'start' });
         session.service = { request: async (req) => previewFileResponse(files, req, target.entry), stop: async () => {} };
       } else if (target.mode === 'container') {
         // It answers at once: the build and its services report through the terminal.
@@ -427,6 +469,7 @@ export class AppPreviews {
             executables: files.executables,
             mode: target.mode,
             ...(target.npmRoot !== undefined && { workspace: workspaceIn(target.npmRoot, target.folder) }),
+            ...(onProgress && { onProgress }),
             signal: lifetime,
             owner: this.owner,
           });
@@ -899,7 +942,10 @@ export class AppPreviews {
         init.duplex = 'half';
       }
       const res = await s.service.request(new Request(upstream, init));
-      if (res.status >= 500) pushConsoleError(s.consoleErrors, `HTTP ${res.status} on ${request.method} ${url.pathname}`);
+      const docNav = isDocumentNavigation(request);
+      if (res.status >= 500 || (res.status >= 400 && docNav)) {
+        pushConsoleError(s.consoleErrors, `HTTP ${res.status} on ${request.method} ${url.pathname}`);
+      }
       const safe = headersFor(s.parent, s.address);
       for (const name of ['content-type', 'content-range', 'accept-ranges', 'etag', 'last-modified']) {
         const value = res.headers.get(name);
@@ -914,13 +960,27 @@ export class AppPreviews {
         next.host = s.address.host;
         safe.set('location', next.href);
       }
+      const contentType = safe.get('content-type') ?? undefined;
+      const mime = contentType?.split(';')[0]?.trim().toLowerCase();
       let body: BodyInit | null = res.body;
       if (request.method === 'HEAD' || [204, 205, 304].includes(res.status)) body = null;
-      else if (safe.get('content-type')?.split(';')[0]?.trim().toLowerCase() === 'text/html') {
+      else if (mime === 'text/html') {
         const html = await readBoundedText(res, PREVIEW_HTML_MAX_BYTES);
+        const statusText = STATUS_CODES[res.status] ?? '';
+        const httpError =
+          res.status >= 400 && docNav ? `HTTP ${res.status}${statusText ? ' ' + statusText : ''} on ${url.pathname}` : undefined;
+        if (httpError && shouldRenderPreviewErrorPage(res.status, docNav, contentType, html)) {
+          return errorPage(s, res.status, httpError);
+        }
         safe.set('content-type', 'text/html; charset=utf-8');
         const doctype = html.match(/^\s*<!doctype\s+html\s*>/i)?.[0] ?? '';
-        body = doctype + bridge(s.parent) + html.slice(doctype.length);
+        body = doctype + bridge(s.parent, httpError) + html.slice(doctype.length);
+      } else if (res.status >= 400 && docNav) {
+        const statusText = STATUS_CODES[res.status] ?? '';
+        const summary = `HTTP ${res.status}${statusText ? ' ' + statusText : ''} on ${url.pathname}`;
+        const detail = isReadableContentType(contentType ?? '') ? await readBoundedText(res, 1024) : '';
+        if (!detail) void res.body?.cancel().catch(() => {});
+        return errorPage(s, res.status, summary, detail || undefined);
       }
       return new Response(body, { status: res.status, headers: safe });
     } catch {

@@ -13283,3 +13283,101 @@ def Laws.sidebar_last_item_never_steps_down(has_prev):
       {==}
     case True{}:
       {==}
+
+# --- App preview blank-screen prevention, clean snapshots & secret-name boundary ----
+
+def Laws.preview_secret_withholds_dirs(strict, ext, bare, auth):
+  match strict ext bare auth:
+    case _ _ _ _:
+      {==}
+
+def Laws.preview_secret_withholds_strict_secrets(is_f, ext, bare, auth):
+  match is_f ext bare auth:
+    case False{} _ _ _:
+      {==}
+    case True{} _ _ _:
+      {==}
+
+def Laws.preview_secret_withholds_data_token_files(is_f, strict, bare, auth):
+  match is_f strict bare auth:
+    case False{} _ _ _:
+      {==}
+    case True{} True{} _ _:
+      {==}
+    case True{} False{} _ _:
+      {==}
+
+def Laws.preview_secret_withholds_auth_qualified_code_tokens(bare):
+  match bare:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.preview_secret_withholds_bare_code_token(auth):
+  match auth:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.preview_secret_allows_style_tokens(bare, auth):
+  {==}
+
+def Laws.preview_secret_allows_non_auth_code_tokens():
+  {==}
+
+def Laws.preview_dist_excluded_in_npm_build():
+  {==}
+
+def Laws.preview_dist_excluded_in_npm_server():
+  {==}
+
+def Laws.preview_dist_kept_in_static(is_d, has_m):
+  {==}
+
+def Laws.preview_dist_kept_in_container(is_d, has_m):
+  {==}
+
+def Laws.preview_dist_kept_without_sibling_manifest(mode, is_d):
+  match mode is_d:
+    case Sec.PVModeStatic{} _:
+      {==}
+    case Sec.PVModeBuild{} False{}:
+      {==}
+    case Sec.PVModeBuild{} True{}:
+      {==}
+    case Sec.PVModeServer{} False{}:
+      {==}
+    case Sec.PVModeServer{} True{}:
+      {==}
+    case Sec.PVModeContainer{} _:
+      {==}
+
+def Laws.preview_server_builds_when_build_script_exists():
+  {==}
+
+def Laws.preview_server_skips_build_without_build_script():
+  {==}
+
+def Laws.preview_build_mode_always_builds(has_b):
+  {==}
+
+def Laws.preview_error_page_never_wraps_ok_responses(nav, html, vis):
+  {==}
+
+def Laws.preview_error_page_never_wraps_api_requests(err, html, vis):
+  match err:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.preview_error_page_wraps_empty_or_non_html_doc_errors(vis):
+  {==}
+
+def Laws.preview_error_page_wraps_blank_html_doc_errors():
+  {==}
+
+def Laws.preview_error_page_preserves_visible_html_doc_errors():
+  {==}

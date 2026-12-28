@@ -11,6 +11,7 @@ import {
   type FilePreview,
   type Permission,
   type PreviewDockerView,
+  type PreviewStartProgress,
 } from '../../shared/types';
 import { api, ApiError, type AttachmentUpload } from '../api';
 import {
@@ -28,6 +29,7 @@ import {
   previewFrameSelect,
   previewShowsEditTab,
   previewShowsProblemsBar,
+  previewStartPercent,
   previewStep,
   recordPreviewError,
   replyTouchesPreviewFolder,
@@ -133,6 +135,7 @@ export function AppPreview({
   const [notice, setNotice] = useState('');
   /** The start is asked for (the folder looked at, Docker ready): an npm project builds then. */
   const [launching, setLaunching] = useState(false);
+  const [startProgress, setStartProgress] = useState<PreviewStartProgress | undefined>(undefined);
   const [noRecipe, setNoRecipe] = useState(false);
   const [problems, setProblems] = useState<string[]>([]);
   const pending = useRef<AbortController | null>(null);
@@ -227,10 +230,12 @@ export function AppPreview({
     setNotice('');
     setNoRecipe(false);
     setLaunching(false);
+    setStartProgress(undefined);
     if (start) setNeedsRebuild(false);
-    /** The mode found, and whether the start was asked for: the step a failure happened at. */
+    /** The mode found, whether the start was asked for, and the latest server progress: the step a failure happened at. */
     let found: AppPreviewRequest['mode'] | undefined;
     let launched = false;
+    let latestProgress: PreviewStartProgress | undefined;
     try {
       let request: AppPreviewRequest | undefined;
       if (start) {
@@ -284,7 +289,11 @@ export function AppPreview({
         terminalOutput.current = '';
         launched = true;
         setLaunching(true);
-        const next = await api.startAppPreview(convId, request, operation.signal);
+        const next = await api.startAppPreview(convId, request, operation.signal, (progress) => {
+          if (operation.signal.aborted) return;
+          latestProgress = progress;
+          setStartProgress(progress);
+        });
         if (operation.signal.aborted || !safePreviewSession(next, location.origin)) {
           if (next.id) await api.stopAppPreview(convId, next.id);
           if (!operation.signal.aborted) throw new Error(p.invalid);
@@ -299,7 +308,17 @@ export function AppPreview({
         const message = (error as Error).message.slice(0, 4000);
         if (start) {
           setFailure(message);
-          setFailedAt(previewStep({ starting: true, launching: launched, mode: found, session: false, container: false, loaded: false }));
+          setFailedAt(
+            previewStep({
+              starting: true,
+              launching: launched,
+              mode: found,
+              progress: latestProgress,
+              session: false,
+              container: false,
+              loaded: false,
+            }),
+          );
         } else setNotice(message);
         setNoRecipe(error instanceof ApiError && error.code === PREVIEW_NO_RECIPE);
         setPhase('idle');
@@ -308,6 +327,7 @@ export function AppPreview({
       if (pending.current === operation) {
         pending.current = null;
         setLaunching(false);
+        setStartProgress(undefined);
       }
     }
   };
@@ -347,6 +367,7 @@ export function AppPreview({
     setFolder(target.folder);
     setEntry(target.request.entry);
     setMode(undefined);
+    setStartProgress(undefined);
     setDocker(undefined);
     setSetupOpen(false);
     setSession(undefined);
@@ -770,11 +791,21 @@ export function AppPreview({
           starting: phase === 'starting',
           launching,
           mode,
+          progress: startProgress,
           session: Boolean(session),
           container,
           terminal: term.phase,
           loaded,
         });
+  const progressPct = !session && step ? previewStartPercent(startProgress) : undefined;
+  const stageText =
+    !session && startProgress
+      ? startProgress.stage === 'packages' && startProgress.total
+        ? p.stages.packages(startProgress.done ?? 0, startProgress.total)
+        : startProgress.stage === 'packages'
+          ? p.stages.snapshot
+          : p.stages[startProgress.stage]
+      : undefined;
   const stillStepping = useAfter(step !== undefined, STILL_WORKING_MS);
   // A container's app once it runs (the steps say what comes before): its page to come, or how it ended.
   const status = container
@@ -789,7 +820,11 @@ export function AppPreview({
           : undefined
     : undefined;
   const statusText =
-    phase === 'stopping' ? p.stopping : phase === 'stopped' ? p.stopped : step ? p.stepNow[step] : !busy ? status : undefined;
+    phase === 'stopping'
+      ? p.stopping
+      : phase === 'stopped'
+        ? p.stopped
+        : (stageText ?? (step ? p.stepNow[step] : !busy ? status : undefined));
   /** The step it is at, or the one it failed at: shown as the steps' rail. */
   const railAt = step ?? (failure ? failedAt : undefined);
   // Its page shown and loaded: "The preview is open." for two seconds.
@@ -1034,6 +1069,18 @@ export function AppPreview({
               </li>
             ))}
           </ol>
+        )}
+        {step && (
+          <div
+            className={`preview-progress${progressPct === undefined ? ' indeterminate' : ''}`}
+            role="progressbar"
+            aria-label={p.progress}
+            aria-valuemin={0}
+            aria-valuemax={100}
+            aria-valuenow={progressPct}
+          >
+            <div className="preview-progress-fill" style={progressPct !== undefined ? { width: `${progressPct}%` } : undefined} />
+          </div>
         )}
         {statusText && (
           <p className="muted small app-preview-status" role="status">
