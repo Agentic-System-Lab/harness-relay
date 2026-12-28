@@ -49,8 +49,11 @@ function reopen(): Database {
   return db;
 }
 
+/** What a rewind to before schema 106 takes away: project share columns (`kind`, `group_id`, `tasks`) on `shares`. */
+const UNDO_SCHEMA_106 =
+  'ALTER TABLE shares DROP COLUMN tasks; ALTER TABLE shares DROP COLUMN group_id; ALTER TABLE shares DROP COLUMN kind;';
 /** What a rewind to before schema 105 takes away: multi-folder project extra roots column and updated trigger. */
-const UNDO_SCHEMA_105 = 'DROP TRIGGER IF EXISTS task_updated_group; ALTER TABLE conversation_groups DROP COLUMN task_extra_roots;';
+const UNDO_SCHEMA_105 = `${UNDO_SCHEMA_106} DROP TRIGGER IF EXISTS task_updated_group; ALTER TABLE conversation_groups DROP COLUMN task_extra_roots;`;
 /** What a rewind to before schema 104 takes away: ask & side follow-up restart-resume and recovery-notice columns. */
 const UNDO_SCHEMA_104 = `${UNDO_SCHEMA_105} ALTER TABLE side_follow_up_messages DROP COLUMN notices_json; ALTER TABLE side_follow_up_messages DROP COLUMN lang; ALTER TABLE side_follow_up_messages DROP COLUMN resumes; ALTER TABLE project_ask_messages DROP COLUMN notices_json; ALTER TABLE project_ask_messages DROP COLUMN lang; ALTER TABLE project_ask_messages DROP COLUMN resumes; ALTER TABLE workspace_ask_messages DROP COLUMN notices_json; ALTER TABLE workspace_ask_messages DROP COLUMN lang; ALTER TABLE workspace_ask_messages DROP COLUMN resumes;`;
 /** What a rewind to before schema 103 takes away: P2 Wave 5 memory kind/expires_at & background_jobs table. */
@@ -5186,7 +5189,7 @@ describe('Store schedules', () => {
     // 1. Pre-merge DB at schema 102 (migrations 98..103 present, main's migration 97 missing, 104..105 not yet run).
     db.exec(`${UNDO_SCHEMA_104} ALTER TABLE project_ask_messages DROP COLUMN attachments_json; PRAGMA user_version = 102;`);
     const repaired102 = reopen();
-    expect(Number((repaired102.prepare('PRAGMA user_version').get() as { user_version: number }).user_version)).toBe(105);
+    expect(Number((repaired102.prepare('PRAGMA user_version').get() as { user_version: number }).user_version)).toBe(106);
     const askCols = (repaired102.prepare("PRAGMA table_info('project_ask_messages')").all() as { name: string }[]).map((c) => c.name);
     expect(askCols).toContain('attachments_json');
     expect(askCols).toContain('resumes');
@@ -5197,7 +5200,7 @@ describe('Store schedules', () => {
     // 2. Intermediate pre-merge DB at schema 97 (only migration 98 applied, 97 & 99..105 missing).
     repaired102.exec(`${UNDO_SCHEMA_99} ALTER TABLE project_ask_messages DROP COLUMN attachments_json; PRAGMA user_version = 97;`);
     const repaired97 = reopen();
-    expect(Number((repaired97.prepare('PRAGMA user_version').get() as { user_version: number }).user_version)).toBe(105);
+    expect(Number((repaired97.prepare('PRAGMA user_version').get() as { user_version: number }).user_version)).toBe(106);
     const askCols2 = (repaired97.prepare("PRAGMA table_info('project_ask_messages')").all() as { name: string }[]).map((c) => c.name);
     expect(askCols2).toContain('attachments_json');
     expect(askCols2).toContain('notices_json');
@@ -5208,7 +5211,7 @@ describe('Store schedules', () => {
   it('migrates schema 103 to 104 adding resumes, lang, and notices_json columns to workspace_ask, project_ask, and side_follow_up messages', () => {
     db.exec(`${UNDO_SCHEMA_104} PRAGMA user_version = 103;`);
     const upgraded = reopen();
-    expect(Number((upgraded.prepare('PRAGMA user_version').get() as { user_version: number }).user_version)).toBe(105);
+    expect(Number((upgraded.prepare('PRAGMA user_version').get() as { user_version: number }).user_version)).toBe(106);
     for (const table of ['workspace_ask_messages', 'project_ask_messages', 'side_follow_up_messages']) {
       const cols = (upgraded.prepare(`PRAGMA table_info('${table}')`).all() as { name: string }[]).map((c) => c.name);
       expect(cols, table).toEqual(expect.arrayContaining(['resumes', 'lang', 'notices_json']));
@@ -5221,7 +5224,7 @@ describe('Store schedules', () => {
     store.setTaskGroup('g105', true, 'Ship multi-folder', Date.now(), { root: '/tmp/primary' });
     db.exec(`${UNDO_SCHEMA_105} PRAGMA user_version = 104;`);
     const upgraded = reopen();
-    expect(Number((upgraded.prepare('PRAGMA user_version').get() as { user_version: number }).user_version)).toBe(105);
+    expect(Number((upgraded.prepare('PRAGMA user_version').get() as { user_version: number }).user_version)).toBe(106);
     const cols = (upgraded.prepare("PRAGMA table_info('conversation_groups')").all() as { name: string }[]).map((c) => c.name);
     expect(cols).toContain('task_extra_roots');
     const storeAfter = new Store(upgraded);
@@ -5231,6 +5234,32 @@ describe('Store schedules', () => {
     expect(storeAfter.getGroup('g105')?.task?.extraRoots).toEqual(['/tmp/extra-a', '/tmp/extra-b']);
     const reloaded = new Store(reopen());
     expect(reloaded.getGroup('g105')?.task?.extraRoots).toEqual(['/tmp/extra-a', '/tmp/extra-b']);
+  });
+
+  it('migrates schema 105 to 106 adding project share columns (kind, group_id, tasks) to shares and persisting project shares across restarts', () => {
+    const store = new Store(db);
+    store.createGroup({ id: 'g106', name: 'ShareProjMig' });
+    store.setTaskGroup('g106', true, 'Share the project', Date.now());
+    db.exec(`${UNDO_SCHEMA_106} PRAGMA user_version = 105;`);
+    const upgraded = reopen();
+    expect(Number((upgraded.prepare('PRAGMA user_version').get() as { user_version: number }).user_version)).toBe(106);
+    const cols = (upgraded.prepare("PRAGMA table_info('shares')").all() as { name: string }[]).map((c) => c.name);
+    expect(cols).toEqual(expect.arrayContaining(['kind', 'group_id', 'tasks']));
+    const storeAfter = new Store(upgraded);
+    storeAfter.addShare({
+      id: 'a1b2c3d4e5f60718293a4b5c6d7e8f90',
+      kind: 'project',
+      conversationId: 'g106',
+      groupId: 'g106',
+      title: 'ShareProjMig',
+      url: 'https://share.harnessrelay.app/alice/a1b2c3d4e5f60718293a4b5c6d7e8f90',
+      gistUrl: 'https://gist.github.com/alice/a1b2c3d4e5f60718293a4b5c6d7e8f90',
+      createdAt: 1000,
+      tasks: 3,
+    });
+    const reloaded = new Store(reopen()).getShare('a1b2c3d4e5f60718293a4b5c6d7e8f90');
+    expect(reloaded).toMatchObject({ kind: 'project', groupId: 'g106', tasks: 3 });
+    expect(reloaded?.groupGone).toBeUndefined();
   });
 
   it('round-trips memory-recalled message parts and sanitizes malformed persisted entries', () => {

@@ -106,6 +106,7 @@ import {
   PencilIcon,
   PlusIcon,
   SearchIcon,
+  ShareIcon,
   SlidersIcon,
   SparkleIcon,
   TrashIcon,
@@ -117,6 +118,7 @@ import { ProjectSectionNav } from './ProjectSectionNav';
 import { PendingProjectMessages } from './PendingProjectMessages';
 import { ProjectAdjustments, ProjectAdjustmentToggle } from './ProjectAdjustments';
 import { ProjectFolderDialog, ProjectSettingsDrawer } from './TaskDialogs';
+import { ProjectShareDialog } from './ProjectShareDialog';
 import { ProjectBriefViewerDialog } from './ProjectBriefDialog';
 import { Loading } from './Loading';
 import { LogoSpinner } from './Logo';
@@ -145,6 +147,8 @@ interface Props {
   section?: ProjectSection;
   /** Opened from a project adjustment notification (#/task/<id>/adjustments): expand and jump to the panel. */
   adjustments?: true;
+  /** Opened from Sidebar's "Share project" menu (#/task/<id>/share): open ProjectShareDialog immediately. */
+  share?: true;
   /** Opened from an inbox `to-user` attention item (#/task/<id>/pending/<seq>): scroll to and highlight it. */
   pendingSeq?: number;
   /** Opened from an inbox `ledger-review` attention item (#/task/<id>/pending/ledger/<entryId>): scroll to and highlight it. */
@@ -402,7 +406,7 @@ function ProjectAutomations({ automations }: { automations: TaskAutomation[] }) 
   );
 }
 
-export function TaskBoard({ id, conversations, seen, section, adjustments, pendingSeq, pendingLedgerId, onChanged }: Props) {
+export function TaskBoard({ id, conversations, seen, section, adjustments, share, pendingSeq, pendingLedgerId, onChanged }: Props) {
   const { t, lang } = useI18n();
   const cardTime = useMemo(() => new Intl.DateTimeFormat(lang, { dateStyle: 'medium', timeStyle: 'short' }), [lang]);
   const k = t.taskGroup;
@@ -460,6 +464,11 @@ export function TaskBoard({ id, conversations, seen, section, adjustments, pendi
   }, []);
   const [viewingBriefId, setViewingBriefId] = useState<string | null>(null);
   const [settingRoot, setSettingRoot] = useState(false);
+  /** Share project dialog open (`#/task/<id>/share` or clicking Share in the header). */
+  const [sharing, setSharing] = useState(Boolean(share));
+  useEffect(() => {
+    if (share) setSharing(true);
+  }, [share]);
   const [addingCard, setAddingCard] = useState(false);
   const [reviewOpen, setReviewOpen] = useState(Boolean(adjustments));
   const [reviewJumpSeq, setReviewJumpSeq] = useState(() => (adjustments ? 1 : 0));
@@ -1103,6 +1112,17 @@ export function TaskBoard({ id, conversations, seen, section, adjustments, pendi
                   </button>
                 )}
                 <button
+                  type="button"
+                  className="ghost small-button task-share"
+                  onClick={() => setSharing(true)}
+                  aria-haspopup="dialog"
+                  aria-label={t.share.project.button}
+                  title={t.share.project.buttonTitle}
+                >
+                  <ShareIcon size={14} />
+                  <span className="task-band-btn-label">{t.share.project.button}</span>
+                </button>
+                <button
                   ref={bandAdjustButton}
                   type="button"
                   className="ghost small-button task-adjust"
@@ -1173,6 +1193,16 @@ export function TaskBoard({ id, conversations, seen, section, adjustments, pendi
                     <FolderIcon size={14} /> <span className="ellipsis">{k.files}</span>
                   </button>
                 )}
+                <button
+                  type="button"
+                  className="ghost small-button task-share"
+                  onClick={() => setSharing(true)}
+                  aria-haspopup="dialog"
+                  aria-label={t.share.project.button}
+                  title={t.share.project.buttonTitle}
+                >
+                  <ShareIcon size={14} /> <span className="ellipsis task-share-label">{t.share.project.button}</span>
+                </button>
                 {/* Its name, goal, default permission, how it starts and its task review, in a drawer as a chat's team settings. */}
                 <button
                   ref={adjustButton}
@@ -1362,6 +1392,17 @@ export function TaskBoard({ id, conversations, seen, section, adjustments, pendi
             </Deferred>
           )}
           {settingRoot && <ProjectFolderDialog groupId={id} onClose={() => setSettingRoot(false)} onDone={() => void load()} />}
+          {sharing && (
+            <ProjectShareDialog
+              board={board}
+              threads={threads}
+              ledger={ledger}
+              onClose={() => {
+                setSharing(false);
+                if (share) navigate({ page: 'task', id });
+              }}
+            />
+          )}
           {adjustingFor === id && (
             <ProjectSettingsDrawer
               board={board}

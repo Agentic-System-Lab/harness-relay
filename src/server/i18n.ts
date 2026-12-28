@@ -961,6 +961,7 @@ const zhTW = {
   shareNoFileUrl: 'GitHub 沒有回傳上傳檔案的網址',
   shareNotGithub: 'gist 不在 github.com 上，分享頁只能顯示 github.com 的 gist',
   shareBadFiles: '要附上的檔案清單格式不對',
+  shareBadPages: '要分享的專案子頁格式不對',
   shareFileProblem: {
     missing: '找不到這個檔案（或它是資料夾）',
     outside: '它不在這個對話的資料夾裡（或在 .git 裡）',
@@ -974,6 +975,8 @@ const zhTW = {
   shareFilesUndone: (detail: string) => `無法建立分享頁（${detail}），已經上傳的檔案也一併刪除了。請再試一次。`,
   shareFilesLeftover: (detail: string) =>
     `無法建立分享頁（${detail}），已經上傳的檔案也沒能刪除，還在 GitHub 上（一個只有檔案、沒有頁面的 secret gist）。請到「設定 → 進階 → 分享的對話」移除它。`,
+  sharePageLeftover: (detail: string) =>
+    `無法完成專案分享頁（${detail}），已建立的空白分享 gist 也沒能刪除，還在 GitHub 上。請到「設定 → 進階 → 分享的對話」移除它。`,
   shareFilesUnknown: (detail: string, token: string) =>
     `無法建立分享頁（${detail}），也無法確認附上的檔案是否已經上傳。如果 GitHub 上有說明含「${token}」的 gist，請用 gh gist list 找到並刪除它。`,
   reportShotsNone: '沒有要上傳的截圖。',
@@ -3134,6 +3137,7 @@ const en: ServerMessages = {
   shareNoFileUrl: 'GitHub returned no address for the uploaded files',
   shareNotGithub: 'the gist is not on github.com, the only place a shared page can show gists from',
   shareBadFiles: 'The list of files to include is not valid',
+  shareBadPages: 'The list of project pages to share is not valid',
   shareFileProblem: {
     missing: 'it is not there (or it is a folder)',
     outside: "it is outside this chat's folders (or in .git)",
@@ -3148,6 +3152,8 @@ const en: ServerMessages = {
     `Could not make the shared page (${detail}), so the files uploaded for it were deleted again. Try once more.`,
   shareFilesLeftover: (detail) =>
     `Could not make the shared page (${detail}), and could not delete the files uploaded for it either: they are still on GitHub, in a secret gist without the page. Remove it under Settings → Advanced → Shared conversations.`,
+  sharePageLeftover: (detail) =>
+    `Could not finish the shared project page (${detail}), and could not delete the unfinished secret gist on GitHub either. Remove it under Settings → Advanced → Shared conversations.`,
   shareFilesUnknown: (detail, token) =>
     `Could not make the shared page (${detail}), nor tell whether the files went up. If GitHub has a gist whose description holds "${token}", find it with gh gist list and delete it.`,
   reportShotsNone: 'No screenshots to upload.',

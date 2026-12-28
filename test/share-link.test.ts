@@ -114,6 +114,27 @@ describe('the share links’ address', () => {
     expect(toml).toMatch(/^main = "worker.ts"$/m);
   });
 
+  it('uses project wording for Open Graph tags and redirect page when <meta name="share-kind" content="project"> is set', async () => {
+    const projectHtml = shareDocument({
+      kind: 'project',
+      lang: 'zh-TW',
+      title: '發佈準備專案',
+      css: '.x{color:red}',
+      body: '<p>Project hub</p>',
+      description: '已完成 2/3 個任務 · Claude Code、Codex · 準備下週發佈',
+      card: cardUrl(),
+    });
+    const gh = github(projectHtml);
+    const res = await handle(get(LINK, { ua: APPLE }), gh.fetcher);
+    expect(res.status).toBe(200);
+    const html = await res.text();
+    expect(meta(html, 'og:title')).toBe('發佈準備專案');
+    expect(meta(html, 'og:description')).toBe('已完成 2/3 個任務 · Claude Code、Codex · 準備下週發佈');
+    expect(meta(html, 'og:image:alt')).toBe('「發佈準備專案」，從 Harness Relay 分享的專案');
+    expect(html).toContain('打開分享的專案');
+    expect(html).not.toMatch(SCRIPT_TAG);
+  });
+
   it('keeps no logs of the gists it is asked for', () => {
     const toml = readFileSync(new URL('../share-link/wrangler.toml', import.meta.url), 'utf8');
     expect(toml).toMatch(/\[observability\]\nenabled = false/);

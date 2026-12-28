@@ -24,7 +24,7 @@ export type Route =
   | { page: 'schedule' }
   | { page: 'newProject' }
   | { page: 'chat'; id: string; messageId?: string; brief?: true }
-  | { page: 'task'; id: string; section?: ProjectSection; adjustments?: true; pendingSeq?: number; pendingLedgerId?: string }
+  | { page: 'task'; id: string; section?: ProjectSection; adjustments?: true; share?: true; pendingSeq?: number; pendingLedgerId?: string }
   | { page: 'settings'; section?: SettingsSection; item?: SettingsItem };
 
 /**
@@ -169,6 +169,7 @@ export function routeFromHash(hash: string): Route {
       // `pending/<seq>` opens the For me to handle section and highlights that specific to-user message;
       // `pending/ledger/<entryId>` opens For me to handle and highlights that pending working-state ledger entry.
       if (tail === 'adjustments') return { page: 'task', id, adjustments: true };
+      if (tail === 'share') return { page: 'task', id, share: true };
       const pendingMatch = /^pending\/([1-9]\d*)$/.exec(tail);
       if (pendingMatch) {
         const seq = Number(pendingMatch[1]);
@@ -216,6 +217,7 @@ export function hashFor(r: Route): string {
   if (r.page === 'task') {
     const base = `#/task/${encodeURIComponent(r.id)}`;
     if (r.adjustments) return `${base}/adjustments`;
+    if (r.share) return `${base}/share`;
     if (r.section === 'pending' && r.pendingSeq !== undefined && Number.isInteger(r.pendingSeq) && r.pendingSeq > 0) {
       return `${base}/pending/${r.pendingSeq}`;
     }
