@@ -7343,9 +7343,10 @@ export class Orchestrator {
 
   private effectiveProjectPermission(groupId: string): Permission {
     const task = this.store.getGroup(groupId)?.task;
-    const root = task?.root;
+    if (!task) return 'read-only';
+    const root = task.root;
     const where = root ? { cwd: root, extraCwds: [] } : { cwd: this.settings.defaultCwd, extraCwds: this.settings.defaultExtraCwds };
-    const level = task?.permission ?? 'auto';
+    const level = task.permission ?? 'auto';
     const resolved = levelSettings(level, {}).permission;
     if (
       resolved !== 'read-only' &&

@@ -1,4 +1,5 @@
 import {
+  ADJUSTMENT_LEAD_SENDER,
   PROJECT_ASK_LIMITS,
   PROJECT_BRIEF_LIMITS,
   TASK_LIMITS,
@@ -217,7 +218,12 @@ export function projectAskContext(
       .filter((msg) => !excludeMessageId || msg.id !== excludeMessageId)
       .slice(-ASK_MESSAGES_LIMIT)
       .map((msg) => ({
-        from: msg.from ? `${titleOf.get(msg.from.threadId) ?? cleanText(msg.from.title, knownSecretValues)} (@${msg.from.name})` : 'user',
+        from:
+          msg.from?.threadId === ADJUSTMENT_LEAD_SENDER
+            ? 'lead'
+            : msg.from
+              ? `${titleOf.get(msg.from.threadId) ?? cleanText(msg.from.title, knownSecretValues)} (@${msg.from.name})`
+              : 'user',
         to: msg.toLead
           ? 'lead'
           : msg.toUser

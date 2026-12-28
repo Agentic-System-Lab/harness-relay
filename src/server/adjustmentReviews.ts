@@ -186,22 +186,22 @@ export class AdjustmentReviews {
   }
 
   private completeOrPromoteRemaining(id: string, groupName: string, plan: StoredAdjustmentPlan): void {
-    const remaining = plan.remaining;
-    if (remaining?.items.length) {
-      const next: StoredAdjustmentPlan = {
-        version: randomUUID(),
-        state: 'proposed',
-        at: Date.now(),
-        automatic: true,
-        ...(plan.lang ? { lang: plan.lang } : {}),
-        items: remaining.items,
-        targets: remaining.targets,
-      };
-      this.store.setAdjustments(id, next);
-      this.notifyProposed(id, groupName, next.version, remaining.items);
-      return;
-    }
+    // Commit completion receipt first so `last_acceptance` stays idempotent even when promoting remaining manual items.
     this.store.setAdjustments(id, { ...plan, launch: { ...plan.launch!, complete: true } });
+    const remaining = plan.remaining;
+    if (!remaining?.items.length) return;
+    const next: StoredAdjustmentPlan = {
+      version: randomUUID(),
+      state: 'proposed',
+      at: Date.now(),
+      automatic: true,
+      ...(plan.lang ? { lang: plan.lang } : {}),
+      items: remaining.items,
+      targets: remaining.targets,
+    };
+    this.store.setAdjustments(id, next);
+    // Avoid emitting a transient push notification if a pending goal edit is about to supersede this plan in `finally`.
+    if (!this.store.goalReviewPending(id)) this.notifyProposed(id, groupName, next.version, remaining.items);
   }
 
   private autoApply(id: string, groupName: string, proposed: StoredAdjustmentPlan, autoItems: ProjectAdjustment[]): Promise<string[]> {
@@ -257,18 +257,22 @@ export class AdjustmentReviews {
     const { autoItems } = this.partitionAutoItems(board, current.items);
     if (!autoItems.length) return;
     const lang: Lang = current.lang === 'en' ? 'en' : current.lang === 'zh-TW' ? 'zh-TW' : currentLang();
-    const run = withLang(lang, () =>
-      Promise.resolve()
-        .then(() => this.autoApply(id, group.name, current, autoItems))
-        .then(
-          () => undefined,
-          () => undefined,
-        )
-        .finally(() => {
-          this.reviews.delete(run);
-        }),
-    );
-    this.reviews.add(run);
+    withLang(lang, () => {
+      try {
+        const work = this.autoApply(id, group.name, current, autoItems);
+        const run = work
+          .then(
+            () => undefined,
+            () => undefined,
+          )
+          .finally(() => {
+            this.reviews.delete(run);
+          });
+        this.reviews.add(run);
+      } catch {
+        // Target changed concurrently before reservation: keep the proposal proposed for user review.
+      }
+    });
   }
 
   private startReview(
@@ -317,6 +321,10 @@ export class AdjustmentReviews {
         .adjustments(board, request, controller.signal, initial)
         .then((items) => {
           if (!mine()) return;
+          // Review completed: disarm the review timeout and release the planning slot before opening any added chats
+          // so a slow `autoApply()` opening can never be overwritten as a review timeout.
+          clearTimeout(timer);
+          if (this.planning.get(id) === controller) this.planning.delete(id);
           const group = this.store.getGroup(id);
           if (!group?.task) return;
           const targets = Object.fromEntries(items.map((item) => [item.id, adjustmentTarget(board, item)]));

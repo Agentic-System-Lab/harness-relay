@@ -19,6 +19,7 @@ import {
   ADJUSTMENT_MESSAGES,
   canAutoApplyAdjustmentItem,
   canTargetAdjustmentMessage,
+  shouldAutoApplyAdjustments,
   type AdjustmentBoard,
 } from './projectAdjustments';
 import { removeProjectAskAttachments, type AttachmentData, type AttachmentPart, type FolderFileData } from './attachments';
@@ -4553,9 +4554,13 @@ export class Store {
   ): StoredAdjustmentPlan {
     const changed = () => new HttpError(409, t().projectPlanChanged);
     const saved = this.runTaskTx((pruned) => {
+      const group = this.getGroup(id);
       const plan = this.storedAdjustments(id);
       const board = this.adjustmentBoard(id);
-      if (!board || !plan?.items || plan.version !== version || plan.state !== 'proposed' || plan.launch) throw changed();
+      if (!group?.task || !board || !plan?.items || plan.version !== version || plan.state !== 'proposed' || plan.launch) {
+        throw changed();
+      }
+      if (!shouldAutoApplyAdjustments(group.task.review, Boolean(plan.automatic), Boolean(plan.initial))) throw changed();
       const items = plan.items.filter((item) => ids.includes(item.id));
       if (!ids.length || items.length !== ids.length) throw changed();
       const stale = items.find((item) => adjustmentTarget(board, item) !== plan.targets?.[item.id]);

@@ -2105,16 +2105,18 @@ describe('adjusting an ongoing project', () => {
     expect(failedPlan.retryIds).toHaveLength(1);
     expect(store.getGroup('auto-retry')!.task!.goal).toBe('Retry goal');
 
-    // Retrying the failed auto-apply opening completes it and promotes the remaining goal item to proposed.
+    // Retrying the failed auto-apply opening completes it, records last_acceptance idempotently, and promotes the remaining goal item.
     const createdIds = await orchestrator.adjustments.apply('auto-retry', failedPlan.version, failedPlan.retryIds!);
     await Promise.all(createdIds.map((cid) => finish(cid)));
     const promoted = store.taskBoard('auto-retry')!.adjustmentPlan!;
     expect(promoted.state).toBe('proposed');
     expect(promoted.retryIds).toBeUndefined();
     expect(promoted.items?.map((i) => i.kind)).toEqual(['goal']);
+    // Duplicate apply retry for the completed version returns the accepted chat IDs idempotently instead of 409.
+    await expect(orchestrator.adjustments.apply('auto-retry', failedPlan.version, failedPlan.retryIds!)).resolves.toEqual(createdIds);
 
-    // 3. Switching a project from manual -> auto via taskReviewChanged auto-applies a pending automatic proposal,
-    //    but leaves a manual user-requested proposal untouched.
+    // 3. Switching a project from manual -> auto via taskReviewChanged auto-applies synchronously before returning,
+    //    preventing rapid manual -> auto -> manual races, while leaving manual user-requested proposals untouched.
     store.createGroup({ id: 'switch-auto', name: 'SwitchAuto' });
     store.setTaskGroup('switch-auto', true, 'Switch test', Date.now(), { permission: 'read-only', review: 'manual' });
     const card = store.addTaskCard('switch-auto', { title: 'Card A', status: 'done', author: { kind: 'user' } })!;
@@ -2131,10 +2133,59 @@ describe('adjusting an ongoing project', () => {
 
     store.setTaskGroup('switch-auto', true, undefined, Date.now(), { review: 'auto' });
     orchestrator.taskReviewChanged('switch-auto');
-    await orchestrator.adjustments.settled();
+    // Reservation already committed synchronously before taskReviewChanged() returned.
     expect(store.taskCard('switch-auto', card.id)?.status).toBe('doing');
+    await orchestrator.adjustments.settled();
     expect(store.getGroup('switch-auto')!.task!.goal).toBe('Switch test');
     expect(store.taskBoard('switch-auto')!.adjustmentPlan?.items?.map((i) => i.kind)).toEqual(['goal']);
+
+    // 4. Disarmed review timeout: a short adjustment review timeout MUST NOT clobber an in-flight autoApply()
+    //    (its launch or remaining manual items) once drafts.adjustments() has already resolved.
+    store.createGroup({ id: 'auto-timeout', name: 'AutoTimeout' });
+    store.setTaskGroup('auto-timeout', true, 'Keep going', Date.now(), { permission: 'read-only', review: 'auto' });
+    let releaseOpen!: () => void;
+    const openGate = new Promise<void>((resolve) => {
+      releaseOpen = resolve;
+    });
+    const reviewsWithShortTimeout = new AdjustmentReviews(
+      store,
+      {
+        adjustments: async () => [
+          { id: 't-add', kind: 'add' as const, title: 'Slow open task', purpose: 'Work', message: 'Go', reason: 'Add' },
+          { id: 't-goal', kind: 'goal' as const, title: 'AutoTimeout', previous: 'Keep going', goal: 'Next goal', reason: 'Goal' },
+        ],
+      } as never,
+      {
+        unavailable: () => undefined,
+        create: (_gid, threads) =>
+          threads.map((th, idx) => ({
+            id: `slow-open-${idx}`,
+            title: th.title,
+            createdAt: Date.now(),
+            updatedAt: Date.now(),
+            agents: [],
+            settings: { mode: 'relay' as const, rounds: 1, maxHops: 4, permission: 'read-only' as const, cwd: project },
+            messages: [],
+            agentState: {},
+            worktrees: {},
+          })),
+        open: async () => {
+          await openGate;
+        },
+        timeoutMs: () => 25,
+        projectPermission: () => 'read-only',
+      },
+    );
+    reviewsWithShortTimeout.activity('auto-timeout');
+    await vi.waitFor(() => expect(store.storedAdjustments('auto-timeout')?.state).toBe('applying'));
+    // Wait longer than the 25 ms review timeout while open() is still pending.
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    expect(store.storedAdjustments('auto-timeout')?.state).toBe('applying');
+    expect(store.storedAdjustments('auto-timeout')?.launch?.selected).toEqual(['t-add']);
+    releaseOpen();
+    await reviewsWithShortTimeout.settled();
+    expect(store.taskBoard('auto-timeout')?.adjustmentPlan?.state).toBe('proposed');
+    expect(store.taskBoard('auto-timeout')?.adjustmentPlan?.items?.map((i) => i.kind)).toEqual(['goal']);
 
     // A manual request() on an auto project still waits for user review and does NOT auto-apply.
     store.setAdjustments('switch-auto', null);

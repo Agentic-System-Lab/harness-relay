@@ -12732,6 +12732,9 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
           }
         } else {
           expect(remainingKinds).toEqual(['add', 'brief', 'goal', 'message', 'purpose', 'purpose', 'reopen']);
+          // Direct reserveAutoAdjustments MUST also enforce shouldAutoApplyAdjustments() at the store transaction level.
+          const blockedPlan = store.storedAdjustments(sc.id)!;
+          expect(() => store.reserveAutoAdjustments(sc.id, blockedPlan.version, ['i-reopen'], [])).toThrow();
         }
       }
     } finally {
