@@ -45,6 +45,7 @@ import { SettingsStore } from '../src/server/settings';
 import { Store } from '../src/server/store';
 import { en } from '../src/web/locales/en';
 import {
+  clipSvgLabel,
   projectMarkdown,
   projectShareAgents,
   projectShareSummary,
@@ -289,6 +290,30 @@ describe('pure project HTML, static SVG map, and Markdown renderers', () => {
     expect(svg).toContain('<svg');
     expect(svg).toContain('relay-share-page:task-1.html');
     expect(svg).toContain('relay-share-page:task-2.html');
+    expect(svg).toContain('<clipPath id="share-node-title-1">');
+    expect(svg).toContain('clip-path="url(#share-node-title-1)"');
+    expect(svg).toContain('<title>Build API</title>');
+
+    // CJK visual-width truncation keeps long Traditional Chinese titles inside fixed-width SVG nodes with `…`
+    expect(clipSvgLabel('Short title', 21)).toBe('Short title');
+    expect(clipSvgLabel('加入主畫面 E2E 驗收、文件更新與 Pages 部署', 21)).toMatch(/…$/);
+    expect(clipSvgLabel('加入主畫面 E2E 驗收、文件更新與 Pages 部署', 21)).not.toContain('...');
+    expect(clipSvgLabel('區網雙人對戰流程、輸入與大廳 QR 介面整合', 21).length).toBeLessThanOrEqual(12);
+    expect(clipSvgLabel('12 職業核心戰鬥引擎與 PvE AI 擴充', 21)).toMatch(/…$/);
+    const cjkSvg = renderStaticProjectMapSvg({
+      board: { ...board, name: '遊戲' },
+      threads: [
+        {
+          ...threads[0]!,
+          title: '3–8 人自動降載效能最佳化、多人鏡頭與觀戰視角',
+        },
+      ],
+      taskFiles: new Map([['c-1', 'task-1.html']]),
+      t: en,
+    });
+    expect(cjkSvg).toContain('<title>3–8 人自動降載效能最佳化、多人鏡頭與觀戰視角</title>');
+    expect(cjkSvg).toContain('…<');
+    expect(cjkSvg).not.toContain('多人鏡頭與觀戰視角</text>');
 
     const html = renderProjectHubHtml({
       board,

@@ -2,17 +2,24 @@ import { describe, expect, it } from 'vitest';
 import { mentionsInMarkdown, unknownMentions } from '../src/shared/mentions';
 import { UI_LIMITS } from '../src/shared/types';
 import {
+  ANNOTATION_ATTACHMENT_PREFIX,
   WIDGET_CSP,
   WIDGET_ERROR_MAX,
+  annotateEscapeAction,
+  annotationScreenshotUpload,
   artifactAnnotationDraft,
   artifactEditDraft,
   artifactFilename,
+  parseAnnotationMessage,
+  parseAnnotationScreenshot,
   parseWidgetBridgeMessage,
   prepareWidgetHtml,
   recordWidgetError,
+  splitAnnotationAttachments,
   widgetErrorDraft,
   type WidgetThemeTokens,
 } from '../src/web/widget';
+import { previewAnnotationDraft } from '../src/web/appPreview';
 
 const TOKENS: WidgetThemeTokens = {
   theme: 'light',
@@ -235,5 +242,141 @@ describe('widget — sandboxed HTML canvas preparation and bridge parsing', () =
     expect(editDraft).toContain('    &lt;h1&gt;@Rogue edited&lt;/h1&gt;');
     expect(mentionsInMarkdown(editDraft, ['Claude', 'Grok', 'Bob', 'Rogue'])).toEqual(['Claude']);
     expect(unknownMentions(editDraft, ['Claude'])).toEqual([]);
+  });
+
+  it('validates Point & ask PNG screenshots strictly and converts valid ones to uploads', () => {
+    const validPng = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
+    expect(parseAnnotationScreenshot(validPng)).toBe(validPng);
+    expect(parseAnnotationScreenshot('data:image/svg+xml;base64,PHN2Zz48L3N2Zz4=')).toBeUndefined();
+    expect(parseAnnotationScreenshot('data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/')).toBeUndefined();
+    expect(parseAnnotationScreenshot('javascript:alert(1)')).toBeUndefined();
+    expect(parseAnnotationScreenshot('data:image/png;base64,not-valid-base64!!!')).toBeUndefined();
+    expect(parseAnnotationScreenshot('data:image/png;base64,AAAA')).toBeUndefined();
+    // Respects byte cap
+    expect(parseAnnotationScreenshot(validPng, 16)).toBeUndefined();
+
+    // parseWidgetBridgeMessage preserves valid screenshot and silently strips invalid screenshot
+    const okMsg = parseWidgetBridgeMessage(
+      {
+        type: 'relay-widget-select',
+        channel: 'c',
+        selection: { mode: 'region', x: 10, y: 10, width: 20, height: 20, screenshot: validPng },
+      },
+      'c',
+    );
+    expect(okMsg?.type === 'relay-widget-select' && okMsg.selection.screenshot).toBe(validPng);
+
+    const badMsg = parseWidgetBridgeMessage(
+      {
+        type: 'relay-widget-select',
+        channel: 'c',
+        selection: { mode: 'region', x: 10, y: 10, width: 20, height: 20, screenshot: 'data:image/svg+xml;base64,PHN2Zz4=' },
+      },
+      'c',
+    );
+    expect(badMsg?.type).toBe('relay-widget-select');
+    if (badMsg?.type === 'relay-widget-select') expect(badMsg.selection.screenshot).toBeUndefined();
+
+    const upload = annotationScreenshotUpload(validPng, new Date(2026, 11, 28, 10, 30, 5));
+    expect(upload).toEqual({
+      name: `${ANNOTATION_ATTACHMENT_PREFIX}20261228-103005.png`,
+      mimeType: 'image/png',
+      data: validPng.slice(validPng.indexOf(',') + 1),
+    });
+    expect(annotationScreenshotUpload('not-a-png')).toBeUndefined();
+  });
+
+  it('guards Escape while Point & ask is active against IME, dialogs above, and voice recording', () => {
+    for (const isComposing of [false, true]) {
+      for (const dialogsAbove of [false, true]) {
+        for (const voiceRecording of [false, true]) {
+          const expected = !isComposing && !dialogsAbove && !voiceRecording ? 'exit' : 'ignore';
+          expect(annotateEscapeAction({ isComposing, dialogsAbove, voiceRecording })).toBe(expected);
+        }
+      }
+    }
+  });
+
+  it('parses submitted artifact and preview annotation messages cleanly and splits only prefixed screenshots', () => {
+    const artifactText = artifactAnnotationDraft({
+      title: 'Canvas & <Demo>',
+      version: 1,
+      kind: 'html',
+      selection: {
+        mode: 'element',
+        selector: 'button#cta',
+        tag: 'button',
+        text: 'Start <now>',
+        snippet: '<button id="cta">Start</button>',
+        x: 10,
+        y: 20,
+        width: 30,
+        height: 10,
+        viewportWidth: 800,
+        viewportHeight: 600,
+      },
+      note: 'Why is this button blue?',
+      members: ['Claude'],
+      defaultPrompt: 'Please check:',
+    });
+    const parsedArtifact = parseAnnotationMessage(artifactText);
+    expect(parsedArtifact).toBeDefined();
+    expect(parsedArtifact?.kind).toBe('artifact');
+    expect(parsedArtifact?.question).toBe('@Claude Why is this button blue?');
+    expect(parsedArtifact?.title).toBe('Canvas & <Demo>');
+    expect(parsedArtifact?.target).toBe('button#cta ("Start <now>")');
+    expect(parsedArtifact?.snippet).toBe('<button id="cta">Start</button>');
+
+    const previewText = previewAnnotationDraft({
+      folder: '/tmp/app',
+      entry: 'index.html',
+      selection: {
+        mode: 'region',
+        pathname: '/pricing',
+        x: 5,
+        y: 15,
+        width: 50,
+        height: 30,
+        elements: ['h2.price ("$10")'],
+      },
+      note: 'Check spacing here',
+      members: ['Codex'],
+      defaultPrompt: 'Please check:',
+    });
+    const parsedPreview = parseAnnotationMessage(previewText);
+    expect(parsedPreview).toBeDefined();
+    expect(parsedPreview?.kind).toBe('preview');
+    expect(parsedPreview?.question).toBe('@Codex Check spacing here');
+    expect(parsedPreview?.page).toBe('/pricing');
+    expect(parsedPreview?.elements).toBe('h2.price ("$10")');
+
+    // Ordinary messages and malformed tags are not parsed as annotations
+    expect(parseAnnotationMessage('Hello world')).toBeUndefined();
+    expect(parseAnnotationMessage('No open tag\n</preview_annotation>')).toBeUndefined();
+
+    // Double-unescape safety: literal `&lt;` stays `&lt;` after round-trip
+    const escapedLiteral = artifactAnnotationDraft({
+      title: 'Literal &lt;tag&gt;',
+      version: 1,
+      kind: 'html',
+      selection: { mode: 'region', x: 0, y: 0, width: 10, height: 10 },
+      note: 'Check literal',
+      members: [],
+      defaultPrompt: 'Check:',
+    });
+    expect(parseAnnotationMessage(escapedLiteral)?.title).toBe('Literal &lt;tag&gt;');
+
+    // Attachment splitting only claims the first `point-and-ask-` inline image on annotation messages
+    const atts = [
+      { id: '1', name: 'user-photo.png', mimeType: 'image/png' },
+      { id: '2', name: `${ANNOTATION_ATTACHMENT_PREFIX}20261228-103005.png`, mimeType: 'image/png' },
+      { id: '3', name: `${ANNOTATION_ATTACHMENT_PREFIX}second.png`, mimeType: 'image/png' },
+      { id: '4', name: `${ANNOTATION_ATTACHMENT_PREFIX}notes.txt`, mimeType: 'text/plain' },
+    ];
+    expect(splitAnnotationAttachments(atts, false)).toEqual({ rest: atts });
+    expect(splitAnnotationAttachments(atts, true)).toEqual({
+      screenshot: atts[1],
+      rest: [atts[0], atts[2], atts[3]],
+    });
   });
 });

@@ -96,6 +96,7 @@ import { ChangesCard, type ApplyState } from './ChangesCard';
 import { StepsCard } from './StepsCard';
 import { RelayUiCard, StreamingUiCard } from './RelayUi';
 import { htmlWidgetArtifactKey, inlineBlockArtifactKey } from '../artifacts';
+import { parseAnnotationMessage, splitAnnotationAttachments, type ParsedAnnotationMessage } from '../widget';
 import { HtmlWidgetCard } from './HtmlWidget';
 import { HandoverCard } from './HandoverCard';
 import { JobCard } from './JobCard';
@@ -2244,9 +2245,9 @@ function LeadReviewBox({ on, onChange }: { on: boolean; onChange: (on: boolean) 
 
 /** One of the user's messages, editable in place. */
 /** Files attached to a user message: image thumbnails, and chips for other files and for folders. */
-function Attachments({ msg, convId }: { msg: ChatMessage; convId: string }) {
+function Attachments({ msg, convId, excludeIds }: { msg: ChatMessage; convId: string; excludeIds?: ReadonlySet<string> }) {
   const t = useT();
-  const files = msg.parts.flatMap((p) => (p.type === 'attachment' ? [p] : []));
+  const files = msg.parts.flatMap((p) => (p.type === 'attachment' && !excludeIds?.has(p.id) ? [p] : []));
   if (!files.length) return null;
   const images = files.filter((f) => isInlineImage(f.mimeType));
   const others = files.filter((f) => !isInlineImage(f.mimeType));
@@ -2292,7 +2293,19 @@ const FOLDED_HEIGHT = 240;
 const FOLD_MARGIN = 80;
 
 /** A user message's text; long ones are folded to a few lines with "Show more". */
-function UserBubble({ text, mentions }: { text: string; mentions: string[] }) {
+function UserBubble({
+  text,
+  mentions,
+  annotation,
+  annotationScreenshot,
+  convId,
+}: {
+  text: string;
+  mentions: string[];
+  annotation?: ParsedAnnotationMessage;
+  annotationScreenshot?: { id: string; name: string };
+  convId: string;
+}) {
   const t = useT();
   const body = useRef<HTMLDivElement>(null);
   const [long, setLong] = useState(false);
@@ -2300,13 +2313,16 @@ function UserBubble({ text, mentions }: { text: string; mentions: string[] }) {
 
   useLayoutEffect(() => {
     const el = body.current;
-    if (!el) return;
+    if (!el || annotation) {
+      setLong(false);
+      return;
+    }
     const measure = () => setLong(el.scrollHeight > FOLDED_HEIGHT + FOLD_MARGIN);
     measure();
     const observer = new ResizeObserver(measure);
     observer.observe(el);
     return () => observer.disconnect();
-  }, [text]);
+  }, [text, annotation]);
 
   const toggle = () => {
     setOpen((o) => !o);
@@ -2315,10 +2331,55 @@ function UserBubble({ text, mentions }: { text: string; mentions: string[] }) {
   };
 
   return (
-    <div className={`bubble ${long && !open ? 'folded' : ''}`}>
+    <div className={`bubble ${long && !open ? 'folded' : ''}${annotation ? ' msg-annotation-bubble' : ''}`}>
       <div className="bubble-body" ref={body}>
-        {/* Line breaks as typed: Enter (Shift+Enter with a keyboard) starts a new line. */}
-        <Markdown text={text} mentions={mentions} breaks />
+        {annotation ? (
+          <div className="msg-annotation">
+            {annotation.question && (
+              <div className="msg-annotation-question">
+                <Markdown text={annotation.question} mentions={mentions} breaks />
+              </div>
+            )}
+            <div className="msg-annotation-card">
+              <div className="msg-annotation-meta">
+                <span className="msg-annotation-badge">{t.generativeUi.selectRegion}</span>
+                {annotation.target ? (
+                  <code className="msg-annotation-target ellipsis" title={annotation.target}>
+                    {annotation.target}
+                  </code>
+                ) : (
+                  annotation.area && (
+                    <span className="muted small ellipsis" title={annotation.area}>
+                      {annotation.area}
+                    </span>
+                  )
+                )}
+              </div>
+              {annotationScreenshot && (
+                <a
+                  className="msg-annotation-shot"
+                  href={api.attachmentUrl(convId, annotationScreenshot.id)}
+                  target="_blank"
+                  rel="noreferrer"
+                  title={t.message.openImage(annotationScreenshot.name)}
+                >
+                  <img
+                    src={api.attachmentUrl(convId, annotationScreenshot.id)}
+                    alt={t.generativeUi.annotationScreenshotAlt}
+                    loading="lazy"
+                  />
+                </a>
+              )}
+              <details className="msg-annotation-details">
+                <summary>{t.generativeUi.annotationDetails}</summary>
+                <pre>{annotation.details}</pre>
+              </details>
+            </div>
+          </div>
+        ) : (
+          /* Line breaks as typed: Enter (Shift+Enter with a keyboard) starts a new line. */
+          <Markdown text={text} mentions={mentions} breaks />
+        )}
       </div>
       {long && (
         <button type="button" className="show-more" onClick={toggle} aria-expanded={open}>
@@ -2351,6 +2412,16 @@ function UserMessage({
   // Several skills: each with the member that used it (once the team is known), or none on its CLI.
   const skills = msg.parts.find((p) => p.type === 'text')?.skills;
   const text = messageText(msg);
+  const annotation = useMemo(() => parseAnnotationMessage(text), [text]);
+  const attachmentParts = useMemo(() => msg.parts.flatMap((p) => (p.type === 'attachment' ? [p] : [])), [msg.parts]);
+  const { screenshot: annotationScreenshot } = useMemo(
+    () => splitAnnotationAttachments(attachmentParts, Boolean(annotation)),
+    [attachmentParts, annotation],
+  );
+  const excludedAttachmentIds = useMemo(
+    () => (annotationScreenshot ? new Set([annotationScreenshot.id]) : undefined),
+    [annotationScreenshot],
+  );
   const [draft, setDraft] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
   const sendingRef = useRef(false);
@@ -2367,8 +2438,16 @@ function UserMessage({
   if (draft === null) {
     return (
       <div className="msg-user">
-        <Attachments msg={msg} convId={convId} />
-        {text && <UserBubble text={text} mentions={mentionNames} />}
+        <Attachments msg={msg} convId={convId} excludeIds={excludedAttachmentIds} />
+        {text && (
+          <UserBubble
+            text={text}
+            mentions={mentionNames}
+            annotation={annotation}
+            annotationScreenshot={annotationScreenshot}
+            convId={convId}
+          />
+        )}
         {msg.event !== undefined && <EventBlock event={msg.event} source={msg.eventSource} />}
         <div className="msg-actions">
           <CopyButton className="msg-action icon-action" iconOnly icon={<CopyIcon size={16} />} text={() => text} />

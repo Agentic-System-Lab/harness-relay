@@ -12,7 +12,7 @@ import {
   type Permission,
   type PreviewDockerView,
 } from '../../shared/types';
-import { api, ApiError } from '../api';
+import { api, ApiError, type AttachmentUpload } from '../api';
 import {
   NO_TERMINAL,
   PREVIEW_STEPS,
@@ -38,12 +38,13 @@ import {
   type PreviewStep,
   type TerminalState,
 } from '../appPreview';
-import { STILL_WORKING_MS } from '../dialogs';
+import { dialogsHeld, dialogsOpen, STILL_WORKING_MS } from '../dialogs';
 import { editorText, isDirty, isSaveKey } from '../fileEdit';
 import { codeLanguage, joinPath, lineCount, parentPath } from '../files';
 import { useT } from '../i18n';
 import { isAppWindow } from '../update';
-import type { WidgetRegionSelection } from '../widget';
+import { insertTranscript } from '../voice';
+import { annotateEscapeAction, annotationScreenshotUpload, type WidgetRegionSelection } from '../widget';
 import { CodeView } from './CodeView';
 import { CopyButton } from './CopyButton';
 import { Deferred, lazyPart } from './Deferred';
@@ -52,6 +53,7 @@ import { useDialog } from './useDialog';
 import { PreviewDockerDialog } from './PreviewDockerDialog';
 import { PanelDivider } from './PanelDivider';
 import { useAfter } from './useAfter';
+import { VoiceButton } from './VoiceInput';
 import '../dialogs.css';
 import '../generativeUi.css';
 
@@ -93,7 +95,7 @@ export function AppPreview({
   onClose: () => void;
   /** Absent when opened from a project board where there is no chat composer or team to send feedback to. */
   onFeedback?: (text: string) => void;
-  onSendMessage?: (text: string) => Promise<boolean>;
+  onSendMessage?: (text: string, attachments?: AttachmentUpload[]) => Promise<boolean>;
 }) {
   const t = useT();
   const p = t.appPreview;
@@ -159,6 +161,9 @@ export function AppPreview({
   annotatingRef.current = annotating;
   const [selection, setSelection] = useState<WidgetRegionSelection | null>(null);
   const [annotNote, setAnnotNote] = useState('');
+  const annotNoteRef = useRef(annotNote);
+  annotNoteRef.current = annotNote;
+  const [annotVoiceError, setAnnotVoiceError] = useState('');
   const [taggedMembers, setTaggedMembers] = useState<string[]>(defaultTagged);
   const [sendingTag, setSendingTag] = useState(false);
 
@@ -201,6 +206,7 @@ export function AppPreview({
       const picked = previewFrameSelect(event, frame.current?.contentWindow, session.origin);
       if (picked) {
         setSelection(picked);
+        setAnnotVoiceError('');
         setTimeout(() => annotInputRef.current?.focus(), 0);
       }
     };
@@ -447,12 +453,14 @@ export function AppPreview({
     setAnnotating(false);
     setSelection(null);
     setAnnotNote('');
+    setAnnotVoiceError('');
     postAnnotate(false, true);
   };
 
   const resetSelection = () => {
     setSelection(null);
     setAnnotNote('');
+    setAnnotVoiceError('');
     postAnnotate(true, true);
   };
 
@@ -464,20 +472,29 @@ export function AppPreview({
     setView('page');
     setSelection(null);
     setAnnotNote('');
+    setAnnotVoiceError('');
     setTaggedMembers(defaultTagged());
     setAnnotating(true);
     postAnnotate(true, true);
   };
 
-  // Esc exits region selection mode first without closing the preview dialog.
+  // Esc exits region selection mode first without closing the preview dialog, yielding to IME, dialogs above, or voice recording.
   useEffect(() => {
     if (!annotating) return;
+    const below = dialogsOpen();
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        e.preventDefault();
-        e.stopPropagation();
-        stopAnnotating();
-      }
+      if (e.key !== 'Escape') return;
+      if (
+        annotateEscapeAction({
+          isComposing: e.isComposing || e.keyCode === 229,
+          dialogsAbove: dialogsOpen() > below,
+          voiceRecording: dialogsHeld() > 0,
+        }) === 'ignore'
+      )
+        return;
+      e.preventDefault();
+      e.stopPropagation();
+      stopAnnotating();
     };
     window.addEventListener('keydown', onKey, true);
     return () => window.removeEventListener('keydown', onKey, true);
@@ -487,11 +504,25 @@ export function AppPreview({
     setTaggedMembers((prev) => (prev.includes(name) ? prev.filter((m) => m !== name) : [...prev, name]));
   };
 
-  const deliverToMembers = async (text: string): Promise<boolean> => {
+  const insertAnnotVoice = (spoken: string) => {
+    setAnnotVoiceError('');
+    const el = annotInputRef.current;
+    const current = annotNoteRef.current;
+    const start = el ? (el.selectionStart ?? current.length) : current.length;
+    const end = el ? (el.selectionEnd ?? start) : start;
+    const next = insertTranscript(current, start, end, spoken);
+    setAnnotNote(next.text);
+    requestAnimationFrame(() => {
+      el?.focus();
+      el?.setSelectionRange(next.caret, next.caret);
+    });
+  };
+
+  const deliverToMembers = async (text: string, attachments?: AttachmentUpload[]): Promise<boolean> => {
     if (onSendMessage) {
       setSendingTag(true);
       try {
-        return await onSendMessage(text);
+        return await onSendMessage(text, attachments);
       } finally {
         setSendingTag(false);
       }
@@ -512,7 +543,8 @@ export function AppPreview({
       members: taggedMembers,
       defaultPrompt: p.annotateDefaultPrompt,
     });
-    const ok = await deliverToMembers(text);
+    const shot = annotationScreenshotUpload(selection.screenshot);
+    const ok = await deliverToMembers(text, shot ? [shot] : []);
     if (ok) {
       pendingMemberUpdate.current = true;
       stopAnnotating();
@@ -1287,6 +1319,7 @@ export function AppPreview({
         {hasChat && selection && showPage && (
           <div className="ui-annotate-bar ui-annotate-panel-foot" role="region" aria-label={g.selectRegion}>
             <div className="ui-annotate-bar-head">
+              {selection.screenshot && <img className="ui-annotate-thumb" src={selection.screenshot} alt={g.annotationScreenshotAlt} />}
               <div className="ui-annotate-target">
                 <strong>{g.selectedTarget}</strong>{' '}
                 {selection.mode === 'element' ? (
@@ -1311,27 +1344,45 @@ export function AppPreview({
               </button>
             </div>
             <MemberTagPicker agents={agents} selected={taggedMembers} onToggle={toggleMember} />
+            {annotVoiceError && (
+              <p className="error-line small ui-annotate-voice-error" role="alert">
+                {annotVoiceError}
+              </p>
+            )}
             <div className="ui-annotate-row">
-              <input
-                ref={annotInputRef}
-                type="text"
-                className="ui-input"
-                value={annotNote}
-                onChange={(e) => setAnnotNote(e.target.value)}
-                placeholder={g.annotatePlaceholder}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
-                    e.preventDefault();
-                    void submitAnnotation();
-                  }
-                }}
-              />
-              <button type="button" className="primary small-button" disabled={sendingTag} onClick={() => void submitAnnotation()}>
-                {g.sendToMember}
-              </button>
-              <button type="button" className="ghost small-button" onClick={stopAnnotating}>
-                {t.common.cancel}
-              </button>
+              <div className="ui-annotate-input-group">
+                <input
+                  ref={annotInputRef}
+                  type="text"
+                  className="ui-input"
+                  value={annotNote}
+                  onChange={(e) => {
+                    setAnnotVoiceError('');
+                    setAnnotNote(e.target.value);
+                  }}
+                  placeholder={g.annotatePlaceholder}
+                  aria-label={g.annotatePlaceholder}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+                      e.preventDefault();
+                      void submitAnnotation();
+                    }
+                  }}
+                />
+                <VoiceButton
+                  onText={insertAnnotVoice}
+                  onError={setAnnotVoiceError}
+                  onOpenSettings={narrow ? () => onCollapse?.(true) : undefined}
+                />
+              </div>
+              <div className="ui-card-tools">
+                <button type="button" className="primary small-button" disabled={sendingTag} onClick={() => void submitAnnotation()}>
+                  {sendingTag ? t.common.sending : g.sendToMember}
+                </button>
+                <button type="button" className="ghost small-button" onClick={stopAnnotating}>
+                  {t.common.cancel}
+                </button>
+              </div>
             </div>
           </div>
         )}

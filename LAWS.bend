@@ -2201,6 +2201,69 @@ law preview_auto_refresh_allows_static:
   for perm: Perm.Permission
   {GenUi.preview_auto_refresh_allowed(GenUi.PreviewStatic{}, perm) == True{} : Bool}
 
+law annotate_escape_yields_to_ime:
+  for dialogs_above: Bool
+  for voice_rec: Bool
+  {GenUi.annotate_escape_exits(True{}, dialogs_above, voice_rec) == False{} : Bool}
+
+law annotate_escape_yields_to_dialog:
+  for composing: Bool
+  for voice_rec: Bool
+  {GenUi.annotate_escape_exits(composing, True{}, voice_rec) == False{} : Bool}
+
+law annotate_escape_yields_to_voice:
+  for composing: Bool
+  for dialogs_above: Bool
+  {GenUi.annotate_escape_exits(composing, dialogs_above, True{}) == False{} : Bool}
+
+law annotate_escape_exits_when_clear:
+  {GenUi.annotate_escape_exits(False{}, False{}, False{}) == True{} : Bool}
+
+law annotation_screenshot_requires_png:
+  for b64: Bool
+  for cap: Bool
+  {GenUi.annotation_screenshot_valid(False{}, b64, cap) == False{} : Bool}
+
+law annotation_screenshot_requires_base64:
+  for png: Bool
+  for cap: Bool
+  {GenUi.annotation_screenshot_valid(png, False{}, cap) == False{} : Bool}
+
+law annotation_screenshot_requires_cap:
+  for png: Bool
+  for b64: Bool
+  {GenUi.annotation_screenshot_valid(png, b64, False{}) == False{} : Bool}
+
+law annotation_screenshot_valid_when_all_ok:
+  {GenUi.annotation_screenshot_valid(True{}, True{}, True{}) == True{} : Bool}
+
+law non_annotation_never_steals_attachment:
+  for img: Bool
+  for pfx: Bool
+  for picked: Bool
+  {GenUi.annotation_attachment_is_inline_shot(False{}, img, pfx, picked) == False{} : Bool}
+
+law non_image_never_inline_shot:
+  for msg: Bool
+  for pfx: Bool
+  for picked: Bool
+  {GenUi.annotation_attachment_is_inline_shot(msg, False{}, pfx, picked) == False{} : Bool}
+
+law unprefixed_image_never_inline_shot:
+  for msg: Bool
+  for img: Bool
+  for picked: Bool
+  {GenUi.annotation_attachment_is_inline_shot(msg, img, False{}, picked) == False{} : Bool}
+
+law second_annotation_shot_stays_in_rest:
+  for msg: Bool
+  for img: Bool
+  for pfx: Bool
+  {GenUi.annotation_attachment_is_inline_shot(msg, img, pfx, True{}) == False{} : Bool}
+
+law first_prefixed_annotation_shot_inlined:
+  {GenUi.annotation_attachment_is_inline_shot(True{}, True{}, True{}, False{}) == True{} : Bool}
+
 # --- 9. Meeting Notes & Voice Input (Local / Cloud) -------------------------
 
 law meeting_single_recording_lock:
@@ -9703,3 +9766,10 @@ law project_share_ledger_only_active:
 law project_share_held_message_never_shared:
   for has_text: Bool
   {ProjShare.project_message_shareable(True{}, has_text) == False{} : Bool}
+
+law project_share_svg_label_fits_without_ellipsis:
+  {ProjShare.svg_label_uses_ellipsis(False{}) == False{} : Bool}
+
+law project_share_svg_label_truncates_with_ellipsis:
+  {ProjShare.svg_label_uses_ellipsis(True{}) == True{} : Bool}
+

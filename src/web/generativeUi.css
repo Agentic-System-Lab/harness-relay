@@ -1097,6 +1097,20 @@
   flex-shrink: 0;
 }
 
+.ui-annotate-thumb {
+  width: 56px;
+  height: 36px;
+  object-fit: cover;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  flex: none;
+}
+
+.ui-annotate-voice-error {
+  margin: 0;
+}
+
 .ui-annotate-row {
   display: flex;
   align-items: center;
@@ -1107,6 +1121,37 @@
 .ui-annotate-row .ui-input {
   flex: 1 1 180px;
   min-width: 0;
+}
+
+.ui-annotate-input-group {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 1 1 200px;
+  min-width: 0;
+}
+
+.ui-annotate-input-group .ui-input {
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+.ui-annotate-input-group .mic-button {
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  position: relative;
+  flex: none;
+}
+
+.ui-annotate-input-group .voice-recording {
+  flex: none;
+}
+
+.ui-annotate-input-group .voice-stop {
+  height: 34px;
+  padding: 0 11px;
+  font-size: 13px;
 }
 
 /* The frame as in the reply's card: its own border all round and the theme's background, not the
@@ -1151,7 +1196,17 @@
   .ui-version-select,
   .ui-version-step,
   .ui-member-chip,
-  .ui-widget-panel-bar button {
+  .ui-widget-panel-bar button,
+  .ui-annotate-bar .small-button,
+  .ui-annotate-input-group .voice-stop {
+    min-height: 44px;
+  }
+
+  .ui-annotate-input-group .mic-button,
+  .ui-annotate-input-group .voice-recording .icon-button {
+    width: 44px;
+    height: 44px;
+    min-width: 44px;
     min-height: 44px;
   }
 }

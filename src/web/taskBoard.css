@@ -222,15 +222,17 @@ a.group-board {
   }
 }
 
-/* When the sticky bar is narrow (phones or desktop with side panel open), collapse Files & Project settings
-   to compact icon buttons while keeping Ask lead labelled; below 360px collapse all three to icons. */
+/* When the sticky bar is narrow (phones or desktop with side panel open), collapse Files, Share & Project settings
+   to compact icon buttons while keeping Ask lead labelled; below 360px collapse all four to icons. */
 @container (max-width: 560px) {
   .task-band-actions .task-files .task-band-btn-label,
+  .task-band-actions .task-share .task-band-btn-label,
   .task-band-actions .task-adjust .task-band-btn-label {
     display: none;
   }
 
   .task-band-actions .task-files,
+  .task-band-actions .task-share,
   .task-band-actions .task-adjust {
     padding: 0 9px;
     justify-content: center;
@@ -244,6 +246,7 @@ a.group-board {
 
   .task-band-actions .task-ask-lead-btn,
   .task-band-actions .task-files,
+  .task-band-actions .task-share,
   .task-band-actions .task-adjust {
     padding: 0 9px;
     justify-content: center;
@@ -2411,6 +2414,7 @@ a.task-badge span {
 .task-adjust {
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: 6px;
   white-space: nowrap;
 }
@@ -2686,6 +2690,19 @@ a.task-badge span {
 
   .task-head-actions .task-share-label {
     display: none;
+  }
+
+  .task-head-actions .small-button.task-share {
+    padding: 0;
+    min-width: 30px;
+    justify-content: center;
+  }
+}
+
+@media (max-width: 420px) and (hover: none), (max-width: 420px) and (pointer: coarse) {
+  .task-head-actions .small-button.task-share {
+    min-width: 44px;
+    min-height: 44px;
   }
 }
 

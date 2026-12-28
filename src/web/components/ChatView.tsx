@@ -3266,7 +3266,7 @@ export function ChatView({
           latestReplyId={latestFinishedReply?.id}
           onSelectKey={(key) => selectArtifact(key)}
           onPrefill={showComposer ? onUseStep : undefined}
-          onSendMessage={showComposer && connected ? (text) => send(text, []) : undefined}
+          onSendMessage={showComposer && connected ? (text, attachments) => send(text, attachments ?? []) : undefined}
           onMemberRequested={(kind, afterKey) => setPendingArtifactUpdate({ kind, afterKey })}
           onPreviewFile={(messageId, path) => {
             const msg = conv.messages.find((m) => m.id === messageId);
@@ -3319,7 +3319,7 @@ export function ChatView({
               setPreviewHidden(false);
             }}
             onFeedback={showComposer ? onUseStep : undefined}
-            onSendMessage={showComposer && connected ? (text) => send(text, []) : undefined}
+            onSendMessage={showComposer && connected ? (text, attachments) => send(text, attachments ?? []) : undefined}
           />
         </Deferred>
       )}

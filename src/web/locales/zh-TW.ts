@@ -5600,6 +5600,8 @@ export const zhTW = {
     wholeTeamHint: '未指定時由團隊處理',
     annotatePlaceholder: '輸入問題，或說明要調整什麼…',
     annotateDefaultPrompt: '請幫我看一下我框選的這個區域：',
+    annotationScreenshotAlt: '圈選區域截圖',
+    annotationDetails: '圈選資訊',
     sendToMember: '送出給成員',
     reload: '重新載入',
     download: '下載',

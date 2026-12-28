@@ -107,6 +107,48 @@ export function projectTaskNavBar(o: {
 }
 
 /**
+ * Estimates visual display width units for a grapheme in a 13px sans-serif SVG label
+ * (CJK / full-width / emoji ≈ 2 units, wide uppercase ≈ 1.25, standard Latin ≈ 1, narrow ≈ 0.6).
+ */
+const WIDE_GLYPH =
+  /[\p{sc=Han}\p{sc=Hiragana}\p{sc=Katakana}\p{sc=Hangul}\u3000-\u303f\uff01-\uff60\uffe0-\uffe6\p{Extended_Pictographic}]/u;
+const NARROW_GLYPH = /^[ilI1.,:;'"!|`()[\]{}\s]$/;
+const WIDE_LATIN = /^[A-ZWM@#%&]$/;
+
+function svgGlyphUnits(g: string): number {
+  if (WIDE_GLYPH.test(g)) return 2;
+  if (NARROW_GLYPH.test(g)) return 0.6;
+  if (WIDE_LATIN.test(g)) return 1.25;
+  return 1;
+}
+
+/**
+ * Truncates `text` by visual display width (accounting for 2× wide CJK/emoji glyphs) so SVG labels
+ * fit cleanly inside fixed-width cards and always end with a single `…` when clipped.
+ */
+export function clipSvgLabel(text: string, maxUnits: number): string {
+  const clean = text.replace(/\s+/g, ' ').trim();
+  if (!clean || maxUnits <= 0) return '';
+  const chars =
+    typeof Intl.Segmenter === 'function'
+      ? Array.from(new Intl.Segmenter(undefined, { granularity: 'grapheme' }).segment(clean), (s) => s.segment)
+      : Array.from(clean);
+  let total = 0;
+  for (const ch of chars) total += svgGlyphUnits(ch);
+  if (total <= maxUnits) return clean;
+  const budget = Math.max(0, maxUnits - 1.4);
+  let used = 0;
+  let out = '';
+  for (const ch of chars) {
+    const w = svgGlyphUnits(ch);
+    if (used + w > budget) break;
+    out += ch;
+    used += w;
+  }
+  return `${out.trimEnd()}…`;
+}
+
+/**
  * Deterministic, zero-JS static SVG Task Map rendered directly from `taskRelations()` + `taskMapLayout()`.
  * Works in light and dark mode via CSS variables; included task nodes are clickable `relay-share-page:` links.
  */
@@ -186,7 +228,9 @@ export function renderStaticProjectMapSvg(o: {
     );
   }
 
+  const clipDefs: string[] = [];
   const nodeSvg: string[] = [];
+  let nodeIdx = 0;
   for (const [id, pos] of coords.entries()) {
     const conv = byId.get(id);
     if (!conv) continue;
@@ -203,21 +247,30 @@ export function renderStaticProjectMapSvg(o: {
           : 'var(--info, #2563eb)';
     const doneCards = cards.filter((c) => c.status === 'done').length;
     const msgCount = o.messageCounts?.get(id);
-    const sub = isDiscovery
+    const rawSub = isDiscovery
       ? o.t.share.project.taskDiscovery
       : cards.length
         ? `${doneCards}/${cards.length}`
         : msgCount !== undefined && msgCount > 0
           ? o.t.share.project.taskMessagesCount(msgCount)
           : '';
-    const title = clip(conv.title, 26);
     const file = o.taskFiles.get(id);
+    const title = clipSvgLabel(conv.title, 21);
+    const sub = clipSvgLabel(rawSub, file ? 20 : 24);
     const borderColor = file ? 'var(--info, #2563eb)' : 'var(--border, #e4e4e7)';
+    const idx = ++nodeIdx;
+    const titleClipId = `share-node-title-${idx}`;
+    const subClipId = `share-node-sub-${idx}`;
+    clipDefs.push(
+      `<clipPath id="${titleClipId}"><rect x="${pos.x + 26}" y="${pos.y + 4}" width="${NODE_W - 38}" height="34" /></clipPath>`,
+      `<clipPath id="${subClipId}"><rect x="${pos.x + 14}" y="${pos.y + 34}" width="${file ? NODE_W - 44 : NODE_W - 28}" height="28" /></clipPath>`,
+    );
     const inner =
+      `<title>${escapeHtml(conv.title)}</title>` +
       `<rect x="${pos.x}" y="${pos.y}" width="${NODE_W}" height="${NODE_H}" rx="10" fill="var(--bg, #ffffff)" stroke="${borderColor}" stroke-width="${file ? 1.5 : 1}" />` +
       `<circle cx="${pos.x + 16}" cy="${pos.y + 24}" r="4.5" fill="${dotColor}" />` +
-      `<text x="${pos.x + 28}" y="${pos.y + 28}" fill="var(--text, #18181b)" font-size="13" font-weight="600" font-family="var(--font, sans-serif)">${escapeHtml(title)}</text>` +
-      `<text x="${pos.x + 16}" y="${pos.y + 50}" fill="var(--muted, #71717a)" font-size="11.5" font-family="var(--font, sans-serif)">${escapeHtml(sub)}</text>` +
+      `<text x="${pos.x + 28}" y="${pos.y + 28}" clip-path="url(#${titleClipId})" fill="var(--text, #18181b)" font-size="13" font-weight="600" font-family="var(--font, sans-serif)">${escapeHtml(title)}</text>` +
+      `<text x="${pos.x + 16}" y="${pos.y + 50}" clip-path="url(#${subClipId})" fill="var(--muted, #71717a)" font-size="11.5" font-family="var(--font, sans-serif)">${escapeHtml(sub)}</text>` +
       (file
         ? `<text x="${pos.x + NODE_W - 14}" y="${pos.y + 50}" text-anchor="end" fill="var(--info, #2563eb)" font-size="11.5" font-weight="600" font-family="var(--font, sans-serif)">→</text>`
         : '');
@@ -233,6 +286,7 @@ export function renderStaticProjectMapSvg(o: {
     '<defs>' +
     '<marker id="share-arrow-msg" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 0 1 L 10 5 L 0 9 z" fill="var(--info, #2563eb)" /></marker>' +
     '<marker id="share-arrow-dep" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 0 1 L 10 5 L 0 9 z" fill="var(--muted, #71717a)" /></marker>' +
+    clipDefs.join('') +
     '</defs>' +
     edgeSvg.join('') +
     nodeSvg.join('') +
