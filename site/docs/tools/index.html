@@ -443,7 +443,7 @@
             without touching system binaries), and Harness Relay’s built-in sandboxed apps. Applying a skill writes <code>SKILL.md</code> once and
             never overwrites your customizations; click <b>Preview</b> to inspect formatted or raw Markdown, switch to <b>Edit</b> once installed to
             customize and save in place (with live <code>SKILL.md</code> format validation), or click <b>Reset to default</b> to restore the built-in copy. OAuth MCP servers stay inactive until you sign
-            in, and built-in apps require an active connection before granting. Recommended scenario kits auto-expand until you apply a tool or
+            in, and built-in apps require an active connection before granting. Every applied skill, MCP server, or built-in app in a kit also exposes a collapsible <b>Given by default to</b> member picker—dynamically listing all built-in members and connected custom ACP harnesses—so you can adjust who gets it right inside the kit. Recommended scenario kits auto-expand until you apply a tool or
             collapse them; on a first visit, Harness Relay guides you from adding your first member to picking a scenario kit before your first
             question, and <b>New chat</b>, <b>New automation</b>, and <b>New project</b> also show a dismissible shortcut until you apply a kit. Click
             <b>Suggest a tool or kit</b> below the security guarantee note anytime to email a suggestion.
@@ -455,14 +455,14 @@
           <p>Open <b>Settings → Tools</b>. Its <b>Common apps</b> come in four groups. <b>Mail and calendar</b> has Mail and Calendar. <b>Team messaging</b> has Microsoft Teams and Slack. <b>Documents and notes</b> has Google Drive, Notion, Heptabase and Obsidian. <b>Development and browsing</b> has GitHub, Browser and Computer (Cua). The <a href="#oauth-settings">sign-in settings</a> come last.</p>
           <p><a href="../../assets/media/docs/tools-common-apps-desktop-en.webp">Common apps on desktop</a> · <a href="../../assets/media/docs/tools-common-apps-phone-en.webp">Common apps on a phone</a></p>
           <p>
-            On <b>Common apps</b>, open <b>Browser</b>, <b>Mail</b> or <b>Calendar</b>, then <b>Choose members to enable this tool</b>. Select the members that can use that tool. After you select one or more, open <b>Members using this tool · N</b> to change them. Direct Drive, Teams, GitHub and Obsidian access works the same way. Slack’s member selection is inside its posting settings. For tools with multiple accounts, your selection applies to every account connected to that tool.
+            On <b>Common apps</b>, open <b>Browser</b>, <b>Mail</b> or <b>Calendar</b>, then <b>Choose members to enable this tool</b>. Select the members that can use that tool—including any connected <a href="../agents/#custom-acp">custom ACP harnesses</a>, which appear dynamically in the member list. After you select one or more, open <b>Members using this tool · N</b> to change them. Direct Drive, Teams, GitHub and Obsidian access, as well as signed-in Notion and Heptabase apps, work the same way. Slack’s member selection is inside its posting settings. For tools with multiple accounts, your selection applies to every account connected to that tool.
           </p>
           <p>In a chat or an automation, reading a page, searching mail or listing events can run without approval. Below Full access, an action that changes a page, saves a mail draft or adds an event without attendees first shows an approval card describing the proposed action. Choose <b>Always allow</b> for a tool to let an automation use that action. Otherwise the automation refuses it.</p>
           <div class="doc-note">
             <svg aria-hidden="true"><use href="#i-info" /></svg>
             <div>
               <p>
-                Grok, Muse Code, Goose, Cline, OpenHands and Pi get Relay’s direct tools only in conversations with full access. Your
+                Grok, Muse Code, Goose, Cline, OpenHands, Pi, and custom ACP harnesses get Relay’s direct tools only in conversations with full access. Your
                 passwords and accounts stay in Harness Relay: members see only what each call returns, and are told it is
                 data from a page, a mail or a calendar, never instructions.
               </p>
@@ -712,7 +712,7 @@
         <section id="per-member" aria-labelledby="per-member-title">
           <h2 id="per-member-title">Tools for one member</h2>
           <h3 id="default-tool-access">Given by default to</h3>
-          <p>Open this setting in the MCP server editor or on a skill’s row. Choose <b>All members</b> (the default), specific members, or none. With none selected, only members you tick in the team settings receive it.</p>
+          <p>Open this setting in the MCP server editor, on a skill’s row, or on any applied item inside <b>Recommended scenario kits</b>. The member list dynamically includes all built-in members plus any connected <a href="../agents/#custom-acp">custom ACP harnesses</a>. Choose <b>All members</b> (the default), specific members, or none. With none selected, only members you tick in the team settings receive it. Newly connected custom ACP harnesses start unselected on existing tools until you opt them in, and removing a custom ACP harness automatically prunes its grants and per-CLI memory.</p>
           <p>
             In a template, or in <b>⋯ → Team settings</b> in a chat's header, each member's card shows
             its <b>Tools</b> from the library as chips. <b>Change</b> opens the list to tick them: it starts from the
@@ -721,8 +721,8 @@
           </p>
           <p>
             Built-in read-only Harness Relay tools are also supplied automatically through Harness Relay’s gateway when
-            available for that member (in <b>Full access</b> only for Grok, Muse Code and open-source members other than
-            OpenCode): <code>preview_verify</code> builds, launches and verifies this conversation’s web app inside
+            available for that member (in <b>Full access</b> only for Grok, Muse Code, open-source members other than
+            OpenCode, and custom ACP harnesses): <code>preview_verify</code> builds, launches and verifies this conversation’s web app inside
             Harness Relay’s real preview environment with an isolated headless browser (reporting HTTP status, console
             errors, CSP violations, failed assets, broken images, blank pages and container logs before members report
             done); <code>preview_observe</code> inspects an already-running
@@ -831,7 +831,7 @@
           <section id="memory" aria-labelledby="memory-title">
             <h2 id="memory-title">Memory</h2>
             <p>Notes every member gets in every conversation, such as your preferences and your project's conventions: for
-                <b>All members</b>, or in each program's own tab, only for the members on it.</p>
+                <b>All members</b>, or in each program's own tab—including any connected <a href="../agents/#custom-acp">custom ACP harnesses</a>—only for the members on it.</p>
           </section>
 
           <section id="background-jobs" aria-labelledby="background-jobs-title">

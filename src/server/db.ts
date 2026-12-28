@@ -1387,7 +1387,18 @@ const MIGRATIONS: string[] = [
     ended_at        INTEGER
   );
   CREATE INDEX IF NOT EXISTS background_jobs_status ON background_jobs(status, started_at DESC);`,
-  // 104: External bots (Remote MCP + OAuth 2.1 + Outbound Webhooks): provenance columns and client/token/OAuth tables.
+  // 104: restart-resume count, request language, and recovery notices on persisted Ask-the-Lead,
+  // Ask-the-Project, and private side follow-up messages so interrupted runs auto-resume safely after restart.
+  `ALTER TABLE workspace_ask_messages ADD COLUMN resumes INTEGER NOT NULL DEFAULT 0;
+  ALTER TABLE workspace_ask_messages ADD COLUMN lang TEXT;
+  ALTER TABLE workspace_ask_messages ADD COLUMN notices_json TEXT;
+  ALTER TABLE project_ask_messages ADD COLUMN resumes INTEGER NOT NULL DEFAULT 0;
+  ALTER TABLE project_ask_messages ADD COLUMN lang TEXT;
+  ALTER TABLE project_ask_messages ADD COLUMN notices_json TEXT;
+  ALTER TABLE side_follow_up_messages ADD COLUMN resumes INTEGER NOT NULL DEFAULT 0;
+  ALTER TABLE side_follow_up_messages ADD COLUMN lang TEXT;
+  ALTER TABLE side_follow_up_messages ADD COLUMN notices_json TEXT;`,
+  // 105: External bots (Remote MCP + OAuth 2.1 + Outbound Webhooks): provenance columns and client/token/OAuth tables.
   `ALTER TABLE conversations ADD COLUMN bot_source TEXT;
   ALTER TABLE conversation_groups ADD COLUMN bot_source TEXT;
   CREATE TABLE IF NOT EXISTS external_bot_clients (
@@ -1524,11 +1535,36 @@ function repairEarlyHarnessImprovementsNumbering(db: Database, version: number):
   return nextVersion;
 }
 
+/**
+ * On the `feat/external-bot-mcp` branch before `main`'s migration 104 (`resumes`, `lang`, `notices_json`)
+ * was merged in, the External Bots migration had number 104 (now 105). A data folder migrated by that
+ * build already has `external_bot_clients` and `conversations.bot_source` at `user_version = 104` without
+ * `workspace_ask_messages.resumes`. Apply migration 104 and advance `user_version` to 105 so migration 105
+ * is not replayed.
+ */
+function repairEarlyExternalBotsNumbering(db: Database, version: number): number {
+  if (version < 104) return version;
+  const has = (sql: string) => Boolean(db.prepare(sql).get());
+  const early =
+    has("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'external_bot_clients'") &&
+    !has("SELECT 1 FROM pragma_table_info('workspace_ask_messages') WHERE name = 'resumes'");
+  if (!early) return version;
+  const nextVersion = Math.max(version, 105);
+  transaction(db, () => {
+    db.exec(MIGRATIONS[103]!);
+    if (nextVersion !== version) db.exec(`PRAGMA user_version = ${nextVersion}`);
+  });
+  return nextVersion;
+}
+
 function migrate(db: Database): void {
   const initial = Number((db.prepare('PRAGMA user_version').get() as { user_version: number }).user_version);
-  const current = repairEarlyHarnessImprovementsNumbering(
+  const current = repairEarlyExternalBotsNumbering(
     db,
-    repairMissingCustomAcpTable(db, repairEarlyMeetingsNumbering(db, repairEarlyNumbering(db, initial))),
+    repairEarlyHarnessImprovementsNumbering(
+      db,
+      repairMissingCustomAcpTable(db, repairEarlyMeetingsNumbering(db, repairEarlyNumbering(db, initial))),
+    ),
   );
   for (let v = current; v < MIGRATIONS.length; v++) {
     transaction(db, () => {
@@ -1541,7 +1577,7 @@ function migrate(db: Database): void {
   if (hasSideTable && !db.prepare("SELECT 1 FROM pragma_table_info('side_follow_up_messages') WHERE name = 'attachments_json'").get()) {
     db.exec('ALTER TABLE side_follow_up_messages ADD COLUMN attachments_json TEXT');
   }
-  // Unreleased schema-104 databases created on feat/external-bot-mcp before bot-owned projects were added lack `conversation_groups.bot_source`.
+  // Unreleased schema-104/105 databases created on feat/external-bot-mcp before bot-owned projects were added lack `conversation_groups.bot_source`.
   if (!db.prepare("SELECT 1 FROM pragma_table_info('conversation_groups') WHERE name = 'bot_source'").get()) {
     db.exec('ALTER TABLE conversation_groups ADD COLUMN bot_source TEXT');
   }

@@ -808,6 +808,11 @@ export const api = {
       `/api/groups/${encodeURIComponent(id)}/task/asks/${encodeURIComponent(askId)}/messages/${encodeURIComponent(messageId)}`,
       { question },
     ),
+  retryProjectAsk: (id: string, askId: string, messageId: string) =>
+    request<ProjectAskThread>(
+      'POST',
+      `/api/groups/${encodeURIComponent(id)}/task/asks/${encodeURIComponent(askId)}/messages/${encodeURIComponent(messageId)}/retry`,
+    ),
   projectAskAttachmentUrl: (id: string, askId: string, attachmentId: string) =>
     `/api/groups/${encodeURIComponent(id)}/task/asks/${encodeURIComponent(askId)}/attachments/${encodeURIComponent(attachmentId)}`,
   projectAskThread: (id: string, askId: string, signal?: AbortSignal) =>
@@ -853,6 +858,8 @@ export const api = {
     request<WorkspaceAskThread>('POST', '/api/workspace/ask', { question, ...(attachments?.length ? { attachments } : {}) }),
   editWorkspaceAsk: (messageId: string, question: string) =>
     request<WorkspaceAskThread>('PUT', `/api/workspace/ask/messages/${encodeURIComponent(messageId)}`, { question }),
+  retryWorkspaceAsk: (messageId: string) =>
+    request<WorkspaceAskThread>('POST', `/api/workspace/ask/messages/${encodeURIComponent(messageId)}/retry`),
   workspaceAskAttachmentUrl: (attachmentId: string) => `/api/workspace/ask/attachments/${encodeURIComponent(attachmentId)}`,
   stopWorkspaceAsk: () => request<WorkspaceAskThread>('POST', '/api/workspace/ask/stop'),
   clearWorkspaceAsk: () => request<WorkspaceAskThread>('DELETE', '/api/workspace/ask'),
@@ -943,6 +950,12 @@ export const api = {
       'PUT',
       `/api/conversations/${encodeURIComponent(id)}/side-follow-ups/${encodeURIComponent(threadId)}/messages/${encodeURIComponent(sideMessageId)}`,
       { text },
+    ),
+  /** Retry a failed or stopped agent reply in a private side follow-up thread. */
+  retrySideFollowUp: (id: string, threadId: string, sideMessageId: string) =>
+    request<{ ok: true; threadId: string; userMessageId: string; agentMessageId: string }>(
+      'POST',
+      `/api/conversations/${encodeURIComponent(id)}/side-follow-ups/${encodeURIComponent(threadId)}/messages/${encodeURIComponent(sideMessageId)}/retry`,
     ),
   /** A new conversation with the messages up to and including this agent reply; returns it. */
   branchPoint: (id: string, messageId?: string) =>

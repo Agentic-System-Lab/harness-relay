@@ -36,6 +36,7 @@ import {
   PaperclipIcon,
   PencilIcon,
   PlusIcon,
+  RetryIcon,
   SettingsIcon,
   SparkleIcon,
   SpeakerIcon,
@@ -263,13 +264,13 @@ export function LeadAskPanel({
     if (draft) el.style.height = `${Math.min(144, el.scrollHeight)}px`;
   }, [draft, hasReadyMember]);
 
-  // Keep latest message visible as questions and answers arrive.
+  // Keep latest message visible as questions, answers, and recovery notices arrive.
   const lastMsg = messages.at(-1);
   useEffect(() => {
     const el = listRef.current;
     if (!el || !messages.length) return;
     el.scrollTop = el.scrollHeight;
-  }, [messages.length, lastMsg?.text.length, lastMsg?.status]);
+  }, [messages.length, lastMsg?.text.length, lastMsg?.notices?.length, lastMsg?.status]);
 
   const leadProvider = thread?.leadProvider ?? 'claude';
   const providerTag = thread?.leadName || providerLabel(leadProvider);
@@ -413,6 +414,30 @@ export function LeadAskPanel({
     } catch (e) {
       if (mountedRef.current) setError((e as Error).message);
       return false;
+    } finally {
+      sendingRef.current = false;
+      if (mountedRef.current) setSending(false);
+    }
+  };
+
+  const retryMessage = async (messageId: string): Promise<void> => {
+    if (busy || sendingRef.current || noMembers) return;
+    sendingRef.current = true;
+    setError('');
+    setSending(true);
+    try {
+      const updated = await api.retryWorkspaceAsk(messageId);
+      if (!mountedRef.current) return;
+      hasThreadRef.current = true;
+      setThread((prev) => {
+        const merged = mergeWorkspaceAskThread(prev, updated);
+        wasStreamingRef.current = merged.messages.some((m) => m.status === 'streaming');
+        return merged;
+      });
+      setLoadError('');
+      onUpdatedRef.current();
+    } catch (e) {
+      if (mountedRef.current) setError((e as Error).message);
     } finally {
       sendingRef.current = false;
       if (mountedRef.current) setSending(false);
@@ -567,6 +592,15 @@ export function LeadAskPanel({
                   const speaking = ttsSnap.current?.sourceId === sourceId && ttsSnap.state !== 'idle';
                   return (
                     <div key={m.id} className={`side-follow-up-msg agent${speaking ? ' tts-speaking-highlight' : ''}`}>
+                      {m.notices && m.notices.length > 0 && (
+                        <div className="side-follow-up-notices">
+                          {m.notices.map((notice, idx) => (
+                            <p key={`${m.id}:notice:${idx}`} className="warn-line small msg-notice" role="note">
+                              {notice}
+                            </p>
+                          ))}
+                        </div>
+                      )}
                       {m.text ? (
                         <Markdown text={m.text} />
                       ) : m.status === 'streaming' ? (
@@ -582,6 +616,19 @@ export function LeadAskPanel({
                       )}
                       {m.status === 'error' && <div className="msg-error">⚠ {m.error}</div>}
                       {m.status === 'aborted' && <p className="muted small">{f.stopped}</p>}
+                      {(m.status === 'error' || m.status === 'aborted') && !busy && !noMembers && (
+                        <div className="side-follow-up-retry-row">
+                          <button
+                            type="button"
+                            className="ghost small-button side-follow-up-retry-btn"
+                            title={t.message.retryTitle}
+                            onClick={() => void retryMessage(m.id)}
+                          >
+                            <RetryIcon size={14} />
+                            <span>{t.message.retry}</span>
+                          </button>
+                        </div>
+                      )}
                       {m.routes && m.routes.length > 0 && (
                         <div className="lead-ask-routes">
                           <p className="lead-ask-routes-title small muted">{s.askLeadRoutesTitle}</p>

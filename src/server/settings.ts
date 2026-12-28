@@ -729,7 +729,7 @@ export class SettingsStore {
       }
     }
     if (keyring) this.loadKeys(keyring);
-    this.tools = new ToolLibrary(db, keyring);
+    this.tools = new ToolLibrary(db, keyring, DATA_DIR, () => this.customAcp.list().map((h) => h.provider));
     this.connectors = new ConnectorStore(db, keyring);
     this.oauth = new OAuthService(new OAuthStore(db, keyring), this.connectors);
     this.mcpOAuth = new McpOAuth(this.tools, this.oauth.signIns);

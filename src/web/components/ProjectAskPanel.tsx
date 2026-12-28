@@ -35,6 +35,7 @@ import {
   PaperclipIcon,
   PencilIcon,
   PlusIcon,
+  RetryIcon,
   SparkleIcon,
   SpeakerIcon,
   StopSquareIcon,
@@ -306,13 +307,13 @@ export function ProjectAskPanel({
     if (draft) el.style.height = `${Math.min(144, el.scrollHeight)}px`;
   }, [draft]);
 
-  // Keep latest message visible as answers arrive.
+  // Keep latest message visible as answers and recovery notices arrive.
   const lastMsg = messages.at(-1);
   useEffect(() => {
     const el = listRef.current;
     if (!el) return;
     el.scrollTop = el.scrollHeight;
-  }, [messages.length, lastMsg?.text.length, lastMsg?.status]);
+  }, [messages.length, lastMsg?.text.length, lastMsg?.notices?.length, lastMsg?.status]);
 
   const liveById = useMemo(() => new Map(threads.map((th) => [th.id, th])), [threads]);
   const leadProvider = thread?.leadProvider ?? 'claude';
@@ -411,6 +412,28 @@ export function ProjectAskPanel({
     } catch (e) {
       if (reqGenRef.current === gen) setError((e as Error).message);
       return false;
+    } finally {
+      if (reqGenRef.current === gen) {
+        sendingRef.current = false;
+        setSending(false);
+      }
+    }
+  };
+
+  const retryMessage = async (messageId: string): Promise<void> => {
+    if (!thread || busy || sendingRef.current) return;
+    const gen = reqGenRef.current;
+    sendingRef.current = true;
+    setError('');
+    setSending(true);
+    try {
+      const updated = await api.retryProjectAsk(groupId, thread.id, messageId);
+      if (reqGenRef.current !== gen) return;
+      hasThreadRef.current = true;
+      setThread((prev) => mergeProjectAskThread(prev, updated));
+      onUpdatedRef.current();
+    } catch (e) {
+      if (reqGenRef.current === gen) setError((e as Error).message);
     } finally {
       if (reqGenRef.current === gen) {
         sendingRef.current = false;
@@ -656,6 +679,15 @@ export function ProjectAskPanel({
                 />
               ) : (
                 <div key={m.id} className="side-follow-up-msg agent">
+                  {m.notices && m.notices.length > 0 && (
+                    <div className="side-follow-up-notices">
+                      {m.notices.map((notice, idx) => (
+                        <p key={`${m.id}:notice:${idx}`} className="warn-line small msg-notice" role="note">
+                          {notice}
+                        </p>
+                      ))}
+                    </div>
+                  )}
                   {m.text ? (
                     <Markdown text={m.text} />
                   ) : m.status === 'streaming' ? (
@@ -671,6 +703,19 @@ export function ProjectAskPanel({
                   )}
                   {m.status === 'error' && <div className="msg-error">⚠ {m.error}</div>}
                   {m.status === 'aborted' && <p className="muted small">{s.stopped}</p>}
+                  {(m.status === 'error' || m.status === 'aborted') && !busy && (
+                    <div className="side-follow-up-retry-row">
+                      <button
+                        type="button"
+                        className="ghost small-button side-follow-up-retry-btn"
+                        title={t.message.retryTitle}
+                        onClick={() => void retryMessage(m.id)}
+                      >
+                        <RetryIcon size={14} />
+                        <span>{t.message.retry}</span>
+                      </button>
+                    </div>
+                  )}
                   {m.suggestedTasks && m.suggestedTasks.length > 0 && (
                     <div className="project-ask-routes">
                       <p className="project-ask-routes-title small muted">{k.suggestedTitle}</p>

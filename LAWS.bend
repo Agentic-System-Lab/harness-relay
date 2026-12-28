@@ -21,6 +21,7 @@ import ./bend/cost_optimization.bend as CostOpt
 import ./bend/voice_output.bend as VoiceOut
 import ./bend/desktop_icons.bend as DeskIcons
 import ./bend/ui_layout.bend as UiLayout
+import ./bend/task_map.bend as TaskMap
 import ./bend/external_bots.bend as ExtBots
 
 # ============================================================================
@@ -5715,6 +5716,51 @@ law custom_acp_edit_never_auto_perm_config:
 law custom_acp_full_allows_bypass_perm_config:
   {CustomAcp.custom_acp_permission_config_safe(CustomAcp.PermFull{}, CustomAcp.PermCfgBypass{}) == True{} : Bool}
 
+# Tool library access: built-in providers always allowed; custom ACP allowed iff configured; invalid/unconfigured never allowed.
+law custom_acp_tool_builtin_always_allowed:
+  for c: Bool
+  {CustomAcp.custom_acp_tool_provider_allowed(CustomAcp.ToolProvBuiltin{}, c) == True{} : Bool}
+
+law custom_acp_tool_configured_allowed:
+  {CustomAcp.custom_acp_tool_provider_allowed(CustomAcp.ToolProvCustomAcp{}, True{}) == True{} : Bool}
+
+law custom_acp_tool_unconfigured_never_allowed:
+  {CustomAcp.custom_acp_tool_provider_allowed(CustomAcp.ToolProvCustomAcp{}, False{}) == False{} : Bool}
+
+law custom_acp_tool_invalid_never_allowed:
+  for c: Bool
+  {CustomAcp.custom_acp_tool_provider_allowed(CustomAcp.ToolProvInvalid{}, c) == False{} : Bool}
+
+# Deletion pruning: deleting or unconfiguring a custom ACP harness ALWAYS revokes its prior tool grants.
+law custom_acp_deleted_never_retains_grants:
+  for g: Bool
+  for c: Bool
+  {CustomAcp.custom_acp_grant_retained(g, c, True{}) == False{} : Bool}
+
+law custom_acp_unconfigured_never_retains_grants:
+  for g: Bool
+  for p: Bool
+  {CustomAcp.custom_acp_grant_retained(g, False{}, p) == False{} : Bool}
+
+# Gateway boundary: custom ACP harnesses NEVER receive Relay gateway tools below Full access or when gateway is unavailable.
+law custom_acp_gateway_never_readonly:
+  for gw: Bool
+  for gr: Bool
+  {CustomAcp.custom_acp_gateway_allowed(CustomAcp.PermReadOnly{}, gw, gr) == False{} : Bool}
+
+law custom_acp_gateway_never_edit:
+  for gw: Bool
+  for gr: Bool
+  {CustomAcp.custom_acp_gateway_allowed(CustomAcp.PermEdit{}, gw, gr) == False{} : Bool}
+
+law custom_acp_gateway_full_requires_both:
+  {CustomAcp.custom_acp_gateway_allowed(CustomAcp.PermFull{}, True{}, True{}) == True{} : Bool}
+
+law custom_acp_gateway_unavailable_never_granted:
+  for perm: CustomAcp.CustomPermission
+  for gr: Bool
+  {CustomAcp.custom_acp_gateway_allowed(perm, False{}, gr) == False{} : Bool}
+
 # --- Delimited (CSV / TSV) file preview & Project-board HTML/App preview ----
 
 # Editing ALWAYS takes precedence over CSV/TSV table or source view, and hides the Preview/Source toggle.
@@ -6815,6 +6861,15 @@ law self_project_message_never_visible_to_tasks:
   for is_broadcast: Bool
   for targets_thread: Bool
   {Proj.task_message_visible_to_thread(to_user, to_lead, held, True{}, is_broadcast, targets_thread) == False{} : Bool}
+
+law discovery_never_receives_task_message:
+  for to_user: Bool
+  for to_lead: Bool
+  for held: Bool
+  for is_self: Bool
+  for is_broadcast: Bool
+  for targets_thread: Bool
+  {Proj.task_message_visible_to_recipient(True{}, to_user, to_lead, held, is_self, is_broadcast, targets_thread) == False{} : Bool}
 
 law project_ask_stale_run_never_commits:
   for not_closing: Bool
@@ -8256,6 +8311,15 @@ law discovery_composer_shown_while_plan_proposed:
   for active: Bool
   {Proj.discovery_shows_composer(True{}, Proj.BarPlanProposed{}, active) == True{} : Bool}
 
+# Completed discovery classification is the exact dual of composer visibility: a discovery chat is
+# considered completed iff it is in `BarWithTasks` mode (execution tasks exist, no active synthesis or
+# pending initial plan) and idle (`active == False`).
+law discovery_completed_dual_of_composer:
+  for is_discovery: Bool
+  for mode: Proj.DiscoveryBarMode
+  for active: Bool
+  {Proj.discovery_is_completed(is_discovery, mode, active) == Bool.not(Proj.discovery_shows_composer(is_discovery, mode, active)) : Bool}
+
 # Turn recalled-memory disclosure: never leaks when memory is off, never repeats pinned notes on resumed sessions,
 # and includes both budgeted pinned notes and turn-recalled notes on fresh sessions.
 law turn_recalled_disabled_never_leaks:
@@ -8973,6 +9037,266 @@ law side_panel_header_never_overlaps_adjacent:
   for ctrl: UiLayout.HeaderControlKind
   {UiLayout.header_no_adjacent_overlap(UiLayout.side_panel_header_policy(panel, pointer, ctrl)) == True{} : Bool}
 
+# --- Task map: density, semantic zoom, lineage highlighting, filtering & fullscreen details (`src/web/taskMap.ts`) ---
+
+law task_map_complex_defaults_compact:
+  {TaskMap.resolved_density(TaskMap.CountAtLeast7{}, TaskMap.DensityAuto{}) == TaskMap.ModeCompact{} : TaskMap.DensityMode}
+
+law task_map_small_defaults_detailed:
+  {TaskMap.resolved_density(TaskMap.CountBelow7{}, TaskMap.DensityAuto{}) == TaskMap.ModeDetailed{} : TaskMap.DensityMode}
+
+law task_map_semantic_zoom_always_compacts:
+  for band: TaskMap.CountBand
+  for choice: TaskMap.DensityChoice
+  {TaskMap.effective_compact(band, choice, TaskMap.ZoomSemantic{}) == True{} : Bool}
+
+law task_map_bypass_shortcut_never_lit:
+  {TaskMap.edge_visual(TaskMap.EdgeShortcutBypass{}) == TaskMap.VisualOff{} : TaskMap.EdgeVisual}
+
+law task_map_direct_edge_always_on:
+  {TaskMap.edge_visual(TaskMap.EdgeDirect{}) == TaskMap.VisualOn{} : TaskMap.EdgeVisual}
+
+law task_map_chain_edge_soft_lit:
+  {TaskMap.edge_visual(TaskMap.EdgeChain{}) == TaskMap.VisualChain{} : TaskMap.EdgeVisual}
+
+law task_map_unrelated_node_always_dimmed:
+  {TaskMap.node_dimmed(TaskMap.RoleUnrelated{}) == True{} : Bool}
+
+law task_map_isolation_in_chain_always_visible:
+  for filt: TaskMap.MapFilter
+  for finished: Bool
+  for attention: Bool
+  {TaskMap.task_visible(TaskMap.IsoInChain{}, filt, finished, attention) == True{} : Bool}
+
+law task_map_isolation_outside_chain_always_hidden:
+  for filt: TaskMap.MapFilter
+  for finished: Bool
+  for attention: Bool
+  {TaskMap.task_visible(TaskMap.IsoOutsideChain{}, filt, finished, attention) == False{} : Bool}
+
+law task_map_active_filter_hides_finished:
+  for attention: Bool
+  {TaskMap.task_visible(TaskMap.IsoOff{}, TaskMap.FilterActive{}, True{}, attention) == False{} : Bool}
+
+law task_map_attention_filter_requires_attention:
+  for finished: Bool
+  {TaskMap.task_visible(TaskMap.IsoOff{}, TaskMap.FilterAttention{}, finished, False{}) == False{} : Bool}
+
+law task_map_fullscreen_wide_nonblocking:
+  {TaskMap.details_mode(True{}, TaskMap.ViewportWide{}, True{}) == TaskMap.DetailsSideBySide{} : TaskMap.DetailsMode}
+
+law task_map_inline_preserves_modal_drawer:
+  for width: TaskMap.ViewportWidth
+  {TaskMap.details_mode(False{}, width, True{}) == TaskMap.DetailsModalDrawer{} : TaskMap.DetailsMode}
+
+law task_map_fullscreen_wide_escape_closes_details_first:
+  {TaskMap.fullscreen_escape_action(TaskMap.ViewportWide{}, True{}) == TaskMap.EscCloseDetails{} : TaskMap.EscapeAction}
+
+law task_map_hidden_chosen_never_drives_focus:
+  for has_chosen: Bool
+  {TaskMap.resolve_focus(has_chosen, False{}, False{}, False{}) == TaskMap.FocusNone{} : TaskMap.FocusTarget}
+
+law task_map_visible_chosen_wins_over_hover:
+  for has_hovered: Bool
+  for hovered_visible: Bool
+  {TaskMap.resolve_focus(True{}, True{}, has_hovered, hovered_visible) == TaskMap.FocusChosen{} : TaskMap.FocusTarget}
+
+# --- Read-only background restart resume & manual Q&A retry (`src/shared/durable.ts`) ---
+
+law bg_resume_never_when_closing:
+  for tv: Bool
+  for hi: Bool
+  for pp: Bool
+  for r: Nat
+  for l: Nat
+  {Dur.background_resume_step(tv, hi, pp, True{}, r, l) == Dur.BgUnavailable{} : Dur.BackgroundResumeStep}
+
+law bg_resume_never_when_invalid_target:
+  for hi: Bool
+  for pp: Bool
+  for cl: Bool
+  for r: Nat
+  for l: Nat
+  {Dur.background_resume_step(False{}, hi, pp, cl, r, l) == Dur.BgUnavailable{} : Dur.BackgroundResumeStep}
+
+law bg_resume_never_when_no_input:
+  for tv: Bool
+  for pp: Bool
+  for cl: Bool
+  for r: Nat
+  for l: Nat
+  {Dur.background_resume_step(tv, False{}, pp, cl, r, l) == Dur.BgUnavailable{} : Dur.BackgroundResumeStep}
+
+law bg_resume_never_when_paused:
+  for tv: Bool
+  for hi: Bool
+  for cl: Bool
+  for r: Nat
+  for l: Nat
+  {Dur.background_resume_step(tv, hi, True{}, cl, r, l) == Dur.BgUnavailable{} : Dur.BackgroundResumeStep}
+
+law bg_resume_exhausted_when_limit_zero:
+  for r: Nat
+  {Dur.background_resume_step(True{}, True{}, False{}, False{}, r, 0n) == Dur.BgExhausted{} : Dur.BackgroundResumeStep}
+
+law bg_resume_exhausted_at_or_past_limit:
+  for n: Nat
+  for d: Nat
+  {Dur.background_resume_step(True{}, True{}, False{}, False{}, Nat.add(n, d), n) == Dur.BgExhausted{} : Dur.BackgroundResumeStep}
+
+law bg_resume_proceeds_when_valid_and_under_limit:
+  for r: Nat
+  for d: Nat
+  {Dur.background_resume_step(True{}, True{}, False{}, False{}, r, Nat.add(r, 1n+d)) == Dur.BgResume{} : Dur.BackgroundResumeStep}
+
+law ask_retry_requires_thread:
+  for so: Bool
+  for ta: Bool
+  for tr: Bool
+  for hq: Bool
+  for ts: Bool
+  for pp: Bool
+  for cl: Bool
+  {Dur.ask_retry_allowed(False{}, so, ta, tr, hq, ts, pp, cl) == False{} : Bool}
+
+law ask_retry_requires_same_owner:
+  for te: Bool
+  for ta: Bool
+  for tr: Bool
+  for hq: Bool
+  for ts: Bool
+  for pp: Bool
+  for cl: Bool
+  {Dur.ask_retry_allowed(te, False{}, ta, tr, hq, ts, pp, cl) == False{} : Bool}
+
+law ask_retry_requires_agent_target:
+  for te: Bool
+  for so: Bool
+  for tr: Bool
+  for hq: Bool
+  for ts: Bool
+  for pp: Bool
+  for cl: Bool
+  {Dur.ask_retry_allowed(te, so, False{}, tr, hq, ts, pp, cl) == False{} : Bool}
+
+law ask_retry_requires_retryable_status:
+  for te: Bool
+  for so: Bool
+  for ta: Bool
+  for hq: Bool
+  for ts: Bool
+  for pp: Bool
+  for cl: Bool
+  {Dur.ask_retry_allowed(te, so, ta, False{}, hq, ts, pp, cl) == False{} : Bool}
+
+law ask_retry_requires_question:
+  for te: Bool
+  for so: Bool
+  for ta: Bool
+  for tr: Bool
+  for ts: Bool
+  for pp: Bool
+  for cl: Bool
+  {Dur.ask_retry_allowed(te, so, ta, tr, False{}, ts, pp, cl) == False{} : Bool}
+
+law ask_retry_refused_while_streaming:
+  for te: Bool
+  for so: Bool
+  for ta: Bool
+  for tr: Bool
+  for hq: Bool
+  for pp: Bool
+  for cl: Bool
+  {Dur.ask_retry_allowed(te, so, ta, tr, hq, True{}, pp, cl) == False{} : Bool}
+
+law ask_retry_refused_when_paused:
+  for te: Bool
+  for so: Bool
+  for ta: Bool
+  for tr: Bool
+  for hq: Bool
+  for ts: Bool
+  for cl: Bool
+  {Dur.ask_retry_allowed(te, so, ta, tr, hq, ts, True{}, cl) == False{} : Bool}
+
+law ask_retry_refused_when_closing:
+  for te: Bool
+  for so: Bool
+  for ta: Bool
+  for tr: Bool
+  for hq: Bool
+  for ts: Bool
+  for pp: Bool
+  {Dur.ask_retry_allowed(te, so, ta, tr, hq, ts, pp, True{}) == False{} : Bool}
+
+law ask_retry_allows_valid:
+  {Dur.ask_retry_allowed(True{}, True{}, True{}, True{}, True{}, False{}, False{}, False{}) == True{} : Bool}
+
+# Completed requirements-clarification (`discovery`) chats are always finished and never need attention,
+# so they are hidden under both the Active ("未完成") and Needs attention ("需注意") quick filters while
+# remaining visible under All ("全部"). Incomplete discovery chats stay visible under Active.
+law task_map_completed_discovery_always_finished:
+  for done_signal: Bool
+  for held: Bool
+  for stalled: Bool
+  for unshared: Bool
+  {TaskMap.task_is_finished(True{}, done_signal, held, stalled, unshared) == True{} : Bool}
+
+law task_map_completed_discovery_never_attention:
+  for has_attention_signal: Bool
+  {TaskMap.task_needs_attention(True{}, has_attention_signal) == False{} : Bool}
+
+law task_map_completed_discovery_hidden_in_active_filter:
+  for done_signal: Bool
+  for held: Bool
+  for stalled: Bool
+  for unshared: Bool
+  for has_attention_signal: Bool
+  {TaskMap.task_visible(
+    TaskMap.IsoOff{},
+    TaskMap.FilterActive{},
+    TaskMap.task_is_finished(True{}, done_signal, held, stalled, unshared),
+    TaskMap.task_needs_attention(True{}, has_attention_signal)
+  ) == False{} : Bool}
+
+law task_map_completed_discovery_hidden_in_attention_filter:
+  for done_signal: Bool
+  for held: Bool
+  for stalled: Bool
+  for unshared: Bool
+  for has_attention_signal: Bool
+  {TaskMap.task_visible(
+    TaskMap.IsoOff{},
+    TaskMap.FilterAttention{},
+    TaskMap.task_is_finished(True{}, done_signal, held, stalled, unshared),
+    TaskMap.task_needs_attention(True{}, has_attention_signal)
+  ) == False{} : Bool}
+
+law task_map_completed_discovery_visible_in_all_filter:
+  for done_signal: Bool
+  for held: Bool
+  for stalled: Bool
+  for unshared: Bool
+  for has_attention_signal: Bool
+  {TaskMap.task_visible(
+    TaskMap.IsoOff{},
+    TaskMap.FilterAll{},
+    TaskMap.task_is_finished(True{}, done_signal, held, stalled, unshared),
+    TaskMap.task_needs_attention(True{}, has_attention_signal)
+  ) == True{} : Bool}
+
+law task_map_incomplete_discovery_visible_in_active_filter:
+  for held: Bool
+  for stalled: Bool
+  for unshared: Bool
+  for has_attention_signal: Bool
+  {TaskMap.task_visible(
+    TaskMap.IsoOff{},
+    TaskMap.FilterActive{},
+    TaskMap.task_is_finished(False{}, False{}, held, stalled, unshared),
+    TaskMap.task_needs_attention(False{}, has_attention_signal)
+  ) == True{} : Bool}
+
 # --- External Bots (Remote MCP, OAuth 2.1, Outbound Webhooks) ---
 
 law admission_external_bot_never_bypasses_limit:
@@ -9248,5 +9572,3 @@ law external_bot_run_end_dedupes_already_notified_wait:
   for hc: Bool
   for ab: Bool
   {ExtBots.run_end_webhook_allowed(hc, ab, True{}, True{}) == False{} : Bool}
-
-

@@ -11491,6 +11491,8 @@ mark.side-follow-up-mark.flash {
   display: inline-flex;
   flex-wrap: wrap;
   gap: 6px;
+  max-width: 100%;
+  min-width: 0;
 }
 
 .provider-picks button {
@@ -11503,10 +11505,16 @@ mark.side-follow-up-mark.flash {
   display: inline-flex;
   align-items: center;
   gap: 6px;
+  max-width: 100%;
+  min-width: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: left;
 }
 
 .provider-picks button::before {
   content: '';
+  flex: none;
   width: 7px;
   height: 7px;
   border-radius: 50%;
@@ -11521,6 +11529,13 @@ mark.side-follow-up-mark.flash {
 
 .provider-picks button.on::before {
   background: var(--accent);
+}
+
+@media (pointer: coarse) {
+  .provider-picks button {
+    min-height: 44px;
+    padding: 8px 12px;
+  }
 }
 
 .tool-scope {
@@ -16727,6 +16742,40 @@ mark.side-follow-up-mark:focus-visible {
   font-size: 11.5px;
   line-height: 1.4;
   color: var(--muted);
+}
+
+.side-follow-up-notices {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.side-follow-up-notices .msg-notice {
+  margin: 0;
+}
+
+.side-follow-up-retry-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 2px;
+}
+
+.side-follow-up-retry-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+@media (pointer: coarse) {
+  .side-follow-up-retry-btn {
+    min-height: 44px;
+    padding: 8px 14px;
+  }
 }
 
 .side-follow-up-msg-foot {

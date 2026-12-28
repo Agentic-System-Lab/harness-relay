@@ -1,13 +1,18 @@
 import {
   CUSTOM_ACP_ID_RE,
   CUSTOM_ACP_LIMITS,
+  PROVIDERS,
+  customAcpSlug,
   isBuiltinProvider,
+  isCustomAcpProvider,
   type CustomAcpAdmissionOutcome,
   type CustomAcpAuthMode,
   type CustomAcpBlockerId,
+  type CustomAcpProvider,
   type CustomAcpVerdict,
   type CustomAcpWarningId,
   type Permission,
+  type Provider,
 } from './types';
 
 /**
@@ -160,6 +165,50 @@ export function customAcpPermissionConfigSafe(permission: Permission, value: str
   const kind = classifyCustomAcpPermConfig(value, label);
   if (permission === 'full') return kind === 'bypass';
   return kind === 'ask';
+}
+
+/**
+ * Whether a provider id may be granted access to a Tool Library item (MCP server, skill,
+ * Relay tool group, or per-CLI memory scope).
+ * Mirrors `custom_acp_tool_provider_allowed` in `bend/custom_acp.bend`:
+ * - Built-in providers are always allowed.
+ * - Custom ACP providers (`acp:<slug>`) are allowed iff `<slug>` is currently configured.
+ * - Invalid, unconfigured, or deleted provider ids are NEVER allowed.
+ */
+export function customAcpToolProviderAllowed(provider: string, configuredCustomIds: ReadonlySet<string>): boolean {
+  if (isBuiltinProvider(provider)) return true;
+  if (isCustomAcpProvider(provider)) return configuredCustomIds.has(customAcpSlug(provider));
+  return false;
+}
+
+/**
+ * Whether a custom ACP harness may receive Harness Relay's own gateway tools (`relayTools`).
+ * Mirrors `custom_acp_gateway_allowed` in `bend/custom_acp.bend`:
+ * Custom ACP harnesses run inside Harness Relay's OS sandbox below Full access and are never
+ * in `GATEWAY_OVER_HTTP`, so gateway tools are NEVER granted in `read-only` or `edit` mode.
+ */
+export function customAcpGatewayAllowed(permission: Permission, gatewayAvailable: boolean, grantedByTools: boolean): boolean {
+  return permission === 'full' && gatewayAvailable && grantedByTools;
+}
+
+/** Canonical ordered list of tool-eligible providers: built-in CLIs followed by configured custom ACP harnesses. */
+export function allToolProviders(customProviders: readonly CustomAcpProvider[] = []): Provider[] {
+  const seen = new Set<string>(PROVIDERS);
+  const out: Provider[] = [...PROVIDERS];
+  for (const p of customProviders) {
+    if (isCustomAcpProvider(p) && !seen.has(p)) {
+      seen.add(p);
+      out.push(p);
+    }
+  }
+  return out;
+}
+
+/** Filters a provider list down to currently valid tool providers in canonical order (deduplicated). */
+export function filterKnownToolProviders(input: readonly unknown[], customProviders: readonly CustomAcpProvider[] = []): Provider[] {
+  const allowed = allToolProviders(customProviders);
+  const wanted = new Set(input.filter((p): p is string => typeof p === 'string'));
+  return allowed.filter((p) => wanted.has(p));
 }
 
 /** Synthetic model id injected during offline `backend`-mode ACP probes (never a real model). */

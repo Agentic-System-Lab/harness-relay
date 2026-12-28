@@ -1977,7 +1977,9 @@ export function buildSideFollowUpPrompt({
     ? formatSideFollowUpSteps(reply)
     : '';
 
-  const priorSide = thread.messages.filter(
+  const curIdx = thread.messages.findIndex((m) => m.id === currentUserMessageId);
+  const beforeCurrent = curIdx >= 0 ? thread.messages.slice(0, curIdx) : thread.messages;
+  const priorSide = beforeCurrent.filter(
     (m) => m.id !== currentUserMessageId && m.status !== 'streaming' && (m.text.trim() || m.attachments?.length),
   );
   const sideLines: string[] = [];

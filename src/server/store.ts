@@ -10,6 +10,7 @@ import type { TaskBoardView } from '../shared/taskWake';
 import type { AlertDedupe } from '../shared/notify';
 import type { SilentReason } from '../shared/types';
 import { projectAskHasContent } from '../shared/projectAsk';
+import { discoveryBarMode, discoveryIsCompleted } from '../shared/projectDiscovery';
 import { workspaceAskHasContent } from '../shared/workspaceAsk';
 import { emptyBudgetUsage, normalizeBudgetLimit, roundUsd } from '../shared/budget';
 import { parseCompactionUsage } from '../shared/compaction';
@@ -156,6 +157,8 @@ import {
   DECISION_OUTCOMES,
   DECISION_USAGE_GATES,
   PROVIDERS,
+  isBuiltinProvider,
+  isCustomAcpProvider,
   TASK_CARD_STATUSES,
   TASK_EVIDENCE_KINDS,
   TASK_LIMITS,
@@ -983,7 +986,12 @@ export function skillUsesOf(v: unknown): SkillUse[] | undefined {
   const uses = v.flatMap((x): SkillUse[] => {
     if (!x || typeof x !== 'object') return [];
     const s = x as Record<string, unknown>;
-    if (typeof s.name !== 'string' || !(PROVIDERS as readonly unknown[]).includes(s.provider)) return [];
+    if (
+      typeof s.name !== 'string' ||
+      typeof s.provider !== 'string' ||
+      (!isBuiltinProvider(s.provider) && !isCustomAcpProvider(s.provider))
+    )
+      return [];
     if (s.source !== 'builtin' && s.source !== 'library' && s.source !== 'cli') return [];
     const member = typeof s.agentId === 'string' && typeof s.agentName === 'string';
     return [
@@ -1590,15 +1598,28 @@ function samePartRow(a: readonly (string | number | null)[], b: readonly (string
 
 const seenKey = (convId: string, agentId: string) => `${convId}\u0000${agentId}`;
 
-/** Private start receipt in the project's existing task_plan JSON. */
+/** Private start receipt and restart-resume metadata in the project's existing task_plan JSON. */
 export interface StoredProjectPlan extends ProjectPlan {
   launch?: { ids: string[]; suggested: boolean; complete?: true };
+  planRequest?: string;
+  resumes?: number;
+  lang?: Lang;
 }
 
-/** Baselines and delivery receipts are private. Only the selected IDs are needed for a retry in the UI. */
+/** Baselines, delivery receipts, and restart-resume metadata are private. Only the selected IDs are needed for a retry in the UI. */
 export interface StoredAdjustmentPlan extends ProjectAdjustmentPlan {
   targets?: Record<string, string>;
   launch?: { selected: string[]; ids: string[]; complete?: true };
+  promptRequest?: string;
+  automatic?: boolean;
+  resumes?: number;
+  lang?: Lang;
+}
+
+/** Private restart-resume metadata in `project_brief_syntheses.data` JSON. */
+export interface StoredBriefSynthesis extends ProjectBriefSynthesis {
+  resumes?: number;
+  lang?: Lang;
 }
 
 interface AdjustmentAcceptance {
@@ -1654,7 +1675,10 @@ interface MemoryRow {
 /** Who wrote a note, as kept (JSON); one this server cannot read is the user's. */
 function memoryAuthorOf(json: string): MemoryAuthor {
   const a = parseJson<Record<string, unknown>>(json, {});
-  const provider = (PROVIDERS as readonly unknown[]).includes(a.provider) ? (a.provider as Provider) : undefined;
+  const provider =
+    typeof a.provider === 'string' && (isBuiltinProvider(a.provider) || isCustomAcpProvider(a.provider))
+      ? (a.provider as Provider)
+      : undefined;
   if (a.kind === 'agent' && typeof a.name === 'string' && provider) return { kind: 'agent', name: a.name, provider };
   if (a.kind === 'lead' && provider) return { kind: 'lead', provider };
   return { kind: 'user' };
@@ -1823,7 +1847,6 @@ export class Store {
       ).run();
       // Cut off by the server stopping, not by the user's Stop: the team carries on by itself (`resumeInterrupted()`).
       db.prepare("UPDATE messages SET status = 'aborted', interrupted = 1 WHERE status = 'streaming'").run();
-      db.prepare("UPDATE side_follow_up_messages SET status = 'aborted' WHERE status = 'streaming'").run();
       // A team checks command it was still running did not finish: the card can be checked again.
       const checking = db.prepare(`SELECT id, checks FROM messages WHERE checks LIKE '%"running"%'`).all() as {
         id: string;
@@ -2160,9 +2183,27 @@ export class Store {
       list.push({ name: a.name, provider: a.provider });
       byConv.set(a.conversation_id, list);
     }
-    const taskGroupIds = new Set(
-      (this.db.prepare('SELECT id FROM conversation_groups WHERE task_since IS NOT NULL').all() as { id: string }[]).map((g) => g.id),
-    );
+    const taskGroupRows = this.db.prepare('SELECT id, task_plan FROM conversation_groups WHERE task_since IS NOT NULL').all() as {
+      id: string;
+      task_plan: string | null;
+    }[];
+    const taskGroupIds = new Set(taskGroupRows.map((g) => g.id));
+    const planStateByGroup = new Map<string, ProjectPlan['state']>();
+    for (const g of taskGroupRows) {
+      if (!g.task_plan) continue;
+      const plan = parseJson<ProjectPlan | undefined>(g.task_plan, undefined);
+      if (plan?.state) planStateByGroup.set(g.id, plan.state);
+    }
+    const briefStateByConv = new Map<string, ProjectBriefSynthesis['state']>();
+    for (const b of this.db.prepare('SELECT conversation_id, data FROM project_brief_syntheses').all() as {
+      conversation_id: string;
+      data: string;
+    }[]) {
+      const parsed = parseJson<ProjectBriefSynthesis | undefined>(b.data, undefined);
+      if (parsed?.state === 'synthesizing' || parsed?.state === 'ready' || parsed?.state === 'failed') {
+        briefStateByConv.set(b.conversation_id, parsed.state);
+      }
+    }
     const groupsWithExecTasks = new Set<string>();
     for (const r of rows) {
       if (r.group_id && taskGroupIds.has(r.group_id) && parseTaskRole(r.task_role) !== 'discovery') {
@@ -2186,8 +2227,16 @@ export class Store {
         const isWaiting = waiting(r.id);
         const hasQueued = Boolean(live ? live.queue?.length : r.queued);
         const taskRole = parseTaskRole(r.task_role);
-        const completedDiscovery =
-          taskRole === 'discovery' && Boolean(r.group_id && groupsWithExecTasks.has(r.group_id)) && !isRunning && !isWaiting && !hasQueued;
+        const isDiscovery = taskRole === 'discovery';
+        const discMode = isDiscovery
+          ? discoveryBarMode({
+              synthState: briefStateByConv.get(r.id),
+              planState: r.group_id ? planStateByGroup.get(r.group_id) : undefined,
+              hasExecutionTasks: Boolean(r.group_id && groupsWithExecTasks.has(r.group_id)),
+            })
+          : 'initial';
+        const completedDiscovery = discoveryIsCompleted(isDiscovery, discMode, isRunning || isWaiting || hasQueued);
+        const { blocked: rawBlocked, ...restStatus } = statusOf(live, lastStatus.get(r.id));
         return {
           id: r.id,
           title: live?.title ?? r.title,
@@ -2199,10 +2248,11 @@ export class Store {
           ...(isWaiting ? { waiting: true } : {}),
           ...((live ? pendingPlan(live.messages) : confirming.has(r.id)) ? { confirmTeam: true } : {}),
           ...(!completedDiscovery && (live ? live.pause : r.asking) ? { asking: true } : {}),
-          ...(backReason ? { handedBack: true, handBackReason: backReason } : {}),
-          ...(reviewUndone ? { reviewUndone } : {}),
-          ...(reviewUnshared ? { reviewUnshared: true } : {}),
-          ...statusOf(live, lastStatus.get(r.id)),
+          ...(!completedDiscovery && backReason ? { handedBack: true, handBackReason: backReason } : {}),
+          ...(!completedDiscovery && reviewUndone ? { reviewUndone } : {}),
+          ...(!completedDiscovery && reviewUnshared ? { reviewUnshared: true } : {}),
+          ...restStatus,
+          ...(!completedDiscovery && rawBlocked ? { blocked: true } : {}),
           ...(r.group_id ? { groupId: r.group_id } : {}),
           ...(r.task_purpose ? { taskPurpose: r.task_purpose } : {}),
           ...(taskRole ? { taskRole } : {}),
@@ -2407,7 +2457,7 @@ export class Store {
     if (!threadRows.length) return [];
     const msgRows = this.db
       .prepare(
-        `SELECT id, thread_id, role, text, attachments_json, status, error, created_at, duration_ms, cost_usd, input_tokens, output_tokens
+        `SELECT id, thread_id, role, text, attachments_json, status, error, notices_json, created_at, duration_ms, cost_usd, input_tokens, output_tokens
          FROM side_follow_up_messages
          WHERE conversation_id = ?
          ORDER BY thread_id, seq`,
@@ -2420,6 +2470,7 @@ export class Store {
       attachments_json: string | null;
       status: SideFollowUpMessage['status'];
       error: string | null;
+      notices_json: string | null;
       created_at: number;
       duration_ms: number | null;
       cost_usd: number | null;
@@ -2438,6 +2489,7 @@ export class Store {
             }
           : undefined;
       const attachments = r.attachments_json ? parseJson<SideFollowUpMessage['attachments']>(r.attachments_json, undefined) : undefined;
+      const notices = r.notices_json ? parseJson<string[] | undefined>(r.notices_json, undefined) : undefined;
       const m: SideFollowUpMessage = {
         id: r.id,
         threadId: r.thread_id,
@@ -2447,6 +2499,7 @@ export class Store {
         createdAt: r.created_at,
         status: r.status,
         ...(r.error !== null ? { error: r.error } : {}),
+        ...(notices?.length ? { notices } : {}),
         ...(meta ? { meta } : {}),
       };
       const list = msgsByThread.get(r.thread_id);
@@ -2516,7 +2569,7 @@ export class Store {
   }
 
   /** Saves or updates one message inside a side follow-up thread (`seq` is its 0-based order in `thread.messages`). */
-  saveSideFollowUpMessage(convId: string, msg: SideFollowUpMessage, seq: number): void {
+  saveSideFollowUpMessage(convId: string, msg: SideFollowUpMessage, seq: number, opts?: { lang?: Lang }): void {
     if (this.deleted.has(convId)) return;
     const m = msg.meta;
     transaction(this.db, () => {
@@ -2527,13 +2580,15 @@ export class Store {
       this.db
         .prepare(
           `INSERT INTO side_follow_up_messages (
-             id, thread_id, conversation_id, seq, role, text, attachments_json, status, error, created_at, duration_ms, cost_usd, input_tokens, output_tokens
-           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+             id, thread_id, conversation_id, seq, role, text, attachments_json, status, error, notices_json, lang, created_at, duration_ms, cost_usd, input_tokens, output_tokens
+           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
            ON CONFLICT(id) DO UPDATE SET
              text = excluded.text,
              attachments_json = excluded.attachments_json,
              status = excluded.status,
              error = excluded.error,
+             notices_json = excluded.notices_json,
+             lang = COALESCE(excluded.lang, side_follow_up_messages.lang),
              duration_ms = excluded.duration_ms,
              cost_usd = excluded.cost_usd,
              input_tokens = excluded.input_tokens,
@@ -2549,6 +2604,8 @@ export class Store {
           msg.attachments?.length ? JSON.stringify(msg.attachments) : null,
           msg.status,
           nul(msg.error),
+          msg.notices?.length ? JSON.stringify(msg.notices) : null,
+          nul(opts?.lang),
           msg.createdAt,
           nul(m?.durationMs),
           nul(m?.costUsd),
@@ -2575,6 +2632,7 @@ export class Store {
     agentName: string,
     provider: Provider,
     updatedAt: number,
+    lang?: Lang,
   ): boolean {
     if (this.deleted.has(convId)) return false;
     let saved = false;
@@ -2592,8 +2650,8 @@ export class Store {
         .run(agentName, provider, updatedAt, convId, threadId);
       const insert = this.db.prepare(
         `INSERT INTO side_follow_up_messages (
-           id, thread_id, conversation_id, seq, role, text, attachments_json, status, error, created_at, duration_ms, cost_usd, input_tokens, output_tokens
-         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+           id, thread_id, conversation_id, seq, role, text, attachments_json, status, error, notices_json, lang, created_at, duration_ms, cost_usd, input_tokens, output_tokens
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       );
       for (const [offset, msg] of [
         [0, userMsg],
@@ -2610,6 +2668,8 @@ export class Store {
           msg.attachments?.length ? JSON.stringify(msg.attachments) : null,
           msg.status,
           nul(msg.error),
+          msg.notices?.length ? JSON.stringify(msg.notices) : null,
+          nul(msg.role === 'agent' ? lang : undefined),
           msg.createdAt,
           nul(m?.durationMs),
           nul(m?.costUsd),
@@ -2620,6 +2680,116 @@ export class Store {
       saved = true;
     });
     return saved;
+  }
+
+  /**
+   * Atomically replaces a failed/stopped side follow-up agent message at `seq` with a fresh streaming
+   * placeholder (new ID, `resumes = 0`), leaving all other messages in the thread intact.
+   */
+  replaceSideFollowUpMessageForRetry(
+    convId: string,
+    threadId: string,
+    oldMessageId: string,
+    seq: number,
+    newAgentMsg: SideFollowUpMessage,
+    agentName: string,
+    provider: Provider,
+    updatedAt: number,
+    lang?: Lang,
+  ): boolean {
+    if (this.deleted.has(convId)) return false;
+    let saved = false;
+    transaction(this.db, () => {
+      if (!this.db.prepare('SELECT 1 FROM side_follow_up_threads WHERE id = ? AND conversation_id = ?').get(threadId, convId)) {
+        return;
+      }
+      if (
+        this.db
+          .prepare(`SELECT 1 FROM side_follow_up_messages WHERE thread_id = ? AND conversation_id = ? AND status = 'streaming' LIMIT 1`)
+          .get(threadId, convId)
+      ) {
+        return;
+      }
+      const del = this.db
+        .prepare(
+          `DELETE FROM side_follow_up_messages
+           WHERE id = ? AND conversation_id = ? AND thread_id = ? AND role = 'agent' AND status IN ('error', 'aborted')`,
+        )
+        .run(oldMessageId, convId, threadId);
+      if (Number(del.changes) === 0) return;
+      this.db
+        .prepare(
+          `INSERT INTO side_follow_up_messages (
+             id, thread_id, conversation_id, seq, role, text, attachments_json, status, error, notices_json, resumes, lang, created_at
+           ) VALUES (?, ?, ?, ?, 'agent', '', NULL, 'streaming', NULL, NULL, 0, ?, ?)`,
+        )
+        .run(newAgentMsg.id, threadId, convId, seq, nul(lang), newAgentMsg.createdAt);
+      this.db
+        .prepare(
+          'UPDATE side_follow_up_threads SET agent_name = ?, provider = ?, updated_at = MAX(updated_at, ?) WHERE conversation_id = ? AND id = ?',
+        )
+        .run(agentName, provider, updatedAt, convId, threadId);
+      saved = true;
+    });
+    return saved;
+  }
+
+  /** Lists streaming `side_follow_up_messages` left behind by a server stop/crash, ordered oldest first. */
+  interruptedSideFollowUps(): {
+    conversationId: string;
+    threadId: string;
+    agentMessageId: string;
+    seq: number;
+    resumes: number;
+    lang?: Lang;
+  }[] {
+    const rows = this.db
+      .prepare(
+        `SELECT conversation_id, thread_id, id, seq, resumes, lang
+         FROM side_follow_up_messages
+         WHERE role = 'agent' AND status = 'streaming'
+         ORDER BY created_at ASC, seq ASC`,
+      )
+      .all() as {
+      conversation_id: string;
+      thread_id: string;
+      id: string;
+      seq: number;
+      resumes: number;
+      lang: string | null;
+    }[];
+    return rows.map((r) => ({
+      conversationId: r.conversation_id,
+      threadId: r.thread_id,
+      agentMessageId: r.id,
+      seq: Number(r.seq),
+      resumes: Number(r.resumes) || 0,
+      ...(r.lang === 'en' || r.lang === 'zh-TW' ? { lang: r.lang } : {}),
+    }));
+  }
+
+  /** Atomically increments `resumes` and appends a restart notice on a streaming side follow-up agent message. */
+  bumpSideFollowUpResume(convId: string, threadId: string, messageId: string, notice: string): boolean {
+    if (this.deleted.has(convId)) return false;
+    return transaction(this.db, () => {
+      const row = this.db
+        .prepare(
+          `SELECT notices_json FROM side_follow_up_messages
+           WHERE id = ? AND conversation_id = ? AND thread_id = ? AND role = 'agent' AND status = 'streaming'`,
+        )
+        .get(messageId, convId, threadId) as { notices_json: string | null } | undefined;
+      if (!row) return false;
+      const prev = row.notices_json ? (parseJson<string[] | undefined>(row.notices_json, undefined) ?? []) : [];
+      const notices = [...prev, notice];
+      const res = this.db
+        .prepare(
+          `UPDATE side_follow_up_messages
+           SET resumes = resumes + 1, notices_json = ?
+           WHERE id = ? AND conversation_id = ? AND thread_id = ? AND status = 'streaming'`,
+        )
+        .run(JSON.stringify(notices), messageId, convId, threadId);
+      return Number(res.changes) > 0;
+    });
   }
 
   taskReceipt(request: TaskRequest) {
@@ -4350,7 +4520,7 @@ export class Store {
   private publicAdjustments(id: string): ProjectAdjustmentPlan | undefined {
     const stored = this.storedAdjustments(id);
     if (!stored || stored.launch?.complete) return undefined;
-    const { targets, launch, ...plan } = stored;
+    const { targets, launch, promptRequest: _pr, automatic: _auto, resumes: _res, lang: _lang, ...plan } = stored;
     return launch ? { ...plan, retryIds: launch.selected } : plan;
   }
 
@@ -4447,24 +4617,32 @@ export class Store {
   taskPlan(id: string): ProjectPlan | undefined {
     const stored = this.storedTaskPlan(id);
     if (!stored || stored.launch?.complete) return undefined;
-    const { launch, ...plan } = stored;
+    const { launch, planRequest: _pr, resumes: _res, lang: _lang, ...plan } = stored;
     return launch && plan.state === 'proposed' ? { ...plan, retryStart: true } : plan;
   }
 
-  /** Persisted background project brief synthesis for a discovery chat, when present. */
-  briefSynthesis(convId: string): ProjectBriefSynthesis | undefined {
+  /** Raw persisted brief synthesis record (including private restart-resume metadata). */
+  storedBriefSynthesis(convId: string): StoredBriefSynthesis | undefined {
     const row = this.db.prepare('SELECT data FROM project_brief_syntheses WHERE conversation_id = ?').get(convId) as
       { data: string } | undefined;
     if (!row?.data) return undefined;
     try {
-      return JSON.parse(row.data) as ProjectBriefSynthesis;
+      return JSON.parse(row.data) as StoredBriefSynthesis;
     } catch {
       return undefined;
     }
   }
 
+  /** Persisted background project brief synthesis for a discovery chat, when present. */
+  briefSynthesis(convId: string): ProjectBriefSynthesis | undefined {
+    const stored = this.storedBriefSynthesis(convId);
+    if (!stored) return undefined;
+    const { resumes: _res, lang: _lang, ...pub } = stored;
+    return pub;
+  }
+
   /** Persists or clears (`null`) a discovery chat's background project brief synthesis. */
-  setBriefSynthesis(convId: string, synthesis: ProjectBriefSynthesis | null): void {
+  setBriefSynthesis(convId: string, synthesis: StoredBriefSynthesis | null): void {
     if (!synthesis) {
       this.db.prepare('DELETE FROM project_brief_syntheses WHERE conversation_id = ?').run(convId);
       return;
@@ -4475,6 +4653,42 @@ export class Store {
          ON CONFLICT(conversation_id) DO UPDATE SET group_id = excluded.group_id, data = excluded.data`,
       )
       .run(convId, synthesis.groupId, JSON.stringify(synthesis));
+  }
+
+  /** Lists persisted read-only `'synthesizing'` brief syntheses left behind by a server stop/crash. */
+  interruptedBriefSyntheses(): StoredBriefSynthesis[] {
+    const rows = this.db.prepare('SELECT data FROM project_brief_syntheses').all() as { data: string }[];
+    const out: StoredBriefSynthesis[] = [];
+    for (const row of rows) {
+      const parsed = parseJson<StoredBriefSynthesis | undefined>(row.data, undefined);
+      if (parsed?.state === 'synthesizing') out.push(parsed);
+    }
+    return out;
+  }
+
+  /** Lists persisted read-only `'planning'` adjustment reviews (with no `launch` yet) left behind by a stop/crash. */
+  interruptedAdjustmentReviews(): { groupId: string; plan: StoredAdjustmentPlan }[] {
+    const rows = this.db.prepare('SELECT group_id FROM project_adjustments WHERE plan IS NOT NULL').all() as { group_id: string }[];
+    const out: { groupId: string; plan: StoredAdjustmentPlan }[] = [];
+    for (const row of rows) {
+      const id = String(row.group_id);
+      const plan = this.storedAdjustments(id);
+      if (plan && plan.state === 'planning' && !plan.launch) out.push({ groupId: id, plan });
+    }
+    return out;
+  }
+
+  /** Lists persisted read-only `'planning'` project task plans (with no `launch` yet) left behind by a stop/crash. */
+  interruptedTaskPlans(): { groupId: string; plan: StoredProjectPlan }[] {
+    const rows = this.db.prepare('SELECT id FROM conversation_groups WHERE task_plan IS NOT NULL AND task_since IS NOT NULL').all() as {
+      id: string;
+    }[];
+    const out: { groupId: string; plan: StoredProjectPlan }[] = [];
+    for (const { id } of rows) {
+      const plan = this.storedTaskPlan(id);
+      if (plan && plan.state === 'planning' && !plan.launch) out.push({ groupId: id, plan });
+    }
+    return out;
   }
 
   /**
@@ -4488,7 +4702,7 @@ export class Store {
     }[];
     const cleared: string[] = [];
     for (const row of rows) {
-      const parsed = parseJson<ProjectBriefSynthesis | undefined>(row.data, undefined);
+      const parsed = parseJson<StoredBriefSynthesis | undefined>(row.data, undefined);
       if (!opts.includeRunning && parsed?.state === 'synthesizing') continue;
       this.db.prepare('DELETE FROM project_brief_syntheses WHERE conversation_id = ?').run(row.conversation_id);
       cleared.push(row.conversation_id);
@@ -4523,27 +4737,39 @@ export class Store {
     return active.map(({ at: _at, ...item }) => item);
   }
 
-  /** The previous process cannot still be planning or starting chats. Leave interruptions actionable on the board. */
-  recoverTaskPlans(): void {
+  /**
+   * The previous process cannot still be planning or starting chats.
+   * When `deferResumable` is true (called during `Orchestrator` construction before `resumeInterrupted()`),
+   * only non-resumable mutating launches (`applying` / `starting`, or plans with an existing `launch` receipt)
+   * are settled immediately; read-only background runs (`workspaceAsk`, `projectAsk`, `sideFollowUp`,
+   * `projectBrief`, and read-only `planning` plans/reviews) stay intact for `Orchestrator.resumeInterrupted()`
+   * to automatically resume or mark failed according to `ServerLimits.restartResumes`.
+   */
+  recoverTaskPlans(opts: { deferResumable?: boolean } = {}): void {
+    const defer = Boolean(opts.deferResumable);
     for (const row of this.db.prepare('SELECT group_id FROM project_adjustments WHERE plan IS NOT NULL').all()) {
       const id = String(row.group_id);
       const plan = this.storedAdjustments(id);
-      if (plan && !plan.launch?.complete && (plan.state === 'planning' || plan.state === 'applying')) {
+      if (!plan || plan.launch?.complete) continue;
+      if (plan.state === 'applying' || (plan.state === 'planning' && (!defer || Boolean(plan.launch)))) {
         this.setAdjustments(id, { ...plan, state: plan.launch ? 'proposed' : 'failed', error: t().projectPlanInterrupted });
       }
     }
     const groups = this.db.prepare('SELECT id FROM conversation_groups WHERE task_plan IS NOT NULL AND task_since IS NOT NULL').all();
     for (const { id } of groups as { id: string }[]) {
       const plan = this.storedTaskPlan(id);
-      if (plan?.launch?.complete || (plan?.state !== 'planning' && plan?.state !== 'starting')) continue;
-      this.setTaskPlan(id, { ...plan, state: plan.launch ? 'proposed' : 'failed', error: t().projectPlanInterrupted });
+      if (!plan || plan.launch?.complete) continue;
+      if (plan.state === 'starting' || (plan.state === 'planning' && (!defer || Boolean(plan.launch)))) {
+        this.setTaskPlan(id, { ...plan, state: plan.launch ? 'proposed' : 'failed', error: t().projectPlanInterrupted });
+      }
     }
+    if (defer) return;
     const briefs = this.db.prepare('SELECT conversation_id, data FROM project_brief_syntheses').all() as {
       conversation_id: string;
       data: string;
     }[];
     for (const row of briefs) {
-      const synth = parseJson<ProjectBriefSynthesis | undefined>(row.data, undefined);
+      const synth = parseJson<StoredBriefSynthesis | undefined>(row.data, undefined);
       if (synth?.state !== 'synthesizing') continue;
       this.setBriefSynthesis(row.conversation_id, {
         ...synth,
@@ -4570,12 +4796,12 @@ export class Store {
       const updateGroup = this.db.prepare(
         'UPDATE conversation_groups SET task_updated_at = MAX(COALESCE(task_updated_at, 0), ?) WHERE id = ? AND task_since IS NOT NULL',
       );
-      const groups = new Set<string>();
+      const groupsSet = new Set<string>();
       for (const row of affected) {
         updateThread.run(interruptedAt, row.thread_id);
-        groups.add(row.group_id);
+        groupsSet.add(row.group_id);
       }
-      for (const groupId of groups) updateGroup.run(interruptedAt, groupId);
+      for (const groupId of groupsSet) updateGroup.run(interruptedAt, groupId);
     });
     const workspaceAskInterrupted = t().workspaceAskInterrupted;
     transaction(this.db, () => {
@@ -4590,6 +4816,14 @@ export class Store {
         this.db.prepare('UPDATE workspace_ask_state SET updated_at = MAX(updated_at, ?) WHERE id = 1').run(interruptedAt);
       }
     });
+    const sideInterrupted = t().sideFollowUpInterrupted;
+    this.db
+      .prepare(
+        `UPDATE side_follow_up_messages
+         SET status = 'error', error = COALESCE(error, ?)
+         WHERE role = 'agent' AND status = 'streaming'`,
+      )
+      .run(sideInterrupted);
   }
 
   /** A task group's goal, in the user's words. */
@@ -4634,6 +4868,16 @@ export class Store {
       groupId,
       kept.map((r) => r.id),
     );
+    const briefs = new Map<string, ProjectBriefSynthesis['state']>();
+    for (const b of this.db.prepare('SELECT conversation_id, data FROM project_brief_syntheses WHERE group_id = ?').all(groupId) as {
+      conversation_id: string;
+      data: string;
+    }[]) {
+      const parsed = parseJson<ProjectBriefSynthesis | undefined>(b.data, undefined);
+      if (parsed?.state === 'synthesizing' || parsed?.state === 'ready' || parsed?.state === 'failed') {
+        briefs.set(b.conversation_id, parsed.state);
+      }
+    }
     return kept.map((r) => ({
       id: r.id,
       title: this.cache.get(r.id)?.title ?? r.title,
@@ -4641,6 +4885,7 @@ export class Store {
         ? { purpose: r.task_purpose, purposeBy: r.task_purpose_by === 'agent' ? ('agent' as const) : ('user' as const) }
         : {}),
       ...(parseTaskRole(r.task_role) ? { role: parseTaskRole(r.task_role) } : {}),
+      ...(briefs.has(r.id) ? { briefSynthesisState: briefs.get(r.id) } : {}),
       ...(root && (this.cache.get(r.id)?.settings.cwd ?? r.cwd) === root
         ? { folder: true, ...(r.task_unshared === null ? {} : { unshared: r.task_unshared === 1 }) }
         : {}),
@@ -5309,22 +5554,26 @@ export class Store {
       groupId
         ? this.db
             .prepare(
-              `SELECT group_id, seq, from_conversation_id, from_title, to_conversation_id, to_title, created_at
-               FROM task_messages
-               WHERE group_id = ? AND expect_reply = 1 AND reply_cycle = 0 AND held IS NULL
-                 AND reply_resolved_at IS NULL AND reply_timed_out_at IS NULL
-                 AND from_conversation_id IS NOT NULL AND to_conversation_id IS NOT NULL
-               ORDER BY seq ASC`,
+              `SELECT m.group_id, m.seq, m.from_conversation_id, m.from_title, m.to_conversation_id, m.to_title, m.created_at
+               FROM task_messages m
+               JOIN conversations t ON t.id = m.to_conversation_id AND t.group_id = m.group_id
+               WHERE m.group_id = ? AND m.expect_reply = 1 AND m.reply_cycle = 0 AND m.held IS NULL
+                 AND m.reply_resolved_at IS NULL AND m.reply_timed_out_at IS NULL
+                 AND m.from_conversation_id IS NOT NULL AND m.to_conversation_id IS NOT NULL
+                 AND (t.task_role IS NULL OR t.task_role != 'discovery')
+               ORDER BY m.seq ASC`,
             )
             .all(groupId)
         : this.db
             .prepare(
-              `SELECT group_id, seq, from_conversation_id, from_title, to_conversation_id, to_title, created_at
-               FROM task_messages
-               WHERE expect_reply = 1 AND reply_cycle = 0 AND held IS NULL
-                 AND reply_resolved_at IS NULL AND reply_timed_out_at IS NULL
-                 AND from_conversation_id IS NOT NULL AND to_conversation_id IS NOT NULL
-               ORDER BY seq ASC`,
+              `SELECT m.group_id, m.seq, m.from_conversation_id, m.from_title, m.to_conversation_id, m.to_title, m.created_at
+               FROM task_messages m
+               JOIN conversations t ON t.id = m.to_conversation_id AND t.group_id = m.group_id
+               WHERE m.expect_reply = 1 AND m.reply_cycle = 0 AND m.held IS NULL
+                 AND m.reply_resolved_at IS NULL AND m.reply_timed_out_at IS NULL
+                 AND m.from_conversation_id IS NOT NULL AND m.to_conversation_id IS NOT NULL
+                 AND (t.task_role IS NULL OR t.task_role != 'discovery')
+               ORDER BY m.seq ASC`,
             )
             .all()
     ) as {
@@ -5601,6 +5850,7 @@ export class Store {
            AND m.reply_resolved_at IS NULL
            AND m.seq > COALESCE(f.task_joined_seq, 0)
            AND m.seq > COALESCE(t.task_joined_seq, 0)
+           AND (t.task_role IS NULL OR t.task_role != 'discovery')
            AND ${heldClause}`,
       )
       .all(groupId) as { sender: string; target: string }[];
@@ -5913,7 +6163,15 @@ export class Store {
    */
   createProjectAsk(
     groupId: string,
-    opts: { threadId?: string; question: string; attachments?: AttachmentPart[]; leadProvider: Provider; leadName: string; now?: number },
+    opts: {
+      threadId?: string;
+      question: string;
+      attachments?: AttachmentPart[];
+      leadProvider: Provider;
+      leadName: string;
+      lang?: Lang;
+      now?: number;
+    },
   ): { thread: ProjectAskThread; message: TaskMessage; agentMessageId: string } {
     const now = opts.now ?? Date.now();
     return this.runTaskTx((pruned) => {
@@ -5935,10 +6193,10 @@ export class Store {
         .run(userMsgId, threadId, groupId, opts.question, opts.attachments?.length ? JSON.stringify(opts.attachments) : null, now);
       this.db
         .prepare(
-          `INSERT INTO project_ask_messages (id, thread_id, group_id, seq, role, text, attachments_json, status, error, suggested_tasks_json, created_at)
-           VALUES (?, ?, ?, 2, 'agent', '', NULL, 'streaming', NULL, NULL, ?)`,
+          `INSERT INTO project_ask_messages (id, thread_id, group_id, seq, role, text, attachments_json, status, error, suggested_tasks_json, resumes, lang, created_at)
+           VALUES (?, ?, ?, 2, 'agent', '', NULL, 'streaming', NULL, NULL, 0, ?, ?)`,
         )
-        .run(agentMsgId, threadId, groupId, now);
+        .run(agentMsgId, threadId, groupId, nul(opts.lang), now);
       const thread = this.projectAskThread(groupId, threadId)!;
       const summary: ProjectAskSummary = {
         threadId,
@@ -5959,7 +6217,7 @@ export class Store {
   appendProjectAskTurn(
     groupId: string,
     threadId: string,
-    opts: { question: string; attachments?: AttachmentPart[]; leadProvider: Provider; leadName: string; now?: number },
+    opts: { question: string; attachments?: AttachmentPart[]; leadProvider: Provider; leadName: string; lang?: Lang; now?: number },
   ): { ok: true; thread: ProjectAskThread; agentMessageId: string } | { ok: false; reason: 'not-found' | 'busy' } {
     const now = opts.now ?? Date.now();
     return transaction(this.db, () => {
@@ -5992,10 +6250,10 @@ export class Store {
         );
       this.db
         .prepare(
-          `INSERT INTO project_ask_messages (id, thread_id, group_id, seq, role, text, attachments_json, status, error, suggested_tasks_json, created_at)
-           VALUES (?, ?, ?, ?, 'agent', '', NULL, 'streaming', NULL, NULL, ?)`,
+          `INSERT INTO project_ask_messages (id, thread_id, group_id, seq, role, text, attachments_json, status, error, suggested_tasks_json, resumes, lang, created_at)
+           VALUES (?, ?, ?, ?, 'agent', '', NULL, 'streaming', NULL, NULL, 0, ?, ?)`,
         )
-        .run(agentMsgId, threadId, groupId, nextSeq + 2, now);
+        .run(agentMsgId, threadId, groupId, nextSeq + 2, nul(opts.lang), now);
       this.db
         .prepare(
           `UPDATE project_ask_threads SET lead_provider = ?, lead_name = ?, updated_at = MAX(updated_at + 1, ?) WHERE id = ? AND group_id = ?`,
@@ -6019,7 +6277,7 @@ export class Store {
   editProjectAskTurn(
     groupId: string,
     threadId: string,
-    opts: { messageId: string; question: string; leadProvider: Provider; leadName: string; now?: number },
+    opts: { messageId: string; question: string; leadProvider: Provider; leadName: string; lang?: Lang; now?: number },
   ):
     | {
         ok: true;
@@ -6079,10 +6337,10 @@ export class Store {
       }
       this.db
         .prepare(
-          `INSERT INTO project_ask_messages (id, thread_id, group_id, seq, role, text, attachments_json, status, error, suggested_tasks_json, created_at)
-           VALUES (?, ?, ?, ?, 'agent', '', NULL, 'streaming', NULL, NULL, ?)`,
+          `INSERT INTO project_ask_messages (id, thread_id, group_id, seq, role, text, attachments_json, status, error, suggested_tasks_json, resumes, lang, created_at)
+           VALUES (?, ?, ?, ?, 'agent', '', NULL, 'streaming', NULL, NULL, 0, ?, ?)`,
         )
-        .run(agentMsgId, threadId, groupId, seq + 1, now);
+        .run(agentMsgId, threadId, groupId, seq + 1, nul(opts.lang), now);
       this.db
         .prepare(
           `UPDATE project_ask_threads SET lead_provider = ?, lead_name = ?, updated_at = MAX(updated_at + 1, ?) WHERE id = ? AND group_id = ?`,
@@ -6106,6 +6364,204 @@ export class Store {
     });
   }
 
+  /**
+   * Atomically replaces a failed/stopped agent answer in an Ask-the-Project thread with a fresh
+   * streaming placeholder (new ID, `resumes = 0`) at the exact same `seq`, preserving the preceding
+   * user question, all attachments, and any other turns in the thread.
+   */
+  retryProjectAskTurn(
+    groupId: string,
+    threadId: string,
+    opts: { messageId: string; leadProvider: Provider; leadName: string; lang?: Lang; now?: number },
+  ):
+    | {
+        ok: true;
+        thread: ProjectAskThread;
+        agentMessageId: string;
+        question: string;
+        attachments: AttachmentPart[];
+        taskMessageId: string;
+        isFirstQuestion: boolean;
+      }
+    | { ok: false; reason: 'not-found' | 'busy' | 'not-retryable' } {
+    const now = opts.now ?? Date.now();
+    return transaction(this.db, () => {
+      const existing = this.db
+        .prepare('SELECT id, message_id FROM project_ask_threads WHERE id = ? AND group_id = ?')
+        .get(threadId, groupId) as { id: string; message_id: string } | undefined;
+      if (!existing) return { ok: false as const, reason: 'not-found' as const };
+      const streaming = this.db
+        .prepare(`SELECT 1 FROM project_ask_messages WHERE thread_id = ? AND group_id = ? AND status = 'streaming' LIMIT 1`)
+        .get(threadId, groupId);
+      if (streaming) return { ok: false as const, reason: 'busy' as const };
+      const target = this.db
+        .prepare('SELECT seq, role, status FROM project_ask_messages WHERE id = ? AND thread_id = ? AND group_id = ?')
+        .get(opts.messageId, threadId, groupId) as { seq: number; role: string; status: ProjectAskMessageStatus } | undefined;
+      if (!target) return { ok: false as const, reason: 'not-found' as const };
+      if (target.role !== 'agent' || (target.status !== 'error' && target.status !== 'aborted')) {
+        return { ok: false as const, reason: 'not-retryable' as const };
+      }
+      const seq = Number(target.seq);
+      const userRow = this.db
+        .prepare(
+          `SELECT seq, text, attachments_json FROM project_ask_messages
+           WHERE thread_id = ? AND group_id = ? AND role = 'user' AND seq < ?
+           ORDER BY seq DESC LIMIT 1`,
+        )
+        .get(threadId, groupId, seq) as { seq: number; text: string; attachments_json: string | null } | undefined;
+      if (!userRow) return { ok: false as const, reason: 'not-retryable' as const };
+      const attachments = userRow.attachments_json
+        ? (parseJson<AttachmentPart[] | undefined>(userRow.attachments_json, undefined) ?? [])
+        : [];
+      if (!projectAskHasContent(Boolean(userRow.text.trim()), attachments.length > 0)) {
+        return { ok: false as const, reason: 'not-retryable' as const };
+      }
+      const hasEarlierUser = Boolean(
+        this.db
+          .prepare(`SELECT 1 FROM project_ask_messages WHERE thread_id = ? AND group_id = ? AND role = 'user' AND seq < ? LIMIT 1`)
+          .get(threadId, groupId, Number(userRow.seq)),
+      );
+      const agentMsgId = randomUUID();
+      this.db
+        .prepare('DELETE FROM project_ask_messages WHERE id = ? AND thread_id = ? AND group_id = ?')
+        .run(opts.messageId, threadId, groupId);
+      this.db
+        .prepare(
+          `INSERT INTO project_ask_messages (id, thread_id, group_id, seq, role, text, attachments_json, status, error, notices_json, suggested_tasks_json, resumes, lang, created_at)
+           VALUES (?, ?, ?, ?, 'agent', '', NULL, 'streaming', NULL, NULL, NULL, 0, ?, ?)`,
+        )
+        .run(agentMsgId, threadId, groupId, seq, nul(opts.lang), now);
+      this.db
+        .prepare(
+          `UPDATE project_ask_threads SET lead_provider = ?, lead_name = ?, updated_at = MAX(updated_at + 1, ?) WHERE id = ? AND group_id = ?`,
+        )
+        .run(opts.leadProvider, opts.leadName, now, threadId, groupId);
+      this.db
+        .prepare(
+          `UPDATE conversation_groups SET task_updated_at = MAX(COALESCE(task_updated_at, 0), ?) WHERE id = ? AND task_since IS NOT NULL`,
+        )
+        .run(now, groupId);
+      const thread = this.projectAskThread(groupId, threadId)!;
+      return {
+        ok: true as const,
+        thread,
+        agentMessageId: agentMsgId,
+        question: userRow.text,
+        attachments,
+        taskMessageId: existing.message_id,
+        isFirstQuestion: !hasEarlierUser,
+      };
+    });
+  }
+
+  /** Lists streaming Ask-the-Project agent messages left behind by a server stop/crash, ordered oldest first. */
+  interruptedProjectAsks(): {
+    groupId: string;
+    threadId: string;
+    agentMessageId: string;
+    taskMessageId: string;
+    isFirstQuestion: boolean;
+    question: string;
+    attachments: AttachmentPart[];
+    resumes: number;
+    lang?: Lang;
+  }[] {
+    const rows = this.db
+      .prepare(
+        `SELECT m.id, m.thread_id, m.group_id, m.seq, m.resumes, m.lang, t.message_id AS task_message_id
+         FROM project_ask_messages m
+         JOIN project_ask_threads t ON t.id = m.thread_id AND t.group_id = m.group_id
+         WHERE m.role = 'agent' AND m.status = 'streaming'
+         ORDER BY m.created_at ASC, m.seq ASC`,
+      )
+      .all() as {
+      id: string;
+      thread_id: string;
+      group_id: string;
+      seq: number;
+      resumes: number;
+      lang: string | null;
+      task_message_id: string;
+    }[];
+    const userStmt = this.db.prepare(
+      `SELECT seq, text, attachments_json FROM project_ask_messages
+       WHERE thread_id = ? AND group_id = ? AND role = 'user' AND seq < ?
+       ORDER BY seq DESC LIMIT 1`,
+    );
+    const earlierStmt = this.db.prepare(
+      `SELECT 1 FROM project_ask_messages WHERE thread_id = ? AND group_id = ? AND role = 'user' AND seq < ? LIMIT 1`,
+    );
+    return rows.map((r) => {
+      const user = userStmt.get(r.thread_id, r.group_id, Number(r.seq)) as
+        { seq: number; text: string; attachments_json: string | null } | undefined;
+      const attachments = user?.attachments_json ? (parseJson<AttachmentPart[] | undefined>(user.attachments_json, undefined) ?? []) : [];
+      const isFirstQuestion = user ? !Boolean(earlierStmt.get(r.thread_id, r.group_id, Number(user.seq))) : false;
+      return {
+        groupId: r.group_id,
+        threadId: r.thread_id,
+        agentMessageId: r.id,
+        taskMessageId: r.task_message_id,
+        isFirstQuestion,
+        question: user?.text ?? '',
+        attachments,
+        resumes: Number(r.resumes) || 0,
+        ...(r.lang === 'en' || r.lang === 'zh-TW' ? { lang: r.lang } : {}),
+      };
+    });
+  }
+
+  /** Atomically increments `resumes` and appends a restart notice on a streaming Ask-the-Project agent message. */
+  bumpProjectAskResume(groupId: string, threadId: string, messageId: string, notice: string, now = Date.now()): boolean {
+    return transaction(this.db, () => {
+      const row = this.db
+        .prepare(
+          `SELECT notices_json FROM project_ask_messages
+           WHERE id = ? AND thread_id = ? AND group_id = ? AND role = 'agent' AND status = 'streaming'`,
+        )
+        .get(messageId, threadId, groupId) as { notices_json: string | null } | undefined;
+      if (!row) return false;
+      const prev = row.notices_json ? (parseJson<string[] | undefined>(row.notices_json, undefined) ?? []) : [];
+      const res = this.db
+        .prepare(
+          `UPDATE project_ask_messages
+           SET resumes = resumes + 1, notices_json = ?
+           WHERE id = ? AND thread_id = ? AND group_id = ? AND status = 'streaming'`,
+        )
+        .run(JSON.stringify([...prev, notice]), messageId, threadId, groupId);
+      if (Number(res.changes) === 0) return false;
+      this.db
+        .prepare('UPDATE project_ask_threads SET updated_at = MAX(updated_at + 1, ?) WHERE id = ? AND group_id = ?')
+        .run(now, threadId, groupId);
+      return true;
+    });
+  }
+
+  /** Appends a recovery notice (retry/switch) to a streaming Ask-the-Project agent message. */
+  appendProjectAskNotice(groupId: string, threadId: string, messageId: string, notice: string, now = Date.now()): boolean {
+    return transaction(this.db, () => {
+      const row = this.db
+        .prepare(
+          `SELECT notices_json FROM project_ask_messages
+           WHERE id = ? AND thread_id = ? AND group_id = ? AND role = 'agent' AND status = 'streaming'`,
+        )
+        .get(messageId, threadId, groupId) as { notices_json: string | null } | undefined;
+      if (!row) return false;
+      const prev = row.notices_json ? (parseJson<string[] | undefined>(row.notices_json, undefined) ?? []) : [];
+      const res = this.db
+        .prepare(
+          `UPDATE project_ask_messages
+           SET notices_json = ?
+           WHERE id = ? AND thread_id = ? AND group_id = ? AND status = 'streaming'`,
+        )
+        .run(JSON.stringify([...prev, notice]), messageId, threadId, groupId);
+      if (Number(res.changes) === 0) return false;
+      this.db
+        .prepare('UPDATE project_ask_threads SET updated_at = MAX(updated_at + 1, ?) WHERE id = ? AND group_id = ?')
+        .run(now, threadId, groupId);
+      return true;
+    });
+  }
+
   /** Reads a persisted Ask-the-Project thread and all its messages in sequence order. */
   projectAskThread(groupId: string, threadId: string): ProjectAskThread | undefined {
     const row = this.db
@@ -6126,7 +6582,7 @@ export class Store {
     if (!row) return undefined;
     const msgs = this.db
       .prepare(
-        `SELECT id, seq, role, text, attachments_json, status, error, suggested_tasks_json, suggested_adjustment_json, created_at, duration_ms, cost_usd, input_tokens, output_tokens
+        `SELECT id, seq, role, text, attachments_json, status, error, notices_json, suggested_tasks_json, suggested_adjustment_json, created_at, duration_ms, cost_usd, input_tokens, output_tokens
            FROM project_ask_messages
            WHERE thread_id = ? AND group_id = ?
            ORDER BY seq ASC`,
@@ -6139,6 +6595,7 @@ export class Store {
       attachments_json: string | null;
       status: ProjectAskMessageStatus;
       error: string | null;
+      notices_json: string | null;
       suggested_tasks_json: string | null;
       suggested_adjustment_json: string | null;
       created_at: number;
@@ -6149,6 +6606,7 @@ export class Store {
     }[];
     const messages: ProjectAskMessage[] = msgs.map((m) => {
       const attachments = m.attachments_json ? parseJson<AttachmentPart[] | undefined>(m.attachments_json, undefined) : undefined;
+      const notices = m.notices_json ? parseJson<string[] | undefined>(m.notices_json, undefined) : undefined;
       const suggestedTasks = m.suggested_tasks_json
         ? parseJson<ProjectAskSuggestedTask[] | undefined>(m.suggested_tasks_json, undefined)
         : undefined;
@@ -6172,6 +6630,7 @@ export class Store {
         ...(attachments?.length ? { attachments } : {}),
         status: m.status,
         ...(m.error !== null ? { error: m.error } : {}),
+        ...(notices?.length ? { notices } : {}),
         ...(suggestedTasks?.length ? { suggestedTasks } : {}),
         ...(suggestedAdjustment?.request ? { suggestedAdjustment } : {}),
         createdAt: m.created_at,
@@ -6348,7 +6807,7 @@ export class Store {
       { lead_provider: Provider; lead_name: string; updated_at: number } | undefined;
     const msgs = this.db
       .prepare(
-        `SELECT id, seq, role, text, attachments_json, status, error, routes_json, created_at, duration_ms, cost_usd, input_tokens, output_tokens
+        `SELECT id, seq, role, text, attachments_json, status, error, notices_json, routes_json, created_at, duration_ms, cost_usd, input_tokens, output_tokens
          FROM workspace_ask_messages
          ORDER BY seq ASC`,
       )
@@ -6360,6 +6819,7 @@ export class Store {
       attachments_json: string | null;
       status: WorkspaceAskMessageStatus;
       error: string | null;
+      notices_json: string | null;
       routes_json: string | null;
       created_at: number;
       duration_ms: number | null;
@@ -6369,6 +6829,7 @@ export class Store {
     }[];
     const messages: WorkspaceAskMessage[] = msgs.map((m) => {
       const attachments = m.attachments_json ? parseJson<AttachmentPart[] | undefined>(m.attachments_json, undefined) : undefined;
+      const notices = m.notices_json ? parseJson<string[] | undefined>(m.notices_json, undefined) : undefined;
       const routes = m.routes_json ? parseJson<WorkspaceAskRoute[] | undefined>(m.routes_json, undefined) : undefined;
       const hasMeta = m.duration_ms !== null || m.cost_usd !== null || m.input_tokens !== null || m.output_tokens !== null;
       const meta: MessageMeta | undefined = hasMeta
@@ -6387,6 +6848,7 @@ export class Store {
         ...(attachments?.length ? { attachments } : {}),
         status: m.status,
         ...(m.error !== null ? { error: m.error } : {}),
+        ...(notices?.length ? { notices } : {}),
         ...(routes?.length ? { routes } : {}),
         createdAt: m.created_at,
         ...(meta ? { meta } : {}),
@@ -6467,6 +6929,7 @@ export class Store {
     attachments?: AttachmentPart[];
     leadProvider: Provider;
     leadName: string;
+    lang?: Lang;
     now?: number;
   }): { ok: true; thread: WorkspaceAskThread; agentMessageId: string } | { ok: false; reason: 'busy' } {
     const now = opts.now ?? Date.now();
@@ -6495,10 +6958,10 @@ export class Store {
         .run(userMsgId, nextSeq + 1, opts.question, opts.attachments?.length ? JSON.stringify(opts.attachments) : null, now);
       this.db
         .prepare(
-          `INSERT INTO workspace_ask_messages (id, seq, role, text, attachments_json, status, error, routes_json, created_at)
-           VALUES (?, ?, 'agent', '', NULL, 'streaming', NULL, NULL, ?)`,
+          `INSERT INTO workspace_ask_messages (id, seq, role, text, attachments_json, status, error, routes_json, resumes, lang, created_at)
+           VALUES (?, ?, 'agent', '', NULL, 'streaming', NULL, NULL, 0, ?, ?)`,
         )
-        .run(agentMsgId, nextSeq + 2, now);
+        .run(agentMsgId, nextSeq + 2, nul(opts.lang), now);
       const thread = this.workspaceAskThread({ provider: opts.leadProvider, name: opts.leadName });
       return { ok: true as const, thread, agentMessageId: agentMsgId };
     });
@@ -6509,7 +6972,7 @@ export class Store {
    * and any subsequent turns, preserves any attachments kept on the edited message, and appends a fresh
    * streaming lead placeholder.
    */
-  editWorkspaceAskTurn(opts: { messageId: string; question: string; leadProvider: Provider; leadName: string; now?: number }):
+  editWorkspaceAskTurn(opts: { messageId: string; question: string; leadProvider: Provider; leadName: string; lang?: Lang; now?: number }):
     | {
         ok: true;
         thread: WorkspaceAskThread;
@@ -6560,12 +7023,135 @@ export class Store {
         .run(now);
       this.db
         .prepare(
-          `INSERT INTO workspace_ask_messages (id, seq, role, text, attachments_json, status, error, routes_json, created_at)
-           VALUES (?, ?, 'agent', '', NULL, 'streaming', NULL, NULL, ?)`,
+          `INSERT INTO workspace_ask_messages (id, seq, role, text, attachments_json, status, error, routes_json, resumes, lang, created_at)
+           VALUES (?, ?, 'agent', '', NULL, 'streaming', NULL, NULL, 0, ?, ?)`,
         )
-        .run(agentMsgId, seq + 1, now);
+        .run(agentMsgId, seq + 1, nul(opts.lang), now);
       const thread = this.workspaceAskThread({ provider: opts.leadProvider, name: opts.leadName });
       return { ok: true as const, thread, agentMessageId: agentMsgId, keptAttachments, droppedAttachments };
+    });
+  }
+
+  /**
+   * Atomically replaces a failed/stopped agent answer in global Ask-the-Lead with a fresh streaming
+   * placeholder (new ID, `resumes = 0`) at the exact same `seq`, preserving the preceding user question,
+   * all attachments, and any other turns.
+   */
+  retryWorkspaceAskTurn(opts: {
+    messageId: string;
+    leadProvider: Provider;
+    leadName: string;
+    lang?: Lang;
+    now?: number;
+  }):
+    | { ok: true; thread: WorkspaceAskThread; agentMessageId: string; question: string; attachments: AttachmentPart[] }
+    | { ok: false; reason: 'busy' | 'notFound' | 'notRetryable' } {
+    const now = opts.now ?? Date.now();
+    return transaction(this.db, () => {
+      const streaming = this.db.prepare(`SELECT 1 FROM workspace_ask_messages WHERE status = 'streaming' LIMIT 1`).get();
+      if (streaming) return { ok: false as const, reason: 'busy' as const };
+      const target = this.db.prepare('SELECT seq, role, status FROM workspace_ask_messages WHERE id = ?').get(opts.messageId) as
+        { seq: number; role: string; status: WorkspaceAskMessageStatus } | undefined;
+      if (!target) return { ok: false as const, reason: 'notFound' as const };
+      if (target.role !== 'agent' || (target.status !== 'error' && target.status !== 'aborted')) {
+        return { ok: false as const, reason: 'notRetryable' as const };
+      }
+      const seq = Number(target.seq);
+      const userRow = this.db
+        .prepare(`SELECT text, attachments_json FROM workspace_ask_messages WHERE role = 'user' AND seq < ? ORDER BY seq DESC LIMIT 1`)
+        .get(seq) as { text: string; attachments_json: string | null } | undefined;
+      if (!userRow) return { ok: false as const, reason: 'notRetryable' as const };
+      const attachments = userRow.attachments_json
+        ? (parseJson<AttachmentPart[] | undefined>(userRow.attachments_json, undefined) ?? [])
+        : [];
+      if (!workspaceAskHasContent(Boolean(userRow.text.trim()), attachments.length > 0)) {
+        return { ok: false as const, reason: 'notRetryable' as const };
+      }
+      const agentMsgId = randomUUID();
+      this.db.prepare('DELETE FROM workspace_ask_messages WHERE id = ?').run(opts.messageId);
+      this.db
+        .prepare(
+          `INSERT INTO workspace_ask_state (id, lead_provider, lead_name, updated_at)
+           VALUES (1, ?, ?, ?)
+           ON CONFLICT(id) DO UPDATE SET
+             lead_provider = excluded.lead_provider,
+             lead_name = excluded.lead_name,
+             updated_at = MAX(workspace_ask_state.updated_at + 1, excluded.updated_at)`,
+        )
+        .run(opts.leadProvider, opts.leadName, now);
+      this.db
+        .prepare(
+          `UPDATE notifications SET read_at = ?
+           WHERE read_at IS NULL AND conversation_id IS NULL AND group_id IS NULL AND kind IN ('workspaceAsk', 'workspaceAskError')`,
+        )
+        .run(now);
+      this.db
+        .prepare(
+          `INSERT INTO workspace_ask_messages (id, seq, role, text, attachments_json, status, error, notices_json, routes_json, resumes, lang, created_at)
+           VALUES (?, ?, 'agent', '', NULL, 'streaming', NULL, NULL, NULL, 0, ?, ?)`,
+        )
+        .run(agentMsgId, seq, nul(opts.lang), now);
+      const thread = this.workspaceAskThread({ provider: opts.leadProvider, name: opts.leadName });
+      return { ok: true as const, thread, agentMessageId: agentMsgId, question: userRow.text, attachments };
+    });
+  }
+
+  /** Returns any streaming global Ask-the-Lead agent message left behind by a server stop/crash. */
+  interruptedWorkspaceAsk():
+    { agentMessageId: string; question: string; attachments: AttachmentPart[]; resumes: number; lang?: Lang } | undefined {
+    const row = this.db
+      .prepare(
+        `SELECT id, seq, resumes, lang
+         FROM workspace_ask_messages
+         WHERE role = 'agent' AND status = 'streaming'
+         ORDER BY seq DESC LIMIT 1`,
+      )
+      .get() as { id: string; seq: number; resumes: number; lang: string | null } | undefined;
+    if (!row) return undefined;
+    const user = this.db
+      .prepare(`SELECT text, attachments_json FROM workspace_ask_messages WHERE role = 'user' AND seq < ? ORDER BY seq DESC LIMIT 1`)
+      .get(Number(row.seq)) as { text: string; attachments_json: string | null } | undefined;
+    const attachments = user?.attachments_json ? (parseJson<AttachmentPart[] | undefined>(user.attachments_json, undefined) ?? []) : [];
+    return {
+      agentMessageId: row.id,
+      question: user?.text ?? '',
+      attachments,
+      resumes: Number(row.resumes) || 0,
+      ...(row.lang === 'en' || row.lang === 'zh-TW' ? { lang: row.lang } : {}),
+    };
+  }
+
+  /** Atomically increments `resumes` and appends a restart notice on a streaming global Ask-the-Lead agent message. */
+  bumpWorkspaceAskResume(messageId: string, notice: string, now = Date.now()): boolean {
+    return transaction(this.db, () => {
+      const row = this.db
+        .prepare(`SELECT notices_json FROM workspace_ask_messages WHERE id = ? AND role = 'agent' AND status = 'streaming'`)
+        .get(messageId) as { notices_json: string | null } | undefined;
+      if (!row) return false;
+      const prev = row.notices_json ? (parseJson<string[] | undefined>(row.notices_json, undefined) ?? []) : [];
+      const res = this.db
+        .prepare(`UPDATE workspace_ask_messages SET resumes = resumes + 1, notices_json = ? WHERE id = ? AND status = 'streaming'`)
+        .run(JSON.stringify([...prev, notice]), messageId);
+      if (Number(res.changes) === 0) return false;
+      this.db.prepare('UPDATE workspace_ask_state SET updated_at = MAX(updated_at + 1, ?) WHERE id = 1').run(now);
+      return true;
+    });
+  }
+
+  /** Appends a recovery notice (retry/switch) to a streaming global Ask-the-Lead agent message. */
+  appendWorkspaceAskNotice(messageId: string, notice: string, now = Date.now()): boolean {
+    return transaction(this.db, () => {
+      const row = this.db
+        .prepare(`SELECT notices_json FROM workspace_ask_messages WHERE id = ? AND role = 'agent' AND status = 'streaming'`)
+        .get(messageId) as { notices_json: string | null } | undefined;
+      if (!row) return false;
+      const prev = row.notices_json ? (parseJson<string[] | undefined>(row.notices_json, undefined) ?? []) : [];
+      const res = this.db
+        .prepare(`UPDATE workspace_ask_messages SET notices_json = ? WHERE id = ? AND status = 'streaming'`)
+        .run(JSON.stringify([...prev, notice]), messageId);
+      if (Number(res.changes) === 0) return false;
+      this.db.prepare('UPDATE workspace_ask_state SET updated_at = MAX(updated_at + 1, ?) WHERE id = 1').run(now);
+      return true;
     });
   }
 
@@ -6652,9 +7238,13 @@ export class Store {
 
   /**
    * The messages for a thread after `after` (its own and those to every thread, not those it sent), the
-   * newest `limit` of them, oldest first; and how many there were in all.
+   * newest `limit` of them, oldest first; and how many there were in all. Requirements-clarification
+   * (`discovery`) chats are not execution tasks and never receive project messages.
    */
   taskMessagesFor(groupId: string, convId: string, after: number, limit: number): { messages: TaskMessage[]; total: number } {
+    const roleRow = this.db.prepare('SELECT task_role FROM conversations WHERE id = ?').get(convId) as
+      { task_role: string | null } | undefined;
+    if (parseTaskRole(roleRow?.task_role) === 'discovery') return { messages: [], total: 0 };
     const where = `group_id = ? AND to_user = 0 AND to_lead = 0 AND held IS NULL AND seq > ? AND (to_conversation_id IS NULL OR to_conversation_id = ?)
                    AND (from_conversation_id IS NULL OR from_conversation_id != ?)`;
     const { n } = this.db.prepare(`SELECT COUNT(*) AS n FROM task_messages WHERE ${where}`).get(groupId, after, convId, convId) as {
@@ -6696,7 +7286,7 @@ export class Store {
     this.db.prepare('UPDATE conversations SET task_read_seq = MAX(COALESCE(task_read_seq, 0), ?) WHERE id = ?').run(seq, convId);
   }
 
-  /** How many messages wait for each thread of a task (by its id): those for it since its agents last took theirs. */
+  /** How many messages wait for each execution thread of a task (by its id): those for it since its agents last took theirs. */
   taskWaiting(groupId: string): Record<string, number> {
     const rows = this.db
       .prepare(
@@ -6704,7 +7294,7 @@ export class Store {
                   AND m.seq > COALESCE(c.task_read_seq, 0)
                   AND (m.to_conversation_id IS NULL OR m.to_conversation_id = c.id)
                   AND (m.from_conversation_id IS NULL OR m.from_conversation_id != c.id)) AS n
-         FROM conversations c WHERE c.group_id = ?`,
+         FROM conversations c WHERE c.group_id = ? AND (c.task_role IS NULL OR c.task_role != 'discovery')`,
       )
       .all(groupId) as { id: string; n: number }[];
     return Object.fromEntries(rows.filter((r) => r.n > 0 && !this.deleted.has(r.id)).map((r) => [r.id, r.n]));
@@ -6739,7 +7329,8 @@ export class Store {
                 m.reply_cycle AS replyCycle
        FROM task_messages m
        JOIN conversations c ON c.id = ? AND m.group_id = c.group_id
-       WHERE m.to_conversation_id = c.id AND m.to_lead = 0 AND m.held IS NULL AND m.seq > COALESCE(c.task_read_seq, 0)
+       WHERE (c.task_role IS NULL OR c.task_role != 'discovery')
+         AND m.to_conversation_id = c.id AND m.to_lead = 0 AND m.held IS NULL AND m.seq > COALESCE(c.task_read_seq, 0)
        ORDER BY (m.from_conversation_id IS NULL) DESC, m.seq DESC`,
       )
       .all(convId) as {
@@ -6808,7 +7399,8 @@ export class Store {
                   AND m2.to_conversation_id = c.id AND m2.to_lead = 0 AND m2.held IS NULL AND m2.seq > COALESCE(c.task_read_seq, 0)
                   ORDER BY m2.seq DESC LIMIT 1) AS from_id
          FROM conversations c
-         WHERE EXISTS (SELECT 1 FROM task_messages m WHERE m.group_id = c.group_id AND m.to_conversation_id = c.id
+         WHERE (c.task_role IS NULL OR c.task_role != 'discovery')
+           AND EXISTS (SELECT 1 FROM task_messages m WHERE m.group_id = c.group_id AND m.to_conversation_id = c.id
                   AND m.to_lead = 0 AND m.held IS NULL AND m.seq > COALESCE(c.task_read_seq, 0))`,
       )
       .all() as { id: string; from_id: string | null }[];

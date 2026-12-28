@@ -78,6 +78,33 @@ export function PlusIcon({ size }: { size?: number }) {
   );
 }
 
+/** Horizontal bar: zoom out. */
+export function MinusIcon({ size }: { size?: number }) {
+  return (
+    <Svg size={size}>
+      <path d="M5 12h14" />
+    </Svg>
+  );
+}
+
+/** Four corners pointing out: expand a view to fill the screen. */
+export function ExpandIcon({ size }: { size?: number }) {
+  return (
+    <Svg size={size}>
+      <path d="M15 4h5v5M9 20H4v-5M20 4l-6 6M4 20l6-6" />
+    </Svg>
+  );
+}
+
+/** Four corner brackets around a frame: fit the whole map into view. */
+export function FitViewIcon({ size }: { size?: number }) {
+  return (
+    <Svg size={size}>
+      <path d="M4 9V5a1 1 0 0 1 1-1h4M20 9V5a1 1 0 0 0-1-1h-4M4 15v4a1 1 0 0 0 1 1h4M20 15v4a1 1 0 0 1-1 1h-4" />
+    </Svg>
+  );
+}
+
 export function PencilIcon({ size }: { size?: number }) {
   return (
     <Svg size={size}>
