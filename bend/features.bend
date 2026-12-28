@@ -2082,5 +2082,163 @@ def ledger_ui_has_active_filter(has_query: Bool, cat_filter: LedgerUiCategoryFil
 def ledger_ui_empty_kind(has_query: Bool, cat_filter: LedgerUiCategoryFilter) -> MemoryUiEmptyKind:
   memory_ui_empty_from_active(ledger_ui_has_active_filter(has_query, cat_filter))
 
+# --- Office / OpenDocument / RTF / Apple iWork file preview (`src/web/officeKind.ts`, `src/web/files.ts`) ---
 
+type OfficeDataKind is Data:
+  OfficeDataDocument{}
+  OfficeDataSpreadsheet{}
+  OfficeDataPresentation{}
+  OfficeDataEmbeddedPdf{}
+  OfficeDataEmbeddedImage{}
 
+type OfficeNoticeKind is Data:
+  OfficeNoticeDocument{}
+  OfficeNoticeSpreadsheet{}
+  OfficeNoticePresentation{}
+  OfficeNoticeIworkPdf{}
+  OfficeNoticeIworkImage{}
+
+# Every rendered Office preview maps to an explicit native-Office difference / limitation notice.
+def office_notice_kind(data: OfficeDataKind) -> OfficeNoticeKind:
+  match data:
+    case OfficeDataDocument{}:
+      OfficeNoticeDocument{}
+    case OfficeDataSpreadsheet{}:
+      OfficeNoticeSpreadsheet{}
+    case OfficeDataPresentation{}:
+      OfficeNoticePresentation{}
+    case OfficeDataEmbeddedPdf{}:
+      OfficeNoticeIworkPdf{}
+    case OfficeDataEmbeddedImage{}:
+      OfficeNoticeIworkImage{}
+
+def office_notice_is_explicit(n: OfficeNoticeKind) -> Bool:
+  match n:
+    case OfficeNoticeDocument{}:
+      True{}
+    case OfficeNoticeSpreadsheet{}:
+      True{}
+    case OfficeNoticePresentation{}:
+      True{}
+    case OfficeNoticeIworkPdf{}:
+      True{}
+    case OfficeNoticeIworkImage{}:
+      True{}
+
+# Whether raw text editing / Copy contents are allowed (`officeAllowsTextActions()`, `copyableText()`).
+# Office files (including plain-text RTF) never open in the raw text editor or expose Copy contents.
+def office_allows_text_actions(is_office: Bool) -> Bool:
+  Bool.not(is_office)
+
+def office_copy_allowed(
+  editing: Bool,
+  pdf: Bool,
+  office: Bool,
+  failed: Bool,
+  is_text: Bool,
+  truncated: Bool,
+  whole: Bool,
+  has_text: Bool,
+) -> Bool:
+  match editing:
+    case True{}:
+      False{}
+    case False{}:
+      match pdf:
+        case True{}:
+          False{}
+        case False{}:
+          match office:
+            case True{}:
+              False{}
+            case False{}:
+              match failed:
+                case True{}:
+                  False{}
+                case False{}:
+                  match is_text:
+                    case False{}:
+                      False{}
+                    case True{}:
+                      match truncated:
+                        case True{}:
+                          False{}
+                        case False{}:
+                          Bool.and(whole, has_text)
+
+def office_editable(is_pdf: Bool, is_office: Bool, has_error: Bool, can_edit_preview: Bool) -> Bool:
+  match is_pdf:
+    case True{}:
+      False{}
+    case False{}:
+      match is_office:
+        case True{}:
+          False{}
+        case False{}:
+          match has_error:
+            case True{}:
+              False{}
+            case False{}:
+              can_edit_preview
+
+# Whether an Office file reads as one page in single-column layout (`previewReadsAsPage()`).
+def office_reads_as_page(editing: Bool, pdf: Bool, office: Bool, is_media: Bool) -> Bool:
+  match editing:
+    case True{}:
+      False{}
+    case False{}:
+      match pdf:
+        case True{}:
+          True{}
+        case False{}:
+          match office:
+            case True{}:
+              True{}
+            case False{}:
+              Bool.not(is_media)
+
+# Hyperlink scheme allowlist inside parsed Office content (`safeOfficeHref()`).
+type OfficeHrefScheme is Data:
+  HrefHttp{}
+  HrefHttps{}
+  HrefMailto{}
+  HrefJavascript{}
+  HrefData{}
+  HrefFile{}
+  HrefOther{}
+
+def office_href_allowed(scheme: OfficeHrefScheme) -> Bool:
+  match scheme:
+    case HrefHttp{}:
+      True{}
+    case HrefHttps{}:
+      True{}
+    case HrefMailto{}:
+      True{}
+    case _:
+      False{}
+
+# Embedded archive image allowlist (`safeOfficeImageMime()`, `ImageLoader`).
+type OfficeImageKind is Data:
+  ImgRaster{}
+  ImgSvg{}
+  ImgOther{}
+
+def office_image_allowed(external: Bool, kind: OfficeImageKind) -> Bool:
+  match external:
+    case True{}:
+      False{}
+    case False{}:
+      match kind:
+        case ImgRaster{}:
+          True{}
+        case _:
+          False{}
+
+# ZIP entry safety gate (`ZipArchive.readBytes()`): encrypted, path-escaping, or oversized entries are refused.
+def office_zip_entry_allowed(encrypted: Bool, safe_path: Bool, within_budget: Bool) -> Bool:
+  match encrypted:
+    case True{}:
+      False{}
+    case False{}:
+      Bool.and(safe_path, within_budget)

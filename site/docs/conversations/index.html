@@ -642,15 +642,15 @@
           <h2 id="files-title">Browse the files</h2>
           <p>
             <b>⋯ → Files</b>, at the top of the chat, opens the conversation's folder. Click a file to preview it:
-            code with line numbers, formatted Markdown, CSV and TSV tables (with <b>Preview</b> / <b>Source</b>), Jupyter notebook cells and their saved outputs, images and videos;
-            audio files play with your browser's own controls. Nothing in a file scrolls sideways, at any width: long lines
-            wrap, each line's number beside its first row, and a Markdown, CSV or TSV table too wide for the panel shows a card for each
+            code with line numbers, formatted Markdown, CSV and TSV tables (with <b>Preview</b> / <b>Source</b>), Jupyter notebook cells and their saved outputs, PDFs page by page, common Office, OpenDocument, RTF, and single-file Apple iWork files (<code>.docx</code>, <code>.xlsx</code>, <code>.pptx</code>, <code>.odt</code>, <code>.ods</code>, <code>.odp</code>, <code>.rtf</code>, <code>.pages</code>, <code>.numbers</code>, <code>.key</code>), images and videos;
+            audio files play with your browser's own controls. Every Office preview is parsed locally in the browser without running macros or loading remote content, and displays an explicit notice at the top explaining differences and limitations compared to native Office (such as layout, pagination, formula recalculation, charts, animations, or cover-only previews for modern iWork files). Nothing in a file scrolls sideways, at any width: long lines
+            wrap, each line's number beside its first row, and a Markdown, CSV/TSV, or Office table too wide for the panel shows a card for each
             row, each cell under its column's name. Only a formula too wide to wrap, or a diagram you show at actual size,
             scrolls in its own box.
           </p>
           <ul>
-            <li><b>Download</b> saves any file to the device you are using, a phone included, also one that cannot be previewed, such as a PDF or slides.</li>
-            <li><b>Copy contents</b> puts all of a text file on the clipboard, such as code, Markdown (its source) or a CSV, in one click. Files that are not text, empty files, text that is not UTF-8 and files over 512 KB, which show their beginning only, have none: download those. Where there is little room it shows its icon only, or moves under <b>⋯</b>.</li>
+            <li><b>Download</b> saves any file to the device you are using, a phone included, including files that cannot be previewed or when you need native Office layout and editing.</li>
+            <li><b>Copy contents</b> puts all of a text file on the clipboard, such as code, Markdown (its source) or a CSV, in one click. Files that are not text, empty files, text that is not UTF-8, PDFs, Office/RTF files, and files over 512 KB, which show their beginning only, have none: download those. Where there is little room it shows its icon only, or moves under <b>⋯</b>.</li>
             <li><b>Copy path</b> copies the file's full path.</li>
             <li>
               The download button at the end of the toolbar saves the folder you are in as a ZIP file; so does the one

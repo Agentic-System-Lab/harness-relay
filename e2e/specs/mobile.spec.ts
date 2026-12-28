@@ -31,6 +31,7 @@ import {
 } from '../support/app';
 import { logged, withClis } from '../support/clis';
 import { toneWav } from '../support/media';
+import { buildZip, sampleDocx, sampleIworkCover, samplePptx, sampleXlsx } from '../support/office';
 
 // Codex and Grok besides Claude Code, the one CLI a test server has by default: tests here use them.
 withClis('codex', 'grok');
@@ -2154,6 +2155,82 @@ test.describe('on a phone', () => {
     expect(readFileSync(join(relay.workDir, 'queue.csv'), 'utf8')).toContain('2026-11-24,Added on the go,no\n');
     await panel.getByRole('button', { name: 'Back to the list' }).tap();
     await expect(panel.getByTitle('queue.csv', { exact: true })).toBeVisible();
+  });
+
+  test('Office and Apple iWork files preview on a phone with explicit difference notices, stacked tables, 44px sheet tabs, and zero sideways scroll', async ({
+    page,
+    relay,
+  }) => {
+    writeFileSync(join(relay.workDir, 'report.docx'), sampleDocx());
+    writeFileSync(
+      join(relay.workDir, 'wide.docx'),
+      buildZip([
+        {
+          name: 'word/document.xml',
+          data: `<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:tbl><w:tr>${[
+            'Department',
+            'Owner',
+            'Milestone',
+            'Quarter',
+            'Region',
+            'Verification',
+          ]
+            .map((h) => `<w:tc><w:p><w:r><w:t>${h}</w:t></w:r></w:p></w:tc>`)
+            .join('')}</w:tr><w:tr>${['Engineering', 'Alice', 'Rollout', '2027-Q1', 'APAC', 'Confirmed']
+            .map((v) => `<w:tc><w:p><w:r><w:t>${v}</w:t></w:r></w:p></w:tc>`)
+            .join('')}</w:tr></w:tbl></w:body></w:document>`,
+        },
+      ]),
+    );
+    writeFileSync(join(relay.workDir, 'budget.xlsx'), sampleXlsx());
+    writeFileSync(join(relay.workDir, 'deck.pptx'), samplePptx());
+    writeFileSync(join(relay.workDir, 'proposal.pages'), sampleIworkCover());
+
+    await openTeamChat(page, relay, [{ name: 'Claude', provider: 'claude' }]);
+    await page.getByRole('button', { name: 'More', exact: true }).tap();
+    await page.locator('.chat-head').getByRole('button', { name: 'Files' }).tap();
+    const panel = page.getByRole('dialog', { name: 'Files' });
+    const sideways = () => page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+    const panelSideways = () => panel.evaluate((el) => el.scrollWidth - el.clientWidth);
+
+    // .docx: notice visible, zero sideways scroll; a wide 6-column table stacks into labelled cards.
+    await panel.getByTitle('report.docx', { exact: true }).tap();
+    await expect(panel.locator('.office-notice')).toBeVisible();
+    await expect(panel.locator('.office-doc h1')).toHaveText('Q4 Launch Summary');
+    expect(await sideways()).toBeLessThanOrEqual(1);
+    expect(await panelSideways()).toBeLessThanOrEqual(1);
+
+    await panel.getByRole('button', { name: 'Back to the list' }).tap();
+    await panel.getByTitle('wide.docx', { exact: true }).tap();
+    await expect(panel.locator('.office-doc table')).toHaveClass(/\bstacked\b/);
+    expect(await sideways()).toBeLessThanOrEqual(1);
+    expect(await panelSideways()).toBeLessThanOrEqual(1);
+
+    // .xlsx with 2 sheets: sheet tabs >= 44px tall for touch, switching sheets stays free of sideways scroll.
+    await panel.getByRole('button', { name: 'Back to the list' }).tap();
+    await panel.getByTitle('budget.xlsx', { exact: true }).tap();
+    await expect(panel.locator('.office-notice')).toBeVisible();
+    for (const tab of await panel.getByRole('tab').all()) {
+      expect((await tab.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+    }
+    await panel.getByRole('tab', { name: 'Team' }).tap();
+    await expect(panel.locator('.table-preview')).toContainText('Design Lead');
+    expect(await sideways()).toBeLessThanOrEqual(1);
+    expect(await panelSideways()).toBeLessThanOrEqual(1);
+
+    // .pptx slide cards + .pages cover preview: notice visible, zero sideways scroll.
+    await panel.getByRole('button', { name: 'Back to the list' }).tap();
+    await panel.getByTitle('deck.pptx', { exact: true }).tap();
+    await expect(panel.locator('.office-slide')).toHaveCount(2);
+    expect(await sideways()).toBeLessThanOrEqual(1);
+    expect(await panelSideways()).toBeLessThanOrEqual(1);
+
+    await panel.getByRole('button', { name: 'Back to the list' }).tap();
+    await panel.getByTitle('proposal.pages', { exact: true }).tap();
+    await expect(panel.locator('.office-notice')).toContainText('Embedded cover preview only');
+    await expect(panel.locator('.office-cover-image')).toBeVisible();
+    expect(await sideways()).toBeLessThanOrEqual(1);
+    expect(await panelSideways()).toBeLessThanOrEqual(1);
   });
 
   test("a folder is attached from the paperclip's menu, whose items are a finger's size, and reaches the agent; New chat's offers it too", async ({

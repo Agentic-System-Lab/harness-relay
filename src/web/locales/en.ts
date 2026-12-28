@@ -6326,6 +6326,32 @@ export const en: Messages = {
     downloadHint: (name) => `Save ${name} to this device`,
     pdfPages: (n) => (n === 1 ? '1 page' : `${n} pages`),
     pdfPage: (n, total) => `Page ${n} of ${total}`,
+    officeSheets: (n) => (n === 1 ? '1 sheet' : `${n} sheets`),
+    officeSlides: (n) => (n === 1 ? '1 slide' : `${n} slides`),
+    officeSlideOf: (n, total) => `Slide ${n} of ${total}`,
+    officeSheetTabs: 'Sheets',
+    officeNotes: 'Speaker notes',
+    officeImage: 'Embedded image',
+    officeCoverPreview: 'Cover preview',
+    officeEmptySheet: 'This sheet is empty.',
+    officeEmptyDoc: 'This document has no readable content.',
+    officeMoreBlocks: (n) => (n === 1 ? 'Show 1 more block' : `Show ${n} more blocks`),
+    officeMoreSlides: (n) => (n === 1 ? 'Show 1 more slide' : `Show ${n} more slides`),
+    officeEncrypted: 'This file is password-protected and cannot be previewed here. Download it to open in native Office.',
+    officeTooLarge: (size) => `This file is larger than the ${size} preview limit. Download it to open in native Office.`,
+    officeTruncated: 'Large file: only the beginning is shown. Download it to view everything in native Office.',
+    officeNotice: {
+      document:
+        'Simplified preview (differs from native Office): shows text, lists, tables, and embedded images only. Page breaks, layout, headers/footers, floating elements, track changes, comments, equations, and macros are not rendered—download to view in native Office.',
+      spreadsheet:
+        'Simplified preview (differs from native Office): shows sheet cell text and cached formula results only. Formulas are not recalculated, and charts, conditional formatting, merged-cell styling, pivot tables, and macros are omitted—download to open in native Office.',
+      presentation:
+        'Simplified preview (differs from native Office): shows slide text, tables, embedded images, and speaker notes in order. Slide positioning, themes, shapes, animations, and embedded media are not rendered—download to open in native Office.',
+      iworkPdf:
+        'Embedded preview (may differ slightly from native Apple iWork): shows the QuickLook PDF saved inside this file without interactivity, formulas, or animations. Download to open in Pages, Numbers, or Keynote on Mac.',
+      iworkImage:
+        'Embedded cover preview only (not full content): modern Apple iWork files (.pages, .numbers, .key) use a proprietary binary format, so full pages, sheets, or slides cannot be parsed here. Download to open on Mac, or export as PDF or Office.',
+    },
     lines: (n) => (n === 1 ? '1 line' : `${n} lines`),
     back: 'Back to the list',
     linkHint: 'Symbolic link',

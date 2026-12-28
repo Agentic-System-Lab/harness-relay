@@ -71,9 +71,11 @@ describe('file browser listing and preview', () => {
     expect(previewReadsAsPage('text', reading)).toBe(true);
     expect(previewReadsAsPage('binary', reading)).toBe(true);
     expect(previewReadsAsPage(undefined, reading)).toBe(true);
-    // A PDF, whatever the server took it for (a small one reads as text, a large one as binary).
+    // A PDF or an Office file (including plain-text RTF), whatever the server took it for.
     expect(previewReadsAsPage('binary', { editing: false, pdf: true })).toBe(true);
     expect(previewReadsAsPage('text', { editing: false, pdf: true })).toBe(true);
+    expect(previewReadsAsPage('binary', { editing: false, pdf: false, office: true })).toBe(true);
+    expect(previewReadsAsPage('text', { editing: false, pdf: false, office: true })).toBe(true);
     // An image, a video or audio fits the panel; the editor's text box fills it.
     for (const kind of ['image', 'video', 'audio'] as const) expect(previewReadsAsPage(kind, reading)).toBe(false);
     expect(previewReadsAsPage('text', { editing: true, pdf: false })).toBe(false);
@@ -93,7 +95,7 @@ describe("a file's Copy contents", () => {
     expect(copyableText(file({ text: ' ' }), reading)).toBe(' ');
   });
 
-  it('offers none for what has no text, an empty, truncated or lossy file, a PDF, a failed reload, or while editing', () => {
+  it('offers none for what has no text, an empty, truncated or lossy file, a PDF, an Office file, a failed reload, or while editing', () => {
     expect(copyableText(null, reading)).toBeUndefined(); // still loading
     expect(copyableText(undefined, reading)).toBeUndefined();
     for (const kind of ['image', 'video', 'audio', 'binary'] as const) expect(copyableText(file({ kind }), reading)).toBeUndefined();
@@ -105,8 +107,9 @@ describe("a file's Copy contents", () => {
     // Not valid UTF-8 (Latin-1's é shown as U+FFFD), or a NUL past what told it from binary: not the file.
     expect(copyableText(file({ text: 'caf\uFFFD', whole: undefined }), reading)).toBeUndefined();
     expect(copyableText(file({ text: 'a\u0000b', whole: undefined }), reading)).toBeUndefined();
-    // A small PDF the server read as text is drawn, not text.
+    // A small PDF or RTF/Office file the server read as text is rendered, not copied as raw source.
     expect(copyableText(file({ text: '%PDF-1.7' }), { ...reading, pdf: true })).toBeUndefined();
+    expect(copyableText(file({ text: '{\\rtf1 hello}' }), { ...reading, office: true })).toBeUndefined();
     // A reload that failed (the file gone, say): what is held is no longer what the file holds.
     expect(copyableText(file({ text: 'soon gone\n' }), { ...reading, failed: true })).toBeUndefined();
     // Its text box is there to select.

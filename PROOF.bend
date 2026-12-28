@@ -12973,3 +12973,86 @@ def Laws.project_share_ledger_only_active(s):
 
 def Laws.project_share_held_message_never_shared(has_text):
   {==}
+
+# --- Office / OpenDocument / RTF / Apple iWork file preview ---
+
+def Laws.office_every_preview_has_explicit_notice(data):
+  match data:
+    case Feat.OfficeDataDocument{}:
+      {==}
+    case Feat.OfficeDataSpreadsheet{}:
+      {==}
+    case Feat.OfficeDataPresentation{}:
+      {==}
+    case Feat.OfficeDataEmbeddedPdf{}:
+      {==}
+    case Feat.OfficeDataEmbeddedImage{}:
+      {==}
+
+def Laws.office_never_allows_copy_contents(ed, pdf, failed, is_text, truncated, whole, has_text):
+  match ed pdf:
+    case True{} _:
+      {==}
+    case False{} True{}:
+      {==}
+    case False{} False{}:
+      {==}
+
+def Laws.office_never_opens_text_editor(is_pdf, has_error, can_edit):
+  match is_pdf:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.office_reads_as_page_when_not_editing(pdf, is_media):
+  match pdf:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.office_href_rejects_javascript():
+  {==}
+
+def Laws.office_href_rejects_data():
+  {==}
+
+def Laws.office_href_rejects_file():
+  {==}
+
+def Laws.office_href_allows_https():
+  {==}
+
+def Laws.office_image_rejects_external(k):
+  {==}
+
+def Laws.office_image_rejects_svg(ext):
+  match ext:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.office_image_allows_local_raster():
+  {==}
+
+def Laws.office_zip_rejects_encrypted(safe_path, within_budget):
+  {==}
+
+def Laws.office_zip_rejects_path_escape(encrypted, within_budget):
+  match encrypted:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.office_zip_rejects_over_budget(encrypted, safe_path):
+  match encrypted safe_path:
+    case True{} _:
+      {==}
+    case False{} False{}:
+      {==}
+    case False{} True{}:
+      {==}
+
