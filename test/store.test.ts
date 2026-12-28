@@ -49,9 +49,11 @@ function reopen(): Database {
   return db;
 }
 
-/** What a rewind to before schema 107 takes away: cross-project links, relays, and `project_ledger.shared`. */
-const UNDO_SCHEMA_107 =
-  'DROP INDEX IF EXISTS project_relays_thread; DROP INDEX IF EXISTS project_relays_to; DROP INDEX IF EXISTS project_relays_from; DROP TABLE IF EXISTS project_relays; DROP INDEX IF EXISTS project_links_to; DROP INDEX IF EXISTS project_links_from; DROP TABLE IF EXISTS project_links; ALTER TABLE project_ledger DROP COLUMN shared;';
+/** What a rewind to before schema 108 takes away: cross-project links, relays, and `project_ledger.shared`. */
+const UNDO_SCHEMA_108 =
+  'DROP INDEX IF EXISTS project_relays_thread; DROP INDEX IF EXISTS project_relays_to; DROP INDEX IF EXISTS project_relays_from; DROP TABLE IF EXISTS project_relays; DROP INDEX IF EXISTS project_links_pair; DROP INDEX IF EXISTS project_links_to; DROP INDEX IF EXISTS project_links_from; DROP TABLE IF EXISTS project_links; ALTER TABLE project_ledger DROP COLUMN shared;';
+/** What a rewind to before schema 107 takes away: sidebar group/project pinning and manual ordering columns. */
+const UNDO_SCHEMA_107 = `${UNDO_SCHEMA_108} ALTER TABLE conversations DROP COLUMN sort_order; ALTER TABLE conversations DROP COLUMN pin_position; ALTER TABLE conversation_groups DROP COLUMN task_position; ALTER TABLE conversation_groups DROP COLUMN pin_position; ALTER TABLE conversation_groups DROP COLUMN pinned_at;`;
 /** What a rewind to before schema 106 takes away: project share columns (`kind`, `group_id`, `tasks`) on `shares`. */
 const UNDO_SCHEMA_106 = `${UNDO_SCHEMA_107} ALTER TABLE shares DROP COLUMN tasks; ALTER TABLE shares DROP COLUMN group_id; ALTER TABLE shares DROP COLUMN kind;`;
 /** What a rewind to before schema 105 takes away: multi-folder project extra roots column and updated trigger. */
@@ -2490,6 +2492,232 @@ describe('Store groups', () => {
     expect(again.setPinned('missing', true)).toBe(false);
     again.delete('c2');
     expect(again.setPinned('c2', true)).toBe(false);
+  });
+
+  it('pins and unpins groups and projects alongside conversations and reorders all pinned items', () => {
+    const store = new Store(db);
+    store.createGroup({ id: 'p1', name: 'Launch' });
+    store.setTaskGroup('p1', true, 'Ship v1', 100);
+    store.createGroup({ id: 'g1', name: 'Design' });
+    store.createGroup({ id: 'g2', name: 'Unpinned Group' });
+    store.create({ ...sampleConversation(), id: 'c1' });
+    store.create({ ...sampleConversation(), id: 'c2' });
+
+    expect(store.setPinned('c1', true, 1000)).toBe(true);
+    expect(store.setGroupPinned('g1', true, 2000)).toBe(true);
+    expect(store.setGroupPinned('p1', true, 3000)).toBe(true);
+    // Re-pinning an already-pinned group/project is a no-op (preserves pinnedAt & pinPosition).
+    expect(store.setGroupPinned('g1', true, 9999)).toBe(true);
+    expect(store.setGroupPinned('missing', true, 9999)).toBe(false);
+
+    const pinnedOrder = (s: Store) => {
+      const items = [
+        ...s
+          .list(() => false)
+          .filter((c) => c.pinnedAt !== undefined)
+          .map((c) => ({ key: `conversation:${c.id}`, pinnedAt: c.pinnedAt!, pinPosition: c.pinPosition! })),
+        ...s
+          .listGroups()
+          .filter((g) => g.pinnedAt !== undefined)
+          .map((g) => ({ key: `group:${g.id}`, pinnedAt: g.pinnedAt!, pinPosition: g.pinPosition! })),
+      ];
+      return items.sort((a, b) => a.pinPosition - b.pinPosition).map((x) => x.key);
+    };
+
+    // Most recently pinned first across conversations, groups, and projects.
+    expect(pinnedOrder(store)).toEqual(['group:p1', 'group:g1', 'conversation:c1']);
+    expect(store.getGroup('g1')?.pinnedAt).toBe(2000);
+
+    // Reorder mixed pinned items; unpinned items in the payload are strictly ignored (never pinned).
+    store.reorderPinned([
+      { kind: 'conversation', id: 'c1' },
+      { kind: 'group', id: 'g2' }, // unpinned — must be ignored!
+      { kind: 'group', id: 'p1' },
+      { kind: 'conversation', id: 'c2' }, // unpinned — must be ignored!
+      { kind: 'group', id: 'g1' },
+    ]);
+    const reopened = new Store(reopen());
+    expect(pinnedOrder(reopened)).toEqual(['conversation:c1', 'group:p1', 'group:g1']);
+    expect(reopened.getGroup('g2')?.pinnedAt).toBeUndefined();
+    expect(reopened.list(() => false).find((c) => c.id === 'c2')?.pinnedAt).toBeUndefined();
+
+    // Turning a pinned project into a plain group keeps its pin intact.
+    reopened.setTaskGroup('p1', false);
+    expect(reopened.getGroup('p1')?.pinnedAt).toBe(3000);
+    expect(pinnedOrder(reopened)).toEqual(['conversation:c1', 'group:p1', 'group:g1']);
+
+    // Unpinning removes it from Pinned while keeping the group.
+    expect(reopened.setGroupPinned('g1', false)).toBe(true);
+    expect(reopened.getGroup('g1')?.pinnedAt).toBeUndefined();
+    expect(reopened.getGroup('g1')?.pinPosition).toBeUndefined();
+    expect(pinnedOrder(reopened)).toEqual(['conversation:c1', 'group:p1']);
+  });
+
+  it('reorders projects independently of plain groups and keeps new projects at the top', () => {
+    const store = new Store(db);
+    store.createGroup({ id: 'g1', name: 'Alpha' });
+    store.createGroup({ id: 'g2', name: 'Beta' });
+    store.createGroup({ id: 'g3', name: 'Gamma' });
+    store.createGroup({ id: 'p1', name: 'Proj 1' });
+    store.setTaskGroup('p1', true, 'Goal 1', 100);
+    store.createGroup({ id: 'p2', name: 'Proj 2' });
+    store.setTaskGroup('p2', true, 'Goal 2', 200);
+    store.createGroup({ id: 'p3', name: 'Proj 3' });
+    store.setTaskGroup('p3', true, 'Goal 3', 300);
+
+    const projectIds = (s: Store) =>
+      s
+        .listGroups()
+        .filter((g) => g.task)
+        .map((g) => g.id);
+    const groupIds = (s: Store) =>
+      s
+        .listGroups()
+        .filter((g) => !g.task)
+        .map((g) => g.id);
+
+    // Default: projects newest first, plain groups in creation order.
+    expect(projectIds(store)).toEqual(['p3', 'p2', 'p1']);
+    expect(groupIds(store)).toEqual(['g1', 'g2', 'g3']);
+
+    // Reordering projects ignores plain group ids; reordering plain groups ignores project ids.
+    store.reorderGroups('project', ['p1', 'g1', 'p3', 'p2']);
+    store.reorderGroups('group', ['g3', 'p1', 'g1', 'g2']);
+
+    const again = new Store(reopen());
+    expect(projectIds(again)).toEqual(['p1', 'p3', 'p2']);
+    expect(groupIds(again)).toEqual(['g3', 'g1', 'g2']);
+
+    // A brand-new project still goes to the top of Projects without scrambling the rest.
+    again.createGroup({ id: 'p4', name: 'Proj 4' });
+    again.setTaskGroup('p4', true, 'Goal 4', 400);
+    expect(projectIds(again)).toEqual(['p4', 'p1', 'p3', 'p2']);
+  });
+
+  it('reorders conversations within Chats, groups, and projects without crossing group boundaries or altering updatedAt', () => {
+    const store = new Store(db);
+    store.createGroup({ id: 'g1', name: 'Work' });
+    store.createGroup({ id: 'p1', name: 'Launch' });
+    store.setTaskGroup('p1', true, 'Ship', 100);
+
+    for (const [id, updatedAt] of [
+      ['c1', 1000],
+      ['c2', 2000],
+      ['c3', 3000],
+      ['g_a', 1000],
+      ['g_b', 2000],
+      ['p_a', 1000],
+      ['p_b', 2000],
+    ] as const) {
+      store.create({ ...sampleConversation(), id, updatedAt });
+    }
+    store.moveToGroup('g_a', 'g1');
+    store.moveToGroup('g_b', 'g1');
+    store.moveToGroup('p_a', 'p1');
+    store.moveToGroup('p_b', 'p1');
+
+    // Reorder Chats: cross-group ids ('g_a', 'p_a') must be ignored and never move groups.
+    store.reorderConversations(null, ['c1', 'g_a', 'c3', 'c2']);
+    // Reorder inside group and inside project.
+    store.reorderConversations('g1', ['g_a', 'g_b']);
+    store.reorderConversations('p1', ['p_a', 'p_b']);
+
+    const again = new Store(reopen());
+    const byId = new Map(again.list(() => false).map((c) => [c.id, c]));
+    expect([byId.get('c1')?.sortOrder, byId.get('c3')?.sortOrder, byId.get('c2')?.sortOrder]).toEqual([0, 1, 2]);
+    expect([byId.get('g_a')?.sortOrder, byId.get('g_b')?.sortOrder]).toEqual([0, 1]);
+    expect([byId.get('p_a')?.sortOrder, byId.get('p_b')?.sortOrder]).toEqual([0, 1]);
+    // Group membership & updatedAt untouched!
+    expect(byId.get('g_a')?.groupId).toBe('g1');
+    expect(byId.get('p_a')?.groupId).toBe('p1');
+    expect(byId.get('c1')?.updatedAt).toBe(1000);
+
+    // Moving a conversation to another group resets its sortOrder so it lands cleanly at the top.
+    again.moveToGroup('g_b', null);
+    const afterMove = new Map(again.list(() => false).map((c) => [c.id, c]));
+    expect(afterMove.get('g_b')?.groupId).toBeUndefined();
+    expect(afterMove.get('g_b')?.sortOrder).toBeUndefined();
+
+    // Deleting a group clears sortOrder on conversations returning to Chats.
+    again.deleteGroup('g1');
+    const afterDelete = new Map(again.list(() => false).map((c) => [c.id, c]));
+    expect(afterDelete.get('g_a')?.groupId).toBeUndefined();
+    expect(afterDelete.get('g_a')?.sortOrder).toBeUndefined();
+  });
+
+  it('preserves pinned order when deleting a pinned group or converting between project and plain group without position collision', () => {
+    const store = new Store(db);
+    store.createGroup({ id: 'p_early', name: 'EarlyProj' });
+    store.setTaskGroup('p_early', true, 'Early goal', 100);
+    store.createGroup({ id: 'g_a', name: 'GroupA' });
+    store.createGroup({ id: 'g_b', name: 'GroupB' });
+    store.create({ ...sampleConversation(), id: 'c_pin', updatedAt: 100 });
+
+    // Reorder plain groups so g_b is #0 and g_a is #1.
+    store.reorderGroups('group', ['g_b', 'g_a']);
+    // Pin c_pin, g_a, p_early and give explicit order [g_a, p_early, c_pin].
+    store.setPinned('c_pin', true, 100);
+    store.setGroupPinned('g_a', true, 200);
+    store.setGroupPinned('p_early', true, 300);
+    store.reorderPinned([
+      { kind: 'group', id: 'g_a' },
+      { kind: 'group', id: 'p_early' },
+      { kind: 'conversation', id: 'c_pin' },
+    ]);
+
+    // Convert pinned plain group g_a into a project: keeps its pin and pinPosition.
+    store.setTaskGroup('g_a', true, 'Promoted goal', 400);
+    const promoted = store.getGroup('g_a')!;
+    expect(promoted.task).toBeDefined();
+    expect(promoted.pinnedAt).toBe(200);
+    expect(promoted.pinPosition).toBe(0);
+
+    // Convert early project p_early back to plain group: must NOT collide with reordered g_b (position 0).
+    store.setTaskGroup('p_early', false);
+    const plainAfterRevert = store.listGroups().filter((g) => !g.task);
+    expect(plainAfterRevert.map((g) => g.id)).toEqual(['g_b', 'p_early']);
+    // Still pinned in its existing slot (1).
+    expect(store.getGroup('p_early')?.pinPosition).toBe(1);
+
+    // Delete pinned group p_early: remaining pinned items keep their relative order (g_a before c_pin).
+    store.deleteGroup('p_early');
+    const remGroups = store.listGroups();
+    const remConvs = store.list(() => false);
+    expect(remGroups.find((g) => g.id === 'p_early')).toBeUndefined();
+    expect(remGroups.find((g) => g.id === 'g_a')?.pinPosition).toBeLessThan(remConvs.find((c) => c.id === 'c_pin')!.pinPosition!);
+  });
+
+  it('preserves branched family sortOrder on placeBranch and parent delete, and resets sortOrder on auto-sort into a group', () => {
+    const store = new Store(db);
+    store.createGroup({ id: 'g_dest', name: 'Dest' });
+    store.create({ ...sampleConversation(), id: 'c_top', updatedAt: 3000 });
+    store.create({ ...sampleConversation(), id: 'c_parent', updatedAt: 2000 });
+    store.create({ ...sampleConversation(), id: 'c_auto', updatedAt: 1000 });
+
+    // Manually order Chats: c_parent first (0), c_auto second (1), c_top third (2).
+    store.reorderConversations(null, ['c_parent', 'c_auto', 'c_top']);
+
+    // Branch off c_parent -> c_child inherits family sortOrder (0).
+    store.create({
+      ...sampleConversation(),
+      id: 'c_child',
+      updatedAt: 500,
+      branch: { fromId: 'c_parent', fromTitle: 'Parent', afterId: 'm1' },
+    });
+    store.placeBranch('c_child', 'c_parent', false);
+    expect(store.list(() => false).find((c) => c.id === 'c_child')?.sortOrder).toBe(0);
+
+    // Delete c_parent -> c_child survives with sortOrder 0 intact.
+    store.delete('c_parent');
+    const afterDel = new Map(store.list(() => false).map((c) => [c.id, c]));
+    expect(afterDel.get('c_child')?.sortOrder).toBe(0);
+    expect(afterDel.get('c_top')?.sortOrder).toBe(2);
+
+    // Auto-sorting c_auto from Chats into g_dest clears its stale Chats sortOrder.
+    expect(store.sortIntoGroup('c_auto', 'g_dest')).toBe(true);
+    const afterAuto = new Map(store.list(() => false).map((c) => [c.id, c]));
+    expect(afterAuto.get('c_auto')?.groupId).toBe('g_dest');
+    expect(afterAuto.get('c_auto')?.sortOrder).toBeUndefined();
   });
 
   it('sorts a conversation automatically only once, never over the user, and never into a deleted group', () => {
@@ -5191,7 +5419,7 @@ describe('Store schedules', () => {
     // 1. Pre-merge DB at schema 102 (migrations 98..103 present, main's migration 97 missing, 104..105 not yet run).
     db.exec(`${UNDO_SCHEMA_104} ALTER TABLE project_ask_messages DROP COLUMN attachments_json; PRAGMA user_version = 102;`);
     const repaired102 = reopen();
-    expect(Number((repaired102.prepare('PRAGMA user_version').get() as { user_version: number }).user_version)).toBe(107);
+    expect(Number((repaired102.prepare('PRAGMA user_version').get() as { user_version: number }).user_version)).toBe(108);
     const askCols = (repaired102.prepare("PRAGMA table_info('project_ask_messages')").all() as { name: string }[]).map((c) => c.name);
     expect(askCols).toContain('attachments_json');
     expect(askCols).toContain('resumes');
@@ -5202,7 +5430,7 @@ describe('Store schedules', () => {
     // 2. Intermediate pre-merge DB at schema 97 (only migration 98 applied, 97 & 99..105 missing).
     repaired102.exec(`${UNDO_SCHEMA_99} ALTER TABLE project_ask_messages DROP COLUMN attachments_json; PRAGMA user_version = 97;`);
     const repaired97 = reopen();
-    expect(Number((repaired97.prepare('PRAGMA user_version').get() as { user_version: number }).user_version)).toBe(107);
+    expect(Number((repaired97.prepare('PRAGMA user_version').get() as { user_version: number }).user_version)).toBe(108);
     const askCols2 = (repaired97.prepare("PRAGMA table_info('project_ask_messages')").all() as { name: string }[]).map((c) => c.name);
     expect(askCols2).toContain('attachments_json');
     expect(askCols2).toContain('notices_json');
@@ -5213,7 +5441,7 @@ describe('Store schedules', () => {
   it('migrates schema 103 to 104 adding resumes, lang, and notices_json columns to workspace_ask, project_ask, and side_follow_up messages', () => {
     db.exec(`${UNDO_SCHEMA_104} PRAGMA user_version = 103;`);
     const upgraded = reopen();
-    expect(Number((upgraded.prepare('PRAGMA user_version').get() as { user_version: number }).user_version)).toBe(107);
+    expect(Number((upgraded.prepare('PRAGMA user_version').get() as { user_version: number }).user_version)).toBe(108);
     for (const table of ['workspace_ask_messages', 'project_ask_messages', 'side_follow_up_messages']) {
       const cols = (upgraded.prepare(`PRAGMA table_info('${table}')`).all() as { name: string }[]).map((c) => c.name);
       expect(cols, table).toEqual(expect.arrayContaining(['resumes', 'lang', 'notices_json']));
@@ -5226,7 +5454,7 @@ describe('Store schedules', () => {
     store.setTaskGroup('g105', true, 'Ship multi-folder', Date.now(), { root: '/tmp/primary' });
     db.exec(`${UNDO_SCHEMA_105} PRAGMA user_version = 104;`);
     const upgraded = reopen();
-    expect(Number((upgraded.prepare('PRAGMA user_version').get() as { user_version: number }).user_version)).toBe(107);
+    expect(Number((upgraded.prepare('PRAGMA user_version').get() as { user_version: number }).user_version)).toBe(108);
     const cols = (upgraded.prepare("PRAGMA table_info('conversation_groups')").all() as { name: string }[]).map((c) => c.name);
     expect(cols).toContain('task_extra_roots');
     const storeAfter = new Store(upgraded);
@@ -5244,7 +5472,7 @@ describe('Store schedules', () => {
     store.setTaskGroup('g106', true, 'Share the project', Date.now());
     db.exec(`${UNDO_SCHEMA_106} PRAGMA user_version = 105;`);
     const upgraded = reopen();
-    expect(Number((upgraded.prepare('PRAGMA user_version').get() as { user_version: number }).user_version)).toBe(107);
+    expect(Number((upgraded.prepare('PRAGMA user_version').get() as { user_version: number }).user_version)).toBe(108);
     const cols = (upgraded.prepare("PRAGMA table_info('shares')").all() as { name: string }[]).map((c) => c.name);
     expect(cols).toEqual(expect.arrayContaining(['kind', 'group_id', 'tasks']));
     const storeAfter = new Store(upgraded);
@@ -5264,30 +5492,75 @@ describe('Store schedules', () => {
     expect(reloaded?.groupGone).toBeUndefined();
   });
 
-  it('migrates schema 106 to 107 adding project_ledger.shared, project_links, and project_relays across restarts', () => {
+  it('migrates schema 106 to 107 adding sidebar pin and ordering columns and backfilling pin_position and task_position', () => {
     const store = new Store(db);
-    store.createGroup({ id: 'g107a', name: 'ApiProj' });
-    store.createGroup({ id: 'g107b', name: 'WebProj' });
-    store.setTaskGroup('g107a', true, 'API', Date.now());
-    store.setTaskGroup('g107b', true, 'Web', Date.now());
+    store.create({ ...sampleConversation(), id: 'c_old_pin', title: 'OldPin', updatedAt: 100 });
+    store.create({ ...sampleConversation(), id: 'c_new_pin', title: 'NewPin', updatedAt: 200 });
+    store.create({ ...sampleConversation(), id: 'c_unpinned', title: 'Unpinned', updatedAt: 300 });
+    db.prepare('UPDATE conversations SET pinned_at = ? WHERE id = ?').run(1000, 'c_old_pin');
+    db.prepare('UPDATE conversations SET pinned_at = ? WHERE id = ?').run(2000, 'c_new_pin');
+    store.createGroup({ id: 'p_old', name: 'OldProj' });
+    store.createGroup({ id: 'p_new', name: 'NewProj' });
+    store.createGroup({ id: 'g_plain', name: 'PlainGrp' });
+    store.setTaskGroup('p_old', true, 'Old goal', 1000);
+    store.setTaskGroup('p_new', true, 'New goal', 2000);
+
     db.exec(`${UNDO_SCHEMA_107} PRAGMA user_version = 106;`);
     const upgraded = reopen();
-    expect(Number((upgraded.prepare('PRAGMA user_version').get() as { user_version: number }).user_version)).toBe(107);
+    expect(Number((upgraded.prepare('PRAGMA user_version').get() as { user_version: number }).user_version)).toBe(108);
+    const groupCols = (upgraded.prepare("PRAGMA table_info('conversation_groups')").all() as { name: string }[]).map((c) => c.name);
+    expect(groupCols).toEqual(expect.arrayContaining(['pinned_at', 'pin_position', 'task_position']));
+    const convCols = (upgraded.prepare("PRAGMA table_info('conversations')").all() as { name: string }[]).map((c) => c.name);
+    expect(convCols).toEqual(expect.arrayContaining(['pin_position', 'sort_order']));
+
+    const storeAfter = new Store(upgraded);
+    const list = storeAfter.list(() => false);
+    const newPin = list.find((c) => c.id === 'c_new_pin');
+    const oldPin = list.find((c) => c.id === 'c_old_pin');
+    const unpinned = list.find((c) => c.id === 'c_unpinned');
+    expect(newPin?.pinPosition).toBe(0);
+    expect(oldPin?.pinPosition).toBe(1);
+    expect(unpinned?.pinPosition).toBeUndefined();
+
+    // Projects backfilled by task_since DESC (p_new before p_old), plain group unaffected.
+    const groups = storeAfter.listGroups();
+    expect(groups.filter((g) => g.task).map((g) => g.id)).toEqual(['p_new', 'p_old']);
+    expect(groups.filter((g) => !g.task).map((g) => g.id)).toEqual(['g_plain']);
+    const taskPositions = upgraded.prepare('SELECT id, task_position FROM conversation_groups ORDER BY id').all() as {
+      id: string;
+      task_position: number | null;
+    }[];
+    expect(taskPositions).toEqual([
+      { id: 'g_plain', task_position: null },
+      { id: 'p_new', task_position: 0 },
+      { id: 'p_old', task_position: 1 },
+    ]);
+  });
+
+  it('migrates schema 107 to 108 adding project_ledger.shared, project_links, and project_relays across restarts', () => {
+    const store = new Store(db);
+    store.createGroup({ id: 'g108a', name: 'ApiProj' });
+    store.createGroup({ id: 'g108b', name: 'WebProj' });
+    store.setTaskGroup('g108a', true, 'API', Date.now());
+    store.setTaskGroup('g108b', true, 'Web', Date.now());
+    db.exec(`${UNDO_SCHEMA_108} PRAGMA user_version = 107;`);
+    const upgraded = reopen();
+    expect(Number((upgraded.prepare('PRAGMA user_version').get() as { user_version: number }).user_version)).toBe(108);
     const ledgerCols = (upgraded.prepare("PRAGMA table_info('project_ledger')").all() as { name: string }[]).map((c) => c.name);
     expect(ledgerCols).toContain('shared');
     const storeAfter = new Store(upgraded);
     storeAfter.saveProjectLink({
-      id: 'plk_mig107',
-      fromGroupId: 'g107b',
-      toGroupId: 'g107a',
+      id: 'plk_mig108',
+      fromGroupId: 'g108b',
+      toGroupId: 'g108a',
       relation: 'depends-on',
       note: 'Web uses API',
       createdAt: 1000,
       updatedAt: 1000,
     });
     storeAfter.saveProjectLedgerEntry({
-      id: 'pl_mig107',
-      groupId: 'g107a',
+      id: 'pl_mig108',
+      groupId: 'g108a',
       category: 'decision',
       text: 'REST v2',
       state: 'active',
@@ -5297,8 +5570,8 @@ describe('Store schedules', () => {
       updatedAt: 1000,
     });
     const reloaded = new Store(reopen());
-    expect(reloaded.projectLinks('g107b')).toHaveLength(1);
-    expect(reloaded.sharedProjectLedger('g107a').map((e) => e.text)).toEqual(['REST v2']);
+    expect(reloaded.projectLinks('g108b')).toHaveLength(1);
+    expect(reloaded.sharedProjectLedger('g108a').map((e) => e.text)).toEqual(['REST v2']);
   });
 
   it('round-trips memory-recalled message parts and sanitizes malformed persisted entries', () => {

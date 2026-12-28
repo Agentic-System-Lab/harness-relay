@@ -1,38 +1,64 @@
 import type { DraftAppStatus } from '../draftAppStatus';
 import { useEffect, useRef, useState, type DragEvent, type ReactNode } from 'react';
-import type { ConversationGroup, ConversationSummary } from '../../shared/types';
+import type {
+  ConversationGroup,
+  ConversationSummary,
+  PinnedItemRef,
+  SidebarDragKind,
+  SidebarDropEdge,
+  SidebarDropZone,
+} from '../../shared/types';
 import { GROUP_LIMITS } from '../../shared/types';
+import {
+  applyReorder,
+  parsePinnedRefKey,
+  pinnedRefKey,
+  reorderByDrop,
+  sidebarCanStepMove,
+  sidebarDropAction,
+  stepReorder,
+} from '../../shared/sidebarOrder';
 import { api } from '../api';
 import { navigate, type Route } from '../App';
 import { useI18n, useT } from '../i18n';
 import { scheduleTrouble, sidebarScheduleTitle } from '../schedule';
 import {
+  DRAG_GROUP_TYPE,
+  DRAG_PINNED_TYPE,
+  DRAG_PROJECT_TYPE,
   DRAG_TYPE,
   MAX_INDENT,
+  OTHER_KEY,
   descendants,
   familyIds,
   familySizes,
   foldedNow,
+  groupPinnedAt,
   groupSections,
   groupStatus,
   moveFamily,
   pinnedAt,
-  pinnedConversations,
+  pinnedItems,
   readCollapsedBranches,
   readCollapsedGroups,
+  readExpandedPinnedGroups,
   revealIn,
   sectionKey,
   settleMoves,
   undoMoves,
   writeCollapsedBranches,
   writeCollapsedGroups,
+  writeExpandedPinnedGroups,
   type ConvNode,
   type GroupSection,
   type PendingPins,
+  type PinnedEntry,
 } from '../sidebar';
 import type { ConvStatus } from '../locales/zh-TW';
 import { convStatus, relativeTime, statusLabel } from '../util';
 import {
+  ArrowDownIcon,
+  ArrowUpIcon,
   BoardIcon,
   BranchIcon,
   ChevronIcon,
@@ -60,15 +86,42 @@ interface Props {
   conversations: ConversationSummary[];
   pins: PendingPins;
   onPin: (id: string, pinned: boolean) => void;
+  groupPins: PendingPins;
+  onPinGroup: (id: string, pinned: boolean) => void;
   groups: ConversationGroup[];
   seen: Record<string, number>;
   /** Groups or conversations changed: load them again. */
-  onChanged: () => void;
+  onChanged: () => void | Promise<void>;
   onDelete: (c: ConversationSummary) => void;
   /** Chats deleted with their group or project: one that is open closes. */
   onDeletedChats: (ids: string[]) => void;
   /** The lead agent's suggestions for the groups (once there are conversations to organize). */
   onOrganize?: () => void;
+}
+
+type ActiveDrag =
+  | { kind: 'conversation'; convId: string; treeId: string; fromSection: string; fromIsProject: boolean }
+  | { kind: 'pinned-conv'; convId: string; pinKey: string; fromSection: string; fromIsProject: boolean }
+  | { kind: 'pinned-group'; groupId: string; pinKey: string }
+  | { kind: 'project'; groupId: string }
+  | { kind: 'group'; groupId: string };
+
+type ReorderDrop =
+  | { scope: 'pinned'; targetKey: string; edge: SidebarDropEdge }
+  | { scope: 'projects'; targetId: string; edge: SidebarDropEdge }
+  | { scope: 'groups'; targetId: string; edge: SidebarDropEdge }
+  | { scope: 'conversations'; sectionKey: string; targetTreeId: string; edge: SidebarDropEdge };
+
+/** Computes whether the pointer is in the top half (`before`) or bottom half (`after`) of an element. */
+function dropEdgeOf(e: DragEvent<HTMLElement>): SidebarDropEdge {
+  const rect = e.currentTarget.getBoundingClientRect();
+  return e.clientY < rect.top + rect.height / 2 ? 'before' : 'after';
+}
+
+/** A live (non-deleted) conversation id inside a family tree, for `PUT /api/conversations/order`. */
+function liveIdOfTree(node: ConvNode): string | undefined {
+  if (node.conv) return node.conv.id;
+  return descendants(node)[0]?.id;
 }
 
 /**
@@ -209,11 +262,12 @@ function GroupNameField({
 }
 
 /**
- * The conversations in their sections (design 8.4, 10.6, 10.8), each always there: the pinned ones first (each
- * also in its place), then the projects (task groups), each name opening its board, then the user's groups, then
- * "Other". A group or project with no conversations takes one line. In a group, each conversation branched
- * from another is under it, and a family of them is moved as one. Each row's actions are in its ⋯ menu
- * (shown on hover with a mouse, always by touch); while a conversation is dragged, where it can go lights up.
+ * The conversations in their sections (design 8.4, 10.6, 10.8), each always there: the pinned ones first
+ * (chats, projects, and groups, each also staying in its own section), then the projects (task groups), each
+ * name opening its board, then the user's groups, then "Chats". A group or project with no conversations takes
+ * one line. In a group, each conversation branched from another is under it, and a family of them moves as one.
+ * Projects, groups, conversations within a section, and pinned items can all be dragged to reorder (or moved
+ * via Move up / Move down in their ⋯ menu on touch/keyboard).
  */
 export function SidebarGroups({
   appStatus,
@@ -221,6 +275,8 @@ export function SidebarGroups({
   conversations,
   pins,
   onPin,
+  groupPins,
+  onPinGroup,
   groups,
   seen,
   onChanged,
@@ -232,12 +288,21 @@ export function SidebarGroups({
   const { t, lang } = useI18n();
   const [collapsed, setCollapsed] = useState(readCollapsedGroups);
   const [folded, setFolded] = useState(readCollapsedBranches);
+  const [expandedPinned, setExpandedPinned] = useState(readExpandedPinnedGroups);
   /** Moves not yet reported back by the server, so the conversation does not jump back meanwhile. */
   const [moves, setMoves] = useState<Record<string, string | null>>({});
-  const [dragging, setDragging] = useState<string | null>(null);
-  /** The section a conversation is dragged over. */
+  /** Optimistic drag/menu reorders while waiting for the server to confirm. */
+  const [pendingProjectOrder, setPendingProjectOrder] = useState<string[] | undefined>(undefined);
+  const [pendingGroupOrder, setPendingGroupOrder] = useState<string[] | undefined>(undefined);
+  const [pendingPinnedOrder, setPendingPinnedOrder] = useState<PinnedItemRef[] | undefined>(undefined);
+  const [pendingConvOrders, setPendingConvOrders] = useState<Record<string, string[]>>({});
+  const dragRef = useRef<ActiveDrag | null>(null);
+  const [drag, setDrag] = useState<ActiveDrag | null>(null);
+  /** The section a conversation is dragged over (for cross-group move). */
   const [over, setOver] = useState<string | null>(null);
-  const [renaming, setRenaming] = useState<string | null>(null);
+  /** The insertion line indicator while dragging to reorder within a scope. */
+  const [reorderDrop, setReorderDrop] = useState<ReorderDrop | null>(null);
+  const [renaming, setRenaming] = useState<{ id: string; inPinned: boolean } | null>(null);
   /** A move into or out of a task group, waiting for the user to confirm its warning. */
   const [warning, setWarning] = useState<TaskMove | null>(null);
   /** The group being made a task group (its dialog open). */
@@ -248,6 +313,17 @@ export function SidebarGroups({
   const [menuFor, setMenuFor] = useState<string | null>(null);
 
   useEffect(() => setMoves((m) => settleMoves(m, conversations)), [conversations]);
+
+  const startDrag = (next: ActiveDrag) => {
+    dragRef.current = next;
+    setDrag(next);
+  };
+  const endDrag = () => {
+    dragRef.current = null;
+    setDrag(null);
+    setOver(null);
+    setReorderDrop(null);
+  };
 
   // A project made since the sidebar was drawn (here, on the home page, from a group's ⋯): the list goes back
   // to its top, where it is listed first. Not for the ones there at its first drawing.
@@ -285,6 +361,14 @@ export function SidebarGroups({
     writeCollapsedGroups(next);
   };
 
+  const togglePinnedGroup = (groupId: string) => {
+    const next = new Set(expandedPinned);
+    if (next.has(groupId)) next.delete(groupId);
+    else next.add(groupId);
+    setExpandedPinned(next);
+    writeExpandedPinnedGroups(next);
+  };
+
   const fold = (id: string) => {
     // Nodes gone from the sidebar are forgotten meanwhile.
     const next = foldedNow(folded, conversations);
@@ -294,9 +378,18 @@ export function SidebarGroups({
     writeCollapsedBranches(next);
   };
 
-  const sections = groupSections(conversations, groups, moves);
+  const sections = groupSections(conversations, groups, moves, pendingConvOrders);
+  const sectionByGroupId = new Map(sections.filter((s) => s.group).map((s) => [s.group!.id, s]));
   /** The group each conversation shows in (its family's). */
   const shownIn = new Map(sections.flatMap((s) => s.conversations.map((c) => [c.id, s.group?.id ?? null] as const)));
+  /** The top-level tree id each conversation belongs to (for dragging any member of a family). */
+  const treeOf = new Map<string, string>();
+  for (const s of sections) {
+    for (const tree of s.trees) {
+      if (tree.conv) treeOf.set(tree.conv.id, tree.id);
+      for (const d of descendants(tree)) treeOf.set(d.id, tree.id);
+    }
+  }
 
   /**
    * The server moves the conversation's whole family; so does the sidebar until it hears back. A move into
@@ -318,7 +411,72 @@ export function SidebarGroups({
       setMoves((m) => undoMoves(m, ids, before));
       alert(t.sidebar.moveFailed((e as Error).message));
     }
-    onChanged();
+    await onChanged();
+  };
+
+  const reorderSeq = useRef({ projects: 0, groups: 0, pinned: 0, convs: new Map<string, number>() });
+
+  const reorderProjects = async (nextIds: string[]) => {
+    const seq = ++reorderSeq.current.projects;
+    setPendingProjectOrder(nextIds);
+    try {
+      await api.reorderGroups('project', nextIds);
+      await onChanged();
+    } catch (e) {
+      alert(t.sidebar.reorderFailed((e as Error).message));
+    } finally {
+      if (reorderSeq.current.projects === seq) setPendingProjectOrder(undefined);
+    }
+  };
+
+  const reorderPlainGroups = async (nextIds: string[]) => {
+    const seq = ++reorderSeq.current.groups;
+    setPendingGroupOrder(nextIds);
+    try {
+      await api.reorderGroups('group', nextIds);
+      await onChanged();
+    } catch (e) {
+      alert(t.sidebar.reorderFailed((e as Error).message));
+    } finally {
+      if (reorderSeq.current.groups === seq) setPendingGroupOrder(undefined);
+    }
+  };
+
+  const reorderPinnedList = async (nextRefs: PinnedItemRef[]) => {
+    const seq = ++reorderSeq.current.pinned;
+    setPendingPinnedOrder(nextRefs);
+    try {
+      await api.reorderPinned(nextRefs);
+      await onChanged();
+    } catch (e) {
+      alert(t.sidebar.reorderFailed((e as Error).message));
+    } finally {
+      if (reorderSeq.current.pinned === seq) setPendingPinnedOrder(undefined);
+    }
+  };
+
+  const reorderSectionConversations = async (section: GroupSection, nextTreeIds: string[]) => {
+    const key = sectionKey(section);
+    const treeById = new Map(section.trees.map((tree) => [tree.id, tree]));
+    const liveIds = nextTreeIds.map((id) => {
+      const tree = treeById.get(id);
+      return tree ? liveIdOfTree(tree) : undefined;
+    });
+    const validLiveIds = liveIds.filter((id): id is string => Boolean(id));
+    if (validLiveIds.length < 2) return;
+    const seq = (reorderSeq.current.convs.get(key) ?? 0) + 1;
+    reorderSeq.current.convs.set(key, seq);
+    setPendingConvOrders((prev) => ({ ...prev, [key]: nextTreeIds }));
+    try {
+      await api.reorderConversations(section.group?.id ?? null, validLiveIds);
+      await onChanged();
+    } catch (e) {
+      alert(t.sidebar.reorderFailed((e as Error).message));
+    } finally {
+      if (reorderSeq.current.convs.get(key) === seq) {
+        setPendingConvOrders(({ [key]: _done, ...rest }) => rest);
+      }
+    }
   };
 
   const rename = async (group: ConversationGroup, name: string) => {
@@ -328,7 +486,7 @@ export function SidebarGroups({
       return (e as Error).message;
     }
     setRenaming(null);
-    onChanged();
+    await onChanged();
   };
 
   /** A project made a plain group again, as on its board: asked first, its cards and messages deleted. */
@@ -339,40 +497,148 @@ export function SidebarGroups({
     } catch (e) {
       alert(t.taskGroup.failed((e as Error).message));
     }
-    onChanged();
+    await onChanged();
   };
 
-  const dropProps = (section: GroupSection) => {
+  const pinned = pinnedItems(conversations, groups, pins, groupPins, pendingPinnedOrder);
+  const pinnedKeys = pinned.map((e) => pinnedRefKey({ kind: e.kind, id: e.id }));
+
+  const rawProjects = sections.filter((s) => s.group?.task);
+  const projects = pendingProjectOrder
+    ? applyReorder(
+        rawProjects.map((s) => s.group!.id),
+        pendingProjectOrder,
+      ).map((id) => rawProjects.find((s) => s.group!.id === id)!)
+    : rawProjects;
+  const projectIds = projects.map((s) => s.group!.id);
+
+  const rawPlain = sections.filter((s) => s.group && !s.group.task);
+  const plain = pendingGroupOrder
+    ? applyReorder(
+        rawPlain.map((s) => s.group!.id),
+        pendingGroupOrder,
+      ).map((id) => rawPlain.find((s) => s.group!.id === id)!)
+    : rawPlain;
+  const plainIds = plain.map((s) => s.group!.id);
+
+  const other = sections.find((s) => !s.group)!;
+
+  /** The conversation family being dragged (for dimming while dragging). */
+  const draggingConvId = drag?.kind === 'conversation' || drag?.kind === 'pinned-conv' ? drag.convId : null;
+  const draggingFamily = new Set(draggingConvId ? familyIds(conversations, draggingConvId) : []);
+  const sizes = familySizes(conversations);
+
+  /** Infer active drag kind even if synthetic DnD fired without React state update yet. */
+  const dragKindOf = (e: DragEvent): SidebarDragKind | undefined => {
+    if (dragRef.current) return dragRef.current.kind;
+    const types = e.dataTransfer.types;
+    if (types.includes(DRAG_PROJECT_TYPE)) return 'project';
+    if (types.includes(DRAG_GROUP_TYPE)) return 'group';
+    if (types.includes(DRAG_PINNED_TYPE)) return types.includes(DRAG_TYPE) ? 'pinned-conv' : 'pinned-group';
+    if (types.includes(DRAG_TYPE)) return 'conversation';
+    return undefined;
+  };
+
+  /** Cross-group conversation drop + project/group reorder drop on a section (`Projects`, `Groups`, or `Chats`). */
+  const sectionDropProps = (section: GroupSection) => {
     const key = sectionKey(section);
-    const carries = (e: DragEvent) => e.dataTransfer.types.includes(DRAG_TYPE);
+    const zone: SidebarDropZone = section.group ? (section.group.task ? 'projects' : 'groups') : 'chats';
     return {
-      onDragOver: (e: DragEvent) => {
-        if (!carries(e)) return;
-        e.preventDefault();
-        e.dataTransfer.dropEffect = 'move';
-        if (over !== key) setOver(key);
+      onDragOver: (e: DragEvent<HTMLElement>) => {
+        const kind = dragKindOf(e);
+        if (!kind) return;
+        const active = dragRef.current;
+        const sameSection = (active?.kind === 'conversation' || active?.kind === 'pinned-conv') && active.fromSection === key;
+        const involvesProject =
+          zone === 'projects' || Boolean((active?.kind === 'conversation' || active?.kind === 'pinned-conv') && active.fromIsProject);
+        const outcome = sidebarDropAction(kind, zone, sameSection, involvesProject);
+        if (outcome === 'reorder-projects' && section.group) {
+          if (active?.kind === 'project' && active.groupId === section.group.id) return;
+          e.preventDefault();
+          e.dataTransfer.dropEffect = 'move';
+          const edge = dropEdgeOf(e);
+          setOver(null);
+          setReorderDrop((cur) =>
+            cur?.scope === 'projects' && cur.targetId === section.group!.id && cur.edge === edge
+              ? cur
+              : { scope: 'projects', targetId: section.group!.id, edge },
+          );
+          return;
+        }
+        if (outcome === 'reorder-groups' && section.group) {
+          if (active?.kind === 'group' && active.groupId === section.group.id) return;
+          e.preventDefault();
+          e.dataTransfer.dropEffect = 'move';
+          const edge = dropEdgeOf(e);
+          setOver(null);
+          setReorderDrop((cur) =>
+            cur?.scope === 'groups' && cur.targetId === section.group!.id && cur.edge === edge
+              ? cur
+              : { scope: 'groups', targetId: section.group!.id, edge },
+          );
+          return;
+        }
+        if (outcome === 'reorder-conversations') {
+          setReorderDrop((cur) => (cur?.scope === 'conversations' && cur.sectionKey === key ? null : cur));
+          return;
+        }
+        if (outcome === 'move-group' || outcome === 'confirm-project-move') {
+          e.preventDefault();
+          e.dataTransfer.dropEffect = 'move';
+          setReorderDrop(null);
+          if (over !== key) setOver(key);
+        }
       },
       onDragLeave: (e: DragEvent<HTMLElement>) => {
-        if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setOver((k) => (k === key ? null : k));
+        if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+          setOver((k) => (k === key ? null : k));
+          setReorderDrop((cur) => {
+            if (!cur) return null;
+            if ((cur.scope === 'projects' || cur.scope === 'groups') && cur.targetId === section.group?.id) return null;
+            if (cur.scope === 'conversations' && cur.sectionKey === key) return null;
+            return cur;
+          });
+        }
       },
-      onDrop: (e: DragEvent) => {
-        if (!carries(e)) return;
-        e.preventDefault();
-        setOver(null);
-        setDragging(null);
-        void move(e.dataTransfer.getData(DRAG_TYPE), section.group?.id ?? null);
+      onDrop: (e: DragEvent<HTMLElement>) => {
+        const kind = dragKindOf(e);
+        if (!kind) return;
+        const active = dragRef.current;
+        const sameSection = (active?.kind === 'conversation' || active?.kind === 'pinned-conv') && active.fromSection === key;
+        const involvesProject =
+          zone === 'projects' || Boolean((active?.kind === 'conversation' || active?.kind === 'pinned-conv') && active.fromIsProject);
+        const outcome = sidebarDropAction(kind, zone, sameSection, involvesProject);
+        if (outcome === 'reorder-projects' && section.group) {
+          e.preventDefault();
+          e.stopPropagation();
+          const draggedId = active?.kind === 'project' ? active.groupId : e.dataTransfer.getData(DRAG_PROJECT_TYPE);
+          const edge = dropEdgeOf(e);
+          endDrag();
+          const next = reorderByDrop(projectIds, draggedId, section.group.id, edge);
+          if (next) void reorderProjects(next);
+          return;
+        }
+        if (outcome === 'reorder-groups' && section.group) {
+          e.preventDefault();
+          e.stopPropagation();
+          const draggedId = active?.kind === 'group' ? active.groupId : e.dataTransfer.getData(DRAG_GROUP_TYPE);
+          const edge = dropEdgeOf(e);
+          endDrag();
+          const next = reorderByDrop(plainIds, draggedId, section.group.id, edge);
+          if (next) void reorderPlainGroups(next);
+          return;
+        }
+        if (outcome === 'move-group' || outcome === 'confirm-project-move') {
+          e.preventDefault();
+          e.stopPropagation();
+          const convId =
+            active?.kind === 'conversation' || active?.kind === 'pinned-conv' ? active.convId : e.dataTransfer.getData(DRAG_TYPE);
+          endDrag();
+          if (convId) void move(convId, section.group?.id ?? null);
+        }
       },
     };
   };
-
-  const pinned = pinnedConversations(conversations, pins);
-  /** The family being dragged: it moves as one. */
-  const draggingFamily = new Set(dragging ? familyIds(conversations, dragging) : []);
-  const sizes = familySizes(conversations);
-  // Projects newest first, so a new one is at the top (and in view: below).
-  const projects = sections.filter((s) => s.group?.task).sort((a, b) => b.group!.task!.since - a.group!.task!.since);
-  const plain = sections.filter((s) => s.group && !s.group.task);
-  const other = sections.find((s) => !s.group)!;
 
   /** The button that shows or hides what was branched from a conversation, with how many there are. */
   const foldButton = (node: ConvNode) => {
@@ -399,7 +665,7 @@ export function SidebarGroups({
     );
   };
 
-  /** Where a conversation can be moved to, from its ⋯ menu: the projects, the groups, then Other. */
+  /** Where a conversation can be moved to, from its ⋯ menu: the projects, the groups, then Chats. */
   const destinations = (c: ConversationSummary): MenuItem[] => {
     const current = shownIn.get(c.id) ?? null;
     const to = (id: string | null) => () => void move(c.id, id);
@@ -422,16 +688,62 @@ export function SidebarGroups({
     ];
   };
 
+  /** Reorder menu items (`Move up` / `Move down`) for touch and keyboard accessibility when 2+ items exist. */
+  const stepItems = (index: number, length: number, onStep: (dir: 'up' | 'down') => void): MenuItem[] => {
+    const out: MenuItem[] = [];
+    if (sidebarCanStepMove(index, length, 'up')) {
+      out.push({ key: 'move-up', label: t.sidebar.moveUp, icon: <ArrowUpIcon size={14} />, onSelect: () => onStep('up') });
+    }
+    if (sidebarCanStepMove(index, length, 'down')) {
+      out.push({ key: 'move-down', label: t.sidebar.moveDown, icon: <ArrowDownIcon size={14} />, onSelect: () => onStep('down') });
+    }
+    return out;
+  };
+
   /**
    * A conversation's row: in its group, under the one it was branched from (`node`, `depth`), or on its
-   * own among the pinned ones (no `node`).
+   * own among the pinned ones (`inPinned`).
    */
-  const conversationRow = (c: ConversationSummary, node: ConvNode | undefined, depth: number) => {
+  const conversationRow = (
+    c: ConversationSummary,
+    node: ConvNode | undefined,
+    depth: number,
+    options?: {
+      inPinned?: boolean;
+      pinnedIndex?: number;
+      section?: GroupSection;
+      treeIndex?: number;
+      treeId?: string;
+      menuKeyPrefix?: string;
+    },
+  ) => {
     const active = route.page === 'chat' && route.id === c.id;
     const s = convStatus(c, seen[c.id]);
     const isPinned = pinnedAt(c, pins) !== undefined;
     const pinLabel = isPinned ? t.sidebar.unpin(c.title) : t.sidebar.pin(c.title);
     const family = sizes.get(c.id) ?? 1;
+    const inPinned = Boolean(options?.inPinned);
+    const pinKey = pinnedRefKey({ kind: 'conversation', id: c.id });
+    const rowMenuKey = options?.menuKeyPrefix ? `${options.menuKeyPrefix}${c.id}` : c.id;
+
+    let reorderMenu: MenuItem[] = [];
+    if (inPinned && options?.pinnedIndex !== undefined) {
+      reorderMenu = stepItems(options.pinnedIndex, pinned.length, (dir) => {
+        const nextKeys = stepReorder(pinnedKeys, pinKey, dir);
+        if (!nextKeys) return;
+        const nextRefs = nextKeys.map(parsePinnedRefKey).filter((r): r is PinnedItemRef => Boolean(r));
+        void reorderPinnedList(nextRefs);
+      });
+    } else if (!inPinned && options?.section && options.treeIndex !== undefined && (options.treeId ?? node?.id)) {
+      const sec = options.section;
+      const targetTreeId = options.treeId ?? node!.id;
+      const treeIds = sec.trees.map((tr) => tr.id);
+      reorderMenu = stepItems(options.treeIndex, treeIds.length, (dir) => {
+        const next = stepReorder(treeIds, targetTreeId, dir);
+        if (next) void reorderSectionConversations(sec, next);
+      });
+    }
+
     const items: MenuItem[] = [
       {
         key: 'pin',
@@ -452,6 +764,7 @@ export function SidebarGroups({
             },
           ]
         : []),
+      ...reorderMenu,
       {
         key: 'delete',
         label: t.sidebar.deleteConversation,
@@ -461,19 +774,34 @@ export function SidebarGroups({
         onSelect: () => onDelete(c),
       },
     ];
+
+    const fromGroupId = shownIn.get(c.id) ?? null;
+    const fromSecKey = fromGroupId ?? OTHER_KEY;
+    const fromIsProject = Boolean(fromGroupId && sectionByGroupId.get(fromGroupId)?.group?.task);
+    const isDraggingThis = inPinned ? drag?.kind === 'pinned-conv' && drag.pinKey === pinKey : draggingFamily.has(c.id);
+
     return (
       <div
-        className={`conv-item ${active ? 'active' : ''} ${isPinned ? 'pinned' : ''} ${draggingFamily.has(c.id) ? 'dragging' : ''} ${menuFor === c.id ? 'menu-open' : ''}`}
+        className={`conv-item ${active ? 'active' : ''} ${isPinned ? 'pinned' : ''} ${isDraggingThis ? 'dragging' : ''} ${menuFor === rowMenuKey ? 'menu-open' : ''}`}
         draggable
         onDragStart={(e) => {
+          e.stopPropagation();
           e.dataTransfer.setData(DRAG_TYPE, c.id);
+          if (inPinned) e.dataTransfer.setData(DRAG_PINNED_TYPE, pinKey);
           e.dataTransfer.effectAllowed = 'move';
-          setDragging(c.id);
+          if (inPinned) {
+            startDrag({ kind: 'pinned-conv', convId: c.id, pinKey, fromSection: fromSecKey, fromIsProject });
+          } else {
+            startDrag({
+              kind: 'conversation',
+              convId: c.id,
+              treeId: treeOf.get(c.id) ?? c.id,
+              fromSection: fromSecKey,
+              fromIsProject,
+            });
+          }
         }}
-        onDragEnd={() => {
-          setDragging(null);
-          setOver(null);
-        }}
+        onDragEnd={endDrag}
       >
         <a href={`#/c/${c.id}`} className="conv-link" draggable={false} title={c.taskPurpose ? `${c.title}\n${c.taskPurpose}` : undefined}>
           <span className="conv-title">
@@ -526,7 +854,7 @@ export function SidebarGroups({
           className="icon-button conv-more"
           label={t.sidebar.moreFor(c.title)}
           items={items}
-          onOpenChange={(open) => setMenuFor(open ? c.id : null)}
+          onOpenChange={(open) => setMenuFor(open ? rowMenuKey : null)}
         >
           <MoreIcon size={16} />
         </MenuButton>
@@ -546,31 +874,108 @@ export function SidebarGroups({
     </div>
   );
 
-  const renderNode = (node: ConvNode, depth = 0): ReactNode => (
-    <div key={node.id} className="conv-node">
-      {node.conv ? conversationRow(node.conv, node, depth) : deletedRow(node)}
-      {node.children.length > 0 && !folded.has(node.id) && (
-        <div className={`conv-children ${depth >= MAX_INDENT ? 'flat' : ''}`}>
-          {node.children.map((child) => renderNode(child, depth + 1))}
-        </div>
-      )}
-    </div>
-  );
+  /** Renders a conversation tree node; top-level nodes inside a section also accept intra-section reorder drops. */
+  const renderNode = (
+    node: ConvNode,
+    depth = 0,
+    ctx?: { section: GroupSection; treeIndex: number; inPinnedGroup?: boolean; deletedRootTreeId?: string; deletedRootLiveId?: string },
+  ): ReactNode => {
+    const sec = ctx?.section;
+    const secKey = sec ? sectionKey(sec) : undefined;
+    const canReorderHere = Boolean(sec && secKey && depth === 0 && !ctx?.inPinnedGroup);
+    const dropIndicator =
+      canReorderHere && reorderDrop?.scope === 'conversations' && reorderDrop.sectionKey === secKey && reorderDrop.targetTreeId === node.id
+        ? reorderDrop.edge
+        : undefined;
 
-  /** What lights up a section while a conversation is dragged: where it can go, and where it is over. */
-  const dropClass = (key: string) => (dragging ? `drop-target ${over === key ? 'drop-over' : ''}` : '');
+    const nodeReorderProps = canReorderHere
+      ? {
+          onDragOver: (e: DragEvent<HTMLDivElement>) => {
+            const active = dragRef.current;
+            if (!active || active.kind !== 'conversation' || active.fromSection !== secKey) return;
+            if (active.treeId === node.id) {
+              setReorderDrop((cur) => (cur?.scope === 'conversations' && cur.sectionKey === secKey ? null : cur));
+              return;
+            }
+            const zone: SidebarDropZone = sec!.group ? (sec!.group.task ? 'projects' : 'groups') : 'chats';
+            if (sidebarDropAction('conversation', zone, true, Boolean(sec!.group?.task)) !== 'reorder-conversations') return;
+            e.preventDefault();
+            e.stopPropagation();
+            e.dataTransfer.dropEffect = 'move';
+            const edge = dropEdgeOf(e);
+            setOver(null);
+            setReorderDrop((cur) =>
+              cur?.scope === 'conversations' && cur.sectionKey === secKey && cur.targetTreeId === node.id && cur.edge === edge
+                ? cur
+                : { scope: 'conversations', sectionKey: secKey!, targetTreeId: node.id, edge },
+            );
+          },
+          onDragLeave: (e: DragEvent<HTMLDivElement>) => {
+            if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+              setReorderDrop((cur) =>
+                cur?.scope === 'conversations' && cur.sectionKey === secKey && cur.targetTreeId === node.id ? null : cur,
+              );
+            }
+          },
+          onDrop: (e: DragEvent<HTMLDivElement>) => {
+            const active = dragRef.current;
+            if (!active || active.kind !== 'conversation' || active.fromSection !== secKey || active.treeId === node.id) return;
+            const zone: SidebarDropZone = sec!.group ? (sec!.group.task ? 'projects' : 'groups') : 'chats';
+            if (sidebarDropAction('conversation', zone, true, Boolean(sec!.group?.task)) !== 'reorder-conversations') return;
+            e.preventDefault();
+            e.stopPropagation();
+            const edge = dropEdgeOf(e);
+            const draggedTreeId = active.treeId;
+            endDrag();
+            const next = reorderByDrop(
+              sec!.trees.map((tr) => tr.id),
+              draggedTreeId,
+              node.id,
+              edge,
+            );
+            if (next) void reorderSectionConversations(sec!, next);
+          },
+        }
+      : {};
 
-  /** A group or a project: its row (a project's name opens its board), then its conversations. */
-  const groupBlock = (section: GroupSection) => {
-    const group = section.group!;
-    const key = sectionKey(section);
-    const isCollapsed = collapsed.has(key);
-    const count = section.conversations.length;
-    const status = isCollapsed ? groupStatus(section.conversations, seen) : undefined;
+    const deletedRootTreeId = depth === 0 && !node.conv && sec && !ctx?.inPinnedGroup ? node.id : ctx?.deletedRootTreeId;
+    const deletedRootLiveId = depth === 0 && !node.conv && sec && !ctx?.inPinnedGroup ? liveIdOfTree(node) : ctx?.deletedRootLiveId;
+    const allowRowReorder =
+      Boolean(sec && !ctx?.inPinnedGroup) &&
+      (depth === 0 || (Boolean(node.conv) && deletedRootLiveId !== undefined && node.conv!.id === deletedRootLiveId));
+
+    return (
+      <div key={node.id} className={`conv-node ${dropIndicator ? `drop-${dropIndicator}` : ''}`} {...nodeReorderProps}>
+        {node.conv
+          ? conversationRow(node.conv, node, depth, {
+              ...(allowRowReorder && sec && ctx ? { section: sec, treeIndex: ctx.treeIndex, treeId: deletedRootTreeId ?? node.id } : {}),
+              ...(ctx?.inPinnedGroup ? { menuKeyPrefix: 'pinned-child:' } : {}),
+            })
+          : deletedRow(node)}
+        {node.children.length > 0 && !folded.has(node.id) && (
+          <div className={`conv-children ${depth >= MAX_INDENT ? 'flat' : ''}`}>
+            {node.children.map((child) => renderNode(child, depth + 1, ctx ? { ...ctx, deletedRootTreeId, deletedRootLiveId } : undefined))}
+          </div>
+        )}
+      </div>
+    );
+  };
+
+  /** What lights up a section while a conversation is dragged across groups: where it can go, and where it is over. */
+  const dropClass = (key: string) =>
+    drag && (drag.kind === 'conversation' || drag.kind === 'pinned-conv') ? `drop-target ${over === key ? 'drop-over' : ''}` : '';
+
+  /** Menu items for a group or project row (used in both Projects/Groups and Pinned). */
+  const groupMenuItems = (group: ConversationGroup, isPinned: boolean, reorderMenu: MenuItem[], inPinned: boolean): MenuItem[] => {
     const project = Boolean(group.task);
-    const progress = group.task?.progress;
-    const toggleLabel = isCollapsed ? t.sidebar.expandGroup(group.name) : t.sidebar.collapseGroup(group.name);
-    const items: MenuItem[] = [
+    return [
+      {
+        key: 'pin',
+        label: isPinned ? t.sidebar.unpinShort : t.sidebar.pinShort,
+        icon: <PinIcon size={14} upright={isPinned} />,
+        disabled: group.id in groupPins,
+        onSelect: () => onPinGroup(group.id, !isPinned),
+      },
       // A new chat that joins the project before its first turn (New chat, with the project on it).
       ...(project
         ? [
@@ -592,8 +997,9 @@ export function SidebarGroups({
         key: 'rename',
         label: project ? t.sidebar.renameProject : t.sidebar.renameGroup,
         icon: <PencilIcon size={14} />,
-        onSelect: () => setRenaming(group.id),
+        onSelect: () => setRenaming({ id: group.id, inPinned }),
       },
+      ...reorderMenu,
       project
         ? { key: 'plain', label: t.taskGroup.turnBack, icon: <FolderIcon size={15} />, onSelect: () => void turnPlain(group) }
         : { key: 'make', label: t.taskGroup.make, icon: <BoardIcon size={15} />, onSelect: () => setMaking(group) },
@@ -606,9 +1012,38 @@ export function SidebarGroups({
         onSelect: () => setRemoving(group),
       },
     ];
+  };
+
+  /** A group or a project in Projects / Groups: its row (a project's name opens its board), then its conversations. */
+  const groupBlock = (section: GroupSection, index: number, listIds: readonly string[]) => {
+    const group = section.group!;
+    const key = sectionKey(section);
+    const isCollapsed = collapsed.has(key);
+    const count = section.conversations.length;
+    const status = isCollapsed ? groupStatus(section.conversations, seen) : undefined;
+    const project = Boolean(group.task);
+    const progress = group.task?.progress;
+    const isPinned = groupPinnedAt(group, groupPins) !== undefined;
+    const pinLabel = isPinned ? t.sidebar.unpin(group.name) : t.sidebar.pin(group.name);
+    const toggleLabel = isCollapsed ? t.sidebar.expandGroup(group.name) : t.sidebar.collapseGroup(group.name);
+    const reorderMenu = stepItems(index, listIds.length, (dir) => {
+      const next = stepReorder(listIds, group.id, dir);
+      if (!next) return;
+      if (project) void reorderProjects(next);
+      else void reorderPlainGroups(next);
+    });
+    const items = groupMenuItems(group, isPinned, reorderMenu, false);
+    const isDraggingThis =
+      (project && drag?.kind === 'project' && drag.groupId === group.id) ||
+      (!project && drag?.kind === 'group' && drag.groupId === group.id);
+    const dropIndicator =
+      (project && reorderDrop?.scope === 'projects' && reorderDrop.targetId === group.id) ||
+      (!project && reorderDrop?.scope === 'groups' && reorderDrop.targetId === group.id)
+        ? reorderDrop.edge
+        : undefined;
     /** On the row's end: how far its board is, how many conversations it has, or none yet; while dragged over, what dropping does. */
     const aside =
-      dragging && over === key ? (
+      draggingConvId && over === key ? (
         <span className="group-drop-hint">{project ? t.sidebar.dropToConfirm : t.sidebar.dropToMove}</span>
       ) : !count ? (
         <span className="group-none">{project ? t.taskGroup.noTasksYet : t.sidebar.noChatsYet}</span>
@@ -624,17 +1059,28 @@ export function SidebarGroups({
     return (
       <section
         key={key}
-        className={`conv-group ${project ? 'is-project' : ''} ${dropClass(key)} ${menuFor === key ? 'menu-open' : ''}`}
+        className={`conv-group ${project ? 'is-project' : ''} ${isDraggingThis ? 'dragging' : ''} ${dropClass(key)} ${dropIndicator ? `drop-${dropIndicator}` : ''} ${menuFor === key ? 'menu-open' : ''}`}
         aria-label={group.name}
-        {...dropProps(section)}
+        {...sectionDropProps(section)}
       >
-        {renaming === group.id ? (
+        {renaming?.id === group.id && !renaming.inPinned ? (
           <GroupNameField initial={group.name} onSave={(n) => rename(group, n)} onCancel={() => setRenaming(null)} />
         ) : (
-          <div className="group-head">
+          <div
+            className={`group-head ${isPinned ? 'pinned' : ''}`}
+            draggable
+            onDragStart={(e) => {
+              e.stopPropagation();
+              e.dataTransfer.setData(project ? DRAG_PROJECT_TYPE : DRAG_GROUP_TYPE, group.id);
+              e.dataTransfer.effectAllowed = 'move';
+              startDrag(project ? { kind: 'project', groupId: group.id } : { kind: 'group', groupId: group.id });
+            }}
+            onDragEnd={endDrag}
+          >
             <button
               type="button"
               className="group-chevron-button"
+              draggable={false}
               aria-expanded={!isCollapsed}
               aria-label={toggleLabel}
               title={toggleLabel}
@@ -645,7 +1091,12 @@ export function SidebarGroups({
               </span>
             </button>
             {project ? (
-              <a className="group-link" href={`#/task/${encodeURIComponent(group.id)}`} aria-label={t.taskGroup.openProject(group.name)}>
+              <a
+                className="group-link"
+                href={`#/task/${encodeURIComponent(group.id)}`}
+                draggable={false}
+                aria-label={t.taskGroup.openProject(group.name)}
+              >
                 <span className="group-task" aria-hidden>
                   <BoardIcon size={14} />
                 </span>
@@ -657,12 +1108,22 @@ export function SidebarGroups({
                 </span>
               </a>
             ) : (
-              <button type="button" className="group-toggle" aria-expanded={!isCollapsed} onClick={() => toggle(key)}>
+              <button type="button" className="group-toggle" draggable={false} aria-expanded={!isCollapsed} onClick={() => toggle(key)}>
                 <span className="group-name">{group.name}</span>
                 {status && <StatusDot status={status} title={t.sidebar.status[status]} />}
                 {aside}
               </button>
             )}
+            <button
+              type="button"
+              className="icon-button conv-pin"
+              aria-label={pinLabel}
+              title={pinLabel}
+              disabled={group.id in groupPins}
+              onClick={() => onPinGroup(group.id, !isPinned)}
+            >
+              <PinIcon size={10} upright={isPinned} />
+            </button>
             <MenuButton
               className="icon-button group-more"
               label={t.sidebar.moreFor(group.name)}
@@ -673,8 +1134,187 @@ export function SidebarGroups({
             </MenuButton>
           </div>
         )}
-        {!isCollapsed && section.trees.map((tree) => renderNode(tree))}
+        {!isCollapsed && section.trees.map((tree, ti) => renderNode(tree, 0, { section, treeIndex: ti }))}
       </section>
+    );
+  };
+
+  /** Drag-and-drop handlers for reordering items inside the Pinned section. */
+  const pinnedDropProps = (pinKey: string) => ({
+    onDragOver: (e: DragEvent<HTMLDivElement>) => {
+      const kind = dragKindOf(e);
+      if (!kind) return;
+      if (sidebarDropAction(kind, 'pinned', false, false) !== 'reorder-pinned') return;
+      const active = dragRef.current;
+      if ((active?.kind === 'pinned-conv' || active?.kind === 'pinned-group') && active.pinKey === pinKey) return;
+      e.preventDefault();
+      e.stopPropagation();
+      e.dataTransfer.dropEffect = 'move';
+      const edge = dropEdgeOf(e);
+      setOver(null);
+      setReorderDrop((cur) =>
+        cur?.scope === 'pinned' && cur.targetKey === pinKey && cur.edge === edge ? cur : { scope: 'pinned', targetKey: pinKey, edge },
+      );
+    },
+    onDragLeave: (e: DragEvent<HTMLDivElement>) => {
+      if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+        setReorderDrop((cur) => (cur?.scope === 'pinned' && cur.targetKey === pinKey ? null : cur));
+      }
+    },
+    onDrop: (e: DragEvent<HTMLDivElement>) => {
+      const kind = dragKindOf(e);
+      if (!kind) return;
+      if (sidebarDropAction(kind, 'pinned', false, false) !== 'reorder-pinned') return;
+      e.preventDefault();
+      e.stopPropagation();
+      const active = dragRef.current;
+      const draggedKey =
+        active?.kind === 'pinned-conv' || active?.kind === 'pinned-group' ? active.pinKey : e.dataTransfer.getData(DRAG_PINNED_TYPE);
+      const edge = dropEdgeOf(e);
+      endDrag();
+      const nextKeys = reorderByDrop(pinnedKeys, draggedKey, pinKey, edge);
+      if (!nextKeys) return;
+      const nextRefs = nextKeys.map(parsePinnedRefKey).filter((r): r is PinnedItemRef => Boolean(r));
+      void reorderPinnedList(nextRefs);
+    },
+  });
+
+  /** Renders one entry inside the Pinned section: a conversation, a pinned project, or a pinned plain group. */
+  const renderPinnedEntry = (entry: PinnedEntry, index: number) => {
+    const pinKey = pinnedRefKey({ kind: entry.kind, id: entry.id });
+    const dropIndicator = reorderDrop?.scope === 'pinned' && reorderDrop.targetKey === pinKey ? reorderDrop.edge : undefined;
+    if (entry.kind === 'conversation') {
+      return (
+        <div
+          key={pinKey}
+          className={`conv-node pinned-item-node ${dropIndicator ? `drop-${dropIndicator}` : ''}`}
+          {...pinnedDropProps(pinKey)}
+        >
+          {conversationRow(entry.conv, undefined, 0, { inPinned: true, pinnedIndex: index, menuKeyPrefix: 'pinned:' })}
+        </div>
+      );
+    }
+    const group = entry.group;
+    const section = sectionByGroupId.get(group.id) ?? { group, conversations: [], trees: [] };
+    const project = Boolean(group.task);
+    const isExpanded = expandedPinned.has(group.id);
+    const count = section.conversations.length;
+    const status = !isExpanded ? groupStatus(section.conversations, seen) : undefined;
+    const progress = group.task?.progress;
+    const toggleLabel = isExpanded ? t.sidebar.collapseGroup(group.name) : t.sidebar.expandGroup(group.name);
+    const pinLabel = t.sidebar.unpin(group.name);
+    const rowMenuKey = `pinned-group:${group.id}`;
+    const reorderMenu = stepItems(index, pinned.length, (dir) => {
+      const nextKeys = stepReorder(pinnedKeys, pinKey, dir);
+      if (!nextKeys) return;
+      const nextRefs = nextKeys.map(parsePinnedRefKey).filter((r): r is PinnedItemRef => Boolean(r));
+      void reorderPinnedList(nextRefs);
+    });
+    const items = groupMenuItems(group, true, reorderMenu, true);
+    const isDraggingThis = drag?.kind === 'pinned-group' && drag.pinKey === pinKey;
+    const aside = !count ? (
+      <span className="group-none">{project ? t.taskGroup.noTasksYet : t.sidebar.noChatsYet}</span>
+    ) : project ? (
+      progress ? (
+        <span className="group-count" title={t.taskGroup.progressTasks(progress.done, progress.total)}>
+          {`${progress.done}/${progress.total}`}
+        </span>
+      ) : null
+    ) : (
+      <span className="group-count">{count}</span>
+    );
+    return (
+      <div
+        key={pinKey}
+        className={`conv-node pinned-item-node pinned-group-node ${project ? 'is-project' : ''} ${isDraggingThis ? 'dragging' : ''} ${dropIndicator ? `drop-${dropIndicator}` : ''} ${menuFor === rowMenuKey ? 'menu-open' : ''}`}
+        {...pinnedDropProps(pinKey)}
+      >
+        {renaming?.id === group.id && renaming.inPinned ? (
+          <GroupNameField initial={group.name} onSave={(n) => rename(group, n)} onCancel={() => setRenaming(null)} />
+        ) : (
+          <div
+            className="group-head pinned"
+            draggable
+            onDragStart={(e) => {
+              e.stopPropagation();
+              e.dataTransfer.setData(DRAG_PINNED_TYPE, pinKey);
+              e.dataTransfer.effectAllowed = 'move';
+              startDrag({ kind: 'pinned-group', groupId: group.id, pinKey });
+            }}
+            onDragEnd={endDrag}
+          >
+            <button
+              type="button"
+              className="group-chevron-button"
+              draggable={false}
+              aria-expanded={isExpanded}
+              aria-label={toggleLabel}
+              title={toggleLabel}
+              onClick={() => togglePinnedGroup(group.id)}
+            >
+              <span className={`group-chevron ${isExpanded ? 'open' : ''}`}>
+                <ChevronIcon size={14} />
+              </span>
+            </button>
+            {project ? (
+              <a
+                className="group-link"
+                href={`#/task/${encodeURIComponent(group.id)}`}
+                draggable={false}
+                aria-label={t.taskGroup.openProject(group.name)}
+              >
+                <span className="group-task" aria-hidden>
+                  <BoardIcon size={14} />
+                </span>
+                <span className="group-name">{group.name}</span>
+                {status && <StatusDot status={status} title={t.sidebar.status[status]} />}
+                {aside}
+                <span className="group-open" aria-hidden>
+                  <ChevronIcon size={13} />
+                </span>
+              </a>
+            ) : (
+              <button
+                type="button"
+                className="group-toggle"
+                draggable={false}
+                aria-expanded={isExpanded}
+                onClick={() => togglePinnedGroup(group.id)}
+              >
+                <span className="pinned-group-folder" aria-hidden>
+                  <FolderIcon size={14} />
+                </span>
+                <span className="group-name">{group.name}</span>
+                {status && <StatusDot status={status} title={t.sidebar.status[status]} />}
+                {aside}
+              </button>
+            )}
+            <button
+              type="button"
+              className="icon-button conv-pin"
+              aria-label={pinLabel}
+              title={pinLabel}
+              disabled={group.id in groupPins}
+              onClick={() => onPinGroup(group.id, false)}
+            >
+              <PinIcon size={10} upright />
+            </button>
+            <MenuButton
+              className="icon-button group-more"
+              label={t.sidebar.moreFor(group.name)}
+              items={items}
+              onOpenChange={(open) => setMenuFor(open ? rowMenuKey : null)}
+            >
+              <MoreIcon size={16} />
+            </MenuButton>
+          </div>
+        )}
+        {isExpanded && section.trees.length > 0 && (
+          <div className="pinned-group-children">
+            {section.trees.map((tree, ti) => renderNode(tree, 0, { section, treeIndex: ti, inPinnedGroup: true }))}
+          </div>
+        )}
+      </div>
     );
   };
 
@@ -712,17 +1352,14 @@ export function SidebarGroups({
         />
       )}
       {/* Pinned, the first of the four sections and with a head like theirs, always there and always open (design
-          8.4). Not a drop target: a conversation is pinned with its pin. */}
+          8.4). Pinned items (chats, projects, and groups) can be dragged to reorder among themselves; unpinned
+          items are pinned with their pin button or ⋯ menu. */}
       <section className={`conv-group conv-pinned ${pinned.length ? '' : 'is-empty'}`} aria-label={t.sidebar.pinned}>
         <div className="sidebar-section-head">
           <span className="sidebar-section-title">{t.sidebar.pinned}</span>
         </div>
         {pinned.length ? (
-          pinned.map((c) => (
-            <div key={c.id} className="conv-node">
-              {conversationRow(c, undefined, 0)}
-            </div>
-          ))
+          pinned.map((entry, idx) => renderPinnedEntry(entry, idx))
         ) : (
           <p className="sidebar-section-empty">{t.sidebar.noPinned}</p>
         )}
@@ -744,7 +1381,11 @@ export function SidebarGroups({
             </a>
           )}
         </div>
-        {projects.length ? projects.map(groupBlock) : <p className="sidebar-section-empty">{t.sidebar.noProjects}</p>}
+        {projects.length ? (
+          projects.map((sec, idx) => groupBlock(sec, idx, projectIds))
+        ) : (
+          <p className="sidebar-section-empty">{t.sidebar.noProjects}</p>
+        )}
       </div>
       <div className="sidebar-section" role="group" aria-label={t.sidebar.groups}>
         <div className="sidebar-section-head">
@@ -767,17 +1408,25 @@ export function SidebarGroups({
             </MenuButton>
           )}
         </div>
-        {plain.length ? plain.map(groupBlock) : <p className="sidebar-section-empty">{t.sidebar.noGroups}</p>}
+        {plain.length ? (
+          plain.map((sec, idx) => groupBlock(sec, idx, plainIds))
+        ) : (
+          <p className="sidebar-section-empty">{t.sidebar.noGroups}</p>
+        )}
       </div>
       {/* Chats: the conversations in no group, its rows right under its name; while one is dragged out of a
-          group, it lights up as where it can go. */}
-      <section className={`conv-group conv-other ${dropClass(sectionKey(other))}`} aria-label={t.sidebar.otherGroup} {...dropProps(other)}>
+          group, it lights up as where it can go; dragging between chats inside it reorders them. */}
+      <section
+        className={`conv-group conv-other ${dropClass(sectionKey(other))}`}
+        aria-label={t.sidebar.otherGroup}
+        {...sectionDropProps(other)}
+      >
         <div className="sidebar-section-head">
           <span className="sidebar-section-title">{t.sidebar.otherGroup}</span>
-          {dragging && over === sectionKey(other) && <span className="group-drop-hint">{t.sidebar.dropToMove}</span>}
+          {draggingConvId && over === sectionKey(other) && <span className="group-drop-hint">{t.sidebar.dropToMove}</span>}
         </div>
         {other.trees.length ? (
-          other.trees.map((tree) => renderNode(tree))
+          other.trees.map((tree, ti) => renderNode(tree, 0, { section: other, treeIndex: ti }))
         ) : (
           <p className="sidebar-section-empty">{conversations.length ? t.sidebar.allGrouped : t.sidebar.noChats}</p>
         )}

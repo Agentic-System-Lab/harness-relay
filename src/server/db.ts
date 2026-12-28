@@ -1409,7 +1409,29 @@ const MIGRATIONS: string[] = [
   `ALTER TABLE shares ADD COLUMN kind TEXT NOT NULL DEFAULT 'conversation';
   ALTER TABLE shares ADD COLUMN group_id TEXT;
   ALTER TABLE shares ADD COLUMN tasks INTEGER NOT NULL DEFAULT 0;`,
-  // 107: cross-project links, shared ledger visibility flag, and Lead-to-Lead cross-project relays.
+  // 107: pinning for projects & groups (`conversation_groups.pinned_at`, `pin_position`),
+  // independent project ordering (`conversation_groups.task_position`), and manual sidebar ordering
+  // for conversations (`conversations.pin_position`, `conversations.sort_order`).
+  `ALTER TABLE conversation_groups ADD COLUMN pinned_at INTEGER;
+  ALTER TABLE conversation_groups ADD COLUMN pin_position INTEGER;
+  ALTER TABLE conversation_groups ADD COLUMN task_position INTEGER;
+  ALTER TABLE conversations ADD COLUMN pin_position INTEGER;
+  ALTER TABLE conversations ADD COLUMN sort_order INTEGER;
+  UPDATE conversations
+  SET pin_position = (
+    SELECT COUNT(*) FROM conversations c2
+    WHERE c2.pinned_at IS NOT NULL
+      AND (c2.pinned_at > conversations.pinned_at OR (c2.pinned_at = conversations.pinned_at AND c2.id < conversations.id))
+  )
+  WHERE pinned_at IS NOT NULL;
+  UPDATE conversation_groups
+  SET task_position = (
+    SELECT COUNT(*) FROM conversation_groups g2
+    WHERE g2.task_since IS NOT NULL
+      AND (g2.task_since > conversation_groups.task_since OR (g2.task_since = conversation_groups.task_since AND g2.id < conversation_groups.id))
+  )
+  WHERE task_since IS NOT NULL;`,
+  // 108: cross-project links, shared ledger visibility flag, and Lead-to-Lead cross-project relays.
   `ALTER TABLE project_ledger ADD COLUMN shared INTEGER NOT NULL DEFAULT 0;
   CREATE TABLE IF NOT EXISTS project_links (
     id            TEXT PRIMARY KEY,

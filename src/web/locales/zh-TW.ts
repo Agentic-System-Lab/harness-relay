@@ -273,7 +273,7 @@ export const zhTW = {
     dropToConfirm: '放開後先確認',
     /** Each section's line when it holds nothing yet. */
     /** Without the ⋯ character: in the sidebar's list, Safari stops its smooth scroll back to the top over it. */
-    noPinned: '還沒有釘選的對話。在對話的選單選「釘選」。',
+    noPinned: '還沒有釘選的項目。在對話、群組或專案的選單選「釘選」。',
     noProjects: '還沒有專案。在「新對話」旁的選單選「新專案」。',
     noGroups: '還沒有群組。在「新對話」旁的選單選「新群組」。',
     noChats: '還沒有對話。按上方「新對話」開始。',
@@ -319,6 +319,9 @@ export const zhTW = {
     hideBranches: (n: number) => `收合 ${n} 個分支對話`,
     deletedChat: '已刪除的對話',
     moveFailed: (message: string) => `無法移動對話：${message}`,
+    moveUp: '上移',
+    moveDown: '下移',
+    reorderFailed: (message: string) => `無法更新排序：${message}`,
     pinned: '已釘選',
     pin: (title: string) => `釘選「${title}」`,
     unpin: (title: string) => `取消釘選「${title}」`,
@@ -4865,15 +4868,17 @@ export const zhTW = {
         },
         'product-design': {
           name: '產品規格與原型設計',
-          summary: '從客戶訪談整理 PRD、UX 設計評論、無障礙審計、簡報故事線與即時互動原型，搭配規格與文件工具。',
+          summary:
+            '從客戶訪談整理 PRD、UX 設計評論、無障礙審計、簡報故事線、即時互動原型與 HyperFrames HTML 發佈影片，搭配規格與文件工具。',
         },
         'marketing-research': {
           name: '行銷、文案與影音內容',
-          summary: '直接讀競品定價頁與定位、撰寫並精修轉換文案，同時規劃短影音／發佈片分鏡腳本與剪輯切點清單。',
+          summary:
+            '直接讀競品定價頁與定位、撰寫並精修轉換文案、規劃短影音分鏡與剪輯切點，並以 Manim 數學動畫與 HyperFrames 製作程式化影片。',
         },
         'deep-research': {
           name: '深度研究與學習',
-          summary: '多來源文獻交叉比對、決策與簡報大綱、費曼學習法拆解與測驗，並串連筆記庫與研究卡片。',
+          summary: '多來源文獻交叉比對、決策與簡報大綱、費曼學習法拆解與測驗、製作 Manim 數學解說動畫，並串連筆記庫與研究卡片。',
         },
         'data-analytics': {
           name: '資料工程、分析與 AI 建模',
@@ -5020,6 +5025,16 @@ export const zhTW = {
         'skill:video-cut-review': {
           name: '剪輯切點與字幕規格檢核（video-cut-review）',
           description: '產出帶時間碼的粗剪清單（EDL）、靜默刪減、B-roll 提示，並檢查 16:9／9:16 字幕安全區與輸出規格。',
+        },
+        'skill:manim-math-animation': {
+          name: '數學與技術解說動畫（manim-math-animation）',
+          description:
+            '規劃 3Blue1Brown 風格的 scenes.md 分鏡與敘事結構，並以 Manim Community（MathTex、Axes、ThreeDScene、ValueTracker）撰寫與本機渲染。',
+        },
+        'skill:hyperframes-video': {
+          name: 'HTML 程式化影片製作（hyperframes-video）',
+          description:
+            '以 HyperFrames CLI 撰寫、檢查、預覽並渲染確定性 HTML／CSS／GSAP 影片（產品發佈片、解說動畫、動態字卡、圖表與 16:9／9:16 短影音）。',
         },
         'skill:deck-outline': {
           name: '簡報大綱與故事線（deck-outline）',
@@ -5481,6 +5496,15 @@ export const zhTW = {
         'cli:ffmpeg': {
           name: 'FFmpeg CLI（ffmpeg）',
           description: 'FFmpeg 官方影音處理工具，支援離線剪輯、轉檔、音量正規化與影格擷取。',
+        },
+        'cli:manim': {
+          name: 'Manim Community CLI（manim）',
+          description: 'Manim Community 官方命令列工具，離線渲染 2D／3D 數學與技術解說動畫（使用 MathTex 時需搭配本機 FFmpeg 與 LaTeX）。',
+        },
+        'cli:hyperframes': {
+          name: 'HyperFrames CLI（hyperframes）',
+          description:
+            'HeyGen 開源 HyperFrames 官方命令列工具，於本機驗證、截圖、即時預覽並將 HTML／CSS／GSAP 合成渲染為 MP4（需本機 Chromium 與 FFmpeg）。',
         },
         'cli:blender': {
           name: 'Blender CLI（blender）',
@@ -7495,7 +7519,7 @@ export const zhTW = {
       },
       {
         title: '團隊工作時',
-        body: '回覆即時顯示，可插話、停止或自動朗讀；點「搜尋」快切對話，或「問首席成員」（支援語音輸入與朗讀）查進度並直達頁面。「⋯ → 檔案」可瀏覽資料夾。耗時的指令會交給背景工作，跑完再叫醒成員。',
+        body: '回覆即時顯示，可插話或朗讀；「搜尋」快切對話、「問首席成員」查進度；對話、群組與專案皆可釘選並拖曳排序。「⋯ → 檔案」瀏覽資料夾。耗時的指令會交給背景工作，跑完再叫醒成員。',
         action: '開啟背景工作設定',
       },
       {

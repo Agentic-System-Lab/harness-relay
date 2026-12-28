@@ -276,6 +276,40 @@ a.group-board {
   overflow-wrap: anywhere;
 }
 
+.page-title-row.task-title-row {
+  justify-content: flex-start;
+  align-items: center;
+  flex-wrap: nowrap;
+  gap: 2px;
+}
+
+.page-title-row.task-title-row h1 {
+  flex: 1;
+  min-width: 0;
+}
+
+.task-pin {
+  flex: none;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  margin-left: -4px;
+  color: var(--muted);
+}
+
+.task-pin.pinned {
+  color: var(--star-edge);
+}
+
+@media (hover: none), (pointer: coarse) {
+  .task-pin {
+    min-width: 44px;
+    min-height: 44px;
+    margin-left: -14px;
+    margin-right: -12px;
+  }
+}
+
 .project-dates,
 .project-dates > div,
 .project-status-counts,

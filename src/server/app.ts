@@ -25,7 +25,14 @@ import {
 } from './previewTarget';
 import { previewPrivatePath } from './previewFiles';
 import { AppPublisher } from './publish';
-import type { AppPreviewRequest, CommandProposal, PreviewTerminalEvent, PublishRequest, SkillRequest } from '../shared/types';
+import type {
+  AppPreviewRequest,
+  CommandProposal,
+  PinnedItemRef,
+  PreviewTerminalEvent,
+  PublishRequest,
+  SkillRequest,
+} from '../shared/types';
 import { canAdmitCustomAcp, customAcpFingerprint } from '../shared/customAcp';
 import { firstDisallowedPausedProvider } from '../shared/memberPause';
 import {
@@ -2651,6 +2658,48 @@ export function createApp({
     return c.json(orchestrator.groupWithProgress({ ...group, name }));
   });
 
+  // Pin a group or project to the top of the sidebar (`pinned: true`), or unpin it. Pinning one that is
+  // pinned already keeps its place among the pinned items.
+  app.put('/api/groups/:id/pin', async (c) => {
+    const group = getGroup(c.req.param('id'));
+    const b = await body<{ pinned?: unknown }>(c);
+    if (typeof b.pinned !== 'boolean') throw new HttpError(400, t().invalidField('pinned'));
+    if (!store.setGroupPinned(group.id, b.pinned)) throw new HttpError(404, t().groupNotFound);
+    return c.json({ ok: true });
+  });
+
+  // Reorder projects (`kind: 'project'`) or plain groups (`kind: 'group'`) in the sidebar.
+  app.put('/api/groups/order', async (c) => {
+    const b = await body<{ kind?: unknown; ids?: unknown }>(c);
+    if (b.kind !== 'project' && b.kind !== 'group') throw new HttpError(400, t().invalidField('kind'));
+    if (!Array.isArray(b.ids) || b.ids.length > 500 || !b.ids.every((id): id is string => typeof id === 'string' && id.length > 0)) {
+      throw new HttpError(400, t().invalidField('ids'));
+    }
+    store.reorderGroups(b.kind, b.ids);
+    return c.json({ ok: true });
+  });
+
+  // Reorder pinned items (conversations, groups, and projects together) in the sidebar's Pinned section.
+  app.put('/api/pinned/order', async (c) => {
+    const b = await body<{ items?: unknown }>(c);
+    if (
+      !Array.isArray(b.items) ||
+      b.items.length > 2000 ||
+      !b.items.every(
+        (item): item is PinnedItemRef =>
+          typeof item === 'object' &&
+          item !== null &&
+          ((item as PinnedItemRef).kind === 'conversation' || (item as PinnedItemRef).kind === 'group') &&
+          typeof (item as PinnedItemRef).id === 'string' &&
+          (item as PinnedItemRef).id.length > 0,
+      )
+    ) {
+      throw new HttpError(400, t().invalidField('items'));
+    }
+    store.reorderPinned(b.items);
+    return c.json({ ok: true });
+  });
+
   // Its conversations go to the default group ("Other"); a task group's board goes with it.
   // Its chats go back to Chats, or, with `?chats=delete`, are deleted with it, each as its own delete would (a
   // run stopped first, its worktrees removed); a project's plan is set aside first, so that it starts none meanwhile.
@@ -4530,6 +4579,21 @@ export function createApp({
     const b = await body<{ purpose?: unknown }>(c);
     const purpose = taskText(b.purpose, 'purpose', TASK_LIMITS.purposeChars).replace(/\s+/g, ' ');
     store.setTaskPurpose(conv.id, purpose, 'user');
+    return c.json({ ok: true });
+  });
+
+  // Reorder top-level conversation families within one sidebar section (`groupId`, or `null` for Chats).
+  // Strictly never moves conversations between groups/projects.
+  app.put('/api/conversations/order', async (c) => {
+    const b = await body<{ groupId?: unknown; ids?: unknown }>(c);
+    if (b.groupId !== null && (typeof b.groupId !== 'string' || !b.groupId)) {
+      throw new HttpError(400, t().invalidField('groupId'));
+    }
+    if (b.groupId !== null) getGroup(b.groupId);
+    if (!Array.isArray(b.ids) || b.ids.length > 2000 || !b.ids.every((id): id is string => typeof id === 'string' && id.length > 0)) {
+      throw new HttpError(400, t().invalidField('ids'));
+    }
+    store.reorderConversations(b.groupId, b.ids);
     return c.json({ ok: true });
   });
 

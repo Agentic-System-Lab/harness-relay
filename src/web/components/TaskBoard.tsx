@@ -105,6 +105,7 @@ import {
   MoreIcon,
   PaperclipIcon,
   PencilIcon,
+  PinIcon,
   PlusIcon,
   SearchIcon,
   ShareIcon,
@@ -156,6 +157,12 @@ interface Props {
   pendingSeq?: number;
   /** Opened from an inbox `ledger-review` attention item (#/task/<id>/pending/ledger/<entryId>): scroll to and highlight it. */
   pendingLedgerId?: string;
+  /** Whether this project is pinned in the sidebar. */
+  pinned?: boolean;
+  /** Whether a pin/unpin write is in flight for this project. */
+  pinDisabled?: boolean;
+  /** Pin or unpin this project in the sidebar. */
+  onPin?: (pinned: boolean) => void;
   /** Refresh the sidebar's conversation list after an action that changes a task's status. */
   onChanged?: () => void | Promise<void>;
 }
@@ -419,6 +426,9 @@ export function TaskBoard({
   share,
   pendingSeq,
   pendingLedgerId,
+  pinned = false,
+  pinDisabled = false,
+  onPin,
   onChanged,
 }: Props) {
   const { t, lang } = useI18n();
@@ -1233,7 +1243,20 @@ export function TaskBoard({
                 </button>
               </div>
             </div>
-            <div className="page-title-row">
+            <div className="page-title-row task-title-row">
+              {onPin && (
+                <button
+                  type="button"
+                  className={`icon-button task-pin ${pinned ? 'pinned' : ''}`}
+                  disabled={pinDisabled}
+                  aria-pressed={pinned}
+                  aria-label={pinned ? t.sidebar.unpin(board.name) : t.sidebar.pin(board.name)}
+                  title={pinned ? t.sidebar.unpin(board.name) : t.sidebar.pin(board.name)}
+                  onClick={() => onPin(!pinned)}
+                >
+                  <PinIcon size={15} upright={pinned} />
+                </button>
+              )}
               <h1 ref={titleRef} id={`${id}-overview`} tabIndex={-1}>
                 {board.name}
               </h1>

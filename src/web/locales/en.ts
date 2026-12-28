@@ -204,7 +204,7 @@ export const en: Messages = {
     deleteProject: 'Delete project',
     dropToMove: 'Drop to move it here',
     dropToConfirm: 'Drop, then confirm',
-    noPinned: 'No pinned chats yet. Choose Pin in a chat’s menu.',
+    noPinned: 'No pinned items yet. Choose Pin in a chat, group or project’s menu.',
     noProjects: 'No projects yet. Choose New project in the menu beside New chat.',
     noGroups: 'No groups yet. Choose New group in the menu beside New chat.',
     noChats: 'No chats yet. Start one with New chat above.',
@@ -251,6 +251,9 @@ export const en: Messages = {
     hideBranches: (n) => (n === 1 ? 'Hide 1 branched conversation' : `Hide ${n} branched conversations`),
     deletedChat: 'Deleted conversation',
     moveFailed: (message) => `Could not move the conversation: ${message}`,
+    moveUp: 'Move up',
+    moveDown: 'Move down',
+    reorderFailed: (message) => `Could not update order: ${message}`,
     pinned: 'Pinned',
     pin: (title) => `Pin "${title}"`,
     unpin: (title) => `Unpin "${title}"`,
@@ -4899,17 +4902,17 @@ export const en: Messages = {
         'product-design': {
           name: 'Product Specs & Prototyping',
           summary:
-            'Turn interviews into PRDs, critique UX flows and screens, run accessibility audits, outline pitch decks, and build live prototypes.',
+            'Turn interviews into PRDs, critique UX flows and screens, run accessibility audits, outline pitch decks, and build live prototypes or HyperFrames HTML launch videos.',
         },
         'marketing-research': {
           name: 'Marketing, Copy & Video',
           summary:
-            'Analyze live competitor pricing pages, write and edit conversion copy, and plan short-form or launch video storyboards and edit cut lists.',
+            'Analyze live competitor pricing pages, write and edit conversion copy, plan video storyboards and cut lists, and build Manim math animations or HyperFrames HTML videos.',
         },
         'deep-research': {
           name: 'Deep Research & Learning',
           summary:
-            'Cross-check studies with inline citations, build decision briefs and deck storylines, learn deeply via Feynman coaching, and connect note vaults.',
+            'Cross-check studies with inline citations, build decision briefs and deck storylines, learn via Feynman coaching, create Manim math explainers, and connect note vaults.',
         },
         'data-analytics': {
           name: 'Data Engineering, BI & AI',
@@ -5081,6 +5084,16 @@ export const en: Messages = {
           name: 'Video cut plan & EDL review (video-cut-review)',
           description:
             'Create a time-coded edit decision list (EDL) with dead-air trims, B-roll cues, caption safe-zone QA, and 16:9 / 9:16 delivery specs.',
+        },
+        'skill:manim-math-animation': {
+          name: 'Math & technical animation (manim-math-animation)',
+          description:
+            'Plan 3Blue1Brown-style explainer storyboards (scenes.md) and build/render animations locally with Manim Community (MathTex, Axes, ThreeDScene, ValueTracker).',
+        },
+        'skill:hyperframes-video': {
+          name: 'HTML programmatic video (hyperframes-video)',
+          description:
+            'Author, lint, preview, and render deterministic HTML/CSS/GSAP videos (product launches, explainers, kinetic type, charts, and 16:9 / 9:16 clips) locally with HyperFrames.',
         },
         'skill:deck-outline': {
           name: 'Presentation deck outline (deck-outline)',
@@ -5611,6 +5624,16 @@ export const en: Messages = {
         'cli:ffmpeg': {
           name: 'FFmpeg CLI (ffmpeg)',
           description: 'Official media toolkit for offline video cutting, transcoding, audio normalization, and frame grabs.',
+        },
+        'cli:manim': {
+          name: 'Manim Community CLI (manim)',
+          description:
+            'Official Manim Community CLI for rendering 2D/3D math and technical explainer animations locally (requires FFmpeg and LaTeX for MathTex).',
+        },
+        'cli:hyperframes': {
+          name: 'HyperFrames CLI (hyperframes)',
+          description:
+            'Official open-source HyperFrames CLI for checking, snapshotting, previewing, and rendering HTML/CSS/GSAP compositions to MP4 locally (uses local Chromium and FFmpeg).',
         },
         'cli:blender': {
           name: 'Blender CLI (blender)',
@@ -7690,7 +7713,7 @@ export const en: Messages = {
       },
       {
         title: 'While the team works',
-        body: 'Follow replies, listen, or stop; use Search or Ask lead (voice in/out) to check progress. ⋯ → Files edits folders. Long commands run as jobs that wake members.',
+        body: 'Follow replies, listen, or stop; use Search or Ask lead to check progress. Pin chats, groups & projects and drag to reorder them. Long commands run as jobs that wake members.',
         action: 'Open background jobs',
       },
       {
