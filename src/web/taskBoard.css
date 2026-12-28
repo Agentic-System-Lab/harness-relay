@@ -2740,7 +2740,6 @@ a.task-badge span {
     padding-bottom: 24px;
   }
 
-  .task-head .task-root,
   .task-head .task-goal-files {
     order: 1;
   }

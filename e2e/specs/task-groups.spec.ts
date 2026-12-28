@@ -3184,6 +3184,11 @@ test.describe('projects', () => {
               if (r.left < -1 || r.right > vw + 1) bad.push(`${sel} right=${Math.round(r.right)}/${vw}`);
             }
           }
+          const rootEl = document.querySelector<HTMLElement>('.task-root');
+          const progressEl = document.querySelector<HTMLElement>('.project-progress');
+          if (rootEl && progressEl && rootEl.getBoundingClientRect().bottom > progressEl.getBoundingClientRect().top + 1) {
+            bad.push('task-root-below-progress');
+          }
           return bad;
         });
         expect(overflow, `${lang} ${width}px`).toEqual([]);
