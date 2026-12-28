@@ -1004,16 +1004,16 @@ export const zhTW = {
       legend: string;
       skills: string;
     },
-    /** How the project's tasks go on once one finishes (`TaskReview`): the user reviews each one first, or not. */
+    /** How the project's tasks go on once one finishes (`TaskReview`): going on automatically (the default), or reviewing each one first. */
     review: {
       legend: '任務人工審核',
-      manual: {
-        label: '每個任務完成先通知我審核，確認後才往下進行',
-        hint: '任務完成時通知你。你看過結果、按「確認，往下進行」後，它給其他任務的訊息才送出，依賴它的任務才開始；要修改就直接在那個任務裡說。',
-      },
       auto: {
         label: '每個任務完成就自動往下進行',
-        hint: '不等你審核：它的訊息立即送出，依賴它的任務在它完成後自動開始。你隨時可以介入任何一個任務。',
+        hint: '不等你審核：它的訊息立即送出，依賴它的任務在它完成後自動開始；首席成員自動提出的任務調整建議也會自動套用（目標、需求規格與你親寫的任務分工仍會先等你確認）。你隨時可以介入任何一個任務。',
+      },
+      manual: {
+        label: '每個任務完成先通知我審核，確認後才往下進行',
+        hint: '任務完成時通知你。你看過結果、按「確認，往下進行」後，它給其他任務的訊息才送出，依賴它的任務才開始；首席成員提出的任務調整建議也會先等你確認。要修改就直接在那個任務裡說。',
       },
     } as Record<'manual' | 'auto', { label: string; hint: string }> & { legend: string },
     /** Project settings: the project's name, goal, default file permission, how it starts and its task review, in a drawer. */
@@ -1023,14 +1023,15 @@ export const zhTW = {
         `「${name}」的名稱、目標、檔案權限、首席成員審閱、怎麼開始與任務人工審核。每一項下面說明改了之後，接下來的任務會怎麼進行。`,
       nameHelp: '改名不會打斷進行中的任務：各任務的成員從下一回合起看到新名稱。',
       goalHelp:
-        '儲存新目標後，首席成員會檢視一次目前的任務分工，提出調整建議等你決定；進行中的任務不會被打斷，成員從下一回合起看到新目標。',
+        '儲存新目標後，首席成員會檢視一次目前的任務分工並提出調整建議（自動往下進行時會自動套用任務調整，手動審核時等你決定）；進行中的任務不會被打斷，成員從下一回合起看到新目標。',
       goalHelpNoTasks: '還沒有任務：首席成員之後規劃任務時照新目標。',
       permissionHelp: '只套用到之後開始的任務；已經開始的任務維持各自的權限。',
       leadReviewHelp: '只套用到之後開始的任務；已經開始的任務維持各自的審閱設定。',
       startHelp: '改了怎麼開始並儲存後，首席成員會依目前的目標規劃任務；已有任務時，改為提出調整建議等你決定。',
-      reviewToAuto: '改成自動往下進行後，正在等你審核的任務都會當作已確認，專案立刻往下進行。',
+      reviewToAuto: '改成自動往下進行後，正在等你審核的任務都會當作已確認，待審核的自動任務調整建議也會自動套用，專案立刻往下進行。',
       reviewToManual: '改成先通知你審核後，從下一個完成的任務起才等你審核；已經完成的任務不受影響。',
-      reviewHelp: '只影響之後完成的任務；改成自動往下進行時，正在等你審核的任務都會當作已確認。',
+      reviewHelp:
+        '只影響之後完成的任務與自動調整建議；改成自動往下進行時，正在等你審核的任務都會當作已確認，待審核的自動調整建議也會自動套用。',
       /** The page's line of what the project's settings are, beside its dates. */
       permissionTerm: '檔案權限',
       leadReviewTerm: '首席成員審閱',
@@ -7291,7 +7292,7 @@ export const zhTW = {
       },
       {
         title: '專案',
-        body: '從「新對話」或群組 ⋯ 建立專案。先釐清規格並用帳本同步約束；置頂頁首「問首席成員」與卡關診斷捷徑提供情境範例，發問即展開右側唯讀面板，不喚醒任務。',
+        body: '從「新對話」或群組 ⋯ 建立專案。預設完成即自動往下進行並自動套用任務調整建議（目標與規格仍待確認）；先釐清規格並用帳本同步約束，隨時在頁首唯讀問首席成員。',
       },
       {
         title: '其他裝置直連',

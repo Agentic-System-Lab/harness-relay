@@ -618,10 +618,13 @@ test.describe('projects', () => {
     await make.getByRole('textbox').fill('Ship the v2 API');
     await expect(make.getByRole('button', { name: 'Make it a project' })).toBeEnabled();
     await make.getByRole('radio', { name: /start the tasks myself/ }).check();
-    // Each task reviewed by default: this one goes on by itself, its messages going out at once.
+    // Goes on automatically by default (placed above manual review), so its messages go out at once.
     const review = make.getByRole('group', { name: 'Task review' });
-    await expect(review.getByRole('radio', { name: /^Notify me to review each task/ })).toBeChecked();
-    await review.getByRole('radio', { name: /^Go on automatically/ }).check();
+    const autoOpt = review.getByRole('radio', { name: /^Go on automatically/ });
+    const manualOpt = review.getByRole('radio', { name: /^Notify me to review each task/ });
+    await expect(autoOpt).toBeChecked();
+    const [autoBox, manualBox] = await Promise.all([autoOpt.boundingBox(), manualOpt.boundingBox()]);
+    expect(autoBox!.y + autoBox!.height).toBeLessThanOrEqual(manualBox!.y + 1);
     await make.getByRole('button', { name: 'Make it a project' }).click();
     await expect(make).toHaveCount(0);
     // Under Projects now, its name a link to its board.

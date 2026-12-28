@@ -339,6 +339,7 @@ import {
   OPEN_ENDPOINT_EFFORTS,
   OPEN_PROVIDERS,
   ENDPOINT_CLI,
+  ADJUSTMENT_LEAD_SENDER,
   resolveRunEffort,
   inheritedEffort,
   isEffortAllowed,
@@ -513,9 +514,11 @@ import {
   adjustmentEditable,
   adjustmentReviewTimeoutMs,
   adjustmentTarget,
+  canAutoApplyAdjustmentItem,
   canTargetAdjustmentMessage,
   persistedAdjustmentRequest,
   quiescenceHasSignal,
+  shouldAutoApplyAdjustments,
   shouldTriggerQuiescenceReview,
 } from '../src/server/projectAdjustments';
 import { AdjustmentReviews } from '../src/server/adjustmentReviews';
@@ -2085,6 +2088,7 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
     const storeGoalCallers: string[] = [];
     const storeBriefCallers: string[] = [];
     const reserveCallers: string[] = [];
+    const reserveAutoCallers: string[] = [];
     const applyCallers: string[] = [];
     const internalApplyCallers: string[] = [];
     // Who calls them in the server (the page's own `api.setTaskGroup` and `api.applyProjectAdjustments`).
@@ -2123,6 +2127,9 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
         if (/\.reserveAdjustments\(/.test(line) && name(file).startsWith('src/server/') && name(file) !== 'src/server/store.ts') {
           reserveCallers.push(`${name(file)} ${methodOf(lines, i) ?? `line ${i + 1}`}`);
         }
+        if (/\.reserveAutoAdjustments\(/.test(line) && name(file).startsWith('src/server/') && name(file) !== 'src/server/store.ts') {
+          reserveAutoCallers.push(`${name(file)} ${methodOf(lines, i) ?? `line ${i + 1}`}`);
+        }
         if (/\.adjustments\.apply\(/.test(line) && name(file).startsWith('src/server/')) {
           applyCallers.push(`${name(file)} ${name(file) === 'src/server/app.ts' ? routeOf(lines, i) : `line ${i + 1}`}`);
         }
@@ -2137,9 +2144,11 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
     expect(storeBriefCallers.sort()).toEqual(['reserveAdjustments', 'setTaskGroup']);
     expect(callers).toEqual(["src/server/app.ts app.put('/api/groups/:id/task')"]);
     expect(reserveCallers).toEqual(['src/server/adjustmentReviews.ts apply']);
+    expect(reserveAutoCallers).toEqual(['src/server/adjustmentReviews.ts autoApply']);
     expect(applyCallers).toEqual(["src/server/app.ts app.post('/api/groups/:id/task/adjustments/apply')"]);
     expect(internalApplyCallers).toEqual([]);
     expect(model.may_write_project_goal!({ $: 'GoalByUser' })).toBe(true);
+    expect(model.may_write_project_goal!({ $: 'GoalByAutoAdjustment' })).toBe(false);
     expect(model.may_write_project_goal!({ $: 'GoalByLead' })).toBe(false);
     expect(model.may_write_project_goal!({ $: 'GoalByAgentReply' })).toBe(false);
     expect(model.may_write_project_goal!({ $: 'GoalByDiscoverySynthesis' })).toBe(false);
@@ -12555,6 +12564,181 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
       }
     } finally {
       rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('cross-checks project auto-advance adjustment auto-apply policy against Bend models (driving real AdjustmentReviews and Store)', async () => {
+    const proj = await load('projects');
+    const reviewModes = [
+      { ts: 'auto' as const, bend: { $: 'ReviewAuto' } },
+      { ts: 'manual' as const, bend: { $: 'ReviewManual' } },
+    ];
+    const kinds = [
+      { ts: 'add' as const, bend: { $: 'AdjAdd' } },
+      { ts: 'reopen' as const, bend: { $: 'AdjReopen' } },
+      { ts: 'purpose' as const, bend: { $: 'AdjPurpose' } },
+      { ts: 'message' as const, bend: { $: 'AdjMessage' } },
+      { ts: 'goal' as const, bend: { $: 'AdjGoal' } },
+      { ts: 'brief' as const, bend: { $: 'AdjBrief' } },
+    ];
+
+    // 1. Exhaustive 2 × 2 × 2 = 8 cross-check of shouldAutoApplyAdjustments vs adjustment_auto_applies.
+    for (const mode of reviewModes) {
+      for (const automatic of [false, true]) {
+        for (const initial of [false, true]) {
+          expect(shouldAutoApplyAdjustments(mode.ts, automatic, initial)).toBe(
+            Boolean(proj.adjustment_auto_applies!(mode.bend, automatic, initial)),
+          );
+        }
+      }
+    }
+
+    // 2. Exhaustive 6 × 2 = 12 cross-check of canAutoApplyAdjustmentItem vs adjustment_item_auto_applicable,
+    //    and 96-case combined cross-check against auto_apply_item_permitted.
+    for (const kind of kinds) {
+      for (const purposeByUser of [false, true]) {
+        const itemOk = canAutoApplyAdjustmentItem(kind.ts, purposeByUser);
+        expect(itemOk).toBe(Boolean(proj.adjustment_item_auto_applicable!(kind.bend, purposeByUser)));
+        for (const mode of reviewModes) {
+          for (const automatic of [false, true]) {
+            for (const initial of [false, true]) {
+              expect(shouldAutoApplyAdjustments(mode.ts, automatic, initial) && itemOk).toBe(
+                Boolean(proj.auto_apply_item_permitted!(mode.bend, automatic, initial, kind.bend, purposeByUser)),
+              );
+            }
+          }
+        }
+      }
+    }
+
+    // 3. Drive real AdjustmentReviews + Store across review modes (auto/manual) and triggers (activity/request/initial).
+    const makeChat = (id: string, title: string, createdAt: number) => ({
+      id,
+      title,
+      createdAt,
+      updatedAt: createdAt,
+      agents: [],
+      settings: { mode: 'roundtable' as const, rounds: 1, maxHops: 4, permission: 'edit' as const, cwd: process.cwd() },
+      messages: [],
+      agentState: {},
+      worktrees: {},
+    });
+    const db = openDatabase(':memory:');
+    try {
+      const store = new Store(db);
+      const scenarios = [
+        { id: 'auto-act', review: 'auto' as const, trigger: 'activity' as const, automatic: true, initial: false },
+        { id: 'manual-act', review: 'manual' as const, trigger: 'activity' as const, automatic: true, initial: false },
+        { id: 'auto-req', review: 'auto' as const, trigger: 'request' as const, automatic: false, initial: false },
+        { id: 'auto-init', review: 'auto' as const, trigger: 'initial' as const, automatic: false, initial: true },
+      ];
+      for (const sc of scenarios) {
+        store.createGroup({ id: sc.id, name: sc.id });
+        store.setTaskGroup(sc.id, true, 'Original goal', 1, { review: sc.review, brief: '## Original brief' });
+        const agentChat = makeChat(`${sc.id}-agent`, 'AgentOwned', 1);
+        const userChat = makeChat(`${sc.id}-user`, 'UserOwned', 2);
+        store.create(agentChat);
+        store.create(userChat);
+        store.moveToGroup(agentChat.id, sc.id);
+        store.moveToGroup(userChat.id, sc.id);
+        store.setTaskPurpose(agentChat.id, 'Old agent remit', 'agent');
+        store.setTaskPurpose(userChat.id, 'User remit', 'user');
+        const doneCard = store.addTaskCard(sc.id, { title: 'Done card', status: 'done', author: { kind: 'user' } })!;
+        const opened: string[] = [];
+        const woken: string[] = [];
+        const proposedItems = [
+          { id: 'i-add', kind: 'add' as const, title: 'Follow-up', purpose: 'Own follow-up', message: 'Start follow-up', reason: 'Add' },
+          { id: 'i-reopen', kind: 'reopen' as const, cardId: doneCard.id, title: doneCard.title, reason: 'Reopen' },
+          {
+            id: 'i-p-agent',
+            kind: 'purpose' as const,
+            threadId: agentChat.id,
+            title: agentChat.title,
+            previous: 'Old agent remit',
+            purpose: 'Updated agent remit',
+            reason: 'Refine agent remit',
+          },
+          {
+            id: 'i-p-user',
+            kind: 'purpose' as const,
+            threadId: userChat.id,
+            title: userChat.title,
+            previous: 'User remit',
+            purpose: 'Attempt overwrite user remit',
+            reason: 'Refine user remit',
+          },
+          {
+            id: 'i-msg',
+            kind: 'message' as const,
+            threadId: agentChat.id,
+            title: agentChat.title,
+            message: 'Please finish handoff',
+            reason: 'Nudge',
+          },
+          { id: 'i-goal', kind: 'goal' as const, title: sc.id, previous: 'Original goal', goal: 'Hijacked goal', reason: 'Change goal' },
+          {
+            id: 'i-brief',
+            kind: 'brief' as const,
+            title: sc.id,
+            previous: '## Original brief',
+            brief: '## Hijacked brief',
+            reason: 'Change brief',
+          },
+        ];
+        const reviews = new AdjustmentReviews(store, { adjustments: async () => proposedItems } as never, {
+          unavailable: () => undefined,
+          create: (_gid, threads) => threads.map((th, idx) => makeChat(`${sc.id}-new-${idx}`, th.title, 10 + idx)),
+          open: async (_gid, cid) => {
+            opened.push(cid);
+          },
+          wake: (cid) => {
+            woken.push(cid);
+          },
+          projectPermission: () => 'edit',
+        });
+
+        if (sc.trigger === 'activity') reviews.activity(sc.id);
+        else if (sc.trigger === 'request') reviews.request(sc.id, 'Check board', null, false);
+        else reviews.request(sc.id, '', null, true);
+        await reviews.settled();
+
+        const bendMode = sc.review === 'auto' ? { $: 'ReviewAuto' } : { $: 'ReviewManual' };
+        const expectAuto = Boolean(proj.adjustment_auto_applies!(bendMode, sc.automatic, sc.initial));
+
+        // Goal, brief, and user-owned purpose are NEVER written autonomously under ANY scenario.
+        expect(store.getGroup(sc.id)!.task!.goal).toBe('Original goal');
+        expect(store.projectBriefText(sc.id)).toBe('## Original brief');
+        expect(store.taskThreads(sc.id).find((th) => th.id === userChat.id)?.purpose).toBe('User remit');
+        expect(store.taskThreads(sc.id).find((th) => th.id === userChat.id)?.purposeBy).toBe('user');
+
+        // Auto-applicable board/task items apply iff Bend adjustment_auto_applies is true.
+        expect(opened.length === 1).toBe(expectAuto);
+        expect(woken).toEqual(expectAuto ? [agentChat.id] : []);
+        expect(store.taskCard(sc.id, doneCard.id)?.status === 'doing').toBe(expectAuto);
+        expect(store.taskThreads(sc.id).find((th) => th.id === agentChat.id)?.purpose === 'Updated agent remit').toBe(expectAuto);
+
+        const remainingKinds = (store.adjustmentPlan(sc.id)?.items ?? []).map((it) => it.kind).sort();
+        if (expectAuto) {
+          // Only goal, brief, and user-owned purpose remain proposed for user confirmation.
+          expect(remainingKinds).toEqual(['brief', 'goal', 'purpose']);
+          // Auto-applied message carries lead-adjustment provenance (never user-originated).
+          const sent = store.taskMessages(sc.id).find((m) => m.text === 'Please finish handoff');
+          expect(sent?.from?.threadId).toBe(ADJUSTMENT_LEAD_SENDER);
+          expect(sent?.fromPermission).toBe('edit');
+          // Direct reserveAutoAdjustments MUST refuse goal/brief/user-owned purpose.
+          const remPlan = store.storedAdjustments(sc.id)!;
+          for (const rem of remPlan.items!) {
+            expect(() => store.reserveAutoAdjustments(sc.id, remPlan.version, [rem.id], [])).toThrow();
+          }
+        } else {
+          expect(remainingKinds).toEqual(['add', 'brief', 'goal', 'message', 'purpose', 'purpose', 'reopen']);
+          // Direct reserveAutoAdjustments MUST also enforce shouldAutoApplyAdjustments() at the store transaction level.
+          const blockedPlan = store.storedAdjustments(sc.id)!;
+          expect(() => store.reserveAutoAdjustments(sc.id, blockedPlan.version, ['i-reopen'], [])).toThrow();
+        }
+      }
+    } finally {
+      db.close();
     }
   });
 

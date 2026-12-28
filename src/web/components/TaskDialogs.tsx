@@ -83,8 +83,8 @@ export function TaskGroupDialog({
    * (normalized to `review` when the group already holds conversations).
    */
   const [start, setStart] = useState<ProjectStart>('clarify');
-  /** How its tasks go on once one finishes: the user reviews each one first, by default. */
-  const [review, setReview] = useState<TaskReview>('manual');
+  /** How its tasks go on once one finishes: automatically advancing (and auto-applying eligible task adjustments), by default. */
+  const [review, setReview] = useState<TaskReview>('auto');
   const hasExistingChats = existingChats > 0;
   const startOptions = projectStartOptions(hasExistingChats);
   const initialStart = normalizeProjectStart('clarify', hasExistingChats);
@@ -177,7 +177,7 @@ export function TaskGroupDialog({
         permission !== initialPermission ||
         leadReview !== initialLeadReview ||
         effectiveStart !== initialStart ||
-        review !== 'manual'
+        review !== 'auto'
       }
       closeDisabled={busy}
       portal
@@ -368,7 +368,7 @@ export function StartField({
   );
 }
 
-/** How a project's tasks go on once one finishes (`TaskReview`): the user reviews each one first (the default), or not. */
+/** How a project's tasks go on once one finishes (`TaskReview`): going on automatically (the default), or reviewing each one first. */
 export function ReviewField({
   value,
   disabled,

@@ -12434,6 +12434,54 @@ def Laws.task_map_incomplete_discovery_visible_in_active_filter(held, stalled, u
     case _ _ _:
       {==}
 
+def Laws.manual_review_never_auto_applies_adjustments(automatic, initial):
+  {==}
+
+def Laws.manual_request_never_auto_applies_adjustments(mode, initial):
+  match mode:
+    case Proj.ReviewManual{}:
+      {==}
+    case Proj.ReviewAuto{}:
+      {==}
+
+def Laws.initial_review_never_auto_applies_adjustments(mode, automatic):
+  match mode automatic:
+    case Proj.ReviewManual{} _:
+      {==}
+    case Proj.ReviewAuto{} False{}:
+      {==}
+    case Proj.ReviewAuto{} True{}:
+      {==}
+
+def Laws.auto_review_auto_applies_automatic_non_initial():
+  {==}
+
+def Laws.auto_adjustment_never_applies_goal(purpose_by_user):
+  {==}
+
+def Laws.auto_adjustment_never_applies_brief(purpose_by_user):
+  {==}
+
+def Laws.auto_adjustment_never_overwrites_user_purpose():
+  {==}
+
+def Laws.auto_adjustment_never_writes_project_goal():
+  {==}
+
+def Laws.auto_adjustment_applies_board_task_items():
+  {==}
+
+def Laws.auto_adjustment_item_never_permits_goal_or_brief(mode, automatic, initial, purpose_by_user):
+  match mode automatic initial:
+    case Proj.ReviewManual{} _ _:
+      {==}
+    case Proj.ReviewAuto{} False{} _:
+      {==}
+    case Proj.ReviewAuto{} True{} True{}:
+      {==}
+    case Proj.ReviewAuto{} True{} False{}:
+      {==}
+
 def Laws.memory_ui_add_text_preserves_search(add, search, t):
   match add search:
     case Feat.MemUiAddDraft{_, _, _} Feat.MemUiSearchState{_, _, _}:

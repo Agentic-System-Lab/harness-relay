@@ -14,7 +14,14 @@ import { discoveryBarMode, discoveryIsCompleted } from '../shared/projectDiscove
 import { workspaceAskHasContent } from '../shared/workspaceAsk';
 import { emptyBudgetUsage, normalizeBudgetLimit, roundUsd } from '../shared/budget';
 import { parseCompactionUsage } from '../shared/compaction';
-import { adjustmentTarget, ADJUSTMENT_MESSAGES, canTargetAdjustmentMessage, type AdjustmentBoard } from './projectAdjustments';
+import {
+  adjustmentTarget,
+  ADJUSTMENT_MESSAGES,
+  canAutoApplyAdjustmentItem,
+  canTargetAdjustmentMessage,
+  shouldAutoApplyAdjustments,
+  type AdjustmentBoard,
+} from './projectAdjustments';
 import { removeProjectAskAttachments, type AttachmentData, type AttachmentPart, type FolderFileData } from './attachments';
 import type {
   AgentConfig,
@@ -69,6 +76,7 @@ import type {
   ProjectAskThread,
   ProjectPlan,
   PlannedThread,
+  ProjectAdjustment,
   ProjectAdjustmentPlan,
   Provider,
   RunPause,
@@ -147,6 +155,7 @@ import {
   PERMISSION_LEVELS,
   PERMISSION_ORDER,
   permissionAbove,
+  ADJUSTMENT_LEAD_SENDER,
   PROJECT_BRIEF_FILENAME,
   PROJECT_BRIEF_LIMITS,
   PROJECT_STARTS,
@@ -1591,6 +1600,8 @@ export interface StoredProjectPlan extends ProjectPlan {
 export interface StoredAdjustmentPlan extends ProjectAdjustmentPlan {
   targets?: Record<string, string>;
   launch?: { selected: string[]; ids: string[]; complete?: true };
+  /** Items from an auto-applying batch that require explicit user confirmation (`goal`, `brief`, user-owned `purpose`). */
+  remaining?: { items: ProjectAdjustment[]; targets: Record<string, string> };
   promptRequest?: string;
   automatic?: boolean;
   resumes?: number;
@@ -4449,7 +4460,7 @@ export class Store {
   private publicAdjustments(id: string): ProjectAdjustmentPlan | undefined {
     const stored = this.storedAdjustments(id);
     if (!stored || stored.launch?.complete) return undefined;
-    const { targets, launch, promptRequest: _pr, automatic: _auto, resumes: _res, lang: _lang, ...plan } = stored;
+    const { targets, launch, remaining: _rem, promptRequest: _pr, automatic: _auto, resumes: _res, lang: _lang, ...plan } = stored;
     return launch ? { ...plan, retryIds: launch.selected } : plan;
   }
 
@@ -4520,6 +4531,100 @@ export class Store {
       };
       // Consume any `review_goal` flag fired by our own approved `goal` update in this transaction.
       this.setAdjustments(id, next, appliedGoal);
+      return next;
+    });
+    for (const chat of chats) this.cache.set(chat.id, chat);
+    this.evictIdleCache(new Set(chats.map((c) => c.id)));
+    return saved;
+  }
+
+  /**
+   * Atomically reserves and applies ONLY autonomously auto-applicable task adjustments (`canAutoApplyAdjustmentItem()`)
+   * for a project running in `auto` task-review mode. Never writes the project goal or requirements brief, never
+   * overwrites a user-owned task purpose (`by: 'agent'`), and records `message` nudges with lead-adjustment provenance
+   * (`ADJUSTMENT_LEAD_SENDER` + project permission ceiling) rather than forging user-originated wakes.
+   */
+  reserveAutoAdjustments(
+    id: string,
+    version: string,
+    ids: readonly string[],
+    chats: Conversation[],
+    maxDepends: number = TASK_LIMITS.dependsOn,
+    leadPermission: Permission = 'read-only',
+  ): StoredAdjustmentPlan {
+    const changed = () => new HttpError(409, t().projectPlanChanged);
+    const saved = this.runTaskTx((pruned) => {
+      const group = this.getGroup(id);
+      const plan = this.storedAdjustments(id);
+      const board = this.adjustmentBoard(id);
+      if (!group?.task || !board || !plan?.items || plan.version !== version || plan.state !== 'proposed' || plan.launch) {
+        throw changed();
+      }
+      if (!shouldAutoApplyAdjustments(group.task.review, Boolean(plan.automatic), Boolean(plan.initial))) throw changed();
+      const items = plan.items.filter((item) => ids.includes(item.id));
+      if (!ids.length || items.length !== ids.length) throw changed();
+      const stale = items.find((item) => adjustmentTarget(board, item) !== plan.targets?.[item.id]);
+      if (stale) throw new HttpError(409, t().projectAdjustmentTargetChanged(stale.title), 'adjustment-target-changed');
+      for (const item of items) {
+        const purposeByUser = item.kind === 'purpose' && board.threads.find((th) => th.id === item.threadId)?.purposeBy === 'user';
+        if (!canAutoApplyAdjustmentItem(item.kind, purposeByUser)) throw changed();
+      }
+      const additions = items.filter((item) => item.kind === 'add');
+      if (additions.length !== chats.length) throw changed();
+      const now = Date.now();
+      for (const item of items) {
+        if (item.kind === 'purpose') {
+          if (!this.setTaskPurpose(item.threadId, item.purpose, 'agent')) throw changed();
+        }
+        if (item.kind === 'reopen') {
+          const result = this.db
+            .prepare(
+              `UPDATE task_cards SET status = 'doing', updated_at = ?,
+            position = (SELECT COALESCE(MAX(position), -1) + 1 FROM task_cards WHERE group_id = ?)
+            WHERE group_id = ? AND id = ? AND status = 'done'`,
+            )
+            .run(now, id, id, item.cardId);
+          if (!result.changes) throw changed();
+        }
+        if (item.kind === 'message') {
+          const target = board.threads.find((th) => th.id === item.threadId);
+          const isHandedBack = Boolean(board.handedBackThreads?.includes(item.threadId));
+          const hasUnreadAgentWake = Boolean(board.unreadAgentWakeSeq?.[item.threadId]);
+          if (
+            !target ||
+            !canTargetAdjustmentMessage(true, target.role === 'discovery', Boolean(target.held), isHandedBack, hasUnreadAgentWake)
+          ) {
+            throw changed();
+          }
+          // Recorded with lead-adjustment provenance (not user-originated) so wake caps, permission ceiling,
+          // hand-back guards, and autonomous budget limits all remain enforced.
+          this.insertTaskMessageRow(
+            id,
+            {
+              from: { threadId: ADJUSTMENT_LEAD_SENDER, title: 'Lead member', name: 'Lead' },
+              fromPermission: leadPermission,
+              to: { threadId: target.id, title: target.title },
+              text: item.message,
+            },
+            now,
+            pruned,
+          );
+        }
+      }
+      this.insertPlannedChats(id, chats, additions, maxDepends);
+      const remainingItems = plan.items.filter((item) => !ids.includes(item.id));
+      const remainingTargets = remainingItems.length
+        ? Object.fromEntries(remainingItems.map((item) => [item.id, plan.targets?.[item.id] ?? adjustmentTarget(board, item)]))
+        : undefined;
+      const next: StoredAdjustmentPlan = {
+        ...plan,
+        items,
+        state: 'applying',
+        error: undefined,
+        launch: { selected: items.map((i) => i.id), ids: chats.map((c) => c.id) },
+        ...(remainingItems.length && remainingTargets ? { remaining: { items: remainingItems, targets: remainingTargets } } : {}),
+      };
+      this.setAdjustments(id, next, false);
       return next;
     });
     for (const chat of chats) this.cache.set(chat.id, chat);

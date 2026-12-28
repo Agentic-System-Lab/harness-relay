@@ -14,7 +14,7 @@ import {
 } from './orchestrator-harness';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { NATIVE_OFF_SUPPORT, TEAM_WORKTREE } from '../src/shared/types';
+import { ADJUSTMENT_LEAD_SENDER, NATIVE_OFF_SUPPORT, TEAM_WORKTREE } from '../src/shared/types';
 import { describe, expect, it, vi } from 'vitest';
 import { userMessages } from '../src/server/approvalReview';
 import { decodeAttachments } from '../src/server/attachments';
@@ -294,6 +294,7 @@ describe('adjusting an ongoing project', () => {
 
   it.each(['empty', 'failed'])('reviews new activity after a %s review and a full cooldown', async (previous) => {
     const { items } = setup();
+    store.setTaskGroup('g', true, undefined, Date.now(), { review: 'manual' });
     fake.draftReply = previous === 'failed' ? 'invalid' : '{"items":[]}';
     orchestrator.adjustments.request('g', '', null);
     await orchestrator.adjustments.settled();
@@ -920,7 +921,7 @@ describe('adjusting an ongoing project', () => {
     expect(moved).not.toBe(before);
   });
 
-  it('ignores lone idle doing cards, triggers quiescence review on cross-task doing/blocked signals, suppresses after user Stop, and wakes the target when applied', async () => {
+  it('ignores lone idle doing cards, triggers quiescence review on cross-task doing/blocked signals, suppresses after user Stop, and auto-applies in auto mode', async () => {
     settings.setDefaultCwd(project);
     store.createGroup({ id: 'q-proj', name: 'Quiescent' });
     store.setTaskGroup('q-proj', true, 'Ship API and docs', Date.now(), { review: 'auto' });
@@ -958,7 +959,8 @@ describe('adjusting an ongoing project', () => {
     expect(calls.some((c) => c.name === 'drafter')).toBe(false);
 
     // 2. Once execution threads have exchanged a named cross-thread message (and read it, so no wake is pending),
-    // settling idle with a `doing` card DOES trigger a read-only quiescence review without auto-waking API.
+    // settling idle with a `doing` card triggers a quiescence review; in `review: 'auto'` mode it auto-applies the
+    // message adjustment with lead-adjustment provenance and wakes API automatically.
     const msg = store.addTaskMessage('q-proj', {
       from: { threadId: web.id, title: web.title, name: 'Alice' },
       to: { threadId: api.id, title: api.title },
@@ -969,25 +971,18 @@ describe('adjusting an ongoing project', () => {
     await orchestrator.send(api.id, '@Alice pause after handoff');
     await finish(api.id);
     await orchestrator.adjustments.settled();
+    await finish(api.id);
 
     const draft = calls.find((c) => c.name === 'drafter');
     expect(draft).toBeDefined();
     expect(draft!.prompt).toContain('All execution tasks in this project are now idle');
-    const proposal = store.taskBoard('q-proj')!.adjustmentPlan!;
-    expect(proposal.state).toBe('proposed');
-    expect(proposal.items).toHaveLength(1);
-    expect(proposal.items![0]).toMatchObject({ kind: 'message', threadId: api.id, title: 'API' });
-    expect(store.get(api.id)!.messages.filter((m) => m.author.kind === 'agent')).toHaveLength(2);
-
-    // 3. Once the user selects and applies the message adjustment, Relay posts the user-originated board message and wakes API.
-    await orchestrator.adjustments.apply('q-proj', proposal.version, [proposal.items![0]!.id]);
-    await finish(api.id);
+    expect(store.taskBoard('q-proj')!.adjustmentPlan).toBeUndefined();
 
     const replies = store.get(api.id)!.messages.filter((m) => m.author.kind === 'agent');
     expect(replies).toHaveLength(3);
     expect(replies[2]!.parts.some((p) => p.type === 'text' && p.text.includes('Resumed and finished the endpoints.'))).toBe(true);
     const sent = store.taskMessages('q-proj').find((m) => m.text === 'Finish the endpoints card and share the final paths.');
-    expect(sent?.from).toBeUndefined();
+    expect(sent?.from?.threadId).toBe(ADJUSTMENT_LEAD_SENDER);
     expect(sent?.to?.threadId).toBe(api.id);
 
     // 4. A blocked card triggers quiescence review, EXCEPT when a thread was manually stopped by the user (`heldByStop`).
@@ -1977,5 +1972,228 @@ describe('adjusting an ongoing project', () => {
       expect(prompt).toContain('"status": "done"');
       expect(prompt).toContain('not already used by an existing task or another add');
     }
+  });
+
+  it('auto-applies eligible automatic adjustments in auto task-review mode while keeping goal, brief, and user-owned purpose for confirmation', async () => {
+    settings.setDefaultCwd(project);
+    const root = await projectRoot(project);
+    store.createGroup({ id: 'auto-adj', name: 'AutoAdj' });
+    store.setTaskGroup('auto-adj', true, 'Ship v1', Date.now(), {
+      root,
+      permission: 'auto',
+      review: 'auto',
+      brief: '## Original brief',
+    });
+
+    const agentTask = conversation({ mode: 'relay', permission: 'edit' });
+    const userTask = conversation({ mode: 'relay', permission: 'edit' });
+    agentTask.title = 'Backend';
+    userTask.title = 'Frontend';
+    store.saveMeta(agentTask);
+    store.saveMeta(userTask);
+    store.moveToGroup(agentTask.id, 'auto-adj');
+    store.moveToGroup(userTask.id, 'auto-adj');
+    store.setTaskPurpose(agentTask.id, 'Build API', 'agent');
+    store.setTaskPurpose(userTask.id, 'Own UI polish', 'user');
+    const doneCard = store.addTaskCard('auto-adj', {
+      title: 'Auth endpoints',
+      status: 'done',
+      threadId: agentTask.id,
+      author: { kind: 'user' },
+    })!;
+
+    fake.leadReply = '{"choice":"template","templateId":"builtin-general","reason":"Fits"}';
+    fake.draftReply = JSON.stringify({
+      items: [
+        { kind: 'purpose', threadId: agentTask.id, purpose: 'Build API and webhooks', reason: 'Clarify backend remit' },
+        { kind: 'purpose', threadId: userTask.id, purpose: 'Take over tests too', reason: 'Expand frontend remit' },
+        { kind: 'reopen', cardId: doneCard.id, reason: 'Regression found' },
+        { kind: 'message', threadId: agentTask.id, message: 'Please handle webhook retries next.', reason: 'Nudge backend' },
+        { kind: 'add', title: 'Write QA checklist', purpose: 'Verify launch', message: 'Create the QA checklist.', reason: 'Missing QA' },
+        { kind: 'goal', goal: 'Ship v2 with mobile', reason: 'Scope shift' },
+        { kind: 'brief', brief: '## Updated brief\n- Add mobile', reason: 'Brief shift' },
+      ],
+    });
+    fake.reply = () => 'Got it, working on it.';
+
+    orchestrator.adjustments.activity('auto-adj');
+    await orchestrator.adjustments.settled();
+    const addedThread = store.taskThreads('auto-adj').find((th) => th.title === 'Write QA checklist');
+    expect(addedThread).toBeDefined();
+    await Promise.all([finish(agentTask.id), finish(addedThread!.id)]);
+
+    // Auto-applicable items were applied immediately.
+    expect(store.taskThreads('auto-adj').find((th) => th.id === agentTask.id)).toMatchObject({
+      purpose: 'Build API and webhooks',
+      purposeBy: 'agent',
+    });
+    expect(store.taskCard('auto-adj', doneCard.id)?.status).toBe('doing');
+    const nudge = store.taskMessages('auto-adj').find((m) => m.text === 'Please handle webhook retries next.');
+    expect(nudge?.from?.threadId).toBe(ADJUSTMENT_LEAD_SENDER);
+    expect(nudge?.to?.threadId).toBe(agentTask.id);
+    expect(store.get(agentTask.id)!.messages.filter((m) => m.author.kind === 'agent').length).toBeGreaterThanOrEqual(1);
+
+    // Goal, brief, and user-owned purpose were NEVER auto-applied and remain proposed for user confirmation.
+    expect(store.getGroup('auto-adj')!.task!.goal).toBe('Ship v1');
+    expect(store.projectBriefText('auto-adj')).toBe('## Original brief');
+    expect(store.taskThreads('auto-adj').find((th) => th.id === userTask.id)).toMatchObject({
+      purpose: 'Own UI polish',
+      purposeBy: 'user',
+    });
+    const remaining = store.taskBoard('auto-adj')!.adjustmentPlan!;
+    expect(remaining.error).toBeUndefined();
+    expect(remaining.state).toBe('proposed');
+    expect(remaining.items?.map((i) => i.kind).sort()).toEqual(['brief', 'goal', 'purpose']);
+    expect(store.notificationSummary().projectAdjustments).toHaveLength(1);
+
+    // User can still explicitly confirm and apply the remaining items.
+    await orchestrator.adjustments.apply(
+      'auto-adj',
+      remaining.version,
+      remaining.items!.map((i) => i.id),
+    );
+    expect(store.getGroup('auto-adj')!.task!.goal).toBe('Ship v2 with mobile');
+    expect(store.projectBriefText('auto-adj')).toBe('## Updated brief\n- Add mobile');
+    expect(store.taskThreads('auto-adj').find((th) => th.id === userTask.id)).toMatchObject({
+      purpose: 'Take over tests too',
+      purposeBy: 'user',
+    });
+    expect(store.taskBoard('auto-adj')?.adjustmentPlan).toBeUndefined();
+  });
+
+  it('auto-applies pure task adjustments cleanly, enforces permission ceiling on auto-applied messages, preserves remaining items across failed opening retries, and applies pending automatic proposals on manual->auto switch', async () => {
+    settings.setDefaultCwd(project);
+    store.createGroup({ id: 'auto-sec', name: 'AutoSec' });
+    store.setTaskGroup('auto-sec', true, 'Keep boundaries', Date.now(), { permission: 'read-only', review: 'auto' });
+
+    const elevated = conversation({ mode: 'relay', permission: 'full' });
+    elevated.title = 'Elevated';
+    store.saveMeta(elevated);
+    store.moveToGroup(elevated.id, 'auto-sec');
+
+    // 1. Project permission is read-only: an auto-applied lead nudge MUST NOT wake a manually elevated full-access thread.
+    fake.draftReply = JSON.stringify({
+      items: [{ kind: 'message', threadId: elevated.id, message: 'Run deploy script', reason: 'Nudge elevated' }],
+    });
+    orchestrator.adjustments.activity('auto-sec');
+    await orchestrator.adjustments.settled();
+    expect(store.taskBoard('auto-sec')?.adjustmentPlan).toBeUndefined();
+    const sent = store.taskMessages('auto-sec').find((m) => m.text === 'Run deploy script');
+    expect(sent?.from?.threadId).toBe(ADJUSTMENT_LEAD_SENDER);
+    expect(sent?.fromPermission).toBe('read-only');
+    expect(store.get(elevated.id)!.messages.filter((m) => m.author.kind === 'agent')).toHaveLength(0);
+
+    // 2. Failed opening during auto-apply with remaining goal item keeps retryIds and promotes remaining after retry.
+    store.createGroup({ id: 'auto-retry', name: 'AutoRetry' });
+    store.setTaskGroup('auto-retry', true, 'Retry goal', Date.now(), { permission: 'read-only', review: 'auto' });
+    fake.leadReply = '{"choice":"template","templateId":"builtin-general","reason":"Fits"}';
+    fake.draftReply = JSON.stringify({
+      items: [
+        { kind: 'add', title: 'Retryable Task', purpose: 'Handle retry', message: 'Do retry work', reason: 'Add task' },
+        { kind: 'goal', goal: 'Updated retry goal', reason: 'Needs user confirmation' },
+      ],
+    });
+    const sendSpy = vi.spyOn(orchestrator, 'send').mockRejectedValueOnce(new Error('transient open failure'));
+    try {
+      orchestrator.adjustments.activity('auto-retry');
+      await orchestrator.adjustments.settled();
+    } finally {
+      sendSpy.mockRestore();
+    }
+    const failedPlan = store.taskBoard('auto-retry')!.adjustmentPlan!;
+    expect(failedPlan.state).toBe('proposed');
+    expect(failedPlan.retryIds).toHaveLength(1);
+    expect(store.getGroup('auto-retry')!.task!.goal).toBe('Retry goal');
+
+    // Retrying the failed auto-apply opening completes it, records last_acceptance idempotently, and promotes the remaining goal item.
+    const createdIds = await orchestrator.adjustments.apply('auto-retry', failedPlan.version, failedPlan.retryIds!);
+    await Promise.all(createdIds.map((cid) => finish(cid)));
+    const promoted = store.taskBoard('auto-retry')!.adjustmentPlan!;
+    expect(promoted.state).toBe('proposed');
+    expect(promoted.retryIds).toBeUndefined();
+    expect(promoted.items?.map((i) => i.kind)).toEqual(['goal']);
+    // Duplicate apply retry for the completed version returns the accepted chat IDs idempotently instead of 409.
+    await expect(orchestrator.adjustments.apply('auto-retry', failedPlan.version, failedPlan.retryIds!)).resolves.toEqual(createdIds);
+
+    // 3. Switching a project from manual -> auto via taskReviewChanged auto-applies synchronously before returning,
+    //    preventing rapid manual -> auto -> manual races, while leaving manual user-requested proposals untouched.
+    store.createGroup({ id: 'switch-auto', name: 'SwitchAuto' });
+    store.setTaskGroup('switch-auto', true, 'Switch test', Date.now(), { permission: 'read-only', review: 'manual' });
+    const card = store.addTaskCard('switch-auto', { title: 'Card A', status: 'done', author: { kind: 'user' } })!;
+    fake.draftReply = JSON.stringify({
+      items: [
+        { kind: 'reopen', cardId: card.id, reason: 'Reopen card A' },
+        { kind: 'goal', goal: 'New goal after switch', reason: 'Confirm goal' },
+      ],
+    });
+    orchestrator.adjustments.activity('switch-auto');
+    await orchestrator.adjustments.settled();
+    expect(store.taskCard('switch-auto', card.id)?.status).toBe('done');
+    expect(store.taskBoard('switch-auto')!.adjustmentPlan?.items).toHaveLength(2);
+
+    store.setTaskGroup('switch-auto', true, undefined, Date.now(), { review: 'auto' });
+    orchestrator.taskReviewChanged('switch-auto');
+    // Reservation already committed synchronously before taskReviewChanged() returned.
+    expect(store.taskCard('switch-auto', card.id)?.status).toBe('doing');
+    await orchestrator.adjustments.settled();
+    expect(store.getGroup('switch-auto')!.task!.goal).toBe('Switch test');
+    expect(store.taskBoard('switch-auto')!.adjustmentPlan?.items?.map((i) => i.kind)).toEqual(['goal']);
+
+    // 4. Disarmed review timeout: a short adjustment review timeout MUST NOT clobber an in-flight autoApply()
+    //    (its launch or remaining manual items) once drafts.adjustments() has already resolved.
+    store.createGroup({ id: 'auto-timeout', name: 'AutoTimeout' });
+    store.setTaskGroup('auto-timeout', true, 'Keep going', Date.now(), { permission: 'read-only', review: 'auto' });
+    let releaseOpen!: () => void;
+    const openGate = new Promise<void>((resolve) => {
+      releaseOpen = resolve;
+    });
+    const reviewsWithShortTimeout = new AdjustmentReviews(
+      store,
+      {
+        adjustments: async () => [
+          { id: 't-add', kind: 'add' as const, title: 'Slow open task', purpose: 'Work', message: 'Go', reason: 'Add' },
+          { id: 't-goal', kind: 'goal' as const, title: 'AutoTimeout', previous: 'Keep going', goal: 'Next goal', reason: 'Goal' },
+        ],
+      } as never,
+      {
+        unavailable: () => undefined,
+        create: (_gid, threads) =>
+          threads.map((th, idx) => ({
+            id: `slow-open-${idx}`,
+            title: th.title,
+            createdAt: Date.now(),
+            updatedAt: Date.now(),
+            agents: [],
+            settings: { mode: 'relay' as const, rounds: 1, maxHops: 4, permission: 'read-only' as const, cwd: project },
+            messages: [],
+            agentState: {},
+            worktrees: {},
+          })),
+        open: async () => {
+          await openGate;
+        },
+        timeoutMs: () => 25,
+        projectPermission: () => 'read-only',
+      },
+    );
+    reviewsWithShortTimeout.activity('auto-timeout');
+    await vi.waitFor(() => expect(store.storedAdjustments('auto-timeout')?.state).toBe('applying'));
+    // Wait longer than the 25 ms review timeout while open() is still pending.
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    expect(store.storedAdjustments('auto-timeout')?.state).toBe('applying');
+    expect(store.storedAdjustments('auto-timeout')?.launch?.selected).toEqual(['t-add']);
+    releaseOpen();
+    await reviewsWithShortTimeout.settled();
+    expect(store.taskBoard('auto-timeout')?.adjustmentPlan?.state).toBe('proposed');
+    expect(store.taskBoard('auto-timeout')?.adjustmentPlan?.items?.map((i) => i.kind)).toEqual(['goal']);
+
+    // A manual request() on an auto project still waits for user review and does NOT auto-apply.
+    store.setAdjustments('switch-auto', null);
+    const card2 = store.addTaskCard('switch-auto', { title: 'Card B', status: 'done', author: { kind: 'user' } })!;
+    fake.draftReply = JSON.stringify({ items: [{ kind: 'reopen', cardId: card2.id, reason: 'Manual request' }] });
+    orchestrator.adjustments.request('switch-auto', 'Please inspect card B', null);
+    await orchestrator.adjustments.settled();
+    expect(store.taskCard('switch-auto', card2.id)?.status).toBe('done');
+    expect(store.taskBoard('switch-auto')!.adjustmentPlan?.state).toBe('proposed');
   });
 });

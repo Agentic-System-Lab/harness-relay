@@ -5,10 +5,11 @@ import { chooseToCreate, finishedReply, rowMenu, send, showTaskList, TURN_MS, ne
 import type { RelayServer } from '../support/relay';
 
 /*
- * A project's task review (docs/architecture.md, "Projects"): New project asks for it (reviewing each task by
- * default), a task done for now waits for the user's review with its messages to the other tasks held, and
- * Approve and continue (in the chat or in For me to handle) sends them on; Project settings changes the project's
- * name, goal, default permission, how it starts and its review, each saying what the change does.
+ * A project's task review (docs/architecture.md, "Projects"): New project asks for it (going on automatically by
+ * default, placed above manual review), a manual-review task done for now waits for the user's review with its
+ * messages to the other tasks held, and Approve and continue (in the chat or in For me to handle) sends them on;
+ * Project settings changes the project's name, goal, default permission, how it starts and its review, each saying
+ * what the change does.
  */
 
 /** A project made through the API, its review choice given, with chats of one member each in it (their ids by title). */
@@ -30,7 +31,10 @@ async function project(relay: RelayServer, name: string, review: 'manual' | 'aut
   return { id: group.id, chats };
 }
 
-test('New project is a page as New chat is, and asks how its tasks go on once done, reviewing each by default', async ({ page, relay }) => {
+test('New project is a page as New chat is, and asks how its tasks go on once done, going on automatically by default', async ({
+  page,
+  relay,
+}) => {
   await chooseToCreate(page, 'New project');
   // A page of its own, as New chat and New automation are, not a dialog.
   await expect(page).toHaveURL(/#\/new-project$/);
@@ -51,7 +55,7 @@ test('New project is a page as New chat is, and asks how its tasks go on once do
   const moreSummary = more.locator('> summary');
   await expect(moreSummary).toContainText(en.permissions.auto.label);
   await expect(moreSummary).toContainText(en.team.leadReviewLine.off);
-  await expect(moreSummary).toContainText(en.taskGroup.review.manual.label);
+  await expect(moreSummary).toContainText(en.taskGroup.review.auto.label);
   await moreSummary.click();
   const perm = more.getByRole('group', { name: en.team.permission });
   const leadReviewBlock = more.locator('.lead-review');
@@ -77,8 +81,13 @@ test('New project is a page as New chat is, and asks how its tasks go on once do
   await expect(moreSummary).toContainText(en.team.leadReviewLine.on);
   await budget.locator('input').first().fill('12');
   await expect(moreSummary).toContainText('Soft budget limit $12');
-  await expect(review.getByRole('radio', { name: new RegExp(en.taskGroup.review.manual.label) })).toBeChecked();
-  await expect(review).toContainText(en.taskGroup.review.manual.hint);
+  // Task review options: auto is first and selected by default; manual is below it.
+  const autoRadio = review.getByRole('radio', { name: new RegExp(en.taskGroup.review.auto.label) });
+  const manualRadio = review.getByRole('radio', { name: new RegExp(en.taskGroup.review.manual.label) });
+  await expect(autoRadio).toBeChecked();
+  await expect(review).toContainText(en.taskGroup.review.auto.hint);
+  const [autoBox, manualBox] = await Promise.all([autoRadio.boundingBox(), manualRadio.boundingBox()]);
+  expect(autoBox!.y + autoBox!.height).toBeLessThanOrEqual(manualBox!.y + 1);
   // A long form: the round ↓ at the start of the buttons' row says more is below, scrolls the fields there, and goes
   // once they end, as on New chat.
   await page.setViewportSize({ width: 390, height: 700 });
@@ -100,10 +109,11 @@ test('New project is a page as New chat is, and asks how its tasks go on once do
   await more.getByRole('radio', { name: /start the tasks myself/ }).check();
   const request = page.waitForRequest((req) => req.method() === 'PUT' && /\/api\/groups\/[^/]+\/task$/.test(req.url()));
   await dialog.getByRole('button', { name: en.taskGroup.create }).click();
-  expect((await request).postDataJSON()).toMatchObject({ leadReview: true, review: 'manual', start: 'manual', budget: { maxCostUsd: 12 } });
+  expect((await request).postDataJSON()).toMatchObject({ leadReview: true, review: 'auto', start: 'manual', budget: { maxCostUsd: 12 } });
   await expect(dialog).toHaveCount(0);
   const group = (await relay.api<ConversationGroup[]>('/api/groups')).find((g) => g.name === 'Reviewed')!;
-  expect(group.task).toMatchObject({ leadReview: true, review: 'manual', start: 'manual', budget: { maxCostUsd: 12 } });
+  expect(group.task).toMatchObject({ leadReview: true, start: 'manual', budget: { maxCostUsd: 12 } });
+  expect(group.task).not.toHaveProperty('review');
 });
 
 test('a task done waits for my review, its message held, and goes on once I approve it', async ({ page, relay }) => {
@@ -192,9 +202,10 @@ test('a planned task that waits for another says so on the map and in the list, 
   await form.getByRole('textbox', { name: en.taskGroup.goalLabel }).fill('Build a minesweeper web game');
   await form.locator('details.chat-options.more-settings > summary').click();
   await form.getByRole('radio', { name: /starts them/ }).check();
+  await form.getByRole('radio', { name: new RegExp(en.taskGroup.review.manual.label) }).check();
   await form.getByRole('button', { name: en.taskGroup.create }).click();
   await expect(page.getByRole('heading', { level: 1, name: 'Minesweeper' })).toBeVisible();
-  // The rules, done, wait for my review (the default); the page, planned to depend on them, waits too.
+  // The rules, done, wait for my review; the page, planned to depend on them, waits too.
   await expect(page.locator('.project-pending-decision')).toContainText('Write the rules', { timeout: TURN_MS * 2 });
   await expect(page.locator('.task-map-node').filter({ hasText: 'Build the page' }).locator('.task-map-held')).toContainText(
     en.taskGroup.heldShort,
@@ -252,9 +263,13 @@ test('Project settings, a drawer as a chat’s team settings, change the name, g
   const save = dialog.getByRole('button', { name: en.common.save });
   await expect(save).toBeDisabled();
   const review = dialog.getByRole('group', { name: en.taskGroup.review.legend });
-  await expect(review.getByRole('radio', { name: new RegExp(en.taskGroup.review.manual.label) })).toBeChecked();
+  const autoOpt = review.getByRole('radio', { name: new RegExp(en.taskGroup.review.auto.label) });
+  const manualOpt = review.getByRole('radio', { name: new RegExp(en.taskGroup.review.manual.label) });
+  const [autoOptBox, manualOptBox] = await Promise.all([autoOpt.boundingBox(), manualOpt.boundingBox()]);
+  expect(autoOptBox!.y + autoOptBox!.height).toBeLessThanOrEqual(manualOptBox!.y + 1);
+  await expect(manualOpt).toBeChecked();
   await expect(review.getByRole('status')).toHaveText(en.taskGroup.settings.reviewHelp);
-  await review.getByRole('radio', { name: new RegExp(en.taskGroup.review.auto.label) }).check();
+  await autoOpt.check();
   await expect(review.getByRole('status')).toHaveText(en.taskGroup.settings.reviewToAuto);
   await name.fill('Launch v2');
   await goal.fill('Ship the v2 API and its docs');
@@ -350,6 +365,12 @@ test('a project with lead review enabled reviews planned tasks and pre-checks ne
   const makeLrBlock = makeDialog.locator('.lead-review');
   const makeLr = makeLrBlock.getByRole('checkbox', { name: en.team.leadReview });
   await expect(makeLr).not.toBeChecked();
+  const makeReview = makeDialog.getByRole('group', { name: en.taskGroup.review.legend });
+  const makeAuto = makeReview.getByRole('radio', { name: new RegExp(en.taskGroup.review.auto.label) });
+  const makeManual = makeReview.getByRole('radio', { name: new RegExp(en.taskGroup.review.manual.label) });
+  await expect(makeAuto).toBeChecked();
+  const [makeAutoBox, makeManualBox] = await Promise.all([makeAuto.boundingBox(), makeManual.boundingBox()]);
+  expect(makeAutoBox!.y + makeAutoBox!.height).toBeLessThanOrEqual(makeManualBox!.y + 1);
   const [makePermBox, makeLrBox] = await Promise.all([makePerm.boundingBox(), makeLrBlock.boundingBox()]);
   expect(makePermBox!.y + makePermBox!.height).toBeLessThanOrEqual(makeLrBox!.y + 1);
   // Toggling lead review alone marks the dialog dirty; Escape prompts and Keep editing preserves it.
