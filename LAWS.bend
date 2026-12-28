@@ -9369,3 +9369,41 @@ law memory_ui_empty_kind_no_match_on_scope_filter:
 law memory_ui_empty_kind_no_match_on_kind_filter:
   for sf: Feat.MemoryUiScopeFilter
   {Feat.memory_ui_empty_kind(False{}, sf, Feat.MemFilterKindFact{}) == Feat.MemUiNoMatch{} : Feat.MemoryUiEmptyKind}
+
+law memory_ui_clear_add_postcondition:
+  for at: Bool
+  for asc: Feat.MemoryUiNoteScope
+  for ak: Feat.MemoryUiNoteKind
+  for search: Feat.MemoryUiSearchState
+  {Feat.memory_ui_panel_add(Feat.memory_ui_reduce(Feat.MemUiPanelState{Feat.MemUiAddDraft{at, asc, ak}, search}, Feat.MemActClearAddSubmit{})) == Feat.MemUiAddDraft{False{}, asc, Feat.MemUiKindNone{}} : Feat.MemoryUiAddDraft}
+
+law memory_ui_state_mismatch_active_pending:
+  for nsc: Feat.MemoryUiNoteScope
+  for nk: Feat.MemoryUiNoteKind
+  for sf: Feat.MemoryUiScopeFilter
+  for kf: Feat.MemoryUiKindFilter
+  for text_ok: Bool
+  {Feat.memory_ui_note_matches(Feat.MemUiActive{}, nsc, nk, Feat.MemUiPending{}, sf, kf, text_ok) == False{} : Bool}
+
+law memory_ui_state_mismatch_active_archived:
+  for nsc: Feat.MemoryUiNoteScope
+  for nk: Feat.MemoryUiNoteKind
+  for sf: Feat.MemoryUiScopeFilter
+  for kf: Feat.MemoryUiKindFilter
+  for text_ok: Bool
+  {Feat.memory_ui_note_matches(Feat.MemUiActive{}, nsc, nk, Feat.MemUiArchived{}, sf, kf, text_ok) == False{} : Bool}
+
+law memory_ui_folder_a_filter_excludes_everywhere:
+  {Feat.memory_ui_matches_scope(Feat.MemUiEverywhere{}, Feat.MemFilterScopeFolderA{}) == False{} : Bool}
+
+law memory_ui_folder_a_filter_excludes_folder_b:
+  {Feat.memory_ui_matches_scope(Feat.MemUiFolderB{}, Feat.MemFilterScopeFolderA{}) == False{} : Bool}
+
+law memory_ui_folder_a_filter_excludes_group:
+  {Feat.memory_ui_matches_scope(Feat.MemUiGroupA{}, Feat.MemFilterScopeFolderA{}) == False{} : Bool}
+
+law memory_ui_kind_none_excludes_fact:
+  {Feat.memory_ui_matches_kind(Feat.MemUiKindFact{}, Feat.MemFilterKindNone{}) == False{} : Bool}
+
+law memory_ui_kind_fact_excludes_none:
+  {Feat.memory_ui_matches_kind(Feat.MemUiKindNone{}, Feat.MemFilterKindFact{}) == False{} : Bool}

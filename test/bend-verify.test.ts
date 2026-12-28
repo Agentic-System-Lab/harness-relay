@@ -12670,10 +12670,16 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
     const toBendScopeFilter = (s: ScopeFilter) => scopeFilters.find((x) => x.ts === s)!.bend;
     const toBendKindFilter = (k: KindFilter) => kindFilters.find((x) => x.ts === k)!.bend;
 
-    const initial: PanelState = {
-      add: { text: 'Use pnpm', cwd: '/work/a', kind: 'preference' },
-      search: { query: 'deploy', scope: 'folder:/work/b', kind: 'decision' },
-    };
+    const initialStates: PanelState[] = [
+      {
+        add: { text: 'Use pnpm', cwd: '/work/a', kind: 'preference' },
+        search: { query: 'deploy', scope: 'folder:/work/b', kind: 'decision' },
+      },
+      {
+        add: { text: '', cwd: '', kind: '' },
+        search: { query: '', scope: 'all', kind: 'all' },
+      },
+    ];
     const toBendState = (st: PanelState) => ({
       $: 'MemUiPanelState',
       add: {
@@ -12691,29 +12697,42 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
     });
     const actions: { ts: PanelAction; bend: Record<string, unknown> }[] = [
       { ts: { type: 'set-add-text', text: '' }, bend: { $: 'MemActSetAddText', has_text: false } },
+      { ts: { type: 'set-add-text', text: 'Prefer Vitest' }, bend: { $: 'MemActSetAddText', has_text: true } },
       { ts: { type: 'set-add-cwd', cwd: '/work/b' }, bend: { $: 'MemActSetAddScope', scope: { $: 'MemUiFolderB' } } },
+      { ts: { type: 'set-add-cwd', cwd: '' }, bend: { $: 'MemActSetAddScope', scope: { $: 'MemUiEverywhere' } } },
       { ts: { type: 'set-add-kind', kind: 'fact' }, bend: { $: 'MemActSetAddKind', kind: { $: 'MemUiKindFact' } } },
       { ts: { type: 'clear-add-after-submit' }, bend: { $: 'MemActClearAddSubmit' } },
       { ts: { type: 'set-search-query', query: '' }, bend: { $: 'MemActSetSearchQuery', has_query: false } },
+      { ts: { type: 'set-search-query', query: 'pnpm' }, bend: { $: 'MemActSetSearchQuery', has_query: true } },
       {
         ts: { type: 'set-search-scope', scope: 'everywhere' },
         bend: { $: 'MemActSetSearchScope', scope: { $: 'MemFilterScopeEverywhere' } },
       },
+      {
+        ts: { type: 'set-search-scope', scope: 'group:g_1' },
+        bend: { $: 'MemActSetSearchScope', scope: { $: 'MemFilterScopeGroupA' } },
+      },
+      {
+        ts: { type: 'set-search-scope', scope: 'all' },
+        bend: { $: 'MemActSetSearchScope', scope: { $: 'MemFilterScopeAll' } },
+      },
       { ts: { type: 'set-search-kind', kind: 'none' }, bend: { $: 'MemActSetSearchKind', kind: { $: 'MemFilterKindNone' } } },
       { ts: { type: 'reset-search' }, bend: { $: 'MemActResetSearch' } },
     ];
-    for (const act of actions) {
-      const nextTs = memoryPanelReducer(initial, act.ts);
-      const nextBend = feat.memory_ui_reduce!(toBendState(initial), act.bend) as {
-        add: { has_text: boolean; scope: { $: string }; kind: { $: string } };
-        search: { has_query: boolean; scope: { $: string }; kind: { $: string } };
-      };
-      expect(Boolean(nextTs.add.text.trim())).toBe(Boolean(nextBend.add.has_text));
-      expect(toBendScope(nextTs.add.cwd).$).toBe(nextBend.add.scope.$);
-      expect(toBendKind(nextTs.add.kind).$).toBe(nextBend.add.kind.$);
-      expect(Boolean(nextTs.search.query.trim())).toBe(Boolean(nextBend.search.has_query));
-      expect(toBendScopeFilter(nextTs.search.scope).$).toBe(nextBend.search.scope.$);
-      expect(toBendKindFilter(nextTs.search.kind).$).toBe(nextBend.search.kind.$);
+    for (const initial of initialStates) {
+      for (const act of actions) {
+        const nextTs = memoryPanelReducer(initial, act.ts);
+        const nextBend = feat.memory_ui_reduce!(toBendState(initial), act.bend) as {
+          add: { has_text: boolean; scope: { $: string }; kind: { $: string } };
+          search: { has_query: boolean; scope: { $: string }; kind: { $: string } };
+        };
+        expect(Boolean(nextTs.add.text.trim())).toBe(Boolean(nextBend.add.has_text));
+        expect(toBendScope(nextTs.add.cwd).$).toBe(nextBend.add.scope.$);
+        expect(toBendKind(nextTs.add.kind).$).toBe(nextBend.add.kind.$);
+        expect(Boolean(nextTs.search.query.trim())).toBe(Boolean(nextBend.search.has_query));
+        expect(toBendScopeFilter(nextTs.search.scope).$).toBe(nextBend.search.scope.$);
+        expect(toBendKindFilter(nextTs.search.kind).$).toBe(nextBend.search.kind.$);
+      }
     }
   });
 });

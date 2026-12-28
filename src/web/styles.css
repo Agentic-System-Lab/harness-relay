@@ -15151,6 +15151,8 @@ body:has([role='dialog'][aria-modal='true']) .app-preview-resize {
 .memory-search {
   flex: 1 1 0;
   min-width: 0;
+  height: 100%;
+  align-self: stretch;
   border: none;
   border-radius: 0;
   background: transparent;
@@ -15246,6 +15248,8 @@ body:has([role='dialog'][aria-modal='true']) .app-preview-resize {
   .memory-add-submit,
   .memory-search-box,
   .memory-filter-reset,
+  .memory-tidy button,
+  .memory-advanced-actions button,
   .memory-list-head .segmented button,
   .memory-row-actions button,
   .memory-edit select,
@@ -15256,6 +15260,10 @@ body:has([role='dialog'][aria-modal='true']) .app-preview-resize {
 
   .memory-search-box {
     height: 44px;
+  }
+
+  .memory-search {
+    min-height: 42px;
   }
 
   .memory-search-clear {

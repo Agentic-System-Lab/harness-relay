@@ -12533,3 +12533,37 @@ def Laws.memory_ui_empty_kind_no_match_on_kind_filter(sf):
       {==}
     case Feat.MemFilterScopeGroupA{}:
       {==}
+
+def Laws.memory_ui_clear_add_postcondition(at, asc, ak, search):
+  match search:
+    case Feat.MemUiSearchState{_, _, _}:
+      {==}
+
+def Laws.memory_ui_state_mismatch_active_pending(nsc, nk, sf, kf, text_ok):
+  match text_ok:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.memory_ui_state_mismatch_active_archived(nsc, nk, sf, kf, text_ok):
+  match text_ok:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.memory_ui_folder_a_filter_excludes_everywhere():
+  {==}
+
+def Laws.memory_ui_folder_a_filter_excludes_folder_b():
+  {==}
+
+def Laws.memory_ui_folder_a_filter_excludes_group():
+  {==}
+
+def Laws.memory_ui_kind_none_excludes_fact():
+  {==}
+
+def Laws.memory_ui_kind_fact_excludes_none():
+  {==}

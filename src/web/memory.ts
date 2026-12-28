@@ -76,15 +76,30 @@ export function memoryPanelReducer(state: MemoryPanelState, action: MemoryPanelA
   }
 }
 
-/** Bilingual searchable labels for each memory kind so text search works in both EN and zh-TW. */
-const KIND_SEARCH_LABELS: Record<MemoryKind, readonly string[]> = {
+/** Bilingual searchable tokens for each memory kind so text search works in both EN and zh-TW. */
+const KIND_SEARCH_TOKENS: Record<MemoryKind, readonly string[]> = {
   fact: ['fact', '事實'],
   preference: ['preference', '偏好'],
   decision: ['decision', '決策'],
   temporary: ['temporary', '暫時'],
 };
 
-const KIND_NONE_SEARCH_LABELS: readonly string[] = ['unspecified', '未指定'];
+const KIND_NONE_SEARCH_TOKENS: readonly string[] = ['unspecified', '未指定'];
+
+const HAS_ASCII_ALNUM = /[a-z0-9]/;
+
+/**
+ * Whether a single lowercase query word matches a synthetic metadata token (scope/kind label) without
+ * causing inner-substring false positives (e.g. "spec" matching "unspecified" or "old" matching "folder").
+ * - Exact token match always passes.
+ * - ASCII/Latin tokens also allow prefix match once the word has at least 4 characters ("pref" -> "preference").
+ * - Non-ASCII (CJK) tokens allow prefix match once the word has at least 2 characters ("所有" -> "所有對話").
+ */
+function matchesMetadataToken(token: string, word: string): boolean {
+  if (token === word) return true;
+  if (HAS_ASCII_ALNUM.test(word)) return word.length >= 4 && token.startsWith(word);
+  return word.length >= 2 && token.startsWith(word);
+}
 
 /** Canonical scope key of a note, matching how Settings displays it (folder > group > everywhere). */
 export function noteScopeKey(note: Pick<MemoryNote, 'cwd' | 'groupId'>): Exclude<MemoryScopeFilter, 'all'> {
@@ -120,19 +135,28 @@ export function memoryEmptyKind(filter: Partial<MemorySearchFilter>): 'no-match'
   return hasActiveSearchFilters(filter) ? 'no-match' : 'empty';
 }
 
-/** Combined lowercase searchable text for a note: content, id, scope (path/name/group/everywhere), and kind (EN + zh-TW). */
-export function noteSearchHaystack(note: Pick<MemoryNote, 'text' | 'id' | 'cwd' | 'groupId' | 'kind'>): string {
-  const parts: string[] = [note.text, note.id];
-  if (note.cwd) {
-    parts.push(note.cwd, folderName(note.cwd), 'folder', '資料夾');
-  } else if (note.groupId) {
-    parts.push(note.groupId, 'project group', '專案群組');
-  } else {
-    parts.push('everywhere', 'every conversation', '所有對話');
-  }
-  if (note.kind) parts.push(...KIND_SEARCH_LABELS[note.kind]);
-  else parts.push(...KIND_NONE_SEARCH_LABELS);
-  return parts.join('\n').toLowerCase();
+/** Synthetic bilingual scope and kind label tokens for a note (matched by exact/prefix rules). */
+export function noteMetadataTokens(note: Pick<MemoryNote, 'cwd' | 'groupId' | 'kind'>): string[] {
+  const tokens: string[] = [];
+  if (note.cwd) tokens.push('folder', '資料夾');
+  else if (note.groupId) tokens.push('project', 'group', '專案群組');
+  else tokens.push('everywhere', 'every', 'conversation', '所有對話');
+  if (note.kind) tokens.push(...KIND_SEARCH_TOKENS[note.kind]);
+  else tokens.push(...KIND_NONE_SEARCH_TOKENS);
+  return tokens;
+}
+
+/**
+ * Whether a note matches every space-separated word of `query` (case-insensitive): each word may match
+ * either as a substring of the note's own fields (`text`, `id`, `cwd`, `groupId`) or via exact/prefix
+ * match against its bilingual scope/kind metadata tokens.
+ */
+export function matchesMemoryQuery(note: Pick<MemoryNote, 'text' | 'id' | 'cwd' | 'groupId' | 'kind'>, query: string): boolean {
+  const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+  if (!words.length) return true;
+  const contentHay = `${note.text}\n${note.cwd ?? ''}\n${note.groupId ?? ''}\n${note.id}`.toLowerCase();
+  const metaTokens = noteMetadataTokens(note);
+  return words.every((w) => contentHay.includes(w) || metaTokens.some((tok) => matchesMetadataToken(tok, w)));
 }
 
 /** How many notes are in each state. */
@@ -173,14 +197,11 @@ export function shownNotes(
           scope: queryOrFilter.scope ?? 'all',
           kind: queryOrFilter.kind ?? 'all',
         };
-  const words = filter.query.toLowerCase().split(/\s+/).filter(Boolean);
   return notes.filter((n) => {
     if (n.state !== state) return false;
     if (!matchesScopeFilter(n, filter.scope)) return false;
     if (!matchesKindFilter(n, filter.kind)) return false;
-    if (!words.length) return true;
-    const hay = noteSearchHaystack(n);
-    return words.every((w) => hay.includes(w));
+    return matchesMemoryQuery(n, filter.query);
   });
 }
 

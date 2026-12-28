@@ -61,48 +61,50 @@ describe('long-term memory in Settings', () => {
 
   it('filters notes by scope and kind pickers and lets text search match scope and kind in both languages', () => {
     const rich = [
-      note({ id: 'm_global_pref', text: 'Uses pnpm', kind: 'preference' }),
-      note({ id: 'm_folder_fact', text: 'API runs on port 8787', cwd: '/work/app', kind: 'fact' }),
-      note({ id: 'm_folder_none', text: 'Keep migrations idempotent', cwd: '/work/lib' }),
-      note({ id: 'm_group_dec', text: 'Ship on Fridays', groupId: 'proj_1', kind: 'decision' }),
-      note({ id: 'm_temp', text: 'Freeze deploys until Monday', kind: 'temporary' }),
+      note({ id: 'm_01', text: 'Uses pnpm', kind: 'preference' }),
+      note({ id: 'm_02', text: 'API runs on port 8787', cwd: '/work/app', kind: 'fact' }),
+      note({ id: 'm_03', text: 'Keep migrations idempotent', cwd: '/work/lib' }),
+      note({ id: 'm_04', text: 'Ship on Fridays', groupId: 'grp_99', kind: 'decision' }),
+      note({ id: 'm_05', text: 'Freeze deploys until Monday', kind: 'temporary' }),
     ];
 
     expect(noteScopeKey(rich[0]!)).toBe('everywhere');
     expect(noteScopeKey(rich[1]!)).toBe('folder:/work/app');
-    expect(noteScopeKey(rich[3]!)).toBe('group:proj_1');
-    expect(groupOptions(rich)).toEqual(['proj_1']);
+    expect(noteScopeKey(rich[3]!)).toBe('group:grp_99');
+    expect(groupOptions(rich)).toEqual(['grp_99']);
 
     // Scope filter picker
-    expect(shownNotes(rich, 'active', { scope: 'everywhere' }).map((n) => n.id)).toEqual(['m_global_pref', 'm_temp']);
-    expect(shownNotes(rich, 'active', { scope: 'folder:/work/app' }).map((n) => n.id)).toEqual(['m_folder_fact']);
-    expect(shownNotes(rich, 'active', { scope: 'group:proj_1' }).map((n) => n.id)).toEqual(['m_group_dec']);
+    expect(shownNotes(rich, 'active', { scope: 'everywhere' }).map((n) => n.id)).toEqual(['m_01', 'm_05']);
+    expect(shownNotes(rich, 'active', { scope: 'folder:/work/app' }).map((n) => n.id)).toEqual(['m_02']);
+    expect(shownNotes(rich, 'active', { scope: 'group:grp_99' }).map((n) => n.id)).toEqual(['m_04']);
     expect(matchesScopeFilter(rich[0]!, 'all')).toBe(true);
 
     // Kind filter picker
-    expect(shownNotes(rich, 'active', { kind: 'preference' }).map((n) => n.id)).toEqual(['m_global_pref']);
-    expect(shownNotes(rich, 'active', { kind: 'none' }).map((n) => n.id)).toEqual(['m_folder_none']);
-    expect(shownNotes(rich, 'active', { kind: 'temporary' }).map((n) => n.id)).toEqual(['m_temp']);
+    expect(shownNotes(rich, 'active', { kind: 'preference' }).map((n) => n.id)).toEqual(['m_01']);
+    expect(shownNotes(rich, 'active', { kind: 'none' }).map((n) => n.id)).toEqual(['m_03']);
+    expect(shownNotes(rich, 'active', { kind: 'temporary' }).map((n) => n.id)).toEqual(['m_05']);
     expect(matchesKindFilter(rich[2]!, 'all')).toBe(true);
 
     // Combined scope + kind + text
-    expect(shownNotes(rich, 'active', { scope: 'everywhere', kind: 'preference', query: 'pnpm' }).map((n) => n.id)).toEqual([
-      'm_global_pref',
-    ]);
+    expect(shownNotes(rich, 'active', { scope: 'everywhere', kind: 'preference', query: 'pnpm' }).map((n) => n.id)).toEqual(['m_01']);
     expect(shownNotes(rich, 'active', { scope: 'folder:/work/app', kind: 'preference' })).toEqual([]);
 
-    // Text search matching scope and kind labels (EN and zh-TW)
-    expect(shownNotes(rich, 'active', '偏好').map((n) => n.id)).toEqual(['m_global_pref']);
-    expect(shownNotes(rich, 'active', 'preference pnpm').map((n) => n.id)).toEqual(['m_global_pref']);
-    expect(shownNotes(rich, 'active', '事實').map((n) => n.id)).toEqual(['m_folder_fact']);
-    expect(shownNotes(rich, 'active', '未指定').map((n) => n.id)).toEqual(['m_folder_none']);
-    expect(shownNotes(rich, 'active', 'unspecified').map((n) => n.id)).toEqual(['m_folder_none']);
-    expect(shownNotes(rich, 'active', '所有對話 暫時').map((n) => n.id)).toEqual(['m_temp']);
-    expect(shownNotes(rich, 'active', 'every conversation').map((n) => n.id)).toEqual(['m_global_pref', 'm_temp']);
-    expect(shownNotes(rich, 'active', '專案群組 決策').map((n) => n.id)).toEqual(['m_group_dec']);
-    expect(shownNotes(rich, 'active', '資料夾 lib').map((n) => n.id)).toEqual(['m_folder_none']);
-    // Avoid generic false positives: "all" must not match global notes whose text does not contain "all".
-    expect(shownNotes(rich, 'active', 'all')).toEqual([]);
+    // Text search matching scope and kind labels (EN and zh-TW, exact and meaningful prefixes)
+    expect(shownNotes(rich, 'active', '偏好').map((n) => n.id)).toEqual(['m_01']);
+    expect(shownNotes(rich, 'active', 'preference pnpm').map((n) => n.id)).toEqual(['m_01']);
+    expect(shownNotes(rich, 'active', 'pref').map((n) => n.id)).toEqual(['m_01']);
+    expect(shownNotes(rich, 'active', '事實').map((n) => n.id)).toEqual(['m_02']);
+    expect(shownNotes(rich, 'active', '未指定').map((n) => n.id)).toEqual(['m_03']);
+    expect(shownNotes(rich, 'active', 'unspecified').map((n) => n.id)).toEqual(['m_03']);
+    expect(shownNotes(rich, 'active', '所有對話 暫時').map((n) => n.id)).toEqual(['m_05']);
+    expect(shownNotes(rich, 'active', '所有 暫時').map((n) => n.id)).toEqual(['m_05']);
+    expect(shownNotes(rich, 'active', 'every conversation').map((n) => n.id)).toEqual(['m_01', 'm_05']);
+    expect(shownNotes(rich, 'active', '專案群組 決策').map((n) => n.id)).toEqual(['m_04']);
+    expect(shownNotes(rich, 'active', '資料夾 lib').map((n) => n.id)).toEqual(['m_03']);
+    // Avoid synthetic-label substring false positives across EN & zh-TW.
+    for (const noise of ['all', 'spec', 'old', 'ref', 'act', 'here', 'where', 'con', 'pro', '指定']) {
+      expect(shownNotes(rich, 'active', noise), `noise query "${noise}"`).toEqual([]);
+    }
 
     // Active-filter detection and empty-state selection
     expect(hasActiveSearchFilters(DEFAULT_MEMORY_SEARCH)).toBe(false);

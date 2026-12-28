@@ -130,7 +130,8 @@ export function LongTermMemorySection({
   const unsaved = changes(settingsDraft);
   const options = folderOptions(view.notes, folders);
   const groups = groupOptions(view.notes);
-  // Keep a selected folder/group visible in the Search scope picker even if its last note was deleted.
+  // Keep a selected folder/group visible in both Add-a-note and Search pickers even if its last note was deleted.
+  const addFolderOptions = panel.add.cwd && !options.includes(panel.add.cwd) ? [panel.add.cwd, ...options] : options;
   const selectedFolder = panel.search.scope.startsWith('folder:') ? panel.search.scope.slice('folder:'.length) : undefined;
   const searchFolderOptions = selectedFolder && !options.includes(selectedFolder) ? [selectedFolder, ...options] : options;
   const selectedGroup = panel.search.scope.startsWith('group:') ? panel.search.scope.slice('group:'.length) : undefined;
@@ -140,184 +141,181 @@ export function LongTermMemorySection({
     <div className="long-term-memory">
       <p className="muted small">{m.hint}</p>
       {view.purgedSinceView ? <p className="warn-line small">{m.purgedNotice(view.purgedSinceView)}</p> : null}
-      {!managed && (
-        <label className="check-row">
+      <section className="memory-settings-section" aria-labelledby={managed ? settingsHeadingId : undefined}>
+        {managed && (
+          <h4 id={settingsHeadingId} className="memory-section-title">
+            {m.settingsTitle}
+          </h4>
+        )}
+        <label key="memory-enabled-toggle" className="check-row">
           <input type="checkbox" checked={settings.enabled} disabled={busy} onChange={(e) => setting({ enabled: e.target.checked })} />
           <span>{m.enabled}</span>
         </label>
-      )}
-      {managed && (
-        <>
-          <section className="memory-settings-section" aria-labelledby={settingsHeadingId}>
-            <h4 id={settingsHeadingId} className="memory-section-title">
-              {m.settingsTitle}
-            </h4>
+        {managed && (
+          <fieldset className="memory-options" disabled={!settings.enabled || busy}>
             <label className="check-row">
-              <input type="checkbox" checked={settings.enabled} disabled={busy} onChange={(e) => setting({ enabled: e.target.checked })} />
-              <span>{m.enabled}</span>
+              <input type="checkbox" checked={settings.review} onChange={(e) => setting({ review: e.target.checked })} />
+              <span>{m.review}</span>
             </label>
-            <fieldset className="memory-options" disabled={!settings.enabled || busy}>
-              <label className="check-row">
-                <input type="checkbox" checked={settings.review} onChange={(e) => setting({ review: e.target.checked })} />
-                <span>{m.review}</span>
-              </label>
-              <p className="muted small">{m.reviewHint}</p>
-              <label className="check-row">
-                <input type="checkbox" checked={settings.autoTidy} onChange={(e) => setting({ autoTidy: e.target.checked })} />
-                <span>{m.autoTidy}</span>
-              </label>
-              <p className="muted small">{m.autoTidyHint(MEMORY_LIMITS.tidyAfterChanges, MEMORY_LIMITS.tidyHours)}</p>
+            <p className="muted small">{m.reviewHint}</p>
+            <label className="check-row">
+              <input type="checkbox" checked={settings.autoTidy} onChange={(e) => setting({ autoTidy: e.target.checked })} />
+              <span>{m.autoTidy}</span>
+            </label>
+            <p className="muted small">{m.autoTidyHint(MEMORY_LIMITS.tidyAfterChanges, MEMORY_LIMITS.tidyHours)}</p>
 
-              <div className="button-row memory-tidy">
-                <span className="muted small" role="status">
-                  {unsaved ? t.settings.saveFirst : tidyStatus(t, view, when)}
+            <div className="button-row memory-tidy">
+              <span className="muted small" role="status">
+                {unsaved ? t.settings.saveFirst : tidyStatus(t, view, when)}
+              </span>
+              <button
+                type="button"
+                className="ghost small-button"
+                disabled={view.tidying || !counts.active || !view.settings.enabled || unsaved}
+                onClick={() => void run(() => api.tidyMemory())}
+              >
+                {m.tidyNow}
+              </button>
+            </div>
+
+            <details className="memory-advanced">
+              <summary className="memory-advanced-summary">
+                <span className="small">{m.advancedTitle}</span>
+                <span className="memory-index-badge small">
+                  {m.advancedBadge(settings.archiveRetentionDays ?? MEMORY_LIMITS.archiveRetentionDays, view.index, embedding.enabled)}
                 </span>
-                <button
-                  type="button"
-                  className="ghost small-button"
-                  disabled={view.tidying || !counts.active || !view.settings.enabled || unsaved}
-                  onClick={() => void run(() => api.tidyMemory())}
-                >
-                  {m.tidyNow}
-                </button>
-              </div>
-
-              <details className="memory-advanced">
-                <summary className="memory-advanced-summary">
-                  <span className="small">{m.advancedTitle}</span>
-                  <span className="memory-index-badge small">
-                    {m.advancedBadge(settings.archiveRetentionDays ?? MEMORY_LIMITS.archiveRetentionDays, view.index, embedding.enabled)}
-                  </span>
-                </summary>
-                <div className="memory-advanced-body">
-                  {view.index && (
-                    <div className="memory-head-meta">
-                      <span className="memory-index-badge small">{m.indexBadge(view.index)}</span>
-                    </div>
-                  )}
-                  <div className="memory-tuning-grid">
-                    <label className="memory-tuning-field">
-                      <span className="small">{m.archiveRetention}</span>
-                      <input
-                        type="number"
-                        min={0}
-                        max={365}
-                        value={settings.archiveRetentionDays ?? MEMORY_LIMITS.archiveRetentionDays}
-                        onChange={(e) => {
-                          const n = Math.max(0, Math.min(365, Math.floor(Number(e.target.value) || 0)));
-                          setting({ archiveRetentionDays: n });
-                        }}
-                      />
-                      <span className="muted small">{m.archiveRetentionHint}</span>
-                    </label>
+              </summary>
+              <div className="memory-advanced-body">
+                {view.index && (
+                  <div className="memory-head-meta">
+                    <span className="memory-index-badge small">{m.indexBadge(view.index)}</span>
                   </div>
-
-                  <label className="check-row">
+                )}
+                <div className="memory-tuning-grid">
+                  <label className="memory-tuning-field">
+                    <span className="small">{m.archiveRetention}</span>
                     <input
-                      type="checkbox"
-                      checked={Boolean(settings.legacyRanking)}
-                      onChange={(e) => setting({ legacyRanking: e.target.checked })}
-                    />
-                    <span>{m.legacyRanking}</span>
-                  </label>
-                  <p className="muted small">{m.legacyRankingHint}</p>
-
-                  <div className="memory-embedding-box">
-                    <label className="check-row">
-                      <input type="checkbox" checked={embedding.enabled} onChange={(e) => setEmbedding({ enabled: e.target.checked })} />
-                      <span>{m.embeddingEnabled}</span>
-                    </label>
-                    <p className="muted small">{m.embeddingHint}</p>
-                    {embedding.enabled && (
-                      <div className="memory-embedding-fields">
-                        <label className="memory-tuning-field">
-                          <span className="small">{m.embeddingProvider}</span>
-                          <select
-                            value={embedding.provider}
-                            onChange={(e) => setEmbedding({ provider: e.target.value as MemoryEmbeddingSettings['provider'] })}
-                          >
-                            <option value="ollama">Ollama (local)</option>
-                            <option value="openai-local">OpenAI-compatible (local)</option>
-                          </select>
-                        </label>
-                        <label className="memory-tuning-field">
-                          <span className="small">{m.embeddingUrl}</span>
-                          <input
-                            type="url"
-                            value={embedding.baseUrl}
-                            placeholder="http://127.0.0.1:11434"
-                            onChange={(e) => setEmbedding({ baseUrl: e.target.value })}
-                          />
-                        </label>
-                        <label className="memory-tuning-field">
-                          <span className="small">{m.embeddingModel}</span>
-                          <input
-                            type="text"
-                            value={embedding.model}
-                            placeholder="nomic-embed-text"
-                            onChange={(e) => setEmbedding({ model: e.target.value })}
-                          />
-                        </label>
-                      </div>
-                    )}
-                  </div>
-
-                  <div className="button-row memory-advanced-actions">
-                    <button
-                      type="button"
-                      className="ghost small-button"
-                      disabled={view.tidying || !counts.active || !view.settings.enabled || unsaved}
-                      onClick={async () => {
-                        setBusy(true);
-                        setError('');
-                        try {
-                          const res = await api.previewTidyMemory();
-                          setPreview(res.preview);
-                          setView(res.view);
-                        } catch (e) {
-                          setError((e as Error).message);
-                        } finally {
-                          setBusy(false);
-                        }
+                      type="number"
+                      min={0}
+                      max={365}
+                      value={settings.archiveRetentionDays ?? MEMORY_LIMITS.archiveRetentionDays}
+                      onChange={(e) => {
+                        const n = Math.max(0, Math.min(365, Math.floor(Number(e.target.value) || 0)));
+                        setting({ archiveRetentionDays: n });
                       }}
-                    >
-                      {m.previewTidy}
-                    </button>
-                  </div>
-                  {preview && (
-                    <div className="memory-preview-box">
-                      <p className="small">
-                        <strong>{m.tidyPreviewTitle}</strong>: {preview.summary}
-                      </p>
-                      {preview.changes.length > 0 && (
-                        <ul className="memory-preview-list small">
-                          {preview.changes.slice(0, 10).map((ch, idx) => (
-                            <li key={idx}>
-                              [{ch.tier}] {ch.op} {ch.id ?? ch.ids?.join(', ')} {ch.reason ? `— ${ch.reason}` : ''}
-                            </li>
-                          ))}
-                        </ul>
-                      )}
+                    />
+                    <span className="muted small">{m.archiveRetentionHint}</span>
+                  </label>
+                </div>
+
+                <label className="check-row">
+                  <input
+                    type="checkbox"
+                    checked={Boolean(settings.legacyRanking)}
+                    onChange={(e) => setting({ legacyRanking: e.target.checked })}
+                  />
+                  <span>{m.legacyRanking}</span>
+                </label>
+                <p className="muted small">{m.legacyRankingHint}</p>
+
+                <div className="memory-embedding-box">
+                  <label className="check-row">
+                    <input type="checkbox" checked={embedding.enabled} onChange={(e) => setEmbedding({ enabled: e.target.checked })} />
+                    <span>{m.embeddingEnabled}</span>
+                  </label>
+                  <p className="muted small">{m.embeddingHint}</p>
+                  {embedding.enabled && (
+                    <div className="memory-embedding-fields">
+                      <label className="memory-tuning-field">
+                        <span className="small">{m.embeddingProvider}</span>
+                        <select
+                          value={embedding.provider}
+                          onChange={(e) => setEmbedding({ provider: e.target.value as MemoryEmbeddingSettings['provider'] })}
+                        >
+                          <option value="ollama">Ollama (local)</option>
+                          <option value="openai-local">OpenAI-compatible (local)</option>
+                        </select>
+                      </label>
+                      <label className="memory-tuning-field">
+                        <span className="small">{m.embeddingUrl}</span>
+                        <input
+                          type="url"
+                          value={embedding.baseUrl}
+                          placeholder="http://127.0.0.1:11434"
+                          onChange={(e) => setEmbedding({ baseUrl: e.target.value })}
+                        />
+                      </label>
+                      <label className="memory-tuning-field">
+                        <span className="small">{m.embeddingModel}</span>
+                        <input
+                          type="text"
+                          value={embedding.model}
+                          placeholder="nomic-embed-text"
+                          onChange={(e) => setEmbedding({ model: e.target.value })}
+                        />
+                      </label>
                     </div>
                   )}
-                  {view.tidyRuns && view.tidyRuns.length > 0 && (
-                    <details className="memory-audit-details">
-                      <summary className="small muted">{m.tidyRunsTitle(view.tidyRuns.length)}</summary>
-                      <ul className="memory-audit-list small muted">
-                        {view.tidyRuns.slice(0, 8).map((r) => (
-                          <li key={r.id}>
-                            {m.tidyRunLine(when(r.startedAt), r.scanned, r.ruleDeduped, r.nearDeduped, r.applied, r.dryRun)}
-                            {r.error ? ` · ${r.error}` : ''}
+                </div>
+
+                <div className="button-row memory-advanced-actions">
+                  <button
+                    type="button"
+                    className="ghost small-button"
+                    disabled={view.tidying || !counts.active || !view.settings.enabled || unsaved}
+                    onClick={async () => {
+                      setBusy(true);
+                      setError('');
+                      try {
+                        const res = await api.previewTidyMemory();
+                        setPreview(res.preview);
+                        setView(res.view);
+                      } catch (e) {
+                        setError((e as Error).message);
+                      } finally {
+                        setBusy(false);
+                      }
+                    }}
+                  >
+                    {m.previewTidy}
+                  </button>
+                </div>
+                {preview && (
+                  <div className="memory-preview-box">
+                    <p className="small">
+                      <strong>{m.tidyPreviewTitle}</strong>: {preview.summary}
+                    </p>
+                    {preview.changes.length > 0 && (
+                      <ul className="memory-preview-list small">
+                        {preview.changes.slice(0, 10).map((ch, idx) => (
+                          <li key={idx}>
+                            [{ch.tier}] {ch.op} {ch.id ?? ch.ids?.join(', ')} {ch.reason ? `— ${ch.reason}` : ''}
                           </li>
                         ))}
                       </ul>
-                    </details>
-                  )}
-                </div>
-              </details>
-            </fieldset>
-          </section>
-
+                    )}
+                  </div>
+                )}
+                {view.tidyRuns && view.tidyRuns.length > 0 && (
+                  <details className="memory-audit-details">
+                    <summary className="small muted">{m.tidyRunsTitle(view.tidyRuns.length)}</summary>
+                    <ul className="memory-audit-list small muted">
+                      {view.tidyRuns.slice(0, 8).map((r) => (
+                        <li key={r.id}>
+                          {m.tidyRunLine(when(r.startedAt), r.scanned, r.ruleDeduped, r.nearDeduped, r.applied, r.dryRun)}
+                          {r.error ? ` · ${r.error}` : ''}
+                        </li>
+                      ))}
+                    </ul>
+                  </details>
+                )}
+              </div>
+            </details>
+          </fieldset>
+        )}
+      </section>
+      {managed && (
+        <>
           <section className="memory-add" aria-labelledby={addHeadingId}>
             <div className="memory-panel-head">
               <h4 id={addHeadingId} className="memory-section-title">
@@ -339,7 +337,7 @@ export function LongTermMemorySection({
                 <span className="memory-field-label">{m.scope}</span>
                 <select value={panel.add.cwd} onChange={(e) => dispatch({ type: 'set-add-cwd', cwd: e.target.value })}>
                   <option value="">{m.everywhere}</option>
-                  {options.map((f) => (
+                  {addFolderOptions.map((f) => (
                     <option key={f} value={f} title={f}>
                       {m.folder(f)}
                     </option>
@@ -391,11 +389,11 @@ export function LongTermMemorySection({
               <h4 id={browseHeadingId} className="memory-section-title">
                 {m.browseTitle}
               </h4>
-              {isFiltered && (
-                <div className="memory-filter-status">
-                  <span className="muted small" role="status">
-                    {m.matchCount(notes.length, counts[state])}
-                  </span>
+              <div className="memory-filter-status">
+                <span className="muted small" aria-live="polite">
+                  {isFiltered ? m.matchCount(notes.length, counts[state]) : ''}
+                </span>
+                {isFiltered && (
                   <button
                     type="button"
                     className="ghost small-button memory-filter-reset"
@@ -403,8 +401,8 @@ export function LongTermMemorySection({
                   >
                     {m.resetFilters}
                   </button>
-                </div>
-              )}
+                )}
+              </div>
             </div>
 
             <div className="memory-list-head">
@@ -424,8 +422,14 @@ export function LongTermMemorySection({
               </div>
             </div>
 
-            <div className="memory-search-panel">
-              <div className="memory-search-box">
+            <div className="memory-search-panel" role="search" aria-label={m.search}>
+              <div
+                className="memory-search-box"
+                onClick={(e) => {
+                  if ((e.target as HTMLElement).closest('button')) return;
+                  searchInputRef.current?.focus();
+                }}
+              >
                 <SearchIcon size={16} />
                 <input
                   ref={searchInputRef}
@@ -434,7 +438,17 @@ export function LongTermMemorySection({
                   value={panel.search.query}
                   placeholder={m.searchPlaceholder}
                   aria-label={m.search}
+                  enterKeyHint="search"
+                  autoComplete="off"
+                  spellCheck={false}
                   onChange={(e) => dispatch({ type: 'set-search-query', query: e.target.value })}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Escape' && !e.nativeEvent.isComposing && e.keyCode !== 229 && panel.search.query) {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      dispatch({ type: 'set-search-query', query: '' });
+                    }
+                  }}
                 />
                 {panel.search.query && (
                   <button

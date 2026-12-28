@@ -298,7 +298,7 @@ src/
     sharePage.tsx          makes a shared page from the chat on screen (copy, strip, styles, images as data URLs within 10 MB, placeholder links to the files that go along); the file links of the shared messages
     tools.ts               the team editor's tool picker: library items, defaults per CLI, an agent's exceptions
     leadCard.ts            Settings → Members → Lead member: the card's one Save, its rows' drafts (what differs from what is saved), the Agent config row's own-config helpers
-    memory.ts              Settings → Members → Lead member → Long-term memory's pure logic: notes by state, searched, folder names and choices, who wrote a note, which note replaced one, what it says of tidying
+    memory.ts              Settings → Members → Lead member → Long-term memory's pure logic: isolated Add-a-note vs. Search/browse reducer (`memoryPanelReducer`, modeled in `bend/features.bend`), notes by state with scope/kind filters and bilingual scope/kind keyword matching, folder and project-group choices, who wrote a note, which note replaced one, what it says of tidying
     suggestions.ts         suggestions to explore's pure logic: Settings' lists by state, where a suggestion came from, what its card offers, the last pass in words, the bell's count, the inbox's unseen ones
     steps.ts               a steps card's pure logic (StepsCard): where it stands, the boxes while ticks are on their way, the answer it sends, a step in a few words, the steps as a task list
     handoffs.ts            the secrets, fixed command and interactive command cards' pure logic (HandoffCards): what the user typed, what a card offers, how a run reads
