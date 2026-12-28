@@ -269,8 +269,9 @@ base('Notion and Heptabase connect from the full row and keep sign-in controls a
     await (stayInRow ? cancel : other).focus();
     connected = true;
     await expect(row.getByRole('status')).toHaveText('Signed in to Notion.');
-    await expect(row.locator('summary')).toBeVisible();
-    await expect(stayInRow ? row.locator('summary') : other).toBeFocused();
+    const summary = row.locator('.app-options > summary');
+    await expect(summary).toBeVisible();
+    await expect(stayInRow ? summary : other).toBeFocused();
     page.once('dialog', (dialog) => void dialog.accept());
     await row.getByRole('button', { name: 'Sign out', exact: true }).press('Enter');
     await expect(row.getByRole('status')).toHaveText('Signed out of Notion.');
