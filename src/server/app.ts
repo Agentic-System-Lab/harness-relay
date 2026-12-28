@@ -4938,25 +4938,26 @@ export function createApp({
       making.add(gist.id);
       store.addShare({ ...record(gist), unfinished: true });
     };
+    const recordLeftover = (leftover: ShareLink) => store.addShare({ ...record(leftover), unfinished: true });
     const createProject =
       gists.createProject ??
       ((html, subpages, description, uploadFiles, onFiles) =>
         subpages.length === 0
           ? gists.create(html, description, uploadFiles, onFiles)
-          : shareProjectToGist(html, subpages, description, undefined, uploadFiles, { onFilesGist: onFiles }));
+          : shareProjectToGist(html, subpages, description, undefined, uploadFiles, {
+              onFilesGist: onFiles,
+              onExtraLeftover: recordLeftover,
+            }));
     let link: ShareLink;
     try {
-      link = await gistCall(
-        async () => {
-          try {
-            return await createProject(indexHtml, rewrittenPages, gistDescription(group.name), files, onFilesGist);
-          } catch (err) {
-            if (pending && err instanceof ShareError && !err.leftover) store.deleteShare(pending);
-            throw err;
-          }
-        },
-        (leftover) => store.addShare({ ...record(leftover), unfinished: true }),
-      );
+      link = await gistCall(async () => {
+        try {
+          return await createProject(indexHtml, rewrittenPages, gistDescription(group.name), files, onFilesGist);
+        } catch (err) {
+          if (pending && err instanceof ShareError && (!err.leftover || err.leftover.id !== pending)) store.deleteShare(pending);
+          throw err;
+        }
+      }, recordLeftover);
     } finally {
       if (pending) making.delete(pending);
     }

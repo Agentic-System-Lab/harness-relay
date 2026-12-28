@@ -49,6 +49,20 @@ export function linkPlan(
   gist?: Gist,
   baseUrl?: string,
 ): { href: string; target?: '_blank' | '_top'; rel?: string; blocked?: undefined } | { blocked: true } | undefined;
+export function sanitizeLinks(
+  page: {
+    querySelectorAll(selector: string): Iterable<{
+      remove(): void;
+      getAttribute(name: string): string | null;
+      getAttributeNS?(ns: string, name: string): string | null;
+      setAttribute(name: string, value: string): void;
+      removeAttribute(name: string): void;
+      removeAttributeNS?(ns: string, name: string): void;
+    }>;
+  },
+  gist?: Gist,
+  baseUrl?: string,
+): void;
 export const RETIRED: readonly string[];
 export function dropRetired(page: { querySelectorAll(selector: string): Iterable<{ remove(): void }> }): void;
 export type Fetch = (url: string, init?: object) => Promise<{ status: number; text(): Promise<string>; json(): Promise<unknown> }>;

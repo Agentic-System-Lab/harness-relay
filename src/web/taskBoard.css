@@ -2644,11 +2644,17 @@ a.task-badge span {
 @media (hover: none), (pointer: coarse) {
   .task-ask-lead-btn,
   .task-files,
+  .task-share,
   .task-adjust,
   .task-root-toggle,
   .project-pending-prioritize,
   .project-progress-diagnose,
   .project-ask-history-pill {
+    min-height: 44px;
+  }
+
+  .task-head-actions .task-share {
+    min-width: 44px;
     min-height: 44px;
   }
 

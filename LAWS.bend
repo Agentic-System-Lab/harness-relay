@@ -9669,21 +9669,32 @@ law project_share_cannot_create_when_streaming_selected:
   for has_content: Bool
   for files_ready: Bool
   for files_over: Bool
-  {ProjShare.project_share_can_create(busy, has_content, True{}, files_ready, files_over) == False{} : Bool}
+  for tasks_over: Bool
+  {ProjShare.project_share_can_create(busy, has_content, True{}, files_ready, files_over, tasks_over) == False{} : Bool}
 
 law project_share_cannot_create_without_content:
   for busy: Bool
   for streaming: Bool
   for files_ready: Bool
   for files_over: Bool
-  {ProjShare.project_share_can_create(busy, False{}, streaming, files_ready, files_over) == False{} : Bool}
+  for tasks_over: Bool
+  {ProjShare.project_share_can_create(busy, False{}, streaming, files_ready, files_over, tasks_over) == False{} : Bool}
 
 law project_share_cannot_create_over_file_limit:
   for busy: Bool
   for has_content: Bool
   for streaming: Bool
   for files_ready: Bool
-  {ProjShare.project_share_can_create(busy, has_content, streaming, files_ready, True{}) == False{} : Bool}
+  for tasks_over: Bool
+  {ProjShare.project_share_can_create(busy, has_content, streaming, files_ready, True{}, tasks_over) == False{} : Bool}
+
+law project_share_cannot_create_over_task_limit:
+  for busy: Bool
+  for has_content: Bool
+  for streaming: Bool
+  for files_ready: Bool
+  for files_over: Bool
+  {ProjShare.project_share_can_create(busy, has_content, streaming, files_ready, files_over, True{}) == False{} : Bool}
 
 law project_share_ledger_only_active:
   for s: ProjShare.LedgerEntryStatus

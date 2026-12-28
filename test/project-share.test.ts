@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -38,6 +38,7 @@ import {
   parseProjectShareFileRefs,
   parseProjectSharePages,
   pushPagesToGist,
+  ShareError,
   shareProjectToGist,
 } from '../src/server/share';
 import { SettingsStore } from '../src/server/settings';
@@ -88,6 +89,8 @@ describe('shared projectShare pure logic', () => {
     expect(projectPageHref('task-1.html', 'msg-9')).toBe('relay-share-page:task-1.html#msg-9');
     expect(parseProjectPageHref('relay-share-page:task-1.html#msg-9')).toEqual({ file: 'task-1.html', anchor: 'msg-9' });
     expect(parseProjectPageHref('relay-share-page:index.html')).toEqual({ file: 'index.html' });
+    expect(parseProjectPageHref('relay-share-page:index.html#board')).toBeUndefined();
+    expect(() => projectPageHref('index.html', 'board')).toThrow();
     expect(parseProjectPageHref('relay-share-page:evil.html')).toBeUndefined();
     expect(parseProjectPageHref('relay-share-page:task-1.html#bad space')).toBeUndefined();
 
@@ -130,6 +133,16 @@ describe('shared projectShare pure logic', () => {
     expect(
       projectShareCanCreate({ busy: false, hasContent: true, selectedStreaming: false, filesReady: true, filesOverLimit: false }),
     ).toBe(true);
+    expect(
+      projectShareCanCreate({
+        busy: false,
+        hasContent: true,
+        selectedStreaming: false,
+        filesReady: true,
+        filesOverLimit: false,
+        tasksOverLimit: true,
+      }),
+    ).toBe(false);
     expect(projectShareCanCreate({ busy: false, hasContent: true, selectedStreaming: true, filesReady: true, filesOverLimit: false })).toBe(
       false,
     );
@@ -610,5 +623,255 @@ describe('server project share routes, store persistence, and multi-page gist up
     expect(multiCalls[0]!.args.slice(0, 4)).toEqual(['api', 'gists', '--method', 'POST']);
     const sent = JSON.parse(multiCalls[0]!.stdin!) as { files: Record<string, { content: string }> };
     expect(Object.keys(sent.files).sort()).toEqual(['index.html', 'task-1.html']);
+  });
+
+  it('gracefully drops invalid source messageId anchors in renderProjectHubHtml without throwing', () => {
+    const taskFiles = new Map([['c-1', 'task-1.html']]);
+    const oddBoard: TaskBoard = {
+      groupId: 'g-odd',
+      name: 'Odd Anchors',
+      goal: 'Verify anchor guard',
+      since: 1_700_000_000_000,
+      updatedAt: 1_700_000_000_000,
+      threads: [{ id: 'c-1', title: 'Task 1' }],
+      cards: [
+        {
+          id: 'card-odd',
+          title: 'Card with odd messageId',
+          status: 'done',
+          threadId: 'c-1',
+          source: { threadId: 'c-1', messageId: 'bad:id/with spaces' },
+          author: { kind: 'user' },
+          createdAt: 1_700_000_000_000,
+          updatedAt: 1_700_000_000_000,
+        },
+      ],
+      messages: [],
+      links: [],
+      pendingForUser: [],
+      waiting: {},
+      automations: [],
+      scheduleProposals: [],
+    };
+    const oddLedger: ProjectLedgerEntry[] = [
+      {
+        id: 'l-odd',
+        groupId: 'g-odd',
+        category: 'decision',
+        text: 'Decision with odd messageId',
+        state: 'active',
+        author: { kind: 'user' },
+        conversationId: 'c-1',
+        messageId: 'a'.repeat(200),
+        createdAt: 1_700_000_000_000,
+        updatedAt: 1_700_000_000_000,
+      },
+    ];
+    const html = renderProjectHubHtml({
+      board: oddBoard,
+      threads: [{ id: 'c-1', title: 'Task 1', createdAt: 1, updatedAt: 1, agents: [], running: false }],
+      ledger: oddLedger,
+      sections: { goal: true, map: false, board: true, messages: false, ledger: true },
+      taskFiles,
+      messageCounts: new Map([['c-1', 1]]),
+      goalFileIndices: new Map(),
+      boardIconSvg: '<svg/>',
+      logoSvg: '<svg/>',
+      linkIconSvg: '<svg/>',
+      sharedOn: 'Shared on Dec 28, 2026',
+      sharedDateTime: 'Dec 28, 2026',
+      lang: 'en',
+      t: en,
+    });
+    expect(html).toContain('href="relay-share-page:task-1.html"');
+    expect(html).not.toContain('bad:id');
+  });
+
+  it('escalates >10 MB multi-page project shares to stub + git plumbing and tracks orphaned gists on failure', async () => {
+    const res = (code: number, stdout = '', stderr = ''): SpawnResult => ({
+      code,
+      signal: null,
+      stdout,
+      stdoutBytes: Buffer.from(stdout),
+      stdoutTruncated: false,
+      stdoutSize: Buffer.byteLength(stdout),
+      stderr,
+      timedOut: false,
+      aborted: false,
+    });
+    const bigIndex = `<html>${'a'.repeat(5_500_000)}</html>`;
+    const bigTask = `<html>${'b'.repeat(5_500_000)}</html>`;
+
+    // 1. Without files: stub gist created, git push fails, stub delete ALSO fails -> leftover is the stub gist ID with page-leftover message.
+    const calls1: string[][] = [];
+    let err1: unknown;
+    try {
+      await shareProjectToGist(bigIndex, [{ file: 'task-1.html', html: bigTask }], 'Big Project', async (o) => {
+        calls1.push([o.bin, ...o.args]);
+        if (o.args[0] === '--version') return res(0, 'git version 2.40.0\n');
+        if (o.args[0] === 'api' && o.args[1] === 'gists') {
+          return res(0, JSON.stringify({ id: ID, html_url: `https://gist.github.com/alice/${ID}`, files: [] }));
+        }
+        if (o.args.includes('clone')) return res(1, '', 'clone refused');
+        if (o.args[0] === 'gist' && o.args[1] === 'delete') return res(1, '', 'delete refused');
+        return res(0);
+      });
+    } catch (e) {
+      err1 = e;
+    }
+    expect(err1).toBeInstanceOf(ShareError);
+    expect((err1 as ShareError).leftover?.id).toBe(ID);
+    expect((err1 as ShareError).message).toMatch(/unfinished secret gist|已建立的空白分享 gist/);
+
+    // 2. With filesGist: filesGist created (FILES_ID), stub page gist created (ID) & fails to push & fails to delete,
+    //    filesGist IS deleted -> error MUST still propagate stub leftover (ID) so Settings tracks it!
+    const extraLeftovers: string[] = [];
+    const deletedIds: string[] = [];
+    let gistCreateCount = 0;
+    let err2: unknown;
+    try {
+      await shareProjectToGist(
+        bigIndex,
+        [{ file: 'task-1.html', html: bigTask }],
+        'Big Project With Files',
+        async (o) => {
+          if (o.args[0] === '--version') return res(0, 'git version 2.40.0\n');
+          if (o.args[0] === 'api' && o.args[1] === 'gists') {
+            gistCreateCount++;
+            const id = gistCreateCount === 1 ? FILES_ID : ID;
+            return res(0, JSON.stringify({ id, html_url: `https://gist.github.com/alice/${id}`, files: [] }));
+          }
+          if (o.args[0] === 'api' && o.args[1] === `gists/${FILES_ID}`) {
+            return res(
+              0,
+              JSON.stringify({
+                id: FILES_ID,
+                html_url: `https://gist.github.com/alice/${FILES_ID}`,
+                files: [{ filename: 'spec.txt', raw_url: `https://gist.githubusercontent.com/alice/${FILES_ID}/raw/spec.txt` }],
+              }),
+            );
+          }
+          if (o.args.includes('clone')) {
+            const urlArg = o.args.find((a) => a.includes('gist.github.com'));
+            if (urlArg?.includes(FILES_ID)) return res(0); // files clone succeeds -> fail later? use mock sha below
+            return res(1, '', 'page clone failed');
+          }
+          if (o.args.includes('rev-parse')) return res(0, '1'.repeat(40));
+          if (o.args.includes('symbolic-ref')) return res(0, 'refs/heads/main');
+          if (o.args.includes('hash-object')) return res(0, '2'.repeat(40));
+          if (o.args.includes('mktree')) return res(0, '3'.repeat(40));
+          if (o.args.includes('commit-tree')) return res(0, '4'.repeat(40));
+          if (o.args.includes('push')) return res(0);
+          if (o.args[0] === 'gist' && o.args[1] === 'delete') {
+            const delId = o.args[2]!;
+            deletedIds.push(delId);
+            // Stub page gist delete fails, files gist delete succeeds
+            return delId === FILES_ID ? res(0) : res(1, '', 'stub delete failed');
+          }
+          return res(0);
+        },
+        [{ name: 'spec.txt', data: Buffer.from('hello') }],
+        { tmpRoot: tempDir('relay-share-escalate-'), onExtraLeftover: (l) => extraLeftovers.push(l.id) },
+      );
+    } catch (e) {
+      err2 = e;
+    }
+    expect(err2).toBeInstanceOf(ShareError);
+    expect(deletedIds).toEqual([ID, FILES_ID]);
+    expect((err2 as ShareError).leftover?.id).toBe(ID);
+    expect(extraLeftovers).toEqual([]);
+  });
+
+  it('includes stored goal attachments and rejects symlinks via POST /api/groups/:id/task/share', async () => {
+    const dataDir = tempDir('relay-proj-goal-data-');
+    const workDir = tempDir('relay-proj-goal-work-');
+    const outsideDir = tempDir('relay-proj-goal-out-');
+    writeFileSync(join(outsideDir, 'secret.txt'), 'outside secret');
+    if (process.platform !== 'win32') symlinkSync(join(outsideDir, 'secret.txt'), join(workDir, 'link.txt'));
+
+    const db = openDatabase(join(dataDir, 'relay.db'));
+    const store = new Store(db);
+    store.createGroup({ id: 'proj-goal', name: 'Goal Attachments Project' });
+    store.setTaskGroup('proj-goal', true, 'Goal with attachment');
+    const attId = 'goal-att-1';
+    db.prepare('INSERT INTO project_attachments(id, group_id, name, mime_type, data, folder) VALUES (?, ?, ?, ?, ?, NULL)').run(
+      attId,
+      'proj-goal',
+      'brief-extra.md',
+      'text/markdown',
+      Buffer.from('# Extra Brief\n'),
+    );
+    const conv: Conversation = {
+      id: 'task-goal-1',
+      title: 'Task 1',
+      createdAt: Date.now(),
+      updatedAt: Date.now(),
+      agents: [{ id: 'a1', name: 'Claude', provider: 'claude', role: 'Dev' }],
+      settings: { mode: 'roundtable', rounds: 1, maxHops: 2, permission: 'read-only', cwd: workDir },
+      messages: [
+        {
+          id: 'm1',
+          author: { kind: 'agent', agentId: 'a1' },
+          status: 'done',
+          createdAt: Date.now(),
+          parts: [{ type: 'text', text: 'Done' }],
+        },
+      ],
+      agentState: {},
+      worktrees: {},
+    };
+    store.create(conv);
+    store.moveToGroup(conv.id, 'proj-goal');
+
+    const settings = new SettingsStore(db);
+    const hub = new Hub();
+    const providers = new ProviderService(settings);
+    const orchestrator = new Orchestrator(store, hub, settings);
+    const uploadedNames: string[] = [];
+    const app = createApp({
+      store,
+      hub,
+      providers,
+      orchestrator,
+      settings,
+      auth: null,
+      gists: {
+        create: async (_html, _desc, files) => {
+          uploadedNames.push(...(files ?? []).map((f) => f.name));
+          return { id: ID, url: `https://share.harnessrelay.app/alice/${ID}`, gistUrl: `https://gist.github.com/alice/${ID}` };
+        },
+        remove: async () => undefined,
+      },
+    });
+    const headers = { 'Content-Type': 'application/json', Host: '127.0.0.1:8787', Origin: 'http://127.0.0.1:8787' };
+
+    const okRes = await app.request('/api/groups/proj-goal/task/share', {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        indexHtml: '<a href="relay-share-file:0">brief-extra.md</a>',
+        pages: [],
+        files: [{ kind: 'goal', attachmentId: attId, name: 'brief-extra.md' }],
+      }),
+    });
+    expect(okRes.status).toBe(200);
+    expect(uploadedNames).toEqual(['brief-extra.md']);
+
+    if (process.platform !== 'win32') {
+      const symRes = await app.request('/api/groups/proj-goal/task/share', {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+          indexHtml: '<a href="relay-share-file:0">link.txt</a>',
+          pages: [],
+          files: [{ kind: 'reply', conversationId: 'task-goal-1', messageId: 'm1', path: 'link.txt' }],
+          taskIds: ['task-goal-1'],
+        }),
+      });
+      expect(symRes.status).toBe(409);
+      expect(((await symRes.json()) as { code?: string }).code).toBe(SHARE_FILE_REFUSED);
+    }
+
+    db.close();
   });
 });

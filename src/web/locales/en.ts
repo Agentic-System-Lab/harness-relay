@@ -4279,6 +4279,7 @@ export const en: Messages = {
         "Uploads the project overview and selected task pages together into one secret gist with your GitHub CLI (gh) account, shown on Harness Relay's website. Anyone with the link can browse between tasks; it is not listed or searchable.",
       nothingSelected: 'Check at least one section or one task to share.',
       streamingBlocked: 'A selected task is still replying: wait for it to finish, or uncheck it first.',
+      tasksLimit: (max: number) => `At most ${max} task conversations can be included in one shared project.`,
       tasksIncluded: (n) => `${n} task ${n === 1 ? 'conversation page is' : 'conversation pages are'} included.`,
       card: 'Shared project',
       summaryProgress: (done, total) => `${done}/${total} tasks done`,

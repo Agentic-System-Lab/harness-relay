@@ -13154,14 +13154,23 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
     const gist = { owner: 'alice', id: 'a1b2c3d4e5f60718293a4b5c6d7e8f90' };
     const base = 'https://harnessrelay.app/share/';
 
-    // 1. Viewer link classification & target=_top / target=_blank+noopener policy across all 6 link classes.
+    // 1. Viewer link classification & target=_top / target=_blank+noopener policy across all 6 link classes + adversarial inputs.
     const linkCases: Array<{ href: string; bend: { $: string } }> = [
       { href: '', bend: { $: 'InEmpty' } },
+      { href: '   ', bend: { $: 'InEmpty' } },
       { href: '#board', bend: { $: 'InHashAnchor' } },
+      { href: '  #overview  ', bend: { $: 'InHashAnchor' } },
       { href: 'relay-share-page:task-1.html#msg-abc', bend: { $: 'InValidProjectPage' } },
+      { href: 'relay-share-page:index.html', bend: { $: 'InValidProjectPage' } },
       { href: 'relay-share-page:../evil.html', bend: { $: 'InInvalidProjectPage' } },
+      { href: 'relay-share-page:index.html#anchor', bend: { $: 'InInvalidProjectPage' } },
+      { href: 'relay-share-page:task-0.html', bend: { $: 'InInvalidProjectPage' } },
+      { href: 'relay-share-page:task-10000.html', bend: { $: 'InInvalidProjectPage' } },
       { href: 'https://example.com/report', bend: { $: 'InExternalSafe' } },
+      { href: '  MAILTO:team@example.com  ', bend: { $: 'InExternalSafe' } },
       { href: 'javascript:alert(1)', bend: { $: 'InUnsafeScheme' } },
+      { href: '  JAVASCRIPT:alert(1)', bend: { $: 'InUnsafeScheme' } },
+      { href: 'data:text/html,<h1>x</h1>', bend: { $: 'InUnsafeScheme' } },
     ];
     const modeMap: Record<string, string> = {
       'same-page': 'LinkSamePage',
@@ -13171,12 +13180,12 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
     };
     for (const tc of linkCases) {
       const bendMode = ps.viewer_link_mode!(tc.bend) as { $: string };
-      expect(modeMap[classifyViewerLink(tc.href)]).toBe(bendMode.$);
+      expect(modeMap[classifyViewerLink(tc.href)], tc.href).toBe(bendMode.$);
       const plan = viewerLinkPlan(tc.href, gist, base);
       const actualTop = Boolean(plan && !plan.blocked && plan.target === '_top');
       const actualBlankNoopener = Boolean(plan && !plan.blocked && plan.target === '_blank' && plan.rel === 'noopener noreferrer');
-      expect(actualTop).toBe(Boolean(ps.link_uses_top_target!(bendMode)));
-      expect(actualBlankNoopener).toBe(Boolean(ps.link_uses_blank_noopener!(bendMode)));
+      expect(actualTop, tc.href).toBe(Boolean(ps.link_uses_top_target!(bendMode)));
+      expect(actualBlankNoopener, tc.href).toBe(Boolean(ps.link_uses_blank_noopener!(bendMode)));
     }
 
     // 2. Upload transport mode (0 subpages -> single-gist; >=1 subpages -> multi-page-git).
@@ -13192,15 +13201,17 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
       }
     }
 
-    // 4. Share creation gate (exhaustive 2^5 = 32 combinations).
+    // 4. Share creation gate (exhaustive 2^6 = 64 combinations including task count cap).
     for (const busy of [false, true]) {
       for (const hasContent of [false, true]) {
         for (const selectedStreaming of [false, true]) {
           for (const filesReady of [false, true]) {
             for (const filesOverLimit of [false, true]) {
-              expect(projectShareCanCreate({ busy, hasContent, selectedStreaming, filesReady, filesOverLimit })).toBe(
-                Boolean(ps.project_share_can_create!(busy, hasContent, selectedStreaming, filesReady, filesOverLimit)),
-              );
+              for (const tasksOverLimit of [false, true]) {
+                expect(projectShareCanCreate({ busy, hasContent, selectedStreaming, filesReady, filesOverLimit, tasksOverLimit })).toBe(
+                  Boolean(ps.project_share_can_create!(busy, hasContent, selectedStreaming, filesReady, filesOverLimit, tasksOverLimit)),
+                );
+              }
             }
           }
         }

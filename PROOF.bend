@@ -12916,7 +12916,7 @@ def Laws.project_share_empty_task_never_shareable(streaming):
     case False{}:
       {==}
 
-def Laws.project_share_cannot_create_when_streaming_selected(busy, has_content, files_ready, files_over):
+def Laws.project_share_cannot_create_when_streaming_selected(busy, has_content, files_ready, files_over, tasks_over):
   match busy has_content:
     case True{} True{}:
       {==}
@@ -12927,14 +12927,14 @@ def Laws.project_share_cannot_create_when_streaming_selected(busy, has_content, 
     case False{} False{}:
       {==}
 
-def Laws.project_share_cannot_create_without_content(busy, streaming, files_ready, files_over):
+def Laws.project_share_cannot_create_without_content(busy, streaming, files_ready, files_over, tasks_over):
   match busy:
     case True{}:
       {==}
     case False{}:
       {==}
 
-def Laws.project_share_cannot_create_over_file_limit(busy, has_content, streaming, files_ready):
+def Laws.project_share_cannot_create_over_file_limit(busy, has_content, streaming, files_ready, tasks_over):
   match busy has_content streaming files_ready:
     case True{} _ _ _:
       {==}
@@ -12945,6 +12945,21 @@ def Laws.project_share_cannot_create_over_file_limit(busy, has_content, streamin
     case False{} True{} False{} False{}:
       {==}
     case False{} True{} False{} True{}:
+      {==}
+
+def Laws.project_share_cannot_create_over_task_limit(busy, has_content, streaming, files_ready, files_over):
+  match busy has_content streaming files_ready files_over:
+    case True{} _ _ _ _:
+      {==}
+    case False{} False{} _ _ _:
+      {==}
+    case False{} True{} True{} _ _:
+      {==}
+    case False{} True{} False{} False{} _:
+      {==}
+    case False{} True{} False{} True{} True{}:
+      {==}
+    case False{} True{} False{} True{} False{}:
       {==}
 
 def Laws.project_share_ledger_only_active(s):

@@ -411,9 +411,13 @@ async function dropFilesGist(
   gist: { id: string; url?: string },
   reason: ShareError,
   words: FilesGistWords,
+  onExtraLeftover?: (leftover: ShareLink) => void,
 ): Promise<never> {
   const d = await gh(run, deleteGistArgs(gist.id)).catch(() => undefined);
-  if (d?.code === 0) throw new ShareError(words.undone(reason.message), reason.code);
+  if (d?.code === 0) {
+    throw new ShareError(words.undone(reason.message), reason.leftover ? undefined : reason.code, reason.leftover);
+  }
+  if (reason.leftover && reason.leftover.id !== gist.id) onExtraLeftover?.(reason.leftover);
   throw new ShareError(words.leftover(reason.message, gistPage(gist.id, gist.url)), undefined, leftoverLink(gist.id, gist.url));
 }
 
@@ -693,6 +697,11 @@ export interface ShareOptions {
    * (without a page): so it can be recorded, in case the server stops before the share is done.
    */
   onFilesGist?: (gist: ShareLink) => void;
+  /**
+   * Told of a secondary orphaned gist when both the files gist and a multi-page stub gist fail to
+   * delete on rollback, so Settings can track both unfinished gists instead of dropping one.
+   */
+  onExtraLeftover?: (gist: ShareLink) => void;
   /** Where the temporary clone goes (pushToGist). */
   tmpRoot?: string;
   /**
@@ -835,7 +844,7 @@ async function createMultiPageGist(
     const reason = err instanceof ShareError ? err : new ShareError((err as Error).message);
     const d = await gh(run, deleteGistArgs(created.id)).catch(() => undefined);
     if (d?.code === 0) throw reason;
-    throw new ShareError(t().shareFilesLeftover(reason.message), undefined, leftoverLink(created.id, created.htmlUrl));
+    throw new ShareError(t().sharePageLeftover(reason.message), undefined, leftoverLink(created.id, created.htmlUrl));
   }
 }
 
@@ -881,7 +890,7 @@ export async function shareProjectToGist(
   try {
     return { ...(await uploadPages(rewrittenIndex, rewrittenSubs)), filesGist: gist.id };
   } catch (err) {
-    return dropFilesGist(run, gist, err instanceof ShareError ? err : new ShareError((err as Error).message), words);
+    return dropFilesGist(run, gist, err instanceof ShareError ? err : new ShareError((err as Error).message), words, o.onExtraLeftover);
   }
 }
 

@@ -50,6 +50,7 @@ import {
   fileLinkRoom,
   fitSharePage,
   cssWithoutKatex,
+  escapeHtml,
   SHARE_LONG_MATH,
   linkedFileRefs,
   type ShareAnchor,
@@ -865,7 +866,7 @@ export async function sharePage(o: {
   if (o.taskPurpose) {
     list.insertAdjacentHTML(
       'afterbegin',
-      `<div class="msg-system task-purpose-note"><span>${t.taskGroup.part.purpose(o.taskPurpose).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')}</span></div>`,
+      `<div class="msg-system task-purpose-note"><span>${escapeHtml(t.taskGroup.part.purpose(o.taskPurpose))}</span></div>`,
     );
   }
   if (o.projectNavHtml) page.insertAdjacentHTML('afterbegin', o.projectNavHtml);

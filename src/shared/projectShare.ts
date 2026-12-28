@@ -46,7 +46,9 @@ export function isProjectShareAnchor(anchor: string): boolean {
  */
 export function projectPageHref(file: string, anchor?: string): string {
   if (!isProjectPageFile(file)) throw new Error(`invalid project share page file: ${file}`);
-  if (anchor !== undefined && !isProjectShareAnchor(anchor)) throw new Error(`invalid project share anchor: ${anchor}`);
+  if (anchor !== undefined && (file === PROJECT_SHARE_INDEX || !isProjectShareAnchor(anchor))) {
+    throw new Error(`invalid project share anchor: ${anchor}`);
+  }
   return `${PROJECT_PAGE_SCHEME}${file}${anchor ? `#${anchor}` : ''}`;
 }
 
@@ -61,7 +63,7 @@ export function parseProjectPageHref(href: string): { file: string; anchor?: str
   const file = hash < 0 ? rest : rest.slice(0, hash);
   const anchor = hash < 0 ? undefined : rest.slice(hash + 1);
   if (!isProjectPageFile(file)) return undefined;
-  if (anchor !== undefined && !isProjectShareAnchor(anchor)) return undefined;
+  if (anchor !== undefined && (file === PROJECT_SHARE_INDEX || !isProjectShareAnchor(anchor))) return undefined;
   return anchor ? { file, anchor } : { file };
 }
 
@@ -116,8 +118,9 @@ export function projectShareCanCreate(o: {
   selectedStreaming: boolean;
   filesReady: boolean;
   filesOverLimit: boolean;
+  tasksOverLimit?: boolean;
 }): boolean {
-  return !o.busy && o.hasContent && !o.selectedStreaming && o.filesReady && !o.filesOverLimit;
+  return !o.busy && o.hasContent && !o.selectedStreaming && o.filesReady && !o.filesOverLimit && !o.tasksOverLimit;
 }
 
 /**

@@ -6,6 +6,7 @@ import {
   SHARE_FILE_MAX_BYTES,
   SHARE_FILE_REFUSED,
   SHARE_MAX_BYTES,
+  SHARE_PROJECT_TASKS_MAX,
   type Conversation,
   type ConversationSummary,
   type GH_SIGNED_OUT,
@@ -116,6 +117,7 @@ export function ProjectShareDialog({ board, threads, ledger, onClose }: Props) {
           initializedTasks.current = true;
           const initial = new Set<string>();
           for (const c of threads) {
+            if (initial.size >= SHARE_PROJECT_TASKS_MAX) break;
             const conv = map[c.id];
             const isDiscovery = (threadMeta.get(c.id)?.role ?? c.taskRole) === 'discovery';
             const streaming = Boolean(c.running) || Boolean(conv && stillStreaming(conv.messages));
@@ -164,6 +166,7 @@ export function ProjectShareDialog({ board, threads, ledger, onClose }: Props) {
     if (loadingData || selectedStreaming) return;
     let alive = true;
     const n = ++requestSeq.current;
+    setFiles((f) => (f ? { ...f, checking: true } : null));
     const run = async () => {
       const refs = await collectProjectShareFiles({
         board,
@@ -175,7 +178,7 @@ export function ProjectShareDialog({ board, threads, ledger, onClose }: Props) {
       });
       if (!alive || n !== requestSeq.current) return;
       if (asked.current && asked.current.recheck === recheck && sameProjectRefs(asked.current.refs, refs)) {
-        setFiles((f) => f ?? NO_FILES);
+        setFiles((f) => (f ? { ...f, checking: false } : NO_FILES));
         return;
       }
       asked.current = { refs, recheck };
@@ -208,12 +211,14 @@ export function ProjectShareDialog({ board, threads, ledger, onClose }: Props) {
 
   const selection = files ? fileSelection(files.list, files.chosen) : { count: 0, bytes: 0 };
   const hasContent = hasProjectShareContent(sections, selectedTaskIds.size);
+  const tasksOverLimit = selectedTaskIds.size > SHARE_PROJECT_TASKS_MAX;
   const canCreate = projectShareCanCreate({
     busy: phase !== 'idle' || loadingData,
     hasContent,
     selectedStreaming,
     filesReady: Boolean(files) && !files?.checking,
     filesOverLimit: selection.over !== undefined,
+    tasksOverLimit,
   });
 
   const creating = useRef(false);
@@ -265,6 +270,7 @@ export function ProjectShareDialog({ board, threads, ledger, onClose }: Props) {
         board,
         threads,
         selectedConversations: orderedSelectedConvs,
+        allConversations: convMap,
         ledger,
         sections,
         briefText,
@@ -408,7 +414,11 @@ export function ProjectShareDialog({ board, threads, ledger, onClose }: Props) {
                     type="button"
                     className="ghost small-button"
                     disabled={busy}
-                    onClick={() => setSelectedTaskIds(allTasksSelected ? new Set() : new Set(shareableThreads.map((c) => c.id)))}
+                    onClick={() =>
+                      setSelectedTaskIds(
+                        allTasksSelected ? new Set() : new Set(shareableThreads.slice(0, SHARE_PROJECT_TASKS_MAX).map((c) => c.id)),
+                      )
+                    }
                   >
                     {allTasksSelected ? p.deselectAllTasks : p.selectAllTasks}
                   </button>
@@ -424,13 +434,14 @@ export function ProjectShareDialog({ board, threads, ledger, onClose }: Props) {
                   const shareable = !loadingData && projectTaskShareable(streaming, msgCount);
                   const isDiscovery = (threadMeta.get(c.id)?.role ?? c.taskRole) === 'discovery';
                   const checked = selectedTaskIds.has(c.id);
+                  const atTaskCap = !checked && selectedTaskIds.size >= SHARE_PROJECT_TASKS_MAX;
                   return (
                     <li key={c.id} className={`share-file${!shareable ? ' blocked' : ''}`}>
                       <label className="check-row">
                         <input
                           type="checkbox"
                           checked={checked}
-                          disabled={busy || loadingData || (!checked && !shareable)}
+                          disabled={busy || loadingData || (!checked && !shareable) || atTaskCap}
                           onChange={() => toggleTask(c.id)}
                         />
                         <span className="share-file-text">
@@ -446,6 +457,9 @@ export function ProjectShareDialog({ board, threads, ledger, onClose }: Props) {
                   );
                 })}
               </ul>
+              {(tasksOverLimit || shareableThreads.length > SHARE_PROJECT_TASKS_MAX) && (
+                <p className="muted small">{p.tasksLimit(SHARE_PROJECT_TASKS_MAX)}</p>
+              )}
             </section>
           )}
         </>

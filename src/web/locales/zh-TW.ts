@@ -4268,6 +4268,7 @@ export const zhTW = {
         '用你的 GitHub CLI（gh）帳號把專案總覽與各任務頁面一起上傳成一個 secret gist，在 Harness Relay 的網站上顯示。有連結的人都能打開並切換各任務對話，但不會被列出，也搜尋不到。',
       nothingSelected: '至少勾選一個區段或一個任務才能分享。',
       streamingBlocked: '所選任務裡有團隊還在回覆：等回覆結束，或先取消勾選進行中的任務。',
+      tasksLimit: (max: number) => `單次專案分享最多可包含 ${max} 個任務對話。`,
       tasksIncluded: (n: number) => `包含 ${n} 個任務的完整對話分頁。`,
       card: '分享的專案',
       summaryProgress: (done: number, total: number) => `已完成 ${done}/${total} 個任務`,

@@ -210,6 +210,7 @@ export async function buildProjectShare(o: {
   board: TaskBoard;
   threads: readonly ConversationSummary[];
   selectedConversations: readonly Conversation[];
+  allConversations?: Record<string, Conversation>;
   ledger: readonly ProjectLedgerEntry[];
   sections: ProjectShareSections;
   briefText?: string;
@@ -289,6 +290,9 @@ export async function buildProjectShare(o: {
   const sharedOn = t.share.page.sharedOn(new Intl.DateTimeFormat(lang, { dateStyle: 'long' }).format(now));
   const sharedDateTime = new Intl.DateTimeFormat(lang, { dateStyle: 'medium', timeStyle: 'short' }).format(now);
   const messageCounts = new Map<string, number>();
+  if (o.allConversations) {
+    for (const [id, conv] of Object.entries(o.allConversations)) messageCounts.set(id, conv.messages.length);
+  }
   for (const conv of selectedConversations) messageCounts.set(conv.id, conv.messages.length);
   const body = renderProjectHubHtml({
     board,

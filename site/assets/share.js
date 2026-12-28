@@ -205,7 +205,7 @@ export function linkPlan(href, gist, baseUrl) {
     const file = hash < 0 ? rest : rest.slice(0, hash);
     const anchor = hash < 0 ? undefined : rest.slice(hash + 1);
     const validFile = file === SHARE_FILE || TASK_FILE.test(file);
-    const validAnchor = anchor === undefined || PAGE_ANCHOR.test(anchor);
+    const validAnchor = anchor === undefined || (file !== SHARE_FILE && PAGE_ANCHOR.test(anchor));
     if (!validFile || !validAnchor) return { blocked: true };
     return { href: viewerPageHref(gist, file, anchor, baseUrl), target: '_top' };
   }
@@ -372,6 +372,44 @@ function rememberPage(gist, html) {
 
 let shown = 0;
 /** The state on screen: `failed` while GitHub could not be read, which the network coming back retries. */
+/** XLink namespace URI for SVG `<a xlink:href="...">` links. */
+const XLINK_NS = 'http://www.w3.org/1999/xlink';
+
+/**
+ * Strips `<base>` elements (preventing `<base target="_top">` hijacking) and rewrites every `<a>`
+ * and `<area>` element—including SVG `<a xlink:href>`—through `linkPlan()`, removing `xlink:href`
+ * unconditionally and stripping `href`, `target`, and `rel` for blocked or empty links.
+ */
+export function sanitizeLinks(page, gist, baseUrl) {
+  for (const base of page.querySelectorAll('base')) base.remove();
+  for (const a of page.querySelectorAll('a, area')) {
+    const raw = a.getAttribute('href') ?? a.getAttributeNS?.(XLINK_NS, 'href') ?? a.getAttribute('xlink:href');
+    a.removeAttributeNS?.(XLINK_NS, 'href');
+    a.removeAttribute('xlink:href');
+    if (raw === null) {
+      a.removeAttribute('target');
+      a.removeAttribute('rel');
+      continue;
+    }
+    const plan = linkPlan(raw, gist, baseUrl);
+    if (!plan || plan.blocked) {
+      a.removeAttribute('href');
+      a.removeAttribute('target');
+      a.removeAttribute('rel');
+      continue;
+    }
+    a.setAttribute('href', plan.href);
+    if (plan.target) {
+      a.setAttribute('target', plan.target);
+      if (plan.rel) a.setAttribute('rel', plan.rel);
+      else a.removeAttribute('rel');
+    } else {
+      a.removeAttribute('target');
+      a.removeAttribute('rel');
+    }
+  }
+}
+
 let state = '';
 
 async function show() {
@@ -426,24 +464,7 @@ async function show() {
   if (!isSharedPage(page.querySelector('meta[name="generator"]')?.getAttribute('content')))
     return say(el, words, words.notShared, gist, { home: true });
   dropRetired(page);
-  for (const a of page.querySelectorAll('a[href], area[href]')) {
-    const plan = linkPlan(a.getAttribute('href'), gist);
-    if (!plan || plan.blocked) {
-      a.removeAttribute('href');
-      a.removeAttribute('target');
-      a.removeAttribute('rel');
-      continue;
-    }
-    a.setAttribute('href', plan.href);
-    if (plan.target) {
-      a.setAttribute('target', plan.target);
-      if (plan.rel) a.setAttribute('rel', plan.rel);
-      else a.removeAttribute('rel');
-    } else {
-      a.removeAttribute('target');
-      a.removeAttribute('rel');
-    }
-  }
+  sanitizeLinks(page, gist);
   if (gist.anchor) {
     const targetEl = page.getElementById(gist.anchor);
     if (targetEl) {

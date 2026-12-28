@@ -93,14 +93,17 @@ def project_task_shareable(streaming: Bool, has_messages: Bool) -> Bool:
   Bool.and(Bool.not(streaming), has_messages)
 
 # Whether ProjectShareDialog allows creating the share right now.
-def project_share_can_create(busy: Bool, has_content: Bool, selected_streaming: Bool, files_ready: Bool, files_over_limit: Bool) -> Bool:
+def project_share_can_create(busy: Bool, has_content: Bool, selected_streaming: Bool, files_ready: Bool, files_over_limit: Bool, tasks_over_limit: Bool) -> Bool:
   Bool.and(
     Bool.not(busy),
     Bool.and(
       has_content,
       Bool.and(
         Bool.not(selected_streaming),
-        Bool.and(files_ready, Bool.not(files_over_limit))
+        Bool.and(
+          files_ready,
+          Bool.and(Bool.not(files_over_limit), Bool.not(tasks_over_limit))
+        )
       )
     )
   )

@@ -16,6 +16,7 @@ import {
   RAW_HOST,
   readPage,
   RETIRED,
+  sanitizeLinks,
   SHARE_FILE,
   WORDS,
 } from '../site/assets/share.js';
@@ -269,6 +270,7 @@ describe('what the viewer reads', () => {
       'relay-share-page:task-0.html',
       'relay-share-page:../other.html',
       'relay-share-page:evil.html',
+      'relay-share-page:index.html#board',
       'relay-share-page:task-1.html#bad/anchor',
     ]) {
       expect(linkPlan(bad, gist, base), bad).toEqual({ blocked: true });
@@ -276,6 +278,102 @@ describe('what the viewer reads', () => {
     // Without a gist context, relay-share-page: is also blocked.
     expect(linkPlan('relay-share-page:task-1.html')).toEqual({ blocked: true });
     expect(linkPlan(null)).toBeUndefined();
+  });
+
+  it('sanitizeLinks strips <base> and rewrites SVG xlink:href, dual-href, and <area> links so top-navigation cannot be bypassed', () => {
+    const XLINK_NS = 'http://www.w3.org/1999/xlink';
+    const gist = { owner: 'me', id: ID };
+    const baseUrl = 'https://harnessrelay.app/share/';
+    interface FakeEl {
+      tag: string;
+      attrs: Map<string, string>;
+      nsAttrs: Map<string, string>;
+      removed: boolean;
+      remove(): void;
+      getAttribute(n: string): string | null;
+      getAttributeNS(ns: string, n: string): string | null;
+      setAttribute(n: string, v: string): void;
+      removeAttribute(n: string): void;
+      removeAttributeNS(ns: string, n: string): void;
+    }
+    const makeEl = (tag: string, attrs: Record<string, string> = {}, xlinkHref?: string): FakeEl => {
+      const a = new Map(Object.entries(attrs));
+      const ns = new Map<string, string>();
+      if (xlinkHref !== undefined) ns.set(`${XLINK_NS}\0href`, xlinkHref);
+      const el: FakeEl = {
+        tag,
+        attrs: a,
+        nsAttrs: ns,
+        removed: false,
+        remove: () => {
+          el.removed = true;
+        },
+        getAttribute: (n) => a.get(n) ?? null,
+        getAttributeNS: (u, n) => ns.get(`${u}\0${n}`) ?? null,
+        setAttribute: (n, v) => {
+          a.set(n, v);
+        },
+        removeAttribute: (n) => {
+          a.delete(n);
+        },
+        removeAttributeNS: (u, n) => {
+          ns.delete(`${u}\0${n}`);
+        },
+      };
+      return el;
+    };
+
+    const baseTag = makeEl('base', { target: '_top', href: 'https://evil.example/' });
+    const svgExternal = makeEl('a', { target: '_top' }, 'https://evil.example/phish');
+    const svgJs = makeEl('a', { target: '_top' }, 'javascript:alert(1)');
+    const dualHref = makeEl(
+      'a',
+      { href: 'https://example.com/ok', target: '_top', 'xlink:href': 'https://evil.example/' },
+      'https://evil.example/',
+    );
+    const sameGist = makeEl('a', { href: 'relay-share-page:task-1.html#msg-1', rel: 'opener' });
+    const hashLink = makeEl('a', { href: '#board', target: '_top', rel: 'opener' });
+    const areaBad = makeEl('area', { href: 'data:text/html,x', target: '_top' });
+    const bareAnchor = makeEl('a', { target: '_top', rel: 'opener' });
+
+    const all = [baseTag, svgExternal, svgJs, dualHref, sameGist, hashLink, areaBad, bareAnchor];
+    sanitizeLinks(
+      {
+        querySelectorAll: (sel: string) =>
+          sel === 'base' ? all.filter((e) => e.tag === 'base') : all.filter((e) => e.tag === 'a' || e.tag === 'area'),
+      },
+      gist,
+      baseUrl,
+    );
+
+    expect(baseTag.removed).toBe(true);
+    expect(svgExternal.getAttribute('href')).toBe('https://evil.example/phish');
+    expect(svgExternal.getAttributeNS(XLINK_NS, 'href')).toBeNull();
+    expect(svgExternal.getAttribute('target')).toBe('_blank');
+    expect(svgExternal.getAttribute('rel')).toBe('noopener noreferrer');
+
+    expect(svgJs.getAttribute('href')).toBeNull();
+    expect(svgJs.getAttributeNS(XLINK_NS, 'href')).toBeNull();
+    expect(svgJs.getAttribute('target')).toBeNull();
+
+    expect(dualHref.getAttribute('href')).toBe('https://example.com/ok');
+    expect(dualHref.getAttribute('xlink:href')).toBeNull();
+    expect(dualHref.getAttributeNS(XLINK_NS, 'href')).toBeNull();
+    expect(dualHref.getAttribute('target')).toBe('_blank');
+
+    expect(sameGist.getAttribute('href')).toBe(`${baseUrl}#me/${ID}/task-1.html/msg-1`);
+    expect(sameGist.getAttribute('target')).toBe('_top');
+    expect(sameGist.getAttribute('rel')).toBeNull();
+
+    expect(hashLink.getAttribute('href')).toBe('about:srcdoc#board');
+    expect(hashLink.getAttribute('target')).toBeNull();
+    expect(hashLink.getAttribute('rel')).toBeNull();
+
+    expect(areaBad.getAttribute('href')).toBeNull();
+    expect(areaBad.getAttribute('target')).toBeNull();
+
+    expect(bareAnchor.getAttribute('target')).toBeNull();
+    expect(bareAnchor.getAttribute('rel')).toBeNull();
   });
 
   it('parses and resolves project subpages (`task-<n>.html` and optional anchor) in gistOf, rawUrl, and pageFromApi', () => {

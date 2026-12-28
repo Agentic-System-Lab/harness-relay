@@ -18,6 +18,7 @@ import {
   type TaskMessage,
 } from '../shared/types';
 import {
+  isProjectShareAnchor,
   PROJECT_SHARE_INDEX,
   projectLedgerShareable,
   projectMessageShareable,
@@ -402,6 +403,11 @@ export function renderProjectHubHtml(o: {
     : '';
 
   // Kanban board
+  function safeProjectPageHref(file: string, messageId?: string): string {
+    const anchor = messageId ? replyElementId(messageId) : undefined;
+    return projectPageHref(file, anchor && isProjectShareAnchor(anchor) ? anchor : undefined);
+  }
+
   const evidenceLabel = (kind: NonNullable<TaskCard['evidence']>['kind']) =>
     kind === 'verified' ? p.evidenceVerified : kind === 'approved' ? p.evidenceApproved : p.evidenceSelf;
   const boardHtml = showBoard
@@ -419,9 +425,7 @@ export function renderProjectHubHtml(o: {
                   const assignedName = threadTitle(card.threadId);
                   const srcThreadId = card.source?.threadId ?? card.threadId;
                   const srcFile = srcThreadId ? taskFiles.get(srcThreadId) : undefined;
-                  const srcHref = srcFile
-                    ? projectPageHref(srcFile, card.source?.messageId ? replyElementId(card.source.messageId) : undefined)
-                    : undefined;
+                  const srcHref = srcFile ? safeProjectPageHref(srcFile, card.source?.messageId) : undefined;
                   const footParts: string[] = [];
                   if (assignedName) footParts.push(`<span>${escapeHtml(assignedName)}</span>`);
                   if (card.evidence) footParts.push(`<span class="badge">${escapeHtml(evidenceLabel(card.evidence.kind))}</span>`);
@@ -496,7 +500,7 @@ export function renderProjectHubHtml(o: {
           const catLabel = t.longTerm.ledgerCategories[e.category] ?? e.category;
           const srcTitle = threadTitle(e.conversationId);
           const srcFile = e.conversationId ? taskFiles.get(e.conversationId) : undefined;
-          const srcHref = srcFile ? projectPageHref(srcFile, e.messageId ? replyElementId(e.messageId) : undefined) : undefined;
+          const srcHref = srcFile ? safeProjectPageHref(srcFile, e.messageId) : undefined;
           const srcHtml = srcTitle
             ? srcHref
               ? `<a href="${escapeHtml(srcHref)}">${escapeHtml(srcTitle)}</a>`

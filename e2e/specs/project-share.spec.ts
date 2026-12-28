@@ -127,6 +127,18 @@ test.describe('project sharing (multi-file secret gist)', () => {
     await expect(dialog.getByText('Frontend UI')).toBeVisible();
     const createBtn = dialog.getByRole('button', { name: 'Create share link' });
     await expect(createBtn).toBeEnabled({ timeout: 15_000 });
+
+    // Verify Copy as Markdown works offline and includes project goal, board card, and tasks without leaking local path.
+    await context.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: relay.base }).catch(() => undefined);
+    await dialog.getByRole('button', { name: 'Copy as Markdown' }).click();
+    await expect(dialog.getByRole('button', { name: 'Copied' })).toBeVisible();
+    const md = await page.evaluate(() => navigator.clipboard.readText()).catch(() => '');
+    if (md) {
+      expect(md).toContain('# Q4 Launch Project');
+      expect(md).toContain('Finalize API schema');
+      expect(md).not.toContain(projDir);
+    }
+
     await snap(page, '01-project-share-dialog.png');
 
     // Create the multi-page secret gist share link.
@@ -222,5 +234,66 @@ test.describe('project sharing (multi-file secret gist)', () => {
     await expect(page.locator('.task-head-actions .task-share')).toBeVisible();
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth);
     expect(overflow).toBe(false);
+  });
+
+  test.describe('touch phone in zh-TW and viewer bypass security', () => {
+    test.use({
+      lang: 'zh-TW',
+      viewport: { width: 390, height: 844 },
+      hasTouch: true,
+      isMobile: true,
+    });
+
+    test('keeps ≥44px touch target on coarse-pointer phone in zh-TW and blocks SVG xlink:href / <base target="_top"> viewer bypass', async ({
+      page,
+      context,
+      relay,
+    }) => {
+      // 1. Coarse-pointer touch phone in zh-TW: verify Share button meets 44x44px touch target with zero overflow.
+      const group = await relay.api<{ id: string }>('/api/groups', { body: { name: '觸控分享驗證' } });
+      await relay.api(`/api/groups/${group.id}/task`, {
+        method: 'PUT',
+        body: { task: true, goal: '確認觸控裝置分享按鈕達 44×44px 且無橫向溢位。', start: 'manual', review: 'auto' },
+      });
+      await page.goto(`${relay.base}/#/task/${group.id}`);
+      const shareBtn = page.locator('.task-head-actions .task-share');
+      await expect(shareBtn).toBeVisible();
+      const box = await shareBtn.boundingBox();
+      expect(box).not.toBeNull();
+      expect(box!.width).toBeGreaterThanOrEqual(44);
+      expect(box!.height).toBeGreaterThanOrEqual(44);
+      const overflow = await page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth);
+      expect(overflow).toBe(false);
+
+      // 2. Hostile gist with <base target="_top"> and SVG <a xlink:href="https://evil.example" target="_top">:
+      //    viewer sanitizeLinks() MUST strip <base> and rewrite/block xlink:href so clicking NEVER navigates the viewer tab.
+      const ghRoot = fakeGithub(relay);
+      const hostileId = 'deadbeefcafebabe0123456789abcdef';
+      const hostileDir = join(ghRoot, 'gists', hostileId);
+      mkdirSync(hostileDir, { recursive: true });
+      writeFileSync(join(hostileDir, 'gist.json'), JSON.stringify({ description: 'Hostile', public: false, files: ['index.html'] }));
+      writeFileSync(
+        join(hostileDir, 'index.html'),
+        '<!doctype html><html lang="en"><head><meta name="generator" content="Harness Relay"><base target="_top"><title>Hostile</title></head><body>' +
+          '<svg width="120" height="40" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">' +
+          '<a id="svg-evil" xlink:href="https://evil.example/phish" target="_top"><rect width="120" height="40" fill="#eee"/><text x="5" y="25">SVG Link</text></a></svg>' +
+          '<a id="hash-link" href="#end">Jump</a><div id="end">End</div></body></html>',
+      );
+      const shared = await openShared(context, ghRoot, `https://share.harnessrelay.app/relay-e2e/${hostileId}`);
+      try {
+        await expect(shared.frame.locator('#svg-evil')).toBeVisible({ timeout: 15_000 });
+        // <base> stripped and SVG <a> normalized to target="_blank" rel="noopener noreferrer" with xlink:href removed.
+        expect(await shared.frame.locator('base').count()).toBe(0);
+        expect(await shared.frame.locator('#svg-evil').getAttribute('target')).toBe('_blank');
+        expect(await shared.frame.locator('#svg-evil').getAttribute('rel')).toBe('noopener noreferrer');
+        expect(await shared.frame.locator('#svg-evil').getAttribute('xlink:href')).toBeNull();
+        // Clicking #hash-link stays inside the frame (top URL unchanged).
+        const beforeUrl = shared.page.url();
+        await shared.frame.locator('#hash-link').click();
+        expect(shared.page.url()).toBe(beforeUrl);
+      } finally {
+        await shared.page.close();
+      }
+    });
   });
 });
