@@ -978,6 +978,7 @@ export const zhTW = {
     shareAnyway: (detail: string) => `這些看起來存著密鑰：\n\n${detail}\n\n確定這些不是密鑰、仍然分享到專案嗎？`,
     shareAnywayChecks: (detail: string) => `候選分享沒有通過團隊檢查：\n\n${detail}\n\n仍要分享到專案嗎？未通過的紀錄會保留。`,
     rootLine: '資料夾',
+    rootSummary: (count: number) => `資料夾（${count}）`,
     noRoot: '這個專案還沒有資料夾：任務在各自的工作目錄裡工作。',
     start: {
       legend: '怎麼開始',

@@ -2563,44 +2563,88 @@ a.task-badge span {
   padding: 4px 2px;
 }
 
-/* The project's folder(s), under its goal: paths wrap cleanly across viewports rather than overflow. */
+/* The project's folder(s), under its goal: multi-folder projects start collapsed; all folder chips share one unified style. */
 .task-root {
   display: flex;
   flex-wrap: wrap;
-  align-items: baseline;
-  gap: 4px 8px;
-  margin: 4px 0 0;
+  align-items: center;
+  gap: 6px 8px;
+  margin: 6px 0 0;
 }
 
 .task-root-label {
   flex-shrink: 0;
 }
 
-.task-root-list {
+.task-root-toggle {
   display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px 2px 5px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  line-height: 1.45;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.task-root-toggle:hover {
+  color: var(--fg);
+  background: var(--surface);
+}
+
+.task-root-toggle svg {
+  flex: none;
+  transition: transform 0.15s ease;
+}
+
+.task-root-toggle[aria-expanded='true'] svg {
+  transform: rotate(90deg);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .task-root-toggle svg {
+    transition: none;
+  }
+}
+
+.task-root-list {
+  display: flex;
   flex-wrap: wrap;
-  gap: 4px 6px;
+  flex: 1 1 100%;
+  gap: 6px;
   min-width: 0;
+}
+
+.task-root-label + .task-root-list {
+  flex: 0 1 auto;
 }
 
 .task-root code {
   overflow-wrap: anywhere;
 }
 
-.task-root-primary {
-  font-weight: 600;
-}
-
-.task-root-extra {
-  padding: 1px 6px;
-  border-radius: 5px;
+.task-root-chip {
+  display: inline-flex;
+  align-items: center;
+  max-width: 100%;
+  padding: 2px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
   background: var(--surface);
+  color: var(--fg);
+  font-weight: 400;
+  line-height: 1.45;
 }
 
 @media (hover: none), (pointer: coarse) {
   .task-ask-lead-btn,
   .task-files,
   .task-adjust,
+  .task-root-toggle,
   .project-pending-prioritize,
   .project-progress-diagnose,
   .project-ask-history-pill {

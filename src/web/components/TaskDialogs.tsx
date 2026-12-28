@@ -503,17 +503,20 @@ export function ProjectSettingsDrawer({ board, onClose, onDone }: { board: TaskB
               ...(changed.budget ? { budget: parsedBudget.value ?? null } : {}),
             },
           );
+        let confirmedRemove = false;
         await orCreateCwd(
           async (create) => {
             try {
-              return await submitTask(create, false);
+              return await submitTask(create, confirmedRemove);
             } catch (err) {
               if (
                 changed.folders &&
+                !confirmedRemove &&
                 err instanceof ApiError &&
                 err.code === PROJECT_EXTRA_ROOT_UNSHARED &&
                 confirm(s.confirmRemoveExtraRoots(err.message))
               ) {
+                confirmedRemove = true;
                 return await submitTask(create, true);
               }
               throw err;

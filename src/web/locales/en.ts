@@ -894,6 +894,7 @@ export const en: Messages = {
     shareAnywayChecks: (detail) =>
       `Team checks did not pass on the candidate share:\n\n${detail}\n\nShare with the project anyway? The failure is kept.`,
     rootLine: 'Folder',
+    rootSummary: (count) => `Folders (${count})`,
     noRoot: 'This project has no folder yet: its tasks work in their own working directories.',
     start: {
       legend: 'How it starts',

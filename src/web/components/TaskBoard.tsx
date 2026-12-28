@@ -87,6 +87,7 @@ import '../taskBoard.css';
 import {
   ArrowUpRightIcon,
   BoardIcon,
+  ChevronIcon,
   ClockIcon,
   FolderIcon,
   MailIcon,
@@ -552,6 +553,8 @@ export function TaskBoard({ id, conversations, seen, section, adjustments, pendi
   const [ledgerText, setLedgerText] = useState('');
   const [ledgerBusy, setLedgerBusy] = useState(false);
   const ledgerAsked = useRef(0);
+  const [rootsOpen, setRootsOpen] = useState(false);
+  const rootsListId = useId();
 
   const applyLedger = useCallback((entries: ProjectLedgerEntry[]) => {
     ledgerAsked.current += 1;
@@ -578,6 +581,7 @@ export function TaskBoard({ id, conversations, seen, section, adjustments, pendi
   useEffect(() => {
     lastBoardJson.current = '';
     setBoard(undefined);
+    setRootsOpen(false);
     setLedgerLoaded(false);
     void load();
     void loadLedger();
@@ -1254,16 +1258,44 @@ export function TaskBoard({ id, conversations, seen, section, adjustments, pendi
             )}
             <div className="task-root muted small">
               {board.root ? (
-                <>
-                  <span className="task-root-label">{k.rootLine}</span>
-                  <span className="task-root-list">
-                    {projectRootsOf(board).map((dir, idx) => (
-                      <code key={dir} className={idx === 0 ? 'task-root-primary' : 'task-root-extra'} dir="auto">
-                        {dir}
-                      </code>
-                    ))}
-                  </span>
-                </>
+                (() => {
+                  const roots = projectRootsOf(board);
+                  if (roots.length === 1) {
+                    return (
+                      <>
+                        <span className="task-root-label">{k.rootLine}</span>
+                        <div className="task-root-list">
+                          <code className="task-root-chip" dir="auto">
+                            {roots[0]}
+                          </code>
+                        </div>
+                      </>
+                    );
+                  }
+                  return (
+                    <>
+                      <button
+                        type="button"
+                        className="task-root-toggle"
+                        aria-expanded={rootsOpen}
+                        aria-controls={rootsListId}
+                        onClick={() => setRootsOpen((o) => !o)}
+                      >
+                        <ChevronIcon size={13} />
+                        <span>{k.rootSummary(roots.length)}</span>
+                      </button>
+                      {rootsOpen && (
+                        <div id={rootsListId} className="task-root-list">
+                          {roots.map((dir) => (
+                            <code key={dir} className="task-root-chip" dir="auto">
+                              {dir}
+                            </code>
+                          ))}
+                        </div>
+                      )}
+                    </>
+                  );
+                })()
               ) : (
                 <>
                   {k.noRoot}{' '}

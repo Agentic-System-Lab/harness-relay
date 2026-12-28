@@ -3093,10 +3093,19 @@ test.describe('projects', () => {
     await form.getByRole('button', { name: 'Create project' }).click();
     await expect(page.getByRole('heading', { level: 1, name: 'Fullstack' })).toBeVisible();
 
-    // Board shows both primary and extra folder.
+    // Board collapses multi-folder list by default; clicking expands uniform chips for every folder.
     const rootLine = page.locator('.task-root');
+    const toggle = rootLine.getByRole('button', { name: 'Folders (2)' });
+    await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    await expect(rootLine.locator('.task-root-chip')).toHaveCount(0);
+    await toggle.click();
+    await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    await expect(rootLine.locator('.task-root-chip')).toHaveCount(2);
     await expect(rootLine).toContainText(realPrimary);
     await expect(rootLine).toContainText(realA);
+    await toggle.click();
+    await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    await expect(rootLine.locator('.task-root-chip')).toHaveCount(0);
 
     // Board Files switches between both folders and labels each folder distinctly.
     await page.getByRole('button', { name: 'Files of “Fullstack”' }).click();
@@ -3143,7 +3152,10 @@ test.describe('projects', () => {
     await settingsDrawer.getByRole('button', { name: 'Save', exact: true }).click();
     await expect(settingsDrawer).toHaveCount(0);
 
-    // Board and existing task both reflect [realPrimary, realB].
+    // Board and existing task both reflect [realPrimary, realB]; expand toggle to inspect uniform chips.
+    await expect(rootLine.getByRole('button', { name: 'Folders (2)' })).toHaveAttribute('aria-expanded', 'false');
+    await rootLine.getByRole('button', { name: 'Folders (2)' }).click();
+    await expect(rootLine.locator('.task-root-chip')).toHaveCount(2);
     await expect(rootLine).toContainText(realPrimary);
     await expect(rootLine).toContainText(realB);
     await expect(rootLine).not.toContainText(realA);
@@ -3151,10 +3163,14 @@ test.describe('projects', () => {
     expect(syncedConv.settings.cwd).toBe(realPrimary);
     expect(syncedConv.settings.extraCwds).toEqual([realB]);
 
-    // Verify responsive containment across desktop, tablet, and narrow phones in both languages.
+    // Verify responsive containment across desktop, tablet, and narrow phones in both languages (collapsed & expanded).
     for (const lang of ['en', 'zh-TW'] as const) {
       await page.evaluate((l) => localStorage.setItem('relay:lang', l), lang);
       await page.reload();
+      const langToggle = page.locator('.task-root .task-root-toggle');
+      await expect(langToggle).toHaveAttribute('aria-expanded', 'false');
+      await langToggle.click();
+      await expect(page.locator('.task-root .task-root-chip')).toHaveCount(2);
       await expect(page.locator('.task-root')).toContainText(realB);
       for (const width of [1280, 768, 390, 320]) {
         await page.setViewportSize({ width, height: 844 });
@@ -3162,7 +3178,7 @@ test.describe('projects', () => {
           const vw = window.innerWidth;
           const bad: string[] = [];
           if (document.documentElement.scrollWidth > vw + 1) bad.push(`doc=${document.documentElement.scrollWidth}/${vw}`);
-          for (const sel of ['.task-page', '.task-root', '.task-root-list']) {
+          for (const sel of ['.task-page', '.task-root', '.task-root-list', '.task-root-chip']) {
             for (const el of document.querySelectorAll<HTMLElement>(sel)) {
               const r = el.getBoundingClientRect();
               if (r.left < -1 || r.right > vw + 1) bad.push(`${sel} right=${Math.round(r.right)}/${vw}`);
