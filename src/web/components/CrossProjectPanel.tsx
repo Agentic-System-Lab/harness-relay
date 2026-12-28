@@ -11,9 +11,8 @@ import {
 } from '../../shared/types';
 import { api } from '../api';
 import { useI18n } from '../i18n';
-import { relativeTime } from '../util';
+import { CrossProjectRelayList } from './CrossProjectRelayList';
 import { ArrowUpRightIcon, PlusIcon, TrashIcon } from './icons';
-import { LogoSpinner } from './Logo';
 import '../crossProject.css';
 
 interface Props {
@@ -341,122 +340,19 @@ export function CrossProjectPanel({ groupId, groups, linkedProjects, relays, onR
             </div>
           </form>
 
-          {relays.length === 0 ? (
-            <p className="muted small" style={{ margin: 0 }}>
-              {c.relayEmpty}
-            </p>
-          ) : (
-            <ul className="xp-relays-list">
-              {[...relays].reverse().map((r) => {
-                const statusClass =
-                  r.status === 'answered' || r.status === 'delivered'
-                    ? 'xp-badge-ok'
-                    : r.status === 'failed'
-                      ? 'xp-badge-danger'
-                      : r.status === 'pending_send' || r.status === 'handed_back' || r.status === 'proposed'
-                        ? 'xp-badge-warn'
-                        : '';
-                return (
-                  <li key={r.id} className={`xp-relay-item xp-relay-item-${r.status}`}>
-                    <div className="xp-relay-head">
-                      <span className="xp-relay-route">
-                        {r.fromGroupName} → {r.toGroupName}
-                        {r.sourceThreadTitle ? ` · ${r.sourceThreadTitle}` : ''}
-                      </span>
-                      <div className="xp-badges">
-                        <span className="xp-badge">{c.intentShort[r.intent]}</span>
-                        <span className="xp-badge">{c.origins[r.origin]}</span>
-                        <span className={`xp-badge ${statusClass}`}>
-                          {r.status === 'answering' && <LogoSpinner size={12} />}
-                          {c.statuses[r.status]}
-                        </span>
-                        <span className="muted small">{relativeTime(r.updatedAt, t)}</span>
-                      </div>
-                    </div>
-
-                    <p className="xp-relay-body">{r.text}</p>
-
-                    {r.hidden ? (
-                      <p className="muted small" style={{ margin: 0 }}>
-                        {c.redactedNote(r.hidden)}
-                      </p>
-                    ) : null}
-
-                    {r.handBackReason && (
-                      <p className="muted small" style={{ margin: 0 }}>
-                        {c.handBackReasons[r.handBackReason]}
-                      </p>
-                    )}
-
-                    {r.error && (
-                      <p className="group-error small" role="alert" style={{ margin: 0 }}>
-                        {r.error}
-                      </p>
-                    )}
-
-                    {r.replyText && (
-                      <div className="xp-relay-reply">
-                        <span className="muted small">{c.leadReplyLabel(r.toGroupName)}</span>
-                        <p className="xp-relay-reply-text">{r.replyText}</p>
-                      </div>
-                    )}
-
-                    <div className="xp-relay-actions">
-                      {(r.status === 'pending_send' || r.status === 'handed_back') && (
-                        <button
-                          type="button"
-                          className="primary small-button"
-                          disabled={busy}
-                          onClick={() => void run(() => api.approveProjectRelay(groupId, r.id))}
-                        >
-                          {c.approveAndSend}
-                        </button>
-                      )}
-                      {r.status === 'failed' && (
-                        <button
-                          type="button"
-                          className="primary small-button"
-                          disabled={busy}
-                          onClick={() => void run(() => api.retryProjectRelay(groupId, r.id))}
-                        >
-                          {c.retry}
-                        </button>
-                      )}
-                      {r.status === 'proposed' && (
-                        <a className="ghost small-button" href={`#/task/${encodeURIComponent(r.toGroupId)}/adjustments`}>
-                          {c.viewTargetAdjustments}
-                        </a>
-                      )}
-                      {r.status === 'answered' && r.fromGroupId === groupId && (
-                        <button
-                          type="button"
-                          className="ghost small-button"
-                          disabled={busy}
-                          onClick={() => {
-                            setRelayTargetId(r.toGroupId);
-                            setRelayIntent('question');
-                            setRelayThreadId(r.threadId);
-                          }}
-                        >
-                          {c.relayFollowUp}
-                        </button>
-                      )}
-                      {(r.status === 'pending_send' || r.status === 'handed_back' || r.status === 'failed') && (
-                        <button
-                          type="button"
-                          className="ghost small-button"
-                          disabled={busy}
-                          onClick={() => void run(() => api.dismissProjectRelay(groupId, r.id))}
-                        >
-                          {c.dismiss}
-                        </button>
-                      )}
-                    </div>
-                  </li>
-                );
-              })}
-            </ul>
-          )}
+          <CrossProjectRelayList
+            relays={relays}
+            busy={busy}
+            currentGroupId={groupId}
+            onApprove={(r) => void run(() => api.approveProjectRelay(groupId, r.id))}
+            onRetry={(r) => void run(() => api.retryProjectRelay(groupId, r.id))}
+            onDismiss={(r) => void run(() => api.dismissProjectRelay(groupId, r.id))}
+            onFollowUp={(r) => {
+              setRelayTargetId(r.toGroupId);
+              setRelayIntent('question');
+              setRelayThreadId(r.threadId);
+            }}
+          />
         </div>
       )}
     </section>

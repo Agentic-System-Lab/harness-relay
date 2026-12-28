@@ -2600,3 +2600,69 @@ def cross_project_adjustment_relay_auto_applies(intent: CrossProjectIntent) -> B
       True{}
     case XpNotice{}:
       True{}
+
+# --- Global Cross-Project Map interactive canvas, zoom/density, and fullscreen invariants ------
+
+type XpMapDetailsMode is Data:
+  XpDetailsHidden{}
+  XpDetailsSideBySide{}
+  XpDetailsModalSheet{}
+
+type XpMapEscapeAction is Data:
+  XpEscCloseDetails{}
+  XpEscCloseFullscreen{}
+
+# Mirrors `xpMapUsesGraphCanvas()` in `src/web/projectsMap.ts`:
+# Wide viewports always render the interactive horizontal SVG graph canvas; narrow phones use
+# stacked layer cards inline and switch to the zoomable/pannable SVG graph canvas in fullscreen.
+def xp_map_uses_graph_canvas(expanded: Bool, narrow: Bool) -> Bool:
+  match expanded narrow:
+    case True{} _:
+      True{}
+    case False{} False{}:
+      True{}
+    case False{} True{}:
+      False{}
+
+# Mirrors `xpMapEffectiveCompact()` in `src/web/projectsMap.ts`:
+# Semantic zoom (zoomed out <= 68%) always forces compact cards regardless of density toggle.
+def xp_map_effective_compact(compact_choice: Bool, semantic_zoom: Bool) -> Bool:
+  match semantic_zoom:
+    case True{}:
+      True{}
+    case False{}:
+      compact_choice
+
+# Mirrors `xpMapFullscreenDetailsMode()` in `src/web/projectsMap.ts`:
+# Inline mode never pops a modal overlay (selection filters the lists below); fullscreen opens a
+# non-blocking side-by-side pane on wide viewports and a modal bottom sheet on narrow viewports.
+def xp_map_fullscreen_details_mode(expanded: Bool, narrow: Bool, has_selected: Bool) -> XpMapDetailsMode:
+  match expanded narrow has_selected:
+    case False{} _ _:
+      XpDetailsHidden{}
+    case True{} _ False{}:
+      XpDetailsHidden{}
+    case True{} False{} True{}:
+      XpDetailsSideBySide{}
+    case True{} True{} True{}:
+      XpDetailsModalSheet{}
+
+# Mirrors `xpMapFullscreenEscapeAction()` in `src/web/projectsMap.ts`:
+# Wide fullscreen with details open closes details first; otherwise Escape closes fullscreen.
+def xp_map_fullscreen_escape(narrow: Bool, has_selected: Bool) -> XpMapEscapeAction:
+  match narrow has_selected:
+    case False{} True{}:
+      XpEscCloseDetails{}
+    case _ _:
+      XpEscCloseFullscreen{}
+
+# Mirrors `askRelayDispatches()` in `src/shared/projectAsk.ts`:
+# A suggested cross-project relay inside Ask-the-Project NEVER sends automatically; it dispatches
+# only when the user explicitly clicks the action button, the target project is still linked,
+# and the message is non-empty.
+def ask_relay_dispatches(user_confirmed: Bool, target_linked: Bool, has_message: Bool) -> Bool:
+  match user_confirmed target_linked has_message:
+    case True{} True{} True{}:
+      True{}
+    case _ _ _:
+      False{}

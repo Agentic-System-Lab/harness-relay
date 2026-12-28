@@ -52,12 +52,40 @@ test.describe('Cross-project links, shared ledger, Lead-to-Lead relays, and glob
       timeout: TURN_MS,
     });
 
+    // Verify bounded scrollable relay log + search/filter/sort controls on the Project Board.
+    await expect(xpSection.locator('.xp-relays-scroll')).toBeVisible();
+    await xpSection.locator('.xp-relays-search').fill('v2/token');
+    await expect(xpSection.locator('.xp-relay-item')).toHaveCount(1);
+    await xpSection.locator('.xp-relays-search').fill('nomatch-xyz');
+    await expect(xpSection.locator('.xp-relays-empty-filtered')).toBeVisible();
+    await xpSection.locator('.xp-relays-empty-filtered button').click();
+    await expect(xpSection.locator('.xp-relay-item').filter({ hasText: 'Web App switched to /v2/token endpoint.' })).toBeVisible();
+
+    // Ask the Web App Lead for a cross-project change (`e2e:askrelay`), click the one-tap action button,
+    // and verify the request appears as proposed in Auth API's For me to handle even though Auth API uses `auto` review.
+    await page.locator('.task-band-actions .task-ask-lead-btn').click();
+    const askPanel = page.locator('.project-ask-side-panel');
+    await expect(askPanel).toBeVisible();
+    await askPanel.locator('textarea').fill('Please request Auth API to add scope support e2e:askrelay');
+    await askPanel.locator('.side-follow-up-send').click();
+    const sendRelayBtn = askPanel.locator('.project-ask-relays button').first();
+    await expect(sendRelayBtn).toBeVisible({ timeout: TURN_MS });
+    await sendRelayBtn.click();
+    await expect(sendRelayBtn).toBeDisabled({ timeout: TURN_MS });
+    await askPanel.getByRole('button', { name: 'Close' }).click();
+
     // Open the global Cross-project map via the sidebar / section link.
     await xpSection.getByRole('link', { name: 'Cross-project map' }).click();
     await expect(page).toHaveURL(/#\/projects\/map$/);
     await expect(page.locator('.xp-map-node').filter({ hasText: 'Auth API' })).toBeVisible();
     await expect(page.locator('.xp-map-node').filter({ hasText: 'Web App' })).toBeVisible();
     await expect(page.locator('.xp-relay-item').filter({ hasText: 'Web App switched to /v2/token endpoint.' })).toBeVisible();
+
+    // Verify the relay timeline search, intent filter, sort, and bounded scroll work on the Global Map too.
+    await expect(page.locator('.xp-map-page .xp-relays-scroll')).toBeVisible();
+    await page.locator('.xp-map-page .xp-relays-pills button').filter({ hasText: 'Notice' }).click();
+    await expect(page.locator('.xp-map-page .xp-relay-item').filter({ hasText: 'Web App switched to /v2/token endpoint.' })).toBeVisible();
+    await page.locator('.xp-map-page .xp-relays-meta button').click();
 
     // Send a manual notice directly from the Global Cross-Project Map composer.
     const mapComposer = page.locator('.xp-map-page .xp-relay-composer');
@@ -69,8 +97,55 @@ test.describe('Cross-project links, shared ledger, Lead-to-Lead relays, and glob
       timeout: TURN_MS,
     });
 
-    // Toggle Linked filter on the map and verify both linked projects stay visible.
+    // Toggle Linked filter on the map and verify both linked projects and the SVG relationship edge stay visible.
     await page.locator('.xp-map-header .segmented button').nth(1).click();
+    await expect(page.locator('.xp-map-node')).toHaveCount(2);
+    await expect(page.locator('.xp-map-edges .xp-map-edge')).toHaveCount(1);
+
+    // Exercise Zoom In (verifying stage width stays bounded with no ResizeObserver feedback loop),
+    // Reset 100%, Zoom Out, Fit to View, and Compact/Detailed density controls on desktop.
+    const zoomPct = page.locator('.xp-map-zoom-pct');
+    await expect(zoomPct).toHaveText('100%');
+    const baseStageW = await page.locator('.xp-map-stage').evaluate((el) => el.getBoundingClientRect().width);
+    await page.getByRole('button', { name: 'Zoom in' }).click();
+    await expect(zoomPct).toHaveText('115%');
+    await page.waitForTimeout(150);
+    const zoomedStageW = await page.locator('.xp-map-stage').evaluate((el) => el.getBoundingClientRect().width);
+    expect(zoomedStageW).toBeLessThan(baseStageW * 1.4);
+    await zoomPct.click();
+    await expect(zoomPct).toHaveText('100%');
+    await page.getByRole('button', { name: 'Zoom out' }).click();
+    await expect(zoomPct).toHaveText('85%');
+    await page.getByRole('button', { name: 'Fit' }).click();
+    await page.locator('.xp-map-density button').first().click();
+    await expect(page.locator('.xp-map-canvas')).toHaveClass(/compact/);
+    await page.locator('.xp-map-density button').nth(1).click();
+
+    // Open Fullscreen overlay on desktop, select Web App to open the side-by-side details pane, then close via Esc twice
+    // and verify focus returns cleanly.
+    await page.getByRole('button', { name: 'Fullscreen' }).click();
+    const fsDialog = page.locator('.xp-map-fullscreen');
+    await expect(fsDialog).toBeVisible();
+    await expect(fsDialog.locator('.xp-map-edges .xp-map-edge')).toHaveCount(1);
+    await fsDialog.locator('.xp-map-node').filter({ hasText: 'Web App' }).click();
+    await expect(fsDialog.locator('.xp-map-fs-aside')).toBeVisible();
+    await expect(fsDialog.locator('.xp-map-fs-aside')).toContainText('Auth API');
+    await page.keyboard.press('Escape');
+    await expect(fsDialog.locator('.xp-map-fs-aside')).toHaveCount(0);
+    await expect(fsDialog).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(fsDialog).toHaveCount(0);
+
+    // Pressing Enter on the nested "Open board" link inside a map node navigates to the project board.
+    await page.locator('.xp-map-node').filter({ hasText: 'Auth API' }).getByRole('link', { name: 'Open board' }).focus();
+    await page.keyboard.press('Enter');
+    await expect(page).toHaveURL(new RegExp(`#/task/${apiProject.id}$`));
+    // Auth API (auto review) received the Ask-Lead cross-project request as a pending proposed adjustment in For me to handle!
+    await expect(page.getByRole('heading', { name: /For me to handle/ })).toBeVisible({ timeout: TURN_MS });
+    await expect(page.getByRole('button', { name: 'Review suggestions' })).toBeVisible({ timeout: TURN_MS });
+
+    // Return to Cross-project map for responsive checks.
+    await page.goto(`${relay.base}/#/projects/map`);
     await expect(page.locator('.xp-map-node')).toHaveCount(2);
 
     // Check responsive zero horizontal overflow across desktop, tablet (820px), mobile (390px), and mini-mobile (320px).
@@ -84,6 +159,28 @@ test.describe('Cross-project links, shared ledger, Lead-to-Lead relays, and glob
       const mapOverflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
       expect(mapOverflow, `map horizontal overflow at ${vp.width}px`).toBeLessThanOrEqual(0);
     }
+
+    // On narrow mobile (390px and 320px), inline stacked cards never clip horizontally inside .xp-map-scroll,
+    // and Fullscreen switches to the interactive SVG graph + bottom sheet.
+    await page.setViewportSize({ width: 320, height: 680 });
+    const scroll320Overflow = await page.evaluate(() => {
+      const el = document.querySelector('.xp-map-scroll');
+      return el ? el.scrollWidth - el.clientWidth : 0;
+    });
+    expect(scroll320Overflow, 'stacked mobile card overflow at 320px').toBeLessThanOrEqual(0);
+    await page.setViewportSize({ width: 390, height: 844 });
+    await expect(page.locator('.xp-map-node-relations').first()).toBeVisible();
+    await page.locator('.xp-map-expand-btn').click();
+    await expect(page.locator('.xp-map-fullscreen')).toBeVisible();
+    await expect(page.locator('.xp-map-fullscreen .xp-map-edges .xp-map-edge')).toHaveCount(1);
+    await page.locator('.xp-map-fullscreen .xp-map-node').filter({ hasText: 'Web App' }).click();
+    await expect(page.locator('.xp-map-sheet')).toBeVisible();
+    const fsMobileOverflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+    expect(fsMobileOverflow, 'fullscreen mobile overflow at 390px').toBeLessThanOrEqual(0);
+    await page.keyboard.press('Escape');
+    await expect(page.locator('.xp-map-sheet')).toHaveCount(0);
+    await page.keyboard.press('Escape');
+    await expect(page.locator('.xp-map-fullscreen')).toHaveCount(0);
 
     // At 820px tablet width, the map heading must clear the floating sidebar menu button.
     await page.setViewportSize({ width: 820, height: 1024 });

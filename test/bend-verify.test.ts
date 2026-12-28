@@ -14,6 +14,14 @@ import { tmpdir } from 'node:os';
 import { basename, dirname, join, relative, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import {
+  XP_MAP_ZOOM,
+  xpMapEffectiveCompact,
+  xpMapFullscreenDetailsMode,
+  xpMapFullscreenEscapeAction,
+  xpMapUsesGraphCanvas,
+  type ProjectsMapDensity,
+} from '../src/web/projectsMap';
+import {
   canCreateProjectLink,
   crossProjectAdjustmentRelayAutoApplies,
   crossProjectLinkAllowsIntent,
@@ -44,6 +52,7 @@ import { linkPlan as viewerLinkPlan } from '../site/assets/share.js';
 import {
   applyProjectAskDelta,
   askAdjustmentStartsReview,
+  askRelayDispatches,
   askRouteWakesTask,
   canRouteAskToTask,
   compareProjectMessagesByTime,
@@ -13622,6 +13631,55 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
     }
     for (const [intent, bIntent] of intents) {
       expect(crossProjectAdjustmentRelayAutoApplies(intent)).toBe(Boolean(proj.cross_project_adjustment_relay_auto_applies!(bIntent)));
+    }
+
+    // 8. Global Cross-Project Map interactive canvas, zoom/density, fullscreen details, and Escape invariants.
+    for (const expanded of [false, true]) {
+      for (const narrow of [false, true]) {
+        expect(xpMapUsesGraphCanvas(expanded, narrow)).toBe(Boolean(proj.xp_map_uses_graph_canvas!(expanded, narrow)));
+      }
+    }
+    for (const density of ['compact', 'detailed'] as readonly ProjectsMapDensity[]) {
+      for (const zoom of [0.5, XP_MAP_ZOOM.semanticCompact, 0.75, 1.0, 1.35]) {
+        const semantic = zoom <= XP_MAP_ZOOM.semanticCompact;
+        expect(xpMapEffectiveCompact(density, zoom)).toBe(Boolean(proj.xp_map_effective_compact!(density === 'compact', semantic)));
+      }
+    }
+    const detailsTag: Record<ReturnType<typeof xpMapFullscreenDetailsMode>, string> = {
+      hidden: 'XpDetailsHidden',
+      'side-by-side': 'XpDetailsSideBySide',
+      'modal-sheet': 'XpDetailsModalSheet',
+    };
+    for (const expanded of [false, true]) {
+      for (const narrow of [false, true]) {
+        for (const hasSelected of [false, true]) {
+          const ts = xpMapFullscreenDetailsMode(expanded, narrow, hasSelected);
+          const bend = proj.xp_map_fullscreen_details_mode!(expanded, narrow, hasSelected) as { $: string };
+          expect(detailsTag[ts]).toBe(bend.$);
+        }
+      }
+    }
+    const escTag: Record<ReturnType<typeof xpMapFullscreenEscapeAction>, string> = {
+      'close-details': 'XpEscCloseDetails',
+      'close-fullscreen': 'XpEscCloseFullscreen',
+    };
+    for (const narrow of [false, true]) {
+      for (const hasSelected of [false, true]) {
+        const ts = xpMapFullscreenEscapeAction(narrow, hasSelected);
+        const bend = proj.xp_map_fullscreen_escape!(narrow, hasSelected) as { $: string };
+        expect(escTag[ts]).toBe(bend.$);
+      }
+    }
+
+    // 9. Ask-the-Project suggested cross-project relay dispatch gate (`ask_relay_dispatches`).
+    for (const userConfirmed of [false, true]) {
+      for (const targetLinked of [false, true]) {
+        for (const hasMessage of [false, true]) {
+          expect(askRelayDispatches(userConfirmed, targetLinked, hasMessage)).toBe(
+            Boolean(proj.ask_relay_dispatches!(userConfirmed, targetLinked, hasMessage)),
+          );
+        }
+      }
     }
   });
 

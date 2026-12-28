@@ -468,6 +468,7 @@ export function TaskBoard({
   );
   const [routedAskKeys, setRoutedAskKeys] = useState<ReadonlySet<string>>(() => new Set());
   const [requestedAdjustmentKeys, setRequestedAdjustmentKeys] = useState<ReadonlySet<string>>(() => new Set());
+  const [sentRelayAskKeys, setSentRelayAskKeys] = useState<ReadonlySet<string>>(() => new Set());
   const [jumpMessage, setJumpMessage] = useState<{ id: string; seq: number } | null>(null);
   const [previewWidth, setPreviewWidth] = useState<number | undefined>(() => {
     try {
@@ -546,6 +547,7 @@ export function TaskBoard({
     quickAskBusyRef.current = false;
     setRoutedAskKeys(new Set());
     setRequestedAdjustmentKeys(new Set());
+    setSentRelayAskKeys(new Set());
     setJumpMessage(null);
     return () => {
       projectSessionRef.current += 1;
@@ -2017,6 +2019,7 @@ export function TaskBoard({
             askThreads={askOverview.threads}
             starters={askStarters}
             threads={board.threads}
+            linkedProjects={board.linkedProjects}
             adjustmentPlan={board.adjustmentPlan}
             clarificationPending={Boolean(board.clarificationPending)}
             routedKeys={routedAskKeys}
@@ -2041,6 +2044,23 @@ export function TaskBoard({
               if (res.ok) openAdjustments();
               return res;
             }}
+            sentRelayKeys={sentRelayAskKeys}
+            onMarkRelaySent={(key) =>
+              setSentRelayAskKeys((prev) => {
+                const next = new Set(prev);
+                next.add(key);
+                return next;
+              })
+            }
+            onSendRelay={(relay) =>
+              actResult(() =>
+                api.sendProjectRelay(id, {
+                  targetGroupId: relay.targetGroupId,
+                  intent: relay.intent,
+                  text: relay.message,
+                }),
+              )
+            }
             onSelectAsk={(nextId) => openAsk(nextId)}
             onCreatedAsk={(created) => openAsk(created.id, created)}
             onDeletedAsk={(deletedId) => {

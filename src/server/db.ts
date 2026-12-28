@@ -1475,6 +1475,8 @@ const MIGRATIONS: string[] = [
   CREATE INDEX IF NOT EXISTS project_relays_from ON project_relays(from_group_id, updated_at DESC);
   CREATE INDEX IF NOT EXISTS project_relays_to ON project_relays(to_group_id, updated_at DESC);
   CREATE INDEX IF NOT EXISTS project_relays_thread ON project_relays(thread_id, created_at ASC);`,
+  // 109: persisted read-only cross-project relay suggestions on Ask-the-Project lead replies.
+  `ALTER TABLE project_ask_messages ADD COLUMN suggested_relays_json TEXT;`,
 ];
 
 /**

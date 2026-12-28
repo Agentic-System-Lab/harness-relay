@@ -13258,6 +13258,66 @@ def Laws.cross_project_reference_blocks_autonomous_request(dir):
     case Proj.DirPeer{}:
       {==}
 
+def Laws.xp_map_fullscreen_always_uses_graph_canvas(narrow):
+  match narrow:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.xp_map_wide_always_uses_graph_canvas(expanded):
+  match expanded:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.xp_map_semantic_zoom_always_compact(compact_choice):
+  match compact_choice:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.xp_map_inline_never_opens_fullscreen_details(narrow, has_selected):
+  match narrow has_selected:
+    case False{} False{}:
+      {==}
+    case False{} True{}:
+      {==}
+    case True{} False{}:
+      {==}
+    case True{} True{}:
+      {==}
+
+def Laws.xp_map_narrow_fullscreen_uses_modal_sheet():
+  {==}
+
+def Laws.xp_map_wide_fullscreen_escape_closes_details_first():
+  {==}
+
+def Laws.ask_relay_never_dispatches_without_user_click(target_linked, has_message):
+  match target_linked has_message:
+    case False{} False{}:
+      {==}
+    case False{} True{}:
+      {==}
+    case True{} False{}:
+      {==}
+    case True{} True{}:
+      {==}
+
+def Laws.ask_relay_never_dispatches_to_unlinked_project(user_confirmed, has_message):
+  match user_confirmed has_message:
+    case False{} False{}:
+      {==}
+    case False{} True{}:
+      {==}
+    case True{} False{}:
+      {==}
+    case True{} True{}:
+      {==}
+
 # --- Sidebar pinning & drag-and-drop reordering -----------------------------
 
 def Laws.sidebar_repin_preserves_order():

@@ -13,9 +13,24 @@ import {
   renderLinkedProjectsBlock,
   splitRelayBlocks,
 } from '../src/shared/crossProject';
+import { askRelayDispatches } from '../src/shared/projectAsk';
 import { ledgerEntryExternallyVisible, splitLedgerBlocks } from '../src/shared/projectLedger';
-import { filterProjectsMapNodes, projectsMapLayers } from '../src/web/projectsMap';
+import {
+  countRelaysByIntent,
+  filterAndSortRelays,
+  filterProjectsMapNodes,
+  projectMapArrowPath,
+  projectMapFocusNeighborhood,
+  projectMapLines,
+  projectsMapLayers,
+  xpMapEffectiveCompact,
+  xpMapFullscreenDetailsMode,
+  xpMapFullscreenEscapeAction,
+  xpMapUsesGraphCanvas,
+  type ProjectMapBox,
+} from '../src/web/projectsMap';
 import { adjustmentTarget, canAutoApplyAdjustmentItem, decideAdjustments, type AdjustmentBoard } from '../src/server/projectAdjustments';
+import { decideProjectAsk, projectAskContext } from '../src/server/projectAsk';
 import { buildCrossProjectAnswerPrompt, decideCrossProjectAnswer } from '../src/server/crossProject';
 import { createApp } from '../src/server/app';
 import { openDatabase } from '../src/server/db';
@@ -272,6 +287,244 @@ describe('cross-project pure rules and parsers', () => {
         .map((n) => n.id)
         .sort(),
     ).toEqual(['app', 'sdk']);
+  });
+
+  it('routes cross-project map SVG edges across columns, vertically for same-column peers, and around intermediate obstacles', () => {
+    const boxes = new Map<string, ProjectMapBox>([
+      ['design', { left: 32, top: 28, right: 292, bottom: 188 }],
+      ['auth', { left: 32, top: 222, right: 292, bottom: 382 }],
+      ['billing', { left: 364, top: 28, right: 624, bottom: 188 }],
+      ['mobile', { left: 696, top: 28, right: 956, bottom: 188 }],
+      ['web', { left: 696, top: 222, right: 956, bottom: 382 }],
+    ]);
+    const links = [
+      { id: 'l_dep', fromGroupId: 'billing', toGroupId: 'auth', relation: 'depends-on' as const, createdAt: 1, updatedAt: 1 },
+      { id: 'l_ref', fromGroupId: 'billing', toGroupId: 'design', relation: 'reference' as const, createdAt: 1, updatedAt: 1 },
+      { id: 'l_span', fromGroupId: 'web', toGroupId: 'design', relation: 'depends-on' as const, createdAt: 1, updatedAt: 1 },
+      { id: 'l_peer', fromGroupId: 'web', toGroupId: 'mobile', relation: 'peer' as const, createdAt: 1, updatedAt: 1 },
+    ];
+    const lines = projectMapLines(boxes, links);
+    expect(lines).toHaveLength(4);
+
+    // Adjacent depends-on: upstream auth -> downstream billing (1 arrow pointing right into billing)
+    const dep = lines.find((l) => l.id === 'l_dep')!;
+    expect(dep.arrows).toHaveLength(1);
+    expect(dep.arrows[0]!.dx).toBe(1);
+    expect(dep.arrows[0]!.x).toBe(364);
+    expect(projectMapArrowPath(dep.arrows[0]!)).toMatch(/^M364 /);
+
+    // Same-column adjacent peer: mobile <-> web (2 vertical arrows, up & down)
+    const peer = lines.find((l) => l.id === 'l_peer')!;
+    expect(peer.arrows).toHaveLength(2);
+    expect(peer.arrows.map((a) => a.dy).sort()).toEqual([-1, 1]);
+
+    // Long-span design -> web bypasses billing cleanly (labelY outside billing's vertical box 28..188)
+    const span = lines.find((l) => l.id === 'l_span')!;
+    expect(span.d).toContain(' L');
+    expect(span.labelY > 188 || span.labelY < 28).toBe(true);
+
+    // Focus neighborhood includes directly connected nodes and links only
+    const focus = projectMapFocusNeighborhood('mobile', links)!;
+    expect([...focus.nodes].sort()).toEqual(['mobile', 'web']);
+    expect([...focus.links]).toEqual(['l_peer']);
+    expect(projectMapFocusNeighborhood(undefined, links)).toBeUndefined();
+
+    // Edge cases: empty/1-node maps, self-links ignored, RTL edges, same-column non-adjacent arcs
+    expect(projectMapLines(new Map(), links)).toEqual([]);
+    expect(
+      projectMapLines(new Map([['solo', { left: 20, top: 20, right: 260, bottom: 160 }]]), [
+        { id: 'self', fromGroupId: 'solo', toGroupId: 'solo', relation: 'peer', createdAt: 1, updatedAt: 1 },
+      ]),
+    ).toEqual([]);
+    const stacked3 = new Map<string, ProjectMapBox>([
+      ['a', { left: 28, top: 34, right: 272, bottom: 154 }],
+      ['b', { left: 28, top: 188, right: 272, bottom: 308 }],
+      ['c', { left: 28, top: 342, right: 272, bottom: 462 }],
+      ['right', { left: 340, top: 188, right: 584, bottom: 308 }],
+    ]);
+    const extraLines = projectMapLines(stacked3, [
+      { id: 'arc1', fromGroupId: 'c', toGroupId: 'a', relation: 'peer', createdAt: 1, updatedAt: 1 },
+      { id: 'rtl1', fromGroupId: 'b', toGroupId: 'right', relation: 'reference', createdAt: 2, updatedAt: 2 },
+    ]);
+    const arc = extraLines.find((l) => l.id === 'arc1')!;
+    expect(arc.arrows).toHaveLength(2);
+    expect(arc.labelX).toBeGreaterThan(272);
+    const rtl = extraLines.find((l) => l.id === 'rtl1')!;
+    expect(rtl.arrows).toHaveLength(1);
+    expect(rtl.arrows[0]!.dx).toBe(-1);
+
+    // Graph canvas mode, semantic zoom compaction, fullscreen details pane, and Escape behavior
+    expect(xpMapUsesGraphCanvas(false, false)).toBe(true);
+    expect(xpMapUsesGraphCanvas(false, true)).toBe(false);
+    expect(xpMapUsesGraphCanvas(true, true)).toBe(true);
+    expect(xpMapEffectiveCompact('detailed', 1)).toBe(false);
+    expect(xpMapEffectiveCompact('detailed', 0.68)).toBe(true);
+    expect(xpMapEffectiveCompact('compact', 1.2)).toBe(true);
+    expect(xpMapFullscreenDetailsMode(false, false, true)).toBe('hidden');
+    expect(xpMapFullscreenDetailsMode(true, false, true)).toBe('side-by-side');
+    expect(xpMapFullscreenDetailsMode(true, true, true)).toBe('modal-sheet');
+    expect(xpMapFullscreenEscapeAction(false, true)).toBe('close-details');
+    expect(xpMapFullscreenEscapeAction(false, false)).toBe('close-fullscreen');
+    expect(xpMapFullscreenEscapeAction(true, true)).toBe('close-fullscreen');
+  });
+
+  it('filters, searches, and sorts cross-project relay timelines cleanly', () => {
+    const base = {
+      threadId: 't1',
+      fromGroupId: 'p1',
+      fromGroupName: 'Web Console',
+      toGroupId: 'p2',
+      toGroupName: 'Auth API',
+      origin: 'user' as const,
+      fromPermission: 'edit' as const,
+      hop: 0,
+      chain: ['p1'],
+    };
+    const relays = [
+      {
+        ...base,
+        id: 'r1',
+        intent: 'question' as const,
+        status: 'answered' as const,
+        text: 'kid format?',
+        replyText: 'key-YYYYMM',
+        createdAt: 100,
+        updatedAt: 100,
+      },
+      {
+        ...base,
+        id: 'r2',
+        intent: 'request' as const,
+        status: 'proposed' as const,
+        text: 'Add timezone param',
+        createdAt: 200,
+        updatedAt: 200,
+      },
+      {
+        ...base,
+        id: 'r3',
+        intent: 'notice' as const,
+        status: 'delivered' as const,
+        text: 'Switched to v2',
+        createdAt: 300,
+        updatedAt: 300,
+      },
+      {
+        ...base,
+        id: 'r4',
+        intent: 'question' as const,
+        status: 'failed' as const,
+        text: 'Table shift select',
+        error: 'timeout',
+        createdAt: 150,
+        updatedAt: 150,
+      },
+    ];
+    expect(countRelaysByIntent(relays)).toEqual({ all: 4, question: 2, notice: 1, request: 1 });
+    expect(filterAndSortRelays(relays, { query: '', intent: 'all', status: 'all', sort: 'newest' }).map((r) => r.id)).toEqual([
+      'r3',
+      'r2',
+      'r4',
+      'r1',
+    ]);
+    expect(filterAndSortRelays(relays, { query: '', intent: 'all', status: 'all', sort: 'oldest' }).map((r) => r.id)).toEqual([
+      'r1',
+      'r4',
+      'r2',
+      'r3',
+    ]);
+    expect(filterAndSortRelays(relays, { query: '', intent: 'all', status: 'all', sort: 'actionable-first' }).map((r) => r.id)).toEqual([
+      'r2',
+      'r4',
+      'r3',
+      'r1',
+    ]);
+    expect(filterAndSortRelays(relays, { query: '', intent: 'question', status: 'actionable', sort: 'newest' }).map((r) => r.id)).toEqual([
+      'r4',
+    ]);
+    expect(
+      filterAndSortRelays(relays, { query: 'key-yyyymm', intent: 'all', status: 'completed', sort: 'newest' }).map((r) => r.id),
+    ).toEqual(['r1']);
+    expect(filterAndSortRelays(relays, { query: '失敗', intent: 'all', status: 'all', sort: 'newest' }).map((r) => r.id)).toEqual(['r4']);
+  });
+
+  it('validates, deduplicates, and redacts suggestedRelays in Ask-the-Project replies', () => {
+    const linked = [
+      {
+        link: {
+          id: 'l1',
+          fromGroupId: 'web',
+          toGroupId: 'billing',
+          relation: 'depends-on' as const,
+          note: 'Invoices API',
+          createdAt: 1,
+          updatedAt: 1,
+        },
+        projectId: 'billing',
+        name: 'Core Billing',
+        goal: 'Ship billing APIs',
+        direction: 'outgoing' as const,
+        sharedLedger: [
+          {
+            id: 'e1',
+            groupId: 'billing',
+            category: 'decision' as const,
+            text: 'Amounts in cents',
+            state: 'active' as const,
+            shared: true,
+            author: { kind: 'user' as const },
+            createdAt: 1,
+            updatedAt: 1,
+          },
+        ],
+        pendingRelayCount: 0,
+      },
+    ];
+    const ctx = projectAskContext({
+      groupId: 'web',
+      name: 'Web Console',
+      goal: 'Ship dashboard',
+      since: 1,
+      threads: [],
+      cards: [],
+      messages: [],
+      linkedProjects: linked,
+    });
+    expect(ctx.linkedProjects).toHaveLength(1);
+    expect(ctx.linkedProjects![0]!.projectId).toBe('billing');
+
+    const reply = decideProjectAsk(
+      {
+        answer: 'You can ask Core Billing to add timezone support.',
+        suggestedTasks: [],
+        suggestedAdjustment: null,
+        suggestedRelays: [
+          { targetGroupId: 'unlinked-project', intent: 'request', reason: 'Should drop', message: 'Nope' },
+          {
+            targetGroupId: 'billing',
+            intent: 'request',
+            reason: 'Needs API param',
+            message: 'Add timezone using sk-1234567890abcdefghijklmnop',
+          },
+          { targetGroupId: 'billing', intent: 'request', reason: 'Duplicate', message: 'Duplicate should drop' },
+          { targetGroupId: 'billing', intent: 'question', reason: 'Empty msg', message: '   ' },
+        ],
+      },
+      [],
+      'Can we request timezone support?',
+      ['superSecretToken99'],
+      [],
+      linked,
+    );
+    expect(reply.suggestedRelays).toHaveLength(1);
+    expect(reply.suggestedRelays![0]!.targetGroupId).toBe('billing');
+    expect(reply.suggestedRelays![0]!.targetGroupName).toBe('Core Billing');
+    expect(reply.suggestedRelays![0]!.intent).toBe('request');
+    expect(reply.suggestedRelays![0]!.message).not.toContain('sk-1234567890');
+    expect(askRelayDispatches(false, true, true)).toBe(false);
+    expect(askRelayDispatches(true, false, true)).toBe(false);
+    expect(askRelayDispatches(true, true, false)).toBe(false);
+    expect(askRelayDispatches(true, true, true)).toBe(true);
   });
 
   it('redacts secrets in cross-project Lead answers and builds bounded prompts', () => {

@@ -6483,6 +6483,7 @@ export const PROJECT_ASK_LIMITS = {
   followUpChars: 4000,
   adjustmentRequestChars: 2000,
   maxSuggestedTasks: 3,
+  maxSuggestedRelays: 3,
   maxHistory: 6,
   historyAnswerChars: 2000,
 } as const;
@@ -6511,12 +6512,25 @@ export interface ProjectAskSuggestedAdjustment {
   request: string;
 }
 
+/**
+ * Optional read-only suggestion to dispatch a cross-project relay (`POST /api/groups/:id/task/relays`)
+ * to an explicitly linked project's Lead member. Never sends automatically; requires the user's explicit click.
+ */
+export interface ProjectAskSuggestedRelay {
+  targetGroupId: string;
+  targetGroupName: string;
+  intent: CrossProjectIntent;
+  reason: string;
+  message: string;
+}
+
 /** Read-only answer from the lead member for a question about the whole project. */
 export interface ProjectAskReply {
   question: string;
   answer: string;
   suggestedTasks: ProjectAskSuggestedTask[];
   suggestedAdjustment?: ProjectAskSuggestedAdjustment;
+  suggestedRelays?: ProjectAskSuggestedRelay[];
   meta?: MessageMeta;
 }
 
@@ -6577,6 +6591,7 @@ export interface ProjectAskMessage {
   notices?: string[];
   suggestedTasks?: ProjectAskSuggestedTask[];
   suggestedAdjustment?: ProjectAskSuggestedAdjustment;
+  suggestedRelays?: ProjectAskSuggestedRelay[];
   createdAt: number;
   meta?: MessageMeta;
 }

@@ -476,7 +476,12 @@ export class LeadDrafts {
   ): Promise<ProjectAskReply> {
     const excerpts = board.threads.length ? this.store.threadExcerpts(board.threads.map((th) => th.id)) : {};
     const brief = board.brief ?? this.store.projectBriefText(board.groupId);
-    const snapshot = brief && board.brief === undefined ? { ...board, brief } : board;
+    const linkedProjects = board.linkedProjects ?? this.store.linkedProjectSummaries(board.groupId);
+    const snapshot = {
+      ...board,
+      ...(brief && board.brief === undefined ? { brief } : {}),
+      ...(linkedProjects.length ? { linkedProjects } : {}),
+    };
     const ctx = projectAskContext(snapshot, excerpts, brief, knownSecretValues, opts.excludeMessageId);
     const allParts: AttachmentPart[] = [];
     const seenIds = new Set<string>();
@@ -534,7 +539,7 @@ export class LeadDrafts {
         : {}),
     });
     return this.decide(() => ({
-      ...decideProjectAsk(answer.raw, snapshot.threads, question, knownSecretValues, opts.attachments),
+      ...decideProjectAsk(answer.raw, snapshot.threads, question, knownSecretValues, opts.attachments, linkedProjects),
       meta: answer.meta,
     }));
   }

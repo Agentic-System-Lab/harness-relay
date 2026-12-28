@@ -9938,6 +9938,39 @@ law cross_project_reference_blocks_autonomous_request:
   for dir: Proj.LinkDirection
   {Proj.cross_project_link_allows_intent(Proj.RelReference{}, dir, Proj.XpRequest{}, Proj.XpLead{}) == False{} : Bool}
 
+law xp_map_fullscreen_always_uses_graph_canvas:
+  for narrow: Bool
+  {Proj.xp_map_uses_graph_canvas(True{}, narrow) == True{} : Bool}
+
+law xp_map_wide_always_uses_graph_canvas:
+  for expanded: Bool
+  {Proj.xp_map_uses_graph_canvas(expanded, False{}) == True{} : Bool}
+
+law xp_map_semantic_zoom_always_compact:
+  for compact_choice: Bool
+  {Proj.xp_map_effective_compact(compact_choice, True{}) == True{} : Bool}
+
+law xp_map_inline_never_opens_fullscreen_details:
+  for narrow: Bool
+  for has_selected: Bool
+  {Proj.xp_map_fullscreen_details_mode(False{}, narrow, has_selected) == Proj.XpDetailsHidden{} : Proj.XpMapDetailsMode}
+
+law xp_map_narrow_fullscreen_uses_modal_sheet:
+  {Proj.xp_map_fullscreen_details_mode(True{}, True{}, True{}) == Proj.XpDetailsModalSheet{} : Proj.XpMapDetailsMode}
+
+law xp_map_wide_fullscreen_escape_closes_details_first:
+  {Proj.xp_map_fullscreen_escape(False{}, True{}) == Proj.XpEscCloseDetails{} : Proj.XpMapEscapeAction}
+
+law ask_relay_never_dispatches_without_user_click:
+  for target_linked: Bool
+  for has_message: Bool
+  {Proj.ask_relay_dispatches(False{}, target_linked, has_message) == False{} : Bool}
+
+law ask_relay_never_dispatches_to_unlinked_project:
+  for user_confirmed: Bool
+  for has_message: Bool
+  {Proj.ask_relay_dispatches(user_confirmed, False{}, has_message) == False{} : Bool}
+
 # --- Sidebar pinning & drag-and-drop reordering -----------------------------
 
 law sidebar_repin_preserves_order:

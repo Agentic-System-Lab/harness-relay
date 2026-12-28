@@ -13707,6 +13707,7 @@ export class Orchestrator {
           text: reply.answer,
           suggestedTasks: reply.suggestedTasks,
           suggestedAdjustment: reply.suggestedAdjustment,
+          suggestedRelays: reply.suggestedRelays,
           meta: reply.meta,
         });
         if (!committed) return;

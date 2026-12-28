@@ -90,6 +90,7 @@ import type {
   ProjectAskMessage,
   ProjectAskMessageStatus,
   ProjectAskSuggestedAdjustment,
+  ProjectAskSuggestedRelay,
   ProjectAskSuggestedTask,
   ProjectAskSummary,
   ProjectAskThread,
@@ -7004,7 +7005,7 @@ export class Store {
     if (!row) return undefined;
     const msgs = this.db
       .prepare(
-        `SELECT id, seq, role, text, attachments_json, status, error, notices_json, suggested_tasks_json, suggested_adjustment_json, created_at, duration_ms, cost_usd, input_tokens, output_tokens
+        `SELECT id, seq, role, text, attachments_json, status, error, notices_json, suggested_tasks_json, suggested_adjustment_json, suggested_relays_json, created_at, duration_ms, cost_usd, input_tokens, output_tokens
            FROM project_ask_messages
            WHERE thread_id = ? AND group_id = ?
            ORDER BY seq ASC`,
@@ -7020,6 +7021,7 @@ export class Store {
       notices_json: string | null;
       suggested_tasks_json: string | null;
       suggested_adjustment_json: string | null;
+      suggested_relays_json: string | null;
       created_at: number;
       duration_ms: number | null;
       cost_usd: number | null;
@@ -7034,6 +7036,9 @@ export class Store {
         : undefined;
       const suggestedAdjustment = m.suggested_adjustment_json
         ? parseJson<ProjectAskSuggestedAdjustment | undefined>(m.suggested_adjustment_json, undefined)
+        : undefined;
+      const suggestedRelays = m.suggested_relays_json
+        ? parseJson<ProjectAskSuggestedRelay[] | undefined>(m.suggested_relays_json, undefined)
         : undefined;
       const hasMeta = m.duration_ms !== null || m.cost_usd !== null || m.input_tokens !== null || m.output_tokens !== null;
       const meta: MessageMeta | undefined = hasMeta
@@ -7055,6 +7060,7 @@ export class Store {
         ...(notices?.length ? { notices } : {}),
         ...(suggestedTasks?.length ? { suggestedTasks } : {}),
         ...(suggestedAdjustment?.request ? { suggestedAdjustment } : {}),
+        ...(suggestedRelays?.length ? { suggestedRelays } : {}),
         createdAt: m.created_at,
         ...(meta ? { meta } : {}),
       };
@@ -7130,6 +7136,7 @@ export class Store {
       error?: string;
       suggestedTasks?: ProjectAskSuggestedTask[];
       suggestedAdjustment?: ProjectAskSuggestedAdjustment;
+      suggestedRelays?: ProjectAskSuggestedRelay[];
       meta?: MessageMeta;
     },
     now = Date.now(),
@@ -7143,6 +7150,7 @@ export class Store {
                error = ?,
                suggested_tasks_json = ?,
                suggested_adjustment_json = ?,
+               suggested_relays_json = ?,
                duration_ms = COALESCE(?, duration_ms),
                cost_usd = COALESCE(?, cost_usd),
                input_tokens = COALESCE(?, input_tokens),
@@ -7155,6 +7163,7 @@ export class Store {
           nul(update.error),
           update.suggestedTasks?.length ? JSON.stringify(update.suggestedTasks) : null,
           update.suggestedAdjustment?.request ? JSON.stringify(update.suggestedAdjustment) : null,
+          update.suggestedRelays?.length ? JSON.stringify(update.suggestedRelays) : null,
           nul(update.meta?.durationMs),
           nul(update.meta?.costUsd),
           nul(update.meta?.inputTokens),
