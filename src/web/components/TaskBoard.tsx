@@ -1549,8 +1549,10 @@ export function TaskBoard({ id, conversations, seen, section, adjustments, pendi
                 const nextCat = filterChoices[nextIdx]!;
                 dispatchLedger({ type: 'set-search-category', category: nextCat });
                 const btn = ledgerFilterRefs.current[nextCat];
-                btn?.focus();
-                btn?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+                if (btn) {
+                  btn.focus();
+                  scrollInContainer(btn, { block: 'nearest', inline: 'nearest', container: btn.parentElement });
+                }
               };
               return (
                 <>
