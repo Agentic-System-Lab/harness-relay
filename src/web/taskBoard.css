@@ -280,7 +280,7 @@ a.group-board {
   justify-content: flex-start;
   align-items: center;
   flex-wrap: nowrap;
-  gap: 6px;
+  gap: 2px;
 }
 
 .page-title-row.task-title-row h1 {
@@ -290,6 +290,10 @@ a.group-board {
 
 .task-pin {
   flex: none;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  margin-left: -4px;
   color: var(--muted);
 }
 
@@ -301,6 +305,8 @@ a.group-board {
   .task-pin {
     min-width: 44px;
     min-height: 44px;
+    margin-left: -14px;
+    margin-right: -12px;
   }
 }
 
