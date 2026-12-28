@@ -18,7 +18,7 @@ import {
   writeSync,
   type Dirent,
 } from 'node:fs';
-import { dirname, join, resolve, sep } from 'node:path';
+import { basename, dirname, join, resolve, sep } from 'node:path';
 import { onWindowsDrive, wslDrives } from './executable';
 import { HttpError } from './errors';
 import { t } from './i18n';
@@ -93,6 +93,97 @@ const SKIPPED_DIRS = new Set(DEFAULT_EXCLUDES.filter((e) => e.endsWith('/')).map
 
 /** `path` is `dir` or inside it. */
 const within = (path: string, dir: string) => path === dir || path.startsWith(dir.endsWith(sep) ? dir : dir + sep);
+
+/**
+ * Short display labels for a project's folders: basename when unique, disambiguated with parent segments
+ * when two folders share a basename (falling back to the full path).
+ */
+export function projectRootLabels(roots: readonly string[]): Map<string, string> {
+  const labels = new Map<string, string>();
+  if (roots.length <= 1) {
+    for (const r of roots) labels.set(r, basename(r) || r);
+    return labels;
+  }
+  const parts = roots.map((r) => ({
+    root: r,
+    segs: resolve(r)
+      .split(/[\\/]+/)
+      .filter(Boolean),
+  }));
+  for (const item of parts) {
+    let depth = 1;
+    let label = item.segs.slice(-depth).join('/') || item.root;
+    while (
+      depth < item.segs.length &&
+      parts.some((other) => other.root !== item.root && (other.segs.slice(-depth).join('/') || other.root) === label)
+    ) {
+      depth++;
+      label = item.segs.slice(-depth).join('/') || item.root;
+    }
+    labels.set(item.root, label);
+  }
+  return labels;
+}
+
+/**
+ * Returns the first overlapping pair `[a, b]` when any two folders in `dirs` are equal or one lies inside
+ * the other (resolving symlinks when present and folding case on macOS/Windows), or `undefined` when disjoint.
+ */
+export function projectFolderNesting(dirs: readonly string[]): [string, string] | undefined {
+  const norm = dirs.map((d) => {
+    try {
+      return foldCase(realpathSync(d));
+    } catch {
+      return foldCase(resolve(d));
+    }
+  });
+  for (let i = 0; i < norm.length; i++) {
+    for (let j = i + 1; j < norm.length; j++) {
+      if (within(norm[i]!, norm[j]!) || within(norm[j]!, norm[i]!)) return [dirs[i]!, dirs[j]!];
+    }
+  }
+  return undefined;
+}
+
+/**
+ * Whether `PATCH /api/conversations/:id` may save `nextCwds` on a chat (`can_change_project_cwd` in `bend/projects.bend`):
+ * a chat working in its project's folders may keep the exact same folder list while editing other settings,
+ * but may never change `cwd` or add/remove/reorder `extraCwds` on its own.
+ */
+export function canChangeProjectCwd(inProjectFolder: boolean, currentCwds: readonly string[], nextCwds: readonly string[]): boolean {
+  if (!inProjectFolder) return true;
+  if (currentCwds[0] !== nextCwds[0]) return false;
+  if (currentCwds.length !== nextCwds.length) return false;
+  return currentCwds.slice(1).every((d, i) => d === nextCwds[i + 1]);
+}
+
+/**
+ * Whether `PUT /api/groups/:id/task` may update a project's `extraRoots` (`can_update_project_extra_roots` in `bend/projects.bend`):
+ * requires an active project with a primary folder, no busy/running/sharing project threads, and explicit user
+ * confirmation whenever removing an extra folder would discard unshared worktree changes.
+ */
+export function canUpdateProjectExtraRoots(o: {
+  hasRoot: boolean;
+  isProject: boolean;
+  anyThreadBusy: boolean;
+  anyUnsharedRemoved: boolean;
+  userConfirmedRemove: boolean;
+}): boolean {
+  return o.hasRoot && o.isProject && !o.anyThreadBusy && (!o.anyUnsharedRemoved || o.userConfirmedRemove);
+}
+
+/**
+ * Whether a candidate extra project folder satisfies all admission invariants (`project_extra_root_valid` in `bend/projects.bend`):
+ * within `MAX_CWDS`, not a duplicate, not nested with another project folder, and allowed for edit access.
+ */
+export function projectExtraRootValid(o: {
+  withinLimit: boolean;
+  notDuplicate: boolean;
+  notNested: boolean;
+  editAllowed: boolean;
+}): boolean {
+  return o.withinLimit && o.notDuplicate && o.notNested && o.editAllowed;
+}
 
 /**
  * The files of a chat's old folder, copied into its new one when it moves into a project: what git does not
@@ -322,13 +413,14 @@ export function hasProjectRootFiles(root: string): boolean {
 }
 
 /**
- * What a read-only lead run inspecting a project's folder may not read (below full access on macOS and Linux):
- * every conversation's worktree (`worktreesDir`, when it exists), the project's git folders (`projectGitPaths`),
- * and the project folder's secret files (`secretScan()`, covered within the same `PROTECTED_PATHS.secrets` budget).
+ * What a read-only lead run inspecting a project's folder(s) may not read (below full access on macOS and Linux):
+ * every conversation's worktree (`worktreesDir`, when it exists), every project folder's git folders (`projectGitPaths`),
+ * and every project folder's secret files (`secretScan()`, covered within one shared `PROTECTED_PATHS.secrets` budget).
  */
-export async function projectRootDenials(root: string, literal: boolean, worktreesDir?: string): Promise<string[]> {
-  const resolved = resolve(root);
-  const scan = await secretScan(resolved);
+export async function projectRootDenials(roots: string | readonly string[], literal: boolean, worktreesDir?: string): Promise<string[]> {
+  const list = (typeof roots === 'string' ? [roots] : roots).map((r) => resolve(r));
+  if (!list.length) return [];
+  const scans = await Promise.all(list.map((r) => secretScan(r)));
   if (worktreesDir && !existsSync(worktreesDir)) {
     try {
       mkdirSync(worktreesDir, { recursive: true, mode: 0o700 });
@@ -336,40 +428,51 @@ export async function projectRootDenials(root: string, literal: boolean, worktre
       /* read-only parent or race; existsSync below checks whether it can be denied */
     }
   }
-  const fixed = [...(worktreesDir && existsSync(worktreesDir) ? [worktreesDir] : []), ...projectGitPaths(resolved)];
+  const fixed = [
+    ...new Set([...(worktreesDir && existsSync(worktreesDir) ? [worktreesDir] : []), ...list.flatMap((r) => projectGitPaths(r))]),
+  ];
   const max = protectedPathsMax().secrets;
-  const used = costOf(resolved, fixed);
-  const cover = await coverAll([{ root: resolved, paths: secretScanPaths(scan), names: literal }], {
-    paths: Math.max(1, max.paths - used.paths),
-    nodes: Math.max(1, max.nodes - used.nodes),
-    bytes: Math.max(Buffer.byteLength(resolved), max.bytes - used.bytes),
-  });
+  const used = costOf(list[0]!, fixed);
+  const cover = await coverAll(
+    scans.map((scan, i) => ({ root: list[i]!, paths: secretScanPaths(scan), names: literal })),
+    {
+      paths: Math.max(1, max.paths - used.paths),
+      nodes: Math.max(1, max.nodes - used.nodes),
+      bytes: Math.max(Buffer.byteLength(list[0]!), max.bytes - used.bytes),
+    },
+  );
   return [...fixed, ...cover.paths];
 }
 
 /**
- * The project's folder as one a project chat's member may read below full access without asking (`RunOptions.readDirs`:
+ * The project's folder(s) as ones a project chat's member may read below full access without asking (`RunOptions.readDirs`:
  * Claude Code's `Read` allow rule, Copilot's read-only paths): never a place to write. Only once the run is told what
- * to keep from it (`denied`, `projectDenials()`: its secret files, its git folders, the other chats' worktrees), whose
- * deny rules win over it, and never while they keep the folder itself whole, which an allow rule would contradict.
+ * to keep from them (`denied`, `projectDenials()`: their secret files, their git folders, the other chats' worktrees), whose
+ * deny rules win over them, and never while they keep a folder itself whole, which an allow rule would contradict.
  * Without them (full access, which needs none, or Windows, where Claude Code has no sandbox to deny anything) none.
  * Nor in WSL for a folder on a Windows drive (`mounts`), where a sandbox's rules hold only as spelled: `.ENV` there is
  * the `.env` a rule keeps from the run, so the folder stays one the run asks about.
  */
 export function projectReadDirs(
-  root: string | undefined,
+  roots: string | readonly string[] | undefined,
   denied: readonly string[] | undefined,
   mounts: readonly string[] = wslDrives(),
 ): string[] {
-  if (!root || !denied) return [];
-  const folder = resolve(root);
-  if (onWindowsDrive(folder, mounts)) return [];
-  const key = foldCase(folder);
-  const holdsIt = (path: string) => {
-    const dir = foldCase(resolve(path));
-    return key === dir || key.startsWith(dir.endsWith(sep) ? dir : dir + sep);
-  };
-  return denied.some(holdsIt) ? [] : [folder];
+  const list = !roots ? [] : typeof roots === 'string' ? [roots] : roots;
+  if (!list.length || !denied) return [];
+  const allowed: string[] = [];
+  for (const root of list) {
+    if (!root) continue;
+    const folder = resolve(root);
+    if (onWindowsDrive(folder, mounts)) continue;
+    const key = foldCase(folder);
+    const holdsIt = (path: string) => {
+      const dir = foldCase(resolve(path));
+      return key === dir || key.startsWith(dir.endsWith(sep) ? dir : dir + sep);
+    };
+    if (!denied.some(holdsIt)) allowed.push(folder);
+  }
+  return allowed;
 }
 
 /**
@@ -431,6 +534,7 @@ export function projectBroughtNote(files: readonly string[]): string {
 }
 
 /** What a chat's turn is told when the project's changes could not be brought into its team's worktree. */
-export function projectConflictNote(reason: string): string {
-  return `The project's folder changed since your team's worktree was last brought up to date, but its changes could not be brought into your worktree, which changed the same lines (git: ${reason.replace(/\s+/g, ' ').slice(0, 300)}). Read the project's version in its folder, bring what you need into your files, and share again with <task-share>.`;
+export function projectConflictNote(reason: string, folder?: string): string {
+  const where = folder ? ` in "${folder}"` : '';
+  return `The project's folder changed${where} since your team's worktree was last brought up to date, but its changes could not be brought into your worktree, which changed the same lines (git: ${reason.replace(/\s+/g, ' ').slice(0, 300)}). Read the project's version in its folder, bring what you need into your files, and share again with <task-share>.`;
 }

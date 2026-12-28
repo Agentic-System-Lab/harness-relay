@@ -11,11 +11,17 @@ import { join, sep } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { withLang } from '../src/server/i18n';
 import {
+  canChangeProjectCwd,
+  canUpdateProjectExtraRoots,
   copyChatFiles,
   hasProjectRootFiles,
+  projectExtraRootValid,
+  projectFolderNesting,
   projectHead,
   projectReadDirs,
   projectRoot,
+  projectRootDenials,
+  projectRootLabels,
   secretFile,
   secretFilesIn,
   secretScan,
@@ -331,5 +337,96 @@ describe('names', () => {
     } finally {
       rmSync(base, { recursive: true, force: true });
     }
+  });
+});
+
+describe('multi-folder project helpers', () => {
+  it('labels multiple project folders by unique basename and disambiguates colliding basenames', () => {
+    const unique = projectRootLabels(['/work/frontend', '/work/backend']);
+    expect(unique.get('/work/frontend')).toBe('frontend');
+    expect(unique.get('/work/backend')).toBe('backend');
+
+    const colliding = projectRootLabels(['/work/apps/web', '/work/packages/web', '/work/api']);
+    expect(colliding.get('/work/apps/web')).toBe('apps/web');
+    expect(colliding.get('/work/packages/web')).toBe('packages/web');
+    expect(colliding.get('/work/api')).toBe('api');
+  });
+
+  it('detects overlapping or nested folders while allowing disjoint sibling folders', () => {
+    const a = join(dir, 'repo-a');
+    const b = join(dir, 'repo-b');
+    const sub = join(a, 'nested');
+    mkdirSync(sub, { recursive: true });
+    mkdirSync(b, { recursive: true });
+    expect(projectFolderNesting([a, b])).toBeUndefined();
+    expect(projectFolderNesting([a, sub])).toEqual([a, sub]);
+    expect(projectFolderNesting([sub, a])).toEqual([sub, a]);
+    expect(projectFolderNesting([a, a])).toEqual([a, a]);
+  });
+
+  it('evaluates projectReadDirs and projectRootDenials across multiple roots independently under one shared budget', async () => {
+    const extra = join(dir, 'backend');
+    mkdirSync(extra, { recursive: true });
+    writeFileSync(join(root, '.env'), 'A=1\n');
+    writeFileSync(join(extra, '.env'), 'B=2\n');
+    await projectRoot(root);
+    await projectRoot(extra);
+    const denials = await projectRootDenials([root, extra], true);
+    expect(denials).toContain(join(root, '.env'));
+    expect(denials).toContain(join(extra, '.env'));
+    expect(projectReadDirs([root, extra], denials)).toEqual([root, extra]);
+    // Keeping one folder whole still allows reading the other unprotected folder.
+    expect(projectReadDirs([root, extra], [...denials, extra])).toEqual([root]);
+  });
+
+  it('enforces canChangeProjectCwd, canUpdateProjectExtraRoots, and projectExtraRootValid', () => {
+    expect(canChangeProjectCwd(true, ['/a', '/b'], ['/a', '/b'])).toBe(true);
+    expect(canChangeProjectCwd(true, ['/a', '/b'], ['/a'])).toBe(false);
+    expect(canChangeProjectCwd(true, ['/a', '/b'], ['/a', '/b', '/c'])).toBe(false);
+    expect(canChangeProjectCwd(true, ['/a', '/b'], ['/x', '/b'])).toBe(false);
+    expect(canChangeProjectCwd(false, ['/a'], ['/b', '/c'])).toBe(true);
+
+    expect(
+      canUpdateProjectExtraRoots({
+        hasRoot: true,
+        isProject: true,
+        anyThreadBusy: false,
+        anyUnsharedRemoved: false,
+        userConfirmedRemove: false,
+      }),
+    ).toBe(true);
+    expect(
+      canUpdateProjectExtraRoots({
+        hasRoot: true,
+        isProject: true,
+        anyThreadBusy: true,
+        anyUnsharedRemoved: false,
+        userConfirmedRemove: true,
+      }),
+    ).toBe(false);
+    expect(
+      canUpdateProjectExtraRoots({
+        hasRoot: true,
+        isProject: true,
+        anyThreadBusy: false,
+        anyUnsharedRemoved: true,
+        userConfirmedRemove: false,
+      }),
+    ).toBe(false);
+    expect(
+      canUpdateProjectExtraRoots({
+        hasRoot: true,
+        isProject: true,
+        anyThreadBusy: false,
+        anyUnsharedRemoved: true,
+        userConfirmedRemove: true,
+      }),
+    ).toBe(true);
+
+    expect(projectExtraRootValid({ withinLimit: true, notDuplicate: true, notNested: true, editAllowed: true })).toBe(true);
+    expect(projectExtraRootValid({ withinLimit: false, notDuplicate: true, notNested: true, editAllowed: true })).toBe(false);
+    expect(projectExtraRootValid({ withinLimit: true, notDuplicate: false, notNested: true, editAllowed: true })).toBe(false);
+    expect(projectExtraRootValid({ withinLimit: true, notDuplicate: true, notNested: false, editAllowed: true })).toBe(false);
+    expect(projectExtraRootValid({ withinLimit: true, notDuplicate: true, notNested: true, editAllowed: false })).toBe(false);
   });
 });

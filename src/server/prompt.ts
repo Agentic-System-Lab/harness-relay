@@ -1254,10 +1254,10 @@ export function taskContext(o: {
   threads: readonly TaskThread[];
   cards: readonly TaskCard[];
   /**
-   * The project's folder, whether this chat works in it (docs/architecture.md, "Project folders"), and whether its
-   * team only reads (`readOnly`: no worktree of its own, the project's folder itself its working directory).
+   * The project's folder(s), whether this chat works in them (docs/architecture.md, "Project folders"), and whether its
+   * team only reads (`readOnly`: no worktree of its own, the project's folders themselves its working directories).
    */
-  folders?: { root: string; inIt?: boolean; readOnly?: boolean };
+  folders?: { root: string; extraRoots?: readonly string[]; inIt?: boolean; readOnly?: boolean };
   /** How the project's threads go on once one finishes (`TaskReview`): `manual`, the user reviews each one first. */
   review?: TaskReview;
   /** Zero-model budgeted `<project_ledger>` block of active working state entries (P1 B1). */
@@ -1275,13 +1275,20 @@ export function taskContext(o: {
     o.review === 'manual' && o.self.role !== 'discovery'
       ? "\nReview: the user reviews each thread's work when its turn ends with nothing left to ask them. Your messages to other threads (by name or to every thread) wait until the user approves this thread's work: only then do the threads read them, and only then do the threads that depend on this one start. If the user asks for changes instead, they say so in this chat; do the changes, then send again what changed. So finish your part, share it and send the threads that wait for it their message in the same turn, then end it: don't wait in a turn for the user's review."
       : '';
+  const extraRoots = o.folders?.extraRoots ?? [];
+  const multiFolder = extraRoots.length > 0;
+  const folderList = o.folders
+    ? multiFolder
+      ? [o.folders.root, ...extraRoots].map((r) => `"${dataAttr(r)}"`).join(', ')
+      : `"${dataAttr(o.folders.root)}"`
+    : '';
   const files = o.folders
-    ? `\nFiles: the project's folder is "${dataAttr(o.folders.root)}"; you may read it, but never write in it. ${
+    ? `\nFiles: the project's ${multiFolder ? 'folders are' : 'folder is'} ${folderList}; you may read ${multiFolder ? 'them' : 'it'}, but never write in ${multiFolder ? 'them' : 'it'}. ${
         o.folders.inIt && o.folders.readOnly
-          ? "It is this chat's working directory, which this chat's team may only read: it changes nothing there and has nothing to share. The other chats of the project work in worktrees of their own, which you cannot read: what they share reaches the project's folder."
+          ? `${multiFolder ? "They are this chat's working directories" : "It is this chat's working directory"}, which this chat's team may only read: it changes nothing there and has nothing to share. The other chats of the project work in worktrees of their own, which you cannot read: what they share reaches the project's ${multiFolder ? 'folders' : 'folder'}.`
           : o.folders.inIt
-            ? `It is this chat's working directory, but your team works in its own git worktree of it (your briefing names it), yours to change; the project's changes are brought into it at the start of your turns, so read what the project holds there, in your worktree, rather than in the project's folder. The other chats of the project work in worktrees of their own, which you cannot read: what they share reaches the project's folder. To put your worktree's changes into the project's folder, end your reply with <task-share>what changed and why</task-share> (a block like the others below): Harness Relay records your worktree, refuses a change that holds a secret (a .env or key file, a key or a secret value in a line) or that conflicts with what the project changed in the same places, applies the rest to the project's folder and tells the other chats; your reply's card says what became of it. Share when your part is in a state the others can build on. Nothing reaches the project's folder by itself, at the end of a turn or later: what you do not share stays in your worktree, where no other chat sees it. So share in the same reply that tells another chat your part is ready, and never tell a chat that something is in the project's folder before it is (a share refused, for a conflict say, leaves it out: read what the project has then, and say so).`
-            : "This chat works in its own working directories, outside the project's folder."
+            ? `${multiFolder ? "They are this chat's working directories, but your team works in its own git worktree of each" : "It is this chat's working directory, but your team works in its own git worktree of it"} (your briefing names ${multiFolder ? 'them' : 'it'}), yours to change; the project's changes are brought into ${multiFolder ? 'them' : 'it'} at the start of your turns, so read what the project holds there, in your ${multiFolder ? 'worktrees' : 'worktree'}, rather than in the project's ${multiFolder ? 'folders' : 'folder'}. The other chats of the project work in worktrees of their own, which you cannot read: what they share reaches the project's ${multiFolder ? 'folders' : 'folder'}. To put your ${multiFolder ? "worktrees'" : "worktree's"} changes into the project's ${multiFolder ? 'folders' : 'folder'}, end your reply with <task-share>what changed and why</task-share> (a block like the others below): Harness Relay records your ${multiFolder ? 'worktrees' : 'worktree'}, refuses a change that holds a secret (a .env or key file, a key or a secret value in a line) or that conflicts with what the project changed in the same places, applies the rest to the project's ${multiFolder ? 'folders' : 'folder'} and tells the other chats; your reply's card says what became of it. Share when your part is in a state the others can build on. Nothing reaches the project's ${multiFolder ? 'folders' : 'folder'} by itself, at the end of a turn or later: what you do not share stays in your ${multiFolder ? 'worktrees' : 'worktree'}, where no other chat sees it. So share in the same reply that tells another chat your part is ready, and never tell a chat that something is in the project's ${multiFolder ? 'folders' : 'folder'} before it is (a share refused, for a conflict say, leaves it out: read what the project has then, and say so).`
+            : `This chat works in its own working directories, outside the project's ${multiFolder ? 'folders' : 'folder'}.`
       }`
     : '';
   const titleOf = (id: string | undefined) => (id ? (o.threads.find((t) => t.id === id)?.title ?? 'a thread no longer here') : undefined);

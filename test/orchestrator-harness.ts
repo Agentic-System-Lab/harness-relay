@@ -184,7 +184,7 @@ export interface Fake {
   /** When set, the fake lead agent's CLI fails with this message when asked for a draft. */
   draftFail: string | undefined;
   /** Runs inside an agent's fake CLI turn after it wrote its files (e.g. to commit them itself). */
-  during: ((name: string, cwd: string) => void) | undefined;
+  during: ((name: string, cwd: string, addDirs?: readonly string[]) => void) | undefined;
   /** Agents that ask the user a question until their prompt carries an answer ("ANSWER:"). */
   asking: Set<string>;
   /** Makes an agent's fake CLI run fail (after it wrote its files), e.g. to simulate a rate limit. */
@@ -539,7 +539,7 @@ beforeAll(() => {
       writeFileSync(join(o.cwd, `${name}.txt`), `${name}\n`);
       // In each other working directory too.
       for (const dir of o.addDirs ?? []) writeFileSync(join(dir, `${name}.txt`), `${name} was here\n`);
-      fake.during?.(name, o.cwd);
+      fake.during?.(name, o.cwd, o.addDirs);
       // Steering: from here until it ends, the turn may take a message (or refuse one).
       const call = calls.findLast((c) => c.name === name)!;
       if (fake.steer.has(name)) {

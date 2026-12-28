@@ -334,14 +334,51 @@ def project_folder_readable(has_root: Bool, is_protected: Bool, spelled_only: Bo
     case _ _ _ _:
       False{}
 
-def can_change_project_cwd(in_project_folder: Bool, cwd_changed: Bool, has_extra_cwds: Bool) -> Bool:
-  match in_project_folder cwd_changed has_extra_cwds:
+# A chat working in its project's folders (`in_project_folder = True{}`) may save other settings while keeping
+# its folder list unchanged, but NEVER change `cwd` or add/remove/reorder `extraCwds` via per-chat settings
+# (`canChangeProjectCwd()` in src/server/projectFolders.ts).
+def can_change_project_cwd(in_project_folder: Bool, cwd_changed: Bool, extra_cwds_changed: Bool) -> Bool:
+  match in_project_folder cwd_changed extra_cwds_changed:
     case True{} True{} _:
       False{}
     case True{} _ True{}:
       False{}
     case _ _ _:
       True{}
+
+# Updating a project's extra folders (`canUpdateProjectExtraRoots()` in src/server/projectFolders.ts):
+# requires an active project with a primary folder, no busy/running/sharing project threads, and explicit user
+# confirmation whenever removing an extra folder would discard unshared worktree changes.
+def can_update_project_extra_roots(
+  has_root: Bool,
+  is_project: Bool,
+  any_thread_busy: Bool,
+  any_unshared_removed: Bool,
+  user_confirmed_remove: Bool
+) -> Bool:
+  match has_root is_project any_thread_busy:
+    case True{} True{} False{}:
+      match any_unshared_removed user_confirmed_remove:
+        case True{} False{}:
+          False{}
+        case _ _:
+          True{}
+    case _ _ _:
+      False{}
+
+# Extra project folder admission (`projectExtraRootValid()` in src/server/projectFolders.ts):
+# accepted only when within MAX_CWDS, not a duplicate, not nested with another project folder, and allowed for edit.
+def project_extra_root_valid(
+  within_limit: Bool,
+  not_duplicate: Bool,
+  not_nested: Bool,
+  edit_allowed: Bool
+) -> Bool:
+  match within_limit not_duplicate not_nested edit_allowed:
+    case True{} True{} True{} True{}:
+      True{}
+    case _ _ _ _:
+      False{}
 
 # Secret path segment detection across ALL segments of a relative path
 # (catches both secret filenames like `.env` and files inside secret directories like `secrets/app.json`).

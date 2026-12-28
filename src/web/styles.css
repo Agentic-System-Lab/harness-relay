@@ -2747,6 +2747,16 @@ details.sub .model-picker {
   font-weight: 600;
 }
 
+.cwd-chip-locked {
+  padding-right: 8px;
+}
+
+.cwd-readonly-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
 .cwd-chip-path {
   min-width: 0;
   overflow-wrap: anywhere;

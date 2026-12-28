@@ -663,7 +663,7 @@ export const api = {
     request<{ ok: true }>('DELETE', `/api/groups/${encodeURIComponent(id)}${chats ? '?chats=delete' : ''}`),
   // task groups
   /** Make a group a task group (with its goal, when given) or a plain group again. */
-  /** `root`: the project's folder (set once); `createRoot`: make it, when it is not there. */
+  /** `root`: the project's primary folder (set once); `createRoot`: make missing folder(s); `more.extraRoots`: extra project folders. */
   setTaskGroup: (
     id: string,
     task: boolean,
@@ -673,6 +673,8 @@ export const api = {
     attachments?: AttachmentUpload[],
     permission?: PermissionLevel,
     more: {
+      extraRoots?: string[];
+      confirmRemoveExtraRoots?: boolean;
       leadReview?: boolean;
       review?: TaskReview;
       start?: ProjectStart;
@@ -685,7 +687,10 @@ export const api = {
       task,
       ...(goal !== undefined ? { goal } : {}),
       ...(attachments?.length ? { attachments } : {}),
-      ...(root ? { root, ...(createRoot ? { createRoot } : {}) } : {}),
+      ...(root ? { root } : {}),
+      ...(more.extraRoots !== undefined ? { extraRoots: more.extraRoots } : {}),
+      ...(createRoot ? { createRoot } : {}),
+      ...(more.confirmRemoveExtraRoots ? { confirmRemoveExtraRoots: true } : {}),
       ...(permission !== undefined ? { permission } : {}),
       ...(more.leadReview !== undefined ? { leadReview: more.leadReview } : {}),
       ...(more.review !== undefined ? { review: more.review } : {}),

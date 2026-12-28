@@ -278,8 +278,9 @@
               another page. Write the <b>Project name</b> and the <b>Goal of the project</b> (describe the outcome, deliverables,
               audience, or recurring schedule you want so members can plan and split the work; it needs both). Place
               reference files in the project folder or attach files and folders directly in the dialog so members can read
-              them when planning tasks. You can also choose apps or dictate your goal, check the <b>Project folder</b>, and
-              open <b>More settings</b> (whose summary line shows your current permission, lead review default, optional soft budget limit, start mode and task review)
+              them when planning tasks. You can also choose apps or dictate your goal, set the <b>Project folders</b> (a
+              primary folder plus any optional extra folders, up to 8 total, shared by every task in isolated git
+              worktrees), and open <b>More settings</b> (whose summary line shows your current permission, lead review default, optional soft budget limit, start mode and task review)
               to adjust the default <b>File permission</b> (<b>Approve for me</b> by default, shared by new tasks in the project),
               <b>Have the lead member review the team’s replies</b> (right below <b>File permission</b>, off by default),
               optional <b>Soft budget limit</b>, <b>How it starts</b> and <b>Task review</b>, then
@@ -532,10 +533,11 @@
             </li>
             <li>
               The project’s page shows its file permission, lead review default and task review beside its dates.
-              <b>Project settings</b>, at the top right beside <b>Files</b> (which browses the project’s folder, previews CSV/TSV tables, and opens HTML pages or folders directly in the App preview panel beside the board), opens a panel from the side, as a chat’s
+              <b>Project settings</b>, at the top right beside <b>Files</b> (which browses all project folders, previews CSV/TSV tables, and opens HTML pages or folders directly in the App preview panel beside the board), opens a panel from the side, as a chat’s
               team settings do, and changes its name, goal,
+              extra <b>Project folders</b> (the primary folder stays fixed while extra folders can be added or removed anytime tasks are idle, confirming first if removing one would discard unshared worktree changes),
               default file permission, <b>Have the lead member review the team’s replies</b> (right below file permission), optional soft budget limit, how it starts and its task review together. A line under each says what the change does
-              to the tasks to come: a new name, file permission or lead review default reaches tasks from their next turn or new tasks only; a new
+              to the tasks to come: a new name, file permission or lead review default reaches tasks from their next turn or new tasks only; folder additions or removals sync across every task, Files, and App previews right away; a new
               goal on a project with tasks asks the lead member for one review of the division of work, without interrupting
               tasks at work; a new way to start has the lead member plan (or, with tasks, suggest changes); switching to going on
               automatically approves every task waiting for your review and auto-applies pending automatic task adjustments at once.

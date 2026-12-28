@@ -1362,10 +1362,11 @@ describe('GET/POST/DELETE /api/workspace/ask — persisted background HTTP API &
     const tmpDb = join(project, 'v95-migrate.db');
     const migrated = openDatabase(tmpDb);
     try {
-      // Simulate a v95 database before migrations 96..104 ran.
+      // Simulate a v95 database before migrations 96..105 ran.
       migrated.exec(`
         INSERT INTO workspace_ask_state (id, lead_provider, lead_name, updated_at) VALUES (1, 'claude', 'Claude Code', 100);
         INSERT INTO workspace_ask_messages (id, seq, role, text, status, created_at) VALUES ('u1', 1, 'user', 'Hi', 'done', 100);
+        DROP TRIGGER IF EXISTS task_updated_group; ALTER TABLE conversation_groups DROP COLUMN task_extra_roots;
         ALTER TABLE side_follow_up_messages DROP COLUMN notices_json; ALTER TABLE side_follow_up_messages DROP COLUMN lang; ALTER TABLE side_follow_up_messages DROP COLUMN resumes;
         ALTER TABLE project_ask_messages DROP COLUMN notices_json; ALTER TABLE project_ask_messages DROP COLUMN lang; ALTER TABLE project_ask_messages DROP COLUMN resumes;
         ALTER TABLE workspace_ask_messages DROP COLUMN notices_json; ALTER TABLE workspace_ask_messages DROP COLUMN lang; ALTER TABLE workspace_ask_messages DROP COLUMN resumes;

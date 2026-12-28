@@ -2563,13 +2563,38 @@ a.task-badge span {
   padding: 4px 2px;
 }
 
-/* The project's folder, under its goal: a path breaks anywhere rather than run off. */
+/* The project's folder(s), under its goal: paths wrap cleanly across viewports rather than overflow. */
 .task-root {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 8px;
   margin: 4px 0 0;
+}
+
+.task-root-label {
+  flex-shrink: 0;
+}
+
+.task-root-list {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 4px 6px;
+  min-width: 0;
 }
 
 .task-root code {
   overflow-wrap: anywhere;
+}
+
+.task-root-primary {
+  font-weight: 600;
+}
+
+.task-root-extra {
+  padding: 1px 6px;
+  border-radius: 5px;
+  background: var(--surface);
 }
 
 @media (hover: none), (pointer: coarse) {

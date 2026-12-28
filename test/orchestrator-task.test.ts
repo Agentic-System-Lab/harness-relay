@@ -2157,4 +2157,100 @@ describe('sharing a chat’s team worktree with its project', () => {
     expect(orchestrator.wakeThread(a.id)).toBe(false);
     expect(store.get(a.id)!.messages.some((m) => handBackOf(m) === 'task-reply-cycle')).toBe(true);
   });
+
+  it('runs, shares atomically, syncs via bringProjectIn, branches, and confirms unshared removals across multi-folder projects', async () => {
+    const g = taskGroup();
+    const primary = join(project, 'mf-web');
+    const extra = join(project, 'mf-api');
+    mkdirSync(primary, { recursive: true });
+    mkdirSync(extra, { recursive: true });
+    writeFileSync(join(primary, 'app.ts'), 'export const app = 1;\n');
+    writeFileSync(join(extra, 'server.ts'), 'export const port = 3000;\n');
+    writeFileSync(join(primary, '.env'), 'WEB_SECRET=superSecretValue123\n');
+    writeFileSync(join(extra, '.env'), 'API_SECRET=anotherSecretValue456\n');
+    const realPrimary = await projectRoot(primary);
+    const realExtra = await projectRoot(extra);
+    store.setTaskRoot(g, realPrimary);
+    store.setTaskExtraRoots(g, [realExtra]);
+
+    const alice = conversation({ mode: 'relay', permission: 'edit' });
+    const bob = conversation({ mode: 'relay', permission: 'edit' });
+    bob.agents = [{ id: 'b', name: 'Bob', provider: 'claude', role: 'You are Bob.' }];
+    store.saveMeta(bob);
+    for (const c of [alice, bob]) {
+      store.moveToGroup(c.id, g);
+      await orchestrator.giveProjectFolder(c.id, realPrimary, undefined, [realExtra]);
+    }
+
+    // Both chats work in primary + extra and get isolated team worktrees for each folder.
+    fake.during = (name, cwd, addDirs) => {
+      if (name === 'Alice') {
+        writeFileSync(join(cwd, 'page.ts'), 'export const page = "home";\n');
+        const extraWt = addDirs?.[0];
+        if (extraWt) writeFileSync(join(extraWt, 'route.ts'), 'export const route = "/home";\n');
+      }
+    };
+    fake.reply = (name) => (name === 'Alice' ? 'Updated both repos.\n\n<task-share>Added home page and API route</task-share>' : undefined);
+    await orchestrator.send(alice.id, '@Alice build home page and API route');
+    await finish(alice.id);
+
+    // Prompt named both project folders and denied .env in both folders on POSIX.
+    const aliceCall = calls.find((c) => c.name === 'Alice')!;
+    expect(aliceCall.prompt).toContain(realPrimary);
+    expect(aliceCall.prompt).toContain(realExtra);
+    if (process.platform !== 'win32') {
+      expect(aliceCall.protectedPaths).toContain(join(realPrimary, '.env'));
+      expect(aliceCall.protectedPaths).toContain(join(realExtra, '.env'));
+      expect(aliceCall.readDirs).toContain(realPrimary);
+      expect(aliceCall.readDirs).toContain(realExtra);
+    }
+
+    // Both real folders received Alice's shared files, and the share message listed both labeled paths.
+    expect(readFileSync(join(realPrimary, 'page.ts'), 'utf8')).toContain('home');
+    expect(readFileSync(join(realExtra, 'route.ts'), 'utf8')).toContain('/home');
+    const shareMsg = store.taskMessages(g).at(-1)!;
+    expect(shareMsg.text).toContain('mf-web/page.ts');
+    expect(shareMsg.text).toContain('mf-api/route.ts');
+
+    // Bob's turn creates his worktrees (seeing both shared files); then Alice shares again and Bob's next turn brings both in.
+    fake.during = undefined;
+    fake.reply = undefined;
+    await orchestrator.send(bob.id, '@Bob inspect');
+    await finish(bob.id);
+    const bobWebWt = teamWorktree(bob.id, realPrimary)!.path;
+    const bobApiWt = teamWorktree(bob.id, realExtra)!.path;
+    expect(readFileSync(join(bobWebWt, 'page.ts'), 'utf8')).toContain('home');
+    expect(readFileSync(join(bobApiWt, 'route.ts'), 'utf8')).toContain('/home');
+
+    // All-or-nothing atomicity: if extra root holds a secret while primary root is clean, NEITHER folder is modified.
+    const aliceWebWt = teamWorktree(alice.id, realPrimary)!.path;
+    const aliceApiWt = teamWorktree(alice.id, realExtra)!.path;
+    writeFileSync(join(aliceWebWt, 'clean.ts'), 'export const ok = true;\n');
+    writeFileSync(join(aliceApiWt, 'leaked.pem'), '-----BEGIN PRIVATE KEY-----\nabc\n-----END PRIVATE KEY-----\n');
+    const refused = await orchestrator.shareWork(alice.id, 'Attempt with secret in extra');
+    expect(refused).toMatchObject({ status: 'refused', reason: 'secret' });
+    expect(existsSync(join(realPrimary, 'clean.ts'))).toBe(false);
+    expect(existsSync(join(realExtra, 'leaked.pem'))).toBe(false);
+
+    // Branching Alice copies worktrees for ALL project roots.
+    const branch = await orchestrator.branch(alice.id, store.get(alice.id)!.messages.at(-1)!.id, 'child');
+    expect(branch.settings.cwd).toBe(realPrimary);
+    expect(branch.settings.extraCwds).toEqual([realExtra]);
+    expect(readFileSync(join(teamWorktree(branch.id, realPrimary)!.path, 'clean.ts'), 'utf8')).toContain('ok = true');
+
+    // Removing extra root while Alice has unshared changes in mf-api refuses with 409 (project-extra-root-unshared),
+    // leaving extraRoots and worktrees intact, and succeeds once confirmed.
+    await expect(orchestrator.updateProjectExtraRoots(g, [], { confirmRemove: false })).rejects.toMatchObject({
+      status: 409,
+      code: 'project-extra-root-unshared',
+    });
+    expect(store.getGroup(g)?.task?.extraRoots).toEqual([realExtra]);
+    expect(existsSync(aliceApiWt)).toBe(true);
+
+    await orchestrator.updateProjectExtraRoots(g, [], { confirmRemove: true });
+    expect(store.getGroup(g)?.task?.extraRoots).toBeUndefined();
+    expect(store.get(alice.id)?.settings.extraCwds).toBeUndefined();
+    expect(store.get(bob.id)?.settings.extraCwds).toBeUndefined();
+    expect(existsSync(aliceApiWt)).toBe(false);
+  });
 });

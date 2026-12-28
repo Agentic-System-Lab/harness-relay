@@ -704,9 +704,20 @@ export function TeamEditor({
           {showMembers && roundsField}
 
           {!template && inProject && (
-            // A project's chat works in its folder there (made by Harness Relay, its share's source): not changed here.
+            // A project's chat works in the project's folder(s) (managed in Project settings): shown read-only here.
             <div className="field grow">
               <span>{t.team.cwd}</span>
+              <div className="cwd-readonly-list">
+                {cwdsOf(settings)
+                  .filter((d) => d.trim())
+                  .map((dir) => (
+                    <span key={dir} className="cwd-chip cwd-chip-locked" title={dir}>
+                      <span className="cwd-chip-path" dir="auto">
+                        {dir}
+                      </span>
+                    </span>
+                  ))}
+              </div>
               <span className="muted small">{t.team.cwdInProject}</span>
             </div>
           )}

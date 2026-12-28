@@ -471,7 +471,13 @@ import {
 } from '../src/shared/avatar';
 import { notesKept, Store } from '../src/server/store';
 import { openDatabase } from '../src/server/db';
-import { importChatFiles, projectReadDirs } from '../src/server/projectFolders';
+import {
+  canChangeProjectCwd,
+  canUpdateProjectExtraRoots,
+  importChatFiles,
+  projectExtraRootValid,
+  projectReadDirs,
+} from '../src/server/projectFolders';
 import { checkRandomScans } from './scanTrees';
 import { attemptsOf } from './turnAttempts';
 import { messageTarget, splitTask } from '../src/shared/task';
@@ -2023,6 +2029,49 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
               projectReadDirs(hasRoot ? root : undefined, denied, mounts).length > 0,
               JSON.stringify({ hasRoot, told, spelled, whole }),
             ).toBe(model.project_folder_readable!(hasRoot, told, spelled, whole));
+          }
+        }
+      }
+    }
+
+    // Exhaustive cross-check of `canChangeProjectCwd` against `projects.can_change_project_cwd`.
+    for (const inProject of [false, true]) {
+      for (const cwdChanged of [false, true]) {
+        for (const extraChanged of [false, true]) {
+          const cur = ['/proj/main', '/proj/extra'];
+          const next = [cwdChanged ? '/proj/other' : '/proj/main', ...(extraChanged ? ['/proj/extra2'] : ['/proj/extra'])];
+          expect(canChangeProjectCwd(inProject, cur, next), JSON.stringify({ inProject, cwdChanged, extraChanged })).toBe(
+            model.can_change_project_cwd!(inProject, cwdChanged, extraChanged),
+          );
+        }
+      }
+    }
+
+    // Exhaustive cross-check of `canUpdateProjectExtraRoots` against `projects.can_update_project_extra_roots`.
+    for (const hasRoot of [false, true]) {
+      for (const isProject of [false, true]) {
+        for (const anyThreadBusy of [false, true]) {
+          for (const anyUnsharedRemoved of [false, true]) {
+            for (const userConfirmedRemove of [false, true]) {
+              expect(
+                canUpdateProjectExtraRoots({ hasRoot, isProject, anyThreadBusy, anyUnsharedRemoved, userConfirmedRemove }),
+                JSON.stringify({ hasRoot, isProject, anyThreadBusy, anyUnsharedRemoved, userConfirmedRemove }),
+              ).toBe(model.can_update_project_extra_roots!(hasRoot, isProject, anyThreadBusy, anyUnsharedRemoved, userConfirmedRemove));
+            }
+          }
+        }
+      }
+    }
+
+    // Exhaustive cross-check of `projectExtraRootValid` against `projects.project_extra_root_valid`.
+    for (const withinLimit of [false, true]) {
+      for (const notDuplicate of [false, true]) {
+        for (const notNested of [false, true]) {
+          for (const editAllowed of [false, true]) {
+            expect(
+              projectExtraRootValid({ withinLimit, notDuplicate, notNested, editAllowed }),
+              JSON.stringify({ withinLimit, notDuplicate, notNested, editAllowed }),
+            ).toBe(model.project_extra_root_valid!(withinLimit, notDuplicate, notNested, editAllowed));
           }
         }
       }
@@ -8545,6 +8594,18 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
           // Omitted `root` also counts as `cwd`.
           if (rootIsCwd) {
             expect(projectPreviewRequestAllowed(hasRoot, hasMessageId ? { messageId: 'm1' } : {})).toBe(bendAllowed);
+            // Extra project folder indices `cwd:1`..`cwd:(rootCount-1)` also match `rootIsCwd = true`.
+            expect(projectPreviewRequestAllowed(hasRoot, { ...(hasMessageId ? { messageId: 'm1' } : {}), root: 'cwd:1' }, 2)).toBe(
+              bendAllowed,
+            );
+          } else {
+            // Out-of-range extra folder index and `cwd:0` are always refused.
+            expect(projectPreviewRequestAllowed(hasRoot, { ...(hasMessageId ? { messageId: 'm1' } : {}), root: 'cwd:2' }, 2)).toBe(
+              bendAllowed,
+            );
+            expect(projectPreviewRequestAllowed(hasRoot, { ...(hasMessageId ? { messageId: 'm1' } : {}), root: 'cwd:0' }, 2)).toBe(
+              bendAllowed,
+            );
           }
         }
       }

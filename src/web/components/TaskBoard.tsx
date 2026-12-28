@@ -7,7 +7,9 @@ import {
   TASK_CARD_STATUSES,
   TASK_LIMITS,
   TASK_PROGRESS_BUCKETS,
+  cwdSettings,
   isFolderAttachment,
+  projectRootsOf,
   type Conversation,
   type ConversationSummary,
   type LedgerCategory,
@@ -145,15 +147,15 @@ interface Props {
  * columns, and the messages the threads send each other. The board's data is the server's
  * (`GET /api/groups/:id/task`), looked at again every few seconds; the threads' state is the sidebar's list.
  */
-/** The project's folder as the Files panel takes it: its reads go to the project's own routes (`projectFilesId()`). */
-function projectConv(id: string, name: string, root: string): Conversation {
+/** The project's folder(s) as the Files panel takes them: reads go to the project's own routes (`projectFilesId()`). */
+function projectConv(id: string, name: string, root: string, extraRoots?: readonly string[]): Conversation {
   return {
     id: projectFilesId(id),
     title: name,
     createdAt: 0,
     updatedAt: 0,
     agents: [],
-    settings: { mode: 'relay', rounds: 1, maxHops: 1, permission: 'read-only', cwd: root },
+    settings: { mode: 'relay', rounds: 1, maxHops: 1, permission: 'read-only', ...cwdSettings([root, ...(extraRoots ?? [])]) },
     messages: [],
     agentState: {},
     worktrees: {},
@@ -1250,10 +1252,17 @@ export function TaskBoard({ id, conversations, seen, section, adjustments, pendi
                 })}
               </div>
             )}
-            <p className="task-root muted small">
+            <div className="task-root muted small">
               {board.root ? (
                 <>
-                  {k.rootLine} <code>{board.root}</code>
+                  <span className="task-root-label">{k.rootLine}</span>
+                  <span className="task-root-list">
+                    {projectRootsOf(board).map((dir, idx) => (
+                      <code key={dir} className={idx === 0 ? 'task-root-primary' : 'task-root-extra'} dir="auto">
+                        {dir}
+                      </code>
+                    ))}
+                  </span>
                 </>
               ) : (
                 <>
@@ -1263,7 +1272,7 @@ export function TaskBoard({ id, conversations, seen, section, adjustments, pendi
                   </button>
                 </>
               )}
-            </p>
+            </div>
             <ProjectProgress
               board={board}
               threads={threads}
@@ -1289,7 +1298,7 @@ export function TaskBoard({ id, conversations, seen, section, adjustments, pendi
           {files && board.root && (
             <Deferred onClose={() => setFiles(false)}>
               <FileBrowser
-                conv={projectConv(id, board.name, board.root)}
+                conv={projectConv(id, board.name, board.root, board.extraRoots)}
                 onClose={() => setFiles(false)}
                 onPreview={(target) => {
                   setFiles(false);

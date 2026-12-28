@@ -1,5 +1,5 @@
 import { devices, type Page } from '@playwright/test';
-import { existsSync } from 'node:fs';
+import { existsSync, mkdirSync, realpathSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Conversation, ConversationGroup, ConversationSummary, TaskBoard } from '../../src/shared/types';
 import { expect, test } from '../fixtures';
@@ -3047,6 +3047,125 @@ test.describe('projects', () => {
               const r = el.getBoundingClientRect();
               if (r.left < -1 || r.right > vw + 1) bad.push(`${sel} right=${Math.round(r.right)}/${vw}`);
               if (el.scrollWidth > el.clientWidth + 1) bad.push(`${sel} sw=${el.scrollWidth}/${el.clientWidth}`);
+            }
+          }
+          return bad;
+        });
+        expect(overflow, `${lang} ${width}px`).toEqual([]);
+      }
+    }
+  });
+
+  test('multi-folder project: create with extra folders, browse all in Files, add and remove extra folders in Project settings, and keep layout clean across viewports', async ({
+    page,
+    relay,
+  }) => {
+    test.setTimeout(90_000);
+    const primaryDir = join(relay.workDir, 'mf-primary');
+    const extraDirA = join(relay.workDir, 'mf-extra-a');
+    const extraDirB = join(relay.workDir, 'mf-extra-b');
+    mkdirSync(primaryDir, { recursive: true });
+    mkdirSync(extraDirA, { recursive: true });
+    mkdirSync(extraDirB, { recursive: true });
+    writeFileSync(join(primaryDir, 'frontend.txt'), 'frontend\n');
+    writeFileSync(join(extraDirA, 'backend.txt'), 'backend\n');
+    writeFileSync(join(extraDirB, 'shared.txt'), 'shared\n');
+    const realPrimary = realpathSync(primaryDir);
+    const realA = realpathSync(extraDirA);
+    const realB = realpathSync(extraDirB);
+
+    // Create a multi-folder project via New project page.
+    await chooseToCreate(page, 'New project');
+    const form = newProjectPage(page);
+    await form.getByRole('textbox', { name: 'Project name' }).fill('Fullstack');
+    await form.getByRole('textbox', { name: 'Goal of the project' }).fill('Build frontend and backend together');
+    // Replace suggested folder with primaryDir, then add extraDirA.
+    await expect(form.locator('.cwd-chip')).toHaveCount(1);
+    await form.locator('.cwd-chip-remove').first().click();
+    const folderInput = form.getByRole('combobox', { name: 'Project folders' });
+    await folderInput.fill(primaryDir);
+    await folderInput.press('Enter');
+    await folderInput.fill(extraDirA);
+    await folderInput.press('Enter');
+    await expect(form.locator('.cwd-chip')).toHaveCount(2);
+    await form.locator('details.chat-options.more-settings > summary').click();
+    await form.getByRole('radio', { name: /start the tasks myself/ }).check();
+    await form.getByRole('button', { name: 'Create project' }).click();
+    await expect(page.getByRole('heading', { level: 1, name: 'Fullstack' })).toBeVisible();
+
+    // Board shows both primary and extra folder.
+    const rootLine = page.locator('.task-root');
+    await expect(rootLine).toContainText(realPrimary);
+    await expect(rootLine).toContainText(realA);
+
+    // Board Files switches between both folders and labels each folder distinctly.
+    await page.getByRole('button', { name: 'Files of “Fullstack”' }).click();
+    const files = page.getByRole('dialog', { name: 'Files' });
+    await expect(files.locator('.file-row').filter({ hasText: 'frontend.txt' })).toHaveCount(1);
+    const folderSelect = files.getByRole('combobox', { name: 'Folder' });
+    await expect(folderSelect.locator('option[value="cwd"]')).toContainText('mf-primary');
+    await expect(folderSelect.locator('option[value="cwd:1"]')).toContainText('mf-extra-a');
+    await folderSelect.selectOption('cwd:1');
+    await expect(files.locator('.file-row').filter({ hasText: 'backend.txt' })).toHaveCount(1);
+    await page.keyboard.press('Escape');
+    await expect(files).toHaveCount(0);
+
+    // A task started in the project inherits both folders and shows them read-only in Team settings.
+    await page.getByRole('link', { name: 'New task in the project “Fullstack”' }).click();
+    await submitFirstQuestion(page, 'Inspect both folders e2e:team=claude');
+    await finishedReply(page, 'Claude');
+    const convId = chatId(page);
+    const createdConv = await relay.api<Conversation>(`/api/conversations/${convId}`);
+    expect(createdConv.settings.cwd).toBe(realPrimary);
+    expect(createdConv.settings.extraCwds).toEqual([realA]);
+
+    await chooseChatAction(page, 'Team settings');
+    const teamDrawer = page.getByRole('dialog', { name: 'Team settings' });
+    await expect(teamDrawer.locator('.cwd-readonly-list .cwd-chip-locked')).toHaveCount(2);
+    await page.keyboard.press('Escape');
+
+    // Return to board, open Project settings: primary folder is locked, extra folders can be added & removed.
+    const fullstackId = (await relay.api<ConversationGroup[]>('/api/groups')).find((g) => g.name === 'Fullstack')!.id;
+    await page.goto(`${relay.base}/#/task/${fullstackId}`);
+    await page.getByRole('button', { name: 'Project settings' }).click();
+    const settingsDrawer = page.getByRole('dialog', { name: 'Project settings' });
+    await expect(settingsDrawer.locator('.cwd-chip-locked')).toHaveCount(1);
+    await expect(settingsDrawer.locator('.cwd-chip-locked')).toHaveAttribute('title', realPrimary);
+    await expect(settingsDrawer.locator('.cwd-chip')).toHaveCount(2);
+
+    // Add extraDirB and remove extraDirA, then save.
+    const settingsFolderInput = settingsDrawer.getByRole('combobox', { name: 'Project folders' });
+    await settingsFolderInput.fill(extraDirB);
+    await settingsFolderInput.press('Enter');
+    await expect(settingsDrawer.locator('.cwd-chip')).toHaveCount(3);
+    await settingsDrawer.getByRole('button', { name: `Remove ${realA}` }).click();
+    await expect(settingsDrawer.locator('.cwd-chip')).toHaveCount(2);
+    await settingsDrawer.getByRole('button', { name: 'Save', exact: true }).click();
+    await expect(settingsDrawer).toHaveCount(0);
+
+    // Board and existing task both reflect [realPrimary, realB].
+    await expect(rootLine).toContainText(realPrimary);
+    await expect(rootLine).toContainText(realB);
+    await expect(rootLine).not.toContainText(realA);
+    const syncedConv = await relay.api<Conversation>(`/api/conversations/${convId}`);
+    expect(syncedConv.settings.cwd).toBe(realPrimary);
+    expect(syncedConv.settings.extraCwds).toEqual([realB]);
+
+    // Verify responsive containment across desktop, tablet, and narrow phones in both languages.
+    for (const lang of ['en', 'zh-TW'] as const) {
+      await page.evaluate((l) => localStorage.setItem('relay:lang', l), lang);
+      await page.reload();
+      await expect(page.locator('.task-root')).toContainText(realB);
+      for (const width of [1280, 768, 390, 320]) {
+        await page.setViewportSize({ width, height: 844 });
+        const overflow = await page.evaluate(() => {
+          const vw = window.innerWidth;
+          const bad: string[] = [];
+          if (document.documentElement.scrollWidth > vw + 1) bad.push(`doc=${document.documentElement.scrollWidth}/${vw}`);
+          for (const sel of ['.task-page', '.task-root', '.task-root-list']) {
+            for (const el of document.querySelectorAll<HTMLElement>(sel)) {
+              const r = el.getBoundingClientRect();
+              if (r.left < -1 || r.right > vw + 1) bad.push(`${sel} right=${Math.round(r.right)}/${vw}`);
             }
           }
           return bad;

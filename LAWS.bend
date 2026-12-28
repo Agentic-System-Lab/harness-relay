@@ -9463,3 +9463,62 @@ law memory_ui_kind_none_excludes_fact:
 
 law memory_ui_kind_fact_excludes_none:
   {Feat.memory_ui_matches_kind(Feat.MemUiKindNone{}, Feat.MemFilterKindFact{}) == False{} : Bool}
+
+# Multi-folder project extra-root update and validation invariants (`src/server/projectFolders.ts`).
+law project_extra_roots_require_primary_root:
+  for is_proj: Bool
+  for busy: Bool
+  for unshared: Bool
+  for conf: Bool
+  {Proj.can_update_project_extra_roots(False{}, is_proj, busy, unshared, conf) == False{} : Bool}
+
+law project_extra_roots_require_project:
+  for has_root: Bool
+  for busy: Bool
+  for unshared: Bool
+  for conf: Bool
+  {Proj.can_update_project_extra_roots(has_root, False{}, busy, unshared, conf) == False{} : Bool}
+
+law project_extra_roots_refused_while_busy:
+  for has_root: Bool
+  for is_proj: Bool
+  for unshared: Bool
+  for conf: Bool
+  {Proj.can_update_project_extra_roots(has_root, is_proj, True{}, unshared, conf) == False{} : Bool}
+
+law project_extra_roots_unshared_removal_needs_confirm:
+  {Proj.can_update_project_extra_roots(True{}, True{}, False{}, True{}, False{}) == False{} : Bool}
+
+law project_extra_roots_confirmed_removal_allowed:
+  {Proj.can_update_project_extra_roots(True{}, True{}, False{}, True{}, True{}) == True{} : Bool}
+
+law project_extra_roots_clean_update_allowed:
+  for conf: Bool
+  {Proj.can_update_project_extra_roots(True{}, True{}, False{}, False{}, conf) == True{} : Bool}
+
+law project_extra_root_refuses_over_limit:
+  for nd: Bool
+  for nn: Bool
+  for ed: Bool
+  {Proj.project_extra_root_valid(False{}, nd, nn, ed) == False{} : Bool}
+
+law project_extra_root_refuses_duplicate:
+  for lim: Bool
+  for nn: Bool
+  for ed: Bool
+  {Proj.project_extra_root_valid(lim, False{}, nn, ed) == False{} : Bool}
+
+law project_extra_root_refuses_nested:
+  for lim: Bool
+  for nd: Bool
+  for ed: Bool
+  {Proj.project_extra_root_valid(lim, nd, False{}, ed) == False{} : Bool}
+
+law project_extra_root_refuses_disallowed_edit:
+  for lim: Bool
+  for nd: Bool
+  for nn: Bool
+  {Proj.project_extra_root_valid(lim, nd, nn, False{}) == False{} : Bool}
+
+law project_extra_root_valid_all_pass:
+  {Proj.project_extra_root_valid(True{}, True{}, True{}, True{}) == True{} : Bool}

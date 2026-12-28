@@ -3500,9 +3500,17 @@ export interface ReviseTeamRequest {
 /** The most working directories a conversation may have (`cwd` and `extraCwds` together). */
 export const MAX_CWDS = 8;
 
+/** Error code when removing an extra project folder would discard unshared worktree changes without explicit confirmation. */
+export const PROJECT_EXTRA_ROOT_UNSHARED = 'project-extra-root-unshared';
+
 /** A conversation's working directories: `cwd`, then `extraCwds`. */
 export function cwdsOf(s: { cwd: string; extraCwds?: readonly string[] }): string[] {
   return [s.cwd, ...(s.extraCwds ?? [])];
+}
+
+/** A project's folders: `root`, then `extraRoots` (empty when the project has no folder). */
+export function projectRootsOf(p: { root?: string; extraRoots?: readonly string[] } | undefined): string[] {
+  return p?.root ? [p.root, ...(p.extraRoots ?? [])] : [];
 }
 
 /** `cwd` and `extraCwds` for a list of working directories (the first is `cwd`). */
@@ -5719,6 +5727,8 @@ export interface ConversationGroup {
   keptGoal?: string;
   /** The folder it had as a project, offered again when it is made one (a project's folder is set once). */
   keptRoot?: string;
+  /** The extra folders it had as a project, offered again when it is made one. */
+  keptExtraRoots?: string[];
   /** The default file permission level it had as a project, offered again when it is made one. */
   keptPermission?: PermissionLevel;
   /** Whether its tasks defaulted to lead review as a project, offered again when it is made one. */
@@ -5745,6 +5755,12 @@ export interface TaskGroupInfo {
    * its own worktree of it. Absent for a project made before folders, until the user sets one.
    */
   root?: string;
+  /**
+   * Additional folders shared by every chat in the project (absent: none). Each is an independent git repository's top
+   * folder; chats get their own team worktree of each and share changes back atomically. May be added or removed later
+   * in Project settings.
+   */
+  extraRoots?: string[];
   /**
    * Default file permission level for new tasks started in this project (`read-only`, `edit`, `auto`, `full`).
    * Absent on older projects: defaults to `auto` (Approve for me).
@@ -6104,6 +6120,8 @@ export interface TaskBoard {
   clarificationPending?: boolean;
   /** The project's folder (`TaskGroupInfo.root`). */
   root?: string;
+  /** Additional folders shared by every chat in the project (`TaskGroupInfo.extraRoots`). */
+  extraRoots?: string[];
   /** The project's default file permission level for new tasks (`TaskGroupInfo.permission`). */
   permission?: PermissionLevel;
   /** Whether new tasks started in this project default to lead review (`TaskGroupInfo.leadReview`). */
