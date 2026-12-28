@@ -895,7 +895,13 @@ test.describe('projects', () => {
 
     // Its ⋯ makes it a plain group, after the board's own warning: under Groups then, its chat still in it.
     const menu = await rowMenu(page, launch);
-    await expect(menu.locator('.menu-pop-label')).toHaveText(['New task', 'Rename project', 'Make it a plain group', 'Delete project']);
+    await expect(menu.locator('.menu-pop-label')).toHaveText([
+      'New task',
+      'Share project',
+      'Rename project',
+      'Make it a plain group',
+      'Delete project',
+    ]);
     page.once('dialog', (d) => {
       expect(d.message()).toContain('cannot be undone');
       void d.accept();
