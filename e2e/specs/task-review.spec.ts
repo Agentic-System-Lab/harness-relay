@@ -595,9 +595,27 @@ test('project working state ledger supports search, category filtering, isolated
   await addSelect.selectOption('correction');
   await addInput.fill('Draft constraint not yet submitted');
 
-  // Category filter pills filter entries and show accurate match counter without changing Add-entry draft.
+  // Category filter pills filter entries, support ARIA radiogroup arrow/Home/End keyboard navigation, and preserve Add-entry draft.
   const filterGroup = section.getByRole('radiogroup', { name: en.longTerm.ledgerFilterCategory });
-  await filterGroup.getByRole('radio', { name: /Constraint/ }).click();
+  const allRadio = filterGroup.getByRole('radio', { name: /^All\b/ });
+  const constraintRadio = filterGroup.getByRole('radio', { name: /Constraint/ });
+  const correctionRadio = filterGroup.getByRole('radio', { name: /Correction/ });
+  await expect(allRadio).toHaveAttribute('tabindex', '0');
+  await expect(constraintRadio).toHaveAttribute('tabindex', '-1');
+  await allRadio.focus();
+  await page.keyboard.press('ArrowRight');
+  await expect(constraintRadio).toBeFocused();
+  await expect(constraintRadio).toHaveAttribute('aria-checked', 'true');
+  await expect(constraintRadio).toHaveAttribute('tabindex', '0');
+  await expect(allRadio).toHaveAttribute('tabindex', '-1');
+  await expect(section.locator('.project-ledger-item')).toHaveCount(3);
+  await page.keyboard.press('End');
+  await expect(correctionRadio).toBeFocused();
+  await expect(section.locator('.project-ledger-item')).toHaveCount(2);
+  await page.keyboard.press('Home');
+  await expect(allRadio).toBeFocused();
+  await expect(section.locator('.project-ledger-item')).toHaveCount(10);
+  await constraintRadio.click();
   await expect(section.locator('.project-ledger-item')).toHaveCount(3);
   await expect(section).toContainText(en.longTerm.matchCount(3, 10));
   await expect(addSelect).toHaveValue('correction');

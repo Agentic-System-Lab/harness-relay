@@ -12680,6 +12680,11 @@ def Laws.ledger_ui_reset_search_clears_all_filters(add, search):
     case Feat.LedgerUiAddDraft{_, _} Feat.LedgerUiSearchState{_, _}:
       {==}
 
+def Laws.ledger_ui_reset_all_clears_add_and_search(add, search):
+  match add search:
+    case Feat.LedgerUiAddDraft{_, _} Feat.LedgerUiSearchState{_, _}:
+      {==}
+
 def Laws.ledger_ui_category_all_matches_every_category(cat):
   match cat:
     case Feat.LedgerCatConstraint{}:
@@ -12691,20 +12696,89 @@ def Laws.ledger_ui_category_all_matches_every_category(cat):
     case Feat.LedgerCatCorrection{}:
       {==}
 
-def Laws.ledger_ui_constraint_filter_excludes_decision():
-  {==}
-
-def Laws.ledger_ui_decision_filter_excludes_open_question():
-  {==}
-
-def Laws.ledger_ui_open_question_filter_excludes_correction():
-  {==}
-
-def Laws.ledger_ui_correction_filter_excludes_constraint():
-  {==}
+def Laws.ledger_ui_category_filter_exact_match(c1, c2):
+  match c1 c2:
+    case Feat.LedgerCatConstraint{} Feat.LedgerCatConstraint{}:
+      {==}
+    case Feat.LedgerCatConstraint{} Feat.LedgerCatDecision{}:
+      {==}
+    case Feat.LedgerCatConstraint{} Feat.LedgerCatOpenQuestion{}:
+      {==}
+    case Feat.LedgerCatConstraint{} Feat.LedgerCatCorrection{}:
+      {==}
+    case Feat.LedgerCatDecision{} Feat.LedgerCatConstraint{}:
+      {==}
+    case Feat.LedgerCatDecision{} Feat.LedgerCatDecision{}:
+      {==}
+    case Feat.LedgerCatDecision{} Feat.LedgerCatOpenQuestion{}:
+      {==}
+    case Feat.LedgerCatDecision{} Feat.LedgerCatCorrection{}:
+      {==}
+    case Feat.LedgerCatOpenQuestion{} Feat.LedgerCatConstraint{}:
+      {==}
+    case Feat.LedgerCatOpenQuestion{} Feat.LedgerCatDecision{}:
+      {==}
+    case Feat.LedgerCatOpenQuestion{} Feat.LedgerCatOpenQuestion{}:
+      {==}
+    case Feat.LedgerCatOpenQuestion{} Feat.LedgerCatCorrection{}:
+      {==}
+    case Feat.LedgerCatCorrection{} Feat.LedgerCatConstraint{}:
+      {==}
+    case Feat.LedgerCatCorrection{} Feat.LedgerCatDecision{}:
+      {==}
+    case Feat.LedgerCatCorrection{} Feat.LedgerCatOpenQuestion{}:
+      {==}
+    case Feat.LedgerCatCorrection{} Feat.LedgerCatCorrection{}:
+      {==}
 
 def Laws.ledger_ui_text_mismatch_excludes_entry(cat, cf):
   {==}
+
+def Laws.ledger_ui_entry_matches_all_when_text_ok(cat):
+  match cat:
+    case Feat.LedgerCatConstraint{}:
+      {==}
+    case Feat.LedgerCatDecision{}:
+      {==}
+    case Feat.LedgerCatOpenQuestion{}:
+      {==}
+    case Feat.LedgerCatCorrection{}:
+      {==}
+
+def Laws.ledger_ui_entry_matches_exact_category_when_text_ok(c1, c2):
+  match c1 c2:
+    case Feat.LedgerCatConstraint{} Feat.LedgerCatConstraint{}:
+      {==}
+    case Feat.LedgerCatConstraint{} Feat.LedgerCatDecision{}:
+      {==}
+    case Feat.LedgerCatConstraint{} Feat.LedgerCatOpenQuestion{}:
+      {==}
+    case Feat.LedgerCatConstraint{} Feat.LedgerCatCorrection{}:
+      {==}
+    case Feat.LedgerCatDecision{} Feat.LedgerCatConstraint{}:
+      {==}
+    case Feat.LedgerCatDecision{} Feat.LedgerCatDecision{}:
+      {==}
+    case Feat.LedgerCatDecision{} Feat.LedgerCatOpenQuestion{}:
+      {==}
+    case Feat.LedgerCatDecision{} Feat.LedgerCatCorrection{}:
+      {==}
+    case Feat.LedgerCatOpenQuestion{} Feat.LedgerCatConstraint{}:
+      {==}
+    case Feat.LedgerCatOpenQuestion{} Feat.LedgerCatDecision{}:
+      {==}
+    case Feat.LedgerCatOpenQuestion{} Feat.LedgerCatOpenQuestion{}:
+      {==}
+    case Feat.LedgerCatOpenQuestion{} Feat.LedgerCatCorrection{}:
+      {==}
+    case Feat.LedgerCatCorrection{} Feat.LedgerCatConstraint{}:
+      {==}
+    case Feat.LedgerCatCorrection{} Feat.LedgerCatDecision{}:
+      {==}
+    case Feat.LedgerCatCorrection{} Feat.LedgerCatOpenQuestion{}:
+      {==}
+    case Feat.LedgerCatCorrection{} Feat.LedgerCatCorrection{}:
+      {==}
 
 def Laws.ledger_ui_empty_kind_empty_when_unfiltered():
   {==}
@@ -12712,5 +12786,13 @@ def Laws.ledger_ui_empty_kind_empty_when_unfiltered():
 def Laws.ledger_ui_empty_kind_no_match_on_query(cf):
   {==}
 
-def Laws.ledger_ui_empty_kind_no_match_on_category_filter():
-  {==}
+def Laws.ledger_ui_empty_kind_no_match_on_any_category_filter(cat):
+  match cat:
+    case Feat.LedgerCatConstraint{}:
+      {==}
+    case Feat.LedgerCatDecision{}:
+      {==}
+    case Feat.LedgerCatOpenQuestion{}:
+      {==}
+    case Feat.LedgerCatCorrection{}:
+      {==}

@@ -49,6 +49,12 @@ describe('projectLedger UI pure logic (src/web/projectLedger.ts)', () => {
     st = ledgerPanelReducer(st, { type: 'reset-search' });
     expect(st.add).toEqual({ text: 'Draft kept', category: 'decision' });
     expect(st.search).toEqual(DEFAULT_LEDGER_SEARCH);
+
+    // reset-all clears both add draft (including category) and search filters (used on project switch)
+    st = ledgerPanelReducer(st, { type: 'set-search-query', query: 'wal' });
+    st = ledgerPanelReducer(st, { type: 'set-search-category', category: 'correction' });
+    st = ledgerPanelReducer(st, { type: 'reset-all' });
+    expect(st).toEqual(INITIAL_LEDGER_PANEL_STATE);
   });
 
   it('counts categories accurately and filters by category and bilingual search tokens', () => {
@@ -64,27 +70,37 @@ describe('projectLedger UI pure logic (src/web/projectLedger.ts)', () => {
       entry({ id: 'pl_3', category: 'open_question', text: 'Should retry cap at 60s?', state: 'active' }),
       entry({ id: 'pl_4', category: 'correction', text: 'Token TTL is 15 minutes, not 60', state: 'active' }),
       entry({ id: 'pl_5', category: 'constraint', text: 'Keep schema migrations append-only', state: 'active' }),
+      entry({
+        id: 'pl_6',
+        category: 'decision',
+        text: 'Lead decision on API versioning',
+        state: 'active',
+        author: { kind: 'lead', provider: 'claude' },
+      }),
     ];
 
     expect(ledgerCategoryCounts(entries)).toEqual({
-      all: 5,
+      all: 6,
       constraint: 2,
-      decision: 1,
+      decision: 2,
       open_question: 1,
       correction: 1,
     });
 
     // Category filters
-    expect(shownLedgerEntries(entries, { category: 'all' }).map((e) => e.id)).toEqual(['pl_1', 'pl_2', 'pl_3', 'pl_4', 'pl_5']);
+    expect(shownLedgerEntries(entries, { category: 'all' }).map((e) => e.id)).toEqual(['pl_1', 'pl_2', 'pl_3', 'pl_4', 'pl_5', 'pl_6']);
     expect(shownLedgerEntries(entries, { category: 'constraint' }).map((e) => e.id)).toEqual(['pl_1', 'pl_5']);
-    expect(shownLedgerEntries(entries, { category: 'decision' }).map((e) => e.id)).toEqual(['pl_2']);
+    expect(shownLedgerEntries(entries, { category: 'decision' }).map((e) => e.id)).toEqual(['pl_2', 'pl_6']);
     expect(shownLedgerEntries(entries, { category: 'open_question' }).map((e) => e.id)).toEqual(['pl_3']);
     expect(shownLedgerEntries(entries, { category: 'correction' }).map((e) => e.id)).toEqual(['pl_4']);
 
-    // Multi-word text + ID + agent author name search
+    // Multi-word text + ID + agent/lead author name & provider search
     expect(shownLedgerEntries(entries, 'sqlite wal').map((e) => e.id)).toEqual(['pl_2']);
     expect(shownLedgerEntries(entries, 'pl_4').map((e) => e.id)).toEqual(['pl_4']);
     expect(shownLedgerEntries(entries, 'codex').map((e) => e.id)).toEqual(['pl_2']);
+    expect(shownLedgerEntries(entries, 'lead').map((e) => e.id)).toEqual(['pl_6']);
+    expect(shownLedgerEntries(entries, '首席').map((e) => e.id)).toEqual(['pl_6']);
+    expect(shownLedgerEntries(entries, 'claude').map((e) => e.id)).toEqual(['pl_6']);
 
     // Bilingual category & state tokens (EN + zh-TW)
     expect(shownLedgerEntries(entries, '約束').map((e) => e.id)).toEqual(['pl_1', 'pl_5']);

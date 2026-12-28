@@ -29,7 +29,8 @@ export type LedgerPanelAction =
   | { type: 'clear-add-after-submit' }
   | { type: 'set-search-query'; query: string }
   | { type: 'set-search-category'; category: LedgerCategoryFilter }
-  | { type: 'reset-search' };
+  | { type: 'reset-search' }
+  | { type: 'reset-all' };
 
 export const DEFAULT_LEDGER_SEARCH: LedgerSearchFilter = {
   query: '',
@@ -60,6 +61,8 @@ export function ledgerPanelReducer(state: LedgerPanelState, action: LedgerPanelA
       return { ...state, search: { ...state.search, category: action.category } };
     case 'reset-search':
       return { ...state, search: DEFAULT_LEDGER_SEARCH };
+    case 'reset-all':
+      return INITIAL_LEDGER_PANEL_STATE;
   }
 }
 
@@ -108,15 +111,18 @@ export function ledgerEmptyKind(filter: Partial<LedgerSearchFilter>): 'no-match'
   return hasActiveLedgerFilters(filter) ? 'no-match' : 'empty';
 }
 
-/** Synthetic bilingual category and state metadata tokens for a ledger entry. */
-export function ledgerMetadataTokens(entry: Pick<ProjectLedgerEntry, 'category' | 'state'>): string[] {
-  return [...CATEGORY_SEARCH_TOKENS[entry.category], ...STATE_SEARCH_TOKENS[entry.state]];
+/** Synthetic bilingual category, state, and author metadata tokens for a ledger entry. */
+export function ledgerMetadataTokens(entry: Pick<ProjectLedgerEntry, 'category' | 'state' | 'author'>): string[] {
+  const tokens = [...CATEGORY_SEARCH_TOKENS[entry.category], ...STATE_SEARCH_TOKENS[entry.state]];
+  if (entry.author.kind === 'lead') tokens.push('lead', '首席', '首席成員');
+  else if (entry.author.kind === 'user') tokens.push('user', 'you', '使用者');
+  return tokens;
 }
 
 /**
  * Whether a ledger entry matches every space-separated word of `query` (case-insensitive): each word may match
- * either as a substring of the entry's own fields (`text`, `id`, agent author name) or via exact/prefix match
- * against its bilingual category/state metadata tokens.
+ * either as a substring of the entry's own fields (`text`, `id`, agent name / provider) or via exact/prefix match
+ * against its bilingual category/state/author metadata tokens.
  */
 export function matchesLedgerQuery(
   entry: Pick<ProjectLedgerEntry, 'text' | 'id' | 'category' | 'state' | 'author'>,
@@ -124,8 +130,13 @@ export function matchesLedgerQuery(
 ): boolean {
   const words = query.toLowerCase().split(/\s+/).filter(Boolean);
   if (!words.length) return true;
-  const authorName = entry.author.kind === 'agent' ? entry.author.name : '';
-  const contentHay = `${entry.text}\n${entry.id}\n${authorName}`.toLowerCase();
+  const authorHay =
+    entry.author.kind === 'agent'
+      ? `${entry.author.name}\n${entry.author.provider}`
+      : entry.author.kind === 'lead'
+        ? entry.author.provider
+        : '';
+  const contentHay = `${entry.text}\n${entry.id}\n${authorHay}`.toLowerCase();
   const metaTokens = ledgerMetadataTokens(entry);
   return words.every((w) => contentHay.includes(w) || metaTokens.some((tok) => matchesMetadataToken(tok, w)));
 }

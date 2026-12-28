@@ -31,6 +31,24 @@ const FENCE_RE = /^[ \t]{0,3}(`{3,}|~{3,})/;
 const LEDGER_OPEN_RE = /^[ \t]{0,3}<ledger\b([^>\n]*)>([\s\S]*?)<\/ledger>[ \t]*$/i;
 const LEDGER_OPEN_LINE_RE = /^[ \t]{0,3}<ledger\b([^>\n]*)>(.*)$/i;
 const LEDGER_CLOSE_RE = /^(.*?)<\/ledger>[ \t]*$/i;
+/** Generous pre-redaction ceiling so secrets straddling `LEDGER_LIMITS.maxEntryChars` stay intact until redacted. */
+const RAW_LEDGER_CAP = 10_000;
+const REDACTED_TOKEN = '[redacted]';
+
+/**
+ * Truncates already-redacted ledger text to `maxChars` without ever slicing a `[redacted]` marker mid-token.
+ */
+export function truncateRedactedLedgerText(text: string, maxChars: number = LEDGER_LIMITS.maxEntryChars): string {
+  const trimmed = text.trim();
+  if (trimmed.length <= maxChars) return trimmed;
+  let cut = maxChars;
+  const searchFrom = Math.max(0, maxChars - REDACTED_TOKEN.length + 1);
+  const markerIdx = trimmed.indexOf(REDACTED_TOKEN, searchFrom);
+  if (markerIdx !== -1 && markerIdx < maxChars && markerIdx + REDACTED_TOKEN.length > maxChars) {
+    cut = markerIdx;
+  }
+  return trimmed.slice(0, cut).trim();
+}
 
 function parseCategory(attrs: string): LedgerCategory | undefined {
   for (const m of attrs.matchAll(/(?<![\w-])category\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`/]+))/gi)) {
@@ -68,7 +86,7 @@ export function splitLedgerBlocks(text: string): { text: string; ops: LedgerOp[]
     const single = LEDGER_OPEN_RE.exec(line);
     if (single) {
       const cat = parseCategory(single[1] ?? '');
-      const body = (single[2] ?? '').trim().slice(0, LEDGER_LIMITS.maxEntryChars).trim();
+      const body = (single[2] ?? '').trim().slice(0, RAW_LEDGER_CAP).trim();
       if (cat && body) {
         ops.push({ category: cat, text: body });
         continue;
@@ -95,7 +113,7 @@ export function splitLedgerBlocks(text: string): { text: string; ops: LedgerOp[]
           buf.push(lines[j]!);
         }
         if (closed >= 0) {
-          const body = buf.join('\n').trim().slice(0, LEDGER_LIMITS.maxEntryChars).trim();
+          const body = buf.join('\n').trim().slice(0, RAW_LEDGER_CAP).trim();
           if (body) ops.push({ category: cat, text: body });
           i = closed;
           continue;

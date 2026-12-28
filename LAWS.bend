@@ -9532,26 +9532,34 @@ law ledger_ui_reset_search_clears_all_filters:
   for search: Feat.LedgerUiSearchState
   {Feat.ledger_ui_panel_search(Feat.ledger_ui_reduce(Feat.LedgerUiPanelState{add, search}, Feat.LedgerActResetSearch{})) == Feat.LedgerUiSearchState{False{}, Feat.LedgerFilterAll{}} : Feat.LedgerUiSearchState}
 
+law ledger_ui_reset_all_clears_add_and_search:
+  for add: Feat.LedgerUiAddDraft
+  for search: Feat.LedgerUiSearchState
+  {Feat.ledger_ui_reduce(Feat.LedgerUiPanelState{add, search}, Feat.LedgerActResetAll{}) == Feat.LedgerUiPanelState{Feat.LedgerUiAddDraft{False{}, Feat.LedgerCatConstraint{}}, Feat.LedgerUiSearchState{False{}, Feat.LedgerFilterAll{}}} : Feat.LedgerUiPanelState}
+
 law ledger_ui_category_all_matches_every_category:
   for cat: Feat.LedgerUiCategory
   {Feat.ledger_ui_matches_category(cat, Feat.LedgerFilterAll{}) == True{} : Bool}
 
-law ledger_ui_constraint_filter_excludes_decision:
-  {Feat.ledger_ui_matches_category(Feat.LedgerCatDecision{}, Feat.LedgerFilterConstraint{}) == False{} : Bool}
-
-law ledger_ui_decision_filter_excludes_open_question:
-  {Feat.ledger_ui_matches_category(Feat.LedgerCatOpenQuestion{}, Feat.LedgerFilterDecision{}) == False{} : Bool}
-
-law ledger_ui_open_question_filter_excludes_correction:
-  {Feat.ledger_ui_matches_category(Feat.LedgerCatCorrection{}, Feat.LedgerFilterOpenQuestion{}) == False{} : Bool}
-
-law ledger_ui_correction_filter_excludes_constraint:
-  {Feat.ledger_ui_matches_category(Feat.LedgerCatConstraint{}, Feat.LedgerFilterCorrection{}) == False{} : Bool}
+# Universal exact self-match (4 pairs) and pairwise mutual exclusivity (12 pairs) across all 4 ledger categories.
+law ledger_ui_category_filter_exact_match:
+  for c1: Feat.LedgerUiCategory
+  for c2: Feat.LedgerUiCategory
+  {Feat.ledger_ui_matches_category(c1, Feat.ledger_ui_filter_of(c2)) == Feat.ledger_ui_cat_eq(c1, c2) : Bool}
 
 law ledger_ui_text_mismatch_excludes_entry:
   for cat: Feat.LedgerUiCategory
   for cf: Feat.LedgerUiCategoryFilter
   {Feat.ledger_ui_entry_matches(cat, cf, False{}) == False{} : Bool}
+
+law ledger_ui_entry_matches_all_when_text_ok:
+  for cat: Feat.LedgerUiCategory
+  {Feat.ledger_ui_entry_matches(cat, Feat.LedgerFilterAll{}, True{}) == True{} : Bool}
+
+law ledger_ui_entry_matches_exact_category_when_text_ok:
+  for c1: Feat.LedgerUiCategory
+  for c2: Feat.LedgerUiCategory
+  {Feat.ledger_ui_entry_matches(c1, Feat.ledger_ui_filter_of(c2), True{}) == Feat.ledger_ui_cat_eq(c1, c2) : Bool}
 
 law ledger_ui_empty_kind_empty_when_unfiltered:
   {Feat.ledger_ui_empty_kind(False{}, Feat.LedgerFilterAll{}) == Feat.MemUiEmptyState{} : Feat.MemoryUiEmptyKind}
@@ -9560,5 +9568,6 @@ law ledger_ui_empty_kind_no_match_on_query:
   for cf: Feat.LedgerUiCategoryFilter
   {Feat.ledger_ui_empty_kind(True{}, cf) == Feat.MemUiNoMatch{} : Feat.MemoryUiEmptyKind}
 
-law ledger_ui_empty_kind_no_match_on_category_filter:
-  {Feat.ledger_ui_empty_kind(False{}, Feat.LedgerFilterConstraint{}) == Feat.MemUiNoMatch{} : Feat.MemoryUiEmptyKind}
+law ledger_ui_empty_kind_no_match_on_any_category_filter:
+  for cat: Feat.LedgerUiCategory
+  {Feat.ledger_ui_empty_kind(False{}, Feat.ledger_ui_filter_of(cat)) == Feat.MemUiNoMatch{} : Feat.MemoryUiEmptyKind}

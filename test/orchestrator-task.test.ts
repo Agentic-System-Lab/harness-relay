@@ -2254,4 +2254,83 @@ describe('sharing a chat’s team worktree with its project', () => {
     // Follower's woken turn received the promoted ledger entry right away!
     expect(calls.some((c) => c.prompt.includes('<project_ledger>') && c.prompt.includes('Use SQLite WAL mode'))).toBe(true);
   });
+
+  it('redacts secrets straddling LEDGER_LIMITS.maxEntryChars without mid-token [redacted] cuts, strips <ledger> on failed or discovery turns without persisting, and ignores archived rows for the project cap', async () => {
+    const g = taskGroup();
+    // 1. Secret straddling offset 500 is fully redacted BEFORE truncation, and a boundary [redacted] marker is never sliced mid-token.
+    const c = conversation({ mode: 'relay', permission: 'read-only' });
+    c.title = 'Redaction';
+    store.saveMeta(c);
+    store.moveToGroup(c.id, g);
+    const boundarySecret = ['sk', 'proj', 'Z9y8X7w6V5u4T3s2R1q0P9o8N7m6'].join('-');
+    // Place the secret starting at offset 490 (with word boundary, straddling 500) so slicing before redaction would leak `sk-proj-Z9`.
+    const pad = `${'a'.repeat(489)} `;
+    // Also place a secret starting at offset 495 so the 10-char `[redacted]` replacement itself straddles offset 500.
+    const padMid = `${'b'.repeat(494)} `;
+    fake.reply = () =>
+      `Noted.\n<ledger category="constraint">${pad}${boundarySecret} trailing words</ledger>\n<ledger category="constraint">${padMid}${boundarySecret} trailing</ledger>`;
+    await orchestrator.send(c.id, '@Alice test boundary secret');
+    await finish(c.id);
+
+    const saved = store.projectLedger(g);
+    expect(saved).toHaveLength(2);
+    for (const item of saved) {
+      expect(item.text).not.toContain('sk-proj');
+      expect(item.text).not.toContain('Z9y8');
+      expect(item.text).not.toMatch(/\[redac(?!ted\])/);
+      expect(item.text.length).toBeLessThanOrEqual(500);
+    }
+    expect(saved.some((e) => e.text.startsWith('aaa') && e.text.endsWith('[redacted]'))).toBe(true);
+    expect(saved.some((e) => e.text.startsWith('bbb') && e.text === 'b'.repeat(494))).toBe(true);
+
+    // 2. Discovery chat strips <ledger> tags from its reply without persisting any entry.
+    const disc = conversation({ mode: 'relay', permission: 'read-only' });
+    disc.title = 'Discovery';
+    disc.taskRole = 'discovery';
+    store.saveMeta(disc);
+    store.moveToGroup(disc.id, g);
+    fake.reply = () => 'Clarifying scope.\n<ledger category="decision">Should never persist from discovery</ledger>';
+    await orchestrator.send(disc.id, '@Alice clarify');
+    await finish(disc.id);
+
+    expect(store.projectLedger(g)).toHaveLength(2);
+    const discReply = agentMessages(store.get(disc.id)!).at(-1)!;
+    const discText = discReply.parts.map((p) => (p.type === 'text' ? p.text : '')).join('\n');
+    expect(discText).toContain('Clarifying scope.');
+    expect(discText).not.toContain('<ledger');
+
+    // 3. Failed/aborted turn (`finished = false`) strips <ledger> tags from partial reply without persisting.
+    fake.inTurn = async (_name, o) => {
+      o.onEvent({ type: 'text', text: 'Partial output.\n<ledger category="correction">Should never persist on error</ledger>' });
+    };
+    fake.fail = () => new Error('CLI crashed mid-reply');
+    await orchestrator.send(c.id, '@Alice fail after ledger');
+    await finish(c.id);
+    fake.inTurn = undefined;
+    fake.fail = undefined;
+
+    expect(store.projectLedger(g)).toHaveLength(2);
+    const failedReply = agentMessages(store.get(c.id)!).at(-1)!;
+    const failedText = failedReply.parts.map((p) => (p.type === 'text' ? p.text : '')).join('\n');
+    expect(failedText).not.toContain('<ledger');
+
+    // 4. Archived entries do not count toward LEDGER_LIMITS.maxEntriesPerProject (200).
+    for (let i = 0; i < 205; i++) {
+      store.saveProjectLedgerEntry({
+        id: `pl_arch_${i}`,
+        groupId: g,
+        category: 'decision',
+        text: `Archived ${i}`,
+        state: 'archived',
+        author: { kind: 'user' },
+        createdAt: 100 + i,
+        updatedAt: 100 + i,
+      });
+    }
+    fake.reply = () => 'Still has room.\n<ledger category="open_question">Archived entries do not consume cap</ledger>';
+    await orchestrator.send(c.id, '@Alice check cap');
+    await finish(c.id);
+
+    expect(store.projectLedger(g).some((e) => e.text === 'Archived entries do not consume cap')).toBe(true);
+  });
 });

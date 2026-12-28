@@ -1995,6 +1995,7 @@ type LedgerUiAction is Data:
   LedgerActSetSearchQuery{has_query: Bool}
   LedgerActSetSearchCategory{category: LedgerUiCategoryFilter}
   LedgerActResetSearch{}
+  LedgerActResetAll{}
 
 def ledger_ui_panel_add(st: LedgerUiPanelState) -> LedgerUiAddDraft:
   match st:
@@ -2022,6 +2023,32 @@ def ledger_ui_reduce(st: LedgerUiPanelState, act: LedgerUiAction) -> LedgerUiPan
           LedgerUiPanelState{LedgerUiAddDraft{at, ac}, LedgerUiSearchState{sq, c}}
         case LedgerActResetSearch{}:
           LedgerUiPanelState{LedgerUiAddDraft{at, ac}, LedgerUiSearchState{False{}, LedgerFilterAll{}}}
+        case LedgerActResetAll{}:
+          LedgerUiPanelState{LedgerUiAddDraft{False{}, LedgerCatConstraint{}}, LedgerUiSearchState{False{}, LedgerFilterAll{}}}
+
+def ledger_ui_cat_eq(a: LedgerUiCategory, b: LedgerUiCategory) -> Bool:
+  match a b:
+    case LedgerCatConstraint{} LedgerCatConstraint{}:
+      True{}
+    case LedgerCatDecision{} LedgerCatDecision{}:
+      True{}
+    case LedgerCatOpenQuestion{} LedgerCatOpenQuestion{}:
+      True{}
+    case LedgerCatCorrection{} LedgerCatCorrection{}:
+      True{}
+    case _ _:
+      False{}
+
+def ledger_ui_filter_of(cat: LedgerUiCategory) -> LedgerUiCategoryFilter:
+  match cat:
+    case LedgerCatConstraint{}:
+      LedgerFilterConstraint{}
+    case LedgerCatDecision{}:
+      LedgerFilterDecision{}
+    case LedgerCatOpenQuestion{}:
+      LedgerFilterOpenQuestion{}
+    case LedgerCatCorrection{}:
+      LedgerFilterCorrection{}
 
 def ledger_ui_matches_category(cat: LedgerUiCategory, filter: LedgerUiCategoryFilter) -> Bool:
   match cat filter:

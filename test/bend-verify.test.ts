@@ -13050,18 +13050,19 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
     const actions: { ts: PanelAction; bend: Record<string, unknown> }[] = [
       { ts: { type: 'set-add-text', text: '' }, bend: { $: 'LedgerActSetAddText', has_text: false } },
       { ts: { type: 'set-add-text', text: 'Pin Node 24' }, bend: { $: 'LedgerActSetAddText', has_text: true } },
-      {
-        ts: { type: 'set-add-category', category: 'correction' },
-        bend: { $: 'LedgerActSetAddCategory', category: { $: 'LedgerCatCorrection' } },
-      },
+      ...categories.map((c) => ({
+        ts: { type: 'set-add-category', category: c.ts } as PanelAction,
+        bend: { $: 'LedgerActSetAddCategory', category: c.bend },
+      })),
       { ts: { type: 'clear-add-after-submit' }, bend: { $: 'LedgerActClearAddSubmit' } },
       { ts: { type: 'set-search-query', query: '' }, bend: { $: 'LedgerActSetSearchQuery', has_query: false } },
       { ts: { type: 'set-search-query', query: 'node' }, bend: { $: 'LedgerActSetSearchQuery', has_query: true } },
-      {
-        ts: { type: 'set-search-category', category: 'open_question' },
-        bend: { $: 'LedgerActSetSearchCategory', category: { $: 'LedgerFilterOpenQuestion' } },
-      },
+      ...catFilters.map((cf) => ({
+        ts: { type: 'set-search-category', category: cf.ts } as PanelAction,
+        bend: { $: 'LedgerActSetSearchCategory', category: cf.bend },
+      })),
       { ts: { type: 'reset-search' }, bend: { $: 'LedgerActResetSearch' } },
+      { ts: { type: 'reset-all' }, bend: { $: 'LedgerActResetAll' } },
     ];
     for (const init of initials) {
       for (const act of actions) {

@@ -1269,7 +1269,7 @@ export function taskContext(o: {
   const maxWakes = o.maxWakes ?? TASK_LIMITS.wakes;
   const discovery =
     o.self.role === 'discovery'
-      ? '\nDiscovery mode: this chat is a read-only requirements-clarification conversation between the user and the lead member before planning or executing tasks. Read the project folder and any attached goal files for context, then ask concise, structured questions to clarify scope, non-goals, key trade-offs, constraints, and acceptance criteria. Do NOT start implementing or modifying files, and do NOT emit <task-card> or <task-message> blocks unless the user explicitly asks you to. Once the key requirements are settled, summarize the agreed conclusions concisely and let the user know they can click Finalize goal & plan tasks to save the updated goal and brief and generate the task plan.'
+      ? '\nDiscovery mode: this chat is a read-only requirements-clarification conversation between the user and the lead member before planning or executing tasks. Read the project folder and any attached goal files for context, then ask concise, structured questions to clarify scope, non-goals, key trade-offs, constraints, and acceptance criteria. Do NOT start implementing or modifying files, and do NOT emit <task-card>, <task-message>, or <ledger> blocks. Once the key requirements are settled, summarize the agreed conclusions concisely and let the user know they can click Finalize goal & plan tasks to save the updated goal and brief and generate the task plan.'
       : '';
   const review =
     o.review === 'manual' && o.self.role !== 'discovery'
