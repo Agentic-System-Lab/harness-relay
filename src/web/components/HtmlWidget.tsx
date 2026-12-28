@@ -498,6 +498,8 @@ export function HtmlWidgetPanel({
 
   // Pinpoint region/element annotation & @Member tagging state.
   const [annotating, setAnnotating] = useState(false);
+  const annotatingRef = useRef(annotating);
+  annotatingRef.current = annotating;
   const [selection, setSelection] = useState<WidgetRegionSelection | null>(null);
   const [annotNote, setAnnotNote] = useState('');
   const annotNoteRef = useRef(annotNote);
@@ -680,7 +682,7 @@ export function HtmlWidgetPanel({
       if (msg.type === 'relay-widget-prefill') onPrefill?.(msg.text);
       else if (msg.type === 'relay-widget-propose') setProposed(msg.summary);
       else if (msg.type === 'relay-widget-error') setProblems((old) => recordWidgetError(old, { message: msg.message, kind: msg.kind }));
-      else if (msg.type === 'relay-widget-select') {
+      else if (msg.type === 'relay-widget-select' && annotatingRef.current) {
         setSelection(msg.selection);
         setAnnotVoiceError('');
         setTimeout(() => annotInputRef.current?.focus(), 0);
@@ -844,7 +846,7 @@ export function HtmlWidgetPanel({
 
   const submitAnnotation = async () => {
     const draft = buildAnnotationText();
-    if (!draft || !onSendMessage) return;
+    if (!draft || !onSendMessage || sendingTag) return;
     const shot = annotationScreenshotUpload(selection?.screenshot);
     setSendingTag(true);
     try {
@@ -1277,7 +1279,7 @@ export function HtmlWidgetPanel({
           )}
         </div>
 
-        {selection && view === 'preview' && (
+        {annotating && selection && view === 'preview' && (
           <form
             className="ui-annotate-bar ui-annotate-panel-foot"
             aria-label={g.annotatePanelLabel}

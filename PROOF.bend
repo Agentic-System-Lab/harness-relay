@@ -13051,8 +13051,24 @@ def Laws.project_share_ledger_only_active(s):
 def Laws.project_share_held_message_never_shared(has_text):
   {==}
 
-def Laws.project_share_svg_label_fits_without_ellipsis():
+def Laws.project_share_svg_label_empty_never_ellipsis(has_budget, exceeds):
   {==}
+
+def Laws.project_share_svg_label_zero_budget_never_ellipsis(non_empty, exceeds):
+  match non_empty:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.project_share_svg_label_fits_without_ellipsis(non_empty, has_budget):
+  match non_empty has_budget:
+    case False{} _:
+      {==}
+    case True{} False{}:
+      {==}
+    case True{} True{}:
+      {==}
 
 def Laws.project_share_svg_label_truncates_with_ellipsis():
   {==}

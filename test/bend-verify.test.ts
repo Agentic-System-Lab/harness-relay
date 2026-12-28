@@ -13283,15 +13283,22 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
       }
     }
 
-    // 6. SVG map label visual-width ellipsis rule across CJK & ASCII titles.
-    for (const [label, exceeds] of [
-      ['Backend API', false],
-      ['核心戰鬥', false],
-      ['加入主畫面 E2E 驗收、文件更新與 Pages 部署', true],
-      ['區網雙人對戰流程、輸入與大廳 QR 介面整合', true],
-      ['Very long English task title that exceeds box width', true],
-    ] as const) {
-      expect(clipSvgLabel(label, 21).endsWith('…')).toBe(Boolean(ps.svg_label_uses_ellipsis!(exceeds)));
+    // 6. SVG map label visual-width ellipsis rule across empty, zero-budget, CJK, emoji, and ASCII titles.
+    const svgLabelCases: Array<{ label: string; budget: number; nonEmpty: boolean; hasBudget: boolean; exceeds: boolean }> = [
+      { label: '', budget: 0, nonEmpty: false, hasBudget: false, exceeds: false },
+      { label: '', budget: 0, nonEmpty: false, hasBudget: false, exceeds: true },
+      { label: '', budget: 21, nonEmpty: false, hasBudget: true, exceeds: false },
+      { label: '', budget: 21, nonEmpty: false, hasBudget: true, exceeds: true },
+      { label: '核心', budget: 0, nonEmpty: true, hasBudget: false, exceeds: false },
+      { label: '加入主畫面 E2E 驗收、文件更新與 Pages 部署', budget: 0, nonEmpty: true, hasBudget: false, exceeds: true },
+      { label: 'Backend API', budget: 21, nonEmpty: true, hasBudget: true, exceeds: false },
+      { label: '核心戰鬥', budget: 21, nonEmpty: true, hasBudget: true, exceeds: false },
+      { label: '加入主畫面 E2E 驗收、文件更新與 Pages 部署', budget: 21, nonEmpty: true, hasBudget: true, exceeds: true },
+      { label: '區網雙人對戰流程、輸入與大廳 QR 介面整合', budget: 21, nonEmpty: true, hasBudget: true, exceeds: true },
+      { label: '🚀 Very long English task title that exceeds box width', budget: 21, nonEmpty: true, hasBudget: true, exceeds: true },
+    ];
+    for (const c of svgLabelCases) {
+      expect(clipSvgLabel(c.label, c.budget).endsWith('…')).toBe(Boolean(ps.svg_label_uses_ellipsis!(c.nonEmpty, c.hasBudget, c.exceeds)));
     }
   });
 });

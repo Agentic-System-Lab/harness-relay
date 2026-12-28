@@ -9767,9 +9767,21 @@ law project_share_held_message_never_shared:
   for has_text: Bool
   {ProjShare.project_message_shareable(True{}, has_text) == False{} : Bool}
 
+law project_share_svg_label_empty_never_ellipsis:
+  for has_budget: Bool
+  for exceeds: Bool
+  {ProjShare.svg_label_uses_ellipsis(False{}, has_budget, exceeds) == False{} : Bool}
+
+law project_share_svg_label_zero_budget_never_ellipsis:
+  for non_empty: Bool
+  for exceeds: Bool
+  {ProjShare.svg_label_uses_ellipsis(non_empty, False{}, exceeds) == False{} : Bool}
+
 law project_share_svg_label_fits_without_ellipsis:
-  {ProjShare.svg_label_uses_ellipsis(False{}) == False{} : Bool}
+  for non_empty: Bool
+  for has_budget: Bool
+  {ProjShare.svg_label_uses_ellipsis(non_empty, has_budget, False{}) == False{} : Bool}
 
 law project_share_svg_label_truncates_with_ellipsis:
-  {ProjShare.svg_label_uses_ellipsis(True{}) == True{} : Bool}
+  {ProjShare.svg_label_uses_ellipsis(True{}, True{}, True{}) == True{} : Bool}
 

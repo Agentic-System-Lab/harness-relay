@@ -295,7 +295,10 @@ describe('pure project HTML, static SVG map, and Markdown renderers', () => {
     expect(svg).toContain('<title>Build API</title>');
 
     // CJK visual-width truncation keeps long Traditional Chinese titles inside fixed-width SVG nodes with `…`
+    expect(clipSvgLabel('', 21)).toBe('');
+    expect(clipSvgLabel('核心戰鬥', 0)).toBe('');
     expect(clipSvgLabel('Short title', 21)).toBe('Short title');
+    expect(clipSvgLabel('🚀🔥✨🎉💡🛠️📦🔒🧪🎯🌟🚀', 12)).toMatch(/…$/);
     expect(clipSvgLabel('加入主畫面 E2E 驗收、文件更新與 Pages 部署', 21)).toMatch(/…$/);
     expect(clipSvgLabel('加入主畫面 E2E 驗收、文件更新與 Pages 部署', 21)).not.toContain('...');
     expect(clipSvgLabel('區網雙人對戰流程、輸入與大廳 QR 介面整合', 21).length).toBeLessThanOrEqual(12);

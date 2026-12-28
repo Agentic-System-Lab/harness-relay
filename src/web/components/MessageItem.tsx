@@ -2331,7 +2331,7 @@ function UserBubble({
   };
 
   return (
-    <div className={`bubble ${long && !open ? 'folded' : ''}${annotation ? ' msg-annotation-bubble' : ''}`}>
+    <div className={`bubble ${long && !open ? 'folded' : ''}`}>
       <div className="bubble-body" ref={body}>
         {annotation ? (
           <div className="msg-annotation">
