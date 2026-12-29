@@ -205,6 +205,38 @@ const zhTW = {
     })[failure],
   updateOpenedInstaller: '已經打開新版的安裝檔：把 Harness Relay 拖到「應用程式」資料夾、取代舊版即可（macOS 可能要求允許「App 管理」）。',
 
+  // Rollback (rollback.ts)
+  rollbackTo: (version: string) => `退回前一版 ${version}…`,
+  rollbackDownloading: (percent: number) => `正在下載前一版…（${percent}%）`,
+  rollbackRestoring: '正在退回前一版…',
+  rollbackWaiting: '前一版已就緒，等回答結束後切換',
+  rollbackSwitchNow: '立即切換回前一版…',
+  rollbackSwitchConfirm: '要立即切換回前一版嗎？',
+  rollbackConfirm: (version: string) => `要把 Harness Relay 退回 ${version} 嗎？`,
+  rollbackConfirmDetail:
+    'Harness Relay 會驗證保留的前一版，然後結束、切回前一版再打開。你在這個版本建立的對話與設定都會保留。有對話正在回覆時，會等它們都回答完再切換。',
+  rollbackConfirmOnlineDetail:
+    'Harness Relay 會下載並驗證前一版的官方安裝檔，然後結束、切回前一版再打開。你在這個版本建立的對話與設定都會保留。',
+  rollbackSchemaChangedDetail: (currentVer: string, prevVer: string) =>
+    `${currentVer} 已升級資料庫結構，直接由 ${prevVer} 開啟可能發生相容性問題。\n\n選擇「退回並還原更新前資料庫」會先把目前的資料庫另存一份安全備份，再還原更新前的快照；選擇「只退回程式」會保留目前的資料庫。`,
+  rollbackNow: '退回前一版',
+  rollbackRestoreDb: '退回並還原更新前資料庫',
+  rollbackKeepDb: '只退回程式',
+  rollbackFailed: '無法退回前一版 Harness Relay',
+  rollbackFailedDetail: (failure: UpdateFailure) =>
+    ({
+      download: '下載前一版安裝檔失敗。請確認網路連線，再試一次，或到發布頁手動下載。',
+      checksum: '前一版的檔案檢查碼不符，為了安全沒有還原。請到發布頁手動下載。',
+      unpack: '無法打開前一版的安裝檔。',
+      verify: '前一版的簽章、識別碼或版本不符，為了安全沒有還原。',
+      replace: '無法還原前一版的程式，目前的版本維持不變。',
+      start: '無法啟動前一版。Harness Relay 繼續執行目前的版本。',
+    })[failure],
+  startFailedAfterUpdate: (newVer: string, prevVer: string) => `更新到 ${newVer} 後伺服器無法啟動，要退回 ${prevVer} 嗎？`,
+  startFailedAfterUpdateDetail: (prevVer: string, log: string) =>
+    `剛更新完成的版本在啟動時發生錯誤。你可以立即退回先前正常運作的 ${prevVer}（更新前的資料庫快照也會一併保護並還原）。${log.trim() ? `\n\n最後的輸出：\n\n${log.trim()}` : ''}`,
+  rollbackToPrevious: (version: string) => `退回 ${version}`,
+
   // Display picker (displayPicker.ts)
   pickDisplayTitle: '選擇要擷取的畫面',
   pickDisplayScreens: '螢幕',
@@ -395,6 +427,39 @@ const en: DesktopMessages = {
     })[failure],
   updateOpenedInstaller:
     "The new version's installer is open: drag Harness Relay into Applications, replacing this one (macOS may ask you to allow App Management).",
+
+  rollbackTo: (version) => `Roll back to ${version}…`,
+  rollbackDownloading: (percent) => `Downloading previous version… (${percent}%)`,
+  rollbackRestoring: 'Rolling back to previous version…',
+  rollbackWaiting: 'Previous version ready: switches once replies finish',
+  rollbackSwitchNow: 'Switch to the previous version now…',
+  rollbackSwitchConfirm: 'Switch to the previous version now?',
+  rollbackConfirm: (version) => `Roll back Harness Relay to ${version}?`,
+  rollbackConfirmDetail:
+    'Harness Relay verifies the kept previous version, then quits and opens again as that version. Your conversations and settings stay intact. If conversations are replying, it waits until they have finished.',
+  rollbackConfirmOnlineDetail:
+    'Harness Relay downloads and verifies the official installer for the previous version, then quits and opens again as that version. Your conversations and settings stay intact.',
+  rollbackSchemaChangedDetail: (currentVer, prevVer) =>
+    `${currentVer} upgraded the database schema, so opening it directly with ${prevVer} may cause compatibility issues.\n\nChoosing “Roll back & restore pre-update database” saves a safety copy of your current database first and then restores the pre-update snapshot; choosing “Roll back app only” keeps the current database as is.`,
+  rollbackNow: 'Roll back now',
+  rollbackRestoreDb: 'Roll back & restore pre-update database',
+  rollbackKeepDb: 'Roll back app only',
+  rollbackFailed: 'Could not roll back Harness Relay',
+  rollbackFailedDetail: (failure) =>
+    ({
+      download:
+        'Could not download the previous version installer. Check your connection and try again, or download it from the releases page.',
+      checksum:
+        'The previous version file did not match its expected checksum and was not restored. Download it from the releases page instead.',
+      unpack: 'Could not open the previous version installer.',
+      verify: "The previous version's signature, identifier or version did not match: it was not restored.",
+      replace: 'The app could not be replaced by the previous version: this version stays as it is.',
+      start: 'The previous version could not be started. Harness Relay runs on as this version.',
+    })[failure],
+  startFailedAfterUpdate: (newVer, prevVer) => `Server failed to start after updating to ${newVer}. Roll back to ${prevVer}?`,
+  startFailedAfterUpdateDetail: (prevVer, log) =>
+    `The newly updated version failed while starting up. You can roll back to ${prevVer} right away (your pre-update database snapshot will be restored safely after saving a copy of the current database).${log.trim() ? `\n\nLast output:\n\n${log.trim()}` : ''}`,
+  rollbackToPrevious: (version) => `Roll back to ${version}`,
 
   pickDisplayTitle: 'Choose what to capture',
   pickDisplayScreens: 'Screens',

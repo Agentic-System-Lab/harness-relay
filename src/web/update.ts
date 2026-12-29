@@ -39,7 +39,7 @@ export function isAppWindow(userAgent: string): boolean {
  */
 export function shouldOffer(status: UpdateStatus | undefined, dismissed: string | null, appWindow: boolean, closed?: string): boolean {
   const version = status?.available?.version;
-  return !!version && appWindow && !status.progress && version !== dismissed && version !== closed;
+  return !!version && appWindow && !status.progress && version !== dismissed && version !== closed && version !== status.rolledBackFrom;
 }
 
 /**
@@ -78,7 +78,12 @@ export const AFTER_UPDATE_MS = 60_000;
  * the conversations, which can take as long as they reply).
  */
 export function pollDelay(status: UpdateStatus | undefined, now = 0, fastUntil = 0): number {
-  const moving = status?.checking || status?.progress?.kind === 'downloading' || status?.progress?.kind === 'installing';
+  const p = status?.progress;
+  const moving =
+    status?.checking ||
+    p?.kind === 'downloading' ||
+    p?.kind === 'installing' ||
+    (p?.kind === 'rolling-back' && (p.phase === 'downloading' || p.phase === 'restoring'));
   return moving || now < fastUntil ? 2000 : 60_000;
 }
 
@@ -94,8 +99,13 @@ export function updateLine(
   now = Date.now(),
 ): { text: string; tone: 'ok' | 'news' | 'muted' | 'warn' } {
   const v = t.settings.version;
-  if (!s.updates) return { text: v.noUpdates, tone: 'muted' };
   const p = s.progress;
+  if (p?.kind === 'rolling-back') {
+    const text =
+      p.phase === 'downloading' ? v.rollbackDownloading(p.percent ?? 0) : p.phase === 'waiting' ? v.rollbackWaiting : v.rollbackRestoring;
+    return { text, tone: 'news' };
+  }
+  if (!s.updates) return { text: v.noUpdates, tone: 'muted' };
   if (p)
     return { text: p.kind === 'downloading' ? v.downloading(p.percent) : p.kind === 'waiting' ? v.waiting : v.installing, tone: 'news' };
   if (s.checking) return { text: v.checking, tone: 'muted' };

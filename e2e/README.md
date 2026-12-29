@@ -6,7 +6,7 @@ What the end-to-end tests (`npm run test:e2e`) try today, area by area. They dri
 
 How they work, how to run one and how to write one is in the developer guide, [End-to-end tests](../docs/developer-guide.md#end-to-end-tests). This page is the list of scenarios: when you add, change or remove an end-to-end test, change this page and [its Chinese copy](README.zh-TW.md) in the same commit ([AGENTS.md](../AGENTS.md), "Documentation").
 
-There are 964 tests in 80 spec files, in each browser that runs them (Chromium by default). Some run only on some systems, or only where Harness Relay's own sandbox works: see [Platforms and browsers](#platforms-and-browsers).
+There are 966 tests in 80 spec files, in each browser that runs them (Chromium by default). Some run only on some systems, or only where Harness Relay's own sandbox works: see [Platforms and browsers](#platforms-and-browsers).
 
 ## Running them
 
@@ -110,7 +110,7 @@ In the tables below, the CLI column says which CLIs a test runs with: **each** m
 | [Notifications and sound](#notifications-and-sound) | [`notifications.spec.ts`](specs/notifications.spec.ts) | 10 | [User guide → Notifications and sound](../docs/user-guide.md#notifications-and-sound), [Notification inbox](../docs/user-guide.md#notification-inbox), [Architecture → Notifications](../docs/architecture.md#notifications) |
 | [Limits the environment sets](#limits-the-environment-sets) | [`limits.spec.ts`](specs/limits.spec.ts) | 6 | [Developer guide → Environment variables](../docs/developer-guide.md#environment-variables) |
 | [Languages](#languages) | [`i18n.spec.ts`](specs/i18n.spec.ts) | 7 | [Architecture → Languages](../docs/architecture.md#languages) |
-| [On a phone](#on-a-phone) | [`mobile.spec.ts`](specs/mobile.spec.ts) | 60 | [Use it from your phone](../docs/remote-access.md) |
+| [On a phone](#on-a-phone) | [`mobile.spec.ts`](specs/mobile.spec.ts) | 61 | [Use it from your phone](../docs/remote-access.md) |
 
 ## Documentation contents
 
@@ -1306,6 +1306,7 @@ The tool library's **Open member settings** leads to Settings' **Members**, with
 | Automatically restores a Home Screen web app session without prompting for a new code | — | Opens a Pixel 7 phone context with empty `localStorage` (simulating iOS/macOS Home Screen launch after Safari copied cookies without `localStorage`), advertises `restore: true` from `GET /api/auth`, verifies the client automatically calls `POST /api/auth/restore`, stores `relay:key`, and opens the signed-in app without showing the sign-in code screen. |
 | Configures Advanced: Connect my local browser (auto & loopback CDP) cleanly across desktop, tablet, and phone viewports | — | Under `#/settings/tools` → **Browser** → **Advanced: Connect my local browser**, verifies default-off state, security notice, Safari/Firefox note, toggling opt-in on, switching between Chrome 144+ (`auto`) and other Chromium browsers (`cdp`), rejecting remote non-loopback CDP URLs inline, saving a loopback CDP URL with persistence across reload, ≥ 44px touch targets on tablet/phone, and zero horizontal overflow across 1280px, 768px, 390px, and 320px in EN/zh-TW and light/dark themes. |
 | Proposes local_browser and unconfigured app cards in chat, enables/dismisses them cleanly across desktop, tablet, and phone viewports | — | Drives real `relay_capabilities` and `relay_request_tool` gateway calls to queue both a ready `local_browser` card (with security notice, Enable, Open Settings, Not now) and a `needs-setup` `app:notion` card (Open Settings to connect, Not now); verifies ≥ 44px touch targets on every button and link across 768px, 390px, and 320px with zero horizontal overflow in EN/zh-TW and light/dark themes, then verifies clicking **Enable** persists `localChrome: true` and clicking **Not now** dismisses cleanly. |
+| Displays desktop update rollback controls cleanly across desktop, tablet, and phone viewports | — | Under `#/settings/version`, verifies the `.version-rollback` row (offline/online & schema-changed notes), triggers `POST /api/update/rollback`, shows confirmation hint and rolling-back progress status, enforces ≥ 44px touch height on `.version-update` and `.version-rollback` buttons on touch devices, and checks zero horizontal overflow across 1280px, 768px, 390px, and 320px in EN/zh-TW and light/dark themes. |
 
 ## Each CLI at a glance
 

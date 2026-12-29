@@ -9543,7 +9543,23 @@ export interface TtsBriefingResult {
 // --- The desktop app (desktop/) and the server it runs in an Electron utility process ---------
 
 /** An update of the desktop app under way: downloading, being checked and put in place, or waiting for the conversations. */
-export type UpdateProgress = { kind: 'downloading'; percent: number } | { kind: 'installing' } | { kind: 'waiting' };
+export type UpdateProgress =
+  | { kind: 'downloading'; percent: number }
+  | { kind: 'installing' }
+  | { kind: 'waiting' }
+  | { kind: 'rolling-back'; phase: 'downloading' | 'restoring' | 'waiting'; percent?: number };
+
+/** A previous version kept from the last update, ready to roll back to (`desktop/src/rollback.ts`). */
+export interface RollbackOffer {
+  /** The previous release version (e.g. `2026-12-28.1`). */
+  version: string;
+  /** Epoch ms when the update from this version took place. */
+  updatedAt: number;
+  /** True when the previous app/installer is stored locally; false when rolling back downloads it (Windows first upgrade). */
+  offline: boolean;
+  /** True when the database schema version has advanced since the pre-update snapshot (if known). */
+  schemaChanged?: boolean;
+}
 
 /** What the desktop app says of its updates (desktop/src/update.ts), each time that changes. */
 export interface DesktopUpdate {
@@ -9554,6 +9570,10 @@ export interface DesktopUpdate {
    * running version is read (GitHub's comparison of the two; the release's page for a build of your own).
    */
   available?: { version: string; changes: string };
+  /** A previous version kept from the last update that the user can roll back to. */
+  rollback?: RollbackOffer;
+  /** The version the user last rolled back from: its automatic dialog offer is skipped until a newer version comes out. */
+  rolledBackFrom?: string;
   progress?: UpdateProgress;
   /** GitHub is being asked now. */
   checking?: boolean;
@@ -9655,6 +9675,8 @@ export type ServerToDesktop =
   | { type: 'update-check'; id: number }
   /** The user asks from the chat: update to the newer release (the app asks first, as from its menu). */
   | { type: 'update-install' }
+  /** The user asks from the chat: roll back to the previous release (the app asks first, as from its menu). */
+  | { type: 'update-rollback' }
   /**
    * Windows: the user asks from the chat (Settings → Advanced → Sandboxes or New chat's dialog) to
    * install/update/enable WSL2 and switch to it, optionally copying native Windows data on first switch.
