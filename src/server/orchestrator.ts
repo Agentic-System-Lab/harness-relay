@@ -15512,11 +15512,16 @@ export class Orchestrator {
     try {
       if (runs) {
         roots = [...new Set((await this.foldersNow(conv)).map((f) => f.root))];
-        if (this.closing || this.deleting.has(convId) || (o.reuseRunId && this.claims.isStopped(convId))) {
-          if (recheckRunId) {
+        const stopped = Boolean(
+          o.reuseRunId && (this.claims.isStopped(convId) || this.store.durable.getRun(o.reuseRunId)?.checkpoint.stopped),
+        );
+        if (this.closing || this.deleting.has(convId) || stopped) {
+          if (recheckRunId && !this.closing && !this.deleting.has(convId)) {
             this.store.durable.transition(recheckRunId, 'aborted', { detail: { reason: 'stopped' } });
             recheckRunId = undefined;
           }
+          release();
+          this.emitStatus(convId);
           return old;
         }
         this.lockDirs(roots, conv);
@@ -15583,7 +15588,7 @@ export class Orchestrator {
             },
           }).id;
         }
-      } else if (recheckRunId && !this.closing) {
+      } else if (recheckRunId && !this.closing && !this.deleting.has(convId)) {
         this.store.durable.transition(recheckRunId, 'completed');
         recheckRunId = undefined;
       }

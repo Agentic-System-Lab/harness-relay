@@ -12,6 +12,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { createApp } from '../src/server/app';
 import { AuthStore, SESSION_COOKIE } from '../src/server/auth';
 import { attachmentsDir } from '../src/server/attachments';
+import { defaultCheckCommandDeps } from '../src/server/checkCommands';
 import { compactFreshHistory, compactHistoryToBytes } from '../src/server/continueAsNew';
 import { ANTIGRAVITY_MAX_PROMPT_BYTES } from '../src/server/agents/antigravity';
 import { OPENHANDS_MAX_PROMPT_BYTES } from '../src/server/agents/openhands';
@@ -6403,6 +6404,22 @@ describe('full-phase auto-resume after restarts and raised global default', () =
     expect(card.review?.summary).toBe('Reviewed after restart.');
   });
 
+  const passingCheckCommands = (): typeof defaultCheckCommandDeps => ({
+    ...defaultCheckCommandDeps,
+    platform: 'linux',
+    runShellScript: async () => ({
+      code: 0,
+      signal: null,
+      stdout: '',
+      stdoutBytes: Buffer.alloc(0),
+      stdoutTruncated: false,
+      stdoutSize: 0,
+      stderr: '',
+      aborted: false,
+      timedOut: false,
+    }),
+  });
+
   it('auto-resumes interrupted standalone recheckChecks after restart', async () => {
     const conv = solo({
       permission: 'full',
@@ -6432,6 +6449,7 @@ describe('full-phase auto-resume after restarts and raised global default', () =
       checkpoint: { checksMessageId: 'chk-recheck', checksRecheck: true, lang: 'en' },
     });
     const o = orchestratorWith();
+    o.checkCommandDeps = passingCheckCommands();
     await o.resumeInterrupted();
     await o.settled(5000);
     const latest = conv.messages.filter((m) => m.checks).at(-1)!;
@@ -6490,6 +6508,7 @@ describe('full-phase auto-resume after restarts and raised global default', () =
     });
     fake.reviewReply = JSON.stringify({ summary: 'Checks and review passed.', highlights: [], nextSteps: [] });
     const o = orchestratorWith();
+    o.checkCommandDeps = passingCheckCommands();
     await o.resumeInterrupted();
     await o.settled(10_000);
     const passedCard = conv.messages.filter((m) => m.checks).at(-1)!;
@@ -6704,5 +6723,68 @@ describe('full-phase auto-resume after restarts and raised global default', () =
     const rev = conv.messages.find((m) => m.review);
     expect(rev?.review?.status).toBe('ready');
     expect(rev?.review?.summary).toBe('Reviewed after model switch');
+  });
+
+  it('recheckChecks early return releases reservation on Stop and keeps durable run alive on server shutdown', async () => {
+    const conv = solo({
+      permission: 'full',
+      cwd: project,
+      checks: { commands: [{ id: 'c1', run: 'true' }] },
+    });
+    const old: ChatMessage = {
+      id: 'chk-old',
+      author: { kind: 'system' },
+      createdAt: Date.now() - 1000,
+      parts: [],
+      status: 'done',
+      checks: {
+        status: 'failed',
+        when: 'run',
+        checkedAt: Date.now() - 1000,
+        durationMs: 5,
+        outcomes: [{ rule: 'command', commandId: 'c1', command: 'true', status: 'error', notRun: 'interrupted', reason: 'interrupted' }],
+      },
+    };
+    conv.messages.push(old);
+    store.saveMessage(conv.id, old, true);
+
+    // 1. User Stop during foldersNow(): reservation is released (not busy) and durable run is marked aborted.
+    const rStopped = store.durable.createRun({
+      conversationId: conv.id,
+      origin: 'user',
+      phase: 'checks',
+      checkpoint: { checksMessageId: old.id, checksRecheck: true, lang: 'en' },
+    });
+    const o1 = orchestratorWith();
+    const hold1 = (o1 as unknown as { holdForCarryOn: (id: string, runId?: string) => () => void }).holdForCarryOn(conv.id, rStopped.id);
+    vi.spyOn(o1 as unknown as { foldersNow: (c: Conversation) => Promise<unknown[]> }, 'foldersNow').mockImplementationOnce(async () => {
+      void o1.stop(conv.id);
+      return [{ root: project, dir: project }];
+    });
+    const res1 = await o1.recheckChecks(conv.id, old.id, { reuseRunId: rStopped.id });
+    hold1();
+    expect(res1.id).toBe(old.id);
+    expect((o1 as unknown as { isBusy: (id: string) => boolean }).isBusy(conv.id)).toBe(false);
+    expect(store.durable.getRun(rStopped.id)).toMatchObject({ status: 'aborted' });
+
+    // 2. Server shutdown (closing) during foldersNow(): reservation is released and durable run stays running for restart recovery.
+    const rClosing = store.durable.createRun({
+      conversationId: conv.id,
+      origin: 'user',
+      phase: 'checks',
+      checkpoint: { checksMessageId: old.id, checksRecheck: true, lang: 'en' },
+    });
+    const o2 = orchestratorWith();
+    const hold2 = (o2 as unknown as { holdForCarryOn: (id: string, runId?: string) => () => void }).holdForCarryOn(conv.id, rClosing.id);
+    vi.spyOn(o2 as unknown as { foldersNow: (c: Conversation) => Promise<unknown[]> }, 'foldersNow').mockImplementationOnce(async () => {
+      (o2 as unknown as { closing: boolean }).closing = true;
+      return [{ root: project, dir: project }];
+    });
+    const res2 = await o2.recheckChecks(conv.id, old.id, { reuseRunId: rClosing.id });
+    hold2();
+    expect(res2.id).toBe(old.id);
+    expect((o2 as unknown as { isBusy: (id: string) => boolean }).isBusy(conv.id)).toBe(false);
+    expect(store.durable.getRun(rClosing.id)).toMatchObject({ status: 'running' });
+    vi.restoreAllMocks();
   });
 });
