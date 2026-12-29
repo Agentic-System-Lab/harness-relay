@@ -18,7 +18,7 @@ import { signInLink } from './signin';
 import { exitAfterRunDatabaseReads, exitOnUncaughtException, lockDataDir, openDatabase, runDatabaseReadsLeft } from './db';
 import { Hub } from './hub';
 import { Orchestrator } from './orchestrator';
-import { findTailscale, resolvePhoneAddress, Tailscale } from './tailscale';
+import { findTailscale, inspectTailscale, resolvePhoneAddress, setupPersistentTailscale, Tailscale } from './tailscale';
 import { desktopParent } from './parent';
 import { parentFolderPicker } from './folderPicker';
 import { Updates } from './updates';
@@ -482,10 +482,15 @@ hub.subscribeAll((_convId, e) => {
 const parent = desktopParent();
 // Read once: the agents' CLIs, which take this environment, must not take their stdin for the app's.
 delete process.env.RELAY_PARENT;
-const extraHosts = (process.env.RELAY_ALLOWED_HOSTS ?? '')
-  .split(',')
-  .map((h) => h.trim().toLowerCase())
-  .filter(Boolean);
+const extraHosts = [
+  ...new Set([
+    ...(process.env.RELAY_ALLOWED_HOSTS ?? '')
+      .split(',')
+      .map((h) => h.trim().toLowerCase())
+      .filter(Boolean),
+    ...(settings.tailscaleHost ? [settings.tailscaleHost] : []),
+  ]),
+];
 // What the desktop app says of its updates, for the chat to show (only the version otherwise).
 const updates = new Updates(parent, relayVersion);
 const desktopWsl = new DesktopWsl(parent);
@@ -581,6 +586,21 @@ const app = createApp({
         return bin ? new Tailscale(bin, process.env).servedUrl(port) : Promise.resolve(undefined);
       },
     }),
+  tailscaleStatus: () => {
+    const port = servingPort();
+    if (parent) return parent.tailscaleStatus(port);
+    const bin = findTailscale(process.env);
+    return inspectTailscale(bin ? new Tailscale(bin, process.env) : undefined, port);
+  },
+  tailscaleSetup: () => {
+    const port = servingPort();
+    if (parent) return parent.tailscaleSetup(port);
+    const bin = findTailscale(process.env);
+    return setupPersistentTailscale(bin ? new Tailscale(bin, process.env) : undefined, port);
+  },
+  onTailscaleHostAdded: (host) => {
+    if (!extraHosts.includes(host)) extraHosts.push(host);
+  },
   updates,
   desktopWsl,
   desktopLang,

@@ -4168,7 +4168,7 @@ export const en: Messages = {
       confirm: 'Add',
       launch: 'Open from the Home Screen',
       launchHint:
-        'Tap the Harness Relay icon with three colored dots on your Home Screen. If it asks you to sign in, get a fresh code from your computer.',
+        'Tap the Harness Relay icon with three colored dots on your Home Screen to continue right away (on Safari for iOS / iPadOS 17.2+, your sign-in carries over automatically without needing a new code).',
       notify:
         'On iOS / iPadOS 16.4 or later, open Harness Relay from its Home Screen icon for Lock Screen notifications. In Settings → Notifications, turn on Show notifications, tap Allow, then Send a test notification.',
     },
@@ -4203,9 +4203,64 @@ export const en: Messages = {
       'Scan the download code, or open the download page on this computer. Install Tailscale on both devices, sign in to the same Tailscale account, and allow the VPN connection.',
     download: 'Open the official Tailscale download page',
     ready: 'Once your other device is connected to Tailscale, use the button below to create a one-time sign-in code.',
+    readyAfterSteps:
+      'Both computer steps are done! Once your other device is connected to the same Tailscale account, click below for a one-time sign-in QR code.',
+    finishStepsFirst: 'Complete Steps 1 and 2 above first, then click below to generate a phone sign-in QR code.',
     scan: 'Scan to sign in to Harness Relay',
     local:
-      'For a sign-in QR code, choose Share with your phone (Tailscale)… in the desktop app, or, with npm start, enable Tailscale Serve and add the shared hostname to RELAY_ALLOWED_HOSTS. You can also enter the code below on the other device’s sign-in page.',
+      'For a sign-in QR code, finish Steps 1 and 2 above and click “Set up Tailscale on this computer”. You can also enter the code below on the other device’s sign-in page.',
+    computerSetup: {
+      heading: 'Computer Tailscale setup (complete these two steps first)',
+      intro:
+        'Complete both steps on this computer first so Tailscale sharing stays active after restarting your computer, then create a sign-in QR code.',
+      step1Title: 'Install and sign in to Tailscale',
+      step1Installed: 'Done',
+      step1NotRunning: 'Not connected',
+      step1Missing: 'Not installed',
+      step1Checking: 'Checking…',
+      step1DoneHint: (dnsName: string) =>
+        `This computer is connected to Tailscale (${dnsName}). Install Tailscale and sign in to the same account on your phone or tablet too.`,
+      step1NotRunningHint: 'Tailscale was found, but it is not connected yet. Open Tailscale and sign in, then click Check again.',
+      step1MissingHint: 'Install Tailscale on this computer and sign in first (on a Mac, the Tailscale app is enough).',
+      downloadComputer: 'Download & install Tailscale',
+      recheck: 'Check again',
+      step2Title: 'Set up Tailscale on this computer (persists after restart)',
+      step2Ready: 'Configured',
+      step2Temp: 'Temporary only',
+      step2Pending: 'Not set up',
+      step2Hint:
+        'Click below to configure persistent Tailscale background sharing and save this computer’s address so phone access keeps working after a computer restart.',
+      step2TempHint:
+        'Sharing is currently temporary and will stop after a computer restart. Click below to switch it to persistent background sharing.',
+      step2ReadyDesktopAuto: (url: string) =>
+        `Persistent background sharing (${url}) and Open at login are enabled, so this setup stays ready after restarting your computer.`,
+      step2ReadyDesktopManual: (url: string) =>
+        `Persistent background sharing (${url}) and this computer’s address are saved so sharing returns after a restart. Enable Open at login in the desktop menu to start Harness Relay automatically at login.`,
+      step2ReadySource: (url: string) =>
+        `Persistent background sharing (${url}) and this computer’s address are saved, so it keeps working after restarting your computer and Harness Relay.`,
+      setupButton: 'Set up Tailscale on this computer',
+      recheckSetupButton: 'Re-check setup',
+      settingUp: 'Setting up Tailscale…',
+      outcomeReady:
+        'Tailscale is set up and verified to persist after restarting your computer. You can now generate a QR code for your phone.',
+      loginItemApprovalHint:
+        'To also start the desktop app automatically after a restart, allow Harness Relay in macOS System Settings → General → Login Items & Extensions.',
+      outcomeMissing: 'Tailscale was not found yet. Finish Step 1 (download, install, and sign in to Tailscale), then click Set up again.',
+      outcomeNotRunning: 'Tailscale is not connected yet. Open Tailscale on this computer, sign in, and click Set up Tailscale again.',
+      outcomeNeedsApproval:
+        'Serve and HTTPS need to be enabled for your tailnet first. Open Tailscale’s approval page, allow it there, and click Set up Tailscale again.',
+      openApprovalPage: 'Open Tailscale approval page',
+      outcomeAccessDenied:
+        'On Linux, Tailscale needs permission for this user to change settings. Run this command once in a terminal, then click Set up Tailscale again:',
+      operatorCommand: 'sudo tailscale set --operator=$USER',
+      outcomePortsTaken:
+        'HTTPS ports 443, 8443, and 10000 on this computer already share other services. Free one with tailscale serve --https=<port> off or share on another port.',
+      outcomeStatusUnknown:
+        'Could not read this computer’s current Tailscale Serve configuration, so nothing was changed. Check that Tailscale is running and try again.',
+      outcomeNotPersistent:
+        'Could not confirm persistent background sharing yet, so it might not survive a restart. Click Set up Tailscale again to retry.',
+      outcomeFailed: (detail: string) => `Setup failed: ${detail}`,
+    },
     title: 'Signed-in browsers',
     hint: 'The browsers that can drive Harness Relay, the latest used first. Sign out the ones you no longer use.',
     current: 'this browser',
@@ -7787,7 +7842,7 @@ export const en: Messages = {
       },
       {
         title: 'Connect other devices',
-        body: 'Hand out tasks and approve requests from any other device, while the members keep running on this computer.',
+        body: 'Complete the 2-step Tailscale setup on this computer so sharing survives restarts, scan the QR code on your phone, and add it to the Home Screen without re-entering a code.',
         action: 'Open on another device',
       },
       {

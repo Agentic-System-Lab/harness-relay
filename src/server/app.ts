@@ -32,7 +32,11 @@ import type {
   PreviewTerminalEvent,
   PublishRequest,
   SkillRequest,
+  TailscaleDesktopStatus,
+  TailscaleSetupOutcome,
+  TailscaleSetupStatus,
 } from '../shared/types';
+import { isTailscaleSetupReady, normalizeTsNetHost } from './tailscale';
 import { canAdmitCustomAcp, customAcpFingerprint } from '../shared/customAcp';
 import { firstDisallowedPausedProvider } from '../shared/memberPause';
 import {
@@ -376,6 +380,12 @@ export interface AppDeps {
   desktopApp?: boolean;
   /** Current private HTTPS endpoint for the listening port, from Tailscale Serve. */
   phoneAddress?: () => string | undefined | Promise<string | undefined>;
+  /** Live computer Tailscale status probe for `GET /api/tailscale/status`. */
+  tailscaleStatus?: () => TailscaleDesktopStatus | undefined | Promise<TailscaleDesktopStatus | undefined>;
+  /** Configures persistent (`--bg`) Tailscale Serve sharing for `POST /api/tailscale/setup`. */
+  tailscaleSetup?: () => TailscaleSetupOutcome | Promise<TailscaleSetupOutcome>;
+  /** Called when `POST /api/tailscale/setup` verifies a new `.ts.net` hostname so startup hooks see it immediately. */
+  onTailscaleHostAdded?: (host: string) => void;
   /** This Harness Relay's version, for a problem report (`about.ts`; a fake in tests). */
   version?: () => Promise<string>;
   /** Opens this computer's own folder dialog for the working directory box (a fake in tests). */
@@ -565,6 +575,55 @@ export function allowedPhoneOrigin(url: string | undefined, extraHosts: readonly
   return allowed ? `https://${host}${portStr ? `:${portStr}` : ''}` : undefined;
 }
 
+/** Normalizes a Host header value for HTTPS comparison (lowercased, default `:443` stripped). */
+export function normalizeHttpsHost(host: string | undefined): string | undefined {
+  const trimmed = host?.trim().toLowerCase();
+  if (!trimmed || /[\s/\\@]/.test(trimmed)) return undefined;
+  return trimmed.endsWith(':443') ? trimmed.slice(0, -4) : trimmed;
+}
+
+/**
+ * Whether `Origin` is an exact `https://` origin whose `host[:port]` (default 443 normalized) matches `Host`.
+ * Rejects plain HTTP, cross-site origins, and same-host different-port origins (e.g. `:9999` vs `:443`).
+ */
+export function exactHttpsOriginMatchesHost(origin: string | undefined, host: string | undefined): boolean {
+  if (!origin || !origin.startsWith('https://')) return false;
+  const target = normalizeHttpsHost(host);
+  if (!target) return false;
+  let parsed: URL;
+  try {
+    parsed = new URL(origin);
+  } catch {
+    return false;
+  }
+  if (parsed.protocol !== 'https:' || parsed.origin !== origin) return false;
+  return parsed.host.toLowerCase() === target;
+}
+
+/** Whether `Sec-Fetch-Site` allows same-origin HTTPS session restore (absent on older browsers, else strictly `same-origin`). */
+export function secFetchSiteAllowsRestore(header: string | undefined): boolean {
+  return header === undefined || header.trim().toLowerCase() === 'same-origin';
+}
+
+/**
+ * Security gate for `POST /api/auth/restore` (restoring a missing `X-Relay-Key` from an inherited HTTPS
+ * `__Host-` cookie when an iOS/macOS Home Screen web app launches after Safari copied cookies without `localStorage`).
+ * Mirrors `https_session_restore_allowed` in `bend/security.bend`.
+ */
+export function httpsSessionRestoreAllowed(o: {
+  isHttps: boolean;
+  isLoopbackHost: boolean;
+  hostAllowed: boolean;
+  originExactMatch: boolean;
+  secFetchSiteOk: boolean;
+  hasValidHostCookie: boolean;
+  withinRateLimit: boolean;
+}): boolean {
+  return (
+    o.isHttps && !o.isLoopbackHost && o.hostAllowed && o.originExactMatch && o.secFetchSiteOk && o.hasValidHostCookie && o.withinRateLimit
+  );
+}
+
 const FORWARDED_HEADERS = ['forwarded', 'x-forwarded-for', 'x-forwarded-host', 'x-forwarded-proto'] as const;
 
 export function createApp({
@@ -590,6 +649,9 @@ export function createApp({
   extraHosts = [],
   desktopApp = false,
   phoneAddress,
+  tailscaleStatus,
+  tailscaleSetup,
+  onTailscaleHostAdded,
   version = relayVersion,
   folderPicker = systemFolderPicker(),
   gists = {
@@ -663,7 +725,9 @@ export function createApp({
 
   // This server launches coding agents that can edit files, so only the local UI may talk to it:
   // block DNS-rebinding (Host) and cross-site requests (Origin / non-JSON simple POSTs).
-  const allowedExtraHosts = new Set(extraHosts.map((h) => h.trim().toLowerCase()).filter(Boolean));
+  const allowedExtraHosts = new Set(
+    [...extraHosts, ...(settings.tailscaleHost ? [settings.tailscaleHost] : [])].map((h) => h.trim().toLowerCase()).filter(Boolean),
+  );
   const LOCAL_HOST = /^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/i;
   const hostAllowed = (h: string) => LOCAL_HOST.test(h) || allowedExtraHosts.has(h.replace(/:\d+$/, '').toLowerCase());
 
@@ -756,11 +820,12 @@ export function createApp({
   );
 
   /**
-   * What a request takes without a signed-in browser: asking whether it is one, signing in, and the page
-   * an OAuth provider sent the browser back to posting what it got (its state is the proof: the
-   * redirect brings no key, and in the desktop app it comes to the system browser, never signed in).
+   * What a request takes without a signed-in browser: asking whether it is one, signing in, restoring
+   * an HTTPS Home Screen web app session from its inherited `__Host-` cookie (strictly same-origin HTTPS),
+   * and the page an OAuth provider sent the browser back to posting what it got (its state is the proof:
+   * the redirect brings no key, and in the desktop app it comes to the system browser, never signed in).
    */
-  const OPEN = new Set(['GET /api/auth', 'POST /api/auth/login', 'POST /api/oauth/callback']);
+  const OPEN = new Set(['GET /api/auth', 'POST /api/auth/login', 'POST /api/auth/restore', 'POST /api/oauth/callback']);
   /** The OAuth callbacks that named no sign-in lately: after too many, those that name none are refused a while. */
   const callbackMisses: number[] = [];
   /** A schedule's webhook (`POST /api/hooks/:id`): its route checks the token it was given. */
@@ -791,12 +856,35 @@ export function createApp({
 
   const deviceLabel = (c: Context) => browserLabel(c.req.header('user-agent'), c.req.header('X-Relay-iPad') === '1');
   app.get('/api/auth', (c) => {
-    const session = auth?.check(sessionCookieOf(c), c.req.header(AUTH_KEY_HEADER));
+    const keyHeader = c.req.header(AUTH_KEY_HEADER);
+    const session = auth?.check(sessionCookieOf(c), keyHeader);
     if (session && c.req.header('X-Relay-iPad') === '1') {
       const label = deviceLabel(c);
       if (mobileBrowserLabel(label)) auth?.noteIpad(session, label);
     }
-    return c.json({ signedIn: !auth || Boolean(session), ...(desktopApp ? { desktop: true } : {}) });
+    // On HTTPS remote hosts (e.g. Tailscale Serve), an iOS/macOS Home Screen web app inherits Safari's
+    // `__Host-` cookie without `localStorage` (`X-Relay-Key`). Advertise restore only when the inherited
+    // `__Host-` cookie itself is valid and unexpired on a non-loopback HTTPS allowed host.
+    let restore = false;
+    if (auth && !session && !keyHeader) {
+      const host = c.req.header('host') ?? '';
+      const hostname = host.replace(/:\d+$/, '').toLowerCase();
+      const isHttps = isHttpsRequest(c);
+      if (
+        isHttps &&
+        !LOCAL_HOST.test(host) &&
+        allowedExtraHosts.has(hostname) &&
+        secFetchSiteAllowsRestore(c.req.header('sec-fetch-site')) &&
+        Boolean(auth.check(getCookie(c, HOST_SESSION_COOKIE), null))
+      ) {
+        restore = true;
+      }
+    }
+    return c.json({
+      signedIn: !auth || Boolean(session),
+      ...(desktopApp ? { desktop: true } : {}),
+      ...(restore ? { restore: true } : {}),
+    });
   });
 
   app.post('/api/auth/login', async (c) => {
@@ -826,14 +914,115 @@ export function createApp({
     return c.json({ key: signedIn.key });
   });
 
+  /**
+   * Restores a missing `X-Relay-Key` from an inherited HTTPS `__Host-` session cookie (e.g. an iOS 17.2+
+   * or macOS Safari Home Screen / Dock web app that inherited Safari's cookies without `localStorage`).
+   * Strictly refuses plain HTTP, loopback hosts, cross-port/cross-origin callers, and revoked cookies;
+   * mints an independent session and rotates the web app's `__Host-` cookie.
+   */
+  app.post('/api/auth/restore', async (c) => {
+    if (!auth) throw new HttpError(404, 'Signing in is off');
+    const host = c.req.header('host') ?? '';
+    const hostname = host.replace(/:\d+$/, '').toLowerCase();
+    const isHttps = isHttpsRequest(c);
+    const isLoopbackHost = LOCAL_HOST.test(host);
+    const hostInAllowlist = allowedExtraHosts.has(hostname);
+    const originExactMatch = exactHttpsOriginMatchesHost(c.req.header('origin'), host);
+    const secFetchSiteOk = secFetchSiteAllowsRestore(c.req.header('sec-fetch-site'));
+    const sourceId = isHttps ? auth.check(getCookie(c, HOST_SESSION_COOKIE), null) : undefined;
+    const withinRateLimit = sourceId ? !auth.tooManyRestores(sourceId) : true;
+    if (sourceId && !withinRateLimit && isHttps && !isLoopbackHost && hostInAllowlist && originExactMatch && secFetchSiteOk) {
+      throw new HttpError(429, t().signInTooMany);
+    }
+    if (
+      !httpsSessionRestoreAllowed({
+        isHttps,
+        isLoopbackHost,
+        hostAllowed: hostInAllowlist,
+        originExactMatch,
+        secFetchSiteOk,
+        hasValidHostCookie: Boolean(sourceId),
+        withinRateLimit,
+      })
+    ) {
+      return c.json({ error: desktopApp ? t().signedOutDesktop : t().signedOut, code: SIGNED_OUT }, 401);
+    }
+    const signedIn = auth.restoreSession(sourceId!, deviceLabel(c));
+    if (!signedIn) {
+      return c.json({ error: desktopApp ? t().signedOutDesktop : t().signedOut, code: SIGNED_OUT }, 401);
+    }
+    setCookie(c, HOST_SESSION_COOKIE, signedIn.cookie, {
+      path: '/',
+      httpOnly: true,
+      secure: true,
+      sameSite: 'Strict',
+      maxAge: SESSION_MAX_AGE_S,
+    });
+    return c.json({ key: signedIn.key });
+  });
+
   /** A code for another device (a phone), from a browser that is signed in. */
   app.post('/api/auth/codes', async (c) => {
     if (!auth) throw new HttpError(404, 'Signing in is off');
     const url = await Promise.resolve()
       .then(() => phoneAddress?.())
       .catch(() => undefined);
-    const origin = allowedPhoneOrigin(url, extraHosts);
+    const origin = allowedPhoneOrigin(url, [...allowedExtraHosts]);
     return c.json({ ...auth.createCode(CODE_TTL_MS.device), ...(origin ? { phoneUrl: origin } : {}) });
+  });
+
+  /** Builds a `TailscaleSetupStatus` snapshot by merging live probe state with this server's host allowlist. */
+  function buildTailscaleStatus(raw: TailscaleDesktopStatus | undefined): TailscaleSetupStatus {
+    const base: TailscaleDesktopStatus = raw ?? { installed: false, running: false, persistent: false };
+    const dnsName = normalizeTsNetHost(base.dnsName);
+    const hostAllowedForDns = Boolean(dnsName && allowedExtraHosts.has(dnsName));
+    const ready = isTailscaleSetupReady({
+      installed: base.installed,
+      running: base.running,
+      persistent: base.persistent,
+      hostAllowed: hostAllowedForDns,
+    });
+    return {
+      ...base,
+      ...(dnsName ? { dnsName } : {}),
+      hostAllowed: hostAllowedForDns,
+      ready,
+      desktopApp,
+    };
+  }
+
+  app.get('/api/tailscale/status', async (c) => {
+    const raw = await Promise.resolve()
+      .then(() => tailscaleStatus?.())
+      .catch(() => undefined);
+    return c.json(buildTailscaleStatus(raw));
+  });
+
+  app.post('/api/tailscale/setup', async (c) => {
+    const outcome: TailscaleSetupOutcome = await Promise.resolve()
+      .then(() => tailscaleSetup?.() ?? ({ kind: 'missing' } as const))
+      .catch((err: unknown) => ({ kind: 'failed' as const, output: err instanceof Error ? err.message : String(err) }));
+    if (outcome.kind === 'ready') {
+      const dnsName = normalizeTsNetHost(outcome.dnsName);
+      if (dnsName) {
+        allowedExtraHosts.add(dnsName);
+        settings.setTailscaleHost(dnsName);
+        onTailscaleHostAdded?.(dnsName);
+      }
+      const status = buildTailscaleStatus({
+        installed: true,
+        running: true,
+        dnsName: outcome.dnsName,
+        servedUrl: outcome.url,
+        persistent: true,
+        ...(outcome.openAtLogin !== undefined ? { openAtLogin: outcome.openAtLogin } : {}),
+      });
+      return c.json({ outcome, status });
+    }
+    const raw = await Promise.resolve()
+      .then(() => tailscaleStatus?.())
+      .catch(() => undefined);
+    return c.json({ outcome, status: buildTailscaleStatus(raw) });
   });
 
   app.get('/api/auth/sessions', (c) => {

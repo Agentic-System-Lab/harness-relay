@@ -4,6 +4,7 @@
  */
 import { existsSync } from 'node:fs';
 import { posix } from 'node:path';
+import type { TailscaleDesktopStatus, TailscaleSetupOutcome } from '../shared/types';
 import { searchDirs, wslDrives } from './executable';
 import { capture, type SpawnResult } from './process';
 
@@ -185,16 +186,27 @@ function hasWebConflict(layers: readonly ServeConfig[], normalizedHostPort: stri
   );
 }
 
+/** Strict validation for a MagicDNS `.ts.net` hostname (no scheme, port, path, whitespace, or non-ts.net domain). */
+const TS_NET_HOST_RE = /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)*\.ts\.net$/i;
+
+/** Returns canonical lowercase `.ts.net` hostname when valid, otherwise undefined. */
+export function normalizeTsNetHost(host: string | undefined): string | undefined {
+  const trimmed = host?.trim().replace(/\.$/, '').toLowerCase();
+  return trimmed && TS_NET_HOST_RE.test(trimmed) ? trimmed : undefined;
+}
+
 /**
- * The address the tailnet reaches `port` at, from `tailscale serve status --json`, or undefined when
- * the port is not shared. Covers both background (`--bg`) and foreground `tailscale serve` sessions.
+ * The address the tailnet reaches `port` at, from `tailscale serve status --json`, together with
+ * whether that rule is persistent across computer restarts (top-level `--bg` Web entry) rather than
+ * an ephemeral `Foreground` session.
  * Mirrors `tailscale_serve_entry_allowed` in `bend/security.bend`.
  */
-export function servedUrl(json: string, port: number): string | undefined {
+export function servedUrlState(json: string, port: number): { url?: string; persistent: boolean } {
   const config = serveConfig(json);
-  if (!config) return undefined;
+  if (!config) return { persistent: false };
   const layers = serveLayers(config);
-  for (const layer of layers) {
+  for (let i = 0; i < layers.length; i++) {
+    const layer = layers[i]!;
     for (const [hostPort, web] of Object.entries(layer.Web ?? {})) {
       const parsed = parseHostPort(hostPort);
       if (!parsed) continue;
@@ -202,10 +214,22 @@ export function servedUrl(json: string, port: number): string | undefined {
       if (hasWebConflict(layers, parsed.normalized, port)) continue;
       const root = web?.Handlers?.['/'];
       if (!root || !proxiesTo(root.Proxy, port)) continue;
-      return `https://${parsed.host}${parsed.portStr === '443' ? '' : `:${parsed.portStr}`}`;
+      return {
+        url: `https://${parsed.host}${parsed.portStr === '443' ? '' : `:${parsed.portStr}`}`,
+        persistent: i === 0,
+      };
     }
   }
-  return undefined;
+  return { persistent: false };
+}
+
+/**
+ * The address the tailnet reaches `port` at, from `tailscale serve status --json`, or undefined when
+ * the port is not shared. Covers both background (`--bg`) and foreground `tailscale serve` sessions.
+ * Mirrors `tailscale_serve_entry_allowed` in `bend/security.bend`.
+ */
+export function servedUrl(json: string, port: number): string | undefined {
+  return servedUrlState(json, port).url;
 }
 
 /** The HTTPS ports tried for sharing, in order: Tailscale's usual ones. */
@@ -273,15 +297,42 @@ export type SharePlan =
    */
   | { kind: 'unknown' };
 
+function statusJsonValid(status: string | undefined): status is string {
+  if (status === undefined) return false;
+  const trimmed = status.trim();
+  return trimmed === '' || trimmed === 'null' || serveConfig(status) !== undefined;
+}
+
 /** What "Share with your phone" does, from `tailscale serve status --json` (undefined: it could not be read). */
 export function sharePlan(status: string | undefined, port: number): SharePlan {
-  if (status === undefined) return { kind: 'unknown' };
-  // Nothing shared yet prints nothing, `{}` or `null`; anything else must be the configuration.
-  if (status.trim() !== '' && status.trim() !== 'null' && serveConfig(status) === undefined) return { kind: 'unknown' };
+  if (!statusJsonValid(status)) return { kind: 'unknown' };
   const url = servedUrl(status, port);
   if (url) return { kind: 'shared', url };
   const https = freeHttpsPort(status, port);
   return https === undefined ? { kind: 'ports-taken' } : { kind: 'share', https };
+}
+
+/**
+ * Like `sharePlan()`, but requires a **persistent** (`--bg`, top-level `Web`) Serve rule before
+ * reporting `'shared'`. An ephemeral `Foreground` share is NOT treated as already persistently shared
+ * so setup upgrades it to `tailscale serve --bg` (surviving computer restarts).
+ * Mirrors `tailscale_persistent_plan` in `bend/security.bend`.
+ */
+export function persistentSharePlan(status: string | undefined, port: number): SharePlan {
+  if (!statusJsonValid(status)) return { kind: 'unknown' };
+  const state = servedUrlState(status, port);
+  if (state.url && state.persistent) return { kind: 'shared', url: state.url };
+  const https = freeHttpsPort(status, port);
+  return https === undefined ? { kind: 'ports-taken' } : { kind: 'share', https };
+}
+
+/**
+ * Whether this computer's 2-step Tailscale setup is complete and will persist across computer restarts:
+ * Step 1 (installed & signed in) AND Step 2 (persistent `--bg` Serve rule AND server allows the `.ts.net` host).
+ * Mirrors `tailscale_setup_ready` in `bend/security.bend`.
+ */
+export function isTailscaleSetupReady(o: { installed: boolean; running: boolean; persistent: boolean; hostAllowed: boolean }): boolean {
+  return o.installed && o.running && o.persistent && o.hostAllowed;
 }
 
 /** A page of Tailscale's that the user must open (to turn Serve or HTTPS on), from a command's output. */
@@ -368,4 +419,56 @@ export class Tailscale {
       return { kind: 'failed', output: (err as Error).message };
     }
   }
+}
+
+/** Minimal Tailscale client surface for testing `inspectTailscale()` and `setupPersistentTailscale()`. */
+export type TailscaleClient = Pick<Tailscale, 'status' | 'serveStatus' | 'share'>;
+
+/** Probes local Tailscale installation, connection, and whether `port` has a persistent `--bg` Serve rule. */
+export async function inspectTailscale(
+  tailscale: TailscaleClient | undefined,
+  port: number,
+  extra?: { openAtLogin?: boolean },
+): Promise<TailscaleDesktopStatus> {
+  const base = extra?.openAtLogin !== undefined ? { openAtLogin: extra.openAtLogin } : {};
+  if (!tailscale) return { installed: false, running: false, persistent: false, ...base };
+  const [status, serveJson] = await Promise.all([tailscale.status(), tailscale.serveStatus()]);
+  const served = status.running && serveJson !== undefined ? servedUrlState(serveJson, port) : { persistent: false };
+  const dnsName = normalizeTsNetHost(status.dnsName);
+  return {
+    installed: true,
+    running: status.running,
+    ...(dnsName ? { dnsName } : {}),
+    ...(served.url ? { servedUrl: served.url } : {}),
+    persistent: served.persistent,
+    ...base,
+  };
+}
+
+/**
+ * Configures persistent (`--bg`) Tailscale Serve sharing for `port` and verifies afterward that
+ * `tailscale serve status --json` reports a top-level background rule (surviving computer restarts).
+ */
+export async function setupPersistentTailscale(tailscale: TailscaleClient | undefined, port: number): Promise<TailscaleSetupOutcome> {
+  if (!tailscale) return { kind: 'missing' };
+  const status = await tailscale.status();
+  const dnsName = normalizeTsNetHost(status.dnsName);
+  if (!status.running || !dnsName) return { kind: 'not-running' };
+  const plan = persistentSharePlan(await tailscale.serveStatus(), port);
+  if (plan.kind === 'unknown') return { kind: 'status-unknown' };
+  if (plan.kind === 'ports-taken') return { kind: 'ports-taken' };
+  if (plan.kind === 'shared') {
+    return { kind: 'ready', url: plan.url, dnsName, persistent: true };
+  }
+  const result = await tailscale.share(port, plan.https);
+  if (result.kind === 'needs-approval') return { kind: 'needs-approval', link: result.link };
+  if (result.kind === 'access-denied') return { kind: 'access-denied', output: result.output.slice(-800) };
+  if (result.kind === 'failed') return { kind: 'failed', output: result.output.slice(-800) };
+  // Verify the rule is truly persistent (`--bg`) in `tailscale serve status --json` so it survives a reboot.
+  const afterJson = await tailscale.serveStatus();
+  const after = afterJson !== undefined ? servedUrlState(afterJson, port) : { persistent: false };
+  if (!after.url || !after.persistent) {
+    return { kind: 'not-persistent', ...(result.url ? { output: result.url } : {}) };
+  }
+  return { kind: 'ready', url: after.url, dnsName, persistent: true };
 }

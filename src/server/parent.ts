@@ -1,4 +1,11 @@
-import type { DesktopToServer, DesktopUpdate, DesktopWslStatus, ServerToDesktop } from '../shared/types';
+import type {
+  DesktopToServer,
+  DesktopUpdate,
+  DesktopWslStatus,
+  ServerToDesktop,
+  TailscaleDesktopStatus,
+  TailscaleSetupOutcome,
+} from '../shared/types';
 
 /**
  * The desktop app (desktop/) runs the server in an Electron utility process, which has
@@ -92,6 +99,10 @@ export interface DesktopParent {
    * pipe (in WSL2, Tailscale runs on Windows where the server cannot reach it).
    */
   phoneAddress(port: number, o?: { timeoutMs?: number; signal?: AbortSignal }): Promise<string | undefined>;
+  /** Asks the desktop app for live Tailscale installation/connection/persistence status for `port`. */
+  tailscaleStatus(port: number, o?: { timeoutMs?: number; signal?: AbortSignal }): Promise<TailscaleDesktopStatus | undefined>;
+  /** Asks the desktop app to configure persistent `--bg` Tailscale Serve sharing for `port`. */
+  tailscaleSetup(port: number, o?: { timeoutMs?: number; signal?: AbortSignal }): Promise<TailscaleSetupOutcome>;
 }
 
 /** The desktop app that started this server, or undefined when nothing did. */
@@ -123,6 +134,12 @@ export function desktopParent(
   /** The phone-address queries waiting for the app's answer, by id. */
   const phoneQueries = new Map<number, (url: string | undefined) => void>();
   let nextPhoneQuery = 0;
+  /** The tailscale-status queries waiting for the app's answer, by id. */
+  const tailscaleStatusQueries = new Map<number, (status: TailscaleDesktopStatus | undefined) => void>();
+  let nextTailscaleStatusQuery = 0;
+  /** The tailscale-setup requests waiting for the app's answer, by id. */
+  const tailscaleSetupQueries = new Map<number, (outcome: TailscaleSetupOutcome) => void>();
+  let nextTailscaleSetupQuery = 0;
   let closed = false;
   port.on('message', (event) => {
     const message = event?.data as DesktopToServer | undefined;
@@ -130,6 +147,8 @@ export function desktopParent(
       closed = true;
       for (const done of [...picks.values()]) done([]);
       for (const done of [...phoneQueries.values()]) done(undefined);
+      for (const done of [...tailscaleStatusQueries.values()]) done(undefined);
+      for (const done of [...tailscaleSetupQueries.values()]) done({ kind: 'failed', output: 'Desktop app stopped' });
       return;
     }
     if (stdio && message?.type === 'picked-folder' && typeof message.id === 'number') {
@@ -140,6 +159,14 @@ export function desktopParent(
     if (message?.type === 'phone-address' && typeof message.id === 'number') {
       const url = typeof message.url === 'string' && message.url ? message.url : undefined;
       phoneQueries.get(message.id)?.(url);
+      return;
+    }
+    if (message?.type === 'tailscale-status' && typeof message.id === 'number') {
+      tailscaleStatusQueries.get(message.id)?.(message.status);
+      return;
+    }
+    if (message?.type === 'tailscale-setup' && typeof message.id === 'number') {
+      tailscaleSetupQueries.get(message.id)?.(message.outcome);
     }
   });
   return {
@@ -210,6 +237,46 @@ export function desktopParent(
         signal?.addEventListener('abort', cancel, { once: true });
         phoneQueries.set(id, finish);
         port.postMessage({ type: 'phone-address', id, port: serverPort } satisfies ServerToDesktop);
+      }),
+    tailscaleStatus: (serverPort: number, { timeoutMs = 12_000, signal } = {}) =>
+      new Promise<TailscaleDesktopStatus | undefined>((done) => {
+        if (closed || signal?.aborted) return done(undefined);
+        const id = ++nextTailscaleStatusQuery;
+        let settled = false;
+        const finish = (status: TailscaleDesktopStatus | undefined) => {
+          if (settled) return;
+          settled = true;
+          clearTimeout(timer);
+          tailscaleStatusQueries.delete(id);
+          signal?.removeEventListener('abort', cancel);
+          done(status);
+        };
+        const cancel = () => finish(undefined);
+        const timer = setTimeout(cancel, timeoutMs);
+        timer.unref?.();
+        signal?.addEventListener('abort', cancel, { once: true });
+        tailscaleStatusQueries.set(id, finish);
+        port.postMessage({ type: 'tailscale-status', id, port: serverPort } satisfies ServerToDesktop);
+      }),
+    tailscaleSetup: (serverPort: number, { timeoutMs = 35_000, signal } = {}) =>
+      new Promise<TailscaleSetupOutcome>((done) => {
+        if (closed || signal?.aborted) return done({ kind: 'failed', output: 'Request cancelled' });
+        const id = ++nextTailscaleSetupQuery;
+        let settled = false;
+        const finish = (outcome: TailscaleSetupOutcome) => {
+          if (settled) return;
+          settled = true;
+          clearTimeout(timer);
+          tailscaleSetupQueries.delete(id);
+          signal?.removeEventListener('abort', cancel);
+          done(outcome);
+        };
+        const cancel = () => finish({ kind: 'failed', output: 'Timed out waiting for Tailscale setup' });
+        const timer = setTimeout(cancel, timeoutMs);
+        timer.unref?.();
+        signal?.addEventListener('abort', cancel, { once: true });
+        tailscaleSetupQueries.set(id, finish);
+        port.postMessage({ type: 'tailscale-setup', id, port: serverPort } satisfies ServerToDesktop);
       }),
   };
 }

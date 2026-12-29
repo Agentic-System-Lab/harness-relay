@@ -22,6 +22,8 @@ import type {
   RenderRegion,
   SaveRecommendedCommandRequest,
   SaveRecommendedCommandResult,
+  TailscaleSetupOutcome,
+  TailscaleSetupStatus,
 } from '../shared/types';
 import { parsePreviewStartEvent, sseMessages } from './appPreview';
 import type { DraftApp, DraftAppAvailability } from '../shared/apps';
@@ -302,7 +304,11 @@ async function signedOut(code: string | undefined, key: string | null, o: Sendin
 async function request<T>(method: string, path: string, body?: unknown, signal?: AbortSignal, o: Sending = {}): Promise<T> {
   const key = readKey();
   const requestHeaders = headers(method !== 'GET', key);
-  if ((path === '/api/auth' || path === '/api/auth/login') && /Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1)
+  if (
+    (path === '/api/auth' || path === '/api/auth/login' || path === '/api/auth/restore') &&
+    /Macintosh/.test(navigator.userAgent) &&
+    navigator.maxTouchPoints > 1
+  )
     requestHeaders['X-Relay-iPad'] = '1';
   const res = await fetch(path, {
     method,
@@ -487,8 +493,8 @@ const fileQuery = (root: string, path: string) => new URLSearchParams({ root, pa
 export const api = {
   // signing in
   /** Whether the server knows this browser (always, when it takes no sign-in). */
-  /** Whether this browser is signed in, and whether the desktop app started the server (no terminal then). */
-  authStatus: () => request<{ signedIn: boolean; desktop?: boolean }>('GET', '/api/auth'),
+  /** Whether this browser is signed in, whether the desktop app started the server, and whether HTTPS cookie restore is available. */
+  authStatus: () => request<{ signedIn: boolean; desktop?: boolean; restore?: boolean }>('GET', '/api/auth'),
   /** Signs this browser in with a one-time code; the server sets its cookie, the key is kept here. */
   signIn: (code: string) =>
     whileSigningIn(
@@ -507,6 +513,24 @@ export const api = {
         }
       })(),
     ),
+  /** Restores a missing localStorage key from an inherited HTTPS `__Host-` cookie (e.g. iOS Home Screen web app). */
+  restoreSession: () =>
+    whileSigningIn(
+      (async () => {
+        const timeout = timeoutSignal(SIGN_IN_TIMEOUT_MS);
+        try {
+          const { key } = await request<{ key?: unknown }>('POST', '/api/auth/restore', {}, timeout.signal, { signIn: true });
+          if (typeof key !== 'string') throw new Error(currentMessages().signIn.noAnswer);
+          writeKey(key);
+        } finally {
+          timeout.clear();
+        }
+      })(),
+    ),
+  /** Live computer Tailscale setup state (installation, connection, persistent `--bg` Serve, allowed host). */
+  tailscaleStatus: () => request<TailscaleSetupStatus>('GET', '/api/tailscale/status'),
+  /** Configures persistent (`--bg`) Tailscale Serve sharing on this computer and saves its tailnet host. */
+  tailscaleSetup: () => request<{ outcome: TailscaleSetupOutcome; status: TailscaleSetupStatus }>('POST', '/api/tailscale/setup'),
   /** A one-time code for another device (a phone), from this signed-in browser. */
   newSignInCode: () => request<{ code: string; expiresAt: number; phoneUrl?: string }>('POST', '/api/auth/codes'),
   signedInBrowsers: () => request<AuthSessionView[]>('GET', '/api/auth/sessions'),

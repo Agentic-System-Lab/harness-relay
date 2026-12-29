@@ -13659,3 +13659,126 @@ def Laws.first_run_steps_hidden_after_tour_base(has_conv):
 
 def Laws.first_run_steps_shown_on_fresh_visit():
   {==}
+
+def Laws.https_restore_requires_https(lp, ha, om, sf, ck, rl):
+  {==}
+
+def Laws.https_restore_refuses_loopback(https, ha, om, sf, ck, rl):
+  match https:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.https_restore_requires_allowed_host(https, lp, om, sf, ck, rl):
+  match https lp:
+    case False{} _:
+      {==}
+    case True{} True{}:
+      {==}
+    case True{} False{}:
+      {==}
+
+def Laws.https_restore_requires_exact_origin(https, lp, ha, sf, ck, rl):
+  match https lp ha:
+    case False{} _ _:
+      {==}
+    case True{} True{} _:
+      {==}
+    case True{} False{} False{}:
+      {==}
+    case True{} False{} True{}:
+      {==}
+
+def Laws.https_restore_requires_same_origin_fetch_site(https, lp, ha, om, ck, rl):
+  match https lp ha om:
+    case False{} _ _ _:
+      {==}
+    case True{} True{} _ _:
+      {==}
+    case True{} False{} False{} _:
+      {==}
+    case True{} False{} True{} False{}:
+      {==}
+    case True{} False{} True{} True{}:
+      {==}
+
+def Laws.https_restore_requires_valid_host_cookie(https, lp, ha, om, sf, rl):
+  match https lp ha om sf:
+    case False{} _ _ _ _:
+      {==}
+    case True{} True{} _ _ _:
+      {==}
+    case True{} False{} False{} _ _:
+      {==}
+    case True{} False{} True{} False{} _:
+      {==}
+    case True{} False{} True{} True{} False{}:
+      {==}
+    case True{} False{} True{} True{} True{}:
+      {==}
+
+def Laws.https_restore_enforces_rate_limit(https, lp, ha, om, sf, ck):
+  match https lp ha om sf ck:
+    case False{} _ _ _ _ _:
+      {==}
+    case True{} True{} _ _ _ _:
+      {==}
+    case True{} False{} False{} _ _ _:
+      {==}
+    case True{} False{} True{} False{} _ _:
+      {==}
+    case True{} False{} True{} True{} False{} _:
+      {==}
+    case True{} False{} True{} True{} True{} False{}:
+      {==}
+    case True{} False{} True{} True{} True{} True{}:
+      {==}
+
+def Laws.https_restore_allows_when_all_guards_hold():
+  {==}
+
+def Laws.ts_persistent_plan_unknown_when_unreadable(pers, free):
+  {==}
+
+def Laws.ts_persistent_plan_shared_when_persistent(free):
+  {==}
+
+def Laws.ts_persistent_plan_upgrades_non_persistent_when_port_free():
+  {==}
+
+def Laws.ts_persistent_plan_reports_ports_taken_when_none_free():
+  {==}
+
+def Laws.ts_setup_requires_installed(run, pers, ha):
+  {==}
+
+def Laws.ts_setup_requires_running(inst, pers, ha):
+  match inst:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.ts_setup_requires_persistent_serve(inst, run, ha):
+  match inst run:
+    case False{} _:
+      {==}
+    case True{} False{}:
+      {==}
+    case True{} True{}:
+      {==}
+
+def Laws.ts_setup_requires_allowed_host(inst, run, pers):
+  match inst run pers:
+    case False{} _ _:
+      {==}
+    case True{} False{} _:
+      {==}
+    case True{} True{} False{}:
+      {==}
+    case True{} True{} True{}:
+      {==}
+
+def Laws.ts_setup_ready_when_both_steps_complete():
+  {==}

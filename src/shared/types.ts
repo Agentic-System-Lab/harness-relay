@@ -9413,6 +9413,51 @@ export interface UpdateStatus extends DesktopUpdate {
   current: string;
 }
 
+/** Tailscale status reported by the desktop app (or local probe) before host-allowlist readiness is merged. */
+export interface TailscaleDesktopStatus {
+  /** Whether the Tailscale CLI/app was found on this computer. */
+  installed: boolean;
+  /** Whether Tailscale is signed in and connected (`BackendState === 'Running'`). */
+  running: boolean;
+  /** This computer's MagicDNS hostname (e.g. `my-computer.tail1234.ts.net`), when known. */
+  dnsName?: string;
+  /** Active private HTTPS Serve URL for this server's port, when shared. */
+  servedUrl?: string;
+  /** True only when the Serve rule is background/persistent (`--bg`, survives computer restarts). */
+  persistent: boolean;
+  /** Desktop app only: whether Open at login is currently turned on. */
+  openAtLogin?: boolean;
+}
+
+/** Computer Tailscale setup state shown in Settings → Notifications → Open on another device (`GET /api/tailscale/status`). */
+export interface TailscaleSetupStatus extends TailscaleDesktopStatus {
+  /** Whether this server currently accepts requests for `dnsName`. */
+  hostAllowed: boolean;
+  /** True only when Step 1 (installed & signed in) and Step 2 (persistent `--bg` Serve + allowed host) are complete. */
+  ready: boolean;
+  /** Whether the server runs inside the desktop app. */
+  desktopApp: boolean;
+}
+
+/** Result of clicking "Set up Tailscale on this computer" (`POST /api/tailscale/setup`). */
+export type TailscaleSetupOutcome =
+  | {
+      kind: 'ready';
+      url: string;
+      dnsName: string;
+      persistent: true;
+      openAtLogin?: boolean;
+      needsLoginItemApproval?: boolean;
+    }
+  | { kind: 'missing' }
+  | { kind: 'not-running' }
+  | { kind: 'needs-approval'; link: string }
+  | { kind: 'access-denied'; output: string }
+  | { kind: 'ports-taken' }
+  | { kind: 'status-unknown' }
+  | { kind: 'not-persistent'; output?: string }
+  | { kind: 'failed'; output: string };
+
 /** What the desktop app tells the server it started. */
 export type DesktopToServer =
   | { type: 'shutdown' }
@@ -9427,7 +9472,11 @@ export type DesktopToServer =
   /** The folders the user chose in the dialog `pick-folder` asked for (by its id), as paths the server reads; none when cancelled. */
   | { type: 'picked-folder'; id: number; folders: string[] }
   /** The private Tailscale HTTPS address sharing the server's port (`phone-address`, by its id), or undefined when none. */
-  | { type: 'phone-address'; id: number; url?: string };
+  | { type: 'phone-address'; id: number; url?: string }
+  /** Live Tailscale installation/sharing status for `tailscale-status` (by its id). */
+  | { type: 'tailscale-status'; id: number; status?: TailscaleDesktopStatus }
+  /** Result of configuring persistent Tailscale sharing for `tailscale-setup` (by its id). */
+  | { type: 'tailscale-setup'; id: number; outcome: TailscaleSetupOutcome };
 
 /** What the server tells the desktop app that started it. */
 export type ServerToDesktop =
@@ -9465,7 +9514,11 @@ export type ServerToDesktop =
    * The server asks the desktop app for the private Tailscale HTTPS address sharing `port` (in WSL2,
    * Tailscale runs on Windows where the server cannot reach it): answered by `phone-address`, its id.
    */
-  | { type: 'phone-address'; id: number; port: number };
+  | { type: 'phone-address'; id: number; port: number }
+  /** The server asks the desktop app for live Tailscale status for `port`: answered by `tailscale-status`, its id. */
+  | { type: 'tailscale-status'; id: number; port: number }
+  /** The user clicked Set up Tailscale in Settings: asks the desktop app to configure persistent `--bg` Serve for `port`. */
+  | { type: 'tailscale-setup'; id: number; port: number };
 
 /** A hand-off block of a reply (`<secret>`, `<command>`, `<command-run>`, `<interactive>`), as `splitHandoffs()` reads it. */
 export type HandoffBlock =

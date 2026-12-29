@@ -727,13 +727,16 @@ Docker 映像檔（`Dockerfile`，[用 Docker 執行](docker.zh-TW.md)）設定�
 
 所有寫入請求都必須帶 `Content-Type: application/json`（CSRF 防護）。錯誤格式為 `{ "error": string }`，狀態碼 400/404/409/415/500。帶上 `X-Relay-Lang: zh-TW | en`，錯誤、系統訊息與內建範本就會使用該語言（網頁介面一律會帶）。
 
-除了 `GET /api/auth`、`POST /api/auth/login`、`POST /api/oauth/callback`（改用一次登入的 state）與 `POST /api/hooks/:id`（改用排程自己的權杖），每個請求都必須來自已登入的瀏覽器（[架構 → 登入](architecture.zh-TW.md#登入)）：`relay_session` cookie 與 `X-Relay-Key` 標頭。瀏覽器自己載入的路由（`app.ts` 的 `BROWSER_LOADS`：回覆的媒體與下載、附件、`files/raw`、`files/download`、`files/zip`）只需要 cookie，`…/events` 則以 `?key=` 帶金鑰。否則回應 401，`code: "signed-out"`。與登入無關的測試會傳 `auth: null` 給 `createApp()`。
+除了 `GET /api/auth`、`POST /api/auth/login`、`POST /api/auth/restore`、`POST /api/oauth/callback`（改用一次登入的 state）與 `POST /api/hooks/:id`（改用排程自己的權杖），每個請求都必須來自已登入的瀏覽器（[架構 → 登入](architecture.zh-TW.md#登入)）：`relay_session` cookie 與 `X-Relay-Key` 標頭。瀏覽器自己載入的路由（`app.ts` 的 `BROWSER_LOADS`：回覆的媒體與下載、附件、`files/raw`、`files/download`、`files/zip`）只需要 cookie，`…/events` 則以 `?key=` 帶金鑰。否則回應 401，`code: "signed-out"`。與登入無關的測試會傳 `auth: null` 給 `createApp()`。
 
 | 方法與路徑 | Body → 回應 |
 | --- | --- |
-| `GET /api/auth` | → `{ signedIn, desktop? }`：請求是否來自已登入的瀏覽器（不需要登入時一律為 true）；由桌面 app 啟動的伺服器會加上 `desktop: true`（登入頁就會指向它的選單） |
+| `GET /api/auth` | → `{ signedIn, desktop?, restore? }`：請求是否來自已登入的瀏覽器（不需要登入時一律為 true）；由桌面 app 啟動的伺服器會加上 `desktop: true`（登入頁就會指向它的選單）；在非 loopback 的允許 HTTPS 主機上，若帶有有效的 `__Host-relay_session` cookie 但沒有 `X-Relay-Key`（主畫面網頁 App 繼承登入），則回傳 `restore: true` |
 | `POST /api/auth/login` | `{ code }` → `{ key }`，並設定 `relay_session` cookie（Vite 改用 5173 以外的 port 的 `npm run dev` 是 `relay_session_<port>`；取代已登入瀏覽器原本的 session）；代碼錯誤或過期時 400，一分鐘內錯了十次後 429 |
+| `POST /api/auth/restore` | `{}` → `{ key }`，將繼承的 `__Host-relay_session` 換成新的獨立 session 與新 cookie，不撤銷原瀏覽器的 session；由 `httpsSessionRestoreAllowed()` 嚴格把關（HTTPS、非 loopback 允許主機、與 `Host` 完全相符的 HTTPS `Origin`、同源 `Sec-Fetch-Site`、有效 `__Host-relay_session` cookie、每個來源 session 每分鐘最多 5 次，超過回 429） |
 | `POST /api/auth/codes` | → `{ code, expiresAt, phoneUrl? }`：給另一個裝置的一次性代碼，10 分鐘內有效。找到這個連接埠已分享的私有 HTTPS 網址時，回傳 `phoneUrl` |
+| `GET /api/tailscale/status` | → `TailscaleSetupStatus`：電腦端兩步 Tailscale 設定的即時狀態（`installed`、`running`、`dnsName?`、`servedUrl?`、`persistent`、`hostAllowed`、`openAtLogin?`、`ready`） |
+| `POST /api/tailscale/setup` | `{}` → `{ outcome: TailscaleSetupOutcome, status: TailscaleSetupStatus }`：執行持久的 `tailscale serve --bg` 設定（`setupPersistentTailscale()`）、驗證重開機後保持生效、保存 `.ts.net` 主機名稱，並在桌面 app 開啟登入時自動啟動 |
 | `GET /api/auth/sessions` | → `AuthSessionView[]`：已登入的瀏覽器，最近使用的在前，發出請求的那個標 `current`。行動瀏覽器在前景時為 `phone: "online"`，其他已配對的行動瀏覽器為 `"paired"` |
 | `DELETE /api/auth/sessions/:id` | 登出那個瀏覽器（若是發出請求的這個，也清掉它的 cookie）；不存在時 404 |
 | `GET /api/conversations` | → `ConversationSummary[]`（附側邊欄用的 `running`（有執行在進行，準備中也算）、`waiting`、`lastStatus`、`lastReplyId`、`groupId`、`pinnedAt`、`sorting`、`createdAt` 與 `branchFrom`）。`?page=<id>`：發出請求的頁面（它自己的 id，最多 64 個英數字、`-` 與 `_`）；在前景時加上 `&visible=1`，伺服器就先保留這個瀏覽器的推播通知，不在前景時（背景分頁、回到前景的頁面）不加，伺服器就送出保留的通知（[架構 → 通知](architecture.zh-TW.md#通知)） |
