@@ -222,7 +222,10 @@ test.describe('the guided tour', () => {
     await expect(listed(page, 'Apps & scenario kits')).toContainText('Updated');
     await tour(page).getByRole('button', { name: 'Next' }).click();
     await expect(shown(page)).toHaveText('Apps & scenario kits');
-    await expect(tour(page)).toContainText('Built-in Browser is ready for all members by default');
+    await expect(tour(page)).toContainText('Built-in Browser is on (Shadow DOM, optional local Chromium);');
+    await expect(tour(page)).toContainText(
+      'quick-connect mail/Drive without OAuth setup, apply custom ACP kits, or let members suggest & enable tools in chat.',
+    );
     await expect(tour(page).getByRole('link', { name: 'Open Tools' })).toHaveAttribute('href', /#\/settings\/apps$/);
     await tour(page).getByRole('button', { name: 'Next' }).click();
     await expect(shown(page)).toHaveText('Start a chat');
