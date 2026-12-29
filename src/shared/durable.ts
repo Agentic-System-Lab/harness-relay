@@ -13,7 +13,20 @@ import type {
   DurableSignalStatus,
   DurableTimerStatus,
   RunErrorKind,
+  ServerLimits,
 } from './types';
+
+/**
+ * Guaranteed resilience floor when a conversation enables `ConversationSettings.autoResume` in Team
+ * settings: raises its consecutive restart auto-resume limit (while staying strictly bounded against
+ * crash loops) and ensures transient retries and model/account fallback stay active even if global
+ * runtime limits are lowered or 0.
+ */
+export const TEAM_AUTO_RESUME_LIMITS = {
+  restartResumes: 10,
+  turnRetries: 2,
+  modelSwitches: 2,
+} as const;
 
 export const DURABLE_LIMITS = {
   /** The run log's entries kept for each conversation (`run_events`), the newest. */
@@ -86,11 +99,13 @@ export function canAdvancePhase(from: DurableRunPhase, to: DurableRunPhase): boo
  * - `retry_tracked`: a tracking schedule's run: its schedule tries it again, its own tries counted (`retryTracked()`);
  * - `resume_session` / `resume_fresh`: the team's turns carry on, the members cut off in their sessions after a
  *   shutdown, in fresh ones after a crash (one of their CLIs may still be running);
- * - `hand_back`: turns were left, or the step its end was about to take, but it carried on `limit` times in a row
- *   already (each step a restart takes counts, `DurableRunStore.takeRecoveryStep()`): a note says so, and what waits
- *   waits for the user;
+ * - `hand_back`: turns were left, or the phase/step it was in, but it carried on `limit` times in a row
+ *   already (each step a restart takes counts, `DurableRunStore.takeRecoveryStep()` / `carryOn()`): a note says so,
+ *   and what waits waits for the user;
  * - `answer`, `auto_fix`, `drain_queue`: the step its end was about to take (the team just designed answers, a team
- *   checks fix starts, the messages that waited go), while restarts are left, as for turns.
+ *   checks fix starts, the messages that waited go), while restarts are left, as for turns;
+ * - `resume_planning`, `resume_checks`, `resume_lead_review`: an interrupted team design (message, automation, skills,
+ *   or confirmed-team check), team checks run, or lead review, carried on automatically while restarts are left.
  */
 export type RecoveryStep =
   | 'settle'
@@ -102,10 +117,13 @@ export type RecoveryStep =
   | 'hand_back'
   | 'answer'
   | 'auto_fix'
-  | 'drain_queue';
+  | 'drain_queue'
+  | 'resume_planning'
+  | 'resume_checks'
+  | 'resume_lead_review';
 
-/** The step a run's end was about to take when Harness Relay stopped. */
-export type PendingStep = 'answer' | 'auto_fix' | 'drain_queue';
+/** The step or non-turn phase a run was about to take / was executing when Harness Relay stopped. */
+export type PendingStep = 'answer' | 'auto_fix' | 'drain_queue' | 'resume_planning' | 'resume_checks' | 'resume_lead_review';
 
 export interface RecoveryInput {
   /** The conversation is running, or reserved by a request, or a command holds its folder. */
@@ -121,14 +139,41 @@ export interface RecoveryInput {
   tracked: boolean;
   /** Turns left to take, in the mode the conversation is still in (`restartSchedule()`). */
   turnsLeft: boolean;
-  /** The step its end was about to take, when its turns were over. */
+  /** The step its end was about to take, or the resumable phase it was interrupted in, when no turns are left. */
   next?: PendingStep;
   /** `stoppedCleanly()` ran: no CLI of the run is left running. */
   clean: boolean;
   /** Times in a row this run already carried on after a restart. */
   resumes: number;
-  /** `ServerLimits.restartResumes` (0: never by itself). */
+  /** Effective consecutive restart limit (`effectiveRestartLimit(ServerLimits.restartResumes, conv.settings.autoResume)`). */
   limit: number;
+}
+
+/**
+ * Effective consecutive restart auto-resume limit for a conversation (`effective_restart_limit` in `bend/durable.bend`):
+ * follows the global `ServerLimits.restartResumes` by default, and when the team has `autoResume` enabled in Team
+ * settings, raises it to at least `TEAM_AUTO_RESUME_LIMITS.restartResumes` (always finite and bounded).
+ */
+export function effectiveRestartLimit(globalLimit: number, teamAutoResume?: boolean): number {
+  const base = Math.max(0, Math.floor(globalLimit));
+  return teamAutoResume ? Math.max(base, TEAM_AUTO_RESUME_LIMITS.restartResumes) : base;
+}
+
+/**
+ * Effective transient-failure retry & model-switch limits for a conversation: follows the global runtime limits by
+ * default, and when the team has `autoResume` enabled, ensures at least `TEAM_AUTO_RESUME_LIMITS` retries and switches.
+ */
+export function effectiveRetryLimits(
+  limits: Pick<ServerLimits, 'turnRetries' | 'modelSwitches'>,
+  teamAutoResume?: boolean,
+): { turnRetries: number; modelSwitches: number } {
+  const turnRetries = Math.max(0, Math.floor(limits.turnRetries));
+  const modelSwitches = Math.max(0, Math.floor(limits.modelSwitches));
+  if (!teamAutoResume) return { turnRetries, modelSwitches };
+  return {
+    turnRetries: Math.max(turnRetries, TEAM_AUTO_RESUME_LIMITS.turnRetries),
+    modelSwitches: Math.max(modelSwitches, TEAM_AUTO_RESUME_LIMITS.modelSwitches),
+  };
 }
 
 /** Whether a run cut off when Harness Relay stopped carries on by itself: while restarts are left. */
@@ -137,9 +182,9 @@ export function resumesAfterRestart(resumes: number, limit: number): boolean {
 }
 
 /**
- * The restarts a run carried on, once one more did (`DurableRunStore.carryOn()` for its turns, `takeRecoveryStep()` for
- * the step its end was about to take): `recoveryStep()` bounds them by the limit, so a start that never gets past it (a
- * crash each time) ends there, handed back.
+ * The restarts a run carried on, once one more did (`DurableRunStore.carryOn()` for its turns/phases, `takeRecoveryStep()`
+ * for the step its end was about to take): `recoveryStep()` bounds them by the limit, so a start that never gets past it
+ * (a crash each time) ends there, handed back.
  */
 export function resumesAfterStep(resumes: number): number {
   return resumes + 1;

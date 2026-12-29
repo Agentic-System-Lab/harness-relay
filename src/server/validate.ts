@@ -1223,6 +1223,7 @@ export function validateSettings(
     ...(s.leadReview === true ? { leadReview: true } : {}),
     ...approvalsOf(s.approvals, permission),
     ...(s.steer === true ? { steer: true } : {}),
+    ...(s.autoResume === true ? { autoResume: true } : {}),
     ...(s.checks !== undefined && s.checks !== null ? { checks: validateChecks(s.checks) } : {}),
   };
 }

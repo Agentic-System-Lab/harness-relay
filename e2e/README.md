@@ -52,6 +52,7 @@ In the tables below, the CLI column says which CLIs a test runs with: **each** m
 | [Private side follow-ups](#private-side-follow-ups) | [`side-follow-up.spec.ts`](specs/side-follow-up.spec.ts) | 5 | [User guide → Follow up with one member](../docs/user-guide.md#follow-up-with-one-member), [Architecture → Private side follow-ups](../docs/architecture.md#private-side-follow-ups) |
 | [Voice output](#voice-output) | [`voice-output.spec.ts`](specs/voice-output.spec.ts) | 4 | [User guide → Voice output](../docs/user-guide.md#voice-output), [Architecture → Voice output](../docs/architecture.md#voice-output) |
 | [Sending a message into a running turn](#sending-a-message-into-a-running-turn) | [`steer.spec.ts`](specs/steer.spec.ts) | 4 | [User guide → Chat](../docs/user-guide.md#4-chat), [Architecture → Turn scheduling](../docs/architecture.md#turn-scheduling-modes) |
+| [Team auto-resume](#team-auto-resume) | [`auto-resume.spec.ts`](specs/auto-resume.spec.ts) | 2 | [User guide → Editing the team mid-chat](../docs/user-guide.md#editing-the-team-mid-chat), [Architecture → Failed turns and a stopped server](../docs/architecture.md#failed-turns-and-a-stopped-server) |
 | [Steps for the user](#steps-for-the-user) | [`steps.spec.ts`](specs/steps.spec.ts) | 5 | [User guide → Chat](../docs/user-guide.md#4-chat), [Architecture → Turn scheduling](../docs/architecture.md#turn-scheduling-modes) |
 | [Skills picked with /](#skills-picked-with-) | [`skills.spec.ts`](specs/skills.spec.ts) | 6 | [User guide → Pick a skill with /](../docs/user-guide.md#pick-a-skill-with-), [Architecture → Turn scheduling](../docs/architecture.md#turn-scheduling-modes) |
 | [What an agent does on its way to a reply](#what-an-agent-does-on-its-way-to-a-reply) | [`activity.spec.ts`](specs/activity.spec.ts) | 15 | [Architecture → Agent activity](../docs/architecture.md#agent-activity) |
@@ -340,6 +341,15 @@ The three examples stay on one line on the landing pages and the first-chat guid
 | With steering on, a message sent while the member works goes into its running turn | Claude Code, Codex | Once the member has answered and its turn waits (`e2e:steer=20`: its CLI's turn runs, so it can take one), the message box says **(goes into the running turn when it can)**; the message sent shows in the chat at once, marked **Sent into @<name>'s turn**, with no tray; the reply says it heard it, and no other run answers it (one reply; the message's `steered` is the member). |
 | With steering off (the default), it waits in the queue and the next turn answers it | Claude Code | The message box says **(delivered before the next turn)**; the message waits in the tray, the first reply does not have it, a second run answers it, and it is marked **Added mid-reply**. |
 | Steering is switched on in Team settings while the team replies | Claude Code | While the turn runs, the box in **Team settings** is ticked (its note says where messages go) and saved on its own; the next message goes into the running turn. |
+
+## Team auto-resume
+
+[`auto-resume.spec.ts`](specs/auto-resume.spec.ts): Team settings' **Keep going automatically after restarts and transient errors** (`settings.autoResume`), its live toggle while running (`PUT /api/conversations/:id/auto-resume`), clickable header badge (`.auto-resume-badge`), and responsive layout.
+
+| Scenario | CLI | What is checked |
+| --- | --- | --- |
+| Toggles team auto-resume idle and live while running, persists across reload, and opens Team settings from header badge | Claude Code | Ticks the box in **Team settings**, checks dynamic floor hint (`up to 10 times in a row`), verifies the **Auto-resume** header badge persists across reload and opens Team settings on click, then toggles it live while a turn is running. |
+| Renders header badge and Team settings auto-resume option cleanly across 320px, 390px, 768px, 1024px, and 1280px viewports | Claude Code | Verifies zero horizontal overflow on page and Team settings drawer across narrow phone (`320px`), mobile (`390px`), tablet (`768px`, `1024px`), and desktop (`1280px`), with the header badge visible and clickable on wide layouts (`> 820px`) and Team settings reachable via `⋯` on compact layouts. |
 
 ## Steps for the user
 

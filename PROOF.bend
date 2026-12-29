@@ -3744,6 +3744,12 @@ def durable_step_below_limit(r: Nat, q: Nat, p: Dur.Pending) -> {True{} == Dur.t
           {==}
         case Dur.PendingDrainQueue{}:
           {==}
+        case Dur.PendingResumePlanning{}:
+          {==}
+        case Dur.PendingResumeChecks{}:
+          {==}
+        case Dur.PendingResumeLeadReview{}:
+          {==}
     case 1n+s:
       durable_step_below_limit(s, q, p)
 
@@ -3757,6 +3763,12 @@ def durable_step_at_limit(r: Nat, p: Dur.Pending) -> {False{} == Dur.takes_step(
         case Dur.PendingAutoFix{}:
           {==}
         case Dur.PendingDrainQueue{}:
+          {==}
+        case Dur.PendingResumePlanning{}:
+          {==}
+        case Dur.PendingResumeChecks{}:
+          {==}
+        case Dur.PendingResumeLeadReview{}:
           {==}
     case 1n+s:
       durable_step_at_limit(s, p)
@@ -13569,3 +13581,95 @@ def Laws.preview_error_page_wraps_blank_html_doc_errors():
 
 def Laws.preview_error_page_preserves_visible_html_doc_errors():
   {==}
+
+# --- Per-team auto-resume limits and phase auto-resume proofs ---
+
+def nat_is_lt_refl(n: Nat) -> {Nat.is_lt(n, n) == False{} : Bool}:
+  match n:
+    case 0n:
+      {==}
+    case 1n+k:
+      nat_is_lt_refl(k)
+
+def nat_max_ge_right(a: Nat, b: Nat) -> {Nat.is_lt(Dur.nat_max(a, b), b) == False{} : Bool}:
+  match a b:
+    case 0n y:
+      nat_is_lt_refl(y)
+    case 1n+x 0n:
+      {==}
+    case 1n+x 1n+y:
+      nat_max_ge_right(x, y)
+
+def nat_not_lt_zero(n: Nat) -> {Nat.is_lt(n, 0n) == False{} : Bool}:
+  match n:
+    case 0n:
+      {==}
+    case 1n+_:
+      {==}
+
+def nat_max_ge_left(a: Nat, b: Nat) -> {Nat.is_lt(Dur.nat_max(a, b), a) == False{} : Bool}:
+  match a b:
+    case 0n y:
+      nat_not_lt_zero(y)
+    case 1n+x 0n:
+      nat_is_lt_refl(x)
+    case 1n+x 1n+y:
+      nat_max_ge_left(x, y)
+
+def Laws.durable_effective_limit_off_keeps_global(g, f):
+  {==}
+
+def Laws.durable_effective_limit_on_overrides_zero(f):
+  {==}
+
+def Laws.durable_effective_limit_on_never_below_floor(g, f):
+  nat_max_ge_right(g, f)
+
+def Laws.durable_effective_limit_on_never_below_global(g, f):
+  nat_max_ge_left(g, f)
+
+def Laws.durable_phase_planning_resumes_below_limit(c, r, d):
+  match r:
+    case 0n:
+      {==}
+    case 1n+k:
+      Laws.durable_phase_planning_resumes_below_limit(c, k, d)
+
+def Laws.durable_phase_checks_resumes_below_limit(c, r, d):
+  match r:
+    case 0n:
+      {==}
+    case 1n+k:
+      Laws.durable_phase_checks_resumes_below_limit(c, k, d)
+
+def Laws.durable_phase_lead_review_resumes_below_limit(c, r, d):
+  match r:
+    case 0n:
+      {==}
+    case 1n+k:
+      Laws.durable_phase_lead_review_resumes_below_limit(c, k, d)
+
+def Laws.durable_team_auto_resume_continues_when_global_zero(p, c, f):
+  match p:
+    case Dur.PendingAnswer{}:
+      {==}
+    case Dur.PendingAutoFix{}:
+      {==}
+    case Dur.PendingDrainQueue{}:
+      {==}
+    case Dur.PendingResumePlanning{}:
+      {==}
+    case Dur.PendingResumeChecks{}:
+      {==}
+    case Dur.PendingResumeLeadReview{}:
+      {==}
+
+def Laws.durable_team_auto_resume_still_respects_stop(tr, tl, n, c, r, g, f):
+  {==}
+
+def Laws.durable_team_auto_resume_still_respects_wait_user(st, tr, tl, n, c, r, g, f):
+  {==}
+
+def Laws.durable_team_auto_resume_still_bounded(p, g, f, d):
+  durable_steps_left(p, Dur.effective_limit(g, True{}, f), 0n, d)
+

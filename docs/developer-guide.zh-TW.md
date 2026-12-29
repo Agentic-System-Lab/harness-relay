@@ -905,7 +905,8 @@ Docker 映像檔（`Dockerfile`，[用 Docker 執行](docker.zh-TW.md)）設定�
 | `POST /api/conversations/:id/messages/:messageId/confirm-plan` | 確認首席 agent 等待中的團隊設計：它的團隊成為對話的團隊（可同時將勾選的推薦工具以按需模式套用），接著回答它所針對的問題，連同等待中的訊息（有其他操作佔用對話時 409） |
 | `POST /api/conversations/:id/messages/:messageId/decline-plan` | 不採用：保留目前的團隊，由它回答（第一個問題沒有團隊可以保留，400；409 同上） |
 | `PUT /api/conversations/:id/lead-review` | `{ on: boolean }` → `{ leadReview }`：開啟或關閉首席 agent 審閱（最新一張團隊設計卡片上的勾選框，以及團隊回覆中、沒有設計在等確認時，團隊設定只改了它時的勾選框）；隨時都可以，團隊回覆中也可以；關閉時會停止進行中的審閱，執行則照常結束（`on` 不是布林值時回 400） |
-| `PUT /api/conversations/:id/steer` | `{ on: boolean }` → `{ steer }`：開啟或關閉「直接送進進行中的回合」（團隊設定裡的勾選框；團隊回覆中、沒有設計在等確認時，團隊設定只改了它與首席 agent 審閱時單獨儲存）；隨時都可以，團隊回覆中也可以，每送出一則訊息時讀取（`on` 不是布林值時回 400，對話不存在時回 404）。開啟後，送進進行中回合的訊息，`POST /api/conversations/:id/messages` 會回 `queued: false`（訊息立刻貼出，帶 `steered`） |
+| `PUT /api/conversations/:id/steer` | `{ on: boolean }` → `{ steer }`：開啟或關閉「直接送進進行中的回合」（團隊設定裡的勾選框；團隊回覆中、沒有設計在等確認時，團隊設定只改了它、首席 agent 審閱或自動接續時單獨儲存）；隨時都可以，團隊回覆中也可以，每送出一則訊息時讀取（`on` 不是布林值時回 400，對話不存在時回 404）。開啟後，送進進行中回合的訊息，`POST /api/conversations/:id/messages` 會回 `queued: false`（訊息立刻貼出，帶 `steered`） |
+| `PUT /api/conversations/:id/auto-resume` | `{ on: boolean }` → `{ autoResume }`：開啟或關閉單一團隊的「重啟或發生例外時自動接續執行」（團隊設定裡的勾選框，團隊回覆中也能即時切換儲存；`on` 不是布林值時回 400，對話不存在時回 404）。開啟後即使全域上限設為較低值或 0，仍為此團隊保留 10 次連續重啟接續、2 次重試與 2 次切換模型的保底，並持續遵守手動停止、等待使用者回答、核准過期與預算限制 |
 | `POST /api/conversations/:id/checks/:messageId/recheck` | `{ confirm? }` → `ChatMessage`：團隊檢查：重新檢查對話最新的一份結果，從它那一輪的起點比，用現在的清單和資料夾；回傳貼在它之後的新結果，之後在背景執行它的指令並鎖住資料夾（這段時間對話算在執行中；停止會停下它們）；`confirm: true` 會執行這一輪的修改擋下的指令（不是最新的一份，或團隊回覆中：409） |
 | `POST /api/conversations/:id/checks/:messageId/skip` | → `ChatMessage`：最新的結果沒通過也繼續：記下 `skippedAt`，未通過的紀錄保留；送出佇列裡等待的訊息（不是最新的一份，或已經通過：409） |
 | `POST /api/conversations/:id/checks/:messageId/fix` | `{ agentId }` → 202：請那位成員修正最新的結果：一則使用者的訊息，加上只有那位成員的一次發言，它會看到這份結果（沒有 `agentId`：400；不是團隊成員：404；同上，或團隊回覆中：409） |

@@ -62,6 +62,7 @@ import type {
   CheckOutcome,
   CompactionUsage,
   DurableCheckpoint,
+  DurableDesign,
   DurableRunOrigin,
   DurableRunRecord,
   DurableSignalRecord,
@@ -487,6 +488,8 @@ import {
   backgroundResumeStep,
   cutOffKind,
   designOf,
+  effectiveRestartLimit,
+  effectiveRetryLimits,
   makeUpStep,
   eventSignalAttempts,
   pauseReminderSends,
@@ -1108,6 +1111,18 @@ interface Run {
   madeUp?: boolean;
   /** Precomputed schedule written atomically into the initial durable checkpoint in `createRun()`. */
   precomputedSchedule?: Schedule;
+  /** Interrupted plan card message id reused in place when resuming an interrupted `planning` run. */
+  reusePlanMessageId?: string;
+  /** Interrupted review card message id reused in place when resuming an interrupted `lead_review` run. */
+  reuseReviewMessageId?: string;
+  /** Resuming a post-turn `checks` phase (skipping turns, running checks + auto-fix + lead review). */
+  resumedChecks?: {
+    checksMessageId?: string;
+    checksRunFrom?: number;
+    checksConfirm?: boolean;
+  };
+  /** Resuming a post-turn `lead_review` phase directly (skipping turns and checks). */
+  resumedLeadReview?: boolean;
 }
 
 /** A member's running turn that can take a message now (steering). */
@@ -1140,6 +1155,29 @@ interface StartOptions {
    * its turns stood, and who speaks now (`resumeInterrupted()`).
    */
   restart?: { runId: string; record: RunResume; schedule: Schedule; cutOff: string[]; userRequested?: boolean };
+  /** Carry on an interrupted `planning` run (team design or confirmed-team check) in its existing durable record. */
+  restartPlanning?: {
+    runId: string;
+    design: DurableDesign;
+    planMessageId?: string;
+    userRequested?: boolean;
+  };
+  /** Carry on an interrupted post-turn `checks` phase in its existing durable record. */
+  restartChecks?: {
+    runId: string;
+    checksMessageId?: string;
+    checksRunFrom?: number;
+    checksAutoFix?: number;
+    checksConfirm?: boolean;
+    userRequested?: boolean;
+  };
+  /** Carry on an interrupted `lead_review` phase (post-turn or `reviewAgain`) in its existing durable record. */
+  restartReview?: {
+    runId: string;
+    reviewMessageId?: string;
+    reviewOnly?: boolean;
+    userRequested?: boolean;
+  };
   openingSource?: ChatMessage['openingSource'];
   followUp?: FollowUpSource;
   /** The skill the user picked for this message (`/name`), kept on it: it goes to that member alone (`only`). */
@@ -9523,16 +9561,22 @@ export class Orchestrator {
     let sole = opts.soleMember && !conv.agents.length ? opts.soleMember : undefined;
     let only = opts.followUp ? [opts.followUp.agent] : sole ? [sole] : opts.only;
     const convId = conv.id;
+    const carryRunId = opts.restart?.runId ?? opts.restartPlanning?.runId ?? opts.restartChecks?.runId ?? opts.restartReview?.runId;
+    const isRestart = Boolean(carryRunId);
+    const reviewOnlyId = opts.reviewOnly ?? (opts.restartReview?.reviewOnly ? opts.restartReview.reviewMessageId : undefined);
+    const isReadOnlyReview = Boolean(reviewOnlyId || opts.restartReview);
     // A run that designs the team writes nothing (the lead agent is read-only and nobody else
     // speaks), so it locks nothing.
-    let planning = !opts.restart && !opts.reviewOnly && (Boolean(opts.checkPlan) || (!sole && this.designs(conv, text, opts)));
+    let planning =
+      Boolean(opts.restartPlanning) ||
+      (!isRestart && !reviewOnlyId && (Boolean(opts.checkPlan) || (!sole && this.designs(conv, text, opts))));
     // Reserved until the run is registered, so a settings change or an apply cannot slip in while the
     // workspace (or the optional keep-team gate) is prepared, and a delete waits for it; a message sent
     // meanwhile waits in the queue.
     const release = this.reserve(convId);
     // A carried-on run's record is named by the hold around its start (`holdForCarryOn()`), held all through it.
     const claim = this.claims.claim(convId);
-    if (opts.reviewOnly) this.reviewOnly.add(convId);
+    if (reviewOnlyId) this.reviewOnly.add(convId);
     // Messages queued from now on were sent after this one: they wait for the first turn. When the
     // user answers an agent's question, scheduled messages stay queued too: the run picks up where
     // the team stopped, so they wait for a turn of an agent they are for, or for a run of their own.
@@ -9554,7 +9598,7 @@ export class Orchestrator {
         unattended: Boolean(directScheduleSource) || (!opts.act && queuedAutomation),
         refuseApprovals:
           Boolean(opts.refuseApprovals) || Boolean(opts.restart?.record.refuseApprovals) || (!opts.act && queuedUnattendedRefusal),
-        autoFix: Boolean(opts.autoFix || opts.restart?.record.autoFix),
+        autoFix: Boolean(opts.autoFix || opts.restart?.record.autoFix || opts.restartChecks?.checksAutoFix),
         projectWake: interactiveProjectWake,
         watchedJobWake: watchedJobStart,
       });
@@ -9579,7 +9623,16 @@ export class Orchestrator {
       };
       const decCfg = this.settings.decisionModel();
       let preDecision: DecisionUsage | undefined;
-      if (decCfg && planning && !opts.checkPlan && !opts.designSchedule && !opts.skillsDesign && conv.agents.length > 0 && text.trim()) {
+      if (
+        decCfg &&
+        planning &&
+        !isRestart &&
+        !opts.checkPlan &&
+        !opts.designSchedule &&
+        !opts.skillsDesign &&
+        conv.agents.length > 0 &&
+        text.trim()
+      ) {
         const keepDecision = await decideKeepTeam(
           decCfg,
           {
@@ -9602,6 +9655,7 @@ export class Orchestrator {
       } else if (
         decCfg &&
         planning &&
+        !isRestart &&
         !opts.checkPlan &&
         !opts.designSchedule &&
         !opts.skillsDesign &&
@@ -9629,9 +9683,9 @@ export class Orchestrator {
       }
       if (planning) this.designing.add(convId);
       // The review alone or a forced read-only run writes nothing: it reads the folders as they are, making no repository.
-      const ws = opts.reviewOnly || forcedReadOnly ? await this.readWorkspace(conv) : await this.prepareWorkspace(conv);
+      const ws = isReadOnlyReview || forcedReadOnly ? await this.readWorkspace(conv) : await this.prepareWorkspace(conv);
       // The repositories the team would write in, taking turns there (not in parallel mode's worktrees).
-      const writes = ws.folders && !ws.isolated && !planning && !forcedReadOnly ? rootsOf(ws) : undefined;
+      const writes = ws.folders && !ws.isolated && !planning && !isReadOnlyReview && !forcedReadOnly ? rootsOf(ws) : undefined;
       // Its own worktrees still hold work that is not applied: it goes on there, whoever writes in the folders.
       const pending = writes ? await this.teamWorkPending(conv, writes) : false;
       // Deleted meanwhile (the delete may even have finished already), or the server is stopping.
@@ -9684,7 +9738,7 @@ export class Orchestrator {
       // it, which it shares back (`shareWork()`).
       const ownWorktree = exploresSuggestion(conv) || projectFolderOf(this.store, conv) !== undefined;
       // The review alone writes nothing: it takes no folder, and reads the team's work where it is.
-      if (writes && opts.reviewOnly) ws.isolated = ws.team = pending || ownWorktree;
+      if (writes && isReadOnlyReview) ws.isolated = ws.team = pending || ownWorktree;
       else if (writes) decide(writes, pending || ownWorktree);
       beforePost?.();
       // A rewind (a resend or a retry) dropped what the team's worktrees held, marking them for a reset:
@@ -9726,7 +9780,7 @@ export class Orchestrator {
       // A run a restart carries on takes no pause, nor reads one: one the chat has then is for other members, which it
       // waits for beside the run (`RunResume.answersOne`). Its kind is its record's. A start stopped before posting
       // anything leaves `conv.pause` intact too, so a waiting question or `<steps>` card is not lost.
-      const paused = opts.restart || (claim.stopped && !posted.length) ? undefined : conv.pause;
+      const paused = isRestart || (claim.stopped && !posted.length) ? undefined : conv.pause;
       const pausedTracked = paused?.tracked;
       const pausedFollowUp = paused?.followUp;
       const pausedDirect = paused?.direct;
@@ -9739,10 +9793,10 @@ export class Orchestrator {
       // the one a restart carries on.
       const signalId = opts.signalId;
       // What started it is its record's: a run a restart carries on is what it was (a turn taken again, say).
-      const origin = opts.restart ? this.store.durable.getRun(opts.restart.runId)?.origin : (opts.origin ?? originOf(opts));
+      const origin = carryRunId ? this.store.durable.getRun(carryRunId)?.origin : (opts.origin ?? originOf(opts));
       // Whether it ends the user's Stop (`stopGate()`): their act, unless they pressed Stop while it was on its way or set
       // up (which stops it below when it was the team's Stop: `claim.stopped`), the hold kept (`actorOf()`).
-      const goesOn = !opts.restart && conv.heldByStop !== undefined && this.actorOf(convId, opts.act) === 'user';
+      const goesOn = !isRestart && conv.heldByStop !== undefined && this.actorOf(convId, opts.act) === 'user';
       const noHumanPosted = posted.every((m) => !byUser(m));
       const postedAutomation = noHumanPosted ? posted.find((m) => m.scheduled || m.job?.automation) : undefined;
       const schedApprovals = (opts.scheduleSource ? this.store.get(opts.scheduleSource) : conv)?.schedule?.approvals;
@@ -9785,18 +9839,34 @@ export class Orchestrator {
         ...(runWatchedJobWake ? { watchedJobWake: true } : {}),
         ...(forcedReadOnly ? { forcedReadOnly: true } : {}),
         ...(planning ? { designs: true } : {}),
-        ...(opts.reviewOnly ? { reviewOnly: opts.reviewOnly } : {}),
+        ...(reviewOnlyId ? { reviewOnly: reviewOnlyId } : {}),
         ...(opts.checkPlan ? { checkPlan: opts.checkPlan } : {}),
         ...(planning && opts.designSchedule && conv.schedule ? { designFor: conv.schedule.text } : {}),
         ...(tracking ? { tracking: { ...tracking, from: conv.messages.length } } : {}),
-        from: conv.messages.length,
+        from: opts.restartChecks?.checksRunFrom ?? conv.messages.length,
         ...(pausedChecks ? { pausedChecks } : {}),
         // An automation's run: its own messages, a background job's end that one of its runs started, or a turn it put
         // off until a usage limit reset, taken again.
         ...(runUnattended ? { unattended: runUnattended } : {}),
         ...(opts.scheduledQueueOnly ? { scheduledQueueOnly: true } : {}),
         ...(opts.fixChecks ? { fixChecks: opts.fixChecks } : {}),
-        ...(opts.autoFix ? { autoFix: opts.autoFix } : {}),
+        ...(opts.autoFix !== undefined
+          ? { autoFix: opts.autoFix }
+          : opts.restartChecks?.checksAutoFix !== undefined
+            ? { autoFix: opts.restartChecks.checksAutoFix }
+            : {}),
+        ...(opts.restartPlanning?.planMessageId ? { reusePlanMessageId: opts.restartPlanning.planMessageId } : {}),
+        ...(opts.restartReview?.reviewMessageId ? { reuseReviewMessageId: opts.restartReview.reviewMessageId } : {}),
+        ...(opts.restartChecks
+          ? {
+              resumedChecks: {
+                ...(opts.restartChecks.checksMessageId ? { checksMessageId: opts.restartChecks.checksMessageId } : {}),
+                ...(opts.restartChecks.checksRunFrom !== undefined ? { checksRunFrom: opts.restartChecks.checksRunFrom } : {}),
+                ...(opts.restartChecks.checksConfirm ? { checksConfirm: true } : {}),
+              },
+            }
+          : {}),
+        ...(opts.restartReview && !opts.restartReview.reviewOnly ? { resumedLeadReview: true } : {}),
         // Carrying on a run a stop cut off: what it could do and whom it was for, as it was, and one more restart.
         ...(restarted
           ? {
@@ -9812,18 +9882,24 @@ export class Orchestrator {
               cutOff: new Set(opts.restart!.cutOff),
             }
           : {}),
-        durableRunId: opts.restart?.runId ?? '',
+        durableRunId: carryRunId ?? '',
         origin: origin!,
         ...(opts.wakeReasons?.length ? { wakeReasons: [...opts.wakeReasons] } : {}),
         userRequested: opts.restart
           ? opts.restart.userRequested
-          : Boolean(
-              opts.userRequested ||
-              opts.request ||
-              (opts.taskWake && 'byUser' in opts.taskWake) ||
-              opts.wakeReasons?.includes('approved') ||
-              !QUIET_ORIGINS.includes(origin!),
-            ),
+          : opts.restartPlanning
+            ? opts.restartPlanning.userRequested
+            : opts.restartChecks
+              ? opts.restartChecks.userRequested
+              : opts.restartReview
+                ? opts.restartReview.userRequested
+                : Boolean(
+                    opts.userRequested ||
+                    opts.request ||
+                    (opts.taskWake && 'byUser' in opts.taskWake) ||
+                    opts.wakeReasons?.includes('approved') ||
+                    !QUIET_ORIGINS.includes(origin!),
+                  ),
         needAtStart: needsOf({
           running: false,
           waiting: this.isWaiting(conv.id),
@@ -9840,7 +9916,7 @@ export class Orchestrator {
       const runWakeReasons = wakeReasonsOf({
         origin: origin!,
         causes: opts.wakeReasons,
-        cutOff: Boolean(opts.restart),
+        cutOff: isRestart,
       });
       if (runWakeReasons.length) builtRun.wakeReasons = runWakeReasons;
       // Precompute the starting turn schedule and initial `resume` checkpoint synchronously so `createRun()`
@@ -9848,21 +9924,32 @@ export class Orchestrator {
       // transaction — closing the SIGKILL window between `createRun()` and `execute()`'s starting checkpoint.
       const initialUnattendedEnd = this.unattendedProvenance(conv, builtRun);
       let initialResume: RunResume | undefined;
-      if (!opts.restart && !planning && !opts.reviewOnly && !builtRun.tracking?.retries) {
+      if (!isRestart && !planning && !reviewOnlyId && !builtRun.tracking?.retries) {
         this.assignSkillsFor(conv, builtRun);
         const s = this.turnSchedule(conv, posted, builtRun, only, resume);
         builtRun.precomputedSchedule = s;
         initialResume = this.buildResumeCheckpoint(conv, builtRun, s, startPlace(conv.settings.mode, s));
       }
       const inFlightTracking = tracking?.retries && this.store.get(tracking.sourceId)?.schedule?.goal ? tracking : undefined;
+      const planContext = planning
+        ? {
+            ...(builtRun.refuseApprovals ? { refuseApprovals: true } : {}),
+            ...(builtRun.unattended ? { unattended: builtRun.unattended } : {}),
+            ...(builtRun.autonomous ? { autonomous: true } : {}),
+            ...(builtRun.projectWake ? { projectWake: true } : {}),
+            ...(builtRun.watchedJobWake ? { watchedJobWake: true } : {}),
+            ...(builtRun.forcedReadOnly ? { forcedReadOnly: true } : {}),
+            ...(builtRun.usageQuestionId ? { usageQuestionId: builtRun.usageQuestionId } : {}),
+          }
+        : undefined;
       runId =
-        opts.restart?.runId ??
+        carryRunId ??
         this.store.durable.createRun({
           conversationId: convId,
           origin: origin!,
           ...(runWakeReasons.length ? { wakeReasons: runWakeReasons } : {}),
-          phase: planning ? 'planning' : opts.reviewOnly ? 'lead_review' : 'turns',
-          // What it designs, for a restart that cuts it off to say what to press (`cutOffKind()`).
+          phase: planning ? 'planning' : reviewOnlyId ? 'lead_review' : 'turns',
+          // What it designs, for a restart that cuts it off to carry it on (`resume_planning`) or say what to press (`cutOffKind()`).
           checkpoint: {
             ...(signalId ? { signalId } : {}),
             // Stopped by the user while it was set up (`claims.stop()`): never carried on by a restart either.
@@ -9878,6 +9965,15 @@ export class Orchestrator {
                     designSchedule: Boolean(opts.designSchedule),
                     skillsDesign: Boolean(opts.skillsDesign),
                   }),
+                  ...(opts.checkPlan ? { planMessageId: opts.checkPlan.id } : {}),
+                  ...(planContext && Object.keys(planContext).length ? { planContext } : {}),
+                }
+              : {}),
+            ...(reviewOnlyId
+              ? {
+                  reviewMessageId: reviewOnlyId,
+                  reviewOnly: true,
+                  ...(builtRun.usageQuestionId ? { reviewUsageQuestionId: builtRun.usageQuestionId } : {}),
                 }
               : {}),
             lang: currentLang(),
@@ -9905,7 +10001,7 @@ export class Orchestrator {
         }
       }
       // For restarted runs (which skipped `createRun()`), still persist unattended provenance.
-      if (opts.restart && initialUnattendedEnd) {
+      if (isRestart && initialUnattendedEnd) {
         this.store.durable.patchCheckpoint(runId, { unattendedEnd: initialUnattendedEnd });
       }
       this.markInFlight(tracking, runId);
@@ -9960,7 +10056,7 @@ export class Orchestrator {
                 ? 'task-wake'
                 : activeRun.origin === 'job'
                   ? 'job-wake'
-                  : opts.restart
+                  : isRestart
                     ? 'resume'
                     : 'user';
     let runThrew: string | undefined;
@@ -11427,7 +11523,10 @@ export class Orchestrator {
   private async designTeam(conv: Conversation, run: Run): Promise<void> {
     const stages: PlanUsage[] = [];
     const lead = this.settings.leadFor('design');
-    const msg: ChatMessage = {
+    const reused = run.reusePlanMessageId
+      ? conv.messages.find((m) => m.id === run.reusePlanMessageId && m.plan && m.status === 'aborted' && m.interrupted)
+      : undefined;
+    const msg: ChatMessage = reused ?? {
       id: randomUUID(),
       author: { kind: 'system' },
       createdAt: Date.now(),
@@ -11436,9 +11535,23 @@ export class Orchestrator {
       usageQuestionId: run.designFor === undefined ? run.usageQuestionId : undefined,
       plan: { status: 'planning', usage: stages, lead: leadRecord(lead), ...(run.designFor !== undefined ? { forSchedule: true } : {}) },
     };
-    conv.messages.push(msg);
+    if (reused) {
+      reused.parts = [];
+      reused.status = 'streaming';
+      delete reused.interrupted;
+      delete reused.meta;
+      reused.plan = {
+        status: 'planning',
+        usage: stages,
+        lead: leadRecord(lead),
+        ...(run.designFor !== undefined ? { forSchedule: true } : {}),
+      };
+    } else {
+      conv.messages.push(msg);
+    }
     this.hub.emit(conv.id, { type: 'message', message: msg });
     this.store.saveMessage(conv.id, msg, true);
+    if (run.durableRunId) this.store.durable.patchCheckpoint(run.durableRunId, { planMessageId: msg.id });
 
     // The question: everything the user said since the team last spoke or a team was designed (a
     // stopped design leaves its question standing). What was said before is its context.
@@ -11495,8 +11608,6 @@ export class Orchestrator {
       const planning: PlanUsage = { kind: 'planning' };
       stages.push(planning);
       const budgets = this.budgetStatusesFor(conv);
-      const leadModel = await this.modelFor(lead.provider, lead.model, lead.account);
-      const leadEffort = await this.effortFor(lead.provider, leadModel, lead.effort, lead.account);
       const leadRunner = runnerFor(lead.provider, this.settings.customAcp);
       if (!leadRunner) throw new AgentRunError(t().unknownProvider(lead.provider));
       const planCtx = ctx;
@@ -11509,14 +11620,54 @@ export class Orchestrator {
         ...(budgets.length ? { budgets } : {}),
       });
       const planOutputSchema = planSchema(planCtx.available);
-      const retryLimit = liveLimits.turnRetries;
+      const { turnRetries: retryLimit, modelSwitches: switchLimit } = effectiveRetryLimits(liveLimits, conv.settings.autoResume);
+      let account = this.settings.resolveAccount(lead.provider, lead.account);
+      let modelChoice: string | undefined = lead.model;
+      let effortChoice: string | undefined = lead.effort;
+      const triedAssignments = new Set<string>();
+      const modelsOf = (catalog: ProviderModels | undefined): AccountModels | undefined =>
+        catalog ? { ids: catalog.models.map((m) => m.id), defaultModel: catalog.defaultModel } : undefined;
+      const effectiveOf = async (a: Assignment) => {
+        const catalog = await this.catalogOf(lead.provider, a.account);
+        return { current: effectiveAssignment(a, modelsOf(catalog)), catalog };
+      };
+      const fallbacksFor = async (kind: RunErrorKind, current: Assignment, catalog: ProviderModels | undefined) =>
+        fallbackChoices({
+          provider: lead.provider,
+          kind,
+          current,
+          accounts: await this.accountsOf(lead.provider),
+          models: (a) => (a === current.account ? modelsOf(catalog) : undefined),
+          placeOf: (m) => this.placeOf(lead.provider, m),
+          passedOver: new Set([...triedAssignments, ...this.passedOverKeys()]),
+        });
       let retries = 0;
+      let switches = 0;
+      if (switchLimit > 0) {
+        const { current: cur, catalog } = await effectiveOf({ account, model: await this.modelFor(lead.provider, modelChoice, account) });
+        const cooling = this.cooling(lead.provider, cur);
+        if (cooling && switches < switchLimit) {
+          const choices = await fallbacksFor(cooling.kind, cur, catalog);
+          if (choices[0]) {
+            switches++;
+            account = choices[0].account;
+            modelChoice = choices[0].model;
+            const nextCatalog = account === cur.account ? catalog : await this.catalogOf(lead.provider, account);
+            if (effortChoice && !isEffortAllowed(nextCatalog, modelChoice, effortChoice, lead.provider)) effortChoice = undefined;
+          }
+        }
+      }
       let spent: ReportedUsage = {};
       for (;;) {
         if (this.isPaused(lead.provider)) {
           msg.plan!.leadUnavailable = true;
           throw new AgentRunError(t().leadPaused(this.pausedLabel(lead.provider)));
         }
+        const leadModel = await this.modelFor(lead.provider, modelChoice, account);
+        const leadEffort = await this.effortFor(lead.provider, leadModel, effortChoice, account);
+        const { current: ranCurrent } = await effectiveOf({ account, model: leadModel });
+        triedAssignments.add(recoveryKey(lead.provider, ranCurrent));
+        const attemptLead = { ...lead, account: account || undefined, model: leadModel, effort: leadEffort };
         reply = '';
         const heartbeat = new TurnHeartbeat({
           heartbeatMs: this.settings.limits().turnHeartbeatMinutes * 60_000,
@@ -11530,9 +11681,9 @@ export class Orchestrator {
               () =>
                 leadRunner.run({
                   bin: this.settings.bin(lead.provider),
-                  env: this.settings.env(lead.provider, lead.account),
+                  env: this.settings.env(lead.provider, account),
                   backends: this.settings.backendsFor(lead.provider),
-                  ...this.settings.leadRunNative(lead, 'design'),
+                  ...this.settings.leadRunNative(attemptLead, 'design'),
                   sandboxTerminal: this.settings.sandboxTerminal(lead.provider),
                   prompt: planPrompt,
                   systemPrompt: PLANNER_BRIEFING,
@@ -11571,7 +11722,7 @@ export class Orchestrator {
           });
           spent = addUsage(spent, result);
           Object.assign(planning, spent);
-          this.clearAuthExpired(lead.provider, lead.account ?? '', 'turn_succeeded');
+          this.clearAuthExpired(lead.provider, account, 'turn_succeeded');
           break;
         } catch (err) {
           if (err instanceof AgentRunError && err.usage) {
@@ -11584,33 +11735,56 @@ export class Orchestrator {
           }
           if (run.abort.signal.aborted || (err instanceof AgentRunError && err.aborted)) throw err;
           const kind = classifyRunError((err as Error).message, err instanceof AgentRunError ? err.kind : undefined);
-          const step = recoveryStep({
-            kind,
-            aborted: false,
-            said: false,
-            canContinue: false,
-            retries,
-            retryLimit,
-            switches: 0,
-            switchLimit: 0,
-            hasFallback: false,
-          });
-          if (step !== 'retry') {
-            if (kind === 'auth') this.reportAuthExpired(conv, lead.provider, lead.account ?? '', (err as Error).message, run.durableRunId);
+          const { current: cur, catalog } = await effectiveOf({ account, model: leadModel });
+          const stepOf = (hasFallback: boolean) =>
+            recoveryStep({
+              kind,
+              aborted: false,
+              said: false,
+              canContinue: false,
+              retries,
+              retryLimit,
+              switches,
+              switchLimit,
+              hasFallback,
+            });
+          let step = stepOf(true);
+          const choices = step === 'switch' ? await fallbacksFor(kind, cur, catalog) : [];
+          if (step === 'switch' && !choices.length) step = stepOf(false);
+          if (step === 'fail') {
+            if (SWITCHED_KINDS.includes(kind) && (!RETRIED_KINDS.includes(kind) || retries >= retryLimit)) {
+              this.passOver(lead.provider, cur, kind);
+            }
+            if (kind === 'auth') this.reportAuthExpired(conv, lead.provider, account, (err as Error).message, run.durableRunId);
             msg.plan!.leadUnavailable = true;
             throw err;
           }
-          retries++;
-          console.warn(`[orchestrator] team design failed (${kind}), trying again (${retries}/${retryLimit}):`, (err as Error).message);
-          await this.withProviderAbort(lead.provider, run.abort.signal, (waitSignal, pauseAbort) =>
-            waitOrStop(this.retryWaitMs(retries), waitSignal).catch((waitErr) => {
-              if (pauseAbort.signal.aborted && !run.abort.signal.aborted) {
-                msg.plan!.leadUnavailable = true;
-                throw new AgentRunError(t().leadPaused(this.pausedLabel(lead.provider)));
-              }
-              throw waitErr;
-            }),
-          );
+          if (step === 'retry') {
+            retries++;
+            console.warn(`[orchestrator] team design failed (${kind}), trying again (${retries}/${retryLimit}):`, (err as Error).message);
+            await this.withProviderAbort(lead.provider, run.abort.signal, (waitSignal, pauseAbort) =>
+              waitOrStop(this.retryWaitMs(retries), waitSignal).catch((waitErr) => {
+                if (pauseAbort.signal.aborted && !run.abort.signal.aborted) {
+                  msg.plan!.leadUnavailable = true;
+                  throw new AgentRunError(t().leadPaused(this.pausedLabel(lead.provider)));
+                }
+                throw waitErr;
+              }),
+            );
+          } else {
+            switches++;
+            this.passOver(lead.provider, cur, kind);
+            const next = choices[0]!;
+            console.warn(
+              `[orchestrator] team design failed (${kind}), switching to ${next.model ?? 'default'} (${next.account || 'default'}):`,
+              (err as Error).message,
+            );
+            const prevAccount = account;
+            account = next.account;
+            modelChoice = next.model;
+            const nextCatalog = account === prevAccount ? catalog : await this.catalogOf(lead.provider, account);
+            if (effortChoice && !isEffortAllowed(nextCatalog, modelChoice, effortChoice, lead.provider)) effortChoice = undefined;
+          }
         } finally {
           heartbeat.dispose();
         }
@@ -11650,6 +11824,7 @@ export class Orchestrator {
     msg.meta = { durationMs: Date.now() - started, ...stages.reduce(addUsage, {}) };
     if (run.abort.signal.aborted) {
       msg.status = 'aborted';
+      if (this.closing) msg.interrupted = true;
     } else if (!decision) {
       msg.plan = { ...msg.plan!, status: 'failed', reason: failure };
       msg.status = 'done';
@@ -11725,8 +11900,14 @@ export class Orchestrator {
    * reads these replies again.
    */
   private async reviewReplies(conv: Conversation, run: Run, again?: ChatMessage): Promise<void> {
+    // When resuming an interrupted post-turn review after restart, reuse the interrupted card in place.
+    const reuseInterrupted =
+      !again && run.reuseReviewMessageId
+        ? conv.messages.find((m) => m.id === run.reuseReviewMessageId && m.review && m.status === 'aborted' && m.interrupted)
+        : undefined;
+    const targetCard = again ?? reuseInterrupted;
     // Reviewed again: what came before its card, which reads as it did when the card was made.
-    const material = reviewMaterial(again ? conv.messages.slice(0, conv.messages.indexOf(again)) : conv.messages);
+    const material = reviewMaterial(targetCard ? conv.messages.slice(0, conv.messages.indexOf(targetCard)) : conv.messages);
     if (!material.replies.length) return;
     const lead = this.settings.leadFor('review');
     const replyIds = material.replies.map((m) => m.id);
@@ -11745,8 +11926,8 @@ export class Orchestrator {
     // Reviewed again: the same card, reviewing once more in its place, its question's usage kept. What it was
     // comes back when this review is stopped, and what it spent before is added to what this one spends.
     const before = again ? { status: again.status, review: again.review } : undefined;
-    const earlier = { durationMs: again?.meta?.durationMs ?? 0, spent: reportedUsage(again?.meta) };
-    const msg: ChatMessage = again ?? {
+    const earlier = { durationMs: targetCard?.meta?.durationMs ?? 0, spent: reportedUsage(targetCard?.meta) };
+    const msg: ChatMessage = targetCard ?? {
       id: randomUUID(),
       author: { kind: 'system' },
       createdAt: Date.now(),
@@ -11755,14 +11936,21 @@ export class Orchestrator {
       usageQuestionId: run.usageQuestionId,
       review: reviewing,
     };
-    if (again) {
-      again.status = 'streaming';
-      again.review = reviewing;
-      delete again.meta;
+    if (targetCard) {
+      targetCard.status = 'streaming';
+      delete targetCard.interrupted;
+      targetCard.review = reviewing;
+      delete targetCard.meta;
     } else conv.messages.push(msg);
     this.hub.emit(conv.id, { type: 'message', message: msg });
     // Reviewed again, the card is saved only once this review ends: a server killed meanwhile finds it as it was.
     if (!again) this.store.saveMessage(conv.id, msg, true);
+    if (run.durableRunId) {
+      this.store.durable.patchCheckpoint(run.durableRunId, {
+        reviewMessageId: msg.id,
+        ...(run.usageQuestionId ? { reviewUsageQuestionId: run.usageQuestionId } : {}),
+      });
+    }
 
     this.reviewing.add(conv.id);
     // Stop stops it with the run; switching lead review off stops it alone.
@@ -11773,28 +11961,63 @@ export class Orchestrator {
     let spent: ReportedUsage = earlier.spent;
     let review: Pick<LeadReview, 'summary' | 'highlights' | 'nextSteps'> | undefined;
     let failure = '';
-    // Tries again on the same model when its connection, the service or a rate limit failed it, as a member's turn
-    // does (`recoveryStep()`), within the live limit of retries; never on another model: the lead member's is the
-    // user's choice. A reply it could not read is not tried again.
-    const retryLimit = this.settings.limits().turnRetries;
+    const { turnRetries: retryLimit, modelSwitches: switchLimit } = effectiveRetryLimits(this.settings.limits(), conv.settings.autoResume);
+    let account = this.settings.resolveAccount(lead.provider, lead.account);
+    let modelChoice: string | undefined = lead.model;
+    let effortChoice: string | undefined = lead.effort;
+    const triedAssignments = new Set<string>();
+    const modelsOf = (catalog: ProviderModels | undefined): AccountModels | undefined =>
+      catalog ? { ids: catalog.models.map((m) => m.id), defaultModel: catalog.defaultModel } : undefined;
+    const effectiveOf = async (a: Assignment) => {
+      const catalog = await this.catalogOf(lead.provider, a.account);
+      return { current: effectiveAssignment(a, modelsOf(catalog)), catalog };
+    };
+    const fallbacksFor = async (kind: RunErrorKind, current: Assignment, catalog: ProviderModels | undefined) =>
+      fallbackChoices({
+        provider: lead.provider,
+        kind,
+        current,
+        accounts: await this.accountsOf(lead.provider),
+        models: (a) => (a === current.account ? modelsOf(catalog) : undefined),
+        placeOf: (m) => this.placeOf(lead.provider, m),
+        passedOver: new Set([...triedAssignments, ...this.passedOverKeys()]),
+      });
     let retries = 0;
+    let switches = 0;
     try {
       if (this.isPaused(lead.provider)) {
         throw new AgentRunError(t().leadPaused(this.pausedLabel(lead.provider)));
+      }
+      if (switchLimit > 0) {
+        const { current: cur, catalog } = await effectiveOf({ account, model: await this.modelFor(lead.provider, modelChoice, account) });
+        const cooling = this.cooling(lead.provider, cur);
+        if (cooling && switches < switchLimit) {
+          const choices = await fallbacksFor(cooling.kind, cur, catalog);
+          if (choices[0]) {
+            switches++;
+            account = choices[0].account;
+            modelChoice = choices[0].model;
+            const nextCatalog = account === cur.account ? catalog : await this.catalogOf(lead.provider, account);
+            if (effortChoice && !isEffortAllowed(nextCatalog, modelChoice, effortChoice, lead.provider)) effortChoice = undefined;
+          }
+        }
       }
       for (;;) {
         if (this.isPaused(lead.provider)) {
           failure = t().leadPaused(this.pausedLabel(lead.provider));
           break;
         }
+        const reviewModel = await this.modelFor(lead.provider, modelChoice, account);
+        const reviewEffort = await this.effortFor(lead.provider, reviewModel, effortChoice, account);
+        const { current: ranCurrent } = await effectiveOf({ account, model: reviewModel });
+        triedAssignments.add(recoveryKey(lead.provider, ranCurrent));
+        const attemptLead = { ...lead, account: account || undefined, model: reviewModel, effort: reviewEffort };
         const heartbeat = new TurnHeartbeat({
           heartbeatMs: this.settings.limits().turnHeartbeatMinutes * 60_000,
           now: this.clock,
         });
         try {
           let reply = '';
-          const reviewModel = await this.modelFor(lead.provider, lead.model, lead.account);
-          const reviewEffort = await this.effortFor(lead.provider, reviewModel, lead.effort, lead.account);
           const reviewRunner = runnerFor(lead.provider, this.settings.customAcp);
           if (!reviewRunner) throw new AgentRunError(t().unknownProvider(lead.provider));
           let pausedDuringReview = false;
@@ -11805,9 +12028,9 @@ export class Orchestrator {
               () =>
                 reviewRunner.run({
                   bin: this.settings.bin(lead.provider),
-                  env: this.settings.env(lead.provider, lead.account),
+                  env: this.settings.env(lead.provider, account),
                   backends: this.settings.backendsFor(lead.provider),
-                  ...this.settings.leadRunNative(lead, 'review'),
+                  ...this.settings.leadRunNative(attemptLead, 'review'),
                   sandboxTerminal: this.settings.sandboxTerminal(lead.provider),
                   prompt: buildReviewPrompt(material, conv.agents, conv.settings, worktrees, team),
                   systemPrompt: REVIEWER_BRIEFING,
@@ -11845,7 +12068,7 @@ export class Orchestrator {
             throw err;
           });
           spent = addUsage(spent, result);
-          this.clearAuthExpired(lead.provider, lead.account ?? '', 'turn_succeeded');
+          this.clearAuthExpired(lead.provider, account, 'turn_succeeded');
           // The lead agent's session belongs to this conversation too.
           if (result.sessionId) this.linkSession(conv, lead.provider, result.sessionId);
           review = parseReviewReply(reply, material.replies, result.structured);
@@ -11858,37 +12081,60 @@ export class Orchestrator {
           }
           if (signal.aborted || (err instanceof AgentRunError && err.aborted)) break;
           const kind = classifyRunError((err as Error).message, err instanceof AgentRunError ? err.kind : undefined);
-          const step = recoveryStep({
-            kind,
-            aborted: false,
-            said: false,
-            canContinue: false,
-            retries,
-            retryLimit,
-            switches: 0,
-            switchLimit: 0,
-            hasFallback: false,
-          });
-          if (step !== 'retry') {
-            if (kind === 'auth') this.reportAuthExpired(conv, lead.provider, lead.account ?? '', (err as Error).message, run.durableRunId);
+          const { current: cur, catalog } = await effectiveOf({ account, model: reviewModel });
+          const stepOf = (hasFallback: boolean) =>
+            recoveryStep({
+              kind,
+              aborted: false,
+              said: false,
+              canContinue: false,
+              retries,
+              retryLimit,
+              switches,
+              switchLimit,
+              hasFallback,
+            });
+          let step = stepOf(true);
+          const choices = step === 'switch' ? await fallbacksFor(kind, cur, catalog) : [];
+          if (step === 'switch' && !choices.length) step = stepOf(false);
+          if (step === 'fail') {
+            if (SWITCHED_KINDS.includes(kind) && (!RETRIED_KINDS.includes(kind) || retries >= retryLimit)) {
+              this.passOver(lead.provider, cur, kind);
+            }
+            if (kind === 'auth') this.reportAuthExpired(conv, lead.provider, account, (err as Error).message, run.durableRunId);
             console.warn('[orchestrator] lead review failed:', (err as Error).message);
             failure = (err as Error).message.trim().slice(0, 500);
             break;
           }
-          retries++;
-          console.warn(`[orchestrator] lead review failed (${kind}), trying again (${retries}/${retryLimit}):`, (err as Error).message);
-          // Stopped while it waits: its card says so, as for a review stopped under way.
-          let pausedDuringWait = false;
-          await this.withProviderAbort(lead.provider, signal, (waitSignal, pauseAbort) =>
-            waitOrStop(this.retryWaitMs(retries), waitSignal).catch(() => {
-              if (pauseAbort.signal.aborted && !signal.aborted) pausedDuringWait = true;
-            }),
-          );
-          if (pausedDuringWait || (this.isPaused(lead.provider) && !signal.aborted)) {
-            failure = t().leadPaused(this.pausedLabel(lead.provider));
-            break;
+          if (step === 'retry') {
+            retries++;
+            console.warn(`[orchestrator] lead review failed (${kind}), trying again (${retries}/${retryLimit}):`, (err as Error).message);
+            // Stopped while it waits: its card says so, as for a review stopped under way.
+            let pausedDuringWait = false;
+            await this.withProviderAbort(lead.provider, signal, (waitSignal, pauseAbort) =>
+              waitOrStop(this.retryWaitMs(retries), waitSignal).catch(() => {
+                if (pauseAbort.signal.aborted && !signal.aborted) pausedDuringWait = true;
+              }),
+            );
+            if (pausedDuringWait || (this.isPaused(lead.provider) && !signal.aborted)) {
+              failure = t().leadPaused(this.pausedLabel(lead.provider));
+              break;
+            }
+            if (signal.aborted) break;
+          } else {
+            switches++;
+            this.passOver(lead.provider, cur, kind);
+            const next = choices[0]!;
+            console.warn(
+              `[orchestrator] lead review failed (${kind}), switching to ${next.model ?? 'default'} (${next.account || 'default'}):`,
+              (err as Error).message,
+            );
+            const prevAccount = account;
+            account = next.account;
+            modelChoice = next.model;
+            const nextCatalog = account === prevAccount ? catalog : await this.catalogOf(lead.provider, account);
+            if (effortChoice && !isEffortAllowed(nextCatalog, modelChoice, effortChoice, lead.provider)) effortChoice = undefined;
           }
-          if (signal.aborted) break;
         } finally {
           heartbeat.dispose();
         }
@@ -11905,6 +12151,7 @@ export class Orchestrator {
       if (before.review) msg.review = before.review;
     } else if (signal.aborted) {
       msg.status = 'aborted';
+      if (this.closing) msg.interrupted = true;
     } else {
       const read = { replyIds, ...(material.fromId ? { fromId: material.fromId } : {}) };
       msg.review = review
@@ -12255,7 +12502,14 @@ export class Orchestrator {
     if (o.signal.aborted) {
       for (const c of commands) {
         const now = msg.checks!.outcomes.find((x) => x.rule === 'command' && x.commandId === c.id);
-        if (now?.status === 'running') set({ ...now, status: 'error', reason: t().stoppedNote, notRun: 'stopped' });
+        if (now?.status === 'running') {
+          set({
+            ...now,
+            status: 'error',
+            reason: this.closing ? t().checksInterrupted : t().stoppedNote,
+            notRun: this.closing ? 'interrupted' : 'stopped',
+          });
+        }
       }
     }
   }
@@ -12327,7 +12581,7 @@ export class Orchestrator {
    * while they are checked.
    */
   private async finishChecks(conv: Conversation, run: Run): Promise<void> {
-    if ((!run.checks && !run.checksError) || run.abort.signal.aborted || this.closing) return;
+    if ((!run.checks && !run.checksError && !run.resumedChecks) || run.abort.signal.aborted || this.closing) return;
     if (this.deleting.has(conv.id) || this.store.get(conv.id) !== conv) return;
     const replies = conv.messages.slice(run.from).filter((m) => m.author.kind === 'agent');
     // In a project folder chat, if this run already ran pre-share team checks (`when: 'share'`) on the worktree's
@@ -12379,14 +12633,51 @@ export class Orchestrator {
     const started = Date.now();
     let outcomes: CheckOutcome[];
     let touched = true;
-    try {
-      if (!run.checks) throw new Error(run.checksError);
-      // The team's own worktrees are where its checks look already.
-      const worktrees = run.ws.isolated && !run.ws.team ? await this.worktreeChanges(conv, run.ws.folders ?? []) : [];
-      ({ outcomes, touched } = await run.checks.finish(worktrees));
-    } catch (err) {
-      // The commands are posted below when they can run; when the checks could not start, as these.
-      outcomes = this.unchecked(conv, (err as Error).message, !run.checks);
+    let storedBaseline: StoredBaseline | undefined;
+    if (!run.checks && run.resumedChecks) {
+      const list = conv.settings.checks;
+      const oldCard = run.resumedChecks.checksMessageId
+        ? conv.messages.find((m) => m.id === run.resumedChecks!.checksMessageId && m.checks)
+        : undefined;
+      const held = checksHold(conv.messages);
+      storedBaseline =
+        (oldCard ? this.store.checksBaseline<StoredBaseline>(conv.id, oldCard.id) : undefined) ??
+        (held ? this.store.checksBaseline<StoredBaseline>(conv.id, held.id) : undefined) ??
+        (run.durableRunId ? this.store.checksBaseline<StoredBaseline>(conv.id, run.durableRunId) : undefined);
+      const builtIn = list ? { ...list, commands: [] } : undefined;
+      if (hasChecks(builtIn)) {
+        if (!storedBaseline) {
+          outcomes = this.unchecked({ ...conv, settings: { ...conv.settings, checks: builtIn } }, t().checksNoBaseline);
+        } else {
+          try {
+            const folders = run.ws.folders ?? (await this.foldersNow(conv));
+            const parallel = run.ws.isolated && !run.ws.team;
+            const worktrees = parallel ? await this.worktreeChanges(conv, folders) : [];
+            const own = run.ws.team ? this.teamDirs(conv, folders) : [];
+            const where = own.length ? own : folders;
+            outcomes = await recheckFrom(
+              builtIn,
+              this.checkFolders(where, parallel || own.length > 0, own.length > 0),
+              storedBaseline,
+              worktrees,
+            );
+          } catch (err) {
+            outcomes = this.unchecked({ ...conv, settings: { ...conv.settings, checks: builtIn } }, (err as Error).message);
+          }
+        }
+      } else {
+        outcomes = [];
+      }
+    } else {
+      try {
+        if (!run.checks) throw new Error(run.checksError);
+        // The team's own worktrees are where its checks look already.
+        const worktrees = run.ws.isolated && !run.ws.team ? await this.worktreeChanges(conv, run.ws.folders ?? []) : [];
+        ({ outcomes, touched } = await run.checks.finish(worktrees));
+      } catch (err) {
+        // The commands are posted below when they can run; when the checks could not start, as these.
+        outcomes = this.unchecked(conv, (err as Error).message, !run.checks);
+      }
     }
     // The app the team built opens in a preview: from the files its turns changed, whatever else could be checked.
     let appReplies: string[] | undefined;
@@ -12394,14 +12685,14 @@ export class Orchestrator {
       appReplies = this.appReplies(conv, [...(run.pausedChecks?.checks?.replyIds ?? []), ...replies.map((m) => m.id)]);
       outcomes = [...outcomes.filter((o) => o.rule !== 'preview'), this.previewOutcome(conv, appReplies)];
     }
-    if (!run.pausedChecks && !touched && !replies.some((m) => m.changes?.some((c) => c.files.length))) return;
+    if (!run.pausedChecks && !run.resumedChecks && !touched && !replies.some((m) => m.changes?.some((c) => c.files.length))) return;
     // Commands the latest result was kept from running for stay kept from it until the user confirms
     // or skips it: a later run that did not touch the settings again does not run them unconfirmed.
-    const carried = this.heldGate(conv);
+    const carried = run.resumedChecks?.checksConfirm ? [] : this.heldGate(conv);
     // Commands once the team has finished, in the working directories: not when it stopped to ask the
     // user something, nor in parallel mode, whose results are in the members' worktrees, nor in the
     // team's own: they run when the result is applied.
-    const commands = run.checks ? (conv.settings.checks?.commands ?? []) : [];
+    const commands = run.checks || run.resumedChecks ? (conv.settings.checks?.commands ?? []) : [];
     // Only the app preview to check, and no turn made an app: nothing to say (unless a failure waits, which this passes).
     if (!commands.length && outcomes.every((o) => o.rule === 'preview' && o.status === 'na') && !checksHold(conv.messages)) return;
     const skipped = conv.pause
@@ -12413,7 +12704,7 @@ export class Orchestrator {
           : undefined;
     let why: string | undefined;
     let changed: string[] = [];
-    if (commands.length && !run.ws.isolated) {
+    if (commands.length && !run.ws.isolated && !run.resumedChecks?.checksConfirm) {
       try {
         changed = await this.changedCheckConfig(conv, replies, commands);
       } catch (err) {
@@ -12442,7 +12733,9 @@ export class Orchestrator {
         },
       ),
     );
-    if (run.checks) this.store.saveChecksBaseline(conv.id, msg.id, run.checks.baseline);
+    const baselineToSave = run.checks?.baseline ?? storedBaseline;
+    if (baselineToSave) this.store.saveChecksBaseline(conv.id, msg.id, baselineToSave);
+    if (run.durableRunId) this.store.durable.patchCheckpoint(run.durableRunId, { checksMessageId: msg.id });
     if (commands.length && !skipped) {
       const unattendedRun = this.isUnattendedRun(run);
       const editAllowed =
@@ -12996,6 +13289,8 @@ export class Orchestrator {
       status,
       ...(handBackReason ? { handBackReason } : {}),
       ...(totalHidden ? { hidden: totalHidden } : {}),
+      resumes: 0,
+      lang: currentLang(),
       createdAt: now,
       updatedAt: now,
     };
@@ -13026,6 +13321,8 @@ export class Orchestrator {
       status: relay.intent === 'notice' ? 'delivered' : 'answering',
       handBackReason: undefined,
       error: undefined,
+      resumes: 0,
+      lang: currentLang(),
       updatedAt: this.clock(),
     };
     this.store.saveProjectRelay(next);
@@ -13052,6 +13349,8 @@ export class Orchestrator {
       status: relay.intent === 'notice' ? 'delivered' : 'answering',
       handBackReason: undefined,
       error: undefined,
+      resumes: 0,
+      lang: currentLang(),
       updatedAt: this.clock(),
     };
     this.store.saveProjectRelay(next);
@@ -15182,10 +15481,10 @@ export class Orchestrator {
    * changes kept from running (`configChanged`) runs only once the user has confirmed (`confirm`). What
    * waits in the queue goes once it is done, if it passes.
    */
-  async recheckChecks(convId: string, messageId: string, o: { confirm?: boolean } = {}): Promise<ChatMessage> {
+  async recheckChecks(convId: string, messageId: string, o: { confirm?: boolean; reuseRunId?: string } = {}): Promise<ChatMessage> {
     const conv = this.store.get(convId);
     if (!conv) throw new HttpError(404, t().conversationNotFound);
-    this.checkAvailable(convId, t().busy);
+    if (!o.reuseRunId) this.checkAvailable(convId, t().busy);
     const old = this.latestChecksMessage(conv, messageId);
     const list = conv.settings.checks;
     const commands = list?.commands ?? [];
@@ -15209,6 +15508,7 @@ export class Orchestrator {
     const abort = new AbortController();
     let roots: string[] = [];
     let next: ChatMessage;
+    let recheckRunId: string | undefined = o.reuseRunId;
     const started = Date.now();
     try {
       if (runs) {
@@ -15257,7 +15557,32 @@ export class Orchestrator {
         }),
       );
       if (baseline) this.store.saveChecksBaseline(conv.id, next.id, baseline);
+      if (runs) {
+        if (recheckRunId) {
+          this.store.durable.patchCheckpoint(recheckRunId, {
+            checksMessageId: next.id,
+            checksRecheck: true,
+            ...(o.confirm ? { checksConfirm: true } : {}),
+          });
+        } else {
+          recheckRunId = this.store.durable.createRun({
+            conversationId: convId,
+            origin: 'user',
+            phase: 'checks',
+            checkpoint: {
+              checksMessageId: next.id,
+              checksRecheck: true,
+              ...(o.confirm ? { checksConfirm: true } : {}),
+              lang: currentLang(),
+            },
+          }).id;
+        }
+      } else if (recheckRunId && !this.closing) {
+        this.store.durable.transition(recheckRunId, 'completed');
+        recheckRunId = undefined;
+      }
       const posted = next;
+      const runRecordId = recheckRunId;
       const work = (async () => {
         let why: string | undefined;
         try {
@@ -15273,6 +15598,11 @@ export class Orchestrator {
           console.error('[orchestrator] team checks failed:', err);
         } finally {
           this.settleCommands(conv, posted, started, why);
+          if (runRecordId && !this.closing && !this.deleting.has(convId)) {
+            this.store.durable.transition(runRecordId, abort.signal.aborted ? 'aborted' : why ? 'failed' : 'completed', {
+              detail: abort.signal.aborted ? { reason: 'stopped' } : undefined,
+            });
+          }
           if (roots.length) this.unlockDirs(roots, conv.id);
           this.checking.delete(convId);
           release();
@@ -15288,6 +15618,9 @@ export class Orchestrator {
       void work.finally(() => this.checkWork.delete(work));
       if (!runs) await work;
     } catch (err) {
+      if (recheckRunId && !this.closing && !this.deleting.has(convId)) {
+        this.store.durable.transition(recheckRunId, 'aborted', { detail: { reason: 'start_failed' } });
+      }
       if (roots.length && this.checking.get(convId) === abort) this.unlockDirs(roots, conv.id);
       if (this.checking.get(convId) === abort) this.checking.delete(convId);
       release();
@@ -15417,6 +15750,22 @@ export class Orchestrator {
     if (Boolean(conv.settings.steer) !== on) {
       const { steer: _was, ...rest } = conv.settings;
       conv.settings = on ? { ...rest, steer: true } : rest;
+      this.store.saveMeta(conv);
+      this.emitConversation(conv);
+    }
+    return conv;
+  }
+
+  /**
+   * Turn resilient auto-continuation on or off (Team settings' box), any time, also while the team replies:
+   * read on restarts (`recoverRun()`, `prepareBackgroundResumes()`) and transient model/connection failures.
+   */
+  setAutoResume(convId: string, on: boolean): Conversation {
+    const conv = this.store.get(convId);
+    if (!conv || this.deleting.has(convId)) throw new HttpError(404, t().conversationNotFound);
+    if (Boolean(conv.settings.autoResume) !== on) {
+      const { autoResume: _was, ...rest } = conv.settings;
+      conv.settings = on ? { ...rest, autoResume: true } : rest;
       this.store.saveMeta(conv);
       this.emitConversation(conv);
     }
@@ -15818,8 +16167,6 @@ export class Orchestrator {
       };
       if (signal.aborted) throw stopped();
       const budgets = this.budgetStatusesFor(conv);
-      const leadModel = await this.modelFor(lead.provider, lead.model, lead.account);
-      const leadEffort = await this.effortFor(lead.provider, leadModel, lead.effort, lead.account);
       const leadRunner = runnerFor(lead.provider, this.settings.customAcp);
       if (!leadRunner) throw new AgentRunError(t().unknownProvider(lead.provider));
       const revisePrompt = buildRevisePrompt(request, draft, { ...place, permission: revisePerm }, ctx, {
@@ -15835,13 +16182,53 @@ export class Orchestrator {
         ...(budgets.length ? { budgets } : {}),
       });
       const reviseOutputSchema = revisionSchema(ctx.available);
-      const retryLimit = liveLimits.turnRetries;
+      const { turnRetries: retryLimit, modelSwitches: switchLimit } = effectiveRetryLimits(liveLimits, conv.settings.autoResume);
+      let account = this.settings.resolveAccount(lead.provider, lead.account);
+      let modelChoice: string | undefined = lead.model;
+      let effortChoice: string | undefined = lead.effort;
+      const triedAssignments = new Set<string>();
+      const modelsOf = (catalog: ProviderModels | undefined): AccountModels | undefined =>
+        catalog ? { ids: catalog.models.map((m) => m.id), defaultModel: catalog.defaultModel } : undefined;
+      const effectiveOf = async (a: Assignment) => {
+        const catalog = await this.catalogOf(lead.provider, a.account);
+        return { current: effectiveAssignment(a, modelsOf(catalog)), catalog };
+      };
+      const fallbacksFor = async (kind: RunErrorKind, current: Assignment, catalog: ProviderModels | undefined) =>
+        fallbackChoices({
+          provider: lead.provider,
+          kind,
+          current,
+          accounts: await this.accountsOf(lead.provider),
+          models: (a) => (a === current.account ? modelsOf(catalog) : undefined),
+          placeOf: (m) => this.placeOf(lead.provider, m),
+          passedOver: new Set([...triedAssignments, ...this.passedOverKeys()]),
+        });
       let retries = 0;
+      let switches = 0;
+      if (switchLimit > 0) {
+        const { current: cur, catalog } = await effectiveOf({ account, model: await this.modelFor(lead.provider, modelChoice, account) });
+        const cooling = this.cooling(lead.provider, cur);
+        if (cooling && switches < switchLimit) {
+          const choices = await fallbacksFor(cooling.kind, cur, catalog);
+          if (choices[0]) {
+            switches++;
+            account = choices[0].account;
+            modelChoice = choices[0].model;
+            const nextCatalog = account === cur.account ? catalog : await this.catalogOf(lead.provider, account);
+            if (effortChoice && !isEffortAllowed(nextCatalog, modelChoice, effortChoice, lead.provider)) effortChoice = undefined;
+          }
+        }
+      }
       let spent: ReportedUsage = {};
       for (;;) {
         if (this.isPaused(lead.provider)) {
           throw new HttpError(409, t().leadPaused(this.pausedLabel(lead.provider)));
         }
+        const leadModel = await this.modelFor(lead.provider, modelChoice, account);
+        const leadEffort = await this.effortFor(lead.provider, leadModel, effortChoice, account);
+        const { current: ranCurrent } = await effectiveOf({ account, model: leadModel });
+        triedAssignments.add(recoveryKey(lead.provider, ranCurrent));
+        const attemptLead = { ...lead, account: account || undefined, model: leadModel, effort: leadEffort };
         reply = '';
         const heartbeat = new TurnHeartbeat({
           heartbeatMs: this.settings.limits().turnHeartbeatMinutes * 60_000,
@@ -15855,9 +16242,9 @@ export class Orchestrator {
               () =>
                 leadRunner.run({
                   bin: this.settings.bin(lead.provider),
-                  env: this.settings.env(lead.provider, lead.account),
+                  env: this.settings.env(lead.provider, account),
                   backends: this.settings.backendsFor(lead.provider),
-                  ...this.settings.leadRunNative(lead, 'design'),
+                  ...this.settings.leadRunNative(attemptLead, 'design'),
                   sandboxTerminal: this.settings.sandboxTerminal(lead.provider),
                   prompt: revisePrompt,
                   systemPrompt: REVISER_BRIEFING,
@@ -15894,7 +16281,7 @@ export class Orchestrator {
           });
           spent = addUsage(spent, attemptResult);
           result = { ...attemptResult, ...spent };
-          this.clearAuthExpired(lead.provider, lead.account ?? '', 'turn_succeeded');
+          this.clearAuthExpired(lead.provider, account, 'turn_succeeded');
           break;
         } catch (err) {
           if (err instanceof AgentRunError && err.usage) spent = addUsage(spent, err.usage);
@@ -15903,31 +16290,54 @@ export class Orchestrator {
             throw new HttpError(409, t().leadPaused(this.pausedLabel(lead.provider)));
           }
           const kind = classifyRunError((err as Error).message, err instanceof AgentRunError ? err.kind : undefined);
-          const step = recoveryStep({
-            kind,
-            aborted: false,
-            said: false,
-            canContinue: false,
-            retries,
-            retryLimit,
-            switches: 0,
-            switchLimit: 0,
-            hasFallback: false,
-          });
-          if (step !== 'retry') {
-            if (kind === 'auth') this.reportAuthExpired(conv, lead.provider, lead.account ?? '', (err as Error).message);
+          const { current: cur, catalog } = await effectiveOf({ account, model: leadModel });
+          const stepOf = (hasFallback: boolean) =>
+            recoveryStep({
+              kind,
+              aborted: false,
+              said: false,
+              canContinue: false,
+              retries,
+              retryLimit,
+              switches,
+              switchLimit,
+              hasFallback,
+            });
+          let step = stepOf(true);
+          const choices = step === 'switch' ? await fallbacksFor(kind, cur, catalog) : [];
+          if (step === 'switch' && !choices.length) step = stepOf(false);
+          if (step === 'fail') {
+            if (SWITCHED_KINDS.includes(kind) && (!RETRIED_KINDS.includes(kind) || retries >= retryLimit)) {
+              this.passOver(lead.provider, cur, kind);
+            }
+            if (kind === 'auth') this.reportAuthExpired(conv, lead.provider, account, (err as Error).message);
             throw err;
           }
-          retries++;
-          console.warn(`[orchestrator] team revision failed (${kind}), trying again (${retries}/${retryLimit}):`, (err as Error).message);
-          await this.withProviderAbort(lead.provider, signal, (waitSignal, pauseAbort) =>
-            waitOrStop(this.retryWaitMs(retries), waitSignal).catch((waitErr) => {
-              if (pauseAbort.signal.aborted && !signal.aborted) {
-                throw new HttpError(409, t().leadPaused(this.pausedLabel(lead.provider)));
-              }
-              throw waitErr;
-            }),
-          );
+          if (step === 'retry') {
+            retries++;
+            console.warn(`[orchestrator] team revision failed (${kind}), trying again (${retries}/${retryLimit}):`, (err as Error).message);
+            await this.withProviderAbort(lead.provider, signal, (waitSignal, pauseAbort) =>
+              waitOrStop(this.retryWaitMs(retries), waitSignal).catch((waitErr) => {
+                if (pauseAbort.signal.aborted && !signal.aborted) {
+                  throw new HttpError(409, t().leadPaused(this.pausedLabel(lead.provider)));
+                }
+                throw waitErr;
+              }),
+            );
+          } else {
+            switches++;
+            this.passOver(lead.provider, cur, kind);
+            const next = choices[0]!;
+            console.warn(
+              `[orchestrator] team revision failed (${kind}), switching to ${next.model ?? 'default'} (${next.account || 'default'}):`,
+              (err as Error).message,
+            );
+            const prevAccount = account;
+            account = next.account;
+            modelChoice = next.model;
+            const nextCatalog = account === prevAccount ? catalog : await this.catalogOf(lead.provider, account);
+            if (effortChoice && !isEffortAllowed(nextCatalog, modelChoice, effortChoice, lead.provider)) effortChoice = undefined;
+          }
         } finally {
           heartbeat.dispose();
         }
@@ -16028,6 +16438,19 @@ export class Orchestrator {
       await this.reviewReplies(conv, run, card);
       return;
     }
+    if (run.resumedLeadReview) {
+      if (!this.reviewsNow(conv, run)) return;
+      await this.runLeadReviewPhase(conv, run);
+      return;
+    }
+    if (run.resumedChecks) {
+      this.enterPhase(run, 'checks');
+      await this.finishChecks(conv, run);
+      if (run.autoFixNext) this.enterPhase(run, 'auto_fix');
+      if (!this.reviewsNow(conv, run)) return;
+      await this.runLeadReviewPhase(conv, run);
+      return;
+    }
     // Reuse the schedule precomputed atomically with `createRun()` when present (skipping a second
     // transaction for `{ starting: true }`), else compute and checkpoint it now (e.g. restarted runs).
     let s: Schedule;
@@ -16054,32 +16477,65 @@ export class Orchestrator {
     if (!this.closing) this.clearCheckpoint(run);
     // Before the review, and while the folders are still locked: the review reads the result too.
     this.enterPhase(run, 'checks');
+    if (!run.abort.signal.aborted && !this.closing && hasChecks(conv.settings.checks)) {
+      const checksContext = {
+        ...(run.refuseApprovals ? { refuseApprovals: true } : {}),
+        ...(run.unattended ? { unattended: run.unattended } : {}),
+        ...(run.autonomous ? { autonomous: true } : {}),
+        ...(run.projectWake ? { projectWake: true } : {}),
+        ...(run.watchedJobWake ? { watchedJobWake: true } : {}),
+        ...(run.forcedReadOnly ? { forcedReadOnly: true } : {}),
+        ...(run.usageQuestionId ? { usageQuestionId: run.usageQuestionId } : {}),
+      };
+      if (run.checks && run.durableRunId && !checksHold(conv.messages)) {
+        this.store.saveChecksBaseline(conv.id, run.durableRunId, run.checks.baseline);
+      }
+      this.store.durable.patchCheckpoint(run.durableRunId, {
+        checksRunFrom: run.from,
+        ...(run.autoFix !== undefined ? { checksAutoFix: run.autoFix } : {}),
+        ...(Object.keys(checksContext).length ? { checksContext } : {}),
+      });
+    }
     await this.finishChecks(conv, run);
     // The team checks did not pass and fix themselves: the run's end starts the fix (`startAutoFix()`).
     if (run.autoFixNext) this.enterPhase(run, 'auto_fix');
     if (!this.reviewsNow(conv, run)) return;
+    await this.runLeadReviewPhase(conv, run);
+  }
+
+  /** Runs the lead-review phase (optional pre-filter + reviewReplies), reusing an interrupted review card if present. */
+  private async runLeadReviewPhase(conv: Conversation, run: Run): Promise<void> {
     this.enterPhase(run, 'lead_review');
-    const reviewMat = reviewMaterial(conv.messages);
-    const reviewTarget = reviewMat.replies.findLast((m) => m.usageQuestionId === run.usageQuestionId) ?? reviewMat.replies.at(-1);
-    const reviewSkip = await decideLeadReviewNeeded(
-      this.settings.decisionModel(),
-      {
-        replies: reviewMat.replies.map((m) => {
-          const author = m.author;
-          return {
-            author: author.kind === 'agent' ? (this.agentById(conv, author.agentId)?.name ?? m.agentName ?? author.agentId) : author.kind,
-            text: textOf(m),
-            changedFiles: (m.changes ?? []).flatMap((c) => c.files.map((f) => f.path)),
-          };
-        }),
-        hasFailedChecks: conv.messages.slice(reviewStart(conv.messages)).some((m) => Boolean(m.checks && m.checks.status !== 'passed')),
-      },
-      run.abort.signal,
-      undefined,
-      (trace) => this.recordDecision(conv, reviewTarget, trace),
+    if (!run.abort.signal.aborted && !this.closing && run.usageQuestionId) {
+      this.store.durable.patchCheckpoint(run.durableRunId, { reviewUsageQuestionId: run.usageQuestionId });
+    }
+    const hasInterruptedCard = Boolean(
+      run.reuseReviewMessageId &&
+      conv.messages.some((m) => m.id === run.reuseReviewMessageId && m.review && m.status === 'aborted' && m.interrupted),
     );
-    // Skipped: a card says so, with a way to have it reviewed all the same (`reviewAgain()`).
-    if (reviewSkip === 'skip') return this.skippedReview(conv, run);
+    if (!hasInterruptedCard) {
+      const reviewMat = reviewMaterial(conv.messages);
+      const reviewTarget = reviewMat.replies.findLast((m) => m.usageQuestionId === run.usageQuestionId) ?? reviewMat.replies.at(-1);
+      const reviewSkip = await decideLeadReviewNeeded(
+        this.settings.decisionModel(),
+        {
+          replies: reviewMat.replies.map((m) => {
+            const author = m.author;
+            return {
+              author: author.kind === 'agent' ? (this.agentById(conv, author.agentId)?.name ?? m.agentName ?? author.agentId) : author.kind,
+              text: textOf(m),
+              changedFiles: (m.changes ?? []).flatMap((c) => c.files.map((f) => f.path)),
+            };
+          }),
+          hasFailedChecks: conv.messages.slice(reviewStart(conv.messages)).some((m) => Boolean(m.checks && m.checks.status !== 'passed')),
+        },
+        run.abort.signal,
+        undefined,
+        (trace) => this.recordDecision(conv, reviewTarget, trace),
+      );
+      // Skipped: a card says so, with a way to have it reviewed all the same (`reviewAgain()`).
+      if (reviewSkip === 'skip') return this.skippedReview(conv, run);
+    }
     run.reviewing = true;
     // The review writes nothing: other conversations may write in these folders meanwhile.
     if (run.lockRoots) {
@@ -16752,22 +17208,70 @@ export class Orchestrator {
       });
     }
 
-    // 3a. Interrupted Cross-Project Relays (mark failed so user can one-click Retry).
+    // 3a. Interrupted Cross-Project Relays (bounded auto-resume via `backgroundResumeStep()`, fallback to failed).
+    const resumedCrossProjectRelayIds = new Set<string>();
+    const relayLead = this.settings.leadFor('data-draft');
+    const relayLeadName = providerLabel(relayLead.provider, this.settings.customAcp.list());
+    const relayLeadPaused = this.settings.isProviderPaused(relayLead.provider);
     for (const relay of this.store.interruptedCrossProjectRelays()) {
-      const updated: CrossProjectRelay = {
-        ...relay,
-        status: 'failed',
-        error: t().projectRelayInterrupted,
-        updatedAt: this.clock(),
-      };
-      this.store.saveProjectRelay(updated);
-      this.emitCrossProjectChange(updated);
+      const lang: Lang = relay.lang === 'en' ? 'en' : 'zh-TW';
+      const fromGroup = this.store.getGroup(relay.fromGroupId);
+      const toGroup = this.store.getGroup(relay.toGroupId);
+      const linked = Boolean(this.store.projectLinkBetween(relay.fromGroupId, relay.toGroupId));
+      const targetValid = Boolean(
+        fromGroup?.task &&
+        toGroup?.task &&
+        linked &&
+        !this.deletingProjects.has(relay.fromGroupId) &&
+        !this.deletingProjects.has(relay.toGroupId) &&
+        !this.crossProjectRelays.has(relay.id) &&
+        relay.intent !== 'notice',
+      );
+      const hasInput = Boolean(relay.text.trim());
+      const step = backgroundResumeStep({
+        targetValid,
+        hasInput,
+        providerPaused: relayLeadPaused,
+        closing: this.closing,
+        resumes: relay.resumes ?? 0,
+        limit,
+      });
+      withLang(lang, () => {
+        if (step === 'resume') {
+          const resumed: CrossProjectRelay = {
+            ...relay,
+            resumes: (relay.resumes ?? 0) + 1,
+            lang,
+            error: undefined,
+            updatedAt: this.clock(),
+          };
+          this.store.saveProjectRelay(resumed);
+          if (resumed.intent === 'request') resumedCrossProjectRelayIds.add(resumed.id);
+          this.dispatchCrossProjectRelay(resumed, resumed.origin === 'user');
+          this.emitCrossProjectChange(resumed);
+        } else {
+          const error = relayLeadPaused
+            ? t().leadPaused(relayLeadName)
+            : step === 'exhausted' && limit > 0
+              ? t().askNotResumedAfterRestart(limit)
+              : t().projectRelayInterrupted;
+          const updated: CrossProjectRelay = {
+            ...relay,
+            status: 'failed',
+            error,
+            updatedAt: this.clock(),
+          };
+          this.store.saveProjectRelay(updated);
+          this.emitCrossProjectChange(updated);
+        }
+      });
     }
 
     // 3b. Private Side Follow-Up
     for (const sf of this.store.interruptedSideFollowUps()) {
       const lang: Lang = sf.lang === 'en' ? 'en' : 'zh-TW';
       const conv = this.deleting.has(sf.conversationId) ? undefined : this.store.get(sf.conversationId);
+      const sfLimit = effectiveRestartLimit(limit, conv?.settings.autoResume);
       const thread = conv?.sideFollowUps?.find((th) => th.id === sf.threadId);
       const agentIdx = thread ? thread.messages.findIndex((m) => m.id === sf.agentMessageId) : -1;
       const agentMsg = agentIdx >= 0 ? thread!.messages[agentIdx] : undefined;
@@ -16795,7 +17299,7 @@ export class Orchestrator {
         providerPaused,
         closing: this.closing,
         resumes: sf.resumes,
-        limit,
+        limit: sfLimit,
       });
       withLang(lang, () => {
         if (step === 'resume' && conv && thread && reply && target && agentMsg && userMsg) {
@@ -16820,8 +17324,8 @@ export class Orchestrator {
           const error =
             providerPaused && target
               ? t().memberPausedTurn(this.pausedLabel(target.agent.provider))
-              : step === 'exhausted' && limit > 0
-                ? t().askNotResumedAfterRestart(limit)
+              : step === 'exhausted' && sfLimit > 0
+                ? t().askNotResumedAfterRestart(sfLimit)
                 : budgetHit
                   ? t().budgetReached(budgetHit)
                   : t().sideFollowUpInterrupted;
@@ -16902,9 +17406,10 @@ export class Orchestrator {
     for (const { groupId, plan } of this.store.interruptedAdjustmentReviews()) {
       if (this.adjustments.active(groupId)) continue;
       const lang: Lang = plan.lang === 'en' ? 'en' : 'zh-TW';
-      // Cross-project `request` reviews are paired with a relay already marked `failed` above: do not resume
-      // them detached from their relay callback (clicking Retry on the relay starts a fresh review cleanly).
+      // Cross-project `request` reviews paired with a relay resumed above are already restarted with their callback;
+      // those whose relay failed above must not resume detached from their relay callback.
       if (plan.crossProjectRelayId) {
+        if (resumedCrossProjectRelayIds.has(plan.crossProjectRelayId)) continue;
         withLang(lang, () => {
           this.store.setAdjustments(groupId, { ...plan, state: 'failed', error: t().projectRelayInterrupted });
         });
@@ -17093,15 +17598,79 @@ export class Orchestrator {
     // A run that was over and handing what came next to the run its end started (`DurableCheckpoint.outcome`): no turn
     // of it is left, and its tracking schedule already had its end (`trackedRunEnded()`).
     const handedOver = cp.outcome;
-    const limit = this.settings.limits().restartResumes;
+    const limit = effectiveRestartLimit(this.settings.limits().restartResumes, conv.settings.autoResume);
     const restart = !handedOver && cp.resume && cp.resume.mode === conv.settings.mode ? this.restartSchedule(conv, cp.resume) : undefined;
+    const hasTeam = conv.agents.length > 0 || leadOnlySkills(conv.schedule?.skills);
+    const phaseCutOffKind = cutOffNotes(rec.phase)
+      ? cutOffKind(rec.phase as 'planning' | 'checks' | 'lead_review', cp.design, hasTeam)
+      : undefined;
+    let phaseNext: 'resume_planning' | 'resume_checks' | 'resume_lead_review' | undefined;
+    if (!handedOver && !restart && !cp.answerNext && !cp.autoFixNext) {
+      if (rec.phase === 'planning') {
+        if (cp.design === 'team_check') {
+          const planMsg = cp.planMessageId
+            ? conv.messages.find(
+                (m) => m.id === cp.planMessageId && m.plan?.status === 'ready' && m.plan.awaitingConfirmation && m.plan.checkOnConfirm,
+              )
+            : undefined;
+          if (planMsg && !conv.pause && !planMsg.plan!.agents?.some((a) => this.isPaused(a.provider))) {
+            phaseNext = 'resume_planning';
+          }
+        } else if (cp.design === 'automation' || cp.design === 'skills') {
+          const designLead = this.settings.leadFor('design');
+          if (conv.schedule && !conv.pause && !pendingPlan(conv.messages) && !this.isPaused(designLead.provider)) {
+            phaseNext = 'resume_planning';
+          }
+        } else {
+          const designLead = this.settings.leadFor('design');
+          const since = questionStart(conv.messages);
+          const hasQuestion = conv.messages.slice(since).some((m) => m.author.kind === 'user');
+          if (conv.settings.autoTeam && hasQuestion && !conv.pause && !pendingPlan(conv.messages) && !this.isPaused(designLead.provider)) {
+            phaseNext = 'resume_planning';
+          }
+        }
+      } else if (rec.phase === 'checks') {
+        if (hasChecks(conv.settings.checks)) {
+          if (cp.checksRecheck) {
+            const latest = latestChecks(conv.messages);
+            if (cp.checksMessageId && latest?.id === cp.checksMessageId && !latest.checks?.skippedAt) {
+              phaseNext = 'resume_checks';
+            }
+          } else if (!conv.pause) {
+            const hasCard = cp.checksMessageId
+              ? conv.messages.some((m) => m.id === cp.checksMessageId && Boolean(m.checks))
+              : Boolean(checksHold(conv.messages) || this.store.checksBaseline(conv.id, runId));
+            if (hasCard) phaseNext = 'resume_checks';
+          }
+        }
+      } else if (rec.phase === 'lead_review') {
+        const reviewLead = this.settings.leadFor('review');
+        if (!this.isPaused(reviewLead.provider) && !conv.pause && !conv.queue?.length) {
+          if (cp.reviewOnly) {
+            const card = conv.messages.at(-1);
+            if (
+              cp.reviewMessageId &&
+              card?.id === cp.reviewMessageId &&
+              unfinishedReview(card.review) &&
+              hasNewReplies(conv.messages.slice(0, -1))
+            ) {
+              phaseNext = 'resume_lead_review';
+            }
+          } else if (conv.settings.leadReview && hasNewReplies(conv.messages)) {
+            phaseNext = 'resume_lead_review';
+          }
+        }
+      }
+    }
     const next: PendingStep | undefined = cp.answerNext
       ? 'answer'
       : cp.autoFixNext
         ? 'auto_fix'
-        : conv.queue?.length
-          ? 'drain_queue'
-          : undefined;
+        : phaseNext
+          ? phaseNext
+          : conv.queue?.length
+            ? 'drain_queue'
+            : undefined;
     const step = durableRecoveryStep({
       // Taken for something else meanwhile (a request about to change it, a command holding its folder): the user
       // moved on, so the run is not carried on, now or at a later start.
@@ -17143,13 +17712,10 @@ export class Orchestrator {
     switch (step) {
       case 'settle':
         end('restart');
-        // Cut off in a phase that does not carry on by itself (a team design, the team checks, the lead's review): the
+        // Cut off in a phase that could not carry on by itself (e.g. target unavailable or no longer configured): the
         // chat says so, and what to press, unless the user moved on meanwhile, or what started it is sent again.
-        if (!handedOver && !resent && !this.runs.has(conv.id) && !this.isBusy(conv.id) && cutOffNotes(rec.phase)) {
-          // The button its note names is the one the automation's settings show now (`ScheduleDrawer`).
-          const hasTeam = conv.agents.length > 0 || leadOnlySkills(conv.schedule?.skills);
-          const kind = cutOffKind(rec.phase as 'planning' | 'checks' | 'lead_review', rec.checkpoint.design, hasTeam);
-          this.systemNote(conv, t().cutOffAtRestart(kind));
+        if (!handedOver && !resent && !this.runs.has(conv.id) && !this.isBusy(conv.id) && phaseCutOffKind) {
+          this.systemNote(conv, t().cutOffAtRestart(phaseCutOffKind));
         }
         // Its run ended at the stop with nobody left to speak: a project's task is reviewed (or the tasks that wait for
         // it start) now, as at any run's end (`taskRunEnded()`, which a run ending while Relay stops never reached).
@@ -17185,8 +17751,13 @@ export class Orchestrator {
         // wait until the user carries it on (`taskFinished()`), not starting from the sweep below.
         const project = this.store.taskGroupOf(conv.id) ? ('relay' as const) : undefined;
         const shown = limit && rec.resumes >= limit ? limit : 0;
-        // Its turns, or the step its end was about to take: the note says which, and what to press.
-        const note = restart || !next ? t().notResumedAfterRestart(shown) : t().stepNotTakenAfterRestart(next, shown);
+        // Its turns, its phase, or the step its end was about to take: the note says which, and what to press.
+        const note =
+          restart || !next
+            ? t().notResumedAfterRestart(shown)
+            : next === 'resume_planning' || next === 'resume_checks' || next === 'resume_lead_review'
+              ? t().phaseNotResumedAfterRestart(phaseCutOffKind!, shown)
+              : t().stepNotTakenAfterRestart(next, shown);
         this.systemNote(conv, note, [], project);
         this.takeHandBack(conv, false);
         this.replyTimeoutStep(conv);
@@ -17213,6 +17784,52 @@ export class Orchestrator {
         );
         if (!started && !this.closing) durable.endHandOver(conv.id);
         return undefined;
+      }
+      case 'resume_planning': {
+        const planBudgetHit = this.checkBudgetHit(conv, {
+          scheduleSourceId: cp.planContext?.unattended,
+          autonomous: Boolean(
+            cp.planContext?.autonomous ||
+            cp.planContext?.unattended ||
+            cp.planContext?.refuseApprovals ||
+            cp.planContext?.projectWake ||
+            cp.planContext?.watchedJobWake,
+          ),
+        });
+        if (planBudgetHit) {
+          durable.transition(runId, 'aborted', { detail: { reason: 'budget', scope: planBudgetHit.scope, metric: planBudgetHit.metric } });
+          this.handleBudgetExceeded(conv, planBudgetHit, runId);
+          return undefined;
+        }
+        if (!durable.carryOn(runId, { restart: true, detail: { step } })) return undefined;
+        if (phaseCutOffKind) this.systemNote(conv, t().resumedPhaseAfterRestart(phaseCutOffKind));
+        const release = this.holdForCarryOn(conv.id, runId);
+        return () => (this.closing ? Promise.resolve() : this.carryOnPlanningRun(conv, runId, cp)).finally(release);
+      }
+      case 'resume_checks': {
+        if (!durable.carryOn(runId, { restart: true, detail: { step } })) return undefined;
+        if (phaseCutOffKind) this.systemNote(conv, t().resumedPhaseAfterRestart(phaseCutOffKind));
+        const release = this.holdForCarryOn(conv.id, runId);
+        return () => (this.closing ? Promise.resolve() : this.carryOnChecksRun(conv, runId, cp)).finally(release);
+      }
+      case 'resume_lead_review': {
+        const reviewBudgetHit = this.checkBudgetHit(conv, {
+          scheduleSourceId: recoveredUnattended?.unattended,
+          autonomous: Boolean(recoveredUnattended),
+        });
+        if (reviewBudgetHit) {
+          durable.transition(runId, 'aborted', {
+            detail: { reason: 'budget', scope: reviewBudgetHit.scope, metric: reviewBudgetHit.metric },
+          });
+          this.handleBudgetExceeded(conv, reviewBudgetHit, runId);
+          return undefined;
+        }
+        if (!durable.carryOn(runId, { restart: true, detail: { step } })) return undefined;
+        // For manual Review-again (`reviewOnly`), the card must remain the last message (`mayReviewAgain`),
+        // so turn it back to reviewing in place without appending a trailing note.
+        if (phaseCutOffKind && !cp.reviewOnly) this.systemNote(conv, t().resumedPhaseAfterRestart(phaseCutOffKind));
+        const release = this.holdForCarryOn(conv.id, runId);
+        return () => (this.closing ? Promise.resolve() : this.carryOnReviewRun(conv, runId, cp)).finally(release);
       }
       case 'resume_session':
       case 'resume_fresh':
@@ -17296,6 +17913,139 @@ export class Orchestrator {
       if (cp.signalId) this.settleRunSignal(conv, cp.signalId, runId, { failed: true, stopped: false });
       this.store.durable.transition(runId, 'aborted', { detail: { reason: 'start_failed' } });
       console.warn('[orchestrator] could not carry on a run:', (err as Error).message);
+      if (!(err instanceof HttpError && (err.status === 404 || err.code === BUDGET_EXCEEDED))) {
+        this.systemNote(conv, t().runFailed((err as Error).message));
+      }
+    }
+  }
+
+  /** Carries on an interrupted team-design or confirmed-team-check phase after restart. */
+  private async carryOnPlanningRun(conv: Conversation, runId: string, cp: DurableCheckpoint): Promise<void> {
+    const rec = this.store.durable.getRun(runId);
+    if (this.closing || this.runs.has(conv.id) || rec?.status !== 'running') return;
+    if (rec.checkpoint.stopped || this.claims.isStopped(conv.id)) {
+      if (cp.signalId) this.settleRunSignal(conv, cp.signalId, runId, { failed: false, stopped: true });
+      this.store.durable.transition(runId, 'aborted', { detail: { reason: 'stopped' } });
+      return;
+    }
+    const planMsg =
+      cp.design === 'team_check' && cp.planMessageId
+        ? conv.messages.find(
+            (m) => m.id === cp.planMessageId && m.plan?.status === 'ready' && m.plan.awaitingConfirmation && m.plan.checkOnConfirm,
+          )
+        : undefined;
+    if (cp.design === 'team_check' && !planMsg) {
+      this.store.durable.transition(runId, 'aborted', { detail: { reason: 'gone' } });
+      return;
+    }
+    const ctx = cp.planContext;
+    try {
+      await this.start(conv, '', {
+        act: undefined,
+        restartPlanning: {
+          runId,
+          design: cp.design ?? 'message',
+          ...(cp.planMessageId ? { planMessageId: cp.planMessageId } : {}),
+          ...(cp.userRequested !== undefined ? { userRequested: cp.userRequested } : {}),
+        },
+        ...(planMsg ? { checkPlan: planMsg } : {}),
+        ...(cp.design === 'automation' || cp.design === 'skills' ? { designSchedule: true } : {}),
+        ...(cp.design === 'skills' ? { skillsDesign: true } : {}),
+        ...(ctx?.refuseApprovals ? { refuseApprovals: true } : {}),
+        ...(ctx?.unattended ? { unattended: ctx.unattended } : {}),
+        ...(ctx?.projectWake ? { projectWake: true } : {}),
+        ...(ctx?.watchedJobWake ? { watchedJobWake: true } : {}),
+        ...(ctx?.forcedReadOnly ? { forcedReadOnly: true } : {}),
+        ...(ctx?.usageQuestionId ? { usageQuestionId: ctx.usageQuestionId } : {}),
+        ...(cp.signalId ? { signalId: cp.signalId } : {}),
+        ...(cp.tracking && !cp.tracking.retries ? { tracking: cp.tracking } : {}),
+      });
+    } catch (err) {
+      if (this.closing) return;
+      if (cp.signalId) this.settleRunSignal(conv, cp.signalId, runId, { failed: true, stopped: false });
+      this.store.durable.transition(runId, 'aborted', { detail: { reason: 'start_failed' } });
+      console.warn('[orchestrator] could not carry on team design:', (err as Error).message);
+      if (!(err instanceof HttpError && (err.status === 404 || err.code === BUDGET_EXCEEDED))) {
+        this.systemNote(conv, t().runFailed((err as Error).message));
+      }
+    }
+  }
+
+  /** Carries on interrupted post-turn team checks or a standalone recheck after restart. */
+  private async carryOnChecksRun(conv: Conversation, runId: string, cp: DurableCheckpoint): Promise<void> {
+    const rec = this.store.durable.getRun(runId);
+    if (this.closing || this.runs.has(conv.id) || rec?.status !== 'running') return;
+    if (rec.checkpoint.stopped || this.claims.isStopped(conv.id)) {
+      if (cp.signalId) this.settleRunSignal(conv, cp.signalId, runId, { failed: false, stopped: true });
+      this.store.durable.transition(runId, 'aborted', { detail: { reason: 'stopped' } });
+      return;
+    }
+    try {
+      if (cp.checksRecheck && cp.checksMessageId) {
+        await this.recheckChecks(conv.id, cp.checksMessageId, {
+          ...(cp.checksConfirm ? { confirm: true } : {}),
+          reuseRunId: runId,
+        });
+        return;
+      }
+      const ctx = cp.checksContext;
+      await this.start(conv, '', {
+        act: undefined,
+        restartChecks: {
+          runId,
+          ...(cp.checksMessageId ? { checksMessageId: cp.checksMessageId } : {}),
+          ...(cp.checksRunFrom !== undefined ? { checksRunFrom: cp.checksRunFrom } : {}),
+          ...(cp.checksConfirm ? { checksConfirm: true } : {}),
+          ...(cp.checksAutoFix !== undefined ? { checksAutoFix: cp.checksAutoFix } : {}),
+          ...(cp.userRequested !== undefined ? { userRequested: cp.userRequested } : {}),
+        },
+        ...(ctx?.refuseApprovals ? { refuseApprovals: true } : {}),
+        ...(ctx?.unattended ? { unattended: ctx.unattended } : {}),
+        ...(ctx?.projectWake ? { projectWake: true } : {}),
+        ...(ctx?.watchedJobWake ? { watchedJobWake: true } : {}),
+        ...(ctx?.forcedReadOnly ? { forcedReadOnly: true } : {}),
+        ...(ctx?.usageQuestionId ? { usageQuestionId: ctx.usageQuestionId } : {}),
+        ...(cp.signalId ? { signalId: cp.signalId } : {}),
+        ...(cp.tracking && !cp.tracking.retries ? { tracking: cp.tracking } : {}),
+      });
+    } catch (err) {
+      if (this.closing) return;
+      if (cp.signalId) this.settleRunSignal(conv, cp.signalId, runId, { failed: true, stopped: false });
+      this.store.durable.transition(runId, 'aborted', { detail: { reason: 'start_failed' } });
+      console.warn('[orchestrator] could not carry on team checks:', (err as Error).message);
+      if (!(err instanceof HttpError && (err.status === 404 || err.code === BUDGET_EXCEEDED))) {
+        this.systemNote(conv, t().runFailed((err as Error).message));
+      }
+    }
+  }
+
+  /** Carries on an interrupted post-turn lead review or Review-again run after restart. */
+  private async carryOnReviewRun(conv: Conversation, runId: string, cp: DurableCheckpoint): Promise<void> {
+    const rec = this.store.durable.getRun(runId);
+    if (this.closing || this.runs.has(conv.id) || rec?.status !== 'running') return;
+    if (rec.checkpoint.stopped || this.claims.isStopped(conv.id)) {
+      if (cp.signalId) this.settleRunSignal(conv, cp.signalId, runId, { failed: false, stopped: true });
+      this.store.durable.transition(runId, 'aborted', { detail: { reason: 'stopped' } });
+      return;
+    }
+    try {
+      await this.start(conv, '', {
+        act: undefined,
+        restartReview: {
+          runId,
+          ...(cp.reviewMessageId ? { reviewMessageId: cp.reviewMessageId } : {}),
+          ...(cp.reviewOnly ? { reviewOnly: true } : {}),
+          ...(cp.userRequested !== undefined ? { userRequested: cp.userRequested } : {}),
+        },
+        ...(cp.reviewUsageQuestionId ? { usageQuestionId: cp.reviewUsageQuestionId } : {}),
+        ...(cp.signalId ? { signalId: cp.signalId } : {}),
+        ...(cp.tracking && !cp.tracking.retries ? { tracking: cp.tracking } : {}),
+      });
+    } catch (err) {
+      if (this.closing) return;
+      if (cp.signalId) this.settleRunSignal(conv, cp.signalId, runId, { failed: true, stopped: false });
+      this.store.durable.transition(runId, 'aborted', { detail: { reason: 'start_failed' } });
+      console.warn('[orchestrator] could not carry on lead review:', (err as Error).message);
       if (!(err instanceof HttpError && (err.status === 404 || err.code === BUDGET_EXCEEDED))) {
         this.systemNote(conv, t().runFailed((err as Error).message));
       }
@@ -17862,12 +18612,13 @@ export class Orchestrator {
     const key = JSON.stringify([convId, agent.id]);
     const away = this.movedAway.get(key);
     if (!away) return undefined;
+    const convAutoResume = this.store.get(convId)?.settings.autoResume;
     if (
       away.provider === agent.provider &&
       away.from.account === ownAccount &&
       (away.member.model ?? '') === (agent.model ?? '') &&
       (away.member.effort ?? '') === (agent.effort ?? '') &&
-      this.settings.limits().modelSwitches > 0 &&
+      effectiveRetryLimits(this.settings.limits(), convAutoResume).modelSwitches > 0 &&
       this.cooling(away.provider, away.from)
     )
       return away;
@@ -19527,7 +20278,7 @@ export class Orchestrator {
     const started = Date.now();
     try {
       if (setupError) throw setupError;
-      const limits = this.settings.limits();
+      const limits = effectiveRetryLimits(this.settings.limits(), conv.settings.autoResume);
       let retries = 0;
       let switches = 0;
       if (limits.modelSwitches > 0) {
@@ -21048,7 +21799,7 @@ export class Orchestrator {
       };
 
       try {
-        const limits = this.settings.limits();
+        const limits = effectiveRetryLimits(this.settings.limits(), conv.settings.autoResume);
         let retries = 0;
         let switches = 0;
         let retriedFreshSession = false;

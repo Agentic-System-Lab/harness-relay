@@ -6822,6 +6822,37 @@ video.chat-media {
   opacity: 0.7;
 }
 
+/* The chat header: team auto-resume badge opens Team settings. */
+.auto-resume-badge {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  background: transparent;
+  color: var(--info);
+  border-color: color-mix(in srgb, var(--info) 38%, var(--border));
+  cursor: pointer;
+  min-width: 0;
+  white-space: nowrap;
+}
+
+.auto-resume-badge:hover {
+  color: var(--text);
+  border-color: var(--info);
+}
+
+.auto-resume-badge svg {
+  flex-shrink: 0;
+}
+
+@media (pointer: coarse) {
+  .auto-resume-badge::after {
+    content: '';
+    position: absolute;
+    inset: -10px -4px;
+  }
+}
+
 .head-button.has-schedule {
   color: var(--info);
 }

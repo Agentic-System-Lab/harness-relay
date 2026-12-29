@@ -992,7 +992,7 @@ describe('cross-project store, orchestrator, and HTTP API integration', () => {
       resolveReview?.(JSON.stringify({ items: [] }));
     }
 
-    // Restart recovery: interrupted `answering` relay + paired `planning` adjustment both mark `failed` in sync
+    // Restart recovery (1): when restartResumes is exhausted, interrupted `answering` relay + paired `planning` adjustment both mark `failed` in sync.
     const now = Date.now();
     h.store.saveProjectRelay({
       id: 'xpr_interrupted',
@@ -1008,6 +1008,8 @@ describe('cross-project store, orchestrator, and HTTP API integration', () => {
       chain: [pA],
       text: 'Interrupted request',
       status: 'answering',
+      resumes: h.settings.limits().restartResumes,
+      lang: 'en',
       createdAt: now,
       updatedAt: now,
     });
@@ -1026,6 +1028,34 @@ describe('cross-project store, orchestrator, and HTTP API integration', () => {
     await h.orchestrator.settled(2000);
     expect(h.store.projectRelay('xpr_interrupted')?.status).toBe('failed');
     expect(h.store.adjustmentPlan(pB)?.state).toBe('failed');
+
+    // Restart recovery (2): under restartResumes limit, an interrupted `question` relay auto-resumes, increments resumes, and answers.
+    h.store.saveProjectRelay({
+      id: 'xpr_resume_q',
+      threadId: 'xpt_resume_q',
+      fromGroupId: pA,
+      fromGroupName: 'Client',
+      toGroupId: pB,
+      toGroupName: 'Server',
+      intent: 'question',
+      origin: 'user',
+      fromPermission: 'edit',
+      hop: 0,
+      chain: [pA],
+      text: 'What API version do you expose?',
+      status: 'answering',
+      resumes: 0,
+      lang: 'en',
+      createdAt: now + 10,
+      updatedAt: now + 10,
+    });
+    h.setReply(() => JSON.stringify({ answer: 'We expose API v2.' }));
+    h.orchestrator.resumeInterrupted();
+    await h.orchestrator.settled(2000);
+    const resumed = h.store.projectRelay('xpr_resume_q')!;
+    expect(resumed.status).toBe('answered');
+    expect(resumed.resumes).toBe(1);
+    expect(resumed.replyText).toContain('API v2');
   });
 
   it('propagates autonomous threadId to enforce cycle detection and hop-cap hand-backs', async () => {

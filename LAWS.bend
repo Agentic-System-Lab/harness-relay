@@ -10233,3 +10233,77 @@ law preview_error_page_wraps_blank_html_doc_errors:
 
 law preview_error_page_preserves_visible_html_doc_errors:
   {Sec.preview_error_page_needed(True{}, True{}, True{}, True{}) == False{} : Bool}
+
+# --- Per-team auto-resume limits and phase auto-resume (`src/shared/durable.ts`) ---
+
+law durable_effective_limit_off_keeps_global:
+  for g: Nat
+  for f: Nat
+  {Dur.effective_limit(g, False{}, f) == g : Nat}
+
+law durable_effective_limit_on_overrides_zero:
+  for f: Nat
+  {Dur.effective_limit(0n, True{}, f) == f : Nat}
+
+law durable_effective_limit_on_never_below_floor:
+  for g: Nat
+  for f: Nat
+  {Nat.is_lt(Dur.effective_limit(g, True{}, f), f) == False{} : Bool}
+
+law durable_effective_limit_on_never_below_global:
+  for g: Nat
+  for f: Nat
+  {Nat.is_lt(Dur.effective_limit(g, True{}, f), g) == False{} : Bool}
+
+law durable_phase_planning_resumes_below_limit:
+  for c: Bool
+  for r: Nat
+  for d: Nat
+  {Dur.recovery_of(False{}, False{}, False{}, False{}, False{}, Dur.NextResumePlanning{}, c, r, Nat.add(r, 1n+d)) == Dur.StepResumePlanning{} : Dur.RecoveryStep}
+
+law durable_phase_checks_resumes_below_limit:
+  for c: Bool
+  for r: Nat
+  for d: Nat
+  {Dur.recovery_of(False{}, False{}, False{}, False{}, False{}, Dur.NextResumeChecks{}, c, r, Nat.add(r, 1n+d)) == Dur.StepResumeChecks{} : Dur.RecoveryStep}
+
+law durable_phase_lead_review_resumes_below_limit:
+  for c: Bool
+  for r: Nat
+  for d: Nat
+  {Dur.recovery_of(False{}, False{}, False{}, False{}, False{}, Dur.NextResumeLeadReview{}, c, r, Nat.add(r, 1n+d)) == Dur.StepResumeLeadReview{} : Dur.RecoveryStep}
+
+law durable_team_auto_resume_continues_when_global_zero:
+  for p: Dur.Pending
+  for c: Bool
+  for f: Nat
+  {Dur.takes_step(Dur.recovery_of(False{}, False{}, False{}, False{}, False{}, Dur.next_of(p), c, 0n, Dur.effective_limit(0n, True{}, 1n+f))) == True{} : Bool}
+
+law durable_team_auto_resume_still_respects_stop:
+  for tr: Bool
+  for tl: Bool
+  for n: Dur.PendingNext
+  for c: Bool
+  for r: Nat
+  for g: Nat
+  for f: Nat
+  {Dur.recovery_of(False{}, False{}, True{}, tr, tl, n, c, r, Dur.effective_limit(g, True{}, f)) == Dur.StepStopped{} : Dur.RecoveryStep}
+
+law durable_team_auto_resume_still_respects_wait_user:
+  for st: Bool
+  for tr: Bool
+  for tl: Bool
+  for n: Dur.PendingNext
+  for c: Bool
+  for r: Nat
+  for g: Nat
+  for f: Nat
+  {Dur.recovery_of(False{}, True{}, st, tr, tl, n, c, r, Dur.effective_limit(g, True{}, f)) == Dur.StepWaitUser{} : Dur.RecoveryStep}
+
+law durable_team_auto_resume_still_bounded:
+  for p: Dur.Pending
+  for g: Nat
+  for f: Nat
+  for d: Nat
+  {Dur.restarts_taking_step(1n+Nat.add(Dur.effective_limit(g, True{}, f), d), Dur.next_of(p), 0n, Dur.effective_limit(g, True{}, f)) == Dur.effective_limit(g, True{}, f) : Nat}
+

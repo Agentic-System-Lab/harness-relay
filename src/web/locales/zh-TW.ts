@@ -522,6 +522,18 @@ export const zhTW = {
       off: '團隊工作時你送出的訊息會排隊，在下一回合前送達；正在發言的成員要到下一次發言才看到。',
     },
     steerUnsupported: (names: string) => `${names} 使用的程式無法在回合中接收訊息：要給他們的訊息照常排隊。`,
+    autoResume: '重啟或發生例外時自動接續執行',
+    autoResumeHint: {
+      on: (restarts: number, retries: number, switches: number) =>
+        `開啟中：即使 Harness Relay 重新啟動、更新或當掉，進行中的團隊設計、回覆、檢查與審閱都會自動接續（最多連續 ${restarts} 次），遇到暫時性連線錯誤或額度限制也會自動重試（${retries} 次）或切換模型（${switches} 次）。手動按「停止」、等你回答或核准已過期時絕不自動重啟。`,
+      off: (restarts: number) =>
+        restarts > 0
+          ? `未開啟時依全域設定（重啟後最多自動接續 ${restarts} 次）。開啟後可為這個團隊保留更高的重啟接續與異常重試保底，即使全域關閉依然會自動接續。`
+          : '全域的「重新啟動後自動接續」目前已關閉。開啟後這個團隊在重啟、更新或暫時性錯誤後依然會自動接續執行。',
+    },
+    autoResumeBadge: '自動接續',
+    autoResumeBadgeTitle: (restarts: number, retries: number, switches: number) =>
+      `團隊自動接續已開啟（重啟接續上限 ${restarts} 次、重試 ${retries} 次、切換模型 ${switches} 次）；點擊開啟團隊設定`,
     relayOrder: '第一位是隊長：訊息沒有 @ 任何人時由他先接。',
     order: '順序就是發言順序。',
     agentName: '成員名稱',
@@ -786,7 +798,7 @@ export const zhTW = {
     drawerBusy: '團隊回覆中，停止後才能儲存',
     drawerReviewing: '首席成員正在審閱回覆，停止後才能儲存',
     // Only when the box can be saved alone: no design waits, and the draft is not in conflict.
-    drawerBusyReview: '（只改首席成員審閱或插話方式的話，現在就能儲存）',
+    drawerBusyReview: '（只改首席成員審閱、插話方式或自動接續的話，現在就能儲存）',
     drawerPending: '你正在調整首席成員提出、還在等確認的團隊：儲存後就會採用這個團隊，接著回答你的問題。',
     drawerChanged: '你編輯的期間團隊已經變更（例如首席成員已設計好團隊）。請先載入目前的團隊，再重新修改。',
     drawerReload: '載入目前的團隊',
@@ -7392,7 +7404,7 @@ export const zhTW = {
       restartResumes: {
         label: '重新啟動後自動接續',
         description:
-          'Harness Relay 停止時（重新啟動、更新、當掉）被打斷的回覆，在它再次啟動後自動接著做，最多連續幾次。設為 0 就等你按「繼續」。',
+          'Harness Relay 停止時（重新啟動、更新、當掉）被打斷的團隊設計、回覆、檢查與審閱，在它再次啟動後自動接著做，最多連續幾次。設為 0 就等你手動繼續（個別團隊仍可在「團隊設定」中獨立開啟自動接續）。',
         unit: '次',
       },
       turnHeartbeatMinutes: {

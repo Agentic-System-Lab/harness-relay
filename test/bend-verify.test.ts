@@ -669,6 +669,9 @@ import {
   usageResetWakeAt,
   askRetryAllowed,
   backgroundResumeStep,
+  effectiveRestartLimit,
+  effectiveRetryLimits,
+  TEAM_AUTO_RESUME_LIMITS,
   type BackgroundResumeStep,
   type PendingStep,
 } from '../src/shared/durable';
@@ -4128,12 +4131,18 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
       StepAnswer: 'answer',
       StepAutoFix: 'auto_fix',
       StepDrainQueue: 'drain_queue',
+      StepResumePlanning: 'resume_planning',
+      StepResumeChecks: 'resume_checks',
+      StepResumeLeadReview: 'resume_lead_review',
     };
     const nexts: [PendingStep | undefined, string][] = [
       [undefined, 'NextNone'],
       ['answer', 'NextAnswer'],
       ['auto_fix', 'NextAutoFix'],
       ['drain_queue', 'NextDrainQueue'],
+      ['resume_planning', 'NextResumePlanning'],
+      ['resume_checks', 'NextResumeChecks'],
+      ['resume_lead_review', 'NextResumeLeadReview'],
     ];
     const seen = new Set<string>();
     for (const busy of [false, true])
@@ -4162,9 +4171,21 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
                     }
     expect([...seen].sort()).toEqual(Object.values(steps).sort());
 
+    // Per-team auto-resume floors (`effectiveRestartLimit`, `effectiveRetryLimits`) match `Dur.effective_limit`.
+    for (const globalLimit of [0, 1, 2, 3, 10, 15]) {
+      for (const autoResume of [false, true]) {
+        expect(effectiveRestartLimit(globalLimit, autoResume)).toBe(
+          Number(dur.effective_limit!(globalLimit, autoResume, TEAM_AUTO_RESUME_LIMITS.restartResumes)),
+        );
+        const effRetries = effectiveRetryLimits({ turnRetries: globalLimit, modelSwitches: globalLimit }, autoResume);
+        expect(effRetries.turnRetries).toBe(Number(dur.effective_limit!(globalLimit, autoResume, TEAM_AUTO_RESUME_LIMITS.turnRetries)));
+        expect(effRetries.modelSwitches).toBe(Number(dur.effective_limit!(globalLimit, autoResume, TEAM_AUTO_RESUME_LIMITS.modelSwitches)));
+      }
+    }
+
     // Restarts in a row on a run whose end keeps its step, each counted as the store counts it: how many take it before
     // one hands it back, for every step and limit, with restarts to spare and too few.
-    const pending = new Set<string>(['answer', 'auto_fix', 'drain_queue']);
+    const pending = new Set<string>(['answer', 'auto_fix', 'drain_queue', 'resume_planning', 'resume_checks', 'resume_lead_review']);
     for (const [next, bNext] of nexts)
       for (const limit of [0, 1, 2, 3])
         for (const fuel of [0, 1, 2, 3, 4, 6]) {

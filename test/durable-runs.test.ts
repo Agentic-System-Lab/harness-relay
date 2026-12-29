@@ -6243,3 +6243,264 @@ describe('the run records over the HTTP API', () => {
     expect(store.get(conv.id)!.messages.find((m) => m.id === reply.id)!.limitRetryAt).toBeUndefined();
   });
 });
+
+describe('per-team autoResume and phase auto-resume after restarts', () => {
+  it('auto-resumes an interrupted team design (planning) after restart and reuses the interrupted design card', async () => {
+    const o1 = orchestratorWith();
+    const conv = conversation({ mode: 'roundtable', permission: 'read-only', autoTeam: true, autoConfirm: true });
+    conv.agents = [];
+    store.saveMeta(conv);
+    let release!: () => void;
+    fake.leadGate = new Promise((r) => (release = r));
+    await withLang('en', () => o1.send(conv.id, 'Build a billing calculator'));
+    await vi.waitFor(() => expect(conv.messages.some((m) => m.plan?.status === 'planning')).toBe(true));
+    const planCard = conv.messages.find((m) => m.plan)!;
+    // Simulate clean shutdown mid-design: stops run, leaves durable_runs running with clean=true and card interrupted.
+    o1.stopAll();
+    release();
+    await o1.settled(10_000);
+    o1.stoppedCleanly();
+    expect(planCard.interrupted).toBe(true);
+    const liveBefore = store.durable.listRuns(conv.id)[0]!;
+    expect(liveBefore.status).toBe('running');
+    expect(liveBefore.phase).toBe('planning');
+
+    // Restart: the interrupted team design resumes automatically and finishes designing the team.
+    fake.leadGate = undefined;
+    fake.leadReply = JSON.stringify({
+      source: 'designed',
+      reason: 'One engineer is enough',
+      name: 'Billing Team',
+      mode: 'roundtable',
+      rounds: 1,
+      agents: [{ name: 'Engineer', provider: 'claude', role: 'Build it' }],
+    });
+    fake.reply = () => 'Done building billing calculator.';
+    const s2 = new Store(db);
+    const conv2 = s2.get(conv.id)!;
+    const o2 = orchestratorWith({}, undefined, s2);
+    await o2.resumeInterrupted();
+    await o2.settled(10_000);
+    // Reused the same plan card rather than creating a duplicate.
+    const planCards = conv2.messages.filter((m) => m.plan);
+    expect(planCards).toHaveLength(1);
+    expect(planCards[0]!.id).toBe(planCard.id);
+    expect(planCards[0]!.plan?.status).toBe('ready');
+    expect(notes(conv2).some((n) => n.includes('designing the team'))).toBe(true);
+    // Auto-confirm then ran the team's turn automatically.
+    await vi.waitFor(() => expect(agentMessages(conv2).some((m) => textOf(m).includes('Done building'))).toBe(true));
+  });
+
+  it('auto-resumes an interrupted post-turn lead review after restart and reuses the interrupted review card', async () => {
+    const o1 = orchestratorWith();
+    const conv = solo({ leadReview: true });
+    let releaseReview!: () => void;
+    fake.reviewGate = new Promise((r) => (releaseReview = r));
+    await withLang('en', () => o1.send(conv.id, 'Summarize this module'));
+    await vi.waitFor(() => expect(conv.messages.some((m) => m.review?.status === 'reviewing')).toBe(true));
+    const reviewCard = conv.messages.find((m) => m.review)!;
+    o1.stopAll();
+    releaseReview();
+    await o1.settled(10_000);
+    o1.stoppedCleanly();
+    expect(reviewCard.interrupted).toBe(true);
+    const runBefore = store.durable.listRuns(conv.id)[0]!;
+    expect(runBefore.status).toBe('running');
+    expect(runBefore.phase).toBe('lead_review');
+
+    fake.reviewGate = undefined;
+    fake.reviewReply = JSON.stringify({ summary: 'Everything looks solid.', highlights: [], nextSteps: [] });
+    const s2 = new Store(db);
+    const conv2 = s2.get(conv.id)!;
+    const o2 = orchestratorWith({}, undefined, s2);
+    await o2.resumeInterrupted();
+    await o2.settled(10_000);
+    const reviewCards = conv2.messages.filter((m) => m.review);
+    expect(reviewCards).toHaveLength(1);
+    expect(reviewCards[0]!.id).toBe(reviewCard.id);
+    expect(reviewCards[0]!.review?.status).toBe('ready');
+    expect(reviewCards[0]!.review?.summary).toBe('Everything looks solid.');
+  });
+
+  it('auto-resumes an interrupted manual Review-again run after restart', async () => {
+    const conv = solo({ leadReview: true });
+    conv.messages.push(
+      { id: 'u-ra', author: { kind: 'user' }, createdAt: 1, parts: [{ type: 'text', text: 'check it' }], status: 'done' },
+      {
+        id: 'a-ra',
+        author: { kind: 'agent', agentId: agents[0]!.id },
+        agentName: agents[0]!.name,
+        createdAt: 2,
+        parts: [{ type: 'text', text: 'Looks good.' }],
+        status: 'done',
+      },
+      {
+        id: 'rev-ra',
+        author: { kind: 'system' },
+        createdAt: 3,
+        parts: [],
+        status: 'done',
+        review: { status: 'failed', error: 'temporary failure', lead: { provider: 'claude' }, replyIds: ['a-ra'], fromId: 'u-ra' },
+      },
+    );
+    store.flush(conv.id);
+    store.durable.createRun({
+      conversationId: conv.id,
+      origin: 'user',
+      phase: 'lead_review',
+      checkpoint: { reviewMessageId: 'rev-ra', reviewOnly: true, lang: 'en' },
+    });
+    fake.reviewReply = JSON.stringify({ summary: 'Reviewed after restart.', highlights: [], nextSteps: [] });
+    const o = orchestratorWith();
+    await o.resumeInterrupted();
+    await finish(conv.id);
+    const card = conv.messages.find((m) => m.id === 'rev-ra')!;
+    expect(card.review?.status).toBe('ready');
+    expect(card.review?.summary).toBe('Reviewed after restart.');
+  });
+
+  it('auto-resumes interrupted standalone recheckChecks after restart', async () => {
+    const conv = solo({
+      permission: 'full',
+      cwd: project,
+      checks: { commands: [{ id: 'c1', run: 'true' }] },
+    });
+    // Simulate a standalone recheck card interrupted mid-command (marked interrupted on startup).
+    const card: ChatMessage = {
+      id: 'chk-recheck',
+      author: { kind: 'system' },
+      createdAt: 10,
+      parts: [],
+      status: 'done',
+      checks: {
+        status: 'failed',
+        when: 'recheck',
+        checkedAt: 10,
+        durationMs: 5,
+        outcomes: [{ rule: 'command', commandId: 'c1', command: 'true', status: 'error', notRun: 'interrupted', reason: 'interrupted' }],
+      },
+    };
+    conv.messages.push(card);
+    store.flush(conv.id);
+    const runRec = store.durable.createRun({
+      conversationId: conv.id,
+      origin: 'user',
+      phase: 'checks',
+      checkpoint: { checksMessageId: 'chk-recheck', checksRecheck: true, lang: 'en' },
+    });
+    const o = orchestratorWith();
+    await o.resumeInterrupted();
+    await o.settled(5000);
+    const latest = conv.messages.filter((m) => m.checks).at(-1)!;
+    expect(latest.id).not.toBe('chk-recheck');
+    expect(latest.checks?.status).toBe('passed');
+    expect(store.durable.getRun(runRec.id)?.status).toBe('completed');
+  });
+
+  it('lets per-team autoResume override global restartResumes=0 while still respecting Stop, waiting_user, and crash-loop bounds', async () => {
+    settings.setLimits({ restartResumes: 0 });
+    const resilient = solo({ autoResume: true });
+    const normal = solo({ autoResume: false });
+    const stopped = solo({ autoResume: true });
+    const waiting = solo({ autoResume: true });
+    const exhausted = solo({ autoResume: true });
+
+    const resumeCp = {
+      mode: 'roundtable' as const,
+      active: [agents[0]!.id],
+      rest: [],
+      participants: [agents[0]!.id],
+      round: 1,
+      rounds: 1,
+      at: 0,
+    };
+    for (const c of [resilient, normal, stopped, waiting, exhausted]) {
+      c.messages.push({ id: `u-${c.id}`, author: { kind: 'user' }, createdAt: 1, parts: [{ type: 'text', text: 'go' }], status: 'done' });
+      store.flush(c.id);
+    }
+    const rResilient = store.durable.createRun({
+      conversationId: resilient.id,
+      origin: 'user',
+      phase: 'turns',
+      checkpoint: { resume: resumeCp, lang: 'en' },
+    });
+    const rNormal = store.durable.createRun({
+      conversationId: normal.id,
+      origin: 'user',
+      phase: 'turns',
+      checkpoint: { resume: resumeCp, lang: 'en' },
+    });
+    const rStopped = store.durable.createRun({
+      conversationId: stopped.id,
+      origin: 'user',
+      phase: 'turns',
+      checkpoint: { resume: resumeCp, stopped: true, lang: 'en' },
+    });
+    const rWaiting = store.durable.createRun({
+      conversationId: waiting.id,
+      origin: 'user',
+      phase: 'turns',
+      checkpoint: { resume: resumeCp, lang: 'en' },
+    });
+    waiting.pause = { askers: [agents[0]!.id], rest: [], mode: 'roundtable', participants: [agents[0]!.id], round: 1, rounds: 1 };
+    store.saveMeta(waiting);
+    const rExhausted = store.durable.createRun({
+      conversationId: exhausted.id,
+      origin: 'user',
+      phase: 'turns',
+      checkpoint: { resume: resumeCp, lang: 'en' },
+    });
+    // Exhaust all 10 per-team auto-resume restarts.
+    for (let i = 0; i < 10; i++) store.durable.carryOn(rExhausted.id, { restart: true });
+
+    const o = orchestratorWith();
+    await o.resumeInterrupted();
+    await finish(resilient.id);
+
+    // Resilient team resumed and finished even though global restartResumes is 0!
+    expect(store.durable.getRun(rResilient.id)?.status).toBe('completed');
+    expect(agentMessages(resilient)).toHaveLength(1);
+    // Normal team handed back at global limit 0.
+    expect(store.durable.getRun(rNormal.id)?.status).toBe('aborted');
+    expect(agentMessages(normal)).toHaveLength(0);
+    // Manual Stop NEVER resumes even with autoResume=true.
+    expect(store.durable.getRun(rStopped.id)?.status).toBe('aborted');
+    expect(agentMessages(stopped)).toHaveLength(0);
+    // Waiting for user NEVER resumes even with autoResume=true.
+    expect(store.durable.getRun(rWaiting.id)?.status).toBe('waiting_user');
+    expect(agentMessages(waiting)).toHaveLength(0);
+    // Crash-loop bound (10) still hands back cleanly.
+    expect(store.durable.getRun(rExhausted.id)?.status).toBe('aborted');
+    expect(notes(exhausted).some((n) => n.includes('10'))).toBe(true);
+    expect(agentMessages(exhausted)).toHaveLength(0);
+  });
+
+  it('lets per-team autoResume override global turnRetries=0 and switches models in reviewReplies on usage limit', async () => {
+    settings.setLimits({ turnRetries: 0, modelSwitches: 0 });
+    const conv = solo({ autoResume: true, leadReview: true });
+    let turnAttempts = 0;
+    fake.fail = () => {
+      turnAttempts++;
+      if (turnAttempts === 1) return new AgentRunError('network timeout', false, undefined, 'connection');
+      return undefined;
+    };
+    fake.reply = () => 'Recovered reply';
+    fake.reviewFail = "You've hit your usage limit";
+    fake.reviewFailTimes = 1;
+    fake.reviewReply = JSON.stringify({ summary: 'Reviewed after model switch', highlights: [], nextSteps: [] });
+
+    const o = orchestratorWith({
+      models: async () => CATALOG,
+      accounts: async () => [''],
+    });
+    await withLang('en', () => o.send(conv.id, 'Run resiliently'));
+    await finish(conv.id);
+    // Turn retried despite global turnRetries=0 because conv.settings.autoResume=true!
+    expect(turnAttempts).toBe(2);
+    expect(agentMessages(conv).map(textOf)).toEqual(['Recovered reply']);
+    // Review switched to fallback model on usage limit despite global modelSwitches=0!
+    const rev = conv.messages.find((m) => m.review);
+    expect(rev?.review?.status).toBe('ready');
+    expect(rev?.review?.summary).toBe('Reviewed after model switch');
+  });
+});

@@ -856,17 +856,20 @@ describe("the team drawer's switches (lead review, steering)", () => {
     ]);
     expect(onlySwitches(team(), team({ steer: true }))).toEqual(['steer']);
     expect(onlySwitches(team({ steer: true }), team())).toEqual(['steer']);
-    expect(onlySwitches(team(), team({ leadReview: true, steer: true }))).toEqual(['leadReview', 'steer']);
+    expect(onlySwitches(team(), team({ autoResume: true }))).toEqual(['autoResume']);
+    expect(onlySwitches(team({ autoResume: true }), team())).toEqual(['autoResume']);
+    expect(onlySwitches(team(), team({ leadReview: true, steer: true, autoResume: true }))).toEqual(['leadReview', 'steer', 'autoResume']);
     // Nothing changed, or something else changed too.
     expect(onlySwitches(team(), team())).toEqual([]);
     expect(onlySwitches(team(), team({ leadReview: true, rounds: 2 }))).toEqual([]);
     expect(onlySwitches(team(), team({ steer: true, mode: 'parallel' }))).toEqual([]);
+    expect(onlySwitches(team(), team({ autoResume: true, rounds: 2 }))).toEqual([]);
     expect(onlySwitches(team(), { ...team({ leadReview: true }), agents: [] })).toEqual([]);
   });
 
   it('saves them alone only while the team replies and no design waits for confirmation', () => {
-    const on = team({ leadReview: true, steer: true });
-    expect(savesSwitchesAlone(team(), on, true, false)).toEqual(['leadReview', 'steer']);
+    const on = team({ leadReview: true, steer: true, autoResume: true });
+    expect(savesSwitchesAlone(team(), on, true, false)).toEqual(['leadReview', 'steer', 'autoResume']);
     // Idle: the usual save, which also checks the rest.
     expect(savesSwitchesAlone(team(), on, false, false)).toEqual([]);
     // A design waits: saving confirms it, so the usual save.

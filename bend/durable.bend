@@ -104,6 +104,9 @@ type PendingNext is Data:
   NextAnswer{}
   NextAutoFix{}
   NextDrainQueue{}
+  NextResumePlanning{}
+  NextResumeChecks{}
+  NextResumeLeadReview{}
 
 type RecoveryStep is Data:
   StepSettle{}
@@ -116,6 +119,9 @@ type RecoveryStep is Data:
   StepAnswer{}
   StepAutoFix{}
   StepDrainQueue{}
+  StepResumePlanning{}
+  StepResumeChecks{}
+  StepResumeLeadReview{}
 
 # Turns left: carried on below the limit (in the members' sessions after a shutdown, fresh ones after a crash),
 # else handed back with a note.
@@ -130,8 +136,8 @@ def resume_by_limit(under: Bool, clean: Bool) -> RecoveryStep:
         case False{}:
           StepResumeFresh{}
 
-# No turns left: the step the run's end was about to take, below the limit; past it, that step handed back with a note
-# (never settled unseen); with no step, nothing.
+# No turns left: the step the run's end was about to take (or the phase cut off), below the limit; past it, that step
+# handed back with a note (never settled unseen); with no step, nothing.
 def next_by_limit(under: Bool, next: PendingNext) -> RecoveryStep:
   match under:
     case False{}:
@@ -144,6 +150,12 @@ def next_by_limit(under: Bool, next: PendingNext) -> RecoveryStep:
           StepHandBack{}
         case NextDrainQueue{}:
           StepHandBack{}
+        case NextResumePlanning{}:
+          StepHandBack{}
+        case NextResumeChecks{}:
+          StepHandBack{}
+        case NextResumeLeadReview{}:
+          StepHandBack{}
     case True{}:
       match next:
         case NextNone{}:
@@ -154,6 +166,12 @@ def next_by_limit(under: Bool, next: PendingNext) -> RecoveryStep:
           StepAutoFix{}
         case NextDrainQueue{}:
           StepDrainQueue{}
+        case NextResumePlanning{}:
+          StepResumePlanning{}
+        case NextResumeChecks{}:
+          StepResumeChecks{}
+        case NextResumeLeadReview{}:
+          StepResumeLeadReview{}
 
 def recovery_after(turns_left: Bool, next: PendingNext, clean: Bool, under: Bool) -> RecoveryStep:
   match turns_left:
@@ -216,8 +234,8 @@ def recovery_of(
             case False{}:
               recovery_step(False{}, False{}, tracked, turns_left, next, clean, resumes, limit)
 
-# Whether anything of the run goes on after a restart by itself: its turns, the step its end was about to take, or a
-# retry of its schedule's time.
+# Whether anything of the run goes on after a restart by itself: its turns, the step its end was about to take,
+# a cut-off phase resumed, or a retry of its schedule's time.
 def goes_on_after_restart(step: RecoveryStep) -> Bool:
   match step:
     case StepRetryTracked{}:
@@ -232,14 +250,23 @@ def goes_on_after_restart(step: RecoveryStep) -> Bool:
       True{}
     case StepDrainQueue{}:
       True{}
+    case StepResumePlanning{}:
+      True{}
+    case StepResumeChecks{}:
+      True{}
+    case StepResumeLeadReview{}:
+      True{}
     case _:
       False{}
 
-# The step the run's end was about to take, that a restart takes below the limit (`PendingStep`).
+# The step the run's end was about to take (or phase cut off), that a restart takes below the limit (`PendingStep`).
 type Pending is Data:
   PendingAnswer{}
   PendingAutoFix{}
   PendingDrainQueue{}
+  PendingResumePlanning{}
+  PendingResumeChecks{}
+  PendingResumeLeadReview{}
 
 def next_of(p: Pending) -> PendingNext:
   match p:
@@ -249,8 +276,14 @@ def next_of(p: Pending) -> PendingNext:
       NextAutoFix{}
     case PendingDrainQueue{}:
       NextDrainQueue{}
+    case PendingResumePlanning{}:
+      NextResumePlanning{}
+    case PendingResumeChecks{}:
+      NextResumeChecks{}
+    case PendingResumeLeadReview{}:
+      NextResumeLeadReview{}
 
-# Whether a restart takes a step the run's end was about to take (`answer`, `auto_fix`, `drain_queue`).
+# Whether a restart takes a step or cut-off phase (`answer`, `auto_fix`, `drain_queue`, `resume_planning`, `resume_checks`, `resume_lead_review`).
 def takes_step(step: RecoveryStep) -> Bool:
   match step:
     case StepAnswer{}:
@@ -258,6 +291,12 @@ def takes_step(step: RecoveryStep) -> Bool:
     case StepAutoFix{}:
       True{}
     case StepDrainQueue{}:
+      True{}
+    case StepResumePlanning{}:
+      True{}
+    case StepResumeChecks{}:
+      True{}
+    case StepResumeLeadReview{}:
       True{}
     case _:
       False{}
@@ -1156,4 +1195,23 @@ def ask_retry_allowed(
       )
     )
   )
+
+# Maximum of two natural numbers.
+def nat_max(a: Nat, b: Nat) -> Nat:
+  match a b:
+    case 0n y:
+      y
+    case 1n+x 0n:
+      1n+x
+    case 1n+x 1n+y:
+      1n+nat_max(x, y)
+
+# Mirrors effectiveRestartLimit() and effectiveRetryLimits() in src/shared/durable.ts:
+# when per-team auto-resume is on, guarantees at least `floor` while never lowering a higher global limit.
+def effective_limit(global_limit: Nat, team_auto_resume: Bool, floor: Nat) -> Nat:
+  match team_auto_resume:
+    case False{}:
+      global_limit
+    case True{}:
+      nat_max(global_limit, floor)
 

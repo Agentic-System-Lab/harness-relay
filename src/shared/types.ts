@@ -2982,6 +2982,15 @@ export interface ConversationSettings {
    */
   steer?: boolean;
   /**
+   * Resilient auto-continuation: when enabled in Team settings, this conversation keeps continuing
+   * automatically across Harness Relay restarts, crashes, and transient connection/rate-limit/model
+   * failures — raising its consecutive restart auto-resume limit to at least
+   * `TEAM_AUTO_RESUME_LIMITS.restartResumes` (10) and guaranteeing automatic retries & model/account
+   * fallback even if global runtime limits are lower or 0. Always respects explicit user Stop, pending
+   * user questions/approvals, expired approvals, paused providers, and budget limits.
+   */
+  autoResume?: boolean;
+  /**
    * Team checks: what Harness Relay itself checks the team's work against once the team has answered,
    * whichever CLI each member runs on (`CheckList`). Copied from a template with the team; once the
    * conversation has a list, a new team or template leaves it as it is.
@@ -5336,10 +5345,48 @@ export interface DurableCheckpoint {
   began?: true;
   /**
    * What a run that designs (phase `planning`) designs: the team for a message, an automation's team, the team for an
-   * automation's several skills, or the check of a team the user confirmed. A restart that cuts it off says what to
-   * press for each (`cutOffAtRestart()`).
+   * automation's several skills, or the check of a team the user confirmed. A restart that cuts it off resumes it while
+   * restarts remain (`resume_planning`), or says what to press (`cutOffAtRestart()`).
    */
   design?: DurableDesign;
+  /** Plan card message id created during `planning` (or confirmed plan card for `team_check`), reused on restart resume. */
+  planMessageId?: string;
+  /** Provenance carried across a restarted `planning` run so auto-confirm & budgets preserve unattended/autonomous flags. */
+  planContext?: {
+    refuseApprovals?: boolean;
+    unattended?: string;
+    autonomous?: boolean;
+    projectWake?: boolean;
+    watchedJobWake?: boolean;
+    forcedReadOnly?: boolean;
+    usageQuestionId?: string;
+  };
+  /** Checks card message id created during `checks` (post-turn or standalone recheck), resumed on restart. */
+  checksMessageId?: string;
+  /** True when a `checks` durable run was started by a standalone user recheck (`recheckChecks()`). */
+  checksRecheck?: boolean;
+  /** Preserves explicit user confirmation of modified check-config files across restart of a confirmed recheck. */
+  checksConfirm?: boolean;
+  /** Message index where the run's agent replies began, for resuming post-turn checks/auto-fix/review. */
+  checksRunFrom?: number;
+  /** Prior auto-fix attempt count carried into post-turn checks so auto-fix limits hold across restarts. */
+  checksAutoFix?: number;
+  /** Context carried into post-turn checks for unattended/autonomous/read-only enforcement and follow-up review. */
+  checksContext?: {
+    refuseApprovals?: boolean;
+    unattended?: string;
+    autonomous?: boolean;
+    projectWake?: boolean;
+    watchedJobWake?: boolean;
+    forcedReadOnly?: boolean;
+    usageQuestionId?: string;
+  };
+  /** Review card message id created during `lead_review` (or targeted by `reviewAgain()`), reused on restart resume. */
+  reviewMessageId?: string;
+  /** True when a `lead_review` durable run was started by manual `reviewAgain()`. */
+  reviewOnly?: boolean;
+  /** Question usage id carried into a resumed `lead_review` run. */
+  reviewUsageQuestionId?: string;
   /**
    * The user stopped this run (their Stop, the chat's or a message's "Stop and ask this instead": `Orchestrator.stopHold()`,
    * written with the hold): a restart that finds it still `running` carries nothing of it on (`recoveryStep()`'s
@@ -6413,6 +6460,10 @@ export interface CrossProjectRelay {
   handBackReason?: CrossProjectHandBackReason;
   error?: string;
   hidden?: number;
+  /** Consecutive restart auto-resumes already used for this relay (`backgroundResumeStep()`). */
+  resumes?: number;
+  /** Language of the request that initiated or retried this relay, restored across restarts. */
+  lang?: Lang;
   createdAt: number;
   updatedAt: number;
   answeredAt?: number;
