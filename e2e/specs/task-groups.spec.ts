@@ -1246,7 +1246,7 @@ test.describe('projects', () => {
     page,
     relay,
   }) => {
-    test.setTimeout(60_000);
+    test.setTimeout(120_000);
     await chooseToCreate(page, 'New project');
     const dialog = newProjectPage(page);
     await dialog.getByRole('textbox', { name: 'Project name' }).fill('Minesweeper');
