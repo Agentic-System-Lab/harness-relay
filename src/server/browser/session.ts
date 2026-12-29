@@ -15,7 +15,16 @@ import { isLocalHost, isLoopbackHost, isPrivateAddress } from '../relaySandbox';
 import { BROWSER_TELEMETRY_ARGS, telemetryDisabled } from '../telemetry';
 import { HANDOVER_LIMITS, type HandoverInput, type HandoverMode, type HandoverWindowAt } from '../../shared/types';
 import { CdpConnection } from './cdp';
-import { HANDOVER_UNASKED, Handovers, cardUrl, handoverOutcome, inputCalls, type HandoverTicket, type HandoverWake } from './handover';
+import {
+  HANDOVER_UNASKED,
+  Handovers,
+  cardUrl,
+  handoverOutcome,
+  inputCalls,
+  keyCodeOf,
+  type HandoverTicket,
+  type HandoverWake,
+} from './handover';
 import { BrowserProxy, PROXY_USER, type ProxyRoute } from './proxy';
 
 /*
@@ -151,6 +160,19 @@ export function refusalText(r: Refusal): string {
   return `${r.url} is on a host this conversation's browser has not opened, and nobody can be asked now (a scheduled run, or a conversation that refuses requests)`;
 }
 
+/**
+ * What `BrowserService.back()` must do given whether a previous web history entry exists and its
+ * `navigationVerdict()`. Mirrors `browser_back_action` in `bend/security.bend`:
+ * never uses `Page.navigateToHistoryEntry` (which could restore a page from bfcache) when the
+ * previous host is missing, blocked/moved/mixed, or requires asking the user first.
+ */
+export function browserBackAction(hasPrevWebEntry: boolean, verdict: NavigationVerdict | undefined): 'refuse' | 'ask' | 'history' {
+  if (!hasPrevWebEntry) return 'refuse';
+  if (verdict === 'block' || verdict === 'moved' || verdict === 'mixed') return 'refuse';
+  if (verdict === 'ask') return 'ask';
+  return 'history';
+}
+
 /** The addresses of a host name (none when it has none, or the lookup takes over 5 seconds). */
 async function lookUp(host: string): Promise<string[]> {
   let timer: NodeJS.Timeout | undefined;
@@ -196,6 +218,7 @@ export const SNAPSHOT_MAX = 20_000;
 const SNAPSHOT_SCRIPT = (start: number) => `(() => {
   const MAX = ${SNAPSHOT_MAX};
   const LIMIT = 6000;
+  const MAX_FRAME_DEPTH = 4;
   let ref = ${start} - 1;
   let seen = 0;
   const refs = new Map();
@@ -204,14 +227,16 @@ const SNAPSHOT_SCRIPT = (start: number) => `(() => {
   const clean = (s) => String(s || '').replace(/\\s+/g, ' ').trim();
   const label = (el) => clean(el.getAttribute('aria-label') || el.innerText || el.getAttribute('title') || el.getAttribute('alt') || el.getAttribute('placeholder') || (el.type === 'password' ? '' : el.value)).slice(0, 120);
   const visible = (el) => {
-    const s = getComputedStyle(el);
+    const view = el.ownerDocument && el.ownerDocument.defaultView || window;
+    const s = view.getComputedStyle(el);
     if (s.display === 'none' || s.visibility === 'hidden') return false;
     const r = el.getBoundingClientRect();
-    return r.width > 0 || r.height > 0 || el.children.length > 0;
+    return r.width > 0 || r.height > 0 || el.children.length > 0 || Boolean(el.shadowRoot);
   };
   const BLOCK = new Set(['P', 'DIV', 'LI', 'TR', 'H1', 'H2', 'H3', 'H4', 'H5', 'H6', 'SECTION', 'ARTICLE', 'HEADER', 'FOOTER', 'NAV', 'MAIN', 'BR', 'TABLE', 'UL', 'OL', 'FORM', 'BLOCKQUOTE', 'PRE']);
-  const SKIP = new Set(['SCRIPT', 'STYLE', 'NOSCRIPT', 'TEMPLATE', 'SVG', 'CANVAS', 'IFRAME']);
-  const walk = (node) => {
+  const SKIP = new Set(['SCRIPT', 'STYLE', 'NOSCRIPT', 'TEMPLATE', 'SVG', 'CANVAS']);
+  const INTERACTIVE_ROLES = new Set(['button', 'link', 'checkbox', 'tab', 'menuitem', 'option', 'switch', 'combobox', 'radio', 'treeitem']);
+  const walk = (node, depth) => {
     if (seen++ > LIMIT) return;
     if (node.nodeType === 3) {
       const t = clean(node.textContent);
@@ -222,10 +247,28 @@ const SNAPSHOT_SCRIPT = (start: number) => `(() => {
     const el = node;
     const tag = el.tagName;
     if (SKIP.has(tag) || !visible(el)) return;
+    if (tag === 'IFRAME') {
+      if (depth >= MAX_FRAME_DEPTH) return;
+      try {
+        const doc = el.contentDocument;
+        if (doc && (doc.body || doc.documentElement)) {
+          out.push('\\n');
+          walk(doc.body || doc.documentElement, depth + 1);
+          out.push('\\n');
+        }
+      } catch {
+        /* cross-origin frame */
+      }
+      return;
+    }
     const role = el.getAttribute('role');
     const field = tag === 'TEXTAREA' || tag === 'SELECT' || (tag === 'INPUT' && el.type !== 'hidden');
-    const clickable = (tag === 'A' && el.href) || tag === 'BUTTON' || role === 'button' || role === 'link' || role === 'checkbox' || role === 'tab' || role === 'menuitem';
-    if (field || clickable) {
+    const editable = !field && (
+      (el.isContentEditable && !(el.parentElement && el.parentElement.isContentEditable)) ||
+      (role === 'textbox' || role === 'searchbox')
+    );
+    const clickable = (tag === 'A' && el.href) || tag === 'BUTTON' || tag === 'SUMMARY' || (role && INTERACTIVE_ROLES.has(role));
+    if (field || editable || clickable) {
       const n = ++ref;
       refs.set(n, el);
       if (tag === 'A') {
@@ -234,22 +277,34 @@ const SNAPSHOT_SCRIPT = (start: number) => `(() => {
       } else if (tag === 'SELECT') {
         out.push('[' + n + ': select' + (el.name ? ' ' + el.name : '') + ' = "' + clean(el.selectedOptions[0] && el.selectedOptions[0].text) + '"; options: ' + Array.from(el.options).slice(0, 30).map((o) => clean(o.text)).join(' | ') + ']');
         info.push({ ref: n, kind: 'select', label: label(el), name: String(el.name || '').slice(0, 100) });
+      } else if (editable) {
+        const lbl = clean(el.getAttribute('aria-label') || el.getAttribute('placeholder') || el.getAttribute('title') || '').slice(0, 120);
+        const val = clean(el.innerText || el.textContent || '');
+        const nameAttr = String(el.getAttribute('name') || '').slice(0, 100);
+        out.push('[' + n + ': editable' + (nameAttr ? ' name=' + nameAttr : '') + (lbl ? ' "' + lbl + '"' : '') + (val ? ' value="' + val.slice(0, 200) + '"' : '') + ']');
+        info.push({ ref: n, kind: 'field', label: lbl, name: nameAttr });
+        return;
       } else if (field) {
         const type = tag === 'TEXTAREA' ? 'text area' : 'field ' + (el.type || 'text');
         const value = el.type === 'password' ? (el.value ? ' (filled)' : '') : el.type === 'checkbox' || el.type === 'radio' ? (el.checked ? ' checked' : ' not checked') : el.value ? ' value="' + clean(el.value).slice(0, 200) + '"' : '';
         out.push('[' + n + ': ' + type + (el.name ? ' name=' + el.name : '') + (label(el) && label(el) !== clean(el.value) ? ' "' + label(el) + '"' : '') + value + ']');
         info.push({ ref: n, kind: 'field', label: label(el) === clean(el.value) ? '' : label(el), name: String(el.name || '').slice(0, 100) });
       } else {
-        out.push('[' + n + ': button "' + label(el) + '"]');
+        const ariaChecked = el.getAttribute('aria-checked');
+        const state = ariaChecked === 'true' ? ' checked' : ariaChecked === 'false' ? ' not checked' : '';
+        out.push('[' + n + ': button "' + label(el) + '"' + state + ']');
         info.push({ ref: n, kind: 'button', label: label(el) });
       }
       if (!field && tag !== 'DIV') return;
     }
     if (BLOCK.has(tag)) out.push('\\n');
-    for (const c of el.childNodes) walk(c);
+    if (el.shadowRoot) {
+      for (const c of el.shadowRoot.childNodes) walk(c, depth);
+    }
+    for (const c of el.childNodes) walk(c, depth);
     if (BLOCK.has(tag)) out.push('\\n');
   };
-  walk(document.body || document.documentElement);
+  walk(document.body || document.documentElement, 0);
   let text = out.join(' ').replace(/[ \\t]*\\n[ \\t\\n]*/g, '\\n').replace(/\\n{3,}/g, '\\n\\n').trim();
   const cut = text.length > MAX;
   if (cut) text = text.slice(0, MAX);
@@ -260,27 +315,164 @@ const SNAPSHOT_SCRIPT = (start: number) => `(() => {
 /**
  * Where the element numbered `ref` is (its middle, scrolled into view), or why it cannot be clicked:
  * gone, or covered there by another element (one the page laid over it), which a click would reach instead.
+ * Pierces Shadow DOM and translates same-origin iframe coordinates to the top viewport.
  */
 const BOX_SCRIPT = (ref: number) => `(() => {
   const el = globalThis.__relayRefs && globalThis.__relayRefs.get(${ref});
   if (!el || !el.isConnected) return { missing: true };
+  const deepHit = (doc, x, y) => {
+    let hit = doc.elementFromPoint(x, y);
+    while (hit && hit.shadowRoot) {
+      const inner = hit.shadowRoot.elementFromPoint(x, y);
+      if (!inner || inner === hit) break;
+      hit = inner;
+    }
+    return hit;
+  };
+  const containsDeep = (ancestor, node) => {
+    let cur = node;
+    while (cur) {
+      if (cur === ancestor) return true;
+      if (cur.parentNode) cur = cur.parentNode;
+      else if (cur.host) cur = cur.host;
+      else break;
+    }
+    return false;
+  };
   el.scrollIntoView({ block: 'center', inline: 'center' });
   const r = el.getBoundingClientRect();
-  const x = r.left + r.width / 2;
-  const y = r.top + r.height / 2;
-  const hit = document.elementFromPoint(x, y);
-  return { x, y, w: r.width, h: r.height, covered: !hit || !(hit === el || el.contains(hit)) };
+  let x = r.left + r.width / 2;
+  let y = r.top + r.height / 2;
+  const hit = deepHit(el.ownerDocument, x, y);
+  let covered = !hit || !containsDeep(el, hit);
+  let win = el.ownerDocument.defaultView;
+  while (win && win !== window) {
+    const fe = win.frameElement;
+    if (!fe) break;
+    fe.scrollIntoView({ block: 'center', inline: 'center' });
+    const fr = fe.getBoundingClientRect();
+    x += fr.left;
+    y += fr.top;
+    const pHit = deepHit(fe.ownerDocument, x, y);
+    if (!pHit || !containsDeep(fe, pHit)) covered = true;
+    win = fe.ownerDocument.defaultView;
+  }
+  return { x, y, w: r.width, h: r.height, covered };
 })()`;
 
-/** Focus the field numbered `ref` and empty it, or say it is missing. */
+/**
+ * Focus the field numbered `ref` and clear it (using native value setters for controlled inputs, or
+ * selecting all contents for contenteditable so the browser clears it cleanly), or say why not.
+ */
 const FOCUS_SCRIPT = (ref: number) => `(() => {
   const el = globalThis.__relayRefs && globalThis.__relayRefs.get(${ref});
   if (!el || !el.isConnected) return 'missing';
+  if (el.tagName === 'SELECT') return 'select';
+  const doc = el.ownerDocument;
+  const win = doc.defaultView || window;
+  el.scrollIntoView({ block: 'center' });
+  if (win !== window && win.focus) win.focus();
+  el.focus();
+  const deepActive = (d) => {
+    let a = d.activeElement;
+    while (a) {
+      if (a.shadowRoot && a.shadowRoot.activeElement) a = a.shadowRoot.activeElement;
+      else if (a.tagName === 'IFRAME' && a.contentDocument && a.contentDocument.activeElement) a = a.contentDocument.activeElement;
+      else break;
+    }
+    return a;
+  };
+  const active = deepActive(document);
+  const focused = active === el || doc.activeElement === el || (el.isContentEditable && active && el.contains(active));
+  if (!focused) return 'not focusable';
+  if (el.isContentEditable) {
+    const range = doc.createRange();
+    range.selectNodeContents(el);
+    const sel = win.getSelection();
+    if (sel) {
+      sel.removeAllRanges();
+      sel.addRange(range);
+    }
+    return el.textContent ? 'editable-clear' : 'ok';
+  }
+  if ('value' in el && el.type !== 'checkbox' && el.type !== 'radio') {
+    const proto = el.tagName === 'TEXTAREA' ? win.HTMLTextAreaElement.prototype : win.HTMLInputElement.prototype;
+    const desc = proto && Object.getOwnPropertyDescriptor(proto, 'value');
+    if (desc && desc.set) desc.set.call(el, '');
+    else el.value = '';
+    el.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
+  }
+  return 'ok';
+})()`;
+
+/** Select an option in a `<select>` element numbered `ref` by text or value, dispatching input and change events. */
+const SELECT_SCRIPT = (ref: number, option: string) => `(() => {
+  const el = globalThis.__relayRefs && globalThis.__relayRefs.get(${ref});
+  if (!el || !el.isConnected) return { error: 'missing' };
+  if (el.tagName !== 'SELECT') return { error: 'not-select' };
+  const clean = (s) => String(s || '').replace(/\\s+/g, ' ').trim();
+  const rawWant = ${JSON.stringify(option)};
+  const want = clean(rawWant);
+  const wantLower = want.toLowerCase();
+  const opts = Array.from(el.options).filter((o) => !o.disabled);
+  const pick =
+    opts.find((o) => clean(o.text) === want) ||
+    opts.find((o) => o.value === rawWant) ||
+    opts.find((o) => clean(o.text).toLowerCase() === wantLower);
+  if (!pick) {
+    return {
+      error: 'no-option',
+      available: opts.slice(0, 30).map((o) => clean(o.text)).join(' | '),
+    };
+  }
+  const win = el.ownerDocument.defaultView || window;
   el.scrollIntoView({ block: 'center' });
   el.focus();
-  if ('value' in el && el.type !== 'checkbox' && el.type !== 'radio') { el.value = ''; el.dispatchEvent(new Event('input', { bubbles: true })); }
-  return document.activeElement === el ? 'ok' : 'not focusable';
+  const desc = win.HTMLSelectElement && Object.getOwnPropertyDescriptor(win.HTMLSelectElement.prototype, 'value');
+  if (desc && desc.set) desc.set.call(el, pick.value);
+  else el.value = pick.value;
+  el.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
+  el.dispatchEvent(new Event('change', { bubbles: true, composed: true }));
+  return { ok: true, selected: clean(pick.text) };
 })()`;
+
+/** Scroll the main page up, down, to top, or to bottom in an isolated world. */
+const SCROLL_SCRIPT = (direction: 'down' | 'up' | 'top' | 'bottom', amount: number) => `(() => {
+  const el = document.scrollingElement || document.documentElement || document.body;
+  const maxY = Math.max(0, (el ? el.scrollHeight : 0) - window.innerHeight);
+  const dir = ${JSON.stringify(direction)};
+  const amt = ${amount};
+  if (dir === 'top') window.scrollTo(0, 0);
+  else if (dir === 'bottom') window.scrollTo(0, maxY);
+  else if (dir === 'up') window.scrollBy(0, -amt);
+  else window.scrollBy(0, amt);
+  return { y: Math.round(window.scrollY), maxY: Math.round(maxY) };
+})()`;
+
+/** Safe navigation and UI keys accepted by `browser_press_key`. */
+export const BROWSER_PRESS_KEYS = [
+  'Enter',
+  'Escape',
+  'Tab',
+  'Backspace',
+  'Delete',
+  'Space',
+  'ArrowUp',
+  'ArrowDown',
+  'ArrowLeft',
+  'ArrowRight',
+  'PageUp',
+  'PageDown',
+  'Home',
+  'End',
+] as const;
+
+export type BrowserPressKey = (typeof BROWSER_PRESS_KEYS)[number];
+
+export const BROWSER_KEY_MODIFIERS = ['Alt', 'Control', 'Meta', 'Shift'] as const;
+export type BrowserKeyModifier = (typeof BROWSER_KEY_MODIFIERS)[number];
+
+const MODIFIER_BITS: Record<BrowserKeyModifier, number> = { Alt: 1, Control: 2, Meta: 4, Shift: 8 };
 
 export interface BrowserServiceOptions {
   /** The data folder: each conversation's profile is `browser/<conversation>` there. */
@@ -1493,13 +1685,60 @@ export class BrowserService {
     });
   }
 
+  async scroll(ctx: GatewayContext, direction: 'down' | 'up' | 'top' | 'bottom', amount = 600): Promise<PageSnapshot> {
+    return this.with(ctx, async (s) => {
+      const { executionContextId } = await s.send<{ executionContextId: number }>('Page.createIsolatedWorld', {
+        frameId: s.mainFrame,
+        worldName: 'harness-relay',
+      });
+      await s.evaluateIn(executionContextId, SCROLL_SCRIPT(direction, amount));
+      await new Promise((r) => setTimeout(r, 250));
+      return this.withNotes(s, await this.read(s));
+    });
+  }
+
+  async back(ctx: GatewayContext): Promise<PageSnapshot> {
+    return this.with(ctx, async (s) => {
+      const h = await s
+        .send<{ currentIndex: number; entries: { id: number; url: string }[] }>('Page.getNavigationHistory')
+        .catch(() => undefined);
+      const prev = h && h.currentIndex > 0 ? h.entries[h.currentIndex - 1] : undefined;
+      const rules = prev && prev.url !== 'about:blank' ? await this.rules(s, prev.url) : undefined;
+      const verdict = prev && rules ? navigationVerdict(prev.url, rules) : undefined;
+      const action = browserBackAction(Boolean(prev && prev.url !== 'about:blank'), verdict);
+      if (action === 'refuse') {
+        if (!prev || prev.url === 'about:blank') throw new Error("There is no earlier page in this tab's history");
+        throw new Error(refusalText({ url: prev.url, why: verdict === 'moved' || verdict === 'mixed' ? verdict : 'blocked' }));
+      }
+      if (action === 'ask') {
+        await this.goTo(s, ctx, prev!.url);
+        return this.withNotes(s, await this.read(s));
+      }
+      const loaded = Promise.race([
+        s.cdp.waitFor('Page.loadEventFired', 15_000, s.sessionId),
+        s.cdp.waitFor('Page.frameStoppedLoading', 15_000, s.sessionId),
+      ]);
+      await untilAnswered(s, ctx.signal, this.answerMs, prev!.url, s.send('Page.navigateToHistoryEntry', { entryId: prev!.id }));
+      await loaded;
+      await new Promise((r) => setTimeout(r, 300));
+      await this.backFromRefused(s);
+      return this.withNotes(s, await this.read(s));
+    });
+  }
+
   async type(ctx: GatewayContext, ref: number, text: string, submit: boolean): Promise<PageSnapshot> {
     return this.with(ctx, async (s) => {
       if (!s.refs.has(ref)) throw new Error(`There is no element ${ref} in the latest snapshot: take a new snapshot`);
       const focused = await s.inRefsWorld<string>(FOCUS_SCRIPT(ref));
       if (focused === 'missing') throw new Error(`There is no element ${ref} on the page now: take a new snapshot`);
-      if (focused !== 'ok') throw new Error(`Element ${ref} cannot be typed into`);
-      await s.send('Input.insertText', { text });
+      if (focused === 'select') throw new Error(`Element ${ref} is a <select> dropdown: use browser_select instead`);
+      if (focused !== 'ok' && focused !== 'editable-clear') throw new Error(`Element ${ref} cannot be typed into`);
+      if (focused === 'editable-clear') {
+        const bs = { key: 'Backspace', code: 'Backspace', windowsVirtualKeyCode: 8, nativeVirtualKeyCode: 8 };
+        await s.send('Input.dispatchKeyEvent', { type: 'rawKeyDown', ...bs });
+        await s.send('Input.dispatchKeyEvent', { type: 'keyUp', ...bs });
+      }
+      if (text.length) await s.send('Input.insertText', { text });
       if (submit) {
         const key = { key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, nativeVirtualKeyCode: 13 };
         await this.afterInput(s, 2000, ctx.signal, async () => {
@@ -1508,6 +1747,52 @@ export class BrowserService {
         });
       }
       await new Promise((r) => setTimeout(r, 200));
+      await this.backFromRefused(s);
+      return this.withNotes(s, await this.read(s));
+    });
+  }
+
+  async select(ctx: GatewayContext, ref: number, option: string): Promise<PageSnapshot> {
+    return this.with(ctx, async (s) => {
+      if (!s.refs.has(ref)) throw new Error(`There is no element ${ref} in the latest snapshot: take a new snapshot`);
+      let result: { ok?: boolean; error?: string; available?: string } | undefined;
+      const navigated = await this.afterInput(s, 1500, ctx.signal, async () => {
+        result = await s.inRefsWorld<{ ok?: boolean; error?: string; available?: string }>(SELECT_SCRIPT(ref, option));
+      });
+      if (result?.error === 'missing') throw new Error(`There is no element ${ref} on the page now: take a new snapshot`);
+      if (result?.error === 'not-select') throw new Error(`Element ${ref} is not a <select> dropdown`);
+      if (result?.error === 'no-option') {
+        throw new Error(`No option matching "${option}" in element ${ref}${result.available ? ` (available: ${result.available})` : ''}`);
+      }
+      if (!navigated) await new Promise((r) => setTimeout(r, 250));
+      await this.backFromRefused(s);
+      return this.withNotes(s, await this.read(s));
+    });
+  }
+
+  async pressKey(ctx: GatewayContext, key: BrowserPressKey, modifiers: readonly BrowserKeyModifier[] = []): Promise<PageSnapshot> {
+    return this.with(ctx, async (s) => {
+      const domKey = key === 'Space' ? ' ' : key;
+      const code = keyCodeOf(domKey);
+      let modMask = 0;
+      for (const m of modifiers) modMask |= MODIFIER_BITS[m];
+      const text = domKey === 'Enter' ? '\r' : domKey === ' ' ? ' ' : undefined;
+      const base = {
+        key: domKey,
+        code: key,
+        windowsVirtualKeyCode: code,
+        nativeVirtualKeyCode: code,
+        ...(modMask ? { modifiers: modMask } : {}),
+      };
+      const navigated = await this.afterInput(s, 1500, ctx.signal, async () => {
+        await s.send('Input.dispatchKeyEvent', {
+          type: text ? 'keyDown' : 'rawKeyDown',
+          ...base,
+          ...(text ? { text, unmodifiedText: text } : {}),
+        });
+        await s.send('Input.dispatchKeyEvent', { type: 'keyUp', ...base });
+      });
+      if (!navigated) await new Promise((r) => setTimeout(r, 250));
       await this.backFromRefused(s);
       return this.withNotes(s, await this.read(s));
     });

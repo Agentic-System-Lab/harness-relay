@@ -110,7 +110,7 @@ In the tables below, the CLI column says which CLIs a test runs with: **each** m
 | [Notifications and sound](#notifications-and-sound) | [`notifications.spec.ts`](specs/notifications.spec.ts) | 10 | [User guide → Notifications and sound](../docs/user-guide.md#notifications-and-sound), [Notification inbox](../docs/user-guide.md#notification-inbox), [Architecture → Notifications](../docs/architecture.md#notifications) |
 | [Limits the environment sets](#limits-the-environment-sets) | [`limits.spec.ts`](specs/limits.spec.ts) | 6 | [Developer guide → Environment variables](../docs/developer-guide.md#environment-variables) |
 | [Languages](#languages) | [`i18n.spec.ts`](specs/i18n.spec.ts) | 7 | [Architecture → Languages](../docs/architecture.md#languages) |
-| [On a phone](#on-a-phone) | [`mobile.spec.ts`](specs/mobile.spec.ts) | 58 | [Use it from your phone](../docs/remote-access.md) |
+| [On a phone](#on-a-phone) | [`mobile.spec.ts`](specs/mobile.spec.ts) | 59 | [Use it from your phone](../docs/remote-access.md) |
 
 ## Documentation contents
 
@@ -1304,6 +1304,7 @@ The tool library's **Open member settings** leads to Settings' **Members**, with
 | Touch users can pin projects and groups and reorder pinned items, projects, groups, and chats via ⋯ menu with 44px targets and zero overflow | — | On a Pixel 7 touch viewport (and 320×568 narrow phone), pins a project from its board header (verifying ≥ 44×44px `.task-pin`), pins a group and chat from the sidebar `⋯` menu, reorders mixed pinned items, projects, groups, and standalone chats via `⋯ → Move up / Move down` (verifying ≥ 44px menu item heights), persists across reload, and enforces zero horizontal overflow. |
 | Guides the user through the 2-step computer Tailscale setup button across desktop, tablet, and phone viewports | — | On `#/settings/home-screen`, checks the numbered 2-step computer Tailscale checklist (Step 1 connected, Step 2 **Not set up** with explicit **Set up Tailscale on this computer** button), clicks it to configure persistent sharing and verifies the configured state, restart-persistence confirmation, and generated QR code across 1280px, 768px (touch ≥ 44px targets), 390px, and 320px viewports in both EN/light and zh-TW/dark with zero horizontal overflow. |
 | Automatically restores a Home Screen web app session without prompting for a new code | — | Opens a Pixel 7 phone context with empty `localStorage` (simulating iOS/macOS Home Screen launch after Safari copied cookies without `localStorage`), advertises `restore: true` from `GET /api/auth`, verifies the client automatically calls `POST /api/auth/restore`, stores `relay:key`, and opens the signed-in app without showing the sign-in code screen. |
+| Configures Advanced: Connect my local browser (auto & loopback CDP) cleanly across desktop, tablet, and phone viewports | — | Under `#/settings/tools` → **Browser** → **Advanced: Connect my local browser**, verifies default-off state, security notice, Safari/Firefox note, toggling opt-in on, switching between Chrome 144+ (`auto`) and other Chromium browsers (`cdp`), rejecting remote non-loopback CDP URLs inline, saving a loopback CDP URL with persistence across reload, ≥ 44px touch targets on tablet/phone, and zero horizontal overflow across 1280px, 768px, 390px, and 320px in EN/zh-TW and light/dark themes. |
 
 ## Each CLI at a glance
 

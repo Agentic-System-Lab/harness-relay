@@ -374,19 +374,145 @@ describe('ToolLibrary', () => {
 
   it('keeps the browser set in Settings, shows it beside RELAY_BROWSER and the one in use, and forgets it when emptied', () => {
     const lib = new ToolLibrary(db);
-    expect(lib.view().browser).toEqual({});
+    const defaultLocal = {
+      enabled: false,
+      mode: 'auto' as const,
+      desktopAvailable: false,
+      npxAvailable: false,
+      chromeAvailable: false,
+    };
+    expect(lib.view().browser).toEqual({ localChrome: defaultLocal });
     expect(lib.browserPath()).toBeUndefined();
     lib.browserStatus = () => ({ env: '/opt/env-chrome', using: '/opt/my-chrome' });
     lib.update({ browser: '/opt/my-chrome' });
     expect(lib.browserPath()).toBe('/opt/my-chrome');
-    expect(lib.view().browser).toEqual({ path: '/opt/my-chrome', env: '/opt/env-chrome', using: '/opt/my-chrome' });
+    expect(lib.view().browser).toEqual({
+      path: '/opt/my-chrome',
+      env: '/opt/env-chrome',
+      using: '/opt/my-chrome',
+      localChrome: defaultLocal,
+    });
     expect(new ToolLibrary(db).browserPath()).toBe('/opt/my-chrome');
     // Other changes keep it; an empty one forgets it.
     lib.update({ memory: { all: 'notes' } });
     expect(new ToolLibrary(db).browserPath()).toBe('/opt/my-chrome');
     lib.update({ browser: '' });
     expect(new ToolLibrary(db).browserPath()).toBeUndefined();
-    expect(new ToolLibrary(db).view().browser).toEqual({});
+    expect(new ToolLibrary(db).view().browser).toEqual({ localChrome: defaultLocal });
+  });
+
+  it('persists opt-in local browser mode (auto + loopback CDP), refuses remote or Relay-port URLs, and gates localChromeForTurn()', () => {
+    const lib = new ToolLibrary(db);
+    lib.localChromeProbe = () => ({ desktopAvailable: true, npxAvailable: true, chromeAvailable: true });
+    lib.localChromeNpx = () => '/usr/bin/npx';
+    lib.localChromeRelayPorts = () => [8787, 8789];
+
+    // Off by default.
+    expect(
+      lib.localChromeForTurn({
+        provider: 'claude',
+        hasBrowserAccess: true,
+        unattended: false,
+        permission: 'edit',
+        existingMcpNames: [],
+      }),
+    ).toBeUndefined();
+
+    // Auto mode (Chrome 144+) attaches --autoConnect on interactive desktop turns, never unattended, never Copilot, and requires Full access for sandboxed CLIs.
+    lib.update({ localChrome: true, localChromeMode: 'auto' });
+    const autoSpec = lib.localChromeForTurn({
+      provider: 'claude',
+      hasBrowserAccess: true,
+      unattended: false,
+      permission: 'edit',
+      existingMcpNames: [],
+    });
+    expect(autoSpec?.command).toBe('/usr/bin/npx');
+    expect(autoSpec?.args).toEqual(['-y', 'chrome-devtools-mcp@latest', '--autoConnect', '--no-usage-statistics', '--no-performance-crux']);
+    expect(
+      lib.localChromeForTurn({
+        provider: 'claude',
+        hasBrowserAccess: true,
+        unattended: true,
+        permission: 'full',
+        existingMcpNames: [],
+      }),
+    ).toBeUndefined();
+    expect(
+      lib.localChromeForTurn({
+        provider: 'copilot',
+        hasBrowserAccess: true,
+        unattended: false,
+        permission: 'full',
+        existingMcpNames: [],
+      }),
+    ).toBeUndefined();
+    expect(
+      lib.localChromeForTurn({
+        provider: 'grok',
+        hasBrowserAccess: true,
+        unattended: false,
+        permission: 'edit',
+        existingMcpNames: [],
+      }),
+    ).toBeUndefined();
+    expect(
+      lib.localChromeForTurn({
+        provider: 'grok',
+        hasBrowserAccess: true,
+        unattended: false,
+        permission: 'full',
+        existingMcpNames: [],
+      })?.name,
+    ).toBe('local_chrome');
+
+    // CDP mode (Edge, Brave, Arc, Vivaldi, Chromium) rejects remote hosts, https, credentials, paths, and Harness Relay ports without mutating state.
+    for (const bad of [
+      'http://192.168.1.5:9222',
+      'https://127.0.0.1:9222',
+      'http://user:pass@127.0.0.1:9222',
+      'http://127.0.0.1:9222/json',
+      'http://127.0.0.1:8787',
+    ]) {
+      expect(() => lib.update({ localChromeMode: 'cdp', localChromeCdpUrl: bad })).toThrow();
+      expect(lib.localChromeMode()).toBe('auto');
+    }
+
+    // Valid loopback CDP URL persists across reload and passes --browserUrl to chrome-devtools-mcp.
+    lib.update({ localChromeMode: 'cdp', localChromeCdpUrl: 'http://localhost:9333/' });
+    expect(lib.view().browser.localChrome?.mode).toBe('cdp');
+    expect(lib.view().browser.localChrome?.cdpUrl).toBe('http://localhost:9333');
+    const reloaded = new ToolLibrary(db);
+    reloaded.localChromeProbe = () => ({ desktopAvailable: true, npxAvailable: true, chromeAvailable: true });
+    reloaded.localChromeNpx = () => '/usr/bin/npx';
+    reloaded.localChromeRelayPorts = () => [8787];
+    const cdpSpec = reloaded.localChromeForTurn({
+      provider: 'codex',
+      hasBrowserAccess: true,
+      unattended: false,
+      permission: 'edit',
+      existingMcpNames: [],
+    });
+    expect(cdpSpec?.args).toEqual([
+      '-y',
+      'chrome-devtools-mcp@latest',
+      '--browserUrl',
+      'http://localhost:9333',
+      '--no-usage-statistics',
+      '--no-performance-crux',
+    ]);
+
+    // If Relay later binds the saved CDP port, localChromeForTurn() fails closed.
+    reloaded.localChromeRelayPorts = () => [9333];
+    expect(
+      reloaded.localChromeForTurn({
+        provider: 'codex',
+        hasBrowserAccess: true,
+        unattended: false,
+        permission: 'full',
+        existingMcpNames: [],
+      }),
+    ).toBeUndefined();
   });
 
   it('checks new skill paths only, and marks skills it cannot use', () => {
@@ -531,5 +657,125 @@ describe('ToolLibrary', () => {
     expect(cleanTools.skills).toEqual([]);
     expect(cleanTools.relayGroups).toEqual([]);
     expect(cleanTools.memory).toBe('Global rule.');
+  });
+
+  it('keeps opt-in local Chrome disabled by default, persists toggles, and enforces interactive desktop & CLI rules', () => {
+    const lib = new ToolLibrary(db);
+    // Default off, probe defaults fail-closed.
+    expect(lib.localChromeEnabled()).toBe(false);
+    expect(lib.view().browser.localChrome).toEqual({
+      enabled: false,
+      mode: 'auto',
+      desktopAvailable: false,
+      npxAvailable: false,
+      chromeAvailable: false,
+    });
+
+    // Enable and reload from SQLite to confirm persistence.
+    const updated = lib.update({ localChrome: true });
+    expect(updated.browser.localChrome?.enabled).toBe(true);
+    const reloaded = new ToolLibrary(db);
+    expect(reloaded.localChromeEnabled()).toBe(true);
+
+    reloaded.localChromeProbe = () => ({ desktopAvailable: true, npxAvailable: true, chromeAvailable: true });
+    reloaded.localChromeNpx = () => '/usr/bin/npx';
+
+    // Interactive desktop turn with Browser access on Claude Code attaches local_chrome with telemetry disabled.
+    const spec = reloaded.localChromeForTurn({
+      provider: 'claude',
+      hasBrowserAccess: true,
+      unattended: false,
+      permission: 'edit',
+      existingMcpNames: [],
+    });
+    expect(spec).toEqual({
+      name: 'local_chrome',
+      transport: 'stdio',
+      command: '/usr/bin/npx',
+      args: ['-y', 'chrome-devtools-mcp@latest', '--autoConnect', '--no-usage-statistics', '--no-performance-crux'],
+      url: '',
+      env: {},
+      headers: {},
+    });
+
+    // Never attached on unattended / scheduled runs.
+    expect(
+      reloaded.localChromeForTurn({
+        provider: 'claude',
+        hasBrowserAccess: true,
+        unattended: true,
+        permission: 'full',
+        existingMcpNames: [],
+      }),
+    ).toBeUndefined();
+
+    // Never attached when Browser tool group is not granted on the turn.
+    expect(
+      reloaded.localChromeForTurn({
+        provider: 'claude',
+        hasBrowserAccess: false,
+        unattended: false,
+        permission: 'full',
+        existingMcpNames: [],
+      }),
+    ).toBeUndefined();
+
+    // Copilot ACP does not accept stdio MCP servers.
+    expect(
+      reloaded.localChromeForTurn({
+        provider: 'copilot',
+        hasBrowserAccess: true,
+        unattended: false,
+        permission: 'full',
+        existingMcpNames: [],
+      }),
+    ).toBeUndefined();
+
+    // Sandboxed stdio MCP CLIs (e.g. grok) require Full Access.
+    expect(
+      reloaded.localChromeForTurn({
+        provider: 'grok',
+        hasBrowserAccess: true,
+        unattended: false,
+        permission: 'edit',
+        existingMcpNames: [],
+      }),
+    ).toBeUndefined();
+    expect(
+      reloaded.localChromeForTurn({
+        provider: 'grok',
+        hasBrowserAccess: true,
+        unattended: false,
+        permission: 'full',
+        existingMcpNames: [],
+      })?.name,
+    ).toBe('local_chrome');
+
+    // Never collides with a user-configured MCP server already named local_chrome.
+    expect(
+      reloaded.localChromeForTurn({
+        provider: 'claude',
+        hasBrowserAccess: true,
+        unattended: false,
+        permission: 'full',
+        existingMcpNames: ['local_chrome'],
+      }),
+    ).toBeUndefined();
+
+    // Headless server or missing npx refuses attachment.
+    reloaded.localChromeProbe = () => ({ desktopAvailable: false, npxAvailable: true, chromeAvailable: true });
+    expect(
+      reloaded.localChromeForTurn({
+        provider: 'claude',
+        hasBrowserAccess: true,
+        unattended: false,
+        permission: 'full',
+        existingMcpNames: [],
+      }),
+    ).toBeUndefined();
+
+    // Turning it off disables immediately and persists.
+    expect(reloaded.update({ localChrome: false }).browser.localChrome?.enabled).toBe(false);
+    expect(new ToolLibrary(db).localChromeEnabled()).toBe(false);
   });
 });

@@ -3,6 +3,7 @@ import '../toolLibrary.css';
 import {
   type CheckList,
   type CustomAcpHarnessView,
+  type LocalBrowserMode,
   type OAuthView,
   type ConnectorsView,
   PROVIDERS,
@@ -17,6 +18,7 @@ import {
   type SkillCandidate,
   type ToolLibraryView,
 } from '../../shared/types';
+import { DEFAULT_LOCAL_CDP_URL } from '../../shared/apps';
 import { api } from '../api';
 import { checkProblems, hooksFromRows, sameChecks } from '../checks';
 import { useT } from '../i18n';
@@ -226,7 +228,7 @@ export function ToolsCard({
                   change={(call) => change(call, setAppError)}
                 />
               )}
-              browserSettings={<BrowserPath lib={lib} change={(call) => change(call, setAppError)} />}
+              browserSettings={<BrowserPath lib={lib} change={(call, report = setAppError) => change(call, report)} />}
               change={(call, report = setAppError) => change(call, report)}
               refreshAccounts={refreshAccounts}
             />
@@ -276,7 +278,7 @@ export function ToolsCard({
   );
 }
 
-type Change = (call: () => Promise<ToolLibraryView>) => Promise<boolean>;
+type Change = (call: () => Promise<ToolLibraryView>, report?: (error: string) => void) => Promise<boolean>;
 
 /**
  * A row of a folded list (the tool library's parts, and what the lead member does by itself in its card): its
@@ -459,7 +461,8 @@ function McpAppAccess({
 
 /**
  * Which browser the browser tools start: a path of the user's (`browser` in the library), else
- * RELAY_BROWSER's, else the first found; and the one in use now, or none found.
+ * RELAY_BROWSER's, else the first found; and the one in use now, or none found. Plus an opt-in
+ * Advanced section to connect the user's running local Chrome (Chrome 144+ remote debugging MCP).
  */
 function BrowserPath({ lib, change }: { lib: ToolLibraryView; change: Change }) {
   const t = useT();
@@ -475,38 +478,239 @@ function BrowserPath({ lib, change }: { lib: ToolLibraryView; change: Change }) 
   };
   const dirty = path.trim() !== saved;
   return (
-    <details className="sub browser-path" open={Boolean(saved) || !lib.browser.using || installed}>
+    <>
+      <details className="sub browser-path" open={Boolean(saved) || !lib.browser.using || installed}>
+        <summary>
+          {t.tools.relay.browserPath}
+          {saved && ` (${saved})`}
+        </summary>
+        <div className="sub-body">
+          <p className="muted small">{t.tools.relay.browserPathHint(lib.browser.env ?? '')}</p>
+          <div className="input-row">
+            <input
+              value={path}
+              placeholder={lib.browser.using ?? ''}
+              aria-label={t.tools.relay.browserPath}
+              onChange={(e) => setPath(e.target.value)}
+              onKeyDown={(e) => e.key === 'Enter' && !busy && dirty && void save()}
+              spellCheck={false}
+            />
+            <button className="ghost" onClick={() => void save()} disabled={busy || !dirty}>
+              {t.common.save}
+            </button>
+          </div>
+          <p role={installed ? 'status' : undefined} className={`small ${lib.browser.using ? 'muted' : 'warn-text'}`}>
+            {lib.browser.using ? t.tools.relay.browserUsing(lib.browser.using) : t.tools.relay.browserNone}
+          </p>
+          {!lib.browser.using && (
+            <AppDependencyInstall
+              name="browser"
+              onReady={async () => {
+                setInstalled(true);
+                await change(api.tools);
+              }}
+            />
+          )}
+        </div>
+      </details>
+      <LocalChromeSettings lib={lib} change={change} />
+    </>
+  );
+}
+
+const CHROME_DEBUG_URL = 'chrome://inspect/#remote-debugging';
+const CDP_LAUNCH_FLAG = '--remote-debugging-port=9222';
+
+/**
+ * Opt-in advanced toggle to also connect the user's running local Chromium browser via
+ * `chrome-devtools-mcp` (`--autoConnect` for Chrome 144+ or loopback `--browserUrl` for Edge,
+ * Brave, Arc, Vivaldi, Chromium, or custom Chrome profiles) on interactive desktop chats
+ * (never on unattended automations).
+ */
+function LocalChromeSettings({ lib, change }: { lib: ToolLibraryView; change: Change }) {
+  const t = useT();
+  const modeGroupName = useId();
+  const lc = lib.browser.localChrome ?? {
+    enabled: false,
+    mode: 'auto' as LocalBrowserMode,
+    desktopAvailable: false,
+    npxAvailable: false,
+    chromeAvailable: Boolean(lib.browser.using),
+  };
+  const mode: LocalBrowserMode = lc.mode === 'cdp' ? 'cdp' : 'auto';
+  const savedCdpUrl = lc.cdpUrl ?? DEFAULT_LOCAL_CDP_URL;
+  const [busy, setBusy] = useState(false);
+  const [copiedKey, setCopiedKey] = useState<'chrome' | 'flag' | null>(null);
+  const [cdpDraft, setCdpDraft] = useState(savedCdpUrl);
+  const [cdpError, setCdpError] = useState('');
+  const [cdpSaved, setCdpSaved] = useState(false);
+  const copyTimer = useRef<number | undefined>(undefined);
+  const savedTimer = useRef<number | undefined>(undefined);
+  useEffect(() => {
+    setCdpDraft(savedCdpUrl);
+  }, [savedCdpUrl]);
+  useEffect(
+    () => () => {
+      window.clearTimeout(copyTimer.current);
+      window.clearTimeout(savedTimer.current);
+    },
+    [],
+  );
+  const toggle = async (next: boolean) => {
+    setBusy(true);
+    await change(() => api.updateTools({ localChrome: next }), setCdpError);
+    setBusy(false);
+  };
+  const switchMode = async (nextMode: LocalBrowserMode) => {
+    if (nextMode === mode) return;
+    setBusy(true);
+    setCdpError('');
+    await change(() => api.updateTools({ localChromeMode: nextMode }), setCdpError);
+    setBusy(false);
+  };
+  const saveCdpUrl = async () => {
+    setBusy(true);
+    setCdpSaved(false);
+    const trimmed = cdpDraft.trim();
+    const ok = await change(() => api.updateTools({ localChromeMode: 'cdp', localChromeCdpUrl: trimmed }), setCdpError);
+    setBusy(false);
+    if (ok) {
+      setCdpSaved(true);
+      window.clearTimeout(savedTimer.current);
+      savedTimer.current = window.setTimeout(() => setCdpSaved(false), 1800);
+    }
+  };
+  const copyText = async (key: 'chrome' | 'flag', text: string) => {
+    try {
+      await navigator.clipboard?.writeText(text);
+      setCopiedKey(key);
+      window.clearTimeout(copyTimer.current);
+      copyTimer.current = window.setTimeout(() => setCopiedKey(null), 1800);
+    } catch {
+      /* clipboard unavailable */
+    }
+  };
+  const s = t.tools.relay.localChrome;
+  const cdpDirty = cdpDraft.trim() !== savedCdpUrl;
+  return (
+    <details className="sub browser-local-chrome" open={lc.enabled}>
       <summary>
-        {t.tools.relay.browserPath}
-        {saved && ` (${saved})`}
+        {s.title}
+        {lc.enabled ? ` · ${s.enabledBadge}` : ''}
       </summary>
       <div className="sub-body">
-        <p className="muted small">{t.tools.relay.browserPathHint(lib.browser.env ?? '')}</p>
-        <div className="input-row">
-          <input
-            value={path}
-            placeholder={lib.browser.using ?? ''}
-            aria-label={t.tools.relay.browserPath}
-            onChange={(e) => setPath(e.target.value)}
-            onKeyDown={(e) => e.key === 'Enter' && !busy && dirty && void save()}
-            spellCheck={false}
-          />
-          <button className="ghost" onClick={() => void save()} disabled={busy || !dirty}>
-            {t.common.save}
-          </button>
-        </div>
-        <p role={installed ? 'status' : undefined} className={`small ${lib.browser.using ? 'muted' : 'warn-text'}`}>
-          {lib.browser.using ? t.tools.relay.browserUsing(lib.browser.using) : t.tools.relay.browserNone}
+        <p className="muted small">{s.intro}</p>
+        <p className="small local-chrome-warn" role="note">
+          {s.warning}
         </p>
-        {!lib.browser.using && (
-          <AppDependencyInstall
-            name="browser"
-            onReady={async () => {
-              setInstalled(true);
-              await change(api.tools);
-            }}
-          />
+        <label className="check-row local-chrome-toggle">
+          <input type="checkbox" checked={lc.enabled} disabled={busy} onChange={(e) => void toggle(e.target.checked)} />
+          <span>{s.toggleLabel}</span>
+        </label>
+        <ul className="local-chrome-checks small">
+          <li className={lc.desktopAvailable ? 'muted' : 'warn-text'}>{lc.desktopAvailable ? s.checkDesktopOk : s.checkDesktopMissing}</li>
+          <li className={lc.npxAvailable ? 'muted' : 'warn-text'}>{lc.npxAvailable ? s.checkNpxOk : s.checkNpxMissing}</li>
+          <li className={lc.chromeAvailable ? 'muted' : 'warn-text'}>{lc.chromeAvailable ? s.checkChromeOk : s.checkChromeMissing}</li>
+        </ul>
+        <fieldset className="local-chrome-modes">
+          <legend className="small muted">{s.modeLegend}</legend>
+          <label className={`check-row local-chrome-mode-opt${mode === 'auto' ? ' is-selected' : ''}`}>
+            <input
+              type="radio"
+              name={modeGroupName}
+              value="auto"
+              checked={mode === 'auto'}
+              disabled={busy}
+              onChange={() => void switchMode('auto')}
+            />
+            <span className="local-chrome-mode-text">
+              <span className="local-chrome-mode-title">{s.modeAutoTitle}</span>
+              <span className="small muted">{s.modeAutoHint}</span>
+            </span>
+          </label>
+          <label className={`check-row local-chrome-mode-opt${mode === 'cdp' ? ' is-selected' : ''}`}>
+            <input
+              type="radio"
+              name={modeGroupName}
+              value="cdp"
+              checked={mode === 'cdp'}
+              disabled={busy}
+              onChange={() => void switchMode('cdp')}
+            />
+            <span className="local-chrome-mode-text">
+              <span className="local-chrome-mode-title">{s.modeCdpTitle}</span>
+              <span className="small muted">{s.modeCdpHint}</span>
+            </span>
+          </label>
+        </fieldset>
+        {mode === 'auto' ? (
+          <div className="local-chrome-setup">
+            <p className="small muted">{s.setupAutoTitle}</p>
+            <ol className="small muted local-chrome-steps">
+              <li>
+                <span>{s.step1}</span>
+                <span className="local-chrome-addr-row">
+                  <code className="local-chrome-addr">{CHROME_DEBUG_URL}</code>
+                  <button type="button" className="ghost small-button" onClick={() => void copyText('chrome', CHROME_DEBUG_URL)}>
+                    {copiedKey === 'chrome' ? t.common.copied : t.common.copy}
+                  </button>
+                </span>
+              </li>
+              <li>{s.step2}</li>
+            </ol>
+          </div>
+        ) : (
+          <div className="local-chrome-setup">
+            <label className="small muted" htmlFor={`${modeGroupName}-cdp`}>
+              {s.cdpUrlLabel}
+            </label>
+            <div className="input-row local-chrome-cdp-row">
+              <input
+                id={`${modeGroupName}-cdp`}
+                type="url"
+                value={cdpDraft}
+                onChange={(e) => {
+                  setCdpDraft(e.target.value);
+                  setCdpError('');
+                  setCdpSaved(false);
+                }}
+                onKeyDown={(e) => e.key === 'Enter' && !busy && void saveCdpUrl()}
+                placeholder={DEFAULT_LOCAL_CDP_URL}
+                aria-label={s.cdpUrlLabel}
+                spellCheck={false}
+              />
+              <button
+                type="button"
+                className="primary small-button"
+                disabled={busy || (!cdpDirty && !cdpError)}
+                onClick={() => void saveCdpUrl()}
+              >
+                {cdpSaved ? s.cdpSaved : s.cdpSave}
+              </button>
+            </div>
+            <p className="small muted">{s.cdpUrlHint}</p>
+            {cdpError && (
+              <p className="warn-line small" role="alert">
+                {cdpError}
+              </p>
+            )}
+            <p className="small muted">{s.setupCdpTitle}</p>
+            <ol className="small muted local-chrome-steps">
+              <li>
+                <span>{s.cdpStep1}</span>
+                <span className="local-chrome-addr-row">
+                  <code className="local-chrome-addr">{CDP_LAUNCH_FLAG}</code>
+                  <button type="button" className="ghost small-button" onClick={() => void copyText('flag', CDP_LAUNCH_FLAG)}>
+                    {copiedKey === 'flag' ? t.common.copied : t.common.copy}
+                  </button>
+                </span>
+              </li>
+              <li>{s.cdpStep2}</li>
+            </ol>
+          </div>
         )}
+        <p className="small muted local-chrome-note">{s.unsupportedBrowsersNote}</p>
+        <p className="small muted local-chrome-note">{s.cliNote}</p>
       </div>
     </details>
   );

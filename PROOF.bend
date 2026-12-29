@@ -14096,3 +14096,168 @@ def Laws.default_open_at_login_noop_outcome_preserves_decision(persist, enable_o
     case False{} False{}:
       {==}
 
+# --- Opt-in local Chromium browser MCP & browser_back proofs ---
+
+def Laws.local_chrome_cdp_requires_http(l, p, r, x):
+  {==}
+
+def Laws.local_chrome_cdp_requires_loopback(h, p, r, x):
+  match h:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.local_chrome_cdp_requires_valid_port(h, l, r, x):
+  match h l:
+    case False{} _:
+      {==}
+    case True{} False{}:
+      {==}
+    case True{} True{}:
+      {==}
+
+def Laws.local_chrome_cdp_forbids_relay_port(h, l, p, x):
+  match h l p:
+    case False{} _ _:
+      {==}
+    case True{} False{} _:
+      {==}
+    case True{} True{} False{}:
+      {==}
+    case True{} True{} True{}:
+      {==}
+
+def Laws.local_chrome_cdp_forbids_creds_or_extra(h, l, p, r):
+  match h l p r:
+    case False{} _ _ _:
+      {==}
+    case True{} False{} _ _:
+      {==}
+    case True{} True{} False{} _:
+      {==}
+    case True{} True{} True{} True{}:
+      {==}
+    case True{} True{} True{} False{}:
+      {==}
+
+def Laws.local_chrome_cdp_valid_allowed():
+  {==}
+
+def Laws.local_chrome_default_off(b, u, d, n, c, s, f, m):
+  {==}
+
+def Laws.local_chrome_requires_browser_access(e, u, d, n, c, s, f, m):
+  match e:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.local_chrome_never_unattended(e, b, d, n, c, s, f, m):
+  match e b:
+    case False{} _:
+      {==}
+    case True{} False{}:
+      {==}
+    case True{} True{}:
+      {==}
+
+def Laws.local_chrome_requires_desktop(e, b, u, n, c, s, f, m):
+  match e b u:
+    case False{} _ _:
+      {==}
+    case True{} False{} _:
+      {==}
+    case True{} True{} True{}:
+      {==}
+    case True{} True{} False{}:
+      {==}
+
+def Laws.local_chrome_requires_npx(e, b, u, d, c, s, f, m):
+  match e b u d:
+    case False{} _ _ _:
+      {==}
+    case True{} False{} _ _:
+      {==}
+    case True{} True{} True{} _:
+      {==}
+    case True{} True{} False{} False{}:
+      {==}
+    case True{} True{} False{} True{}:
+      {==}
+
+def Laws.local_chrome_requires_stdio_mcp(e, b, u, d, n, s, f, m):
+  match e b u d n:
+    case False{} _ _ _ _:
+      {==}
+    case True{} False{} _ _ _:
+      {==}
+    case True{} True{} True{} _ _:
+      {==}
+    case True{} True{} False{} False{} _:
+      {==}
+    case True{} True{} False{} True{} False{}:
+      {==}
+    case True{} True{} False{} True{} True{}:
+      {==}
+
+def Laws.local_chrome_sandboxed_requires_full_access(e, b, u, d, n, c, m):
+  match e b u d n c:
+    case False{} _ _ _ _ _:
+      {==}
+    case True{} False{} _ _ _ _:
+      {==}
+    case True{} True{} True{} _ _ _:
+      {==}
+    case True{} True{} False{} False{} _ _:
+      {==}
+    case True{} True{} False{} True{} False{} _:
+      {==}
+    case True{} True{} False{} True{} True{} False{}:
+      {==}
+    case True{} True{} False{} True{} True{} True{}:
+      {==}
+
+def Laws.local_chrome_requires_valid_mode_config(e, b, u, d, n, c, s, f):
+  match e b u d n c s f:
+    case False{} _ _ _ _ _ _ _:
+      {==}
+    case True{} False{} _ _ _ _ _ _:
+      {==}
+    case True{} True{} True{} _ _ _ _ _:
+      {==}
+    case True{} True{} False{} False{} _ _ _ _:
+      {==}
+    case True{} True{} False{} True{} False{} _ _ _:
+      {==}
+    case True{} True{} False{} True{} True{} False{} _ _:
+      {==}
+    case True{} True{} False{} True{} True{} True{} False{} _:
+      {==}
+    case True{} True{} False{} True{} True{} True{} True{} False{}:
+      {==}
+    case True{} True{} False{} True{} True{} True{} True{} True{}:
+      {==}
+
+def Laws.local_chrome_allowed_unsandboxed_interactive(f):
+  match f:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.local_chrome_allowed_sandboxed_full_access():
+  {==}
+
+def Laws.browser_back_without_prev_refuses(b, a):
+  {==}
+
+def Laws.browser_back_blocked_or_moved_refuses(a):
+  {==}
+
+def Laws.browser_back_ask_never_uses_bfcache_history():
+  {==}
+
+def Laws.browser_back_allowed_uses_history():
+  {==}

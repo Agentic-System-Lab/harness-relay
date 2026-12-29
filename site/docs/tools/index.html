@@ -296,6 +296,7 @@
                           <summary>Browser</summary>
                           <ol>
                             <li><a href="#browser-mail-calendar" aria-label="Browser overview">Overview</a></li>
+                            <li><a href="#local-chrome">Advanced: Connect my local browser</a></li>
                             <li><a href="#browser-hand-over">Take over the browser</a></li>
                           </ol>
                         </details>
@@ -597,8 +598,8 @@
         <section id="browser-mail-calendar" aria-labelledby="browser-mail-calendar-title">
           <h2 id="browser-mail-calendar-title">Browser</h2>
           <p>If Relay cannot find a supported browser, select <b>Install a browser</b> in this row. Relay installs Google Chrome on macOS and Windows, Chromium through the system package manager on Linux desktops, or a verified Chromium build in its own data folder on WSL2 and Linux hosts without Snap or administrator rights (when Chromium's runtime libraries are installed, as Relay's WSL2 distribution provides automatically). Approve any system prompt on the computer running Relay. The row checks again after installation. You can also enter the path to an existing browser.</p>
-          <p id="browser"><b>Browser</b>: enabled for all members by default (adjust or turn off anytime under <b>Members using this tool</b>); a browser of Harness Relay's own for each chat, with nothing signed in, deleted with the chat.
-              Members open pages, read them, click and type, and take screenshots that show in their reply. It is never your
+          <p id="browser"><b>Browser</b>: enabled for all members by default (adjust or turn off anytime under <b>Members using this tool</b>); an isolated browser of Harness Relay's own for each chat, with nothing signed in, deleted with the chat.
+              Members open pages, scroll long or lazy-loaded content, click links, ARIA controls, Shadow DOM and same-origin iframes, type into fields and rich-text editors, choose dropdown options, press navigation keys, go back in history, and take screenshots that show in their reply. It is never your
               own browser or its sign-ins, and it downloads and uploads nothing.</p>
           <p>
             Below full access, the browser also asks before it opens a site the chat's browser has not opened yet, as in this
@@ -617,6 +618,14 @@
               <a href="../../use-cases/#launch-copy">Read the competition, then write the launch</a>.
             </figcaption>
           </figure>
+          <h3 id="local-chrome">Advanced: Connect my local browser</h3>
+          <p>The isolated built-in browser stays the default for public pages and automations. When an interactive desktop chat specifically needs your already-signed-in tabs, multi-tab OAuth popups, downloads/uploads, or live DevTools debugging, open <b>Browser → Advanced: Connect my local browser</b> and opt in. Choose between two Chromium modes:</p>
+          <ul>
+            <li><b>Google Chrome 144+ (recommended, auto-connect):</b> Open <code>chrome://inspect/#remote-debugging</code>, enable <b>Remote debugging</b>, keep Chrome running, and click <b>Allow</b> in Chrome’s prompt when a member connects.</li>
+            <li><b>Other Chromium browsers (Edge, Brave, Arc, Vivaldi, Chromium, or a custom Chrome profile):</b> Start your browser with <code>--remote-debugging-port=9222</code> (Chromium 136+ also requires a separate <code>--user-data-dir</code> folder) and save its loopback address (such as <code>http://127.0.0.1:9222</code>, <code>http://localhost:9222</code>, or <code>http://[::1]:9222</code> — never a remote host or a Harness Relay port).</li>
+          </ul>
+          <p>Safari (no Chrome DevTools Protocol) and Firefox (uses WebDriver BiDi) cannot be attached live; use the built-in isolated browser for those workflows.</p>
+          <p><b>Security notice:</b> Opting in lets members read and act inside your signed-in tabs on your desktop browser. It is off by default, desktop-only (requires <code>npx</code> and a local desktop GUI), never attached to scheduled or unattended automations, unavailable on Copilot ACP, and requires Full access for sandboxed CLIs (Grok, Muse Code, open agents, custom ACP).</p>
           <h3 id="browser-hand-over">Take over the browser</h3>
           <p>When a page needs you (a sign-in, a two-factor code, a CAPTCHA, a consent screen), the member hands it to you
               instead of asking for your password: a card in its reply says why and which page. Choose <b>Open in a window</b>

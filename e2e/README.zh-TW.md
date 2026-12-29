@@ -110,7 +110,7 @@ Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。�
 | [通知與提示音](#通知與提示音) | [`notifications.spec.ts`](specs/notifications.spec.ts) | 10 | [使用者說明 → 通知與提示音](../docs/user-guide.zh-TW.md#通知與提示音)、[通知收件匣](../docs/user-guide.zh-TW.md#通知收件匣)、[架構 → 通知](../docs/architecture.zh-TW.md#通知) |
 | [環境變數設定的上限](#環境變數設定的上限) | [`limits.spec.ts`](specs/limits.spec.ts) | 6 | [開發者說明 → 環境變數](../docs/developer-guide.zh-TW.md#環境變數) |
 | [語言](#語言) | [`i18n.spec.ts`](specs/i18n.spec.ts) | 7 | [架構 → 語言](../docs/architecture.zh-TW.md#語言) |
-| [在手機上](#在手機上) | [`mobile.spec.ts`](specs/mobile.spec.ts) | 58 | [用手機連線](../docs/remote-access.zh-TW.md) |
+| [在手機上](#在手機上) | [`mobile.spec.ts`](specs/mobile.spec.ts) | 59 | [用手機連線](../docs/remote-access.zh-TW.md) |
 
 測試以英文介面執行，所以下面括號裡附上測試實際操作的英文標籤。
 
@@ -1305,6 +1305,7 @@ Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。�
 | 觸控裝置可釘選專案與群組，並透過 ⋯ 選單以 ≥ 44px 目標與零溢位調整已釘選、專案、群組與對話排序 | — | 於 Pixel 7 觸控裝置（與 320×568 窄螢幕）從專案頁首釘選專案（驗證 `.task-pin` 達 ≥ 44×44px）、從側邊欄 `⋯` 釘選群組與對話，透過 `⋯ → 上移／下移`（驗證選單列高 ≥ 44px）調整混合已釘選、專案、群組與獨立對話順序，確認重整後持久保存且全程零橫向溢位。 |
 | 跨桌機、平板與手機寬度引導使用者完成電腦端兩步 Tailscale 設定按鈕流程 | — | 在 `#/settings/home-screen` 檢查電腦端兩步 Tailscale 編號清單（第 1 步已連線、第 2 步待設定與明確的**設定這台電腦的 Tailscale** 按鈕），點擊後確認持久背景設定成功、顯示重開機後保持生效提示並產生配對 QR code；在 1280px、768px（觸控高度 ≥ 44px）、390px 與 320px、英／中與淺／深色下皆零橫向溢位。 |
 | 主畫面網頁 App 自動延續登入工作階段，不要求重新輸入新代碼 | — | 以空的 `localStorage` 開啟 Pixel 7 手機環境（模擬 iOS／macOS 加入主畫面後只繼承 cookie 而無 `localStorage`），由 `GET /api/auth` 回傳 `restore: true`，驗證前端自動呼叫 `POST /api/auth/restore`、寫入 `relay:key` 並直接進入主畫面而不顯示輸入代碼登入頁。 |
+| 跨桌機、平板與手機寬度設定「進階：連接我的本機瀏覽器」（Chrome 自動連線與本機迴路 CDP） | — | 在 `#/settings/tools` → **瀏覽器** → **進階：連接我的本機瀏覽器**，驗證預設關閉、安全提醒與 Safari／Firefox 限制說明、切換開啟、在 Chrome 144+（`auto`）與其他 Chromium 瀏覽器（`cdp`）間切換、內嵌拒絕非本機迴路 CDP 位址、儲存本機迴路位址並於重整後持久保存，且在 1280px、768px、390px 與 320px、英／中與淺／深色下皆滿足觸控高度 ≥ 44px 與零橫向溢位。 |
 
 ## 各 CLI 一覽
 
