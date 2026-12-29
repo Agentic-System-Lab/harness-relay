@@ -297,6 +297,7 @@
                           <ol>
                             <li><a href="#browser-mail-calendar" aria-label="Browser overview">Overview</a></li>
                             <li><a href="#local-chrome">Advanced: Connect my local browser</a></li>
+                            <li><a href="#proactive-tool-requests">Proactive in-chat tool suggestions</a></li>
                             <li><a href="#browser-hand-over">Take over the browser</a></li>
                           </ol>
                         </details>
@@ -626,6 +627,13 @@
           </ul>
           <p>Safari (no Chrome DevTools Protocol) and Firefox (uses WebDriver BiDi) cannot be attached live; use the built-in isolated browser for those workflows.</p>
           <p><b>Security notice:</b> Opting in lets members read and act inside your signed-in tabs on your desktop browser. It is off by default, desktop-only (requires <code>npx</code> and a local desktop GUI), never attached to scheduled or unattended automations, unavailable on Copilot ACP, and requires Full access for sandboxed CLIs (Grok, Muse Code, open agents, custom ACP).</p>
+          <h3 id="proactive-tool-requests">Proactive in-chat tool suggestions</h3>
+          <p>When you ask a member to use your personal local browser or an external tool that is not attached yet (Mail, Calendar, Google Drive, Obsidian, GitHub, Microsoft Teams, Slack, Notion, Heptabase, Computer, Tool Library MCP servers/skills, or curated Recommended Tools), the member checks what Harness Relay can provide with <code>relay_capabilities</code> and places an interactive card in the chat with <code>relay_request_tool</code>.</p>
+          <ul>
+            <li><b>Ready to enable:</b> Click <b>Enable</b> to activate the tool for the next turn (scoped to that member in this conversation, or enabling local browser mode after showing its security notice), click <b>Open Settings</b> to inspect options first, or click <b>Not now</b> to decline.</li>
+            <li><b>Needs setup:</b> Click <b>Open Settings to connect</b> to jump straight to that app’s setup row and connect an account, vault, or CLI.</li>
+          </ul>
+          <p>Members can never enable tools, alter settings, or raise permissions on their own, and tool suggestion cards are never queued during unattended or scheduled automations.</p>
           <h3 id="browser-hand-over">Take over the browser</h3>
           <p>When a page needs you (a sign-in, a two-factor code, a CAPTCHA, a consent screen), the member hands it to you
               instead of asking for your password: a card in its reply says why and which page. Choose <b>Open in a window</b>

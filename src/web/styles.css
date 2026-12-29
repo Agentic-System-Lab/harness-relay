@@ -9827,6 +9827,47 @@ mark.side-follow-up-mark.flash {
   border-radius: 16px;
 }
 
+.approval-actions a.small-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: left;
+  border-radius: 16px;
+  text-decoration: none;
+}
+
+.tool-request-hint {
+  margin: 0;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.tool-request-card .approval-head {
+  align-items: flex-start;
+}
+
+.tool-request-card .approval-head > strong {
+  flex: 1 1 180px;
+}
+
+.tool-request-card .approval-icon {
+  flex-shrink: 0;
+  margin-top: 2px;
+}
+
+.tool-request-card.outbox-sent .approval-icon,
+.tool-request-card.outbox-sent .approval-waiting {
+  color: var(--ok);
+}
+
+.tool-request-card.outbox-discarded .approval-icon,
+.tool-request-card.outbox-discarded .approval-waiting {
+  color: var(--muted);
+}
+
 .approval-deny:hover:not(:disabled) {
   color: var(--danger);
   border-color: color-mix(in srgb, var(--danger) 50%, var(--border));
@@ -16696,8 +16737,10 @@ summary:focus-visible,
   }
 
   .approval-actions button,
+  .approval-actions a.small-button,
   .approval-cmd-toggle,
-  .outbox-card button {
+  .outbox-card button,
+  .outbox-card a.small-button {
     min-height: 44px;
   }
 }
@@ -19673,7 +19716,7 @@ mark.side-follow-up-mark:focus-visible {
   border-radius: 8px;
   border: 1px solid color-mix(in srgb, var(--warn) 40%, var(--border));
   background: color-mix(in srgb, var(--warn) 10%, transparent);
-  color: var(--ink);
+  color: var(--text);
   line-height: 1.5;
   overflow-wrap: anywhere;
 }

@@ -19879,6 +19879,7 @@ export class Orchestrator {
                 convId: conv.id,
                 agentId: agent.id,
                 agentName: agent.name,
+                provider: agent.provider,
                 messageId: msg.id,
                 cwd,
                 ...(denied.length ? { protectedPaths: denied } : {}),
@@ -20170,6 +20171,7 @@ export class Orchestrator {
                 {
                   ...tools,
                   grantedGroups: relay ? tools.relayGroups : undefined,
+                  ...(relay ? { capabilities: true } : {}),
                   ...(localChromeMcp ? { localChrome: true } : {}),
                   ...(relay && jobsOn ? { jobs: { sandboxed: !full, perChat: this.jobs.limits.jobsPerChat } } : {}),
                   ...(hasMeeting ? { meeting: true } : {}),

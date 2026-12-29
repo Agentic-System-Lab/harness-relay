@@ -1757,6 +1757,44 @@ const zhTW = {
   outboxFailedNote: (title: string, why: string) => `「${title}」沒有送出：${why}`,
   outboxDiscardedNote: (title: string) => `已捨棄「${title}」，沒有送出。`,
   outboxTakenBack: '要求送出它的回覆已被收回，所以沒有送出。',
+  capability: {
+    toolField: '工具',
+    reasonField: '原因',
+    statusField: '狀態',
+    statusCanEnable: '點一下即可啟用（下一輪生效）',
+    statusNeedsSetup: '需先到「設定」完成連線或設定',
+    titleEnable: (name: string) => `啟用「${name}」`,
+    titleSetup: (name: string) => `前往設定連接「${name}」`,
+    localBrowserName: '本機瀏覽器（個人 Chromium）',
+    localBrowserWarning:
+      '啟用後，成員可透過 chrome-devtools-mcp 存取你正在使用且已登入的本機瀏覽器（包含 Cookie 與登入工作階段）；只在你信任的任務與網站使用。',
+    localBrowserAutoHint:
+      'Chrome 144+ 需先在 chrome://inspect/#remote-debugging 開啟遠端除錯；Edge、Brave、Arc、Vivaldi 或 Chromium 可到「設定 → 工具 → 瀏覽器」切換本機除錯位址（CDP）。',
+    localBrowserCdpHint: (url: string) => `目前已設為本機除錯位址模式（${url}），請確認你的瀏覽器已加上 --remote-debugging-port 參數啟動。`,
+    appNames: {
+      browser: '內建瀏覽器',
+      computer: '電腦（Cua 虛擬桌面）',
+      mail: '電子郵件',
+      calendar: '行事曆',
+      drive: 'Google 雲端硬碟與文件',
+      obsidian: 'Obsidian 筆記庫',
+      github: 'GitHub',
+      teams: 'Microsoft Teams',
+      slack: 'Slack',
+      notion: 'Notion',
+      heptabase: 'Heptabase',
+    } as Record<string, string>,
+    enabledLocalBrowser: (mode: 'auto' | 'cdp'): string =>
+      mode === 'cdp' ? '已啟用本機瀏覽器（CDP 模式），下一輪即可使用。' : '已啟用本機瀏覽器（Chrome 自動連線），下一輪即可使用。',
+    enabledForMember: (name: string, agent: string) => `已為 @${agent} 在這個對話啟用「${name}」，下一輪即可使用。`,
+    alreadyEnabled: (name: string) => `「${name}」已經啟用，無需重複設定。`,
+    enabledNote: (name: string) => `已啟用「${name}」，下一輪即可使用。`,
+    dismissedNote: (name: string) => `已略過「${name}」的啟用建議。`,
+    failedNote: (name: string, why: string) => `無法啟用「${name}」：${why}`,
+    interrupted: 'Harness Relay 在啟用工具時停止了，請檢查「設定 → 工具」確認目前狀態。',
+    needsSetupFirst: (name: string) => `「${name}」尚未完成帳號或環境設定，請先點卡片上的「前往設定」完成連線。`,
+    unavailableNow: (name: string, detail?: string) => `目前環境無法啟用「${name}」${detail ? `（${detail}）` : ''}。`,
+  },
   // What a call of Harness Relay's own tools shows the user (approval and outbox cards)
   /** Harness Relay's own mail and calendar clients: what a card, Test or Find calendars shows (a server's own words after it). */
   conn: {
@@ -4035,6 +4073,47 @@ const en: ServerMessages = {
   outboxFailedNote: (title, why) => `"${title}" was not sent: ${why}`,
   outboxDiscardedNote: (title) => `Discarded "${title}"; nothing was sent.`,
   outboxTakenBack: 'The reply that asked for it was taken back, so it was not sent.',
+  capability: {
+    toolField: 'Tool',
+    reasonField: 'Reason',
+    statusField: 'Status',
+    statusCanEnable: 'Ready to enable in one click (takes effect next turn)',
+    statusNeedsSetup: 'Needs connection or setup in Settings first',
+    titleEnable: (name) => `Enable "${name}"`,
+    titleSetup: (name) => `Connect "${name}" in Settings`,
+    localBrowserName: 'Local Browser (Personal Chromium)',
+    localBrowserWarning:
+      'Enabling this lets members access your running personal browser via chrome-devtools-mcp, including your logged-in sessions and cookies. Use only for trusted tasks and sites.',
+    localBrowserAutoHint:
+      'For Chrome 144+, enable remote debugging at chrome://inspect/#remote-debugging. For Edge, Brave, Arc, Vivaldi, or Chromium, switch to Local debug URL (CDP) under Settings → Tools → Browser.',
+    localBrowserCdpHint: (url) =>
+      `Configured for Local debug URL mode (${url}). Make sure your browser was launched with --remote-debugging-port.`,
+    appNames: {
+      browser: 'Built-in Browser',
+      computer: 'Computer (Cua Virtual Desktop)',
+      mail: 'Mail',
+      calendar: 'Calendar',
+      drive: 'Google Drive & Docs',
+      obsidian: 'Obsidian Vault',
+      github: 'GitHub',
+      teams: 'Microsoft Teams',
+      slack: 'Slack',
+      notion: 'Notion',
+      heptabase: 'Heptabase',
+    },
+    enabledLocalBrowser: (mode) =>
+      mode === 'cdp'
+        ? 'Enabled Local Browser (CDP mode). It will be available on the next turn.'
+        : 'Enabled Local Browser (Chrome auto-connect). It will be available on the next turn.',
+    enabledForMember: (name, agent) => `Enabled "${name}" for @${agent} in this conversation. It will be available on the next turn.`,
+    alreadyEnabled: (name) => `"${name}" is already enabled.`,
+    enabledNote: (name) => `Enabled "${name}". It will be available on the next turn.`,
+    dismissedNote: (name) => `Dismissed the suggestion to enable "${name}".`,
+    failedNote: (name, why) => `Could not enable "${name}": ${why}`,
+    interrupted: 'Harness Relay stopped while enabling this tool. Check Settings → Tools to verify its current state.',
+    needsSetupFirst: (name) => `"${name}" still needs account or environment setup. Open Settings from the card to connect it first.`,
+    unavailableNow: (name, detail) => `"${name}" cannot be enabled in the current environment${detail ? ` (${detail})` : ''}.`,
+  },
   conn: {
     timedOut: (host, port, seconds) => `${host}:${port} did not answer in ${seconds} seconds`,
     connectFailed: (host, port, why) => `Could not connect to ${host}:${port}: ${why}`,

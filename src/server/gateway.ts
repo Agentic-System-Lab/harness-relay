@@ -50,6 +50,8 @@ export interface GatewayContext {
   convId: string;
   agentId: string;
   agentName: string;
+  /** The member's CLI provider (used by capability probes to check stdio/sandbox compatibility). */
+  provider?: Provider;
   messageId: string;
   /** The conversation's working directory, where a tool may write what the chat shows (a screenshot). */
   cwd: string;
@@ -1056,6 +1058,14 @@ export class ToolGateway {
       }
       if (ctx.signal.aborted || gone?.()) return { text: 'The turn ended before the item could be queued.', isError: true };
       const item = ctx.toOutbox({ tool: tool.name, ...proposal });
+      if (item.preview.toolRequest) {
+        return {
+          text:
+            item.preview.toolRequest.status === 'can-enable'
+              ? `Not enabled yet: a tool request card for "${item.preview.toolRequest.name}" is waiting for the user in the chat (item ${item.id}). Only the user can enable it by clicking Enable on the card (takes effect on the next turn). Do not change settings or try to work around it.`
+              : `Setup required: a tool setup card for "${item.preview.toolRequest.name}" is waiting for the user in the chat (item ${item.id}) with a Settings link (${item.preview.toolRequest.settingsHref}). Ask the user to open Settings to connect it, then continue once ready.`,
+        };
+      }
       if (item.preview.document)
         return {
           text: `No Google document has been written. Proposal ${item.id} is ready for the user to review and confirm in the chat. Do not perform the change another way.`,
@@ -1221,7 +1231,7 @@ export function outboxTool(list: (convId: string) => OutboxItem[]): GatewayTool 
         text: items
           .map(
             (i) =>
-              `- ${i.id}: ${i.title} — ${(i.preview.note || i.preview.document) && i.status === 'sent' ? 'saved' : i.status}${i.result ? ` (${i.result})` : ''}, asked by @${i.agentName}`,
+              `- ${i.id}: ${i.title} — ${i.preview.toolRequest && i.status === 'sent' ? 'enabled' : (i.preview.note || i.preview.document) && i.status === 'sent' ? 'saved' : i.status}${i.result ? ` (${i.result})` : ''}, asked by @${i.agentName}`,
           )
           .join('\n'),
       };

@@ -2893,6 +2893,23 @@ export const en: Messages = {
     discard: 'Not now',
     mailSent: 'Sent',
     confirm: 'Confirm and send',
+    toolRequest: {
+      label: (agent: string) => `Tool suggestion from @${agent}`,
+      needsSetupBadge: 'Needs setup',
+      enable: 'Enable',
+      openSettings: 'Open Settings',
+      openSettingsToConnect: 'Open Settings to connect',
+      dismiss: 'Not now',
+      hintEnable: 'Nothing has been enabled yet. Click Enable to activate this tool for the next turn, or open Settings to review options.',
+      hintSetup: 'This tool needs an account or environment setup in Settings before members can use it.',
+      status: {
+        pending: 'Waiting for you',
+        sending: 'Enabling…',
+        sent: 'Enabled',
+        discarded: 'Dismissed',
+        failed: 'Could not enable',
+      },
+    },
   },
   approval: {
     heading: {
@@ -7897,7 +7914,7 @@ export const en: Messages = {
       },
       {
         title: 'Apps & scenario kits',
-        body: 'Built-in Browser is on by default (scroll, keys, Shadow DOM, optional local Chromium); quick-connect Gmail/Calendar/Drive/Outlook without OAuth setup or apply kits for custom ACP.',
+        body: 'Built-in Browser is on (Shadow DOM, optional local Chromium); quick-connect mail/Drive without OAuth setup, apply custom ACP kits, or let members suggest & enable tools in chat.',
         action: 'Open Tools',
       },
       {

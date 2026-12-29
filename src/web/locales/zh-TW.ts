@@ -2890,6 +2890,23 @@ export const zhTW = {
     mailSent: '已寄出',
     /** Send for what is not a mail (a post, an invitation). */
     confirm: '確認送出',
+    toolRequest: {
+      label: (agent: string) => `@${agent} 的工具啟用建議`,
+      needsSetupBadge: '需要設定',
+      enable: '啟用',
+      openSettings: '前往設定',
+      openSettingsToConnect: '前往設定連接',
+      dismiss: '不用了',
+      hintEnable: '目前尚未啟用任何工具。點「啟用」後會在下一輪生效，也可以先點「前往設定」查看細節。',
+      hintSetup: '這項工具需先到「設定」完成帳號登入或環境設定，成員才能使用。',
+      status: {
+        pending: '等待你確認',
+        sending: '啟用中…',
+        sent: '已啟用',
+        discarded: '已略過',
+        failed: '無法啟用',
+      } as Record<OutboxStatus, string>,
+    },
   },
   approval: {
     heading: {
@@ -7690,7 +7707,7 @@ export const zhTW = {
       },
       {
         title: '推薦工具包與常用 App',
-        body: '內建瀏覽器預設開放（捲動、選單、按鍵、Shadow DOM，可選連本機瀏覽器）；Gmail、行事曆、雲端硬碟與 Outlook 皆可免設 OAuth 快速連結，也能為內建與自訂 ACP 成員套用工具包。',
+        body: '內建瀏覽器預設開放（Shadow DOM、可選連本機瀏覽器）；Gmail、行事曆、雲端硬碟與 Outlook 免設 OAuth 快速連結，支援自訂 ACP 工具包，成員也能在對話中主動建議並一鍵啟用所需工具。',
         action: '開啟工具',
       },
       {
