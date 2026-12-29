@@ -106,6 +106,9 @@ import type {
   GitInstallView,
   GitRequirement,
   GrokFolderTrust,
+  OpenDryRunRequest,
+  OpenDryRunResult,
+  OpenProvider,
   InboxItem,
   InboxReadRequest,
   InboxSummary,
@@ -1748,6 +1751,9 @@ export const api = {
   cancelGhLogin: () => request<{ ok: true }>('DELETE', '/api/gh/login'),
   logout: (p: Provider, account = '') =>
     request<{ ok: true; output: string }>('POST', `/api/providers/${p}/logout${accountQuery(account)}`),
+  dryRunOpenAgent: (p: OpenProvider, b: OpenDryRunRequest = {}, signal?: AbortSignal) =>
+    request<OpenDryRunResult>('POST', `/api/providers/${p}/dry-run`, b, signal),
+  cancelOpenDryRun: (p: OpenProvider) => request<{ ok: true; cancelled: boolean }>('DELETE', `/api/providers/${p}/dry-run`),
 
   // installing the CLIs from Settings
   clis: () => request<CliInstallView[]>('GET', '/api/clis'),

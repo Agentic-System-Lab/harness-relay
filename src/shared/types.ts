@@ -10061,3 +10061,58 @@ export interface MeetingSummaryRequest {
   /** Optional user-entered additional requirements for organizing or presenting the meeting notes. */
   instructions?: string;
 }
+
+// --- Open-source coding agent dry-run model connection test (src/shared/openDryRun.ts, src/server/openDryRun.ts) ---
+
+/** Admission gate result for `POST /api/providers/:provider/dry-run`. */
+export type OpenDryRunGate = 'allowed' | 'not-open' | 'not-implemented' | 'busy';
+
+/** Classification of a completed or refused open-agent dry run. */
+export type OpenDryRunOutcome =
+  'ok' | 'missing-model' | 'missing-backend' | 'sandbox-refused' | 'cancelled' | 'timeout' | 'cli-error' | 'empty-reply';
+
+/** Immutable least-privilege execution policy for every open-agent dry run (proved in `bend/open_dry_run.bend`). */
+export interface OpenDryRunPolicy {
+  readonly permission: 'read-only';
+  readonly isolatedCwd: true;
+  readonly ephemeralState: true;
+  readonly allowMcp: false;
+  readonly allowNative: false;
+  readonly allowApprovals: false;
+  readonly useSavedBinOnly: true;
+}
+
+/** Optional body for `POST /api/providers/:provider/dry-run`. */
+export interface OpenDryRunRequest {
+  /** Model ID (`<backend>/<model>`) to test; falls back to the member's saved default or CLI default. */
+  model?: string;
+  /** Optional reasoning effort override to test alongside `model`. */
+  effort?: string;
+}
+
+/** Structured result of an open-source coding agent model connection dry run (never contains secrets). */
+export interface OpenDryRunResult {
+  ok: boolean;
+  outcome: OpenDryRunOutcome;
+  provider: OpenProvider;
+  /** Resolved `<backend>/<model>` that was tested, when one could be determined. */
+  model?: string;
+  /** Backend id (`openai`, `anthropic`, `xai`, or custom endpoint slug). */
+  backend?: string;
+  /** Human-readable backend name (e.g. `OpenAI`, `Ollama (local)`). */
+  backendLabel?: string;
+  /** Effective reasoning effort passed to the CLI, if any. */
+  effort?: string;
+  /** Wall-clock latency in milliseconds. */
+  durationMs: number;
+  /** Short trimmed preview of the model's reply when `ok` is true (secrets masked). */
+  reply?: string;
+  /** Token usage reported by the CLI, when available. */
+  inputTokens?: number;
+  outputTokens?: number;
+  costUsd?: number;
+  /** Actionable failure message in the user's language (secrets masked) when `ok` is false. */
+  error?: string;
+  /** Epoch milliseconds when the dry run finished. */
+  checkedAt: number;
+}

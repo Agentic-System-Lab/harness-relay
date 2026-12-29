@@ -6,7 +6,7 @@
 
 它們如何運作、怎麼執行單一測試、怎麼撰寫新測試，見開發者說明的[端對端測試](../docs/developer-guide.zh-TW.md#端對端測試)。這一頁是情境清單：新增、修改或刪除端對端測試時，請在同一個 commit 裡一起修改這一頁與[英文版](README.md)（見 [AGENTS.md](../AGENTS.md) 的「Documentation」）。
 
-目前共有 80 個 spec 檔、967 個測試，在每個執行的瀏覽器中各跑一次（預設是 Chromium）。有些只在某些系統上執行，或只在 Harness Relay 自己的沙箱能運作的地方執行：見[平台與瀏覽器](#平台與瀏覽器)。
+目前共有 83 個 spec 檔、975 個測試，在每個執行的瀏覽器中各跑一次（預設是 Chromium）。有些只在某些系統上執行，或只在 Harness Relay 自己的沙箱能運作的地方執行：見[平台與瀏覽器](#平台與瀏覽器)。
 
 ## 執行
 
@@ -90,6 +90,7 @@ Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。�
 | [自動任務](#自動任務) | [`schedule.spec.ts`](specs/schedule.spec.ts) | 13 | [使用者說明 → 自動任務](../docs/user-guide.zh-TW.md#自動任務)、[架構 → 排程](../docs/architecture.zh-TW.md#排程) |
 | [設定](#設定) | [`settings.spec.ts`](specs/settings.spec.ts) | 28 | [使用者說明 → 登入](../docs/user-guide.zh-TW.md#登入)、[實驗室](../docs/user-guide.zh-TW.md#實驗室)、[首席 agent](../docs/user-guide.zh-TW.md#首席成員)、[開源 agent → 模型來源](../docs/open-agents.zh-TW.md#模型來源) |
 | [暫停與恢復成員](#暫停與恢復成員) | [`member-pause.spec.ts`](specs/member-pause.spec.ts) | 2 | [使用者說明 → 暫停與恢復成員](../docs/user-guide.zh-TW.md#暫停與恢復成員)、[架構 → Provider](../docs/architecture.zh-TW.md#provider狀態登入與模型) |
+| [開源成員模型連線乾跑測試](#開源成員模型連線乾跑測試) | [`open-dry-run.spec.ts`](specs/open-dry-run.spec.ts) | 4 | [使用者說明 → 模型連線](../docs/user-guide.zh-TW.md#模型連線)、[開源 agent → 模型來源](../docs/open-agents.zh-TW.md#模型來源) |
 | [自訂 ACP harness](#自訂-acp-harness) | [`custom-acp.spec.ts`](specs/custom-acp.spec.ts) | 6 | [使用者說明 → 自訂 ACP harness](../docs/user-guide.zh-TW.md#自訂-acp-harness)、[開源 agent → 自訂 ACP harness](../docs/open-agents.zh-TW.md#自訂-acp-harness) |
 | [本機 Ollama](#本機-ollama) | [`ollama.spec.ts`](specs/ollama.spec.ts) | 2 | [使用者說明 → 模型連線](../docs/user-guide.zh-TW.md#模型連線)、[開源 agent → 模型來源](../docs/open-agents.zh-TW.md#模型來源) |
 | [搜尋設定](#搜尋設定) | [`settings-search.spec.ts`](specs/settings-search.spec.ts) | 4 | [使用者說明 → 搜尋設定](../docs/user-guide.zh-TW.md#搜尋設定) |
@@ -993,6 +994,17 @@ Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。�
 | 暫停保留登入、停止參與討論與新隊伍指派，恢復後重新參與 | Claude Code、Codex | 按**暫停 Claude Code** 後仍留在可用的成員清單並保留登入狀態，側邊欄顯示暫停圓點，新增範本與團隊設定的新增成員清單皆排除 Claude Code 且停用切換成它；既有雙人對話送出訊息時僅 Codex 回覆、不啟動 Claude Code；在卡片按**恢復 Claude Code** 後兩位成員恢復共同回覆。 |
 | 320px、375px、768px、1280px 英文與繁體中文零橫向捲動與 ≥44px 觸控目標 | Claude Code、Codex | 驗證同時顯示已可用與已暫停列時，在窄手機、手機、平板與桌面寬度下皆無橫向捲動、按鈕完整落在視窗範圍內且觸控模式下高度 ≥44px（含繁體中文 320px）。 |
 
+## 開源成員模型連線乾跑測試
+
+[`open-dry-run.spec.ts`](specs/open-dry-run.spec.ts)：**設定 → 成員** 中開源 coding agent 卡片內的隔離唯讀模型連線乾跑測試。
+
+| 情境 | CLI | 驗證重點 |
+| --- | --- | --- |
+| 在沙箱內成功完成乾跑測試、顯示回覆與延遲，且暫停時仍可測試 | Pi | 在 Pi 卡片點擊**測試連線**（Test connection）實際於沙箱執行乾跑測試，顯示**模型連線成功**與回覆預覽，按鈕切換為**重新測試**，暫停 Pi 後仍可再次成功測試。 |
+| 輸入未設定模型來源的自訂模型 ID 時顯示可操作錯誤 | Pi | 切換至**自訂模型 ID…**並輸入 `xai/grok-unconfigured`，送出後顯示**尚未設定模型連線**與 `xai` 提示。 |
+| 320px、375px、768px、1280px 英文與繁體中文零橫向捲動 | Pi | 驗證在窄手機、手機、平板與桌面寬度以及中英文介面下皆無橫向捲動且元件完整落在視窗內。 |
+| 觸控裝置按鈕高度 ≥44px | Pi | 於觸控模擬（`hasTouch: true`、375×812）下驗證**測試連線**按鈕高度 ≥44px。 |
+
 ## 自訂 ACP harness
 
 [`custom-acp.spec.ts`](specs/custom-acp.spec.ts)：**設定 → 成員 → 自訂 ACP harness**（`#/settings/custom-acp`），使用離線 Node ACP 替身腳本透過 `process.execPath` 直接啟動。
@@ -1394,6 +1406,7 @@ Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。�
 | 訊息直接送進進行中的回合 | —（還不能） | —（只有離線測試） | —（還不能） | —（還不能） | —（只有離線測試） |
 | 下一回合接續自己的 session | ✓ | ✓ | ✓ | ✓ | ✓ |
 | 設定中的版本與「可使用」，用假端點 | ✓ | ✓ | ✓ | ✓ | ✓ |
+| 設定頁的模型連線乾跑測試（沙箱唯讀實跑、暫停時仍可測試、未設定端點錯誤） | — | — | — | — | ✓ |
 | 沒有模型來源時還不能用 | ✓ | — | — | — | — |
 | 從設定頁的卡片安裝 | — | 提供 Git Bash 並在安裝後更新卡片（模擬） | 安裝失敗與取消（用假的 npm） | — | — |
 | 成員的模型（端點的）與推理強度 | ✓（沒有推理強度） | ✓（`off`） | ✓ | ✓ | ✓ |
@@ -1425,6 +1438,7 @@ CI 會檢查端對端測試花了多久（[`scripts/e2e-budget.ts`](../scripts/e
 - 在 CI 上（`E2E_SYSTEM_CLIS=1`），每個 CLI 自己的測試在 Linux 上十一個都跑，在 macOS 與 Windows 上只跑 Harness Relay 在那裡的執行方式和 Linux 不同、而且它的假 CLI 看得出差別的 CLI（`support/clis/<cli>.ts` 的 `testedOn`，那裡寫了原因）；在其他系統上會跳過並說明在哪裡執行。**macOS**：五個開源 agent（Harness Relay 自己的沙箱在那裡由 Seatbelt 構成，OpenCode 只在那裡以完全存取以外的權限執行，還有 OpenHands 的終端機開關），以及代表有登入的六個 CLI 的 Claude Code，它們的假 CLI 在那裡做的事和在 Linux 上一樣。**Windows**：有登入的六個（Claude Code 沒有沙箱設定、Codex 沒有權限設定檔、Grok 的 `workspace` 設定檔、Antigravity 的家目錄以 `USERPROFILE` 傳給它、Copilot 的資料夾以 junction 連進來、Muse Code 的登入用複本，以及它的 PowerShell），OpenCode 與 Goose（用它們自己的 shell），以及 OpenHands（它的 PowerShell 終端機）；Cline 與 Pi 不在其中，它們在那裡只能以完全存取執行，和在 Linux 上以完全存取執行時一樣（[在 Windows 上是腳本的 CLI](#在-windows-上是腳本的-cli) 仍會在那裡啟動它們）。在本機沒有設定這個變數時，每個 CLI 的測試在每個系統上都跑；手動執行 workflow 並勾選 **every_cli**，macOS 與 Windows 上也會十一個都跑。
 - OpenHands 在 macOS 上要在完全存取以外執行，需要沙箱裡的終端機：測試的伺服器會打開它的開關，而關掉開關的測試只在 macOS 上執行。
 - OpenCode 在完全存取以下、經由沙箱對 gateway 連接埠的開放使用 Harness Relay 自己的工具，這個測試只在 macOS 上執行，也就是 OpenCode 能在完全存取以下執行的地方。
+- [開源成員模型連線乾跑測試](#開源成員模型連線乾跑測試)中實際於沙箱執行的乾跑成功測試只在 Harness Relay 自己的沙箱能運作的平台執行（`needsRelaySandbox('pi')`：macOS，以及裝了 bubblewrap、socat 與 ripgrep 的 Linux），在 Windows 上會跳過；未設定模型來源的自訂模型錯誤、320–1280px 響應式版面（中英文）與 ≥44px 觸控目標測試在各平台皆會執行（觸控測試在 Firefox 跳過）。
 - [在 Windows 上是腳本的 CLI](#在-windows-上是腳本的-cli)只在 Windows 上執行。
 - [使用者自己執行的指令](#使用者自己執行的指令)只在 macOS 與 Linux 上執行它的指令（`/bin/sh`）；在 Windows 上，它唯一的測試檢查卡片說明那裡不能執行。
 - [背景工作](#背景工作)在 Windows 上略過（沒有 `/bin/sh`；在 Windows 上背景工作只在 WSL2 裡執行，對這些測試來說那就是 Linux），只有新伺服器的那個測試會執行，檢查這一列說明不能使用；低於完全存取的測試只在 Harness Relay 自己的沙箱能運作的地方執行（macOS，以及裝了 bubblewrap、socat 與 ripgrep 的 Linux）。
@@ -1492,6 +1506,7 @@ CI 會檢查端對端測試花了多久（[`scripts/e2e-budget.ts`](../scripts/e
 - **首頁 logo 動畫的流暢度。**[首頁](#首頁)檢查它只動 `transform` 與 `opacity`、只播一次；它由 Chrome 的 compositor 執行、頁面畫好之後不再重新排版或繪製，則是在 Chrome 的 trace 中手動確認的。團隊設計卡片上、組隊完成前不停旋轉的 logo 也一樣（[新對話與首席 agent 的團隊](#新對話與首席-agent-的團隊)檢查它沒有任何元素同時有兩個 `transform` 動畫，那樣 Chrome 兩個都不會交給 compositor）：它不再每一格都重新計算樣式，是手動量測的（Chrome 的 `RecalcStyleCount`，兩圈旋轉放在同一個元素上時每秒約 60 次）。app 的載入標示（`LogoSpinner`）也一樣：[agent 回答前做了什麼](#agent-回答前做了什麼)檢查只有它軌道的旋轉在動；同時十個時，頁面重新計算樣式的次數和沒有時差不多、也不重新排版，是手動量測的（兩秒內的 `RecalcStyleCount` 與 `LayoutCount`）。
 - **推播通知與系統本身的通知。**[通知與提示音](#通知與提示音)用替身記錄它們；推播需要真正的推播服務（Google、Apple 的…），所以伺服器這一端（訂閱、加密、簽章、送出與保留什麼）由單元測試涵蓋（`test/push.test.ts`、`test/alerts.test.ts`、`test/push-api.test.ts`），頁面這一端由 `test/alerts-web.test.ts` 涵蓋，service worker 的處理程序則以替身的 `self` 由 `test/sw.test.ts` 涵蓋；瀏覽器向推播服務訂閱、真正的推播送到手機，則沒有任何測試走過。
 - **OpenCode 與 Goose 的 token 和費用。** Harness Relay 從這兩個 CLI 自己的 SQLite 資料庫（`opencode.db`、`sessions.db`）讀取，它們的假 CLI 不保存這些資料庫，所以在這裡它們的回覆不顯示用量；轉接器的測試（`test/opencode.test.ts`、`test/goose.test.ts`）會對照真正 CLI 寫法寫成的資料庫跑完整的回合。
+- **開源成員模型連線乾跑測試的大部分邊界情境。** [`open-dry-run.spec.ts`](specs/open-dry-run.spec.ts) 以 Pi 的假 CLI 驗證真實沙箱 UI 流程；完整涵蓋五位開源成員（`opencode`、`goose`、`cline`、`openhands`、`pi`）、自訂端點、回覆與錯誤訊息的金鑰遮蔽、同成員單一執行緒 409 鎖定、取消、逾時、`shutdown()` 與 `clearRunTmp()` 清理 `dryRunCwdRoot()` 則由離線單元測試 `test/open-dry-run.test.ts` 與 `test/bend-verify.test.ts`（對照 `bend/open_dry_run.bend`）完整涵蓋。
 - **真正的首席 agent 會指出什麼。** 假首席 agent 的審閱總是標出第一則回覆開頭的幾個字；真正的模型給的 highlight 與下一步值不值得讀，這裡沒有測。它的 prompt，以及怎麼檢查它的回答（回覆裡沒有的引用會被拿掉、不認得的類型、上限），在單元測試中（`test/reviewer.test.ts`、`test/orchestrator-review.test.ts`）。
 - **真正手機上的滑動。**[在手機上](#在手機上)大部分的滑動觸控事件是從頁面本身送出的，所以瀏覽器不會跟著捲動；有一個測試送出 Chromium 自己的觸控，瀏覽器會判斷點到哪裡並跟著捲動，但沒有測試有手機自己的手勢或觸控處理：從螢幕最邊緣開始的滑動（手機可能留給「返回」用），以及 Android 的 Chrome 從手指移動多遠開始送出移動事件（約 8dp；手指底下可捲動的區塊在它第一次移動時量），都沒有測試。手機自己的資料夾選擇器也沒有：測試讓瀏覽器帶著手機的 user agent，但選擇器仍是 Chromium 或 WebKit 自己的，所以哪些手機瀏覽器會有**資料夾…**，只在 `test/attachments-web.test.ts` 依它們的 user agent 檢查。
 - **真正安裝沙箱需要的元件。**[沙箱需要的元件](#沙箱需要的元件)由測試代替伺服器回答：不會執行任何套件管理工具、sudo、pkexec 或 AppArmor。`test/sandbox-setup.test.ts` 涵蓋 Harness Relay 執行的東西（固定的腳本、它的環境變數、取得系統管理員權限的方式），並用 apt-get 與 apparmor_parser 的替身真的執行那個腳本；套件與桌面 app 的 Node.js 則在 Linux 與 macOS 上，透過打包好的桌面 app 與 `npm start` 的對話框真的裝過（[各平台的作業系統沙箱](../docs/sandboxing.zh-TW.md#由-harness-relay-安裝它們需要的東西)）。

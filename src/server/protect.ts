@@ -308,6 +308,7 @@ export const RUN_TMP_PREFIXES = {
   gateway: 'gateway-',
   hook: 'hook-',
   ask: 'ask-',
+  dryRun: 'dry-run-',
   interactive: 'interactive-',
   teams: 'relay-teams-',
   diarize: 'relay-diarize-',
@@ -319,29 +320,42 @@ export const RUN_TMP_PREFIXES = {
 } as const;
 
 /**
+ * Where open-agent dry runs create their ephemeral empty read-only working directories (`dryRunDir()`).
+ * Kept under `dataDir` (not `relayTmpDir()`, which `protectedReads()` denies reads on, and not
+ * `RUN_TMP_DIR`, which `privateRoots()` denies reads on) so sandboxed CLIs can `uv_cwd()` it read-only
+ * while remaining unable to write anywhere inside it. Swept by `clearRunTmp()` on startup.
+ */
+export const dryRunCwdRoot = (dataDir = DATA_DIR): string => join(dataDir, 'dry-run-cwd');
+
+/**
  * Removes the folders of turns the server was stopped during (`RUN_TMP_PREFIXES`; a turn removes its
  * own when it ends), so that no key stays there outside the credential store: for the server's start,
  * before any turn runs. A link in one (a Cursor turn's to the account's sessions) goes, not what it
  * leads to. One that cannot be removed does not keep the others: it throws once all were tried, naming
  * each that is left.
  */
-export function clearRunTmp(root = relayTmpDir()): void {
-  let names: string[];
-  try {
-    names = readdirSync(root);
-  } catch {
-    return; // none yet
-  }
+export function clearRunTmp(root = relayTmpDir(), dryRoot?: string): void {
+  const effectiveDryRoot = dryRoot ?? (root === relayTmpDir() ? dryRunCwdRoot() : undefined);
+  const sweepDir = (dir: string, match: (name: string) => boolean, left: string[]) => {
+    let names: string[];
+    try {
+      names = readdirSync(dir);
+    } catch {
+      return; // none yet
+    }
+    for (const name of names) {
+      if (!match(name)) continue;
+      try {
+        rmSync(join(dir, name), { recursive: true, force: true });
+      } catch (err) {
+        left.push(`${join(dir, name)} (${(err as Error).message})`);
+      }
+    }
+  };
   const prefixes = Object.values(RUN_TMP_PREFIXES);
   const left: string[] = [];
-  for (const name of names) {
-    if (!prefixes.some((p) => name.startsWith(p))) continue;
-    try {
-      rmSync(join(root, name), { recursive: true, force: true });
-    } catch (err) {
-      left.push(`${join(root, name)} (${(err as Error).message})`);
-    }
-  }
+  sweepDir(root, (name) => prefixes.some((p) => name.startsWith(p)), left);
+  if (effectiveDryRoot) sweepDir(effectiveDryRoot, (name) => name.startsWith(RUN_TMP_PREFIXES.dryRun), left);
   if (left.length) throw new Error(`could not remove ${left.join(', ')}`);
 }
 

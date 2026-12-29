@@ -784,6 +784,13 @@ const zhTW = {
   openNoLogin: (cli: string) => `${cli} 不需要登入：它使用「設定 → 成員 → 模型連線」裡的 API key 與端點。`,
   openBackendsReady: (names: string) => `模型連線：${names}`,
   openNoBackend: '請到「設定 → 成員 → 模型連線」加入 API 金鑰或端點',
+  openDryRunNotOpen: '模型連線乾跑測試僅適用於開源 coding agent（OpenCode、Goose、Cline、OpenHands、Pi）。',
+  openDryRunBusy: (cli: string) => `${cli} 的模型連線測試已在進行中，請稍候或先取消。`,
+  openDryRunNoModel: (cli: string) =>
+    `${cli} 尚未選擇要測試的模型。請先在「設定 → 成員 → 模型連線」設定模型來源，並在下方選取一個模型後再測試。`,
+  openDryRunCancelled: (cli: string) => `已取消 ${cli} 的模型連線測試。`,
+  openDryRunTimeout: (cli: string, seconds: number) => `${cli} 的模型連線測試超過 ${seconds} 秒未回應，請檢查網路、API 金鑰或端點狀態。`,
+  openDryRunEmptyReply: (cli: string) => `${cli} 結束了測試，但模型沒有回傳任何文字。請檢查模型設定與端點相容性。`,
 
   // Goose (src/server/agents/goose.ts)
   gooseSessionNotChecked: (detail: string) =>
@@ -3046,6 +3053,15 @@ const en: ServerMessages = {
   openNoLogin: (cli) => `${cli} needs no sign-in: it uses the API keys and endpoints under Settings → Members → Model connections.`,
   openBackendsReady: (names) => `Model connections: ${names}`,
   openNoBackend: 'No model connection set up yet (Settings → Members → Model connections)',
+  openDryRunNotOpen:
+    'Model connection dry-run tests are only available for open-source coding agents (OpenCode, Goose, Cline, OpenHands, Pi).',
+  openDryRunBusy: (cli) => `A dry-run test is already running for ${cli}. Wait for it to finish or cancel it first.`,
+  openDryRunNoModel: (cli) =>
+    `No model selected to test for ${cli}. Set up a model connection under Settings → Members → Model connections and pick a model to test.`,
+  openDryRunCancelled: (cli) => `Cancelled the dry-run test for ${cli}.`,
+  openDryRunTimeout: (cli, seconds) => `${cli} did not answer within ${seconds} seconds. Check your network, API key, or endpoint status.`,
+  openDryRunEmptyReply: (cli) =>
+    `${cli} finished the dry run, but the model returned no text. Check the model configuration and endpoint compatibility.`,
 
   // Goose (src/server/agents/goose.ts)
   gooseSessionNotChecked: (detail) =>

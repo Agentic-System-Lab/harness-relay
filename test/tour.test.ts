@@ -177,14 +177,16 @@ describe('guided tour', () => {
     expect(en.tour.steps[agents]!.body).toContain('ACP');
     expect(en.tour.steps[agents]!.body).toContain('avatars');
     expect(en.tour.steps[agents]!.body).toContain('Pause');
+    expect(en.tour.steps[agents]!.body).toContain('dry-run');
     expect(zhTW.tour.steps[agents]!.body).toContain('搜尋設定');
     expect(zhTW.tour.steps[agents]!.body).toContain('代理設定');
     expect(zhTW.tour.steps[agents]!.body).toContain('Ollama');
     expect(zhTW.tour.steps[agents]!.body).toContain('ACP');
     expect(zhTW.tour.steps[agents]!.body).toContain('卡通頭像');
     expect(zhTW.tour.steps[agents]!.body).toContain('暫停');
-    expect(changed(parseGuide('20', guide({ seen: { agents: 80 } })), 'agents')).toBe(true);
-    expect(unread(parseGuide('20', guide({ seen: { welcome: 91, agents: 81, chat: 64 } })))).toEqual([
+    expect(zhTW.tour.steps[agents]!.body).toContain('乾跑測試');
+    expect(changed(parseGuide('20', guide({ seen: { agents: 94 } })), 'agents')).toBe(true);
+    expect(unread(parseGuide('20', guide({ seen: { welcome: 91, agents: 95, chat: 64 } })))).toEqual([
       'apps',
       'team',
       'replies',
@@ -335,7 +337,7 @@ describe('guided tour', () => {
     // The topics changed? Raise TOUR_VERSION in src/web/tour.ts and give it to each topic changed, so
     // that browsers which read them are asked about them again, then update both values here. For a
     // change not worth asking about again (a typo), update only the fingerprint.
-    expect({ version: TOUR_VERSION, fingerprint }).toEqual({ version: 94, fingerprint: 'dd025ab36853' });
+    expect({ version: TOUR_VERSION, fingerprint }).toEqual({ version: 95, fingerprint: '491f86c73991' });
     expect(en.tour.steps[0]!.body).toContain('Anthropic Claude Code');
     expect(en.tour.steps[0]!.body).toContain('OpenAI Codex');
     expect(en.tour.steps[0]!.body).toContain('GitHub Copilot');
