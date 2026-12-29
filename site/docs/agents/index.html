@@ -289,6 +289,7 @@
                     <summary>Model connections</summary>
                     <ol>
                       <li><a href="#open-agents" aria-label="Model connections overview">Overview</a></li>
+                      <li><a href="#open-dry-run">Test an open-source member’s model connection (dry run)</a></li>
                       <li><a href="#agents-on-your-server">Other members can use your own models</a></li>
                       <li><a href="#context-windows">Context windows of your own models</a></li>
                     </ol>
@@ -742,6 +743,13 @@
               <code>anthropic/…</code>, <code>xai/…</code>, or your endpoint's id and a model, such as
               <code>homelab/muse-glimmer-30b-nvfp4</code>. Its card in Settings says <b>Ready</b> once the member is installed and at least one
               backend is set up.
+            </p>
+            <h3 id="open-dry-run">Test an open-source member’s model connection (dry run)</h3>
+            <p>
+              Being marked <b>Ready</b> only checks that the CLI is installed and a backend is saved. To verify that your API key or custom endpoint actually answers through that specific CLI before starting a chat, open the member’s card under <b>Settings → Members</b>, choose a model from <b>Test model connection (dry run)</b> (or select <b>Custom model ID…</b> to type any <code>backend/model</code>), and click <b>Test connection</b>.
+            </p>
+            <p>
+              Harness Relay runs a minimal read-only ping inside its OS sandbox and an isolated empty temp directory — without touching your working folders, chats, or saved sessions, and with no MCP servers, native extensions, or tool approvals. A successful dry run shows latency, a short reply preview, and token usage (when reported); failures mask all saved keys and show an actionable reason. You can cancel anytime, and paused open-source members remain testable before resuming.
             </p>
             <h3 id="agents-on-your-server">Other members can use your own models</h3>
             <p>

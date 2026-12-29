@@ -6750,7 +6750,7 @@ export const zhTW = {
       /** The sentence of the cards that have none of their own. */
       hints: {
         member: '安裝或更新、登入與帳號、API 金鑰、預設模型與推理強度、費用上限、執行檔、環境變數。',
-        openAgent: '安裝或更新、它使用的模型連線、預設模型、步數上限與它自己的設定。',
+        openAgent: '安裝或更新、模型連線乾跑測試、預設模型、步數上限與它自己的設定。',
         homeScreen: '用手機或平板打開這台電腦上的 Harness Relay，並把它加入主畫面。',
       },
       /** Other words each one is found by (not shown), separated by commas: words people type, English ones too. */
@@ -6767,7 +6767,8 @@ export const zhTW = {
           '首席成員設定, 代理設定, 首席代理, agent config, mcp, mcp server, skill, hook, tool, 工具, 內建工具, 記憶, memory, 指示, instructions, plugin, subagent',
         member:
           '登入, 登出, 暫停, 恢復, 帳號, API 金鑰, 金鑰, API key, token, 模型, 推理強度, 執行檔, 路徑, 環境變數, env, 安裝, 更新, 退回, 用量, 方案, 額度, 配額, 上限, 子代理, subagent, model, login, pause, resume',
-        openAgent: '開源, 模型連線, 端點, 暫停, 恢復, 安裝, 更新, 模型, 步數, open source, endpoint, model, pause, resume',
+        openAgent:
+          '開源, 模型連線, 端點, 測試, 乾跑, 測試連線, 暫停, 恢復, 安裝, 更新, 模型, 步數, open source, endpoint, model, dry run, test connection, pause, resume',
         memberLimit: '費用上限, 每一輪的費用上限, 單輪上限, 步數上限, 預算, 上限, cost limit, per-turn limit, steps',
         backends:
           '模型連線, 端點, 金鑰, API 金鑰, API key, OpenAI, Anthropic, xAI, Ollama, 本機 Ollama, 一鍵安裝, 移除, 預熱, 記憶體檢查, vLLM, llama.cpp, OpenAI 相容, 本機模型, 上下文長度, context window, endpoint',
@@ -6869,6 +6870,35 @@ export const zhTW = {
         'Claude 訂閱帳號與 Grok 的登入不能用在這些 CLI（Anthropic 不允許在第三方程式中使用它的訂閱），請改用 API key 或自己的端點。',
       goBackends: '前往模型連線 →',
       noCliDefault: 'CLI 預設：沒有（成員需要選一個模型）',
+      dryRun: {
+        title: '測試模型連線（乾跑）',
+        hint: '在隔離的空資料夾與沙箱中唯讀送出一則極簡測試訊息，確認這個 CLI 能透過目前的模型連線取得回覆，不會修改任何檔案或建立對話。',
+        modelLabel: '測試模型',
+        customOption: '自訂模型 ID…',
+        customPlaceholder: '例如：openai/gpt-5.4-nano 或 ollama/qwen3:8b',
+        noModelsOption: '尚未有可用模型（請輸入自訂 ID 或新增模型連線）',
+        run: '測試連線',
+        rerun: '重新測試',
+        running: '測試中…',
+        cancel: '取消',
+        needInstall: '請先安裝並啟用此 CLI，再執行模型連線測試。',
+        needUpdate: '請先將此 CLI 更新至支援版本，再執行模型連線測試。',
+        needBackend: '請先到下方「模型連線」新增至少一把 API 金鑰或端點，才能測試連線。',
+        needModel: '請選擇或輸入一個「模型來源/模型」格式的模型 ID。',
+        outcomes: {
+          ok: '模型連線成功',
+          'missing-model': '尚未選擇模型',
+          'missing-backend': '尚未設定模型連線',
+          'sandbox-refused': '沙箱無法執行此次測試',
+          cancelled: '已取消測試',
+          timeout: '模型連線逾時',
+          'cli-error': '模型連線失敗',
+          'empty-reply': '模型未回傳內容',
+        },
+        replyLabel: '模型回覆',
+        tokens: (inp: number, out: number) => `${inp} 輸入 · ${out} 輸出 tokens`,
+        cost: (usd: number) => `$${usd < 0.0001 ? '<0.0001' : usd.toFixed(4)}`,
+      },
       /** The switch that lets a CLI use a terminal in the sandbox (SANDBOX_TERMINAL_SUPPORT). */
       sandboxTerminal: {
         label: '讓 OpenHands 在沙箱裡使用終端機：它的指令因此可以讀寫你其他的終端機視窗',
@@ -7711,7 +7741,7 @@ export const zhTW = {
       },
       {
         title: '準備一位成員',
-        body: '在「設定」加入成員或接上自訂 ACP（金鑰、端點或 Ollama），也能隨時暫停成員而不登出。點卡通頭像看身份，設定首席成員記憶、依任務分派模型與代理設定，或用「搜尋設定」快速尋找。',
+        body: '在「設定」加入成員或自訂 ACP（金鑰、端點、Ollama），開源成員可乾跑測試模型連線，也能隨時暫停。點卡通頭像看身份，設定首席記憶、依任務分派模型與代理設定，或用「搜尋設定」快速尋找。',
         action: '開啟設定',
       },
       {

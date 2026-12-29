@@ -315,6 +315,14 @@ import {
   evaluateCustomAcpVerdict,
   type CustomAcpProbeFacts,
 } from '../src/shared/customAcp';
+import {
+  canStartOpenDryRun,
+  classifyOpenDryRunOutcome,
+  isOpenDryRunSuccess,
+  openDryRunGate,
+  openDryRunPolicy,
+} from '../src/shared/openDryRun';
+import { OpenDryRunService } from '../src/server/openDryRun';
 import { answerCustomAcpPermission, pickCustomAcpPermissionConfig } from '../src/server/agents/customAcp';
 import { isGatewayFullAccessOnly, isGatewayOverHttp, isGatewaySandboxedMcp } from '../src/server/gateway';
 import { ToolLibrary } from '../src/server/tools';
@@ -15273,6 +15281,190 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
           expect(tsVal, JSON.stringify({ hasLive, hasSnap, liveGt })).toBe(bendVal);
         }
       }
+    }
+  });
+
+  it('matches open-source coding agent dry-run invariants (bend/open_dry_run.bend)', async () => {
+    const mod = await load('open_dry_run');
+    const bools = [false, true] as const;
+
+    // 1. Pre-flight admission gate: exhaustive 2^3 cross-check
+    const gateTag = {
+      allowed: 'GateAllowed',
+      'not-open': 'GateNotOpen',
+      'not-implemented': 'GateNotImplemented',
+      busy: 'GateBusy',
+    } as const;
+    for (const isOpen of bools) {
+      for (const implemented of bools) {
+        for (const busy of bools) {
+          const tsGate = openDryRunGate({ isOpen, implemented, busy });
+          const bendGate = mod.open_dry_run_gate!(isOpen, implemented, busy) as { $: string };
+          expect(gateTag[tsGate], `gate:${isOpen}/${implemented}/${busy}`).toBe(bendGate.$);
+          expect(tsGate === 'allowed').toBe(Boolean(mod.gate_is_allowed!(bendGate)));
+        }
+      }
+    }
+
+    // 2. Immutable least-privilege policy cross-check
+    const tsPolicy = openDryRunPolicy();
+    const bendPolicy = mod.open_dry_run_policy!() as { $: string };
+    expect(Boolean(mod.policy_is_safe!(bendPolicy))).toBe(true);
+    expect(tsPolicy).toEqual({
+      permission: 'read-only',
+      isolatedCwd: true,
+      ephemeralState: true,
+      allowMcp: false,
+      allowNative: false,
+      allowApprovals: false,
+      useSavedBinOnly: true,
+    });
+
+    // 3. Outcome classification: exhaustive 2^7 cross-check
+    const outcomeTag = {
+      ok: 'DryRunOk',
+      'missing-model': 'DryRunMissingModel',
+      'missing-backend': 'DryRunMissingBackend',
+      'sandbox-refused': 'DryRunSandboxRefused',
+      cancelled: 'DryRunCancelled',
+      timeout: 'DryRunTimeout',
+      'cli-error': 'DryRunCliError',
+      'empty-reply': 'DryRunEmptyReply',
+    } as const;
+    for (const hasModel of bools) {
+      for (const hasBackend of bools) {
+        for (const sandboxOk of bools) {
+          for (const cancelled of bools) {
+            for (const timedOut of bools) {
+              for (const cliOk of bools) {
+                for (const hasReply of bools) {
+                  const tsOutcome = classifyOpenDryRunOutcome({
+                    hasModel,
+                    hasBackend,
+                    sandboxOk,
+                    cancelled,
+                    timedOut,
+                    cliOk,
+                    hasReply,
+                  });
+                  const bendOutcome = mod.open_dry_run_outcome!(hasModel, hasBackend, sandboxOk, cancelled, timedOut, cliOk, hasReply) as {
+                    $: string;
+                  };
+                  expect(
+                    outcomeTag[tsOutcome],
+                    `outcome:${hasModel}/${hasBackend}/${sandboxOk}/${cancelled}/${timedOut}/${cliOk}/${hasReply}`,
+                  ).toBe(bendOutcome.$);
+                  expect(isOpenDryRunSuccess(tsOutcome)).toBe(Boolean(mod.is_dry_run_ok!(bendOutcome)));
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+
+    // 4. Settings UI button enablement: exhaustive 2^4 cross-check
+    for (const installed of bools) {
+      for (const tooOld of bools) {
+        for (const hasBackend of bools) {
+          for (const running of bools) {
+            const tsEnabled = canStartOpenDryRun({ installed, tooOld, hasBackend, running });
+            const bendEnabled = Boolean(mod.open_dry_run_button_enabled!(installed, tooOld, hasBackend, running));
+            expect(tsEnabled, `btn:${installed}/${tooOld}/${hasBackend}/${running}`).toBe(bendEnabled);
+          }
+        }
+      }
+    }
+
+    // 5. Real-code cross-check: drive OpenDryRunService for admission refusal (not-open & busy),
+    // missing-model, missing-backend, sandbox-refused, cancelled, cli-error, empty-reply, and ok.
+    const dir = mkdtempSync(join(tmpdir(), 'relay-bend-open-dry-run-'));
+    try {
+      const db = openDatabase(join(dir, 'relay.db'));
+      try {
+        const settings = new SettingsStore(db);
+        const providers = {
+          models: async () => ({
+            provider: 'pi' as const,
+            models: [{ id: 'openai/gpt-test' }],
+            efforts: [],
+            cliDefaultModel: 'openai/gpt-test',
+            source: 'cli' as const,
+          }),
+        };
+        let sandboxAvailableOk = true;
+        let releaseSlow: (() => void) | undefined;
+        const svc = new OpenDryRunService({
+          settings,
+          providers,
+          runners: {
+            pi: {
+              provider: 'pi',
+              run: async (o) => {
+                expect(o.permission).toBe('read-only');
+                expect(o.stateKey).toBeUndefined();
+                expect(o.mcpServers).toBeUndefined();
+                expect(o.requestApproval).toBeUndefined();
+                if (o.model === 'openai/slow') {
+                  await new Promise<void>((resolve) => {
+                    releaseSlow = resolve;
+                    o.signal.addEventListener('abort', () => resolve(), { once: true });
+                  });
+                  if (o.signal.aborted) throw new Error('aborted');
+                }
+                if (o.model === 'openai/boom') throw new Error('upstream 500');
+                if (o.model === 'openai/empty') return {};
+                o.onEvent({ type: 'text', text: 'OK' });
+                return { inputTokens: 4, outputTokens: 1 };
+              },
+            },
+          },
+          here: {
+            platform: 'darwin',
+            sandboxAvailable: async () => (sandboxAvailableOk ? { ok: true } : { ok: false, reason: 'sandbox unavailable' }),
+          },
+          tmpRoot: join(dir, 'tmp'),
+        });
+        await expect(svc.run('claude')).rejects.toMatchObject({ status: 400 });
+        const badModel = await svc.run('pi', { model: 'not-a-backend-model' });
+        expect(outcomeTag[badModel.outcome]).toBe(
+          (mod.open_dry_run_outcome!(false, false, true, false, false, true, true) as { $: string }).$,
+        );
+        const noBackend = await svc.run('pi', { model: 'openai/gpt-test' });
+        expect(outcomeTag[noBackend.outcome]).toBe(
+          (mod.open_dry_run_outcome!(true, false, true, false, false, true, true) as { $: string }).$,
+        );
+        settings.backends.setApiKey('openai', 'sk-bend-verify-key');
+        sandboxAvailableOk = false;
+        const sandboxRefused = await svc.run('pi', { model: 'openai/gpt-test' });
+        expect(outcomeTag[sandboxRefused.outcome]).toBe(
+          (mod.open_dry_run_outcome!(true, true, false, false, false, true, true) as { $: string }).$,
+        );
+        expect(sandboxRefused.ok).toBe(false);
+        sandboxAvailableOk = true;
+        const cliErr = await svc.run('pi', { model: 'openai/boom' });
+        expect(outcomeTag[cliErr.outcome]).toBe(
+          (mod.open_dry_run_outcome!(true, true, true, false, false, false, false) as { $: string }).$,
+        );
+        const empty = await svc.run('pi', { model: 'openai/empty' });
+        expect(outcomeTag[empty.outcome]).toBe((mod.open_dry_run_outcome!(true, true, true, false, false, true, false) as { $: string }).$);
+        const slow = svc.run('pi', { model: 'openai/slow' });
+        await new Promise((r) => setTimeout(r, 20));
+        await expect(svc.run('pi', { model: 'openai/gpt-test' })).rejects.toMatchObject({ status: 409 });
+        expect(svc.cancel('pi')).toBe(true);
+        const cancelled = await slow;
+        releaseSlow?.();
+        expect(outcomeTag[cancelled.outcome]).toBe(
+          (mod.open_dry_run_outcome!(true, true, true, true, false, false, false) as { $: string }).$,
+        );
+        const ok = await svc.run('pi', { model: 'openai/gpt-test' });
+        expect(outcomeTag[ok.outcome]).toBe((mod.open_dry_run_outcome!(true, true, true, false, false, true, true) as { $: string }).$);
+        expect(ok.ok).toBe(true);
+      } finally {
+        db.close();
+      }
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
     }
   });
 

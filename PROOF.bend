@@ -22,6 +22,7 @@ import ./bend/desktop_icons.bend as DeskIcons
 import ./bend/ui_layout.bend as UiLayout
 import ./bend/task_map.bend as TaskMap
 import ./bend/project_share.bend as ProjShare
+import ./bend/open_dry_run.bend as OpenDryRun
 import ./LAWS.bend as Laws
 
 # ============================================================================
@@ -14683,6 +14684,80 @@ def Laws.desktop_rollback_schema_advanced_requires_live_known(gt):
   {==}
 
 def Laws.desktop_rollback_schema_advanced_requires_snapshot_known(gt):
+  {==}
+
+# --- Open-source coding agent dry-run connection tests ---
+
+def Laws.open_dry_run_refuses_non_open_provider(impl, busy):
+  {==}
+
+def Laws.open_dry_run_refuses_unimplemented(busy):
+  {==}
+
+def Laws.open_dry_run_single_flight_busy():
+  {==}
+
+def Laws.open_dry_run_admits_ready_idle_open_provider():
+  {==}
+
+def Laws.open_dry_run_policy_always_least_privilege():
+  {==}
+
+def Laws.open_dry_run_missing_model_never_ok(b, s, c, t, k, r):
+  {==}
+
+def Laws.open_dry_run_missing_backend_never_ok(s, c, t, k, r):
+  {==}
+
+def Laws.open_dry_run_sandbox_refusal_never_ok(c, t, k, r):
+  {==}
+
+def Laws.open_dry_run_cancelled_never_ok(t, k, r):
+  {==}
+
+def Laws.open_dry_run_timeout_never_ok(k, r):
+  {==}
+
+def Laws.open_dry_run_cli_error_never_ok(r):
+  {==}
+
+def Laws.open_dry_run_empty_reply_never_ok():
+  {==}
+
+def Laws.open_dry_run_ok_only_when_all_pass():
+  {==}
+
+def Laws.open_dry_run_button_requires_installed(o, b, r):
+  {==}
+
+def Laws.open_dry_run_button_refuses_too_old(i, b, r):
+  match i:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.open_dry_run_button_requires_backend(i, o, r):
+  match i o:
+    case True{} False{}:
+      {==}
+    case True{} True{}:
+      {==}
+    case False{} _:
+      {==}
+
+def Laws.open_dry_run_button_disabled_while_running(i, o, b):
+  match i o b:
+    case True{} False{} True{}:
+      {==}
+    case True{} False{} False{}:
+      {==}
+    case True{} True{} _:
+      {==}
+    case False{} _ _:
+      {==}
+
+def Laws.open_dry_run_button_enabled_when_ready():
   {==}
 
 # --- WSL2 -> Windows loopback bridge admission & fallback gates ---

@@ -6945,7 +6945,7 @@ export const en: Messages = {
       hints: {
         member:
           'Install or update it, sign in and accounts, API keys, default model and reasoning effort, per-turn limits, executable, environment variables.',
-        openAgent: 'Install or update it, the model connection it uses, its default model, turn limits and its own settings.',
+        openAgent: 'Install or update it, dry-run its model connection, set its default model, turn limits and its own settings.',
         homeScreen: 'Open Harness Relay on a phone or tablet, as it runs on this computer, and add it to the Home Screen.',
       },
       /** Other words each one is found by (not shown), separated by commas: words people type. */
@@ -6962,7 +6962,8 @@ export const en: Messages = {
           'lead config, agent config, mcp, mcp server, skill, skills, hook, hooks, tool, tools, memory, instructions, plugins, subagents, override, custom',
         member:
           'sign in, sign out, log in, login, log out, logout, pause, resume, paused, account, API key, token, model, reasoning effort, executable, path, environment variables, env, install, update, roll back, usage, plan, quota, credits, limits, subagents',
-        openAgent: 'open source, open agent, model connection, endpoint, pause, resume, paused, install, update, model, steps',
+        openAgent:
+          'open source, open agent, model connection, endpoint, dry run, test connection, pause, resume, paused, install, update, model, steps',
         memberLimit: 'cost limit, per-turn limit, session limit, USD, steps, cap, budget',
         backends:
           'model connections, endpoint, API key, provider, OpenAI, Anthropic, xAI, Ollama, local Ollama, install, remove, warm up, memory check, vLLM, llama.cpp, OpenAI-compatible, local model, context window',
@@ -7063,6 +7064,35 @@ export const en: Messages = {
         "The Claude subscription and Grok's sign-in cannot be used by these CLIs (Anthropic does not allow its subscription in third-party programs): use an API key or your own endpoint.",
       goBackends: 'Go to Model connections →',
       noCliDefault: 'CLI default: none (members need a model)',
+      dryRun: {
+        title: 'Test model connection (dry run)',
+        hint: 'Sends a minimal read-only ping inside an isolated empty folder and sandbox to verify this CLI can reach and answer with your model connection, without changing files or chats.',
+        modelLabel: 'Model to test',
+        customOption: 'Custom model ID…',
+        customPlaceholder: 'e.g. openai/gpt-5.4-nano or ollama/qwen3:8b',
+        noModelsOption: 'No models listed yet (enter a custom ID or add a Model connection)',
+        run: 'Test connection',
+        rerun: 'Test again',
+        running: 'Testing…',
+        cancel: 'Cancel',
+        needInstall: 'Install this CLI first to run a dry-run connection test.',
+        needUpdate: 'Update this CLI to a supported version before running a dry-run test.',
+        needBackend: 'Add an API key or custom endpoint under Model connections below before testing.',
+        needModel: 'Choose or enter a model ID as "backend/model" to test.',
+        outcomes: {
+          ok: 'Model connection succeeded',
+          'missing-model': 'No model selected',
+          'missing-backend': 'Model connection not configured',
+          'sandbox-refused': 'Blocked by sandbox',
+          cancelled: 'Dry run cancelled',
+          timeout: 'Connection timed out',
+          'cli-error': 'Model connection failed',
+          'empty-reply': 'Model returned an empty reply',
+        },
+        replyLabel: 'Reply',
+        tokens: (inp, out) => `${inp} in · ${out} out tokens`,
+        cost: (usd) => `$${usd < 0.0001 ? '<0.0001' : usd.toFixed(4)}`,
+      },
       sandboxTerminal: {
         label: 'Let OpenHands use a terminal in the sandbox: its commands can then read and write your other terminal windows',
         detail:
@@ -7918,7 +7948,7 @@ export const en: Messages = {
       },
       {
         title: 'Get a member ready',
-        body: 'Add members in Settings (keys, Ollama, or custom ACP). Pause without signing out; toggle avatars, route lead tasks by model, set lead agent config & memory, or use Search settings.',
+        body: 'Add members in Settings (keys, Ollama, ACP) & dry-run open agents. Pause anytime; toggle avatars, route lead tasks by model, set lead agent config & memory, or use Search settings.',
         action: 'Open Settings',
       },
       {
