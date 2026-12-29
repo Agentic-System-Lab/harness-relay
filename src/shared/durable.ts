@@ -13,20 +13,7 @@ import type {
   DurableSignalStatus,
   DurableTimerStatus,
   RunErrorKind,
-  ServerLimits,
 } from './types';
-
-/**
- * Guaranteed resilience floor when a conversation enables `ConversationSettings.autoResume` in Team
- * settings: raises its consecutive restart auto-resume limit (while staying strictly bounded against
- * crash loops) and ensures transient retries and model/account fallback stay active even if global
- * runtime limits are lowered or 0.
- */
-export const TEAM_AUTO_RESUME_LIMITS = {
-  restartResumes: 10,
-  turnRetries: 2,
-  modelSwitches: 2,
-} as const;
 
 export const DURABLE_LIMITS = {
   /** The run log's entries kept for each conversation (`run_events`), the newest. */
@@ -145,35 +132,8 @@ export interface RecoveryInput {
   clean: boolean;
   /** Times in a row this run already carried on after a restart. */
   resumes: number;
-  /** Effective consecutive restart limit (`effectiveRestartLimit(ServerLimits.restartResumes, conv.settings.autoResume)`). */
+  /** `ServerLimits.restartResumes` (0: never by itself). */
   limit: number;
-}
-
-/**
- * Effective consecutive restart auto-resume limit for a conversation (`effective_restart_limit` in `bend/durable.bend`):
- * follows the global `ServerLimits.restartResumes` by default, and when the team has `autoResume` enabled in Team
- * settings, raises it to at least `TEAM_AUTO_RESUME_LIMITS.restartResumes` (always finite and bounded).
- */
-export function effectiveRestartLimit(globalLimit: number, teamAutoResume?: boolean): number {
-  const base = Math.max(0, Math.floor(globalLimit));
-  return teamAutoResume ? Math.max(base, TEAM_AUTO_RESUME_LIMITS.restartResumes) : base;
-}
-
-/**
- * Effective transient-failure retry & model-switch limits for a conversation: follows the global runtime limits by
- * default, and when the team has `autoResume` enabled, ensures at least `TEAM_AUTO_RESUME_LIMITS` retries and switches.
- */
-export function effectiveRetryLimits(
-  limits: Pick<ServerLimits, 'turnRetries' | 'modelSwitches'>,
-  teamAutoResume?: boolean,
-): { turnRetries: number; modelSwitches: number } {
-  const turnRetries = Math.max(0, Math.floor(limits.turnRetries));
-  const modelSwitches = Math.max(0, Math.floor(limits.modelSwitches));
-  if (!teamAutoResume) return { turnRetries, modelSwitches };
-  return {
-    turnRetries: Math.max(turnRetries, TEAM_AUTO_RESUME_LIMITS.turnRetries),
-    modelSwitches: Math.max(modelSwitches, TEAM_AUTO_RESUME_LIMITS.modelSwitches),
-  };
 }
 
 /** Whether a run cut off when Harness Relay stopped carries on by itself: while restarts are left. */

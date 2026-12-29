@@ -25,7 +25,6 @@ import {
   type ProviderModels,
   type ProviderStatus,
 } from '../../shared/types';
-import { effectiveRestartLimit, effectiveRetryLimits } from '../../shared/durable';
 import { api } from '../api';
 import { cannotSteer } from '../chat';
 import { checkProblems } from '../checks';
@@ -187,31 +186,6 @@ export function SteerOption({ enabled, agents, onChange }: { enabled: boolean; a
       <span className="small muted" id={hint}>
         {enabled ? t.team.steerHint.on : t.team.steerHint.off}
         {enabled && cannot.length > 0 && <> {t.team.steerUnsupported(cannot.map((a) => `@${a.name}`).join(', '))}</>}
-      </span>
-    </div>
-  );
-}
-
-/**
- * Team auto-resume (`ConversationSettings.autoResume`): keeps this team continuing automatically
- * after Harness Relay restarts, crashes, updates, or transient errors/limits, with resilient floors.
- */
-export function AutoResumeOption({ enabled, onChange }: { enabled: boolean; onChange: (on: boolean) => void }) {
-  const t = useT();
-  const hint = useId();
-  const limits = useLimits();
-  const restarts = effectiveRestartLimit(limits.restartResumes, true);
-  const retries = effectiveRetryLimits(limits, true);
-  return (
-    <div className="field auto-team auto-resume-option">
-      <label className="check-row">
-        <input type="checkbox" aria-describedby={hint} checked={enabled} onChange={(e) => onChange(e.target.checked)} />
-        <span>{t.team.autoResume}</span>
-      </label>
-      <span className="small muted" id={hint}>
-        {enabled
-          ? t.team.autoResumeHint.on(restarts, retries.turnRetries, retries.modelSwitches)
-          : t.team.autoResumeHint.off(limits.restartResumes)}
       </span>
     </div>
   );
@@ -722,9 +696,6 @@ export function TeamEditor({
         )}
         {!template && teamOptionsInEditor && (
           <SteerOption enabled={Boolean(settings.steer)} agents={agents} onChange={(on) => setSettings({ steer: on || undefined })} />
-        )}
-        {!template && teamOptionsInEditor && (
-          <AutoResumeOption enabled={Boolean(settings.autoResume)} onChange={(on) => setSettings({ autoResume: on || undefined })} />
         )}
         {template && checksEditor}
         {showMembers && modeCards}

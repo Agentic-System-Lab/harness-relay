@@ -143,13 +143,11 @@ import {
   PanelIcon,
   PinIcon,
   PreviewIcon,
-  RetryIcon,
   ShareIcon,
   SpeakerIcon,
   TrashIcon,
   UsersIcon,
 } from './icons';
-import { effectiveRestartLimit, effectiveRetryLimits } from '../../shared/durable';
 import { parseMeetingTime } from '../../shared/meeting';
 import { autoOpenHtmlArtifact, collectArtifacts, followArtifactUpdate } from '../artifacts';
 import { meetingManager } from '../meetingManager';
@@ -624,7 +622,6 @@ export function ChatView({
   const [state, dispatch] = useReducer(reducer, { conv: null, running: false, active: [], command: false, held: false, preparing: false });
   const [error, setError] = useState('');
   const [openingBusy, setOpeningBusy] = useState(false);
-  const limits = useLimits();
   const [deleting, setDeleting] = useState(false);
   const [connected, setConnected] = useState(false);
   /** The conversation is gone (deleted): stop reconnecting. */
@@ -2511,21 +2508,6 @@ export function ChatView({
             <span className={`badge ${conv.settings.permission === 'full' ? 'danger' : ''}`}>
               {t.permissions[permissionLevel(conv.settings)].label}
             </span>
-            {conv.settings.autoResume && (
-              <button
-                type="button"
-                className="badge auto-resume-badge"
-                onClick={() => setTeamOpen(true)}
-                title={t.team.autoResumeBadgeTitle(
-                  effectiveRestartLimit(limits.restartResumes, true),
-                  effectiveRetryLimits(limits, true).turnRetries,
-                  effectiveRetryLimits(limits, true).modelSwitches,
-                )}
-              >
-                <RetryIcon size={12} />
-                <span>{t.team.autoResumeBadge}</span>
-              </button>
-            )}
             {conv.schedule && (
               <button
                 type="button"
@@ -3555,7 +3537,6 @@ function TeamDrawer({
       if (reviewOnly || budgetOnly) {
         if (switches.includes('leadReview')) await api.setLeadReview(conv.id, Boolean(team.settings.leadReview));
         if (switches.includes('steer')) await api.setSteer(conv.id, Boolean(team.settings.steer));
-        if (switches.includes('autoResume')) await api.setAutoResume(conv.id, Boolean(team.settings.autoResume));
         if (budgetChanged) await api.updateConversation(conv.id, { budget: parsedBudget.value ?? null });
         onClose();
         return;

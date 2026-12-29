@@ -50,8 +50,7 @@ function reopen(): Database {
 }
 
 /** What a rewind to before schema 109 takes away: `project_ask_messages.suggested_relays_json`. */
-const UNDO_SCHEMA_110 =
-  'ALTER TABLE conversations DROP COLUMN auto_resume; ALTER TABLE project_relays DROP COLUMN resumes; ALTER TABLE project_relays DROP COLUMN lang;';
+const UNDO_SCHEMA_110 = 'ALTER TABLE project_relays DROP COLUMN resumes; ALTER TABLE project_relays DROP COLUMN lang;';
 const UNDO_SCHEMA_109 = `${UNDO_SCHEMA_110} ALTER TABLE project_ask_messages DROP COLUMN suggested_relays_json;`;
 /** What a rewind to before schema 108 takes away: cross-project links, relays, and `project_ledger.shared`. */
 const UNDO_SCHEMA_108 = `${UNDO_SCHEMA_109} DROP INDEX IF EXISTS project_relays_thread; DROP INDEX IF EXISTS project_relays_to; DROP INDEX IF EXISTS project_relays_from; DROP TABLE IF EXISTS project_relays; DROP INDEX IF EXISTS project_links_pair; DROP INDEX IF EXISTS project_links_to; DROP INDEX IF EXISTS project_links_from; DROP TABLE IF EXISTS project_links; ALTER TABLE project_ledger DROP COLUMN shared;`;
@@ -5665,9 +5664,8 @@ describe('Store schedules', () => {
     ).toEqual(['g_early_b', 'g_early_a']);
   });
 
-  it('migrates schema 109 to 110 adding conversations.auto_resume and project_relays.resumes/lang and persisting them across restarts', () => {
+  it('migrates schema 109 to 110 adding project_relays.resumes/lang and persisting them across restarts', () => {
     const store = new Store(db);
-    store.create({ ...sampleConversation(), id: 'c110', title: 'AutoResumeMig' });
     store.createGroup({ id: 'g110a', name: 'ApiProj110' });
     store.createGroup({ id: 'g110b', name: 'WebProj110' });
     store.setTaskGroup('g110a', true, 'API', 1000);
@@ -5675,14 +5673,9 @@ describe('Store schedules', () => {
     db.exec(`${UNDO_SCHEMA_110} PRAGMA user_version = 109;`);
     const upgraded = reopen();
     expect(Number((upgraded.prepare('PRAGMA user_version').get() as { user_version: number }).user_version)).toBe(110);
-    const convCols = (upgraded.prepare("PRAGMA table_info('conversations')").all() as { name: string }[]).map((c) => c.name);
-    expect(convCols).toContain('auto_resume');
     const relayCols = (upgraded.prepare("PRAGMA table_info('project_relays')").all() as { name: string }[]).map((c) => c.name);
     expect(relayCols).toEqual(expect.arrayContaining(['resumes', 'lang']));
     const storeAfter = new Store(upgraded);
-    const conv = storeAfter.get('c110')!;
-    conv.settings.autoResume = true;
-    storeAfter.saveMeta(conv);
     storeAfter.saveProjectRelay({
       id: 'rel_110',
       threadId: 'th_110',
@@ -5703,7 +5696,6 @@ describe('Store schedules', () => {
       updatedAt: 3000,
     });
     const reloaded = new Store(reopen());
-    expect(reloaded.get('c110')?.settings.autoResume).toBe(true);
     const relay = reloaded.projectRelay('rel_110');
     expect(relay?.resumes).toBe(2);
     expect(relay?.lang).toBe('en');

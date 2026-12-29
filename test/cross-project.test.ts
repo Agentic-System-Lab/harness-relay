@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   canCreateProjectLink,
   crossProjectAdjustmentRelayAutoApplies,
@@ -1056,6 +1056,88 @@ describe('cross-project store, orchestrator, and HTTP API integration', () => {
     expect(resumed.status).toBe('answered');
     expect(resumed.resumes).toBe(1);
     expect(resumed.replyText).toContain('API v2');
+
+    // Restart recovery (3): under restartResumes limit, an interrupted `request` relay (even agent-originated with
+    // hop at cap, already approved into `answering`) auto-resumes into adjustment planning and completes cleanly.
+    h.store.saveProjectRelay({
+      id: 'xpr_resume_req',
+      threadId: 'xpt_resume_req',
+      fromGroupId: pA,
+      fromGroupName: 'Client',
+      toGroupId: pB,
+      toGroupName: 'Server',
+      intent: 'request',
+      origin: 'task',
+      fromPermission: 'edit',
+      hop: 2,
+      chain: [pA],
+      text: 'Please add v2 pagination support',
+      status: 'answering',
+      resumes: 0,
+      lang: 'en',
+      createdAt: now + 20,
+      updatedAt: now + 20,
+    });
+    h.store.setAdjustments(pB, {
+      version: 'v-req-int',
+      state: 'planning',
+      at: now + 20,
+      automatic: true,
+      forceProposed: true,
+      crossProjectRelayId: 'xpr_resume_req',
+      crossProjectThreadId: 'xpt_resume_req',
+      resumes: 0,
+      lang: 'en',
+    });
+    h.setReply(() => JSON.stringify({ summary: 'Proposed pagination update', items: [] }));
+    h.orchestrator.resumeInterrupted();
+    await h.orchestrator.settled(2000);
+    await vi.waitFor(() => expect(h.store.projectRelay('xpr_resume_req')?.status).toBe('delivered'));
+    expect(h.store.projectRelay('xpr_resume_req')?.resumes).toBe(1);
+
+    // Restart recovery (4): if a resumed `request` relay fails synchronously during dispatch (e.g., target project has
+    // pending clarification), step 5 must clean up the stale `planning` adjustmentPlan instead of stranding it forever.
+    const prevClarify = (h.orchestrator as unknown as { projectClarificationPending: (g: string) => boolean }).projectClarificationPending;
+    (h.orchestrator as unknown as { projectClarificationPending: (g: string) => boolean }).projectClarificationPending = (g: string) =>
+      g === pB;
+    try {
+      h.store.saveProjectRelay({
+        id: 'xpr_sync_fail',
+        threadId: 'xpt_sync_fail',
+        fromGroupId: pA,
+        fromGroupName: 'Client',
+        toGroupId: pB,
+        toGroupName: 'Server',
+        intent: 'request',
+        origin: 'user',
+        fromPermission: 'edit',
+        hop: 0,
+        chain: [pA],
+        text: 'Request while clarification pending',
+        status: 'answering',
+        resumes: 0,
+        lang: 'en',
+        createdAt: now + 30,
+        updatedAt: now + 30,
+      });
+      h.store.setAdjustments(pB, {
+        version: 'v-sync-fail',
+        state: 'planning',
+        at: now + 30,
+        automatic: true,
+        forceProposed: true,
+        crossProjectRelayId: 'xpr_sync_fail',
+        crossProjectThreadId: 'xpt_sync_fail',
+        resumes: 0,
+        lang: 'en',
+      });
+      h.orchestrator.resumeInterrupted();
+      await h.orchestrator.settled(2000);
+      expect(h.store.projectRelay('xpr_sync_fail')?.status).toBe('failed');
+      expect(h.store.adjustmentPlan(pB)?.state).toBe('failed');
+    } finally {
+      (h.orchestrator as unknown as { projectClarificationPending: (g: string) => boolean }).projectClarificationPending = prevClarify;
+    }
   });
 
   it('propagates autonomous threadId to enforce cycle detection and hop-cap hand-backs', async () => {

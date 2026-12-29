@@ -4371,8 +4371,6 @@ export function createApp({
     const reviewBefore = Boolean(conv.settings.leadReview);
     // So may steering (its own request, while the team replies): that switch stands too.
     const steerBefore = Boolean(conv.settings.steer);
-    // So may resilient auto-continuation (its own request, while the team replies): that switch stands too.
-    const autoResumeBefore = Boolean(conv.settings.autoResume);
     const b = await body<Partial<Conversation> & { createCwd?: unknown; budget?: unknown }>(c);
     const hasBudget = 'budget' in b;
     const nextBudget = hasBudget ? validateBudget(b.budget, 'budget') : undefined;
@@ -4427,10 +4425,6 @@ export function createApp({
         if (Boolean(conv.settings.steer) !== steerBefore) {
           if (conv.settings.steer) next.steer = true;
           else delete next.steer;
-        }
-        if (Boolean(conv.settings.autoResume) !== autoResumeBefore) {
-          if (conv.settings.autoResume) next.autoResume = true;
-          else delete next.autoResume;
         }
         const prevPermission = conv.settings.permission;
         const nextAgents = b.agents ? agents : applyConvPermissionToAgents(prevPermission, next.permission, agents);
@@ -6687,14 +6681,6 @@ export function createApp({
     if (typeof b.on !== 'boolean') throw new HttpError(400, t().invalidField('on'));
     const conv = orchestrator.setSteer(c.req.param('id'), b.on);
     return c.json({ steer: Boolean(conv.settings.steer) });
-  });
-
-  // Resilient auto-continuation on or off, at any time (Team settings' box, also while the team replies).
-  app.put('/api/conversations/:id/auto-resume', async (c) => {
-    const b = await body<{ on?: unknown }>(c);
-    if (typeof b.on !== 'boolean') throw new HttpError(400, t().invalidField('on'));
-    const conv = orchestrator.setAutoResume(c.req.param('id'), b.on);
-    return c.json({ autoResume: Boolean(conv.settings.autoResume) });
   });
 
   // Decline it: the current team stays, and answers the question.

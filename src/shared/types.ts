@@ -2982,15 +2982,6 @@ export interface ConversationSettings {
    */
   steer?: boolean;
   /**
-   * Resilient auto-continuation: when enabled in Team settings, this conversation keeps continuing
-   * automatically across Harness Relay restarts, crashes, and transient connection/rate-limit/model
-   * failures — raising its consecutive restart auto-resume limit to at least
-   * `TEAM_AUTO_RESUME_LIMITS.restartResumes` (10) and guaranteeing automatic retries & model/account
-   * fallback even if global runtime limits are lower or 0. Always respects explicit user Stop, pending
-   * user questions/approvals, expired approvals, paused providers, and budget limits.
-   */
-  autoResume?: boolean;
-  /**
    * Team checks: what Harness Relay itself checks the team's work against once the team has answered,
    * whichever CLI each member runs on (`CheckList`). Copied from a template with the team; once the
    * conversation has a list, a new team or template leaves it as it is.
@@ -5360,6 +5351,7 @@ export interface DurableCheckpoint {
     watchedJobWake?: boolean;
     forcedReadOnly?: boolean;
     usageQuestionId?: string;
+    skillsDesign?: boolean;
   };
   /** Checks card message id created during `checks` (post-turn or standalone recheck), resumed on restart. */
   checksMessageId?: string;
@@ -5387,6 +5379,16 @@ export interface DurableCheckpoint {
   reviewOnly?: boolean;
   /** Question usage id carried into a resumed `lead_review` run. */
   reviewUsageQuestionId?: string;
+  /** Context carried into post-turn lead review for unattended/autonomous/read-only provenance across restarts. */
+  reviewContext?: {
+    refuseApprovals?: boolean;
+    unattended?: string;
+    autonomous?: boolean;
+    projectWake?: boolean;
+    watchedJobWake?: boolean;
+    forcedReadOnly?: boolean;
+    usageQuestionId?: string;
+  };
   /**
    * The user stopped this run (their Stop, the chat's or a message's "Stop and ask this instead": `Orchestrator.stopHold()`,
    * written with the hold): a restart that finds it still `running` carries nothing of it on (`recoveryStep()`'s
@@ -7509,7 +7511,7 @@ export const DEFAULT_LIMITS: ServerLimits = {
   jobWakesInARow: 10,
   turnRetries: 2,
   modelSwitches: 2,
-  restartResumes: 2,
+  restartResumes: 10,
   turnHeartbeatMinutes: 15,
   freshHistoryMaxChars: 200_000,
   eventRetries: 2,
@@ -7691,7 +7693,7 @@ export const SERVER_LIMIT_SPECS: Record<ServerLimitKey, ServerLimitSpec> = {
     key: 'restartResumes',
     env: 'RELAY_RESTART_RESUMES',
     min: 0,
-    max: 5,
+    max: 20,
     defaultValue: DEFAULT_LIMITS.restartResumes,
   },
   turnHeartbeatMinutes: {

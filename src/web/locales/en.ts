@@ -457,18 +457,6 @@ export const en: Messages = {
     },
     steerUnsupported: (names) =>
       `Messages for ${names} wait in the queue as usual: the program they use cannot take a message into a running turn.`,
-    autoResume: 'Keep going automatically after restarts and transient errors',
-    autoResumeHint: {
-      on: (restarts: number, retries: number, switches: number) =>
-        `On: team design, replies, checks and lead review automatically resume after Harness Relay restarts, updates or crashes (up to ${restarts} times in a row), and transient errors or limits automatically retry (${retries}) or switch models (${switches}). Manual Stop, waiting for your answer, and expired approvals never auto-resume.`,
-      off: (restarts: number) =>
-        restarts > 0
-          ? `Uses the global limit (${restarts} automatic restart resumes). Turn on to give this team higher restart-resume and retry floors, even if the global limit is 0.`
-          : 'Global restart auto-resume is currently off. Turn this on so this team still continues automatically after restarts, updates or transient errors.',
-    },
-    autoResumeBadge: 'Auto-resume',
-    autoResumeBadgeTitle: (restarts: number, retries: number, switches: number) =>
-      `Team auto-resume is on (up to ${restarts} restart resumes, ${retries} retries, ${switches} model switches); click to open Team settings`,
     relayOrder: 'The first member leads: they take messages that @mention no one.',
     order: 'The order is the speaking order.',
     agentName: 'Member name',
@@ -711,7 +699,7 @@ export const en: Messages = {
     confirmCreateCwd: (dirs) => `These folders do not exist:\n${dirs}\nCreate them and save the team settings?`,
     drawerBusy: 'The team is replying; stop it to save',
     drawerReviewing: "The lead member is reviewing the team's replies; stop it to save",
-    drawerBusyReview: ' (lead review, steering and auto-resume alone can be saved now)',
+    drawerBusyReview: ' (lead review and steering alone can be saved now)',
     drawerPending:
       'You are adjusting the team the lead member proposed, which waits for your confirmation: saving uses this team, and it then answers your question.',
     drawerChanged:
@@ -7578,13 +7566,13 @@ export const en: Messages = {
       modelSwitches: {
         label: 'Automatic model switches in a turn',
         description:
-          "How many times a member's turn may move to another model of its CLI, or the same model on another account, when its model keeps failing or its plan's limit is reached. Never to another CLI, nor off your own endpoint. 0 turns switching off.",
+          "How many times a member's turn, team design or lead review may move to another model of its CLI, or the same model on another account, when its model keeps failing or its plan's limit is reached. Never to another CLI, nor off your own endpoint. 0 turns switching off.",
         unit: 'times',
       },
       restartResumes: {
         label: 'Continue after a restart',
         description:
-          'How many times in a row a team design, reply, check run or lead review cut off when Harness Relay stopped (a restart, an update, a crash) carries on by itself once it starts again. 0 waits for you unless auto-resume is turned on for that team in Team settings.',
+          'How many times in a row a team design, reply, team checks, lead review, side follow-up or cross-project relay cut off when Harness Relay stopped (a restart, an update, a crash) carries on by itself once it starts again. 0: it waits for you to Continue.',
         unit: 'times',
       },
       turnHeartbeatMinutes: {

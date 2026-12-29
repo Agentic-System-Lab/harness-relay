@@ -1196,22 +1196,3 @@ def ask_retry_allowed(
     )
   )
 
-# Maximum of two natural numbers.
-def nat_max(a: Nat, b: Nat) -> Nat:
-  match a b:
-    case 0n y:
-      y
-    case 1n+x 0n:
-      1n+x
-    case 1n+x 1n+y:
-      1n+nat_max(x, y)
-
-# Mirrors effectiveRestartLimit() and effectiveRetryLimits() in src/shared/durable.ts:
-# when per-team auto-resume is on, guarantees at least `floor` while never lowering a higher global limit.
-def effective_limit(global_limit: Nat, team_auto_resume: Bool, floor: Nat) -> Nat:
-  match team_auto_resume:
-    case False{}:
-      global_limit
-    case True{}:
-      nat_max(global_limit, floor)
-

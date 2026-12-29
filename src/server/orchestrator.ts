@@ -488,8 +488,6 @@ import {
   backgroundResumeStep,
   cutOffKind,
   designOf,
-  effectiveRestartLimit,
-  effectiveRetryLimits,
   makeUpStep,
   eventSignalAttempts,
   pauseReminderSends,
@@ -9940,6 +9938,7 @@ export class Orchestrator {
             ...(builtRun.watchedJobWake ? { watchedJobWake: true } : {}),
             ...(builtRun.forcedReadOnly ? { forcedReadOnly: true } : {}),
             ...(builtRun.usageQuestionId ? { usageQuestionId: builtRun.usageQuestionId } : {}),
+            ...(opts.skillsDesign ? { skillsDesign: true } : {}),
           }
         : undefined;
       runId =
@@ -11620,7 +11619,7 @@ export class Orchestrator {
         ...(budgets.length ? { budgets } : {}),
       });
       const planOutputSchema = planSchema(planCtx.available);
-      const { turnRetries: retryLimit, modelSwitches: switchLimit } = effectiveRetryLimits(liveLimits, conv.settings.autoResume);
+      const { turnRetries: retryLimit, modelSwitches: switchLimit } = liveLimits;
       let account = this.settings.resolveAccount(lead.provider, lead.account);
       let modelChoice: string | undefined = lead.model;
       let effortChoice: string | undefined = lead.effort;
@@ -11961,7 +11960,7 @@ export class Orchestrator {
     let spent: ReportedUsage = earlier.spent;
     let review: Pick<LeadReview, 'summary' | 'highlights' | 'nextSteps'> | undefined;
     let failure = '';
-    const { turnRetries: retryLimit, modelSwitches: switchLimit } = effectiveRetryLimits(this.settings.limits(), conv.settings.autoResume);
+    const { turnRetries: retryLimit, modelSwitches: switchLimit } = this.settings.limits();
     let account = this.settings.resolveAccount(lead.provider, lead.account);
     let modelChoice: string | undefined = lead.model;
     let effortChoice: string | undefined = lead.effort;
@@ -12642,8 +12641,7 @@ export class Orchestrator {
       const held = checksHold(conv.messages);
       storedBaseline =
         (oldCard ? this.store.checksBaseline<StoredBaseline>(conv.id, oldCard.id) : undefined) ??
-        (held ? this.store.checksBaseline<StoredBaseline>(conv.id, held.id) : undefined) ??
-        (run.durableRunId ? this.store.checksBaseline<StoredBaseline>(conv.id, run.durableRunId) : undefined);
+        (held ? this.store.checksBaseline<StoredBaseline>(conv.id, held.id) : undefined);
       const builtIn = list ? { ...list, commands: [] } : undefined;
       if (hasChecks(builtIn)) {
         if (!storedBaseline) {
@@ -15513,6 +15511,13 @@ export class Orchestrator {
     try {
       if (runs) {
         roots = [...new Set((await this.foldersNow(conv)).map((f) => f.root))];
+        if (this.closing || this.deleting.has(convId) || (o.reuseRunId && this.claims.isStopped(convId))) {
+          if (recheckRunId) {
+            this.store.durable.transition(recheckRunId, 'aborted', { detail: { reason: 'stopped' } });
+            recheckRunId = undefined;
+          }
+          return old;
+        }
         this.lockDirs(roots, conv);
         this.checking.set(convId, abort);
         this.emitStatus(convId);
@@ -15750,22 +15755,6 @@ export class Orchestrator {
     if (Boolean(conv.settings.steer) !== on) {
       const { steer: _was, ...rest } = conv.settings;
       conv.settings = on ? { ...rest, steer: true } : rest;
-      this.store.saveMeta(conv);
-      this.emitConversation(conv);
-    }
-    return conv;
-  }
-
-  /**
-   * Turn resilient auto-continuation on or off (Team settings' box), any time, also while the team replies:
-   * read on restarts (`recoverRun()`, `prepareBackgroundResumes()`) and transient model/connection failures.
-   */
-  setAutoResume(convId: string, on: boolean): Conversation {
-    const conv = this.store.get(convId);
-    if (!conv || this.deleting.has(convId)) throw new HttpError(404, t().conversationNotFound);
-    if (Boolean(conv.settings.autoResume) !== on) {
-      const { autoResume: _was, ...rest } = conv.settings;
-      conv.settings = on ? { ...rest, autoResume: true } : rest;
       this.store.saveMeta(conv);
       this.emitConversation(conv);
     }
@@ -16182,7 +16171,7 @@ export class Orchestrator {
         ...(budgets.length ? { budgets } : {}),
       });
       const reviseOutputSchema = revisionSchema(ctx.available);
-      const { turnRetries: retryLimit, modelSwitches: switchLimit } = effectiveRetryLimits(liveLimits, conv.settings.autoResume);
+      const { turnRetries: retryLimit, modelSwitches: switchLimit } = liveLimits;
       let account = this.settings.resolveAccount(lead.provider, lead.account);
       let modelChoice: string | undefined = lead.model;
       let effortChoice: string | undefined = lead.effort;
@@ -16487,9 +16476,6 @@ export class Orchestrator {
         ...(run.forcedReadOnly ? { forcedReadOnly: true } : {}),
         ...(run.usageQuestionId ? { usageQuestionId: run.usageQuestionId } : {}),
       };
-      if (run.checks && run.durableRunId && !checksHold(conv.messages)) {
-        this.store.saveChecksBaseline(conv.id, run.durableRunId, run.checks.baseline);
-      }
       this.store.durable.patchCheckpoint(run.durableRunId, {
         checksRunFrom: run.from,
         ...(run.autoFix !== undefined ? { checksAutoFix: run.autoFix } : {}),
@@ -16506,8 +16492,22 @@ export class Orchestrator {
   /** Runs the lead-review phase (optional pre-filter + reviewReplies), reusing an interrupted review card if present. */
   private async runLeadReviewPhase(conv: Conversation, run: Run): Promise<void> {
     this.enterPhase(run, 'lead_review');
-    if (!run.abort.signal.aborted && !this.closing && run.usageQuestionId) {
-      this.store.durable.patchCheckpoint(run.durableRunId, { reviewUsageQuestionId: run.usageQuestionId });
+    if (!run.abort.signal.aborted && !this.closing) {
+      const reviewContext = {
+        ...(run.refuseApprovals ? { refuseApprovals: true } : {}),
+        ...(run.unattended ? { unattended: run.unattended } : {}),
+        ...(run.autonomous ? { autonomous: true } : {}),
+        ...(run.projectWake ? { projectWake: true } : {}),
+        ...(run.watchedJobWake ? { watchedJobWake: true } : {}),
+        ...(run.forcedReadOnly ? { forcedReadOnly: true } : {}),
+        ...(run.usageQuestionId ? { usageQuestionId: run.usageQuestionId } : {}),
+      };
+      if (run.usageQuestionId || Object.keys(reviewContext).length) {
+        this.store.durable.patchCheckpoint(run.durableRunId, {
+          ...(run.usageQuestionId ? { reviewUsageQuestionId: run.usageQuestionId } : {}),
+          ...(Object.keys(reviewContext).length ? { reviewContext } : {}),
+        });
+      }
     }
     const hasInterruptedCard = Boolean(
       run.reuseReviewMessageId &&
@@ -17246,8 +17246,12 @@ export class Orchestrator {
             updatedAt: this.clock(),
           };
           this.store.saveProjectRelay(resumed);
-          if (resumed.intent === 'request') resumedCrossProjectRelayIds.add(resumed.id);
-          this.dispatchCrossProjectRelay(resumed, resumed.origin === 'user');
+          // Already entered `'answering'` before restart (hop/cycle gates already passed or user-approved);
+          // `leadPaused` is still enforced by both `backgroundResumeStep` and `dispatchCrossProjectRelay`.
+          this.dispatchCrossProjectRelay(resumed, true);
+          if (resumed.intent === 'request' && this.adjustments.active(resumed.toGroupId)) {
+            resumedCrossProjectRelayIds.add(resumed.id);
+          }
           this.emitCrossProjectChange(resumed);
         } else {
           const error = relayLeadPaused
@@ -17271,7 +17275,6 @@ export class Orchestrator {
     for (const sf of this.store.interruptedSideFollowUps()) {
       const lang: Lang = sf.lang === 'en' ? 'en' : 'zh-TW';
       const conv = this.deleting.has(sf.conversationId) ? undefined : this.store.get(sf.conversationId);
-      const sfLimit = effectiveRestartLimit(limit, conv?.settings.autoResume);
       const thread = conv?.sideFollowUps?.find((th) => th.id === sf.threadId);
       const agentIdx = thread ? thread.messages.findIndex((m) => m.id === sf.agentMessageId) : -1;
       const agentMsg = agentIdx >= 0 ? thread!.messages[agentIdx] : undefined;
@@ -17299,7 +17302,7 @@ export class Orchestrator {
         providerPaused,
         closing: this.closing,
         resumes: sf.resumes,
-        limit: sfLimit,
+        limit,
       });
       withLang(lang, () => {
         if (step === 'resume' && conv && thread && reply && target && agentMsg && userMsg) {
@@ -17324,8 +17327,8 @@ export class Orchestrator {
           const error =
             providerPaused && target
               ? t().memberPausedTurn(this.pausedLabel(target.agent.provider))
-              : step === 'exhausted' && sfLimit > 0
-                ? t().askNotResumedAfterRestart(sfLimit)
+              : step === 'exhausted' && limit > 0
+                ? t().askNotResumedAfterRestart(limit)
                 : budgetHit
                   ? t().budgetReached(budgetHit)
                   : t().sideFollowUpInterrupted;
@@ -17598,7 +17601,7 @@ export class Orchestrator {
     // A run that was over and handing what came next to the run its end started (`DurableCheckpoint.outcome`): no turn
     // of it is left, and its tracking schedule already had its end (`trackedRunEnded()`).
     const handedOver = cp.outcome;
-    const limit = effectiveRestartLimit(this.settings.limits().restartResumes, conv.settings.autoResume);
+    const limit = this.settings.limits().restartResumes;
     const restart = !handedOver && cp.resume && cp.resume.mode === conv.settings.mode ? this.restartSchedule(conv, cp.resume) : undefined;
     const hasTeam = conv.agents.length > 0 || leadOnlySkills(conv.schedule?.skills);
     const phaseCutOffKind = cutOffNotes(rec.phase)
@@ -17625,7 +17628,13 @@ export class Orchestrator {
           const designLead = this.settings.leadFor('design');
           const since = questionStart(conv.messages);
           const hasQuestion = conv.messages.slice(since).some((m) => m.author.kind === 'user');
-          if (conv.settings.autoTeam && hasQuestion && !conv.pause && !pendingPlan(conv.messages) && !this.isPaused(designLead.provider)) {
+          if (
+            (conv.settings.autoTeam || Boolean(cp.planContext?.skillsDesign)) &&
+            hasQuestion &&
+            !conv.pause &&
+            !pendingPlan(conv.messages) &&
+            !this.isPaused(designLead.provider)
+          ) {
             phaseNext = 'resume_planning';
           }
         }
@@ -17639,7 +17648,7 @@ export class Orchestrator {
           } else if (!conv.pause) {
             const hasCard = cp.checksMessageId
               ? conv.messages.some((m) => m.id === cp.checksMessageId && Boolean(m.checks))
-              : Boolean(checksHold(conv.messages) || this.store.checksBaseline(conv.id, runId));
+              : Boolean(checksHold(conv.messages));
             if (hasCard) phaseNext = 'resume_checks';
           }
         }
@@ -17802,20 +17811,48 @@ export class Orchestrator {
           return undefined;
         }
         if (!durable.carryOn(runId, { restart: true, detail: { step } })) return undefined;
-        if (phaseCutOffKind) this.systemNote(conv, t().resumedPhaseAfterRestart(phaseCutOffKind));
+        const reusesPlanCard = Boolean(cp.planMessageId && conv.messages.some((m) => m.id === cp.planMessageId && Boolean(m.plan)));
+        if (phaseCutOffKind && !reusesPlanCard) this.systemNote(conv, t().resumedPhaseAfterRestart(phaseCutOffKind));
         const release = this.holdForCarryOn(conv.id, runId);
         return () => (this.closing ? Promise.resolve() : this.carryOnPlanningRun(conv, runId, cp)).finally(release);
       }
       case 'resume_checks': {
+        if (!cp.checksRecheck) {
+          const checksBudgetHit = this.checkBudgetHit(conv, {
+            scheduleSourceId: cp.checksContext?.unattended,
+            autonomous: Boolean(
+              cp.checksContext?.autonomous ||
+              cp.checksContext?.unattended ||
+              cp.checksContext?.refuseApprovals ||
+              cp.checksContext?.projectWake ||
+              cp.checksContext?.watchedJobWake,
+            ),
+          });
+          if (checksBudgetHit) {
+            durable.transition(runId, 'aborted', {
+              detail: { reason: 'budget', scope: checksBudgetHit.scope, metric: checksBudgetHit.metric },
+            });
+            this.handleBudgetExceeded(conv, checksBudgetHit, runId);
+            return undefined;
+          }
+        }
         if (!durable.carryOn(runId, { restart: true, detail: { step } })) return undefined;
         if (phaseCutOffKind) this.systemNote(conv, t().resumedPhaseAfterRestart(phaseCutOffKind));
         const release = this.holdForCarryOn(conv.id, runId);
         return () => (this.closing ? Promise.resolve() : this.carryOnChecksRun(conv, runId, cp)).finally(release);
       }
       case 'resume_lead_review': {
+        const revCtx = cp.reviewContext;
         const reviewBudgetHit = this.checkBudgetHit(conv, {
-          scheduleSourceId: recoveredUnattended?.unattended,
-          autonomous: Boolean(recoveredUnattended),
+          scheduleSourceId: revCtx?.unattended ?? recoveredUnattended?.unattended,
+          autonomous: Boolean(
+            revCtx?.autonomous ||
+            revCtx?.unattended ||
+            revCtx?.refuseApprovals ||
+            revCtx?.projectWake ||
+            revCtx?.watchedJobWake ||
+            recoveredUnattended,
+          ),
         });
         if (reviewBudgetHit) {
           durable.transition(runId, 'aborted', {
@@ -17825,9 +17862,12 @@ export class Orchestrator {
           return undefined;
         }
         if (!durable.carryOn(runId, { restart: true, detail: { step } })) return undefined;
-        // For manual Review-again (`reviewOnly`), the card must remain the last message (`mayReviewAgain`),
-        // so turn it back to reviewing in place without appending a trailing note.
-        if (phaseCutOffKind && !cp.reviewOnly) this.systemNote(conv, t().resumedPhaseAfterRestart(phaseCutOffKind));
+        // When reusing an existing review card in place (manual Review-again or interrupted post-turn card),
+        // the card must remain the last message (`mayReviewAgain`), so avoid appending a trailing system note.
+        const reusesReviewCard = Boolean(cp.reviewMessageId && conv.messages.some((m) => m.id === cp.reviewMessageId && Boolean(m.review)));
+        if (phaseCutOffKind && !cp.reviewOnly && !reusesReviewCard) {
+          this.systemNote(conv, t().resumedPhaseAfterRestart(phaseCutOffKind));
+        }
         const release = this.holdForCarryOn(conv.id, runId);
         return () => (this.closing ? Promise.resolve() : this.carryOnReviewRun(conv, runId, cp)).finally(release);
       }
@@ -17950,9 +17990,10 @@ export class Orchestrator {
         },
         ...(planMsg ? { checkPlan: planMsg } : {}),
         ...(cp.design === 'automation' || cp.design === 'skills' ? { designSchedule: true } : {}),
-        ...(cp.design === 'skills' ? { skillsDesign: true } : {}),
+        ...(cp.design === 'skills' || ctx?.skillsDesign ? { skillsDesign: true } : {}),
         ...(ctx?.refuseApprovals ? { refuseApprovals: true } : {}),
         ...(ctx?.unattended ? { unattended: ctx.unattended } : {}),
+        ...(ctx?.autonomous ? { autonomous: true } : {}),
         ...(ctx?.projectWake ? { projectWake: true } : {}),
         ...(ctx?.watchedJobWake ? { watchedJobWake: true } : {}),
         ...(ctx?.forcedReadOnly ? { forcedReadOnly: true } : {}),
@@ -18001,6 +18042,7 @@ export class Orchestrator {
         },
         ...(ctx?.refuseApprovals ? { refuseApprovals: true } : {}),
         ...(ctx?.unattended ? { unattended: ctx.unattended } : {}),
+        ...(ctx?.autonomous ? { autonomous: true } : {}),
         ...(ctx?.projectWake ? { projectWake: true } : {}),
         ...(ctx?.watchedJobWake ? { watchedJobWake: true } : {}),
         ...(ctx?.forcedReadOnly ? { forcedReadOnly: true } : {}),
@@ -18028,6 +18070,8 @@ export class Orchestrator {
       this.store.durable.transition(runId, 'aborted', { detail: { reason: 'stopped' } });
       return;
     }
+    const ctx = cp.reviewContext;
+    const usageQuestionId = ctx?.usageQuestionId ?? cp.reviewUsageQuestionId;
     try {
       await this.start(conv, '', {
         act: undefined,
@@ -18037,7 +18081,13 @@ export class Orchestrator {
           ...(cp.reviewOnly ? { reviewOnly: true } : {}),
           ...(cp.userRequested !== undefined ? { userRequested: cp.userRequested } : {}),
         },
-        ...(cp.reviewUsageQuestionId ? { usageQuestionId: cp.reviewUsageQuestionId } : {}),
+        ...(ctx?.refuseApprovals ? { refuseApprovals: true } : {}),
+        ...(ctx?.unattended ? { unattended: ctx.unattended } : {}),
+        ...(ctx?.autonomous ? { autonomous: true } : {}),
+        ...(ctx?.projectWake ? { projectWake: true } : {}),
+        ...(ctx?.watchedJobWake ? { watchedJobWake: true } : {}),
+        ...(ctx?.forcedReadOnly ? { forcedReadOnly: true } : {}),
+        ...(usageQuestionId ? { usageQuestionId } : {}),
         ...(cp.signalId ? { signalId: cp.signalId } : {}),
         ...(cp.tracking && !cp.tracking.retries ? { tracking: cp.tracking } : {}),
       });
@@ -18612,13 +18662,12 @@ export class Orchestrator {
     const key = JSON.stringify([convId, agent.id]);
     const away = this.movedAway.get(key);
     if (!away) return undefined;
-    const convAutoResume = this.store.get(convId)?.settings.autoResume;
     if (
       away.provider === agent.provider &&
       away.from.account === ownAccount &&
       (away.member.model ?? '') === (agent.model ?? '') &&
       (away.member.effort ?? '') === (agent.effort ?? '') &&
-      effectiveRetryLimits(this.settings.limits(), convAutoResume).modelSwitches > 0 &&
+      this.settings.limits().modelSwitches > 0 &&
       this.cooling(away.provider, away.from)
     )
       return away;
@@ -20278,7 +20327,7 @@ export class Orchestrator {
     const started = Date.now();
     try {
       if (setupError) throw setupError;
-      const limits = effectiveRetryLimits(this.settings.limits(), conv.settings.autoResume);
+      const limits = this.settings.limits();
       let retries = 0;
       let switches = 0;
       if (limits.modelSwitches > 0) {
@@ -21799,7 +21848,7 @@ export class Orchestrator {
       };
 
       try {
-        const limits = effectiveRetryLimits(this.settings.limits(), conv.settings.autoResume);
+        const limits = this.settings.limits();
         let retries = 0;
         let switches = 0;
         let retriedFreshSession = false;

@@ -320,7 +320,6 @@ interface ConversationRow {
   lead_review: number;
   approvals: string | null;
   steer: number;
-  auto_resume: number;
   checks: string | null;
   allow_rules: string | null;
   queue: string | null;
@@ -2470,7 +2469,6 @@ export class Store {
         ...(c.lead_review ? { leadReview: true } : {}),
         ...approvalsOf(c.approvals, c.permission),
         ...(c.steer ? { steer: true } : {}),
-        ...(c.auto_resume ? { autoResume: true } : {}),
         ...checkListOf(c.checks),
       },
       messages,
@@ -2876,8 +2874,8 @@ export class Store {
     this.db
       .prepare(
         `INSERT INTO conversations (id, title, created_at, updated_at, mode, rounds, max_hops, permission, cwd, extra_cwds,
-                                   auto_team, auto_confirm, lead_review, approvals, allow_rules, pause, branch, checks, steer, auto_resume, budget, task_role)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+                                   auto_team, auto_confirm, lead_review, approvals, allow_rules, pause, branch, checks, steer, budget, task_role)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         conv.id,
@@ -2899,7 +2897,6 @@ export class Store {
         conv.branch ? JSON.stringify(conv.branch) : null,
         s.checks ? JSON.stringify(s.checks) : null,
         s.steer ? 1 : 0,
-        s.autoResume ? 1 : 0,
         conv.budget ? JSON.stringify(conv.budget) : null,
         nul(conv.taskRole),
       );
@@ -2917,7 +2914,7 @@ export class Store {
         .prepare(
           `UPDATE conversations SET title = ?, updated_at = ?, mode = ?, rounds = ?, max_hops = ?, permission = ?, cwd = ?,
              extra_cwds = ?, auto_team = ?, auto_confirm = ?, lead_review = ?, approvals = ?, allow_rules = ?, pause = ?, branch = ?,
-             checks = ?, steer = ?, auto_resume = ?, budget = ?
+             checks = ?, steer = ?, budget = ?
            WHERE id = ?`,
         )
         .run(
@@ -2938,7 +2935,6 @@ export class Store {
           conv.branch ? JSON.stringify(conv.branch) : null,
           s.checks ? JSON.stringify(s.checks) : null,
           s.steer ? 1 : 0,
-          s.autoResume ? 1 : 0,
           conv.budget ? JSON.stringify(conv.budget) : null,
           conv.id,
         );

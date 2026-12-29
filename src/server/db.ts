@@ -1477,9 +1477,8 @@ const MIGRATIONS: string[] = [
   CREATE INDEX IF NOT EXISTS project_relays_thread ON project_relays(thread_id, created_at ASC);`,
   // 109: persisted read-only cross-project relay suggestions on Ask-the-Project lead replies.
   `ALTER TABLE project_ask_messages ADD COLUMN suggested_relays_json TEXT;`,
-  // 110: per-conversation resilient auto-continuation (`conversations.auto_resume`) and restart auto-resume tracking on cross-project relays (`project_relays.resumes`, `lang`).
-  `ALTER TABLE conversations ADD COLUMN auto_resume INTEGER NOT NULL DEFAULT 0;
-   ALTER TABLE project_relays ADD COLUMN resumes INTEGER NOT NULL DEFAULT 0;
+  // 110: restart auto-resume tracking on cross-project relays (`project_relays.resumes`, `lang`).
+  `ALTER TABLE project_relays ADD COLUMN resumes INTEGER NOT NULL DEFAULT 0;
    ALTER TABLE project_relays ADD COLUMN lang TEXT;`,
 ];
 

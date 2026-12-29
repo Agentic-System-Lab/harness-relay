@@ -190,9 +190,9 @@ export function steeredNames(msg: Pick<ChatMessage, 'steered'>, agents: readonly
 
 /**
  * The switches the team drawer saves through requests of their own, at any time: lead review (read once
- * the team has answered), steering (read as each message is sent) and auto-resume (read on failures and restarts).
+ * the team has answered) and steering (read as each message is sent).
  */
-export const RUN_SWITCHES = ['leadReview', 'steer', 'autoResume'] as const;
+export const RUN_SWITCHES = ['leadReview', 'steer'] as const;
 export type RunSwitch = (typeof RUN_SWITCHES)[number];
 
 /**

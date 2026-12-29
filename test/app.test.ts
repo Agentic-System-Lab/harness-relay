@@ -1889,42 +1889,6 @@ describe('settings', () => {
     expect((await set('nope', { on: true })).status).toBe(404);
   });
 
-  it('persists team autoResume on create/patch and toggles it live via PUT /auto-resume', async () => {
-    const create = (settings: Record<string, unknown>) =>
-      app.request('/api/conversations', json('POST', { agents: [{ name: 'Alice', provider: 'claude', role: '' }], settings }));
-    const created = (await (await create({ autoResume: true })).json()) as Conversation;
-    expect(created.settings.autoResume).toBe(true);
-    expect(store.get(created.id)!.settings.autoResume).toBe(true);
-
-    const off = await app.request(
-      `/api/conversations/${created.id}`,
-      json('PATCH', { settings: { ...created.settings, autoResume: false } }),
-    );
-    expect(((await off.json()) as Conversation).settings.autoResume).toBeUndefined();
-    expect(store.get(created.id)!.settings.autoResume).toBeUndefined();
-
-    const set = (id: string, body: unknown) => app.request(`/api/conversations/${id}/auto-resume`, json('PUT', body));
-    const res = await set(created.id, { on: true });
-    expect(res.status).toBe(200);
-    expect(await res.json()).toEqual({ autoResume: true });
-    expect(store.get(created.id)!.settings.autoResume).toBe(true);
-    expect((await set(created.id, { on: 'yes' })).status).toBe(400);
-    // Switched while a settings PATCH prepares the workspace: the live switch came later, and stands.
-    const prepare = vi.spyOn(orchestrator, 'prepareWorkspace').mockImplementationOnce(async () => {
-      orchestrator.setAutoResume(created.id, false);
-      return { isolated: false };
-    });
-    const saved = await app.request(
-      `/api/conversations/${created.id}`,
-      json('PATCH', { settings: { ...store.get(created.id)!.settings, rounds: 2 } }),
-    );
-    expect(saved.status).toBe(200);
-    expect(store.get(created.id)!.settings).toMatchObject({ rounds: 2 });
-    expect(store.get(created.id)!.settings.autoResume).toBeUndefined();
-    prepare.mockRestore();
-    expect((await set('nope', { on: true })).status).toBe(404);
-  });
-
   it('keeps team checks as given, tidied, refuses one that cannot be used, and keeps them with a template', async () => {
     const post = (body: Record<string, unknown>) => app.request('/api/conversations', json('POST', body, { 'x-relay-lang': 'en' }));
     const agents = [{ name: 'Alice', provider: 'claude', role: '' }];
