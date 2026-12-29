@@ -29,6 +29,7 @@ export function convStatus(c: ConversationSummary, seenAt: number | undefined): 
   if (c.confirmTeam) return 'confirm';
   if (c.asking && !c.running) return 'answer';
   if (c.blocked && !c.running) return 'blocked';
+  if (c.policyHandoff && !c.running) return 'handoff';
   if (c.handedBack && !c.running) return 'handback';
   if (c.running) return 'running';
   if (!c.lastStatus || (seenAt ?? 0) >= c.updatedAt) return undefined;

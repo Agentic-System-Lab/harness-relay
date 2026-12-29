@@ -10601,6 +10601,7 @@ mark.side-follow-up-mark.flash {
 .status-dot.confirm,
 .status-dot.answer,
 .status-dot.blocked,
+.status-dot.handoff,
 .status-dot.handback {
   background: var(--warn);
 }
@@ -10631,6 +10632,7 @@ mark.side-follow-up-mark.flash {
 .conv-status.confirm,
 .conv-status.answer,
 .conv-status.blocked,
+.conv-status.handoff,
 .conv-status.handback {
   color: var(--warn);
   background: color-mix(in srgb, var(--warn) 14%, transparent);
@@ -10653,6 +10655,7 @@ mark.side-follow-up-mark.flash {
 .conv-item:has(> .conv-link .status-dot.confirm) .conv-title,
 .conv-item:has(> .conv-link .status-dot.answer) .conv-title,
 .conv-item:has(> .conv-link .status-dot.blocked) .conv-title,
+.conv-item:has(> .conv-link .status-dot.handoff) .conv-title,
 .conv-item:has(> .conv-link .status-dot.handback) .conv-title {
   font-weight: 650;
 }

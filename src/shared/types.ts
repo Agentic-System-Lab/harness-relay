@@ -2656,6 +2656,7 @@ export const ALERT_KINDS = [
   'confirm',
   'answer',
   'blocked',
+  'handoff',
   'handback',
   'adjustments',
   'brief',
@@ -5920,6 +5921,12 @@ export interface ConversationSummary {
    * user until a later reply (to the user's answer, or the automation's next run) says otherwise.
    */
   blocked?: boolean;
+  /**
+   * An agent reply since the latest user message hit a model policy limit and offers a pending
+   * `member-handoff` card recommending another member (`src/shared/policyHandoff.ts`): needs the user
+   * until they switch, dismiss, or send a new message.
+   */
+  policyHandoff?: boolean;
   /**
    * Harness Relay stopped the team at one of its limits and handed the chat back to the user (a note of its
    * own, `HandBackReason`), and no message or reply came since (`handBackNote()` in `src/shared/handBack.ts`):

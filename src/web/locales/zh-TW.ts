@@ -48,7 +48,7 @@ import type { SeasonalThemeId } from '../seasonal';
 import type { ThemeChoice } from '../theme';
 
 /** A conversation's state as the sidebar shows it. */
-export type ConvStatus = 'waiting' | 'confirm' | 'answer' | 'blocked' | 'handback' | 'running' | 'error' | 'unread';
+export type ConvStatus = 'waiting' | 'confirm' | 'answer' | 'blocked' | 'handoff' | 'handback' | 'running' | 'error' | 'unread';
 
 const EFFORT: Record<string, string> = {
   none: '無',
@@ -284,6 +284,7 @@ export const zhTW = {
       confirm: '等你確認團隊',
       answer: '等你回答',
       blocked: '目標卡住了',
+      handoff: '建議切換成員',
       handback: '交還給你',
       running: '回覆中',
       error: '出錯了',
@@ -1556,7 +1557,14 @@ export const zhTW = {
     /** The same, once its cards are all done and it is idle: kept for its next turn, nothing it is behind on. */
     waitingLater: (n: number) => `已完成 · ${n} 則新訊息留到它下一回合`,
     readNow: '立即處理待讀訊息',
-    taskDecision: { answer: '前往回答', confirm: '檢視團隊', waiting: '前往決定', blocked: '開啟受阻任務', handback: '前往接手' },
+    taskDecision: {
+      answer: '前往回答',
+      confirm: '檢視團隊',
+      waiting: '前往決定',
+      blocked: '開啟受阻任務',
+      handoff: '前往切換成員',
+      handback: '前往接手',
+    },
     /** The link to a task that waits for the user's review (`task-review`), in place of Pick it up. */
     reviewTask: '前往審核',
     handBackReason: {
@@ -2501,6 +2509,7 @@ export const zhTW = {
       'reply-timeout': '等待回覆逾時',
       handback: '交還給你',
       blocked: '目標卡住',
+      handoff: '建議切換成員',
       outbox: '待確認送出',
       adjustments: '調整建議',
       'ledger-review': '帳本待確認',
@@ -4135,6 +4144,8 @@ export const zhTW = {
       confirm: (_agent?: string) => '首席成員設計好團隊了，等你確認',
       answer: (agent?: string) => (agent ? `${agent} 問了你一個問題` : '有成員問了你一個問題'),
       blocked: (agent?: string) => (agent ? `${agent} 回報目標卡住了，需要你處理` : '自動任務的目標卡住了，需要你處理'),
+      handoff: (agent?: string) =>
+        agent ? `${agent} 受模型政策限制無法處理，建議切換其他成員` : '有成員受模型政策限制無法處理，建議切換其他成員',
       handback: (_agent?: string, reason?: HandBackReason): string =>
         reason === 'task-review'
           ? '任務完成了，等你審核'

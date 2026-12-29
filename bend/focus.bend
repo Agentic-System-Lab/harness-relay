@@ -182,6 +182,7 @@ def search_thread_section(
   running: Bool,
   asking: Bool,
   blocked: Bool,
+  handoff: Bool,
   handed_back: Bool,
   unseen: Bool,
   last_reply: LastReplyState
@@ -206,23 +207,27 @@ def search_thread_section(
                     case True{}:
                       SecNeedsReply{}
                     case False{}:
-                      match handed_back:
+                      match handoff:
                         case True{}:
                           SecNeedsReply{}
                         case False{}:
-                          match unseen:
-                            case False{}:
-                              SecNone{}
+                          match handed_back:
                             case True{}:
-                              match last_reply:
-                                case LastDone{}:
-                                  SecUnread{}
-                                case LastError{}:
-                                  SecUnread{}
-                                case LastNone{}:
+                              SecNeedsReply{}
+                            case False{}:
+                              match unseen:
+                                case False{}:
                                   SecNone{}
-                                case LastAborted{}:
-                                  SecNone{}
+                                case True{}:
+                                  match last_reply:
+                                    case LastDone{}:
+                                      SecUnread{}
+                                    case LastError{}:
+                                      SecUnread{}
+                                    case LastNone{}:
+                                      SecNone{}
+                                    case LastAborted{}:
+                                      SecNone{}
 
 # Display rank of each quick-switch section in the search modal (`SEARCH_SECTION_ORDER` in src/web/sidebar.ts):
 # 0: In progress (`SecRunning`), 1: Needs your reply (`SecNeedsReply`), 2: New replies (`SecUnread`), 3: omitted (`SecNone`).

@@ -701,6 +701,8 @@ const zhTW = {
     confirm: (_agent?: string) => '首席成員設計好團隊了，等你確認',
     answer: (agent?: string) => (agent ? `${agent} 問了你一個問題` : '有成員問了你一個問題'),
     blocked: (agent?: string) => (agent ? `${agent} 回報目標卡住了，需要你處理` : '自動任務的目標卡住了，需要你處理'),
+    handoff: (agent?: string) =>
+      agent ? `${agent} 受模型政策限制無法處理，建議切換其他成員` : '有成員受模型政策限制無法處理，建議切換其他成員',
     handback: (_agent?: string, reason?: HandBackReason): string =>
       reason === 'task-review'
         ? '任務完成了，等你審核'
@@ -2977,6 +2979,8 @@ const en: ServerMessages = {
     answer: (agent?: string) => (agent ? `${agent} asked you something` : 'A member asked you something'),
     blocked: (agent?: string) =>
       agent ? `${agent} says the goal is held up and needs you` : "An automation's goal is held up and needs you",
+    handoff: (agent?: string) =>
+      agent ? `${agent} hit a model policy limit — try another member` : 'A member hit a model policy limit — try another member',
     handback: (_agent?: string, reason?: HandBackReason) =>
       reason === 'task-review'
         ? 'A task is done and waits for your review'

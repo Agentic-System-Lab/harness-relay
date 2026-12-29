@@ -3058,6 +3058,7 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
       confirm: 'NeedConfirm',
       answer: 'NeedAnswer',
       blocked: 'NeedBlocked',
+      handoff: 'NeedHandoff',
       handback: 'NeedHandBack',
     };
     const bools = [false, true];
@@ -3066,13 +3067,14 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
         for (const running of bools)
           for (const asking of bools)
             for (const blocked of bools)
-              for (const handedBack of bools) {
-                const model = featMod.needs_of!(waiting, confirmTeam, running, asking, blocked, handedBack) as {
-                  $: string;
-                };
-                const need = needsOf({ waiting, confirmTeam, running, asking, blocked, handedBack });
-                expect(need ? NEED[need] : 'NeedNone').toBe(model.$);
-              }
+              for (const policyHandoff of bools)
+                for (const handedBack of bools) {
+                  const model = featMod.needs_of!(waiting, confirmTeam, running, asking, blocked, policyHandoff, handedBack) as {
+                    $: string;
+                  };
+                  const need = needsOf({ waiting, confirmTeam, running, asking, blocked, policyHandoff, handedBack });
+                  expect(need ? NEED[need] : 'NeedNone').toBe(model.$);
+                }
 
     // What may start the team while the chat is handed back: by each message's origin, as the gates read it.
     const orchMod = await load('orchestrator');
@@ -3351,13 +3353,15 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
     expect((featMod.alert_transition!(false, false, true, { $: 'EndStopped' }) as { $: string }).$).toBe('AlertNone');
     for (const confirmTeam of [true, false]) {
       for (const asking of [true, false]) {
-        for (const handedBack of [true, false]) {
-          // A need the first list already shows: a team to confirm, a question, or a chat Relay handed back at one of its limits.
-          const actual = alertFor(undefined, { running: false, confirmTeam, asking, handedBack });
-          const need = featMod.needs_of!(false, confirmTeam, false, asking, false, handedBack) as { $: string };
-          expect((featMod.alert_transition!(true, need.$ !== 'NeedNone', false, { $: 'EndNone' }) as { $: string }).$).toBe(
-            actual === 'confirm' || actual === 'answer' || actual === 'handback' ? 'AlertNeed' : 'AlertNone',
-          );
+        for (const policyHandoff of [true, false]) {
+          for (const handedBack of [true, false]) {
+            // A need the first list already shows: a team to confirm, a question, a pending policy handoff, or a chat Relay handed back.
+            const actual = alertFor(undefined, { running: false, confirmTeam, asking, policyHandoff, handedBack });
+            const need = featMod.needs_of!(false, confirmTeam, false, asking, false, policyHandoff, handedBack) as { $: string };
+            expect((featMod.alert_transition!(true, need.$ !== 'NeedNone', false, { $: 'EndNone' }) as { $: string }).$).toBe(
+              actual === 'confirm' || actual === 'answer' || actual === 'handoff' || actual === 'handback' ? 'AlertNeed' : 'AlertNone',
+            );
+          }
         }
       }
     }
@@ -5798,36 +5802,38 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
         for (const running of bools)
           for (const asking of bools)
             for (const blocked of bools)
-              for (const handedBack of bools)
-                for (const unseen of bools)
-                  for (const [lastStatus, lastTag] of lastReplies) {
-                    const conv: ConversationSummary = {
-                      id: 'c1',
-                      title: 'Thread',
-                      createdAt: 100,
-                      updatedAt: 200,
-                      agents: [],
-                      running,
-                      ...(waiting ? { waiting: true } : {}),
-                      ...(confirmTeam ? { confirmTeam: true } : {}),
-                      ...(asking ? { asking: true } : {}),
-                      ...(blocked ? { blocked: true } : {}),
-                      ...(handedBack ? { handedBack: true } : {}),
-                      ...(lastStatus ? { lastStatus } : {}),
-                    };
-                    const seenAt = unseen ? 100 : 200;
-                    const bucket = searchThreadBucket(conv, seenAt);
-                    const bend = tagOf(
-                      focus.search_thread_section!(waiting, confirmTeam, running, asking, blocked, handedBack, unseen, {
-                        $: lastTag,
-                      }),
-                    );
-                    expect(sectionTag(bucket?.key)).toBe(bend);
-                    // Disjointness & completeness in searchThreadSections(): appears in at most one section, matching bucket.
-                    const sections = searchThreadSections([conv], { [conv.id]: seenAt });
-                    const appearances = sections.flatMap((s) => s.items.map((item) => s.key));
-                    expect(appearances).toEqual(bucket ? [bucket.key] : []);
-                  }
+              for (const policyHandoff of bools)
+                for (const handedBack of bools)
+                  for (const unseen of bools)
+                    for (const [lastStatus, lastTag] of lastReplies) {
+                      const conv: ConversationSummary = {
+                        id: 'c1',
+                        title: 'Thread',
+                        createdAt: 100,
+                        updatedAt: 200,
+                        agents: [],
+                        running,
+                        ...(waiting ? { waiting: true } : {}),
+                        ...(confirmTeam ? { confirmTeam: true } : {}),
+                        ...(asking ? { asking: true } : {}),
+                        ...(blocked ? { blocked: true } : {}),
+                        ...(policyHandoff ? { policyHandoff: true } : {}),
+                        ...(handedBack ? { handedBack: true } : {}),
+                        ...(lastStatus ? { lastStatus } : {}),
+                      };
+                      const seenAt = unseen ? 100 : 200;
+                      const bucket = searchThreadBucket(conv, seenAt);
+                      const bend = tagOf(
+                        focus.search_thread_section!(waiting, confirmTeam, running, asking, blocked, policyHandoff, handedBack, unseen, {
+                          $: lastTag,
+                        }),
+                      );
+                      expect(sectionTag(bucket?.key)).toBe(bend);
+                      // Disjointness & completeness in searchThreadSections(): appears in at most one section, matching bucket.
+                      const sections = searchThreadSections([conv], { [conv.id]: seenAt });
+                      const appearances = sections.flatMap((s) => s.items.map((item) => s.key));
+                      expect(appearances).toEqual(bucket ? [bucket.key] : []);
+                    }
 
     // Display order cross-check: SEARCH_SECTION_ORDER and searchThreadSections() match search_section_rank / search_section_before.
     const allTags = [...SEARCH_SECTION_ORDER.map((k) => sectionTag(k)), 'SecNone'] as const;

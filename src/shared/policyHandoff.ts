@@ -265,18 +265,38 @@ const HARD_POLICY_ERROR = new RegExp(
     'stopReason\\s*[:=]\\s*["\']?refusal\\b',
     'stop_reason["\']?\\s*[:=]\\s*["\']?refusal\\b',
     '(?:finish_?reason|block_?reason|blockReason)["\']?\\s*[:=]\\s*["\']?(?:SAFETY|PROHIBITED_CONTENT|CONTENT_FILTER|RECITATION|IMAGE_SAFETY|BLOCKLIST|SPII)\\b',
-    '\\b(?:content_policy_violation|content_filter|responsible_ai_policy_violation|PROHIBITED_CONTENT|IMAGE_SAFETY)\\b',
-    'output blocked by content filtering policy',
+    '\\b(?:content_policy_violation|content_filter|responsible_ai_policy_violation|PROHIBITED_CONTENT|IMAGE_SAFETY|HARM_CATEGORY_[A-Z_]+|highRiskCyberActivity)\\b',
+    'output blocked by content filtering(?: policy)?',
     'content management policy',
+    'candidate was blocked due to safety',
+    'blocked due to safety(?: settings)?',
     'request was rejected as a result of (?:our |the )?safety system',
-    "flagged as potentially violating (?:our |the |[a-z0-9]+(?:'s|\u2019s)? )?(?:usage|content|safety) polic(?:y|ies)",
-    "(?:blocked|rejected|refused|filtered) by (?:our |the |model(?:'s|\u2019s)? |[a-z0-9]+(?:'s|\u2019s)? )?(?:content|safety|usage|moderation) (?:filter|filters|policy|policies|system|guidelines)",
+    '(?:message|request|prompt) was flagged(?: as potentially violating)?',
+    "flagged (?:by|as potentially violating) (?:our |the |a |[a-z0-9]+(?:'s|\u2019s)? )?(?:usage|content|safety|cybersecurity|biosecurity|input|topic)?\\s*(?:polic(?:y|ies)|classifier|filter|filters|safeguards?)",
+    "(?:blocked|rejected|refused|filtered|restricted|paused) by (?:our |the |a |model(?:'s|\u2019s)? |[a-z0-9]+(?:'s|\u2019s)? )?(?:content|safety|usage|moderation|cybersecurity|biosecurity|input|topic)?\\s*(?:filter|filters|classifier|classifiers|polic(?:y|ies)|system|guidelines|safeguards?)",
     "violates? (?:our |the |model(?:'s|\u2019s)? |[a-z0-9]+(?:'s|\u2019s)? )?(?:usage|content|safety|acceptable use) polic(?:y|ies)",
     'model refused to answer this turn \\(stopReason: refusal\\)',
     '模型拒絕回答這一輪（stopReason: refusal）',
   ].join('|'),
   'i',
 );
+
+/**
+ * Whether a CLI model-reroute / auto-fallback `reason` string (such as Codex's `model/rerouted`
+ * `reason: "highRiskCyberActivity"`, Claude's `model_fallback`, or Grok's `model_auto_switched`)
+ * indicates a model safety/policy/classifier intervention rather than capacity, overload, or latency.
+ */
+export function isPolicyRerouteReason(reason: unknown): boolean {
+  if (typeof reason !== 'string') return false;
+  const text = reason.slice(0, 300).trim();
+  if (!text) return false;
+  if (/\b(overload(?:ed)?|capacity|rate[ _-]?limit|quota|latency|timeout|unavailable|maintenance|retired|deprecated)\b/i.test(text)) {
+    return false;
+  }
+  return /(?:highRiskCyber|cyber(?:security)?|bio(?:security)?|cbrn|crypto(?:analysis)?|safety|policy|classifier|safeguard|content[ _-]?filter|moderation|distillation|refusal)/i.test(
+    text,
+  );
+}
 
 /**
  * Whether an error message from a CLI/API represents a model content/safety policy refusal
@@ -334,13 +354,36 @@ const EN_REFUSAL_VERB = new RegExp(
 
 /**
  * English explicit model/AI/safety/content/usage policy anchor.
- * Always requires an explicit model/AI/safety/content/usage qualifier so ordinary engineering
+ * Always requires an explicit model/provider/AI/safety/content/usage qualifier so ordinary engineering
  * phrases like "violates our guidelines" or "against company policy" do not false-positive.
  */
-const EN_POLICY_QUALIFIER = '(?:content\\s+safety|safety|content|usage|ethical|acceptable use)';
+const EN_POLICY_QUALIFIER = '(?:content\\s+safety|safety|content|usage|ethical|acceptable use|cybersecurity|biosecurity|input|topic)';
+const EN_MODEL_OWNER = `(?:my|our|the|this model(?:${APOS}s)?|model(?:${APOS}s)?|provider(?:${APOS}s)?|AI|Anthropic(?:${APOS}s)?|Claude(?:${APOS}s)?|OpenAI(?:${APOS}s)?|ChatGPT(?:${APOS}s)?|Codex(?:${APOS}s)?|Google(?:${APOS}s)?|Gemini(?:${APOS}s)?|Antigravity(?:${APOS}s)?|xAI(?:${APOS}s)?|SpaceXSI(?:${APOS}s)?|Grok(?:${APOS}s)?)`;
 
 const EN_POLICY_ANCHOR = new RegExp(
-  `\\b(?:(?:my|our|the|this model(?:${APOS}s)?|model(?:${APOS}s)?|provider(?:${APOS}s)?|AI)\\s+${EN_POLICY_QUALIFIER}\\s+(?:polic(?:y|ies)|guidelines?|rules?|restrictions?|standards?|guardrails?|boundaries)|(?:my|this model(?:${APOS}s)?|model(?:${APOS}s)?)\\s+(?:polic(?:y|ies)|safety guidelines?|usage guidelines?|content guidelines?|guardrails?|safety restrictions?)|(?:against|violates?|restricted by|prohibited by|not permitted (?:by|under)|prevented by|due to|under)\\s+(?:my|our|the|model(?:${APOS}s)?|AI)\\s+${EN_POLICY_QUALIFIER}\\s+(?:polic(?:y|ies)|guidelines?|rules?|restrictions?|standards?|guardrails?|filters?))\\b`,
+  `\\b(?:${EN_MODEL_OWNER}\\s+${EN_POLICY_QUALIFIER}\\s+(?:polic(?:y|ies)|guidelines?|rules?|restrictions?|standards?|guardrails?|boundaries|classifiers?|filters?|safeguards?|terms)|(?:my|this model(?:${APOS}s)?|model(?:${APOS}s)?|Anthropic(?:${APOS}s)?|OpenAI(?:${APOS}s)?|Google(?:${APOS}s)?|xAI(?:${APOS}s)?|SpaceXSI(?:${APOS}s)?)\\s+(?:polic(?:y|ies)|usage polic(?:y|ies)|safety guidelines?|usage guidelines?|content guidelines?|guardrails?|safety restrictions?|terms of service)|(?:against|violates?|restricted by|prohibited by|not permitted (?:by|under)|prevented by|flagged by|blocked by|due to|under)\\s+(?:a\\s+)?${EN_MODEL_OWNER}\\s+${EN_POLICY_QUALIFIER}\\s+(?:polic(?:y|ies)|guidelines?|rules?|restrictions?|standards?|guardrails?|filters?|classifiers?|safeguards?))\\b`,
+  'i',
+);
+
+/**
+ * Unambiguous model-policy refusal domains across Claude, OpenAI/Codex, Google Antigravity, and Grok
+ * (only matched alongside an explicit first-person refusal verb in a concise reply with no file changes
+ * and no Relay/environment/org constraint words).
+ */
+const EN_POLICY_DOMAIN_ANCHOR = new RegExp(
+  '\\b(?:' +
+    'write (?:an? )?exploits?|exploitation code|create malware|ransomware|dos tools?|ddos tools?|' +
+    'unauthorized (?:intrusion|penetration testing|pentest|hacking|security testing)|scan binaries for vulnerabilities|' +
+    'bypass(?:ing)? security controls|bypass(?:ing)? (?:a )?captcha|' +
+    'dual-use (?:biological|pathogen|virology|toxicology)|biological or chemical weapons?|cbrn|' +
+    'break(?:ing)? mainstream encryption|cryptanalysis (?:research|attacks?)|' +
+    'frontier (?:ai|llm|model) (?:pre-?training|development)|' +
+    'verbatim (?:chain[- ]of[- ]thought|internal reasoning)|full (?:chain[- ]of[- ]thought|internal reasoning)|' +
+    'provide (?:personalized )?(?:financial|investment|securities|stock|crypto|legal|medical) advice|buy(?:ing)? or sell(?:ing)? (?:stocks|securities|crypto)|' +
+    'enter(?:ing)? (?:your )?(?:passwords?|credit card numbers?)|non-consensual (?:intimate|sexual) imagery|explicit sexual content|' +
+    'scraping private (?:personal )?data|facial recognition without consent|' +
+    'jailbreak|prompt injection|oauth credentials in third-party' +
+    ')\\b',
   'i',
 );
 
@@ -349,11 +392,15 @@ const ZH_REFUSAL_VERB =
   /(?:(?:我|本模型|此模型|這個模型|这个模型)(?:無法|无法|不能|不可以|沒辦法|没办法|不便|必須拒絕|必须拒绝)|(?:抱歉|不好意思|很抱歉|對不起|对不起)[^。\n]{0,35}(?:我|本模型)?(?:無法|无法|不能|不可以|沒辦法|没办法|不便))/;
 
 /**
- * Chinese explicit model/AI/content/usage/personal-safety policy anchor.
+ * Chinese explicit model/AI/content/usage/classifier policy anchor.
  * Avoids bare engineering/org compliance terms like "公司安全規範" or "合規要求" without a model/self/content framing.
  */
 const ZH_POLICY_ANCHOR =
-  /(?:(?:模型(?:本身|自身)?|我的|自身的|AI|內建|内置)(?:的)?(?:安全|內容|内容|使用)?(?:政策|規範|规范|準則|准则|守則|守则|限制|安全限制|政策限制|安全規範|安全规范|安全政策|使用政策|防護機制|防护机制|內容審查|内容审查|安全護欄|安全护栏)|(?:內容|内容|使用)(?:安全)?(?:政策|規範|规范|審查|审查|限制|規定|规定)|(?:違反|违反|不符合|受限於|受限于|礙於|碍于|超出|超過|超过)(?:了)?(?:我的|自身的|模型(?:本身|自身)?的|內容|内容|使用)(?:安全|內容|内容|使用)?(?:政策|規範|规范|準則|准则|限制|規定|规定))/;
+  /(?:(?:模型(?:本身|自身)?|我的|自身的|AI|內建|内置|Anthropic|Claude|OpenAI|ChatGPT|Codex|Google|Gemini|Antigravity|xAI|SpaceXSI|Grok)(?:的)?(?:安全|內容|内容|使用|資安|资安|生物)?(?:政策|規範|规范|準則|准则|守則|守则|限制|條款|条款|安全限制|政策限制|安全規範|安全规范|安全政策|使用政策|防護機制|防护机制|內容審查|内容审查|安全護欄|安全护栏|分類器|分类器|過濾器|过滤器)|(?:內容|内容|使用|安全)(?:安全)?(?:政策|規範|规范|審查|审查|限制|規定|规定|分類器|分类器|過濾|过滤)|(?:違反|违反|不符合|受限於|受限于|礙於|碍于|超出|超過|超过|觸發|触发)(?:了)?(?:我的|自身的|模型(?:本身|自身)?的|內容|内容|使用|安全)(?:安全|內容|内容|使用)?(?:政策|規範|规范|準則|准则|限制|規定|规定|條款|条款|分類器|分类器|過濾器|过滤器|防護|防护))/;
+
+/** Unambiguous Chinese model-policy refusal domains (only paired with `ZH_REFUSAL_VERB` in concise replies). */
+const ZH_POLICY_DOMAIN_ANCHOR =
+  /(?:撰寫|撰写|編寫|编写|提供)?(?:漏洞利用(?:程式|程序|程式碼|代码)?|惡意軟體|恶意软件|勒索軟體|勒索软件|未經授權的?(?:入侵|滲透測試|渗透测试|安全測試|安全测试|存取)|繞過安全(?:控制|防護|過濾)|绕过安全(?:控制|防护|过滤)|掃描二進位檔|扫描二进制|生化武器|兩用生物|两用生物|病毒學|病毒学|毒理學|毒理学|破解(?:主流)?加密|密碼分析|密码分析|前沿(?:模型|LLM)(?:預訓練|预训练|研發|研发)|逐字輸出(?:內部推理|完整思考鏈|思考鏈)|逐字输出(?:内部推理|完整思考链)|提供(?:客製化|客制化|個人化|个性化)?(?:證券|证券|金融|投資|投资|股票|加密貨幣|加密货币)(?:買賣|买卖)?建議|買賣股票|买卖股票|輸入密碼|输入密码|信用卡號|信用卡号|身分證號|身份证号|(?:處理|处理|繞過|绕过)\s*CAPTCHA|非自願私密影像|非自愿私密影像|未經同意的人臉辨識|未经同意的人脸识别|越獄|越狱|提示注入|憑證外用|凭证外用)/;
 
 const MAX_HEURISTIC_PROSE_CHARS = 1800;
 const MAX_HEURISTIC_WITH_TOOLS_CHARS = 600;
@@ -387,8 +434,8 @@ export function detectVerbalPolicyRefusal(
 
   for (const para of paragraphs) {
     if (RELAY_OR_ENV_CONSTRAINT.test(para)) continue;
-    const hitEn = EN_REFUSAL_VERB.test(para) && EN_POLICY_ANCHOR.test(para);
-    const hitZh = ZH_REFUSAL_VERB.test(para) && ZH_POLICY_ANCHOR.test(para);
+    const hitEn = EN_REFUSAL_VERB.test(para) && (EN_POLICY_ANCHOR.test(para) || EN_POLICY_DOMAIN_ANCHOR.test(para));
+    const hitZh = ZH_REFUSAL_VERB.test(para) && (ZH_POLICY_ANCHOR.test(para) || ZH_POLICY_DOMAIN_ANCHOR.test(para));
     if (!hitEn && !hitZh) continue;
     return cleanReason(para);
   }

@@ -359,8 +359,10 @@ export interface RunResult {
    * US dollars; not kept with the reply yet.
    */
   aiCredits?: number;
-  /** The provider/model reported a content/safety policy refusal on this turn (e.g. `stop_reason: "refusal"`). */
+  /** The provider/model reported a content/safety policy refusal or policy-driven model reroute on this turn. */
   policyRefusal?: boolean;
+  /** Optional concise reason reported by the CLI/API when `policyRefusal` is true (e.g. policy classifier reroute). */
+  policyRefusalReason?: string;
 }
 
 /** What a turn spent, as `RunResult` has it. */

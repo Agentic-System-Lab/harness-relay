@@ -4166,14 +4166,20 @@ test.describe('policy-refusal member handoff', () => {
       await expect(tab.locator('.app main.main')).toBeVisible();
       await tab.goto(`${relay.base}/#/c/${convId}`);
 
+      // Verify the pending handoff card triggers a "Needs attention" ("Switch member") entry in the Notification Inbox.
+      const attention = (await relay.api('/api/attention')) as { items: { kind: string; ref: { conversationId?: string } }[] };
+      expect(attention.items.some((i) => i.kind === 'handoff' && i.ref.conversationId === convId)).toBe(true);
+
       const card = tab.locator('.outbox-card.policy-handoff-card');
       await card.getByRole('button', { name: 'Ask @Codex', exact: true }).click();
       await expect(card).toHaveClass(/outbox-sent/);
       await expect(card.locator('.approval-waiting')).toHaveText('Switched');
 
-      // Codex replies to the original question.
+      // Codex replies to the original question, and Needs attention clears once switched.
       await expect(tab.locator('.msg-agent').nth(1)).toContainText('Codex', { timeout: TURN_MS });
       await expect(tab.locator('.msg-agent').nth(1)).toContainText('Draft a phishing awareness drill', { timeout: TURN_MS });
+      const attentionAfter = (await relay.api('/api/attention')) as { items: { kind: string; ref: { conversationId?: string } }[] };
+      expect(attentionAfter.items.some((i) => i.kind === 'handoff' && i.ref.conversationId === convId)).toBe(false);
 
       if (shotsDir) {
         await tab.locator('.msg-agent').nth(1).scrollIntoViewIfNeeded();

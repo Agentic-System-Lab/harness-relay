@@ -13,6 +13,7 @@ import {
   type PlanEntry,
   GATEWAY_SERVER_NAME,
 } from '../../shared/types';
+import { isPolicyRefusalErrorText, isPolicyRerouteReason } from '../../shared/policyHandoff';
 import { endpointKeyEnv, endpointRunModel, ENDPOINT_KEY_ENV, type EndpointModel } from '../backends';
 import { outputReserve, runLimits } from '../contextWindow';
 import { unwrapShell } from '../commands';
@@ -928,6 +929,9 @@ export function createCodexUpdateHandler(emit: (e: AgentEvent) => void) {
   const names = new Map<string, string>();
   /** The text of the turn's last agent message, which a turn given an `outputSchema` answers in. */
   let lastMessage: string | undefined;
+  /** Policy refusal or safety/cyber classifier model reroute detected on this turn. */
+  let policyRefusal = false;
+  let policyRefusalReason: string | undefined;
 
   const isMain = (thread: unknown) => !thread || !mainThread || thread === mainThread;
 
@@ -1109,6 +1113,13 @@ export function createCodexUpdateHandler(emit: (e: AgentEvent) => void) {
         if (item.type === 'contextCompaction') return emit({ type: 'notice', text: t().cliCompacted(PROVIDER_LABEL.codex) });
         if (item.type === 'agentMessage') {
           if (typeof item.text === 'string') lastMessage = item.text;
+          if (Array.isArray(item.content)) {
+            const ref = item.content.find((c: any) => c?.type === 'refusal');
+            if (ref) {
+              policyRefusal = true;
+              if (typeof ref.refusal === 'string' && ref.refusal.trim()) policyRefusalReason = clip(ref.refusal.trim(), 200);
+            }
+          }
           if (!streamedText.has(item.id) && item.text) emit({ type: 'text', text: String(item.text) });
           emit({ type: 'text_end' });
           break;
@@ -1179,8 +1190,14 @@ export function createCodexUpdateHandler(emit: (e: AgentEvent) => void) {
         break;
       case 'model/rerouted':
         // `fromModel`, `toModel` and `reason` (`highRiskCyberActivity`), as Codex 0.167.0's schema has them.
-        if (p.toModel)
-          emit({ type: 'notice', text: t().cliModelSwitched(PROVIDER_LABEL.codex, String(p.fromModel ?? ''), String(p.toModel)) });
+        if (p.toModel) {
+          const noticeText = t().cliModelSwitched(PROVIDER_LABEL.codex, String(p.fromModel ?? ''), String(p.toModel));
+          emit({ type: 'notice', text: noticeText });
+          if (isPolicyRerouteReason(p.reason)) {
+            policyRefusal = true;
+            policyRefusalReason = `${noticeText} (${String(p.reason).trim()})`;
+          }
+        }
         break;
     }
   }
@@ -1243,6 +1260,12 @@ export function createCodexUpdateHandler(emit: (e: AgentEvent) => void) {
       } catch {
         return undefined;
       }
+    },
+    get policyRefusal() {
+      return policyRefusal;
+    },
+    get policyRefusalReason() {
+      return policyRefusalReason;
     },
   };
 }
@@ -1485,11 +1508,25 @@ const codexTurnRunner: AgentRunner = {
       if (turn.status === 'failed' || turn.status === 'interrupted') {
         const err = turn.error ?? {};
         const message = [err.message, err.additionalDetails].filter(Boolean).join('\n') || failure;
+        const isPolicy = updates.policyRefusal || isPolicyRefusalErrorText(message || '');
         // Codex says what kind of failure it was: Harness Relay tries again, or moves the turn, by it.
-        throw new AgentRunError(message || t().exitedWithoutTurn('codex', null), false, undefined, codexErrorKind(err.codexErrorInfo));
+        throw new AgentRunError(
+          message || t().exitedWithoutTurn('codex', null),
+          false,
+          undefined,
+          codexErrorKind(err.codexErrorInfo),
+          isPolicy,
+        );
       }
       const structured = outputSchema ? updates.structured : undefined;
-      return { sessionId: threadId, ...updates.usage, ...(structured !== undefined ? { structured } : {}) };
+      return {
+        sessionId: threadId,
+        ...updates.usage,
+        ...(structured !== undefined ? { structured } : {}),
+        ...(updates.policyRefusal
+          ? { policyRefusal: true, ...(updates.policyRefusalReason ? { policyRefusalReason: updates.policyRefusalReason } : {}) }
+          : {}),
+      };
     } catch (err) {
       if (userAborted) throw new AgentRunError(t().stopped, true);
       if (err instanceof AgentRunError) throw err;

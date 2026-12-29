@@ -1436,6 +1436,17 @@ function scheduleSummary(
   };
 }
 
+/** Whether any finished agent reply since the latest user message has a pending `member-handoff` card. */
+function hasPendingPolicyHandoff(messages: readonly ChatMessage[]): boolean {
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const m = messages[i]!;
+    if (m.author.kind === 'user') return false;
+    if (m.author.kind !== 'agent' || m.status === 'streaming') continue;
+    if (m.parts.some((p) => p.type === 'member-handoff' && p.status === 'pending')) return true;
+  }
+  return false;
+}
+
 /** The latest agent reply's id and status, from memory when the conversation is open (it may be streaming). */
 function statusOf(
   live: Conversation | undefined,
@@ -2265,6 +2276,22 @@ export class Store {
         }[]
       ).map((r) => r.conversation_id),
     );
+    // Conversations with a pending `member-handoff` recommendation since the latest user message.
+    const pendingPolicyHandoffs = new Set(
+      (
+        this.db
+          .prepare(
+            `SELECT DISTINCT m.conversation_id
+             FROM (SELECT conversation_id, MAX(CASE WHEN author_kind = 'user' THEN seq END) AS u FROM messages GROUP BY conversation_id) c
+             JOIN messages m ON m.conversation_id = c.conversation_id AND m.seq > COALESCE(c.u, -1)
+             JOIN message_parts p ON p.message_id = m.id
+             WHERE m.author_kind = 'agent' AND m.status <> 'streaming'
+               AND p.type = 'member-handoff' AND p.data LIKE '%"status":"pending"%'
+               AND json_valid(p.data) AND json_extract(p.data, '$.status') = 'pending'`,
+          )
+          .all() as { conversation_id: string }[]
+      ).map((r) => r.conversation_id),
+    );
     const schedules = new Map(
       (
         this.db.prepare('SELECT conversation_id, enabled, next_run_at, last_result, time_zone, repeat, watch FROM schedules').all() as Pick<
@@ -2362,6 +2389,9 @@ export class Store {
           ...(!completedDiscovery && reviewUnshared ? { reviewUnshared: true } : {}),
           ...restStatus,
           ...(!completedDiscovery && rawBlocked ? { blocked: true } : {}),
+          ...(!completedDiscovery && (live ? hasPendingPolicyHandoff(live.messages) : pendingPolicyHandoffs.has(r.id))
+            ? { policyHandoff: true }
+            : {}),
           ...(r.group_id ? { groupId: r.group_id } : {}),
           ...(r.task_purpose ? { taskPurpose: r.task_purpose } : {}),
           ...(taskRole ? { taskRole } : {}),

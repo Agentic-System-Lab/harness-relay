@@ -2369,16 +2369,19 @@ def Laws.no_hand_back_without_its_note():
 def Laws.idle_hand_back_needs_the_user():
   {==}
 
-def Laws.hand_back_needs_nothing_while_the_team_works(a, b, h):
+def Laws.idle_policy_handoff_needs_the_user(h):
   {==}
 
-def Laws.approval_comes_before_a_hand_back(c, a, b, h, r):
+def Laws.hand_back_needs_nothing_while_the_team_works(a, b, p, h):
   {==}
 
-def Laws.confirm_team_needs_the_user(r, a, b, h):
+def Laws.approval_comes_before_a_hand_back(c, a, b, p, h, r):
   {==}
 
-def Laws.question_comes_before_a_hand_back(b, h):
+def Laws.confirm_team_needs_the_user(r, a, b, p, h):
+  {==}
+
+def Laws.question_comes_before_a_hand_back(b, p, h):
   {==}
 
 def Laws.job_end_waits_after_hand_back():
@@ -5291,19 +5294,22 @@ def Laws.auth_never_blind_retries_same_account(said, cont, r, rl, sw, sl, fb):
 
 # --- 18. Search Modal Quick-Switch Thread Classification --------------------
 
-def Laws.search_waiting_always_needs_reply(confirm, running, asking, blocked, handed_back, unseen, last_reply):
+def Laws.search_waiting_always_needs_reply(confirm, running, asking, blocked, handoff, handed_back, unseen, last_reply):
   {==}
 
-def Laws.search_confirm_always_needs_reply(running, asking, blocked, handed_back, unseen, last_reply):
+def Laws.search_confirm_always_needs_reply(running, asking, blocked, handoff, handed_back, unseen, last_reply):
   {==}
 
-def Laws.search_running_without_decision_is_in_progress(asking, blocked, handed_back, unseen, last_reply):
+def Laws.search_running_without_decision_is_in_progress(asking, blocked, handoff, handed_back, unseen, last_reply):
   {==}
 
-def Laws.search_idle_asking_needs_reply(blocked, handed_back, unseen, last_reply):
+def Laws.search_idle_asking_needs_reply(blocked, handoff, handed_back, unseen, last_reply):
   {==}
 
-def Laws.search_idle_blocked_needs_reply(handed_back, unseen, last_reply):
+def Laws.search_idle_blocked_needs_reply(handoff, handed_back, unseen, last_reply):
+  {==}
+
+def Laws.search_idle_handoff_needs_reply(handed_back, unseen, last_reply):
   {==}
 
 def Laws.search_idle_handed_back_needs_reply(unseen, last_reply):

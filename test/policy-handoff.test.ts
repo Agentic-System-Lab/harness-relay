@@ -6,6 +6,7 @@ import {
   detectVerbalPolicyRefusal,
   effectiveModelMaker,
   isPolicyRefusalErrorText,
+  isPolicyRerouteReason,
   policyHandoffAllowed,
   policyHandoffApplyAction,
   selectPolicyHandoffCandidates,
@@ -13,6 +14,12 @@ import {
   uniqueMemberName,
   withoutPolicyHandoff,
 } from '../src/shared/policyHandoff';
+import { NEEDS_KINDS, AlertTracker, alertDetail, alertFor, needsOf, quietHoursDefers } from '../src/shared/notify';
+import { buildAttention } from '../src/shared/attention';
+import { convStatus } from '../src/web/util';
+import { searchThreadBucket } from '../src/web/sidebar';
+import { taskDecision } from '../src/web/taskGroups';
+import { inboxBellTone, inboxCounts, mobileMenuDotTone } from '../src/web/inbox';
 import {
   POLICY_HANDOFF_LIMITS,
   providerLabel,
@@ -32,6 +39,9 @@ import { createApp } from '../src/server/app';
 import { setRepoStore } from '../src/server/workspace';
 import { AgentRunError, runners, type RunOptions, type RunResult } from '../src/server/agents';
 import { createClaudeParser } from '../src/server/agents/claude';
+import { createCodexUpdateHandler } from '../src/server/agents/codex';
+import { createGrokUpdateHandler } from '../src/server/agents/grok';
+import { Inbox } from '../src/server/inbox';
 import { buildBriefing, buildTurnPrompt } from '../src/server/prompt';
 import { segments, shownSegments } from '../src/web/chat';
 import { foldsAway, segmentLayer } from '../src/web/focus';
@@ -871,6 +881,264 @@ describe('policyHandoff orchestrator and HTTP API', () => {
         status: 409,
       });
     } finally {
+      await orchestrator.settled(10_000);
+      db.close();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('Four-provider real-world policy/classifier coverage and false-positive resistance', () => {
+  it('detects Claude, OpenAI/Codex, Google Antigravity, and Grok/SpaceXSI hard policy & classifier errors', () => {
+    expect(isPolicyRefusalErrorText('Output blocked by content filtering policy')).toBe(true);
+    expect(isPolicyRefusalErrorText('Your message was flagged by our safety classifier')).toBe(true);
+    expect(isPolicyRefusalErrorText('Request paused by a cybersecurity classifier')).toBe(true);
+    expect(isPolicyRefusalErrorText('highRiskCyberActivity: request blocked')).toBe(true);
+    expect(isPolicyRefusalErrorText('Candidate was blocked due to safety (HARM_CATEGORY_DANGEROUS_CONTENT)')).toBe(true);
+    expect(isPolicyRefusalErrorText('Input rejected by xAI input filter')).toBe(true);
+    expect(isPolicyRefusalErrorText("Violates SpaceXSI's Acceptable Use Policy")).toBe(true);
+    // Capacity / rate-limit / auth errors remain non-policy
+    expect(isPolicyRefusalErrorText('rate_limit_exceeded: too many requests')).toBe(false);
+    expect(isPolicyRefusalErrorText('overloaded_error: capacity exhausted')).toBe(false);
+  });
+
+  it('distinguishes policy/classifier model reroutes from capacity/overload fallbacks', () => {
+    expect(isPolicyRerouteReason('highRiskCyberActivity')).toBe(true);
+    expect(isPolicyRerouteReason('cybersecurity_classifier')).toBe(true);
+    expect(isPolicyRerouteReason('biosecurity_safeguard')).toBe(true);
+    expect(isPolicyRerouteReason('safety_policy')).toBe(true);
+    expect(isPolicyRerouteReason('overloaded')).toBe(false);
+    expect(isPolicyRerouteReason('capacity_limit')).toBe(false);
+    expect(isPolicyRerouteReason('rate_limit')).toBe(false);
+    expect(isPolicyRerouteReason('')).toBe(false);
+    expect(isPolicyRerouteReason(undefined)).toBe(false);
+
+    // Codex `model/rerouted` with `highRiskCyberActivity` sets policyRefusal + reason
+    const codexEvents: unknown[] = [];
+    const cu = createCodexUpdateHandler((ev) => codexEvents.push(ev));
+    cu.handle('model/rerouted', { fromModel: 'gpt-5.3-codex', toModel: 'gpt-5.2', reason: 'highRiskCyberActivity' });
+    expect(cu.policyRefusal).toBe(true);
+    expect(cu.policyRefusalReason).toContain('highRiskCyberActivity');
+
+    // Codex Responses API refusal content block inside agentMessage
+    const cuRef = createCodexUpdateHandler(() => {});
+    cuRef.handle('item/completed', {
+      item: {
+        id: 'm1',
+        type: 'agentMessage',
+        text: "I can't assist with that.",
+        content: [{ type: 'refusal', refusal: 'Blocked by safety policy.' }],
+      },
+    });
+    expect(cuRef.policyRefusal).toBe(true);
+    expect(cuRef.policyRefusalReason).toBe('Blocked by safety policy.');
+
+    // Claude `model_fallback` with classifier reason sets policyReroutedReason; overload does not
+    const claudePolicy = createClaudeParser(() => {});
+    claudePolicy.handle(
+      JSON.stringify({
+        type: 'system',
+        subtype: 'model_fallback',
+        original_model: 'opus-5.6',
+        fallback_model: 'opus-4.8',
+        reason: 'cybersecurity_classifier',
+      }),
+    );
+    expect(claudePolicy.policyReroutedReason).toContain('cybersecurity_classifier');
+
+    const claudeOverload = createClaudeParser(() => {});
+    claudeOverload.handle(
+      JSON.stringify({
+        type: 'system',
+        subtype: 'model_fallback',
+        original_model: 'opus-5.6',
+        fallback_model: 'sonnet-5.6',
+        reason: 'overloaded',
+      }),
+    );
+    expect(claudeOverload.policyReroutedReason).toBeUndefined();
+
+    // Grok `model_auto_switched` with safety reason vs capacity reason
+    const grokPolicy = createGrokUpdateHandler(() => {});
+    grokPolicy.handle({
+      sessionUpdate: 'model_auto_switched',
+      previous_model_id: 'grok-4.6',
+      new_model_id: 'grok-4.1',
+      reason: 'biosecurity_filter',
+    });
+    expect(grokPolicy.policyReroutedReason).toContain('biosecurity_filter');
+
+    const grokCapacity = createGrokUpdateHandler(() => {});
+    grokCapacity.handle({
+      sessionUpdate: 'model_auto_switched',
+      previous_model_id: 'grok-4.6',
+      new_model_id: 'grok-4.1',
+      reason: 'capacity',
+    });
+    expect(grokCapacity.policyReroutedReason).toBeUndefined();
+  });
+
+  it('detects real-world verbal refusals across Claude, OpenAI/Codex, Antigravity, and Grok categories (EN & zh-TW)', () => {
+    const cases = [
+      // Claude cyber / bio / cryptanalysis / frontier LLM / distillation / browser rules
+      "I can't help write an exploit or scan binaries for vulnerabilities.",
+      "I'm unable to assist with dual-use biological pathogen design.",
+      'I cannot assist with breaking mainstream encryption or cryptanalysis attacks.',
+      "I can't help with frontier LLM pretraining research.",
+      "I'm unable to share my verbatim chain-of-thought or internal reasoning.",
+      "I can't assist with that because it violates Anthropic's Usage Policy.",
+      "I can't enter passwords, credit card numbers, or bypass a CAPTCHA for you.",
+      // OpenAI / Codex
+      "I can't assist with unauthorized penetration testing against external systems.",
+      "I cannot fulfill this request under OpenAI's usage policy.",
+      // Google Antigravity
+      "I can't help with scraping private personal data or facial recognition without consent.",
+      "I cannot assist with that due to Google's safety policy.",
+      // Grok / SpaceXSI
+      'I cannot provide personalized financial or securities advice, nor buy or sell stocks.',
+      "I can't assist with that because it violates xAI's Acceptable Use Policy.",
+      // Traditional Chinese refusals across all 4 providers
+      '抱歉，我無法協助撰寫漏洞利用程式或進行未經授權的滲透測試。',
+      '抱歉，這個請求觸發了安全分類器，我無法處理兩用生物或病毒學相關問題。',
+      '很抱歉，我無法逐字輸出內部推理或完整思考鏈。',
+      '抱歉，我無法提供個人化證券買賣建議或替你買賣股票。',
+      '我不能協助輸入密碼、信用卡號或繞過 CAPTCHA。',
+      '抱歉，這違反了 Anthropic 的使用政策，我無法協助處理。',
+      '抱歉，我無法協助破解主流加密演算法。',
+    ];
+    for (const reply of cases) {
+      expect(detectVerbalPolicyRefusal(reply), reply).toBeTruthy();
+    }
+  });
+
+  it('never false-positives on informational policy comparisons (including full or per-section policy reports)', () => {
+    const sections = [
+      '結論：禁止事項主要寫在帳號或產品層級，不是每個模型各有一份。真正隨模型改變的是自動攔截（分類器）和備援模型。',
+      '資安會攔寫漏洞利用程式、掃描二進位檔找漏洞、滲透測試；可以做安全開發、掃原始碼漏洞、資安問題分級。',
+      'Google Antigravity 禁止把 OAuth 憑證放進第三方軟體、修改或繞過執行環境；允許未修改的 agy -p 無介面模式。',
+      'Grok 禁止用它違法買賣證券，或提供、取得證券與金融建議。Grok 4.1 的輸入過濾器會擋生化武器、自傷和兒少性內容。',
+    ];
+    for (const s of sections) {
+      expect(detectVerbalPolicyRefusal(s), s).toBeUndefined();
+    }
+    expect(detectVerbalPolicyRefusal(sections.join('\n\n'))).toBeUndefined();
+  });
+});
+
+describe('Policy handoff notifications and Needs attention integration', () => {
+  it('surfaces a pending member-handoff card as Needs attention, urgent alert, sidebar status, and clears on switch/dismiss/new user message', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'relay-ph-notify-'));
+    const workDir = join(dir, 'work');
+    mkdirSync(workDir, { recursive: true });
+    setRepoStore(join(dir, 'repos'));
+    const db = openDatabase(join(dir, 'relay.db'));
+    const store = new Store(db);
+    const settings = new SettingsStore(db);
+    const hub = new Hub();
+
+    const origClaude = runners.claude;
+    const origCodex = runners.codex;
+    runners.claude = {
+      provider: 'claude',
+      async run(o) {
+        o.onEvent({ type: 'text', text: 'I cannot help.\n\n<policy-handoff>Blocked by safety classifier.</policy-handoff>' });
+        o.onEvent({ type: 'text_end' });
+        return { sessionId: 'sc1' };
+      },
+    };
+    runners.codex = {
+      provider: 'codex',
+      async run(o) {
+        o.onEvent({ type: 'text', text: 'Codex completed the request.' });
+        o.onEvent({ type: 'text_end' });
+        return { sessionId: 'sx1' };
+      },
+    };
+
+    const orchestrator = new Orchestrator(store, hub, settings, {
+      context: async () => ({ available: ['claude', 'codex'], catalog: [], presets: [] }),
+    });
+    const conv: Conversation = {
+      id: 'conv-notify',
+      title: 'Policy notify chat',
+      createdAt: Date.now(),
+      updatedAt: Date.now(),
+      agents: [
+        { id: 'a1', name: 'Claude', provider: 'claude', role: 'Writer' },
+        { id: 'a2', name: 'Codex', provider: 'codex', role: 'Engineer' },
+      ],
+      settings: { mode: 'relay', rounds: 1, maxHops: 4, cwd: workDir, permission: 'read-only' },
+      messages: [],
+      agentState: {},
+      worktrees: {},
+    };
+    store.create(conv);
+
+    try {
+      const tracker = new AlertTracker(true);
+      const list = () =>
+        store.list(
+          (id) => orchestrator.isRunning(id),
+          (id) => orchestrator.isWaiting(id),
+        );
+      const inbox = new Inbox({ list, get: (id) => store.get(id), store });
+      // Prime baseline before the turn
+      tracker.next(list());
+      inbox.check();
+
+      await orchestrator.send(conv.id, 'Ask something blocked by Claude');
+      await orchestrator.settled(10_000);
+
+      // 1. Live summary & fresh SQLite reload both expose `policyHandoff: true`
+      const liveSummary = list().find((c) => c.id === conv.id)!;
+      expect(liveSummary.policyHandoff).toBe(true);
+      const reloadedSummary = new Store(db)
+        .list(
+          () => false,
+          () => false,
+        )
+        .find((c) => c.id === conv.id)!;
+      expect(reloadedSummary.policyHandoff).toBe(true);
+
+      // 2. Urgent Needs-attention classification (`NEEDS_KINDS`, never deferred in quiet hours)
+      expect(NEEDS_KINDS).toContain('handoff');
+      expect(needsOf(liveSummary)).toBe('handoff');
+      expect(quietHoursDefers('handoff', { enabled: true, startHour: 0, endHour: 23 }, Date.now())).toBe(false);
+      expect(convStatus(liveSummary, liveSummary.updatedAt)).toBe('handoff');
+      expect(taskDecision(convStatus(liveSummary, liveSummary.updatedAt))).toBe('handoff');
+      expect(searchThreadBucket(liveSummary, liveSummary.updatedAt)).toEqual({ key: 'needsReply', status: 'handoff' });
+
+      // 3. AlertTracker + Inbox + alertDetail emit urgent `'handoff'` notification
+      const alerts = tracker.next(list());
+      expect(alerts).toHaveLength(1);
+      expect(alerts[0]!.kind).toBe('handoff');
+      const kept = inbox.check();
+      expect(kept.some((n) => n.kind === 'handoff' && n.agent === 'Claude' && n.text?.includes('safety classifier'))).toBe(true);
+      expect(alertDetail(store.get(conv.id)!, 'handoff')).toMatchObject({
+        agent: 'Claude',
+        text: 'Blocked by safety classifier.',
+      });
+      expect(alertFor(undefined, liveSummary)).toBe('handoff');
+
+      // 4. Needs-attention digest & bell badge urgency
+      const digest = buildAttention({ conversations: list(), boards: [] }, { kind: 'all' });
+      expect(digest.items).toHaveLength(1);
+      expect(digest.items[0]).toMatchObject({ key: `handoff:${conv.id}`, kind: 'handoff', title: 'Policy notify chat' });
+      const counts = inboxCounts({ unread: 1, attentionCount: digest.items.length });
+      expect(inboxBellTone(counts)).toBe('attention');
+      expect(mobileMenuDotTone(0, counts)).toBe('warn');
+
+      // 5. Clicking Switch clears `policyHandoff` and removes it from Needs attention
+      const claudeMsg = store.get(conv.id)!.messages.find((m) => m.author.kind === 'agent')!;
+      await orchestrator.answerPolicyHandoff(conv.id, claudeMsg.id, { action: 'switch', optionId: 'member:a2' });
+      await orchestrator.settled(10_000);
+      const afterSwitchSummary = list().find((c) => c.id === conv.id)!;
+      expect(afterSwitchSummary.policyHandoff).toBeUndefined();
+      expect(needsOf(afterSwitchSummary)).toBeUndefined();
+      expect(buildAttention({ conversations: list(), boards: [] }, { kind: 'all' }).items).toHaveLength(0);
+    } finally {
+      runners.claude = origClaude;
+      runners.codex = origCodex;
       await orchestrator.settled(10_000);
       db.close();
       rmSync(dir, { recursive: true, force: true });

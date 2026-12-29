@@ -215,6 +215,7 @@ export const en: Messages = {
       confirm: 'Confirm the team',
       answer: 'Answer needed',
       blocked: 'Goal held up',
+      handoff: 'Switch member',
       handback: 'Back to you',
       running: 'Replying',
       error: 'Error',
@@ -1511,6 +1512,7 @@ export const en: Messages = {
       confirm: 'Review team',
       waiting: 'Review decision',
       blocked: 'Open blocked task',
+      handoff: 'Switch member',
       handback: 'Pick it up',
     },
     reviewTask: 'Review it',
@@ -2499,6 +2501,7 @@ export const en: Messages = {
       'reply-timeout': 'Reply timeout',
       handback: 'Back to you',
       blocked: 'Goal held up',
+      handoff: 'Switch member',
       outbox: 'Pending send',
       adjustments: 'Adjustments',
       'ledger-review': 'Ledger pending',
@@ -4156,6 +4159,8 @@ export const en: Messages = {
       confirm: () => "The lead member's team is ready for you to confirm",
       answer: (agent) => (agent ? `${agent} asked you something` : 'A member asked you something'),
       blocked: (agent) => (agent ? `${agent} says the goal is held up and needs you` : "An automation's goal is held up and needs you"),
+      handoff: (agent) =>
+        agent ? `${agent} hit a model policy limit — try another member` : 'A member hit a model policy limit — try another member',
       handback: (_agent, reason) =>
         reason === 'task-review'
           ? 'A task is done and waits for your review'

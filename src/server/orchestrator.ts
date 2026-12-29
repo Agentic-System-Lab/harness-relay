@@ -19869,6 +19869,7 @@ export class Orchestrator {
     let spent: ReportedUsage = {};
     let compaction: CompactionUsage | undefined;
     let apiPolicyRefusal = false;
+    let apiPolicyRefusalReason: string | undefined;
     // `repair`: the turn's reply left out cards it needs (`handoffGaps()`), and this one more run of the same
     // session asks for them, in the same reply: its prompt alone, nothing of the chat delivered nor seen.
     // `recovery`: an attempt after one that failed (`turn()`'s loop), told it carries on or is sent again.
@@ -20549,7 +20550,10 @@ export class Orchestrator {
             }),
         );
         spent = addUsage(spent, result);
-        if (result.policyRefusal) apiPolicyRefusal = true;
+        if (result.policyRefusal) {
+          apiPolicyRefusal = true;
+          if (result.policyRefusalReason) apiPolicyRefusalReason = result.policyRefusalReason;
+        }
         this.clearAuthExpired(agent.provider, account, 'turn_succeeded');
         if (meetingDelta) {
           (run.meetingPromptedBy ??= new Map()).set(agent.id, meetingDelta.maxSeq);
@@ -21053,7 +21057,12 @@ export class Orchestrator {
       ]);
       const text = textOf(msg);
       const policyRefusalDetected: { source: PolicyRefusalSource; reason?: string } | undefined = apiPolicyRefusal
-        ? { source: 'api', ...(declaredPolicyHandoff?.reason ? { reason: declaredPolicyHandoff.reason } : {}) }
+        ? {
+            source: 'api',
+            ...(declaredPolicyHandoff?.reason || apiPolicyRefusalReason
+              ? { reason: declaredPolicyHandoff?.reason ?? apiPolicyRefusalReason }
+              : {}),
+          }
         : declaredPolicyHandoff
           ? { source: 'declared', ...(declaredPolicyHandoff.reason ? { reason: declaredPolicyHandoff.reason } : {}) }
           : !unattendedRun && !isPass(text)

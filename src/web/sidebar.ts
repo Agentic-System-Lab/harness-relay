@@ -389,7 +389,7 @@ export function pendingPinTime(
 }
 
 /** Most urgent first. */
-const URGENCY: ConvStatus[] = ['waiting', 'confirm', 'answer', 'blocked', 'handback', 'running', 'error', 'unread'];
+const URGENCY: ConvStatus[] = ['waiting', 'confirm', 'answer', 'blocked', 'handoff', 'handback', 'running', 'error', 'unread'];
 
 /** What a collapsed group shows about its conversations: the most urgent of their states. */
 export function groupStatus(conversations: ConversationSummary[], seen: Record<string, number>): ConvStatus | undefined {

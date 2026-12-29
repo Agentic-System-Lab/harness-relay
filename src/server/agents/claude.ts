@@ -50,7 +50,7 @@ import {
   type RunUsage,
   type SteerTurn,
 } from './types';
-import { isPolicyRefusalErrorText } from '../../shared/policyHandoff';
+import { isPolicyRefusalErrorText, isPolicyRerouteReason } from '../../shared/policyHandoff';
 import { t } from '../i18n';
 import { isOutsideRel, overlaps, patternPath, agentProtectedReads, relayTmpDir, RUN_TMP_PREFIXES } from '../protect';
 import { CLAUDE_PROVIDER_SWITCHES, claudeProviderSwitch } from '../agentEnv';
@@ -1963,6 +1963,7 @@ export function createClaudeParser(
   let result: Record<string, any> | null = null;
   let sessionId: string | undefined;
   let refused = false;
+  let policyReroutedReason: string | undefined;
 
   /**
    * What Claude Code reports about its own run and its background tasks (`type: 'system'`), as Claude
@@ -1990,7 +1991,12 @@ export function createClaudeParser(
       }
       case 'model_fallback':
         if (typeof ev.fallback_model === 'string' && ev.fallback_model) {
-          emit({ type: 'notice', text: t().cliModelSwitched(PROVIDER_LABEL.claude, String(ev.original_model ?? ''), ev.fallback_model) });
+          const noticeText = t().cliModelSwitched(PROVIDER_LABEL.claude, String(ev.original_model ?? ''), ev.fallback_model);
+          emit({ type: 'notice', text: noticeText });
+          const fallbackReason = ev.reason ?? ev.fallback_reason;
+          if (isPolicyRerouteReason(fallbackReason)) {
+            policyReroutedReason = `${noticeText} (${String(fallbackReason).trim()})`;
+          }
         }
         break;
       case 'task_started':
@@ -2180,6 +2186,9 @@ export function createClaudeParser(
     },
     get refused() {
       return refused;
+    },
+    get policyReroutedReason() {
+      return policyReroutedReason;
     },
   };
 }
@@ -2621,7 +2630,7 @@ async function runClaudeTurn(
   const usage = claudeTurnUsage(r, before);
   // A shape it could not answer in after its retries: the turn's text is read instead.
   const unshaped = Boolean(run.jsonSchema) && r.subtype === 'error_max_structured_output_retries';
-  const policyRefusal = parser.refused || r.stop_reason === 'refusal';
+  const policyRefusal = parser.refused || r.stop_reason === 'refusal' || Boolean(parser.policyReroutedReason);
   if (r.is_error && !unshaped) {
     if (r.subtype === 'error_max_budget_usd' && run.maxBudgetUsd)
       throw new AgentRunError(t().claudeBudgetReached(run.maxBudgetUsd), false, usage);
@@ -2634,7 +2643,9 @@ async function runClaudeTurn(
     sessionId: parser.sessionId ?? newSessionId ?? o.sessionId,
     ...usage,
     ...(run.jsonSchema && !unshaped && r.structured_output !== undefined ? { structured: r.structured_output } : {}),
-    ...(policyRefusal ? { policyRefusal: true } : {}),
+    ...(policyRefusal
+      ? { policyRefusal: true, ...(parser.policyReroutedReason ? { policyRefusalReason: parser.policyReroutedReason } : {}) }
+      : {}),
   };
 }
 
