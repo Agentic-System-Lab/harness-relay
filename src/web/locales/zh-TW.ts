@@ -6854,7 +6854,7 @@ export const zhTW = {
       keySet: (masked: string) => `已設定 ${masked}`,
       keyUnreadable: '無法從金鑰儲存區讀取（可能已鎖定，或加密它的金鑰檔不見了）；重新輸入即可取代。',
       endpoints: '自訂端點',
-      endpointAccess: '除了上述五個開源成員，Claude Code、Codex、Grok 和 GitHub Copilot 也能使用自訂端點。',
+      endpointAccess: '除了上述五個開源成員，Anthropic Claude Code、OpenAI Codex、xAI Grok 和 GitHub Copilot 也能使用自訂端點。',
       endpointsHint: '連結 OpenAI 相容的伺服器，選擇要顯示在成員選單裡的模型。',
       loadModels: '載入模型',
       confirmUnverifiedModels: '仍要儲存這些未驗證的模型 ID 嗎？',
@@ -6884,12 +6884,12 @@ export const zhTW = {
       deleted: '已刪除',
       deletedEndpoints: '已刪除的端點',
       deletedEndpointsHint:
-        'Claude Code、Codex、Grok 與 GitHub Copilot 的成員若還指定這些端點的模型（端點 id/…），這一輪會失敗，不會改送到 CLI 自己的服務。如果某個 CLI 自己的模型剛好以同樣的名稱開頭（例如你 Codex 設定裡的 qwen/…），忘掉這個端點就能照常使用那個模型。',
+        'Anthropic Claude Code、OpenAI Codex、xAI Grok 與 GitHub Copilot 的成員若還指定這些端點的模型（端點 id/…），這一輪會失敗，不會改送到 CLI 自己的服務。如果某個 CLI 自己的模型剛好以同樣的名稱開頭（例如你 Codex 設定裡的 qwen/…），忘掉這個端點就能照常使用那個模型。',
       forgetDeleted: '忘掉',
       forgotten: (id: string) => `已忘掉「${id}」`,
       limitsTitle: '上下文長度與輸出上限',
       limitsHint:
-        '每個模型一次能容納多少 token（上下文長度，回答也算在內），以及一次回答最多幾個 token。儲存時會從伺服器讀取上下文長度（vLLM 與 llama.cpp 會回報）；你填的數字優先。OpenCode、Goose、Pi、OpenHands、Claude Code、Codex、Grok 與 GitHub Copilot 會套用它，RLM 子模型的提問也不會超過它；Cline 在 ACP 下無法壓縮對話，不會套用這項設定。',
+        '每個模型一次能容納多少 token（上下文長度，回答也算在內），以及一次回答最多幾個 token。儲存時會從伺服器讀取上下文長度（vLLM 與 llama.cpp 會回報）；你填的數字優先。OpenCode、Goose、Pi、OpenHands、Anthropic Claude Code、OpenAI Codex、xAI Grok 與 GitHub Copilot 會套用它，RLM 子模型的提問也不會超過它；Cline 在 ACP 下無法壓縮對話，不會套用這項設定。',
       contextWindow: '上下文長度（token）',
       outputLimit: '輸出上限（token）',
       fromServer: (n: string) => `${n}（伺服器回報）`,
@@ -6910,7 +6910,7 @@ export const zhTW = {
       },
       ollama: {
         title: 'Ollama（本機）',
-        access: '一鍵安裝本機 Ollama 並快速連線模型，供開源成員與 Claude Code、Codex、Grok、GitHub Copilot 使用。',
+        access: '一鍵安裝本機 Ollama 並快速連線模型，供開源成員與 Anthropic Claude Code、OpenAI Codex、xAI Grok、GitHub Copilot 使用。',
         hint: '可同時連線多個本機模型。連線前會自動檢查可用記憶體，下載並通過預熱測試後才會加入成員選單；一次只能進行一個模型的準備。',
         notInstalled: '尚未安裝 Ollama',
         managedRunning: (version?: string) => `Ollama${version ? ` v${version}` : ''}（由 Harness Relay 管理）· 執行中`,
@@ -6963,22 +6963,22 @@ export const zhTW = {
     },
     ownEndpoint: {
       claude:
-        'Claude Code 也能在你自己的端點上執行（設定 → 成員 → 模型連線）：給成員選一個端點的模型，例如 homelab/gemma4:e4b，或在下方「預設模型與推理強度」選一個，當作它的預設模型（沒有指定模型的成員就用它）。那台伺服器也要提供 Anthropic Messages API（/v1/messages）；這時 Claude Code 不需要登入，你的登入也不會送到那裡。',
+        'Anthropic Claude Code 也能在你自己的端點上執行（設定 → 成員 → 模型連線）：給成員選一個端點的模型，例如 homelab/gemma4:e4b，或在下方「預設模型與推理強度」選一個，當作它的預設模型（沒有指定模型的成員就用它）。那台伺服器也要提供 Anthropic Messages API（/v1/messages）；這時 Anthropic Claude Code 不需要登入，你的登入也不會送到那裡。',
       codex:
-        'Codex 也能在你自己的端點上執行（設定 → 成員 → 模型連線）：給成員選一個端點的模型，例如 homelab/gemma4:e4b，或在下方「預設模型與推理強度」選一個，當作它的預設模型（沒有指定模型的成員就用它）。那台伺服器也要提供 Responses API（/v1/responses）；這時 Codex 不需要登入，你的登入也不會送到那裡。推理強度只送端點都接受的 none、low、medium、high，其他的改送 medium。',
-      grok: 'Grok 也能在你自己的端點上執行（設定 → 成員 → 模型連線）：給成員選一個端點的模型，例如 homelab/gemma4:e4b，或在下方「預設模型與推理強度」選一個，當作它的預設模型（沒有指定模型的成員就用它）。那台伺服器要提供 Chat Completions（/v1/chat/completions）。Grok 啟動時仍需要登入（或 API key），但不會把它送到那裡；Harness Relay 會把端點的模型寫進 Grok 的 config.toml，不出現在 Grok 自己的模型選單。這些模型不帶推理強度。',
+        'OpenAI Codex 也能在你自己的端點上執行（設定 → 成員 → 模型連線）：給成員選一個端點的模型，例如 homelab/gemma4:e4b，或在下方「預設模型與推理強度」選一個，當作它的預設模型（沒有指定模型的成員就用它）。那台伺服器也要提供 Responses API（/v1/responses）；這時 OpenAI Codex 不需要登入，你的登入也不會送到那裡。推理強度只送端點都接受的 none、low、medium、high，其他的改送 medium。',
+      grok: 'xAI Grok 也能在你自己的端點上執行（設定 → 成員 → 模型連線）：給成員選一個端點的模型，例如 homelab/gemma4:e4b，或在下方「預設模型與推理強度」選一個，當作它的預設模型（沒有指定模型的成員就用它）。那台伺服器要提供 Chat Completions（/v1/chat/completions）。xAI Grok 啟動時仍需要登入（或 API key），但不會把它送到那裡；Harness Relay 會把端點的模型寫進 Grok 的 config.toml，不出現在 Grok 自己的模型選單。這些模型不帶推理強度。',
       copilot:
-        'Copilot 也能在你自己的端點上執行（設定 → 成員 → 模型連線）：給成員選一個端點的模型，例如 homelab/gemma4:e4b，或在下方「預設模型與推理強度」選一個，當作它的預設模型（沒有指定模型的成員就用它）。那台伺服器要提供 Chat Completions（/v1/chat/completions）；Harness Relay 用 Copilot 自己的 BYOK 變數（COPILOT_PROVIDER_*）指向它，這時 Copilot 不需要 GitHub 登入，你的登入也不會送到那裡。推理強度只送端點都接受的 low、medium、high。',
+        'GitHub Copilot 也能在你自己的端點上執行（設定 → 成員 → 模型連線）：給成員選一個端點的模型，例如 homelab/gemma4:e4b，或在下方「預設模型與推理強度」選一個，當作它的預設模型（沒有指定模型的成員就用它）。那台伺服器要提供 Chat Completions（/v1/chat/completions）；Harness Relay 用 Copilot 自己的 BYOK 變數（COPILOT_PROVIDER_*）指向它，這時 GitHub Copilot 不需要 GitHub 登入，你的登入也不會送到那裡。推理強度只送端點都接受的 low、medium、high。',
     },
     apiKeyHelp: {
-      claude: '儲存後，Harness Relay 啟動 Claude Code 時會帶入 ANTHROPIC_API_KEY（改用 API 計費，優先於訂閱登入）。',
-      codex: '會執行 codex login --with-api-key，金鑰由 Codex 自己保存（取代目前的 ChatGPT 登入）。',
-      grok: '儲存後，Harness Relay 啟動 Grok 時會帶入 XAI_API_KEY。',
+      claude: '儲存後，Harness Relay 啟動 Anthropic Claude Code 時會帶入 ANTHROPIC_API_KEY（改用 API 計費，優先於訂閱登入）。',
+      codex: '會執行 codex login --with-api-key，金鑰由 OpenAI Codex 自己保存（取代目前的 ChatGPT 登入）。',
+      grok: '儲存後，Harness Relay 啟動 xAI Grok 時會帶入 XAI_API_KEY。',
       antigravity:
-        '儲存後，Harness Relay 啟動 Antigravity 時會帶入 GEMINI_API_KEY，並在那次執行自己的設定中加上 modelProvider: "gemini"，讓它改用 Gemini API（依用量計費）而不是 Google 登入；你自己的設定檔不會被改動。',
+        '儲存後，Harness Relay 啟動 Google Antigravity 時會帶入 GEMINI_API_KEY，並在那次執行自己的設定中加上 modelProvider: "gemini"，讓它改用 Gemini API（依用量計費）而不是 Google 登入；你自己的設定檔不會被改動。',
       copilot:
-        '儲存後，Harness Relay 啟動 Copilot 時會帶入 COPILOT_GITHUB_TOKEN（優先於它保存的 GitHub 登入）。請用有「Copilot Requests」權限的 fine-grained personal access token；Copilot 不接受 classic token（ghp_）。',
-      muse: '儲存後，Harness Relay 啟動 Muse Code 時會帶入 META_API_KEY，它就改用這把金鑰（Meta API 計費），而不是你的 Meta 帳號登入。',
+        '儲存後，Harness Relay 啟動 GitHub Copilot 時會帶入 COPILOT_GITHUB_TOKEN（優先於它保存的 GitHub 登入）。請用有「Copilot Requests」權限的 fine-grained personal access token；GitHub Copilot 不接受 classic token（ghp_）。',
+      muse: '儲存後，Harness Relay 啟動 Meta Muse Code 時會帶入 META_API_KEY，它就改用這把金鑰（Meta API 計費），而不是你的 Meta 帳號登入。',
     },
     /** Installing a CLI from its card: into a folder of Harness Relay's own, which removing it deletes. */
     cliInstall: {

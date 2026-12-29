@@ -103,7 +103,7 @@ describe('guided tour', () => {
   it('welcomes a first visit (the home page offers the tour), then asks about the topics left', () => {
     expect(guideOnStart(parseGuide(null, null))).toBe('welcome');
     // One topic read: the others are left, none of them read before.
-    const one = parseGuide(null, guide({ seen: { welcome: 89 } }));
+    const one = parseGuide(null, guide({ seen: { welcome: 90 } }));
     expect(guideOnStart(one)).toBe('ask');
     expect(unread(one)).toEqual(ALL.slice(1));
     expect(unread(one).some((id) => changed(one, id))).toBe(false);
@@ -157,7 +157,7 @@ describe('guided tour', () => {
     expect(unread(parseGuide('1', null))).toEqual(ALL);
     // A topic read since counts, whatever the old version.
     // Getting a member ready read in 63, before it told of one-click local Ollama (71): asked about again, as changed.
-    const before = parseGuide('20', guide({ seen: { welcome: 89, agents: 63, chat: 64 } }));
+    const before = parseGuide('20', guide({ seen: { welcome: 90, agents: 63, chat: 64 } }));
     expect(unread(before)[0]).toBe('agents');
     expect(changed(before, 'agents')).toBe(true);
     const agents = TOUR_STEPS.findIndex((s) => s.id === 'agents');
@@ -174,7 +174,7 @@ describe('guided tour', () => {
     expect(zhTW.tour.steps[agents]!.body).toContain('卡通頭像');
     expect(zhTW.tour.steps[agents]!.body).toContain('暫停');
     expect(changed(parseGuide('20', guide({ seen: { agents: 80 } })), 'agents')).toBe(true);
-    expect(unread(parseGuide('20', guide({ seen: { welcome: 89, agents: 81, chat: 64 } })))).toEqual([
+    expect(unread(parseGuide('20', guide({ seen: { welcome: 90, agents: 81, chat: 64 } })))).toEqual([
       'apps',
       'team',
       'replies',
@@ -207,7 +207,7 @@ describe('guided tour', () => {
   });
 
   it('marks a topic read in an earlier revision as changed', () => {
-    const state = parseGuide(null, guide({ seen: { welcome: 89, agents: 20 } }));
+    const state = parseGuide(null, guide({ seen: { welcome: 90, agents: 20 } }));
     expect(unread(state)[0]).toBe('agents');
     expect(changed(state, 'agents')).toBe(true);
     expect(changed(state, 'chat')).toBe(false);
@@ -215,7 +215,7 @@ describe('guided tour', () => {
   });
 
   it('stops asking after "Not now" until a topic changes', () => {
-    expect(guideOnStart(parseGuide(null, guide({ seen: { welcome: 89 }, quiet: TOUR_VERSION })))).toBeNull();
+    expect(guideOnStart(parseGuide(null, guide({ seen: { welcome: 90 }, quiet: TOUR_VERSION })))).toBeNull();
     // Answered before the newest topic changed: asked about it.
     const newest = TOUR_STEPS.find((s) => s.revision === TOUR_VERSION)!;
     expect(guideOnStart(parseGuide(null, guide({ seen: { welcome: 17 }, quiet: TOUR_VERSION - 1 })))).toBe('ask');
@@ -246,7 +246,7 @@ describe('guided tour', () => {
       expect(pendingTour()).toBe('ask');
       quietTour();
       expect(pendingTour()).toBeNull();
-      expect(JSON.parse(values.get('relay:guide')!)).toEqual({ seen: { welcome: 89 }, quiet: TOUR_VERSION });
+      expect(JSON.parse(values.get('relay:guide')!)).toEqual({ seen: { welcome: 90 }, quiet: TOUR_VERSION });
       for (const id of ALL) markRead(id as TopicId);
       expect(unread(parseGuide(null, values.get('relay:guide')!))).toEqual([]);
       // The tour's old key is left as it was.

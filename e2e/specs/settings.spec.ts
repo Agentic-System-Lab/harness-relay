@@ -618,7 +618,7 @@ test.describe('settings', () => {
     const add = endpoints.getByRole('button', { name: /Add endpoint/ });
     await expect(card.locator('.backend-keys > summary', { hasText: 'API keys for open-source members' })).toBeVisible();
     await expect(card.getByText(/OpenCode, Goose, Cline, OpenHands and Pi can use/)).toBeVisible();
-    await expect(card.getByText(/plus Claude Code, Codex, Grok and GitHub Copilot/)).toBeVisible();
+    await expect(card.getByText(/plus Anthropic Claude Code, OpenAI Codex, xAI Grok and GitHub Copilot/)).toBeVisible();
     const keys = card.locator('.backend-keys');
     await expect(keys).not.toHaveAttribute('open', '');
     await expect(card.getByLabel('OpenAI API keys')).toBeHidden();
@@ -1084,6 +1084,7 @@ test.describe('cloud AI member company names across viewports', () => {
         if (width === 320) await page.reload();
         const overview = page.locator('#settings-overview');
         await expect(overview).toBeVisible();
+        await expect(overview.locator('h3').first()).toContainText(lang === 'en' ? 'Available members' : '可用的成員');
         const names = overview.locator('.settings-member-name');
         await expect(names).toHaveCount(cloudLabels.length + openLabels.length);
         const texts = await names.allTextContents();

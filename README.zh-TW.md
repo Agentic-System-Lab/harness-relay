@@ -12,7 +12,7 @@
 
 [![Harness Relay 83 秒介紹：專為 AI-native user 打造的本機 AI 團隊工作區，成員是你手上的 AI CLI。首席 agent 為問題設計 Claude Code、Codex 與 Grok 的團隊並回答，從回覆開分支，首席 agent 把對話分進群組，群組轉成專案、任務之間互傳訊息，你傳訊息給任務調整方向，最後是免費的 macOS、Windows、Linux 桌面版，手機也能打開](docs/media/intro-zh-TW.webp)](docs/media/intro-zh-TW.mp4)
 
-**專為 AI-native user 打造。** 在自己電腦上執行的 AI 團隊工作區，讓真正的 **Claude Code、Codex、Grok、Antigravity、Copilot 和 Muse Code** CLI，以及五個用你選的模型來源執行的開源 coding agent（**OpenCode、Goose、Cline、OpenHands 與 Pi**）在同一個地方合作。不管你做的是寫程式、寫規格、行銷文案、研究、教材還是日常營運，幫每位成員定好角色和分工，讓團隊在你的電腦上把事做完；超出你允許的範圍，都會先問你。
+**專為 AI-native user 打造。** 在自己電腦上執行的 AI 團隊工作區，讓真正的 **Anthropic Claude Code、OpenAI Codex、xAI Grok、Google Antigravity、GitHub Copilot 和 Meta Muse Code** CLI，以及五個用你選的模型來源執行的開源 coding agent（**OpenCode、Goose、Cline、OpenHands 與 Pi**）在同一個地方合作。不管你做的是寫程式、寫規格、行銷文案、研究、教材還是日常營運，幫每位成員定好角色和分工，讓團隊在你的電腦上把事做完；超出你允許的範圍，都會先問你。
 
 每個任務或問題都由首席 agent 從你的範本挑選團隊（或依範本調整、重新設計），團隊可以直接開始，也可以等你確認。Harness Relay 會用你自己的登入與工具執行這些 CLI，把每個 agent 還沒看過的訊息交給它，並把所有內容即時串流到同一個聊天畫面。
 
@@ -48,7 +48,7 @@
 - **[建立結構化面試評分表並校準候選人](https://harnessrelay.app/zh-TW/use-cases/#hiring-rubric)**：附上三份匿名候選人面試紀錄，預覽並按需套用自動推薦的「招募與人資」`interview-rubric` 技能；評分前團隊先向你確認季度優先目標，完成無偏誤校準並於「檔案」檢視 `DECISION-PACKET.md`。
 - **[三種方案實作並調校可玩的小遊戲](https://harnessrelay.app/zh-TW/use-cases/#tune-a-game)**：按需套用自動推薦的遊戲效能分析技能，三位成員在平行 git worktree 同時修正物理、粒子掉幀與判定框；比對差異套用最精簡的一版、檢視問題用量明細，再於應用程式預覽直接試玩。
 - **[審查 PCB 線路、BOM 清單與韌體點亮計畫](https://harnessrelay.app/zh-TW/use-cases/#review-pcb-bom)**：在「設定 → 工具」選取「硬體設計與嵌入式系統」，將離線沙盒腳本 `check-bom-gerber` 鎖定為 SHA-256 固定指令並按需套用工具包；接力團隊一次抓出 USB-C CC、上拉電阻、BOM 缺陷與缺少鑽孔層並寫入 `REV2-REVIEW.md`。
-- **[用自己的模型伺服器修訂合約](https://harnessrelay.app/zh-TW/use-cases/#contract-review)**：將 Claude Code、Codex、Grok 與首席成員全數指向自架 vLLM 上的 Qwen4 35B-A3B，按需套用「財務對帳與法務審閱」（`contract-redline`），在接力模式下逐條修訂合約草稿並輸出差異與 `REDLINE-MEMO.md`。
+- **[用自己的模型伺服器修訂合約](https://harnessrelay.app/zh-TW/use-cases/#contract-review)**：將 Anthropic Claude Code、OpenAI Codex、xAI Grok 與首席成員全數指向自架 vLLM 上的 Qwen4 35B-A3B，按需套用「財務對帳與法務審閱」（`contract-redline`），在接力模式下逐條修訂合約草稿並輸出差異與 `REDLINE-MEMO.md`。
 
 ## 功能
 
@@ -128,7 +128,7 @@ docker compose logs relay
 
 ### 模型連線
 
-在 **設定 → 成員 → 模型連線** 中，**開源助理的 API Key** 可為 OpenCode、Goose、Cline、OpenHands 與 Pi 設定 OpenAI、Anthropic 或 xAI 的金鑰。這五個助理，加上 Claude Code、Codex、Grok 與 GitHub Copilot，也能使用 **自訂端點**。展開後即可連接自己的 OpenAI 相容伺服器（vLLM、Ollama、LM Studio 或 llama.cpp）。輸入端點網址與金鑰（選填），按 **載入模型**，勾選需要的模型，再按 **儲存**。Relay 會檢查每個勾選或手動輸入的模型 ID。伺服器未提供任何模型資料時，會詢問是否仍要儲存未驗證的 ID。成員的模型寫成「模型來源/模型」，例如 `openai/gpt-5.4-nano` 或 `homelab/muse-glimmer-30b-nvfp4`。這五個開源助理需要 API key 或自訂端點，不能使用 Claude 訂閱帳號或 Grok 的登入。
+在 **設定 → 成員 → 模型連線** 中，**開源助理的 API Key** 可為 OpenCode、Goose、Cline、OpenHands 與 Pi 設定 OpenAI、Anthropic 或 xAI 的金鑰。這五個助理，加上 Anthropic Claude Code、OpenAI Codex、xAI Grok 與 GitHub Copilot，也能使用 **自訂端點**。展開後即可連接自己的 OpenAI 相容伺服器（vLLM、Ollama、LM Studio 或 llama.cpp）。輸入端點網址與金鑰（選填），按 **載入模型**，勾選需要的模型，再按 **儲存**。Relay 會檢查每個勾選或手動輸入的模型 ID。伺服器未提供任何模型資料時，會詢問是否仍要儲存未驗證的 ID。成員的模型寫成「模型來源/模型」，例如 `openai/gpt-5.4-nano` 或 `homelab/muse-glimmer-30b-nvfp4`。這五個開源助理需要 API key 或自訂端點，不能使用 Claude 訂閱帳號或 Grok 的登入。
 
 怎麼設定，以及每個 agent 要注意的地方：使用者說明的[模型連線](docs/user-guide.zh-TW.md#模型連線)。每個 agent 怎麼運作，見「開源 agent」文件的 [OpenCode](docs/open-agents.zh-TW.md#opencode)、[Goose](docs/open-agents.zh-TW.md#goose)、[Cline](docs/open-agents.zh-TW.md#cline)、[OpenHands](docs/open-agents.zh-TW.md#openhands) 與 [Pi](docs/open-agents.zh-TW.md#pi)。
 
@@ -143,7 +143,7 @@ docker compose logs relay
 agent 會修改你的檔案、執行指令，所以 Harness Relay 讓它們只在你設定的範圍內做事：
 
 - **每個對話有自己的權限**：唯讀、可編輯、替我核准或完全存取。完全存取讓 agent 不必詢問就能執行任何指令，只在你信任的目錄中使用；其他權限下，超出範圍的動作會在對話中詢問你（替我核准時，先由首席 agent 審查：它認為安全的直接執行，推送與發佈一律不會）。
-- **完全存取以外的作業系統沙箱**：Claude Code、Codex、Grok、Antigravity（macOS 及支援 unprivileged user namespaces 的 Linux 上為 `agy` ≥ 1.6.2）、Copilot 與 Muse Code 用它們自己的，五個開源 agent 則在 [Harness Relay 自己的沙箱](docs/sandboxing.zh-TW.md#harness-relay-自己的沙箱)中執行。在 Antigravity 無法啟用終端機沙箱的環境（原生 Windows、較舊版本 `agy` 或受限的 Linux user namespaces），它想執行的每個指令都會先問你。各沙箱擋的東西不同，網路尤其如此（可編輯模式下，Grok 或 Copilot 執行的專案程式碼仍連得上網路），原生 Windows 上能用的沙箱也比較少，所以不信任的程式碼或指示請用唯讀。逐個平台的說明：[各平台的作業系統沙箱](docs/sandboxing.zh-TW.md#各平台)；逐個 CLI 的說明：[架構 → 權限對應](docs/architecture.zh-TW.md#權限對應)。
+- **完全存取以外的作業系統沙箱**：Anthropic Claude Code、OpenAI Codex、xAI Grok、Google Antigravity（macOS 及支援 unprivileged user namespaces 的 Linux 上為 `agy` ≥ 1.6.2）、GitHub Copilot 與 Meta Muse Code 用它們自己的，五個開源 agent 則在 [Harness Relay 自己的沙箱](docs/sandboxing.zh-TW.md#harness-relay-自己的沙箱)中執行。在 Antigravity 無法啟用終端機沙箱的環境（原生 Windows、較舊版本 `agy` 或受限的 Linux user namespaces），它想執行的每個指令都會先問你。各沙箱擋的東西不同，網路尤其如此（可編輯模式下，Grok 或 Copilot 執行的專案程式碼仍連得上網路），原生 Windows 上能用的沙箱也比較少，所以不信任的程式碼或指示請用唯讀。逐個平台的說明：[各平台的作業系統沙箱](docs/sandboxing.zh-TW.md#各平台)；逐個 CLI 的說明：[架構 → 權限對應](docs/architecture.zh-TW.md#權限對應)。
 - **agent 碰不到的地方**：完全存取以外，碰不到你瀏覽器的資料夾與 Harness Relay 的資料庫；在含有 Harness Relay 本身、你的家目錄或某個 CLI 自己資料夾的目錄中，不能使用可編輯模式。（[agent 不能讀寫的地方](docs/sandboxing.zh-TW.md#agent-不能讀寫的地方)）
 - **只接受你的瀏覽器**：伺服器只綁定 `127.0.0.1`、拒絕跨站請求，並且只接受你登入過的瀏覽器。只透過 `tailscale serve` 分享到你的 tailnet。（[架構 → 安全性](docs/architecture.zh-TW.md#安全性)、[用手機連線 → 安全性](docs/remote-access.zh-TW.md#安全性)）
 - **金鑰存在系統的金鑰儲存區**：API key 與 MCP 伺服器的機密值存在 macOS 鑰匙圈、Windows 認證管理員或 Linux 的 Secret Service；沒有這類儲存區的系統，才加密後存在資料庫。（[API key](docs/user-guide.zh-TW.md#api-key選用)）

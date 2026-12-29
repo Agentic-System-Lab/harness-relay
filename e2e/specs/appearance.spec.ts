@@ -222,7 +222,7 @@ test.describe('the guided tour', () => {
     await expect(listed(page, 'Apps & scenario kits')).toContainText('Updated');
     await tour(page).getByRole('button', { name: 'Next' }).click();
     await expect(shown(page)).toHaveText('Apps & scenario kits');
-    await expect(tour(page)).toContainText('Apply vetted offline skills, official HTTPS MCPs and built-in apps by workflow');
+    await expect(tour(page)).toContainText('Built-in Browser is ready for all members by default');
     await expect(tour(page).getByRole('link', { name: 'Open Tools' })).toHaveAttribute('href', /#\/settings\/apps$/);
     await tour(page).getByRole('button', { name: 'Next' }).click();
     await expect(shown(page)).toHaveText('Start a chat');

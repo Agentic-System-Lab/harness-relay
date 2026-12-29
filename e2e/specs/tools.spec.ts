@@ -90,6 +90,8 @@ test("with an empty tool library, or one with nothing for its CLI, each member's
   page,
   relay,
 }) => {
+  // Explicitly turn off the default-enabled Browser app so the library is actually empty.
+  await relay.api('/api/tools', { method: 'PUT', body: { relayTools: { browser: [] } } });
   // A CLI with a sign-in and an open agent: the card names each one's own case, not "no tools".
   await openTeamChat(page, relay, [
     { name: 'Claude', provider: 'claude' },
@@ -134,6 +136,11 @@ test("with an empty tool library, or one with nothing for its CLI, each member's
 
 eachHalf((half) =>
   test.describe('the tool library', () => {
+    test.beforeEach(async ({ relay }) => {
+      // Disable default-enabled Browser so assertions observe only the MCP servers configured in each test.
+      await relay.api('/api/tools', { method: 'PUT', body: { relayTools: { browser: [] } } });
+    });
+
     test(
       half.title('an MCP server added on the page reaches every CLI, with its secret masked and kept off the command line'),
       async ({ page, relay }) => {
