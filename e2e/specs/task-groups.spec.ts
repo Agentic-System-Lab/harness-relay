@@ -3105,6 +3105,8 @@ test.describe('projects', () => {
     await folderInput.fill(extraDirA);
     await folderInput.press('Enter');
     await expect(form.locator('.cwd-chip')).toHaveCount(2);
+    await folderInput.press('Escape');
+    await folderInput.blur();
     await form.locator('details.chat-options.more-settings > summary').click();
     await form.getByRole('radio', { name: /start the tasks myself/ }).check();
     await form.getByRole('button', { name: 'Create project' }).click();

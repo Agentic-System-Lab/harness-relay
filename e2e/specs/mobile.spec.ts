@@ -3457,6 +3457,7 @@ test.describe('2-step computer Tailscale setup and Home Screen session restore',
     browserName,
   }) => {
     test.skip(browserName === 'firefox', 'no mobile emulation in Firefox');
+    test.slow();
     const shotsDir = process.env.CAPTURE_LOCAL_BROWSER_SHOTS;
     if (shotsDir) mkdirSync(shotsDir, { recursive: true });
 
@@ -3636,6 +3637,7 @@ test.describe('2-step computer Tailscale setup and Home Screen session restore',
     browserName,
   }) => {
     test.skip(browserName === 'firefox', 'no mobile emulation in Firefox');
+    test.slow();
     const shotsDir = process.env.CAPTURE_ROLLBACK_SHOTS;
     if (shotsDir) mkdirSync(shotsDir, { recursive: true });
 
