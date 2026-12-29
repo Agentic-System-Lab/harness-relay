@@ -5,7 +5,6 @@ import { api } from '../api';
 import { useT } from '../i18n';
 import { AppRow } from './AppRow';
 
-const services: Record<App, string> = { slack: 'Slack' };
 const names = { claude: 'Claude', codex: 'Codex' } as const;
 export type HostedAccounts = Record<Provider, ProviderAccountView[]>;
 
@@ -80,9 +79,16 @@ function Connection({ app, connection }: { app: App; connection: ReturnType<type
   const a = t.apps;
   const { provider, accounts, account, label, status, checking } = connection;
   const platform = names[provider];
-  const service = services[app];
-  const { claudeDirectory: claudeId, codexPlugin: codexId } = HOSTED_APPS[app];
-  const connect = provider === 'claude' ? 'https://claude.ai/directory/' + claudeId : 'https://chatgpt.com/plugins/' + codexId;
+  const service = a.hostedServices[app];
+  const spec = HOSTED_APPS[app];
+  const connect =
+    provider === 'claude'
+      ? spec.claudeDirectory
+        ? 'https://claude.ai/directory/' + spec.claudeDirectory
+        : 'https://claude.ai/customize/connectors'
+      : spec.codexPlugin
+        ? 'https://chatgpt.com/plugins/' + spec.codexPlugin
+        : 'https://chatgpt.com/plugins';
   const manage = provider === 'claude' ? 'https://claude.ai/customize/connectors' : connect;
   const connected = status === 'connected';
   const available = status === 'available';
@@ -142,6 +148,53 @@ function Connection({ app, connection }: { app: App; connection: ReturnType<type
   );
 }
 
+/** Reusable 1-click Claude/Codex hosted connector panel embedded inside Google and Microsoft Common Apps rows. */
+export function HostedAppPanel({
+  app,
+  accounts,
+  active,
+  title,
+  hint,
+}: {
+  app: App;
+  accounts: HostedAccounts;
+  active: boolean;
+  title?: string;
+  hint?: string;
+}) {
+  const a = useT().apps;
+  const claude = useConnection(app, 'claude', accounts.claude, active);
+  const codex = useConnection(app, 'codex', accounts.codex, active);
+  const busy = claude.checking || codex.checking;
+  const hasProfileCheck = Boolean(HOSTED_APPS[app].profileVerification);
+  return (
+    <section className="quick-connect-card" aria-label={title ?? a.hostedQuickTitle}>
+      <h5>{title ?? a.hostedQuickTitle}</h5>
+      <p className="muted small">{hint ?? a.hostedQuickHint}</p>
+      <div className="hosted-connections">
+        <Connection app={app} connection={claude} />
+        <Connection app={app} connection={codex} />
+      </div>
+      {hasProfileCheck && <p className="muted small">{a.verifyHostedHint}</p>}
+      <div className="form-actions">
+        <button
+          type="button"
+          className="ghost small-button"
+          aria-disabled={busy}
+          onClick={() => {
+            if (!busy) {
+              claude.check(true);
+              codex.check(true);
+            }
+          }}
+        >
+          {a.checkHosted}
+        </button>
+      </div>
+    </section>
+  );
+}
+
 export function HostedAppRow({
   app,
   accounts,
@@ -158,30 +211,31 @@ export function HostedAppRow({
   children: ReactNode;
 }) {
   const a = useT().apps;
+  const service = a.hostedServices[app];
   const [opened, setOpened] = useState(false);
   const claude = useConnection(app, 'claude', accounts.claude, active || opened);
   const codex = useConnection(app, 'codex', accounts.codex, active || opened);
   const lines = [claude, codex].flatMap((p) =>
-    p.status === 'connected' || p.status === 'available' ? [a.hostedStatus[p.status](names[p.provider], services[app])] : [],
+    p.status === 'connected' || p.status === 'available' ? [a.hostedStatus[p.status](names[p.provider], service)] : [],
   );
   if (directStatus) lines.push(directStatus);
   const busy = claude.checking || codex.checking;
   return (
     <AppRow
-      item={app}
+      item={app === 'slack' ? 'slack' : 'drive'}
       onOpen={() => setOpened(true)}
-      name={services[app]}
-      description={a.details[app]}
+      name={service}
+      description={app === 'slack' ? a.details.slack : a.hostedQuickHint}
       label={lines.length ? a.manage : a.options}
       status={lines.join(' · ')}
       reveal={reveal}
     >
-      <p className="muted small">{a.hostedSlackHint}</p>
+      <p className="muted small">{app === 'slack' ? a.hostedSlackHint : a.hostedQuickHint}</p>
       <div className="hosted-connections">
         <Connection app={app} connection={claude} />
         <Connection app={app} connection={codex} />
       </div>
-      <p className="muted small">{a.verifyHostedHint}</p>
+      {HOSTED_APPS[app].profileVerification && <p className="muted small">{a.verifyHostedHint}</p>}
       <button
         type="button"
         className="ghost small-button"

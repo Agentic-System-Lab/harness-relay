@@ -71,17 +71,70 @@ export function isSlackMcp(url: string | undefined): boolean {
   return !!url && URL.canParse(url) && new URL(url).hostname.replace(/\.$/, '') === 'mcp.slack.com';
 }
 
+export interface HostedAppSpec {
+  codexPackage: string;
+  codexSlug: string;
+  claudeName: string;
+  claudeDirectory?: string;
+  codexPlugin?: string;
+  codexConnector?: string;
+  /** True only when Codex exposes a verified read-only self-profile tool for explicit account verification. */
+  profileVerification?: true;
+}
+
 /** The providers' official directory entries and the exact names/IDs returned by their CLIs.
  * Codex plugin/read supplies the app ID; it is distinct from the plugin's directory ID. */
-export const HOSTED_APPS = {
+export const HOSTED_APPS: Record<import('./types').HostedApp, HostedAppSpec> = {
   slack: {
     codexPackage: 'slack@openai-curated-remote',
+    codexSlug: 'slack',
     claudeName: 'claude.ai Slack',
     claudeDirectory: '597f662f-36de-437e-836e-5a81013cbfbe',
     codexPlugin: 'plugin_asdk_app_69a1d78e929881919bba0dbda1f6436d',
     codexConnector: 'asdk_app_69a1d78e929881919bba0dbda1f6436d',
+    profileVerification: true,
   },
-} as const;
+  gmail: {
+    codexPackage: 'gmail@openai-curated-remote',
+    codexSlug: 'gmail',
+    claudeName: 'claude.ai Gmail',
+  },
+  'google-calendar': {
+    codexPackage: 'google-calendar@openai-curated-remote',
+    codexSlug: 'google-calendar',
+    claudeName: 'claude.ai Google Calendar',
+  },
+  'google-drive': {
+    codexPackage: 'google-drive@openai-curated-remote',
+    codexSlug: 'google-drive',
+    claudeName: 'claude.ai Google Drive',
+  },
+  'outlook-mail': {
+    codexPackage: 'outlook-email@openai-curated-remote',
+    codexSlug: 'outlook-email',
+    claudeName: 'claude.ai Microsoft 365',
+  },
+  'outlook-calendar': {
+    codexPackage: 'outlook-calendar@openai-curated-remote',
+    codexSlug: 'outlook-calendar',
+    claudeName: 'claude.ai Microsoft 365',
+  },
+};
+
+/**
+ * Resolves the effective Codex hosted status after an optional verification pass.
+ * Mirrors `hosted_codex_effective_status` in `bend/features.bend`:
+ * - Only apps with explicit read-only self-profile verification can be promoted from `available` to `connected`.
+ * - Non-profile apps remain `available` even if `verified` is mistakenly passed.
+ */
+export function hostedCodexEffectiveStatus(
+  raw: import('./types').HostedAppStatus,
+  hasProfileVerification: boolean,
+  profileVerified: boolean,
+): import('./types').HostedAppStatus {
+  if (raw !== 'available') return raw;
+  return hasProfileVerification && profileVerified ? 'connected' : 'available';
+}
 
 export const DRAFT_APPS = ['mail', 'calendar', 'teams', 'slack', 'drive', 'notion', 'heptabase', 'obsidian', 'github', 'browser'] as const;
 export type DraftApp = (typeof DRAFT_APPS)[number];

@@ -1430,6 +1430,13 @@ export const api = {
   teamsInstall: () => request<import('../shared/types').TeamsConnection>('POST', '/api/apps/teams/install'),
   teamsConnect: () => request<import('../shared/types').TeamsConnection>('POST', '/api/apps/teams/signin'),
   teamsDisconnect: () => request<import('../shared/types').TeamsConnection>('DELETE', '/api/apps/teams/signin'),
+  outlookStatus: () => request<import('../shared/types').OutlookPsConnection>('GET', '/api/apps/outlook'),
+  outlookInstall: () => request<import('../shared/types').OutlookPsConnection>('POST', '/api/apps/outlook/install'),
+  outlookConnect: () => request<import('../shared/types').OutlookPsConnection>('POST', '/api/apps/outlook/signin'),
+  outlookDisconnect: () => request<import('../shared/types').OutlookPsConnection>('DELETE', '/api/apps/outlook/signin'),
+  outlookSending: () => request<import('../shared/types').OutlookPsConnection>('POST', '/api/apps/outlook/sending'),
+  disconnectOutlookSending: () => request<import('../shared/types').OutlookPsConnection>('DELETE', '/api/apps/outlook/sending'),
+  gwsStatus: () => request<import('../shared/types').GwsConnection>('GET', '/api/apps/gws'),
   githubSignOut: (login: string) => request<{ ok: true }>('POST', '/api/apps/github/signout', { login }),
   verifyDraftSlack: (permission: Permission, signal?: AbortSignal) =>
     request<DraftAppAvailability>('POST', '/api/apps/availability/slack/verify', { permission }, signal),

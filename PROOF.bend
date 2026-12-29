@@ -13813,6 +13813,176 @@ def Laws.short_handle_never_has_company_prefix(kind):
     case Feat.ProviderCustomAcp{}:
       {==}
 
+def Laws.ics_never_allows_remote_http(ui, h, rp):
+  {==}
+
+def Laws.ics_never_allows_userinfo(https, lb, h, rp):
+  match https lb:
+    case True{} _:
+      {==}
+    case False{} True{}:
+      {==}
+    case False{} False{}:
+      {==}
+
+def Laws.ics_never_allows_hash(https, lb, ui, rp):
+  match https lb ui:
+    case True{} _ False{}:
+      {==}
+    case True{} _ True{}:
+      {==}
+    case False{} True{} False{}:
+      {==}
+    case False{} True{} True{}:
+      {==}
+    case False{} False{} _:
+      {==}
+
+def Laws.ics_never_allows_relay_port(https, lb, ui, h):
+  match https lb ui h:
+    case True{} _ False{} False{}:
+      {==}
+    case True{} _ False{} True{}:
+      {==}
+    case True{} _ True{} _:
+      {==}
+    case False{} True{} False{} False{}:
+      {==}
+    case False{} True{} False{} True{}:
+      {==}
+    case False{} True{} True{} _:
+      {==}
+    case False{} False{} _ _:
+      {==}
+
+def Laws.ics_never_allows_writes(write_intent):
+  {==}
+
+def Laws.ics_edit_unchanged_keeps_secret(masked):
+  match masked:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.ics_new_masked_url_rejected(unchanged):
+  match unchanged:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.ics_changed_masked_url_rejected(was_ics):
+  match was_ics:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.ics_secret_never_reused_for_caldav_discover(host_fits):
+  {==}
+
+def Laws.google_json_rejects_oversized(inst, cid, sec):
+  {==}
+
+def Laws.google_json_rejects_non_desktop(sz, cid, sec):
+  match sz:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.google_json_requires_client_id(sz, inst, sec):
+  match sz inst:
+    case False{} _:
+      {==}
+    case True{} False{}:
+      {==}
+    case True{} True{}:
+      {==}
+
+def Laws.google_json_requires_secret(sz, inst, cid):
+  match sz inst cid:
+    case False{} _ _:
+      {==}
+    case True{} False{} _:
+      {==}
+    case True{} True{} False{}:
+      {==}
+    case True{} True{} True{}:
+      {==}
+
+def Laws.google_json_accepts_valid_desktop():
+  {==}
+
+def Laws.outlook_ps_read_session_never_sends(same_acct, same_tenant):
+  {==}
+
+def Laws.outlook_ps_send_requires_same_account(has_send, same_tenant):
+  match has_send:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.outlook_ps_send_requires_same_tenant(has_send, same_acct):
+  match has_send same_acct:
+    case False{} _:
+      {==}
+    case True{} False{}:
+      {==}
+    case True{} True{}:
+      {==}
+
+def Laws.outlook_ps_send_allowed_when_bound():
+  {==}
+
+def Laws.outlook_ps_outbox_requires_connected(pinned, same_acct, same_tenant):
+  {==}
+
+def Laws.outlook_ps_outbox_requires_pinned(conn, same_acct, same_tenant):
+  match conn:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.outlook_ps_outbox_requires_same_account(conn, pinned, same_tenant):
+  match conn pinned:
+    case False{} _:
+      {==}
+    case True{} False{}:
+      {==}
+    case True{} True{}:
+      {==}
+
+def Laws.outlook_ps_outbox_requires_same_tenant(conn, pinned, same_acct):
+  match conn pinned same_acct:
+    case False{} _ _:
+      {==}
+    case True{} False{} _:
+      {==}
+    case True{} True{} False{}:
+      {==}
+    case True{} True{} True{}:
+      {==}
+
+def Laws.outlook_ps_outbox_allowed_when_matching():
+  {==}
+
+def Laws.hosted_codex_non_profile_never_promotes_available(verified):
+  {==}
+
+def Laws.hosted_codex_unverified_never_promotes_available(has_profile):
+  match has_profile:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.hosted_codex_verified_profile_promotes_available():
+  {==}
+
 # --- Full-phase restart auto-resume proofs ---
 
 def Laws.durable_phase_planning_resumes_below_limit(c, r, d):

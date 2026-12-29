@@ -335,7 +335,7 @@ describe('guided tour', () => {
     // The topics changed? Raise TOUR_VERSION in src/web/tour.ts and give it to each topic changed, so
     // that browsers which read them are asked about them again, then update both values here. For a
     // change not worth asking about again (a typo), update only the fingerprint.
-    expect({ version: TOUR_VERSION, fingerprint }).toEqual({ version: 91, fingerprint: '10097db27ee7' });
+    expect({ version: TOUR_VERSION, fingerprint }).toEqual({ version: 92, fingerprint: 'e315d1b080b9' });
     expect(en.tour.steps[0]!.body).toContain('Anthropic Claude Code');
     expect(en.tour.steps[0]!.body).toContain('OpenAI Codex');
     expect(en.tour.steps[0]!.body).toContain('GitHub Copilot');
@@ -363,9 +363,11 @@ describe('guided tour', () => {
     const appsIdx = TOUR_STEPS.findIndex((s) => s.id === 'apps');
     expect(en.tour.steps[appsIdx]!.body).toContain('custom ACP');
     expect(en.tour.steps[appsIdx]!.body).toContain('Browser');
+    expect(en.tour.steps[appsIdx]!.body).toContain('without OAuth setup');
     expect(zhTW.tour.steps[appsIdx]!.body).toContain('自訂 ACP');
     expect(zhTW.tour.steps[appsIdx]!.body).toContain('內建瀏覽器');
-    expect(changed(parseGuide(null, guide({ seen: { apps: 83 } })), 'apps')).toBe(true);
+    expect(zhTW.tour.steps[appsIdx]!.body).toContain('免設 OAuth 快速連結');
+    expect(changed(parseGuide(null, guide({ seen: { apps: 89 } })), 'apps')).toBe(true);
   });
 
   it('shows the 2-step first-run guide only on a fresh setup until a chat exists or an old tour base was completed', () => {

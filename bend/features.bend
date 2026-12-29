@@ -2450,3 +2450,34 @@ def short_handle_has_company_prefix(kind: ProviderKind) -> Bool:
     case ProviderCustomAcp{}:
       False{}
 
+# Hosted Codex connector status promotion (`hostedCodexEffectiveStatus()`, src/shared/apps.ts).
+# Only apps with explicit read-only self-profile verification (Slack) may promote `available` to `connected`.
+type HostedStatus is Data:
+  HostedConnected{}
+  HostedAvailable{}
+  HostedNeedsAuth{}
+  HostedNotFound{}
+  HostedDisabled{}
+  HostedUnknown{}
+
+def hosted_codex_effective_status(
+  raw: HostedStatus,
+  has_profile_verification: Bool,
+  profile_verified: Bool
+) -> HostedStatus:
+  match raw has_profile_verification profile_verified:
+    case HostedAvailable{} True{} True{}:
+      HostedConnected{}
+    case HostedAvailable{} _ _:
+      HostedAvailable{}
+    case HostedConnected{} _ _:
+      HostedConnected{}
+    case HostedNeedsAuth{} _ _:
+      HostedNeedsAuth{}
+    case HostedNotFound{} _ _:
+      HostedNotFound{}
+    case HostedDisabled{} _ _:
+      HostedDisabled{}
+    case HostedUnknown{} _ _:
+      HostedUnknown{}
+

@@ -6,7 +6,7 @@ What the end-to-end tests (`npm run test:e2e`) try today, area by area. They dri
 
 How they work, how to run one and how to write one is in the developer guide, [End-to-end tests](../docs/developer-guide.md#end-to-end-tests). This page is the list of scenarios: when you add, change or remove an end-to-end test, change this page and [its Chinese copy](README.zh-TW.md) in the same commit ([AGENTS.md](../AGENTS.md), "Documentation").
 
-There are 959 tests in 79 spec files, in each browser that runs them (Chromium by default). Some run only on some systems, or only where Harness Relay's own sandbox works: see [Platforms and browsers](#platforms-and-browsers).
+There are 964 tests in 80 spec files, in each browser that runs them (Chromium by default). Some run only on some systems, or only where Harness Relay's own sandbox works: see [Platforms and browsers](#platforms-and-browsers).
 
 ## Running them
 
@@ -79,6 +79,7 @@ In the tables below, the CLI column says which CLIs a test runs with: **each** m
 | [Taking over the browser](#taking-over-the-browser) | [`handover.spec.ts`](specs/handover.spec.ts) | 4 | [User guide → Harness Relay's tools](../docs/user-guide.md#harness-relays-tools-browser-mail-and-calendar), [Architecture → Harness Relay's own tools](../docs/architecture.md#tool-library) |
 | [The chat's computer](#the-chats-computer) | [`computer.spec.ts`](specs/computer.spec.ts) | 7 | [User guide → The chat's computer](../docs/user-guide.md#the-chats-computer-cua), [Architecture → The chat's computer](../docs/architecture.md#the-chats-computer) |
 | [Accounts that sign in with OAuth](#accounts-that-sign-in-with-oauth) | [`oauth.spec.ts`](specs/oauth.spec.ts) | 13 | [User guide → Harness Relay's tools](../docs/user-guide.md#harness-relays-tools-browser-mail-and-calendar), [Proposals → OAuth](../docs/proposals/oauth.md) |
+| [Simplified Common App quick-connect](#simplified-common-app-quick-connect) | [`simplified-auth.spec.ts`](specs/simplified-auth.spec.ts) | 5 | [User guide → Common apps](../docs/user-guide.md#common-apps), [Architecture → Accounts that sign in with OAuth](../docs/architecture.md#accounts-that-sign-in-with-oauth) |
 | [Direct Microsoft Teams](#direct-microsoft-teams) | [`teams.spec.ts`](specs/teams.spec.ts) | 3 | [User guide → Connect Microsoft Teams](../docs/user-guide.md#connect-microsoft-teams-and-send-a-message) |
 | [MCP servers that sign in](#mcp-servers-that-sign-in) | [`mcp-oauth.spec.ts`](specs/mcp-oauth.spec.ts) | 5 | [User guide → Tool library](../docs/user-guide.md#tool-library-mcp-servers-skills-and-memory), [Architecture → MCP servers that sign in themselves](../docs/architecture.md#mcp-servers-that-sign-in-themselves) |
 | [Changing a chat's history](#changing-a-chats-history) | [`history.spec.ts`](specs/history.spec.ts) | 4 | [User guide → Copying, editing and retrying](../docs/user-guide.md#copying-editing-and-retrying), [Branching a conversation](../docs/user-guide.md#branching-a-conversation) |
@@ -733,6 +734,18 @@ Installing Cua downloads its release from GitHub, which these tests never do: `t
 | Recover from an incomplete Google registration | — | Without a client secret, Google sign-in, Drive read and Docs editing actions are disabled. The reason, setup shortcut and illustrated guide are available. Completing setup enables consent. Configured Outlook and manual mailboxes remain available throughout. |
 | Manual accounts stay available when OAuth settings fail to load | — | With the OAuth settings request returning an error, **Other mailbox** in Mail saves a manually configured IMAP/SMTP mailbox. **Other (CalDAV)** in Calendar opens the form used to save a CalDAV URL with a password. Both entries remain in their own rows after reload. |
 | Connect multiple Obsidian vaults from Common apps | — | A batch containing an ordinary folder adds no vaults. Two vaults with the same name appear with distinct full paths and survive reload. Disconnecting one leaves the other connected and keeps the notes on disk. |
+
+## Simplified Common App quick-connect
+
+[`simplified-auth.spec.ts`](specs/simplified-auth.spec.ts): zero-OAuth quick-connect paths inside **Settings → Tools → Common apps** and simplified Google OAuth client import.
+
+| Scenario | CLI | What is checked |
+| --- | --- | --- |
+| Gmail App Password quick-connect & hosted connectors | — | Selecting **Gmail** shows the App Password form and hosted Claude/Codex connectors above direct OAuth; saving stores Gmail TLS IMAP/SMTP without OAuth client setup. |
+| Google Calendar read-only private `.ics` link | — | Saving a private HTTPS `.ics` URL displays the read-only badge and masked URL (raw token and query secret never appear in DOM or `/api/connectors`); **Other (CalDAV)** also toggles cleanly to `.ics`. |
+| Outlook & Google Drive quick-connect hierarchy | — | Outlook shows hosted connectors and Microsoft Graph PowerShell device sign-in above direct OAuth; Google Drive shows hosted connectors above direct OAuth. |
+| Google Personal Mode shortcut & `client_secret.json` import | — | **Sign-in settings (OAuth 2.0) → Google** links to Google Cloud Personal Mode, rejects `web`-type JSON with an alert, and auto-fills & saves Desktop `installed` JSON locally. |
+| Multi-viewport responsive layout | — | Zero horizontal overflow across `1280×800`, `768×1024`, `390×844`, and `320×568` in both light and dark themes. |
 
 ## Direct Microsoft Teams
 

@@ -73,6 +73,9 @@ export interface ServerConfig extends ServerLimits {
    */
   microsoftImap?: MailServer;
   microsoftSmtp?: MailServer;
+  /** Optional default Microsoft Entra public client ID (`RELAY_MICROSOFT_CLIENT_ID`) and tenant (`RELAY_MICROSOFT_TENANT`) when none is saved in Settings. */
+  microsoftClientId?: string;
+  microsoftTenant?: string;
   /**
    * Settings → Advanced → Labs' mode until it is changed there (`SettingsStore.labs()`): whether agents get the
    * gateway's `run_code` tool (`RELAY_RUN_CODE=on`): JavaScript that calls the turn's other Harness Relay
@@ -537,6 +540,26 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): { config: Serv
     microsoftGraphUrl: secure('RELAY_MICROSOFT_GRAPH_URL'),
     microsoftImap: mailServer('RELAY_MICROSOFT_IMAP', 'imap'),
     microsoftSmtp: mailServer('RELAY_MICROSOFT_SMTP', 'smtp'),
+    microsoftClientId: (() => {
+      const raw = env.RELAY_MICROSOFT_CLIENT_ID?.trim();
+      if (!raw) return undefined;
+      if (!/^[A-Za-z0-9._:-]{1,200}$/.test(raw)) {
+        problems.push(
+          'RELAY_MICROSOFT_CLIENT_ID must be a valid Microsoft Entra client ID (1–200 characters: letters, digits, ., _, :, -).',
+        );
+        return undefined;
+      }
+      return raw;
+    })(),
+    microsoftTenant: (() => {
+      const raw = env.RELAY_MICROSOFT_TENANT?.trim();
+      if (!raw) return undefined;
+      if (!/^[A-Za-z0-9.-]{1,100}$/.test(raw)) {
+        problems.push('RELAY_MICROSOFT_TENANT must be a tenant ID, domain, common, organizations, or consumers.');
+        return undefined;
+      }
+      return raw;
+    })(),
     runCode: runCode || Boolean(rlmModel),
     chatTitles,
     focusReading,

@@ -275,7 +275,7 @@ base('the common apps keep Slack’s provider connections and use direct sign-in
   await expect(teams.getByRole('link', { name: /in Claude|in Codex/ })).toHaveCount(0);
   await expect(teams.getByRole('button', { name: 'Check connections' })).toHaveCount(0);
   const drive = await openApp(page, 'Google Drive');
-  await expect(drive.getByRole('link', { name: /in Claude|in Codex/ })).toHaveCount(0);
+  await expect(drive.getByRole('link', { name: /in Claude|in Codex/ })).toHaveCount(2);
   await expect(drive.getByText(/Connected in (Claude|Codex)/)).toHaveCount(0);
   await expect(drive.getByRole('combobox', { name: 'Access for this account' })).toHaveValue('read');
   await expect(drive.getByRole('option', { name: /create and edit/i })).toHaveCount(2);
@@ -322,7 +322,7 @@ base('Mail, Calendar and Drive open the same Google registration and use its sav
     await setup.press('Enter');
     await expect(panel).toHaveJSProperty('open', true);
     await expect(clientId).toBeFocused();
-    await expect(row.getByRole('form')).toHaveCount(0);
+    await expect(row.getByRole('form', { name: 'Google sign-in settings' })).toHaveCount(0);
     await expect(clientId).toHaveValue('');
     if (row !== drive) {
       await clientId.fill('cancelled-draft');
@@ -373,7 +373,7 @@ base('Mail, Calendar and Drive open the same Google registration and use its sav
     expect(params.get('client_id')).toBe(editedId);
     expect(params.get('scope')!.split(' ').sort()).toEqual(['openid', 'email', 'profile', scope].sort());
     await popup.close();
-    await row.getByRole('button', { name: 'Cancel', exact: true }).click();
+    await row.locator('.oauth-waiting').getByRole('button', { name: 'Cancel', exact: true }).click();
     await expect(trigger).toBeEnabled();
   }
 });
@@ -502,8 +502,9 @@ for (const lang of ['en', 'zh-TW'] as const) {
       }
       for (const provider of ['Google', 'Microsoft']) {
         await panel.getByRole('button', { name: provider + editName, exact: true }).click();
-        await expect(panel.getByRole('link')).toHaveCount(1);
-        await expect(panel.getByRole('link')).toHaveAccessibleName(provider + linkName);
+        const guideLink = panel.locator('a[href^="/help/oauth/"]');
+        await expect(guideLink).toHaveCount(1);
+        await expect(guideLink).toHaveAccessibleName(provider + linkName);
       }
     });
   });
@@ -708,7 +709,7 @@ test("an account signs in with Microsoft in a new tab, comes back to the web app
     page.waitForEvent('popup'),
     accounts.getByRole('button', { name: 'Sign in with Microsoft 365 / Outlook.com' }).click(),
   ]);
-  await expect(accounts.getByRole('status')).toContainText("Waiting for Microsoft 365 / Outlook.com's sign-in page");
+  await expect(accounts.locator('.oauth-waiting')).toContainText("Waiting for Microsoft 365 / Outlook.com's sign-in page");
   await expect(tab.getByRole('link', { name: 'Allow' })).toBeVisible();
   expect(new URL(tab.url()).searchParams.get('scope')).not.toContain('IMAP');
   await tab.getByRole('link', { name: 'Allow' }).click();

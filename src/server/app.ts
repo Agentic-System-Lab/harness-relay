@@ -71,6 +71,9 @@ import { GitInstall } from './gitInstall';
 import { CONFIG, ENV_LIMITS, limitsOf } from './config';
 import { APP_SERVERS, DRAFT_APPS, HOSTED_APPS, type DraftApp } from '../shared/apps';
 import { TeamsGraph } from './connectors/teams';
+import { OutlookGraph } from './connectors/outlookPs';
+import { caldavDiscoverMayReuseSecret } from './connectors/icsFeed';
+import { gwsStatus } from './connectors/gwsCli';
 import { githubSignOut, githubStatus } from './connectors/apps';
 import { draftAvailability } from './connectors/draftAvailability';
 import { HostedAppChecks } from './connectors/hostedApps';
@@ -427,6 +430,8 @@ export interface AppDeps {
   };
   /** Signs gh in for sharing from the share dialog (`GhLogin`: gh's own device sign-in; fakes in tests). */
   teams?: Pick<TeamsGraph, 'status' | 'install' | 'connect' | 'disconnect' | 'connectPosting' | 'disconnectPosting'>;
+  outlookPs?: Pick<OutlookGraph, 'connected' | 'status' | 'install' | 'connect' | 'disconnect' | 'connectSending' | 'disconnectSending'>;
+  gwsCheck?: typeof gwsStatus;
   ghLogin?: Pick<GhLogin, 'start' | 'view' | 'cancel'>;
   /** Browsers' push subscriptions and sending to them (`push.ts`); without it, no push notifications. */
   push?: PushService;
@@ -663,6 +668,8 @@ export function createApp({
   screenshotGists = { upload: (files) => uploadScreenshots(files), remove: unshareGist },
   ghLogin = new GhLogin(),
   teams = new TeamsGraph(),
+  outlookPs = new OutlookGraph(),
+  gwsCheck = gwsStatus,
   updates = new Updates(undefined, version),
   desktopWsl = new DesktopWsl(undefined),
   desktopLang,
@@ -703,7 +710,18 @@ export function createApp({
   appDependencies.guard('cua', computer.installGuard());
   appDependencies.onInstalled('cua', () => computer.startImage());
   const hostedApps = new HostedAppChecks(settings);
-  const availableDraftApps = draftAvailability(settings, oauth, providers, teams, hostedApps);
+  const availableDraftApps = draftAvailability(
+    settings,
+    oauth,
+    providers,
+    teams,
+    hostedApps,
+    undefined,
+    undefined,
+    undefined,
+    outlookPs,
+    gwsCheck,
+  );
   /** The gists of report screenshots uploaded since the server started: only these can be deleted here. */
   const screenshots = new Set<string>();
   /**
@@ -1652,11 +1670,16 @@ export function createApp({
   app.post('/api/connectors/calendar/discover', async (c) => {
     const b = await body<Record<string, unknown>>(c);
     const v = validateCalendarAccount({ ...b, name: 'x' });
+    if (v.kind === 'ics') throw new HttpError(400, t().connectorBadUrl);
     // The password typed in the form, or the one kept for the account being edited, when the address
-    // is its provider's (the kept one never goes to another server).
+    // is its provider's (the kept one never goes to another server, and an ICS feed URL is never reused here).
     const kept = typeof b.id === 'string' ? settings.connectors.calendar(b.id) : undefined;
-    const keptFits = kept?.account.id === b.id && kept && keptPasswordFits(kept.account.url, v.url);
-    const password = v.password ?? (keptFits ? kept.password : undefined);
+    const keptFits = Boolean(
+      kept &&
+      kept.account.id === b.id &&
+      caldavDiscoverMayReuseSecret(kept.account.kind === 'ics', keptPasswordFits(kept.account.url, v.url)),
+    );
+    const password = v.password ?? (keptFits ? kept?.password : undefined);
     if (!password) throw new HttpError(400, kept && !keptFits ? t().connectorPasswordAgain : t().connectorPasswordRequired);
     try {
       return c.json({ ok: true, calendars: await discoverCalendars(v.url, { username: v.username, password }) });
@@ -2062,6 +2085,21 @@ export function createApp({
     teams.disconnect();
     return c.json(await teams.status());
   });
+
+  app.get('/api/apps/outlook', async (c) => c.json(await outlookPs.status()));
+  app.post('/api/apps/outlook/install', async (c) => c.json(await outlookPs.install()));
+  app.post('/api/apps/outlook/signin', async (c) => c.json(await outlookPs.connect()));
+  app.post('/api/apps/outlook/sending', async (c) => c.json(await outlookPs.connectSending()));
+  app.delete('/api/apps/outlook/sending', async (c) => {
+    outlookPs.disconnectSending();
+    return c.json(await outlookPs.status());
+  });
+  app.delete('/api/apps/outlook/signin', async (c) => {
+    outlookPs.disconnect();
+    return c.json(await outlookPs.status());
+  });
+
+  app.get('/api/apps/gws', async (c) => c.json(await gwsCheck()));
 
   app.post('/api/apps/:app/signin', async (c) => {
     const app = c.req.param('app');

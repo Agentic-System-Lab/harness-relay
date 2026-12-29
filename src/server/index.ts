@@ -41,6 +41,8 @@ import { browserTools } from './browser/tools';
 import { handoverWindowAt, macGuiSession } from './browser/handover';
 import { messagingTools } from './connectors/messaging';
 import { TeamsGraph } from './connectors/teams';
+import { OutlookGraph } from './connectors/outlookPs';
+import { gwsStatus } from './connectors/gwsCli';
 import { appTools, githubStatus } from './connectors/apps';
 import { connectorTools } from './connectors/tools';
 import { Outbox } from './outbox';
@@ -174,6 +176,27 @@ const meetings = new MeetingService(db, voice, hub);
 // Sends each conversation to AgentsView, when its address is set.
 const agentsView = new AgentsViewSync(() => settings.agentsViewUrl);
 const teams = new TeamsGraph();
+const outlookPs = new OutlookGraph();
+let gwsConnected = false;
+let gwsCheckedAt = 0;
+let gwsProbeInFlight: Promise<Awaited<ReturnType<typeof gwsStatus>>> | undefined;
+const GWS_STATUS_TTL_MS = 30_000;
+const gwsCheck: typeof gwsStatus = async (...args) => {
+  const res = await gwsStatus(...args);
+  gwsConnected = res.status === 'connected';
+  gwsCheckedAt = Date.now();
+  return res;
+};
+const refreshGwsInBackground = () => {
+  if (gwsProbeInFlight || Date.now() - gwsCheckedAt < GWS_STATUS_TTL_MS) return;
+  gwsProbeInFlight = gwsCheck()
+    .catch(() => ({ status: 'missing' as const }))
+    .finally(() => {
+      gwsProbeInFlight = undefined;
+    });
+};
+// Probe once at startup so users who already ran `gwscli auth login` get Drive tools without visiting Settings first.
+void gwsCheck().catch(() => {});
 const orchestrator = new Orchestrator(
   store,
   hub,
@@ -325,13 +348,23 @@ gateway.register([
   ...browserTools(browser),
   ...computerTools(computer, () => relayTmpDir()),
   ...messagingTools(settings.slackPosting, teams),
-  ...connectorTools(settings.connectors, settings.oauth),
+  ...connectorTools(settings.connectors, settings.oauth, outlookPs),
   ...appTools(
     settings.oauth,
     () => settings.tools.obsidianVaults(),
     () => agentFolderOptions(settings),
     undefined,
     teams,
+    {
+      connected: () => {
+        refreshGwsInBackground();
+        return gwsConnected;
+      },
+      onFailure: () => {
+        gwsCheckedAt = 0;
+        refreshGwsInBackground();
+      },
+    },
   ),
 ]);
 // Settings → Advanced → Labs: code that calls the tools above, in Harness Relay's own sandbox (`runCode.ts`), offered
@@ -555,6 +588,8 @@ const app = createApp({
   previews,
   publisher,
   teams,
+  outlookPs,
+  gwsCheck,
   auth,
   store,
   settings,
@@ -778,6 +813,7 @@ async function shutdown(code = 0): Promise<void> {
     gitInstall.shutdown(),
     appDependencies.shutdown(),
     teams.shutdown(),
+    outlookPs.shutdown(),
     computersStopped,
   ]);
   // Let stopped runs write their final state while the database is still open.
@@ -813,6 +849,7 @@ parent?.onBusy(
     appDependencies.running() +
     computer.busy() +
     teams.running() +
+    outlookPs.running() +
     publisher.busy() +
     ollama.running(),
 );

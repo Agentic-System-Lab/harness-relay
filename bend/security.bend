@@ -766,3 +766,101 @@ def tailscale_setup_ready(
     case _ _ _ _:
       False{}
 
+# Read-only iCalendar (.ics) subscription URL safety (`checkIcsUrl()`, src/server/connectors/icsFeed.ts).
+# Remote feeds must be HTTPS without userinfo or hash, and never target Relay's own ports.
+def ics_url_allowed(
+  is_https: Bool,
+  is_loopback: Bool,
+  has_userinfo: Bool,
+  has_hash: Bool,
+  is_relay_port: Bool
+) -> Bool:
+  match is_https is_loopback has_userinfo has_hash is_relay_port:
+    case True{} _ False{} False{} False{}:
+      True{}
+    case False{} True{} False{} False{} False{}:
+      True{}
+    case _ _ _ _ _:
+      False{}
+
+# Read-only iCalendar (.ics) write guard (`icsCanWrite()`, src/server/connectors/icsFeed.ts).
+# Subscribed .ics calendars NEVER allow write operations (calendar_create / calendar_invite).
+def ics_can_write(is_ics: Bool, has_write_intent: Bool) -> Bool:
+  match is_ics has_write_intent:
+    case True{} _:
+      False{}
+    case False{} True{}:
+      True{}
+    case False{} False{}:
+      False{}
+
+# ICS calendar edit secret handling (`icsEditDecision()`, ConnectorStore.saveCalendar(), src/server/connectors/icsFeed.ts).
+# Editing an existing ICS calendar without changing its masked URL preserves SecretStore (`IcsKeep`);
+# submitting a masked placeholder as a new or changed URL is always rejected (`IcsReject`);
+# submitting a real (non-masked) new or changed URL updates SecretStore (`IcsUpdate`).
+type IcsEditDecision is Data:
+  IcsKeep{}
+  IcsUpdate{}
+  IcsReject{}
+
+def ics_edit_decision(was_ics: Bool, url_unchanged: Bool, url_is_masked: Bool) -> IcsEditDecision:
+  match was_ics url_unchanged url_is_masked:
+    case True{} True{} _:
+      IcsKeep{}
+    case _ _ True{}:
+      IcsReject{}
+    case _ _ False{}:
+      IcsUpdate{}
+
+# CalDAV discovery secret isolation (`caldavDiscoverMayReuseSecret()`, POST /api/connectors/calendar/discover).
+# A saved ICS calendar stores its private feed URL in SecretStore under `calendar-<id>`:
+# CalDAV discovery MUST NEVER reuse that secret as a Basic Auth password.
+def caldav_discover_may_reuse_secret(kept_is_ics: Bool, host_fits: Bool) -> Bool:
+  match kept_is_ics host_fits:
+    case False{} True{}:
+      True{}
+    case _ _:
+      False{}
+
+# Google Cloud Desktop OAuth client_secret.json import validation (`parseGoogleClientJson()`, src/web/oauth.ts).
+# Only Desktop (`installed`) JSON within size limit with valid client_id and client_secret is accepted.
+def google_client_json_accepted(
+  within_size: Bool,
+  is_installed: Bool,
+  has_valid_client_id: Bool,
+  has_valid_secret: Bool
+) -> Bool:
+  match within_size is_installed has_valid_client_id has_valid_secret:
+    case True{} True{} True{} True{}:
+      True{}
+    case _ _ _ _:
+      False{}
+
+# Outlook PowerShell send-permission gate (`outlookPsCanSend()`, src/server/connectors/outlookPs.ts).
+# Sending or drafting mail requires a separate explicit send session bound to the exact same account and tenant.
+def outlook_ps_can_send(
+  has_send_session: Bool,
+  same_account: Bool,
+  same_tenant: Bool
+) -> Bool:
+  match has_send_session same_account same_tenant:
+    case True{} True{} True{}:
+      True{}
+    case _ _ _:
+      False{}
+
+# Outlook PowerShell outbox sender pinning (`outlookPsOutboxSenderMatches()`, src/server/connectors/outlookPs.ts).
+# Queued mail_send and calendar_invite outbox items MUST NEVER fire if the signed-in account or tenant changed.
+def outlook_ps_outbox_sender_matches(
+  connected: Bool,
+  has_pinned: Bool,
+  same_account: Bool,
+  same_tenant: Bool
+) -> Bool:
+  match connected has_pinned same_account same_tenant:
+    case True{} True{} True{} True{}:
+      True{}
+    case _ _ _ _:
+      False{}
+
+

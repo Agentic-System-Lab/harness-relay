@@ -14,6 +14,7 @@ import { HttpError } from '../errors';
 import { t } from '../i18n';
 import type { SecretStore } from '../secrets';
 import { sameProvider } from './caldav';
+import { icsEditDecision, isMaskedIcsUrl, maskIcsUrl } from './icsFeed';
 
 /*
  * The mail accounts and calendars the mail and calendar tools use (Settings → Tools), kept
@@ -101,7 +102,10 @@ export class ConnectorStore {
   view(): ConnectorsView {
     return {
       mail: this.data.mail.map((m) => ({ ...m, password: maskPassword(this.password(`mail-${m.id}`)) })),
-      calendar: this.data.calendar.map((c) => ({ ...c, password: maskPassword(this.password(`calendar-${c.id}`)) })),
+      calendar: this.data.calendar.map((c) => ({
+        ...c,
+        password: c.kind === 'ics' ? '' : maskPassword(this.password(`calendar-${c.id}`)),
+      })),
       secretStorage: this.storage,
     };
   }
@@ -135,8 +139,36 @@ export class ConnectorStore {
     if (i < 0 && list.length >= CONNECTOR_LIMITS.accounts) throw new HttpError(400, t().connectorTooMany(CONNECTOR_LIMITS.accounts));
     if (list.some((c) => c.id !== id && c.name.toLowerCase() === u.name.toLowerCase()))
       throw new HttpError(409, t().connectorNameTaken(u.name));
-    if (i < 0 && !u.password) throw new HttpError(400, t().connectorPasswordRequired);
-    if (i >= 0 && !u.password && !keptPasswordFits(list[i]!.url, u.url)) throw new HttpError(400, t().connectorPasswordAgain);
+    if (u.kind === 'ics') {
+      // Keep the private ICS URL in SecretStore (`calendar-<id>`) and store only a masked display URL in settings.
+      const wasIcs = i >= 0 && list[i]!.kind === 'ics';
+      const savedHref = (() => {
+        if (!wasIcs) return '';
+        try {
+          return new URL(list[i]!.url).href;
+        } catch {
+          return list[i]!.url;
+        }
+      })();
+      const urlUnchanged = wasIcs && (u.url === list[i]!.url || u.url === savedHref);
+      const decision = icsEditDecision(wasIcs, urlUnchanged, isMaskedIcsUrl(u.url));
+      if (decision === 'reject') throw new HttpError(400, t().connectorBadUrl);
+      if (decision === 'update') this.setPassword(`calendar-${id}`, u.url);
+      const account: StoredCalendar = {
+        id,
+        name: u.name,
+        url: decision === 'keep' ? list[i]!.url : maskIcsUrl(u.url),
+        kind: 'ics',
+        username: '',
+      };
+      if (i < 0) list.push(account);
+      else list[i] = account;
+      this.save();
+      return this.view();
+    }
+    const wasIcs = i >= 0 && list[i]!.kind === 'ics';
+    if ((i < 0 || wasIcs) && !u.password) throw new HttpError(400, t().connectorPasswordRequired);
+    if (i >= 0 && !wasIcs && !u.password && !keptPasswordFits(list[i]!.url, u.url)) throw new HttpError(400, t().connectorPasswordAgain);
     this.setPassword(`calendar-${id}`, u.password);
     const { password: _p, ...rest } = u;
     const account: StoredCalendar = { id, ...rest };

@@ -403,8 +403,9 @@ test('Mail keeps Google sign-in separate from manual mailboxes and saves iCloud 
   await gmail.click();
   await expect(mail.getByRole('button', { name: 'Sign in with Google', exact: true })).toBeDisabled();
   await expect(mail.getByRole('button', { name: 'Set up Google sign-in', exact: true })).toBeVisible();
-  await expect(mail.getByRole('form')).toHaveCount(0);
-  await expect(mail.locator('input[type=password]')).toHaveCount(0);
+  await expect(mail.getByRole('form', { name: 'Quick direct connect: Gmail App Password (30 seconds, no 7-day expiry)' })).toBeVisible();
+  await expect(mail.getByRole('form', { name: 'Add a mail account' })).toHaveCount(0);
+  await expect(mail.getByRole('form', { name: 'Google sign-in settings' })).toHaveCount(0);
   for (const width of [320, 390]) {
     await page.setViewportSize({ width, height: 844 });
     const panel = (await mail.boundingBox())!;

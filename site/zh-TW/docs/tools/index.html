@@ -444,13 +444,13 @@
           <h2 id="mail-title">郵件</h2>
           <p>到<b>設定 → 工具 → 郵件</b>加入信箱。已授權的成員可搜尋及讀取郵件、儲存草稿，或擬好郵件放入<a href="#outbox">待送出匣</a>。</p>
           <p><b>選擇郵件服務</b>提供 <b>Gmail</b>、<b>iCloud 郵件</b>、<b>Outlook</b>和<b>其他信箱</b>。<a href="../../../assets/media/docs/tools-mail-services-zh-TW.webp">查看四種郵件服務選項</a></p>
-          <p>選 <b>Gmail</b>，按<b>用 Google 登入</b>並授予郵件存取權。新增 Gmail 信箱請從 Gmail 服務登入。先前以密碼手動加入的 Gmail 帳號仍可在<b>已連結的信箱</b>管理。<a href="../../../assets/media/docs/tools-gmail-setup-zh-TW.webp">查看 Gmail 登入畫面</a>。</p>
+          <p>選 <b>Gmail</b> 時，有兩種免設定 OAuth 2.0 的快速方式：直接透過 <b>Claude</b> 或 <b>Codex</b> 託管連接器連結，或輸入 Gmail 地址與 16 碼 <b>Google 應用程式密碼</b>（Relay 會自動填入 Gmail TLS IMAP 與 SMTP 伺服器）。直接<b>用 Google 登入</b>（OAuth 2.0）保留於下方作為進階選項。<a href="../../../assets/media/docs/tools-gmail-setup-zh-TW.webp">查看 Gmail 登入畫面</a>。</p>
           <figure class="doc-figure">
             <a href="../../../assets/media/docs/tools-oauth-required-zh-TW.webp"><img src="../../../assets/media/docs/tools-oauth-required-zh-TW.webp" width="642" height="349" alt="郵件服務已選擇 Gmail。下方「用 Google 登入」按鈕停用，旁邊提供 Google 的設定入口與圖解教學連結。" loading="lazy" /></a>
-            <figcaption>選取 <b>Gmail</b> 後，按<b>設定 Google 登入</b>可設定桌面用戶端。iCloud 郵件和手動信箱可獨立使用。</figcaption>
+            <figcaption>若要使用 <b>Gmail</b> 的直接 OAuth 登入，按<b>設定 Google 登入</b>即可設定桌面用戶端。託管連接器、Gmail 應用程式密碼、iCloud 郵件和手動信箱都可獨立使用，免註冊 OAuth。</figcaption>
           </figure>
           <p>若使用 <b>iCloud 郵件</b>，輸入 iCloud 郵件地址和 Apple App 專用密碼，Relay 會填入郵件伺服器。</p>
-          <p>選 <b>Outlook</b> 可用 Microsoft 365 或 Outlook.com 登入。</p>
+          <p>選 <b>Outlook</b> 時，可先用 <b>Claude</b> 或 <b>Codex</b> 託管連接器，或使用 <b>Microsoft Graph 裝置登入</b>（共用 Relay 經驗證的 PowerShell 7 與 Graph 模組環境，寄信權限另外要求同帳號同租用戶的獨立登入）快速連線；直接 Microsoft 365／Outlook.com OAuth 2.0 登入保留在下方。</p>
           <p>選<b>其他信箱</b>可套用 Fastmail 或 Yahoo Mail 的預設值，或自行輸入服務提供的 IMAP 和 SMTP 設定。</p>
           <figure class="doc-figure">
             <a href="../../../assets/media/docs/tools-mail-connected-zh-TW.webp"><img src="../../../assets/media/docs/tools-mail-connected-zh-TW.webp" width="642" height="353" alt="已連結的信箱清單顯示一個 Google 帳號、該帳號的 Gmail 信箱，以及「測試」和「移除信箱」按鈕。" loading="lazy" /></a>
@@ -475,13 +475,13 @@
           <h2 id="calendar-title">行事曆</h2>
           <p>到<b>設定 → 工具 → 行事曆</b>加入行事曆。成員可列出或新增行程；給出席者的邀請會放入<a href="#outbox">待送出匣</a>等你確認。</p>
           <p><b>選擇行事曆服務</b>提供 <b>Google Calendar</b>、<b>iCloud 行事曆</b>、<b>Outlook</b> 和<b>其他（CalDAV）</b>。<a href="../../../assets/media/docs/tools-calendar-services-zh-TW.webp">查看四種行事曆服務選項</a></p>
-          <p>在<b>行事曆</b>選 <b>Google Calendar</b>，按<b>用 Google 登入</b>並授予行事曆存取權。若要用同一個帳號連結郵件與行事曆，請展開另一項服務並按登入，再於 Google 或 Microsoft 的授權頁選取相同帳號。權杖會保存在憑證儲存區。</p>
+          <p>在<b>行事曆</b>選 <b>Google Calendar</b>，可先透過 <b>Claude</b> 或 <b>Codex</b> 託管連接器快速連結，或貼上私密 HTTPS <b>iCal（<code>.ics</code>）訂閱連結</b>做純唯讀查詢（私密網址只存在金鑰儲存區、畫面以遮罩顯示、僅透過已驗證的公開 DNS 固定位址擷取且禁止轉址，並完全拒絕新增行程或寄送邀請；靜態 <code>.ics</code> 訂閱僅依重複行程的原始開始日期顯示）。需要完整讀寫權限與伺服器展開的重複行程時，再於下方按<b>用 Google 登入</b>。若要用同一個 OAuth 帳號連結郵件與行事曆，請展開另一項服務並按登入，再於 Google 或 Microsoft 的授權頁選取相同帳號。權杖會保存在憑證儲存區。</p>
           <p>連結 <b>Apple 行事曆（iCloud）</b> 時，輸入 Apple 帳號的電子郵件地址和 App 專用密碼。若要產生密碼，請先為 Apple 帳號啟用雙重認證，再從表單開啟 Apple 帳號，選<b>登入與安全 → App 專用密碼</b>。已加入的項目會標示<b>已連結</b>。新行事曆若與既有名稱相同，Relay 會加上帳號電子郵件，必要時再加上編號。Relay 會自動填入 iCloud 伺服器位址。按<b>尋找行事曆</b>，選取想使用的 iCloud 行事曆，再按<b>儲存</b>。列在「我的 Mac」的行事曆只存在該台 Mac，要在 Relay 使用，請先在 Apple 行事曆中把它移到 iCloud。</p>
           <figure class="doc-figure">
             <a href="../../../assets/media/docs/tools-icloud-setup-zh-TW.webp"><img src="../../../assets/media/docs/tools-icloud-setup-zh-TW.webp" width="626" height="480" alt="行事曆服務已選取「iCloud 行事曆」，下方有 Apple 帳號電子郵件與 App 專用密碼兩個欄位，以及「尋找行事曆」按鈕。" loading="lazy" /></a>
           </figure>
-          <p>選 <b>Outlook</b>，使用 Microsoft 365 或 Outlook.com 帳號登入並授予行事曆存取權。</p>
-          <p>若使用其他行事曆，選<b>其他（CalDAV）</b>，選 Fastmail 或輸入 CalDAV 伺服器網址，再按<b>尋找行事曆</b>。</p>
+          <p>選 <b>Outlook</b> 時，可透過 <b>Claude</b> 或 <b>Codex</b> 託管連接器或 <b>Microsoft Graph 裝置登入</b>（免 Entra 應用程式註冊）快速連結，也可在下方使用 Microsoft 365 或 Outlook.com OAuth 帳號登入並授予行事曆存取權。</p>
+          <p>若使用其他行事曆，選<b>其他（CalDAV）</b>可加入 CalDAV 伺服器（Fastmail 或自訂網址），或切換加入唯讀 HTTPS <b>iCal（<code>.ics</code>）</b>訂閱連結。</p>
           <figure class="doc-figure">
             <a href="../../../assets/media/docs/tools-calendar-connected-zh-TW.webp"><img src="../../../assets/media/docs/tools-calendar-connected-zh-TW.webp" width="626" height="419" alt="已連結的行事曆清單顯示一個 Google 帳號的兩個行事曆，各有測試與移除按鈕。" loading="lazy" /></a>
             <figcaption>按「管理行事曆」可加入該帳號的其他行事曆。移除最後一個行事曆後，按「選擇行事曆」即可重新加入。</figcaption>
@@ -515,7 +515,7 @@
 
         <section id="google-drive" aria-labelledby="google-drive-title">
           <h2 id="google-drive-title">Google Drive 與 Google 文件</h2>
-          <p>開啟<b>設定 → 工具 → Google Drive</b>，選擇帳號用途。預設為搜尋與讀取檔案，第二項可同時搜尋與讀取檔案、新增及編輯 Google 文件，第三項則僅新增及編輯 Google 文件。選好後按一次<b>用 Google 登入</b>，在 Google 頁面授予所選的權限。若顯示<b>設定 Google 登入</b>，請先到共用設定註冊桌面用戶端。<a href="#google-oauth-setup">設定 Google OAuth</a> · <a href="https://developers.google.com/workspace/docs/api/auth?hl=zh-tw">Google 文件 API 權限說明</a></p>
+          <p>開啟<b>設定 → 工具 → Google Drive</b>，可先免設 OAuth 直接透過 <b>Claude</b> 或 <b>Codex</b> 託管連接器連結，或讓 Relay 偵測本機已登入的 <b>Google Workspace CLI（<code>gwscli</code>）</b>供唯讀搜尋與讀取檔案。若需要直接建立／編輯 Google 文件與多帳號權限控制，可在下方選擇帳號用途（搜尋與讀取、讀取與編輯，或僅新增及編輯），再按一次<b>用 Google 登入</b>。若顯示<b>設定 Google 登入</b>，請先到共用設定註冊桌面用戶端。<a href="#google-oauth-setup">設定 Google OAuth</a> · <a href="https://developers.google.com/workspace/docs/api/auth?hl=zh-tw">Google 文件 API 權限說明</a></p>
           <figure class="doc-figure">
             <a href="../../../assets/media/docs/tools-drive-add-account-zh-TW.webp"><img src="../../../assets/media/docs/tools-drive-add-account-zh-TW.webp" width="626" height="493" alt="Drive 帳號設定可選搜尋與讀取、讀取與編輯或僅新增及編輯，下方有一個「用 Google 登入」按鈕。" loading="lazy" /></a>
             <figcaption>選擇這個 Google 帳號的用途，再登入一次即可授予所選權限。</figcaption>
@@ -640,7 +640,7 @@
           <summary>進階</summary>
           <section id="oauth-settings" aria-labelledby="oauth-settings-title">
             <h2 id="oauth-settings-title">登入設定（OAuth 2.0）</h2>
-            <p>發行版未內建 OAuth 用戶端。選 <b>Gmail</b>、<b>Google Calendar</b> 或 <b>Outlook</b> 可開啟該服務。若該服務的 OAuth 設定不完整或已停用，選取後會顯示停用的登入按鈕，旁邊會說明原因並提供該服務的設定入口與圖解教學連結。初次設定時，按<b>設定 Google 登入</b>或<b>設定 Microsoft 登入</b>即可開啟<b>設定 → 工具 → 登入設定（OAuth 2.0）</b>中對應服務的設定。<a href="#google-oauth-setup">Google 設定步驟</a> · <a href="#microsoft-oauth-setup">Microsoft 設定步驟</a></p>
+            <p>多數使用者可直接透過各服務上方的快速連結（Claude／Codex 託管連接器、Gmail 應用程式密碼、唯讀 <code>.ics</code> 連結、Outlook Microsoft Graph 裝置登入或本機 <code>gwscli</code>）完成設定，不必註冊 OAuth。發行版未內建 OAuth 用戶端（自架環境可選設 <code>RELAY_MICROSOFT_CLIENT_ID</code> 與 <code>RELAY_MICROSOFT_TENANT</code>）。若需直接 OAuth 2.0 存取，按<b>設定 Google 登入</b>或<b>設定 Microsoft 登入</b>即可開啟<b>設定 → 工具 → 登入設定（OAuth 2.0）</b>中對應服務的設定。<a href="#google-oauth-setup">Google 設定步驟</a> · <a href="#microsoft-oauth-setup">Microsoft 設定步驟</a></p>
             <p><b>登入設定（OAuth 2.0）</b>會分別列出 Google 和 Microsoft 的狀態：<b>未設定</b>、<b>已設定</b>或<b>已停用</b>。選擇其中一家的<b>停用</b>，核對受影響的服務並確認後，Relay 會暫停該服務提供者的直接連線。用戶端設定與原有授權會保留，之後可按<b>啟用</b>恢復。</p>
             <h3 id="oauth-accounts">解除單一 Google 或 Microsoft 帳號的連結</h3>
             <p>在<b>設定 → 工具</b>展開<b>登入設定（OAuth 2.0）</b>。在 <b>Google</b> 或 <b>Microsoft</b> 下找到電子郵件地址，核對列出的服務後，按該地址旁的<b>解除帳號連結</b>。確認畫面會列出受影響的服務。確認後，Relay 會移除該帳號的權杖及其連結的信箱與行事曆，並終止透過該帳號授予的 Drive 和 Google 文件存取權。其他帳號仍可使用。Relay 也會向 Google 要求撤銷該權杖。Microsoft 則提供可撤銷 App 授權的頁面。</p>
@@ -652,10 +652,10 @@
 
           <section id="google-oauth-setup" aria-labelledby="google-oauth-setup-title">
             <h2 id="google-oauth-setup-title"><svg aria-hidden="true" focusable="false" width="24" height="24" viewBox="0 0 24 24"><use href="#i-shield"></use></svg> 設定 Google OAuth 2.0</h2>
-            <p>為這套 Relay 註冊一個桌面用戶端。Gmail、Google Calendar 和 Google Drive 都使用同一個用戶端，個別服務的存取權則在連結帳號時分別授予。</p>
+            <p>為這套 Relay 註冊一個桌面用戶端。Gmail、Google Calendar 和 Google Drive 都使用同一個用戶端，個別服務的存取權則在連結帳號時分別授予。個人使用最快的方式是透過 Relay 表單內的 <b>Google Cloud Personal Mode</b> 捷徑建立憑證，再匯入下載的 <code>client_secret.json</code>。</p>
             <ol>
-              <li><b>選擇專案和使用對象。</b>在 Google Cloud 控制台選取或建立專案，開啟 <b>Google Auth Platform → 品牌宣傳（Branding）→ 開始使用</b>。填寫應用程式名稱、使用者支援信箱與聯絡信箱。若要用個人 Gmail 帳號進行測試，在「目標對象」選<b>外部（External）</b>。若只給自己 Workspace 機構內的帳號使用，選<b>內部（Internal）</b>。閱讀政策後建立應用程式。<a href="https://console.cloud.google.com/auth/overview?hl=zh-tw">開啟 Google Auth Platform</a> · <a href="https://developers.google.com/workspace/guides/configure-oauth-consent?hl=zh-tw">Google 同意畫面設定指南</a></li>
-              <li><b>新增測試使用者。</b>若外部應用程式的發布狀態為<b>測試中</b>，到<b>目標對象（Audience）→ 測試使用者 → 新增使用者</b>，填入要在 Relay 登入的信箱並儲存。在測試狀態下，下列服務的更新權杖七天後會失效。如果只有建立專案的 Google 帳號要登入，Google 也為新專案提供<b>個人模式（Personal mode）</b>，無須列出測試使用者，也沒有七天期限。<a href="https://support.google.com/cloud/answer/15544987?hl=zh-Hant">Google 的目標對象與個人模式設定說明</a></li>
+              <li><b>選擇專案和使用對象。</b>點選 Relay 的<b>開啟 Google Cloud Personal Mode</b> 按鈕，系統會預選桌面應用程式與 Workspace API，無須測試使用者清單也沒有七天期限；或開啟 Google Cloud 控制台選取／建立專案，於 <b>Google Auth Platform → 品牌宣傳（Branding）→ 開始使用</b>建立應用程式（個人測試選<b>外部（External）</b>，Workspace 機構內用選<b>內部（Internal）</b>）。<a href="https://console.cloud.google.com/auth/overview?hl=zh-tw">開啟 Google Auth Platform</a> · <a href="https://developers.google.com/workspace/guides/configure-oauth-consent?hl=zh-tw">Google 同意畫面設定指南</a></li>
+              <li><b>新增測試使用者（僅限測試模式）。</b>若使用<b>外部</b>且處於<b>測試中</b>而非個人模式，到<b>目標對象（Audience）→ 測試使用者 → 新增使用者</b>，填入要在 Relay 登入的信箱並儲存。在測試狀態下，下列服務的更新權杖七天後會失效。<a href="https://support.google.com/cloud/answer/15544987?hl=zh-Hant">Google 的目標對象與個人模式設定說明</a></li>
               <li><b>設定要連結的服務。</b>到 <b>API 和服務 → 程式庫</b>啟用對應的 API。在 <b>Google Auth Platform → 資料存取權（Data Access）→ 新增或移除範圍</b>中，選取或手動加入所需範圍並儲存。
                 <ul>
                   <li><b>Gmail</b> 透過 IMAP 與 SMTP 收發郵件，請加入 <code>https://mail.google.com/</code>。<a href="https://developers.google.com/workspace/gmail/imap/xoauth2-protocol?hl=zh-tw#oauth_20_scopes">Google 的 IMAP 與 SMTP 權限說明</a></li>
@@ -663,8 +663,8 @@
                   <li><b>Drive 檔案搜尋與讀取</b>使用 <b>Google Drive API</b> 和 <code>https://www.googleapis.com/auth/<wbr />drive.readonly</code>。<b>新增或編輯 Google 文件</b>使用 <b>Google Docs API</b> 和 <code>https://www.googleapis.com/auth/<wbr />documents</code>。想使用哪一項 Drive 功能，再設定該項即可。<a href="#google-drive">在 Relay 設定 Drive 與文件權限</a></li>
                 </ul>
               </li>
-              <li><b>建立桌面用戶端。</b>到 <b>Google Auth Platform → 用戶端（Clients）→ 建立用戶端</b>，應用程式類型選<b>電腦版應用程式（Desktop app）</b>，命名後建立。在建立結果的對話框中複製用戶端 ID 與用戶端密碼。桌面用戶端會自動接受 Relay 的本機回呼。<a href="https://developers.google.com/workspace/guides/create-credentials?hl=zh-tw#desktop-app">建立桌面用戶端憑證</a> · <a href="https://developers.googleblog.com/en/usability-and-safety-updates-to-google-auth-platform/">Google 官方控制台畫面</a></li>
-              <li><b>在 Relay 儲存用戶端。</b>到<b>設定 → 工具 → 登入設定（OAuth 2.0）</b>，選 <b>Google</b>。填入用戶端 ID 與用戶端密碼，再按<b>儲存</b>。也可以從服務列的<b>設定 Google 登入</b>開啟同一個表單。</li>
+              <li><b>建立桌面用戶端。</b>到 <b>Google Auth Platform → 用戶端（Clients）→ 建立用戶端</b>，應用程式類型選<b>電腦版應用程式（Desktop app）</b>，命名後建立。下載 <code>client_secret.json</code>（或在建立對話框中複製用戶端 ID 與用戶端密碼）。桌面用戶端會自動接受 Relay 的本機回呼。<a href="https://developers.google.com/workspace/guides/create-credentials?hl=zh-tw#desktop-app">建立桌面用戶端憑證</a> · <a href="https://developers.googleblog.com/en/usability-and-safety-updates-to-google-auth-platform/">Google 官方控制台畫面</a></li>
+              <li><b>在 Relay 儲存用戶端。</b>到<b>設定 → 工具 → 登入設定（OAuth 2.0）</b>，選 <b>Google</b>。選擇或拖放桌面版 <code>client_secret.json</code> 自動帶入欄位（僅在瀏覽器本機解析，不會上傳檔案），或手動貼上用戶端 ID 與密碼，再按<b>儲存</b>。</li>
               <li><b>連結帳號。</b>在<b>郵件 → Gmail</b> 或<b>行事曆 → Google Calendar</b>，按<b>用 Google 登入</b>並授予所選服務的存取權。在 <b>Google Drive</b> 選擇帳號用途，再按<b>用 Google 登入</b>。可一併授權讀取與編輯，或單獨授予其中一項。<a href="../../../assets/media/docs/tools-gmail-setup-zh-TW.webp">查看 Gmail 登入按鈕</a></li>
             </ol>
             <figure class="doc-figure">
@@ -679,7 +679,7 @@
 
           <section id="microsoft-oauth-setup" aria-labelledby="microsoft-oauth-setup-title">
             <h2 id="microsoft-oauth-setup-title"><svg aria-hidden="true" focusable="false" width="24" height="24" viewBox="0 0 24 24"><use href="#i-shield"></use></svg> 設定 Microsoft OAuth 2.0</h2>
-            <p>為 Outlook 郵件或行事曆註冊公用桌面應用程式。即使要連結的是個人 Outlook.com 帳號，仍需要能在 Microsoft Entra 租用戶中註冊應用程式的權限。</p>
+            <p>不想手動註冊 Entra 應用程式嗎？請優先在<b>郵件 → Outlook</b> 或<b>行事曆 → Outlook</b> 使用 <b>Claude／Codex 託管連接器</b>或 <b>Microsoft Graph 裝置登入</b>。只有需要直接 OAuth 2.0 IMAP／SMTP／Graph 存取時才需於下方註冊公用桌面應用程式（自架環境也可改以 <code>RELAY_MICROSOFT_CLIENT_ID</code> 指定共用用戶端）。即使要連結的是個人 Outlook.com 帳號，自行註冊仍需要能在 Microsoft Entra 租用戶中註冊應用程式的權限。</p>
             <ol>
               <li><b>註冊應用程式。</b>在 Microsoft Entra 開啟<b>應用程式註冊 → 新增註冊</b>並命名。若需同時支援公司、學校與 Outlook.com 帳號，請選擇「任何組織目錄中的帳戶及個人 Microsoft 帳戶」，再按<b>註冊</b>。在<b>概觀</b>複製<b>應用程式（用戶端）識別碼</b>。若註冊為單一租用戶，也請複製<b>目錄（租用戶）識別碼</b>。<a href="https://entra.microsoft.com/">開啟 Microsoft Entra</a> · <a href="https://learn.microsoft.com/zh-tw/graph/auth-register-app-v2">Microsoft 註冊步驟與控制台畫面</a></li>
               <li><b>設定回呼網址。</b>在 Relay 開啟<b>設定 → 工具 → 登入設定（OAuth 2.0）→ Microsoft</b>。回到 Entra，選<b>驗證 → 新增平台 → 行動與桌面應用程式</b>，加入 Relay 顯示的重新導向 URI（包含 <code>/oauth/callback</code> 路徑）並儲存。要在本機登入，請用 <code>localhost</code> 或 <code>127.0.0.1</code> 開啟 Relay。如果用 IPv6 回送位址 <code>[::1]</code> 開啟 Relay，因為 Microsoft Entra 不接受 IPv6 回呼，Relay 會改用 <code>localhost</code>。使用 localhost 時，回呼網址通常為 <code>http://localhost/oauth/callback</code>。若入口網站拒絕使用 <code>127.0.0.1</code> 的 HTTP 網址，請依 Microsoft 的回送位址說明修改應用程式資訊清單。要使用 Relay 的<b>在另一台裝置上登入</b>時，也請開啟<b>允許公用用戶端流程</b>。<a href="https://learn.microsoft.com/zh-tw/entra/identity-platform/reply-url#localhost-exceptions">本機重新導向網址說明</a> · <a href="https://learn.microsoft.com/zh-tw/entra/identity-platform/scenario-desktop-app-registration">桌面與裝置登入設定</a></li>
