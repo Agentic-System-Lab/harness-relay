@@ -58,6 +58,9 @@ export const OPEN_DRY_RUN_SYSTEM =
 /** Minimal prompt for a zero-tool model connection dry run. */
 export const OPEN_DRY_RUN_PROMPT = 'Reply with only the word OK.';
 
+/** Maximum raw characters captured from a dry-run stream before secret masking and clipping. */
+const OPEN_DRY_RUN_MAX_CAPTURE_CHARS = 16_384;
+
 export interface OpenDryRunDeps {
   settings: SettingsStore;
   providers: Pick<ProviderService, 'models'>;
@@ -80,7 +83,16 @@ export function dryRunDir(root = dryRunCwdRoot()): { cwd: string; remove: () => 
   const cwd = mkdtempSync(join(root, RUN_TMP_PREFIXES.dryRun));
   chmodSync(cwd, 0o700);
   mkdirSync(join(cwd, '.git'));
-  return { cwd, remove: () => rmSync(cwd, { recursive: true, force: true }) };
+  return {
+    cwd,
+    remove: () => {
+      try {
+        rmSync(cwd, { recursive: true, force: true });
+      } catch (err) {
+        console.warn(`[open-dry-run] could not remove ${cwd}:`, (err as Error).message);
+      }
+    },
+  };
 }
 
 /** Strips ANSI, masks secret values, collapses extra whitespace, and clips to `maxChars`. */
@@ -148,6 +160,30 @@ export class OpenDryRunService {
     const policy = openDryRunPolicy();
     const startedAt = Date.now();
     const elapsed = () => Math.max(0, Date.now() - startedAt);
+    const isAborted = () => controller.signal.aborted || Boolean(requestSignal?.aborted);
+    const cancelledResult = (extra?: { model?: string; backend?: string; backendLabel?: string; effort?: string }): OpenDryRunResult => {
+      const outcome = classifyOpenDryRunOutcome({
+        hasModel: true,
+        hasBackend: true,
+        sandboxOk: true,
+        cancelled: true,
+        timedOut: false,
+        cliOk: false,
+        hasReply: false,
+      });
+      return {
+        ok: isOpenDryRunSuccess(outcome),
+        outcome,
+        provider: openProvider,
+        ...(extra?.model ? { model: extra.model } : {}),
+        ...(extra?.backend ? { backend: extra.backend } : {}),
+        ...(extra?.backendLabel ? { backendLabel: extra.backendLabel } : {}),
+        ...(extra?.effort ? { effort: extra.effort } : {}),
+        durationMs: elapsed(),
+        error: t().openDryRunCancelled(label),
+        checkedAt: Date.now(),
+      };
+    };
     const controller = new AbortController();
     this.inFlight.set(openProvider, controller);
 
@@ -159,6 +195,7 @@ export class OpenDryRunService {
       const maskErr = (msg: string) => clipDryRunText(msg, secrets, OPEN_DRY_RUN_ERROR_MAX_CHARS);
 
       const catalog = await providers.models(openProvider).catch(() => undefined);
+      if (isAborted()) return cancelledResult();
       const requestedModel = typeof req.model === 'string' ? req.model.trim() : '';
       const savedModel = settings.defaultModel(openProvider).trim();
       const cliDefaultModel = catalog?.cliDefaultModel?.trim() ?? '';
@@ -242,6 +279,14 @@ export class OpenDryRunService {
         sandboxTerminal: settings.sandboxTerminal(openProvider),
         sandboxAvailable: () => here.sandboxAvailable(),
       }).catch((err: unknown) => (err as Error).message || String(err));
+      if (isAborted()) {
+        return cancelledResult({
+          model: resolvedModel,
+          backend: resolvedRun.backend,
+          backendLabel: resolvedBackendLabel,
+          ...(effort ? { effort } : {}),
+        });
+      }
 
       if (sandboxRefused) {
         const outcome = classifyOpenDryRunOutcome({
@@ -289,10 +334,13 @@ export class OpenDryRunService {
           backends,
           sandboxTerminal: settings.sandboxTerminal(openProvider),
           nativeOff: [...NATIVE_OFF_SUPPORT[openProvider]],
-          timeoutMs,
+          // Leave a small margin above `timeoutSignal` so the dry-run abort signal wins deterministically
+          // while still bounding the runner itself as a backstop.
+          timeoutMs: timeoutMs + 5_000,
           signal: combinedSignal,
           onEvent: (e) => {
-            if (e.type === 'text') text += e.text;
+            if (text.length >= OPEN_DRY_RUN_MAX_CAPTURE_CHARS) return;
+            if (e.type === 'text') text += e.text.slice(0, OPEN_DRY_RUN_MAX_CAPTURE_CHARS - text.length);
             else if (e.type === 'text_end' && text && !text.endsWith('\n')) text += '\n';
           },
         });

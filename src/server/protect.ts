@@ -315,8 +315,8 @@ export const dryRunCwdRoot = (dataDir = DATA_DIR): string => join(dataDir, 'dry-
  * leads to. One that cannot be removed does not keep the others: it throws once all were tried, naming
  * each that is left.
  */
-export function clearRunTmp(root = relayTmpDir()): void {
-  const dryRoot = dryRunCwdRoot(dirname(root));
+export function clearRunTmp(root = relayTmpDir(), dryRoot?: string): void {
+  const effectiveDryRoot = dryRoot ?? (root === relayTmpDir() ? dryRunCwdRoot() : undefined);
   const sweepDir = (dir: string, match: (name: string) => boolean, left: string[]) => {
     let names: string[];
     try {
@@ -336,7 +336,7 @@ export function clearRunTmp(root = relayTmpDir()): void {
   const prefixes = Object.values(RUN_TMP_PREFIXES);
   const left: string[] = [];
   sweepDir(root, (name) => prefixes.some((p) => name.startsWith(p)), left);
-  sweepDir(dryRoot, (name) => name.startsWith(RUN_TMP_PREFIXES.dryRun), left);
+  if (effectiveDryRoot) sweepDir(effectiveDryRoot, (name) => name.startsWith(RUN_TMP_PREFIXES.dryRun), left);
   if (left.length) throw new Error(`could not remove ${left.join(', ')}`);
 }
 

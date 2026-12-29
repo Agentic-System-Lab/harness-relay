@@ -82,7 +82,6 @@ test.describe('open-source coding agent dry-run connection test', () => {
     // Traditional Chinese on narrow 320px viewport.
     await page.evaluate(() => localStorage.setItem('relay:lang', 'zh-TW'));
     await page.setViewportSize({ width: 320, height: 568 });
-    await page.goto(`${relay.base}/#/settings/pi`);
     await page.reload();
     const dryRunZh = page.locator('[data-open-dry-run="pi"]');
     await expect(dryRunZh).toContainText('測試模型連線（乾跑）');

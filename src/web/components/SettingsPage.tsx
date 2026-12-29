@@ -2643,9 +2643,13 @@ function OpenAgentDryRun({
 
   useEffect(
     () => () => {
-      abortRef.current?.abort();
+      if (abortRef.current) {
+        abortRef.current.abort();
+        abortRef.current = null;
+        void api.cancelOpenDryRun(provider).catch(() => undefined);
+      }
     },
-    [],
+    [provider],
   );
 
   const suggested = defaultDryRunModel({ cardModel, savedDefault, catalog });
@@ -2705,6 +2709,7 @@ function OpenAgentDryRun({
           checkedAt: Date.now(),
         });
       } else {
+        setResult(null);
         setRequestError((err as Error).message);
       }
     } finally {
@@ -2736,11 +2741,12 @@ function OpenAgentDryRun({
             id={selectId}
             value={selectValue}
             disabled={running}
-            aria-label={d.modelLabel}
             onChange={(e) => {
               const v = e.target.value;
               setSelectedModel(v);
-              if (v === DRY_RUN_CUSTOM_VALUE && !customModel && effectiveModel) setCustomModel(effectiveModel);
+              setRequestError('');
+              const seed = selectValue !== DRY_RUN_CUSTOM_VALUE ? selectValue : effectiveModel;
+              if (v === DRY_RUN_CUSTOM_VALUE && !customModel && seed) setCustomModel(seed);
             }}
           >
             {options.length === 0 && <option value={DRY_RUN_CUSTOM_VALUE}>{d.noModelsOption}</option>}
@@ -2759,8 +2765,11 @@ function OpenAgentDryRun({
               disabled={running}
               spellCheck={false}
               autoComplete="off"
-              aria-label={d.customOption}
-              onChange={(e) => setCustomModel(e.target.value)}
+              aria-label={d.modelLabel}
+              onChange={(e) => {
+                setCustomModel(e.target.value);
+                setRequestError('');
+              }}
               onKeyDown={(e) => {
                 if (e.key === 'Enter' && canClick) void runDryRun();
               }}

@@ -15075,7 +15075,8 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
       }
     }
 
-    // 5. Real-code cross-check: drive OpenDryRunService for admission refusal, sandbox refusal, empty reply, and ok.
+    // 5. Real-code cross-check: drive OpenDryRunService for admission refusal (not-open & busy),
+    // missing-model, missing-backend, sandbox-refused, cancelled, cli-error, empty-reply, and ok.
     const dir = mkdtempSync(join(tmpdir(), 'relay-bend-open-dry-run-'));
     try {
       const db = openDatabase(join(dir, 'relay.db'));
@@ -15090,6 +15091,8 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
             source: 'cli' as const,
           }),
         };
+        let sandboxAvailableOk = true;
+        let releaseSlow: (() => void) | undefined;
         const svc = new OpenDryRunService({
           settings,
           providers,
@@ -15101,23 +15104,58 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
                 expect(o.stateKey).toBeUndefined();
                 expect(o.mcpServers).toBeUndefined();
                 expect(o.requestApproval).toBeUndefined();
+                if (o.model === 'openai/slow') {
+                  await new Promise<void>((resolve) => {
+                    releaseSlow = resolve;
+                    o.signal.addEventListener('abort', () => resolve(), { once: true });
+                  });
+                  if (o.signal.aborted) throw new Error('aborted');
+                }
+                if (o.model === 'openai/boom') throw new Error('upstream 500');
                 if (o.model === 'openai/empty') return {};
                 o.onEvent({ type: 'text', text: 'OK' });
                 return { inputTokens: 4, outputTokens: 1 };
               },
             },
           },
-          here: { platform: 'darwin', sandboxAvailable: async () => ({ ok: true }) },
+          here: {
+            platform: 'darwin',
+            sandboxAvailable: async () => (sandboxAvailableOk ? { ok: true } : { ok: false, reason: 'sandbox unavailable' }),
+          },
           tmpRoot: join(dir, 'tmp'),
         });
-        await expect(svc.run('claude')).rejects.toThrow();
+        await expect(svc.run('claude')).rejects.toMatchObject({ status: 400 });
+        const badModel = await svc.run('pi', { model: 'not-a-backend-model' });
+        expect(outcomeTag[badModel.outcome]).toBe(
+          (mod.open_dry_run_outcome!(false, false, true, false, false, true, true) as { $: string }).$,
+        );
         const noBackend = await svc.run('pi', { model: 'openai/gpt-test' });
         expect(outcomeTag[noBackend.outcome]).toBe(
           (mod.open_dry_run_outcome!(true, false, true, false, false, true, true) as { $: string }).$,
         );
         settings.backends.setApiKey('openai', 'sk-bend-verify-key');
+        sandboxAvailableOk = false;
+        const sandboxRefused = await svc.run('pi', { model: 'openai/gpt-test' });
+        expect(outcomeTag[sandboxRefused.outcome]).toBe(
+          (mod.open_dry_run_outcome!(true, true, false, false, false, true, true) as { $: string }).$,
+        );
+        expect(sandboxRefused.ok).toBe(false);
+        sandboxAvailableOk = true;
+        const cliErr = await svc.run('pi', { model: 'openai/boom' });
+        expect(outcomeTag[cliErr.outcome]).toBe(
+          (mod.open_dry_run_outcome!(true, true, true, false, false, false, false) as { $: string }).$,
+        );
         const empty = await svc.run('pi', { model: 'openai/empty' });
         expect(outcomeTag[empty.outcome]).toBe((mod.open_dry_run_outcome!(true, true, true, false, false, true, false) as { $: string }).$);
+        const slow = svc.run('pi', { model: 'openai/slow' });
+        await new Promise((r) => setTimeout(r, 20));
+        await expect(svc.run('pi', { model: 'openai/gpt-test' })).rejects.toMatchObject({ status: 409 });
+        expect(svc.cancel('pi')).toBe(true);
+        const cancelled = await slow;
+        releaseSlow?.();
+        expect(outcomeTag[cancelled.outcome]).toBe(
+          (mod.open_dry_run_outcome!(true, true, true, true, false, false, false) as { $: string }).$,
+        );
         const ok = await svc.run('pi', { model: 'openai/gpt-test' });
         expect(outcomeTag[ok.outcome]).toBe((mod.open_dry_run_outcome!(true, true, true, false, false, true, true) as { $: string }).$);
         expect(ok.ok).toBe(true);

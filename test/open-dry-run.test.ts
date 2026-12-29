@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -39,6 +39,7 @@ import { ProviderService } from '../src/server/providers';
 import { createApp } from '../src/server/app';
 import { withLang } from '../src/server/i18n';
 import { OPEN_DRY_RUN_PROMPT, OPEN_DRY_RUN_SYSTEM, OpenDryRunService, clipDryRunText } from '../src/server/openDryRun';
+import { RUN_TMP_PREFIXES, clearRunTmp } from '../src/server/protect';
 import type { AgentRunner, RunOptions, RunResult } from '../src/server/agents/types';
 
 const cleanups: (() => void)[] = [];
@@ -322,6 +323,7 @@ describe('OpenDryRunService', () => {
       expect(res.model).toBe('openai/gpt-test');
       expect(res.backend).toBe('openai');
       expect(res.backendLabel).toBe('OpenAI');
+      expect(res.effort).toBe('low');
       expect(res.reply).toBe('OK');
       expect(res.inputTokens).toBe(11);
       expect(res.outputTokens).toBe(2);
@@ -330,6 +332,7 @@ describe('OpenDryRunService', () => {
       // Verify least-privilege policy on RunOptions.
       expect(seen).toBeDefined();
       expect(seen!.permission).toBe('read-only');
+      expect(seen!.effort).toBe('low');
       expect(seen!.bin).toBe(settings.bin(provider));
       expect(seen!.prompt).toBe(OPEN_DRY_RUN_PROMPT);
       expect(seen!.systemPrompt).toBe(OPEN_DRY_RUN_SYSTEM);
@@ -370,6 +373,10 @@ describe('OpenDryRunService', () => {
         opencode: fakeRunner('opencode', async () => {
           throw new Error(`HTTP 401 with key ${apiSecret} and ${epSecret}`);
         }),
+        pi: fakeRunner('pi', async (o) => {
+          o.onEvent({ type: 'text', text: `\x1b[32mOK echoed ${apiSecret} and ${epSecret}\x1b[0m` });
+          return {};
+        }),
       },
     });
     settings.backends.setApiKey('openai', apiSecret);
@@ -380,12 +387,147 @@ describe('OpenDryRunService', () => {
       apiKey: epSecret,
     });
 
-    const res = await openDryRun.run('opencode', { model: 'openai/gpt-test' });
-    expect(res.ok).toBe(false);
-    expect(res.outcome).toBe('cli-error');
-    expect(res.error).toContain('HTTP 401');
-    expect(res.error).not.toContain(apiSecret);
-    expect(res.error).not.toContain(epSecret);
+    const errRes = await openDryRun.run('opencode', { model: 'openai/gpt-test' });
+    expect(errRes.ok).toBe(false);
+    expect(errRes.outcome).toBe('cli-error');
+    expect(errRes.error).toContain('HTTP 401');
+    expect(errRes.error).not.toContain(apiSecret);
+    expect(errRes.error).not.toContain(epSecret);
+
+    // Reply text must also strip ANSI codes and mask configured API & endpoint secrets.
+    const okRes = await openDryRun.run('pi', { model: 'homelab/qwen3:8b' });
+    expect(okRes.ok).toBe(true);
+    expect(okRes.backend).toBe('homelab');
+    expect(okRes.backendLabel).toBe('Homelab');
+    expect(okRes.reply).toContain('OK echoed');
+    expect(okRes.reply).not.toContain('\x1b[');
+    expect(okRes.reply).not.toContain(apiSecret);
+    expect(okRes.reply).not.toContain(epSecret);
+  });
+
+  it('joins multi-chunk text/text_end, caps runaway streams, filters unsupported effort, and handles timeout', async () => {
+    let seenEffort: string | undefined;
+    const { settings, openDryRun } = makeEnv({
+      runners: {
+        pi: fakeRunner('pi', async (o) => {
+          seenEffort = o.effort;
+          o.onEvent({ type: 'text', text: 'Part 1' });
+          o.onEvent({ type: 'text_end' });
+          o.onEvent({ type: 'text', text: 'A'.repeat(25_000) });
+          return {};
+        }),
+        goose: fakeRunner('goose', async (o) => {
+          await new Promise<void>((resolve) => {
+            o.signal.addEventListener('abort', () => resolve(), { once: true });
+          });
+          throw new Error('aborted by timeout');
+        }),
+      },
+      catalog: {
+        pi: {
+          provider: 'pi',
+          models: [{ id: 'openai/gpt-test', efforts: ['low', 'medium'] }],
+          efforts: ['low', 'medium'],
+          source: 'cli',
+        },
+      },
+      timeoutMs: OPEN_DRY_RUN_MIN_TIMEOUT_MS,
+    });
+    settings.backends.setApiKey('openai', 'sk-test-stream-timeout');
+
+    // Unsupported effort (`xhigh`) is dropped instead of causing a CLI failure.
+    const clipped = await openDryRun.run('pi', { model: 'openai/gpt-test', effort: 'xhigh' });
+    expect(clipped.ok).toBe(true);
+    expect(clipped.effort).toBeUndefined();
+    expect(seenEffort).toBeUndefined();
+    expect(clipped.reply).toMatch(/^Part 1\nA+…$/);
+    expect(clipped.reply!.length).toBeLessThanOrEqual(160);
+
+    // Timeout outcome through real AbortSignal.timeout (5 s min).
+    const timedOut = await openDryRun.run('goose', { model: 'openai/gpt-test' });
+    expect(timedOut.ok).toBe(false);
+    expect(timedOut.outcome).toBe('timeout');
+    expect(timedOut.error).toBeTruthy();
+  }, 15_000);
+
+  it('aborts cleanly during pre-flight await and on requestSignal or shutdown()', async () => {
+    let runnerCalled = false;
+    let releaseModels!: () => void;
+    const { settings, providers, openDryRun } = makeEnv({
+      runners: {
+        pi: fakeRunner('pi', async () => {
+          runnerCalled = true;
+          return {};
+        }),
+        cline: fakeRunner('cline', async (o) => {
+          await new Promise<void>((resolve) => {
+            o.signal.addEventListener('abort', () => resolve(), { once: true });
+          });
+          throw new Error('aborted');
+        }),
+        goose: fakeRunner('goose', async (o) => {
+          await new Promise<void>((resolve) => {
+            o.signal.addEventListener('abort', () => resolve(), { once: true });
+          });
+          throw new Error('aborted');
+        }),
+      },
+    });
+    settings.backends.setApiKey('openai', 'sk-test-abort-preflight');
+
+    // 1. Pre-flight abort while providers.models() is pending: never spawns runner and returns cancelled.
+    vi.spyOn(providers, 'models').mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          releaseModels = () => resolve({ provider: 'pi', models: [], efforts: [], source: 'builtin' });
+        }),
+    );
+    const reqCtrl = new AbortController();
+    const preflight = openDryRun.run('pi', { model: 'openai/gpt-test' }, reqCtrl.signal);
+    await new Promise((r) => setTimeout(r, 15));
+    reqCtrl.abort();
+    releaseModels();
+    const preflightRes = await preflight;
+    expect(preflightRes.ok).toBe(false);
+    expect(preflightRes.outcome).toBe('cancelled');
+    expect(runnerCalled).toBe(false);
+    expect(openDryRun.isRunning('pi')).toBe(false);
+
+    // 2. shutdown() aborts multiple in-flight dry runs across providers and releases all locks.
+    const r1 = openDryRun.run('cline', { model: 'openai/gpt-test' });
+    const r2 = openDryRun.run('goose', { model: 'openai/gpt-test' });
+    await new Promise((r) => setTimeout(r, 20));
+    expect(openDryRun.isRunning('cline')).toBe(true);
+    expect(openDryRun.isRunning('goose')).toBe(true);
+    openDryRun.shutdown();
+    const [res1, res2] = await Promise.all([r1, r2]);
+    expect(res1.outcome).toBe('cancelled');
+    expect(res2.outcome).toBe('cancelled');
+    expect(openDryRun.isRunning('cline')).toBe(false);
+    expect(openDryRun.isRunning('goose')).toBe(false);
+  });
+
+  it('clearRunTmp sweeps orphaned dry-run folders under dryRunCwdRoot without touching unrelated directories', () => {
+    const root = mkdtempSync(join(tmpdir(), 'relay-clear-dry-run-'));
+    try {
+      const tmp = join(root, 'tmp');
+      const dryRoot = join(root, 'dry-run-cwd');
+      mkdirSync(join(tmp, `${RUN_TMP_PREFIXES.ask}old`), { recursive: true });
+      mkdirSync(join(dryRoot, `${RUN_TMP_PREFIXES.dryRun}orphan1`), { recursive: true });
+      mkdirSync(join(dryRoot, 'keep-me'), { recursive: true });
+
+      // Passing only custom tmp root does NOT reach outside into sibling dry-run-cwd.
+      clearRunTmp(tmp);
+      expect(existsSync(join(tmp, `${RUN_TMP_PREFIXES.ask}old`))).toBe(false);
+      expect(existsSync(join(dryRoot, `${RUN_TMP_PREFIXES.dryRun}orphan1`))).toBe(true);
+
+      // Passing explicit dryRoot sweeps only `dry-run-*` entries and preserves unrelated ones.
+      clearRunTmp(tmp, dryRoot);
+      expect(existsSync(join(dryRoot, `${RUN_TMP_PREFIXES.dryRun}orphan1`))).toBe(false);
+      expect(existsSync(join(dryRoot, 'keep-me'))).toBe(true);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
   });
 
   it('fails closed when sandbox refuses below full access and never invokes the runner', async () => {
@@ -519,17 +661,43 @@ describe('OpenDryRunService', () => {
     expect(json.outcome).toBe('ok');
     expect(json.reply).toBe('OK');
 
-    // DELETE when idle returns { ok: true, cancelled: false }.
+    // DELETE when idle returns { ok: true, cancelled: false }, and unknown provider returns 404.
     const delIdle = await app.request('/api/providers/pi/dry-run', delReq());
     expect(delIdle.status).toBe(200);
     expect(await delIdle.json()).toEqual({ ok: true, cancelled: false });
+    expect((await app.request('/api/providers/unknown-cli/dry-run', postJson({}))).status).toBe(404);
 
-    // Localized Traditional Chinese error when non-open provider requested in zh-TW.
+    // Active HTTP DELETE cancels an in-flight dry run and returns { ok: true, cancelled: true }.
+    let releaseSlow: (() => void) | undefined;
+    const slowEnv = makeEnv({
+      runners: {
+        pi: fakeRunner('pi', async (o) => {
+          await new Promise<void>((resolve) => {
+            releaseSlow = resolve;
+            o.signal.addEventListener('abort', () => resolve(), { once: true });
+          });
+          throw new Error('aborted');
+        }),
+      },
+    });
+    slowEnv.settings.backends.setApiKey('openai', 'sk-test-active-delete');
+    const inFlight = slowEnv.app.request('/api/providers/pi/dry-run', postJson({ model: 'openai/gpt-5' }));
+    await new Promise((r) => setTimeout(r, 20));
+    const delActive = await slowEnv.app.request('/api/providers/pi/dry-run', delReq());
+    expect(delActive.status).toBe(200);
+    expect(await delActive.json()).toEqual({ ok: true, cancelled: true });
+    const cancelledRes = await inFlight;
+    releaseSlow?.();
+    expect(cancelledRes.status).toBe(200);
+    expect((await cancelledRes.json()).outcome).toBe('cancelled');
+
+    // Localized Traditional Chinese error when non-open provider or missing model requested in zh-TW.
     const zhRes = await app.request('/api/providers/claude/dry-run', postJson({}, 'zh-TW'));
     expect(zhRes.status).toBe(400);
     expect((await zhRes.json()).error).toContain('開源 coding agent');
 
-    // Direct i18n check for both languages.
-    expect(withLang('zh-TW', () => openDryRunGate({ isOpen: false, implemented: true, busy: false }))).toBe('not-open');
+    const zhNoModel = await withLang('zh-TW', () => slowEnv.openDryRun.run('pi'));
+    expect(zhNoModel.outcome).toBe('missing-model');
+    expect(zhNoModel.error).toContain('尚未選擇要測試的模型');
   });
 });
