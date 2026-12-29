@@ -37,8 +37,8 @@ export interface SmokeOptions {
   entry: string;
   /** Node options before the fake parent port (`--import tsx` for the sources). */
   execArgv?: string[];
-  /** The built web app. */
-  webDir: string;
+  /** The built web app (optional for bundled `server.mjs`, which resolves its sibling `web/` folder automatically). */
+  webDir?: string;
   /** Extra environment (over the defaults below). */
   env?: NodeJS.ProcessEnv;
   /** The folder of the fake CLIs (e2e/support/fake-cli.ts): a team of them answers a question. */
@@ -58,18 +58,25 @@ export async function smoke(o: SmokeOptions): Promise<string[]> {
   // The developer's own Harness Relay settings (a team size, a data folder) are not the check's.
   const base = withoutOwnSettings(process.env);
   const fakes = o.fakeClis ? withFakeClis(base, o.fakeClis, root) : undefined;
+  const childEnv: NodeJS.ProcessEnv = {
+    ...(fakes?.env ?? base),
+    PORT: '0',
+    HOST: '127.0.0.1',
+    RELAY_DATA_DIR: data,
+    RELAY_KEYRING: 'off',
+    RELAY_ALLOWED_HOSTS: '',
+  };
+  if (o.webDir !== undefined) childEnv.RELAY_WEB_DIR = o.webDir;
+  if (o.env) {
+    for (const [k, v] of Object.entries(o.env)) {
+      if (v === undefined) delete childEnv[k];
+      else childEnv[k] = v;
+    }
+  }
   const child: ChildProcess = fork(o.entry, [], {
+    cwd: root,
     execArgv: [...(o.execArgv ?? []), '--import', pathToFileURL(join(DESKTOP, 'scripts/parent-port.mjs')).href],
-    env: {
-      ...(fakes?.env ?? base),
-      PORT: '0',
-      HOST: '127.0.0.1',
-      RELAY_DATA_DIR: data,
-      RELAY_KEYRING: 'off',
-      RELAY_WEB_DIR: o.webDir,
-      RELAY_ALLOWED_HOSTS: '',
-      ...o.env,
-    },
+    env: childEnv,
     stdio: ['ignore', 'pipe', 'pipe', 'ipc'],
   });
   child.stdout!.on('data', (b: Buffer) => (output += b.toString()));
@@ -158,7 +165,16 @@ function resolves(from: string, id: string): boolean {
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
   const server = join(DESKTOP, 'build/server');
   installFakeClis()
-    .then((fakeClis) => smoke({ entry: join(server, 'server.mjs'), webDir: join(server, 'web'), fakeClis }))
+    .then(async (fakeClis) => {
+      const passed = await smoke({ entry: join(server, 'server.mjs'), webDir: join(server, 'web'), fakeClis });
+      // Also verify bundled self-discovery from a clean temp cwd (no dist/web) when RELAY_WEB_DIR
+      // is unset or points at a missing path (e.g. Windows/WSLENV drop or case collision).
+      await smoke({ entry: join(server, 'server.mjs') });
+      passed.push('serves the bundled web app even when RELAY_WEB_DIR is unset');
+      await smoke({ entry: join(server, 'server.mjs'), env: { RELAY_WEB_DIR: join(server, 'missing-web') } });
+      passed.push('recovers the bundled web app when RELAY_WEB_DIR points to a missing folder');
+      return passed;
+    })
     .then(
       (passed) => {
         for (const p of passed) console.log(`✓ ${p}`);

@@ -205,7 +205,7 @@ export async function windowsEnv(env: NodeJS.ProcessEnv, timeoutMs = 15_000): Pr
 
 /** Electron's own variables: an Electron app the agents start (VS Code's `code`) would misbehave. */
 function isElectronVar(k: string): boolean {
-  return k.startsWith('ELECTRON_');
+  return k.toUpperCase().startsWith('ELECTRON_');
 }
 
 /** Subfolder created under the user's home directory as the default working directory for fresh desktop installs. */
@@ -361,20 +361,37 @@ export const DESKTOP_KEYRING_SERVICE = 'harness-relay-desktop';
 export function serverEnv(o: ServerEnvOptions): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = {};
   for (const [k, v] of Object.entries(o.base)) if (v !== undefined && !isElectronVar(k)) env[k] = v;
-  const hosts = [...(o.base.RELAY_ALLOWED_HOSTS ?? '').split(','), ...o.allowedHosts].map((h) => h.trim().toLowerCase()).filter(Boolean);
-  const ownData = !o.base.RELAY_DATA_DIR?.trim();
-  env.RELAY_DATA_DIR = o.base.RELAY_DATA_DIR?.trim() || o.dataDir;
-  if (ownData && !o.base.RELAY_KEYRING_SERVICE?.trim()) env.RELAY_KEYRING_SERVICE = DESKTOP_KEYRING_SERVICE;
-  if (ownData) delete env.RELAY_SECRETS_KEY_FILE;
+  const deleteCI = (name: string) => {
+    const lower = name.toLowerCase();
+    for (const k of Object.keys(env)) if (k.toLowerCase() === lower) delete env[k];
+  };
+  const baseAllowedHosts = envVar(o.base, 'RELAY_ALLOWED_HOSTS') ?? '';
+  const hosts = [...baseAllowedHosts.split(','), ...o.allowedHosts].map((h) => h.trim().toLowerCase()).filter(Boolean);
+  const baseDataDir = envVar(o.base, 'RELAY_DATA_DIR')?.trim();
+  const ownData = !baseDataDir;
+  deleteCI('RELAY_DATA_DIR');
+  env.RELAY_DATA_DIR = baseDataDir || o.dataDir;
+  const baseKeyring = envVar(o.base, 'RELAY_KEYRING_SERVICE')?.trim();
+  deleteCI('RELAY_KEYRING_SERVICE');
+  if (ownData && !baseKeyring) {
+    env.RELAY_KEYRING_SERVICE = DESKTOP_KEYRING_SERVICE;
+  } else if (baseKeyring) {
+    env.RELAY_KEYRING_SERVICE = baseKeyring;
+  }
+  if (ownData) deleteCI('RELAY_SECRETS_KEY_FILE');
   const envDefaultCwd = envVar(o.base, 'RELAY_DEFAULT_CWD')?.trim();
-  for (const k of Object.keys(env)) if (k.toLowerCase() === 'relay_default_cwd') delete env[k];
+  deleteCI('RELAY_DEFAULT_CWD');
   env.RELAY_DEFAULT_CWD = envDefaultCwd || o.defaultCwd?.trim() || o.home;
+  deleteCI('RELAY_WEB_DIR');
   env.RELAY_WEB_DIR = o.webDir;
+  deleteCI('RELAY_APP_BROWSER_DIR');
   env.RELAY_APP_BROWSER_DIR = o.browserDir;
+  deleteCI('PORT');
   env.PORT = String(o.port);
+  deleteCI('HOST');
   env.HOST = '127.0.0.1';
+  deleteCI('RELAY_ALLOWED_HOSTS');
   if (hosts.length) env.RELAY_ALLOWED_HOSTS = [...new Set(hosts)].join(',');
-  else delete env.RELAY_ALLOWED_HOSTS;
   return env;
 }
 

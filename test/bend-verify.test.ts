@@ -14713,4 +14713,114 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
       }
     }
   });
+
+  it('cross-checks Bend web_app_dir_choice and wsl_server_copy_action against real TS code', async () => {
+    const inst = await load('install_lifecycle');
+    const wsl = await load('wsl_setup');
+    const { resolveWebAppDir, webAppDirChoice } = await import('../src/server/web');
+    const { COPY_SCRIPT, wslServerCopyAction } = await import('../desktop/src/wsl');
+    const { spawnSync } = await import('node:child_process');
+    const { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } = await import('node:fs');
+    const { tmpdir } = await import('node:os');
+    const { join } = await import('node:path');
+
+    const bools = [false, true] as const;
+    const sourceTag = { env: 'WebSourceEnv', bundled: 'WebSourceBundled', cwd: 'WebSourceCwd' } as const;
+    for (const hasEnv of bools) {
+      for (const envHasIndex of bools) {
+        for (const bundledHasIndex of bools) {
+          const tsSource = webAppDirChoice({ hasEnv, envHasIndex, bundledHasIndex });
+          const bendSource = inst.web_app_dir_choice!(hasEnv, envHasIndex, bundledHasIndex) as { $: string };
+          expect(sourceTag[tsSource], `${hasEnv}/${envHasIndex}/${bundledHasIndex}`).toBe(bendSource.$);
+
+          for (const cwdHasIndex of bools) {
+            const dir = mkdtempSync(join(tmpdir(), 'relay-bend-web-'));
+            try {
+              const envDir = join(dir, 'env-web');
+              const bundledDir = join(dir, 'bundled-web');
+              const cwdDir = join(dir, 'cwd');
+              if (envHasIndex) {
+                mkdirSync(envDir, { recursive: true });
+                writeFileSync(join(envDir, 'index.html'), '<title>Env</title>');
+              }
+              if (bundledHasIndex) {
+                mkdirSync(bundledDir, { recursive: true });
+                writeFileSync(join(bundledDir, 'index.html'), '<title>Bundled</title>');
+              }
+              if (cwdHasIndex) {
+                mkdirSync(join(cwdDir, 'dist', 'web'), { recursive: true });
+                writeFileSync(join(cwdDir, 'dist', 'web', 'index.html'), '<title>Cwd</title>');
+              }
+              const resolved = resolveWebAppDir(hasEnv ? { RELAY_WEB_DIR: envDir } : {}, cwdDir, { bundledDir });
+              expect(sourceTag[resolved.source], `real:${hasEnv}/${envHasIndex}/${bundledHasIndex}/${cwdHasIndex}`).toBe(bendSource.$);
+              const tsFound = existsSync(join(resolved.dir, 'index.html'));
+              const bendFound = Boolean(inst.web_app_dir_found!(hasEnv, envHasIndex, bundledHasIndex, cwdHasIndex));
+              expect(tsFound, `found:${hasEnv}/${envHasIndex}/${bundledHasIndex}/${cwdHasIndex}`).toBe(bendFound);
+            } finally {
+              rmSync(dir, { recursive: true, force: true });
+            }
+          }
+        }
+      }
+    }
+
+    const copyTag = {
+      reuse: 'WslCopyReuse',
+      install: 'WslCopyInstall',
+      'fail-incomplete': 'WslCopyFailIncomplete',
+    } as const;
+    for (const hasComplete of bools) {
+      for (const hasServerMjs of bools) {
+        for (const hasWebIndex of bools) {
+          for (const srcValid of bools) {
+            const tsAction = wslServerCopyAction({ hasComplete, hasServerMjs, hasWebIndex, srcValid });
+            const bendAction = wsl.wsl_server_copy_action!(hasComplete, hasServerMjs, hasWebIndex, srcValid) as { $: string };
+            expect(copyTag[tsAction], `copy:${hasComplete}/${hasServerMjs}/${hasWebIndex}/${srcValid}`).toBe(bendAction.$);
+            expect(tsAction === 'reuse').toBe(Boolean(wsl.is_wsl_copy_reuse!(bendAction)));
+
+            if (process.platform !== 'win32') {
+              const dir = mkdtempSync(join(tmpdir(), 'relay-bend-wsl-copy-'));
+              try {
+                const src = join(dir, 'src');
+                const dest = join(dir, 'servers', 'k1');
+                mkdirSync(src, { recursive: true });
+                writeFileSync(join(src, 'server.mjs'), 'src-server');
+                if (srcValid) {
+                  mkdirSync(join(src, 'web'), { recursive: true });
+                  writeFileSync(join(src, 'web', 'index.html'), 'src-web');
+                }
+                if (hasComplete || hasServerMjs || hasWebIndex) {
+                  mkdirSync(dest, { recursive: true });
+                  if (hasComplete) writeFileSync(join(dest, '.complete'), '');
+                  if (hasServerMjs) writeFileSync(join(dest, 'server.mjs'), 'cached-server');
+                  if (hasWebIndex) {
+                    mkdirSync(join(dest, 'web'), { recursive: true });
+                    writeFileSync(join(dest, 'web', 'index.html'), 'cached-web');
+                  }
+                }
+                const run = spawnSync('/bin/sh', ['-c', COPY_SCRIPT], {
+                  env: { PATH: process.env.PATH, RELAY_SERVER_SRC: src, RELAY_SERVER_DEST: dest },
+                  encoding: 'utf8',
+                });
+                if (bendAction.$ === 'WslCopyReuse') {
+                  expect(run.status).toBe(0);
+                  expect(readFileSync(join(dest, 'server.mjs'), 'utf8')).toBe('cached-server');
+                  expect(readFileSync(join(dest, 'web', 'index.html'), 'utf8')).toBe('cached-web');
+                } else if (bendAction.$ === 'WslCopyInstall') {
+                  expect(run.status).toBe(0);
+                  expect(readFileSync(join(dest, 'server.mjs'), 'utf8')).toBe('src-server');
+                  expect(readFileSync(join(dest, 'web', 'index.html'), 'utf8')).toBe('src-web');
+                  expect(existsSync(join(dest, '.complete'))).toBe(true);
+                } else {
+                  expect(run.status).not.toBe(0);
+                }
+              } finally {
+                rmSync(dir, { recursive: true, force: true });
+              }
+            }
+          }
+        }
+      }
+    }
+  });
 });

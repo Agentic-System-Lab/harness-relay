@@ -325,10 +325,18 @@ function wslLocation(env: NodeJS.ProcessEnv, distro = WSL_DISTRO): string {
   return join(env.LOCALAPPDATA ?? join(homedir(), 'AppData', 'Local'), 'Harness Relay', distro === WSL_DISTRO ? 'wsl' : distro);
 }
 
-/** The key of this build's server (`serverKey`): its version and its server.mjs. */
+/** The key of this build's server (`serverKey`): its version, its `server.mjs`, and its `web/index.html`. */
 function thisServerKey(): string {
-  const file = statSync(join(serverDir(), 'server.mjs'));
-  return serverKey(__RELAY_VERSION__, { size: file.size, mtimeMs: file.mtimeMs });
+  const dir = serverDir();
+  const file = statSync(join(dir, 'server.mjs'));
+  let webIndex: { size: number; mtimeMs: number } | undefined;
+  try {
+    const st = statSync(join(dir, 'web', 'index.html'));
+    webIndex = { size: st.size, mtimeMs: st.mtimeMs };
+  } catch {
+    /* COPY_SCRIPT fails closed if web/index.html is missing */
+  }
+  return serverKey(__RELAY_VERSION__, { size: file.size, mtimeMs: file.mtimeMs }, webIndex);
 }
 
 /**

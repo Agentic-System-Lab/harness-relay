@@ -55,7 +55,7 @@ export const TURN_CLIS: readonly Provider[] = ['claude', 'codex', 'grok'];
  */
 export function withoutOwnSettings(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   const out: NodeJS.ProcessEnv = {};
-  for (const [k, v] of Object.entries(env)) if (!/^(RELAY_|E2E_)/.test(k)) out[k] = v;
+  for (const [k, v] of Object.entries(env)) if (!/^(RELAY_|E2E_)/i.test(k)) out[k] = v;
   return out;
 }
 
