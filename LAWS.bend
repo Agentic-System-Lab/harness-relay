@@ -10298,6 +10298,133 @@ law first_run_steps_hidden_after_tour_base:
 law first_run_steps_shown_on_fresh_visit:
   {Feat.first_run_steps_shown(False{}, False{}) == True{} : Bool}
 
+law https_restore_requires_https:
+  for lp: Bool
+  for ha: Bool
+  for om: Bool
+  for sf: Bool
+  for ck: Bool
+  for rl: Bool
+  {Sec.https_session_restore_allowed(False{}, lp, ha, om, sf, ck, rl) == False{} : Bool}
+
+law https_restore_refuses_loopback:
+  for https: Bool
+  for ha: Bool
+  for om: Bool
+  for sf: Bool
+  for ck: Bool
+  for rl: Bool
+  {Sec.https_session_restore_allowed(https, True{}, ha, om, sf, ck, rl) == False{} : Bool}
+
+law https_restore_requires_allowed_host:
+  for https: Bool
+  for lp: Bool
+  for om: Bool
+  for sf: Bool
+  for ck: Bool
+  for rl: Bool
+  {Sec.https_session_restore_allowed(https, lp, False{}, om, sf, ck, rl) == False{} : Bool}
+
+law https_restore_requires_exact_origin:
+  for https: Bool
+  for lp: Bool
+  for ha: Bool
+  for sf: Bool
+  for ck: Bool
+  for rl: Bool
+  {Sec.https_session_restore_allowed(https, lp, ha, False{}, sf, ck, rl) == False{} : Bool}
+
+law https_restore_requires_same_origin_fetch_site:
+  for https: Bool
+  for lp: Bool
+  for ha: Bool
+  for om: Bool
+  for ck: Bool
+  for rl: Bool
+  {Sec.https_session_restore_allowed(https, lp, ha, om, False{}, ck, rl) == False{} : Bool}
+
+law https_restore_requires_valid_host_cookie:
+  for https: Bool
+  for lp: Bool
+  for ha: Bool
+  for om: Bool
+  for sf: Bool
+  for rl: Bool
+  {Sec.https_session_restore_allowed(https, lp, ha, om, sf, False{}, rl) == False{} : Bool}
+
+law https_restore_enforces_rate_limit:
+  for https: Bool
+  for lp: Bool
+  for ha: Bool
+  for om: Bool
+  for sf: Bool
+  for ck: Bool
+  {Sec.https_session_restore_allowed(https, lp, ha, om, sf, ck, False{}) == False{} : Bool}
+
+law https_restore_allows_when_all_guards_hold:
+  {Sec.https_session_restore_allowed(True{}, False{}, True{}, True{}, True{}, True{}, True{}) == True{} : Bool}
+
+law ts_persistent_plan_unknown_when_unreadable:
+  for pers: Bool
+  for free: Bool
+  {Sec.tailscale_persistent_plan(False{}, pers, free) == Sec.TsPlanUnknown{} : Sec.TsPersistentPlan}
+
+law ts_persistent_plan_shared_when_persistent:
+  for free: Bool
+  {Sec.tailscale_persistent_plan(True{}, True{}, free) == Sec.TsPlanShared{} : Sec.TsPersistentPlan}
+
+law ts_persistent_plan_upgrades_non_persistent_when_port_free:
+  {Sec.tailscale_persistent_plan(True{}, False{}, True{}) == Sec.TsPlanShare{} : Sec.TsPersistentPlan}
+
+law ts_persistent_plan_reports_ports_taken_when_none_free:
+  {Sec.tailscale_persistent_plan(True{}, False{}, False{}) == Sec.TsPlanPortsTaken{} : Sec.TsPersistentPlan}
+
+law ts_setup_requires_installed:
+  for run: Bool
+  for pers: Bool
+  for ha: Bool
+  {Sec.tailscale_setup_ready(False{}, run, pers, ha) == False{} : Bool}
+
+law ts_setup_requires_running:
+  for inst: Bool
+  for pers: Bool
+  for ha: Bool
+  {Sec.tailscale_setup_ready(inst, False{}, pers, ha) == False{} : Bool}
+
+law ts_setup_requires_persistent_serve:
+  for inst: Bool
+  for run: Bool
+  for ha: Bool
+  {Sec.tailscale_setup_ready(inst, run, False{}, ha) == False{} : Bool}
+
+law ts_setup_requires_allowed_host:
+  for inst: Bool
+  for run: Bool
+  for pers: Bool
+  {Sec.tailscale_setup_ready(inst, run, pers, False{}) == False{} : Bool}
+
+law ts_setup_ready_when_both_steps_complete:
+  {Sec.tailscale_setup_ready(True{}, True{}, True{}, True{}) == True{} : Bool}
+
+# --- Cloud AI Member Company-Prefix Naming ---------------------------------
+
+# Every cloud AI member display label carries its backing company prefix.
+law cloud_provider_label_has_company_prefix:
+  {Feat.provider_has_company_prefix(Feat.ProviderCloud{}) == True{} : Bool}
+
+# Open-source members never carry a cloud company prefix.
+law open_provider_label_no_company_prefix:
+  {Feat.provider_has_company_prefix(Feat.ProviderOpen{}) == False{} : Bool}
+
+# Custom ACP harnesses never carry a cloud company prefix.
+law custom_acp_label_no_company_prefix:
+  {Feat.provider_has_company_prefix(Feat.ProviderCustomAcp{}) == False{} : Bool}
+
+# Default chat @mention short handles never carry a cloud company prefix.
+law short_handle_never_has_company_prefix:
+  for kind: Feat.ProviderKind
+  {Feat.short_handle_has_company_prefix(kind) == False{} : Bool}
+
 # --- Full-phase restart auto-resume (`src/shared/durable.ts`) ---
 
 law durable_phase_planning_resumes_below_limit:

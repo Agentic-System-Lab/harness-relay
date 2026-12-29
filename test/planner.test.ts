@@ -318,7 +318,7 @@ describe('lead agent reply', () => {
     expect(prompt).toContain('How do I bake bread?');
     // Each model with the efforts it takes (its own list, else the CLI's), and the defaults.
     expect(prompt).toContain(
-      '- claude (Claude Code)\n  Models: opus (efforts low/medium/high; guide: Claude > Opus), haiku (efforts low; guide: Claude > Haiku)\n  Default model opus',
+      '- claude (Anthropic Claude Code)\n  Models: opus (efforts low/medium/high; guide: Claude > Opus), haiku (efforts low; guide: Claude > Haiku)\n  Default model opus',
     );
     expect(prompt).not.toContain('- grok');
     const catalog = /<templates>\n(.*?)\n<\/templates>/s.exec(prompt)![1]!;
@@ -349,7 +349,7 @@ describe('lead agent reply', () => {
       expect(prompt).toContain(`${guide('claude')}\n${modelNote('claude-opus')}\n${modelNote('claude-haiku')}\n${guide('gpt')}\n`);
       expect(prompt).toContain('Models: opus (efforts low/medium/high; guide: Claude > Opus), haiku (efforts low; guide: Claude > Haiku)');
       expect(prompt).toContain('a specific model note ("Family > Model") overrides or narrows its family guide wherever they differ');
-      expect(prompt).toContain('- codex (Codex)\n  Its own models (not listed): guide: GPT');
+      expect(prompt).toContain('- codex (OpenAI Codex)\n  Its own models (not listed): guide: GPT');
       expect(prompt).toContain(' Write it for its model as the guides below say.');
       expect(prompt).not.toContain('Claude > Fable');
       for (const f of ['gemini', 'grok', 'muse', 'composer', 'open'] as const) expect(prompt).not.toContain(ROLE_GUIDES[f].about);
@@ -731,8 +731,8 @@ describe('a question in a conversation', () => {
     ]);
     expect(history.split('\n\n')).toEqual([
       '[User]: Look at this\n(Attached files: log.txt)',
-      '[@Alice (Claude Code)]: Found it.',
-      `[@Bob (Codex)]: ${'x'.repeat(1499)}…`,
+      '[@Alice (Anthropic Claude Code)]: Found it.',
+      `[@Bob (OpenAI Codex)]: ${'x'.repeat(1499)}…`,
       '[Harness Relay (team checks)]: Fix the checks',
       '[Harness Relay (a background job ended)]: @Bob The background job "train" ended: succeeded.',
     ]);
@@ -812,8 +812,8 @@ describe("changing a team at the user's request", () => {
       ],
     });
     // What it may use and must leave alone, and the templates it may be pointed at.
-    expect(prompt).toContain('- codex (Codex)');
-    expect(prompt).not.toContain('- grok (Grok)');
+    expect(prompt).toContain('- codex (OpenAI Codex)');
+    expect(prompt).not.toContain('- grok (xAI Grok)');
     expect(prompt).toContain('The file permission "edit" and the working directory /work are the user\'s to set');
     expect(prompt).toContain('"id": "builtin-general"');
     // Roles it does not change are left out, so it cannot reword them by accident.
@@ -1492,7 +1492,7 @@ describe("what the lead knows of each coding agent's tools and models", () => {
     expect(prompt).toContain('  (It did not answer every question, so these lists may be incomplete.)');
     expect(prompt).toContain('  New members get from the tool library: mcp:browser, skill:pdf, memory');
     expect(prompt).toContain(
-      '- codex (Codex)\n  Its own models (not listed): guide: GPT\n  Its own tools, skills and MCP servers: unknown (it did not answer in time)\n  New members get from the tool library: skill:pdf, memory, memory:codex',
+      '- codex (OpenAI Codex)\n  Its own models (not listed): guide: GPT\n  Its own tools, skills and MCP servers: unknown (it did not answer in time)\n  New members get from the tool library: skill:pdf, memory, memory:codex',
     );
     expect(prompt).toContain('- mcp:db: no member gets it unless the user gives it');
     expect(prompt).toContain('- memory:codex (Codex: run tests): only for codex members');

@@ -188,7 +188,9 @@ async function setMcpAccess(page: Page, relay: RelayServer, server: string, on: 
   await entry.getByRole('button', { name: 'Edit' }).click();
   const form = library.locator('.mcp-form');
   await form.locator('summary', { hasText: 'Given by default to' }).click();
-  const button = form.getByRole('group', { name: 'Given by default to' }).getByRole('button', { name: 'Claude Code', exact: true });
+  const button = form
+    .getByRole('group', { name: 'Given by default to' })
+    .getByRole('button', { name: 'Anthropic Claude Code', exact: true });
   await expect(button).toHaveAttribute('aria-pressed', String(!on));
   await button.click();
   await form.getByRole('button', { name: 'Save', exact: true }).click();

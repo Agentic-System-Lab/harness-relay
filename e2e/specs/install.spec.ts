@@ -41,7 +41,7 @@ test.describe('installing a CLI from Settings', () => {
     // The pill says it once: no "not found" line, nor a link to its website, beside Install.
     await expect(card).not.toContainText('copilot not found');
     await expect(card.getByRole('link', { name: /from its website/ })).toHaveCount(0);
-    const install = card.getByRole('button', { name: 'Install Copilot' });
+    const install = card.getByRole('button', { name: 'Install GitHub Copilot' });
     await expect(install).toBeVisible();
     // Where it goes, but not the command it runs, which shows in its output once it starts.
     const offer = card.locator('.cli-install');
@@ -52,7 +52,7 @@ test.describe('installing a CLI from Settings', () => {
     npm.set('hold');
     await install.click();
     const running = card.locator('.cli-install.running');
-    await expect(running).toContainText('Installing Copilot…');
+    await expect(running).toContainText('Installing GitHub Copilot…');
     await expect(running.locator('.cli-install-log')).toContainText(`$ npm install -g --prefix ${dir} ${COPILOT}`);
     await expect(running.locator('.cli-install-log')).toContainText('npm http fetch GET 200 https://registry.npmjs.org/@github/copilot');
     await expect(running.getByRole('button', { name: 'Cancel install' })).toBeVisible();
@@ -99,7 +99,7 @@ test.describe('installing a CLI from Settings', () => {
     acceptNextDialog(page);
     await ours.getByRole('button', { name: 'Remove' }).click();
     await expect(install).toBeVisible();
-    await expect(card).toContainText('Removed Copilot');
+    await expect(card).toContainText('Removed GitHub Copilot');
     await expect(card.locator('.provider-head .pill')).toHaveText('Not installed');
     expect(existsSync(dir)).toBe(false);
   });
@@ -261,7 +261,7 @@ test.describe('installing a CLI from Settings', () => {
     const card = page.locator('#settings-grok');
     await expect(card.locator('.provider-head .pill')).toHaveText('Not installed');
     // Not clicked: the script is the maker's, on the network.
-    await expect(card.getByRole('button', { name: 'Install Grok' })).toBeVisible();
+    await expect(card.getByRole('button', { name: 'Install xAI Grok' })).toBeVisible();
     await expect(card.locator('.cli-install')).toContainText('The installer gets that folder as its home');
     // What it would run, the maker's script for this system, is not shown on the card.
     const command =

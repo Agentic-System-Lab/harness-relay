@@ -4168,7 +4168,7 @@ export const en: Messages = {
       confirm: 'Add',
       launch: 'Open from the Home Screen',
       launchHint:
-        'Tap the Harness Relay icon with three colored dots on your Home Screen. If it asks you to sign in, get a fresh code from your computer.',
+        'Tap the Harness Relay icon with three colored dots on your Home Screen to continue right away (on Safari for iOS / iPadOS 17.2+, your sign-in carries over automatically without needing a new code).',
       notify:
         'On iOS / iPadOS 16.4 or later, open Harness Relay from its Home Screen icon for Lock Screen notifications. In Settings → Notifications, turn on Show notifications, tap Allow, then Send a test notification.',
     },
@@ -4203,9 +4203,64 @@ export const en: Messages = {
       'Scan the download code, or open the download page on this computer. Install Tailscale on both devices, sign in to the same Tailscale account, and allow the VPN connection.',
     download: 'Open the official Tailscale download page',
     ready: 'Once your other device is connected to Tailscale, use the button below to create a one-time sign-in code.',
+    readyAfterSteps:
+      'Both computer steps are done! Once your other device is connected to the same Tailscale account, click below for a one-time sign-in QR code.',
+    finishStepsFirst: 'Complete Steps 1 and 2 above first, then click below to generate a phone sign-in QR code.',
     scan: 'Scan to sign in to Harness Relay',
     local:
-      'For a sign-in QR code, choose Share with your phone (Tailscale)… in the desktop app, or, with npm start, enable Tailscale Serve and add the shared hostname to RELAY_ALLOWED_HOSTS. You can also enter the code below on the other device’s sign-in page.',
+      'For a sign-in QR code, finish Steps 1 and 2 above and click “Set up Tailscale on this computer”. You can also enter the code below on the other device’s sign-in page.',
+    computerSetup: {
+      heading: 'Computer Tailscale setup (complete these two steps first)',
+      intro:
+        'Complete both steps on this computer first so Tailscale sharing stays active after restarting your computer, then create a sign-in QR code.',
+      step1Title: 'Install and sign in to Tailscale',
+      step1Installed: 'Done',
+      step1NotRunning: 'Not connected',
+      step1Missing: 'Not installed',
+      step1Checking: 'Checking…',
+      step1DoneHint: (dnsName: string) =>
+        `This computer is connected to Tailscale (${dnsName}). Install Tailscale and sign in to the same account on your phone or tablet too.`,
+      step1NotRunningHint: 'Tailscale was found, but it is not connected yet. Open Tailscale and sign in, then click Check again.',
+      step1MissingHint: 'Install Tailscale on this computer and sign in first (on a Mac, the Tailscale app is enough).',
+      downloadComputer: 'Download & install Tailscale',
+      recheck: 'Check again',
+      step2Title: 'Set up Tailscale on this computer (persists after restart)',
+      step2Ready: 'Configured',
+      step2Temp: 'Temporary only',
+      step2Pending: 'Not set up',
+      step2Hint:
+        'Click below to configure persistent Tailscale background sharing and save this computer’s address so phone access keeps working after a computer restart.',
+      step2TempHint:
+        'Sharing is currently temporary and will stop after a computer restart. Click below to switch it to persistent background sharing.',
+      step2ReadyDesktopAuto: (url: string) =>
+        `Persistent background sharing (${url}) and Open at login are enabled, so this setup stays ready after restarting your computer.`,
+      step2ReadyDesktopManual: (url: string) =>
+        `Persistent background sharing (${url}) and this computer’s address are saved so sharing returns after a restart. Enable Open at login in the desktop menu to start Harness Relay automatically at login.`,
+      step2ReadySource: (url: string) =>
+        `Persistent background sharing (${url}) and this computer’s address are saved, so it keeps working after restarting your computer and Harness Relay.`,
+      setupButton: 'Set up Tailscale on this computer',
+      recheckSetupButton: 'Re-check setup',
+      settingUp: 'Setting up Tailscale…',
+      outcomeReady:
+        'Tailscale is set up and verified to persist after restarting your computer. You can now generate a QR code for your phone.',
+      loginItemApprovalHint:
+        'To also start the desktop app automatically after a restart, allow Harness Relay in macOS System Settings → General → Login Items & Extensions.',
+      outcomeMissing: 'Tailscale was not found yet. Finish Step 1 (download, install, and sign in to Tailscale), then click Set up again.',
+      outcomeNotRunning: 'Tailscale is not connected yet. Open Tailscale on this computer, sign in, and click Set up Tailscale again.',
+      outcomeNeedsApproval:
+        'Serve and HTTPS need to be enabled for your tailnet first. Open Tailscale’s approval page, allow it there, and click Set up Tailscale again.',
+      openApprovalPage: 'Open Tailscale approval page',
+      outcomeAccessDenied:
+        'On Linux, Tailscale needs permission for this user to change settings. Run this command once in a terminal, then click Set up Tailscale again:',
+      operatorCommand: 'sudo tailscale set --operator=$USER',
+      outcomePortsTaken:
+        'HTTPS ports 443, 8443, and 10000 on this computer already share other services. Free one with tailscale serve --https=<port> off or share on another port.',
+      outcomeStatusUnknown:
+        'Could not read this computer’s current Tailscale Serve configuration, so nothing was changed. Check that Tailscale is running and try again.',
+      outcomeNotPersistent:
+        'Could not confirm persistent background sharing yet, so it might not survive a restart. Click Set up Tailscale again to retry.',
+      outcomeFailed: (detail: string) => `Setup failed: ${detail}`,
+    },
     title: 'Signed-in browsers',
     hint: 'The browsers that can drive Harness Relay, the latest used first. Sign out the ones you no longer use.',
     current: 'this browser',
@@ -4351,7 +4406,7 @@ export const en: Messages = {
     },
     page: {
       tagline:
-        'A local task assistant in which the real Claude Code, Codex, Grok, Antigravity, Copilot and Muse Code CLIs and open-source coding agents work together',
+        'A local task assistant in which the real Anthropic Claude Code, OpenAI Codex, xAI Grok, Google Antigravity, GitHub Copilot and Meta Muse Code CLIs and open-source coding agents work together',
       note: (date) => `Shared ${date}`,
       sharedOn: (date) => `Shared on ${date}`,
       copy: 'This is a shared copy',
@@ -7033,7 +7088,8 @@ export const en: Messages = {
       keyUnreadable:
         'Could not be read from the credential store (it may be locked, or the key it was encrypted with is gone); enter it again to replace it.',
       endpoints: 'Custom endpoints',
-      endpointAccess: 'Works with the five open-source members above, plus Claude Code, Codex, Grok and GitHub Copilot.',
+      endpointAccess:
+        'Works with the five open-source members above, plus Anthropic Claude Code, OpenAI Codex, xAI Grok and GitHub Copilot.',
       endpointsHint: 'Add an OpenAI-compatible server and choose which models appear in your members’ model menus.',
       loadModels: 'Load models',
       confirmUnverifiedModels: 'Save these model IDs without verification?',
@@ -7063,12 +7119,12 @@ export const en: Messages = {
       deleted: 'Deleted',
       deletedEndpoints: 'Deleted endpoints',
       deletedEndpointsHint:
-        "Claude Code, Codex, Grok and GitHub Copilot members still on a model of one of these (its id/…) fail their turn instead of reaching the CLI's own service. If a model of a CLI's own starts with the same name (a qwen/… of your Codex config, say), forget the endpoint to use that model again.",
+        "Anthropic Claude Code, OpenAI Codex, xAI Grok and GitHub Copilot members still on a model of one of these (its id/…) fail their turn instead of reaching the CLI's own service. If a model of a CLI's own starts with the same name (a qwen/… of your Codex config, say), forget the endpoint to use that model again.",
       forgetDeleted: 'Forget',
       forgotten: (id) => `Forgot "${id}"`,
       limitsTitle: 'Context windows and output limits',
       limitsHint:
-        "How many tokens each model can hold at once (its context window, the answer's included), and the most one answer may have. Save reads the context window from the server where it reports one (vLLM and llama.cpp do); a number you type wins. OpenCode, Goose, Pi, OpenHands, Claude Code, Codex, Grok and GitHub Copilot apply it, and the RLM sub-model's questions stay within it; Cline cannot compact over ACP and does not use it.",
+        "How many tokens each model can hold at once (its context window, the answer's included), and the most one answer may have. Save reads the context window from the server where it reports one (vLLM and llama.cpp do); a number you type wins. OpenCode, Goose, Pi, OpenHands, Anthropic Claude Code, OpenAI Codex, xAI Grok and GitHub Copilot apply it, and the RLM sub-model's questions stay within it; Cline cannot compact over ACP and does not use it.",
       contextWindow: 'Context window (tokens)',
       outputLimit: 'Output limit (tokens)',
       fromServer: (n) => `${n} (from the server)`,
@@ -7091,7 +7147,7 @@ export const en: Messages = {
       ollama: {
         title: 'Ollama (local)',
         access:
-          'Install Ollama in one click and connect local models for open-source members, Claude Code, Codex, Grok and GitHub Copilot.',
+          'Install Ollama in one click and connect local models for open-source members, Anthropic Claude Code, OpenAI Codex, xAI Grok and GitHub Copilot.',
         hint: 'Connect multiple local models one by one. Harness Relay checks available memory before connecting and warms up each model before adding it; only one model preparation runs at a time.',
         notInstalled: 'Ollama is not installed',
         managedRunning: (version) => `Ollama${version ? ` v${version}` : ''} (managed by Harness Relay) · Running`,
@@ -7145,23 +7201,23 @@ export const en: Messages = {
     },
     ownEndpoint: {
       claude:
-        'Claude Code can also run on your own endpoint (Model connections): give a member one of its models, such as homelab/gemma4:e4b, or pick one under Default model and reasoning effort below to make it the default for members without a model of their own. The server must also serve the Anthropic Messages API (/v1/messages); Claude Code then needs no sign-in, and yours is not sent there.',
+        'Anthropic Claude Code can also run on your own endpoint (Model connections): give a member one of its models, such as homelab/gemma4:e4b, or pick one under Default model and reasoning effort below to make it the default for members without a model of their own. The server must also serve the Anthropic Messages API (/v1/messages); Anthropic Claude Code then needs no sign-in, and yours is not sent there.',
       codex:
-        'Codex can also run on your own endpoint (Model connections): give a member one of its models, such as homelab/gemma4:e4b, or pick one under Default model and reasoning effort below to make it the default for members without a model of their own. The server must also serve the Responses API (/v1/responses); Codex then needs no sign-in, and yours is not sent there. It sends only an effort every endpoint takes (none, low, medium, high), medium in place of another.',
-      grok: "Grok can also run on your own endpoint (Model connections): give a member one of its models, such as homelab/gemma4:e4b, or pick one under Default model and reasoning effort below to make it the default for members without a model of their own. The server must serve Chat Completions (/v1/chat/completions). Grok still needs its sign-in (or an API key) to start, but does not send it there; Harness Relay adds the endpoints' models to Grok's config.toml, hidden from Grok's own model picker. These models run without an effort.",
+        'OpenAI Codex can also run on your own endpoint (Model connections): give a member one of its models, such as homelab/gemma4:e4b, or pick one under Default model and reasoning effort below to make it the default for members without a model of their own. The server must also serve the Responses API (/v1/responses); OpenAI Codex then needs no sign-in, and yours is not sent there. It sends only an effort every endpoint takes (none, low, medium, high), medium in place of another.',
+      grok: "xAI Grok can also run on your own endpoint (Model connections): give a member one of its models, such as homelab/gemma4:e4b, or pick one under Default model and reasoning effort below to make it the default for members without a model of their own. The server must serve Chat Completions (/v1/chat/completions). xAI Grok still needs its sign-in (or an API key) to start, but does not send it there; Harness Relay adds the endpoints' models to Grok's config.toml, hidden from Grok's own model picker. These models run without an effort.",
       copilot:
-        "Copilot can also run on your own endpoint (Model connections): give a member one of its models, such as homelab/gemma4:e4b, or pick one under Default model and reasoning effort below to make it the default for members without a model of their own. The server must serve Chat Completions (/v1/chat/completions); Harness Relay points Copilot at it with Copilot's own BYOK variables (COPILOT_PROVIDER_*), so Copilot then needs no GitHub sign-in, and yours is not sent there. It sends only an effort every endpoint takes (low, medium, high).",
+        "GitHub Copilot can also run on your own endpoint (Model connections): give a member one of its models, such as homelab/gemma4:e4b, or pick one under Default model and reasoning effort below to make it the default for members without a model of their own. The server must serve Chat Completions (/v1/chat/completions); Harness Relay points GitHub Copilot at it with Copilot's own BYOK variables (COPILOT_PROVIDER_*), so GitHub Copilot then needs no GitHub sign-in, and yours is not sent there. It sends only an effort every endpoint takes (low, medium, high).",
     },
     apiKeyHelp: {
       claude:
-        'Once saved, Harness Relay passes ANTHROPIC_API_KEY when it starts Claude Code (API billing, which takes precedence over a subscription sign-in).',
-      codex: 'Runs codex login --with-api-key; Codex keeps the key itself (replacing the current ChatGPT sign-in).',
-      grok: 'Once saved, Harness Relay passes XAI_API_KEY when it starts Grok.',
+        'Once saved, Harness Relay passes ANTHROPIC_API_KEY when it starts Anthropic Claude Code (API billing, which takes precedence over a subscription sign-in).',
+      codex: 'Runs codex login --with-api-key; OpenAI Codex keeps the key itself (replacing the current ChatGPT sign-in).',
+      grok: 'Once saved, Harness Relay passes XAI_API_KEY when it starts xAI Grok.',
       antigravity:
-        'Once saved, Harness Relay passes GEMINI_API_KEY when it starts Antigravity, and adds modelProvider: "gemini" to that run\'s own settings, so it runs on the Gemini API (billed by usage) instead of your Google sign-in; your own settings file is not changed.',
+        'Once saved, Harness Relay passes GEMINI_API_KEY when it starts Google Antigravity, and adds modelProvider: "gemini" to that run\'s own settings, so it runs on the Gemini API (billed by usage) instead of your Google sign-in; your own settings file is not changed.',
       copilot:
-        'Once saved, Harness Relay passes COPILOT_GITHUB_TOKEN when it starts Copilot (ahead of the GitHub sign-in it keeps). Use a fine-grained personal access token with the "Copilot Requests" permission; Copilot does not take classic tokens (ghp_).',
-      muse: 'Once saved, Harness Relay passes META_API_KEY when it starts Muse Code, which then runs on that key (Meta API billing) instead of your Meta account sign-in.',
+        'Once saved, Harness Relay passes COPILOT_GITHUB_TOKEN when it starts GitHub Copilot (ahead of the GitHub sign-in it keeps). Use a fine-grained personal access token with the "Copilot Requests" permission; GitHub Copilot does not take classic tokens (ghp_).',
+      muse: 'Once saved, Harness Relay passes META_API_KEY when it starts Meta Muse Code, which then runs on that key (Meta API billing) instead of your Meta account sign-in.',
     },
     cliInstall: {
       install: (p) => `Install ${p}`,
@@ -7745,7 +7801,7 @@ export const en: Messages = {
     steps: [
       {
         title: 'Meet Harness Relay',
-        body: 'Claude Code, Codex, Copilot and other AI members team up in one chat to get your task done, all on your own computer.',
+        body: 'Anthropic Claude Code, OpenAI Codex, GitHub Copilot and other AI members team up in one chat to get your task done, all on your own computer.',
       },
       {
         title: 'Get a member ready',
@@ -7787,7 +7843,7 @@ export const en: Messages = {
       },
       {
         title: 'Connect other devices',
-        body: 'Hand out tasks and approve requests from any other device, while the members keep running on this computer.',
+        body: 'Complete the 2-step Tailscale setup on this computer so sharing survives restarts, scan the QR code on your phone, and add it to the Home Screen without re-entering a code.',
         action: 'Open on another device',
       },
       {

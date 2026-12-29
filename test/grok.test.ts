@@ -399,10 +399,10 @@ describe('grok subagents, background work and notes about its own run', () => {
     expect(events).toEqual([
       { type: 'text', text: 'Working' },
       { type: 'text_end' },
-      { type: 'notice', text: "Grok compacted the conversation's context to make room." },
-      { type: 'notice', text: "Grok's request to its model failed; retrying (attempt 1 of 3): stream reset" },
-      { type: 'notice', text: 'Grok retried and still failed: stream reset' },
-      { type: 'notice', text: 'Grok switched models from grok-4.7 to grok-4.7-fast.' },
+      { type: 'notice', text: "xAI Grok compacted the conversation's context to make room." },
+      { type: 'notice', text: "xAI Grok's request to its model failed; retrying (attempt 1 of 3): stream reset" },
+      { type: 'notice', text: 'xAI Grok retried and still failed: stream reset' },
+      { type: 'notice', text: 'xAI Grok switched models from grok-4.7 to grok-4.7-fast.' },
     ]);
   });
 

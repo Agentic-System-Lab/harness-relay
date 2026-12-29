@@ -290,7 +290,7 @@ test.describe('more than one account', () => {
       await expect(work.locator('.pill')).toHaveText('Not signed in');
 
       await keyBox(work).locator('summary').click();
-      await expect(keyBox(work)).toContainText('Runs codex login --with-api-key; Codex keeps the key itself');
+      await expect(keyBox(work)).toContainText('Runs codex login --with-api-key; OpenAI Codex keeps the key itself');
       // Harness Relay keeps no Codex key, so the box names no place it keeps one.
       await expect(keyBox(work)).not.toContainText('Keys are kept in');
       await keyBox(work).getByPlaceholder('sk-…').fill(key);

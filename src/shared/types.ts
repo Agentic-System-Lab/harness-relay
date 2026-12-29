@@ -173,13 +173,31 @@ export const GH_SIGNED_OUT = 'gh-signed-out';
 /** The oldest GitHub CLI that shares work with: `gh gist delete --yes` came in 2.66.0. */
 export const GH_MIN_VERSION = '2.66.0';
 
+/** The built-in proprietary / cloud AI members (each backed by a model company). */
+export type CloudProvider = Exclude<BuiltinProvider, OpenProvider>;
+export const CLOUD_PROVIDERS: readonly CloudProvider[] = ['claude', 'codex', 'grok', 'antigravity', 'copilot', 'muse'];
+
+export function isCloudProvider(p: Provider): p is CloudProvider {
+  return (CLOUD_PROVIDERS as readonly string[]).includes(p);
+}
+
+/** Backing company name prepended before each cloud AI member's name across the UI. */
+export const PROVIDER_COMPANY: Record<CloudProvider, string> = {
+  claude: 'Anthropic',
+  codex: 'OpenAI',
+  grok: 'xAI',
+  antigravity: 'Google',
+  copilot: 'GitHub',
+  muse: 'Meta',
+};
+
 export const PROVIDER_LABEL: Record<BuiltinProvider, string> = {
-  claude: 'Claude Code',
-  codex: 'Codex',
-  grok: 'Grok',
-  antigravity: 'Antigravity',
-  copilot: 'Copilot',
-  muse: 'Muse Code',
+  claude: 'Anthropic Claude Code',
+  codex: 'OpenAI Codex',
+  grok: 'xAI Grok',
+  antigravity: 'Google Antigravity',
+  copilot: 'GitHub Copilot',
+  muse: 'Meta Muse Code',
   opencode: 'OpenCode',
   goose: 'Goose',
   cline: 'Cline',
@@ -187,7 +205,22 @@ export const PROVIDER_LABEL: Record<BuiltinProvider, string> = {
   pi: 'Pi',
 };
 
-/** Display name for any provider: built-in CLI label, or the custom ACP harness's saved name (falling back to its slug). */
+/** Short chat @mention handle for a default or newly added member on each built-in CLI (never includes the company prefix). */
+export const PROVIDER_SHORT_NAME: Record<BuiltinProvider, string> = {
+  claude: 'Claude',
+  codex: 'Codex',
+  grok: 'Grok',
+  antigravity: 'Antigravity',
+  copilot: 'Copilot',
+  muse: 'Muse',
+  opencode: 'OpenCode',
+  goose: 'Goose',
+  cline: 'Cline',
+  openhands: 'OpenHands',
+  pi: 'Pi',
+};
+
+/** Display name for any provider: built-in CLI label (cloud AI members prefixed with their company name), or the custom ACP harness's saved name (falling back to its slug). */
 export function providerLabel(p: Provider, custom?: readonly { id: string; name: string }[] | readonly ProviderStatus[]): string {
   if (isBuiltinProvider(p)) return PROVIDER_LABEL[p];
   if (isCustomAcpProvider(p)) {
@@ -201,6 +234,20 @@ export function providerLabel(p: Provider, custom?: readonly { id: string; name:
     return slug;
   }
   return p;
+}
+
+/** Short @mention handle for a provider: built-in short name (without company prefix), or the first word of a custom ACP harness's label. */
+export function providerShortName(p: Provider, custom?: readonly { id: string; name: string }[] | readonly ProviderStatus[]): string {
+  if (isBuiltinProvider(p)) return PROVIDER_SHORT_NAME[p];
+  return providerLabel(p, custom).split(' ')[0]!;
+}
+
+/**
+ * Whether `providerLabel(p)` carries a cloud company prefix (`Anthropic `, `OpenAI `, etc.).
+ * Mirrors `provider_has_company_prefix` in `bend/features.bend`.
+ */
+export function providerHasCompanyPrefix(p: Provider): boolean {
+  return isCloudProvider(p) && PROVIDER_LABEL[p].startsWith(`${PROVIDER_COMPANY[p]} `);
 }
 
 /** UI languages. The server localizes its messages from the `X-Relay-Lang` request header. */
@@ -9466,6 +9513,51 @@ export interface UpdateStatus extends DesktopUpdate {
   current: string;
 }
 
+/** Tailscale status reported by the desktop app (or local probe) before host-allowlist readiness is merged. */
+export interface TailscaleDesktopStatus {
+  /** Whether the Tailscale CLI/app was found on this computer. */
+  installed: boolean;
+  /** Whether Tailscale is signed in and connected (`BackendState === 'Running'`). */
+  running: boolean;
+  /** This computer's MagicDNS hostname (e.g. `my-computer.tail1234.ts.net`), when known. */
+  dnsName?: string;
+  /** Active private HTTPS Serve URL for this server's port, when shared. */
+  servedUrl?: string;
+  /** True only when the Serve rule is background/persistent (`--bg`, survives computer restarts). */
+  persistent: boolean;
+  /** Desktop app only: whether Open at login is currently turned on. */
+  openAtLogin?: boolean;
+}
+
+/** Computer Tailscale setup state shown in Settings → Notifications → Open on another device (`GET /api/tailscale/status`). */
+export interface TailscaleSetupStatus extends TailscaleDesktopStatus {
+  /** Whether this server currently accepts requests for `dnsName`. */
+  hostAllowed: boolean;
+  /** True only when Step 1 (installed & signed in) and Step 2 (persistent `--bg` Serve + allowed host) are complete. */
+  ready: boolean;
+  /** Whether the server runs inside the desktop app. */
+  desktopApp: boolean;
+}
+
+/** Result of clicking "Set up Tailscale on this computer" (`POST /api/tailscale/setup`). */
+export type TailscaleSetupOutcome =
+  | {
+      kind: 'ready';
+      url: string;
+      dnsName: string;
+      persistent: true;
+      openAtLogin?: boolean;
+      needsLoginItemApproval?: boolean;
+    }
+  | { kind: 'missing' }
+  | { kind: 'not-running' }
+  | { kind: 'needs-approval'; link: string }
+  | { kind: 'access-denied'; output: string }
+  | { kind: 'ports-taken' }
+  | { kind: 'status-unknown' }
+  | { kind: 'not-persistent'; output?: string }
+  | { kind: 'failed'; output: string };
+
 /** What the desktop app tells the server it started. */
 export type DesktopToServer =
   | { type: 'shutdown' }
@@ -9480,7 +9572,11 @@ export type DesktopToServer =
   /** The folders the user chose in the dialog `pick-folder` asked for (by its id), as paths the server reads; none when cancelled. */
   | { type: 'picked-folder'; id: number; folders: string[] }
   /** The private Tailscale HTTPS address sharing the server's port (`phone-address`, by its id), or undefined when none. */
-  | { type: 'phone-address'; id: number; url?: string };
+  | { type: 'phone-address'; id: number; url?: string }
+  /** Live Tailscale installation/sharing status for `tailscale-status` (by its id). */
+  | { type: 'tailscale-status'; id: number; status?: TailscaleDesktopStatus }
+  /** Result of configuring persistent Tailscale sharing for `tailscale-setup` (by its id). */
+  | { type: 'tailscale-setup'; id: number; outcome: TailscaleSetupOutcome };
 
 /** What the server tells the desktop app that started it. */
 export type ServerToDesktop =
@@ -9518,7 +9614,11 @@ export type ServerToDesktop =
    * The server asks the desktop app for the private Tailscale HTTPS address sharing `port` (in WSL2,
    * Tailscale runs on Windows where the server cannot reach it): answered by `phone-address`, its id.
    */
-  | { type: 'phone-address'; id: number; port: number };
+  | { type: 'phone-address'; id: number; port: number }
+  /** The server asks the desktop app for live Tailscale status for `port`: answered by `tailscale-status`, its id. */
+  | { type: 'tailscale-status'; id: number; port: number }
+  /** The user clicked Set up Tailscale in Settings: asks the desktop app to configure persistent `--bg` Serve for `port`. */
+  | { type: 'tailscale-setup'; id: number; port: number };
 
 /** A hand-off block of a reply (`<secret>`, `<command>`, `<command-run>`, `<interactive>`), as `splitHandoffs()` reads it. */
 export type HandoffBlock =

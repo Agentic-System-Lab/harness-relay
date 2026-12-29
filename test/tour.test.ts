@@ -103,7 +103,7 @@ describe('guided tour', () => {
   it('welcomes a first visit (the home page offers the tour), then asks about the topics left', () => {
     expect(guideOnStart(parseGuide(null, null))).toBe('welcome');
     // One topic read: the others are left, none of them read before.
-    const one = parseGuide(null, guide({ seen: { welcome: 17 } }));
+    const one = parseGuide(null, guide({ seen: { welcome: 91 } }));
     expect(guideOnStart(one)).toBe('ask');
     expect(unread(one)).toEqual(ALL.slice(1));
     expect(unread(one).some((id) => changed(one, id))).toBe(false);
@@ -117,9 +117,10 @@ describe('guided tour', () => {
     // The version the last tour had, or a test's: nothing to read.
     expect(guideOnStart(parseGuide(String(TOUR_VERSION), null))).toBeNull();
     expect(guideOnStart(parseGuide('999', null))).toBeNull();
-    // An older one: the topics changed since, plus three that did not exist yet.
+    // An older one: the topics changed since, plus those that did not exist yet.
     const old = parseGuide('20', null);
     expect(unread(old)).toEqual([
+      'welcome',
       'agents',
       'apps',
       'chat',
@@ -138,6 +139,7 @@ describe('guided tour', () => {
     const last = parseGuide('47', null);
     // Getting a member ready now tells of the lead member's long-term memory and suggestions (53): changed too.
     expect(unread(last)).toEqual([
+      'welcome',
       'agents',
       'apps',
       'chat',
@@ -146,16 +148,26 @@ describe('guided tour', () => {
       'previews',
       'automations',
       'tasks',
+      'phone',
       'computer',
       'customize',
       'labs',
     ]);
-    expect(unread(last).filter((id) => changed(last, id))).toEqual(['agents', 'apps', 'chat', 'team', 'replies', 'automations']);
+    expect(unread(last).filter((id) => changed(last, id))).toEqual([
+      'welcome',
+      'agents',
+      'apps',
+      'chat',
+      'team',
+      'replies',
+      'automations',
+      'phone',
+    ]);
     // The tour before it had versions.
     expect(unread(parseGuide('1', null))).toEqual(ALL);
     // A topic read since counts, whatever the old version.
     // Getting a member ready read in 63, before it told of one-click local Ollama (71): asked about again, as changed.
-    const before = parseGuide('20', guide({ seen: { agents: 63, chat: 64 } }));
+    const before = parseGuide('20', guide({ seen: { welcome: 91, agents: 63, chat: 64 } }));
     expect(unread(before)[0]).toBe('agents');
     expect(changed(before, 'agents')).toBe(true);
     const agents = TOUR_STEPS.findIndex((s) => s.id === 'agents');
@@ -172,7 +184,7 @@ describe('guided tour', () => {
     expect(zhTW.tour.steps[agents]!.body).toContain('卡通頭像');
     expect(zhTW.tour.steps[agents]!.body).toContain('暫停');
     expect(changed(parseGuide('20', guide({ seen: { agents: 80 } })), 'agents')).toBe(true);
-    expect(unread(parseGuide('20', guide({ seen: { agents: 81, chat: 64 } })))).toEqual([
+    expect(unread(parseGuide('20', guide({ seen: { welcome: 91, agents: 81, chat: 64 } })))).toEqual([
       'apps',
       'team',
       'replies',
@@ -205,7 +217,7 @@ describe('guided tour', () => {
   });
 
   it('marks a topic read in an earlier revision as changed', () => {
-    const state = parseGuide(null, guide({ seen: { welcome: 17, agents: 20 } }));
+    const state = parseGuide(null, guide({ seen: { welcome: 91, agents: 20 } }));
     expect(unread(state)[0]).toBe('agents');
     expect(changed(state, 'agents')).toBe(true);
     expect(changed(state, 'chat')).toBe(false);
@@ -213,16 +225,17 @@ describe('guided tour', () => {
   });
 
   it('stops asking after "Not now" until a topic changes', () => {
-    expect(guideOnStart(parseGuide(null, guide({ seen: { welcome: 17 }, quiet: TOUR_VERSION })))).toBeNull();
+    expect(guideOnStart(parseGuide(null, guide({ seen: { welcome: 91 }, quiet: TOUR_VERSION })))).toBeNull();
     // Answered before the newest topic changed: asked about it.
     const newest = TOUR_STEPS.find((s) => s.revision === TOUR_VERSION)!;
-    expect(guideOnStart(parseGuide(null, guide({ seen: { welcome: 17 }, quiet: TOUR_VERSION - 1 })))).toBe('ask');
+    const older = TOUR_STEPS.find((s) => s.revision < TOUR_VERSION)!;
+    expect(guideOnStart(parseGuide(null, guide({ seen: { [older.id]: older.revision }, quiet: TOUR_VERSION - 1 })))).toBe('ask');
     const rest = guide({
-      seen: Object.fromEntries(TOUR_STEPS.filter((s) => s.id !== 'phone').map((s) => [s.id, s.revision])),
+      seen: Object.fromEntries(TOUR_STEPS.filter((s) => s.id !== older.id).map((s) => [s.id, s.revision])),
       quiet: TOUR_VERSION - 1,
     });
     // Only a topic older than the answer left: not asked.
-    expect(newest.id).not.toBe('phone');
+    expect(newest.id).not.toBe(older.id);
     expect(guideOnStart(parseGuide(null, rest))).toBeNull();
   });
 
@@ -244,7 +257,7 @@ describe('guided tour', () => {
       expect(pendingTour()).toBe('ask');
       quietTour();
       expect(pendingTour()).toBeNull();
-      expect(JSON.parse(values.get('relay:guide')!)).toEqual({ seen: { welcome: 17 }, quiet: TOUR_VERSION });
+      expect(JSON.parse(values.get('relay:guide')!)).toEqual({ seen: { welcome: 91 }, quiet: TOUR_VERSION });
       for (const id of ALL) markRead(id as TopicId);
       expect(unread(parseGuide(null, values.get('relay:guide')!))).toEqual([]);
       // The tour's old key is left as it was.
@@ -256,6 +269,7 @@ describe('guided tour', () => {
     try {
       expect(pendingTour()).toBe('ask');
       for (const id of [
+        'welcome',
         'agents',
         'chat',
         'team',
@@ -264,6 +278,7 @@ describe('guided tour', () => {
         'tasks',
         'automations',
         'apps',
+        'phone',
         'computer',
         'labs',
         'customize',
@@ -320,7 +335,19 @@ describe('guided tour', () => {
     // The topics changed? Raise TOUR_VERSION in src/web/tour.ts and give it to each topic changed, so
     // that browsers which read them are asked about them again, then update both values here. For a
     // change not worth asking about again (a typo), update only the fingerprint.
-    expect({ version: TOUR_VERSION, fingerprint }).toEqual({ version: 89, fingerprint: 'd85ac70766cb' });
+    expect({ version: TOUR_VERSION, fingerprint }).toEqual({ version: 91, fingerprint: '10097db27ee7' });
+    expect(en.tour.steps[0]!.body).toContain('Anthropic Claude Code');
+    expect(en.tour.steps[0]!.body).toContain('OpenAI Codex');
+    expect(en.tour.steps[0]!.body).toContain('GitHub Copilot');
+    expect(zhTW.tour.steps[0]!.body).toContain('Anthropic Claude Code');
+    expect(zhTW.tour.steps[0]!.body).toContain('OpenAI Codex');
+    expect(zhTW.tour.steps[0]!.body).toContain('GitHub Copilot');
+    expect(changed(parseGuide(null, guide({ seen: { welcome: 17 } })), 'welcome')).toBe(true);
+    const phoneIdx = TOUR_STEPS.findIndex((s) => s.id === 'phone');
+    expect(en.tour.steps[phoneIdx]!.body).toContain('2-step Tailscale setup');
+    expect(en.tour.steps[phoneIdx]!.body).toContain('Home Screen');
+    expect(zhTW.tour.steps[phoneIdx]!.body).toContain('兩步 Tailscale 設定');
+    expect(zhTW.tour.steps[phoneIdx]!.body).toContain('加入主畫面');
     const teamIdx = TOUR_STEPS.findIndex((s) => s.id === 'team');
     expect(en.tour.steps[teamIdx]!.body).toContain('Pin chats, groups & projects');
     expect(en.tour.steps[teamIdx]!.body).toContain('drag to reorder');

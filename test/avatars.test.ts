@@ -306,7 +306,7 @@ describe('member character avatars & dynamic outfits', () => {
     expect(viewZh.species).toBe('claude');
     expect(viewZh.outfit).toBe('architect');
     expect(viewZh.avatarSrc).toBe('/avatars/claude/architect.webp');
-    expect(viewZh.cliName).toBe('Claude Code');
+    expect(viewZh.cliName).toBe('Anthropic Claude Code');
     expect(viewZh.outfitLabel).toBe(zhTW.avatars.outfits.architect);
     expect(viewZh.speciesLabel).toBe(zhTW.avatars.species.claude);
     expect(viewZh.modelSummary).toBe('Opus 4.6');

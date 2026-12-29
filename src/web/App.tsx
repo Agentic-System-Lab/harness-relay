@@ -145,10 +145,11 @@ export function navigate(r: Route): void {
   window.location.hash = hashFor(r);
 }
 
-/** Signing in with a link's code, in this page's address. */
+/** Signing in with a link's code, in this page's address, or restoring from an inherited HTTPS cookie. */
 const LINK: LinkDeps = {
   status: api.authStatus,
   signIn: api.signIn,
+  restore: api.restoreSession,
   hash: () => window.location.hash,
   dropCode: () => {
     const url = new URL(location.href);

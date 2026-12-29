@@ -67,11 +67,12 @@ test.describe('limits the environment sets', () => {
     await openTeamChat(page, relay, [{ name: 'Claude', provider: 'claude' }]);
     await chooseChatAction(page, 'Team settings');
     const drawer = page.getByRole('dialog', { name: 'Team settings' });
-    const addCodex = drawer.getByRole('button', { name: '＋ Codex' });
+    const addCodex = drawer.getByRole('button', { name: '＋ OpenAI Codex' });
     await expect(addCodex).toBeEnabled();
     await addCodex.click();
     // Two members: no more.
-    for (const label of ['Claude Code', 'Codex', 'Grok']) await expect(drawer.getByRole('button', { name: `＋ ${label}` })).toBeDisabled();
+    for (const label of ['Anthropic Claude Code', 'OpenAI Codex', 'xAI Grok'])
+      await expect(drawer.getByRole('button', { name: `＋ ${label}` })).toBeDisabled();
 
     const three = ['A', 'B', 'C'].map((name) => ({ name, provider: 'claude', role: '' }));
     await expect(relay.api('/api/presets', { body: { name: 'Too big', agents: three } })).rejects.toThrow(

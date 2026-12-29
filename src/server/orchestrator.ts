@@ -274,6 +274,7 @@ import {
   permissionAbove,
   planSavable,
   providerLabel,
+  providerShortName,
 } from '../shared/types';
 import {
   addressedFollowUp,
@@ -8946,7 +8947,7 @@ export class Orchestrator {
     if (this.isPaused(lead.provider)) return undefined;
     return {
       id: randomUUID(),
-      name: providerLabel(lead.provider, this.settings.customAcp.list()).split(' ')[0]!,
+      name: providerShortName(lead.provider, this.settings.customAcp.list()),
       provider: lead.provider,
       role: t().leadAloneRole,
       ...(lead.model ? { model: lead.model } : {}),
@@ -8967,7 +8968,7 @@ export class Orchestrator {
     }
     return {
       id: randomUUID(),
-      name: providerLabel(lead.provider, this.settings.customAcp.list()).split(' ')[0]!,
+      name: providerShortName(lead.provider, this.settings.customAcp.list()),
       provider: lead.provider,
       role: t().leadAloneRole,
       ...(lead.model ? { model: lead.model } : {}),
@@ -9291,7 +9292,7 @@ export class Orchestrator {
     const account = own ? lead.account : ctx.accounts?.[p]?.[0] || undefined;
     return {
       id: randomUUID(),
-      name: providerLabel(p, this.settings.customAcp.list()).split(' ')[0]!,
+      name: providerShortName(p, this.settings.customAcp.list()),
       provider: p,
       role: t().skillAloneRole,
       ...(own && lead.model ? { model: lead.model } : {}),

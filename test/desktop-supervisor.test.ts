@@ -413,15 +413,19 @@ describe("the chat's asks about updates", () => {
     servers[0]!.emit('message', { type: 'lang', lang: 'zh-TW' });
     servers[0]!.emit('message', { type: 'pick-folder', id: 1, title: 'Choose a folder', start: '/mnt/c/Users/ann' });
     servers[0]!.emit('message', { type: 'phone-address', id: 3, port: 8787 });
+    servers[0]!.emit('message', { type: 'tailscale-status', id: 4, port: 8787 });
+    servers[0]!.emit('message', { type: 'tailscale-setup', id: 5, port: 8787 });
     servers[0]!.emit('message', { type: 'something-else' });
     // With what they carry: a check's id, for the answer; the language the chat in the window shows; in
-    // WSL2, the folder dialog and Tailscale phone-address lookup the server asks the app for.
+    // WSL2, the folder dialog and Tailscale phone-address / setup lookups the server asks the app for.
     expect(asked).toEqual([
       { type: 'update-check', id: 2 },
       { type: 'update-install' },
       { type: 'lang', lang: 'zh-TW' },
       { type: 'pick-folder', id: 1, title: 'Choose a folder', start: '/mnt/c/Users/ann' },
       { type: 'phone-address', id: 3, port: 8787 },
+      { type: 'tailscale-status', id: 4, port: 8787 },
+      { type: 'tailscale-setup', id: 5, port: 8787 },
     ]);
   });
 
@@ -437,10 +441,22 @@ describe("the chat's asks about updates", () => {
     supervisor.tell(update);
     supervisor.tell({ type: 'picked-folder', id: 1, folders: ['/mnt/c/x'] });
     supervisor.tell({ type: 'phone-address', id: 3, url: 'https://win.tail1.ts.net' });
+    supervisor.tell({ type: 'tailscale-status', id: 4, status: { installed: true, running: true, persistent: true } });
+    supervisor.tell({
+      type: 'tailscale-setup',
+      id: 5,
+      outcome: { kind: 'ready', url: 'https://win.tail1.ts.net', dnsName: 'win.tail1.ts.net', persistent: true },
+    });
     expect(servers[0]!.received).toEqual([
       update,
       { type: 'picked-folder', id: 1, folders: ['/mnt/c/x'] },
       { type: 'phone-address', id: 3, url: 'https://win.tail1.ts.net' },
+      { type: 'tailscale-status', id: 4, status: { installed: true, running: true, persistent: true } },
+      {
+        type: 'tailscale-setup',
+        id: 5,
+        outcome: { kind: 'ready', url: 'https://win.tail1.ts.net', dnsName: 'win.tail1.ts.net', persistent: true },
+      },
     ]);
   });
 });

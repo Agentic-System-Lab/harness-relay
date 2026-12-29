@@ -1382,20 +1382,23 @@ export function createGrokUpdateHandler(emit: (e: AgentEvent) => void) {
     const n = (v: unknown) => (typeof v === 'number' && v > 0 ? v : undefined);
     switch (u.sessionUpdate) {
       case 'auto_compact_completed':
-        emit({ type: 'notice', text: t().cliCompacted('Grok') });
+        emit({ type: 'notice', text: t().cliCompacted(PROVIDER_LABEL.grok) });
         return true;
       case 'auto_compact_failed':
-        emit({ type: 'notice', text: t().cliCompactFailed('Grok', text(u.error) ?? text(u.reason)) });
+        emit({ type: 'notice', text: t().cliCompactFailed(PROVIDER_LABEL.grok, text(u.error) ?? text(u.reason)) });
         return true;
       case 'model_auto_switched':
         if (text(u.new_model_id))
-          emit({ type: 'notice', text: t().cliModelSwitched('Grok', String(u.previous_model_id ?? ''), String(u.new_model_id)) });
+          emit({
+            type: 'notice',
+            text: t().cliModelSwitched(PROVIDER_LABEL.grok, String(u.previous_model_id ?? ''), String(u.new_model_id)),
+          });
         return true;
       case 'auto_recovery_started':
-        emit({ type: 'notice', text: t().cliRetrying('Grok', n(u.attempt), n(u.max_retries), text(u.error)) });
+        emit({ type: 'notice', text: t().cliRetrying(PROVIDER_LABEL.grok, n(u.attempt), n(u.max_retries), text(u.error)) });
         return true;
       case 'auto_recovery_exhausted':
-        emit({ type: 'notice', text: t().cliRetryFailed('Grok', text(u.error)) });
+        emit({ type: 'notice', text: t().cliRetryFailed(PROVIDER_LABEL.grok, text(u.error)) });
         return true;
     }
     return false;

@@ -5,14 +5,21 @@ import { afterAll, describe, expect, it } from 'vitest';
 import {
   findTailscale,
   freeHttpsPort,
+  inspectTailscale,
+  isTailscaleSetupReady,
+  normalizeTsNetHost,
   parseStatus,
+  persistentSharePlan,
   phoneAddressRoute,
   resolvePhoneAddress,
   servedUrl,
+  servedUrlState,
+  setupPersistentTailscale,
   shareOutcome,
   sharePlan,
   Tailscale,
   tailscaleLink,
+  type TailscaleClient,
 } from '../src/server/tailscale';
 
 const dir = mkdtempSync(join(tmpdir(), 'relay-tailscale-'));
@@ -433,5 +440,152 @@ esac`);
     expect(await new Tailscale(t.bin, env).servedUrl(8787)).toBeUndefined();
     expect(await new Tailscale(join(dir, 'missing'), env).status()).toEqual({ running: false });
     expect(await new Tailscale(join(dir, 'missing'), env).share(8787)).toMatchObject({ kind: 'failed' });
+  });
+});
+
+describe('persistent Tailscale setup across computer restarts', () => {
+  const persistentJson = JSON.stringify({
+    TCP: { '443': { HTTPS: true } },
+    Web: { 'my-mac.tail1.ts.net:443': { Handlers: { '/': { Proxy: 'http://127.0.0.1:8787' } } } },
+  });
+  const foregroundJson = JSON.stringify({
+    Foreground: {
+      sess1: {
+        TCP: { '443': { HTTPS: true } },
+        Web: { 'my-mac.tail1.ts.net:443': { Handlers: { '/': { Proxy: 'http://127.0.0.1:8787' } } } },
+      },
+    },
+  });
+
+  it('normalizes valid MagicDNS .ts.net hostnames and rejects schemes, ports, or other domains', () => {
+    expect(normalizeTsNetHost(' My-Mac.Tail1234.TS.NET. ')).toBe('my-mac.tail1234.ts.net');
+    expect(normalizeTsNetHost('https://my-mac.tail1234.ts.net')).toBeUndefined();
+    expect(normalizeTsNetHost('my-mac.tail1234.ts.net:443')).toBeUndefined();
+    expect(normalizeTsNetHost('evil.example.com')).toBeUndefined();
+    expect(normalizeTsNetHost('')).toBeUndefined();
+  });
+
+  it('distinguishes persistent top-level --bg Serve rules from ephemeral Foreground sessions', () => {
+    expect(servedUrlState(persistentJson, 8787)).toEqual({ url: 'https://my-mac.tail1.ts.net', persistent: true });
+    expect(servedUrlState(foregroundJson, 8787)).toEqual({ url: 'https://my-mac.tail1.ts.net', persistent: false });
+    expect(servedUrlState('{}', 8787)).toEqual({ persistent: false });
+    // persistentSharePlan upgrades Foreground-only shares to --bg instead of reporting already shared.
+    expect(persistentSharePlan(persistentJson, 8787)).toEqual({ kind: 'shared', url: 'https://my-mac.tail1.ts.net' });
+    expect(persistentSharePlan(foregroundJson, 8787)).toEqual({ kind: 'share', https: 443 });
+    expect(persistentSharePlan(undefined, 8787)).toEqual({ kind: 'unknown' });
+    expect(
+      persistentSharePlan(JSON.stringify({ TCP: { '443': { HTTP: true }, '8443': { HTTP: true }, '10000': { HTTP: true } } }), 8787),
+    ).toEqual({ kind: 'ports-taken' });
+  });
+
+  it('requires all four prerequisites for 2-step setup readiness', () => {
+    expect(isTailscaleSetupReady({ installed: true, running: true, persistent: true, hostAllowed: true })).toBe(true);
+    expect(isTailscaleSetupReady({ installed: false, running: true, persistent: true, hostAllowed: true })).toBe(false);
+    expect(isTailscaleSetupReady({ installed: true, running: false, persistent: true, hostAllowed: true })).toBe(false);
+    expect(isTailscaleSetupReady({ installed: true, running: true, persistent: false, hostAllowed: true })).toBe(false);
+    expect(isTailscaleSetupReady({ installed: true, running: true, persistent: true, hostAllowed: false })).toBe(false);
+  });
+
+  it('inspects missing, disconnected, foreground-only, and persistent Tailscale states', async () => {
+    expect(await inspectTailscale(undefined, 8787, { openAtLogin: false })).toEqual({
+      installed: false,
+      running: false,
+      persistent: false,
+      openAtLogin: false,
+    });
+    const fgClient: TailscaleClient = {
+      status: async () => ({ running: true, dnsName: 'My-Mac.tail1.ts.net.' }),
+      serveStatus: async () => foregroundJson,
+      share: async () => ({ kind: 'shared' }),
+    };
+    expect(await inspectTailscale(fgClient, 8787)).toEqual({
+      installed: true,
+      running: true,
+      dnsName: 'my-mac.tail1.ts.net',
+      servedUrl: 'https://my-mac.tail1.ts.net',
+      persistent: false,
+    });
+  });
+
+  it('runs persistent --bg setup and verifies post-share persistence across all outcomes', async () => {
+    expect(await setupPersistentTailscale(undefined, 8787)).toEqual({ kind: 'missing' });
+
+    const notRunning: TailscaleClient = {
+      status: async () => ({ running: false }),
+      serveStatus: async () => '{}',
+      share: async () => ({ kind: 'shared' }),
+    };
+    expect(await setupPersistentTailscale(notRunning, 8787)).toEqual({ kind: 'not-running' });
+
+    // Already persistently shared: skips calling share().
+    let shareCalls = 0;
+    const alreadyPersistent: TailscaleClient = {
+      status: async () => ({ running: true, dnsName: 'my-mac.tail1.ts.net' }),
+      serveStatus: async () => persistentJson,
+      share: async () => {
+        shareCalls++;
+        return { kind: 'shared' };
+      },
+    };
+    expect(await setupPersistentTailscale(alreadyPersistent, 8787)).toEqual({
+      kind: 'ready',
+      url: 'https://my-mac.tail1.ts.net',
+      dnsName: 'my-mac.tail1.ts.net',
+      persistent: true,
+    });
+    expect(shareCalls).toBe(0);
+
+    // Upgrades foreground-only share to --bg and verifies top-level persistence afterward.
+    let phase = 0;
+    const upgraded: TailscaleClient = {
+      status: async () => ({ running: true, dnsName: 'my-mac.tail1.ts.net' }),
+      serveStatus: async () => (phase++ === 0 ? foregroundJson : persistentJson),
+      share: async (port, https) => {
+        expect([port, https]).toEqual([8787, 443]);
+        return { kind: 'shared', url: 'https://my-mac.tail1.ts.net' };
+      },
+    };
+    expect(await setupPersistentTailscale(upgraded, 8787)).toEqual({
+      kind: 'ready',
+      url: 'https://my-mac.tail1.ts.net',
+      dnsName: 'my-mac.tail1.ts.net',
+      persistent: true,
+    });
+
+    // If post-share status still only shows a foreground rule, reports not-persistent instead of false success.
+    const stillForeground: TailscaleClient = {
+      status: async () => ({ running: true, dnsName: 'my-mac.tail1.ts.net' }),
+      serveStatus: async () => foregroundJson,
+      share: async () => ({ kind: 'shared', url: 'https://my-mac.tail1.ts.net' }),
+    };
+    expect(await setupPersistentTailscale(stillForeground, 8787)).toEqual({
+      kind: 'not-persistent',
+      output: 'https://my-mac.tail1.ts.net',
+    });
+
+    // Propagates needs-approval, access-denied, status-unknown, and ports-taken cleanly.
+    const approval: TailscaleClient = {
+      status: async () => ({ running: true, dnsName: 'my-mac.tail1.ts.net' }),
+      serveStatus: async () => '{}',
+      share: async () => ({ kind: 'needs-approval', link: 'https://login.tailscale.com/f/serve?node=1' }),
+    };
+    expect(await setupPersistentTailscale(approval, 8787)).toEqual({
+      kind: 'needs-approval',
+      link: 'https://login.tailscale.com/f/serve?node=1',
+    });
+
+    const denied: TailscaleClient = {
+      status: async () => ({ running: true, dnsName: 'my-mac.tail1.ts.net' }),
+      serveStatus: async () => '{}',
+      share: async () => ({ kind: 'access-denied', output: 'Access denied' }),
+    };
+    expect(await setupPersistentTailscale(denied, 8787)).toEqual({ kind: 'access-denied', output: 'Access denied' });
+
+    const unknown: TailscaleClient = {
+      status: async () => ({ running: true, dnsName: 'my-mac.tail1.ts.net' }),
+      serveStatus: async () => undefined,
+      share: async () => ({ kind: 'shared' }),
+    };
+    expect(await setupPersistentTailscale(unknown, 8787)).toEqual({ kind: 'status-unknown' });
   });
 });

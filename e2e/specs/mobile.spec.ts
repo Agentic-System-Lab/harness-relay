@@ -335,7 +335,7 @@ test.describe('on a phone', () => {
       page.waitForEvent('download'),
       panel.getByRole('link', { name: 'Download', exact: true }).click(),
     ]);
-    expect(readFileSync(await download.path(), 'utf8')).toBe('Written by Claude (Claude Code).\n');
+    expect(readFileSync(await download.path(), 'utf8')).toBe('Written by Claude (Anthropic Claude Code).\n');
   });
 
   for (const lang of ['en', 'zh-TW'] as const)
@@ -3253,5 +3253,201 @@ test.describe('on a phone', () => {
     void p2;
     void g1;
     void g2;
+  });
+});
+
+test.describe('2-step computer Tailscale setup and Home Screen session restore', () => {
+  test('guides the user through the 2-step computer Tailscale setup button across desktop, tablet, and phone viewports', async ({
+    page,
+    browser,
+    relay,
+    browserName,
+  }) => {
+    test.skip(browserName === 'firefox', 'no mobile emulation in Firefox');
+    let setupDone = false;
+    const statusBody = () => ({
+      installed: true,
+      running: true,
+      dnsName: 'my-mac.tail1234.ts.net',
+      ...(setupDone ? { servedUrl: 'https://my-mac.tail1234.ts.net' } : {}),
+      persistent: setupDone,
+      hostAllowed: setupDone,
+      openAtLogin: setupDone,
+      ready: setupDone,
+    });
+    await page.route('**/api/tailscale/status', async (route) => {
+      await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(statusBody()) });
+    });
+    await page.route('**/api/tailscale/setup', async (route) => {
+      setupDone = true;
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          outcome: {
+            kind: 'ready',
+            url: 'https://my-mac.tail1234.ts.net',
+            dnsName: 'my-mac.tail1234.ts.net',
+            persistent: true,
+            openAtLogin: true,
+          },
+          status: statusBody(),
+        }),
+      });
+    });
+    await page.route('**/api/auth/codes', async (route) => {
+      const resp = await route.fetch();
+      const json = (await resp.json()) as { code: string; expiresAt: number };
+      await route.fulfill({
+        status: resp.status(),
+        contentType: 'application/json',
+        body: JSON.stringify({
+          ...json,
+          ...(setupDone ? { phoneUrl: 'https://my-mac.tail1234.ts.net' } : {}),
+        }),
+      });
+    });
+
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.goto(relay.base + '/#/settings/home-screen');
+    const card = page.locator('#settings-home-screen');
+    const setupBox = card.locator('.ts-setup');
+    await expect(setupBox).toBeVisible();
+    await expect(setupBox.locator('.ts-step')).toHaveCount(2);
+    await expect(setupBox.locator('.ts-step').nth(0)).toContainText('Done');
+    await expect(setupBox.locator('.ts-step').nth(1)).toContainText('Not set up');
+    await expect(card).toContainText('Complete Steps 1 and 2 above first');
+
+    const setupBtn = setupBox.getByRole('button', { name: 'Set up Tailscale on this computer' });
+    await expect(setupBtn).toBeVisible();
+    await setupBtn.click();
+
+    await expect(setupBox.locator('.ts-step').nth(1)).toContainText('Configured');
+    await expect(setupBox.locator('.ts-step').nth(1)).toContainText('https://my-mac.tail1234.ts.net');
+    await expect(setupBox.locator('.ts-outcome.ok')).toContainText('restarting your computer');
+
+    // Now generate the pairing QR code and confirm it uses the configured Tailscale HTTPS address.
+    await card.getByRole('button', { name: 'Sign in another device' }).click();
+    await expect(card.locator('.browsers-code')).toBeVisible();
+    await expect(card.locator('.browsers-code-link')).toContainText('https://my-mac.tail1234.ts.net/#code=');
+    await expect(card.locator('.browsers-code svg, .browsers-code img').first()).toBeVisible();
+
+    // Check desktop (1280), tablet (768), phone (390), and narrow (320) viewports in light & dark + zh-TW for zero overflow.
+    for (const [theme, lang] of [
+      ['light', 'en'],
+      ['dark', 'zh-TW'],
+    ] as const) {
+      await page.evaluate(
+        ([t, l]) => {
+          localStorage.setItem('relay:theme', t);
+          localStorage.setItem('relay:lang', l);
+        },
+        [theme, lang],
+      );
+      await page.reload();
+      await expect(page.locator('#settings-home-screen .ts-setup')).toBeVisible();
+      if (lang === 'zh-TW') {
+        await expect(page.locator('#settings-home-screen .ts-setup')).toContainText('電腦端 Tailscale 設定（先完成這兩步）');
+      }
+      for (const width of [1280, 768, 390, 320]) {
+        await page.setViewportSize({ width, height: 844 });
+        const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+        expect(overflow, `overflow at ${width}px (${theme}, ${lang})`).toBeLessThanOrEqual(1);
+        const stepOver = await page.evaluate(() =>
+          [...document.querySelectorAll('#settings-home-screen .ts-step')].map((el) => {
+            const box = el.getBoundingClientRect();
+            const childrenOver = [...el.querySelectorAll('button, a, p, strong')].filter(
+              (c) => c.getBoundingClientRect().right > box.right + 1,
+            ).length;
+            return { scrollOver: el.scrollWidth - el.clientWidth, childrenOver };
+          }),
+        );
+        for (const s of stepOver) {
+          expect(s.scrollOver, `.ts-step scrollOver at ${width}px`).toBeLessThanOrEqual(1);
+          expect(s.childrenOver, `.ts-step childrenOver at ${width}px`).toBe(0);
+        }
+      }
+    }
+
+    // Verify coarse-pointer touch targets (>= 44px) on tablet width.
+    const tablet = await browser.newContext({ viewport: { width: 768, height: 1024 }, hasTouch: true, isMobile: false });
+    try {
+      const tab = await tablet.newPage();
+      await tab.addInitScript(() => {
+        localStorage.setItem('relay:onboarded', '999');
+        localStorage.setItem('relay:lang', 'en');
+      });
+      await tab.route('**/api/tailscale/status', async (route) => {
+        await route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({ ...statusBody(), persistent: false, ready: false }),
+        });
+      });
+      await tab.goto(relay.base + '/#code=' + (await relay.newSignInCode()));
+      await expect(tab.locator('.app main.main')).toBeVisible();
+      await tab.goto(relay.base + '/#/settings/home-screen');
+      const btn = tab.locator('#settings-home-screen .ts-setup').getByRole('button', { name: 'Set up Tailscale on this computer' });
+      await expect(btn).toBeVisible();
+      const box = (await btn.boundingBox())!;
+      expect(box.height).toBeGreaterThanOrEqual(44);
+    } finally {
+      await tablet.close();
+    }
+  });
+
+  test('automatically restores a Home Screen web app session without prompting for a new code', async ({ browser, relay, browserName }) => {
+    test.skip(browserName === 'firefox', 'no mobile emulation in Firefox');
+    const phone = await browser.newContext({ ...devices['Pixel 7'] });
+    try {
+      const tab = await phone.newPage();
+      await tab.addInitScript(() => {
+        localStorage.setItem('relay:onboarded', '999');
+        localStorage.setItem('relay:lang', 'en');
+      });
+      let restoreAdvertised = false;
+      let restoreCalled = false;
+      await tab.route('**/api/auth', async (route) => {
+        if (!restoreAdvertised && route.request().method() === 'GET') {
+          restoreAdvertised = true;
+          await route.fulfill({
+            status: 200,
+            contentType: 'application/json',
+            body: JSON.stringify({ signedIn: false, restore: true }),
+          });
+          return;
+        }
+        await route.continue();
+      });
+      await tab.route('**/api/auth/restore', async (route) => {
+        restoreCalled = true;
+        // Exchange for a real authenticated session on the test server to verify the client stores the key and loads the app.
+        const freshCode = await relay.newSignInCode();
+        const loginRes = await tab.request.post(relay.base + '/api/auth/login', {
+          headers: { 'content-type': 'application/json' },
+          data: { code: freshCode },
+        });
+        const setCookie = loginRes.headers()['set-cookie'];
+        await route.fulfill({
+          status: loginRes.status(),
+          headers: {
+            'content-type': 'application/json',
+            ...(setCookie ? { 'set-cookie': setCookie } : {}),
+          },
+          body: await loginRes.text(),
+        });
+      });
+
+      // Open the app as a Home Screen icon would: no #code= fragment and empty localStorage (no relay:key).
+      await tab.goto(relay.base + '/#/');
+      await expect(tab.locator('.app main.main')).toBeVisible();
+      await expect(tab.locator('.signin-card')).toHaveCount(0);
+      expect(restoreAdvertised).toBe(true);
+      expect(restoreCalled).toBe(true);
+      const storedKey = await tab.evaluate(() => localStorage.getItem('relay:key'));
+      expect(storedKey).toBeTruthy();
+    } finally {
+      await phone.close();
+    }
   });
 });

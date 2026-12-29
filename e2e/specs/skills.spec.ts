@@ -373,13 +373,13 @@ test.describe('skills picked with /', () => {
     await question.pressSequentially('/');
     await expect(menu.getByRole('option').filter({ has: page.locator('.skill-name', { hasText: `/${DOCTOR}` }) })).toHaveCount(1);
     await expect(menu.getByRole('option').first().locator('.skill-name')).toHaveText(`/${DOCTOR}`);
-    await expect(menu.getByRole('option').first().locator('.skill-agent')).toHaveText('Claude Code');
+    await expect(menu.getByRole('option').first().locator('.skill-agent')).toHaveText('Anthropic Claude Code');
     // In the page below the box, never over the fields around it.
     const [field, list] = await Promise.all([question.boundingBox(), menu.boundingBox()]);
     expect(list!.y).toBeGreaterThanOrEqual(field!.y + field!.height);
     await question.press('Backspace');
     await pickSkill(page, question, 'alpha');
-    await expect(page.locator('.skill-line')).toContainText('/alpha goes straight to Claude Code, with no team designed');
+    await expect(page.locator('.skill-line')).toContainText('/alpha goes straight to Anthropic Claude Code, with no team designed');
     await pickSkill(page, question, 'beta');
     await expect(page.locator('.skill-line')).toContainText(
       '/alpha, /beta go to the lead member, who designs the team and gives each to a member',
@@ -411,7 +411,7 @@ test.describe('skills picked with /', () => {
     const task = page.getByRole('textbox', { name: en.newSchedule.task });
     await pickSkill(page, task, 'alpha');
     await task.pressSequentially('check the build');
-    await expect(page.locator('.skill-line')).toContainText('/alpha goes straight to Claude Code, with no team designed');
+    await expect(page.locator('.skill-line')).toContainText('/alpha goes straight to Anthropic Claude Code, with no team designed');
     await flowNext(page).click();
     await chooseWhen(page, 'No set times');
     await flowNext(page).click();
@@ -509,7 +509,7 @@ test.describe('skills picked with / on a phone', () => {
     await scrollsDownOnly(menu);
     await menu.getByRole('option').first().tap();
     await expect(question).toHaveValue(`/${DOCTOR} `);
-    await expect(page.locator('.skill-line')).toContainText(`/${DOCTOR} 直接交給 Claude Code`);
+    await expect(page.locator('.skill-line')).toContainText(`/${DOCTOR} 直接交給 Anthropic Claude Code`);
     // Its Cancel a finger's size.
     const cancel = page.locator('.skill-line').getByRole('button', { name: '取消技能' });
     expect((await cancel.boundingBox())!.height).toBeGreaterThanOrEqual(44);

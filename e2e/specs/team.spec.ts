@@ -51,7 +51,7 @@ test.describe("changing a chat's team", () => {
     expect(place.height).toBeCloseTo(14, 0);
     expect(place.after).toBeGreaterThan(0);
     expect(place.offCentre).toBeLessThan(3);
-    await expect(drawer).toContainText('added @Grok (Grok)');
+    await expect(drawer).toContainText('added @Grok (xAI Grok)');
     await expect(working).toHaveCount(0);
     await expect(drawer).toContainText('The team below is changed. Review it, then press Save to use it.');
     await drawer.getByRole('button', { name: 'Save', exact: true }).click();
@@ -202,7 +202,7 @@ test.describe("changing a chat's team", () => {
     }
 
     // Two members fill the first row: on a row of its own, every CLI is listed without scrolling.
-    await add.getByRole('button', { name: '＋ Codex' }).click();
+    await add.getByRole('button', { name: '＋ OpenAI Codex' }).click();
     await expect(members).toHaveCount(2);
     expect(await scrolls()).toBe(false);
     if (timelines) await expect.poll(shadow).toBe('0');
@@ -214,7 +214,7 @@ test.describe("changing a chat's team", () => {
     await wrong.evaluate((el) => (el as Element).remove());
 
     // A third member: beside it again.
-    await add.getByRole('button', { name: '＋ Grok' }).click();
+    await add.getByRole('button', { name: '＋ xAI Grok' }).click();
     await expect(members).toHaveCount(3);
     const third = await height(members.nth(2));
     const beside = await heightWithoutAddCard(page, members.nth(2));

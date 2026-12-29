@@ -5,7 +5,7 @@
  * When the agents do something new in a recording, change the sentences here (review.md, written
  * next to the recording, lists what they did).
  */
-import { PROVIDER_LABEL, type BuiltinProvider as Provider } from '../../src/shared/types';
+import { PROVIDER_LABEL, PROVIDER_SHORT_NAME, type BuiltinProvider as Provider } from '../../src/shared/types';
 import type { DemoLang, Timeline, TimelineMark } from './common';
 
 export interface ChapterSpec {
@@ -213,7 +213,7 @@ export function buildChapters(lang: DemoLang, spec: RailSpec, timeline: Timeline
         kind: 'lead',
         who: c.who ?? spec.lead,
         say,
-        av: initial(PROVIDER_LABEL[lead]),
+        av: initial(PROVIDER_SHORT_NAME[lead]),
         tone: lead,
         via: PROVIDER_LABEL[lead],
       });

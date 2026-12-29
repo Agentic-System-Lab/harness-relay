@@ -109,7 +109,7 @@ Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。�
 | [通知與提示音](#通知與提示音) | [`notifications.spec.ts`](specs/notifications.spec.ts) | 10 | [使用者說明 → 通知與提示音](../docs/user-guide.zh-TW.md#通知與提示音)、[通知收件匣](../docs/user-guide.zh-TW.md#通知收件匣)、[架構 → 通知](../docs/architecture.zh-TW.md#通知) |
 | [環境變數設定的上限](#環境變數設定的上限) | [`limits.spec.ts`](specs/limits.spec.ts) | 6 | [開發者說明 → 環境變數](../docs/developer-guide.zh-TW.md#環境變數) |
 | [語言](#語言) | [`i18n.spec.ts`](specs/i18n.spec.ts) | 7 | [架構 → 語言](../docs/architecture.zh-TW.md#語言) |
-| [在手機上](#在手機上) | [`mobile.spec.ts`](specs/mobile.spec.ts) | 56 | [用手機連線](../docs/remote-access.zh-TW.md) |
+| [在手機上](#在手機上) | [`mobile.spec.ts`](specs/mobile.spec.ts) | 58 | [用手機連線](../docs/remote-access.zh-TW.md) |
 
 測試以英文介面執行，所以下面括號裡附上測試實際操作的英文標籤。
 
@@ -1290,6 +1290,8 @@ Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。�
 | 專案工作狀態帳本卡片於手機與平板支援搜尋、類型篩選、固定高度捲動與 ≥ 44px 觸控目標 | — | 在觸控裝置的 8 筆帳本條目專案上，驗證 `.project-ledger-scroll` 固定上限 ≤ 240px 並可垂直捲動、關鍵字搜尋正常篩選，且所有互動控制項（新增類型選單／輸入框／按鈕、搜尋欄、清除鍵、重設鍵、類型篩選膠囊與條目按鈕）在 390px 與 320px 皆達 ≥ 44px 觸控高度且零橫向溢位。 |
 | Office 與 Apple iWork 預覽於手機與平板寬度自動將寬表格卡片化、顯示原廠差異提示、維持 ≥ 44px 觸控目標且零橫向溢位 | Claude Code | 在觸控裝置的英文與繁體中文介面下，於 390px、320px 與 768px 寬度於「檔案」開啟 `.docx`、`.xlsx`、`.pptx` 與 `.pages`：確認顯示明確的 `.office-notice` 差異說明、驗證文件內寬表格自動卡片化（`table.stacked` 並帶 `data-label` 欄名）、試算表分頁鈕高度 ≥ 44px 且可正常切換，且頁面、對話框與預覽容器皆零橫向溢位。 |
 | 觸控裝置可釘選專案與群組，並透過 ⋯ 選單以 ≥ 44px 目標與零溢位調整已釘選、專案、群組與對話排序 | — | 於 Pixel 7 觸控裝置（與 320×568 窄螢幕）從專案頁首釘選專案（驗證 `.task-pin` 達 ≥ 44×44px）、從側邊欄 `⋯` 釘選群組與對話，透過 `⋯ → 上移／下移`（驗證選單列高 ≥ 44px）調整混合已釘選、專案、群組與獨立對話順序，確認重整後持久保存且全程零橫向溢位。 |
+| 跨桌機、平板與手機寬度引導使用者完成電腦端兩步 Tailscale 設定按鈕流程 | — | 在 `#/settings/home-screen` 檢查電腦端兩步 Tailscale 編號清單（第 1 步已連線、第 2 步待設定與明確的**設定這台電腦的 Tailscale** 按鈕），點擊後確認持久背景設定成功、顯示重開機後保持生效提示並產生配對 QR code；在 1280px、768px（觸控高度 ≥ 44px）、390px 與 320px、英／中與淺／深色下皆零橫向溢位。 |
+| 主畫面網頁 App 自動延續登入工作階段，不要求重新輸入新代碼 | — | 以空的 `localStorage` 開啟 Pixel 7 手機環境（模擬 iOS／macOS 加入主畫面後只繼承 cookie 而無 `localStorage`），由 `GET /api/auth` 回傳 `restore: true`，驗證前端自動呼叫 `POST /api/auth/restore`、寫入 `relay:key` 並直接進入主畫面而不顯示輸入代碼登入頁。 |
 
 ## 各 CLI 一覽
 

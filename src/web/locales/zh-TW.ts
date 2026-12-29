@@ -4143,7 +4143,8 @@ export const zhTW = {
       installHint: '在分享選單往下滑，選「加入主畫面」。若有「以網頁 App 開啟」，請開啟，再點右上角「加入」。',
       confirm: '加入',
       launch: '從主畫面開啟',
-      launchHint: '回到主畫面，點三個彩色圓點的 Harness Relay 圖示。若出現登入畫面，從電腦取得新的登入碼。',
+      launchHint:
+        '回到主畫面，點三個彩色圓點的 Harness Relay 圖示即可直接繼續使用（使用 iOS / iPadOS 17.2 以上 Safari 加入時會自動沿用登入狀態，不必重新輸入登入碼）。',
       notify:
         '要收鎖屏通知，請用 iOS / iPadOS 16.4 以上，從主畫面圖示打開 Harness Relay。在「設定 → 通知」開啟「顯示系統通知」，點「允許」，再按「傳送測試通知」。',
     },
@@ -4176,9 +4177,52 @@ export const zhTW = {
     setup: '用相機掃描下載碼，或在這台電腦開啟下載頁。兩端安裝後登入同一個 Tailscale 帳號，並在該裝置允許 VPN 連線。',
     download: '開啟 Tailscale 官方下載頁',
     ready: '另一台裝置連上 Tailscale 後，按下方按鈕產生一次性登入碼。',
+    readyAfterSteps: '電腦兩步設定已完成！另一台裝置連上同一個 Tailscale 帳號後，按下方按鈕產生一次性登入 QR code。',
+    finishStepsFirst: '請先完成上方第 1、2 步，再按下方按鈕產生手機登入 QR code。',
     scan: '掃描此碼登入 Harness Relay',
-    local:
-      '要顯示登入 QR code，請在桌面 App 選「分享到手機（Tailscale）…」，使用 npm start 時，請確認已啟用 Tailscale Serve，並將分享名稱加入 RELAY_ALLOWED_HOSTS。也可以在其他裝置的登入頁手動輸入下方代碼。',
+    local: '要顯示登入 QR code，請先完成上方第 1、2 步並點擊「設定這台電腦的 Tailscale」。也可以在其他裝置的登入頁手動輸入下方代碼。',
+    computerSetup: {
+      heading: '電腦端 Tailscale 設定（先完成這兩步）',
+      intro: '請先在這台電腦依序完成以下兩步，確保重新啟動電腦後也能維持連線設定，再產生手機登入碼。',
+      step1Title: '安裝並登入 Tailscale',
+      step1Installed: '已完成',
+      step1NotRunning: '尚未連線',
+      step1Missing: '尚未安裝',
+      step1Checking: '檢查中…',
+      step1DoneHint: (dnsName: string) => `這台電腦已連上 Tailscale（${dnsName}）。手機或平板也要安裝並登入同一個帳號。`,
+      step1NotRunningHint: '已找到 Tailscale，但尚未連線。請開啟 Tailscale 並登入帳號，完成後按「重新檢查」。',
+      step1MissingHint: '請先在這台電腦安裝 Tailscale 並登入帳號（Mac 裝好 Tailscale App 即可）。',
+      downloadComputer: '下載並安裝 Tailscale',
+      recheck: '重新檢查',
+      step2Title: '設定這台電腦的 Tailscale（重開機後保持生效）',
+      step2Ready: '已設定成功',
+      step2Temp: '重開機後會失效',
+      step2Pending: '待設定',
+      step2Hint: '點擊下方按鈕完成 Tailscale 背景分享並保存電腦設定，確保重新啟動電腦後仍會自動生效。',
+      step2TempHint: '偵測到目前只有暫時性的前景分享，重新啟動電腦後會中斷。請點擊下方按鈕改為持久背景設定。',
+      step2ReadyDesktopAuto: (url: string) => `已設定背景分享（${url}）並啟用「登入時自動啟動」，重新啟動電腦後仍會保持設定成功。`,
+      step2ReadyDesktopManual: (url: string) =>
+        `已設定背景分享（${url}）並保存電腦網址，重新啟動電腦後分享會自動恢復；可在桌面選單開啟「登入時自動啟動」讓 Harness Relay 開機自動執行。`,
+      step2ReadySource: (url: string) => `已設定背景分享（${url}）並保存這台電腦的網址，重新啟動電腦與 Harness Relay 後仍會保持生效。`,
+      setupButton: '設定這台電腦的 Tailscale',
+      recheckSetupButton: '重新檢查設定',
+      settingUp: '正在設定 Tailscale…',
+      outcomeReady: '設定成功！已確認背景分享會在重新啟動電腦後自動保持。現在可以讓手機掃碼登入了。',
+      loginItemApprovalHint: '若要重開機後自動啟動桌面 App，請在 macOS「系統設定 → 一般 → 登入項目與延伸功能」允許 Harness Relay。',
+      outcomeMissing: '還找不到 Tailscale。請先完成第 1 步（下載、安裝並登入 Tailscale），再按一次設定按鈕。',
+      outcomeNotRunning: 'Tailscale 尚未連線。請開啟電腦上的 Tailscale 並登入帳號，再按一次「設定這台電腦的 Tailscale」。',
+      outcomeNeedsApproval:
+        '你的 tailnet 尚未啟用 Serve 與 HTTPS。請先開啟 Tailscale 設定頁允許，完成後回來再按一次「設定這台電腦的 Tailscale」。',
+      openApprovalPage: '開啟 Tailscale 啟用頁面',
+      outcomeAccessDenied:
+        'Linux 上的 Tailscale 需要授權目前使用者變更設定。請在終端機執行一次下方指令，再按一次「設定這台電腦的 Tailscale」：',
+      operatorCommand: 'sudo tailscale set --operator=$USER',
+      outcomePortsTaken:
+        '這台電腦的 HTTPS 443、8443 與 10000 連接埠皆已分享其他服務，無法自動設定。請先停用其中一個（tailscale serve --https=<port> off）或手動指定其他連接埠。',
+      outcomeStatusUnknown: '目前無法讀取 Tailscale 分享狀態，為避免蓋掉既有服務而未變更。請確認 Tailscale 正常運作後再試一次。',
+      outcomeNotPersistent: 'Tailscale 尚未確認寫入持久背景設定，重開機後可能失效。請再按一次「設定這台電腦的 Tailscale」重試。',
+      outcomeFailed: (detail: string) => `設定失敗：${detail}`,
+    },
     title: '已登入的瀏覽器',
     hint: '能操作 Harness Relay 的瀏覽器，最近使用的在前。不再使用的請登出。',
     current: '這個瀏覽器',
@@ -4328,7 +4372,8 @@ export const zhTW = {
     },
     /** Text on the shared page itself. */
     page: {
-      tagline: '讓真正的 Claude Code、Codex、Grok、Antigravity、Copilot、Muse Code CLI 與開源 coding agent 一起工作的本機任務助理',
+      tagline:
+        '讓真正的 Anthropic Claude Code、OpenAI Codex、xAI Grok、Google Antigravity、GitHub Copilot、Meta Muse Code CLI 與開源 coding agent 一起工作的本機任務助理',
       note: (date: string) => `分享於 ${date}`,
       /** The bar at the top of a shared page: the day it was shared, and that it is a copy. */
       sharedOn: (date: string) => `分享於 ${date}`,
@@ -6853,7 +6898,7 @@ export const zhTW = {
       keySet: (masked: string) => `已設定 ${masked}`,
       keyUnreadable: '無法從金鑰儲存區讀取（可能已鎖定，或加密它的金鑰檔不見了）；重新輸入即可取代。',
       endpoints: '自訂端點',
-      endpointAccess: '除了上述五個開源成員，Claude Code、Codex、Grok 和 GitHub Copilot 也能使用自訂端點。',
+      endpointAccess: '除了上述五個開源成員，Anthropic Claude Code、OpenAI Codex、xAI Grok 和 GitHub Copilot 也能使用自訂端點。',
       endpointsHint: '連結 OpenAI 相容的伺服器，選擇要顯示在成員選單裡的模型。',
       loadModels: '載入模型',
       confirmUnverifiedModels: '仍要儲存這些未驗證的模型 ID 嗎？',
@@ -6883,12 +6928,12 @@ export const zhTW = {
       deleted: '已刪除',
       deletedEndpoints: '已刪除的端點',
       deletedEndpointsHint:
-        'Claude Code、Codex、Grok 與 GitHub Copilot 的成員若還指定這些端點的模型（端點 id/…），這一輪會失敗，不會改送到 CLI 自己的服務。如果某個 CLI 自己的模型剛好以同樣的名稱開頭（例如你 Codex 設定裡的 qwen/…），忘掉這個端點就能照常使用那個模型。',
+        'Anthropic Claude Code、OpenAI Codex、xAI Grok 與 GitHub Copilot 的成員若還指定這些端點的模型（端點 id/…），這一輪會失敗，不會改送到 CLI 自己的服務。如果某個 CLI 自己的模型剛好以同樣的名稱開頭（例如你 Codex 設定裡的 qwen/…），忘掉這個端點就能照常使用那個模型。',
       forgetDeleted: '忘掉',
       forgotten: (id: string) => `已忘掉「${id}」`,
       limitsTitle: '上下文長度與輸出上限',
       limitsHint:
-        '每個模型一次能容納多少 token（上下文長度，回答也算在內），以及一次回答最多幾個 token。儲存時會從伺服器讀取上下文長度（vLLM 與 llama.cpp 會回報）；你填的數字優先。OpenCode、Goose、Pi、OpenHands、Claude Code、Codex、Grok 與 GitHub Copilot 會套用它，RLM 子模型的提問也不會超過它；Cline 在 ACP 下無法壓縮對話，不會套用這項設定。',
+        '每個模型一次能容納多少 token（上下文長度，回答也算在內），以及一次回答最多幾個 token。儲存時會從伺服器讀取上下文長度（vLLM 與 llama.cpp 會回報）；你填的數字優先。OpenCode、Goose、Pi、OpenHands、Anthropic Claude Code、OpenAI Codex、xAI Grok 與 GitHub Copilot 會套用它，RLM 子模型的提問也不會超過它；Cline 在 ACP 下無法壓縮對話，不會套用這項設定。',
       contextWindow: '上下文長度（token）',
       outputLimit: '輸出上限（token）',
       fromServer: (n: string) => `${n}（伺服器回報）`,
@@ -6909,7 +6954,7 @@ export const zhTW = {
       },
       ollama: {
         title: 'Ollama（本機）',
-        access: '一鍵安裝本機 Ollama 並快速連線模型，供開源成員與 Claude Code、Codex、Grok、GitHub Copilot 使用。',
+        access: '一鍵安裝本機 Ollama 並快速連線模型，供開源成員與 Anthropic Claude Code、OpenAI Codex、xAI Grok、GitHub Copilot 使用。',
         hint: '可同時連線多個本機模型。連線前會自動檢查可用記憶體，下載並通過預熱測試後才會加入成員選單；一次只能進行一個模型的準備。',
         notInstalled: '尚未安裝 Ollama',
         managedRunning: (version?: string) => `Ollama${version ? ` v${version}` : ''}（由 Harness Relay 管理）· 執行中`,
@@ -6962,22 +7007,22 @@ export const zhTW = {
     },
     ownEndpoint: {
       claude:
-        'Claude Code 也能在你自己的端點上執行（設定 → 成員 → 模型連線）：給成員選一個端點的模型，例如 homelab/gemma4:e4b，或在下方「預設模型與推理強度」選一個，當作它的預設模型（沒有指定模型的成員就用它）。那台伺服器也要提供 Anthropic Messages API（/v1/messages）；這時 Claude Code 不需要登入，你的登入也不會送到那裡。',
+        'Anthropic Claude Code 也能在你自己的端點上執行（設定 → 成員 → 模型連線）：給成員選一個端點的模型，例如 homelab/gemma4:e4b，或在下方「預設模型與推理強度」選一個，當作它的預設模型（沒有指定模型的成員就用它）。那台伺服器也要提供 Anthropic Messages API（/v1/messages）；這時 Anthropic Claude Code 不需要登入，你的登入也不會送到那裡。',
       codex:
-        'Codex 也能在你自己的端點上執行（設定 → 成員 → 模型連線）：給成員選一個端點的模型，例如 homelab/gemma4:e4b，或在下方「預設模型與推理強度」選一個，當作它的預設模型（沒有指定模型的成員就用它）。那台伺服器也要提供 Responses API（/v1/responses）；這時 Codex 不需要登入，你的登入也不會送到那裡。推理強度只送端點都接受的 none、low、medium、high，其他的改送 medium。',
-      grok: 'Grok 也能在你自己的端點上執行（設定 → 成員 → 模型連線）：給成員選一個端點的模型，例如 homelab/gemma4:e4b，或在下方「預設模型與推理強度」選一個，當作它的預設模型（沒有指定模型的成員就用它）。那台伺服器要提供 Chat Completions（/v1/chat/completions）。Grok 啟動時仍需要登入（或 API key），但不會把它送到那裡；Harness Relay 會把端點的模型寫進 Grok 的 config.toml，不出現在 Grok 自己的模型選單。這些模型不帶推理強度。',
+        'OpenAI Codex 也能在你自己的端點上執行（設定 → 成員 → 模型連線）：給成員選一個端點的模型，例如 homelab/gemma4:e4b，或在下方「預設模型與推理強度」選一個，當作它的預設模型（沒有指定模型的成員就用它）。那台伺服器也要提供 Responses API（/v1/responses）；這時 OpenAI Codex 不需要登入，你的登入也不會送到那裡。推理強度只送端點都接受的 none、low、medium、high，其他的改送 medium。',
+      grok: 'xAI Grok 也能在你自己的端點上執行（設定 → 成員 → 模型連線）：給成員選一個端點的模型，例如 homelab/gemma4:e4b，或在下方「預設模型與推理強度」選一個，當作它的預設模型（沒有指定模型的成員就用它）。那台伺服器要提供 Chat Completions（/v1/chat/completions）。xAI Grok 啟動時仍需要登入（或 API key），但不會把它送到那裡；Harness Relay 會把端點的模型寫進 Grok 的 config.toml，不出現在 Grok 自己的模型選單。這些模型不帶推理強度。',
       copilot:
-        'Copilot 也能在你自己的端點上執行（設定 → 成員 → 模型連線）：給成員選一個端點的模型，例如 homelab/gemma4:e4b，或在下方「預設模型與推理強度」選一個，當作它的預設模型（沒有指定模型的成員就用它）。那台伺服器要提供 Chat Completions（/v1/chat/completions）；Harness Relay 用 Copilot 自己的 BYOK 變數（COPILOT_PROVIDER_*）指向它，這時 Copilot 不需要 GitHub 登入，你的登入也不會送到那裡。推理強度只送端點都接受的 low、medium、high。',
+        'GitHub Copilot 也能在你自己的端點上執行（設定 → 成員 → 模型連線）：給成員選一個端點的模型，例如 homelab/gemma4:e4b，或在下方「預設模型與推理強度」選一個，當作它的預設模型（沒有指定模型的成員就用它）。那台伺服器要提供 Chat Completions（/v1/chat/completions）；Harness Relay 用 Copilot 自己的 BYOK 變數（COPILOT_PROVIDER_*）指向它，這時 GitHub Copilot 不需要 GitHub 登入，你的登入也不會送到那裡。推理強度只送端點都接受的 low、medium、high。',
     },
     apiKeyHelp: {
-      claude: '儲存後，Harness Relay 啟動 Claude Code 時會帶入 ANTHROPIC_API_KEY（改用 API 計費，優先於訂閱登入）。',
-      codex: '會執行 codex login --with-api-key，金鑰由 Codex 自己保存（取代目前的 ChatGPT 登入）。',
-      grok: '儲存後，Harness Relay 啟動 Grok 時會帶入 XAI_API_KEY。',
+      claude: '儲存後，Harness Relay 啟動 Anthropic Claude Code 時會帶入 ANTHROPIC_API_KEY（改用 API 計費，優先於訂閱登入）。',
+      codex: '會執行 codex login --with-api-key，金鑰由 OpenAI Codex 自己保存（取代目前的 ChatGPT 登入）。',
+      grok: '儲存後，Harness Relay 啟動 xAI Grok 時會帶入 XAI_API_KEY。',
       antigravity:
-        '儲存後，Harness Relay 啟動 Antigravity 時會帶入 GEMINI_API_KEY，並在那次執行自己的設定中加上 modelProvider: "gemini"，讓它改用 Gemini API（依用量計費）而不是 Google 登入；你自己的設定檔不會被改動。',
+        '儲存後，Harness Relay 啟動 Google Antigravity 時會帶入 GEMINI_API_KEY，並在那次執行自己的設定中加上 modelProvider: "gemini"，讓它改用 Gemini API（依用量計費）而不是 Google 登入；你自己的設定檔不會被改動。',
       copilot:
-        '儲存後，Harness Relay 啟動 Copilot 時會帶入 COPILOT_GITHUB_TOKEN（優先於它保存的 GitHub 登入）。請用有「Copilot Requests」權限的 fine-grained personal access token；Copilot 不接受 classic token（ghp_）。',
-      muse: '儲存後，Harness Relay 啟動 Muse Code 時會帶入 META_API_KEY，它就改用這把金鑰（Meta API 計費），而不是你的 Meta 帳號登入。',
+        '儲存後，Harness Relay 啟動 GitHub Copilot 時會帶入 COPILOT_GITHUB_TOKEN（優先於它保存的 GitHub 登入）。請用有「Copilot Requests」權限的 fine-grained personal access token；GitHub Copilot 不接受 classic token（ghp_）。',
+      muse: '儲存後，Harness Relay 啟動 Meta Muse Code 時會帶入 META_API_KEY，它就改用這把金鑰（Meta API 計費），而不是你的 Meta 帳號登入。',
     },
     /** Installing a CLI from its card: into a folder of Harness Relay's own, which removing it deletes. */
     cliInstall: {
@@ -7553,7 +7598,7 @@ export const zhTW = {
     steps: [
       {
         title: '認識 Harness Relay',
-        body: 'Claude Code、Codex、Copilot 等 AI 成員在同一個對話裡組隊，一起幫你完成任務，全都在你的電腦上執行。',
+        body: 'Anthropic Claude Code、OpenAI Codex、GitHub Copilot 等 AI 成員在同一個對話裡組隊，一起幫你完成任務，全都在你的電腦上執行。',
       },
       {
         title: '準備一位成員',
@@ -7595,7 +7640,7 @@ export const zhTW = {
       },
       {
         title: '其他裝置直連',
-        body: '從其他裝置交辦任務、核准請求，成員照樣在這台電腦上執行。',
+        body: '先在這台電腦完成兩步 Tailscale 設定（重開機後保持生效），用手機掃碼登入並加入主畫面即可直接開啟，不必再輸入新代碼。',
         action: '其他裝置直連',
       },
       {

@@ -542,7 +542,15 @@
               </tr>
               <tr>
                 <th scope="row"><b>Share with your phone</b> says it could not read what the computer shares</th>
-                <td>Check that Tailscale runs on the computer and is signed in, then choose <b>Share with your phone</b> again.</td>
+                <td>Check that Tailscale runs on the computer and is signed in, then click <b>Set up Tailscale on this computer</b> again in <b>Settings → Notifications → Open on another device</b>.</td>
+              </tr>
+              <tr>
+                <th scope="row">The phone cannot connect after restarting the computer</th>
+                <td>Open <b>Settings → Notifications → Open on another device</b> on the computer and verify Steps 1 and 2 both show ready (click <b>Set up Tailscale on this computer</b> if Step 2 says <b>Temporary only</b> or <b>Not set up</b>). In the desktop app, keep <b>Open at login</b> enabled.</td>
+              </tr>
+              <tr>
+                <th scope="row">Adding to the Home Screen asked for a new code</th>
+                <td>Make sure you signed in over your private HTTPS Tailscale address in Safari first (on iOS / iPadOS 17.2+), then tap <b>Share → Add to Home Screen</b> so your sign-in carries over automatically. On older iOS versions or if Safari’s session was signed out, generate a fresh code from the computer.</td>
               </tr>
             </tbody>
           </table>

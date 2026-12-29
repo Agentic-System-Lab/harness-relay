@@ -1106,7 +1106,7 @@ export function createCodexUpdateHandler(emit: (e: AgentEvent) => void) {
         const item = p.item ?? {};
         if (item.type === 'collabAgentToolCall') return collab(method, item);
         if (item.type === 'subAgentActivity') return activity(item);
-        if (item.type === 'contextCompaction') return emit({ type: 'notice', text: t().cliCompacted('Codex') });
+        if (item.type === 'contextCompaction') return emit({ type: 'notice', text: t().cliCompacted(PROVIDER_LABEL.codex) });
         if (item.type === 'agentMessage') {
           if (typeof item.text === 'string') lastMessage = item.text;
           if (!streamedText.has(item.id) && item.text) emit({ type: 'text', text: String(item.text) });
@@ -1179,7 +1179,8 @@ export function createCodexUpdateHandler(emit: (e: AgentEvent) => void) {
         break;
       case 'model/rerouted':
         // `fromModel`, `toModel` and `reason` (`highRiskCyberActivity`), as Codex 0.167.0's schema has them.
-        if (p.toModel) emit({ type: 'notice', text: t().cliModelSwitched('Codex', String(p.fromModel ?? ''), String(p.toModel)) });
+        if (p.toModel)
+          emit({ type: 'notice', text: t().cliModelSwitched(PROVIDER_LABEL.codex, String(p.fromModel ?? ''), String(p.toModel)) });
         break;
     }
   }

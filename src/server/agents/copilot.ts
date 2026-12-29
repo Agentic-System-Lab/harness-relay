@@ -1588,18 +1588,21 @@ export function createCopilotUpdateHandler(emit: (e: AgentEvent) => void, opts: 
         closeText();
         emit({
           type: 'notice',
-          text: d.success === false ? t().cliCompactFailed('Copilot', text(d.error) ?? text(d.failureReason)) : t().cliCompacted('Copilot'),
+          text:
+            d.success === false
+              ? t().cliCompactFailed(PROVIDER_LABEL.copilot, text(d.error) ?? text(d.failureReason))
+              : t().cliCompacted(PROVIDER_LABEL.copilot),
         });
         return;
       case 'assistant.turn_retry':
         closeText();
-        emit({ type: 'notice', text: t().cliRetrying('Copilot', undefined, undefined, text(d.reason)) });
+        emit({ type: 'notice', text: t().cliRetrying(PROVIDER_LABEL.copilot, undefined, undefined, text(d.reason)) });
         return;
       case 'session.model_change':
         // Its own switch only (a rate limit's, say), not the model this turn set.
         if (!text(d.newModel) || !(text(d.cause) || COPILOT_OWN_MODEL_CHANGE.has(d.source))) return;
         closeText();
-        emit({ type: 'notice', text: t().cliModelSwitched('Copilot', text(d.previousModel) ?? '', d.newModel) });
+        emit({ type: 'notice', text: t().cliModelSwitched(PROVIDER_LABEL.copilot, text(d.previousModel) ?? '', d.newModel) });
         return;
     }
   }

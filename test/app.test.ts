@@ -2444,7 +2444,7 @@ describe('accounts', () => {
     settings.update('codex', { bin });
     const res = await call('POST', '/api/providers/codex/login', { method: 'device' });
     expect(res.status).toBe(409);
-    expect((await res.json()).error).toMatch(/^Codex 0\.27\.0 is too old: Harness Relay needs \d+\.\d+\.\d+ or later/);
+    expect((await res.json()).error).toMatch(/^OpenAI Codex 0\.27\.0 is too old: Harness Relay needs \d+\.\d+\.\d+ or later/);
     // `codex login` was never started.
     expect(readFileSync(`${bin}.starts`, 'utf8').trim().split('\n')).toEqual(['--version']);
   });
@@ -4453,7 +4453,7 @@ describe('what each CLI loads by itself', () => {
       mcpServers: [],
       memory: [],
       memoryFromFiles: true,
-      errors: ['Codex did not answer in time.'],
+      errors: ['OpenAI Codex did not answer in time.'],
       checkedAt: 1,
     });
     // A folder cannot be chosen: other sites must not be able to start a CLI in one.

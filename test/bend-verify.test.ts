@@ -383,6 +383,14 @@ import {
   STOP_HELD,
   ENDPOINT_CONTEXT_IGNORED,
   endpointContextIgnored,
+  CLOUD_PROVIDERS,
+  PROVIDER_COMPANY,
+  PROVIDER_LABEL,
+  PROVIDER_SHORT_NAME,
+  isCloudProvider,
+  providerHasCompanyPrefix,
+  providerLabel,
+  providerShortName,
   OPEN_ENDPOINT_EFFORTS,
   OPEN_PROVIDERS,
   ENDPOINT_CLI,
@@ -391,11 +399,13 @@ import {
   inheritedEffort,
   isEffortAllowed,
   type AppPreviewRequest,
+  type Provider,
   type ProviderModels,
 } from '../src/shared/types';
 import { providerRefusedAtPermission, plannerContext, memberAvailable, fitAgents } from '../src/server/planner';
-import { allowedPhoneOrigin, createApp, isLoopbackWebhookRequest } from '../src/server/app';
-import { phoneAddressRoute, resolvePhoneAddress, servedUrl } from '../src/server/tailscale';
+import { allowedPhoneOrigin, createApp, httpsSessionRestoreAllowed, isLoopbackWebhookRequest } from '../src/server/app';
+import { AuthStore } from '../src/server/auth';
+import { isTailscaleSetupReady, persistentSharePlan, phoneAddressRoute, resolvePhoneAddress, servedUrl } from '../src/server/tailscale';
 import { ProviderService } from '../src/server/providers';
 import { AppPreviews, previewObserveAllowed, shouldRenderPreviewErrorPage } from '../src/server/appPreviews';
 import { serverNeedsBuild } from '../src/server/previewDockerPackages';
@@ -14015,6 +14025,43 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
     }
   });
 
+  it('cross-checks cloud AI member company-prefix display names and short @mention handles against bend/features.bend', async () => {
+    const features = await load('features');
+    const companies = Object.values(PROVIDER_COMPANY);
+    const allProviders: Provider[] = [...PROVIDERS, 'acp:qwen-code', 'acp:minimax'];
+    const customList = [
+      { id: 'qwen-code', name: 'Qwen Code' },
+      { id: 'minimax', name: 'MiniMax Agent' },
+    ];
+    expect(CLOUD_PROVIDERS).toHaveLength(6);
+    expect(CLOUD_PROVIDERS.length + OPEN_PROVIDERS.length).toBe(PROVIDERS.length);
+
+    for (const p of allProviders) {
+      const kind = isCloudProvider(p) ? { $: 'ProviderCloud' } : isOpenProvider(p) ? { $: 'ProviderOpen' } : { $: 'ProviderCustomAcp' };
+      const bendHasPrefix = Boolean(features.provider_has_company_prefix!(kind));
+      const tsHasPrefix = providerHasCompanyPrefix(p);
+      expect(tsHasPrefix, `providerHasCompanyPrefix(${p})`).toBe(bendHasPrefix);
+
+      const label = providerLabel(p, customList);
+      if (isCloudProvider(p)) {
+        expect(label.startsWith(`${PROVIDER_COMPANY[p]} `), `${p} label=${label}`).toBe(true);
+      } else {
+        for (const c of companies) {
+          expect(label.startsWith(`${c} `), `non-cloud ${p} label=${label}`).toBe(false);
+        }
+      }
+
+      const handle = providerShortName(p, customList);
+      const handleHasCompanyPrefix = companies.some((c) => handle === c || handle.startsWith(`${c} `));
+      const bendHandleHasPrefix = Boolean(features.short_handle_has_company_prefix!(kind));
+      expect(handleHasCompanyPrefix, `short handle for ${p}: ${handle}`).toBe(bendHandleHasPrefix);
+      if (isCloudProvider(p)) {
+        expect(handle).toBe(PROVIDER_SHORT_NAME[p]);
+        expect(PROVIDER_LABEL[p]).toContain(handle);
+      }
+    }
+  });
+
   it('cross-checks default Relay browser access, user-applied kit counting, and 2-step first-run onboarding against bend/features.bend', async () => {
     const features = await load('features');
     // 1. Exhaustive check of `relay_group_effective_access` driven against BOTH pure `resolveRelayGroupProviders()` AND real `ToolLibrary`.
@@ -14086,6 +14133,243 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
         const ts = shouldShowFirstRunSteps(guide, hasConversations);
         const bend = Boolean(features.first_run_steps_shown!(hasConversations, hasBase));
         expect(ts, `hasConv=${hasConversations} hasBase=${hasBase}`).toBe(bend);
+      }
+    }
+  });
+
+  it('cross-checks HTTPS Home Screen session restore and persistent 2-step Tailscale setup against security.bend', async () => {
+    const sec = await load('security');
+    const bools = [false, true];
+
+    // 1. https_session_restore_allowed vs httpsSessionRestoreAllowed() across all 2^7 = 128 states.
+    for (const isHttps of bools) {
+      for (const isLoopbackHost of bools) {
+        for (const hostAllowed of bools) {
+          for (const originExactMatch of bools) {
+            for (const secFetchSiteOk of bools) {
+              for (const hasValidHostCookie of bools) {
+                for (const withinRateLimit of bools) {
+                  const bendAllowed = Boolean(
+                    sec.https_session_restore_allowed!(
+                      isHttps,
+                      isLoopbackHost,
+                      hostAllowed,
+                      originExactMatch,
+                      secFetchSiteOk,
+                      hasValidHostCookie,
+                      withinRateLimit,
+                    ),
+                  );
+                  const tsAllowed = httpsSessionRestoreAllowed({
+                    isHttps,
+                    isLoopbackHost,
+                    hostAllowed,
+                    originExactMatch,
+                    secFetchSiteOk,
+                    hasValidHostCookie,
+                    withinRateLimit,
+                  });
+                  expect(
+                    tsAllowed,
+                    JSON.stringify({
+                      isHttps,
+                      isLoopbackHost,
+                      hostAllowed,
+                      originExactMatch,
+                      secFetchSiteOk,
+                      hasValidHostCookie,
+                      withinRateLimit,
+                    }),
+                  ).toBe(bendAllowed);
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+
+    // 2. Real POST /api/auth/restore HTTP handler parity against security.bend.
+    const restoreDb = openDatabase(':memory:');
+    try {
+      const store = new Store(restoreDb);
+      const settings = new SettingsStore(restoreDb);
+      const hub = new Hub();
+      const orch = new Orchestrator(store, hub, settings);
+      const auth = new AuthStore(restoreDb);
+      const host = 'phone-box.tail1234.ts.net';
+      const app = createApp({
+        auth,
+        store,
+        settings,
+        hub,
+        orchestrator: orch,
+        providers: new ProviderService(settings),
+        extraHosts: [host],
+      });
+      const { code } = auth.createCode(60_000);
+      const claimed = auth.redeem(code, 'Safari · iPhone')!;
+      const validCookie = `__Host-relay_session=${claimed.cookie}`;
+
+      // Valid HTTPS same-origin restore succeeds (matches Bend True).
+      expect(Boolean(sec.https_session_restore_allowed!(true, false, true, true, true, true, true))).toBe(true);
+      const okRes = await app.request('http://127.0.0.1:8787/api/auth/restore', {
+        method: 'POST',
+        headers: {
+          Host: host,
+          Origin: `https://${host}`,
+          'Content-Type': 'application/json',
+          'X-Forwarded-Proto': 'https',
+          'Sec-Fetch-Site': 'same-origin',
+          Cookie: validCookie,
+        },
+        body: '{}',
+      });
+      expect(okRes.status).toBe(200);
+      const okBody = (await okRes.json()) as { key?: string };
+      expect(typeof okBody.key).toBe('string');
+
+      // Plain HTTP, missing Origin, loopback, wrong-port origin, cross-site Sec-Fetch-Site, and invalid cookie all fail (matches Bend False).
+      const deniedCases: Array<{
+        name: string;
+        headers: Record<string, string>;
+        args: [boolean, boolean, boolean, boolean, boolean, boolean, boolean];
+      }> = [
+        {
+          name: 'plain-http',
+          headers: { Host: host, Origin: `http://${host}`, 'Content-Type': 'application/json', Cookie: validCookie },
+          args: [false, false, true, false, true, true, true],
+        },
+        {
+          name: 'missing-origin',
+          headers: {
+            Host: host,
+            'Content-Type': 'application/json',
+            'X-Forwarded-Proto': 'https',
+            'Sec-Fetch-Site': 'same-origin',
+            Cookie: validCookie,
+          },
+          args: [true, false, true, false, true, true, true],
+        },
+        {
+          name: 'loopback',
+          headers: {
+            Host: '127.0.0.1:8787',
+            Origin: 'https://127.0.0.1:8787',
+            'Content-Type': 'application/json',
+            'X-Forwarded-Proto': 'https',
+            Cookie: validCookie,
+          },
+          args: [true, true, true, true, true, true, true],
+        },
+        {
+          name: 'different-port-origin',
+          headers: {
+            Host: host,
+            Origin: `https://${host}:9999`,
+            'Content-Type': 'application/json',
+            'X-Forwarded-Proto': 'https',
+            Cookie: validCookie,
+          },
+          args: [true, false, true, false, true, true, true],
+        },
+        {
+          name: 'cross-site-fetch',
+          headers: {
+            Host: host,
+            Origin: `https://${host}`,
+            'Content-Type': 'application/json',
+            'X-Forwarded-Proto': 'https',
+            'Sec-Fetch-Site': 'cross-site',
+            Cookie: validCookie,
+          },
+          args: [true, false, true, true, false, true, true],
+        },
+        {
+          name: 'invalid-cookie',
+          headers: {
+            Host: host,
+            Origin: `https://${host}`,
+            'Content-Type': 'application/json',
+            'X-Forwarded-Proto': 'https',
+            'Sec-Fetch-Site': 'same-origin',
+            Cookie: '__Host-relay_session=bogus',
+          },
+          args: [true, false, true, true, true, false, true],
+        },
+      ];
+      for (const tc of deniedCases) {
+        expect(Boolean(sec.https_session_restore_allowed!(...tc.args)), tc.name).toBe(false);
+        const r = await app.request('http://127.0.0.1:8787/api/auth/restore', {
+          method: 'POST',
+          headers: tc.headers,
+          body: '{}',
+        });
+        expect(r.status, tc.name).toBeGreaterThanOrEqual(400);
+      }
+    } finally {
+      restoreDb.close();
+    }
+
+    // 3. tailscale_persistent_plan vs persistentSharePlan() across all 2^3 = 8 cases.
+    const planTag: Record<ReturnType<typeof persistentSharePlan>['kind'], string> = {
+      shared: 'TsPlanShared',
+      share: 'TsPlanShare',
+      'ports-taken': 'TsPlanPortsTaken',
+      unknown: 'TsPlanUnknown',
+    };
+    const allPortsBusy = {
+      TCP: { '443': { HTTP: true }, '8443': { HTTP: true }, '10000': { HTTP: true } },
+    };
+    const persistentBg = {
+      TCP: { '443': { HTTPS: true } },
+      Web: { 'my-mac.tail1234.ts.net:443': { Handlers: { '/': { Proxy: 'http://127.0.0.1:8787' } } } },
+    };
+    const foregroundOnly = {
+      Foreground: {
+        s1: {
+          TCP: { '443': { HTTPS: true } },
+          Web: { 'my-mac.tail1234.ts.net:443': { Handlers: { '/': { Proxy: 'http://127.0.0.1:8787' } } } },
+        },
+      },
+    };
+    const foregroundAllTaken = {
+      TCP: { '8443': { HTTP: true }, '10000': { HTTP: true } },
+      Foreground: {
+        s1: {
+          TCP: { '443': { HTTPS: true } },
+          Web: { 'my-mac.tail1234.ts.net:443': { Handlers: { '/': { Proxy: 'http://127.0.0.1:9999' } } } },
+        },
+      },
+    };
+    for (const statusReadable of bools) {
+      for (const hasPersistentShare of bools) {
+        for (const hasFreeHttpsPort of bools) {
+          const bendPlan = (sec.tailscale_persistent_plan!(statusReadable, hasPersistentShare, hasFreeHttpsPort) as { $: string }).$;
+          const statusJson = !statusReadable
+            ? 'not json {'
+            : hasPersistentShare
+              ? JSON.stringify(persistentBg)
+              : hasFreeHttpsPort
+                ? JSON.stringify(foregroundOnly)
+                : JSON.stringify(allPortsBusy);
+          const tsPlan = persistentSharePlan(statusJson, 8787);
+          expect(planTag[tsPlan.kind], JSON.stringify({ statusReadable, hasPersistentShare, hasFreeHttpsPort })).toBe(bendPlan);
+        }
+      }
+    }
+    expect(persistentSharePlan(JSON.stringify(foregroundAllTaken), 8787)).toEqual({ kind: 'ports-taken' });
+
+    // 4. tailscale_setup_ready vs isTailscaleSetupReady() across all 2^4 = 16 states.
+    for (const installed of bools) {
+      for (const running of bools) {
+        for (const persistent of bools) {
+          for (const hostAllowed of bools) {
+            const bendReady = Boolean(sec.tailscale_setup_ready!(installed, running, persistent, hostAllowed));
+            const tsReady = isTailscaleSetupReady({ installed, running, persistent, hostAllowed });
+            expect(tsReady, JSON.stringify({ installed, running, persistent, hostAllowed })).toBe(bendReady);
+          }
+        }
       }
     }
   });

@@ -6,7 +6,7 @@
 
 ## 1. 安裝與啟動
 
-需要 Node.js 24.11 以上（Node 24 LTS），以及至少一個 agent CLI：`claude`、`codex`、`grok`、`agy`（Antigravity）、`copilot`（GitHub Copilot）、`muse`（Muse Code），或五個開源 agent 之一（`opencode`、`goose`、`cline`、`openhands`、`pi`）。各自去哪裡取得、Harness Relay 以哪些版本驗證過，見下方的[安裝 agent 的 CLI](#安裝-agent-的-cli)。編輯與平行模式還需要 [Git](https://git-scm.com/downloads)，Harness Relay 用它做快照與 worktree。
+需要 Node.js 24.11 以上（Node 24 LTS），以及至少一個 agent CLI：`claude`（Anthropic Claude Code）、`codex`（OpenAI Codex）、`grok`（xAI Grok）、`agy`（Google Antigravity）、`copilot`（GitHub Copilot）、`muse`（Meta Muse Code），或五個開源 agent 之一（`opencode`、`goose`、`cline`、`openhands`、`pi`）。各自去哪裡取得、Harness Relay 以哪些版本驗證過，見下方的[安裝 agent 的 CLI](#安裝-agent-的-cli)。編輯與平行模式還需要 [Git](https://git-scm.com/downloads)，Harness Relay 用它做快照與 worktree。
 
 ```bash
 npm install
@@ -32,12 +32,12 @@ npm start
 
 要登入的六個：
 
-- [Claude Code](https://docs.claude.com/en/docs/claude-code)（`claude`；以 2.1.358 驗證過；需要 2.1.83 以上）
-- [Codex CLI](https://github.com/openai/codex)（`codex`；以 0.180.0 驗證過；需要 0.133.0 以上）
-- [Grok CLI](https://github.com/xai-org/grok-build)（`grok`；以 1.0.77 驗證過；需要 1.0.0 以上）
-- [Antigravity CLI](https://antigravity.google/download)（`agy`；在 macOS 與 Linux 上以 1.6.4 驗證過，Windows 上以 1.5.6 驗證過；需要 1.5.0 以上），用你的 Google 帳號或 Gemini API key 登入，而且只用 Google 自己的 Gemini 模型執行（見[登入](#登入)）
-- [GitHub Copilot CLI](https://github.com/features/copilot/cli)（`copilot`，npm `@github/copilot`；在 macOS 與 Linux 上以 1.0.129 驗證過，Windows 上以 1.0.109 驗證過；需要 1.0.103 以上），用你的 GitHub 帳號或 GitHub token 登入。在 Linux 上，完全存取以外它的沙箱需要 bubblewrap、slirp4netns，以及 unprivileged user namespace 與 network namespace（見[各平台的作業系統沙箱 → Linux](sandboxing.zh-TW.md#linux)）。
-- [Muse Code](https://dev.meta.ai/products/muse-code/)（`muse`；在 macOS 與 Linux 上以 1.5.1 驗證過，Windows 上以 1.4.18 驗證過；需要 1.4.18 以上），用你的 Meta 帳號或 Meta API key 登入
+- [Anthropic Claude Code](https://docs.claude.com/en/docs/claude-code)（`claude`；以 2.1.358 驗證過；需要 2.1.83 以上）
+- [OpenAI Codex](https://github.com/openai/codex)（`codex`；以 0.180.0 驗證過；需要 0.133.0 以上）
+- [xAI Grok](https://github.com/xai-org/grok-build)（`grok`；以 1.0.77 驗證過；需要 1.0.0 以上）
+- [Google Antigravity](https://antigravity.google/download)（`agy`；在 macOS 與 Linux 上以 1.6.4 驗證過，Windows 上以 1.5.6 驗證過；需要 1.5.0 以上），用你的 Google 帳號或 Gemini API key 登入，而且只用 Google 自己的 Gemini 模型執行（見[登入](#登入)）
+- [GitHub Copilot](https://github.com/features/copilot/cli)（`copilot`，npm `@github/copilot`；在 macOS 與 Linux 上以 1.0.129 驗證過，Windows 上以 1.0.109 驗證過；需要 1.0.103 以上），用你的 GitHub 帳號或 GitHub token 登入。在 Linux 上，完全存取以外它的沙箱需要 bubblewrap、slirp4netns，以及 unprivileged user namespace 與 network namespace（見[各平台的作業系統沙箱 → Linux](sandboxing.zh-TW.md#linux)）。
+- [Meta Muse Code](https://dev.meta.ai/products/muse-code/)（`muse`；在 macOS 與 Linux 上以 1.5.1 驗證過，Windows 上以 1.4.18 驗證過；需要 1.4.18 以上），用你的 Meta 帳號或 Meta API key 登入
 
 Muse Code 在 macOS 與 Linux 上用 `curl -fsSL https://dev.meta.ai/install.sh | bash` 安裝，在 Windows PowerShell 用 `irm https://dev.meta.ai/install.ps1 | iex`；它的安裝程式會透過你 shell 的設定檔把一個啟動器放上 `PATH`，啟動器會自己把 Muse 保持在最新版（在 Windows 上是 `muse.cmd`，Harness Relay 會啟動它指名的版本）。在 Windows 上，Muse Code 1.4.18 在 Harness Relay 裡完全存取以外的權限不執行任何指令，完成 Muse 自己的沙箱設定（`muse sandbox windows setup`）後也一樣：Harness Relay 驅動它的那個模式在那裡不用沙箱，所以它的指令會失敗，而不會在沙箱外執行；它的檔案工具能用，完全存取時也能執行指令。
 
@@ -215,13 +215,13 @@ Harness Relay 更新時開著的聊天頁面，會在一分鐘內（或你回到
 
 | Agent | 方式 | 操作 |
 | --- | --- | --- |
-| Claude Code | Claude 訂閱帳號 / Anthropic Console | 開啟連結並授權，把頁面顯示的授權碼貼到輸入框，按 **送出**。 |
-| Codex | ChatGPT 裝置碼 | 開啟連結、登入 ChatGPT，輸入畫面上的一次性代碼（點一下即可複製）。 |
-| Codex | ChatGPT 瀏覽器登入 | 會在這台電腦開啟瀏覽器，在瀏覽器完成登入。 |
-| Grok | xAI 裝置碼 / xAI 瀏覽器登入 | 開啟連結並確認代碼。 |
-| Antigravity | Google 帳號 | 在任何一台裝置的瀏覽器開啟連結（不會在這台電腦開瀏覽器）並登入 Google，再把頁面顯示的授權碼（或整個網址）貼到輸入框，按 **送出**。 |
-| Copilot | GitHub 帳號（裝置代碼） | 在任何一台裝置的瀏覽器開啟 GitHub 連結（`https://github.com/login/device`），輸入畫面上的代碼（點一下即可複製）並授權。 |
-| Muse Code | Meta 帳號 | 在任何一台裝置的瀏覽器開啟連結（不會在這台電腦開瀏覽器）並登入你的 Meta 帳號，確認頁面上的代碼和連結下方顯示的一樣。 |
+| Anthropic Claude Code | Claude 訂閱帳號 / Anthropic Console | 開啟連結並授權，把頁面顯示的授權碼貼到輸入框，按 **送出**。 |
+| OpenAI Codex | ChatGPT 裝置碼 | 開啟連結、登入 ChatGPT，輸入畫面上的一次性代碼（點一下即可複製）。 |
+| OpenAI Codex | ChatGPT 瀏覽器登入 | 會在這台電腦開啟瀏覽器，在瀏覽器完成登入。 |
+| xAI Grok | xAI 裝置碼 / xAI 瀏覽器登入 | 開啟連結並確認代碼。 |
+| Google Antigravity | Google 帳號 | 在任何一台裝置的瀏覽器開啟連結（不會在這台電腦開瀏覽器）並登入 Google，再把頁面顯示的授權碼（或整個網址）貼到輸入框，按 **送出**。 |
+| GitHub Copilot | GitHub 帳號（裝置代碼） | 在任何一台裝置的瀏覽器開啟 GitHub 連結（`https://github.com/login/device`），輸入畫面上的代碼（點一下即可複製）並授權。 |
+| Meta Muse Code | Meta 帳號 | 在任何一台裝置的瀏覽器開啟連結（不會在這台電腦開瀏覽器）並登入你的 Meta 帳號，確認頁面上的代碼和連結下方顯示的一樣。 |
 
 CLI 完成後，面板會變成綠色的 **登入成功 ✓**。若出了問題，展開 **CLI 輸出** 可以看到原始輸出。
 

@@ -19,12 +19,14 @@ export function signInWhere(o: { desktopServer: boolean; userAgent: string }): S
   return inDesktopWindow(o.userAgent) ? 'desktop-window' : 'desktop-browser';
 }
 
-/** What the page needs to sign in with a link: the API's two calls and the address. */
+/** What the page needs to sign in with a link: the API's calls and the address. */
 export interface LinkDeps {
   /** GET /api/auth. */
-  status(): Promise<{ signedIn: boolean; desktop?: boolean }>;
+  status(): Promise<{ signedIn: boolean; desktop?: boolean; restore?: boolean }>;
   /** POST /api/auth/login: rejects when the code does not work. */
   signIn(code: string): Promise<void>;
+  /** POST /api/auth/restore: restores a missing localStorage key from an inherited HTTPS `__Host-` cookie. */
+  restore?(): Promise<void>;
   /** The address's fragment (`location.hash`). */
   hash(): string;
   /** Takes the code out of the address, so it stays in neither the history nor a shared link. */
@@ -107,13 +109,23 @@ export interface PageStart extends LinkResult {
 
 /**
  * The page's first check: the server's word, then the link the page opened with, if any (the desktop
- * app always opens it with one). The server is asked once, also for a link that does not work.
+ * app always opens it with one), or an automatic HTTPS Home Screen cookie restore when Safari copied
+ * the `__Host-` cookie without `localStorage`. The server is asked once, also for a link that does not work.
  */
 export async function pageStart(d: LinkDeps): Promise<PageStart> {
-  const status = await d.status().catch(() => ({ signedIn: false, desktop: false }));
+  const status = await d.status().catch(() => ({ signedIn: false, desktop: false, restore: false }));
   const desktop = status.desktop === true;
   const link = await signInWithLink(d, () => status.signedIn);
-  return link ? { ...link, desktop } : { signedIn: status.signedIn, desktop };
+  if (link) return { ...link, desktop };
+  if (!status.signedIn && status.restore === true && d.restore) {
+    try {
+      await d.restore();
+      return { signedIn: true, desktop };
+    } catch {
+      return { signedIn: false, desktop };
+    }
+  }
+  return { signedIn: status.signedIn, desktop };
 }
 
 /** Where the page keeps its first check while it runs (a React ref). */

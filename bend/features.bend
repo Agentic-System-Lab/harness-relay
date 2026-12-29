@@ -2419,3 +2419,34 @@ def first_run_steps_shown(has_conversations: Bool, has_completed_tour_base: Bool
     case _ _:
       False{}
 
+# Cloud AI member company-prefix display naming (`src/shared/types.ts`: `CLOUD_PROVIDERS`,
+# `PROVIDER_COMPANY`, `PROVIDER_LABEL`, `PROVIDER_SHORT_NAME`, `providerHasCompanyPrefix`,
+# `providerShortName`).
+# - All six built-in cloud AI members (`claude`, `codex`, `grok`, `antigravity`, `copilot`, `muse`)
+#   always prepend their backing company name (`Anthropic`, `OpenAI`, `xAI`, `Google`, `GitHub`,
+#   `Meta`) in `PROVIDER_LABEL` / `providerLabel`.
+# - Open-source members and custom ACP harnesses never get a cloud company prefix.
+# - Default chat `@mention` handles (`providerShortName`) never carry a cloud company prefix.
+type ProviderKind is Data:
+  ProviderCloud{}
+  ProviderOpen{}
+  ProviderCustomAcp{}
+
+def provider_has_company_prefix(kind: ProviderKind) -> Bool:
+  match kind:
+    case ProviderCloud{}:
+      True{}
+    case ProviderOpen{}:
+      False{}
+    case ProviderCustomAcp{}:
+      False{}
+
+def short_handle_has_company_prefix(kind: ProviderKind) -> Bool:
+  match kind:
+    case ProviderCloud{}:
+      False{}
+    case ProviderOpen{}:
+      False{}
+    case ProviderCustomAcp{}:
+      False{}
+
