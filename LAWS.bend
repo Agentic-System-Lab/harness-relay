@@ -10424,3 +10424,114 @@ law custom_acp_label_no_company_prefix:
 law short_handle_never_has_company_prefix:
   for kind: Feat.ProviderKind
   {Feat.short_handle_has_company_prefix(kind) == False{} : Bool}
+
+# --- Simplified Common App Auth Security & State Invariants ----------------
+
+# Remote plain HTTP is never allowed for ICS subscription feeds.
+law ics_never_allows_remote_http:
+  for ui: Bool
+  for h: Bool
+  for rp: Bool
+  {Sec.ics_url_allowed(False{}, False{}, ui, h, rp) == False{} : Bool}
+
+# ICS URLs containing userinfo are never allowed.
+law ics_never_allows_userinfo:
+  for https: Bool
+  for lb: Bool
+  for h: Bool
+  for rp: Bool
+  {Sec.ics_url_allowed(https, lb, True{}, h, rp) == False{} : Bool}
+
+# ICS URLs containing a fragment hash are never allowed.
+law ics_never_allows_hash:
+  for https: Bool
+  for lb: Bool
+  for ui: Bool
+  for rp: Bool
+  {Sec.ics_url_allowed(https, lb, ui, True{}, rp) == False{} : Bool}
+
+# ICS URLs targeting Relay's own ports are never allowed.
+law ics_never_allows_relay_port:
+  for https: Bool
+  for lb: Bool
+  for ui: Bool
+  for h: Bool
+  {Sec.ics_url_allowed(https, lb, ui, h, True{}) == False{} : Bool}
+
+# Subscribed ICS calendars never allow write operations.
+law ics_never_allows_writes:
+  for write_intent: Bool
+  {Sec.ics_can_write(True{}, write_intent) == False{} : Bool}
+
+# Client views never expose raw private ICS subscription URLs.
+law ics_never_exposes_raw_url:
+  for is_ics: Bool
+  {Sec.ics_view_exposes_raw_url(is_ics) == False{} : Bool}
+
+# Oversized Google client JSON files are rejected.
+law google_json_rejects_oversized:
+  for inst: Bool
+  for cid: Bool
+  for sec: Bool
+  {Sec.google_client_json_accepted(False{}, inst, cid, sec) == False{} : Bool}
+
+# Non-Desktop (e.g. web) Google client JSON files are rejected.
+law google_json_rejects_non_desktop:
+  for sz: Bool
+  for cid: Bool
+  for sec: Bool
+  {Sec.google_client_json_accepted(sz, False{}, cid, sec) == False{} : Bool}
+
+# Google client JSON requires a valid client_id.
+law google_json_requires_client_id:
+  for sz: Bool
+  for inst: Bool
+  for sec: Bool
+  {Sec.google_client_json_accepted(sz, inst, False{}, sec) == False{} : Bool}
+
+# Google client JSON requires a valid client_secret.
+law google_json_requires_secret:
+  for sz: Bool
+  for inst: Bool
+  for cid: Bool
+  {Sec.google_client_json_accepted(sz, inst, cid, False{}) == False{} : Bool}
+
+# Valid Desktop Google client JSON is accepted.
+law google_json_accepts_valid_desktop:
+  {Sec.google_client_json_accepted(True{}, True{}, True{}, True{}) == True{} : Bool}
+
+# Outlook PowerShell read-only session never sends mail.
+law outlook_ps_read_session_never_sends:
+  for same_acct: Bool
+  for same_tenant: Bool
+  {Sec.outlook_ps_can_send(False{}, same_acct, same_tenant) == False{} : Bool}
+
+# Outlook PowerShell send requires matching account identity.
+law outlook_ps_send_requires_same_account:
+  for has_send: Bool
+  for same_tenant: Bool
+  {Sec.outlook_ps_can_send(has_send, False{}, same_tenant) == False{} : Bool}
+
+# Outlook PowerShell send requires matching tenant identity.
+law outlook_ps_send_requires_same_tenant:
+  for has_send: Bool
+  for same_acct: Bool
+  {Sec.outlook_ps_can_send(has_send, same_acct, False{}) == False{} : Bool}
+
+# Outlook PowerShell send is permitted when explicitly bound to the same account and tenant.
+law outlook_ps_send_allowed_when_bound:
+  {Sec.outlook_ps_can_send(True{}, True{}, True{}) == True{} : Bool}
+
+# Non-profile hosted Codex apps never promote `available` to `connected`.
+law hosted_codex_non_profile_never_promotes_available:
+  for verified: Bool
+  {Feat.hosted_codex_effective_status(Feat.HostedAvailable{}, False{}, verified) == Feat.HostedAvailable{} : Feat.HostedStatus}
+
+# Unverified hosted Codex apps never promote `available` to `connected`.
+law hosted_codex_unverified_never_promotes_available:
+  for has_profile: Bool
+  {Feat.hosted_codex_effective_status(Feat.HostedAvailable{}, has_profile, False{}) == Feat.HostedAvailable{} : Feat.HostedStatus}
+
+# Verified profile-checked hosted Codex apps promote `available` to `connected`.
+law hosted_codex_verified_profile_promotes_available:
+  {Feat.hosted_codex_effective_status(Feat.HostedAvailable{}, True{}, True{}) == Feat.HostedConnected{} : Feat.HostedStatus}

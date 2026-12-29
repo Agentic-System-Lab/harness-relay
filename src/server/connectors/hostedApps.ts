@@ -4,7 +4,7 @@ import { rm } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { homedir } from 'node:os';
 import { stripVTControlCharacters } from 'node:util';
-import { HOSTED_APPS } from '../../shared/apps';
+import { HOSTED_APPS, hostedCodexEffectiveStatus } from '../../shared/apps';
 import type { HostedApp, HostedAppStatus, HostedProvider } from '../../shared/types';
 import { claudeMcpName } from '../agents/claude';
 import { codexMcpToolId, codexNativeConfig, codexOverrideArgs } from '../agents/codex';
@@ -25,7 +25,8 @@ function codexAccountKey(
     .update(JSON.stringify([account.id, account.email, account.workspaceName, account.planType]))
     .digest('hex');
 }
-const snapshot = (status: HostedAppStatus): Snapshot => ({ slack: status });
+const snapshot = (status: HostedAppStatus): Snapshot =>
+  Object.fromEntries((Object.keys(HOSTED_APPS) as HostedApp[]).map((app) => [app, status])) as Snapshot;
 
 /** The CLI can also find local MCP servers with the same name. Only a named claude.ai scope is evidence. */
 export function claudeHostedStatus(app: HostedApp, code: number | null, stdout: string, stderr: string): HostedAppStatus {
@@ -93,7 +94,12 @@ export function codexHostedSnapshot(data: unknown): Snapshot {
   const result = snapshot('unknown');
   if (!Array.isArray(data) || data.some((row) => !row || typeof row.id !== 'string')) return result;
   for (const app of Object.keys(HOSTED_APPS) as HostedApp[]) {
-    const rows = data.filter((row) => row.id === HOSTED_APPS[app].codexConnector);
+    const spec = HOSTED_APPS[app];
+    const rows = data.filter((row) =>
+      spec.codexConnector
+        ? row.id === spec.codexConnector
+        : row.packageId === spec.codexPackage || row.slug === spec.codexSlug || row.id === spec.codexPackage,
+    );
     if (!rows.length) result[app] = 'not-found';
     else if (rows.length === 1 && typeof rows[0].enabled === 'boolean' && typeof rows[0].callable === 'boolean') {
       const { enabled, callable } = rows[0];
@@ -172,7 +178,7 @@ async function checkCodex(
             return ask('app/installed', { forceRefresh: true });
           case 3: {
             result = codexHostedSnapshot(m.result.apps);
-            if (!verify || result[verify.app] !== 'available') return finish();
+            if (!verify || !HOSTED_APPS[verify.app].profileVerification || result[verify.app] !== 'available') return finish();
             result[verify.app] = 'unknown';
             return ask('config/read', { cwd: folder });
           }
@@ -355,14 +361,15 @@ export class HostedAppChecks {
         }
         if (mode === 'draft' && state === 'available') {
           const last = this.verified.get(target);
-          if (
+          const fresh = Boolean(
             last &&
             Date.now() - last.time < 5 * 60_000 &&
             accountKey &&
             last.identity === JSON.stringify([current, accountKey]) &&
-            !blocked(last.tool)
-          )
-            return 'connected';
+            !blocked(last.tool),
+          );
+          const effective = hostedCodexEffectiveStatus(state, Boolean(HOSTED_APPS[app].profileVerification), fresh);
+          if (effective === 'connected') return effective;
           this.verified.delete(target);
         }
       }

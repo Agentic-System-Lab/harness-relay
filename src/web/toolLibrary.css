@@ -399,6 +399,91 @@
   margin: 0;
 }
 
+.quick-connect-stack {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+}
+.quick-connect-card {
+  display: grid;
+  gap: 10px;
+  padding: 14px 16px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface-subtle, var(--panel, transparent));
+  min-width: 0;
+}
+.quick-connect-card h5 {
+  margin: 0;
+  font-size: 0.92rem;
+  line-height: 1.35;
+}
+.quick-connect-card p {
+  margin: 0;
+}
+.badge-readonly {
+  white-space: nowrap;
+}
+.google-quick-oauth {
+  display: grid;
+  gap: 12px;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  min-width: 0;
+}
+.google-personal-mode {
+  display: grid;
+  gap: 6px;
+  justify-items: start;
+}
+.google-personal-mode a.ghost {
+  text-decoration: none;
+  text-align: left;
+  line-height: 1.35;
+}
+.google-personal-mode p {
+  margin: 0;
+}
+.google-json-dropzone {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 12px;
+  padding: 10px 12px;
+  border: 1px dashed var(--border);
+  border-radius: 8px;
+  min-width: 0;
+}
+.google-json-dropzone button {
+  overflow-wrap: normal;
+  word-break: normal;
+  max-width: 100%;
+}
+.google-json-dropzone.dragging {
+  border-color: var(--accent, var(--text));
+  background: color-mix(in srgb, var(--accent, var(--text)) 8%, transparent);
+}
+@media (max-width: 420px) {
+  .google-quick-oauth {
+    padding: 10px;
+  }
+  .google-json-dropzone {
+    padding: 8px 10px;
+  }
+  .google-json-dropzone button {
+    padding-inline: 10px;
+    font-size: 12.5px;
+  }
+}
+@media (pointer: coarse) {
+  .quick-connect-card :is(button, a.ghost),
+  .google-quick-oauth :is(button, a.ghost) {
+    min-height: 44px;
+  }
+}
+
 /* Recommended scenario tool kits (Settings → Tools) */
 .card.recommended-tools {
   min-width: 0;

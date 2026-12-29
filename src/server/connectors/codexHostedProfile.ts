@@ -8,7 +8,10 @@ const email = (v: unknown) => typeof v === 'string' && /^[^\s@]+@[^\s@]+$/.test(
 const profileName = 'slack_read_user_profile';
 
 export function profilePermission(app: HostedApp, reply: unknown): 'allowed' | 'disabled' | 'unknown' {
+  const connector = HOSTED_APPS[app].codexConnector;
   if (
+    !HOSTED_APPS[app].profileVerification ||
+    !connector ||
     !object(reply) ||
     !Array.isArray(reply.apps) ||
     reply.apps.length !== 1 ||
@@ -17,7 +20,7 @@ export function profilePermission(app: HostedApp, reply: unknown): 'allowed' | '
   )
     return 'unknown';
   const item = reply.apps[0];
-  if (!object(item) || item.id !== HOSTED_APPS[app].codexConnector || !Array.isArray(item.toolSummaries)) return 'unknown';
+  if (!object(item) || item.id !== connector || !Array.isArray(item.toolSummaries)) return 'unknown';
   const matches = item.toolSummaries.filter((t) => object(t) && t.name === profileName);
   if (matches.length !== 1 || matches[0].isReadOnly !== true) return 'unknown';
   if (matches[0].isEnabled === false) return 'disabled';
@@ -28,6 +31,8 @@ export function profilePermission(app: HostedApp, reply: unknown): 'allowed' | '
  * provider-published connector ID. A name collision, multiple links, or a required argument
  * makes the current account ambiguous. Never supply a user ID to one of these tools. */
 export function profileTool(app: HostedApp, reply: unknown): { name: string; link: string | null } | undefined {
+  const connector = HOSTED_APPS[app].codexConnector;
+  if (!HOSTED_APPS[app].profileVerification || !connector) return;
   if (!object(reply) || reply.nextCursor != null || !Array.isArray(reply.data) || reply.data.length !== 1) return;
   const row = reply.data[0];
   if (!object(row) || row.name !== 'codex_apps' || row.pluginId != null || row.httpOrigin !== 'https://chatgpt.com' || !object(row.tools))
@@ -39,7 +44,7 @@ export function profileTool(app: HostedApp, reply: unknown): { name: string; lin
       tool.name !== name ||
       name.split('.').at(-1) !== profileName ||
       !object(tool._meta) ||
-      tool._meta.connector_id !== HOSTED_APPS[app].codexConnector
+      tool._meta.connector_id !== connector
     )
       continue;
     if (

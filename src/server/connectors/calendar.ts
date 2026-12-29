@@ -2,11 +2,13 @@ import type { CalendarAccountView } from '../../shared/types';
 import type { AuthorizedFetch } from '../oauth/providers';
 import { composeEvent, listEvents, putEvent, type CalDavAuth, type CalendarEvent, type NewEvent } from './caldav';
 import { graphAddEvent, graphEvents } from './graph';
+import { icsFeedBackend } from './icsFeed';
 
 /*
  * A calendar of the calendar tools, however it is reached: CalDAV with its password, CalDAV with an
- * OAuth account's token (Google), or Microsoft Graph with one (Microsoft 365, Outlook.com). The tools
- * list events and add one the same way whichever it is, and agents see no difference.
+ * OAuth account's token (Google), Microsoft Graph with one (Microsoft 365, Outlook.com), or a
+ * read-only private iCal (.ics) subscription link. The tools list events and add one the same way
+ * whichever it is (ICS feeds refuse writes), and agents see no difference.
  */
 
 export interface CalendarBackend {
@@ -37,8 +39,9 @@ function caldav(url: string, auth: CalDavAuth): CalendarBackend {
   };
 }
 
-/** The calendar as the tools use it: with its password, or through the account that signs in with OAuth it belongs to. */
+/** The calendar as the tools use it: with its password, as a read-only ICS feed, or through its OAuth account. */
 export function calendarBackend(account: Omit<CalendarAccountView, 'password'>, password: string, oauth?: CalendarOAuth): CalendarBackend {
+  if (account.kind === 'ics') return icsFeedBackend(password);
   if (!account.oauth) return caldav(account.url, { username: account.username, password });
   if (!oauth) throw new Error(`The calendar "${account.name}" signs in with OAuth, which is not set up here`);
   const problem = oauth.problem(account.oauth, 'calendar');

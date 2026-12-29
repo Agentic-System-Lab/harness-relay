@@ -14,6 +14,7 @@ import { runGh, type GhRunner } from '../watch';
 import { answerText } from './caldav';
 import { driveDocumentTools } from './driveDocuments';
 import { nestedVault, noteWriteTools, selectedVault, vaultInventory, vaultParameter, vaultPath } from './obsidian';
+import { gwsDriveReadDocument, gwsDriveSearch, runGws, type GwsRunner } from './gwsCli';
 import type { TeamsGraph } from './teams';
 
 export async function githubStatus(gh: GhRunner = runGh, env: NodeJS.ProcessEnv = process.env): Promise<GithubConnection> {
@@ -74,6 +75,7 @@ export function appTools(
   options: () => AgentFolderOptions,
   gh: GhRunner = runGh,
   teams?: Pick<TeamsGraph, 'connected' | 'status' | 'list' | 'messages'>,
+  gws?: { connected: () => boolean; run?: GwsRunner },
 ): GatewayTool[] {
   const select = (id: unknown) => selectedVault(vaults(), id, options());
   const accounts = (use: 'teams' | 'drive') => oauth.store.accounts().filter((a) => a.uses.includes(use));
@@ -105,6 +107,9 @@ export function appTools(
   };
   const none = (use: 'drive' | 'teams') => () =>
     oauth.clientProblem(use === 'drive' ? 'google' : 'microsoft') ?? (accounts(use).length ? undefined : t().appsConnectFirst);
+  const noDrive = () => (gws?.connected() ? undefined : none('drive')());
+  const useGwsDrive = (which: unknown) =>
+    Boolean(gws?.connected() && (which === 'gwscli' || (which === undefined && !accounts('drive').length)));
   // Existing Microsoft OAuth accounts keep their identity, even if PowerShell signs in with
   // the same email (the two sessions may belong to different tenants).
   const teamsAccount = {
@@ -185,6 +190,7 @@ export function appTools(
       { account: accountSchema, query: string, pageToken: { type: 'string', maxLength: 4096 } },
       [],
       async (a) => {
+        if (useGwsDrive(a.account)) return gwsDriveSearch(String(a.query ?? ''), gws?.run ?? runGws);
         if (a.pageToken !== undefined && (typeof a.pageToken !== 'string' || !a.pageToken || a.pageToken.length > 4096))
           throw new Error(t().invalidField('pageToken'));
         const query = String(a.query ?? '')
@@ -201,7 +207,7 @@ export function appTools(
           orderBy: 'modifiedTime desc',
         });
       },
-      none('drive'),
+      noDrive,
     ),
     readTool(
       'drive',
@@ -209,8 +215,11 @@ export function appTools(
       'Read a Google Docs document as text using the file ID from drive_search.',
       { account: accountSchema, id: string },
       ['id'],
-      (a) => api('drive', a.account)(`files/${id(a.id)}/export`, { mimeType: 'text/plain' }, true),
-      none('drive'),
+      (a) =>
+        useGwsDrive(a.account)
+          ? gwsDriveReadDocument(String(a.id ?? ''), gws?.run ?? runGws)
+          : api('drive', a.account)(`files/${id(a.id)}/export`, { mimeType: 'text/plain' }, true),
+      noDrive,
     ),
     readTool(
       'teams',

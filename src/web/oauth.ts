@@ -23,6 +23,44 @@ export function oauthClientStatus(client: OAuthClientView | undefined): 'disable
   return client?.clientId && (client.provider === 'microsoft' || client.secret) ? 'ready' : 'missing';
 }
 
+/** Google Cloud Console Personal Mode link: creates a single-user Desktop OAuth client with Workspace APIs enabled and no 7-day Testing expiry. */
+export const GOOGLE_PERSONAL_MODE_URL =
+  'https://console.cloud.google.com/auth/overview/personal?apis=ws,wsmcp,tasksmcp&clientType=desktop&isAgent=true';
+
+const MAX_GOOGLE_JSON_BYTES = 64 * 1024;
+
+export type GoogleClientJsonResult =
+  { ok: true; clientId: string; secret: string } | { ok: false; reason: 'too-large' | 'invalid-json' | 'wrong-type' | 'missing-fields' };
+
+/**
+ * Parses a Google Cloud Desktop OAuth `client_secret_*.json` file client-side.
+ * Mirrors `google_client_json_accepted` in `bend/security.bend`:
+ * - Rejects inputs exceeding 64 KB.
+ * - Accepts only Desktop (`installed`) registrations (rejecting `web` clients explicitly).
+ * - Requires both a valid `client_id` and non-empty `client_secret` with no control characters.
+ */
+export function parseGoogleClientJson(raw: string): GoogleClientJsonResult {
+  if (raw.length > MAX_GOOGLE_JSON_BYTES) return { ok: false, reason: 'too-large' };
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return { ok: false, reason: 'invalid-json' };
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return { ok: false, reason: 'invalid-json' };
+  const root = parsed as Record<string, unknown>;
+  if (!root.installed || typeof root.installed !== 'object' || Array.isArray(root.installed)) {
+    return root.web && typeof root.web === 'object' ? { ok: false, reason: 'wrong-type' } : { ok: false, reason: 'missing-fields' };
+  }
+  const installed = root.installed as Record<string, unknown>;
+  const clientId = typeof installed.client_id === 'string' ? installed.client_id.trim() : '';
+  const secret = typeof installed.client_secret === 'string' ? installed.client_secret.trim() : '';
+  if (!clientId || !secret || !/^[A-Za-z0-9._:-]{1,200}$/.test(clientId) || secret.length > 500 || /[\r\n\0]/.test(secret)) {
+    return { ok: false, reason: 'missing-fields' };
+  }
+  return { ok: true, clientId, secret };
+}
+
 /** The services this shared sign-in will disconnect, in the order shown by the provider's account view. */
 export function accountServices(account: Pick<OAuthAccountView, 'provider' | 'uses'>, t: Messages): string {
   const o = t.connectors.oauth;

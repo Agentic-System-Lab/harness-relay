@@ -39,7 +39,10 @@ import {
   sidebarPinEffect,
   sidebarReorderAcceptsItem,
 } from '../src/shared/sidebarOrder';
-import { isDefaultEnabledRelayGroup, resolveRelayGroupProviders } from '../src/shared/apps';
+import { hostedCodexEffectiveStatus, isDefaultEnabledRelayGroup, resolveRelayGroupProviders } from '../src/shared/apps';
+import { checkIcsUrl, icsCanWrite, maskIcsUrl } from '../src/server/connectors/icsFeed';
+import { outlookPsCanSend } from '../src/server/connectors/outlookPs';
+import { parseGoogleClientJson } from '../src/web/oauth';
 import { countsAsUserAppliedRecommendation, parseGuide, shouldShowFirstRunSteps } from '../src/web/tour';
 import type { SidebarDragKind, SidebarDropZone, SidebarStepDirection } from '../src/shared/types';
 import {
@@ -14363,6 +14366,113 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
             const tsReady = isTailscaleSetupReady({ installed, running, persistent, hostAllowed });
             expect(tsReady, JSON.stringify({ installed, running, persistent, hostAllowed })).toBe(bendReady);
           }
+        }
+      }
+    }
+  });
+
+  it('matches simplified Common App auth invariants (ICS feed, Google JSON import, Outlook PowerShell send, hosted Codex status)', async () => {
+    const sec = await load('security');
+    const feat = await load('features');
+    const bools = [false, true] as const;
+
+    // 1. ics_url_allowed vs checkIcsUrl() across all 2^5 = 32 combinations.
+    for (const isHttps of bools) {
+      for (const isLoopback of bools) {
+        for (const hasUserinfo of bools) {
+          for (const hasHash of bools) {
+            for (const isRelayPort of bools) {
+              const bendAllowed = Boolean(sec.ics_url_allowed!(isHttps, isLoopback, hasUserinfo, hasHash, isRelayPort));
+              const proto = isHttps ? 'https' : 'http';
+              const host = isLoopback ? '127.0.0.1' : 'calendar.google.com';
+              const port = isRelayPort ? ':8787' : isHttps ? '' : ':8080';
+              const auth = hasUserinfo ? 'user:pass@' : '';
+              const hash = hasHash ? '#frag' : '';
+              const url = `${proto}://${auth}${host}${port}/calendar/ical/basic.ics${hash}`;
+              // Note: relayPorts() includes 8787 only when host is local/loopback; pass matching own list when testing relay port.
+              const own = isRelayPort ? [host] : [];
+              const tsAllowed = checkIcsUrl(url, own).ok;
+              expect(tsAllowed, JSON.stringify({ isHttps, isLoopback, hasUserinfo, hasHash, isRelayPort, url })).toBe(bendAllowed);
+            }
+          }
+        }
+      }
+    }
+
+    // 2. ics_can_write & ics_view_exposes_raw_url vs real icsCanWrite() & ConnectorStore.saveCalendar().
+    for (const writeIntent of bools) {
+      expect(Boolean(sec.ics_can_write!(true, writeIntent))).toBe(false);
+      expect(icsCanWrite()).toBe(false);
+    }
+    const icsDb = openDatabase(':memory:');
+    try {
+      const icsSettings = new SettingsStore(icsDb);
+      const secretUrl =
+        'https://calendar.google.com/calendar/ical/user%40gmail.com/private-deadbeef1234567890abcdef/basic.ics?key=topsecret';
+      const view = icsSettings.connectors.saveCalendar('gcal-ics', {
+        name: 'My Google Calendar',
+        url: secretUrl,
+        kind: 'ics',
+        username: '',
+      });
+      const shown = view.calendar.find((c) => c.id === 'gcal-ics')!;
+      expect(Boolean(sec.ics_view_exposes_raw_url!(true))).toBe(false);
+      expect(shown.url).toBe(maskIcsUrl(secretUrl));
+      expect(shown.url).not.toContain('deadbeef1234567890abcdef');
+      expect(shown.url).not.toContain('topsecret');
+    } finally {
+      icsDb.close();
+    }
+
+    // 3. google_client_json_accepted vs parseGoogleClientJson() across all 2^4 = 16 combinations.
+    for (const withinSize of bools) {
+      for (const isInstalled of bools) {
+        for (const hasValidClientId of bools) {
+          for (const hasValidSecret of bools) {
+            const bendAccepted = Boolean(sec.google_client_json_accepted!(withinSize, isInstalled, hasValidClientId, hasValidSecret));
+            let raw: string;
+            if (!withinSize) {
+              raw = 'x'.repeat(70_000);
+            } else {
+              const payload = {
+                client_id: hasValidClientId ? '123456-abc.apps.googleusercontent.com' : '',
+                client_secret: hasValidSecret ? 'GOCSPX-valid-secret-123' : '',
+              };
+              raw = JSON.stringify(isInstalled ? { installed: payload } : { web: payload });
+            }
+            const tsAccepted = parseGoogleClientJson(raw).ok;
+            expect(tsAccepted, JSON.stringify({ withinSize, isInstalled, hasValidClientId, hasValidSecret })).toBe(bendAccepted);
+          }
+        }
+      }
+    }
+
+    // 4. outlook_ps_can_send vs outlookPsCanSend() across all 2^3 = 8 combinations.
+    for (const hasSendSession of bools) {
+      for (const sameAccount of bools) {
+        for (const sameTenant of bools) {
+          const bendCanSend = Boolean(sec.outlook_ps_can_send!(hasSendSession, sameAccount, sameTenant));
+          expect(outlookPsCanSend(hasSendSession, sameAccount, sameTenant)).toBe(bendCanSend);
+        }
+      }
+    }
+
+    // 5. hosted_codex_effective_status vs hostedCodexEffectiveStatus() across all 6 * 2 * 2 = 24 states.
+    const statusMap = [
+      ['connected', { $: 'HostedConnected' }],
+      ['available', { $: 'HostedAvailable' }],
+      ['needs-auth', { $: 'HostedNeedsAuth' }],
+      ['not-found', { $: 'HostedNotFound' }],
+      ['disabled', { $: 'HostedDisabled' }],
+      ['unknown', { $: 'HostedUnknown' }],
+    ] as const;
+    const tagToStatus = Object.fromEntries(statusMap.map(([s, b]) => [b.$, s]));
+    for (const [tsRaw, bendRaw] of statusMap) {
+      for (const hasProfile of bools) {
+        for (const verified of bools) {
+          const bendOut = (feat.hosted_codex_effective_status!(bendRaw, hasProfile, verified) as { $: string }).$;
+          const tsOut = hostedCodexEffectiveStatus(tsRaw, hasProfile, verified);
+          expect(tsOut, JSON.stringify({ tsRaw, hasProfile, verified })).toBe(tagToStatus[bendOut]);
         }
       }
     }

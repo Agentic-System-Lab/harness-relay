@@ -6,7 +6,7 @@
 
 它們如何運作、怎麼執行單一測試、怎麼撰寫新測試，見開發者說明的[端對端測試](../docs/developer-guide.zh-TW.md#端對端測試)。這一頁是情境清單：新增、修改或刪除端對端測試時，請在同一個 commit 裡一起修改這一頁與[英文版](README.md)（見 [AGENTS.md](../AGENTS.md) 的「Documentation」）。
 
-目前共有 79 個 spec 檔、959 個測試，在每個執行的瀏覽器中各跑一次（預設是 Chromium）。有些只在某些系統上執行，或只在 Harness Relay 自己的沙箱能運作的地方執行：見[平台與瀏覽器](#平台與瀏覽器)。
+目前共有 80 個 spec 檔、964 個測試，在每個執行的瀏覽器中各跑一次（預設是 Chromium）。有些只在某些系統上執行，或只在 Harness Relay 自己的沙箱能運作的地方執行：見[平台與瀏覽器](#平台與瀏覽器)。
 
 ## 執行
 
@@ -78,6 +78,7 @@ Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。�
 | [接手瀏覽器](#接手瀏覽器) | [`handover.spec.ts`](specs/handover.spec.ts) | 4 | [使用者說明 → Harness Relay 的工具](../docs/user-guide.zh-TW.md#harness-relay-的工具瀏覽器郵件與行事曆)、[架構 → Harness Relay 自己的工具](../docs/architecture.zh-TW.md#工具庫) |
 | [對話的電腦](#對話的電腦) | [`computer.spec.ts`](specs/computer.spec.ts) | 7 | [使用者說明 → 對話的電腦](../docs/user-guide.zh-TW.md#對話的電腦cua)、[架構 → 對話的電腦](../docs/architecture.zh-TW.md#對話的電腦) |
 | [用 OAuth 登入的帳號](#用-oauth-登入的帳號) | [`oauth.spec.ts`](specs/oauth.spec.ts) | 13 | [使用者說明 → Harness Relay 的工具](../docs/user-guide.zh-TW.md#harness-relay-的工具瀏覽器郵件與行事曆)、[提案 → OAuth](../docs/proposals/oauth.zh-TW.md) |
+| [簡化的常用 App 快速連結](#簡化的常用-app-快速連結) | [`simplified-auth.spec.ts`](specs/simplified-auth.spec.ts) | 5 | [使用者說明 → 常用 App](../docs/user-guide.zh-TW.md#常用-app)、[架構 → 用 OAuth 登入的帳號](../docs/architecture.zh-TW.md#用-oauth-登入的帳號) |
 | [直接連結 Microsoft Teams](#直接連結-microsoft-teams) | [`teams.spec.ts`](specs/teams.spec.ts) | 3 | [使用者說明 → 連結 Microsoft Teams](../docs/user-guide.zh-TW.md#連結-microsoft-teams-並發送訊息) |
 | [需要登入的 MCP 伺服器](#需要登入的-mcp-伺服器) | [`mcp-oauth.spec.ts`](specs/mcp-oauth.spec.ts) | 5 | [使用者說明 → 工具庫](../docs/user-guide.zh-TW.md#工具庫mcp-伺服器skill-與記憶)、[架構 → 自己登入的 MCP 伺服器](../docs/architecture.zh-TW.md#自己登入的-mcp-伺服器) |
 | [修改對話的歷史](#修改對話的歷史) | [`history.spec.ts`](specs/history.spec.ts) | 4 | [使用者說明 → 複製、編輯與重試](../docs/user-guide.zh-TW.md#複製編輯與重試)、[分支對話](../docs/user-guide.zh-TW.md#分支對話) |
@@ -725,6 +726,18 @@ Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。�
 | Google 用戶端缺少密碼時 | — | Google 登入、Drive 讀取與文件編輯按鈕停用，原因、設定捷徑和圖解仍可開啟。完成設定後即可授權。已設定的 Outlook 與手動信箱仍可使用。 |
 | OAuth 設定無法載入時仍可手動設定帳號 | — | OAuth 設定請求失敗時，仍可在郵件的**其他信箱**表單儲存手動設定的 IMAP/SMTP 信箱，也可從行事曆的**其他（CalDAV）**開啟表單，儲存使用密碼的 CalDAV 網址。重新整理後，兩者仍在各自的服務列。 |
 | 從常用 App 連結多個本機 Obsidian 筆記庫 | — | 若選取的資料夾中含有一般資料夾，整批都不會加入。兩個同名筆記庫會分別顯示完整路徑，重新整理後仍在。解除其中一個筆記庫的連結後，另一個筆記庫仍保持連結，磁碟上的筆記也會保留。 |
+
+## 簡化的常用 App 快速連結
+
+[`simplified-auth.spec.ts`](specs/simplified-auth.spec.ts)：**設定 → 工具 → 常用 App** 內的免 OAuth 快速連結與簡化版 Google OAuth 用戶端匯入。
+
+| 情境 | CLI | 檢查的內容 |
+| --- | --- | --- |
+| Gmail 應用程式密碼快速連結與託管連接器 | — | 選取 **Gmail** 時，應用程式密碼表單與 Claude／Codex 託管連接器顯示於直接 OAuth 上方；免設定 OAuth 即可儲存 Gmail TLS IMAP／SMTP 信箱。 |
+| Google Calendar 唯讀私密 `.ics` 訂閱連結 | — | 儲存私密 HTTPS `.ics` 網址後顯示唯讀徽章與遮罩網址（原始私密權杖與查詢參數絕不出現於 DOM 或 `/api/connectors`）；**其他（CalDAV）**也可切換新增 `.ics`。 |
+| Outlook 與 Google Drive 快速連結層級 | — | Outlook 在直接 OAuth 上方呈現託管連接器與 Microsoft Graph PowerShell 裝置登入；Google Drive 在直接 OAuth 上方呈現託管連接器。 |
+| Google Personal Mode 捷徑與 `client_secret.json` 匯入 | — | **登入設定（OAuth 2.0）→ Google** 提供 Google Cloud Personal Mode 連結，拒絕 `web` 類型 JSON 並顯示警示，匯入桌面版 `installed` JSON 時於本機自動填入並完成儲存。 |
+| 多尺寸響應式版面 | — | 在淺色與深色主題下，`1280×800`、`768×1024`、`390×844` 與 `320×568` 皆無水平捲動溢位。 |
 
 ## 直接連結 Microsoft Teams
 

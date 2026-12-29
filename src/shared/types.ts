@@ -773,12 +773,14 @@ export interface MailAccountView {
   oauth?: string;
 }
 
-/** A calendar the calendar tools use (CalDAV), as the UI sees it. */
+/** A calendar the calendar tools use (CalDAV, Microsoft Graph, or a read-only iCal .ics subscription), as the UI sees it. */
 export interface CalendarAccountView {
   id: string;
   name: string;
-  /** The calendar collection's address (https). */
+  /** The calendar collection's address (https), or for `ics` a masked display URL (the private URL stays in SecretStore). */
   url: string;
+  /** Calendar transport: `caldav` (default, read/write or OAuth) or `ics` (read-only private iCalendar feed). */
+  kind?: 'caldav' | 'ics';
   username: string;
   /** The address invitations are sent from (the calendar's owner). */
   address?: string;
@@ -1139,10 +1141,23 @@ export type TeamsConnection =
   | { status: 'connected'; account: string; canPost?: true; posting?: TeamsPostingState }
   | { status: 'error'; message: string; retry?: 'install' };
 
-export type HostedApp = 'slack';
+export type HostedApp = 'slack' | 'gmail' | 'google-calendar' | 'google-drive' | 'outlook-mail' | 'outlook-calendar';
 export type HostedProvider = 'claude' | 'codex';
 /** A passive Codex check reports runtime availability. Only its explicit self-profile check can report connected. */
 export type HostedAppStatus = 'connected' | 'available' | 'needs-auth' | 'not-found' | 'disabled' | 'unknown';
+
+export type OutlookPsSendingState = { status: 'signing-in'; code?: string; url?: string } | { status: 'error'; message: string };
+
+/** Microsoft Graph PowerShell device-code session for Outlook Mail & Calendar without an Entra app registration. */
+export type OutlookPsConnection =
+  | { status: 'missing-powershell' | 'missing-module' | 'signed-out' | 'installing' }
+  | { status: 'signing-in'; code?: string; url?: string }
+  | { status: 'connected'; account: string; canSend?: true; sending?: OutlookPsSendingState }
+  | { status: 'error'; message: string; retry?: 'install' };
+
+/** Local Google Workspace CLI (`gwscli`) availability and sign-in status. */
+export type GwsConnection =
+  { status: 'connected'; account: string; version?: string } | { status: 'signed-out'; version?: string } | { status: 'missing' };
 
 export type SlackPostingConnection = { status: 'signed-out' } | { status: 'connected'; workspace: string; sender: string };
 

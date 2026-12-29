@@ -154,8 +154,16 @@ export function ToolsCard({
     refreshAccounts,
     change,
   } = tools;
+  const [outlookPs, setOutlookPs] = useState<import('../../shared/types').OutlookPsConnection>();
   const customHarnesses = useMemo(() => settings?.customAcp ?? [], [settings?.customAcp]);
   const allProviders = useMemo(() => toolProviderChoices(customHarnesses), [customHarnesses]);
+  const hostedAccounts = useMemo(
+    () => ({
+      claude: settings?.providers.find((p) => p.provider === 'claude')?.accounts ?? [],
+      codex: settings?.providers.find((p) => p.provider === 'codex')?.accounts ?? [],
+    }),
+    [settings?.providers],
+  );
 
   if (part === 'apps') {
     return (
@@ -172,10 +180,8 @@ export function ToolsCard({
               activeApps={activeApps}
               lib={lib}
               oauth={oauth}
-              hostedAccounts={{
-                claude: settings?.providers.find((p) => p.provider === 'claude')?.accounts ?? [],
-                codex: settings?.providers.find((p) => p.provider === 'codex')?.accounts ?? [],
-              }}
+              hostedAccounts={hostedAccounts}
+              outlookPs={outlookPs}
               connectors={connectors}
               accountSettings={(kind) => (
                 <ConnectorsSettings
@@ -184,6 +190,10 @@ export function ToolsCard({
                   reloadConnectors={reloadConnectors}
                   oauth={oauth}
                   reloadOAuth={reloadOAuth}
+                  hostedAccounts={hostedAccounts}
+                  activeApps={activeApps}
+                  outlookPs={outlookPs}
+                  setOutlookPs={setOutlookPs}
                 />
               )}
               relayAccess={(group) => (

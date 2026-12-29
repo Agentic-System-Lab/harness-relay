@@ -1880,6 +1880,7 @@ export function validateMailAccount(input: unknown, own: readonly string[] = loc
 
 export function validateCalendarAccount(input: unknown, own: readonly string[] = localAddresses()): CalendarAccountUpdate {
   const b = (input ?? {}) as Record<string, unknown>;
+  const kind = b.kind === 'ics' ? 'ics' : undefined;
   let url: URL;
   try {
     url = new URL(String(b.url ?? '').trim());
@@ -1897,6 +1898,14 @@ export function validateCalendarAccount(input: unknown, own: readonly string[] =
     bad(t().connectorBadUrl);
   const port = Number(url.port || (url.protocol === 'https:' ? 443 : 80));
   if (isLocalHost(host, own) && relayPorts().includes(port)) bad(t().connectorRelayPort('URL'));
+  if (kind === 'ics') {
+    return {
+      name: connectorName(b.name),
+      url: url.href,
+      kind: 'ics',
+      username: '',
+    };
+  }
   const address = typeof b.address === 'string' && b.address.trim() ? validAddress(b.address) : '';
   if (address === undefined) bad(t().connectorBadAddress('address'));
   const password = connectorPassword(b.password);

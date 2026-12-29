@@ -13,7 +13,17 @@ import {
 } from '../../shared/types';
 import { ApiError, api } from '../api';
 import { useI18n, useT } from '../i18n';
-import { accountActions, accountServices, calendarName, oauthClientStatus, redirectAddresses, sayPopupBlocked, waiting } from '../oauth';
+import {
+  accountActions,
+  accountServices,
+  calendarName,
+  GOOGLE_PERSONAL_MODE_URL,
+  oauthClientStatus,
+  parseGoogleClientJson,
+  redirectAddresses,
+  sayPopupBlocked,
+  waiting,
+} from '../oauth';
 import { isAppWindow } from '../update';
 import { OAUTH_SETTINGS } from '../route';
 
@@ -148,7 +158,7 @@ export function OAuthClientSettings({ view, onSaved }: { view: OAuthView | null;
   const form = useRef<HTMLDivElement>(null);
   const enableButton = useRef<HTMLButtonElement>(null);
   useLayoutEffect(() => {
-    if (editor) (enableButton.current ?? form.current?.querySelector('input'))?.focus();
+    if (editor) (enableButton.current ?? form.current?.querySelector<HTMLElement>('input:not([type="file"])'))?.focus();
   }, [editor, client?.provider]);
   return (
     <details ref={setupPanel} className="library-category oauth-settings" id={OAUTH_SETTINGS}>
@@ -448,40 +458,43 @@ export function OAuthAccounts({
         </p>
       )}
       {servicePicker}
-      <div className="oauth-providers">
-        {view?.clients
-          .filter((client) => client.provider === provider)
-          .map((client) => {
-            const p = client.provider;
-            return (
-              <div key={p} className="oauth-provider">
-                <div className="form-actions">
-                  <button
-                    type="button"
-                    className="ghost small-button"
-                    disabled={busy || !available(p)}
-                    aria-describedby={available(p) ? undefined : reasonId}
-                    onClick={() => start(p, [kind])}
-                  >
-                    {o.signIn(label(p))}
-                  </button>
-                  {client.device && (
+      {provider && (
+        <div className="oauth-providers">
+          {view?.clients
+            .filter((client) => client.provider === provider)
+            .map((client) => {
+              const p = client.provider;
+              return (
+                <div key={p} className="oauth-provider">
+                  <h5>{t.apps.advancedOAuthTitle}</h5>
+                  <div className="form-actions">
                     <button
                       type="button"
                       className="ghost small-button"
                       disabled={busy || !available(p)}
                       aria-describedby={available(p) ? undefined : reasonId}
-                      onClick={() => start(p, [kind], true)}
+                      onClick={() => start(p, [kind])}
                     >
-                      {o.onAnotherDevice}
+                      {o.signIn(label(p))}
                     </button>
-                  )}
+                    {client.device && (
+                      <button
+                        type="button"
+                        className="ghost small-button"
+                        disabled={busy || !available(p)}
+                        aria-describedby={available(p) ? undefined : reasonId}
+                        onClick={() => start(p, [kind], true)}
+                      >
+                        {o.onAnotherDevice}
+                      </button>
+                    )}
+                  </div>
+                  {!available(p) && <OAuthSetupHint id={reasonId} client={client} kind={kind} />}
                 </div>
-                {!available(p) && <OAuthSetupHint id={reasonId} client={client} kind={kind} />}
-              </div>
-            );
-          })}
-      </div>
+              );
+            })}
+        </div>
+      )}
     </div>
   );
 }
@@ -652,6 +665,26 @@ function ClientForm({
   const [tenant, setTenant] = useState(client.tenant ?? '');
   const [secret, setSecret] = useState('');
   const [error, setError] = useState('');
+  const [jsonStatus, setJsonStatus] = useState('');
+  const [draggingJson, setDraggingJson] = useState(false);
+  const fileInput = useRef<HTMLInputElement>(null);
+  const importGoogleJson = async (file: File | undefined) => {
+    if (!file) return;
+    setError('');
+    setJsonStatus('');
+    if (file.size > 64 * 1024) {
+      setError(o.googleJsonErrors['too-large']);
+      return;
+    }
+    const result = parseGoogleClientJson(await file.text());
+    if (!result.ok) {
+      setError(o.googleJsonErrors[result.reason]);
+      return;
+    }
+    setClientId(result.clientId);
+    setSecret(result.secret);
+    setJsonStatus(o.googleJsonLoaded);
+  };
   // A different client or tenant invalidates every account signed in through the old registration.
   const registrationChanges = Boolean(
     client.clientId &&
@@ -689,6 +722,51 @@ function ClientForm({
       <p className="muted small">
         {kind ? o.clientHelp[client.provider][kind] : client.provider === 'microsoft' ? o.microsoftApp : o.googleApp}
       </p>
+      {client.provider === 'google' && (
+        <div className="google-quick-oauth">
+          <div className="google-personal-mode">
+            <a className="ghost small-button" href={GOOGLE_PERSONAL_MODE_URL} target="_blank" rel="noreferrer">
+              {o.googlePersonalMode}
+            </a>
+            <p className="muted small">{o.googlePersonalModeHint}</p>
+          </div>
+          <div
+            className={`google-json-dropzone ${draggingJson ? 'dragging' : ''}`}
+            onDragOver={(e) => {
+              e.preventDefault();
+              setDraggingJson(true);
+            }}
+            onDragLeave={() => setDraggingJson(false)}
+            onDrop={(e) => {
+              e.preventDefault();
+              setDraggingJson(false);
+              void importGoogleJson(e.dataTransfer.files?.[0]);
+            }}
+          >
+            <span className="small muted">{o.googleJsonLabel}</span>
+            <input
+              ref={fileInput}
+              type="file"
+              accept=".json,application/json"
+              className="visually-hidden"
+              aria-label={o.googleJsonChoose}
+              disabled={disabled || replaced}
+              onChange={(e) => {
+                void importGoogleJson(e.target.files?.[0]);
+                e.target.value = '';
+              }}
+            />
+            <button type="button" className="ghost small-button" disabled={disabled || replaced} onClick={() => fileInput.current?.click()}>
+              {o.googleJsonChoose}
+            </button>
+          </div>
+          {jsonStatus && (
+            <p className="small ok-text" role="status">
+              {jsonStatus}
+            </p>
+          )}
+        </div>
+      )}
       <label className="field">
         <span>{o.clientId}</span>
         <input value={clientId} autoComplete="off" onChange={(e) => setClientId(e.target.value)} />
@@ -731,7 +809,11 @@ function ClientForm({
       ) : (
         registrationChanges && <p className="warn-line small">{o.clientChanged(label)}</p>
       )}
-      {error && <p className="error-line">{error}</p>}
+      {error && (
+        <p className="error-line" role="alert">
+          {error}
+        </p>
+      )}
       <div className="form-actions">
         <button type="button" className="ghost" onClick={onCancel}>
           {t.common.cancel}

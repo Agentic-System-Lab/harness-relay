@@ -163,12 +163,12 @@ src/
     browser/handover.ts    交出對話的瀏覽器（`browser_hand_over`）：它的卡片、等待與結果、視窗或畫面串流和它的輸入
     computer/              對話的電腦（Cua）：安裝與尋找 cua、移除 Harness Relay 的版本（`install.ts`）、用它自己的環境執行它（`cua.ts`）、`cua mcp` 的 stdio MCP 用戶端（`mcp.ts`）、每個工作目錄的電腦（同目錄的對話共用）、誰在操作、面板的畫面、交接、檔案的複製進出與移除 Cua（`session.ts`）、檢查面板的輸入（`input.ts`）、gateway 上的工具（`tools.ts`）、經過 Harness Relay 代理、權限跟著誰在操作的 Cua 檢視器（`viewer.ts`）、`RELAY_COMPUTER` 指定的 Harness Relay 旁邊的電腦與它權杖的檔案（`direct.ts`）、`cua` 怎麼啟動：用它自己的環境，電腦的權杖每次從檔案讀出（`launch.ts`），以及設定安裝的 Cua 版本：版本號與壓縮檔的大小和 checksum（`release.ts`）
     publish/               發布到雲端：把執行中的預覽發布到 Render，PostgreSQL 用 Neon（`index.ts`、`AppPublisher`）、從預覽做出什麼（`plan.ts`）、透過 gh 推送到的 GitHub 儲存庫（`git.ts`）、Render 與 Neon 的 API（`render.ts`、`neon.ts`），都經過一個不跟隨轉址的請求函式（`http.ts`）、用固定版本的 psql 映像檔執行資料庫的初始化腳本（`initdb.ts`），以及金鑰與已發布的 app（`store.ts`）
-    connectors/            常用 App 的服務端工具。郵件與行事曆使用帳號（`accounts.ts`，密碼在金鑰儲存區）、Harness Relay 自己的 IMAP、SMTP、MIME 與 CalDAV（`imap.ts`、`smtp.ts`：用密碼，或以 SASL XOAUTH2 用 OAuth 帳號的權杖；`mime.ts`；`caldav.ts`：用密碼，或用 OAuth 帳號的 fetch，`CalDavAuth`）、郵件帳號的伺服器與登入方式唯一的來源（`mailLogin.ts`，`mailLogin()`：它的密碼，或它服務的伺服器與郵件權杖，被拒的權杖更新一次）、Microsoft Graph 的行事曆（`graph.ts`）、不論怎麼連上都一樣的行事曆（`calendar.ts`，`calendarBackend()`）、測試帳號（`test.ts`）、gateway 上的工具（`tools.ts`）
-      apps.ts, driveDocuments.ts, obsidian.ts   GitHub 與 App 工具、Google 文件寫入、筆記庫與筆記提案
-      hostedApps.ts, codexHostedProfile.ts, draftAvailability.ts  Claude 與 Codex 的託管連接器、Slack 身分驗證、草稿可選的 App
-      messaging.ts, slack.ts, teams.ts, teamsPowerShell.ts, teamsRuntime.ts  訊息提案與送出、Microsoft Graph 工作階段與 PowerShell 相依套件
+    connectors/            常用 App 的服務端工具。郵件與行事曆使用帳號（`accounts.ts`，密碼與私密 `.ics` 訂閱網址存於金鑰儲存區）、Harness Relay 自己的 IMAP、SMTP、MIME 與 CalDAV（`imap.ts`、`smtp.ts`：用密碼，或以 SASL XOAUTH2 用 OAuth 帳號的權杖；`mime.ts`；`caldav.ts`：用密碼，或用 OAuth 帳號的 fetch，`CalDavAuth`）、唯讀 HTTPS iCal 訂閱連結（`icsFeed.ts`：防 SSRF 的 DNS 固定位址擷取、禁止重新導向、畫面網址遮罩、拒絕寫入）、郵件帳號的伺服器與登入方式唯一的來源（`mailLogin.ts`，`mailLogin()`：它的密碼，或它服務的伺服器與郵件權杖，被拒的權杖更新一次）、Microsoft Graph 的行事曆（`graph.ts`）、不論怎麼連上都一樣的行事曆（`calendar.ts`，`calendarBackend()`）、測試帳號（`test.ts`）、gateway 上的工具（`tools.ts`）
+      apps.ts, driveDocuments.ts, gwsCli.ts, obsidian.ts   GitHub 與 App 工具、Google 文件寫入、本機 Google Workspace CLI（`gwscli`）偵測與唯讀雲端硬碟回退、筆記庫與筆記提案
+      hostedApps.ts, codexHostedProfile.ts, draftAvailability.ts  Claude 與 Codex 的託管連接器（Slack、Gmail、Google Calendar、Google Drive、Outlook 郵件／行事曆）、Slack 身分驗證、草稿可選的 App
+      messaging.ts, slack.ts, teams.ts, teamsPowerShell.ts, teamsRuntime.ts, outlookPs.ts, outlookPowerShell.ts  訊息提案與送出、Teams 與 Outlook 郵件／行事曆的 Microsoft Graph PowerShell 工作階段（Outlook 寄信需同帳號同租用戶之獨立授權）與 PowerShell 相依套件
     appDependencies.ts, githubInstall.ts, portableInstall.ts   共用的相依套件安裝工作、可攜式 GitHub CLI 與驗證後的封存檔安裝
-    oauth/                 用 OAuth 登入的帳號：各服務的描述（`providers.ts`：Microsoft、Google，含每種用途的權限範圍與它們自己的郵件伺服器；Harness Relay 自己的 app，目前沒有）、帳號與它們的 app（`store.ts`，更新用權杖在金鑰儲存區）、權杖代理（`broker.ts`：服務的權杖各只屬於一個資源時每種用途一個、提早且每個帳號一次只更新一個、主機規則、不跟隨重新導向）、登入（`signin.ts`：PKCE 與 loopback 重新導向、貼上網址、裝置代碼、檢查每種用途的權限範圍），把它們接到行事曆與郵件工具的部分（`service.ts`，`OAuthService`），以及工具庫 HTTP MCP 伺服器自己的登入（`mcp.ts`，`McpOAuth`：探索、註冊、防止混淆攻擊的檢查、每一回合的權杖；`net.ts`：它們的請求，別處的伺服器只連網際網路上的位址，先查過並固定連到查過的位址）
+    oauth/                 用 OAuth 登入的帳號：各服務的描述（`providers.ts`：Microsoft、Google，含每種用途的權限範圍與它們自己的郵件伺服器；`builtInOAuthClient()` 支援透過 `RELAY_MICROSOFT_CLIENT_ID`／`RELAY_MICROSOFT_TENANT` 設定預設公開 Microsoft 用戶端）、帳號與它們的 app（`store.ts`，更新用權杖在金鑰儲存區）、權杖代理（`broker.ts`：服務的權杖各只屬於一個資源時每種用途一個、提早且每個帳號一次只更新一個、主機規則、不跟隨重新導向）、登入（`signin.ts`：PKCE 與 loopback 重新導向、貼上網址、裝置代碼、檢查每種用途的權限範圍），把它們接到行事曆與郵件工具的部分（`service.ts`，`OAuthService`），以及工具庫 HTTP MCP 伺服器自己的登入（`mcp.ts`，`McpOAuth`：探索、註冊、防止混淆攻擊的檢查、每一回合的權杖；`net.ts`：它們的請求，別處的伺服器只連網際網路上的位址，先查過並固定連到查過的位址）
     commands.ts            解析 shell 指令：拆出各個指令、sh -c、包裝程式、推送／發佈判斷
     readOnlyCommand.ts     純讀檔 shell 指令白名單與無沙箱工作目錄路徑邊界檢查
     patchFiles.ts          patch 標頭裡寫到的檔案（Codex 的 apply_patch），給 hook 的呼叫用
@@ -401,9 +401,9 @@ src/
                            GrokTrust（Grok 對資料夾的信任）、SectionTitle、
                            CwdInput（工作目錄輸入框：每個資料夾一個標籤、輸入內容後的 Enter 鍵、資料夾按鈕，以及使用中工作目錄的清單）、
                            ScheduleDrawer（對話的排程、立即檢查）、ScheduleForm（共用的排程表單；當某件事發生時，要等的每件事：TriggerFields）、
-                           CommonApps, RecommendedTools, SkillPreviewDialog, AppRow, SlackAppRow, HostedAppLinks, SlackPostingSettings, TeamsSignIn, AppDependencyInstall,
+                           CommonApps, RecommendedTools, SkillPreviewDialog, AppRow, SlackAppRow, HostedAppLinks, SlackPostingSettings, TeamsSignIn, OutlookPsSignIn, AppDependencyInstall,
                            DocumentPreview, NotePreview (待送出匣中 Google 文件和 Obsidian 筆記的預覽),
-                           OAuthAccounts（常用 App 的 OAuth 帳號，以及「登入設定（OAuth 2.0）」中的服務提供者註冊、啟用與解除帳號連結）、McpSignIn（HTTP MCP 伺服器自己的登入，在它那一列）、OAuthCallback（服務的登入回到的頁面，/oauth/callback）、
+                           OAuthAccounts（常用 App 的 OAuth 帳號，以及「登入設定（OAuth 2.0）」中的服務提供者註冊（含 Google Cloud Personal Mode 捷徑與 `client_secret.json` 匯入）、啟用與解除帳號連結）、McpSignIn（HTTP MCP 伺服器自己的登入，在它那一列）、OAuthCallback（服務的登入回到的頁面，/oauth/callback）、
                            NewSchedule（「新自動任務」頁面）、NewProject（「新專案」頁面）、
                            ReportDialog（側邊欄的「回報問題」）、StarDialog（它旁邊的星星：到 GitHub 給 repo 一顆星星）、
                            VersionSettings（設定 → 進階 → 版本）、UpdateDialog（新版本，只提示一次）、
@@ -925,9 +925,11 @@ Docker 映像檔（`Dockerfile`，[用 Docker 執行](docker.zh-TW.md)）設定�
 | `GET /api/shares` | → `SharedPage[]`，最新的在前，每個 `url` 都是分享連結（分享連結出現之前以分享頁網址記下的，給出同一個 gist 的分享連結）；對話刪除後帶 `conversationGone`，有附上檔案時帶 `files` 與 `filesGist`，只留下放附檔的 gist、沒有頁面的帶 `unfinished`（分享還在建立中時不列出） |
 | `DELETE /api/shares/:id` | → `{ ok }`：刪除分享的 gist，先刪放附檔的、再刪頁面的（`gh gist delete --yes`；用 `gh api gists/:id` 也找不到的視為已刪除，屬於另一個帳號的則拒絕），兩個都刪掉之後才刪除紀錄。不存在的分享回 404，還在建立中的分享的放附檔 gist 回 409，任一個 `gh` 失敗時回 502 並說明原因（與同樣的 code；保留紀錄，可以再移除一次） |
 | `POST /api/gh/login` | `{}` → `CliLoginView`：開始 gh 自己的登入，供分享使用（`gh auth login --web --hostname github.com`，在分享用的 gh 環境裡執行，`ghEnv()`），並停止已經在跑的那一個；GitHub 的一次性代碼與裝置頁面，依 gh 印出的內容放在 `codes` 與 `urls`。設了 `GH_TOKEN`（或在 codespace 以外設了 `GITHUB_TOKEN`）時回 409，因為 gh 會改用它登入；沒有 gh 可以啟動時回 400 與 `code: "gh-missing"` |
-| `POST /api/apps/:app/hosted/:provider?account=…` | 查詢所選 Claude 或 Codex 帳號的 `slack` 代管連接器。Claude 透過 `mcp get` 只查詢指定的 `claude.ai` 連接器；Codex 查詢目前的 ChatGPT 帳號，並依執行時 ID 確認 App 已啟用且可呼叫。Codex 初次列出的 `available` 表示 App 可呼叫。送出 `{verify:true}` 時，會建立暫時的執行緒並檢查該 App 發布的唯讀個人資料工具及使用政策，僅查詢目前使用者的個人資料；已通過授權且資料有效時回傳 `connected`。回應只包含狀態。使用者在供應商頁面連結或解除連結。 |
+| `POST /api/apps/:app/hosted/:provider?account=…` | 查詢所選 Claude 或 Codex 帳號的代管連接器（`slack`、`gmail`、`google-calendar`、`google-drive`、`outlook-mail`、`outlook-calendar`）。Claude 透過 `mcp get` 只查詢指定的 `claude.ai` 連接器；Codex 查詢目前的 ChatGPT 帳號，並依執行時 ID 或 slug 確認 App 已啟用且可呼叫，被動盤點回傳 `available`。對於具備 `profileVerification: true`（`slack`）的服務，送出 `{verify:true}` 會建立暫時執行緒呼叫唯讀個人資料工具，通過時回傳 `connected`。回應只包含狀態。使用者在供應商頁面連結或解除連結。 |
 | `GET`、`PUT`、`DELETE /api/apps/slack/posting` | 查詢 Slack 直接發文連線、用工作區 App 的機器人或使用者 OAuth 權杖連線，或移除連線。GET 會回傳已連結的身分。 |
 | `GET /api/apps/teams` | 檢查 PowerShell 7 與 Microsoft.Graph.Authentication，或回傳目前的 Teams 登入狀態。 |
+| `GET /api/apps/outlook`、`POST /api/apps/outlook/install`、`POST /api/apps/outlook/signin`、`DELETE /api/apps/outlook/signin`、`POST /api/apps/outlook/sending`、`DELETE /api/apps/outlook/sending` | 免註冊 OAuth 的 Outlook 郵件與行事曆裝置代碼連線，共用經驗證的 PowerShell 7 與 `Microsoft.Graph.Authentication` 執行環境。基本工作階段僅讀信與讀寫行事曆（`User.Read`、`Mail.Read`、`Calendars.ReadWrite`）；寄信與草稿須額外完成綁定相同帳號與租用戶的 `/sending` 授權。 |
+| `GET /api/apps/gws` | 偵測本機已安裝並登入的 Google Workspace CLI（`gwscli`），回傳 `connected`（含選填帳號與版本）、`signed-out` 或 `missing`。 |
 | `GET /api/apps/github/install`, `GET /api/apps/browser/install`, `GET /api/apps/cua/install` | → `AppDependencyView`。讀取是否已安裝、能否安裝、手動指令或進行中工作的狀態；`outdated`：Harness Relay 自己的那一份比它現在安裝的版本舊，安裝就會更新它（Cua 的）。 |
 | `POST /api/apps/github/install`, `POST /api/apps/browser/install`, `POST /api/apps/cua/install` | 啟動或沿用指定相依工具的背景安裝，回傳同樣的狀態（Cua 的：固定版本的發行版壓縮檔，下載時工作的 `progress` 以位元組計；Harness Relay 自己的那一份 `outdated` 時也會裝在它上面，也就是設定頁的更新：移除 Cua 期間回 409，先關閉開機中的電腦，結束前不會有電腦開機，之後下載桌面映像檔）。 |
 | `POST /api/apps/teams/install` | 準備 Teams 登入環境。若缺少 PowerShell 7，則下載對應平台的 Microsoft 可攜式套件，以預先固定的 SHA-256 雜湊值驗證後安裝到 Relay 的資料夾。先以獨立的 PowerShell 程序匯入現有的 Graph 驗證模組，能成功匯入時直接沿用。缺少模組時，從 PowerShell Gallery 下載到暫存目錄，確認能匯入後再放入 Relay 資料夾下的 `clis/teams-modules`。從狀態 API 可查詢進度。 |

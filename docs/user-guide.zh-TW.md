@@ -514,11 +514,11 @@ agent 從不使用它的 CLI 自己的提問表單（Claude Code、Codex、Grok�
 
 | App | 在聊天中可以做什麼 |
 | --- | --- |
-| 郵件 | 選 **Gmail**、**iCloud 郵件**、**Outlook**或**其他信箱**連結信箱，就能請助理搜尋郵件或儲存草稿。外寄郵件會等你按**確認寄出**才寄出。 |
-| 行事曆 | 可選 **Google Calendar**、**iCloud 行事曆**、**Outlook** 或**其他（CalDAV）**。你可以請助理列出活動或建立會議。邀請會在待送出匣等你確認。 |
+| 郵件 | 選 **Gmail**、**iCloud 郵件**、**Outlook** 或**其他信箱**連結信箱。Gmail 與 Outlook 提供免 OAuth 快速連結（Claude／Codex 託管連接器、Gmail 應用程式密碼、Outlook Microsoft Graph 裝置登入）與直接 OAuth 2.0 兩種方式。可請助理搜尋郵件或儲存草稿；外寄郵件會等你按**確認寄出**才寄出。 |
+| 行事曆 | 可選 **Google Calendar**、**iCloud 行事曆**、**Outlook** 或**其他（CalDAV）**。支援透過 Claude／Codex 託管連接器、唯讀 HTTPS **iCal（`.ics`）**訂閱連結、Outlook Microsoft Graph 裝置登入或直接 OAuth 2.0 連線。你可以請助理列出活動或建立會議；邀請會在待送出匣等你確認。 |
 | Microsoft Teams | 用工作或學校帳號直接連結 Relay，勾選可列出團隊、頻道和讀取近期頻道訊息的助理。需要發文時可另行授權，在待送出匣逐則確認。 |
 | Slack | 選擇在 Claude 或 Codex 開啟 Slack，選取自己的工作區，確認要求的權限（可能包含傳送訊息）。組織可能需要管理員核准。工具庫中如果已有 Slack 連線，可按 Slack 這一列的**管理**，重新登入或登出。 |
-| Google Drive | 選擇搜尋與讀取後按**用 Google 登入**，即可依檔名搜尋，並以純文字讀取 Google 文件。若要讓助理在你核准後建立或編輯 Google 文件，可在登入時選擇編輯權限，或稍後在該帳號那一列開啟。 |
+| Google Drive | 可透過 Claude／Codex 託管連接器或本機已登入的 Google Workspace CLI（`gwscli`）免 OAuth 唯讀搜尋與讀取檔案，或於下方選擇直接**用 Google 登入**（搜尋與讀取，或在你核准後建立及編輯 Google 文件）。 |
 | Notion | 授權工作區以使用 Notion 工具。授權頁會說明要求的存取權。 |
 | Heptabase | 授權知識庫，使用 Heptabase 的工具讀寫其中的內容。 |
 | Obsidian | 可在執行 Relay 的電腦上連結一個或多個筆記庫。獲得授權的每位助理都能列出所有已連結筆記庫中的資料夾、讀取 Markdown 筆記，並提議修改。要解除某個筆記庫的連結，請使用該完整路徑旁的按鈕。筆記會留在磁碟上。 |
@@ -530,7 +530,7 @@ agent 從不使用它的 CLI 自己的提問表單（Claude Code、Codex、Grok�
 
 **在 Relay 新增或編輯 Google 文件**
 
-1. 到**設定 → 工具 → 登入設定（OAuth 2.0）**，選 **Google**，輸入並儲存自己 Google Cloud 專案的桌面 OAuth 用戶端 ID 與用戶端密碼。若還沒設定 Google 用戶端，可在 **Google Drive** 按**設定 Google 登入**，開啟同一處設定。在該專案啟用 **Google Docs API**，即可建立文件或依 ID 編輯文件。若也要透過 Drive 直接連線依檔名搜尋或讀取檔案，再啟用 **Google Drive API**。郵件與行事曆的直接連線也使用同一個 Google 用戶端，更換後既有帳號需要重新登入。配額與可能的費用歸該專案。
+1. 到**設定 → 工具 → 登入設定（OAuth 2.0）**，選 **Google**，可點**開啟 Google Cloud Personal Mode** 捷徑並匯入下載的桌面版 `client_secret.json`（僅於瀏覽器本機解析），或手動輸入用戶端 ID 與用戶端密碼並儲存。若還沒設定 Google 用戶端，可在 **Google Drive** 按**設定 Google 登入**，開啟同一處設定。在該專案啟用 **Google Docs API**，即可建立文件或依 ID 編輯文件。若也要透過 Drive 直接連線依檔名搜尋或讀取檔案，再啟用 **Google Drive API**。郵件與行事曆的直接連線也使用同一個 Google 用戶端，更換後既有帳號需要重新登入。配額與可能的費用歸該專案。
 2. 展開 **Google Drive**。新帳號預設為搜尋與讀取。若要寫入，可選「搜尋與讀取、新增及編輯 Google 文件」，也可只選新增及編輯。按一次**用 Google 登入**即可授予所選權限。若帳號已唯讀連結，可在該帳號那一列按**開啟文件新增與編輯**。Drive 的直接搜尋與讀取使用唯讀權限，編輯時 Google 會另行要求存取 Google 文件的權限（`https://www.googleapis.com/auth/documents`）。在**選擇成員以啟用工具**勾選你的助理。[Google 文件 API 權限說明](https://developers.google.com/workspace/docs/api/auth?hl=zh-tw)
 3. 請助理起草 Google 文件，或提供文件連結並指明要替換的原文。每次編輯可替換內文段落中一段只出現一次的文字，必要時可指定文件分頁。替換的內容是純文字，會沿用周圍的格式。若要在同一段文字內套用不同格式，請直接在 Google 文件編輯。Relay 的文件工具僅支援 Google 文件的文字；試算表或簡報請在 Google 試算表或 Google 簡報編輯。
 4. 在聊天中核對 Google 帳號和標題。新文件會顯示完整的提議文字。編輯時會列出修改前後的文字，點選文件標題即可開啟既有文件的目標分頁。按**建立文件**或**儲存變更**套用預覽中的內容，或按**先不要**取消。每次寫入都要經過你確認，包括「完全存取」模式。如果文件版本已變更，請助理重新產生預覽。若 Google 已建立檔案但未能加入內文，可從卡片上的連結開啟檔案確認。

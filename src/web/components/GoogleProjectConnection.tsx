@@ -1,9 +1,10 @@
-import { type ReactNode, useId, useState } from 'react';
-import type { OAuthAccountView, OAuthClientView } from '../../shared/types';
+import { type ReactNode, useEffect, useId, useRef, useState } from 'react';
+import type { GwsConnection, OAuthAccountView, OAuthClientView } from '../../shared/types';
 import { api } from '../api';
 import { useT } from '../i18n';
 import { oauthClientStatus } from '../oauth';
 import { AppRow } from './AppRow';
+import { HostedAppPanel, type HostedAccounts } from './HostedAppLinks';
 import { AppSignIn } from './McpSignIn';
 import { OAuthSetupHint } from './OAuthAccounts';
 
@@ -12,47 +13,103 @@ export function GoogleProjectConnection({
   accounts,
   onDone,
   access,
+  hostedAccounts,
+  activeApps = false,
 }: {
   client?: OAuthClientView;
   accounts: OAuthAccountView[];
   onDone: () => Promise<void>;
   access: ReactNode;
+  hostedAccounts?: HostedAccounts;
+  activeApps?: boolean;
 }) {
   const t = useT();
   const a = t.apps;
   const o = t.connectors.oauth;
   const descriptionId = useId();
+  const [opened, setOpened] = useState(false);
+  const [gws, setGws] = useState<GwsConnection>();
+  const [checkingGws, setCheckingGws] = useState(false);
+  const gwsGen = useRef(0);
+  const refreshGws = () => {
+    const id = ++gwsGen.current;
+    setCheckingGws(true);
+    void api
+      .gwsStatus()
+      .then((next) => {
+        if (id === gwsGen.current) setGws(next);
+      })
+      .catch(() => {
+        if (id === gwsGen.current) setGws({ status: 'missing' });
+      })
+      .finally(() => {
+        if (id === gwsGen.current) setCheckingGws(false);
+      });
+  };
+  useEffect(() => {
+    if (!opened && !activeApps) return;
+    refreshGws();
+    return () => {
+      gwsGen.current++;
+    };
+  }, [opened, activeApps]);
+
   const state = oauthClientStatus(client);
   const configured = state === 'ready';
   const linked = accounts.filter((account) => account.uses.includes('drive') || account.uses.includes('documents'));
+  const gwsSummary = gws?.status === 'connected' ? [gws.account, 'gwscli'].join(' · ') : undefined;
   const summary = linked.length
     ? !configured
       ? o.clientState[state]
       : linked.some((account) => account.status === 'reauth')
         ? o.reauth
         : a.driveAccounts(linked.length)
-    : undefined;
+    : gwsSummary;
   return (
-    <AppRow item="drive" name="Google Drive" description={a.details.drive} label={linked.length ? a.manage : a.connect} status={summary}>
-      {linked.length ? (
-        <>
-          <ul className="lib-list drive-accounts">
-            {linked.map((account) => (
-              <li key={account.id} className="lib-row relay-group">
-                <DriveAccountCard account={account} configured={configured} onDone={onDone} />
-              </li>
-            ))}
-          </ul>
-          <DriveAccountSignIn key="another" additional disabled={!configured} onDone={onDone} />
-          {!configured && client && <OAuthSetupHint id={descriptionId} client={client} />}
-          {access}
-        </>
-      ) : (
-        <>
-          <DriveAccountSignIn key="first" disabled={!configured} describedBy={!configured ? descriptionId : undefined} onDone={onDone} />
-          {!configured && client && <OAuthSetupHint id={descriptionId} client={client} />}
-        </>
+    <AppRow
+      item="drive"
+      onOpen={() => setOpened(true)}
+      name="Google Drive"
+      description={a.details.drive}
+      label={linked.length || gwsSummary ? a.manage : a.connect}
+      status={summary}
+    >
+      {hostedAccounts && <HostedAppPanel app="google-drive" accounts={hostedAccounts} active={activeApps || opened} />}
+      {gws && gws.status !== 'missing' && (
+        <section className="quick-connect-card gws-status-box" aria-label={a.gwsTitle}>
+          <h5>{a.gwsTitle}</h5>
+          <p className="small muted" role="status">
+            {gws.status === 'connected' ? a.gwsConnected(gws.account) : a.gwsSignedOut}
+          </p>
+          <div className="form-actions">
+            <button type="button" className="ghost small-button" disabled={checkingGws} onClick={refreshGws}>
+              {a.gwsRefresh}
+            </button>
+          </div>
+        </section>
       )}
+      <div className="oauth-provider">
+        <h5>{a.advancedOAuthTitle}</h5>
+        {linked.length ? (
+          <>
+            <ul className="lib-list drive-accounts">
+              {linked.map((account) => (
+                <li key={account.id} className="lib-row relay-group">
+                  <DriveAccountCard account={account} configured={configured} onDone={onDone} />
+                </li>
+              ))}
+            </ul>
+            <DriveAccountSignIn key="another" additional disabled={!configured} onDone={onDone} />
+            {!configured && client && <OAuthSetupHint id={descriptionId} client={client} />}
+          </>
+        ) : (
+          <>
+            <DriveAccountSignIn key="first" disabled={!configured} describedBy={!configured ? descriptionId : undefined} onDone={onDone} />
+            {!configured && client && <OAuthSetupHint id={descriptionId} client={client} />}
+          </>
+        )}
+      </div>
+      {(linked.length > 0 || gws?.status === 'connected') && access}
     </AppRow>
   );
 }
