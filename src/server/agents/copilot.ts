@@ -2105,6 +2105,8 @@ async function copilotTurn(o: RunOptions, args: string[], env: NodeJS.ProcessEnv
     if (userAborted) throw new AgentRunError(t().stopped, true);
     if (failed) throw new AgentRunError(failed);
     if (result?.stopReason === 'cancelled') throw new AgentRunError(t().copilotCancelled);
+    if (result?.stopReason === 'refusal')
+      throw new AgentRunError(t().openRefusal(PROVIDER_LABEL.copilot), false, undefined, undefined, true);
     // The turn's: one process per turn, and its count starts when the process opens the session. Its
     // model calls' own events when the answer has none; their AI credits, which it never has.
     const answered = acpTokens(result?.usage);

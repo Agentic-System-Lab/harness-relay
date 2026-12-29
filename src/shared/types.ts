@@ -2656,6 +2656,7 @@ export const ALERT_KINDS = [
   'confirm',
   'answer',
   'blocked',
+  'handoff',
   'handback',
   'adjustments',
   'brief',
@@ -4489,7 +4490,62 @@ export type MessagePart =
       html?: string;
       file?: string;
       summary?: string;
-    };
+    }
+  /**
+   * Recommendation to switch to another member when this reply hit the model's own content/safety
+   * policy (`src/shared/policyHandoff.ts`). Never auto-switches: the user clicks a candidate or dismisses.
+   */
+  | MemberHandoffPart;
+
+/** How a model policy refusal was detected for a member's reply. */
+export type PolicyRefusalSource = 'api' | 'declared' | 'heuristic';
+
+/** Lifecycle of a policy-refusal member handoff card. */
+export type MemberHandoffStatus = 'pending' | 'switched' | 'dismissed';
+
+/** Server-side action decided by `policyHandoffApplyAction()` when a user answers a handoff card. */
+export type PolicyHandoffApplyAction = 'refuse' | 'dismiss' | 'switch-member' | 'add-and-switch';
+
+/** One candidate member or locally ready CLI offered on a policy-refusal handoff card. */
+export interface MemberHandoffOption {
+  /** Stable identifier (`member:<agentId>` or `provider:<provider>`). */
+  id: string;
+  /** Existing conversation member (`member`), or a locally ready CLI that can be added (`provider`). */
+  kind: 'member' | 'provider';
+  /** Conversation member id when `kind === 'member'`. */
+  agentId?: string;
+  /** Display name (`Name` for an existing member, or provider label for a ready CLI). */
+  name: string;
+  /** Provider of this candidate. */
+  provider: Provider;
+  /** Optional model id snapshot when known. */
+  model?: string;
+  /** Concise role summary for an existing member. */
+  role?: string;
+}
+
+/** In-message card recommending the user switch to another member after a model policy refusal. */
+export interface MemberHandoffPart {
+  type: 'member-handoff';
+  source: PolicyRefusalSource;
+  /** Concise explanation of what the model's policy blocked (user's language when available). */
+  reason?: string;
+  /** Ranked candidates: existing conversation members first, then locally ready other CLIs. */
+  options: MemberHandoffOption[];
+  status: MemberHandoffStatus;
+  /** Selected candidate once the user clicked a switch button. */
+  chosen?: {
+    id: string;
+    kind: 'member' | 'provider';
+    agentId: string;
+    name: string;
+    provider: Provider;
+    added?: true;
+  };
+}
+
+/** Bounds for policy-refusal member handoff cards (`src/shared/policyHandoff.ts`). */
+export const POLICY_HANDOFF_LIMITS = { maxOptions: 4, reasonChars: 280 };
 
 /** How an interactive command's run from its card goes (`src/server/interactive.ts`), as the card shows it. */
 export interface InteractiveSession {
@@ -5865,6 +5921,12 @@ export interface ConversationSummary {
    * user until a later reply (to the user's answer, or the automation's next run) says otherwise.
    */
   blocked?: boolean;
+  /**
+   * An agent reply since the latest user message hit a model policy limit and offers a pending
+   * `member-handoff` card recommending another member (`src/shared/policyHandoff.ts`): needs the user
+   * until they switch, dismiss, or send a new message.
+   */
+  policyHandoff?: boolean;
   /**
    * Harness Relay stopped the team at one of its limits and handed the chat back to the user (a note of its
    * own, `HandBackReason`), and no message or reply came since (`handBackNote()` in `src/shared/handBack.ts`):

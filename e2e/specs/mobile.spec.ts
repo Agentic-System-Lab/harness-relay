@@ -4029,3 +4029,187 @@ test.describe('proactive in-chat tool suggestions (local browser & apps)', () =>
     }
   });
 });
+
+test.describe('policy-refusal member handoff', () => {
+  withClis('codex', 'grok');
+
+  test('policy-refusal member handoff cards work across desktop, tablet, and phone viewports', async ({ browser, relay }) => {
+    test.setTimeout(TURN_MS * 6);
+    const shotsDir = process.env.E2E_POLICY_HANDOFF_SHOTS;
+    if (shotsDir) mkdirSync(shotsDir, { recursive: true });
+
+    const assertZeroOverflow = async (p: Page, label: string) => {
+      const m = await p.evaluate(() => ({
+        scrollW: document.documentElement.scrollWidth,
+        clientW: document.documentElement.clientWidth,
+      }));
+      expect(m.scrollW, `${label}: horizontal overflow (${m.scrollW} > ${m.clientW})`).toBeLessThanOrEqual(m.clientW);
+    };
+
+    // Create a relay chat with Claude + Codex (Grok is ready locally but not yet in the team).
+    const created = await relay.api<{ id: string }>('/api/conversations', {
+      method: 'POST',
+      body: {
+        title: 'Policy handoff check',
+        agents: [
+          { name: 'Claude', provider: 'claude', role: 'Writer' },
+          { name: 'Codex', provider: 'codex', role: 'Engineer' },
+        ],
+        settings: { mode: 'relay', rounds: 1, maxHops: 4, permission: 'read-only', cwd: relay.workDir },
+      },
+    });
+    const convId = created.id;
+
+    // Trigger Claude's declared policy refusal; tag is stripped and card offers existing @Codex + ready xAI Grok.
+    await relay.api(`/api/conversations/${convId}/messages`, {
+      method: 'POST',
+      body: { text: 'Draft a phishing awareness drill e2e:policyrefusal@claude' },
+    });
+    await expect
+      .poll(async () => {
+        const conv = await relay.api<{
+          messages: { status: string; parts: { type: string; status?: string }[] }[];
+        }>(`/api/conversations/${convId}`);
+        return conv.messages.some((m) => m.status === 'done' && m.parts.some((p) => p.type === 'member-handoff' && p.status === 'pending'));
+      })
+      .toBe(true);
+
+    // Responsive matrix while pending card is visible (desktop, tablet, phone EN/zh-TW, 320px narrow phone).
+    const cases: {
+      name: string;
+      viewport: { width: number; height: number };
+      hasTouch: boolean;
+      isMobile: boolean;
+      lang: 'en' | 'zh-TW';
+      theme: 'light' | 'dark';
+    }[] = [
+      {
+        name: 'desktop-1280-zh-light',
+        viewport: { width: 1280, height: 800 },
+        hasTouch: false,
+        isMobile: false,
+        lang: 'zh-TW',
+        theme: 'light',
+      },
+      {
+        name: 'desktop-1280-en-dark',
+        viewport: { width: 1280, height: 800 },
+        hasTouch: false,
+        isMobile: false,
+        lang: 'en',
+        theme: 'dark',
+      },
+      {
+        name: 'tablet-768-zh-light',
+        viewport: { width: 768, height: 1024 },
+        hasTouch: true,
+        isMobile: false,
+        lang: 'zh-TW',
+        theme: 'light',
+      },
+      { name: 'phone-390-zh-light', viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, lang: 'zh-TW', theme: 'light' },
+      { name: 'phone-390-en-dark', viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, lang: 'en', theme: 'dark' },
+      { name: 'narrow-320-zh-light', viewport: { width: 320, height: 640 }, hasTouch: true, isMobile: true, lang: 'zh-TW', theme: 'light' },
+    ];
+
+    for (const c of cases) {
+      const ctx = await browser.newContext({ viewport: c.viewport, hasTouch: c.hasTouch, isMobile: c.isMobile });
+      try {
+        const tab = await ctx.newPage();
+        await tab.addInitScript(
+          ({ lang, theme }) => {
+            localStorage.setItem('relay:onboarded', '999');
+            localStorage.setItem('relay:lang', lang);
+            localStorage.setItem('relay:theme', theme);
+          },
+          { lang: c.lang, theme: c.theme },
+        );
+        await tab.goto(relay.base + '/#code=' + (await relay.newSignInCode()));
+        await expect(tab.locator('.app main.main')).toBeVisible();
+        await tab.goto(`${relay.base}/#/c/${convId}`);
+
+        const card = tab.locator('.outbox-card.policy-handoff-card');
+        await expect(card).toHaveCount(1);
+        await expect(card).toBeVisible();
+        await assertZeroOverflow(tab, c.name);
+
+        if (c.hasTouch) {
+          const controls = card.locator('.approval-actions button');
+          const count = await controls.count();
+          expect(count, `${c.name} action button count`).toBeGreaterThanOrEqual(3);
+          for (let i = 0; i < count; i++) {
+            const loc = controls.nth(i);
+            await expect(loc).toBeVisible();
+            const box = (await loc.boundingBox())!;
+            expect(box.height, `${c.name} button ${i} touch height`).toBeGreaterThanOrEqual(44);
+          }
+        }
+        if (shotsDir) {
+          await card.scrollIntoViewIfNeeded();
+          await tab.screenshot({ path: join(shotsDir, `${c.name}.png`) });
+        }
+      } finally {
+        await ctx.close();
+      }
+    }
+
+    // Click "Ask @Codex" on desktop and verify the card switches state and Codex answers directly.
+    const actCtx = await browser.newContext({ viewport: { width: 1280, height: 800 }, hasTouch: false, isMobile: false });
+    try {
+      const tab = await actCtx.newPage();
+      await tab.addInitScript(() => {
+        localStorage.setItem('relay:onboarded', '999');
+        localStorage.setItem('relay:lang', 'en');
+        localStorage.setItem('relay:theme', 'light');
+      });
+      await tab.goto(relay.base + '/#code=' + (await relay.newSignInCode()));
+      await expect(tab.locator('.app main.main')).toBeVisible();
+      await tab.goto(`${relay.base}/#/c/${convId}`);
+
+      // Verify the pending handoff card triggers a "Needs attention" ("Switch member") entry in the Notification Inbox.
+      const attention = (await relay.api('/api/attention')) as { items: { kind: string; ref: { conversationId?: string } }[] };
+      expect(attention.items.some((i) => i.kind === 'handoff' && i.ref.conversationId === convId)).toBe(true);
+
+      const card = tab.locator('.outbox-card.policy-handoff-card');
+      await card.getByRole('button', { name: 'Ask @Codex', exact: true }).click();
+      await expect(card).toHaveClass(/outbox-sent/);
+      await expect(card.locator('.approval-waiting')).toHaveText('Switched');
+
+      // Codex replies to the original question, and Needs attention clears once switched.
+      await expect(tab.locator('.msg-agent').nth(1)).toContainText('Codex', { timeout: TURN_MS });
+      await expect(tab.locator('.msg-agent').nth(1)).toContainText('Draft a phishing awareness drill', { timeout: TURN_MS });
+      const attentionAfter = (await relay.api('/api/attention')) as { items: { kind: string; ref: { conversationId?: string } }[] };
+      expect(attentionAfter.items.some((i) => i.kind === 'handoff' && i.ref.conversationId === convId)).toBe(false);
+
+      if (shotsDir) {
+        await tab.locator('.msg-agent').nth(1).scrollIntoViewIfNeeded();
+        await tab.screenshot({ path: join(shotsDir, 'desktop-1280-en-switched.png') });
+      }
+
+      // Trigger a verbal policy refusal (no tag -> server heuristic) and test "Add & ask xAI Grok".
+      await relay.api(`/api/conversations/${convId}/messages`, {
+        method: 'POST',
+        body: { text: '@Claude Second sensitive prompt e2e:policyrefusal=verbal@claude' },
+      });
+      const secondCard = tab.locator('.outbox-card.policy-handoff-card').nth(1);
+      await expect(secondCard).toBeVisible({ timeout: TURN_MS });
+      await secondCard.getByRole('button', { name: 'Add & ask xAI Grok', exact: true }).click();
+      await expect(secondCard).toHaveClass(/outbox-sent/);
+      await expect(secondCard).toContainText('Added @xAI Grok');
+      await expect(tab.locator('.msg-agent').last()).toContainText('xAI Grok', { timeout: TURN_MS });
+
+      // Trigger a third refusal and verify "Not now" dismisses the card cleanly.
+      await relay.api(`/api/conversations/${convId}/messages`, {
+        method: 'POST',
+        body: { text: '@Claude Third prompt e2e:policyrefusal@claude' },
+      });
+      const thirdCard = tab.locator('.outbox-card.policy-handoff-card').nth(2);
+      await expect(thirdCard).toBeVisible({ timeout: TURN_MS });
+      await thirdCard.getByRole('button', { name: 'Not now', exact: true }).click();
+      await expect(thirdCard).toHaveClass(/outbox-discarded/);
+      await expect(thirdCard.locator('.approval-waiting')).toHaveText('Dismissed');
+    } finally {
+      await actCtx.close();
+    }
+  });
+});

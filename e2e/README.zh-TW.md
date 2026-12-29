@@ -111,7 +111,7 @@ Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。�
 | [通知與提示音](#通知與提示音) | [`notifications.spec.ts`](specs/notifications.spec.ts) | 10 | [使用者說明 → 通知與提示音](../docs/user-guide.zh-TW.md#通知與提示音)、[通知收件匣](../docs/user-guide.zh-TW.md#通知收件匣)、[架構 → 通知](../docs/architecture.zh-TW.md#通知) |
 | [環境變數設定的上限](#環境變數設定的上限) | [`limits.spec.ts`](specs/limits.spec.ts) | 6 | [開發者說明 → 環境變數](../docs/developer-guide.zh-TW.md#環境變數) |
 | [語言](#語言) | [`i18n.spec.ts`](specs/i18n.spec.ts) | 7 | [架構 → 語言](../docs/architecture.zh-TW.md#語言) |
-| [在手機上](#在手機上) | [`mobile.spec.ts`](specs/mobile.spec.ts) | 61 | [用手機連線](../docs/remote-access.zh-TW.md) |
+| [在手機上](#在手機上) | [`mobile.spec.ts`](specs/mobile.spec.ts) | 62 | [用手機連線](../docs/remote-access.zh-TW.md) |
 
 測試以英文介面執行，所以下面括號裡附上測試實際操作的英文標籤。
 
@@ -1321,6 +1321,7 @@ Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。�
 | 跨桌機、平板與手機寬度設定「進階：連接我的本機瀏覽器」（Chrome 自動連線與本機迴路 CDP） | — | 在 `#/settings/tools` → **瀏覽器** → **進階：連接我的本機瀏覽器**，驗證預設關閉、安全提醒與 Safari／Firefox 限制說明、切換開啟、在 Chrome 144+（`auto`）與其他 Chromium 瀏覽器（`cdp`）間切換、內嵌拒絕非本機迴路 CDP 位址、儲存本機迴路位址並於重整後持久保存，且在 1280px、768px、390px 與 320px、英／中與淺／深色下皆滿足觸控高度 ≥ 44px 與零橫向溢位。 |
 | 對話內主動提議本機瀏覽器與未連線 App 卡片，並跨桌機、平板與手機寬度驗證啟用與略過 | — | 透過真實 `relay_capabilities` 與 `relay_request_tool` gateway 呼叫，在對話中建立就緒的 `local_browser` 卡片（含安全提醒、啟用、前往設定、不用了）與待設定的 `app:notion` 卡片（含前往設定連接、不用了）；驗證 1280px、768px、390px、320px 在英／中與淺／深色下的零橫向溢位及粗指標裝置所有按鈕與連結高度 ≥ 44px，最後驗證點選「啟用」持久開啟 `localChrome`、點選「不用了」正常略過。 |
 | 跨桌機、平板與手機寬度顯示桌面版更新退回控制列 | — | 在 `#/settings/version` 驗證 `.version-rollback` 退回列（本機／線上與資料庫結構升級說明）、送出 `POST /api/update/rollback`、顯示確認提示與退回進行中狀態，並在 1280px、768px、390px 與 320px、英／中與淺／深色下確認觸控按鈕高度 ≥ 44px 與零橫向溢位。 |
+| 模型政策受限時的切換成員建議卡片，跨桌機、平板與手機寬度運作正常 | Claude Code、Codex、Grok | 在 Claude + Codex 對話（本機另備妥 Grok）觸發 Claude 的政策拒答（`e2e:policyrefusal@claude`），確認 `<policy-handoff>` 標籤被剝除並顯示「改由其他成員試試看？」卡片（優先列出既有 `@Codex`，其次為本機就緒的 `xAI Grok`）；驗證 1280px、768px、390px、320px 在英／中與淺／深色下零橫向溢位且觸控按鈕高度 ≥ 44px（Chromium 與 WebKit），並驗證點選 **Ask @Codex**、口頭拒答偵測＋**Add & ask xAI Grok** 與 **Not now**（略過）。 |
 
 ## 各 CLI 一覽
 

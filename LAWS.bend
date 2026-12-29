@@ -1915,35 +1915,43 @@ law relay_note_keeps_the_hand_back:
 law no_hand_back_without_its_note:
   {Feat.handed_back(Nil{}) == False{} : Bool}
 
-# The hand-back needs the user once no run goes on, and never hides an approval or a team to confirm.
+# The hand-back and policy handoff need the user once no run goes on, and never hide an approval or a team to confirm.
 law idle_hand_back_needs_the_user:
-  {Feat.needs_of(False{}, False{}, False{}, False{}, False{}, True{}) == Feat.NeedHandBack{} : Feat.NeedKind}
+  {Feat.needs_of(False{}, False{}, False{}, False{}, False{}, False{}, True{}) == Feat.NeedHandBack{} : Feat.NeedKind}
+
+law idle_policy_handoff_needs_the_user:
+  for h: Bool
+  {Feat.needs_of(False{}, False{}, False{}, False{}, False{}, True{}, h) == Feat.NeedHandoff{} : Feat.NeedKind}
 
 law hand_back_needs_nothing_while_the_team_works:
   for a: Bool
   for b: Bool
+  for p: Bool
   for h: Bool
-  {Feat.needs_of(False{}, False{}, True{}, a, b, h) == Feat.NeedNone{} : Feat.NeedKind}
+  {Feat.needs_of(False{}, False{}, True{}, a, b, p, h) == Feat.NeedNone{} : Feat.NeedKind}
 
 law approval_comes_before_a_hand_back:
   for c: Bool
   for a: Bool
   for b: Bool
+  for p: Bool
   for h: Bool
   for r: Bool
-  {Feat.needs_of(True{}, c, r, a, b, h) == Feat.NeedApproval{} : Feat.NeedKind}
+  {Feat.needs_of(True{}, c, r, a, b, p, h) == Feat.NeedApproval{} : Feat.NeedKind}
 
 law confirm_team_needs_the_user:
   for r: Bool
   for a: Bool
   for b: Bool
+  for p: Bool
   for h: Bool
-  {Feat.needs_of(False{}, True{}, r, a, b, h) == Feat.NeedConfirm{} : Feat.NeedKind}
+  {Feat.needs_of(False{}, True{}, r, a, b, p, h) == Feat.NeedConfirm{} : Feat.NeedKind}
 
 law question_comes_before_a_hand_back:
   for b: Bool
+  for p: Bool
   for h: Bool
-  {Feat.needs_of(False{}, False{}, False{}, True{}, b, h) == Feat.NeedAnswer{} : Feat.NeedKind}
+  {Feat.needs_of(False{}, False{}, False{}, True{}, b, p, h) == Feat.NeedAnswer{} : Feat.NeedKind}
 
 # While Harness Relay has handed the chat back to the user, nothing it sends by itself starts the team: a job's
 # end, an automatic team-check fix, a project's wake by another task's member. The user's own message does.
@@ -3932,63 +3940,74 @@ law search_waiting_always_needs_reply:
   for running: Bool
   for asking: Bool
   for blocked: Bool
+  for handoff: Bool
   for handed_back: Bool
   for unseen: Bool
   for last_reply: Focus.LastReplyState
-  {Focus.search_thread_section(True{}, confirm, running, asking, blocked, handed_back, unseen, last_reply) == Focus.SecNeedsReply{} : Focus.SearchSection}
+  {Focus.search_thread_section(True{}, confirm, running, asking, blocked, handoff, handed_back, unseen, last_reply) == Focus.SecNeedsReply{} : Focus.SearchSection}
 
 law search_confirm_always_needs_reply:
   for running: Bool
   for asking: Bool
   for blocked: Bool
+  for handoff: Bool
   for handed_back: Bool
   for unseen: Bool
   for last_reply: Focus.LastReplyState
-  {Focus.search_thread_section(False{}, True{}, running, asking, blocked, handed_back, unseen, last_reply) == Focus.SecNeedsReply{} : Focus.SearchSection}
+  {Focus.search_thread_section(False{}, True{}, running, asking, blocked, handoff, handed_back, unseen, last_reply) == Focus.SecNeedsReply{} : Focus.SearchSection}
 
 law search_running_without_decision_is_in_progress:
   for asking: Bool
   for blocked: Bool
+  for handoff: Bool
   for handed_back: Bool
   for unseen: Bool
   for last_reply: Focus.LastReplyState
-  {Focus.search_thread_section(False{}, False{}, True{}, asking, blocked, handed_back, unseen, last_reply) == Focus.SecRunning{} : Focus.SearchSection}
+  {Focus.search_thread_section(False{}, False{}, True{}, asking, blocked, handoff, handed_back, unseen, last_reply) == Focus.SecRunning{} : Focus.SearchSection}
 
 law search_idle_asking_needs_reply:
   for blocked: Bool
+  for handoff: Bool
   for handed_back: Bool
   for unseen: Bool
   for last_reply: Focus.LastReplyState
-  {Focus.search_thread_section(False{}, False{}, False{}, True{}, blocked, handed_back, unseen, last_reply) == Focus.SecNeedsReply{} : Focus.SearchSection}
+  {Focus.search_thread_section(False{}, False{}, False{}, True{}, blocked, handoff, handed_back, unseen, last_reply) == Focus.SecNeedsReply{} : Focus.SearchSection}
 
 law search_idle_blocked_needs_reply:
+  for handoff: Bool
   for handed_back: Bool
   for unseen: Bool
   for last_reply: Focus.LastReplyState
-  {Focus.search_thread_section(False{}, False{}, False{}, False{}, True{}, handed_back, unseen, last_reply) == Focus.SecNeedsReply{} : Focus.SearchSection}
+  {Focus.search_thread_section(False{}, False{}, False{}, False{}, True{}, handoff, handed_back, unseen, last_reply) == Focus.SecNeedsReply{} : Focus.SearchSection}
+
+law search_idle_handoff_needs_reply:
+  for handed_back: Bool
+  for unseen: Bool
+  for last_reply: Focus.LastReplyState
+  {Focus.search_thread_section(False{}, False{}, False{}, False{}, False{}, True{}, handed_back, unseen, last_reply) == Focus.SecNeedsReply{} : Focus.SearchSection}
 
 law search_idle_handed_back_needs_reply:
   for unseen: Bool
   for last_reply: Focus.LastReplyState
-  {Focus.search_thread_section(False{}, False{}, False{}, False{}, False{}, True{}, unseen, last_reply) == Focus.SecNeedsReply{} : Focus.SearchSection}
+  {Focus.search_thread_section(False{}, False{}, False{}, False{}, False{}, False{}, True{}, unseen, last_reply) == Focus.SecNeedsReply{} : Focus.SearchSection}
 
 law search_unseen_done_is_unread:
-  {Focus.search_thread_section(False{}, False{}, False{}, False{}, False{}, False{}, True{}, Focus.LastDone{}) == Focus.SecUnread{} : Focus.SearchSection}
+  {Focus.search_thread_section(False{}, False{}, False{}, False{}, False{}, False{}, False{}, True{}, Focus.LastDone{}) == Focus.SecUnread{} : Focus.SearchSection}
 
 law search_unseen_error_is_unread:
-  {Focus.search_thread_section(False{}, False{}, False{}, False{}, False{}, False{}, True{}, Focus.LastError{}) == Focus.SecUnread{} : Focus.SearchSection}
+  {Focus.search_thread_section(False{}, False{}, False{}, False{}, False{}, False{}, False{}, True{}, Focus.LastError{}) == Focus.SecUnread{} : Focus.SearchSection}
 
 law search_seen_idle_without_need_is_none:
   for last_reply: Focus.LastReplyState
-  {Focus.search_thread_section(False{}, False{}, False{}, False{}, False{}, False{}, False{}, last_reply) == Focus.SecNone{} : Focus.SearchSection}
+  {Focus.search_thread_section(False{}, False{}, False{}, False{}, False{}, False{}, False{}, False{}, last_reply) == Focus.SecNone{} : Focus.SearchSection}
 
 law search_aborted_idle_without_need_is_none:
   for unseen: Bool
-  {Focus.search_thread_section(False{}, False{}, False{}, False{}, False{}, False{}, unseen, Focus.LastAborted{}) == Focus.SecNone{} : Focus.SearchSection}
+  {Focus.search_thread_section(False{}, False{}, False{}, False{}, False{}, False{}, False{}, unseen, Focus.LastAborted{}) == Focus.SecNone{} : Focus.SearchSection}
 
 law search_empty_idle_without_need_is_none:
   for unseen: Bool
-  {Focus.search_thread_section(False{}, False{}, False{}, False{}, False{}, False{}, unseen, Focus.LastNone{}) == Focus.SecNone{} : Focus.SearchSection}
+  {Focus.search_thread_section(False{}, False{}, False{}, False{}, False{}, False{}, False{}, unseen, Focus.LastNone{}) == Focus.SecNone{} : Focus.SearchSection}
 
 law search_running_section_comes_first:
   {Focus.search_section_rank(Focus.SecRunning{}) == 0n : Nat}
@@ -11318,4 +11337,98 @@ law wsl_bridge_fallback_requires_unreachable_error:
 
 law wsl_bridge_fallback_allows_local_refused_when_connected:
   {Wsl.wsl_bridge_fallback_allowed(True{}, False{}, True{}, True{}) == True{} : Bool}
+
+law policy_handoff_never_unattended:
+  for d: Bool
+  for s: Bool
+  for c: Bool
+  for a: Bool
+  {Sec.policy_handoff_allowed(True{}, d, s, c, a) == False{} : Bool}
+
+law policy_handoff_never_in_discovery:
+  for u: Bool
+  for s: Bool
+  for c: Bool
+  for a: Bool
+  {Sec.policy_handoff_allowed(u, True{}, s, c, a) == False{} : Bool}
+
+law policy_handoff_never_for_sub_model:
+  for u: Bool
+  for d: Bool
+  for c: Bool
+  for a: Bool
+  {Sec.policy_handoff_allowed(u, d, True{}, c, a) == False{} : Bool}
+
+law policy_handoff_requires_candidates:
+  for u: Bool
+  for d: Bool
+  for s: Bool
+  for a: Bool
+  {Sec.policy_handoff_allowed(u, d, s, False{}, a) == False{} : Bool}
+
+law policy_handoff_dedupes_per_message:
+  for u: Bool
+  for d: Bool
+  for s: Bool
+  for c: Bool
+  {Sec.policy_handoff_allowed(u, d, s, c, True{}) == False{} : Bool}
+
+law policy_handoff_allowed_when_eligible:
+  {Sec.policy_handoff_allowed(False{}, False{}, False{}, True{}, False{}) == True{} : Bool}
+
+law policy_handoff_apply_requires_user_confirmation:
+  for idle: Bool
+  for pending: Bool
+  for dismiss: Bool
+  for opt: Bool
+  for existing: Bool
+  for ready: Bool
+  for paused: Bool
+  {Sec.policy_handoff_apply_action(False{}, idle, pending, dismiss, opt, existing, ready, paused) == Sec.HandoffRefuse{} : Sec.PolicyHandoffAction}
+
+law policy_handoff_apply_requires_pending:
+  for confirmed: Bool
+  for idle: Bool
+  for dismiss: Bool
+  for opt: Bool
+  for existing: Bool
+  for ready: Bool
+  for paused: Bool
+  {Sec.policy_handoff_apply_action(confirmed, idle, False{}, dismiss, opt, existing, ready, paused) == Sec.HandoffRefuse{} : Sec.PolicyHandoffAction}
+
+law policy_handoff_apply_dismisses_when_pending:
+  for idle: Bool
+  for opt: Bool
+  for existing: Bool
+  for ready: Bool
+  for paused: Bool
+  {Sec.policy_handoff_apply_action(True{}, idle, True{}, True{}, opt, existing, ready, paused) == Sec.HandoffDismiss{} : Sec.PolicyHandoffAction}
+
+law policy_handoff_apply_requires_idle_to_switch:
+  for opt: Bool
+  for existing: Bool
+  for ready: Bool
+  for paused: Bool
+  {Sec.policy_handoff_apply_action(True{}, False{}, True{}, False{}, opt, existing, ready, paused) == Sec.HandoffRefuse{} : Sec.PolicyHandoffAction}
+
+law policy_handoff_apply_requires_valid_option:
+  for existing: Bool
+  for ready: Bool
+  for paused: Bool
+  {Sec.policy_handoff_apply_action(True{}, True{}, True{}, False{}, False{}, existing, ready, paused) == Sec.HandoffRefuse{} : Sec.PolicyHandoffAction}
+
+law policy_handoff_apply_requires_ready_target:
+  for existing: Bool
+  for paused: Bool
+  {Sec.policy_handoff_apply_action(True{}, True{}, True{}, False{}, True{}, existing, False{}, paused) == Sec.HandoffRefuse{} : Sec.PolicyHandoffAction}
+
+law policy_handoff_apply_refuses_paused_target:
+  for existing: Bool
+  {Sec.policy_handoff_apply_action(True{}, True{}, True{}, False{}, True{}, existing, True{}, True{}) == Sec.HandoffRefuse{} : Sec.PolicyHandoffAction}
+
+law policy_handoff_apply_switches_existing_member:
+  {Sec.policy_handoff_apply_action(True{}, True{}, True{}, False{}, True{}, True{}, True{}, False{}) == Sec.HandoffSwitchMember{} : Sec.PolicyHandoffAction}
+
+law policy_handoff_apply_adds_and_switches_provider:
+  {Sec.policy_handoff_apply_action(True{}, True{}, True{}, False{}, True{}, False{}, True{}, False{}) == Sec.HandoffAddAndSwitch{} : Sec.PolicyHandoffAction}
 

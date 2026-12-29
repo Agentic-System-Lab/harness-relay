@@ -701,6 +701,8 @@ const zhTW = {
     confirm: (_agent?: string) => '首席成員設計好團隊了，等你確認',
     answer: (agent?: string) => (agent ? `${agent} 問了你一個問題` : '有成員問了你一個問題'),
     blocked: (agent?: string) => (agent ? `${agent} 回報目標卡住了，需要你處理` : '自動任務的目標卡住了，需要你處理'),
+    handoff: (agent?: string) =>
+      agent ? `${agent} 受模型政策限制無法處理，建議切換其他成員` : '有成員受模型政策限制無法處理，建議切換其他成員',
     handback: (_agent?: string, reason?: HandBackReason): string =>
       reason === 'task-review'
         ? '任務完成了，等你審核'
@@ -1291,6 +1293,14 @@ const zhTW = {
     `模型失敗了（${kind}），${seconds} 秒後在同一個模型上再試一次（第 ${n} / ${of} 次）。`,
   turnSwitching: (kind: string, from: string, to: string) => `這一輪在 ${from} 上失敗了（${kind}），改用 ${to} 繼續。`,
   turnPassedOver: (kind: string, from: string, to: string) => `這一輪先改用 ${to}：${from} 剛才失敗過（${kind}）。`,
+  policyHandoff: {
+    notFound: '找不到這則回覆的切換成員建議。',
+    alreadyAnswered: '這張切換成員建議卡已經處理過了。',
+    invalidOption: '這張卡片上沒有這個候選成員。',
+    memberGone: (name: string) => `成員 @${name} 已經不在這個對話的團隊裡了。`,
+    providerUnavailable: (name: string) => `${name} 目前尚未就緒或無法在目前的權限層級下執行。`,
+    teamFull: (max: number) => `團隊已達上限（最多 ${max} 位成員），請先移除一位成員或改選團隊內既有成員。`,
+  },
   assignment: (model: string, account?: string) => (account ? `${model}（${account}）` : model),
   defaultModelLabel: '預設模型',
   defaultAccountLabel: '預設帳號',
@@ -2969,6 +2979,8 @@ const en: ServerMessages = {
     answer: (agent?: string) => (agent ? `${agent} asked you something` : 'A member asked you something'),
     blocked: (agent?: string) =>
       agent ? `${agent} says the goal is held up and needs you` : "An automation's goal is held up and needs you",
+    handoff: (agent?: string) =>
+      agent ? `${agent} hit a model policy limit — try another member` : 'A member hit a model policy limit — try another member',
     handback: (_agent?: string, reason?: HandBackReason) =>
       reason === 'task-review'
         ? 'A task is done and waits for your review'
@@ -3592,6 +3604,14 @@ const en: ServerMessages = {
     `The model failed (${kind}); trying again on the same model in ${seconds} s (retry ${n} of ${of}).`,
   turnSwitching: (kind, from, to) => `This turn failed on ${from}: ${kind}. It goes on with ${to}.`,
   turnPassedOver: (kind, from, to) => `This turn uses ${to}: ${from} failed a moment ago (${kind}).`,
+  policyHandoff: {
+    notFound: 'That reply has no member-switch suggestion.',
+    alreadyAnswered: 'That member-switch suggestion has already been handled.',
+    invalidOption: 'That candidate is not on this suggestion card.',
+    memberGone: (name) => `@${name} is no longer on this conversation's team.`,
+    providerUnavailable: (name) => `${name} is not ready right now or cannot run at this conversation's permission level.`,
+    teamFull: (max) => `This team already has the maximum of ${max} members; remove a member or pick one already on the team.`,
+  },
   assignment: (model, account) => (account ? `${model} (${account})` : model),
   defaultModelLabel: 'the default model',
   defaultAccountLabel: 'default account',

@@ -120,7 +120,17 @@ export function repeatFailureStep(
 }
 
 /** The kinds that need the user, in the order the sidebar puts them. */
-export const NEEDS_KINDS: readonly AlertKind[] = ['approval', 'confirm', 'answer', 'blocked', 'handback', 'adjustments', 'brief', 'auth'];
+export const NEEDS_KINDS: readonly AlertKind[] = [
+  'approval',
+  'confirm',
+  'answer',
+  'blocked',
+  'handoff',
+  'handback',
+  'adjustments',
+  'brief',
+  'auth',
+];
 
 /** Whether `kind` is one `prefs` asks for. */
 export function wanted(kind: AlertKind, prefs: Pick<AlertPrefs, 'done' | 'needs'>): boolean {
@@ -189,12 +199,13 @@ export function commandOnlyAlertKind(status: 'passed' | 'news' | 'changed' | 'fa
 
 /** What a conversation needs from the user now, the most urgent first (as `convStatus` in the sidebar). */
 export function needsOf(
-  c: Pick<ConversationSummary, 'waiting' | 'confirmTeam' | 'asking' | 'blocked' | 'handedBack' | 'running'>,
+  c: Pick<ConversationSummary, 'waiting' | 'confirmTeam' | 'asking' | 'blocked' | 'policyHandoff' | 'handedBack' | 'running'>,
 ): AlertKind | undefined {
   if (c.waiting) return 'approval';
   if (c.confirmTeam) return 'confirm';
   if (c.asking && !c.running) return 'answer';
   if (c.blocked && !c.running) return 'blocked';
+  if (c.policyHandoff && !c.running) return 'handoff';
   if (c.handedBack && !c.running) return 'handback';
   return undefined;
 }
@@ -202,7 +213,17 @@ export function needsOf(
 /** The parts of a summary the alerts read (`branchFrom`: only whether it is a branch). */
 export type AlertState = Pick<
   ConversationSummary,
-  'running' | 'waiting' | 'confirmTeam' | 'asking' | 'blocked' | 'handedBack' | 'lastStatus' | 'lastReplyId' | 'branchFrom' | 'lastSilent'
+  | 'running'
+  | 'waiting'
+  | 'confirmTeam'
+  | 'asking'
+  | 'blocked'
+  | 'policyHandoff'
+  | 'handedBack'
+  | 'lastStatus'
+  | 'lastReplyId'
+  | 'branchFrom'
+  | 'lastSilent'
 >;
 
 /**
@@ -221,6 +242,7 @@ const stateOf = (c: AlertState): AlertState => ({
   ...(c.confirmTeam ? { confirmTeam: true } : {}),
   ...(c.asking ? { asking: true } : {}),
   ...(c.blocked ? { blocked: true } : {}),
+  ...(c.policyHandoff ? { policyHandoff: true } : {}),
   ...(c.handedBack ? { handedBack: true } : {}),
   ...(c.lastStatus ? { lastStatus: c.lastStatus } : {}),
   ...(c.lastReplyId ? { lastReplyId: c.lastReplyId } : {}),
@@ -410,6 +432,13 @@ export function alertDetail(conv: Pick<Conversation, 'agents' | 'messages'>, kin
       const held = m.parts.find((p) => p.type === 'progress' && p.status === 'blocked');
       if (!held || held.type !== 'progress') continue;
       return { ...(agent ? { agent } : {}), ...(held.text ? { text: snippet(held.text) } : {}) };
+    }
+    if (kind === 'handoff') {
+      // Policy-refusal member handoff card awaiting the user's choice.
+      const handoff = m.parts.find((p) => p.type === 'member-handoff' && p.status === 'pending');
+      if (!handoff || handoff.type !== 'member-handoff') continue;
+      const why = handoff.reason || handoff.options.map((o) => o.name).join(' · ');
+      return { ...(agent ? { agent } : {}), ...(why ? { text: snippet(why) } : {}) };
     }
     if (kind === 'answer' && !m.asked) continue;
     // A reply that gave the user steps to take and said nothing else: its steps.

@@ -48,7 +48,7 @@ import type { SeasonalThemeId } from '../seasonal';
 import type { ThemeChoice } from '../theme';
 
 /** A conversation's state as the sidebar shows it. */
-export type ConvStatus = 'waiting' | 'confirm' | 'answer' | 'blocked' | 'handback' | 'running' | 'error' | 'unread';
+export type ConvStatus = 'waiting' | 'confirm' | 'answer' | 'blocked' | 'handoff' | 'handback' | 'running' | 'error' | 'unread';
 
 const EFFORT: Record<string, string> = {
   none: '無',
@@ -284,6 +284,7 @@ export const zhTW = {
       confirm: '等你確認團隊',
       answer: '等你回答',
       blocked: '目標卡住了',
+      handoff: '建議切換成員',
       handback: '交還給你',
       running: '回覆中',
       error: '出錯了',
@@ -1556,7 +1557,14 @@ export const zhTW = {
     /** The same, once its cards are all done and it is idle: kept for its next turn, nothing it is behind on. */
     waitingLater: (n: number) => `已完成 · ${n} 則新訊息留到它下一回合`,
     readNow: '立即處理待讀訊息',
-    taskDecision: { answer: '前往回答', confirm: '檢視團隊', waiting: '前往決定', blocked: '開啟受阻任務', handback: '前往接手' },
+    taskDecision: {
+      answer: '前往回答',
+      confirm: '檢視團隊',
+      waiting: '前往決定',
+      blocked: '開啟受阻任務',
+      handoff: '前往切換成員',
+      handback: '前往接手',
+    },
     /** The link to a task that waits for the user's review (`task-review`), in place of Pick it up. */
     reviewTask: '前往審核',
     handBackReason: {
@@ -2501,6 +2509,7 @@ export const zhTW = {
       'reply-timeout': '等待回覆逾時',
       handback: '交還給你',
       blocked: '目標卡住',
+      handoff: '建議切換成員',
       outbox: '待確認送出',
       adjustments: '調整建議',
       'ledger-review': '帳本待確認',
@@ -2906,6 +2915,23 @@ export const zhTW = {
         discarded: '已略過',
         failed: '無法啟用',
       } as Record<OutboxStatus, string>,
+    },
+  },
+  policyHandoff: {
+    title: '改由其他成員試試看？',
+    ariaLabel: (agent: string, isLead?: boolean) => `${isLead ? agent : `@${agent}`} 因模型政策受限後的切換成員建議`,
+    intro: (agent: string, isLead?: boolean) =>
+      `${isLead ? agent : `@${agent}`} 因模型本身政策限制無法完成這項請求。你可以直接點選下方其他可用成員，把原本的問題轉交給他繼續處理。`,
+    askMember: (name: string) => `轉交給 @${name}`,
+    addAndAsk: (name: string) => `加入並轉交給 ${name}`,
+    switching: '轉交中…',
+    dismiss: '不用了',
+    switched: (name: string) => `已將原本的問題轉交給 @${name}。`,
+    switchedAdded: (name: string) => `已將 @${name} 加入團隊，並轉交原本的問題。`,
+    status: {
+      pending: '模型政策限制',
+      switched: '已轉交',
+      dismissed: '已略過',
     },
   },
   approval: {
@@ -4118,6 +4144,8 @@ export const zhTW = {
       confirm: (_agent?: string) => '首席成員設計好團隊了，等你確認',
       answer: (agent?: string) => (agent ? `${agent} 問了你一個問題` : '有成員問了你一個問題'),
       blocked: (agent?: string) => (agent ? `${agent} 回報目標卡住了，需要你處理` : '自動任務的目標卡住了，需要你處理'),
+      handoff: (agent?: string) =>
+        agent ? `${agent} 受模型政策限制無法處理，建議切換其他成員` : '有成員受模型政策限制無法處理，建議切換其他成員',
       handback: (_agent?: string, reason?: HandBackReason): string =>
         reason === 'task-review'
           ? '任務完成了，等你審核'
@@ -7761,7 +7789,7 @@ export const zhTW = {
       },
       {
         title: '收到回覆後',
-        body: '點回覆可展開「參考了 N 則記憶」與長期記憶卡片，或按朗讀聽回覆、本輪重點與語音簡報；點追問或選取文字可在側邊私下追問。打 / 可挑技能，回覆也能附互動卡片與畫布。',
+        body: '點回覆可展開記憶卡片或朗讀重點與語音簡報；點追問或選取文字可在側邊私下追問；遇模型政策限制時可一鍵改交其他成員。打 / 可挑技能，回覆也能附互動卡片與畫布。',
         action: '開啟語音輸出設定',
       },
       {

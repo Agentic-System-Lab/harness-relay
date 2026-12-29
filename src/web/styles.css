@@ -9868,6 +9868,75 @@ mark.side-follow-up-mark.flash {
   color: var(--muted);
 }
 
+.policy-handoff-card .approval-head {
+  align-items: flex-start;
+}
+
+.policy-handoff-card .approval-head > strong {
+  flex: 1 1 160px;
+}
+
+.policy-handoff-card .approval-icon {
+  flex-shrink: 0;
+  margin-top: 2px;
+}
+
+.policy-handoff-card.outbox-sent .approval-icon,
+.policy-handoff-card.outbox-sent .approval-waiting {
+  color: var(--ok);
+}
+
+.policy-handoff-card.outbox-discarded .approval-icon,
+.policy-handoff-card.outbox-discarded .approval-waiting {
+  color: var(--muted);
+}
+
+.policy-handoff-note {
+  margin: 0;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.policy-handoff-reason {
+  margin: 0;
+  padding: 6px 10px;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--surface-2) 70%, transparent);
+  border-left: 2px solid var(--border);
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.policy-handoff-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.policy-handoff-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  white-space: normal;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+
+.policy-handoff-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+@media (pointer: coarse) {
+  .policy-handoff-card .small-button {
+    min-height: 44px;
+    padding-inline: 12px;
+  }
+}
+
 .approval-deny:hover:not(:disabled) {
   color: var(--danger);
   border-color: color-mix(in srgb, var(--danger) 50%, var(--border));
@@ -10532,6 +10601,7 @@ mark.side-follow-up-mark.flash {
 .status-dot.confirm,
 .status-dot.answer,
 .status-dot.blocked,
+.status-dot.handoff,
 .status-dot.handback {
   background: var(--warn);
 }
@@ -10562,6 +10632,7 @@ mark.side-follow-up-mark.flash {
 .conv-status.confirm,
 .conv-status.answer,
 .conv-status.blocked,
+.conv-status.handoff,
 .conv-status.handback {
   color: var(--warn);
   background: color-mix(in srgb, var(--warn) 14%, transparent);
@@ -10584,6 +10655,7 @@ mark.side-follow-up-mark.flash {
 .conv-item:has(> .conv-link .status-dot.confirm) .conv-title,
 .conv-item:has(> .conv-link .status-dot.answer) .conv-title,
 .conv-item:has(> .conv-link .status-dot.blocked) .conv-title,
+.conv-item:has(> .conv-link .status-dot.handoff) .conv-title,
 .conv-item:has(> .conv-link .status-dot.handback) .conv-title {
   font-weight: 650;
 }

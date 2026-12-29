@@ -1697,6 +1697,8 @@ async function antigravityTurn(
     updates.finish();
     if (userAborted) throw new AgentRunError(t().stopped, true);
     if (result?.stopReason === 'cancelled') throw new AgentRunError(t().antigravityCancelled);
+    if (result?.stopReason === 'refusal')
+      throw new AgentRunError(t().openRefusal(PROVIDER_LABEL.antigravity), false, undefined, undefined, true);
     // The turn's: one process per turn (a resumed session's answer counts only the turn's calls).
     return { sessionId, ...tokens };
   } catch (err) {

@@ -159,6 +159,7 @@ type NeedKind is Data:
   NeedConfirm{}
   NeedAnswer{}
   NeedBlocked{}
+  NeedHandoff{}
   NeedHandBack{}
 
 def needs_of(
@@ -167,6 +168,7 @@ def needs_of(
   running: Bool,
   asking: Bool,
   blocked: Bool,
+  handoff: Bool,
   handed_back: Bool
 ) -> NeedKind:
   match waiting confirm:
@@ -179,14 +181,16 @@ def needs_of(
         case True{}:
           NeedNone{}
         case False{}:
-          match asking blocked handed_back:
-            case True{} _ _:
+          match asking blocked handoff handed_back:
+            case True{} _ _ _:
               NeedAnswer{}
-            case False{} True{} _:
+            case False{} True{} _ _:
               NeedBlocked{}
-            case False{} False{} True{}:
+            case False{} False{} True{} _:
+              NeedHandoff{}
+            case False{} False{} False{} True{}:
               NeedHandBack{}
-            case False{} False{} False{}:
+            case False{} False{} False{} False{}:
               NeedNone{}
 
 # App publishing gate (`src/server/publish/`).

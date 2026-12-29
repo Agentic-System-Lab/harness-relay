@@ -807,7 +807,7 @@ async function runCustomAcpTurn(o: RunOptions, harness: CustomAcpHarnessView, de
       const f = updates.lastFailure;
       throw new AgentRunError(f ? t().openCancelled(label, f.tool, f.reason) : t().openCancelledNoReason(label));
     }
-    if (result?.stopReason === 'refusal') throw new AgentRunError(t().openRefusal(label));
+    if (result?.stopReason === 'refusal') throw new AgentRunError(t().openRefusal(label), false, undefined, undefined, true);
     ended = ending;
     return { sessionId, ...acpUsage(result, updates.lastUsage, updates.lastMetaUsage) };
   } catch (err) {

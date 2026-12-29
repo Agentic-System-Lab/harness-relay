@@ -1,8 +1,10 @@
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createApp } from '../src/server/app';
+import * as apps from '../src/server/connectors/apps';
+import { TeamsGraph } from '../src/server/connectors/teams';
 import {
   answerCustomAcpPermission,
   customAcpRunner,
@@ -318,7 +320,7 @@ describe('Custom ACP harness automated probe, store, HTTP API, and runtime runne
   });
 
   afterAll(() => {
-    rmSync(root, { recursive: true, force: true });
+    rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
   });
 
   let mockDirSeq = 0;
@@ -513,6 +515,16 @@ describe('Custom ACP harness automated probe, store, HTTP API, and runtime runne
   });
 
   describe('HTTP API admission gates (/api/custom-acp)', () => {
+    beforeEach(() => {
+      // Recommendation endpoints probe GitHub and Teams status; keep tests independent of the runner's gh and PowerShell.
+      const github = vi.spyOn(apps, 'githubStatus').mockResolvedValue({ status: 'missing' });
+      const teams = vi.spyOn(TeamsGraph.prototype, 'status').mockResolvedValue({ status: 'signed-out' });
+      return () => {
+        github.mockRestore();
+        teams.mockRestore();
+      };
+    });
+
     async function setupApi(
       probeImpl?: (input: { bin: string; args: readonly string[]; authMode: 'own' | 'backend' }) => Promise<CustomAcpProbeReport>,
     ) {

@@ -215,6 +215,7 @@ export const en: Messages = {
       confirm: 'Confirm the team',
       answer: 'Answer needed',
       blocked: 'Goal held up',
+      handoff: 'Switch member',
       handback: 'Back to you',
       running: 'Replying',
       error: 'Error',
@@ -1511,6 +1512,7 @@ export const en: Messages = {
       confirm: 'Review team',
       waiting: 'Review decision',
       blocked: 'Open blocked task',
+      handoff: 'Switch member',
       handback: 'Pick it up',
     },
     reviewTask: 'Review it',
@@ -2499,6 +2501,7 @@ export const en: Messages = {
       'reply-timeout': 'Reply timeout',
       handback: 'Back to you',
       blocked: 'Goal held up',
+      handoff: 'Switch member',
       outbox: 'Pending send',
       adjustments: 'Adjustments',
       'ledger-review': 'Ledger pending',
@@ -2909,6 +2912,24 @@ export const en: Messages = {
         discarded: 'Dismissed',
         failed: 'Could not enable',
       },
+    },
+  },
+  policyHandoff: {
+    title: 'Try another member?',
+    ariaLabel: (agent: string, isLead?: boolean) =>
+      `Switch member suggestion after ${isLead ? agent : `@${agent}`} hit a model policy limit`,
+    intro: (agent: string, isLead?: boolean) =>
+      `${isLead ? agent : `@${agent}`} could not complete this request under its model policy. Hand off the original question to another available member below.`,
+    askMember: (name: string) => `Ask @${name}`,
+    addAndAsk: (name: string) => `Add & ask ${name}`,
+    switching: 'Switching…',
+    dismiss: 'Not now',
+    switched: (name: string) => `Handed off to @${name}.`,
+    switchedAdded: (name: string) => `Added @${name} to this team and handed off the question.`,
+    status: {
+      pending: 'Model policy limit',
+      switched: 'Switched',
+      dismissed: 'Dismissed',
     },
   },
   approval: {
@@ -4138,6 +4159,8 @@ export const en: Messages = {
       confirm: () => "The lead member's team is ready for you to confirm",
       answer: (agent) => (agent ? `${agent} asked you something` : 'A member asked you something'),
       blocked: (agent) => (agent ? `${agent} says the goal is held up and needs you` : "An automation's goal is held up and needs you"),
+      handoff: (agent) =>
+        agent ? `${agent} hit a model policy limit — try another member` : 'A member hit a model policy limit — try another member',
       handback: (_agent, reason) =>
         reason === 'task-review'
           ? 'A task is done and waits for your review'
@@ -7968,7 +7991,7 @@ export const en: Messages = {
       },
       {
         title: 'After a reply',
-        body: 'Listen to any reply or round briefing, inspect recalled memories, or follow up privately in a side panel; past follow-ups stay clickable. / picks skills; replies hold cards.',
+        body: 'Listen to any reply or round briefing, inspect recalled memories, follow up privately in a side panel, or switch members when a model policy blocks a reply. / picks skills.',
         action: 'Open Voice output',
       },
       {

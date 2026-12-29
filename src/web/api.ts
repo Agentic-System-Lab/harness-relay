@@ -676,6 +676,13 @@ export const api = {
     writeSchedule(id, () =>
       request<ConversationSchedule | { ok: true }>('POST', `/api/conversations/${id}/messages/${messageId}/schedule`, { action, timeZone }),
     ),
+  /** Answer a policy-refusal member handoff card: dismiss it, or switch/add another member to answer the original question. */
+  answerPolicyHandoff: (id: string, messageId: string, body: { action: 'dismiss' } | { action: 'switch'; optionId: string }) =>
+    request<{ status: 'pending' | 'switched' | 'dismissed'; added?: boolean; agentId?: string }>(
+      'POST',
+      `/api/conversations/${id}/messages/${messageId}/policy-handoff`,
+      body,
+    ),
   /** Have the lead agent design the team for the schedule's message (again). */
   designSchedule: (id: string) => request<{ ok: true }>('POST', `/api/conversations/${id}/schedule/design`),
   /** Send the schedule's message now; `queued` while the team replies, `chatId` when it opened a new conversation. */

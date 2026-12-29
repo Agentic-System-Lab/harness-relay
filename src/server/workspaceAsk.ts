@@ -464,7 +464,7 @@ export interface WorkspaceAskSnapshotInput {
 }
 
 function convNeedsAttention(c: ConversationSummary): boolean {
-  return Boolean(c.waiting || c.confirmTeam || c.asking || c.blocked || c.handedBack || c.lastStatus === 'error');
+  return Boolean(c.waiting || c.confirmTeam || c.asking || c.blocked || c.policyHandoff || c.handedBack || c.lastStatus === 'error');
 }
 
 function convStateLabel(c: ConversationSummary): string {
@@ -473,6 +473,7 @@ function convStateLabel(c: ConversationSummary): string {
   if (c.running) return 'running';
   if (c.asking) return 'waiting-answer';
   if (c.blocked) return 'blocked';
+  if (c.policyHandoff) return 'switch-member';
   if (c.handedBack) return c.handBackReason ? `handed-back:${c.handBackReason}` : 'handed-back';
   if (c.lastStatus === 'error') return 'error';
   if (c.lastStatus === 'aborted') return 'stopped';

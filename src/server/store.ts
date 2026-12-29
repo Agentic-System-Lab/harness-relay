@@ -73,6 +73,8 @@ import type {
   InboxSummary,
   Lang,
   LeadReview,
+  MemberHandoffOption,
+  MemberHandoffPart,
   CheckList,
   ConversationSettings,
   ChecksResult,
@@ -1006,6 +1008,59 @@ function toPart(r: PartRow): MessagePart {
         ...(typeof d.summary === 'string' && d.summary ? { summary: d.summary } : {}),
       };
     }
+    case 'member-handoff': {
+      const d = parseJson<{ source?: unknown; reason?: unknown; options?: unknown; status?: unknown; chosen?: unknown }>(r.data, {});
+      const source: MemberHandoffPart['source'] =
+        d.source === 'api' || d.source === 'declared' || d.source === 'heuristic' ? d.source : 'declared';
+      const status: MemberHandoffPart['status'] =
+        d.status === 'pending' || d.status === 'switched' || d.status === 'dismissed' ? d.status : 'pending';
+      const options: MemberHandoffOption[] = Array.isArray(d.options)
+        ? d.options.flatMap((o: unknown): MemberHandoffOption[] => {
+            if (!o || typeof o !== 'object') return [];
+            const x = o as Record<string, unknown>;
+            if (typeof x.id !== 'string' || !x.id || typeof x.name !== 'string' || !x.name || typeof x.provider !== 'string') return [];
+            if (!isBuiltinProvider(x.provider) && !isCustomAcpProvider(x.provider)) return [];
+            if (x.kind !== 'member' && x.kind !== 'provider') return [];
+            return [
+              {
+                id: x.id,
+                kind: x.kind,
+                ...(typeof x.agentId === 'string' && x.agentId ? { agentId: x.agentId } : {}),
+                name: x.name,
+                provider: x.provider as Provider,
+                ...(typeof x.model === 'string' && x.model ? { model: x.model } : {}),
+                ...(typeof x.role === 'string' && x.role ? { role: x.role } : {}),
+              },
+            ];
+          })
+        : [];
+      const c = d.chosen && typeof d.chosen === 'object' ? (d.chosen as Record<string, unknown>) : undefined;
+      const chosen =
+        c &&
+        typeof c.id === 'string' &&
+        (c.kind === 'member' || c.kind === 'provider') &&
+        typeof c.agentId === 'string' &&
+        typeof c.name === 'string' &&
+        typeof c.provider === 'string' &&
+        (isBuiltinProvider(c.provider) || isCustomAcpProvider(c.provider))
+          ? {
+              id: c.id,
+              kind: c.kind as 'member' | 'provider',
+              agentId: c.agentId,
+              name: c.name,
+              provider: c.provider as Provider,
+              ...(c.added === true ? { added: true as const } : {}),
+            }
+          : undefined;
+      return {
+        type: 'member-handoff',
+        source,
+        ...(typeof d.reason === 'string' && d.reason ? { reason: d.reason } : {}),
+        options,
+        status,
+        ...(chosen ? { chosen } : {}),
+      };
+    }
     default:
       return { type: 'text', text: r.text ?? '' };
   }
@@ -1107,7 +1162,8 @@ function partColumns(p: MessagePart): (string | null)[] {
     case 'command-changed':
     case 'handover':
     case 'job':
-    case 'interactive': {
+    case 'interactive':
+    case 'member-handoff': {
       const { type: _type, ...data } = p;
       return [null, null, null, null, null, null, null, JSON.stringify(data)];
     }
@@ -1378,6 +1434,17 @@ function scheduleSummary(
     ...(s.repeat?.kind === 'event' ? { triggers: s.repeat.triggers } : {}),
     ...(s.repeat?.kind === 'event' && s.enabled && s.watches?.some((w) => w.error) ? { watchError: true } : {}),
   };
+}
+
+/** Whether any finished agent reply since the latest user message has a pending `member-handoff` card. */
+function hasPendingPolicyHandoff(messages: readonly ChatMessage[]): boolean {
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const m = messages[i]!;
+    if (m.author.kind === 'user') return false;
+    if (m.author.kind !== 'agent' || m.status === 'streaming') continue;
+    if (m.parts.some((p) => p.type === 'member-handoff' && p.status === 'pending')) return true;
+  }
+  return false;
 }
 
 /** The latest agent reply's id and status, from memory when the conversation is open (it may be streaming). */
@@ -2209,6 +2276,22 @@ export class Store {
         }[]
       ).map((r) => r.conversation_id),
     );
+    // Conversations with a pending `member-handoff` recommendation since the latest user message.
+    const pendingPolicyHandoffs = new Set(
+      (
+        this.db
+          .prepare(
+            `SELECT DISTINCT m.conversation_id
+             FROM (SELECT conversation_id, MAX(CASE WHEN author_kind = 'user' THEN seq END) AS u FROM messages GROUP BY conversation_id) c
+             JOIN messages m ON m.conversation_id = c.conversation_id AND m.seq > COALESCE(c.u, -1)
+             JOIN message_parts p ON p.message_id = m.id
+             WHERE m.author_kind = 'agent' AND m.status <> 'streaming'
+               AND p.type = 'member-handoff' AND p.data LIKE '%"status":"pending"%'
+               AND json_valid(p.data) AND json_extract(p.data, '$.status') = 'pending'`,
+          )
+          .all() as { conversation_id: string }[]
+      ).map((r) => r.conversation_id),
+    );
     const schedules = new Map(
       (
         this.db.prepare('SELECT conversation_id, enabled, next_run_at, last_result, time_zone, repeat, watch FROM schedules').all() as Pick<
@@ -2306,6 +2389,9 @@ export class Store {
           ...(!completedDiscovery && reviewUnshared ? { reviewUnshared: true } : {}),
           ...restStatus,
           ...(!completedDiscovery && rawBlocked ? { blocked: true } : {}),
+          ...(!completedDiscovery && (live ? hasPendingPolicyHandoff(live.messages) : pendingPolicyHandoffs.has(r.id))
+            ? { policyHandoff: true }
+            : {}),
           ...(r.group_id ? { groupId: r.group_id } : {}),
           ...(r.task_purpose ? { taskPurpose: r.task_purpose } : {}),
           ...(taskRole ? { taskRole } : {}),
