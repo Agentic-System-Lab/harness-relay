@@ -322,17 +322,18 @@ describe('ToolLibrary', () => {
     expect(lib.forAgent(agent('grok', { memory: false })).memory).toBeUndefined();
   });
 
-  it("gives Harness Relay's own tool groups to the CLIs chosen, none at first, with per-agent exceptions, and keeps them", () => {
+  it("gives Harness Relay's own tool groups to the CLIs chosen, with browser on for all members by default, per-agent exceptions, and persistence", () => {
     const lib = new ToolLibrary(db);
     expect(lib.view().relayTools).toEqual([
-      { group: 'browser', providers: [] },
+      { group: 'browser', providers: [...PROVIDERS] },
       { group: 'computer', providers: [] },
       { group: 'mail', providers: [] },
       { group: 'calendar', providers: [] },
       ...['drive', 'obsidian', 'github', 'teams', 'slack'].map((group) => ({ group, providers: [] })),
     ]);
     expect(lib.view().gateway).toEqual({ available: false, reason: 'not-started' });
-    expect(lib.forAgent(agent('claude')).relayGroups).toEqual([]);
+    expect(lib.forAgent(agent('claude')).relayGroups).toEqual(['browser']);
+    expect(lib.forAgent(agent('codex', { 'relay:browser': false })).relayGroups).toEqual([]);
 
     lib.update({ relayTools: { browser: ['codex', 'claude'], mail: ['claude'] } });
     expect(lib.view().relayTools[0]).toEqual({ group: 'browser', providers: ['claude', 'codex'] });
@@ -344,6 +345,13 @@ describe('ToolLibrary', () => {
     expect(new ToolLibrary(db).view().relayTools.filter((g) => g.providers.length)).toEqual([
       { group: 'browser', providers: ['claude', 'codex'] },
     ]);
+    // Explicitly disabling browser or switching it to on-demand persists across reload.
+    lib.update({ relayTools: { browser: [] } });
+    expect(new ToolLibrary(db).relayProviders('browser')).toEqual([]);
+    lib.update({ relayToolsOnDemand: { browser: true } });
+    expect(new ToolLibrary(db).view().relayTools[0]).toEqual({ group: 'browser', providers: [], onDemand: true });
+    lib.update({ relayToolsOnDemand: { browser: false } });
+    expect(new ToolLibrary(db).view().relayTools[0]).toEqual({ group: 'browser', providers: [] });
     lib.gatewayStatus = () => ({ available: true });
     expect(lib.view().gateway).toEqual({ available: true });
   });

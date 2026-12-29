@@ -640,7 +640,8 @@ test('the browser to start is set in Settings: a path with no file there is refu
   const scope = browser.locator('.app-chat-access > summary');
   await scope.click();
   const access = browser.getByRole('group', { name: 'Browser · Given by default to' });
-  await expect(access.getByRole('button', { pressed: true })).toHaveCount(0);
+  const initialCount = await access.getByRole('button', { pressed: true }).count();
+  expect(initialCount).toBeGreaterThanOrEqual(11);
   // A pending whole-group replacement blocks a second pick until its saved selection arrives.
   let resume!: () => void;
   const gate = new Promise<void>((r) => (resume = r));
@@ -654,7 +655,7 @@ test('the browser to start is set in Settings: a path with no file there is refu
   } finally {
     resume();
   }
-  await expect(scope).toHaveText('Members using this tool · 1');
+  await expect(scope).toHaveText(`Members using this tool · ${initialCount - 1}`);
   const field = page.getByRole('textbox', { name: 'Browser to start' });
   const box = page.locator('.browser-path');
   // Open at first where no browser is found (a computer without one, whose Playwright Chromium the test's
@@ -674,7 +675,8 @@ test('the browser to start is set in Settings: a path with no file there is refu
   await page.reload();
   await browser.locator('.app-options > summary').click();
   await scope.click();
-  await expect(access.getByRole('button', { pressed: true })).toHaveText('Codex');
+  await expect(access.getByRole('button', { name: 'Codex' })).toHaveAttribute('aria-pressed', 'false');
+  await expect(access.getByRole('button', { pressed: true })).toHaveCount(initialCount - 1);
   await expect(page.getByRole('textbox', { name: 'Browser to start' })).toHaveValue(process.execPath);
   await page.getByRole('textbox', { name: 'Browser to start' }).fill('');
   await page.locator('.browser-path').getByRole('button', { name: 'Save', exact: true }).click();

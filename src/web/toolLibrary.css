@@ -573,22 +573,6 @@
   align-items: center;
   text-decoration: none;
 }
-.recommended-onboarding {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px 14px;
-  padding: 10px 12px;
-  border: 1px solid color-mix(in srgb, var(--accent) 30%, var(--border));
-  border-radius: 10px;
-  background: color-mix(in srgb, var(--accent) 6%, var(--surface));
-}
-.recommended-onboarding p {
-  margin: 0;
-  flex: 1 1 220px;
-  min-width: 0;
-}
 .recommended-suggest {
   display: flex;
   flex-wrap: wrap;
@@ -648,7 +632,6 @@
   .kit-panel-actions button,
   .rec-row-actions button,
   .rec-row-actions a.rec-link-button,
-  .recommended-onboarding a.rec-link-button,
   .rec-suggest-button {
     min-height: 44px;
   }
@@ -666,7 +649,6 @@
   .kit-panel-actions button,
   .rec-row-actions button,
   .rec-row-actions a.rec-link-button,
-  .recommended-onboarding a.rec-link-button,
   .rec-suggest-button {
     min-height: 44px;
   }

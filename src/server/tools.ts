@@ -50,7 +50,7 @@ import {
   type ToolLibraryUpdate,
   type ToolLibraryView,
 } from '../shared/types';
-import { APP_SERVERS, isSlackMcp } from '../shared/apps';
+import { APP_SERVERS, isSlackMcp, resolveRelayGroupProviders } from '../shared/apps';
 import { allToolProviders, customAcpToolProviderAllowed, filterKnownToolProviders } from '../shared/customAcp';
 import {
   RECOMMENDED_TOOLS,
@@ -171,7 +171,7 @@ interface Stored {
   mcpServers: StoredServer[];
   skills: { path: string; providers: Provider[]; onDemand?: boolean }[];
   memory: StoredMemory;
-  /** Harness Relay's own tool groups, by the CLIs whose agents get each (none at first). */
+  /** Harness Relay's own tool groups, by the CLIs whose agents get each (`browser` defaults to all members until changed; others start empty). */
   relayTools?: Partial<Record<RelayToolGroup, Provider[]>>;
   /** Harness Relay's own tool groups enabled in on-demand mode (lead agent may attach per task). */
   onDemandRelay?: RelayToolGroup[];
@@ -559,7 +559,9 @@ export class ToolLibrary {
 
   /** The draft picker only needs default grants. Reading them does not load skills or credentials. */
   relayProviders(group: RelayToolGroup): Provider[] {
-    return this.filterProviders(this.data.relayTools?.[group] ?? []);
+    return resolveRelayGroupProviders(group, this.data.relayTools, this.data.onDemandRelay, this.knownProviders(), (list) =>
+      this.filterProviders(list),
+    );
   }
 
   signedInAppServers(app: keyof typeof APP_SERVERS) {
@@ -618,7 +620,7 @@ export class ToolLibrary {
       }),
       memory,
       relayTools: RELAY_TOOL_GROUPS.map((group) => {
-        const providers = this.filterProviders(this.data.relayTools?.[group] ?? []);
+        const providers = this.relayProviders(group);
         const onDemand = !providers.length && Boolean(this.data.onDemandRelay?.includes(group));
         return { group, providers, ...(onDemand ? { onDemand: true } : {}) };
       }),
@@ -919,6 +921,7 @@ export class ToolLibrary {
           onDemand.add(group);
         } else if (flag === false) {
           onDemand.delete(group);
+          if (nextRelay[group] === undefined) nextRelay[group] = [];
         }
       }
       this.data.relayTools = nextRelay;
@@ -1011,7 +1014,7 @@ export class ToolLibrary {
       .map((scope) => (this.data.memory[scope] ?? '').trim())
       .filter(Boolean)
       .join('\n\n');
-    const relayGroups = RELAY_TOOL_GROUPS.filter((g) => on(toolKey('relay', g), this.data.relayTools?.[g] ?? []));
+    const relayGroups = RELAY_TOOL_GROUPS.filter((g) => on(toolKey('relay', g), this.relayProviders(g)));
     return { mcpServers, skills, ...(memory ? { memory } : {}), relayGroups, ...(oauthServers.length ? { oauthServers } : {}) };
   }
 
@@ -1125,7 +1128,7 @@ export class ToolLibrary {
         };
       }
       const connected = this.relayConnected(spec.group, connectionReady);
-      const providers = this.filterProviders(this.data.relayTools?.[spec.group] ?? []);
+      const providers = this.relayProviders(spec.group);
       const onDemand = Boolean(this.data.onDemandRelay?.includes(spec.group));
       let status: RecommendedToolStatus = 'not-applied';
       if (disabled) status = 'disabled';
@@ -1353,9 +1356,7 @@ export class ToolLibrary {
     }
     if (spec.kind === 'cli') return undefined;
     const connected = this.relayConnected(spec.group, connectionReady);
-    const active = Boolean(
-      this.filterProviders(this.data.relayTools?.[spec.group] ?? []).length > 0 || this.data.onDemandRelay?.includes(spec.group),
-    );
+    const active = Boolean(this.relayProviders(spec.group).length > 0 || this.data.onDemandRelay?.includes(spec.group));
     if (!active) return undefined;
     return { key: toolKey('relay', spec.group), name: `relay:${spec.group}`, usable: connected };
   }

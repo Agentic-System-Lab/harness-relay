@@ -2368,3 +2368,54 @@ def sidebar_drop_action(drag: SidebarDragKind, zone: SidebarDropZone, same_secti
                 case False{}:
                   DropMoveGroup{}
 
+# Default Relay tool group access (`resolveRelayGroupProviders()` in `src/shared/apps.ts` and `ToolLibrary` in `src/server/tools.ts`).
+type RelayGroupKind is Data:
+  RGDefaultEnabled{}
+  RGOptIn{}
+
+type RelayStoredState is Data:
+  RSUnset{}
+  RSExplicitEmpty{}
+  RSExplicitList{}
+
+type RelayEffectiveAccess is Data:
+  RENone{}
+  REExplicit{}
+  REAllMembers{}
+
+def relay_group_effective_access(
+  kind: RelayGroupKind,
+  stored: RelayStoredState,
+  on_demand: Bool
+) -> RelayEffectiveAccess:
+  match kind stored on_demand:
+    case _ RSExplicitList{} _:
+      REExplicit{}
+    case _ RSExplicitEmpty{} _:
+      RENone{}
+    case _ RSUnset{} True{}:
+      RENone{}
+    case RGDefaultEnabled{} RSUnset{} False{}:
+      REAllMembers{}
+    case RGOptIn{} RSUnset{} False{}:
+      RENone{}
+
+# User-applied recommendation counting (`countsAsUserAppliedRecommendation()` in `src/web/tour.ts`):
+# default-enabled built-in apps (`relay:browser`) do not suppress scenario kit discovery on
+# New chat / New automation / New project or Recommended scenario kits auto-expand.
+def rec_counts_as_user_applied(is_applied_status: Bool, is_default_relay_app: Bool) -> Bool:
+  match is_applied_status is_default_relay_app:
+    case True{} False{}:
+      True{}
+    case _ _:
+      False{}
+
+# First-run 2-step onboarding guide (`shouldShowFirstRunSteps()` in `src/web/tour.ts`):
+# Add a member -> Try a question (without the removed scenario-kits step 2).
+def first_run_steps_shown(has_conversations: Bool, has_completed_tour_base: Bool) -> Bool:
+  match has_conversations has_completed_tour_base:
+    case False{} False{}:
+      True{}
+    case _ _:
+      False{}
+
