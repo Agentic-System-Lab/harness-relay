@@ -170,7 +170,7 @@ In **Settings → Advanced → Members' work history → AgentsView**, keep `htt
 
 Your phone can reach Harness Relay only while the computer is awake and the server is running.
 
-With the desktop app, turn on **Open at login** and **Keep this computer awake while running** in its menu: it starts again after a restart, and the computer stays awake while it runs. The rest of this section is for `npm start`.
+With the desktop app, **Open at login** and **Keep this computer awake while running** are on by default for new installs (you can check or toggle them in its menu): it starts again after a restart, and the computer stays awake while it runs. The rest of this section is for `npm start`.
 
 ### macOS
 

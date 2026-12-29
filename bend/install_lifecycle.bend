@@ -486,3 +486,68 @@ def browser_mode_is_auto_package(m: LinuxBrowserInstallMode) -> Bool:
       True{}
     case _:
       False{}
+
+# --- 7. Desktop default keep-awake & open-at-login (`desktop/src/prefs.ts`, `desktop/src/lifecycle.ts`) ---
+
+type KeepAwakeSaved is Data:
+  KeepAwakeUnset{}
+  KeepAwakeTrue{}
+  KeepAwakeFalse{}
+
+# Mirrors `resolveKeepAwake()` in `desktop/src/prefs.ts`.
+# Unset or invalid `keepAwake` defaults to `True{}`; an explicit `False{}` or `True{}` is preserved.
+def desktop_default_keep_awake(saved: KeepAwakeSaved) -> Bool:
+  match saved:
+    case KeepAwakeFalse{}:
+      False{}
+    case _:
+      True{}
+
+type OpenAtLoginDecision is Data:
+  OpenAtLoginDec{
+    enable_in_os: Bool,
+    persist_initialized: Bool
+  }
+
+# Mirrors `resolveDefaultOpenAtLogin()` in `desktop/src/lifecycle.ts`.
+# Fresh installs (`False{}, False{}, False{}`) enable Open at login in the OS once and persist
+# `openAtLoginInitialized: true`. Already-initialized installs never re-enable; already-on OS
+# entries and upgraded existing installs settle `openAtLoginInitialized: true` without rewriting OS state.
+def desktop_default_open_at_login(
+  initialized: Bool,
+  currently_on: Bool,
+  has_existing_install: Bool
+) -> OpenAtLoginDecision:
+  match initialized currently_on has_existing_install:
+    case True{} _ _:
+      OpenAtLoginDec{False{}, False{}}
+    case False{} True{} _:
+      OpenAtLoginDec{False{}, True{}}
+    case False{} False{} True{}:
+      OpenAtLoginDec{False{}, True{}}
+    case False{} False{} False{}:
+      OpenAtLoginDec{True{}, True{}}
+
+# Mirrors `finalizeDefaultOpenAtLogin()` in `desktop/src/lifecycle.ts`.
+# If enabling Open at login in the OS fails (`enable_ok == False{}`), do not persist
+# `openAtLoginInitialized: true` so a later launch can retry or honor an explicit menu toggle.
+def desktop_default_open_at_login_outcome(
+  dec: OpenAtLoginDecision,
+  enable_ok: Bool
+) -> OpenAtLoginDecision:
+  match dec enable_ok:
+    case OpenAtLoginDec{True{}, _} False{}:
+      OpenAtLoginDec{False{}, False{}}
+    case d _:
+      d
+
+def oal_enable_in_os(d: OpenAtLoginDecision) -> Bool:
+  match d:
+    case OpenAtLoginDec{e, _}:
+      e
+
+def oal_persist_initialized(d: OpenAtLoginDecision) -> Bool:
+  match d:
+    case OpenAtLoginDec{_, p}:
+      p
+

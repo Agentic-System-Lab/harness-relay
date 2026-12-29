@@ -129,8 +129,8 @@ To verify that a downloaded installer (macOS, Windows or Linux) was built from t
 | **Open Harness Relay** | Shows the chat's window. Opening the app again (from the Dock, Launchpad or Start menu) does the same. |
 | **Open in browser** | Opens the chat in your default browser instead, signed in. |
 | **Share with your phone (Tailscale)…** | Shares the server with your tailnet, which is steps 1 and 2 of [Use it from your phone](remote-access.md#with-the-desktop-app), and shows the address to open on the phone. Once it is shared, **Copy phone address** copies it. |
-| **Open at login** | Starts the app when you log in, without opening its window. |
-| **Keep this computer awake while running** | Keeps the computer from going to sleep by itself while the app runs, so your phone can reach it. A MacBook still sleeps when you close the lid. |
+| **Open at login** | Starts the app when you log in, without opening its window (on by default for a new install). |
+| **Keep this computer awake while running** | Keeps the computer from going to sleep by itself while the app runs, so your phone can reach it (on by default for a new install). A MacBook still sleeps when you close the lid. |
 | **Open data folder**, **Show log** | The app's data folder (see below) and the server's log. |
 | **Restart server…**, **Start server** | Restarts the server (replies in progress stop), or starts it again after it stopped. |
 | *Version* | The app's version (see [Versions](#versions)). |
