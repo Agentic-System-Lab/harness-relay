@@ -974,6 +974,17 @@ export class ToolLibrary {
 
   /** Replaces the skill list and / or the memory. New skill paths are checked; known ones are kept as they are. */
   update(u: ToolLibraryUpdate): ToolLibraryView {
+    let nextCdpUrl: string | null | undefined;
+    if (u.localChromeCdpUrl !== undefined) {
+      const raw = u.localChromeCdpUrl.trim();
+      if (!raw) {
+        nextCdpUrl = null;
+      } else {
+        const checked = parseLocalCdpUrl(raw, this.localChromeRelayPorts());
+        if ('error' in checked) throw new HttpError(400, t().localCdpUrlInvalid);
+        nextCdpUrl = checked.url;
+      }
+    }
     if (u.skills) {
       const known = new Set(this.data.skills.map((s) => s.path));
       const next: { path: string; providers: Provider[]; onDemand?: boolean }[] = [];
@@ -1035,17 +1046,6 @@ export class ToolLibrary {
     if (u.browser !== undefined) {
       if (u.browser) this.data.browser = u.browser;
       else delete this.data.browser;
-    }
-    let nextCdpUrl: string | null | undefined;
-    if (u.localChromeCdpUrl !== undefined) {
-      const raw = u.localChromeCdpUrl.trim();
-      if (!raw) {
-        nextCdpUrl = null;
-      } else {
-        const checked = parseLocalCdpUrl(raw, this.localChromeRelayPorts());
-        if ('error' in checked) throw new HttpError(400, t().localCdpUrlInvalid);
-        nextCdpUrl = checked.url;
-      }
     }
     if (u.localChrome !== undefined) {
       if (u.localChrome) this.data.localChrome = true;

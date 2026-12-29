@@ -575,6 +575,7 @@ function LocalChromeSettings({ lib, change }: { lib: ToolLibraryView; change: Ch
     const ok = await change(() => api.updateTools({ localChromeMode: 'cdp', localChromeCdpUrl: trimmed }), setCdpError);
     setBusy(false);
     if (ok) {
+      if (!trimmed) setCdpDraft(DEFAULT_LOCAL_CDP_URL);
       setCdpSaved(true);
       window.clearTimeout(savedTimer.current);
       savedTimer.current = window.setTimeout(() => setCdpSaved(false), 1800);
@@ -643,6 +644,11 @@ function LocalChromeSettings({ lib, change }: { lib: ToolLibraryView; change: Ch
             </span>
           </label>
         </fieldset>
+        {cdpError && (
+          <p className="warn-line small" role="alert">
+            {cdpError}
+          </p>
+        )}
         {mode === 'auto' ? (
           <div className="local-chrome-setup">
             <p className="small muted">{s.setupAutoTitle}</p>
@@ -689,11 +695,6 @@ function LocalChromeSettings({ lib, change }: { lib: ToolLibraryView; change: Ch
               </button>
             </div>
             <p className="small muted">{s.cdpUrlHint}</p>
-            {cdpError && (
-              <p className="warn-line small" role="alert">
-                {cdpError}
-              </p>
-            )}
             <p className="small muted">{s.setupCdpTitle}</p>
             <ol className="small muted local-chrome-steps">
               <li>

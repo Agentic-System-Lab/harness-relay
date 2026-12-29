@@ -580,7 +580,7 @@
             <li><b>其他 Chromium 瀏覽器（Edge、Brave、Arc、Vivaldi、Chromium 或自訂 Chrome 設定檔）：</b>以 <code>--remote-debugging-port=9222</code> 啟動瀏覽器（Chromium 136 以上須同時指定獨立的 <code>--user-data-dir</code> 資料夾），再儲存本機迴路位址（例如 <code>http://127.0.0.1:9222</code>、<code>http://localhost:9222</code> 或 <code>http://[::1]:9222</code>，不允許遠端主機或 Harness Relay 自己的連接埠）。</li>
           </ul>
           <p>Safari（未提供 Chrome DevTools Protocol）與 Firefox（改採 WebDriver BiDi）不支援直接連接；這類情境請使用內建隔離瀏覽器。</p>
-          <p><b>安全提醒：</b>開啟後，成員將可讀取並操作你本機瀏覽器已開啟分頁中的登入帳號。此選項預設關閉、僅限本機桌面環境（需具備 <code>npx</code> 與桌面介面），絕不會套用於排程或無人值守的自動任務；Copilot ACP 不支援，沙箱型 CLI（Grok、Muse Code、開源 agent 與自訂 ACP）須為「完全存取」。</p>
+          <p><b>安全提醒：</b>開啟後，成員將可讀取並操作你本機瀏覽器已開啟分頁中的登入帳號。此選項預設關閉、僅限本機桌面環境（需具備 <code>npx</code> 與桌面介面），絕不會套用於排程或無人值守的自動任務；Copilot ACP 不支援，沙箱型成員（Grok、Muse Code、開源成員與自訂 ACP）須為「完全存取」。</p>
           <h3 id="browser-hand-over">接手瀏覽器</h3>
           <p>網頁需要你本人時（登入、兩步驟驗證碼、CAPTCHA、同意授權的畫面），成員會把它交給你，而不是向你要密碼：回覆中的卡片會說明原因與是哪個網頁。選<b>在視窗中開啟</b>，會在執行
               Relay 的電腦上以視窗開啟同一個瀏覽器（那台電腦能顯示視窗時才提供，卡片會寫出視窗開在哪裡）；選<b>在這裡顯示</b>，網頁會顯示在對話中，用手機也可以，你的點擊、點按、捲動和打字都會傳回給它。可以把文字貼進網頁，但不能從網頁複製出來。完成後按<b>完成，交回給成員</b>（或關閉視窗），也可以附上給成員的話；成員只會知道這些，絕不會知道你打了什麼。你有 15 分鐘可以開始，開始後 30 分鐘內要交回。</p>

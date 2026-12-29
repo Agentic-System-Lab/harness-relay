@@ -4859,7 +4859,7 @@ export const zhTW = {
         unsupportedBrowsersNote:
           '不支援直接連接：Safari（未提供 Chrome DevTools Protocol）與 Firefox（改採 WebDriver BiDi）；這類情境請使用內建隔離瀏覽器。',
         cliNote:
-          'Claude Code、Codex、Antigravity 與 Cursor 可直接使用；沙箱型 CLI（Grok、Muse Code、開源 agent 與自訂 ACP）須為「完全存取」；Copilot ACP 不支援 stdio MCP。',
+          'Claude Code、Codex、Antigravity 與 Cursor 可直接使用；沙箱型成員（Grok、Muse Code、開源成員與自訂 ACP）須為「完全存取」；Copilot ACP 不支援本機指令（stdio）MCP。',
       },
       unavailable: {
         'not-started': '目前無法使用：伺服器沒能啟動它們（原因見伺服器的紀錄）。',

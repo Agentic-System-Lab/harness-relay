@@ -395,14 +395,18 @@ const FOCUS_SCRIPT = (ref: number) => `(() => {
     }
     return el.textContent ? 'editable-clear' : 'ok';
   }
-  if ('value' in el && el.type !== 'checkbox' && el.type !== 'radio') {
+  if (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA') {
+    if (el.type === 'checkbox' || el.type === 'radio' || el.type === 'button' || el.type === 'submit' || el.type === 'reset') {
+      return 'not-editable';
+    }
     const proto = el.tagName === 'TEXTAREA' ? win.HTMLTextAreaElement.prototype : win.HTMLInputElement.prototype;
     const desc = proto && Object.getOwnPropertyDescriptor(proto, 'value');
     if (desc && desc.set) desc.set.call(el, '');
     else el.value = '';
     el.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
+    return 'ok';
   }
-  return 'ok';
+  return 'not-editable';
 })()`;
 
 /** Select an option in a `<select>` element numbered `ref` by text or value, dispatching input and change events. */
@@ -410,6 +414,7 @@ const SELECT_SCRIPT = (ref: number, option: string) => `(() => {
   const el = globalThis.__relayRefs && globalThis.__relayRefs.get(${ref});
   if (!el || !el.isConnected) return { error: 'missing' };
   if (el.tagName !== 'SELECT') return { error: 'not-select' };
+  if (el.disabled) return { error: 'disabled' };
   const clean = (s) => String(s || '').replace(/\\s+/g, ' ').trim();
   const rawWant = ${JSON.stringify(option)};
   const want = clean(rawWant);
@@ -1717,6 +1722,7 @@ export class BrowserService {
       const loaded = Promise.race([
         s.cdp.waitFor('Page.loadEventFired', 15_000, s.sessionId),
         s.cdp.waitFor('Page.frameStoppedLoading', 15_000, s.sessionId),
+        s.cdp.waitFor('Page.navigatedWithinDocument', 15_000, s.sessionId),
       ]);
       await untilAnswered(s, ctx.signal, this.answerMs, prev!.url, s.send('Page.navigateToHistoryEntry', { entryId: prev!.id }));
       await loaded;
@@ -1761,6 +1767,7 @@ export class BrowserService {
       });
       if (result?.error === 'missing') throw new Error(`There is no element ${ref} on the page now: take a new snapshot`);
       if (result?.error === 'not-select') throw new Error(`Element ${ref} is not a <select> dropdown`);
+      if (result?.error === 'disabled') throw new Error(`Element ${ref} is disabled`);
       if (result?.error === 'no-option') {
         throw new Error(`No option matching "${option}" in element ${ref}${result.available ? ` (available: ${result.available})` : ''}`);
       }

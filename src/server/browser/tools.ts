@@ -61,10 +61,10 @@ function modifiersOf(args: Record<string, unknown>): BrowserKeyModifier[] {
   return out;
 }
 
-/** Key combination label for approval cards (e.g. `Shift+Tab`, `Escape`). */
+/** Key combination label for approval cards (e.g. `Shift+Tab`, `Escape`); validates before prompting. */
 function keyCombo(args: Record<string, unknown>): string {
-  const k = String(args.key ?? '').slice(0, 32);
-  const mods = Array.isArray(args.modifiers) ? args.modifiers.map((m) => String(m ?? '').slice(0, 16)).filter(Boolean) : [];
+  const k = keyOf(args);
+  const mods = modifiersOf(args);
   return [...mods, k].join('+');
 }
 

@@ -466,7 +466,7 @@ describe('ToolLibrary', () => {
       })?.name,
     ).toBe('local_chrome');
 
-    // CDP mode (Edge, Brave, Arc, Vivaldi, Chromium) rejects remote hosts, https, credentials, paths, and Harness Relay ports without mutating state.
+    // CDP mode (Edge, Brave, Arc, Vivaldi, Chromium) rejects remote hosts, https, credentials, paths, and Harness Relay ports without mutating any field in memory.
     for (const bad of [
       'http://192.168.1.5:9222',
       'https://127.0.0.1:9222',
@@ -474,8 +474,9 @@ describe('ToolLibrary', () => {
       'http://127.0.0.1:9222/json',
       'http://127.0.0.1:8787',
     ]) {
-      expect(() => lib.update({ localChromeMode: 'cdp', localChromeCdpUrl: bad })).toThrow();
+      expect(() => lib.update({ memory: { all: 'should-not-stick' }, localChromeMode: 'cdp', localChromeCdpUrl: bad })).toThrow();
       expect(lib.localChromeMode()).toBe('auto');
+      expect(lib.view().memory.all).toBe('');
     }
 
     // Valid loopback CDP URL persists across reload and passes --browserUrl to chrome-devtools-mcp.

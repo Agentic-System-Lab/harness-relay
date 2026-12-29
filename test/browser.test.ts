@@ -1431,15 +1431,21 @@ describe.skipIf(!chromium)('the browser itself', () => {
       const afterSelect = await browser.select(own, selectRef, 'pro');
       expect(afterSelect.text).toContain('plan:pro');
 
+      // Typing into a non-editable button refuses cleanly instead of throwing Illegal invocation.
+      const switchRef = refIn(afterSelect.text, 'button "Dark mode"');
+      await expect(browser.type(own, switchRef, 'oops', false)).rejects.toThrow('cannot be typed into');
+
       // Click ARIA switch and <summary>.
-      const afterSwitch = await browser.click(own, refIn(afterSelect.text, 'button "Dark mode"'));
+      const afterSwitch = await browser.click(own, switchRef);
       expect(afterSwitch.text).toContain('sw:true');
       expect(afterSwitch.text).toContain('button "Dark mode" checked');
       const afterSummary = await browser.click(own, refIn(afterSwitch.text, 'button "More info"'));
       expect(afterSummary.text).toContain('Hidden detail revealed');
 
-      // browser_press_key sends real key events with optional modifiers and validates keys.
+      // browser_press_key validates keys & modifiers in describe() before prompting and dispatches real key events.
       expect(tools.browser_press_key!.describe({ key: 'Tab', modifiers: ['Shift'] }, own).title).toContain('Shift+Tab');
+      expect(() => tools.browser_press_key!.describe({ key: 'F12' }, own)).toThrow('key must be one of');
+      expect(() => tools.browser_press_key!.describe({ key: 'Tab', modifiers: ['Bogus'] }, own)).toThrow('modifiers must be from');
       const afterKey = await browser.pressKey(own, 'Escape');
       expect(afterKey.text).toContain('key:Escape');
       const afterModKey = await browser.pressKey(own, 'Tab', ['Shift']);
