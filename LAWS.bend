@@ -9106,6 +9106,25 @@ law side_panel_header_never_overlaps_adjacent:
   for ctrl: UiLayout.HeaderControlKind
   {UiLayout.header_no_adjacent_overlap(UiLayout.side_panel_header_policy(panel, pointer, ctrl)) == True{} : Bool}
 
+law eager_component_in_lazy_sheet_never_valid:
+  {UiLayout.css_placement_valid(UiLayout.MountEager{}, UiLayout.SheetLazy{}) == False{} : Bool}
+
+law eager_sheet_always_loaded:
+  for lazy_visited: Bool
+  {UiLayout.stylesheet_loaded(UiLayout.SheetEager{}, lazy_visited) == True{} : Bool}
+
+law lazy_sheet_unloaded_before_first_click:
+  {UiLayout.stylesheet_loaded(UiLayout.SheetLazy{}, False{}) == False{} : Bool}
+
+law required_stylesheet_always_valid:
+  for mount: UiLayout.ComponentMount
+  {UiLayout.css_placement_valid(mount, UiLayout.required_stylesheet_load(mount)) == True{} : Bool}
+
+law css_placement_valid_iff_styled_before_first_click:
+  for mount: UiLayout.ComponentMount
+  for sheet: UiLayout.StylesheetLoad
+  {UiLayout.css_placement_valid(mount, sheet) == UiLayout.styled_before_first_click(mount, sheet) : Bool}
+
 # --- Task map: density, semantic zoom, lineage highlighting, filtering & fullscreen details (`src/web/taskMap.ts`) ---
 
 law task_map_complex_defaults_compact:

@@ -114,17 +114,23 @@ import { messageRows } from '../src/web/projectMessages';
 import {
   buttonStylePolicy,
   buttonWrapValid,
+  cssPlacementValid,
   effectiveOverflowX,
   requiredOverflowX,
+  requiredStylesheetLoad,
   scrollPaneHorizontalLocked,
   sidePanelHeaderPolicy,
+  styledBeforeFirstClick,
+  stylesheetLoaded,
   type ButtonLabelKind,
+  type ComponentMount,
   type HeaderControlKind,
   type OverflowXPolicy,
   type PointerKind,
   type RadiusPolicy,
   type ScrollPaneAxis,
   type SidePanelKind,
+  type StylesheetLoad,
   type WrapPolicy,
 } from '../src/web/sideFollowUp';
 import {
@@ -12475,6 +12481,115 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
     expect(cssFiles.taskBoard).not.toMatch(/\.project-ask-new-btn[^{]*\{[^}]*min-height:\s*44px/);
     expect(cssFiles.taskBoard).not.toMatch(/\.project-ask-delete-btn[^{]*\{[^}]*min-height:\s*44px/);
     expect(cssFiles.dialogs).not.toMatch(/\.lead-ask-clear[^{]*\{[^}]*min-height:\s*44px/);
+
+    // 5. Exhaustive eager-component stylesheet delivery cross-check (Bend <-> TS) + real import-graph audit.
+    const mountTag: Record<ComponentMount, string> = { eager: 'MountEager', lazy: 'MountLazy' };
+    const sheetTag: Record<StylesheetLoad, string> = { eager: 'SheetEager', lazy: 'SheetLazy' };
+    const mounts: ComponentMount[] = ['eager', 'lazy'];
+    const sheets: StylesheetLoad[] = ['eager', 'lazy'];
+    for (const sheet of sheets) {
+      for (const visited of [false, true]) {
+        const tsLoaded = stylesheetLoaded(sheet, visited);
+        const bendLoaded = ui.stylesheet_loaded!({ $: sheetTag[sheet] }, visited);
+        expect(tsLoaded, `stylesheetLoaded(${sheet}, ${visited})`).toBe(bendLoaded);
+      }
+    }
+    for (const mount of mounts) {
+      const tsReq = requiredStylesheetLoad(mount);
+      const bendReq = ui.required_stylesheet_load!({ $: mountTag[mount] }) as { $: string };
+      expect(sheetTag[tsReq], `requiredStylesheetLoad(${mount})`).toBe(bendReq.$);
+      for (const sheet of sheets) {
+        const tsValid = cssPlacementValid(mount, sheet);
+        const bendValid = ui.css_placement_valid!({ $: mountTag[mount] }, { $: sheetTag[sheet] });
+        expect(tsValid, `cssPlacementValid(${mount}, ${sheet})`).toBe(bendValid);
+
+        const tsBefore = styledBeforeFirstClick(mount, sheet);
+        const bendBefore = ui.styled_before_first_click!({ $: mountTag[mount] }, { $: sheetTag[sheet] });
+        expect(tsBefore, `styledBeforeFirstClick(${mount}, ${sheet})`).toBe(bendBefore);
+      }
+    }
+
+    // Walk the actual static import graph from `src/web/main.tsx` (excluding dynamic `import()` / `lazyPart`)
+    // to verify eager components never depend on selectors trapped in lazy-only `crossProject.css`.
+    const webDir = join(process.cwd(), 'src/web');
+    const eagerFiles = new Set<string>();
+    const eagerCss = new Set<string>();
+    const queue = [join(webDir, 'main.tsx')];
+    const resolveStaticImport = (fromFile: string, spec: string): string | null => {
+      if (!spec.startsWith('.')) return null;
+      const base = join(dirname(fromFile), spec);
+      const candidates = [base, `${base}.ts`, `${base}.tsx`, `${base}.js`, join(base, 'index.ts'), join(base, 'index.tsx')];
+      for (const cand of candidates) {
+        if ((cand.endsWith('.css') || cand.endsWith('.ts') || cand.endsWith('.tsx') || cand.endsWith('.js')) && existsSync(cand)) {
+          return cand;
+        }
+      }
+      return null;
+    };
+    while (queue.length > 0) {
+      const file = queue.shift()!;
+      if (eagerFiles.has(file)) continue;
+      eagerFiles.add(file);
+      const src = readFileSync(file, 'utf8');
+      const specs: string[] = [];
+      for (const m of src.matchAll(/^\s*import\s+['"]([^'"]+)['"]/gm)) specs.push(m[1]!);
+      for (const m of src.matchAll(/^\s*(?:import|export)\s+(?!type\s)[^;'"]*?\bfrom\s+['"]([^'"]+)['"]/gm)) specs.push(m[1]!);
+      for (const spec of specs) {
+        const resolved = resolveStaticImport(file, spec);
+        if (!resolved) continue;
+        if (resolved.endsWith('.css')) eagerCss.add(relative(webDir, resolved).replace(/\\/g, '/'));
+        else if (resolved.endsWith('.ts') || resolved.endsWith('.tsx')) queue.push(resolved);
+      }
+    }
+    const crossProjectCss = readFileSync(join(webDir, 'crossProject.css'), 'utf8');
+    const sidebarGroupsPath = join(webDir, 'components/SidebarGroups.tsx');
+    expect(eagerFiles.has(sidebarGroupsPath), 'SidebarGroups.tsx must be in eager entry graph').toBe(true);
+    expect(eagerCss.has('styles.css'), 'styles.css must be eagerly imported').toBe(true);
+    expect(eagerCss.has('crossProject.css'), 'crossProject.css stays lazy-only').toBe(false);
+
+    // `.xp-sidebar-map-btn` is rendered by eager `SidebarGroups.tsx`, so its rules MUST live in eager `styles.css`
+    // (never only in lazy `crossProject.css`) and satisfy Bend's `cssPlacementValid` / `styledBeforeFirstClick`.
+    const sidebarMapBtnBody = ruleBody(topLevelFiles.styles, '.xp-sidebar-map-btn');
+    expect(sidebarMapBtnBody).toMatch(/display:\s*inline-flex\s*;/);
+    expect(sidebarMapBtnBody).toMatch(/text-decoration:\s*none\s*;/);
+    expect(sidebarMapBtnBody).toMatch(/white-space:\s*nowrap\s*;/);
+    expect(cssFiles.styles).toMatch(/\.xp-sidebar-map-btn:hover,\s*\.xp-sidebar-map-btn\[aria-current='page'\]\s*\{/);
+    expect(cssFiles.styles).toMatch(/\.xp-sidebar-map-btn:focus-visible\s*\{/);
+    expect(cssFiles.styles).toMatch(
+      /@media\s*\(hover:\s*none\),\s*\(pointer:\s*coarse\)\s*\{[^}]*\.xp-sidebar-map-btn\s*\{[^}]*min-height:\s*44px\s*;/,
+    );
+    expect(stripComments(crossProjectCss)).not.toMatch(/\.xp-sidebar-map-btn\b/);
+
+    const mapBtnSheet: StylesheetLoad = eagerCss.has('styles.css') ? 'eager' : 'lazy';
+    expect(cssPlacementValid('eager', mapBtnSheet)).toBe(true);
+    expect(styledBeforeFirstClick('eager', mapBtnSheet)).toBe(true);
+
+    // Generalized regression guard: no class selector defined exclusively in lazy `crossProject.css`
+    // may be used in a JSX `className` of any eagerly-mounted component.
+    const eagerClassSet = new Set<string>();
+    for (const relCss of eagerCss) {
+      const content = stripComments(readFileSync(join(webDir, relCss), 'utf8'));
+      for (const m of content.matchAll(/\.([a-zA-Z_-][a-zA-Z0-9_-]*)/g)) eagerClassSet.add(m[1]!);
+    }
+    const lazyOnlyXpClasses = new Set<string>();
+    for (const m of stripComments(crossProjectCss).matchAll(/\.([a-zA-Z_-][a-zA-Z0-9_-]*)/g)) {
+      if (!eagerClassSet.has(m[1]!)) lazyOnlyXpClasses.add(m[1]!);
+    }
+    for (const eagerFile of eagerFiles) {
+      if (!eagerFile.endsWith('.tsx')) continue;
+      const src = readFileSync(eagerFile, 'utf8');
+      for (const m of src.matchAll(/className\s*=\s*(?:"([^"]+)"|'([^']+)'|\{`([^`]+)`\})/g)) {
+        const raw = (m[1] ?? m[2] ?? m[3] ?? '').replace(/\$\{[^}]*\}/g, ' ');
+        for (const token of raw.split(/\s+/).filter(Boolean)) {
+          if (lazyOnlyXpClasses.has(token)) {
+            expect(
+              cssPlacementValid('eager', 'lazy'),
+              `Eager component ${relative(webDir, eagerFile)} uses lazy-only crossProject.css class .${token}`,
+            ).toBe(true);
+          }
+        }
+      }
+    }
   });
 
   it('cross-checks Bend task_map against TS density, semantic zoom, lineage, filter, and fullscreen helpers', async () => {

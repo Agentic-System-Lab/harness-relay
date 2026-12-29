@@ -207,4 +207,147 @@ test.describe('Cross-project links, shared ledger, Lead-to-Lead relays, and glob
       expect(boardOverflow, `board horizontal overflow at ${vp.width}px`).toBeLessThanOrEqual(0);
     }
   });
+
+  test('renders sidebar cross-project map button styled on initial load before visiting a board or map (desktop EN/zh-TW, light/dark)', async ({
+    page,
+    relay,
+  }) => {
+    const project = await relay.api<ConversationGroup>('/api/groups', { body: { name: 'Initial Style Project' } });
+    await relay.api(`/api/groups/${project.id}/task`, {
+      method: 'PUT',
+      body: { task: true, goal: 'Verify eager sidebar map button CSS' },
+    });
+
+    const measureSidebarMapBtn = async () =>
+      page.evaluate(() => {
+        const btn = document.querySelector<HTMLElement>('.xp-sidebar-map-btn');
+        const head = btn?.closest('.sidebar-section-head');
+        const title = head?.querySelector<HTMLElement>('.sidebar-section-title');
+        const sidebar = document.querySelector<HTMLElement>('.sidebar');
+        if (!btn || !title || !sidebar) return null;
+        const cs = getComputedStyle(btn);
+        const br = btn.getBoundingClientRect();
+        const tr = title.getBoundingClientRect();
+        return {
+          display: cs.display,
+          textDecorationLine: cs.textDecorationLine,
+          whiteSpace: cs.whiteSpace,
+          fontSize: parseFloat(cs.fontSize),
+          height: br.height,
+          centerDiff: Math.abs(br.top + br.height / 2 - (tr.top + tr.height / 2)),
+          sidebarOverflow: sidebar.scrollWidth - sidebar.clientWidth,
+          docOverflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+        };
+      });
+
+    // Fresh Home load: neither TaskBoard nor ProjectsMapView (nor lazy crossProject.css) has been loaded yet.
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await page.goto(`${relay.base}/`);
+    const mapBtn = page.locator('.xp-sidebar-map-btn');
+    await expect(mapBtn).toBeVisible();
+    await expect(mapBtn).toHaveText('Cross-project map');
+
+    const beforeClick = await measureSidebarMapBtn();
+    expect(beforeClick).not.toBeNull();
+    expect(beforeClick!.display).toBe('flex');
+    expect(beforeClick!.textDecorationLine).toBe('none');
+    expect(beforeClick!.whiteSpace).toBe('nowrap');
+    expect(beforeClick!.fontSize).toBeLessThanOrEqual(13);
+    expect(beforeClick!.centerDiff).toBeLessThanOrEqual(1.5);
+    expect(beforeClick!.sidebarOverflow).toBeLessThanOrEqual(0);
+    expect(beforeClick!.docOverflow).toBeLessThanOrEqual(0);
+
+    // Check dark mode + Traditional Chinese on a fresh reload before clicking.
+    await page.evaluate(() => {
+      localStorage.setItem('relay:theme', 'dark');
+      localStorage.setItem('relay:lang', 'zh-TW');
+    });
+    await page.reload();
+    await expect(mapBtn).toBeVisible();
+    await expect(mapBtn).toHaveText('跨專案關聯地圖');
+
+    const beforeClickZhDark = await measureSidebarMapBtn();
+    expect(beforeClickZhDark).not.toBeNull();
+    expect(beforeClickZhDark!.display).toBe('flex');
+    expect(beforeClickZhDark!.textDecorationLine).toBe('none');
+    expect(beforeClickZhDark!.whiteSpace).toBe('nowrap');
+    expect(beforeClickZhDark!.fontSize).toBeLessThanOrEqual(13);
+    expect(beforeClickZhDark!.centerDiff).toBeLessThanOrEqual(1.5);
+    expect(beforeClickZhDark!.sidebarOverflow).toBeLessThanOrEqual(0);
+    expect(beforeClickZhDark!.docOverflow).toBeLessThanOrEqual(0);
+
+    // Click once to load ProjectsMapView (and lazy crossProject.css): style metrics must not jump.
+    await mapBtn.click();
+    await expect(page).toHaveURL(/#\/projects\/map$/);
+    await expect(mapBtn).toHaveAttribute('aria-current', 'page');
+    await expect(page.locator('.xp-map-node').filter({ hasText: 'Initial Style Project' })).toBeVisible();
+
+    const afterClick = await measureSidebarMapBtn();
+    expect(afterClick).not.toBeNull();
+    expect(afterClick!.display).toBe(beforeClickZhDark!.display);
+    expect(afterClick!.textDecorationLine).toBe(beforeClickZhDark!.textDecorationLine);
+    expect(afterClick!.fontSize).toBeCloseTo(beforeClickZhDark!.fontSize, 1);
+    expect(Math.abs(afterClick!.height - beforeClickZhDark!.height)).toBeLessThanOrEqual(1);
+  });
+
+  test.describe('sidebar cross-project map button on touch phone in zh-TW', () => {
+    test.use({
+      lang: 'zh-TW',
+      viewport: { width: 390, height: 844 },
+      hasTouch: true,
+      isMobile: true,
+    });
+
+    test('keeps sidebar map button styled with >=44px touch height on fresh Home load across 390px and 320px', async ({ page, relay }) => {
+      const project = await relay.api<ConversationGroup>('/api/groups', { body: { name: '觸控側邊欄驗證' } });
+      await relay.api(`/api/groups/${project.id}/task`, {
+        method: 'PUT',
+        body: { task: true, goal: '確認首次載入側邊欄跨專案關聯地圖按鈕樣式與觸控高度' },
+      });
+
+      await page.goto(`${relay.base}/`);
+      await page.getByRole('button', { name: '開啟選單' }).tap();
+      const mapBtn = page.locator('.xp-sidebar-map-btn');
+      await expect(mapBtn).toBeVisible();
+      await expect(mapBtn).toHaveText('跨專案關聯地圖');
+
+      for (const vp of [
+        { width: 390, height: 844 },
+        { width: 320, height: 680 },
+      ]) {
+        await page.setViewportSize(vp);
+        const metrics = await page.evaluate(() => {
+          const btn = document.querySelector<HTMLElement>('.xp-sidebar-map-btn');
+          const head = btn?.closest('.sidebar-section-head');
+          const title = head?.querySelector<HTMLElement>('.sidebar-section-title');
+          const sidebar = document.querySelector<HTMLElement>('.sidebar');
+          if (!btn || !title || !sidebar) return null;
+          const cs = getComputedStyle(btn);
+          const br = btn.getBoundingClientRect();
+          const tr = title.getBoundingClientRect();
+          return {
+            display: cs.display,
+            textDecorationLine: cs.textDecorationLine,
+            fontSize: parseFloat(cs.fontSize),
+            height: br.height,
+            centerDiff: Math.abs(br.top + br.height / 2 - (tr.top + tr.height / 2)),
+            sidebarOverflow: sidebar.scrollWidth - sidebar.clientWidth,
+            docOverflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+          };
+        });
+        expect(metrics, `metrics at ${vp.width}px`).not.toBeNull();
+        expect(metrics!.display, `display at ${vp.width}px`).toBe('flex');
+        expect(metrics!.textDecorationLine, `text-decoration at ${vp.width}px`).toBe('none');
+        expect(metrics!.fontSize, `font-size at ${vp.width}px`).toBeLessThanOrEqual(13);
+        expect(metrics!.height, `touch height at ${vp.width}px`).toBeGreaterThanOrEqual(44);
+        expect(metrics!.centerDiff, `vertical alignment at ${vp.width}px`).toBeLessThanOrEqual(1.5);
+        expect(metrics!.sidebarOverflow, `sidebar overflow at ${vp.width}px`).toBeLessThanOrEqual(0);
+        expect(metrics!.docOverflow, `document overflow at ${vp.width}px`).toBeLessThanOrEqual(0);
+      }
+
+      await mapBtn.tap();
+      await expect(page).toHaveURL(/#\/projects\/map$/);
+      await expect(page.locator('.xp-map-node').filter({ hasText: '觸控側邊欄驗證' })).toBeVisible();
+    });
+  });
 });

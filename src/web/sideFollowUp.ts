@@ -414,3 +414,26 @@ export function sidePanelHeaderPolicy(_panel: SidePanelKind, pointer: PointerKin
     noAdjacentOverlap: true,
   };
 }
+
+export type ComponentMount = 'eager' | 'lazy';
+export type StylesheetLoad = 'eager' | 'lazy';
+
+/** Whether a stylesheet is present in the document given whether any lazy route chunk has been visited. Mirrors `bend/ui_layout.bend`. */
+export function stylesheetLoaded(sheet: StylesheetLoad, lazyVisited: boolean): boolean {
+  return sheet === 'eager' || lazyVisited;
+}
+
+/** Required stylesheet delivery timing for a component's mount timing. Mirrors `bend/ui_layout.bend`. */
+export function requiredStylesheetLoad(mount: ComponentMount): StylesheetLoad {
+  return mount === 'eager' ? 'eager' : 'lazy';
+}
+
+/** Whether placing a component's CSS rules in `sheet` guarantees styling on initial render. Mirrors `bend/ui_layout.bend`. */
+export function cssPlacementValid(mount: ComponentMount, sheet: StylesheetLoad): boolean {
+  return mount === 'lazy' || sheet === 'eager';
+}
+
+/** Whether a component has its CSS loaded before the user has ever clicked a lazy route. Mirrors `bend/ui_layout.bend`. */
+export function styledBeforeFirstClick(mount: ComponentMount, sheet: StylesheetLoad): boolean {
+  return mount === 'lazy' || stylesheetLoaded(sheet, false);
+}
