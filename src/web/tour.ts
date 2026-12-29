@@ -10,7 +10,7 @@ export const KITS_SETUP_KEY = 'relay:kits-setup-done';
 export const KITS_COLLAPSED_KEY = 'relay:kits-collapsed';
 /** Set when the user dismisses the scenario tool-kit shortcut in New chat / automation / project. */
 export const KITS_PROMPT_DISMISSED_KEY = 'relay:kits-prompt-dismissed';
-export const TOUR_VERSION = 88;
+export const TOUR_VERSION = 89;
 
 /** Ordered like tour.steps in both locales. Topics added after the checklist also record when they first appeared. */
 export const TOUR_STEPS = [
@@ -23,7 +23,7 @@ export const TOUR_STEPS = [
   { id: 'previews', revision: 66, introduced: 66 }, // unified interactive views (HTML, SVG, Mermaid) and live App Previews: version history, live editing, Point & ask @member tagging, auto-refresh
   { id: 'automations', revision: 81 }, // scheduled/event/native file-watch tasks, quiet background runs (on by default), once-per-failure alert deduplication, Attention Digest inbox, and optional soft budget limits in More settings
   { id: 'tasks', revision: 88, introduced: 55 }, // task groups: multi-folder projects (primary + editable extra folders shared across all tasks with atomic worktree shares), default auto-advance task review + auto-applying eligible automatic task adjustments, single reusable requirements-clarification chat & direct-background lossless brief, plan assumptions/questions, verified cards, Project Working State Ledger (with optional external sharing), explicit cross-project links + semi-automatic Lead-to-Lead relays + global Cross-Project Map (#/projects/map), accented sticky header Ask-the-Lead button, project sharing (multi-file secret gist with overview, static SVG task map, board, messages, active ledger & per-task subpages), project budget, board and member requests
-  { id: 'phone', revision: 23 },
+  { id: 'phone', revision: 89 }, // 2-step computer Tailscale setup with persistent --bg sharing across restarts and automatic Home Screen web app session restore without re-entering a code
   { id: 'computer', revision: 49, introduced: 49 }, // the chat's Cua computer: watched, taken control of
   { id: 'customize', revision: 81, introduced: 62 }, // Settings → Teams (team templates), Settings → Tools (tool library incl. Token cost optimization & Question usage savings), Settings → Notifications (quiet background runs), and Settings → Advanced (30 live runtime limits)
   { id: 'labs', revision: 60, introduced: 48 }, // CodeAct, RLM, and Decision model (Laya / SystemOne or fast model connection)

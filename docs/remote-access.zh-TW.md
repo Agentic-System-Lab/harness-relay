@@ -26,19 +26,21 @@ flowchart LR
 
 <img src="media/mobile-sidebar-zh-TW.png" alt="電腦側欄的「連接手機」與「設定」入口" width="267">
 
-## 用桌面 app
+## 用桌面 app 或電腦上的設定頁
 
-在桌面 App 選單選 **分享到手機（Tailscale）…**。電腦尚未安裝時，可以直接開啟官方下載頁。安裝並登入後，回到對話框按 **檢查連線**。App 設好私有 HTTPS 分享後，會在電腦上開啟 **在其他裝置打開**（**設定 → 通知**），並展開配對操作。在手機上，點圖解裡的連線狀態也能展開這些操作。
+在電腦上開啟 **設定 → 通知 → 在其他裝置打開**（或在桌面 App 選單選 **分享到手機（Tailscale）…**）。卡片上方會先列出電腦端必須完成的兩步 Tailscale 設定與即時狀態標章，確保重新啟動電腦後仍會自動生效，再讓你產生手機登入碼：
 
-1. 如果手機還沒安裝，展開 **手機還沒安裝 Tailscale？**，用手機相機掃描下載碼。安裝後用跟電腦相同的帳號登入，允許 VPN 連線。這個下載碼隨時可掃。
-2. 手機連上 Tailscale 後，在電腦按 **讓另一個裝置登入**，再用手機相機掃描新的登入 QR code。它包含這台電腦的實際分享網址與一次性代碼，十分鐘內有效，在電腦上產生。手機已有 Tailscale 時可直接從這一步開始。過期時再按一次按鈕。
-3. 想收到鎖屏通知，請依[加入主畫面](#4-加到主畫面)的步驟開啟通知並傳送測試。
+1. **第 1 步 — 安裝並登入 Tailscale**：在這台電腦安裝 Tailscale（Mac 裝好 Tailscale App 即可）並登入帳號，連上後按 **重新檢查**。
+2. **第 2 步 — 點擊「設定這台電腦的 Tailscale」**：Harness Relay 會設定持久的背景分享（`tailscale serve --bg`）、事後驗證 `tailscale serve status --json` 確有頂層背景規則（若原本只是前景暫時分享會自動升級，確保重開機後不會中斷）、自動保存這台電腦的 `.ts.net` 主機名稱（桌面 App 存進 `desktop.json`，獨立 `npm start` 存進 `app_settings`），並在桌面 App 開啟 **登入時自動啟動**。
+3. 電腦端兩步都就緒後，如果手機還沒安裝 Tailscale，展開 **其他裝置還沒安裝 Tailscale？** 用手機相機掃描下載碼，並以相同帳號登入。
+4. 在電腦按 **讓另一個裝置登入**，再用手機相機掃描新的登入 QR code。它包含這台電腦的實際 HTTPS 分享網址與一次性代碼，十分鐘內有效。
+5. 想收到鎖屏通知，請依[加入主畫面](#4-加到主畫面)的步驟開啟通知並傳送測試。
 
 <img src="media/mobile-pairing-guide-zh-TW.png" alt="電腦上的主畫面圖解，從連接手機到安裝圖示和設定鎖屏通知" width="640">
 
-- **第一次**分享時，如果你的 tailnet 還沒開啟 Serve 或 HTTPS，app 會在瀏覽器打開 Tailscale 的對應頁面。在那裡允許之後，再選一次 **分享到手機**。
-- **在 Linux 上**，如果 Tailscale 不允許你的帳號修改設定，app 會顯示要執行一次的指令：`sudo tailscale set --operator=$USER`。
-- **Tailnet 名稱**會在 app 啟動時自動加入，所以你不用自己設定 `RELAY_ALLOWED_HOSTS`。app 會記住這個名稱，所以在 Tailscale 連線前啟動（例如登入時），手機一樣連得進來。只有伺服器還不知道這個名稱時（app 執行期間 Tailscale 從沒連線過），分享時才會問你要不要重新啟動伺服器。產生登入 QR code 時，伺服器會向桌面 app 查詢即時的 Tailscale Serve 網址，因此在 Windows 搭配 WSL2 時，會直接從 Windows 端的 Tailscale 取得網址。
+- **第一次**設定時，如果你的 tailnet 還沒開啟 Serve 或 HTTPS，卡片上會顯示 Tailscale 的核准連結（桌面 App 也會直接在瀏覽器開啟）。在那裡允許之後，再按一次 **設定這台電腦的 Tailscale**（或選 **分享到手機**）。
+- **在 Linux 上**，如果 Tailscale 不允許你的帳號修改設定，卡片會顯示可一鍵複製的指令：`sudo tailscale set --operator=$USER`。
+- **Tailnet 名稱**會在設定成功時自動保存，所以你不用自己設定 `RELAY_ALLOWED_HOSTS`（桌面 App 與獨立 `npm start` 在電腦重開機後都會繼續允許這個 `.ts.net` 主機名稱）。產生登入 QR code 時，伺服器會向桌面 app 查詢即時的 Tailscale Serve 網址，因此在 Windows 搭配 WSL2 時，會直接從 Windows 端的 Tailscale 取得網址。
 - **電腦原本分享的服務不受影響。** App 用 HTTPS 的 443 port 分享，除非那裡已經分享了其他服務：那就改用 8443 或 10000，顯示的網址也會帶上那個 port（`https://my-computer.tail1234.ts.net:8443`）。如果三個都被佔用，請照第 1 步手動分享，並用其他 `--https` port。如果 app 讀不到電腦目前分享了什麼（`tailscale serve status` 失敗或沒有回應），它就不會分享任何東西，並告訴你，以免蓋掉某個 port 或 Funnel。
 - **手機登入**跟用 `npm start` 時一樣：見[第 3 步](#3-用手機打開)。
 - **在 Mac 上**，裝好 Tailscale App 就夠了：沒有 `tailscale` 指令時，桌面 app 會直接使用 Tailscale App。
@@ -70,7 +72,7 @@ https://my-computer.tail1234.ts.net/
 
 ## 2. 用這個名稱啟動 Harness Relay
 
-為了防範 DNS rebinding，伺服器只回應發給 `localhost` 或 `127.0.0.1` 的請求。把第 1 步的名稱加進去，不含 `https://` 和結尾的 `/`：
+為了防範 DNS rebinding，伺服器只回應發給 `localhost` 或 `127.0.0.1` 的請求。把第 1 步的名稱加進去，不含 `https://` 和結尾的 `/`（或在 **設定 → 通知 → 在其他裝置打開** 直接點擊 **設定這台電腦的 Tailscale**，伺服器就會自動把它保存進設定）：
 
 ```bash
 RELAY_ALLOWED_HOSTS=my-computer.tail1234.ts.net npm start
@@ -113,11 +115,11 @@ npm start
 
 ### iPhone 與 iPad（Safari）
 
-1. 用 Safari 打開網址。
+1. 用 Safari 打開網址，掃碼（或輸入代碼）完成登入。
 2. 點 **分享**（看不到的話先點 **⋯**），再點 **加入主畫面**。可能要往下捲才看得到。
 3. 如果有 **以網頁 App 開啟**（Open as Web App），保持開啟。可以改名稱，然後點 **加入**。
 
-圖示會把 Harness Relay 當成網頁 App 打開：全螢幕，沒有 Safari 的網址列，在 App 切換器裡也是獨立的一個。網頁 App 的儲存空間跟 Safari 分開，所以第一次在那裡打開時會再出現一次使用導覽，介面語言也會先跟著手機的語言設定。iOS 上的 Chrome 與 Edge，分享選單裡也有 **加入主畫面**。
+圖示會把 Harness Relay 當成網頁 App 打開：全螢幕，沒有 Safari 的網址列，在 App 切換器裡也是獨立的一個。在 iOS / iPadOS 17.2 以上版本（以及 macOS Safari 的**加入 Dock**），Safari 會把 HTTPS 的 session cookie 帶進主畫面網頁 App 但不複製 `localStorage`；主畫面 App 第一次透過 HTTPS 開啟時，Harness Relay 會自動將繼承來的 `__Host-` cookie 換成一組獨立的主畫面 session（`POST /api/auth/restore`），不必重新輸入新代碼，也不會把 Safari 登出。其他僅存在用戶端的偏好（例如使用導覽或自訂語言）在網頁 App 裡會重新開始。iOS 上的 Chrome 與 Edge，分享選單裡也有 **加入主畫面**。
 
 ### Android（Chrome）
 

@@ -707,3 +707,62 @@ def preview_error_page_needed(
       True{}
     case _ _ _ _:
       False{}
+
+# HTTPS Home Screen session restore gate (`httpsSessionRestoreAllowed()`, src/server/app.ts).
+# Only restores a missing `X-Relay-Key` from an inherited `__Host-relay_session` cookie on HTTPS
+# non-loopback allowed hosts with an exact same-origin `Origin`, acceptable `Sec-Fetch-Site`,
+# a valid session cookie, and within the per-source-session rate limit.
+def https_session_restore_allowed(
+  is_https: Bool,
+  is_loopback: Bool,
+  host_allowed: Bool,
+  origin_exact_match: Bool,
+  sec_fetch_site_ok: Bool,
+  has_valid_host_cookie: Bool,
+  within_rate_limit: Bool
+) -> Bool:
+  match is_https is_loopback host_allowed origin_exact_match sec_fetch_site_ok has_valid_host_cookie within_rate_limit:
+    case True{} False{} True{} True{} True{} True{} True{}:
+      True{}
+    case _ _ _ _ _ _ _:
+      False{}
+
+# Persistent Tailscale Serve setup plan (`persistentSharePlan()`, src/server/tailscale.ts).
+# Unlike `sharePlan()`, an ephemeral `Foreground` share is NOT treated as already persistently shared
+# so setup upgrades it to `tailscale serve --bg` (surviving computer restarts).
+type TsPersistentPlan is Data:
+  TsPlanShared{}
+  TsPlanShare{}
+  TsPlanPortsTaken{}
+  TsPlanUnknown{}
+
+def tailscale_persistent_plan(
+  status_readable: Bool,
+  has_persistent_share: Bool,
+  has_free_https_port: Bool
+) -> TsPersistentPlan:
+  match status_readable has_persistent_share has_free_https_port:
+    case False{} _ _:
+      TsPlanUnknown{}
+    case True{} True{} _:
+      TsPlanShared{}
+    case True{} False{} True{}:
+      TsPlanShare{}
+    case True{} False{} False{}:
+      TsPlanPortsTaken{}
+
+# Computer 2-step Tailscale readiness (`isTailscaleSetupReady()`, src/server/tailscale.ts).
+# Ready only when Step 1 (installed & signed in) AND Step 2 (persistent `--bg` Serve rule
+# and `.ts.net` host allowed by the server) are both complete.
+def tailscale_setup_ready(
+  installed: Bool,
+  running: Bool,
+  persistent: Bool,
+  host_allowed: Bool
+) -> Bool:
+  match installed running persistent host_allowed:
+    case True{} True{} True{} True{}:
+      True{}
+    case _ _ _ _:
+      False{}
+

@@ -146,11 +146,12 @@ describe('guided tour', () => {
       'previews',
       'automations',
       'tasks',
+      'phone',
       'computer',
       'customize',
       'labs',
     ]);
-    expect(unread(last).filter((id) => changed(last, id))).toEqual(['agents', 'apps', 'chat', 'team', 'replies', 'automations']);
+    expect(unread(last).filter((id) => changed(last, id))).toEqual(['agents', 'apps', 'chat', 'team', 'replies', 'automations', 'phone']);
     // The tour before it had versions.
     expect(unread(parseGuide('1', null))).toEqual(ALL);
     // A topic read since counts, whatever the old version.
@@ -218,11 +219,11 @@ describe('guided tour', () => {
     const newest = TOUR_STEPS.find((s) => s.revision === TOUR_VERSION)!;
     expect(guideOnStart(parseGuide(null, guide({ seen: { welcome: 17 }, quiet: TOUR_VERSION - 1 })))).toBe('ask');
     const rest = guide({
-      seen: Object.fromEntries(TOUR_STEPS.filter((s) => s.id !== 'phone').map((s) => [s.id, s.revision])),
+      seen: Object.fromEntries(TOUR_STEPS.filter((s) => s.id !== 'welcome').map((s) => [s.id, s.revision])),
       quiet: TOUR_VERSION - 1,
     });
     // Only a topic older than the answer left: not asked.
-    expect(newest.id).not.toBe('phone');
+    expect(newest.id).not.toBe('welcome');
     expect(guideOnStart(parseGuide(null, rest))).toBeNull();
   });
 
@@ -264,6 +265,7 @@ describe('guided tour', () => {
         'tasks',
         'automations',
         'apps',
+        'phone',
         'computer',
         'labs',
         'customize',
@@ -320,7 +322,12 @@ describe('guided tour', () => {
     // The topics changed? Raise TOUR_VERSION in src/web/tour.ts and give it to each topic changed, so
     // that browsers which read them are asked about them again, then update both values here. For a
     // change not worth asking about again (a typo), update only the fingerprint.
-    expect({ version: TOUR_VERSION, fingerprint }).toEqual({ version: 88, fingerprint: '24ce3d4e33b3' });
+    expect({ version: TOUR_VERSION, fingerprint }).toEqual({ version: 89, fingerprint: 'd54f06508497' });
+    const phoneIdx = TOUR_STEPS.findIndex((s) => s.id === 'phone');
+    expect(en.tour.steps[phoneIdx]!.body).toContain('2-step Tailscale setup');
+    expect(en.tour.steps[phoneIdx]!.body).toContain('Home Screen');
+    expect(zhTW.tour.steps[phoneIdx]!.body).toContain('兩步 Tailscale 設定');
+    expect(zhTW.tour.steps[phoneIdx]!.body).toContain('加入主畫面');
     const teamIdx = TOUR_STEPS.findIndex((s) => s.id === 'team');
     expect(en.tour.steps[teamIdx]!.body).toContain('Pin chats, groups & projects');
     expect(en.tour.steps[teamIdx]!.body).toContain('drag to reorder');

@@ -156,7 +156,7 @@ import {
 } from './update';
 import { decodeUpdateSource, type BuiltUpdateSource } from './updateSource';
 import { MIRROR } from '../../site/assets/downloads.js';
-import { findTailscale, sharePlan, Tailscale } from '../../src/server/tailscale';
+import { findTailscale, inspectTailscale, persistentSharePlan, setupPersistentTailscale, Tailscale } from '../../src/server/tailscale';
 
 /** The version the app was built as (desktop/scripts/build.ts): a release's date version, or the package's. */
 declare const __RELAY_VERSION__: string;
@@ -738,6 +738,12 @@ function run(): void {
       case 'phone-address':
         void answerPhoneAddress(request);
         return;
+      case 'tailscale-status':
+        void answerTailscaleStatus(request);
+        return;
+      case 'tailscale-setup':
+        void answerTailscaleSetup(request);
+        return;
       default:
         // A request added to the supervisor's REQUESTS needs its own case here.
         request satisfies never;
@@ -845,6 +851,101 @@ function run(): void {
       if (gen !== serverGen || supervisor.state.kind !== 'running') return;
     }
     supervisor.tell({ type: 'phone-address', id: request.id, ...(url ? { url } : {}) });
+  }
+
+  /** Answers Settings → Notifications → Open on another device's live computer Tailscale status query. */
+  async function answerTailscaleStatus(request: Extract<ServerRequest, { type: 'tailscale-status' }>): Promise<void> {
+    const gen = serverGen;
+    try {
+      const state = supervisor.state;
+      if (state.kind !== 'running' || request.port !== state.port) {
+        if (state.kind === 'running') supervisor.tell({ type: 'tailscale-status', id: request.id });
+        return;
+      }
+      let bin = findTailscale(env);
+      if (!bin) {
+        await loadEnv(true);
+        if (gen !== serverGen || supervisor.state.kind !== 'running') return;
+        bin = findTailscale(env);
+      }
+      const ts = bin ? new Tailscale(bin, env) : undefined;
+      const status = await inspectTailscale(ts, state.port, { openAtLogin: openAtLogin(true) });
+      if (gen !== serverGen || supervisor.state.kind !== 'running') return;
+      if (status.dnsName) rememberTailnet(status.dnsName);
+      const nextUrl = status.running ? status.servedUrl : undefined;
+      if (nextUrl !== phoneUrl) {
+        phoneUrl = nextUrl;
+        updateTray();
+      }
+      supervisor.tell({ type: 'tailscale-status', id: request.id, status });
+    } catch {
+      if (gen !== serverGen || supervisor.state.kind !== 'running') return;
+      supervisor.tell({ type: 'tailscale-status', id: request.id });
+    }
+  }
+
+  /**
+   * Runs persistent (`--bg`) Tailscale Serve setup when the user clicks "Set up Tailscale on this computer"
+   * in Settings, remembers the tailnet hostname for restarts, and ensures Open at login is enabled so
+   * remote access survives computer restarts.
+   */
+  async function answerTailscaleSetup(request: Extract<ServerRequest, { type: 'tailscale-setup' }>): Promise<void> {
+    const gen = serverGen;
+    try {
+      const state = supervisor.state;
+      if (state.kind !== 'running' || request.port !== state.port) {
+        if (state.kind === 'running') {
+          supervisor.tell({ type: 'tailscale-setup', id: request.id, outcome: { kind: 'failed', output: 'Server is not running' } });
+        }
+        return;
+      }
+      await loadEnv(true);
+      if (gen !== serverGen || supervisor.state.kind !== 'running') return;
+      const bin = findTailscale(env);
+      const ts = bin ? new Tailscale(bin, env) : undefined;
+      const outcome = await setupPersistentTailscale(ts, state.port);
+      if (gen !== serverGen || supervisor.state.kind !== 'running') return;
+      if (outcome.kind === 'needs-approval') {
+        void shell.openExternal(outcome.link);
+      }
+      if (outcome.kind === 'ready') {
+        rememberTailnet(outcome.dnsName);
+        phoneUrl = outcome.url;
+        let needsLoginItemApproval = false;
+        if (!openAtLogin(true)) {
+          try {
+            if (process.platform === 'linux') {
+              writeAutostart(appCommand());
+            } else if (process.platform === 'win32') {
+              const [path, ...args] = appCommand();
+              app.setLoginItemSettings({ openAtLogin: true, path, args: [...args, HIDDEN_ARG] });
+            } else {
+              app.setLoginItemSettings({ openAtLogin: true });
+              needsLoginItemApproval = app.getLoginItemSettings().status === 'requires-approval';
+            }
+          } catch {
+            /* best effort: Tailscale Serve persistence still succeeded */
+          }
+          cachedOpenAtLogin = undefined;
+        }
+        const loginOn = openAtLogin(true);
+        updateTray();
+        supervisor.tell({
+          type: 'tailscale-setup',
+          id: request.id,
+          outcome: {
+            ...outcome,
+            openAtLogin: loginOn,
+            ...(needsLoginItemApproval ? { needsLoginItemApproval: true } : {}),
+          },
+        });
+        return;
+      }
+      supervisor.tell({ type: 'tailscale-setup', id: request.id, outcome });
+    } catch (err) {
+      if (gen !== serverGen || supervisor.state.kind !== 'running') return;
+      supervisor.tell({ type: 'tailscale-setup', id: request.id, outcome: { kind: 'failed', output: (err as Error).message } });
+    }
   }
 
   /**
@@ -1762,7 +1863,8 @@ function run(): void {
     }
     rememberTailnet(net.dnsName);
     // Never take over what the computer already shares on an HTTPS port (nor when that is unknown).
-    const plan = sharePlan(await net.tailscale.serveStatus(), prefs.port);
+    // Upgrade ephemeral foreground serves to persistent `--bg` so sharing survives computer restarts.
+    const plan = persistentSharePlan(await net.tailscale.serveStatus(), prefs.port);
     if (plan.kind === 'unknown') {
       await dialog.showMessageBox({ type: 'warning', message: t.tailscaleFailed, detail: t.tailscaleStatusUnknown, buttons: [t.ok] });
       return;

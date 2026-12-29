@@ -50,6 +50,9 @@ export const SESSION_MAX_AGE_S = 400 * 24 * 60 * 60;
 /** Wrong codes allowed per minute; more are refused until the minute is over. */
 const FAILURES_PER_MINUTE = 10;
 
+/** Session restores allowed per source session per minute (prevents unbounded session creation if storage is blocked). */
+const RESTORES_PER_MINUTE = 5;
+
 /** How often a session's last use is written (it is shown, not relied on). */
 const TOUCH_EVERY_MS = 60_000;
 
@@ -99,6 +102,7 @@ interface SessionRow {
 
 export class AuthStore {
   private failures: number[] = [];
+  private restores = new Map<string, number[]>();
   private revokeListeners = new Set<(id: string) => void>();
 
   constructor(
@@ -199,8 +203,40 @@ export class AuthStore {
     this.db.prepare("UPDATE auth_sessions SET label = ? WHERE id = ? AND (label = 'macOS' OR label LIKE '% · macOS')").run(label, id);
   }
 
+  /** Too many restores for `sourceId` in the last minute: refuse more for now. */
+  tooManyRestores(sourceId: string): boolean {
+    const since = this.now() - 60_000;
+    const recent = (this.restores.get(sourceId) ?? []).filter((t) => t > since);
+    if (recent.length) this.restores.set(sourceId, recent);
+    else this.restores.delete(sourceId);
+    return recent.length >= RESTORES_PER_MINUTE;
+  }
+
+  /**
+   * Mints a fresh independent session from an existing unexpired session `sourceId` (used when an iOS/macOS
+   * Home Screen web app inherits Safari's `__Host-` cookie without `localStorage`). Keeps `sourceId` active
+   * so Safari stays signed in while the Home Screen app gets its own separately-revocable session.
+   */
+  restoreSession(sourceId: string, label: string): SignedIn | undefined {
+    this.prune();
+    if (!this.hasSession(sourceId)) return undefined;
+    if (this.tooManyRestores(sourceId)) return undefined;
+    const now = this.now();
+    const recent = this.restores.get(sourceId) ?? [];
+    recent.push(now);
+    this.restores.set(sourceId, recent);
+    const id = randomBytes(12).toString('base64url');
+    const secret = token();
+    const key = token();
+    this.db
+      .prepare('INSERT INTO auth_sessions (id, cookie_hash, key_hash, label, created_at, last_used_at) VALUES (?, ?, ?, ?, ?, ?)')
+      .run(id, hex(secret), hex(key), label.slice(0, 120), now, now);
+    return { id, cookie: `${id}.${secret}`, key };
+  }
+
   /** Signs a browser out. False when there was no such session. */
   revoke(id: string): boolean {
+    this.restores.delete(id);
     const removed = this.db.prepare('DELETE FROM auth_sessions WHERE id = ?').run(id).changes > 0;
     if (removed) {
       for (const fn of [...this.revokeListeners]) {
