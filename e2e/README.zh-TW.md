@@ -52,6 +52,7 @@ Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。�
 | [側邊私下追問](#側邊私下追問) | [`side-follow-up.spec.ts`](specs/side-follow-up.spec.ts) | 5 | [使用者說明 → 追問一位成員](../docs/user-guide.zh-TW.md#追問一位成員)、[架構 → 側邊私下追問](../docs/architecture.zh-TW.md#側邊私下追問) |
 | [語音輸出](#語音輸出) | [`voice-output.spec.ts`](specs/voice-output.spec.ts) | 4 | [使用者說明 → 語音輸出](../docs/user-guide.zh-TW.md#語音輸出)、[架構 → 語音輸出](../docs/architecture.zh-TW.md#語音輸出) |
 | [直接送進進行中的回合](#直接送進進行中的回合) | [`steer.spec.ts`](specs/steer.spec.ts) | 4 | [使用說明 → 對話](../docs/user-guide.zh-TW.md#4-對話)、[架構 → 發言排程](../docs/architecture.zh-TW.md#發言排程模式) |
+| [重啟後自動接續執行上限](#重啟後自動接續執行上限) | [`auto-resume.spec.ts`](specs/auto-resume.spec.ts) | 2 | [使用說明 → 對話](../docs/user-guide.zh-TW.md#4-對話)、[架構 → 失敗的回合與停止的伺服器](../docs/architecture.zh-TW.md#失敗的回合與停止的伺服器) |
 | [要使用者做的步驟](#要使用者做的步驟) | [`steps.spec.ts`](specs/steps.spec.ts) | 5 | [使用者說明 → 對話](../docs/user-guide.zh-TW.md#4-對話)、[架構 → 發言排程](../docs/architecture.zh-TW.md#發言排程模式) |
 | [用 / 挑技能](#用--挑技能) | [`skills.spec.ts`](specs/skills.spec.ts) | 6 | [使用者說明 → 用 / 挑技能](../docs/user-guide.zh-TW.md#用--挑技能)、[架構 → 發言排程](../docs/architecture.zh-TW.md#發言排程模式) |
 | [agent 回答前做了什麼](#agent-回答前做了什麼) | [`activity.spec.ts`](specs/activity.spec.ts) | 15 | [架構 → agent 活動](../docs/architecture.zh-TW.md#agent-活動) |
@@ -343,6 +344,15 @@ Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。�
 | 開啟後，成員工作時送出的訊息直接送進它進行中的回合 | Claude Code、Codex | 成員回答完、它的回合在等待時（`e2e:steer=20`：它的 CLI 回合正在進行，所以能接收訊息），輸入框寫著 **（可以的話直接送進進行中的回合）**（goes into the running turn when it can）；送出的訊息立刻出現在對話中，標上 **已送進 @<名稱> 的回合**（Sent into @<name>'s turn），沒有等待區；回答說它聽到了，也沒有另一次執行回答它（只有一則回答；訊息的 `steered` 是那位成員）。 |
 | 關閉時（預設），訊息照常排隊，由下一回合回答 | Claude Code | 輸入框寫著 **（下一位發言前送達）**（delivered before the next turn）；訊息在等待區，第一則回答沒有它，第二次執行回答它，並標上 **插話**（Added mid-reply）。 |
 | 團隊回覆中，在團隊設定開啟這個設定 | Claude Code | 回合進行中，勾選 **團隊設定** 裡的勾選框（它的說明講訊息會送到哪裡），單獨儲存；下一則訊息就送進進行中的回合。 |
+
+## 重啟後自動接續執行上限
+
+[`auto-resume.spec.ts`](specs/auto-resume.spec.ts)：**設定 → 進階 → 執行上限與環境參數 → 重新啟動後自動接續**（`RELAY_RESTART_RESUMES`，預設 `10`、範圍 `0–20`）、跨重整持久保存與各尺寸裝置版面。
+
+| 情境 | CLI | 檢查的內容 |
+| --- | --- | --- |
+| 預設值為 10（0–20）、修改後跨重整持久保存並可還原預設 | — | 開啟 `#/settings/limits`，確認 `RELAY_RESTART_RESUMES` 顯示預設 `10`（範圍 `0–20`）與全階段自動接續說明，改存 `15` 後重整確認持久化，再還原回 `10`。 |
+| 在 320px、390px、768px、1024px 與 1280px 視窗完整呈現設定列 | — | 驗證極窄手機（`320px`）、手機（`390px`）、平板（`768px`、`1024px`）與桌面（`1280px`）零水平捲動且 `RELAY_RESTART_RESUMES` 控制項清楚可見。 |
 
 ## 要使用者做的步驟
 

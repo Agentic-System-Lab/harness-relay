@@ -50,7 +50,8 @@ function reopen(): Database {
 }
 
 /** What a rewind to before schema 109 takes away: `project_ask_messages.suggested_relays_json`. */
-const UNDO_SCHEMA_109 = 'ALTER TABLE project_ask_messages DROP COLUMN suggested_relays_json;';
+const UNDO_SCHEMA_110 = 'ALTER TABLE project_relays DROP COLUMN resumes; ALTER TABLE project_relays DROP COLUMN lang;';
+const UNDO_SCHEMA_109 = `${UNDO_SCHEMA_110} ALTER TABLE project_ask_messages DROP COLUMN suggested_relays_json;`;
 /** What a rewind to before schema 108 takes away: cross-project links, relays, and `project_ledger.shared`. */
 const UNDO_SCHEMA_108 = `${UNDO_SCHEMA_109} DROP INDEX IF EXISTS project_relays_thread; DROP INDEX IF EXISTS project_relays_to; DROP INDEX IF EXISTS project_relays_from; DROP TABLE IF EXISTS project_relays; DROP INDEX IF EXISTS project_links_pair; DROP INDEX IF EXISTS project_links_to; DROP INDEX IF EXISTS project_links_from; DROP TABLE IF EXISTS project_links; ALTER TABLE project_ledger DROP COLUMN shared;`;
 /** What a rewind to before schema 107 takes away: sidebar group/project pinning and manual ordering columns. */
@@ -5420,7 +5421,7 @@ describe('Store schedules', () => {
     // 1. Pre-merge DB at schema 102 (migrations 98..103 present, main's migration 97 missing, 104..105 not yet run).
     db.exec(`${UNDO_SCHEMA_104} ALTER TABLE project_ask_messages DROP COLUMN attachments_json; PRAGMA user_version = 102;`);
     const repaired102 = reopen();
-    expect(Number((repaired102.prepare('PRAGMA user_version').get() as { user_version: number }).user_version)).toBe(109);
+    expect(Number((repaired102.prepare('PRAGMA user_version').get() as { user_version: number }).user_version)).toBe(110);
     const askCols = (repaired102.prepare("PRAGMA table_info('project_ask_messages')").all() as { name: string }[]).map((c) => c.name);
     expect(askCols).toContain('attachments_json');
     expect(askCols).toContain('resumes');
@@ -5431,7 +5432,7 @@ describe('Store schedules', () => {
     // 2. Intermediate pre-merge DB at schema 97 (only migration 98 applied, 97 & 99..105 missing).
     repaired102.exec(`${UNDO_SCHEMA_99} ALTER TABLE project_ask_messages DROP COLUMN attachments_json; PRAGMA user_version = 97;`);
     const repaired97 = reopen();
-    expect(Number((repaired97.prepare('PRAGMA user_version').get() as { user_version: number }).user_version)).toBe(109);
+    expect(Number((repaired97.prepare('PRAGMA user_version').get() as { user_version: number }).user_version)).toBe(110);
     const askCols2 = (repaired97.prepare("PRAGMA table_info('project_ask_messages')").all() as { name: string }[]).map((c) => c.name);
     expect(askCols2).toContain('attachments_json');
     expect(askCols2).toContain('notices_json');
@@ -5442,7 +5443,7 @@ describe('Store schedules', () => {
   it('migrates schema 103 to 104 adding resumes, lang, and notices_json columns to workspace_ask, project_ask, and side_follow_up messages', () => {
     db.exec(`${UNDO_SCHEMA_104} PRAGMA user_version = 103;`);
     const upgraded = reopen();
-    expect(Number((upgraded.prepare('PRAGMA user_version').get() as { user_version: number }).user_version)).toBe(109);
+    expect(Number((upgraded.prepare('PRAGMA user_version').get() as { user_version: number }).user_version)).toBe(110);
     for (const table of ['workspace_ask_messages', 'project_ask_messages', 'side_follow_up_messages']) {
       const cols = (upgraded.prepare(`PRAGMA table_info('${table}')`).all() as { name: string }[]).map((c) => c.name);
       expect(cols, table).toEqual(expect.arrayContaining(['resumes', 'lang', 'notices_json']));
@@ -5455,7 +5456,7 @@ describe('Store schedules', () => {
     store.setTaskGroup('g105', true, 'Ship multi-folder', Date.now(), { root: '/tmp/primary' });
     db.exec(`${UNDO_SCHEMA_105} PRAGMA user_version = 104;`);
     const upgraded = reopen();
-    expect(Number((upgraded.prepare('PRAGMA user_version').get() as { user_version: number }).user_version)).toBe(109);
+    expect(Number((upgraded.prepare('PRAGMA user_version').get() as { user_version: number }).user_version)).toBe(110);
     const cols = (upgraded.prepare("PRAGMA table_info('conversation_groups')").all() as { name: string }[]).map((c) => c.name);
     expect(cols).toContain('task_extra_roots');
     const storeAfter = new Store(upgraded);
@@ -5473,7 +5474,7 @@ describe('Store schedules', () => {
     store.setTaskGroup('g106', true, 'Share the project', Date.now());
     db.exec(`${UNDO_SCHEMA_106} PRAGMA user_version = 105;`);
     const upgraded = reopen();
-    expect(Number((upgraded.prepare('PRAGMA user_version').get() as { user_version: number }).user_version)).toBe(109);
+    expect(Number((upgraded.prepare('PRAGMA user_version').get() as { user_version: number }).user_version)).toBe(110);
     const cols = (upgraded.prepare("PRAGMA table_info('shares')").all() as { name: string }[]).map((c) => c.name);
     expect(cols).toEqual(expect.arrayContaining(['kind', 'group_id', 'tasks']));
     const storeAfter = new Store(upgraded);
@@ -5508,7 +5509,7 @@ describe('Store schedules', () => {
 
     db.exec(`${UNDO_SCHEMA_107} PRAGMA user_version = 106;`);
     const upgraded = reopen();
-    expect(Number((upgraded.prepare('PRAGMA user_version').get() as { user_version: number }).user_version)).toBe(109);
+    expect(Number((upgraded.prepare('PRAGMA user_version').get() as { user_version: number }).user_version)).toBe(110);
     const groupCols = (upgraded.prepare("PRAGMA table_info('conversation_groups')").all() as { name: string }[]).map((c) => c.name);
     expect(groupCols).toEqual(expect.arrayContaining(['pinned_at', 'pin_position', 'task_position']));
     const convCols = (upgraded.prepare("PRAGMA table_info('conversations')").all() as { name: string }[]).map((c) => c.name);
@@ -5546,7 +5547,7 @@ describe('Store schedules', () => {
     store.setTaskGroup('g108b', true, 'Web', Date.now());
     db.exec(`${UNDO_SCHEMA_108} PRAGMA user_version = 107;`);
     const upgraded = reopen();
-    expect(Number((upgraded.prepare('PRAGMA user_version').get() as { user_version: number }).user_version)).toBe(109);
+    expect(Number((upgraded.prepare('PRAGMA user_version').get() as { user_version: number }).user_version)).toBe(110);
     const ledgerCols = (upgraded.prepare("PRAGMA table_info('project_ledger')").all() as { name: string }[]).map((c) => c.name);
     expect(ledgerCols).toContain('shared');
     const storeAfter = new Store(upgraded);
@@ -5583,7 +5584,7 @@ describe('Store schedules', () => {
     store.setTaskGroup('g109b', true, 'Web', 2000);
     db.exec(`${UNDO_SCHEMA_109} PRAGMA user_version = 108;`);
     const upgraded = reopen();
-    expect(Number((upgraded.prepare('PRAGMA user_version').get() as { user_version: number }).user_version)).toBe(109);
+    expect(Number((upgraded.prepare('PRAGMA user_version').get() as { user_version: number }).user_version)).toBe(110);
     const askCols = (upgraded.prepare("PRAGMA table_info('project_ask_messages')").all() as { name: string }[]).map((c) => c.name);
     expect(askCols).toContain('suggested_relays_json');
     const storeAfter = new Store(upgraded);
@@ -5646,7 +5647,7 @@ describe('Store schedules', () => {
       `${UNDO_SCHEMA_109} DROP INDEX IF EXISTS project_links_pair; ALTER TABLE conversations DROP COLUMN sort_order; ALTER TABLE conversations DROP COLUMN pin_position; ALTER TABLE conversation_groups DROP COLUMN task_position; ALTER TABLE conversation_groups DROP COLUMN pin_position; ALTER TABLE conversation_groups DROP COLUMN pinned_at; PRAGMA user_version = 107;`,
     );
     const repaired = reopen();
-    expect(Number((repaired.prepare('PRAGMA user_version').get() as { user_version: number }).user_version)).toBe(109);
+    expect(Number((repaired.prepare('PRAGMA user_version').get() as { user_version: number }).user_version)).toBe(110);
     const groupCols = (repaired.prepare("PRAGMA table_info('conversation_groups')").all() as { name: string }[]).map((c) => c.name);
     expect(groupCols).toEqual(expect.arrayContaining(['pinned_at', 'pin_position', 'task_position']));
     const ledgerCols = (repaired.prepare("PRAGMA table_info('project_ledger')").all() as { name: string }[]).map((c) => c.name);
@@ -5661,6 +5662,43 @@ describe('Store schedules', () => {
         .filter((g) => g.task)
         .map((g) => g.id),
     ).toEqual(['g_early_b', 'g_early_a']);
+  });
+
+  it('migrates schema 109 to 110 adding project_relays.resumes/lang and persisting them across restarts', () => {
+    const store = new Store(db);
+    store.createGroup({ id: 'g110a', name: 'ApiProj110' });
+    store.createGroup({ id: 'g110b', name: 'WebProj110' });
+    store.setTaskGroup('g110a', true, 'API', 1000);
+    store.setTaskGroup('g110b', true, 'Web', 2000);
+    db.exec(`${UNDO_SCHEMA_110} PRAGMA user_version = 109;`);
+    const upgraded = reopen();
+    expect(Number((upgraded.prepare('PRAGMA user_version').get() as { user_version: number }).user_version)).toBe(110);
+    const relayCols = (upgraded.prepare("PRAGMA table_info('project_relays')").all() as { name: string }[]).map((c) => c.name);
+    expect(relayCols).toEqual(expect.arrayContaining(['resumes', 'lang']));
+    const storeAfter = new Store(upgraded);
+    storeAfter.saveProjectRelay({
+      id: 'rel_110',
+      threadId: 'th_110',
+      fromGroupId: 'g110b',
+      fromGroupName: 'WebProj110',
+      toGroupId: 'g110a',
+      toGroupName: 'ApiProj110',
+      intent: 'question',
+      origin: 'user',
+      fromPermission: 'read-only',
+      hop: 0,
+      chain: ['g110b'],
+      text: 'Which endpoint version?',
+      status: 'answering',
+      resumes: 2,
+      lang: 'en',
+      createdAt: 3000,
+      updatedAt: 3000,
+    });
+    const reloaded = new Store(reopen());
+    const relay = reloaded.projectRelay('rel_110');
+    expect(relay?.resumes).toBe(2);
+    expect(relay?.lang).toBe('en');
   });
 
   it('round-trips memory-recalled message parts and sanitizes malformed persisted entries', () => {

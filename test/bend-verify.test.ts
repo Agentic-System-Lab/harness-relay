@@ -4149,12 +4149,18 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
       StepAnswer: 'answer',
       StepAutoFix: 'auto_fix',
       StepDrainQueue: 'drain_queue',
+      StepResumePlanning: 'resume_planning',
+      StepResumeChecks: 'resume_checks',
+      StepResumeLeadReview: 'resume_lead_review',
     };
     const nexts: [PendingStep | undefined, string][] = [
       [undefined, 'NextNone'],
       ['answer', 'NextAnswer'],
       ['auto_fix', 'NextAutoFix'],
       ['drain_queue', 'NextDrainQueue'],
+      ['resume_planning', 'NextResumePlanning'],
+      ['resume_checks', 'NextResumeChecks'],
+      ['resume_lead_review', 'NextResumeLeadReview'],
     ];
     const seen = new Set<string>();
     for (const busy of [false, true])
@@ -4185,7 +4191,7 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
 
     // Restarts in a row on a run whose end keeps its step, each counted as the store counts it: how many take it before
     // one hands it back, for every step and limit, with restarts to spare and too few.
-    const pending = new Set<string>(['answer', 'auto_fix', 'drain_queue']);
+    const pending = new Set<string>(['answer', 'auto_fix', 'drain_queue', 'resume_planning', 'resume_checks', 'resume_lead_review']);
     for (const [next, bNext] of nexts)
       for (const limit of [0, 1, 2, 3])
         for (const fuel of [0, 1, 2, 3, 4, 6]) {

@@ -52,6 +52,7 @@ In the tables below, the CLI column says which CLIs a test runs with: **each** m
 | [Private side follow-ups](#private-side-follow-ups) | [`side-follow-up.spec.ts`](specs/side-follow-up.spec.ts) | 5 | [User guide → Follow up with one member](../docs/user-guide.md#follow-up-with-one-member), [Architecture → Private side follow-ups](../docs/architecture.md#private-side-follow-ups) |
 | [Voice output](#voice-output) | [`voice-output.spec.ts`](specs/voice-output.spec.ts) | 4 | [User guide → Voice output](../docs/user-guide.md#voice-output), [Architecture → Voice output](../docs/architecture.md#voice-output) |
 | [Sending a message into a running turn](#sending-a-message-into-a-running-turn) | [`steer.spec.ts`](specs/steer.spec.ts) | 4 | [User guide → Chat](../docs/user-guide.md#4-chat), [Architecture → Turn scheduling](../docs/architecture.md#turn-scheduling-modes) |
+| [Restart auto-resume runtime limit](#restart-auto-resume-runtime-limit) | [`auto-resume.spec.ts`](specs/auto-resume.spec.ts) | 2 | [User guide → Chat](../docs/user-guide.md#4-chat), [Architecture → Failed turns and a stopped server](../docs/architecture.md#failed-turns-and-a-stopped-server) |
 | [Steps for the user](#steps-for-the-user) | [`steps.spec.ts`](specs/steps.spec.ts) | 5 | [User guide → Chat](../docs/user-guide.md#4-chat), [Architecture → Turn scheduling](../docs/architecture.md#turn-scheduling-modes) |
 | [Skills picked with /](#skills-picked-with-) | [`skills.spec.ts`](specs/skills.spec.ts) | 6 | [User guide → Pick a skill with /](../docs/user-guide.md#pick-a-skill-with-), [Architecture → Turn scheduling](../docs/architecture.md#turn-scheduling-modes) |
 | [What an agent does on its way to a reply](#what-an-agent-does-on-its-way-to-a-reply) | [`activity.spec.ts`](specs/activity.spec.ts) | 15 | [Architecture → Agent activity](../docs/architecture.md#agent-activity) |
@@ -341,6 +342,15 @@ The three examples stay on one line on the landing pages and the first-chat guid
 | With steering on, a message sent while the member works goes into its running turn | Claude Code, Codex | Once the member has answered and its turn waits (`e2e:steer=20`: its CLI's turn runs, so it can take one), the message box says **(goes into the running turn when it can)**; the message sent shows in the chat at once, marked **Sent into @<name>'s turn**, with no tray; the reply says it heard it, and no other run answers it (one reply; the message's `steered` is the member). |
 | With steering off (the default), it waits in the queue and the next turn answers it | Claude Code | The message box says **(delivered before the next turn)**; the message waits in the tray, the first reply does not have it, a second run answers it, and it is marked **Added mid-reply**. |
 | Steering is switched on in Team settings while the team replies | Claude Code | While the turn runs, the box in **Team settings** is ticked (its note says where messages go) and saved on its own; the next message goes into the running turn. |
+
+## Restart auto-resume runtime limit
+
+[`auto-resume.spec.ts`](specs/auto-resume.spec.ts): **Settings → Advanced → Runtime limits → Continue after a restart** (`RELAY_RESTART_RESUMES`, default `10`, range `0–20`), persistence across reload, and responsive layout.
+
+| Scenario | CLI | What is checked |
+| --- | --- | --- |
+| Defaults to 10 (0–20), updates and persists across reload, and resets cleanly | — | Opens `#/settings/limits`, verifies `RELAY_RESTART_RESUMES` shows default `10` (min `0`, max `20`) and updated full-phase description, saves `15`, verifies persistence across reload, and resets cleanly back to `10`. |
+| Renders Runtime limits cleanly across 320px, 390px, 768px, 1024px, and 1280px viewports | — | Verifies zero horizontal overflow and visible `RELAY_RESTART_RESUMES` controls across narrow phone (`320px`), mobile (`390px`), tablet (`768px`, `1024px`), and desktop (`1280px`). |
 
 ## Steps for the user
 

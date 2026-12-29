@@ -1286,6 +1286,15 @@ const zhTW = {
   defaultModelLabel: '預設模型',
   defaultAccountLabel: '預設帳號',
   resumedAfterRestart: (names: string[]) => `Harness Relay 停止時團隊正在回覆，現在接著做：${names.join('、')}。`,
+  resumedPhaseAfterRestart: (kind: 'message' | 'automation' | 'skills' | 'team_check' | 'checks' | 'lead_review'): string =>
+    ({
+      message: 'Harness Relay 停止時，首席成員正在為訊息設計團隊；重啟後已自動繼續設計。',
+      automation: 'Harness Relay 停止時，首席成員正在為這個自動化組隊；重啟後已自動繼續組隊。',
+      skills: 'Harness Relay 停止時，首席成員正在為自動化的幾個技能組隊；重啟後已自動繼續組隊。',
+      team_check: 'Harness Relay 停止時，首席成員正在檢查你確認的團隊；重啟後已自動繼續檢查。',
+      checks: 'Harness Relay 停止時團隊檢查正在進行；重啟後已自動繼續檢查。',
+      lead_review: 'Harness Relay 停止時首席成員正在審閱；重啟後已自動繼續審閱。',
+    })[kind],
   cutOffAtRestart: (kind: 'message' | 'automation' | 'skills' | 'team_check' | 'checks' | 'lead_review'): string =>
     ({
       message: 'Harness Relay 停止時，首席成員正在為訊息設計團隊；設計不會在重新啟動後自動接續。要繼續，請再送一次訊息。',
@@ -1298,6 +1307,20 @@ const zhTW = {
       checks: 'Harness Relay 停止時團隊檢查正在進行；檢查不會在重新啟動後自動接續，請在檢查卡片上按「重新檢查」。',
       lead_review: 'Harness Relay 停止時首席成員正在審閱；審閱不會在重新啟動後自動接續，請在審閱卡片上按「再審閱一次」。',
     })[kind],
+  phaseNotResumedAfterRestart: (
+    kind: 'message' | 'automation' | 'skills' | 'team_check' | 'checks' | 'lead_review',
+    limit: number,
+  ): string => {
+    const why = limit ? `已經連續自動接續 ${limit} 次，這次不再自動接續；` : '目前已關閉重啟自動接續；';
+    return {
+      message: `Harness Relay 停止時，首席成員正在為訊息設計團隊。${why}要繼續，請再送一次訊息。`,
+      automation: `Harness Relay 停止時，首席成員正在為這個自動化組隊。${why}要繼續，請在自動化設定裡按「請首席成員組隊」。`,
+      skills: `Harness Relay 停止時，首席成員正在為自動化的幾個技能組隊。${why}要繼續，請在自動化設定裡按「重新組隊」。`,
+      team_check: `Harness Relay 停止時，首席成員正在檢查你確認的團隊。${why}要繼續，請在團隊設計卡片上再按一次「確認團隊」。`,
+      checks: `Harness Relay 停止時團隊檢查正在進行。${why}請在檢查卡片上按「重新檢查」。`,
+      lead_review: `Harness Relay 停止時首席成員正在審閱。${why}請在審閱卡片上按「再審閱一次」。`,
+    }[kind];
+  },
   notResumedAfterRestart: (limit: number) =>
     limit
       ? `Harness Relay 停止時團隊正在回覆。已經連續自動接續 ${limit} 次，這次不再自動接續；要接著做，請按「讓團隊繼續」。`
@@ -3508,6 +3531,17 @@ const en: ServerMessages = {
   defaultModelLabel: 'the default model',
   defaultAccountLabel: 'default account',
   resumedAfterRestart: (names) => `Harness Relay stopped while the team was replying; carrying on now with ${names.join(', ')}.`,
+  resumedPhaseAfterRestart: (kind) =>
+    ({
+      message: 'Harness Relay stopped while the lead member was designing the team; automatically continuing after restart.',
+      automation:
+        "Harness Relay stopped while the lead member was designing this automation's team; automatically continuing after restart.",
+      skills:
+        "Harness Relay stopped while the lead member was designing the team for the automation's skills; automatically continuing after restart.",
+      team_check: 'Harness Relay stopped while the lead member was checking the confirmed team; automatically continuing after restart.',
+      checks: 'Harness Relay stopped during the team checks; automatically continuing after restart.',
+      lead_review: "Harness Relay stopped during the lead member's review; automatically continuing after restart.",
+    })[kind],
   cutOffAtRestart: (kind) =>
     ({
       message:
@@ -3523,6 +3557,19 @@ const en: ServerMessages = {
       lead_review:
         "Harness Relay stopped during the lead member's review, which does not carry on by itself after a restart: press Review again on its card.",
     })[kind],
+  phaseNotResumedAfterRestart: (kind, limit) => {
+    const why = limit
+      ? `It already carried on by itself ${limit === 1 ? 'once' : `${limit} times in a row`}, so this time it waits: `
+      : 'Automatic continuation after restart is turned off: ';
+    return {
+      message: `Harness Relay stopped while the lead member was designing the team for the message. ${why}send the message again to go on.`,
+      automation: `Harness Relay stopped while the lead member was designing this automation's team. ${why}press Have the lead member design the team in the automation's settings to go on.`,
+      skills: `Harness Relay stopped while the lead member was designing the team for the automation's skills. ${why}press Design the team again in the automation's settings to go on.`,
+      team_check: `Harness Relay stopped while the lead member was checking the team you confirmed. ${why}press Confirm team on the design card again to go on.`,
+      checks: `Harness Relay stopped during the team checks. ${why}press Check again on their card.`,
+      lead_review: `Harness Relay stopped during the lead member's review. ${why}press Review again on its card.`,
+    }[kind];
+  },
   notResumedAfterRestart: (limit) =>
     limit
       ? `Harness Relay stopped while the team was replying. It already carried on by itself ${limit === 1 ? 'once' : `${limit} times in a row`}, so this time it waits: press Let the team continue to go on.`
