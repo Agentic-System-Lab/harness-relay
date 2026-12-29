@@ -23,6 +23,7 @@ import ./bend/desktop_icons.bend as DeskIcons
 import ./bend/ui_layout.bend as UiLayout
 import ./bend/task_map.bend as TaskMap
 import ./bend/project_share.bend as ProjShare
+import ./bend/open_dry_run.bend as OpenDryRun
 
 # ============================================================================
 # Harness Relay Formal Laws (Bend 2)
@@ -10979,4 +10980,96 @@ law tool_request_apply_enables_non_local_browser_when_ready:
 
 law tool_request_apply_enables_local_browser_when_desktop_ready:
   {Sec.tool_request_apply_action(False{}, True{}, Sec.CapCanEnable{}, True{}, True{}) == Sec.ToolReqEnable{} : Sec.ToolRequestAction}
+
+# --- Open-source coding agent dry-run connection tests (`bend/open_dry_run.bend`) ---
+
+law open_dry_run_refuses_non_open_provider:
+  for impl: Bool
+  for busy: Bool
+  {OpenDryRun.open_dry_run_gate(False{}, impl, busy) == OpenDryRun.GateNotOpen{} : OpenDryRun.DryRunGate}
+
+law open_dry_run_refuses_unimplemented:
+  for busy: Bool
+  {OpenDryRun.open_dry_run_gate(True{}, False{}, busy) == OpenDryRun.GateNotImplemented{} : OpenDryRun.DryRunGate}
+
+law open_dry_run_single_flight_busy:
+  {OpenDryRun.open_dry_run_gate(True{}, True{}, True{}) == OpenDryRun.GateBusy{} : OpenDryRun.DryRunGate}
+
+law open_dry_run_admits_ready_idle_open_provider:
+  {OpenDryRun.gate_is_allowed(OpenDryRun.open_dry_run_gate(True{}, True{}, False{})) == True{} : Bool}
+
+law open_dry_run_policy_always_least_privilege:
+  {OpenDryRun.policy_is_safe(OpenDryRun.open_dry_run_policy()) == True{} : Bool}
+
+law open_dry_run_missing_model_never_ok:
+  for b: Bool
+  for s: Bool
+  for c: Bool
+  for t: Bool
+  for k: Bool
+  for r: Bool
+  {OpenDryRun.is_dry_run_ok(OpenDryRun.open_dry_run_outcome(False{}, b, s, c, t, k, r)) == False{} : Bool}
+
+law open_dry_run_missing_backend_never_ok:
+  for s: Bool
+  for c: Bool
+  for t: Bool
+  for k: Bool
+  for r: Bool
+  {OpenDryRun.is_dry_run_ok(OpenDryRun.open_dry_run_outcome(True{}, False{}, s, c, t, k, r)) == False{} : Bool}
+
+law open_dry_run_sandbox_refusal_never_ok:
+  for c: Bool
+  for t: Bool
+  for k: Bool
+  for r: Bool
+  {OpenDryRun.is_dry_run_ok(OpenDryRun.open_dry_run_outcome(True{}, True{}, False{}, c, t, k, r)) == False{} : Bool}
+
+law open_dry_run_cancelled_never_ok:
+  for t: Bool
+  for k: Bool
+  for r: Bool
+  {OpenDryRun.is_dry_run_ok(OpenDryRun.open_dry_run_outcome(True{}, True{}, True{}, True{}, t, k, r)) == False{} : Bool}
+
+law open_dry_run_timeout_never_ok:
+  for k: Bool
+  for r: Bool
+  {OpenDryRun.is_dry_run_ok(OpenDryRun.open_dry_run_outcome(True{}, True{}, True{}, False{}, True{}, k, r)) == False{} : Bool}
+
+law open_dry_run_cli_error_never_ok:
+  for r: Bool
+  {OpenDryRun.is_dry_run_ok(OpenDryRun.open_dry_run_outcome(True{}, True{}, True{}, False{}, False{}, False{}, r)) == False{} : Bool}
+
+law open_dry_run_empty_reply_never_ok:
+  {OpenDryRun.is_dry_run_ok(OpenDryRun.open_dry_run_outcome(True{}, True{}, True{}, False{}, False{}, True{}, False{})) == False{} : Bool}
+
+law open_dry_run_ok_only_when_all_pass:
+  {OpenDryRun.open_dry_run_outcome(True{}, True{}, True{}, False{}, False{}, True{}, True{}) == OpenDryRun.DryRunOk{} : OpenDryRun.DryRunOutcome}
+
+law open_dry_run_button_requires_installed:
+  for o: Bool
+  for b: Bool
+  for r: Bool
+  {OpenDryRun.open_dry_run_button_enabled(False{}, o, b, r) == False{} : Bool}
+
+law open_dry_run_button_refuses_too_old:
+  for i: Bool
+  for b: Bool
+  for r: Bool
+  {OpenDryRun.open_dry_run_button_enabled(i, True{}, b, r) == False{} : Bool}
+
+law open_dry_run_button_requires_backend:
+  for i: Bool
+  for o: Bool
+  for r: Bool
+  {OpenDryRun.open_dry_run_button_enabled(i, o, False{}, r) == False{} : Bool}
+
+law open_dry_run_button_disabled_while_running:
+  for i: Bool
+  for o: Bool
+  for b: Bool
+  {OpenDryRun.open_dry_run_button_enabled(i, o, b, True{}) == False{} : Bool}
+
+law open_dry_run_button_enabled_when_ready:
+  {OpenDryRun.open_dry_run_button_enabled(True{}, False{}, True{}, False{}) == True{} : Bool}
 

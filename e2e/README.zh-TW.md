@@ -90,6 +90,7 @@ Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。�
 | [自動任務](#自動任務) | [`schedule.spec.ts`](specs/schedule.spec.ts) | 13 | [使用者說明 → 自動任務](../docs/user-guide.zh-TW.md#自動任務)、[架構 → 排程](../docs/architecture.zh-TW.md#排程) |
 | [設定](#設定) | [`settings.spec.ts`](specs/settings.spec.ts) | 28 | [使用者說明 → 登入](../docs/user-guide.zh-TW.md#登入)、[實驗室](../docs/user-guide.zh-TW.md#實驗室)、[首席 agent](../docs/user-guide.zh-TW.md#首席成員)、[開源 agent → 模型來源](../docs/open-agents.zh-TW.md#模型來源) |
 | [暫停與恢復成員](#暫停與恢復成員) | [`member-pause.spec.ts`](specs/member-pause.spec.ts) | 2 | [使用者說明 → 暫停與恢復成員](../docs/user-guide.zh-TW.md#暫停與恢復成員)、[架構 → Provider](../docs/architecture.zh-TW.md#provider狀態登入與模型) |
+| [開源成員模型連線乾跑測試](#開源成員模型連線乾跑測試) | [`open-dry-run.spec.ts`](specs/open-dry-run.spec.ts) | 4 | [使用者說明 → 模型連線](../docs/user-guide.zh-TW.md#模型連線)、[開源 agent → 模型來源](../docs/open-agents.zh-TW.md#模型來源) |
 | [自訂 ACP harness](#自訂-acp-harness) | [`custom-acp.spec.ts`](specs/custom-acp.spec.ts) | 6 | [使用者說明 → 自訂 ACP harness](../docs/user-guide.zh-TW.md#自訂-acp-harness)、[開源 agent → 自訂 ACP harness](../docs/open-agents.zh-TW.md#自訂-acp-harness) |
 | [本機 Ollama](#本機-ollama) | [`ollama.spec.ts`](specs/ollama.spec.ts) | 2 | [使用者說明 → 模型連線](../docs/user-guide.zh-TW.md#模型連線)、[開源 agent → 模型來源](../docs/open-agents.zh-TW.md#模型來源) |
 | [搜尋設定](#搜尋設定) | [`settings-search.spec.ts`](specs/settings-search.spec.ts) | 4 | [使用者說明 → 搜尋設定](../docs/user-guide.zh-TW.md#搜尋設定) |
@@ -991,6 +992,17 @@ Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。�
 | --- | --- | --- |
 | 暫停保留登入、停止參與討論與新隊伍指派，恢復後重新參與 | Claude Code、Codex | 按**暫停 Claude Code** 後仍留在可用的成員清單並保留登入狀態，側邊欄顯示暫停圓點，新增範本與團隊設定的新增成員清單皆排除 Claude Code 且停用切換成它；既有雙人對話送出訊息時僅 Codex 回覆、不啟動 Claude Code；在卡片按**恢復 Claude Code** 後兩位成員恢復共同回覆。 |
 | 320px、375px、768px、1280px 英文與繁體中文零橫向捲動與 ≥44px 觸控目標 | Claude Code、Codex | 驗證同時顯示已可用與已暫停列時，在窄手機、手機、平板與桌面寬度下皆無橫向捲動、按鈕完整落在視窗範圍內且觸控模式下高度 ≥44px（含繁體中文 320px）。 |
+
+## 開源成員模型連線乾跑測試
+
+[`open-dry-run.spec.ts`](specs/open-dry-run.spec.ts)：**設定 → 成員** 中開源 coding agent 卡片內的隔離唯讀模型連線乾跑測試。
+
+| 情境 | CLI | 驗證重點 |
+| --- | --- | --- |
+| 在沙箱內成功完成乾跑測試、顯示回覆與延遲，且暫停時仍可測試 | Pi | 在 Pi 卡片點擊**測試連線**（Test connection）實際於沙箱執行乾跑測試，顯示**模型連線成功**與回覆預覽，按鈕切換為**重新測試**，暫停 Pi 後仍可再次成功測試。 |
+| 輸入未設定模型來源的自訂模型 ID 時顯示可操作錯誤 | Pi | 切換至**自訂模型 ID…**並輸入 `xai/grok-unconfigured`，送出後顯示**尚未設定模型連線**與 `xai` 提示。 |
+| 320px、375px、768px、1280px 英文與繁體中文零橫向捲動 | Pi | 驗證在窄手機、手機、平板與桌面寬度以及中英文介面下皆無橫向捲動且元件完整落在視窗內。 |
+| 觸控裝置按鈕高度 ≥44px | Pi | 於觸控模擬（`hasTouch: true`、375×812）下驗證**測試連線**按鈕高度 ≥44px。 |
 
 ## 自訂 ACP harness
 

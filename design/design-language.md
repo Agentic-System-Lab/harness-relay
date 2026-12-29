@@ -410,7 +410,7 @@ h1 改三頁，其餘沿用現況，目錄和搜尋才對得上。文件首頁�
 | 現況 | 新位置 | 畫面上的名稱 |
 |---|---|---|
 | 助理總覽 | 成員 | 不單獨成卡。主清單只列可用成員，不寫「1/7 可用」。 |
-| 助理設定（Anthropic Claude Code、OpenAI Codex、xAI Grok、Google Antigravity、GitHub Copilot、Meta Muse Code、OpenCode、Goose、Cline、OpenHands、Pi） | 成員 | 六位雲端 AI 成員在整個介面（設定清單與卡片、團隊編輯器、CLI 選擇器、側邊欄、成員介紹卡片、對話標籤、使用導覽與分享頁）中英文統一於名稱前加上背後公司名稱：`Anthropic Claude Code`、`OpenAI Codex`、`xAI Grok`、`Google Antigravity`、`GitHub Copilot`、`Meta Muse Code`；五位開源成員與自訂 ACP 維持原名，且開源的五位不另成一組標題。對話中的預設 `@mention` 短名維持 `@Claude`、`@Codex`、`@Grok`、`@Antigravity`、`@Copilot`、`@Muse`（不含公司前綴）。 |
+| 助理設定（Anthropic Claude Code、OpenAI Codex、xAI Grok、Google Antigravity、GitHub Copilot、Meta Muse Code、OpenCode、Goose、Cline、OpenHands、Pi） | 成員 | 六位雲端 AI 成員在整個介面（設定清單與卡片、團隊編輯器、CLI 選擇器、側邊欄、成員介紹卡片、對話標籤、使用導覽與分享頁）中英文統一於名稱前加上背後公司名稱：`Anthropic Claude Code`、`OpenAI Codex`、`xAI Grok`、`Google Antigravity`、`GitHub Copilot`、`Meta Muse Code`；五位開源成員與自訂 ACP 維持原名，且開源的五位不另成一組標題。五位開源成員卡片均內建隔離唯讀「測試模型連線（乾跑）」區塊（可選模型或自訂模型 ID、一鍵測試／取消，並以左側 4px 狀態色條呈現成功回覆預覽／延遲／token 用量或遮蔽金鑰後的失敗原因；窄螢幕動作鈕滿寬換行、觸控目標 ≥44px）。對話中的預設 `@mention` 短名維持 `@Claude`、`@Codex`、`@Grok`、`@Antigravity`、`@Copilot`、`@Muse`（不含公司前綴）。 |
 | 首席助理 | 成員 | 首席成員 |
 | 團隊範本（原在新對話與新自動任務的更多設定） | 團隊 | 團隊範本（直接顯示於設定 → 團隊，不再出現在新對話與新自動任務） |
 | 長期記憶、主動提議探索（原在實驗室） | 成員 → 首席成員卡片 | 長期記憶、主動提議探索 |

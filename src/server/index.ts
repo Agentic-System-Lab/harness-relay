@@ -27,6 +27,7 @@ import { apiPort, DEFAULT_HOST, devWebPort, isDevRun } from './ports';
 import { killAll, runProcess } from './process';
 import { defaultInteractiveDeps } from './interactive';
 import { ProviderService } from './providers';
+import { OpenDryRunService } from './openDryRun';
 import { PushService } from './push';
 import { Scheduler } from './scheduler';
 import { checkTrigger } from './watch';
@@ -168,6 +169,7 @@ const store = new Store(db);
 keepMuseGrantsIn(store.sessionGrants('muse'));
 const hub = new Hub();
 const providers = new ProviderService(settings);
+const openDryRun = new OpenDryRunService({ settings, providers });
 // What each CLI loads by itself: Settings shows it, and the lead agent reads it when it designs a team.
 const native = new NativeSetupService(settings);
 const voice = new VoiceService(settings);
@@ -629,6 +631,7 @@ const app = createApp({
   hub,
   orchestrator,
   providers,
+  openDryRun,
   voice,
   tts,
   decisionManager,
@@ -839,6 +842,7 @@ async function shutdown(code = 0): Promise<void> {
   // The chats' computers are suspended, to wake with the next server.
   const computersStopped = computer.shutdown();
   providers.shutdown();
+  openDryRun.shutdown();
   meetings.shutdown();
   voice.shutdown();
   tts.shutdown();

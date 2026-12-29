@@ -19846,3 +19846,150 @@ mark.side-follow-up-mark:focus-visible {
   overflow-wrap: anywhere;
   max-width: 100%;
 }
+
+/* Open-source coding agent dry-run model connection test (Settings -> Members -> OpenAgentCard) */
+.open-dry-run {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin: 12px 0;
+  padding: 12px 14px;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  min-width: 0;
+}
+
+.open-dry-run-head {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.open-dry-run-head strong {
+  font-size: 13.5px;
+}
+
+.open-dry-run-head p {
+  margin: 0;
+}
+
+.open-dry-run-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 8px;
+  min-width: 0;
+}
+
+.open-dry-run-model {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  flex: 1 1 220px;
+  min-width: 0;
+}
+
+.open-dry-run-model select,
+.open-dry-run-model input {
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.open-dry-run-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.open-dry-run-running {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.open-dry-run-hint {
+  margin: 0;
+}
+
+.open-dry-run-result {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  min-width: 0;
+}
+
+.open-dry-run-result.pass {
+  border-color: var(--ok);
+  border-left-width: 4px;
+}
+
+.open-dry-run-result.fail {
+  border-color: var(--danger);
+  border-left-width: 4px;
+}
+
+.open-dry-run-result.cancelled {
+  border-color: var(--warn);
+  border-left-width: 4px;
+}
+
+.open-dry-run-result-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 4px 10px;
+  min-width: 0;
+}
+
+.open-dry-run-meta {
+  overflow-wrap: anywhere;
+}
+
+.open-dry-run-reply,
+.open-dry-run-error {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.open-dry-run-reply code {
+  font-family: var(--mono);
+  font-size: 12px;
+  padding: 1px 5px;
+  border-radius: 5px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  overflow-wrap: anywhere;
+}
+
+.open-dry-run-error {
+  color: var(--danger);
+}
+
+@media (max-width: 520px) {
+  .open-dry-run {
+    padding: 11px 12px;
+  }
+  .open-dry-run-actions {
+    width: 100%;
+  }
+  .open-dry-run-btn {
+    width: 100%;
+  }
+}
+
+@media (pointer: coarse) {
+  .open-dry-run-model select,
+  .open-dry-run-model input,
+  .open-dry-run-actions button {
+    min-height: 44px;
+  }
+}

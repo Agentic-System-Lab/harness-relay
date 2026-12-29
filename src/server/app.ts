@@ -56,6 +56,7 @@ import {
   type CustomAcpProbeReport,
 } from '../shared/types';
 import { probeCustomAcpHarness } from './customAcpProbe';
+import { OpenDryRunService } from './openDryRun';
 import { commandFiles, dropPin, takePin } from './fixedCommands';
 import { RECOMMENDED_SCRIPT_CONTENTS, materializeRecommendedScript } from './recommendedScripts';
 import { createRecommendedCliManager, isManagedCliSlug, type RecommendedCliManager } from './recommendedCliInstall';
@@ -360,6 +361,8 @@ export interface AppDeps {
   ollama?: OllamaManager;
   /** Automated compatibility & design/safety probe for user-connected custom ACP harnesses (swappable in tests). */
   probeCustomAcp?: typeof probeCustomAcpHarness;
+  /** Isolated, read-only dry-run model connection tester for open-source coding agents (swappable in tests). */
+  openDryRun?: OpenDryRunService;
   /** Local meeting notes; created on demand when not given. */
   meetings?: MeetingService;
   /** Installs and removes the CLIs from Settings; created when not given (it does nothing until asked). */
@@ -643,6 +646,7 @@ export function createApp({
   decisionManager = new DecisionModelManager(),
   ollama = new OllamaManager(DATA_DIR),
   probeCustomAcp = probeCustomAcpHarness,
+  openDryRun = new OpenDryRunService({ settings, providers }),
   meetings = new MeetingService(store.database, voice, hub),
   clis = new CliInstaller(settings, { changed: (p) => providers.invalidate(p), busy: () => orchestrator.anyRunning() }),
   recommendedCli = createRecommendedCliManager(),
@@ -2449,6 +2453,35 @@ export function createApp({
     const p = provider(c);
     const output = await providers.logout(p, account(c, p));
     return c.json({ ok: true, output });
+  });
+
+  // Isolated, read-only dry-run model connection test for open-source coding agents
+  // (`opencode`, `goose`, `cline`, `openhands`, `pi`). Runs in an ephemeral temp directory
+  // inside Harness Relay's OS sandbox with no MCP servers, no native items, and no approvals.
+  app.post('/api/providers/:provider/dry-run', async (c) => {
+    const p = provider(c);
+    const b = await body<{ model?: unknown; effort?: unknown }>(c);
+    if (b.model !== undefined && (typeof b.model !== 'string' || b.model.length > 256)) {
+      throw new HttpError(400, t().invalidField('model'));
+    }
+    if (b.effort !== undefined && (typeof b.effort !== 'string' || b.effort.length > 64)) {
+      throw new HttpError(400, t().invalidField('effort'));
+    }
+    const result = await openDryRun.run(
+      p,
+      {
+        ...(typeof b.model === 'string' && b.model.trim() ? { model: b.model.trim() } : {}),
+        ...(typeof b.effort === 'string' && b.effort.trim() ? { effort: b.effort.trim() } : {}),
+      },
+      c.req.raw.signal,
+    );
+    return c.json(result);
+  });
+
+  app.delete('/api/providers/:provider/dry-run', (c) => {
+    const p = provider(c);
+    if (!isOpenProvider(p)) throw new HttpError(400, t().openDryRunNotOpen);
+    return c.json({ ok: true, cancelled: openDryRun.cancel(p) });
   });
 
   // --- Installing the CLIs ------------------------------------------------------------

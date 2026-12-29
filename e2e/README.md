@@ -90,6 +90,7 @@ In the tables below, the CLI column says which CLIs a test runs with: **each** m
 | [Automations](#automations) | [`schedule.spec.ts`](specs/schedule.spec.ts) | 13 | [User guide → Automations](../docs/user-guide.md#automations), [Architecture → Schedules](../docs/architecture.md#schedules) |
 | [Settings](#settings) | [`settings.spec.ts`](specs/settings.spec.ts) | 28 | [User guide → Signing in](../docs/user-guide.md#signing-in), [Labs](../docs/user-guide.md#labs), [Lead agent](../docs/user-guide.md#lead-member), [Open agents → Model backends](../docs/open-agents.md#model-backends) |
 | [Pausing and resuming members](#pausing-and-resuming-members) | [`member-pause.spec.ts`](specs/member-pause.spec.ts) | 2 | [User guide → Pausing and resuming a member](../docs/user-guide.md#pausing-and-resuming-a-member), [Architecture → Providers](../docs/architecture.md#providers-status-login-and-models) |
+| [Open-source agent dry-run connection test](#open-source-agent-dry-run-connection-test) | [`open-dry-run.spec.ts`](specs/open-dry-run.spec.ts) | 4 | [User guide → Model connections](../docs/user-guide.md#model-connections), [Open agents → Model backends](../docs/open-agents.md#model-backends) |
 | [Custom ACP harnesses](#custom-acp-harnesses) | [`custom-acp.spec.ts`](specs/custom-acp.spec.ts) | 6 | [User guide → Custom ACP harnesses](../docs/user-guide.md#custom-acp-harnesses), [Open agents → Custom ACP harnesses](../docs/open-agents.md#custom-acp-harnesses) |
 | [Local Ollama](#local-ollama) | [`ollama.spec.ts`](specs/ollama.spec.ts) | 2 | [User guide → Model connections](../docs/user-guide.md#model-connections), [Open agents → Model backends](../docs/open-agents.md#model-backends) |
 | [Settings' search](#settings-search) | [`settings-search.spec.ts`](specs/settings-search.spec.ts) | 4 | [User guide → Searching Settings](../docs/user-guide.md#searching-settings) |
@@ -990,6 +991,17 @@ The tool library's **Open member settings** leads to Settings' **Members**, with
 | --- | --- | --- |
 | Pausing keeps sign-in intact, stops speaking and new-team assignment, and resuming restores it | Claude Code, Codex | Clicking **Pause Claude Code** keeps Claude Code in Available members as Paused with its sign-in preserved, marks the sidebar footer indicator paused, excludes Claude Code from New template's and Team settings' Add member lists, disables switching onto it in the CLI picker, skips Claude Code while Codex answers in an existing two-member conversation, and clicking **Resume Claude Code** restores both members' replies. |
 | Zero horizontal overflow and ≥44px touch targets across 320px, 375px, 768px, and 1280px in English and zh-TW | Claude Code, Codex | Verifies both Ready and Paused rows render cleanly with pause/resume buttons inside viewport bounds, ≥44px touch target height on coarse-pointer devices, and zero horizontal overflow across narrow phone, phone, tablet, and desktop widths in both English and Traditional Chinese. |
+
+## Open-source agent dry-run connection test
+
+[`open-dry-run.spec.ts`](specs/open-dry-run.spec.ts): isolated, read-only model connection dry-run test inside open-source coding agent cards under **Settings → Members**.
+
+| Scenario | CLIs | What it checks |
+| --- | --- | --- |
+| Succeeds inside the sandbox, shows reply and latency, and works while paused | Pi | Clicking **Test connection** on Pi's card runs a real sandboxed dry run, displays **Model connection succeeded** with a reply preview, switches to **Test again**, and continues working after pausing Pi. |
+| Shows an actionable error for an unconfigured backend via custom model ID | Pi | Selecting **Custom model ID…**, entering `xai/grok-unconfigured`, and running the dry run displays **Model connection not configured** naming `xai`. |
+| Fits cleanly with zero horizontal overflow at 320px, 375px, 768px, and 1280px in English and zh-TW | Pi | Verifies zero horizontal overflow and within-viewport bounds across narrow phone, phone, tablet, and desktop widths in both English and Traditional Chinese. |
+| Touch target ≥44px on coarse-pointer devices | Pi | Under touch emulation (`hasTouch: true`, 375×812), verifies the **Test connection** button meets the ≥44px touch target height. |
 
 ## Custom ACP harnesses
 

@@ -286,6 +286,7 @@
                     <summary>模型連線</summary>
                     <ol>
                       <li><a href="#open-agents" aria-label="模型連線概覽">概覽</a></li>
+                      <li><a href="#open-dry-run">測試開源成員的模型連線（乾跑）</a></li>
                       <li><a href="#agents-on-your-server">其他成員也能用你自己的模型</a></li>
                       <li><a href="#context-windows">你自己模型的上下文長度</a></li>
                     </ol>
@@ -602,6 +603,13 @@
             <p>
               開源成員的模型寫成「模型來源/模型」：<code>openai/…</code>、<code>anthropic/…</code>、<code>xai/…</code>，或你的端點 id 加上模型，例如
               <code>homelab/muse-glimmer-30b-nvfp4</code>。成員裝好、且至少設定一個模型來源後，它在設定頁的卡片會顯示<b>可使用</b>。
+            </p>
+            <h3 id="open-dry-run">測試開源成員的模型連線（乾跑）</h3>
+            <p>
+              顯示<b>可使用</b>只代表 CLI 已安裝且已儲存至少一個模型來源。想在開新對話前就確認 API key 或自訂端點能否透過該 CLI 順利連線並取得回覆，可在<b>設定 → 成員</b>打開該開源成員卡片，在<b>測試模型連線（乾跑）</b>選擇模型（或選<b>自訂模型 ID…</b>輸入任意 <code>模型來源/模型</code>）後按<b>測試連線</b>。
+            </p>
+            <p>
+              Harness Relay 會在作業系統沙箱與隔離的空暫存目錄中以唯讀模式送出一則極簡測試訊息，不碰觸你的工作資料夾、對話或工作階段，也不載入任何 MCP 伺服器、原生擴充或工具權限。成功時顯示延遲、模型回覆預覽與 token 用量（CLI 有回報時）；失敗時則會先遮蔽所有已儲存金鑰再顯示明確錯誤原因。執行中隨時可取消，已暫停的開源成員在恢復前也能直接測試。
             </p>
             <h3 id="agents-on-your-server">其他成員也能用你自己的模型</h3>
             <p>
