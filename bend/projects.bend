@@ -1396,6 +1396,49 @@ def brief_dialog_visible(state: BriefSynthState) -> Bool:
     case BriefSynthFailed{}:
       True{}
 
+# Mirrors `briefSynthesisClearedOnRewind()` in `src/server/projectDiscovery.ts` and
+# `Orchestrator.truncateFrom()` (`resend` / `retry`):
+# Rewinding a conversation (`resend` or `retry`) ALWAYS clears any active or stored
+# brief synthesis (running, ready, or failed) back to idle (`BriefSynthIdle{}`).
+def brief_synthesis_should_clear_on_rewind(current: BriefSynthState) -> Bool:
+  match current:
+    case BriefSynthIdle{}:
+      False{}
+    case BriefSynthRunning{}:
+      True{}
+    case BriefSynthReady{}:
+      True{}
+    case BriefSynthFailed{}:
+      True{}
+
+def brief_synthesis_on_rewind(current: BriefSynthState) -> BriefSynthState:
+  match current:
+    case BriefSynthIdle{}:
+      BriefSynthIdle{}
+    case BriefSynthRunning{}:
+      BriefSynthIdle{}
+    case BriefSynthReady{}:
+      BriefSynthIdle{}
+    case BriefSynthFailed{}:
+      BriefSynthIdle{}
+
+# Mirrors `briefDialogShouldCloseOnClear()` in `src/shared/notify.ts`:
+# An open `ProjectBriefDialog` auto-closes when its live synthesis transitions to absent
+# (`had_synth == True{}` and `has_synth == False{}`) unless the user is actively saving,
+# discarding, or editing manually.
+def brief_dialog_should_close_on_clear(
+  had_synth: Bool,
+  has_synth: Bool,
+  saving: Bool,
+  stopping: Bool,
+  manual: Bool
+) -> Bool:
+  match had_synth has_synth saving stopping manual:
+    case True{} False{} False{} False{} False{}:
+      True{}
+    case _ _ _ _ _:
+      False{}
+
 # Requirements clarification answer-before-plan invariants (`src/shared/projectDiscovery.ts`,
 # `Orchestrator.startProjectBriefSynthesis()`, `Orchestrator.planProject()`,
 # `Orchestrator.startPlannedThreads()`, `ChatView.tsx`, `ProjectBriefDialog.tsx`,

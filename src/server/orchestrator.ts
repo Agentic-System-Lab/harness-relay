@@ -321,6 +321,7 @@ import type { ProjectBriefAlertEvent, WorkspaceAskAlertEvent } from './alerts';
 import { AdjustmentReviews, type ProposedProjectAdjustments } from './adjustmentReviews';
 import { quiescenceHasSignal } from './projectAdjustments';
 import {
+  briefSynthesisClearedOnRewind,
   briefSynthesisCommitAllowed,
   briefSynthesisStartAction,
   buildDiscoveryOpeningMessage,
@@ -7708,12 +7709,23 @@ export class Orchestrator {
     this.cancelBriefSynthesisForConversation(convId);
   }
 
+  /** Aborts any in-flight brief synthesis and clears its persisted row and unread brief notifications without emitting. */
+  private clearBriefSynthesis(convId: string): void {
+    const hadLive = this.briefSyntheses.has(convId);
+    const stored = this.store.briefSynthesis(convId);
+    if (hadLive) {
+      this.briefSyntheses.get(convId)?.abort.abort();
+      this.briefSyntheses.delete(convId);
+    }
+    if (hadLive || briefSynthesisClearedOnRewind(stored)) {
+      this.store.setBriefSynthesis(convId, null);
+    }
+    this.store.readBriefNotifications(convId);
+  }
+
   /** Stops and clears any stored brief synthesis for a single conversation (e.g. leaving its project). */
   cancelBriefSynthesisForConversation(convId: string): void {
-    this.briefSyntheses.get(convId)?.abort.abort();
-    this.briefSyntheses.delete(convId);
-    this.store.setBriefSynthesis(convId, null);
-    this.store.readBriefNotifications(convId);
+    this.clearBriefSynthesis(convId);
     const conv = this.store.get(convId);
     if (conv) this.emitConversation(conv);
   }
@@ -8862,6 +8874,8 @@ export class Orchestrator {
       // A project's chat: what its team had not shared went with them.
       if (agentId === TEAM_WORKTREE && list.length && projectFolderOf(this.store, conv)) this.store.setTaskUnshared(conv.id, false);
     }
+    // Rewinding the conversation invalidates any in-flight, ready, or failed brief synthesis derived from it.
+    this.clearBriefSynthesis(conv.id);
     // Whatever question the team waited on is answered by starting over from here.
     conv.pause = undefined;
     // A branch whose copied messages were dropped: they now end with the last one left, if any, and

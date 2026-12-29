@@ -6107,6 +6107,60 @@ law unanswered_brief_dialog_never_autostarts_synthesis:
 law manual_finalize_without_existing_starts_synthesis:
   {Proj.brief_synthesis_deep_link_autostarts(False{}, False{}, True{}) == True{} : Bool}
 
+law brief_synthesis_rewind_always_idle:
+  for s: Proj.BriefSynthState
+  {Proj.brief_synthesis_on_rewind(s) == Proj.BriefSynthIdle{} : Proj.BriefSynthState}
+
+law brief_synthesis_rewind_clears_non_idle:
+  {Bool.and(
+    Bool.and(
+      Proj.brief_synthesis_should_clear_on_rewind(Proj.BriefSynthRunning{}),
+      Proj.brief_synthesis_should_clear_on_rewind(Proj.BriefSynthReady{})
+    ),
+    Proj.brief_synthesis_should_clear_on_rewind(Proj.BriefSynthFailed{})
+  ) == True{} : Bool}
+
+law brief_synthesis_rewind_idle_noop:
+  {Proj.brief_synthesis_should_clear_on_rewind(Proj.BriefSynthIdle{}) == False{} : Bool}
+
+law brief_dialog_closes_when_synthesis_cleared:
+  {Proj.brief_dialog_should_close_on_clear(True{}, False{}, False{}, False{}, False{}) == True{} : Bool}
+
+law brief_dialog_stays_open_without_prior_synthesis:
+  for hs: Bool
+  for sav: Bool
+  for stp: Bool
+  for man: Bool
+  {Proj.brief_dialog_should_close_on_clear(False{}, hs, sav, stp, man) == False{} : Bool}
+
+law brief_dialog_stays_open_while_synthesis_present:
+  for had: Bool
+  for sav: Bool
+  for stp: Bool
+  for man: Bool
+  {Proj.brief_dialog_should_close_on_clear(had, True{}, sav, stp, man) == False{} : Bool}
+
+law brief_dialog_stays_open_while_saving:
+  for had: Bool
+  for hs: Bool
+  for stp: Bool
+  for man: Bool
+  {Proj.brief_dialog_should_close_on_clear(had, hs, True{}, stp, man) == False{} : Bool}
+
+law brief_dialog_stays_open_while_stopping:
+  for had: Bool
+  for hs: Bool
+  for sav: Bool
+  for man: Bool
+  {Proj.brief_dialog_should_close_on_clear(had, hs, sav, True{}, man) == False{} : Bool}
+
+law brief_dialog_stays_open_while_manual:
+  for had: Bool
+  for hs: Bool
+  for sav: Bool
+  for stp: Bool
+  {Proj.brief_dialog_should_close_on_clear(had, hs, sav, stp, True{}) == False{} : Bool}
+
 # --- Default-disabled telemetry for coding agents and third-party tools ---
 
 law telemetry_default_sets_opt_out:

@@ -259,7 +259,12 @@ import {
 import { showsEndpointContextWarning } from '../src/web/backends';
 import { parseSeasonalEnabled, resolveSeasonalTheme, type SeasonalThemeId } from '../src/web/seasonal';
 import { briefSaveAction } from '../src/web/briefFormat';
-import { briefSynthesisCommitAllowed, briefSynthesisStartAction, tracksDiscoveryLead } from '../src/server/projectDiscovery';
+import {
+  briefSynthesisClearedOnRewind,
+  briefSynthesisCommitAllowed,
+  briefSynthesisStartAction,
+  tracksDiscoveryLead,
+} from '../src/server/projectDiscovery';
 import { runProtectedPaths, runners } from '../src/server/agents/index';
 import { versionBefore, tooOldFor } from '../src/shared/cliVersions';
 import {
@@ -468,6 +473,7 @@ import {
   AlertTracker,
   alertFor,
   briefDialogShouldAutoStart,
+  briefDialogShouldCloseOnClear,
   briefDialogVisible,
   briefHeldPushValid,
   commandOnlyAlertKind,
@@ -6552,6 +6558,105 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
     }
     for (const [state, tag] of synthStates) {
       expect(briefDialogVisible(state), JSON.stringify({ state })).toBe(projects.brief_dialog_visible!({ $: tag }));
+      expect(briefSynthesisClearedOnRewind(state ? { state } : undefined), JSON.stringify({ state })).toBe(
+        projects.brief_synthesis_should_clear_on_rewind!({ $: tag }),
+      );
+      expect((projects.brief_synthesis_on_rewind!({ $: tag }) as { $?: string }).$).toBe('BriefSynthIdle');
+    }
+    for (const hadSynthesis of bools) {
+      for (const hasSynthesis of bools) {
+        for (const saving of bools) {
+          for (const stopping of bools) {
+            for (const manualOverride of bools) {
+              expect(
+                briefDialogShouldCloseOnClear({ hadSynthesis, hasSynthesis, saving, stopping, manualOverride }),
+                JSON.stringify({ hadSynthesis, hasSynthesis, saving, stopping, manualOverride }),
+              ).toBe(projects.brief_dialog_should_close_on_clear!(hadSynthesis, hasSynthesis, saving, stopping, manualOverride));
+            }
+          }
+        }
+      }
+    }
+
+    // 3b. Real-code Orchestrator cross-check for brief_synthesis_on_rewind across both resend & retry and all 4 BriefSynthStates.
+    const rewindDb = openDatabase(':memory:');
+    const rewindDir = mkdtempSync(join(tmpdir(), 'relay-bend-brief-rewind-'));
+    const origClaudeForRewind = runners.claude;
+    runners.claude = {
+      ...origClaudeForRewind,
+      run: async (opts) => {
+        opts.onEvent({ type: 'text', text: 'Re-answered' });
+        return { sessionId: 'sess-bend-rewind', costUsd: 0 };
+      },
+    };
+    try {
+      const store = new Store(rewindDb);
+      const settings = new SettingsStore(rewindDb);
+      const hub = new Hub();
+      const orch = new Orchestrator(store, hub, settings);
+      store.createGroup({ id: 'g-brief-rewind', name: 'Brief Rewind' });
+      store.setTaskGroup('g-brief-rewind', true, 'Goal', 1, { start: 'clarify' });
+      for (const action of ['resend', 'retry'] as const) {
+        for (const [state, tag] of synthStates) {
+          const cid = `c-br-${action}-${tag}`;
+          store.create({
+            id: cid,
+            title: cid,
+            createdAt: 1,
+            updatedAt: 1,
+            agents: [{ id: 'a1', name: 'Lead', provider: 'claude', role: '' }],
+            settings: { mode: 'roundtable', rounds: 1, maxHops: 4, permission: 'read-only', cwd: rewindDir },
+            messages: [
+              { id: `${cid}-u1`, createdAt: 1, status: 'done', author: { kind: 'user' }, parts: [{ type: 'text', text: 'Q1' }] },
+              {
+                id: `${cid}-a1`,
+                createdAt: 2,
+                status: 'done',
+                author: { kind: 'agent', agentId: 'a1' },
+                parts: [{ type: 'text', text: 'A1' }],
+              },
+              { id: `${cid}-u2`, createdAt: 3, status: 'done', author: { kind: 'user' }, parts: [{ type: 'text', text: 'Q2' }] },
+            ],
+            agentState: {},
+            worktrees: {},
+            taskRole: 'discovery',
+          });
+          store.moveToGroup(cid, 'g-brief-rewind');
+          store.setTaskRole(cid, 'discovery');
+          let resolveLate: ((v: { goal: string; brief: string; summary: string }) => void) | undefined;
+          if (state === 'synthesizing') {
+            vi.spyOn(orch.drafts, 'projectBrief').mockImplementationOnce(
+              () =>
+                new Promise((resolve) => {
+                  resolveLate = resolve;
+                }),
+            );
+            await orch.startProjectBriefSynthesis('g-brief-rewind', cid);
+          } else if (state) {
+            store.setBriefSynthesis(cid, {
+              version: `v-${cid}`,
+              groupId: 'g-brief-rewind',
+              conversationId: cid,
+              state,
+              ...(state === 'ready' ? { draft: { goal: 'G', brief: 'B', summary: 'S' } } : { error: 'Failed' }),
+              at: 10,
+            });
+          }
+          if (action === 'resend') await orch.resend(cid, `${cid}-u1`, 'Edited Q1');
+          else await orch.retry(cid, `${cid}-a1`);
+          await vi.waitFor(() => expect(orch.isRunning(cid)).toBe(false));
+          resolveLate?.({ goal: 'Late', brief: 'Late', summary: 'Late' });
+          await orch.briefSynthesesSettled();
+          const bendNext = projects.brief_synthesis_on_rewind!({ $: tag }) as { $?: string };
+          const actualAfter = store.briefSynthesis(cid)?.state;
+          expect(actualAfter === undefined ? 'BriefSynthIdle' : actualAfter, JSON.stringify({ action, state })).toBe(bendNext.$);
+        }
+      }
+      orch.stopAll();
+    } finally {
+      runners.claude = origClaudeForRewind;
+      rewindDb.close();
+      rmSync(rewindDir, { recursive: true, force: true });
     }
 
     // 4. Discovery clarification answer-before-plan & single-lead follow-up route vs Bend projects.bend
