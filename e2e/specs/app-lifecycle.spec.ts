@@ -18,8 +18,15 @@ async function useNative(
   tool: string,
   args: Record<string, unknown>,
   proof: string,
+  { defaultEnabled = false } = {},
 ) {
-  await selectAssistant(row, true);
+  if (defaultEnabled) {
+    const access = row.locator('.app-chat-access');
+    await access.locator('summary').click();
+    await expect(access.getByRole('button', { name: 'Anthropic Claude Code', exact: true })).toHaveAttribute('aria-pressed', 'true');
+  } else {
+    await selectAssistant(row, true);
+  }
   await openTeamChat(page, relay, [{ name: 'Claude', provider: 'claude' }], { permission: 'full' }, name + ' lifecycle');
   const chat = page.url();
   await send(page, 'Use the connected app: ' + JSON.stringify(args) + ' e2e:mcp=' + tool);
@@ -115,6 +122,7 @@ test('Browser starts the selected Chromium, reads a local page, then withholds t
       'browser_open',
       { url: 'http://127.0.0.1:' + (site.address() as { port: number }).port },
       'Browser lifecycle receipt',
+      { defaultEnabled: true },
     );
   } finally {
     await new Promise<void>((done) => site.close(() => done()));

@@ -1059,7 +1059,10 @@ function plan(prompt, turn) {
   const answered = /You asked the user a question and their reply is among the messages above/.test(prompt);
   let text = answered ? `Thanks, ${me} got your answer: “${said}”.` : `Hello from ${me} (${self.label()}). You said: “${said}”.`;
   if (turn.images) text += ` I got ${turn.images} image${turn.images === 1 ? '' : 's'}.`;
-  if (turn.mcp && turn.mcp.length) text += ` My tool library's MCP servers: ${turn.mcp.join(', ')}.`;
+  // Harness Relay's own gateway (`relay`) is attached whenever built-in apps (such as default-enabled Browser) are on;
+  // only user-configured MCP servers belong in the tool-library list here.
+  const libraryMcp = (turn.mcp || []).filter((name) => name !== 'relay');
+  if (libraryMcp.length) text += ` My tool library's MCP servers: ${libraryMcp.join(', ')}.`;
   if (d.memory) text += memoryIn(turn.briefing) ? ` My memory: “${memoryIn(turn.briefing)}”.` : ' I have no memory notes.';
   if (d.recall) {
     // Cursor's briefing comes at the top of its prompt.
