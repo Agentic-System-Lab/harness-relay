@@ -794,13 +794,32 @@ def ics_can_write(is_ics: Bool, has_write_intent: Bool) -> Bool:
     case False{} False{}:
       False{}
 
-# Private ICS URL masking (`maskIcsUrl()`, ConnectorStore.saveCalendar(), src/server/connectors/accounts.ts).
-# Raw private subscription URLs are stored only in SecretStore and never exposed in client views.
-def ics_view_exposes_raw_url(is_ics: Bool) -> Bool:
-  match is_ics:
-    case True{}:
-      False{}
-    case False{}:
+# ICS calendar edit secret handling (`icsEditDecision()`, ConnectorStore.saveCalendar(), src/server/connectors/icsFeed.ts).
+# Editing an existing ICS calendar without changing its masked URL preserves SecretStore (`IcsKeep`);
+# submitting a masked placeholder as a new or changed URL is always rejected (`IcsReject`);
+# submitting a real (non-masked) new or changed URL updates SecretStore (`IcsUpdate`).
+type IcsEditDecision is Data:
+  IcsKeep{}
+  IcsUpdate{}
+  IcsReject{}
+
+def ics_edit_decision(was_ics: Bool, url_unchanged: Bool, url_is_masked: Bool) -> IcsEditDecision:
+  match was_ics url_unchanged url_is_masked:
+    case True{} True{} _:
+      IcsKeep{}
+    case _ _ True{}:
+      IcsReject{}
+    case _ _ False{}:
+      IcsUpdate{}
+
+# CalDAV discovery secret isolation (`caldavDiscoverMayReuseSecret()`, POST /api/connectors/calendar/discover).
+# A saved ICS calendar stores its private feed URL in SecretStore under `calendar-<id>`:
+# CalDAV discovery MUST NEVER reuse that secret as a Basic Auth password.
+def caldav_discover_may_reuse_secret(kept_is_ics: Bool, host_fits: Bool) -> Bool:
+  match kept_is_ics host_fits:
+    case False{} True{}:
+      True{}
+    case _ _:
       False{}
 
 # Google Cloud Desktop OAuth client_secret.json import validation (`parseGoogleClientJson()`, src/web/oauth.ts).
@@ -829,4 +848,19 @@ def outlook_ps_can_send(
       True{}
     case _ _ _:
       False{}
+
+# Outlook PowerShell outbox sender pinning (`outlookPsOutboxSenderMatches()`, src/server/connectors/outlookPs.ts).
+# Queued mail_send and calendar_invite outbox items MUST NEVER fire if the signed-in account or tenant changed.
+def outlook_ps_outbox_sender_matches(
+  connected: Bool,
+  has_pinned: Bool,
+  same_account: Bool,
+  same_tenant: Bool
+) -> Bool:
+  match connected has_pinned same_account same_tenant:
+    case True{} True{} True{} True{}:
+      True{}
+    case _ _ _ _:
+      False{}
+
 

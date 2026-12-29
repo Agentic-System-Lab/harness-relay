@@ -140,12 +140,13 @@ export function draftAvailability(
             connectors.some(
               (c) => !c.oauth || accounts.some((a) => a.id === c.oauth && a.uses.includes(app) && !oauth.clientProblem(a.provider)),
             );
-          if (connected) return relay(app);
+          const directState = connected ? await relay(app) : undefined;
+          if (directState === 'ready') return 'ready';
           if (!localOnly) {
             const hostedApps: HostedApp[] = app === 'mail' ? ['gmail', 'outlook-mail'] : ['google-calendar', 'outlook-calendar'];
             if (await anyHostedReady(hostedApps)) return 'ready';
           }
-          return 'needs-connection';
+          return directState ?? 'needs-connection';
         }
         case 'drive': {
           const granted = accounts.some(
@@ -153,13 +154,18 @@ export function draftAvailability(
               a.provider === 'google' &&
               (a.uses.includes('drive') || (a.uses.includes('documents') && hasDocsScope(oauth.store.account(a.id)?.scopes))),
           );
-          if (granted && !oauth.clientProblem('google')) return relay(app);
+          const oauthState = granted && !oauth.clientProblem('google') ? await relay(app) : undefined;
+          if (oauthState === 'ready') return 'ready';
+          let gwsState: DraftAppState | undefined;
           if (!localOnly) {
             const cli = await checkGws('gws').catch(() => ({ status: 'missing' as const }));
-            if (cli.status === 'connected') return relay(app);
+            if (cli.status === 'connected') {
+              gwsState = await relay(app);
+              if (gwsState === 'ready') return 'ready';
+            }
             if (await anyHostedReady(['google-drive'])) return 'ready';
           }
-          return 'needs-connection';
+          return oauthState ?? gwsState ?? 'needs-connection';
         }
         case 'browser':
           return tools.browserStatus().using ? relay(app) : 'needs-install';

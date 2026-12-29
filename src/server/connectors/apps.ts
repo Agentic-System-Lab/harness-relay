@@ -75,7 +75,7 @@ export function appTools(
   options: () => AgentFolderOptions,
   gh: GhRunner = runGh,
   teams?: Pick<TeamsGraph, 'connected' | 'status' | 'list' | 'messages'>,
-  gws?: { connected: () => boolean; run?: GwsRunner },
+  gws?: { connected: () => boolean; run?: GwsRunner; onFailure?: () => void },
 ): GatewayTool[] {
   const select = (id: unknown) => selectedVault(vaults(), id, options());
   const accounts = (use: 'teams' | 'drive') => oauth.store.accounts().filter((a) => a.uses.includes(use));
@@ -190,7 +190,14 @@ export function appTools(
       { account: accountSchema, query: string, pageToken: { type: 'string', maxLength: 4096 } },
       [],
       async (a) => {
-        if (useGwsDrive(a.account)) return gwsDriveSearch(String(a.query ?? ''), gws?.run ?? runGws);
+        if (useGwsDrive(a.account)) {
+          try {
+            return await gwsDriveSearch(String(a.query ?? ''), gws?.run ?? runGws);
+          } catch (err) {
+            gws?.onFailure?.();
+            throw err;
+          }
+        }
         if (a.pageToken !== undefined && (typeof a.pageToken !== 'string' || !a.pageToken || a.pageToken.length > 4096))
           throw new Error(t().invalidField('pageToken'));
         const query = String(a.query ?? '')
@@ -215,10 +222,17 @@ export function appTools(
       'Read a Google Docs document as text using the file ID from drive_search.',
       { account: accountSchema, id: string },
       ['id'],
-      (a) =>
-        useGwsDrive(a.account)
-          ? gwsDriveReadDocument(String(a.id ?? ''), gws?.run ?? runGws)
-          : api('drive', a.account)(`files/${id(a.id)}/export`, { mimeType: 'text/plain' }, true),
+      async (a) => {
+        if (useGwsDrive(a.account)) {
+          try {
+            return await gwsDriveReadDocument(String(a.id ?? ''), gws?.run ?? runGws);
+          } catch (err) {
+            gws?.onFailure?.();
+            throw err;
+          }
+        }
+        return api('drive', a.account)(`files/${id(a.id)}/export`, { mimeType: 'text/plain' }, true);
+      },
       noDrive,
     ),
     readTool(

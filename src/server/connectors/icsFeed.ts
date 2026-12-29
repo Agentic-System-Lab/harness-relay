@@ -1,3 +1,4 @@
+import { validTimeZone, zonedTime } from '../../shared/schedule';
 import { isLoopbackHost, localAddresses, relayPorts, isLocalHost } from '../relaySandbox';
 import { checkedAddresses, pinnedSend, SYSTEM_NET, type McpNet } from '../oauth/net';
 import { t } from '../i18n';
@@ -48,17 +49,45 @@ export function checkIcsUrl(raw: string, own: readonly string[] = localAddresses
   return { ok: true, local, url };
 }
 
+/** True when a URL still contains Harness Relay's masked bullet placeholder (`••••` or `%E2%80%A2`). */
+export function isMaskedIcsUrl(raw: string): boolean {
+  return /\u2022|%e2%80%a2/i.test(raw);
+}
+
+/**
+ * Decides how saving an ICS calendar handles its SecretStore URL.
+ * Mirrors `ics_edit_decision` in `bend/security.bend`:
+ * - Editing an existing ICS calendar without changing its masked URL preserves the SecretStore URL (`keep`).
+ * - Submitting a non-masked URL updates SecretStore (`update`).
+ * - Submitting a masked placeholder as a new or modified URL is always rejected (`reject`).
+ */
+export function icsEditDecision(wasIcs: boolean, urlUnchanged: boolean, urlIsMasked: boolean): 'keep' | 'update' | 'reject' {
+  if (wasIcs && urlUnchanged) return 'keep';
+  if (urlIsMasked) return 'reject';
+  return 'update';
+}
+
+/**
+ * Whether `/api/connectors/calendar/discover` may reuse a saved calendar's `calendar-<id>` SecretStore entry
+ * as a CalDAV Basic Auth password.
+ * Mirrors `caldav_discover_may_reuse_secret` in `bend/security.bend`:
+ * - A saved `.ics` calendar's secret entry holds its private feed URL and is NEVER reused for CalDAV.
+ */
+export function caldavDiscoverMayReuseSecret(keptIsIcs: boolean, hostFits: boolean): boolean {
+  return !keptIsIcs && hostFits;
+}
+
 /**
  * Masks sensitive path tokens and query values in a private iCal subscription URL so the
  * stored secret URL never leaks into `app_settings`, logs, or client views.
- * Mirrors `ics_view_exposes_raw_url` in `bend/security.bend`.
  */
 export function maskIcsUrl(raw: string): string {
   try {
     const u = new URL(raw.trim());
     const maskedPath = u.pathname
       .replace(/\/private-[^/]+/gi, '/private-••••')
-      .replace(/\/([a-f0-9]{16,}|[A-Za-z0-9_-]{24,})(?=\/|$)/g, '/••••');
+      .replace(/\/cid-[a-f0-9]{8,}(?=\/|\.ics$|$)/gi, '/cid-••••')
+      .replace(/\/([a-f0-9]{16,}|[A-Za-z0-9_-]{24,})(?=\/|\.ics$|$)/gi, '/••••');
     const maskedQuery = u.search ? '?••••' : '';
     return `${u.origin}${maskedPath}${maskedQuery}`;
   } catch {
@@ -110,21 +139,27 @@ function eventWindow(ev: CalendarEvent): { start: number; end: number } | undefi
 
 function parseShownTime(shown: string | undefined): number | undefined {
   if (!shown) return undefined;
-  const m = /^(\d{4})-(\d{2})-(\d{2})\s+(\d{2}):(\d{2})\s+UTC$/.exec(shown);
-  if (!m) return undefined;
-  return Date.UTC(+m[1]!, +m[2]! - 1, +m[3]!, +m[4]!, +m[5]!);
+  const utc = /^(\d{4})-(\d{2})-(\d{2})\s+(\d{2}):(\d{2})\s+UTC$/.exec(shown);
+  if (utc) return Date.UTC(+utc[1]!, +utc[2]! - 1, +utc[3]!, +utc[4]!, +utc[5]!);
+  const zoned = /^(\d{4})-(\d{2})-(\d{2})\s+(\d{2}):(\d{2})\s+\(([^)]+)\)$/.exec(shown);
+  if (zoned) {
+    const tz = zoned[6]!.trim();
+    return validTimeZone(tz) ? zonedTime(+zoned[1]!, +zoned[2]!, +zoned[3]!, +zoned[4]!, +zoned[5]!, tz) : undefined;
+  }
+  const floating = /^(\d{4})-(\d{2})-(\d{2})\s+(\d{2}):(\d{2})$/.exec(shown);
+  if (floating) return new Date(+floating[1]!, +floating[2]! - 1, +floating[3]!, +floating[4]!, +floating[5]!).getTime();
+  return undefined;
 }
 
-/** Filters parsed iCalendar events to those overlapping `[from, to]` (sorted chronologically). */
+/** Filters parsed iCalendar events to those overlapping `[from, to]` (sorted chronologically, including all-day events). */
 export function icsEventsInRange(ics: string, from: number, to: number): CalendarEvent[] {
-  const events = parseEvents(ics);
-  return events
-    .filter((ev) => {
-      const w = eventWindow(ev);
-      if (!w) return false;
-      return w.start < to && w.end > from;
-    })
-    .sort((a, b) => (a.at ?? 0) - (b.at ?? 0));
+  return parseEvents(ics)
+    .map((ev) => ({ ev, w: eventWindow(ev) }))
+    .filter((entry): entry is { ev: CalendarEvent; w: { start: number; end: number } } =>
+      Boolean(entry.w && entry.w.start < to && entry.w.end > from),
+    )
+    .sort((a, b) => a.w.start - b.w.start)
+    .map((entry) => entry.ev);
 }
 
 /** Pure read-only guard: ICS subscription feeds NEVER permit writes (`bend/security.bend`: `ics_can_write`). */

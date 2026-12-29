@@ -155,6 +155,19 @@ export function ToolsCard({
     change,
   } = tools;
   const [outlookPs, setOutlookPs] = useState<import('../../shared/types').OutlookPsConnection>();
+  useEffect(() => {
+    if (part !== 'apps') return;
+    let active = true;
+    void api
+      .outlookStatus()
+      .then((res) => {
+        if (active) setOutlookPs(res);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [part]);
   const customHarnesses = useMemo(() => settings?.customAcp ?? [], [settings?.customAcp]);
   const allProviders = useMemo(() => toolProviderChoices(customHarnesses), [customHarnesses]);
   const hostedAccounts = useMemo(

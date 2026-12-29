@@ -40,10 +40,9 @@ try {
   if ($context.ContextScope -ne 'Process' -or $context.AuthType -ne 'Delegated' -or !$context.Account -or
       ($scopes | Where-Object { $context.Scopes -notcontains $_ })) { exit 23 }
   if (!$context.TenantId) { exit 23 }
-  if ($sending) {
-    Set-MgRequestContext -MaxRetry 0 | Out-Null
-    if ((Get-MgRequestContext).MaxRetry -ne 0) { exit 23 }
-  }
+  # Both sessions issue non-idempotent POST writes (calendar events on base, mail on send): never auto-retry.
+  Set-MgRequestContext -MaxRetry 0 | Out-Null
+  if ((Get-MgRequestContext).MaxRetry -ne 0) { exit 23 }
   Reply @{account = $context.Account; tenantId = $context.TenantId}
   while ($null -ne ($line = [Console]::ReadLine())) {
     $request = ConvertFrom-Json -AsHashtable -InputObject $line

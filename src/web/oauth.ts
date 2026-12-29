@@ -55,7 +55,7 @@ export function parseGoogleClientJson(raw: string): GoogleClientJsonResult {
   const installed = root.installed as Record<string, unknown>;
   const clientId = typeof installed.client_id === 'string' ? installed.client_id.trim() : '';
   const secret = typeof installed.client_secret === 'string' ? installed.client_secret.trim() : '';
-  if (!clientId || !secret || !/^[A-Za-z0-9._:-]{1,200}$/.test(clientId) || secret.length > 500 || /[\r\n\0]/.test(secret)) {
+  if (!clientId || !secret || !/^[A-Za-z0-9._:-]{1,200}$/.test(clientId) || secret.length > 500 || /[\x00-\x1f\x7f]/.test(secret)) {
     return { ok: false, reason: 'missing-fields' };
   }
   return { ok: true, clientId, secret };

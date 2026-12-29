@@ -669,14 +669,22 @@ function ClientForm({
   const [draggingJson, setDraggingJson] = useState(false);
   const fileInput = useRef<HTMLInputElement>(null);
   const importGoogleJson = async (file: File | undefined) => {
-    if (!file) return;
+    if (!file || disabled || replaced) return;
     setError('');
     setJsonStatus('');
     if (file.size > 64 * 1024) {
       setError(o.googleJsonErrors['too-large']);
       return;
     }
-    const result = parseGoogleClientJson(await file.text());
+    let raw: string;
+    try {
+      raw = await file.text();
+    } catch {
+      if (mounted.current) setError(o.googleJsonErrors['invalid-json']);
+      return;
+    }
+    if (!mounted.current) return;
+    const result = parseGoogleClientJson(raw);
     if (!result.ok) {
       setError(o.googleJsonErrors[result.reason]);
       return;
@@ -733,6 +741,7 @@ function ClientForm({
           <div
             className={`google-json-dropzone ${draggingJson ? 'dragging' : ''}`}
             onDragOver={(e) => {
+              if (disabled || replaced) return;
               e.preventDefault();
               setDraggingJson(true);
             }}
@@ -740,6 +749,7 @@ function ClientForm({
             onDrop={(e) => {
               e.preventDefault();
               setDraggingJson(false);
+              if (disabled || replaced) return;
               void importGoogleJson(e.dataTransfer.files?.[0]);
             }}
           >

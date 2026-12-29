@@ -542,11 +542,23 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): { config: Serv
     microsoftSmtp: mailServer('RELAY_MICROSOFT_SMTP', 'smtp'),
     microsoftClientId: (() => {
       const raw = env.RELAY_MICROSOFT_CLIENT_ID?.trim();
-      return raw && /^[A-Za-z0-9._:-]{1,200}$/.test(raw) ? raw : undefined;
+      if (!raw) return undefined;
+      if (!/^[A-Za-z0-9._:-]{1,200}$/.test(raw)) {
+        problems.push(
+          'RELAY_MICROSOFT_CLIENT_ID must be a valid Microsoft Entra client ID (1–200 characters: letters, digits, ., _, :, -).',
+        );
+        return undefined;
+      }
+      return raw;
     })(),
     microsoftTenant: (() => {
       const raw = env.RELAY_MICROSOFT_TENANT?.trim();
-      return raw && /^[A-Za-z0-9.-]{1,100}$/.test(raw) ? raw : undefined;
+      if (!raw) return undefined;
+      if (!/^[A-Za-z0-9.-]{1,100}$/.test(raw)) {
+        problems.push('RELAY_MICROSOFT_TENANT must be a tenant ID, domain, common, organizations, or consumers.');
+        return undefined;
+      }
+      return raw;
     })(),
     runCode: runCode || Boolean(rlmModel),
     chatTitles,

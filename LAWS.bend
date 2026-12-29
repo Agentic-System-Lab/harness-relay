@@ -10463,10 +10463,24 @@ law ics_never_allows_writes:
   for write_intent: Bool
   {Sec.ics_can_write(True{}, write_intent) == False{} : Bool}
 
-# Client views never expose raw private ICS subscription URLs.
-law ics_never_exposes_raw_url:
-  for is_ics: Bool
-  {Sec.ics_view_exposes_raw_url(is_ics) == False{} : Bool}
+# Editing an existing ICS calendar without changing its masked URL preserves SecretStore.
+law ics_edit_unchanged_keeps_secret:
+  for masked: Bool
+  {Sec.ics_edit_decision(True{}, True{}, masked) == Sec.IcsKeep{} : Sec.IcsEditDecision}
+
+# Submitting a masked URL placeholder for a new or changed ICS calendar is always rejected.
+law ics_new_masked_url_rejected:
+  for unchanged: Bool
+  {Sec.ics_edit_decision(False{}, unchanged, True{}) == Sec.IcsReject{} : Sec.IcsEditDecision}
+
+law ics_changed_masked_url_rejected:
+  for was_ics: Bool
+  {Sec.ics_edit_decision(was_ics, False{}, True{}) == Sec.IcsReject{} : Sec.IcsEditDecision}
+
+# A saved ICS calendar's SecretStore entry is NEVER reused for CalDAV discovery.
+law ics_secret_never_reused_for_caldav_discover:
+  for host_fits: Bool
+  {Sec.caldav_discover_may_reuse_secret(True{}, host_fits) == False{} : Bool}
 
 # Oversized Google client JSON files are rejected.
 law google_json_rejects_oversized:
@@ -10521,6 +10535,34 @@ law outlook_ps_send_requires_same_tenant:
 # Outlook PowerShell send is permitted when explicitly bound to the same account and tenant.
 law outlook_ps_send_allowed_when_bound:
   {Sec.outlook_ps_can_send(True{}, True{}, True{}) == True{} : Bool}
+
+# Outlook PowerShell outbox items require an active session with matching pinned account and tenant.
+law outlook_ps_outbox_requires_connected:
+  for pinned: Bool
+  for same_acct: Bool
+  for same_tenant: Bool
+  {Sec.outlook_ps_outbox_sender_matches(False{}, pinned, same_acct, same_tenant) == False{} : Bool}
+
+law outlook_ps_outbox_requires_pinned:
+  for conn: Bool
+  for same_acct: Bool
+  for same_tenant: Bool
+  {Sec.outlook_ps_outbox_sender_matches(conn, False{}, same_acct, same_tenant) == False{} : Bool}
+
+law outlook_ps_outbox_requires_same_account:
+  for conn: Bool
+  for pinned: Bool
+  for same_tenant: Bool
+  {Sec.outlook_ps_outbox_sender_matches(conn, pinned, False{}, same_tenant) == False{} : Bool}
+
+law outlook_ps_outbox_requires_same_tenant:
+  for conn: Bool
+  for pinned: Bool
+  for same_acct: Bool
+  {Sec.outlook_ps_outbox_sender_matches(conn, pinned, same_acct, False{}) == False{} : Bool}
+
+law outlook_ps_outbox_allowed_when_matching:
+  {Sec.outlook_ps_outbox_sender_matches(True{}, True{}, True{}, True{}) == True{} : Bool}
 
 # Non-profile hosted Codex apps never promote `available` to `connected`.
 law hosted_codex_non_profile_never_promotes_available:

@@ -475,7 +475,7 @@
           <h2 id="calendar-title">行事曆</h2>
           <p>到<b>設定 → 工具 → 行事曆</b>加入行事曆。成員可列出或新增行程；給出席者的邀請會放入<a href="#outbox">待送出匣</a>等你確認。</p>
           <p><b>選擇行事曆服務</b>提供 <b>Google Calendar</b>、<b>iCloud 行事曆</b>、<b>Outlook</b> 和<b>其他（CalDAV）</b>。<a href="../../../assets/media/docs/tools-calendar-services-zh-TW.webp">查看四種行事曆服務選項</a></p>
-          <p>在<b>行事曆</b>選 <b>Google Calendar</b>，可先透過 <b>Claude</b> 或 <b>Codex</b> 託管連接器快速連結，或貼上私密 HTTPS <b>iCal（<code>.ics</code>）訂閱連結</b>做純唯讀查詢（私密網址只存在金鑰儲存區、畫面以遮罩顯示、僅透過已驗證的公開 DNS 固定位址擷取且禁止轉址，並完全拒絕新增行程或寄送邀請）。需要完整讀寫權限時，再於下方按<b>用 Google 登入</b>。若要用同一個 OAuth 帳號連結郵件與行事曆，請展開另一項服務並按登入，再於 Google 或 Microsoft 的授權頁選取相同帳號。權杖會保存在憑證儲存區。</p>
+          <p>在<b>行事曆</b>選 <b>Google Calendar</b>，可先透過 <b>Claude</b> 或 <b>Codex</b> 託管連接器快速連結，或貼上私密 HTTPS <b>iCal（<code>.ics</code>）訂閱連結</b>做純唯讀查詢（私密網址只存在金鑰儲存區、畫面以遮罩顯示、僅透過已驗證的公開 DNS 固定位址擷取且禁止轉址，並完全拒絕新增行程或寄送邀請；靜態 <code>.ics</code> 訂閱僅依重複行程的原始開始日期顯示）。需要完整讀寫權限與伺服器展開的重複行程時，再於下方按<b>用 Google 登入</b>。若要用同一個 OAuth 帳號連結郵件與行事曆，請展開另一項服務並按登入，再於 Google 或 Microsoft 的授權頁選取相同帳號。權杖會保存在憑證儲存區。</p>
           <p>連結 <b>Apple 行事曆（iCloud）</b> 時，輸入 Apple 帳號的電子郵件地址和 App 專用密碼。若要產生密碼，請先為 Apple 帳號啟用雙重認證，再從表單開啟 Apple 帳號，選<b>登入與安全 → App 專用密碼</b>。已加入的項目會標示<b>已連結</b>。新行事曆若與既有名稱相同，Relay 會加上帳號電子郵件，必要時再加上編號。Relay 會自動填入 iCloud 伺服器位址。按<b>尋找行事曆</b>，選取想使用的 iCloud 行事曆，再按<b>儲存</b>。列在「我的 Mac」的行事曆只存在該台 Mac，要在 Relay 使用，請先在 Apple 行事曆中把它移到 iCloud。</p>
           <figure class="doc-figure">
             <a href="../../../assets/media/docs/tools-icloud-setup-zh-TW.webp"><img src="../../../assets/media/docs/tools-icloud-setup-zh-TW.webp" width="626" height="480" alt="行事曆服務已選取「iCloud 行事曆」，下方有 Apple 帳號電子郵件與 App 專用密碼兩個欄位，以及「尋找行事曆」按鈕。" loading="lazy" /></a>

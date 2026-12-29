@@ -75,6 +75,21 @@ test('Google Calendar saves a read-only private .ics feed with masked URL and ba
   expect(saved.calendar[0].url).not.toContain('deadbeef9876543210abcdef');
   expect(saved.calendar[0].url).not.toContain('supersecret');
 
+  // Editing and renaming a saved .ics calendar through the UI preserves its masked URL and kind cleanly.
+  const maskedUrl = saved.calendar[0].url;
+  await calendar.getByRole('button', { name: 'Edit', exact: true }).click();
+  const editIcsForm = calendar.getByRole('form', {
+    name: 'Read-only subscription link (iCal .ics, no OAuth setup)',
+  });
+  await editIcsForm.getByLabel('Calendar name').fill('Team Milestones Renamed');
+  await editIcsForm.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect(calendar.getByText('Team Milestones Renamed')).toBeVisible();
+  const afterRename = await relay.api<ConnectorsView>('/api/connectors');
+  expect(afterRename.calendar).toHaveLength(1);
+  expect(afterRename.calendar[0].name).toBe('Team Milestones Renamed');
+  expect(afterRename.calendar[0].kind).toBe('ics');
+  expect(afterRename.calendar[0].url).toBe(maskedUrl);
+
   // Switching under Other (CalDAV) toggles cleanly to the .ics form as well.
   await calendar.getByRole('button', { name: 'Other (CalDAV)', exact: true }).click();
   await calendar.getByRole('button', { name: 'Use a read-only .ics subscription link instead' }).click();

@@ -98,7 +98,11 @@ export function codexHostedSnapshot(data: unknown): Snapshot {
     const rows = data.filter((row) =>
       spec.codexConnector
         ? row.id === spec.codexConnector
-        : row.packageId === spec.codexPackage || row.slug === spec.codexSlug || row.id === spec.codexPackage,
+        : row.packageId === spec.codexPackage ||
+          row.id === spec.codexPackage ||
+          (row.slug === spec.codexSlug &&
+            (row.origin === 'openai-curated-remote' ||
+              (typeof row.packageId === 'string' && row.packageId.endsWith('@openai-curated-remote')))),
     );
     if (!rows.length) result[app] = 'not-found';
     else if (rows.length === 1 && typeof rows[0].enabled === 'boolean' && typeof rows[0].callable === 'boolean') {

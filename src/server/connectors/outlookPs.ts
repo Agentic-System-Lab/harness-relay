@@ -44,6 +44,23 @@ export function outlookPsCanSend(hasSendSession: boolean, sameAccount: boolean, 
   return hasSendSession && sameAccount && sameTenant;
 }
 
+/**
+ * Pure outbox sender identity pinning check for Outlook PowerShell (`mail_send` and `calendar_invite`).
+ * Mirrors `outlook_ps_outbox_sender_matches` in `bend/security.bend`:
+ * An outbox item queued under one Outlook account/tenant MUST NEVER send if the user switches accounts or tenants.
+ */
+export function outlookPsOutboxSenderMatches(
+  connected: boolean,
+  pinnedAccount: string | undefined,
+  pinnedTenant: string | undefined,
+  currentAccount: string | undefined,
+  currentTenant: string | undefined,
+): boolean {
+  if (!connected) return false;
+  if (!pinnedAccount || !pinnedTenant || !currentAccount || !currentTenant) return false;
+  return pinnedAccount.toLowerCase() === currentAccount.toLowerCase() && pinnedTenant === currentTenant;
+}
+
 const runPowerShell = async (script: string, options: Parameters<Run>[1], executable?: string): Promise<number | null> => {
   const env = portableInstallEnv();
   const systemDirs =
@@ -402,6 +419,10 @@ export class OutlookGraph {
     return this.session.account();
   }
 
+  tenantId(): string | undefined {
+    return this.session.tenantId;
+  }
+
   canSend(): boolean {
     const baseAccount = this.session.account();
     const sendAccount = this.sending?.account();
@@ -430,7 +451,7 @@ export class OutlookGraph {
   }
 
   async connect(): Promise<OutlookPsConnection> {
-    this.disconnectSending();
+    if (!this.session.connected()) this.disconnectSending();
     return this.withSending(await this.session.connect());
   }
 

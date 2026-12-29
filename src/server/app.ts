@@ -72,6 +72,7 @@ import { CONFIG, ENV_LIMITS, limitsOf } from './config';
 import { APP_SERVERS, DRAFT_APPS, HOSTED_APPS, type DraftApp } from '../shared/apps';
 import { TeamsGraph } from './connectors/teams';
 import { OutlookGraph } from './connectors/outlookPs';
+import { caldavDiscoverMayReuseSecret } from './connectors/icsFeed';
 import { gwsStatus } from './connectors/gwsCli';
 import { githubSignOut, githubStatus } from './connectors/apps';
 import { draftAvailability } from './connectors/draftAvailability';
@@ -1669,11 +1670,16 @@ export function createApp({
   app.post('/api/connectors/calendar/discover', async (c) => {
     const b = await body<Record<string, unknown>>(c);
     const v = validateCalendarAccount({ ...b, name: 'x' });
+    if (v.kind === 'ics') throw new HttpError(400, t().connectorBadUrl);
     // The password typed in the form, or the one kept for the account being edited, when the address
-    // is its provider's (the kept one never goes to another server).
+    // is its provider's (the kept one never goes to another server, and an ICS feed URL is never reused here).
     const kept = typeof b.id === 'string' ? settings.connectors.calendar(b.id) : undefined;
-    const keptFits = kept?.account.id === b.id && kept && keptPasswordFits(kept.account.url, v.url);
-    const password = v.password ?? (keptFits ? kept.password : undefined);
+    const keptFits = Boolean(
+      kept &&
+      kept.account.id === b.id &&
+      caldavDiscoverMayReuseSecret(kept.account.kind === 'ics', keptPasswordFits(kept.account.url, v.url)),
+    );
+    const password = v.password ?? (keptFits ? kept?.password : undefined);
     if (!password) throw new HttpError(400, kept && !keptFits ? t().connectorPasswordAgain : t().connectorPasswordRequired);
     try {
       return c.json({ ok: true, calendars: await discoverCalendars(v.url, { username: v.username, password }) });

@@ -178,11 +178,25 @@ const agentsView = new AgentsViewSync(() => settings.agentsViewUrl);
 const teams = new TeamsGraph();
 const outlookPs = new OutlookGraph();
 let gwsConnected = false;
+let gwsCheckedAt = 0;
+let gwsProbeInFlight: Promise<Awaited<ReturnType<typeof gwsStatus>>> | undefined;
+const GWS_STATUS_TTL_MS = 30_000;
 const gwsCheck: typeof gwsStatus = async (...args) => {
   const res = await gwsStatus(...args);
   gwsConnected = res.status === 'connected';
+  gwsCheckedAt = Date.now();
   return res;
 };
+const refreshGwsInBackground = () => {
+  if (gwsProbeInFlight || Date.now() - gwsCheckedAt < GWS_STATUS_TTL_MS) return;
+  gwsProbeInFlight = gwsCheck()
+    .catch(() => ({ status: 'missing' as const }))
+    .finally(() => {
+      gwsProbeInFlight = undefined;
+    });
+};
+// Probe once at startup so users who already ran `gwscli auth login` get Drive tools without visiting Settings first.
+void gwsCheck().catch(() => {});
 const orchestrator = new Orchestrator(
   store,
   hub,
@@ -341,7 +355,16 @@ gateway.register([
     () => agentFolderOptions(settings),
     undefined,
     teams,
-    { connected: () => gwsConnected },
+    {
+      connected: () => {
+        refreshGwsInBackground();
+        return gwsConnected;
+      },
+      onFailure: () => {
+        gwsCheckedAt = 0;
+        refreshGwsInBackground();
+      },
+    },
   ),
 ]);
 // Settings → Advanced → Labs: code that calls the tools above, in Harness Relay's own sandbox (`runCode.ts`), offered

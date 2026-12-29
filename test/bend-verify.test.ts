@@ -40,8 +40,8 @@ import {
   sidebarReorderAcceptsItem,
 } from '../src/shared/sidebarOrder';
 import { hostedCodexEffectiveStatus, isDefaultEnabledRelayGroup, resolveRelayGroupProviders } from '../src/shared/apps';
-import { checkIcsUrl, icsCanWrite, maskIcsUrl } from '../src/server/connectors/icsFeed';
-import { outlookPsCanSend } from '../src/server/connectors/outlookPs';
+import { caldavDiscoverMayReuseSecret, checkIcsUrl, icsCanWrite, icsEditDecision, maskIcsUrl } from '../src/server/connectors/icsFeed';
+import { outlookPsCanSend, outlookPsOutboxSenderMatches } from '../src/server/connectors/outlookPs';
 import { parseGoogleClientJson } from '../src/web/oauth';
 import { countsAsUserAppliedRecommendation, parseGuide, shouldShowFirstRunSteps } from '../src/web/tour';
 import type { SidebarDragKind, SidebarDropZone, SidebarStepDirection } from '../src/shared/types';
@@ -14399,10 +14399,26 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
       }
     }
 
-    // 2. ics_can_write & ics_view_exposes_raw_url vs real icsCanWrite() & ConnectorStore.saveCalendar().
+    // 2. ics_can_write, ics_edit_decision, & caldav_discover_may_reuse_secret vs real TS functions.
     for (const writeIntent of bools) {
       expect(Boolean(sec.ics_can_write!(true, writeIntent))).toBe(false);
       expect(icsCanWrite()).toBe(false);
+    }
+    const editTag: Record<'keep' | 'update' | 'reject', string> = { keep: 'IcsKeep', update: 'IcsUpdate', reject: 'IcsReject' };
+    for (const wasIcs of bools) {
+      for (const urlUnchanged of bools) {
+        for (const urlIsMasked of bools) {
+          const bendDecision = (sec.ics_edit_decision!(wasIcs, urlUnchanged, urlIsMasked) as { $: string }).$;
+          const tsDecision = icsEditDecision(wasIcs, urlUnchanged, urlIsMasked);
+          expect(editTag[tsDecision], JSON.stringify({ wasIcs, urlUnchanged, urlIsMasked })).toBe(bendDecision);
+        }
+      }
+    }
+    for (const keptIsIcs of bools) {
+      for (const hostFits of bools) {
+        const bendReuse = Boolean(sec.caldav_discover_may_reuse_secret!(keptIsIcs, hostFits));
+        expect(caldavDiscoverMayReuseSecret(keptIsIcs, hostFits), JSON.stringify({ keptIsIcs, hostFits })).toBe(bendReuse);
+      }
     }
     const icsDb = openDatabase(':memory:');
     try {
@@ -14416,7 +14432,6 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
         username: '',
       });
       const shown = view.calendar.find((c) => c.id === 'gcal-ics')!;
-      expect(Boolean(sec.ics_view_exposes_raw_url!(true))).toBe(false);
       expect(shown.url).toBe(maskIcsUrl(secretUrl));
       expect(shown.url).not.toContain('deadbeef1234567890abcdef');
       expect(shown.url).not.toContain('topsecret');
@@ -14447,12 +14462,29 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
       }
     }
 
-    // 4. outlook_ps_can_send vs outlookPsCanSend() across all 2^3 = 8 combinations.
+    // 4. outlook_ps_can_send & outlook_ps_outbox_sender_matches vs real TS functions across all combinations.
     for (const hasSendSession of bools) {
       for (const sameAccount of bools) {
         for (const sameTenant of bools) {
           const bendCanSend = Boolean(sec.outlook_ps_can_send!(hasSendSession, sameAccount, sameTenant));
           expect(outlookPsCanSend(hasSendSession, sameAccount, sameTenant)).toBe(bendCanSend);
+        }
+      }
+    }
+    for (const connected of bools) {
+      for (const hasPinned of bools) {
+        for (const sameAccount of bools) {
+          for (const sameTenant of bools) {
+            const bendMatch = Boolean(sec.outlook_ps_outbox_sender_matches!(connected, hasPinned, sameAccount, sameTenant));
+            const tsMatch = outlookPsOutboxSenderMatches(
+              connected,
+              hasPinned ? 'alice@contoso.com' : undefined,
+              hasPinned ? 'tenant-a' : undefined,
+              sameAccount ? 'ALICE@contoso.com' : 'bob@fabrikam.com',
+              sameTenant ? 'tenant-a' : 'tenant-b',
+            );
+            expect(tsMatch, JSON.stringify({ connected, hasPinned, sameAccount, sameTenant })).toBe(bendMatch);
+          }
         }
       }
     }

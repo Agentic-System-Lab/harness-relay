@@ -14,7 +14,7 @@ import { HttpError } from '../errors';
 import { t } from '../i18n';
 import type { SecretStore } from '../secrets';
 import { sameProvider } from './caldav';
-import { maskIcsUrl } from './icsFeed';
+import { icsEditDecision, isMaskedIcsUrl, maskIcsUrl } from './icsFeed';
 
 /*
  * The mail accounts and calendars the mail and calendar tools use (Settings → Tools), kept
@@ -141,12 +141,23 @@ export class ConnectorStore {
       throw new HttpError(409, t().connectorNameTaken(u.name));
     if (u.kind === 'ics') {
       // Keep the private ICS URL in SecretStore (`calendar-<id>`) and store only a masked display URL in settings.
-      const keepExisting = i >= 0 && list[i]!.kind === 'ics' && u.url === list[i]!.url;
-      if (!keepExisting) this.setPassword(`calendar-${id}`, u.url);
+      const wasIcs = i >= 0 && list[i]!.kind === 'ics';
+      const savedHref = (() => {
+        if (!wasIcs) return '';
+        try {
+          return new URL(list[i]!.url).href;
+        } catch {
+          return list[i]!.url;
+        }
+      })();
+      const urlUnchanged = wasIcs && (u.url === list[i]!.url || u.url === savedHref);
+      const decision = icsEditDecision(wasIcs, urlUnchanged, isMaskedIcsUrl(u.url));
+      if (decision === 'reject') throw new HttpError(400, t().connectorBadUrl);
+      if (decision === 'update') this.setPassword(`calendar-${id}`, u.url);
       const account: StoredCalendar = {
         id,
         name: u.name,
-        url: keepExisting ? list[i]!.url : maskIcsUrl(u.url),
+        url: decision === 'keep' ? list[i]!.url : maskIcsUrl(u.url),
         kind: 'ics',
         username: '',
       };

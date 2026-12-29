@@ -16,13 +16,13 @@ import { bareAddress, composeMail, parseHeaders, readMail, validAddress } from '
  * account with its password, or through one (its provider's IMAP and SMTP, with XOAUTH2: `mailLogin`).
  */
 
-import type { OutlookGraph } from './outlookPs';
+import { outlookPsOutboxSenderMatches, type OutlookGraph } from './outlookPs';
 
 /** How the calendars and mail accounts of accounts that sign in with OAuth are reached (`OAuthService`). */
 export type ConnectorOAuth = CalendarOAuth & MailOAuth;
 export type OutlookPsBridge = Pick<
   OutlookGraph,
-  'connected' | 'canSend' | 'account' | 'searchMail' | 'readMail' | 'draftMail' | 'sendMail' | 'listEvents' | 'addEvent'
+  'connected' | 'canSend' | 'account' | 'tenantId' | 'searchMail' | 'readMail' | 'draftMail' | 'sendMail' | 'listEvents' | 'addEvent'
 >;
 
 /** Longest text of one message the agent gets. */
@@ -167,16 +167,32 @@ export function connectorTools(store: ConnectorStore, oauth?: ConnectorOAuth, ou
   };
   /**
    * The arguments kept with an outbox item, the account pinned (by its id) to the one the card shows:
-   * an `accountId` the agent gave is never kept, it is Harness Relay's own.
+   * an `accountId` (or Outlook PowerShell sender pin) the agent gave is never kept, it is Harness Relay's own.
    */
   const pinned = (kind: 'mail' | 'calendar') => (a: Record<string, unknown>) => {
-    const { accountId: _given, ...rest } = a;
-    if (useOutlookPs(kind, a.account)) return { ...rest, accountId: OUTLOOK_PS_ID };
+    const { accountId: _given, outlookPsAccount: _psAcct, outlookPsTenant: _psTenant, ...rest } = a;
+    if (useOutlookPs(kind, a.account)) {
+      const psAccount = outlookPs?.account();
+      const psTenant = outlookPs?.tenantId();
+      if (!psAccount || !psTenant) throw new Error(t().conn.accountGone);
+      return { ...rest, accountId: OUTLOOK_PS_ID, outlookPsAccount: psAccount, outlookPsTenant: psTenant };
+    }
     const found =
       kind === 'mail'
         ? store.mail(typeof a.account === 'string' ? a.account : undefined)
         : store.calendar(typeof a.account === 'string' ? a.account : undefined);
     return found ? { ...rest, accountId: found.account.id } : rest;
+  };
+  /** Verifies that a pinned Outlook PowerShell outbox item still matches the exact signed-in account and tenant. */
+  const verifyOutlookPsOutboxSender = (a: Record<string, unknown>) => {
+    const ok = outlookPsOutboxSenderMatches(
+      Boolean(outlookPs?.connected()),
+      typeof a.outlookPsAccount === 'string' ? a.outlookPsAccount : undefined,
+      typeof a.outlookPsTenant === 'string' ? a.outlookPsTenant : undefined,
+      outlookPs?.account(),
+      outlookPs?.tenantId(),
+    );
+    if (!ok) throw new Error(t().conn.accountGone);
   };
   /**
    * The account an outbox item goes out from: the one its card showed, by its id alone (never a
@@ -438,6 +454,7 @@ export function connectorTools(store: ConnectorStore, oauth?: ConnectorOAuth, ou
       send: async (a) => {
         const m = mailArgs(a, true);
         if (a.accountId === OUTLOOK_PS_ID || (typeof a.accountId !== 'string' && outlookPs && useOutlookPs('mail', a.account))) {
+          if (a.accountId === OUTLOOK_PS_ID) verifyOutlookPsOutboxSender(a);
           if (!outlookPs?.connected()) throw new Error(t().conn.accountGone);
           await outlookPs.sendMail(m);
           return t().gw.mailSent(m.subject || '(no subject)', 'graph.microsoft.com', '');
@@ -574,6 +591,7 @@ export function connectorTools(store: ConnectorStore, oauth?: ConnectorOAuth, ou
         const e = eventArgs(a);
         const attendees = recipients(a.attendees, 'attendees', true).map(bareAddress);
         if (a.accountId === OUTLOOK_PS_ID || (typeof a.accountId !== 'string' && outlookPs && useOutlookPs('calendar', a.account))) {
+          if (a.accountId === OUTLOOK_PS_ID) verifyOutlookPsOutboxSender(a);
           if (!outlookPs?.connected()) throw new Error(t().conn.accountGone);
           await outlookPs.addEvent({ ...e, attendees });
           return t().gw.inviteSent(outlookPs.account() ?? 'Outlook');

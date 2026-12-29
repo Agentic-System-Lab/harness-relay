@@ -13846,12 +13846,29 @@ def Laws.ics_never_allows_relay_port(https, lb, ui, h):
 def Laws.ics_never_allows_writes(write_intent):
   {==}
 
-def Laws.ics_never_exposes_raw_url(is_ics):
-  match is_ics:
+def Laws.ics_edit_unchanged_keeps_secret(masked):
+  match masked:
     case True{}:
       {==}
     case False{}:
       {==}
+
+def Laws.ics_new_masked_url_rejected(unchanged):
+  match unchanged:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.ics_changed_masked_url_rejected(was_ics):
+  match was_ics:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.ics_secret_never_reused_for_caldav_discover(host_fits):
+  {==}
 
 def Laws.google_json_rejects_oversized(inst, cid, sec):
   {==}
@@ -13906,6 +13923,39 @@ def Laws.outlook_ps_send_requires_same_tenant(has_send, same_acct):
       {==}
 
 def Laws.outlook_ps_send_allowed_when_bound():
+  {==}
+
+def Laws.outlook_ps_outbox_requires_connected(pinned, same_acct, same_tenant):
+  {==}
+
+def Laws.outlook_ps_outbox_requires_pinned(conn, same_acct, same_tenant):
+  match conn:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.outlook_ps_outbox_requires_same_account(conn, pinned, same_tenant):
+  match conn pinned:
+    case False{} _:
+      {==}
+    case True{} False{}:
+      {==}
+    case True{} True{}:
+      {==}
+
+def Laws.outlook_ps_outbox_requires_same_tenant(conn, pinned, same_acct):
+  match conn pinned same_acct:
+    case False{} _ _:
+      {==}
+    case True{} False{} _:
+      {==}
+    case True{} True{} False{}:
+      {==}
+    case True{} True{} True{}:
+      {==}
+
+def Laws.outlook_ps_outbox_allowed_when_matching():
   {==}
 
 def Laws.hosted_codex_non_profile_never_promotes_available(verified):

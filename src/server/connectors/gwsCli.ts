@@ -77,10 +77,11 @@ export async function gwsStatus(gws: GwsRunner = runGws): Promise<GwsConnection>
 
 /** Read-only Drive search via local `gwscli` when no direct Google OAuth account is configured. */
 export async function gwsDriveSearch(query: string, gws: GwsRunner = runGws): Promise<unknown> {
-  const clean = query.trim().slice(0, 300);
-  const args = clean
-    ? ['drive', 'search_files', '--query', clean, '--page-size', '50']
-    : ['drive', 'list_recent_files', '--page-size', '50'];
+  const clean = query
+    .replace(/[\u0000-\u001f\u007f]/g, ' ')
+    .trim()
+    .slice(0, 300);
+  const args = clean ? ['drive', 'search_files', `--query=${clean}`, '--page-size=50'] : ['drive', 'list_recent_files', '--page-size=50'];
   const r = await gws(args, 20_000);
   if (r.code !== 0) throw new Error(t().appsGwsFailed);
   try {
@@ -92,10 +93,10 @@ export async function gwsDriveSearch(query: string, gws: GwsRunner = runGws): Pr
 
 /** Read-only Google Docs read via local `gwscli` when no direct Google OAuth account is configured. */
 export async function gwsDriveReadDocument(fileId: string, gws: GwsRunner = runGws): Promise<string> {
-  if (!/^[a-zA-Z0-9_:@.-]{1,300}$/.test(fileId) || fileId === '.' || fileId === '..') {
+  if (!/^[a-zA-Z0-9_:@.][a-zA-Z0-9_:@.-]{0,299}$/.test(fileId) || fileId === '.' || fileId === '..') {
     throw new Error(t().invalidField('id'));
   }
-  const r = await gws(['docs', 'get_document', '--document-id', fileId], 20_000);
+  const r = await gws(['docs', 'get_document', `--document-id=${fileId}`], 20_000);
   if (r.code !== 0) throw new Error(t().appsGwsFailed);
   return r.stdout;
 }
