@@ -233,10 +233,12 @@ test.describe('Cross-project links, shared ledger, Lead-to-Lead relays, and glob
           textDecorationLine: cs.textDecorationLine,
           whiteSpace: cs.whiteSpace,
           fontSize: parseFloat(cs.fontSize),
+          backgroundColor: cs.backgroundColor,
           height: br.height,
           centerDiff: Math.abs(br.top + br.height / 2 - (tr.top + tr.height / 2)),
           sidebarOverflow: sidebar.scrollWidth - sidebar.clientWidth,
           docOverflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+          crossProjectCssLoaded: [...document.styleSheets].some((s) => /crossProject/i.test(s.href ?? '')),
         };
       });
 
@@ -249,6 +251,7 @@ test.describe('Cross-project links, shared ledger, Lead-to-Lead relays, and glob
 
     const beforeClick = await measureSidebarMapBtn();
     expect(beforeClick).not.toBeNull();
+    expect(beforeClick!.crossProjectCssLoaded).toBe(false);
     expect(beforeClick!.display).toBe('flex');
     expect(beforeClick!.textDecorationLine).toBe('none');
     expect(beforeClick!.whiteSpace).toBe('nowrap');
@@ -268,6 +271,7 @@ test.describe('Cross-project links, shared ledger, Lead-to-Lead relays, and glob
 
     const beforeClickZhDark = await measureSidebarMapBtn();
     expect(beforeClickZhDark).not.toBeNull();
+    expect(beforeClickZhDark!.crossProjectCssLoaded).toBe(false);
     expect(beforeClickZhDark!.display).toBe('flex');
     expect(beforeClickZhDark!.textDecorationLine).toBe('none');
     expect(beforeClickZhDark!.whiteSpace).toBe('nowrap');
@@ -276,7 +280,8 @@ test.describe('Cross-project links, shared ledger, Lead-to-Lead relays, and glob
     expect(beforeClickZhDark!.sidebarOverflow).toBeLessThanOrEqual(0);
     expect(beforeClickZhDark!.docOverflow).toBeLessThanOrEqual(0);
 
-    // Click once to load ProjectsMapView (and lazy crossProject.css): style metrics must not jump.
+    // Click once to load ProjectsMapView (and lazy crossProject.css): style metrics must not jump,
+    // and `[aria-current='page']` activates the subtle surface highlight.
     await mapBtn.click();
     await expect(page).toHaveURL(/#\/projects\/map$/);
     await expect(mapBtn).toHaveAttribute('aria-current', 'page');
@@ -288,6 +293,7 @@ test.describe('Cross-project links, shared ledger, Lead-to-Lead relays, and glob
     expect(afterClick!.textDecorationLine).toBe(beforeClickZhDark!.textDecorationLine);
     expect(afterClick!.fontSize).toBeCloseTo(beforeClickZhDark!.fontSize, 1);
     expect(Math.abs(afterClick!.height - beforeClickZhDark!.height)).toBeLessThanOrEqual(1);
+    expect(afterClick!.backgroundColor).not.toBe('rgba(0, 0, 0, 0)');
   });
 
   test.describe('sidebar cross-project map button on touch phone in zh-TW', () => {
@@ -328,16 +334,20 @@ test.describe('Cross-project links, shared ledger, Lead-to-Lead relays, and glob
           return {
             display: cs.display,
             textDecorationLine: cs.textDecorationLine,
+            whiteSpace: cs.whiteSpace,
             fontSize: parseFloat(cs.fontSize),
             height: br.height,
             centerDiff: Math.abs(br.top + br.height / 2 - (tr.top + tr.height / 2)),
             sidebarOverflow: sidebar.scrollWidth - sidebar.clientWidth,
             docOverflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+            crossProjectCssLoaded: [...document.styleSheets].some((s) => /crossProject/i.test(s.href ?? '')),
           };
         });
         expect(metrics, `metrics at ${vp.width}px`).not.toBeNull();
+        expect(metrics!.crossProjectCssLoaded, `crossProject.css unloaded before tap at ${vp.width}px`).toBe(false);
         expect(metrics!.display, `display at ${vp.width}px`).toBe('flex');
         expect(metrics!.textDecorationLine, `text-decoration at ${vp.width}px`).toBe('none');
+        expect(metrics!.whiteSpace, `white-space at ${vp.width}px`).toBe('nowrap');
         expect(metrics!.fontSize, `font-size at ${vp.width}px`).toBeLessThanOrEqual(13);
         expect(metrics!.height, `touch height at ${vp.width}px`).toBeGreaterThanOrEqual(44);
         expect(metrics!.centerDiff, `vertical alignment at ${vp.width}px`).toBeLessThanOrEqual(1.5);

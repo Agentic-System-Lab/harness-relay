@@ -12510,11 +12510,21 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
     }
 
     // Walk the actual static import graph from `src/web/main.tsx` (excluding dynamic `import()` / `lazyPart`)
-    // to verify eager components never depend on selectors trapped in lazy-only `crossProject.css`.
+    // to verify eager components never depend on selectors trapped in lazy-only stylesheets.
     const webDir = join(process.cwd(), 'src/web');
     const eagerFiles = new Set<string>();
     const eagerCss = new Set<string>();
     const queue = [join(webDir, 'main.tsx')];
+    const stripJsComments = (code: string): string => code.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:\\])\/\/[^\n]*/g, '$1');
+    const isAllTypeNamedSpecifiers = (clause: string): boolean => {
+      const m = /^\{\s*([\s\S]*?)\s*\}$/.exec(clause.trim());
+      if (!m) return false;
+      const items = m[1]!
+        .split(',')
+        .map((s) => s.trim())
+        .filter(Boolean);
+      return items.length > 0 && items.every((item) => /^type\s+/.test(item));
+    };
     const resolveStaticImport = (fromFile: string, spec: string): string | null => {
       if (!spec.startsWith('.')) return null;
       const base = join(dirname(fromFile), spec);
@@ -12530,10 +12540,13 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
       const file = queue.shift()!;
       if (eagerFiles.has(file)) continue;
       eagerFiles.add(file);
-      const src = readFileSync(file, 'utf8');
+      const src = stripJsComments(readFileSync(file, 'utf8'));
       const specs: string[] = [];
       for (const m of src.matchAll(/^\s*import\s+['"]([^'"]+)['"]/gm)) specs.push(m[1]!);
-      for (const m of src.matchAll(/^\s*(?:import|export)\s+(?!type\s)[^;'"]*?\bfrom\s+['"]([^'"]+)['"]/gm)) specs.push(m[1]!);
+      for (const m of src.matchAll(/^\s*(?:import|export)\s+(?!type\s)([^;'"]*?)\bfrom\s+['"]([^'"]+)['"]/gm)) {
+        if (isAllTypeNamedSpecifiers(m[1]!)) continue;
+        specs.push(m[2]!);
+      }
       for (const spec of specs) {
         const resolved = resolveStaticImport(file, spec);
         if (!resolved) continue;
@@ -12560,31 +12573,67 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
     );
     expect(stripComments(crossProjectCss)).not.toMatch(/\.xp-sidebar-map-btn\b/);
 
-    const mapBtnSheet: StylesheetLoad = eagerCss.has('styles.css') ? 'eager' : 'lazy';
+    // Derive the actual stylesheet load classification for `.xp-sidebar-map-btn` from which CSS file defines it.
+    const allCssFiles = readdirSync(webDir).filter((f) => f.endsWith('.css'));
+    const definingSheets = allCssFiles.filter((f) => /\.xp-sidebar-map-btn\b/.test(stripComments(readFileSync(join(webDir, f), 'utf8'))));
+    expect(definingSheets.length, '.xp-sidebar-map-btn must be defined in at least one stylesheet').toBeGreaterThan(0);
+    const mapBtnSheet: StylesheetLoad = definingSheets.some((f) => eagerCss.has(f)) ? 'eager' : 'lazy';
     expect(cssPlacementValid('eager', mapBtnSheet)).toBe(true);
     expect(styledBeforeFirstClick('eager', mapBtnSheet)).toBe(true);
 
-    // Generalized regression guard: no class selector defined exclusively in lazy `crossProject.css`
-    // may be used in a JSX `className` of any eagerly-mounted component.
+    // Generalized regression guard: no class selector defined exclusively in lazy `crossProject.css` or `filesEdit.css`
+    // may be used in a JSX `className` (static or dynamic expression) of any eagerly-mounted component.
     const eagerClassSet = new Set<string>();
     for (const relCss of eagerCss) {
       const content = stripComments(readFileSync(join(webDir, relCss), 'utf8'));
       for (const m of content.matchAll(/\.([a-zA-Z_-][a-zA-Z0-9_-]*)/g)) eagerClassSet.add(m[1]!);
     }
-    const lazyOnlyXpClasses = new Set<string>();
-    for (const m of stripComments(crossProjectCss).matchAll(/\.([a-zA-Z_-][a-zA-Z0-9_-]*)/g)) {
-      if (!eagerClassSet.has(m[1]!)) lazyOnlyXpClasses.add(m[1]!);
-    }
-    for (const eagerFile of eagerFiles) {
-      if (!eagerFile.endsWith('.tsx')) continue;
-      const src = readFileSync(eagerFile, 'utf8');
-      for (const m of src.matchAll(/className\s*=\s*(?:"([^"]+)"|'([^']+)'|\{`([^`]+)`\})/g)) {
-        const raw = (m[1] ?? m[2] ?? m[3] ?? '').replace(/\$\{[^}]*\}/g, ' ');
-        for (const token of raw.split(/\s+/).filter(Boolean)) {
-          if (lazyOnlyXpClasses.has(token)) {
+    const extractClassTokens = (src: string): string[] => {
+      const tokens: string[] = [];
+      const pushStr = (s: string) => {
+        for (const tok of s.split(/\s+/).filter(Boolean)) tokens.push(tok);
+      };
+      for (const m of src.matchAll(/\bclassName\s*=\s*(?:"([^"]*)"|'([^']*)')/g)) {
+        pushStr(m[1] ?? m[2] ?? '');
+      }
+      // Balanced-brace scan for dynamic `className={...}` expressions (template literals, ternaries, arrays).
+      for (const m of src.matchAll(/\bclassName\s*=\s*\{/g)) {
+        let i = m.index! + m[0].length;
+        let depth = 1;
+        while (i < src.length && depth > 0) {
+          if (src[i] === '{') depth++;
+          else if (src[i] === '}') depth--;
+          i++;
+        }
+        const expr = src.slice(m.index! + m[0].length, i - 1);
+        for (const lit of expr.matchAll(/'([^']*)'|"([^"]*)"|`([^`]*)`/g)) {
+          const raw =
+            lit[1] ??
+            lit[2] ??
+            (lit[3] ?? '').replace(/\$\{([^}]*)\}/g, (_, inner: string) => {
+              for (const sub of inner.matchAll(/'([^']*)'|"([^"]*)"/g)) pushStr(sub[1] ?? sub[2] ?? '');
+              return ' ';
+            });
+          pushStr(raw);
+        }
+      }
+      return tokens;
+    };
+    for (const lazySheet of ['crossProject.css', 'filesEdit.css']) {
+      expect(eagerCss.has(lazySheet), `${lazySheet} stays lazy-only`).toBe(false);
+      const lazyCss = stripComments(readFileSync(join(webDir, lazySheet), 'utf8'));
+      const lazyOnlyClasses = new Set<string>();
+      for (const m of lazyCss.matchAll(/\.([a-zA-Z_-][a-zA-Z0-9_-]*)/g)) {
+        if (!eagerClassSet.has(m[1]!)) lazyOnlyClasses.add(m[1]!);
+      }
+      for (const eagerFile of eagerFiles) {
+        if (!eagerFile.endsWith('.tsx')) continue;
+        const src = stripJsComments(readFileSync(eagerFile, 'utf8'));
+        for (const token of extractClassTokens(src)) {
+          if (lazyOnlyClasses.has(token)) {
             expect(
               cssPlacementValid('eager', 'lazy'),
-              `Eager component ${relative(webDir, eagerFile)} uses lazy-only crossProject.css class .${token}`,
+              `Eager component ${relative(webDir, eagerFile)} uses lazy-only ${lazySheet} class .${token}`,
             ).toBe(true);
           }
         }
