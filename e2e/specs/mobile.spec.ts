@@ -3450,4 +3450,183 @@ test.describe('2-step computer Tailscale setup and Home Screen session restore',
       await phone.close();
     }
   });
+
+  test('configures Advanced: Connect my local browser (auto & loopback CDP) cleanly across desktop, tablet, and phone viewports', async ({
+    browser,
+    relay,
+    browserName,
+  }) => {
+    test.skip(browserName === 'firefox', 'no mobile emulation in Firefox');
+    const shotsDir = process.env.CAPTURE_LOCAL_BROWSER_SHOTS;
+    if (shotsDir) mkdirSync(shotsDir, { recursive: true });
+
+    const assertZeroOverflow = async (tab: Page, label: string) => {
+      const metrics = await tab.evaluate(() => {
+        const panel = document.querySelector<HTMLElement>('.browser-local-chrome');
+        const panelRect = panel?.getBoundingClientRect();
+        return {
+          docScroll: document.documentElement.scrollWidth,
+          docClient: document.documentElement.clientWidth,
+          panelScroll: panel?.scrollWidth ?? 0,
+          panelClient: panel?.clientWidth ?? 0,
+          panelRight: panelRect?.right ?? 0,
+        };
+      });
+      expect(metrics.docScroll, `${label} document horizontal overflow`).toBeLessThanOrEqual(metrics.docClient + 1);
+      expect(metrics.panelScroll, `${label} panel horizontal overflow`).toBeLessThanOrEqual(metrics.panelClient + 1);
+      expect(metrics.panelRight, `${label} panel within viewport`).toBeLessThanOrEqual(metrics.docClient + 1);
+    };
+
+    // 1. Desktop (1280×800, EN light): full workflow — default off, toggle on, switch to CDP, reject remote URL, save loopback URL, persist across reload.
+    const desktop = await browser.newContext({ viewport: { width: 1280, height: 800 }, hasTouch: false, isMobile: false });
+    try {
+      const tab = await desktop.newPage();
+      await tab.addInitScript(() => {
+        localStorage.setItem('relay:onboarded', '999');
+        localStorage.setItem('relay:lang', 'en');
+        localStorage.setItem('relay:theme', 'light');
+      });
+      await tab.goto(relay.base + '/#code=' + (await relay.newSignInCode()));
+      await expect(tab.locator('.app main.main')).toBeVisible();
+      await tab.goto(relay.base + '/#/settings/tools');
+
+      const browserRow = tab.getByRole('listitem', { name: 'Browser', exact: true });
+      await expect(browserRow).toBeVisible();
+      await browserRow.locator('summary').first().click();
+
+      const adv = browserRow.locator('.browser-local-chrome');
+      await expect(adv).toBeVisible();
+      await expect(adv).not.toHaveAttribute('open', '');
+      await adv.locator('> summary').click();
+      await expect(adv).toHaveAttribute('open', '');
+      await expect(adv.locator('.local-chrome-warn')).toContainText('Security notice');
+      await expect(adv).toContainText('chrome://inspect/#remote-debugging');
+      await expect(adv).toContainText('Safari');
+      await expect(adv).toContainText('Firefox');
+
+      const optIn = adv.locator('.local-chrome-toggle input[type="checkbox"]');
+      await expect(optIn).not.toBeChecked();
+      await optIn.click();
+      await expect(optIn).toBeChecked();
+      await expect(adv.locator('> summary')).toContainText('On');
+      await assertZeroOverflow(tab, 'desktop-1280-en-light-auto');
+      if (shotsDir) {
+        await adv.scrollIntoViewIfNeeded();
+        await tab.screenshot({ path: join(shotsDir, 'desktop-1280-en-light-auto.png') });
+      }
+
+      // Switch to CDP mode (Edge, Brave, Arc, Vivaldi, Chromium).
+      const cdpRadio = adv.locator('input[type="radio"][value="cdp"]');
+      await cdpRadio.click();
+      await expect(cdpRadio).toBeChecked();
+      const cdpInput = adv.locator('.local-chrome-cdp-row input[type="url"]');
+      await expect(cdpInput).toHaveValue('http://127.0.0.1:9222');
+      await expect(adv).toContainText('--remote-debugging-port=9222');
+
+      // Reject remote non-loopback address inline without mutating persisted URL.
+      await cdpInput.fill('http://192.168.1.9:9222');
+      await adv.locator('.local-chrome-cdp-row button').click();
+      await expect(adv.getByRole('alert')).toBeVisible();
+
+      // Save a valid loopback address and verify persistence across reload.
+      await cdpInput.fill('http://localhost:9333');
+      await adv.locator('.local-chrome-cdp-row button').click();
+      await expect(adv.getByRole('alert')).toHaveCount(0);
+      await expect(adv.locator('.local-chrome-cdp-row button')).toContainText('Saved');
+      await assertZeroOverflow(tab, 'desktop-1280-en-light-cdp');
+      if (shotsDir) {
+        await adv.scrollIntoViewIfNeeded();
+        await tab.screenshot({ path: join(shotsDir, 'desktop-1280-en-light-cdp.png') });
+      }
+
+      await tab.reload();
+      const browserRowAfter = tab.getByRole('listitem', { name: 'Browser', exact: true });
+      await browserRowAfter.locator('summary').first().click();
+      const advAfter = browserRowAfter.locator('.browser-local-chrome');
+      await expect(advAfter).toHaveAttribute('open', '');
+      await expect(advAfter.locator('.local-chrome-toggle input[type="checkbox"]')).toBeChecked();
+      await expect(advAfter.locator('input[type="radio"][value="cdp"]')).toBeChecked();
+      await expect(advAfter.locator('.local-chrome-cdp-row input[type="url"]')).toHaveValue('http://localhost:9333');
+    } finally {
+      await desktop.close();
+    }
+
+    // 2. Responsive matrix: Desktop zh-TW dark (1280), Tablet touch (768), Phone touch (390), Narrow phone touch (320).
+    const cases: {
+      name: string;
+      viewport: { width: number; height: number };
+      hasTouch: boolean;
+      isMobile: boolean;
+      lang: 'en' | 'zh-TW';
+      theme: 'light' | 'dark';
+    }[] = [
+      {
+        name: 'desktop-1280-zh-dark',
+        viewport: { width: 1280, height: 800 },
+        hasTouch: false,
+        isMobile: false,
+        lang: 'zh-TW',
+        theme: 'dark',
+      },
+      {
+        name: 'tablet-768-zh-light',
+        viewport: { width: 768, height: 1024 },
+        hasTouch: true,
+        isMobile: false,
+        lang: 'zh-TW',
+        theme: 'light',
+      },
+      { name: 'phone-390-zh-light', viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, lang: 'zh-TW', theme: 'light' },
+      { name: 'phone-390-en-dark', viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, lang: 'en', theme: 'dark' },
+      { name: 'narrow-320-zh-light', viewport: { width: 320, height: 640 }, hasTouch: true, isMobile: true, lang: 'zh-TW', theme: 'light' },
+    ];
+
+    for (const c of cases) {
+      const ctx = await browser.newContext({ viewport: c.viewport, hasTouch: c.hasTouch, isMobile: c.isMobile });
+      try {
+        const tab = await ctx.newPage();
+        await tab.addInitScript(
+          ({ lang, theme }) => {
+            localStorage.setItem('relay:onboarded', '999');
+            localStorage.setItem('relay:lang', lang);
+            localStorage.setItem('relay:theme', theme);
+          },
+          { lang: c.lang, theme: c.theme },
+        );
+        await tab.goto(relay.base + '/#code=' + (await relay.newSignInCode()));
+        await expect(tab.locator('.app main.main')).toBeVisible();
+        await tab.goto(relay.base + '/#/settings/tools');
+
+        const rowLabel = c.lang === 'zh-TW' ? '瀏覽器' : 'Browser';
+        const row = tab.getByRole('listitem', { name: rowLabel, exact: true });
+        await expect(row).toBeVisible();
+        await row.locator('summary').first().click();
+        const adv = row.locator('.browser-local-chrome');
+        await expect(adv).toHaveAttribute('open', '');
+        await assertZeroOverflow(tab, c.name);
+
+        if (c.hasTouch) {
+          for (const sel of [
+            '> summary',
+            '.local-chrome-toggle',
+            '.local-chrome-mode-opt',
+            '.local-chrome-cdp-row input',
+            '.local-chrome-cdp-row button',
+            '.local-chrome-addr-row button',
+          ]) {
+            const loc = adv.locator(sel).first();
+            await expect(loc, `${c.name} ${sel}`).toBeVisible();
+            const box = (await loc.boundingBox())!;
+            expect(box.height, `${c.name} ${sel} touch height`).toBeGreaterThanOrEqual(44);
+          }
+        }
+        if (shotsDir) {
+          await adv.scrollIntoViewIfNeeded();
+          await tab.screenshot({ path: join(shotsDir, `${c.name}.png`) });
+        }
+      } finally {
+        await ctx.close();
+      }
+    }
+  });
 });

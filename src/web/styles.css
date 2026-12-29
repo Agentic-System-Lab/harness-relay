@@ -19644,3 +19644,162 @@ mark.side-follow-up-mark:focus-visible {
     min-width: 44px;
   }
 }
+
+@media (pointer: coarse), (any-pointer: coarse) {
+  .browser-local-chrome {
+    --app-button-height: 44px;
+  }
+
+  .browser-local-chrome > summary {
+    min-height: 44px;
+    padding: 11px 0;
+    line-height: 22px;
+    box-sizing: border-box;
+  }
+
+  .local-chrome-toggle,
+  .local-chrome-mode-opt,
+  .common-apps .local-chrome-addr-row button,
+  .local-chrome-cdp-row input,
+  .common-apps .local-chrome-cdp-row button {
+    min-height: 44px;
+  }
+}
+
+/* Settings → Tools → Browser → Advanced: Connect my local browser */
+.local-chrome-warn {
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: 8px;
+  border: 1px solid color-mix(in srgb, var(--warn) 40%, var(--border));
+  background: color-mix(in srgb, var(--warn) 10%, transparent);
+  color: var(--ink);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.local-chrome-toggle {
+  align-items: flex-start;
+  line-height: 1.45;
+  min-width: 0;
+}
+
+.local-chrome-toggle input {
+  margin-top: 3px;
+}
+
+.local-chrome-checks {
+  margin: 0;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  overflow-wrap: anywhere;
+}
+
+.local-chrome-modes {
+  border: 0;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.local-chrome-modes legend {
+  padding: 0;
+  margin-bottom: 6px;
+}
+
+.local-chrome-mode-opt {
+  align-items: flex-start;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  cursor: pointer;
+  min-width: 0;
+}
+
+.local-chrome-mode-opt.is-selected {
+  border-color: color-mix(in srgb, var(--accent) 55%, var(--border));
+  background: color-mix(in srgb, var(--accent) 7%, var(--surface));
+}
+
+.local-chrome-mode-opt input {
+  margin-top: 3px;
+  flex: none;
+}
+
+.local-chrome-mode-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.local-chrome-mode-title {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--ink);
+  line-height: 1.35;
+}
+
+.local-chrome-setup {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.local-chrome-setup p,
+.local-chrome-note {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.local-chrome-cdp-row {
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.local-chrome-cdp-row input {
+  flex: 1 1 200px;
+  min-width: 0;
+}
+
+.local-chrome-steps {
+  margin: 0;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.local-chrome-steps li {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.local-chrome-addr-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 4px;
+  min-width: 0;
+}
+
+.local-chrome-addr {
+  font-family: var(--mono);
+  font-size: 12px;
+  padding: 2px 6px;
+  border-radius: 6px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  overflow-wrap: anywhere;
+  max-width: 100%;
+}

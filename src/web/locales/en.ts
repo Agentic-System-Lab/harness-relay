@@ -4834,7 +4834,8 @@ export const en: Messages = {
         'Apply vetted offline skills, official HTTPS MCP servers, and built-in apps by workflow scenario—on-demand by default and never auto-upgraded.',
       mail: 'Connect Gmail, Outlook or another mailbox.',
       calendar: 'Connect Apple Calendar (iCloud), Google Calendar, Outlook or another CalDAV calendar.',
-      browser: 'Open pages, read them and take screenshots in a chat.',
+      browser:
+        'Open pages, scroll, fill forms, press keys and take screenshots in an isolated browser (with optional local Chromium browser mode).',
       computer:
         'A Linux desktop (Cua) the members and you share: screenshots, clicks, typing and commands, and you can take control at any time.',
       drive: 'Find files and read Google Docs. Preview and confirm document changes in Relay.',
@@ -4864,6 +4865,41 @@ export const en: Messages = {
         `The full path of a Chromium, Chrome or Edge executable. Left empty, ${env ? `RELAY_BROWSER's (${env}), else ` : ''}the first found on this computer: Chrome, Chromium or Edge, then Playwright's Chromium. Chats that start after a change use it.`,
       browserUsing: (path) => `In use: ${path}`,
       browserNone: 'No browser found: the browser tools cannot start until you set one, or install Chrome, Chromium or Edge.',
+      localChrome: {
+        title: 'Advanced: Connect my local browser',
+        enabledBadge: 'On',
+        intro:
+          "Keep Harness Relay's isolated browser as the safe default for public pages and automations. Turn this on to also attach your running local Chromium browser (Chrome, Edge, Brave, Arc, Vivaldi, or Chromium) via Chrome DevTools MCP when an interactive chat needs your signed-in tabs, multi-tab OAuth popups, downloads, or DevTools.",
+        warning:
+          'Security notice: Connecting your personal browser lets members read and act inside your signed-in accounts on open tabs. Desktop only — never attached to scheduled or unattended automations. Chrome 144+ prompts Allow on each connection; CDP mode accepts loopback addresses on this computer only.',
+        toggleLabel: 'Connect my running local browser (opt-in)',
+        checkDesktopOk: 'Local desktop session detected',
+        checkDesktopMissing: 'Not available on headless, SSH, or container servers (requires a local desktop GUI)',
+        checkNpxOk: 'npx is available on PATH',
+        checkNpxMissing: 'npx was not found on PATH (install Node.js to run Chrome DevTools MCP)',
+        checkChromeOk: 'Local Chromium browser detected',
+        checkChromeMissing: 'No local Chrome, Chromium, or Edge executable detected on this computer',
+        modeLegend: 'Connection mode',
+        modeAutoTitle: 'Google Chrome 144+ (recommended)',
+        modeAutoHint: 'Auto-connect with a per-session Allow dialog in Chrome.',
+        modeCdpTitle: 'Other Chromium browsers (Edge, Brave, Arc, Vivaldi, Chromium)',
+        modeCdpHint: 'Connect through a local debug port on this computer (--remote-debugging-port).',
+        setupAutoTitle: 'How to enable in Google Chrome (144+):',
+        step1: 'Open this address in Chrome and turn on Remote debugging:',
+        step2: 'Keep Chrome running. When a member connects during an interactive chat, click Allow in Chrome’s prompt.',
+        setupCdpTitle: 'How to connect Edge, Brave, Arc, Vivaldi, Chromium, or a custom Chrome profile:',
+        cdpUrlLabel: 'Local debug address (loopback only)',
+        cdpUrlHint: 'Only http://127.0.0.1:<port>, http://localhost:<port>, or http://[::1]:<port> (never a Harness Relay port).',
+        cdpSave: 'Save',
+        cdpSaved: 'Saved',
+        cdpStep1:
+          'Start your Chromium browser with remote debugging enabled (Chromium 136+ also requires a separate --user-data-dir folder):',
+        cdpStep2: 'Keep that browser open and save its local address above. Never expose a remote debugging port outside this computer.',
+        unsupportedBrowsersNote:
+          'Not supported for live attachment: Safari (no Chrome DevTools Protocol) and Firefox (uses WebDriver BiDi). Use the built-in isolated browser for those workflows.',
+        cliNote:
+          'Works directly with Claude Code, Codex, Antigravity, and Cursor; sandboxed CLIs (Grok, Muse Code, open agents, custom ACP) require Full Access; Copilot ACP does not support stdio MCP.',
+      },
       unavailable: {
         'not-started': 'Not available now: the server could not start them (its log says why).',
         'no-node':
@@ -6919,7 +6955,7 @@ export const en: Messages = {
         heptabase: 'knowledge base, whiteboards, notes, cards',
         obsidian: 'notes, Markdown, vault',
         github: 'gh, pull requests, PR, repository, share, sign in',
-        browser: 'web pages, websites, screenshots, Chrome, Chromium, web',
+        browser: 'web pages, websites, screenshots, Chrome, Chromium, Edge, Brave, Arc, Vivaldi, CDP, web',
         computer: 'Linux desktop, virtual machine, VM, container, Docker, take control, remote desktop',
         oauth: 'OAuth, sign-in settings, client ID, client secret, app registration, Google, Microsoft, tenant',
         notifications: 'notifications, sound, push, alerts, chime',
@@ -7861,7 +7897,7 @@ export const en: Messages = {
       },
       {
         title: 'Apps & scenario kits',
-        body: 'Built-in Browser is on by default; quick-connect Gmail, Calendar, Drive & Outlook without OAuth setup, or apply on-demand workflow kits for built-in and custom ACP members.',
+        body: 'Built-in Browser is on by default (scroll, keys, Shadow DOM, optional local Chromium); quick-connect Gmail/Calendar/Drive/Outlook without OAuth setup or apply kits for custom ACP.',
         action: 'Open Tools',
       },
       {

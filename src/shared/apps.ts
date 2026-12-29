@@ -180,3 +180,137 @@ export function resolveRelayGroupProviders(
   if (isDefaultEnabledRelayGroup(group)) return [...allProviders];
   return [];
 }
+
+/** Built-in MCP server name for opt-in local Chromium browser connection (`chrome-devtools-mcp`). */
+export const LOCAL_CHROME_MCP_NAME = 'local_chrome';
+
+/** Default loopback CDP endpoint for Edge, Brave, Arc, Vivaldi, Chromium, or custom Chrome profiles. */
+export const DEFAULT_LOCAL_CDP_URL = 'http://127.0.0.1:9222';
+
+/** Fixed base arguments for `chrome-devtools-mcp` in auto-connect mode with telemetry disabled. */
+export const LOCAL_CHROME_MCP_ARGS = [
+  '-y',
+  'chrome-devtools-mcp@latest',
+  '--autoConnect',
+  '--no-usage-statistics',
+  '--no-performance-crux',
+] as const;
+
+/** Builds the fixed `chrome-devtools-mcp` arguments for either `auto` (Chrome 144+) or loopback `cdp` mode. */
+export function localChromeMcpArgs(mode: 'auto' | 'cdp', cdpUrl?: string): string[] {
+  if (mode === 'cdp' && cdpUrl) {
+    return ['-y', 'chrome-devtools-mcp@latest', '--browserUrl', cdpUrl, '--no-usage-statistics', '--no-performance-crux'];
+  }
+  return [...LOCAL_CHROME_MCP_ARGS];
+}
+
+export interface LocalCdpUrlCheckInput {
+  isHttp: boolean;
+  isLoopbackHost: boolean;
+  hasValidPort: boolean;
+  isRelayPort: boolean;
+  hasCredentialsOrExtra: boolean;
+}
+
+/**
+ * Pure policy for whether a custom `--browserUrl` CDP endpoint is safe to connect to.
+ * Mirrors `local_chrome_cdp_url_allowed` in `bend/security.bend`:
+ * strictly `http://` on a loopback host (`127.0.0.1`, `localhost`, `[::1]`) with an explicit port
+ * outside Harness Relay's own ports, and with no embedded credentials, path, query, or fragment.
+ */
+export function localChromeCdpUrlAllowed(o: LocalCdpUrlCheckInput): boolean {
+  return o.isHttp && o.isLoopbackHost && o.hasValidPort && !o.isRelayPort && !o.hasCredentialsOrExtra;
+}
+
+/**
+ * Parses and validates a loopback CDP endpoint URL (e.g. `http://127.0.0.1:9222`), returning its
+ * canonical origin (`http://host:port`) when allowed, or `{ error }` explaining why not.
+ */
+export function parseLocalCdpUrl(
+  raw: string,
+  relayPorts: readonly number[] = [],
+): { url: string; port: number } | { error: 'invalid' | 'relay-port' } {
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.length > 256 || /\s/.test(trimmed)) return { error: 'invalid' };
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    return { error: 'invalid' };
+  }
+  const host = parsed.hostname.replace(/^\[|\]$/g, '').toLowerCase();
+  const isLoopbackHost = host === '127.0.0.1' || host === 'localhost' || host === '::1';
+  const isHttp = parsed.protocol === 'http:';
+  const port = parsed.port ? Number(parsed.port) : 0;
+  const hasValidPort = Number.isInteger(port) && port >= 1 && port <= 65535;
+  const isRelayPort = hasValidPort && relayPorts.includes(port);
+  const hasCredentialsOrExtra =
+    Boolean(parsed.username) ||
+    Boolean(parsed.password) ||
+    (parsed.pathname !== '' && parsed.pathname !== '/') ||
+    Boolean(parsed.search) ||
+    Boolean(parsed.hash);
+  if (
+    !localChromeCdpUrlAllowed({
+      isHttp,
+      isLoopbackHost,
+      hasValidPort,
+      isRelayPort,
+      hasCredentialsOrExtra,
+    })
+  ) {
+    return { error: isHttp && isLoopbackHost && hasValidPort && isRelayPort && !hasCredentialsOrExtra ? 'relay-port' : 'invalid' };
+  }
+  return { url: parsed.origin, port };
+}
+
+/** Whether an agent CLI can run a stdio MCP server such as `local_chrome` (Copilot ACP takes HTTP/SSE only). */
+export function cliSupportsLocalChromeMcp(provider: Provider): boolean {
+  return provider !== 'copilot';
+}
+
+export interface LocalChromeTurnInput {
+  /** User explicitly enabled Advanced: Connect my local browser (default false). */
+  enabled: boolean;
+  /** This agent has access to the built-in Browser tool group on this turn. */
+  hasBrowserAccess: boolean;
+  /** Unattended / scheduled run: never allowed to attach to the user's personal browser. */
+  unattended: boolean;
+  /** Server runs in a local desktop GUI session (not headless, SSH, or container). */
+  desktopAvailable: boolean;
+  /** `npx` executable was found on PATH. */
+  npxAvailable: boolean;
+  /** Agent CLI accepts stdio MCP servers. */
+  cliSupportsStdioMcp: boolean;
+  /** Agent CLI runs stdio MCP servers inside its OS sandbox below full access. */
+  sandboxedMcp: boolean;
+  /** Turn runs with full access permission. */
+  isFullAccess: boolean;
+  /** Connection mode configuration is valid (`auto`, or `cdp` with a validated loopback non-Relay URL). */
+  modeConfigOk: boolean;
+}
+
+/**
+ * Single source of truth for whether a turn may attach the opt-in `local_chrome` MCP server.
+ * Mirrors `local_chrome_turn_allowed` in `bend/security.bend`:
+ * - Strictly opt-in (`enabled` must be true).
+ * - Requires Browser access on the turn, a local desktop GUI session, `npx`, a CLI that supports stdio MCP,
+ *   and valid connection mode config (`auto` or a validated loopback non-Relay `cdp` URL).
+ * - Strictly forbidden on unattended/scheduled runs.
+ * - Forbidden below full access for CLIs whose OS sandbox traps stdio MCP servers.
+ */
+export function localChromeTurnAllowed(o: LocalChromeTurnInput): boolean {
+  if (
+    !o.enabled ||
+    !o.hasBrowserAccess ||
+    o.unattended ||
+    !o.desktopAvailable ||
+    !o.npxAvailable ||
+    !o.cliSupportsStdioMcp ||
+    !o.modeConfigOk
+  ) {
+    return false;
+  }
+  if (o.sandboxedMcp && !o.isFullAccess) return false;
+  return true;
+}

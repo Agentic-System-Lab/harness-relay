@@ -39,6 +39,7 @@ import { findBrowser } from './browser/find';
 import { BrowserService } from './browser/session';
 import { browserTools } from './browser/tools';
 import { handoverWindowAt, macGuiSession } from './browser/handover';
+import { BREW_DIRS, findOnPath } from './executable';
 import { messagingTools } from './connectors/messaging';
 import { TeamsGraph } from './connectors/teams';
 import { OutlookGraph } from './connectors/outlookPs';
@@ -407,6 +408,21 @@ settings.tools.browserStatus = () => {
   const using = findBrowser({ configured: settings.tools.browserPath() ?? CONFIG.browser });
   return { ...(CONFIG.browser ? { env: CONFIG.browser } : {}), ...(using ? { using } : {}) };
 };
+settings.tools.localChromeProbe = () => {
+  const desktopAvailable = Boolean(
+    CONFIG.headlessWindows
+      ? true
+      : handoverWindowAt({ desktop: Boolean(parent), platform: process.platform, env: process.env, macGui: macGuiSession }),
+  );
+  const npxAvailable = Boolean(findOnPath('npx', process.env, process.platform, BREW_DIRS));
+  const chromeAvailable = Boolean(findBrowser({ configured: settings.tools.browserPath() ?? CONFIG.browser }));
+  return { desktopAvailable, npxAvailable, chromeAvailable };
+};
+settings.tools.localChromeRelayPorts = () => [
+  ...relayPorts(),
+  ...(gateway.httpPort() ? [gateway.httpPort()!] : []),
+  ...(costProxy?.listeningPort() ? [costProxy.listeningPort()!] : []),
+];
 // Available while it listens (over HTTP no Node.js is needed); without a Node.js, the CLIs that start its
 // program (Claude Code; Cline, OpenHands and Pi in full access) get none, which the reason says.
 settings.tools.gatewayStatus = () => {

@@ -1745,6 +1745,8 @@ const zhTW = {
       off: '這個自動任務已經關閉',
     })[why],
   browserNotFound: (path: string) => `「${path}」不是檔案：請填瀏覽器執行檔的完整路徑`,
+  localCdpUrlInvalid:
+    '本機除錯位址只接受這台電腦的 http://127.0.0.1:<連接埠>、http://localhost:<連接埠> 或 http://[::1]:<連接埠>（不能是 Harness Relay 自己的連接埠）',
   hookGoalReached: '這個自動任務追蹤的目標已經達成；重新開啟它之後才能再呼叫',
   hookBodyTooLarge: (kb: number) => `webhook 的內容最多 ${kb} KB`,
   outboxInterrupted: 'Harness Relay 在送出時停止了，不確定有沒有送出；沒有再送一次。',
@@ -1795,6 +1797,11 @@ const zhTW = {
     mailSent: (id: string, host: string, answer: string) => `${host} 已收下 ${id}${answer ? `（${answer}）` : ''}`,
     inviteSent: (calendar: string) => `已加到「${calendar}」，邀請由行事曆寄出`,
     click: (what: string) => `在開啟的網頁上點擊${what}`,
+    select: (field: string, option: string) => `在${field}選擇「${option}」`,
+    pressKey: (key: string) => `在開啟的網頁上按下 ${key}`,
+    scroll: (dir: string): string =>
+      dir === 'top' ? '捲動到網頁頂端' : dir === 'bottom' ? '捲動到網頁底端' : dir === 'up' ? '向上捲動網頁' : '向下捲動網頁',
+    back: '回到上一頁',
     handOver: (reason: string) => `把瀏覽器交給你：${reason}`,
     refLink: (label: string, href: string) => `連結「${label}」（${href}）`,
     refButton: (label: string) => `按鈕「${label}」`,
@@ -4016,6 +4023,8 @@ const en: ServerMessages = {
       off: 'This automation is turned off',
     })[why],
   browserNotFound: (path) => `There is no file at "${path}": give the browser's executable, as a full path`,
+  localCdpUrlInvalid:
+    'The local debug address must be on this computer (http://127.0.0.1:<port>, http://localhost:<port>, or http://[::1]:<port>) and cannot use a Harness Relay port',
   hookGoalReached: 'The goal this automation tracks is reached; turn it on again before calling it',
   hookBodyTooLarge: (kb) => `A webhook's body can be at most ${kb} KB`,
   outboxInterrupted: 'Harness Relay stopped while sending it, so whether it went out is not known; it was not sent again.',
@@ -4065,6 +4074,11 @@ const en: ServerMessages = {
     mailSent: (id, host, answer) => `${id} accepted by ${host}${answer ? ` (${answer})` : ''}`,
     inviteSent: (calendar) => `Added to ${calendar}; the calendar sends the invitations`,
     click: (what) => `Click ${what} on the open page`,
+    select: (field, option) => `Choose "${option}" in ${field}`,
+    pressKey: (key) => `Press ${key} on the open page`,
+    scroll: (dir) =>
+      dir === 'top' ? 'Scroll to the top of the page' : dir === 'bottom' ? 'Scroll to the bottom of the page' : `Scroll the page ${dir}`,
+    back: 'Go back to the previous page',
     handOver: (reason) => `Hand the browser to you: ${reason}`,
     refLink: (label, href) => `link "${label}" (${href})`,
     refButton: (label) => `button "${label}"`,

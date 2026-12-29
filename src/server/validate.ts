@@ -3,6 +3,7 @@ import { homedir } from 'node:os';
 import { isAbsolute, parse, relative, resolve, sep } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { allToolProviders, validateCustomAcpInput } from '../shared/customAcp';
+import { parseLocalCdpUrl } from '../shared/apps';
 import { recommendedToolById } from '../shared/recommendedTools';
 import { reservedMcpName } from './gateway';
 import { isLoopbackEmbeddingUrl } from './memoryEmbeddings';
@@ -1115,6 +1116,24 @@ export function validateToolLibraryUpdate(input: unknown, customProviders: reado
       }
       if (!file) bad(t().browserNotFound(full));
       out.browser = full;
+    }
+  }
+  if (b.localChrome !== undefined) {
+    if (typeof b.localChrome !== 'boolean') bad(t().invalidField('localChrome'));
+    out.localChrome = b.localChrome;
+  }
+  if (b.localChromeMode !== undefined) {
+    if (b.localChromeMode !== 'auto' && b.localChromeMode !== 'cdp') bad(t().invalidField('localChromeMode'));
+    out.localChromeMode = b.localChromeMode;
+  }
+  if (b.localChromeCdpUrl !== undefined) {
+    if (typeof b.localChromeCdpUrl !== 'string') bad(t().invalidField('localChromeCdpUrl'));
+    const raw = b.localChromeCdpUrl.trim();
+    if (!raw) out.localChromeCdpUrl = '';
+    else {
+      const checked = parseLocalCdpUrl(raw);
+      if ('error' in checked) bad(t().localCdpUrlInvalid);
+      out.localChromeCdpUrl = checked.url;
     }
   }
   return out;

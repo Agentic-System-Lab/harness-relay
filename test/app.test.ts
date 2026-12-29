@@ -4070,7 +4070,39 @@ describe('tool library', () => {
       browser: { path?: string };
     };
     expect(chosen.browser.path).toBe(process.execPath);
-    expect(((await (await app.request('/api/tools', json('PUT', { browser: '' }))).json()) as { browser: object }).browser).toEqual({});
+    expect(((await (await app.request('/api/tools', json('PUT', { browser: '' }))).json()) as { browser: object }).browser).toEqual({
+      localChrome: { enabled: false, mode: 'auto', desktopAvailable: false, npxAvailable: false, chromeAvailable: false },
+    });
+    expect((await app.request('/api/tools', json('PUT', { localChrome: 'yes' }))).status).toBe(400);
+    expect((await app.request('/api/tools', json('PUT', { localChromeMode: 'safari' }))).status).toBe(400);
+    for (const badUrl of [
+      'https://127.0.0.1:9222',
+      'http://192.168.0.10:9222',
+      'http://user:pass@127.0.0.1:9222',
+      'http://127.0.0.1:9222/json/version',
+      'http://127.0.0.1',
+    ]) {
+      expect((await app.request('/api/tools', json('PUT', { localChromeCdpUrl: badUrl }))).status, badUrl).toBe(400);
+    }
+    const lcOn = (await (
+      await app.request(
+        '/api/tools',
+        json('PUT', { localChrome: true, localChromeMode: 'cdp', localChromeCdpUrl: 'http://127.0.0.1:9222/' }),
+      )
+    ).json()) as {
+      browser: { localChrome?: { enabled: boolean; mode: string; cdpUrl?: string } };
+    };
+    expect(lcOn.browser.localChrome?.enabled).toBe(true);
+    expect(lcOn.browser.localChrome?.mode).toBe('cdp');
+    expect(lcOn.browser.localChrome?.cdpUrl).toBe('http://127.0.0.1:9222');
+    const lcOff = (await (
+      await app.request('/api/tools', json('PUT', { localChrome: false, localChromeMode: 'auto', localChromeCdpUrl: '' }))
+    ).json()) as {
+      browser: { localChrome?: { enabled: boolean; mode: string; cdpUrl?: string } };
+    };
+    expect(lcOff.browser.localChrome?.enabled).toBe(false);
+    expect(lcOff.browser.localChrome?.mode).toBe('auto');
+    expect(lcOff.browser.localChrome?.cdpUrl).toBeUndefined();
     const relay = (await (await app.request('/api/tools', json('PUT', { relayTools: { browser: ['codex', 'claude'] } }))).json()) as {
       relayTools: unknown;
       gateway: unknown;

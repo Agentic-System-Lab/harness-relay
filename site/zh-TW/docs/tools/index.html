@@ -293,6 +293,7 @@
                           <summary>瀏覽器</summary>
                           <ol>
                             <li><a href="#browser-mail-calendar" aria-label="瀏覽器概覽">概覽</a></li>
+                            <li><a href="#local-chrome">進階：連接我的本機瀏覽器</a></li>
                             <li><a href="#browser-hand-over">接手瀏覽器</a></li>
                           </ol>
                         </details>
@@ -558,7 +559,7 @@
         <section id="browser-mail-calendar" aria-labelledby="browser-mail-calendar-title">
           <h2 id="browser-mail-calendar-title">瀏覽器</h2>
           <p>若找不到支援的瀏覽器，請在這一列按<b>安裝瀏覽器</b>。macOS 和 Windows 使用 Google Chrome，一般 Linux 桌面透過系統套件管理員安裝 Chromium；在 WSL2 或無 Snap／無管理員權限的 Linux（且已具備 Chromium 共享函式庫，Relay 的 WSL2 發行版會自動預裝）上，Relay 會直接下載驗證過的 Chromium 到自己的資料夾。若系統需要管理員授權，請在執行 Relay 的電腦上核准。完成後 Relay 會自動檢查。也可以在欄位指定已安裝的瀏覽器。</p>
-          <p id="browser"><b>瀏覽器</b>：預設即開放給所有成員使用（隨時可在<b>可使用此工具的成員</b>調整或停用）；每個對話一個 Harness Relay 自己的瀏覽器，沒有登入任何東西，刪除對話時一起刪除。成員可以打開網頁、閱讀、點擊與輸入，也能截圖，截圖會顯示在回覆裡。它絕不是你自己的瀏覽器，也不用你的登入；下載與上傳檔案一律不行。</p>
+          <p id="browser"><b>瀏覽器</b>：預設即開放給所有成員使用（隨時可在<b>可使用此工具的成員</b>調整或停用）；每個對話一個 Harness Relay 自己的隔離瀏覽器，沒有登入任何東西，刪除對話時一起刪除。成員可以打開網頁、捲動長頁面或懶載入內容、點擊連結／ARIA 元件／Shadow DOM／同源 iframe、在一般欄位與富文本編輯器輸入文字、選取下拉選單、送出導覽按鍵、回到上一頁，也能截圖顯示在回覆裡。它絕不是你自己的瀏覽器，也不用你的登入；下載與上傳檔案一律不行。</p>
           <p>在完全存取以下，瀏覽器要打開這個對話還沒開過的網站之前，也會先問你，就像這個畫面：</p>
           <figure class="doc-figure">
             <img
@@ -572,6 +573,14 @@
               瀏覽器打開新網站前會先問你。取自使用情境<a href="../../use-cases/#launch-copy">讀完競品，再寫上市文案</a>的一個畫面。
             </figcaption>
           </figure>
+          <h3 id="local-chrome">進階：連接我的本機瀏覽器</h3>
+          <p>日常閱讀公開網頁與自動任務仍預設使用隔離內建瀏覽器。若本機桌面互動對話確實需要沿用你已登入的分頁、多視窗 OAuth 彈窗、檔案下載上傳或 DevTools 除錯，可到 <b>瀏覽器 → 進階：連接我的本機瀏覽器</b> 手動開啟，並選擇兩種 Chromium 連線方式之一：</p>
+          <ul>
+            <li><b>Google Chrome 144+（推薦，自動連線）：</b>在 Chrome 開啟 <code>chrome://inspect/#remote-debugging</code> 啟用<b>遠端偵錯</b>，保持 Chrome 開啟，成員連線時於 Chrome 視窗按<b>允許</b>即可。</li>
+            <li><b>其他 Chromium 瀏覽器（Edge、Brave、Arc、Vivaldi、Chromium 或自訂 Chrome 設定檔）：</b>以 <code>--remote-debugging-port=9222</code> 啟動瀏覽器（Chromium 136 以上須同時指定獨立的 <code>--user-data-dir</code> 資料夾），再儲存本機迴路位址（例如 <code>http://127.0.0.1:9222</code>、<code>http://localhost:9222</code> 或 <code>http://[::1]:9222</code>，不允許遠端主機或 Harness Relay 自己的連接埠）。</li>
+          </ul>
+          <p>Safari（未提供 Chrome DevTools Protocol）與 Firefox（改採 WebDriver BiDi）不支援直接連接；這類情境請使用內建隔離瀏覽器。</p>
+          <p><b>安全提醒：</b>開啟後，成員將可讀取並操作你本機瀏覽器已開啟分頁中的登入帳號。此選項預設關閉、僅限本機桌面環境（需具備 <code>npx</code> 與桌面介面），絕不會套用於排程或無人值守的自動任務；Copilot ACP 不支援，沙箱型成員（Grok、Muse Code、開源成員與自訂 ACP）須為「完全存取」。</p>
           <h3 id="browser-hand-over">接手瀏覽器</h3>
           <p>網頁需要你本人時（登入、兩步驟驗證碼、CAPTCHA、同意授權的畫面），成員會把它交給你，而不是向你要密碼：回覆中的卡片會說明原因與是哪個網頁。選<b>在視窗中開啟</b>，會在執行
               Relay 的電腦上以視窗開啟同一個瀏覽器（那台電腦能顯示視窗時才提供，卡片會寫出視窗開在哪裡）；選<b>在這裡顯示</b>，網頁會顯示在對話中，用手機也可以，你的點擊、點按、捲動和打字都會傳回給它。可以把文字貼進網頁，但不能從網頁複製出來。完成後按<b>完成，交回給成員</b>（或關閉視窗），也可以附上給成員的話；成員只會知道這些，絕不會知道你打了什麼。你有 15 分鐘可以開始，開始後 30 分鐘內要交回。</p>

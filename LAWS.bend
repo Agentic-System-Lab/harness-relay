@@ -10686,3 +10686,152 @@ law default_open_at_login_noop_outcome_preserves_decision:
   for enable_ok: Bool
   {Inst.desktop_default_open_at_login_outcome(Inst.OpenAtLoginDec{False{}, persist}, enable_ok) == Inst.OpenAtLoginDec{False{}, persist} : Inst.OpenAtLoginDecision}
 
+# --- Opt-in local Chromium browser MCP & browser_back security laws (`src/shared/apps.ts`, `src/server/browser/session.ts`) ---
+
+law local_chrome_cdp_requires_http:
+  for l: Bool
+  for p: Bool
+  for r: Bool
+  for x: Bool
+  {Sec.local_chrome_cdp_url_allowed(False{}, l, p, r, x) == False{} : Bool}
+
+law local_chrome_cdp_requires_loopback:
+  for h: Bool
+  for p: Bool
+  for r: Bool
+  for x: Bool
+  {Sec.local_chrome_cdp_url_allowed(h, False{}, p, r, x) == False{} : Bool}
+
+law local_chrome_cdp_requires_valid_port:
+  for h: Bool
+  for l: Bool
+  for r: Bool
+  for x: Bool
+  {Sec.local_chrome_cdp_url_allowed(h, l, False{}, r, x) == False{} : Bool}
+
+law local_chrome_cdp_forbids_relay_port:
+  for h: Bool
+  for l: Bool
+  for p: Bool
+  for x: Bool
+  {Sec.local_chrome_cdp_url_allowed(h, l, p, True{}, x) == False{} : Bool}
+
+law local_chrome_cdp_forbids_creds_or_extra:
+  for h: Bool
+  for l: Bool
+  for p: Bool
+  for r: Bool
+  {Sec.local_chrome_cdp_url_allowed(h, l, p, r, True{}) == False{} : Bool}
+
+law local_chrome_cdp_valid_allowed:
+  {Sec.local_chrome_cdp_url_allowed(True{}, True{}, True{}, False{}, False{}) == True{} : Bool}
+
+law local_chrome_default_off:
+  for b: Bool
+  for u: Bool
+  for d: Bool
+  for n: Bool
+  for c: Bool
+  for s: Bool
+  for f: Bool
+  for m: Bool
+  {Sec.local_chrome_turn_allowed(False{}, b, u, d, n, c, s, f, m) == False{} : Bool}
+
+law local_chrome_requires_browser_access:
+  for e: Bool
+  for u: Bool
+  for d: Bool
+  for n: Bool
+  for c: Bool
+  for s: Bool
+  for f: Bool
+  for m: Bool
+  {Sec.local_chrome_turn_allowed(e, False{}, u, d, n, c, s, f, m) == False{} : Bool}
+
+law local_chrome_never_unattended:
+  for e: Bool
+  for b: Bool
+  for d: Bool
+  for n: Bool
+  for c: Bool
+  for s: Bool
+  for f: Bool
+  for m: Bool
+  {Sec.local_chrome_turn_allowed(e, b, True{}, d, n, c, s, f, m) == False{} : Bool}
+
+law local_chrome_requires_desktop:
+  for e: Bool
+  for b: Bool
+  for u: Bool
+  for n: Bool
+  for c: Bool
+  for s: Bool
+  for f: Bool
+  for m: Bool
+  {Sec.local_chrome_turn_allowed(e, b, u, False{}, n, c, s, f, m) == False{} : Bool}
+
+law local_chrome_requires_npx:
+  for e: Bool
+  for b: Bool
+  for u: Bool
+  for d: Bool
+  for c: Bool
+  for s: Bool
+  for f: Bool
+  for m: Bool
+  {Sec.local_chrome_turn_allowed(e, b, u, d, False{}, c, s, f, m) == False{} : Bool}
+
+law local_chrome_requires_stdio_mcp:
+  for e: Bool
+  for b: Bool
+  for u: Bool
+  for d: Bool
+  for n: Bool
+  for s: Bool
+  for f: Bool
+  for m: Bool
+  {Sec.local_chrome_turn_allowed(e, b, u, d, n, False{}, s, f, m) == False{} : Bool}
+
+law local_chrome_sandboxed_requires_full_access:
+  for e: Bool
+  for b: Bool
+  for u: Bool
+  for d: Bool
+  for n: Bool
+  for c: Bool
+  for m: Bool
+  {Sec.local_chrome_turn_allowed(e, b, u, d, n, c, True{}, False{}, m) == False{} : Bool}
+
+law local_chrome_requires_valid_mode_config:
+  for e: Bool
+  for b: Bool
+  for u: Bool
+  for d: Bool
+  for n: Bool
+  for c: Bool
+  for s: Bool
+  for f: Bool
+  {Sec.local_chrome_turn_allowed(e, b, u, d, n, c, s, f, False{}) == False{} : Bool}
+
+law local_chrome_allowed_unsandboxed_interactive:
+  for f: Bool
+  {Sec.local_chrome_turn_allowed(True{}, True{}, False{}, True{}, True{}, True{}, False{}, f, True{}) == True{} : Bool}
+
+law local_chrome_allowed_sandboxed_full_access:
+  {Sec.local_chrome_turn_allowed(True{}, True{}, False{}, True{}, True{}, True{}, True{}, True{}, True{}) == True{} : Bool}
+
+law browser_back_without_prev_refuses:
+  for b: Bool
+  for a: Bool
+  {Sec.browser_back_action(False{}, b, a) == Sec.BackRefuse{} : Sec.BrowserBackAction}
+
+law browser_back_blocked_or_moved_refuses:
+  for a: Bool
+  {Sec.browser_back_action(True{}, True{}, a) == Sec.BackRefuse{} : Sec.BrowserBackAction}
+
+law browser_back_ask_never_uses_bfcache_history:
+  {Sec.browser_back_action(True{}, False{}, True{}) == Sec.BackAskViaGoTo{} : Sec.BrowserBackAction}
+
+law browser_back_allowed_uses_history:
+  {Sec.browser_back_action(True{}, False{}, False{}) == Sec.BackHistoryEntry{} : Sec.BrowserBackAction}
+

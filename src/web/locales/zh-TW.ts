@@ -4797,7 +4797,7 @@ export const zhTW = {
       recommended: '依工作情境一鍵套用精選離線技能、官方 HTTPS MCP 與內建工具，預設按需掛載且不自動升版。',
       mail: '連結 Gmail、Outlook 或其他信箱。',
       calendar: '連結 Apple 行事曆（iCloud）、Google Calendar、Outlook 或其他 CalDAV 行事曆。',
-      browser: '在聊天中開啟網頁、閱讀內容或擷取畫面。',
+      browser: '在隔離瀏覽器中開啟網頁、捲動、填表、按鍵與截圖（另可選用進階本機瀏覽器連線）。',
       computer: '讓成員和你共用一台 Linux 桌面電腦（Cua）：截圖、點擊、打字、執行指令，你隨時可以接手。',
       drive: '搜尋及讀取 Google 文件，或在 Relay 預覽並確認文件修改。',
       teams: '查看頻道對話，或確認後傳送訊息。',
@@ -4826,6 +4826,41 @@ export const zhTW = {
         `Chromium、Chrome 或 Edge 執行檔的完整路徑。留空時${env ? `用 RELAY_BROWSER（${env}）` : ''}${env ? '，否則' : ''}用這台電腦上找到的第一個：Chrome、Chromium 或 Edge，再來是 Playwright 的 Chromium。之後開始的對話才會用新的設定。`,
       browserUsing: (path: string) => `使用中：${path}`,
       browserNone: '找不到瀏覽器：設定一個，或安裝 Chrome、Chromium 或 Edge 之前，瀏覽器工具無法啟動。',
+      localChrome: {
+        title: '進階：連接我的本機瀏覽器',
+        enabledBadge: '已開啟',
+        intro:
+          '日常閱讀公開網頁與自動任務仍維持使用 Harness Relay 的隔離內建瀏覽器。開啟此選項後，當互動式桌面對話需要沿用已登入分頁、OAuth 彈窗、檔案下載上傳或 DevTools 除錯時，成員也可一併連接你正在使用的本機 Chromium 瀏覽器（Chrome、Edge、Brave、Arc、Vivaldi 或 Chromium）。',
+        warning:
+          '安全提醒：連接個人瀏覽器會讓成員存取你已開啟分頁中的登入帳號與頁面內容。僅限本機桌面對話使用，絕不會套用於排程或無人值守的自動任務；Chrome 144+ 每次連線須由你按「允許」，CDP 模式則僅接受本機迴路位址。',
+        toggleLabel: '連接我正在使用的本機瀏覽器（選用）',
+        checkDesktopOk: '已偵測到本機桌面環境',
+        checkDesktopMissing: '無螢幕主機、SSH 或容器環境不支援（需在本機桌面執行）',
+        checkNpxOk: '已在 PATH 找到 npx',
+        checkNpxMissing: 'PATH 找不到 npx（需安裝 Node.js 才能啟動 Chrome DevTools MCP）',
+        checkChromeOk: '已偵測到本機 Chromium 瀏覽器',
+        checkChromeMissing: '這台電腦尚未偵測到本機 Chrome、Chromium 或 Edge',
+        modeLegend: '連線方式',
+        modeAutoTitle: 'Google Chrome 144+（推薦，自動連線）',
+        modeAutoHint: '自動探索並於每次連線在 Chrome 彈出「允許」確認視窗。',
+        modeCdpTitle: '其他 Chromium 瀏覽器（Edge、Brave、Arc、Vivaldi、Chromium）',
+        modeCdpHint: '透過本機遠端除錯連接埠（--remote-debugging-port）連線。',
+        setupAutoTitle: 'Google Chrome（144 以上）啟用步驟：',
+        step1: '在 Chrome 開啟以下網址並啟用「遠端偵錯」：',
+        step2: '保持 Chrome 開啟；當成員在互動對話中連線時，在 Chrome 跳出的詢問視窗按「允許」。',
+        setupCdpTitle: 'Edge、Brave、Arc、Vivaldi、Chromium 或自訂 Chrome 設定檔連線步驟：',
+        cdpUrlLabel: '本機除錯位址（僅限本機迴路）',
+        cdpUrlHint:
+          '僅接受 http://127.0.0.1:<連接埠>、http://localhost:<連接埠> 或 http://[::1]:<連接埠>（不能是 Harness Relay 自己的連接埠）。',
+        cdpSave: '儲存',
+        cdpSaved: '已儲存',
+        cdpStep1: '以遠端除錯旗標啟動瀏覽器（Chromium 136 以上須同時指定獨立的 --user-data-dir 資料夾）：',
+        cdpStep2: '保持瀏覽器開啟並儲存上方本機位址；切勿將除錯連接埠開放到區域網路或網際網路。',
+        unsupportedBrowsersNote:
+          '不支援直接連接：Safari（未提供 Chrome DevTools Protocol）與 Firefox（改採 WebDriver BiDi）；這類情境請使用內建隔離瀏覽器。',
+        cliNote:
+          'Claude Code、Codex、Antigravity 與 Cursor 可直接使用；沙箱型成員（Grok、Muse Code、開源成員與自訂 ACP）須為「完全存取」；Copilot ACP 不支援本機指令（stdio）MCP。',
+      },
       unavailable: {
         'not-started': '目前無法使用：伺服器沒能啟動它們（原因見伺服器的紀錄）。',
         'no-node':
@@ -6725,7 +6760,7 @@ export const zhTW = {
         heptabase: '知識庫, 白板, 筆記, 卡片',
         obsidian: '筆記, 筆記庫, Markdown, vault',
         github: '拉取請求, 儲存庫, 分享, 登入, gh, pull request, PR, repository',
-        browser: '瀏覽器, 網頁, 上網, 截圖, 網站, Chrome, Chromium, web',
+        browser: '瀏覽器, 網頁, 上網, 截圖, 網站, Chrome, Chromium, Edge, Brave, Arc, Vivaldi, CDP, web',
         computer: '電腦, Linux 桌面, 虛擬機, 容器, 接手, 遠端桌面, Cua, Docker, VM',
         oauth: '登入設定, 用戶端, 應用程式註冊, 用戶端密碼, 租用戶, OAuth, client ID, client secret, Google, Microsoft, tenant',
         notifications: '通知, 提示音, 聲音, 推播, 提醒, 鈴聲, notification, push, sound',
@@ -7655,7 +7690,7 @@ export const zhTW = {
       },
       {
         title: '推薦工具包與常用 App',
-        body: '常用 App 內建瀏覽器預設開放；Gmail、行事曆、雲端硬碟與 Outlook 皆可免設 OAuth 快速連結，也能按情境一鍵套用工具包給內建與自訂 ACP 成員。',
+        body: '內建瀏覽器預設開放（捲動、選單、按鍵、Shadow DOM，可選連本機瀏覽器）；Gmail、行事曆、雲端硬碟與 Outlook 皆可免設 OAuth 快速連結，也能為內建與自訂 ACP 成員套用工具包。',
         action: '開啟工具',
       },
       {

@@ -863,4 +863,65 @@ def outlook_ps_outbox_sender_matches(
     case _ _ _ _:
       False{}
 
+# Loopback CDP URL validation (`localChromeCdpUrlAllowed()`, src/shared/apps.ts).
+# Only `http://` on a loopback host with an explicit port outside Harness Relay's own ports,
+# and with no credentials, path, query, or fragment.
+def local_chrome_cdp_url_allowed(
+  is_http: Bool,
+  is_loopback_host: Bool,
+  has_valid_port: Bool,
+  is_relay_port: Bool,
+  has_creds_or_extra: Bool
+) -> Bool:
+  match is_http is_loopback_host has_valid_port is_relay_port has_creds_or_extra:
+    case True{} True{} True{} False{} False{}:
+      True{}
+    case _ _ _ _ _:
+      False{}
+
+# Opt-in local Chromium browser MCP turn gate (`localChromeTurnAllowed()`, src/shared/apps.ts).
+# Strictly opt-in (`enabled`), requires Browser access, interactive desktop GUI session, `npx`,
+# a CLI that supports stdio MCP, valid mode configuration (`auto` or validated loopback CDP URL),
+# and full access whenever the CLI sandboxes stdio MCP servers. Never attached on unattended runs.
+def local_chrome_turn_allowed(
+  enabled: Bool,
+  has_browser_access: Bool,
+  unattended: Bool,
+  desktop_available: Bool,
+  npx_available: Bool,
+  cli_supports_stdio_mcp: Bool,
+  sandboxed_mcp: Bool,
+  is_full_access: Bool,
+  mode_config_ok: Bool
+) -> Bool:
+  match enabled has_browser_access unattended desktop_available npx_available cli_supports_stdio_mcp sandboxed_mcp is_full_access mode_config_ok:
+    case True{} True{} False{} True{} True{} True{} False{} _ True{}:
+      True{}
+    case True{} True{} False{} True{} True{} True{} True{} True{} True{}:
+      True{}
+    case _ _ _ _ _ _ _ _ _:
+      False{}
+
+# Browser history back gate (`browserBackAction()`, src/server/browser/session.ts).
+# Prevents bfcache from restoring a history entry that is missing, blocked/moved/mixed, or needs asking first.
+type BrowserBackAction is Data:
+  BackRefuse{}
+  BackAskViaGoTo{}
+  BackHistoryEntry{}
+
+def browser_back_action(
+  has_prev_web_entry: Bool,
+  is_blocked_or_moved_or_mixed: Bool,
+  needs_ask: Bool
+) -> BrowserBackAction:
+  match has_prev_web_entry is_blocked_or_moved_or_mixed needs_ask:
+    case False{} _ _:
+      BackRefuse{}
+    case True{} True{} _:
+      BackRefuse{}
+    case True{} False{} True{}:
+      BackAskViaGoTo{}
+    case True{} False{} False{}:
+      BackHistoryEntry{}
+
 

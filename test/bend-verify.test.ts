@@ -39,7 +39,16 @@ import {
   sidebarPinEffect,
   sidebarReorderAcceptsItem,
 } from '../src/shared/sidebarOrder';
-import { hostedCodexEffectiveStatus, isDefaultEnabledRelayGroup, resolveRelayGroupProviders } from '../src/shared/apps';
+import {
+  cliSupportsLocalChromeMcp,
+  hostedCodexEffectiveStatus,
+  isDefaultEnabledRelayGroup,
+  localChromeCdpUrlAllowed,
+  localChromeTurnAllowed,
+  parseLocalCdpUrl,
+  resolveRelayGroupProviders,
+} from '../src/shared/apps';
+import { browserBackAction, type NavigationVerdict } from '../src/server/browser/session';
 import { caldavDiscoverMayReuseSecret, checkIcsUrl, icsCanWrite, icsEditDecision, maskIcsUrl } from '../src/server/connectors/icsFeed';
 import { outlookPsCanSend, outlookPsOutboxSenderMatches } from '../src/server/connectors/outlookPs';
 import { parseGoogleClientJson } from '../src/web/oauth';
@@ -14373,6 +14382,152 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
             expect(tsReady, JSON.stringify({ installed, running, persistent, hostAllowed })).toBe(bendReady);
           }
         }
+      }
+    }
+
+    // 5a. local_chrome_cdp_url_allowed vs localChromeCdpUrlAllowed() AND parseLocalCdpUrl() across all 2^5 = 32 states.
+    const relayTestPort = 8787;
+    for (const isHttp of bools) {
+      for (const isLoopbackHost of bools) {
+        for (const hasValidPort of bools) {
+          for (const isRelayPort of bools) {
+            for (const hasCredentialsOrExtra of bools) {
+              const bendOk = Boolean(
+                sec.local_chrome_cdp_url_allowed!(isHttp, isLoopbackHost, hasValidPort, isRelayPort, hasCredentialsOrExtra),
+              );
+              const tsOk = localChromeCdpUrlAllowed({
+                isHttp,
+                isLoopbackHost,
+                hasValidPort,
+                isRelayPort,
+                hasCredentialsOrExtra,
+              });
+              expect(tsOk, JSON.stringify({ isHttp, isLoopbackHost, hasValidPort, isRelayPort, hasCredentialsOrExtra })).toBe(bendOk);
+              // Construct a representative real URL when (hasValidPort || !isRelayPort) is realizable.
+              if (hasValidPort || !isRelayPort) {
+                const scheme = isHttp ? 'http' : 'https';
+                const creds = hasCredentialsOrExtra ? 'user:pass@' : '';
+                const host = isLoopbackHost ? '127.0.0.1' : 'example.com';
+                const portPart = hasValidPort ? `:${isRelayPort ? relayTestPort : 9222}` : '';
+                const parsed = parseLocalCdpUrl(`${scheme}://${creds}${host}${portPart}`, [relayTestPort]);
+                expect('url' in parsed, `parseLocalCdpUrl ${scheme}://${creds}${host}${portPart}`).toBe(bendOk);
+              }
+            }
+          }
+        }
+      }
+    }
+
+    // 5b. local_chrome_turn_allowed vs localChromeTurnAllowed() AND real ToolLibrary.localChromeForTurn() across all 2^9 = 512 states.
+    const db = openDatabase(':memory:');
+    try {
+      const lib = new ToolLibrary(db);
+      for (const enabled of bools) {
+        lib.update({ localChrome: enabled });
+        for (const modeConfigOk of bools) {
+          if (modeConfigOk) {
+            lib.localChromeRelayPorts = () => [8787];
+            lib.update({ localChromeMode: 'cdp', localChromeCdpUrl: 'http://127.0.0.1:9222' });
+          } else {
+            // Simulate a previously saved CDP URL whose port later collided with Harness Relay's own port.
+            lib.localChromeRelayPorts = () => [];
+            lib.update({ localChromeMode: 'cdp', localChromeCdpUrl: 'http://127.0.0.1:8787' });
+            lib.localChromeRelayPorts = () => [8787];
+          }
+          for (const hasBrowserAccess of bools) {
+            for (const unattended of bools) {
+              for (const desktopAvailable of bools) {
+                for (const npxAvailable of bools) {
+                  lib.localChromeProbe = () => ({ desktopAvailable, npxAvailable, chromeAvailable: true });
+                  lib.localChromeNpx = () => (npxAvailable ? '/usr/bin/npx' : undefined);
+                  for (const cliSupportsStdioMcp of bools) {
+                    for (const sandboxedMcp of bools) {
+                      // Pick a real provider matching (cliSupportsStdioMcp, sandboxedMcp) when one exists:
+                      // (false, false) => copilot; (true, false) => claude; (true, true) => grok.
+                      const realProvider = !cliSupportsStdioMcp ? 'copilot' : sandboxedMcp ? 'grok' : 'claude';
+                      for (const isFullAccess of bools) {
+                        const bendAllowed = Boolean(
+                          sec.local_chrome_turn_allowed!(
+                            enabled,
+                            hasBrowserAccess,
+                            unattended,
+                            desktopAvailable,
+                            npxAvailable,
+                            cliSupportsStdioMcp,
+                            sandboxedMcp,
+                            isFullAccess,
+                            modeConfigOk,
+                          ),
+                        );
+                        const tsAllowed = localChromeTurnAllowed({
+                          enabled,
+                          hasBrowserAccess,
+                          unattended,
+                          desktopAvailable,
+                          npxAvailable,
+                          cliSupportsStdioMcp,
+                          sandboxedMcp,
+                          isFullAccess,
+                          modeConfigOk,
+                        });
+                        expect(
+                          tsAllowed,
+                          JSON.stringify({
+                            enabled,
+                            hasBrowserAccess,
+                            unattended,
+                            desktopAvailable,
+                            npxAvailable,
+                            cliSupportsStdioMcp,
+                            sandboxedMcp,
+                            isFullAccess,
+                            modeConfigOk,
+                          }),
+                        ).toBe(bendAllowed);
+                        if (
+                          cliSupportsLocalChromeMcp(realProvider) === cliSupportsStdioMcp &&
+                          isGatewaySandboxedMcp(realProvider) === sandboxedMcp
+                        ) {
+                          const spec = lib.localChromeForTurn({
+                            provider: realProvider,
+                            hasBrowserAccess,
+                            unattended,
+                            permission: isFullAccess ? 'full' : 'edit',
+                            existingMcpNames: [],
+                          });
+                          expect(Boolean(spec), `real ToolLibrary (${realProvider}, modeConfigOk=${modeConfigOk})`).toBe(bendAllowed);
+                          if (spec) {
+                            expect(spec.args).toContain('--browserUrl');
+                            expect(spec.args).toContain('http://127.0.0.1:9222');
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    } finally {
+      db.close();
+    }
+
+    // 6. browser_back_action vs browserBackAction() across all history/verdict states.
+    const backTag: Record<ReturnType<typeof browserBackAction>, string> = {
+      refuse: 'BackRefuse',
+      ask: 'BackAskViaGoTo',
+      history: 'BackHistoryEntry',
+    };
+    const verdicts: (NavigationVerdict | undefined)[] = ['allow', 'ask', 'block', 'moved', 'mixed', undefined];
+    for (const hasPrevWebEntry of bools) {
+      for (const verdict of verdicts) {
+        const isBlockedOrMovedOrMixed = verdict === 'block' || verdict === 'moved' || verdict === 'mixed';
+        const needsAsk = verdict === 'ask';
+        const bendTag = (sec.browser_back_action!(hasPrevWebEntry, isBlockedOrMovedOrMixed, needsAsk) as { $: string }).$;
+        const tsAction = browserBackAction(hasPrevWebEntry, verdict);
+        expect(backTag[tsAction], JSON.stringify({ hasPrevWebEntry, verdict })).toBe(bendTag);
       }
     }
   });

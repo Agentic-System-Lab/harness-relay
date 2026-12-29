@@ -1174,6 +1174,23 @@ export interface ObsidianVault {
   path: string;
 }
 
+export type LocalBrowserMode = 'auto' | 'cdp';
+
+export interface LocalChromeStatus {
+  /** Explicitly enabled by the user (off by default). */
+  enabled: boolean;
+  /** Connection mode: `auto` (Google Chrome 144+ --autoConnect) or `cdp` (any Chromium browser via loopback --browserUrl). */
+  mode: LocalBrowserMode;
+  /** Loopback HTTP CDP endpoint URL (e.g. `http://127.0.0.1:9222`) used when `mode === 'cdp'`. */
+  cdpUrl?: string;
+  /** Whether this computer runs in a local desktop GUI session (not headless/SSH/container). */
+  desktopAvailable: boolean;
+  /** Whether `npx` is available on PATH to run `chrome-devtools-mcp`. */
+  npxAvailable: boolean;
+  /** Whether a local Chromium/Chrome/Edge executable was detected on this computer. */
+  chromeAvailable: boolean;
+}
+
 export interface ToolLibraryView {
   /** Present for compatibility when exactly one vault is connected. */
   obsidianVault?: string;
@@ -1193,9 +1210,9 @@ export interface ToolLibraryView {
   /**
    * Which browser the browser tools start: `path`, set in Settings, before `env` (`RELAY_BROWSER`),
    * before the system's Chrome, Chromium or Edge and Playwright's Chromium; `using`, the first of them
-   * there is now (none: no browser was found).
+   * there is now (none: no browser was found); `localChrome`, the opt-in local browser MCP mode.
    */
-  browser: { path?: string; env?: string; using?: string };
+  browser: { path?: string; env?: string; using?: string; localChrome?: LocalChromeStatus };
   /**
    * Notes agents get in their briefing, in every conversation: `all` for every agent, and a part for
    * each CLI's agents. Empty = none.
@@ -1216,6 +1233,12 @@ export interface ToolLibraryUpdate {
   memory?: Partial<Record<MemoryScope, string>>;
   /** The browser the browser tools start: its executable, a full path to a file; empty for none (found by itself). */
   browser?: string;
+  /** Opt-in advanced toggle to also connect a local Chromium browser via chrome-devtools-mcp. */
+  localChrome?: boolean;
+  /** Connection mode for opt-in local browser (`auto` = Chrome 144+ --autoConnect, `cdp` = loopback --browserUrl). */
+  localChromeMode?: LocalBrowserMode;
+  /** Loopback HTTP CDP endpoint URL (e.g. `http://127.0.0.1:9222`) when `localChromeMode === 'cdp'`. */
+  localChromeCdpUrl?: string;
 }
 
 // --- Recommended scenario tool kits & dynamic recommendations -----------------------------------

@@ -20137,6 +20137,18 @@ export class Orchestrator {
             saveReply(true);
           }
         }
+        const localChromeMcp = this.settings.tools.localChromeForTurn({
+          provider: agent.provider,
+          hasBrowserAccess: Boolean(relay && tools.relayGroups.includes('browser')),
+          unattended: unattendedRun,
+          permission,
+          existingMcpNames: tools.mcpServers.map((s) => s.name),
+        });
+        const turnMcpServers = [
+          ...(relay ? tools.mcpServers.filter((s) => !reservedMcpName(s.name)) : tools.mcpServers),
+          ...(relay ? [relay.spec] : []),
+          ...(localChromeMcp ? [localChromeMcp] : []),
+        ];
         // Any output of the CLI's process (and of what it starts) is a sign of life for the watchdog, events or not.
         const result = await withOutputActivity(
           () => heartbeat.alive(),
@@ -20158,6 +20170,7 @@ export class Orchestrator {
                 {
                   ...tools,
                   grantedGroups: relay ? tools.relayGroups : undefined,
+                  ...(localChromeMcp ? { localChrome: true } : {}),
                   ...(relay && jobsOn ? { jobs: { sandboxed: !full, perChat: this.jobs.limits.jobsPerChat } } : {}),
                   ...(hasMeeting ? { meeting: true } : {}),
                   ...(relay && hasPreview ? { preview: true } : {}),
@@ -20189,7 +20202,7 @@ export class Orchestrator {
               requestApproval: cliApproval(Boolean(relay)),
               images: [...imageInputs(conv.id, files), ...(inputs?.images ?? [])],
               attachmentsDir: files.length || namesAttachments ? attachmentsDir(conv.id) : undefined,
-              mcpServers: relay ? [...tools.mcpServers.filter((s) => !reservedMcpName(s.name)), relay.spec] : tools.mcpServers,
+              mcpServers: turnMcpServers,
               readDirs: [...tools.skills.map((s) => s.dir), ...(inputs ? [inputs.cwd] : []), ...projectRead],
               ...(denied.length || inputs
                 ? {
