@@ -764,17 +764,17 @@ describe("a shared page's description", () => {
 
   it('says who answered and how the conversation began, in the page’s language', () => {
     const messages = [user('請整理巴菲特的**投資哲學**'), reply('claude'), reply('codex')];
-    expect(shareSummary(messages, zhTW.share.page)).toBe('Claude Code、Codex 回答：請整理巴菲特的投資哲學');
-    expect(shareSummary(messages, en.share.page)).toBe('Claude Code and Codex answered: 請整理巴菲特的投資哲學');
+    expect(shareSummary(messages, zhTW.share.page)).toBe('Anthropic Claude Code、OpenAI Codex 回答：請整理巴菲特的投資哲學');
+    expect(shareSummary(messages, en.share.page)).toBe('Anthropic Claude Code and OpenAI Codex answered: 請整理巴菲特的投資哲學');
     expect(shareSummary([user('Hi'), reply('claude'), reply('codex'), reply('grok')], en.share.page)).toBe(
-      'Claude Code, Codex, and Grok answered: Hi',
+      'Anthropic Claude Code, OpenAI Codex, and xAI Grok answered: Hi',
     );
   });
 
   it('says only what it has: how it began without an answer, who took part without a question of the user’s', () => {
     expect(shareSummary([user('Just a note')], en.share.page)).toBe('Just a note');
-    expect(shareSummary([reply('claude')], en.share.page)).toBe('A conversation with Claude Code');
-    expect(shareSummary([reply('claude')], zhTW.share.page)).toBe('與 Claude Code 的對話');
+    expect(shareSummary([reply('claude')], en.share.page)).toBe('A conversation with Anthropic Claude Code');
+    expect(shareSummary([reply('claude')], zhTW.share.page)).toBe('與 Anthropic Claude Code 的對話');
     expect(shareSummary([], en.share.page)).toBe('');
   });
 
@@ -809,7 +809,7 @@ describe("a shared page's description", () => {
   it('quotes the start of the first message alone, on one line, without Markdown’s marks, cut where a reader counts', () => {
     const long = `# Plan\n\n> quoted\n\n\`\`\`ts\nconst x = 1;\n\`\`\`\n__Read__ \`this\` ${'字'.repeat(200)}`;
     const said = shareSummary([user(long), reply('claude'), user('Second question')], en.share.page);
-    const opening = said.slice('Claude Code answered: '.length);
+    const opening = said.slice('Anthropic Claude Code answered: '.length);
     expect(opening.startsWith('Plan quoted const x = 1; Read this 字')).toBe(true);
     expect(Array.from(opening)).toHaveLength(SHARE_OPENING_CHARS);
     expect(opening.endsWith('…')).toBe(true);
@@ -1153,7 +1153,7 @@ describe('member character profile modals on a shared page', () => {
     expect(html).toContain('data-avatar-outfit="architect"');
     expect(html).toContain(`avatar-anim-${view.animation}`);
     expect(html).toContain('src="/avatars/claude/architect.webp"');
-    expect(html).toContain('<span class="provider-tag">Claude Code</span>');
+    expect(html).toContain('<span class="provider-tag">Anthropic Claude Code</span>');
     expect(html).toContain(`<span class="badge">${en.avatars.outfits.architect}</span>`);
     expect(html).toContain(`<span class="badge">${en.avatars.species.claude}</span>`);
     expect(html).toContain('<span class="badge">Opus 4.6</span>');

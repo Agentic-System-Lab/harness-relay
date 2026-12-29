@@ -1972,23 +1972,23 @@ export function createClaudeParser(
     const toolUseId = typeof ev.tool_use_id === 'string' && ev.tool_use_id ? ev.tool_use_id : undefined;
     switch (ev.subtype) {
       case 'compact_boundary':
-        emit({ type: 'notice', text: t().cliCompacted('Claude Code') });
+        emit({ type: 'notice', text: t().cliCompacted(PROVIDER_LABEL.claude) });
         break;
       case 'status':
         if (ev.compact_result === 'failed') {
           const why = typeof ev.compact_error === 'string' && ev.compact_error ? clip(ev.compact_error, 240) : undefined;
-          emit({ type: 'notice', text: t().cliCompactFailed('Claude Code', why) });
+          emit({ type: 'notice', text: t().cliCompactFailed(PROVIDER_LABEL.claude, why) });
         }
         break;
       case 'api_retry': {
         const n = (v: unknown) => (typeof v === 'number' && v > 0 ? v : undefined);
         const why = typeof ev.error === 'string' && ev.error ? ev.error.replace(/_/g, ' ') : undefined;
-        emit({ type: 'notice', text: t().cliRetrying('Claude Code', n(ev.attempt), n(ev.max_retries), why) });
+        emit({ type: 'notice', text: t().cliRetrying(PROVIDER_LABEL.claude, n(ev.attempt), n(ev.max_retries), why) });
         break;
       }
       case 'model_fallback':
         if (typeof ev.fallback_model === 'string' && ev.fallback_model) {
-          emit({ type: 'notice', text: t().cliModelSwitched('Claude Code', String(ev.original_model ?? ''), ev.fallback_model) });
+          emit({ type: 'notice', text: t().cliModelSwitched(PROVIDER_LABEL.claude, String(ev.original_model ?? ''), ev.fallback_model) });
         }
         break;
       case 'task_started':

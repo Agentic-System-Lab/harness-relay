@@ -388,7 +388,7 @@ test.describe('Member character avatars & role profiles', () => {
       expect(spriteInfo.loaded).toBe(true);
 
       // Badges and role description match Harness Relay's modal.
-      await expect(dialog.locator('.member-profile-badges .provider-tag')).toHaveText('Claude Code');
+      await expect(dialog.locator('.member-profile-badges .provider-tag')).toHaveText('Anthropic Claude Code');
       await expect(dialog.locator('.member-profile-role')).toContainText('overseeing platform boundaries');
 
       // Only `.member-profile-role-body` scrolls vertically; header, stage, badges, and role heading stay fixed.

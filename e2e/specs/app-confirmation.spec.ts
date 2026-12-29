@@ -83,9 +83,9 @@ test.describe('Slack workspace posting', () => {
     await row.getByRole('button', { name: 'Enable sending' }).click();
     await expect(row).toContainText('Demo bot · Demo workspace');
     await expect(direct.getByText(accessLabel, { exact: true })).toBeVisible();
-    await expect(direct.getByRole('button', { name: 'Claude Code', exact: true })).toBeHidden();
+    await expect(direct.getByRole('button', { name: 'Anthropic Claude Code', exact: true })).toBeHidden();
     await direct.getByText(accessLabel, { exact: true }).click();
-    await direct.getByRole('button', { name: 'Claude Code', exact: true }).click();
+    await direct.getByRole('button', { name: 'Anthropic Claude Code', exact: true }).click();
     await expect(direct).toContainText('Members who can draft messages · 1');
     await direct.locator(':scope > summary').click();
     await expect(direct.getByText('Members who can draft messages · 1', { exact: true })).toBeHidden();
@@ -804,7 +804,7 @@ test.describe('Google Docs editing with Relay confirmation', () => {
     await expect(drive.getByRole('group', { name: email })).toContainText('Can create and edit Google Docs after your confirmation');
     await expect(drive.getByRole('button', { name: 'Enable file search and reading' })).toBeVisible();
     await drive.getByText('Choose members to enable this tool', { exact: true }).click();
-    await drive.getByRole('button', { name: 'Claude Code', exact: true }).click();
+    await drive.getByRole('button', { name: 'Anthropic Claude Code', exact: true }).click();
     await expect(drive).toContainText('Members using this tool · 1');
 
     await openTeamChat(page, relay, [{ name: 'Claude', provider: 'claude' }], { permission: 'full' }, 'Google Docs decisions');

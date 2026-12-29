@@ -526,7 +526,7 @@ test('characters and outfits docs page supports matrix, filtering, dialog previe
     await leadCell.click();
     const dialog = page.locator('[data-avatar-dialog]');
     await expect(dialog).toBeVisible();
-    await expect(dialog.locator('[data-avatar-dialog-title]')).toContainText('Claude Code');
+    await expect(dialog.locator('[data-avatar-dialog-title]')).toContainText('Anthropic Claude Code');
     await expect(dialog.locator('[data-avatar-dialog-chips] .chip')).toHaveCount(4);
     await page.keyboard.press('Escape');
     await expect(dialog).toBeHidden();

@@ -9,7 +9,7 @@ export const antigravity: CliFacts = {
   provider: 'antigravity',
   bin: 'agy',
   name: 'Antigravity',
-  label: 'Antigravity',
+  label: 'Google Antigravity',
   implemented: true,
   version: 'v1.5.999',
   sandbox: 'none',

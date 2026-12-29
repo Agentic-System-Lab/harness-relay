@@ -15,7 +15,7 @@ import {
 import { homedir } from 'node:os';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { versionBefore } from '../../shared/cliVersions';
-import type { Permission } from '../../shared/types';
+import { PROVIDER_LABEL, type Permission } from '../../shared/types';
 import { cachedCliVersion, cliVersion } from '../cliVersion';
 import { isPublishCommand } from '../commands';
 import { findOnPath } from '../executable';
@@ -1653,7 +1653,7 @@ async function antigravityTurn(
     const mcpServers = acpMcpServers(o.mcpServers ?? [], httpMcp, 'antigravity');
     if (!httpMcp) {
       const skipped = (o.mcpServers ?? []).filter((s) => s.transport === 'http' && !s.fallback).map((s) => s.name);
-      if (skipped.length) o.onEvent({ type: 'notice', text: t().mcpHttpUnsupported('Antigravity', skipped.join(', ')) });
+      if (skipped.length) o.onEvent({ type: 'notice', text: t().mcpHttpUnsupported(PROVIDER_LABEL.antigravity, skipped.join(', ')) });
     }
     // The briefing goes into its system prompt when it says it takes one there, else on top of the prompt.
     const systemPrompt = Boolean(caps._meta?.antigravity?.systemPrompt?.append);

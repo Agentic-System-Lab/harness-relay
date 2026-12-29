@@ -490,7 +490,7 @@ async function codexTurn(peer, threadId, turnId, t, steps) {
 module.exports = {
   provider: 'codex',
   bin: 'codex',
-  label: 'Codex',
+  label: 'OpenAI Codex',
   name: 'Codex',
   version: 'codex-cli 0.999.0',
   versionRe: /^codex-cli 0\.999\.0$/m,

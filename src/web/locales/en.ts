@@ -4353,7 +4353,7 @@ export const en: Messages = {
     },
     page: {
       tagline:
-        'A local task assistant in which the real Claude Code, Codex, Grok, Antigravity, Copilot and Muse Code CLIs and open-source coding agents work together',
+        'A local task assistant in which the real Anthropic Claude Code, OpenAI Codex, xAI Grok, Google Antigravity, GitHub Copilot and Meta Muse Code CLIs and open-source coding agents work together',
       note: (date) => `Shared ${date}`,
       sharedOn: (date) => `Shared on ${date}`,
       copy: 'This is a shared copy',
@@ -7754,7 +7754,7 @@ export const en: Messages = {
     steps: [
       {
         title: 'Meet Harness Relay',
-        body: 'Claude Code, Codex, Copilot and other AI members team up in one chat to get your task done, all on your own computer.',
+        body: 'Anthropic Claude Code, OpenAI Codex, GitHub Copilot and other AI members team up in one chat to get your task done, all on your own computer.',
       },
       {
         title: 'Get a member ready',

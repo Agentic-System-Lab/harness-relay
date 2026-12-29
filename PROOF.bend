@@ -13569,3 +13569,21 @@ def Laws.preview_error_page_wraps_blank_html_doc_errors():
 
 def Laws.preview_error_page_preserves_visible_html_doc_errors():
   {==}
+
+def Laws.cloud_provider_label_has_company_prefix():
+  {==}
+
+def Laws.open_provider_label_no_company_prefix():
+  {==}
+
+def Laws.custom_acp_label_no_company_prefix():
+  {==}
+
+def Laws.short_handle_never_has_company_prefix(kind):
+  match kind:
+    case Feat.ProviderCloud{}:
+      {==}
+    case Feat.ProviderOpen{}:
+      {==}
+    case Feat.ProviderCustomAcp{}:
+      {==}

@@ -4330,7 +4330,8 @@ export const zhTW = {
     },
     /** Text on the shared page itself. */
     page: {
-      tagline: '讓真正的 Claude Code、Codex、Grok、Antigravity、Copilot、Muse Code CLI 與開源 coding agent 一起工作的本機任務助理',
+      tagline:
+        '讓真正的 Anthropic Claude Code、OpenAI Codex、xAI Grok、Google Antigravity、GitHub Copilot、Meta Muse Code CLI 與開源 coding agent 一起工作的本機任務助理',
       note: (date: string) => `分享於 ${date}`,
       /** The bar at the top of a shared page: the day it was shared, and that it is a copy. */
       sharedOn: (date: string) => `分享於 ${date}`,
@@ -7560,7 +7561,7 @@ export const zhTW = {
     steps: [
       {
         title: '認識 Harness Relay',
-        body: 'Claude Code、Codex、Copilot 等 AI 成員在同一個對話裡組隊，一起幫你完成任務，全都在你的電腦上執行。',
+        body: 'Anthropic Claude Code、OpenAI Codex、GitHub Copilot 等 AI 成員在同一個對話裡組隊，一起幫你完成任務，全都在你的電腦上執行。',
       },
       {
         title: '準備一位成員',

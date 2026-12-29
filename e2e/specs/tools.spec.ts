@@ -114,7 +114,7 @@ test("with an empty tool library, or one with nothing for its CLI, each member's
     await expect(tools).toContainText(emptyLibraryText(en, provider));
     await expect(tools.getByRole('link', { name: 'Go to Settings → Tools → Tool library' })).toBeVisible();
   }
-  await expect(memberCard(page, 0).locator('.agent-tools')).toContainText('Claude Code also loads its own setup');
+  await expect(memberCard(page, 0).locator('.agent-tools')).toContainText('Anthropic Claude Code also loads its own setup');
   await expect(memberCard(page, 1).locator('.agent-tools')).toContainText("Goose runs with a config folder of Harness Relay's own");
 
   // A memory note for another CLI only: the library is not empty, but it has nothing for theirs.
@@ -649,8 +649,8 @@ test('the browser to start is set in Settings: a path with no file there is refu
     await route.continue();
   });
   try {
-    await access.getByRole('button', { name: 'Codex' }).click();
-    await expect(access.getByRole('button', { name: 'Claude Code' })).toBeDisabled();
+    await access.getByRole('button', { name: 'OpenAI Codex' }).click();
+    await expect(access.getByRole('button', { name: 'Anthropic Claude Code' })).toBeDisabled();
   } finally {
     resume();
   }
@@ -674,7 +674,7 @@ test('the browser to start is set in Settings: a path with no file there is refu
   await page.reload();
   await browser.locator('.app-options > summary').click();
   await scope.click();
-  await expect(access.getByRole('button', { pressed: true })).toHaveText('Codex');
+  await expect(access.getByRole('button', { pressed: true })).toHaveText('OpenAI Codex');
   await expect(page.getByRole('textbox', { name: 'Browser to start' })).toHaveValue(process.execPath);
   await page.getByRole('textbox', { name: 'Browser to start' }).fill('');
   await page.locator('.browser-path').getByRole('button', { name: 'Save', exact: true }).click();

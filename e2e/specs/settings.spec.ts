@@ -169,8 +169,8 @@ test.describe('assistant setup on a fresh installation', () => {
     await expect(overview.getByRole('status')).toHaveText('還沒有成員。');
     await expect(page.locator('#settings-lead')).toHaveCount(0);
     await expect(overview.getByRole('button', { name: '＋ 加入成員' })).toHaveAttribute('aria-expanded', 'true');
-    await expect(overview.getByRole('listitem').filter({ hasText: 'Codex' })).toContainText(/需要安裝|查看安裝需求/);
-    const setup = overview.getByRole('link', { name: '連接 Codex' });
+    await expect(overview.getByRole('listitem').filter({ hasText: 'OpenAI Codex' })).toContainText(/需要安裝|查看安裝需求/);
+    const setup = overview.getByRole('link', { name: '連接 OpenAI Codex' });
     await expect(setup).toBeVisible();
     await setup.press('Enter');
     await expect(page.locator('#settings-codex .section-title a')).toBeFocused();
@@ -212,7 +212,7 @@ test.describe('first ready member becomes lead automatically', () => {
       await expect(lead.locator('.warn-line')).toHaveCount(0);
     } else {
       // None adopted: the lead member stays the default, Claude Code, which is not installed here, and the card says so.
-      await expect(lead.getByRole('radio', { name: 'Claude Code', exact: true })).toBeChecked();
+      await expect(lead.getByRole('radio', { name: 'Anthropic Claude Code', exact: true })).toBeChecked();
       await expect(lead.locator('.warn-line')).toBeVisible();
     }
     expect((await relay.api<{ lead: { provider: string } }>('/api/settings')).lead.provider).toBe(adopted ?? 'claude');
@@ -265,9 +265,9 @@ test.describe('a CLI that is not installed', () => {
     await page.getByRole('link', { name: 'Settings', exact: true }).click();
     const overview = page.locator('#settings-overview');
     await expect(overview).toBeInViewport();
-    await expect(overview.getByRole('link', { name: 'Claude Code Ready' })).toBeVisible();
+    await expect(overview.getByRole('link', { name: 'Anthropic Claude Code Ready' })).toBeVisible();
     // Not ready: neither in the list nor with a card of its own, until ＋ Add a member lists it.
-    const copilot = overview.getByRole('link', { name: 'Connect Copilot' });
+    const copilot = overview.getByRole('link', { name: 'Connect GitHub Copilot' });
     await expect(copilot).toBeHidden();
     await expect(page.locator('#settings-copilot')).toBeHidden();
     const add = overview.getByRole('button', { name: '＋ Add a member' });
@@ -279,10 +279,10 @@ test.describe('a CLI that is not installed', () => {
     await expect(copilot).toBeHidden();
     await expect(page.locator('#settings-copilot')).toBeHidden();
     await add.click();
-    await expect(overview.getByRole('listitem').filter({ hasText: 'Copilot' })).toContainText(
+    await expect(overview.getByRole('listitem').filter({ hasText: 'GitHub Copilot' })).toContainText(
       /Needs installation|View install requirements/,
     );
-    await expect(overview.getByRole('listitem').filter({ hasText: 'Copilot' })).toContainText('Not ready yet');
+    await expect(overview.getByRole('listitem').filter({ hasText: 'GitHub Copilot' })).toContainText('Not ready yet');
     await copilot.click();
     await expect(page.locator('#settings-copilot')).toBeInViewport();
     for (const c of SIGNED_IN.filter((x) => x.provider === 'copilot' || x.provider === 'antigravity')) {
@@ -304,21 +304,24 @@ test.describe('a CLI older than Harness Relay supports', () => {
     relay,
   }) => {
     const min = MIN_VERSIONS.codex!;
-    await expect(page.locator('.provider-health a[href="#/settings/codex"]')).toHaveAttribute('title', 'Codex · Too old: needs an update');
+    await expect(page.locator('.provider-health a[href="#/settings/codex"]')).toHaveAttribute(
+      'title',
+      'OpenAI Codex · Too old: needs an update',
+    );
     await page.getByRole('link', { name: 'Settings', exact: true }).click();
     const overview = page.locator('#settings-overview');
     await overview.getByRole('button', { name: '＋ Add a member' }).click();
-    await expect(overview.getByRole('listitem').filter({ hasText: 'Codex' })).toContainText('Needs an update');
-    await overview.getByRole('link', { name: 'Connect Codex' }).click();
+    await expect(overview.getByRole('listitem').filter({ hasText: 'OpenAI Codex' })).toContainText('Needs an update');
+    await overview.getByRole('link', { name: 'Connect OpenAI Codex' }).click();
     const card = page.locator('#settings-codex');
     await expect(card.locator('.provider-head .pill')).toHaveText('Too old');
     await expect(card.locator('.provider-head')).toContainText('v0.0.1');
     await expect(card.locator('.warn-line').first()).toContainText(
-      `Codex 0.0.1 is older than Harness Relay supports (it needs ${min} or later), so nothing runs on it.`,
+      `OpenAI Codex 0.0.1 is older than Harness Relay supports (it needs ${min} or later), so nothing runs on it.`,
     );
     await expect(card.locator('.warn-line').first()).toContainText('Your own copy stays as it is');
     // Another copy, in Harness Relay's own folder (not clicked: it would download Codex).
-    await expect(card.getByRole('button', { name: 'Install Codex', exact: true })).toBeVisible();
+    await expect(card.getByRole('button', { name: 'Install OpenAI Codex', exact: true })).toBeVisible();
     await expect(card.locator('.account-block').first().locator('.account-head .pill')).toHaveText('Too old');
     await expect(card.getByRole('button', { name: 'Sign in', exact: true })).toBeDisabled();
 
@@ -326,7 +329,7 @@ test.describe('a CLI older than Harness Relay supports', () => {
     await openTeamChat(page, relay, [member(codex)]);
     await send(page, 'Anyone there?');
     await expect(replies(page, codex.name).last().locator('.msg-error')).toContainText(
-      `Codex 0.0.1 is too old: Harness Relay needs ${min} or later.`,
+      `OpenAI Codex 0.0.1 is too old: Harness Relay needs ${min} or later.`,
     );
     // Not its sign-in, usage, models or a turn: only its version.
     expect(relay.fakeLog().filter((e) => e.cli === 'codex' && e.args && e.args.join(' ') !== '--version')).toEqual([]);
@@ -411,7 +414,7 @@ test.describe('settings', () => {
       expect(await nameWidth()).toBeLessThanOrEqual(1);
       await toggle.click();
       await expect(toggle).toHaveAttribute('aria-expanded', 'true');
-      await expect(page.locator('.provider-health a[href="#/settings/grok"]')).toContainText('Grok');
+      await expect(page.locator('.provider-health a[href="#/settings/grok"]')).toContainText('xAI Grok');
       await expect.poll(nameWidth).toBeGreaterThan(10);
       await page.reload();
       await expect(page.locator('.provider-health .health-toggle')).toHaveAttribute('aria-expanded', 'true');
@@ -452,7 +455,7 @@ test.describe('settings', () => {
     ).toHaveAttribute('aria-current', 'page');
     const overview = page.locator('#settings-overview');
     await expect(overview).toBeInViewport();
-    await overview.getByRole('link', { name: /^Codex/ }).click();
+    await overview.getByRole('link', { name: /^OpenAI Codex/ }).click();
     await expect(page).toHaveURL(/#\/settings\/codex$/);
     await expect(page.locator('#settings-codex')).toContainText('this CLI loads by itself');
     await page.goBack();
@@ -872,14 +875,14 @@ test.describe('settings', () => {
   test('another CLI can be the lead agent', async ({ page, relay }) => {
     await page.getByRole('link', { name: 'Settings', exact: true }).click();
     const lead = page.locator('#settings-lead');
-    await lead.getByRole('radio', { name: 'Codex' }).click();
+    await lead.getByRole('radio', { name: 'OpenAI Codex' }).click();
     await lead.getByRole('button', { name: 'Save', exact: true }).click();
     await expect(lead.locator('.saved-note')).toHaveText('Saved');
     await page.getByRole('button', { name: 'New chat' }).first().click();
-    await expect(page.getByText(/Codex will choose a team/)).toBeVisible();
+    await expect(page.getByText(/OpenAI Codex will choose a team/)).toBeVisible();
 
     await startChat(page, 'Who picks the team? e2e:team=grok');
-    await expect(awaitingPlan(page)).toContainText('Lead member: Codex', { timeout: DESIGN_MS });
+    await expect(awaitingPlan(page)).toContainText('Lead member: OpenAI Codex', { timeout: DESIGN_MS });
     await confirmTeam(page);
     await expect(await finishedReply(page, 'Grok')).toContainText('You said: “Who picks the team?”.');
     // The lead agent's prompt went to the fake codex.
@@ -985,13 +988,13 @@ test('Labs: off by default, one mode at a time, reading in parts with a model on
   // Or through a CLI account, on its plan: any model, or the account's default.
   const source = tools.getByLabel('Ask through');
   await expect(source.locator('option').first()).toHaveText(/A model connection/);
-  await expect(source.locator('option', { hasText: /^Claude Code/ })).toHaveCount(1);
+  await expect(source.locator('option', { hasText: /^Anthropic Claude Code/ })).toHaveCount(1);
   // Only the CLIs whose runs can have no tool at all: never Codex, whatever is installed.
   await expect(source).not.toContainText('Codex');
   await source.selectOption('cli:claude:');
   await expect(model).toHaveValue('');
   await expect(model).toHaveAttribute('placeholder', "Empty: this account's default model");
-  await expect(tools.getByText(/Each question starts Claude Code with all its tools/)).toBeVisible();
+  await expect(tools.getByText(/Each question starts Anthropic Claude Code with all its tools/)).toBeVisible();
   await save.click();
   await expect(tools.getByText("Saved. It applies from the member's next turn.")).toBeVisible();
   await page.reload();
@@ -1056,4 +1059,40 @@ test('Token cost optimization validates inputs, saves only changed fields, and k
   await expect(row.getByLabel('Minimum files')).toHaveValue('150');
   await expect(row.getByLabel('Max file size (KB)')).toHaveValue('4096');
   await expect(row.getByLabel('Max indexed files')).toHaveValue('25000');
+});
+
+test.describe('cloud AI member company names across viewports', () => {
+  withEveryCli();
+
+  test('shows company prefixes for all six cloud members (and none for open-source members) without overflow at 320px, 375px, 768px, and 1280px', async ({
+    page,
+    relay,
+  }) => {
+    const cloudLabels = ['Anthropic Claude Code', 'OpenAI Codex', 'xAI Grok', 'Google Antigravity', 'GitHub Copilot', 'Meta Muse Code'];
+    const openLabels = ['OpenCode', 'Goose', 'Cline', 'OpenHands', 'Pi'];
+
+    for (const lang of ['en', 'zh-TW'] as const) {
+      await page.evaluate((l) => localStorage.setItem('relay:lang', l), lang);
+      for (const [width, height] of [
+        [320, 640],
+        [375, 812],
+        [768, 1024],
+        [1280, 800],
+      ] as const) {
+        await page.setViewportSize({ width, height });
+        await page.goto(`${relay.base}/#/settings/members`);
+        if (width === 320) await page.reload();
+        const overview = page.locator('#settings-overview');
+        await expect(overview).toBeVisible();
+        const names = overview.locator('.settings-member-name');
+        await expect(names).toHaveCount(cloudLabels.length + openLabels.length);
+        const texts = await names.allTextContents();
+        for (const label of cloudLabels) expect(texts, `${lang} @ ${width}px`).toContain(label);
+        for (const label of openLabels) expect(texts, `${lang} @ ${width}px`).toContain(label);
+
+        const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+        expect(overflow, `horizontal overflow (${lang} @ ${width}x${height})`).toBeLessThanOrEqual(0);
+      }
+    }
+  });
 });

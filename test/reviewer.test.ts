@@ -145,13 +145,13 @@ describe('what a review reads', () => {
     ];
     const m = reviewMaterial(msgs);
     expect(m.replies.map((r) => r.id)).toEqual(['r2', 'r3', 'r4']);
-    expect(m.history).toBe('[User]: first\n\n[@Alice (Claude Code)]: old answer');
+    expect(m.history).toBe('[User]: first\n\n[@Alice (Anthropic Claude Code)]: old answer');
     expect(m.recent).toBe(
       [
         '<message from="user">\nsecond\n</message>',
-        '<reply n="1" from="@Alice (Claude Code)" asked_the_user="yes">\nWhich one?\n</reply>',
-        '<reply n="2" from="@Bob (Claude Code)" status="failed: rate  limited  retry">\npartial\n</reply>',
-        '<reply n="3" from="@Carol (Claude Code)">\n(Files this turn changed: src/x.ts (M))\n</reply>',
+        '<reply n="1" from="@Alice (Anthropic Claude Code)" asked_the_user="yes">\nWhich one?\n</reply>',
+        '<reply n="2" from="@Bob (Anthropic Claude Code)" status="failed: rate  limited  retry">\npartial\n</reply>',
+        '<reply n="3" from="@Carol (Anthropic Claude Code)">\n(Files this turn changed: src/x.ts (M))\n</reply>',
       ].join('\n\n'),
     );
   });
@@ -174,7 +174,7 @@ describe('what a review reads', () => {
     expect(m.recent.startsWith('(earlier messages left out)')).toBe(true);
     expect(m.replies.at(-1)!.id).toBe('r11');
     expect(m.replies.length).toBeLessThan(12);
-    expect(m.recent).toContain(`<reply n="${m.replies.length}" from="@Alice (Claude Code)">\n11 `);
+    expect(m.recent).toContain(`<reply n="${m.replies.length}" from="@Alice (Anthropic Claude Code)">\n11 `);
   });
 
   it('gives the lead the team, the folders and how to answer', () => {
@@ -185,7 +185,7 @@ describe('what a review reads', () => {
       extraCwds: ['/docs'],
     });
     expect(prompt).not.toContain('<conversation>');
-    expect(prompt).toContain('- @Alice (Codex): Write the code');
+    expect(prompt).toContain('- @Alice (OpenAI Codex): Write the code');
     expect(prompt).toContain('The file permission is "edit" and the working directories are /work, /docs.');
     expect(prompt).toContain('<recent>\n<message from="user">\ngo\n</message>');
     expect(prompt).toContain('Reply with only this JSON object, in a ```json code block, with your review:');

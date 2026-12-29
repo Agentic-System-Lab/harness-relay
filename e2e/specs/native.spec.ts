@@ -268,7 +268,7 @@ test.describe('lead member agent config', () => {
     await row.locator(':scope > summary').click();
 
     // It inherits the account's choices until the lead member's own are turned on.
-    await expect(row).toContainText('Currently inheriting Claude Code’s account settings');
+    await expect(row).toContainText('Currently inheriting Anthropic Claude Code’s account settings');
     const own = row.getByRole('checkbox', { name: 'Customize agent config for the lead member only' });
     await own.check();
 
@@ -315,13 +315,13 @@ test.describe('lead member agent config', () => {
     const again = page.locator('#settings-lead-config');
     await again.locator(':scope > summary').click();
     await again.getByRole('checkbox', { name: 'Customize agent config for the lead member only' }).uncheck();
-    await expect(again).toContainText('Currently inheriting Claude Code’s account settings');
+    await expect(again).toContainText('Currently inheriting Anthropic Claude Code’s account settings');
     await saveLead(page);
     await page.reload();
     await page.locator('#settings-lead-config > summary').click();
     await expect(
       page.locator('#settings-lead-config').getByRole('checkbox', { name: 'Customize agent config for the lead member only' }),
     ).not.toBeChecked();
-    await expect(page.locator('#settings-lead-config')).toContainText('Currently inheriting Claude Code’s account settings');
+    await expect(page.locator('#settings-lead-config')).toContainText('Currently inheriting Anthropic Claude Code’s account settings');
   });
 });

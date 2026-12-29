@@ -215,13 +215,13 @@ Pick a method and click **Sign in**. Harness Relay runs that CLI's own login com
 
 | Agent | Method | What to do |
 | --- | --- | --- |
-| Claude Code | Claude subscription / Anthropic Console | Open the link, authorise, then paste the code the page shows into the box and click **Submit**. |
-| Codex | ChatGPT device code | Open the link, sign in to ChatGPT and enter the one-time code shown (click it to copy). |
-| Codex | ChatGPT browser sign-in | A browser opens on this machine; finish signing in there. |
-| Grok | xAI device code / xAI browser sign-in | Open the link and confirm the code. |
-| Antigravity | Google account | Open the link in a browser on any device (none opens on this computer) and sign in to Google, then paste the code the page shows (or the page's whole address) into the box and click **Submit**. |
-| Copilot | GitHub account (device code) | Open the GitHub link (`https://github.com/login/device`) in a browser on any device, enter the code shown (click it to copy) and authorize it. |
-| Muse Code | Meta account | Open the link in a browser on any device (none opens on this computer), sign in to your Meta account and check that the page shows the code shown under the link. |
+| Anthropic Claude Code | Claude subscription / Anthropic Console | Open the link, authorise, then paste the code the page shows into the box and click **Submit**. |
+| OpenAI Codex | ChatGPT device code | Open the link, sign in to ChatGPT and enter the one-time code shown (click it to copy). |
+| OpenAI Codex | ChatGPT browser sign-in | A browser opens on this machine; finish signing in there. |
+| xAI Grok | xAI device code / xAI browser sign-in | Open the link and confirm the code. |
+| Google Antigravity | Google account | Open the link in a browser on any device (none opens on this computer) and sign in to Google, then paste the code the page shows (or the page's whole address) into the box and click **Submit**. |
+| GitHub Copilot | GitHub account (device code) | Open the GitHub link (`https://github.com/login/device`) in a browser on any device, enter the code shown (click it to copy) and authorize it. |
+| Meta Muse Code | Meta account | Open the link in a browser on any device (none opens on this computer), sign in to your Meta account and check that the page shows the code shown under the link. |
 
 The panel turns green with **Signed in ✓** when the CLI finishes. Expand **CLI output** to see the raw output if something goes wrong.
 

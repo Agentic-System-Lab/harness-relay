@@ -1033,7 +1033,7 @@ describe('scripts/docker/clis.ts', () => {
           expect(resolve(join(folder, 'bin'), readlinkSync(join(folder, 'bin', p)))).toBe(
             installedProgram(CLI_RECIPES[p], join(folder, p), 'linux'),
           );
-        expect(said).toContain(`error [clis] Codex was not installed: Codex is installed already\n`);
+        expect(said).toContain(`error [clis] OpenAI Codex was not installed: Codex is installed already\n`);
         expect(said).toContain('error [clis] Cline was not installed: npm failed\nnpm ERR!');
         // A version other than the one checked only warns.
         expect(said).toContain(`warn [clis] Pi says it is 0.0.1, not ${CHECKED_VERSIONS.pi}`);

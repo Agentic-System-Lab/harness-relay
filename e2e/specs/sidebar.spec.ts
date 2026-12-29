@@ -802,17 +802,20 @@ test.describe('the sidebar', () => {
 
     // With the names, the chevron turned down still ends there (once it has turned).
     await toggle.click();
-    await expect(health.locator('a[href="#/settings/antigravity"]')).toContainText('Antigravity');
+    await expect(health.locator('a[href="#/settings/antigravity"]')).toContainText('Google Antigravity');
     await expect.poll(async () => Math.abs((await measure()).chevron - dots.reportIcon)).toBeLessThan(0.5);
     expect((await measure()).overflow).toBe(0);
-    // Beside the names, the ＋ is centred on their line, as the dots are.
+    // Beside the names (or on the toggle's row when the names fill the previous line), the ＋ is centred on its line.
     const centre = (el: Locator) =>
       el.evaluate((node) => {
         const r = node.getBoundingClientRect();
         return r.top + r.height / 2;
       });
+    const addCentre = await centre(page.locator('.provider-health .health-add'));
     const nameCentre = await centre(page.locator('.provider-health a.health .health-name').last());
-    expect(Math.abs((await centre(page.locator('.provider-health .health-add'))) - nameCentre)).toBeLessThanOrEqual(1);
+    const toggleCentre = await centre(toggle);
+    const peerCentre = Math.abs(addCentre - nameCentre) <= 10 ? nameCentre : toggleCentre;
+    expect(Math.abs(addCentre - peerCentre)).toBeLessThanOrEqual(1);
     await add.click();
     await expect(page).toHaveURL(/#\/settings\/overview$/);
     await expect(page.getByRole('region', { name: 'Available members' })).toBeVisible();

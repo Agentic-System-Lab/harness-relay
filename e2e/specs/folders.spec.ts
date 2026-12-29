@@ -175,8 +175,8 @@ test.describe('several working directories', () => {
     acceptNextDialog(page);
     await codex.getByRole('button', { name: 'Apply to folder' }).click();
     await expect.poll(() => existsSync(join(second, 'b.txt'))).toBe(true);
-    expect(read(join(relay.workDir, 'a.txt'))).toBe('Written by Codex (Codex).\n');
-    expect(read(join(second, 'b.txt'))).toBe('Written by Codex (Codex).\n');
+    expect(read(join(relay.workDir, 'a.txt'))).toBe('Written by Codex (OpenAI Codex).\n');
+    expect(read(join(second, 'b.txt'))).toBe('Written by Codex (OpenAI Codex).\n');
   });
 
   test("Settings' default working directories are where new chats start", async ({ page, relay }) => {

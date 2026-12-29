@@ -107,7 +107,7 @@ describe('a CLI older than Harness Relay supports', () => {
     expect(usage).toMatchObject({ limits: [], problem: 'cliTooOld' });
     const models = await service.models('codex', true);
     expect(models.source).toBe('builtin');
-    expect(models.error).toBe(t().cliTooOld('Codex', '0.27.0', (await import('../src/shared/cliVersions')).MIN_VERSIONS.codex!));
+    expect(models.error).toBe(t().cliTooOld('OpenAI Codex', '0.27.0', (await import('../src/shared/cliVersions')).MIN_VERSIONS.codex!));
     await expect(service.assertNewEnough('codex')).rejects.toMatchObject({ status: 409 });
     await expect(service.logout('codex')).rejects.toMatchObject({ status: 409 });
     await expect(service.codexApiKeyLogin('sk-test')).rejects.toMatchObject({ status: 409 });

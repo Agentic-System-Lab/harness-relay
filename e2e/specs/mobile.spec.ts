@@ -335,7 +335,7 @@ test.describe('on a phone', () => {
       page.waitForEvent('download'),
       panel.getByRole('link', { name: 'Download', exact: true }).click(),
     ]);
-    expect(readFileSync(await download.path(), 'utf8')).toBe('Written by Claude (Claude Code).\n');
+    expect(readFileSync(await download.path(), 'utf8')).toBe('Written by Claude (Anthropic Claude Code).\n');
   });
 
   for (const lang of ['en', 'zh-TW'] as const)

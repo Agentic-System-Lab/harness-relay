@@ -810,7 +810,7 @@ async function claudeTurn(steps, o) {
 module.exports = {
   provider: 'claude',
   bin: 'claude',
-  label: 'Claude Code',
+  label: 'Anthropic Claude Code',
   name: 'Claude',
   version: '2.1.999 (Claude Code)',
   versionRe: /^2\.1\.999 \(Claude Code\)$/m,

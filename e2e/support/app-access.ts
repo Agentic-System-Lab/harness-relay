@@ -13,7 +13,7 @@ export async function openCommonApp(page: Page, relay: RelayServer, name: string
 export async function selectAssistant(row: Locator, enabled: boolean) {
   const access = row.locator('.app-chat-access');
   await access.locator('summary').click();
-  const claude = access.getByRole('button', { name: 'Claude Code', exact: true });
+  const claude = access.getByRole('button', { name: 'Anthropic Claude Code', exact: true });
   await expect(claude).toHaveAttribute('aria-pressed', String(!enabled));
   await claude.click();
   await expect(claude).toHaveAttribute('aria-pressed', String(enabled));

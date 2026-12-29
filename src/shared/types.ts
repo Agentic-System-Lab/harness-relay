@@ -173,13 +173,31 @@ export const GH_SIGNED_OUT = 'gh-signed-out';
 /** The oldest GitHub CLI that shares work with: `gh gist delete --yes` came in 2.66.0. */
 export const GH_MIN_VERSION = '2.66.0';
 
+/** The built-in proprietary / cloud AI members (each backed by a model company). */
+export type CloudProvider = Exclude<BuiltinProvider, OpenProvider>;
+export const CLOUD_PROVIDERS: readonly CloudProvider[] = ['claude', 'codex', 'grok', 'antigravity', 'copilot', 'muse'];
+
+export function isCloudProvider(p: Provider): p is CloudProvider {
+  return (CLOUD_PROVIDERS as readonly string[]).includes(p);
+}
+
+/** Backing company name prepended before each cloud AI member's name across the UI. */
+export const PROVIDER_COMPANY: Record<CloudProvider, string> = {
+  claude: 'Anthropic',
+  codex: 'OpenAI',
+  grok: 'xAI',
+  antigravity: 'Google',
+  copilot: 'GitHub',
+  muse: 'Meta',
+};
+
 export const PROVIDER_LABEL: Record<BuiltinProvider, string> = {
-  claude: 'Claude Code',
-  codex: 'Codex',
-  grok: 'Grok',
-  antigravity: 'Antigravity',
-  copilot: 'Copilot',
-  muse: 'Muse Code',
+  claude: 'Anthropic Claude Code',
+  codex: 'OpenAI Codex',
+  grok: 'xAI Grok',
+  antigravity: 'Google Antigravity',
+  copilot: 'GitHub Copilot',
+  muse: 'Meta Muse Code',
   opencode: 'OpenCode',
   goose: 'Goose',
   cline: 'Cline',
@@ -187,7 +205,22 @@ export const PROVIDER_LABEL: Record<BuiltinProvider, string> = {
   pi: 'Pi',
 };
 
-/** Display name for any provider: built-in CLI label, or the custom ACP harness's saved name (falling back to its slug). */
+/** Short chat @mention handle for a default or newly added member on each built-in CLI (never includes the company prefix). */
+export const PROVIDER_SHORT_NAME: Record<BuiltinProvider, string> = {
+  claude: 'Claude',
+  codex: 'Codex',
+  grok: 'Grok',
+  antigravity: 'Antigravity',
+  copilot: 'Copilot',
+  muse: 'Muse',
+  opencode: 'OpenCode',
+  goose: 'Goose',
+  cline: 'Cline',
+  openhands: 'OpenHands',
+  pi: 'Pi',
+};
+
+/** Display name for any provider: built-in CLI label (cloud AI members prefixed with their company name), or the custom ACP harness's saved name (falling back to its slug). */
 export function providerLabel(p: Provider, custom?: readonly { id: string; name: string }[] | readonly ProviderStatus[]): string {
   if (isBuiltinProvider(p)) return PROVIDER_LABEL[p];
   if (isCustomAcpProvider(p)) {
@@ -201,6 +234,20 @@ export function providerLabel(p: Provider, custom?: readonly { id: string; name:
     return slug;
   }
   return p;
+}
+
+/** Short @mention handle for a provider: built-in short name (without company prefix), or the first word of a custom ACP harness's label. */
+export function providerShortName(p: Provider, custom?: readonly { id: string; name: string }[] | readonly ProviderStatus[]): string {
+  if (isBuiltinProvider(p)) return PROVIDER_SHORT_NAME[p];
+  return providerLabel(p, custom).split(' ')[0]!;
+}
+
+/**
+ * Whether `providerLabel(p)` carries a cloud company prefix (`Anthropic `, `OpenAI `, etc.).
+ * Mirrors `provider_has_company_prefix` in `bend/features.bend`.
+ */
+export function providerHasCompanyPrefix(p: Provider): boolean {
+  return isCloudProvider(p) && PROVIDER_LABEL[p].startsWith(`${PROVIDER_COMPANY[p]} `);
 }
 
 /** UI languages. The server localizes its messages from the `X-Relay-Lang` request header. */

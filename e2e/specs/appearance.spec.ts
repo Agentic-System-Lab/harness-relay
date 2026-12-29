@@ -183,11 +183,12 @@ test.describe('the guided tour', () => {
     await page.reload();
     await appShown(page);
     await expect(tour(page)).toHaveCount(0);
-    await expect(nudge(page)).toContainText(`The guided tour has ${titles.length - 1} topics you have not read. Take a look?`);
+    await expect(nudge(page)).toContainText(`The guided tour has ${titles.length} topics you have not read. Take a look?`);
     await nudge(page).getByRole('button', { name: 'Show me' }).click();
-    await expect(shown(page)).toHaveText('Get a member ready');
-    await expect(checked(page)).toHaveText(['Meet Harness Relay', 'Get a member ready']);
-    await expect(tour(page).locator('.tour-changed')).toHaveText(Array(5).fill('Updated'));
+    await expect(shown(page)).toHaveText('Meet Harness Relay');
+    await expect(tour(page)).toContainText('Anthropic Claude Code, OpenAI Codex, GitHub Copilot');
+    await expect(checked(page)).toHaveText(['Meet Harness Relay']);
+    await expect(tour(page).locator('.tour-changed')).toHaveText(Array(6).fill('Updated'));
     await expect(listed(page, 'Start a chat')).toContainText('Updated');
 
     await expect(listed(page, 'After a reply')).not.toContainText('Updated');
@@ -205,8 +206,11 @@ test.describe('the guided tour', () => {
     });
     await page.reload();
     await appShown(page);
-    await expect(nudge(page)).toContainText(`The guided tour has ${titles.length - 2} topics you have not read.`);
+    await expect(nudge(page)).toContainText(`The guided tour has ${titles.length - 1} topics you have not read.`);
     await nudge(page).getByRole('button', { name: 'Show me' }).click();
+    await expect(shown(page)).toHaveText('Meet Harness Relay');
+    await expect(tour(page)).toContainText('Anthropic Claude Code, OpenAI Codex, GitHub Copilot');
+    await tour(page).getByRole('button', { name: 'Next' }).click();
     // Getting a member ready changed since: it tells of Ollama, custom ACP, pausing members, avatars, lead agent config, and Settings' search, now.
     await expect(shown(page)).toHaveText('Get a member ready');
     await expect(tour(page)).toContainText('custom ACP');

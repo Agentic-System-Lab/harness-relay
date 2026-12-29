@@ -10,11 +10,11 @@ export const KITS_SETUP_KEY = 'relay:kits-setup-done';
 export const KITS_COLLAPSED_KEY = 'relay:kits-collapsed';
 /** Set when the user dismisses the scenario tool-kit shortcut in New chat / automation / project. */
 export const KITS_PROMPT_DISMISSED_KEY = 'relay:kits-prompt-dismissed';
-export const TOUR_VERSION = 88;
+export const TOUR_VERSION = 89;
 
 /** Ordered like tour.steps in both locales. Topics added after the checklist also record when they first appeared. */
 export const TOUR_STEPS = [
-  { id: 'welcome', revision: 17 },
+  { id: 'welcome', revision: 89 }, // cloud AI members named with their backing companies (Anthropic Claude Code, OpenAI Codex, GitHub Copilot)
   { id: 'agents', revision: 81 }, // signing in, pausing/resuming members without signing out or deleting, member character avatars & clickable role profiles, the open agents' model connections (incl. one-click local Ollama install & quick-connect), custom ACP harnesses with automated compatibility checks, per-task lead model routing (auto-populated member model dropdown), simplified long-term memory (FTS5/optional local vector recall, retention & dry-run tidy), suggestions and agent config, Settings' search
   { id: 'apps', revision: 83 }, // recommended scenario kits, on-demand tool scoping, Auto Team tool suggestions, common apps and the tool library (for built-in and custom ACP CLIs)
   { id: 'chat', revision: 64 }, // examples, meeting notes, More settings, per-member read-only cap in Team settings, attachments, local/cloud voice input
