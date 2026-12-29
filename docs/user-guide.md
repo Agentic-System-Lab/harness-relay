@@ -1459,6 +1459,10 @@ When your sidebar holds many conversations, automations, and projects — or you
 - **Strictly read-only:** The lead member summarizes progress across your chats, automations, projects, and notifications, or explains how Harness Relay features work, without editing files, changing settings, or waking any idle conversation or task.
 - **One-click routing:** Below each answer, the lead member lists up to five verified destinations (a specific conversation, automation, project board or section, Settings card/row, Notification Inbox, or Guided tour). Click any card to jump straight there while keeping your persisted Q&A history available until you click **Clear**.
 
+### Switching members when a model policy blocks a reply
+
+If a member cannot fulfill your request because of its own model's content, safety, or usage policy (distinct from Harness Relay's file permissions, sandbox, or missing tools), Harness Relay detects it—whether from the provider's refusal signal, the member's structured notice, or a clear verbal policy refusal—and shows a **Try another member?** card directly under that reply. It lists other teammates already in the conversation first (preferring different model providers/makers), followed by other locally ready CLIs you can add in one click. Click a candidate button to hand the original question straight to that member (preserving any stricter per-member permission cap when adding a new member), or click **Not now** to dismiss. Harness Relay never auto-switches across CLIs without your click, and cards never appear on unattended automations.
+
 ## 5. Tips for writing roles
 
 - Give each agent a distinct responsibility and say what it should **not** do ("don't edit files yourself").

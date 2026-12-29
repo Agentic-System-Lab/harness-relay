@@ -2908,6 +2908,23 @@ export const zhTW = {
       } as Record<OutboxStatus, string>,
     },
   },
+  policyHandoff: {
+    title: '改由其他成員試試看？',
+    ariaLabel: (agent: string, isLead?: boolean) => `${isLead ? agent : `@${agent}`} 因模型政策受限後的切換成員建議`,
+    intro: (agent: string, isLead?: boolean) =>
+      `${isLead ? agent : `@${agent}`} 因模型本身政策限制無法完成這項請求。你可以直接點選下方其他可用成員，把原本的問題轉交給他繼續處理。`,
+    askMember: (name: string) => `轉交給 @${name}`,
+    addAndAsk: (name: string) => `加入並轉交給 ${name}`,
+    switching: '轉交中…',
+    dismiss: '不用了',
+    switched: (name: string) => `已將原本的問題轉交給 @${name}。`,
+    switchedAdded: (name: string) => `已將 @${name} 加入團隊，並轉交原本的問題。`,
+    status: {
+      pending: '模型政策限制',
+      switched: '已轉交',
+      dismissed: '已略過',
+    },
+  },
   approval: {
     heading: {
       command: '想執行指令',
@@ -7761,7 +7778,7 @@ export const zhTW = {
       },
       {
         title: '收到回覆後',
-        body: '點回覆可展開「參考了 N 則記憶」與長期記憶卡片，或按朗讀聽回覆、本輪重點與語音簡報；點追問或選取文字可在側邊私下追問。打 / 可挑技能，回覆也能附互動卡片與畫布。',
+        body: '點回覆可展開記憶卡片或朗讀重點與語音簡報；點追問或選取文字可在側邊私下追問；遇模型政策限制時可一鍵改交其他成員。打 / 可挑技能，回覆也能附互動卡片與畫布。',
         action: '開啟語音輸出設定',
       },
       {

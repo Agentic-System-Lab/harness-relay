@@ -4907,6 +4907,23 @@ export function createApp({
     return c.json(saved);
   });
 
+  // Answer a policy-refusal member handoff card: dismiss it, or switch/add another member to answer the original question.
+  app.post('/api/conversations/:id/messages/:messageId/policy-handoff', async (c) => {
+    const conv = getConv(c.req.param('id'));
+    const messageId = c.req.param('messageId');
+    const b = await body<{ action?: unknown; optionId?: unknown }>(c);
+    if (b.action === 'dismiss') {
+      const res = await orchestrator.answerPolicyHandoff(conv.id, messageId, { action: 'dismiss' });
+      return c.json(res);
+    }
+    if (b.action === 'switch') {
+      if (typeof b.optionId !== 'string' || !b.optionId.trim()) throw new HttpError(400, t().invalidField('optionId'));
+      const res = await orchestrator.answerPolicyHandoff(conv.id, messageId, { action: 'switch', optionId: b.optionId.trim() });
+      return c.json(res);
+    }
+    throw new HttpError(400, t().invalidField('action'));
+  });
+
   /**
    * Saves `input` as the conversation's schedule, checked as the schedule form's is (it replaces the one
    * there was), and answers it as the browser sees it.

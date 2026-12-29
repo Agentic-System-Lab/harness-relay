@@ -50,6 +50,7 @@ import {
   type RunUsage,
   type SteerTurn,
 } from './types';
+import { isPolicyRefusalErrorText } from '../../shared/policyHandoff';
 import { t } from '../i18n';
 import { isOutsideRel, overlaps, patternPath, agentProtectedReads, relayTmpDir, RUN_TMP_PREFIXES } from '../protect';
 import { CLAUDE_PROVIDER_SWITCHES, claudeProviderSwitch } from '../agentEnv';
@@ -1961,6 +1962,7 @@ export function createClaudeParser(
   };
   let result: Record<string, any> | null = null;
   let sessionId: string | undefined;
+  let refused = false;
 
   /**
    * What Claude Code reports about its own run and its background tasks (`type: 'system'`), as Claude
@@ -2044,6 +2046,7 @@ export function createClaudeParser(
         if (e.type === 'message_start') {
           if (e.message?.id) streamedMessages.add(e.message.id);
           structuredBlocks.clear();
+          refused = false;
         }
         if (e.type === 'content_block_start') {
           if (e.content_block?.type === 'text') openTextBlocks.add(e.index);
@@ -2068,6 +2071,9 @@ export function createClaudeParser(
         if (e.type === 'content_block_delta' && e.delta?.type === 'thinking_delta' && e.delta.thinking) {
           emit({ type: 'thinking', text: e.delta.thinking });
         }
+        if (e.type === 'message_delta' && typeof e.delta?.stop_reason === 'string') {
+          refused = e.delta.stop_reason === 'refusal';
+        }
         if (e.type === 'content_block_stop') {
           if (openTextBlocks.delete(e.index)) emit({ type: 'text_end' });
           if (structuredBlocks.delete(e.index)) emit({ type: 'text_end' });
@@ -2077,6 +2083,7 @@ export function createClaudeParser(
       }
       case 'assistant': {
         const msg = ev.message ?? {};
+        if (!parentId && typeof msg.stop_reason === 'string') refused = msg.stop_reason === 'refusal';
         const streamed = msg.id && streamedMessages.has(msg.id);
         for (const block of Array.isArray(msg.content) ? msg.content : []) {
           if (block.type === 'tool_use') {
@@ -2170,6 +2177,9 @@ export function createClaudeParser(
     },
     get sessionId() {
       return sessionId;
+    },
+    get refused() {
+      return refused;
     },
   };
 }
@@ -2611,17 +2621,20 @@ async function runClaudeTurn(
   const usage = claudeTurnUsage(r, before);
   // A shape it could not answer in after its retries: the turn's text is read instead.
   const unshaped = Boolean(run.jsonSchema) && r.subtype === 'error_max_structured_output_retries';
+  const policyRefusal = parser.refused || r.stop_reason === 'refusal';
   if (r.is_error && !unshaped) {
     if (r.subtype === 'error_max_budget_usd' && run.maxBudgetUsd)
       throw new AgentRunError(t().claudeBudgetReached(run.maxBudgetUsd), false, usage);
     const detail = typeof r.result === 'string' && r.result ? r.result : (r.errors ?? []).join('\n') || r.subtype;
     const otherAccount = o.sessionId && claudeOtherAccountSession(`${detail ?? ''}\n${claudeOwnText(res)}`) ? 'other' : undefined;
-    throw new AgentRunError(String(detail || t().claudeError), false, usage, otherAccount);
+    const isRefusal = policyRefusal || isPolicyRefusalErrorText(String(detail ?? ''));
+    throw new AgentRunError(String(detail || t().claudeError), false, usage, otherAccount, isRefusal);
   }
   return {
     sessionId: parser.sessionId ?? newSessionId ?? o.sessionId,
     ...usage,
     ...(run.jsonSchema && !unshaped && r.structured_output !== undefined ? { structured: r.structured_output } : {}),
+    ...(policyRefusal ? { policyRefusal: true } : {}),
   };
 }
 

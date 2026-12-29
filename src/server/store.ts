@@ -73,6 +73,8 @@ import type {
   InboxSummary,
   Lang,
   LeadReview,
+  MemberHandoffOption,
+  MemberHandoffPart,
   CheckList,
   ConversationSettings,
   ChecksResult,
@@ -1006,6 +1008,59 @@ function toPart(r: PartRow): MessagePart {
         ...(typeof d.summary === 'string' && d.summary ? { summary: d.summary } : {}),
       };
     }
+    case 'member-handoff': {
+      const d = parseJson<{ source?: unknown; reason?: unknown; options?: unknown; status?: unknown; chosen?: unknown }>(r.data, {});
+      const source: MemberHandoffPart['source'] =
+        d.source === 'api' || d.source === 'declared' || d.source === 'heuristic' ? d.source : 'declared';
+      const status: MemberHandoffPart['status'] =
+        d.status === 'pending' || d.status === 'switched' || d.status === 'dismissed' ? d.status : 'pending';
+      const options: MemberHandoffOption[] = Array.isArray(d.options)
+        ? d.options.flatMap((o: unknown): MemberHandoffOption[] => {
+            if (!o || typeof o !== 'object') return [];
+            const x = o as Record<string, unknown>;
+            if (typeof x.id !== 'string' || !x.id || typeof x.name !== 'string' || !x.name || typeof x.provider !== 'string') return [];
+            if (!isBuiltinProvider(x.provider) && !isCustomAcpProvider(x.provider)) return [];
+            if (x.kind !== 'member' && x.kind !== 'provider') return [];
+            return [
+              {
+                id: x.id,
+                kind: x.kind,
+                ...(typeof x.agentId === 'string' && x.agentId ? { agentId: x.agentId } : {}),
+                name: x.name,
+                provider: x.provider as Provider,
+                ...(typeof x.model === 'string' && x.model ? { model: x.model } : {}),
+                ...(typeof x.role === 'string' && x.role ? { role: x.role } : {}),
+              },
+            ];
+          })
+        : [];
+      const c = d.chosen && typeof d.chosen === 'object' ? (d.chosen as Record<string, unknown>) : undefined;
+      const chosen =
+        c &&
+        typeof c.id === 'string' &&
+        (c.kind === 'member' || c.kind === 'provider') &&
+        typeof c.agentId === 'string' &&
+        typeof c.name === 'string' &&
+        typeof c.provider === 'string' &&
+        (isBuiltinProvider(c.provider) || isCustomAcpProvider(c.provider))
+          ? {
+              id: c.id,
+              kind: c.kind as 'member' | 'provider',
+              agentId: c.agentId,
+              name: c.name,
+              provider: c.provider as Provider,
+              ...(c.added === true ? { added: true as const } : {}),
+            }
+          : undefined;
+      return {
+        type: 'member-handoff',
+        source,
+        ...(typeof d.reason === 'string' && d.reason ? { reason: d.reason } : {}),
+        options,
+        status,
+        ...(chosen ? { chosen } : {}),
+      };
+    }
     default:
       return { type: 'text', text: r.text ?? '' };
   }
@@ -1107,7 +1162,8 @@ function partColumns(p: MessagePart): (string | null)[] {
     case 'command-changed':
     case 'handover':
     case 'job':
-    case 'interactive': {
+    case 'interactive':
+    case 'member-handoff': {
       const { type: _type, ...data } = p;
       return [null, null, null, null, null, null, null, JSON.stringify(data)];
     }

@@ -94,7 +94,9 @@ import type {
   RelayToolGroup,
   ReportedUsage,
   MessagePart,
+  MemberHandoffPart,
   MemoryPartNote,
+  PolicyRefusalSource,
   HandoverPart,
   OutboxItem,
   Lang,
@@ -178,6 +180,7 @@ import {
   projectOpeningUnattended,
   resolveRunEffort,
   PROVIDERS,
+  POLICY_HANDOFF_LIMITS,
   SCHEDULE_LIMITS,
 } from '../shared/types';
 import type { SkillInvocation, SkillMenu, SkillMenuGroup, SkillRequest, SkillUse } from '../shared/types';
@@ -218,6 +221,16 @@ import {
   type JobPlace,
 } from './jobs';
 import { checkProposal, interactiveLine, maskValues, refusedHostsToTell, splitHandoffs, withoutHandoffBlocks } from '../shared/handoffs';
+import {
+  detectVerbalPolicyRefusal,
+  isPolicyRefusalErrorText,
+  policyHandoffAllowed,
+  policyHandoffApplyAction,
+  selectPolicyHandoffCandidates,
+  splitPolicyHandoff,
+  uniqueMemberName,
+  withoutPolicyHandoff,
+} from '../shared/policyHandoff';
 import { askingReplies, splitAsk } from '../shared/ask';
 import { splitSteps, stepsAnswerText, stepsOfMessage, withoutStepsTail } from '../shared/steps';
 import { splitHtmlWidgets, splitUi, uiAnswerSummary, uiPartsOfMessage, validateUiAnswer } from '../shared/ui';
@@ -1032,6 +1045,11 @@ interface Run {
    */
   refuseApprovals?: boolean;
   /**
+   * The user switched a policy-refused request from another member to this member (`answerPolicyHandoff`).
+   * Runs only that member for one round and suppresses further relay handoffs.
+   */
+  policyHandoff?: { fromName: string; questionText?: string };
+  /**
    * The lead review alone, which the user asked for again (`reviewAgain()`): no turns, no checks, no pre-filter, no
    * folder taken. The id of the card whose replies it reviews, which it turns back to reviewing in place.
    */
@@ -1196,6 +1214,8 @@ interface StartOptions {
   beforePost?: () => void;
   /** Run just these agents, for one round (retrying replies). */
   only?: AgentConfig[];
+  /** Policy-refusal handoff context when the user clicked a switch option on a `member-handoff` card. */
+  policyHandoff?: { fromName: string; questionText?: string };
   /** The user asked for the round's lead review again (`reviewAgain()`): no turns, the review alone, on this card. */
   reviewOnly?: string;
   /**
@@ -1944,6 +1964,26 @@ function takeHandoffBlocks(msg: ChatMessage): HandoffBlock[] {
     else msg.parts.splice(i, 1);
   }
   return blocks;
+}
+
+/**
+ * Takes a finished reply's `<policy-handoff>…</policy-handoff>` block out of its text parts and returns
+ * the first declared reason, if any.
+ */
+function takePolicyHandoff(msg: ChatMessage): { reason?: string } | undefined {
+  let declared: { reason?: string } | undefined;
+  const remove: number[] = [];
+  for (let i = 0; i < msg.parts.length; i++) {
+    const part = msg.parts[i]!;
+    if (part.type !== 'text') continue;
+    const split = splitPolicyHandoff(part.text);
+    if (!split.declared && split.text === part.text) continue;
+    if (split.declared && (!declared || (!declared.reason && split.declared.reason))) declared = split.declared;
+    if (split.text) part.text = split.text;
+    else remove.push(i);
+  }
+  for (let i = remove.length - 1; i >= 0; i--) msg.parts.splice(remove[i]!, 1);
+  return declared;
 }
 
 function reportedUsage(result?: ReportedUsage): ReportedUsage {
@@ -4658,6 +4698,280 @@ export class Orchestrator {
     part.status = status;
     this.store.saveMessage(conv.id, msg, true);
     this.hub.emit(conv.id, { type: 'message', message: msg });
+  }
+
+  /**
+   * Answer a policy-refusal member handoff card (`POST /api/conversations/:id/messages/:messageId/policy-handoff`):
+   * - `dismiss`: marks the card dismissed without starting a turn.
+   * - `switch`: re-validates live availability on the server (`policyHandoffApplyAction()`), optionally adds
+   *   a locally ready CLI to the team (inheriting the refusing member's role and permission cap, never escalating),
+   *   marks the card switched, and hands off the original user question directly to the selected member.
+   */
+  async answerPolicyHandoff(
+    convId: string,
+    messageId: string,
+    input: { action: 'dismiss' } | { action: 'switch'; optionId: string },
+  ): Promise<{ status: MemberHandoffPart['status']; added?: boolean; agentId?: string }> {
+    const conv0 = this.store.get(convId);
+    if (!conv0 || this.deleting.has(convId)) throw new HttpError(404, t().conversationNotFound);
+    const msg0 = conv0.messages.find((m) => m.id === messageId);
+    const part0 = msg0?.parts.find((p): p is MemberHandoffPart => p.type === 'member-handoff');
+    if (!msg0 || !part0) throw new HttpError(404, t().policyHandoff.notFound);
+
+    if (input.action === 'dismiss') {
+      const decision = policyHandoffApplyAction({
+        isUserConfirmed: true,
+        isIdle: true,
+        isPending: part0.status === 'pending',
+        isDismiss: true,
+        optionValid: false,
+        isExistingMember: false,
+        targetReady: false,
+        targetPaused: false,
+      });
+      if (decision !== 'dismiss') throw new HttpError(409, t().policyHandoff.alreadyAnswered);
+      part0.status = 'dismissed';
+      this.store.saveMessage(conv0.id, msg0, true);
+      this.hub.emit(conv0.id, { type: 'message', message: msg0 });
+      return { status: 'dismissed' };
+    }
+
+    const act = this.userAct(convId);
+    let conv = this.getIdle(convId);
+    let msg = conv.messages.find((m) => m.id === messageId);
+    let part = msg?.parts.find((p): p is MemberHandoffPart => p.type === 'member-handoff');
+    if (!msg || !part) throw new HttpError(404, t().policyHandoff.notFound);
+    if (part.status !== 'pending') throw new HttpError(409, t().policyHandoff.alreadyAnswered);
+
+    const option = part.options.find((o) => o.id === input.optionId);
+    if (!option) throw new HttpError(400, t().policyHandoff.invalidOption);
+
+    let refusingAgent = msg.author.kind === 'agent' ? this.agentById(conv, msg.author.agentId) : undefined;
+    let target: AgentConfig;
+    let added = false;
+
+    if (option.kind === 'member') {
+      const existing = option.agentId ? conv.agents.find((a) => a.id === option.agentId) : undefined;
+      const targetPaused = Boolean(existing && this.isPaused(existing.provider));
+      const decision = policyHandoffApplyAction({
+        isUserConfirmed: true,
+        isIdle: true,
+        isPending: part.status === 'pending',
+        isDismiss: false,
+        optionValid: true,
+        isExistingMember: true,
+        targetReady: Boolean(existing),
+        targetPaused,
+      });
+      if (decision !== 'switch-member' || !existing) {
+        if (existing && targetPaused) throw new HttpError(409, t().memberPausedTurn(this.pausedLabel(existing.provider)));
+        throw new HttpError(409, t().policyHandoff.memberGone(option.name));
+      }
+      target = existing;
+    } else {
+      const effectivePerm = effectiveMemberPermission(conv.settings.permission, refusingAgent?.permission);
+      const [ctx, defaultModel] = await Promise.all([
+        this.planner.context(undefined, undefined, false, effectivePerm).catch(() => undefined),
+        isOpenProvider(option.provider) ? this.planner.defaultModel?.(option.provider).catch(() => undefined) : Promise.resolve(undefined),
+      ]);
+      // Re-validate idle state, card status, pause state, and team limit atomically after all awaits (no TOCTOU).
+      conv = this.getIdle(convId);
+      msg = conv.messages.find((m) => m.id === messageId);
+      part = msg?.parts.find((p): p is MemberHandoffPart => p.type === 'member-handoff');
+      if (!msg || !part) throw new HttpError(404, t().policyHandoff.notFound);
+      if (part.status !== 'pending') throw new HttpError(409, t().policyHandoff.alreadyAnswered);
+      refusingAgent = msg.author.kind === 'agent' ? this.agentById(conv, msg.author.agentId) : undefined;
+
+      const maxAgents = this.settings.limits().maxTeamAgents;
+      const targetPaused = this.isPaused(option.provider);
+      const available = Boolean(ctx?.available.includes(option.provider));
+      const hasRoom = conv.agents.length < maxAgents;
+      const decision = policyHandoffApplyAction({
+        isUserConfirmed: true,
+        isIdle: true,
+        isPending: part.status === 'pending',
+        isDismiss: false,
+        optionValid: true,
+        isExistingMember: false,
+        targetReady: available && hasRoom,
+        targetPaused,
+      });
+      if (decision !== 'add-and-switch') {
+        if (targetPaused) throw new HttpError(409, t().memberPausedTurn(this.pausedLabel(option.provider)));
+        if (!hasRoom) throw new HttpError(409, t().policyHandoff.teamFull(maxAgents));
+        throw new HttpError(409, t().policyHandoff.providerUnavailable(this.pausedLabel(option.provider)));
+      }
+      const account = ctx?.accounts?.[option.provider]?.[0] || undefined;
+      const clampedPerm = normalizePlannedMemberPermission(conv.settings.permission, refusingAgent?.permission);
+      target = {
+        id: randomUUID(),
+        name: uniqueMemberName(
+          option.name || this.pausedLabel(option.provider),
+          conv.agents.map((a) => a.name),
+        ),
+        provider: option.provider,
+        role: refusingAgent?.role || 'General-purpose assistant.',
+        ...(defaultModel ? { model: defaultModel } : {}),
+        ...(account ? { account } : {}),
+        // Preserve any stricter per-member permission cap from the refusing member; never escalate.
+        ...(clampedPerm ? { permission: clampedPerm } : {}),
+      };
+      conv.agents.push(target);
+      this.store.saveMeta(conv);
+      added = true;
+    }
+
+    const msgIdx = conv.messages.indexOf(msg);
+    const question =
+      (msg.usageQuestionId ? conv.messages.find((m) => m.id === msg.usageQuestionId) : undefined) ??
+      conv.messages.slice(0, msgIdx >= 0 ? msgIdx : conv.messages.length).findLast((m) => m.author.kind === 'user');
+    const questionText = question ? textOf(question).slice(0, 1200) : undefined;
+    const fromName = msg.agentName ?? refusingAgent?.name ?? 'member';
+
+    part.status = 'switched';
+    part.chosen = {
+      id: option.id,
+      kind: option.kind,
+      agentId: target.id,
+      name: target.name,
+      provider: target.provider,
+      ...(added ? { added: true } : {}),
+    };
+    this.store.saveMessage(conv.id, msg, true);
+    this.hub.emit(conv.id, { type: 'message', message: msg });
+    if (added) this.emitConversation(conv);
+
+    try {
+      await this.start(conv, '', {
+        act,
+        only: [target],
+        usageQuestionId: question?.id,
+        policyHandoff: { fromName, ...(questionText ? { questionText } : {}) },
+      });
+    } catch (err) {
+      part.status = 'pending';
+      delete part.chosen;
+      this.store.saveMessage(conv.id, msg, true);
+      this.hub.emit(conv.id, { type: 'message', message: msg });
+      if (added) {
+        conv.agents = conv.agents.filter((a) => a.id !== target.id);
+        this.store.saveMeta(conv);
+        this.emitConversation(conv);
+      }
+      throw err;
+    }
+    return { status: 'switched', ...(added ? { added: true } : {}), agentId: target.id };
+  }
+
+  /**
+   * Fast, bounded lookup of locally ready providers permitted at `permission`, falling back to `[]`
+   * on error or timeout so a slow probe never delays a finished reply.
+   */
+  private async availableProvidersForHandoff(permission: Permission): Promise<Provider[]> {
+    const TIMEOUT_MS = 2500;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      const ctx = await Promise.race([
+        this.planner.context(undefined, undefined, false, permission).catch(() => undefined),
+        new Promise<undefined>((resolve) => {
+          timer = setTimeout(() => resolve(undefined), TIMEOUT_MS);
+        }),
+      ]);
+      return ctx?.available ?? [];
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+  }
+
+  /**
+   * Collect agents and providers that already hit a model policy refusal on this same question,
+   * so consecutive handoff cards never suggest bouncing back to an already-refused member.
+   */
+  private alreadyRefusedForQuestion(
+    conv: Conversation,
+    questionId: string | undefined,
+    currentMsgId: string,
+  ): { excludeAgentIds: Set<string>; excludeProviders: Set<Provider> } {
+    const excludeAgentIds = new Set<string>();
+    const excludeProviders = new Set<Provider>();
+    const scope = questionId
+      ? conv.messages.filter((m) => m.id !== currentMsgId && m.usageQuestionId === questionId)
+      : (() => {
+          const idx = conv.messages.findIndex((m) => m.id === currentMsgId);
+          const before = idx >= 0 ? conv.messages.slice(0, idx) : conv.messages;
+          const sinceUser = before.findLastIndex((m) => m.author.kind === 'user');
+          return before.slice(sinceUser >= 0 ? sinceUser + 1 : 0);
+        })();
+    for (const m of scope) {
+      if (m.author.kind !== 'agent') continue;
+      if (!m.parts.some((p) => p.type === 'member-handoff')) continue;
+      excludeAgentIds.add(m.author.agentId);
+      if (m.provider) excludeProviders.add(m.provider);
+    }
+    return { excludeAgentIds, excludeProviders };
+  }
+
+  /**
+   * Attach a `member-handoff` recommendation card to `msg` when a model policy refusal was detected
+   * and `policyHandoffAllowed()` permits it.
+   */
+  private async attachPolicyHandoff(
+    conv: Conversation,
+    agent: AgentConfig,
+    msg: ChatMessage,
+    run: Run,
+    refusal: { source: PolicyRefusalSource; reason?: string },
+  ): Promise<void> {
+    const isUnattended = this.isUnattendedRun(run);
+    const taskGroup = this.store.taskGroupOf(conv.id);
+    const isDiscovery =
+      conv.taskRole === 'discovery' ||
+      Boolean(taskGroup && this.store.taskThreads(taskGroup.id).some((th) => th.id === conv.id && th.role === 'discovery'));
+    const alreadyAttached = msg.parts.some((p) => p.type === 'member-handoff');
+    if (
+      !policyHandoffAllowed({
+        isUnattended,
+        isDiscovery,
+        isSubModel: false,
+        hasCandidates: true,
+        alreadyAttached,
+      })
+    ) {
+      return;
+    }
+    const effectivePerm = effectiveMemberPermission(conv.settings.permission, agent.permission);
+    const availableProviders = await this.availableProvidersForHandoff(effectivePerm);
+    const pausedProviders = new Set<Provider>(
+      [...PROVIDERS, ...this.settings.customAcp.list().map((h) => h.provider)].filter((p) => this.isPaused(p)),
+    );
+    const { excludeAgentIds, excludeProviders } = this.alreadyRefusedForQuestion(conv, msg.usageQuestionId ?? run.usageQuestionId, msg.id);
+    const options = selectPolicyHandoffCandidates({
+      refusingAgent: agent,
+      team: conv.agents,
+      availableProviders,
+      pausedProviders,
+      excludeAgentIds,
+      excludeProviders,
+      labelOf: (p) => this.pausedLabel(p),
+    });
+    if (
+      !policyHandoffAllowed({
+        isUnattended,
+        isDiscovery,
+        isSubModel: false,
+        hasCandidates: options.length > 0,
+        alreadyAttached: msg.parts.some((p) => p.type === 'member-handoff'),
+      })
+    ) {
+      return;
+    }
+    msg.parts.push({
+      type: 'member-handoff',
+      source: refusal.source,
+      ...(refusal.reason ? { reason: refusal.reason } : {}),
+      options,
+      status: 'pending',
+    });
   }
 
   /** The card of a long-term memory note in the reply that saved it, as the note now is. */
@@ -9831,6 +10145,7 @@ export class Orchestrator {
         ((posted.length > 0 && posted.every(isWatchedJobMsg)) || (watchedJobStart && posted.length === 0));
       const builtRun: Run = {
         followUp: opts.followUp?.text.slice(0, 600) ?? ((resume && pausedFollowUp) || restarted?.followUp ? '' : undefined),
+        ...(opts.policyHandoff ? { policyHandoff: opts.policyHandoff } : {}),
         ...(runDirect(Boolean(opts.skill), Boolean(resume), Boolean(pausedDirect)) || restarted?.direct ? { direct: true as const } : {}),
         usageQuestionId:
           opts.usageQuestionId ??
@@ -16740,7 +17055,7 @@ export class Orchestrator {
         hopsLeft--;
         const msg = await this.turn(conv, agent, run, { mode, round: 1, rounds: 1, handedBy, hopsLeft, answered: answered(agent) });
         await run.checks?.checkpoint(agent.name);
-        if (relayHandsOff(spoke(msg), run.followUp !== undefined, Boolean(run.direct))) {
+        if (relayHandsOff(spoke(msg), run.followUp !== undefined, Boolean(run.direct || run.policyHandoff))) {
           for (const next of activeSpeakers(parseMentions(textOf(msg), conv.agents, agent.id), (p) => this.isPaused(p))) {
             if (!queue.some((q) => q.agent.id === next.id)) queue.push({ agent: next, handedBy: agent.name });
           }
@@ -18805,6 +19120,7 @@ export class Orchestrator {
   private async turn(conv: Conversation, agent: AgentConfig, run: Run, info: TurnInfo): Promise<ChatMessage> {
     info.followUp = run.followUp;
     if (run.direct) info.direct = true;
+    if (run.policyHandoff) info.policyHandoff = run.policyHandoff;
     // Harness Relay stopping cut its last turn off: it carries on, told so once.
     if (run.cutOff?.delete(agent.id)) info.cutOff = true;
     // A turn of its put off until its plan's usage limit resets is moot now that it takes one (`makeUpTurn()`).
@@ -19552,6 +19868,7 @@ export class Orchestrator {
     let taskExpectingReplies: { threadId: string; title: string }[] = [];
     let spent: ReportedUsage = {};
     let compaction: CompactionUsage | undefined;
+    let apiPolicyRefusal = false;
     // `repair`: the turn's reply left out cards it needs (`handoffGaps()`), and this one more run of the same
     // session asks for them, in the same reply: its prompt alone, nothing of the chat delivered nor seen.
     // `recovery`: an attempt after one that failed (`turn()`'s loop), told it carries on or is sent again.
@@ -20232,6 +20549,7 @@ export class Orchestrator {
             }),
         );
         spent = addUsage(spent, result);
+        if (result.policyRefusal) apiPolicyRefusal = true;
         this.clearAuthExpired(agent.provider, account, 'turn_succeeded');
         if (meetingDelta) {
           (run.meetingPromptedBy ??= new Map()).set(agent.id, meetingDelta.maxSeq);
@@ -20416,6 +20734,14 @@ export class Orchestrator {
           break;
         } catch (err) {
           if ((err instanceof AgentRunError && err.aborted) || run.abort.signal.aborted || this.isPaused(agent.provider)) throw err;
+          // A provider content/safety policy refusal is never retried, never resets the session, and never cools down the model.
+          if ((err instanceof AgentRunError && err.policyRefusal) || isPolicyRefusalErrorText((err as Error).message)) {
+            this.store.durable.appendEvent(conv.id, run.durableRunId, 'turn_failed', {
+              agent: agent.name,
+              kind: 'other',
+            });
+            throw err;
+          }
           const kind = classifyRunError((err as Error).message, err instanceof AgentRunError ? err.kind : undefined);
           const said = agentSaid(msg);
           // A stale or missing CLI session (e.g. the working directory changed): start over in a fresh session, once.
@@ -20519,6 +20845,7 @@ export class Orchestrator {
       // ask marker, a steps block and a <progress> block end it.
       this.takeMemory(conv, msg, agent);
       takeSchedule(msg);
+      const declaredPolicyHandoff = takePolicyHandoff(msg);
       // Its task blocks (messages to other threads, cards, its thread's purpose), in a task group's thread;
       // then its share with the project's folder. A block not sent or applied is asked for again below. Sending from
       // here until its wake is settled: what it sends is read by no task until then (`doneSending()`).
@@ -20725,6 +21052,22 @@ export class Orchestrator {
         ]),
       ]);
       const text = textOf(msg);
+      const policyRefusalDetected: { source: PolicyRefusalSource; reason?: string } | undefined = apiPolicyRefusal
+        ? { source: 'api', ...(declaredPolicyHandoff?.reason ? { reason: declaredPolicyHandoff.reason } : {}) }
+        : declaredPolicyHandoff
+          ? { source: 'declared', ...(declaredPolicyHandoff.reason ? { reason: declaredPolicyHandoff.reason } : {}) }
+          : !unattendedRun && !isPass(text)
+            ? (() => {
+                const verbalReason = detectVerbalPolicyRefusal(text, {
+                  hasToolActivity: msg.parts.some((p) => p.type === 'tool'),
+                  hasFileChanges: Boolean(msg.changes?.some((c) => c.files.length)),
+                });
+                return verbalReason ? { source: 'heuristic' as const, reason: verbalReason } : undefined;
+              })()
+            : undefined;
+      if (policyRefusalDetected && !run.abort.signal.aborted) {
+        await this.attachPolicyHandoff(conv, agent, msg, run, policyRefusalDetected);
+      }
       // A reply that only reported on the goal, only asked to send something, only gave steps or only wrote to its
       // task group said something.
       msg.passed =
@@ -20743,7 +21086,8 @@ export class Orchestrator {
               p.type === 'ui' ||
               p.type === 'html-widget' ||
               p.type === 'interactive' ||
-              p.type === 'schedule',
+              p.type === 'schedule' ||
+              p.type === 'member-handoff',
           ));
       msg.status = 'done';
       outcome = 'done';
@@ -20803,10 +21147,27 @@ export class Orchestrator {
       for (let i = msg.parts.length - 1; i >= 0; i--) {
         const part = msg.parts[i]!;
         if (part.type !== 'text') continue;
-        const text = withoutStepsTail(splitSteps(withoutHandoffBlocks(part.text, { partial: false })).text);
+        const text = withoutPolicyHandoff(withoutStepsTail(splitSteps(withoutHandoffBlocks(part.text, { partial: false })).text), {
+          partial: true,
+        });
         if (text === part.text) continue;
         if (text.trim()) part.text = text;
         else msg.parts.splice(i, 1);
+      }
+      if (!aborted && !run.abort.signal.aborted) {
+        try {
+          const errMsg = typeof (err as Error)?.message === 'string' ? (err as Error).message : String(err ?? '');
+          if ((err instanceof AgentRunError && err.policyRefusal) || isPolicyRefusalErrorText(errMsg)) {
+            const reason = errMsg.replace(/\s+/g, ' ').trim();
+            const max = POLICY_HANDOFF_LIMITS.reasonChars;
+            await this.attachPolicyHandoff(conv, agent, msg, run, {
+              source: 'api',
+              ...(reason ? { reason: reason.length > max ? reason.slice(0, max - 1).trimEnd() + '…' : reason } : {}),
+            });
+          }
+        } catch (handoffErr) {
+          console.warn('[orchestrator] could not attach policy handoff card:', (handoffErr as Error).message);
+        }
       }
       finalizeGeneratedMedia(msg, generatedMedia, [
         ...new Set([

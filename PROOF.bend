@@ -14816,3 +14816,94 @@ def Laws.wsl_bridge_fallback_requires_unreachable_error(l, r, c):
 
 def Laws.wsl_bridge_fallback_allows_local_refused_when_connected():
   {==}
+
+def Laws.policy_handoff_never_unattended(d, s, c, a):
+  {==}
+
+def Laws.policy_handoff_never_in_discovery(u, s, c, a):
+  match u:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.policy_handoff_never_for_sub_model(u, d, c, a):
+  match u d:
+    case True{} _:
+      {==}
+    case False{} True{}:
+      {==}
+    case False{} False{}:
+      {==}
+
+def Laws.policy_handoff_requires_candidates(u, d, s, a):
+  match u d s:
+    case True{} _ _:
+      {==}
+    case False{} True{} _:
+      {==}
+    case False{} False{} True{}:
+      {==}
+    case False{} False{} False{}:
+      {==}
+
+def Laws.policy_handoff_dedupes_per_message(u, d, s, c):
+  match u d s c:
+    case True{} _ _ _:
+      {==}
+    case False{} True{} _ _:
+      {==}
+    case False{} False{} True{} _:
+      {==}
+    case False{} False{} False{} False{}:
+      {==}
+    case False{} False{} False{} True{}:
+      {==}
+
+def Laws.policy_handoff_allowed_when_eligible():
+  {==}
+
+def Laws.policy_handoff_apply_requires_user_confirmation(idle, pending, dismiss, opt, existing, ready, paused):
+  {==}
+
+def Laws.policy_handoff_apply_requires_pending(confirmed, idle, dismiss, opt, existing, ready, paused):
+  match confirmed idle:
+    case True{} True{}:
+      {==}
+    case True{} False{}:
+      {==}
+    case False{} _:
+      {==}
+
+def Laws.policy_handoff_apply_dismisses_when_pending(idle, opt, existing, ready, paused):
+  match idle:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.policy_handoff_apply_requires_idle_to_switch(opt, existing, ready, paused):
+  {==}
+
+def Laws.policy_handoff_apply_requires_valid_option(existing, ready, paused):
+  {==}
+
+def Laws.policy_handoff_apply_requires_ready_target(existing, paused):
+  match existing:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.policy_handoff_apply_refuses_paused_target(existing):
+  match existing:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.policy_handoff_apply_switches_existing_member():
+  {==}
+
+def Laws.policy_handoff_apply_adds_and_switches_provider():
+  {==}

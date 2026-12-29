@@ -985,5 +985,52 @@ def tool_request_apply_action(
     case False{} True{} _ _ _:
       ToolReqRefuse{}
 
+# Policy-refusal member handoff card attachment gate (`policyHandoffAllowed()`, src/shared/policyHandoff.ts).
+# Only attaches when interactive (not unattended), not a discovery clarification thread, not an
+# internal sub-model call, at least one eligible candidate exists, and not already attached.
+def policy_handoff_allowed(
+  is_unattended: Bool,
+  is_discovery: Bool,
+  is_sub_model: Bool,
+  has_candidates: Bool,
+  already_attached: Bool
+) -> Bool:
+  match is_unattended is_discovery is_sub_model has_candidates already_attached:
+    case False{} False{} False{} True{} False{}:
+      True{}
+    case _ _ _ _ _:
+      False{}
+
+# Policy-refusal member handoff confirmation gate (`policyHandoffApplyAction()`, src/shared/policyHandoff.ts).
+# Re-evaluated on the server when the user answers a policy-handoff card: requires user confirmation
+# and pending status; dismiss succeeds while pending; switching additionally requires an idle chat,
+# an option on the card, live target readiness, and an unpaused target.
+type PolicyHandoffAction is Data:
+  HandoffRefuse{}
+  HandoffDismiss{}
+  HandoffSwitchMember{}
+  HandoffAddAndSwitch{}
+
+def policy_handoff_apply_action(
+  is_user_confirmed: Bool,
+  is_idle: Bool,
+  is_pending: Bool,
+  is_dismiss: Bool,
+  option_valid: Bool,
+  is_existing_member: Bool,
+  target_ready: Bool,
+  target_paused: Bool
+) -> PolicyHandoffAction:
+  match is_user_confirmed is_idle is_pending is_dismiss option_valid is_existing_member target_ready target_paused:
+    case True{} _ True{} True{} _ _ _ _:
+      HandoffDismiss{}
+    case True{} True{} True{} False{} True{} True{} True{} False{}:
+      HandoffSwitchMember{}
+    case True{} True{} True{} False{} True{} False{} True{} False{}:
+      HandoffAddAndSwitch{}
+    case _ _ _ _ _ _ _ _:
+      HandoffRefuse{}
+
+
 
 

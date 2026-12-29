@@ -3812,6 +3812,7 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
       interactive: { tag: 'SegAsk' },
       ui: { tag: 'SegAsk' },
       schedule: { tag: 'SegAsk' },
+      'member-handoff': { tag: 'SegAsk' },
       progress: { tag: 'SegNote' },
       memory: { tag: 'SegNote' },
       'memory-recalled': { tag: 'SegActivity' },
@@ -15560,6 +15561,73 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
       client.stop();
       await bridge.stop();
       await new Promise<void>((resolve) => mockSrv.close(() => resolve()));
+    }
+  });
+
+  it('cross-checks Bend policy_handoff_allowed and policy_handoff_apply_action against real TS code', async () => {
+    const sec = await load('security');
+    const { policyHandoffAllowed, policyHandoffApplyAction } = await import('../src/shared/policyHandoff');
+    const bools = [false, true] as const;
+
+    for (const isUnattended of bools) {
+      for (const isDiscovery of bools) {
+        for (const isSubModel of bools) {
+          for (const hasCandidates of bools) {
+            for (const alreadyAttached of bools) {
+              const tsRes = policyHandoffAllowed({ isUnattended, isDiscovery, isSubModel, hasCandidates, alreadyAttached });
+              const bendRes = Boolean(sec.policy_handoff_allowed!(isUnattended, isDiscovery, isSubModel, hasCandidates, alreadyAttached));
+              expect(tsRes, `allowed:${isUnattended}/${isDiscovery}/${isSubModel}/${hasCandidates}/${alreadyAttached}`).toBe(bendRes);
+            }
+          }
+        }
+      }
+    }
+
+    const actionTag = {
+      refuse: 'HandoffRefuse',
+      dismiss: 'HandoffDismiss',
+      'switch-member': 'HandoffSwitchMember',
+      'add-and-switch': 'HandoffAddAndSwitch',
+    } as const;
+    for (const isUserConfirmed of bools) {
+      for (const isIdle of bools) {
+        for (const isPending of bools) {
+          for (const isDismiss of bools) {
+            for (const optionValid of bools) {
+              for (const isExistingMember of bools) {
+                for (const targetReady of bools) {
+                  for (const targetPaused of bools) {
+                    const tsAction = policyHandoffApplyAction({
+                      isUserConfirmed,
+                      isIdle,
+                      isPending,
+                      isDismiss,
+                      optionValid,
+                      isExistingMember,
+                      targetReady,
+                      targetPaused,
+                    });
+                    const bendAction = sec.policy_handoff_apply_action!(
+                      isUserConfirmed,
+                      isIdle,
+                      isPending,
+                      isDismiss,
+                      optionValid,
+                      isExistingMember,
+                      targetReady,
+                      targetPaused,
+                    ) as { $: string };
+                    expect(
+                      actionTag[tsAction],
+                      `apply:${isUserConfirmed}/${isIdle}/${isPending}/${isDismiss}/${optionValid}/${isExistingMember}/${targetReady}/${targetPaused}`,
+                    ).toBe(bendAction.$);
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
     }
   });
 });

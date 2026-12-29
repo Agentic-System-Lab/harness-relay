@@ -1931,6 +1931,7 @@ async function grokTurn(o: RunOptions, args: string[], sandbox: string | undefin
     // and what was still at work shows as cut off (`cutOff()` above).
     if (timedOut && (!result || result.stopReason === 'cancelled')) throw new AgentRunError(t().timedOut);
     if (result?.stopReason === 'cancelled') throw new AgentRunError(describeGrokCancel(updates.lastFailure, o.permission));
+    if (result?.stopReason === 'refusal') throw new AgentRunError(t().openRefusal(PROVIDER_LABEL.grok), false, undefined, undefined, true);
 
     const u = result?._meta?.usage ?? {};
     return {

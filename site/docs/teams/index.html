@@ -255,6 +255,7 @@
           <li><a href="#members">Team members</a></li>
           <li><a href="#modes">The three modes</a></li>
           <li><a href="#change-the-team">Change the team mid-chat</a></li>
+          <li><a href="#policy-handoff">Switch members on model policy limits</a></li>
           <li><a href="#writing-roles">Writing good roles</a></li>
           <li><a href="#trouble">If something goes wrong</a></li>
           <li>
@@ -539,6 +540,25 @@
               </p>
             </div>
           </div>
+        </section>
+
+        <section id="policy-handoff" aria-labelledby="policy-handoff-title">
+          <h2 id="policy-handoff-title">Switch members on model policy limits</h2>
+          <p>
+            When a member cannot fulfill your request because of its own model’s content, safety, or usage policy—not
+            because of Harness Relay’s file permissions, sandbox, or missing tools—Harness Relay shows a
+            <b>Try another member?</b> card directly beneath that reply.
+          </p>
+          <p>
+            Candidates are ranked automatically: other teammates already in this chat from different model providers
+            appear first, followed by other locally ready CLIs you can add to the team in one click. Click a member to
+            hand the original question straight to them, or choose <b>Not now</b> to dismiss the card.
+          </p>
+          <p>
+            Harness Relay never switches CLIs automatically without your click. When adding a ready CLI from the card,
+            it inherits the refusing member’s role and any stricter per-member permission cap, and cards never appear
+            on unattended automations.
+          </p>
         </section>
 
         <section id="writing-roles" aria-labelledby="writing-roles-title">

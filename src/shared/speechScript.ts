@@ -1,5 +1,6 @@
 import { splitAsk } from './ask';
 import { withoutHandoffBlocks } from './handoffs';
+import { withoutPolicyHandoff } from './policyHandoff';
 import { withoutMemoryBlocks } from './memory';
 import { withoutScheduleBlocks } from './scheduleProposal';
 import { withoutStepsTail } from './steps';
@@ -767,6 +768,7 @@ function shortenDeepPaths(text: string): string {
 export function stripRelayControlBlocks(markdown: string): string {
   let s = markdown;
   s = withoutHandoffBlocks(s);
+  s = withoutPolicyHandoff(s, { partial: true });
   s = withoutStepsTail(s);
   s = withoutMemoryBlocks(s);
   s = withoutTaskBlocks(s);
@@ -1279,6 +1281,23 @@ function summarizePartForSpeech(part: MessagePart, speakerName: string, lang: La
           lang === 'zh-TW'
             ? `${speakerName} 提議建立排程「${label}」，等你確認。`
             : `${speakerName} proposed a schedule for ${label} and is waiting for confirmation.`,
+      };
+    }
+    case 'member-handoff': {
+      if (part.status === 'switched' && part.chosen) {
+        return {
+          layer: 'know',
+          text: lang === 'zh-TW' ? `已將問題轉交給 ${part.chosen.name}。` : `Handed off the question to ${part.chosen.name}.`,
+        };
+      }
+      if (part.status === 'dismissed') return undefined;
+      const names = part.options.map((o) => o.name).join(lang === 'zh-TW' ? '、' : ', ');
+      return {
+        layer: 'act',
+        text:
+          lang === 'zh-TW'
+            ? `${speakerName} 因模型政策限制無法完成，你可以切換給其他成員${names ? `（${names}）` : ''}繼續處理。`
+            : `${speakerName} could not complete this due to model policy; you can switch to another member${names ? ` (${names})` : ''}.`,
       };
     }
     case 'command': {

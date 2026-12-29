@@ -359,6 +359,8 @@ export interface RunResult {
    * US dollars; not kept with the reply yet.
    */
   aiCredits?: number;
+  /** The provider/model reported a content/safety policy refusal on this turn (e.g. `stop_reason: "refusal"`). */
+  policyRefusal?: boolean;
 }
 
 /** What a turn spent, as `RunResult` has it. */
@@ -381,6 +383,8 @@ export class AgentRunError extends Error {
      * reads it from the message (`classifyRunError()`), to try the turn again or move it to another model.
      */
     public kind?: RunErrorKind,
+    /** The provider/model refused the request under its own content/safety policy (never retried or auto-switched). */
+    public policyRefusal = false,
   ) {
     super(message);
   }

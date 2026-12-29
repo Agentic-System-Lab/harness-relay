@@ -1360,6 +1360,7 @@ async function museTurn(o: RunOptions, runDir: string, protectedPaths: readonly 
     updates.finish();
     if (userAborted) throw new AgentRunError(t().stopped, true);
     if (result?.stopReason === 'cancelled') throw new AgentRunError(t().museCancelled);
+    if (result?.stopReason === 'refusal') throw new AgentRunError(t().openRefusal(PROVIDER_LABEL.muse), false, undefined, undefined, true);
     return { sessionId };
   } catch (err) {
     if (userAborted) throw new AgentRunError(t().stopped, true);

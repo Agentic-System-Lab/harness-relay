@@ -49,6 +49,7 @@ import { withoutMemoryBlocks } from '../../shared/memory';
 import { withoutTaskBlocks } from '../../shared/task';
 import '../taskBoard.css';
 import { withoutHandoffBlocks } from '../../shared/handoffs';
+import { withoutPolicyHandoff } from '../../shared/policyHandoff';
 import { cardEntry, folderName } from '../memory';
 import { approvalExplanation, approvalImpacts, folderShortName } from '../commandExplain';
 import { api } from '../api';
@@ -86,6 +87,7 @@ import {
   type MemoryRecalledPart,
   type TaskPart,
   type SchedulePart,
+  type MemberHandoffPart,
   type OutboxPart,
 } from '../chat';
 import { fallbackExplanation, mentionWarning, messageText, planChecksMentions, planHeadline, planWording, speaker } from '../copy';
@@ -488,6 +490,97 @@ function CommandChangedCard({ part, convId }: { part: Extract<MessagePart, { typ
         <span className="approval-waiting">{part.approved ? c.changedApproved : c.changedWaiting}</span>
       </header>
       {!part.approved && <CommandChanges convId={convId} commandId={part.commandId} changed={part.changed} />}
+    </section>
+  );
+}
+
+/**
+ * Policy-refusal member handoff card: shown when a member hit its model's content/safety policy.
+ * Offers existing team members first, then locally ready CLIs, plus Dismiss; never switches without a click.
+ */
+function PolicyHandoffCard({
+  part,
+  convId,
+  messageId,
+  agentName,
+  isLead,
+  running,
+}: {
+  part: MemberHandoffPart;
+  convId: string;
+  messageId: string;
+  agentName: string;
+  isLead?: boolean;
+  running?: boolean;
+}) {
+  const t = useT().policyHandoff;
+  const [busyId, setBusyId] = useState<string | null>(null);
+  const [error, setError] = useState('');
+  const waiting = part.status === 'pending';
+
+  const switchTo = async (optionId: string) => {
+    setBusyId(optionId);
+    setError('');
+    try {
+      await api.answerPolicyHandoff(convId, messageId, { action: 'switch', optionId });
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const dismiss = async () => {
+    setBusyId('__dismiss__');
+    setError('');
+    try {
+      await api.answerPolicyHandoff(convId, messageId, { action: 'dismiss' });
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const stateClass = part.status === 'switched' ? 'outbox-sent' : part.status === 'dismissed' ? 'outbox-discarded' : 'outbox-pending';
+
+  return (
+    <section className={`outbox-card policy-handoff-card ${stateClass}`} aria-label={t.ariaLabel(agentName, isLead)}>
+      <header className="approval-head">
+        <span className="approval-icon" aria-hidden>
+          <FollowUpIcon size={16} />
+        </span>
+        <strong>{t.title}</strong>
+        <span className="approval-waiting">{t.status[part.status]}</span>
+      </header>
+      {waiting ? (
+        <>
+          <p className="policy-handoff-note small">{t.intro(agentName, isLead)}</p>
+          {part.reason && <p className="policy-handoff-reason muted small">{part.reason}</p>}
+          {error && <p className="error-line">{error}</p>}
+          <div className="approval-actions policy-handoff-actions">
+            {part.options.map((opt, idx) => (
+              <button
+                key={opt.id}
+                type="button"
+                className={`${idx === 0 ? 'primary' : 'ghost'} small-button policy-handoff-btn`}
+                disabled={busyId !== null || Boolean(running)}
+                onClick={() => switchTo(opt.id)}
+              >
+                <span className="policy-handoff-dot" style={{ background: providerColor(opt.provider) }} aria-hidden />
+                <span>{busyId === opt.id ? t.switching : opt.kind === 'member' ? t.askMember(opt.name) : t.addAndAsk(opt.name)}</span>
+              </button>
+            ))}
+            <button type="button" className="ghost small-button" disabled={busyId !== null} onClick={dismiss}>
+              {t.dismiss}
+            </button>
+          </div>
+        </>
+      ) : part.status === 'switched' && part.chosen ? (
+        <p className="policy-handoff-note muted small">
+          {part.chosen.added ? t.switchedAdded(part.chosen.name) : t.switched(part.chosen.name)}
+        </p>
+      ) : null}
     </section>
   );
 }
@@ -3239,7 +3332,10 @@ function AgentMessage({
                 const cleaned = live
                   ? withoutTaskBlocks(
                       withoutScheduleBlocks(
-                        withoutHandoffBlocks(withoutMemoryBlocks(withoutProgressTail(withoutStepsTail(splitAsk(s.text).text)))),
+                        withoutPolicyHandoff(
+                          withoutHandoffBlocks(withoutMemoryBlocks(withoutProgressTail(withoutStepsTail(splitAsk(s.text).text)))),
+                          { partial: live },
+                        ),
                       ),
                     )
                   : s.text;
@@ -3390,6 +3486,18 @@ function AgentMessage({
                     hasSchedule={Boolean(hasSchedule)}
                     commandsKey={commandsKey}
                     onEdit={onEditProposal}
+                  />
+                );
+              case 'member-handoff':
+                return (
+                  <PolicyHandoffCard
+                    key={s.key}
+                    part={s.part}
+                    convId={convId}
+                    messageId={msg.id}
+                    agentName={name}
+                    isLead={isLead}
+                    running={running}
                   />
                 );
               case 'notice':

@@ -309,6 +309,18 @@ function replyBlock(p: Exclude<MessagePart, { type: 'tool' }>): Record<string, u
     }
     case 'html-widget':
       return { type: 'text', text: `[Interactive view${p.title ? `: ${p.title}` : ''}${p.summary ? ` — ${p.summary}` : ''}]` };
+    case 'member-handoff': {
+      const outcome =
+        p.status === 'switched' && p.chosen
+          ? `switched to @${p.chosen.name}`
+          : p.status === 'dismissed'
+            ? 'dismissed'
+            : `candidates: ${p.options.map((o) => o.name).join(', ')}`;
+      return {
+        type: 'text',
+        text: `[Model policy refusal handoff (${p.source})${p.reason ? `: ${p.reason}` : ''} — ${outcome}]`,
+      };
+    }
   }
 }
 

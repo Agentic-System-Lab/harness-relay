@@ -2911,6 +2911,24 @@ export const en: Messages = {
       },
     },
   },
+  policyHandoff: {
+    title: 'Try another member?',
+    ariaLabel: (agent: string, isLead?: boolean) =>
+      `Switch member suggestion after ${isLead ? agent : `@${agent}`} hit a model policy limit`,
+    intro: (agent: string, isLead?: boolean) =>
+      `${isLead ? agent : `@${agent}`} could not complete this request under its model policy. Hand off the original question to another available member below.`,
+    askMember: (name: string) => `Ask @${name}`,
+    addAndAsk: (name: string) => `Add & ask ${name}`,
+    switching: 'Switching…',
+    dismiss: 'Not now',
+    switched: (name: string) => `Handed off to @${name}.`,
+    switchedAdded: (name: string) => `Added @${name} to this team and handed off the question.`,
+    status: {
+      pending: 'Model policy limit',
+      switched: 'Switched',
+      dismissed: 'Dismissed',
+    },
+  },
   approval: {
     heading: {
       command: 'wants to run a command',
@@ -7968,7 +7986,7 @@ export const en: Messages = {
       },
       {
         title: 'After a reply',
-        body: 'Listen to any reply or round briefing, inspect recalled memories, or follow up privately in a side panel; past follow-ups stay clickable. / picks skills; replies hold cards.',
+        body: 'Listen to any reply or round briefing, inspect recalled memories, follow up privately in a side panel, or switch members when a model policy blocks a reply. / picks skills.',
         action: 'Open Voice output',
       },
       {

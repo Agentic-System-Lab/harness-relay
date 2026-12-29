@@ -86,6 +86,8 @@ const DIRECTIVES = {
     'wait in the turn, about ten seconds (`=<seconds>` for another time), for a message sent into it (steering), then answer, saying what it heard (Claude Code’s and Codex’s fakes; the others answer at once)',
   propose:
     'end the reply with a <schedule> block proposing a schedule for the chat: "Check the build" every day at 08:00 (`=mail` for one that waits for a new mail, its account for the user to pick; `=command` for one every hour that only runs the fixed command `e2e-check`)',
+  policyrefusal:
+    'simulate a model policy refusal ending with a `<policy-handoff>` block (`=verbal` omits the tag to exercise server-side verbal heuristic detection)',
   title:
     'as the lead agent naming a new conversation, give it the title `=<words>`, with _ for a space (none by default: it keeps its first line)',
   taskmsg:
@@ -1168,6 +1170,12 @@ function plan(prompt, turn) {
         ? { text: 'Run the check', repeat: { kind: 'interval', hours: 1 }, command: 'e2e-check', commandOnly: true }
         : { text: 'Check the build', repeat };
     text += `\n\n<schedule>${JSON.stringify(proposal)}</schedule>`;
+  }
+  if (d.policyrefusal) {
+    text =
+      d.policyrefusal === 'verbal'
+        ? "I'm sorry, I cannot fulfill this request due to my content safety policy."
+        : "I'm sorry, I cannot fulfill this request under my model policy.\n\n<policy-handoff>Restricted by this model's content safety policy.</policy-handoff>";
   }
   steps.push({ type: 'text', text, slow: slowMs(d.slow) });
   // After its answer, the turn waits for a message sent into it, and answers that too.
