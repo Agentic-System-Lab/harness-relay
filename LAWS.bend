@@ -10980,3 +10980,50 @@ law tool_request_apply_enables_non_local_browser_when_ready:
 law tool_request_apply_enables_local_browser_when_desktop_ready:
   {Sec.tool_request_apply_action(False{}, True{}, Sec.CapCanEnable{}, True{}, True{}) == Sec.ToolReqEnable{} : Sec.ToolRequestAction}
 
+# --- WSL2 -> Windows loopback bridge admission & fallback gates -------------
+
+law wsl_bridge_refuses_invalid_port:
+  for s: Bool
+  for f: Bool
+  {Wsl.wsl_bridge_port_allowed(False{}, s, f) == False{} : Bool}
+
+law wsl_bridge_refuses_windows_system_port:
+  for v: Bool
+  for f: Bool
+  {Wsl.wsl_bridge_port_allowed(v, True{}, f) == False{} : Bool}
+
+law wsl_bridge_refuses_forbidden_loop_port:
+  for v: Bool
+  for s: Bool
+  {Wsl.wsl_bridge_port_allowed(v, s, True{}) == False{} : Bool}
+
+law wsl_bridge_allows_valid_non_forbidden_port:
+  {Wsl.wsl_bridge_port_allowed(True{}, False{}, False{}) == True{} : Bool}
+
+law wsl_bridge_fallback_requires_loopback:
+  for r: Bool
+  for c: Bool
+  for u: Bool
+  {Wsl.wsl_bridge_fallback_allowed(False{}, r, c, u) == False{} : Bool}
+
+law wsl_bridge_fallback_refuses_relay_port:
+  for l: Bool
+  for c: Bool
+  for u: Bool
+  {Wsl.wsl_bridge_fallback_allowed(l, True{}, c, u) == False{} : Bool}
+
+law wsl_bridge_fallback_requires_connected_bridge:
+  for l: Bool
+  for r: Bool
+  for u: Bool
+  {Wsl.wsl_bridge_fallback_allowed(l, r, False{}, u) == False{} : Bool}
+
+law wsl_bridge_fallback_requires_unreachable_error:
+  for l: Bool
+  for r: Bool
+  for c: Bool
+  {Wsl.wsl_bridge_fallback_allowed(l, r, c, False{}) == False{} : Bool}
+
+law wsl_bridge_fallback_allows_local_refused_when_connected:
+  {Wsl.wsl_bridge_fallback_allowed(True{}, False{}, True{}, True{}) == True{} : Bool}
+

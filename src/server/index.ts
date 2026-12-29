@@ -87,12 +87,14 @@ import {
   gatewayNode,
   sandboxAvailable,
   localAddresses,
+  noteBridgePort,
   noteListeningPort,
   servingPort,
   relayPorts,
   relaySandboxHostRoot,
   relaySandboxRoot,
 } from './relaySandbox';
+import { setWslHostBridge, WslHostBridge } from './wslHostBridge';
 import { Store } from './store';
 import { MeetingService, meetingTranscriptTool } from './meetings';
 import { TtsService } from './tts';
@@ -545,6 +547,7 @@ hub.subscribeAll((_convId, e) => {
 });
 
 // The desktop app, when it started this server (desktop/); undefined for `npm start` and `npm run dev`.
+const isWslDesktopParent = process.env.RELAY_PARENT === 'stdio';
 const parent = desktopParent();
 // Read once: the agents' CLIs, which take this environment, must not take their stdin for the app's.
 delete process.env.RELAY_PARENT;
@@ -752,6 +755,22 @@ await gateway
     ),
   );
 await costProxy.start().catch((err: unknown) => console.error('[server] could not start LLM cost proxy:', err));
+// In Windows desktop WSL2 mode, open an authenticated loopback bridge listener so the Windows
+// desktop app can forward WSL2 -> Windows localhost requests (local model servers, MCP servers)
+// even under WSL2's default NAT networking mode.
+let wslHostBridge: WslHostBridge | undefined;
+let wslBridgeInfo: { port: number; token: string } | undefined;
+if (parent && isWslDesktopParent) {
+  const bridge = new WslHostBridge();
+  try {
+    wslBridgeInfo = await bridge.start();
+    wslHostBridge = bridge;
+    noteBridgePort(wslBridgeInfo.port);
+    setWslHostBridge(bridge);
+  } catch (err: unknown) {
+    console.error('[server] could not start WSL host loopback bridge:', err);
+  }
+}
 
 const port = apiPort();
 const host = process.env.HOST ?? DEFAULT_HOST;
@@ -770,6 +789,9 @@ const server = serve({ fetch: app.fetch, port, hostname: host }, (info) => {
     // log, which agents could read), so no code is printed.
     parent.onSignInLink(() => signInLink(auth.createCode(CODE_TTL_MS.desktop).code, { host, port: info.port }));
     parent.send({ type: 'listening', host, port: info.port });
+    if (wslBridgeInfo) {
+      parent.send({ type: 'wsl-bridge', port: wslBridgeInfo.port, token: wslBridgeInfo.token });
+    }
   } else {
     // Only this terminal gets the code (nothing keeps it but its hash): a browser opens the link once.
     // With `npm run dev`, the link is Vite's, also when an older build is there.
@@ -792,7 +814,12 @@ const server = serve({ fetch: app.fetch, port, hostname: host }, (info) => {
   // Reconnect a previously configured managed ollaya decision model in the background.
   void decisionManager.restore(settings);
   // Reconnect or restart a managed local Ollama daemon if local Ollama models were connected.
-  void ollama.restore(settings, () => providers.backendsChanged());
+  // In WSL2 desktop mode, briefly wait for the Windows loopback bridge so a Windows Ollama daemon
+  // on 127.0.0.1:11434 is discovered on cold startup.
+  void (async () => {
+    if (wslHostBridge) await wslHostBridge.waitUntilConnected(3000);
+    await ollama.restore(settings, () => providers.backendsChanged());
+  })();
 });
 // A preview app's WebSockets (see `AppPreviews.upgrade`); no other route of this server upgrades.
 (server as import('node:http').Server).on('upgrade', (request, socket, head) => {
@@ -835,6 +862,11 @@ async function shutdown(code = 0): Promise<void> {
   void gateway.stop();
   workspaceIndexRegistry.closeAll();
   void costProxy.stop();
+  if (wslHostBridge) {
+    setWslHostBridge(undefined);
+    noteBridgePort(undefined);
+    void wslHostBridge.stop();
+  }
   browser.closeAll();
   // The chats' computers are suspended, to wake with the next server.
   const computersStopped = computer.shutdown();

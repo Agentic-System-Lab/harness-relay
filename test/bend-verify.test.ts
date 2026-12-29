@@ -14974,4 +14974,46 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
       }
     }
   });
+
+  it('cross-checks Bend wsl_bridge_port_allowed and wsl_bridge_fallback_allowed against real TS code', async () => {
+    const wsl = await load('wsl_setup');
+    const { BLOCKED_WINDOWS_SYSTEM_PORTS, wslBridgeFallbackAllowed, wslBridgePortAllowed } = await import('../src/shared/wslBridge');
+
+    const bools = [false, true] as const;
+
+    // 1. Exhaustive 2^3 = 8 cross-check of wslBridgePortAllowed vs Bend wsl_bridge_port_allowed.
+    for (const validPort of bools) {
+      for (const isSystemPort of bools) {
+        for (const isForbiddenPort of bools) {
+          const port = !validPort ? 0 : isSystemPort ? 445 : 8090;
+          const forbiddenPorts = new Set<number>(isForbiddenPort ? [port, 8787] : [8787]);
+          const tsAllowed = wslBridgePortAllowed({ port, forbiddenPorts });
+          const bendAllowed = Boolean(wsl.wsl_bridge_port_allowed!(validPort, isSystemPort, isForbiddenPort));
+          expect(tsAllowed, `port:${validPort}/${isSystemPort}/${isForbiddenPort}`).toBe(bendAllowed);
+        }
+      }
+    }
+    // Verify every blocked Windows system port is refused even when forbiddenPorts is empty.
+    for (const sysPort of BLOCKED_WINDOWS_SYSTEM_PORTS) {
+      expect(wslBridgePortAllowed({ port: sysPort, forbiddenPorts: new Set() })).toBe(false);
+    }
+
+    // 2. Exhaustive 2^4 = 16 cross-check of wslBridgeFallbackAllowed vs Bend wsl_bridge_fallback_allowed.
+    for (const isLoopback of bools) {
+      for (const isRelayPort of bools) {
+        for (const bridgeConnected of bools) {
+          for (const isUnreachableErr of bools) {
+            const tsFallback = wslBridgeFallbackAllowed({
+              isLoopbackHost: isLoopback,
+              isRelayPort,
+              bridgeConnected,
+              errorCode: isUnreachableErr ? 'ECONNREFUSED' : 'ETIMEDOUT',
+            });
+            const bendFallback = Boolean(wsl.wsl_bridge_fallback_allowed!(isLoopback, isRelayPort, bridgeConnected, isUnreachableErr));
+            expect(tsFallback, `fallback:${isLoopback}/${isRelayPort}/${bridgeConnected}/${isUnreachableErr}`).toBe(bendFallback);
+          }
+        }
+      }
+    }
+  });
 });
