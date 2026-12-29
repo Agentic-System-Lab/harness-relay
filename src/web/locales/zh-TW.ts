@@ -230,13 +230,11 @@ export const zhTW = {
     tagline: '把任務交給一支 AI 團隊',
     start: '開始新對話',
     addMember: '加入第一位成員',
-    pickKits: '挑選情境工具包',
     tryQuestion: '試問一題',
     tour: '看導覽',
     waiting: (title: string) => `確認「${title}」的團隊`,
     setupStepsLabel: '開始使用步驟',
     stepMember: '加入成員',
-    stepKits: '挑選情境工具包',
     stepAsk: '試問一題',
   },
 
@@ -4894,13 +4892,8 @@ export const zhTW = {
         dismiss: '隱藏情境工具包提示',
       },
       onboarding: {
-        memberNextHint: '成員已就緒。下一步可先依你的工作情境套用工具包，再開始第一個問題。',
-        memberNextAction: '下一步：挑選情境工具包',
-        memberSkipAsk: '先直接試問一題',
-        kitsHint: '依你的工作情境挑一組工具包（預設按需載入，不影響無關對話），套用後即可開始第一個問題。',
-        kitsAppliedHint: (count: number) => `已套用 ${count} 項工具！現在就能帶著這套工具開始提問。`,
+        memberNextHint: '成員已就緒。現在就能開始第一個問題。',
         startAsking: '開始提問',
-        skipAsking: '略過，直接提問',
       },
       kind: {
         skill: '技能',
@@ -7613,7 +7606,7 @@ export const zhTW = {
       },
       {
         title: '推薦工具包與常用 App',
-        body: '依工作情境一鍵套用離線技能、官方 HTTPS MCP 與常用 App，預設按需掛載省 token、不自動升版，並可開放給內建與自訂 ACP 成員；自動組隊也能依問題推薦工具。',
+        body: '常用 App 裡的內建瀏覽器預設開放給所有成員使用，其餘 App 可按需連結；也能依工作情境一鍵套用離線技能與官方 HTTPS MCP（預設按需掛載省 token、不自動升版），並開放給內建與自訂 ACP 成員。',
         action: '開啟工具',
       },
       {

@@ -1,3 +1,5 @@
+import type { Provider, RelayToolGroup } from './types';
+
 /** Official MCP endpoints for the catalog and its saved connections. */
 export const APP_SERVERS = {
   notion: 'https://mcp.notion.com/mcp',
@@ -95,3 +97,33 @@ export const LOCAL_DRAFT_APPS = [
   'obsidian',
   'browser',
 ] as const satisfies readonly DraftApp[];
+
+/** Built-in Relay tool groups granted to all configured members by default until explicitly changed. */
+export const DEFAULT_ENABLED_RELAY_GROUPS = ['browser'] as const satisfies readonly RelayToolGroup[];
+
+export function isDefaultEnabledRelayGroup(group: RelayToolGroup): boolean {
+  return (DEFAULT_ENABLED_RELAY_GROUPS as readonly RelayToolGroup[]).includes(group);
+}
+
+/**
+ * Resolves the effective member providers for a built-in Relay tool group.
+ * Mirrors `relay_group_effective_access` in `bend/features.bend`:
+ * - An explicitly saved provider list (`stored[group] !== undefined`) always wins, including `[]` to disable.
+ * - Otherwise, explicit `onDemand` keeps default grants empty so the lead member attaches it per task.
+ * - Otherwise, default-enabled groups (`browser`) are granted to all configured members (`allProviders`).
+ * - All other groups default to empty (`[]`) until opted in.
+ */
+export function resolveRelayGroupProviders(
+  group: RelayToolGroup,
+  stored: Partial<Record<RelayToolGroup, Provider[]>> | undefined,
+  onDemand: readonly RelayToolGroup[] | undefined,
+  allProviders: readonly Provider[],
+  filter: (list: readonly unknown[]) => Provider[],
+): Provider[] {
+  if (stored && Object.prototype.hasOwnProperty.call(stored, group) && stored[group] !== undefined) {
+    return filter(stored[group]!);
+  }
+  if (onDemand?.includes(group)) return [];
+  if (isDefaultEnabledRelayGroup(group)) return [...allProviders];
+  return [];
+}

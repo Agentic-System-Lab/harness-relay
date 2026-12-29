@@ -6,7 +6,7 @@
 
 它們如何運作、怎麼執行單一測試、怎麼撰寫新測試，見開發者說明的[端對端測試](../docs/developer-guide.zh-TW.md#端對端測試)。這一頁是情境清單：新增、修改或刪除端對端測試時，請在同一個 commit 裡一起修改這一頁與[英文版](README.md)（見 [AGENTS.md](../AGENTS.md) 的「Documentation」）。
 
-目前共有 79 個 spec 檔、957 個測試，在每個執行的瀏覽器中各跑一次（預設是 Chromium）。有些只在某些系統上執行，或只在 Harness Relay 自己的沙箱能運作的地方執行：見[平台與瀏覽器](#平台與瀏覽器)。
+目前共有 79 個 spec 檔、959 個測試，在每個執行的瀏覽器中各跑一次（預設是 Chromium）。有些只在某些系統上執行，或只在 Harness Relay 自己的沙箱能運作的地方執行：見[平台與瀏覽器](#平台與瀏覽器)。
 
 ## 執行
 
@@ -82,7 +82,7 @@ Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。�
 | [需要登入的 MCP 伺服器](#需要登入的-mcp-伺服器) | [`mcp-oauth.spec.ts`](specs/mcp-oauth.spec.ts) | 5 | [使用者說明 → 工具庫](../docs/user-guide.zh-TW.md#工具庫mcp-伺服器skill-與記憶)、[架構 → 自己登入的 MCP 伺服器](../docs/architecture.zh-TW.md#自己登入的-mcp-伺服器) |
 | [修改對話的歷史](#修改對話的歷史) | [`history.spec.ts`](specs/history.spec.ts) | 4 | [使用者說明 → 複製、編輯與重試](../docs/user-guide.zh-TW.md#複製編輯與重試)、[分支對話](../docs/user-guide.zh-TW.md#分支對話) |
 | [複製與分享](#複製與分享) | [`share.spec.ts`](specs/share.spec.ts) | 24 | [使用者說明 → 分享對話](../docs/user-guide.zh-TW.md#分享對話)、[架構 → 分享對話](../docs/architecture.zh-TW.md#分享對話) |
-| [專案](#專案) | [`task-groups.spec.ts`](specs/task-groups.spec.ts), [`project-goal.spec.ts`](specs/project-goal.spec.ts), [`project-adjustments.spec.ts`](specs/project-adjustments.spec.ts), [`task-review.spec.ts`](specs/task-review.spec.ts), [`project-discovery.spec.ts`](specs/project-discovery.spec.ts), [`project-ask.spec.ts`](specs/project-ask.spec.ts), [`project-share.spec.ts`](specs/project-share.spec.ts), [`cross-project.spec.ts`](specs/cross-project.spec.ts) | 78 | [使用者說明 → 專案](../docs/user-guide.zh-TW.md#專案)、[架構 → 專案](../docs/architecture.zh-TW.md#專案) |
+| [專案](#專案) | [`task-groups.spec.ts`](specs/task-groups.spec.ts), [`project-goal.spec.ts`](specs/project-goal.spec.ts), [`project-adjustments.spec.ts`](specs/project-adjustments.spec.ts), [`task-review.spec.ts`](specs/task-review.spec.ts), [`project-discovery.spec.ts`](specs/project-discovery.spec.ts), [`project-ask.spec.ts`](specs/project-ask.spec.ts), [`project-share.spec.ts`](specs/project-share.spec.ts), [`cross-project.spec.ts`](specs/cross-project.spec.ts) | 80 | [使用者說明 → 專案](../docs/user-guide.zh-TW.md#專案)、[架構 → 專案](../docs/architecture.zh-TW.md#專案) |
 | [側邊欄](#側邊欄) | [`sidebar.spec.ts`](specs/sidebar.spec.ts), [`workspace-ask.spec.ts`](specs/workspace-ask.spec.ts) | 25 | [使用者說明 → 群組](../docs/user-guide.zh-TW.md#群組)、[釘選的對話](../docs/user-guide.zh-TW.md#釘選的對話)、[搜尋](../docs/user-guide.zh-TW.md#搜尋)、[快速問首席成員](../docs/user-guide.zh-TW.md#快速問首席成員)、[在 GitHub 給 Harness Relay 一顆星星](../docs/user-guide.zh-TW.md#在-github-給-harness-relay-一顆星星) |
 | [首席 agent 在團隊之外的協助](#首席-agent-在團隊之外的協助) | [`lead-drafts.spec.ts`](specs/lead-drafts.spec.ts) | 8 | [使用者說明 → 範本](../docs/user-guide.zh-TW.md#範本)、[團隊檢查](../docs/user-guide.zh-TW.md#團隊檢查)、[自動任務](../docs/user-guide.zh-TW.md#自動任務)、[群組](../docs/user-guide.zh-TW.md#群組)、[架構 → 自動組隊](../docs/architecture.zh-TW.md#自動組隊) |
 | [自動任務](#自動任務) | [`schedule.spec.ts`](specs/schedule.spec.ts) | 13 | [使用者說明 → 自動任務](../docs/user-guide.zh-TW.md#自動任務)、[架構 → 排程](../docs/architecture.zh-TW.md#排程) |
@@ -591,7 +591,7 @@ Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。�
 | 等待確認團隊時自動展開團隊設計卡並在卡內顯示推薦工具、發出通知並列入專案「待我處理」，確認時僅套用勾選項目 | Claude Code | 以 `e2e:recommend=skill:contract-redline,mcp:context7` 與 `autoConfirm: false` 啟動對話，`.plan-card.awaiting` 自動保持展開並於卡內顯示 `.plan-recommendations`（預設勾選兩個零設定工具），`/api/notifications` 寫入 `confirm` 通知、側邊欄顯示 **Confirm the team** 且專案看板「待我處理」顯示 **Review team**；驗證 320/390/768/1280px 零溢位與觸控高度 ≥ 44px、預覽技能、取消勾選 Context7 並按 **Confirm team** 後，工具庫只以按需模式加入 `contract-redline`（未加入 Context7），`.plan-card` 收合（展開 **View team** 仍可在卡內看到已套用標記），且 Claude 第一回合即讀取到該離線 `SKILL.md`。 |
 | `autoConfirm` 直接套用全部建議工具並立即開始回答（不暫停、不發通知、不列入「待我處理」），並正確處理按需掛載 | Claude Code | 預先以按需模式套用 `skill:root-cause-debug` 後，以 `autoConfirm: true` 提議 `skill:incident-triage,mcp:context7` 時，系統不暫停並直接以按需模式套用兩項建議工具、立即啟動團隊且第一回合就把 `incident-triage` 交給 Claude（不外洩 `root-cause-debug`），不產生 `confirm` 通知也不列入專案看板「待我處理」，回覆後 `.plan-card` 收合（展開 **View team** 可在卡內看到兩項皆標記為已套用），且符合的任務透過 `e2e:attachtools=skill:root-cause-debug` 正常掛載既有按需技能。 |
 | 建議工具或情境會直接打開「告訴我們哪裡不順」並切換到「建議」分頁 | — | 在 `#recommended-tools` 點擊 **Suggest a tool or kit**，直接打開回報對話框（`Tell us what's not working`）並預選聚焦 **Idea** 分頁，且內容欄顯示建議提示字。 |
-| 首次使用引導使用者先加入成員、套用情境工具包，再開始提問 | — | 在 `tour: true` 下，首頁顯示三步驟進度（加入成員 → 挑選情境工具包 → 試問一題）並於 **Try a question** 旁提供 **Pick scenario tool kits**；**設定 → 成員**顯示 **Next: Pick scenario tool kits** 並展開 `#recommended-tools` 與引導橫幅；套用任一工具包後出現 **Start asking** 導向 `#/new`，回到首頁後不再顯示引導步驟。 |
+| 首次使用直接引導使用者從已就緒成員進入提問（二步驟、移除挑選情境工具包步驟），同時保留對話等頁捷徑與預設開啟瀏覽器 | — | 在 `tour: true` 下，首頁顯示二步驟進度（加入成員 → 試問一題，不再顯示挑選情境工具包步驟或按鈕）並提供標準 **Try a question** 分離按鈕與 **Take the tour**；**設定 → 成員**直接顯示 **Start asking** 導向 `#/new`；**設定 → 工具**維持自動展開 `#recommended-tools`（不含引導橫幅）且**常用 App → 瀏覽器**預設開放給所有成員使用；`#/new`、`#/schedule`、`#/new-project` 仍保留可關閉的情境工具包捷徑；建立第一筆對話後，首頁不再顯示引導步驟。 |
 
 ## 密鑰與固定指令
 
@@ -828,6 +828,8 @@ Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。�
 | 情境 | CLI | 檢查什麼 |
 | --- | --- | --- |
 | [建立跨專案連結、共享帳本、由問首席成員單鍵發起跨專案需求、搜尋／過濾／排序捲動往來紀錄，並於桌機／平板／手機驗證縮放、全覽與全螢幕關聯圖](specs/cross-project.spec.ts) | Claude Code | 建立兩個專案並發布對外共享帳本、於專案看板建立連結與發送通知、於專案看板與全站地圖皆驗證限定高度捲動往來紀錄的搜尋／意圖篩選／排序與重設；於 `ProjectAskPanel` 問首席成員（`e2e:askrelay`）並點擊單鍵按鈕立即送出跨專案需求，確認即使目標專案為 `auto` 自動模式仍會先通知並以待審調整建議出現在目標專案的**待我處理**；另驗證 SVG 關聯連線、放大穩定性、全覽、精簡／詳細密度、桌機全螢幕並排詳情與 Esc 焦點還原、巢狀「開啟專案看板」鍵盤 Enter 導覽，以及 390px／320px 窄手機單欄關聯列與全螢幕互動畫布＋底部抽屜皆零橫向溢位。 |
+| [於首次載入首頁即正確套用側邊欄「跨專案關聯地圖」按鈕樣式（桌機中英文、淺深色）](specs/cross-project.spec.ts) | — | 建立專案後直接載入首頁（確認延遲 `crossProject.css` 尚未載入），驗證 `.xp-sidebar-map-btn` 在英文淺色與繁中深色皆具備計算後 `display: flex`、無底線、不換行、精簡字級（≤ 13px）、與 `.sidebar-section-title` 垂直置中（誤差 ≤ 1.5px）且零橫向溢位；點擊進入 `#/projects/map` 後設定 `aria-current="page"` 高亮背景且字級與高度不跳動。 |
+| [於繁中觸控手機首次載入首頁即正確套用側邊欄「跨專案關聯地圖」按鈕樣式與 ≥ 44px 觸控高度（390px／320px）](specs/cross-project.spec.ts) | — | 於繁中觸控手機（390×844 與 320×680）直接從首頁開啟側邊欄抽屜（尚未載入延遲 `crossProject.css`），驗證 `.xp-sidebar-map-btn` 立即套用樣式、觸控高度 ≥ 44px、與標題垂直置中（誤差 ≤ 1.5px）、側邊欄與頁面皆零橫向溢位，點按即可開啟 `#/projects/map`。 |
 | [太長、送不出去的訊息會在同一則回覆裡再問一次；卡片寫出原因，並把它寫的內容收起來](specs/task-groups.spec.ts) | Claude Code | 在（透過 API 建立的）專案裡，Hooks 給 Compare 寫了一則約 5,600 字的訊息（`e2e:tasklong=Compare`）；看板只知道一則指名傳送的訊息，也就是重送的短訊息。回覆寫出 Harness Relay 已請 @Claude 重寫；它的卡片有兩行：*Not sent to "Compare": 5,6xx characters, over the 4,000 a message holds (a message is never sent cut)*，接著是 *Sent to "Compare"* 和那則短訊息；回覆的文字裡沒有 `<task-message`。它寫的內容收在 *Show what it wrote (5,6xx characters)* 底下：展開後顯示，最高 260、在框內捲動，頁面不會左右捲動。 |
 | [將多任務專案分享成單一多檔 secret gist，在檢視器同分頁切換子頁，並於設定頁乾淨移除](specs/project-share.spec.ts) | Claude Code、Codex | 建立包含目標、依賴關聯圖、看板卡片、跨任務訊息與已生效專案工作狀態帳本的多任務專案；開啟**分享這個專案**（`ProjectShareDialog`），驗證複製成 Markdown 與建立多檔 secret gist（`index.html`、`task-1.html`、`task-2.html`，不外洩本機資料夾路徑並帶 `<meta name="share-kind" content="project">`），於真實 `site/share/` 檢視器開啟後驗證靜態 SVG 關聯圖、卡片、訊息與帳本，在同一個分頁內點進 `task-1.html`、前往 `task-2.html` 再返回 `index.html`，最後在**設定 → 已分享的對話**確認顯示**專案**徽章、`2 task chats` 與**開啟專案**，按**移除**即刪除 gist。 |
 | [透過側邊欄 ⋯ → 分享專案開啟對話框，且專案頁首於 320px 維持零橫向溢位](specs/project-share.spec.ts) | — | 從側邊欄專案列的 `⋯` 選單點**分享專案**開啟 `ProjectShareDialog` 並取消關閉，並驗證含分享按鈕的專案頁首在 320px 寬度下完全無橫向捲動。 |
