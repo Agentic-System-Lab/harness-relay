@@ -93,7 +93,7 @@ import {
 import { useDialogsHeld, useDialogsOpen } from './components/useDialog';
 import { useSidebarDrawer } from './components/useSidebarDrawer';
 import { type ReportKind } from './report';
-import { markKitsSetupDone, pendingTour, readGuide, readKitsSetupDone, shouldOfferKitSetup } from './tour';
+import { pendingTour, readGuide, shouldShowFirstRunSteps } from './tour';
 
 // Loaded when first opened, not with the page: Settings and its panels, and the guided tour.
 const SettingsPage = lazyPart(() => import('./components/SettingsPage').then((m) => m.SettingsPage));
@@ -231,11 +231,6 @@ function RelayApp() {
   const [tourStart] = useState(pendingTour);
   const [tourOpen, setTourOpen] = useState(false);
   const [tourAsk, setTourAsk] = useState(tourStart === 'ask');
-  const [kitsSetupDone, setKitsSetupDone] = useState(readKitsSetupDone);
-  const completeKitSetup = useCallback(() => {
-    markKitsSetupDone();
-    setKitsSetupDone(true);
-  }, []);
   const [reportOpen, setReportOpen] = useState<false | { kind?: ReportKind }>(false);
   const openReport = useCallback((kind?: ReportKind) => setReportOpen({ kind }), []);
   // Global read-only Ask the Lead Member right-hand side panel (runs in the background on the server).
@@ -910,10 +905,7 @@ function RelayApp() {
     setEnvItems(undefined);
   };
 
-  const offerKitSetup = useMemo(
-    () => shouldOfferKitSetup(readGuide(), kitsSetupDone, conversations.length > 0),
-    [kitsSetupDone, conversations.length, tourOpen],
-  );
+  const firstRunSteps = useMemo(() => shouldShowFirstRunSteps(readGuide(), conversations.length > 0), [conversations.length, tourOpen]);
 
   const handleBriefDialogChange = useCallback((convId: string | undefined) => {
     viewingBriefRef.current = convId;
@@ -1111,7 +1103,7 @@ function RelayApp() {
                   mobile={mobile}
                   waiting={conversations.find((c) => c.confirmTeam)}
                   welcome={tourStart === 'welcome' && !tourOpen ? { onTour: openTour } : undefined}
-                  kitSetup={offerKitSetup ? { onSkip: completeKitSetup } : undefined}
+                  firstRunSteps={firstRunSteps}
                   // How many members can answer (undefined until the server said): none, and the first step is adding one.
                   members={providers.length ? providers.filter((p) => providerState(p) === 'ok').length : undefined}
                   onNewMeeting={() => void startNewMeeting()}
@@ -1228,8 +1220,7 @@ function RelayApp() {
                   catalog={catalog}
                   refreshProviders={refreshProviderInfo}
                   onShowTour={openTour}
-                  offerKitSetup={offerKitSetup}
-                  onCompleteKitSetup={completeKitSetup}
+                  firstRunSteps={firstRunSteps}
                   onOpenReport={openReport}
                   update={update}
                   onCheckUpdate={checkUpdate}

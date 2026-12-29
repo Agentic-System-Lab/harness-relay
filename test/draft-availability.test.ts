@@ -62,6 +62,9 @@ describe('apps that can be selected in a new draft', () => {
   it('requires a usable assistant, the team permission, an installed browser and a usable gateway transport', async () => {
     settings.tools.browserStatus = () => ({ using: 'fixture-browser' });
     const check = async () => (await read('read-only', 'browser')).browser;
+    // Browser defaults to all members once installed, and requires an assistant when explicitly cleared.
+    expect(await check()).toBe('ready');
+    settings.tools.update({ relayTools: { browser: [] } });
     expect(await check()).toBe('needs-assistant');
     settings.tools.update({ relayTools: { browser: ['pi'] } });
     expect(await check()).toBe('needs-assistant');

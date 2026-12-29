@@ -4,18 +4,18 @@ import { scrollBy, TOPIC_LINKS } from '../src/web/components/Onboarding';
 import { itemTab, routeFromHash } from '../src/web/route';
 import {
   changed,
+  countsAsUserAppliedRecommendation,
+  countUserAppliedRecommendations,
   dismissKitsPrompt,
   guideOnStart,
-  markKitsSetupDone,
   markRead,
   parseGuide,
   pendingTour,
   quietTour,
   readKitsCollapsed,
   readKitsPromptDismissed,
-  readKitsSetupDone,
   shouldAutoExpandKits,
-  shouldOfferKitSetup,
+  shouldShowFirstRunSteps,
   shouldShowKitPrompt,
   TOUR_STEPS,
   TOUR_VERSION,
@@ -320,7 +320,7 @@ describe('guided tour', () => {
     // The topics changed? Raise TOUR_VERSION in src/web/tour.ts and give it to each topic changed, so
     // that browsers which read them are asked about them again, then update both values here. For a
     // change not worth asking about again (a typo), update only the fingerprint.
-    expect({ version: TOUR_VERSION, fingerprint }).toEqual({ version: 88, fingerprint: '24ce3d4e33b3' });
+    expect({ version: TOUR_VERSION, fingerprint }).toEqual({ version: 89, fingerprint: 'd85ac70766cb' });
     const teamIdx = TOUR_STEPS.findIndex((s) => s.id === 'team');
     expect(en.tour.steps[teamIdx]!.body).toContain('Pin chats, groups & projects');
     expect(en.tour.steps[teamIdx]!.body).toContain('drag to reorder');
@@ -335,28 +335,38 @@ describe('guided tour', () => {
     expect(zhTW.tour.steps[tasksIdx]!.body).toContain('分享');
     const appsIdx = TOUR_STEPS.findIndex((s) => s.id === 'apps');
     expect(en.tour.steps[appsIdx]!.body).toContain('custom ACP');
+    expect(en.tour.steps[appsIdx]!.body).toContain('Browser');
     expect(zhTW.tour.steps[appsIdx]!.body).toContain('自訂 ACP');
-    expect(changed(parseGuide(null, guide({ seen: { apps: 69 } })), 'apps')).toBe(true);
+    expect(zhTW.tour.steps[appsIdx]!.body).toContain('內建瀏覽器');
+    expect(changed(parseGuide(null, guide({ seen: { apps: 83 } })), 'apps')).toBe(true);
   });
 
-  it('offers the first-run scenario kit setup only until completed, skipped, onboarded, or a chat exists', () => {
-    expect(shouldOfferKitSetup(null, false, false)).toBe(true);
-    expect(shouldOfferKitSetup(parseGuide(null, guide({ seen: { welcome: 17 } })), false, false)).toBe(true);
-    expect(shouldOfferKitSetup(null, true, false)).toBe(false);
-    expect(shouldOfferKitSetup(null, false, true)).toBe(false);
-    expect(shouldOfferKitSetup(parseGuide('999', null), false, false)).toBe(false);
-    const store = storage();
-    try {
-      expect(readKitsSetupDone()).toBe(false);
-      markKitsSetupDone();
-      expect(readKitsSetupDone()).toBe(true);
-      expect(store.get('relay:kits-setup-done')).toBe('1');
-    } finally {
-      vi.unstubAllGlobals();
-    }
+  it('shows the 2-step first-run guide only on a fresh setup until a chat exists or an old tour base was completed', () => {
+    expect(shouldShowFirstRunSteps(null, false)).toBe(true);
+    expect(shouldShowFirstRunSteps(parseGuide(null, guide({ seen: { welcome: 17 } })), false)).toBe(true);
+    expect(shouldShowFirstRunSteps(null, true)).toBe(false);
+    expect(shouldShowFirstRunSteps(parseGuide('999', null), false)).toBe(false);
   });
 
-  it('auto-expands Recommended kits only while nothing is applied and not collapsed, and gates creation prompts until applied or dismissed', () => {
+  it('auto-expands Recommended kits only while nothing is applied and not collapsed, ignores default-on Browser when counting user-applied kits, and gates creation prompts until applied or dismissed', () => {
+    expect(countsAsUserAppliedRecommendation({ kind: 'relay', group: 'browser', status: 'always' })).toBe(false);
+    expect(countsAsUserAppliedRecommendation({ kind: 'relay', group: 'browser', status: 'on-demand' })).toBe(false);
+    expect(countsAsUserAppliedRecommendation({ kind: 'relay', group: 'mail', status: 'always' })).toBe(true);
+    expect(countsAsUserAppliedRecommendation({ kind: 'skill', status: 'on-demand' })).toBe(true);
+    expect(countsAsUserAppliedRecommendation({ kind: 'skill', status: 'not-applied' })).toBe(false);
+    expect(
+      countUserAppliedRecommendations([
+        { kind: 'relay', group: 'browser', status: 'always' },
+        { kind: 'skill', status: 'not-applied' },
+      ]),
+    ).toBe(0);
+    expect(
+      countUserAppliedRecommendations([
+        { kind: 'relay', group: 'browser', status: 'always' },
+        { kind: 'skill', status: 'on-demand' },
+      ]),
+    ).toBe(1);
+
     expect(shouldAutoExpandKits(0, false)).toBe(true);
     expect(shouldAutoExpandKits(0, true)).toBe(false);
     expect(shouldAutoExpandKits(1, false)).toBe(false);

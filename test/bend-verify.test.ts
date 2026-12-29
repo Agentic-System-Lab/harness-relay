@@ -39,6 +39,8 @@ import {
   sidebarPinEffect,
   sidebarReorderAcceptsItem,
 } from '../src/shared/sidebarOrder';
+import { isDefaultEnabledRelayGroup, resolveRelayGroupProviders } from '../src/shared/apps';
+import { countsAsUserAppliedRecommendation, parseGuide, shouldShowFirstRunSteps } from '../src/web/tour';
 import type { SidebarDragKind, SidebarDropZone, SidebarStepDirection } from '../src/shared/types';
 import {
   classifyViewerLink,
@@ -114,17 +116,23 @@ import { messageRows } from '../src/web/projectMessages';
 import {
   buttonStylePolicy,
   buttonWrapValid,
+  cssPlacementValid,
   effectiveOverflowX,
   requiredOverflowX,
+  requiredStylesheetLoad,
   scrollPaneHorizontalLocked,
   sidePanelHeaderPolicy,
+  styledBeforeFirstClick,
+  stylesheetLoaded,
   type ButtonLabelKind,
+  type ComponentMount,
   type HeaderControlKind,
   type OverflowXPolicy,
   type PointerKind,
   type RadiusPolicy,
   type ScrollPaneAxis,
   type SidePanelKind,
+  type StylesheetLoad,
   type WrapPolicy,
 } from '../src/web/sideFollowUp';
 import {
@@ -12496,6 +12504,164 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
     expect(cssFiles.taskBoard).not.toMatch(/\.project-ask-new-btn[^{]*\{[^}]*min-height:\s*44px/);
     expect(cssFiles.taskBoard).not.toMatch(/\.project-ask-delete-btn[^{]*\{[^}]*min-height:\s*44px/);
     expect(cssFiles.dialogs).not.toMatch(/\.lead-ask-clear[^{]*\{[^}]*min-height:\s*44px/);
+
+    // 5. Exhaustive eager-component stylesheet delivery cross-check (Bend <-> TS) + real import-graph audit.
+    const mountTag: Record<ComponentMount, string> = { eager: 'MountEager', lazy: 'MountLazy' };
+    const sheetTag: Record<StylesheetLoad, string> = { eager: 'SheetEager', lazy: 'SheetLazy' };
+    const mounts: ComponentMount[] = ['eager', 'lazy'];
+    const sheets: StylesheetLoad[] = ['eager', 'lazy'];
+    for (const sheet of sheets) {
+      for (const visited of [false, true]) {
+        const tsLoaded = stylesheetLoaded(sheet, visited);
+        const bendLoaded = ui.stylesheet_loaded!({ $: sheetTag[sheet] }, visited);
+        expect(tsLoaded, `stylesheetLoaded(${sheet}, ${visited})`).toBe(bendLoaded);
+      }
+    }
+    for (const mount of mounts) {
+      const tsReq = requiredStylesheetLoad(mount);
+      const bendReq = ui.required_stylesheet_load!({ $: mountTag[mount] }) as { $: string };
+      expect(sheetTag[tsReq], `requiredStylesheetLoad(${mount})`).toBe(bendReq.$);
+      for (const sheet of sheets) {
+        const tsValid = cssPlacementValid(mount, sheet);
+        const bendValid = ui.css_placement_valid!({ $: mountTag[mount] }, { $: sheetTag[sheet] });
+        expect(tsValid, `cssPlacementValid(${mount}, ${sheet})`).toBe(bendValid);
+
+        const tsBefore = styledBeforeFirstClick(mount, sheet);
+        const bendBefore = ui.styled_before_first_click!({ $: mountTag[mount] }, { $: sheetTag[sheet] });
+        expect(tsBefore, `styledBeforeFirstClick(${mount}, ${sheet})`).toBe(bendBefore);
+      }
+    }
+
+    // Walk the actual static import graph from `src/web/main.tsx` (excluding dynamic `import()` / `lazyPart`)
+    // to verify eager components never depend on selectors trapped in lazy-only stylesheets.
+    const webDir = join(process.cwd(), 'src/web');
+    const eagerFiles = new Set<string>();
+    const eagerCss = new Set<string>();
+    const queue = [join(webDir, 'main.tsx')];
+    const stripJsComments = (code: string): string => code.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:\\])\/\/[^\n]*/g, '$1');
+    const isAllTypeNamedSpecifiers = (clause: string): boolean => {
+      const m = /^\{\s*([\s\S]*?)\s*\}$/.exec(clause.trim());
+      if (!m) return false;
+      const items = m[1]!
+        .split(',')
+        .map((s) => s.trim())
+        .filter(Boolean);
+      return items.length > 0 && items.every((item) => /^type\s+/.test(item));
+    };
+    const resolveStaticImport = (fromFile: string, spec: string): string | null => {
+      if (!spec.startsWith('.')) return null;
+      const base = join(dirname(fromFile), spec);
+      const candidates = [base, `${base}.ts`, `${base}.tsx`, `${base}.js`, join(base, 'index.ts'), join(base, 'index.tsx')];
+      for (const cand of candidates) {
+        if ((cand.endsWith('.css') || cand.endsWith('.ts') || cand.endsWith('.tsx') || cand.endsWith('.js')) && existsSync(cand)) {
+          return cand;
+        }
+      }
+      return null;
+    };
+    while (queue.length > 0) {
+      const file = queue.shift()!;
+      if (eagerFiles.has(file)) continue;
+      eagerFiles.add(file);
+      const src = stripJsComments(readFileSync(file, 'utf8'));
+      const specs: string[] = [];
+      for (const m of src.matchAll(/^\s*import\s+['"]([^'"]+)['"]/gm)) specs.push(m[1]!);
+      for (const m of src.matchAll(/^\s*(?:import|export)\s+(?!type\s)([^;'"]*?)\bfrom\s+['"]([^'"]+)['"]/gm)) {
+        if (isAllTypeNamedSpecifiers(m[1]!)) continue;
+        specs.push(m[2]!);
+      }
+      for (const spec of specs) {
+        const resolved = resolveStaticImport(file, spec);
+        if (!resolved) continue;
+        if (resolved.endsWith('.css')) eagerCss.add(relative(webDir, resolved).replace(/\\/g, '/'));
+        else if (resolved.endsWith('.ts') || resolved.endsWith('.tsx')) queue.push(resolved);
+      }
+    }
+    const crossProjectCss = readFileSync(join(webDir, 'crossProject.css'), 'utf8');
+    const sidebarGroupsPath = join(webDir, 'components/SidebarGroups.tsx');
+    expect(eagerFiles.has(sidebarGroupsPath), 'SidebarGroups.tsx must be in eager entry graph').toBe(true);
+    expect(eagerCss.has('styles.css'), 'styles.css must be eagerly imported').toBe(true);
+    expect(eagerCss.has('crossProject.css'), 'crossProject.css stays lazy-only').toBe(false);
+
+    // `.xp-sidebar-map-btn` is rendered by eager `SidebarGroups.tsx`, so its rules MUST live in eager `styles.css`
+    // (never only in lazy `crossProject.css`) and satisfy Bend's `cssPlacementValid` / `styledBeforeFirstClick`.
+    const sidebarMapBtnBody = ruleBody(topLevelFiles.styles, '.xp-sidebar-map-btn');
+    expect(sidebarMapBtnBody).toMatch(/display:\s*inline-flex\s*;/);
+    expect(sidebarMapBtnBody).toMatch(/text-decoration:\s*none\s*;/);
+    expect(sidebarMapBtnBody).toMatch(/white-space:\s*nowrap\s*;/);
+    expect(cssFiles.styles).toMatch(/\.xp-sidebar-map-btn:hover,\s*\.xp-sidebar-map-btn\[aria-current='page'\]\s*\{/);
+    expect(cssFiles.styles).toMatch(/\.xp-sidebar-map-btn:focus-visible\s*\{/);
+    expect(cssFiles.styles).toMatch(
+      /@media\s*\(hover:\s*none\),\s*\(pointer:\s*coarse\)\s*\{[^}]*\.xp-sidebar-map-btn\s*\{[^}]*min-height:\s*44px\s*;/,
+    );
+    expect(stripComments(crossProjectCss)).not.toMatch(/\.xp-sidebar-map-btn\b/);
+
+    // Derive the actual stylesheet load classification for `.xp-sidebar-map-btn` from which CSS file defines it.
+    const allCssFiles = readdirSync(webDir).filter((f) => f.endsWith('.css'));
+    const definingSheets = allCssFiles.filter((f) => /\.xp-sidebar-map-btn\b/.test(stripComments(readFileSync(join(webDir, f), 'utf8'))));
+    expect(definingSheets.length, '.xp-sidebar-map-btn must be defined in at least one stylesheet').toBeGreaterThan(0);
+    const mapBtnSheet: StylesheetLoad = definingSheets.some((f) => eagerCss.has(f)) ? 'eager' : 'lazy';
+    expect(cssPlacementValid('eager', mapBtnSheet)).toBe(true);
+    expect(styledBeforeFirstClick('eager', mapBtnSheet)).toBe(true);
+
+    // Generalized regression guard: no class selector defined exclusively in lazy `crossProject.css` or `filesEdit.css`
+    // may be used in a JSX `className` (static or dynamic expression) of any eagerly-mounted component.
+    const eagerClassSet = new Set<string>();
+    for (const relCss of eagerCss) {
+      const content = stripComments(readFileSync(join(webDir, relCss), 'utf8'));
+      for (const m of content.matchAll(/\.([a-zA-Z_-][a-zA-Z0-9_-]*)/g)) eagerClassSet.add(m[1]!);
+    }
+    const extractClassTokens = (src: string): string[] => {
+      const tokens: string[] = [];
+      const pushStr = (s: string) => {
+        for (const tok of s.split(/\s+/).filter(Boolean)) tokens.push(tok);
+      };
+      for (const m of src.matchAll(/\bclassName\s*=\s*(?:"([^"]*)"|'([^']*)')/g)) {
+        pushStr(m[1] ?? m[2] ?? '');
+      }
+      // Balanced-brace scan for dynamic `className={...}` expressions (template literals, ternaries, arrays).
+      for (const m of src.matchAll(/\bclassName\s*=\s*\{/g)) {
+        let i = m.index! + m[0].length;
+        let depth = 1;
+        while (i < src.length && depth > 0) {
+          if (src[i] === '{') depth++;
+          else if (src[i] === '}') depth--;
+          i++;
+        }
+        const expr = src.slice(m.index! + m[0].length, i - 1);
+        for (const lit of expr.matchAll(/'([^']*)'|"([^"]*)"|`([^`]*)`/g)) {
+          const raw =
+            lit[1] ??
+            lit[2] ??
+            (lit[3] ?? '').replace(/\$\{([^}]*)\}/g, (_, inner: string) => {
+              for (const sub of inner.matchAll(/'([^']*)'|"([^"]*)"/g)) pushStr(sub[1] ?? sub[2] ?? '');
+              return ' ';
+            });
+          pushStr(raw);
+        }
+      }
+      return tokens;
+    };
+    for (const lazySheet of ['crossProject.css', 'filesEdit.css']) {
+      expect(eagerCss.has(lazySheet), `${lazySheet} stays lazy-only`).toBe(false);
+      const lazyCss = stripComments(readFileSync(join(webDir, lazySheet), 'utf8'));
+      const lazyOnlyClasses = new Set<string>();
+      for (const m of lazyCss.matchAll(/\.([a-zA-Z_-][a-zA-Z0-9_-]*)/g)) {
+        if (!eagerClassSet.has(m[1]!)) lazyOnlyClasses.add(m[1]!);
+      }
+      for (const eagerFile of eagerFiles) {
+        if (!eagerFile.endsWith('.tsx')) continue;
+        const src = stripJsComments(readFileSync(eagerFile, 'utf8'));
+        for (const token of extractClassTokens(src)) {
+          if (lazyOnlyClasses.has(token)) {
+            expect(
+              cssPlacementValid('eager', 'lazy'),
+              `Eager component ${relative(webDir, eagerFile)} uses lazy-only ${lazySheet} class .${token}`,
+            ).toBe(true);
+          }
+        }
+      }
+    }
   });
 
   it('cross-checks Bend task_map against TS density, semantic zoom, lineage, filter, and fullscreen helpers', async () => {
@@ -13860,6 +14026,81 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
             expect(outcomeTag[ts], `${d.ts} -> ${z.ts} same=${sameSection} proj=${involvesProject}`).toBe(bend.$);
           }
         }
+      }
+    }
+  });
+
+  it('cross-checks default Relay browser access, user-applied kit counting, and 2-step first-run onboarding against bend/features.bend', async () => {
+    const features = await load('features');
+    // 1. Exhaustive check of `relay_group_effective_access` driven against BOTH pure `resolveRelayGroupProviders()` AND real `ToolLibrary`.
+    const groups: Array<{ group: 'browser' | 'mail'; kindTag: string }> = [
+      { group: 'browser', kindTag: 'RGDefaultEnabled' },
+      { group: 'mail', kindTag: 'RGOptIn' },
+    ];
+    const storedStates = ['unset', 'empty', 'explicit'] as const;
+    const storedTag: Record<(typeof storedStates)[number], string> = {
+      unset: 'RSUnset',
+      empty: 'RSExplicitEmpty',
+      explicit: 'RSExplicitList',
+    };
+    const allWithCustom = [...PROVIDERS, 'acp:demo' as const];
+    for (const { group, kindTag } of groups) {
+      expect(isDefaultEnabledRelayGroup(group)).toBe(group === 'browser');
+      for (const st of storedStates) {
+        for (const onDemand of [false, true]) {
+          const stored = st === 'unset' ? undefined : st === 'empty' ? { [group]: [] } : { [group]: ['claude' as const] };
+          const onDemandList = onDemand ? [group] : [];
+          const resolved = resolveRelayGroupProviders(group, stored, onDemandList, allWithCustom, (l) =>
+            l.filter((x): x is (typeof allWithCustom)[number] => allWithCustom.includes(x as never)),
+          );
+          const tsTag = resolved.length === 0 ? 'RENone' : resolved.length === allWithCustom.length ? 'REAllMembers' : 'REExplicit';
+          const bend = features.relay_group_effective_access!({ $: kindTag }, { $: storedTag[st] }, onDemand) as { $: string };
+          expect(tsTag, `pure ${group} ${st} onDemand=${onDemand}`).toBe(bend.$);
+
+          // Drive real `ToolLibrary` backed by SQLite so persisted defaults & overrides match the formal model.
+          const db = openDatabase(':memory:');
+          try {
+            if (st !== 'unset' || onDemand) {
+              db.prepare("INSERT INTO app_settings (key, value) VALUES ('tool_library', ?)").run(
+                JSON.stringify({
+                  mcpServers: [],
+                  skills: [],
+                  memory: { all: '' },
+                  relayTools: stored ?? {},
+                  ...(onDemand ? { onDemandRelay: [group] } : {}),
+                }),
+              );
+            }
+            const lib = new ToolLibrary(db, undefined, undefined, () => ['acp:demo']);
+            const libProviders = lib.relayProviders(group);
+            const libTag =
+              libProviders.length === 0 ? 'RENone' : libProviders.length === allWithCustom.length ? 'REAllMembers' : 'REExplicit';
+            expect(libTag, `ToolLibrary ${group} ${st} onDemand=${onDemand}`).toBe(bend.$);
+          } finally {
+            db.close();
+          }
+        }
+      }
+    }
+
+    // 2. Exhaustive check of `rec_counts_as_user_applied` against `countsAsUserAppliedRecommendation()`.
+    for (const applied of [false, true]) {
+      for (const isDefault of [false, true]) {
+        const status = applied ? ('always' as const) : ('not-applied' as const);
+        const item = isDefault ? { kind: 'relay' as const, group: 'browser' as const, status } : { kind: 'skill' as const, status };
+        const ts = countsAsUserAppliedRecommendation(item);
+        const bend = Boolean(features.rec_counts_as_user_applied!(applied, isDefault));
+        expect(ts, `applied=${applied} default=${isDefault}`).toBe(bend);
+      }
+    }
+
+    // 3. Exhaustive check of `first_run_steps_shown` against `shouldShowFirstRunSteps()`.
+    for (const hasConversations of [false, true]) {
+      for (const hasBase of [false, true]) {
+        const guide = hasBase ? parseGuide('89', null) : null;
+        const ts = shouldShowFirstRunSteps(guide, hasConversations);
+        const bend = Boolean(features.first_run_steps_shown!(hasConversations, hasBase));
+        expect(ts, `hasConv=${hasConversations} hasBase=${hasBase}`).toBe(bend);
       }
     }
   });

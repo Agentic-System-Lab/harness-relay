@@ -64,7 +64,6 @@ import { scrollInContainer } from '../scroll';
 import { setSeasonalEnabled, useSeasonalEnabled, useSeasonalTheme } from '../seasonal';
 import { setThemeChoice, THEMES, useThemeChoice } from '../theme';
 import {
-  RECOMMENDED_TOOLS_ANCHOR,
   SETTINGS_CATEGORIES,
   categoryOf,
   isCategory,
@@ -72,7 +71,6 @@ import {
   openAnchor,
   openItem,
   peekPendingAnchor,
-  revealAnchor,
   scrollToSection,
   sectionId,
   hashFor,
@@ -161,8 +159,7 @@ interface Props {
   catalog: ProviderModels[];
   refreshProviders: (force?: boolean) => Promise<void>;
   onShowTour: () => void;
-  offerKitSetup?: boolean;
-  onCompleteKitSetup?: () => void;
+  firstRunSteps?: boolean;
   onOpenReport?: (kind?: ReportKind) => void;
   /** This version and the desktop app's updates (undefined until the server answered). */
   update?: UpdateStatus;
@@ -204,8 +201,7 @@ export function SettingsPage({
   catalog,
   refreshProviders,
   onShowTour,
-  offerKitSetup,
-  onCompleteKitSetup,
+  firstRunSteps,
   onOpenReport,
   update,
   onCheckUpdate,
@@ -592,8 +588,7 @@ export function SettingsPage({
                 onTogglePause={togglePause}
                 adding={addOpen}
                 onAdd={() => setAdding(!addOpen)}
-                offerKitSetup={offerKitSetup}
-                onSkipKitSetup={onCompleteKitSetup}
+                firstRunSteps={firstRunSteps}
                 memberAvatars={settings ? settings.memberAvatars : memberAvatarsPref(avatarStorage())}
                 onSettings={setSettings}
               />
@@ -701,8 +696,6 @@ export function SettingsPage({
                   customHarnesses={settings?.customAcp ?? []}
                   onLibraryChanged={tools.setLib}
                   autoExpand={section === 'apps' && !item}
-                  onboarding={offerKitSetup}
-                  onCompleteOnboarding={onCompleteKitSetup}
                   onSuggest={onOpenReport ? () => onOpenReport('idea') : undefined}
                   selectedKitRequest={landing?.entry.kit ? { kit: landing.entry.kit, key: landing.key } : undefined}
                 />
@@ -892,8 +885,7 @@ function MembersOverview({
   onTogglePause,
   adding,
   onAdd,
-  offerKitSetup,
-  onSkipKitSetup,
+  firstRunSteps,
   memberAvatars,
   onSettings,
 }: {
@@ -905,8 +897,7 @@ function MembersOverview({
   onTogglePause: (provider: Provider, nextPaused: boolean) => Promise<void>;
   adding: boolean;
   onAdd: () => void;
-  offerKitSetup?: boolean;
-  onSkipKitSetup?: () => void;
+  firstRunSteps?: boolean;
   memberAvatars: boolean;
   onSettings: (s: SettingsView) => void;
 }) {
@@ -1105,19 +1096,12 @@ function MembersOverview({
           })}
         </ul>
       )}
-      {!checking && readyNames.length > 0 && offerKitSetup && (
+      {!checking && readyNames.length > 0 && firstRunSteps && (
         <div className="overview-next-step">
           <p className="small">{t.tools.recommendations.onboarding.memberNextHint}</p>
           <div className="overview-next-step-actions">
-            <a
-              className="primary small-button button-link"
-              href={settingsHref('apps')}
-              onClick={() => revealAnchor(RECOMMENDED_TOOLS_ANCHOR)}
-            >
-              {t.tools.recommendations.onboarding.memberNextAction}
-            </a>
-            <a className="link-button small-button" href={hashFor({ page: 'new' })} onClick={onSkipKitSetup}>
-              {t.tools.recommendations.onboarding.memberSkipAsk}
+            <a className="primary small-button button-link" href={hashFor({ page: 'new' })}>
+              {t.tools.recommendations.onboarding.startAsking}
             </a>
           </div>
         </div>

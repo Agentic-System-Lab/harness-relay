@@ -166,13 +166,11 @@ export const en: Messages = {
     tagline: 'Hand the work to an AI team',
     start: 'Start a new chat',
     addMember: 'Add your first member',
-    pickKits: 'Pick scenario tool kits',
     tryQuestion: 'Try a question',
     tour: 'Take the tour',
     waiting: (title) => `Confirm the team for “${title}”`,
     setupStepsLabel: 'Getting started steps',
     stepMember: 'Add a member',
-    stepKits: 'Pick tool kits',
     stepAsk: 'Try a question',
   },
 
@@ -4891,15 +4889,8 @@ export const en: Messages = {
         dismiss: 'Dismiss scenario tool kits tip',
       },
       onboarding: {
-        memberNextHint:
-          'Your first member is ready. Next, apply a scenario tool kit tailored to your work before asking your first question.',
-        memberNextAction: 'Next: Pick scenario tool kits',
-        memberSkipAsk: 'Skip and try a question',
-        kitsHint:
-          'Pick a scenario kit for your workflow (applied on-demand by default with zero overhead on unrelated chats), then ask your first question.',
-        kitsAppliedHint: (count) => `${count} ${count === 1 ? 'tool' : 'tools'} applied! You are ready to ask your first question.`,
+        memberNextHint: 'Your first member is ready. You can now ask your first question.',
         startAsking: 'Start asking',
-        skipAsking: 'Skip, ask a question',
       },
       kind: {
         skill: 'Skill',
@@ -7775,7 +7766,7 @@ export const en: Messages = {
       },
       {
         title: 'Apps & scenario kits',
-        body: 'Apply vetted offline skills, official HTTPS MCPs and built-in apps by workflow—on-demand to save tokens, for built-in or custom ACP members. Auto team can also suggest tools.',
+        body: 'Built-in Browser is ready for all members by default; connect other apps or apply on-demand workflow kits (offline skills & official HTTPS MCPs) for built-in or custom ACP members.',
         action: 'Open Tools',
       },
       {

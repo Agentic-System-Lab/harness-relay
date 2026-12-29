@@ -449,6 +449,8 @@ test.describe('custom ACP harnesses', () => {
     await browserAccess.locator(':scope > summary').click();
     const browserQwenBtn = browserAccess.getByRole('button', { name: 'Qwen Code', exact: true });
     await expect(browserQwenBtn).toBeVisible();
+    await expect(browserQwenBtn).toHaveAttribute('aria-pressed', 'true');
+    await browserQwenBtn.click();
     await expect(browserQwenBtn).toHaveAttribute('aria-pressed', 'false');
     await browserQwenBtn.click();
     await expect(browserQwenBtn).toHaveAttribute('aria-pressed', 'true');
