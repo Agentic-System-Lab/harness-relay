@@ -1,4 +1,4 @@
-import type { CapabilityKind, ToolRequestApplyAction } from './types';
+import type { CapabilityKind, CapabilityStatus, ToolRequestApplyAction } from './types';
 
 /*
  * Pure policy, deep-link, and search helpers for Harness Relay's proactive tool discovery
@@ -11,7 +11,8 @@ import type { CapabilityKind, ToolRequestApplyAction } from './types';
  * - Unattended/scheduled runs, already-attached tools, unavailable environments, tools requiring
  *   full access (`needs-full-access`), and duplicate pending requests are strictly refused.
  * - Confirmation re-validates live server state: `needs-setup` items never auto-enable (they guide
- *   the user to Settings), and `local_browser` refuses if desktop/npx/mode readiness was lost.
+ *   the user to Settings), `missing`/`unavailable`/`needs-full-access` refuse, `attached` settles
+ *   idempotently, and `local_browser` refuses if desktop/npx/mode readiness was lost.
  */
 
 export const RELAY_CAPABILITIES_TOOL = 'relay_capabilities';
@@ -36,7 +37,7 @@ export function toolRequestAllowed(o: ToolRequestAllowedInput): boolean {
 export interface ToolRequestApplyInput {
   isUnattended: boolean;
   isConfirmedByUser: boolean;
-  isCanEnable: boolean;
+  status: CapabilityStatus | 'missing';
   isLocalBrowser: boolean;
   isDesktopReady: boolean;
 }
@@ -47,7 +48,9 @@ export interface ToolRequestApplyInput {
  */
 export function toolRequestApplyAction(o: ToolRequestApplyInput): ToolRequestApplyAction {
   if (o.isUnattended || !o.isConfirmedByUser) return 'refuse';
-  if (!o.isCanEnable) return 'open-settings';
+  if (o.status === 'needs-setup') return 'open-settings';
+  if (o.status === 'attached') return 'already-attached';
+  if (o.status !== 'can-enable') return 'refuse';
   if (o.isLocalBrowser && !o.isDesktopReady) return 'refuse';
   return 'enable';
 }

@@ -1229,6 +1229,15 @@ function summarizePartForSpeech(part: MessagePart, speakerName: string, lang: La
       return undefined;
     case 'outbox':
       if (part.status === 'pending') {
+        if (part.preview.toolRequest) {
+          return {
+            layer: 'act',
+            text:
+              lang === 'zh-TW'
+                ? `${speakerName} 建議「${part.title}」，等你確認。`
+                : `${speakerName} suggested ${part.title} and is waiting for your decision.`,
+          };
+        }
         return {
           layer: 'act',
           text:

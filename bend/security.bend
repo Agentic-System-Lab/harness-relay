@@ -943,33 +943,47 @@ def tool_request_allowed(
 
 # Proactive tool request confirmation gate (`toolRequestApplyAction()`, src/shared/capabilities.ts).
 # Re-evaluated on the server when the user answers a tool request card: never enables on unattended
-# or unconfirmed calls, never auto-enables `needs-setup` items (guides to Settings instead), and
-# refuses `local_browser` if desktop/npx/mode readiness was lost since the card was proposed.
+# or unconfirmed calls, never auto-enables `needs-setup` items (guides to Settings instead), settles
+# `attached` idempotently, refuses `missing`/`unavailable`/`needs-full-access`, and refuses
+# `local_browser` if desktop/npx/mode readiness was lost since the card was proposed.
+type CapabilityApplyStatus is Data:
+  CapMissing{}
+  CapAttached{}
+  CapNeedsSetup{}
+  CapNeedsFullAccess{}
+  CapUnavailable{}
+  CapCanEnable{}
+
 type ToolRequestAction is Data:
   ToolReqRefuse{}
   ToolReqOpenSettings{}
+  ToolReqAlreadyAttached{}
   ToolReqEnable{}
 
 def tool_request_apply_action(
   is_unattended: Bool,
   is_confirmed_by_user: Bool,
-  is_can_enable: Bool,
+  status: CapabilityApplyStatus,
   is_local_browser: Bool,
   is_desktop_ready: Bool
 ) -> ToolRequestAction:
-  match is_unattended is_confirmed_by_user is_can_enable is_local_browser is_desktop_ready:
+  match is_unattended is_confirmed_by_user status is_local_browser is_desktop_ready:
     case True{} _ _ _ _:
       ToolReqRefuse{}
     case False{} False{} _ _ _:
       ToolReqRefuse{}
-    case False{} True{} False{} _ _:
+    case False{} True{} CapNeedsSetup{} _ _:
       ToolReqOpenSettings{}
-    case False{} True{} True{} True{} False{}:
+    case False{} True{} CapAttached{} _ _:
+      ToolReqAlreadyAttached{}
+    case False{} True{} CapCanEnable{} True{} False{}:
       ToolReqRefuse{}
-    case False{} True{} True{} True{} True{}:
+    case False{} True{} CapCanEnable{} True{} True{}:
       ToolReqEnable{}
-    case False{} True{} True{} False{} _:
+    case False{} True{} CapCanEnable{} False{} _:
       ToolReqEnable{}
+    case False{} True{} _ _ _:
+      ToolReqRefuse{}
 
 
 

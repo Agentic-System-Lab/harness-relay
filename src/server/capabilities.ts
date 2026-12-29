@@ -1,4 +1,5 @@
-import { APP_SERVERS, cliSupportsLocalChromeMcp, parseLocalCdpUrl } from '../shared/apps';
+import { basename } from 'node:path';
+import { APP_SERVERS, LOCAL_CHROME_MCP_NAME, cliSupportsLocalChromeMcp, parseLocalCdpUrl } from '../shared/apps';
 import {
   CAPABILITY_KEYWORDS,
   RELAY_CAPABILITIES_TOOL,
@@ -36,19 +37,23 @@ import { sameMcpUrl } from './tools';
  * Security invariants (proved in bend/security.bend and cross-checked in test/bend-verify.test.ts):
  * - `relay_capabilities` is strictly read-only and returns only non-secret availability metadata
  *   (never tokens, passwords, headers, or raw environment variables).
- * - `relay_request_tool` is `tier: 'send'`: it can only queue an in-chat Outbox card for the user
- *   to decide; members can never enable a tool, modify Settings, or escalate permissions themselves.
+ * - `relay_request_tool` is `tier: 'send'` and `direct: true`: it can only queue an in-chat Outbox
+ *   card for the user to decide (and is excluded from `run_code` scopes); members can never enable
+ *   a tool, modify Settings, or escalate permissions themselves.
  * - Unattended runs, already-attached tools, unavailable environments, `needs-full-access` tools,
  *   and duplicate pending cards are strictly refused via `toolRequestAllowed()`.
- * - Confirmation (`send`) re-evaluates live server state via `toolRequestApplyAction()`: `needs-setup`
- *   items never auto-enable, `local_browser` refuses if desktop/npx/mode readiness was lost, and
- *   per-member grants stay scoped to the requesting member in this conversation.
+ * - Confirmation (`send`) re-evaluates live server state via `toolRequestApplyAction()` and
+ *   re-fetches `conv`/`agent` after any async probe: `needs-setup` items never auto-enable,
+ *   `attached` settles idempotently, `missing`/`unavailable`/`needs-full-access` refuse,
+ *   `local_browser` refuses if desktop/npx/mode readiness was lost, and per-member grants stay
+ *   scoped to the requesting member in this conversation.
  */
 
 export interface CapabilityProbeDeps {
   github?: () => Promise<boolean>;
   teams?: () => Promise<boolean>;
   gws?: () => boolean;
+  outlookPs?: () => boolean;
   computer?: () => boolean;
 }
 
@@ -83,6 +88,8 @@ export interface CapabilityTurnContext {
   provider?: Provider;
   permission: Permission;
   unattended: boolean;
+  /** Optional exact capability ID hint so `prepare`/`send` skip unrelated external async probes. */
+  onlyId?: string;
 }
 
 const CATALOG_COMMON_APPS = ['notion', 'heptabase'] as const;
@@ -112,6 +119,7 @@ function localBrowserDesktopReady(
   deps: CapabilityDeps,
   provider: Provider,
   permission: Permission,
+  existingMcpNames: readonly string[],
 ): {
   ready: boolean;
   mode: 'auto' | 'cdp';
@@ -122,6 +130,7 @@ function localBrowserDesktopReady(
   chromeAvailable: boolean;
   cliSupportsStdio: boolean;
   sandboxedMcp: boolean;
+  nameCollision: boolean;
 } {
   const probe = deps.settings.tools.localChromeProbe();
   const npxAvailable = Boolean(probe.npxAvailable && deps.settings.tools.localChromeNpx());
@@ -131,7 +140,14 @@ function localBrowserDesktopReady(
   const modeConfigOk = mode === 'auto' || Boolean(parsedCdp && 'url' in parsedCdp);
   const cliSupportsStdio = cliSupportsLocalChromeMcp(provider);
   const sandboxedMcp = isGatewaySandboxedMcp(provider);
-  const ready = probe.desktopAvailable && npxAvailable && cliSupportsStdio && modeConfigOk && (!sandboxedMcp || permission === 'full');
+  const nameCollision = existingMcpNames.includes(LOCAL_CHROME_MCP_NAME);
+  const ready =
+    probe.desktopAvailable &&
+    npxAvailable &&
+    cliSupportsStdio &&
+    modeConfigOk &&
+    !nameCollision &&
+    (!sandboxedMcp || permission === 'full');
   return {
     ready,
     mode,
@@ -142,6 +158,7 @@ function localBrowserDesktopReady(
     chromeAvailable: probe.chromeAvailable,
     cliSupportsStdio,
     sandboxedMcp,
+    nameCollision,
   };
 }
 
@@ -161,11 +178,14 @@ export async function listCapabilities(deps: CapabilityDeps, ctx: CapabilityTurn
   const agentTools = deps.settings.tools.forAgent(agentSpec);
   const capText = t().capability;
 
+  const probeGithub = !ctx.onlyId || ctx.onlyId === 'app:github';
+  const probeTeams = !ctx.onlyId || ctx.onlyId === 'app:teams';
   const [ghReady, teamsReady] = await Promise.all([
-    deps.probe?.github ? deps.probe.github().catch(() => false) : Promise.resolve(false),
-    deps.probe?.teams ? deps.probe.teams().catch(() => false) : Promise.resolve(false),
+    probeGithub && deps.probe?.github ? deps.probe.github().catch(() => false) : Promise.resolve(false),
+    probeTeams && deps.probe?.teams ? deps.probe.teams().catch(() => false) : Promise.resolve(false),
   ]);
   const gwsReady = deps.probe?.gws ? deps.probe.gws() : false;
+  const outlookPsReady = deps.probe?.outlookPs ? deps.probe.outlookPs() : false;
   const computerReady = deps.probe?.computer ? deps.probe.computer() : false;
 
   const baseReady = deps.settings.relayConnectionReady({
@@ -176,12 +196,14 @@ export async function listCapabilities(deps: CapabilityDeps, ctx: CapabilityTurn
     ...baseReady,
     ...(teamsReady ? { teams: true } : {}),
     ...(gwsReady ? { drive: true } : {}),
+    ...(outlookPsReady ? { mail: true, calendar: true } : {}),
   };
 
   const out: CapabilityEntry[] = [];
 
   // 1. Personal local Chromium browser (`local_browser`)
-  const lb = localBrowserDesktopReady(deps, provider, ctx.permission);
+  const existingMcpNames = agentTools.mcpServers.map((s) => s.name);
+  const lb = localBrowserDesktopReady(deps, provider, ctx.permission, existingMcpNames);
   const currentHasBrowser = agentTools.relayGroups.includes('browser');
   const localChromeAttached = Boolean(
     deps.settings.tools.localChromeForTurn({
@@ -189,7 +211,7 @@ export async function listCapabilities(deps: CapabilityDeps, ctx: CapabilityTurn
       hasBrowserAccess: currentHasBrowser,
       unattended: ctx.unattended,
       permission: ctx.permission,
-      existingMcpNames: agentTools.mcpServers.map((s) => s.name),
+      existingMcpNames,
     }),
   );
   let lbStatus: CapabilityStatus;
@@ -199,6 +221,9 @@ export async function listCapabilities(deps: CapabilityDeps, ctx: CapabilityTurn
   } else if (ctx.unattended) {
     lbStatus = 'unavailable';
     lbDetail = 'Disabled during unattended or scheduled runs.';
+  } else if (lb.nameCollision) {
+    lbStatus = 'unavailable';
+    lbDetail = `A custom MCP server named "${LOCAL_CHROME_MCP_NAME}" is already attached and collides with built-in local browser mode.`;
   } else if (!lb.desktopAvailable) {
     lbStatus = 'unavailable';
     lbDetail = 'Requires an interactive desktop GUI session (unavailable on headless servers).';
@@ -312,7 +337,7 @@ export async function listCapabilities(deps: CapabilityDeps, ctx: CapabilityTurn
     const attached = agentTools.mcpServers.some((m) => m.name === server.name);
     let status: CapabilityStatus;
     let detail: string | undefined;
-    if (server.app && server.oauth?.status !== 'signed-in') {
+    if ((server.app || server.oauth) && server.oauth?.status !== 'signed-in') {
       status = 'needs-setup';
       detail = 'Requires OAuth sign-in in Settings → Tools → Tool library → MCP servers.';
     } else if (attached) {
@@ -341,10 +366,11 @@ export async function listCapabilities(deps: CapabilityDeps, ctx: CapabilityTurn
   }
 
   // 5. Configured Tool Library Skills (`skill:<path>`)
-  const configuredSkillNames = new Set<string>();
+  const configuredSkillKeys = new Set<string>();
   for (const skill of lib.skills) {
     if (skill.problem) continue;
-    configuredSkillNames.add(skill.name.toLowerCase());
+    configuredSkillKeys.add(skill.name.toLowerCase());
+    configuredSkillKeys.add(basename(skill.path).toLowerCase());
     const attached = agentTools.skills.some((sk) => sk.dir === skill.path);
     out.push({
       id: `skill:${skill.path}`,
@@ -353,7 +379,7 @@ export async function listCapabilities(deps: CapabilityDeps, ctx: CapabilityTurn
       status: attached ? 'attached' : 'can-enable',
       summary: skill.description || 'Configured skill in Tool library.',
       settingsHref: capabilitySettingsHref('skill', skill.path),
-      keywords: [skill.name, 'skill'],
+      keywords: [skill.name, basename(skill.path), 'skill'],
       grantKey: toolKey('skill', skill.path),
       ...(attached ? {} : { detail: 'Installed in Tool library; ready to grant to this member for this conversation.' }),
     });
@@ -381,10 +407,10 @@ export async function listCapabilities(deps: CapabilityDeps, ctx: CapabilityTurn
         recId: spec.id,
         detail: canEnable
           ? 'Curated official HTTPS MCP (no sign-in required); can be added on-demand and granted to this member.'
-          : 'Curated official HTTPS MCP requiring OAuth sign-in under Settings → Tools → Common apps.',
+          : 'Curated official HTTPS MCP requiring OAuth sign-in under Settings → Tools → Common apps (Recommended scenario kits).',
       });
     } else {
-      if (configuredSkillNames.has(spec.slug.toLowerCase())) continue;
+      if (configuredSkillKeys.has(spec.slug.toLowerCase())) continue;
       out.push({
         id: `rec:${spec.id}`,
         kind: 'recommended',
@@ -515,6 +541,7 @@ export function capabilityTools(deps: CapabilityDeps): GatewayTool[] {
         provider: ctx.provider,
         permission: ctx.permission,
         unattended: ctx.unattended,
+        onlyId: capId,
       });
       const cap = all.find((c) => c.id === capId);
       if (!cap) {
@@ -578,32 +605,47 @@ export function capabilityTools(deps: CapabilityDeps): GatewayTool[] {
     send: async (args, item) => {
       const capId = typeof args.capabilityId === 'string' ? args.capabilityId : (item.preview.toolRequest?.capabilityId ?? '');
       const targetAgentId = typeof args.agentId === 'string' ? args.agentId : item.agentId;
+      const initialConv = deps.store.get(item.convId);
+      if (!initialConv) throw new Error(t().conversationNotFound);
+      const initialAgent = initialConv.agents.find((a) => a.id === targetAgentId) ?? initialConv.agents.find((a) => a.id === item.agentId);
+      const initialProvider: Provider = initialAgent?.provider ?? 'claude';
+      const initialPermission = effectiveMemberPermission(initialConv.settings.permission, initialAgent?.permission);
+
+      const all = await listCapabilities(deps, {
+        convId: initialConv.id,
+        agentId: initialAgent?.id ?? targetAgentId,
+        provider: initialProvider,
+        permission: initialPermission,
+        unattended: false,
+        onlyId: capId,
+      });
+
+      // Re-fetch live conversation and member AFTER async probes to prevent mutating detached or deleted state.
       const conv = deps.store.get(item.convId);
       if (!conv) throw new Error(t().conversationNotFound);
       const agent = conv.agents.find((a) => a.id === targetAgentId) ?? conv.agents.find((a) => a.id === item.agentId);
-      const provider: Provider = agent?.provider ?? 'claude';
+      const provider: Provider = agent?.provider ?? initialProvider;
       const permission = effectiveMemberPermission(conv.settings.permission, agent?.permission);
 
-      const all = await listCapabilities(deps, {
-        convId: conv.id,
-        agentId: agent?.id ?? targetAgentId,
-        provider,
-        permission,
-        unattended: false,
-      });
       const cap = all.find((c) => c.id === capId);
       const isLocalBrowser = capId === 'local_browser';
-      const lb = isLocalBrowser ? localBrowserDesktopReady(deps, provider, permission) : undefined;
+      const agentToolsNow = agent ? deps.settings.tools.forAgent(agent) : undefined;
+      const lb = isLocalBrowser
+        ? localBrowserDesktopReady(deps, provider, permission, agentToolsNow ? agentToolsNow.mcpServers.map((s) => s.name) : [])
+        : undefined;
 
       const action = toolRequestApplyAction({
         isUnattended: false,
         isConfirmedByUser: true,
-        isCanEnable: cap?.status === 'can-enable',
+        status: cap?.status ?? 'missing',
         isLocalBrowser,
         isDesktopReady: Boolean(lb?.ready),
       });
 
       const name = cap?.name ?? item.preview.toolRequest?.name ?? capId;
+      if (action === 'already-attached') {
+        return t().capability.alreadyEnabled(name);
+      }
       if (action === 'open-settings') {
         throw new Error(t().capability.needsSetupFirst(name));
       }
@@ -623,28 +665,35 @@ export function capabilityTools(deps: CapabilityDeps): GatewayTool[] {
         return t().capability.enabledLocalBrowser(deps.settings.tools.localChromeMode());
       }
 
+      // Member-scoped capabilities require the target member to still exist before mutating Tool Library or conversation.
+      if (!agent) {
+        throw new Error(t().capability.unavailableNow(name));
+      }
+
       if (cap.kind === 'recommended' && cap.recId) {
         const spec = recommendedToolById(cap.recId);
         if (!spec || (spec.kind !== 'skill' && spec.kind !== 'mcp')) {
           throw new Error(t().capability.unavailableNow(name));
         }
         deps.settings.tools.applyRecommendations({ itemIds: [spec.id], mode: 'on-demand' }, deps.settings.relayConnectionReady());
-        if (agent) {
-          const updatedLib = deps.settings.tools.view();
-          if (spec.kind === 'skill') {
-            const addedSkill = updatedLib.skills.find((s) => s.name.toLowerCase() === spec.slug.toLowerCase());
-            if (addedSkill) grantKeyOnAgent(deps, conv, agent, toolKey('skill', addedSkill.path));
-          } else {
-            const addedServer = updatedLib.mcpServers.find(
-              (s) => s.transport === 'http' && ((spec.app && s.app === spec.app) || sameMcpUrl(s.url, spec.url)),
-            );
-            if (addedServer) grantKeyOnAgent(deps, conv, agent, toolKey('mcp', addedServer.id));
-          }
+        const updatedLib = deps.settings.tools.view();
+        if (spec.kind === 'skill') {
+          const addedSkill = updatedLib.skills.find(
+            (s) => basename(s.path).toLowerCase() === spec.slug.toLowerCase() || s.name.toLowerCase() === spec.slug.toLowerCase(),
+          );
+          if (!addedSkill) throw new Error(t().capability.unavailableNow(name));
+          grantKeyOnAgent(deps, conv, agent, toolKey('skill', addedSkill.path));
+        } else {
+          const addedServer = updatedLib.mcpServers.find(
+            (s) => s.transport === 'http' && ((spec.app && s.app === spec.app) || sameMcpUrl(s.url, spec.url)),
+          );
+          if (!addedServer) throw new Error(t().capability.unavailableNow(name));
+          grantKeyOnAgent(deps, conv, agent, toolKey('mcp', addedServer.id));
         }
-        return t().capability.enabledForMember(name, agent?.name ?? item.agentName);
+        return t().capability.enabledForMember(name, agent.name);
       }
 
-      if (cap.grantKey && agent) {
+      if (cap.grantKey) {
         grantKeyOnAgent(deps, conv, agent, cap.grantKey);
         return t().capability.enabledForMember(name, agent.name);
       }

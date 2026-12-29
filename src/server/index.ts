@@ -351,6 +351,7 @@ gateway.register([
         refreshGwsInBackground();
         return gwsConnected;
       },
+      outlookPs: () => outlookPs.connected(),
       computer: () => computer.unavailable() === undefined,
     },
   }),

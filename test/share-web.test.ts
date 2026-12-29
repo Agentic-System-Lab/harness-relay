@@ -181,8 +181,10 @@ describe('what a shared page holds', () => {
   it('keeps the cards that waited for a decision, neutral, by the class names their components use: not the secrets, command or hand-over cards', () => {
     const dir = join(__dirname, '../src/web/components');
     const item = readFileSync(join(dir, 'MessageItem.tsx'), 'utf8');
-    // The outbox item waiting for Confirm and send, and the permission request.
-    expect(item).toContain("className={`outbox-card outbox-${part.status}${waiting ? ' decision-card' : ''}`}");
+    // The outbox item waiting for Confirm and send (including tool-request cards), and the permission request.
+    expect(item).toContain(
+      "className={`outbox-card outbox-${part.status}${waiting ? ' decision-card' : ''}${toolReq ? ' tool-request-card' : ''}`}",
+    );
     expect(item).toContain("className={`approval-card${reviewing ? ' reviewing' : ''}`}");
     expect(SHARE_DECISIONS).toEqual(['.outbox-card.decision-card', '.approval-card:not(.reviewing):not(.handover-card)']);
     // The other cards that share their classes are never one of them.

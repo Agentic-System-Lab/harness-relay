@@ -1787,6 +1787,7 @@ const zhTW = {
     enabledLocalBrowser: (mode: 'auto' | 'cdp'): string =>
       mode === 'cdp' ? '已啟用本機瀏覽器（CDP 模式），下一輪即可使用。' : '已啟用本機瀏覽器（Chrome 自動連線），下一輪即可使用。',
     enabledForMember: (name: string, agent: string) => `已為 @${agent} 在這個對話啟用「${name}」，下一輪即可使用。`,
+    alreadyEnabled: (name: string) => `「${name}」已經啟用，無需重複設定。`,
     enabledNote: (name: string) => `已啟用「${name}」，下一輪即可使用。`,
     dismissedNote: (name: string) => `已略過「${name}」的啟用建議。`,
     failedNote: (name: string, why: string) => `無法啟用「${name}」：${why}`,
@@ -4105,6 +4106,7 @@ const en: ServerMessages = {
         ? 'Enabled Local Browser (CDP mode). It will be available on the next turn.'
         : 'Enabled Local Browser (Chrome auto-connect). It will be available on the next turn.',
     enabledForMember: (name, agent) => `Enabled "${name}" for @${agent} in this conversation. It will be available on the next turn.`,
+    alreadyEnabled: (name) => `"${name}" is already enabled.`,
     enabledNote: (name) => `Enabled "${name}". It will be available on the next turn.`,
     dismissedNote: (name) => `Dismissed the suggestion to enable "${name}".`,
     failedNote: (name, why) => `Could not enable "${name}": ${why}`,

@@ -247,6 +247,12 @@ function replyBlock(p: Exclude<MessagePart, { type: 'tool' }>): Record<string, u
     case 'progress':
       return { type: 'text', text: `[Progress on the tracked goal: ${p.status}${p.text ? ` — ${p.text}` : ''}]` };
     case 'outbox': {
+      if (p.preview.toolRequest) {
+        return {
+          type: 'text',
+          text: `[Suggested a tool for the user to enable: ${p.title} — ${p.status === 'sent' ? 'enabled' : p.status}${p.result ? ` (${p.result})` : ''}]`,
+        };
+      }
       const save = p.preview.note || p.preview.document;
       return {
         type: 'text',

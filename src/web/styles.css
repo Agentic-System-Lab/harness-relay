@@ -19716,7 +19716,7 @@ mark.side-follow-up-mark:focus-visible {
   border-radius: 8px;
   border: 1px solid color-mix(in srgb, var(--warn) 40%, var(--border));
   background: color-mix(in srgb, var(--warn) 10%, transparent);
-  color: var(--ink);
+  color: var(--text);
   line-height: 1.5;
   overflow-wrap: anywhere;
 }

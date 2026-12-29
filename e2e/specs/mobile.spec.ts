@@ -3805,9 +3805,14 @@ test.describe('proactive in-chat tool suggestions (local browser & apps)', () =>
       const toolsView = await relay.api<{ browser: { localChrome: { enabled: boolean } } }>('/api/tools');
       expect(toolsView.browser.localChrome.enabled).toBe(true);
 
-      await notionCard.getByRole('button', { name: 'Not now', exact: true }).click();
-      await expect(notionCard).toHaveClass(/outbox-discarded/);
-      await expect(notionCard.locator('.approval-waiting')).toHaveText('Dismissed');
+      // Verify Open Settings to connect link navigates to the exact Notion row, then return and Dismiss
+      await notionCard.getByRole('link', { name: 'Open Settings to connect', exact: true }).click();
+      await expect(tab).toHaveURL(/#\/settings\/apps\/notion$/);
+      await tab.goto(`${relay.base}/#/c/${convId}`);
+      const notionCardBack = tab.locator('.outbox-card.tool-request-card').nth(1);
+      await notionCardBack.getByRole('button', { name: 'Not now', exact: true }).click();
+      await expect(notionCardBack).toHaveClass(/outbox-discarded/);
+      await expect(notionCardBack.locator('.approval-waiting')).toHaveText('Dismissed');
 
       if (shotsDir) {
         await lbCard.scrollIntoViewIfNeeded();

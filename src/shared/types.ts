@@ -913,7 +913,7 @@ export type CapabilityKind = 'local_browser' | 'app' | 'mcp' | 'skill' | 'recomm
 export type CapabilityStatus = 'attached' | 'can-enable' | 'needs-setup' | 'needs-full-access' | 'unavailable';
 
 /** Server-side action when a user confirms a tool request card in the chat. */
-export type ToolRequestApplyAction = 'refuse' | 'open-settings' | 'enable';
+export type ToolRequestApplyAction = 'refuse' | 'open-settings' | 'already-attached' | 'enable';
 
 /**
  * A member's proactive tool request shown in the chat outbox: explains why the tool helps,

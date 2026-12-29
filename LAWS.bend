@@ -10933,30 +10933,50 @@ law tool_request_allowed_when_eligible:
 
 law tool_request_apply_never_unattended:
   for c: Bool
-  for e: Bool
+  for s: Sec.CapabilityApplyStatus
   for l: Bool
   for d: Bool
-  {Sec.tool_request_apply_action(True{}, c, e, l, d) == Sec.ToolReqRefuse{} : Sec.ToolRequestAction}
+  {Sec.tool_request_apply_action(True{}, c, s, l, d) == Sec.ToolReqRefuse{} : Sec.ToolRequestAction}
 
 law tool_request_apply_requires_user_confirmation:
   for n: Bool
-  for e: Bool
+  for s: Sec.CapabilityApplyStatus
   for l: Bool
   for d: Bool
-  {Sec.tool_request_apply_action(n, False{}, e, l, d) == Sec.ToolReqRefuse{} : Sec.ToolRequestAction}
+  {Sec.tool_request_apply_action(n, False{}, s, l, d) == Sec.ToolReqRefuse{} : Sec.ToolRequestAction}
 
 law tool_request_apply_never_enables_needs_setup:
   for l: Bool
   for d: Bool
-  {Sec.tool_request_apply_action(False{}, True{}, False{}, l, d) == Sec.ToolReqOpenSettings{} : Sec.ToolRequestAction}
+  {Sec.tool_request_apply_action(False{}, True{}, Sec.CapNeedsSetup{}, l, d) == Sec.ToolReqOpenSettings{} : Sec.ToolRequestAction}
+
+law tool_request_apply_idempotent_when_attached:
+  for l: Bool
+  for d: Bool
+  {Sec.tool_request_apply_action(False{}, True{}, Sec.CapAttached{}, l, d) == Sec.ToolReqAlreadyAttached{} : Sec.ToolRequestAction}
+
+law tool_request_apply_refuses_missing:
+  for l: Bool
+  for d: Bool
+  {Sec.tool_request_apply_action(False{}, True{}, Sec.CapMissing{}, l, d) == Sec.ToolReqRefuse{} : Sec.ToolRequestAction}
+
+law tool_request_apply_refuses_unavailable:
+  for l: Bool
+  for d: Bool
+  {Sec.tool_request_apply_action(False{}, True{}, Sec.CapUnavailable{}, l, d) == Sec.ToolReqRefuse{} : Sec.ToolRequestAction}
+
+law tool_request_apply_refuses_needs_full_access:
+  for l: Bool
+  for d: Bool
+  {Sec.tool_request_apply_action(False{}, True{}, Sec.CapNeedsFullAccess{}, l, d) == Sec.ToolReqRefuse{} : Sec.ToolRequestAction}
 
 law tool_request_apply_local_browser_requires_desktop_ready:
-  {Sec.tool_request_apply_action(False{}, True{}, True{}, True{}, False{}) == Sec.ToolReqRefuse{} : Sec.ToolRequestAction}
+  {Sec.tool_request_apply_action(False{}, True{}, Sec.CapCanEnable{}, True{}, False{}) == Sec.ToolReqRefuse{} : Sec.ToolRequestAction}
 
 law tool_request_apply_enables_non_local_browser_when_ready:
   for d: Bool
-  {Sec.tool_request_apply_action(False{}, True{}, True{}, False{}, d) == Sec.ToolReqEnable{} : Sec.ToolRequestAction}
+  {Sec.tool_request_apply_action(False{}, True{}, Sec.CapCanEnable{}, False{}, d) == Sec.ToolReqEnable{} : Sec.ToolRequestAction}
 
 law tool_request_apply_enables_local_browser_when_desktop_ready:
-  {Sec.tool_request_apply_action(False{}, True{}, True{}, True{}, True{}) == Sec.ToolReqEnable{} : Sec.ToolRequestAction}
+  {Sec.tool_request_apply_action(False{}, True{}, Sec.CapCanEnable{}, True{}, True{}) == Sec.ToolReqEnable{} : Sec.ToolRequestAction}
 

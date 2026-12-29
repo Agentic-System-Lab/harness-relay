@@ -14442,10 +14442,10 @@ def Laws.tool_request_dedupes_pending(n, a, u, f):
 def Laws.tool_request_allowed_when_eligible():
   {==}
 
-def Laws.tool_request_apply_never_unattended(c, e, l, d):
+def Laws.tool_request_apply_never_unattended(c, s, l, d):
   {==}
 
-def Laws.tool_request_apply_requires_user_confirmation(n, e, l, d):
+def Laws.tool_request_apply_requires_user_confirmation(n, s, l, d):
   match n:
     case True{}:
       {==}
@@ -14453,6 +14453,18 @@ def Laws.tool_request_apply_requires_user_confirmation(n, e, l, d):
       {==}
 
 def Laws.tool_request_apply_never_enables_needs_setup(l, d):
+  {==}
+
+def Laws.tool_request_apply_idempotent_when_attached(l, d):
+  {==}
+
+def Laws.tool_request_apply_refuses_missing(l, d):
+  {==}
+
+def Laws.tool_request_apply_refuses_unavailable(l, d):
+  {==}
+
+def Laws.tool_request_apply_refuses_needs_full_access(l, d):
   {==}
 
 def Laws.tool_request_apply_local_browser_requires_desktop_ready():

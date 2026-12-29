@@ -49,7 +49,10 @@ import {
   resolveRelayGroupProviders,
 } from '../src/shared/apps';
 import { browserBackAction, type NavigationVerdict } from '../src/server/browser/session';
-import { toolRequestAllowed, toolRequestApplyAction } from '../src/shared/capabilities';
+import { capabilityTools } from '../src/server/capabilities';
+import { Outbox } from '../src/server/outbox';
+import { RELAY_REQUEST_TOOL, toolRequestAllowed, toolRequestApplyAction } from '../src/shared/capabilities';
+import type { CapabilityStatus } from '../src/shared/types';
 import { caldavDiscoverMayReuseSecret, checkIcsUrl, icsCanWrite, icsEditDecision, maskIcsUrl } from '../src/server/connectors/icsFeed';
 import { outlookPsCanSend, outlookPsOutboxSenderMatches } from '../src/server/connectors/outlookPs';
 import { parseGoogleClientJson } from '../src/web/oauth';
@@ -14553,36 +14556,129 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
       }
     }
 
-    // 7b. tool_request_apply_action vs toolRequestApplyAction() across all 2^5 = 32 states.
+    // 7b. tool_request_apply_action vs toolRequestApplyAction() across all 2*2*6*2*2 = 96 states.
+    const applyStatuses: readonly { ts: CapabilityStatus | 'missing'; bend: { $: string } }[] = [
+      { ts: 'missing', bend: { $: 'CapMissing' } },
+      { ts: 'attached', bend: { $: 'CapAttached' } },
+      { ts: 'needs-setup', bend: { $: 'CapNeedsSetup' } },
+      { ts: 'needs-full-access', bend: { $: 'CapNeedsFullAccess' } },
+      { ts: 'unavailable', bend: { $: 'CapUnavailable' } },
+      { ts: 'can-enable', bend: { $: 'CapCanEnable' } },
+    ];
     const applyTag: Record<ReturnType<typeof toolRequestApplyAction>, string> = {
       refuse: 'ToolReqRefuse',
       'open-settings': 'ToolReqOpenSettings',
+      'already-attached': 'ToolReqAlreadyAttached',
       enable: 'ToolReqEnable',
     };
     for (const isUnattended of bools) {
       for (const isConfirmedByUser of bools) {
-        for (const isCanEnable of bools) {
+        for (const st of applyStatuses) {
           for (const isLocalBrowser of bools) {
             for (const isDesktopReady of bools) {
               const bendTag = (
-                sec.tool_request_apply_action!(isUnattended, isConfirmedByUser, isCanEnable, isLocalBrowser, isDesktopReady) as {
+                sec.tool_request_apply_action!(isUnattended, isConfirmedByUser, st.bend, isLocalBrowser, isDesktopReady) as {
                   $: string;
                 }
               ).$;
               const tsAction = toolRequestApplyAction({
                 isUnattended,
                 isConfirmedByUser,
-                isCanEnable,
+                status: st.ts,
                 isLocalBrowser,
                 isDesktopReady,
               });
               expect(
                 applyTag[tsAction],
-                JSON.stringify({ isUnattended, isConfirmedByUser, isCanEnable, isLocalBrowser, isDesktopReady }),
+                JSON.stringify({ isUnattended, isConfirmedByUser, status: st.ts, isLocalBrowser, isDesktopReady }),
               ).toBe(bendTag);
             }
           }
         }
+      }
+    }
+
+    // 7c. Real capabilityTools() prepare/send cross-check against Bend tool_request_allowed & tool_request_apply_action.
+    {
+      const dir = mkdtempSync(join(tmpdir(), 'relay-bend-cap-'));
+      const db = openDatabase(join(dir, 'relay.db'));
+      try {
+        const store = new Store(db);
+        const settings = new SettingsStore(db);
+        const outbox = new Outbox(db);
+        let desktopOk = true;
+        settings.tools.browserStatus = () => ({ using: '/usr/bin/chromium' });
+        settings.tools.localChromeProbe = () => ({ desktopAvailable: desktopOk, npxAvailable: true, chromeAvailable: true });
+        settings.tools.localChromeNpx = () => '/usr/bin/npx';
+        const conv = {
+          id: 'conv-bend-cap',
+          title: 'Bend Cap',
+          createdAt: Date.now(),
+          updatedAt: Date.now(),
+          agents: [{ id: 'a1', name: 'Claude', provider: 'claude' as const, role: 'Dev' }],
+          settings: { mode: 'roundtable' as const, rounds: 1, maxHops: 4, cwd: dir, permission: 'edit' as const },
+          messages: [],
+          agentState: {},
+          worktrees: {},
+        };
+        store.create(conv);
+        const tools = capabilityTools({ store, settings, outbox });
+        const reqTool = tools.find((t) => t.name === RELAY_REQUEST_TOOL)!;
+        expect(reqTool.direct).toBe(true);
+        const ctx = {
+          convId: conv.id,
+          agentId: 'a1',
+          agentName: 'Claude',
+          provider: 'claude' as const,
+          messageId: 'm1',
+          cwd: dir,
+          permission: 'edit' as const,
+          lang: 'en' as const,
+          unattended: false,
+          signal: new AbortController().signal,
+        };
+
+        // Stale desktop loss -> ToolReqRefuse (never needsSetupFirst)
+        const prop = await reqTool.prepare!({ id: 'local_browser', reason: 'Inspect tab' }, ctx);
+        const { item } = outbox.add(
+          {
+            convId: conv.id,
+            messageId: 'm1',
+            agentId: 'a1',
+            agentName: 'Claude',
+            tool: RELAY_REQUEST_TOOL,
+            title: prop.title,
+            preview: prop.preview,
+          },
+          prop.args,
+        );
+        desktopOk = false;
+        const stale = await outbox.answer(conv.id, item.id, 'send', () => reqTool);
+        expect(stale.status).toBe('failed');
+        expect(stale.result).toMatch(/cannot be enabled|無法啟用/i);
+
+        // Already-attached idempotent settlement -> ToolReqAlreadyAttached
+        desktopOk = true;
+        const prop2 = await reqTool.prepare!({ id: 'local_browser', reason: 'Inspect tab again' }, ctx);
+        const { item: item2 } = outbox.add(
+          {
+            convId: conv.id,
+            messageId: 'm1',
+            agentId: 'a1',
+            agentName: 'Claude',
+            tool: RELAY_REQUEST_TOOL,
+            title: prop2.title,
+            preview: prop2.preview,
+          },
+          prop2.args,
+        );
+        settings.tools.update({ localChrome: true });
+        const already = await outbox.answer(conv.id, item2.id, 'send', () => reqTool);
+        expect(already.status).toBe('sent');
+        expect(already.result).toMatch(/already enabled|已經啟用/i);
+      } finally {
+        db.close();
+        rmSync(dir, { recursive: true, force: true });
       }
     }
   });
