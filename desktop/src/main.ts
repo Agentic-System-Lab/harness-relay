@@ -121,6 +121,7 @@ import {
   type KeyringReader,
   type NativeDataInspection,
 } from './wslMigrate';
+import { WslBridgeClient } from './wslBridge';
 import {
   appImageDownload,
   appImageTarget,
@@ -751,6 +752,12 @@ function run(): void {
     }) === 'wsl';
   /** A `wsl --terminate` after the server in WSL2 was killed: the next setup waits for it, which would stop it otherwise. */
   let terminating: Promise<void> = Promise.resolve();
+  /** Windows -> WSL2 loopback bridge client so WSL2 NAT mode can reach Windows' localhost servers. */
+  let wslBridge: WslBridgeClient | undefined;
+  const stopWslBridge = () => {
+    wslBridge?.stop();
+    wslBridge = undefined;
+  };
   /** Windows' folder dialog is open for the server: one at a time. */
   let picking = false;
 
@@ -784,6 +791,18 @@ function run(): void {
       case 'wsl-docker-setup':
         void runWslDockerSetup(Boolean(request.serverInDockerGroup));
         return;
+      case 'wsl-bridge':
+        if (process.platform === 'win32' && runtime === 'wsl' && supervisor.state.kind === 'running') {
+          stopWslBridge();
+          wslBridge = new WslBridgeClient({
+            tunnelPort: request.port,
+            token: request.token,
+            serverPort: supervisor.state.port,
+            log: (line) => log.write(`${line}\n`),
+          });
+          wslBridge.start();
+        }
+        return;
       case 'pick-folder':
         void pickFolderForServer(request);
         return;
@@ -803,6 +822,7 @@ function run(): void {
   });
   supervisor.on('state', (state) => {
     if (state.kind === 'running' || previous.kind === 'running') serverGen++;
+    if (state.kind === 'stopped' || state.kind === 'stopping') stopWslBridge();
     if (state.kind === 'running') {
       markRollbackVerified();
       void refreshRollbackSchemaState();

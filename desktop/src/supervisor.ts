@@ -64,6 +64,7 @@ export type ServerRequest = Extract<
       | 'update-rollback'
       | 'wsl-setup'
       | 'wsl-docker-setup'
+      | 'wsl-bridge'
       | 'lang'
       | 'pick-folder'
       | 'phone-address'
@@ -77,6 +78,7 @@ const REQUESTS: ServerRequest['type'][] = [
   'update-rollback',
   'wsl-setup',
   'wsl-docker-setup',
+  'wsl-bridge',
   'lang',
   'pick-folder',
   'phone-address',

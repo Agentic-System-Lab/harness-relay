@@ -722,7 +722,9 @@ EOF
               when no restart is needed, or on the next launch after you restart Windows; Settings also offers a button to check and
               apply WSL2 immediately if you already restarted). If you already have conversations on native
               Windows, switching to WSL2 for the first time offers to copy your conversations, settings and keys over without touching
-              your original Windows data. <b>Run in WSL2</b> in the menu moves it either way.
+              your original Windows data. Local model servers (llama.cpp, Ollama, LM Studio, vLLM) and HTTP MCP servers running on
+              Windows' <code>127.0.0.1</code> / <code>localhost</code> work directly from WSL2 without editing <code>.wslconfig</code>.
+              <b>Run in WSL2</b> in the menu moves it either way.
             </p>
             <div class="doc-note is-warn">
               <svg aria-hidden="true"><use href="#i-shield" /></svg>

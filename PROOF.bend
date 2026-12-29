@@ -14759,3 +14759,60 @@ def Laws.open_dry_run_button_disabled_while_running(i, o, b):
 
 def Laws.open_dry_run_button_enabled_when_ready():
   {==}
+
+# --- WSL2 -> Windows loopback bridge admission & fallback gates ---
+
+def Laws.wsl_bridge_refuses_invalid_port(s, f):
+  {==}
+
+def Laws.wsl_bridge_refuses_windows_system_port(v, f):
+  match v:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.wsl_bridge_refuses_forbidden_loop_port(v, s):
+  match v s:
+    case True{} True{}:
+      {==}
+    case True{} False{}:
+      {==}
+    case False{} _:
+      {==}
+
+def Laws.wsl_bridge_allows_valid_non_forbidden_port():
+  {==}
+
+def Laws.wsl_bridge_fallback_requires_loopback(r, c, u):
+  {==}
+
+def Laws.wsl_bridge_fallback_refuses_relay_port(l, c, u):
+  match l:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.wsl_bridge_fallback_requires_connected_bridge(l, r, u):
+  match l r:
+    case True{} True{}:
+      {==}
+    case True{} False{}:
+      {==}
+    case False{} _:
+      {==}
+
+def Laws.wsl_bridge_fallback_requires_unreachable_error(l, r, c):
+  match l r c:
+    case True{} True{} _:
+      {==}
+    case True{} False{} True{}:
+      {==}
+    case True{} False{} False{}:
+      {==}
+    case False{} _ _:
+      {==}
+
+def Laws.wsl_bridge_fallback_allows_local_refused_when_connected():
+  {==}

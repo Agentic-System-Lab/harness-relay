@@ -9706,7 +9706,14 @@ export type ServerToDesktop =
   /** The server asks the desktop app for live Tailscale status for `port`: answered by `tailscale-status`, its id. */
   | { type: 'tailscale-status'; id: number; port: number }
   /** The user clicked Set up Tailscale in Settings: asks the desktop app to configure persistent `--bg` Serve for `port`. */
-  | { type: 'tailscale-setup'; id: number; port: number };
+  | { type: 'tailscale-setup'; id: number; port: number }
+  /**
+   * Windows (in WSL2 mode): the server started its local loopback bridge listener on `port`
+   * (bound to 127.0.0.1 inside WSL2) with per-run authentication `token`. The desktop app connects
+   * from Windows through WSL2 localhost forwarding so WSL2 can reach local servers bound to Windows'
+   * loopback (such as local model servers and HTTP MCP servers) even under WSL2 NAT networking.
+   */
+  | { type: 'wsl-bridge'; port: number; token: string };
 
 /** A hand-off block of a reply (`<secret>`, `<command>`, `<command-run>`, `<interactive>`), as `splitHandoffs()` reads it. */
 export type HandoffBlock =

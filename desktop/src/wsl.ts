@@ -712,7 +712,14 @@ export function spawnWslServer(
       const after = held ?? [];
       held = undefined;
       hand(m);
-      for (const next of after) hand(next);
+      // Defer held post-listening messages by one microtask so `Supervisor.run()` finishes
+      // transitioning `state` to `'running'` before dispatching requests like `wsl-bridge`.
+      if (after.length > 0) {
+        queueMicrotask(() => {
+          if (gone.signal.aborted) return;
+          for (const next of after) hand(next);
+        });
+      }
     });
   };
   child.stdout?.on('data', (b: Buffer) => {
