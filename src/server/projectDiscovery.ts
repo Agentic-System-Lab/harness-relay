@@ -194,6 +194,15 @@ export function briefSynthesisCommitAllowed(
   return controllerMatches && versionMatches && groupMatches && projectActive;
 }
 
+/**
+ * Whether rewinding a conversation (`Orchestrator.truncateFrom()`, called by `resend()` and `retry()`)
+ * must abort and clear any existing brief synthesis (`synthesizing` | `ready` | `failed`) back to idle.
+ * Mirrors `brief_synthesis_should_clear_on_rewind` / `brief_synthesis_on_rewind` in `bend/projects.bend`.
+ */
+export function briefSynthesisClearedOnRewind(current: Pick<ProjectBriefSynthesis, 'state'> | undefined): boolean {
+  return current !== undefined;
+}
+
 /** Newest completed user/agent message id in a discovery chat, used to detect newer messages after synthesis started. */
 export function latestCompletedMessageId(messages: readonly ChatMessage[]): string | undefined {
   for (let i = messages.length - 1; i >= 0; i--) {

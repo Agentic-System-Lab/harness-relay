@@ -7930,6 +7930,69 @@ def Laws.unanswered_brief_dialog_never_autostarts_synthesis(ex, link):
 def Laws.manual_finalize_without_existing_starts_synthesis():
   {==}
 
+def Laws.brief_synthesis_rewind_always_idle(s):
+  match s:
+    case Proj.BriefSynthIdle{}:
+      {==}
+    case Proj.BriefSynthRunning{}:
+      {==}
+    case Proj.BriefSynthReady{}:
+      {==}
+    case Proj.BriefSynthFailed{}:
+      {==}
+
+def Laws.brief_synthesis_rewind_clears_non_idle():
+  {==}
+
+def Laws.brief_synthesis_rewind_idle_noop():
+  {==}
+
+def Laws.brief_dialog_closes_when_synthesis_cleared():
+  {==}
+
+def Laws.brief_dialog_stays_open_without_prior_synthesis(hs, sav, stp, man):
+  {==}
+
+def Laws.brief_dialog_stays_open_while_synthesis_present(had, sav, stp, man):
+  match had:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.brief_dialog_stays_open_while_saving(had, hs, stp, man):
+  match had hs:
+    case True{} False{}:
+      {==}
+    case True{} True{}:
+      {==}
+    case False{} _:
+      {==}
+
+def Laws.brief_dialog_stays_open_while_stopping(had, hs, sav, man):
+  match had hs sav:
+    case True{} False{} False{}:
+      {==}
+    case True{} False{} True{}:
+      {==}
+    case True{} True{} _:
+      {==}
+    case False{} _ _:
+      {==}
+
+def Laws.brief_dialog_stays_open_while_manual(had, hs, sav, stp):
+  match had hs sav stp:
+    case True{} False{} False{} False{}:
+      {==}
+    case True{} False{} False{} True{}:
+      {==}
+    case True{} False{} True{} _:
+      {==}
+    case True{} True{} _ _:
+      {==}
+    case False{} _ _ _:
+      {==}
+
 # --- Default-disabled telemetry for coding agents and third-party tools ---
 
 def Laws.telemetry_default_sets_opt_out():

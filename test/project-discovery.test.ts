@@ -17,6 +17,7 @@ import {
 } from '../src/shared/types';
 import {
   applyDiscoveryLeadEdit,
+  briefSynthesisClearedOnRewind,
   buildDiscoveryOpeningMessage,
   buildProjectBriefPrompt,
   clarificationTranscript,
@@ -24,6 +25,7 @@ import {
   syncedDiscoveryLeadAgent,
   tracksDiscoveryLead,
 } from '../src/server/projectDiscovery';
+import { briefDialogShouldCloseOnClear } from '../src/shared/notify';
 import {
   discoveryBarActionAllowed,
   discoveryBarMode,
@@ -270,6 +272,7 @@ describe('project discovery pure helpers', () => {
 describe('project discovery HTTP API & orchestrator workflow', () => {
   let app: ReturnType<typeof createApp>;
   let store: InstanceType<typeof Store>;
+  let hub: InstanceType<typeof Hub>;
   let orchestrator: InstanceType<typeof Orchestrator>;
   const noPicker = { available: () => false, pick: async () => [] };
   const HOST = { host: '127.0.0.1:8787' };
@@ -285,7 +288,7 @@ describe('project discovery HTTP API & orchestrator workflow', () => {
     const db = openDatabase(':memory:');
     const settings = new SettingsStore(db);
     store = new Store(db);
-    const hub = new Hub();
+    hub = new Hub();
     orchestrator = new Orchestrator(store, hub, settings);
     app = createApp({
       auth: null,
@@ -1451,5 +1454,181 @@ describe('project discovery HTTP API & orchestrator workflow', () => {
     const board = (await (await get(`/api/groups/${group.id}/task`)).json()) as TaskBoard;
     expect(board.waiting[discId]).toBeUndefined();
     expect(board.waiting[execId]).toBe(1);
+  });
+
+  it('clears failed, ready, and in-flight brief syntheses and brief notifications on resend and retry, while keeping ready drafts on normal follow-ups', async () => {
+    // 1. Pure helpers match every state combination.
+    expect(briefSynthesisClearedOnRewind(undefined)).toBe(false);
+    for (const state of ['synthesizing', 'ready', 'failed'] as const) {
+      expect(briefSynthesisClearedOnRewind({ state })).toBe(true);
+    }
+    for (const hadSynthesis of [false, true]) {
+      for (const hasSynthesis of [false, true]) {
+        for (const saving of [false, true]) {
+          for (const stopping of [false, true]) {
+            for (const manualOverride of [false, true]) {
+              expect(briefDialogShouldCloseOnClear({ hadSynthesis, hasSynthesis, saving, stopping, manualOverride })).toBe(
+                hadSynthesis && !hasSynthesis && !saving && !stopping && !manualOverride,
+              );
+            }
+          }
+        }
+      }
+    }
+
+    // 2. Drive real HTTP + Orchestrator across resend & retry for failed, ready, and in-flight synthesizing states.
+    const origClaude = runners.claude;
+    runners.claude = {
+      ...origClaude,
+      run: async (opts) => {
+        opts.onEvent({ type: 'text', text: 'Updated clarifying questions.' });
+        return { sessionId: 'sess-rewind', costUsd: 0 };
+      },
+    };
+    try {
+      const group = (await (await send('POST', '/api/groups', { name: 'Rewind Brief Proj' })).json()) as { id: string };
+      await send('PUT', `/api/groups/${group.id}/task`, { task: true, goal: 'Build scraper', start: 'clarify' });
+
+      const pushEvents: unknown[] = [];
+      orchestrator.onProjectBrief = (ev) => pushEvents.push(ev);
+
+      const makeChat = (id: string) => {
+        store.create({
+          id,
+          title: `Clarify ${id}`,
+          createdAt: 1,
+          updatedAt: 1,
+          agents: [{ id: 'a1', name: 'Lead', provider: 'claude', role: '' }],
+          settings: { mode: 'roundtable', rounds: 1, maxHops: 4, permission: 'read-only', cwd: root },
+          messages: [
+            msg(`${id}-u1`, { kind: 'user' }, 'Initial goal question'),
+            msg(`${id}-a1`, { kind: 'agent', agentId: 'a1' }, 'What are the constraints?'),
+            msg(`${id}-u2`, { kind: 'user' }, 'Must be fast and local.'),
+            msg(`${id}-a2`, { kind: 'agent', agentId: 'a1' }, 'Got it.'),
+          ],
+          agentState: {},
+          worktrees: {},
+          taskRole: 'discovery',
+        });
+        store.moveToGroup(id, group.id);
+        store.setTaskRole(id, 'discovery');
+      };
+
+      const cases = [
+        { entry: 'resend' as const, state: 'failed' as const },
+        { entry: 'resend' as const, state: 'ready' as const },
+        { entry: 'resend' as const, state: 'synthesizing' as const },
+        { entry: 'retry' as const, state: 'failed' as const },
+        { entry: 'retry' as const, state: 'ready' as const },
+        { entry: 'retry' as const, state: 'synthesizing' as const },
+      ];
+
+      for (const { entry, state } of cases) {
+        const cid = `c-rewind-${entry}-${state}`;
+        makeChat(cid);
+
+        let abortedSignal: AbortSignal | undefined;
+        let resolveInflight: ((v: { goal: string; brief: string; summary: string }) => void) | undefined;
+        if (state === 'synthesizing') {
+          vi.spyOn(orchestrator.drafts, 'projectBrief').mockImplementationOnce(
+            (_req, signal) =>
+              new Promise((resolve) => {
+                abortedSignal = signal;
+                resolveInflight = resolve;
+              }),
+          );
+          const startRes = await send('POST', `/api/groups/${group.id}/task/clarify/synthesize`, { conversationId: cid });
+          expect(startRes.status).toBe(200);
+          expect(store.briefSynthesis(cid)?.state).toBe('synthesizing');
+          expect(store.notificationSummary().briefSynthesizing?.some((s) => s.conversationId === cid)).toBe(true);
+        } else {
+          store.setBriefSynthesis(cid, {
+            version: `v-${cid}`,
+            groupId: group.id,
+            conversationId: cid,
+            state,
+            ...(state === 'ready' ? { draft: { goal: 'Old goal', brief: '# Old', summary: 'Old' } } : { error: 'Draft failed' }),
+            at: Date.now(),
+          });
+          store.addNotification({
+            id: `n-${cid}`,
+            conversationId: cid,
+            kind: state === 'ready' ? 'brief' : 'briefError',
+            text: state === 'ready' ? 'Old' : 'Draft failed',
+            createdAt: Date.now(),
+          });
+          expect(store.notificationSummary().projectBriefs?.some((b) => b.conversationId === cid)).toBe(true);
+        }
+
+        // Validation failure (400 / 404) must NOT clear the existing synthesis.
+        if (entry === 'resend') {
+          const badRes = await send('PUT', `/api/conversations/${cid}/messages/${cid}-u1`, { text: '   ' });
+          expect(badRes.status).toBe(400);
+          expect(store.briefSynthesis(cid)?.state).toBe(state);
+        } else {
+          const badRes = await send('POST', `/api/conversations/${cid}/messages/missing-id/retry`, {});
+          expect(badRes.status).toBe(404);
+          expect(store.briefSynthesis(cid)?.state).toBe(state);
+        }
+
+        // Capture SSE events during rewind.
+        const sseEvents: { type: string; conversation?: { briefSynthesis?: unknown }; briefSynthesis?: unknown }[] = [];
+        const unsub = hub.subscribe(cid, (ev) => {
+          sseEvents.push(ev as { type: string; conversation?: { briefSynthesis?: unknown }; briefSynthesis?: unknown });
+        });
+        try {
+          const res =
+            entry === 'resend'
+              ? await send('PUT', `/api/conversations/${cid}/messages/${cid}-u1`, { text: 'Edited question with new scope' })
+              : await send('POST', `/api/conversations/${cid}/messages/${cid}-a1/retry`, {});
+          expect(res.status).toBe(202);
+          await vi.waitFor(() => expect(orchestrator.isRunning(cid)).toBe(false));
+        } finally {
+          unsub();
+        }
+
+        // Synthesis row, HTTP GET, inbox notices, and SSE snapshots are all cleared.
+        expect(store.briefSynthesis(cid)).toBeUndefined();
+        const getSynth = (await (
+          await get(`/api/groups/${group.id}/task/clarify/synthesize?conversationId=${encodeURIComponent(cid)}`)
+        ).json()) as { synthesis: unknown };
+        expect(getSynth.synthesis).toBeNull();
+        expect(store.notificationSummary().projectBriefs?.some((b) => b.conversationId === cid)).toBeFalsy();
+        expect(store.notificationSummary().briefSynthesizing?.some((s) => s.conversationId === cid)).toBeFalsy();
+        const snapshots = sseEvents.filter((e) => e.type === 'snapshot');
+        expect(snapshots.length).toBeGreaterThan(0);
+        for (const snap of snapshots) expect(snap.conversation?.briefSynthesis).toBeUndefined();
+        for (const convEv of sseEvents.filter((e) => e.type === 'conversation')) expect(convEv.briefSynthesis).toBeUndefined();
+
+        // In-flight synthesis was aborted and a late resolution cannot re-commit or notify.
+        if (state === 'synthesizing') {
+          expect(abortedSignal?.aborted).toBe(true);
+          resolveInflight?.({ goal: 'Stale goal', brief: '# Stale', summary: 'Stale' });
+          await orchestrator.briefSynthesesSettled();
+          expect(store.briefSynthesis(cid)).toBeUndefined();
+          expect(pushEvents).toHaveLength(0);
+        }
+      }
+
+      // 3. Sending a normal follow-up message keeps an existing 'ready' brief synthesis intact (for newerMessagesNote).
+      const cidKeep = 'c-keep-ready-on-send';
+      makeChat(cidKeep);
+      store.setBriefSynthesis(cidKeep, {
+        version: 'v-keep',
+        groupId: group.id,
+        conversationId: cidKeep,
+        state: 'ready',
+        draft: { goal: 'Kept goal', brief: '# Kept', summary: 'Kept' },
+        sourceMessageId: `${cidKeep}-a2`,
+        at: Date.now(),
+      });
+      const sendRes = await send('POST', `/api/conversations/${cidKeep}/messages`, { text: 'One more detail to consider' });
+      expect(sendRes.status).toBe(202);
+      await vi.waitFor(() => expect(orchestrator.isRunning(cidKeep)).toBe(false));
+      expect(store.briefSynthesis(cidKeep)?.state).toBe('ready');
+      expect(store.briefSynthesis(cidKeep)?.version).toBe('v-keep');
+    } finally {
+      runners.claude = origClaude;
+    }
   });
 });
