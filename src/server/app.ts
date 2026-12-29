@@ -5549,7 +5549,82 @@ export function createApp({
     const browser = sessions.get(c.req.raw);
     const live = browser && auth ? () => auth.hasSession(browser) : undefined;
     c.header('cache-control', 'no-store');
-    return c.json(await previews.start(ownerId, target, address, parent.origin, c.req.raw.signal, live, alive, browser));
+    const wantsStream = c.req.header('accept')?.toLowerCase().includes('text/event-stream') ?? false;
+    if (!wantsStream) {
+      return c.json(await previews.start(ownerId, target, address, parent.origin, c.req.raw.signal, live, alive, browser));
+    }
+    return streamSSE(c, async (stream) => {
+      const ctrl = new AbortController();
+      const queue: Array<{ data: string; isReady?: boolean }> = [];
+      let done = false;
+      let startedSession: { id: string } | undefined;
+      let readySent = false;
+      let wake: (() => void) | undefined;
+      const abort = () => {
+        ctrl.abort();
+        wake?.();
+      };
+      c.req.raw.signal.addEventListener('abort', abort, { once: true });
+      if (c.req.raw.signal.aborted) abort();
+      stream.onAbort(abort);
+      const unsubRevoke = watchSessionRevoke(c, abort);
+      const push = (payload: unknown, isReady = false) => {
+        queue.push({ data: JSON.stringify(payload), isReady });
+        wake?.();
+      };
+      const running = previews
+        .start(ownerId, target, address, parent.origin, ctrl.signal, live, alive, browser, (progress) => {
+          push({ type: 'progress', ...progress });
+        })
+        .then(
+          (session) => {
+            startedSession = session;
+            push({ type: 'ready', session }, true);
+          },
+          (err: unknown) => {
+            if (ctrl.signal.aborted) return;
+            const status = err instanceof HttpError ? err.status : 500;
+            const message = err instanceof Error ? err.message : t().previewFailed;
+            const code = err instanceof HttpError ? err.code : undefined;
+            push({ type: 'error', status, message, ...(code ? { code } : {}) });
+          },
+        )
+        .finally(() => {
+          done = true;
+          wake?.();
+        });
+      let ping = Date.now();
+      try {
+        while (!stream.aborted && !ctrl.signal.aborted) {
+          while (queue.length && !stream.aborted && !ctrl.signal.aborted) {
+            const item = queue.shift()!;
+            await stream.writeSSE({ data: item.data });
+            if (item.isReady) readySent = true;
+          }
+          if (done || stream.aborted || ctrl.signal.aborted) break;
+          await new Promise<void>((resolve) => {
+            const timer = setTimeout(resolve, 15_000);
+            wake = () => {
+              clearTimeout(timer);
+              resolve();
+            };
+          });
+          wake = undefined;
+          if (!done && !stream.aborted && !ctrl.signal.aborted && Date.now() - ping >= 15_000) {
+            ping = Date.now();
+            await stream.writeSSE({ event: 'ping', data: '' });
+          }
+        }
+      } finally {
+        if (!done) ctrl.abort();
+        unsubRevoke();
+        c.req.raw.signal.removeEventListener('abort', abort);
+        await running.catch(() => {});
+        if (startedSession && !readySent) {
+          await previews.stop(ownerId, startedSession.id).catch(() => {});
+        }
+      }
+    });
   });
   // A container preview's terminal: what it shows, as SSE, for the browser that started it.
   const PREVIEW_STREAM_QUEUE = 2 * 1024 * 1024;

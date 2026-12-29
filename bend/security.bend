@@ -630,3 +630,80 @@ def preview_forward_decision(under_active_cap: Bool, under_queue_cap: Bool) -> P
       ForwardQueue{}
     case False{} False{}:
       ForwardReject{}
+
+# Preview snapshot secret-name filter (`isPreviewSecretName()`, src/server/previewFiles.ts).
+# Returns True when a file/directory entry is ALLOWED into a preview snapshot (not withheld as secret):
+# - Non-secret names are always allowed.
+# - Directories, strict secrets (dotfiles, keys/certs, SSH keys, secret/credential/password/api-key/private-key),
+#   and non-frontend/non-style extensions (e.g. token.json, api-token.txt, tokens.py) are always withheld.
+# - Any file containing an auth/secret qualifier OR a non-safe token word (concatenated like `authtoken.ts`,
+#   or singular `token` in code like `privateToken.ts`/`token1.ts`/`token.ts`) is always withheld (fail-closed).
+# - Only stylesheets (`tokens.css`) and frontend JS/TS/Vue/Svelte/Astro modules whose token-matching words
+#   are exact safe forms (`tokens`, `tokenizer`, `tokenize`, ...) with no auth qualifier are allowed.
+type PreviewTokenExtKind is Data:
+  TokenExtStyle{}
+  TokenExtFrontendCode{}
+  TokenExtOther{}
+
+def preview_secret_file_allowed(
+  looks_secret: Bool,
+  is_file: Bool,
+  strict_secret: Bool,
+  ext_kind: PreviewTokenExtKind,
+  all_token_words_safe: Bool,
+  has_auth_qualifier: Bool
+) -> Bool:
+  match looks_secret is_file strict_secret ext_kind all_token_words_safe has_auth_qualifier:
+    case False{} _ _ _ _ _:
+      True{}
+    case True{} True{} False{} TokenExtStyle{} True{} False{}:
+      True{}
+    case True{} True{} False{} TokenExtFrontendCode{} True{} False{}:
+      True{}
+    case _ _ _ _ _ _:
+      False{}
+
+# Exclusion of host-generated `dist/` folders from npm preview snapshots (`isExcludedNpmBuildDir()`, src/server/previewFiles.ts).
+# Only excludes `dist/` in the target project folder when that mode will rebuild it (`build` mode always;
+# `server` mode only when the target `package.json` declares a `build` script), preventing stale host artifacts
+# from masking broken builds in `preview_verify` without breaking no-build servers or sibling workspace packages.
+def preview_excludes_dist_dir(
+  mode: PreviewVerifyMode,
+  is_dist_name: Bool,
+  is_target_folder: Bool,
+  has_build_script: Bool
+) -> Bool:
+  match mode is_dist_name is_target_folder has_build_script:
+    case PVModeBuild{} True{} True{} _:
+      True{}
+    case PVModeServer{} True{} True{} True{}:
+      True{}
+    case _ _ _ _:
+      False{}
+
+# Whether the npm preview runtime runs `npm run build` before serving (`startPreviewRuntime()`, src/server/previewRuntime.ts).
+# `build` mode always builds; `server` mode builds whenever `package.json` defines a `build` script.
+def preview_server_runs_build(mode: PreviewVerifyMode, has_build_script: Bool) -> Bool:
+  match mode has_build_script:
+    case PVModeBuild{} _:
+      True{}
+    case PVModeServer{} True{}:
+      True{}
+    case _ _:
+      False{}
+
+# Diagnostic error-page fallback for failed document navigations (`shouldRenderPreviewErrorPage()`, src/server/appPreviews.ts).
+# Prevents silent blank iframes on empty/non-HTML 4xx/5xx document responses while never altering API responses or healthy pages.
+def preview_error_page_needed(
+  is_error_status: Bool,
+  is_doc_nav: Bool,
+  is_html: Bool,
+  has_visible_body: Bool
+) -> Bool:
+  match is_error_status is_doc_nav is_html has_visible_body:
+    case True{} True{} False{} _:
+      True{}
+    case True{} True{} True{} False{}:
+      True{}
+    case _ _ _ _:
+      False{}

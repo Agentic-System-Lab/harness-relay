@@ -389,7 +389,9 @@ import { providerRefusedAtPermission, plannerContext, memberAvailable, fitAgents
 import { allowedPhoneOrigin, createApp, isLoopbackWebhookRequest } from '../src/server/app';
 import { phoneAddressRoute, resolvePhoneAddress, servedUrl } from '../src/server/tailscale';
 import { ProviderService } from '../src/server/providers';
-import { AppPreviews, previewObserveAllowed } from '../src/server/appPreviews';
+import { AppPreviews, previewObserveAllowed, shouldRenderPreviewErrorPage } from '../src/server/appPreviews';
+import { serverNeedsBuild } from '../src/server/previewDockerPackages';
+import { isExcludedNpmBuildDir, isPreviewSecretName } from '../src/server/previewFiles';
 import { previewForwardDecision } from '../src/server/previewRuntime';
 import { previewVerifyAllowed, previewVerifyProxyAllowed } from '../src/server/previewVerify';
 import { previewFrameError, previewFrameSelect, startsByItself } from '../src/web/appPreview';
@@ -11754,6 +11756,78 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
       const actual = previewForwardDecision(active, queued);
       const bend = sec.preview_forward_decision!(underActive, underQueue) as { $: string };
       expect(decisionTag[actual]).toBe(bend.$);
+    }
+
+    // Cross-check preview_secret_file_allowed against isPreviewSecretName().
+    const secretCases = [
+      ['app.ts', true, false, false, { $: 'TokenExtFrontendCode' }, true, false],
+      ['tokens.css', true, true, false, { $: 'TokenExtStyle' }, true, false],
+      ['authtoken.css', true, true, false, { $: 'TokenExtStyle' }, false, false],
+      ['tokens.ts', true, true, false, { $: 'TokenExtFrontendCode' }, true, false],
+      ['inlineTokens.ts', true, true, false, { $: 'TokenExtFrontendCode' }, true, false],
+      ['tokenizer.ts', true, true, false, { $: 'TokenExtFrontendCode' }, true, false],
+      ['token.ts', true, true, false, { $: 'TokenExtFrontendCode' }, false, false],
+      ['authtoken.ts', true, true, false, { $: 'TokenExtFrontendCode' }, false, false],
+      ['privateToken.ts', true, true, false, { $: 'TokenExtFrontendCode' }, false, true],
+      ['authTokens.ts', true, true, false, { $: 'TokenExtFrontendCode' }, true, true],
+      ['tokens.py', true, true, false, { $: 'TokenExtOther' }, true, false],
+      ['token.json', true, true, false, { $: 'TokenExtOther' }, false, false],
+      ['api-token.txt', true, true, false, { $: 'TokenExtOther' }, false, true],
+      ['secretTokens.ts', true, true, true, { $: 'TokenExtFrontendCode' }, true, false],
+      ['.env', true, true, true, { $: 'TokenExtOther' }, false, false],
+      ['tokens', false, true, false, { $: 'TokenExtOther' }, true, false],
+    ] as const;
+    for (const [name, isFile, looksSec, strictSec, extKind, safeWords, authQual] of secretCases) {
+      const allowedActual = !isPreviewSecretName(name, isFile);
+      const allowedBend = Boolean(sec.preview_secret_file_allowed!(looksSec, isFile, strictSec, extKind, safeWords, authQual));
+      expect(allowedActual, name).toBe(allowedBend);
+    }
+
+    // Cross-check preview_excludes_dist_dir against isExcludedNpmBuildDir().
+    const modeTag = {
+      static: { $: 'PVModeStatic' },
+      build: { $: 'PVModeBuild' },
+      server: { $: 'PVModeServer' },
+      container: { $: 'PVModeContainer' },
+    } as const;
+    for (const mode of ['static', 'build', 'server', 'container'] as const) {
+      for (const dirName of ['dist', 'src'] as const) {
+        for (const isTarget of [false, true]) {
+          for (const hasBuild of [false, true]) {
+            const actual = isExcludedNpmBuildDir(mode, dirName, isTarget, hasBuild);
+            const expected = Boolean(sec.preview_excludes_dist_dir!(modeTag[mode], dirName === 'dist', isTarget, hasBuild));
+            expect(actual, `${mode}:${dirName}:${isTarget}:${hasBuild}`).toBe(expected);
+          }
+        }
+      }
+    }
+
+    // Cross-check preview_server_runs_build against serverNeedsBuild() + mode logic.
+    for (const mode of ['static', 'build', 'server', 'container'] as const) {
+      for (const hasBuild of [false, true]) {
+        const project = hasBuild ? { scripts: { build: 'vite build', start: 'vite preview' } } : { scripts: { start: 'node server.js' } };
+        const actual = mode === 'build' || (mode === 'server' && serverNeedsBuild(project));
+        const expected = Boolean(sec.preview_server_runs_build!(modeTag[mode], hasBuild));
+        expect(actual, `${mode}:${hasBuild}`).toBe(expected);
+      }
+    }
+
+    // Cross-check preview_error_page_needed against shouldRenderPreviewErrorPage().
+    for (const isError of [false, true]) {
+      for (const isDocNav of [false, true]) {
+        for (const isHtml of [false, true]) {
+          for (const hasVisible of [false, true]) {
+            const actual = shouldRenderPreviewErrorPage(
+              isError ? 404 : 200,
+              isDocNav,
+              isHtml ? 'text/html; charset=utf-8' : 'text/plain',
+              hasVisible ? '<p>Not Found</p>' : '',
+            );
+            const expected = Boolean(sec.preview_error_page_needed!(isError, isDocNav, isHtml, hasVisible));
+            expect(actual, JSON.stringify({ isError, isDocNav, isHtml, hasVisible })).toBe(expected);
+          }
+        }
+      }
     }
   });
 

@@ -359,3 +359,85 @@ it('transfers only the selected owner execute bits to the app snapshot', async (
   }
   expect(executable).toEqual(['app/scripts/build.sh']);
 });
+
+it('runs npm run build before npm start in server mode when package.json declares a build script, and skips it otherwise', async () => {
+  command.mockImplementation(async (o) => {
+    if (o.args.includes('/usr/local/bin/npm') && o.args.includes('start')) {
+      return new Promise<SpawnResult>((res) =>
+        o.signal!.addEventListener('abort', () => res({ ...result(), aborted: true }), { once: true }),
+      );
+    }
+    return docker(o);
+  });
+
+  // 1. With both build and start scripts: runs ci -> build -> start, reporting monotonic progress stages.
+  const stages: string[] = [];
+  const withBuild = await startPreviewRuntime({
+    ...opts(),
+    mode: 'server',
+    onProgress: (p) => stages.push(`${p.step}:${p.stage}`),
+  });
+  const commandsWithBuild = command.mock.calls.map(([o]) => o.args);
+  const ciIdx = commandsWithBuild.findIndex((a) => a.includes('ci'));
+  const buildIdx = commandsWithBuild.findIndex((a) => a.includes('run') && a.includes('build'));
+  const startIdx = commandsWithBuild.findIndex((a) => a.includes('/usr/local/bin/npm') && a.includes('start'));
+  expect(ciIdx).toBeGreaterThan(-1);
+  expect(buildIdx).toBeGreaterThan(ciIdx);
+  expect(startIdx).toBeGreaterThan(buildIdx);
+  expect(stages).toEqual(['build:install', 'build:build', 'start:start']);
+  await withBuild.stop();
+
+  // 2. Without a build script: runs ci -> start directly without calling npm run build.
+  command.mockClear();
+  const stagesNoBuild: string[] = [];
+  const noBuildOpts = opts();
+  noBuildOpts.files.set('package.json', Buffer.from('{"scripts":{"start":"node server.js"}}'));
+  const withoutBuild = await startPreviewRuntime({
+    ...noBuildOpts,
+    mode: 'server',
+    onProgress: (p) => stagesNoBuild.push(`${p.step}:${p.stage}`),
+  });
+  const commandsNoBuild = command.mock.calls.map(([o]) => o.args);
+  expect(commandsNoBuild.some((a) => a.includes('run') && a.includes('build'))).toBe(false);
+  expect(commandsNoBuild.some((a) => a.includes('/usr/local/bin/npm') && a.includes('start'))).toBe(true);
+  expect(stagesNoBuild).toEqual(['build:install', 'start:start']);
+  await withoutBuild.stop();
+});
+
+it('runs the workspace member build script before start in server mode', async () => {
+  command.mockImplementation(async (o) => {
+    if (o.args.includes('/usr/local/bin/npm') && o.args.includes('start')) {
+      return new Promise<SpawnResult>((res) =>
+        o.signal!.addEventListener('abort', () => res({ ...result(), aborted: true }), { once: true }),
+      );
+    }
+    return docker(o);
+  });
+  const files = new Map([
+    ['package.json', Buffer.from('{"workspaces":["apps/*"]}')],
+    [
+      'package-lock.json',
+      Buffer.from('{"lockfileVersion":3,"packages":{"":{},"apps/web":{},"node_modules/web":{"resolved":"apps/web","link":true}}}'),
+    ],
+    ['apps/web/package.json', Buffer.from('{"scripts":{"build":"vite build","start":"vite preview"}}')],
+  ]);
+  const runtime = await startPreviewRuntime({ ...opts(), files, mode: 'server', workspace: 'apps/web' });
+  const commands = command.mock.calls.map(([o]) => o.args);
+  const member = '--workspace=/work/app/apps/web';
+  expect(commands).toContainEqual(expect.arrayContaining(['run', 'build', member]));
+  expect(commands).toContainEqual(expect.arrayContaining(['start', member]));
+  await runtime.stop();
+});
+
+it('aborts startup and cleans up the container when npm run build fails in server mode without invoking npm start', async () => {
+  command.mockImplementation(async (o) => {
+    if (o.args.includes('/usr/local/bin/npm') && o.args.includes('run') && o.args.includes('build')) {
+      return result('', 1, 'Build failed: syntax error');
+    }
+    return docker(o);
+  });
+  await expect(startPreviewRuntime({ ...opts(), mode: 'server' })).rejects.toThrow(/syntax error/);
+  const commands = command.mock.calls.map(([o]) => o.args);
+  expect(commands.some((a) => a.includes('/usr/local/bin/npm') && a.includes('start'))).toBe(false);
+  expect(commands.at(-1)).toEqual(expect.arrayContaining(['rm', '-f', id]));
+});

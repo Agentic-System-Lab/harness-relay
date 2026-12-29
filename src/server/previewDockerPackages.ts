@@ -30,6 +30,16 @@ export function hasPreviewScript(project: Record<string, unknown>, name: 'start'
   return (typeof command === 'string' && Boolean(command.trim())) || (name === 'start' && command === undefined && hasServerFile());
 }
 
+/**
+ * Whether an npm `server`-mode preview (which runs `npm start`) should first run `npm run build`
+ * inside the container so projects whose `start` serves compiled output (e.g. `vite preview`,
+ * `next start`, `node dist/server.js`) start cleanly from a source-only snapshot.
+ * Mirrors `preview_server_runs_build` in `bend/security.bend`.
+ */
+export function serverNeedsBuild(project: Record<string, unknown>): boolean {
+  return hasPreviewScript(project, 'build', () => false);
+}
+
 function checkSpec(spec: unknown): void {
   // Registry tags and semver ranges only. Local files, aliases, git and URLs have other syntax.
   if (typeof spec !== 'string' || !/^[0-9A-Za-z.*^~<>=+| \t-]*$/.test(spec) || /^\.{1,2}$/.test(spec)) {

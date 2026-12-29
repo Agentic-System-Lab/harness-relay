@@ -13446,3 +13446,126 @@ def Laws.sidebar_last_item_never_steps_down(has_prev):
       {==}
     case True{}:
       {==}
+
+# --- App preview blank-screen prevention, clean snapshots & secret-name boundary ----
+
+def Laws.preview_secret_withholds_dirs(strict, ext, safe_w, auth):
+  match strict ext safe_w auth:
+    case _ _ _ _:
+      {==}
+
+def Laws.preview_secret_withholds_strict_secrets(is_f, ext, safe_w, auth):
+  match is_f ext safe_w auth:
+    case False{} _ _ _:
+      {==}
+    case True{} _ _ _:
+      {==}
+
+def Laws.preview_secret_withholds_data_token_files(is_f, strict, safe_w, auth):
+  match is_f strict safe_w auth:
+    case False{} _ _ _:
+      {==}
+    case True{} True{} _ _:
+      {==}
+    case True{} False{} _ _:
+      {==}
+
+def Laws.preview_secret_withholds_unsafe_token_words(is_f, strict, ext, auth):
+  match is_f strict ext auth:
+    case False{} _ _ _:
+      {==}
+    case True{} True{} _ _:
+      {==}
+    case True{} False{} Sec.TokenExtStyle{} _:
+      {==}
+    case True{} False{} Sec.TokenExtFrontendCode{} _:
+      {==}
+    case True{} False{} Sec.TokenExtOther{} _:
+      {==}
+
+def Laws.preview_secret_withholds_auth_qualified_tokens(is_f, strict, ext, safe_w):
+  match is_f strict ext safe_w:
+    case False{} _ _ _:
+      {==}
+    case True{} True{} _ _:
+      {==}
+    case True{} False{} Sec.TokenExtStyle{} False{}:
+      {==}
+    case True{} False{} Sec.TokenExtStyle{} True{}:
+      {==}
+    case True{} False{} Sec.TokenExtFrontendCode{} False{}:
+      {==}
+    case True{} False{} Sec.TokenExtFrontendCode{} True{}:
+      {==}
+    case True{} False{} Sec.TokenExtOther{} _:
+      {==}
+
+def Laws.preview_secret_allows_safe_style_tokens():
+  {==}
+
+def Laws.preview_secret_allows_safe_frontend_code_tokens():
+  {==}
+
+def Laws.preview_dist_excluded_in_npm_build(has_b):
+  {==}
+
+def Laws.preview_dist_excluded_in_npm_server_with_build():
+  {==}
+
+def Laws.preview_dist_kept_in_npm_server_without_build():
+  {==}
+
+def Laws.preview_dist_kept_in_static(is_d, is_t, has_b):
+  {==}
+
+def Laws.preview_dist_kept_in_container(is_d, is_t, has_b):
+  {==}
+
+def Laws.preview_dist_kept_outside_target_folder(mode, is_d, has_b):
+  match mode is_d has_b:
+    case Sec.PVModeStatic{} _ _:
+      {==}
+    case Sec.PVModeBuild{} False{} _:
+      {==}
+    case Sec.PVModeBuild{} True{} _:
+      {==}
+    case Sec.PVModeServer{} False{} _:
+      {==}
+    case Sec.PVModeServer{} True{} _:
+      {==}
+    case Sec.PVModeContainer{} _ _:
+      {==}
+
+def Laws.preview_server_builds_when_build_script_exists():
+  {==}
+
+def Laws.preview_server_skips_build_without_build_script():
+  {==}
+
+def Laws.preview_build_mode_always_builds(has_b):
+  {==}
+
+def Laws.preview_static_mode_never_runs_npm_build(has_b):
+  {==}
+
+def Laws.preview_container_mode_never_runs_npm_build(has_b):
+  {==}
+
+def Laws.preview_error_page_never_wraps_ok_responses(nav, html, vis):
+  {==}
+
+def Laws.preview_error_page_never_wraps_api_requests(err, html, vis):
+  match err:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.preview_error_page_wraps_empty_or_non_html_doc_errors(vis):
+  {==}
+
+def Laws.preview_error_page_wraps_blank_html_doc_errors():
+  {==}
+
+def Laws.preview_error_page_preserves_visible_html_doc_errors():
+  {==}

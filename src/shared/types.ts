@@ -2092,6 +2092,23 @@ export type PreviewTerminalEvent =
   /** The preview stopped. */
   | { type: 'closed' };
 
+/** Fine-grained startup sub-stages reported while starting an app preview. */
+export type PreviewStartStage = 'snapshot' | 'image' | 'packages' | 'install' | 'build' | 'collect' | 'start';
+
+/** Progress payload emitted during `POST …/preview` when the client requests SSE progress. */
+export interface PreviewStartProgress {
+  stage: PreviewStartStage;
+  step: 'prepare' | 'build' | 'start';
+  done?: number;
+  total?: number;
+}
+
+/** SSE event sent by `POST …/preview` when `Accept: text/event-stream` is requested. */
+export type PreviewStartEvent =
+  | ({ type: 'progress' } & PreviewStartProgress)
+  | { type: 'ready'; session: AppPreviewSession }
+  | { type: 'error'; status: number; message: string; code?: string };
+
 // --- Publishing a previewed app (Render, Neon) --------------------------------------------------
 
 /** Render's regions, in the order Settings lists them. Render's own default is the first. */

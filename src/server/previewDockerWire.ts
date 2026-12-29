@@ -159,8 +159,8 @@ socket.pipe(process.stdout);
 `;
 export const REQUEST_LIMIT = 1024 * 1024;
 export const RESPONSE_LIMIT = 8 * 1024 * 1024;
-const RESPONSE_HEADERS = ['content-type', 'etag', 'location'] as const;
-const REQUEST_HEADERS = ['accept', 'accept-language', 'content-type', 'if-none-match'] as const;
+const RESPONSE_HEADERS = ['content-type', 'content-range', 'accept-ranges', 'etag', 'last-modified', 'location'] as const;
+const REQUEST_HEADERS = ['accept', 'accept-language', 'content-type', 'range', 'if-none-match'] as const;
 
 export async function encodePreviewRequest(request: Request, signal = request.signal): Promise<Buffer> {
   const url = new URL(request.url);

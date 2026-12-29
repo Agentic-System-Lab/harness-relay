@@ -6,7 +6,7 @@ import { connect, type Socket } from 'node:net';
 import { duplexPair, type Duplex } from 'node:stream';
 import { runInNewContext } from 'node:vm';
 import { afterAll, describe, expect, it, vi } from 'vitest';
-import { AppPreviews, PREVIEW_MAX_INFLIGHT } from '../src/server/appPreviews';
+import { AppPreviews, PREVIEW_MAX_INFLIGHT, isDocumentNavigation, shouldRenderPreviewErrorPage } from '../src/server/appPreviews';
 import { previewAddress, previewParent, type PreviewTarget } from '../src/server/previewTarget';
 import { readConfig } from '../src/server/config';
 import { PUBLISH_CHANGED } from '../src/shared/types';
@@ -1025,5 +1025,211 @@ describe('preview proxy headers and bridge error reporting', () => {
 
     emit('message', { source: parentWin, origin: parent, data: { type: 'relay-preview-annotate', active: false } });
     expect(docRoot.style.cursor).toBe('');
+  });
+
+  it('renders a Relay diagnostic error page instead of a silent blank screen on empty/non-HTML 4xx document navigations while leaving API fetches untouched', async () => {
+    const service = new AppPreviews('relay', async () => ({
+      request: async (req) => {
+        const p = new URL(req.url).pathname;
+        if (p === '/') return new Response(null, { status: 404 });
+        if (p === '/plain-404')
+          return new Response('Cannot GET /plain-404 <!-- <script>alert(1)</script>', {
+            status: 404,
+            headers: { 'content-type': 'text/plain' },
+          });
+        if (p === '/blank-html-404')
+          return new Response('<!doctype html><html><head><title>404 Not Found</title></head><body></body></html>', {
+            status: 404,
+            headers: { 'content-type': 'text/html' },
+          });
+        if (p === '/rich-html-404')
+          return new Response('<!doctype html><p>Custom Not Found</p>', { status: 404, headers: { 'content-type': 'text/html' } });
+        if (p === '/partial-html')
+          return new Response('<html>part', {
+            status: 206,
+            headers: { 'content-type': 'text/html', 'content-range': 'bytes 0-9/100' },
+          });
+        if (p === '/api/missing')
+          return new Response(JSON.stringify({ error: 'nope' }), { status: 404, headers: { 'content-type': 'application/json' } });
+        return new Response('ok', { status: 200 });
+      },
+      stop: async () => {},
+    }));
+    const started = await service.start('chat', target, address(), parent, new AbortController().signal);
+    const url = new URL(started.url);
+    try {
+      const entry = await view(service, url, url.pathname);
+      const cookie = entry.headers.get('set-cookie')!.split(';')[0]!;
+      const navHeaders = { cookie, 'sec-fetch-site': 'same-origin', 'sec-fetch-mode': 'navigate', 'sec-fetch-dest': 'iframe' };
+
+      // 1. Empty 404 (like vite preview without dist/): preserves HTTP 404, returns diagnostic HTML + reload listener + postMessage.
+      const empty404 = await view(service, url, '/', { headers: navHeaders });
+      expect(empty404.status).toBe(404);
+      expect(empty404.headers.get('content-type')).toContain('text/html');
+      const emptyHtml = await empty404.text();
+      expect(emptyHtml).toContain('HTTP 404 Not Found on /');
+      expect(emptyHtml).toContain('relay-preview-error');
+      expect(emptyHtml).toContain('relay-preview-reload');
+
+      // 2. HEAD on 404 preserves 404 with empty body.
+      const head404 = await view(service, url, '/', { method: 'HEAD', headers: navHeaders });
+      expect(head404.status).toBe(404);
+      expect(await head404.text()).toBe('');
+
+      // 3. Plain-text 404 escapes `<` in JSON script payload (`\u003c`) and HTML pre block.
+      const plain404 = await view(service, url, '/plain-404', { headers: navHeaders });
+      expect(plain404.status).toBe(404);
+      const plainHtml = await plain404.text();
+      expect(plainHtml).toContain('HTTP 404 Not Found on /plain-404');
+      expect(plainHtml).toContain('&lt;!-- &lt;script&gt;alert(1)&lt;/script&gt;');
+      const scriptStart = plainHtml.indexOf('<script>');
+      const scriptEnd = plainHtml.lastIndexOf('</script>');
+      expect(scriptStart).toBeGreaterThan(-1);
+      expect(scriptEnd).toBeGreaterThan(scriptStart);
+      const scriptPayload = plainHtml.slice(scriptStart + '<script>'.length, scriptEnd);
+      expect(scriptPayload).toContain('\\u003c!-- \\u003cscript>alert(1)\\u003c/script>');
+      expect(scriptPayload).not.toContain('<!--');
+      expect(scriptPayload).not.toContain('</script');
+
+      // 4. `<head><title>`-only blank HTML 404 wraps in diagnostic page instead of showing a blank white iframe.
+      const blankHtml404 = await view(service, url, '/blank-html-404', { headers: navHeaders });
+      expect(blankHtml404.status).toBe(404);
+      expect(await blankHtml404.text()).toContain('HTTP 404 Not Found on /blank-html-404');
+
+      // 5. Non-empty HTML 404 preserves app's own HTML and reports error through bridge.
+      const richHtml404 = await view(service, url, '/rich-html-404', { headers: navHeaders });
+      expect(richHtml404.status).toBe(404);
+      const richText = await richHtml404.text();
+      expect(richText).toContain('Custom Not Found');
+      expect(richText).toContain('HTTP 404 Not Found on /rich-html-404');
+
+      // 6. 206 Partial Content HTML does NOT inject bridge() into the byte slice.
+      const partialHtml = await view(service, url, '/partial-html', {
+        headers: { cookie, 'sec-fetch-site': 'same-origin', range: 'bytes=0-9' },
+      });
+      expect(partialHtml.status).toBe(206);
+      expect(await partialHtml.text()).toBe('<html>part');
+
+      // 7. Non-navigation XHR/fetch 404 JSON is passed through untouched.
+      const api404 = await view(service, url, '/api/missing', {
+        headers: { cookie, 'sec-fetch-site': 'same-origin', 'sec-fetch-mode': 'cors', 'sec-fetch-dest': 'empty' },
+      });
+      expect(api404.status).toBe(404);
+      expect(api404.headers.get('content-type')).toContain('application/json');
+      expect(await api404.json()).toEqual({ error: 'nope' });
+
+      // Recorded in observe().consoleErrors so agents see the 404 too.
+      const obs = await service.observe('chat', { probe: false });
+      expect(obs?.consoleErrors).toContain('HTTP 404 on GET /');
+    } finally {
+      await service.close();
+    }
+
+    expect(isDocumentNavigation(new Request('http://preview.invalid/', { headers: { 'sec-fetch-mode': 'navigate' } }))).toBe(true);
+    expect(
+      isDocumentNavigation(new Request('http://preview.invalid/api', { headers: { 'sec-fetch-mode': 'cors', 'sec-fetch-dest': 'empty' } })),
+    ).toBe(false);
+    expect(shouldRenderPreviewErrorPage(200, true, undefined, '')).toBe(false);
+    expect(shouldRenderPreviewErrorPage(404, false, undefined, '')).toBe(false);
+    expect(shouldRenderPreviewErrorPage(404, true, undefined, '')).toBe(true);
+    expect(shouldRenderPreviewErrorPage(404, true, 'text/html', '<p>hi</p>')).toBe(false);
+    expect(
+      shouldRenderPreviewErrorPage(404, true, 'text/html', '<!doctype html><html><head><title>404</title></head><body></body></html>'),
+    ).toBe(true);
+    // Linear-time O(N) guard against ReDoS on huge malformed unclosed `<script ` error payloads.
+    const startedAt = performance.now();
+    const evil = '<script '.repeat(40_000);
+    expect(shouldRenderPreviewErrorPage(500, true, 'text/html', evil)).toBe(true);
+    expect(performance.now() - startedAt).toBeLessThan(200);
+  });
+
+  it('streams startup progress, ready, and error events over SSE when Accept: text/event-stream is requested on POST /preview', async () => {
+    const { createApp } = await import('../src/server/app');
+    const { openDatabase } = await import('../src/server/db');
+    const { Hub } = await import('../src/server/hub');
+    const { Orchestrator } = await import('../src/server/orchestrator');
+    const { ProviderService } = await import('../src/server/providers');
+    const { SettingsStore } = await import('../src/server/settings');
+    const { Store } = await import('../src/server/store');
+    const db = openDatabase(':memory:');
+    const values = new Map<string, string>();
+    const settings = new SettingsStore(db, {
+      storage: 'keychain',
+      get: (k) => values.get(k) ?? null,
+      set: (k, v) => void values.set(k, v),
+      delete: (k) => void values.delete(k),
+    });
+    const store = new Store(db);
+    const hub = new Hub();
+    const dir = realpathSync(mkdtempSync(join(tmpdir(), 'relay-preview-sse-')));
+    writeFileSync(join(dir, 'index.html'), '<h1>SSE OK</h1>');
+    writeFileSync(join(dir, 'package.json'), '{"scripts":{"build":"vite build"}}');
+    const conv = {
+      id: 'conv-sse-1',
+      title: 'SSE Preview',
+      createdAt: Date.now(),
+      updatedAt: Date.now(),
+      agents: [],
+      settings: { mode: 'relay' as const, rounds: 1, maxHops: 1, permission: 'edit' as const, cwd: dir },
+      messages: [],
+      agentState: {},
+      worktrees: {},
+    };
+    store.create(conv);
+    const previews = new AppPreviews('relay', async () => {
+      throw new Error('simulated build crash');
+    });
+    const app = createApp({
+      auth: null,
+      store,
+      settings,
+      hub,
+      orchestrator: new Orchestrator(store, hub, settings),
+      providers: new ProviderService(settings),
+      previews,
+    });
+    const parseSse = (raw: string) =>
+      raw
+        .split('\n\n')
+        .map((chunk) => chunk.match(/^data:\s*(.+)$/m)?.[1])
+        .filter((s): s is string => Boolean(s))
+        .map((s) => JSON.parse(s) as Record<string, unknown>);
+    try {
+      const sseHeaders = {
+        host: 'localhost:8787',
+        origin: 'http://localhost:8787',
+        'content-type': 'application/json',
+        accept: 'text/event-stream',
+      };
+      // 1. Successful static preview emits snapshot -> start -> ready.
+      const res = await app.request(`/api/conversations/${conv.id}/preview`, {
+        method: 'POST',
+        headers: sseHeaders,
+        body: JSON.stringify({ mode: 'static', folder: '', entry: 'index.html' }),
+      });
+      expect(res.status).toBe(200);
+      expect(res.headers.get('content-type')).toContain('text/event-stream');
+      const events = parseSse(await res.text());
+      expect(events.some((e) => e.type === 'progress' && e.stage === 'snapshot')).toBe(true);
+      expect(events.some((e) => e.type === 'progress' && e.stage === 'start')).toBe(true);
+      const ready = events.find((e) => e.type === 'ready');
+      expect(ready).toBeDefined();
+      expect((ready?.session as { id?: string })?.id).toBeTruthy();
+
+      // 2. Runtime failure emits a structured SSE error event and cleans up the session.
+      const failRes = await app.request(`/api/conversations/${conv.id}/preview`, {
+        method: 'POST',
+        headers: sseHeaders,
+        body: JSON.stringify({ mode: 'build', folder: '', entry: 'package.json' }),
+      });
+      expect(failRes.status).toBe(200);
+      const failEvents = parseSse(await failRes.text());
+      expect(failEvents).toContainEqual(expect.objectContaining({ type: 'error', status: 503, message: 'simulated build crash' }));
+      expect(previews.hasSession(conv.id)).toBe(false);
+    } finally {
+      await previews.close();
+      rmSync(dir, { recursive: true, force: true });
+      db.close();
+    }
   });
 });

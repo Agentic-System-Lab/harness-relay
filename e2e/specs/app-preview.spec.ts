@@ -1550,3 +1550,77 @@ test('Point & ask supports voice input (Escape cancels recording without exiting
     await page.unrouteAll({ behavior: 'ignoreErrors' });
   }
 });
+
+test('App preview streams live startup progress bar without overflow at 320px and loads tokens.css', async ({ page, relay }) => {
+  const dir = join(relay.workDir, 'progress-preview');
+  mkdirSync(join(dir, 'styles'), { recursive: true });
+  writeFileSync(join(dir, 'styles', 'tokens.css'), ':root { --brand: #1d4ed8; } body { color: var(--brand); }');
+  writeFileSync(
+    join(dir, 'index.html'),
+    '<!doctype html><link rel="stylesheet" href="styles/tokens.css"><main id="ok">Tokens loaded</main>',
+  );
+
+  await page.setViewportSize({ width: 320, height: 640 });
+  await openTeamChat(page, relay, [{ name: 'Claude', provider: 'claude' }]);
+  // Wrap POST .../preview SSE fetch on the active page with a controllable ReadableStream
+  // that forwards the real server's SSE response while pausing between determinate progress chunks.
+  await page.evaluate(() => {
+    const origFetch = window.fetch.bind(window);
+    let finished = false;
+    window.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+      const method = (init?.method ?? 'GET').toUpperCase();
+      if (!finished && method === 'POST' && /\/api\/conversations\/[^/]+\/preview$/.test(url)) {
+        const realRes = await origFetch(input, init);
+        const realSse = await realRes.text();
+        if (init?.signal?.aborted) throw new DOMException('Aborted', 'AbortError');
+        const enc = new TextEncoder();
+        const stream = new ReadableStream<Uint8Array>({
+          start(controller) {
+            controller.enqueue(
+              enc.encode(`data: ${JSON.stringify({ type: 'progress', stage: 'packages', step: 'prepare', done: 12, total: 24 })}\n\n`),
+            );
+            (window as unknown as Record<string, () => void>).__advancePreviewStage = () => {
+              controller.enqueue(enc.encode(`data: ${JSON.stringify({ type: 'progress', stage: 'build', step: 'build' })}\n\n`));
+            };
+            (window as unknown as Record<string, () => void>).__finishPreviewStream = () => {
+              finished = true;
+              controller.enqueue(enc.encode(realSse));
+              controller.close();
+            };
+          },
+        });
+        return new Response(stream, {
+          status: realRes.status,
+          headers: { 'content-type': 'text/event-stream; charset=utf-8' },
+        });
+      }
+      return origFetch(input, init);
+    };
+  });
+  await chooseChatAction(page, 'Files');
+  const files = page.getByRole('dialog', { name: 'Files' });
+  await files.getByRole('button', { name: 'progress-preview', exact: true }).click();
+  await files.getByRole('button', { name: 'Preview this folder' }).click();
+
+  const previewPanel = page.getByLabel('App preview', { exact: true });
+  const bar = previewPanel.locator('.preview-progress');
+  await expect(bar).toBeVisible();
+  await expect(bar).toHaveAttribute('role', 'progressbar');
+  await expect(bar).toHaveAttribute('aria-valuenow', '34');
+  await expect(previewPanel.locator('.app-preview-status')).toContainText('Downloading packages (12/24)…');
+  // No horizontal overflow at 320px while showing the step rail, determinate progress bar, and stage label.
+  const overflow320 = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+  expect(overflow320).toBeLessThanOrEqual(1);
+
+  await page.evaluate(() => (window as unknown as Record<string, () => void>).__advancePreviewStage?.());
+  await expect(bar).toHaveAttribute('aria-valuenow', '76');
+  await expect(previewPanel.locator('.app-preview-status')).toContainText('Building app…');
+
+  await page.evaluate(() => (window as unknown as Record<string, () => void>).__finishPreviewStream?.());
+  const frame = previewPanel.frameLocator('iframe');
+  await expect(frame.locator('#ok')).toHaveText('Tokens loaded');
+  // Verify styles/tokens.css was NOT stripped by secret filtering.
+  const color = await frame.locator('#ok').evaluate((el) => getComputedStyle(el).color);
+  expect(color).toBe('rgb(29, 78, 216)');
+});
