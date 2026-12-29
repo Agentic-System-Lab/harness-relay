@@ -234,7 +234,8 @@ test.describe('the guided tour', () => {
     // The chat's computer is new since then: unread, not updated.
     await expect(listed(page, 'Computer')).not.toContainText('Updated');
     await tour(page).getByRole('button', { name: 'Next' }).click();
-    await expect(tour(page)).toContainText('Follow replies, listen, or stop; use Search or Ask lead (voice in/out) to check progress.');
+    await expect(tour(page)).toContainText('Follow replies, listen, or stop; use Search or Ask lead to check progress.');
+    await expect(tour(page)).toContainText('Pin chats, groups & projects and drag to reorder them.');
     await expect(tour(page)).toContainText('Long commands run as jobs that wake members.');
     await tour(page).getByRole('button', { name: 'Next' }).click();
     await expect(shown(page)).toHaveText('After a reply');
