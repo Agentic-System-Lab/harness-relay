@@ -103,7 +103,9 @@ import { JobCard } from './JobCard';
 import { ChecksCard } from './ChecksCard';
 import { CopyButton } from './CopyButton';
 import { GrokTrustNote, asksGrokTrust } from './GrokTrust';
+import { isSafeSettingsHref } from '../../shared/capabilities';
 import {
+  AppsIcon,
   ArrowUpRightIcon,
   BranchIcon,
   ClockIcon,
@@ -348,6 +350,8 @@ function OutboxCard({ part, convId, agentName }: { part: OutboxPart; convId: str
   const waiting = part.status === 'pending';
   const note = part.preview.note;
   const doc = part.preview.document;
+  const toolReq = part.preview.toolRequest;
+  const safeHref = toolReq && isSafeSettingsHref(toolReq.settingsHref) ? toolReq.settingsHref : '#/settings/apps';
   const saving = note || doc;
   const approve =
     doc && doc.before === null ? t.outbox.document.create : note && note.before === null ? t.outbox.note.create : t.outbox.note.save;
@@ -356,8 +360,11 @@ function OutboxCard({ part, convId, agentName }: { part: OutboxPart; convId: str
   const mail = part.tool === 'mail_send';
   // A fixed command's run whose code changed since it was pinned: Send waits for the user's approval, here.
   const changed = waiting && part.command?.changed?.length ? part.command : undefined;
-  const status =
-    doc && part.status === 'failed'
+  const status = toolReq
+    ? waiting && toolReq.status === 'needs-setup'
+      ? t.outbox.toolRequest.needsSetupBadge
+      : t.outbox.toolRequest.status[part.status]
+    : doc && part.status === 'failed'
       ? t.outbox.document.check
       : saving
         ? t.outbox.note.status[part.status]
@@ -370,12 +377,20 @@ function OutboxCard({ part, convId, agentName }: { part: OutboxPart; convId: str
     <section
       id={`outbox-${part.id}`}
       tabIndex={-1}
-      className={`outbox-card outbox-${part.status}${waiting ? ' decision-card' : ''}`}
-      aria-label={doc ? t.outbox.document.label(agentName) : note ? t.outbox.note.label(agentName) : t.outbox.label(agentName)}
+      className={`outbox-card outbox-${part.status}${waiting ? ' decision-card' : ''}${toolReq ? ' tool-request-card' : ''}`}
+      aria-label={
+        toolReq
+          ? t.outbox.toolRequest.label(agentName)
+          : doc
+            ? t.outbox.document.label(agentName)
+            : note
+              ? t.outbox.note.label(agentName)
+              : t.outbox.label(agentName)
+      }
     >
       <header className="approval-head">
         <span className="approval-icon" aria-hidden>
-          {saving ? <PencilIcon /> : '✉'}
+          {toolReq ? <AppsIcon size={16} /> : saving ? <PencilIcon /> : '✉'}
         </span>
         <strong>{part.title}</strong>
         <span className="approval-waiting">{status}</span>
@@ -390,6 +405,8 @@ function OutboxCard({ part, convId, agentName }: { part: OutboxPart; convId: str
           ))}
         </dl>
       )}
+      {toolReq?.warning && <p className="local-chrome-warn small">{toolReq.warning}</p>}
+      {toolReq?.setupHint && <p className="muted small tool-request-hint">{toolReq.setupHint}</p>}
       {doc && <DocumentPreview document={doc} />}
       {note && <NotePreview note={note} />}
       {part.preview.body && <pre className="outbox-body">{part.preview.body}</pre>}
@@ -403,14 +420,51 @@ function OutboxCard({ part, convId, agentName }: { part: OutboxPart; convId: str
       )}
       {waiting && (
         <>
-          <p className="muted small">{doc ? t.outbox.document.hint : note ? t.outbox.note.hint : t.outbox.hint(mail)}</p>
+          <p className="muted small">
+            {toolReq
+              ? toolReq.status === 'can-enable'
+                ? t.outbox.toolRequest.hintEnable
+                : t.outbox.toolRequest.hintSetup
+              : doc
+                ? t.outbox.document.hint
+                : note
+                  ? t.outbox.note.hint
+                  : t.outbox.hint(mail)}
+          </p>
           <div className="approval-actions">
-            <button type="button" className="primary small-button" disabled={busy} onClick={() => answer('send')}>
-              {saving ? approve : mail ? t.outbox.send : t.outbox.confirm}
-            </button>
-            <button type="button" className="ghost small-button" disabled={busy} onClick={() => answer('discard')}>
-              {t.outbox.discard}
-            </button>
+            {toolReq ? (
+              toolReq.status === 'can-enable' ? (
+                <>
+                  <button type="button" className="primary small-button" disabled={busy} onClick={() => answer('send')}>
+                    {t.outbox.toolRequest.enable}
+                  </button>
+                  <a className="ghost small-button tool-request-link" href={safeHref}>
+                    {t.outbox.toolRequest.openSettings}
+                  </a>
+                  <button type="button" className="ghost small-button" disabled={busy} onClick={() => answer('discard')}>
+                    {t.outbox.toolRequest.dismiss}
+                  </button>
+                </>
+              ) : (
+                <>
+                  <a className="primary small-button tool-request-link" href={safeHref}>
+                    {t.outbox.toolRequest.openSettingsToConnect}
+                  </a>
+                  <button type="button" className="ghost small-button" disabled={busy} onClick={() => answer('discard')}>
+                    {t.outbox.toolRequest.dismiss}
+                  </button>
+                </>
+              )
+            ) : (
+              <>
+                <button type="button" className="primary small-button" disabled={busy} onClick={() => answer('send')}>
+                  {saving ? approve : mail ? t.outbox.send : t.outbox.confirm}
+                </button>
+                <button type="button" className="ghost small-button" disabled={busy} onClick={() => answer('discard')}>
+                  {t.outbox.discard}
+                </button>
+              </>
+            )}
           </div>
         </>
       )}

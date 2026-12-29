@@ -3630,3 +3630,191 @@ test.describe('2-step computer Tailscale setup and Home Screen session restore',
     }
   });
 });
+
+test.describe('proactive in-chat tool suggestions (local browser & apps)', () => {
+  test.use({ serverEnv: { RELAY_HEADLESS_WINDOWS: 'on' } });
+
+  test('proposes local_browser and unconfigured app cards in chat, enables/dismisses them cleanly across desktop, tablet, and phone viewports', async ({
+    browser,
+    relay,
+  }) => {
+    test.setTimeout(TURN_MS * 6);
+    const shotsDir = process.env.E2E_PROACTIVE_TOOL_SHOTS_DIR;
+    if (shotsDir) mkdirSync(shotsDir, { recursive: true });
+
+    const assertZeroOverflow = async (p: Page, label: string) => {
+      const m = await p.evaluate(() => ({
+        scrollW: document.documentElement.scrollWidth,
+        clientW: document.documentElement.clientWidth,
+      }));
+      expect(m.scrollW, `${label}: horizontal overflow (${m.scrollW} > ${m.clientW})`).toBeLessThanOrEqual(m.clientW);
+    };
+
+    // 1. Start a real chat on desktop, have the member inspect capabilities and queue both a ready tool
+    //    (`local_browser`, can-enable) and an unconfigured Common App (`app:notion`, needs-setup).
+    const desktop = await browser.newContext({ viewport: { width: 1280, height: 800 }, hasTouch: false, isMobile: false });
+    let convId = '';
+    try {
+      const tab = await desktop.newPage();
+      await tab.addInitScript(() => {
+        localStorage.setItem('relay:onboarded', '999');
+        localStorage.setItem('relay:lang', 'en');
+        localStorage.setItem('relay:theme', 'light');
+      });
+      await tab.goto(relay.base + '/#code=' + (await relay.newSignInCode()));
+      await expect(tab.locator('.app main.main')).toBeVisible();
+
+      convId = await openTeamChat(tab, relay, [{ name: 'Claude', provider: 'claude' }], { permission: 'edit' }, 'Proactive tools');
+      const post = (text: string) => relay.api(`/api/conversations/${convId}/messages`, { body: { text, attachments: [] } });
+
+      // Probe capabilities via real gateway tool
+      await post('{"query":"local browser"} e2e:mcp=relay_capabilities');
+      await expect(replies(tab, 'Claude').first()).toContainText('local_browser', { timeout: TURN_MS });
+
+      // Propose local_browser (can-enable with security notice) + app:notion (needs-setup)
+      await post(
+        JSON.stringify({ id: 'local_browser', reason: 'Inspect your logged-in staging tab in Chrome or Edge' }) +
+          ' e2e:mcp=relay_request_tool',
+      );
+      await expect(tab.locator('.outbox-card.tool-request-card')).toHaveCount(1, { timeout: TURN_MS });
+
+      await post(
+        JSON.stringify({ id: 'app:notion', reason: 'Read the product specification in your Notion workspace' }) +
+          ' e2e:mcp=relay_request_tool',
+      );
+      await expect(tab.locator('.outbox-card.tool-request-card')).toHaveCount(2, { timeout: TURN_MS });
+
+      const lbCard = tab.locator('.outbox-card.tool-request-card').first();
+      const notionCard = tab.locator('.outbox-card.tool-request-card').nth(1);
+      await expect(lbCard.locator('.local-chrome-warn')).toBeVisible();
+      await expect(lbCard.getByRole('button', { name: 'Enable', exact: true })).toBeVisible();
+      await expect(lbCard.getByRole('link', { name: 'Open Settings', exact: true })).toHaveAttribute('href', '#/settings/apps/browser');
+      await expect(notionCard.getByRole('link', { name: 'Open Settings to connect', exact: true })).toHaveAttribute(
+        'href',
+        '#/settings/apps/notion',
+      );
+      await assertZeroOverflow(tab, 'desktop-1280-en-light');
+      if (shotsDir) {
+        await lbCard.scrollIntoViewIfNeeded();
+        await tab.screenshot({ path: join(shotsDir, 'desktop-1280-en-light.png') });
+        await notionCard.scrollIntoViewIfNeeded();
+        await tab.screenshot({ path: join(shotsDir, 'desktop-1280-en-setup.png') });
+      }
+    } finally {
+      await desktop.close();
+    }
+
+    // 2. Responsive matrix while both pending cards are visible (before clicking Enable/Dismiss):
+    //    Desktop zh-TW dark (1280), Tablet touch (768), Phone touch (390 EN dark & zh-TW light), Narrow phone (320).
+    const cases: {
+      name: string;
+      viewport: { width: number; height: number };
+      hasTouch: boolean;
+      isMobile: boolean;
+      lang: 'en' | 'zh-TW';
+      theme: 'light' | 'dark';
+    }[] = [
+      {
+        name: 'desktop-1280-zh-dark',
+        viewport: { width: 1280, height: 800 },
+        hasTouch: false,
+        isMobile: false,
+        lang: 'zh-TW',
+        theme: 'dark',
+      },
+      {
+        name: 'tablet-768-zh-light',
+        viewport: { width: 768, height: 1024 },
+        hasTouch: true,
+        isMobile: false,
+        lang: 'zh-TW',
+        theme: 'light',
+      },
+      { name: 'phone-390-zh-light', viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, lang: 'zh-TW', theme: 'light' },
+      { name: 'phone-390-en-dark', viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, lang: 'en', theme: 'dark' },
+      { name: 'narrow-320-zh-light', viewport: { width: 320, height: 640 }, hasTouch: true, isMobile: true, lang: 'zh-TW', theme: 'light' },
+    ];
+
+    for (const c of cases) {
+      const ctx = await browser.newContext({ viewport: c.viewport, hasTouch: c.hasTouch, isMobile: c.isMobile });
+      try {
+        const tab = await ctx.newPage();
+        await tab.addInitScript(
+          ({ lang, theme }) => {
+            localStorage.setItem('relay:onboarded', '999');
+            localStorage.setItem('relay:lang', lang);
+            localStorage.setItem('relay:theme', theme);
+          },
+          { lang: c.lang, theme: c.theme },
+        );
+        await tab.goto(relay.base + '/#code=' + (await relay.newSignInCode()));
+        await expect(tab.locator('.app main.main')).toBeVisible();
+        await tab.goto(`${relay.base}/#/c/${convId}`);
+
+        const cards = tab.locator('.outbox-card.tool-request-card');
+        await expect(cards).toHaveCount(2);
+        await assertZeroOverflow(tab, c.name);
+
+        if (c.hasTouch) {
+          for (const cardIdx of [0, 1]) {
+            const card = cards.nth(cardIdx);
+            const controls = card.locator('.approval-actions button, .approval-actions a.small-button');
+            const count = await controls.count();
+            expect(count, `${c.name} card ${cardIdx} action count`).toBeGreaterThanOrEqual(2);
+            for (let i = 0; i < count; i++) {
+              const loc = controls.nth(i);
+              await expect(loc).toBeVisible();
+              const box = (await loc.boundingBox())!;
+              expect(box.height, `${c.name} card ${cardIdx} control ${i} touch height`).toBeGreaterThanOrEqual(44);
+            }
+          }
+        }
+        if (shotsDir) {
+          if (c.viewport.width <= 320) {
+            await cards.first().locator('.approval-actions').scrollIntoViewIfNeeded();
+          } else {
+            await cards.first().scrollIntoViewIfNeeded();
+          }
+          await tab.screenshot({ path: join(shotsDir, `${c.name}.png`) });
+        }
+      } finally {
+        await ctx.close();
+      }
+    }
+
+    // 3. Confirm Enable on local_browser and Dismiss on app:notion, verify persisted state & UI update.
+    const confirmCtx = await browser.newContext({ viewport: { width: 1280, height: 800 }, hasTouch: false, isMobile: false });
+    try {
+      const tab = await confirmCtx.newPage();
+      await tab.addInitScript(() => {
+        localStorage.setItem('relay:onboarded', '999');
+        localStorage.setItem('relay:lang', 'en');
+        localStorage.setItem('relay:theme', 'light');
+      });
+      await tab.goto(relay.base + '/#code=' + (await relay.newSignInCode()));
+      await expect(tab.locator('.app main.main')).toBeVisible();
+      await tab.goto(`${relay.base}/#/c/${convId}`);
+
+      const lbCard = tab.locator('.outbox-card.tool-request-card').first();
+      const notionCard = tab.locator('.outbox-card.tool-request-card').nth(1);
+
+      await lbCard.getByRole('button', { name: 'Enable', exact: true }).click();
+      await expect(lbCard).toHaveClass(/outbox-sent/);
+      await expect(lbCard.locator('.approval-waiting')).toHaveText('Enabled');
+
+      const toolsView = await relay.api<{ browser: { localChrome: { enabled: boolean } } }>('/api/tools');
+      expect(toolsView.browser.localChrome.enabled).toBe(true);
+
+      await notionCard.getByRole('button', { name: 'Not now', exact: true }).click();
+      await expect(notionCard).toHaveClass(/outbox-discarded/);
+      await expect(notionCard.locator('.approval-waiting')).toHaveText('Dismissed');
+
+      if (shotsDir) {
+        await lbCard.scrollIntoViewIfNeeded();
+        await tab.screenshot({ path: join(shotsDir, 'desktop-1280-en-confirmed.png') });
+      }
+    } finally {
+      await confirmCtx.close();
+    }
+  });
+});

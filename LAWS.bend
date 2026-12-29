@@ -10893,3 +10893,70 @@ law wsl_copy_fails_on_incomplete_src_when_missing_web:
   for server_mjs: Bool
   {Wsl.wsl_server_copy_action(complete, server_mjs, False{}, False{}) == Wsl.WslCopyFailIncomplete{} : Wsl.WslCopyAction}
 
+law tool_request_never_unattended:
+  for a: Bool
+  for u: Bool
+  for f: Bool
+  for p: Bool
+  {Sec.tool_request_allowed(True{}, a, u, f, p) == False{} : Bool}
+
+law tool_request_not_when_attached:
+  for n: Bool
+  for u: Bool
+  for f: Bool
+  for p: Bool
+  {Sec.tool_request_allowed(n, True{}, u, f, p) == False{} : Bool}
+
+law tool_request_not_when_unavailable:
+  for n: Bool
+  for a: Bool
+  for f: Bool
+  for p: Bool
+  {Sec.tool_request_allowed(n, a, True{}, f, p) == False{} : Bool}
+
+law tool_request_forbids_permission_escalation:
+  for n: Bool
+  for a: Bool
+  for u: Bool
+  for p: Bool
+  {Sec.tool_request_allowed(n, a, u, True{}, p) == False{} : Bool}
+
+law tool_request_dedupes_pending:
+  for n: Bool
+  for a: Bool
+  for u: Bool
+  for f: Bool
+  {Sec.tool_request_allowed(n, a, u, f, True{}) == False{} : Bool}
+
+law tool_request_allowed_when_eligible:
+  {Sec.tool_request_allowed(False{}, False{}, False{}, False{}, False{}) == True{} : Bool}
+
+law tool_request_apply_never_unattended:
+  for c: Bool
+  for e: Bool
+  for l: Bool
+  for d: Bool
+  {Sec.tool_request_apply_action(True{}, c, e, l, d) == Sec.ToolReqRefuse{} : Sec.ToolRequestAction}
+
+law tool_request_apply_requires_user_confirmation:
+  for n: Bool
+  for e: Bool
+  for l: Bool
+  for d: Bool
+  {Sec.tool_request_apply_action(n, False{}, e, l, d) == Sec.ToolReqRefuse{} : Sec.ToolRequestAction}
+
+law tool_request_apply_never_enables_needs_setup:
+  for l: Bool
+  for d: Bool
+  {Sec.tool_request_apply_action(False{}, True{}, False{}, l, d) == Sec.ToolReqOpenSettings{} : Sec.ToolRequestAction}
+
+law tool_request_apply_local_browser_requires_desktop_ready:
+  {Sec.tool_request_apply_action(False{}, True{}, True{}, True{}, False{}) == Sec.ToolReqRefuse{} : Sec.ToolRequestAction}
+
+law tool_request_apply_enables_non_local_browser_when_ready:
+  for d: Bool
+  {Sec.tool_request_apply_action(False{}, True{}, True{}, False{}, d) == Sec.ToolReqEnable{} : Sec.ToolRequestAction}
+
+law tool_request_apply_enables_local_browser_when_desktop_ready:
+  {Sec.tool_request_apply_action(False{}, True{}, True{}, True{}, True{}) == Sec.ToolReqEnable{} : Sec.ToolRequestAction}
+

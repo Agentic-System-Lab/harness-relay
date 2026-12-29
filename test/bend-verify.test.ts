@@ -49,6 +49,7 @@ import {
   resolveRelayGroupProviders,
 } from '../src/shared/apps';
 import { browserBackAction, type NavigationVerdict } from '../src/server/browser/session';
+import { toolRequestAllowed, toolRequestApplyAction } from '../src/shared/capabilities';
 import { caldavDiscoverMayReuseSecret, checkIcsUrl, icsCanWrite, icsEditDecision, maskIcsUrl } from '../src/server/connectors/icsFeed';
 import { outlookPsCanSend, outlookPsOutboxSenderMatches } from '../src/server/connectors/outlookPs';
 import { parseGoogleClientJson } from '../src/web/oauth';
@@ -14528,6 +14529,60 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
         const bendTag = (sec.browser_back_action!(hasPrevWebEntry, isBlockedOrMovedOrMixed, needsAsk) as { $: string }).$;
         const tsAction = browserBackAction(hasPrevWebEntry, verdict);
         expect(backTag[tsAction], JSON.stringify({ hasPrevWebEntry, verdict })).toBe(bendTag);
+      }
+    }
+
+    // 7a. tool_request_allowed vs toolRequestAllowed() across all 2^5 = 32 states.
+    for (const isUnattended of bools) {
+      for (const isAttached of bools) {
+        for (const isUnavailable of bools) {
+          for (const isNeedsFullAccess of bools) {
+            for (const alreadyPending of bools) {
+              const bendOk = Boolean(sec.tool_request_allowed!(isUnattended, isAttached, isUnavailable, isNeedsFullAccess, alreadyPending));
+              const tsOk = toolRequestAllowed({
+                isUnattended,
+                isAttached,
+                isUnavailable,
+                isNeedsFullAccess,
+                alreadyPending,
+              });
+              expect(tsOk, JSON.stringify({ isUnattended, isAttached, isUnavailable, isNeedsFullAccess, alreadyPending })).toBe(bendOk);
+            }
+          }
+        }
+      }
+    }
+
+    // 7b. tool_request_apply_action vs toolRequestApplyAction() across all 2^5 = 32 states.
+    const applyTag: Record<ReturnType<typeof toolRequestApplyAction>, string> = {
+      refuse: 'ToolReqRefuse',
+      'open-settings': 'ToolReqOpenSettings',
+      enable: 'ToolReqEnable',
+    };
+    for (const isUnattended of bools) {
+      for (const isConfirmedByUser of bools) {
+        for (const isCanEnable of bools) {
+          for (const isLocalBrowser of bools) {
+            for (const isDesktopReady of bools) {
+              const bendTag = (
+                sec.tool_request_apply_action!(isUnattended, isConfirmedByUser, isCanEnable, isLocalBrowser, isDesktopReady) as {
+                  $: string;
+                }
+              ).$;
+              const tsAction = toolRequestApplyAction({
+                isUnattended,
+                isConfirmedByUser,
+                isCanEnable,
+                isLocalBrowser,
+                isDesktopReady,
+              });
+              expect(
+                applyTag[tsAction],
+                JSON.stringify({ isUnattended, isConfirmedByUser, isCanEnable, isLocalBrowser, isDesktopReady }),
+              ).toBe(bendTag);
+            }
+          }
+        }
       }
     }
   });

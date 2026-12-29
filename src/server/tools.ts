@@ -255,7 +255,7 @@ function storedProviders(v: { providers?: unknown; enabled?: unknown }, custom: 
 }
 
 /** Whether two URLs name the same MCP server: the same canonical URL (`canonicalResource()`), else the same text. */
-function sameMcpUrl(a: string, b: string): boolean {
+export function sameMcpUrl(a: string, b: string): boolean {
   try {
     return canonicalResource(a) === canonicalResource(b);
   } catch {

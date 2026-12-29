@@ -27,6 +27,7 @@ src/
   shared/toolVersions.ts   非 agent 外部二進位工具（Ollama、whisper.cpp、sherpa-onnx、ollaya、gh、PowerShell）的固定版本，零相依供 cli-check 讀取
   shared/installLifecycle.ts  外部工具安裝／更新／回滾／啟動恢復、最低版本擋關與原子可攜壓縮檔發佈的純決策函式（於 bend/install_lifecycle.bend 證明）
   shared/apps.ts           常用 App 目錄、託管連接器識別碼與草稿可用狀態
+  shared/capabilities.ts   主動工具能力建議政策（`toolRequestAllowed`、`toolRequestApplyAction`）、安全設定頁深連結與關鍵字比對
   shared/recommendedTools.ts  靜態精選情境工具包目錄、內建離線技能規格、官方第一方 HTTPS MCP 清單與純安全決策函式（以 Bend 交叉驗證）
   shared/connectorAccounts.ts  郵件及行事曆帳號的名稱與識別
   shared/mentions.ts       伺服器與介面共用的 @ 規則（只看 Markdown 中的一般文字），以及沒有成員叫這個名字的 @
@@ -145,6 +146,7 @@ src/
     prompt.ts              角色簡報、回合 prompt、@ 解析、[PASS]
     approvals.ts           「本對話都允許」的規則 key（這行指令執行的每個指令各一個）
     gateway.ts             Harness Relay 自己的工具：gateway 的 socket 與本機 HTTP 端點、每一回合的授權（權杖、MCP server 設定）、等級（read、act、send）、呼叫
+    capabilities.ts        主動工具能力探測（`relay_capabilities`）與經使用者確認的對話內工具啟用／前往設定卡片（`relay_request_tool`）
     gatewayShim.ts         CLI 為它們啟動的 MCP server（每一回合一份，和權杖一起放在 data/tmp）：stdio 上的 MCP，經 socket 轉送呼叫
     runCode.ts             run_code（設定 → 進階 → 實驗室）：agent 寫的、呼叫這一回合其他工具的 JavaScript，它的 runner 跑在 Harness Relay 自己沒有網路的沙箱裡，呼叫走它自己的 stdio，以及它的限制
     jobs.ts                背景工作：成員的長時間指令和回合分開執行（JobManager），在當時的上限內，結束時叫醒啟動它的成員

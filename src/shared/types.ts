@@ -906,6 +906,32 @@ export const CONNECTOR_LIMITS = { accounts: 10, name: 60 };
 /** An outbox item: what a `send` call would do, kept until the user sends or discards it. */
 export type OutboxStatus = 'pending' | 'sending' | 'sent' | 'discarded' | 'failed';
 
+/** Category of a Harness Relay capability discoverable by members via `relay_capabilities`. */
+export type CapabilityKind = 'local_browser' | 'app' | 'mcp' | 'skill' | 'recommended';
+
+/** Current availability of a Harness Relay capability for a member's turn. */
+export type CapabilityStatus = 'attached' | 'can-enable' | 'needs-setup' | 'needs-full-access' | 'unavailable';
+
+/** Server-side action when a user confirms a tool request card in the chat. */
+export type ToolRequestApplyAction = 'refuse' | 'open-settings' | 'enable';
+
+/**
+ * A member's proactive tool request shown in the chat outbox: explains why the tool helps,
+ * whether the user can enable it in one click (`can-enable`) or must connect/configure it in
+ * Settings first (`needs-setup`), plus an optional security warning or setup hint.
+ */
+export interface OutboxToolRequestPreview {
+  capabilityId: string;
+  kind: CapabilityKind;
+  name: string;
+  status: 'can-enable' | 'needs-setup';
+  /** In-app Settings hash route (`#/settings/apps/...` or `#/settings/tools/...`). */
+  settingsHref: string;
+  reason?: string;
+  warning?: string;
+  setupHint?: string;
+}
+
 /** What an outbox item shows the user before they send it: each field, as it will go out. */
 export interface OutboxPreview {
   fields: { label: string; value: string }[];
@@ -915,6 +941,8 @@ export interface OutboxPreview {
   note?: { vault: string; path: string; before: string | null; after: string };
   /** A direct Google Docs creation or literal text edit. A new document has no ID until confirmed. */
   document?: { account: string; title: string; id?: string; tab?: string; tabId?: string; before: string | null; after: string };
+  /** A member's proactive request to enable or set up a Harness Relay tool. */
+  toolRequest?: OutboxToolRequestPreview;
 }
 
 export interface OutboxItem {

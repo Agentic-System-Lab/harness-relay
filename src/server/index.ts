@@ -32,6 +32,7 @@ import { Scheduler } from './scheduler';
 import { checkTrigger } from './watch';
 import { IdleWatcher } from './idle';
 import { GatewaySocketPathError, ToolGateway, guideTool, outboxTool } from './gateway';
+import { capabilityTools } from './capabilities';
 import { WorkspaceIndexRegistry, workspaceIndexTool } from './workspaceIndex';
 import { LlmCostProxy } from './llmCostProxy';
 import { jobTools } from './jobs';
@@ -338,6 +339,21 @@ orchestrator.costProxy = costProxy;
 gateway.register([
   outboxTool((id) => outbox.list(id)),
   guideTool(),
+  ...capabilityTools({
+    store,
+    settings,
+    outbox,
+    emitConversation: (conv) => orchestrator.emitConversation(conv),
+    probe: {
+      github: async () => (await githubStatus().catch(() => ({ status: 'missing' as const }))).status === 'connected',
+      teams: async () => (await teams.status().catch(() => ({ status: 'signed-out' as const }))).status === 'connected',
+      gws: () => {
+        refreshGwsInBackground();
+        return gwsConnected;
+      },
+      computer: () => computer.unavailable() === undefined,
+    },
+  }),
   workspaceIndexTool(workspaceIndexRegistry, {
     offered: () => settings.costOptimization().workspaceIndex,
     defaultMaxRows: () => CONFIG.workspaceIndexMaxRows,

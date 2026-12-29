@@ -27,6 +27,7 @@ src/
   shared/toolVersions.ts   pinned release versions of non-agent external binaries (Ollama, whisper.cpp, sherpa-onnx, ollaya, gh, PowerShell), zero imports for cli-check
   shared/installLifecycle.ts  pure external-tool install/update/rollback/recovery, minimum-version gating, and atomic portable-archive publish gates (proved in bend/install_lifecycle.bend)
   shared/apps.ts           Common apps catalog, hosted connector IDs and draft availability states
+  shared/capabilities.ts   Proactive tool discovery policy (`toolRequestAllowed`, `toolRequestApplyAction`), safe Settings deep-links and query matching
   shared/recommendedTools.ts  Static curated scenario tool kits, bundled offline skill specs, official first-party HTTPS MCP catalog and pure security decision helpers (cross-checked with Bend)
   shared/connectorAccounts.ts  labels and identities for mail and calendar accounts
   shared/mentions.ts       the @mention rule shared by the server and the UI (Markdown prose only), and the names no member has
@@ -145,6 +146,7 @@ src/
     prompt.ts              role briefing, turn prompt, @mention parsing, [PASS]
     approvals.ts           "always allow" rule keys (one per command the line runs)
     gateway.ts             Harness Relay's own tools: the gateway's socket and loopback HTTP endpoint, each turn's grant (token, MCP server spec), tiers (read, act, send), calls
+    capabilities.ts        Proactive tool capability probe (`relay_capabilities`) and user-confirmed in-chat tool enable/setup cards (`relay_request_tool`)
     gatewayShim.ts         the MCP server the CLIs start for them (a copy for each turn, beside its token in data/tmp): MCP on stdio, calls over the socket
     runCode.ts             run_code (Settings → Advanced → Labs): an agent's JavaScript that calls the turn's other tools, its runner in Harness Relay's own sandbox with no network, its calls over its own stdio, its limits
     jobs.ts                background jobs: a member's long command run apart from its turn (JobManager), within the live limits, its end waking the member that started it

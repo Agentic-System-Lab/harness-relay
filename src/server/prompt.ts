@@ -322,6 +322,8 @@ export function canReadFiles(provider: Provider, off: readonly NativePart[] = []
 type BriefingTools = Pick<AgentTools, 'memory' | 'skills' | 'leftOut'> & {
   /** Groups actually granted to this turn after applying the CLI's sandbox restrictions. */
   grantedGroups?: AgentTools['relayGroups'];
+  /** Ungrouped Relay capability discovery tools (`relay_capabilities`, `relay_request_tool`) are attached on this turn. */
+  capabilities?: boolean;
   /** Opt-in local Chrome MCP (`local_chrome`) is attached on this interactive desktop turn alongside the isolated built-in browser. */
   localChrome?: boolean;
   /**
@@ -764,6 +766,11 @@ export function undoneNote(undone: readonly TaskUndone[], o: { shares?: boolean;
  */
 function toolSections(tools: BriefingTools, ownSkills: boolean, reads = true, cwd = ''): string {
   const out: string[] = [];
+  if (tools.capabilities) {
+    out.push(
+      `- Missing tool or personal local browser: whenever the user asks to use their own personal Chromium browser (Chrome, Edge, Brave, Arc, Vivaldi) or an external app/tool not currently attached (Mail, Calendar, Drive, Obsidian, GitHub, Teams, Slack, Notion, Heptabase, Computer, or Tool Library MCPs/skills), call \`relay_capabilities\` first to check what Harness Relay can provide, and if it is \`can-enable\` or \`needs-setup\`, call \`relay_request_tool\` so the user gets an interactive card in the chat to enable or connect it.`,
+    );
+  }
   if (tools.grantedGroups?.includes('browser')) {
     out.push(
       tools.localChrome

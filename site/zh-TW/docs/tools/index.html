@@ -294,6 +294,7 @@
                           <ol>
                             <li><a href="#browser-mail-calendar" aria-label="瀏覽器概覽">概覽</a></li>
                             <li><a href="#local-chrome">進階：連接我的本機瀏覽器</a></li>
+                            <li><a href="#proactive-tool-requests">成員在對話中主動建議工具</a></li>
                             <li><a href="#browser-hand-over">接手瀏覽器</a></li>
                           </ol>
                         </details>
@@ -581,6 +582,13 @@
           </ul>
           <p>Safari（未提供 Chrome DevTools Protocol）與 Firefox（改採 WebDriver BiDi）不支援直接連接；這類情境請使用內建隔離瀏覽器。</p>
           <p><b>安全提醒：</b>開啟後，成員將可讀取並操作你本機瀏覽器已開啟分頁中的登入帳號。此選項預設關閉、僅限本機桌面環境（需具備 <code>npx</code> 與桌面介面），絕不會套用於排程或無人值守的自動任務；Copilot ACP 不支援，沙箱型成員（Grok、Muse Code、開源成員與自訂 ACP）須為「完全存取」。</p>
+          <h3 id="proactive-tool-requests">成員在對話中主動建議工具</h3>
+          <p>當你請成員使用你自己的本機瀏覽器，或尚未掛載的外部工具（電子郵件、行事曆、Google 雲端硬碟、Obsidian、GitHub、Microsoft Teams、Slack、Notion、Heptabase、電腦、工具庫 MCP 伺服器／技能或精選推薦工具）時，成員會先以 <code>relay_capabilities</code> 檢查 Harness Relay 能提供的能力，再透過 <code>relay_request_tool</code> 在對話裡顯示一張互動卡片。</p>
+          <ul>
+            <li><b>已就緒可直接啟用：</b>點<b>啟用</b>即可讓該工具在下一輪生效（非本機瀏覽器僅授權給這個對話的該位成員；本機瀏覽器會在卡片清楚顯示安全提醒），也可點<b>前往設定</b>先看選項，或點<b>不用了</b>略過。</li>
+            <li><b>尚未連線或設定：</b>點<b>前往設定連接</b>即可直達該 App 的設定列，完成帳號登入、筆記庫或環境設定。</li>
+          </ul>
+          <p>成員永遠無法自行啟用工具、修改設定或提高權限，無人值守與排程自動任務也絕不會發出工具啟用卡片。</p>
           <h3 id="browser-hand-over">接手瀏覽器</h3>
           <p>網頁需要你本人時（登入、兩步驟驗證碼、CAPTCHA、同意授權的畫面），成員會把它交給你，而不是向你要密碼：回覆中的卡片會說明原因與是哪個網頁。選<b>在視窗中開啟</b>，會在執行
               Relay 的電腦上以視窗開啟同一個瀏覽器（那台電腦能顯示視窗時才提供，卡片會寫出視窗開在哪裡）；選<b>在這裡顯示</b>，網頁會顯示在對話中，用手機也可以，你的點擊、點按、捲動和打字都會傳回給它。可以把文字貼進網頁，但不能從網頁複製出來。完成後按<b>完成，交回給成員</b>（或關閉視窗），也可以附上給成員的話；成員只會知道這些，絕不會知道你打了什麼。你有 15 分鐘可以開始，開始後 30 分鐘內要交回。</p>

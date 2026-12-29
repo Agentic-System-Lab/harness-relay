@@ -14396,3 +14396,70 @@ def Laws.wsl_copy_fails_on_incomplete_src_when_missing_web(complete, server_mjs)
     case False{} False{}:
       {==}
 
+def Laws.tool_request_never_unattended(a, u, f, p):
+  {==}
+
+def Laws.tool_request_not_when_attached(n, u, f, p):
+  match n:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.tool_request_not_when_unavailable(n, a, f, p):
+  match n a:
+    case True{} _:
+      {==}
+    case False{} True{}:
+      {==}
+    case False{} False{}:
+      {==}
+
+def Laws.tool_request_forbids_permission_escalation(n, a, u, p):
+  match n a u:
+    case True{} _ _:
+      {==}
+    case False{} True{} _:
+      {==}
+    case False{} False{} True{}:
+      {==}
+    case False{} False{} False{}:
+      {==}
+
+def Laws.tool_request_dedupes_pending(n, a, u, f):
+  match n a u f:
+    case True{} _ _ _:
+      {==}
+    case False{} True{} _ _:
+      {==}
+    case False{} False{} True{} _:
+      {==}
+    case False{} False{} False{} True{}:
+      {==}
+    case False{} False{} False{} False{}:
+      {==}
+
+def Laws.tool_request_allowed_when_eligible():
+  {==}
+
+def Laws.tool_request_apply_never_unattended(c, e, l, d):
+  {==}
+
+def Laws.tool_request_apply_requires_user_confirmation(n, e, l, d):
+  match n:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.tool_request_apply_never_enables_needs_setup(l, d):
+  {==}
+
+def Laws.tool_request_apply_local_browser_requires_desktop_ready():
+  {==}
+
+def Laws.tool_request_apply_enables_non_local_browser_when_ready(d):
+  {==}
+
+def Laws.tool_request_apply_enables_local_browser_when_desktop_ready():
+  {==}
