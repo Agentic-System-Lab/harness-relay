@@ -1082,7 +1082,12 @@ describe('preview proxy headers and bridge error reporting', () => {
       const plainHtml = await plain404.text();
       expect(plainHtml).toContain('HTTP 404 Not Found on /plain-404');
       expect(plainHtml).toContain('&lt;!-- &lt;script&gt;alert(1)&lt;/script&gt;');
-      const scriptPayload = plainHtml.match(/<script>([\s\S]*?)<\/script>/)?.[1] ?? '';
+      const scriptStart = plainHtml.indexOf('<script>');
+      const scriptEnd = plainHtml.lastIndexOf('</script>');
+      expect(scriptStart).toBeGreaterThan(-1);
+      expect(scriptEnd).toBeGreaterThan(scriptStart);
+      const scriptPayload = plainHtml.slice(scriptStart + '<script>'.length, scriptEnd);
+      expect(scriptPayload).toContain('\\u003c!-- \\u003cscript>alert(1)\\u003c/script>');
       expect(scriptPayload).not.toContain('<!--');
       expect(scriptPayload).not.toContain('</script');
 
