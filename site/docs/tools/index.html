@@ -441,9 +441,8 @@
             without touching system binaries), and Harness Relay’s built-in sandboxed apps. Applying a skill writes <code>SKILL.md</code> once and
             never overwrites your customizations; click <b>Preview</b> to inspect formatted or raw Markdown, switch to <b>Edit</b> once installed to
             customize and save in place (with live <code>SKILL.md</code> format validation), or click <b>Reset to default</b> to restore the built-in copy. OAuth MCP servers stay inactive until you sign
-            in, and built-in apps require an active connection before granting. Every applied skill, MCP server, or built-in app in a kit also exposes a collapsible <b>Given by default to</b> member picker—dynamically listing all built-in members and connected custom ACP harnesses—so you can adjust who gets it right inside the kit. Recommended scenario kits auto-expand until you apply a tool or
-            collapse them; on a first visit, Harness Relay guides you from adding your first member to picking a scenario kit before your first
-            question, and <b>New chat</b>, <b>New automation</b>, and <b>New project</b> also show a dismissible shortcut until you apply a kit. Click
+            in, and built-in apps require an active connection before granting. Every applied skill, MCP server, or built-in app in a kit also exposes a collapsible <b>Given by default to</b> member picker—dynamically listing all built-in members and connected custom ACP harnesses—so you can adjust who gets it right inside the kit. Recommended scenario kits auto-expand until you apply a scenario tool or
+            collapse them; <b>New chat</b>, <b>New automation</b>, and <b>New project</b> also show a dismissible shortcut until you apply a kit. Click
             <b>Suggest a tool or kit</b> below the security guarantee note anytime to email a suggestion.
           </p>
         </section>
@@ -453,7 +452,7 @@
           <p>Open <b>Settings → Tools</b>. Its <b>Common apps</b> come in four groups. <b>Mail and calendar</b> has Mail and Calendar. <b>Team messaging</b> has Microsoft Teams and Slack. <b>Documents and notes</b> has Google Drive, Notion, Heptabase and Obsidian. <b>Development and browsing</b> has GitHub, Browser and Computer (Cua). The <a href="#oauth-settings">sign-in settings</a> come last.</p>
           <p><a href="../../assets/media/docs/tools-common-apps-desktop-en.webp">Common apps on desktop</a> · <a href="../../assets/media/docs/tools-common-apps-phone-en.webp">Common apps on a phone</a></p>
           <p>
-            On <b>Common apps</b>, open <b>Browser</b>, <b>Mail</b> or <b>Calendar</b>, then <b>Choose members to enable this tool</b>. Select the members that can use that tool—including any connected <a href="../agents/#custom-acp">custom ACP harnesses</a>, which appear dynamically in the member list. After you select one or more, open <b>Members using this tool · N</b> to change them. Direct Drive, Teams, GitHub and Obsidian access, as well as signed-in Notion and Heptabase apps, work the same way. Slack’s member selection is inside its posting settings. For tools with multiple accounts, your selection applies to every account connected to that tool.
+            <b>Browser</b> is enabled for all members by default—open its row and expand <b>Members using this tool · N</b> if you want to narrow or disable it. For <b>Mail</b>, <b>Calendar</b>, direct Drive, Teams, GitHub, Obsidian, or signed-in Notion and Heptabase apps, open the row and expand <b>Choose members to enable this tool</b> to select the members that can use it—including any connected <a href="../agents/#custom-acp">custom ACP harnesses</a>, which appear dynamically in the member list. After you select one or more, open <b>Members using this tool · N</b> to change them. Slack’s member selection is inside its posting settings. For tools with multiple accounts, your selection applies to every account connected to that tool.
           </p>
           <p>In a chat or an automation, reading a page, searching mail or listing events can run without approval. Below Full access, an action that changes a page, saves a mail draft or adds an event without attendees first shows an approval card describing the proposed action. Choose <b>Always allow</b> for a tool to let an automation use that action. Otherwise the automation refuses it.</p>
           <div class="doc-note">
@@ -598,7 +597,7 @@
         <section id="browser-mail-calendar" aria-labelledby="browser-mail-calendar-title">
           <h2 id="browser-mail-calendar-title">Browser</h2>
           <p>If Relay cannot find a supported browser, select <b>Install a browser</b> in this row. Relay installs Google Chrome on macOS and Windows, Chromium through the system package manager on Linux desktops, or a verified Chromium build in its own data folder on WSL2 and Linux hosts without Snap or administrator rights (when Chromium's runtime libraries are installed, as Relay's WSL2 distribution provides automatically). Approve any system prompt on the computer running Relay. The row checks again after installation. You can also enter the path to an existing browser.</p>
-          <p id="browser"><b>Browser</b>: a browser of Harness Relay's own for each chat, with nothing signed in, deleted with the chat.
+          <p id="browser"><b>Browser</b>: enabled for all members by default (adjust or turn off anytime under <b>Members using this tool</b>); a browser of Harness Relay's own for each chat, with nothing signed in, deleted with the chat.
               Members open pages, read them, click and type, and take screenshots that show in their reply. It is never your
               own browser or its sign-ins, and it downloads and uploads nothing.</p>
           <p>

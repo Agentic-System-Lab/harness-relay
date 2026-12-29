@@ -317,6 +317,10 @@ describe('Auto Team planner and orchestrator recommendation flow', () => {
     const db = openDatabase(':memory:');
     try {
       const lib = new ToolLibrary(db, undefined, dataDir);
+      // By default Browser is already enabled for all members, so Auto Team does not redundantly propose relay:browser.
+      expect(recommendationsForLead(lib.recommendationsView({ browser: true })).some((i) => i.id === 'relay:browser')).toBe(false);
+      // Explicitly clearing Browser makes relay:browser eligible for Auto Team proposals again.
+      lib.update({ relayTools: { browser: [] } });
       lib.applyRecommendations({ itemIds: ['skill:root-cause-debug', 'mcp:context7'], mode: 'on-demand' });
       lib.setRecommendationDisabled('skill:contract-redline', true);
 

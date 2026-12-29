@@ -15,10 +15,17 @@ import Base
 #        28px visual height on both fine and coarse pointers (matching `DialogClose`).
 #     3. On coarse pointers (`pointer: coarse`), every header control achieves >= 44px touch reach
 #        via non-overlapping `::after` geometry.
+#   - Eager-component stylesheet delivery (Vite CSS code-splitting):
+#     Every CSS selector rendered by an eagerly mounted component (e.g. `.xp-sidebar-map-btn` in
+#     `SidebarGroups.tsx`) MUST reside in an eagerly imported stylesheet (`styles.css`), NEVER only
+#     in a lazy-loaded chunk's stylesheet (`crossProject.css`), or first paint renders unstyled
+#     until the user triggers that lazy route once.
 # Mirrors:
 #   - `src/web/sideFollowUp.ts` (`effectiveOverflowX`, `scrollPaneHorizontalLocked`,
-#     `requiredOverflowX`, `buttonWrapValid`, `sidePanelHeaderPolicy`)
-#   - `src/web/styles.css`, `src/web/taskBoard.css`, `src/web/dialogs.css`, `src/web/meetings.css`
+#     `requiredOverflowX`, `buttonWrapValid`, `sidePanelHeaderPolicy`,
+#     `stylesheetLoaded`, `requiredStylesheetLoad`, `cssPlacementValid`, `styledBeforeFirstClick`)
+#   - `src/web/styles.css`, `src/web/taskBoard.css`, `src/web/dialogs.css`, `src/web/meetings.css`,
+#     `src/web/crossProject.css`
 
 type ScrollPaneAxis is Data:
   AxisVerticalOnly{}
@@ -167,3 +174,44 @@ def header_no_adjacent_overlap(spec: HeaderLayoutSpec) -> Bool:
   match spec:
     case HeaderSpec{_, _, _, n}:
       n
+
+# Eager-component stylesheet delivery contract (Vite CSS code-splitting).
+type ComponentMount is Data:
+  MountEager{}
+  MountLazy{}
+
+type StylesheetLoad is Data:
+  SheetEager{}
+  SheetLazy{}
+
+def stylesheet_loaded(sheet: StylesheetLoad, lazy_visited: Bool) -> Bool:
+  match sheet lazy_visited:
+    case SheetEager{} _:
+      True{}
+    case SheetLazy{} True{}:
+      True{}
+    case SheetLazy{} False{}:
+      False{}
+
+def required_stylesheet_load(mount: ComponentMount) -> StylesheetLoad:
+  match mount:
+    case MountEager{}:
+      SheetEager{}
+    case MountLazy{}:
+      SheetLazy{}
+
+def css_placement_valid(mount: ComponentMount, sheet: StylesheetLoad) -> Bool:
+  match mount sheet:
+    case MountEager{} SheetEager{}:
+      True{}
+    case MountEager{} SheetLazy{}:
+      False{}
+    case MountLazy{} _:
+      True{}
+
+def styled_before_first_click(mount: ComponentMount, sheet: StylesheetLoad) -> Bool:
+  match mount sheet:
+    case MountEager{} s:
+      stylesheet_loaded(s, False{})
+    case MountLazy{} _:
+      True{}

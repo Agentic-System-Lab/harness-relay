@@ -810,6 +810,35 @@ p {
   flex: none;
 }
 
+/* Always-loaded sidebar entry to the cross-project map (SidebarGroups.tsx): must live in styles.css,
+   not lazy-loaded crossProject.css, so it renders styled on initial load before opening a board or map. */
+.xp-sidebar-map-btn {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 2px 6px;
+  border-radius: 6px;
+  font-size: 0.72rem;
+  line-height: 1.25;
+  white-space: nowrap;
+  color: var(--muted);
+  text-decoration: none;
+  border: 1px solid transparent;
+}
+
+.xp-sidebar-map-btn:hover,
+.xp-sidebar-map-btn[aria-current='page'] {
+  color: var(--text);
+  background: var(--surface-2, var(--surface));
+  border-color: var(--border);
+}
+
+.xp-sidebar-map-btn:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--text) 35%, transparent);
+  outline-offset: 1px;
+}
+
 /* A group's or a project's row: its chevron, then its name (a project's opens its board), then how far its
    board is, how many conversations it has or none yet, and its ⋯. */
 .group-toggle,
@@ -1132,6 +1161,13 @@ p {
      desktop, each title as close to what it holds. */
   .sidebar-section-head:has(> .sidebar-section-action) {
     min-height: 44px;
+  }
+}
+
+@media (hover: none), (pointer: coarse) {
+  .xp-sidebar-map-btn {
+    min-height: 44px;
+    padding: 0 8px;
   }
 }
 
@@ -1527,14 +1563,13 @@ p {
   animation: home-line-in 0.5s cubic-bezier(0.22, 1, 0.36, 1) 0.65s both;
 }
 
-.home-start,
-.home-start-kits {
+.home-start {
   text-decoration: none;
   padding: 10px 22px;
   border-radius: 999px;
 }
 
-/* First-run 3-step cue on Home: Add a member -> Pick tool kits -> Try a question. */
+/* First-run 2-step cue on Home: Add a member -> Try a question. */
 .home-steps {
   display: flex;
   flex-wrap: wrap;
@@ -16666,7 +16701,6 @@ summary:focus-visible,
 
 @media (pointer: coarse) {
   .home-start,
-  .home-start-kits,
   .home-tour {
     min-height: 44px;
     display: inline-flex;
