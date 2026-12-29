@@ -5,6 +5,7 @@
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { DEFAULT_PORT } from '../../src/server/ports';
+import { parseVersion } from '../../scripts/release';
 import { asDesktopLang, type DesktopLang } from './i18n';
 
 export interface DesktopPrefs {
@@ -64,6 +65,11 @@ export interface DesktopPrefs {
    * re-enables "Open at login" if the user turns it off in the tray menu or OS settings.
    */
   openAtLoginInitialized?: true;
+  /**
+   * The release version the user last rolled back from (`desktop/src/rollback.ts`): its automatic
+   * update dialog is suppressed until a newer version comes out (Settings still shows it).
+   */
+  rolledBackFrom?: string;
 }
 
 export const DEFAULT_PREFS: DesktopPrefs = { keepAwake: true, port: DEFAULT_PORT };
@@ -94,6 +100,8 @@ export function parsePrefs(text: string | undefined): DesktopPrefs {
   const lang = asDesktopLang(raw.lang);
   const runtime = raw.runtime === 'wsl' || raw.runtime === 'native' ? raw.runtime : undefined;
   const defaultFolder = raw.defaultFolder === 'chats' || raw.defaultFolder === 'home' ? raw.defaultFolder : undefined;
+  const rolledBackFromRaw = typeof raw.rolledBackFrom === 'string' ? raw.rolledBackFrom.trim() : '';
+  const rolledBackFrom = rolledBackFromRaw && parseVersion(rolledBackFromRaw).ok ? rolledBackFromRaw : undefined;
   return {
     keepAwake: resolveKeepAwake(raw.keepAwake),
     port: typeof port === 'number' && Number.isInteger(port) && port >= 1 && port <= 65535 ? port : DEFAULT_PREFS.port,
@@ -112,6 +120,7 @@ export function parsePrefs(text: string | undefined): DesktopPrefs {
       : {}),
     ...(defaultFolder ? { defaultFolder } : {}),
     ...(raw.openAtLoginInitialized === true ? { openAtLoginInitialized: true as const } : {}),
+    ...(rolledBackFrom ? { rolledBackFrom } : {}),
   };
 }
 

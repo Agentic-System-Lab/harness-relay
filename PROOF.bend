@@ -14475,3 +14475,149 @@ def Laws.tool_request_apply_enables_non_local_browser_when_ready(d):
 
 def Laws.tool_request_apply_enables_local_browser_when_desktop_ready():
   {==}
+
+# --- Desktop app update rollback ---
+
+def Laws.desktop_rollback_requires_packaged(hr, mr, sp, km, p, lb, dw, vt):
+  match hr:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.desktop_rollback_rejects_stale_version(hr, pk, sp, km, p, lb, dw, vt):
+  match hr pk:
+    case False{} _:
+      {==}
+    case True{} False{}:
+      {==}
+    case True{} True{}:
+      {==}
+
+def Laws.desktop_rollback_rejects_same_version(hr, pk, mr, km, p, lb, dw, vt):
+  match hr pk mr:
+    case False{} _ _:
+      {==}
+    case True{} False{} _:
+      {==}
+    case True{} True{} False{}:
+      {==}
+    case True{} True{} True{}:
+      {==}
+
+def Laws.desktop_rollback_mac_requires_local_backup(dw, vt):
+  {==}
+
+def Laws.desktop_rollback_mac_requires_writable_dir(lb, vt):
+  match lb:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.desktop_rollback_linux_requires_local_backup(dw, vt):
+  {==}
+
+def Laws.desktop_rollback_linux_requires_writable_dir(lb, vt):
+  match lb:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.desktop_rollback_rejects_platform_kind_mismatch(p, lb, dw, vt):
+  {==}
+
+def Laws.desktop_rollback_rejects_unsupported_platform(lb, dw, vt):
+  {==}
+
+def Laws.desktop_rollback_win_prefers_offline_cache(dw, vt):
+  {==}
+
+def Laws.desktop_rollback_win_allows_online_tag_fallback(dw):
+  {==}
+
+def Laws.desktop_rollback_win_rejects_without_cache_or_tag(dw):
+  {==}
+
+def Laws.desktop_crash_rollback_never_on_port_in_use(hr, pv, ap):
+  match hr pv ap:
+    case False{} _ _:
+      {==}
+    case True{} False{} _:
+      {==}
+    case True{} True{} True{}:
+      {==}
+    case True{} True{} False{}:
+      {==}
+
+def Laws.desktop_crash_rollback_never_after_verified(hr, ap, e):
+  match hr:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.desktop_crash_rollback_prompts_at_most_once(hr, pv, e):
+  match hr pv:
+    case False{} _:
+      {==}
+    case True{} False{}:
+      {==}
+    case True{} True{}:
+      {==}
+
+def Laws.desktop_crash_rollback_offers_on_first_exit():
+  {==}
+
+def Laws.desktop_crash_rollback_offers_on_first_timeout():
+  {==}
+
+def Laws.desktop_rollback_api_refuses_when_under_way(hp, ho):
+  {==}
+
+def Laws.desktop_rollback_api_refuses_without_parent(ho):
+  {==}
+
+def Laws.desktop_rollback_api_refuses_without_offer(hp):
+  match hp:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.desktop_rollback_api_asks_when_ready():
+  {==}
+
+def Laws.desktop_update_dialog_skips_rolled_back_version(ha, aw, hp, md, mc):
+  match ha aw hp md mc:
+    case False{} _ _ _ _:
+      {==}
+    case True{} False{} _ _ _:
+      {==}
+    case True{} True{} True{} _ _:
+      {==}
+    case True{} True{} False{} True{} _:
+      {==}
+    case True{} True{} False{} False{} True{}:
+      {==}
+    case True{} True{} False{} False{} False{}:
+      {==}
+
+def Laws.desktop_update_dialog_offers_newer_fix_release():
+  {==}
+
+def Laws.desktop_rollback_schema_unchanged_preserves_live_db(hl, hs):
+  match hl hs:
+    case False{} _:
+      {==}
+    case True{} False{}:
+      {==}
+    case True{} True{}:
+      {==}
+
+def Laws.desktop_rollback_schema_advanced_requires_live_known(gt):
+  {==}
+
+def Laws.desktop_rollback_schema_advanced_requires_snapshot_known(gt):
+  {==}

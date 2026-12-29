@@ -775,6 +775,11 @@ function RelayApp() {
     fastUntil.current = Date.now() + AFTER_UPDATE_MS;
     pollUpdate.current();
   }, [update]);
+  const rollbackUpdate = useCallback(async () => {
+    await api.rollbackUpdate();
+    fastUntil.current = Date.now() + AFTER_UPDATE_MS;
+    pollUpdate.current();
+  }, []);
   const [gitOffer, setGitOffer] = useState<{ requirement: GitRequirement; open: boolean; revision: number }>();
   useEffect(() => {
     const request = (event: Event) => {
@@ -1226,6 +1231,7 @@ function RelayApp() {
                   update={update}
                   onCheckUpdate={checkUpdate}
                   onInstallUpdate={installUpdate}
+                  onRollbackUpdate={rollbackUpdate}
                 />
               </Deferred>
             )}

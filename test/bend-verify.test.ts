@@ -14974,4 +14974,200 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
       }
     }
   });
+
+  it('cross-checks Bend desktop update rollback laws against real TS code', async () => {
+    const inst = await load('install_lifecycle');
+    const { hasSchemaAdvanced, shouldOfferCrashRollback, validateRollbackRecord } = await import('../desktop/src/rollback');
+    const { macStaging } = await import('../desktop/src/update');
+    const { Updates } = await import('../src/server/updates');
+    const { shouldOffer } = await import('../src/web/update');
+
+    const bools = [false, true] as const;
+    const goodSha = 'a'.repeat(64);
+
+    // 1. desktop_rollback_validate vs validateRollbackRecord across all platforms and boolean combinations.
+    const platforms = [
+      { bend: { $: 'RollbackMac' }, platform: 'darwin' as const, kind: 'mac' as const },
+      { bend: { $: 'RollbackLinux' }, platform: 'linux' as const, kind: 'linux' as const },
+      { bend: { $: 'RollbackWin' }, platform: 'win32' as const, kind: 'win' as const },
+      { bend: { $: 'RollbackOther' }, platform: 'freebsd' as const, kind: 'mac' as const },
+    ];
+    for (const hasRecord of bools) {
+      for (const packaged of bools) {
+        for (const matchesRunning of bools) {
+          for (const sameAsPrevious of bools) {
+            for (const kindMatches of bools) {
+              for (const p of platforms) {
+                for (const hasLocalBackup of bools) {
+                  for (const dirWritable of bools) {
+                    for (const validTag of bools) {
+                      const bendOut = (
+                        inst.desktop_rollback_validate!(
+                          hasRecord,
+                          packaged,
+                          matchesRunning,
+                          sameAsPrevious,
+                          kindMatches,
+                          p.bend,
+                          hasLocalBackup,
+                          dirWritable,
+                          validTag,
+                        ) as { $: string }
+                      ).$;
+                      const app = '/Applications/Harness Relay.app';
+                      const macPrev = macStaging(app).previous;
+                      const prevVer = sameAsPrevious ? '2026-12-29' : validTag ? '2026-12-28' : 'not-a-tag';
+                      const prevSemver = sameAsPrevious ? '2026.12.29' : '2026.12.28';
+                      const wrongKind = p.kind === 'mac' ? 'linux' : 'mac';
+                      const record = hasRecord
+                        ? {
+                            format: 1 as const,
+                            previousVersion: prevVer,
+                            previousSemver: prevSemver,
+                            updatedToVersion: matchesRunning ? '2026-12-29' : '2026-12-27',
+                            updatedToSemver: matchesRunning ? '2026.12.29' : '2026.12.27',
+                            updatedAt: 1000,
+                            kind: kindMatches ? p.kind : wrongKind,
+                            ...(p.kind === 'mac' ? { backupPath: macPrev } : { backupPath: '/tmp/backup-file', backupSha256: goodSha }),
+                          }
+                        : undefined;
+                      const tsOut = validateRollbackRecord(record, {
+                        platform: p.platform,
+                        packaged,
+                        currentVersion: '2026-12-29',
+                        currentSemver: '2026.12.29',
+                        macApp: p.platform === 'darwin' && kindMatches ? app : undefined,
+                        appImage: p.platform === 'linux' && kindMatches ? '/home/u/Harness-Relay.AppImage' : undefined,
+                        exists: () => hasLocalBackup,
+                        canWrite: () => dirWritable,
+                      });
+                      const tsTag = !tsOut.valid ? 'RollbackInvalid' : tsOut.offline ? 'RollbackValidOffline' : 'RollbackValidOnline';
+                      expect(
+                        tsTag,
+                        JSON.stringify({
+                          hasRecord,
+                          packaged,
+                          matchesRunning,
+                          sameAsPrevious,
+                          platform: p.platform,
+                          kindMatches,
+                          hasLocalBackup,
+                          dirWritable,
+                          validTag,
+                        }),
+                      ).toBe(bendOut);
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+
+    // 2. desktop_crash_rollback_offer vs shouldOfferCrashRollback across all 24 states.
+    const errKinds = [
+      { bend: { $: 'StartErrPortInUse' }, ts: { kind: 'port-in-use' as const, port: 8787 } },
+      { bend: { $: 'StartErrExited' }, ts: { kind: 'exited' as const, code: 1, log: 'boom' } },
+      { bend: { $: 'StartErrTimeout' }, ts: { kind: 'timeout' as const, log: '' } },
+    ];
+    for (const hasRecord of bools) {
+      for (const pending of bools) {
+        for (const alreadyPrompted of bools) {
+          for (const err of errKinds) {
+            const bendVal = Boolean(inst.desktop_crash_rollback_offer!(hasRecord, pending, alreadyPrompted, err.bend));
+            const tsVal = shouldOfferCrashRollback({
+              record: hasRecord
+                ? {
+                    format: 1,
+                    previousVersion: '2026-12-28',
+                    previousSemver: '2026.12.28',
+                    updatedToVersion: '2026-12-29',
+                    updatedToSemver: '2026.12.29',
+                    updatedAt: 1000,
+                    kind: 'mac',
+                    ...(pending ? { pendingVerification: true } : {}),
+                  }
+                : undefined,
+              error: err.ts,
+              alreadyPrompted,
+            });
+            expect(tsVal, JSON.stringify({ hasRecord, pending, err: err.ts.kind, alreadyPrompted })).toBe(bendVal);
+          }
+        }
+      }
+    }
+
+    // 3. desktop_rollback_api_gate vs Updates.rollback() across all states.
+    for (const inProgress of bools) {
+      for (const hasParent of bools) {
+        for (const hasOffer of bools) {
+          const bendTag = (inst.desktop_rollback_api_gate!(inProgress, hasParent, hasOffer) as { $: string }).$;
+          let say: ((u: import('../src/shared/types').DesktopUpdate) => void) | undefined;
+          const updates = new Updates(hasParent ? { send: () => {}, onUpdate: (fn) => (say = fn) } : undefined, async () => '2026-12-29');
+          if (hasParent) {
+            say?.({
+              updates: true,
+              ...(hasOffer ? { rollback: { version: '2026-12-28', updatedAt: 1000, offline: true } } : {}),
+              ...(inProgress ? { progress: { kind: 'installing' } } : {}),
+            });
+          } else if (inProgress) {
+            continue;
+          }
+          const tsRes = updates.rollback();
+          const tsTag = tsRes === 'under-way' ? 'RbApiUnderWay' : tsRes === 'asked' ? 'RbApiAsked' : 'RbApiNone';
+          expect(tsTag, JSON.stringify({ inProgress, hasParent, hasOffer })).toBe(bendTag);
+        }
+      }
+    }
+
+    // 4. desktop_update_dialog_should_offer vs shouldOffer() across all 2^6 = 64 states.
+    for (const hasAvailable of bools) {
+      for (const isApp of bools) {
+        for (const hasProgress of bools) {
+          for (const matchesDismissed of bools) {
+            for (const matchesClosed of bools) {
+              for (const matchesRolledBack of bools) {
+                const bendVal = Boolean(
+                  inst.desktop_update_dialog_should_offer!(
+                    hasAvailable,
+                    isApp,
+                    hasProgress,
+                    matchesDismissed,
+                    matchesClosed,
+                    matchesRolledBack,
+                  ),
+                );
+                const tsVal = shouldOffer(
+                  {
+                    updates: true,
+                    current: '2026-12-28',
+                    ...(hasAvailable ? { available: { version: '2026-12-29', changes: 'https://example.com' } } : {}),
+                    ...(hasProgress ? { progress: { kind: 'installing' } } : {}),
+                    ...(matchesRolledBack ? { rolledBackFrom: '2026-12-29' } : {}),
+                  },
+                  matchesDismissed ? '2026-12-29' : null,
+                  isApp,
+                  matchesClosed ? '2026-12-29' : undefined,
+                );
+                expect(tsVal).toBe(bendVal);
+              }
+            }
+          }
+        }
+      }
+    }
+
+    // 5. desktop_rollback_schema_advanced vs hasSchemaAdvanced() across all 8 states.
+    for (const hasLive of bools) {
+      for (const hasSnap of bools) {
+        for (const liveGt of bools) {
+          const bendVal = Boolean(inst.desktop_rollback_schema_advanced!(hasLive, hasSnap, liveGt));
+          const tsVal = hasSchemaAdvanced(hasLive ? (liveGt ? 111 : 110) : undefined, hasSnap ? 110 : undefined);
+          expect(tsVal, JSON.stringify({ hasLive, hasSnap, liveGt })).toBe(bendVal);
+        }
+      }
+    }
+  });
 });

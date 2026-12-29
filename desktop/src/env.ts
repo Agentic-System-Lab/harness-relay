@@ -344,6 +344,8 @@ export interface ServerEnvOptions {
   allowedHosts: string[];
   /** The chat window's browser folder (its cookie and key): agents below full access may not read it. */
   browserDir: string;
+  /** The desktop app's rollback folder (`userData/rollback`): agents below full access may neither read nor edit it. */
+  rollbackDir?: string;
 }
 
 /** Where the app files API keys in the credential store when it keeps its own data folder. */
@@ -386,6 +388,8 @@ export function serverEnv(o: ServerEnvOptions): NodeJS.ProcessEnv {
   env.RELAY_WEB_DIR = o.webDir;
   deleteCI('RELAY_APP_BROWSER_DIR');
   env.RELAY_APP_BROWSER_DIR = o.browserDir;
+  deleteCI('RELAY_APP_ROLLBACK_DIR');
+  if (o.rollbackDir) env.RELAY_APP_ROLLBACK_DIR = o.rollbackDir;
   deleteCI('PORT');
   env.PORT = String(o.port);
   deleteCI('HOST');
