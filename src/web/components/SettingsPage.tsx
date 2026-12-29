@@ -169,6 +169,8 @@ interface Props {
   onCheckUpdate: () => Promise<void>;
   /** Has the desktop app update (it asks the user first). */
   onInstallUpdate: () => Promise<void>;
+  /** Has the desktop app roll back to the previous version (it asks the user first). */
+  onRollbackUpdate?: () => Promise<void>;
 }
 
 /** The CLIs with a sign-in of their own, and so with accounts and API keys (not the open agents). */
@@ -208,6 +210,7 @@ export function SettingsPage({
   update,
   onCheckUpdate,
   onInstallUpdate,
+  onRollbackUpdate,
 }: Props) {
   const { t, lang, setLang } = useI18n();
   const category = categoryOf(section);
@@ -778,7 +781,7 @@ export function SettingsPage({
 
             <CategoryPanel category="advanced" shown={shownCategory}>
               {/* What is changed most first (the version, the default folder, voice input, the tool library), Labs last. */}
-              <VersionCard status={update} onUpdate={onInstallUpdate} />
+              <VersionCard status={update} onUpdate={onInstallUpdate} onRollback={onRollbackUpdate} />
 
               <section className="card" id={sectionId('cwd')}>
                 <SectionTitle section="cwd">{t.settings.cwd}</SectionTitle>

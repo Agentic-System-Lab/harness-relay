@@ -3541,6 +3541,18 @@ describe('/api/update', () => {
     const busyText = ((await busy.json()) as { error: string }).error;
     expect(busyText).toMatch(/under way|進行中/);
     expect(busyText).not.toBe(noneText);
+
+    // Rollback: 409 while an update is under way, 409 when no previous version is kept, 200 when offered.
+    const rbBusy = await own.request('/api/update/rollback', json('POST', {}));
+    expect(rbBusy.status).toBe(409);
+    say({ updates: true } as Parameters<typeof say>[0]);
+    const rbNone = await own.request('/api/update/rollback', json('POST', {}));
+    expect(rbNone.status).toBe(409);
+    expect(((await rbNone.json()) as { error: string }).error).toMatch(/no previous version|沒有可以退回/);
+    say({ updates: true, rollback: { version: '2026-11-10', updatedAt: 5000, offline: true } } as Parameters<typeof say>[0]);
+    const rbOk = await own.request('/api/update/rollback', json('POST', {}));
+    expect(rbOk.status).toBe(200);
+    expect(sent).toEqual([{ type: 'update-check', id: 1 }, { type: 'update-install' }, { type: 'update-rollback' }]);
   });
 });
 

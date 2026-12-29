@@ -84,7 +84,7 @@ Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。�
 | [需要登入的 MCP 伺服器](#需要登入的-mcp-伺服器) | [`mcp-oauth.spec.ts`](specs/mcp-oauth.spec.ts) | 5 | [使用者說明 → 工具庫](../docs/user-guide.zh-TW.md#工具庫mcp-伺服器skill-與記憶)、[架構 → 自己登入的 MCP 伺服器](../docs/architecture.zh-TW.md#自己登入的-mcp-伺服器) |
 | [修改對話的歷史](#修改對話的歷史) | [`history.spec.ts`](specs/history.spec.ts) | 4 | [使用者說明 → 複製、編輯與重試](../docs/user-guide.zh-TW.md#複製編輯與重試)、[分支對話](../docs/user-guide.zh-TW.md#分支對話) |
 | [複製與分享](#複製與分享) | [`share.spec.ts`](specs/share.spec.ts) | 24 | [使用者說明 → 分享對話](../docs/user-guide.zh-TW.md#分享對話)、[架構 → 分享對話](../docs/architecture.zh-TW.md#分享對話) |
-| [專案](#專案) | [`task-groups.spec.ts`](specs/task-groups.spec.ts), [`project-goal.spec.ts`](specs/project-goal.spec.ts), [`project-adjustments.spec.ts`](specs/project-adjustments.spec.ts), [`task-review.spec.ts`](specs/task-review.spec.ts), [`project-discovery.spec.ts`](specs/project-discovery.spec.ts), [`project-ask.spec.ts`](specs/project-ask.spec.ts), [`project-share.spec.ts`](specs/project-share.spec.ts), [`cross-project.spec.ts`](specs/cross-project.spec.ts) | 80 | [使用者說明 → 專案](../docs/user-guide.zh-TW.md#專案)、[架構 → 專案](../docs/architecture.zh-TW.md#專案) |
+| [專案](#專案) | [`task-groups.spec.ts`](specs/task-groups.spec.ts), [`project-goal.spec.ts`](specs/project-goal.spec.ts), [`project-adjustments.spec.ts`](specs/project-adjustments.spec.ts), [`task-review.spec.ts`](specs/task-review.spec.ts), [`project-discovery.spec.ts`](specs/project-discovery.spec.ts), [`project-ask.spec.ts`](specs/project-ask.spec.ts), [`project-share.spec.ts`](specs/project-share.spec.ts), [`cross-project.spec.ts`](specs/cross-project.spec.ts) | 81 | [使用者說明 → 專案](../docs/user-guide.zh-TW.md#專案)、[架構 → 專案](../docs/architecture.zh-TW.md#專案) |
 | [側邊欄](#側邊欄) | [`sidebar.spec.ts`](specs/sidebar.spec.ts), [`workspace-ask.spec.ts`](specs/workspace-ask.spec.ts) | 25 | [使用者說明 → 群組](../docs/user-guide.zh-TW.md#群組)、[釘選的對話](../docs/user-guide.zh-TW.md#釘選的對話)、[搜尋](../docs/user-guide.zh-TW.md#搜尋)、[快速問首席成員](../docs/user-guide.zh-TW.md#快速問首席成員)、[在 GitHub 給 Harness Relay 一顆星星](../docs/user-guide.zh-TW.md#在-github-給-harness-relay-一顆星星) |
 | [首席 agent 在團隊之外的協助](#首席-agent-在團隊之外的協助) | [`lead-drafts.spec.ts`](specs/lead-drafts.spec.ts) | 8 | [使用者說明 → 範本](../docs/user-guide.zh-TW.md#範本)、[團隊檢查](../docs/user-guide.zh-TW.md#團隊檢查)、[自動任務](../docs/user-guide.zh-TW.md#自動任務)、[群組](../docs/user-guide.zh-TW.md#群組)、[架構 → 自動組隊](../docs/architecture.zh-TW.md#自動組隊) |
 | [自動任務](#自動任務) | [`schedule.spec.ts`](specs/schedule.spec.ts) | 13 | [使用者說明 → 自動任務](../docs/user-guide.zh-TW.md#自動任務)、[架構 → 排程](../docs/architecture.zh-TW.md#排程) |
@@ -111,7 +111,7 @@ Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。�
 | [通知與提示音](#通知與提示音) | [`notifications.spec.ts`](specs/notifications.spec.ts) | 10 | [使用者說明 → 通知與提示音](../docs/user-guide.zh-TW.md#通知與提示音)、[通知收件匣](../docs/user-guide.zh-TW.md#通知收件匣)、[架構 → 通知](../docs/architecture.zh-TW.md#通知) |
 | [環境變數設定的上限](#環境變數設定的上限) | [`limits.spec.ts`](specs/limits.spec.ts) | 6 | [開發者說明 → 環境變數](../docs/developer-guide.zh-TW.md#環境變數) |
 | [語言](#語言) | [`i18n.spec.ts`](specs/i18n.spec.ts) | 7 | [架構 → 語言](../docs/architecture.zh-TW.md#語言) |
-| [在手機上](#在手機上) | [`mobile.spec.ts`](specs/mobile.spec.ts) | 60 | [用手機連線](../docs/remote-access.zh-TW.md) |
+| [在手機上](#在手機上) | [`mobile.spec.ts`](specs/mobile.spec.ts) | 61 | [用手機連線](../docs/remote-access.zh-TW.md) |
 
 測試以英文介面執行，所以下面括號裡附上測試實際操作的英文標籤。
 
@@ -874,6 +874,7 @@ Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。�
 | [整理後需求釐清列切換為等待確認規劃，專案已有執行任務後改為已完成並導向專案調整任務](specs/project-discovery.spec.ts) | Claude Code | 驗證整理儲存後需求釐清列不再維持原本的「整理目標並規劃任務」主按鈕，而是切換為「已完成整理，任務規劃等待確認」（主要連結**前往確認規劃**＋次要鈕**重新整理目標**）；驗證專案頁 `.project-progress-head.is-phase` 將「等待確認規劃」靠左緊接在「專案進度」旁；驗證任務頁頂端 `.chat-project-back` 返回連結可一鍵回到 `#/task/<id>`；並驗證專案已有執行任務後，需求釐清列切換為**需求釐清已完成**並提供主要按鈕**前往調整任務**（`#/task/<id>/adjustments`），不再重複顯示更新目標按鈕，且閒置時隱藏下方輸入框與訊息重試／編輯重送按鈕（保留分支等唯讀與延伸操作），點擊後在 1280×800、1024×768、768×1024、390×844 與 320×740 各種尺寸裝置皆將展開的調整任務面板置中呈現於螢幕中央、零橫向溢位。 |
 | [背景規格整理直接於背景執行不彈窗，離開畫面後透過頂端橫幅與收件匣通知，點擊直接跳回整理視窗](specs/project-discovery.spec.ts) | Claude Code | 按**整理目標並規劃任務**（`e2e:slowbrief=2`）直接於背景啟動規格整理、不彈出等待視窗（對話底部需求釐清列顯示整理中進度與**停止整理**）。前往首頁時頂端 `GlobalBriefStrip` 即時追蹤（點**檢視**跳回 `#/c/<id>` 不彈窗）並於完成後翻轉為**檢視並儲存**（於 320px、390px、768px、1280px 驗證無橫向捲動且窄螢幕按鈕 ≥ 44px）。通知收件匣亦列出以專案名稱為標題並連向 `#/c/<id>/brief` 的未讀通知；點擊直接跳回已開啟且載入完成草稿的 `ProjectBriefDialog`（不重複整理），關閉後清乾淨網址並於重新載入後保留草稿，確認儲存後清除伺服器暫存，從 `noDraftNotice` 點**重新整理**會關閉視窗於背景重跑並支援**捨棄草稿**。 |
 | [背景規格整理支援從需求釐清列直接停止取消，且背景失敗時發送通知並可直達錯誤恢復畫面](specs/project-discovery.spec.ts) | Claude Code | 以 `e2e:slowbrief=15` 執行時不彈窗，直接在需求釐清列按**停止整理**即中止執行並清空伺服器狀態；以 `e2e:brieffail e2e:slowbrief=2` 背景執行並離開到專案看板後，頂端 `GlobalBriefStrip` 顯示失敗提示，點**檢視**直接跳轉 `#/c/<id>/brief` 呈現錯誤訊息、**重新整理**與**改由我自己填寫**。 |
+| [重新編輯問題並重送會自動清除失敗、完成與進行中的規格整理並關閉已開啟的整理視窗](specs/project-discovery.spec.ts) | Claude Code | 編輯使用者問題並重新傳送後，立即清除失敗的規格整理列（需求釐清列回到中性狀態，於 320px、390px、768px、1280px 驗證零橫向溢位並清空伺服器暫存）、自動關閉另一個分頁於 `#/c/<id>/brief` 開啟的 `ProjectBriefDialog` 並清理網址，且立即中止並清除進行中的 `e2e:slowbrief=15` 背景整理。 |
 | [新專案目標的輸入工具](specs/project-goal.spec.ts) | — | 用模擬麥克風輸入目標，加入檔案、資料夾與已連線的 App，確認目標長度、新專案與專案設定頁的**查看目標寫法範例**外部連結皆附底線與右側外連圖示、離開頁面再回來時表單內容還在、重試及儲存結果。 |
 | [專案首頁長目標超過 5 行自動收合並可點擊展開（多尺寸與雙語）](specs/project-goal.spec.ts) | — | 短目標（≤ 5 行）不收合、不顯示按鈕；長目標（> 5 行）預設收合為約 5 行並顯示 **Show full goal**／**顯示完整目標**，點擊後展開完整內容並切換為 **Show less**／**收合目標**，再點一次收合；於英文與繁體中文的 1280px、768px、390px、320px 皆零橫向溢位。 |
 | [觸控螢幕上的專案首頁長目標展開／收合](specs/project-goal.spec.ts) | — | 在 Pixel 7 繁體中文觸控模式下，**顯示完整目標** 與 **收合目標** 皆達 ≥ 44px 觸控高度，輕觸即可順暢展開與收合且零橫向溢位。 |
@@ -1319,6 +1320,7 @@ Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。�
 | 主畫面網頁 App 自動延續登入工作階段，不要求重新輸入新代碼 | — | 以空的 `localStorage` 開啟 Pixel 7 手機環境（模擬 iOS／macOS 加入主畫面後只繼承 cookie 而無 `localStorage`），由 `GET /api/auth` 回傳 `restore: true`，驗證前端自動呼叫 `POST /api/auth/restore`、寫入 `relay:key` 並直接進入主畫面而不顯示輸入代碼登入頁。 |
 | 跨桌機、平板與手機寬度設定「進階：連接我的本機瀏覽器」（Chrome 自動連線與本機迴路 CDP） | — | 在 `#/settings/tools` → **瀏覽器** → **進階：連接我的本機瀏覽器**，驗證預設關閉、安全提醒與 Safari／Firefox 限制說明、切換開啟、在 Chrome 144+（`auto`）與其他 Chromium 瀏覽器（`cdp`）間切換、內嵌拒絕非本機迴路 CDP 位址、儲存本機迴路位址並於重整後持久保存，且在 1280px、768px、390px 與 320px、英／中與淺／深色下皆滿足觸控高度 ≥ 44px 與零橫向溢位。 |
 | 對話內主動提議本機瀏覽器與未連線 App 卡片，並跨桌機、平板與手機寬度驗證啟用與略過 | — | 透過真實 `relay_capabilities` 與 `relay_request_tool` gateway 呼叫，在對話中建立就緒的 `local_browser` 卡片（含安全提醒、啟用、前往設定、不用了）與待設定的 `app:notion` 卡片（含前往設定連接、不用了）；驗證 1280px、768px、390px、320px 在英／中與淺／深色下的零橫向溢位及粗指標裝置所有按鈕與連結高度 ≥ 44px，最後驗證點選「啟用」持久開啟 `localChrome`、點選「不用了」正常略過。 |
+| 跨桌機、平板與手機寬度顯示桌面版更新退回控制列 | — | 在 `#/settings/version` 驗證 `.version-rollback` 退回列（本機／線上與資料庫結構升級說明）、送出 `POST /api/update/rollback`、顯示確認提示與退回進行中狀態，並在 1280px、768px、390px 與 320px、英／中與淺／深色下確認觸控按鈕高度 ≥ 44px 與零橫向溢位。 |
 
 ## 各 CLI 一覽
 

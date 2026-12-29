@@ -14707,6 +14707,24 @@ a.share-row-title:focus-visible .inline-link-icon {
   margin-top: 8px;
 }
 
+.version-rollback {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
+}
+
+@media (pointer: coarse) {
+  .version-update .small-button,
+  .version-rollback .small-button {
+    min-height: 44px;
+    padding: 8px 14px;
+  }
+}
+
 .version-ok {
   color: var(--ok);
 }
