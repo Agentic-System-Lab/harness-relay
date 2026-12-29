@@ -11,7 +11,7 @@ export const muse: CliFacts = {
   provider: 'muse',
   bin: 'muse',
   name: 'Muse',
-  label: 'Muse Code',
+  label: 'Meta Muse Code',
   implemented: true,
   version: 'v1.4.999',
   sandbox: 'own',

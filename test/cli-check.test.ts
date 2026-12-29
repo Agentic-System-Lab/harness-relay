@@ -342,7 +342,7 @@ describe('layer 1: the newest versions', () => {
     ];
     const t = versionTable(rows).split('\n');
     expect(t[0]).toMatch(/^CLI\s+checked\s+newest\s+here\s+status$/);
-    expect(t[1]).toMatch(/^Claude Code\s+2\.1\.332\s+2\.1\.337\s+2\.1\.337\s+behind$/);
+    expect(t[1]).toMatch(/^Anthropic Claude Code\s+2\.1\.332\s+2\.1\.337\s+2\.1\.337\s+behind$/);
     expect(t[2]).toMatch(/^Cline\s+3\.0\.74\s+3\.0\.74\s+-\s+current$/);
     expect(t[3]).toContain('unknown (HTTP 500)');
   });
@@ -394,7 +394,7 @@ describe("layer 1: the CLI versions workflow's issues", () => {
       kind: 'update',
       provider: 'claude',
       number: 7,
-      title: 'Check Claude Code 2.1.340 (checked with 2.1.335)',
+      title: 'Check Anthropic Claude Code 2.1.340 (checked with 2.1.335)',
       body: expect.stringContaining('checked with 2.1.335'),
     });
   });
@@ -2045,7 +2045,7 @@ describe("the workflow's checks (scripts/cli-check/ci.ts)", () => {
 
   it('posts a report in a fence nothing in it can end, so that its @names notify nobody, with its marker', () => {
     const c = reportComment(report());
-    expect(c.startsWith('### Codex 0.170.0, checked on Linux (x64)')).toBe(true);
+    expect(c.startsWith('### OpenAI Codex 0.170.0, checked on Linux (x64)')).toBe(true);
     expect(c).toContain('against 0.167.0, which it ran there too');
     expect(c).toContain('found nothing new');
     expect(c).toContain('````text\n== 2. Codex');
@@ -2153,12 +2153,12 @@ describe("the workflow's checks (scripts/cli-check/ci.ts)", () => {
       gh,
     );
     expect(lines).toEqual([
-      'Codex 0.170.0: reported in #9',
-      'Grok 1.0.80: closed #8',
-      'Claude Code 2.1.337: already reported in #7',
+      'OpenAI Codex 0.170.0: reported in #9',
+      'xAI Grok 1.0.80: closed #8',
+      'Anthropic Claude Code 2.1.337: already reported in #7',
       'Pi 1.5.2: opened #142',
-      'Muse Code 1.4.29: no issue opened',
-      'Muse Code 1.4.30: opened #143',
+      'Meta Muse Code 1.4.29: no issue opened',
+      'Meta Muse Code 1.4.30: opened #143',
     ]);
     expect(calls.map((c) => c.args.slice(0, 3).join(' '))).toEqual([
       'issue list --label',
@@ -2206,11 +2206,11 @@ describe("the workflow's checks (scripts/cli-check/ci.ts)", () => {
       gh,
     );
     expect(lines).toEqual([
-      'Claude Code 2.1.347: opened #201',
-      'Claude Code 2.1.347: already reported in #201',
-      'Claude Code 2.1.348: reported in #201',
-      'Grok 1.0.80: closed #8',
-      'Grok 1.0.81: opened #202',
+      'Anthropic Claude Code 2.1.347: opened #201',
+      'Anthropic Claude Code 2.1.347: already reported in #201',
+      'Anthropic Claude Code 2.1.348: reported in #201',
+      'xAI Grok 1.0.80: closed #8',
+      'xAI Grok 1.0.81: opened #202',
     ]);
     expect(calls.map((c) => c.args.slice(0, 3).join(' '))).toEqual([
       'issue list --label',
@@ -2266,7 +2266,7 @@ describe("the workflow's checks (scripts/cli-check/ci.ts)", () => {
     expect(commentIsWorthy('Checked. Layers 2 and 3 found nothing new.', 'claude')).toBe(true);
     expect(commentIsWorthy('Checked. Layers 2 and 3 found nothing new.', 'grok')).toBe(false);
     const { lines, seen } = await postReports([], gh, [{ cli: 'pi', version: '1.5.2' }]);
-    expect(lines).toEqual(['Muse Code 1.4.29: closed #135']);
+    expect(lines).toEqual(['Meta Muse Code 1.4.29: closed #135']);
     expect(calls.map((c) => c.slice(0, 3).join(' '))).toEqual(['issue list --label', 'issue close 135']);
     expect(calls[1]).toEqual(['issue', 'close', '135', '--comment', cleanClose]);
     expect(seen).toEqual([
@@ -2298,7 +2298,7 @@ describe("the workflow's checks (scripts/cli-check/ci.ts)", () => {
       text: '== 2. Muse Code\n  same shape\n== 3. Muse Code\n  7 of 7 scenarios passed\n',
     });
     const { lines, seen } = await postReports([lagged], gh, [{ cli: 'muse', version: '1.4.31' }]);
-    expect(lines).toEqual(['Muse Code 1.4.29: left #137, which tells of 1.4.31']);
+    expect(lines).toEqual(['Meta Muse Code 1.4.29: left #137, which tells of 1.4.31']);
     expect(calls.map((c) => c[1])).toEqual(['list']);
     expect(seen).toEqual([{ cli: 'muse', version: '1.4.31' }]);
     // The same numbers with another build replace the one remembered.
@@ -2714,8 +2714,8 @@ describe("the workflow's checks (scripts/cli-check/ci.ts)", () => {
     });
     expect(crossCalls.filter((c) => c[1] === 'close')).toEqual([]);
     expect(crossRes.lines).toEqual([
-      'Muse Code 1.5.0 (macOS): kept #77 open (another OS report is worthy)',
-      'Muse Code 1.5.0: reported in #77',
+      'Meta Muse Code 1.5.0 (macOS): kept #77 open (another OS report is worthy)',
+      'Meta Muse Code 1.5.0: reported in #77',
     ]);
     // macOS-only report without Linux does NOT settle `seen`
     const macOnly = await postReports([macClean], async (args) => (args[1] === 'list' ? '[]' : ''));

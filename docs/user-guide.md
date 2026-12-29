@@ -6,7 +6,7 @@ This guide walks through installing Harness Relay, signing in to the agents (or 
 
 ## 1. Install and start
 
-You need Node.js 24.11 or newer (Node 24 LTS) and at least one of the agent CLIs installed: `claude`, `codex`, `grok`, `agy` (Antigravity), `copilot` (GitHub Copilot), `muse` (Muse Code), or one of the five open-source agents (`opencode`, `goose`, `cline`, `openhands`, `pi`). [Installing the agent CLIs](#installing-the-agent-clis) below says where to get each one and which versions Harness Relay was checked with. Allow file changes and parallel mode also need [Git](https://git-scm.com/downloads), which Harness Relay uses for snapshots and worktrees.
+You need Node.js 24.11 or newer (Node 24 LTS) and at least one of the agent CLIs installed: `claude` (Anthropic Claude Code), `codex` (OpenAI Codex), `grok` (xAI Grok), `agy` (Google Antigravity), `copilot` (GitHub Copilot), `muse` (Meta Muse Code), or one of the five open-source agents (`opencode`, `goose`, `cline`, `openhands`, `pi`). [Installing the agent CLIs](#installing-the-agent-clis) below says where to get each one and which versions Harness Relay was checked with. Allow file changes and parallel mode also need [Git](https://git-scm.com/downloads), which Harness Relay uses for snapshots and worktrees.
 
 ```bash
 npm install
@@ -32,12 +32,12 @@ You don't need them all: Harness Relay works with any of them. Install the ones 
 
 The six you sign in to:
 
-- [Claude Code](https://docs.claude.com/en/docs/claude-code) (`claude`; checked with 2.1.358; needs 2.1.83 or later)
-- [Codex CLI](https://github.com/openai/codex) (`codex`; checked with 0.180.0; needs 0.133.0 or later)
-- [Grok CLI](https://github.com/xai-org/grok-build) (`grok`; checked with 1.0.77; needs 1.0.0 or later)
-- [Antigravity CLI](https://antigravity.google/download) (`agy`; checked with 1.6.4 on macOS and Linux, and 1.5.6 on Windows too; needs 1.5.0 or later), signed in with your Google account or a Gemini API key, and run on Google's own Gemini models only (see [Signing in](#signing-in))
-- [GitHub Copilot CLI](https://github.com/features/copilot/cli) (`copilot`, npm `@github/copilot`; checked with 1.0.129 on macOS and Linux, and 1.0.109 on Windows too; needs 1.0.103 or later), signed in with your GitHub account or a GitHub token. Below full access on Linux its sandbox needs bubblewrap, slirp4netns and unprivileged user and network namespaces (see [OS sandboxes by platform → Linux](sandboxing.md#linux)).
-- [Muse Code](https://dev.meta.ai/products/muse-code/) (`muse`; checked with 1.5.1 on macOS and Linux, and 1.4.18 on Windows too; needs 1.4.18 or later), signed in with your Meta account or a Meta API key
+- [Anthropic Claude Code](https://docs.claude.com/en/docs/claude-code) (`claude`; checked with 2.1.358; needs 2.1.83 or later)
+- [OpenAI Codex](https://github.com/openai/codex) (`codex`; checked with 0.180.0; needs 0.133.0 or later)
+- [xAI Grok](https://github.com/xai-org/grok-build) (`grok`; checked with 1.0.77; needs 1.0.0 or later)
+- [Google Antigravity](https://antigravity.google/download) (`agy`; checked with 1.6.4 on macOS and Linux, and 1.5.6 on Windows too; needs 1.5.0 or later), signed in with your Google account or a Gemini API key, and run on Google's own Gemini models only (see [Signing in](#signing-in))
+- [GitHub Copilot](https://github.com/features/copilot/cli) (`copilot`, npm `@github/copilot`; checked with 1.0.129 on macOS and Linux, and 1.0.109 on Windows too; needs 1.0.103 or later), signed in with your GitHub account or a GitHub token. Below full access on Linux its sandbox needs bubblewrap, slirp4netns and unprivileged user and network namespaces (see [OS sandboxes by platform → Linux](sandboxing.md#linux)).
+- [Meta Muse Code](https://dev.meta.ai/products/muse-code/) (`muse`; checked with 1.5.1 on macOS and Linux, and 1.4.18 on Windows too; needs 1.4.18 or later), signed in with your Meta account or a Meta API key
 
 Muse Code installs with `curl -fsSL https://dev.meta.ai/install.sh | bash` on macOS and Linux, or `irm https://dev.meta.ai/install.ps1 | iex` in Windows PowerShell; its installer puts a launcher on your `PATH` through your shell's profile, and the launcher keeps Muse up to date by itself (on Windows it is `muse.cmd`, from which Harness Relay starts the version it names). On Windows, Muse Code 1.4.18 runs no command below full access in Harness Relay, also after Muse's own sandbox setup (`muse sandbox windows setup`): the mode Harness Relay drives it in uses no sandbox there, so its commands fail instead of running unsandboxed; its file tools work, and full access runs commands.
 
@@ -215,13 +215,13 @@ Pick a method and click **Sign in**. Harness Relay runs that CLI's own login com
 
 | Agent | Method | What to do |
 | --- | --- | --- |
-| Claude Code | Claude subscription / Anthropic Console | Open the link, authorise, then paste the code the page shows into the box and click **Submit**. |
-| Codex | ChatGPT device code | Open the link, sign in to ChatGPT and enter the one-time code shown (click it to copy). |
-| Codex | ChatGPT browser sign-in | A browser opens on this machine; finish signing in there. |
-| Grok | xAI device code / xAI browser sign-in | Open the link and confirm the code. |
-| Antigravity | Google account | Open the link in a browser on any device (none opens on this computer) and sign in to Google, then paste the code the page shows (or the page's whole address) into the box and click **Submit**. |
-| Copilot | GitHub account (device code) | Open the GitHub link (`https://github.com/login/device`) in a browser on any device, enter the code shown (click it to copy) and authorize it. |
-| Muse Code | Meta account | Open the link in a browser on any device (none opens on this computer), sign in to your Meta account and check that the page shows the code shown under the link. |
+| Anthropic Claude Code | Claude subscription / Anthropic Console | Open the link, authorise, then paste the code the page shows into the box and click **Submit**. |
+| OpenAI Codex | ChatGPT device code | Open the link, sign in to ChatGPT and enter the one-time code shown (click it to copy). |
+| OpenAI Codex | ChatGPT browser sign-in | A browser opens on this machine; finish signing in there. |
+| xAI Grok | xAI device code / xAI browser sign-in | Open the link and confirm the code. |
+| Google Antigravity | Google account | Open the link in a browser on any device (none opens on this computer) and sign in to Google, then paste the code the page shows (or the page's whole address) into the box and click **Submit**. |
+| GitHub Copilot | GitHub account (device code) | Open the GitHub link (`https://github.com/login/device`) in a browser on any device, enter the code shown (click it to copy) and authorize it. |
+| Meta Muse Code | Meta account | Open the link in a browser on any device (none opens on this computer), sign in to your Meta account and check that the page shows the code shown under the link. |
 
 The panel turns green with **Signed in ✓** when the CLI finishes. Expand **CLI output** to see the raw output if something goes wrong.
 

@@ -6,8 +6,10 @@ import { withoutStepsTail } from './steps';
 import { withoutTaskBlocks } from './task';
 import { withoutProgressTail } from './tracking';
 import {
+  PROVIDER_SHORT_NAME,
   TTS_MAX_CHARS,
   TTS_OPENAI_VOICES,
+  isBuiltinProvider,
   providerLabel,
   type ChatMessage,
   type Lang,
@@ -1305,19 +1307,24 @@ export type SpeakableMessage = Pick<
 
 /**
  * Builds a concise spoken introduction naming which provider/member plays the role and the role's name
- * before reading the reply body (e.g. "這是由 Claude Code 扮演的角色，諧音冷梗手。").
+ * before reading the reply body (e.g. "這是由 Anthropic Claude Code 扮演的角色，諧音冷梗手。").
  */
 export function formatSpeakerIntro(opts: { speakerName: string; provider?: string; lang: Lang }): string {
   const cleanName = opts.speakerName.trim().replace(/^@+/, '');
-  const providerName = opts.provider?.trim() ? providerLabel(opts.provider.trim() as Provider) : '';
+  const rawProvider = opts.provider?.trim();
+  const providerName = rawProvider ? providerLabel(rawProvider as Provider) : '';
   if (!cleanName && !providerName) return '';
-  const same = Boolean(cleanName && providerName && cleanName.toLowerCase() === providerName.toLowerCase());
+  const shortName = rawProvider && isBuiltinProvider(rawProvider) ? PROVIDER_SHORT_NAME[rawProvider] : '';
+  const lower = cleanName.toLowerCase();
+  const same = Boolean(
+    cleanName && providerName && (lower === providerName.toLowerCase() || (shortName && lower === shortName.toLowerCase())),
+  );
   if (opts.lang === 'zh-TW') {
     if (providerName && cleanName && !same) return `這是由 ${providerName} 扮演的角色，${cleanName}。`;
-    return `這是 ${cleanName || providerName}。`;
+    return `這是 ${providerName || cleanName}。`;
   }
   if (providerName && cleanName && !same) return `This is ${cleanName}, played by ${providerName}.`;
-  return `This is ${cleanName || providerName}.`;
+  return `This is ${providerName || cleanName}.`;
 }
 
 /**

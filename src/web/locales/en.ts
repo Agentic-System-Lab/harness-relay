@@ -4406,7 +4406,7 @@ export const en: Messages = {
     },
     page: {
       tagline:
-        'A local task assistant in which the real Claude Code, Codex, Grok, Antigravity, Copilot and Muse Code CLIs and open-source coding agents work together',
+        'A local task assistant in which the real Anthropic Claude Code, OpenAI Codex, xAI Grok, Google Antigravity, GitHub Copilot and Meta Muse Code CLIs and open-source coding agents work together',
       note: (date) => `Shared ${date}`,
       sharedOn: (date) => `Shared on ${date}`,
       copy: 'This is a shared copy',
@@ -7088,7 +7088,8 @@ export const en: Messages = {
       keyUnreadable:
         'Could not be read from the credential store (it may be locked, or the key it was encrypted with is gone); enter it again to replace it.',
       endpoints: 'Custom endpoints',
-      endpointAccess: 'Works with the five open-source members above, plus Claude Code, Codex, Grok and GitHub Copilot.',
+      endpointAccess:
+        'Works with the five open-source members above, plus Anthropic Claude Code, OpenAI Codex, xAI Grok and GitHub Copilot.',
       endpointsHint: 'Add an OpenAI-compatible server and choose which models appear in your members’ model menus.',
       loadModels: 'Load models',
       confirmUnverifiedModels: 'Save these model IDs without verification?',
@@ -7118,12 +7119,12 @@ export const en: Messages = {
       deleted: 'Deleted',
       deletedEndpoints: 'Deleted endpoints',
       deletedEndpointsHint:
-        "Claude Code, Codex, Grok and GitHub Copilot members still on a model of one of these (its id/…) fail their turn instead of reaching the CLI's own service. If a model of a CLI's own starts with the same name (a qwen/… of your Codex config, say), forget the endpoint to use that model again.",
+        "Anthropic Claude Code, OpenAI Codex, xAI Grok and GitHub Copilot members still on a model of one of these (its id/…) fail their turn instead of reaching the CLI's own service. If a model of a CLI's own starts with the same name (a qwen/… of your Codex config, say), forget the endpoint to use that model again.",
       forgetDeleted: 'Forget',
       forgotten: (id) => `Forgot "${id}"`,
       limitsTitle: 'Context windows and output limits',
       limitsHint:
-        "How many tokens each model can hold at once (its context window, the answer's included), and the most one answer may have. Save reads the context window from the server where it reports one (vLLM and llama.cpp do); a number you type wins. OpenCode, Goose, Pi, OpenHands, Claude Code, Codex, Grok and GitHub Copilot apply it, and the RLM sub-model's questions stay within it; Cline cannot compact over ACP and does not use it.",
+        "How many tokens each model can hold at once (its context window, the answer's included), and the most one answer may have. Save reads the context window from the server where it reports one (vLLM and llama.cpp do); a number you type wins. OpenCode, Goose, Pi, OpenHands, Anthropic Claude Code, OpenAI Codex, xAI Grok and GitHub Copilot apply it, and the RLM sub-model's questions stay within it; Cline cannot compact over ACP and does not use it.",
       contextWindow: 'Context window (tokens)',
       outputLimit: 'Output limit (tokens)',
       fromServer: (n) => `${n} (from the server)`,
@@ -7146,7 +7147,7 @@ export const en: Messages = {
       ollama: {
         title: 'Ollama (local)',
         access:
-          'Install Ollama in one click and connect local models for open-source members, Claude Code, Codex, Grok and GitHub Copilot.',
+          'Install Ollama in one click and connect local models for open-source members, Anthropic Claude Code, OpenAI Codex, xAI Grok and GitHub Copilot.',
         hint: 'Connect multiple local models one by one. Harness Relay checks available memory before connecting and warms up each model before adding it; only one model preparation runs at a time.',
         notInstalled: 'Ollama is not installed',
         managedRunning: (version) => `Ollama${version ? ` v${version}` : ''} (managed by Harness Relay) · Running`,
@@ -7200,23 +7201,23 @@ export const en: Messages = {
     },
     ownEndpoint: {
       claude:
-        'Claude Code can also run on your own endpoint (Model connections): give a member one of its models, such as homelab/gemma4:e4b, or pick one under Default model and reasoning effort below to make it the default for members without a model of their own. The server must also serve the Anthropic Messages API (/v1/messages); Claude Code then needs no sign-in, and yours is not sent there.',
+        'Anthropic Claude Code can also run on your own endpoint (Model connections): give a member one of its models, such as homelab/gemma4:e4b, or pick one under Default model and reasoning effort below to make it the default for members without a model of their own. The server must also serve the Anthropic Messages API (/v1/messages); Anthropic Claude Code then needs no sign-in, and yours is not sent there.',
       codex:
-        'Codex can also run on your own endpoint (Model connections): give a member one of its models, such as homelab/gemma4:e4b, or pick one under Default model and reasoning effort below to make it the default for members without a model of their own. The server must also serve the Responses API (/v1/responses); Codex then needs no sign-in, and yours is not sent there. It sends only an effort every endpoint takes (none, low, medium, high), medium in place of another.',
-      grok: "Grok can also run on your own endpoint (Model connections): give a member one of its models, such as homelab/gemma4:e4b, or pick one under Default model and reasoning effort below to make it the default for members without a model of their own. The server must serve Chat Completions (/v1/chat/completions). Grok still needs its sign-in (or an API key) to start, but does not send it there; Harness Relay adds the endpoints' models to Grok's config.toml, hidden from Grok's own model picker. These models run without an effort.",
+        'OpenAI Codex can also run on your own endpoint (Model connections): give a member one of its models, such as homelab/gemma4:e4b, or pick one under Default model and reasoning effort below to make it the default for members without a model of their own. The server must also serve the Responses API (/v1/responses); OpenAI Codex then needs no sign-in, and yours is not sent there. It sends only an effort every endpoint takes (none, low, medium, high), medium in place of another.',
+      grok: "xAI Grok can also run on your own endpoint (Model connections): give a member one of its models, such as homelab/gemma4:e4b, or pick one under Default model and reasoning effort below to make it the default for members without a model of their own. The server must serve Chat Completions (/v1/chat/completions). xAI Grok still needs its sign-in (or an API key) to start, but does not send it there; Harness Relay adds the endpoints' models to Grok's config.toml, hidden from Grok's own model picker. These models run without an effort.",
       copilot:
-        "Copilot can also run on your own endpoint (Model connections): give a member one of its models, such as homelab/gemma4:e4b, or pick one under Default model and reasoning effort below to make it the default for members without a model of their own. The server must serve Chat Completions (/v1/chat/completions); Harness Relay points Copilot at it with Copilot's own BYOK variables (COPILOT_PROVIDER_*), so Copilot then needs no GitHub sign-in, and yours is not sent there. It sends only an effort every endpoint takes (low, medium, high).",
+        "GitHub Copilot can also run on your own endpoint (Model connections): give a member one of its models, such as homelab/gemma4:e4b, or pick one under Default model and reasoning effort below to make it the default for members without a model of their own. The server must serve Chat Completions (/v1/chat/completions); Harness Relay points GitHub Copilot at it with Copilot's own BYOK variables (COPILOT_PROVIDER_*), so GitHub Copilot then needs no GitHub sign-in, and yours is not sent there. It sends only an effort every endpoint takes (low, medium, high).",
     },
     apiKeyHelp: {
       claude:
-        'Once saved, Harness Relay passes ANTHROPIC_API_KEY when it starts Claude Code (API billing, which takes precedence over a subscription sign-in).',
-      codex: 'Runs codex login --with-api-key; Codex keeps the key itself (replacing the current ChatGPT sign-in).',
-      grok: 'Once saved, Harness Relay passes XAI_API_KEY when it starts Grok.',
+        'Once saved, Harness Relay passes ANTHROPIC_API_KEY when it starts Anthropic Claude Code (API billing, which takes precedence over a subscription sign-in).',
+      codex: 'Runs codex login --with-api-key; OpenAI Codex keeps the key itself (replacing the current ChatGPT sign-in).',
+      grok: 'Once saved, Harness Relay passes XAI_API_KEY when it starts xAI Grok.',
       antigravity:
-        'Once saved, Harness Relay passes GEMINI_API_KEY when it starts Antigravity, and adds modelProvider: "gemini" to that run\'s own settings, so it runs on the Gemini API (billed by usage) instead of your Google sign-in; your own settings file is not changed.',
+        'Once saved, Harness Relay passes GEMINI_API_KEY when it starts Google Antigravity, and adds modelProvider: "gemini" to that run\'s own settings, so it runs on the Gemini API (billed by usage) instead of your Google sign-in; your own settings file is not changed.',
       copilot:
-        'Once saved, Harness Relay passes COPILOT_GITHUB_TOKEN when it starts Copilot (ahead of the GitHub sign-in it keeps). Use a fine-grained personal access token with the "Copilot Requests" permission; Copilot does not take classic tokens (ghp_).',
-      muse: 'Once saved, Harness Relay passes META_API_KEY when it starts Muse Code, which then runs on that key (Meta API billing) instead of your Meta account sign-in.',
+        'Once saved, Harness Relay passes COPILOT_GITHUB_TOKEN when it starts GitHub Copilot (ahead of the GitHub sign-in it keeps). Use a fine-grained personal access token with the "Copilot Requests" permission; GitHub Copilot does not take classic tokens (ghp_).',
+      muse: 'Once saved, Harness Relay passes META_API_KEY when it starts Meta Muse Code, which then runs on that key (Meta API billing) instead of your Meta account sign-in.',
     },
     cliInstall: {
       install: (p) => `Install ${p}`,
@@ -7800,7 +7801,7 @@ export const en: Messages = {
     steps: [
       {
         title: 'Meet Harness Relay',
-        body: 'Claude Code, Codex, Copilot and other AI members team up in one chat to get your task done, all on your own computer.',
+        body: 'Anthropic Claude Code, OpenAI Codex, GitHub Copilot and other AI members team up in one chat to get your task done, all on your own computer.',
       },
       {
         title: 'Get a member ready',

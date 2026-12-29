@@ -13782,3 +13782,21 @@ def Laws.ts_setup_requires_allowed_host(inst, run, pers):
 
 def Laws.ts_setup_ready_when_both_steps_complete():
   {==}
+
+def Laws.cloud_provider_label_has_company_prefix():
+  {==}
+
+def Laws.open_provider_label_no_company_prefix():
+  {==}
+
+def Laws.custom_acp_label_no_company_prefix():
+  {==}
+
+def Laws.short_handle_never_has_company_prefix(kind):
+  match kind:
+    case Feat.ProviderCloud{}:
+      {==}
+    case Feat.ProviderOpen{}:
+      {==}
+    case Feat.ProviderCustomAcp{}:
+      {==}

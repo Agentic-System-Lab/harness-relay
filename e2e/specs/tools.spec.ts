@@ -90,6 +90,8 @@ test("with an empty tool library, or one with nothing for its CLI, each member's
   page,
   relay,
 }) => {
+  // Explicitly turn off the default-enabled Browser app so the library is actually empty.
+  await relay.api('/api/tools', { method: 'PUT', body: { relayTools: { browser: [] } } });
   // A CLI with a sign-in and an open agent: the card names each one's own case, not "no tools".
   await openTeamChat(page, relay, [
     { name: 'Claude', provider: 'claude' },
@@ -114,7 +116,7 @@ test("with an empty tool library, or one with nothing for its CLI, each member's
     await expect(tools).toContainText(emptyLibraryText(en, provider));
     await expect(tools.getByRole('link', { name: 'Go to Settings → Tools → Tool library' })).toBeVisible();
   }
-  await expect(memberCard(page, 0).locator('.agent-tools')).toContainText('Claude Code also loads its own setup');
+  await expect(memberCard(page, 0).locator('.agent-tools')).toContainText('Anthropic Claude Code also loads its own setup');
   await expect(memberCard(page, 1).locator('.agent-tools')).toContainText("Goose runs with a config folder of Harness Relay's own");
 
   // A memory note for another CLI only: the library is not empty, but it has nothing for theirs.
@@ -134,6 +136,11 @@ test("with an empty tool library, or one with nothing for its CLI, each member's
 
 eachHalf((half) =>
   test.describe('the tool library', () => {
+    test.beforeEach(async ({ relay }) => {
+      // Disable default-enabled Browser so assertions observe only the MCP servers configured in each test.
+      await relay.api('/api/tools', { method: 'PUT', body: { relayTools: { browser: [] } } });
+    });
+
     test(
       half.title('an MCP server added on the page reaches every CLI, with its secret masked and kept off the command line'),
       async ({ page, relay }) => {
@@ -650,8 +657,8 @@ test('the browser to start is set in Settings: a path with no file there is refu
     await route.continue();
   });
   try {
-    await access.getByRole('button', { name: 'Codex' }).click();
-    await expect(access.getByRole('button', { name: 'Claude Code' })).toBeDisabled();
+    await access.getByRole('button', { name: 'OpenAI Codex' }).click();
+    await expect(access.getByRole('button', { name: 'Anthropic Claude Code' })).toBeDisabled();
   } finally {
     resume();
   }
@@ -675,7 +682,7 @@ test('the browser to start is set in Settings: a path with no file there is refu
   await page.reload();
   await browser.locator('.app-options > summary').click();
   await scope.click();
-  await expect(access.getByRole('button', { name: 'Codex' })).toHaveAttribute('aria-pressed', 'false');
+  await expect(access.getByRole('button', { name: 'OpenAI Codex' })).toHaveAttribute('aria-pressed', 'false');
   await expect(access.getByRole('button', { pressed: true })).toHaveCount(initialCount - 1);
   await expect(page.getByRole('textbox', { name: 'Browser to start' })).toHaveValue(process.execPath);
   await page.getByRole('textbox', { name: 'Browser to start' }).fill('');

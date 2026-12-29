@@ -157,7 +157,7 @@ describe('long-term memory in Settings', () => {
   });
 
   it('says who wrote a note, and which note replaced one', () => {
-    expect(authorText(en, note({ id: 'x', author: { kind: 'agent', name: 'Alice', provider: 'codex' } }))).toBe('@Alice (Codex)');
+    expect(authorText(en, note({ id: 'x', author: { kind: 'agent', name: 'Alice', provider: 'codex' } }))).toBe('@Alice (OpenAI Codex)');
     expect(authorText(en, note({ id: 'x', author: { kind: 'lead', provider: 'claude' } }))).toBe('the lead member');
     expect(authorText(en, note({ id: 'x' }))).toBe('you');
     expect(replacedBy(notes, 'm_3')).toBe('m_2');

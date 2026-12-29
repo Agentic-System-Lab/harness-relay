@@ -89,8 +89,8 @@ describe('lead review', () => {
     expect(call.permission).toBe('read-only');
     const recent = recentOf(call.prompt);
     expect(recent).toContain('<message from="user">\nhello team\n</message>');
-    expect(recent).toContain('<reply n="1" from="@Alice (Claude Code)">\nAlice done');
-    expect(recent).toContain('<reply n="2" from="@Bob (Claude Code)">\nBob done');
+    expect(recent).toContain('<reply n="1" from="@Alice (Anthropic Claude Code)">\nAlice done');
+    expect(recent).toContain('<reply n="2" from="@Bob (Anthropic Claude Code)">\nBob done');
     // What each turn changed.
     expect(recent).toMatch(/Files this turn changed: .*Bob\.txt \(A\)/);
 
@@ -181,9 +181,9 @@ describe('lead review', () => {
     expect(reviewerCalls()).toHaveLength(1);
     const recent = recentOf(reviewerCalls()[0]!.prompt);
     expect(recent).toContain('which one?');
-    expect(recent).toContain('<reply n="1" from="@Alice (Claude Code)" asked_the_user="yes">\nAlice asks: A or B?');
+    expect(recent).toContain('<reply n="1" from="@Alice (Anthropic Claude Code)" asked_the_user="yes">\nAlice asks: A or B?');
     expect(recent).toContain('ANSWER: A');
-    expect(recent).toContain('<reply n="3" from="@Bob (Claude Code)">');
+    expect(recent).toContain('<reply n="3" from="@Bob (Anthropic Claude Code)">');
   });
 
   it('reads only what was said since its last review, with the conversation before it as context', async () => {
@@ -909,7 +909,7 @@ describe('schedules during a review, and Retry and Edit after a stopped one', ()
       expect(last.review!.replyIds).toContain(replyOf(conv, 'Bob', 1).id);
       const recent = recentOf(reviewerCalls()[2]!.prompt);
       for (const q of userTexts(conv)) expect(recent).toContain(`<message from="user">\n${q}\n</message>`);
-      expect(recent).toContain('<reply n="4" from="@Bob (Claude Code)">');
+      expect(recent).toContain('<reply n="4" from="@Bob (Anthropic Claude Code)">');
     }
   });
 

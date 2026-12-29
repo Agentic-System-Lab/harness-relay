@@ -1,7 +1,29 @@
 import { describe, expect, it } from 'vitest';
-import type { AccountStatus, ProviderModels, ProviderStatus } from '../src/shared/types';
+import {
+  CLOUD_PROVIDERS,
+  OPEN_PROVIDERS,
+  PROVIDER_COMPANY,
+  PROVIDER_LABEL,
+  PROVIDER_SHORT_NAME,
+  isCloudProvider,
+  providerHasCompanyPrefix,
+  providerLabel,
+  providerShortName,
+  type AccountStatus,
+  type ProviderModels,
+  type ProviderStatus,
+} from '../src/shared/types';
 import { en } from '../src/web/locales/en';
-import { accountName, accountOf, accountState, inheritModelLabel, readyAccount, switchProvider, timeoutSignal } from '../src/web/util';
+import {
+  accountName,
+  accountOf,
+  accountState,
+  inheritModelLabel,
+  newAgent,
+  readyAccount,
+  switchProvider,
+  timeoutSignal,
+} from '../src/web/util';
 
 describe('switching an agent to another CLI', () => {
   it('restores the model and effort picked for a CLI when switching back to it', () => {
@@ -127,5 +149,58 @@ describe('a timeout signal', () => {
     clear();
     await new Promise((r) => setTimeout(r, 40));
     expect(signal.aborted).toBe(false);
+  });
+});
+
+describe('cloud AI member company names and short handles', () => {
+  it('prepends backing company names to all 6 cloud AI members while leaving open-source and custom ACP names unchanged', () => {
+    expect(CLOUD_PROVIDERS).toEqual(['claude', 'codex', 'grok', 'antigravity', 'copilot', 'muse']);
+    expect(PROVIDER_LABEL).toMatchObject({
+      claude: 'Anthropic Claude Code',
+      codex: 'OpenAI Codex',
+      grok: 'xAI Grok',
+      antigravity: 'Google Antigravity',
+      copilot: 'GitHub Copilot',
+      muse: 'Meta Muse Code',
+      opencode: 'OpenCode',
+      goose: 'Goose',
+      cline: 'Cline',
+      openhands: 'OpenHands',
+      pi: 'Pi',
+    });
+    for (const p of CLOUD_PROVIDERS) {
+      expect(isCloudProvider(p)).toBe(true);
+      expect(providerHasCompanyPrefix(p)).toBe(true);
+      expect(providerLabel(p).startsWith(`${PROVIDER_COMPANY[p]} `)).toBe(true);
+    }
+    for (const p of OPEN_PROVIDERS) {
+      expect(isCloudProvider(p)).toBe(false);
+      expect(providerHasCompanyPrefix(p)).toBe(false);
+    }
+    expect(isCloudProvider('acp:qwen-code')).toBe(false);
+    expect(providerHasCompanyPrefix('acp:qwen-code')).toBe(false);
+    expect(providerLabel('acp:qwen-code', [{ id: 'qwen-code', name: 'Qwen Code' }])).toBe('Qwen Code');
+  });
+
+  it('preserves concise short @mention handles in providerShortName() and newAgent()', () => {
+    expect(PROVIDER_SHORT_NAME).toEqual({
+      claude: 'Claude',
+      codex: 'Codex',
+      grok: 'Grok',
+      antigravity: 'Antigravity',
+      copilot: 'Copilot',
+      muse: 'Muse',
+      opencode: 'OpenCode',
+      goose: 'Goose',
+      cline: 'Cline',
+      openhands: 'OpenHands',
+      pi: 'Pi',
+    });
+    for (const p of CLOUD_PROVIDERS) {
+      expect(providerShortName(p)).toBe(PROVIDER_SHORT_NAME[p]);
+      expect(newAgent(p, []).name).toBe(PROVIDER_SHORT_NAME[p]);
+      expect(newAgent(p, [PROVIDER_SHORT_NAME[p]]).name).toBe(`${PROVIDER_SHORT_NAME[p]}2`);
+    }
+    expect(providerShortName('acp:qwen-code', [{ id: 'qwen-code', name: 'Qwen Code' }])).toBe('Qwen');
   });
 });

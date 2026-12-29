@@ -366,27 +366,27 @@
             </thead>
             <tbody>
               <tr>
-                <th scope="row">Claude Code</th>
+                <th scope="row">Anthropic Claude Code</th>
                 <td>用 Claude 訂閱帳號或 Anthropic Console：打開連結並授權，再把頁面顯示的授權碼貼到輸入框，按<b>送出</b>。</td>
               </tr>
               <tr>
-                <th scope="row"><span class="keep">Codex</span></th>
+                <th scope="row"><span class="keep">OpenAI Codex</span></th>
                 <td>用 ChatGPT 的裝置碼：打開連結、登入 ChatGPT，輸入畫面上的一次性代碼（點一下即可複製）。也可以在瀏覽器登入，瀏覽器會在這台電腦打開。</td>
               </tr>
               <tr>
-                <th scope="row"><span class="keep">Grok</span></th>
+                <th scope="row"><span class="keep">xAI Grok</span></th>
                 <td>用 xAI 的裝置碼或在瀏覽器登入：打開連結並確認代碼。</td>
               </tr>
               <tr>
-                <th scope="row">Antigravity</th>
+                <th scope="row">Google Antigravity</th>
                 <td>用你的 Google 帳號：在任何一台裝置打開連結並登入 Google，再把頁面顯示的授權碼貼到輸入框，按<b>送出</b>。</td>
               </tr>
               <tr>
-                <th scope="row"><span class="keep">Copilot</span></th>
+                <th scope="row"><span class="keep">GitHub Copilot</span></th>
                 <td>用你的 GitHub 帳號：在任何一台裝置打開 <code>github.com/login/device</code>，輸入畫面上的代碼（點一下即可複製）並授權。</td>
               </tr>
               <tr>
-                <th scope="row">Muse Code</th>
+                <th scope="row">Meta Muse Code</th>
                 <td>用你的 Meta 帳號：在任何一台裝置打開連結，登入你的 Meta 帳號，並確認頁面上的代碼和畫面上的一樣。</td>
               </tr>
             </tbody>
@@ -548,17 +548,17 @@
           <summary>進階</summary>
           <section id="api-keys" aria-labelledby="api-keys-title">
             <h2 id="api-keys-title">或使用 API key</h2>
-            <p>不登入的話，六位成員都可以在帳號框的 <b>API key</b> 填一把金鑰。Claude Code、Codex、Grok、Antigravity 與 Muse Code 的金鑰由成員的供應商依用量計費，而不是算在訂閱方案裡：</p>
+            <p>不登入的話，六位成員都可以在帳號框的 <b>API key</b> 填一把金鑰。Anthropic Claude Code、OpenAI Codex、xAI Grok、Google Antigravity 與 Meta Muse Code 的金鑰由成員的供應商依用量計費，而不是算在訂閱方案裡：</p>
             <ul>
-              <li><b>Claude Code</b>：Anthropic API key。它優先於你的 Claude 訂閱。</li>
-              <li><b>Codex</b>：OpenAI API key。Codex 會保存它，並取代你的 ChatGPT 登入。</li>
-              <li><b>Grok</b>：xAI API key。</li>
-              <li><b>Antigravity</b>：Gemini API key。之後 Antigravity 改用 Gemini API 執行，而不是你的 Google 登入。</li>
-              <li><b>Copilot</b>：具有「Copilot Requests」權限的 fine-grained GitHub token（classic token 不能用）。它用的是那個 GitHub 帳號的方案。</li>
-              <li><b>Muse Code</b>：Meta API key。</li>
+              <li><b>Anthropic Claude Code</b>：Anthropic API key。它優先於你的 Claude 訂閱。</li>
+              <li><b>OpenAI Codex</b>：OpenAI API key。OpenAI Codex 會保存它，並取代你的 ChatGPT 登入。</li>
+              <li><b>xAI Grok</b>：xAI API key。</li>
+              <li><b>Google Antigravity</b>：Gemini API key。之後 Google Antigravity 改用 Gemini API 執行，而不是你的 Google 登入。</li>
+              <li><b>GitHub Copilot</b>：具有「Copilot Requests」權限的 fine-grained GitHub token（classic token 不能用）。它用的是那個 GitHub 帳號的方案。</li>
+              <li><b>Meta Muse Code</b>：Meta API key。</li>
             </ul>
             <p>Harness Relay 把其他金鑰存在系統的金鑰儲存區（macOS 鑰匙圈、Windows 認證管理員，或 Linux 的 keyring），畫面上只會顯示遮蔽過的內容。伺服器在 WSL2 中執行時（Windows App 預設如此），那裡沒有金鑰儲存區，金鑰會加密存在它的資料庫裡。</p>
-            <p>你在啟動 Harness Relay 的 shell 裡 export 的金鑰，只會傳給它自己的成員：Claude Code 拿不到你的 <code>OPENAI_API_KEY</code>，<code>HF_TOKEN</code> 則哪位成員都拿不到。成員需要時（例如專案的測試要呼叫 OpenAI），到<b>設定 → 成員</b>在該成員卡片裡的<b>環境變數</b>把它傳給那位成員（該成員底下的所有帳號共用這份名單），那裡也會列出它拿不到的金鑰。支援單輪／session 上限的成員（例如 Claude Code 的<b>每一輪的費用上限（美元）</b>）也可以直接在各自帳號區塊裡設定預設上限：團隊設定裡留空時自動套用、填值時以團隊設定為準；若同時設有對話、專案或自動任務的美元<b>軟預算上限</b>，Claude Code 每輪還會再取與剩餘軟預算的較小值。</p>
+            <p>你在啟動 Harness Relay 的 shell 裡 export 的金鑰，只會傳給它自己的成員：Anthropic Claude Code 拿不到你的 <code>OPENAI_API_KEY</code>，<code>HF_TOKEN</code> 則哪位成員都拿不到。成員需要時（例如專案的測試要呼叫 OpenAI），到<b>設定 → 成員</b>在該成員卡片裡的<b>環境變數</b>把它傳給那位成員（該成員底下的所有帳號共用這份名單），那裡也會列出它拿不到的金鑰。支援單輪／session 上限的成員（例如 Anthropic Claude Code 的<b>每一輪的費用上限（美元）</b>）也可以直接在各自帳號區塊裡設定預設上限：團隊設定裡留空時自動套用、填值時以團隊設定為準；若同時設有對話、專案或自動任務的美元<b>軟預算上限</b>，Anthropic Claude Code 每輪還會再取與剩餘軟預算的較小值。</p>
             <p>Harness Relay 會替所有官方支援的 coding agent、自訂 ACP 成員，以及它啟動的第三方工具與瀏覽器<b>預設停用遙測</b>（套用各 CLI 支援的停用旗標、單次執行設定檔與 <code>DO_NOT_TRACK=1</code>、<code>OTEL_SDK_DISABLED=true</code> 等常見環境變數）。若想保留各工具原本的遙測預設值，可在啟動 Harness Relay 時設定 <code>RELAY_TELEMETRY=on</code>。</p>
           </section>
 
@@ -570,10 +570,10 @@
                 展開<b>開源成員的 API Key</b>，即可為上述五位成員設定金鑰。<b>OpenAI</b>、<b>Anthropic</b>、<b>xAI</b> 各一把。貼上後按<b>儲存</b>。這裡不能用你的 Claude 訂閱或 Grok 登入：Anthropic 不允許在其他應用程式中使用它的訂閱。
               </li>
               <li>
-                <b>Ollama（本機）</b>讓你按一下<b>一鍵安裝 Ollama</b> 就將通過檢查碼驗證的官方 Ollama 裝進 Harness Relay 專用資料夾，隨時可按<b>移除 Ollama</b> 刪除（不會移除系統原有的 Ollama），或沿用已啟動的本機 Ollama。展開後會顯示目前可用的模型記憶體，並可逐一快速連線多個模型給五位開源成員以及 Claude Code、Codex、Grok 與 GitHub Copilot 使用。每個模型連線前都會先檢查記憶體並完成預熱確認，通過後才以 <code>ollama/…</code> 加入成員選單；一次僅能準備一個模型，也可個別中斷連線。
+                <b>Ollama（本機）</b>讓你按一下<b>一鍵安裝 Ollama</b> 就將通過檢查碼驗證的官方 Ollama 裝進 Harness Relay 專用資料夾，隨時可按<b>移除 Ollama</b> 刪除（不會移除系統原有的 Ollama），或沿用已啟動的本機 Ollama。展開後會顯示目前可用的模型記憶體，並可逐一快速連線多個模型給五位開源成員以及 Anthropic Claude Code、OpenAI Codex、xAI Grok 與 GitHub Copilot 使用。每個模型連線前都會先檢查記憶體並完成預熱確認，通過後才以 <code>ollama/…</code> 加入成員選單；一次僅能準備一個模型，也可個別中斷連線。
               </li>
               <li>
-                <b>自訂端點</b>即使收合也會列出支援的成員。上述五位開源成員，加上 Claude Code、Codex、Grok 與 GitHub Copilot，都能使用自己的伺服器。展開後即可連接 vLLM、Ollama、LM Studio、llama.cpp 等 OpenAI 相容伺服器。
+                <b>自訂端點</b>即使收合也會列出支援的成員。上述五位開源成員，加上 Anthropic Claude Code、OpenAI Codex、xAI Grok 與 GitHub Copilot，都能使用自己的伺服器。展開後即可連接 vLLM、Ollama、LM Studio、llama.cpp 等 OpenAI 相容伺服器。
                 按<b>新增端點</b>，填寫名稱、簡短的 ID（例如 <code>homelab</code>）、端點網址（本機的 Ollama 是 <code>http://localhost:11434/v1</code>）與金鑰（選填）。
                 按<b>載入模型</b>，勾選要在成員選單中顯示的模型 ID，也可以展開<b>手動輸入模型 ID</b> 來新增 ID。先前已儲存的 ID 會保持勾選。
                 只改既有端點名稱可在本機儲存。新增端點或變更網址、金鑰、模型時，按<b>儲存</b>會重新讀取清單，驗證勾選或手動輸入的每個 ID。如果清單沒有該 ID，或伺服器不支援列出模型，則會查詢個別模型資料。只有清單與所有指定模型的個別資料都未提供時，Relay 才會詢問是否儲存未驗證的 ID。取消會留在編輯畫面。連線或授權失敗、回傳的 ID 不符，或有提供模型資料卻找不到該 ID，都會阻止儲存並保留表單內容。檢查時不會執行模型。
@@ -605,13 +605,13 @@
             </p>
             <h3 id="agents-on-your-server">其他成員也能用你自己的模型</h3>
             <p>
-              Claude Code、Codex、Grok 與 Copilot 也能在你的自訂端點上執行：它們的模型選單會在自己的模型後面列出端點的模型。給成員選其中一個，那位成員就在你的伺服器上工作，而不是用它供應商的服務。你的伺服器要提供那位成員用的 API；vLLM、Ollama、LM Studio 與 llama.cpp 都提供。這時 Claude Code、Codex 與 Copilot 不需要登入；Grok 仍需要它自己的登入。Antigravity 與 Muse Code
+              Anthropic Claude Code、OpenAI Codex、xAI Grok 與 GitHub Copilot 也能在你的自訂端點上執行：它們的模型選單會在自己的模型後面列出端點的模型。給成員選其中一個，那位成員就在你的伺服器上工作，而不是用它供應商的服務。你的伺服器要提供那位成員用的 API；vLLM、Ollama、LM Studio 與 llama.cpp 都提供。這時 Anthropic Claude Code、OpenAI Codex 與 GitHub Copilot 不需要登入；xAI Grok 仍需要它自己的登入。Google Antigravity 與 Meta Muse Code
               只能用它們自己的服務。
             </p>
             <h3 id="context-windows">你自己模型的上下文長度</h3>
             <p>
               在<b>上下文長度與輸出上限</b>底下，你在端點勾選的每個模型都有一次能容納的 token 數，以及一次回答最多的 token 數。
-              <b>儲存</b>時會從伺服器讀取上下文長度（vLLM 與 llama.cpp 會回報）；你填的數字優先。OpenCode、Goose、Pi、OpenHands、Claude Code、Codex、Grok 與
+              <b>儲存</b>時會從伺服器讀取上下文長度（vLLM 與 llama.cpp 會回報）；你填的數字優先。OpenCode、Goose、Pi、OpenHands、Anthropic Claude Code、OpenAI Codex、xAI Grok 與
               GitHub Copilot 會依它在上下文填滿之前就壓縮對話並守住上限；Cline 在 ACP 下無法壓縮對話，不會套用這項設定，替它選端點模型時選單會顯示提示。
             </p>
             <figure class="doc-figure">

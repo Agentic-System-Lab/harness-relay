@@ -586,7 +586,7 @@ const zhTW = {
   guardRefused: '這是團隊檢查的受保護路徑，已在寫入前拒絕',
   antigravityRefused: '超出這個對話的權限，已拒絕',
   antigravityProtected: '這是受保護的路徑（瀏覽器資料、Harness Relay 的資料庫等），低於完整權限時不能讀寫，已拒絕',
-  antigravityEndsTurn: '（Antigravity 在拒絕後會結束這一輪）',
+  antigravityEndsTurn: '（Google Antigravity 在拒絕後會結束這一輪）',
   antigravityProjectSetup:
     '這個專案有 Antigravity 會自己啟動或執行的設定（.agents 等資料夾裡的 MCP 伺服器、hook 或 plugin）：agy 一開啟 session 就會在沙箱外執行它們，不經詢問，唯讀模式下也一樣。另一位成員或這個 repository 的作者都可能放進這些檔案。允許後這一輪才會開始；檔案內容改變後會再問一次。',
   antigravityProjectSetupRefused: (files: string) =>
@@ -612,7 +612,7 @@ const zhTW = {
     'Antigravity 把 Google 登入存在系統的 keyring 裡，Harness Relay 無法確定另一個帳號的登入不會取代預設帳號的，所以額外的 Antigravity 帳號只能用 Gemini API key。預設帳號才用 Google 登入。',
   copilotRefused: '超出這個對話的權限，已拒絕',
   copilotProtected: '這是受保護的路徑（瀏覽器資料、Harness Relay 的資料庫等），低於完整權限時不能讀寫，已拒絕',
-  copilotEndsTurn: '（Copilot 在拒絕後會結束這一輪）',
+  copilotEndsTurn: '（GitHub Copilot 在拒絕後會結束這一輪）',
   copilotProjectHooks:
     '這個專案有 Copilot 會自己執行的 hook（.github/hooks 裡的檔案，或專案 .github/copilot、.claude 設定裡的 hook）：Copilot 一開啟 session 和每次使用工具前都會執行它們，不經詢問，唯讀模式下也一樣（低於完整權限時在 Copilot 的沙箱裡），就算帳號設定裡略過了 hook 也一樣。另一位成員或這個 repository 的作者都可能放進這些 hook。允許後這一輪才會開始；檔案改變後會再問一次。',
   copilotProjectHooksRefused: (files: string) =>
@@ -2764,7 +2764,7 @@ const en: ServerMessages = {
   antigravityRefused: "Refused: not covered by this conversation's permission",
   antigravityProtected:
     "Refused: a protected path (browser data, Harness Relay's database…), which members below full access may not read or write",
-  antigravityEndsTurn: ' (Antigravity ends its turn after a refusal)',
+  antigravityEndsTurn: ' (Google Antigravity ends its turn after a refusal)',
   antigravityProjectSetup:
     'This project has setup Antigravity starts or runs by itself (MCP servers, hooks or plugins in a folder such as .agents): agy runs them outside any sandbox as soon as its session opens, without asking, in read-only mode too. Another member, or whoever made the repository, may have put them there. The turn starts once you allow it; it asks again when the files change.',
   antigravityProjectSetupRefused: (files) =>
@@ -2791,7 +2791,7 @@ const en: ServerMessages = {
   copilotRefused: "Refused: not covered by this conversation's permission",
   copilotProtected:
     "Refused: a protected path (browser data, Harness Relay's database…), which members below full access may not read or write",
-  copilotEndsTurn: ' (Copilot ends its turn after a refusal)',
+  copilotEndsTurn: ' (GitHub Copilot ends its turn after a refusal)',
   copilotProjectHooks:
     "This project has hooks Copilot runs by itself (files in .github/hooks, or hooks in its .github/copilot or .claude settings): Copilot runs them when its session opens and before each tool call, without asking, in read-only mode too (below full access inside its sandbox), even when hooks are left out in the account's settings. Another member, or whoever made the repository, may have put them there. The turn starts once you allow them; if the files change, you are asked again.",
   copilotProjectHooksRefused: (files) =>

@@ -383,6 +383,14 @@ import {
   STOP_HELD,
   ENDPOINT_CONTEXT_IGNORED,
   endpointContextIgnored,
+  CLOUD_PROVIDERS,
+  PROVIDER_COMPANY,
+  PROVIDER_LABEL,
+  PROVIDER_SHORT_NAME,
+  isCloudProvider,
+  providerHasCompanyPrefix,
+  providerLabel,
+  providerShortName,
   OPEN_ENDPOINT_EFFORTS,
   OPEN_PROVIDERS,
   ENDPOINT_CLI,
@@ -391,6 +399,7 @@ import {
   inheritedEffort,
   isEffortAllowed,
   type AppPreviewRequest,
+  type Provider,
   type ProviderModels,
 } from '../src/shared/types';
 import { providerRefusedAtPermission, plannerContext, memberAvailable, fitAgents } from '../src/server/planner';
@@ -14006,6 +14015,43 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
             expect(outcomeTag[ts], `${d.ts} -> ${z.ts} same=${sameSection} proj=${involvesProject}`).toBe(bend.$);
           }
         }
+      }
+    }
+  });
+
+  it('cross-checks cloud AI member company-prefix display names and short @mention handles against bend/features.bend', async () => {
+    const features = await load('features');
+    const companies = Object.values(PROVIDER_COMPANY);
+    const allProviders: Provider[] = [...PROVIDERS, 'acp:qwen-code', 'acp:minimax'];
+    const customList = [
+      { id: 'qwen-code', name: 'Qwen Code' },
+      { id: 'minimax', name: 'MiniMax Agent' },
+    ];
+    expect(CLOUD_PROVIDERS).toHaveLength(6);
+    expect(CLOUD_PROVIDERS.length + OPEN_PROVIDERS.length).toBe(PROVIDERS.length);
+
+    for (const p of allProviders) {
+      const kind = isCloudProvider(p) ? { $: 'ProviderCloud' } : isOpenProvider(p) ? { $: 'ProviderOpen' } : { $: 'ProviderCustomAcp' };
+      const bendHasPrefix = Boolean(features.provider_has_company_prefix!(kind));
+      const tsHasPrefix = providerHasCompanyPrefix(p);
+      expect(tsHasPrefix, `providerHasCompanyPrefix(${p})`).toBe(bendHasPrefix);
+
+      const label = providerLabel(p, customList);
+      if (isCloudProvider(p)) {
+        expect(label.startsWith(`${PROVIDER_COMPANY[p]} `), `${p} label=${label}`).toBe(true);
+      } else {
+        for (const c of companies) {
+          expect(label.startsWith(`${c} `), `non-cloud ${p} label=${label}`).toBe(false);
+        }
+      }
+
+      const handle = providerShortName(p, customList);
+      const handleHasCompanyPrefix = companies.some((c) => handle === c || handle.startsWith(`${c} `));
+      const bendHandleHasPrefix = Boolean(features.short_handle_has_company_prefix!(kind));
+      expect(handleHasCompanyPrefix, `short handle for ${p}: ${handle}`).toBe(bendHandleHasPrefix);
+      if (isCloudProvider(p)) {
+        expect(handle).toBe(PROVIDER_SHORT_NAME[p]);
+        expect(PROVIDER_LABEL[p]).toContain(handle);
       }
     }
   });

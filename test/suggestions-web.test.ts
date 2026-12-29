@@ -80,8 +80,13 @@ describe('a card', () => {
       { kind: 'outside', cli: 'claude', project: '/home/me/app', at: 1 },
       { kind: 'outside', cli: 'codex', at: 1 },
     ];
-    expect(sourceLabels(en, sources, { c1: 'New title' })).toEqual(['"New title"', '"Deleted chat"', 'Claude Code (app)', 'Codex']);
-    expect(sourceLabels(zhTW, sources.slice(2, 3))).toEqual(['Claude Code（app）']);
+    expect(sourceLabels(en, sources, { c1: 'New title' })).toEqual([
+      '"New title"',
+      '"Deleted chat"',
+      'Anthropic Claude Code (app)',
+      'OpenAI Codex',
+    ]);
+    expect(sourceLabels(zhTW, sources.slice(2, 3))).toEqual(['Anthropic Claude Code（app）']);
   });
 
   it('says when it was explored without asking', () => {

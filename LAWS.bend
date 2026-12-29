@@ -10405,3 +10405,22 @@ law ts_setup_requires_allowed_host:
 
 law ts_setup_ready_when_both_steps_complete:
   {Sec.tailscale_setup_ready(True{}, True{}, True{}, True{}) == True{} : Bool}
+
+# --- Cloud AI Member Company-Prefix Naming ---------------------------------
+
+# Every cloud AI member display label carries its backing company prefix.
+law cloud_provider_label_has_company_prefix:
+  {Feat.provider_has_company_prefix(Feat.ProviderCloud{}) == True{} : Bool}
+
+# Open-source members never carry a cloud company prefix.
+law open_provider_label_no_company_prefix:
+  {Feat.provider_has_company_prefix(Feat.ProviderOpen{}) == False{} : Bool}
+
+# Custom ACP harnesses never carry a cloud company prefix.
+law custom_acp_label_no_company_prefix:
+  {Feat.provider_has_company_prefix(Feat.ProviderCustomAcp{}) == False{} : Bool}
+
+# Default chat @mention short handles never carry a cloud company prefix.
+law short_handle_never_has_company_prefix:
+  for kind: Feat.ProviderKind
+  {Feat.short_handle_has_company_prefix(kind) == False{} : Bool}

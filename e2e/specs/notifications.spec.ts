@@ -148,7 +148,7 @@ test.describe('notifications and sound', () => {
     await finishedReply(page, 'Claude');
     await expect
       .poll(() => bodies(page), { timeout: 15_000 })
-      .toContain('Claude finished replying\nHello from Claude (Claude Code). You said: “Tell me when you are done”.');
+      .toContain('Claude finished replying\nHello from Claude (Anthropic Claude Code). You said: “Tell me when you are done”.');
     const { notes, tones } = await recorded(page);
     expect(notes.map((n) => [n.title, n.tag, n.silent])).toEqual([
       ['Tell me when you are done', `relay-${id}`, true],
@@ -290,7 +290,7 @@ test.describe('the notification inbox', () => {
     // The newest first: the reply, then the team to confirm, each with its chat's title.
     await expect(items.nth(0)).toContainText('Tell me when you are done');
     await expect(items.nth(0)).toContainText('Claude finished replying');
-    await expect(items.nth(0)).toContainText('Hello from Claude (Claude Code). You said: “Tell me when you are done”.');
+    await expect(items.nth(0)).toContainText('Hello from Claude (Anthropic Claude Code). You said: “Tell me when you are done”.');
     await expect(items.nth(1)).toContainText("The lead member's team is ready for you to confirm");
 
     await items.nth(0).click();

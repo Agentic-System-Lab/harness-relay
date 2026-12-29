@@ -75,7 +75,7 @@ test.describe('files and changes', () => {
     await expect(reply).toContainText('I wrote notes/plan.md.');
 
     // The file is in the working directory, which became a git repository for the snapshots.
-    expect(readFileSync(join(relay.workDir, 'notes', 'plan.md'), 'utf8')).toBe('Written by Claude (Claude Code).\n');
+    expect(readFileSync(join(relay.workDir, 'notes', 'plan.md'), 'utf8')).toBe('Written by Claude (Anthropic Claude Code).\n');
     expect(existsSync(join(relay.workDir, '.git'))).toBe(true);
 
     const changes = reply.locator('.changes-card');
@@ -89,12 +89,12 @@ test.describe('files and changes', () => {
     await expect(file).toHaveAttribute('aria-expanded', 'false');
     await expect(file).toContainText('A');
     await expect(file).toContainText('+1');
-    await expect(diff).not.toContainText('Written by Claude (Claude Code).');
+    await expect(diff).not.toContainText('Written by Claude (Anthropic Claude Code).');
     // One file: nothing to open all at once.
     await expect(diff.getByRole('button', { name: 'Expand all' })).toHaveCount(0);
     await file.click();
     await expect(file).toHaveAttribute('aria-expanded', 'true');
-    await expect(diff.locator('.d-add')).toHaveText(['+Written by Claude (Claude Code).']);
+    await expect(diff.locator('.d-add')).toHaveText(['+Written by Claude (Anthropic Claude Code).']);
     await file.click();
     await expect(diff.locator('.diff-view')).toHaveCount(0);
     await diff.getByRole('button', { name: 'Close' }).click();
@@ -166,8 +166,8 @@ test.describe('files and changes', () => {
     await confirmTeam(page);
     const reply = await finishedReply(page, 'Claude');
     const card = reply.getByRole('region', { name: 'summary.md' });
-    await expect(card.locator('.result-card-preview')).toHaveText('Written by Claude (Claude Code).');
-    await expect(card.locator('.result-card-head')).toContainText('MD · 33 B');
+    await expect(card.locator('.result-card-preview')).toHaveText('Written by Claude (Anthropic Claude Code).');
+    await expect(card.locator('.result-card-head')).toContainText('MD · 43 B');
     // A line longer than the card stays inside it, cut with an ellipsis, on a desktop and on a phone.
     const line = card.locator('.result-card-preview p').first();
     await line.evaluate((p) => (p.textContent = 'A very long first line of a document '.repeat(12)));
@@ -195,7 +195,7 @@ test.describe('files and changes', () => {
     // Open: the Files panel, on the file.
     await card.getByRole('button', { name: 'Open' }).click();
     const browser = page.getByRole('dialog', { name: 'Files' });
-    await expect(browser).toContainText('Written by Claude (Claude Code).');
+    await expect(browser).toContainText('Written by Claude (Anthropic Claude Code).');
     await expect(browser).toContainText('summary.md');
     await page.keyboard.press('Escape');
     await expect(browser).toHaveCount(0);
@@ -205,7 +205,7 @@ test.describe('files and changes', () => {
     const second = replies(page, 'Claude').last();
     await expect(second.locator('.changes-card')).toContainText('src/fix.ts', { timeout: TURN_MS });
     await expect(second.locator('.result-card')).toHaveCount(0);
-    expect(readFileSync(join(relay.workDir, 'notes', 'summary.md'), 'utf8')).toBe('Written by Claude (Claude Code).\n');
+    expect(readFileSync(join(relay.workDir, 'notes', 'summary.md'), 'utf8')).toBe('Written by Claude (Anthropic Claude Code).\n');
   });
 
   test("a PDF is drawn page by page in Files, and a reply's PDF shows its first lines on its result card", async ({ page, relay }) => {
@@ -375,7 +375,7 @@ test.describe('files and changes', () => {
     acceptNextDialog(page);
     await codex.getByRole('button', { name: 'Apply to folder' }).click();
     await expect.poll(() => existsSync(join(relay.workDir, 'result.txt'))).toBe(true);
-    expect(readFileSync(join(relay.workDir, 'result.txt'), 'utf8')).toBe('Written by Codex (Codex).\n');
+    expect(readFileSync(join(relay.workDir, 'result.txt'), 'utf8')).toBe('Written by Codex (OpenAI Codex).\n');
   });
 
   test('a second chat writing in the same folder meanwhile works in a worktree of its own, and Apply brings its changes in', async ({
@@ -404,7 +404,7 @@ test.describe('files and changes', () => {
     const second = browser.locator('.file-row').filter({ has: page.locator('.file-name', { hasText: /^second\.txt$/ }) });
     await expect(second.locator('.file-sub')).toHaveText('Changed by Codex just now');
     await second.locator('.file-item').click();
-    await expect(browser.locator('.code-text')).toContainText('Written by Codex (Codex).');
+    await expect(browser.locator('.code-text')).toContainText('Written by Codex (OpenAI Codex).');
     await expect(browser.locator('.file-locked')).toContainText("This file can't be changed right now. It's read-only for now.");
     await expect(browser.getByRole('button', { name: 'Edit', exact: true })).toHaveCount(0);
     await page.keyboard.press('Escape');
@@ -420,7 +420,7 @@ test.describe('files and changes', () => {
     acceptNextDialog(page);
     await card.getByRole('button', { name: 'Apply to folder' }).click();
     await expect.poll(() => existsSync(join(relay.workDir, 'second.txt'))).toBe(true);
-    expect(readFileSync(join(relay.workDir, 'second.txt'), 'utf8')).toBe('Written by Codex (Codex).\n');
+    expect(readFileSync(join(relay.workDir, 'second.txt'), 'utf8')).toBe('Written by Codex (OpenAI Codex).\n');
     await expect(page.locator('.msg-system').filter({ hasText: "Applied the team's changes" })).toBeVisible();
     await expect(card.getByRole('button', { name: 'Apply to folder' })).toHaveCount(0);
   });
@@ -1165,7 +1165,7 @@ test.describe('files and changes', () => {
       'work/src/lib/math.ts',
     ]);
     expect(all.entries.get('work/src/hello.ts')!.toString('utf8')).toBe(readFileSync(join(relay.workDir, 'src', 'hello.ts'), 'utf8'));
-    expect(all.entries.get('work/notes/plan.md')!.toString('utf8')).toBe('Written by Claude (Claude Code).\n');
+    expect(all.entries.get('work/notes/plan.md')!.toString('utf8')).toBe('Written by Claude (Anthropic Claude Code).\n');
 
     // A folder of the list, from its row.
     const src = await downloadZip(page, browser.getByRole('button', { name: 'Download "src" as a ZIP file' }));

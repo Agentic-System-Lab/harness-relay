@@ -54,7 +54,7 @@ test.describe('what the sandboxes need', () => {
     await expect(d).toBeVisible();
     await expect(d).toContainText('installing it now is strongly recommended');
     await expect(d).toContainText('Linux packages: bubblewrap, socat');
-    await expect(d).toContainText('for the sandboxes of Claude Code, the open-source members');
+    await expect(d).toContainText('for the sandboxes of Anthropic Claude Code, the open-source members');
     await expect(d).toContainText('your system asks for the administrator password in a window of its own');
     await expect(d).toContainText('You can install it any time in Settings → Advanced → Sandboxes.');
     await expect(d.getByRole('button', { name: 'Install (strongly recommended)' })).toBeVisible();

@@ -8,7 +8,7 @@ export const codex: CliFacts = {
   provider: 'codex',
   bin: 'codex',
   name: 'Codex',
-  label: 'Codex',
+  label: 'OpenAI Codex',
   implemented: true,
   version: 'v0.999.0',
   sandbox: 'own',

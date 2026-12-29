@@ -117,7 +117,7 @@ test.describe('what an agent does on its way to a reply', () => {
     await expect(inner.getByRole('list', { name: 'What general-purpose did' }).locator(names)).toHaveText(['Grep']);
     await expect(agent.locator(':scope > details > .subagent-result')).toHaveText('The project has a README and no TODOs.');
     // What the CLI reported about its own run: a note of Harness Relay's, not the agent's words.
-    await expect(reply.getByRole('note')).toContainText("Claude Code compacted the conversation's context");
+    await expect(reply.getByRole('note')).toContainText("Anthropic Claude Code compacted the conversation's context");
   });
 
   test('a reply in Markdown is rendered: heading, list, table and highlighted code', async ({ page, relay }) => {
@@ -126,7 +126,7 @@ test.describe('what an agent does on its way to a reply', () => {
     const reply = await finishedReply(page, 'Claude');
     await expect(reply.getByRole('heading', { name: 'Fake findings' })).toBeVisible();
     await expect(reply.getByRole('listitem').filter({ hasText: 'second point' })).toBeVisible();
-    await expect(reply.getByRole('table')).toContainText('Claude Code');
+    await expect(reply.getByRole('table')).toContainText('Anthropic Claude Code');
     await expect(reply.locator('pre code')).toContainText('const answer = 42;');
   });
 
