@@ -1,18 +1,94 @@
 import { existsSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { serveStatic } from '@hono/node-server/serve-static';
 import type { Hono } from 'hono';
 import { CONFIG } from './config';
 import { uiCspPolicy } from './ports';
 import { servingPort } from './relaySandbox';
 
+export type WebAppSource = 'env' | 'bundled' | 'cwd';
+
+/** Reads `RELAY_WEB_DIR` exact-first, then case-insensitively (for plain Windows env objects). */
+function readWebDirEnv(env: NodeJS.ProcessEnv): string | undefined {
+  if (env.RELAY_WEB_DIR !== undefined) return env.RELAY_WEB_DIR;
+  for (const [k, v] of Object.entries(env)) {
+    if (k.toLowerCase() === 'relay_web_dir' && v !== undefined) return v;
+  }
+  return undefined;
+}
+
+/** Where a desktop-bundled `server.mjs` keeps its built web app: `web/` right next to itself. */
+export function bundledWebAppDir(moduleUrl: string = import.meta.url): string | undefined {
+  try {
+    return join(dirname(fileURLToPath(moduleUrl)), 'web');
+  } catch {
+    return undefined;
+  }
+}
+
 /**
- * Where the built web app is: RELAY_WEB_DIR when it is set (the desktop app keeps the build next
- * to its copy of the server), else `dist/web` in the folder the server was started from.
+ * Pure precedence gate for locating the built web app (mirrored formally by
+ * `bend/install_lifecycle.bend`'s `web_app_dir_choice`):
+ * - An explicit `RELAY_WEB_DIR` whose `index.html` exists always wins.
+ * - Otherwise, a bundled desktop server whose sibling `web/index.html` exists ALWAYS recovers
+ *   from that sibling `web/` folder (preventing "Web UI is not built" if `RELAY_WEB_DIR` was
+ *   dropped, case-collided, or mangled across Windows/WSL2).
+ * - Otherwise (unbundled source/test runs), keeps the explicit `RELAY_WEB_DIR` if set, else `dist/web`.
  */
-export function webAppDir(env: NodeJS.ProcessEnv = process.env, cwd = process.cwd()): string {
-  const dir = env.RELAY_WEB_DIR?.trim();
-  return dir ? resolve(cwd, dir) : resolve(cwd, 'dist/web');
+export function webAppDirChoice(o: { hasEnv: boolean; envHasIndex: boolean; bundledHasIndex: boolean }): WebAppSource {
+  if (o.hasEnv && o.envHasIndex) return 'env';
+  if (o.bundledHasIndex) return 'bundled';
+  if (o.hasEnv) return 'env';
+  return 'cwd';
+}
+
+export interface ResolveWebAppDirOptions {
+  /** Override sibling bundled web directory (defaults to `<dirname(import.meta.url)>/web`). */
+  bundledDir?: string;
+  /** Existence predicate for `<dir>/index.html` (injectable for tests). */
+  hasIndex?: (dir: string) => boolean;
+}
+
+export interface ResolvedWebAppDir {
+  dir: string;
+  source: WebAppSource;
+  envDir?: string;
+  fellBackFromEnv: boolean;
+}
+
+/**
+ * Resolves where the built web app lives, with automatic recovery to a bundled desktop server's
+ * sibling `web/` directory when `RELAY_WEB_DIR` is missing or points to a folder without `index.html`.
+ */
+export function resolveWebAppDir(
+  env: NodeJS.ProcessEnv = process.env,
+  cwd = process.cwd(),
+  opts: ResolveWebAppDirOptions = {},
+): ResolvedWebAppDir {
+  const raw = readWebDirEnv(env)?.trim() ?? '';
+  const hasEnv = raw.length > 0;
+  const envDir = hasEnv ? resolve(cwd, raw) : undefined;
+  const bundledDir = opts.bundledDir !== undefined ? opts.bundledDir : bundledWebAppDir();
+  const hasIndex = opts.hasIndex ?? ((dir: string) => existsSync(join(dir, 'index.html')));
+  const envHasIndex = Boolean(envDir && hasIndex(envDir));
+  const bundledHasIndex = Boolean(bundledDir && hasIndex(bundledDir));
+  const source = webAppDirChoice({ hasEnv, envHasIndex, bundledHasIndex });
+  const dir = source === 'env' ? envDir! : source === 'bundled' ? bundledDir! : resolve(cwd, 'dist/web');
+  return {
+    dir,
+    source,
+    ...(envDir ? { envDir } : {}),
+    fellBackFromEnv: hasEnv && source === 'bundled',
+  };
+}
+
+/**
+ * Where the built web app is: `RELAY_WEB_DIR` when it is set and valid, else a bundled server's
+ * sibling `web/` directory when present, else `RELAY_WEB_DIR` (if set) or `dist/web` in `cwd`.
+ */
+export function webAppDir(env: NodeJS.ProcessEnv = process.env, cwd = process.cwd(), opts: ResolveWebAppDirOptions = {}): string {
+  return resolveWebAppDir(env, cwd, opts).dir;
 }
 
 /**

@@ -184,6 +184,42 @@ describe("the server's environment", () => {
     expect(env.RELAY_ALLOWED_HOSTS).toBe('other.example,my-mac.tail1.ts.net');
     expect(allowedHostsOf(env)).toEqual(['other.example', 'my-mac.tail1.ts.net']);
   });
+
+  it('deduplicates Windows case-variant keys so stale env entries can never shadow RELAY_WEB_DIR, PORT, HOST, or Electron stripping', () => {
+    const env = serverEnv({
+      ...o,
+      base: {
+        ...base,
+        relay_web_dir: 'C:\\stale\\web',
+        Relay_App_Browser_Dir: 'C:\\stale\\browser',
+        port: '9999',
+        host: '0.0.0.0',
+        relay_allowed_hosts: 'Extra.Example',
+        relay_secrets_key_file: 'C:\\stale\\secrets.key',
+        electron_run_as_node: '1',
+      },
+      allowedHosts: ['box.tail1.ts.net'],
+    });
+    expect(env.RELAY_WEB_DIR).toBe('/app/web');
+    expect(env.RELAY_APP_BROWSER_DIR).toBe('/support/browser');
+    expect(env.PORT).toBe('8787');
+    expect(env.HOST).toBe('127.0.0.1');
+    expect(env.RELAY_ALLOWED_HOSTS).toBe('extra.example,box.tail1.ts.net');
+    expect(Object.keys(env).filter((k) => k.toLowerCase() === 'relay_web_dir')).toEqual(['RELAY_WEB_DIR']);
+    expect(Object.keys(env).filter((k) => k.toLowerCase() === 'relay_app_browser_dir')).toEqual(['RELAY_APP_BROWSER_DIR']);
+    expect(Object.keys(env).filter((k) => k.toLowerCase() === 'port')).toEqual(['PORT']);
+    expect(Object.keys(env).filter((k) => k.toLowerCase() === 'host')).toEqual(['HOST']);
+    expect(Object.keys(env).filter((k) => k.toLowerCase() === 'relay_allowed_hosts')).toEqual(['RELAY_ALLOWED_HOSTS']);
+    expect(Object.keys(env).filter((k) => k.toLowerCase() === 'relay_secrets_key_file')).toEqual([]);
+    expect(Object.keys(env).filter((k) => k.toLowerCase().startsWith('electron_'))).toEqual([]);
+
+    // Whitespace-only case-variant RELAY_KEYRING_SERVICE is stripped even when RELAY_DATA_DIR is set.
+    const sharedEnv = serverEnv({
+      ...o,
+      base: { ...base, RELAY_DATA_DIR: '/shared/data', relay_keyring_service: '   ' },
+    });
+    expect(Object.keys(sharedEnv).filter((k) => k.toLowerCase() === 'relay_keyring_service')).toEqual([]);
+  });
 });
 
 describe("Windows' current environment, read again at a restart", () => {

@@ -432,18 +432,48 @@ export const UPGRADE_SCRIPT = [
   'echo upgraded',
 ].join('\n');
 
+export type WslServerCopyAction = 'reuse' | 'install' | 'fail-incomplete';
+
+/**
+ * Pure decision gate for `COPY_SCRIPT` (mirrored formally by `bend/wsl_setup.bend`'s
+ * `wsl_server_copy_action`):
+ * - Reuses an existing WSL2 copy ONLY when `.complete`, `server.mjs`, AND `web/index.html` all exist.
+ * - Otherwise heals from the Windows source when valid (`install`), or fails closed (`fail-incomplete`)
+ *   without marking an incomplete bundle `.complete`.
+ */
+export function wslServerCopyAction(o: {
+  hasComplete: boolean;
+  hasServerMjs: boolean;
+  hasWebIndex: boolean;
+  srcValid: boolean;
+}): WslServerCopyAction {
+  if (o.hasComplete && o.hasServerMjs && o.hasWebIndex) return 'reuse';
+  return o.srcValid ? 'install' : 'fail-incomplete';
+}
+
 /**
  * Run as the app's user, fixed text: puts the app's server (`RELAY_SERVER_SRC`, on a Windows drive)
  * into the distribution's file system as `RELAY_SERVER_DEST`, unless it is there whole already
- * (`.complete`), and removes the copies of other builds beside it. Prints the folder.
+ * (`.complete`, `server.mjs`, and `web/index.html`), and removes the copies of other builds beside it.
+ * Verifies both source and copied bundle contain `server.mjs` and `web/index.html` before marking
+ * `.complete`. Prints the folder.
  */
 export const COPY_SCRIPT = [
   'set -eu',
   'dest=$RELAY_SERVER_DEST',
-  'if [ ! -f "$dest/.complete" ]; then',
+  'if [ ! -f "$dest/.complete" ] || [ ! -f "$dest/server.mjs" ] || [ ! -f "$dest/web/index.html" ]; then',
+  '  if [ ! -f "$RELAY_SERVER_SRC/server.mjs" ] || [ ! -f "$RELAY_SERVER_SRC/web/index.html" ]; then',
+  '    echo "Incomplete server bundle at $RELAY_SERVER_SRC (missing server.mjs or web/index.html)" >&2',
+  '    exit 2',
+  '  fi',
   '  rm -rf "$dest.tmp"',
   '  mkdir -p "$dest.tmp"',
   '  cp -R "$RELAY_SERVER_SRC/." "$dest.tmp/"',
+  '  if [ ! -f "$dest.tmp/server.mjs" ] || [ ! -f "$dest.tmp/web/index.html" ]; then',
+  '    echo "Copied server bundle at $dest.tmp is missing server.mjs or web/index.html" >&2',
+  '    rm -rf "$dest.tmp"',
+  '    exit 2',
+  '  fi',
   '  touch "$dest.tmp/.complete"',
   '  rm -rf "$dest"',
   '  mv "$dest.tmp" "$dest"',
@@ -454,20 +484,30 @@ export const COPY_SCRIPT = [
   'printf "%s\\n" "$dest"',
 ].join('\n');
 
-/** A folder name for one build of the server: its version and what its server.mjs is now (a build of the day keeps its version). */
-export function serverKey(version: string, file: { size: number; mtimeMs: number }): string {
-  return createHash('sha256')
-    .update(`${version}\0${file.size}\0${Math.round(file.mtimeMs)}`)
-    .digest('hex')
-    .slice(0, 16);
+/**
+ * A folder name for one build of the server: its version, its `server.mjs`, and (when present) its
+ * built `web/index.html` (a build of the day keeps its version).
+ */
+export function serverKey(version: string, file: { size: number; mtimeMs: number }, webIndex?: { size: number; mtimeMs: number }): string {
+  const hash = createHash('sha256').update(`${version}\0${file.size}\0${Math.round(file.mtimeMs)}`);
+  if (webIndex) hash.update(`\0${webIndex.size}\0${Math.round(webIndex.mtimeMs)}`);
+  return hash.digest('hex').slice(0, 16);
 }
 
 /**
  * The environment wsl.exe runs with, `vars` going into the distribution as they are (WSLENV's `/u`,
  * one way: from Windows), and nothing else of Windows' variables: none goes there unless named.
+ * Strips case-insensitive collisions of `WSL_UTF8`, `WSLENV`, and every key in `vars` from `base`
+ * so a differently-cased Windows variable (e.g. `WslEnv`, `wslenv`, `relay_web_dir`) can never
+ * shadow our canonical uppercase entries in the Win32 environment block.
  */
 export function wslEnv(base: NodeJS.ProcessEnv, vars: Record<string, string>): NodeJS.ProcessEnv {
-  const env: NodeJS.ProcessEnv = { ...base, WSL_UTF8: '1' };
+  const managed = new Set<string>(['wsl_utf8', 'wslenv', ...Object.keys(vars).map((k) => k.toLowerCase())]);
+  const env: NodeJS.ProcessEnv = {};
+  for (const [k, v] of Object.entries(base)) {
+    if (v !== undefined && !managed.has(k.toLowerCase())) env[k] = v;
+  }
+  env.WSL_UTF8 = '1';
   for (const [k, v] of Object.entries(vars)) env[k] = v;
   env.WSLENV = Object.keys(vars)
     .map((k) => `${k}/u`)
@@ -504,14 +544,18 @@ export function wslServerLaunch(
 ): { file: string; args: string[]; env: NodeJS.ProcessEnv } {
   const distro = o.distro ?? WSL_DISTRO;
   const vars: Record<string, string> = {};
-  for (const [k, v] of Object.entries(serverEnv)) {
-    if (v === undefined || !(k.startsWith('RELAY_') || k === 'PORT' || k === 'HOST')) continue;
-    if (k === 'RELAY_KEYRING_SERVICE' || k === 'RELAY_SECRETS_KEY_FILE' || k === 'RELAY_PARENT' || k === 'RELAY_WINDOWS_PROTECTED')
-      continue;
+  const skipped = new Set(['RELAY_KEYRING_SERVICE', 'RELAY_SECRETS_KEY_FILE', 'RELAY_PARENT', 'RELAY_WINDOWS_PROTECTED']);
+  // Process lowercase/mixed-case keys first, then canonical uppercase keys so uppercase always wins on collision.
+  const entries = Object.entries(serverEnv).sort(([a], [b]) => Number(a === a.toUpperCase()) - Number(b === b.toUpperCase()));
+  for (const [k, v] of entries) {
+    const upper = k.toUpperCase();
+    if (v === undefined || !(upper.startsWith('RELAY_') || upper === 'PORT' || upper === 'HOST')) continue;
+    if (skipped.has(upper)) continue;
     if (windowsPath(v)) {
       const inWsl = wslPathOf(v, distro);
-      if (inWsl) vars[k] = inWsl;
-    } else vars[k] = v;
+      if (inWsl) vars[upper] = inWsl;
+      else delete vars[upper];
+    } else vars[upper] = v;
   }
   vars.RELAY_DATA_DIR = o.dataDir ?? WSL_DATA_DIR;
   vars.RELAY_WEB_DIR = posix.join(o.serverDir, 'web');

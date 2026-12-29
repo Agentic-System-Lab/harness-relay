@@ -551,3 +551,48 @@ def oal_persist_initialized(d: OpenAtLoginDecision) -> Bool:
     case OpenAtLoginDec{_, p}:
       p
 
+# --- 8. Built web app directory resolution (`src/server/web.ts`) ------------
+
+type WebAppSource is Data:
+  WebSourceEnv{}
+  WebSourceBundled{}
+  WebSourceCwd{}
+
+# Mirrors `webAppDirChoice()` in `src/server/web.ts`:
+# - An explicit `RELAY_WEB_DIR` with `index.html` always wins.
+# - Otherwise, a bundled desktop server whose sibling `web/index.html` exists ALWAYS recovers
+#   from that sibling `web/` folder (so dropped/corrupted/case-collided `RELAY_WEB_DIR` never
+#   causes "Web UI is not built").
+# - Otherwise (unbundled source/test runs), keeps explicit `RELAY_WEB_DIR` when set, else `dist/web`.
+def web_app_dir_choice(
+  has_env: Bool,
+  env_has_index: Bool,
+  bundled_has_index: Bool
+) -> WebAppSource:
+  match has_env env_has_index bundled_has_index:
+    case True{} True{} _:
+      WebSourceEnv{}
+    case _ _ True{}:
+      WebSourceBundled{}
+    case True{} False{} False{}:
+      WebSourceEnv{}
+    case False{} _ False{}:
+      WebSourceCwd{}
+
+# Whether the resolved web app directory has `index.html`.
+def web_app_dir_found(
+  has_env: Bool,
+  env_has_index: Bool,
+  bundled_has_index: Bool,
+  cwd_has_index: Bool
+) -> Bool:
+  match has_env env_has_index bundled_has_index cwd_has_index:
+    case True{} True{} _ _:
+      True{}
+    case _ _ True{} _:
+      True{}
+    case True{} False{} False{} _:
+      False{}
+    case False{} _ False{} c:
+      c
+

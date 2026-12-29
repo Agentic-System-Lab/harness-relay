@@ -14261,3 +14261,138 @@ def Laws.browser_back_ask_never_uses_bfcache_history():
 
 def Laws.browser_back_allowed_uses_history():
   {==}
+
+# --- Built web app resolution & WSL2 server bundle integrity ----------------
+
+def Laws.web_app_valid_env_always_wins(bundled):
+  match bundled:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.web_app_bundled_recovers_missing_env(env_idx):
+  match env_idx:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.web_app_bundled_recovers_broken_env():
+  {==}
+
+def Laws.web_app_bundled_always_found(has_env, env_idx, cwd_idx):
+  match has_env env_idx cwd_idx:
+    case True{} True{} True{}:
+      {==}
+    case True{} True{} False{}:
+      {==}
+    case True{} False{} True{}:
+      {==}
+    case True{} False{} False{}:
+      {==}
+    case False{} True{} True{}:
+      {==}
+    case False{} True{} False{}:
+      {==}
+    case False{} False{} True{}:
+      {==}
+    case False{} False{} False{}:
+      {==}
+
+def Laws.web_app_unbundled_missing_env_preserves_env():
+  {==}
+
+def Laws.web_app_unbundled_no_env_uses_cwd(env_idx):
+  match env_idx:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.wsl_copy_never_reuses_without_web_index(complete, server_mjs, src_valid):
+  match complete server_mjs src_valid:
+    case True{} True{} True{}:
+      {==}
+    case True{} True{} False{}:
+      {==}
+    case True{} False{} True{}:
+      {==}
+    case True{} False{} False{}:
+      {==}
+    case False{} True{} True{}:
+      {==}
+    case False{} True{} False{}:
+      {==}
+    case False{} False{} True{}:
+      {==}
+    case False{} False{} False{}:
+      {==}
+
+def Laws.wsl_copy_never_reuses_without_server_mjs(complete, web_idx, src_valid):
+  match complete web_idx src_valid:
+    case True{} True{} True{}:
+      {==}
+    case True{} True{} False{}:
+      {==}
+    case True{} False{} True{}:
+      {==}
+    case True{} False{} False{}:
+      {==}
+    case False{} True{} True{}:
+      {==}
+    case False{} True{} False{}:
+      {==}
+    case False{} False{} True{}:
+      {==}
+    case False{} False{} False{}:
+      {==}
+
+def Laws.wsl_copy_never_reuses_without_complete(server_mjs, web_idx, src_valid):
+  match server_mjs web_idx src_valid:
+    case True{} True{} True{}:
+      {==}
+    case True{} True{} False{}:
+      {==}
+    case True{} False{} True{}:
+      {==}
+    case True{} False{} False{}:
+      {==}
+    case False{} True{} True{}:
+      {==}
+    case False{} True{} False{}:
+      {==}
+    case False{} False{} True{}:
+      {==}
+    case False{} False{} False{}:
+      {==}
+
+def Laws.wsl_copy_reuses_only_complete_valid(src_valid):
+  match src_valid:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.wsl_copy_heals_missing_web_from_valid_src(complete, server_mjs):
+  match complete server_mjs:
+    case True{} True{}:
+      {==}
+    case True{} False{}:
+      {==}
+    case False{} True{}:
+      {==}
+    case False{} False{}:
+      {==}
+
+def Laws.wsl_copy_fails_on_incomplete_src_when_missing_web(complete, server_mjs):
+  match complete server_mjs:
+    case True{} True{}:
+      {==}
+    case True{} False{}:
+      {==}
+    case False{} True{}:
+      {==}
+    case False{} False{}:
+      {==}
+

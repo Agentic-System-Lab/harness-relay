@@ -1,9 +1,10 @@
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { Hono } from 'hono';
 import { afterAll, describe, expect, it } from 'vitest';
-import { serveWebApp, webAppDir } from '../src/server/web';
+import { bundledWebAppDir, resolveWebAppDir, serveWebApp, webAppDir, webAppDirChoice } from '../src/server/web';
 
 const root = realpathSync(mkdtempSync(join(tmpdir(), 'relay-web-')));
 afterAll(() => rmSync(root, { recursive: true, force: true }));
@@ -80,5 +81,66 @@ describe('where the built web app is', () => {
     expect(webAppDir({ RELAY_WEB_DIR: ' ' }, '/repo')).toBe(resolve('/repo', 'dist', 'web'));
     expect(webAppDir({ RELAY_WEB_DIR: '/app/server/web' }, '/repo')).toBe(resolve('/app', 'server', 'web'));
     expect(webAppDir({ RELAY_WEB_DIR: 'build/web' }, '/repo')).toBe(resolve('/repo', 'build', 'web'));
+  });
+
+  it('recovers automatically from a bundled sibling web/ folder when RELAY_WEB_DIR is missing, blank, or broken', async () => {
+    const bundled = built();
+    const envValid = built();
+    const missing = join(root, 'missing-web-dir');
+
+    // Valid RELAY_WEB_DIR always wins over bundled sibling web/.
+    const validRes = resolveWebAppDir({ RELAY_WEB_DIR: envValid }, '/repo', { bundledDir: bundled });
+    expect(validRes).toEqual({ dir: envValid, source: 'env', envDir: envValid, fellBackFromEnv: false });
+
+    // Missing or blank RELAY_WEB_DIR recovers from bundled sibling web/.
+    expect(resolveWebAppDir({}, '/repo', { bundledDir: bundled })).toEqual({
+      dir: bundled,
+      source: 'bundled',
+      fellBackFromEnv: false,
+    });
+    expect(resolveWebAppDir({ RELAY_WEB_DIR: '   ' }, '/repo', { bundledDir: bundled })).toEqual({
+      dir: bundled,
+      source: 'bundled',
+      fellBackFromEnv: false,
+    });
+
+    // Broken/mangled RELAY_WEB_DIR (e.g. stale env var or Windows/WSLENV mismatch) recovers from bundled web/.
+    const recovered = resolveWebAppDir({ RELAY_WEB_DIR: missing }, '/repo', { bundledDir: bundled });
+    expect(recovered).toEqual({ dir: bundled, source: 'bundled', envDir: missing, fellBackFromEnv: true });
+
+    // Case-variant relay_web_dir in a plain Windows env object is read properly when valid and recovered when broken.
+    expect(resolveWebAppDir({ relay_web_dir: envValid }, '/repo', { bundledDir: bundled })).toEqual({
+      dir: envValid,
+      source: 'env',
+      envDir: envValid,
+      fellBackFromEnv: false,
+    });
+    expect(resolveWebAppDir({ Relay_Web_Dir: missing }, '/repo', { bundledDir: bundled })).toEqual({
+      dir: bundled,
+      source: 'bundled',
+      envDir: missing,
+      fellBackFromEnv: true,
+    });
+
+    // Serving the recovered bundled directory serves index.html and hashed assets cleanly.
+    const app = new Hono();
+    expect(serveWebApp(app, recovered.dir)).toBe(true);
+    const page = await app.request('/');
+    expect(page.status).toBe(200);
+    expect(await page.text()).toContain('<title>Relay</title>');
+
+    // Pure gate matches expected precedence.
+    expect(webAppDirChoice({ hasEnv: true, envHasIndex: true, bundledHasIndex: true })).toBe('env');
+    expect(webAppDirChoice({ hasEnv: true, envHasIndex: false, bundledHasIndex: true })).toBe('bundled');
+    expect(webAppDirChoice({ hasEnv: false, envHasIndex: false, bundledHasIndex: true })).toBe('bundled');
+    expect(webAppDirChoice({ hasEnv: true, envHasIndex: false, bundledHasIndex: false })).toBe('env');
+    expect(webAppDirChoice({ hasEnv: false, envHasIndex: false, bundledHasIndex: false })).toBe('cwd');
+  });
+
+  it('derives the sibling web/ directory from file: URLs with spaces, Unicode, and # characters, and rejects invalid URLs', () => {
+    const serverFolder = join(root, 'Program Files', '王小明 #1', 'resources', 'server');
+    const url = pathToFileURL(join(serverFolder, 'server.mjs')).href;
+    expect(bundledWebAppDir(url)).toBe(join(serverFolder, 'web'));
+    expect(bundledWebAppDir('not-a-valid-url')).toBeUndefined();
   });
 });

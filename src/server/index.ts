@@ -108,7 +108,7 @@ import { cuaAvailable, findCua, previousCua, rollbackCua, uninstallCua, usableCu
 import { ComputerService } from './computer/session';
 import { computerTools } from './computer/tools';
 import { GitInstall } from './gitInstall';
-import { serveWebApp, webAppDir } from './web';
+import { resolveWebAppDir, serveWebApp } from './web';
 import { NativeSetupService } from './native';
 import { plannerContext } from './planner';
 
@@ -665,8 +665,15 @@ const app = createApp({
 
 // --- Static web app (production build) ------------------------------------------
 
-const built = serveWebApp(app, webAppDir());
+const webResolved = resolveWebAppDir();
+if (webResolved.fellBackFromEnv) {
+  console.warn(`[server] RELAY_WEB_DIR (${webResolved.envDir}) has no index.html; serving bundled web UI from ${webResolved.dir} instead.`);
+}
+const built = serveWebApp(app, webResolved.dir);
 if (!built) {
+  if (!isDevRun()) {
+    console.error(`[server] Web UI is not built (checked ${webResolved.dir}; RELAY_WEB_DIR=${process.env.RELAY_WEB_DIR ?? '(unset)'}).`);
+  }
   app.get('/', (c) => c.text(`Web UI is not built. Run \`npm run dev\` (http://localhost:${devWebPort()}) or \`npm run build\` first.`));
 }
 

@@ -10835,3 +10835,61 @@ law browser_back_ask_never_uses_bfcache_history:
 law browser_back_allowed_uses_history:
   {Sec.browser_back_action(True{}, False{}, False{}) == Sec.BackHistoryEntry{} : Sec.BrowserBackAction}
 
+# --- Built web app resolution & WSL2 server bundle integrity ----------------
+
+law web_app_valid_env_always_wins:
+  for bundled: Bool
+  {Inst.web_app_dir_choice(True{}, True{}, bundled) == Inst.WebSourceEnv{} : Inst.WebAppSource}
+
+law web_app_bundled_recovers_missing_env:
+  for env_idx: Bool
+  {Inst.web_app_dir_choice(False{}, env_idx, True{}) == Inst.WebSourceBundled{} : Inst.WebAppSource}
+
+law web_app_bundled_recovers_broken_env:
+  {Inst.web_app_dir_choice(True{}, False{}, True{}) == Inst.WebSourceBundled{} : Inst.WebAppSource}
+
+law web_app_bundled_always_found:
+  for has_env: Bool
+  for env_idx: Bool
+  for cwd_idx: Bool
+  {Inst.web_app_dir_found(has_env, env_idx, True{}, cwd_idx) == True{} : Bool}
+
+law web_app_unbundled_missing_env_preserves_env:
+  {Inst.web_app_dir_choice(True{}, False{}, False{}) == Inst.WebSourceEnv{} : Inst.WebAppSource}
+
+law web_app_unbundled_no_env_uses_cwd:
+  for env_idx: Bool
+  {Inst.web_app_dir_choice(False{}, env_idx, False{}) == Inst.WebSourceCwd{} : Inst.WebAppSource}
+
+law wsl_copy_never_reuses_without_web_index:
+  for complete: Bool
+  for server_mjs: Bool
+  for src_valid: Bool
+  {Wsl.is_wsl_copy_reuse(Wsl.wsl_server_copy_action(complete, server_mjs, False{}, src_valid)) == False{} : Bool}
+
+law wsl_copy_never_reuses_without_server_mjs:
+  for complete: Bool
+  for web_idx: Bool
+  for src_valid: Bool
+  {Wsl.is_wsl_copy_reuse(Wsl.wsl_server_copy_action(complete, False{}, web_idx, src_valid)) == False{} : Bool}
+
+law wsl_copy_never_reuses_without_complete:
+  for server_mjs: Bool
+  for web_idx: Bool
+  for src_valid: Bool
+  {Wsl.is_wsl_copy_reuse(Wsl.wsl_server_copy_action(False{}, server_mjs, web_idx, src_valid)) == False{} : Bool}
+
+law wsl_copy_reuses_only_complete_valid:
+  for src_valid: Bool
+  {Wsl.wsl_server_copy_action(True{}, True{}, True{}, src_valid) == Wsl.WslCopyReuse{} : Wsl.WslCopyAction}
+
+law wsl_copy_heals_missing_web_from_valid_src:
+  for complete: Bool
+  for server_mjs: Bool
+  {Wsl.wsl_server_copy_action(complete, server_mjs, False{}, True{}) == Wsl.WslCopyInstall{} : Wsl.WslCopyAction}
+
+law wsl_copy_fails_on_incomplete_src_when_missing_web:
+  for complete: Bool
+  for server_mjs: Bool
+  {Wsl.wsl_server_copy_action(complete, server_mjs, False{}, False{}) == Wsl.WslCopyFailIncomplete{} : Wsl.WslCopyAction}
+

@@ -375,3 +375,36 @@ def wsl_docker_needs_restart(group_changed: Bool, server_in_docker_group: Bool) 
       False{}
     case _ _:
       True{}
+
+# --- 8. WSL2 server bundle copy integrity (`COPY_SCRIPT`, `wslServerCopyAction`) ---
+
+type WslCopyAction is Data:
+  WslCopyReuse{}
+  WslCopyInstall{}
+  WslCopyFailIncomplete{}
+
+# Mirrors `wslServerCopyAction()` and `COPY_SCRIPT` in `desktop/src/wsl.ts`:
+# - Reuses a cached WSL2 server directory ONLY when `.complete`, `server.mjs`, AND `web/index.html`
+#   all exist.
+# - Otherwise re-copies from the Windows source if valid (`WslCopyInstall`), or fails closed
+#   (`WslCopyFailIncomplete`) without marking an incomplete bundle `.complete`.
+def wsl_server_copy_action(
+  has_complete: Bool,
+  has_server_mjs: Bool,
+  has_web_index: Bool,
+  src_valid: Bool
+) -> WslCopyAction:
+  match has_complete has_server_mjs has_web_index src_valid:
+    case True{} True{} True{} _:
+      WslCopyReuse{}
+    case _ _ _ True{}:
+      WslCopyInstall{}
+    case _ _ _ False{}:
+      WslCopyFailIncomplete{}
+
+def is_wsl_copy_reuse(a: WslCopyAction) -> Bool:
+  match a:
+    case WslCopyReuse{}:
+      True{}
+    case _:
+      False{}
