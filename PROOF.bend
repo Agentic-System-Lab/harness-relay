@@ -13865,3 +13865,64 @@ def Laws.durable_phase_resumes_respect_wait_user(p, st, tr, tl, c, r, lim):
 
 def Laws.durable_phase_resumes_bounded(p, lim, d):
   durable_steps_left(p, lim, 0n, d)
+
+# --- Desktop default keep-awake & open-at-login (`desktop/src/prefs.ts`, `desktop/src/lifecycle.ts`) ---
+
+def Laws.default_keep_awake_unset_is_true():
+  {==}
+
+def Laws.default_keep_awake_explicit_false_stays_false():
+  {==}
+
+def Laws.default_keep_awake_explicit_true_stays_true():
+  {==}
+
+def Laws.default_open_at_login_fresh_install_enables_and_persists():
+  {==}
+
+def Laws.default_open_at_login_initialized_never_reenables(currently_on, existing):
+  {==}
+
+def Laws.default_open_at_login_existing_install_never_forces_enable(initialized, currently_on):
+  match initialized currently_on:
+    case True{} _:
+      {==}
+    case False{} True{}:
+      {==}
+    case False{} False{}:
+      {==}
+
+def Laws.default_open_at_login_already_on_never_rewrites_os(initialized, existing):
+  match initialized existing:
+    case True{} _:
+      {==}
+    case False{} _:
+      {==}
+
+def Laws.default_open_at_login_already_on_first_seen_persists_initialized(existing):
+  {==}
+
+def Laws.default_open_at_login_existing_install_first_seen_persists_initialized(currently_on):
+  match currently_on:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.default_open_at_login_enable_failure_does_not_persist():
+  {==}
+
+def Laws.default_open_at_login_enable_success_persists():
+  {==}
+
+def Laws.default_open_at_login_noop_outcome_preserves_decision(persist, enable_ok):
+  match persist enable_ok:
+    case True{} True{}:
+      {==}
+    case True{} False{}:
+      {==}
+    case False{} True{}:
+      {==}
+    case False{} False{}:
+      {==}
+

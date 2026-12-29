@@ -54,7 +54,7 @@ src/displayPicker.ts what a meeting's getDisplayMedia gets: macOS's own picker o
                      own picker of screens and windows; the system's audio (loopback) beside the video
 ../src/server/tailscale.ts  sharing with the tailnet (tailscale serve)
 src/autostart.ts     open at login on Linux
-src/prefs.ts         desktop.json: the port, the window's size, the tailnet name, the language, where the server runs, and the fallback default folder
+src/prefs.ts         desktop.json: keep-awake (on by default), open-at-login initialization marker, the port, the window's size, the tailnet name, the language, where the server runs, and the fallback default folder
 src/profile.ts       the window's browser folder, kept from agents
 src/log.ts           the server's log
 src/manifest.ts      the app folder's package.json

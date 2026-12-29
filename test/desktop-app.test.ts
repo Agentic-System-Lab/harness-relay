@@ -44,6 +44,7 @@ import {
   chatAddress,
   crashNotice,
   displayMediaDecision,
+  finalizeDefaultOpenAtLogin,
   guardContents,
   HIDDEN_ARG,
   ie4uinitExe,
@@ -55,6 +56,7 @@ import {
   permissionChecked,
   planWindowsShortcutRepair,
   reopenAction,
+  resolveDefaultOpenAtLogin,
   resolveWindowsShortcutIcon,
   shortcutIconSource,
   shortcutRepairAction,
@@ -65,7 +67,7 @@ import {
 import { packagedApps } from '../desktop/scripts/packaged';
 import { appManifest } from '../desktop/src/manifest';
 import { ServerLog } from '../desktop/src/log';
-import { DEFAULT_PREFS, loadPrefs, parsePrefs, savePrefs, withLang } from '../desktop/src/prefs';
+import { DEFAULT_PREFS, loadPrefs, parsePrefs, resolveKeepAwake, savePrefs, withLang } from '../desktop/src/prefs';
 import { browserDir, LEGACY_SIGN_IN, prepareBrowserDir } from '../desktop/src/profile';
 
 const dir = mkdtempSync(join(tmpdir(), 'relay-desktop-'));
@@ -115,13 +117,50 @@ describe('open at login on Linux', () => {
     expect(existsSync(file)).toBe(false);
     setAutostart(file, false, 'entry'); // already off
   });
+
+  it('enables Open at login once by default for fresh installs without overriding existing installs or later opt-outs', () => {
+    // Fresh install: enables in OS and persists initialized marker.
+    const fresh = resolveDefaultOpenAtLogin({ initialized: false, currentlyOn: false, hasExistingInstall: false });
+    expect(fresh).toEqual({ enableInOs: true, persistInitialized: true });
+    expect(finalizeDefaultOpenAtLogin(fresh, true)).toEqual({ enableInOs: true, persistInitialized: true });
+    // If OS registration throws, do not persist initialized so a later start can retry.
+    expect(finalizeDefaultOpenAtLogin(fresh, false)).toEqual({ enableInOs: false, persistInitialized: false });
+
+    // Once initialized, never re-enables even if the user later turns Open at login off (in tray or OS settings).
+    for (const currentlyOn of [false, true]) {
+      for (const hasExistingInstall of [false, true]) {
+        const dec = resolveDefaultOpenAtLogin({ initialized: true, currentlyOn, hasExistingInstall });
+        expect(dec).toEqual({ enableInOs: false, persistInitialized: false });
+        expect(finalizeDefaultOpenAtLogin(dec, false)).toEqual(dec);
+        expect(finalizeDefaultOpenAtLogin(dec, true)).toEqual(dec);
+      }
+    }
+
+    // Already enabled in OS before initialization: do not rewrite OS entry, just persist initialized.
+    for (const hasExistingInstall of [false, true]) {
+      const dec = resolveDefaultOpenAtLogin({ initialized: false, currentlyOn: true, hasExistingInstall });
+      expect(dec).toEqual({ enableInOs: false, persistInitialized: true });
+      expect(finalizeDefaultOpenAtLogin(dec, false)).toEqual(dec);
+    }
+
+    // Upgraded existing install with Open at login off: keep off, persist initialized so future runs stay settled.
+    const existing = resolveDefaultOpenAtLogin({ initialized: false, currentlyOn: false, hasExistingInstall: true });
+    expect(existing).toEqual({ enableInOs: false, persistInitialized: true });
+    expect(finalizeDefaultOpenAtLogin(existing, false)).toEqual(existing);
+  });
 });
 
 describe("the desktop app's settings", () => {
-  it('fills in defaults for what is missing or not valid', () => {
+  it('fills in defaults for what is missing or not valid, with keepAwake on by default', () => {
+    expect(DEFAULT_PREFS.keepAwake).toBe(true);
+    expect(resolveKeepAwake(undefined)).toBe(true);
+    expect(resolveKeepAwake('no')).toBe(true);
+    expect(resolveKeepAwake(true)).toBe(true);
+    expect(resolveKeepAwake(false)).toBe(false);
     expect(parsePrefs(undefined)).toEqual(DEFAULT_PREFS);
     expect(parsePrefs('{ broken')).toEqual(DEFAULT_PREFS);
     expect(parsePrefs('[1]')).toEqual(DEFAULT_PREFS);
+    expect(parsePrefs('{"keepAwake": false, "port": 9000}')).toEqual({ keepAwake: false, port: 9000 });
     expect(parsePrefs('{"keepAwake": true, "port": 9000}')).toEqual({ keepAwake: true, port: 9000 });
     expect(parsePrefs('{"keepAwake": "yes", "port": 70000}')).toEqual(DEFAULT_PREFS);
     expect(parsePrefs('{"port": 80.5}').port).toBe(DEFAULT_PREFS.port);
@@ -156,6 +195,14 @@ describe("the desktop app's settings", () => {
     }
   });
 
+  it('keeps openAtLoginInitialized only when explicitly true', () => {
+    expect(parsePrefs('{"openAtLoginInitialized": true}').openAtLoginInitialized).toBe(true);
+    expect('openAtLoginInitialized' in parsePrefs('{}')).toBe(false);
+    for (const bad of ['false', '"true"', '1', 'null']) {
+      expect('openAtLoginInitialized' in parsePrefs(`{"openAtLoginInitialized": ${bad}}`), bad).toBe(false);
+    }
+  });
+
   it("keeps this computer's tailnet name, when it is a host name", () => {
     expect(parsePrefs('{"tailnetName": "My-Mac.tail1234.ts.net"}').tailnetName).toBe('my-mac.tail1234.ts.net');
     for (const bad of ['"evil.example/path"', '"localhost"', '"a b.ts.net"', '42', '""']) {
@@ -186,10 +233,10 @@ describe("the desktop app's settings", () => {
   it('saves and loads them', () => {
     const file = join(dir, 'prefs', 'desktop.json');
     expect(loadPrefs(file)).toEqual(DEFAULT_PREFS);
-    savePrefs(file, { keepAwake: true, port: 8799 });
-    expect(loadPrefs(file)).toEqual({ keepAwake: true, port: 8799 });
-    savePrefs(file, { keepAwake: true, port: 8799, lang: 'zh-TW' });
-    expect(loadPrefs(file)).toEqual({ keepAwake: true, port: 8799, lang: 'zh-TW' });
+    savePrefs(file, { keepAwake: false, port: 8799 });
+    expect(loadPrefs(file)).toEqual({ keepAwake: false, port: 8799 });
+    savePrefs(file, { keepAwake: true, port: 8799, lang: 'zh-TW', openAtLoginInitialized: true });
+    expect(loadPrefs(file)).toEqual({ keepAwake: true, port: 8799, lang: 'zh-TW', openAtLoginInitialized: true });
     expect(existsSync(`${file}.tmp`)).toBe(false);
     writeFileSync(file, 'garbage');
     expect(loadPrefs(file)).toEqual(DEFAULT_PREFS);
