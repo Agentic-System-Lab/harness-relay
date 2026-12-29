@@ -5,7 +5,7 @@ import { isIP, type LookupFunction } from 'node:net';
 import { Readable } from 'node:stream';
 import { t } from '../i18n';
 import { isLocalHost, isLoopbackHost, isPrivateAddress, localAddresses, relayPorts } from '../relaySandbox';
-import { getWslHostBridge, wslBridgeCreateConnection } from '../wslHostBridge';
+import { getWslHostBridge, wslBridgeRequestOptions } from '../wslHostBridge';
 import type { ProviderRequest } from './broker';
 
 /*
@@ -107,10 +107,12 @@ export function pinnedSend(url: URL, r: ProviderRequest, addresses: readonly str
       method: r.method,
       headers: { ...r.headers, ...(r.body !== undefined ? { 'content-length': String(Buffer.byteLength(r.body)) } : {}) },
       signal,
-      // A connection of its own: none kept for another request, which may have been checked for other addresses.
-      agent: false,
-      ...(addresses && !useBridge ? { lookup: pinnedLookup(addresses) } : {}),
-      ...(useBridge ? { createConnection: wslBridgeCreateConnection(url.protocol as 'http:' | 'https:', bridge!, signal) } : {}),
+      // Either pass `createConnection` without `agent` (Node silently ignores `createConnection`
+      // whenever `agent: false` is set, and without `agent` each request still opens its own
+      // non-pooled connection), or use `agent: false` with optional pinned DNS lookup.
+      ...(useBridge
+        ? wslBridgeRequestOptions(url.protocol as 'http:' | 'https:', bridge!, signal)
+        : { agent: false, ...(addresses ? { lookup: pinnedLookup(addresses) } : {}) }),
     });
     req.on('response', (res: IncomingMessage) => {
       try {

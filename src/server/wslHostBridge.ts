@@ -231,7 +231,9 @@ export class WslBridgeStream extends Duplex {
     const pending = this.pendingWrite;
     this.pendingWrite = undefined;
     if (pending) pending.cb(err ?? errnoError('ECONNRESET', 'Stream destroyed'));
-    const sendRst = !this.remoteClosed && !(this.localFinSent && !err);
+    // Suppress RST only when both halves closed cleanly with no error; otherwise always notify Windows
+    // so target sockets and stream slots never leak when the local side aborts after sending FIN.
+    const sendRst = Boolean(err) || !this.remoteClosed || !this.localFinSent;
     this.onClosed(this.streamId, sendRst);
     callback(err);
   }
@@ -283,7 +285,9 @@ export class WslHostBridge {
   private port?: number;
   private tunnel?: Socket;
   private keepaliveTimer?: ReturnType<typeof setInterval>;
+  private awaitingPong = false;
   private nextStreamId = 1;
+  private streamsOpenedCount = 0;
   private readonly streams = new Map<number, WslBridgeStream>();
   private readonly pendingOpens = new Map<number, PendingOpen>();
   private readonly forwarders = new Map<string, ForwarderEntry>();
@@ -331,6 +335,16 @@ export class WslHostBridge {
   /** True iff `port` is one of this bridge's own ephemeral forwarder ports. */
   isForwarderPort(port: number): boolean {
     return this.forwarderPorts.has(port);
+  }
+
+  /** Snapshot of all currently active ephemeral forwarder ports (blocked from browser tools). */
+  activeForwarderPorts(): number[] {
+    return [...this.forwarderPorts];
+  }
+
+  /** Diagnostic counters (stream opens and active streams). */
+  stats(): { streamsOpened: number; activeStreams: number } {
+    return { streamsOpened: this.streamsOpenedCount, activeStreams: this.streams.size };
   }
 
   /** Waits up to `timeoutMs` for the Windows desktop client to connect (returns immediately if already connected). */
@@ -434,10 +448,15 @@ export class WslHostBridge {
 
     if (this.keepaliveMs > 0) {
       if (this.keepaliveTimer) clearInterval(this.keepaliveTimer);
+      this.awaitingPong = false;
       this.keepaliveTimer = setInterval(() => {
-        if (this.tunnel === socket && !socket.destroyed) {
-          this.sendFrame(WSL_BRIDGE_FRAME.PING, 0);
+        if (this.tunnel !== socket || socket.destroyed) return;
+        if (this.awaitingPong) {
+          socket.destroy();
+          return;
         }
+        this.awaitingPong = true;
+        this.sendFrame(WSL_BRIDGE_FRAME.PING, 0);
       }, this.keepaliveMs);
       this.keepaliveTimer.unref?.();
     }
@@ -459,6 +478,7 @@ export class WslHostBridge {
       clearInterval(this.keepaliveTimer);
       this.keepaliveTimer = undefined;
     }
+    this.awaitingPong = false;
     if (this.tunnel === socket) this.tunnel = undefined;
     if (!socket.destroyed) socket.destroy();
 
@@ -490,7 +510,10 @@ export class WslHostBridge {
       this.sendFrame(WSL_BRIDGE_FRAME.PONG, 0);
       return;
     }
-    if (type === WSL_BRIDGE_FRAME.PONG) return;
+    if (type === WSL_BRIDGE_FRAME.PONG) {
+      this.awaitingPong = false;
+      return;
+    }
 
     if (type === WSL_BRIDGE_FRAME.OPEN_OK) {
       const pending = this.pendingOpens.get(streamId);
@@ -527,7 +550,14 @@ export class WslHostBridge {
     }
 
     const stream = this.streams.get(streamId);
-    if (!stream) return;
+    if (!stream) {
+      // Self-healing safety net: if Windows keeps sending DATA or WINDOW for a stream WSL2 already
+      // closed, reply RST so Windows immediately tears down its target socket.
+      if (streamId !== 0 && (type === WSL_BRIDGE_FRAME.DATA || type === WSL_BRIDGE_FRAME.WINDOW)) {
+        this.sendFrame(WSL_BRIDGE_FRAME.RST, streamId);
+      }
+      return;
+    }
     if (type === WSL_BRIDGE_FRAME.DATA) {
       stream.handleData(payload);
     } else if (type === WSL_BRIDGE_FRAME.WINDOW) {
@@ -559,9 +589,18 @@ export class WslHostBridge {
     }
     if (o.signal?.aborted) return Promise.reject(errnoError('ABORT_ERR', 'Connection aborted'));
 
-    const streamId = this.nextStreamId++;
-    if (this.nextStreamId >= 0x7fffffff) this.nextStreamId = 1;
+    let streamId = 0;
+    for (let attempts = 0; attempts < WSL_BRIDGE_MAX_STREAMS + 2; attempts++) {
+      const candidate = this.nextStreamId++;
+      if (this.nextStreamId >= 0x7fffffff) this.nextStreamId = 1;
+      if (candidate !== 0 && !this.streams.has(candidate) && !this.pendingOpens.has(candidate)) {
+        streamId = candidate;
+        break;
+      }
+    }
+    if (streamId === 0) return Promise.reject(errnoError('ETOOMANY', 'Too many concurrent WSL host bridge streams'));
     const familyPref: 0 | 1 = o.familyPref ?? 0;
+    this.streamsOpenedCount++;
 
     return new Promise<WslBridgeStream>((resolve, reject) => {
       const timeoutMs = o.timeoutMs ?? this.openTimeoutMs;
@@ -595,16 +634,25 @@ export class WslHostBridge {
     });
   }
 
+  /** Candidate local dial addresses for `host`: dual-stack `['127.0.0.1', '::1']` for `localhost`, literal otherwise. */
+  private localDialHosts(host: string): string[] {
+    const cleanHost = host.replace(/^\[|\]$/g, '');
+    const lower = cleanHost.toLowerCase();
+    if (lower === 'localhost' || lower.endsWith('.localhost')) return ['127.0.0.1', '::1'];
+    return [cleanHost];
+  }
+
   /**
-   * Connects to a loopback `(host, port)` locally inside WSL2 first; if WSL2 refuses the connection
-   * (`ECONNREFUSED` / `EHOSTUNREACH` / `ENETUNREACH` / `EADDRNOTAVAIL`) and the Windows host bridge
-   * is connected, transparently falls back to Windows' loopback on `port`.
+   * Connects to a loopback `(host, port)` locally inside WSL2 first (trying both `127.0.0.1` and
+   * `::1` for `localhost`); if WSL2 refuses the connection (`ECONNREFUSED` / `EHOSTUNREACH` /
+   * `ENETUNREACH` / `EADDRNOTAVAIL`) and the Windows host bridge is connected, transparently falls
+   * back to Windows' loopback on `port`.
    */
   connectLoopback(host: string, port: number, o: { signal?: AbortSignal; timeoutMs?: number } = {}): Promise<Duplex> {
     const cleanHost = host.replace(/^\[|\]$/g, '');
     const loopback = isLoopbackHost(cleanHost);
     const isRelay = this.relayPortsFn().includes(port) || this.port === port;
-    const dialHost = cleanHost.toLowerCase() === 'localhost' || cleanHost.toLowerCase().endsWith('.localhost') ? '127.0.0.1' : cleanHost;
+    const candidates = this.localDialHosts(cleanHost);
     const familyPref: 0 | 1 = cleanHost.includes(':') ? 1 : 0;
 
     return new Promise<Duplex>((resolve, reject) => {
@@ -612,73 +660,93 @@ export class WslHostBridge {
         reject(errnoError('ABORT_ERR', 'Connection aborted'));
         return;
       }
-      const local = this.localDialFn(dialHost, port);
       let settled = false;
+      let activeLocal: Socket | undefined;
 
       const onAbort = () => {
         if (settled) return;
         settled = true;
-        local.destroy();
+        activeLocal?.destroy();
         reject(errnoError('ABORT_ERR', 'Connection aborted'));
       };
       o.signal?.addEventListener('abort', onAbort, { once: true });
 
-      const cleanup = () => {
+      const finish = (fn: () => void) => {
+        if (settled) return;
+        settled = true;
         o.signal?.removeEventListener('abort', onAbort);
-        local.off('connect', onConnect);
-        local.off('error', onError);
+        fn();
       };
 
-      const onConnect = () => {
+      const tryLocal = (idx: number) => {
         if (settled) return;
-        settled = true;
-        cleanup();
-        resolve(local);
+        const local = this.localDialFn(candidates[idx]!, port);
+        activeLocal = local;
+
+        const onConnect = () => {
+          local.off('error', onError);
+          finish(() => resolve(local));
+        };
+
+        const onError = (err: NodeJS.ErrnoException) => {
+          local.off('connect', onConnect);
+          local.destroy();
+          if (settled) return;
+          const canRetryAlt =
+            idx + 1 < candidates.length &&
+            Boolean(
+              err.code &&
+              (err.code === 'ECONNREFUSED' || err.code === 'EHOSTUNREACH' || err.code === 'ENETUNREACH' || err.code === 'EADDRNOTAVAIL'),
+            );
+          if (canRetryAlt) {
+            tryLocal(idx + 1);
+            return;
+          }
+          finish(() => {
+            if (
+              wslBridgeFallbackAllowed({
+                isLoopbackHost: loopback,
+                isRelayPort: isRelay,
+                bridgeConnected: this.connected(),
+                errorCode: err.code,
+              })
+            ) {
+              this.openStream(port, { familyPref, signal: o.signal, timeoutMs: o.timeoutMs }).then(resolve, reject);
+              return;
+            }
+            reject(err);
+          });
+        };
+
+        local.once('connect', onConnect);
+        local.once('error', onError);
       };
 
-      const onError = (err: NodeJS.ErrnoException) => {
-        if (settled) return;
-        settled = true;
-        cleanup();
-        local.destroy();
-        if (
-          wslBridgeFallbackAllowed({
-            isLoopbackHost: loopback,
-            isRelayPort: isRelay,
-            bridgeConnected: this.connected(),
-            errorCode: err.code,
-          })
-        ) {
-          this.openStream(port, { familyPref, signal: o.signal, timeoutMs: o.timeoutMs }).then(resolve, reject);
-          return;
-        }
-        reject(err);
-      };
-
-      local.once('connect', onConnect);
-      local.once('error', onError);
+      tryLocal(0);
     });
   }
 
-  /** Fast local-only TCP probe inside WSL2 to check whether a service already listens locally. */
-  private probeLocalTcp(host: string, port: number): Promise<boolean> {
-    const cleanHost = host.replace(/^\[|\]$/g, '');
-    const dialHost = cleanHost.toLowerCase() === 'localhost' || cleanHost.toLowerCase().endsWith('.localhost') ? '127.0.0.1' : cleanHost;
-    return new Promise<boolean>((resolve) => {
-      const sock = this.localDialFn(dialHost, port);
-      let settled = false;
-      const done = (ok: boolean) => {
-        if (settled) return;
-        settled = true;
-        clearTimeout(timer);
-        sock.destroy();
-        resolve(ok);
-      };
-      const timer = setTimeout(() => done(false), this.probeTimeoutMs);
-      timer.unref?.();
-      sock.once('connect', () => done(true));
-      sock.once('error', () => done(false));
-    });
+  /** Fast local-only TCP probe inside WSL2 (tries both IPv4 & IPv6 for `localhost`). */
+  private async probeLocalTcp(host: string, port: number): Promise<boolean> {
+    for (const dialHost of this.localDialHosts(host)) {
+      const ok = await new Promise<boolean>((resolve) => {
+        const sock = this.localDialFn(dialHost, port);
+        let settled = false;
+        const done = (reachable: boolean) => {
+          if (settled) return;
+          settled = true;
+          clearTimeout(timer);
+          sock.destroy();
+          resolve(reachable);
+        };
+        const timer = setTimeout(() => done(false), this.probeTimeoutMs);
+        timer.unref?.();
+        sock.once('connect', () => done(true));
+        sock.once('error', () => done(false));
+      });
+      if (ok) return true;
+    }
+    return false;
   }
 
   /** Ensures an ephemeral local TCP forwarder listening on `127.0.0.1:0` for `(targetPort, familyPref)`. */
@@ -690,37 +758,43 @@ export class WslHostBridge {
     if (inflight) return inflight;
 
     const creating = (async (): Promise<ForwarderEntry> => {
+      if (this.stopped) throw errnoError('ECONNRESET', 'WSL host bridge stopped');
       const targetHost = familyPref === 1 ? '::1' : '127.0.0.1';
-      const server = createServer((client) => {
+      // `allowHalfOpen: true` preserves TCP half-close (`shutdown(SHUT_WR)`) so clients that send a
+      // request and immediately send FIN still receive the full response from Windows.
+      const server = createServer({ allowHalfOpen: true }, (client) => {
         this.openSockets.add(client);
         client.once('close', () => this.openSockets.delete(client));
         client.setNoDelay(true);
         client.pause();
         const ac = new AbortController();
-        client.once('close', () => ac.abort());
+        const onPreClose = () => ac.abort();
+        client.once('close', onPreClose);
         client.once('error', () => {
           ac.abort();
           client.destroy();
         });
         void this.connectLoopback(targetHost, targetPort, { signal: ac.signal }).then(
           (upstream) => {
+            client.off('close', onPreClose);
             if (client.destroyed) {
               upstream.destroy();
               return;
             }
             upstream.on('error', () => client.destroy());
             client.on('error', () => upstream.destroy());
-            client.on('close', () => {
-              if (!upstream.destroyed) upstream.destroy();
+            client.on('close', (hadError) => {
+              if ((hadError || !client.writableEnded) && !upstream.destroyed) upstream.destroy();
             });
             upstream.on('close', () => {
-              if (!client.destroyed) client.destroy();
+              if (!client.destroyed && !client.writableEnded) client.destroy();
             });
             client.pipe(upstream);
             upstream.pipe(client);
             client.resume();
           },
           () => {
+            client.off('close', onPreClose);
             client.destroy();
           },
         );
@@ -732,6 +806,10 @@ export class WslHostBridge {
           resolve();
         });
       });
+      if (this.stopped) {
+        await new Promise<void>((resolve) => server.close(() => resolve()));
+        throw errnoError('ECONNRESET', 'WSL host bridge stopped');
+      }
       const fwdPort = (server.address() as AddressInfo).port;
       this.forwarderPorts.add(fwdPort);
       // Announce to Windows on the ordered TCP tunnel BEFORE returning `fwdPort`, so any subsequent
@@ -813,6 +891,26 @@ export class WslHostBridge {
 }
 
 /**
+ * Builds `http.request` / `https.request` connection options that try WSL2 loopback first and
+ * transparently fall back over `bridge` to Windows' loopback on `ECONNREFUSED`.
+ *
+ * IMPORTANT: Deliberately omits `agent` (never sets `agent: false`) because Node's `ClientRequest`
+ * silently ignores `options.createConnection` when `agent: false` is passed, AND sets `defaultPort`
+ * explicitly so `https://localhost/...` without an explicit port dials 443 rather than 80.
+ * Passing `createConnection` without an `agent` creates a dedicated non-pooled socket per request.
+ */
+export function wslBridgeRequestOptions(
+  protocol: 'http:' | 'https:',
+  bridge: WslHostBridge,
+  signal?: AbortSignal,
+): Pick<ClientRequestArgs, 'defaultPort' | 'createConnection'> {
+  return {
+    defaultPort: protocol === 'https:' ? 443 : 80,
+    createConnection: wslBridgeCreateConnection(protocol, bridge, signal),
+  };
+}
+
+/**
  * Builds a `createConnection` callback for Node's `http.request` / `https.request` that tries WSL2
  * loopback first and transparently falls back over `bridge` to Windows' loopback on `ECONNREFUSED`.
  */
@@ -823,7 +921,7 @@ export function wslBridgeCreateConnection(
 ): NonNullable<ClientRequestArgs['createConnection']> {
   return ((options: Record<string, unknown>, oncreate?: (err: Error | null, socket?: Duplex) => void) => {
     const host = String(options.host ?? options.hostname ?? '127.0.0.1');
-    const port = Number(options.port || (protocol === 'https:' ? 443 : 80));
+    const port = Number(options.port || options.defaultPort || (protocol === 'https:' ? 443 : 80));
     const reqSignal = (options.signal as AbortSignal | undefined) ?? signal;
     void bridge.connectLoopback(host, port, { signal: reqSignal }).then(
       (stream) => {

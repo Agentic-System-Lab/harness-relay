@@ -1,8 +1,8 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { createServer as createHttpServer, type IncomingMessage, type Server as HttpServer } from 'node:http';
-import { createServer as createHttpsServer, type Server as HttpsServer } from 'node:https';
+import { createServer as createHttpsServer, request as httpsRequest, type Server as HttpsServer } from 'node:https';
 import { createRequire } from 'node:module';
-import { createConnection, createServer as createNetServer, type AddressInfo, type Server as NetServer, type Socket } from 'node:net';
+import { createConnection, createServer as createNetServer, Socket, type AddressInfo, type Server as NetServer } from 'node:net';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
   BLOCKED_WINDOWS_SYSTEM_PORTS,
@@ -29,7 +29,7 @@ import { OllamaManager } from '../src/server/ollama';
 import { noteBridgePort, relayPorts } from '../src/server/relaySandbox';
 import { newEnoughOnly } from '../src/server/agents/index';
 import type { AgentRunner, RunOptions, RunResult } from '../src/server/agents/types';
-import { getWslHostBridge, setWslHostBridge, WslHostBridge } from '../src/server/wslHostBridge';
+import { getWslHostBridge, setWslHostBridge, wslBridgeRequestOptions, WslHostBridge } from '../src/server/wslHostBridge';
 
 const cleanup: Array<() => Promise<void> | void> = [];
 
@@ -61,16 +61,12 @@ function listen<T extends HttpServer | HttpsServer | NetServer>(srv: T): Promise
   });
 }
 
-/** Creates a dialer that always fails with `ECONNREFUSED` (simulating WSL2 NAT mode where Windows loopback is unreachable). */
+/** Creates a dialer that always fails with `ECONNREFUSED` without touching the OS network stack. */
 function alwaysRefusedLocalDial(): (host: string, port: number) => Socket {
-  return (_host, port) => {
-    // Dial a freshly closed port or emit ECONNREFUSED on a stub socket on next tick.
-    const sock = createConnection({ host: '127.0.0.1', port: 1 });
-    // Ensure deterministic ECONNREFUSED even if port 1 behaves differently across OSes.
-    sock.destroy();
-    const fake = new (class extends (sock.constructor as typeof Socket) {})();
+  return (host, port) => {
+    const fake = new Socket();
     queueMicrotask(() => {
-      const err = Object.assign(new Error(`connect ECONNREFUSED 127.0.0.1:${port}`), { code: 'ECONNREFUSED' });
+      const err = Object.assign(new Error(`connect ECONNREFUSED ${host}:${port}`), { code: 'ECONNREFUSED' });
       fake.emit('error', err);
     });
     return fake;
@@ -294,9 +290,10 @@ describe('WslHostBridge + WslBridgeClient end-to-end integration', () => {
     const res = await pinnedSend(new URL(url), { method: 'GET', headers: {}, timeoutMs: 5000 }, undefined);
     expect(res.status).toBe(200);
     expect(await res.text()).toBe('from-wsl-local');
+    expect(bridge.stats().streamsOpened).toBe(0);
   });
 
-  it('bridges listEndpointModels() and verifyEndpointModels() when WSL2 local connect fails with ECONNREFUSED', async () => {
+  it('bridges listEndpointModels() and verifyEndpointModels() through WslHostBridge on ECONNREFUSED', async () => {
     const mockWindowsModel = createHttpServer((req, res) => {
       if (req.url === '/v1/models') {
         res.writeHead(200, { 'Content-Type': 'application/json' });
@@ -323,15 +320,17 @@ describe('WslHostBridge + WslBridgeClient end-to-end integration', () => {
     const baseUrl = `http://127.0.0.1:${modelPort}/v1`;
     const models = await listEndpointModels(baseUrl);
     expect(models).toEqual(['qwen-local', 'glimmer']);
+    expect(bridge.stats().streamsOpened).toBe(1);
 
     const limits = await verifyEndpointModels(baseUrl, null, ['qwen-local', 'glimmer']);
     expect(limits).toEqual({
       'qwen-local': { context: 32768 },
       glimmer: { context: 16384 },
     });
+    expect(bridge.stats().streamsOpened).toBe(2);
   });
 
-  it('bridges LlmCostProxy SSE streaming requests and preserves the original Host header', async () => {
+  it('bridges LlmCostProxy SSE streaming requests through WslHostBridge and preserves the original Host header', async () => {
     let seenHost = '';
     const mockWindowsModel = createHttpServer((req, res) => {
       seenHost = String(req.headers.host ?? '');
@@ -368,6 +367,7 @@ describe('WslHostBridge + WslBridgeClient end-to-end integration', () => {
     expect(seenHost).toBe(`127.0.0.1:${modelPort}`);
     expect(route.metrics().inputTokens).toBe(12);
     expect(route.metrics().outputTokens).toBe(4);
+    expect(bridge.stats().streamsOpened).toBeGreaterThanOrEqual(1);
   });
 
   it('allocates ephemeral forwarders via forwardLoopbackUrl(), preserves URL shapes, and blocks Windows from dialing back into them', async () => {
@@ -678,5 +678,183 @@ describe('WslHostBridge + WslBridgeClient end-to-end integration', () => {
     // Canonical URL is preserved (not the ephemeral forwarder port).
     expect(status.runtime.url).toBe(`http://127.0.0.1:${ollamaPort}`);
     expect(status.localModels.map((m) => m.name)).toEqual(['qwen3:8b']);
+    // HTTP keep-alive may pool multiple Ollama calls onto one bridged TCP stream, so expect >= 2.
+    expect(bridge.stats().streamsOpened).toBeGreaterThanOrEqual(2);
+  });
+
+  it('uses defaultPort 443 and Host: localhost for HTTPS requests without an explicit port (HIGH-1 regression)', async () => {
+    const dialed: Array<{ host: string; port: number }> = [];
+    const bridge = new WslHostBridge({
+      keepaliveMs: 0,
+      localDial: (host, port) => {
+        dialed.push({ host, port });
+        const fake = new Socket();
+        queueMicrotask(() => {
+          fake.emit('error', Object.assign(new Error('refused'), { code: 'ECONNREFUSED' }));
+        });
+        return fake;
+      },
+    });
+    await bridge.start();
+    cleanup.push(() => bridge.stop());
+
+    // Invoke https.request with wslBridgeRequestOptions on an omitted-port HTTPS URL.
+    await new Promise<void>((resolve) => {
+      const req = httpsRequest(new URL('https://localhost/v1/models'), {
+        method: 'GET',
+        ...wslBridgeRequestOptions('https:', bridge),
+      });
+      // Host header should be `localhost` (not `localhost:80`).
+      expect(req.getHeader('host')).toBe('localhost');
+      req.on('error', () => resolve());
+      req.end();
+    });
+    expect(dialed.length).toBeGreaterThanOrEqual(1);
+    expect(dialed.every((d) => d.port === 443)).toBe(true);
+  });
+
+  it('bridges real HTTPS requests through wslBridgeRequestOptions() with TLS intact', async () => {
+    const { cert, key } = selfSignedLocalCert();
+    const httpsSrv = createHttpsServer({ cert, key }, (req, res) => {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ host: req.headers.host, ok: true }));
+    });
+    const httpsPort = await listen(httpsSrv);
+    cleanup.push(() => closeServer(httpsSrv));
+
+    const { bridge } = await startBridgePair({ localDial: alwaysRefusedLocalDial() });
+    const body = await new Promise<string>((resolve, reject) => {
+      const req = httpsRequest(
+        new URL(`https://localhost:${httpsPort}/v1/models`),
+        {
+          method: 'GET',
+          ca: cert,
+          ...wslBridgeRequestOptions('https:', bridge),
+        },
+        (res) => {
+          let out = '';
+          res.setEncoding('utf8');
+          res.on('data', (c) => (out += c));
+          res.on('end', () => resolve(out));
+        },
+      );
+      req.on('error', reject);
+      req.end();
+    });
+    expect(JSON.parse(body)).toEqual({ host: `localhost:${httpsPort}`, ok: true });
+    expect(bridge.stats().streamsOpened).toBe(1);
+  });
+
+  it('sends RST and cleans up Windows sockets when stream.destroy() follows stream.end() before remote EOF (HIGH-2 regression)', async () => {
+    let serverSocketClosed = false;
+    const bigSrv = createNetServer((sock) => {
+      sock.resume();
+      sock.on('error', () => {});
+      sock.once('close', () => {
+        serverSocketClosed = true;
+      });
+      // Write >512 KiB (2x initial 256 KiB window) so Windows pauses for flow-control credit.
+      sock.write(Buffer.alloc(512 * 1024, 0x41));
+    });
+    const bigPort = await listen(bigSrv);
+    cleanup.push(() => closeServer(bigSrv));
+
+    const { bridge, client } = await startBridgePair({ localDial: alwaysRefusedLocalDial() });
+    const stream = await bridge.openStream(bigPort);
+    expect(client.activeStreamCount()).toBe(1);
+
+    // Send FIN then destroy cleanly while Windows is still streaming.
+    stream.end('GET / HTTP/1.1\r\n\r\n');
+    await new Promise((r) => setTimeout(r, 30));
+    stream.destroy();
+
+    // Windows client MUST receive RST and release both its stream slot and target socket.
+    for (let i = 0; i < 40 && (client.activeStreamCount() > 0 || !serverSocketClosed); i++) {
+      await new Promise((r) => setTimeout(r, 25));
+    }
+    expect(client.activeStreamCount()).toBe(0);
+    expect(serverSocketClosed).toBe(true);
+  });
+
+  it('preserves TCP half-close (SHUT_WR) across ensureForwarder() (HIGH-3 regression)', async () => {
+    const halfOpenSrv = createNetServer({ allowHalfOpen: true }, (sock) => {
+      let received = '';
+      sock.setEncoding('utf8');
+      sock.on('data', (c) => (received += c));
+      sock.on('end', () => {
+        setTimeout(() => {
+          sock.end(`REPLY:${received}`);
+        }, 30);
+      });
+    });
+    const halfOpenPort = await listen(halfOpenSrv);
+    cleanup.push(() => closeServer(halfOpenSrv));
+
+    const { bridge } = await startBridgePair({ localDial: alwaysRefusedLocalDial() });
+    const forwarded = await bridge.forwardLoopbackUrl(`http://127.0.0.1:${halfOpenPort}`);
+    const fwdPort = Number(new URL(forwarded).port);
+
+    const reply = await new Promise<string>((resolve, reject) => {
+      const sock = createConnection({ host: '127.0.0.1', port: fwdPort });
+      let out = '';
+      sock.setEncoding('utf8');
+      sock.once('connect', () => sock.end('HELLO'));
+      sock.on('data', (c) => (out += c));
+      sock.on('end', () => resolve(out));
+      sock.on('error', reject);
+    });
+    expect(reply).toBe('REPLY:HELLO');
+  });
+
+  it('tries dual-stack local WSL2 (127.0.0.1 then ::1) for localhost before falling back to Windows (MEDIUM-1)', async () => {
+    const attempted: string[] = [];
+    const { bridge } = await startBridgePair({
+      localDial: (host, port) => {
+        attempted.push(`${host}:${port}`);
+        const fake = new Socket();
+        queueMicrotask(() => {
+          fake.emit('error', Object.assign(new Error('refused'), { code: 'ECONNREFUSED' }));
+        });
+        return fake;
+      },
+    });
+    await expect(bridge.connectLoopback('localhost', 59999)).rejects.toMatchObject({ code: 'ECONNREFUSED' });
+    expect(attempted).toEqual(['127.0.0.1:59999', '::1:59999']);
+  });
+
+  it('detects dead half-open tunnels via missing keepalive PONG (LOW-1)', async () => {
+    const bridge = new WslHostBridge({ keepaliveMs: 40 });
+    const info = await bridge.start();
+    cleanup.push(() => bridge.stop());
+
+    // Silent peer that authenticates but never replies to PING.
+    const silent = createConnection({ host: '127.0.0.1', port: info.port }, () => {
+      silent.write(`${info.token}\n`);
+    });
+    cleanup.push(() => {
+      silent.destroy();
+    });
+    expect(await bridge.waitUntilConnected(2000)).toBe(true);
+
+    // Wait for 2 keepalive intervals: missed PONG must drop the dead tunnel.
+    for (let i = 0; i < 30 && bridge.connected(); i++) {
+      await new Promise((r) => setTimeout(r, 25));
+    }
+    expect(bridge.connected()).toBe(false);
+  });
+
+  it('fires WslBridgeStream idle timeout via setTimeout()', async () => {
+    const silentSrv = createNetServer(() => {});
+    const silentPort = await listen(silentSrv);
+    cleanup.push(() => closeServer(silentSrv));
+
+    const { bridge } = await startBridgePair({ localDial: alwaysRefusedLocalDial() });
+    const stream = await bridge.openStream(silentPort);
+    const timedOut = await new Promise<boolean>((resolve) => {
+      stream.setTimeout(30, () => resolve(true));
+      setTimeout(() => resolve(false), 500);
+    });
+    stream.destroy();
+    expect(timedOut).toBe(true);
   });
 });

@@ -14977,43 +14977,96 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
 
   it('cross-checks Bend wsl_bridge_port_allowed and wsl_bridge_fallback_allowed against real TS code', async () => {
     const wsl = await load('wsl_setup');
-    const { BLOCKED_WINDOWS_SYSTEM_PORTS, wslBridgeFallbackAllowed, wslBridgePortAllowed } = await import('../src/shared/wslBridge');
+    const { BLOCKED_WINDOWS_SYSTEM_PORTS, WSL_BRIDGE_UNREACHABLE_CODES, wslBridgeFallbackAllowed, wslBridgePortAllowed } =
+      await import('../src/shared/wslBridge');
+    const { createServer: createHttpServer } = await import('node:http');
+    const { Socket } = await import('node:net');
+    const { WslBridgeClient } = await import('../desktop/src/wslBridge');
+    const { pinnedSend } = await import('../src/server/oauth/net');
+    const { setWslHostBridge, WslHostBridge } = await import('../src/server/wslHostBridge');
 
     const bools = [false, true] as const;
 
-    // 1. Exhaustive 2^3 = 8 cross-check of wslBridgePortAllowed vs Bend wsl_bridge_port_allowed.
+    // 1. Exhaustive 2^3 = 8 cross-check of wslBridgePortAllowed vs Bend wsl_bridge_port_allowed,
+    //    plus boundary port values and every blocked Windows system port.
     for (const validPort of bools) {
       for (const isSystemPort of bools) {
         for (const isForbiddenPort of bools) {
-          const port = !validPort ? 0 : isSystemPort ? 445 : 8090;
-          const forbiddenPorts = new Set<number>(isForbiddenPort ? [port, 8787] : [8787]);
-          const tsAllowed = wslBridgePortAllowed({ port, forbiddenPorts });
-          const bendAllowed = Boolean(wsl.wsl_bridge_port_allowed!(validPort, isSystemPort, isForbiddenPort));
-          expect(tsAllowed, `port:${validPort}/${isSystemPort}/${isForbiddenPort}`).toBe(bendAllowed);
+          const ports = !validPort
+            ? [-1, 0, 65536, 8090.5, Number.NaN]
+            : isSystemPort
+              ? [...BLOCKED_WINDOWS_SYSTEM_PORTS]
+              : [1, 8090, 65535];
+          for (const port of ports) {
+            const forbiddenPorts = new Set<number>(isForbiddenPort ? [port, 8787] : [8787]);
+            const tsAllowed = wslBridgePortAllowed({ port, forbiddenPorts });
+            const bendAllowed = Boolean(wsl.wsl_bridge_port_allowed!(validPort, isSystemPort, isForbiddenPort));
+            expect(tsAllowed, `port:${port}/${validPort}/${isSystemPort}/${isForbiddenPort}`).toBe(bendAllowed);
+          }
         }
       }
     }
-    // Verify every blocked Windows system port is refused even when forbiddenPorts is empty.
-    for (const sysPort of BLOCKED_WINDOWS_SYSTEM_PORTS) {
-      expect(wslBridgePortAllowed({ port: sysPort, forbiddenPorts: new Set() })).toBe(false);
-    }
 
-    // 2. Exhaustive 2^4 = 16 cross-check of wslBridgeFallbackAllowed vs Bend wsl_bridge_fallback_allowed.
+    // 2. Exhaustive 2^4 = 16 cross-check of wslBridgeFallbackAllowed vs Bend wsl_bridge_fallback_allowed
+    //    across all 4 unreachable errnos plus non-unreachable codes & undefined.
+    const unreachableCodes = [...WSL_BRIDGE_UNREACHABLE_CODES];
+    const nonUnreachableCodes: Array<string | undefined> = [undefined, 'ETIMEDOUT', 'ECONNRESET', 'EPIPE'];
     for (const isLoopback of bools) {
       for (const isRelayPort of bools) {
         for (const bridgeConnected of bools) {
           for (const isUnreachableErr of bools) {
-            const tsFallback = wslBridgeFallbackAllowed({
-              isLoopbackHost: isLoopback,
-              isRelayPort,
-              bridgeConnected,
-              errorCode: isUnreachableErr ? 'ECONNREFUSED' : 'ETIMEDOUT',
-            });
+            const codes = isUnreachableErr ? unreachableCodes : nonUnreachableCodes;
             const bendFallback = Boolean(wsl.wsl_bridge_fallback_allowed!(isLoopback, isRelayPort, bridgeConnected, isUnreachableErr));
-            expect(tsFallback, `fallback:${isLoopback}/${isRelayPort}/${bridgeConnected}/${isUnreachableErr}`).toBe(bendFallback);
+            for (const errorCode of codes) {
+              const tsFallback = wslBridgeFallbackAllowed({
+                isLoopbackHost: isLoopback,
+                isRelayPort,
+                bridgeConnected,
+                errorCode,
+              });
+              expect(tsFallback, `fallback:${isLoopback}/${isRelayPort}/${bridgeConnected}/${String(errorCode)}`).toBe(bendFallback);
+            }
           }
         }
       }
+    }
+
+    // 3. Drive real WslHostBridge + WslBridgeClient + pinnedSend to prove real code enforces the model.
+    const mockSrv = createHttpServer((_req, res) => {
+      res.writeHead(200, { 'Content-Type': 'text/plain' });
+      res.end('ok-via-bridge');
+    });
+    const mockPort = await new Promise<number>((resolve, reject) => {
+      mockSrv.once('error', reject);
+      mockSrv.listen(0, '127.0.0.1', () => resolve((mockSrv.address() as { port: number }).port));
+    });
+    const bridge = new WslHostBridge({
+      keepaliveMs: 0,
+      localDial: (host, port) => {
+        const fake = new Socket();
+        queueMicrotask(() => fake.emit('error', Object.assign(new Error(`refused ${host}:${port}`), { code: 'ECONNREFUSED' })));
+        return fake;
+      },
+    });
+    const info = await bridge.start();
+    const client = new WslBridgeClient({ tunnelPort: info.port, token: info.token, serverPort: 8787 });
+    client.start();
+    try {
+      expect(await bridge.waitUntilConnected(3000)).toBe(true);
+      setWslHostBridge(bridge);
+      // Allowed non-Relay loopback port traverses the bridge on local ECONNREFUSED.
+      const res = await pinnedSend(new URL(`http://127.0.0.1:${mockPort}/`), { method: 'GET', headers: {}, timeoutMs: 5000 }, undefined);
+      expect(res.status).toBe(200);
+      expect(await res.text()).toBe('ok-via-bridge');
+      expect(bridge.stats().streamsOpened).toBe(1);
+      // Blocked Windows system port & Relay serverPort are refused by real bridge enforcement.
+      await expect(bridge.openStream(445)).rejects.toMatchObject({ code: 'EFORBIDDEN' });
+      await expect(bridge.openStream(8787)).rejects.toMatchObject({ code: 'EFORBIDDEN' });
+    } finally {
+      setWslHostBridge(undefined);
+      client.stop();
+      await bridge.stop();
+      await new Promise<void>((resolve) => mockSrv.close(() => resolve()));
     }
   });
 });

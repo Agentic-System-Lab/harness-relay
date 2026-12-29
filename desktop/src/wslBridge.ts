@@ -84,6 +84,7 @@ export class WslBridgeClient {
 
   private tunnel?: Socket;
   private reconnectTimer?: ReturnType<typeof setTimeout>;
+  private stableTimer?: ReturnType<typeof setTimeout>;
   private reconnectAttempts = 0;
   private stopped = false;
   private readonly streams = new Map<number, ActiveTarget>();
@@ -107,12 +108,21 @@ export class WslBridgeClient {
     this.connectTunnel();
   }
 
+  /** Current count of active target streams (for diagnostics and leak-free tests). */
+  activeStreamCount(): number {
+    return this.streams.size + this.pendingDials.size;
+  }
+
   /** Stops the bridge client, closes all active Windows target sockets, and cancels reconnects. */
   stop(): void {
     this.stopped = true;
     if (this.reconnectTimer) {
       clearTimeout(this.reconnectTimer);
       this.reconnectTimer = undefined;
+    }
+    if (this.stableTimer) {
+      clearTimeout(this.stableTimer);
+      this.stableTimer = undefined;
     }
     this.cleanupStreams();
     if (this.tunnel) {
@@ -127,6 +137,7 @@ export class WslBridgeClient {
     const sock = createConnection({ host: this.host, port: this.o.tunnelPort });
     this.tunnel = sock;
     sock.setNoDelay(true);
+    sock.setKeepAlive(true, 15_000);
     const decoder = new WslBridgeFrameDecoder();
     let connectedOnce = false;
 
@@ -136,14 +147,22 @@ export class WslBridgeClient {
         return;
       }
       connectedOnce = true;
-      this.reconnectAttempts = 0;
       sock.write(`${this.o.token}\n`);
+      // Only reset exponential backoff once the authenticated tunnel stays open or receives a valid frame.
+      if (this.stableTimer) clearTimeout(this.stableTimer);
+      this.stableTimer = setTimeout(() => {
+        this.stableTimer = undefined;
+        if (this.tunnel === sock && !sock.destroyed) this.reconnectAttempts = 0;
+      }, 2_000);
+      this.stableTimer.unref?.();
       this.onConnected?.();
     });
 
     sock.on('data', (chunk: Buffer) => {
       try {
-        for (const frame of decoder.push(chunk)) this.handleFrame(frame.type, frame.streamId, frame.payload);
+        const frames = decoder.push(chunk);
+        if (frames.length > 0) this.reconnectAttempts = 0;
+        for (const frame of frames) this.handleFrame(frame.type, frame.streamId, frame.payload);
       } catch {
         sock.destroy();
       }
@@ -154,6 +173,10 @@ export class WslBridgeClient {
     });
 
     sock.on('close', () => {
+      if (this.stableTimer) {
+        clearTimeout(this.stableTimer);
+        this.stableTimer = undefined;
+      }
       if (this.tunnel === sock) this.tunnel = undefined;
       this.cleanupStreams();
       if (this.stopped) return;
@@ -266,6 +289,10 @@ export class WslBridgeClient {
   }
 
   private handleOpen(streamId: number, payload: Buffer): void {
+    if (streamId === 0 || this.streams.has(streamId) || this.pendingDials.has(streamId)) {
+      this.sendFrame(WSL_BRIDGE_FRAME.OPEN_ERR, streamId, Buffer.from('EINVAL', 'utf8'));
+      return;
+    }
     const parsed = decodeOpenPayload(payload);
     if (!parsed) {
       this.sendFrame(WSL_BRIDGE_FRAME.OPEN_ERR, streamId, Buffer.from('EINVAL', 'utf8'));

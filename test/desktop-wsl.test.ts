@@ -499,6 +499,29 @@ describe('the server in WSL2, as the supervisor sees it', () => {
     expect(requests).toEqual([{ type: 'wsl-bridge', port: 51234, token }]);
   });
 
+  it('drops held post-listening messages if server is killed before the deferred microtask runs', async () => {
+    const { start, made } = fakeSpawn();
+    let reach!: (ok: boolean) => void;
+    const server = spawnWslServer(
+      { file: 'wsl.exe', args: [], env: {} },
+      () => {},
+      start,
+      () => new Promise((done) => (reach = done)),
+    );
+    const received: unknown[] = [];
+    server.onMessage((m) => {
+      received.push(m);
+      if ((m as { type?: string }).type === 'listening') server.kill();
+    });
+    made[0]!.child.stdout.write(
+      `${PARENT_LINE}{"type":"listening","host":"127.0.0.1","port":8787}\n${PARENT_LINE}{"type":"wsl-bridge","port":51234,"token":"${'b'.repeat(64)}"}\n`,
+    );
+    await new Promise((r) => setImmediate(r));
+    reach(true);
+    await new Promise((r) => setImmediate(r));
+    expect(received).toEqual([{ type: 'listening', host: '127.0.0.1', port: 8787 }]);
+  });
+
   it('stops a server Windows never reaches, saying why, so that its start fails rather than show an empty window', async () => {
     const { start, made } = fakeSpawn();
     let stopped = 0;

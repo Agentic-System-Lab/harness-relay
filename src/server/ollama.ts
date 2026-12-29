@@ -56,7 +56,7 @@ import { t } from './i18n';
 import { portableInstallEnv, publishPortableDirectory, systemArchiveTool } from './portableInstall';
 import { capture, runProcess } from './process';
 import { isLoopbackHost, relayPorts } from './relaySandbox';
-import { getWslHostBridge, wslBridgeCreateConnection } from './wslHostBridge';
+import { getWslHostBridge, wslBridgeRequestOptions } from './wslHostBridge';
 import {
   OLLAMA_ASSETS,
   OLLAMA_ASSET_TARGETS,
@@ -636,9 +636,7 @@ function streamOllamaPull(
           'Content-Type': 'application/json',
           'Content-Length': Buffer.byteLength(payload),
         },
-        ...(useBridge
-          ? { agent: false, createConnection: wslBridgeCreateConnection(target.protocol as 'http:' | 'https:', bridge!, signal) }
-          : {}),
+        ...(useBridge ? wslBridgeRequestOptions(target.protocol as 'http:' | 'https:', bridge!, signal) : {}),
       },
       (res) => {
         bump();

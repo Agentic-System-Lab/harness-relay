@@ -94,7 +94,7 @@ import {
   relaySandboxHostRoot,
   relaySandboxRoot,
 } from './relaySandbox';
-import { setWslHostBridge, WslHostBridge } from './wslHostBridge';
+import { getWslHostBridge, setWslHostBridge, WslHostBridge } from './wslHostBridge';
 import { Store } from './store';
 import { MeetingService, meetingTranscriptTool } from './meetings';
 import { TtsService } from './tts';
@@ -285,11 +285,12 @@ const browser = new BrowserService({
   dataDir: DATA_DIR,
   // The browser set in Settings, else RELAY_BROWSER's, else one found on this computer.
   executable: () => findBrowser({ configured: settings.tools.browserPath() ?? CONFIG.browser }),
-  // Harness Relay's own ports, the gateway's HTTP endpoint, and the cost proxy: never opened by its browser.
+  // Harness Relay's own ports, the gateway's HTTP endpoint, the cost proxy, and WSL bridge forwarders: never opened by its browser.
   relayPorts: () => [
     ...relayPorts(),
     ...(gateway.httpPort() ? [gateway.httpPort()!] : []),
     ...(costProxy?.listeningPort() ? [costProxy.listeningPort()!] : []),
+    ...(getWslHostBridge()?.activeForwarderPorts() ?? []),
   ],
   own: () => localAddresses(),
   // Where a hand-over's window opens (`browser_hand_over`): beside the desktop app, or on this computer when
@@ -441,6 +442,7 @@ settings.tools.localChromeRelayPorts = () => [
   ...relayPorts(),
   ...(gateway.httpPort() ? [gateway.httpPort()!] : []),
   ...(costProxy?.listeningPort() ? [costProxy.listeningPort()!] : []),
+  ...(getWslHostBridge()?.activeForwarderPorts() ?? []),
 ];
 // Available while it listens (over HTTP no Node.js is needed); without a Node.js, the CLIs that start its
 // program (Claude Code; Cline, OpenHands and Pi in full access) get none, which the reason says.

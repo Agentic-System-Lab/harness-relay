@@ -12,7 +12,7 @@ import {
   type PatchStoreStats,
 } from './toolOutputCompact';
 import { isLoopbackHost, relayPorts } from './relaySandbox';
-import { getWslHostBridge, wslBridgeCreateConnection } from './wslHostBridge';
+import { getWslHostBridge, wslBridgeRequestOptions } from './wslHostBridge';
 
 /**
  * Phase 2 (Loopback LLM Interposition Proxy):
@@ -771,9 +771,7 @@ export class LlmCostProxy {
           method: req.method,
           headers: forwardHeaders,
           signal: ac.signal,
-          ...(useBridge
-            ? { agent: false, createConnection: wslBridgeCreateConnection(parsedTarget.protocol as 'http:' | 'https:', bridge!, ac.signal) }
-            : {}),
+          ...(useBridge ? wslBridgeRequestOptions(parsedTarget.protocol as 'http:' | 'https:', bridge!, ac.signal) : {}),
         },
         (upstreamRes) => {
           const resHeaders: Record<string, string> = {};
