@@ -10424,3 +10424,63 @@ law custom_acp_label_no_company_prefix:
 law short_handle_never_has_company_prefix:
   for kind: Feat.ProviderKind
   {Feat.short_handle_has_company_prefix(kind) == False{} : Bool}
+
+# --- Full-phase restart auto-resume (`src/shared/durable.ts`) ---
+
+law durable_phase_planning_resumes_below_limit:
+  for c: Bool
+  for r: Nat
+  for d: Nat
+  {Dur.recovery_of(False{}, False{}, False{}, False{}, False{}, Dur.NextResumePlanning{}, c, r, Nat.add(r, 1n+d)) == Dur.StepResumePlanning{} : Dur.RecoveryStep}
+
+law durable_phase_checks_resumes_below_limit:
+  for c: Bool
+  for r: Nat
+  for d: Nat
+  {Dur.recovery_of(False{}, False{}, False{}, False{}, False{}, Dur.NextResumeChecks{}, c, r, Nat.add(r, 1n+d)) == Dur.StepResumeChecks{} : Dur.RecoveryStep}
+
+law durable_phase_lead_review_resumes_below_limit:
+  for c: Bool
+  for r: Nat
+  for d: Nat
+  {Dur.recovery_of(False{}, False{}, False{}, False{}, False{}, Dur.NextResumeLeadReview{}, c, r, Nat.add(r, 1n+d)) == Dur.StepResumeLeadReview{} : Dur.RecoveryStep}
+
+law durable_phase_planning_hands_back_at_zero_limit:
+  for c: Bool
+  for r: Nat
+  {Dur.recovery_of(False{}, False{}, False{}, False{}, False{}, Dur.NextResumePlanning{}, c, r, 0n) == Dur.StepHandBack{} : Dur.RecoveryStep}
+
+law durable_phase_checks_hands_back_at_zero_limit:
+  for c: Bool
+  for r: Nat
+  {Dur.recovery_of(False{}, False{}, False{}, False{}, False{}, Dur.NextResumeChecks{}, c, r, 0n) == Dur.StepHandBack{} : Dur.RecoveryStep}
+
+law durable_phase_lead_review_hands_back_at_zero_limit:
+  for c: Bool
+  for r: Nat
+  {Dur.recovery_of(False{}, False{}, False{}, False{}, False{}, Dur.NextResumeLeadReview{}, c, r, 0n) == Dur.StepHandBack{} : Dur.RecoveryStep}
+
+law durable_phase_resumes_respect_stop:
+  for p: Dur.Pending
+  for tr: Bool
+  for tl: Bool
+  for c: Bool
+  for r: Nat
+  for lim: Nat
+  {Dur.recovery_of(False{}, False{}, True{}, tr, tl, Dur.next_of(p), c, r, lim) == Dur.StepStopped{} : Dur.RecoveryStep}
+
+law durable_phase_resumes_respect_wait_user:
+  for p: Dur.Pending
+  for st: Bool
+  for tr: Bool
+  for tl: Bool
+  for c: Bool
+  for r: Nat
+  for lim: Nat
+  {Dur.recovery_of(False{}, True{}, st, tr, tl, Dur.next_of(p), c, r, lim) == Dur.StepWaitUser{} : Dur.RecoveryStep}
+
+law durable_phase_resumes_bounded:
+  for p: Dur.Pending
+  for lim: Nat
+  for d: Nat
+  {Dur.restarts_taking_step(1n+Nat.add(lim, d), Dur.next_of(p), 0n, lim) == lim : Nat}

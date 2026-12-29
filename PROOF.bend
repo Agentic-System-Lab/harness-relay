@@ -3744,6 +3744,12 @@ def durable_step_below_limit(r: Nat, q: Nat, p: Dur.Pending) -> {True{} == Dur.t
           {==}
         case Dur.PendingDrainQueue{}:
           {==}
+        case Dur.PendingResumePlanning{}:
+          {==}
+        case Dur.PendingResumeChecks{}:
+          {==}
+        case Dur.PendingResumeLeadReview{}:
+          {==}
     case 1n+s:
       durable_step_below_limit(s, q, p)
 
@@ -3757,6 +3763,12 @@ def durable_step_at_limit(r: Nat, p: Dur.Pending) -> {False{} == Dur.takes_step(
         case Dur.PendingAutoFix{}:
           {==}
         case Dur.PendingDrainQueue{}:
+          {==}
+        case Dur.PendingResumePlanning{}:
+          {==}
+        case Dur.PendingResumeChecks{}:
+          {==}
+        case Dur.PendingResumeLeadReview{}:
           {==}
     case 1n+s:
       durable_step_at_limit(s, p)
@@ -13800,3 +13812,56 @@ def Laws.short_handle_never_has_company_prefix(kind):
       {==}
     case Feat.ProviderCustomAcp{}:
       {==}
+
+# --- Full-phase restart auto-resume proofs ---
+
+def Laws.durable_phase_planning_resumes_below_limit(c, r, d):
+  match r:
+    case 0n:
+      {==}
+    case 1n+k:
+      Laws.durable_phase_planning_resumes_below_limit(c, k, d)
+
+def Laws.durable_phase_checks_resumes_below_limit(c, r, d):
+  match r:
+    case 0n:
+      {==}
+    case 1n+k:
+      Laws.durable_phase_checks_resumes_below_limit(c, k, d)
+
+def Laws.durable_phase_lead_review_resumes_below_limit(c, r, d):
+  match r:
+    case 0n:
+      {==}
+    case 1n+k:
+      Laws.durable_phase_lead_review_resumes_below_limit(c, k, d)
+
+def Laws.durable_phase_planning_hands_back_at_zero_limit(c, r):
+  match r:
+    case 0n:
+      {==}
+    case 1n+_:
+      {==}
+
+def Laws.durable_phase_checks_hands_back_at_zero_limit(c, r):
+  match r:
+    case 0n:
+      {==}
+    case 1n+_:
+      {==}
+
+def Laws.durable_phase_lead_review_hands_back_at_zero_limit(c, r):
+  match r:
+    case 0n:
+      {==}
+    case 1n+_:
+      {==}
+
+def Laws.durable_phase_resumes_respect_stop(p, tr, tl, c, r, lim):
+  {==}
+
+def Laws.durable_phase_resumes_respect_wait_user(p, st, tr, tl, c, r, lim):
+  {==}
+
+def Laws.durable_phase_resumes_bounded(p, lim, d):
+  durable_steps_left(p, lim, 0n, d)

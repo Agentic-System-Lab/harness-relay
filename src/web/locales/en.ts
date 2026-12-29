@@ -7622,13 +7622,13 @@ export const en: Messages = {
       modelSwitches: {
         label: 'Automatic model switches in a turn',
         description:
-          "How many times a member's turn may move to another model of its CLI, or the same model on another account, when its model keeps failing or its plan's limit is reached. Never to another CLI, nor off your own endpoint. 0 turns switching off.",
+          "How many times a member's turn, team design or lead review may move to another model of its CLI, or the same model on another account, when its model keeps failing or its plan's limit is reached. Never to another CLI, nor off your own endpoint. 0 turns switching off.",
         unit: 'times',
       },
       restartResumes: {
         label: 'Continue after a restart',
         description:
-          'How many times in a row a reply cut off when Harness Relay stopped (a restart, an update, a crash) carries on by itself once it starts again. 0: it waits for you to Continue.',
+          'How many times in a row a team design, reply, team checks, lead review, side follow-up or cross-project relay cut off when Harness Relay stopped (a restart, an update, a crash) carries on by itself once it starts again. 0: it waits for you to Continue.',
         unit: 'times',
       },
       turnHeartbeatMinutes: {

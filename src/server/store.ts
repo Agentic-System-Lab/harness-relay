@@ -9506,6 +9506,8 @@ export class Store {
     hand_back_reason: CrossProjectHandBackReason | null;
     error: string | null;
     hidden: number;
+    resumes?: number | null;
+    lang?: string | null;
     created_at: number;
     updated_at: number;
     answered_at: number | null;
@@ -9533,6 +9535,8 @@ export class Store {
       ...(r.hand_back_reason ? { handBackReason: r.hand_back_reason } : {}),
       ...(r.error ? { error: r.error } : {}),
       ...(r.hidden ? { hidden: r.hidden } : {}),
+      ...(r.resumes ? { resumes: r.resumes } : {}),
+      ...(r.lang === 'en' || r.lang === 'zh-TW' ? { lang: r.lang } : {}),
       createdAt: r.created_at,
       updatedAt: r.updated_at,
       ...(r.answered_at !== null ? { answeredAt: r.answered_at } : {}),
@@ -9609,8 +9613,8 @@ export class Store {
            id, thread_id, from_group_id, from_group_name, to_group_id, to_group_name,
            intent, origin, source_thread_id, source_thread_title, source_agent_name,
            from_permission, hop, chain_json, text, status, reply_text, adjustment_version,
-           hand_back_reason, error, hidden, created_at, updated_at, answered_at
-         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+           hand_back_reason, error, hidden, resumes, lang, created_at, updated_at, answered_at
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT(id) DO UPDATE SET
            from_group_name = excluded.from_group_name,
            to_group_name = excluded.to_group_name,
@@ -9620,6 +9624,8 @@ export class Store {
            hand_back_reason = excluded.hand_back_reason,
            error = excluded.error,
            hidden = excluded.hidden,
+           resumes = excluded.resumes,
+           lang = excluded.lang,
            updated_at = excluded.updated_at,
            answered_at = excluded.answered_at`,
       )
@@ -9645,6 +9651,8 @@ export class Store {
         nul(relay.handBackReason),
         nul(relay.error),
         relay.hidden ?? 0,
+        relay.resumes ?? 0,
+        nul(relay.lang),
         relay.createdAt,
         relay.updatedAt,
         nul(relay.answeredAt),

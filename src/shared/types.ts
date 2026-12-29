@@ -5383,10 +5383,59 @@ export interface DurableCheckpoint {
   began?: true;
   /**
    * What a run that designs (phase `planning`) designs: the team for a message, an automation's team, the team for an
-   * automation's several skills, or the check of a team the user confirmed. A restart that cuts it off says what to
-   * press for each (`cutOffAtRestart()`).
+   * automation's several skills, or the check of a team the user confirmed. A restart that cuts it off resumes it while
+   * restarts remain (`resume_planning`), or says what to press (`cutOffAtRestart()`).
    */
   design?: DurableDesign;
+  /** Plan card message id created during `planning` (or confirmed plan card for `team_check`), reused on restart resume. */
+  planMessageId?: string;
+  /** Provenance carried across a restarted `planning` run so auto-confirm & budgets preserve unattended/autonomous flags. */
+  planContext?: {
+    refuseApprovals?: boolean;
+    unattended?: string;
+    autonomous?: boolean;
+    projectWake?: boolean;
+    watchedJobWake?: boolean;
+    forcedReadOnly?: boolean;
+    usageQuestionId?: string;
+    skillsDesign?: boolean;
+  };
+  /** Checks card message id created during `checks` (post-turn or standalone recheck), resumed on restart. */
+  checksMessageId?: string;
+  /** True when a `checks` durable run was started by a standalone user recheck (`recheckChecks()`). */
+  checksRecheck?: boolean;
+  /** Preserves explicit user confirmation of modified check-config files across restart of a confirmed recheck. */
+  checksConfirm?: boolean;
+  /** Message index where the run's agent replies began, for resuming post-turn checks/auto-fix/review. */
+  checksRunFrom?: number;
+  /** Prior auto-fix attempt count carried into post-turn checks so auto-fix limits hold across restarts. */
+  checksAutoFix?: number;
+  /** Context carried into post-turn checks for unattended/autonomous/read-only enforcement and follow-up review. */
+  checksContext?: {
+    refuseApprovals?: boolean;
+    unattended?: string;
+    autonomous?: boolean;
+    projectWake?: boolean;
+    watchedJobWake?: boolean;
+    forcedReadOnly?: boolean;
+    usageQuestionId?: string;
+  };
+  /** Review card message id created during `lead_review` (or targeted by `reviewAgain()`), reused on restart resume. */
+  reviewMessageId?: string;
+  /** True when a `lead_review` durable run was started by manual `reviewAgain()`. */
+  reviewOnly?: boolean;
+  /** Question usage id carried into a resumed `lead_review` run. */
+  reviewUsageQuestionId?: string;
+  /** Context carried into post-turn lead review for unattended/autonomous/read-only provenance across restarts. */
+  reviewContext?: {
+    refuseApprovals?: boolean;
+    unattended?: string;
+    autonomous?: boolean;
+    projectWake?: boolean;
+    watchedJobWake?: boolean;
+    forcedReadOnly?: boolean;
+    usageQuestionId?: string;
+  };
   /**
    * The user stopped this run (their Stop, the chat's or a message's "Stop and ask this instead": `Orchestrator.stopHold()`,
    * written with the hold): a restart that finds it still `running` carries nothing of it on (`recoveryStep()`'s
@@ -6460,6 +6509,10 @@ export interface CrossProjectRelay {
   handBackReason?: CrossProjectHandBackReason;
   error?: string;
   hidden?: number;
+  /** Consecutive restart auto-resumes already used for this relay (`backgroundResumeStep()`). */
+  resumes?: number;
+  /** Language of the request that initiated or retried this relay, restored across restarts. */
+  lang?: Lang;
   createdAt: number;
   updatedAt: number;
   answeredAt?: number;
@@ -7505,7 +7558,7 @@ export const DEFAULT_LIMITS: ServerLimits = {
   jobWakesInARow: 10,
   turnRetries: 2,
   modelSwitches: 2,
-  restartResumes: 2,
+  restartResumes: 10,
   turnHeartbeatMinutes: 15,
   freshHistoryMaxChars: 200_000,
   eventRetries: 2,
@@ -7687,7 +7740,7 @@ export const SERVER_LIMIT_SPECS: Record<ServerLimitKey, ServerLimitSpec> = {
     key: 'restartResumes',
     env: 'RELAY_RESTART_RESUMES',
     min: 0,
-    max: 5,
+    max: 20,
     defaultValue: DEFAULT_LIMITS.restartResumes,
   },
   turnHeartbeatMinutes: {
