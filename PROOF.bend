@@ -13569,3 +13569,62 @@ def Laws.preview_error_page_wraps_blank_html_doc_errors():
 
 def Laws.preview_error_page_preserves_visible_html_doc_errors():
   {==}
+
+# --- Default Relay tool group access & 2-step first-run onboarding ---
+
+def Laws.relay_browser_defaults_to_all_members():
+  {==}
+
+def Laws.relay_opt_in_group_never_defaults_on(on_demand):
+  match on_demand:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.relay_explicit_empty_always_disables(kind, on_demand):
+  match kind:
+    case Feat.RGDefaultEnabled{}:
+      {==}
+    case Feat.RGOptIn{}:
+      {==}
+
+def Laws.relay_on_demand_never_defaults_to_all(kind):
+  match kind:
+    case Feat.RGDefaultEnabled{}:
+      {==}
+    case Feat.RGOptIn{}:
+      {==}
+
+def Laws.relay_explicit_list_always_respected(kind, on_demand):
+  match kind:
+    case Feat.RGDefaultEnabled{}:
+      {==}
+    case Feat.RGOptIn{}:
+      {==}
+
+def Laws.default_relay_app_never_suppresses_kit_prompt(applied):
+  match applied:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.applied_non_default_item_counts_as_user_applied():
+  {==}
+
+def Laws.unapplied_item_never_counts_as_user_applied(is_default):
+  {==}
+
+def Laws.first_run_steps_hidden_with_conversations(has_base):
+  {==}
+
+def Laws.first_run_steps_hidden_after_tour_base(has_conv):
+  match has_conv:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.first_run_steps_shown_on_fresh_visit():
+  {==}

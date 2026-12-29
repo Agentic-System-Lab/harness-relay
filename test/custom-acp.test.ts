@@ -807,7 +807,8 @@ describe('Custom ACP harness automated probe, store, HTTP API, and runtime runne
         const emptyTools = (await (await json('/api/tools', 'GET')).json()) as import('../src/shared/types').ToolLibraryView;
         expect(emptyTools.mcpServers).toEqual([]);
         expect(emptyTools.skills).toEqual([]);
-        expect(emptyTools.relayTools.find((g) => g.group === 'browser')!.providers).toEqual([]);
+        expect(emptyTools.relayTools.find((g) => g.group === 'browser')!.providers).not.toContain('acp:missing-cli');
+        expect(emptyTools.relayTools.find((g) => g.group === 'mail')!.providers).toEqual([]);
 
         // 2. Admit a real custom ACP harness (`acp:good-cli`).
         const probeRes = await json('/api/custom-acp/probe', 'POST', {

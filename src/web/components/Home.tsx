@@ -1,7 +1,7 @@
 import { Fragment } from 'react';
 import type { ConversationSummary } from '../../shared/types';
 import { fromHomeScreen } from '../alerts';
-import { RECOMMENDED_TOOLS_ANCHOR, hashFor, revealAnchor, settingsHref } from '../route';
+import { hashFor, settingsHref } from '../route';
 import { useT } from '../i18n';
 import { useSeasonalTheme } from '../seasonal';
 import { AnimatedLogo } from './Logo';
@@ -19,7 +19,7 @@ export function Home({
   waiting,
   mobile,
   welcome,
-  kitSetup,
+  firstRunSteps,
   members,
   onNewMeeting,
   onNewGroup,
@@ -28,8 +28,8 @@ export function Home({
   mobile: boolean;
   /** A first visit: a first question (or a first member, with none ready), and the tour beside it. */
   welcome?: { onTour: () => void };
-  /** First-run onboarding: offer scenario tool kits between adding the first member and asking a question. */
-  kitSetup?: { onSkip: () => void };
+  /** First-run 2-step cue: Add a member → Try a question (shown until the first chat is created). */
+  firstRunSteps?: boolean;
   /** How many members can answer; undefined until known. */
   members?: number;
   /** Starts a fresh conversation ready for local meeting notes. */
@@ -41,7 +41,6 @@ export function Home({
   const seasonal = useSeasonalTheme();
   // No member can answer yet: adding one is the first step, not a question.
   const noMember = members === 0;
-  const pickKitsStep = !noMember && Boolean(kitSetup);
   return (
     <div className="page-center">
       <div className="home-hero">
@@ -55,7 +54,7 @@ export function Home({
           ))}
         </h1>
         {seasonal && <p className="home-greeting">{t.settings.seasonal.greetings[seasonal]}</p>}
-        {kitSetup && (
+        {firstRunSteps && (
           <ol className="home-steps" aria-label={t.home.setupStepsLabel}>
             <li className={noMember ? 'home-step current' : 'home-step done'} aria-current={noMember ? 'step' : undefined}>
               <span className="home-step-num" aria-hidden="true">
@@ -63,47 +62,30 @@ export function Home({
               </span>
               <span>{t.home.stepMember}</span>
             </li>
-            <li className={pickKitsStep ? 'home-step current' : 'home-step'} aria-current={pickKitsStep ? 'step' : undefined}>
+            <li className={!noMember ? 'home-step current' : 'home-step'} aria-current={!noMember ? 'step' : undefined}>
               <span className="home-step-num" aria-hidden="true">
                 2
-              </span>
-              <span>{t.home.stepKits}</span>
-            </li>
-            <li className="home-step">
-              <span className="home-step-num" aria-hidden="true">
-                3
               </span>
               <span>{t.home.stepAsk}</span>
             </li>
           </ol>
         )}
         <div className="home-actions">
-          {pickKitsStep ? (
-            <>
-              <a className="primary home-start-kits" href={settingsHref('apps')} onClick={() => revealAnchor(RECOMMENDED_TOOLS_ANCHOR)}>
-                {t.home.pickKits}
-              </a>
-              <a className="ghost home-start" href={hashFor({ page: 'new' })} onClick={kitSetup?.onSkip}>
-                {welcome ? t.home.tryQuestion : t.home.start}
-              </a>
-            </>
-          ) : (
-            /* New chat, and beside it the same ▾ as the sidebar's (design 8.4); adding a first member stands alone. */
-            <span className={noMember ? 'home-split solo' : 'home-split'}>
-              <a className="primary home-start" href={noMember ? settingsHref('overview') : hashFor({ page: 'new' })}>
-                {noMember ? t.home.addMember : welcome ? t.home.tryQuestion : t.home.start}
-              </a>
-              {!noMember && (
-                <MenuButton
-                  className="primary home-more"
-                  label={t.sidebar.moreToCreate}
-                  items={createItems(t, { newMeeting: onNewMeeting, newGroup: onNewGroup })}
-                >
-                  <ChevronIcon size={15} />
-                </MenuButton>
-              )}
-            </span>
-          )}
+          {/* New chat, and beside it the same ▾ as the sidebar's (design 8.4); adding a first member stands alone. */}
+          <span className={noMember ? 'home-split solo' : 'home-split'}>
+            <a className="primary home-start" href={noMember ? settingsHref('overview') : hashFor({ page: 'new' })}>
+              {noMember ? t.home.addMember : welcome ? t.home.tryQuestion : t.home.start}
+            </a>
+            {!noMember && (
+              <MenuButton
+                className="primary home-more"
+                label={t.sidebar.moreToCreate}
+                items={createItems(t, { newMeeting: onNewMeeting, newGroup: onNewGroup })}
+              >
+                <ChevronIcon size={15} />
+              </MenuButton>
+            )}
+          </span>
           {welcome && (
             <button type="button" className="ghost home-tour" onClick={welcome.onTour}>
               {t.home.tour}

@@ -1,22 +1,23 @@
+import { isDefaultEnabledRelayGroup } from '../shared/apps';
+import type { RecommendedToolView } from '../shared/types';
+
 // The guided tour: a checklist of short topics (components/Onboarding.tsx), each checked once read.
 // Before the checklist, a browser kept only the last tour version it finished or skipped, in DONE_KEY
 // (pre-versioned tours stored '1'): every topic up to that version counts as read.
 const DONE_KEY = 'relay:onboarded';
 /** The topics read, each at the revision it was read in, and the version a "Not now" answered. */
 const GUIDE_KEY = 'relay:guide';
-/** Set once the user picks a scenario kit or skips the first-run tool-kit step. */
-export const KITS_SETUP_KEY = 'relay:kits-setup-done';
 /** Set when the user explicitly collapses Recommended scenario kits in Settings → Tools. */
 export const KITS_COLLAPSED_KEY = 'relay:kits-collapsed';
 /** Set when the user dismisses the scenario tool-kit shortcut in New chat / automation / project. */
 export const KITS_PROMPT_DISMISSED_KEY = 'relay:kits-prompt-dismissed';
-export const TOUR_VERSION = 88;
+export const TOUR_VERSION = 89;
 
 /** Ordered like tour.steps in both locales. Topics added after the checklist also record when they first appeared. */
 export const TOUR_STEPS = [
   { id: 'welcome', revision: 17 },
   { id: 'agents', revision: 81 }, // signing in, pausing/resuming members without signing out or deleting, member character avatars & clickable role profiles, the open agents' model connections (incl. one-click local Ollama install & quick-connect), custom ACP harnesses with automated compatibility checks, per-task lead model routing (auto-populated member model dropdown), simplified long-term memory (FTS5/optional local vector recall, retention & dry-run tidy), suggestions and agent config, Settings' search
-  { id: 'apps', revision: 83 }, // recommended scenario kits, on-demand tool scoping, Auto Team tool suggestions, common apps and the tool library (for built-in and custom ACP CLIs)
+  { id: 'apps', revision: 89 }, // built-in Browser ready for all members by default, recommended scenario kits, on-demand tool scoping, Auto Team tool suggestions, common apps and the tool library (for built-in and custom ACP CLIs)
   { id: 'chat', revision: 64 }, // examples, meeting notes, More settings, per-member read-only cap in Team settings, attachments, local/cloud voice input
   { id: 'team', revision: 87 }, // replies as they come, Search modal quick-switch, Ask the Lead Member (read-only text/voice Q&A with audio playback & routing), pin chats/groups/projects & drag-reorder sidebar items, auto-read, the Files panel, background jobs (their row)
   { id: 'replies', revision: 81, introduced: 47 }, // collapsible recalled-memory disclosure & memory cards, voice output (listen to replies, round digests & spoken briefings, distinct member voices), interactive cards & canvases, private side follow-ups (whole reply or selected text with history cues & share page), whoever answered alone answers next, skills picked with /, share through a reply, each stage's usage
@@ -125,27 +126,32 @@ export function markRead(id: TopicId): void {
   writeGuide((state) => (isRead(state, id) ? state : { ...state, seen: { ...state.seen, [id]: revision } }));
 }
 
-/** Whether the first-run scenario tool-kit onboarding step should be offered before the first question. */
-export function shouldOfferKitSetup(guide: GuideState | null, kitsDone: boolean, hasConversations: boolean): boolean {
-  if (kitsDone || hasConversations) return false;
+/**
+ * Whether the first-run 2-step getting-started guide (Add a member → Try a question) should be shown
+ * before the user's first conversation. Mirrors `first_run_steps_shown` in `bend/features.bend`.
+ */
+export function shouldShowFirstRunSteps(guide: GuideState | null, hasConversations: boolean): boolean {
+  if (hasConversations) return false;
   if (guide !== null && guide.base > 0) return false;
   return true;
 }
 
-export function readKitsSetupDone(): boolean {
-  try {
-    return localStorage.getItem(KITS_SETUP_KEY) === '1';
-  } catch {
-    return false;
-  }
+/**
+ * Whether a recommended item counts as user-applied for auto-expanding Recommended scenario kits
+ * and showing the creation-page shortcut. Default-enabled built-in apps (`relay:browser`) do NOT
+ * count so fresh installs keep showing scenario kit discovery on New chat / automation / project.
+ * Mirrors `rec_counts_as_user_applied` in `bend/features.bend`.
+ */
+export function countsAsUserAppliedRecommendation(item: Pick<RecommendedToolView, 'kind' | 'group' | 'status'>): boolean {
+  const applied = item.status === 'on-demand' || item.status === 'always';
+  if (!applied) return false;
+  if (item.kind === 'relay' && item.group && isDefaultEnabledRelayGroup(item.group)) return false;
+  return true;
 }
 
-export function markKitsSetupDone(): void {
-  try {
-    localStorage.setItem(KITS_SETUP_KEY, '1');
-  } catch {
-    /* storage unavailable */
-  }
+/** Counts recommended items explicitly applied beyond default-enabled built-in apps. */
+export function countUserAppliedRecommendations(items: readonly Pick<RecommendedToolView, 'kind' | 'group' | 'status'>[]): number {
+  return items.filter(countsAsUserAppliedRecommendation).length;
 }
 
 /** Whether Recommended scenario kits should auto-expand when visiting Settings → Tools directly. */

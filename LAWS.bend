@@ -10233,3 +10233,48 @@ law preview_error_page_wraps_blank_html_doc_errors:
 
 law preview_error_page_preserves_visible_html_doc_errors:
   {Sec.preview_error_page_needed(True{}, True{}, True{}, True{}) == False{} : Bool}
+
+# --- Default Relay tool group access & 2-step first-run onboarding ---
+
+law relay_browser_defaults_to_all_members:
+  {Feat.relay_group_effective_access(Feat.RGDefaultEnabled{}, Feat.RSUnset{}, False{}) == Feat.REAllMembers{} : Feat.RelayEffectiveAccess}
+
+law relay_opt_in_group_never_defaults_on:
+  for on_demand: Bool
+  {Feat.relay_group_effective_access(Feat.RGOptIn{}, Feat.RSUnset{}, on_demand) == Feat.RENone{} : Feat.RelayEffectiveAccess}
+
+law relay_explicit_empty_always_disables:
+  for kind: Feat.RelayGroupKind
+  for on_demand: Bool
+  {Feat.relay_group_effective_access(kind, Feat.RSExplicitEmpty{}, on_demand) == Feat.RENone{} : Feat.RelayEffectiveAccess}
+
+law relay_on_demand_never_defaults_to_all:
+  for kind: Feat.RelayGroupKind
+  {Feat.relay_group_effective_access(kind, Feat.RSUnset{}, True{}) == Feat.RENone{} : Feat.RelayEffectiveAccess}
+
+law relay_explicit_list_always_respected:
+  for kind: Feat.RelayGroupKind
+  for on_demand: Bool
+  {Feat.relay_group_effective_access(kind, Feat.RSExplicitList{}, on_demand) == Feat.REExplicit{} : Feat.RelayEffectiveAccess}
+
+law default_relay_app_never_suppresses_kit_prompt:
+  for applied: Bool
+  {Feat.rec_counts_as_user_applied(applied, True{}) == False{} : Bool}
+
+law applied_non_default_item_counts_as_user_applied:
+  {Feat.rec_counts_as_user_applied(True{}, False{}) == True{} : Bool}
+
+law unapplied_item_never_counts_as_user_applied:
+  for is_default: Bool
+  {Feat.rec_counts_as_user_applied(False{}, is_default) == False{} : Bool}
+
+law first_run_steps_hidden_with_conversations:
+  for has_base: Bool
+  {Feat.first_run_steps_shown(True{}, has_base) == False{} : Bool}
+
+law first_run_steps_hidden_after_tour_base:
+  for has_conv: Bool
+  {Feat.first_run_steps_shown(has_conv, True{}) == False{} : Bool}
+
+law first_run_steps_shown_on_fresh_visit:
+  {Feat.first_run_steps_shown(False{}, False{}) == True{} : Bool}

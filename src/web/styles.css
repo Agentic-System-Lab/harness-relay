@@ -1527,14 +1527,13 @@ p {
   animation: home-line-in 0.5s cubic-bezier(0.22, 1, 0.36, 1) 0.65s both;
 }
 
-.home-start,
-.home-start-kits {
+.home-start {
   text-decoration: none;
   padding: 10px 22px;
   border-radius: 999px;
 }
 
-/* First-run 3-step cue on Home: Add a member -> Pick tool kits -> Try a question. */
+/* First-run 2-step cue on Home: Add a member -> Try a question. */
 .home-steps {
   display: flex;
   flex-wrap: wrap;
@@ -16666,7 +16665,6 @@ summary:focus-visible,
 
 @media (pointer: coarse) {
   .home-start,
-  .home-start-kits,
   .home-tour {
     min-height: 44px;
     display: inline-flex;

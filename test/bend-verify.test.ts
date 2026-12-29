@@ -39,6 +39,8 @@ import {
   sidebarPinEffect,
   sidebarReorderAcceptsItem,
 } from '../src/shared/sidebarOrder';
+import { isDefaultEnabledRelayGroup, resolveRelayGroupProviders } from '../src/shared/apps';
+import { countsAsUserAppliedRecommendation, parseGuide, shouldShowFirstRunSteps } from '../src/web/tour';
 import type { SidebarDragKind, SidebarDropZone, SidebarStepDirection } from '../src/shared/types';
 import {
   classifyViewerLink,
@@ -13839,6 +13841,81 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
             expect(outcomeTag[ts], `${d.ts} -> ${z.ts} same=${sameSection} proj=${involvesProject}`).toBe(bend.$);
           }
         }
+      }
+    }
+  });
+
+  it('cross-checks default Relay browser access, user-applied kit counting, and 2-step first-run onboarding against bend/features.bend', async () => {
+    const features = await load('features');
+    // 1. Exhaustive check of `relay_group_effective_access` driven against BOTH pure `resolveRelayGroupProviders()` AND real `ToolLibrary`.
+    const groups: Array<{ group: 'browser' | 'mail'; kindTag: string }> = [
+      { group: 'browser', kindTag: 'RGDefaultEnabled' },
+      { group: 'mail', kindTag: 'RGOptIn' },
+    ];
+    const storedStates = ['unset', 'empty', 'explicit'] as const;
+    const storedTag: Record<(typeof storedStates)[number], string> = {
+      unset: 'RSUnset',
+      empty: 'RSExplicitEmpty',
+      explicit: 'RSExplicitList',
+    };
+    const allWithCustom = [...PROVIDERS, 'acp:demo' as const];
+    for (const { group, kindTag } of groups) {
+      expect(isDefaultEnabledRelayGroup(group)).toBe(group === 'browser');
+      for (const st of storedStates) {
+        for (const onDemand of [false, true]) {
+          const stored = st === 'unset' ? undefined : st === 'empty' ? { [group]: [] } : { [group]: ['claude' as const] };
+          const onDemandList = onDemand ? [group] : [];
+          const resolved = resolveRelayGroupProviders(group, stored, onDemandList, allWithCustom, (l) =>
+            l.filter((x): x is (typeof allWithCustom)[number] => allWithCustom.includes(x as never)),
+          );
+          const tsTag = resolved.length === 0 ? 'RENone' : resolved.length === allWithCustom.length ? 'REAllMembers' : 'REExplicit';
+          const bend = features.relay_group_effective_access!({ $: kindTag }, { $: storedTag[st] }, onDemand) as { $: string };
+          expect(tsTag, `pure ${group} ${st} onDemand=${onDemand}`).toBe(bend.$);
+
+          // Drive real `ToolLibrary` backed by SQLite so persisted defaults & overrides match the formal model.
+          const db = openDatabase(':memory:');
+          try {
+            if (st !== 'unset' || onDemand) {
+              db.prepare("INSERT INTO app_settings (key, value) VALUES ('tool_library', ?)").run(
+                JSON.stringify({
+                  mcpServers: [],
+                  skills: [],
+                  memory: { all: '' },
+                  relayTools: stored ?? {},
+                  ...(onDemand ? { onDemandRelay: [group] } : {}),
+                }),
+              );
+            }
+            const lib = new ToolLibrary(db, undefined, undefined, () => ['acp:demo']);
+            const libProviders = lib.relayProviders(group);
+            const libTag =
+              libProviders.length === 0 ? 'RENone' : libProviders.length === allWithCustom.length ? 'REAllMembers' : 'REExplicit';
+            expect(libTag, `ToolLibrary ${group} ${st} onDemand=${onDemand}`).toBe(bend.$);
+          } finally {
+            db.close();
+          }
+        }
+      }
+    }
+
+    // 2. Exhaustive check of `rec_counts_as_user_applied` against `countsAsUserAppliedRecommendation()`.
+    for (const applied of [false, true]) {
+      for (const isDefault of [false, true]) {
+        const status = applied ? ('always' as const) : ('not-applied' as const);
+        const item = isDefault ? { kind: 'relay' as const, group: 'browser' as const, status } : { kind: 'skill' as const, status };
+        const ts = countsAsUserAppliedRecommendation(item);
+        const bend = Boolean(features.rec_counts_as_user_applied!(applied, isDefault));
+        expect(ts, `applied=${applied} default=${isDefault}`).toBe(bend);
+      }
+    }
+
+    // 3. Exhaustive check of `first_run_steps_shown` against `shouldShowFirstRunSteps()`.
+    for (const hasConversations of [false, true]) {
+      for (const hasBase of [false, true]) {
+        const guide = hasBase ? parseGuide('89', null) : null;
+        const ts = shouldShowFirstRunSteps(guide, hasConversations);
+        const bend = Boolean(features.first_run_steps_shown!(hasConversations, hasBase));
+        expect(ts, `hasConv=${hasConversations} hasBase=${hasBase}`).toBe(bend);
       }
     }
   });
