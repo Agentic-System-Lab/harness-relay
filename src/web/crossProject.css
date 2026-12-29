@@ -1124,24 +1124,8 @@
   text-decoration: underline;
 }
 
-.xp-sidebar-map-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  padding: 2px 6px;
-  border-radius: 6px;
-  font-size: 0.72rem;
-  color: var(--muted);
-  text-decoration: none;
-  border: 1px solid transparent;
-}
-
-.xp-sidebar-map-btn:hover,
-.xp-sidebar-map-btn[aria-current='page'] {
-  color: var(--text);
-  background: var(--surface-2, var(--surface));
-  border-color: var(--border);
-}
+/* `.xp-sidebar-map-btn` lives in `styles.css` (eagerly loaded) because `SidebarGroups.tsx` renders it
+   on initial load before `ProjectsMapView` or `CrossProjectPanel` chunks are imported. */
 
 /* Fullscreen Cross-Project Map Overlay & Details Pane / Mobile Sheet */
 
@@ -1458,8 +1442,7 @@
   .xp-relays-empty-filtered button,
   .xp-field select,
   .xp-field input,
-  .xp-followup-chip button,
-  .xp-sidebar-map-btn {
+  .xp-followup-chip button {
     min-height: 44px;
   }
 

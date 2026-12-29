@@ -12291,6 +12291,37 @@ def Laws.side_panel_header_never_overlaps_adjacent(panel, pointer, ctrl):
     case _ UiLayout.PointerCoarse{} _:
       {==}
 
+def Laws.eager_component_in_lazy_sheet_never_valid():
+  {==}
+
+def Laws.eager_sheet_always_loaded(lazy_visited):
+  match lazy_visited:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.lazy_sheet_unloaded_before_first_click():
+  {==}
+
+def Laws.required_stylesheet_always_valid(mount):
+  match mount:
+    case UiLayout.MountEager{}:
+      {==}
+    case UiLayout.MountLazy{}:
+      {==}
+
+def Laws.css_placement_valid_iff_styled_before_first_click(mount, sheet):
+  match mount sheet:
+    case UiLayout.MountEager{} UiLayout.SheetEager{}:
+      {==}
+    case UiLayout.MountEager{} UiLayout.SheetLazy{}:
+      {==}
+    case UiLayout.MountLazy{} UiLayout.SheetEager{}:
+      {==}
+    case UiLayout.MountLazy{} UiLayout.SheetLazy{}:
+      {==}
+
 # --- Task map: density, semantic zoom, lineage highlighting, filtering & fullscreen details ---
 
 def Laws.task_map_complex_defaults_compact():
