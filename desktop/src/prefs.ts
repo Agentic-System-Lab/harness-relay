@@ -8,7 +8,7 @@ import { DEFAULT_PORT } from '../../src/server/ports';
 import { asDesktopLang, type DesktopLang } from './i18n';
 
 export interface DesktopPrefs {
-  /** Keep the computer from going to sleep while the app runs (so the phone can reach it). */
+  /** Keep the computer from going to sleep while the app runs (so the phone can reach it); on by default. */
   keepAwake: boolean;
   /** The port the server listens on (also the one shared with the tailnet). */
   port: number;
@@ -58,9 +58,20 @@ export interface DesktopPrefs {
    * or `'home'` (the user's home folder) for an existing install upgraded from an earlier version.
    */
   defaultFolder?: 'chats' | 'home';
+  /**
+   * Whether the desktop app has settled its one-time startup default for "Open at login"
+   * (`resolveDefaultOpenAtLogin()` in `desktop/src/lifecycle.ts`). Once `true`, startup never
+   * re-enables "Open at login" if the user turns it off in the tray menu or OS settings.
+   */
+  openAtLoginInitialized?: true;
 }
 
-export const DEFAULT_PREFS: DesktopPrefs = { keepAwake: false, port: DEFAULT_PORT };
+export const DEFAULT_PREFS: DesktopPrefs = { keepAwake: true, port: DEFAULT_PORT };
+
+/** Resolves the effective `keepAwake` value: honors explicit booleans and defaults to `true` otherwise. */
+export function resolveKeepAwake(saved: unknown): boolean {
+  return typeof saved === 'boolean' ? saved : DEFAULT_PREFS.keepAwake;
+}
 
 /** A host name: lowercase labels of letters, digits and hyphens. */
 const HOST_NAME = /^(?=.{1,253}$)[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/;
@@ -84,7 +95,7 @@ export function parsePrefs(text: string | undefined): DesktopPrefs {
   const runtime = raw.runtime === 'wsl' || raw.runtime === 'native' ? raw.runtime : undefined;
   const defaultFolder = raw.defaultFolder === 'chats' || raw.defaultFolder === 'home' ? raw.defaultFolder : undefined;
   return {
-    keepAwake: typeof raw.keepAwake === 'boolean' ? raw.keepAwake : DEFAULT_PREFS.keepAwake,
+    keepAwake: resolveKeepAwake(raw.keepAwake),
     port: typeof port === 'number' && Number.isInteger(port) && port >= 1 && port <= 65535 ? port : DEFAULT_PREFS.port,
     ...(HOST_NAME.test(name) ? { tailnetName: name } : {}),
     ...(width && height ? { window: { width, height } } : {}),
@@ -100,6 +111,7 @@ export function parsePrefs(text: string | undefined): DesktopPrefs {
       ? { wslRebootAt: Math.floor(raw.wslRebootAt) }
       : {}),
     ...(defaultFolder ? { defaultFolder } : {}),
+    ...(raw.openAtLoginInitialized === true ? { openAtLoginInitialized: true as const } : {}),
   };
 }
 

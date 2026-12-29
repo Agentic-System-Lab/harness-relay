@@ -14515,4 +14515,47 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
       }
     }
   });
+
+  it('cross-checks Bend desktop_default_keep_awake and desktop_default_open_at_login against real TS code', async () => {
+    const inst = await load('install_lifecycle');
+    const { parsePrefs, resolveKeepAwake } = await import('../desktop/src/prefs');
+    const { finalizeDefaultOpenAtLogin, resolveDefaultOpenAtLogin } = await import('../desktop/src/lifecycle');
+
+    const keepAwakeCases = [
+      { tag: 'KeepAwakeUnset', raw: undefined, json: '{}' },
+      { tag: 'KeepAwakeUnset', raw: 'yes', json: '{"keepAwake": "yes"}' },
+      { tag: 'KeepAwakeTrue', raw: true, json: '{"keepAwake": true}' },
+      { tag: 'KeepAwakeFalse', raw: false, json: '{"keepAwake": false}' },
+    ];
+    for (const c of keepAwakeCases) {
+      const bendVal = Boolean(inst.desktop_default_keep_awake!({ $: c.tag }));
+      expect(resolveKeepAwake(c.raw), c.json).toBe(bendVal);
+      expect(parsePrefs(c.json).keepAwake, c.json).toBe(bendVal);
+    }
+
+    const bools = [false, true] as const;
+    for (const initialized of bools) {
+      for (const currentlyOn of bools) {
+        for (const hasExistingInstall of bools) {
+          const bendDec = inst.desktop_default_open_at_login!(initialized, currentlyOn, hasExistingInstall);
+          const tsDec = resolveDefaultOpenAtLogin({ initialized, currentlyOn, hasExistingInstall });
+          expect(tsDec.enableInOs, `${initialized}/${currentlyOn}/${hasExistingInstall}`).toBe(Boolean(inst.oal_enable_in_os!(bendDec)));
+          expect(tsDec.persistInitialized, `${initialized}/${currentlyOn}/${hasExistingInstall}`).toBe(
+            Boolean(inst.oal_persist_initialized!(bendDec)),
+          );
+
+          for (const enableOk of bools) {
+            const bendOut = inst.desktop_default_open_at_login_outcome!(bendDec, enableOk);
+            const tsOut = finalizeDefaultOpenAtLogin(tsDec, enableOk);
+            expect(tsOut.enableInOs, `out:${initialized}/${currentlyOn}/${hasExistingInstall}/${enableOk}`).toBe(
+              Boolean(inst.oal_enable_in_os!(bendOut)),
+            );
+            expect(tsOut.persistInitialized, `out:${initialized}/${currentlyOn}/${hasExistingInstall}/${enableOk}`).toBe(
+              Boolean(inst.oal_persist_initialized!(bendOut)),
+            );
+          }
+        }
+      }
+    }
+  });
 });

@@ -55,6 +55,7 @@ import {
   chatAddress,
   crashNotice,
   displayMediaDecision,
+  finalizeDefaultOpenAtLogin,
   hasForbiddenDebugArg,
   HIDDEN_ARG,
   guardContents,
@@ -65,6 +66,7 @@ import {
   permissionChecked,
   planWindowsShortcutRepair,
   reopenAction,
+  resolveDefaultOpenAtLogin,
   resolveWindowsShortcutIcon,
   startedAtLogin,
   tailnetName,
@@ -914,15 +916,8 @@ function run(): void {
         let needsLoginItemApproval = false;
         if (!openAtLogin(true)) {
           try {
-            if (process.platform === 'linux') {
-              writeAutostart(appCommand());
-            } else if (process.platform === 'win32') {
-              const [path, ...args] = appCommand();
-              app.setLoginItemSettings({ openAtLogin: true, path, args: [...args, HIDDEN_ARG] });
-            } else {
-              app.setLoginItemSettings({ openAtLogin: true });
-              needsLoginItemApproval = app.getLoginItemSettings().status === 'requires-approval';
-            }
+            needsLoginItemApproval = writeOpenAtLogin(true).needsApproval;
+            markOpenAtLoginInitialized();
           } catch {
             /* best effort: Tailscale Serve persistence still succeeded */
           }
@@ -2310,19 +2305,68 @@ function run(): void {
     }
   }
 
-  async function setOpenAtLogin(on: boolean): Promise<void> {
+  /** Writes the OS login-item / Linux XDG autostart setting without showing any dialog. */
+  function writeOpenAtLogin(on: boolean): { needsApproval: boolean } {
     if (process.platform === 'linux') {
       if (on) writeAutostart(appCommand());
       else setAutostart(autostartFile(process.env, homedir()), false, '');
-    } else if (process.platform === 'win32') {
+      return { needsApproval: false };
+    }
+    if (process.platform === 'win32') {
       const [path, ...args] = appCommand();
       app.setLoginItemSettings({ openAtLogin: on, path, args: [...args, HIDDEN_ARG] });
-    } else {
-      app.setLoginItemSettings({ openAtLogin: on });
-      if (on && app.getLoginItemSettings().status === 'requires-approval') {
-        await dialog.showMessageBox({ type: 'info', message: t.loginItemApproval, detail: t.loginItemApprovalDetail, buttons: [t.ok] });
-      }
+      return { needsApproval: false };
     }
+    app.setLoginItemSettings({ openAtLogin: on });
+    return { needsApproval: on && app.getLoginItemSettings().status === 'requires-approval' };
+  }
+
+  /** Persists `openAtLoginInitialized: true` once so startup never overrides a later opt-out. */
+  function markOpenAtLoginInitialized(): void {
+    if (prefs.openAtLoginInitialized) return;
+    prefs = { ...prefs, openAtLoginInitialized: true };
+    try {
+      savePrefs(prefsFile, prefs);
+    } catch {
+      /* kept for this run */
+    }
+  }
+
+  /**
+   * Enables "Open at login" once by default on fresh desktop installs, without overriding existing
+   * installs or a user who later turns it off (in the tray menu or OS settings).
+   */
+  function initDefaultOpenAtLogin(): void {
+    const hasExistingInstall =
+      existsSync(join(nativeDataDir(), 'relay.db')) ||
+      existsSync(join(userData, 'data', 'relay.db')) ||
+      Boolean(prefs.wslRan) ||
+      Boolean(prefs.defaultFolder);
+    let decision = resolveDefaultOpenAtLogin({
+      initialized: Boolean(prefs.openAtLoginInitialized),
+      currentlyOn: openAtLogin(true),
+      hasExistingInstall,
+    });
+    if (decision.enableInOs) {
+      let enableOk = false;
+      try {
+        writeOpenAtLogin(true);
+        enableOk = true;
+      } catch {
+        enableOk = false;
+      }
+      cachedOpenAtLogin = undefined;
+      decision = finalizeDefaultOpenAtLogin(decision, enableOk);
+    }
+    if (decision.persistInitialized) markOpenAtLoginInitialized();
+  }
+
+  async function setOpenAtLogin(on: boolean): Promise<void> {
+    const { needsApproval } = writeOpenAtLogin(on);
+    if (needsApproval) {
+      await dialog.showMessageBox({ type: 'info', message: t.loginItemApproval, detail: t.loginItemApprovalDetail, buttons: [t.ok] });
+    }
+    markOpenAtLoginInitialized();
     cachedOpenAtLogin = undefined;
     openAtLogin(true);
     updateTray();
@@ -2671,6 +2715,7 @@ function run(): void {
     removeUpdateLeftovers();
     repairWindowsShortcuts();
     refreshAutostart();
+    initDefaultOpenAtLogin();
     createTray();
     setKeepAwake(prefs.keepAwake);
     const atLogin = startedAtLogin(

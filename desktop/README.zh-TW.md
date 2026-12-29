@@ -52,7 +52,7 @@ src/displayPicker.ts 會議的 getDisplayMedia 拿到什麼：macOS 15 以後是
                      螢幕與視窗選擇畫面；影像旁邊附上系統聲音（loopback）
 ../src/server/tailscale.ts  分享到 tailnet（tailscale serve）
 src/autostart.ts     Linux 上的登入時開啟
-src/prefs.ts         desktop.json：port、視窗大小、tailnet 名稱、語言、伺服器在哪裡執行，以及預設資料夾選擇
+src/prefs.ts         desktop.json：防止睡眠（預設開啟）、登入時自動啟動初始化標記、port、視窗大小、tailnet 名稱、語言、伺服器在哪裡執行，以及預設資料夾選擇
 src/profile.ts       視窗的瀏覽器資料夾，不讓 agent 讀取
 src/log.ts           伺服器的紀錄
 src/manifest.ts      app 資料夾的 package.json

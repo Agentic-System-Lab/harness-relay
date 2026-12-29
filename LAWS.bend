@@ -10637,3 +10637,52 @@ law durable_phase_resumes_bounded:
   for lim: Nat
   for d: Nat
   {Dur.restarts_taking_step(1n+Nat.add(lim, d), Dur.next_of(p), 0n, lim) == lim : Nat}
+
+# --- Desktop default keep-awake & open-at-login (`desktop/src/prefs.ts`, `desktop/src/lifecycle.ts`) ---
+
+law default_keep_awake_unset_is_true:
+  {Inst.desktop_default_keep_awake(Inst.KeepAwakeUnset{}) == True{} : Bool}
+
+law default_keep_awake_explicit_false_stays_false:
+  {Inst.desktop_default_keep_awake(Inst.KeepAwakeFalse{}) == False{} : Bool}
+
+law default_keep_awake_explicit_true_stays_true:
+  {Inst.desktop_default_keep_awake(Inst.KeepAwakeTrue{}) == True{} : Bool}
+
+law default_open_at_login_fresh_install_enables_and_persists:
+  {Inst.desktop_default_open_at_login(False{}, False{}, False{}) == Inst.OpenAtLoginDec{True{}, True{}} : Inst.OpenAtLoginDecision}
+
+law default_open_at_login_initialized_never_reenables:
+  for currently_on: Bool
+  for existing: Bool
+  {Inst.desktop_default_open_at_login(True{}, currently_on, existing) == Inst.OpenAtLoginDec{False{}, False{}} : Inst.OpenAtLoginDecision}
+
+law default_open_at_login_existing_install_never_forces_enable:
+  for initialized: Bool
+  for currently_on: Bool
+  {Inst.oal_enable_in_os(Inst.desktop_default_open_at_login(initialized, currently_on, True{})) == False{} : Bool}
+
+law default_open_at_login_already_on_never_rewrites_os:
+  for initialized: Bool
+  for existing: Bool
+  {Inst.oal_enable_in_os(Inst.desktop_default_open_at_login(initialized, True{}, existing)) == False{} : Bool}
+
+law default_open_at_login_already_on_first_seen_persists_initialized:
+  for existing: Bool
+  {Inst.desktop_default_open_at_login(False{}, True{}, existing) == Inst.OpenAtLoginDec{False{}, True{}} : Inst.OpenAtLoginDecision}
+
+law default_open_at_login_existing_install_first_seen_persists_initialized:
+  for currently_on: Bool
+  {Inst.desktop_default_open_at_login(False{}, currently_on, True{}) == Inst.OpenAtLoginDec{False{}, True{}} : Inst.OpenAtLoginDecision}
+
+law default_open_at_login_enable_failure_does_not_persist:
+  {Inst.desktop_default_open_at_login_outcome(Inst.desktop_default_open_at_login(False{}, False{}, False{}), False{}) == Inst.OpenAtLoginDec{False{}, False{}} : Inst.OpenAtLoginDecision}
+
+law default_open_at_login_enable_success_persists:
+  {Inst.desktop_default_open_at_login_outcome(Inst.desktop_default_open_at_login(False{}, False{}, False{}), True{}) == Inst.OpenAtLoginDec{True{}, True{}} : Inst.OpenAtLoginDecision}
+
+law default_open_at_login_noop_outcome_preserves_decision:
+  for persist: Bool
+  for enable_ok: Bool
+  {Inst.desktop_default_open_at_login_outcome(Inst.OpenAtLoginDec{False{}, persist}, enable_ok) == Inst.OpenAtLoginDec{False{}, persist} : Inst.OpenAtLoginDecision}
+
