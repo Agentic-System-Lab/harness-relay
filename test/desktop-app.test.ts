@@ -274,6 +274,7 @@ describe("the desktop app's language", () => {
     const reasons: Record<string, readonly string[]> = {
       updateManualDetail: ['not-packaged', 'no-installer', 'no-checksum', 'read-only', 'not-appimage'] satisfies ManualReason[],
       updateFailedDetail: ['download', 'checksum', 'unpack', 'verify', 'replace', 'start'] satisfies UpdateFailure[],
+      rollbackFailedDetail: ['download', 'checksum', 'unpack', 'verify', 'replace', 'start'] satisfies UpdateFailure[],
     };
     for (const m of Object.values(DESKTOP_MESSAGES)) {
       for (const [k, v] of Object.entries(m)) {

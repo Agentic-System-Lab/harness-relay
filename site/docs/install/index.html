@@ -548,6 +548,14 @@
             be tried before a release: the website offers releases only, and an app that is a release candidate also updates
             to the next release candidate.
           </p>
+          <p>
+            <b>Rolling back an update:</b> before switching to a new version, the app keeps a recoverable backup of the previous
+            version and a pre-update snapshot of its database. If a new version runs into trouble, roll back from
+            <b>Settings → Advanced → Version</b>, from <b>Roll back to …</b> in the menu, or directly from the startup error
+            dialog if the updated server fails to start. When the database schema did not change, your newer conversations stay
+            intact; when it did, you can restore the pre-update snapshot (a safety copy of the newer database is kept first) or
+            roll back the app only.
+          </p>
         </section>
 
         <section id="uninstall" aria-labelledby="uninstall-title">

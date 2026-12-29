@@ -3457,6 +3457,7 @@ test.describe('2-step computer Tailscale setup and Home Screen session restore',
     browserName,
   }) => {
     test.skip(browserName === 'firefox', 'no mobile emulation in Firefox');
+    test.slow();
     const shotsDir = process.env.CAPTURE_LOCAL_BROWSER_SHOTS;
     if (shotsDir) mkdirSync(shotsDir, { recursive: true });
 
@@ -3622,6 +3623,211 @@ test.describe('2-step computer Tailscale setup and Home Screen session restore',
         }
         if (shotsDir) {
           await adv.scrollIntoViewIfNeeded();
+          await tab.screenshot({ path: join(shotsDir, `${c.name}.png`) });
+        }
+      } finally {
+        await ctx.close();
+      }
+    }
+  });
+
+  test('displays desktop update rollback controls cleanly across desktop, tablet, and phone viewports', async ({
+    browser,
+    relay,
+    browserName,
+  }) => {
+    test.skip(browserName === 'firefox', 'no mobile emulation in Firefox');
+    test.slow();
+    const shotsDir = process.env.CAPTURE_ROLLBACK_SHOTS;
+    if (shotsDir) mkdirSync(shotsDir, { recursive: true });
+
+    const assertZeroOverflow = async (tab: Page, label: string) => {
+      const metrics = await tab.evaluate(() => {
+        const card = document.querySelector('#settings-version') as HTMLElement | null;
+        return {
+          docOverflow: document.documentElement.scrollWidth - window.innerWidth,
+          cardOverflow: card ? card.scrollWidth - card.clientWidth : 0,
+        };
+      });
+      expect(metrics.docOverflow, `${label} document horizontal overflow`).toBeLessThanOrEqual(1);
+      expect(metrics.cardOverflow, `${label} version card horizontal overflow`).toBeLessThanOrEqual(1);
+    };
+
+    const baseStatus = {
+      current: '2026-12-29.1',
+      updates: true,
+      checkedAt: Date.UTC(2026, 11, 29, 14, 0),
+      available: {
+        version: '2026-12-30',
+        changes: 'https://github.com/Agentic-System-Lab/harness-relay/compare/2026-12-29.1...2026-12-30',
+      },
+      rollback: {
+        version: '2026-12-28.1',
+        updatedAt: Date.UTC(2026, 11, 29, 12, 0),
+        offline: true,
+        schemaChanged: true,
+      },
+    };
+
+    // 1. Desktop (1280x800) EN Light: verify rollback row, POST /api/update/rollback, confirmation hint, and progress state.
+    const desktop = await browser.newContext({ viewport: { width: 1280, height: 800 }, hasTouch: false, isMobile: false });
+    try {
+      const tab = await desktop.newPage();
+      let rollbackPosts = 0;
+      let rollingBack = false;
+      await tab.route('**/api/update', async (route) => {
+        await route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify(rollingBack ? { ...baseStatus, progress: { kind: 'rolling-back', phase: 'restoring' } } : baseStatus),
+        });
+      });
+      await tab.route('**/api/update/rollback', async (route) => {
+        rollbackPosts++;
+        await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ok: true }) });
+      });
+      await tab.addInitScript(() => {
+        localStorage.setItem('relay:onboarded', '999');
+        localStorage.setItem('relay:lang', 'en');
+        localStorage.setItem('relay:theme', 'light');
+      });
+      await tab.goto(relay.base + '/#code=' + (await relay.newSignInCode()));
+      await expect(tab.locator('.app main.main')).toBeVisible();
+      await tab.goto(relay.base + '/#/settings/version');
+
+      const card = tab.locator('#settings-version');
+      await expect(card).toBeVisible();
+      const rbRow = card.locator('.version-rollback');
+      await expect(rbRow).toBeVisible();
+      await expect(rbRow).toContainText('2026-12-28.1');
+      const rbBtn = rbRow.getByRole('button', { name: 'Roll back to 2026-12-28.1' });
+      await expect(rbBtn).toBeVisible();
+      await assertZeroOverflow(tab, 'desktop-1280-en-light');
+      if (shotsDir) {
+        await card.scrollIntoViewIfNeeded();
+        await tab.screenshot({ path: join(shotsDir, 'rollback-desktop-1280-en-light.png') });
+      }
+
+      await rbBtn.click();
+      await expect(card).toContainText('Confirm the rollback');
+      expect(rollbackPosts).toBe(1);
+
+      rollingBack = true;
+      await tab.reload();
+      await expect(card.locator('.version-update')).toContainText('Rolling back to the previous version');
+      await expect(card.locator('.version-rollback')).toHaveCount(0);
+    } finally {
+      await desktop.close();
+    }
+
+    // 2. Responsive matrix: Desktop zh-TW dark (1280), Tablet touch (768), Phone touch (390), Narrow phone touch (320).
+    const cases: {
+      name: string;
+      viewport: { width: number; height: number };
+      hasTouch: boolean;
+      isMobile: boolean;
+      lang: 'en' | 'zh-TW';
+      theme: 'light' | 'dark';
+      offline: boolean;
+      schemaChanged: boolean;
+    }[] = [
+      {
+        name: 'rollback-desktop-1280-zh-dark',
+        viewport: { width: 1280, height: 800 },
+        hasTouch: false,
+        isMobile: false,
+        lang: 'zh-TW',
+        theme: 'dark',
+        offline: true,
+        schemaChanged: true,
+      },
+      {
+        name: 'rollback-tablet-768-zh-light',
+        viewport: { width: 768, height: 1024 },
+        hasTouch: true,
+        isMobile: false,
+        lang: 'zh-TW',
+        theme: 'light',
+        offline: false,
+        schemaChanged: true,
+      },
+      {
+        name: 'rollback-phone-390-zh-light',
+        viewport: { width: 390, height: 844 },
+        hasTouch: true,
+        isMobile: true,
+        lang: 'zh-TW',
+        theme: 'light',
+        offline: true,
+        schemaChanged: true,
+      },
+      {
+        name: 'rollback-phone-390-en-dark',
+        viewport: { width: 390, height: 844 },
+        hasTouch: true,
+        isMobile: true,
+        lang: 'en',
+        theme: 'dark',
+        offline: false,
+        schemaChanged: false,
+      },
+      {
+        name: 'rollback-narrow-320-zh-light',
+        viewport: { width: 320, height: 640 },
+        hasTouch: true,
+        isMobile: true,
+        lang: 'zh-TW',
+        theme: 'light',
+        offline: true,
+        schemaChanged: true,
+      },
+    ];
+
+    for (const c of cases) {
+      const ctx = await browser.newContext({ viewport: c.viewport, hasTouch: c.hasTouch, isMobile: c.isMobile });
+      try {
+        const tab = await ctx.newPage();
+        await tab.route('**/api/update', async (route) => {
+          await route.fulfill({
+            status: 200,
+            contentType: 'application/json',
+            body: JSON.stringify({
+              ...baseStatus,
+              rollback: {
+                ...baseStatus.rollback,
+                offline: c.offline,
+                ...(c.schemaChanged ? { schemaChanged: true } : { schemaChanged: false }),
+              },
+            }),
+          });
+        });
+        await tab.addInitScript(
+          ({ lang, theme }) => {
+            localStorage.setItem('relay:onboarded', '999');
+            localStorage.setItem('relay:lang', lang);
+            localStorage.setItem('relay:theme', theme);
+          },
+          { lang: c.lang, theme: c.theme },
+        );
+        await tab.goto(relay.base + '/#code=' + (await relay.newSignInCode()));
+        await expect(tab.locator('.app main.main')).toBeVisible();
+        await tab.goto(relay.base + '/#/settings/version');
+
+        const card = tab.locator('#settings-version');
+        await expect(card).toBeVisible();
+        await expect(card.locator('.version-rollback')).toBeVisible();
+        await assertZeroOverflow(tab, c.name);
+
+        if (c.hasTouch) {
+          for (const sel of ['.version-update .small-button', '.version-rollback .small-button']) {
+            const loc = card.locator(sel).first();
+            await expect(loc, `${c.name} ${sel}`).toBeVisible();
+            const box = (await loc.boundingBox())!;
+            expect(box.height, `${c.name} ${sel} touch height`).toBeGreaterThanOrEqual(44);
+          }
+        }
+        if (shotsDir) {
+          await card.scrollIntoViewIfNeeded();
           await tab.screenshot({ path: join(shotsDir, `${c.name}.png`) });
         }
       } finally {

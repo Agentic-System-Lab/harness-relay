@@ -488,6 +488,24 @@ export function briefDialogVisible(synthState: 'synthesizing' | 'ready' | 'faile
   return synthState !== 'synthesizing';
 }
 
+/**
+ * Whether an open `ProjectBriefDialog` should automatically close when the conversation's live
+ * `briefSynthesis` transitions to absent (`undefined`) — e.g. because the user edited and re-asked a
+ * question (`resend`), retried a reply (`retry`), or cancelled/discarded the synthesis in another tab.
+ * Keeps the dialog open when it was opened without a prior synthesis (e.g. stale `#/c/<id>/brief`
+ * `noDraftNotice`), while a synthesis is still present, or while the user is saving, discarding, or
+ * manually editing. Mirrors `brief_dialog_should_close_on_clear` in `bend/projects.bend`.
+ */
+export function briefDialogShouldCloseOnClear(o: {
+  hadSynthesis: boolean;
+  hasSynthesis: boolean;
+  saving: boolean;
+  stopping: boolean;
+  manualOverride: boolean;
+}): boolean {
+  return o.hadSynthesis && !o.hasSynthesis && !o.saving && !o.stopping && !o.manualOverride;
+}
+
 /** Where a sign-in expired notification opens: Settings -> Members, where CLI sign-ins live. */
 export const authAlertUrl = () => '/#/settings/members';
 

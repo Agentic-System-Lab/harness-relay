@@ -2299,6 +2299,11 @@ export function createApp({
     if (asked !== 'asked') throw new HttpError(409, asked === 'under-way' ? t().updateUnderWay : t().updateNone);
     return c.json({ ok: true });
   });
+  app.post('/api/update/rollback', (c) => {
+    const asked = updates.rollback();
+    if (asked !== 'asked') throw new HttpError(409, asked === 'under-way' ? t().rollbackUnderWay : t().rollbackNone);
+    return c.json({ ok: true });
+  });
 
   // The language the chat in the desktop app's window shows, as it opens and when the user picks
   // another: the app's menus and dialogs follow it. Nothing to tell without the app. Only from this

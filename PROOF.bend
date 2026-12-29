@@ -7930,6 +7930,69 @@ def Laws.unanswered_brief_dialog_never_autostarts_synthesis(ex, link):
 def Laws.manual_finalize_without_existing_starts_synthesis():
   {==}
 
+def Laws.brief_synthesis_rewind_always_idle(s):
+  match s:
+    case Proj.BriefSynthIdle{}:
+      {==}
+    case Proj.BriefSynthRunning{}:
+      {==}
+    case Proj.BriefSynthReady{}:
+      {==}
+    case Proj.BriefSynthFailed{}:
+      {==}
+
+def Laws.brief_synthesis_rewind_clears_non_idle():
+  {==}
+
+def Laws.brief_synthesis_rewind_idle_noop():
+  {==}
+
+def Laws.brief_dialog_closes_when_synthesis_cleared():
+  {==}
+
+def Laws.brief_dialog_stays_open_without_prior_synthesis(hs, sav, stp, man):
+  {==}
+
+def Laws.brief_dialog_stays_open_while_synthesis_present(had, sav, stp, man):
+  match had:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.brief_dialog_stays_open_while_saving(had, hs, stp, man):
+  match had hs:
+    case True{} False{}:
+      {==}
+    case True{} True{}:
+      {==}
+    case False{} _:
+      {==}
+
+def Laws.brief_dialog_stays_open_while_stopping(had, hs, sav, man):
+  match had hs sav:
+    case True{} False{} False{}:
+      {==}
+    case True{} False{} True{}:
+      {==}
+    case True{} True{} _:
+      {==}
+    case False{} _ _:
+      {==}
+
+def Laws.brief_dialog_stays_open_while_manual(had, hs, sav, stp):
+  match had hs sav stp:
+    case True{} False{} False{} False{}:
+      {==}
+    case True{} False{} False{} True{}:
+      {==}
+    case True{} False{} True{} _:
+      {==}
+    case True{} True{} _ _:
+      {==}
+    case False{} _ _ _:
+      {==}
+
 # --- Default-disabled telemetry for coding agents and third-party tools ---
 
 def Laws.telemetry_default_sets_opt_out():
@@ -14475,6 +14538,154 @@ def Laws.tool_request_apply_enables_non_local_browser_when_ready(d):
 
 def Laws.tool_request_apply_enables_local_browser_when_desktop_ready():
   {==}
+
+# --- Desktop app update rollback ---
+
+def Laws.desktop_rollback_requires_packaged(hr, mr, sp, km, p, lb, dw, vt):
+  match hr:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.desktop_rollback_rejects_stale_version(hr, pk, sp, km, p, lb, dw, vt):
+  match hr pk:
+    case False{} _:
+      {==}
+    case True{} False{}:
+      {==}
+    case True{} True{}:
+      {==}
+
+def Laws.desktop_rollback_rejects_same_version(hr, pk, mr, km, p, lb, dw, vt):
+  match hr pk mr:
+    case False{} _ _:
+      {==}
+    case True{} False{} _:
+      {==}
+    case True{} True{} False{}:
+      {==}
+    case True{} True{} True{}:
+      {==}
+
+def Laws.desktop_rollback_mac_requires_local_backup(dw, vt):
+  {==}
+
+def Laws.desktop_rollback_mac_requires_writable_dir(lb, vt):
+  match lb:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.desktop_rollback_linux_requires_local_backup(dw, vt):
+  {==}
+
+def Laws.desktop_rollback_linux_requires_writable_dir(lb, vt):
+  match lb:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.desktop_rollback_rejects_platform_kind_mismatch(p, lb, dw, vt):
+  {==}
+
+def Laws.desktop_rollback_rejects_unsupported_platform(lb, dw, vt):
+  {==}
+
+def Laws.desktop_rollback_win_prefers_offline_cache(dw, vt):
+  {==}
+
+def Laws.desktop_rollback_win_allows_online_tag_fallback(dw):
+  {==}
+
+def Laws.desktop_rollback_win_rejects_without_cache_or_tag(dw):
+  {==}
+
+def Laws.desktop_crash_rollback_never_on_port_in_use(hr, pv, ap):
+  match hr pv ap:
+    case False{} _ _:
+      {==}
+    case True{} False{} _:
+      {==}
+    case True{} True{} True{}:
+      {==}
+    case True{} True{} False{}:
+      {==}
+
+def Laws.desktop_crash_rollback_never_after_verified(hr, ap, e):
+  match hr:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.desktop_crash_rollback_prompts_at_most_once(hr, pv, e):
+  match hr pv:
+    case False{} _:
+      {==}
+    case True{} False{}:
+      {==}
+    case True{} True{}:
+      {==}
+
+def Laws.desktop_crash_rollback_offers_on_first_exit():
+  {==}
+
+def Laws.desktop_crash_rollback_offers_on_first_timeout():
+  {==}
+
+def Laws.desktop_rollback_api_refuses_when_under_way(hp, ho):
+  {==}
+
+def Laws.desktop_rollback_api_refuses_without_parent(ho):
+  {==}
+
+def Laws.desktop_rollback_api_refuses_without_offer(hp):
+  match hp:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.desktop_rollback_api_asks_when_ready():
+  {==}
+
+def Laws.desktop_update_dialog_skips_rolled_back_version(ha, aw, hp, md, mc):
+  match ha aw hp md mc:
+    case False{} _ _ _ _:
+      {==}
+    case True{} False{} _ _ _:
+      {==}
+    case True{} True{} True{} _ _:
+      {==}
+    case True{} True{} False{} True{} _:
+      {==}
+    case True{} True{} False{} False{} True{}:
+      {==}
+    case True{} True{} False{} False{} False{}:
+      {==}
+
+def Laws.desktop_update_dialog_offers_newer_fix_release():
+  {==}
+
+def Laws.desktop_rollback_schema_unchanged_preserves_live_db(hl, hs):
+  match hl hs:
+    case False{} _:
+      {==}
+    case True{} False{}:
+      {==}
+    case True{} True{}:
+      {==}
+
+def Laws.desktop_rollback_schema_advanced_requires_live_known(gt):
+  {==}
+
+def Laws.desktop_rollback_schema_advanced_requires_snapshot_known(gt):
+  {==}
+
+# --- WSL2 -> Windows loopback bridge admission & fallback gates ---
 
 def Laws.wsl_bridge_refuses_invalid_port(s, f):
   {==}

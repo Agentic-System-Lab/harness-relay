@@ -1329,3 +1329,209 @@ export const MIGRATE_DATA_SCRIPT = [
   'chmod 700 "$dest"',
   'echo migrated',
 ].join('\n');
+
+/** Where pre-update WSL2 DB snapshots and pre-rollback safety copies live inside `HarnessRelay`. */
+export const WSL_ROLLBACK_DIR = `${WSL_DATA_DIR}/rollback`;
+
+/**
+ * Fixed Node.js one-liner run inside `HarnessRelay` WSL2 (`$WSL_NODE_DIR/bin/node -e`) to print
+ * SQLite's `PRAGMA user_version` of `$RELAY_DB_FILE` (streaming any non-empty `-wal` one frame at a
+ * time with full SQLite WAL header & cumulative frame checksum verification) without opening SQLite
+ * or taking locks. Prints nothing when missing/invalid.
+ */
+export const WSL_READ_SCHEMA_NODE = [
+  "const fs = require('node:fs');",
+  'const f = process.env.RELAY_DB_FILE;',
+  'if (!f || !fs.existsSync(f)) process.exit(0);',
+  'const fd = fs.openSync(f, "r");',
+  'const h = Buffer.alloc(100);',
+  'const n = fs.readSync(fd, h, 0, 100, 0);',
+  'fs.closeSync(fd);',
+  'if (n < 100 || h.subarray(0, 16).toString("latin1") !== "SQLite format 3\\0") process.exit(0);',
+  'let ver = h.readUInt32BE(60);',
+  'const rawPs = h.readUInt16BE(16);',
+  'const ps0 = rawPs === 1 ? 65536 : rawPs;',
+  'const cksum = (b, st, ln, s0, s1, be) => {',
+  '  let a = s0 >>> 0, c = s1 >>> 0;',
+  '  for (let i = st; i < st + ln; i += 8) {',
+  '    const x0 = be ? b.readUInt32BE(i) : b.readUInt32LE(i);',
+  '    const x1 = be ? b.readUInt32BE(i + 4) : b.readUInt32LE(i + 4);',
+  '    a = (a + x0 + c) >>> 0; c = (c + x1 + a) >>> 0;',
+  '  }',
+  '  return [a, c];',
+  '};',
+  'const wf = f + "-wal";',
+  'let wfd;',
+  'try {',
+  '  const sz = fs.statSync(wf).size;',
+  '  if (sz >= 156) {',
+  '    wfd = fs.openSync(wf, "r");',
+  '    const wh = Buffer.alloc(32);',
+  '    if (fs.readSync(wfd, wh, 0, 32, 0) === 32) {',
+  '      const m = wh.readUInt32BE(0);',
+  '      if (m === 0x377f0682 || m === 0x377f0683) {',
+  '        const be = m === 0x377f0683;',
+  '        let [s0, s1] = cksum(wh, 0, 24, 0, 0, be);',
+  '        if (s0 === wh.readUInt32BE(24) && s1 === wh.readUInt32BE(28)) {',
+  '          const wp = wh.readUInt32BE(8);',
+  '          const ps = wp >= 512 && wp <= 65536 ? wp : ps0;',
+  '          if (ps >= 512 && (ps & (ps - 1)) === 0) {',
+  '            const salt1 = wh.readUInt32BE(16), salt2 = wh.readUInt32BE(20), fsiz = 24 + ps;',
+  '            const fb = Buffer.alloc(fsiz);',
+  '            let pend;',
+  '            for (let o = 32; o + fsiz <= sz; o += fsiz) {',
+  '              if (fs.readSync(wfd, fb, 0, fsiz, o) < fsiz) break;',
+  '              if (fb.readUInt32BE(8) !== salt1 || fb.readUInt32BE(12) !== salt2) break;',
+  '              [s0, s1] = cksum(fb, 0, 8, s0, s1, be);',
+  '              [s0, s1] = cksum(fb, 24, ps, s0, s1, be);',
+  '              if (s0 !== fb.readUInt32BE(16) || s1 !== fb.readUInt32BE(20)) break;',
+  '              if (fb.readUInt32BE(0) === 1 && fb.subarray(24, 40).toString("latin1") === "SQLite format 3\\0") pend = fb.readUInt32BE(84);',
+  '              if (fb.readUInt32BE(4) > 0 && pend !== undefined) { ver = pend; pend = undefined; }',
+  '            }',
+  '          }',
+  '        }',
+  '      }',
+  '    }',
+  '  }',
+  '} catch {} finally { if (wfd !== undefined) try { fs.closeSync(wfd); } catch {} }',
+  'process.stdout.write(String(ver));',
+].join('\n');
+
+/**
+ * Fixed shell script run as `WSL_USER` inside `HarnessRelay` to snapshot `$RELAY_DATA_DIR/relay.db`
+ * into `$RELAY_DATA_DIR/rollback/pre-update.db` (mode `700`/`600`) after the WSL server has stopped.
+ * Prints `none` when no DB exists, or `ok:<schemaVersion>` on success.
+ */
+export const WSL_SNAPSHOT_DB_SCRIPT = [
+  'set -eu',
+  'db="$RELAY_DATA_DIR/relay.db"',
+  'if [ ! -f "$db" ]; then echo none; exit 0; fi',
+  'ver=$(RELAY_DB_FILE="$db" "$RELAY_NODE_BIN" -e "$RELAY_SCHEMA_JS")',
+  'if [ -z "$ver" ]; then echo none; exit 0; fi',
+  'rdir="$RELAY_DATA_DIR/rollback"',
+  'mkdir -p "$rdir"',
+  'chmod 700 "$rdir"',
+  'dest="$rdir/pre-update.db"',
+  'cp "$db" "$dest.tmp"',
+  'chmod 600 "$dest.tmp"',
+  'mv "$dest.tmp" "$dest"',
+  'if [ -s "$db-wal" ]; then',
+  '  cp "$db-wal" "$dest-wal.tmp" && chmod 600 "$dest-wal.tmp" && mv "$dest-wal.tmp" "$dest-wal"',
+  '  if [ -f "$db-shm" ]; then cp "$db-shm" "$dest-shm.tmp" && chmod 600 "$dest-shm.tmp" && mv "$dest-shm.tmp" "$dest-shm"; else rm -f "$dest-shm"; fi',
+  'else',
+  '  rm -f "$dest-wal" "$dest-shm"',
+  'fi',
+  'echo "ok:$ver"',
+].join('\n');
+
+/**
+ * Fixed shell script run as `WSL_USER` inside `HarnessRelay` to restore the pinned
+ * `$RELAY_DATA_DIR/rollback/pre-update.db` back to `relay.db` after saving a safety copy
+ * `rollback/before-rollback-<ver>-<stamp>.db`. Prints `ok:<safetyBackupPath>` on success.
+ */
+export const WSL_RESTORE_DB_SCRIPT = [
+  'set -eu',
+  'db="$RELAY_DATA_DIR/relay.db"',
+  'rdir="$RELAY_DATA_DIR/rollback"',
+  'snap="$rdir/pre-update.db"',
+  'if [ ! -f "$snap" ]; then echo "missing snapshot" >&2; exit 1; fi',
+  'ver=$(RELAY_DB_FILE="$snap" "$RELAY_NODE_BIN" -e "$RELAY_SCHEMA_JS")',
+  'if [ -z "$ver" ]; then echo "invalid snapshot" >&2; exit 1; fi',
+  'mkdir -p "$rdir"',
+  'chmod 700 "$rdir"',
+  'safety=""',
+  'if [ -f "$db" ]; then',
+  '  safety="$rdir/before-rollback-$RELAY_SAFE_VER-$RELAY_STAMP.db"',
+  '  cp "$db" "$safety.tmp" && chmod 600 "$safety.tmp" && mv "$safety.tmp" "$safety"',
+  '  if [ -s "$db-wal" ]; then cp "$db-wal" "$safety-wal.tmp" && chmod 600 "$safety-wal.tmp" && mv "$safety-wal.tmp" "$safety-wal"; fi',
+  'fi',
+  'cp "$snap" "$db.restore-tmp"',
+  'chmod 600 "$db.restore-tmp"',
+  'mv "$db.restore-tmp" "$db"',
+  'if [ -s "$snap-wal" ]; then',
+  '  cp "$snap-wal" "$db-wal.restore-tmp" && chmod 600 "$db-wal.restore-tmp" && mv "$db-wal.restore-tmp" "$db-wal"',
+  '  if [ -f "$snap-shm" ]; then cp "$snap-shm" "$db-shm.restore-tmp" && chmod 600 "$db-shm.restore-tmp" && mv "$db-shm.restore-tmp" "$db-shm"; else rm -f "$db-shm"; fi',
+  'else',
+  '  rm -f "$db-wal" "$db-shm"',
+  'fi',
+  'echo "ok:$safety"',
+].join('\n');
+
+/** Fixed shell script removing stale `pre-update.db*` inside WSL2 while keeping `before-rollback-*.db` safety copies. */
+export const WSL_CLEANUP_ROLLBACK_DB_SCRIPT =
+  'rm -f "$RELAY_DATA_DIR/rollback/pre-update.db" "$RELAY_DATA_DIR/rollback/pre-update.db-wal" "$RELAY_DATA_DIR/rollback/pre-update.db-shm"';
+
+/** Snapshots `WSL_DATA_DIR/relay.db` inside `HarnessRelay` WSL2 after stopping the server. */
+export async function snapshotWslDb(
+  host: WslHost,
+  o: { distro?: string; dataDir?: string } = {},
+): Promise<{ file: string; schemaVersion: number } | undefined> {
+  const distro = o.distro ?? WSL_DISTRO;
+  const dataDir = o.dataDir ?? WSL_DATA_DIR;
+  const res = await host.run(['-d', distro, '-u', WSL_USER, '--exec', '/bin/sh', '-c', WSL_SNAPSHOT_DB_SCRIPT], {
+    vars: {
+      RELAY_DATA_DIR: dataDir,
+      RELAY_NODE_BIN: `${WSL_NODE_DIR}/bin/node`,
+      RELAY_SCHEMA_JS: WSL_READ_SCHEMA_NODE,
+    },
+    timeoutMs: 60_000,
+  });
+  if (res.code !== 0) return undefined;
+  const line = wslText(res.stdout).trim();
+  const match = /^ok:(\d+)$/.exec(line);
+  if (!match) return undefined;
+  return { file: posix.join(dataDir, 'rollback', 'pre-update.db'), schemaVersion: Number(match[1]) };
+}
+
+/** Reads SQLite's `PRAGMA user_version` from `WSL_DATA_DIR/relay.db` inside `HarnessRelay` WSL2. */
+export async function readWslDbSchemaVersion(host: WslHost, o: { distro?: string; dataDir?: string } = {}): Promise<number | undefined> {
+  const distro = o.distro ?? WSL_DISTRO;
+  const dataDir = o.dataDir ?? WSL_DATA_DIR;
+  const res = await host.run(['-d', distro, '-u', WSL_USER, '--exec', `${WSL_NODE_DIR}/bin/node`, '-e', WSL_READ_SCHEMA_NODE], {
+    vars: { RELAY_DB_FILE: posix.join(dataDir, 'relay.db') },
+    timeoutMs: 20_000,
+  });
+  if (res.code !== 0) return undefined;
+  const out = wslText(res.stdout).trim();
+  return /^\d+$/.test(out) ? Number(out) : undefined;
+}
+
+/** Restores the pinned `rollback/pre-update.db` into `WSL_DATA_DIR/relay.db` inside `HarnessRelay` WSL2 (saving a safety backup first). */
+export async function restoreWslDb(
+  host: WslHost,
+  o: { updatedToVersion: string; distro?: string; dataDir?: string; now?: number },
+): Promise<{ safetyBackupPath?: string }> {
+  const distro = o.distro ?? WSL_DISTRO;
+  const dataDir = o.dataDir ?? WSL_DATA_DIR;
+  const safeVer = o.updatedToVersion.replace(/[^A-Za-z0-9._-]/g, '_') || 'unknown';
+  const stamp = String(Math.floor(o.now ?? Date.now()));
+  const res = await host.run(['-d', distro, '-u', WSL_USER, '--exec', '/bin/sh', '-c', WSL_RESTORE_DB_SCRIPT], {
+    vars: {
+      RELAY_DATA_DIR: dataDir,
+      RELAY_SAFE_VER: safeVer,
+      RELAY_STAMP: stamp,
+      RELAY_NODE_BIN: `${WSL_NODE_DIR}/bin/node`,
+      RELAY_SCHEMA_JS: WSL_READ_SCHEMA_NODE,
+    },
+    timeoutMs: 60_000,
+  });
+  if (res.code !== 0) {
+    throw new Error(wslText(res.stderr).trim() || `WSL database restore failed (exit code ${res.code})`);
+  }
+  const line = wslText(res.stdout).trim();
+  const match = /^ok:(.*)$/.exec(line);
+  const safety = match?.[1]?.trim();
+  return safety ? { safetyBackupPath: safety } : {};
+}
+
+/** Removes stale `pre-update.db*` inside `HarnessRelay` WSL2 when no valid rollback record exists. */
+export async function cleanupStaleWslRollbackSnapshot(host: WslHost, o: { distro?: string; dataDir?: string } = {}): Promise<void> {
+  const distro = o.distro ?? WSL_DISTRO;
+  const dataDir = o.dataDir ?? WSL_DATA_DIR;
+  await host
+    .run(['-d', distro, '-u', WSL_USER, '--exec', '/bin/sh', '-c', WSL_CLEANUP_ROLLBACK_DB_SCRIPT], {
+      vars: { RELAY_DATA_DIR: dataDir },
+      timeoutMs: 15_000,
+    })
+    .catch(() => undefined);
+}

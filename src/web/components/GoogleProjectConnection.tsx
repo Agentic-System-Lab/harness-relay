@@ -74,7 +74,7 @@ export function GoogleProjectConnection({
       label={linked.length || gwsSummary ? a.manage : a.connect}
       status={summary}
     >
-      {hostedAccounts && <HostedAppPanel app="google-drive" accounts={hostedAccounts} active={activeApps || opened} />}
+      {hostedAccounts && <HostedAppPanel app="google-drive" accounts={hostedAccounts} active={opened} />}
       {gws && gws.status !== 'missing' && (
         <section className="quick-connect-card gws-status-box" aria-label={a.gwsTitle}>
           <h5>{a.gwsTitle}</h5>

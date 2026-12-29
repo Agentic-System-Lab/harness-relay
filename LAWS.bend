@@ -6107,6 +6107,60 @@ law unanswered_brief_dialog_never_autostarts_synthesis:
 law manual_finalize_without_existing_starts_synthesis:
   {Proj.brief_synthesis_deep_link_autostarts(False{}, False{}, True{}) == True{} : Bool}
 
+law brief_synthesis_rewind_always_idle:
+  for s: Proj.BriefSynthState
+  {Proj.brief_synthesis_on_rewind(s) == Proj.BriefSynthIdle{} : Proj.BriefSynthState}
+
+law brief_synthesis_rewind_clears_non_idle:
+  {Bool.and(
+    Bool.and(
+      Proj.brief_synthesis_should_clear_on_rewind(Proj.BriefSynthRunning{}),
+      Proj.brief_synthesis_should_clear_on_rewind(Proj.BriefSynthReady{})
+    ),
+    Proj.brief_synthesis_should_clear_on_rewind(Proj.BriefSynthFailed{})
+  ) == True{} : Bool}
+
+law brief_synthesis_rewind_idle_noop:
+  {Proj.brief_synthesis_should_clear_on_rewind(Proj.BriefSynthIdle{}) == False{} : Bool}
+
+law brief_dialog_closes_when_synthesis_cleared:
+  {Proj.brief_dialog_should_close_on_clear(True{}, False{}, False{}, False{}, False{}) == True{} : Bool}
+
+law brief_dialog_stays_open_without_prior_synthesis:
+  for hs: Bool
+  for sav: Bool
+  for stp: Bool
+  for man: Bool
+  {Proj.brief_dialog_should_close_on_clear(False{}, hs, sav, stp, man) == False{} : Bool}
+
+law brief_dialog_stays_open_while_synthesis_present:
+  for had: Bool
+  for sav: Bool
+  for stp: Bool
+  for man: Bool
+  {Proj.brief_dialog_should_close_on_clear(had, True{}, sav, stp, man) == False{} : Bool}
+
+law brief_dialog_stays_open_while_saving:
+  for had: Bool
+  for hs: Bool
+  for stp: Bool
+  for man: Bool
+  {Proj.brief_dialog_should_close_on_clear(had, hs, True{}, stp, man) == False{} : Bool}
+
+law brief_dialog_stays_open_while_stopping:
+  for had: Bool
+  for hs: Bool
+  for sav: Bool
+  for man: Bool
+  {Proj.brief_dialog_should_close_on_clear(had, hs, sav, True{}, man) == False{} : Bool}
+
+law brief_dialog_stays_open_while_manual:
+  for had: Bool
+  for hs: Bool
+  for sav: Bool
+  for stp: Bool
+  {Proj.brief_dialog_should_close_on_clear(had, hs, sav, stp, True{}) == False{} : Bool}
+
 # --- Default-disabled telemetry for coding agents and third-party tools ---
 
 law telemetry_default_sets_opt_out:
@@ -10979,6 +11033,151 @@ law tool_request_apply_enables_non_local_browser_when_ready:
 
 law tool_request_apply_enables_local_browser_when_desktop_ready:
   {Sec.tool_request_apply_action(False{}, True{}, Sec.CapCanEnable{}, True{}, True{}) == Sec.ToolReqEnable{} : Sec.ToolRequestAction}
+
+# --- Desktop app update rollback (`desktop/src/rollback.ts`, `src/server/updates.ts`, `src/web/update.ts`) ---
+
+law desktop_rollback_requires_packaged:
+  for hr: Bool
+  for mr: Bool
+  for sp: Bool
+  for km: Bool
+  for p: Inst.RollbackPlatform
+  for lb: Bool
+  for dw: Bool
+  for vt: Bool
+  {Inst.desktop_rollback_validate(hr, False{}, mr, sp, km, p, lb, dw, vt) == Inst.RollbackInvalid{} : Inst.RollbackValidOutcome}
+
+law desktop_rollback_rejects_stale_version:
+  for hr: Bool
+  for pk: Bool
+  for sp: Bool
+  for km: Bool
+  for p: Inst.RollbackPlatform
+  for lb: Bool
+  for dw: Bool
+  for vt: Bool
+  {Inst.desktop_rollback_validate(hr, pk, False{}, sp, km, p, lb, dw, vt) == Inst.RollbackInvalid{} : Inst.RollbackValidOutcome}
+
+law desktop_rollback_rejects_same_version:
+  for hr: Bool
+  for pk: Bool
+  for mr: Bool
+  for km: Bool
+  for p: Inst.RollbackPlatform
+  for lb: Bool
+  for dw: Bool
+  for vt: Bool
+  {Inst.desktop_rollback_validate(hr, pk, mr, True{}, km, p, lb, dw, vt) == Inst.RollbackInvalid{} : Inst.RollbackValidOutcome}
+
+law desktop_rollback_mac_requires_local_backup:
+  for dw: Bool
+  for vt: Bool
+  {Inst.desktop_rollback_validate(True{}, True{}, True{}, False{}, True{}, Inst.RollbackMac{}, False{}, dw, vt) == Inst.RollbackInvalid{} : Inst.RollbackValidOutcome}
+
+law desktop_rollback_mac_requires_writable_dir:
+  for lb: Bool
+  for vt: Bool
+  {Inst.desktop_rollback_validate(True{}, True{}, True{}, False{}, True{}, Inst.RollbackMac{}, lb, False{}, vt) == Inst.RollbackInvalid{} : Inst.RollbackValidOutcome}
+
+law desktop_rollback_linux_requires_local_backup:
+  for dw: Bool
+  for vt: Bool
+  {Inst.desktop_rollback_validate(True{}, True{}, True{}, False{}, True{}, Inst.RollbackLinux{}, False{}, dw, vt) == Inst.RollbackInvalid{} : Inst.RollbackValidOutcome}
+
+law desktop_rollback_linux_requires_writable_dir:
+  for lb: Bool
+  for vt: Bool
+  {Inst.desktop_rollback_validate(True{}, True{}, True{}, False{}, True{}, Inst.RollbackLinux{}, lb, False{}, vt) == Inst.RollbackInvalid{} : Inst.RollbackValidOutcome}
+
+law desktop_rollback_rejects_platform_kind_mismatch:
+  for p: Inst.RollbackPlatform
+  for lb: Bool
+  for dw: Bool
+  for vt: Bool
+  {Inst.desktop_rollback_validate(True{}, True{}, True{}, False{}, False{}, p, lb, dw, vt) == Inst.RollbackInvalid{} : Inst.RollbackValidOutcome}
+
+law desktop_rollback_rejects_unsupported_platform:
+  for lb: Bool
+  for dw: Bool
+  for vt: Bool
+  {Inst.desktop_rollback_validate(True{}, True{}, True{}, False{}, True{}, Inst.RollbackOther{}, lb, dw, vt) == Inst.RollbackInvalid{} : Inst.RollbackValidOutcome}
+
+law desktop_rollback_win_prefers_offline_cache:
+  for dw: Bool
+  for vt: Bool
+  {Inst.desktop_rollback_validate(True{}, True{}, True{}, False{}, True{}, Inst.RollbackWin{}, True{}, dw, vt) == Inst.RollbackValidOffline{} : Inst.RollbackValidOutcome}
+
+law desktop_rollback_win_allows_online_tag_fallback:
+  for dw: Bool
+  {Inst.desktop_rollback_validate(True{}, True{}, True{}, False{}, True{}, Inst.RollbackWin{}, False{}, dw, True{}) == Inst.RollbackValidOnline{} : Inst.RollbackValidOutcome}
+
+law desktop_rollback_win_rejects_without_cache_or_tag:
+  for dw: Bool
+  {Inst.desktop_rollback_validate(True{}, True{}, True{}, False{}, True{}, Inst.RollbackWin{}, False{}, dw, False{}) == Inst.RollbackInvalid{} : Inst.RollbackValidOutcome}
+
+law desktop_crash_rollback_never_on_port_in_use:
+  for hr: Bool
+  for pv: Bool
+  for ap: Bool
+  {Inst.desktop_crash_rollback_offer(hr, pv, ap, Inst.StartErrPortInUse{}) == False{} : Bool}
+
+law desktop_crash_rollback_never_after_verified:
+  for hr: Bool
+  for ap: Bool
+  for e: Inst.DesktopStartErrKind
+  {Inst.desktop_crash_rollback_offer(hr, False{}, ap, e) == False{} : Bool}
+
+law desktop_crash_rollback_prompts_at_most_once:
+  for hr: Bool
+  for pv: Bool
+  for e: Inst.DesktopStartErrKind
+  {Inst.desktop_crash_rollback_offer(hr, pv, True{}, e) == False{} : Bool}
+
+law desktop_crash_rollback_offers_on_first_exit:
+  {Inst.desktop_crash_rollback_offer(True{}, True{}, False{}, Inst.StartErrExited{}) == True{} : Bool}
+
+law desktop_crash_rollback_offers_on_first_timeout:
+  {Inst.desktop_crash_rollback_offer(True{}, True{}, False{}, Inst.StartErrTimeout{}) == True{} : Bool}
+
+law desktop_rollback_api_refuses_when_under_way:
+  for hp: Bool
+  for ho: Bool
+  {Inst.desktop_rollback_api_gate(True{}, hp, ho) == Inst.RbApiUnderWay{} : Inst.DesktopRollbackApiOutcome}
+
+law desktop_rollback_api_refuses_without_parent:
+  for ho: Bool
+  {Inst.desktop_rollback_api_gate(False{}, False{}, ho) == Inst.RbApiNone{} : Inst.DesktopRollbackApiOutcome}
+
+law desktop_rollback_api_refuses_without_offer:
+  for hp: Bool
+  {Inst.desktop_rollback_api_gate(False{}, hp, False{}) == Inst.RbApiNone{} : Inst.DesktopRollbackApiOutcome}
+
+law desktop_rollback_api_asks_when_ready:
+  {Inst.desktop_rollback_api_gate(False{}, True{}, True{}) == Inst.RbApiAsked{} : Inst.DesktopRollbackApiOutcome}
+
+law desktop_update_dialog_skips_rolled_back_version:
+  for ha: Bool
+  for aw: Bool
+  for hp: Bool
+  for md: Bool
+  for mc: Bool
+  {Inst.desktop_update_dialog_should_offer(ha, aw, hp, md, mc, True{}) == False{} : Bool}
+
+law desktop_update_dialog_offers_newer_fix_release:
+  {Inst.desktop_update_dialog_should_offer(True{}, True{}, False{}, False{}, False{}, False{}) == True{} : Bool}
+
+law desktop_rollback_schema_unchanged_preserves_live_db:
+  for hl: Bool
+  for hs: Bool
+  {Inst.desktop_rollback_schema_advanced(hl, hs, False{}) == False{} : Bool}
+
+law desktop_rollback_schema_advanced_requires_live_known:
+  for gt: Bool
+  {Inst.desktop_rollback_schema_advanced(False{}, True{}, gt) == False{} : Bool}
+
+law desktop_rollback_schema_advanced_requires_snapshot_known:
+  for gt: Bool
+  {Inst.desktop_rollback_schema_advanced(True{}, False{}, gt) == False{} : Bool}
 
 # --- WSL2 -> Windows loopback bridge admission & fallback gates -------------
 
