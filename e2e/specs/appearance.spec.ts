@@ -206,7 +206,7 @@ test.describe('the guided tour', () => {
     });
     await page.reload();
     await appShown(page);
-    await expect(nudge(page)).toContainText(`The guided tour has ${titles.length - 1} topics you have not read.`);
+    await expect(nudge(page)).toContainText(`The guided tour has ${titles.length} topics you have not read.`);
     await nudge(page).getByRole('button', { name: 'Show me' }).click();
     await expect(shown(page)).toHaveText('Meet Harness Relay');
     await expect(tour(page)).toContainText('Anthropic Claude Code, OpenAI Codex, GitHub Copilot');
@@ -269,6 +269,10 @@ test.describe('the guided tour', () => {
     await expect(tour(page)).toContainText('Quiet background runs');
     await expect(tour(page)).toContainText('Attention Digest');
     await expect(tour(page)).toContainText('soft budget');
+    // Connect other devices: updated in v90 with 2-step Tailscale setup and Home Screen session restore.
+    await expect(listed(page, 'Connect other devices')).toContainText('Updated');
+    await listed(page, 'Connect other devices').click();
+    await expect(tour(page)).toContainText('2-step Tailscale setup');
     // Labs: its ways of using the tools only (long-term memory and suggestions are the lead member's now, background jobs the tool library's).
     await listed(page, 'Labs').click();
     await expect(tour(page)).toContainText('CodeAct');

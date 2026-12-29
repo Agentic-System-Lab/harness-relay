@@ -497,4 +497,268 @@ describe('the API with sign-in', () => {
     ).toBe(401);
     expect((await app.request('/api/conversations', { headers: { ...HOST, cookie, [AUTH_KEY_HEADER]: key } })).status).toBe(200);
   });
+
+  it('restores a Home Screen session from an inherited HTTPS __Host- cookie without revoking Safari and enforces strict origin/scheme/rate guards', async () => {
+    const db = openDatabase(':memory:');
+    const localSettings = new SettingsStore(db);
+    const localStore = new Store(db);
+    const localHub = new Hub();
+    const localAuth = new AuthStore(db);
+    const remoteHost = 'my-mac.tail1234.ts.net';
+    const remoteApp = createApp({
+      auth: localAuth,
+      store: localStore,
+      settings: localSettings,
+      hub: localHub,
+      orchestrator: new Orchestrator(localStore, localHub, localSettings),
+      providers: new ProviderService(localSettings),
+      extraHosts: [remoteHost],
+    });
+    const httpsHeaders = {
+      host: remoteHost,
+      origin: `https://${remoteHost}`,
+      'x-forwarded-proto': 'https',
+      'content-type': 'application/json',
+      'user-agent': 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_4 like Mac OS X) AppleWebKit/605.1.15 Mobile/15E148 Safari/604.1',
+    };
+    const { code } = localAuth.createCode(CODE_TTL_MS.device);
+    const login = await remoteApp.request('/api/auth/login', {
+      method: 'POST',
+      headers: httpsHeaders,
+      body: JSON.stringify({ code }),
+    });
+    expect(login.status).toBe(200);
+    const setCookie = login.headers.get('set-cookie') ?? '';
+    expect(setCookie).toMatch(/^__Host-relay_session=/);
+    const safariCookie = setCookie.split(';')[0]!;
+    const { key: safariKey } = (await login.json()) as { key: string };
+
+    // Home Screen web app launches with inherited __Host- cookie and empty localStorage (no X-Relay-Key).
+    const statusRes = await remoteApp.request('/api/auth', {
+      headers: { host: remoteHost, 'x-forwarded-proto': 'https', 'sec-fetch-site': 'same-origin', cookie: safariCookie },
+    });
+    expect(await statusRes.json()).toEqual({ signedIn: false, restore: true });
+
+    // Never advertises restore on loopback or plain HTTP or when a wrong X-Relay-Key is sent.
+    const plainStatus = await remoteApp.request('/api/auth', {
+      headers: { host: remoteHost, cookie: safariCookie },
+    });
+    expect(await plainStatus.json()).toEqual({ signedIn: false });
+    const withKeyStatus = await remoteApp.request('/api/auth', {
+      headers: { host: remoteHost, 'x-forwarded-proto': 'https', cookie: safariCookie, [AUTH_KEY_HEADER]: 'wrong' },
+    });
+    expect(await withKeyStatus.json()).toEqual({ signedIn: false });
+
+    // Rejects plain HTTP, loopback, same-host different-port Origin (:9999), cross-site Sec-Fetch-Site, and missing Origin.
+    expect(
+      (
+        await remoteApp.request('/api/auth/restore', {
+          method: 'POST',
+          headers: { host: remoteHost, origin: `http://${remoteHost}`, 'content-type': 'application/json', cookie: safariCookie },
+          body: '{}',
+        })
+      ).status,
+    ).toBe(401);
+    expect(
+      (
+        await remoteApp.request('/api/auth/restore', {
+          method: 'POST',
+          headers: {
+            host: '127.0.0.1:8787',
+            origin: 'https://127.0.0.1:8787',
+            'x-forwarded-proto': 'https',
+            'content-type': 'application/json',
+            cookie: safariCookie,
+          },
+          body: '{}',
+        })
+      ).status,
+    ).toBe(401);
+    expect(
+      (
+        await remoteApp.request('/api/auth/restore', {
+          method: 'POST',
+          headers: {
+            host: remoteHost,
+            origin: `https://${remoteHost}:9999`,
+            'x-forwarded-proto': 'https',
+            'content-type': 'application/json',
+            cookie: safariCookie,
+          },
+          body: '{}',
+        })
+      ).status,
+    ).toBe(401);
+    expect(
+      (
+        await remoteApp.request('/api/auth/restore', {
+          method: 'POST',
+          headers: { ...httpsHeaders, 'sec-fetch-site': 'cross-site', cookie: safariCookie },
+          body: '{}',
+        })
+      ).status,
+    ).toBe(401);
+    expect(
+      (
+        await remoteApp.request('/api/auth/restore', {
+          method: 'POST',
+          headers: { host: remoteHost, 'x-forwarded-proto': 'https', 'content-type': 'application/json', cookie: safariCookie },
+          body: '{}',
+        })
+      ).status,
+    ).toBe(401);
+
+    // Valid HTTPS same-origin restore creates an independent session and rotates the Home Screen cookie.
+    const restored = await remoteApp.request('/api/auth/restore', {
+      method: 'POST',
+      headers: { ...httpsHeaders, 'sec-fetch-site': 'same-origin', cookie: safariCookie },
+      body: '{}',
+    });
+    expect(restored.status).toBe(200);
+    const homeCookie = (restored.headers.get('set-cookie') ?? '').split(';')[0]!;
+    expect(homeCookie).toMatch(/^__Host-relay_session=/);
+    expect(homeCookie).not.toBe(safariCookie);
+    const { key: homeKey } = (await restored.json()) as { key: string };
+    expect(homeKey).not.toBe(safariKey);
+
+    // Both Safari and the Home Screen web app are independently authenticated now.
+    expect(
+      (
+        await remoteApp.request('/api/conversations', {
+          headers: { host: remoteHost, 'x-forwarded-proto': 'https', cookie: safariCookie, [AUTH_KEY_HEADER]: safariKey },
+        })
+      ).status,
+    ).toBe(200);
+    expect(
+      (
+        await remoteApp.request('/api/conversations', {
+          headers: { host: remoteHost, 'x-forwarded-proto': 'https', cookie: homeCookie, [AUTH_KEY_HEADER]: homeKey },
+        })
+      ).status,
+    ).toBe(200);
+
+    // Rate-limits repeated restores from the same source cookie (5/min max, 6th returns 429).
+    for (let i = 0; i < 4; i++) {
+      const r = await remoteApp.request('/api/auth/restore', {
+        method: 'POST',
+        headers: { ...httpsHeaders, 'sec-fetch-site': 'same-origin', cookie: safariCookie },
+        body: '{}',
+      });
+      expect(r.status).toBe(200);
+    }
+    const sixth = await remoteApp.request('/api/auth/restore', {
+      method: 'POST',
+      headers: { ...httpsHeaders, 'sec-fetch-site': 'same-origin', cookie: safariCookie },
+      body: '{}',
+    });
+    expect(sixth.status).toBe(429);
+
+    // Revoking Safari's session prevents further restores from its cookie while keeping the Home Screen app signed in.
+    const safariId = localAuth.check(safariCookie.split('=')[1], safariKey)!;
+    localAuth.revoke(safariId);
+    expect(
+      (
+        await remoteApp.request('/api/auth/restore', {
+          method: 'POST',
+          headers: { ...httpsHeaders, 'sec-fetch-site': 'same-origin', cookie: safariCookie },
+          body: '{}',
+        })
+      ).status,
+    ).toBe(401);
+    expect(
+      (
+        await remoteApp.request('/api/conversations', {
+          headers: { host: remoteHost, 'x-forwarded-proto': 'https', cookie: homeCookie, [AUTH_KEY_HEADER]: homeKey },
+        })
+      ).status,
+    ).toBe(200);
+  });
+
+  it('persists verified Tailscale host on POST /api/tailscale/setup and allows it dynamically for requests and QR codes', async () => {
+    const db = openDatabase(':memory:');
+    const localSettings = new SettingsStore(db);
+    const localStore = new Store(db);
+    const localHub = new Hub();
+    const localAuth = new AuthStore(db);
+    const dnsName = 'studio-mac.tail5678.ts.net';
+    let persistent = false;
+    let addedHost = '';
+    const tsApp = createApp({
+      auth: localAuth,
+      store: localStore,
+      settings: localSettings,
+      hub: localHub,
+      orchestrator: new Orchestrator(localStore, localHub, localSettings),
+      providers: new ProviderService(localSettings),
+      phoneAddress: async () => (persistent ? `https://${dnsName}` : undefined),
+      tailscaleStatus: async () => ({
+        installed: true,
+        running: true,
+        dnsName,
+        ...(persistent ? { servedUrl: `https://${dnsName}` } : {}),
+        persistent,
+      }),
+      tailscaleSetup: async () => {
+        persistent = true;
+        return { kind: 'ready', url: `https://${dnsName}`, dnsName, persistent: true };
+      },
+      onTailscaleHostAdded: (h) => {
+        addedHost = h;
+      },
+    });
+    const login = await tsApp.request('/api/auth/login', {
+      method: 'POST',
+      headers: { ...HOST, 'content-type': 'application/json' },
+      body: JSON.stringify({ code: localAuth.createCode(CODE_TTL_MS.startup).code }),
+    });
+    const cookie = (login.headers.get('set-cookie') ?? '').split(';')[0]!;
+    const { key } = (await login.json()) as { key: string };
+    const authHeaders = { ...HOST, cookie, [AUTH_KEY_HEADER]: key };
+
+    // Before setup: Step 1 connected, Step 2 not yet persistent or allowed.
+    const before = await tsApp.request('/api/tailscale/status', { headers: authHeaders });
+    expect(before.status).toBe(200);
+    expect(await before.json()).toMatchObject({
+      installed: true,
+      running: true,
+      dnsName,
+      persistent: false,
+      hostAllowed: false,
+      ready: false,
+    });
+
+    // Click setup button: configures persistent Serve, saves dnsName to settings, and dynamically allows host.
+    const setupRes = await tsApp.request('/api/tailscale/setup', {
+      method: 'POST',
+      headers: { ...authHeaders, 'content-type': 'application/json' },
+      body: '{}',
+    });
+    expect(setupRes.status).toBe(200);
+    expect(await setupRes.json()).toMatchObject({
+      outcome: { kind: 'ready', url: `https://${dnsName}`, dnsName, persistent: true },
+      status: {
+        installed: true,
+        running: true,
+        dnsName,
+        servedUrl: `https://${dnsName}`,
+        persistent: true,
+        hostAllowed: true,
+        ready: true,
+      },
+    });
+    expect(localSettings.tailscaleHost).toBe(dnsName);
+    expect(addedHost).toBe(dnsName);
+
+    // Newly allowed .ts.net host is immediately included in pairing QR codes and passes Host checks.
+    const codeRes = await tsApp.request('/api/auth/codes', {
+      method: 'POST',
+      headers: { ...authHeaders, 'content-type': 'application/json' },
+      body: '{}',
+    });
+    expect(codeRes.status).toBe(200);
+    expect(await codeRes.json()).toMatchObject({ phoneUrl: `https://${dnsName}` });
+
+    const remoteCheck = await tsApp.request('/api/auth', { headers: { host: dnsName } });
+    expect(remoteCheck.status).toBe(200);
+  });
 });

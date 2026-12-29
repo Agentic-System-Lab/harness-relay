@@ -139,6 +139,54 @@ describe('the desktop app, seen from the server', () => {
     expect(await pending).toBeUndefined();
     expect(await parent.phoneAddress(8787)).toBeUndefined();
   });
+
+  it('asks the app for Tailscale status and persistent setup by id, and handles timeout/abort/shutdown', async () => {
+    const fake = fakePort();
+    const parent = desktopParent({ parentPort: fake.port })!;
+    const statusP = parent.tailscaleStatus(8787);
+    const setupP = parent.tailscaleSetup(8787);
+    expect(fake.sent).toEqual([
+      { type: 'tailscale-status', id: 1, port: 8787 },
+      { type: 'tailscale-setup', id: 1, port: 8787 },
+    ]);
+    fake.deliver({
+      type: 'tailscale-status',
+      id: 1,
+      status: {
+        installed: true,
+        running: true,
+        dnsName: 'my-mac.tail1.ts.net',
+        servedUrl: 'https://my-mac.tail1.ts.net',
+        persistent: true,
+        openAtLogin: true,
+      },
+    });
+    fake.deliver({
+      type: 'tailscale-setup',
+      id: 1,
+      outcome: { kind: 'ready', url: 'https://my-mac.tail1.ts.net', dnsName: 'my-mac.tail1.ts.net', persistent: true, openAtLogin: true },
+    });
+    expect(await statusP).toEqual({
+      installed: true,
+      running: true,
+      dnsName: 'my-mac.tail1.ts.net',
+      servedUrl: 'https://my-mac.tail1.ts.net',
+      persistent: true,
+      openAtLogin: true,
+    });
+    expect(await setupP).toEqual({
+      kind: 'ready',
+      url: 'https://my-mac.tail1.ts.net',
+      dnsName: 'my-mac.tail1.ts.net',
+      persistent: true,
+      openAtLogin: true,
+    });
+
+    expect(await parent.tailscaleStatus(8787, { timeoutMs: 10 })).toBeUndefined();
+    const pendingSetup = parent.tailscaleSetup(8787);
+    fake.deliver({ type: 'shutdown' });
+    expect(await pendingSetup).toEqual({ kind: 'failed', output: 'Desktop app stopped' });
+  });
 });
 
 describe('the desktop app over stdio, as it talks to a server in WSL2', () => {
