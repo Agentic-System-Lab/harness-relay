@@ -7710,22 +7710,22 @@ export class Orchestrator {
   }
 
   /** Aborts any in-flight brief synthesis and clears its persisted row and unread brief notifications without emitting. */
-  private clearBriefSynthesis(convId: string): void {
+  private clearBriefSynthesis(convId: string, forceDbCleanup = false): void {
     const hadLive = this.briefSyntheses.has(convId);
     const stored = this.store.briefSynthesis(convId);
     if (hadLive) {
       this.briefSyntheses.get(convId)?.abort.abort();
       this.briefSyntheses.delete(convId);
     }
-    if (hadLive || briefSynthesisClearedOnRewind(stored)) {
+    if (forceDbCleanup || hadLive || briefSynthesisClearedOnRewind(stored)) {
       this.store.setBriefSynthesis(convId, null);
+      this.store.readBriefNotifications(convId);
     }
-    this.store.readBriefNotifications(convId);
   }
 
   /** Stops and clears any stored brief synthesis for a single conversation (e.g. leaving its project). */
   cancelBriefSynthesisForConversation(convId: string): void {
-    this.clearBriefSynthesis(convId);
+    this.clearBriefSynthesis(convId, true);
     const conv = this.store.get(convId);
     if (conv) this.emitConversation(conv);
   }
@@ -8875,7 +8875,7 @@ export class Orchestrator {
       if (agentId === TEAM_WORKTREE && list.length && projectFolderOf(this.store, conv)) this.store.setTaskUnshared(conv.id, false);
     }
     // Rewinding the conversation invalidates any in-flight, ready, or failed brief synthesis derived from it.
-    this.clearBriefSynthesis(conv.id);
+    this.clearBriefSynthesis(conv.id, conv.taskRole === 'discovery');
     // Whatever question the team waited on is answered by starting over from here.
     conv.pause = undefined;
     // A branch whose copied messages were dropped: they now end with the last one left, if any, and

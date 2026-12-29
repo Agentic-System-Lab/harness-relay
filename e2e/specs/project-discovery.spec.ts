@@ -620,7 +620,6 @@ test('Background brief synthesis supports explicit Stop cancellation and notifie
 });
 
 test('Re-editing a question and resending automatically clears failed, ready, and running brief synthesis and closes open brief dialogs', async ({
-  browser,
   page,
   relay,
 }) => {
@@ -750,5 +749,4 @@ test('Re-editing a question and resending automatically clears failed, ready, an
     `/api/groups/${slowGroup.id}/task/clarify/synthesize?conversationId=${encodeURIComponent(slowConvId)}`,
   );
   expect(afterSlowResend.synthesis).toBeNull();
-  void browser;
 });

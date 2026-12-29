@@ -1587,7 +1587,7 @@ export function ChatView({
       const index = c.messages.findIndex((m) => m.id === messageId);
       const changed = c.messages.slice(index + 1).filter((m) => m.changes?.some((c) => c.files.length > 0)).length;
       if (changed > 0 && !confirm(tRef.current.chat.resendConfirm(changed))) return false;
-      const hadBriefSynthesis = Boolean(c.briefSynthesis);
+      const hadBriefSynthesis = Boolean(c.briefSynthesis || convRef.current?.briefSynthesis);
       try {
         setError('');
         stick.current = true;
@@ -1674,7 +1674,7 @@ export function ChatView({
       const later = c.messages.slice(c.messages.findIndex((m) => m.id === messageId) + 1);
       const changed = later.filter((m) => m.changes?.some((c) => c.files.length > 0)).length;
       if (later.length > 0 && !confirm(tRef.current.chat.retryConfirm(later.length, changed))) return;
-      const hadBriefSynthesis = Boolean(c.briefSynthesis);
+      const hadBriefSynthesis = Boolean(c.briefSynthesis || convRef.current?.briefSynthesis);
       retrying.current = true;
       try {
         setError('');
