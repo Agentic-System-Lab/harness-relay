@@ -60,7 +60,8 @@ import { aboutInfo, relayVersion } from './about';
 import { CliInstaller } from './cliInstall';
 import { SandboxSetup } from './sandboxSetup';
 import { composerSubmitWakesTask, messageTargetKind } from '../shared/projectAsk';
-import { projectLedgerNeedsReview } from '../shared/projectLedger';
+import { ledgerEntryExternallyVisible, projectLedgerNeedsReview } from '../shared/projectLedger';
+import { isCrossProjectIntent, isProjectLinkRelation } from '../shared/crossProject';
 import { commonAppDependencies, type AppDependencies } from './appDependencies';
 import { GitInstall } from './gitInstall';
 import { CONFIG, ENV_LIMITS, limitsOf } from './config';
@@ -2707,6 +2708,7 @@ export function createApp({
     const chats = c.req.query('chats');
     if (chats !== undefined && chats !== 'delete') throw new HttpError(400, t().invalidField('chats'));
     const threads = store.getGroup(id)?.task ? store.taskThreads(id).map((thread) => thread.id) : [];
+    const linkedPartnerIds = store.getGroup(id)?.task ? store.linkedProjectSummaries(id).map((lp) => lp.projectId) : [];
     await orchestrator.withProjectDeletion(id, async () => {
       if (chats === 'delete') {
         // Stop and delete every chat together so a slow cleanup does not leave the other chats running.
@@ -2724,6 +2726,10 @@ export function createApp({
       store.deleteGroup(id);
       orchestrator.removeProjectAskFiles(id);
     });
+    const now = Date.now();
+    for (const partnerId of linkedPartnerIds) {
+      hub.emitGlobal({ type: 'board_changed', groupId: partnerId, at: now });
+    }
     // The chats it kept: a review they waited for is settled.
     orchestrator.leftProject(id, threads);
     return c.json({ ok: true });
@@ -2970,6 +2976,7 @@ export function createApp({
       await previews.stop(projectPreviewOwner(group.id));
     }
     // A plain group again: the lead agent's plan for its chats, under way or waiting, goes with the project.
+    const linkedPartnerIds = !b.task ? store.linkedProjectSummaries(group.id).map((lp) => lp.projectId) : [];
     if (!b.task) orchestrator.prepareProjectRemoval(group.id);
     const reviewBefore = group.task?.review ?? 'auto';
     const threads = b.task ? [] : store.taskThreads(group.id).map((thread) => thread.id);
@@ -3003,6 +3010,10 @@ export function createApp({
       orchestrator.removeProjectAskFiles(group.id);
       await previews.stop(projectPreviewOwner(group.id));
       orchestrator.leftProject(group.id, threads);
+      const now = Date.now();
+      for (const partnerId of linkedPartnerIds) {
+        hub.emitGlobal({ type: 'board_changed', groupId: partnerId, at: now });
+      }
     }
     if (b.task && (goal !== undefined || brief !== undefined)) {
       orchestrator.clearProjectBriefSyntheses(group.id, { includeRunning: false });
@@ -3086,9 +3097,12 @@ export function createApp({
   });
   app.post('/api/groups/:id/task/ledger', async (c) => {
     const group = getTaskGroup(c.req.param('id'));
-    const b = await body<{ category?: unknown; text?: unknown }>(c);
+    const b = await body<{ category?: unknown; text?: unknown; shared?: unknown }>(c);
     if (typeof b.category !== 'string' || !(LEDGER_CATEGORIES as readonly string[]).includes(b.category)) {
       throw new HttpError(400, t().invalidField('category'));
+    }
+    if (b.shared !== undefined && typeof b.shared !== 'boolean') {
+      throw new HttpError(400, t().invalidField('shared'));
     }
     const text = typeof b.text === 'string' ? b.text.trim() : '';
     if (!text || text.length > LEDGER_LIMITS.maxEntryChars) throw new HttpError(400, t().invalidField('text'));
@@ -3103,19 +3117,23 @@ export function createApp({
       category: b.category as LedgerCategory,
       text,
       state: projectLedgerNeedsReview('user', group.task?.review ?? 'auto') ? 'pending' : 'active',
+      ...(b.shared ? { shared: true } : {}),
       author: { kind: 'user' },
       createdAt: now,
       updatedAt: now,
     };
     store.saveProjectLedgerEntry(entry);
     hub.emitGlobal({ type: 'board_changed', groupId: group.id, at: now });
+    if (ledgerEntryExternallyVisible(entry.state, Boolean(entry.shared))) {
+      void orchestrator.notifyLinkedProjectsOfSharedLedger(group.id, entry.text).catch(() => undefined);
+    }
     return c.json({ entry, entries: store.projectLedger(group.id) }, 201);
   });
   app.patch('/api/groups/:id/task/ledger/:entryId', async (c) => {
     const group = getTaskGroup(c.req.param('id'));
     const existing = store.projectLedgerEntry(c.req.param('entryId'));
     if (!existing || existing.groupId !== group.id) throw new HttpError(404, t().messageNotFound);
-    const b = await body<{ category?: unknown; text?: unknown; state?: unknown }>(c);
+    const b = await body<{ category?: unknown; text?: unknown; state?: unknown; shared?: unknown }>(c);
     const next: ProjectLedgerEntry = { ...existing, updatedAt: Date.now() };
     if (b.category !== undefined) {
       if (typeof b.category !== 'string' || !(LEDGER_CATEGORIES as readonly string[]).includes(b.category)) {
@@ -3133,8 +3151,18 @@ export function createApp({
       if (b.state !== 'active' && b.state !== 'archived') throw new HttpError(400, t().invalidField('state'));
       next.state = b.state;
     }
+    if (b.shared !== undefined) {
+      if (typeof b.shared !== 'boolean') throw new HttpError(400, t().invalidField('shared'));
+      if (b.shared) next.shared = true;
+      else delete next.shared;
+    }
+    const wasExternal = ledgerEntryExternallyVisible(existing.state, Boolean(existing.shared));
+    const isExternal = ledgerEntryExternallyVisible(next.state, Boolean(next.shared));
     store.saveProjectLedgerEntry(next);
     hub.emitGlobal({ type: 'board_changed', groupId: group.id, at: next.updatedAt });
+    if (isExternal && (!wasExternal || next.text !== existing.text)) {
+      void orchestrator.notifyLinkedProjectsOfSharedLedger(group.id, next.text).catch(() => undefined);
+    }
     return c.json({ entry: next, entries: store.projectLedger(group.id) });
   });
   app.delete('/api/groups/:id/task/ledger/:entryId', (c) => {
@@ -3144,6 +3172,67 @@ export function createApp({
     store.deleteProjectLedgerEntry(existing.id);
     hub.emitGlobal({ type: 'board_changed', groupId: group.id, at: Date.now() });
     return c.json({ entries: store.projectLedger(group.id) });
+  });
+
+  // Cross-project links, Lead-to-Lead relays, and global cross-project map (Phase 1 - 3).
+  app.get('/api/projects/map', (c) => c.json(orchestrator.projectsMap()));
+  app.get('/api/groups/:id/task/links', (c) => {
+    const group = getTaskGroup(c.req.param('id'));
+    return c.json({ links: store.projectLinks(group.id), linkedProjects: orchestrator.linkedProjectsOf(group.id) });
+  });
+  app.post('/api/groups/:id/task/links', async (c) => {
+    const group = getTaskGroup(c.req.param('id'));
+    const b = await body<{ targetGroupId?: unknown; relation?: unknown; note?: unknown }>(c);
+    if (typeof b.targetGroupId !== 'string' || !b.targetGroupId.trim()) throw new HttpError(400, t().invalidField('targetGroupId'));
+    if (!isProjectLinkRelation(b.relation)) throw new HttpError(400, t().invalidField('relation'));
+    if (b.note !== undefined && typeof b.note !== 'string') throw new HttpError(400, t().invalidField('note'));
+    const res = orchestrator.createProjectLink(group.id, b.targetGroupId.trim(), b.relation, b.note);
+    return c.json(res, 201);
+  });
+  app.patch('/api/groups/:id/task/links/:linkId', async (c) => {
+    const group = getTaskGroup(c.req.param('id'));
+    const b = await body<{ relation?: unknown; note?: unknown }>(c);
+    return c.json(orchestrator.updateProjectLink(group.id, c.req.param('linkId'), b));
+  });
+  app.delete('/api/groups/:id/task/links/:linkId', (c) => {
+    const group = getTaskGroup(c.req.param('id'));
+    return c.json(orchestrator.deleteProjectLink(group.id, c.req.param('linkId')));
+  });
+  app.get('/api/groups/:id/task/relays', (c) => {
+    const group = getTaskGroup(c.req.param('id'));
+    return c.json({ relays: store.projectRelays(group.id) });
+  });
+  app.post('/api/groups/:id/task/relays', async (c) => {
+    const group = getTaskGroup(c.req.param('id'));
+    const b = await body<{ targetGroupId?: unknown; intent?: unknown; text?: unknown; threadId?: unknown }>(c);
+    if (typeof b.targetGroupId !== 'string' || !b.targetGroupId.trim()) throw new HttpError(400, t().invalidField('targetGroupId'));
+    if (!isCrossProjectIntent(b.intent)) throw new HttpError(400, t().invalidField('intent'));
+    if (typeof b.text !== 'string' || !b.text.trim()) throw new HttpError(400, t().invalidField('text'));
+    if (b.threadId !== undefined && typeof b.threadId !== 'string') throw new HttpError(400, t().invalidField('threadId'));
+    const relay = await orchestrator.sendCrossProjectRelay({
+      fromGroupId: group.id,
+      toGroupId: b.targetGroupId.trim(),
+      intent: b.intent,
+      text: b.text,
+      origin: 'user',
+      ...(b.threadId ? { threadId: b.threadId } : {}),
+    });
+    return c.json({ relay, relays: store.projectRelays(group.id) }, 201);
+  });
+  app.post('/api/groups/:id/task/relays/:relayId/approve', (c) => {
+    const group = getTaskGroup(c.req.param('id'));
+    const relay = orchestrator.approveCrossProjectRelay(group.id, c.req.param('relayId'));
+    return c.json({ relay, relays: store.projectRelays(group.id) });
+  });
+  app.post('/api/groups/:id/task/relays/:relayId/retry', (c) => {
+    const group = getTaskGroup(c.req.param('id'));
+    const relay = orchestrator.retryCrossProjectRelay(group.id, c.req.param('relayId'));
+    return c.json({ relay, relays: store.projectRelays(group.id) });
+  });
+  app.post('/api/groups/:id/task/relays/:relayId/dismiss', (c) => {
+    const group = getTaskGroup(c.req.param('id'));
+    const relay = orchestrator.dismissCrossProjectRelay(group.id, c.req.param('relayId'));
+    return c.json({ relay, relays: store.projectRelays(group.id) });
   });
 
   // P1 B11: Restart-surviving readable expired approvals (inspect, dismiss, or user-clicked turn rerun).

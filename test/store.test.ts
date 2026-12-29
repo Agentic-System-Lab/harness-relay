@@ -49,9 +49,12 @@ function reopen(): Database {
   return db;
 }
 
+/** What a rewind to before schema 109 takes away: `project_ask_messages.suggested_relays_json`. */
+const UNDO_SCHEMA_109 = 'ALTER TABLE project_ask_messages DROP COLUMN suggested_relays_json;';
+/** What a rewind to before schema 108 takes away: cross-project links, relays, and `project_ledger.shared`. */
+const UNDO_SCHEMA_108 = `${UNDO_SCHEMA_109} DROP INDEX IF EXISTS project_relays_thread; DROP INDEX IF EXISTS project_relays_to; DROP INDEX IF EXISTS project_relays_from; DROP TABLE IF EXISTS project_relays; DROP INDEX IF EXISTS project_links_pair; DROP INDEX IF EXISTS project_links_to; DROP INDEX IF EXISTS project_links_from; DROP TABLE IF EXISTS project_links; ALTER TABLE project_ledger DROP COLUMN shared;`;
 /** What a rewind to before schema 107 takes away: sidebar group/project pinning and manual ordering columns. */
-const UNDO_SCHEMA_107 =
-  'ALTER TABLE conversations DROP COLUMN sort_order; ALTER TABLE conversations DROP COLUMN pin_position; ALTER TABLE conversation_groups DROP COLUMN task_position; ALTER TABLE conversation_groups DROP COLUMN pin_position; ALTER TABLE conversation_groups DROP COLUMN pinned_at;';
+const UNDO_SCHEMA_107 = `${UNDO_SCHEMA_108} ALTER TABLE conversations DROP COLUMN sort_order; ALTER TABLE conversations DROP COLUMN pin_position; ALTER TABLE conversation_groups DROP COLUMN task_position; ALTER TABLE conversation_groups DROP COLUMN pin_position; ALTER TABLE conversation_groups DROP COLUMN pinned_at;`;
 /** What a rewind to before schema 106 takes away: project share columns (`kind`, `group_id`, `tasks`) on `shares`. */
 const UNDO_SCHEMA_106 = `${UNDO_SCHEMA_107} ALTER TABLE shares DROP COLUMN tasks; ALTER TABLE shares DROP COLUMN group_id; ALTER TABLE shares DROP COLUMN kind;`;
 /** What a rewind to before schema 105 takes away: multi-folder project extra roots column and updated trigger. */
@@ -5417,7 +5420,7 @@ describe('Store schedules', () => {
     // 1. Pre-merge DB at schema 102 (migrations 98..103 present, main's migration 97 missing, 104..105 not yet run).
     db.exec(`${UNDO_SCHEMA_104} ALTER TABLE project_ask_messages DROP COLUMN attachments_json; PRAGMA user_version = 102;`);
     const repaired102 = reopen();
-    expect(Number((repaired102.prepare('PRAGMA user_version').get() as { user_version: number }).user_version)).toBe(107);
+    expect(Number((repaired102.prepare('PRAGMA user_version').get() as { user_version: number }).user_version)).toBe(109);
     const askCols = (repaired102.prepare("PRAGMA table_info('project_ask_messages')").all() as { name: string }[]).map((c) => c.name);
     expect(askCols).toContain('attachments_json');
     expect(askCols).toContain('resumes');
@@ -5428,7 +5431,7 @@ describe('Store schedules', () => {
     // 2. Intermediate pre-merge DB at schema 97 (only migration 98 applied, 97 & 99..105 missing).
     repaired102.exec(`${UNDO_SCHEMA_99} ALTER TABLE project_ask_messages DROP COLUMN attachments_json; PRAGMA user_version = 97;`);
     const repaired97 = reopen();
-    expect(Number((repaired97.prepare('PRAGMA user_version').get() as { user_version: number }).user_version)).toBe(107);
+    expect(Number((repaired97.prepare('PRAGMA user_version').get() as { user_version: number }).user_version)).toBe(109);
     const askCols2 = (repaired97.prepare("PRAGMA table_info('project_ask_messages')").all() as { name: string }[]).map((c) => c.name);
     expect(askCols2).toContain('attachments_json');
     expect(askCols2).toContain('notices_json');
@@ -5439,7 +5442,7 @@ describe('Store schedules', () => {
   it('migrates schema 103 to 104 adding resumes, lang, and notices_json columns to workspace_ask, project_ask, and side_follow_up messages', () => {
     db.exec(`${UNDO_SCHEMA_104} PRAGMA user_version = 103;`);
     const upgraded = reopen();
-    expect(Number((upgraded.prepare('PRAGMA user_version').get() as { user_version: number }).user_version)).toBe(107);
+    expect(Number((upgraded.prepare('PRAGMA user_version').get() as { user_version: number }).user_version)).toBe(109);
     for (const table of ['workspace_ask_messages', 'project_ask_messages', 'side_follow_up_messages']) {
       const cols = (upgraded.prepare(`PRAGMA table_info('${table}')`).all() as { name: string }[]).map((c) => c.name);
       expect(cols, table).toEqual(expect.arrayContaining(['resumes', 'lang', 'notices_json']));
@@ -5452,7 +5455,7 @@ describe('Store schedules', () => {
     store.setTaskGroup('g105', true, 'Ship multi-folder', Date.now(), { root: '/tmp/primary' });
     db.exec(`${UNDO_SCHEMA_105} PRAGMA user_version = 104;`);
     const upgraded = reopen();
-    expect(Number((upgraded.prepare('PRAGMA user_version').get() as { user_version: number }).user_version)).toBe(107);
+    expect(Number((upgraded.prepare('PRAGMA user_version').get() as { user_version: number }).user_version)).toBe(109);
     const cols = (upgraded.prepare("PRAGMA table_info('conversation_groups')").all() as { name: string }[]).map((c) => c.name);
     expect(cols).toContain('task_extra_roots');
     const storeAfter = new Store(upgraded);
@@ -5470,7 +5473,7 @@ describe('Store schedules', () => {
     store.setTaskGroup('g106', true, 'Share the project', Date.now());
     db.exec(`${UNDO_SCHEMA_106} PRAGMA user_version = 105;`);
     const upgraded = reopen();
-    expect(Number((upgraded.prepare('PRAGMA user_version').get() as { user_version: number }).user_version)).toBe(107);
+    expect(Number((upgraded.prepare('PRAGMA user_version').get() as { user_version: number }).user_version)).toBe(109);
     const cols = (upgraded.prepare("PRAGMA table_info('shares')").all() as { name: string }[]).map((c) => c.name);
     expect(cols).toEqual(expect.arrayContaining(['kind', 'group_id', 'tasks']));
     const storeAfter = new Store(upgraded);
@@ -5505,7 +5508,7 @@ describe('Store schedules', () => {
 
     db.exec(`${UNDO_SCHEMA_107} PRAGMA user_version = 106;`);
     const upgraded = reopen();
-    expect(Number((upgraded.prepare('PRAGMA user_version').get() as { user_version: number }).user_version)).toBe(107);
+    expect(Number((upgraded.prepare('PRAGMA user_version').get() as { user_version: number }).user_version)).toBe(109);
     const groupCols = (upgraded.prepare("PRAGMA table_info('conversation_groups')").all() as { name: string }[]).map((c) => c.name);
     expect(groupCols).toEqual(expect.arrayContaining(['pinned_at', 'pin_position', 'task_position']));
     const convCols = (upgraded.prepare("PRAGMA table_info('conversations')").all() as { name: string }[]).map((c) => c.name);
@@ -5533,6 +5536,131 @@ describe('Store schedules', () => {
       { id: 'p_new', task_position: 0 },
       { id: 'p_old', task_position: 1 },
     ]);
+  });
+
+  it('migrates schema 107 to 108 adding project_ledger.shared, project_links, and project_relays across restarts', () => {
+    const store = new Store(db);
+    store.createGroup({ id: 'g108a', name: 'ApiProj' });
+    store.createGroup({ id: 'g108b', name: 'WebProj' });
+    store.setTaskGroup('g108a', true, 'API', Date.now());
+    store.setTaskGroup('g108b', true, 'Web', Date.now());
+    db.exec(`${UNDO_SCHEMA_108} PRAGMA user_version = 107;`);
+    const upgraded = reopen();
+    expect(Number((upgraded.prepare('PRAGMA user_version').get() as { user_version: number }).user_version)).toBe(109);
+    const ledgerCols = (upgraded.prepare("PRAGMA table_info('project_ledger')").all() as { name: string }[]).map((c) => c.name);
+    expect(ledgerCols).toContain('shared');
+    const storeAfter = new Store(upgraded);
+    storeAfter.saveProjectLink({
+      id: 'plk_mig108',
+      fromGroupId: 'g108b',
+      toGroupId: 'g108a',
+      relation: 'depends-on',
+      note: 'Web uses API',
+      createdAt: 1000,
+      updatedAt: 1000,
+    });
+    storeAfter.saveProjectLedgerEntry({
+      id: 'pl_mig108',
+      groupId: 'g108a',
+      category: 'decision',
+      text: 'REST v2',
+      state: 'active',
+      shared: true,
+      author: { kind: 'user' },
+      createdAt: 1000,
+      updatedAt: 1000,
+    });
+    const reloaded = new Store(reopen());
+    expect(reloaded.projectLinks('g108b')).toHaveLength(1);
+    expect(reloaded.sharedProjectLedger('g108a').map((e) => e.text)).toEqual(['REST v2']);
+  });
+
+  it('migrates schema 108 to 109 adding project_ask_messages.suggested_relays_json and persisting suggestedRelays across restarts', () => {
+    const store = new Store(db);
+    store.createGroup({ id: 'g109a', name: 'ApiProj109' });
+    store.createGroup({ id: 'g109b', name: 'WebProj109' });
+    store.setTaskGroup('g109a', true, 'API', 1000);
+    store.setTaskGroup('g109b', true, 'Web', 2000);
+    db.exec(`${UNDO_SCHEMA_109} PRAGMA user_version = 108;`);
+    const upgraded = reopen();
+    expect(Number((upgraded.prepare('PRAGMA user_version').get() as { user_version: number }).user_version)).toBe(109);
+    const askCols = (upgraded.prepare("PRAGMA table_info('project_ask_messages')").all() as { name: string }[]).map((c) => c.name);
+    expect(askCols).toContain('suggested_relays_json');
+    const storeAfter = new Store(upgraded);
+    const created = storeAfter.createProjectAsk('g109b', {
+      question: 'Ask API to add timezone',
+      leadProvider: 'claude',
+      leadName: 'Claude',
+      now: 3000,
+    });
+    expect(
+      storeAfter.finishProjectAskMessage(
+        'g109b',
+        created.thread.id,
+        created.agentMessageId,
+        {
+          status: 'done',
+          text: 'Ready to send a cross-project request.',
+          suggestedRelays: [
+            {
+              targetGroupId: 'g109a',
+              targetGroupName: 'ApiProj109',
+              intent: 'request',
+              reason: 'API owns invoices endpoint',
+              message: 'Please add timezone param',
+            },
+          ],
+        },
+        4000,
+      ),
+    ).toBe(true);
+    const reloaded = new Store(reopen()).projectAskThread('g109b', created.thread.id);
+    expect(reloaded?.messages[1]?.suggestedRelays).toEqual([
+      {
+        targetGroupId: 'g109a',
+        targetGroupName: 'ApiProj109',
+        intent: 'request',
+        reason: 'API owns invoices endpoint',
+        message: 'Please add timezone param',
+      },
+    ]);
+  });
+
+  it('repairs early cross-project-communication DBs at user_version 107 that already have shared/project_links without sidebar pinning columns', () => {
+    const store = new Store(db);
+    store.createGroup({ id: 'g_early_a', name: 'ApiEarly' });
+    store.createGroup({ id: 'g_early_b', name: 'WebEarly' });
+    store.setTaskGroup('g_early_a', true, 'API', 1000);
+    store.setTaskGroup('g_early_b', true, 'Web', 2000);
+    store.saveProjectLink({
+      id: 'plk_early',
+      fromGroupId: 'g_early_b',
+      toGroupId: 'g_early_a',
+      relation: 'depends-on',
+      createdAt: 1000,
+      updatedAt: 1000,
+    });
+    // Simulate a pre-merge cross-project-communication DB at user_version = 107:
+    // drop schema 109's column and main's 107 pinning/ordering columns and drop the newer unique index while keeping `shared`, `project_links`, `project_relays`.
+    db.exec(
+      `${UNDO_SCHEMA_109} DROP INDEX IF EXISTS project_links_pair; ALTER TABLE conversations DROP COLUMN sort_order; ALTER TABLE conversations DROP COLUMN pin_position; ALTER TABLE conversation_groups DROP COLUMN task_position; ALTER TABLE conversation_groups DROP COLUMN pin_position; ALTER TABLE conversation_groups DROP COLUMN pinned_at; PRAGMA user_version = 107;`,
+    );
+    const repaired = reopen();
+    expect(Number((repaired.prepare('PRAGMA user_version').get() as { user_version: number }).user_version)).toBe(109);
+    const groupCols = (repaired.prepare("PRAGMA table_info('conversation_groups')").all() as { name: string }[]).map((c) => c.name);
+    expect(groupCols).toEqual(expect.arrayContaining(['pinned_at', 'pin_position', 'task_position']));
+    const ledgerCols = (repaired.prepare("PRAGMA table_info('project_ledger')").all() as { name: string }[]).map((c) => c.name);
+    expect(ledgerCols).toContain('shared');
+    const idx = repaired.prepare("SELECT name FROM sqlite_master WHERE type = 'index' AND name = 'project_links_pair'").get();
+    expect(idx).toBeTruthy();
+    const after = new Store(repaired);
+    expect(after.projectLinks('g_early_b')).toHaveLength(1);
+    expect(
+      after
+        .listGroups()
+        .filter((g) => g.task)
+        .map((g) => g.id),
+    ).toEqual(['g_early_b', 'g_early_a']);
   });
 
   it('round-trips memory-recalled message parts and sanitizes malformed persisted entries', () => {

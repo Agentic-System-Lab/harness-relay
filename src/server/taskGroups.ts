@@ -23,6 +23,7 @@ import { findThread, isUndone, messageTarget, threadKey, toNobody, type TaskOp }
 import { closesLoop } from '../shared/taskDepends';
 import { taskDelta, type TaskBoardView } from '../shared/taskWake';
 import { renderProjectLedgerBlock } from '../shared/projectLedger';
+import { renderLinkedProjectsBlock } from '../shared/crossProject';
 import { HttpError } from './errors';
 import { isApprovedTaskNote, t } from './i18n';
 import { TASK_LEFT, taskContext, taskDeltaSection, taskMessagesSection } from './prompt';
@@ -878,6 +879,7 @@ export function taskNow(
       }
     : undefined;
   const ledgerBlock = renderProjectLedgerBlock(store.projectLedger(group.id));
+  const linkedProjectsBlock = renderLinkedProjectsBlock(store.linkedProjectSummaries(group.id));
   const context = taskContext({
     name: group.name,
     goal: group.task.goal,
@@ -887,12 +889,15 @@ export function taskNow(
     ...(folders ? { folders } : {}),
     review: group.task.review,
     ...(ledgerBlock ? { ledgerBlock } : {}),
+    ...(linkedProjectsBlock ? { linkedProjectsBlock } : {}),
     ...(maxWakes !== undefined ? { maxWakes } : {}),
   });
   const digest = createHash('sha256').update(context).digest('hex').slice(0, 16);
   const key = `${TASK_SEEN}${group.id}:${digest}`;
   const goalDigest = createHash('sha256')
-    .update(JSON.stringify({ name: group.name, goal: group.task.goal, folders, review: group.task.review, ledgerBlock }))
+    .update(
+      JSON.stringify({ name: group.name, goal: group.task.goal, folders, review: group.task.review, ledgerBlock, linkedProjectsBlock }),
+    )
     .digest('hex')
     .slice(0, 16);
   const nextView: TaskBoardView = {

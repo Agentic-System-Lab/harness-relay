@@ -1,15 +1,23 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
-import { applyProjectAskDelta, askAdjustmentStartsReview, askRouteWakesTask, mergeProjectAskThread } from '../../shared/projectAsk';
+import {
+  applyProjectAskDelta,
+  askAdjustmentStartsReview,
+  askRelayDispatches,
+  askRouteWakesTask,
+  mergeProjectAskThread,
+} from '../../shared/projectAsk';
 import {
   PROJECT_ASK_LIMITS,
   isFolderAttachment,
   isInlineImage,
   providerLabel,
+  type LinkedProjectSummary,
   type ProjectAdjustmentPlan,
   type ProjectAskListItem,
   type ProjectAskMessage,
   type ProjectAskStreamEvent,
   type ProjectAskSuggestedAdjustment,
+  type ProjectAskSuggestedRelay,
   type ProjectAskSuggestedTask,
   type ProjectAskThread,
   type TaskThread,
@@ -65,6 +73,7 @@ interface Props {
   /** Context-aware starter prompts shown in blank new-question mode. */
   starters?: readonly ProjectAskStarter[];
   threads: readonly Pick<TaskThread, 'id' | 'title' | 'role'>[];
+  linkedProjects?: readonly LinkedProjectSummary[];
   adjustmentPlan?: ProjectAdjustmentPlan;
   clarificationPending?: boolean;
   routedKeys: ReadonlySet<string>;
@@ -73,6 +82,9 @@ interface Props {
   requestedAdjustmentKeys: ReadonlySet<string>;
   onMarkAdjustmentRequested: (key: string) => void;
   onRequestAdjustment: (request: string) => Promise<{ ok: true } | { ok: false; error?: string }>;
+  sentRelayKeys?: ReadonlySet<string>;
+  onMarkRelaySent?: (key: string) => void;
+  onSendRelay?: (relay: ProjectAskSuggestedRelay) => Promise<{ ok: true } | { ok: false; error?: string }>;
   onSelectAsk?: (askId: string | null) => void;
   onCreatedAsk?: (thread: ProjectAskThread) => void;
   onDeletedAsk?: (askId: string) => void;
@@ -100,6 +112,7 @@ export function ProjectAskPanel({
   askThreads = [],
   starters = [],
   threads,
+  linkedProjects = [],
   adjustmentPlan,
   clarificationPending = false,
   routedKeys,
@@ -108,6 +121,9 @@ export function ProjectAskPanel({
   requestedAdjustmentKeys,
   onMarkAdjustmentRequested,
   onRequestAdjustment,
+  sentRelayKeys,
+  onMarkRelaySent,
+  onSendRelay,
   onSelectAsk,
   onCreatedAsk,
   onDeletedAsk,
@@ -152,6 +168,7 @@ export function ProjectAskPanel({
   const { addFiles, removeFile, onPaste, dragging, dropZone } = useMessageFiles(files, setFiles, setError);
   const [sendingRouteKey, setSendingRouteKey] = useState<string | null>(null);
   const [sendingAdjustKey, setSendingAdjustKey] = useState<string | null>(null);
+  const [sendingRelayKey, setSendingRelayKey] = useState<string | null>(null);
   const sendingRef = useRef(false);
   const hasThreadRef = useRef(Boolean(thread));
   const reqGenRef = useRef(0);
@@ -197,6 +214,7 @@ export function ProjectAskPanel({
     setDeleting(false);
     setSendingRouteKey(null);
     setSendingAdjustKey(null);
+    setSendingRelayKey(null);
     wasStreamingRef.current = Boolean(seeded?.messages.some((m) => m.status === 'streaming'));
   }, [groupId, askId]);
 
@@ -316,6 +334,7 @@ export function ProjectAskPanel({
   }, [messages.length, lastMsg?.text.length, lastMsg?.notices?.length, lastMsg?.status]);
 
   const liveById = useMemo(() => new Map(threads.map((th) => [th.id, th])), [threads]);
+  const linkedById = useMemo(() => new Map(linkedProjects.map((lp) => [lp.projectId, lp])), [linkedProjects]);
   const leadProvider = thread?.leadProvider ?? 'claude';
   const leadName = t.taskGroup.toLead;
   const providerTag = thread?.leadName || providerLabel(leadProvider);
@@ -523,6 +542,25 @@ export function ProjectAskPanel({
       }
     } finally {
       if (reqGenRef.current === gen) setSendingAdjustKey(null);
+    }
+  };
+
+  const sendSuggestedRelay = async (key: string, relay: ProjectAskSuggestedRelay) => {
+    const linked = linkedById.has(relay.targetGroupId);
+    if (!onSendRelay || sendingRelayKey || sentRelayKeys?.has(key) || !askRelayDispatches(true, linked, Boolean(relay.message.trim()))) {
+      return;
+    }
+    const gen = reqGenRef.current;
+    setSendingRelayKey(key);
+    setError('');
+    try {
+      const res = await onSendRelay(relay);
+      if (res.ok) onMarkRelaySent?.(key);
+      else if (reqGenRef.current === gen) {
+        setError(res.error || t.taskGroup.failed(k.sendRelay(t.taskGroup.crossProject.intentShort[relay.intent], relay.targetGroupName)));
+      }
+    } finally {
+      if (reqGenRef.current === gen) setSendingRelayKey(null);
     }
   };
 
@@ -801,6 +839,69 @@ export function ProjectAskPanel({
                           })()}
                         </div>
                       </div>
+                    </div>
+                  )}
+                  {m.suggestedRelays && m.suggestedRelays.length > 0 && onSendRelay && (
+                    <div className="project-ask-routes project-ask-relays">
+                      <p className="project-ask-routes-title small muted">{k.suggestedRelaysTitle}</p>
+                      <ul className="project-ask-route-list">
+                        {m.suggestedRelays.map((relay) => {
+                          const key = `${m.id}:relay:${relay.targetGroupId}:${relay.intent}`;
+                          const sent = Boolean(sentRelayKeys?.has(key));
+                          const relayBusy = sendingRelayKey === key;
+                          const linked = linkedById.has(relay.targetGroupId);
+                          const canSend = askRelayDispatches(true, linked, Boolean(relay.message.trim()));
+                          const intentShort = t.taskGroup.crossProject.intentShort[relay.intent];
+                          return (
+                            <li key={`${relay.targetGroupId}:${relay.intent}`} className="project-ask-route-item">
+                              <div className="project-ask-route-head">
+                                {!linked ? (
+                                  <span className="project-ask-route-gone">{relay.targetGroupName}</span>
+                                ) : (
+                                  <a
+                                    className="task-inline-link"
+                                    href={`#/task/${encodeURIComponent(relay.targetGroupId)}`}
+                                    onClick={() => {
+                                      if (narrow) onClose();
+                                    }}
+                                  >
+                                    <span className="task-link-text">{relay.targetGroupName}</span>
+                                    <span className="task-link-icon" aria-hidden="true">
+                                      <ArrowUpRightIcon size={13} />
+                                    </span>
+                                  </a>
+                                )}
+                                <span className="xp-badge">{intentShort}</span>
+                                {relay.reason && <span className="muted small project-ask-route-reason">{relay.reason}</span>}
+                              </div>
+                              <blockquote className="project-ask-followup small">{relay.message}</blockquote>
+                              {relay.intent === 'request' && !sent && linked && (
+                                <p className="muted small" style={{ margin: '0 0 6px' }}>
+                                  {k.relayRequestNotice}
+                                </p>
+                              )}
+                              <div className="project-ask-route-actions">
+                                {!linked ? (
+                                  <span className="muted small">{k.relayTargetUnlinked}</span>
+                                ) : (
+                                  <button
+                                    type="button"
+                                    className={sent ? 'ghost small-button' : 'primary small-button'}
+                                    disabled={sent || sendingRelayKey !== null || !canSend}
+                                    onClick={() => void sendSuggestedRelay(key, relay)}
+                                  >
+                                    {sent
+                                      ? k.relaySent(relay.targetGroupName)
+                                      : relayBusy
+                                        ? t.common.loading
+                                        : k.sendRelay(intentShort, relay.targetGroupName)}
+                                  </button>
+                                )}
+                              </div>
+                            </li>
+                          );
+                        })}
+                      </ul>
                     </div>
                   )}
                   {m.status !== 'streaming' && (m.text || hasSideFollowUpMeta(m.meta)) && (

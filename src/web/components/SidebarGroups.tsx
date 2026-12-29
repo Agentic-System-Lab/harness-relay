@@ -1370,6 +1370,16 @@ export function SidebarGroups({
       <div className="sidebar-section" role="group" aria-label={t.sidebar.projects}>
         <div className="sidebar-section-head">
           <span className="sidebar-section-title">{t.sidebar.projects}</span>
+          {projects.length > 0 && (
+            <a
+              className="xp-sidebar-map-btn"
+              href="#/projects/map"
+              aria-current={route.page === 'projectsMap' ? 'page' : undefined}
+              title={t.taskGroup.crossProject.openMap}
+            >
+              {t.taskGroup.crossProject.openMap}
+            </a>
+          )}
         </div>
         {projects.length ? (
           projects.map((sec, idx) => groupBlock(sec, idx, projectIds))

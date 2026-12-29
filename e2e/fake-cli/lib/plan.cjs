@@ -110,6 +110,8 @@ const DIRECTIVES = {
     'in an Ask-the-Project question: include a hallucinated and discovery threadId alongside the valid task to verify server filtering',
   askadjust:
     'in an Ask-the-Project question: include a suggestedAdjustment payload so the user can launch a Project Adjustment review in one click',
+  askrelay:
+    'in an Ask-the-Project question: include a suggestedRelays payload targeting the first linked project so the user can send a cross-project relay in one click (`=question`, `=notice`, or default `request`)',
   share:
     "in a project's chat working in the project's folder, end the reply with a <task-share> block sharing its team's worktree with it, saying what the user said",
   planfail: "in a project's goal: the lead agent answers with no plan for its chats, which then fails",
@@ -507,7 +509,23 @@ function projectAskReply(prompt) {
         request: zh ? `依使用者需求調整專案任務：${cleanQ} e2e:adjustments` : `Adjust project tasks per request: ${cleanQ} e2e:adjustments`,
       }
     : null;
-  return { text: json({ answer, suggestedTasks, suggestedAdjustment }), slow };
+  const linked = Array.isArray(project.linkedProjects) ? project.linkedProjects : [];
+  const suggestedRelays =
+    d.askrelay && linked.length > 0
+      ? [
+          {
+            targetGroupId: linked[0].projectId,
+            intent: d.askrelay === 'question' || d.askrelay === 'notice' ? d.askrelay : 'request',
+            reason: zh
+              ? `此變更涉及已連結的「${linked[0].name}」專案，建議直接送出跨專案需求給對方專案首席評估。`
+              : `This change affects linked project “${linked[0].name}”; send a cross-project relay to its lead.`,
+            message: zh
+              ? `跨專案需求（來自 ${project.name}）：${cleanQ} e2e:adjustments`
+              : `Cross-project request (from ${project.name}): ${cleanQ} e2e:adjustments`,
+          },
+        ]
+      : [];
+  return { text: json({ answer, suggestedTasks, suggestedAdjustment, suggestedRelays }), slow };
 }
 
 /** Global read-only Q&A against the entire workspace (`POST /api/workspace/ask`). */

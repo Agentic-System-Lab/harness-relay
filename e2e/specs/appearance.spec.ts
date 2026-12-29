@@ -251,13 +251,13 @@ test.describe('the guided tour', () => {
     await expect(tour(page)).toContainText('take control any time');
     // Settings' Computer (Cua) row itself, not only its card.
     await expect(tour(page).getByRole('link', { name: 'Install Cua' })).toHaveAttribute('href', /#\/settings\/apps\/computer$/);
-    // Projects: multi-folder support, scope clarification, verified cards, ledger, read-only lead ask, project sharing, and default auto-advance.
+    // Projects: multi-folder support, scope clarification, verified cards, ledger, cross-project links & semi-auto lead relays, lead ask, project sharing, and auto-advance.
     await listed(page, 'Projects').click();
     await expect(tour(page)).toContainText('Share primary & extra folders');
-    await expect(tour(page)).toContainText('clarify scope first');
+    await expect(tour(page)).toContainText('clarify scope');
     await expect(tour(page)).toContainText('verified cards & ledger');
-    await expect(tour(page)).toContainText('ask the lead read-only');
-    await expect(tour(page)).toContainText('share the project as a multi-page link or Markdown');
+    await expect(tour(page)).toContainText('link related projects for semi-auto lead relays');
+    await expect(tour(page)).toContainText('ask the lead, or share');
     await expect(tour(page)).toContainText('tasks auto-advance');
     // Automations: schedules, events, quiet runs, Attention Digest, and optional soft budget in More settings.
     await listed(page, 'Automations').click();

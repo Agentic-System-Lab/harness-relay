@@ -15,6 +15,7 @@ import {
   type Permission,
   type ChecksDraftRequest,
   type ChecksRevision,
+  type CrossProjectRelay,
   type GroupSuggestion,
   type GroupSuggestionRequest,
   type MessageMeta,
@@ -76,6 +77,13 @@ import {
   projectAskContext,
   type ProjectAskBoard,
 } from './projectAsk';
+import {
+  CROSS_PROJECT_ANSWER_BRIEFING,
+  CROSS_PROJECT_ANSWER_SCHEMA,
+  CROSS_PROJECT_FILES_ANSWER_BRIEFING,
+  buildCrossProjectAnswerPrompt,
+  decideCrossProjectAnswer,
+} from './crossProject';
 import {
   WORKSPACE_ASK_BRIEFING,
   WORKSPACE_ASK_FILES_BRIEFING,
@@ -468,7 +476,12 @@ export class LeadDrafts {
   ): Promise<ProjectAskReply> {
     const excerpts = board.threads.length ? this.store.threadExcerpts(board.threads.map((th) => th.id)) : {};
     const brief = board.brief ?? this.store.projectBriefText(board.groupId);
-    const snapshot = brief && board.brief === undefined ? { ...board, brief } : board;
+    const linkedProjects = board.linkedProjects ?? this.store.linkedProjectSummaries(board.groupId);
+    const snapshot = {
+      ...board,
+      ...(brief && board.brief === undefined ? { brief } : {}),
+      ...(linkedProjects.length ? { linkedProjects } : {}),
+    };
     const ctx = projectAskContext(snapshot, excerpts, brief, knownSecretValues, opts.excludeMessageId);
     const allParts: AttachmentPart[] = [];
     const seenIds = new Set<string>();
@@ -526,7 +539,39 @@ export class LeadDrafts {
         : {}),
     });
     return this.decide(() => ({
-      ...decideProjectAsk(answer.raw, snapshot.threads, question, knownSecretValues, opts.attachments),
+      ...decideProjectAsk(answer.raw, snapshot.threads, question, knownSecretValues, opts.attachments, linkedProjects),
+      meta: answer.meta,
+    }));
+  }
+
+  /**
+   * Read-only cross-project Lead answer (`Orchestrator.dispatchCrossProjectRelay()`):
+   * runs ONLY against `board` (the target project's snapshot and target project folders),
+   * never mounting the source project's folders, never mutating state, and never waking target tasks.
+   */
+  async crossProjectAnswer(
+    board: ProjectAskBoard,
+    relay: CrossProjectRelay,
+    threadHistory: readonly CrossProjectRelay[] = [],
+    signal?: AbortSignal,
+    knownSecretValues: readonly string[] = [],
+  ): Promise<{ answer: string; hidden: number; meta: MessageMeta }> {
+    const excerpts = board.threads.length ? this.store.threadExcerpts(board.threads.map((th) => th.id)) : {};
+    const brief = board.brief ?? this.store.projectBriefText(board.groupId);
+    const snapshot = brief && board.brief === undefined ? { ...board, brief } : board;
+    const answer = await this.run({
+      key: `cross-project.${board.groupId}.${relay.id}`,
+      projectGroup: board.groupId,
+      filesSystemPrompt: CROSS_PROJECT_FILES_ANSWER_BRIEFING,
+      dataOnly: true,
+      ephemeralState: true,
+      prompt: buildCrossProjectAnswerPrompt(snapshot, relay, threadHistory, excerpts, brief, knownSecretValues),
+      systemPrompt: CROSS_PROJECT_ANSWER_BRIEFING,
+      outputSchema: CROSS_PROJECT_ANSWER_SCHEMA,
+      signal,
+    });
+    return this.decide(() => ({
+      ...decideCrossProjectAnswer(answer.raw, knownSecretValues),
       meta: answer.meta,
     }));
   }

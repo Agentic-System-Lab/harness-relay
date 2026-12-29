@@ -1529,6 +1529,8 @@ export interface ProjectLedgerEntry {
   category: LedgerCategory;
   text: string;
   state: LedgerState;
+  /** When `true` and `state === 'active'`, exposed on this project's read-only shared surface for linked projects. */
+  shared?: boolean;
   author: MemoryAuthor;
   conversationId?: string;
   messageId?: string;
@@ -6214,6 +6216,10 @@ export interface TaskBoard {
   budget?: BudgetLimit;
   /** Cumulative recorded usage across all threads in this project. */
   budgetUsage?: BudgetUsage;
+  /** Projects explicitly linked to this project, with their read-only shared surface (goal, progress, shared active ledger). */
+  linkedProjects?: LinkedProjectSummary[];
+  /** Cross-project Lead-to-Lead relay messages involving this project (newest last, capped at `CROSS_PROJECT_LIMITS.relaysShown`). */
+  relays?: CrossProjectRelay[];
 }
 
 /**
@@ -6283,7 +6289,141 @@ export type ProjectAdjustment = { id: string; reason: string } & (
   | { kind: 'message'; threadId: string; title: string; message: string }
   | { kind: 'goal'; title: string; previous: string; goal: string }
   | { kind: 'brief'; title: string; previous: string; brief: string }
+  | {
+      kind: 'relay';
+      title: string;
+      targetGroupId: string;
+      targetGroupName: string;
+      intent: CrossProjectIntent;
+      message: string;
+    }
 );
+
+// --- Cross-project links and Lead-to-Lead relays ---------------------------------------------
+
+/** Relationship types between two explicitly linked projects (`project_links.relation`). */
+export const PROJECT_LINK_RELATIONS = ['depends-on', 'peer', 'reference'] as const;
+export type ProjectLinkRelation = (typeof PROJECT_LINK_RELATIONS)[number];
+
+/** Intent of a cross-project Lead-to-Lead relay message (`project_relays.intent`). */
+export const CROSS_PROJECT_INTENTS = ['question', 'notice', 'request'] as const;
+export type CrossProjectIntent = (typeof CROSS_PROJECT_INTENTS)[number];
+
+/** Who initiated a cross-project relay message (`project_relays.origin`). */
+export const CROSS_PROJECT_ORIGINS = ['user', 'lead', 'task', 'system'] as const;
+export type CrossProjectOrigin = (typeof CROSS_PROJECT_ORIGINS)[number];
+
+/** Lifecycle state of a cross-project relay (`project_relays.status`). */
+export const CROSS_PROJECT_STATUSES = [
+  'pending_send',
+  'answering',
+  'answered',
+  'proposed',
+  'delivered',
+  'handed_back',
+  'dismissed',
+  'failed',
+] as const;
+export type CrossProjectStatus = (typeof CROSS_PROJECT_STATUSES)[number];
+
+/** Why automatic cross-project relay processing paused and handed back to the user. */
+export const CROSS_PROJECT_HAND_BACK_REASONS = ['hop-cap', 'cycle', 'permission-ceiling', 'cooldown', 'lead-paused'] as const;
+export type CrossProjectHandBackReason = (typeof CROSS_PROJECT_HAND_BACK_REASONS)[number];
+
+/** Hard bounds for cross-project links, shared surfaces, and Lead-to-Lead relays. */
+export const CROSS_PROJECT_LIMITS = {
+  maxLinksPerProject: 20,
+  noteChars: 300,
+  messageChars: 2000,
+  replyChars: 4000,
+  maxHops: 3,
+  relaysKept: 200,
+  relaysShown: 40,
+  surfaceTokens: 1200,
+  surfaceSharedLedgerPerProject: 8,
+  cooldownMs: 5 * 60_000,
+  relaysPerReply: 3,
+} as const;
+
+/** An explicit user-created link between two projects (`project_links`). */
+export interface ProjectLink {
+  id: string;
+  fromGroupId: string;
+  toGroupId: string;
+  relation: ProjectLinkRelation;
+  note?: string;
+  createdAt: number;
+  updatedAt: number;
+}
+
+/** Read-only summary of one linked project injected onto a project's board and prompt surface. */
+export interface LinkedProjectSummary {
+  link: ProjectLink;
+  projectId: string;
+  name: string;
+  goal: string;
+  /** From the viewing project's perspective: `outgoing` (`from === self`), `incoming` (`to === self`), or `peer`. */
+  direction: 'outgoing' | 'incoming' | 'peer';
+  progress?: { done: number; total: number };
+  permission?: PermissionLevel;
+  review?: TaskReview;
+  /** Only `state === 'active' && shared === true` ledger entries from the linked project. */
+  sharedLedger: ProjectLedgerEntry[];
+  /** Number of pending/handed-back/failed cross-project relays involving this pair. */
+  pendingRelayCount: number;
+}
+
+/** One persisted cross-project Lead-to-Lead relay message (`project_relays`). */
+export interface CrossProjectRelay {
+  id: string;
+  threadId: string;
+  fromGroupId: string;
+  fromGroupName: string;
+  toGroupId: string;
+  toGroupName: string;
+  intent: CrossProjectIntent;
+  origin: CrossProjectOrigin;
+  sourceThreadId?: string;
+  sourceThreadTitle?: string;
+  sourceAgentName?: string;
+  fromPermission: Permission;
+  hop: number;
+  chain: string[];
+  text: string;
+  status: CrossProjectStatus;
+  replyText?: string;
+  adjustmentVersion?: string;
+  handBackReason?: CrossProjectHandBackReason;
+  error?: string;
+  hidden?: number;
+  createdAt: number;
+  updatedAt: number;
+  answeredAt?: number;
+}
+
+/** One project node on the global Cross-Project Map (`GET /api/projects/map`). */
+export interface ProjectsMapNode {
+  id: string;
+  name: string;
+  goal: string;
+  since: number;
+  updatedAt: number;
+  progress?: { done: number; total: number };
+  permission?: PermissionLevel;
+  review?: TaskReview;
+  taskCount: number;
+  sharedLedgerCount: number;
+  pendingAdjustments: number;
+  pendingRelaysIn: number;
+  pendingRelaysOut: number;
+}
+
+/** Global cross-project dependency & relay overview (`GET /api/projects/map`). */
+export interface ProjectsMapPayload {
+  projects: ProjectsMapNode[];
+  links: ProjectLink[];
+  relays: CrossProjectRelay[];
+}
 
 export interface ProjectAdjustmentPlan {
   version: string;
@@ -6343,6 +6483,7 @@ export const PROJECT_ASK_LIMITS = {
   followUpChars: 4000,
   adjustmentRequestChars: 2000,
   maxSuggestedTasks: 3,
+  maxSuggestedRelays: 3,
   maxHistory: 6,
   historyAnswerChars: 2000,
 } as const;
@@ -6371,12 +6512,25 @@ export interface ProjectAskSuggestedAdjustment {
   request: string;
 }
 
+/**
+ * Optional read-only suggestion to dispatch a cross-project relay (`POST /api/groups/:id/task/relays`)
+ * to an explicitly linked project's Lead member. Never sends automatically; requires the user's explicit click.
+ */
+export interface ProjectAskSuggestedRelay {
+  targetGroupId: string;
+  targetGroupName: string;
+  intent: CrossProjectIntent;
+  reason: string;
+  message: string;
+}
+
 /** Read-only answer from the lead member for a question about the whole project. */
 export interface ProjectAskReply {
   question: string;
   answer: string;
   suggestedTasks: ProjectAskSuggestedTask[];
   suggestedAdjustment?: ProjectAskSuggestedAdjustment;
+  suggestedRelays?: ProjectAskSuggestedRelay[];
   meta?: MessageMeta;
 }
 
@@ -6437,6 +6591,7 @@ export interface ProjectAskMessage {
   notices?: string[];
   suggestedTasks?: ProjectAskSuggestedTask[];
   suggestedAdjustment?: ProjectAskSuggestedAdjustment;
+  suggestedRelays?: ProjectAskSuggestedRelay[];
   createdAt: number;
   meta?: MessageMeta;
 }

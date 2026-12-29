@@ -2,12 +2,18 @@ import type { AttentionDigest } from '../shared/attention';
 import type {
   AppPreviewRequest,
   AppPreviewSession,
+  CrossProjectIntent,
+  CrossProjectRelay,
   ExpiredApprovalRecord,
   LedgerCategory,
+  LinkedProjectSummary,
   MemoryTidyPreview,
   MemoryTidyRunRecord,
   PinnedItemRef,
   ProjectLedgerEntry,
+  ProjectLink,
+  ProjectLinkRelation,
+  ProjectsMapPayload,
   PublishedApp,
   PublishPlan,
   PublishRequest,
@@ -1303,13 +1309,17 @@ export const api = {
     ),
   projectLedger: (groupId: string) =>
     request<{ entries: ProjectLedgerEntry[] }>('GET', `/api/groups/${encodeURIComponent(groupId)}/task/ledger`),
-  addProjectLedger: (groupId: string, b: { category: LedgerCategory; text: string }) =>
+  addProjectLedger: (groupId: string, b: { category: LedgerCategory; text: string; shared?: boolean }) =>
     request<{ entry: ProjectLedgerEntry; entries: ProjectLedgerEntry[] }>(
       'POST',
       `/api/groups/${encodeURIComponent(groupId)}/task/ledger`,
       b,
     ),
-  updateProjectLedger: (groupId: string, entryId: string, b: { category?: LedgerCategory; text?: string; state?: 'active' | 'archived' }) =>
+  updateProjectLedger: (
+    groupId: string,
+    entryId: string,
+    b: { category?: LedgerCategory; text?: string; state?: 'active' | 'archived'; shared?: boolean },
+  ) =>
     request<{ entry: ProjectLedgerEntry; entries: ProjectLedgerEntry[] }>(
       'PATCH',
       `/api/groups/${encodeURIComponent(groupId)}/task/ledger/${encodeURIComponent(entryId)}`,
@@ -1319,6 +1329,53 @@ export const api = {
     request<{ entries: ProjectLedgerEntry[] }>(
       'DELETE',
       `/api/groups/${encodeURIComponent(groupId)}/task/ledger/${encodeURIComponent(entryId)}`,
+    ),
+  // Cross-project links, Lead-to-Lead relays, and global cross-project map (Phase 1 - 3).
+  projectsMap: () => request<ProjectsMapPayload>('GET', '/api/projects/map'),
+  projectLinks: (groupId: string) =>
+    request<{ links: ProjectLink[]; linkedProjects: LinkedProjectSummary[] }>(
+      'GET',
+      `/api/groups/${encodeURIComponent(groupId)}/task/links`,
+    ),
+  createProjectLink: (groupId: string, b: { targetGroupId: string; relation: ProjectLinkRelation; note?: string }) =>
+    request<{ link: ProjectLink; linkedProjects: LinkedProjectSummary[] }>(
+      'POST',
+      `/api/groups/${encodeURIComponent(groupId)}/task/links`,
+      b,
+    ),
+  updateProjectLink: (groupId: string, linkId: string, b: { relation?: ProjectLinkRelation; note?: string }) =>
+    request<{ link: ProjectLink; linkedProjects: LinkedProjectSummary[] }>(
+      'PATCH',
+      `/api/groups/${encodeURIComponent(groupId)}/task/links/${encodeURIComponent(linkId)}`,
+      b,
+    ),
+  deleteProjectLink: (groupId: string, linkId: string) =>
+    request<{ linkedProjects: LinkedProjectSummary[] }>(
+      'DELETE',
+      `/api/groups/${encodeURIComponent(groupId)}/task/links/${encodeURIComponent(linkId)}`,
+    ),
+  projectRelays: (groupId: string) =>
+    request<{ relays: CrossProjectRelay[] }>('GET', `/api/groups/${encodeURIComponent(groupId)}/task/relays`),
+  sendProjectRelay: (groupId: string, b: { targetGroupId: string; intent: CrossProjectIntent; text: string; threadId?: string }) =>
+    request<{ relay?: CrossProjectRelay; relays: CrossProjectRelay[] }>(
+      'POST',
+      `/api/groups/${encodeURIComponent(groupId)}/task/relays`,
+      b,
+    ),
+  approveProjectRelay: (groupId: string, relayId: string) =>
+    request<{ relay: CrossProjectRelay; relays: CrossProjectRelay[] }>(
+      'POST',
+      `/api/groups/${encodeURIComponent(groupId)}/task/relays/${encodeURIComponent(relayId)}/approve`,
+    ),
+  retryProjectRelay: (groupId: string, relayId: string) =>
+    request<{ relay: CrossProjectRelay; relays: CrossProjectRelay[] }>(
+      'POST',
+      `/api/groups/${encodeURIComponent(groupId)}/task/relays/${encodeURIComponent(relayId)}/retry`,
+    ),
+  dismissProjectRelay: (groupId: string, relayId: string) =>
+    request<{ relay: CrossProjectRelay; relays: CrossProjectRelay[] }>(
+      'POST',
+      `/api/groups/${encodeURIComponent(groupId)}/task/relays/${encodeURIComponent(relayId)}/dismiss`,
     ),
   // Suggestions to explore (Settings → Members → Lead member): each change answers with the whole view.
   suggestions: () => request<SuggestionsView>('GET', '/api/suggestions'),

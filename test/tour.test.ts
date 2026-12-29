@@ -320,7 +320,7 @@ describe('guided tour', () => {
     // The topics changed? Raise TOUR_VERSION in src/web/tour.ts and give it to each topic changed, so
     // that browsers which read them are asked about them again, then update both values here. For a
     // change not worth asking about again (a typo), update only the fingerprint.
-    expect({ version: TOUR_VERSION, fingerprint }).toEqual({ version: 87, fingerprint: '75ed3d9a7991' });
+    expect({ version: TOUR_VERSION, fingerprint }).toEqual({ version: 88, fingerprint: '24ce3d4e33b3' });
     const teamIdx = TOUR_STEPS.findIndex((s) => s.id === 'team');
     expect(en.tour.steps[teamIdx]!.body).toContain('Pin chats, groups & projects');
     expect(en.tour.steps[teamIdx]!.body).toContain('drag to reorder');

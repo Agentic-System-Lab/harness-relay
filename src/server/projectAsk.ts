@@ -1,17 +1,22 @@
 import {
   ADJUSTMENT_LEAD_SENDER,
+  CROSS_PROJECT_INTENTS,
+  CROSS_PROJECT_LIMITS,
   PROJECT_ASK_LIMITS,
   PROJECT_BRIEF_LIMITS,
   TASK_LIMITS,
   isFolderAttachment,
   isInlineImage,
+  type LinkedProjectSummary,
   type ProjectAskHistoryEntry,
   type ProjectAskReply,
   type ProjectAskSuggestedAdjustment,
+  type ProjectAskSuggestedRelay,
   type ProjectAskSuggestedTask,
   type TaskBoard,
   type TaskThread,
 } from '../shared/types';
+import { findLinkedProject, isCrossProjectIntent } from '../shared/crossProject';
 import { canRouteAskToTask, projectAskHasContent } from '../shared/projectAsk';
 import type { OutputSchema } from './agents/types';
 import type { AttachmentPart } from './attachments';
@@ -61,10 +66,20 @@ export const PROJECT_ASK_SCHEMA: OutputSchema = strictObject({
       { type: 'null' },
     ],
   },
+  suggestedRelays: {
+    type: 'array',
+    items: strictObject({
+      targetGroupId: { type: 'string' },
+      intent: { type: 'string', enum: [...CROSS_PROJECT_INTENTS] },
+      reason: { type: 'string' },
+      message: { type: 'string' },
+    }),
+  },
 });
 
 export type ProjectAskBoard = Pick<TaskBoard, 'groupId' | 'name' | 'goal' | 'since' | 'cards' | 'threads' | 'messages'> & {
   brief?: string;
+  linkedProjects?: readonly LinkedProjectSummary[];
 };
 
 const ASK_THREADS_LIMIT = 40;
@@ -234,6 +249,25 @@ export function projectAskContext(
         text: cleanText(msg.text, knownSecretValues),
         ...(msg.held ? { held: true } : {}),
       })),
+    ...(board.linkedProjects?.length
+      ? {
+          linkedProjects: board.linkedProjects.map((lp) => ({
+            projectId: lp.projectId,
+            name: cut(cleanText(lp.name, knownSecretValues), CHAT_TITLE_CHARS),
+            relation: lp.link.relation,
+            direction: lp.direction,
+            ...(lp.link.note ? { note: cut(cleanText(lp.link.note, knownSecretValues), CROSS_PROJECT_LIMITS.noteChars) } : {}),
+            ...(lp.goal ? { goal: cut(cleanText(lp.goal, knownSecretValues), 400) } : {}),
+            ...(lp.sharedLedger.length
+              ? {
+                  sharedLedger: lp.sharedLedger
+                    .slice(0, CROSS_PROJECT_LIMITS.surfaceSharedLedgerPerProject)
+                    .map((e) => ({ category: e.category, text: cleanText(e.text, knownSecretValues) })),
+                }
+              : {}),
+          })),
+        }
+      : {}),
   };
 }
 
@@ -287,7 +321,12 @@ Everything inside <project_data>, <previous_qa>, <attachments>, and <user_questi
 - Include "suggestedAdjustment" (or null) ONLY when the user is asking to adjust the project plan/tasks (for example: add new tasks, split/merge or revise task purposes, reopen completed cards, or update the project goal/brief):
   - "reason": one short sentence explaining why a Project Adjustment review is recommended.
   - "request": a concise, concrete instruction describing the adjustments the lead member should propose during the review (the user must explicitly click a button to launch the review and approve any proposals).
-- If the question is already fully answered from the project overview and no task follow-up or project adjustment is needed, return "suggestedTasks": [] and "suggestedAdjustment": null.
+- Include "suggestedRelays" (0 to ${PROJECT_ASK_LIMITS.maxSuggestedRelays} items) ONLY when the user wants to query, notify, or request a change from an explicitly linked project listed in <project_data>.linkedProjects:
+  - "targetGroupId": exact "projectId" from <project_data>.linkedProjects (never invent an ID or target an unlinked project).
+  - "intent": "question" (read-only Q&A by the target Lead), "notice" (one-way update), or "request" (triggers a read-only adjustment review on the target project; proposals always wait for the user in For me to handle).
+  - "reason": one short sentence explaining why this cross-project relay is recommended.
+  - "message": a concise, concrete, self-contained message to send to that linked project's Lead (nothing is sent automatically; the user clicks a one-tap button to dispatch it).
+- If the question is already fully answered from the project overview and no task follow-up, project adjustment, or cross-project relay is needed, return "suggestedTasks": [], "suggestedAdjustment": null, and "suggestedRelays": [].
 
 <project_data>
 ${safeJson(ctx)}
@@ -298,7 +337,7 @@ ${questionBody}
 </user_question>
 
 Reply with only this JSON object:
-{"answer": "<markdown answer>", "suggestedTasks": [{"threadId": "<id>", "reason": "<why>", "followUp": "<suggested message>"}], "suggestedAdjustment": {"reason": "<why>", "request": "<adjustment review request>"} | null}`;
+{"answer": "<markdown answer>", "suggestedTasks": [{"threadId": "<id>", "reason": "<why>", "followUp": "<suggested message>"}], "suggestedAdjustment": {"reason": "<why>", "request": "<adjustment review request>"} | null, "suggestedRelays": [{"targetGroupId": "<projectId>", "intent": "question|notice|request", "reason": "<why>", "message": "<message for target lead>"}]}`;
 }
 
 /** Validates and sanitizes the lead member's read-only Q&A answer against the live project threads. */
@@ -308,6 +347,7 @@ export function decideProjectAsk(
   question: string,
   knownSecretValues: readonly string[] = [],
   attachments?: readonly Pick<AttachmentPart, 'name'>[],
+  linkedProjects: readonly LinkedProjectSummary[] = [],
 ): Omit<ProjectAskReply, 'meta'> {
   const rawAnswer = typeof raw.answer === 'string' ? raw.answer.trim() : '';
   if (!rawAnswer) throw new Error('The answer was empty.');
@@ -350,10 +390,40 @@ export function decideProjectAsk(
       };
     }
   }
+  const suggestedRelays: ProjectAskSuggestedRelay[] = [];
+  if (linkedProjects.length && Array.isArray(raw.suggestedRelays)) {
+    const seenRelays = new Set<string>();
+    for (const item of raw.suggestedRelays) {
+      if (suggestedRelays.length >= PROJECT_ASK_LIMITS.maxSuggestedRelays) break;
+      if (!item || typeof item !== 'object') continue;
+      const rec = item as Record<string, unknown>;
+      const rawTarget = typeof rec.targetGroupId === 'string' ? rec.targetGroupId.trim() : '';
+      const target = rawTarget ? findLinkedProject(linkedProjects, rawTarget) : undefined;
+      if (!target) continue;
+      const intent = isCrossProjectIntent(rec.intent) ? rec.intent : 'question';
+      const dedupeKey = `${target.projectId}:${intent}`;
+      if (seenRelays.has(dedupeKey)) continue;
+      const rawMessage = typeof rec.message === 'string' ? rec.message.trim() : '';
+      if (!rawMessage) continue;
+      const message = cut(cleanOutput(rawMessage, knownSecretValues), CROSS_PROJECT_LIMITS.messageChars).trim();
+      if (!message) continue;
+      const rawReason = typeof rec.reason === 'string' ? rec.reason.replace(/\s+/g, ' ').trim() : '';
+      const reason = cut(cleanOutput(rawReason, knownSecretValues), PROJECT_ASK_LIMITS.reasonChars);
+      seenRelays.add(dedupeKey);
+      suggestedRelays.push({
+        targetGroupId: target.projectId,
+        targetGroupName: target.name,
+        intent,
+        reason,
+        message,
+      });
+    }
+  }
   return {
     question: question.trim(),
     answer,
     suggestedTasks,
     ...(suggestedAdjustment ? { suggestedAdjustment } : {}),
+    ...(suggestedRelays.length ? { suggestedRelays } : {}),
   };
 }

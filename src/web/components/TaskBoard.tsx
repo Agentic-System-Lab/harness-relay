@@ -12,6 +12,7 @@ import {
   isFolderAttachment,
   projectRootsOf,
   type Conversation,
+  type ConversationGroup,
   type ConversationSummary,
   type LedgerCategory,
   type PlannedThread,
@@ -114,6 +115,7 @@ import {
 } from './icons';
 import { Deferred, lazyPart } from './Deferred';
 import { ProjectMessages } from './ProjectMessages';
+import { CrossProjectPanel } from './CrossProjectPanel';
 import { ProjectAskPanel } from './ProjectAskPanel';
 import { ProjectSectionNav } from './ProjectSectionNav';
 import { PendingProjectMessages } from './PendingProjectMessages';
@@ -143,6 +145,7 @@ interface Props {
   /** The task group's id. */
   id: string;
   conversations: ConversationSummary[];
+  groups?: ConversationGroup[];
   seen: Record<string, number>;
   /** The section a link opened the page at (#/task/<id>/board: a reply's Board link). */
   section?: ProjectSection;
@@ -416,6 +419,7 @@ function ProjectAutomations({ automations }: { automations: TaskAutomation[] }) 
 export function TaskBoard({
   id,
   conversations,
+  groups = [],
   seen,
   section,
   adjustments,
@@ -464,6 +468,7 @@ export function TaskBoard({
   );
   const [routedAskKeys, setRoutedAskKeys] = useState<ReadonlySet<string>>(() => new Set());
   const [requestedAdjustmentKeys, setRequestedAdjustmentKeys] = useState<ReadonlySet<string>>(() => new Set());
+  const [sentRelayAskKeys, setSentRelayAskKeys] = useState<ReadonlySet<string>>(() => new Set());
   const [jumpMessage, setJumpMessage] = useState<{ id: string; seq: number } | null>(null);
   const [previewWidth, setPreviewWidth] = useState<number | undefined>(() => {
     try {
@@ -542,6 +547,7 @@ export function TaskBoard({
     quickAskBusyRef.current = false;
     setRoutedAskKeys(new Set());
     setRequestedAdjustmentKeys(new Set());
+    setSentRelayAskKeys(new Set());
     setJumpMessage(null);
     return () => {
       projectSessionRef.current += 1;
@@ -1845,8 +1851,34 @@ export function TaskBoard({
                                 {t.longTerm.ledgerCategories[entry.category]}
                               </span>
                               {entry.state === 'pending' && <span className="ledger-pending-badge">{t.longTerm.ledgerPending}</span>}
+                              {entry.state === 'active' && entry.shared && (
+                                <span className="xp-badge xp-badge-shared">{k.crossProject.ledgerSharedBadge}</span>
+                              )}
                               <span className="project-ledger-text">{entry.text}</span>
                               <div className="button-row">
+                                {entry.state === 'active' && (
+                                  <button
+                                    type="button"
+                                    className="ghost small-button"
+                                    disabled={ledgerBusy}
+                                    title={k.crossProject.ledgerShareTitle}
+                                    onClick={async () => {
+                                      setLedgerBusy(true);
+                                      setLedgerError('');
+                                      try {
+                                        const res = await api.updateProjectLedger(id, entry.id, { shared: !entry.shared });
+                                        applyLedger(res.entries);
+                                        await onChanged?.();
+                                      } catch (err) {
+                                        setLedgerError(k.failed((err as Error).message));
+                                      } finally {
+                                        setLedgerBusy(false);
+                                      }
+                                    }}
+                                  >
+                                    {entry.shared ? k.crossProject.ledgerUnshareAction : k.crossProject.ledgerShareAction}
+                                  </button>
+                                )}
                                 {entry.state === 'pending' && (
                                   <button
                                     type="button"
@@ -1900,6 +1932,17 @@ export function TaskBoard({
               );
             })()}
           </section>
+
+          <CrossProjectPanel
+            groupId={id}
+            groups={groups}
+            linkedProjects={board.linkedProjects ?? []}
+            relays={board.relays ?? []}
+            onReload={async () => {
+              await load();
+              await onChanged?.();
+            }}
+          />
 
           <section className="task-section" aria-labelledby={`${id}-board`}>
             <div className="task-section-head task-card-section-head">
@@ -1976,6 +2019,7 @@ export function TaskBoard({
             askThreads={askOverview.threads}
             starters={askStarters}
             threads={board.threads}
+            linkedProjects={board.linkedProjects}
             adjustmentPlan={board.adjustmentPlan}
             clarificationPending={Boolean(board.clarificationPending)}
             routedKeys={routedAskKeys}
@@ -2000,6 +2044,23 @@ export function TaskBoard({
               if (res.ok) openAdjustments();
               return res;
             }}
+            sentRelayKeys={sentRelayAskKeys}
+            onMarkRelaySent={(key) =>
+              setSentRelayAskKeys((prev) => {
+                const next = new Set(prev);
+                next.add(key);
+                return next;
+              })
+            }
+            onSendRelay={(relay) =>
+              actResult(() =>
+                api.sendProjectRelay(id, {
+                  targetGroupId: relay.targetGroupId,
+                  intent: relay.intent,
+                  text: relay.message,
+                }),
+              )
+            }
             onSelectAsk={(nextId) => openAsk(nextId)}
             onCreatedAsk={(created) => openAsk(created.id, created)}
             onDeletedAsk={(deletedId) => {

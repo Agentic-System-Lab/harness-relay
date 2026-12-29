@@ -6,7 +6,26 @@ import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'nod
 import { isDeepStrictEqual } from 'node:util';
 import { mergeCompactionUsage } from '../shared/compaction';
 import { isDefaultMeetingTitle, isMeetingSummaryRequest, meetingSummaryTitleFrom } from '../shared/meeting';
-import { projectLedgerNeedsReview, splitLedgerBlocks, truncateRedactedLedgerText } from '../shared/projectLedger';
+import {
+  ledgerEntryExternallyVisible,
+  projectLedgerNeedsReview,
+  splitLedgerBlocks,
+  truncateRedactedLedgerText,
+} from '../shared/projectLedger';
+import {
+  canCreateProjectLink,
+  crossProjectLinkAllowsIntent,
+  crossProjectLinkClosesDependsCycle,
+  crossProjectPermissionBlocked,
+  crossProjectRelayClosesCycle,
+  crossProjectSendDisposition,
+  crossProjectTargetAction,
+  findLinkedProject,
+  isCrossProjectIntent,
+  isProjectLinkRelation,
+  splitRelayBlocks,
+} from '../shared/crossProject';
+import { cutSafeText, redactCrossProjectText } from './crossProject';
 import { RunAdmissionGate, type RunEntryPoint } from '../shared/runAdmission';
 import { taskProgressDone } from '../shared/projectProgress';
 import {
@@ -79,6 +98,15 @@ import type {
   OutboxItem,
   Lang,
   PlannedThread,
+  ProjectLink,
+  ProjectLinkRelation,
+  ProjectsMapNode,
+  ProjectsMapPayload,
+  CrossProjectHandBackReason,
+  CrossProjectIntent,
+  CrossProjectOrigin,
+  CrossProjectRelay,
+  LinkedProjectSummary,
   TaskBoard,
   TaskPartAction,
   TaskThread,
@@ -217,6 +245,8 @@ import {
   CHECK_RESULT_LIMITS,
   GIT_MISSING,
   HOOK_PROVIDERS,
+  ADJUSTMENT_LEAD_SENDER,
+  CROSS_PROJECT_LIMITS,
   LEAD_SKILL_AGENT_ID,
   LEDGER_LIMITS,
   leadRecord,
@@ -2413,6 +2443,10 @@ export class Orchestrator {
   private projectAsks = new Map<string, { groupId: string; messageId: string; abort: AbortController; streamingText: string }>();
   private projectAskJobs = new Set<Promise<void>>();
   private projectAskListeners = new Map<string, Set<{ onEvent: (ev: ProjectAskStreamEvent) => void; onClose?: () => void }>>();
+  private crossProjectRelays = new Map<string, { fromGroupId: string; toGroupId: string; abort: AbortController }>();
+  private crossProjectJobs = new Set<Promise<void>>();
+  /** Tracks the most recent cross-project relay thread delivered to a task conversation so follow-up `<task-relay>` inherits hop/cycle tracking. */
+  private lastCrossProjectThreadByConv = new Map<string, string>();
   /** In-flight background global Ask-the-Lead run (single-flight), with live partial answer buffer. */
   private workspaceAskRun?: { messageId: string; abort: AbortController; streamingText: string };
   private workspaceAskJobs = new Set<Promise<void>>();
@@ -2480,6 +2514,17 @@ export class Orchestrator {
       open: (group, id, message) => this.openPlannedChat(group, id, message, true),
       wake: (convId) => {
         this.wakeThread(convId);
+      },
+      dispatchRelay: (groupId, item, origin, opts) => {
+        void this.sendCrossProjectRelay({
+          fromGroupId: groupId,
+          toGroupId: item.targetGroupId,
+          intent: item.intent,
+          text: item.message,
+          origin,
+          ...(opts?.approvedByUser ? { approvedByUser: true } : {}),
+          ...(opts?.threadId ? { threadId: opts.threadId } : {}),
+        }).catch(() => undefined);
       },
       proposed: (proposal) => this.onProjectAdjustments?.(proposal),
       maxDepends: () => this.settings.limits().projectMaxDependsOn,
@@ -2821,6 +2866,7 @@ export class Orchestrator {
       this.adjustments.settled(),
       this.briefSynthesesSettled(),
       this.projectAsksSettled(),
+      this.crossProjectRelaysSettled(),
       this.workspaceAsksSettled(),
       this.memory.settled(),
       this.suggestions.settled(),
@@ -4285,7 +4331,7 @@ export class Orchestrator {
       const canPersistLedger = finished && conv.taskRole !== 'discovery';
       const ledgerNow = Date.now();
       const taskReview = taskGroup.task?.review ?? 'auto';
-      const entryState = projectLedgerNeedsReview('agent', taskReview) ? 'pending' : 'active';
+      const entryState = projectLedgerNeedsReview('agent', taskReview) ? ('pending' as const) : ('active' as const);
       let remainingLedgerRoom = canPersistLedger
         ? Math.max(0, LEDGER_LIMITS.maxEntriesPerProject - this.store.projectLedger(taskGroup.id).length)
         : 0;
@@ -4302,18 +4348,23 @@ export class Orchestrator {
             const redacted = redactValues(redactKeyFormats(lop.text).text, known).text;
             const cleanText = truncateRedactedLedgerText(redacted, LEDGER_LIMITS.maxEntryChars);
             if (!cleanText) continue;
-            this.store.saveProjectLedgerEntry({
+            const entry = {
               id: `pl_${randomUUID().replace(/-/g, '').slice(0, 10)}`,
               groupId: taskGroup.id,
               category: lop.category,
               text: cleanText,
               state: entryState,
-              author: { kind: 'agent', name: agent.name, provider: agent.provider },
+              ...(lop.shared ? { shared: true as const } : {}),
+              author: { kind: 'agent' as const, name: agent.name, provider: agent.provider },
               conversationId: conv.id,
               messageId: msg.id,
               createdAt: ledgerNow,
               updatedAt: ledgerNow,
-            });
+            };
+            this.store.saveProjectLedgerEntry(entry);
+            if (ledgerEntryExternallyVisible(entry.state, Boolean(entry.shared))) {
+              void this.notifyLinkedProjectsOfSharedLedger(taskGroup.id, cleanText).catch(() => undefined);
+            }
             remainingLedgerRoom--;
             insertedLedger++;
           }
@@ -4326,6 +4377,67 @@ export class Orchestrator {
       }
       if (insertedLedger > 0) {
         this.hub.emitGlobal({ type: 'board_changed', groupId: taskGroup.id, at: ledgerNow });
+      }
+    }
+    // Cross-project `<task-relay>` blocks (trigger c): always strip raw tags from reply text so they never leak
+    // on failed, stopped, or discovery turns; dispatch only from finished non-discovery replies to explicitly linked projects.
+    {
+      const canDispatchRelay = finished && conv.taskRole !== 'discovery';
+      const relayOps: { project: string; intent: CrossProjectIntent; text: string }[] = [];
+      for (let i = from; i < msg.parts.length; i++) {
+        const part = msg.parts[i]!;
+        if (part.type !== 'text') continue;
+        const rSplit = splitRelayBlocks(part.text);
+        if (!rSplit.ops.length) continue;
+        if (canDispatchRelay) {
+          for (const op of rSplit.ops) {
+            if (relayOps.length >= CROSS_PROJECT_LIMITS.relaysPerReply) break;
+            relayOps.push(op);
+          }
+        }
+        if (rSplit.text) part.text = rSplit.text;
+        else {
+          msg.parts.splice(i, 1);
+          i--;
+        }
+      }
+      if (relayOps.length) {
+        const linked = this.store.linkedProjectSummaries(taskGroup.id);
+        const known = await getKnownSecrets();
+        const senderPerm = provenance?.permission ?? effectiveMemberPermission(conv.settings.permission, agent.permission);
+        const inheritedThreadId = this.lastCrossProjectThreadByConv.get(conv.id);
+        const skipNotes: string[] = [];
+        for (const rop of relayOps) {
+          const target = findLinkedProject(linked, rop.project);
+          if (!target) {
+            skipNotes.push(t().projectRelayTaskSkipped(rop.project, t().projectRelayUnlinked));
+            continue;
+          }
+          const preRedacted = redactCrossProjectText(rop.text, known);
+          const boundedText = cutSafeText(preRedacted.text.trim(), CROSS_PROJECT_LIMITS.messageChars);
+          if (!boundedText) continue;
+          try {
+            await this.sendCrossProjectRelay({
+              fromGroupId: taskGroup.id,
+              toGroupId: target.projectId,
+              intent: rop.intent,
+              text: boundedText,
+              origin: 'task',
+              ...(inheritedThreadId ? { threadId: inheritedThreadId } : {}),
+              sourceThreadId: conv.id,
+              sourceThreadTitle: conv.title,
+              sourceAgentName: agent.name,
+              fromPermission: senderPerm,
+              knownSecrets: known,
+              preRedactedHidden: preRedacted.hidden,
+            });
+          } catch (err) {
+            skipNotes.push(t().projectRelayTaskSkipped(target.name, (err as Error).message));
+          }
+        }
+        if (skipNotes.length) {
+          msg.parts.push({ type: 'text', text: skipNotes.join('\n') });
+        }
       }
     }
     const ops: TaskOp[] = [];
@@ -7105,6 +7217,17 @@ export class Orchestrator {
     this.adjustments.cancel(id);
     this.clearProjectBriefSyntheses(id, { includeRunning: true });
     this.cancelProjectAsks(id);
+    this.cancelCrossProjectRelays(id);
+  }
+
+  /** Aborts any in-flight cross-project Q&A runs involving `groupId` (as sender or target). */
+  private cancelCrossProjectRelays(groupId: string): void {
+    for (const [relayId, entry] of [...this.crossProjectRelays.entries()]) {
+      if (entry.fromGroupId === groupId || entry.toGroupId === groupId) {
+        entry.abort.abort();
+        this.crossProjectRelays.delete(relayId);
+      }
+    }
   }
 
   /** Group deletion awaits each chat's cleanup. A stale board cannot launch more chats during those waits. */
@@ -9307,6 +9430,10 @@ export class Orchestrator {
     // for them. A run a restart carries on is no new start: one the user stopped is never carried on (`recoveryStep()`'s
     // `stopped`, from its own record).
     if (!opts.restart) {
+      // A fresh user turn in this task resets any inherited autonomous cross-project relay thread chain.
+      if (!opts.taskWake && !opts.scheduled && !opts.unattended && !opts.scheduleSource) {
+        this.lastCrossProjectThreadByConv.delete(conv.id);
+      }
       // The user's own act, which a Stop they pressed while it was on its way calls off, held or not.
       this.refuseOutdated(conv.id, opts.act);
       if (!stopGate(conv.heldByStop !== undefined, this.actorOf(conv.id, opts.act)).starts)
@@ -10453,6 +10580,9 @@ export class Orchestrator {
     this.adjustments.stopAll();
     for (const a of this.projectAsks.values()) a.abort.abort();
     this.projectAsks.clear();
+    for (const c of this.crossProjectRelays.values()) c.abort.abort();
+    this.crossProjectRelays.clear();
+    this.lastCrossProjectThreadByConv.clear();
     this.workspaceAskRun?.abort.abort();
     this.workspaceAskRun = undefined;
     this.clearWakeTimers();
@@ -12626,8 +12756,538 @@ export class Orchestrator {
     if (board) {
       this.enrichTaskThreads(groupId, board.threads);
       if (this.projectClarificationPending(groupId)) board.clarificationPending = true;
+      board.linkedProjects = this.store.linkedProjectSummaries(groupId, (id) => this.projectTaskProgress(id));
+      board.relays = this.store.projectRelays(groupId);
     }
     return board;
+  }
+
+  // --- Cross-project links & Lead-to-Lead relays (Phase 1 - 3) ----------------------------------
+
+  private async crossProjectRelaysSettled(): Promise<void> {
+    await Promise.allSettled([...this.crossProjectJobs]);
+  }
+
+  private async projectKnownSecrets(groupId: string): Promise<string[]> {
+    const group = this.store.getGroup(groupId);
+    const roots = group?.task ? projectRootsOf(group.task) : [];
+    const savedSecrets: string[] = [];
+    for (const entry of this.settings.handoffs.folders()) {
+      if (!entry.secrets.length) continue;
+      try {
+        for (const val of Object.values(this.settings.handoffs.values(entry.folder))) {
+          if (val) savedSecrets.push(val);
+        }
+      } catch {
+        // Keyring locked or unavailable: continue with pattern-based and project-folder redaction.
+      }
+    }
+    if (!roots.length && !savedSecrets.length) return [];
+    return knownSecrets({ folders: roots, env: {}, saved: savedSecrets });
+  }
+
+  linkedProjectsOf(groupId: string): LinkedProjectSummary[] {
+    return this.store.linkedProjectSummaries(groupId, (id) => this.projectTaskProgress(id));
+  }
+
+  createProjectLink(
+    fromGroupId: string,
+    toGroupId: string,
+    relation: ProjectLinkRelation,
+    note?: string,
+  ): { link: ProjectLink; linkedProjects: LinkedProjectSummary[] } {
+    if (!isProjectLinkRelation(relation)) throw new HttpError(400, t().invalidField('relation'));
+    const from = this.store.getGroup(fromGroupId);
+    const to = this.store.getGroup(toGroupId);
+    if (!from?.task || !to?.task) throw new HttpError(404, t().groupNotFound);
+    const sameProject = fromGroupId === toGroupId;
+    if (sameProject) throw new HttpError(400, t().projectLinkSelf);
+    const existing = this.store.projectLinkBetween(fromGroupId, toGroupId);
+    if (existing) throw new HttpError(409, t().projectLinkExists);
+    const allLinks = this.store.projectLinks();
+    const fromCount = allLinks.filter((l) => l.fromGroupId === fromGroupId || l.toGroupId === fromGroupId).length;
+    const toCount = allLinks.filter((l) => l.fromGroupId === toGroupId || l.toGroupId === toGroupId).length;
+    const underLimit = fromCount < CROSS_PROJECT_LIMITS.maxLinksPerProject && toCount < CROSS_PROJECT_LIMITS.maxLinksPerProject;
+    if (!underLimit) throw new HttpError(409, t().projectLinkLimit(CROSS_PROJECT_LIMITS.maxLinksPerProject));
+    const closesDependsCycle = crossProjectLinkClosesDependsCycle(allLinks, fromGroupId, toGroupId, relation);
+    if (closesDependsCycle) throw new HttpError(409, t().projectLinkCycle);
+    if (
+      !canCreateProjectLink({
+        sameProject,
+        fromIsProject: true,
+        toIsProject: true,
+        alreadyLinked: false,
+        underLimit,
+        closesDependsCycle,
+      })
+    ) {
+      throw new HttpError(400, t().invalidField('relation'));
+    }
+    if (note !== undefined && typeof note !== 'string') throw new HttpError(400, t().invalidField('note'));
+    const trimmedNote = typeof note === 'string' ? note.replace(/\s+/g, ' ').trim() : '';
+    if (trimmedNote.length > CROSS_PROJECT_LIMITS.noteChars) throw new HttpError(400, t().taskTooLong(CROSS_PROJECT_LIMITS.noteChars));
+    const now = this.clock();
+    const link: ProjectLink = {
+      id: `plk_${randomUUID().replace(/-/g, '').slice(0, 10)}`,
+      fromGroupId,
+      toGroupId,
+      relation,
+      ...(trimmedNote ? { note: trimmedNote } : {}),
+      createdAt: now,
+      updatedAt: now,
+    };
+    this.store.saveProjectLink(link);
+    this.hub.emitGlobal({ type: 'board_changed', groupId: fromGroupId, at: now });
+    this.hub.emitGlobal({ type: 'board_changed', groupId: toGroupId, at: now });
+    return { link, linkedProjects: this.linkedProjectsOf(fromGroupId) };
+  }
+
+  updateProjectLink(
+    groupId: string,
+    linkId: string,
+    patch: { relation?: unknown; note?: unknown },
+  ): { link: ProjectLink; linkedProjects: LinkedProjectSummary[] } {
+    const existing = this.store.projectLinkById(linkId);
+    if (!existing || (existing.fromGroupId !== groupId && existing.toGroupId !== groupId)) {
+      throw new HttpError(404, t().projectLinkNotFound);
+    }
+    let relation = existing.relation;
+    if (patch.relation !== undefined) {
+      if (!isProjectLinkRelation(patch.relation)) throw new HttpError(400, t().invalidField('relation'));
+      relation = patch.relation;
+    }
+    if (relation === 'depends-on' && relation !== existing.relation) {
+      const others = this.store.projectLinks().filter((l) => l.id !== existing.id);
+      if (crossProjectLinkClosesDependsCycle(others, existing.fromGroupId, existing.toGroupId, relation)) {
+        throw new HttpError(409, t().projectLinkCycle);
+      }
+    }
+    let note = existing.note;
+    if (patch.note !== undefined) {
+      if (typeof patch.note !== 'string') throw new HttpError(400, t().invalidField('note'));
+      const trimmed = patch.note.replace(/\s+/g, ' ').trim();
+      if (trimmed.length > CROSS_PROJECT_LIMITS.noteChars) throw new HttpError(400, t().taskTooLong(CROSS_PROJECT_LIMITS.noteChars));
+      note = trimmed || undefined;
+    }
+    const now = this.clock();
+    const updated: ProjectLink = {
+      ...existing,
+      relation,
+      ...(note ? { note } : { note: undefined }),
+      updatedAt: now,
+    };
+    this.store.saveProjectLink(updated);
+    this.hub.emitGlobal({ type: 'board_changed', groupId: existing.fromGroupId, at: now });
+    this.hub.emitGlobal({ type: 'board_changed', groupId: existing.toGroupId, at: now });
+    return { link: updated, linkedProjects: this.linkedProjectsOf(groupId) };
+  }
+
+  deleteProjectLink(groupId: string, linkId: string): { linkedProjects: LinkedProjectSummary[] } {
+    const existing = this.store.projectLinkById(linkId);
+    if (!existing || (existing.fromGroupId !== groupId && existing.toGroupId !== groupId)) {
+      throw new HttpError(404, t().projectLinkNotFound);
+    }
+    this.store.deleteProjectLink(existing.id);
+    const now = this.clock();
+    this.hub.emitGlobal({ type: 'board_changed', groupId: existing.fromGroupId, at: now });
+    this.hub.emitGlobal({ type: 'board_changed', groupId: existing.toGroupId, at: now });
+    return { linkedProjects: this.linkedProjectsOf(groupId) };
+  }
+
+  /**
+   * Sends (or holds / hands back) a cross-project Lead-to-Lead relay between two explicitly linked projects.
+   * Enforces every semi-automatic safety gate: explicit link, direction/intent rule, source secret redaction,
+   * hop cap, cycle check, sender manual-review hold, and permission ceiling.
+   */
+  async sendCrossProjectRelay(opts: {
+    fromGroupId: string;
+    toGroupId: string;
+    intent: CrossProjectIntent;
+    text: string;
+    origin: CrossProjectOrigin;
+    approvedByUser?: boolean;
+    threadId?: string;
+    sourceThreadId?: string;
+    sourceThreadTitle?: string;
+    sourceAgentName?: string;
+    fromPermission?: Permission;
+    knownSecrets?: readonly string[];
+    preRedactedHidden?: number;
+  }): Promise<CrossProjectRelay | undefined> {
+    if (!isCrossProjectIntent(opts.intent)) throw new HttpError(400, t().invalidField('intent'));
+    const rawText = opts.text.trim();
+    if (!rawText || rawText.length > CROSS_PROJECT_LIMITS.messageChars) {
+      throw new HttpError(400, rawText ? t().taskTooLong(CROSS_PROJECT_LIMITS.messageChars) : t().invalidField('text'));
+    }
+    const from = this.store.getGroup(opts.fromGroupId);
+    const to = this.store.getGroup(opts.toGroupId);
+    if (!from?.task || !to?.task) throw new HttpError(404, t().groupNotFound);
+    const link = this.store.projectLinkBetween(opts.fromGroupId, opts.toGroupId);
+    if (!link) throw new HttpError(409, t().projectRelayUnlinked);
+    const direction: 'outgoing' | 'incoming' | 'peer' =
+      link.relation === 'peer' ? 'peer' : link.fromGroupId === opts.fromGroupId ? 'outgoing' : 'incoming';
+    const userApproved = opts.origin === 'user' || opts.approvedByUser === true;
+    const gateOrigin: CrossProjectOrigin = userApproved ? 'user' : opts.origin;
+    const intentAllowed = crossProjectLinkAllowsIntent(link.relation, direction, opts.intent, gateOrigin);
+    if (!intentAllowed) throw new HttpError(409, t().projectRelayNotAllowed);
+
+    const threadId = opts.threadId?.trim() || `xpt_${randomUUID().replace(/-/g, '').slice(0, 10)}`;
+    const prior = opts.threadId ? this.store.projectRelayThread(threadId) : [];
+    const lastPrior = prior[prior.length - 1];
+    const hop = lastPrior ? lastPrior.hop + 1 : 0;
+    const prevChain = lastPrior ? lastPrior.chain : [];
+    const closesCycle = !userApproved && crossProjectRelayClosesCycle(prevChain, opts.toGroupId);
+    const hopExceeded = !userApproved && hop >= CROSS_PROJECT_LIMITS.maxHops;
+    const fromPermission = opts.fromPermission ?? this.effectiveProjectPermission(opts.fromGroupId);
+    const targetPermission = this.effectiveProjectPermission(opts.toGroupId);
+    const permissionBlocked = !userApproved && crossProjectPermissionBlocked(opts.intent, fromPermission, targetPermission);
+    const now = this.clock();
+    const lastSysAt = opts.origin === 'system' ? this.store.lastSystemRelayAt(opts.fromGroupId, opts.toGroupId) : undefined;
+    const inCooldown = lastSysAt !== undefined && now - lastSysAt < CROSS_PROJECT_LIMITS.cooldownMs;
+
+    const disposition = crossProjectSendDisposition({
+      hasLink: true,
+      intentAllowed,
+      origin: gateOrigin,
+      intent: opts.intent,
+      senderReview: from.task.review ?? 'auto',
+      hopExceeded,
+      closesCycle,
+      permissionBlocked,
+      inCooldown,
+    });
+    if (disposition === 'reject') throw new HttpError(409, t().projectRelayNotAllowed);
+    if (disposition === 'skip') return undefined;
+
+    // Always secret-redact outgoing cross-project relays (including Lead-proposed and user-approved items)
+    // so source project credentials can never leak across project boundaries.
+    const known = opts.knownSecrets ?? (await this.projectKnownSecrets(opts.fromGroupId));
+    const redacted = redactCrossProjectText(rawText, known);
+    const totalHidden = (opts.preRedactedHidden ?? 0) + redacted.hidden;
+    const chain = prevChain.includes(opts.fromGroupId) ? [...prevChain] : [...prevChain, opts.fromGroupId];
+    let status: CrossProjectRelay['status'] = 'delivered';
+    let handBackReason: CrossProjectHandBackReason | undefined;
+    if (disposition === 'hold') {
+      status = 'pending_send';
+      if (permissionBlocked) handBackReason = 'permission-ceiling';
+    } else if (disposition === 'hand_back') {
+      status = 'handed_back';
+      handBackReason = closesCycle ? 'cycle' : 'hop-cap';
+    } else {
+      status = opts.intent === 'notice' ? 'delivered' : 'answering';
+    }
+
+    const relay: CrossProjectRelay = {
+      id: `xpr_${randomUUID().replace(/-/g, '').slice(0, 10)}`,
+      threadId,
+      fromGroupId: opts.fromGroupId,
+      fromGroupName: from.name,
+      toGroupId: opts.toGroupId,
+      toGroupName: to.name,
+      intent: opts.intent,
+      origin: opts.origin,
+      ...(opts.sourceThreadId ? { sourceThreadId: opts.sourceThreadId } : {}),
+      ...(opts.sourceThreadTitle ? { sourceThreadTitle: opts.sourceThreadTitle } : {}),
+      ...(opts.sourceAgentName ? { sourceAgentName: opts.sourceAgentName } : {}),
+      fromPermission,
+      hop,
+      chain,
+      text: redacted.text,
+      status,
+      ...(handBackReason ? { handBackReason } : {}),
+      ...(totalHidden ? { hidden: totalHidden } : {}),
+      createdAt: now,
+      updatedAt: now,
+    };
+    this.store.saveProjectRelay(relay);
+    this.emitCrossProjectChange(relay);
+
+    if (disposition === 'send') {
+      this.dispatchCrossProjectRelay(relay, userApproved);
+    }
+    return this.store.projectRelay(relay.id) ?? relay;
+  }
+
+  /** User explicitly approves a `pending_send` or `handed_back` relay on its sender project to dispatch now. */
+  approveCrossProjectRelay(groupId: string, relayId: string): CrossProjectRelay {
+    const relay = this.store.projectRelay(relayId);
+    if (!relay || (relay.fromGroupId !== groupId && relay.toGroupId !== groupId)) {
+      throw new HttpError(404, t().projectRelayNotFound);
+    }
+    if (relay.status === 'answering') throw new HttpError(409, t().projectRelayBusy);
+    if (relay.status !== 'pending_send' && relay.status !== 'handed_back') {
+      throw new HttpError(409, t().projectPlanChanged);
+    }
+    if (!this.store.projectLinkBetween(relay.fromGroupId, relay.toGroupId)) {
+      throw new HttpError(409, t().projectRelayUnlinked);
+    }
+    const next: CrossProjectRelay = {
+      ...relay,
+      status: relay.intent === 'notice' ? 'delivered' : 'answering',
+      handBackReason: undefined,
+      error: undefined,
+      updatedAt: this.clock(),
+    };
+    this.store.saveProjectRelay(next);
+    this.emitCrossProjectChange(next);
+    this.dispatchCrossProjectRelay(next, true);
+    return this.store.projectRelay(next.id) ?? next;
+  }
+
+  /** User retries a `failed` or `handed_back` cross-project relay. */
+  retryCrossProjectRelay(groupId: string, relayId: string): CrossProjectRelay {
+    const relay = this.store.projectRelay(relayId);
+    if (!relay || (relay.fromGroupId !== groupId && relay.toGroupId !== groupId)) {
+      throw new HttpError(404, t().projectRelayNotFound);
+    }
+    if (relay.status === 'answering') throw new HttpError(409, t().projectRelayBusy);
+    if (relay.status !== 'failed' && relay.status !== 'handed_back') {
+      throw new HttpError(409, t().projectPlanChanged);
+    }
+    if (!this.store.projectLinkBetween(relay.fromGroupId, relay.toGroupId)) {
+      throw new HttpError(409, t().projectRelayUnlinked);
+    }
+    const next: CrossProjectRelay = {
+      ...relay,
+      status: relay.intent === 'notice' ? 'delivered' : 'answering',
+      handBackReason: undefined,
+      error: undefined,
+      updatedAt: this.clock(),
+    };
+    this.store.saveProjectRelay(next);
+    this.emitCrossProjectChange(next);
+    this.dispatchCrossProjectRelay(next, true);
+    return this.store.projectRelay(next.id) ?? next;
+  }
+
+  /** User dismisses a `pending_send`, `handed_back`, or `failed` cross-project relay. */
+  dismissCrossProjectRelay(groupId: string, relayId: string): CrossProjectRelay {
+    const relay = this.store.projectRelay(relayId);
+    if (!relay || (relay.fromGroupId !== groupId && relay.toGroupId !== groupId)) {
+      throw new HttpError(404, t().projectRelayNotFound);
+    }
+    if (relay.status === 'answering') {
+      this.crossProjectRelays.get(relay.id)?.abort.abort();
+      this.crossProjectRelays.delete(relay.id);
+      if (relay.intent === 'request') this.adjustments.cancel(relay.toGroupId);
+    }
+    const next: CrossProjectRelay = {
+      ...relay,
+      status: 'dismissed',
+      handBackReason: undefined,
+      updatedAt: this.clock(),
+    };
+    this.store.saveProjectRelay(next);
+    this.emitCrossProjectChange(next);
+    return next;
+  }
+
+  private emitCrossProjectChange(relay: Pick<CrossProjectRelay, 'fromGroupId' | 'toGroupId' | 'updatedAt'>): void {
+    this.hub.emitGlobal({ type: 'board_changed', groupId: relay.fromGroupId, at: relay.updatedAt });
+    this.hub.emitGlobal({ type: 'board_changed', groupId: relay.toGroupId, at: relay.updatedAt });
+  }
+
+  private dispatchCrossProjectRelay(relay: CrossProjectRelay, byUser = false): void {
+    if (this.closing) return;
+    const lead = this.settings.leadFor('data-draft');
+    const leadPaused = this.settings.isProviderPaused(lead.provider);
+    const action = crossProjectTargetAction({
+      intent: relay.intent,
+      hopExceeded: !byUser && relay.hop >= CROSS_PROJECT_LIMITS.maxHops,
+      closesCycle: !byUser && crossProjectRelayClosesCycle(relay.chain, relay.toGroupId),
+      leadPaused,
+    });
+    if (action === 'hand_back') {
+      const reason: CrossProjectHandBackReason = leadPaused
+        ? 'lead-paused'
+        : crossProjectRelayClosesCycle(relay.chain, relay.toGroupId)
+          ? 'cycle'
+          : 'hop-cap';
+      const updated: CrossProjectRelay = { ...relay, status: 'handed_back', handBackReason: reason, updatedAt: this.clock() };
+      this.store.saveProjectRelay(updated);
+      this.emitCrossProjectChange(updated);
+      return;
+    }
+    if (action === 'deliver_only') {
+      if (relay.status !== 'delivered') {
+        const updated: CrossProjectRelay = { ...relay, status: 'delivered', updatedAt: this.clock() };
+        this.store.saveProjectRelay(updated);
+        this.emitCrossProjectChange(updated);
+      }
+      return;
+    }
+    if (action === 'propose_adjustment') {
+      const lang = currentLang();
+      withLang(lang, () => {
+        this.adjustments.requestCrossProject(relay.toGroupId, relay, (outcome) => {
+          const live = this.store.projectRelay(relay.id);
+          if (!live || live.status === 'dismissed') return;
+          const now = this.clock();
+          const updated: CrossProjectRelay = {
+            ...live,
+            status: outcome.status,
+            ...(outcome.version ? { adjustmentVersion: outcome.version } : {}),
+            ...(outcome.error ? { error: outcome.error } : { error: undefined }),
+            updatedAt: now,
+            ...(outcome.status !== 'failed' ? { answeredAt: now } : {}),
+          };
+          this.store.saveProjectRelay(updated);
+          this.emitCrossProjectChange(updated);
+        });
+      });
+      return;
+    }
+    // `action === 'auto_answer'`: strictly read-only Lead Q&A against the target project only.
+    const controller = new AbortController();
+    this.crossProjectRelays.set(relay.id, { fromGroupId: relay.fromGroupId, toGroupId: relay.toGroupId, abort: controller });
+    const lang = currentLang();
+    const job = withLang(lang, async () => {
+      try {
+        const targetBoard = this.taskBoard(relay.toGroupId);
+        if (!targetBoard || controller.signal.aborted || this.closing) return;
+        const brief = this.store.projectBriefText(relay.toGroupId);
+        const targetSecrets = await this.projectKnownSecrets(relay.toGroupId);
+        if (controller.signal.aborted || this.closing) return;
+        const threadHistory = this.store.projectRelayThread(relay.threadId);
+        const reply = await this.drafts.crossProjectAnswer(
+          brief ? { ...targetBoard, brief } : targetBoard,
+          relay,
+          threadHistory,
+          controller.signal,
+          targetSecrets,
+        );
+        if (controller.signal.aborted || this.closing) return;
+        const live = this.store.projectRelay(relay.id);
+        if (!live || live.status === 'dismissed') return;
+        const now = this.clock();
+        const updated: CrossProjectRelay = {
+          ...live,
+          status: 'answered',
+          replyText: reply.answer,
+          ...(reply.hidden ? { hidden: (live.hidden ?? 0) + reply.hidden } : {}),
+          error: undefined,
+          updatedAt: now,
+          answeredAt: now,
+        };
+        this.store.saveProjectRelay(updated);
+        // If a specific task thread in the source project initiated this question, deliver the redacted answer
+        // back to that task as a read-only Lead-mediated project message (never waking higher-permission tasks unsafely),
+        // and remember `threadId` so autonomous follow-up `<task-relay>` blocks inherit hop & cycle tracking.
+        if (updated.sourceThreadId && this.store.taskGroupOf(updated.sourceThreadId)?.id === updated.fromGroupId) {
+          const srcThread = this.store.get(updated.sourceThreadId);
+          if (srcThread && srcThread.taskRole !== 'discovery') {
+            this.lastCrossProjectThreadByConv.set(srcThread.id, updated.threadId);
+            this.store.addTaskMessage(
+              updated.fromGroupId,
+              {
+                from: { threadId: ADJUSTMENT_LEAD_SENDER, title: 'Lead member', name: 'Lead' },
+                fromPermission: 'read-only',
+                to: { threadId: srcThread.id, title: srcThread.title },
+                text: cutSafeText(t().projectRelayAnswerNote(updated.toGroupName, reply.answer), TASK_LIMITS.messageChars),
+              },
+              now,
+            );
+            this.requestTaskWake(srcThread.id, { kind: 'task-message' });
+          }
+        }
+        this.emitCrossProjectChange(updated);
+      } catch (err) {
+        if (controller.signal.aborted || this.closing) return;
+        const live = this.store.projectRelay(relay.id);
+        if (!live || live.status === 'dismissed') return;
+        const updated: CrossProjectRelay = {
+          ...live,
+          status: 'failed',
+          error: (err as Error).message,
+          updatedAt: this.clock(),
+        };
+        this.store.saveProjectRelay(updated);
+        this.emitCrossProjectChange(updated);
+      } finally {
+        if (this.crossProjectRelays.get(relay.id)?.abort === controller) this.crossProjectRelays.delete(relay.id);
+      }
+    });
+    this.crossProjectJobs.add(job);
+    void job.finally(() => this.crossProjectJobs.delete(job));
+  }
+
+  /**
+   * Phase 2 automatic notice: when a project's shared active ledger entry is created or published, notify linked
+   * downstream / peer / referencing projects (cooldown-gated, read-only `notice`, never mutates target tasks).
+   */
+  async notifyLinkedProjectsOfSharedLedger(groupId: string, entryText: string): Promise<void> {
+    if (this.closing || this.deletingProjects.has(groupId)) return;
+    const group = this.store.getGroup(groupId);
+    if (!group?.task) return;
+    const linked = this.store.linkedProjectSummaries(groupId);
+    for (const lp of linked) {
+      // Notify projects that depend on us (incoming `depends-on`), reference us (incoming `reference`), or collaborate as `peer`.
+      if (lp.link.relation === 'depends-on' && lp.direction !== 'incoming') continue;
+      if (lp.link.relation === 'reference' && lp.direction !== 'incoming') continue;
+      const notice = t().projectRelayLedgerSharedNotice(group.name, entryText.slice(0, 400));
+      await this.sendCrossProjectRelay({
+        fromGroupId: groupId,
+        toGroupId: lp.projectId,
+        intent: 'notice',
+        text: notice,
+        origin: 'system',
+      }).catch(() => undefined);
+    }
+  }
+
+  /**
+   * Phase 2 automatic milestone notice: when all execution tasks in an upstream project finish, notify linked
+   * downstream `depends-on` projects (cooldown-gated, read-only `notice`).
+   */
+  async notifyLinkedProjectsOfMilestone(groupId: string): Promise<void> {
+    if (this.closing || this.deletingProjects.has(groupId)) return;
+    const group = this.store.getGroup(groupId);
+    const progress = this.projectTaskProgress(groupId);
+    if (!group?.task || !progress || progress.total === 0 || progress.done < progress.total) return;
+    const linked = this.store.linkedProjectSummaries(groupId);
+    for (const lp of linked) {
+      if (lp.link.relation !== 'depends-on' || lp.direction !== 'incoming') continue;
+      const notice = t().projectRelayMilestoneNotice(group.name, progress.done, progress.total);
+      await this.sendCrossProjectRelay({
+        fromGroupId: groupId,
+        toGroupId: lp.projectId,
+        intent: 'notice',
+        text: notice,
+        origin: 'system',
+      }).catch(() => undefined);
+    }
+  }
+
+  /** Phase 3: Global Cross-Project Dependency & Relay Map payload (`GET /api/projects/map`). */
+  projectsMap(): ProjectsMapPayload {
+    const groups = this.listGroups().filter((g) => Boolean(g.task));
+    const links = this.store.projectLinks();
+    const relays = this.store.projectRelays(undefined, CROSS_PROJECT_LIMITS.relaysShown);
+    const pendingCounts = this.store.projectRelayPendingCounts();
+    const updatedAtByProject = this.store.projectUpdatedAtMap();
+    const projects: ProjectsMapNode[] = groups.map((g) => {
+      const threads = this.store.taskThreads(g.id).filter((th) => th.role !== 'discovery');
+      const sharedLedgerCount = this.store.sharedProjectLedger(g.id).length;
+      const adj = this.store.adjustmentPlan(g.id);
+      const pendingAdjustments = adj?.state === 'proposed' ? (adj.items?.length ?? 0) : 0;
+      const counts = pendingCounts.get(g.id);
+      return {
+        id: g.id,
+        name: g.name,
+        goal: g.task!.goal,
+        since: g.task!.since,
+        updatedAt: updatedAtByProject.get(g.id) ?? g.task!.since,
+        ...(g.task!.progress ? { progress: g.task!.progress } : {}),
+        ...(g.task!.permission ? { permission: g.task!.permission } : {}),
+        ...(g.task!.review ? { review: g.task!.review } : {}),
+        taskCount: threads.length,
+        sharedLedgerCount,
+        pendingAdjustments,
+        pendingRelaysIn: counts?.in ?? 0,
+        pendingRelaysOut: counts?.out ?? 0,
+      };
+    });
+    return { projects, links, relays };
   }
 
   /** Lightweight read-only board slice for `attentionDigest()` (zero DB writes, no budget-usage flush). */
@@ -13047,6 +13707,7 @@ export class Orchestrator {
           text: reply.answer,
           suggestedTasks: reply.suggestedTasks,
           suggestedAdjustment: reply.suggestedAdjustment,
+          suggestedRelays: reply.suggestedRelays,
           meta: reply.meta,
         });
         if (!committed) return;
@@ -13811,7 +14472,13 @@ export class Orchestrator {
       // refuses then, and the next start sends what waited).
     } else if (step === 'unshared') {
       this.handBack(conv, 'task-unshared', t().taskUnshared.note(waiting));
-    } else if (step === 'release') this.releaseOpenings(group.id, unattendedFrom ? { unattended: unattendedFrom } : undefined);
+    } else if (step === 'release') {
+      this.releaseOpenings(group.id, unattendedFrom ? { unattended: unattendedFrom } : undefined);
+      const prog = this.projectTaskProgress(group.id);
+      if (prog && prog.total > 0 && prog.done === prog.total) {
+        void this.notifyLinkedProjectsOfMilestone(group.id).catch(() => undefined);
+      }
+    }
     // When every execution task of the project is now idle with unfinished work and no user decision waiting,
     // ask the lead member to review (read-only proposal, gated by cooldown and `shouldTriggerQuiescenceReview()`).
     if (conv.taskRole !== 'discovery') this.maybeCheckProjectQuiescence(group.id);
@@ -13972,8 +14639,12 @@ export class Orchestrator {
       if (conv && !this.isRunning(conv.id) && this.approvedNote(conv)) approved.push(conv.id);
     }
     const now = Date.now();
+    const promotedShared = this.store.projectLedger(groupId).filter((e) => e.state === 'pending' && Boolean(e.shared));
     if (this.store.approvePendingProjectLedger(groupId, now) > 0) {
       this.hub.emitGlobal({ type: 'board_changed', groupId, at: now });
+      for (const entry of promotedShared) {
+        void this.notifyLinkedProjectsOfSharedLedger(groupId, entry.text).catch(() => undefined);
+      }
     }
     this.goOn(groupId, approved);
     this.adjustments.autoApplyPending(groupId);
@@ -16081,7 +16752,19 @@ export class Orchestrator {
       });
     }
 
-    // 3. Private Side Follow-Up
+    // 3a. Interrupted Cross-Project Relays (mark failed so user can one-click Retry).
+    for (const relay of this.store.interruptedCrossProjectRelays()) {
+      const updated: CrossProjectRelay = {
+        ...relay,
+        status: 'failed',
+        error: t().projectRelayInterrupted,
+        updatedAt: this.clock(),
+      };
+      this.store.saveProjectRelay(updated);
+      this.emitCrossProjectChange(updated);
+    }
+
+    // 3b. Private Side Follow-Up
     for (const sf of this.store.interruptedSideFollowUps()) {
       const lang: Lang = sf.lang === 'en' ? 'en' : 'zh-TW';
       const conv = this.deleting.has(sf.conversationId) ? undefined : this.store.get(sf.conversationId);
@@ -16219,6 +16902,14 @@ export class Orchestrator {
     for (const { groupId, plan } of this.store.interruptedAdjustmentReviews()) {
       if (this.adjustments.active(groupId)) continue;
       const lang: Lang = plan.lang === 'en' ? 'en' : 'zh-TW';
+      // Cross-project `request` reviews are paired with a relay already marked `failed` above: do not resume
+      // them detached from their relay callback (clicking Retry on the relay starts a fresh review cleanly).
+      if (plan.crossProjectRelayId) {
+        withLang(lang, () => {
+          this.store.setAdjustments(groupId, { ...plan, state: 'failed', error: t().projectRelayInterrupted });
+        });
+        continue;
+      }
       const group = this.store.getGroup(groupId);
       const targetValid = Boolean(
         group?.task &&

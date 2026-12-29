@@ -9850,6 +9850,127 @@ law office_zip_rejects_over_budget:
   for safe_path: Bool
   {Feat.office_zip_entry_allowed(encrypted, safe_path, False{}) == False{} : Bool}
 
+# --- Cross-project links, shared ledger surface, and Lead-to-Lead relays ----------------------
+
+law cross_project_no_self_link:
+  for fp: Bool
+  for tp: Bool
+  for dup: Bool
+  for lim: Bool
+  for cyc: Bool
+  {Proj.can_create_project_link(True{}, fp, tp, dup, lim, cyc) == False{} : Bool}
+
+law cross_project_no_depends_cycle:
+  for same: Bool
+  for fp: Bool
+  for tp: Bool
+  for dup: Bool
+  for lim: Bool
+  {Proj.can_create_project_link(same, fp, tp, dup, lim, True{}) == False{} : Bool}
+
+law cross_project_ledger_pending_never_shared:
+  for shared: Bool
+  {Proj.ledger_entry_externally_visible(Proj.LvPending{}, shared) == False{} : Bool}
+
+law cross_project_ledger_archived_never_shared:
+  for shared: Bool
+  {Proj.ledger_entry_externally_visible(Proj.LvArchived{}, shared) == False{} : Bool}
+
+law cross_project_ledger_unshared_never_visible:
+  for state: Proj.LedgerVisState
+  {Proj.ledger_entry_externally_visible(state, False{}) == False{} : Bool}
+
+law cross_project_unlinked_always_rejected:
+  for allowed: Bool
+  for origin: Proj.CrossProjectOrigin
+  for intent: Proj.CrossProjectIntent
+  for rev: Proj.TaskReviewMode
+  for hop: Bool
+  for cyc: Bool
+  for pb: Bool
+  for cd: Bool
+  {Proj.cross_project_send_disposition(False{}, allowed, origin, intent, rev, hop, cyc, pb, cd) == Proj.XpReject{} : Proj.CrossProjectSendOutcome}
+
+law cross_project_system_never_requests:
+  for has_link: Bool
+  for allowed: Bool
+  for rev: Proj.TaskReviewMode
+  for hop: Bool
+  for cyc: Bool
+  for pb: Bool
+  for cd: Bool
+  {Proj.cross_project_send_disposition(has_link, allowed, Proj.XpSystem{}, Proj.XpRequest{}, rev, hop, cyc, pb, cd) == Proj.XpReject{} : Proj.CrossProjectSendOutcome}
+
+law cross_project_task_manual_holds:
+  for intent: Proj.CrossProjectIntent
+  for pb: Bool
+  for cd: Bool
+  {Proj.cross_project_send_disposition(True{}, True{}, Proj.XpTask{}, intent, Proj.ReviewManual{}, False{}, False{}, pb, cd) == Proj.XpHold{} : Proj.CrossProjectSendOutcome}
+
+law cross_project_autonomous_hop_cap_hands_back:
+  for intent: Proj.CrossProjectIntent
+  for rev: Proj.TaskReviewMode
+  for cyc: Bool
+  for pb: Bool
+  for cd: Bool
+  {Proj.cross_project_send_disposition(True{}, True{}, Proj.XpLead{}, intent, rev, True{}, cyc, pb, cd) == Proj.XpHandBack{} : Proj.CrossProjectSendOutcome}
+
+law cross_project_request_never_auto_applies:
+  for mode: Proj.TaskReviewMode
+  {Proj.cross_project_request_auto_applies(mode) == False{} : Bool}
+
+law cross_project_request_always_proposes:
+  {Proj.cross_project_target_action(Proj.XpRequest{}, False{}, False{}, False{}) == Proj.XpProposeAdjustment{} : Proj.CrossProjectTargetOutcome}
+
+law cross_project_question_auto_answers:
+  {Proj.cross_project_target_action(Proj.XpQuestion{}, False{}, False{}, False{}) == Proj.XpAutoAnswer{} : Proj.CrossProjectTargetOutcome}
+
+law cross_project_target_cycle_hands_back:
+  for intent: Proj.CrossProjectIntent
+  for hop: Bool
+  for paused: Bool
+  {Proj.cross_project_target_action(intent, hop, True{}, paused) == Proj.XpTargetHandBack{} : Proj.CrossProjectTargetOutcome}
+
+law cross_project_adjustment_request_never_auto:
+  {Proj.cross_project_adjustment_relay_auto_applies(Proj.XpRequest{}) == False{} : Bool}
+
+law cross_project_reference_blocks_autonomous_request:
+  for dir: Proj.LinkDirection
+  {Proj.cross_project_link_allows_intent(Proj.RelReference{}, dir, Proj.XpRequest{}, Proj.XpLead{}) == False{} : Bool}
+
+law xp_map_fullscreen_always_uses_graph_canvas:
+  for narrow: Bool
+  {Proj.xp_map_uses_graph_canvas(True{}, narrow) == True{} : Bool}
+
+law xp_map_wide_always_uses_graph_canvas:
+  for expanded: Bool
+  {Proj.xp_map_uses_graph_canvas(expanded, False{}) == True{} : Bool}
+
+law xp_map_semantic_zoom_always_compact:
+  for compact_choice: Bool
+  {Proj.xp_map_effective_compact(compact_choice, True{}) == True{} : Bool}
+
+law xp_map_inline_never_opens_fullscreen_details:
+  for narrow: Bool
+  for has_selected: Bool
+  {Proj.xp_map_fullscreen_details_mode(False{}, narrow, has_selected) == Proj.XpDetailsHidden{} : Proj.XpMapDetailsMode}
+
+law xp_map_narrow_fullscreen_uses_modal_sheet:
+  {Proj.xp_map_fullscreen_details_mode(True{}, True{}, True{}) == Proj.XpDetailsModalSheet{} : Proj.XpMapDetailsMode}
+
+law xp_map_wide_fullscreen_escape_closes_details_first:
+  {Proj.xp_map_fullscreen_escape(False{}, True{}) == Proj.XpEscCloseDetails{} : Proj.XpMapEscapeAction}
+
+law ask_relay_never_dispatches_without_user_click:
+  for target_linked: Bool
+  for has_message: Bool
+  {Proj.ask_relay_dispatches(False{}, target_linked, has_message) == False{} : Bool}
+
+law ask_relay_never_dispatches_to_unlinked_project:
+  for user_confirmed: Bool
+  for has_message: Bool
+  {Proj.ask_relay_dispatches(user_confirmed, False{}, has_message) == False{} : Bool}
+
 # --- Sidebar pinning & drag-and-drop reordering -----------------------------
 
 law sidebar_repin_preserves_order:

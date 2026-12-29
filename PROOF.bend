@@ -13155,6 +13155,169 @@ def Laws.office_zip_rejects_over_budget(encrypted, safe_path):
     case False{} True{}:
       {==}
 
+def Laws.cross_project_no_self_link(fp, tp, dup, lim, cyc):
+  {==}
+
+def Laws.cross_project_no_depends_cycle(same, fp, tp, dup, lim):
+  match same fp tp dup lim:
+    case True{} _ _ _ _:
+      {==}
+    case False{} False{} _ _ _:
+      {==}
+    case False{} True{} False{} _ _:
+      {==}
+    case False{} True{} True{} True{} _:
+      {==}
+    case False{} True{} True{} False{} False{}:
+      {==}
+    case False{} True{} True{} False{} True{}:
+      {==}
+
+def Laws.cross_project_ledger_pending_never_shared(shared):
+  {==}
+
+def Laws.cross_project_ledger_archived_never_shared(shared):
+  {==}
+
+def Laws.cross_project_ledger_unshared_never_visible(state):
+  match state:
+    case Proj.LvActive{}:
+      {==}
+    case Proj.LvPending{}:
+      {==}
+    case Proj.LvArchived{}:
+      {==}
+
+def Laws.cross_project_unlinked_always_rejected(allowed, origin, intent, rev, hop, cyc, pb, cd):
+  {==}
+
+def Laws.cross_project_system_never_requests(has_link, allowed, rev, hop, cyc, pb, cd):
+  match has_link allowed:
+    case False{} _:
+      {==}
+    case True{} False{}:
+      {==}
+    case True{} True{}:
+      {==}
+
+def Laws.cross_project_task_manual_holds(intent, pb, cd):
+  match intent:
+    case Proj.XpQuestion{}:
+      {==}
+    case Proj.XpNotice{}:
+      {==}
+    case Proj.XpRequest{}:
+      {==}
+
+def Laws.cross_project_autonomous_hop_cap_hands_back(intent, rev, cyc, pb, cd):
+  match intent:
+    case Proj.XpQuestion{}:
+      {==}
+    case Proj.XpNotice{}:
+      {==}
+    case Proj.XpRequest{}:
+      {==}
+
+def Laws.cross_project_request_never_auto_applies(mode):
+  match mode:
+    case Proj.ReviewAuto{}:
+      {==}
+    case Proj.ReviewManual{}:
+      {==}
+
+def Laws.cross_project_request_always_proposes():
+  {==}
+
+def Laws.cross_project_question_auto_answers():
+  {==}
+
+def Laws.cross_project_target_cycle_hands_back(intent, hop, paused):
+  match intent hop:
+    case Proj.XpQuestion{} True{}:
+      {==}
+    case Proj.XpQuestion{} False{}:
+      {==}
+    case Proj.XpNotice{} True{}:
+      {==}
+    case Proj.XpNotice{} False{}:
+      {==}
+    case Proj.XpRequest{} True{}:
+      {==}
+    case Proj.XpRequest{} False{}:
+      {==}
+
+def Laws.cross_project_adjustment_request_never_auto():
+  {==}
+
+def Laws.cross_project_reference_blocks_autonomous_request(dir):
+  match dir:
+    case Proj.DirOutgoing{}:
+      {==}
+    case Proj.DirIncoming{}:
+      {==}
+    case Proj.DirPeer{}:
+      {==}
+
+def Laws.xp_map_fullscreen_always_uses_graph_canvas(narrow):
+  match narrow:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.xp_map_wide_always_uses_graph_canvas(expanded):
+  match expanded:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.xp_map_semantic_zoom_always_compact(compact_choice):
+  match compact_choice:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.xp_map_inline_never_opens_fullscreen_details(narrow, has_selected):
+  match narrow has_selected:
+    case False{} False{}:
+      {==}
+    case False{} True{}:
+      {==}
+    case True{} False{}:
+      {==}
+    case True{} True{}:
+      {==}
+
+def Laws.xp_map_narrow_fullscreen_uses_modal_sheet():
+  {==}
+
+def Laws.xp_map_wide_fullscreen_escape_closes_details_first():
+  {==}
+
+def Laws.ask_relay_never_dispatches_without_user_click(target_linked, has_message):
+  match target_linked has_message:
+    case False{} False{}:
+      {==}
+    case False{} True{}:
+      {==}
+    case True{} False{}:
+      {==}
+    case True{} True{}:
+      {==}
+
+def Laws.ask_relay_never_dispatches_to_unlinked_project(user_confirmed, has_message):
+  match user_confirmed has_message:
+    case False{} False{}:
+      {==}
+    case False{} True{}:
+      {==}
+    case True{} False{}:
+      {==}
+    case True{} True{}:
+      {==}
+
 # --- Sidebar pinning & drag-and-drop reordering -----------------------------
 
 def Laws.sidebar_repin_preserves_order():
