@@ -249,8 +249,8 @@ test.describe('the guided tour', () => {
     await expect(tour(page)).toContainText('Listen to any reply or round briefing');
     await expect(tour(page)).toContainText('inspect recalled memories');
     await expect(tour(page)).toContainText('follow up privately in a side panel');
-    await expect(tour(page)).toContainText('past follow-ups stay clickable');
-    await expect(tour(page)).toContainText('/ picks skills; replies hold cards');
+    await expect(tour(page)).toContainText('switch members when a model policy blocks a reply');
+    await expect(tour(page)).toContainText('/ picks skills');
     // Views & app previews: dedicated topic for interactive views, SVGs, diagrams, live app previews, region tagging, and auto-refresh.
     await listed(page, 'Views & app previews').click();
     await expect(tour(page)).toContainText('interactive views, SVGs, diagrams, and live app previews');
