@@ -13,7 +13,7 @@ import { api } from '../api';
 import { useI18n } from '../i18n';
 import { canRecord, Recorder } from '../recorder';
 import { sectionId, settingsHref } from '../route';
-import { ttsPlayer } from '../ttsPlayer';
+import { primeAudioElement, ttsPlayer } from '../ttsPlayer';
 import { useTtsSnapshot, useTtsStatus } from '../useTts';
 import { formatBytes } from '../util';
 import { encodeWav, isSilent, toBase64, WHISPER_RATE } from '../voice';
@@ -279,14 +279,25 @@ export function TtsCard({ refreshKey = 0, active = true }: { refreshKey?: number
     setRefError('');
     try {
       stopRefPreview();
+      const audio = new Audio();
+      audio.preload = 'auto';
+      (audio as HTMLAudioElement & { playsInline?: boolean }).playsInline = true;
+      audio.setAttribute?.('playsinline', '');
+      previewAudioRef.current = audio;
       let url = stagedPreviewUrl;
       if (!url) {
+        // Bless the audio element synchronously inside the tap gesture before awaiting the server WAV.
+        primeAudioElement(audio);
         const blob = await api.ttsRefVoiceAudio();
+        if (previewAudioRef.current !== audio) return;
         url = URL.createObjectURL(blob);
         previewObjectUrlRef.current = url;
       }
-      const audio = new Audio(url);
-      previewAudioRef.current = audio;
+      audio.onended = null;
+      audio.onerror = null;
+      audio.pause();
+      audio.muted = false;
+      audio.src = url;
       setPreviewingRef(true);
       audio.onended = () => stopRefPreview();
       audio.onerror = () => stopRefPreview();
@@ -384,7 +395,7 @@ export function TtsCard({ refreshKey = 0, active = true }: { refreshKey?: number
                     </option>
                   ))}
                 </select>
-                <a className="ghost small-button" href={settingsHref('backends')}>
+                <a className="ghost small-button voice-link-btn" href={settingsHref('backends')}>
                   {t.voice.cloudOpenBackends}
                 </a>
               </div>

@@ -349,4 +349,311 @@ test.describe('Voice output (TTS, spoken briefings & Lead Ask playback)', () => 
     await page.locator('.settings-search input').fill('voice output');
     await expect(page.locator('#settings-search-results')).toContainText('Voice output');
   });
+
+  test('holds segmented controls, model cards, touch targets, and clean chat composer across phone/tablet/desktop in zh-TW and en', async ({
+    browser,
+    relay,
+    browserName,
+  }) => {
+    test.skip(browserName === 'firefox', 'no mobile emulation in Firefox');
+
+    const mockMlxTts = {
+      mode: 'local',
+      ready: true,
+      speechDepth: 'focus',
+      rate: 1,
+      autoRead: false,
+      streamRead: false,
+      distinctVoices: true,
+      speakerCue: true,
+      browser: { available: true },
+      cloud: {
+        backend: 'openai',
+        label: 'OpenAI',
+        model: 'gpt-4o-mini-tts',
+        voice: 'nova',
+        ready: true,
+        backends: [{ id: 'openai', kind: 'openai', label: 'OpenAI', configured: true, models: ['gpt-4o-mini-tts', 'tts-1'] }],
+      },
+      local: {
+        ready: true,
+        provided: false,
+        backend: 'mlx-metal',
+        activeBackend: 'mlx-metal',
+        model: 'kokoro-v1.1',
+        gpuModel: 'qwen3-base-0.6b',
+        hardware: {
+          platform: 'darwin-arm64',
+          gpu: 'apple-silicon',
+          gpuLabel: 'Apple Silicon (Metal / MLX)',
+          recommendedBackend: 'mlx-metal',
+          unifiedMemory: true,
+          gpuMemoryAvailableBytes: 3.7 * 1024 ** 3,
+          gpuMemoryTotalBytes: 32 * 1024 ** 3,
+          ramAvailableBytes: 3.7 * 1024 ** 3,
+        },
+        backends: [
+          {
+            id: 'mlx-metal',
+            supported: true,
+            installed: false,
+            recommended: true,
+            downloadSize: 2.3 * 1024 ** 3,
+            availableMemoryBytes: 3.7 * 1024 ** 3,
+          },
+          { id: 'sherpa-cpu', supported: true, installed: false, recommended: false, downloadSize: 380 * 1024 ** 2 },
+        ],
+        engine: { installed: false, supported: true, downloadSize: 25 * 1024 ** 2 },
+        models: [
+          {
+            id: 'kokoro-v1.1',
+            size: 365 * 1024 ** 2,
+            downloaded: false,
+            recommended: true,
+            fit: 'ok',
+            requiredMemoryBytes: 900 * 1024 ** 2,
+          },
+        ],
+        gpuModels: [
+          {
+            id: 'qwen3-base-0.6b',
+            size: 2.3 * 1024 ** 3,
+            downloaded: false,
+            recommended: true,
+            fit: 'tight',
+            requiredMemoryBytes: 3.2 * 1024 ** 3,
+          },
+        ],
+        refVoice: {
+          source: 'builtin',
+          text: '在密碼學中，加密是將明文資訊改變為難以讀取的密文內容。',
+        },
+      },
+      briefing: { model: '', resolvedLabel: 'Claude', available: [{ id: 'claude:sonnet', label: 'Claude · sonnet' }] },
+    };
+
+    const mockCloudVoice = {
+      mode: 'cloud',
+      ready: true,
+      language: 'auto',
+      model: 'base',
+      server: 'stopped',
+      engine: { installed: false, supported: true, accel: 'cpu' },
+      models: [],
+      cloud: {
+        backend: 'openai',
+        label: 'OpenAI',
+        model: 'whisper-1',
+        api: 'auto',
+        resolvedApi: 'transcriptions',
+        ready: true,
+        backends: [{ id: 'openai', kind: 'openai', label: 'OpenAI', configured: true, models: ['whisper-1'] }],
+      },
+    };
+
+    const checkLayout = async (page: Page, expectTouchTarget: boolean, label: string) => {
+      const issues = await page.evaluate((touchTarget) => {
+        const out: string[] = [];
+        const vw = document.documentElement.clientWidth;
+        if (document.documentElement.scrollWidth > vw + 1) {
+          out.push(`page horizontal overflow: scrollWidth=${document.documentElement.scrollWidth} > vw=${vw}`);
+        }
+        for (const seg of document.querySelectorAll<HTMLElement>('.segmented')) {
+          if (!seg.checkVisibility()) continue;
+          const style = getComputedStyle(seg);
+          const segRect = seg.getBoundingClientRect();
+          const parentRect = seg.parentElement?.getBoundingClientRect();
+          const name = seg.getAttribute('aria-label') || seg.className;
+          const scrollable = style.overflowX === 'auto' || style.overflowX === 'scroll';
+          if (segRect.right > vw + 1) out.push(`segmented "${name}" past viewport`);
+          if (parentRect && segRect.right > parentRect.right + 2) out.push(`segmented "${name}" past parent`);
+          if (!scrollable && seg.scrollWidth > seg.clientWidth + 2) {
+            out.push(`segmented "${name}" internal overflow (${seg.scrollWidth} > ${seg.clientWidth})`);
+          }
+          const buttons = [...seg.querySelectorAll<HTMLElement>('button')].filter((b) => b.checkVisibility());
+          const boxes = buttons.map((b) => {
+            const r = b.getBoundingClientRect();
+            const range = document.createRange();
+            range.selectNodeContents(b);
+            const rects = [...range.getClientRects()].filter((tr) => tr.width > 0 && tr.height > 0);
+            const textBox = rects.length
+              ? {
+                  left: Math.min(...rects.map((t) => t.left)),
+                  right: Math.max(...rects.map((t) => t.right)),
+                  top: Math.min(...rects.map((t) => t.top)),
+                  bottom: Math.max(...rects.map((t) => t.bottom)),
+                }
+              : { left: r.left, right: r.right, top: r.top, bottom: r.bottom };
+            return { el: b, text: b.textContent?.trim() ?? '', r, textBox };
+          });
+          for (const item of boxes) {
+            if (item.textBox.left < item.r.left - 1 || item.textBox.right > item.r.right + 1) {
+              out.push(`button text overflow in "${name}": "${item.text}"`);
+            }
+            if (item.el.scrollWidth > item.el.clientWidth + 2) {
+              out.push(`button scroll overflow in "${name}": "${item.text}"`);
+            }
+            if (touchTarget && item.r.height < 43.5) {
+              out.push(`touch target too short in "${name}": "${item.text}" (${item.r.height.toFixed(1)}px)`);
+            }
+          }
+          for (let i = 0; i < boxes.length; i++) {
+            for (let j = i + 1; j < boxes.length; j++) {
+              const a = boxes[i]!.textBox;
+              const b = boxes[j]!.textBox;
+              if (a.left < b.right - 1 && b.left < a.right - 1 && a.top < b.bottom - 1 && b.top < a.bottom - 1) {
+                out.push(`button text collision in "${name}": "${boxes[i]!.text}" vs "${boxes[j]!.text}"`);
+              }
+            }
+          }
+        }
+        for (const copy of document.querySelectorAll<HTMLElement>('.tts-card .voice-model-copy')) {
+          if (!copy.checkVisibility()) continue;
+          const r = copy.getBoundingClientRect();
+          const last = copy.lastElementChild?.getBoundingClientRect();
+          if (last && r.bottom - last.bottom > 24) {
+            out.push(`voice-model-copy dead bottom space: ${Math.round(r.bottom - last.bottom)}px`);
+          }
+        }
+        return out;
+      }, expectTouchTarget);
+      expect(issues, label).toEqual([]);
+    };
+
+    const matrix = [
+      { name: '320-phone-zh', width: 320, height: 568, touch: true, lang: 'zh-TW' },
+      { name: '390-phone-zh', width: 390, height: 844, touch: true, lang: 'zh-TW' },
+      { name: '320-phone-en', width: 320, height: 568, touch: true, lang: 'en' },
+      { name: '390-phone-en', width: 390, height: 844, touch: true, lang: 'en' },
+      { name: '768-tablet-zh', width: 768, height: 1024, touch: true, lang: 'zh-TW' },
+      { name: '1280-desktop-en', width: 1280, height: 800, touch: false, lang: 'en' },
+    ] as const;
+
+    for (const cfg of matrix) {
+      const context = await browser.newContext({
+        viewport: { width: cfg.width, height: cfg.height },
+        hasTouch: cfg.touch,
+        isMobile: cfg.touch && cfg.width < 700,
+      });
+      try {
+        const p = await context.newPage();
+        await p.addInitScript((lang) => {
+          localStorage.setItem('relay:onboarded', '999');
+          localStorage.setItem('relay:lang', lang);
+          localStorage.setItem('relay:theme', 'dark');
+          localStorage.setItem('relay:seasonal', '0');
+        }, cfg.lang);
+        await p.route('**/api/tts', (route) =>
+          route.request().method() === 'GET' ? route.fulfill({ json: mockMlxTts }) : route.continue(),
+        );
+        await p.route('**/api/voice', (route) =>
+          route.request().method() === 'GET' ? route.fulfill({ json: mockCloudVoice }) : route.continue(),
+        );
+        await p.goto(`${relay.base}/#code=${await relay.newSignInCode()}`);
+        await expect(p.locator('.app main.main')).toBeVisible();
+
+        await p.goto(`${relay.base}/#/settings/tts`);
+        await expect(p.locator('#settings-tts')).toBeVisible();
+        await checkLayout(p, cfg.touch && cfg.width < 700, `${cfg.name} settings/tts`);
+
+        // Also check a chat view has no folder path list under the chat composer.
+        const chatId = await openTeamChat(
+          p,
+          relay,
+          [{ name: 'Claude', provider: 'claude' }],
+          { permission: 'read-only' },
+          `Chat ${cfg.name}`,
+        );
+        expect(chatId).toBeTruthy();
+        await expect(p.locator('.cwd-line')).toHaveCount(0);
+      } finally {
+        await context.close();
+      }
+    }
+  });
+
+  test('recovers cleanly from browser NotAllowedError on server TTS playback without re-fetching', async ({ page, relay }) => {
+    await page.addInitScript(() => {
+      // Simulate iOS Safari rejecting the first blob playback with NotAllowedError while allowing the user-gesture retry.
+      const origPlay = HTMLMediaElement.prototype.play;
+      let blockedOnce = false;
+      HTMLMediaElement.prototype.play = function patchedPlay(this: HTMLMediaElement) {
+        if (this.src.startsWith('blob:') && !blockedOnce) {
+          blockedOnce = true;
+          return Promise.reject(
+            new DOMException(
+              'The request is not allowed by the user agent or the platform in the current context, possibly because the user denied permission.',
+              'NotAllowedError',
+            ),
+          );
+        }
+        return origPlay.call(this).catch(() => undefined);
+      };
+    });
+
+    await page.route('**/api/tts', (route) => {
+      if (route.request().method() !== 'GET') return route.continue();
+      return route.fulfill({
+        json: {
+          mode: 'local',
+          ready: true,
+          speechDepth: 'focus',
+          rate: 1.25,
+          autoRead: false,
+          streamRead: false,
+          distinctVoices: true,
+          speakerCue: false,
+          browser: { available: true },
+          cloud: { ready: false, backend: 'openai', model: 'gpt-4o-mini-tts', voice: 'nova', backends: [] },
+          local: {
+            ready: true,
+            provided: false,
+            backend: 'sherpa-cpu',
+            activeBackend: 'sherpa-cpu',
+            model: 'kokoro-v1.1',
+            gpuModel: 'qwen3-base-0.6b',
+            hardware: { platform: 'linux-x64', gpu: 'none', gpuLabel: 'CPU', recommendedBackend: 'sherpa-cpu' },
+            backends: [{ id: 'sherpa-cpu', supported: true, installed: true, recommended: true }],
+            engine: { installed: true, supported: true },
+            models: [],
+            gpuModels: [],
+            refVoice: { source: 'builtin', text: '' },
+          },
+          briefing: { model: '', available: [] },
+        },
+      });
+    });
+
+    // Minimal valid 16-sample silent PCM WAV for deterministic playback.
+    const wavBytes = Buffer.from('UklGRjQAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YRAAAACAgICAgICAgICAgICAgICA', 'base64');
+    const speakTexts: string[] = [];
+    await page.route('**/api/tts/speak', (route) => {
+      const body = route.request().postDataJSON() as { text?: string } | null;
+      speakTexts.push(body?.text ?? '');
+      return route.fulfill({
+        status: 200,
+        contentType: 'audio/wav',
+        headers: { 'x-tts-synthesized-rate': '1' },
+        body: wavBytes,
+      });
+    });
+
+    await page.goto(`${relay.base}/#/settings/tts`);
+    await page.reload();
+    const card = page.locator('#settings-tts');
+    await expect(card).toBeVisible();
+    await card.getByRole('button', { name: 'Test voice' }).click();
+
+    // First blob play was blocked by NotAllowedError -> friendly localized message shown (not raw WebKit text).
+    const strip = page.locator('.tts-playback-strip');
+    await expect(strip).toBeVisible();
+    await expect(strip.locator('.tts-strip-error')).toContainText('tap Play to continue');
+    expect(speakTexts.length).toBeGreaterThanOrEqual(1);
+    const firstChunkText = speakTexts[0]!;
+
+    // Clicking Retry (play icon) resumes the already-fetched chunk 0 directly without re-synthesizing it.
+    await strip.getByRole('button', { name: 'Retry', exact: true }).click();
+    await expect(strip.locator('.tts-strip-error')).toHaveCount(0);
+    expect(speakTexts.filter((t) => t === firstChunkText)).toHaveLength(1);
+  });
 });
