@@ -4,6 +4,7 @@
  */
 import { existsSync } from 'node:fs';
 import { posix } from 'node:path';
+import { isTailscaleIpv4 } from '../shared/previewDomain';
 import type { TailscaleDesktopStatus, TailscaleSetupOutcome } from '../shared/types';
 import { searchDirs, wslDrives } from './executable';
 import { capture, type SpawnResult } from './process';
@@ -93,14 +94,18 @@ export interface TailscaleStatus {
   running: boolean;
   /** This computer's name in the tailnet (MagicDNS), such as my-computer.tail1234.ts.net. */
   dnsName?: string;
+  /** This computer's private Tailscale IPv4 (`100.64.0.0/10`), if connected. */
+  tailscaleIpv4?: string;
 }
 
 /** Reads `tailscale status --json`. */
 export function parseStatus(json: string): TailscaleStatus {
   try {
-    const s = JSON.parse(json) as { BackendState?: string; Self?: { DNSName?: string } };
+    const s = JSON.parse(json) as { BackendState?: string; Self?: { DNSName?: string; TailscaleIPs?: unknown } };
     const dnsName = s.Self?.DNSName?.trim().replace(/\.$/, '').toLowerCase() || undefined;
-    return { running: s.BackendState === 'Running', dnsName };
+    const ips = Array.isArray(s.Self?.TailscaleIPs) ? s.Self.TailscaleIPs : [];
+    const tailscaleIpv4 = ips.find((ip): ip is string => typeof ip === 'string' && isTailscaleIpv4(ip));
+    return { running: s.BackendState === 'Running', dnsName, ...(tailscaleIpv4 ? { tailscaleIpv4 } : {}) };
   } catch {
     return { running: false };
   }

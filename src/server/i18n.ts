@@ -495,7 +495,28 @@ const zhTW = {
   previewProjectEntry:
     '這個資料夾沒有預覽的做法。請加上 Dockerfile（需要資料庫時加上 compose.yaml），或在 package.json 加入 start 或 build 指令碼，或選擇可直接開啟的 HTML 頁面。',
   previewOrigin: '請從 Harness Relay 的介面開啟預覽。',
-  previewRemote: '遠端預覽需要專用的 HTTPS 網域。請設定 RELAY_PREVIEW_DOMAIN，或從本機開啟。',
+  previewRemote:
+    '從手機或其他裝置開啟應用程式預覽需要專用的 HTTPS 網域。請到「設定 → 進階 → 遠端應用程式預覽」設定（或設定 RELAY_PREVIEW_DOMAIN），或在執行 Relay 的電腦上本機開啟。',
+  previewRemoteHttps: '從其他裝置開啟應用程式預覽必須透過 HTTPS 連線。請改用 HTTPS 網址（例如 Tailscale）開啟，或改在電腦本機開啟。',
+  previewRemoteSameSite:
+    '遠端預覽網域不能和聊天網址共用同一個主網域，才能把預覽頁面和登入狀態分開。請到「設定 → 進階 → 遠端應用程式預覽」更換為獨立的網域。',
+  previewDomainInvalid: '請輸入有效的網域名稱（例如 preview.example.net），不要包含 https://、萬用字元 *.、連接埠或路徑。',
+  previewDomainLocalhost: '不能使用 localhost 或 .localhost 作為遠端預覽網域：請填寫手機也連得到的獨立 HTTPS 網域。',
+  previewDomainSameSite: '這個網域和目前聊天網址共用同一個主網域。為了把預覽和登入狀態隔開，請改用另一個獨立的網域。',
+  previewAutoBusy: '遠端預覽自動設定正在進行中，請稍候完成。',
+  previewAutoProviderInvalid: '只支援 DuckDNS 或 Cloudflare 自動設定。',
+  previewAutoPortInvalid: '預覽 HTTPS 連接埠必須是 1024 到 65535 之間的整數。',
+  previewAutoDuckDnsInvalid: '請輸入有效的 DuckDNS 子網域名稱（例如 my-relay 或 my-relay.duckdns.org）。',
+  previewAutoTokenRequired: '請輸入 API Token 才能自動更新 DNS 與申請萬用字元憑證。',
+  previewAutoTailscaleRequired: '這台電腦目前沒有連上 Tailscale。請先啟動並登入 Tailscale，讓預覽網域只指向私有的 Tailscale 內網 IP。',
+  previewAutoNotConfigured: '尚未設定自動遠端預覽憑證。',
+  previewCheckDnsOk: (host: string, ip: string) => `萬用字元 DNS 正常（${host} → ${ip}）。`,
+  previewCheckDnsFail: (host: string, err: string) => `無法解析 ${host}：${err}。請確認 *.你的網域 已設定 DNS 紀錄。`,
+  previewCheckTlsOk: (domain: string, expires: string) => `*.${domain} 的萬用字元 HTTPS 憑證有效（到期日：${expires}）。`,
+  previewCheckTlsFail: (domain: string, err: string) => `*.${domain} 的 HTTPS 憑證驗證失敗：${err}。`,
+  previewCheckProxyOk: (host: string) => `已成功透過 ${host} 連回 Harness Relay，Host 標頭完整保留。`,
+  previewCheckProxyFail: (host: string, err: string) => `無法透過 ${host} 驗證回連 Harness Relay：${err}。`,
+  previewCheckSkipped: '前一步未通過，暫時略過此項檢查。',
   previewBusy: '預覽正在啟動或已達數量上限，請稍後再試。',
   previewFailed: '無法啟動預覽。',
   previewServiceFailed: '預覽伺服器沒有回應。請重建預覽並檢查啟動訊息。',
@@ -2769,7 +2790,32 @@ const en: ServerMessages = {
   previewProjectEntry:
     'This folder has no way to preview it. Add a Dockerfile (and compose.yaml if it needs a database), a start or build script to package.json, or select a ready-to-serve HTML page.',
   previewOrigin: 'Open the preview from the Harness Relay interface.',
-  previewRemote: 'Remote previews require a dedicated HTTPS domain. Set RELAY_PREVIEW_DOMAIN or open Relay locally.',
+  previewRemote:
+    'Opening app previews from a phone or another device needs a dedicated HTTPS domain. Set one in Settings → Advanced → Remote app previews (or RELAY_PREVIEW_DOMAIN), or open Relay on your computer.',
+  previewRemoteHttps:
+    'Remote app previews require opening Harness Relay over HTTPS. Use your HTTPS address (such as Tailscale), or open Relay on your computer.',
+  previewRemoteSameSite:
+    'The remote preview domain must be a separate domain from this chat’s address so preview pages stay isolated from your sign-in. Update it in Settings → Advanced → Remote app previews.',
+  previewDomainInvalid: 'Enter a valid domain name (for example, preview.example.net) without https://, *., a port, or a path.',
+  previewDomainLocalhost:
+    'Cannot use localhost or .localhost for remote previews: enter a dedicated HTTPS domain reachable from your phone.',
+  previewDomainSameSite:
+    'This domain shares the same root domain as your chat address. Choose a separate domain so preview pages stay isolated from your sign-in.',
+  previewAutoBusy: 'Automatic remote preview setup is already in progress. Please wait a moment.',
+  previewAutoProviderInvalid: 'Only DuckDNS or Cloudflare automatic setup is supported.',
+  previewAutoPortInvalid: 'The preview HTTPS port must be an integer between 1024 and 65535.',
+  previewAutoDuckDnsInvalid: 'Enter a valid DuckDNS subdomain (for example, my-relay or my-relay.duckdns.org).',
+  previewAutoTokenRequired: 'Enter your API token so Harness Relay can update DNS and obtain a wildcard certificate.',
+  previewAutoTailscaleRequired:
+    'Tailscale is not connected on this computer. Start and sign in to Tailscale first so your preview domain points only to your private Tailscale IP.',
+  previewAutoNotConfigured: 'Automatic remote preview TLS is not configured yet.',
+  previewCheckDnsOk: (host: string, ip: string) => `Wildcard DNS resolves (${host} → ${ip}).`,
+  previewCheckDnsFail: (host: string, err: string) => `Could not resolve ${host}: ${err}. Check that *.your-domain has a DNS record.`,
+  previewCheckTlsOk: (domain: string, expires: string) => `Wildcard HTTPS certificate for *.${domain} is valid (expires ${expires}).`,
+  previewCheckTlsFail: (domain: string, err: string) => `Wildcard HTTPS certificate check for *.${domain} failed: ${err}.`,
+  previewCheckProxyOk: (host: string) => `Reached Harness Relay over ${host} with the incoming Host header preserved.`,
+  previewCheckProxyFail: (host: string, err: string) => `Could not verify reachability back to Harness Relay over ${host}: ${err}.`,
+  previewCheckSkipped: 'Skipped because the previous step did not pass.',
   previewBusy: 'A preview is starting or the preview limit has been reached. Try again shortly.',
   previewFailed: 'The preview could not start.',
   previewServiceFailed: 'The preview server stopped responding. Rebuild the preview and check its startup output.',

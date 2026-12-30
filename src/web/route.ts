@@ -74,6 +74,7 @@ export const CATEGORY_SECTIONS = {
     'limits',
     'handoffs',
     'sessions',
+    'remote-preview',
     'publish',
     'shares',
     'browsers',

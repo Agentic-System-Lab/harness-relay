@@ -1031,6 +1031,124 @@ def policy_handoff_apply_action(
     case _ _ _ _ _ _ _ _:
       HandoffRefuse{}
 
+# Remote app preview domain resolution (`resolvePreviewDomain()`, src/shared/previewDomain.ts).
+# A valid saved override in Settings → Advanced wins over startup `RELAY_PREVIEW_DOMAIN`;
+# invalid stored or env values fail closed.
+type PreviewDomainSource is Data:
+  SavedDomain{}
+  EnvDomain{}
+  UnsetDomain{}
+
+def preview_domain_resolve(saved_valid: Bool, env_valid: Bool) -> PreviewDomainSource:
+  match saved_valid env_valid:
+    case True{} _:
+      SavedDomain{}
+    case False{} True{}:
+      EnvDomain{}
+    case False{} False{}:
+      UnsetDomain{}
+
+# Remote app preview access & same-site isolation gate (`remotePreviewFailureReason()`,
+# src/shared/previewDomain.ts; `previewAddress()`, src/server/previewTarget.ts).
+# Local loopback browsers always use `p-….localhost`; remote browsers require HTTPS and a
+# valid dedicated preview domain that does not share a site (eTLD+1) with the chat host.
+type RemotePreviewDecision is Data:
+  PreviewAllowLocal{}
+  PreviewAllowRemote{}
+  PreviewDenyNotHttps{}
+  PreviewDenyMissingDomain{}
+  PreviewDenySameSite{}
+
+def remote_preview_gate(
+  is_local: Bool,
+  is_https: Bool,
+  domain_valid: Bool,
+  shares_site: Bool
+) -> RemotePreviewDecision:
+  match is_local is_https domain_valid shares_site:
+    case True{} _ _ _:
+      PreviewAllowLocal{}
+    case False{} False{} _ _:
+      PreviewDenyNotHttps{}
+    case False{} True{} False{} _:
+      PreviewDenyMissingDomain{}
+    case False{} True{} True{} True{}:
+      PreviewDenySameSite{}
+    case False{} True{} True{} False{}:
+      PreviewAllowRemote{}
+
+# Remote preview domain save validation (`validatePreviewDomain()`, src/shared/previewDomain.ts;
+# `SettingsStore.setPreviewDomain()`, src/server/settings.ts).
+# Rejects invalid DNS syntax, `.localhost`, and any domain sharing a site with a remote parent host.
+def preview_domain_save_allowed(
+  syntax_valid: Bool,
+  is_localhost: Bool,
+  parent_is_local: Bool,
+  shares_site: Bool
+) -> Bool:
+  match syntax_valid is_localhost parent_is_local shares_site:
+    case True{} False{} True{} _:
+      True{}
+    case True{} False{} False{} False{}:
+      True{}
+    case _ _ _ _:
+      False{}
+
+# CSP `frame-src` remote preview domain guard (`previewFramePolicy()`, src/server/ports.ts).
+# Only syntactically valid non-localhost DNS domains may be interpolated into `frame-src`.
+def csp_includes_preview_domain(syntax_valid: Bool, is_localhost: Bool) -> Bool:
+  match syntax_valid is_localhost:
+    case True{} False{}:
+      True{}
+    case _ _:
+      False{}
+
+# Built-in preview-only HTTPS listener bind gate (`previewTlsBindAllowed()`, src/shared/previewDomain.ts;
+# `PreviewTlsManager.startListener()`, src/server/previewTls.ts).
+# Binds ONLY to a validated private Tailscale CGNAT IPv4 (`100.64.0.0/10`) on an unprivileged port
+# (`1024..65535`) — never `0.0.0.0`, never a public IP, and never a privileged port.
+def preview_tls_bind_allowed(is_tailscale_ipv4: Bool, port_unprivileged: Bool) -> Bool:
+  match is_tailscale_ipv4 port_unprivileged:
+    case True{} True{}:
+      True{}
+    case _ _:
+      False{}
+
+# Built-in preview-only HTTPS listener request gate (`previewTlsRequestAllowed()`, src/server/previewTls.ts).
+# Always rejects `*.localhost`; serves ONLY active managed remote preview hostnames or a valid active
+# one-time health probe whose `Host` matches `expectedHost`; never `/api/*`, `*.localhost`, or chat UI.
+def preview_tls_request_allowed(
+  is_remote_preview_host: Bool,
+  is_localhost_host: Bool,
+  is_valid_probe: Bool,
+  probe_host_matches: Bool
+) -> Bool:
+  match is_remote_preview_host is_localhost_host is_valid_probe probe_host_matches:
+    case _ True{} _ _:
+      False{}
+    case True{} False{} _ _:
+      True{}
+    case False{} False{} True{} True{}:
+      True{}
+    case False{} False{} _ _:
+      False{}
+
+# CSP `frame-src` non-443 HTTPS port suffix guard (`previewFramePolicy()`, src/server/ports.ts).
+# Emits `:<port>` only when the preview domain is valid non-localhost and `port` is a valid non-443 port.
+def csp_preview_port_suffix(
+  syntax_valid: Bool,
+  is_localhost: Bool,
+  port_unprivileged: Bool,
+  is_default_443: Bool
+) -> Bool:
+  match syntax_valid is_localhost port_unprivileged is_default_443:
+    case True{} False{} True{} False{}:
+      True{}
+    case _ _ _ _:
+      False{}
+
+
+
 
 
 

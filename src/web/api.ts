@@ -163,6 +163,9 @@ import type {
   SkillRequest,
   LimitsSettingsPatch,
   LimitsSettingsView,
+  PreviewAutoCheckResult,
+  PreviewAutoSetupRequest,
+  PreviewDomainSettingsView,
   ServerLimits,
   SettingsUpdate,
   SettingsView,
@@ -1696,6 +1699,20 @@ export const api = {
   limitsSettings: () => request<LimitsSettingsView>('GET', '/api/settings/limits'),
   /** Saves or clears runtime limit overrides immediately without restarting the server. */
   updateLimitsSettings: (patch: LimitsSettingsPatch) => request<LimitsSettingsView>('PUT', '/api/settings/limits', patch),
+  /** Settings → Advanced → Remote app previews: effective remote preview domain, saved override, env and source. */
+  previewDomainSettings: () => request<PreviewDomainSettingsView>('GET', '/api/settings/preview-domain'),
+  /** Saves or clears (`null`) the dedicated HTTPS remote preview domain override. */
+  updatePreviewDomainSettings: (domain: string | null) =>
+    request<PreviewDomainSettingsView>('PUT', '/api/settings/preview-domain', { domain }),
+  /** One-click DuckDNS / Cloudflare automatic wildcard DNS + Let's Encrypt ACME DNS-01 + preview HTTPS listener setup. */
+  setupPreviewDomainAuto: (req: PreviewAutoSetupRequest) =>
+    request<PreviewDomainSettingsView>('POST', '/api/settings/preview-domain/auto', req),
+  /** Renews the managed automatic wildcard certificate immediately. */
+  renewPreviewDomainAuto: () => request<PreviewDomainSettingsView>('POST', '/api/settings/preview-domain/auto/renew', {}),
+  /** Turns off automatic preview HTTPS and deletes saved tokens, keys, and domain override. */
+  disablePreviewDomainAuto: () => request<PreviewDomainSettingsView>('DELETE', '/api/settings/preview-domain/auto'),
+  /** Runs the 3-step automated verification (wildcard DNS, wildcard TLS cert, Host-preserving reachability). */
+  checkPreviewDomain: () => request<PreviewAutoCheckResult>('POST', '/api/settings/preview-domain/check', {}),
   /** This version, and the desktop app's updates (only the version otherwise). */
   update: () => request<UpdateStatus>('GET', '/api/update'),
   /**

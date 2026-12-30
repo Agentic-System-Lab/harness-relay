@@ -19,6 +19,7 @@ import {
   type ServerLimits,
   type TechDepth,
 } from '../shared/types';
+import { validatePreviewDomainSyntax } from '../shared/previewDomain';
 import { parseDirectComputer, type DirectComputer } from './computer/direct';
 
 /**
@@ -31,6 +32,8 @@ import { parseDirectComputer, type DirectComputer } from './computer/direct';
 export interface ServerConfig extends ServerLimits {
   turnTimeoutMs: number;
   previewDomain?: string;
+  /** Optional ACME v2 directory URL override (`RELAY_ACME_DIRECTORY_URL`, https or loopback stand-in; default Let's Encrypt production). */
+  acmeDirectoryUrl?: string;
   /** The folder the voice models are in (`<base>/<file>`); undefined = Hugging Face, pinned to one commit. */
   voiceModelBaseUrl?: string;
   /** The folder the voice engine's archives are in (`<base>/<asset>`); undefined = whisper.cpp's release on GitHub (or `whisper-<tag>` for macOS prebuilt builds). */
@@ -494,13 +497,10 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): { config: Serv
     problems.push(
       `RELAY_JOBS_PER_CHAT=${jobsPerChat} is more than the background jobs this server runs at once (RELAY_JOBS_RUNNING=${jobsRunning}): raise that too, or lower it.`,
     );
-  const previewDomain = env.RELAY_PREVIEW_DOMAIN?.trim().toLowerCase();
-  if (
-    previewDomain &&
-    (previewDomain.length > 240 ||
-      !/^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/.test(previewDomain) ||
-      previewDomain.endsWith('.localhost'))
-  )
+  const previewDomainRaw = env.RELAY_PREVIEW_DOMAIN?.trim().toLowerCase();
+  const previewDomainCheck = previewDomainRaw ? validatePreviewDomainSyntax(previewDomainRaw) : undefined;
+  const previewDomain = previewDomainCheck?.ok ? previewDomainCheck.domain : undefined;
+  if (previewDomainRaw && !previewDomainCheck?.ok)
     problems.push('RELAY_PREVIEW_DOMAIN must be a DNS domain for the dedicated HTTPS preview hosts.');
 
   const expectReplyReminderHours = whole('RELAY_EXPECT_REPLY_REMINDER_HOURS', DEFAULT_LIMITS.expectReplyReminderHours);
@@ -510,8 +510,10 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): { config: Serv
       `RELAY_EXPECT_REPLY_TIMEOUT_HOURS=${expectReplyTimeoutHours} must be greater than RELAY_EXPECT_REPLY_REMINDER_HOURS=${expectReplyReminderHours} when both are enabled.`,
     );
   }
+  const acmeDirectoryUrl = secure('RELAY_ACME_DIRECTORY_URL');
   const config: ServerConfig = {
     ...(previewDomain ? { previewDomain } : {}),
+    ...(acmeDirectoryUrl ? { acmeDirectoryUrl } : {}),
     maxAccounts: whole('RELAY_MAX_ACCOUNTS', DEFAULT_LIMITS.maxAccounts),
     maxTeamAgents,
     maxAutoTeamAgents,

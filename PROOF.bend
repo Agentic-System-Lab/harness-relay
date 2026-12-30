@@ -15334,3 +15334,136 @@ def Laws.cloud_login_neither_preserves_order(f, s):
 
 def Laws.non_cloud_login_always_empty(hb, hd, f, s):
   {==}
+
+# --- Remote app preview domain resolution, isolation & CSP guard -----------
+
+def Laws.preview_domain_saved_wins_over_env(env_valid):
+  {==}
+
+def Laws.preview_domain_invalid_saved_falls_back_to_env():
+  {==}
+
+def Laws.preview_domain_invalid_both_unset():
+  {==}
+
+def Laws.remote_preview_local_always_allowed(is_https, domain_valid, shares_site):
+  {==}
+
+def Laws.remote_preview_http_always_denied(domain_valid, shares_site):
+  {==}
+
+def Laws.remote_preview_missing_domain_denied(shares_site):
+  {==}
+
+def Laws.remote_preview_same_site_always_denied():
+  {==}
+
+def Laws.remote_preview_valid_https_distinct_allowed():
+  {==}
+
+def Laws.preview_domain_save_rejects_invalid_syntax(is_localhost, parent_is_local, shares_site):
+  {==}
+
+def Laws.preview_domain_save_rejects_localhost(syntax_valid, parent_is_local, shares_site):
+  match syntax_valid:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.preview_domain_save_rejects_same_site_remote(syntax_valid, is_localhost):
+  match syntax_valid is_localhost:
+    case True{} False{}:
+      {==}
+    case True{} True{}:
+      {==}
+    case False{} _:
+      {==}
+
+def Laws.preview_domain_save_allows_valid_distinct(parent_is_local):
+  match parent_is_local:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.csp_preview_domain_rejects_invalid_syntax(is_localhost):
+  {==}
+
+def Laws.csp_preview_domain_rejects_localhost(syntax_valid):
+  match syntax_valid:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.csp_preview_domain_allows_valid():
+  {==}
+
+# --- Built-in Tailscale-only preview HTTPS listener & CSP port suffix -----------
+
+def Laws.preview_tls_bind_rejects_non_tailscale_ip(port_ok):
+  {==}
+
+def Laws.preview_tls_bind_rejects_invalid_port(ip_ok):
+  match ip_ok:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.preview_tls_bind_allows_tailscale_unprivileged():
+  {==}
+
+def Laws.preview_tls_request_denies_localhost(remote_ok, probe_ok, host_ok):
+  match remote_ok:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.preview_tls_request_denies_api_and_non_preview(localhost, host_ok):
+  match localhost:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.preview_tls_request_denies_probe_host_mismatch(localhost, probe_ok):
+  match localhost:
+    case True{}:
+      {==}
+    case False{}:
+      match probe_ok:
+        case True{}:
+          {==}
+        case False{}:
+          {==}
+
+def Laws.preview_tls_request_allows_remote_preview_host(probe_ok, host_ok):
+  {==}
+
+def Laws.preview_tls_request_allows_matching_probe(remote_ok):
+  match remote_ok:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.csp_preview_port_suffix_never_on_invalid_domain(is_localhost, port_ok, is_443):
+  {==}
+
+def Laws.csp_preview_port_suffix_never_on_default_443(syntax_valid, is_localhost, port_ok):
+  match syntax_valid is_localhost port_ok:
+    case True{} False{} True{}:
+      {==}
+    case True{} False{} False{}:
+      {==}
+    case True{} True{} _:
+      {==}
+    case False{} _ _:
+      {==}
+
+def Laws.csp_preview_port_suffix_allows_valid_custom_port():
+  {==}
+

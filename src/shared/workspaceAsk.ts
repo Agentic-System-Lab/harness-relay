@@ -52,6 +52,7 @@ export const WORKSPACE_ASK_SETTINGS_SECTIONS = [
   'limits',
   'handoffs',
   'sessions',
+  'remote-preview',
   'publish',
   'shares',
   'browsers',

@@ -3,7 +3,15 @@ import { lstatSync, readFileSync, realpathSync } from 'node:fs';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { parse as parseModule } from 'es-module-lexer/minimal/js';
 import type { AppPreviewRequest, Conversation } from '../shared/types';
-import { FOLDER_PREVIEW_ENTRIES, PREVIEW_NO_RECIPE, PREVIEW_RECIPES, inDependencies, isAppEntry } from '../shared/types';
+import {
+  FOLDER_PREVIEW_ENTRIES,
+  PREVIEW_NO_RECIPE,
+  PREVIEW_RECIPES,
+  PREVIEW_REMOTE_DOMAIN,
+  inDependencies,
+  isAppEntry,
+} from '../shared/types';
+import { isLocalPreviewHost, remotePreviewFailureReason } from '../shared/previewDomain';
 import { HttpError } from './errors';
 import { fileRoots, readPreview, resolveInRoot } from './files';
 import { mediaRoots, replyWorktrees } from './media';
@@ -537,55 +545,19 @@ export function previewParent(host: string, origin: string | undefined): URL {
   return parent;
 }
 
-const MULTI_LABEL_PUBLIC_SUFFIXES = new Set([
-  'ts.net',
-  'co.uk',
-  'org.uk',
-  'ac.uk',
-  'gov.uk',
-  'com.au',
-  'net.au',
-  'org.au',
-  'co.jp',
-  'ne.jp',
-  'or.jp',
-  'co.nz',
-  'com.tw',
-  'org.tw',
-  'edu.tw',
-  'com.br',
-  'com.cn',
-  'com.hk',
-  'com.sg',
-  'co.in',
-  'co.kr',
-  'github.io',
-  'pages.dev',
-  'workers.dev',
-]);
-
-/** Best-effort registrable domain (eTLD+1) used to keep preview hosts on a distinct site from the parent UI. */
-function registrableDomain(hostname: string): string {
-  const labels = hostname.toLowerCase().replace(/\.$/, '').split('.').filter(Boolean);
-  if (labels.length <= 2) return labels.join('.');
-  const lastTwo = labels.slice(-2).join('.');
-  if (MULTI_LABEL_PUBLIC_SUFFIXES.has(lastTwo)) return labels.slice(-3).join('.');
-  return lastTwo;
-}
-
-export function previewAddress(parent: URL, port: number, domain?: string): URL {
-  const local = ['localhost', '[::1]', '127.0.0.1'].includes(parent.hostname);
-  const cleanDomain = domain?.toLowerCase().replace(/\.$/, '');
-  if (
-    !local &&
-    (!cleanDomain ||
-      parent.protocol !== 'https:' ||
-      cleanDomain === parent.hostname ||
-      cleanDomain.endsWith('.' + parent.hostname) ||
-      parent.hostname.endsWith('.' + cleanDomain) ||
-      registrableDomain(cleanDomain) === registrableDomain(parent.hostname))
-  )
-    throw new HttpError(400, t().previewRemote);
+export function previewAddress(parent: URL, port: number, domain?: string, httpsPort?: number): URL {
+  const local = isLocalPreviewHost(parent.hostname);
+  const cleanDomain = domain?.trim().toLowerCase().replace(/\.$/, '');
+  const problem = remotePreviewFailureReason(parent, cleanDomain);
+  if (problem) {
+    const message =
+      problem === 'not-https' ? t().previewRemoteHttps : problem === 'same-site' ? t().previewRemoteSameSite : t().previewRemote;
+    throw new HttpError(400, message, PREVIEW_REMOTE_DOMAIN);
+  }
   const label = 'p-' + randomBytes(24).toString('hex');
-  return new URL(local ? 'http://' + label + '.localhost:' + port : 'https://' + label + '.' + cleanDomain);
+  const remotePort =
+    httpsPort !== undefined && httpsPort !== 443 && Number.isInteger(httpsPort) && httpsPort >= 1024 && httpsPort <= 65535
+      ? `:${httpsPort}`
+      : '';
+  return new URL(local ? 'http://' + label + '.localhost:' + port : 'https://' + label + '.' + cleanDomain + remotePort);
 }

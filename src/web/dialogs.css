@@ -1189,6 +1189,46 @@
   margin: 6px 18px 12px;
 }
 
+/* Remote browser without a dedicated HTTPS preview domain: plain explanation, direct Advanced settings link, and docs link. */
+.app-preview-remote {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 10px;
+  margin: 6px 18px 12px;
+  padding: 14px 16px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface);
+}
+
+.app-preview-remote > p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.app-preview-remote-title {
+  font-weight: 600;
+  color: var(--text);
+}
+
+.app-preview-remote-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+}
+
+.app-preview-remote-link {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  text-decoration: none;
+  max-width: 100%;
+}
+
 .app-preview-edit {
   flex: 1;
   min-height: 0;
@@ -1259,6 +1299,8 @@
   }
 
   .app-preview-docker button,
+  .app-preview-remote-actions a,
+  .app-preview-remote-actions button,
   .app-preview-edit-bar button,
   .app-preview-file-select {
     min-height: 44px;

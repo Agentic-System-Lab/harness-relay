@@ -16182,4 +16182,173 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
       db.close();
     }
   });
+
+  it('cross-checks Bend remote preview domain resolution, isolation gate, save validation, and CSP guard against real TS code', async () => {
+    const sec = await load('security');
+    const { remotePreviewFailureReason, resolvePreviewDomain, validatePreviewDomain } = await import('../src/shared/previewDomain');
+    const { previewAddress } = await import('../src/server/previewTarget');
+    const { previewFramePolicy } = await import('../src/server/ports');
+    const { PREVIEW_REMOTE_DOMAIN } = await import('../src/shared/types');
+
+    const bools = [false, true] as const;
+
+    // 1. Exhaustive 2^2 cross-check of preview_domain_resolve against resolvePreviewDomain() and real SettingsStore.
+    const sourceTag = { saved: 'SavedDomain', env: 'EnvDomain', unset: 'UnsetDomain' } as const;
+    for (const savedValid of bools) {
+      for (const envValid of bools) {
+        const saved = savedValid ? 'saved.preview.net' : 'https://bad';
+        const env = envValid ? 'env.preview.net' : '*.bad.net';
+        const tsRes = resolvePreviewDomain(saved, env);
+        const bendTag = (sec.preview_domain_resolve!(savedValid, envValid) as { $: string }).$;
+        expect(sourceTag[tsRes.source], `resolve:${savedValid}/${envValid}`).toBe(bendTag);
+
+        const db = openDatabase(':memory:');
+        try {
+          const settings = new SettingsStore(db);
+          db.prepare("INSERT OR REPLACE INTO app_settings (key, value) VALUES ('preview_domain', ?)").run(saved);
+          const view = settings.previewDomainView(env);
+          expect(sourceTag[view.source], `store:${savedValid}/${envValid}`).toBe(bendTag);
+        } finally {
+          db.close();
+        }
+      }
+    }
+
+    // 2. Exhaustive 2^4 cross-check of remote_preview_gate against remotePreviewFailureReason() and previewAddress().
+    for (const isLocal of bools) {
+      for (const isHttps of bools) {
+        for (const domainValid of bools) {
+          for (const sharesSite of bools) {
+            const parent = new URL(`${isHttps ? 'https' : 'http'}://${isLocal ? 'localhost:8787' : 'relay.my-tailnet.ts.net'}`);
+            const domain = !domainValid ? undefined : sharesSite ? 'preview.my-tailnet.ts.net' : 'preview.other-site.net';
+            const reason = remotePreviewFailureReason(parent, domain);
+            const tsTag =
+              reason === undefined
+                ? isLocal
+                  ? 'PreviewAllowLocal'
+                  : 'PreviewAllowRemote'
+                : reason === 'not-https'
+                  ? 'PreviewDenyNotHttps'
+                  : reason === 'same-site'
+                    ? 'PreviewDenySameSite'
+                    : 'PreviewDenyMissingDomain';
+            const bendTag = (sec.remote_preview_gate!(isLocal, isHttps, domainValid, sharesSite) as { $: string }).$;
+            expect(tsTag, `gate:${isLocal}/${isHttps}/${domainValid}/${sharesSite}`).toBe(bendTag);
+
+            if (bendTag === 'PreviewAllowLocal' || bendTag === 'PreviewAllowRemote') {
+              const out = previewAddress(parent, 8787, domain);
+              expect(out.protocol).toBe(isLocal ? 'http:' : 'https:');
+            } else {
+              expect(() => previewAddress(parent, 8787, domain)).toThrowError(
+                expect.objectContaining({ status: 400, code: PREVIEW_REMOTE_DOMAIN }),
+              );
+            }
+          }
+        }
+      }
+    }
+    for (const malformed of ['https://bad.example.net', '*.example.net', 'sub.localhost']) {
+      expect(remotePreviewFailureReason(new URL('https://relay.my-tailnet.ts.net'), malformed)).toBe('missing');
+    }
+
+    // 3. Exhaustive 2^4 cross-check of preview_domain_save_allowed against validatePreviewDomain() and SettingsStore.setPreviewDomain().
+    for (const syntaxValid of bools) {
+      for (const isLocalhost of bools) {
+        for (const parentIsLocal of bools) {
+          for (const sharesSite of bools) {
+            const raw = isLocalhost
+              ? 'sub.localhost'
+              : !syntaxValid
+                ? 'https://preview.other.net'
+                : sharesSite
+                  ? 'preview.my-tailnet.ts.net'
+                  : 'preview.other-site.net';
+            const parentHost = parentIsLocal ? 'localhost:8787' : 'relay.my-tailnet.ts.net';
+            const tsOk = validatePreviewDomain(raw, parentHost).ok;
+            const bendOk = Boolean(sec.preview_domain_save_allowed!(syntaxValid, isLocalhost, parentIsLocal, sharesSite));
+            expect(tsOk, `save:${syntaxValid}/${isLocalhost}/${parentIsLocal}/${sharesSite}`).toBe(bendOk);
+
+            const db = openDatabase(':memory:');
+            try {
+              const settings = new SettingsStore(db);
+              const res = settings.setPreviewDomain(raw, { parentHost, envDomain: undefined });
+              expect(!('error' in res), `store-save:${syntaxValid}/${isLocalhost}/${parentIsLocal}/${sharesSite}`).toBe(bendOk);
+            } finally {
+              db.close();
+            }
+          }
+        }
+      }
+    }
+
+    // 4. Exhaustive 2^2 cross-check of csp_includes_preview_domain against previewFramePolicy().
+    for (const syntaxValid of bools) {
+      for (const isLocalhost of bools) {
+        const domain = isLocalhost ? 'sub.localhost' : syntaxValid ? 'preview.other-site.net' : 'preview.net; script-src *';
+        const policy = previewFramePolicy(8787, domain);
+        const tsIncluded = policy.includes(' https://*.');
+        const bendIncluded = Boolean(sec.csp_includes_preview_domain!(syntaxValid, isLocalhost));
+        expect(tsIncluded, `csp:${syntaxValid}/${isLocalhost}`).toBe(bendIncluded);
+      }
+    }
+
+    // 5. Exhaustive 2^2 cross-check of preview_tls_bind_allowed against previewTlsBindAllowed().
+    const { previewTlsBindAllowed } = await import('../src/shared/previewDomain');
+    const { isLocalhostPreviewHost, isManagedRemotePreviewHost, previewProbePathMatch, previewTlsRequestAllowed, probeHostMatches } =
+      await import('../src/server/previewTls');
+    for (const isTailscale of bools) {
+      for (const portOk of bools) {
+        const ip = isTailscale ? '100.88.12.34' : '0.0.0.0';
+        const port = portOk ? 8444 : 443;
+        expect(previewTlsBindAllowed(ip, port), `bind:${isTailscale}/${portOk}`).toBe(
+          Boolean(sec.preview_tls_bind_allowed!(isTailscale, portOk)),
+        );
+      }
+    }
+
+    // 6. Exhaustive 2^4 cross-check of preview_tls_request_allowed against previewTlsRequestAllowed()
+    //    plus concrete host/probe helper invariants (rejects *.localhost, @, wrong port, UTF-8 RangeError).
+    for (const isRemotePreviewHost of bools) {
+      for (const isLocalhostHost of bools) {
+        for (const isValidProbe of bools) {
+          for (const probeHostOk of bools) {
+            expect(
+              previewTlsRequestAllowed(isRemotePreviewHost, isLocalhostHost, isValidProbe, probeHostOk),
+              `req:${isRemotePreviewHost}/${isLocalhostHost}/${isValidProbe}/${probeHostOk}`,
+            ).toBe(Boolean(sec.preview_tls_request_allowed!(isRemotePreviewHost, isLocalhostHost, isValidProbe, probeHostOk)));
+          }
+        }
+      }
+    }
+    expect(isLocalhostPreviewHost('p-abc123.localhost:8787')).toBe(true);
+    expect(isManagedRemotePreviewHost('p-abc123.localhost:8444', 'my-relay.duckdns.org', 8444)).toBe(false);
+    expect(isManagedRemotePreviewHost('user@p-abc123.my-relay.duckdns.org:8444', 'my-relay.duckdns.org', 8444)).toBe(false);
+    expect(isManagedRemotePreviewHost('p-abc123.my-relay.duckdns.org:9999', 'my-relay.duckdns.org', 8444)).toBe(false);
+    expect(isManagedRemotePreviewHost('p-abc123.my-relay.duckdns.org:8444', 'my-relay.duckdns.org', 8444)).toBe(true);
+    expect(probeHostMatches('p-check-1.example.net:443', 'p-check-1.example.net', 443)).toBe(true);
+    expect(probeHostMatches('evil.invalid:8444', 'p-check-1.example.net:8444', 8444)).toBe(false);
+    expect(
+      previewProbePathMatch(`/.well-known/relay-preview-check/${'é'.repeat(32)}`, {
+        nonce: 'a'.repeat(32),
+        expiresAt: Date.now() + 10_000,
+      }),
+    ).toBe(false);
+
+    // 7. Exhaustive 2^4 cross-check of csp_preview_port_suffix against previewFramePolicy().
+    for (const syntaxValid of bools) {
+      for (const isLocalhost of bools) {
+        for (const portOk of bools) {
+          for (const isDefault443 of bools) {
+            const domain = isLocalhost ? 'sub.localhost' : syntaxValid ? 'my-relay.duckdns.org' : 'bad; script-src *';
+            const httpsPort = isDefault443 ? 443 : portOk ? 8444 : 80;
+            const policy = previewFramePolicy(8787, domain, httpsPort);
+            const hasPortSuffix = / https:\/\/\*\.[^ ]+:\d+/.test(policy);
+            expect(hasPortSuffix, `csp-port:${syntaxValid}/${isLocalhost}/${portOk}/${isDefault443}`).toBe(
+              Boolean(sec.csp_preview_port_suffix!(syntaxValid, isLocalhost, portOk, isDefault443)),
+            );
+          }
+        }
+      }
+    }
+  });
 });

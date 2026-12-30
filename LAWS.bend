@@ -11818,3 +11818,120 @@ law non_cloud_login_always_empty:
   for s: Feat.LoginFlow
   {Feat.login_method_order(False{}, hb, hd, f, s) == Feat.LoginOrderPair{Feat.LoginNone{}, Feat.LoginNone{}} : Feat.LoginOrder}
 
+# --- Remote app preview domain resolution, isolation & CSP guard (src/shared/previewDomain.ts) ---
+
+law preview_domain_saved_wins_over_env:
+  for env_valid: Bool
+  {Sec.preview_domain_resolve(True{}, env_valid) == Sec.SavedDomain{} : Sec.PreviewDomainSource}
+
+law preview_domain_invalid_saved_falls_back_to_env:
+  {Sec.preview_domain_resolve(False{}, True{}) == Sec.EnvDomain{} : Sec.PreviewDomainSource}
+
+law preview_domain_invalid_both_unset:
+  {Sec.preview_domain_resolve(False{}, False{}) == Sec.UnsetDomain{} : Sec.PreviewDomainSource}
+
+law remote_preview_local_always_allowed:
+  for is_https: Bool
+  for domain_valid: Bool
+  for shares_site: Bool
+  {Sec.remote_preview_gate(True{}, is_https, domain_valid, shares_site) == Sec.PreviewAllowLocal{} : Sec.RemotePreviewDecision}
+
+law remote_preview_http_always_denied:
+  for domain_valid: Bool
+  for shares_site: Bool
+  {Sec.remote_preview_gate(False{}, False{}, domain_valid, shares_site) == Sec.PreviewDenyNotHttps{} : Sec.RemotePreviewDecision}
+
+law remote_preview_missing_domain_denied:
+  for shares_site: Bool
+  {Sec.remote_preview_gate(False{}, True{}, False{}, shares_site) == Sec.PreviewDenyMissingDomain{} : Sec.RemotePreviewDecision}
+
+law remote_preview_same_site_always_denied:
+  {Sec.remote_preview_gate(False{}, True{}, True{}, True{}) == Sec.PreviewDenySameSite{} : Sec.RemotePreviewDecision}
+
+law remote_preview_valid_https_distinct_allowed:
+  {Sec.remote_preview_gate(False{}, True{}, True{}, False{}) == Sec.PreviewAllowRemote{} : Sec.RemotePreviewDecision}
+
+law preview_domain_save_rejects_invalid_syntax:
+  for is_localhost: Bool
+  for parent_is_local: Bool
+  for shares_site: Bool
+  {Sec.preview_domain_save_allowed(False{}, is_localhost, parent_is_local, shares_site) == False{} : Bool}
+
+law preview_domain_save_rejects_localhost:
+  for syntax_valid: Bool
+  for parent_is_local: Bool
+  for shares_site: Bool
+  {Sec.preview_domain_save_allowed(syntax_valid, True{}, parent_is_local, shares_site) == False{} : Bool}
+
+law preview_domain_save_rejects_same_site_remote:
+  for syntax_valid: Bool
+  for is_localhost: Bool
+  {Sec.preview_domain_save_allowed(syntax_valid, is_localhost, False{}, True{}) == False{} : Bool}
+
+law preview_domain_save_allows_valid_distinct:
+  for parent_is_local: Bool
+  {Sec.preview_domain_save_allowed(True{}, False{}, parent_is_local, False{}) == True{} : Bool}
+
+law csp_preview_domain_rejects_invalid_syntax:
+  for is_localhost: Bool
+  {Sec.csp_includes_preview_domain(False{}, is_localhost) == False{} : Bool}
+
+law csp_preview_domain_rejects_localhost:
+  for syntax_valid: Bool
+  {Sec.csp_includes_preview_domain(syntax_valid, True{}) == False{} : Bool}
+
+law csp_preview_domain_allows_valid:
+  {Sec.csp_includes_preview_domain(True{}, False{}) == True{} : Bool}
+
+# --- Built-in Tailscale-only preview HTTPS listener & CSP port suffix (src/server/previewTls.ts) ---
+
+law preview_tls_bind_rejects_non_tailscale_ip:
+  for port_ok: Bool
+  {Sec.preview_tls_bind_allowed(False{}, port_ok) == False{} : Bool}
+
+law preview_tls_bind_rejects_invalid_port:
+  for ip_ok: Bool
+  {Sec.preview_tls_bind_allowed(ip_ok, False{}) == False{} : Bool}
+
+law preview_tls_bind_allows_tailscale_unprivileged:
+  {Sec.preview_tls_bind_allowed(True{}, True{}) == True{} : Bool}
+
+law preview_tls_request_denies_localhost:
+  for remote_ok: Bool
+  for probe_ok: Bool
+  for host_ok: Bool
+  {Sec.preview_tls_request_allowed(remote_ok, True{}, probe_ok, host_ok) == False{} : Bool}
+
+law preview_tls_request_denies_api_and_non_preview:
+  for localhost: Bool
+  for host_ok: Bool
+  {Sec.preview_tls_request_allowed(False{}, localhost, False{}, host_ok) == False{} : Bool}
+
+law preview_tls_request_denies_probe_host_mismatch:
+  for localhost: Bool
+  for probe_ok: Bool
+  {Sec.preview_tls_request_allowed(False{}, localhost, probe_ok, False{}) == False{} : Bool}
+
+law preview_tls_request_allows_remote_preview_host:
+  for probe_ok: Bool
+  for host_ok: Bool
+  {Sec.preview_tls_request_allowed(True{}, False{}, probe_ok, host_ok) == True{} : Bool}
+
+law preview_tls_request_allows_matching_probe:
+  for remote_ok: Bool
+  {Sec.preview_tls_request_allowed(remote_ok, False{}, True{}, True{}) == True{} : Bool}
+
+law csp_preview_port_suffix_never_on_invalid_domain:
+  for is_localhost: Bool
+  for port_ok: Bool
+  for is_443: Bool
+  {Sec.csp_preview_port_suffix(False{}, is_localhost, port_ok, is_443) == False{} : Bool}
+
+law csp_preview_port_suffix_never_on_default_443:
+  for syntax_valid: Bool
+  for is_localhost: Bool
+  for port_ok: Bool
+  {Sec.csp_preview_port_suffix(syntax_valid, is_localhost, port_ok, True{}) == False{} : Bool}
+
+law csp_preview_port_suffix_allows_valid_custom_port:
+  {Sec.csp_preview_port_suffix(True{}, False{}, True{}, False{}) == True{} : Bool}

@@ -14,6 +14,7 @@ export const SITE_DOCS = {
   tokenCostOptimization: { page: 'tools', anchor: 'token-cost-optimization' },
   projectGoal: { page: 'projects', anchor: 'goal-examples' },
   leadModelRouting: { page: 'agents', anchor: 'lead-model-routing' },
+  remotePreview: { page: 'phone', anchor: 'app-previews' },
 } as const;
 
 /** A docs section's address on the website, in `lang` (the Chinese pages are under `zh-TW/`). */

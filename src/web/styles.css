@@ -14474,6 +14474,295 @@ a.share-row-title:focus-visible .inline-link-icon {
   }
 }
 
+/* Settings → Advanced → Remote app previews */
+.remote-preview-card .remote-preview-why,
+.remote-preview-card .remote-preview-env-note,
+.remote-preview-card .remote-preview-hint {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.remote-preview-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.remote-preview-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.remote-preview-field > label {
+  font-weight: 500;
+}
+
+.remote-preview-input-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.remote-preview-input-row > input {
+  flex: 1 1 200px;
+  min-width: 0;
+}
+
+.remote-preview-note {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+}
+
+.remote-preview-note > p {
+  margin: 0;
+  flex: 1 1 12rem;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.remote-preview-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.remote-preview-docs-link {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  text-decoration: none;
+  max-width: 100%;
+}
+
+.remote-preview-steps {
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface);
+  overflow: hidden;
+}
+
+.remote-preview-steps > summary {
+  padding: 10px 14px;
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.remote-preview-steps-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 0 14px 12px;
+}
+
+.remote-preview-steps-body > p {
+  margin: 0;
+}
+
+.remote-preview-steps-body > ol {
+  margin: 0;
+  padding-inline-start: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  overflow-wrap: anywhere;
+}
+
+.remote-preview-modes,
+.remote-preview-providers {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.remote-preview-mode-tab.is-active,
+.remote-preview-provider-btn.is-active {
+  background: var(--surface-2, var(--surface));
+  border-color: var(--accent, var(--text));
+  color: var(--text);
+  font-weight: 600;
+}
+
+.remote-preview-auto {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+
+.remote-preview-ts-banner {
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  overflow-wrap: anywhere;
+}
+
+.remote-preview-ts-banner.is-ok {
+  border-color: color-mix(in srgb, var(--ok, #16a34a) 40%, var(--border));
+}
+
+.remote-preview-ts-banner.is-warn {
+  border-color: color-mix(in srgb, var(--warn, #d97706) 45%, var(--border));
+}
+
+.remote-preview-active-box {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  min-width: 0;
+}
+
+.remote-preview-active-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.remote-preview-active-url {
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+
+.remote-preview-listener-pill {
+  font-size: 12px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+}
+
+.remote-preview-listener-pill.is-on {
+  color: var(--ok, #16a34a);
+  border-color: color-mix(in srgb, var(--ok, #16a34a) 45%, var(--border));
+}
+
+.remote-preview-listener-pill.is-off {
+  color: var(--warn, #d97706);
+  border-color: color-mix(in srgb, var(--warn, #d97706) 45%, var(--border));
+}
+
+.remote-preview-inline-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.remote-preview-port-input {
+  max-width: 140px;
+}
+
+.remote-preview-check {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+}
+
+.remote-preview-check.is-ok {
+  border-color: color-mix(in srgb, var(--ok, #16a34a) 45%, var(--border));
+}
+
+.remote-preview-check.is-fail {
+  border-color: color-mix(in srgb, var(--danger, #dc2626) 45%, var(--border));
+}
+
+.remote-preview-check-title {
+  margin: 0;
+  font-weight: 600;
+}
+
+.remote-preview-check-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.remote-preview-check-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  min-width: 0;
+}
+
+.remote-preview-check-mark {
+  flex: none;
+  font-weight: 700;
+  line-height: 1.4;
+}
+
+.remote-preview-check-item.is-ok .remote-preview-check-mark {
+  color: var(--ok, #16a34a);
+}
+
+.remote-preview-check-item.is-fail .remote-preview-check-mark {
+  color: var(--danger, #dc2626);
+}
+
+.remote-preview-check-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.remote-preview-registrars {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding-top: 6px;
+  border-top: 1px solid var(--border);
+}
+
+.remote-preview-registrars-title {
+  margin: 0;
+  font-weight: 500;
+}
+
+.remote-preview-registrars > ul {
+  margin: 0;
+  padding-inline-start: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  overflow-wrap: anywhere;
+}
+
+@media (pointer: coarse) {
+  .remote-preview-input-row > input,
+  .remote-preview-input-row > button,
+  .remote-preview-field > input,
+  .remote-preview-modes > button,
+  .remote-preview-providers > button,
+  .remote-preview-note > button,
+  .remote-preview-actions > button,
+  .remote-preview-actions > a,
+  .remote-preview-steps > summary {
+    min-height: 44px;
+  }
+}
+
 /* The notification inbox (the bell beside the sidebar's collapse button): the team's notifications,
    the newest first, each a link to its chat. */
 .modal.inbox-dialog {

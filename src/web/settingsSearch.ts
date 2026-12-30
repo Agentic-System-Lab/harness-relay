@@ -693,6 +693,7 @@ export function settingsEntries(t: Messages, customAcp: readonly CustomAcpHarnes
       shared: [],
     },
   );
+  card('remote-preview', t.remotePreview.title, t.remotePreview.hint, 'remotePreview');
   entries.push({
     id: 'publish',
     section: 'publish',
