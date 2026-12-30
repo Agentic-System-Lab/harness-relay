@@ -301,6 +301,7 @@ const browser = new BrowserService({
     ...relayPorts(),
     ...(gateway.httpPort() ? [gateway.httpPort()!] : []),
     ...(costProxy?.listeningPort() ? [costProxy.listeningPort()!] : []),
+    ...(channelTunnel.activeIngressPort() ? [channelTunnel.activeIngressPort()!] : []),
     ...(getWslHostBridge()?.activeForwarderPorts() ?? []),
   ],
   own: () => localAddresses(),
@@ -454,6 +455,7 @@ settings.tools.localChromeRelayPorts = () => [
   ...relayPorts(),
   ...(gateway.httpPort() ? [gateway.httpPort()!] : []),
   ...(costProxy?.listeningPort() ? [costProxy.listeningPort()!] : []),
+  ...(channelTunnel.activeIngressPort() ? [channelTunnel.activeIngressPort()!] : []),
   ...(getWslHostBridge()?.activeForwarderPorts() ?? []),
 ];
 // Available while it listens (over HTTP no Node.js is needed); without a Node.js, the CLIs that start its
@@ -925,9 +927,9 @@ async function shutdown(code = 0): Promise<void> {
   tts.shutdown();
   decisionManager.stop();
   ollama.stop();
-  void channelTunnel.stop();
   // Installs under way stop; each cleans up after itself (on Windows, the user's PATH put back).
   const installsStopped = Promise.all([
+    channelTunnel.stop(),
     previews.close(),
     previewTls.stop(),
     publisher.close(),

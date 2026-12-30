@@ -20752,8 +20752,12 @@ mark.side-follow-up-mark:focus-visible {
   .inbox-outbox-item button {
     min-height: 44px;
   }
+  .inbox-outbox-row {
+    min-height: 44px;
+  }
   .inbox-outbox-row input[type='checkbox'] {
     min-width: 24px;
     min-height: 24px;
+    padding: 10px;
   }
 }

@@ -444,6 +444,11 @@ export class WorkspaceOpsService {
     return ok ? this.toChannel(row) : undefined;
   }
 
+  hasChannel(id: string): boolean {
+    const row = this.db.prepare('SELECT 1 FROM inbound_channels WHERE id = ?').get(id);
+    return Boolean(row);
+  }
+
   /** Records a received channel event and increments counters atomically. */
   noteChannelEvent(id: string, eventType: string, conversationId?: string): void {
     const ts = this.now();

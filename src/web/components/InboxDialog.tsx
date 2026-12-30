@@ -58,6 +58,7 @@ export function InboxDialog({ summary, onClose, onChanged, onOpened }: Props) {
   const [items, setItems] = useState<InboxItem[]>();
   const [attention, setAttention] = useState<AttentionDigest>();
   const [outbox, setOutbox] = useState<GlobalOutboxItem[]>();
+  const [outboxPendingCount, setOutboxPendingCount] = useState<number>();
   const [selectedOutbox, setSelectedOutbox] = useState<Set<string>>(() => new Set());
   const [suggestions, setSuggestions] = useState<{ list: Suggestion[]; chats: Record<string, string> }>();
   const [error, setError] = useState<string>();
@@ -88,12 +89,17 @@ export function InboxDialog({ summary, onClose, onChanged, onOpened }: Props) {
       .then((res) => {
         if (!live) return;
         setOutbox(res.items);
+        setOutboxPendingCount(res.pendingCount);
         setSelectedOutbox((prev) => {
           const valid = new Set(res.items.map((x) => x.id));
           return new Set([...prev].filter((id) => valid.has(id)));
         });
       })
-      .catch(() => live && setOutbox([]));
+      .catch(() => {
+        if (!live) return;
+        setOutbox([]);
+        setOutboxPendingCount(0);
+      });
     loadSuggestions(() => live);
     return () => {
       live = false;
@@ -262,6 +268,7 @@ export function InboxDialog({ summary, onClose, onChanged, onOpened }: Props) {
     try {
       const res = await api.globalOutbox({ status: 'pending' });
       setOutbox(res.items);
+      setOutboxPendingCount(res.pendingCount);
       const valid = new Set(res.items.map((x) => x.id));
       setSelectedOutbox((prev) => new Set([...prev].filter((id) => valid.has(id))));
     } catch {
@@ -314,9 +321,13 @@ export function InboxDialog({ summary, onClose, onChanged, onOpened }: Props) {
   };
 
   const nonOutboxAttention = attention ? attention.items.filter((ai) => ai.kind !== 'outbox') : [];
+  const nonOutboxAttentionTotal = attention
+    ? Object.entries(attention.counts).reduce((sum, [kind, n]) => (kind === 'outbox' ? sum : sum + (n ?? 0)), 0)
+    : 0;
+  const effectiveOutboxCount = outboxPendingCount ?? outbox?.length ?? 0;
   const attentionTotal =
     attention !== undefined && outbox !== undefined
-      ? nonOutboxAttention.length + attention.truncated + outbox.length
+      ? Math.max(nonOutboxAttention.length, nonOutboxAttentionTotal) + effectiveOutboxCount
       : (summary.attentionCount ?? 0);
   const notificationsUnread = items ? unread : summary.unread;
   const suggestionsTotal = suggestions ? suggestions.list.length : (summary.suggestionsCount ?? 0);

@@ -146,6 +146,7 @@ export function userMessages(messages: ChatMessage[]): string[] {
         !m.suggested &&
         m.eventSource !== 'job' &&
         m.eventSource !== 'webhook' &&
+        !(m.event !== undefined && !m.scheduled && !m.eventSource) &&
         !m.autoFix &&
         !m.taskWake &&
         !m.cardAnswer &&

@@ -78,12 +78,17 @@ export function registerWorkspaceOpsRoutes(
 ): void {
   const { ops, orchestrator, store, settings, hub, tunnel } = deps;
 
-  /** Per-instance rate-limit map (pruned on use and channel delete; never leaks across instances). */
+  /** Per-instance rate-limit map (bounded + pruned on use and channel delete; never leaks across instances). */
   const channelLastCall = new Map<string, number>();
-  /** Per-channel failed authentication timestamps for brute-force backoff. */
+  /** Per-channel failed authentication timestamps for brute-force backoff (unknown channel IDs share one bucket). */
   const authFailures = new Map<string, number[]>();
+  const MAX_TRACKED_KEYS = 512;
+  const UNKNOWN_AUTH_BUCKET = '__unknown__';
+  let lastPrunedAt = 0;
 
   const pruneMaps = (now: number) => {
+    if (now - lastPrunedAt < 5_000 && authFailures.size <= 64 && channelLastCall.size <= 64) return;
+    lastPrunedAt = now;
     for (const [id, at] of channelLastCall) {
       if (now - at > CHANNEL_RATE_WINDOW_MS * 60) channelLastCall.delete(id);
     }
@@ -92,19 +97,33 @@ export function registerWorkspaceOpsRoutes(
       if (recent.length) authFailures.set(id, recent);
       else authFailures.delete(id);
     }
+    while (channelLastCall.size > MAX_TRACKED_KEYS) {
+      const first = channelLastCall.keys().next().value;
+      if (first === undefined) break;
+      channelLastCall.delete(first);
+    }
+    while (authFailures.size > MAX_TRACKED_KEYS) {
+      const first = authFailures.keys().next().value;
+      if (first === undefined) break;
+      authFailures.delete(first);
+    }
   };
 
-  const isAuthBackedOff = (id: string, now: number): boolean => {
-    const list = authFailures.get(id)?.filter((t) => now - t < AUTH_FAILURE_WINDOW_MS) ?? [];
-    if (list.length) authFailures.set(id, list);
-    else authFailures.delete(id);
+  const isAuthBackedOff = (key: string, now: number): boolean => {
+    const list = authFailures.get(key)?.filter((t) => now - t < AUTH_FAILURE_WINDOW_MS) ?? [];
+    if (list.length) authFailures.set(key, list);
+    else authFailures.delete(key);
     return list.length >= AUTH_FAILURE_MAX;
   };
 
-  const noteAuthFailure = (id: string, now: number): void => {
-    const list = authFailures.get(id)?.filter((t) => now - t < AUTH_FAILURE_WINDOW_MS) ?? [];
+  const noteAuthFailure = (key: string, now: number): void => {
+    const list = authFailures.get(key)?.filter((t) => now - t < AUTH_FAILURE_WINDOW_MS) ?? [];
     list.push(now);
-    authFailures.set(id, list);
+    authFailures.set(key, list);
+    if (authFailures.size > MAX_TRACKED_KEYS) {
+      const first = authFailures.keys().next().value;
+      if (first !== undefined && first !== key) authFailures.delete(first);
+    }
   };
 
   /**
@@ -192,12 +211,14 @@ export function registerWorkspaceOpsRoutes(
   const ingestRawEvent = (channelId: string, rawBody: Buffer, headers: ChannelAuthHeaders): IngressDispatchResult => {
     const now = Date.now();
     pruneMaps(now);
-    if (isAuthBackedOff(channelId, now)) {
+    const known = ops.hasChannel(channelId);
+    const authBucket = known ? channelId : UNKNOWN_AUTH_BUCKET;
+    if (isAuthBackedOff(authBucket, now)) {
       return { status: 429, body: { error: 'Too many failed authentication attempts for this channel' } };
     }
-    const channel = ops.verifyChannelRequest(channelId, rawBody, headers);
+    const channel = known ? ops.verifyChannelRequest(channelId, rawBody, headers) : undefined;
     if (!channel) {
-      noteAuthFailure(channelId, now);
+      noteAuthFailure(authBucket, now);
       return { status: 401, body: { error: 'Unauthorized channel credentials' } };
     }
 

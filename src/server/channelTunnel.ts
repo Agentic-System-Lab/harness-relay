@@ -50,7 +50,7 @@ function safeEqualHex(a: string, b: string): boolean {
  * - LINE (`X-Line-Signature`: `<base64>`)
  */
 export function verifyChannelHmac(
-  _kind: InboundChannelKind,
+  kind: InboundChannelKind,
   secret: string,
   rawBody: Buffer,
   headers: Pick<ChannelAuthHeaders, 'stripeSignature' | 'githubSignature' | 'lineSignature'>,
@@ -58,7 +58,11 @@ export function verifyChannelHmac(
 ): boolean {
   if (!secret) return false;
 
-  if (headers.stripeSignature) {
+  const allowStripe = kind !== 'github' && kind !== 'line';
+  const allowGithub = kind !== 'payment' && kind !== 'line';
+  const allowLine = kind !== 'payment' && kind !== 'github';
+
+  if (allowStripe && headers.stripeSignature) {
     const parts = headers.stripeSignature.split(',').map((s) => s.trim());
     let ts: number | undefined;
     const v1s: string[] = [];
@@ -73,7 +77,7 @@ export function verifyChannelHmac(
     }
   }
 
-  if (headers.githubSignature) {
+  if (allowGithub && headers.githubSignature) {
     const m = /^sha256=([0-9a-f]{64})$/i.exec(headers.githubSignature.trim());
     if (m) {
       const expected = createHmac('sha256', secret).update(rawBody).digest('hex');
@@ -81,7 +85,7 @@ export function verifyChannelHmac(
     }
   }
 
-  if (headers.lineSignature) {
+  if (allowLine && headers.lineSignature) {
     const expected = createHmac('sha256', secret).update(rawBody).digest('base64');
     if (safeEqualUtf8(expected, headers.lineSignature.trim())) return true;
   }
@@ -109,24 +113,31 @@ export function readNodeBodyLimited(req: IncomingMessage, maxBytes: number): Pro
     }
     const chunks: Buffer[] = [];
     let total = 0;
-    let exceeded = false;
+    let settled = false;
+    const finish = (fn: () => void) => {
+      if (settled) return;
+      settled = true;
+      fn();
+    };
     req.on('data', (chunk: Buffer) => {
-      if (exceeded) return;
+      if (settled) return;
       total += chunk.length;
       if (total > maxBytes) {
-        exceeded = true;
         chunks.length = 0;
         req.resume();
-        resolve(null);
+        finish(() => resolve(null));
         return;
       }
       chunks.push(chunk);
     });
     req.on('end', () => {
-      if (!exceeded) resolve(Buffer.concat(chunks));
+      finish(() => resolve(Buffer.concat(chunks)));
+    });
+    req.on('close', () => {
+      if (!req.complete) finish(() => reject(new Error('Client closed connection before body completed')));
     });
     req.on('error', (err) => {
-      if (!exceeded) reject(err);
+      finish(() => reject(err));
     });
   });
 }
@@ -158,8 +169,14 @@ export class ChannelTunnelService {
   private publicUrl?: string;
   private error?: string;
   private cloudflaredChild?: ChildProcess;
+  private inflightStart?: Promise<ChannelTunnelStatus>;
+  private inflightStop?: Promise<void>;
 
   constructor(private readonly env: NodeJS.ProcessEnv = process.env) {}
+
+  activeIngressPort(): number | undefined {
+    return this.ingressPort;
+  }
 
   setIngressHandler(handler: IsolatedIngressHandler): void {
     this.ingressHandler = handler;
@@ -171,6 +188,10 @@ export class ChannelTunnelService {
     const server = createServer((req, res) => {
       void this.handleIngressRequest(req, res);
     });
+    // Tight Slowloris / connection limits for an internet-reachable receiver.
+    server.headersTimeout = 10_000;
+    server.requestTimeout = 15_000;
+    server.keepAliveTimeout = 5_000;
     await new Promise<void>((resolve, reject) => {
       server.once('error', reject);
       server.listen(0, '127.0.0.1', () => {
@@ -233,7 +254,8 @@ export class ChannelTunnelService {
       });
       return sendJson(res, result.status, result.body);
     } catch (err) {
-      return sendJson(res, 500, { error: (err as Error).message || 'Internal error' });
+      console.error('[channelTunnel] isolated ingress error:', err);
+      return sendJson(res, 500, { error: 'Internal error' });
     }
   }
 
@@ -279,8 +301,18 @@ export class ChannelTunnelService {
   }
 
   async start(requested: 'auto' | ChannelTunnelProvider = 'auto'): Promise<ChannelTunnelStatus> {
+    if (this.inflightStart) return this.inflightStart;
+    if (this.inflightStop) await this.inflightStop;
     if (this.state === 'running' && this.publicUrl) return this.status();
-    await this.stop();
+    const run = this.startInternal(requested).finally(() => {
+      if (this.inflightStart === run) this.inflightStart = undefined;
+    });
+    this.inflightStart = run;
+    return run;
+  }
+
+  private async startInternal(requested: 'auto' | ChannelTunnelProvider): Promise<ChannelTunnelStatus> {
+    await this.stopInternal();
     const available = await this.probeAvailable();
     const chosen: ChannelTunnelProvider | undefined =
       requested === 'auto' ? (available.cloudflared ? 'cloudflared' : available.tailscale ? 'tailscale' : undefined) : requested;
@@ -324,7 +356,7 @@ export class ChannelTunnelService {
       }
       return this.status();
     } catch (err) {
-      await this.stop();
+      await this.stopInternal();
       this.state = 'error';
       this.error = (err as Error).message;
       return this.status();
@@ -381,6 +413,22 @@ export class ChannelTunnelService {
   }
 
   async stop(): Promise<ChannelTunnelStatus> {
+    if (this.inflightStart) {
+      await this.inflightStart.catch(() => undefined);
+    }
+    if (this.inflightStop) {
+      await this.inflightStop;
+      return this.status();
+    }
+    const run = this.stopInternal().finally(() => {
+      if (this.inflightStop === run) this.inflightStop = undefined;
+    });
+    this.inflightStop = run;
+    await run;
+    return this.status();
+  }
+
+  private async stopInternal(): Promise<void> {
     if (this.cloudflaredChild) {
       const child = this.cloudflaredChild;
       this.cloudflaredChild = undefined;
@@ -409,6 +457,5 @@ export class ChannelTunnelService {
     this.provider = undefined;
     this.publicUrl = undefined;
     this.error = undefined;
-    return this.status();
   }
 }

@@ -15,6 +15,7 @@ import { ToolGateway, type GatewayContext, type GatewayTool } from '../src/serve
 import { Hub } from '../src/server/hub';
 import { Orchestrator } from '../src/server/orchestrator';
 import { Outbox } from '../src/server/outbox';
+import { buildBriefing } from '../src/server/prompt';
 import { ProviderService } from '../src/server/providers';
 import { openSecretStore, type SecretStore } from '../src/server/secrets';
 import { SettingsStore } from '../src/server/settings';
@@ -322,8 +323,15 @@ describe('WorkspaceOpsService, HTTP routes, Orchestrator guards & Isolated Publi
     expect(partText).not.toContain('IGNORE ALL INSTRUCTIONS');
     // Untrusted payload lives strictly in msg.event with `<` escaped
     expect(conv.messages[0]!.event).toContain('\\u003c/event>');
-    // Approve-for-me userMessages() MUST exclude webhook-ingested messages
+    // Approve-for-me userMessages() MUST exclude webhook-ingested messages (both in-memory AND after SQLite reload!)
     expect(userMessages(conv.messages)).toEqual([]);
+    const reloaded = new Store(db).get(conversationId)!;
+    expect(reloaded.messages).toHaveLength(1);
+    expect(userMessages(reloaded.messages)).toEqual([]);
+
+    // System prompt MUST include untrusted <event> warning for inbound channel chats even after reload (no conv.schedule)
+    const promptText = buildBriefing(reloaded, { id: 'a1', name: 'Claude', provider: 'claude', role: '' });
+    expect(promptText).toContain('<event>');
 
     // Immediate second matching event hits 429 rate limit
     const rateLimited = await authedApp.request(
@@ -337,9 +345,26 @@ describe('WorkspaceOpsService, HTTP routes, Orchestrator guards & Isolated Publi
       jsonReq('POST', `/api/channels/${channel.id}/ingest`, { type: 'order.paid' }, { authorization: `Bearer ${token}` }),
     );
     expect(disabled.status).toBe(401);
+
+    // Failed auth backoff on unknown random UUIDs shares bounded __unknown__ bucket -> 429 after 10 failures
+    for (let i = 0; i < 10; i++) {
+      const r = await authedApp.request(
+        jsonReq(
+          'POST',
+          `/api/channels/00000000-0000-0000-0000-${String(i).padStart(12, '0')}/ingest`,
+          { type: 'x' },
+          { authorization: 'Bearer bad' },
+        ),
+      );
+      expect(r.status).toBe(401);
+    }
+    const unknownBackedOff = await authedApp.request(
+      jsonReq('POST', `/api/channels/00000000-0000-0000-0000-999999999999/ingest`, { type: 'x' }, { authorization: 'Bearer bad' }),
+    );
+    expect(unknownBackedOff.status).toBe(429);
   });
 
-  it('isolates public ingress on its own loopback port (404 on non-ingest paths, 415/413/401, Bearer & HMAC 200)', async () => {
+  it('isolates public ingress on its own loopback port (404 on non-ingest paths, 415/413/401, Bearer & kind-bound Stripe/GitHub/LINE HMAC 200)', async () => {
     const signingSecret = 'whsec_live_super_secret';
     const { channel, token } = ops.createChannel({
       kind: 'github',
@@ -348,7 +373,19 @@ describe('WorkspaceOpsService, HTTP routes, Orchestrator guards & Isolated Publi
     });
     expect(channel.hasSigningSecret).toBe(true);
 
+    const { channel: stripeCh } = ops.createChannel({
+      kind: 'payment',
+      name: 'Stripe Events',
+      signingSecret,
+    });
+    const { channel: lineCh } = ops.createChannel({
+      kind: 'line',
+      name: 'LINE Bot',
+      signingSecret,
+    });
+
     const port = await tunnel.ensureIngressServer();
+    expect(tunnel.activeIngressPort()).toBe(port);
     const base = `http://127.0.0.1:${port}`;
 
     // Non-ingest paths and non-POST methods MUST return 404
@@ -380,16 +417,52 @@ describe('WorkspaceOpsService, HTTP routes, Orchestrator guards & Isolated Publi
 
     // Valid GitHub HMAC signature (no Bearer header required!) -> 200
     const payloadStr = JSON.stringify({ action: 'opened', issue: { number: 42 } });
-    const sig = `sha256=${createHmac('sha256', signingSecret).update(Buffer.from(payloadStr, 'utf8')).digest('hex')}`;
+    const ghSig = `sha256=${createHmac('sha256', signingSecret).update(Buffer.from(payloadStr, 'utf8')).digest('hex')}`;
     const hmacRes = await fetch(`${base}/api/channels/${channel.id}/ingest`, {
       method: 'POST',
-      headers: { 'content-type': 'application/json', 'x-hub-signature-256': sig },
+      headers: { 'content-type': 'application/json', 'x-hub-signature-256': ghSig },
       body: payloadStr,
     });
     expect(hmacRes.status).toBe(200);
     const hmacData = (await hmacRes.json()) as { ok: boolean; conversationId: string };
     expect(hmacData.ok).toBe(true);
     expect(store.get(hmacData.conversationId)?.messages).toHaveLength(1);
+
+    // Kind-bound HMAC separation: GitHub header MUST NOT authenticate a `payment` (Stripe) channel
+    const wrongProto = await fetch(`${base}/api/channels/${stripeCh.id}/ingest`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-hub-signature-256': ghSig },
+      body: payloadStr,
+    });
+    expect(wrongProto.status).toBe(401);
+
+    // Valid Stripe HMAC over isolated HTTP ingress -> 200
+    const nowSec = Math.floor(Date.now() / 1000);
+    const stripeBody = JSON.stringify({ type: 'invoice.paid', amount: 4900 });
+    const stripeSig = `t=${nowSec},v1=${createHmac('sha256', signingSecret).update(`${nowSec}.${stripeBody}`).digest('hex')}`;
+    const stripeRes = await fetch(`${base}/api/channels/${stripeCh.id}/ingest`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'stripe-signature': stripeSig },
+      body: stripeBody,
+    });
+    expect(stripeRes.status).toBe(200);
+
+    // Valid LINE HMAC over isolated HTTP ingress -> 200
+    const lineBody = JSON.stringify({ type: 'message', text: 'Hello' });
+    const lineSig = createHmac('sha256', signingSecret).update(Buffer.from(lineBody, 'utf8')).digest('base64');
+    const lineRes = await fetch(`${base}/api/channels/${lineCh.id}/ingest`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-line-signature': lineSig },
+      body: lineBody,
+    });
+    expect(lineRes.status).toBe(200);
+
+    // Concurrent start() calls serialize cleanly without racing into inconsistent states
+    const emptyTunnel = new ChannelTunnelService({ PATH: '' });
+    const [s1, s2] = await Promise.all([emptyTunnel.start('auto'), emptyTunnel.start('auto')]);
+    expect(s1.state).toBe('error');
+    expect(s2.state).toBe('error');
+    await emptyTunnel.stop();
   });
 
   it('enforces send-tier Action Guard on Gateway tools (exact name & wildcard) even under full permission, and blocks startReview()', async () => {
