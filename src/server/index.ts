@@ -510,6 +510,14 @@ orchestrator.onProjectAdjustments = (proposed) =>
   void alerts.announceProjectAdjustments(proposed).catch((err) => console.warn('[alerts] could not push project adjustments:', err));
 orchestrator.onProjectBrief = (ev) =>
   void alerts.announceProjectBrief(ev).catch((err) => console.warn('[alerts] could not push project brief synthesis:', err));
+orchestrator.onTaskUserMessage = (ev) => {
+  try {
+    inbox.recordTaskUserMessage(ev);
+  } catch (err) {
+    console.warn('[inbox] could not record project task user message:', err);
+  }
+  void alerts.announceTaskUserMessage(ev).catch((err) => console.warn('[alerts] could not push project task user message:', err));
+};
 orchestrator.onWorkspaceAsk = (ev) =>
   void alerts.announceWorkspaceAsk(ev).catch((err) => console.warn('[alerts] could not push workspace ask:', err));
 // An automation that still waits for the user's answer a while after it asked: reminded as its question was.

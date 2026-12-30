@@ -23,6 +23,7 @@ import {
   type ScheduleProposal,
   type ServerEvent,
   type SkillRequest,
+  type TechDepth,
 } from '../../shared/types';
 import { api, ApiError, orCreateCwd, type AttachmentUpload } from '../api';
 import { prefersReducedMotion, scrollInContainer } from '../scroll';
@@ -157,6 +158,7 @@ import { MeetingCard } from './MeetingCard';
 import { HtmlWidgetPanel } from './HtmlWidget';
 import { SideFollowUpPanel } from './SideFollowUpPanel';
 import { appendSideFollowUpDelta, upsertSideFollowUpMessage, upsertSideFollowUpThread, type SideFollowUpTarget } from '../sideFollowUp';
+import { buildDelegateReplyMessage, delegateAskAllowed, explainSideActionAllowed, resolveTechDepth } from '../../shared/communication';
 import { MessageItem } from './MessageItem';
 import { QuestionUsage } from './QuestionUsage';
 import { questionUsage } from '../questionUsage';
@@ -1129,6 +1131,7 @@ export function ChatView({
   // Focus reading (src/web/focus.ts), set in Settings → Members → Lead member: as this browser last saw it until
   // the server says, so that a chat opens as it will stay; never seen here, every reply whole until then.
   const [focusOn, setFocusOn] = useState(() => focusReading(browserStorage()));
+  const [globalTechDepth, setGlobalTechDepth] = useState<TechDepth>('plain');
   useEffect(() => {
     let live = true;
     api.getSettings().then(
@@ -1136,6 +1139,7 @@ export function ChatView({
         if (!live) return;
         setFocusOn(s.focusReading);
         saveFocusReading(browserStorage(), s.focusReading);
+        if (s.techDepth) setGlobalTechDepth(s.techDepth);
       },
       () => {
         /* kept as last seen: asked again when a chat opens */
@@ -1723,8 +1727,16 @@ export function ChatView({
     const c = convRef.current;
     if (!c) return;
     setError('');
-    api.send(c.id, '', []).catch((e: Error) => setError(e.message));
+    const req = c.pause?.clarifyDesign ? api.skipDesignClarify(c.id) : api.send(c.id, '', []);
+    req.catch((e: Error) => setError(e.message));
   }, []);
+
+  const onDelegateAsk = useCallback(() => {
+    const c = convRef.current;
+    if (!c) return;
+    setError('');
+    api.send(c.id, buildDelegateReplyMessage(lang, 'ask'), []).catch((e: Error) => setError(e.message));
+  }, [lang]);
 
   const onApproval = useCallback(async (approvalId: string, answer: ApprovalAnswer) => {
     const c = convRef.current;
@@ -2718,18 +2730,25 @@ export function ChatView({
                 showApproveForMeTip={conv.settings.permission === 'edit' && (conv.settings.approvals ?? 'ask') === 'ask'}
                 onRetry={showComposer ? onRetry : undefined}
                 waitingAnswer={askIds.has(m.id)}
+                clarifyDesign={askIds.has(m.id) && Boolean(conv.pause?.clarifyDesign)}
                 othersWaiting={askIds.has(m.id) ? othersWaiting(m.id) : undefined}
                 answerLater={answerLaterIds.has(m.id)}
                 onSkipQuestion={showComposer ? onSkipQuestion : undefined}
+                onDelegateAsk={showComposer && connected && !running ? onDelegateAsk : undefined}
+                connected={connected}
                 onSideFollowUp={openSideFollowUp}
-                canSideFollowUp={
-                  i > cutoff &&
-                  m.author.kind === 'agent' &&
-                  m.status === 'done' &&
-                  !m.passed &&
-                  (memberIds.has(m.author.agentId) || m.author.agentId === LEAD_SKILL_AGENT_ID) &&
-                  m.parts.some((p) => p.type === 'text' && p.text.trim())
-                }
+                canSideFollowUp={explainSideActionAllowed({
+                  replyExists: true,
+                  isAgentReply: m.author.kind === 'agent',
+                  isDone: m.status === 'done',
+                  isPassed: Boolean(m.passed),
+                  hasReplyText: m.parts.some((p) => p.type === 'text' && Boolean(p.text.trim())),
+                  afterCutoff: i > cutoff,
+                  memberPresent: m.author.kind === 'agent' && (memberIds.has(m.author.agentId) || m.author.agentId === LEAD_SKILL_AGENT_ID),
+                  threadBusy: false,
+                  convDeleted: false,
+                  budgetExceeded: false,
+                })}
                 sideFollowUps={sideFollowUpsByMsg.get(m.id)}
                 activeSideFollowUp={sideFollowUp && sideFollowUp.messageId === m.id ? sideFollowUp : null}
                 onShare={onShare}
@@ -3095,14 +3114,38 @@ export function ChatView({
                     </a>
                   )}
                   {(mode === 'initial' || mode === 'ready' || mode === 'failed') && (
-                    <button
-                      type="button"
-                      className="primary small-button"
-                      disabled={!canAct || (mode === 'initial' && briefStarting)}
-                      onClick={() => (mode === 'initial' ? startBriefInBackground(false) : openBriefDialog())}
-                    >
-                      {mode === 'ready' ? d.barReviewDraft : mode === 'failed' ? d.barReviewError : d.finalize}
-                    </button>
+                    <>
+                      {mode === 'initial' &&
+                        hasLeadReply &&
+                        !answeredLead &&
+                        delegateAskAllowed({
+                          waiting: true,
+                          running,
+                          connected,
+                          unattended: false,
+                          restrictedCard: false,
+                        }) && (
+                          <button
+                            type="button"
+                            className="ghost small-button"
+                            title={d.delegateTechTitle}
+                            onClick={() => {
+                              setError('');
+                              api.send(conv.id, buildDelegateReplyMessage(lang, 'discovery'), []).catch((e: Error) => setError(e.message));
+                            }}
+                          >
+                            {d.delegateTech}
+                          </button>
+                        )}
+                      <button
+                        type="button"
+                        className="primary small-button"
+                        disabled={!canAct || (mode === 'initial' && briefStarting)}
+                        onClick={() => (mode === 'initial' ? startBriefInBackground(false) : openBriefDialog())}
+                      >
+                        {mode === 'ready' ? d.barReviewDraft : mode === 'failed' ? d.barReviewError : d.finalize}
+                      </button>
+                    </>
                   )}
                 </div>
               </div>
@@ -3233,6 +3276,7 @@ export function ChatView({
         <TeamDrawer
           conv={conv}
           inProject={Boolean(taskGroup?.task?.root)}
+          inheritedTechDepth={resolveTechDepth(undefined, taskGroup?.task?.techDepth, globalTechDepth)}
           providers={providers}
           catalog={catalog}
           running={running}
@@ -3470,6 +3514,7 @@ function TeamDrawer({
   onClose,
   onError,
   inProject,
+  inheritedTechDepth,
   focusBudget,
 }: {
   conv: Conversation;
@@ -3478,6 +3523,8 @@ function TeamDrawer({
   running: boolean;
   /** The chat works in a folder of a project's: Full access asks first. */
   inProject?: boolean;
+  /** Effective inherited technical explanation depth (project default or global default) for the "Use default" label. */
+  inheritedTechDepth?: TechDepth;
   /** Scroll to and focus the soft budget limit input when opened from the header budget badge. */
   focusBudget?: boolean;
   /** The team has answered and the lead agent reviews its replies. */
@@ -3616,6 +3663,7 @@ function TeamDrawer({
             schedule={conv.schedule}
             convId={conv.id}
             inProject={inProject}
+            inheritedTechDepth={inheritedTechDepth}
             onDrafting={setChecksDrafting}
             checksEditorVersion={checksEditorVersion}
             beforeChecks={

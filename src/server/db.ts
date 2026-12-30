@@ -1480,7 +1480,11 @@ const MIGRATIONS: string[] = [
   // 110: restart auto-resume tracking on cross-project relays (`project_relays.resumes`, `lang`).
   `ALTER TABLE project_relays ADD COLUMN resumes INTEGER NOT NULL DEFAULT 0;
    ALTER TABLE project_relays ADD COLUMN lang TEXT;`,
-  // 111: External bots (Remote MCP + OAuth 2.1 + Outbound Webhooks): provenance columns and client/token/OAuth tables.
+  // 111: technical explanation depth override on conversations (`conversations.tech_depth`) and
+  // projects (`conversation_groups.task_tech_depth`): `plain` | `balanced` | `technical`, NULL = inherit.
+  `ALTER TABLE conversations ADD COLUMN tech_depth TEXT;
+   ALTER TABLE conversation_groups ADD COLUMN task_tech_depth TEXT;`,
+  // 112: External bots (Remote MCP + OAuth 2.1 + Outbound Webhooks): provenance columns and client/token/OAuth tables.
   `ALTER TABLE conversations ADD COLUMN bot_source TEXT;
   ALTER TABLE conversation_groups ADD COLUMN bot_source TEXT;
   CREATE TABLE IF NOT EXISTS external_bot_clients (
@@ -1642,27 +1646,29 @@ function repairEarlyCrossProjectNumbering(db: Database, version: number): number
 }
 
 /**
- * On earlier builds of `feat/external-bot-mcp` before `main`'s migrations 104–110 were merged in,
- * the External Bots migration had number 104 (before 104–110) or 105 (after 104, before 105–110).
- * A data folder migrated by either build already has `external_bot_clients` and `bot_source` at
- * `user_version` 104 or 105 without `conversation_groups.task_extra_roots` (105..110), and at 104
- * also without `workspace_ask_messages.resumes` (104). Apply the missing migrations (104..110 or
- * 105..110) and advance `user_version` to 111 so migration 111 is not replayed.
+ * On earlier builds of `feat/external-bot-mcp` before `main`'s migrations 104–111 were merged in,
+ * the External Bots migration had number 104 (before 104–111), 105 (after 104, before 105–111),
+ * or 111 (after 104–110, before 111). A data folder migrated by any of those builds already has
+ * `external_bot_clients` and `bot_source` at `user_version` 104, 105, or 111 without the later
+ * `main` migrations (`workspace_ask_messages.resumes` at 104, `conversation_groups.task_extra_roots`
+ * at 105..110, or `conversations.tech_depth` at 111). Apply the missing migrations and advance
+ * `user_version` to 112 so migration 112 is not replayed.
  */
 function repairEarlyExternalBotsNumbering(db: Database, version: number): number {
-  if (version < 104 || version > 110) return version;
+  if (version < 104 || version > 111) return version;
   const has = (sql: string) => Boolean(db.prepare(sql).get());
   const hasExternalBots = has("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'external_bot_clients'");
   if (!hasExternalBots) return version;
   const missing104 = !has("SELECT 1 FROM pragma_table_info('workspace_ask_messages') WHERE name = 'resumes'");
   const missing105 = !has("SELECT 1 FROM pragma_table_info('conversation_groups') WHERE name = 'task_extra_roots'");
-  if (!missing104 && !missing105) return version;
-  const startIndex = missing104 ? 103 : 104;
+  const missing111 = !has("SELECT 1 FROM pragma_table_info('conversations') WHERE name = 'tech_depth'");
+  if (!missing104 && !missing105 && !missing111) return version;
+  const startIndex = missing104 ? 103 : missing105 ? 104 : 110;
   transaction(db, () => {
-    for (let i = startIndex; i <= 109; i++) db.exec(MIGRATIONS[i]!);
-    db.exec('PRAGMA user_version = 111');
+    for (let i = startIndex; i <= 110; i++) db.exec(MIGRATIONS[i]!);
+    db.exec('PRAGMA user_version = 112');
   });
-  return 111;
+  return 112;
 }
 
 function migrate(db: Database): void {

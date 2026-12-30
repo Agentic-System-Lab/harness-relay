@@ -2210,6 +2210,56 @@ a.task-badge span {
   background: color-mix(in srgb, var(--warn) 8%, transparent);
 }
 
+.task-plan-tech-defaults {
+  background: var(--surface);
+}
+
+.task-plan-tech-defaults summary {
+  cursor: pointer;
+  list-style-position: outside;
+  margin-inline-start: 14px;
+  color: var(--muted);
+}
+
+.task-plan-tech-defaults[open] summary {
+  margin-bottom: 4px;
+}
+
+.task-plan-question-list {
+  list-style: none;
+  padding-inline-start: 0 !important;
+  gap: 8px !important;
+}
+
+.task-plan-question-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 10px;
+}
+
+.task-plan-question-text {
+  flex: 1 1 12rem;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.task-plan-explain-btn {
+  flex: none;
+}
+
+@media (pointer: coarse) {
+  .task-plan-tech-defaults summary {
+    min-height: 44px;
+    display: flex;
+    align-items: center;
+  }
+  .task-plan-explain-btn {
+    min-height: 44px;
+  }
+}
+
 .task-plan-notes-title {
   margin: 0;
   font-weight: 600;

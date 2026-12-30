@@ -42,6 +42,16 @@ export interface ProjectBriefAlertEvent {
   detail?: string;
 }
 
+/** A project task member sent `<task-message to="user">…</task-message>`, for push/inbox notifications. */
+export interface TaskUserMessageAlertEvent {
+  groupId: string;
+  groupName: string;
+  convId: string;
+  convTitle: string;
+  agent: string;
+  text: string;
+}
+
 /** A completed or failed background global Ask-the-Lead run, for push notifications. */
 export interface WorkspaceAskAlertEvent {
   notificationId: string;
@@ -132,6 +142,8 @@ interface Held {
   account?: string;
   /** For `commandOnly` schedule alerts (C1): not tied to `needsOf(conv)` state. */
   commandOnly?: true;
+  /** For non-blocking `<task-message to="user">` alerts: not tied to `needsOf(conv)` pause state. */
+  taskUserMessage?: true;
   at: number;
 }
 
@@ -456,6 +468,34 @@ export class AlertWatcher {
   }
 
   /**
+   * A project task member sent `<task-message to="user">…</task-message>`: pushes an urgent `answer`
+   * notification to subscribed browsers (never deferred by quiet hours), held while a page is in front.
+   */
+  async announceTaskUserMessage(ev: TaskUserMessageAlertEvent): Promise<void> {
+    if (!this.deps.push.hasSubscriptions()) return;
+    const sends: Promise<unknown>[] = [];
+    for (const sub of this.deps.push.subscriptions()) {
+      if (!wanted('answer', sub.prefs)) continue;
+      const payload = withLang(sub.lang, () => {
+        const line = t().alert.answer(ev.agent);
+        const detail = ev.text.trim().slice(0, 200);
+        return {
+          title: (ev.convTitle || ev.groupName).slice(0, 120) || 'Harness Relay',
+          body: detail ? `${line}\n${detail}` : line,
+          tag: alertTag(ev.convId),
+          url: alertUrl(ev.convId),
+          silent: !sub.prefs.sound,
+          kind: 'answer' as const,
+        };
+      });
+      const held: Held = { sub, payload, kind: 'answer', convId: ev.convId, taskUserMessage: true, at: this.now() };
+      if (this.inFront(sub.sessionId)) this.held.push(held);
+      else sends.push(this.send(held));
+    }
+    await Promise.all(sends);
+  }
+
+  /**
    * A conversation still needs the user a while after it asked (an automation's question, `pause_reminder`): each
    * subscribed browser that wants to hear of what it needs is told again, once, as a reminder. Not a browser with a
    * page in front: that page shows it (the chat's note, the inbox), and the state the page follows did not change.
@@ -515,7 +555,7 @@ export class AlertWatcher {
       const states = new Map(this.deps.list().map((c) => [c.id, c]));
       for (const h of due) {
         let valid = true;
-        if (h.commandOnly) {
+        if (h.commandOnly || h.taskUserMessage) {
           valid = true;
         } else if (h.kind === 'adjustments') {
           valid =

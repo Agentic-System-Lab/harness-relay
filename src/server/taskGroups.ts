@@ -18,6 +18,7 @@ import {
   type TaskStallReason,
   type TaskUndone,
   type TaskReview,
+  type TechDepth,
 } from '../shared/types';
 import { findThread, isUndone, messageTarget, threadKey, toNobody, type TaskOp } from '../shared/task';
 import { closesLoop } from '../shared/taskDepends';
@@ -857,6 +858,7 @@ export function taskNow(
   seen: ReadonlySet<string>,
   member?: Pick<AgentConfig, 'permission'> & { id?: string },
   maxWakes?: number,
+  techDepth?: TechDepth,
 ): TaskNow | undefined {
   const group = store.taskGroupOf(conv.id);
   const ours = [...seen].filter((k) => k.startsWith(TASK_SEEN) || k.startsWith(TASK_READ_SEEN));
@@ -891,6 +893,7 @@ export function taskNow(
     ...(ledgerBlock ? { ledgerBlock } : {}),
     ...(linkedProjectsBlock ? { linkedProjectsBlock } : {}),
     ...(maxWakes !== undefined ? { maxWakes } : {}),
+    ...(techDepth ? { techDepth } : {}),
   });
   const digest = createHash('sha256').update(context).digest('hex').slice(0, 16);
   const key = `${TASK_SEEN}${group.id}:${digest}`;

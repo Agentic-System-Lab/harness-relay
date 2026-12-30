@@ -69,6 +69,7 @@ export const LEAD_ROWS = {
   longTerm: 'settings-lead-memory',
   suggestions: 'settings-lead-suggestions',
   focus: 'settings-lead-focus',
+  techDepth: 'settings-lead-tech-depth',
 } as const;
 
 export const BACKENDS_ROWS = {
@@ -165,6 +166,7 @@ export function settingsEntries(t: Messages, customAcp: readonly CustomAcpHarnes
   leadRow('longTerm', t.longTerm.title, t.longTerm.summary);
   leadRow('suggestions', t.suggestions.title, t.suggestions.summary);
   leadRow('focus', t.focus.title, t.focus.summary);
+  leadRow('techDepth', t.techDepth.title, t.techDepth.summary);
   for (const p of [...PROVIDERS.filter((p) => !isOpenProvider(p)), ...OPEN_PROVIDERS]) {
     const open = isOpenProvider(p);
     entries.push({

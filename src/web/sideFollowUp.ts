@@ -39,8 +39,16 @@ export function formatSideFollowUpMeta(
 
 /** Target opened in the SideFollowUpPanel: either an existing thread or a new draft anchored to a reply. */
 export type SideFollowUpTarget =
-  | { messageId: string; kind: 'message'; threadId?: string }
-  | { messageId: string; kind: 'selection'; quote: string; quoteOccurrence: number; threadId?: string };
+  | { messageId: string; kind: 'message'; threadId?: string; autoPrompt?: string; autoKey?: number }
+  | {
+      messageId: string;
+      kind: 'selection';
+      quote: string;
+      quoteOccurrence: number;
+      threadId?: string;
+      autoPrompt?: string;
+      autoKey?: number;
+    };
 
 /** Selection highlight rendered inline inside `<Markdown>` as clickable `<mark>` elements. */
 export interface SideFollowUpHighlight {

@@ -8,7 +8,7 @@
 import { describe, expect, it } from 'vitest';
 import type { AgentConfig, AgentLimits, Conversation } from '../src/shared/types';
 import { GROUP_SCHEMA } from '../src/server/grouping';
-import { PLAN_SCHEMA, REVISION_SCHEMA } from '../src/server/planner';
+import { PLAN_CLARIFY_SCHEMA, REVISION_SCHEMA } from '../src/server/planner';
 import { REVIEW_SCHEMA } from '../src/server/reviewer';
 import { AgentRunError, agentMessages, agents, conversation, fake, finish, orchestrator, store } from './orchestrator-harness';
 
@@ -38,7 +38,7 @@ describe("the lead agent's answers in the shape its CLI is asked for", () => {
     };
     await orchestrator.send(conv.id, 'What should we write?');
     await finish(conv.id);
-    expect(fake.schemas.lead).toBe(PLAN_SCHEMA);
+    expect(fake.schemas.lead).toBe(PLAN_CLARIFY_SCHEMA);
     expect(conv.messages.find((m) => m.plan)!.plan).toMatchObject({ status: 'ready', source: 'template', presetId: 'builtin-general' });
   });
 

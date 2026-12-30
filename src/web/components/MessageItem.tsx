@@ -39,6 +39,10 @@ import {
 import { mostSerious, type ReplyMarks } from '../../shared/review';
 import { scrollInContainer } from '../scroll';
 import { sideFollowUpQuestionCount } from '../../shared/sideFollowUp';
+import { buildPlainExplainPrompt, delegateAskAllowed } from '../../shared/communication';
+
+let explainAutoKeySeq = 1;
+const nextExplainAutoKey = () => explainAutoKeySeq++;
 import { resolveSideFollowUpThread, threadsForMessage, type SideFollowUpHighlight, type SideFollowUpTarget } from '../sideFollowUp';
 import { subscribeReplySelection, type ReplySelectionPrompt } from '../replySelection';
 import { splitAsk } from '../../shared/ask';
@@ -1601,12 +1605,16 @@ interface Props {
   onShareTask?: () => Promise<void>;
   /** This reply's question waits for the user's answer (the team stopped for it). */
   waitingAnswer?: boolean;
+  /** True when the waiting question came from the lead member during Auto Team design (`choice: "clarify"`). */
+  clarifyDesign?: boolean;
   /** The other agents that wait for the user's answer too, as `@name`s (its steps card says an answer there is this reply's alone). */
   othersWaiting?: string;
   /** This reply's steps still wait for the user, while the team replies to another card's answer. */
   answerLater?: boolean;
   /** Let the team go on without answering. */
   onSkipQuestion?: () => void;
+  onDelegateAsk?: () => void;
+  connected?: boolean;
   /** Copy or share the conversation up to and including this reply. */
   onShare?: (messageId: string) => void;
   /** What the lead agent's reviews point out in this reply (lead review): marked in it. */
@@ -2770,9 +2778,12 @@ export const MessageItem = memo(function MessageItem({
   showApproveForMeTip,
   onRetry,
   waitingAnswer,
+  clarifyDesign,
   othersWaiting,
   answerLater,
   onSkipQuestion,
+  onDelegateAsk,
+  connected,
   onShare,
   onSideFollowUp,
   canSideFollowUp,
@@ -2926,9 +2937,12 @@ export const MessageItem = memo(function MessageItem({
       showApproveForMeTip={showApproveForMeTip}
       onRetry={onRetry}
       waitingAnswer={waitingAnswer}
+      clarifyDesign={clarifyDesign}
       othersWaiting={othersWaiting}
       answerLater={answerLater}
       onSkipQuestion={onSkipQuestion}
+      onDelegateAsk={onDelegateAsk}
+      connected={connected}
       onShare={onShare}
       onSideFollowUp={onSideFollowUp}
       canSideFollowUp={canSideFollowUp}
@@ -3005,9 +3019,12 @@ function AgentMessage({
   showApproveForMeTip,
   onRetry,
   waitingAnswer,
+  clarifyDesign,
   othersWaiting,
   answerLater,
   onSkipQuestion,
+  onDelegateAsk,
+  connected,
   onShare,
   onSideFollowUp,
   canSideFollowUp,
@@ -3044,9 +3061,12 @@ function AgentMessage({
   | 'showApproveForMeTip'
   | 'onRetry'
   | 'waitingAnswer'
+  | 'clarifyDesign'
   | 'othersWaiting'
   | 'answerLater'
   | 'onSkipQuestion'
+  | 'onDelegateAsk'
+  | 'connected'
   | 'onShare'
   | 'onSideFollowUp'
   | 'canSideFollowUp'
@@ -3454,11 +3474,24 @@ function AgentMessage({
                     waiting={Boolean(waitingAnswer)}
                     othersWaiting={othersWaiting}
                     later={answerLater}
+                    connected={connected}
+                    chatRunning={running}
                     mentions={mentionNames}
                     mediaBase={api.mediaBase(convId, msg.id)}
                     downloadBase={api.downloadBase(convId, msg.id)}
                     onPreview={previewFile}
                     onPrefill={onPrefill}
+                    onExplainChoices={
+                      onSideFollowUp && canSideFollowUp && copyable && !live
+                        ? () =>
+                            onSideFollowUp({
+                              messageId: msg.id,
+                              kind: 'message',
+                              autoPrompt: buildPlainExplainPrompt(lang, 'decision'),
+                              autoKey: nextExplainAutoKey(),
+                            })
+                        : undefined
+                    }
                   />
                 );
               case 'html-widget':
@@ -3544,12 +3577,43 @@ function AgentMessage({
         {waitingAnswer && !segs.some((x) => x.kind === 'steps' || (x.kind === 'ui' && x.part.asks)) && (
           <div className="ask-card" id={`ask-${msg.id}`}>
             <strong>{t.message.askWaiting}</strong>
-            <span className="muted">{t.message.askNote(name)}</span>
-            {onSkipQuestion && (
-              <button type="button" className="ghost small-button" onClick={onSkipQuestion}>
-                {t.message.askSkip}
-              </button>
-            )}
+            <span className="muted">{clarifyDesign ? t.message.askNoteDesign(name) : t.message.askNote(name)}</span>
+            <div className="ask-card-actions">
+              {onDelegateAsk &&
+                delegateAskAllowed({
+                  waiting: true,
+                  running,
+                  connected: connected ?? true,
+                  unattended: false,
+                  restrictedCard: false,
+                }) && (
+                  <button type="button" className="ghost small-button" title={t.message.askDelegateTitle} onClick={onDelegateAsk}>
+                    {t.message.askDelegate}
+                  </button>
+                )}
+              {onSideFollowUp && canSideFollowUp && copyable && (
+                <button
+                  type="button"
+                  className="ghost small-button"
+                  title={t.message.askExplainTitle}
+                  onClick={() =>
+                    onSideFollowUp({
+                      messageId: msg.id,
+                      kind: 'message',
+                      autoPrompt: buildPlainExplainPrompt(lang, 'decision'),
+                      autoKey: nextExplainAutoKey(),
+                    })
+                  }
+                >
+                  {t.message.askExplain}
+                </button>
+              )}
+              {onSkipQuestion && (
+                <button type="button" className="ghost small-button" onClick={onSkipQuestion}>
+                  {clarifyDesign ? t.message.askSkipDesign : t.message.askSkip}
+                </button>
+              )}
+            </div>
           </div>
         )}
         {msg.status === 'error' && <div className="msg-error">⚠ {msg.error}</div>}
@@ -3660,26 +3724,53 @@ function AgentMessage({
       </div>
       {selectionPrompt &&
         createPortal(
-          <button
-            type="button"
-            className="selection-follow-up-trigger"
+          <div
+            className="selection-follow-up-bar"
+            role="toolbar"
+            aria-label={t.sideFollowUp.askSelection(targetName, isLead)}
             style={{ top: selectionPrompt.top, left: selectionPrompt.left }}
             onMouseDown={(e) => e.preventDefault()}
-            onClick={() => {
-              const target = {
-                messageId: msg.id,
-                kind: 'selection' as const,
-                quote: selectionPrompt.quote,
-                quoteOccurrence: selectionPrompt.quoteOccurrence,
-              };
-              window.getSelection()?.removeAllRanges();
-              setSelectionPrompt(null);
-              onSideFollowUp?.(target);
-            }}
           >
-            <FollowUpIcon size={15} />
-            <span>{t.sideFollowUp.askSelection(targetName, isLead)}</span>
-          </button>,
+            <button
+              type="button"
+              className="selection-follow-up-trigger"
+              onClick={() => {
+                const target = {
+                  messageId: msg.id,
+                  kind: 'selection' as const,
+                  quote: selectionPrompt.quote,
+                  quoteOccurrence: selectionPrompt.quoteOccurrence,
+                };
+                window.getSelection()?.removeAllRanges();
+                setSelectionPrompt(null);
+                onSideFollowUp?.(target);
+              }}
+            >
+              <FollowUpIcon size={15} />
+              <span>{t.sideFollowUp.askSelection(targetName, isLead)}</span>
+            </button>
+            <span className="selection-follow-up-sep" aria-hidden="true" />
+            <button
+              type="button"
+              className="selection-explain-trigger"
+              title={t.sideFollowUp.explainSelectionTitle}
+              onClick={() => {
+                const target = {
+                  messageId: msg.id,
+                  kind: 'selection' as const,
+                  quote: selectionPrompt.quote,
+                  quoteOccurrence: selectionPrompt.quoteOccurrence,
+                  autoPrompt: buildPlainExplainPrompt(lang, 'selection'),
+                  autoKey: nextExplainAutoKey(),
+                };
+                window.getSelection()?.removeAllRanges();
+                setSelectionPrompt(null);
+                onSideFollowUp?.(target);
+              }}
+            >
+              <span>{t.sideFollowUp.explainSelection}</span>
+            </button>
+          </div>,
           document.body,
         )}
     </div>

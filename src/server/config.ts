@@ -17,6 +17,7 @@ import {
   type MailServer,
   type MemoryEmbeddingSettings,
   type ServerLimits,
+  type TechDepth,
 } from '../shared/types';
 import { parseDirectComputer, type DirectComputer } from './computer/direct';
 
@@ -94,6 +95,11 @@ export interface ServerConfig extends ServerLimits {
    * (`SettingsStore.focusReading`): on unless `RELAY_FOCUS_READING=off`.
    */
   focusReading: boolean;
+  /**
+   * Default technical explanation depth (`plain` | `balanced` | `technical`), until changed in
+   * Settings → Members → Lead member (`SettingsStore.techDepth`): `plain` unless `RELAY_TECH_DEPTH` sets another.
+   */
+  techDepth: TechDepth;
   /**
    * Whether deterministic quiet runs and once-per-failure alert deduplication are enabled (`SettingsStore.quietRuns`):
    * on unless `RELAY_QUIET_RUNS=off`.
@@ -384,6 +390,13 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): { config: Serv
   const onUnlessOff = (name: string): boolean => (env[name]?.trim() ? onOff(name) : true);
   const chatTitles = onUnlessOff('RELAY_CHAT_TITLES');
   const focusReading = onUnlessOff('RELAY_FOCUS_READING');
+  const techDepth: TechDepth = (() => {
+    const raw = env.RELAY_TECH_DEPTH?.trim().toLowerCase();
+    if (!raw) return 'plain';
+    if (raw === 'plain' || raw === 'balanced' || raw === 'technical') return raw;
+    problems.push(`RELAY_TECH_DEPTH=${env.RELAY_TECH_DEPTH} must be plain, balanced or technical.`);
+    return 'plain';
+  })();
   const quietRuns = onUnlessOff('RELAY_QUIET_RUNS');
   const memberAvatars = onUnlessOff('RELAY_MEMBER_AVATARS');
   const longTermMemory = onUnlessOff('RELAY_LONG_TERM_MEMORY');
@@ -563,6 +576,7 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): { config: Serv
     runCode: runCode || Boolean(rlmModel),
     chatTitles,
     focusReading,
+    techDepth,
     quietRuns,
     memberAvatars,
     longTermMemory,

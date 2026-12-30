@@ -4,6 +4,7 @@ import {
   PERMISSION_ORDER,
   PROVIDERS,
   PROVIDER_LABEL,
+  TECH_DEPTHS,
   applyConvPermissionToAgents,
   catalogFor,
   cwdsOf,
@@ -24,6 +25,7 @@ import {
   type Provider,
   type ProviderModels,
   type ProviderStatus,
+  type TechDepth,
 } from '../../shared/types';
 import { api } from '../api';
 import { cannotSteer } from '../chat';
@@ -100,6 +102,8 @@ interface Props {
   inProject?: boolean;
   /** Optional controls rendered directly above the Advanced settings disclosure (e.g. soft budget limits in Team settings). */
   beforeChecks?: ReactNode;
+  /** Inherited fallback technical explanation depth (project default or global default) shown in "Use default (…)" label. */
+  inheritedTechDepth?: TechDepth;
 }
 
 const NAME_RE = /^[\p{L}\p{N}_-]{1,32}$/u;
@@ -170,6 +174,52 @@ export function LeadReviewOption({
 }
 
 /**
+ * Technical explanation depth selector (`plain` | `balanced` | `technical`, or empty to inherit the project/global default).
+ * Shared across New chat, Team settings, New project, and Project settings.
+ */
+export function TechDepthOption({
+  value,
+  inherited = 'plain',
+  disabled,
+  help,
+  onChange,
+}: {
+  value: TechDepth | undefined;
+  /** Effective fallback shown in the "Use default (…)" option label. */
+  inherited?: TechDepth;
+  disabled?: boolean;
+  help?: string;
+  onChange: (depth: TechDepth | undefined) => void;
+}) {
+  const t = useT();
+  const selectId = useId();
+  const hintId = useId();
+  const active = value ?? inherited;
+  return (
+    <div className="field tech-depth-field">
+      <label htmlFor={selectId}>{t.techDepth.title}</label>
+      <select
+        id={selectId}
+        aria-describedby={hintId}
+        value={value ?? ''}
+        disabled={disabled}
+        onChange={(e) => onChange((e.target.value || undefined) as TechDepth | undefined)}
+      >
+        <option value="">{t.techDepth.inherit(t.techDepth.options[inherited].label)}</option>
+        {TECH_DEPTHS.map((d) => (
+          <option key={d} value={d}>
+            {t.techDepth.options[d].label}
+          </option>
+        ))}
+      </select>
+      <span className="small muted" id={hintId}>
+        {help ?? t.techDepth.options[active].hint}
+      </span>
+    </div>
+  );
+}
+
+/**
  * Steering (`ConversationSettings.steer`): a message sent while members work goes into their running
  * turns. Says which members' CLIs cannot take one, while it is on.
  */
@@ -210,6 +260,7 @@ export function TeamEditor({
   only,
   inProject,
   beforeChecks,
+  inheritedTechDepth,
 }: Props) {
   const t = useT();
   /** The team now: the lead agent's checks (or their Undo) land on it, not on the team as it was when they were asked for. */
@@ -693,6 +744,9 @@ export function TeamEditor({
         )}
         {!template && teamOptionsInEditor && (
           <LeadReviewOption enabled={Boolean(settings.leadReview)} onChange={(on) => setSettings({ leadReview: on || undefined })} />
+        )}
+        {!template && teamOptionsInEditor && (
+          <TechDepthOption value={settings.techDepth} inherited={inheritedTechDepth} onChange={(techDepth) => setSettings({ techDepth })} />
         )}
         {!template && teamOptionsInEditor && (
           <SteerOption enabled={Boolean(settings.steer)} agents={agents} onChange={(on) => setSettings({ steer: on || undefined })} />

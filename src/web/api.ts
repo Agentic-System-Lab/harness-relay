@@ -31,6 +31,7 @@ import type {
   ExternalBotsView,
   TailscaleSetupOutcome,
   TailscaleSetupStatus,
+  TechDepth,
 } from '../shared/types';
 import { parsePreviewStartEvent, sseMessages } from './appPreview';
 import type { DraftApp, DraftAppAvailability } from '../shared/apps';
@@ -737,6 +738,7 @@ export const api = {
       extraRoots?: string[];
       confirmRemoveExtraRoots?: boolean;
       leadReview?: boolean;
+      techDepth?: TechDepth | null;
       review?: TaskReview;
       start?: ProjectStart;
       budget?: BudgetLimit | null;
@@ -754,6 +756,7 @@ export const api = {
       ...(more.confirmRemoveExtraRoots ? { confirmRemoveExtraRoots: true } : {}),
       ...(permission !== undefined ? { permission } : {}),
       ...(more.leadReview !== undefined ? { leadReview: more.leadReview } : {}),
+      ...(more.techDepth !== undefined ? { techDepth: more.techDepth } : {}),
       ...(more.review !== undefined ? { review: more.review } : {}),
       ...(more.start !== undefined ? { start: more.start } : {}),
       ...(more.budget !== undefined ? { budget: more.budget } : {}),
@@ -1223,6 +1226,7 @@ export const api = {
       `/api/conversations/${id}/messages/${messageId}/confirm-plan`,
       applyRecommendations?.length ? { applyRecommendations } : undefined,
     ),
+  skipDesignClarify: (id: string) => request<{ ok: true }>('POST', `/api/conversations/${encodeURIComponent(id)}/clarify/skip`),
   applyPlanRecommendations: (id: string, messageId: string, itemIds: string[]) =>
     request<{ applied: string[]; needsSignIn: string[]; needsConnection: string[] }>(
       'POST',
@@ -1644,10 +1648,11 @@ export const api = {
   costOptimizationSettings: () => request<CostOptimizationSettingsView>('GET', '/api/cost-optimization/settings'),
   updateCostOptimizationSettings: (u: CostOptimizationUpdate) =>
     request<CostOptimizationSettingsView>('PUT', '/api/cost-optimization/settings', u),
-  answerUi: (convId: string, messageId: string, partId: string, values: Record<string, UiAnswerValue>) =>
+  answerUi: (convId: string, messageId: string, partId: string, values: Record<string, UiAnswerValue>, delegated?: boolean) =>
     request<{ ok: true; queued: boolean; summary: string }>('POST', `/api/conversations/${convId}/messages/${messageId}/ui-answer`, {
       partId,
       values,
+      ...(delegated ? { delegated: true } : {}),
     }),
   widgetFile: (convId: string, messageId: string, path: string) =>
     request<{ html: string }>('GET', `/api/conversations/${convId}/messages/${messageId}/widget-file?path=${encodeURIComponent(path)}`),
