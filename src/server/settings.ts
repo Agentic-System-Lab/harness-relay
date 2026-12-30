@@ -20,6 +20,7 @@ import {
   type LabSettings,
   type LimitSource,
   type LimitsSettingsView,
+  type PreviewDomainSettingsView,
   SERVER_LIMIT_KEYS,
   SERVER_LIMIT_SPECS,
   type ServerLimitKey,
@@ -81,6 +82,7 @@ import {
   type VoiceLanguage,
   type VoiceModelId,
 } from '../shared/types';
+import { resolvePreviewDomain, validatePreviewDomain, validatePreviewDomainSyntax } from '../shared/previewDomain';
 import type { RunBackends } from './agents/types';
 import { claudeProviderSwitch, codexHomeFor, codexHomeKeys, envSignIn, passEnvList, withheldEnv } from './agentEnv';
 import { INHERITED_BACKEND_VARS, ModelBackendStore, backendEnv } from './backends';
@@ -1847,6 +1849,58 @@ export class SettingsStore {
     if (Object.keys(nextSaved).length === 0) this.db.prepare("DELETE FROM app_settings WHERE key = 'limits'").run();
     else this.saveAppSetting('limits', JSON.stringify(nextSaved));
     return this.limitsView(envConfig, envSet);
+  }
+
+  /** Saved remote preview domain from `app_settings` (`preview_domain`), failing closed on invalid values. */
+  private savedPreviewDomain(): string | undefined {
+    const raw = this.appSetting('preview_domain');
+    if (typeof raw !== 'string') return undefined;
+    const checked = validatePreviewDomainSyntax(raw);
+    return checked.ok ? checked.domain : undefined;
+  }
+
+  /**
+   * Effective remote preview domain: saved override in Settings → Advanced → Remote app previews wins over
+   * startup `RELAY_PREVIEW_DOMAIN` (`CONFIG.previewDomain`), failing closed when neither is valid.
+   */
+  previewDomain(envDomain: string | undefined = CONFIG.previewDomain): string | undefined {
+    return resolvePreviewDomain(this.savedPreviewDomain(), envDomain).effective;
+  }
+
+  /** Effective remote preview domain with its saved override, startup env value, and source. */
+  previewDomainView(envDomain: string | undefined = CONFIG.previewDomain): PreviewDomainSettingsView {
+    const saved = this.savedPreviewDomain();
+    const envCheck = typeof envDomain === 'string' ? validatePreviewDomainSyntax(envDomain) : undefined;
+    const env = envCheck?.ok ? envCheck.domain : undefined;
+    const resolved = resolvePreviewDomain(saved, env);
+    return {
+      ...(resolved.effective ? { effective: resolved.effective } : {}),
+      ...(saved ? { saved } : {}),
+      ...(env ? { env } : {}),
+      source: resolved.source,
+    };
+  }
+
+  /**
+   * Validates and saves (or clears, with `null` / empty string) the remote preview domain in `app_settings`.
+   * Rejects invalid DNS syntax, `.localhost`, and any domain sharing a site with a non-local `parentHost`
+   * without modifying stored values.
+   */
+  setPreviewDomain(raw: unknown, opts: { envDomain?: string; parentHost?: string } = {}): PreviewDomainSettingsView | { error: string } {
+    const envDomain = opts.envDomain !== undefined ? opts.envDomain : CONFIG.previewDomain;
+    if (raw === null || (typeof raw === 'string' && raw.trim() === '')) {
+      this.db.prepare("DELETE FROM app_settings WHERE key = 'preview_domain'").run();
+      return this.previewDomainView(envDomain);
+    }
+    if (typeof raw !== 'string') return { error: t().previewDomainInvalid };
+    const checked = validatePreviewDomain(raw, opts.parentHost);
+    if (!checked.ok) {
+      if (checked.error === 'localhost') return { error: t().previewDomainLocalhost };
+      if (checked.error === 'same-site') return { error: t().previewDomainSameSite };
+      return { error: t().previewDomainInvalid };
+    }
+    this.saveAppSetting('preview_domain', checked.domain);
+    return this.previewDomainView(envDomain);
   }
 
   /** Voice input settings. */

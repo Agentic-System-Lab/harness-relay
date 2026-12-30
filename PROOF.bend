@@ -15334,3 +15334,69 @@ def Laws.cloud_login_neither_preserves_order(f, s):
 
 def Laws.non_cloud_login_always_empty(hb, hd, f, s):
   {==}
+
+# --- Remote app preview domain resolution, isolation & CSP guard -----------
+
+def Laws.preview_domain_saved_wins_over_env(env_valid):
+  {==}
+
+def Laws.preview_domain_invalid_saved_falls_back_to_env():
+  {==}
+
+def Laws.preview_domain_invalid_both_unset():
+  {==}
+
+def Laws.remote_preview_local_always_allowed(is_https, domain_valid, shares_site):
+  {==}
+
+def Laws.remote_preview_http_always_denied(domain_valid, shares_site):
+  {==}
+
+def Laws.remote_preview_missing_domain_denied(shares_site):
+  {==}
+
+def Laws.remote_preview_same_site_always_denied():
+  {==}
+
+def Laws.remote_preview_valid_https_distinct_allowed():
+  {==}
+
+def Laws.preview_domain_save_rejects_invalid_syntax(is_localhost, parent_is_local, shares_site):
+  {==}
+
+def Laws.preview_domain_save_rejects_localhost(syntax_valid, parent_is_local, shares_site):
+  match syntax_valid:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.preview_domain_save_rejects_same_site_remote(syntax_valid, is_localhost):
+  match syntax_valid is_localhost:
+    case True{} False{}:
+      {==}
+    case True{} True{}:
+      {==}
+    case False{} _:
+      {==}
+
+def Laws.preview_domain_save_allows_valid_distinct(parent_is_local):
+  match parent_is_local:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.csp_preview_domain_rejects_invalid_syntax(is_localhost):
+  {==}
+
+def Laws.csp_preview_domain_rejects_localhost(syntax_valid):
+  match syntax_valid:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.csp_preview_domain_allows_valid():
+  {==}
+

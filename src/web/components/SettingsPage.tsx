@@ -128,6 +128,7 @@ import { LoginLinks, LoginOutput } from './LoginLinks';
 import { CliPicker } from './CliPicker';
 import { ModelPicker } from './ModelPicker';
 import { NotificationsCard } from './NotificationsSettings';
+import { RemotePreviewCard } from './RemotePreviewSettings';
 import { SandboxSetupCard } from './SandboxSetup';
 import { NativeSetupPanel } from './NativeSetupPanel';
 import { UsagePanel } from './UsagePanel';
@@ -813,6 +814,7 @@ export function SettingsPage({
               <LimitsCard />
               <HandoffsCard />
               {settings && <SessionsCard settings={settings} onSettings={setSettings} onHomeChanged={() => void refreshProviders(true)} />}
+              <RemotePreviewCard />
               <PublishCard />
               <SharesCard />
               <BrowsersCard browsers={browsers} />

@@ -97,7 +97,7 @@ export function webAppDir(env: NodeJS.ProcessEnv = process.env, cwd = process.cw
  * keeps them for good, across reloads and app updates; index.html names the current ones, so it is
  * checked every time. Returns false when there is no build in `dir`.
  */
-export function serveWebApp(app: Hono, dir: string): boolean {
+export function serveWebApp(app: Hono, dir: string, getPreviewDomain: () => string | undefined = () => CONFIG.previewDomain): boolean {
   const index = join(dir, 'index.html');
   if (!existsSync(index)) return false;
   // serveStatic sets no Cache-Control, and headers set in its onFound come too late.
@@ -105,7 +105,7 @@ export function serveWebApp(app: Hono, dir: string): boolean {
     await next();
     if (!c.res.ok) return;
     if (c.res.headers.get('content-type')?.startsWith('text/html')) {
-      c.header('Content-Security-Policy', uiCspPolicy(servingPort(), CONFIG.previewDomain));
+      c.header('Content-Security-Policy', uiCspPolicy(servingPort(), getPreviewDomain()));
       c.header('X-Frame-Options', 'DENY');
       c.header('X-Content-Type-Options', 'nosniff');
       c.header('Referrer-Policy', 'no-referrer');

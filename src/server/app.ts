@@ -429,6 +429,8 @@ export interface AppDeps {
   limits?: ServerLimits;
   /** Which limit keys were set by the startup environment (tests passing `limits` infer differing keys when omitted). */
   envLimits?: Partial<ServerLimits>;
+  /** Dedicated HTTPS preview domain from startup environment (`RELAY_PREVIEW_DOMAIN`; overridden by Settings → Advanced). */
+  previewDomain?: string;
   /** Puts a problem report's screenshots on GitHub as a secret gist, and deletes it again (`gh`; fakes in tests). */
   screenshotGists?: {
     upload(files: GistUpload[]): Promise<ReportScreenshots>;
@@ -682,6 +684,7 @@ export function createApp({
   desktopLang,
   limits,
   envLimits,
+  previewDomain,
   push,
   alerts,
   scheduler,
@@ -708,6 +711,8 @@ export function createApp({
 }: AppDeps): Hono {
   const app = new Hono();
   const baseLimits = limits ?? limitsOf(CONFIG);
+  const basePreviewDomain = previewDomain !== undefined ? previewDomain : CONFIG.previewDomain;
+  const effectivePreviewDomain = () => settings.previewDomain(basePreviewDomain);
   const envLimitSet: Partial<ServerLimits> =
     envLimits ??
     (limits ? Object.fromEntries(SERVER_LIMIT_KEYS.filter((k) => limits[k] !== DEFAULT_LIMITS[k]).map((k) => [k, limits[k]])) : ENV_LIMITS);
@@ -796,7 +801,7 @@ export function createApp({
   app.use('*', async (c, next) => {
     if (isShuttingDown?.()) return c.json({ error: 'Server is shutting down' }, 503);
     const host = (c.req.header('host') ?? '').toLowerCase();
-    if (isPreviewHost(host, CONFIG.previewDomain)) {
+    if (isPreviewHost(host, effectivePreviewDomain())) {
       const peer = (c.env as Partial<HttpBindings> | undefined)?.incoming?.socket.remoteAddress;
       const local =
         (peer === '127.0.0.1' || peer === '::1' || peer === '::ffff:127.0.0.1') &&
@@ -2297,6 +2302,18 @@ export function createApp({
     if ('globalMaxConcurrentRuns' in b) {
       orchestrator.admission.updateLimit(res.effective.globalMaxConcurrentRuns);
     }
+    return c.json(res);
+  });
+
+  // Settings → Advanced → Remote app previews: live dedicated HTTPS domain override (wins over RELAY_PREVIEW_DOMAIN).
+  app.get('/api/settings/preview-domain', (c) => c.json(settings.previewDomainView(basePreviewDomain)));
+  app.put('/api/settings/preview-domain', async (c) => {
+    const b = await body<{ domain?: unknown }>(c);
+    const res = settings.setPreviewDomain(b.domain, {
+      envDomain: basePreviewDomain,
+      parentHost: c.req.header('host') ?? '',
+    });
+    if ('error' in res) throw new HttpError(400, res.error);
     return c.json(res);
   });
 
@@ -5842,7 +5859,7 @@ export function createApp({
   });
   previewPost('/preview', async (c) => {
     const parent = previewParent(c.req.header('host') ?? '', c.req.header('origin'));
-    const address = previewAddress(parent, servingPort(), CONFIG.previewDomain);
+    const address = previewAddress(parent, servingPort(), effectivePreviewDomain());
     const input = await body<Partial<AppPreviewRequest>>(c);
     const { ownerId, conv, alive } = previewScope(c, input);
     const target = previewTarget(conv, input, (id) => store.get(id), settings);

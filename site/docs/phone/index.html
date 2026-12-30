@@ -272,6 +272,7 @@
               </ol>
             </details>
           </li>
+          <li><a href="#app-previews">Preview apps on your phone</a></li>
           <li><a href="#security">Who can reach it</a></li>
           <li><a href="#trouble">If something goes wrong</a></li>
           <li>
@@ -400,6 +401,42 @@
             <code>tailscale serve</code> yourself and start Harness Relay with the address's name. The
             <a href="https://github.com/Agentic-System-Lab/harness-relay/blob/main/docs/remote-access.md">phone guide on GitHub</a>
             has the commands, and how to keep it running on a Mac or a Linux server.
+          </p>
+        </section>
+
+        <section id="app-previews" aria-labelledby="app-previews-title">
+          <h2 id="app-previews-title">Preview apps on your phone</h2>
+          <p>
+            On the computer running Harness Relay, previews open automatically on a fresh <code>p-….localhost</code> address with no setup.
+            On a phone, <code>localhost</code> points at the phone itself — and to keep previewed pages isolated from your chat sign-in,
+            opening <b>App preview</b> from a phone or another device needs a dedicated HTTPS domain separate from your chat address
+            (the standard Tailscale <code>.ts.net</code> setup covers the chat only).
+          </p>
+          <ol class="doc-steps">
+            <li>
+              <b>Enter your preview domain in Settings</b>: open <b>Settings → Advanced → Remote app previews</b> and enter a bare domain
+              reserved for previews (for example <code>preview.example.net</code> — no <code>https://</code> or <code>*.</code>, and on a
+              different root domain from your chat). You can also set <code>RELAY_PREVIEW_DOMAIN</code> before starting Relay; a domain
+              saved in Settings overrides the environment variable right away.
+            </li>
+            <li>
+              <b>Set up wildcard DNS and HTTPS</b>: point <code>*.preview.example.net</code> DNS records to your computer or reverse proxy
+              so the phone can reach it, serve a valid wildcard TLS certificate for <code>*.preview.example.net</code>, and open your chat
+              over HTTPS.
+            </li>
+            <li>
+              <b>Forward requests untouched</b>: configure your reverse proxy to route HTTPS traffic for <code>*.preview.example.net</code>
+              to the same Harness Relay port, preserving the incoming <code>Host</code> header without rewriting HTML (for example, turn off
+              Cloudflare Web Analytics / RUM auto-injection and Rocket Loader on the preview domain).
+            </li>
+            <li>
+              <b>Reload Harness Relay</b>: after clicking <b>Save</b> in Settings, reload the page so your browser allows frames from the
+              new preview domain. If the panel asks you to verify the preview, allow partitioned cookies for the embedded page and reopen it.
+            </li>
+          </ol>
+          <p>
+            While remote DNS or TLS is not set up yet, previews continue to work on the computer running Harness Relay. For reverse-proxy and
+            Docker details, see <a href="https://github.com/Agentic-System-Lab/harness-relay/blob/main/docs/remote-access.md#app-previews">remote app preview setup on GitHub</a>.
           </p>
         </section>
 

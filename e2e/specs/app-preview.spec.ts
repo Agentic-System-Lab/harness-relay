@@ -1624,3 +1624,166 @@ test('App preview streams live startup progress bar without overflow at 320px an
   const color = await frame.locator('#ok').evaluate((el) => getComputedStyle(el).color);
   expect(color).toBe('rgb(29, 78, 216)');
 });
+
+test('Remote preview domain error guides directly to Settings → Advanced and site docs, saves and clears domain across 320px/768px/1280px', async ({
+  page,
+  relay,
+}) => {
+  const dir = join(relay.workDir, 'remote-guide-preview');
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, 'index.html'), '<!doctype html><main>Hello remote</main>');
+
+  await page.setViewportSize({ width: 320, height: 640 });
+  await openTeamChat(page, relay, [{ name: 'Claude', provider: 'claude' }]);
+
+  await page.route(/\/api\/conversations\/[^/]+\/preview$/, async (route) => {
+    await route.fulfill({
+      status: 400,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        error:
+          'Opening app previews from a phone or another device needs a dedicated HTTPS domain. Set one in Settings → Advanced → Remote app previews (or RELAY_PREVIEW_DOMAIN), or open Relay on your computer.',
+        code: 'preview-remote-domain',
+      }),
+    });
+  });
+
+  try {
+    await chooseChatAction(page, 'Files');
+    const files = page.getByRole('dialog', { name: 'Files' });
+    await files.getByRole('button', { name: 'remote-guide-preview', exact: true }).click();
+    await files.getByRole('button', { name: 'Preview this folder' }).click();
+
+    const previewPanel = page.getByLabel('App preview', { exact: true });
+    const card = previewPanel.locator('.app-preview-remote');
+    await expect(card).toBeVisible();
+    await expect(card).toContainText('Set up a dedicated domain to preview from this device');
+    // Prerequisite setup state hides the scary failed step rail and agent error-feedback footer.
+    await expect(previewPanel.locator('.preview-steps')).toHaveCount(0);
+    await expect(previewPanel.locator('.app-preview-problems')).toHaveCount(0);
+
+    const docsLink = card.getByRole('link', { name: 'Read setup guide' });
+    await expect(docsLink).toHaveAttribute('href', 'https://harnessrelay.app/docs/phone/#app-previews');
+
+    const overflowPanel320 = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+    expect(overflowPanel320).toBeLessThanOrEqual(1);
+
+    // Clicking Open Advanced settings closes the preview panel and lands directly on Settings → Advanced → Remote app previews.
+    await card.getByRole('link', { name: 'Open Advanced settings' }).click();
+    await expect(previewPanel).toHaveCount(0);
+    await expect(page).toHaveURL(/#\/settings\/remote-preview$/);
+
+    const settingsCard = page.locator('#settings-remote-preview');
+    await expect(settingsCard).toBeVisible();
+    await expect(settingsCard.getByRole('link', { name: 'Read the remote preview guide' }).first()).toHaveAttribute(
+      'href',
+      'https://harnessrelay.app/docs/phone/#app-previews',
+    );
+
+    const input = settingsCard.getByLabel('Dedicated preview domain');
+    const saveBtn = settingsCard.getByRole('button', { name: 'Save', exact: true });
+
+    // Invalid URL format shows inline error and disables Save.
+    await input.fill('https://preview.example.net');
+    await expect(settingsCard.locator('.error-line')).toBeVisible();
+    await expect(saveBtn).toBeDisabled();
+
+    // Valid separate domain saves via real PUT /api/settings/preview-domain, normalizes to lowercase, and shows reload prompt.
+    await input.fill('Preview.Example.Net');
+    await expect(saveBtn).toBeEnabled();
+    await saveBtn.click();
+    await expect(settingsCard.locator('.runtime-limit-source')).toHaveText('Custom');
+    await expect(input).toHaveValue('preview.example.net');
+    await expect(settingsCard.getByRole('button', { name: 'Reload page' })).toBeVisible();
+
+    // Expand checklist and verify zero horizontal overflow across 320px, 768px, and 1280px.
+    await settingsCard.locator('.remote-preview-steps > summary').click();
+    for (const width of [320, 768, 1280]) {
+      await page.setViewportSize({ width, height: 800 });
+      const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+      expect(overflow, `settings width=${width}`).toBeLessThanOrEqual(1);
+    }
+
+    // Clear reverts back to unset.
+    await settingsCard.getByRole('button', { name: 'Clear', exact: true }).click();
+    await expect(settingsCard.locator('.runtime-limit-source')).toHaveText('Not set');
+    await expect(input).toHaveValue('');
+  } finally {
+    await page.unrouteAll({ behavior: 'ignoreErrors' });
+  }
+});
+
+test.describe('Remote preview domain in zh-TW on touch', () => {
+  test.use({ lang: 'zh-TW', hasTouch: true, viewport: { width: 390, height: 844 } });
+
+  test('Remote preview guidance and Advanced settings card in zh-TW link to zh-TW site docs with 44px touch targets and zero overflow at 320px and 390px', async ({
+    page,
+    relay,
+  }) => {
+    const dir = join(relay.workDir, 'remote-guide-zh');
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, 'index.html'), '<!doctype html><main>你好</main>');
+
+    await openTeamChat(page, relay, [{ name: 'Claude', provider: 'claude' }]);
+
+    await page.route(/\/api\/conversations\/[^/]+\/preview$/, async (route) => {
+      await route.fulfill({
+        status: 400,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          error:
+            '從手機或其他裝置開啟應用程式預覽需要專用的 HTTPS 網域。請到「設定 → 進階 → 遠端應用程式預覽」設定（或設定 RELAY_PREVIEW_DOMAIN），或在執行 Relay 的電腦上本機開啟。',
+          code: 'preview-remote-domain',
+        }),
+      });
+    });
+
+    try {
+      await chooseChatAction(page, '檔案');
+      const files = page.getByRole('dialog', { name: '檔案' });
+      await files.getByRole('button', { name: 'remote-guide-zh', exact: true }).click();
+      await files.getByRole('button', { name: '預覽這個資料夾' }).click();
+
+      const previewPanel = page.getByLabel('應用程式預覽', { exact: true });
+      const card = previewPanel.locator('.app-preview-remote');
+      await expect(card).toBeVisible();
+      await expect(card).toContainText('在手機或其他裝置上預覽，需要先設定專用網域');
+
+      const docsLink = card.getByRole('link', { name: '查看設定說明' });
+      const settingsLink = card.getByRole('link', { name: '前往進階設定' });
+      const retryBtn = card.getByRole('button', { name: '重試' });
+      await expect(docsLink).toHaveAttribute('href', 'https://harnessrelay.app/zh-TW/docs/phone/#app-previews');
+      await expect(previewPanel.locator('.app-preview-problems')).toHaveCount(0);
+
+      for (const control of [settingsLink, docsLink, retryBtn]) {
+        const box = await control.boundingBox();
+        expect(box).not.toBeNull();
+        expect(box!.height).toBeGreaterThanOrEqual(44);
+      }
+
+      await settingsLink.click();
+      await expect(page).toHaveURL(/#\/settings\/remote-preview$/);
+      const settingsCard = page.locator('#settings-remote-preview');
+      await expect(settingsCard).toBeVisible();
+      await expect(settingsCard).toContainText('遠端應用程式預覽');
+      const cardDocsLink = settingsCard.getByRole('link', { name: '查看遠端預覽設定說明' }).first();
+      await expect(cardDocsLink).toHaveAttribute('href', 'https://harnessrelay.app/zh-TW/docs/phone/#app-previews');
+
+      const saveBtn = settingsCard.getByRole('button', { name: '儲存', exact: true });
+      const stepsSummary = settingsCard.locator('.remote-preview-steps > summary');
+      for (const control of [saveBtn, cardDocsLink, stepsSummary]) {
+        const box = await control.boundingBox();
+        expect(box).not.toBeNull();
+        expect(box!.height).toBeGreaterThanOrEqual(44);
+      }
+
+      for (const width of [320, 390]) {
+        await page.setViewportSize({ width, height: 844 });
+        const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+        expect(overflow, `zh-TW width=${width}`).toBeLessThanOrEqual(1);
+      }
+    } finally {
+      await page.unrouteAll({ behavior: 'ignoreErrors' });
+    }
+  });
+});

@@ -319,6 +319,10 @@ describe('settings search: ranking', () => {
     expect(first('zh-TW', zhTW.settings.agentHome)).toBe('sessions#home');
     expect(first('en', en.settings.agentsView)).toBe('sessions#view');
     expect(first('zh-TW', zhTW.settings.agentsView)).toBe('sessions#view');
+    expect(first('en', 'RELAY_PREVIEW_DOMAIN')).toBe('remote-preview');
+    expect(first('zh-TW', 'RELAY_PREVIEW_DOMAIN')).toBe('remote-preview');
+    expect(first('zh-TW', '遠端預覽')).toBe('remote-preview');
+    expect(first('en', 'Remote app previews')).toBe('remote-preview');
 
     // Scenario kits, bundled skills, official MCPs, and Suggest a tool shortcut.
     expect(first('en', 'Data Engineering, BI & AI')).toBe('apps#recommended-kit:data-analytics');

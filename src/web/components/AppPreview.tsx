@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   FILE_CHANGED,
   PREVIEW_NO_RECIPE,
+  PREVIEW_REMOTE_DOMAIN,
   type AgentConfig,
   type AppPreviewRequest,
   type AppPreviewSession,
@@ -43,7 +44,9 @@ import {
 import { dialogsHeld, dialogsOpen, STILL_WORKING_MS } from '../dialogs';
 import { editorText, isDirty, isSaveKey } from '../fileEdit';
 import { codeLanguage, joinPath, lineCount, parentPath } from '../files';
-import { useT } from '../i18n';
+import { useI18n } from '../i18n';
+import { settingsHref } from '../route';
+import { siteDocUrl } from '../siteDocs';
 import { isAppWindow } from '../update';
 import { insertTranscript } from '../voice';
 import { annotateEscapeAction, annotationScreenshotUpload, type WidgetRegionSelection } from '../widget';
@@ -99,9 +102,10 @@ export function AppPreview({
   onFeedback?: (text: string) => void;
   onSendMessage?: (text: string, attachments?: AttachmentUpload[]) => Promise<boolean>;
 }) {
-  const t = useT();
+  const { t, lang } = useI18n();
   const p = t.appPreview;
   const g = t.generativeUi;
+  const remoteDocsUrl = siteDocUrl(lang, 'remotePreview');
   const panel = useRef<HTMLElement>(null);
   const frame = useRef<HTMLIFrameElement>(null);
   const annotInputRef = useRef<HTMLInputElement>(null);
@@ -137,6 +141,7 @@ export function AppPreview({
   const [launching, setLaunching] = useState(false);
   const [startProgress, setStartProgress] = useState<PreviewStartProgress | undefined>(undefined);
   const [noRecipe, setNoRecipe] = useState(false);
+  const [remoteDomainNeeded, setRemoteDomainNeeded] = useState(false);
   const [problems, setProblems] = useState<string[]>([]);
   const pending = useRef<AbortController | null>(null);
   /** Looking the target up for a preview that waits for Start preview. */
@@ -229,6 +234,7 @@ export function AppPreview({
     setFailedAt(undefined);
     setNotice('');
     setNoRecipe(false);
+    setRemoteDomainNeeded(false);
     setLaunching(false);
     setStartProgress(undefined);
     if (start) setNeedsRebuild(false);
@@ -321,6 +327,7 @@ export function AppPreview({
           );
         } else setNotice(message);
         setNoRecipe(error instanceof ApiError && error.code === PREVIEW_NO_RECIPE);
+        setRemoteDomainNeeded(error instanceof ApiError && error.code === PREVIEW_REMOTE_DOMAIN);
         setPhase('idle');
       }
     } finally {
@@ -350,6 +357,7 @@ export function AppPreview({
         setFailure((error as Error).message.slice(0, 4000));
         setFailedAt('prepare');
         setNoRecipe(error instanceof ApiError && error.code === PREVIEW_NO_RECIPE);
+        setRemoteDomainNeeded(error instanceof ApiError && error.code === PREVIEW_REMOTE_DOMAIN);
       }
     } finally {
       if (looking.current === operation) looking.current = null;
@@ -453,7 +461,9 @@ export function AppPreview({
   const busy = phase === 'starting' || phase === 'stopping';
   const container = Boolean(session?.terminal);
   const broken = container && (term.phase === 'failed' || (term.phase === 'exited' && term.code !== 0));
-  const issues = [failure, notice, ...problems, ...(broken ? [terminalTail(terminalOutput.current)] : [])].filter(Boolean);
+  const issues = [remoteDomainNeeded ? '' : failure, notice, ...problems, ...(broken ? [terminalTail(terminalOutput.current)] : [])].filter(
+    Boolean,
+  );
   const showEditTab = previewShowsEditTab(hasChat, Boolean(folder));
   const showViews = container || showEditTab;
   const showPage = view === 'page' && (!container || framed);
@@ -826,7 +836,7 @@ export function AppPreview({
         ? p.stopped
         : (stageText ?? (step ? p.stepNow[step] : !busy ? status : undefined));
   /** The step it is at, or the one it failed at: shown as the steps' rail. */
-  const railAt = step ?? (failure ? failedAt : undefined);
+  const railAt = step ?? (failure && !remoteDomainNeeded ? failedAt : undefined);
   // Its page shown and loaded: "The preview is open." for two seconds.
   const pageOpen = Boolean(session) && (container ? framed && loaded : loaded);
   useEffect(() => {
@@ -1123,6 +1133,27 @@ export function AppPreview({
             <pre className="error-line app-preview-error" role="alert">
               {failure}
             </pre>
+          ) : remoteDomainNeeded ? (
+            <div className="app-preview-remote" role="alert">
+              <p className="app-preview-remote-title">{p.remoteDomain.title}</p>
+              <p className="muted small">{p.remoteDomain.hint}</p>
+              <div className="app-preview-remote-actions">
+                <a className="primary small-button app-preview-remote-link" href={settingsHref('remote-preview')} onClick={() => onClose()}>
+                  {p.remoteDomain.openSettings}
+                </a>
+                <a className="ghost small-button app-preview-remote-link" href={remoteDocsUrl} target="_blank" rel="noreferrer">
+                  <ExternalIcon size={14} />
+                  {p.remoteDomain.readDocs}
+                </a>
+                <button type="button" className="ghost small-button" disabled={busy} onClick={() => void change(true)}>
+                  {t.dialogs.retry}
+                </button>
+              </div>
+              <details className="dialog-details">
+                <summary>{t.dialogs.details}</summary>
+                <pre>{failure}</pre>
+              </details>
+            </div>
           ) : (
             <div className="dialog-failure app-preview-failure" role="alert">
               <p>{p.stepFailed[failedAt ?? 'prepare']}</p>

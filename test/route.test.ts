@@ -191,6 +191,7 @@ describe('client routes', () => {
         'limits',
         'handoffs',
         'sessions',
+        'remote-preview',
         'publish',
         'shares',
         'browsers',

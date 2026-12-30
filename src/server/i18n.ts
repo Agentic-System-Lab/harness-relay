@@ -495,7 +495,14 @@ const zhTW = {
   previewProjectEntry:
     '這個資料夾沒有預覽的做法。請加上 Dockerfile（需要資料庫時加上 compose.yaml），或在 package.json 加入 start 或 build 指令碼，或選擇可直接開啟的 HTML 頁面。',
   previewOrigin: '請從 Harness Relay 的介面開啟預覽。',
-  previewRemote: '遠端預覽需要專用的 HTTPS 網域。請設定 RELAY_PREVIEW_DOMAIN，或從本機開啟。',
+  previewRemote:
+    '從手機或其他裝置開啟應用程式預覽需要專用的 HTTPS 網域。請到「設定 → 進階 → 遠端應用程式預覽」設定（或設定 RELAY_PREVIEW_DOMAIN），或在執行 Relay 的電腦上本機開啟。',
+  previewRemoteHttps: '從其他裝置開啟應用程式預覽必須透過 HTTPS 連線。請改用 HTTPS 網址（例如 Tailscale）開啟，或改在電腦本機開啟。',
+  previewRemoteSameSite:
+    '遠端預覽網域不能和聊天網址共用同一個主網域，才能把預覽頁面和登入狀態分開。請到「設定 → 進階 → 遠端應用程式預覽」更換為獨立的網域。',
+  previewDomainInvalid: '請輸入有效的網域名稱（例如 preview.example.net），不要包含 https://、萬用字元 *.、連接埠或路徑。',
+  previewDomainLocalhost: '不能使用 localhost 或 .localhost 作為遠端預覽網域：請填寫手機也連得到的獨立 HTTPS 網域。',
+  previewDomainSameSite: '這個網域和目前聊天網址共用同一個主網域。為了把預覽和登入狀態隔開，請改用另一個獨立的網域。',
   previewBusy: '預覽正在啟動或已達數量上限，請稍後再試。',
   previewFailed: '無法啟動預覽。',
   previewServiceFailed: '預覽伺服器沒有回應。請重建預覽並檢查啟動訊息。',
@@ -2769,7 +2776,17 @@ const en: ServerMessages = {
   previewProjectEntry:
     'This folder has no way to preview it. Add a Dockerfile (and compose.yaml if it needs a database), a start or build script to package.json, or select a ready-to-serve HTML page.',
   previewOrigin: 'Open the preview from the Harness Relay interface.',
-  previewRemote: 'Remote previews require a dedicated HTTPS domain. Set RELAY_PREVIEW_DOMAIN or open Relay locally.',
+  previewRemote:
+    'Opening app previews from a phone or another device needs a dedicated HTTPS domain. Set one in Settings → Advanced → Remote app previews (or RELAY_PREVIEW_DOMAIN), or open Relay on your computer.',
+  previewRemoteHttps:
+    'Remote app previews require opening Harness Relay over HTTPS. Use your HTTPS address (such as Tailscale), or open Relay on your computer.',
+  previewRemoteSameSite:
+    'The remote preview domain must be a separate domain from this chat’s address so preview pages stay isolated from your sign-in. Update it in Settings → Advanced → Remote app previews.',
+  previewDomainInvalid: 'Enter a valid domain name (for example, preview.example.net) without https://, *., a port, or a path.',
+  previewDomainLocalhost:
+    'Cannot use localhost or .localhost for remote previews: enter a dedicated HTTPS domain reachable from your phone.',
+  previewDomainSameSite:
+    'This domain shares the same root domain as your chat address. Choose a separate domain so preview pages stay isolated from your sign-in.',
   previewBusy: 'A preview is starting or the preview limit has been reached. Try again shortly.',
   previewFailed: 'The preview could not start.',
   previewServiceFailed: 'The preview server stopped responding. Rebuild the preview and check its startup output.',

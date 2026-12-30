@@ -16182,4 +16182,111 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
       db.close();
     }
   });
+
+  it('cross-checks Bend remote preview domain resolution, isolation gate, save validation, and CSP guard against real TS code', async () => {
+    const sec = await load('security');
+    const { remotePreviewFailureReason, resolvePreviewDomain, validatePreviewDomain } = await import('../src/shared/previewDomain');
+    const { previewAddress } = await import('../src/server/previewTarget');
+    const { previewFramePolicy } = await import('../src/server/ports');
+    const { PREVIEW_REMOTE_DOMAIN } = await import('../src/shared/types');
+
+    const bools = [false, true] as const;
+
+    // 1. Exhaustive 2^2 cross-check of preview_domain_resolve against resolvePreviewDomain() and real SettingsStore.
+    const sourceTag = { saved: 'SavedDomain', env: 'EnvDomain', unset: 'UnsetDomain' } as const;
+    for (const savedValid of bools) {
+      for (const envValid of bools) {
+        const saved = savedValid ? 'saved.preview.net' : 'https://bad';
+        const env = envValid ? 'env.preview.net' : '*.bad.net';
+        const tsRes = resolvePreviewDomain(saved, env);
+        const bendTag = (sec.preview_domain_resolve!(savedValid, envValid) as { $: string }).$;
+        expect(sourceTag[tsRes.source], `resolve:${savedValid}/${envValid}`).toBe(bendTag);
+
+        const db = openDatabase(':memory:');
+        try {
+          const settings = new SettingsStore(db);
+          db.prepare("INSERT OR REPLACE INTO app_settings (key, value) VALUES ('preview_domain', ?)").run(saved);
+          const view = settings.previewDomainView(env);
+          expect(sourceTag[view.source], `store:${savedValid}/${envValid}`).toBe(bendTag);
+        } finally {
+          db.close();
+        }
+      }
+    }
+
+    // 2. Exhaustive 2^4 cross-check of remote_preview_gate against remotePreviewFailureReason() and previewAddress().
+    for (const isLocal of bools) {
+      for (const isHttps of bools) {
+        for (const domainValid of bools) {
+          for (const sharesSite of bools) {
+            const parent = new URL(`${isHttps ? 'https' : 'http'}://${isLocal ? 'localhost:8787' : 'relay.my-tailnet.ts.net'}`);
+            const domain = !domainValid ? undefined : sharesSite ? 'preview.my-tailnet.ts.net' : 'preview.other-site.net';
+            const reason = remotePreviewFailureReason(parent, domain);
+            const tsTag =
+              reason === undefined
+                ? isLocal
+                  ? 'PreviewAllowLocal'
+                  : 'PreviewAllowRemote'
+                : reason === 'not-https'
+                  ? 'PreviewDenyNotHttps'
+                  : reason === 'same-site'
+                    ? 'PreviewDenySameSite'
+                    : 'PreviewDenyMissingDomain';
+            const bendTag = (sec.remote_preview_gate!(isLocal, isHttps, domainValid, sharesSite) as { $: string }).$;
+            expect(tsTag, `gate:${isLocal}/${isHttps}/${domainValid}/${sharesSite}`).toBe(bendTag);
+
+            if (bendTag === 'PreviewAllowLocal' || bendTag === 'PreviewAllowRemote') {
+              const out = previewAddress(parent, 8787, domain);
+              expect(out.protocol).toBe(isLocal ? 'http:' : 'https:');
+            } else {
+              expect(() => previewAddress(parent, 8787, domain)).toThrowError(
+                expect.objectContaining({ status: 400, code: PREVIEW_REMOTE_DOMAIN }),
+              );
+            }
+          }
+        }
+      }
+    }
+
+    // 3. Exhaustive 2^4 cross-check of preview_domain_save_allowed against validatePreviewDomain() and SettingsStore.setPreviewDomain().
+    for (const syntaxValid of bools) {
+      for (const isLocalhost of bools) {
+        for (const parentIsLocal of bools) {
+          for (const sharesSite of bools) {
+            const raw = isLocalhost
+              ? 'sub.localhost'
+              : !syntaxValid
+                ? 'https://preview.other.net'
+                : sharesSite
+                  ? 'preview.my-tailnet.ts.net'
+                  : 'preview.other-site.net';
+            const parentHost = parentIsLocal ? 'localhost:8787' : 'relay.my-tailnet.ts.net';
+            const tsOk = validatePreviewDomain(raw, parentHost).ok;
+            const bendOk = Boolean(sec.preview_domain_save_allowed!(syntaxValid, isLocalhost, parentIsLocal, sharesSite));
+            expect(tsOk, `save:${syntaxValid}/${isLocalhost}/${parentIsLocal}/${sharesSite}`).toBe(bendOk);
+
+            const db = openDatabase(':memory:');
+            try {
+              const settings = new SettingsStore(db);
+              const res = settings.setPreviewDomain(raw, { parentHost, envDomain: undefined });
+              expect(!('error' in res), `store-save:${syntaxValid}/${isLocalhost}/${parentIsLocal}/${sharesSite}`).toBe(bendOk);
+            } finally {
+              db.close();
+            }
+          }
+        }
+      }
+    }
+
+    // 4. Exhaustive 2^2 cross-check of csp_includes_preview_domain against previewFramePolicy().
+    for (const syntaxValid of bools) {
+      for (const isLocalhost of bools) {
+        const domain = isLocalhost ? 'sub.localhost' : syntaxValid ? 'preview.other-site.net' : 'preview.net; script-src *';
+        const policy = previewFramePolicy(8787, domain);
+        const tsIncluded = policy.includes(' https://*.');
+        const bendIncluded = Boolean(sec.csp_includes_preview_domain!(syntaxValid, isLocalhost));
+        expect(tsIncluded, `csp:${syntaxValid}/${isLocalhost}`).toBe(bendIncluded);
+      }
+    }
+  });
 });

@@ -702,7 +702,7 @@ const webResolved = resolveWebAppDir();
 if (webResolved.fellBackFromEnv) {
   console.warn(`[server] RELAY_WEB_DIR (${webResolved.envDir}) has no index.html; serving bundled web UI from ${webResolved.dir} instead.`);
 }
-const built = serveWebApp(app, webResolved.dir);
+const built = serveWebApp(app, webResolved.dir, () => settings.previewDomain(CONFIG.previewDomain));
 if (!built) {
   if (!isDevRun()) {
     console.error(`[server] Web UI is not built (checked ${webResolved.dir}; RELAY_WEB_DIR=${process.env.RELAY_WEB_DIR ?? '(unset)'}).`);
@@ -837,7 +837,7 @@ const server = serve({ fetch: app.fetch, port, hostname: host }, (info) => {
 // A preview app's WebSockets (see `AppPreviews.upgrade`); no other route of this server upgrades.
 (server as import('node:http').Server).on('upgrade', (request, socket, head) => {
   const where = (request.headers.host ?? '').toLowerCase();
-  if (!isPreviewHost(where, CONFIG.previewDomain)) return socket.destroy();
+  if (!isPreviewHost(where, settings.previewDomain(CONFIG.previewDomain))) return socket.destroy();
   const peer = request.socket.remoteAddress;
   // On this computer, unless something in between forwarded it (as the app's middleware decides).
   const local =

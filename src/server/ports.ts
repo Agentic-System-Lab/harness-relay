@@ -1,3 +1,5 @@
+import { validatePreviewDomainSyntax } from '../shared/previewDomain';
+
 /**
  * Harness Relay's ports. `npm start` and the desktop app serve the API (and the built UI) on 8787;
  * `npm run dev` serves its API on another port, so a dev server runs beside the Harness Relay you use
@@ -32,7 +34,8 @@ export function apiPort(env: NodeJS.ProcessEnv = process.env): number {
 
 /** Browsers also apply the parent page's frame-src when an embedded app navigates its own frame. */
 export function previewFramePolicy(port: number, domain?: string): string {
-  return 'frame-src about: http://*.localhost:' + port + (domain ? ' https://*.' + domain : '');
+  const checked = domain ? validatePreviewDomainSyntax(domain) : undefined;
+  return 'frame-src about: http://*.localhost:' + port + (checked?.ok ? ' https://*.' + checked.domain : '');
 }
 
 /**

@@ -2150,6 +2150,29 @@ export const PREVIEW_NO_RECIPE = 'preview-no-recipe';
 /** The error code of an app a turn added that cannot run in a preview (`POST …/preview/changed`): the chat says why and offers to ask its author to fix it. */
 export const PREVIEW_NOT_READY = 'preview-not-ready';
 
+/** The error code when a remote browser tries to start an app preview without a valid separate HTTPS preview domain. */
+export const PREVIEW_REMOTE_DOMAIN = 'preview-remote-domain';
+
+/** Where the effective remote preview domain comes from: saved in Settings → Advanced, startup env (`RELAY_PREVIEW_DOMAIN`), or unset. */
+export type PreviewDomainSource = 'saved' | 'env' | 'unset';
+
+/** Settings → Advanced → Remote app previews (`GET`/`PUT /api/settings/preview-domain`). */
+export interface PreviewDomainSettingsView {
+  /** Effective remote preview domain used now (saved override wins over `RELAY_PREVIEW_DOMAIN`). */
+  effective?: string;
+  /** Domain saved in Settings → Advanced → Remote app previews, if any. */
+  saved?: string;
+  /** Startup `RELAY_PREVIEW_DOMAIN` environment variable, if set and valid. */
+  env?: string;
+  source: PreviewDomainSource;
+}
+
+/** Validation failure kinds for a remote preview domain entered in Settings → Advanced. */
+export type PreviewDomainValidationError = 'invalid' | 'localhost' | 'same-site';
+
+/** Why a remote browser cannot start an app preview yet (`remotePreviewFailureReason()`). */
+export type PreviewRemoteReason = 'missing' | 'not-https' | 'same-site';
+
 /**
  * Files whose change says a turn made or changed an app: what runs one (a compose file, a Dockerfile,
  * a package.json), an index page, and the usual entry of a web app or terminal program in another

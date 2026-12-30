@@ -163,6 +163,7 @@ import type {
   SkillRequest,
   LimitsSettingsPatch,
   LimitsSettingsView,
+  PreviewDomainSettingsView,
   ServerLimits,
   SettingsUpdate,
   SettingsView,
@@ -1696,6 +1697,11 @@ export const api = {
   limitsSettings: () => request<LimitsSettingsView>('GET', '/api/settings/limits'),
   /** Saves or clears runtime limit overrides immediately without restarting the server. */
   updateLimitsSettings: (patch: LimitsSettingsPatch) => request<LimitsSettingsView>('PUT', '/api/settings/limits', patch),
+  /** Settings → Advanced → Remote app previews: effective remote preview domain, saved override, env and source. */
+  previewDomainSettings: () => request<PreviewDomainSettingsView>('GET', '/api/settings/preview-domain'),
+  /** Saves or clears (`null`) the dedicated HTTPS remote preview domain override. */
+  updatePreviewDomainSettings: (domain: string | null) =>
+    request<PreviewDomainSettingsView>('PUT', '/api/settings/preview-domain', { domain }),
   /** This version, and the desktop app's updates (only the version otherwise). */
   update: () => request<UpdateStatus>('GET', '/api/update'),
   /**

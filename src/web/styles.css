@@ -14435,6 +14435,119 @@ a.share-row-title:focus-visible .inline-link-icon {
   }
 }
 
+/* Settings → Advanced → Remote app previews */
+.remote-preview-card .remote-preview-why,
+.remote-preview-card .remote-preview-env-note,
+.remote-preview-card .remote-preview-hint {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.remote-preview-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.remote-preview-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.remote-preview-field > label {
+  font-weight: 500;
+}
+
+.remote-preview-input-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.remote-preview-input-row > input {
+  flex: 1 1 200px;
+  min-width: 0;
+}
+
+.remote-preview-note {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+}
+
+.remote-preview-note > p {
+  margin: 0;
+  flex: 1 1 12rem;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.remote-preview-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.remote-preview-docs-link {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  text-decoration: none;
+  max-width: 100%;
+}
+
+.remote-preview-steps {
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface);
+  overflow: hidden;
+}
+
+.remote-preview-steps > summary {
+  padding: 10px 14px;
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.remote-preview-steps-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 0 14px 12px;
+}
+
+.remote-preview-steps-body > p {
+  margin: 0;
+}
+
+.remote-preview-steps-body > ol {
+  margin: 0;
+  padding-inline-start: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  overflow-wrap: anywhere;
+}
+
+@media (pointer: coarse) {
+  .remote-preview-input-row > input,
+  .remote-preview-input-row > button,
+  .remote-preview-note > button,
+  .remote-preview-actions > button,
+  .remote-preview-actions > a,
+  .remote-preview-steps > summary {
+    min-height: 44px;
+  }
+}
+
 /* The notification inbox (the bell beside the sidebar's collapse button): the team's notifications,
    the newest first, each a link to its chat. */
 .modal.inbox-dialog {
