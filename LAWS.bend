@@ -11882,3 +11882,42 @@ law csp_preview_domain_rejects_localhost:
 
 law csp_preview_domain_allows_valid:
   {Sec.csp_includes_preview_domain(True{}, False{}) == True{} : Bool}
+
+# --- Built-in Tailscale-only preview HTTPS listener & CSP port suffix (src/server/previewTls.ts) ---
+
+law preview_tls_bind_rejects_non_tailscale_ip:
+  for port_ok: Bool
+  {Sec.preview_tls_bind_allowed(False{}, port_ok) == False{} : Bool}
+
+law preview_tls_bind_rejects_invalid_port:
+  for ip_ok: Bool
+  {Sec.preview_tls_bind_allowed(ip_ok, False{}) == False{} : Bool}
+
+law preview_tls_bind_allows_tailscale_unprivileged:
+  {Sec.preview_tls_bind_allowed(True{}, True{}) == True{} : Bool}
+
+law preview_tls_request_denies_api_and_non_preview:
+  {Sec.preview_tls_request_allowed(False{}, False{}) == False{} : Bool}
+
+law preview_tls_request_allows_preview_host:
+  for probe_ok: Bool
+  {Sec.preview_tls_request_allowed(True{}, probe_ok) == True{} : Bool}
+
+law preview_tls_request_allows_valid_probe:
+  for preview_ok: Bool
+  {Sec.preview_tls_request_allowed(preview_ok, True{}) == True{} : Bool}
+
+law csp_preview_port_suffix_never_on_invalid_domain:
+  for is_localhost: Bool
+  for port_ok: Bool
+  for is_443: Bool
+  {Sec.csp_preview_port_suffix(False{}, is_localhost, port_ok, is_443) == False{} : Bool}
+
+law csp_preview_port_suffix_never_on_default_443:
+  for syntax_valid: Bool
+  for is_localhost: Bool
+  for port_ok: Bool
+  {Sec.csp_preview_port_suffix(syntax_valid, is_localhost, port_ok, True{}) == False{} : Bool}
+
+law csp_preview_port_suffix_allows_valid_custom_port:
+  {Sec.csp_preview_port_suffix(True{}, False{}, True{}, False{}) == True{} : Bool}

@@ -1787,3 +1787,119 @@ test.describe('Remote preview domain in zh-TW on touch', () => {
     }
   });
 });
+
+test('Remote preview one-click DuckDNS/Cloudflare auto-setup and 3-step verification work cleanly across 320px/768px/1280px', async ({
+  page,
+  relay,
+}) => {
+  let state: Record<string, unknown> = {
+    source: 'unset',
+    tailscaleRunning: true,
+    detectedTailscaleIp: '100.101.20.30',
+  };
+
+  await page.route(/\/api\/settings\/preview-domain$/, async (route) => {
+    if (route.request().method() === 'GET') {
+      await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(state) });
+    } else {
+      await route.continue();
+    }
+  });
+  await page.route(/\/api\/settings\/preview-domain\/auto$/, async (route) => {
+    if (route.request().method() === 'POST') {
+      const body = route.request().postDataJSON() as { provider: 'duckdns' | 'cloudflare'; domain: string; port?: number };
+      const domain = body.provider === 'duckdns' && !body.domain.endsWith('.duckdns.org') ? `${body.domain}.duckdns.org` : body.domain;
+      const port = body.port ?? 8444;
+      state = {
+        effective: domain,
+        saved: domain,
+        httpsPort: port,
+        source: 'saved',
+        tailscaleRunning: true,
+        detectedTailscaleIp: '100.101.20.30',
+        auto: {
+          provider: body.provider,
+          domain,
+          port,
+          targetIp: '100.101.20.30',
+          hasToken: true,
+          tokenMasked: '••••abcd',
+          certExpiresAt: Date.now() + 80 * 24 * 60 * 60 * 1000,
+          listenerActive: true,
+        },
+      };
+      await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(state) });
+    } else if (route.request().method() === 'DELETE') {
+      state = { source: 'unset', tailscaleRunning: true, detectedTailscaleIp: '100.101.20.30' };
+      await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(state) });
+    } else {
+      await route.continue();
+    }
+  });
+  await page.route(/\/api\/settings\/preview-domain\/check$/, async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        ok: true,
+        domain: 'my-relay.duckdns.org',
+        port: 8444,
+        checkedAt: Date.now(),
+        steps: [
+          { id: 'dns', ok: true, detail: 'Wildcard DNS resolves (p-check-abc.my-relay.duckdns.org → 100.101.20.30).' },
+          { id: 'tls', ok: true, detail: 'Wildcard HTTPS certificate for *.my-relay.duckdns.org is valid (expires 2027-03-30).' },
+          { id: 'proxy', ok: true, detail: 'Reached Harness Relay over p-check-abc.my-relay.duckdns.org:8444 with Host preserved.' },
+        ],
+      }),
+    });
+  });
+
+  try {
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.goto(`${relay.base}/#/settings/remote-preview`);
+    const card = page.locator('#settings-remote-preview');
+    await expect(card).toBeVisible();
+
+    // When Tailscale is connected, card opens on One-click auto setup and displays the detected private Tailscale IP.
+    await expect(card.locator('.remote-preview-ts-banner')).toContainText('100.101.20.30');
+
+    // Switching to Cloudflare and back to DuckDNS updates labels cleanly.
+    await card.getByRole('radio', { name: /Cloudflare/ }).click();
+    await expect(card.getByLabel('Cloudflare preview domain')).toBeVisible();
+    await card.getByRole('radio', { name: /DuckDNS/ }).click();
+    await expect(card.getByLabel('DuckDNS subdomain')).toBeVisible();
+
+    // Fill DuckDNS subdomain + token and trigger one-click setup.
+    await card.getByLabel('DuckDNS subdomain').fill('my-relay');
+    await card.getByLabel(/API Token/).fill('mock-duckdns-token-1234567890abcd');
+    await card.getByRole('button', { name: 'Set up automatically' }).click();
+
+    await expect(card.locator('.remote-preview-active-url')).toContainText('https://*.my-relay.duckdns.org:8444');
+    await expect(card.locator('.remote-preview-listener-pill.is-on')).toBeVisible();
+    await expect(card.getByRole('button', { name: 'Reload page' })).toBeVisible();
+
+    // Run 3-step automated verification and verify all 3 steps pass.
+    await card.getByRole('button', { name: 'Test 3-step setup' }).click();
+    const checkBox = card.locator('.remote-preview-check.is-ok');
+    await expect(checkBox).toBeVisible();
+    await expect(checkBox.locator('.remote-preview-check-item.is-ok')).toHaveCount(3);
+
+    // Expand checklist and verify recommended domain registrar links and zero horizontal overflow across 320px/768px/1280px.
+    await card.locator('.remote-preview-steps > summary').click();
+    await expect(card.locator('.remote-preview-registrars a[href="https://www.duckdns.org/"]')).toBeVisible();
+    await expect(card.locator('.remote-preview-registrars a[href="https://www.cloudflare.com/products/registrar/"]')).toBeVisible();
+    await expect(card.locator('.remote-preview-registrars a[href="https://porkbun.com/"]')).toBeVisible();
+
+    for (const width of [320, 768, 1280]) {
+      await page.setViewportSize({ width, height: 844 });
+      const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+      expect(overflow, `auto-setup width=${width}`).toBeLessThanOrEqual(1);
+    }
+
+    // Turn off & remove clears the auto card cleanly.
+    await card.getByRole('button', { name: 'Turn off & remove' }).click();
+    await expect(card.locator('.remote-preview-active-box')).toHaveCount(0);
+  } finally {
+    await page.unrouteAll({ behavior: 'ignoreErrors' });
+  }
+});

@@ -16291,5 +16291,44 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
         expect(tsIncluded, `csp:${syntaxValid}/${isLocalhost}`).toBe(bendIncluded);
       }
     }
+
+    // 5. Exhaustive 2^2 cross-check of preview_tls_bind_allowed against previewTlsBindAllowed().
+    const { previewTlsBindAllowed } = await import('../src/shared/previewDomain');
+    const { previewTlsRequestAllowed } = await import('../src/server/previewTls');
+    for (const isTailscale of bools) {
+      for (const portOk of bools) {
+        const ip = isTailscale ? '100.88.12.34' : '0.0.0.0';
+        const port = portOk ? 8444 : 443;
+        expect(previewTlsBindAllowed(ip, port), `bind:${isTailscale}/${portOk}`).toBe(
+          Boolean(sec.preview_tls_bind_allowed!(isTailscale, portOk)),
+        );
+      }
+    }
+
+    // 6. Exhaustive 2^2 cross-check of preview_tls_request_allowed against previewTlsRequestAllowed().
+    for (const isPreviewHostMatch of bools) {
+      for (const isValidProbe of bools) {
+        expect(previewTlsRequestAllowed(isPreviewHostMatch, isValidProbe), `req:${isPreviewHostMatch}/${isValidProbe}`).toBe(
+          Boolean(sec.preview_tls_request_allowed!(isPreviewHostMatch, isValidProbe)),
+        );
+      }
+    }
+
+    // 7. Exhaustive 2^4 cross-check of csp_preview_port_suffix against previewFramePolicy().
+    for (const syntaxValid of bools) {
+      for (const isLocalhost of bools) {
+        for (const portOk of bools) {
+          for (const isDefault443 of bools) {
+            const domain = isLocalhost ? 'sub.localhost' : syntaxValid ? 'my-relay.duckdns.org' : 'bad; script-src *';
+            const httpsPort = isDefault443 ? 443 : portOk ? 8444 : 80;
+            const policy = previewFramePolicy(8787, domain, httpsPort);
+            const hasPortSuffix = / https:\/\/\*\.[^ ]+:\d+/.test(policy);
+            expect(hasPortSuffix, `csp-port:${syntaxValid}/${isLocalhost}/${portOk}/${isDefault443}`).toBe(
+              Boolean(sec.csp_preview_port_suffix!(syntaxValid, isLocalhost, portOk, isDefault443)),
+            );
+          }
+        }
+      }
+    }
   });
 });

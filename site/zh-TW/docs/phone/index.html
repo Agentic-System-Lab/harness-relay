@@ -363,20 +363,17 @@
           </p>
           <ol class="doc-steps">
             <li>
-              <b>在設定填入專用網域</b>：打開<b>設定 → 進階 → 遠端應用程式預覽</b>，填入只給預覽用的網域名稱（例如 <code>preview.example.net</code>，不要加 <code>https://</code> 或 <code>*.</code>，且不能和聊天網址共用同一個主網域）。也可以改在啟動前透過環境變數 <code>RELAY_PREVIEW_DOMAIN</code> 設定；在設定頁儲存的值會立即覆蓋環境變數。
+              <b>推薦 — 一鍵自動設定（DuckDNS 或 Cloudflare）</b>：打開<b>設定 → 進階 → 遠端應用程式預覽</b>，選擇<b>一鍵自動設定</b>並挑選 <b>DuckDNS（免費、約 2 分鐘）</b> 或 <b>Cloudflare（自有網域）</b>，填入網域與 API Token 後點擊<b>一鍵自動設定</b>。Harness Relay 會把萬用字元 DNS 指向這台電腦私有的 Tailscale 內網 IP（不公開到公網），自動透過 Let's Encrypt ACME DNS-01 簽發並於到期前自動續期萬用字元 HTTPS 憑證，並內建預覽專用 HTTPS 伺服器（預設連接埠 <code>8444</code>），無需額外安裝 Caddy 或其他軟體；Token 與憑證私鑰皆加密保存，絕不交給 AI 成員。
             </li>
             <li>
-              <b>設定萬用字元 DNS 與 HTTPS 憑證</b>：將 <code>*.preview.example.net</code> 的 DNS 指到你的電腦或反向代理（讓手機解析得到），並為 <code>*.preview.example.net</code> 準備有效的萬用字元 TLS 憑證，且透過 HTTPS 開啟聊天。
+              <b>或改用手動設定</b>：在<b>設定 → 進階 → 遠端應用程式預覽</b>切換到<b>手動填寫網域</b>，填入只給預覽用的網域名稱（例如 <code>preview.example.net</code>，不要加 <code>https://</code> 或 <code>*.</code>，且不能和聊天網址共用同一個主網域；也可在啟動前設定 <code>RELAY_PREVIEW_DOMAIN</code>），再自行設定萬用字元 DNS、萬用字元 TLS 憑證與保留 <code>Host</code> 標頭且不改寫 HTML 的反向代理（例如關閉 Cloudflare Rocket Loader 與 Web Analytics 自動注入）。
             </li>
             <li>
-              <b>讓反向代理原樣轉送</b>：將 <code>*.preview.example.net</code> 的 HTTPS 請求轉送到同一個 Harness Relay 連接埠，保留原本的 <code>Host</code> 標頭，並不要改寫 HTML（例如在 Cloudflare 關閉 Web Analytics／RUM 自動注入與 Rocket Loader）。
-            </li>
-            <li>
-              <b>重新載入頁面</b>：在設定頁按<b>儲存</b>後，重新載入 Harness Relay 頁面讓瀏覽器接受新預覽網域的內嵌框；若面板提示無法驗證預覽，請允許內嵌頁面使用分割 Cookie 再重新開啟。
+              <b>自動檢查並重新載入</b>：在設定頁點擊<b>自動檢查三步驟</b>即可一次驗證萬用字元 DNS、萬用字元 HTTPS 憑證與回連 Relay 的 <code>Host</code> 標頭；完成後點擊<b>重新載入頁面</b>讓瀏覽器接受新預覽網域的內嵌框。若面板提示無法驗證預覽，請允許內嵌頁面使用分割 Cookie 再重新開啟。
             </li>
           </ol>
           <p>
-            尚未設定好遠端網域時，仍然可以在執行 Harness Relay 的電腦上正常使用預覽。更多反向代理與 Docker 細節請見
+            還沒有獨立網域？推薦使用 <a href="https://www.duckdns.org/">DuckDNS</a>（免費、免刷卡、原生支援萬用字元）、<a href="https://www.cloudflare.com/products/registrar/">Cloudflare Registrar</a>（批發原價、內建 DNS）或 <a href="https://porkbun.com/">Porkbun</a>。尚未設定好遠端網域時，仍然可以在執行 Harness Relay 的電腦上正常使用預覽。更多反向代理與 Docker 細節請見
             <a href="https://github.com/Agentic-System-Lab/harness-relay/blob/main/docs/remote-access.zh-TW.md#應用程式預覽">GitHub 上的應用程式預覽遠端設定</a>。
           </p>
         </section>

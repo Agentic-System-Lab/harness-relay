@@ -1103,6 +1103,43 @@ def csp_includes_preview_domain(syntax_valid: Bool, is_localhost: Bool) -> Bool:
     case _ _:
       False{}
 
+# Built-in preview-only HTTPS listener bind gate (`previewTlsBindAllowed()`, src/shared/previewDomain.ts;
+# `PreviewTlsManager.startListener()`, src/server/previewTls.ts).
+# Binds ONLY to a validated private Tailscale CGNAT IPv4 (`100.64.0.0/10`) on an unprivileged port
+# (`1024..65535`) — never `0.0.0.0`, never a public IP, and never a privileged port.
+def preview_tls_bind_allowed(is_tailscale_ipv4: Bool, port_unprivileged: Bool) -> Bool:
+  match is_tailscale_ipv4 port_unprivileged:
+    case True{} True{}:
+      True{}
+    case _ _:
+      False{}
+
+# Built-in preview-only HTTPS listener request gate (`previewTlsRequestAllowed()`, src/server/previewTls.ts).
+# Serves ONLY active preview hostnames or a valid active one-time health probe; never `/api/*` or chat UI.
+def preview_tls_request_allowed(is_preview_host: Bool, is_valid_probe: Bool) -> Bool:
+  match is_preview_host is_valid_probe:
+    case True{} _:
+      True{}
+    case False{} True{}:
+      True{}
+    case False{} False{}:
+      False{}
+
+# CSP `frame-src` non-443 HTTPS port suffix guard (`previewFramePolicy()`, src/server/ports.ts).
+# Emits `:<port>` only when the preview domain is valid non-localhost and `port` is a valid non-443 port.
+def csp_preview_port_suffix(
+  syntax_valid: Bool,
+  is_localhost: Bool,
+  port_unprivileged: Bool,
+  is_default_443: Bool
+) -> Bool:
+  match syntax_valid is_localhost port_unprivileged is_default_443:
+    case True{} False{} True{} False{}:
+      True{}
+    case _ _ _ _:
+      False{}
+
+
 
 
 

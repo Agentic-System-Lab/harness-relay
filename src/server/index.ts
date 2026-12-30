@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { existsSync, lstatSync, mkdirSync, realpathSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { AppPreviews, isPreviewHost } from './appPreviews';
+import { PreviewTlsManager } from './previewTls';
 import { previewObserveTool } from './previewObserve';
 import { previewVerifyTool } from './previewVerify';
 import { memorySearchTool } from './memoryTools';
@@ -632,8 +633,26 @@ gateway.register([
   memorySearchTool(orchestrator.memory, store),
 ]);
 const publisher = new AppPublisher(settings.publish, { owner: previewOwner });
+const previewTls = new PreviewTlsManager(db, settings, previews, {
+  secrets,
+  tailscale: {
+    status: () => {
+      const bin = findTailscale(process.env);
+      return bin ? new Tailscale(bin, process.env).status() : Promise.resolve({ running: false });
+    },
+    serveStatus: () => {
+      const bin = findTailscale(process.env);
+      return bin ? new Tailscale(bin, process.env).serveStatus() : Promise.resolve(undefined);
+    },
+    share: (p, https) => {
+      const bin = findTailscale(process.env);
+      return bin ? new Tailscale(bin, process.env).share(p, https) : Promise.resolve({ kind: 'failed', output: 'Tailscale not installed' });
+    },
+  },
+});
 const app = createApp({
   previews,
+  previewTls,
   publisher,
   teams,
   outlookPs,
@@ -702,7 +721,10 @@ const webResolved = resolveWebAppDir();
 if (webResolved.fellBackFromEnv) {
   console.warn(`[server] RELAY_WEB_DIR (${webResolved.envDir}) has no index.html; serving bundled web UI from ${webResolved.dir} instead.`);
 }
-const built = serveWebApp(app, webResolved.dir, () => settings.previewDomain(CONFIG.previewDomain));
+const built = serveWebApp(app, webResolved.dir, () => {
+  const domain = settings.previewDomain(CONFIG.previewDomain);
+  return { domain, port: previewTls.activeHttpsPort(domain) };
+});
 if (!built) {
   if (!isDevRun()) {
     console.error(`[server] Web UI is not built (checked ${webResolved.dir}; RELAY_WEB_DIR=${process.env.RELAY_WEB_DIR ?? '(unset)'}).`);
@@ -826,6 +848,8 @@ const server = serve({ fetch: app.fetch, port, hostname: host }, (info) => {
   inbox.start();
   // Reconnect a previously configured managed ollaya decision model in the background.
   void decisionManager.restore(settings);
+  // Restore built-in Tailscale-only preview HTTPS listener if DuckDNS/Cloudflare auto-TLS is configured.
+  void previewTls.startIfConfigured();
   // Reconnect or restart a managed local Ollama daemon if local Ollama models were connected.
   // In WSL2 desktop mode, briefly wait for the Windows loopback bridge so a Windows Ollama daemon
   // on 127.0.0.1:11434 is discovered on cold startup.
@@ -893,6 +917,7 @@ async function shutdown(code = 0): Promise<void> {
   // Installs under way stop; each cleans up after itself (on Windows, the user's PATH put back).
   const installsStopped = Promise.all([
     previews.close(),
+    previewTls.stop(),
     publisher.close(),
     clis.shutdown(),
     sandboxSetup.shutdown(),

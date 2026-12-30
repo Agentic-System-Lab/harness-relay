@@ -414,29 +414,36 @@
           </p>
           <ol class="doc-steps">
             <li>
-              <b>Enter your preview domain in Settings</b>: open <b>Settings → Advanced → Remote app previews</b> and enter a bare domain
-              reserved for previews (for example <code>preview.example.net</code> — no <code>https://</code> or <code>*.</code>, and on a
-              different root domain from your chat). You can also set <code>RELAY_PREVIEW_DOMAIN</code> before starting Relay; a domain
-              saved in Settings overrides the environment variable right away.
+              <b>Recommended — One-click auto setup (DuckDNS or Cloudflare)</b>: open
+              <b>Settings → Advanced → Remote app previews</b>, stay on <b>One-click auto setup</b>, choose
+              <b>DuckDNS (Free, ~2 min)</b> or <b>Cloudflare (Own domain)</b>, enter your domain and API token, and click
+              <b>Set up automatically</b>. Harness Relay points wildcard DNS to this computer's private Tailscale IPv4
+              (never exposed to the public internet), obtains and auto-renews a real wildcard Let's Encrypt TLS
+              certificate via ACME DNS-01, and starts a built-in preview-only HTTPS listener (default port
+              <code>8444</code>) with no extra software to install. Tokens and private keys are stored encrypted and
+              never given to agents.
             </li>
             <li>
-              <b>Set up wildcard DNS and HTTPS</b>: point <code>*.preview.example.net</code> DNS records to your computer or reverse proxy
-              so the phone can reach it, serve a valid wildcard TLS certificate for <code>*.preview.example.net</code>, and open your chat
-              over HTTPS.
+              <b>Or manual setup</b>: switch to <b>Manual domain</b> in <b>Settings → Advanced → Remote app previews</b>
+              and enter your dedicated preview domain (for example <code>preview.example.net</code>, without
+              <code>https://</code> or <code>*.</code>, on a different root domain from your chat address; or set
+              <code>RELAY_PREVIEW_DOMAIN</code> before starting), then configure wildcard DNS, a wildcard TLS
+              certificate, and a Host-preserving reverse proxy (turning off HTML rewriting such as Cloudflare Rocket
+              Loader or Web Analytics auto-injection).
             </li>
             <li>
-              <b>Forward requests untouched</b>: configure your reverse proxy to route HTTPS traffic for <code>*.preview.example.net</code>
-              to the same Harness Relay port, preserving the incoming <code>Host</code> header without rewriting HTML (for example, turn off
-              Cloudflare Web Analytics / RUM auto-injection and Rocket Loader on the preview domain).
-            </li>
-            <li>
-              <b>Reload Harness Relay</b>: after clicking <b>Save</b> in Settings, reload the page so your browser allows frames from the
-              new preview domain. If the panel asks you to verify the preview, allow partitioned cookies for the embedded page and reopen it.
+              <b>Verify and reload</b>: click <b>Test 3-step setup</b> in Settings to automatically verify wildcard DNS,
+              wildcard HTTPS certificate validity, and Host-preserving reachability back to Relay, then click
+              <b>Reload page</b> so your browser allows frames from the new preview domain. If the panel asks you to
+              verify the preview, allow partitioned cookies for the embedded page and reopen it.
             </li>
           </ol>
           <p>
-            While remote DNS or TLS is not set up yet, previews continue to work on the computer running Harness Relay. For reverse-proxy and
-            Docker details, see <a href="https://github.com/Agentic-System-Lab/harness-relay/blob/main/docs/remote-access.md#app-previews">remote app preview setup on GitHub</a>.
+            Need a separate domain? Try <a href="https://www.duckdns.org/">DuckDNS</a> (free, no credit card, native
+            wildcards), <a href="https://www.cloudflare.com/products/registrar/">Cloudflare Registrar</a> (at-cost
+            pricing, built-in DNS), or <a href="https://porkbun.com/">Porkbun</a>. While remote setup is not complete,
+            previews continue to work on the computer running Harness Relay. For reverse-proxy and Docker details, see
+            <a href="https://github.com/Agentic-System-Lab/harness-relay/blob/main/docs/remote-access.md#app-previews">remote app preview setup on GitHub</a>.
           </p>
         </section>
 

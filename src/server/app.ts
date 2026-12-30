@@ -12,6 +12,7 @@ import { streamSSE } from 'hono/streaming';
 import { AUTH_KEY_HEADER, RELAY_FOLDER, SIGNED_OUT, browserLabel, mobileBrowserLabel } from '../shared/auth';
 import { CODE_TTL_MS, HOST_SESSION_COOKIE, SESSION_COOKIE, SESSION_MAX_AGE_S, type AuthStore } from './auth';
 import { AppPreviews, isPreviewHost } from './appPreviews';
+import { PreviewTlsManager } from './previewTls';
 import {
   appProblems,
   changedPreviewTarget,
@@ -431,6 +432,7 @@ export interface AppDeps {
   envLimits?: Partial<ServerLimits>;
   /** Dedicated HTTPS preview domain from startup environment (`RELAY_PREVIEW_DOMAIN`; overridden by Settings → Advanced). */
   previewDomain?: string;
+  previewTls?: PreviewTlsManager;
   /** Puts a problem report's screenshots on GitHub as a secret gist, and deletes it again (`gh`; fakes in tests). */
   screenshotGists?: {
     upload(files: GistUpload[]): Promise<ReportScreenshots>;
@@ -685,6 +687,7 @@ export function createApp({
   limits,
   envLimits,
   previewDomain,
+  previewTls,
   push,
   alerts,
   scheduler,
@@ -713,6 +716,7 @@ export function createApp({
   const baseLimits = limits ?? limitsOf(CONFIG);
   const basePreviewDomain = previewDomain !== undefined ? previewDomain : CONFIG.previewDomain;
   const effectivePreviewDomain = () => settings.previewDomain(basePreviewDomain);
+  const effectivePreviewHttpsPort = () => previewTls?.activeHttpsPort(effectivePreviewDomain());
   const envLimitSet: Partial<ServerLimits> =
     envLimits ??
     (limits ? Object.fromEntries(SERVER_LIMIT_KEYS.filter((k) => limits[k] !== DEFAULT_LIMITS[k]).map((k) => [k, limits[k]])) : ENV_LIMITS);
@@ -802,6 +806,11 @@ export function createApp({
     if (isShuttingDown?.()) return c.json({ error: 'Server is shutting down' }, 503);
     const host = (c.req.header('host') ?? '').toLowerCase();
     if (isPreviewHost(host, effectivePreviewDomain())) {
+      const probe = previewTls?.matchProbe(c.req.path, host);
+      if (probe) {
+        c.header('cache-control', 'no-store');
+        return c.json(probe);
+      }
       const peer = (c.env as Partial<HttpBindings> | undefined)?.incoming?.socket.remoteAddress;
       const local =
         (peer === '127.0.0.1' || peer === '::1' || peer === '::ffff:127.0.0.1') &&
@@ -2305,10 +2314,9 @@ export function createApp({
     return c.json(res);
   });
 
-  // Settings → Advanced → Remote app previews: live dedicated HTTPS domain override (wins over RELAY_PREVIEW_DOMAIN).
-  app.get('/api/settings/preview-domain', (c) => c.json(settings.previewDomainView(basePreviewDomain)));
-  app.put('/api/settings/preview-domain', async (c) => {
-    const b = await body<{ domain?: unknown }>(c);
+  // Settings → Advanced → Remote app previews: live dedicated HTTPS domain override (wins over RELAY_PREVIEW_DOMAIN)
+  // plus one-click DuckDNS/Cloudflare automatic DNS + ACME TLS setup and 3-step automated verification.
+  const previewParentHosts = (c: Context): string[] => {
     let originHost = '';
     const originHeader = c.req.header('origin');
     if (originHeader) {
@@ -2318,12 +2326,46 @@ export function createApp({
         /* ignore malformed Origin */
       }
     }
+    return [c.req.header('host') ?? '', originHost].filter(Boolean);
+  };
+  app.get('/api/settings/preview-domain', async (c) =>
+    c.json(previewTls ? await previewTls.fullView(basePreviewDomain) : settings.previewDomainView(basePreviewDomain)),
+  );
+  app.put('/api/settings/preview-domain', async (c) => {
+    const b = await body<{ domain?: unknown }>(c);
     const res = settings.setPreviewDomain(b.domain, {
       envDomain: basePreviewDomain,
-      parentHosts: [c.req.header('host') ?? '', originHost],
+      parentHosts: previewParentHosts(c),
     });
     if ('error' in res) throw new HttpError(400, res.error);
-    return c.json(res);
+    return c.json(previewTls ? await previewTls.fullView(basePreviewDomain) : res);
+  });
+  app.post('/api/settings/preview-domain/auto', async (c) => {
+    if (!previewTls) throw new HttpError(503, 'Automatic preview TLS is unavailable in this server mode.');
+    const b = await body<{ provider?: unknown; domain?: unknown; token?: unknown; port?: unknown }>(c);
+    const view = await previewTls.setup(
+      {
+        provider: b.provider as 'duckdns' | 'cloudflare',
+        domain: typeof b.domain === 'string' ? b.domain : '',
+        ...(typeof b.token === 'string' ? { token: b.token } : {}),
+        ...(typeof b.port === 'number' ? { port: b.port } : {}),
+      },
+      { envDomain: basePreviewDomain, parentHosts: previewParentHosts(c) },
+    );
+    return c.json(view);
+  });
+  app.post('/api/settings/preview-domain/auto/renew', async (c) => {
+    if (!previewTls) throw new HttpError(503, 'Automatic preview TLS is unavailable in this server mode.');
+    return c.json(await previewTls.renew(basePreviewDomain));
+  });
+  app.delete('/api/settings/preview-domain/auto', async (c) => {
+    if (!previewTls) throw new HttpError(503, 'Automatic preview TLS is unavailable in this server mode.');
+    return c.json(await previewTls.disable(basePreviewDomain));
+  });
+  app.post('/api/settings/preview-domain/check', async (c) => {
+    if (!previewTls) throw new HttpError(503, 'Automatic preview verification is unavailable in this server mode.');
+    const domain = effectivePreviewDomain();
+    return c.json(await previewTls.check(domain, effectivePreviewHttpsPort()));
   });
 
   // Which Harness Relay this is, and on what, for a problem report the user sends by email.
@@ -5868,7 +5910,7 @@ export function createApp({
   });
   previewPost('/preview', async (c) => {
     const parent = previewParent(c.req.header('host') ?? '', c.req.header('origin'));
-    const address = previewAddress(parent, servingPort(), effectivePreviewDomain());
+    const address = previewAddress(parent, servingPort(), effectivePreviewDomain(), effectivePreviewHttpsPort());
     const input = await body<Partial<AppPreviewRequest>>(c);
     const { ownerId, conv, alive } = previewScope(c, input);
     const target = previewTarget(conv, input, (id) => store.get(id), settings);

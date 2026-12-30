@@ -6569,6 +6569,68 @@ export const en: Messages = {
       invalid: 'Enter the bare domain only (for example, preview.example.net) without https://, *., a port, or a path.',
       localhost: 'Cannot use localhost or .localhost: enter a separate domain reachable from your phone.',
       sameSite: 'This domain shares the same root domain as your chat address. Choose a separate domain.',
+      duckdns: 'Enter a valid DuckDNS subdomain (for example, my-relay or my-relay.duckdns.org) using letters, digits, and hyphens only.',
+      port: 'The HTTPS port must be an integer between 1024 and 65535.',
+    },
+    modes: {
+      auto: 'One-click auto setup',
+      manual: 'Manual domain',
+    },
+    auto: {
+      intro:
+        'No Caddy or extra software to install, and nothing exposed to the public internet: Harness Relay points wildcard DNS to this computer’s private Tailscale IP, obtains a real wildcard HTTPS certificate via Let’s Encrypt DNS-01, and runs a built-in preview-only HTTPS listener.',
+      providers: {
+        duckdns: 'DuckDNS (Free, ~2 min)',
+        cloudflare: 'Cloudflare (Own domain)',
+      },
+      tailscaleReady: (ip: string) =>
+        `Detected this computer’s private Tailscale IP: ${ip} (reachable only on your tailnet, never exposed publicly).`,
+      tailscaleMissing:
+        'Tailscale is not connected on this computer yet. Connect Tailscale under Settings → Notifications → Home screen first, then run one-click setup.',
+      duckdnsSteps:
+        'Sign in free at DuckDNS with GitHub or Google, create a subdomain (for example, my-relay), and paste your DuckDNS token below.',
+      duckdnsOpen: 'Open DuckDNS (free)',
+      duckdnsLabel: 'DuckDNS subdomain',
+      duckdnsPlaceholder: 'my-relay (or my-relay.duckdns.org)',
+      cloudflareSteps:
+        'Use any domain whose DNS is managed on Cloudflare, and paste a Cloudflare API Token with Zone: Read and DNS: Edit permissions below.',
+      cloudflareTokenLink: 'Create Cloudflare API Token',
+      cloudflareLabel: 'Cloudflare preview domain',
+      cloudflarePlaceholder: 'preview.example.net',
+      tokenLabel: 'API Token (stored encrypted, never given to agents)',
+      tokenPlaceholder: 'Paste your API token',
+      tokenSavedPlaceholder: (masked: string) => `Saved (${masked}) — leave blank to reuse`,
+      portLabel: 'Built-in preview HTTPS port',
+      portHint: 'Defaults to 8444 (avoids Tailscale Serve ports 443/8443/10000 and needs no root privileges).',
+      setupButton: 'Set up automatically',
+      settingUp: 'Updating DNS, obtaining wildcard certificate, and starting HTTPS…',
+      setupDone: 'Automatic setup is ready! Reload this page to open remote app previews from your phone.',
+      activeBadge: (provider: string) => `Auto HTTPS · ${provider}`,
+      listenerOn: 'Preview HTTPS listener active',
+      listenerOff: 'Preview HTTPS listener stopped',
+      certExpires: (date: string) => `Certificate expires ${date} (auto-renews 30 days early)`,
+      renewButton: 'Renew certificate',
+      renewing: 'Renewing certificate…',
+      renewDone: 'Wildcard certificate renewed and reloaded.',
+      disableButton: 'Turn off & remove',
+      disabled: 'Turned off automatic preview HTTPS and cleared stored token and certificate. Reload this page to apply.',
+    },
+    registrars: {
+      title: 'Need a separate domain? Recommended options',
+      duckdns: 'DuckDNS (Free, no credit card, supports wildcards & auto-TLS)',
+      cloudflare: 'Cloudflare Registrar (At-cost pricing, built-in DNS, best long-term)',
+      porkbun: 'Porkbun (Low-cost domains and clean DNS controls)',
+    },
+    check: {
+      button: 'Test 3-step setup',
+      running: 'Checking DNS, certificate, and reachability…',
+      allPassed: 'All 3 checks passed! Your phone can open remote app previews safely.',
+      hasFailure: 'One or more checks need attention — see each step below.',
+      stepNames: {
+        dns: '1. Wildcard DNS',
+        tls: '2. Wildcard HTTPS certificate',
+        proxy: '3. Host-preserving reachability to Relay',
+      },
     },
   },
   publish: {
@@ -7090,7 +7152,7 @@ export const en: Messages = {
         handoffs: 'secrets, passwords, tokens, fixed commands, commands',
         sessions: 'work history, sessions, history, records, CLI home, home folder, AgentsView',
         remotePreview:
-          'remote preview, remote app previews, app preview, preview domain, dedicated domain, phone preview, HTTPS, domain, Tailscale, RELAY_PREVIEW_DOMAIN',
+          'remote preview, remote app previews, app preview, preview domain, dedicated domain, phone preview, HTTPS, domain, Tailscale, DuckDNS, Cloudflare, ACME, TLS, certificate, auto setup, RELAY_PREVIEW_DOMAIN',
         publish: 'publish, deploy, hosting, cloud, database, Render, Neon, PostgreSQL',
         shares: 'share, shared links, public link, gist',
         browsers: 'signed-in browsers, sign out, devices, sessions, security',

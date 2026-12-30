@@ -2156,15 +2156,77 @@ export const PREVIEW_REMOTE_DOMAIN = 'preview-remote-domain';
 /** Where the effective remote preview domain comes from: saved in Settings → Advanced, startup env (`RELAY_PREVIEW_DOMAIN`), or unset. */
 export type PreviewDomainSource = 'saved' | 'env' | 'unset';
 
+/** Default unprivileged HTTPS port for Relay's built-in Tailscale-only preview TLS listener (outside Tailscale Serve's 443/8443/10000). */
+export const PREVIEW_HTTPS_PORT_DEFAULT = 8444;
+
+/** DNS provider supported by one-click automatic remote preview HTTPS setup. */
+export type PreviewAutoProvider = 'duckdns' | 'cloudflare';
+
+/** Public (non-secret) status of Harness Relay's automatic DuckDNS / Cloudflare preview HTTPS setup. */
+export interface PreviewAutoSetupView {
+  provider: PreviewAutoProvider;
+  domain: string;
+  /** Unprivileged HTTPS port where Relay's preview-only TLS listener binds on the Tailscale IPv4. */
+  port: number;
+  /** Private Tailscale IPv4 (`100.64.0.0/10`) targeted by wildcard DNS and the preview-only listener. */
+  targetIp: string;
+  /** Whether a provider API token is saved in SecretStore (raw tokens are never returned to the client). */
+  hasToken: boolean;
+  /** Masked token preview (e.g. `••••abcd`) for recognition only. */
+  tokenMasked?: string;
+  /** Unix epoch ms when the current wildcard TLS certificate expires. */
+  certExpiresAt?: number;
+  /** Whether Relay's preview-only HTTPS listener is currently listening. */
+  listenerActive: boolean;
+  /** Last error from automatic startup, renewal, or listener bind, if any. */
+  lastError?: string;
+}
+
+/** Request payload for `POST /api/settings/preview-domain/auto`. */
+export interface PreviewAutoSetupRequest {
+  provider: PreviewAutoProvider;
+  /** Bare DuckDNS subdomain (e.g. `my-relay`) or full domain (e.g. `my-relay.duckdns.org`, `preview.example.net`). */
+  domain: string;
+  /** Provider API token; optional when re-running/renewing with an already-saved token. */
+  token?: string;
+  /** Optional custom unprivileged HTTPS port (1024..65535; defaults to 8444). */
+  port?: number;
+}
+
+export type PreviewAutoCheckStep = 'dns' | 'tls' | 'proxy';
+
+export interface PreviewAutoCheckStepResult {
+  id: PreviewAutoCheckStep;
+  ok: boolean;
+  detail: string;
+}
+
+/** Result of `POST /api/settings/preview-domain/check` (3-step automated verification). */
+export interface PreviewAutoCheckResult {
+  ok: boolean;
+  domain: string;
+  port: number;
+  steps: PreviewAutoCheckStepResult[];
+  checkedAt: number;
+}
+
 /** Settings → Advanced → Remote app previews (`GET`/`PUT /api/settings/preview-domain`). */
 export interface PreviewDomainSettingsView {
   /** Effective remote preview domain used now (saved override wins over `RELAY_PREVIEW_DOMAIN`). */
   effective?: string;
+  /** Optional non-443 HTTPS port used by Relay's built-in preview-only TLS listener when active. */
+  httpsPort?: number;
   /** Domain saved in Settings → Advanced → Remote app previews, if any. */
   saved?: string;
   /** Startup `RELAY_PREVIEW_DOMAIN` environment variable, if set and valid. */
   env?: string;
   source: PreviewDomainSource;
+  /** Active one-click DuckDNS / Cloudflare automatic TLS configuration, if configured. */
+  auto?: PreviewAutoSetupView;
+  /** Private Tailscale IPv4 detected on this computer (`100.64.0.0/10`), if Tailscale is connected. */
+  detectedTailscaleIp?: string;
+  /** Whether Tailscale is currently connected on this computer. */
+  tailscaleRunning?: boolean;
 }
 
 /** Validation failure kinds for a remote preview domain entered in Settings → Advanced. */

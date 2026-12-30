@@ -28,9 +28,47 @@ const MULTI_LABEL_PUBLIC_SUFFIXES = new Set([
   'github.io',
   'pages.dev',
   'workers.dev',
+  'duckdns.org',
+  'dedyn.io',
 ]);
 
 const PREVIEW_DOMAIN_RE = /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/;
+const DUCKDNS_LABEL_RE = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
+
+/** Whether `ip` is a Tailscale CGNAT IPv4 address (`100.64.0.0/10`, RFC 6598). */
+export function isTailscaleIpv4(ip: string): boolean {
+  const m = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(ip.trim());
+  if (!m) return false;
+  const [a, b, c, d] = [Number(m[1]), Number(m[2]), Number(m[3]), Number(m[4])];
+  if (a !== 100 || b < 64 || b > 127) return false;
+  return c >= 0 && c <= 255 && d >= 0 && d <= 255;
+}
+
+/** Whether `port` is a valid unprivileged TCP port (`1024..65535`) for Relay's built-in preview TLS listener. */
+export function isValidPreviewTlsPort(port: unknown): port is number {
+  return typeof port === 'number' && Number.isInteger(port) && port >= 1024 && port <= 65535;
+}
+
+/**
+ * Security gate for binding Relay's built-in preview-only HTTPS listener (`bend/security.bend`:
+ * `preview_tls_bind_allowed`). Only binds to a validated private Tailscale IPv4 on an unprivileged port
+ * (never `0.0.0.0`, never a public IP).
+ */
+export function previewTlsBindAllowed(ip: string, port: number): boolean {
+  return isTailscaleIpv4(ip) && isValidPreviewTlsPort(port);
+}
+
+/**
+ * Normalizes user input for DuckDNS (either bare subdomain `my-relay` or `my-relay.duckdns.org`) into
+ * `{ label, domain }`, rejecting invalid labels, multi-level subdomains, URLs, or other hosts.
+ */
+export function normalizeDuckDnsDomain(raw: string): { ok: true; label: string; domain: string } | { ok: false } {
+  const clean = raw.trim().toLowerCase().replace(/\.$/, '');
+  if (!clean) return { ok: false };
+  const label = clean.endsWith('.duckdns.org') ? clean.slice(0, -'.duckdns.org'.length) : clean;
+  if (!DUCKDNS_LABEL_RE.test(label)) return { ok: false };
+  return { ok: true, label, domain: `${label}.duckdns.org` };
+}
 
 /** Extracts the lowercase hostname from a Host header or hostname string (preserving bare and bracketed IPv6). */
 export function stripHostPort(host: string): string {

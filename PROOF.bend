@@ -15400,3 +15400,48 @@ def Laws.csp_preview_domain_rejects_localhost(syntax_valid):
 def Laws.csp_preview_domain_allows_valid():
   {==}
 
+# --- Built-in Tailscale-only preview HTTPS listener & CSP port suffix -----------
+
+def Laws.preview_tls_bind_rejects_non_tailscale_ip(port_ok):
+  {==}
+
+def Laws.preview_tls_bind_rejects_invalid_port(ip_ok):
+  match ip_ok:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.preview_tls_bind_allows_tailscale_unprivileged():
+  {==}
+
+def Laws.preview_tls_request_denies_api_and_non_preview():
+  {==}
+
+def Laws.preview_tls_request_allows_preview_host(probe_ok):
+  {==}
+
+def Laws.preview_tls_request_allows_valid_probe(preview_ok):
+  match preview_ok:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.csp_preview_port_suffix_never_on_invalid_domain(is_localhost, port_ok, is_443):
+  {==}
+
+def Laws.csp_preview_port_suffix_never_on_default_443(syntax_valid, is_localhost, port_ok):
+  match syntax_valid is_localhost port_ok:
+    case True{} False{} True{}:
+      {==}
+    case True{} False{} False{}:
+      {==}
+    case True{} True{} _:
+      {==}
+    case False{} _ _:
+      {==}
+
+def Laws.csp_preview_port_suffix_allows_valid_custom_port():
+  {==}
+

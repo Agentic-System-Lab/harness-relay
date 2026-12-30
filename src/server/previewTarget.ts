@@ -545,7 +545,7 @@ export function previewParent(host: string, origin: string | undefined): URL {
   return parent;
 }
 
-export function previewAddress(parent: URL, port: number, domain?: string): URL {
+export function previewAddress(parent: URL, port: number, domain?: string, httpsPort?: number): URL {
   const local = isLocalPreviewHost(parent.hostname);
   const cleanDomain = domain?.trim().toLowerCase().replace(/\.$/, '');
   const problem = remotePreviewFailureReason(parent, cleanDomain);
@@ -555,5 +555,9 @@ export function previewAddress(parent: URL, port: number, domain?: string): URL 
     throw new HttpError(400, message, PREVIEW_REMOTE_DOMAIN);
   }
   const label = 'p-' + randomBytes(24).toString('hex');
-  return new URL(local ? 'http://' + label + '.localhost:' + port : 'https://' + label + '.' + cleanDomain);
+  const remotePort =
+    httpsPort !== undefined && httpsPort !== 443 && Number.isInteger(httpsPort) && httpsPort >= 1024 && httpsPort <= 65535
+      ? `:${httpsPort}`
+      : '';
+  return new URL(local ? 'http://' + label + '.localhost:' + port : 'https://' + label + '.' + cleanDomain + remotePort);
 }

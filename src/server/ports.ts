@@ -1,4 +1,4 @@
-import { validatePreviewDomainSyntax } from '../shared/previewDomain';
+import { isValidPreviewTlsPort, validatePreviewDomainSyntax } from '../shared/previewDomain';
 
 /**
  * Harness Relay's ports. `npm start` and the desktop app serve the API (and the built UI) on 8787;
@@ -33,9 +33,10 @@ export function apiPort(env: NodeJS.ProcessEnv = process.env): number {
 }
 
 /** Browsers also apply the parent page's frame-src when an embedded app navigates its own frame. */
-export function previewFramePolicy(port: number, domain?: string): string {
+export function previewFramePolicy(port: number, domain?: string, httpsPort?: number): string {
   const checked = domain ? validatePreviewDomainSyntax(domain) : undefined;
-  return 'frame-src about: http://*.localhost:' + port + (checked?.ok ? ' https://*.' + checked.domain : '');
+  const portSuffix = httpsPort !== undefined && httpsPort !== 443 && isValidPreviewTlsPort(httpsPort) ? `:${httpsPort}` : '';
+  return 'frame-src about: http://*.localhost:' + port + (checked?.ok ? ' https://*.' + checked.domain + portSuffix : '');
 }
 
 /**
@@ -45,7 +46,7 @@ export function previewFramePolicy(port: number, domain?: string): string {
  * - Blocks framing the UI from any origin (`frame-ancestors 'none'`), closing same-site localhost clickjacking.
  * - Preserves inline theme/language bootstrap scripts, pdf.js WASM, AudioWorklet/worker blobs, and preview frames.
  */
-export function uiCspPolicy(port: number, domain?: string, opts: { dev?: boolean } = {}): string {
+export function uiCspPolicy(port: number, domain?: string, opts: { dev?: boolean; httpsPort?: number } = {}): string {
   const connect = opts.dev ? "connect-src 'self' ws: wss:" : "connect-src 'self'";
   return [
     "default-src 'self'",
@@ -60,7 +61,7 @@ export function uiCspPolicy(port: number, domain?: string, opts: { dev?: boolean
     "base-uri 'self'",
     "form-action 'self'",
     "frame-ancestors 'none'",
-    previewFramePolicy(port, domain),
+    previewFramePolicy(port, domain, opts.httpsPort),
   ].join('; ');
 }
 
