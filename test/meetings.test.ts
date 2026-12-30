@@ -1044,27 +1044,65 @@ describe('MeetingService & HTTP routes', () => {
     expect(isTranscriptFileType('transcript', 'text/plain; charset=utf-8')).toBe(true);
     expect(isTranscriptFileType('captions', 'text/vtt')).toBe(true);
 
-    // Unsupported extensions are rejected even with text/plain or empty MIME
+    // Unsupported extensions and dotfiles are rejected even with text/plain or empty MIME
     expect(isTranscriptFileType('recording.mp3', 'audio/mpeg')).toBe(false);
     expect(isTranscriptFileType('slides.pdf', 'application/pdf')).toBe(false);
     expect(isTranscriptFileType('notes.docx', '')).toBe(false);
     expect(isTranscriptFileType('script.js', 'text/plain')).toBe(false);
     expect(isTranscriptFileType('no-ext', '')).toBe(false);
+    expect(isTranscriptFileType('.env', 'text/plain')).toBe(false);
+    expect(isTranscriptFileType('.vtt', 'text/vtt')).toBe(false);
+    expect(isTranscriptFileType('', 'text/plain')).toBe(false);
 
-    // Metadata pre-checks run before reading bytes into memory
+    // Metadata pre-checks run before reading bytes into memory and match validateTranscriptUpload on edge sizes
     expect(validateTranscriptFileMeta({ name: 'slides.pdf', size: 100 })).toBe('unsupported-type');
     expect(validateTranscriptFileMeta({ name: 'big.vtt', size: MEETING_LIMITS.maxImportBytes + 1 })).toBe('too-large');
+    expect(validateTranscriptFileMeta({ name: 'neg.vtt', size: -1 })).toBe('too-large');
+    expect(validateTranscriptFileMeta({ name: 'nan.vtt', size: Number.NaN })).toBe('too-large');
     expect(validateTranscriptFileMeta({ name: 'empty.txt', size: 0 })).toBe('empty');
     expect(validateTranscriptFileMeta({ name: 'ok.vtt', size: 64 })).toBeNull();
 
-    // UTF-8 with BOM + WebVTT voice tag with class annotation
-    const vttText = '\uFEFFWEBVTT\r\n\r\n00:00:01.000 --> 00:00:04.000 align:start\r\n<v.loud Alice>Ship Friday</v>\r\n';
+    const sampleBytes = new TextEncoder().encode('Alice: hi');
+    expect(validateTranscriptUpload({ name: 'neg.txt', size: -1 }, sampleBytes)).toEqual({ ok: false, reason: 'too-large' });
+    expect(validateTranscriptUpload({ name: 'nan.txt', size: Number.NaN }, sampleBytes)).toEqual({ ok: false, reason: 'too-large' });
+    expect(validateTranscriptUpload({ name: 'zero.txt', size: 0 }, sampleBytes)).toEqual({ ok: false, reason: 'empty' });
+
+    // UTF-8 with BOM + WebVTT voice tag with class annotation, Me mapping, blank speaker & empty cues
+    const vttText = [
+      '\uFEFFWEBVTT',
+      '',
+      '00:00:01.000 --> 00:00:04.000 align:start',
+      '<v.loud Alice>Ship Friday</v>',
+      '',
+      '00:00:05.000 --> 00:00:06.000',
+      '<v Alice>   </v>',
+      '',
+      '00:00:07.000 --> 00:00:08.000',
+      '<v   >Anonymous line</v>',
+      '',
+      '00:00:09.000 --> 00:00:10.000',
+      '<v Me>Confirmed</v>',
+    ].join('\r\n');
     const vttBytes = new TextEncoder().encode(vttText);
     const vttRes = validateTranscriptUpload({ name: 'zoom.vtt', size: vttBytes.byteLength }, vttBytes);
-    expect(vttRes).toEqual({ ok: true, text: vttText.slice(1), segmentCount: 1 });
+    expect(vttRes).toEqual({ ok: true, text: vttText.slice(1), segmentCount: 3 });
     expect(parseImportedTranscript(vttText)).toEqual([
       { stream: 'them', speaker: 'Alice', startMs: 1000, endMs: 4000, text: 'Ship Friday' },
+      { stream: 'them', speaker: undefined, startMs: 7000, endMs: 8000, text: 'Anonymous line' },
+      { stream: 'me', speaker: undefined, startMs: 9000, endMs: 10000, text: 'Confirmed' },
     ]);
+
+    // Header-only WebVTT and empty-cue WebVTT are rejected as empty (never imported as literal "WEBVTT")
+    const headerOnly = new TextEncoder().encode('WEBVTT\nKind: captions\n\nNOTE empty export\n');
+    expect(validateTranscriptUpload({ name: 'header-only.vtt', size: headerOnly.byteLength }, headerOnly)).toEqual({
+      ok: false,
+      reason: 'empty',
+    });
+    const emptyCue = new TextEncoder().encode('WEBVTT\n\n00:00:01.000 --> 00:00:02.000\n<v Alice>  </v>\n');
+    expect(validateTranscriptUpload({ name: 'empty-cue.vtt', size: emptyCue.byteLength }, emptyCue)).toEqual({
+      ok: false,
+      reason: 'empty',
+    });
 
     // UTF-16LE with BOM decodes cleanly without triggering binary rejection
     const plain = '[00:05] Bob: Ready';
@@ -1081,6 +1119,17 @@ describe('MeetingService & HTTP routes', () => {
       text: plain,
       segmentCount: 1,
     });
+
+    // UTF-16 without BOM contains NUL bytes and is rejected as binary; odd-byte UTF-16 with BOM still decodes safely
+    const utf16NoBom = utf16le.slice(2);
+    expect(validateTranscriptUpload({ name: 'nobom.txt', size: utf16NoBom.byteLength }, utf16NoBom)).toEqual({
+      ok: false,
+      reason: 'binary',
+    });
+    const oddUtf16 = new Uint8Array(utf16le.byteLength + 1);
+    oddUtf16.set(utf16le);
+    oddUtf16[oddUtf16.byteLength - 1] = 0x20;
+    expect(decodeTranscriptBytes(oddUtf16)).toContain('Bob: Ready');
 
     // UTF-16BE with BOM decodes cleanly
     const utf16be = new Uint8Array(2 + plain.length * 2);

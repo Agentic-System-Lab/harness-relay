@@ -623,6 +623,7 @@ import {
   isMeetingSummaryRequest,
   meetingSummaryInstructions,
   MEETING_SUMMARY_TEMPLATES,
+  validateTranscriptFileMeta,
   validateTranscriptUpload,
 } from '../src/shared/meeting';
 import { MeetingService } from '../src/server/meetings';
@@ -3552,7 +3553,7 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
         }
       }
 
-      // 7. Transcript file upload gate: Bend model vs. real validateTranscriptUpload (all 16 boolean cases)
+      // 7. Transcript file upload gate: Bend model vs. real validateTranscriptUpload & validateTranscriptFileMeta
       const encode = (s: string) => new TextEncoder().encode(s);
       const bendOutcome = (res: ReturnType<typeof validateTranscriptUpload>): string =>
         res.ok
@@ -3578,13 +3579,33 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
                   : '   \n  ';
               const bytes = encode(body);
               const size = withinLimit ? bytes.byteLength : MEETING_LIMITS.maxImportBytes + 1;
-              const actual = bendOutcome(validateTranscriptUpload({ name, size }, bytes));
+              const meta = { name, size };
+              const actual = bendOutcome(validateTranscriptUpload(meta, bytes));
               const expected = (featMod.transcript_upload_gate!(typeOk, withinLimit, isBinary, hasSegments) as { $: string }).$;
               expect(actual, `typeOk=${typeOk} withinLimit=${withinLimit} isBinary=${isBinary} hasSegments=${hasSegments}`).toBe(expected);
+              const metaErr = validateTranscriptFileMeta(meta);
+              if (!typeOk) expect(metaErr).toBe('unsupported-type');
+              else if (!withinLimit) expect(metaErr).toBe('too-large');
+              else expect(metaErr).toBeNull();
             }
           }
         }
       }
+      // Edge cases: negative/NaN metadata size, zero size, and oversized byte payload with small metadata size
+      const okBytes = encode('[00:05] Alice: ok');
+      for (const badSize of [-1, Number.NaN, MEETING_LIMITS.maxImportBytes + 1]) {
+        expect(validateTranscriptFileMeta({ name: 'ok.txt', size: badSize })).toBe('too-large');
+        expect(bendOutcome(validateTranscriptUpload({ name: 'ok.txt', size: badSize }, okBytes))).toBe(
+          (featMod.transcript_upload_gate!(true, false, false, true) as { $: string }).$,
+        );
+      }
+      expect(validateTranscriptFileMeta({ name: 'ok.txt', size: 0 })).toBe('empty');
+      expect(bendOutcome(validateTranscriptUpload({ name: 'ok.txt', size: 0 }, okBytes))).toBe(
+        (featMod.transcript_upload_gate!(true, true, false, false) as { $: string }).$,
+      );
+      expect(
+        bendOutcome(validateTranscriptUpload({ name: 'ok.txt', size: 10 }, new Uint8Array(MEETING_LIMITS.maxImportBytes + 1).fill(0x61))),
+      ).toBe((featMod.transcript_upload_gate!(true, false, false, true) as { $: string }).$);
 
       meetings.shutdown();
 
