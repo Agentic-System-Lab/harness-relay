@@ -302,6 +302,10 @@
                 <td>On its card under <b>Settings → Members</b>, click <b>Roll back to …</b> and confirm: the version you had before is kept there and goes back at once, and the newer one is deleted. Once it is fixed, <b>Update</b> installs the newer one again.</td>
               </tr>
               <tr>
+                <th scope="row">Harness Relay misbehaves or fails to start after an update</th>
+                <td>Roll back to the kept previous version from <b>Settings → Advanced → Version</b>, from <b>Roll back to …</b> in the tray/menu bar, or directly from the startup error dialog if the updated server fails to start. When the database schema did not change, your newer conversations stay intact; when it did, you can restore the pre-update snapshot (a safety copy of the newer database is saved first). <a href="../install/#updates">Updates &amp; rollback</a></td>
+              </tr>
+              <tr>
                 <th scope="row">The desktop app does not find a member that works in your terminal</th>
                 <td>After installing a member's program, choose <b>Restart server…</b> in the app's menu, so it reads your setup again. If it is still not found, set the member's <b>Executable</b> under <b>Settings → Members</b>.</td>
               </tr>
@@ -311,7 +315,7 @@
               </tr>
               <tr>
                 <th scope="row">An open-source member shows <b>Not ready</b></th>
-                <td>Add an API key or your own endpoint under <b>Settings → Members → Model connections</b> (open <b>＋ Add a member</b> to show it), and check that the member is installed.</td>
+                <td>Add an API key or your own endpoint under <b>Settings → Members → Model connections</b> (open <b>＋ Add a member</b> to show it), and check that the member is installed. Once it shows <b>Ready</b>, use <b>Test connection</b> under <b>Test model connection (dry run)</b> on its card to verify your key or endpoint actually answers through that CLI.</td>
               </tr>
               <tr>
                 <th scope="row">A member's model list is empty or old</th>
@@ -542,7 +546,15 @@
               </tr>
               <tr>
                 <th scope="row"><b>Share with your phone</b> says it could not read what the computer shares</th>
-                <td>Check that Tailscale runs on the computer and is signed in, then choose <b>Share with your phone</b> again.</td>
+                <td>Check that Tailscale runs on the computer and is signed in, then click <b>Set up Tailscale on this computer</b> again in <b>Settings → Notifications → Open on another device</b>.</td>
+              </tr>
+              <tr>
+                <th scope="row">The phone cannot connect after restarting the computer</th>
+                <td>Open <b>Settings → Notifications → Open on another device</b> on the computer and verify Steps 1 and 2 both show ready (click <b>Set up Tailscale on this computer</b> if Step 2 says <b>Temporary only</b> or <b>Not set up</b>). In the desktop app, keep <b>Open at login</b> enabled.</td>
+              </tr>
+              <tr>
+                <th scope="row">Adding to the Home Screen asked for a new code</th>
+                <td>Make sure you signed in over your private HTTPS Tailscale address in Safari first (on iOS / iPadOS 17.2+), then tap <b>Share → Add to Home Screen</b> so your sign-in carries over automatically. On older iOS versions or if Safari’s session was signed out, generate a fresh code from the computer.</td>
               </tr>
             </tbody>
           </table>

@@ -4,7 +4,7 @@ import { api } from '../api';
 import { useI18n } from '../i18n';
 import { hashFor, sectionId } from '../route';
 import { filesGistUrl, ghProblem, shareScope } from '../share';
-import { ExternalIcon } from './icons';
+import { BoardIcon, ExternalIcon } from './icons';
 import { GhHelp } from './GhHelp';
 import { SectionTitle } from './SectionTitle';
 import { Loading } from './Loading';
@@ -127,9 +127,24 @@ export function SharesCard() {
                   )}
                   {s.unfinished && <span className="small warn-text">{l.unfinished}</span>}
                   <span className="muted small">
+                    {s.kind === 'project' && (
+                      <span className="share-project-badge">
+                        <BoardIcon size={12} /> {l.projectBadge}
+                      </span>
+                    )}
                     {shareScope(s, t)} · {s.files ? `${l.files(s.files)} · ` : ''}
                     {when(s.createdAt)} ·{' '}
-                    {s.conversationGone ? l.chatGone : <a href={hashFor({ page: 'chat', id: s.conversationId })}>{l.openChat}</a>}
+                    {s.kind === 'project' ? (
+                      s.groupGone || !s.groupId ? (
+                        l.projectGone
+                      ) : (
+                        <a href={hashFor({ page: 'task', id: s.groupId })}>{l.openProject}</a>
+                      )
+                    ) : s.conversationGone ? (
+                      l.chatGone
+                    ) : (
+                      <a href={hashFor({ page: 'chat', id: s.conversationId })}>{l.openChat}</a>
+                    )}
                     {s.gistUrl && (
                       <>
                         {' · '}

@@ -3,9 +3,11 @@ import { createPortal } from 'react-dom';
 import {
   GROUP_LIMITS,
   PERMISSION_LEVELS,
+  PROJECT_EXTRA_ROOT_UNSHARED,
   TASK_LIMITS,
   TASK_REVIEWS,
   levelSettings,
+  projectRootsOf,
   type ConversationGroup,
   type ConversationSummary,
   type PermissionLevel,
@@ -14,7 +16,7 @@ import {
   type TaskReview,
 } from '../../shared/types';
 import type { DraftApp } from '../../shared/apps';
-import { api, orCreateCwd } from '../api';
+import { ApiError, api, orCreateCwd } from '../api';
 import type { DraftAppStatus } from '../draftAppStatus';
 import { taskWithApps } from '../draftApps';
 import { useDraftApps } from '../useDraftApps';
@@ -83,19 +85,21 @@ export function TaskGroupDialog({
    * (normalized to `review` when the group already holds conversations).
    */
   const [start, setStart] = useState<ProjectStart>('clarify');
-  /** How its tasks go on once one finishes: the user reviews each one first, by default. */
-  const [review, setReview] = useState<TaskReview>('manual');
+  /** How its tasks go on once one finishes: automatically advancing (and auto-applying eligible task adjustments), by default. */
+  const [review, setReview] = useState<TaskReview>('auto');
   const hasExistingChats = existingChats > 0;
   const startOptions = projectStartOptions(hasExistingChats);
   const initialStart = normalizeProjectStart('clarify', hasExistingChats);
   const effectiveStart = normalizeProjectStart(start, hasExistingChats);
   /**
-   * Its folder (one: the last chosen), required: the one it had as a project, else the server's suggestion
-   * for its name (`GET /api/project-folder`), until the user chooses another (`chosen`); a suggested one is
-   * made without asking.
+   * Its folders (primary + optional extra folders), primary required: what it had as a project, else the server's
+   * suggestion for its name (`GET /api/project-folder`), until the user chooses another (`chosen`); a suggested one
+   * is made without asking.
    */
   const kept = group.task?.root ?? group.keptRoot;
-  const [root, setRoot] = useState<string[]>(kept ? [kept] : []);
+  const keptExtra = group.task?.extraRoots ?? group.keptExtraRoots ?? [];
+  const initialFolders = kept ? [kept, ...keptExtra] : [];
+  const [root, setRoot] = useState<string[]>(initialFolders);
   const [chosen, setChosen] = useState(Boolean(kept));
   /** The server's suggestion for its name. */
   const [suggestion, setSuggestion] = useState('');
@@ -114,11 +118,13 @@ export function TaskGroupDialog({
       clearTimeout(wait);
     };
   }, [named, chosen]);
-  const folder = chosen ? root[0] : (root[0] ?? suggestion);
+  const folders = chosen ? root : root.length ? root : suggestion ? [suggestion] : [];
+  const folder = folders[0];
+  const extraFolders = folders.slice(1);
   const ready = Boolean(fullGoal && !overLimit && !appChoices.checkingSelection && folder);
 
   const make = async () => {
-    if (busy || !ready) return;
+    if (busy || !ready || !folder) return;
     setBusy(true);
     setError('');
     const id = group.id;
@@ -128,6 +134,7 @@ export function TaskGroupDialog({
         async (create) => {
           await appChoices.verify();
           return api.setTaskGroup(id, true, fullGoal, folder, create || !chosen, attachments, permission, {
+            ...(extraFolders.length || keptExtra.length ? { extraRoots: extraFolders } : {}),
             leadReview,
             review,
             start: normalizeProjectStart(effectiveStart, hasExistingChats),
@@ -173,11 +180,12 @@ export function TaskGroupDialog({
       dirty={
         goal.trim() !== initial ||
         Boolean(files.length || apps.length) ||
-        root[0] !== kept ||
+        folders.length !== initialFolders.length ||
+        folders.some((d, i) => d !== initialFolders[i]) ||
         permission !== initialPermission ||
         leadReview !== initialLeadReview ||
         effectiveStart !== initialStart ||
-        review !== 'manual'
+        review !== 'auto'
       }
       closeDisabled={busy}
       portal
@@ -251,9 +259,11 @@ export function TaskGroupDialog({
       </div>
       <ProjectFolderField
         id="project-root"
-        value={folder ? [folder] : []}
+        value={folders}
+        lockedCount={kept ? 1 : 0}
         onChange={(next) => {
-          setRoot(next);
+          const guarded = kept && next[0] !== kept ? [kept, ...next.filter((d) => d !== kept)] : next;
+          setRoot(guarded);
           setChosen(true);
           setError('');
         }}
@@ -368,7 +378,7 @@ export function StartField({
   );
 }
 
-/** How a project's tasks go on once one finishes (`TaskReview`): the user reviews each one first (the default), or not. */
+/** How a project's tasks go on once one finishes (`TaskReview`): going on automatically (the default), or reviewing each one first. */
 export function ReviewField({
   value,
   disabled,
@@ -418,6 +428,7 @@ export function ProjectSettingsDrawer({ board, onClose, onDone }: { board: TaskB
   const s = k.settings;
   const nameId = useId();
   const goalId = useId();
+  const foldersId = useId();
   const headingId = useId();
   const drawer = useRef<HTMLElement>(null);
   const hasTasks = board.threads.some((th) => th.role !== 'discovery');
@@ -428,8 +439,10 @@ export function ProjectSettingsDrawer({ board, onClose, onDone }: { board: TaskB
   const initialPermission: PermissionLevel = board.permission ?? 'auto';
   const initialLeadReview = Boolean(board.leadReview);
   const initialReview: TaskReview = board.review ?? 'auto';
+  const initialFolders = projectRootsOf(board);
   const [name, setName] = useState(board.name);
   const [goal, setGoal] = useState(board.goal);
+  const [folders, setFolders] = useState<string[]>(initialFolders);
   const [permission, setPermission] = useState<PermissionLevel>(initialPermission);
   const [leadReview, setLeadReview] = useState(initialLeadReview);
   const [start, setStart] = useState<ProjectStart>(initialStart);
@@ -440,9 +453,13 @@ export function ProjectSettingsDrawer({ board, onClose, onDone }: { board: TaskB
   const [error, setError] = useState('');
   const trimmedName = name.trim();
   const trimmedGoal = goal.trim();
+  const nextExtraRoots = board.root ? folders.slice(1) : [];
+  const prevExtraRoots = board.extraRoots ?? [];
   const changed = {
     name: trimmedName !== board.name,
     goal: trimmedGoal !== board.goal.trim(),
+    folders:
+      Boolean(board.root) && (nextExtraRoots.length !== prevExtraRoots.length || nextExtraRoots.some((d, i) => d !== prevExtraRoots[i])),
     permission: permission !== initialPermission,
     leadReview: leadReview !== initialLeadReview,
     start: start !== initialStart,
@@ -459,21 +476,53 @@ export function ProjectSettingsDrawer({ board, onClose, onDone }: { board: TaskB
     setError('');
     try {
       if (changed.name) await api.renameGroup(board.groupId, trimmedName);
-      if (changed.goal || changed.permission || changed.leadReview || changed.start || changed.review || changed.budget) {
-        await api.setTaskGroup(
-          board.groupId,
-          true,
-          changed.goal ? trimmedGoal : undefined,
-          undefined,
-          false,
-          undefined,
-          changed.permission ? permission : undefined,
-          {
-            ...(changed.leadReview ? { leadReview } : {}),
-            ...(changed.review ? { review } : {}),
-            ...(changed.start ? { start } : {}),
-            ...(changed.budget ? { budget: parsedBudget.value ?? null } : {}),
+      if (
+        changed.goal ||
+        changed.folders ||
+        changed.permission ||
+        changed.leadReview ||
+        changed.start ||
+        changed.review ||
+        changed.budget
+      ) {
+        const submitTask = (createRoot: boolean, confirmRemoveExtraRoots = false) =>
+          api.setTaskGroup(
+            board.groupId,
+            true,
+            changed.goal ? trimmedGoal : undefined,
+            undefined,
+            createRoot,
+            undefined,
+            changed.permission ? permission : undefined,
+            {
+              ...(changed.folders ? { extraRoots: nextExtraRoots } : {}),
+              ...(confirmRemoveExtraRoots ? { confirmRemoveExtraRoots: true } : {}),
+              ...(changed.leadReview ? { leadReview } : {}),
+              ...(changed.review ? { review } : {}),
+              ...(changed.start ? { start } : {}),
+              ...(changed.budget ? { budget: parsedBudget.value ?? null } : {}),
+            },
+          );
+        let confirmedRemove = false;
+        await orCreateCwd(
+          async (create) => {
+            try {
+              return await submitTask(create, confirmedRemove);
+            } catch (err) {
+              if (
+                changed.folders &&
+                !confirmedRemove &&
+                err instanceof ApiError &&
+                err.code === PROJECT_EXTRA_ROOT_UNSHARED &&
+                confirm(s.confirmRemoveExtraRoots(err.message))
+              ) {
+                confirmedRemove = true;
+                return await submitTask(create, true);
+              }
+              throw err;
+            }
           },
+          (missing) => confirm(k.confirmCreateRoot(missing)),
         );
       }
       // A new way to start: the lead member plans now (with tasks, it suggests changes for the user to decide on).
@@ -570,6 +619,18 @@ export function ProjectSettingsDrawer({ board, onClose, onDone }: { board: TaskB
               }}
             />
           </div>
+          {board.root && (
+            <ProjectFolderField
+              id={foldersId}
+              value={folders}
+              lockedCount={1}
+              help={s.foldersHelp}
+              onChange={(next) => {
+                setFolders(next.length ? next : [board.root!]);
+                setError('');
+              }}
+            />
+          )}
           <PermissionField
             value={permission}
             disabled={busy}
@@ -789,7 +850,19 @@ export function DeleteGroupDialog({
   );
 }
 
-export function ProjectFolderField({ id, value, onChange }: { id: string; value: string[]; onChange: (value: string[]) => void }) {
+export function ProjectFolderField({
+  id,
+  value,
+  onChange,
+  lockedCount = 0,
+  help,
+}: {
+  id: string;
+  value: string[];
+  onChange: (value: string[]) => void;
+  lockedCount?: number;
+  help?: string;
+}) {
   const k = useT().taskGroup;
   const helpId = id + '-help';
   return (
@@ -798,21 +871,21 @@ export function ProjectFolderField({ id, value, onChange }: { id: string; value:
         {k.rootLabel}
       </label>
       <span className="muted small" id={helpId}>
-        {k.rootHelp}
+        {help ?? k.rootHelp}
       </span>
       <CwdInput
-        single
         id={id}
         ariaDescribedBy={helpId}
         value={value}
+        lockedCount={lockedCount}
         placeholder={k.rootPlaceholder}
-        onChange={(next) => onChange(next.slice(-1))}
+        onChange={onChange}
       />
     </div>
   );
 }
 
-/** Sets the folder of a project made before projects had folders (its board's "Set the project folder"). */
+/** Sets the folder(s) of a project made before projects had folders (its board's "Set the project folder"). */
 export function ProjectFolderDialog({ groupId, onClose, onDone }: { groupId: string; onClose: () => void; onDone: () => void }) {
   const t = useT();
   const k = t.taskGroup;
@@ -825,7 +898,10 @@ export function ProjectFolderDialog({ groupId, onClose, onDone }: { groupId: str
     setError('');
     try {
       await orCreateCwd(
-        (create) => api.setTaskGroup(groupId, true, undefined, root[0], create),
+        (create) =>
+          api.setTaskGroup(groupId, true, undefined, root[0], create, undefined, undefined, {
+            ...(root.length > 1 ? { extraRoots: root.slice(1) } : {}),
+          }),
         (missing) => confirm(k.confirmCreateRoot(missing)),
       );
     } catch (e) {

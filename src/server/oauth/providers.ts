@@ -127,10 +127,23 @@ export interface OAuthClient {
 
 /**
  * Harness Relay's own apps, registered once and shipped in the code, by provider; none is registered
- * yet, so each user gives their own (Settings → Tools). A Microsoft Entra app for work, school
- * and personal accounts, a public client (no secret), is what would go here.
+ * in source yet, so each user gives their own (Settings → Tools) or an administrator supplies a
+ * default Microsoft public client via `RELAY_MICROSOFT_CLIENT_ID` (and optional `RELAY_MICROSOFT_TENANT`).
  */
 export const BUILT_IN_CLIENTS: Partial<Record<OAuthProviderId, string>> = {};
+
+/** Resolves the built-in/default OAuth public client for a provider (user-saved settings still take precedence). */
+export function builtInOAuthClient(provider: OAuthProviderId): OAuthClient | undefined {
+  const fromCode = BUILT_IN_CLIENTS[provider];
+  if (fromCode) return { clientId: fromCode };
+  if (provider === 'microsoft' && CONFIG.microsoftClientId) {
+    return {
+      clientId: CONFIG.microsoftClientId,
+      ...(CONFIG.microsoftTenant ? { tenant: CONFIG.microsoftTenant } : {}),
+    };
+  }
+  return undefined;
+}
 
 /** The host a URL's token may go to: its host, with its port when that is not the usual one. */
 export function tokenHost(url: string): string {

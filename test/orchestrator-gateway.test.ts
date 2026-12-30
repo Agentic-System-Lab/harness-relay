@@ -70,20 +70,30 @@ describe("Harness Relay's own tools in a turn", () => {
       // A library server saved before `relay_` was reserved (validation refuses it now): with the gateway
       // it is left out, since OpenCode would name its tools as the gateway's (`relay_mail` + `send`).
       settings.tools.saveServer('relay_mail', { transport: 'stdio', command: 'x', args: [], env: [], providers: ['claude'] });
+      // On a fresh ToolLibrary, browser is granted to all members by default.
+      await orchestrator.send(conv.id, 'default browser');
+      await finish(conv.id);
+      expect(calls[0]!.mcpServers).toEqual(['relay']);
+      expect(grants).toHaveLength(1);
+      expect(grants[0]!.groups).toEqual(['browser']);
+      expect(grants[0]!.revoked).toBe(true);
+
+      // Clearing browser leaves no relay groups so the library's own server is passed.
+      settings.tools.update({ relayTools: { browser: [] } });
       await orchestrator.send(conv.id, 'hello');
       await finish(conv.id);
-      expect(calls[0]!.mcpServers).toEqual(['relay_mail']);
-      expect(grants).toEqual([]);
+      expect(calls[1]!.mcpServers).toEqual(['relay_mail']);
+      expect(grants).toHaveLength(1);
 
       settings.tools.update({ relayTools: { browser: ['claude'], mail: ['claude'] } });
       await orchestrator.send(conv.id, 'again');
       await finish(conv.id);
-      expect(calls[1]!.mcpServers).toEqual(['relay']);
-      expect(grants).toHaveLength(1);
-      expect(grants[0]!.groups).toEqual(['browser', 'mail']);
-      expect(grants[0]!.ctx).toMatchObject({ convId: conv.id, agentId: 'a', agentName: 'Alice', permission: 'edit', unattended: false });
-      expect(grants[0]!.ctx.messageId).toBe(conv.messages.at(-1)!.id);
-      expect(grants[0]!.revoked).toBe(true);
+      expect(calls[2]!.mcpServers).toEqual(['relay']);
+      expect(grants).toHaveLength(2);
+      expect(grants[1]!.groups).toEqual(['browser', 'mail']);
+      expect(grants[1]!.ctx).toMatchObject({ convId: conv.id, agentId: 'a', agentName: 'Alice', permission: 'edit', unattended: false });
+      expect(grants[1]!.ctx.messageId).toBe(conv.messages.at(-1)!.id);
+      expect(grants[1]!.revoked).toBe(true);
 
       // How each CLI gets it: over HTTP where the token stays in its memory (OpenCode, Codex, Copilot), with
       // the stdio program as a stand-in only where it could run; Grok, Muse Code, Goose, Cline, OpenHands and
@@ -167,6 +177,7 @@ describe("Harness Relay's own tools in a turn", () => {
       seen.push((await o.requestApproval({ kind: 'other', tool: 'mcp_relay_mail_send' })).allow);
     };
     // Without Harness Relay's tools the turn has no one to ask, as before.
+    settings.tools.update({ relayTools: { browser: [] } });
     await orchestrator.send(conv.id, 'first');
     await finish(conv.id);
     settings.tools.update({ relayTools: { mail: ['claude'] } });

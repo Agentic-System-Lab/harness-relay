@@ -19,16 +19,16 @@ test.describe('pausing and resuming members', () => {
     // 2. Open Settings -> Members and pause Claude Code from Available members.
     await page.goto(`${relay.base}/#/settings/members`);
     const overview = page.locator('#settings-overview');
-    await expect(overview).toContainText('Claude Code');
-    await expect(overview).toContainText('Codex');
+    await expect(overview).toContainText('Anthropic Claude Code');
+    await expect(overview).toContainText('OpenAI Codex');
 
-    const pauseBtn = overview.getByRole('button', { name: 'Pause Claude Code' });
+    const pauseBtn = overview.getByRole('button', { name: 'Pause Anthropic Claude Code' });
     await expect(pauseBtn).toBeVisible();
     await pauseBtn.click();
 
     // Stays listed in Available members as Paused, with Resume button, and provider card keeps sign-in intact.
-    await expect(overview.getByRole('button', { name: 'Resume Claude Code' })).toBeVisible();
-    await expect(overview).toContainText('Codex can start (Claude Code paused).');
+    await expect(overview.getByRole('button', { name: 'Resume Anthropic Claude Code' })).toBeVisible();
+    await expect(overview).toContainText('OpenAI Codex can start (Anthropic Claude Code paused).');
 
     const claudeCard = page.locator('#settings-claude');
     await expect(claudeCard).toBeVisible();
@@ -46,10 +46,10 @@ test.describe('pausing and resuming members', () => {
     const templateDialog = page.getByRole('dialog', { name: 'New template' });
     await templateDialog.getByRole('button', { name: 'Next' }).click();
     await expect(templateDialog.locator('.member-row')).toHaveCount(1);
-    await expect(templateDialog.locator('.member-row')).toContainText('Codex');
+    await expect(templateDialog.locator('.member-row')).toContainText('OpenAI Codex');
     await templateDialog.getByRole('button', { name: '＋ Add a member' }).click();
-    await expect(templateDialog.locator('.member-add-list .add-agent', { hasText: 'Claude Code' })).toHaveCount(0);
-    await expect(templateDialog.locator('.member-add-list .add-agent', { hasText: 'Codex' })).toHaveCount(1);
+    await expect(templateDialog.locator('.member-add-list .add-agent', { hasText: 'Anthropic Claude Code' })).toHaveCount(0);
+    await expect(templateDialog.locator('.member-add-list .add-agent', { hasText: 'OpenAI Codex' })).toHaveCount(1);
     await templateDialog.getByRole('button', { name: 'Close' }).click();
 
     // 4. Existing two-member conversation: send a message -> only Codex answers, Claude does not speak.
@@ -63,18 +63,18 @@ test.describe('pausing and resuming members', () => {
     await chooseChatAction(page, 'Team settings');
     const drawer = page.getByRole('dialog', { name: 'Team settings' });
     await expect(drawer.locator('.agent-card.paused .pill.paused')).toHaveText('Paused');
-    await expect(drawer.locator('.add-card-list .add-agent', { hasText: 'Claude Code' })).toHaveCount(0);
+    await expect(drawer.locator('.add-card-list .add-agent', { hasText: 'Anthropic Claude Code' })).toHaveCount(0);
     const codexCard = drawer
       .locator('.agent-card')
       .filter({ hasNot: page.locator('.pill.paused') })
       .first();
-    await expect(codexCard.locator('.cli-picker button.paused', { hasText: 'Claude Code' })).toBeDisabled();
+    await expect(codexCard.locator('.cli-picker button.paused', { hasText: 'Anthropic Claude Code' })).toBeDisabled();
     await drawer.getByRole('button', { name: 'Close' }).click();
 
     // 5. Resume Claude Code from its provider card and confirm both members answer again.
     await page.goto(`${relay.base}/#/settings/members`);
-    await claudeCard.getByRole('button', { name: 'Resume Claude Code' }).click();
-    await expect(overview.getByRole('button', { name: 'Pause Claude Code' })).toBeVisible();
+    await claudeCard.getByRole('button', { name: 'Resume Anthropic Claude Code' }).click();
+    await expect(overview.getByRole('button', { name: 'Pause Anthropic Claude Code' })).toBeVisible();
     await expect(page.locator('.sidebar .health.paused')).toHaveCount(0);
 
     await page.goto(`${relay.base}/#/c/${convId}`);
@@ -120,7 +120,7 @@ test.describe('pausing and resuming members', () => {
     await page.setViewportSize({ width: 320, height: 568 });
     await page.goto(`${relay.base}/#/settings/members`);
     await page.reload();
-    await expect(page.locator('#settings-overview').getByRole('button', { name: '恢復 Claude Code' })).toBeVisible();
+    await expect(page.locator('#settings-overview').getByRole('button', { name: '恢復 Anthropic Claude Code' })).toBeVisible();
     const zhOverflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
     expect(zhOverflow).toBeLessThanOrEqual(0);
   });

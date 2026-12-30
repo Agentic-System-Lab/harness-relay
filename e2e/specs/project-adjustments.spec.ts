@@ -146,7 +146,7 @@ test('a project update brings a review to the board and a stale selection can re
   const thread = await openTeamChat(page, relay, [{ name: 'Claude', provider: 'claude' }], {}, 'Write the summary');
   const group = await relay.api<ConversationGroup>('/api/groups', { body: { name: 'Weekly summary' } });
   const base = `/api/groups/${group.id}/task`;
-  await relay.api(base, { method: 'PUT', body: { task: true, goal: 'Write the weekly summary. e2e:adjustments' } });
+  await relay.api(base, { method: 'PUT', body: { task: true, goal: 'Write the weekly summary. e2e:adjustments', review: 'manual' } });
   await relay.api(`/api/conversations/${thread}/group`, { method: 'PUT', body: { groupId: group.id, confirmTask: true } });
   await send(page, 'Friday’s addendum has arrived. e2e:taskmsg');
   const reply = await finishedReply(page, 'Claude');
@@ -809,4 +809,59 @@ test('project adjustments with long names, paths, tables, and code blocks never 
     expect(dialogBad, `brief viewer dialog at ${width}px`).toEqual([]);
   }
   await viewer.getByRole('button', { name: en.common.close }).first().click();
+});
+
+test('in default auto task-review mode, automatic project adjustments auto-apply task changes while keeping goal and brief for confirmation', async ({
+  page,
+  relay,
+}) => {
+  const thread = await openTeamChat(page, relay, [{ name: 'Claude', provider: 'claude' }], {}, 'Write the summary');
+  const group = await relay.api<ConversationGroup>('/api/groups', { body: { name: 'Auto Summary' } });
+  const base = `/api/groups/${group.id}/task`;
+  await relay.api(base, {
+    method: 'PUT',
+    body: { task: true, goal: 'Write the weekly summary. e2e:adjustments=scope', review: 'auto' },
+  });
+  await relay.api(`/api/conversations/${thread}/group`, { method: 'PUT', body: { groupId: group.id, confirmTask: true } });
+  await relay.api(`${base}/cards`, { body: { title: 'Collect the notes', status: 'done' } });
+
+  // Trigger an automatic activity adjustment review in default auto task-review mode.
+  await send(page, 'Friday’s addendum has arrived. e2e:taskmsg');
+  await finishedReply(page, 'Claude');
+
+  // Task-level adjustments (add, purpose, reopen, message) auto-apply while goal & brief remain proposed for confirmation.
+  await expect
+    .poll(
+      async () => {
+        const board = await relay.api<TaskBoard>(base);
+        return {
+          threads: board.threads.map((th) => th.title).sort(),
+          cardStatus: board.cards.find((c) => c.title === 'Collect the notes')?.status,
+          purpose: board.threads.find((th) => th.id === thread)?.purpose,
+          remainingKinds: (board.adjustmentPlan?.items ?? []).map((it) => it.kind).sort(),
+          goal: board.goal,
+        };
+      },
+      { timeout: 20_000 },
+    )
+    .toEqual({
+      threads: ['Verify decision owners', 'Write the summary'],
+      cardStatus: 'doing',
+      purpose: 'Draft one page with an owner and due date for each decision.',
+      remainingKinds: ['brief', 'goal'],
+      goal: 'Write the weekly summary. e2e:adjustments=scope',
+    });
+
+  await page.goto(`${relay.base}/#/task/${group.id}/adjustments`);
+  const review = page.getByRole('region', { name: k.title });
+  await expect(review).toBeVisible();
+  await expect(review.getByRole('checkbox')).toHaveCount(2);
+  // Lead-adjustment nudge appears in Project messages attributed to Lead member, never the user.
+  await expect(page.locator('.task-message').filter({ hasText: 'Please update the summary with Friday’s addendum notes.' })).toContainText(
+    en.taskGroup.toLead,
+  );
+  for (const width of [320, 1280]) {
+    await page.setViewportSize({ width, height: 844 });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
+  }
 });

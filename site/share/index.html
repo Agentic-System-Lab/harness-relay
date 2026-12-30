@@ -278,12 +278,14 @@
       </noscript>
     </main>
     <!-- No allow-scripts, no allow-same-origin: nothing the gist holds runs, and it has an origin of its own.
-         Its links open in a new tab, as a normal page (allow-popups-to-escape-sandbox), and the files that
-         went along download from there (allow-downloads: browsers count those the frame's own). -->
+         External links open in a new tab as normal pages (allow-popups-to-escape-sandbox), and linked files
+         download from them (allow-downloads). User-activated top navigation (allow-top-navigation-by-user-activation)
+         is used exclusively by share.js for strictly validated same-gist project subpage links (`relay-share-page:`),
+         never for external links or arbitrary schemes. -->
     <iframe
       id="share-frame"
       class="share-frame"
-      sandbox="allow-downloads allow-popups allow-popups-to-escape-sandbox"
+      sandbox="allow-downloads allow-popups allow-popups-to-escape-sandbox allow-top-navigation-by-user-activation"
       referrerpolicy="no-referrer"
       hidden
     ></iframe>

@@ -6,6 +6,7 @@ import {
   type ConversationGroup,
   type ProjectBriefSynthesis,
 } from '../../shared/types';
+import { briefDialogShouldCloseOnClear } from '../../shared/notify';
 import { api } from '../api';
 import { navigate } from '../App';
 import { applyBriefFormat, briefSaveAction, type BriefFormatKind } from '../briefFormat';
@@ -82,6 +83,9 @@ export function ProjectBriefDialog({
   const mountedRef = useRef(true);
   const manualOverrideRef = useRef(false);
   const startingRef = useRef(false);
+  const savingRef = useRef(false);
+  const stoppingRef = useRef(false);
+  const hadLiveSynthesisRef = useRef(Boolean(liveSynthesis));
   const appliedVersionRef = useRef<string | null>(
     liveSynthesis && (liveSynthesis.state === 'ready' || liveSynthesis.state === 'failed') ? liveSynthesis.version : null,
   );
@@ -179,10 +183,25 @@ export function ProjectBriefDialog({
     [group.id, convId, answeredLead, onSaved],
   );
 
-  // Sync live SSE updates from `conv.briefSynthesis`.
+  // Sync live SSE updates from `conv.briefSynthesis`; auto-close if a synthesis we were viewing was cleared externally (e.g. resend/retry).
   useEffect(() => {
-    if (!liveSynthesis) return;
-    applySynthesis(liveSynthesis);
+    if (liveSynthesis) {
+      hadLiveSynthesisRef.current = true;
+      applySynthesis(liveSynthesis);
+      return;
+    }
+    if (
+      briefDialogShouldCloseOnClear({
+        hadSynthesis: hadLiveSynthesisRef.current,
+        hasSynthesis: false,
+        saving: savingRef.current,
+        stopping: stoppingRef.current,
+        manualOverride: manualOverrideRef.current,
+      })
+    ) {
+      hadLiveSynthesisRef.current = false;
+      onCloseRef.current();
+    }
   }, [liveSynthesis, applySynthesis]);
 
   // If the user answers the lead member in another tab while this dialog is open on `needsAnswer`, unlock live.
@@ -234,12 +253,15 @@ export function ProjectBriefDialog({
   }, [group.id, convId]);
 
   const discardDraft = async () => {
+    stoppingRef.current = true;
     setStopping(true);
     try {
       await api.cancelProjectBriefSynthesis(group.id, convId);
+      hadLiveSynthesisRef.current = false;
       onSaved?.();
       onClose();
     } catch (e) {
+      stoppingRef.current = false;
       if (mountedRef.current) {
         setError((e as Error).message);
         setStopping(false);
@@ -289,6 +311,7 @@ export function ProjectBriefDialog({
 
   const save = async () => {
     if (!canSave) return;
+    savingRef.current = true;
     setSaving(true);
     setError('');
     try {
@@ -297,11 +320,13 @@ export function ProjectBriefDialog({
         skipAdjustmentReview: true,
       });
     } catch (e) {
+      savingRef.current = false;
       if (!mountedRef.current) return;
       setError(dRef.current.saveFailed((e as Error).message));
       setSaving(false);
       return;
     }
+    hadLiveSynthesisRef.current = false;
     onSaved?.();
     if (!mountedRef.current) return;
     setInitialGoal(trimmedGoal);
@@ -315,6 +340,7 @@ export function ProjectBriefDialog({
       try {
         await api.planProject(group.id, 'review');
       } catch (e) {
+        savingRef.current = false;
         if (!mountedRef.current) return;
         setError(dRef.current.planFailed((e as Error).message));
         setSaving(false);
@@ -329,6 +355,7 @@ export function ProjectBriefDialog({
       try {
         await api.reviewProject(group.id, board?.adjustmentPlan?.version ?? null, '', false, { briefUpdated: true });
       } catch (e) {
+        savingRef.current = false;
         if (!mountedRef.current) return;
         setError(dRef.current.reviewFailed((e as Error).message));
         setSaving(false);

@@ -49,7 +49,7 @@ async function expectPlain(reply: Locator, note: string, heavy = HEAVY): Promise
 /** The long ordinary reply drawn as Markdown: heading, table, a link that opens elsewhere, code highlighted. */
 async function expectFormatted(reply: Locator): Promise<void> {
   await expect(reply.getByRole('heading', { name: 'Fake findings' })).toBeVisible();
-  await expect(reply.getByRole('table')).toContainText('Claude Code');
+  await expect(reply.getByRole('table')).toContainText('Anthropic Claude Code');
   const link = reply.locator('li').getByRole('link', { name: 'the docs' });
   await expect(link).toHaveAttribute('href', 'https://example.com/docs');
   await expect(link).toHaveAttribute('target', '_blank');

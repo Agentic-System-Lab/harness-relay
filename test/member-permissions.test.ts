@@ -294,14 +294,14 @@ describe('member-level permissions (single source of truth & all entry points)',
   it('documents read-only evaluator cap in buildBriefing() team roster and workspace access', () => {
     const conv = mkConv('conv-brief', 'edit', [mkAgent('Coder'), mkAgent('Reviewer', 'read-only')], { approvals: 'auto' });
     const reviewerBrief = buildBriefing(conv, conv.agents[1]!, { kind: 'shared' }, { skills: [], preview: true });
-    expect(reviewerBrief).toContain('@Reviewer (Claude Code, read-only) — this is you');
+    expect(reviewerBrief).toContain('@Reviewer (Anthropic Claude Code, read-only) — this is you');
     expect(reviewerBrief).toContain('READ-ONLY');
     expect(reviewerBrief).toContain("capped at read-only, stricter than the conversation's edit");
     expect(reviewerBrief).not.toContain('reviewed by the lead agent');
     expect(reviewerBrief).toContain('preview_observe');
 
     const coderBrief = buildBriefing(conv, conv.agents[0]!, { kind: 'shared' }, { skills: [] });
-    expect(coderBrief).toContain('@Reviewer (Claude Code, read-only)');
+    expect(coderBrief).toContain('@Reviewer (Anthropic Claude Code, read-only)');
     expect(coderBrief).toContain('read and edit files inside the working directory');
     expect(coderBrief).toContain('reviewed by the lead agent');
   });

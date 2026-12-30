@@ -412,6 +412,199 @@ export const SHARE_CSS = `
 .share-side-follow-up:target { display: flex; }
 .modal-scrim.share-member-profile { display: none; }
 .modal-scrim.share-member-profile:target { display: grid; }
+.share-project-nav {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 14px;
+  padding: 10px 20px;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface);
+  font-size: 13px;
+}
+.share-project-nav a {
+  color: var(--info);
+  text-decoration: none;
+  font-weight: 600;
+  min-height: 36px;
+  display: inline-flex;
+  align-items: center;
+}
+.share-project-nav a:hover { text-decoration: underline; }
+.share-project-nav-pos { color: var(--muted); font-size: 12.5px; }
+.share-project-nav-siblings {
+  margin-left: auto;
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+  align-items: center;
+}
+.share-jump-target {
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--info) 12%, transparent);
+  border: 1px solid color-mix(in srgb, var(--info) 35%, transparent);
+}
+.share-linked-target {
+  outline: 2px solid var(--info);
+  outline-offset: 4px;
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--info) 6%, transparent);
+}
+.share-project-page {
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg);
+  color: var(--text);
+}
+.share-project-inner {
+  width: 100%;
+  max-width: 1040px;
+  margin: 0 auto;
+  padding: 24px 20px 48px;
+  box-sizing: border-box;
+  flex: 1;
+}
+.share-project-header { margin-bottom: 20px; }
+.share-project-header h1 { margin: 6px 0 10px; font-size: 28px; line-height: 1.25; overflow-wrap: anywhere; }
+.share-project-goal { margin: 0 0 12px; font-size: 15px; line-height: 1.65; white-space: pre-wrap; overflow-wrap: anywhere; }
+.share-project-dates { display: flex; flex-wrap: wrap; gap: 8px 20px; margin: 0 0 14px; font-size: 13px; color: var(--muted); }
+.share-project-dates dt { display: inline; margin-right: 6px; font-weight: 600; color: var(--text); }
+.share-project-dates dd { display: inline; margin: 0; }
+.share-project-brief {
+  margin: 12px 0;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface);
+  padding: 10px 14px;
+}
+.share-project-brief > summary {
+  cursor: pointer;
+  font-weight: 600;
+  font-size: 14px;
+  min-height: 36px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.share-project-brief-body { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--border); }
+.share-project-attachments { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+.share-project-jump {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 16px 0 24px;
+  padding-bottom: 14px;
+  border-bottom: 1px solid var(--border);
+}
+.share-project-jump a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 36px;
+  padding: 0 12px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 500;
+  text-decoration: none;
+}
+.share-project-jump a:hover { border-color: var(--info); color: var(--info); }
+.share-project-section { margin: 28px 0; scroll-margin-top: 20px; }
+.share-project-section h2 { margin: 0 0 14px; font-size: 18px; line-height: 1.35; display: flex; align-items: center; gap: 8px; }
+.share-project-section .count-pill { font-size: 12px; font-weight: 600; color: var(--muted); background: var(--surface); border: 1px solid var(--border); border-radius: 999px; padding: 1px 8px; }
+.share-project-progress {
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 14px 16px;
+  background: var(--surface);
+  margin-bottom: 20px;
+}
+.share-progress-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 6px 12px; margin-bottom: 10px; }
+.share-progress-bar { display: flex; height: 8px; border-radius: 999px; overflow: hidden; background: var(--border); margin-bottom: 10px; }
+.share-progress-seg.done { background: var(--ok, #16a34a); }
+.share-progress-seg.active { background: var(--info, #2563eb); }
+.share-progress-seg.attention { background: var(--warn, #d97706); }
+.share-progress-seg.pending { background: color-mix(in srgb, var(--muted) 35%, transparent); }
+.share-progress-stats { display: flex; flex-wrap: wrap; gap: 6px 16px; font-size: 12.5px; color: var(--muted); }
+.share-map-wrap {
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface);
+  padding: 14px;
+  overflow-x: auto;
+}
+.share-map-wrap svg { display: block; max-width: none; }
+.share-map-legend { display: flex; flex-wrap: wrap; gap: 12px 20px; margin-top: 10px; font-size: 12px; color: var(--muted); }
+.share-map-legend-item { display: inline-flex; align-items: center; gap: 6px; }
+.share-map-line { width: 22px; height: 0; border-top: 2px solid var(--info); display: inline-block; }
+.share-map-line.depends { border-top-style: dashed; border-top-color: var(--muted); }
+.share-task-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+.share-task-item {
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 14px 16px;
+  background: var(--bg);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.share-task-top { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; justify-content: space-between; }
+.share-task-title { font-size: 15px; font-weight: 600; color: var(--text); text-decoration: none; overflow-wrap: anywhere; }
+a.share-task-title:hover { color: var(--info); text-decoration: underline; }
+.share-task-open { font-size: 13px; font-weight: 600; color: var(--info); text-decoration: none; white-space: nowrap; }
+.share-task-open:hover { text-decoration: underline; }
+.share-task-purpose { margin: 0; font-size: 13.5px; color: var(--muted); line-height: 1.5; }
+.share-task-meta { display: flex; flex-wrap: wrap; gap: 6px 10px; font-size: 12px; color: var(--muted); align-items: center; }
+.share-board-cols { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
+.share-board-col {
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface);
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.share-board-col-head { display: flex; justify-content: space-between; align-items: center; font-size: 13px; font-weight: 600; }
+.share-board-card {
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--bg);
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.share-board-card-title { font-size: 13.5px; font-weight: 600; overflow-wrap: anywhere; }
+.share-board-card-notes { margin: 0; font-size: 12.5px; color: var(--muted); line-height: 1.45; overflow-wrap: anywhere; }
+.share-board-card-foot { display: flex; flex-wrap: wrap; gap: 6px 10px; font-size: 12px; color: var(--muted); align-items: center; margin-top: 2px; }
+.share-board-card-foot a { color: var(--info); text-decoration: none; font-weight: 500; }
+.share-board-card-foot a:hover { text-decoration: underline; }
+.share-msg-list, .share-ledger-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+.share-msg-card, .share-ledger-card {
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 12px 14px;
+  background: var(--bg);
+}
+.share-msg-head, .share-ledger-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin-bottom: 6px; font-size: 13px; }
+.share-msg-head a, .share-ledger-head a { color: var(--info); text-decoration: none; font-weight: 600; }
+.share-msg-head a:hover, .share-ledger-head a:hover { text-decoration: underline; }
+.share-msg-body, .share-ledger-summary { margin: 0; font-size: 14px; line-height: 1.55; white-space: pre-wrap; overflow-wrap: anywhere; }
+.share-handoff-grid { margin: 8px 0 0; padding: 8px 10px; border-radius: 8px; background: var(--surface); font-size: 12.5px; display: grid; gap: 4px; }
+.share-handoff-row dt { display: inline; font-weight: 600; color: var(--muted); margin-right: 6px; }
+.share-handoff-row dd { display: inline; margin: 0; }
+@media (max-width: 900px) {
+  .share-board-cols { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 560px) {
+  .share-project-inner { padding: 16px 14px 36px; }
+  .share-project-nav { padding: 8px 14px; }
+  .share-board-cols { grid-template-columns: 1fr; }
+}
 `;
 
 /**
@@ -674,6 +867,7 @@ export function shareDocument(o: {
   title: string;
   css: string;
   body: string;
+  kind?: 'project';
   icon?: string;
   description?: string;
   card?: string;
@@ -681,6 +875,7 @@ export function shareDocument(o: {
   // A stylesheet cannot end the <style> element early.
   const css = o.css.replace(/<\/style/gi, '<\\/style');
   const icon = o.icon?.startsWith('data:') ? `<link rel="icon" href="${escapeHtml(o.icon)}">` : '';
+  const kind = o.kind === 'project' ? '<meta name="share-kind" content="project">' : '';
   const description = o.description?.trim() ? `<meta name="description" content="${escapeHtml(o.description.trim())}">` : '';
   // Base64 alone after the prefix: nothing in it can end the attribute.
   const card =
@@ -700,6 +895,7 @@ export function shareDocument(o: {
     // gistpreview, which writes it into its own page, leaves this for crawlers that run scripts.)
     '<meta name="robots" content="noindex, nofollow">',
     '<meta name="generator" content="Harness Relay">',
+    kind,
     `<title>${escapeHtml(o.title)} · Harness Relay</title>`,
     description,
     card,
@@ -719,8 +915,9 @@ export function filesGistUrl(id: string): string {
   return `https://gist.github.com/${id}`;
 }
 
-/** What a share holds, for the list in Settings: the whole conversation, or up to one reply. */
-export function shareScope(s: Pick<SharedPage, 'upTo'>, t: Messages): string {
+/** What a share holds, for the list in Settings: a project (overview or with task pages), the whole conversation, or up to one reply. */
+export function shareScope(s: Pick<SharedPage, 'kind' | 'tasks' | 'upTo'>, t: Messages): string {
+  if (s.kind === 'project') return s.tasks ? t.share.list.projectTasks(s.tasks) : t.share.list.projectOverview;
   return s.upTo ? t.share.list.upTo(s.upTo.agentName) : t.share.list.whole;
 }
 
@@ -876,12 +1073,12 @@ export interface ShareAnchor {
  */
 export type AnchorPlan = { as: 'gone' } | { as: 'text'; icon?: false } | { as: 'link'; href: string; remove: string[]; file: boolean };
 
-/** What the page makes of `a`, `files` being the links to the files that go along, their places their placeholders' numbers. */
-export function anchorPlan(a: ShareAnchor, convId: string, files: ShareFileRef[]): AnchorPlan {
+/** What the page makes of `a`, `files` being the links to the files that go along, their places their placeholders' numbers (or mapped by `fileIndex`). */
+export function anchorPlan(a: ShareAnchor, convId: string, files: ShareFileRef[], fileIndex?: (ref: ShareFileRef) => number): AnchorPlan {
   if (a.dropped) return { as: 'gone' };
   if (a.fileLink) {
     const ref = fileRefOf(a.href, convId);
-    const n = ref ? files.findIndex((f) => fileRefKey(f) === fileRefKey(ref)) : -1;
+    const n = ref ? (fileIndex ? fileIndex(ref) : files.findIndex((f) => fileRefKey(f) === fileRefKey(ref))) : -1;
     if (n >= 0) return { as: 'link', href: shareFileHref(n), remove: ['download'], file: true };
     // A file left behind (or one this page cannot point at): plain text, without the download icon.
     if (ref) return { as: 'text', icon: false };

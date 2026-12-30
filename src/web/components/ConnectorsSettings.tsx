@@ -1,12 +1,22 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import type { CalendarAccountView, OAuthAccountView, OAuthView, ConnectorsView, MailAccountView, MailSecurity } from '../../shared/types';
+import type {
+  CalendarAccountView,
+  OAuthAccountView,
+  OAuthView,
+  ConnectorsView,
+  MailAccountView,
+  MailSecurity,
+  OutlookPsConnection,
+} from '../../shared/types';
 import { api } from '../api';
 import {
   CALENDAR_PRESETS,
+  GMAIL_PRESET,
   ICLOUD_CALENDAR_URL,
   MAIL_PRESETS,
   calendarForm,
   calendarUpdate,
+  icsCalendarUpdate,
   mailForm,
   mailUpdate,
   newAccountId,
@@ -15,7 +25,9 @@ import {
   type MailForm,
 } from '../connectors';
 import { useT } from '../i18n';
+import { HostedAppPanel, type HostedAccounts } from './HostedAppLinks';
 import { ICloudCalendar } from './ICloudCalendar';
+import { OutlookPsSignIn } from './OutlookPsSignIn';
 import { oauthClientStatus } from '../oauth';
 import { OAuthAccounts } from './OAuthAccounts';
 
@@ -34,12 +46,20 @@ export function ConnectorsSettings({
   reloadConnectors,
   oauth,
   reloadOAuth,
+  hostedAccounts,
+  activeApps = false,
+  outlookPs,
+  setOutlookPs,
 }: {
   kind: 'mail' | 'calendar';
   view: ConnectorsView | null;
   reloadConnectors: () => Promise<void>;
   oauth: OAuthView | null;
   reloadOAuth: () => Promise<void>;
+  hostedAccounts?: HostedAccounts;
+  activeApps?: boolean;
+  outlookPs?: OutlookPsConnection;
+  setOutlookPs?: (value: OutlookPsConnection) => void;
 }) {
   const t = useT();
 
@@ -47,7 +67,11 @@ export function ConnectorsSettings({
   /** The ID of the existing account being edited. */
   const [editing, setEditing] = useState<string | null>(null);
   const [service, setService] = useState<Service>();
+  const [otherCalendarMode, setOtherCalendarMode] = useState<'caldav' | 'ics'>('caldav');
   const [savingAccount, setSavingAccount] = useState(false);
+  const [localOutlookPs, setLocalOutlookPs] = useState<OutlookPsConnection>();
+  const outlookView = outlookPs ?? localOutlookPs;
+  const updateOutlookView = setOutlookPs ?? setLocalOutlookPs;
   const panel = useRef<HTMLDivElement>(null);
   const editFocus = useRef<string | null>(null);
   useLayoutEffect(() => {
@@ -95,11 +119,14 @@ export function ConnectorsSettings({
     return !account || oauthClientStatus(clientFor(account.provider)) !== 'ready';
   };
   const renderResource = (resource: MailAccountView | CalendarAccountView, account?: OAuthAccountView) => {
+    const isIcs = !('imap' in resource) && resource.kind === 'ics';
     if (editing === resource.id && !resource.oauth) {
       return (
         <li key={resource.id} data-editor={resource.id}>
           {'imap' in resource ? (
             <MailEditor account={resource} taken={taken} change={change} onDone={close} />
+          ) : isIcs ? (
+            <IcsCalendarForm account={resource} taken={taken} change={change} onDone={close} />
           ) : (
             <CalendarEditor account={resource} taken={taken} change={change} onDone={close} />
           )}
@@ -117,6 +144,7 @@ export function ConnectorsSettings({
       <li key={resource.id} className={account ? 'connector-resource' : 'lib-row relay-group'}>
         <div className="lib-row-main">
           <span className="lib-name">{name}</span>
+          {isIcs && <span className="badge badge-readonly">{t.apps.icsBadge}</span>}
           {detail && <code className="lib-detail">{detail}</code>}
         </div>
         {tested[resource.id] && (
@@ -201,6 +229,30 @@ export function ConnectorsSettings({
           </button>
         ))}
       </div>
+      {service === 'google' && mail && (
+        <div className="quick-connect-stack">
+          <GmailAppPasswordForm taken={taken} change={saveNew} onDone={closeService} />
+          {hostedAccounts && <HostedAppPanel app="gmail" accounts={hostedAccounts} active={activeApps || service === 'google'} />}
+        </div>
+      )}
+      {service === 'google' && !mail && (
+        <div className="quick-connect-stack">
+          {hostedAccounts && <HostedAppPanel app="google-calendar" accounts={hostedAccounts} active={activeApps || service === 'google'} />}
+          <IcsCalendarForm taken={taken} change={saveNew} onDone={closeService} />
+        </div>
+      )}
+      {service === 'microsoft' && (
+        <div className="quick-connect-stack">
+          {hostedAccounts && (
+            <HostedAppPanel
+              app={mail ? 'outlook-mail' : 'outlook-calendar'}
+              accounts={hostedAccounts}
+              active={activeApps || service === 'microsoft'}
+            />
+          )}
+          <OutlookPsSignIn kind={kind} view={outlookView} setView={updateOutlookView} />
+        </div>
+      )}
       {service === 'apple' &&
         (mail ? (
           <ICloudMailbox taken={taken} change={saveNew} onDone={closeService} />
@@ -211,7 +263,22 @@ export function ConnectorsSettings({
         (mail ? (
           <MailEditor taken={taken} change={saveNew} onDone={closeService} />
         ) : (
-          <CalendarEditor taken={taken} change={saveNew} onDone={closeService} />
+          <div className="quick-connect-stack">
+            <div className="form-actions">
+              <button
+                type="button"
+                className="link-button"
+                onClick={() => setOtherCalendarMode((m) => (m === 'caldav' ? 'ics' : 'caldav'))}
+              >
+                {otherCalendarMode === 'caldav' ? t.apps.icsSwitchToIcs : t.apps.icsSwitchToCaldav}
+              </button>
+            </div>
+            {otherCalendarMode === 'ics' ? (
+              <IcsCalendarForm taken={taken} change={saveNew} onDone={closeService} />
+            ) : (
+              <CalendarEditor taken={taken} change={saveNew} onDone={closeService} />
+            )}
+          </div>
         ))}
     </div>
   );
@@ -247,6 +314,148 @@ function SecuritySelect({ value, onChange, label }: { value: MailSecurity; onCha
       <option value="starttls">{t.connectors.security.starttls}</option>
       <option value="none">{t.connectors.security.none}</option>
     </select>
+  );
+}
+
+/** Quick 30-second Gmail setup using a Google App Password (no GCP project, no 7-day expiry). */
+function GmailAppPasswordForm({ taken, change, onDone }: { taken: string[]; change: Change; onDone: () => void }) {
+  const t = useT();
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [saving, setSaving] = useState(false);
+  const save = async () => {
+    if (saving || !email.trim() || !password) return;
+    setSaving(true);
+    const account = mailUpdate({ ...withPreset(mailForm(), GMAIL_PRESET), name: email, address: email, password });
+    if (await change(() => api.saveMailAccount(newAccountId(email, taken), account))) onDone();
+    setSaving(false);
+  };
+  return (
+    <form
+      className="mcp-form connector-form quick-connect-card"
+      aria-label={t.apps.gmailAppPasswordTitle}
+      onSubmit={(e) => {
+        e.preventDefault();
+        void save();
+      }}
+    >
+      <h5>{t.apps.gmailAppPasswordTitle}</h5>
+      <p className="muted small">{t.apps.gmailAppPasswordHint}</p>
+      <label className="field">
+        <span>{t.apps.mailAddress}</span>
+        <input
+          type="email"
+          autoComplete="username"
+          placeholder="you@gmail.com"
+          required
+          readOnly={saving}
+          value={email}
+          onChange={(e) => setEmail(e.target.value)}
+        />
+      </label>
+      <label className="field">
+        <span>{t.apps.gmailAppPasswordLabel}</span>
+        <input
+          type="password"
+          autoComplete="new-password"
+          required
+          readOnly={saving}
+          value={password}
+          onChange={(e) => setPassword(e.target.value)}
+        />
+      </label>
+      <a className="small" href="https://myaccount.google.com/apppasswords" target="_blank" rel="noreferrer">
+        {t.apps.gmailAppPasswordHelp}
+      </a>
+      <div className="form-actions">
+        <button
+          className="primary small-button"
+          type="submit"
+          aria-busy={saving}
+          aria-disabled={saving || undefined}
+          disabled={!email.trim() || !password}
+        >
+          {t.common.save}
+        </button>
+        <button className="ghost small-button" type="button" disabled={saving} onClick={onDone}>
+          {t.common.cancel}
+        </button>
+      </div>
+    </form>
+  );
+}
+
+/** Read-only private iCal (.ics) subscription link form (zero OAuth setup). */
+function IcsCalendarForm({
+  account,
+  taken,
+  change,
+  onDone,
+}: {
+  account?: CalendarAccountView;
+  taken: string[];
+  change: Change;
+  onDone: () => void;
+}) {
+  const t = useT();
+  const [name, setName] = useState(account?.name ?? '');
+  const [url, setUrl] = useState(account?.url ?? '');
+  const [saving, setSaving] = useState(false);
+  const save = async () => {
+    if (saving || !name.trim() || !url.trim()) return;
+    setSaving(true);
+    const id = account?.id ?? newAccountId(name, taken);
+    if (await change(() => api.saveCalendarAccount(id, icsCalendarUpdate(name, url)))) onDone();
+    setSaving(false);
+  };
+  return (
+    <form
+      className="mcp-form connector-form quick-connect-card"
+      aria-label={t.apps.icsTitle}
+      onSubmit={(e) => {
+        e.preventDefault();
+        void save();
+      }}
+    >
+      <h5>{t.apps.icsTitle}</h5>
+      <p className="muted small">{t.apps.icsHint}</p>
+      <label className="field">
+        <span>{t.apps.icsName}</span>
+        <input
+          type="text"
+          required
+          readOnly={saving}
+          placeholder="Google Calendar"
+          value={name}
+          onChange={(e) => setName(e.target.value)}
+        />
+      </label>
+      <label className="field">
+        <span>{t.apps.icsUrl}</span>
+        <input
+          type="url"
+          required
+          readOnly={saving}
+          placeholder="https://calendar.google.com/calendar/ical/…/basic.ics"
+          value={url}
+          onChange={(e) => setUrl(e.target.value)}
+        />
+      </label>
+      <div className="form-actions">
+        <button
+          className="primary small-button"
+          type="submit"
+          aria-busy={saving}
+          aria-disabled={saving || undefined}
+          disabled={!name.trim() || !url.trim()}
+        >
+          {t.common.save}
+        </button>
+        <button className="ghost small-button" type="button" disabled={saving} onClick={onDone}>
+          {t.common.cancel}
+        </button>
+      </div>
+    </form>
   );
 }
 

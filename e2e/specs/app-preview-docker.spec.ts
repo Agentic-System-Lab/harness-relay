@@ -29,7 +29,10 @@ test('a built frontend and a SQLite backend run through the signed-in preview pa
     "const fs=require('node:fs'); fs.mkdirSync('dist'); fs.writeFileSync('dist/index.html','<h1>Built inside Docker</h1>')",
   );
   const backend = project('backend', { build: 'node build.cjs', start: 'node server.cjs' });
-  backend('page.html', '<!doctype html><button>Save entry</button><output></output><script src="/client.js"></script>');
+  backend(
+    'build.cjs',
+    `const fs=require('node:fs'); fs.mkdirSync('dist',{recursive:true}); fs.writeFileSync('dist/page.html','<!doctype html><button>Save entry</button><output></output><script src="/client.js"></script>');`,
+  );
   backend(
     'client.js',
     `async function load() {
@@ -52,7 +55,7 @@ test('a built frontend and a SQLite backend run through the signed-in preview pa
       res.setHeader('content-type','application/json'); res.end(JSON.stringify(db.prepare('select * from entries').all())); return;
     }
     const js=req.url==='/client.js';
-    res.setHeader('content-type',js?'text/javascript':'text/html'); res.end(readFileSync(js?'client.js':'page.html'));
+    res.setHeader('content-type',js?'text/javascript':'text/html'); res.end(readFileSync(js?'client.js':'dist/page.html'));
   }).listen(Number(process.env.PORT),process.env.HOST);`,
   );
   await openTeamChat(page, relay, [{ name: 'Claude', provider: 'claude' }]);

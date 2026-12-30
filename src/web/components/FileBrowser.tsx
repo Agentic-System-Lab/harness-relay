@@ -20,6 +20,7 @@ import {
   crumbs,
   fileTouches,
   filterEntries,
+  isFileEditable,
   isMarkdown,
   joinPath,
   lineCount,
@@ -54,7 +55,9 @@ import { useDialog } from './useDialog';
 import '../dialogs.css';
 import { Loading } from './Loading';
 import { lastPlace } from '../filePlaces';
+import { officeFormat } from '../officeKind';
 import { DialogClose } from './DialogShell';
+import { OfficePreview } from './OfficePreview';
 import { PdfPreview } from './PdfPreview';
 import { TextContent } from './TextContent';
 
@@ -760,10 +763,16 @@ function Preview({
   const isPdf = /\.pdf$/i.test(name);
   const [pdfPages, setPdfPages] = useState<number>();
   useEffect(() => setPdfPages(undefined), [conv.id, root, path]);
+  // Office / OpenDocument / RTF / Apple iWork files render through OfficePreview and are never edited as raw text.
+  const office = officeFormat(name);
+  const isOffice = office !== undefined;
+  const [officeSummary, setOfficeSummary] = useState<string>();
+  useEffect(() => setOfficeSummary(undefined), [conv.id, root, path]);
   // Not once the file failed to load again: what is held is no longer the file, and its editor would not open.
-  const editable = !isPdf && !error && canEdit({ writable }, preview);
+  const editable = isFileEditable({ pdf: isPdf, office: isOffice, failed: Boolean(error), canEditPreview: canEdit({ writable }, preview) });
   // A text file it could edit in a folder where it may write: here it may not (design §11.3, no permission).
-  const lockedHere = !isPdf && !writable && canEdit({ writable: true }, preview);
+  const lockedHere =
+    !writable && isFileEditable({ pdf: isPdf, office: isOffice, failed: false, canEditPreview: canEdit({ writable: true }, preview) });
   const showLoading = useAfter(!preview && !error, SHOW_LOADING_MS);
   const stillLoading = useAfter(!preview && !error, STILL_WORKING_MS);
   /** Editing, while the file can still be edited (not once a reload found it too large or gone). */
@@ -804,12 +813,16 @@ function Preview({
   );
 
   // In one column, the file's name, actions and notes scroll away with what it holds (files.ts).
-  const page = previewReadsAsPage(preview?.kind, { editing: inEditor, pdf: isPdf });
+  const page = previewReadsAsPage(preview?.kind, { editing: inEditor, pdf: isPdf, office: isOffice });
   // A text file read whole and without loss, as it came (files.ts): none for media, what cannot be shown,
-  // an empty, truncated or not UTF-8 file, a PDF, after a failed reload, or while editing.
-  const copyable = copyableText(preview, { editing: inEditor, pdf: isPdf, failed: Boolean(error) });
+  // an empty, truncated or not UTF-8 file, a PDF or Office file, after a failed reload, or while editing.
+  const copyable = copyableText(preview, { editing: inEditor, pdf: isPdf, office: isOffice, failed: Boolean(error) });
   const sourceToggle =
-    !inEditor && preview?.kind === 'text' && Boolean(isMarkdown(name) || notebook || delimitedShowsSourceToggle(delimitedInput));
+    !inEditor &&
+    !isPdf &&
+    !isOffice &&
+    preview?.kind === 'text' &&
+    Boolean(isMarkdown(name) || notebook || delimitedShowsSourceToggle(delimitedInput));
   // Named, an icon, or under ⋯: whatever keeps the actions on one line.
   const head = useRef<HTMLDivElement>(null);
   const actions = useRef<HTMLDivElement>(null);
@@ -837,13 +850,17 @@ function Preview({
                 ? pdfPages
                   ? ` · ${t.files.pdfPages(pdfPages)}`
                   : ''
-                : showNotebook
-                  ? ` · ${t.files.cells(notebook.cells.length)}`
-                  : showDelimited
-                    ? ` · ${t.files.tableShape(delimited.rows.length, delimited.headers.length, Boolean(preview.truncated))}`
-                    : preview.kind === 'text' && preview.text
-                      ? ` · ${t.files.lines(lineCount(preview.text))}`
-                      : ''}{' '}
+                : isOffice
+                  ? officeSummary
+                    ? ` · ${officeSummary}`
+                    : ''
+                  : showNotebook
+                    ? ` · ${t.files.cells(notebook.cells.length)}`
+                    : showDelimited
+                      ? ` · ${t.files.tableShape(delimited.rows.length, delimited.headers.length, Boolean(preview.truncated))}`
+                      : preview.kind === 'text' && preview.text
+                        ? ` · ${t.files.lines(lineCount(preview.text))}`
+                        : ''}{' '}
               · {relativeTime(preview.mtime, t)}
             </span>
           )}
@@ -931,6 +948,21 @@ function Preview({
           key={`${root}:${path}:${preview.size}:${preview.mtime}`}
           url={api.downloadFileUrl(conv.id, root, path)}
           onPages={setPdfPages}
+          fallback={
+            <div className="preview-empty preview-unshown">
+              <p className="muted">{t.files.binary}</p>
+              {download}
+            </div>
+          }
+        />
+      ) : isOffice ? (
+        <OfficePreview
+          key={`${root}:${path}:${preview.size}:${preview.mtime}`}
+          url={api.downloadFileUrl(conv.id, root, path)}
+          name={name}
+          format={office}
+          download={download}
+          onSummary={setOfficeSummary}
           fallback={
             <div className="preview-empty preview-unshown">
               <p className="muted">{t.files.binary}</p>

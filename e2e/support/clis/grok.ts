@@ -8,7 +8,7 @@ export const grok: CliFacts = {
   provider: 'grok',
   bin: 'grok',
   name: 'Grok',
-  label: 'Grok',
+  label: 'xAI Grok',
   implemented: true,
   version: 'v1.0.999',
   sandbox: 'own',

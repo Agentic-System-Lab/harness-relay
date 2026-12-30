@@ -3,6 +3,7 @@ import { homedir } from 'node:os';
 import { isAbsolute, parse, relative, resolve, sep } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { allToolProviders, validateCustomAcpInput } from '../shared/customAcp';
+import { parseLocalCdpUrl } from '../shared/apps';
 import { recommendedToolById } from '../shared/recommendedTools';
 import { reservedMcpName } from './gateway';
 import { isLoopbackEmbeddingUrl } from './memoryEmbeddings';
@@ -1209,6 +1210,24 @@ export function validateToolLibraryUpdate(input: unknown, customProviders: reado
       out.browser = full;
     }
   }
+  if (b.localChrome !== undefined) {
+    if (typeof b.localChrome !== 'boolean') bad(t().invalidField('localChrome'));
+    out.localChrome = b.localChrome;
+  }
+  if (b.localChromeMode !== undefined) {
+    if (b.localChromeMode !== 'auto' && b.localChromeMode !== 'cdp') bad(t().invalidField('localChromeMode'));
+    out.localChromeMode = b.localChromeMode;
+  }
+  if (b.localChromeCdpUrl !== undefined) {
+    if (typeof b.localChromeCdpUrl !== 'string') bad(t().invalidField('localChromeCdpUrl'));
+    const raw = b.localChromeCdpUrl.trim();
+    if (!raw) out.localChromeCdpUrl = '';
+    else {
+      const checked = parseLocalCdpUrl(raw);
+      if ('error' in checked) bad(t().localCdpUrlInvalid);
+      out.localChromeCdpUrl = checked.url;
+    }
+  }
   return out;
 }
 
@@ -1972,6 +1991,7 @@ export function validateMailAccount(input: unknown, own: readonly string[] = loc
 
 export function validateCalendarAccount(input: unknown, own: readonly string[] = localAddresses()): CalendarAccountUpdate {
   const b = (input ?? {}) as Record<string, unknown>;
+  const kind = b.kind === 'ics' ? 'ics' : undefined;
   let url: URL;
   try {
     url = new URL(String(b.url ?? '').trim());
@@ -1989,6 +2009,14 @@ export function validateCalendarAccount(input: unknown, own: readonly string[] =
     bad(t().connectorBadUrl);
   const port = Number(url.port || (url.protocol === 'https:' ? 443 : 80));
   if (isLocalHost(host, own) && relayPorts().includes(port)) bad(t().connectorRelayPort('URL'));
+  if (kind === 'ics') {
+    return {
+      name: connectorName(b.name),
+      url: url.href,
+      kind: 'ics',
+      username: '',
+    };
+  }
   const address = typeof b.address === 'string' && b.address.trim() ? validAddress(b.address) : '';
   if (address === undefined) bad(t().connectorBadAddress('address'));
   const password = connectorPassword(b.password);

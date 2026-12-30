@@ -100,7 +100,7 @@ describe('a reply with steps elsewhere in the page', () => {
       agents: [{ id: 'a', name: 'Alice', provider: 'claude' }],
       messages: [reply],
     } as unknown as Conversation;
-    expect(conversationMarkdown(conv, en)).toContain('**@Alice** · Claude Code\n\nSet it up first.\n\n- [ ] Open');
+    expect(conversationMarkdown(conv, en)).toContain('**@Alice** · Anthropic Claude Code\n\nSet it up first.\n\n- [ ] Open');
   });
 
   it('keeps its steps on a shared page, without what it asks of the user in the chat', () => {

@@ -314,10 +314,17 @@ const SYSTEM_PATH = ['/usr/bin', '/bin', '/usr/sbin', '/sbin'];
 
 /** The port this server listens on, once it does (`noteListeningPort()`): with `PORT=0`, whichever was free. */
 let listeningPort: number | undefined;
+/** The authenticated WSL2 host loopback bridge control port (`noteBridgePort()`): never reachable by agents or browsers. */
+let bridgePort: number | undefined;
 
 /** Notes the port the server got, which `relayPorts()` adds to the one its settings name. */
 export function noteListeningPort(port: number): void {
   listeningPort = Number.isInteger(port) && port > 0 ? port : undefined;
+}
+
+/** Notes the WSL2 host bridge control tunnel port so sandboxes and browser tools always block it. */
+export function noteBridgePort(port: number | undefined): void {
+  bridgePort = port !== undefined && Number.isInteger(port) && port > 0 ? port : undefined;
 }
 
 /** The port this server listens on: the one it got (`noteListeningPort`), else the one its settings name. */
@@ -327,8 +334,8 @@ export function servingPort(): number {
 
 /**
  * Harness Relay's own ports: this server's (`apiPort()`, and the one it got when that is 0: any free
- * one), 8787, and `npm run dev`'s API and Vite's (`ports.ts`): 8789 and 5173, and the port its Vite
- * took when 5173 was in use (`devWebPort()`).
+ * one), the WSL2 host bridge tunnel port when active (`noteBridgePort`), 8787, and `npm run dev`'s
+ * API and Vite's (`ports.ts`): 8789 and 5173, and the port its Vite took when 5173 was in use (`devWebPort()`).
  */
 export function relayPorts(env: NodeJS.ProcessEnv = process.env, listening: number | undefined = listeningPort): number[] {
   const port = apiPort(env);
@@ -336,6 +343,7 @@ export function relayPorts(env: NodeJS.ProcessEnv = process.env, listening: numb
     ...new Set([
       ...(Number.isInteger(port) && port > 0 ? [port] : []),
       ...(listening ? [listening] : []),
+      ...(bridgePort ? [bridgePort] : []),
       DEFAULT_PORT,
       DEV_API_PORT,
       DEV_WEB_PORT,

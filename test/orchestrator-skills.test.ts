@@ -280,7 +280,7 @@ describe('skills picked with /', () => {
     expect(menu.groups.map((g) => g.provider)).toEqual(['claude', 'codex', 'antigravity']);
     expect(menu.groups[0]).toMatchObject({
       provider: 'claude',
-      name: 'Claude Code',
+      name: 'Anthropic Claude Code',
       skills: [expect.objectContaining({ name: DOCTOR_SKILL, source: 'builtin' }), expect.objectContaining({ name: 'pdf', source: 'cli' })],
     });
     expect(menu.groups[1]!.skills.some((s) => s.source === 'builtin')).toBe(false);

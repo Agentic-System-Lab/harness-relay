@@ -2,12 +2,19 @@
 // as a tree, and what a collapsed group or family shows.
 
 import { byAge, families, familyOf, type FamilyMember } from '../shared/family';
-import type { ConversationGroup, ConversationSummary } from '../shared/types';
+import { applyReorder, compareConversationFamilies, comparePinnedEntries, pinnedRefKey } from '../shared/sidebarOrder';
+import type { ConversationGroup, ConversationSummary, PinnedItemRef } from '../shared/types';
 import type { ConvStatus } from './locales/zh-TW';
 import { convStatus } from './util';
 
 /** The drag-and-drop data type that carries a conversation id. */
 export const DRAG_TYPE = 'application/x-relay-conversation';
+/** The drag-and-drop data type that carries a pinned item reference (`conversation:<id>` or `group:<id>`). */
+export const DRAG_PINNED_TYPE = 'application/x-relay-pinned';
+/** The drag-and-drop data type that carries a project group id. */
+export const DRAG_PROJECT_TYPE = 'application/x-relay-project';
+/** The drag-and-drop data type that carries a plain group id. */
+export const DRAG_GROUP_TYPE = 'application/x-relay-group';
 
 /** The key of the default group ("Other") in the sidebar's state (collapsed groups, drop targets). */
 export const OTHER_KEY = 'other';
@@ -32,7 +39,7 @@ export interface GroupSection {
   group: ConversationGroup | null;
   /** Its conversations, newest first (the order they come in). */
   conversations: ConversationSummary[];
-  /** The same conversations, one tree per family: the family with the latest activity first. */
+  /** The same conversations, one tree per family: unordered families newest first, then manually ordered families. */
   trees: ConvNode[];
 }
 
@@ -67,12 +74,14 @@ export const sectionKey = (s: Pick<GroupSection, 'group'>) => s.group?.id ?? OTH
  * order they come in), and the same as trees. A family of branched conversations is in the group of
  * its oldest conversation, with each one under the conversation it was branched from; a deleted one
  * keeps its place, by its title, while there are conversations below it. `moves` are moves the
- * server has not confirmed yet; a conversation whose group is gone is in "Other".
+ * server has not confirmed yet; `orders` are optimistic per-section tree-id orders in flight;
+ * a conversation whose group is gone is in "Other".
  */
 export function groupSections(
   conversations: ConversationSummary[],
   groups: ConversationGroup[],
   moves: Record<string, string | null> = {},
+  orders: Record<string, readonly string[]> = {},
 ): GroupSection[] {
   const sections: GroupSection[] = [
     ...groups.map((g) => ({ group: g, conversations: [], trees: [] })),
@@ -90,17 +99,39 @@ export function groupSections(
     else byFamily.set(key, [c]);
   }
   const placed = new Map<string, GroupSection>();
-  const latest = (list: ConversationSummary[]) => Math.max(...list.map((c) => c.updatedAt));
-  // Sorting keeps the order they come in for families as recent as each other.
-  for (const [key, list] of [...byFamily].sort(([, a], [, b]) => latest(b) - latest(a))) {
-    const oldest = byAge(list)[0]!;
-    const id = oldest.id in moves ? moves[oldest.id] : oldest.groupId;
-    const section = (id ? byId.get(id) : undefined) ?? other;
-    const gone = [...fam.deleted].filter((d) => fam.top.get(d) === key);
-    section.trees.push(familyTree(key, list, gone, fam.parent, titles));
-    placed.set(key, section);
+  const familyEntries = [...byFamily].map(([key, list]) => {
+    const ordered = byAge(list);
+    const oldest = ordered[0]!;
+    const moved = oldest.id in moves;
+    const groupId = moved ? moves[oldest.id] : oldest.groupId;
+    const sortOrder = moved && groupId !== (oldest.groupId ?? null) ? undefined : ordered.find((m) => m.sortOrder !== undefined)?.sortOrder;
+    return {
+      key,
+      list,
+      groupId: groupId ?? null,
+      sortOrder,
+      latestUpdatedAt: Math.max(...list.map((c) => c.updatedAt)),
+    };
+  });
+  familyEntries.sort(compareConversationFamilies);
+  for (const entry of familyEntries) {
+    const section = (entry.groupId ? byId.get(entry.groupId) : undefined) ?? other;
+    const gone = [...fam.deleted].filter((d) => fam.top.get(d) === entry.key);
+    section.trees.push(familyTree(entry.key, entry.list, gone, fam.parent, titles));
+    placed.set(entry.key, section);
   }
   for (const c of conversations) placed.get(fam.top.get(c.id)!)!.conversations.push(c);
+  for (const section of sections) {
+    const optimistic = orders[sectionKey(section)];
+    if (optimistic?.length && section.trees.length > 1) {
+      const byTreeId = new Map(section.trees.map((t) => [t.id, t]));
+      const nextIds = applyReorder(
+        section.trees.map((t) => t.id),
+        optimistic,
+      );
+      section.trees = nextIds.map((id) => byTreeId.get(id)!);
+    }
+  }
   return sections;
 }
 
@@ -242,7 +273,7 @@ export function settleMoves(moves: Record<string, string | null>, conversations:
 }
 
 /**
- * Pins and unpins not yet reported back by the server, by conversation: when it was pinned, or `null`
+ * Pins and unpins not yet reported back by the server, by id: when it was pinned, or `null`
  * for unpinned. The sidebar shows them meanwhile.
  */
 export type PendingPins = Record<string, number | null>;
@@ -253,30 +284,112 @@ export function pinnedAt(c: ConversationSummary, pins: PendingPins = {}): number
   return c.pinnedAt;
 }
 
+/** When the group or project was pinned, as the sidebar shows it (`groupPins` first); undefined: not pinned. */
+export function groupPinnedAt(g: ConversationGroup, groupPins: PendingPins = {}): number | undefined {
+  if (g.id in groupPins) return groupPins[g.id] ?? undefined;
+  return g.pinnedAt;
+}
+
 /**
- * The pinned conversations, the one pinned last first (by id between those pinned at the same time),
+ * The pinned conversations, ordered by explicit `pinPosition` (then newest pinned first, then id),
  * each on its own: a branch is listed without the conversations around it.
  */
 export function pinnedConversations(conversations: ConversationSummary[], pins: PendingPins = {}): ConversationSummary[] {
+  const existingPositions = conversations
+    .filter((c) => !(c.id in pins) && c.pinnedAt !== undefined && c.pinPosition !== undefined)
+    .map((c) => c.pinPosition!);
+  const minPos = existingPositions.length ? Math.min(...existingPositions) : undefined;
   return conversations
     .flatMap((c) => {
       const at = pinnedAt(c, pins);
-      return at === undefined ? [] : [{ c, at }];
+      if (at === undefined) return [];
+      const pendingNew = c.id in pins && c.pinnedAt === undefined;
+      const pinPosition = pendingNew ? (minPos !== undefined ? minPos - 1 : undefined) : c.pinPosition;
+      return [{ kind: 'conversation' as const, id: c.id, c, pinnedAt: at, ...(pinPosition !== undefined ? { pinPosition } : {}) }];
     })
-    .sort((a, b) => b.at - a.at || (a.c.id < b.c.id ? -1 : a.c.id > b.c.id ? 1 : 0))
+    .sort(comparePinnedEntries)
     .map(({ c }) => c);
+}
+
+/** One item in the sidebar's Pinned section: either a conversation or a group/project. */
+export type PinnedEntry =
+  | { kind: 'conversation'; id: string; conv: ConversationSummary; pinnedAt: number; pinPosition?: number }
+  | { kind: 'group'; id: string; group: ConversationGroup; pinnedAt: number; pinPosition?: number };
+
+/**
+ * All pinned items (conversations, plain groups, and projects together), ordered by `pinPosition`
+ * (then newest pinned first, then kind/id). Optional `orderOverride` applies an optimistic drag/menu
+ * reorder while waiting for the server.
+ */
+export function pinnedItems(
+  conversations: ConversationSummary[],
+  groups: ConversationGroup[],
+  pins: PendingPins = {},
+  groupPins: PendingPins = {},
+  orderOverride?: readonly PinnedItemRef[],
+): PinnedEntry[] {
+  const existingPositions: number[] = [];
+  for (const c of conversations) {
+    if (!(c.id in pins) && c.pinnedAt !== undefined && c.pinPosition !== undefined) existingPositions.push(c.pinPosition);
+  }
+  for (const g of groups) {
+    if (!(g.id in groupPins) && g.pinnedAt !== undefined && g.pinPosition !== undefined) existingPositions.push(g.pinPosition);
+  }
+  const minPos = existingPositions.length ? Math.min(...existingPositions) : undefined;
+  const entries: PinnedEntry[] = [];
+  for (const c of conversations) {
+    const at = pinnedAt(c, pins);
+    if (at === undefined) continue;
+    const pendingNew = c.id in pins && c.pinnedAt === undefined;
+    const pinPosition = pendingNew ? (minPos !== undefined ? minPos - 1 : undefined) : c.pinPosition;
+    entries.push({ kind: 'conversation', id: c.id, conv: c, pinnedAt: at, ...(pinPosition !== undefined ? { pinPosition } : {}) });
+  }
+  for (const g of groups) {
+    const at = groupPinnedAt(g, groupPins);
+    if (at === undefined) continue;
+    const pendingNew = g.id in groupPins && g.pinnedAt === undefined;
+    const pinPosition = pendingNew ? (minPos !== undefined ? minPos - 1 : undefined) : g.pinPosition;
+    entries.push({ kind: 'group', id: g.id, group: g, pinnedAt: at, ...(pinPosition !== undefined ? { pinPosition } : {}) });
+  }
+  entries.sort(comparePinnedEntries);
+  if (orderOverride?.length && entries.length > 1) {
+    const byKey = new Map(entries.map((e) => [pinnedRefKey({ kind: e.kind, id: e.id }), e]));
+    const nextKeys = applyReorder(
+      entries.map((e) => pinnedRefKey({ kind: e.kind, id: e.id })),
+      orderOverride.map(pinnedRefKey),
+    );
+    return nextKeys.map((k) => byKey.get(k)!);
+  }
+  return entries;
+}
+
+/**
+ * Next optimistic `pinPosition` at the top of the Pinned section across conversations and groups
+ * (undefined when no existing pinned item has an explicit `pinPosition`).
+ */
+export function pendingTopPinPosition(conversations: ConversationSummary[], groups: ConversationGroup[] = []): number | undefined {
+  const positions: number[] = [];
+  for (const c of conversations) if (c.pinnedAt !== undefined && c.pinPosition !== undefined) positions.push(c.pinPosition);
+  for (const g of groups) if (g.pinnedAt !== undefined && g.pinPosition !== undefined) positions.push(g.pinPosition);
+  return positions.length ? Math.min(...positions) - 1 : undefined;
 }
 
 /**
  * When a pin made now is taken to be, until the server reports its own time: after every pin the
  * sidebar knows of, so that it is listed first whatever this device's clock says.
  */
-export function pendingPinTime(conversations: ConversationSummary[], pins: PendingPins = {}, now = Date.now()): number {
-  return Math.max(now, ...conversations.map((c) => pinnedAt(c, pins) ?? 0)) + 1;
+export function pendingPinTime(
+  conversations: ConversationSummary[],
+  pins: PendingPins = {},
+  now = Date.now(),
+  groups: ConversationGroup[] = [],
+  groupPins: PendingPins = {},
+): number {
+  return Math.max(now, ...conversations.map((c) => pinnedAt(c, pins) ?? 0), ...groups.map((g) => groupPinnedAt(g, groupPins) ?? 0)) + 1;
 }
 
 /** Most urgent first. */
-const URGENCY: ConvStatus[] = ['waiting', 'confirm', 'answer', 'blocked', 'handback', 'running', 'error', 'unread'];
+const URGENCY: ConvStatus[] = ['waiting', 'confirm', 'answer', 'blocked', 'handoff', 'handback', 'running', 'error', 'unread'];
 
 /** What a collapsed group shows about its conversations: the most urgent of their states. */
 export function groupStatus(conversations: ConversationSummary[], seen: Record<string, number>): ConvStatus | undefined {
@@ -349,6 +462,7 @@ export function searchThreadSections(conversations: ConversationSummary[], seen:
 
 const COLLAPSED_GROUPS = 'relay:collapsedGroups';
 const COLLAPSED_BRANCHES = 'relay:collapsedBranches';
+const EXPANDED_PINNED_GROUPS = 'relay:expandedPinnedGroups';
 
 function readKeys(key: string): Set<string> {
   try {
@@ -370,6 +484,10 @@ function writeKeys(key: string, keys: Set<string>): void {
 /** Groups the user collapsed in this browser. */
 export const readCollapsedGroups = () => readKeys(COLLAPSED_GROUPS);
 export const writeCollapsedGroups = (keys: Set<string>) => writeKeys(COLLAPSED_GROUPS, keys);
+
+/** Pinned groups/projects the user explicitly expanded inside the Pinned section (default collapsed to keep Pinned compact). */
+export const readExpandedPinnedGroups = () => readKeys(EXPANDED_PINNED_GROUPS);
+export const writeExpandedPinnedGroups = (keys: Set<string>) => writeKeys(EXPANDED_PINNED_GROUPS, keys);
 
 /** Conversations whose branches the user hid in this browser (by the tree node's id). */
 export const readCollapsedBranches = () => readKeys(COLLAPSED_BRANCHES);

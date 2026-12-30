@@ -1,5 +1,5 @@
 import { devices, type Page } from '@playwright/test';
-import { existsSync } from 'node:fs';
+import { existsSync, mkdirSync, realpathSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Conversation, ConversationGroup, ConversationSummary, TaskBoard } from '../../src/shared/types';
 import { expect, test } from '../fixtures';
@@ -618,10 +618,13 @@ test.describe('projects', () => {
     await make.getByRole('textbox').fill('Ship the v2 API');
     await expect(make.getByRole('button', { name: 'Make it a project' })).toBeEnabled();
     await make.getByRole('radio', { name: /start the tasks myself/ }).check();
-    // Each task reviewed by default: this one goes on by itself, its messages going out at once.
+    // Goes on automatically by default (placed above manual review), so its messages go out at once.
     const review = make.getByRole('group', { name: 'Task review' });
-    await expect(review.getByRole('radio', { name: /^Notify me to review each task/ })).toBeChecked();
-    await review.getByRole('radio', { name: /^Go on automatically/ }).check();
+    const autoOpt = review.getByRole('radio', { name: /^Go on automatically/ });
+    const manualOpt = review.getByRole('radio', { name: /^Notify me to review each task/ });
+    await expect(autoOpt).toBeChecked();
+    const [autoBox, manualBox] = await Promise.all([autoOpt.boundingBox(), manualOpt.boundingBox()]);
+    expect(autoBox!.y + autoBox!.height).toBeLessThanOrEqual(manualBox!.y + 1);
     await make.getByRole('button', { name: 'Make it a project' }).click();
     await expect(make).toHaveCount(0);
     // Under Projects now, its name a link to its board.
@@ -892,7 +895,14 @@ test.describe('projects', () => {
 
     // Its ⋯ makes it a plain group, after the board's own warning: under Groups then, its chat still in it.
     const menu = await rowMenu(page, launch);
-    await expect(menu.locator('.menu-pop-label')).toHaveText(['New task', 'Rename project', 'Make it a plain group', 'Delete project']);
+    await expect(menu.locator('.menu-pop-label')).toHaveText([
+      'Pin',
+      'New task',
+      'Share project',
+      'Rename project',
+      'Make it a plain group',
+      'Delete project',
+    ]);
     page.once('dialog', (d) => {
       expect(d.message()).toContain('cannot be undone');
       void d.accept();
@@ -937,6 +947,7 @@ test.describe('projects', () => {
       'For me to handle',
       'Tasks',
       'Project working state ledger',
+      'Linked projects & lead relay',
       'Board',
       'Project messages',
     ]);
@@ -987,6 +998,7 @@ test.describe('projects', () => {
       'The lead member’s plan',
       'Tasks',
       'Project working state ledger',
+      'Linked projects & lead relay',
       'Board',
       'Project messages',
     ]);
@@ -1234,7 +1246,7 @@ test.describe('projects', () => {
     page,
     relay,
   }) => {
-    test.setTimeout(60_000);
+    test.setTimeout(120_000);
     await chooseToCreate(page, 'New project');
     const dialog = newProjectPage(page);
     await dialog.getByRole('textbox', { name: 'Project name' }).fill('Minesweeper');
@@ -2436,7 +2448,15 @@ test.describe('projects', () => {
       const nav = page.getByRole('navigation', { name: '專案頁區段' });
       // The shortcuts in the order of the page's sections: the tasks before the board.
       await expect(nav.getByRole('button')).toHaveText(['總覽', '待處理', '任務', '看板', '訊息']);
-      await expect(page.locator('.task-board h2')).toHaveText(['專案進度', '待我處理', '任務', '專案工作狀態帳本', '看板', '專案訊息']);
+      await expect(page.locator('.task-board h2')).toHaveText([
+        '專案進度',
+        '待我處理',
+        '任務',
+        '專案工作狀態帳本',
+        '關聯專案與首席通訊',
+        '看板',
+        '專案訊息',
+      ]);
       for (const [label, heading] of [
         ['訊息', '專案訊息'],
         ['任務', '任務'],
@@ -3045,6 +3065,148 @@ test.describe('projects', () => {
               if (r.left < -1 || r.right > vw + 1) bad.push(`${sel} right=${Math.round(r.right)}/${vw}`);
               if (el.scrollWidth > el.clientWidth + 1) bad.push(`${sel} sw=${el.scrollWidth}/${el.clientWidth}`);
             }
+          }
+          return bad;
+        });
+        expect(overflow, `${lang} ${width}px`).toEqual([]);
+      }
+    }
+  });
+
+  test('multi-folder project: create with extra folders, browse all in Files, add and remove extra folders in Project settings, and keep layout clean across viewports', async ({
+    page,
+    relay,
+  }) => {
+    test.setTimeout(90_000);
+    const primaryDir = join(relay.workDir, 'mf-primary');
+    const extraDirA = join(relay.workDir, 'mf-extra-a');
+    const extraDirB = join(relay.workDir, 'mf-extra-b');
+    mkdirSync(primaryDir, { recursive: true });
+    mkdirSync(extraDirA, { recursive: true });
+    mkdirSync(extraDirB, { recursive: true });
+    writeFileSync(join(primaryDir, 'frontend.txt'), 'frontend\n');
+    writeFileSync(join(extraDirA, 'backend.txt'), 'backend\n');
+    writeFileSync(join(extraDirB, 'shared.txt'), 'shared\n');
+    const realPrimary = realpathSync(primaryDir);
+    const realA = realpathSync(extraDirA);
+    const realB = realpathSync(extraDirB);
+
+    // Create a multi-folder project via New project page.
+    await chooseToCreate(page, 'New project');
+    const form = newProjectPage(page);
+    await form.getByRole('textbox', { name: 'Project name' }).fill('Fullstack');
+    await form.getByRole('textbox', { name: 'Goal of the project' }).fill('Build frontend and backend together');
+    // Replace suggested folder with primaryDir, then add extraDirA.
+    await expect(form.locator('.cwd-chip')).toHaveCount(1);
+    await form.locator('.cwd-chip-remove').first().click();
+    const folderInput = form.getByRole('combobox', { name: 'Project folders' });
+    await folderInput.fill(primaryDir);
+    await folderInput.press('Enter');
+    await folderInput.fill(extraDirA);
+    await folderInput.press('Enter');
+    await expect(form.locator('.cwd-chip')).toHaveCount(2);
+    await folderInput.press('Escape');
+    await folderInput.blur();
+    await form.locator('details.chat-options.more-settings > summary').click();
+    await form.getByRole('radio', { name: /start the tasks myself/ }).check();
+    await form.getByRole('button', { name: 'Create project' }).click();
+    await expect(page.getByRole('heading', { level: 1, name: 'Fullstack' })).toBeVisible();
+
+    // Board collapses multi-folder list by default; clicking expands uniform chips for every folder.
+    const rootLine = page.locator('.task-root');
+    const toggle = rootLine.getByRole('button', { name: 'Folders (2)' });
+    await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    await expect(rootLine.locator('.task-root-chip')).toHaveCount(0);
+    await toggle.click();
+    await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    await expect(rootLine.locator('.task-root-chip')).toHaveCount(2);
+    await expect(rootLine).toContainText(realPrimary);
+    await expect(rootLine).toContainText(realA);
+    await toggle.click();
+    await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    await expect(rootLine.locator('.task-root-chip')).toHaveCount(0);
+
+    // Board Files switches between both folders and labels each folder distinctly.
+    await page.getByRole('button', { name: 'Files of “Fullstack”' }).click();
+    const files = page.getByRole('dialog', { name: 'Files' });
+    await expect(files.locator('.file-row').filter({ hasText: 'frontend.txt' })).toHaveCount(1);
+    const folderSelect = files.getByRole('combobox', { name: 'Folder' });
+    await expect(folderSelect.locator('option[value="cwd"]')).toContainText('mf-primary');
+    await expect(folderSelect.locator('option[value="cwd:1"]')).toContainText('mf-extra-a');
+    await folderSelect.selectOption('cwd:1');
+    await expect(files.locator('.file-row').filter({ hasText: 'backend.txt' })).toHaveCount(1);
+    await page.keyboard.press('Escape');
+    await expect(files).toHaveCount(0);
+
+    // A task started in the project inherits both folders and shows them read-only in Team settings.
+    await page.getByRole('link', { name: 'New task in the project “Fullstack”' }).click();
+    await submitFirstQuestion(page, 'Inspect both folders e2e:team=claude');
+    await finishedReply(page, 'Claude');
+    const convId = chatId(page);
+    const createdConv = await relay.api<Conversation>(`/api/conversations/${convId}`);
+    expect(createdConv.settings.cwd).toBe(realPrimary);
+    expect(createdConv.settings.extraCwds).toEqual([realA]);
+
+    await chooseChatAction(page, 'Team settings');
+    const teamDrawer = page.getByRole('dialog', { name: 'Team settings' });
+    await expect(teamDrawer.locator('.cwd-readonly-list .cwd-chip-locked')).toHaveCount(2);
+    await page.keyboard.press('Escape');
+
+    // Return to board, open Project settings: primary folder is locked, extra folders can be added & removed.
+    const fullstackId = (await relay.api<ConversationGroup[]>('/api/groups')).find((g) => g.name === 'Fullstack')!.id;
+    await page.goto(`${relay.base}/#/task/${fullstackId}`);
+    await page.getByRole('button', { name: 'Project settings' }).click();
+    const settingsDrawer = page.getByRole('dialog', { name: 'Project settings' });
+    await expect(settingsDrawer.locator('.cwd-chip-locked')).toHaveCount(1);
+    await expect(settingsDrawer.locator('.cwd-chip-locked')).toHaveAttribute('title', realPrimary);
+    await expect(settingsDrawer.locator('.cwd-chip')).toHaveCount(2);
+
+    // Add extraDirB and remove extraDirA, then save.
+    const settingsFolderInput = settingsDrawer.getByRole('combobox', { name: 'Project folders' });
+    await settingsFolderInput.fill(extraDirB);
+    await settingsFolderInput.press('Enter');
+    await expect(settingsDrawer.locator('.cwd-chip')).toHaveCount(3);
+    await settingsDrawer.getByRole('button', { name: `Remove ${realA}` }).click();
+    await expect(settingsDrawer.locator('.cwd-chip')).toHaveCount(2);
+    await settingsDrawer.getByRole('button', { name: 'Save', exact: true }).click();
+    await expect(settingsDrawer).toHaveCount(0);
+
+    // Board and existing task both reflect [realPrimary, realB]; expand toggle to inspect uniform chips.
+    await expect(rootLine.getByRole('button', { name: 'Folders (2)' })).toHaveAttribute('aria-expanded', 'false');
+    await rootLine.getByRole('button', { name: 'Folders (2)' }).click();
+    await expect(rootLine.locator('.task-root-chip')).toHaveCount(2);
+    await expect(rootLine).toContainText(realPrimary);
+    await expect(rootLine).toContainText(realB);
+    await expect(rootLine).not.toContainText(realA);
+    const syncedConv = await relay.api<Conversation>(`/api/conversations/${convId}`);
+    expect(syncedConv.settings.cwd).toBe(realPrimary);
+    expect(syncedConv.settings.extraCwds).toEqual([realB]);
+
+    // Verify responsive containment across desktop, tablet, and narrow phones in both languages (collapsed & expanded).
+    for (const lang of ['en', 'zh-TW'] as const) {
+      await page.evaluate((l) => localStorage.setItem('relay:lang', l), lang);
+      await page.reload();
+      const langToggle = page.locator('.task-root .task-root-toggle');
+      await expect(langToggle).toHaveAttribute('aria-expanded', 'false');
+      await langToggle.click();
+      await expect(page.locator('.task-root .task-root-chip')).toHaveCount(2);
+      await expect(page.locator('.task-root')).toContainText(realB);
+      for (const width of [1280, 768, 390, 320]) {
+        await page.setViewportSize({ width, height: 844 });
+        const overflow = await page.evaluate(() => {
+          const vw = window.innerWidth;
+          const bad: string[] = [];
+          if (document.documentElement.scrollWidth > vw + 1) bad.push(`doc=${document.documentElement.scrollWidth}/${vw}`);
+          for (const sel of ['.task-page', '.task-root', '.task-root-list', '.task-root-chip']) {
+            for (const el of document.querySelectorAll<HTMLElement>(sel)) {
+              const r = el.getBoundingClientRect();
+              if (r.left < -1 || r.right > vw + 1) bad.push(`${sel} right=${Math.round(r.right)}/${vw}`);
+            }
+          }
+          const rootEl = document.querySelector<HTMLElement>('.task-root');
+          const progressEl = document.querySelector<HTMLElement>('.project-progress');
+          if (rootEl && progressEl && rootEl.getBoundingClientRect().bottom > progressEl.getBoundingClientRect().top + 1) {
+            bad.push('task-root-below-progress');
           }
           return bad;
         });

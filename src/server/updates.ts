@@ -63,4 +63,16 @@ export class Updates {
     this.parent.send({ type: 'update-install' });
     return 'asked';
   }
+
+  /**
+   * Asks the app to roll back to the kept previous version: it asks the user first, in a dialog of
+   * its own on the computer it runs on, as from its menu. Says why not when no previous version is
+   * kept, or an update/rollback is already under way.
+   */
+  rollback(): 'asked' | 'none' | 'under-way' {
+    if (this.last.progress) return 'under-way';
+    if (!this.parent || !this.last.rollback) return 'none';
+    this.parent.send({ type: 'update-rollback' });
+    return 'asked';
+  }
 }

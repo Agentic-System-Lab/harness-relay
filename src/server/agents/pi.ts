@@ -1386,6 +1386,7 @@ async function piSession(
     const last = events.last;
     if (last?.stopReason === 'error') throw piRunError(last.errorMessage, run);
     if (last?.stopReason === 'aborted') throw new AgentRunError(t().openCancelledNoReason(CLI));
+    if (last?.stopReason === 'refusal') throw new AgentRunError(t().openRefusal(CLI), false, undefined, undefined, true);
     ended = true;
     return { sessionId, ...piRunUsage(events.usage, run) };
   } catch (err) {

@@ -2394,7 +2394,7 @@ describe("the team's hooks, through Muse Code's own hooks", () => {
         onEvent: () => undefined,
         hooks: fake({ before: ['command'] }),
       });
-    await expect(withLang('en', run)).rejects.toThrow(/did not start: the team's hooks could not be given to Muse Code/);
+    await expect(withLang('en', run)).rejects.toThrow(/did not start: the team's hooks could not be given to Meta Muse Code/);
   });
 
   it("never has Muse wait longer for a hook than it was seen to: the program's limit and Harness Relay's deadline end before Muse's", async () => {

@@ -16,8 +16,14 @@ import { bareAddress, composeMail, parseHeaders, readMail, validAddress } from '
  * account with its password, or through one (its provider's IMAP and SMTP, with XOAUTH2: `mailLogin`).
  */
 
+import { outlookPsOutboxSenderMatches, type OutlookGraph } from './outlookPs';
+
 /** How the calendars and mail accounts of accounts that sign in with OAuth are reached (`OAuthService`). */
 export type ConnectorOAuth = CalendarOAuth & MailOAuth;
+export type OutlookPsBridge = Pick<
+  OutlookGraph,
+  'connected' | 'canSend' | 'account' | 'tenantId' | 'searchMail' | 'readMail' | 'draftMail' | 'sendMail' | 'listEvents' | 'addEvent'
+>;
 
 /** Longest text of one message the agent gets. */
 const READ_MAX = 50_000;
@@ -67,7 +73,11 @@ function mailArgs(a: Record<string, unknown>, withBcc: boolean): MailArgs {
 }
 
 const recipientsSchema = { anyOf: [{ type: 'array', items: { type: 'string' } }, { type: 'string' }] };
-const accountSchema = { type: 'string', description: 'The account to use, by its name in Settings (the first one when left out).' };
+const accountSchema = {
+  type: 'string',
+  description:
+    'The account to use, by its name in Settings (or "outlook-powershell" for the Microsoft Graph PowerShell Outlook session; the first one when left out).',
+};
 
 /** The data blocks' tags, which nothing inside one can close. */
 const DATA_TAGS = ['mail', 'mail_list', 'calendar'];
@@ -89,8 +99,23 @@ function eventLine(e: CalendarEvent): string {
   );
 }
 
-export function connectorTools(store: ConnectorStore, oauth?: ConnectorOAuth): GatewayTool[] {
+const OUTLOOK_PS_ID = 'outlook-powershell';
+
+export function connectorTools(store: ConnectorStore, oauth?: ConnectorOAuth, outlookPs?: OutlookPsBridge): GatewayTool[] {
+  const useOutlookPs = (kind: 'mail' | 'calendar', which: unknown): boolean => {
+    if (!outlookPs?.connected()) return false;
+    const raw = typeof which === 'string' ? which.trim() : '';
+    if (raw === OUTLOOK_PS_ID) return true;
+    const acct = outlookPs.account();
+    if (raw && acct && raw.toLowerCase() === acct.toLowerCase()) {
+      const saved = kind === 'mail' ? store.mail(raw) : store.calendar(raw);
+      return !saved;
+    }
+    if (!raw) return kind === 'mail' ? !store.hasMail() : !store.hasCalendar();
+    return false;
+  };
   const noMail = () => {
+    if (outlookPs?.connected()) return undefined;
     if (!store.hasMail()) return 'no mail account is set up (Settings → Tools → Mail)';
     // Every mail account is reached through a sign-in that needs renewing: none can be used until the user signs in again.
     const problems = store
@@ -99,6 +124,7 @@ export function connectorTools(store: ConnectorStore, oauth?: ConnectorOAuth): G
     return problems.every(Boolean) ? problems[0] : undefined;
   };
   const noCalendar = () => {
+    if (outlookPs?.connected()) return undefined;
     if (!store.hasCalendar()) return 'no calendar is set up (Settings → Tools → Calendar)';
     // Every calendar is reached through a sign-in that needs renewing: none can be used until the user signs in again.
     const problems = store
@@ -141,15 +167,32 @@ export function connectorTools(store: ConnectorStore, oauth?: ConnectorOAuth): G
   };
   /**
    * The arguments kept with an outbox item, the account pinned (by its id) to the one the card shows:
-   * an `accountId` the agent gave is never kept, it is Harness Relay's own.
+   * an `accountId` (or Outlook PowerShell sender pin) the agent gave is never kept, it is Harness Relay's own.
    */
   const pinned = (kind: 'mail' | 'calendar') => (a: Record<string, unknown>) => {
-    const { accountId: _given, ...rest } = a;
+    const { accountId: _given, outlookPsAccount: _psAcct, outlookPsTenant: _psTenant, ...rest } = a;
+    if (useOutlookPs(kind, a.account)) {
+      const psAccount = outlookPs?.account();
+      const psTenant = outlookPs?.tenantId();
+      if (!psAccount || !psTenant) throw new Error(t().conn.accountGone);
+      return { ...rest, accountId: OUTLOOK_PS_ID, outlookPsAccount: psAccount, outlookPsTenant: psTenant };
+    }
     const found =
       kind === 'mail'
         ? store.mail(typeof a.account === 'string' ? a.account : undefined)
         : store.calendar(typeof a.account === 'string' ? a.account : undefined);
     return found ? { ...rest, accountId: found.account.id } : rest;
+  };
+  /** Verifies that a pinned Outlook PowerShell outbox item still matches the exact signed-in account and tenant. */
+  const verifyOutlookPsOutboxSender = (a: Record<string, unknown>) => {
+    const ok = outlookPsOutboxSenderMatches(
+      Boolean(outlookPs?.connected()),
+      typeof a.outlookPsAccount === 'string' ? a.outlookPsAccount : undefined,
+      typeof a.outlookPsTenant === 'string' ? a.outlookPsTenant : undefined,
+      outlookPs?.account(),
+      outlookPs?.tenantId(),
+    );
+    if (!ok) throw new Error(t().conn.accountGone);
   };
   /**
    * The account an outbox item goes out from: the one its card showed, by its id alone (never a
@@ -205,8 +248,23 @@ export function connectorTools(store: ConnectorStore, oauth?: ConnectorOAuth): G
       describe: (a) => ({ title: `Search mail${a.query ? ` for "${String(a.query)}"` : ''}` }),
       unavailable: noMail,
       run: async (a) => {
-        const folder = folderOf(a.folder);
         const limit = Math.min(50, Math.max(1, Number(a.limit) || 20));
+        if (outlookPs && useOutlookPs('mail', a.account)) {
+          const found = await outlookPs.searchMail({
+            query: typeof a.query === 'string' ? a.query : undefined,
+            from: typeof a.from === 'string' ? a.from : undefined,
+            since: typeof a.since === 'string' ? a.since : undefined,
+            limit,
+          });
+          if (!found.length) return { text: 'No mail matches.' };
+          const rows = found.map((m) =>
+            dataBody(dataLine(`- id ${m.id} · ${m.date} · ${m.from} · ${m.subject || '(no subject)'}`), DATA_TAGS),
+          );
+          return {
+            text: [`<mail_list folder="Outlook" matches="${found.length}">`, DATA_NOTE, '', ...rows, '</mail_list>'].join('\n'),
+          };
+        }
+        const folder = folderOf(a.folder);
         const since = typeof a.since === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(a.since) ? new Date(`${a.since}T00:00:00Z`) : undefined;
         const parts: (string | Literal)[] = ['UID SEARCH'];
         const strings = [a.from, a.query].filter((v): v is string => typeof v === 'string' && v.trim() !== '');
@@ -251,16 +309,39 @@ export function connectorTools(store: ConnectorStore, oauth?: ConnectorOAuth): G
       name: 'mail_read',
       group: 'mail',
       tier: 'read',
-      description: 'Read one message (by the uid mail_search gave) in a folder: its headers and its text (the attachments by name).',
+      description: 'Read one message (by the uid or id mail_search gave) in a folder: its headers and its text (the attachments by name).',
       inputSchema: {
         type: 'object',
-        properties: { uid: { type: 'integer', minimum: 1 }, folder: { type: 'string' }, account: accountSchema },
+        properties: {
+          uid: { anyOf: [{ type: 'integer', minimum: 1 }, { type: 'string' }] },
+          folder: { type: 'string' },
+          account: accountSchema,
+        },
         required: ['uid'],
         additionalProperties: false,
       },
       describe: (a) => ({ title: `Read mail ${String(a.uid)}` }),
       unavailable: noMail,
       run: async (a) => {
+        if (outlookPs && useOutlookPs('mail', a.account)) {
+          const msg = await outlookPs.readMail(String(a.uid ?? ''));
+          const text = msg.body.length > READ_MAX ? `${msg.body.slice(0, READ_MAX)}\n…(cut)` : msg.body;
+          return {
+            text: [
+              `<mail id="${dataAttr(msg.id)}" folder="Outlook">`,
+              DATA_NOTE,
+              '',
+              dataBody(dataLine(`From: ${msg.from}`), DATA_TAGS),
+              dataBody(dataLine(`To: ${msg.to}`), DATA_TAGS),
+              ...(msg.cc ? [dataBody(dataLine(`Cc: ${msg.cc}`), DATA_TAGS)] : []),
+              dataBody(dataLine(`Date: ${msg.date}`), DATA_TAGS),
+              dataBody(dataLine(`Subject: ${msg.subject}`), DATA_TAGS),
+              '',
+              dataBody(text, DATA_TAGS) || '(no text)',
+              '</mail>',
+            ].join('\n'),
+          };
+        }
         const uid = Number(a.uid);
         if (!Number.isInteger(uid) || uid < 1) return { text: 'uid must be a message uid from mail_search', isError: true };
         const folder = folderOf(a.folder);
@@ -315,6 +396,12 @@ export function connectorTools(store: ConnectorStore, oauth?: ConnectorOAuth): G
       unavailable: noMail,
       run: async (a) => {
         const m = mailArgs(a, false);
+        if (outlookPs && useOutlookPs('mail', a.account)) {
+          await outlookPs.draftMail(m);
+          return {
+            text: `Saved the draft "${m.subject}" to ${m.to.join(', ')} in Outlook Drafts. Nothing was sent: the user sends it from their mail when they want.`,
+          };
+        }
         const { account } = mailbox(a.account);
         const { raw } = composeMail({ from: account.address, ...m });
         return withImap(a.account, async (c) => {
@@ -352,6 +439,13 @@ export function connectorTools(store: ConnectorStore, oauth?: ConnectorOAuth): G
       },
       describe: (a) => {
         const m = mailArgs(a, true);
+        if (outlookPs && useOutlookPs('mail', a.account)) {
+          if (!outlookPs.canSend()) throw new Error(t().outlookSendingConnect);
+          return {
+            title: t().gw.mail(m.to.join(', '), m.subject || t().gw.noSubject),
+            preview: mailPreview(m, outlookPs.account() ?? 'Outlook'),
+          };
+        }
         const { account } = mailbox(a.account);
         return { title: t().gw.mail(m.to.join(', '), m.subject || t().gw.noSubject), preview: mailPreview(m, account.address) };
       },
@@ -359,6 +453,12 @@ export function connectorTools(store: ConnectorStore, oauth?: ConnectorOAuth): G
       unavailable: noMail,
       send: async (a) => {
         const m = mailArgs(a, true);
+        if (a.accountId === OUTLOOK_PS_ID || (typeof a.accountId !== 'string' && outlookPs && useOutlookPs('mail', a.account))) {
+          if (a.accountId === OUTLOOK_PS_ID) verifyOutlookPsOutboxSender(a);
+          if (!outlookPs?.connected()) throw new Error(t().conn.accountGone);
+          await outlookPs.sendMail(m);
+          return t().gw.mailSent(m.subject || '(no subject)', 'graph.microsoft.com', '');
+        }
         const { account, password } = sendsFrom(a, (id) => store.mailById(id), mailbox);
         const { raw, messageId } = composeMail({ from: account.address, ...m });
         const login = mailLogin(account, password, oauth);
@@ -394,6 +494,14 @@ export function connectorTools(store: ConnectorStore, oauth?: ConnectorOAuth): G
         const end = rangeTime(String(a.to ?? ''), tz, true);
         if (end <= from) return { text: 'to must come after from', isError: true };
         if (end - from > 62 * 86_400_000) return { text: 'At most 62 days at a time', isError: true };
+        if (outlookPs && useOutlookPs('calendar', a.account)) {
+          const events = await outlookPs.listEvents(from, end);
+          if (!events.length) return { text: 'No events in that time.' };
+          const name = outlookPs.account() ?? 'Outlook';
+          return {
+            text: [`<calendar name="${dataAttr(name)}">`, CAL_NOTE, '', ...events.slice(0, 200).map(eventLine), '</calendar>'].join('\n'),
+          };
+        }
         const { account, password } = calendar(a.account);
         const events = await calendarBackend(account, password, oauth).events(from, end);
         if (!events.length) return { text: 'No events in that time.' };
@@ -412,8 +520,15 @@ export function connectorTools(store: ConnectorStore, oauth?: ConnectorOAuth): G
       inputSchema: { type: 'object', properties: eventProps, required: ['summary', 'start', 'end'], additionalProperties: false },
       describe: (a) => {
         const e = eventArgs(a);
+        if (outlookPs && useOutlookPs('calendar', a.account)) {
+          const name = outlookPs.account() ?? 'Outlook';
+          return {
+            title: t().gw.addEvent(e.summary, `${e.start} – ${e.end}${e.timeZone !== 'UTC' ? `, ${e.timeZone}` : ''}`, name),
+          };
+        }
         // The calendar it goes to, by name: an account may have several (one signed in with OAuth lists its others).
         const { account } = calendar(a.account);
+        if (account.kind === 'ics') throw new Error(t().conn.icsReadOnly);
         return {
           title: t().gw.addEvent(e.summary, `${e.start} – ${e.end}${e.timeZone !== 'UTC' ? `, ${e.timeZone}` : ''}`, account.name),
         };
@@ -421,7 +536,12 @@ export function connectorTools(store: ConnectorStore, oauth?: ConnectorOAuth): G
       unavailable: noCalendar,
       run: async (a) => {
         const e = eventArgs(a);
+        if (outlookPs && useOutlookPs('calendar', a.account)) {
+          await outlookPs.addEvent(e);
+          return { text: `Added "${e.summary}" to ${outlookPs.account() ?? 'Outlook'}.` };
+        }
         const { account, password } = calendar(a.account);
+        if (account.kind === 'ics') throw new Error(t().conn.icsReadOnly);
         await calendarBackend(account, password, oauth).add(e);
         return { text: `Added "${e.summary}" to ${account.name}.` };
       },
@@ -442,14 +562,20 @@ export function connectorTools(store: ConnectorStore, oauth?: ConnectorOAuth): G
         const e = eventArgs(a);
         const attendees = recipients(a.attendees, 'attendees', true);
         eventTime(e.start, e.timeZone);
-        // The calendar it goes out from, as Send will find it (`pinned`): none, and it never waits in the outbox.
-        const { account } = calendar(a.account);
+        const calName =
+          outlookPs && useOutlookPs('calendar', a.account)
+            ? (outlookPs.account() ?? 'Outlook')
+            : (() => {
+                const { account } = calendar(a.account);
+                if (account.kind === 'ics') throw new Error(t().conn.icsReadOnly);
+                return account.name;
+              })();
         const f = t().gw.fields;
         return {
           title: t().gw.invite(attendees.join(', '), e.summary),
           preview: {
             fields: [
-              { label: f.calendar, value: account.name },
+              { label: f.calendar, value: calName },
               { label: f.event, value: e.summary },
               { label: f.when, value: `${e.start} – ${e.end}${e.timeZone !== 'UTC' ? ` (${e.timeZone})` : ' (UTC)'}` },
               ...(e.location ? [{ label: f.where, value: e.location }] : []),
@@ -464,7 +590,14 @@ export function connectorTools(store: ConnectorStore, oauth?: ConnectorOAuth): G
       send: async (a) => {
         const e = eventArgs(a);
         const attendees = recipients(a.attendees, 'attendees', true).map(bareAddress);
+        if (a.accountId === OUTLOOK_PS_ID || (typeof a.accountId !== 'string' && outlookPs && useOutlookPs('calendar', a.account))) {
+          if (a.accountId === OUTLOOK_PS_ID) verifyOutlookPsOutboxSender(a);
+          if (!outlookPs?.connected()) throw new Error(t().conn.accountGone);
+          await outlookPs.addEvent({ ...e, attendees });
+          return t().gw.inviteSent(outlookPs.account() ?? 'Outlook');
+        }
         const { account, password } = sendsFrom(a, (id) => store.calendarById(id), calendar);
+        if (account.kind === 'ics') throw new Error(t().conn.icsReadOnly);
         await calendarBackend(account, password, oauth).add({
           ...e,
           attendees,

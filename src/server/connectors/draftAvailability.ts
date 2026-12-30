@@ -5,6 +5,7 @@ import {
   isEndpointCli,
   isOpenProvider,
   parseBackendModel,
+  type HostedApp,
   type HostedProvider,
   type Permission,
   type Provider,
@@ -20,8 +21,10 @@ import type { ProviderService } from '../providers';
 import type { SettingsStore } from '../settings';
 import { githubStatus } from './apps';
 import { hasDocsScope } from './driveDocuments';
+import { gwsStatus } from './gwsCli';
 import type { HostedAppChecks } from './hostedApps';
 import { checkedVault } from './obsidian';
+import type { OutlookGraph } from './outlookPs';
 import type { TeamsGraph } from './teams';
 
 /** Share only concurrent probes. A later open or submission checks the current connections again. */
@@ -45,20 +48,25 @@ export function draftAvailability(
   github = githubStatus,
   platform = process.platform,
   sandbox = sandboxAvailable,
+  outlookPs?: Pick<OutlookGraph, 'connected'>,
+  gws: typeof gwsStatus = gwsStatus,
 ) {
   const accountsFor = joinProbe(async (p: Provider) => {
     const status = await providers.status(p);
     return status.installed ? status.accounts : [];
   });
-  const slack = (p: HostedProvider, mode: 'draft' | true) => joinProbe(async (id: string) => hosted.check('slack', p, id, mode));
-  const hostedSlack = { claude: slack('claude', 'draft'), codex: slack('codex', 'draft') };
-  const verifyCodex = slack('codex', true);
+  const hostedCheck = (app: HostedApp, p: HostedProvider, mode: 'draft' | true) =>
+    joinProbe(async (id: string) => hosted.check(app, p, id, mode));
+  const hostedSlack = { claude: hostedCheck('slack', 'claude', 'draft'), codex: hostedCheck('slack', 'codex', 'draft') };
+  const verifyCodex = hostedCheck('slack', 'codex', true);
   const checkGithub = joinProbe(async (_: 'github') => github());
   const checkTeams = joinProbe(async (_: 'teams') => teams.status());
+  const checkGws = joinProbe(async (_: 'gws') => gws());
 
   return async (permission: Permission, requested?: DraftApp | 'local', verifySlack = false): Promise<DraftAppAvailability> => {
     const result = Object.fromEntries(DRAFT_APPS.map((app) => [app, 'unavailable'])) as DraftAppAvailability;
-    const apps = requested === 'local' ? LOCAL_DRAFT_APPS : requested ? [requested] : DRAFT_APPS;
+    const localOnly = requested === 'local';
+    const apps = localOnly ? LOCAL_DRAFT_APPS : requested ? [requested] : DRAFT_APPS;
     const tools = settings.tools;
     const accounts = oauth.store.accounts().filter((a) => a.status === 'connected');
     let sandboxReady: Promise<SandboxAvailability> | undefined;
@@ -109,15 +117,36 @@ export function draftAvailability(
       if (!servers.length) return 'needs-connection';
       return assistant(servers.flat());
     };
+    const anyHostedReady = async (hostedList: readonly HostedApp[]): Promise<boolean> => {
+      const states = (
+        await Promise.all(
+          hostedList.flatMap((hApp) =>
+            (['claude', 'codex'] as const).map(async (p) => {
+              const signedIn = (await accountsFor(p).catch(() => [])).filter((a) => a.auth.loggedIn === true);
+              return Promise.all(signedIn.map((a) => hosted.check(hApp, p, a.id, 'draft').catch(() => 'unknown' as const)));
+            }),
+          ),
+        )
+      ).flat();
+      return states.includes('connected') || states.includes('available');
+    };
     const check = async (app: DraftApp): Promise<DraftAppState> => {
       switch (app) {
         case 'mail':
         case 'calendar': {
           const connectors = app === 'mail' ? settings.connectors.mailAccounts() : settings.connectors.calendarAccounts();
-          const connected = connectors.some(
-            (c) => !c.oauth || accounts.some((a) => a.id === c.oauth && a.uses.includes(app) && !oauth.clientProblem(a.provider)),
-          );
-          return connected ? relay(app) : 'needs-connection';
+          const connected =
+            Boolean(outlookPs?.connected()) ||
+            connectors.some(
+              (c) => !c.oauth || accounts.some((a) => a.id === c.oauth && a.uses.includes(app) && !oauth.clientProblem(a.provider)),
+            );
+          const directState = connected ? await relay(app) : undefined;
+          if (directState === 'ready') return 'ready';
+          if (!localOnly) {
+            const hostedApps: HostedApp[] = app === 'mail' ? ['gmail', 'outlook-mail'] : ['google-calendar', 'outlook-calendar'];
+            if (await anyHostedReady(hostedApps)) return 'ready';
+          }
+          return directState ?? 'needs-connection';
         }
         case 'drive': {
           const granted = accounts.some(
@@ -125,7 +154,18 @@ export function draftAvailability(
               a.provider === 'google' &&
               (a.uses.includes('drive') || (a.uses.includes('documents') && hasDocsScope(oauth.store.account(a.id)?.scopes))),
           );
-          return granted && !oauth.clientProblem('google') ? relay(app) : 'needs-connection';
+          const oauthState = granted && !oauth.clientProblem('google') ? await relay(app) : undefined;
+          if (oauthState === 'ready') return 'ready';
+          let gwsState: DraftAppState | undefined;
+          if (!localOnly) {
+            const cli = await checkGws('gws').catch(() => ({ status: 'missing' as const }));
+            if (cli.status === 'connected') {
+              gwsState = await relay(app);
+              if (gwsState === 'ready') return 'ready';
+            }
+            if (await anyHostedReady(['google-drive'])) return 'ready';
+          }
+          return oauthState ?? gwsState ?? 'needs-connection';
         }
         case 'browser':
           return tools.browserStatus().using ? relay(app) : 'needs-install';

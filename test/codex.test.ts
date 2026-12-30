@@ -347,8 +347,8 @@ describe("codex subagents and notes about its own run (shapes from Codex 0.167.0
     });
     expect(h.usage).toEqual({});
     expect(events.slice(1)).toEqual([
-      { type: 'notice', text: "Codex compacted the conversation's context to make room." },
-      { type: 'notice', text: 'Codex switched models from gpt-5.5 to gpt-5.5-safe.' },
+      { type: 'notice', text: "OpenAI Codex compacted the conversation's context to make room." },
+      { type: 'notice', text: 'OpenAI Codex switched models from gpt-5.5 to gpt-5.5-safe.' },
       { type: 'tool_end', id: 'call-a', ok: false, error: 'The turn ended before this work finished.' },
     ]);
   });

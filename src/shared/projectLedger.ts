@@ -1,33 +1,66 @@
 import { estimateTokens } from './memory';
-import { LEDGER_CATEGORIES, LEDGER_LIMITS, type LedgerCategory, type ProjectLedgerEntry } from './types';
+import { LEDGER_CATEGORIES, LEDGER_LIMITS, type LedgerCategory, type ProjectLedgerEntry, type TaskReview } from './types';
 
 /*
  * Project Working State Ledger (P1 B1):
  * - Structured 4-category shared state per project group (`constraint`, `decision`, `open_question`, `correction`).
- * - Strict governance invariant (A6): agent/lead writes ALWAYS enter `pending` regardless of `memory.review`,
- *   proved by a dedicated Bend law (`agent_project_ledger_always_pending`).
+ * - Governance invariant (mirrored in `bend/features.bend`): direct user writes are always immediately `active`;
+ *   agent/lead writes enter `pending` under `manual` task review and become immediately `active` under `auto`
+ *   ("Go on automatically when each task is done"), regardless of `memory.review`.
  * - Zero-model deterministic injection under a fixed token budget with GUARANTEED minimum token floors
  *   for BOTH `constraint` AND `open_question` (never dropping either category when another overflows).
  */
 
 /**
  * Governance gate for project working state ledger writes (mirrored in `bend/features.bend`).
- * Unlike project-scoped memory notes, agent/lead writes to the shared project ledger ALWAYS wait for
- * user approval (`pending`), regardless of the `memory.review` toggle. Only the user writes `active` directly.
+ * Direct user writes are always immediately `active`. Agent/lead writes wait for user approval (`pending`)
+ * when the project's task review mode is `manual`, and become immediately `active` when the project runs in
+ * `auto` task-review mode (`Go on automatically when each task is done`).
  */
-export function projectLedgerNeedsReview(actor: 'user' | 'agent' | 'lead'): boolean {
-  return actor !== 'user';
+export function projectLedgerNeedsReview(actor: 'user' | 'agent' | 'lead', taskReview: TaskReview = 'auto'): boolean {
+  if (actor === 'user') return false;
+  return taskReview === 'manual';
+}
+
+/**
+ * Whether a project ledger entry is visible on the project's external shared surface for linked projects
+ * (mirrored in `bend/projects.bend`: `ledger_entry_externally_visible`).
+ * ONLY `active` entries explicitly marked `shared: true` are ever exposed across project boundaries;
+ * `pending` and `archived` entries are never shared externally.
+ */
+export function ledgerEntryExternallyVisible(state: ProjectLedgerEntry['state'], shared: boolean): boolean {
+  return state === 'active' && shared;
 }
 
 export interface LedgerOp {
   category: LedgerCategory;
   text: string;
+  /** True when the block explicitly set `shared="yes"` / `"true"` / `"1"`. */
+  shared?: boolean;
 }
 
 const FENCE_RE = /^[ \t]{0,3}(`{3,}|~{3,})/;
 const LEDGER_OPEN_RE = /^[ \t]{0,3}<ledger\b([^>\n]*)>([\s\S]*?)<\/ledger>[ \t]*$/i;
 const LEDGER_OPEN_LINE_RE = /^[ \t]{0,3}<ledger\b([^>\n]*)>(.*)$/i;
 const LEDGER_CLOSE_RE = /^(.*?)<\/ledger>[ \t]*$/i;
+/** Generous pre-redaction ceiling so secrets straddling `LEDGER_LIMITS.maxEntryChars` stay intact until redacted. */
+const RAW_LEDGER_CAP = 10_000;
+const REDACTED_TOKEN = '[redacted]';
+
+/**
+ * Truncates already-redacted ledger text to `maxChars` without ever slicing a `[redacted]` marker mid-token.
+ */
+export function truncateRedactedLedgerText(text: string, maxChars: number = LEDGER_LIMITS.maxEntryChars): string {
+  const trimmed = text.trim();
+  if (trimmed.length <= maxChars) return trimmed;
+  let cut = maxChars;
+  const searchFrom = Math.max(0, maxChars - REDACTED_TOKEN.length + 1);
+  const markerIdx = trimmed.indexOf(REDACTED_TOKEN, searchFrom);
+  if (markerIdx !== -1 && markerIdx < maxChars && markerIdx + REDACTED_TOKEN.length > maxChars) {
+    cut = markerIdx;
+  }
+  return trimmed.slice(0, cut).trim();
+}
 
 function parseCategory(attrs: string): LedgerCategory | undefined {
   for (const m of attrs.matchAll(/(?<![\w-])category\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`/]+))/gi)) {
@@ -35,6 +68,14 @@ function parseCategory(attrs: string): LedgerCategory | undefined {
     if ((LEDGER_CATEGORIES as readonly string[]).includes(val)) return val as LedgerCategory;
   }
   return undefined;
+}
+
+function parseShared(attrs: string): boolean {
+  for (const m of attrs.matchAll(/(?<![\w-])shared\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`/]+))/gi)) {
+    const val = (m[1] ?? m[2] ?? m[3] ?? '').trim().toLowerCase();
+    return val === 'yes' || val === 'true' || val === '1';
+  }
+  return false;
 }
 
 /**
@@ -65,9 +106,10 @@ export function splitLedgerBlocks(text: string): { text: string; ops: LedgerOp[]
     const single = LEDGER_OPEN_RE.exec(line);
     if (single) {
       const cat = parseCategory(single[1] ?? '');
-      const body = (single[2] ?? '').trim().slice(0, LEDGER_LIMITS.maxEntryChars).trim();
+      const shared = parseShared(single[1] ?? '');
+      const body = (single[2] ?? '').trim().slice(0, RAW_LEDGER_CAP).trim();
       if (cat && body) {
-        ops.push({ category: cat, text: body });
+        ops.push({ category: cat, text: body, ...(shared ? { shared: true } : {}) });
         continue;
       }
       kept.push(line);
@@ -77,6 +119,7 @@ export function splitLedgerBlocks(text: string): { text: string; ops: LedgerOp[]
     const open = LEDGER_OPEN_LINE_RE.exec(line);
     if (open) {
       const cat = parseCategory(open[1] ?? '');
+      const shared = parseShared(open[1] ?? '');
       if (cat) {
         const buf: string[] = [];
         if (open[2]?.trim()) buf.push(open[2].trim());
@@ -92,8 +135,8 @@ export function splitLedgerBlocks(text: string): { text: string; ops: LedgerOp[]
           buf.push(lines[j]!);
         }
         if (closed >= 0) {
-          const body = buf.join('\n').trim().slice(0, LEDGER_LIMITS.maxEntryChars).trim();
-          if (body) ops.push({ category: cat, text: body });
+          const body = buf.join('\n').trim().slice(0, RAW_LEDGER_CAP).trim();
+          if (body) ops.push({ category: cat, text: body, ...(shared ? { shared: true } : {}) });
           i = closed;
           continue;
         }

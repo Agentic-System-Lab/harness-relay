@@ -2157,4 +2157,321 @@ describe('sharing a chat’s team worktree with its project', () => {
     expect(orchestrator.wakeThread(a.id)).toBe(false);
     expect(store.get(a.id)!.messages.some((m) => handBackOf(m) === 'task-reply-cycle')).toBe(true);
   });
+
+  it('runs, shares atomically, syncs via bringProjectIn, branches, and confirms unshared removals across multi-folder projects', async () => {
+    const g = taskGroup();
+    const primary = join(project, 'mf-web');
+    const extra = join(project, 'mf-api');
+    mkdirSync(primary, { recursive: true });
+    mkdirSync(extra, { recursive: true });
+    writeFileSync(join(primary, 'app.ts'), 'export const app = 1;\n');
+    writeFileSync(join(extra, 'server.ts'), 'export const port = 3000;\n');
+    writeFileSync(join(primary, '.env'), 'WEB_SECRET=superSecretValue123\n');
+    writeFileSync(join(extra, '.env'), 'API_SECRET=anotherSecretValue456\n');
+    const realPrimary = await projectRoot(primary);
+    const realExtra = await projectRoot(extra);
+    store.setTaskRoot(g, realPrimary);
+    store.setTaskExtraRoots(g, [realExtra]);
+
+    const alice = conversation({ mode: 'relay', permission: 'edit' });
+    const bob = conversation({ mode: 'relay', permission: 'edit' });
+    bob.agents = [{ id: 'b', name: 'Bob', provider: 'claude', role: 'You are Bob.' }];
+    store.saveMeta(bob);
+    for (const c of [alice, bob]) {
+      store.moveToGroup(c.id, g);
+      await orchestrator.giveProjectFolder(c.id, realPrimary, undefined, [realExtra]);
+    }
+
+    // Both chats work in primary + extra and get isolated team worktrees for each folder.
+    fake.during = (name, cwd, addDirs) => {
+      if (name === 'Alice') {
+        writeFileSync(join(cwd, 'page.ts'), 'export const page = "home";\n');
+        const extraWt = addDirs?.[0];
+        if (extraWt) writeFileSync(join(extraWt, 'route.ts'), 'export const route = "/home";\n');
+      }
+    };
+    fake.reply = (name) => (name === 'Alice' ? 'Updated both repos.\n\n<task-share>Added home page and API route</task-share>' : undefined);
+    await orchestrator.send(alice.id, '@Alice build home page and API route');
+    await finish(alice.id);
+
+    // Prompt named both project folders and denied .env in both folders on POSIX.
+    const aliceCall = calls.find((c) => c.name === 'Alice')!;
+    expect(aliceCall.prompt).toContain(realPrimary);
+    expect(aliceCall.prompt).toContain(realExtra);
+    if (process.platform !== 'win32') {
+      expect(aliceCall.protectedPaths).toContain(join(realPrimary, '.env'));
+      expect(aliceCall.protectedPaths).toContain(join(realExtra, '.env'));
+      expect(aliceCall.readDirs).toContain(realPrimary);
+      expect(aliceCall.readDirs).toContain(realExtra);
+    }
+
+    // Both real folders received Alice's shared files, and the share message listed both labeled paths.
+    expect(readFileSync(join(realPrimary, 'page.ts'), 'utf8')).toContain('home');
+    expect(readFileSync(join(realExtra, 'route.ts'), 'utf8')).toContain('/home');
+    const shareMsg = store.taskMessages(g).at(-1)!;
+    expect(shareMsg.text).toContain('mf-web/page.ts');
+    expect(shareMsg.text).toContain('mf-api/route.ts');
+
+    // Bob's turn creates his worktrees (seeing both shared files); then Alice shares again and Bob's next turn brings both in.
+    fake.during = undefined;
+    fake.reply = undefined;
+    await orchestrator.send(bob.id, '@Bob inspect');
+    await finish(bob.id);
+    const bobWebWt = teamWorktree(bob.id, realPrimary)!.path;
+    const bobApiWt = teamWorktree(bob.id, realExtra)!.path;
+    expect(readFileSync(join(bobWebWt, 'page.ts'), 'utf8')).toContain('home');
+    expect(readFileSync(join(bobApiWt, 'route.ts'), 'utf8')).toContain('/home');
+
+    // Second share from Alice across both folders, then Bob's next turn invokes bringProjectIn() on his existing worktrees.
+    const aliceWebWt = teamWorktree(alice.id, realPrimary)!.path;
+    const aliceApiWt = teamWorktree(alice.id, realExtra)!.path;
+    writeFileSync(join(aliceWebWt, 'page.ts'), 'export const page = "v2";\n');
+    writeFileSync(join(aliceApiWt, 'route.ts'), 'export const route = "/v2";\n');
+    const sharedV2 = await orchestrator.shareWork(alice.id, 'Update both to v2');
+    expect(sharedV2).toMatchObject({ status: 'shared' });
+    await orchestrator.send(bob.id, '@Bob pull v2');
+    await finish(bob.id);
+    expect(readFileSync(join(bobWebWt, 'page.ts'), 'utf8')).toContain('v2');
+    expect(readFileSync(join(bobApiWt, 'route.ts'), 'utf8')).toContain('/v2');
+
+    // Conflict in extra root refuses atomically without touching primary root.
+    writeFileSync(join(bobWebWt, 'solo-primary.ts'), 'export const primaryOnly = 1;\n');
+    writeFileSync(join(bobApiWt, 'route.ts'), 'export const route = "/bob-conflict";\n');
+    writeFileSync(join(realExtra, 'route.ts'), 'export const route = "/external-change";\n');
+    const conflict = await orchestrator.shareWork(bob.id, 'Conflicting extra root share');
+    expect(conflict).toMatchObject({ status: 'refused', reason: 'conflict' });
+    expect(existsSync(join(realPrimary, 'solo-primary.ts'))).toBe(false);
+    expect(readFileSync(join(realExtra, 'route.ts'), 'utf8')).toContain('/external-change');
+
+    // Move an existing plain chat into the multi-folder project: syncs both cwd and extraCwds.
+    const outsiderDir = join(project, 'mf-outsider');
+    mkdirSync(outsiderDir, { recursive: true });
+    writeFileSync(join(outsiderDir, 'notes.txt'), 'outsider notes\n');
+    const outsider = conversation({ mode: 'relay', permission: 'edit', cwd: outsiderDir });
+    await orchestrator.moveFamilyToProject(outsider.id, g, realPrimary, [realExtra]);
+    expect(store.get(outsider.id)?.settings.cwd).toBe(realPrimary);
+    expect(store.get(outsider.id)?.settings.extraCwds).toEqual([realExtra]);
+
+    // Give outsider an unshared edit ONLY in realExtra (primary root clean), then verify removing realExtra clears task_unshared.
+    const outsiderShareRes = await orchestrator.shareWork(outsider.id, 'Share imported outsider notes');
+    expect(outsiderShareRes).toMatchObject({ status: 'shared' });
+    fake.during = (_name, _cwd, addDirs) => {
+      if (addDirs?.[0]) writeFileSync(join(addDirs[0], 'extra-only-draft.txt'), 'draft\n');
+    };
+    fake.reply = () => 'Wrote draft in extra folder only.';
+    await orchestrator.send(outsider.id, '@Alice draft in extra');
+    await finish(outsider.id);
+    fake.during = undefined;
+    fake.reply = undefined;
+    expect(store.taskUnshared(outsider.id)).toBe(true);
+
+    // All-or-nothing atomicity: if extra root holds a secret while primary root is clean, NEITHER folder is modified.
+    writeFileSync(join(aliceWebWt, 'clean.ts'), 'export const ok = true;\n');
+    writeFileSync(join(aliceApiWt, 'shared-extra.txt'), 'copied-to-branch\n');
+    writeFileSync(join(aliceApiWt, 'leaked.pem'), '-----BEGIN PRIVATE KEY-----\nabc\n-----END PRIVATE KEY-----\n');
+    const refused = await orchestrator.shareWork(alice.id, 'Attempt with secret in extra');
+    expect(refused).toMatchObject({ status: 'refused', reason: 'secret' });
+    expect(existsSync(join(realPrimary, 'clean.ts'))).toBe(false);
+    expect(existsSync(join(realExtra, 'leaked.pem'))).toBe(false);
+
+    // Branching Alice copies worktrees (including non-secret files) for ALL project roots.
+    const branch = await orchestrator.branch(alice.id, store.get(alice.id)!.messages.at(-1)!.id, 'child');
+    expect(branch.settings.cwd).toBe(realPrimary);
+    expect(branch.settings.extraCwds).toEqual([realExtra]);
+    expect(readFileSync(join(teamWorktree(branch.id, realPrimary)!.path, 'clean.ts'), 'utf8')).toContain('ok = true');
+    expect(readFileSync(join(teamWorktree(branch.id, realExtra)!.path, 'shared-extra.txt'), 'utf8')).toContain('copied-to-branch');
+
+    // Removing extra root while chats have unshared changes in mf-api refuses with 409 (project-extra-root-unshared),
+    // leaving extraRoots and worktrees intact, and succeeds once confirmed (clearing outsider's task_unshared).
+    await expect(orchestrator.updateProjectExtraRoots(g, [], { confirmRemove: false })).rejects.toMatchObject({
+      status: 409,
+      code: 'project-extra-root-unshared',
+    });
+    expect(store.getGroup(g)?.task?.extraRoots).toEqual([realExtra]);
+    expect(existsSync(aliceApiWt)).toBe(true);
+
+    await orchestrator.updateProjectExtraRoots(g, [], { confirmRemove: true });
+    expect(store.getGroup(g)?.task?.extraRoots).toBeUndefined();
+    expect(store.get(alice.id)?.settings.extraCwds).toBeUndefined();
+    expect(store.get(bob.id)?.settings.extraCwds).toBeUndefined();
+    expect(store.get(outsider.id)?.settings.extraCwds).toBeUndefined();
+    expect(store.taskUnshared(outsider.id)).toBe(false);
+    expect(existsSync(aliceApiWt)).toBe(false);
+  });
+
+  it('activates agent <ledger> writes immediately under auto review (masking secrets and injecting into sibling threads), holds them pending under manual review, and promotes pending entries when switching manual -> auto', async () => {
+    // 1. Auto task review (default): agent ledger write becomes active immediately, masks secrets, and is injected into sibling turns.
+    const gAuto = taskGroup();
+    const a1 = conversation({ mode: 'relay', permission: 'read-only' });
+    const a2 = conversation({ mode: 'relay', permission: 'read-only' });
+    a1.title = 'Writer';
+    a2.title = 'Reader';
+    store.saveMeta(a1);
+    store.saveMeta(a2);
+    store.moveToGroup(a1.id, gAuto);
+    store.moveToGroup(a2.id, gAuto);
+
+    const leaked = ['sk', 'proj', 'A1b2C3d4E5f6G7h8I9j0K1l2M3n4'].join('-');
+    fake.reply = (_name, prompt) => {
+      if (prompt.includes('record constraint')) {
+        return `Recorded.\n<ledger category="constraint">Keep local bind only; never ship ${leaked}</ledger>`;
+      }
+      return 'Read it.';
+    };
+
+    await orchestrator.send(a1.id, '@Alice record constraint');
+    await finish(a1.id);
+
+    const autoEntries = store.projectLedger(gAuto);
+    expect(autoEntries).toHaveLength(1);
+    expect(autoEntries[0]?.state).toBe('active');
+    expect(autoEntries[0]?.category).toBe('constraint');
+    expect(autoEntries[0]?.text).not.toContain(leaked);
+    expect(autoEntries[0]?.text).toContain('[redacted]');
+    expect(orchestrator.attentionDigest({ kind: 'project', groupId: gAuto }).items.filter((i) => i.kind === 'ledger-review')).toHaveLength(
+      0,
+    );
+
+    calls.length = 0;
+    await orchestrator.send(a2.id, '@Alice check ledger');
+    await finish(a2.id);
+    expect(calls[0]?.prompt).toContain('<project_ledger>');
+    expect(calls[0]?.prompt).toContain('Keep local bind only');
+    expect(calls[0]?.prompt).not.toContain(leaked);
+
+    // 2. Manual task review: agent ledger write waits as pending (not injected into sibling turns yet) and surfaces ledger-review;
+    //    switching manual -> auto promotes pending entries BEFORE waking/starting sibling turns, while leaving archived entries archived.
+    const gManual = 'g_ledger_manual';
+    store.createGroup({ id: gManual, name: 'Manual Ledger' });
+    store.setTaskGroup(gManual, true, 'Review carefully', 50, { review: 'manual' });
+    const m1 = conversation({ mode: 'relay', permission: 'read-only' });
+    const m2 = conversation({ mode: 'relay', permission: 'read-only' });
+    m1.title = 'Proposer';
+    m2.title = 'Follower';
+    store.saveMeta(m1);
+    store.saveMeta(m2);
+    store.moveToGroup(m1.id, gManual);
+    store.moveToGroup(m2.id, gManual);
+
+    store.saveProjectLedgerEntry({
+      id: 'pl_manual_arch',
+      groupId: gManual,
+      category: 'correction',
+      text: 'Old archived note',
+      state: 'archived',
+      author: { kind: 'user' },
+      createdAt: 10,
+      updatedAt: 10,
+    });
+
+    fake.reply = (_name, prompt) => {
+      if (prompt.includes('propose db')) {
+        return 'Done.\n<ledger category="decision">Use SQLite WAL mode</ledger>\n<task-message to="Follower">Ready for Follower</task-message>';
+      }
+      return 'Follower saw ledger.';
+    };
+
+    await orchestrator.send(m1.id, '@Alice propose db');
+    await finish(m1.id);
+
+    expect(store.projectLedger(gManual)).toHaveLength(1);
+    expect(store.projectLedger(gManual)[0]?.state).toBe('pending');
+    expect(
+      orchestrator.attentionDigest({ kind: 'project', groupId: gManual }).items.filter((i) => i.kind === 'ledger-review'),
+    ).toHaveLength(1);
+
+    // Switch project manual -> auto: pending ledger entry activates BEFORE Follower is woken by the released message!
+    calls.length = 0;
+    store.setTaskGroup(gManual, true, 'Review carefully', 50, { review: 'auto' });
+    orchestrator.taskReviewChanged(gManual);
+    await finish(m2.id);
+
+    const allManual = store.projectLedger(gManual, true);
+    expect(allManual.find((e) => e.text === 'Use SQLite WAL mode')?.state).toBe('active');
+    expect(allManual.find((e) => e.id === 'pl_manual_arch')?.state).toBe('archived');
+    expect(
+      orchestrator.attentionDigest({ kind: 'project', groupId: gManual }).items.filter((i) => i.kind === 'ledger-review'),
+    ).toHaveLength(0);
+    // Follower's woken turn received the promoted ledger entry right away!
+    expect(calls.some((c) => c.prompt.includes('<project_ledger>') && c.prompt.includes('Use SQLite WAL mode'))).toBe(true);
+  });
+
+  it('redacts secrets straddling LEDGER_LIMITS.maxEntryChars without mid-token [redacted] cuts, strips <ledger> on failed or discovery turns without persisting, and ignores archived rows for the project cap', async () => {
+    const g = taskGroup();
+    // 1. Secret straddling offset 500 is fully redacted BEFORE truncation, and a boundary [redacted] marker is never sliced mid-token.
+    const c = conversation({ mode: 'relay', permission: 'read-only' });
+    c.title = 'Redaction';
+    store.saveMeta(c);
+    store.moveToGroup(c.id, g);
+    const boundarySecret = ['sk', 'proj', 'Z9y8X7w6V5u4T3s2R1q0P9o8N7m6'].join('-');
+    // Place the secret starting at offset 490 (with word boundary, straddling 500) so slicing before redaction would leak `sk-proj-Z9`.
+    const pad = `${'a'.repeat(489)} `;
+    // Also place a secret starting at offset 495 so the 10-char `[redacted]` replacement itself straddles offset 500.
+    const padMid = `${'b'.repeat(494)} `;
+    fake.reply = () =>
+      `Noted.\n<ledger category="constraint">${pad}${boundarySecret} trailing words</ledger>\n<ledger category="constraint">${padMid}${boundarySecret} trailing</ledger>`;
+    await orchestrator.send(c.id, '@Alice test boundary secret');
+    await finish(c.id);
+
+    const saved = store.projectLedger(g);
+    expect(saved).toHaveLength(2);
+    for (const item of saved) {
+      expect(item.text).not.toContain('sk-proj');
+      expect(item.text).not.toContain('Z9y8');
+      expect(item.text).not.toMatch(/\[redac(?!ted\])/);
+      expect(item.text.length).toBeLessThanOrEqual(500);
+    }
+    expect(saved.some((e) => e.text.startsWith('aaa') && e.text.endsWith('[redacted]'))).toBe(true);
+    expect(saved.some((e) => e.text.startsWith('bbb') && e.text === 'b'.repeat(494))).toBe(true);
+
+    // 2. Discovery chat strips <ledger> tags from its reply without persisting any entry.
+    const disc = conversation({ mode: 'relay', permission: 'read-only' });
+    disc.title = 'Discovery';
+    disc.taskRole = 'discovery';
+    store.saveMeta(disc);
+    store.moveToGroup(disc.id, g);
+    fake.reply = () => 'Clarifying scope.\n<ledger category="decision">Should never persist from discovery</ledger>';
+    await orchestrator.send(disc.id, '@Alice clarify');
+    await finish(disc.id);
+
+    expect(store.projectLedger(g)).toHaveLength(2);
+    const discReply = agentMessages(store.get(disc.id)!).at(-1)!;
+    const discText = discReply.parts.map((p) => (p.type === 'text' ? p.text : '')).join('\n');
+    expect(discText).toContain('Clarifying scope.');
+    expect(discText).not.toContain('<ledger');
+
+    // 3. Failed/aborted turn (`finished = false`) strips <ledger> tags from partial reply without persisting.
+    fake.inTurn = async (_name, o) => {
+      o.onEvent({ type: 'text', text: 'Partial output.\n<ledger category="correction">Should never persist on error</ledger>' });
+    };
+    fake.fail = () => new Error('CLI crashed mid-reply');
+    await orchestrator.send(c.id, '@Alice fail after ledger');
+    await finish(c.id);
+    fake.inTurn = undefined;
+    fake.fail = undefined;
+
+    expect(store.projectLedger(g)).toHaveLength(2);
+    const failedReply = agentMessages(store.get(c.id)!).at(-1)!;
+    const failedText = failedReply.parts.map((p) => (p.type === 'text' ? p.text : '')).join('\n');
+    expect(failedText).not.toContain('<ledger');
+
+    // 4. Archived entries do not count toward LEDGER_LIMITS.maxEntriesPerProject (200).
+    for (let i = 0; i < 205; i++) {
+      store.saveProjectLedgerEntry({
+        id: `pl_arch_${i}`,
+        groupId: g,
+        category: 'decision',
+        text: `Archived ${i}`,
+        state: 'archived',
+        author: { kind: 'user' },
+        createdAt: 100 + i,
+        updatedAt: 100 + i,
+      });
+    }
+    fake.reply = () => 'Still has room.\n<ledger category="open_question">Archived entries do not consume cap</ledger>';
+    await orchestrator.send(c.id, '@Alice check cap');
+    await finish(c.id);
+
+    expect(store.projectLedger(g).some((e) => e.text === 'Archived entries do not consume cap')).toBe(true);
+  });
 });

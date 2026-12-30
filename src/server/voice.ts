@@ -38,6 +38,7 @@ import { runProcess, tail, type SpawnOptions, type SpawnResult } from './process
 import { DATA_DIR, type SettingsStore } from './settings';
 import { applyToolTelemetryEnv, HOMEBREW_TELEMETRY_ENV } from './telemetry';
 import { expandPath } from './validate';
+import { getWslHostBridge } from './wslHostBridge';
 
 /*
  * Voice input: speech is turned into text on this computer by whisper.cpp (`whisper-server`).
@@ -898,7 +899,9 @@ export class VoiceService {
       baseUrl = ep.baseUrl;
       key = ep.apiKey || undefined;
     }
-    const root = baseUrl.replace(/\/+$/, '');
+    const rawRoot = baseUrl.replace(/\/+$/, '');
+    const bridge = getWslHostBridge();
+    const root = bridge?.connected() ? await bridge.forwardLoopbackUrl(rawRoot) : rawRoot;
     if (cloud.resolvedApi === 'chat-audio') return this.transcribeCloudChatAudio(wav, root, key, cloud.model);
     const { language, prompt } = whisperLanguage(this.settings.voice.language, currentLang());
     const form = new FormData();

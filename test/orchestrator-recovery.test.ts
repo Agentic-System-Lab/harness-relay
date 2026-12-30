@@ -24,7 +24,7 @@ import {
   textOf,
   withLang,
 } from './orchestrator-harness';
-import type { ChatMessage, Conversation, RunErrorKind, RunResume } from '../src/shared/types';
+import { DEFAULT_LIMITS, type ChatMessage, type Conversation, type RunErrorKind, type RunResume } from '../src/shared/types';
 import { attemptsOf } from './turnAttempts';
 
 const { CUT_OFF_NOTE, RESENT_NOTE, carryOnNote } = await import('../src/server/prompt');
@@ -607,14 +607,14 @@ describe('a run Harness Relay stopping cut off', () => {
 
   it('does not carry on past the limit in a row, nor at 0, and says to Continue', async () => {
     const conv = conversation({ mode: 'roundtable' });
-    cutOff(conv.id, standing({ mode: 'roundtable', active: ['a'] }), { resumes: 2 });
+    cutOff(conv.id, standing({ mode: 'roundtable', active: ['a'] }), { resumes: DEFAULT_LIMITS.restartResumes });
     let next = restart();
     await next.resumeInterrupted();
     expect(calls).toEqual([]);
     let after = new Store(db).get(conv.id)!;
     expect(record(conv.id)).toBeUndefined();
     expect(textOf(after.messages.at(-1)!)).toBe(
-      'Harness Relay stopped while the team was replying. It already carried on by itself 2 times in a row, so this time it waits: press Let the team continue to go on.',
+      `Harness Relay stopped while the team was replying. It already carried on by itself ${DEFAULT_LIMITS.restartResumes} times in a row, so this time it waits: press Let the team continue to go on.`,
     );
 
     settings.setLimits({ restartResumes: 0 });

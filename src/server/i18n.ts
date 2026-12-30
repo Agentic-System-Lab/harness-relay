@@ -586,7 +586,7 @@ const zhTW = {
   guardRefused: '這是團隊檢查的受保護路徑，已在寫入前拒絕',
   antigravityRefused: '超出這個對話的權限，已拒絕',
   antigravityProtected: '這是受保護的路徑（瀏覽器資料、Harness Relay 的資料庫等），低於完整權限時不能讀寫，已拒絕',
-  antigravityEndsTurn: '（Antigravity 在拒絕後會結束這一輪）',
+  antigravityEndsTurn: '（Google Antigravity 在拒絕後會結束這一輪）',
   antigravityProjectSetup:
     '這個專案有 Antigravity 會自己啟動或執行的設定（.agents 等資料夾裡的 MCP 伺服器、hook 或 plugin）：agy 一開啟 session 就會在沙箱外執行它們，不經詢問，唯讀模式下也一樣。另一位成員或這個 repository 的作者都可能放進這些檔案。允許後這一輪才會開始；檔案內容改變後會再問一次。',
   antigravityProjectSetupRefused: (files: string) =>
@@ -612,7 +612,7 @@ const zhTW = {
     'Antigravity 把 Google 登入存在系統的 keyring 裡，Harness Relay 無法確定另一個帳號的登入不會取代預設帳號的，所以額外的 Antigravity 帳號只能用 Gemini API key。預設帳號才用 Google 登入。',
   copilotRefused: '超出這個對話的權限，已拒絕',
   copilotProtected: '這是受保護的路徑（瀏覽器資料、Harness Relay 的資料庫等），低於完整權限時不能讀寫，已拒絕',
-  copilotEndsTurn: '（Copilot 在拒絕後會結束這一輪）',
+  copilotEndsTurn: '（GitHub Copilot 在拒絕後會結束這一輪）',
   copilotProjectHooks:
     '這個專案有 Copilot 會自己執行的 hook（.github/hooks 裡的檔案，或專案 .github/copilot、.claude 設定裡的 hook）：Copilot 一開啟 session 和每次使用工具前都會執行它們，不經詢問，唯讀模式下也一樣（低於完整權限時在 Copilot 的沙箱裡），就算帳號設定裡略過了 hook 也一樣。另一位成員或這個 repository 的作者都可能放進這些 hook。允許後這一輪才會開始；檔案改變後會再問一次。',
   copilotProjectHooksRefused: (files: string) =>
@@ -701,6 +701,8 @@ const zhTW = {
     confirm: (_agent?: string) => '首席成員設計好團隊了，等你確認',
     answer: (agent?: string) => (agent ? `${agent} 問了你一個問題` : '有成員問了你一個問題'),
     blocked: (agent?: string) => (agent ? `${agent} 回報目標卡住了，需要你處理` : '自動任務的目標卡住了，需要你處理'),
+    handoff: (agent?: string) =>
+      agent ? `${agent} 受模型政策限制無法處理，建議切換其他成員` : '有成員受模型政策限制無法處理，建議切換其他成員',
     handback: (_agent?: string, reason?: HandBackReason): string =>
       reason === 'task-review'
         ? '任務完成了，等你審核'
@@ -784,6 +786,13 @@ const zhTW = {
   openNoLogin: (cli: string) => `${cli} 不需要登入：它使用「設定 → 成員 → 模型連線」裡的 API key 與端點。`,
   openBackendsReady: (names: string) => `模型連線：${names}`,
   openNoBackend: '請到「設定 → 成員 → 模型連線」加入 API 金鑰或端點',
+  openDryRunNotOpen: '模型連線乾跑測試僅適用於開源 coding agent（OpenCode、Goose、Cline、OpenHands、Pi）。',
+  openDryRunBusy: (cli: string) => `${cli} 的模型連線測試已在進行中，請稍候或先取消。`,
+  openDryRunNoModel: (cli: string) =>
+    `${cli} 尚未選擇要測試的模型。請先在「設定 → 成員 → 模型連線」設定模型來源，並在下方選取一個模型後再測試。`,
+  openDryRunCancelled: (cli: string) => `已取消 ${cli} 的模型連線測試。`,
+  openDryRunTimeout: (cli: string, seconds: number) => `${cli} 的模型連線測試超過 ${seconds} 秒未回應，請檢查網路、API 金鑰或端點狀態。`,
+  openDryRunEmptyReply: (cli: string) => `${cli} 結束了測試，但模型沒有回傳任何文字。請檢查模型設定與端點相容性。`,
 
   // Goose (src/server/agents/goose.ts)
   gooseSessionNotChecked: (detail: string) =>
@@ -961,6 +970,7 @@ const zhTW = {
   shareNoFileUrl: 'GitHub 沒有回傳上傳檔案的網址',
   shareNotGithub: 'gist 不在 github.com 上，分享頁只能顯示 github.com 的 gist',
   shareBadFiles: '要附上的檔案清單格式不對',
+  shareBadPages: '要分享的專案子頁格式不對',
   shareFileProblem: {
     missing: '找不到這個檔案（或它是資料夾）',
     outside: '它不在這個對話的資料夾裡（或在 .git 裡）',
@@ -974,11 +984,15 @@ const zhTW = {
   shareFilesUndone: (detail: string) => `無法建立分享頁（${detail}），已經上傳的檔案也一併刪除了。請再試一次。`,
   shareFilesLeftover: (detail: string) =>
     `無法建立分享頁（${detail}），已經上傳的檔案也沒能刪除，還在 GitHub 上（一個只有檔案、沒有頁面的 secret gist）。請到「設定 → 進階 → 分享的對話」移除它。`,
+  sharePageLeftover: (detail: string) =>
+    `無法完成專案分享頁（${detail}），已建立的空白分享 gist 也沒能刪除，還在 GitHub 上。請到「設定 → 進階 → 分享的對話」移除它。`,
   shareFilesUnknown: (detail: string, token: string) =>
     `無法建立分享頁（${detail}），也無法確認附上的檔案是否已經上傳。如果 GitHub 上有說明含「${token}」的 gist，請用 gh gist list 找到並刪除它。`,
   reportShotsNone: '沒有要上傳的截圖。',
   updateNone: '目前沒有可以更新的新版本。',
   updateUnderWay: '更新已經在進行中。',
+  rollbackNone: '目前沒有可以退回的前一個版本。',
+  rollbackUnderWay: '更新或退回已經在進行中。',
   wslSetupUnavailable: '目前不是在 Windows 桌面版執行，無法從這裡設定 WSL2。',
   wslSetupAlreadyWsl: 'Harness Relay 已經在 WSL2 中執行。',
   wslSetupBusy: 'WSL2 設定已經在進行中。',
@@ -1293,10 +1307,27 @@ const zhTW = {
     `模型失敗了（${kind}），${seconds} 秒後在同一個模型上再試一次（第 ${n} / ${of} 次）。`,
   turnSwitching: (kind: string, from: string, to: string) => `這一輪在 ${from} 上失敗了（${kind}），改用 ${to} 繼續。`,
   turnPassedOver: (kind: string, from: string, to: string) => `這一輪先改用 ${to}：${from} 剛才失敗過（${kind}）。`,
+  policyHandoff: {
+    notFound: '找不到這則回覆的切換成員建議。',
+    alreadyAnswered: '這張切換成員建議卡已經處理過了。',
+    invalidOption: '這張卡片上沒有這個候選成員。',
+    memberGone: (name: string) => `成員 @${name} 已經不在這個對話的團隊裡了。`,
+    providerUnavailable: (name: string) => `${name} 目前尚未就緒或無法在目前的權限層級下執行。`,
+    teamFull: (max: number) => `團隊已達上限（最多 ${max} 位成員），請先移除一位成員或改選團隊內既有成員。`,
+  },
   assignment: (model: string, account?: string) => (account ? `${model}（${account}）` : model),
   defaultModelLabel: '預設模型',
   defaultAccountLabel: '預設帳號',
   resumedAfterRestart: (names: string[]) => `Harness Relay 停止時團隊正在回覆，現在接著做：${names.join('、')}。`,
+  resumedPhaseAfterRestart: (kind: 'message' | 'automation' | 'skills' | 'team_check' | 'checks' | 'lead_review'): string =>
+    ({
+      message: 'Harness Relay 停止時，首席成員正在為訊息設計團隊；重啟後已自動繼續設計。',
+      automation: 'Harness Relay 停止時，首席成員正在為這個自動化組隊；重啟後已自動繼續組隊。',
+      skills: 'Harness Relay 停止時，首席成員正在為自動化的幾個技能組隊；重啟後已自動繼續組隊。',
+      team_check: 'Harness Relay 停止時，首席成員正在檢查你確認的團隊；重啟後已自動繼續檢查。',
+      checks: 'Harness Relay 停止時團隊檢查正在進行；重啟後已自動繼續檢查。',
+      lead_review: 'Harness Relay 停止時首席成員正在審閱；重啟後已自動繼續審閱。',
+    })[kind],
   cutOffAtRestart: (kind: 'message' | 'automation' | 'skills' | 'team_check' | 'checks' | 'lead_review'): string =>
     ({
       message: 'Harness Relay 停止時，首席成員正在為訊息設計團隊；設計不會在重新啟動後自動接續。要繼續，請再送一次訊息。',
@@ -1309,6 +1340,20 @@ const zhTW = {
       checks: 'Harness Relay 停止時團隊檢查正在進行；檢查不會在重新啟動後自動接續，請在檢查卡片上按「重新檢查」。',
       lead_review: 'Harness Relay 停止時首席成員正在審閱；審閱不會在重新啟動後自動接續，請在審閱卡片上按「再審閱一次」。',
     })[kind],
+  phaseNotResumedAfterRestart: (
+    kind: 'message' | 'automation' | 'skills' | 'team_check' | 'checks' | 'lead_review',
+    limit: number,
+  ): string => {
+    const why = limit ? `已經連續自動接續 ${limit} 次，這次不再自動接續；` : '目前已關閉重啟自動接續；';
+    return {
+      message: `Harness Relay 停止時，首席成員正在為訊息設計團隊。${why}要繼續，請再送一次訊息。`,
+      automation: `Harness Relay 停止時，首席成員正在為這個自動化組隊。${why}要繼續，請在自動化設定裡按「請首席成員組隊」。`,
+      skills: `Harness Relay 停止時，首席成員正在為自動化的幾個技能組隊。${why}要繼續，請在自動化設定裡按「重新組隊」。`,
+      team_check: `Harness Relay 停止時，首席成員正在檢查你確認的團隊。${why}要繼續，請在團隊設計卡片上再按一次「確認團隊」。`,
+      checks: `Harness Relay 停止時團隊檢查正在進行。${why}請在檢查卡片上按「重新檢查」。`,
+      lead_review: `Harness Relay 停止時首席成員正在審閱。${why}請在審閱卡片上按「再審閱一次」。`,
+    }[kind];
+  },
   notResumedAfterRestart: (limit: number) =>
     limit
       ? `Harness Relay 停止時團隊正在回覆。已經連續自動接續 ${limit} 次，這次不再自動接續；要接著做，請按「讓團隊繼續」。`
@@ -1585,10 +1630,14 @@ const zhTW = {
   teamsPostingChanged: 'Teams 的傳送帳號或目的地與預覽不符。請重新準備訊息。',
   teamsPostFailed: '無法確認 Teams 是否已發送訊息。請先查看目的地，再決定是否重試。',
   teamsReadFailed: '無法讀取 Teams。請確認網路連線和帳號權限，再試一次。',
+  oauthNoOutlookAccess: 'Microsoft 沒有授予 Outlook 權限或登入未完成。請確認已使用公司或學校 Microsoft 365 帳號登入，再試一次。',
+  outlookSendingConnect: '請先在「設定 → 工具 → 郵件 → Outlook」開啟寄信權限。',
+  outlookSendingChanged: 'Outlook 的寄信帳號與目前已連線的帳號不同。請使用同一個帳號重新授權。',
   appsGithubChanged: 'GitHub 帳號已變更。請確認目前顯示的帳號，再選擇是否登出。',
   appsGithubToken: (name: string) => `請從啟動 Relay 的環境移除 ${name}，然後重新啟動 Relay。`,
   appsGithubSignOutFailed: 'GitHub CLI 無法登出這個帳號。請重新檢查帳號後再試一次。',
   appsGithubFailed: '無法讀取 GitHub。請確認網路連線和帳號權限，再試一次。',
+  appsGwsFailed: '無法透過本機 Google Workspace CLI（gwscli）讀取資料。請確認已執行 gwscli auth login，再試一次。',
   appsTooLarge: '內容太大，請縮小讀取範圍。',
   appsConnectFirst: '請先在「設定 → 工具」連結帳號。',
   obsidianChoose: '請用 obsidian_list_vaults 查詢筆記庫，並以 vault 參數指定其中一個 ID。',
@@ -1729,6 +1778,8 @@ const zhTW = {
       off: '這個自動任務已經關閉',
     })[why],
   browserNotFound: (path: string) => `「${path}」不是檔案：請填瀏覽器執行檔的完整路徑`,
+  localCdpUrlInvalid:
+    '本機除錯位址只接受這台電腦的 http://127.0.0.1:<連接埠>、http://localhost:<連接埠> 或 http://[::1]:<連接埠>（不能是 Harness Relay 自己的連接埠）',
   hookGoalReached: '這個自動任務追蹤的目標已經達成；重新開啟它之後才能再呼叫',
   hookBodyTooLarge: (kb: number) => `webhook 的內容最多 ${kb} KB`,
   outboxInterrupted: 'Harness Relay 在送出時停止了，不確定有沒有送出；沒有再送一次。',
@@ -1739,6 +1790,44 @@ const zhTW = {
   outboxFailedNote: (title: string, why: string) => `「${title}」沒有送出：${why}`,
   outboxDiscardedNote: (title: string) => `已捨棄「${title}」，沒有送出。`,
   outboxTakenBack: '要求送出它的回覆已被收回，所以沒有送出。',
+  capability: {
+    toolField: '工具',
+    reasonField: '原因',
+    statusField: '狀態',
+    statusCanEnable: '點一下即可啟用（下一輪生效）',
+    statusNeedsSetup: '需先到「設定」完成連線或設定',
+    titleEnable: (name: string) => `啟用「${name}」`,
+    titleSetup: (name: string) => `前往設定連接「${name}」`,
+    localBrowserName: '本機瀏覽器（個人 Chromium）',
+    localBrowserWarning:
+      '啟用後，成員可透過 chrome-devtools-mcp 存取你正在使用且已登入的本機瀏覽器（包含 Cookie 與登入工作階段）；只在你信任的任務與網站使用。',
+    localBrowserAutoHint:
+      'Chrome 144+ 需先在 chrome://inspect/#remote-debugging 開啟遠端除錯；Edge、Brave、Arc、Vivaldi 或 Chromium 可到「設定 → 工具 → 瀏覽器」切換本機除錯位址（CDP）。',
+    localBrowserCdpHint: (url: string) => `目前已設為本機除錯位址模式（${url}），請確認你的瀏覽器已加上 --remote-debugging-port 參數啟動。`,
+    appNames: {
+      browser: '內建瀏覽器',
+      computer: '電腦（Cua 虛擬桌面）',
+      mail: '電子郵件',
+      calendar: '行事曆',
+      drive: 'Google 雲端硬碟與文件',
+      obsidian: 'Obsidian 筆記庫',
+      github: 'GitHub',
+      teams: 'Microsoft Teams',
+      slack: 'Slack',
+      notion: 'Notion',
+      heptabase: 'Heptabase',
+    } as Record<string, string>,
+    enabledLocalBrowser: (mode: 'auto' | 'cdp'): string =>
+      mode === 'cdp' ? '已啟用本機瀏覽器（CDP 模式），下一輪即可使用。' : '已啟用本機瀏覽器（Chrome 自動連線），下一輪即可使用。',
+    enabledForMember: (name: string, agent: string) => `已為 @${agent} 在這個對話啟用「${name}」，下一輪即可使用。`,
+    alreadyEnabled: (name: string) => `「${name}」已經啟用，無需重複設定。`,
+    enabledNote: (name: string) => `已啟用「${name}」，下一輪即可使用。`,
+    dismissedNote: (name: string) => `已略過「${name}」的啟用建議。`,
+    failedNote: (name: string, why: string) => `無法啟用「${name}」：${why}`,
+    interrupted: 'Harness Relay 在啟用工具時停止了，請檢查「設定 → 工具」確認目前狀態。',
+    needsSetupFirst: (name: string) => `「${name}」尚未完成帳號或環境設定，請先點卡片上的「前往設定」完成連線。`,
+    unavailableNow: (name: string, detail?: string) => `目前環境無法啟用「${name}」${detail ? `（${detail}）` : ''}。`,
+  },
   // What a call of Harness Relay's own tools shows the user (approval and outbox cards)
   /** Harness Relay's own mail and calendar clients: what a card, Test or Find calendars shows (a server's own words after it). */
   conn: {
@@ -1767,6 +1856,10 @@ const zhTW = {
     accountGone: '卡片顯示的帳號已經不在了：沒有寄出任何東西',
     noMail: (name?: string) => (name ? `沒有「${name}」這個郵件帳號` : '還沒有設定郵件帳號'),
     noCalendar: (name?: string) => (name ? `沒有「${name}」這個行事曆` : '還沒有設定行事曆'),
+    icsReadOnly: '這個行事曆是唯讀的 iCal（.ics）訂閱連結，無法新增或編輯活動。',
+    icsInvalid: '這個網址回傳的內容不是有效的 iCalendar（.ics）行事曆資料。',
+    icsRedirectRefused: '為確保安全，訂閱行事曆連結不支援自動重新導向，請改用最終的 HTTPS 網址。',
+    icsMissingUrl: '找不到這個訂閱行事曆儲存的網址，請移除後重新加入。',
   },
   gw: {
     open: (url: string) => `開啟 ${url}`,
@@ -1775,6 +1868,11 @@ const zhTW = {
     mailSent: (id: string, host: string, answer: string) => `${host} 已收下 ${id}${answer ? `（${answer}）` : ''}`,
     inviteSent: (calendar: string) => `已加到「${calendar}」，邀請由行事曆寄出`,
     click: (what: string) => `在開啟的網頁上點擊${what}`,
+    select: (field: string, option: string) => `在${field}選擇「${option}」`,
+    pressKey: (key: string) => `在開啟的網頁上按下 ${key}`,
+    scroll: (dir: string): string =>
+      dir === 'top' ? '捲動到網頁頂端' : dir === 'bottom' ? '捲動到網頁底端' : dir === 'up' ? '向上捲動網頁' : '向下捲動網頁',
+    back: '回到上一頁',
     handOver: (reason: string) => `把瀏覽器交給你：${reason}`,
     refLink: (label: string, href: string) => `連結「${label}」（${href}）`,
     refButton: (label: string) => `按鈕「${label}」`,
@@ -1860,6 +1958,23 @@ const zhTW = {
   projectAskNotFound: '找不到這則首席成員問答紀錄。',
   projectAskBusy: '首席成員正在回答這個問題，請等回答完成或先停止。',
   projectAskEmpty: '請輸入問題或附上檔案。',
+  projectLinkNotFound: '找不到這個專案關聯。',
+  projectLinkSelf: '專案不能連結到自己。',
+  projectLinkExists: '這兩個專案已經建立關聯。',
+  projectLinkCycle: '這條依賴關聯會形成專案循環依賴，無法建立。',
+  projectLinkLimit: (n: number) => `每個專案最多可連結 ${n} 個關聯專案。`,
+  projectRelayNotFound: '找不到這則跨專案通訊紀錄。',
+  projectRelayUnlinked: '這兩個專案尚未建立關聯，無法跨專案通訊。',
+  projectRelayNotAllowed: '這條專案關聯的方向與類型不允許這個通訊意圖。',
+  projectRelayBusy: '這則跨專案訊息正在由對方首席處理中。',
+  projectRelayInterrupted: '伺服器在對方首席處理跨專案訊息時停止。請按重試再試一次。',
+  projectRelayTargetPending: '目標專案已有待確認的調整建議，請先到目標專案審核後再重試。',
+  projectRelayCancelled: '目標專案的調整檢視已取消或被新檢視取代。請按重試再試一次。',
+  projectRelayTaskSkipped: (project: string, reason: string) => `[跨專案轉發略過 · ${project}] ${reason}`,
+  projectRelayLedgerSharedNotice: (project: string, text: string) => `關聯專案「${project}」更新了對外共享的工作狀態：${text}`,
+  projectRelayMilestoneNotice: (project: string, done: number, total: number) =>
+    `上游專案「${project}」已完成目前所有執行任務（${done}/${total}）。`,
+  projectRelayAnswerNote: (targetProject: string, answer: string) => `[跨專案首席回覆 · ${targetProject}]\n${answer}`,
   workspaceAskInterrupted: '伺服器在首席成員回答快速提問時停止。請按重試再試一次。',
   workspaceAskBusy: '首席成員正在回答上一個問題，請等回答完成或先停止。',
   workspaceAskEmpty: '請輸入問題或附上檔案。',
@@ -1900,12 +2015,16 @@ const zhTW = {
       .join('；')}。`,
   guardLeft: (m: number) =>
     `團隊檢查保護的檔案中，有 ${m.toLocaleString('zh-TW')} 個超過這一輪的沙箱能逐一指名的數量：能用路徑樣式的 CLI 仍會拒絕寫入，其餘的改動在團隊回答後的檢查裡一樣會被找出來。`,
-  projectRootSet: '這個專案已經有資料夾了',
+  projectRootSet: '這個專案已經有主資料夾了',
+  projectFoldersNested: (a: string, b: string) => `專案資料夾不能互相包含（${a} 與 ${b}）`,
+  projectFoldersBusy: '專案有任務正在執行、分享或更新中，請等完成後再變更專案資料夾',
+  projectExtraRootsRequireRoot: '必須先設定專案的主資料夾，才能加上額外資料夾',
+  projectExtraRootUnshared: (details: string) => `移除額外資料夾會捨棄以下任務尚未分享的修改：${details}`,
   projectShared: (n: number) => `分享到專案：${n} 個檔案`,
   projectSharedMore: (n: number) => `，另外還有 ${n} 個檔案`,
   projectSecretName: (path: string) => `${path}：檔名看起來存著密鑰`,
   projectSecretLine: (path: string) => `${path}：新增的內容裡有看起來像密鑰的值`,
-  projectCwdFixed: '這個對話在專案資料夾裡工作，不能換成或加上別的工作目錄',
+  projectCwdFixed: '這個對話使用專案資料夾，工作目錄請到專案設定修改',
   projectApplyShares: '這個對話的成果要用「分享到專案」放進專案資料夾',
   projectFilesReadOnly: '這裡只能看。要改檔案，請從專案裡的對話打開檔案面板。',
   projectSharing: '正在將變更分享到專案。請在分享完成後再試一次。',
@@ -2754,7 +2873,7 @@ const en: ServerMessages = {
   antigravityRefused: "Refused: not covered by this conversation's permission",
   antigravityProtected:
     "Refused: a protected path (browser data, Harness Relay's database…), which members below full access may not read or write",
-  antigravityEndsTurn: ' (Antigravity ends its turn after a refusal)',
+  antigravityEndsTurn: ' (Google Antigravity ends its turn after a refusal)',
   antigravityProjectSetup:
     'This project has setup Antigravity starts or runs by itself (MCP servers, hooks or plugins in a folder such as .agents): agy runs them outside any sandbox as soon as its session opens, without asking, in read-only mode too. Another member, or whoever made the repository, may have put them there. The turn starts once you allow it; it asks again when the files change.',
   antigravityProjectSetupRefused: (files) =>
@@ -2781,7 +2900,7 @@ const en: ServerMessages = {
   copilotRefused: "Refused: not covered by this conversation's permission",
   copilotProtected:
     "Refused: a protected path (browser data, Harness Relay's database…), which members below full access may not read or write",
-  copilotEndsTurn: ' (Copilot ends its turn after a refusal)',
+  copilotEndsTurn: ' (GitHub Copilot ends its turn after a refusal)',
   copilotProjectHooks:
     "This project has hooks Copilot runs by itself (files in .github/hooks, or hooks in its .github/copilot or .claude settings): Copilot runs them when its session opens and before each tool call, without asking, in read-only mode too (below full access inside its sandbox), even when hooks are left out in the account's settings. Another member, or whoever made the repository, may have put them there. The turn starts once you allow them; if the files change, you are asked again.",
   copilotProjectHooksRefused: (files) =>
@@ -2874,6 +2993,8 @@ const en: ServerMessages = {
     answer: (agent?: string) => (agent ? `${agent} asked you something` : 'A member asked you something'),
     blocked: (agent?: string) =>
       agent ? `${agent} says the goal is held up and needs you` : "An automation's goal is held up and needs you",
+    handoff: (agent?: string) =>
+      agent ? `${agent} hit a model policy limit — try another member` : 'A member hit a model policy limit — try another member',
     handback: (_agent?: string, reason?: HandBackReason) =>
       reason === 'task-review'
         ? 'A task is done and waits for your review'
@@ -2958,6 +3079,15 @@ const en: ServerMessages = {
   openNoLogin: (cli) => `${cli} needs no sign-in: it uses the API keys and endpoints under Settings → Members → Model connections.`,
   openBackendsReady: (names) => `Model connections: ${names}`,
   openNoBackend: 'No model connection set up yet (Settings → Members → Model connections)',
+  openDryRunNotOpen:
+    'Model connection dry-run tests are only available for open-source coding agents (OpenCode, Goose, Cline, OpenHands, Pi).',
+  openDryRunBusy: (cli) => `A dry-run test is already running for ${cli}. Wait for it to finish or cancel it first.`,
+  openDryRunNoModel: (cli) =>
+    `No model selected to test for ${cli}. Set up a model connection under Settings → Members → Model connections and pick a model to test.`,
+  openDryRunCancelled: (cli) => `Cancelled the dry-run test for ${cli}.`,
+  openDryRunTimeout: (cli, seconds) => `${cli} did not answer within ${seconds} seconds. Check your network, API key, or endpoint status.`,
+  openDryRunEmptyReply: (cli) =>
+    `${cli} finished the dry run, but the model returned no text. Check the model configuration and endpoint compatibility.`,
 
   // Goose (src/server/agents/goose.ts)
   gooseSessionNotChecked: (detail) =>
@@ -3144,6 +3274,7 @@ const en: ServerMessages = {
   shareNoFileUrl: 'GitHub returned no address for the uploaded files',
   shareNotGithub: 'the gist is not on github.com, the only place a shared page can show gists from',
   shareBadFiles: 'The list of files to include is not valid',
+  shareBadPages: 'The list of project pages to share is not valid',
   shareFileProblem: {
     missing: 'it is not there (or it is a folder)',
     outside: "it is outside this chat's folders (or in .git)",
@@ -3158,11 +3289,15 @@ const en: ServerMessages = {
     `Could not make the shared page (${detail}), so the files uploaded for it were deleted again. Try once more.`,
   shareFilesLeftover: (detail) =>
     `Could not make the shared page (${detail}), and could not delete the files uploaded for it either: they are still on GitHub, in a secret gist without the page. Remove it under Settings → Advanced → Shared conversations.`,
+  sharePageLeftover: (detail) =>
+    `Could not finish the shared project page (${detail}), and could not delete the unfinished secret gist on GitHub either. Remove it under Settings → Advanced → Shared conversations.`,
   shareFilesUnknown: (detail, token) =>
     `Could not make the shared page (${detail}), nor tell whether the files went up. If GitHub has a gist whose description holds "${token}", find it with gh gist list and delete it.`,
   reportShotsNone: 'No screenshots to upload.',
   updateNone: 'There is no newer version to update to.',
   updateUnderWay: 'An update is already under way.',
+  rollbackNone: 'There is no previous version kept to roll back to.',
+  rollbackUnderWay: 'An update or rollback is already under way.',
   wslSetupUnavailable: 'WSL2 setup is only available from the Windows desktop app.',
   wslSetupAlreadyWsl: 'Harness Relay is already running in WSL2.',
   wslSetupBusy: 'WSL2 setup is already under way.',
@@ -3504,10 +3639,29 @@ const en: ServerMessages = {
     `The model failed (${kind}); trying again on the same model in ${seconds} s (retry ${n} of ${of}).`,
   turnSwitching: (kind, from, to) => `This turn failed on ${from}: ${kind}. It goes on with ${to}.`,
   turnPassedOver: (kind, from, to) => `This turn uses ${to}: ${from} failed a moment ago (${kind}).`,
+  policyHandoff: {
+    notFound: 'That reply has no member-switch suggestion.',
+    alreadyAnswered: 'That member-switch suggestion has already been handled.',
+    invalidOption: 'That candidate is not on this suggestion card.',
+    memberGone: (name) => `@${name} is no longer on this conversation's team.`,
+    providerUnavailable: (name) => `${name} is not ready right now or cannot run at this conversation's permission level.`,
+    teamFull: (max) => `This team already has the maximum of ${max} members; remove a member or pick one already on the team.`,
+  },
   assignment: (model, account) => (account ? `${model} (${account})` : model),
   defaultModelLabel: 'the default model',
   defaultAccountLabel: 'default account',
   resumedAfterRestart: (names) => `Harness Relay stopped while the team was replying; carrying on now with ${names.join(', ')}.`,
+  resumedPhaseAfterRestart: (kind) =>
+    ({
+      message: 'Harness Relay stopped while the lead member was designing the team; automatically continuing after restart.',
+      automation:
+        "Harness Relay stopped while the lead member was designing this automation's team; automatically continuing after restart.",
+      skills:
+        "Harness Relay stopped while the lead member was designing the team for the automation's skills; automatically continuing after restart.",
+      team_check: 'Harness Relay stopped while the lead member was checking the confirmed team; automatically continuing after restart.',
+      checks: 'Harness Relay stopped during the team checks; automatically continuing after restart.',
+      lead_review: "Harness Relay stopped during the lead member's review; automatically continuing after restart.",
+    })[kind],
   cutOffAtRestart: (kind) =>
     ({
       message:
@@ -3523,6 +3677,19 @@ const en: ServerMessages = {
       lead_review:
         "Harness Relay stopped during the lead member's review, which does not carry on by itself after a restart: press Review again on its card.",
     })[kind],
+  phaseNotResumedAfterRestart: (kind, limit) => {
+    const why = limit
+      ? `It already carried on by itself ${limit === 1 ? 'once' : `${limit} times in a row`}, so this time it waits: `
+      : 'Automatic continuation after restart is turned off: ';
+    return {
+      message: `Harness Relay stopped while the lead member was designing the team for the message. ${why}send the message again to go on.`,
+      automation: `Harness Relay stopped while the lead member was designing this automation's team. ${why}press Have the lead member design the team in the automation's settings to go on.`,
+      skills: `Harness Relay stopped while the lead member was designing the team for the automation's skills. ${why}press Design the team again in the automation's settings to go on.`,
+      team_check: `Harness Relay stopped while the lead member was checking the team you confirmed. ${why}press Confirm team on the design card again to go on.`,
+      checks: `Harness Relay stopped during the team checks. ${why}press Check again on their card.`,
+      lead_review: `Harness Relay stopped during the lead member's review. ${why}press Review again on its card.`,
+    }[kind];
+  },
   notResumedAfterRestart: (limit) =>
     limit
       ? `Harness Relay stopped while the team was replying. It already carried on by itself ${limit === 1 ? 'once' : `${limit} times in a row`}, so this time it waits: press Let the team continue to go on.`
@@ -3812,10 +3979,16 @@ const en: ServerMessages = {
   teamsPostingChanged: 'The Teams sender or destination differs from the preview. Prepare a new message.',
   teamsPostFailed: 'Could not confirm delivery to Teams. Check the destination before trying again.',
   teamsReadFailed: 'Could not read Teams. Check your connection and account access, then try again.',
+  oauthNoOutlookAccess:
+    'Microsoft did not grant Outlook access or sign-in did not finish. Sign in with a work or school Microsoft 365 account and try again.',
+  outlookSendingConnect: 'Enable sending in Settings → Tools → Mail → Outlook first.',
+  outlookSendingChanged: 'The Outlook sending account differs from the connected account. Sign in with the same account.',
   appsGithubChanged: 'The GitHub account changed. Check the current account before signing out.',
   appsGithubToken: (name) => `Remove ${name} from the environment that starts Relay, then restart Relay.`,
   appsGithubSignOutFailed: 'GitHub CLI could not sign out this account. Check the current account and try again.',
   appsGithubFailed: 'Could not read GitHub. Check the connection and account access, then try again.',
+  appsGwsFailed:
+    'Could not read through the local Google Workspace CLI (gwscli). Check that you signed in with gwscli auth login and try again.',
   appsTooLarge: 'This response is too large. Request less content.',
   appsConnectFirst: 'Connect an account in Settings → Tools first.',
   obsidianChoose: 'Use obsidian_list_vaults to find a connected vault, then pass its ID as vault.',
@@ -3963,6 +4136,8 @@ const en: ServerMessages = {
       off: 'This automation is turned off',
     })[why],
   browserNotFound: (path) => `There is no file at "${path}": give the browser's executable, as a full path`,
+  localCdpUrlInvalid:
+    'The local debug address must be on this computer (http://127.0.0.1:<port>, http://localhost:<port>, or http://[::1]:<port>) and cannot use a Harness Relay port',
   hookGoalReached: 'The goal this automation tracks is reached; turn it on again before calling it',
   hookBodyTooLarge: (kb) => `A webhook's body can be at most ${kb} KB`,
   outboxInterrupted: 'Harness Relay stopped while sending it, so whether it went out is not known; it was not sent again.',
@@ -3973,6 +4148,47 @@ const en: ServerMessages = {
   outboxFailedNote: (title, why) => `"${title}" was not sent: ${why}`,
   outboxDiscardedNote: (title) => `Discarded "${title}"; nothing was sent.`,
   outboxTakenBack: 'The reply that asked for it was taken back, so it was not sent.',
+  capability: {
+    toolField: 'Tool',
+    reasonField: 'Reason',
+    statusField: 'Status',
+    statusCanEnable: 'Ready to enable in one click (takes effect next turn)',
+    statusNeedsSetup: 'Needs connection or setup in Settings first',
+    titleEnable: (name) => `Enable "${name}"`,
+    titleSetup: (name) => `Connect "${name}" in Settings`,
+    localBrowserName: 'Local Browser (Personal Chromium)',
+    localBrowserWarning:
+      'Enabling this lets members access your running personal browser via chrome-devtools-mcp, including your logged-in sessions and cookies. Use only for trusted tasks and sites.',
+    localBrowserAutoHint:
+      'For Chrome 144+, enable remote debugging at chrome://inspect/#remote-debugging. For Edge, Brave, Arc, Vivaldi, or Chromium, switch to Local debug URL (CDP) under Settings → Tools → Browser.',
+    localBrowserCdpHint: (url) =>
+      `Configured for Local debug URL mode (${url}). Make sure your browser was launched with --remote-debugging-port.`,
+    appNames: {
+      browser: 'Built-in Browser',
+      computer: 'Computer (Cua Virtual Desktop)',
+      mail: 'Mail',
+      calendar: 'Calendar',
+      drive: 'Google Drive & Docs',
+      obsidian: 'Obsidian Vault',
+      github: 'GitHub',
+      teams: 'Microsoft Teams',
+      slack: 'Slack',
+      notion: 'Notion',
+      heptabase: 'Heptabase',
+    },
+    enabledLocalBrowser: (mode) =>
+      mode === 'cdp'
+        ? 'Enabled Local Browser (CDP mode). It will be available on the next turn.'
+        : 'Enabled Local Browser (Chrome auto-connect). It will be available on the next turn.',
+    enabledForMember: (name, agent) => `Enabled "${name}" for @${agent} in this conversation. It will be available on the next turn.`,
+    alreadyEnabled: (name) => `"${name}" is already enabled.`,
+    enabledNote: (name) => `Enabled "${name}". It will be available on the next turn.`,
+    dismissedNote: (name) => `Dismissed the suggestion to enable "${name}".`,
+    failedNote: (name, why) => `Could not enable "${name}": ${why}`,
+    interrupted: 'Harness Relay stopped while enabling this tool. Check Settings → Tools to verify its current state.',
+    needsSetupFirst: (name) => `"${name}" still needs account or environment setup. Open Settings from the card to connect it first.`,
+    unavailableNow: (name, detail) => `"${name}" cannot be enabled in the current environment${detail ? ` (${detail})` : ''}.`,
+  },
   conn: {
     timedOut: (host, port, seconds) => `${host}:${port} did not answer in ${seconds} seconds`,
     connectFailed: (host, port, why) => `Could not connect to ${host}:${port}: ${why}`,
@@ -3999,6 +4215,10 @@ const en: ServerMessages = {
     accountGone: 'The account the card showed is gone: nothing was sent',
     noMail: (name) => (name ? `No mail account "${name}"` : 'No mail account is set up'),
     noCalendar: (name) => (name ? `No calendar "${name}"` : 'No calendar is set up'),
+    icsReadOnly: 'This calendar is a read-only iCal (.ics) subscription link and cannot add or edit events.',
+    icsInvalid: 'This URL did not return valid iCalendar (.ics) data.',
+    icsRedirectRefused: 'For security, subscribed calendar links do not follow redirects; use the final HTTPS URL instead.',
+    icsMissingUrl: 'The saved URL for this subscribed calendar is missing; remove and add it again.',
   },
   gw: {
     open: (url) => `Open ${url}`,
@@ -4008,6 +4228,11 @@ const en: ServerMessages = {
     mailSent: (id, host, answer) => `${id} accepted by ${host}${answer ? ` (${answer})` : ''}`,
     inviteSent: (calendar) => `Added to ${calendar}; the calendar sends the invitations`,
     click: (what) => `Click ${what} on the open page`,
+    select: (field, option) => `Choose "${option}" in ${field}`,
+    pressKey: (key) => `Press ${key} on the open page`,
+    scroll: (dir) =>
+      dir === 'top' ? 'Scroll to the top of the page' : dir === 'bottom' ? 'Scroll to the bottom of the page' : `Scroll the page ${dir}`,
+    back: 'Go back to the previous page',
     handOver: (reason) => `Hand the browser to you: ${reason}`,
     refLink: (label, href) => `link "${label}" (${href})`,
     refButton: (label) => `button "${label}"`,
@@ -4095,6 +4320,24 @@ const en: ServerMessages = {
   projectAskNotFound: 'This lead member Q&A thread was not found in the project.',
   projectAskBusy: 'The lead member is already answering in this thread. Wait for it to finish or stop it first.',
   projectAskEmpty: 'Enter a question or attach a file first.',
+  projectLinkNotFound: 'This project link was not found.',
+  projectLinkSelf: 'A project cannot link to itself.',
+  projectLinkExists: 'These two projects are already linked.',
+  projectLinkCycle: 'This dependency link would create a cycle between projects.',
+  projectLinkLimit: (n: number) => `Each project can link to at most ${n} other projects.`,
+  projectRelayNotFound: 'This cross-project relay message was not found.',
+  projectRelayUnlinked: 'These two projects are not linked and cannot communicate.',
+  projectRelayNotAllowed: 'This project link does not allow that relay intent in this direction.',
+  projectRelayBusy: 'The target project lead is currently processing this relay.',
+  projectRelayInterrupted: 'The server stopped while the target lead was handling this cross-project relay. Click Retry to try again.',
+  projectRelayTargetPending: 'The target project already has pending adjustments waiting for review. Review them first, then click Retry.',
+  projectRelayCancelled: 'The target project adjustment review was cancelled or superseded. Click Retry to try again.',
+  projectRelayTaskSkipped: (project: string, reason: string) => `[Cross-project relay skipped · ${project}] ${reason}`,
+  projectRelayLedgerSharedNotice: (project: string, text: string) =>
+    `Linked project “${project}” updated a shared working-state entry: ${text}`,
+  projectRelayMilestoneNotice: (project: string, done: number, total: number) =>
+    `Upstream project “${project}” finished all current execution tasks (${done}/${total}).`,
+  projectRelayAnswerNote: (targetProject: string, answer: string) => `[Cross-project lead reply · ${targetProject}]\n${answer}`,
   workspaceAskInterrupted: 'The server stopped while the lead member was answering your question. Click Retry to try again.',
   workspaceAskBusy: 'The lead member is already answering a question. Wait for it to finish or stop it first.',
   workspaceAskEmpty: 'Enter a question or attach a file first.',
@@ -4140,12 +4383,16 @@ const en: ServerMessages = {
       .join('; ')}.`,
   guardLeft: (m: number) =>
     `The team checks protect ${m.toLocaleString('en')} more ${m === 1 ? 'file' : 'files'} than this turn's sandbox can be told of by name: a CLI that takes the protected paths as patterns still refuses writing them, and any change to the others is still found by the checks once the team has answered.`,
-  projectRootSet: 'This project has a folder already',
+  projectRootSet: 'This project has a primary folder already',
+  projectFoldersNested: (a: string, b: string) => `Project folders cannot overlap or contain each other (${a} and ${b})`,
+  projectFoldersBusy: 'Wait for active tasks, shares, or updates in this project to finish before changing its folders',
+  projectExtraRootsRequireRoot: 'Set the project’s primary folder before adding extra folders',
+  projectExtraRootUnshared: (details: string) => `Removing extra folders will discard unshared changes in: ${details}`,
   projectShared: (n: number) => (n === 1 ? 'Shared with the project: 1 file' : `Shared with the project: ${n} files`),
   projectSharedMore: (n: number) => (n === 1 ? ', and 1 more' : `, and ${n} more`),
   projectSecretName: (path: string) => `${path}: its name says it holds secrets`,
   projectSecretLine: (path: string) => `${path}: an added line holds what looks like a secret`,
-  projectCwdFixed: 'This chat works in the project’s folder: its working directory can’t change, and no other can be added',
+  projectCwdFixed: 'This chat uses the project’s folders: manage extra folders in Project settings',
   projectApplyShares: 'Share this chat’s work with the project to put it in the project’s folder',
   projectFilesReadOnly: 'Read only here. To change files, open the Files panel from one of the project’s chats.',
   projectSharing: 'Changes are being shared with the project. Try again when sharing finishes.',

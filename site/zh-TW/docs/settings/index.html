@@ -301,7 +301,7 @@
             <li><b>自訂代理設定</b>：挑選首席成員在自己背景執行時，CLI 要不要載入 MCP 伺服器、skill、hook、內建工具、指示與記憶、plugin 或 subagent。</li>
             <li><b>依任務種類分派模型（選用）</b>：替十種背景首席工作個別指定不同的已就緒成員或模型（<a href="../agents/#lead-model-routing">查看十種任務詳細說明</a>）；留空即沿用預設首席成員。</li>
             <li><b>自動為新對話命名</b>：依第一則訊息自動產生標題，並歸類進你現有的群組。</li>
-            <li><b>長期記憶</b>：主介面保持精簡，直接呈現讀寫開關、資料夾審核開關、定期整理與記憶清單；展開下方的<b>進階檢索、保留與整理選項</b>，即可調整擱置記憶保留天數（預設 30 天，<code>RELAY_MEMORY_ARCHIVE_RETENTION_DAYS</code>）、舊版純關鍵字排序（<code>RELAY_MEMORY_LEGACY_RANKING</code>）、本機向量融合召回（<code>RELAY_MEMORY_EMBEDDING_*</code>），以及零資料庫寫入的預覽整理與稽核紀錄。</li>
+            <li><b>長期記憶</b>：上方分為<b>記憶設定</b>（讀寫開關、資料夾審核開關、定期整理與收合的<b>進階檢索、保留與整理選項</b>，可調整擱置記憶保留天數（預設 30 天，<code>RELAY_MEMORY_ARCHIVE_RETENTION_DAYS</code>）、舊版純關鍵字排序（<code>RELAY_MEMORY_LEGACY_RANKING</code>）、本機向量融合召回（<code>RELAY_MEMORY_EMBEDDING_*</code>）、零資料庫寫入的預覽整理與稽核紀錄）與獨立的<b>新增記憶</b>卡片（其適用範圍與類型只套用於新記憶）；分隔線下方則是獨立的<b>搜尋與管理記憶</b>區，提供狀態分頁、支援內容／適用範圍／類型／編號的關鍵字搜尋，以及專屬的<b>篩選適用範圍</b>與<b>篩選類型</b>下拉選單。</li>
             <li><b>主動提議探索</b>：定期從近期對話（以及預設勾選、可隨時取消的外部 CLI 對話）整理最多三個值得延伸的主題。</li>
             <li><b>重點閱讀</b>：把長回覆折疊成重點結論，並摘要每一輪對話。</li>
           </ul>
@@ -344,7 +344,7 @@
 
           <h3 id="members-cards">個別成員卡片、模型連線與自訂成員</h3>
           <ul>
-            <li><b>個別成員卡片</b>（Claude Code、Codex、Grok、Antigravity、Copilot、Muse Code 與五位開源成員 OpenCode、Goose、Cline、OpenHands、Pi）：登入與多帳號切換、設定 API key、檢視方案用量、暫停或恢復成員、設定預設模型與推理強度、傳遞指定環境變數，以及單輪費用或步數上限。</li>
+            <li><b>個別成員卡片</b>（Anthropic Claude Code、OpenAI Codex、xAI Grok、Google Antigravity、GitHub Copilot、Meta Muse Code 與五位開源成員 OpenCode、Goose、Cline、OpenHands、Pi）：登入與多帳號切換、設定 API key、檢視方案用量、暫停或恢復成員、在開源成員卡片執行隔離唯讀的模型連線乾跑測試、設定預設模型與推理強度、傳遞指定環境變數，以及單輪費用或步數上限。</li>
             <li><b>模型連線</b>：替五位開源成員設定 OpenAI／Anthropic／xAI API key、一鍵安裝或連線本機 Ollama 模型，或連接自訂 OpenAI 相容端點（vLLM、LM Studio、llama.cpp）。</li>
             <li><b>成員角色與服裝</b>：切換可愛成員頭像與依職務自動更換的服裝（<a href="../avatars/">角色與服裝</a>）。</li>
             <li><b>自訂 ACP 成員</b>：註冊你自己的 ACP 相容代理程式。</li>
@@ -421,6 +421,7 @@
             <li><b>工具庫</b>：由你維護的共用記憶檔、自訂 MCP 伺服器（stdio 與 HTTP）、自訂 skill、hook 與背景工作設定。</li>
             <li><b>實驗室</b>：預設關閉的實驗功能，包含沙盒化的 <code>run_code</code> 執行與 RLM 模式。</li>
             <li><b>發布到雲端</b>：儲存 Render、Neon 與 Cloudflare 憑證，一鍵發布團隊建置的應用程式。</li>
+            <li><b>已分享的對話</b>：檢視、複製或移除從對話與<a href="../projects/#share">專案</a>建立的 secret GitHub Gist 連結。</li>
             <li><b>CLI 與資料夾</b>：查看或搬移 CLI 安裝資料夾與系統資料夾，並檢查桌面版更新。</li>
           </ul>
 

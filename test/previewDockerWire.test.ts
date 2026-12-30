@@ -166,3 +166,43 @@ it('forwards HTTP with Host: localhost:<port> and normalizes same-origin redirec
   expect(externalRedirect.status).toBe(302);
   expect(externalRedirect.headers.get('location')).toBe('https://outside.example/phish');
 });
+
+it('forwards Range request headers and Content-Range / Accept-Ranges / Last-Modified response headers for media seeking', async () => {
+  const payload = Buffer.from('0123456789abcdef');
+  const server = createHttpServer((req, res) => {
+    const range = req.headers.range;
+    if (range === 'bytes=4-9') {
+      res.writeHead(206, {
+        'Content-Type': 'video/mp4',
+        'Accept-Ranges': 'bytes',
+        'Content-Range': 'bytes 4-9/16',
+        'Last-Modified': 'Mon, 28 Dec 2026 00:00:00 GMT',
+      });
+      res.end(payload.subarray(4, 10));
+      return;
+    }
+    res.writeHead(200, { 'Content-Type': 'video/mp4', 'Accept-Ranges': 'bytes' });
+    res.end(payload);
+  });
+  servers.push(server);
+  const port = await new Promise<number>((resolve) =>
+    server.listen(0, '127.0.0.1', () => resolve((server.address() as { port: number }).port)),
+  );
+
+  const stdin = await encodePreviewRequest(new Request('http://preview.invalid/media/clip.mp4', { headers: { Range: 'bytes=4-9' } }));
+  const child = spawn(process.execPath, ['--input-type=module', '-e', FORWARD_HTTP, String(port)], {
+    stdio: ['pipe', 'pipe', 'pipe'],
+  });
+  const chunks: Buffer[] = [];
+  child.stdout.on('data', (c: Buffer) => chunks.push(c));
+  child.stdin.end(stdin);
+  const code = await new Promise<number | null>((resolve) => child.on('exit', resolve));
+  expect(code).toBe(0);
+
+  const res = decodePreviewResponse(Buffer.concat(chunks), 'GET');
+  expect(res.status).toBe(206);
+  expect(res.headers.get('content-range')).toBe('bytes 4-9/16');
+  expect(res.headers.get('accept-ranges')).toBe('bytes');
+  expect(res.headers.get('last-modified')).toBe('Mon, 28 Dec 2026 00:00:00 GMT');
+  expect(await res.text()).toBe('456789');
+});

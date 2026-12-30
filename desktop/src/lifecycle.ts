@@ -26,6 +26,46 @@ export function startedAtLogin(argv: readonly string[], platform: NodeJS.Platfor
   return argv.includes(HIDDEN_ARG) || (platform === 'darwin' && wasOpenedAtLogin);
 }
 
+export interface DefaultOpenAtLoginDecision {
+  /** Whether startup should call the OS login-item / XDG autostart API to enable "Open at login". */
+  enableInOs: boolean;
+  /** Whether `openAtLoginInitialized: true` should be persisted in `desktop.json`. */
+  persistInitialized: boolean;
+}
+
+/**
+ * Decides the desktop app's one-time startup default for "Open at login"
+ * (mirrored formally in `bend/install_lifecycle.bend` as `desktop_default_open_at_login`):
+ * - Once `initialized` is `true` in `desktop.json`, never re-enable "Open at login" (respects opt-out
+ *   in the tray menu or OS settings).
+ * - If the OS already has "Open at login" enabled (`currentlyOn`), do not rewrite the OS entry;
+ *   record `openAtLoginInitialized: true` so a later turn-off sticks.
+ * - If this is an upgraded existing install (`hasExistingInstall`), keep the user's current OS state
+ *   without forcing autostart on, and record `openAtLoginInitialized: true`.
+ * - On a fresh desktop install (`!initialized && !currentlyOn && !hasExistingInstall`), enable
+ *   "Open at login" in the OS and record `openAtLoginInitialized: true`.
+ */
+export function resolveDefaultOpenAtLogin(o: {
+  initialized: boolean;
+  currentlyOn: boolean;
+  hasExistingInstall: boolean;
+}): DefaultOpenAtLoginDecision {
+  if (o.initialized) return { enableInOs: false, persistInitialized: false };
+  if (o.currentlyOn || o.hasExistingInstall) return { enableInOs: false, persistInitialized: true };
+  return { enableInOs: true, persistInitialized: true };
+}
+
+/**
+ * Resolves the post-OS-call outcome of `resolveDefaultOpenAtLogin()`
+ * (mirrored formally in `bend/install_lifecycle.bend` as `desktop_default_open_at_login_outcome`):
+ * if enabling "Open at login" in the OS failed (`enableOk === false`), do not persist
+ * `openAtLoginInitialized: true` so a later startup can retry or honor an explicit menu toggle.
+ */
+export function finalizeDefaultOpenAtLogin(decision: DefaultOpenAtLoginDecision, enableOk: boolean): DefaultOpenAtLoginDecision {
+  if (decision.enableInOs && !enableOk) return { enableInOs: false, persistInitialized: false };
+  return decision;
+}
+
 /** The program and arguments that start the app (unpackaged, Electron needs the app's folder). */
 export function launchCommand(o: { execPath: string; appImage?: string; packaged: boolean; appPath: string }): string[] {
   // An AppImage runs from a temporary mount: its own file is in $APPIMAGE.

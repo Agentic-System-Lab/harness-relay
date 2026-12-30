@@ -1355,7 +1355,7 @@ describe.skipIf(process.platform === 'win32')('an Antigravity turn (with a stand
     await withLang('en', () => antigravityRunner.run(older.o));
     expect(sent(older, 'session/resume')!.params.mcpServers).toEqual([{ name: 'docs', command: 'node', args: ['s.js'], env: [] }]);
     expect(older.events.filter((e) => e.type === 'notice').map((e) => (e as { text: string }).text)).toEqual([
-      withLang('en', () => t().mcpHttpUnsupported('Antigravity', 'notion')),
+      withLang('en', () => t().mcpHttpUnsupported('Google Antigravity', 'notion')),
     ]);
   });
 

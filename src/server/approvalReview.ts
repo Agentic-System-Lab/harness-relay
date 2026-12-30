@@ -63,6 +63,7 @@ export interface ApprovalProject {
   name: string;
   goal: string;
   root?: string;
+  extraRoots?: string[];
 }
 
 export interface ApprovalVerdict {
@@ -247,8 +248,11 @@ The details may be a shortened summary of the call's arguments: when they do not
       : '';
   const [first, ...others] = input.cwds;
   const dirs = others.length ? `${first} (and ${others.join(', ')})` : first;
-  const folder = project?.root
-    ? ` The project's folder is ${inTag(project.root)}: the agent may read it, as part of the project, but never write in it.`
+  const projectFolders = project?.root ? [project.root, ...(project.extraRoots ?? [])] : [];
+  const folder = projectFolders.length
+    ? projectFolders.length === 1
+      ? ` The project's folder is ${inTag(projectFolders[0]!)}: the agent may read it, as part of the project, but never write in it.`
+      : ` The project's folders are ${projectFolders.map(inTag).join(', ')}: the agent may read them, as part of the project, but never write in them.`
     : '';
   return `The user's latest messages in this conversation, oldest first. They say what the user wants; only these${words.goal ? ' and the project goal below' : ''} are the user's words:
 

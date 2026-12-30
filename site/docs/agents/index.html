@@ -289,6 +289,7 @@
                     <summary>Model connections</summary>
                     <ol>
                       <li><a href="#open-agents" aria-label="Model connections overview">Overview</a></li>
+                      <li><a href="#open-dry-run">Test an open-source member’s model connection (dry run)</a></li>
                       <li><a href="#agents-on-your-server">Other members can use your own models</a></li>
                       <li><a href="#context-windows">Context windows of your own models</a></li>
                     </ol>
@@ -387,27 +388,27 @@
             </thead>
             <tbody>
               <tr>
-                <th scope="row">Claude Code</th>
+                <th scope="row">Anthropic Claude Code</th>
                 <td>With your Claude subscription or Anthropic Console: open the link, allow it, then paste the code the page shows into the box and click <b>Submit</b>.</td>
               </tr>
               <tr>
-                <th scope="row">Codex</th>
+                <th scope="row">OpenAI Codex</th>
                 <td>With ChatGPT, by a device code: open the link, sign in to ChatGPT and enter the one-time code shown (click it to copy). Or sign in in a browser, which opens on this computer.</td>
               </tr>
               <tr>
-                <th scope="row">Grok</th>
+                <th scope="row">xAI Grok</th>
                 <td>With xAI, by a device code or in the browser: open the link and confirm the code.</td>
               </tr>
               <tr>
-                <th scope="row">Antigravity</th>
+                <th scope="row">Google Antigravity</th>
                 <td>With your Google account: open the link on any device and sign in to Google, then paste the code the page shows into the box and click <b>Submit</b>.</td>
               </tr>
               <tr>
-                <th scope="row">Copilot</th>
+                <th scope="row">GitHub Copilot</th>
                 <td>With your GitHub account: open <code>github.com/login/device</code> on any device, enter the code shown (click it to copy) and authorize it.</td>
               </tr>
               <tr>
-                <th scope="row">Muse Code</th>
+                <th scope="row">Meta Muse Code</th>
                 <td>With your Meta account: open the link on any device, sign in to your Meta account and check that the page shows the same code.</td>
               </tr>
             </tbody>
@@ -599,9 +600,12 @@
             <figcaption>The card under a reply that saved a note.</figcaption>
           </figure>
           <p>
-            Opened, its row lets you search, add, edit, pin, set aside and delete notes, and choose whether folder notes
-            wait for you to keep them (notes members save or correct for every conversation always wait for you to keep
-            them first). Notes are isolated per repository (shared across git worktrees of the same repo) and ranked within
+            Opened, its row separates <b>Memory settings</b> and the self-contained <b>Add a note</b> card (whose scope and
+            kind apply only to the new note) from the <b>Search &amp; browse notes</b> section below: you can filter notes by
+            <b>Filter by scope</b> and <b>Filter by kind</b>, search by keyword across note text, scope, kind, and ID, and
+            edit, pin, set aside, restore, or delete notes, as well as choose whether folder notes wait for you to keep them
+            (notes members save or correct for every conversation always wait for you to keep them first). Notes are isolated
+            per repository (shared across git worktrees of the same repo) and ranked within
             a token budget. When a member or the lead proposes archiving or replacing a note, you can accept or reject the
             proposal directly; archived notes stay recoverable for your configured retention window (default 30 days) before
             being purged. You can also preview what a cleanup would change with <b>Preview tidy</b> (dry run, zero model
@@ -658,17 +662,17 @@
           <section id="api-keys" aria-labelledby="api-keys-title">
             <h2 id="api-keys-title">Or use an API key</h2>
             <p>
-              Instead of signing in, each of the six takes a key under <b>API key</b> in its account's box. Claude Code's, Codex's,
-              Grok's, Antigravity's and Muse Code's are billed by use, by the member's maker, rather than counted against a
+              Instead of signing in, each of the six takes a key under <b>API key</b> in its account's box. Anthropic Claude Code's, OpenAI Codex's,
+              xAI Grok's, Google Antigravity's and Meta Muse Code's are billed by use, by the member's maker, rather than counted against a
               subscription:
             </p>
             <ul>
-              <li><b>Claude Code</b>: an Anthropic API key. It takes precedence over your Claude subscription.</li>
-              <li><b>Codex</b>: an OpenAI API key. Codex keeps it, and it replaces your ChatGPT sign-in.</li>
-              <li><b>Grok</b>: an xAI API key.</li>
-              <li><b>Antigravity</b>: a Gemini API key. Antigravity then runs on the Gemini API instead of your Google sign-in.</li>
-              <li><b>Copilot</b>: a fine-grained GitHub token with the “Copilot Requests” permission (classic tokens don't work). It uses that GitHub account's plan.</li>
-              <li><b>Muse Code</b>: a Meta API key.</li>
+              <li><b>Anthropic Claude Code</b>: an Anthropic API key. It takes precedence over your Claude subscription.</li>
+              <li><b>OpenAI Codex</b>: an OpenAI API key. OpenAI Codex keeps it, and it replaces your ChatGPT sign-in.</li>
+              <li><b>xAI Grok</b>: an xAI API key.</li>
+              <li><b>Google Antigravity</b>: a Gemini API key. Google Antigravity then runs on the Gemini API instead of your Google sign-in.</li>
+              <li><b>GitHub Copilot</b>: a fine-grained GitHub token with the “Copilot Requests” permission (classic tokens don't work). It uses that GitHub account's plan.</li>
+              <li><b>Meta Muse Code</b>: a Meta API key.</li>
             </ul>
             <p>
               Harness Relay keeps the other keys in your system's credential store (the macOS Keychain, Windows Credential Manager, or your
@@ -676,11 +680,11 @@
               no credential store, so they are in its database, encrypted.
             </p>
             <p>
-              A key you export in the shell that starts Harness Relay goes only to its own member: Claude Code does not get your
+              A key you export in the shell that starts Harness Relay goes only to its own member: Anthropic Claude Code does not get your
               <code>OPENAI_API_KEY</code>, and no member gets <code>HF_TOKEN</code>. When a member needs one, say because the project's
               tests call OpenAI, pass it on under <b>Environment variables</b> in that member's card in <b>Settings → Members</b>, which
-              lists the keys it is not given (shared across all accounts of that member CLI). Members whose CLI supports a turn or session cap (such as Claude Code's <b>Cost limit per
-              turn (US$)</b>) can also set a per-account default limit directly in their card; it applies whenever a team member leaves its own limit blank, is overridden by an explicit limit in <b>Team settings</b>, and for Claude Code is further tightened by any active conversation, project or automation USD <b>Soft budget limit</b>.
+              lists the keys it is not given (shared across all accounts of that member CLI). Members whose CLI supports a turn or session cap (such as Anthropic Claude Code's <b>Cost limit per
+              turn (US$)</b>) can also set a per-account default limit directly in their card; it applies whenever a team member leaves its own limit blank, is overridden by an explicit limit in <b>Team settings</b>, and for Anthropic Claude Code is further tightened by any active conversation, project or automation USD <b>Soft budget limit</b>.
             </p>
             <p>
               <b>Telemetry is disabled by default</b> for every official coding agent, custom ACP harness, and third-party tool or browser Harness Relay starts (using each CLI's supported opt-out flags, per-run settings, and standard variables such as <code>DO_NOT_TRACK=1</code> and <code>OTEL_SDK_DISABLED=true</code>). Start Harness Relay with <code>RELAY_TELEMETRY=on</code> to leave telemetry to each tool's own defaults.
@@ -700,10 +704,10 @@
                 apps.
               </li>
               <li>
-                <b>Ollama (local)</b> lets you install a checksum-verified copy of Ollama into Harness Relay’s own folder in one click (<b>Install Ollama</b>) and remove it anytime (<b>Remove Ollama</b>; a system-installed Ollama is never deleted), or reuse an existing local Ollama server. Expand it to see your computer’s available memory for models and quick-connect multiple local models for OpenCode, Goose, Cline, OpenHands, Pi, Claude Code, Codex, Grok and GitHub Copilot. Before adding a model as <code>ollama/…</code>, Relay checks available memory and warms up the model to confirm it is ready. Only one model preparation runs at a time, and connected models can be disconnected individually.
+                <b>Ollama (local)</b> lets you install a checksum-verified copy of Ollama into Harness Relay’s own folder in one click (<b>Install Ollama</b>) and remove it anytime (<b>Remove Ollama</b>; a system-installed Ollama is never deleted), or reuse an existing local Ollama server. Expand it to see your computer’s available memory for models and quick-connect multiple local models for OpenCode, Goose, Cline, OpenHands, Pi, Anthropic Claude Code, OpenAI Codex, xAI Grok and GitHub Copilot. Before adding a model as <code>ollama/…</code>, Relay checks available memory and warms up the model to confirm it is ready. Only one model preparation runs at a time, and connected models can be disconnected individually.
               </li>
               <li>
-                <b>Custom endpoints</b> lists its supported members even when collapsed. The five open-source members, plus Claude Code, Codex, Grok and GitHub Copilot, can use your own server. Expand this section to connect vLLM, Ollama, LM Studio or another OpenAI-compatible server such as llama.cpp.
+                <b>Custom endpoints</b> lists its supported members even when collapsed. The five open-source members, plus Anthropic Claude Code, OpenAI Codex, xAI Grok and GitHub Copilot, can use your own server. Expand this section to connect vLLM, Ollama, LM Studio or another OpenAI-compatible server such as llama.cpp.
                 Choose <b>Add endpoint</b>, give it a name and short ID (such as <code>homelab</code>), and enter its base URL
                 (for local Ollama, <code>http://localhost:11434/v1</code>) and optional key. Click <b>Load models</b>,
                 select the IDs you want in the members’ menus, or use <b>Enter model IDs manually</b> to add an ID. Previously saved IDs stay selected.
@@ -740,19 +744,26 @@
               <code>homelab/muse-glimmer-30b-nvfp4</code>. Its card in Settings says <b>Ready</b> once the member is installed and at least one
               backend is set up.
             </p>
+            <h3 id="open-dry-run">Test an open-source member’s model connection (dry run)</h3>
+            <p>
+              Being marked <b>Ready</b> only checks that the CLI is installed and a backend is saved. To verify that your API key or custom endpoint actually answers through that specific CLI before starting a chat, open the member’s card under <b>Settings → Members</b>, choose a model from <b>Test model connection (dry run)</b> (or select <b>Custom model ID…</b> to type any <code>backend/model</code>), and click <b>Test connection</b>.
+            </p>
+            <p>
+              Harness Relay runs a minimal read-only ping inside its OS sandbox and an isolated empty temp directory — without touching your working folders, chats, or saved sessions, and with no MCP servers, native extensions, or tool approvals. A successful dry run shows latency, a short reply preview, and token usage (when reported); failures mask all saved keys and show an actionable reason. You can cancel anytime, and paused open-source members remain testable before resuming.
+            </p>
             <h3 id="agents-on-your-server">Other members can use your own models</h3>
             <p>
-              Claude Code, Codex, Grok and Copilot can run on your custom endpoints too: their model menus list your endpoints'
+              Anthropic Claude Code, OpenAI Codex, xAI Grok and GitHub Copilot can run on your custom endpoints too: their model menus list your endpoints'
               models after their own. Give a member one of them, and that member works on your server instead of its maker's
               service. Your server must speak the API that member uses; vLLM, Ollama, LM Studio and llama.cpp serve them all.
-              Claude Code, Codex and Copilot then need no sign-in; Grok still needs its own. Antigravity and Muse Code
+              Anthropic Claude Code, OpenAI Codex and GitHub Copilot then need no sign-in; xAI Grok still needs its own. Google Antigravity and Meta Muse Code
               run on their own services only.
             </p>
             <h3 id="context-windows">Context windows of your own models</h3>
             <p>
               Under <b>Context windows and output limits</b>, each model you chose on an endpoint has the most tokens it can hold
               at once and the most one answer may have. <b>Save</b> reads the context window from the server where it reports
-              one (vLLM and llama.cpp do); a number you type wins. OpenCode, Goose, Pi, OpenHands, Claude Code, Codex, Grok and
+              one (vLLM and llama.cpp do); a number you type wins. OpenCode, Goose, Pi, OpenHands, Anthropic Claude Code, OpenAI Codex, xAI Grok and
               GitHub Copilot then keep within that window and compact before it fills; Cline cannot compact over ACP and does
               not use this setting, and the model menu notes this when you pick an endpoint model for it.
             </p>

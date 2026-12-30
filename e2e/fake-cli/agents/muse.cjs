@@ -841,7 +841,7 @@ module.exports = {
   aliases: [],
   /** The binary its Windows launcher starts, `muse-bin-<version>.exe` (as the name it runs under: lower case, no `.exe`). */
   aliasRe: /^muse-bin-\d+\.\d+\.\d+-r\d+(\.\d+)?$/,
-  label: 'Muse Code',
+  label: 'Meta Muse Code',
   name: 'Muse',
   version: `Muse Code ${VERSION} (${BUILD})`,
   versionRe: /^Muse Code 1\.4\.999 \(1\.4\.999-R1\)$/m,

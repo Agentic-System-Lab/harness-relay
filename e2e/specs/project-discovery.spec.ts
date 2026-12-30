@@ -21,13 +21,14 @@ test('New project with Clarify requirements opens a read-only discovery chat, sy
   await expect(more.locator('> summary')).toContainText(en.taskGroup.start.clarify.label);
   await more.locator('> summary').click();
   await expect(more.getByRole('radio', { name: new RegExp(en.taskGroup.start.clarify.label) })).toBeChecked();
+  await more.getByRole('radio', { name: new RegExp(en.taskGroup.review.manual.label) }).check();
   await form.getByRole('button', { name: en.taskGroup.create }).click();
 
   // Navigates straight into the read-only clarification chat with the lead member.
   await expect(page).toHaveURL(/#\/c\/[^/]+$/, { timeout: TURN_MS });
   await finishedReply(page, 'Lead member');
 
-  // Must NOT hand back for task-review even though projects default to manual task review.
+  // Must NOT hand back for task-review even when the project uses manual task review.
   await expect(page.getByRole('button', { name: en.taskGroup.approve })).toHaveCount(0);
 
   // Single-lead discovery chats have no team to switch to, so the "@Lead answers next · Ask the whole team" route is omitted.
@@ -616,4 +617,136 @@ test('Background brief synthesis supports explicit Stop cancellation and notifie
   // Clicking Fill in myself recovers cleanly into the manual goal & brief editor.
   await failDialog.getByRole('button', { name: en.taskGroup.discovery.editManually }).click();
   await expect(failDialog.getByRole('textbox', { name: en.taskGroup.discovery.goalLabel })).toBeVisible();
+});
+
+test('Re-editing a question and resending automatically clears failed, ready, and running brief synthesis and closes open brief dialogs', async ({
+  page,
+  relay,
+}) => {
+  test.setTimeout(TURN_MS * 4);
+  // Part A: Failed brief synthesis bar clears automatically when the user edits and resends their question.
+  const failGroup = await relay.api<ConversationGroup>('/api/groups', { body: { name: 'Resend Clears Failed Brief' } });
+  await relay.api(`/api/groups/${failGroup.id}/task`, {
+    method: 'PUT',
+    body: { task: true, goal: 'Build scraper e2e:brieffail', start: 'clarify' },
+  });
+  const { conversationId: failConvId } = await relay.api<{ conversationId: string }>(`/api/groups/${failGroup.id}/task/clarify`, {
+    method: 'POST',
+    body: {},
+  });
+
+  await page.goto(`${relay.base}/#/c/${failConvId}`);
+  await finishedReply(page, 'Lead member');
+  await send(page, 'Target dynamic pages with local summarization.');
+  await finishedReply(page, 'Lead member');
+
+  const bar = page.getByRole('region', { name: en.taskGroup.discovery.barLabel });
+  await bar.getByRole('button', { name: en.taskGroup.discovery.finalize }).click();
+  await expect(bar).toContainText(en.taskGroup.discovery.barFailedTitle, { timeout: TURN_MS });
+  await expect(bar.getByRole('button', { name: en.taskGroup.discovery.barReviewError })).toBeVisible();
+
+  // Edit the first user message and resend -> the failed synthesis panel immediately clears back to the neutral bar.
+  const firstUserMsg = page.locator('.msg-user').first();
+  await firstUserMsg.hover();
+  await firstUserMsg.getByRole('button', { name: en.message.edit }).click();
+  const editBox = firstUserMsg.locator('textarea');
+  await editBox.fill('Build a local product catalog scraper for public HTML pages.');
+  await firstUserMsg.getByRole('button', { name: en.common.send }).click();
+
+  await expect(bar).not.toContainText(en.taskGroup.discovery.barFailedTitle, { timeout: TURN_MS });
+  await expect(bar.getByRole('button', { name: en.taskGroup.discovery.barReviewError })).toHaveCount(0);
+  await expect(bar).toContainText(en.taskGroup.discovery.barTitle);
+  await finishedReply(page, 'Lead member');
+  await expect(bar).not.toContainText(en.taskGroup.discovery.barFailedTitle);
+  await expect(bar.getByRole('button', { name: en.taskGroup.discovery.finalize })).toBeDisabled();
+
+  // Persisted synthesis is cleared across reload as well.
+  const afterFailResend = await relay.api<{ synthesis: unknown }>(
+    `/api/groups/${failGroup.id}/task/clarify/synthesize?conversationId=${encodeURIComponent(failConvId)}`,
+  );
+  expect(afterFailResend.synthesis).toBeNull();
+
+  // Responsive check across 320px, 390px, 768px, and 1280px after resend.
+  for (const width of [320, 390, 768, 1280]) {
+    await page.setViewportSize({ width, height: 740 });
+    const overflow = await page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth);
+    expect(overflow).toBe(false);
+  }
+  await page.setViewportSize({ width: 1280, height: 800 });
+
+  // Part B: Ready brief synthesis + open ProjectBriefDialog in another tab auto-closes when the question is edited and resent.
+  const readyGroup = await relay.api<ConversationGroup>('/api/groups', { body: { name: 'Resend Closes Brief Dialog' } });
+  await relay.api(`/api/groups/${readyGroup.id}/task`, {
+    method: 'PUT',
+    body: { task: true, goal: 'Build internal CRM', start: 'clarify' },
+  });
+  const { conversationId: readyConvId } = await relay.api<{ conversationId: string }>(`/api/groups/${readyGroup.id}/task/clarify`, {
+    method: 'POST',
+    body: {},
+  });
+
+  await page.goto(`${relay.base}/#/c/${readyConvId}`);
+  await finishedReply(page, 'Lead member');
+  await send(page, 'Support contacts, deals, and CSV export.');
+  await finishedReply(page, 'Lead member');
+  await bar.getByRole('button', { name: en.taskGroup.discovery.finalize }).click();
+  await expect(bar.getByRole('button', { name: en.taskGroup.discovery.barReviewDraft })).toBeVisible({ timeout: TURN_MS });
+
+  // Open ProjectBriefDialog in a second page (sharing auth cookies) via #/c/<id>/brief.
+  const secondPage = await page.context().newPage();
+  try {
+    await secondPage.goto(`${relay.base}/#/c/${readyConvId}/brief`);
+    const secondDialog = secondPage.getByRole('dialog');
+    await expect(secondDialog).toBeVisible({ timeout: TURN_MS });
+    await expect(secondDialog.getByRole('textbox', { name: en.taskGroup.discovery.goalLabel })).toHaveValue(
+      /Build internal CRM \(clarified scope/,
+    );
+
+    // Edit and resend in the first tab -> the second tab's ProjectBriefDialog automatically closes and cleans its URL.
+    const msgToEdit = page.locator('.msg-user').last();
+    await msgToEdit.hover();
+    await msgToEdit.getByRole('button', { name: en.message.edit }).click();
+    await msgToEdit.locator('textarea').fill('Support contacts, deals, and JSON export only.');
+    await msgToEdit.getByRole('button', { name: en.common.send }).click();
+
+    await expect(secondDialog).toHaveCount(0, { timeout: TURN_MS });
+    await expect(secondPage).toHaveURL(new RegExp(`#/c/${readyConvId}$`));
+    await expect(bar).not.toContainText(en.taskGroup.discovery.barReadyTitle);
+    await expect(bar.getByRole('button', { name: en.taskGroup.discovery.barReviewDraft })).toHaveCount(0);
+    await finishedReply(page, 'Lead member');
+  } finally {
+    await secondPage.close();
+  }
+
+  // Part C: In-flight synthesizing brief is immediately aborted and cleared on edit & resend.
+  const slowGroup = await relay.api<ConversationGroup>('/api/groups', { body: { name: 'Resend Aborts Running Brief' } });
+  await relay.api(`/api/groups/${slowGroup.id}/task`, {
+    method: 'PUT',
+    body: { task: true, goal: 'Build sync service e2e:slowbrief=15', start: 'clarify' },
+  });
+  const { conversationId: slowConvId } = await relay.api<{ conversationId: string }>(`/api/groups/${slowGroup.id}/task/clarify`, {
+    method: 'POST',
+    body: {},
+  });
+
+  await page.goto(`${relay.base}/#/c/${slowConvId}`);
+  await finishedReply(page, 'Lead member');
+  await send(page, 'Bidirectional sync with conflict log.');
+  await finishedReply(page, 'Lead member');
+  await bar.getByRole('button', { name: en.taskGroup.discovery.finalize }).click();
+  await expect(bar).toContainText(en.taskGroup.discovery.barSynthesizingTitle);
+  await expect(bar.getByRole('button', { name: en.taskGroup.discovery.stopSynthesize })).toBeVisible();
+
+  const slowMsg = page.locator('.msg-user').last();
+  await slowMsg.hover();
+  await slowMsg.getByRole('button', { name: en.message.edit }).click();
+  await slowMsg.locator('textarea').fill('One-way backup sync only.');
+  await slowMsg.getByRole('button', { name: en.common.send }).click();
+
+  await expect(bar).not.toContainText(en.taskGroup.discovery.barSynthesizingTitle, { timeout: TURN_MS });
+  await expect(bar.getByRole('button', { name: en.taskGroup.discovery.stopSynthesize })).toHaveCount(0);
+  const afterSlowResend = await relay.api<{ synthesis: unknown }>(
+    `/api/groups/${slowGroup.id}/task/clarify/synthesize?conversationId=${encodeURIComponent(slowConvId)}`,
+  );
+  expect(afterSlowResend.synthesis).toBeNull();
 });

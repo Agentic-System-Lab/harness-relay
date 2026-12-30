@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { cwdSettings, cwdsOf, type WorkingDirectories } from '../src/shared/types';
+import { cwdSettings, cwdsOf, projectRootsOf, type WorkingDirectories } from '../src/shared/types';
 import {
   CWD_MENU_ALL,
   CWD_MENU_CLOSED,
@@ -195,5 +195,17 @@ describe('several working directories, one chip each', () => {
     expect(cwdSettings([])).toEqual({ cwd: '' });
     expect(cwdsOf({ cwd: '/a', extraCwds: ['/b'] })).toEqual(['/a', '/b']);
     expect(cwdsOf({ cwd: '/a' })).toEqual(['/a']);
+    expect(projectRootsOf(undefined)).toEqual([]);
+    expect(projectRootsOf({})).toEqual([]);
+    expect(projectRootsOf({ root: '/a' })).toEqual(['/a']);
+    expect(projectRootsOf({ root: '/a', extraRoots: ['/b', '/c'] })).toEqual(['/a', '/b', '/c']);
+  });
+
+  it('keeps leading locked folders intact when removing chips or pressing Backspace', () => {
+    expect(removeCwd(['/primary', '/extra1', '/extra2'], 0, 1)).toEqual(['/primary', '/extra1', '/extra2']);
+    expect(removeCwd(['/primary', '/extra1', '/extra2'], 1, 1)).toEqual(['/primary', '/extra2']);
+    expect(cwdChipKey(['/primary'], '', 'Backspace', 1)).toBeUndefined();
+    expect(cwdChipKey(['/primary', '/extra1'], '', 'Backspace', 1)).toEqual({ dirs: ['/primary'], text: '' });
+    expect(cwdChipKey(['/primary'], '/extra1', 'Enter', 1)).toEqual({ dirs: ['/primary', '/extra1'], text: '' });
   });
 });

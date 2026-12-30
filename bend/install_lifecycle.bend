@@ -486,3 +486,228 @@ def browser_mode_is_auto_package(m: LinuxBrowserInstallMode) -> Bool:
       True{}
     case _:
       False{}
+
+# --- 7. Desktop default keep-awake & open-at-login (`desktop/src/prefs.ts`, `desktop/src/lifecycle.ts`) ---
+
+type KeepAwakeSaved is Data:
+  KeepAwakeUnset{}
+  KeepAwakeTrue{}
+  KeepAwakeFalse{}
+
+# Mirrors `resolveKeepAwake()` in `desktop/src/prefs.ts`.
+# Unset or invalid `keepAwake` defaults to `True{}`; an explicit `False{}` or `True{}` is preserved.
+def desktop_default_keep_awake(saved: KeepAwakeSaved) -> Bool:
+  match saved:
+    case KeepAwakeFalse{}:
+      False{}
+    case _:
+      True{}
+
+type OpenAtLoginDecision is Data:
+  OpenAtLoginDec{
+    enable_in_os: Bool,
+    persist_initialized: Bool
+  }
+
+# Mirrors `resolveDefaultOpenAtLogin()` in `desktop/src/lifecycle.ts`.
+# Fresh installs (`False{}, False{}, False{}`) enable Open at login in the OS once and persist
+# `openAtLoginInitialized: true`. Already-initialized installs never re-enable; already-on OS
+# entries and upgraded existing installs settle `openAtLoginInitialized: true` without rewriting OS state.
+def desktop_default_open_at_login(
+  initialized: Bool,
+  currently_on: Bool,
+  has_existing_install: Bool
+) -> OpenAtLoginDecision:
+  match initialized currently_on has_existing_install:
+    case True{} _ _:
+      OpenAtLoginDec{False{}, False{}}
+    case False{} True{} _:
+      OpenAtLoginDec{False{}, True{}}
+    case False{} False{} True{}:
+      OpenAtLoginDec{False{}, True{}}
+    case False{} False{} False{}:
+      OpenAtLoginDec{True{}, True{}}
+
+# Mirrors `finalizeDefaultOpenAtLogin()` in `desktop/src/lifecycle.ts`.
+# If enabling Open at login in the OS fails (`enable_ok == False{}`), do not persist
+# `openAtLoginInitialized: true` so a later launch can retry or honor an explicit menu toggle.
+def desktop_default_open_at_login_outcome(
+  dec: OpenAtLoginDecision,
+  enable_ok: Bool
+) -> OpenAtLoginDecision:
+  match dec enable_ok:
+    case OpenAtLoginDec{True{}, _} False{}:
+      OpenAtLoginDec{False{}, False{}}
+    case d _:
+      d
+
+def oal_enable_in_os(d: OpenAtLoginDecision) -> Bool:
+  match d:
+    case OpenAtLoginDec{e, _}:
+      e
+
+def oal_persist_initialized(d: OpenAtLoginDecision) -> Bool:
+  match d:
+    case OpenAtLoginDec{_, p}:
+      p
+
+# --- 8. Built web app directory resolution (`src/server/web.ts`) ------------
+
+type WebAppSource is Data:
+  WebSourceEnv{}
+  WebSourceBundled{}
+  WebSourceCwd{}
+
+# Mirrors `webAppDirChoice()` in `src/server/web.ts`:
+# - An explicit `RELAY_WEB_DIR` with `index.html` always wins.
+# - Otherwise, a bundled desktop server whose sibling `web/index.html` exists ALWAYS recovers
+#   from that sibling `web/` folder (so dropped/corrupted/case-collided `RELAY_WEB_DIR` never
+#   causes "Web UI is not built").
+# - Otherwise (unbundled source/test runs), keeps explicit `RELAY_WEB_DIR` when set, else `dist/web`.
+def web_app_dir_choice(
+  has_env: Bool,
+  env_has_index: Bool,
+  bundled_has_index: Bool
+) -> WebAppSource:
+  match has_env env_has_index bundled_has_index:
+    case True{} True{} _:
+      WebSourceEnv{}
+    case _ _ True{}:
+      WebSourceBundled{}
+    case True{} False{} False{}:
+      WebSourceEnv{}
+    case False{} _ False{}:
+      WebSourceCwd{}
+
+# Whether the resolved web app directory has `index.html`.
+def web_app_dir_found(
+  has_env: Bool,
+  env_has_index: Bool,
+  bundled_has_index: Bool,
+  cwd_has_index: Bool
+) -> Bool:
+  match has_env env_has_index bundled_has_index cwd_has_index:
+    case True{} True{} _ _:
+      True{}
+    case _ _ True{} _:
+      True{}
+    case True{} False{} False{} _:
+      False{}
+    case False{} _ False{} c:
+      c
+
+# --- 9. Desktop app update rollback (`desktop/src/rollback.ts`, `src/server/updates.ts`, `src/web/update.ts`) ---
+
+type RollbackPlatform is Data:
+  RollbackMac{}
+  RollbackLinux{}
+  RollbackWin{}
+  RollbackOther{}
+
+type RollbackValidOutcome is Data:
+  RollbackInvalid{}
+  RollbackValidOffline{}
+  RollbackValidOnline{}
+
+# Mirrors `validateRollbackRecord()` in `desktop/src/rollback.ts`.
+def desktop_rollback_validate(
+  has_record: Bool,
+  packaged: Bool,
+  matches_running: Bool,
+  same_as_previous: Bool,
+  kind_matches_platform: Bool,
+  platform: RollbackPlatform,
+  has_local_backup: Bool,
+  dir_writable: Bool,
+  has_valid_release_tag: Bool
+) -> RollbackValidOutcome:
+  match has_record packaged matches_running same_as_previous kind_matches_platform:
+    case False{} _ _ _ _:
+      RollbackInvalid{}
+    case True{} False{} _ _ _:
+      RollbackInvalid{}
+    case True{} True{} False{} _ _:
+      RollbackInvalid{}
+    case True{} True{} True{} True{} _:
+      RollbackInvalid{}
+    case True{} True{} True{} False{} False{}:
+      RollbackInvalid{}
+    case True{} True{} True{} False{} True{}:
+      match platform has_local_backup dir_writable has_valid_release_tag:
+        case RollbackMac{} True{} True{} _:
+          RollbackValidOffline{}
+        case RollbackLinux{} True{} True{} _:
+          RollbackValidOffline{}
+        case RollbackWin{} True{} _ _:
+          RollbackValidOffline{}
+        case RollbackWin{} False{} _ True{}:
+          RollbackValidOnline{}
+        case _ _ _ _:
+          RollbackInvalid{}
+
+type DesktopStartErrKind is Data:
+  StartErrPortInUse{}
+  StartErrExited{}
+  StartErrTimeout{}
+
+# Mirrors `shouldOfferCrashRollback()` in `desktop/src/rollback.ts`.
+def desktop_crash_rollback_offer(
+  has_record: Bool,
+  pending_verification: Bool,
+  already_prompted: Bool,
+  err_kind: DesktopStartErrKind
+) -> Bool:
+  match has_record pending_verification already_prompted err_kind:
+    case True{} True{} False{} StartErrExited{}:
+      True{}
+    case True{} True{} False{} StartErrTimeout{}:
+      True{}
+    case _ _ _ _:
+      False{}
+
+type DesktopRollbackApiOutcome is Data:
+  RbApiUnderWay{}
+  RbApiNone{}
+  RbApiAsked{}
+
+# Mirrors `Updates.rollback()` in `src/server/updates.ts`.
+def desktop_rollback_api_gate(
+  transition_in_progress: Bool,
+  has_parent: Bool,
+  has_rollback_offer: Bool
+) -> DesktopRollbackApiOutcome:
+  match transition_in_progress has_parent has_rollback_offer:
+    case True{} _ _:
+      RbApiUnderWay{}
+    case False{} True{} True{}:
+      RbApiAsked{}
+    case False{} _ _:
+      RbApiNone{}
+
+# Mirrors `shouldOffer()` in `src/web/update.ts` (including `rolledBackFrom` suppression).
+def desktop_update_dialog_should_offer(
+  has_available: Bool,
+  is_app_window: Bool,
+  has_progress: Bool,
+  matches_dismissed: Bool,
+  matches_closed: Bool,
+  matches_rolled_back_from: Bool
+) -> Bool:
+  match has_available is_app_window has_progress matches_dismissed matches_closed matches_rolled_back_from:
+    case True{} True{} False{} False{} False{} False{}:
+      True{}
+    case _ _ _ _ _ _:
+      False{}
+
+# Mirrors `hasSchemaAdvanced()` in `desktop/src/rollback.ts`.
+def desktop_rollback_schema_advanced(
+  has_live_schema: Bool,
+  has_snapshot_schema: Bool,
+  live_gt_snapshot: Bool
+) -> Bool:
+  match has_live_schema has_snapshot_schema live_gt_snapshot:
+    case True{} True{} True{}:
+      True{}
+    case _ _ _:
+      False{}
+

@@ -429,11 +429,11 @@
               </tr>
               <tr>
                 <th scope="row"><span class="keep">登入時自動啟動</span></th>
-                <td>登入電腦時啟動 app，但不打開視窗。</td>
+                <td>登入電腦時啟動 app，但不打開視窗。新安裝預設開啟。</td>
               </tr>
               <tr>
                 <th scope="row">執行時不讓電腦睡著</th>
-                <td>讓電腦不會自己進入睡眠，手機才連得到。MacBook 闔上蓋子還是會睡眠。</td>
+                <td>讓電腦不會自己進入睡眠，手機才連得到。新安裝預設開啟。MacBook 闔上蓋子還是會睡眠。</td>
               </tr>
               <tr>
                 <th scope="row"><span class="keep">重新啟動伺服器…</span></th>
@@ -464,7 +464,7 @@
           <h2 id="what-else-title">還需要什麼</h2>
           <h3 id="install-an-agent">至少一位成員</h3>
           <p>
-            你的成員就是你手上已有的程式：六個要登入的（Claude Code、Codex、Grok、Antigravity、Copilot 與 Muse Code），或五個開源的（OpenCode、Goose、Cline、OpenHands
+            你的成員就是你手上已有的程式：六個要登入的（Anthropic Claude Code、OpenAI Codex、xAI Grok、Google Antigravity、GitHub Copilot 與 Meta Muse Code），或五個開源的（OpenCode、Goose、Cline、OpenHands
             與 Pi），任意組合都可以。有一個就能開始。怎麼登入每一位，見<a href="../agents/">加入成員</a>。
           </p>
           <p>
@@ -501,6 +501,9 @@
           <p>
             版本就是發佈的日期（台灣時區），例如 <code>2026-11-10</code>；同一天再發佈的修正會加上編號，例如 <code>2026-11-10.1</code>。結尾是 <code>-rc</code>
             的是候選版本，在正式版本之前先給大家試用：網站只提供正式版本，候選版本的 app 也會更新到下一個候選版本。
+          </p>
+          <p>
+            <b>退回前一版：</b>切換到新版前，app 會保留前一版程式與更新前資料庫快照。如果新版遇到問題，你可以從<b>設定 → 進階 → 版本</b>、選單裡的<b>退回前一版 …</b>退回，或在更新後伺服器無法啟動時直接從錯誤對話框一鍵退回。資料庫結構沒變時，你在新版建立的對話會完整保留；結構有升級時，可以選擇還原更新前快照（會先為目前資料庫另存安全備份）或只退回程式。
           </p>
         </section>
 
@@ -634,7 +637,7 @@ EOF
               除非你給對話完全存取，大多數成員執行的指令都在系統的沙箱裡，只能寫入對話的資料夾。這台電腦缺少沙箱需要的東西時，按<b>新對話</b>會先跳出一個列出缺少項目的對話框。請選<b>安裝（強烈建議）</b>：在
               Linux 上它會詢問系統管理員密碼（或給你一行在終端機執行的指令），再安裝套件；按<b>先不要</b>則關掉它。同樣的清單與<b>安裝</b>按鈕，一直都在<b>設定 → 進階 → 沙箱</b>。在 Windows
               上，新安裝的 app 會讓 Harness Relay 在 WSL2 中執行，第一次會自己在那裡把沙箱設定好（需要幾分鐘：它會下載 Ubuntu 與 Node.js）；請像在另一台電腦上一樣，從設定頁在那裡安裝成員並登入。如果電腦尚未安裝
-              WSL、尚未開啟虛擬機器平台，或 WSL 版本太舊，app 會先在 Windows 上執行（那裡只有 Codex 與 Copilot 有沙箱，而且它們什麼都不需要），並在<b>設定 → 進階 → 沙箱</b>與<b>新對話</b>對話框提供引導按鈕，請求 Windows 系統管理員權限執行 <code>wsl --install --no-distribution</code> 或 <code>wsl --update</code>，完成後自動套用 WSL2（不需重開機時立即切換，需要重開機時會在重新啟動電腦後下次打開 app 自動套用；若已重新開機也可在設定頁直接按按鈕立即檢查並套用）。如果你原本在原生 Windows 已有對話與設定，第一次切換到 WSL2 時可以選擇一併把對話、設定與金鑰複製過去，原本的 Windows 資料會保留不動。選單的<b>在 WSL2 中執行</b>也可以隨時切換兩者。
+              WSL、尚未開啟虛擬機器平台，或 WSL 版本太舊，app 會先在 Windows 上執行（那裡只有 Codex 與 Copilot 有沙箱，而且它們什麼都不需要），並在<b>設定 → 進階 → 沙箱</b>與<b>新對話</b>對話框提供引導按鈕，請求 Windows 系統管理員權限執行 <code>wsl --install --no-distribution</code> 或 <code>wsl --update</code>，完成後自動套用 WSL2（不需重開機時立即切換，需要重開機時會在重新啟動電腦後下次打開 app 自動套用；若已重新開機也可在設定頁直接按按鈕立即檢查並套用）。如果你原本在原生 Windows 已有對話與設定，第一次切換到 WSL2 時可以選擇一併把對話、設定與金鑰複製過去，原本的 Windows 資料會保留不動。監聽在 Windows <code>127.0.0.1</code>／<code>localhost</code> 的本機模型伺服器（llama.cpp、Ollama、LM Studio、vLLM）與本機 HTTP MCP 伺服器在 WSL2 裡可直接連線，不需修改 <code>.wslconfig</code>。選單的<b>在 WSL2 中執行</b>也可以隨時切換兩者。
             </p>
             <div class="doc-note is-warn">
               <svg aria-hidden="true"><use href="#i-shield" /></svg>

@@ -10,11 +10,29 @@ import type { TaskBoardView } from '../shared/taskWake';
 import type { AlertDedupe } from '../shared/notify';
 import type { SilentReason } from '../shared/types';
 import { projectAskHasContent } from '../shared/projectAsk';
+import { crossProjectRequestAutoApplies } from '../shared/crossProject';
 import { discoveryBarMode, discoveryIsCompleted } from '../shared/projectDiscovery';
 import { workspaceAskHasContent } from '../shared/workspaceAsk';
 import { emptyBudgetUsage, normalizeBudgetLimit, roundUsd } from '../shared/budget';
 import { parseCompactionUsage } from '../shared/compaction';
-import { adjustmentTarget, ADJUSTMENT_MESSAGES, canTargetAdjustmentMessage, type AdjustmentBoard } from './projectAdjustments';
+import {
+  applyReorder,
+  compareConversationFamilies,
+  comparePinnedEntries,
+  parsePinnedRefKey,
+  pinnedRefKey,
+  sidebarMoveResetsSortOrder,
+  sidebarPinEffect,
+} from '../shared/sidebarOrder';
+import type { PinnedItemRef } from '../shared/types';
+import {
+  adjustmentTarget,
+  ADJUSTMENT_MESSAGES,
+  canAutoApplyAdjustmentItem,
+  canTargetAdjustmentMessage,
+  shouldAutoApplyAdjustments,
+  type AdjustmentBoard,
+} from './projectAdjustments';
 import { removeProjectAskAttachments, type AttachmentData, type AttachmentPart, type FolderFileData } from './attachments';
 import type {
   AgentConfig,
@@ -31,11 +49,19 @@ import type {
   ConversationGroup,
   ConversationSchedule,
   ConversationSummary,
+  CrossProjectHandBackReason,
+  CrossProjectIntent,
+  CrossProjectOrigin,
+  CrossProjectRelay,
+  CrossProjectStatus,
   AlertKind,
   ActiveBriefSynthesis,
   DetachedJobRecord,
   ExpiredApprovalRecord,
   InboxItem,
+  LinkedProjectSummary,
+  ProjectLink,
+  ProjectLinkRelation,
   InboxProjectAdjustment,
   InboxProjectBrief,
   LedgerCategory,
@@ -47,6 +73,8 @@ import type {
   InboxSummary,
   Lang,
   LeadReview,
+  MemberHandoffOption,
+  MemberHandoffPart,
   CheckList,
   ConversationSettings,
   ChecksResult,
@@ -64,11 +92,13 @@ import type {
   ProjectAskMessage,
   ProjectAskMessageStatus,
   ProjectAskSuggestedAdjustment,
+  ProjectAskSuggestedRelay,
   ProjectAskSuggestedTask,
   ProjectAskSummary,
   ProjectAskThread,
   ProjectPlan,
   PlannedThread,
+  ProjectAdjustment,
   ProjectAdjustmentPlan,
   Provider,
   RunPause,
@@ -136,6 +166,7 @@ import type {
 import {
   ALERT_KINDS,
   ATTACHMENT_LIMITS,
+  CROSS_PROJECT_LIMITS,
   HAND_BACK_REASONS,
   type HandBackReason,
   FOLDER_MIME_TYPE,
@@ -147,6 +178,7 @@ import {
   PERMISSION_LEVELS,
   PERMISSION_ORDER,
   permissionAbove,
+  ADJUSTMENT_LEAD_SENDER,
   PROJECT_BRIEF_FILENAME,
   PROJECT_BRIEF_LIMITS,
   PROJECT_STARTS,
@@ -210,18 +242,23 @@ function identifiedFiles(ownerId: string, files: AttachmentData[]): Map<string, 
 
 interface ShareRow {
   id: string;
+  kind: string | null;
   conversation_id: string;
+  group_id: string | null;
   title: string;
   up_to_message_id: string | null;
   up_to_agent: string | null;
   url: string;
   gist_url: string;
   created_at: number;
+  tasks: number;
   files: number;
   files_gist: string | null;
   unfinished: number;
   /** How many conversations have its conversation's id: 0 once it was deleted. */
   live: number;
+  /** How many live projects have its group's id: 0 once it was deleted or turned back into a plain group. */
+  group_live: number;
 }
 
 /** How many notifications the inbox keeps: past them, the oldest go. */
@@ -242,20 +279,27 @@ interface NotificationRow {
   read_at: number | null;
 }
 
-/** A share with whether its conversation is still there. */
-const SHARE_SELECT = 'SELECT s.*, (SELECT COUNT(*) FROM conversations c WHERE c.id = s.conversation_id) AS live FROM shares s';
+/** A share with whether its conversation or project is still there. */
+const SHARE_SELECT = `SELECT s.*,
+  (SELECT COUNT(*) FROM conversations c WHERE c.id = s.conversation_id) AS live,
+  (SELECT COUNT(*) FROM conversation_groups g WHERE g.id = s.group_id AND g.task_since IS NOT NULL) AS group_live
+  FROM shares s`;
 
 function shareFromRow(r: ShareRow): SharedPage {
+  const isProject = r.kind === 'project';
   return {
     id: r.id,
+    ...(isProject ? { kind: 'project' as const } : {}),
     conversationId: r.conversation_id,
+    ...(r.group_id ? { groupId: r.group_id } : {}),
     title: r.title,
     ...(r.up_to_message_id ? { upTo: { messageId: r.up_to_message_id, agentName: r.up_to_agent ?? '' } } : {}),
     // A link kept from before share links names the same gist on one, which link previews can read.
     url: shareLinkOf(r.url),
     gistUrl: r.gist_url,
     createdAt: r.created_at,
-    ...(r.live ? {} : { conversationGone: true }),
+    ...(isProject ? (r.group_live ? {} : { groupGone: true }) : r.live ? {} : { conversationGone: true }),
+    ...(r.tasks ? { tasks: r.tasks } : {}),
     ...(r.files ? { files: r.files } : {}),
     ...(r.files_gist ? { filesGist: r.files_gist } : {}),
     ...(r.unfinished ? { unfinished: true } : {}),
@@ -430,10 +474,14 @@ const opt = <T>(v: T | null): T | undefined => (v === null ? undefined : v);
 interface GroupRow {
   id: string;
   name: string;
+  pinned_at: number | null;
+  pin_position: number | null;
+  task_position: number | null;
   task_since: number | null;
   task_updated_at: number | null;
   task_goal: string | null;
   task_root: string | null;
+  task_extra_roots: string | null;
   task_permission: string | null;
   task_lead_review: number | null;
   task_review: string | null;
@@ -442,7 +490,15 @@ interface GroupRow {
 }
 
 /** The columns a group is read with (`Orchestrator.listGroups()` adds live execution-task progress for projects). */
-const GROUP_COLUMNS = `g.id, g.name, g.task_since, g.task_updated_at, g.task_goal, g.task_root, g.task_permission, g.task_lead_review, g.task_review, g.task_start, g.task_budget`;
+const GROUP_COLUMNS = `g.id, g.name, g.pinned_at, g.pin_position, g.task_position, g.task_since, g.task_updated_at, g.task_goal, g.task_root, g.task_extra_roots, g.task_permission, g.task_lead_review, g.task_review, g.task_start, g.task_budget`;
+
+function parseExtraRoots(value: string | null | undefined): string[] | undefined {
+  if (!value) return undefined;
+  const parsed = parseJson<unknown>(value, null);
+  if (!Array.isArray(parsed)) return undefined;
+  const list = parsed.filter((d): d is string => typeof d === 'string' && d.length > 0);
+  return list.length ? list : undefined;
+}
 
 function parsePermissionLevel(value: string | null): PermissionLevel | undefined {
   return PERMISSION_LEVELS.find((p) => p === value);
@@ -470,12 +526,18 @@ function groupOfRow(r: GroupRow): ConversationGroup {
   const permission = parsePermissionLevel(r.task_permission);
   const leadReview = Boolean(r.task_lead_review);
   const budget = parseBudget(r.task_budget);
+  const extraRoots = r.task_root ? parseExtraRoots(r.task_extra_roots) : undefined;
+  const pin = {
+    ...(r.pinned_at !== null ? { pinnedAt: r.pinned_at } : {}),
+    ...(r.pinned_at !== null && r.pin_position !== null ? { pinPosition: r.pin_position } : {}),
+  };
   if (r.task_since !== null) {
-    const root = r.task_root ? { root: r.task_root } : {};
+    const root = r.task_root ? { root: r.task_root, ...(extraRoots ? { extraRoots } : {}) } : {};
     const start = parseProjectStart(r.task_start);
     return {
       id: r.id,
       name: r.name,
+      ...pin,
       task: {
         goal: r.task_goal ?? '',
         since: r.task_since,
@@ -491,8 +553,10 @@ function groupOfRow(r: GroupRow): ConversationGroup {
   return {
     id: r.id,
     name: r.name,
+    ...pin,
     ...(r.task_goal ? { keptGoal: r.task_goal } : {}),
     ...(r.task_root ? { keptRoot: r.task_root } : {}),
+    ...(extraRoots ? { keptExtraRoots: extraRoots } : {}),
     ...(permission ? { keptPermission: permission } : {}),
     ...(leadReview ? { keptLeadReview: true } : {}),
     ...(budget ? { keptBudget: budget } : {}),
@@ -944,6 +1008,59 @@ function toPart(r: PartRow): MessagePart {
         ...(typeof d.summary === 'string' && d.summary ? { summary: d.summary } : {}),
       };
     }
+    case 'member-handoff': {
+      const d = parseJson<{ source?: unknown; reason?: unknown; options?: unknown; status?: unknown; chosen?: unknown }>(r.data, {});
+      const source: MemberHandoffPart['source'] =
+        d.source === 'api' || d.source === 'declared' || d.source === 'heuristic' ? d.source : 'declared';
+      const status: MemberHandoffPart['status'] =
+        d.status === 'pending' || d.status === 'switched' || d.status === 'dismissed' ? d.status : 'pending';
+      const options: MemberHandoffOption[] = Array.isArray(d.options)
+        ? d.options.flatMap((o: unknown): MemberHandoffOption[] => {
+            if (!o || typeof o !== 'object') return [];
+            const x = o as Record<string, unknown>;
+            if (typeof x.id !== 'string' || !x.id || typeof x.name !== 'string' || !x.name || typeof x.provider !== 'string') return [];
+            if (!isBuiltinProvider(x.provider) && !isCustomAcpProvider(x.provider)) return [];
+            if (x.kind !== 'member' && x.kind !== 'provider') return [];
+            return [
+              {
+                id: x.id,
+                kind: x.kind,
+                ...(typeof x.agentId === 'string' && x.agentId ? { agentId: x.agentId } : {}),
+                name: x.name,
+                provider: x.provider as Provider,
+                ...(typeof x.model === 'string' && x.model ? { model: x.model } : {}),
+                ...(typeof x.role === 'string' && x.role ? { role: x.role } : {}),
+              },
+            ];
+          })
+        : [];
+      const c = d.chosen && typeof d.chosen === 'object' ? (d.chosen as Record<string, unknown>) : undefined;
+      const chosen =
+        c &&
+        typeof c.id === 'string' &&
+        (c.kind === 'member' || c.kind === 'provider') &&
+        typeof c.agentId === 'string' &&
+        typeof c.name === 'string' &&
+        typeof c.provider === 'string' &&
+        (isBuiltinProvider(c.provider) || isCustomAcpProvider(c.provider))
+          ? {
+              id: c.id,
+              kind: c.kind as 'member' | 'provider',
+              agentId: c.agentId,
+              name: c.name,
+              provider: c.provider as Provider,
+              ...(c.added === true ? { added: true as const } : {}),
+            }
+          : undefined;
+      return {
+        type: 'member-handoff',
+        source,
+        ...(typeof d.reason === 'string' && d.reason ? { reason: d.reason } : {}),
+        options,
+        status,
+        ...(chosen ? { chosen } : {}),
+      };
+    }
     default:
       return { type: 'text', text: r.text ?? '' };
   }
@@ -1045,7 +1162,8 @@ function partColumns(p: MessagePart): (string | null)[] {
     case 'command-changed':
     case 'handover':
     case 'job':
-    case 'interactive': {
+    case 'interactive':
+    case 'member-handoff': {
       const { type: _type, ...data } = p;
       return [null, null, null, null, null, null, null, JSON.stringify(data)];
     }
@@ -1323,6 +1441,17 @@ function scheduleSummary(
   };
 }
 
+/** Whether any finished agent reply since the latest user message has a pending `member-handoff` card. */
+function hasPendingPolicyHandoff(messages: readonly ChatMessage[]): boolean {
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const m = messages[i]!;
+    if (m.author.kind === 'user') return false;
+    if (m.author.kind !== 'agent' || m.status === 'streaming') continue;
+    if (m.parts.some((p) => p.type === 'member-handoff' && p.status === 'pending')) return true;
+  }
+  return false;
+}
+
 /** The latest agent reply's id and status, from memory when the conversation is open (it may be streaming). */
 function statusOf(
   live: Conversation | undefined,
@@ -1596,8 +1725,16 @@ export interface StoredProjectPlan extends ProjectPlan {
 export interface StoredAdjustmentPlan extends ProjectAdjustmentPlan {
   targets?: Record<string, string>;
   launch?: { selected: string[]; ids: string[]; complete?: true };
+  /** Items from an auto-applying batch that require explicit user confirmation (`goal`, `brief`, user-owned `purpose`). */
+  remaining?: { items: ProjectAdjustment[]; targets: Record<string, string> };
   promptRequest?: string;
   automatic?: boolean;
+  /** True when triggered by an incoming cross-project `request`: never auto-applies even in `auto` review mode. */
+  forceProposed?: boolean;
+  /** Originating cross-project relay ID when triggered by `requestCrossProject()` (keeps restart recovery in sync). */
+  crossProjectRelayId?: string;
+  /** Originating cross-project relay thread ID so follow-up `kind: 'relay'` items inherit hop & cycle tracking. */
+  crossProjectThreadId?: string;
   resumes?: number;
   lang?: Lang;
 }
@@ -2067,7 +2204,7 @@ export class Store {
   ): ConversationSummary[] {
     const rows = this.db
       .prepare(
-        `SELECT c.id, c.title, c.created_at, c.updated_at, c.group_id, c.pinned_at, c.branch, c.pause IS NOT NULL AS asking, c.queue IS NOT NULL AS queued,
+        `SELECT c.id, c.title, c.created_at, c.updated_at, c.group_id, c.pinned_at, c.pin_position, c.sort_order, c.branch, c.pause IS NOT NULL AS asking, c.queue IS NOT NULL AS queued,
                 CASE WHEN g.task_since IS NOT NULL THEN c.task_purpose END AS task_purpose,
                 CASE WHEN g.task_since IS NOT NULL THEN c.task_role END AS task_role,
                 EXISTS (SELECT 1 FROM meetings m WHERE m.conversation_id = c.id) AS has_meeting
@@ -2076,6 +2213,8 @@ export class Store {
       .all() as (Pick<ConversationRow, 'id' | 'title' | 'created_at' | 'updated_at' | 'branch'> & {
       group_id: string | null;
       pinned_at: number | null;
+      pin_position: number | null;
+      sort_order: number | null;
       asking: number;
       queued: number;
       task_purpose: string | null;
@@ -2140,6 +2279,22 @@ export class Store {
         this.db.prepare(`SELECT DISTINCT conversation_id FROM messages WHERE plan LIKE '%"awaitingConfirmation":true%'`).all() as {
           conversation_id: string;
         }[]
+      ).map((r) => r.conversation_id),
+    );
+    // Conversations with a pending `member-handoff` recommendation since the latest user message.
+    const pendingPolicyHandoffs = new Set(
+      (
+        this.db
+          .prepare(
+            `SELECT DISTINCT m.conversation_id
+             FROM (SELECT conversation_id, MAX(CASE WHEN author_kind = 'user' THEN seq END) AS u FROM messages GROUP BY conversation_id) c
+             JOIN messages m ON m.conversation_id = c.conversation_id AND m.seq > COALESCE(c.u, -1)
+             JOIN message_parts p ON p.message_id = m.id
+             WHERE m.author_kind = 'agent' AND m.status <> 'streaming'
+               AND p.type = 'member-handoff' AND p.data LIKE '%"status":"pending"%'
+               AND json_valid(p.data) AND json_extract(p.data, '$.status') = 'pending'`,
+          )
+          .all() as { conversation_id: string }[]
       ).map((r) => r.conversation_id),
     );
     const schedules = new Map(
@@ -2239,10 +2394,15 @@ export class Store {
           ...(!completedDiscovery && reviewUnshared ? { reviewUnshared: true } : {}),
           ...restStatus,
           ...(!completedDiscovery && rawBlocked ? { blocked: true } : {}),
+          ...(!completedDiscovery && (live ? hasPendingPolicyHandoff(live.messages) : pendingPolicyHandoffs.has(r.id))
+            ? { policyHandoff: true }
+            : {}),
           ...(r.group_id ? { groupId: r.group_id } : {}),
           ...(r.task_purpose ? { taskPurpose: r.task_purpose } : {}),
           ...(taskRole ? { taskRole } : {}),
           ...(r.pinned_at !== null ? { pinnedAt: r.pinned_at } : {}),
+          ...(r.pinned_at !== null && r.pin_position !== null ? { pinPosition: r.pin_position } : {}),
+          ...(r.sort_order !== null ? { sortOrder: r.sort_order } : {}),
           ...(r.has_meeting ? { hasMeeting: true } : {}),
           ...(sorting(r.id) ? { sorting: true } : {}),
           ...scheduleOf(live, schedules.get(r.id)),
@@ -2930,8 +3090,15 @@ export class Store {
         )
         .run(Date.now(), id, id);
       this.db.prepare('UPDATE task_cards SET source_thread_id = NULL, source_message_id = NULL WHERE source_thread_id = ?').run(id);
+      const deletedOrder = (
+        this.db.prepare('SELECT sort_order FROM conversations WHERE id = ?').get(id) as { sort_order: number | null } | undefined
+      )?.sort_order;
       const save = this.db.prepare('UPDATE conversations SET branch = ? WHERE id = ?');
-      for (const [convId, branch] of below) save.run(JSON.stringify(branch), convId);
+      const inheritOrder = this.db.prepare('UPDATE conversations SET sort_order = COALESCE(sort_order, ?) WHERE id = ?');
+      for (const [convId, branch] of below) {
+        save.run(JSON.stringify(branch), convId);
+        if (deletedOrder !== null && deletedOrder !== undefined) inheritOrder.run(deletedOrder, convId);
+      }
       this.db.prepare('DELETE FROM conversations WHERE id = ?').run(id);
     });
     for (const [convId, branch] of below) {
@@ -3518,18 +3685,21 @@ export class Store {
   addShare(s: SharedPage): void {
     this.db
       .prepare(
-        `INSERT OR REPLACE INTO shares (id, conversation_id, title, up_to_message_id, up_to_agent, url, gist_url, created_at, files, files_gist, unfinished)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT OR REPLACE INTO shares (id, kind, conversation_id, group_id, title, up_to_message_id, up_to_agent, url, gist_url, created_at, tasks, files, files_gist, unfinished)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         s.id,
+        s.kind ?? 'conversation',
         s.conversationId,
+        nul(s.groupId),
         s.title,
         nul(s.upTo?.messageId),
         nul(s.upTo?.agentName),
         s.url,
         s.gistUrl,
         s.createdAt,
+        s.tasks ?? 0,
         s.files ?? 0,
         nul(s.filesGist),
         s.unfinished ? 1 : 0,
@@ -3560,10 +3730,22 @@ export class Store {
 
   // Groups -------------------------------------------------------------------------
 
-  /** The user's groups, in the order they were made. (The default group, "Other", is not stored.) */
+  /**
+   * The user's projects (in their sidebar order, newest first by default) followed by plain groups
+   * (in their sidebar order, creation order by default). The default group, "Other", is not stored.
+   */
   listGroups(): ConversationGroup[] {
     return (
-      this.db.prepare(`SELECT ${GROUP_COLUMNS} FROM conversation_groups g ORDER BY g.position, g.created_at`).all() as unknown as GroupRow[]
+      this.db
+        .prepare(
+          `SELECT ${GROUP_COLUMNS} FROM conversation_groups g
+           ORDER BY
+             CASE WHEN g.task_since IS NOT NULL THEN 0 ELSE 1 END,
+             CASE WHEN g.task_since IS NOT NULL THEN COALESCE(g.task_position, 2147483647) ELSE g.position END,
+             CASE WHEN g.task_since IS NOT NULL THEN -g.task_since ELSE g.created_at END,
+             g.id`,
+        )
+        .all() as unknown as GroupRow[]
     ).map(groupOfRow);
   }
 
@@ -3592,12 +3774,13 @@ export class Store {
 
   /**
    * Its conversations go to the default group (the foreign key sets their group to NULL), no longer
-   * threads of a task; its task board's cards and messages go with it (`ON DELETE CASCADE`).
+   * threads of a task and with their manual group sort order cleared; its task board's cards and
+   * messages go with it (`ON DELETE CASCADE`).
    */
   deleteGroup(id: string): void {
     transaction(this.db, () => {
       const memberIds = (this.db.prepare('SELECT id FROM conversations WHERE group_id = ?').all(id) as { id: string }[]).map((r) => r.id);
-      this.db.prepare(`UPDATE conversations SET ${LEFT_TASK} WHERE group_id = ?`).run(id);
+      this.db.prepare(`UPDATE conversations SET ${LEFT_TASK}, sort_order = NULL WHERE group_id = ?`).run(id);
       for (const cid of memberIds) {
         const cached = this.cache.get(cid);
         if (cached) delete cached.taskRole;
@@ -3706,24 +3889,65 @@ export class Store {
    * after the transaction succeeds, so a rejected move can discard its staged file imports. */
   putProjectFolders(
     root: string,
-    chats: readonly { conv: Conversation; copied: boolean; worktree?: AgentWorktree }[],
+    chats: readonly { conv: Conversation; copied: boolean; worktree?: AgentWorktree; worktrees?: readonly AgentWorktree[] }[],
     move?: { id: string; groupId: string | null },
+    extraRoots: readonly string[] = [],
   ): void {
+    const extraJson = extraRoots.length ? JSON.stringify(extraRoots) : null;
     transaction(this.db, () => {
       if (move) this.relocate(this.family(move.id), move.groupId);
       const folder = this.db.prepare(
-        'UPDATE conversations SET cwd = ?, extra_cwds = NULL, task_unshared = CASE WHEN ? THEN 1 ELSE COALESCE(task_unshared, 0) END WHERE id = ?',
+        'UPDATE conversations SET cwd = ?, extra_cwds = ?, task_unshared = CASE WHEN ? THEN 1 ELSE COALESCE(task_unshared, 0) END WHERE id = ?',
       );
-      for (const { conv, copied, worktree } of chats) {
-        folder.run(root, copied ? 1 : 0, conv.id);
-        if (worktree) this.saveWorktree(conv.id, TEAM_WORKTREE, worktree);
+      for (const { conv, copied, worktree, worktrees } of chats) {
+        folder.run(root, extraJson, copied ? 1 : 0, conv.id);
+        for (const wt of worktrees ?? (worktree ? [worktree] : [])) {
+          this.saveWorktree(conv.id, TEAM_WORKTREE, wt);
+        }
       }
     });
-    for (const { conv, worktree } of chats) {
+    for (const { conv, worktree, worktrees } of chats) {
       const { extraCwds: _extra, ...rest } = conv.settings;
-      conv.settings = { ...rest, cwd: root };
-      if (worktree) {
-        conv.worktrees[TEAM_WORKTREE] = [...(conv.worktrees[TEAM_WORKTREE] ?? []).filter((w) => w.root !== root), worktree];
+      conv.settings = extraRoots.length ? { ...rest, cwd: root, extraCwds: [...extraRoots] } : { ...rest, cwd: root };
+      const added = worktrees ?? (worktree ? [worktree] : []);
+      if (added.length) {
+        const addedRoots = new Set(added.map((w) => w.root));
+        conv.worktrees[TEAM_WORKTREE] = [...(conv.worktrees[TEAM_WORKTREE] ?? []).filter((w) => !addedRoots.has(w.root)), ...added];
+      }
+    }
+  }
+
+  /**
+   * Atomically updates a project's extra folders (`task_extra_roots`) and syncs `extra_cwds` (plus dropped worktree
+   * rows and recomputed `task_unshared`) across all chats working in the project's primary folder.
+   */
+  updateProjectExtraRoots(
+    groupId: string,
+    extraRoots: readonly string[],
+    chats: readonly { conv: Conversation; removedRoots: readonly string[]; unshared?: boolean }[],
+  ): void {
+    const extraJson = extraRoots.length ? JSON.stringify(extraRoots) : null;
+    transaction(this.db, () => {
+      this.db.prepare('UPDATE conversation_groups SET task_extra_roots = ? WHERE id = ?').run(extraJson, groupId);
+      const setCwds = this.db.prepare('UPDATE conversations SET extra_cwds = ? WHERE id = ?');
+      const setUnshared = this.db.prepare('UPDATE conversations SET task_unshared = ? WHERE id = ?');
+      const dropWt = this.db.prepare('DELETE FROM agent_worktrees WHERE conversation_id = ? AND repo_root = ?');
+      for (const { conv, removedRoots, unshared } of chats) {
+        setCwds.run(extraJson, conv.id);
+        if (unshared !== undefined) setUnshared.run(unshared ? 1 : 0, conv.id);
+        for (const r of removedRoots) dropWt.run(conv.id, r);
+      }
+    });
+    for (const { conv, removedRoots } of chats) {
+      const { extraCwds: _extra, ...rest } = conv.settings;
+      conv.settings = extraRoots.length ? { ...rest, extraCwds: [...extraRoots] } : rest;
+      if (removedRoots.length) {
+        const removed = new Set(removedRoots);
+        for (const [owner, list] of Object.entries(conv.worktrees)) {
+          const kept = list.filter((w) => !removed.has(w.root));
+          if (kept.length) conv.worktrees[owner] = kept;
+          else delete conv.worktrees[owner];
+        }
       }
     }
   }
@@ -3738,7 +3962,10 @@ export class Store {
     const from = this.db.prepare(
       `SELECT c.group_id, g.task_since FROM conversations c LEFT JOIN conversation_groups g ON g.id = c.group_id WHERE c.id = ?`,
     );
-    const update = this.db.prepare("UPDATE conversations SET group_id = ?, group_source = 'user' WHERE id = ?");
+    const updateKeepOrder = this.db.prepare("UPDATE conversations SET group_id = ?, group_source = 'user' WHERE id = ?");
+    const updateResetOrder = this.db.prepare(
+      "UPDATE conversations SET group_id = ?, group_source = 'user', sort_order = NULL WHERE id = ?",
+    );
     const left = this.db.prepare(`UPDATE conversations SET ${LEFT_TASK} WHERE id = ?`);
     const unassign = this.db.prepare('UPDATE task_cards SET conversation_id = NULL WHERE group_id = ? AND conversation_id = ?');
     const clearSource = this.db.prepare(
@@ -3760,8 +3987,9 @@ export class Store {
     for (const id of ids) {
       const was = from.get(id) as { group_id: string | null; task_since: number | null } | undefined;
       if (!was) continue;
-      if (was.group_id === groupId) {
-        update.run(groupId, id);
+      const changed = was.group_id !== groupId;
+      if (!changed) {
+        updateKeepOrder.run(groupId, id);
         continue;
       }
       if (was.group_id !== null) {
@@ -3777,9 +4005,25 @@ export class Store {
         const cached = this.cache.get(id);
         if (cached) delete cached.taskRole;
       }
-      update.run(groupId, id);
+      if (sidebarMoveResetsSortOrder(changed)) updateResetOrder.run(groupId, id);
+      else updateKeepOrder.run(groupId, id);
       if (intoTask) joined.run(newest, newest, id);
     }
+  }
+
+  /**
+   * The next `pin_position` at the top of the Pinned section across both conversations and groups/projects:
+   * strictly less than every existing pinned item's `pin_position`, or `0` when nothing is pinned yet.
+   */
+  private nextTopPinPosition(): number {
+    const convMin = (
+      this.db.prepare('SELECT MIN(pin_position) AS m FROM conversations WHERE pinned_at IS NOT NULL').get() as { m: number | null }
+    ).m;
+    const groupMin = (
+      this.db.prepare('SELECT MIN(pin_position) AS m FROM conversation_groups WHERE pinned_at IS NOT NULL').get() as { m: number | null }
+    ).m;
+    const mins = [convMin, groupMin].filter((v): v is number => v !== null);
+    return mins.length ? Math.min(...mins) - 1 : 0;
   }
 
   /**
@@ -3789,10 +4033,182 @@ export class Store {
    */
   setPinned(convId: string, pinned: boolean, now = Date.now()): boolean {
     if (this.deleted.has(convId)) return false;
-    const update = pinned
-      ? this.db.prepare('UPDATE conversations SET pinned_at = COALESCE(pinned_at, ?) WHERE id = ?').run(now, convId)
-      : this.db.prepare('UPDATE conversations SET pinned_at = NULL WHERE id = ?').run(convId);
-    return update.changes > 0;
+    return transaction(this.db, () => {
+      const row = this.db.prepare('SELECT pinned_at FROM conversations WHERE id = ?').get(convId) as
+        { pinned_at: number | null } | undefined;
+      if (!row) return false;
+      const effect = sidebarPinEffect(row.pinned_at !== null, pinned);
+      if (effect === 'prepend-top') {
+        const pos = this.nextTopPinPosition();
+        this.db.prepare('UPDATE conversations SET pinned_at = ?, pin_position = ? WHERE id = ?').run(now, pos, convId);
+      } else if (effect === 'clear') {
+        this.db.prepare('UPDATE conversations SET pinned_at = NULL, pin_position = NULL WHERE id = ?').run(convId);
+      }
+      return true;
+    });
+  }
+
+  /**
+   * The user pins a group or project to the top of the sidebar, or unpins it. Pinning one that is pinned
+   * already keeps when it was pinned and its place among pinned items. Returns whether the group existed.
+   */
+  setGroupPinned(groupId: string, pinned: boolean, now = Date.now()): boolean {
+    return transaction(this.db, () => {
+      const row = this.db.prepare('SELECT pinned_at FROM conversation_groups WHERE id = ?').get(groupId) as
+        { pinned_at: number | null } | undefined;
+      if (!row) return false;
+      const effect = sidebarPinEffect(row.pinned_at !== null, pinned);
+      if (effect === 'prepend-top') {
+        const pos = this.nextTopPinPosition();
+        this.db.prepare('UPDATE conversation_groups SET pinned_at = ?, pin_position = ? WHERE id = ?').run(now, pos, groupId);
+      } else if (effect === 'clear') {
+        this.db.prepare('UPDATE conversation_groups SET pinned_at = NULL, pin_position = NULL WHERE id = ?').run(groupId);
+      }
+      return true;
+    });
+  }
+
+  /**
+   * Reorders either all projects (`kind === 'project'`) or all plain groups (`kind === 'group'`) via in-place
+   * slot permutation: unknown ids or ids of the opposite kind are ignored, and concurrently added items keep their slots.
+   */
+  reorderGroups(kind: 'project' | 'group', ids: readonly string[]): void {
+    transaction(this.db, () => {
+      const rows = (
+        kind === 'project'
+          ? this.db
+              .prepare(
+                `SELECT id FROM conversation_groups
+                 WHERE task_since IS NOT NULL
+                 ORDER BY COALESCE(task_position, 2147483647), task_since DESC, id`,
+              )
+              .all()
+          : this.db
+              .prepare(
+                `SELECT id FROM conversation_groups
+                 WHERE task_since IS NULL
+                 ORDER BY position, created_at, id`,
+              )
+              .all()
+      ) as { id: string }[];
+      const current = rows.map((r) => r.id);
+      const present = new Set(current);
+      const matched = new Set(ids.filter((id) => present.has(id)));
+      if (matched.size < 2) return;
+      const next = applyReorder(current, ids);
+      const update =
+        kind === 'project'
+          ? this.db.prepare('UPDATE conversation_groups SET task_position = ? WHERE id = ?')
+          : this.db.prepare('UPDATE conversation_groups SET position = ? WHERE id = ?');
+      next.forEach((id, idx) => update.run(idx, id));
+    });
+  }
+
+  /**
+   * Reorders top-level conversation families within one sidebar section (`groupId`, or `null` for Chats).
+   * Strictly ignores conversations belonging to other groups or missing ids (never crosses group/project boundaries)
+   * and preserves each conversation's `updated_at`.
+   */
+  reorderConversations(groupId: string | null, ids: readonly string[]): void {
+    transaction(this.db, () => {
+      const rows = this.db.prepare('SELECT id, created_at, updated_at, group_id, sort_order, branch FROM conversations').all() as {
+        id: string;
+        created_at: number;
+        updated_at: number;
+        group_id: string | null;
+        sort_order: number | null;
+        branch: string | null;
+      }[];
+      const members = rows.map((r) => {
+        const live = this.cache.get(r.id);
+        const branch = live ? live.branch : branchOf(r.branch).branch;
+        return {
+          id: r.id,
+          createdAt: r.created_at,
+          updatedAt: live ? live.updatedAt : r.updated_at,
+          groupId: r.group_id,
+          sortOrder: r.sort_order ?? undefined,
+          ...(branch && !branch.independent ? { fromId: branch.fromId, ...(branch.via ? { via: branch.via.map((v) => v.id) } : {}) } : {}),
+        };
+      });
+      const fam = families(members);
+      const byFamily = new Map<string, typeof members>();
+      for (const m of members) {
+        const key = fam.top.get(m.id)!;
+        const list = byFamily.get(key);
+        if (list) list.push(m);
+        else byFamily.set(key, [m]);
+      }
+      const inScope: { key: string; sortOrder?: number; latestUpdatedAt: number; memberIds: string[] }[] = [];
+      for (const [key, list] of byFamily) {
+        const ordered = byAge(list);
+        const effectiveGroup = ordered[0]!.groupId;
+        if (effectiveGroup !== groupId) continue;
+        const sortOrder = ordered.find((m) => m.sortOrder !== undefined)?.sortOrder;
+        const latestUpdatedAt = Math.max(...list.map((m) => m.updatedAt));
+        inScope.push({ key, sortOrder, latestUpdatedAt, memberIds: list.map((m) => m.id) });
+      }
+      inScope.sort(compareConversationFamilies);
+      const currentKeys = inScope.map((f) => f.key);
+      const present = new Set(currentKeys);
+      const requestedKeys: string[] = [];
+      for (const id of ids) {
+        const key = fam.top.get(id);
+        if (key && present.has(key)) requestedKeys.push(key);
+      }
+      if (new Set(requestedKeys).size < 2) return;
+      const nextKeys = applyReorder(currentKeys, requestedKeys);
+      const membersByKey = new Map(inScope.map((f) => [f.key, f.memberIds]));
+      const update = this.db.prepare('UPDATE conversations SET sort_order = ? WHERE id = ?');
+      nextKeys.forEach((key, idx) => {
+        for (const cid of membersByKey.get(key) ?? []) update.run(idx, cid);
+      });
+    });
+  }
+
+  /**
+   * Reorders currently pinned items (conversations, groups, and projects together) in the Pinned section.
+   * Strictly ignores any unpinned or nonexistent item (never pins an unpinned item) and preserves concurrent pins.
+   */
+  reorderPinned(items: readonly PinnedItemRef[]): void {
+    transaction(this.db, () => {
+      const convRows = this.db.prepare('SELECT id, pinned_at, pin_position FROM conversations WHERE pinned_at IS NOT NULL').all() as {
+        id: string;
+        pinned_at: number;
+        pin_position: number | null;
+      }[];
+      const groupRows = this.db
+        .prepare('SELECT id, pinned_at, pin_position FROM conversation_groups WHERE pinned_at IS NOT NULL')
+        .all() as { id: string; pinned_at: number; pin_position: number | null }[];
+      const entries = [
+        ...convRows.map((r) => ({
+          kind: 'conversation' as const,
+          id: r.id,
+          pinnedAt: r.pinned_at,
+          ...(r.pin_position !== null ? { pinPosition: r.pin_position } : {}),
+        })),
+        ...groupRows.map((r) => ({
+          kind: 'group' as const,
+          id: r.id,
+          pinnedAt: r.pinned_at,
+          ...(r.pin_position !== null ? { pinPosition: r.pin_position } : {}),
+        })),
+      ].sort(comparePinnedEntries);
+      const currentKeys = entries.map((e) => pinnedRefKey({ kind: e.kind, id: e.id }));
+      const present = new Set(currentKeys);
+      const requestedKeys = items.map(pinnedRefKey);
+      const matched = new Set(requestedKeys.filter((k) => present.has(k)));
+      if (matched.size < 2) return;
+      const nextKeys = applyReorder(currentKeys, requestedKeys);
+      const updateConv = this.db.prepare('UPDATE conversations SET pin_position = ? WHERE id = ?');
+      const updateGroup = this.db.prepare('UPDATE conversation_groups SET pin_position = ? WHERE id = ?');
+      nextKeys.forEach((key, idx) => {
+        const ref = parsePinnedRefKey(key);
+        if (!ref) return;
+        if (ref.kind === 'conversation') updateConv.run(idx, ref.id);
+        else updateGroup.run(idx, ref.id);
+      });
+    });
   }
 
   /**
@@ -3803,7 +4219,21 @@ export class Store {
   placeBranch(convId: string, groupFrom = convId, topic = false): void {
     const found = this.familyGroupOf(groupFrom);
     const groupId = topic && found && this.getGroup(found)?.task ? null : found;
-    transaction(this.db, () => this.relocate([convId], groupId));
+    transaction(this.db, () => {
+      this.relocate([convId], groupId);
+      if (!topic) {
+        const famOrder = this.family(groupFrom)
+          .map(
+            (id) =>
+              (this.db.prepare('SELECT sort_order FROM conversations WHERE id = ?').get(id) as { sort_order: number | null } | undefined)
+                ?.sort_order,
+          )
+          .find((o): o is number => o !== null && o !== undefined);
+        if (famOrder !== undefined) {
+          this.db.prepare('UPDATE conversations SET sort_order = ? WHERE id = ?').run(famOrder, convId);
+        }
+      }
+    });
   }
 
   /**
@@ -3813,12 +4243,21 @@ export class Store {
    */
   sortIntoGroup(convId: string, groupId: string | null): boolean {
     if (this.deleted.has(convId)) return false;
+    const resetOrder = sidebarMoveResetsSortOrder(groupId !== null);
     const sort = this.db.prepare(
-      `UPDATE conversations SET group_id = ?, group_source = 'auto'
-       WHERE id = ? AND group_source IS NULL
-         AND (? IS NULL OR EXISTS (SELECT 1 FROM conversation_groups WHERE id = ? AND task_since IS NULL))`,
+      resetOrder
+        ? `UPDATE conversations SET group_id = ?, group_source = 'auto', sort_order = NULL
+           WHERE id = ? AND group_source IS NULL
+             AND (? IS NULL OR EXISTS (SELECT 1 FROM conversation_groups WHERE id = ? AND task_since IS NULL))`
+        : `UPDATE conversations SET group_id = ?, group_source = 'auto'
+           WHERE id = ? AND group_source IS NULL
+             AND (? IS NULL OR EXISTS (SELECT 1 FROM conversation_groups WHERE id = ? AND task_since IS NULL))`,
     );
-    const along = this.db.prepare('UPDATE conversations SET group_id = ? WHERE id = ?');
+    const along = this.db.prepare(
+      resetOrder
+        ? 'UPDATE conversations SET group_id = ?, sort_order = NULL WHERE id = ?'
+        : 'UPDATE conversations SET group_id = ? WHERE id = ?',
+    );
     const others = this.family(convId).filter((id) => id !== convId);
     return transaction(this.db, () => {
       if (!sort.run(groupId, convId, groupId, groupId).changes) return false;
@@ -3910,6 +4349,7 @@ export class Store {
     now = Date.now(),
     options: {
       root?: string;
+      extraRoots?: readonly string[];
       permission?: PermissionLevel;
       leadReview?: boolean;
       review?: TaskReview;
@@ -3939,20 +4379,42 @@ export class Store {
         this.db.prepare('DELETE FROM task_messages WHERE group_id = ?').run(id);
         this.db.prepare('DELETE FROM task_dependencies WHERE group_id = ?').run(id);
         this.db.prepare('DELETE FROM task_openings WHERE group_id = ?').run(id);
+        this.db.prepare('DELETE FROM project_links WHERE from_group_id = ? OR to_group_id = ?').run(id, id);
+        this.db.prepare('DELETE FROM project_relays WHERE from_group_id = ? OR to_group_id = ?').run(id, id);
         const memberIds = (this.db.prepare('SELECT id FROM conversations WHERE group_id = ?').all(id) as { id: string }[]).map((r) => r.id);
         this.db.prepare(`UPDATE conversations SET ${LEFT_TASK} WHERE group_id = ?`).run(id);
         for (const cid of memberIds) {
           const cached = this.cache.get(cid);
           if (cached) delete cached.taskRole;
         }
-        this.db.prepare('UPDATE conversation_groups SET task_since = NULL, task_updated_at = NULL, task_plan = NULL WHERE id = ?').run(id);
+        const nextPlainPos =
+          ((
+            this.db.prepare('SELECT MAX(position) AS m FROM conversation_groups WHERE task_since IS NULL AND id != ?').get(id) as {
+              m: number | null;
+            }
+          ).m ?? -1) + 1;
+        this.db
+          .prepare(
+            'UPDATE conversation_groups SET task_since = NULL, task_position = NULL, task_updated_at = NULL, task_plan = NULL, position = ? WHERE id = ?',
+          )
+          .run(nextPlainPos, id);
         return true;
       }
+      const nextTaskPos = was.task
+        ? null
+        : (() => {
+            const minTaskPos = (
+              this.db.prepare('SELECT MIN(task_position) AS m FROM conversation_groups WHERE task_since IS NOT NULL').get() as {
+                m: number | null;
+              }
+            ).m;
+            return minTaskPos !== null ? minTaskPos - 1 : 0;
+          })();
       this.db
         .prepare(
-          'UPDATE conversation_groups SET task_since = COALESCE(task_since, ?), task_updated_at = COALESCE(task_updated_at, ?), task_goal = COALESCE(?, task_goal) WHERE id = ?',
+          'UPDATE conversation_groups SET task_since = COALESCE(task_since, ?), task_position = COALESCE(task_position, ?), task_updated_at = COALESCE(task_updated_at, ?), task_goal = COALESCE(?, task_goal) WHERE id = ?',
         )
-        .run(now, now, nul(goal), id);
+        .run(now, nextTaskPos, now, nul(goal), id);
       if (options.skipAdjustmentReview) {
         this.db.prepare('UPDATE project_adjustments SET review_goal = 0 WHERE group_id = ?').run(id);
       }
@@ -3970,6 +4432,7 @@ export class Store {
         this.writeProjectBrief(id, options.brief, now);
       }
       if (options.root) this.setTaskRoot(id, options.root);
+      if (options.extraRoots !== undefined) this.setTaskExtraRoots(id, options.extraRoots);
       if (options.permission !== undefined) {
         this.db.prepare('UPDATE conversation_groups SET task_permission = ? WHERE id = ?').run(options.permission, id);
       }
@@ -4021,6 +4484,13 @@ export class Store {
   /** A project's folder, set once (docs/architecture.md, "Project folders"). */
   setTaskRoot(id: string, root: string): void {
     this.db.prepare('UPDATE conversation_groups SET task_root = ? WHERE id = ?').run(root, id);
+  }
+
+  /** A project's extra folders (`task_extra_roots`), stored as a JSON array (NULL when empty). */
+  setTaskExtraRoots(id: string, extraRoots: readonly string[]): void {
+    this.db
+      .prepare('UPDATE conversation_groups SET task_extra_roots = ? WHERE id = ?')
+      .run(extraRoots.length ? JSON.stringify(extraRoots) : null, id);
   }
 
   /** Reserve the selected chats and save their ids as one transaction, before any opening message. */
@@ -4390,6 +4860,7 @@ export class Store {
     }
     const unreadAgentWakeSeq = this.unreadAgentWakeSeqByThread(id);
     const brief = this.projectBriefText(id);
+    const linkedProjects = this.linkedProjectSummaries(id);
     return {
       groupId: id,
       name: group.name,
@@ -4403,6 +4874,7 @@ export class Store {
       ...(openReplyWaits.length ? { openReplyWaits } : {}),
       ...(handedBackThreads.length ? { handedBackThreads } : {}),
       ...(Object.keys(unreadAgentWakeSeq).length ? { unreadAgentWakeSeq } : {}),
+      ...(linkedProjects.length ? { linkedProjects } : {}),
     };
   }
 
@@ -4454,7 +4926,19 @@ export class Store {
   private publicAdjustments(id: string): ProjectAdjustmentPlan | undefined {
     const stored = this.storedAdjustments(id);
     if (!stored || stored.launch?.complete) return undefined;
-    const { targets, launch, promptRequest: _pr, automatic: _auto, resumes: _res, lang: _lang, ...plan } = stored;
+    const {
+      targets,
+      launch,
+      remaining: _rem,
+      promptRequest: _pr,
+      automatic: _auto,
+      forceProposed: _fp,
+      crossProjectRelayId: _cpr,
+      crossProjectThreadId: _cpt,
+      resumes: _res,
+      lang: _lang,
+      ...plan
+    } = stored;
     return launch ? { ...plan, retryIds: launch.selected } : plan;
   }
 
@@ -4525,6 +5009,102 @@ export class Store {
       };
       // Consume any `review_goal` flag fired by our own approved `goal` update in this transaction.
       this.setAdjustments(id, next, appliedGoal);
+      return next;
+    });
+    for (const chat of chats) this.cache.set(chat.id, chat);
+    this.evictIdleCache(new Set(chats.map((c) => c.id)));
+    return saved;
+  }
+
+  /**
+   * Atomically reserves and applies ONLY autonomously auto-applicable task adjustments (`canAutoApplyAdjustmentItem()`)
+   * for a project running in `auto` task-review mode. Never writes the project goal or requirements brief, never
+   * overwrites a user-owned task purpose (`by: 'agent'`), and records `message` nudges with lead-adjustment provenance
+   * (`ADJUSTMENT_LEAD_SENDER` + project permission ceiling) rather than forging user-originated wakes.
+   */
+  reserveAutoAdjustments(
+    id: string,
+    version: string,
+    ids: readonly string[],
+    chats: Conversation[],
+    maxDepends: number = TASK_LIMITS.dependsOn,
+    leadPermission: Permission = 'read-only',
+  ): StoredAdjustmentPlan {
+    const changed = () => new HttpError(409, t().projectPlanChanged);
+    const saved = this.runTaskTx((pruned) => {
+      const group = this.getGroup(id);
+      const plan = this.storedAdjustments(id);
+      const board = this.adjustmentBoard(id);
+      if (!group?.task || !board || !plan?.items || plan.version !== version || plan.state !== 'proposed' || plan.launch) {
+        throw changed();
+      }
+      if (plan.forceProposed && !crossProjectRequestAutoApplies(group.task.review ?? 'auto')) throw changed();
+      if (!shouldAutoApplyAdjustments(group.task.review, Boolean(plan.automatic), Boolean(plan.initial))) throw changed();
+      const items = plan.items.filter((item) => ids.includes(item.id));
+      if (!ids.length || items.length !== ids.length) throw changed();
+      const stale = items.find((item) => adjustmentTarget(board, item) !== plan.targets?.[item.id]);
+      if (stale) throw new HttpError(409, t().projectAdjustmentTargetChanged(stale.title), 'adjustment-target-changed');
+      for (const item of items) {
+        const purposeByUser = item.kind === 'purpose' && board.threads.find((th) => th.id === item.threadId)?.purposeBy === 'user';
+        const relayIntent = item.kind === 'relay' ? item.intent : undefined;
+        if (!canAutoApplyAdjustmentItem(item.kind, purposeByUser, relayIntent)) throw changed();
+      }
+      const additions = items.filter((item) => item.kind === 'add');
+      if (additions.length !== chats.length) throw changed();
+      const now = Date.now();
+      for (const item of items) {
+        if (item.kind === 'purpose') {
+          if (!this.setTaskPurpose(item.threadId, item.purpose, 'agent')) throw changed();
+        }
+        if (item.kind === 'reopen') {
+          const result = this.db
+            .prepare(
+              `UPDATE task_cards SET status = 'doing', updated_at = ?,
+            position = (SELECT COALESCE(MAX(position), -1) + 1 FROM task_cards WHERE group_id = ?)
+            WHERE group_id = ? AND id = ? AND status = 'done'`,
+            )
+            .run(now, id, id, item.cardId);
+          if (!result.changes) throw changed();
+        }
+        if (item.kind === 'message') {
+          const target = board.threads.find((th) => th.id === item.threadId);
+          const isHandedBack = Boolean(board.handedBackThreads?.includes(item.threadId));
+          const hasUnreadAgentWake = Boolean(board.unreadAgentWakeSeq?.[item.threadId]);
+          if (
+            !target ||
+            !canTargetAdjustmentMessage(true, target.role === 'discovery', Boolean(target.held), isHandedBack, hasUnreadAgentWake)
+          ) {
+            throw changed();
+          }
+          // Recorded with lead-adjustment provenance (not user-originated) so wake caps, permission ceiling,
+          // hand-back guards, and autonomous budget limits all remain enforced.
+          this.insertTaskMessageRow(
+            id,
+            {
+              from: { threadId: ADJUSTMENT_LEAD_SENDER, title: 'Lead member', name: 'Lead' },
+              fromPermission: leadPermission,
+              to: { threadId: target.id, title: target.title },
+              text: item.message,
+            },
+            now,
+            pruned,
+          );
+        }
+      }
+      this.insertPlannedChats(id, chats, additions, maxDepends);
+      const remainingItems = plan.items.filter((item) => !ids.includes(item.id));
+      const remainingTargets = remainingItems.length
+        ? Object.fromEntries(remainingItems.map((item) => [item.id, plan.targets?.[item.id] ?? adjustmentTarget(board, item)]))
+        : undefined;
+      const next: StoredAdjustmentPlan = {
+        ...plan,
+        items,
+        state: 'applying',
+        error: undefined,
+        launch: { selected: items.map((i) => i.id), ids: chats.map((c) => c.id) },
+        ...(remainingItems.length && remainingTargets ? { remaining: { items: remainingItems, targets: remainingTargets } } : {}),
+      };
+      this.setAdjustments(id, next, false);
       return next;
     });
     for (const chat of chats) this.cache.set(chat.id, chat);
@@ -6516,7 +7096,7 @@ export class Store {
     if (!row) return undefined;
     const msgs = this.db
       .prepare(
-        `SELECT id, seq, role, text, attachments_json, status, error, notices_json, suggested_tasks_json, suggested_adjustment_json, created_at, duration_ms, cost_usd, input_tokens, output_tokens
+        `SELECT id, seq, role, text, attachments_json, status, error, notices_json, suggested_tasks_json, suggested_adjustment_json, suggested_relays_json, created_at, duration_ms, cost_usd, input_tokens, output_tokens
            FROM project_ask_messages
            WHERE thread_id = ? AND group_id = ?
            ORDER BY seq ASC`,
@@ -6532,6 +7112,7 @@ export class Store {
       notices_json: string | null;
       suggested_tasks_json: string | null;
       suggested_adjustment_json: string | null;
+      suggested_relays_json: string | null;
       created_at: number;
       duration_ms: number | null;
       cost_usd: number | null;
@@ -6546,6 +7127,9 @@ export class Store {
         : undefined;
       const suggestedAdjustment = m.suggested_adjustment_json
         ? parseJson<ProjectAskSuggestedAdjustment | undefined>(m.suggested_adjustment_json, undefined)
+        : undefined;
+      const suggestedRelays = m.suggested_relays_json
+        ? parseJson<ProjectAskSuggestedRelay[] | undefined>(m.suggested_relays_json, undefined)
         : undefined;
       const hasMeta = m.duration_ms !== null || m.cost_usd !== null || m.input_tokens !== null || m.output_tokens !== null;
       const meta: MessageMeta | undefined = hasMeta
@@ -6567,6 +7151,7 @@ export class Store {
         ...(notices?.length ? { notices } : {}),
         ...(suggestedTasks?.length ? { suggestedTasks } : {}),
         ...(suggestedAdjustment?.request ? { suggestedAdjustment } : {}),
+        ...(suggestedRelays?.length ? { suggestedRelays } : {}),
         createdAt: m.created_at,
         ...(meta ? { meta } : {}),
       };
@@ -6642,6 +7227,7 @@ export class Store {
       error?: string;
       suggestedTasks?: ProjectAskSuggestedTask[];
       suggestedAdjustment?: ProjectAskSuggestedAdjustment;
+      suggestedRelays?: ProjectAskSuggestedRelay[];
       meta?: MessageMeta;
     },
     now = Date.now(),
@@ -6655,6 +7241,7 @@ export class Store {
                error = ?,
                suggested_tasks_json = ?,
                suggested_adjustment_json = ?,
+               suggested_relays_json = ?,
                duration_ms = COALESCE(?, duration_ms),
                cost_usd = COALESCE(?, cost_usd),
                input_tokens = COALESCE(?, input_tokens),
@@ -6667,6 +7254,7 @@ export class Store {
           nul(update.error),
           update.suggestedTasks?.length ? JSON.stringify(update.suggestedTasks) : null,
           update.suggestedAdjustment?.request ? JSON.stringify(update.suggestedAdjustment) : null,
+          update.suggestedRelays?.length ? JSON.stringify(update.suggestedRelays) : null,
           nul(update.meta?.durationMs),
           nul(update.meta?.costUsd),
           nul(update.meta?.inputTokens),
@@ -7373,6 +7961,7 @@ export class Store {
       ...(plan ? { plan } : {}),
       ...(adjustmentPlan ? { adjustmentPlan } : {}),
       ...(group.task_root ? { root: group.task_root } : {}),
+      ...(group.task_root && parseExtraRoots(group.task_extra_roots) ? { extraRoots: parseExtraRoots(group.task_extra_roots) } : {}),
       ...(parsePermissionLevel(group.task_permission) ? { permission: parsePermissionLevel(group.task_permission) } : {}),
       ...(group.task_lead_review ? { leadReview: true } : {}),
       ...(parseTaskReview(group.task_review) === 'manual' ? { review: 'manual' as const } : {}),
@@ -8797,6 +9386,7 @@ export class Store {
       category: LedgerCategory;
       text: string;
       state: LedgerState;
+      shared: number;
       author: string;
       conversation_id: string | null;
       message_id: string | null;
@@ -8809,12 +9399,18 @@ export class Store {
       category: r.category,
       text: r.text,
       state: r.state,
+      ...(r.shared ? { shared: true } : {}),
       author: memoryAuthorOf(r.author),
       ...(r.conversation_id ? { conversationId: r.conversation_id } : {}),
       ...(r.message_id ? { messageId: r.message_id } : {}),
       createdAt: r.created_at,
       updatedAt: r.updated_at,
     }));
+  }
+
+  /** Only `active` ledger entries explicitly marked `shared = 1`, for linked projects' read-only surface. */
+  sharedProjectLedger(groupId: string): ProjectLedgerEntry[] {
+    return this.projectLedger(groupId).filter((e) => e.state === 'active' && e.shared === true);
   }
 
   projectLedgerEntry(id: string): ProjectLedgerEntry | undefined {
@@ -8825,6 +9421,7 @@ export class Store {
           category: LedgerCategory;
           text: string;
           state: LedgerState;
+          shared: number;
           author: string;
           conversation_id: string | null;
           message_id: string | null;
@@ -8839,6 +9436,7 @@ export class Store {
       category: r.category,
       text: r.text,
       state: r.state,
+      ...(r.shared ? { shared: true } : {}),
       author: memoryAuthorOf(r.author),
       ...(r.conversation_id ? { conversationId: r.conversation_id } : {}),
       ...(r.message_id ? { messageId: r.message_id } : {}),
@@ -8850,10 +9448,10 @@ export class Store {
   saveProjectLedgerEntry(entry: ProjectLedgerEntry): void {
     this.db
       .prepare(
-        `INSERT INTO project_ledger (id, group_id, category, text, state, author, conversation_id, message_id, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `INSERT INTO project_ledger (id, group_id, category, text, state, shared, author, conversation_id, message_id, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT(id) DO UPDATE SET
-           category = excluded.category, text = excluded.text, state = excluded.state,
+           category = excluded.category, text = excluded.text, state = excluded.state, shared = excluded.shared,
            author = excluded.author, updated_at = excluded.updated_at`,
       )
       .run(
@@ -8862,6 +9460,7 @@ export class Store {
         entry.category,
         entry.text,
         entry.state,
+        entry.shared ? 1 : 0,
         JSON.stringify(entry.author),
         entry.conversationId && !this.deleted.has(entry.conversationId) ? entry.conversationId : null,
         entry.conversationId && !this.deleted.has(entry.conversationId) ? nul(entry.messageId) : null,
@@ -8872,6 +9471,356 @@ export class Store {
 
   deleteProjectLedgerEntry(id: string): boolean {
     return Number(this.db.prepare('DELETE FROM project_ledger WHERE id = ?').run(id).changes) > 0;
+  }
+
+  /**
+   * Promote every `pending` project working state ledger entry for `groupId` to `active` (leaving `active`
+   * timestamps and `archived` entries untouched). Used when a project switches to `auto` task review.
+   */
+  approvePendingProjectLedger(groupId: string, now = Date.now()): number {
+    return Number(
+      this.db
+        .prepare("UPDATE project_ledger SET state = 'active', updated_at = ? WHERE group_id = ? AND state = 'pending'")
+        .run(now, groupId).changes,
+    );
+  }
+
+  // --- Cross-project links & Lead-to-Lead relays ------------------------------------------------
+
+  private mapProjectLinkRow(r: {
+    id: string;
+    from_group_id: string;
+    to_group_id: string;
+    relation: ProjectLinkRelation;
+    note: string;
+    created_at: number;
+    updated_at: number;
+  }): ProjectLink {
+    return {
+      id: r.id,
+      fromGroupId: r.from_group_id,
+      toGroupId: r.to_group_id,
+      relation: r.relation,
+      ...(r.note ? { note: r.note } : {}),
+      createdAt: r.created_at,
+      updatedAt: r.updated_at,
+    };
+  }
+
+  projectLinks(groupId?: string): ProjectLink[] {
+    const rows = (
+      groupId
+        ? this.db
+            .prepare('SELECT * FROM project_links WHERE from_group_id = ? OR to_group_id = ? ORDER BY created_at ASC, rowid ASC')
+            .all(groupId, groupId)
+        : this.db.prepare('SELECT * FROM project_links ORDER BY created_at ASC, rowid ASC').all()
+    ) as {
+      id: string;
+      from_group_id: string;
+      to_group_id: string;
+      relation: ProjectLinkRelation;
+      note: string;
+      created_at: number;
+      updated_at: number;
+    }[];
+    return rows.map((r) => this.mapProjectLinkRow(r));
+  }
+
+  projectLinkById(id: string): ProjectLink | undefined {
+    const r = this.db.prepare('SELECT * FROM project_links WHERE id = ?').get(id) as
+      | {
+          id: string;
+          from_group_id: string;
+          to_group_id: string;
+          relation: ProjectLinkRelation;
+          note: string;
+          created_at: number;
+          updated_at: number;
+        }
+      | undefined;
+    return r ? this.mapProjectLinkRow(r) : undefined;
+  }
+
+  projectLinkBetween(a: string, b: string): ProjectLink | undefined {
+    const r = this.db
+      .prepare(
+        'SELECT * FROM project_links WHERE (from_group_id = ? AND to_group_id = ?) OR (from_group_id = ? AND to_group_id = ?) LIMIT 1',
+      )
+      .get(a, b, b, a) as
+      | {
+          id: string;
+          from_group_id: string;
+          to_group_id: string;
+          relation: ProjectLinkRelation;
+          note: string;
+          created_at: number;
+          updated_at: number;
+        }
+      | undefined;
+    return r ? this.mapProjectLinkRow(r) : undefined;
+  }
+
+  saveProjectLink(link: ProjectLink): ProjectLink {
+    this.db
+      .prepare(
+        `INSERT INTO project_links (id, from_group_id, to_group_id, relation, note, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(id) DO UPDATE SET relation = excluded.relation, note = excluded.note, updated_at = excluded.updated_at`,
+      )
+      .run(link.id, link.fromGroupId, link.toGroupId, link.relation, link.note ?? '', link.createdAt, link.updatedAt);
+    return link;
+  }
+
+  deleteProjectLink(id: string): boolean {
+    return Number(this.db.prepare('DELETE FROM project_links WHERE id = ?').run(id).changes) > 0;
+  }
+
+  private mapProjectRelayRow(r: {
+    id: string;
+    thread_id: string;
+    from_group_id: string;
+    from_group_name: string;
+    to_group_id: string;
+    to_group_name: string;
+    intent: CrossProjectIntent;
+    origin: CrossProjectOrigin;
+    source_thread_id: string | null;
+    source_thread_title: string | null;
+    source_agent_name: string | null;
+    from_permission: Permission;
+    hop: number;
+    chain_json: string;
+    text: string;
+    status: CrossProjectStatus;
+    reply_text: string | null;
+    adjustment_version: string | null;
+    hand_back_reason: CrossProjectHandBackReason | null;
+    error: string | null;
+    hidden: number;
+    resumes?: number | null;
+    lang?: string | null;
+    created_at: number;
+    updated_at: number;
+    answered_at: number | null;
+  }): CrossProjectRelay {
+    const parsedChain = parseJson<string[]>(r.chain_json, []);
+    return {
+      id: r.id,
+      threadId: r.thread_id,
+      fromGroupId: r.from_group_id,
+      fromGroupName: r.from_group_name,
+      toGroupId: r.to_group_id,
+      toGroupName: r.to_group_name,
+      intent: r.intent,
+      origin: r.origin,
+      ...(r.source_thread_id ? { sourceThreadId: r.source_thread_id } : {}),
+      ...(r.source_thread_title ? { sourceThreadTitle: r.source_thread_title } : {}),
+      ...(r.source_agent_name ? { sourceAgentName: r.source_agent_name } : {}),
+      fromPermission: r.from_permission,
+      hop: r.hop,
+      chain: Array.isArray(parsedChain) ? parsedChain.filter((x): x is string => typeof x === 'string') : [],
+      text: r.text,
+      status: r.status,
+      ...(r.reply_text ? { replyText: r.reply_text } : {}),
+      ...(r.adjustment_version ? { adjustmentVersion: r.adjustment_version } : {}),
+      ...(r.hand_back_reason ? { handBackReason: r.hand_back_reason } : {}),
+      ...(r.error ? { error: r.error } : {}),
+      ...(r.hidden ? { hidden: r.hidden } : {}),
+      ...(r.resumes ? { resumes: r.resumes } : {}),
+      ...(r.lang === 'en' || r.lang === 'zh-TW' ? { lang: r.lang } : {}),
+      createdAt: r.created_at,
+      updatedAt: r.updated_at,
+      ...(r.answered_at !== null ? { answeredAt: r.answered_at } : {}),
+    };
+  }
+
+  projectRelays(groupId?: string, limit: number = CROSS_PROJECT_LIMITS.relaysShown): CrossProjectRelay[] {
+    const rows = (
+      groupId
+        ? this.db
+            .prepare(
+              `SELECT * FROM (
+                 SELECT * FROM project_relays WHERE from_group_id = ? OR to_group_id = ?
+                 ORDER BY created_at DESC, id DESC LIMIT ?
+               ) ORDER BY created_at ASC, id ASC`,
+            )
+            .all(groupId, groupId, limit)
+        : this.db
+            .prepare(
+              `SELECT * FROM (
+                 SELECT * FROM project_relays ORDER BY created_at DESC, id DESC LIMIT ?
+               ) ORDER BY created_at ASC, id ASC`,
+            )
+            .all(limit)
+    ) as Parameters<Store['mapProjectRelayRow']>[0][];
+    return rows.map((r) => this.mapProjectRelayRow(r));
+  }
+
+  projectRelay(id: string): CrossProjectRelay | undefined {
+    const r = this.db.prepare('SELECT * FROM project_relays WHERE id = ?').get(id) as
+      Parameters<Store['mapProjectRelayRow']>[0] | undefined;
+    return r ? this.mapProjectRelayRow(r) : undefined;
+  }
+
+  projectRelayThread(threadId: string): CrossProjectRelay[] {
+    const rows = this.db
+      .prepare('SELECT * FROM project_relays WHERE thread_id = ? ORDER BY created_at ASC, rowid ASC')
+      .all(threadId) as Parameters<Store['mapProjectRelayRow']>[0][];
+    return rows.map((r) => this.mapProjectRelayRow(r));
+  }
+
+  /** Accurate counts of active/pending cross-project relays per project (not truncated to the display window). */
+  projectRelayPendingCounts(): Map<string, { in: number; out: number }> {
+    const counts = new Map<string, { in: number; out: number }>();
+    const rows = this.db
+      .prepare(
+        `SELECT from_group_id, to_group_id FROM project_relays
+         WHERE status IN ('pending_send', 'answering', 'handed_back', 'failed')`,
+      )
+      .all() as { from_group_id: string; to_group_id: string }[];
+    for (const r of rows) {
+      const from = counts.get(r.from_group_id) ?? { in: 0, out: 0 };
+      from.out++;
+      counts.set(r.from_group_id, from);
+      const to = counts.get(r.to_group_id) ?? { in: 0, out: 0 };
+      to.in++;
+      counts.set(r.to_group_id, to);
+    }
+    return counts;
+  }
+
+  /** Lightweight map of project ID -> latest updated timestamp (`task_updated_at ?? task_since`). */
+  projectUpdatedAtMap(): Map<string, number> {
+    const rows = this.db
+      .prepare('SELECT id, COALESCE(task_updated_at, task_since) AS updated_at FROM conversation_groups WHERE task_since IS NOT NULL')
+      .all() as { id: string; updated_at: number }[];
+    return new Map(rows.map((r) => [r.id, r.updated_at]));
+  }
+
+  saveProjectRelay(relay: CrossProjectRelay): void {
+    this.db
+      .prepare(
+        `INSERT INTO project_relays (
+           id, thread_id, from_group_id, from_group_name, to_group_id, to_group_name,
+           intent, origin, source_thread_id, source_thread_title, source_agent_name,
+           from_permission, hop, chain_json, text, status, reply_text, adjustment_version,
+           hand_back_reason, error, hidden, resumes, lang, created_at, updated_at, answered_at
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(id) DO UPDATE SET
+           from_group_name = excluded.from_group_name,
+           to_group_name = excluded.to_group_name,
+           status = excluded.status,
+           reply_text = excluded.reply_text,
+           adjustment_version = excluded.adjustment_version,
+           hand_back_reason = excluded.hand_back_reason,
+           error = excluded.error,
+           hidden = excluded.hidden,
+           resumes = excluded.resumes,
+           lang = excluded.lang,
+           updated_at = excluded.updated_at,
+           answered_at = excluded.answered_at`,
+      )
+      .run(
+        relay.id,
+        relay.threadId,
+        relay.fromGroupId,
+        relay.fromGroupName,
+        relay.toGroupId,
+        relay.toGroupName,
+        relay.intent,
+        relay.origin,
+        nul(relay.sourceThreadId),
+        nul(relay.sourceThreadTitle),
+        nul(relay.sourceAgentName),
+        relay.fromPermission,
+        relay.hop,
+        JSON.stringify(relay.chain),
+        relay.text,
+        relay.status,
+        nul(relay.replyText),
+        nul(relay.adjustmentVersion),
+        nul(relay.handBackReason),
+        nul(relay.error),
+        relay.hidden ?? 0,
+        relay.resumes ?? 0,
+        nul(relay.lang),
+        relay.createdAt,
+        relay.updatedAt,
+        nul(relay.answeredAt),
+      );
+    // Keep bounded history per project pair.
+    this.db
+      .prepare(
+        `DELETE FROM project_relays
+         WHERE ((from_group_id = ? AND to_group_id = ?) OR (from_group_id = ? AND to_group_id = ?))
+           AND id NOT IN (
+             SELECT id FROM project_relays
+             WHERE (from_group_id = ? AND to_group_id = ?) OR (from_group_id = ? AND to_group_id = ?)
+             ORDER BY created_at DESC, rowid DESC LIMIT ?
+           )`,
+      )
+      .run(
+        relay.fromGroupId,
+        relay.toGroupId,
+        relay.toGroupId,
+        relay.fromGroupId,
+        relay.fromGroupId,
+        relay.toGroupId,
+        relay.toGroupId,
+        relay.fromGroupId,
+        CROSS_PROJECT_LIMITS.relaysKept,
+      );
+  }
+
+  lastSystemRelayAt(fromGroupId: string, toGroupId: string): number | undefined {
+    const r = this.db
+      .prepare("SELECT MAX(created_at) AS at FROM project_relays WHERE from_group_id = ? AND to_group_id = ? AND origin = 'system'")
+      .get(fromGroupId, toGroupId) as { at: number | null } | undefined;
+    return typeof r?.at === 'number' ? r.at : undefined;
+  }
+
+  interruptedCrossProjectRelays(): CrossProjectRelay[] {
+    const rows = this.db.prepare("SELECT * FROM project_relays WHERE status = 'answering' ORDER BY created_at ASC").all() as Parameters<
+      Store['mapProjectRelayRow']
+    >[0][];
+    return rows.map((r) => this.mapProjectRelayRow(r));
+  }
+
+  /** Builds read-only summaries of all projects explicitly linked to `groupId` (only active projects, only `active && shared` ledger). */
+  linkedProjectSummaries(
+    groupId: string,
+    progressOf?: (projectId: string) => { done: number; total: number } | undefined,
+  ): LinkedProjectSummary[] {
+    const links = this.projectLinks(groupId);
+    if (!links.length) return [];
+    const relays = this.projectRelays(groupId, CROSS_PROJECT_LIMITS.relaysKept);
+    const out: LinkedProjectSummary[] = [];
+    for (const link of links) {
+      const outgoing = link.fromGroupId === groupId;
+      const otherId = outgoing ? link.toGroupId : link.fromGroupId;
+      const other = this.getGroup(otherId);
+      if (!other?.task) continue;
+      const direction: 'outgoing' | 'incoming' | 'peer' = link.relation === 'peer' ? 'peer' : outgoing ? 'outgoing' : 'incoming';
+      const pendingRelayCount = relays.filter(
+        (r) =>
+          ((r.fromGroupId === groupId && r.toGroupId === otherId) || (r.fromGroupId === otherId && r.toGroupId === groupId)) &&
+          (r.status === 'pending_send' || r.status === 'answering' || r.status === 'handed_back' || r.status === 'failed'),
+      ).length;
+      const progress = progressOf?.(otherId);
+      out.push({
+        link,
+        projectId: otherId,
+        name: other.name,
+        goal: other.task.goal,
+        direction,
+        ...(progress ? { progress } : {}),
+        ...(other.task.permission ? { permission: other.task.permission } : {}),
+        ...(other.task.review ? { review: other.task.review } : {}),
+        sharedLedger: this.sharedProjectLedger(otherId),
+        pendingRelayCount,
+      });
+    }
+    return out;
   }
 
   // --- Restart-surviving expired approvals (P1 B11) ---------------------------------------------

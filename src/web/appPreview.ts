@@ -12,6 +12,9 @@ import {
   type FileEntry,
   type FileRoot,
   type Permission,
+  type PreviewStartEvent,
+  type PreviewStartProgress,
+  type PreviewStartStage,
   type PreviewTerminalEvent,
 } from '../shared/types';
 import { parseRegionSelection, type WidgetRegionSelection } from './widget';
@@ -325,10 +328,77 @@ export type PreviewStep = (typeof PREVIEW_STEPS)[number];
  * (`prepare`). After it: a container's terminal says when it builds and starts its services; any other
  * preview starts until its page has loaded. A start that failed failed at the step it was at.
  */
+const START_STAGES: ReadonlySet<PreviewStartStage> = new Set(['snapshot', 'image', 'packages', 'install', 'build', 'collect', 'start']);
+
+/** Parses one SSE `data:` frame emitted by `POST …/preview` (`Accept: text/event-stream`). */
+export function parsePreviewStartEvent(raw: string): PreviewStartEvent | undefined {
+  let value: unknown;
+  try {
+    value = JSON.parse(raw);
+  } catch {
+    return undefined;
+  }
+  if (!value || typeof value !== 'object') return undefined;
+  const obj = value as Record<string, unknown>;
+  if (obj.type === 'progress') {
+    const stage = obj.stage as PreviewStartStage;
+    const step = obj.step as PreviewStep;
+    if (!START_STAGES.has(stage) || !PREVIEW_STEPS.includes(step)) return undefined;
+    const done = typeof obj.done === 'number' && Number.isFinite(obj.done) ? Math.max(0, Math.floor(obj.done)) : undefined;
+    const total = typeof obj.total === 'number' && Number.isFinite(obj.total) ? Math.max(0, Math.floor(obj.total)) : undefined;
+    return {
+      type: 'progress',
+      stage,
+      step,
+      ...(done !== undefined ? { done } : {}),
+      ...(total !== undefined ? { total } : {}),
+    };
+  }
+  if (obj.type === 'ready' && obj.session && typeof obj.session === 'object') {
+    const s = obj.session as Record<string, unknown>;
+    if (typeof s.id === 'string' && typeof s.url === 'string' && typeof s.origin === 'string') {
+      return { type: 'ready', session: obj.session as AppPreviewSession };
+    }
+    return undefined;
+  }
+  if (obj.type === 'error' && typeof obj.message === 'string') {
+    const status = typeof obj.status === 'number' && Number.isInteger(obj.status) ? obj.status : 500;
+    const code = typeof obj.code === 'string' ? obj.code : undefined;
+    return { type: 'error', status, message: obj.message, ...(code ? { code } : {}) };
+  }
+  return undefined;
+}
+
+/** Monotonic completion percentage (0–100) for a live preview startup stage, or undefined when indeterminate. */
+export function previewStartPercent(progress: PreviewStartProgress | undefined): number | undefined {
+  if (!progress) return undefined;
+  switch (progress.stage) {
+    case 'snapshot':
+      return 8;
+    case 'image':
+      return 15;
+    case 'packages': {
+      const total = progress.total ?? 0;
+      if (total <= 0) return 20;
+      const done = Math.min(total, Math.max(0, progress.done ?? 0));
+      return Math.round(18 + (done / total) * 32);
+    }
+    case 'install':
+      return 58;
+    case 'build':
+      return 76;
+    case 'collect':
+      return 90;
+    case 'start':
+      return 92;
+  }
+}
+
 export function previewStep(o: {
   starting: boolean;
   launching: boolean;
   mode?: AppPreviewRequest['mode'];
+  progress?: PreviewStartProgress;
   session: boolean;
   container: boolean;
   terminal?: TerminalState['phase'];
@@ -336,8 +406,9 @@ export function previewStep(o: {
 }): PreviewStep | undefined {
   if (!o.session) {
     if (!o.starting) return undefined;
+    if (o.progress) return o.progress.step;
     if (!o.launching) return 'prepare';
-    return o.mode === 'server' ? 'build' : o.mode === 'container' ? 'prepare' : 'start';
+    return o.mode === 'server' || o.mode === 'build' ? 'build' : o.mode === 'container' ? 'prepare' : 'start';
   }
   if (o.container) return o.terminal === undefined || o.terminal === 'building' ? 'build' : o.terminal === 'starting' ? 'start' : undefined;
   return o.loaded ? undefined : 'start';

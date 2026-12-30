@@ -10,10 +10,10 @@ import type {
 } from '../../shared/types';
 import { api } from '../api';
 import { useT } from '../i18n';
-import { RECOMMENDED_TOOLS_ANCHOR, hashFor, itemHref, openAnchor, peekPendingAnchor, takePendingAnchor, type AppsItem } from '../route';
+import { RECOMMENDED_TOOLS_ANCHOR, itemHref, openAnchor, peekPendingAnchor, takePendingAnchor, type AppsItem } from '../route';
 import { scrollInContainer, prefersReducedMotion } from '../scroll';
 import { toolProviderChoices } from '../tools';
-import { readKitsCollapsed, shouldAutoExpandKits, writeKitsCollapsed } from '../tour';
+import { countUserAppliedRecommendations, readKitsCollapsed, shouldAutoExpandKits, writeKitsCollapsed } from '../tour';
 import { MailIcon } from './icons';
 import { AppSignIn } from './McpSignIn';
 import { Loading } from './Loading';
@@ -31,8 +31,6 @@ export function RecommendedTools({
   customHarnesses = [],
   onLibraryChanged,
   autoExpand,
-  onboarding,
-  onCompleteOnboarding,
   onSuggest,
   selectedKitRequest,
 }: {
@@ -41,8 +39,6 @@ export function RecommendedTools({
   onLibraryChanged: (next: ToolLibraryView) => void;
   /** Auto-expand when visiting Settings → Tools directly with zero applied tools (unless collapsed by the user). */
   autoExpand?: boolean;
-  onboarding?: boolean;
-  onCompleteOnboarding?: () => void;
   onSuggest?: () => void;
   /** Selects a specific scenario kit when navigated here from Settings search. */
   selectedKitRequest?: { kit: ScenarioKitId; key: number };
@@ -58,11 +54,6 @@ export function RecommendedTools({
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [previewTarget, setPreviewTarget] = useState<SkillPreviewTarget | null>(null);
-  // Keep the onboarding "Start asking" banner visible while the user finishes applying kits on this visit.
-  const [showOnboardingBanner, setShowOnboardingBanner] = useState(Boolean(onboarding));
-  useEffect(() => {
-    if (onboarding) setShowOnboardingBanner(true);
-  }, [onboarding]);
   const detailsRef = useRef<HTMLDetailsElement>(null);
   const userToggleRef = useRef(false);
   const autoExpandedRef = useRef(false);
@@ -116,7 +107,7 @@ export function RecommendedTools({
   useEffect(() => {
     if (!autoExpand || !view || autoExpandedRef.current) return;
     autoExpandedRef.current = true;
-    const applied = view.items.filter((i) => i.status === 'on-demand' || i.status === 'always').length;
+    const applied = countUserAppliedRecommendations(view.items);
     if (shouldAutoExpandKits(applied, readKitsCollapsed()) && detailsRef.current && !detailsRef.current.open) {
       detailsRef.current.open = true;
     }
@@ -143,7 +134,6 @@ export function RecommendedTools({
       onLibraryChanged(res.library);
       const summary = r.resultSummary(res.applied.length, res.needsSignIn.length, res.needsConnection.length);
       if (summary) setNotice(summary);
-      if (res.applied.length > 0) onCompleteOnboarding?.();
     } catch (e) {
       if (aliveRef.current) setError((e as Error).message);
     } finally {
@@ -328,18 +318,6 @@ export function RecommendedTools({
         </h3>
       </summary>
       <div className="library-category-body recommended-tools-body">
-        {showOnboardingBanner && (
-          <div className="recommended-onboarding" role="region" aria-label={r.onboarding.startAsking}>
-            <p className="small">{totalApplied > 0 ? r.onboarding.kitsAppliedHint(totalApplied) : r.onboarding.kitsHint}</p>
-            <a
-              className={totalApplied > 0 ? 'primary small-button rec-link-button' : 'ghost small-button rec-link-button'}
-              href={hashFor({ page: 'new' })}
-              onClick={onCompleteOnboarding}
-            >
-              {totalApplied > 0 ? r.onboarding.startAsking : r.onboarding.skipAsking}
-            </a>
-          </div>
-        )}
         <div className="recommended-head">
           <p className="muted small">{r.hint}</p>
           <p className="muted small recommended-safety">{r.safetyNote}</p>

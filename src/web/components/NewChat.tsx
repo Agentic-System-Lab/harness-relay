@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from 'react';
 import {
   cwdsOf,
   permissionLevel,
+  projectRootsOf,
   type Conversation,
   type ConversationGroup,
   type LeadAgentSettings,
@@ -101,11 +102,13 @@ export function NewChat({
   // In a project with a folder: its folder, with the project's default permission (Approve for me by default; edit
   // mode is allowed there: it was checked when the folder was set), its team in its own worktree of it. A team set
   // on another page (New chat's own, another project's) is not used here, nor one set here on those.
-  const root = project?.task?.root;
+  const projectRoots = projectRootsOf(project?.task);
+  const root = projectRoots[0];
+  const projectRootsKey = projectRoots.join('\0');
   const projectId = project?.id;
   const projectPermission = project?.task?.permission;
   const projectLeadReview = Boolean(project?.task?.leadReview);
-  const teamKey = projectId ? `${projectId}:${root ?? ''}:${projectPermission ?? ''}:${projectLeadReview ? '1' : '0'}` : undefined;
+  const teamKey = projectId ? `${projectId}:${projectRootsKey}:${projectPermission ?? ''}:${projectLeadReview ? '1' : '0'}` : undefined;
   const team = draft.team && draft.teamFor === teamKey ? draft.team : defaults;
   const appChoices = useDraftApps(appStatus, draft.apps ?? [], (apps) => onDraft({ ...draft, apps }), team?.settings.permission);
 
@@ -120,7 +123,7 @@ export function NewChat({
         const editRefused = root ? false : settings.defaultEditRefused;
         setDefaults(
           autoTeam(
-            root ? [root] : cwdsOf({ cwd: settings.defaultCwd, extraCwds: settings.defaultExtraCwds }),
+            projectRoots.length ? projectRoots : cwdsOf({ cwd: settings.defaultCwd, extraCwds: settings.defaultExtraCwds }),
             lastAutoConfirm(),
             settings.checksDefault,
             editRefused,
@@ -135,7 +138,7 @@ export function NewChat({
     return () => {
       current = false;
     };
-  }, [lang, root, projectId, projectPermission, projectLeadReview]);
+  }, [lang, projectRootsKey, projectId, projectPermission, projectLeadReview]);
 
   if (!team || !lead) return <div className="page-center muted">{loadError || <Loading page />}</div>;
 

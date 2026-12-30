@@ -839,12 +839,12 @@ test.describe('Ask the Project (persisted background lead Q&A & right-hand side 
       await page.setViewportSize(vp);
       await scroller.evaluate((el) => el.scrollTo({ top: 0, behavior: 'instant' }));
       const headBtns = page.locator('.task-head-actions > button');
-      await expect(headBtns).toHaveCount(3);
+      await expect(headBtns).toHaveCount(4);
       const headSameRow = await headBtns.evaluateAll((els) => {
         const tops = els.map((e) => Math.round(e.getBoundingClientRect().top));
         return tops.every((t) => Math.abs(t - tops[0]!) <= 2);
       });
-      expect(headSameRow, `header 3 buttons on one row at ${vp.width}x${vp.height}`).toBe(true);
+      expect(headSameRow, `header 4 buttons on one row at ${vp.width}x${vp.height}`).toBe(true);
       const topOverflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
       expect(topOverflow, `header at ${vp.width}x${vp.height}`).toBeLessThanOrEqual(1);
 
@@ -864,12 +864,13 @@ test.describe('Ask the Project (persisted background lead Q&A & right-hand side 
       const bandActions = band.locator('.task-band-actions');
       await expect(bandActions.locator('.task-ask-lead-btn')).toBeVisible();
       await expect(bandActions.locator('.task-files')).toBeVisible();
+      await expect(bandActions.locator('.task-share')).toBeVisible();
       await expect(bandActions.locator('.task-adjust')).toBeVisible();
       const bandSameRow = await bandActions.locator('> button').evaluateAll((els) => {
         const tops = els.map((e) => Math.round(e.getBoundingClientRect().top));
         return tops.every((t) => Math.abs(t - tops[0]!) <= 2);
       });
-      expect(bandSameRow, `sticky bar 3 buttons on one row at ${vp.width}x${vp.height}`).toBe(true);
+      expect(bandSameRow, `sticky bar 4 buttons on one row at ${vp.width}x${vp.height}`).toBe(true);
       const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
       expect(overflow, `scrolled sticky bar at ${vp.width}x${vp.height}`).toBeLessThanOrEqual(1);
     }

@@ -544,7 +544,7 @@ printf '{"cwd": "%s", "skills": [{"name": "run-%s", "description": ""}]}' "$PWD"
       mode: 0o755,
     });
     const probe = await new NativeSetupService({ bin: () => bin, env: () => ({ ...process.env }) }).get('codex', root);
-    expect(probe.problems).toEqual([{ kind: 'failed', detail: t().cliTooOld('Codex', '0.27.0', MIN_VERSIONS.codex!) }]);
+    expect(probe.problems).toEqual([{ kind: 'failed', detail: t().cliTooOld('OpenAI Codex', '0.27.0', MIN_VERSIONS.codex!) }]);
     expect(readFileSync(`${bin}.starts`, 'utf8').trim().split('\n')).toEqual(['--version']);
   });
 
@@ -660,16 +660,16 @@ printf '{"cwd": "%s", "skills": [{"name": "run-%s", "description": ""}]}' "$PWD"
       checkedAt: 1,
     };
     expect(withLang('en', () => nativeForClient(probe).errors)).toEqual([
-      'Codex did not answer in time.',
-      'Codex did not report its MCP servers.',
-      'Codex did not report its hooks.',
-      "Could not verify every item when querying Codex with Harness Relay's settings. Codex reported an error: invalid transport",
+      'OpenAI Codex did not answer in time.',
+      'OpenAI Codex did not report its MCP servers.',
+      'OpenAI Codex did not report its hooks.',
+      "Could not verify every item when querying OpenAI Codex with Harness Relay's settings. OpenAI Codex reported an error: invalid transport",
     ]);
     expect(withLang('zh-TW', () => nativeForClient(probe).errors)).toEqual([
-      'Codex 沒有在時間內回應。',
-      'Codex 沒有回報它的 MCP 伺服器。',
-      'Codex 沒有回報它的 hook。',
-      '依 Harness Relay 的啟動設定再次查詢 Codex 時，部分項目無法驗證。Codex 回報錯誤：invalid transport',
+      'OpenAI Codex 沒有在時間內回應。',
+      'OpenAI Codex 沒有回報它的 MCP 伺服器。',
+      'OpenAI Codex 沒有回報它的 hook。',
+      '依 Harness Relay 的啟動設定再次查詢 OpenAI Codex 時，部分項目無法驗證。OpenAI Codex 回報錯誤：invalid transport',
     ]);
     expect(nativeForClient(probe)).not.toHaveProperty('problems');
   });
@@ -977,7 +977,7 @@ describe.skipIf(process.platform === 'win32')('asking again the way Harness Rela
       'en',
       () => nativeForClient({ ...probe, problems: [{ kind: 'project-setup', files: '.claude/settings.json' }] }).errors,
     );
-    expect(text).toEqual([expect.stringMatching(/default folder's own Claude Code setup \(\.claude\/settings\.json\)/)]);
+    expect(text).toEqual([expect.stringMatching(/default folder's own Anthropic Claude Code setup \(\.claude\/settings\.json\)/)]);
   });
 
   it('Claude Code: is asked with the other working directories, as runs give them, and its answer kept apart', async () => {
@@ -1119,7 +1119,7 @@ describe.skipIf(process.platform === 'win32')('asking again the way Harness Rela
     expect(probe.builtinTools?.some((x) => x.leftOut)).toBe(false);
     expect(probe.problems).toEqual([{ kind: 'as-run-partial' }, { kind: 'as-run', cause: { kind: 'no-answer', part: 'tools' } }]);
     expect(withLang('en', () => nativeForClient(probe).errors[0])).toBe(
-      'Asking Claude Code again the way Harness Relay starts it ran out of time: what it had answered is marked, the rest is not.',
+      'Asking Anthropic Claude Code again the way Harness Relay starts it ran out of time: what it had answered is marked, the rest is not.',
     );
   });
 

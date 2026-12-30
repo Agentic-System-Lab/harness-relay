@@ -698,6 +698,84 @@ Inspect the incoming NDA against any provided playbook or standard commercial no
     { attribution: 'Harness Relay first-party offline skill; never auto-upgraded.' },
   ),
 
+  'manim-math-animation': skillDoc(
+    'manim-math-animation',
+    'Plan 3Blue1Brown-style mathematical and technical explainer scenes (scenes.md) and implement/render them locally with Manim Community Edition (manim CLI, MathTex, Axes, ThreeDScene, ValueTracker).',
+    `# Mathematical & Technical Animation (Manim Community)
+
+## Phase 1: Concept Discovery & Scene Composition (\`scenes.md\`)
+Before writing animation code for any non-trivial explainer:
+1. **Find the "aha moment" & narrative hook**: clarify the audience's background, target duration, and whether the goal is intuition-first or derivation-heavy. Pick one clear narrative structure:
+   - *Mystery → Investigation → Resolution* (start with a counterintuitive result, explore visually, then reveal why)
+   - *Build Up → Payoff* (introduce simple blocks, combine them, show the surprising emergence)
+   - *Two Perspectives → Unity* (show algebraic and geometric views separately, then reveal they are identical)
+   - *Wrong → Less Wrong → Right* (surface a common misconception, expose why it breaks, refine to the true model)
+   - *Specific → General* (solve one concrete numerical case before abstracting)
+2. **Write \`scenes.md\` first**: include **Overview** (topic, hook, prerequisites, estimated runtime, key insight), **Narrative Arc**, a shared **Color Palette** (encode meaning consistently: e.g., \`BLUE\` inputs, \`GREEN\` outputs, \`YELLOW\` focus/highlights, \`RED\` errors/negatives, \`WHITE\`/\`GREY\` neutral), **Mathematical Content** list, **Implementation Order**, and per-scene cards (**Duration**, **Purpose**, **Visual Elements**, **Content**, **Narration Notes**, **Technical Notes**).
+
+## Phase 2: Visual Storytelling & Pacing Rules
+- **Progressive disclosure**: build complex formulas and diagrams term-by-term rather than dumping the final equation on screen at once.
+- **Transform, don't replace**: morph related objects with \`TransformMatchingTex\`, \`TransformMatchingShapes\`, or \`ReplacementTransform\` to preserve visual continuity instead of abrupt \`FadeOut\`/\`FadeIn\`.
+- **Pause for insight**: insert deliberate \`self.wait(0.8–2.0)\` beats after revelations, and vary pacing between quick setup (\`LaggedStart\`) and slow conceptual transitions.
+- **Highlight purposefully**: use \`Indicate\`, \`Circumscribe\`, or \`SurroundingRectangle\` to guide attention without visual clutter.
+
+## Phase 3: Manim Community Edition (ManimCE) Implementation
+Target **Manim Community Edition** strictly (\`from manim import *\` and the \`manim\` CLI—never mix incompatible \`manimlib\` / \`manimgl\` APIs like \`ShowCreation\` or \`self.frame\`):
+- **Scenes**: subclass \`Scene\` for 2D, \`MovingCameraScene\` for zoom/pan (\`self.camera.frame.animate.scale(...).move_to(...)\`), and \`ThreeDScene\` for 3D (\`self.set_camera_orientation(phi=75 * DEGREES, theta=-45 * DEGREES)\`, \`self.move_camera(...)\`, and \`self.add_fixed_in_frame_mobjects(title)\` for HUD labels).
+- **Layout & Grouping**: position declaratively with \`VGroup\`, \`.arrange(DOWN, buff=0.4)\`, \`.next_to(...)\`, \`.align_to(...)\`, and \`.to_edge(...)\` so elements never overlap or clip off-frame.
+- **Math & Text**: use Python raw strings with \`MathTex(r"...")\` for LaTeX equations (split substrings or pass \`substrings_to_isolate\` for \`.set_color_by_tex(...)\` and \`TransformMatchingTex\`), and \`Text(...)\` for regular labels.
+- **Graphs & Dynamic Updaters**: use \`Axes\` / \`NumberPlane\` with labeled axes (\`axes.get_axis_labels()\`), \`axes.plot(...)\`, and \`axes.get_area(...)\`. Drive continuous parameters with \`ValueTracker\` + \`always_redraw\` or \`.add_updater(lambda m: ...)\`, and call \`mobject.clear_updaters()\` before transforming or fading out animated mobjects.
+- **Animation Sequencing**: combine simultaneous motions in one \`self.play(...)\`, stagger groups with \`LaggedStart(..., lag_ratio=0.15)\`, chain sequences with \`Succession\`, and tune \`run_time\` and \`rate_func\` (e.g., \`smooth\`, \`linear\`, \`there_and_back\`).
+
+## Phase 4: Local Render & Verification Loop
+1. **Check local tooling first**: verify \`manim checkhealth\` (requires Python, FFmpeg, and a local LaTeX installation when using \`MathTex\`/\`Tex\`). If \`manim\` is missing, inform the user how to install it instead of running unverified remote scripts.
+2. **Iterate fast at low quality**: render drafts with \`manim -ql scene.py SceneName\` (480p 15fps) or inspect a single end-state frame with \`manim -sql scene.py SceneName\` before committing to high-resolution renders.
+3. **Verify layout & readability**: inspect rendered frames for overlapping text, clipped equations, contrast, and timing before final delivery with \`manim -qh scene.py SceneName\` (1080p 60fps) or \`-qk\` (4K). Keep output files organized and never overwrite user-owned source assets destructively.`,
+    {
+      attribution:
+        'Adapted from adithya-s-k/manim_skill (skills/manim-composer/SKILL.md & skills/manimce-best-practices/SKILL.md, commit cef045011722, MIT License, Copyright (c) 2026 Adithya S Kolavi; excludes non-MIT ManimGL material). Offline snapshot; never auto-upgraded.',
+    },
+  ),
+
+  'hyperframes-video': skillDoc(
+    'hyperframes-video',
+    'Author, validate, preview, and render deterministic HTML/CSS/GSAP videos (product launches, explainers, kinetic typography, charts, and 16:9 / 9:16 social clips) locally with the HyperFrames CLI.',
+    `# Deterministic HTML Video Production (HyperFrames)
+
+## Phase 1: Scope, Spec & Local Environment Check
+1. **Confirm the brief before editing**: align on aspect ratio (default \`1920×1080\` at \`30 fps\`, or \`1080×1920\` for \`9:16\` vertical), target duration, whether audio/captions are requested, and the real source assets (product screens, logos, copy, data). For multi-scene films longer than ~15s, outline 2–3 distinct storyline directions and lock a concise \`SPEC.md\` (exact palette, typography, durations, shot list) before authoring HTML.
+2. **Check the local CLI first**: use the user's locally installed \`hyperframes\` CLI (never run remote installer pipes or usage-telemetry commands). Run \`hyperframes doctor --json\` before starting so missing FFmpeg/FFprobe or browser prerequisites are surfaced early.
+3. **Scaffold or inspect**: start a fresh project with \`hyperframes init <dir> --skip-skills\`, or inspect an existing composition with \`hyperframes timeline --json\` to preserve existing IDs, tracks, variables, and user edits.
+
+## Phase 2: Composition & Determinism Contract
+HyperFrames renders HTML to video by seeking one paused timeline frame-by-frame—every frame must be a pure function of timeline time:
+1. **Standalone root vs. sub-compositions**:
+   - Root \`index.html\` places \`<div data-composition-id="…">\` directly inside \`<body>\` (**never** wrap a standalone root in \`<template>\`) with \`data-width\`, \`data-height\`, \`data-fps\`, and \`data-duration\` (seconds). Root CSS uses \`width: 100%; height: 100%\` (never hardcode \`1920px\`/\`1080px\`).
+   - Modular scenes in \`compositions/*.html\` wrap their \`#root\`, \`<style>\`, and \`<script>\` **inside \`<template>\`** and match the host slot's \`data-composition-id\`, template root id, and \`window.__timelines["<id>"]\` key. Keep every DOM \`id\` unique across the assembled document (prefix with the scene id).
+2. **Declarative timing & editability**:
+   - Every timed element has \`class="clip"\`, \`data-start\`, and \`data-duration\` (in seconds) written in HTML with a stable \`id\`. \`data-track-index\` is only a timeline display lane; visual stacking uses \`z-index\`.
+   - Expose swappable copy, brand colors, and media via \`data-var-text\`, \`data-var-src\`, and CSS custom properties (\`var(--token)\`). Keep key visuals inside the 90% action-safe box and captions/titles inside 80% title-safe.
+3. **One paused timeline & strict determinism**:
+   - Build one \`gsap.timeline({ paused: true })\` per composition and register it **after** adding tweens: \`window.__timelines["<composition-id>"] = tl\`. The root's \`data-duration\` governs final render length.
+   - Zero \`Date.now()\`, unseeded \`Math.random()\`, runtime network fetches, \`setTimeout\`/\`setInterval\`, or infinite \`repeat: -1\` loops.
+
+## Phase 3: High-Impact Lint & Media Guardrails
+Avoid the most common build and render failures on the first pass:
+- **No GSAP/CSS transform conflict**: center with flex or \`inset\`, not CSS \`transform: translate(-50%, -50%)\` on elements animated by GSAP \`x\`/\`y\`; set initial motion states with \`gsap.fromTo(...)\` or \`xPercent\`/\`yPercent\`. Animate transforms rather than \`left\`/\`top\`/\`width\`/\`height\`.
+- **Never toggle clip visibility in GSAP**: do not tween \`display\`, \`visibility\`, or \`autoAlpha\` on a \`.clip\` element—animate an inner child instead.
+- **Framework-owned media**: never call \`.play()\`, \`.pause()\`, or seek \`<video>\`/\`<audio>\` in scripts, and never add \`crossorigin\` to media elements. Give every \`<audio>\` a unique \`id\` (otherwise it is omitted from the audio mix), put \`data-has-audio="true"\` on \`<video>\` only when keeping its audio (else \`muted\`), and never nest a timed \`<video data-start>\` inside another timed wrapper.
+- **Local assets & fonts**: reference files via relative \`assets/...\` paths (no leading \`/\`), and declare explicit \`@font-face\` rules pointing to local files in \`assets/fonts/\` for any custom font family.
+
+## Phase 4: Validate, Snapshot, Preview & Render
+1. **Run static & layout checks**: execute \`hyperframes check --json\` after edits and resolve every error first (lint errors suppress layout and contrast sampling).
+2. **Inspect frames visually**: capture key midpoints with \`hyperframes snapshot --at <seconds>\` (or \`--review\`) and verify typography, contrast, alignment, and safe zones before presenting.
+3. **Preview before final render**: start a local preview with \`hyperframes preview --background\` so the user can review and tweak timing, and run \`hyperframes render\` once checks pass and the user confirms (or explicitly asked for direct MP4 output).`,
+    {
+      attribution:
+        'Adapted from heygen-com/hyperframes (skills/hyperframes/SKILL.md, commit 408b524f9279, Apache License 2.0). Offline hardened snapshot (telemetry beacons, remote package downloads, and cloud prompts removed); never auto-upgraded.',
+    },
+  ),
+
   'deck-outline': skillDoc(
     'deck-outline',
     'Turn research or proposals into a slide-by-slide Pyramid/SCQA deck outline with assertion headlines, visual layout specs, evidence callouts, and speaker notes.',

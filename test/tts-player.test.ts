@@ -177,7 +177,7 @@ describe('TtsPlayer & pickBrowserVoice', () => {
     };
     player.playMessage(msg, { conversationId: 'c1', lang: 'zh-TW', roster: ['a1'] });
     expect(spoken).toHaveLength(1);
-    expect(spoken[0]!.text).toContain('這是由 Claude Code 扮演的角色，諧音冷梗手。');
+    expect(spoken[0]!.text).toContain('這是由 Anthropic Claude Code 扮演的角色，諧音冷梗手。');
     expect(spoken[0]!.text).toContain('今天剛好是聖誕節');
 
     player.playText({
@@ -188,7 +188,7 @@ describe('TtsPlayer & pickBrowserVoice', () => {
       provider: 'claude',
       lang: 'zh-TW',
     });
-    expect(spoken[1]!.text).toContain('這是由 Claude Code 扮演的角色，首席成員。');
+    expect(spoken[1]!.text).toContain('這是由 Anthropic Claude Code 扮演的角色，首席成員。');
     expect(spoken[1]!.text).toContain('目前沒有待處理項目。');
   });
 

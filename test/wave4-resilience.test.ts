@@ -125,10 +125,16 @@ describe('P1 Wave 4 (M3, B1, B4, B8, B11)', () => {
   });
 
   describe('B1: project working state ledger', () => {
-    it('enforces strict governance (agent writes ALWAYS pending) and guarantees BOTH constraint and open_question floors', () => {
-      expect(projectLedgerNeedsReview('agent')).toBe(true);
-      expect(projectLedgerNeedsReview('lead')).toBe(true);
-      expect(projectLedgerNeedsReview('user')).toBe(false);
+    it('follows project task review governance (auto active, manual pending, user always active) and guarantees BOTH constraint and open_question floors', () => {
+      // Auto task review (default): agent, lead, and user writes become active right away
+      expect(projectLedgerNeedsReview('agent')).toBe(false);
+      expect(projectLedgerNeedsReview('agent', 'auto')).toBe(false);
+      expect(projectLedgerNeedsReview('lead', 'auto')).toBe(false);
+      expect(projectLedgerNeedsReview('user', 'auto')).toBe(false);
+      // Manual task review: agent and lead writes wait as pending; direct user writes are still active immediately
+      expect(projectLedgerNeedsReview('agent', 'manual')).toBe(true);
+      expect(projectLedgerNeedsReview('lead', 'manual')).toBe(true);
+      expect(projectLedgerNeedsReview('user', 'manual')).toBe(false);
 
       const parsed = splitLedgerBlocks(
         'Here is my update.\n<ledger category="constraint">Never call external APIs in unit tests.</ledger>\n```\n<ledger category="decision">ignored in fence</ledger>\n```\n<ledger category="open_question">Should retry backoff cap at 60s?</ledger>',
@@ -181,6 +187,63 @@ describe('P1 Wave 4 (M3, B1, B4, B8, B11)', () => {
       expect(rendered).toContain('<project_ledger>');
       expect(rendered).toContain('Constraints:');
       expect(rendered).toContain('Open questions:');
+    });
+
+    it('Store.approvePendingProjectLedger promotes only pending entries in the target project and preserves active/archived and other groups', () => {
+      const g1 = { id: 'g_ap1', name: 'Project 1' };
+      const g2 = { id: 'g_ap2', name: 'Project 2' };
+      store.createGroup(g1);
+      store.createGroup(g2);
+      store.setTaskGroup(g1.id, true, 'Goal 1');
+      store.setTaskGroup(g2.id, true, 'Goal 2');
+
+      store.saveProjectLedgerEntry({
+        id: 'pl_pend',
+        groupId: g1.id,
+        category: 'decision',
+        text: 'Pending decision',
+        state: 'pending',
+        author: { kind: 'agent', name: 'Claude', provider: 'claude' },
+        createdAt: 100,
+        updatedAt: 100,
+      });
+      store.saveProjectLedgerEntry({
+        id: 'pl_act',
+        groupId: g1.id,
+        category: 'constraint',
+        text: 'Already active',
+        state: 'active',
+        author: { kind: 'user' },
+        createdAt: 100,
+        updatedAt: 100,
+      });
+      store.saveProjectLedgerEntry({
+        id: 'pl_arch',
+        groupId: g1.id,
+        category: 'correction',
+        text: 'Archived entry',
+        state: 'archived',
+        author: { kind: 'user' },
+        createdAt: 100,
+        updatedAt: 100,
+      });
+      store.saveProjectLedgerEntry({
+        id: 'pl_other',
+        groupId: g2.id,
+        category: 'open_question',
+        text: 'Other group pending',
+        state: 'pending',
+        author: { kind: 'agent', name: 'Claude', provider: 'claude' },
+        createdAt: 100,
+        updatedAt: 100,
+      });
+
+      expect(store.approvePendingProjectLedger(g1.id, 500)).toBe(1);
+      expect(store.projectLedgerEntry('pl_pend')).toMatchObject({ state: 'active', updatedAt: 500 });
+      expect(store.projectLedgerEntry('pl_act')).toMatchObject({ state: 'active', updatedAt: 100 });
+      expect(store.projectLedgerEntry('pl_arch')).toMatchObject({ state: 'archived', updatedAt: 100 });
+      expect(store.projectLedgerEntry('pl_other')).toMatchObject({ state: 'pending', updatedAt: 100 });
+      expect(store.approvePendingProjectLedger(g1.id, 600)).toBe(0);
     });
   });
 

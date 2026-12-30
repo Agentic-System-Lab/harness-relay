@@ -60,7 +60,7 @@ test.describe('templates on the CLIs that can run here', () => {
     expect(await memberClis(page)).toEqual([]);
     release();
     // Then one for each CLI installed and signed in here (the test server's three).
-    await expect.poll(() => memberClis(page)).toEqual(['Claude Code', 'Codex', 'Grok']);
+    await expect.poll(() => memberClis(page)).toEqual(['Anthropic Claude Code', 'OpenAI Codex', 'xAI Grok']);
     // Nothing was changed by the user: closing asks nothing.
     await page.keyboard.press('Escape');
     await expect(editor).toBeHidden();
@@ -72,7 +72,7 @@ test.describe('templates on the CLIs that can run here', () => {
     await flowNext(editor).click();
     expect(await memberClis(page)).toEqual([]);
     release();
-    await expect.poll(() => memberClis(page)).toEqual(['Claude Code', 'Codex']);
+    await expect.poll(() => memberClis(page)).toEqual(['Anthropic Claude Code', 'OpenAI Codex']);
     await expect(editor.locator('.member-row-role')).toHaveText(example.roles);
   });
 
@@ -87,13 +87,13 @@ test.describe('templates on the CLIs that can run here', () => {
       await page.locator('.preset-card.new-template .preset-main').click();
       const editor = page.getByRole('dialog');
       await flowNext(editor).click();
-      await expect.poll(() => memberClis(page)).toEqual(['Claude Code', 'Codex']);
+      await expect.poll(() => memberClis(page)).toEqual(['Anthropic Claude Code', 'OpenAI Codex']);
       await page.keyboard.press('Escape');
       // A built-in one (opened at its summary): Grok's member moves to a CLI that can run (both are
       // taken, so the first).
       await page.locator('.preset-card', { hasText: 'Three-way debate' }).locator('.preset-main').click();
       await changeStep(editor, en.template.flow.who);
-      await expect.poll(() => memberClis(page)).toEqual(['Claude Code', 'Codex', 'Claude Code']);
+      await expect.poll(() => memberClis(page)).toEqual(['Anthropic Claude Code', 'OpenAI Codex', 'Anthropic Claude Code']);
       await expect(editor.locator('.member-row', { hasText: '@Skeptic' })).toBeVisible();
       await expect(editor).toContainText('Skeptic used a program that cannot run on this computer yet (not installed, or not signed in)');
       // Unchanged otherwise, it can still be saved as the user's, with the member moved.
@@ -237,7 +237,7 @@ test.describe('templates', () => {
     await editor.getByRole('button', { name: '＋ Add a member' }).click();
     const list = editor.getByRole('group', { name: 'Add member' });
     await expect(list.getByRole('button')).toHaveCount(PROVIDERS.length);
-    await list.getByRole('button', { name: '＋ Codex' }).click();
+    await list.getByRole('button', { name: '＋ OpenAI Codex' }).click();
     expect(await names()).toHaveLength(4);
     await expect(editor.getByRole('textbox', { name: 'Member name' })).toHaveCount(2);
     // The summary says the new order and the new member: Architect moved after Builder, the new one last.
@@ -267,9 +267,9 @@ test.describe('templates', () => {
     // once the run is over, so that a slow runner's second round is not taken for the first.
     await settled(relay, id, 2 * TURN_MS);
     for (const [name, label] of [
-      ['Proposer', 'Claude Code'],
-      ['Pragmatist', 'Codex'],
-      ['Skeptic', 'Grok'],
+      ['Proposer', 'Anthropic Claude Code'],
+      ['Pragmatist', 'OpenAI Codex'],
+      ['Skeptic', 'xAI Grok'],
     ] as const) {
       const [first, second] = [replies(page, name).first(), replies(page, name).nth(1)];
       await expect(first.locator('.provider-tag')).toHaveText(label);

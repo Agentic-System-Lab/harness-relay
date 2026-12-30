@@ -74,6 +74,7 @@ const ACT_KINDS: ReadonlySet<Segment['kind']> = new Set([
   'interactive',
   'ui',
   'schedule',
+  'member-handoff',
 ]);
 
 /** What a reply shows for itself, worth knowing: notes of Harness Relay's, its memory, its project's messages, jobs, canvases. */

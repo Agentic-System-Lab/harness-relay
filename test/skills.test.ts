@@ -259,7 +259,7 @@ describe('the / menu (web)', () => {
       name: 'pdf',
       source: 'cli',
       provider: 'codex',
-      who: 'Codex',
+      who: 'OpenAI Codex',
     });
   });
 
@@ -515,8 +515,8 @@ describe('harness-relay-doctor', () => {
       cli(),
       cli({ provider: 'antigravity', accountLabel: 'default', members: [], setup: undefined, problem: 'timed out' }),
     ]);
-    expect(report).toContain('## Claude Code, account "Work"; members on it here: @Alice');
-    expect(report).toContain('[Claude Code](#/settings/claude)');
+    expect(report).toContain('## Anthropic Claude Code, account "Work"; members on it here: @Alice');
+    expect(report).toContain('[Anthropic Claude Code](#/settings/claude)');
     expect(report).toContain('Its own MCP servers (1, 2 tools');
     expect(report).toContain('"/p/CLAUDE.md (instructions, about 1000 tokens)"');
     expect(report).toContain('Left out already, as a whole: plugins.');
@@ -524,7 +524,7 @@ describe('harness-relay-doctor', () => {
     expect(report).toContain("Turned on for its runs (each adds to a turn's work): workflows.");
     expect(report).toContain('Hooks (1');
     expect(report).toContain('memory (about 100 tokens, in every briefing)');
-    expect(report).toContain('## Antigravity');
+    expect(report).toContain('## Google Antigravity');
     expect(report).toContain('Harness Relay cannot leave out anything this CLI loads by itself');
     expect(report).toContain('Could not be asked fully: timed out');
     expect(report).not.toContain('agent config of its own');

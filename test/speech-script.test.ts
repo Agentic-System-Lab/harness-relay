@@ -386,13 +386,19 @@ describe('speechScript — message layering & oral briefing context', () => {
 
   it('formats speaker and role introductions cleanly in zh-TW and en and uses valid Kokoro v1.1 English speaker IDs', () => {
     expect(formatSpeakerIntro({ speakerName: '諧音冷梗手', provider: 'claude', lang: 'zh-TW' })).toBe(
-      '這是由 Claude Code 扮演的角色，諧音冷梗手。',
+      '這是由 Anthropic Claude Code 扮演的角色，諧音冷梗手。',
     );
-    expect(formatSpeakerIntro({ speakerName: 'Claude Code', provider: 'claude', lang: 'zh-TW' })).toBe('這是 Claude Code。');
+    expect(formatSpeakerIntro({ speakerName: 'Anthropic Claude Code', provider: 'claude', lang: 'zh-TW' })).toBe(
+      '這是 Anthropic Claude Code。',
+    );
+    expect(formatSpeakerIntro({ speakerName: 'Claude', provider: 'claude', lang: 'zh-TW' })).toBe('這是 Anthropic Claude Code。');
     expect(formatSpeakerIntro({ speakerName: 'PunMaster', provider: 'claude', lang: 'en' })).toBe(
-      'This is PunMaster, played by Claude Code.',
+      'This is PunMaster, played by Anthropic Claude Code.',
     );
-    expect(formatSpeakerIntro({ speakerName: 'Claude Code', provider: 'claude', lang: 'en' })).toBe('This is Claude Code.');
+    expect(formatSpeakerIntro({ speakerName: 'Anthropic Claude Code', provider: 'claude', lang: 'en' })).toBe(
+      'This is Anthropic Claude Code.',
+    );
+    expect(formatSpeakerIntro({ speakerName: 'Claude', provider: 'claude', lang: 'en' })).toBe('This is Anthropic Claude Code.');
 
     const zhUtterances = extractMessageSpeech(
       {
@@ -409,7 +415,7 @@ describe('speechScript — message layering & oral briefing context', () => {
       { lang: 'zh-TW', depth: 'full' },
     );
     expect(zhUtterances).toHaveLength(1);
-    expect(zhUtterances[0]!.text).toContain('這是由 Claude Code 扮演的角色，諧音冷梗手。');
+    expect(zhUtterances[0]!.text).toContain('這是由 Anthropic Claude Code 扮演的角色，諧音冷梗手。');
     expect(zhUtterances[0]!.text).toContain('今天剛好是聖誕節');
     expect(zhUtterances[0]!.text).not.toContain('working out two jokes');
 

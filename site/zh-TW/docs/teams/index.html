@@ -252,6 +252,7 @@
           <li><a href="#members">團隊成員</a></li>
           <li><a href="#modes">三種對話模式</a></li>
           <li><a href="#change-the-team">在對話中修改團隊</a></li>
+          <li><a href="#policy-handoff">模型政策受限時切換其他成員</a></li>
           <li><a href="#writing-roles">寫出好的角色</a></li>
           <li><a href="#trouble">遇到問題</a></li>
           <li>
@@ -466,6 +467,20 @@
               <p>改用另一個程式的成員，會在那個程式開始新的 session，先讀過目前為止的對話。</p>
             </div>
           </div>
+        </section>
+
+        <section id="policy-handoff" aria-labelledby="policy-handoff-title">
+          <h2 id="policy-handoff-title">模型政策受限時切換其他成員</h2>
+          <p>
+            當某位成員因自身模型的內容、安全、分類器或使用政策而無法完成你的請求——與 Harness Relay 的檔案權限、沙盒或缺少工具不同——Harness Relay
+            會在該則回覆下方直接顯示<b>改由其他成員試試看？</b>卡片，並將該對話標示為<b>需要你處理</b>（通知收件匣、側邊欄狀態與即時提醒），直到你切換、略過或回覆。
+          </p>
+          <p>
+            候選成員會自動排序：優先顯示目前對話裡不同模型廠商的既有隊友，其次顯示本機已就緒、可一鍵加入團隊的其他 CLI 成員。點選任一成員即可將原本的問題直接轉交給他繼續回答，或按<b>不用了</b>略過。
+          </p>
+          <p>
+            Harness Relay 絕不會未經你點擊就自動切換到其他 CLI。從卡片加入新成員時，會沿用原成員的角色與任何較嚴格的個別權限上限，且無人值守的自動任務絕不會顯示這張卡片。
+          </p>
         </section>
 
         <section id="writing-roles" aria-labelledby="writing-roles-title">

@@ -12,7 +12,7 @@
 
 [![Harness Relay 83 秒介紹：專為 AI-native user 打造的本機 AI 團隊工作區，成員是你手上的 AI CLI。首席 agent 為問題設計 Claude Code、Codex 與 Grok 的團隊並回答，從回覆開分支，首席 agent 把對話分進群組，群組轉成專案、任務之間互傳訊息，你傳訊息給任務調整方向，最後是免費的 macOS、Windows、Linux 桌面版，手機也能打開](docs/media/intro-zh-TW.webp)](docs/media/intro-zh-TW.mp4)
 
-**專為 AI-native user 打造。** 在自己電腦上執行的 AI 團隊工作區，讓真正的 **Claude Code、Codex、Grok、Antigravity、Copilot 和 Muse Code** CLI，以及五個用你選的模型來源執行的開源 coding agent（**OpenCode、Goose、Cline、OpenHands 與 Pi**）在同一個地方合作。不管你做的是寫程式、寫規格、行銷文案、研究、教材還是日常營運，幫每位成員定好角色和分工，讓團隊在你的電腦上把事做完；超出你允許的範圍，都會先問你。
+**專為 AI-native user 打造。** 在自己電腦上執行的 AI 團隊工作區，讓真正的 **Anthropic Claude Code、OpenAI Codex、xAI Grok、Google Antigravity、GitHub Copilot 和 Meta Muse Code** CLI，以及五個用你選的模型來源執行的開源 coding agent（**OpenCode、Goose、Cline、OpenHands 與 Pi**）在同一個地方合作。不管你做的是寫程式、寫規格、行銷文案、研究、教材還是日常營運，幫每位成員定好角色和分工，讓團隊在你的電腦上把事做完；超出你允許的範圍，都會先問你。
 
 每個任務或問題都由首席 agent 從你的範本挑選團隊（或依範本調整、重新設計），團隊可以直接開始，也可以等你確認。Harness Relay 會用你自己的登入與工具執行這些 CLI，把每個 agent 還沒看過的訊息交給它，並把所有內容即時串流到同一個聊天畫面。
 
@@ -48,11 +48,11 @@
 - **[建立結構化面試評分表並校準候選人](https://harnessrelay.app/zh-TW/use-cases/#hiring-rubric)**：附上三份匿名候選人面試紀錄，預覽並按需套用自動推薦的「招募與人資」`interview-rubric` 技能；評分前團隊先向你確認季度優先目標，完成無偏誤校準並於「檔案」檢視 `DECISION-PACKET.md`。
 - **[三種方案實作並調校可玩的小遊戲](https://harnessrelay.app/zh-TW/use-cases/#tune-a-game)**：按需套用自動推薦的遊戲效能分析技能，三位成員在平行 git worktree 同時修正物理、粒子掉幀與判定框；比對差異套用最精簡的一版、檢視問題用量明細，再於應用程式預覽直接試玩。
 - **[審查 PCB 線路、BOM 清單與韌體點亮計畫](https://harnessrelay.app/zh-TW/use-cases/#review-pcb-bom)**：在「設定 → 工具」選取「硬體設計與嵌入式系統」，將離線沙盒腳本 `check-bom-gerber` 鎖定為 SHA-256 固定指令並按需套用工具包；接力團隊一次抓出 USB-C CC、上拉電阻、BOM 缺陷與缺少鑽孔層並寫入 `REV2-REVIEW.md`。
-- **[用自己的模型伺服器修訂合約](https://harnessrelay.app/zh-TW/use-cases/#contract-review)**：將 Claude Code、Codex、Grok 與首席成員全數指向自架 vLLM 上的 Qwen4 35B-A3B，按需套用「財務對帳與法務審閱」（`contract-redline`），在接力模式下逐條修訂合約草稿並輸出差異與 `REDLINE-MEMO.md`。
+- **[用自己的模型伺服器修訂合約](https://harnessrelay.app/zh-TW/use-cases/#contract-review)**：將 Anthropic Claude Code、OpenAI Codex、xAI Grok 與首席成員全數指向自架 vLLM 上的 Qwen4 35B-A3B，按需套用「財務對帳與法務審閱」（`contract-redline`），在接力模式下逐條修訂合約草稿並輸出差異與 `REDLINE-MEMO.md`。
 
 ## 功能
 
-- **十一個 coding agent 與你自己的 ACP harness，同一個本機工作區**：直接使用你已安裝的 CLI，保有它們各自的工具、session 與登入；開源 agent 用你的 API key 或你自己的 OpenAI 相容伺服器執行；任何支援 ACP 的 stdio CLI 也能在設定頁通過自動化相容性與安全性檢查後接入（缺少必備能力時阻擋並列出原因、修改建議與一鍵寄信回報；符合 ACP 但偏離設計處則以警告說明且仍可新增）；已加入的成員可隨時暫停或恢復，不必登出或刪除即可停止它參與討論與被派進新隊伍，並在同一個客製化團隊裡任意混搭。（[登入](docs/user-guide.zh-TW.md#2-分別登入各個-agent設定)、[暫停與恢復成員](docs/user-guide.zh-TW.md#暫停與恢復成員)、[模型來源](docs/user-guide.zh-TW.md#模型連線)、[自訂 ACP harness](docs/user-guide.zh-TW.md#自訂-acp-harness)）
+- **十一個 coding agent 與你自己的 ACP harness，同一個本機工作區**：直接使用你已安裝的 CLI，保有它們各自的工具、session 與登入；開源 agent 用你的 API key 或你自己的 OpenAI 相容伺服器執行（並可在卡片直接執行隔離唯讀的模型連線乾跑測試確認連線成功）；任何支援 ACP 的 stdio CLI 也能在設定頁通過自動化相容性與安全性檢查後接入（缺少必備能力時阻擋並列出原因、修改建議與一鍵寄信回報；符合 ACP 但偏離設計處則以警告說明且仍可新增）；已加入的成員可隨時暫停或恢復，不必登出或刪除即可停止它參與討論與被派進新隊伍，並在同一個客製化團隊裡任意混搭。（[登入](docs/user-guide.zh-TW.md#2-分別登入各個-agent設定)、[暫停與恢復成員](docs/user-guide.zh-TW.md#暫停與恢復成員)、[模型來源](docs/user-guide.zh-TW.md#模型連線)、[自訂 ACP harness](docs/user-guide.zh-TW.md#自訂-acp-harness)）
 - **成員卡通角色圖案與角色名片**：每位 CLI 成員都有符合代表色的原創卡通角色，並依當下對話的角色名稱與職責自動換上合身著裝（架構、實作、審查、資安、設計、研究、整合或首席）；點頭像或角色名稱即可開啟帶小動畫的角色名片檢視身份說明，內建範本與自動組隊的角色名稱也會與外觀語言（繁體中文或英文）一致。預設開啟，可在「設定 → 成員 → 可用的成員」最上方關閉。（[成員卡通角色圖案](docs/user-guide.zh-TW.md#成員卡通角色圖案)）
 - **每個問題都有自己的團隊**：首席 agent 從你的範本挑選或設計團隊（角色、模型、推理強度、發言順序），團隊會直接開始回答，你也可以要求先等你確認；開啟審閱時，團隊回答完它會審閱回覆，標出需要你注意的地方。（[自動組隊](docs/user-guide.zh-TW.md#自動組隊)、[範本](docs/user-guide.zh-TW.md#範本)、[首席 agent 審閱](docs/user-guide.zh-TW.md#首席成員審閱)）
 - **先看結果**：重點閱讀把每則完成的回覆收合到結論，並在一輪結束後整理出需要你處理的事、首席審閱的摘要（審閱卡片就在它下面）與每位成員的第一句話；回到對話時也會告訴你離開後新增了什麼。（[重點閱讀](docs/user-guide.zh-TW.md#重點閱讀)）
@@ -74,9 +74,9 @@
 - **發布到雲端**：預覽沒問題後，一鍵發布到你自己的 Render（網站與後端）和 Neon（PostgreSQL）免費帳號，經由你 GitHub 帳號裡的私人儲存庫。[發布應用程式](docs/user-guide.zh-TW.md#發布應用程式)
 - **會議與影片筆記**：對話旁的即時逐字稿，不必把任何 bot 加進通話：錄下會議聲音與你的麥克風，或邊看 YouTube、線上課程邊留下逐字稿，隨時截圖問團隊剛才聽到或看到的內容，結束後整理成附可點擊時間戳的摘要；在你的電腦上或用雲端語音模型轉寫，不保存影片檔。（[會議筆記](docs/user-guide.zh-TW.md#會議筆記)、[操作步驟](https://harnessrelay.app/zh-TW/docs/meetings/)）
 - **檔案、語音與分享**：附加檔案、資料夾與截圖、瀏覽工作目錄並在其中編輯、上傳或刪除檔案（用手機也行）、用只在你電腦上執行的語音輸入說話、用語音輸出聆聽成員回覆、本輪語音簡報與快速問首席成員的回答（系統、雲端或選配本機 Kokoro 語音），並把對話分享成 Markdown 或連結。（[瀏覽檔案](docs/user-guide.zh-TW.md#瀏覽檔案)、[語音輸入](docs/user-guide.zh-TW.md#語音輸入)、[語音輸出](docs/user-guide.zh-TW.md#語音輸出)、[分享對話](docs/user-guide.zh-TW.md#分享對話)）
-- **專案**：用專案把一個複雜任務拆成數個子任務（對話）一起做（**新專案**，或把群組轉成專案），也可先和首席成員進行唯讀一對一需求釐清對話，整理成精煉目標與排版好的需求規格（任務進行中亦可隨時回去補充需求並檢視調整現有任務）；它們共用目標、看板和資料夾，成員能互傳訊息，每個對話仍保有自己的團隊、脈絡和資料夾，成果經 Relay 檢查過密鑰與衝突才進到專案。每個任務完成都可以先等你審核，再往下進行。對話移進移出前都會先提醒你。（[專案](docs/user-guide.zh-TW.md#專案)）
+- **專案**：用專案把一個複雜任務拆成數個子任務（對話）一起做（**新專案**，或把群組轉成專案），也可先和首席成員進行唯讀一對一需求釐清對話，整理成精煉目標與排版好的需求規格（任務進行中亦可隨時回去補充需求並檢視調整現有任務）；它們共用目標、看板和資料夾，成員能互傳訊息，每個對話仍保有自己的團隊、脈絡和 worktree，成果經 Relay 檢查過密鑰與衝突才進到專案。多個相關專案可明確建立關聯（`depends-on`、`peer`、`reference`），唯讀共享對外工作狀態帳本、透過首席成員進行半自動跨專案溝通，並在跨專案關聯地圖（`#/projects/map`）總覽全局。每個任務完成都可以先等你審核，再往下進行。對話移進移出前都會先提醒你。（[專案](docs/user-guide.zh-TW.md#專案)）
 - **井然有序**：群組、釘選在最上面的對話、搜尋、唯讀「快速問首席成員」（支援文字、檔案／資料夾與語音，跨所有對話、自動任務、專案與用法直接問答並一鍵導向對應頁面）、側邊欄上每個對話的狀態、通知與提示音（手機上是推播通知），以及收著每一則通知的鈴鐺（每個瀏覽器都一樣）。（[群組](docs/user-guide.zh-TW.md#群組)、[釘選](docs/user-guide.zh-TW.md#釘選的對話)、[搜尋](docs/user-guide.zh-TW.md#搜尋)、[快速問首席成員](docs/user-guide.zh-TW.md#快速問首席成員)、[通知與提示音](docs/user-guide.zh-TW.md#通知與提示音)、[通知收件匣](docs/user-guide.zh-TW.md#通知收件匣)）
-- **設定 → 工具（推薦情境工具包、常用 App 與工具庫）**：從十二種工作情境一鍵套用 57 個離線純 Markdown 技能（含可選的零相依已鎖定沙盒驗證腳本）、68 個官方第一方 HTTPS MCP（含 Expo、BrowserStack、Figma、PostHog、Dagster+、Neon、Supabase、Greenhouse、Ramp、Mercury、Klaviyo、Mux、Microchip、Espressif、Nordic、Socket、Cloudflare Radar 與稽核日誌、Chainguard、Linear、Sentry、Notion、Meshy 3D 等）、25 個官方 CLI（含 `dbt`、`mb`（Metabase）、`uv`、`kicad-cli`、`pio`、`verilator`、`semgrep`、`trivy`、`gitleaks`、`osv-scanner`、`syft`、`promptfoo`、`garak`，其中 `gh`、`duckdb`、`pandoc`、`uv`、`metabase`、`eas`、`firebase` 支援於專用 `clis/` 資料夾一鍵安裝與移除，不改動系統 PATH）與常用 App，預設按需自動掛載省 token、支援預覽與線上編輯格式檢查且不做自動升版，並可在同頁下方直接管理自訂工具庫；自動組隊也能依問題在確認卡上動態推薦工具。[推薦情境工具包與常用 App](docs/user-guide.zh-TW.md#常用-app)
+- **設定 → 工具（推薦情境工具包、常用 App 與工具庫）**：從十二種工作情境一鍵套用 59 個離線純 Markdown 技能（含可選的零相依已鎖定沙盒驗證腳本）、68 個官方第一方 HTTPS MCP（含 Expo、BrowserStack、Figma、PostHog、Dagster+、Neon、Supabase、Greenhouse、Ramp、Mercury、Klaviyo、Mux、Microchip、Espressif、Nordic、Socket、Cloudflare Radar 與稽核日誌、Chainguard、Linear、Sentry、Notion、Meshy 3D 等）、27 個官方 CLI（含 `manim`、`hyperframes`、`dbt`、`mb`（Metabase）、`uv`、`kicad-cli`、`pio`、`verilator`、`semgrep`、`trivy`、`gitleaks`、`osv-scanner`、`syft`、`promptfoo`、`garak`，其中 `gh`、`duckdb`、`pandoc`、`uv`、`metabase`、`eas`、`firebase` 支援於專用 `clis/` 資料夾一鍵安裝與移除，不改動系統 PATH）與常用 App，預設按需自動掛載省 token、支援預覽與線上編輯格式檢查且不做自動升版，並可在同頁下方直接管理自訂工具庫；自動組隊也能依問題在確認卡上動態推薦工具。[推薦情境工具包與常用 App](docs/user-guide.zh-TW.md#常用-app)
 - **agent 自己的功能**：每個帳號開關各 CLI 自己的 subagent 與 Claude Code 的 workflow；subagent 的步驟收在啟動它的那一步底下；訊息直接送進正在發言的成員進行中的回合；你自己模型的上下文長度；成員自己的上限。（[Subagent 與 workflow](docs/user-guide.zh-TW.md#subagent-與-workflow)）
 - **背景工作**：成員把要跑很久的指令（訓練、很長的測試）交給 Harness Relay，在成員的回合結束後繼續執行，低於完全存取時在 Harness Relay 自己的沙箱裡，跑完叫醒成員；預設開啟，設定在工具庫。（[背景工作](docs/user-guide.zh-TW.md#背景工作)）
 - **互動式回覆**：十一個 CLI 的成員（含唯讀對話）都能回傳互動卡片（指標卡、原生圖表、可排序表格、方案比較、時間軸、即時試算器與決策卡）與無網路沙盒互動畫布，也能展開到對話旁的面板；預設開啟，設定在工具庫。（[互動式回覆](docs/user-guide.zh-TW.md#互動式回覆)）
@@ -128,7 +128,7 @@ docker compose logs relay
 
 ### 模型連線
 
-在 **設定 → 成員 → 模型連線** 中，**開源助理的 API Key** 可為 OpenCode、Goose、Cline、OpenHands 與 Pi 設定 OpenAI、Anthropic 或 xAI 的金鑰。這五個助理，加上 Claude Code、Codex、Grok 與 GitHub Copilot，也能使用 **自訂端點**。展開後即可連接自己的 OpenAI 相容伺服器（vLLM、Ollama、LM Studio 或 llama.cpp）。輸入端點網址與金鑰（選填），按 **載入模型**，勾選需要的模型，再按 **儲存**。Relay 會檢查每個勾選或手動輸入的模型 ID。伺服器未提供任何模型資料時，會詢問是否仍要儲存未驗證的 ID。成員的模型寫成「模型來源/模型」，例如 `openai/gpt-5.4-nano` 或 `homelab/muse-glimmer-30b-nvfp4`。這五個開源助理需要 API key 或自訂端點，不能使用 Claude 訂閱帳號或 Grok 的登入。
+在 **設定 → 成員 → 模型連線** 中，**開源助理的 API Key** 可為 OpenCode、Goose、Cline、OpenHands 與 Pi 設定 OpenAI、Anthropic 或 xAI 的金鑰。這五個助理，加上 Anthropic Claude Code、OpenAI Codex、xAI Grok 與 GitHub Copilot，也能使用 **自訂端點**。展開後即可連接自己的 OpenAI 相容伺服器（vLLM、Ollama、LM Studio 或 llama.cpp）。輸入端點網址與金鑰（選填），按 **載入模型**，勾選需要的模型，再按 **儲存**。Relay 會檢查每個勾選或手動輸入的模型 ID。伺服器未提供任何模型資料時，會詢問是否仍要儲存未驗證的 ID。成員的模型寫成「模型來源/模型」，例如 `openai/gpt-5.4-nano` 或 `homelab/muse-glimmer-30b-nvfp4`。這五個開源助理需要 API key 或自訂端點，不能使用 Claude 訂閱帳號或 Grok 的登入。
 
 怎麼設定，以及每個 agent 要注意的地方：使用者說明的[模型連線](docs/user-guide.zh-TW.md#模型連線)。每個 agent 怎麼運作，見「開源 agent」文件的 [OpenCode](docs/open-agents.zh-TW.md#opencode)、[Goose](docs/open-agents.zh-TW.md#goose)、[Cline](docs/open-agents.zh-TW.md#cline)、[OpenHands](docs/open-agents.zh-TW.md#openhands) 與 [Pi](docs/open-agents.zh-TW.md#pi)。
 
@@ -143,7 +143,7 @@ docker compose logs relay
 agent 會修改你的檔案、執行指令，所以 Harness Relay 讓它們只在你設定的範圍內做事：
 
 - **每個對話有自己的權限**：唯讀、可編輯、替我核准或完全存取。完全存取讓 agent 不必詢問就能執行任何指令，只在你信任的目錄中使用；其他權限下，超出範圍的動作會在對話中詢問你（替我核准時，先由首席 agent 審查：它認為安全的直接執行，推送與發佈一律不會）。
-- **完全存取以外的作業系統沙箱**：Claude Code、Codex、Grok、Antigravity（macOS 及支援 unprivileged user namespaces 的 Linux 上為 `agy` ≥ 1.6.2）、Copilot 與 Muse Code 用它們自己的，五個開源 agent 則在 [Harness Relay 自己的沙箱](docs/sandboxing.zh-TW.md#harness-relay-自己的沙箱)中執行。在 Antigravity 無法啟用終端機沙箱的環境（原生 Windows、較舊版本 `agy` 或受限的 Linux user namespaces），它想執行的每個指令都會先問你。各沙箱擋的東西不同，網路尤其如此（可編輯模式下，Grok 或 Copilot 執行的專案程式碼仍連得上網路），原生 Windows 上能用的沙箱也比較少，所以不信任的程式碼或指示請用唯讀。逐個平台的說明：[各平台的作業系統沙箱](docs/sandboxing.zh-TW.md#各平台)；逐個 CLI 的說明：[架構 → 權限對應](docs/architecture.zh-TW.md#權限對應)。
+- **完全存取以外的作業系統沙箱**：Anthropic Claude Code、OpenAI Codex、xAI Grok、Google Antigravity（macOS 及支援 unprivileged user namespaces 的 Linux 上為 `agy` ≥ 1.6.2）、GitHub Copilot 與 Meta Muse Code 用它們自己的，五個開源 agent 則在 [Harness Relay 自己的沙箱](docs/sandboxing.zh-TW.md#harness-relay-自己的沙箱)中執行。在 Antigravity 無法啟用終端機沙箱的環境（原生 Windows、較舊版本 `agy` 或受限的 Linux user namespaces），它想執行的每個指令都會先問你。各沙箱擋的東西不同，網路尤其如此（可編輯模式下，Grok 或 Copilot 執行的專案程式碼仍連得上網路），原生 Windows 上能用的沙箱也比較少，所以不信任的程式碼或指示請用唯讀。逐個平台的說明：[各平台的作業系統沙箱](docs/sandboxing.zh-TW.md#各平台)；逐個 CLI 的說明：[架構 → 權限對應](docs/architecture.zh-TW.md#權限對應)。
 - **agent 碰不到的地方**：完全存取以外，碰不到你瀏覽器的資料夾與 Harness Relay 的資料庫；在含有 Harness Relay 本身、你的家目錄或某個 CLI 自己資料夾的目錄中，不能使用可編輯模式。（[agent 不能讀寫的地方](docs/sandboxing.zh-TW.md#agent-不能讀寫的地方)）
 - **只接受你的瀏覽器**：伺服器只綁定 `127.0.0.1`、拒絕跨站請求，並且只接受你登入過的瀏覽器。只透過 `tailscale serve` 分享到你的 tailnet。（[架構 → 安全性](docs/architecture.zh-TW.md#安全性)、[用手機連線 → 安全性](docs/remote-access.zh-TW.md#安全性)）
 - **金鑰存在系統的金鑰儲存區**：API key 與 MCP 伺服器的機密值存在 macOS 鑰匙圈、Windows 認證管理員或 Linux 的 Secret Service；沒有這類儲存區的系統，才加密後存在資料庫。（[API key](docs/user-guide.zh-TW.md#api-key選用)）

@@ -15,6 +15,7 @@ export const ATTENTION_KINDS = [
   'reply-timeout',
   'handback',
   'blocked',
+  'handoff',
   'outbox',
   'adjustments',
   'ledger-review',
@@ -27,7 +28,7 @@ export const ATTENTION_KINDS = [
 
 export type AttentionKind = (typeof ATTENTION_KINDS)[number];
 
-/** Fixed total priority order (1..16): live turn blocks first, then agent asks, stops, then deferred items. */
+/** Fixed total priority order (1..17): live turn blocks first, then agent asks, stops, then deferred items. */
 export const ATTENTION_PRIORITY: Record<AttentionKind, number> = Object.fromEntries(ATTENTION_KINDS.map((k, i) => [k, i + 1])) as Record<
   AttentionKind,
   number
@@ -182,7 +183,7 @@ export function buildAttention(src: AttentionSources, scope: AttentionDigest['sc
       } else {
         kind = 'handback';
       }
-    } else if (need === 'approval' || need === 'confirm' || need === 'answer' || need === 'blocked') {
+    } else if (need === 'approval' || need === 'confirm' || need === 'answer' || need === 'blocked' || need === 'handoff') {
       kind = need;
     } else {
       continue;

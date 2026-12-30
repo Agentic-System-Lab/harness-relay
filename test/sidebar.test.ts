@@ -1,6 +1,20 @@
 import { describe, expect, it } from 'vitest';
 import { families, familyOf } from '../src/shared/family';
-import type { ConversationSummary } from '../src/shared/types';
+import type { ConversationGroup, ConversationSummary } from '../src/shared/types';
+import {
+  applyReorder,
+  compareConversationFamilies,
+  comparePinnedEntries,
+  parsePinnedRefKey,
+  pinnedRefKey,
+  reorderByDrop,
+  sidebarCanStepMove,
+  sidebarDropAction,
+  sidebarMoveResetsSortOrder,
+  sidebarPinEffect,
+  sidebarReorderAcceptsItem,
+  stepReorder,
+} from '../src/shared/sidebarOrder';
 import {
   ancestorsOf,
   branchCount,
@@ -8,12 +22,15 @@ import {
   familyIds,
   familySizes,
   foldedNow,
+  groupPinnedAt,
   groupSections,
   groupStatus,
   moveFamily,
   pendingPinTime,
+  pendingTopPinPosition,
   pinnedAt,
   pinnedConversations,
+  pinnedItems,
   revealIn,
   searchThreadBucket,
   searchThreadSections,
@@ -387,5 +404,86 @@ describe('search modal quick-switch thread sections', () => {
     // Empty sections are omitted; all-idle returns empty array.
     expect(searchThreadSections([conv({ id: 'r', running: true })], {}).map((s) => s.key)).toEqual(['running']);
     expect(searchThreadSections([conv({ id: 'seen', updatedAt: 100, lastStatus: 'done' })], { seen: 100 })).toEqual([]);
+  });
+});
+
+describe('pinned projects, groups and mixed pinned ordering', () => {
+  const proj: ConversationGroup = { id: 'p1', name: 'Launch', pinnedAt: 20, pinPosition: 1, task: { goal: 'Ship', since: 100 } };
+  const grp: ConversationGroup = { id: 'g1', name: 'Design', pinnedAt: 30, pinPosition: 0 };
+  const unpinnedGrp: ConversationGroup = { id: 'g2', name: 'Archive' };
+  const c1 = conv({ id: 'c1', title: 'Spec', pinnedAt: 10, pinPosition: 2 });
+  const c2 = conv({ id: 'c2', title: 'Notes' });
+
+  it('orders mixed pinned items by pinPosition, then pinnedAt descending, and applies optimistic pins and overrides', () => {
+    const list = pinnedItems([c1, c2], [proj, grp, unpinnedGrp]);
+    expect(list.map((e) => `${e.kind}:${e.id}`)).toEqual(['group:g1', 'group:p1', 'conversation:c1']);
+
+    // Newly pinned item optimistically prepends to the top even when existing items have explicit pinPosition.
+    const withPendingConv = pinnedItems([c1, c2], [proj, grp, unpinnedGrp], { c2: pendingPinTime([c1, c2], {}, 5, [proj, grp]) });
+    expect(withPendingConv.map((e) => `${e.kind}:${e.id}`)).toEqual(['conversation:c2', 'group:g1', 'group:p1', 'conversation:c1']);
+
+    const withPendingGroup = pinnedItems([c1, c2], [proj, grp, unpinnedGrp], {}, { g2: pendingPinTime([c1, c2], {}, 5, [proj, grp]) });
+    expect(withPendingGroup.map((e) => `${e.kind}:${e.id}`)).toEqual(['group:g2', 'group:g1', 'group:p1', 'conversation:c1']);
+
+    // Optimistic unpin hides immediately; groupPinnedAt reflects pending override.
+    expect(groupPinnedAt(proj, { p1: null })).toBeUndefined();
+    expect(groupPinnedAt(unpinnedGrp, { g2: 99 })).toBe(99);
+    expect(pinnedItems([c1, c2], [proj, grp], {}, { p1: null }).map((e) => `${e.kind}:${e.id}`)).toEqual(['group:g1', 'conversation:c1']);
+
+    // Optimistic drag reorder override reorders in place without losing unmentioned items.
+    const reordered = pinnedItems([c1, c2], [proj, grp], {}, {}, [
+      { kind: 'conversation', id: 'c1' },
+      { kind: 'group', id: 'g1' },
+      { kind: 'group', id: 'p1' },
+    ]);
+    expect(reordered.map((e) => `${e.kind}:${e.id}`)).toEqual(['conversation:c1', 'group:g1', 'group:p1']);
+    expect(pendingTopPinPosition([c1], [proj, grp])).toBe(-1);
+    expect(pendingTopPinPosition([conv({ id: 'legacy', pinnedAt: 10 })], [])).toBeUndefined();
+  });
+});
+
+describe('sidebar manual ordering helpers', () => {
+  it('places unordered new conversations above manually ordered ones, and respects optimistic section order', () => {
+    const groups: ConversationGroup[] = [{ id: 'g1', name: 'Work' }];
+    const list = [
+      conv({ id: 'fresh', updatedAt: 50, groupId: 'g1' }),
+      conv({ id: 'first', updatedAt: 100, groupId: 'g1', sortOrder: 0 }),
+      conv({ id: 'second', updatedAt: 500, groupId: 'g1', sortOrder: 1 }),
+    ];
+    expect(groupSections(list, groups)[0]!.trees.map((t) => t.id)).toEqual(['fresh', 'first', 'second']);
+    // Optimistic order applies immediately while waiting for the server.
+    expect(groupSections(list, groups, {}, { g1: ['second', 'first', 'fresh'] })[0]!.trees.map((t) => t.id)).toEqual([
+      'second',
+      'first',
+      'fresh',
+    ]);
+    // Moving a conversation optimistically to another group clears its old sortOrder so it lands at top.
+    const movedList = [conv({ id: 'a', updatedAt: 100, groupId: 'g1', sortOrder: 5 }), conv({ id: 'b', updatedAt: 200, sortOrder: 0 })];
+    expect(groupSections(movedList, groups, { a: null })[1]!.trees.map((t) => t.id)).toEqual(['a', 'b']);
+  });
+
+  it('permutes slots in place without losing omitted items or admitting out-of-scope / duplicate ids', () => {
+    expect(applyReorder(['d', 'a', 'b', 'c'], ['b', 'a', 'c'])).toEqual(['d', 'b', 'a', 'c']);
+    expect(applyReorder(['a', 'b', 'c'], ['c', 'ghost', 'c', 'a'])).toEqual(['c', 'b', 'a']);
+    expect(applyReorder(['a', 'b'], ['only-one'])).toEqual(['a', 'b']);
+    expect(reorderByDrop(['a', 'b', 'c'], 'c', 'a', 'before')).toEqual(['c', 'a', 'b']);
+    expect(reorderByDrop(['a', 'b', 'c'], 'a', 'b', 'after')).toEqual(['b', 'a', 'c']);
+    expect(reorderByDrop(['a', 'b', 'c'], 'a', 'b', 'before')).toBeUndefined();
+    expect(reorderByDrop(['a', 'b'], 'a', 'a', 'after')).toBeUndefined();
+    expect(stepReorder(['a', 'b', 'c'], 'b', 'up')).toEqual(['b', 'a', 'c']);
+    expect(stepReorder(['a', 'b', 'c'], 'b', 'down')).toEqual(['a', 'c', 'b']);
+    expect(stepReorder(['a', 'b'], 'a', 'up')).toBeUndefined();
+    expect(stepReorder(['a'], 'a', 'down')).toBeUndefined();
+    expect(sidebarCanStepMove(0, 1, 'up')).toBe(false);
+    expect(sidebarCanStepMove(0, 1, 'down')).toBe(false);
+    expect(parsePinnedRefKey(pinnedRefKey({ kind: 'group', id: 'g:1' }))).toEqual({ kind: 'group', id: 'g:1' });
+    expect(parsePinnedRefKey('bad')).toBeUndefined();
+    expect(parsePinnedRefKey('other:x')).toBeUndefined();
+    expect(comparePinnedEntries({ kind: 'conversation', id: 'a', pinnedAt: 10 }, { kind: 'group', id: 'b', pinnedAt: 10 })).toBeLessThan(0);
+    expect(compareConversationFamilies({ key: 'a', latestUpdatedAt: 10 }, { key: 'b', latestUpdatedAt: 10 })).toBeLessThan(0);
+    expect(sidebarPinEffect(true, true)).toBe('noop');
+    expect(sidebarReorderAcceptsItem(false, false)).toBe(false);
+    expect(sidebarMoveResetsSortOrder(true)).toBe(true);
+    expect(sidebarDropAction('project', 'groups', false, false)).toBe('ignore');
   });
 });

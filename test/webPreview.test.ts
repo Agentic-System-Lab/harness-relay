@@ -18,10 +18,12 @@ import {
   nextTerminalState,
   openPreviewTab,
   opensByItself,
+  parsePreviewStartEvent,
   pickPreviewEditFile,
   previewAnnotationDraft,
   previewEditDraft,
   previewShowsFolderButton,
+  previewStartPercent,
   previewStep,
   previewSuggestion,
   previewWidth,
@@ -621,12 +623,57 @@ describe("the preview's steps", () => {
     expect(at({})).toBeUndefined();
     expect(at({ starting: true })).toBe('prepare');
     expect(at({ starting: true, launching: true, mode: 'server' })).toBe('build');
+    expect(at({ starting: true, launching: true, mode: 'build' })).toBe('build');
     expect(at({ starting: true, launching: true, mode: 'static' })).toBe('start');
+    // Follows live server progress steps when available.
+    expect(
+      at({ starting: true, launching: true, mode: 'server', progress: { stage: 'packages', step: 'prepare', done: 4, total: 10 } }),
+    ).toBe('prepare');
+    expect(at({ starting: true, launching: true, mode: 'server', progress: { stage: 'start', step: 'start' } })).toBe('start');
     // A container's session is still being made: its terminal says when it builds.
     expect(at({ starting: true, launching: true, mode: 'container' })).toBe('prepare');
     // Started: until its page has loaded.
     expect(at({ session: true })).toBe('start');
     expect(at({ session: true, loaded: true })).toBeUndefined();
+  });
+
+  it('parses preview startup SSE events and computes monotonic progress percentages', () => {
+    expect(parsePreviewStartEvent(JSON.stringify({ type: 'progress', stage: 'packages', step: 'prepare', done: 12, total: 24 }))).toEqual({
+      type: 'progress',
+      stage: 'packages',
+      step: 'prepare',
+      done: 12,
+      total: 24,
+    });
+    expect(
+      parsePreviewStartEvent(
+        JSON.stringify({ type: 'ready', session: { id: 'p1', url: 'http://p.localhost/', origin: 'http://p.localhost' } }),
+      ),
+    ).toEqual({ type: 'ready', session: { id: 'p1', url: 'http://p.localhost/', origin: 'http://p.localhost' } });
+    expect(parsePreviewStartEvent(JSON.stringify({ type: 'error', status: 503, message: 'Build failed' }))).toEqual({
+      type: 'error',
+      status: 503,
+      message: 'Build failed',
+    });
+    for (const bad of ['not-json', '{}', '{"type":"progress","stage":"bogus","step":"build"}', '{"type":"ready","session":{}}']) {
+      expect(parsePreviewStartEvent(bad), bad).toBeUndefined();
+    }
+
+    expect(previewStartPercent(undefined)).toBeUndefined();
+    const percents = [
+      previewStartPercent({ stage: 'snapshot', step: 'prepare' })!,
+      previewStartPercent({ stage: 'image', step: 'prepare' })!,
+      previewStartPercent({ stage: 'packages', step: 'prepare', done: 0, total: 10 })!,
+      previewStartPercent({ stage: 'packages', step: 'prepare', done: 5, total: 10 })!,
+      previewStartPercent({ stage: 'packages', step: 'prepare', done: 10, total: 10 })!,
+      previewStartPercent({ stage: 'install', step: 'build' })!,
+      previewStartPercent({ stage: 'build', step: 'build' })!,
+      previewStartPercent({ stage: 'collect', step: 'build' })!,
+      previewStartPercent({ stage: 'start', step: 'start' })!,
+    ];
+    for (let i = 1; i < percents.length; i++) {
+      expect(percents[i]).toBeGreaterThanOrEqual(percents[i - 1]!);
+    }
   });
 
   it("follows a container's terminal, and leaves a running app to its own status", () => {

@@ -1,13 +1,16 @@
 import { splitAsk } from './ask';
 import { withoutHandoffBlocks } from './handoffs';
+import { withoutPolicyHandoff } from './policyHandoff';
 import { withoutMemoryBlocks } from './memory';
 import { withoutScheduleBlocks } from './scheduleProposal';
 import { withoutStepsTail } from './steps';
 import { withoutTaskBlocks } from './task';
 import { withoutProgressTail } from './tracking';
 import {
+  PROVIDER_SHORT_NAME,
   TTS_MAX_CHARS,
   TTS_OPENAI_VOICES,
+  isBuiltinProvider,
   providerLabel,
   type ChatMessage,
   type Lang,
@@ -765,6 +768,7 @@ function shortenDeepPaths(text: string): string {
 export function stripRelayControlBlocks(markdown: string): string {
   let s = markdown;
   s = withoutHandoffBlocks(s);
+  s = withoutPolicyHandoff(s, { partial: true });
   s = withoutStepsTail(s);
   s = withoutMemoryBlocks(s);
   s = withoutTaskBlocks(s);
@@ -1227,6 +1231,15 @@ function summarizePartForSpeech(part: MessagePart, speakerName: string, lang: La
       return undefined;
     case 'outbox':
       if (part.status === 'pending') {
+        if (part.preview.toolRequest) {
+          return {
+            layer: 'act',
+            text:
+              lang === 'zh-TW'
+                ? `${speakerName} 建議「${part.title}」，等你確認。`
+                : `${speakerName} suggested ${part.title} and is waiting for your decision.`,
+          };
+        }
         return {
           layer: 'act',
           text:
@@ -1270,6 +1283,23 @@ function summarizePartForSpeech(part: MessagePart, speakerName: string, lang: La
             : `${speakerName} proposed a schedule for ${label} and is waiting for confirmation.`,
       };
     }
+    case 'member-handoff': {
+      if (part.status === 'switched' && part.chosen) {
+        return {
+          layer: 'know',
+          text: lang === 'zh-TW' ? `已將問題轉交給 ${part.chosen.name}。` : `Handed off the question to ${part.chosen.name}.`,
+        };
+      }
+      if (part.status === 'dismissed') return undefined;
+      const names = part.options.map((o) => o.name).join(lang === 'zh-TW' ? '、' : ', ');
+      return {
+        layer: 'act',
+        text:
+          lang === 'zh-TW'
+            ? `${speakerName} 因模型政策限制無法完成，你可以切換給其他成員${names ? `（${names}）` : ''}繼續處理。`
+            : `${speakerName} could not complete this due to model policy; you can switch to another member${names ? ` (${names})` : ''}.`,
+      };
+    }
     case 'command': {
       const label = part.proposal.name || 'command';
       return {
@@ -1305,19 +1335,24 @@ export type SpeakableMessage = Pick<
 
 /**
  * Builds a concise spoken introduction naming which provider/member plays the role and the role's name
- * before reading the reply body (e.g. "這是由 Claude Code 扮演的角色，諧音冷梗手。").
+ * before reading the reply body (e.g. "這是由 Anthropic Claude Code 扮演的角色，諧音冷梗手。").
  */
 export function formatSpeakerIntro(opts: { speakerName: string; provider?: string; lang: Lang }): string {
   const cleanName = opts.speakerName.trim().replace(/^@+/, '');
-  const providerName = opts.provider?.trim() ? providerLabel(opts.provider.trim() as Provider) : '';
+  const rawProvider = opts.provider?.trim();
+  const providerName = rawProvider ? providerLabel(rawProvider as Provider) : '';
   if (!cleanName && !providerName) return '';
-  const same = Boolean(cleanName && providerName && cleanName.toLowerCase() === providerName.toLowerCase());
+  const shortName = rawProvider && isBuiltinProvider(rawProvider) ? PROVIDER_SHORT_NAME[rawProvider] : '';
+  const lower = cleanName.toLowerCase();
+  const same = Boolean(
+    cleanName && providerName && (lower === providerName.toLowerCase() || (shortName && lower === shortName.toLowerCase())),
+  );
   if (opts.lang === 'zh-TW') {
     if (providerName && cleanName && !same) return `這是由 ${providerName} 扮演的角色，${cleanName}。`;
-    return `這是 ${cleanName || providerName}。`;
+    return `這是 ${providerName || cleanName}。`;
   }
   if (providerName && cleanName && !same) return `This is ${cleanName}, played by ${providerName}.`;
-  return `This is ${cleanName || providerName}.`;
+  return `This is ${providerName || cleanName}.`;
 }
 
 /**

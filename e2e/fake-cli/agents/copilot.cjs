@@ -608,7 +608,7 @@ module.exports = {
   provider: 'copilot',
   bin: 'copilot',
   aliases: [],
-  label: 'Copilot',
+  label: 'GitHub Copilot',
   name: 'Copilot',
   version: `GitHub Copilot CLI ${VERSION}.`,
   versionRe: /^GitHub Copilot CLI 1\.0\.999\.$/m,

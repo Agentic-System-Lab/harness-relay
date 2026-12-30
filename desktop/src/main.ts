@@ -4,7 +4,7 @@
  * system tray (Windows, Linux). Closing the window leaves the server running, so a phone reaches it
  * through `tailscale serve` (docs/remote-access.md); the menu also opens the chat in the browser.
  */
-import { existsSync, mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { homedir, tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -56,6 +56,7 @@ import {
   chatAddress,
   crashNotice,
   displayMediaDecision,
+  finalizeDefaultOpenAtLogin,
   hasForbiddenDebugArg,
   HIDDEN_ARG,
   guardContents,
@@ -66,6 +67,7 @@ import {
   permissionChecked,
   planWindowsShortcutRepair,
   reopenAction,
+  resolveDefaultOpenAtLogin,
   resolveWindowsShortcutIcon,
   startedAtLogin,
   tailnetName,
@@ -84,6 +86,7 @@ import { LiveMenu, menuText, patchMenu, REOPEN_DELAY_MS } from './traymenu';
 import {
   afterWslProblem,
   afterWslSetupCommand,
+  cleanupStaleWslRollbackSnapshot,
   elevatedWslLaunch,
   hasRebootedSince,
   isRebootRequiredResult,
@@ -91,10 +94,13 @@ import {
   pickedForServer,
   prepareWsl,
   probeWslStatus,
+  readWslDbSchemaVersion,
   rebootFailureOutcome,
+  restoreWslDb,
   serverKey,
   serverRuntime,
   setupWslDocker,
+  snapshotWslDb,
   spawnWslServer,
   systemBootAt,
   windowsPathOf,
@@ -118,6 +124,7 @@ import {
   type KeyringReader,
   type NativeDataInspection,
 } from './wslMigrate';
+import { WslBridgeClient } from './wslBridge';
 import {
   appImageDownload,
   appImageTarget,
@@ -133,23 +140,26 @@ import {
   DOWNLOAD_CONNECTIONS,
   downloadUpdate,
   type Fetch,
+  fetchReleaseByTag,
   FIRST_CHECK_MS,
   installPlan,
   isNewer,
   LimitWait,
   macAppOf,
-  oneAtATime,
   placeAppImage,
   relaunchCommand,
   relaunchEnv,
   removeAppImageLeftovers,
   removeMacLeftovers,
+  rollbackMacApp,
   stageMacApp,
   type StartCommand,
   takesCandidates,
   swapMacApp,
+  undoRollbackMacApp,
   UpdateError,
   updateSystem,
+  verifyMacBundle,
   verifyWindowsInstaller,
   whenIdle,
   WINDOWS_INSTALLER_ARGS,
@@ -157,9 +167,33 @@ import {
   type UpdateRelease,
   type Updating,
 } from './update';
+import {
+  backupAppImage,
+  cacheWindowsInstallers,
+  cleanupStaleRollbackArtifacts,
+  clearRollbackState,
+  hasSchemaAdvanced,
+  loadRollbackState,
+  readSqliteUserVersion,
+  recordRolledBackWindowsInstaller,
+  releaseTagPage,
+  restoreNativeDb,
+  rollbackDir,
+  sanitizeVersionSegment,
+  saveRollbackState,
+  shouldOfferCrashRollback,
+  snapshotNativeDb,
+  stageRollbackAppImage,
+  toRollbackOffer,
+  validateRollbackRecord,
+  verifyCachedWindowsInstaller,
+  type RollbackDbSnapshot,
+  type RollbackRecord,
+} from './rollback';
 import { decodeUpdateSource, type BuiltUpdateSource } from './updateSource';
 import { MIRROR } from '../../site/assets/downloads.js';
-import { findTailscale, sharePlan, Tailscale } from '../../src/server/tailscale';
+import { compareSemver, parseVersion, semverOf } from '../../scripts/release';
+import { findTailscale, inspectTailscale, persistentSharePlan, setupPersistentTailscale, Tailscale } from '../../src/server/tailscale';
 
 /** The version the app was built as (desktop/scripts/build.ts): a release's date version, or the package's. */
 declare const __RELAY_VERSION__: string;
@@ -326,10 +360,18 @@ function wslLocation(env: NodeJS.ProcessEnv, distro = WSL_DISTRO): string {
   return join(env.LOCALAPPDATA ?? join(homedir(), 'AppData', 'Local'), 'Harness Relay', distro === WSL_DISTRO ? 'wsl' : distro);
 }
 
-/** The key of this build's server (`serverKey`): its version and its server.mjs. */
+/** The key of this build's server (`serverKey`): its version, its `server.mjs`, and its `web/index.html`. */
 function thisServerKey(): string {
-  const file = statSync(join(serverDir(), 'server.mjs'));
-  return serverKey(__RELAY_VERSION__, { size: file.size, mtimeMs: file.mtimeMs });
+  const dir = serverDir();
+  const file = statSync(join(dir, 'server.mjs'));
+  let webIndex: { size: number; mtimeMs: number } | undefined;
+  try {
+    const st = statSync(join(dir, 'web', 'index.html'));
+    webIndex = { size: st.size, mtimeMs: st.mtimeMs };
+  } catch {
+    /* COPY_SCRIPT fails closed if web/index.html is missing */
+  }
+  return serverKey(__RELAY_VERSION__, { size: file.size, mtimeMs: file.mtimeMs }, webIndex);
 }
 
 /**
@@ -650,8 +692,16 @@ function run(): void {
    * another network GitHub may answer).
    */
   const limitWait = new LimitWait(() => void checkForUpdate());
-  /** Updating, from asking the user to the switch: asked for again meanwhile (the menu, the chat), it does nothing. */
-  const updateOnce = oneAtATime(() => runUpdate());
+  /** Mutual-exclusion guard shared by updates and rollbacks: never run two version switches at once. */
+  let transitionBusy = false;
+  /** Validated rollback record for the running version, if an update left a recoverable previous version. */
+  let rollbackRecord: RollbackRecord | undefined;
+  /** Whether rolling back uses a local backup (true) or downloads the previous installer (Windows first upgrade). */
+  let rollbackOffline = false;
+  /** Whether the live DB schema has moved past `rollbackRecord.dbSnapshot.schemaVersion` (checked asynchronously). */
+  let rollbackSchemaChanged = false;
+  /** Ensures the post-update startup-failure rollback prompt is shown at most once per launch. */
+  let crashRollbackPrompted = false;
   /** The chat's checks the app owes an answer to. */
   const checkAnswers = new CheckAnswers();
   /** While an update waits for the conversations: switches at once (the menu's "Switch to the new version now"). */
@@ -705,6 +755,12 @@ function run(): void {
     }) === 'wsl';
   /** A `wsl --terminate` after the server in WSL2 was killed: the next setup waits for it, which would stop it otherwise. */
   let terminating: Promise<void> = Promise.resolve();
+  /** Windows -> WSL2 loopback bridge client so WSL2 NAT mode can reach Windows' localhost servers. */
+  let wslBridge: WslBridgeClient | undefined;
+  const stopWslBridge = () => {
+    wslBridge?.stop();
+    wslBridge = undefined;
+  };
   /** Windows' folder dialog is open for the server: one at a time. */
   let picking = false;
 
@@ -875,11 +931,26 @@ function run(): void {
       case 'update-install':
         void installFromChat();
         return;
+      case 'update-rollback':
+        void rollbackFromChat();
+        return;
       case 'wsl-setup':
         void runWslGuidedSetup({ migrateData: request.migrateData, fromChat: true });
         return;
       case 'wsl-docker-setup':
         void runWslDockerSetup(Boolean(request.serverInDockerGroup));
+        return;
+      case 'wsl-bridge':
+        if (process.platform === 'win32' && runtime === 'wsl' && supervisor.state.kind === 'running') {
+          stopWslBridge();
+          wslBridge = new WslBridgeClient({
+            tunnelPort: request.port,
+            token: request.token,
+            serverPort: supervisor.state.port,
+            log: (line) => log.write(`${line}\n`),
+          });
+          wslBridge.start();
+        }
         return;
       case 'pick-folder':
         void pickFolderForServer(request);
@@ -907,6 +978,12 @@ function run(): void {
       case 'phone-address':
         void answerPhoneAddress(request);
         return;
+      case 'tailscale-status':
+        void answerTailscaleStatus(request);
+        return;
+      case 'tailscale-setup':
+        void answerTailscaleSetup(request);
+        return;
       default:
         // A request added to the supervisor's REQUESTS needs its own case here.
         request satisfies never;
@@ -914,6 +991,11 @@ function run(): void {
   });
   supervisor.on('state', (state) => {
     if (state.kind === 'running' || previous.kind === 'running') serverGen++;
+    if (state.kind === 'stopped' || state.kind === 'stopping') stopWslBridge();
+    if (state.kind === 'running') {
+      markRollbackVerified();
+      void refreshRollbackSchemaState();
+    }
     updateTray();
     // A server that just started (or started again) learns what the chat shows of updates.
     if (state.kind === 'running') tellServer();
@@ -1016,6 +1098,94 @@ function run(): void {
     supervisor.tell({ type: 'phone-address', id: request.id, ...(url ? { url } : {}) });
   }
 
+  /** Answers Settings → Notifications → Open on another device's live computer Tailscale status query. */
+  async function answerTailscaleStatus(request: Extract<ServerRequest, { type: 'tailscale-status' }>): Promise<void> {
+    const gen = serverGen;
+    try {
+      const state = supervisor.state;
+      if (state.kind !== 'running' || request.port !== state.port) {
+        if (state.kind === 'running') supervisor.tell({ type: 'tailscale-status', id: request.id });
+        return;
+      }
+      let bin = findTailscale(env);
+      if (!bin) {
+        await loadEnv(true);
+        if (gen !== serverGen || supervisor.state.kind !== 'running') return;
+        bin = findTailscale(env);
+      }
+      const ts = bin ? new Tailscale(bin, env) : undefined;
+      const status = await inspectTailscale(ts, state.port, { openAtLogin: openAtLogin(true) });
+      if (gen !== serverGen || supervisor.state.kind !== 'running') return;
+      if (status.dnsName) rememberTailnet(status.dnsName);
+      const nextUrl = status.running ? status.servedUrl : undefined;
+      if (nextUrl !== phoneUrl) {
+        phoneUrl = nextUrl;
+        updateTray();
+      }
+      supervisor.tell({ type: 'tailscale-status', id: request.id, status });
+    } catch {
+      if (gen !== serverGen || supervisor.state.kind !== 'running') return;
+      supervisor.tell({ type: 'tailscale-status', id: request.id });
+    }
+  }
+
+  /**
+   * Runs persistent (`--bg`) Tailscale Serve setup when the user clicks "Set up Tailscale on this computer"
+   * in Settings, remembers the tailnet hostname for restarts, and ensures Open at login is enabled so
+   * remote access survives computer restarts.
+   */
+  async function answerTailscaleSetup(request: Extract<ServerRequest, { type: 'tailscale-setup' }>): Promise<void> {
+    const gen = serverGen;
+    try {
+      const state = supervisor.state;
+      if (state.kind !== 'running' || request.port !== state.port) {
+        if (state.kind === 'running') {
+          supervisor.tell({ type: 'tailscale-setup', id: request.id, outcome: { kind: 'failed', output: 'Server is not running' } });
+        }
+        return;
+      }
+      await loadEnv(true);
+      if (gen !== serverGen || supervisor.state.kind !== 'running') return;
+      const bin = findTailscale(env);
+      const ts = bin ? new Tailscale(bin, env) : undefined;
+      const outcome = await setupPersistentTailscale(ts, state.port);
+      if (gen !== serverGen || supervisor.state.kind !== 'running') return;
+      if (outcome.kind === 'needs-approval') {
+        void shell.openExternal(outcome.link);
+      }
+      if (outcome.kind === 'ready') {
+        rememberTailnet(outcome.dnsName);
+        phoneUrl = outcome.url;
+        let needsLoginItemApproval = false;
+        if (!openAtLogin(true)) {
+          try {
+            needsLoginItemApproval = writeOpenAtLogin(true).needsApproval;
+            markOpenAtLoginInitialized();
+          } catch {
+            /* best effort: Tailscale Serve persistence still succeeded */
+          }
+          cachedOpenAtLogin = undefined;
+        }
+        const loginOn = openAtLogin(true);
+        updateTray();
+        supervisor.tell({
+          type: 'tailscale-setup',
+          id: request.id,
+          outcome: {
+            ...outcome,
+            openAtLogin: loginOn,
+            ...(needsLoginItemApproval ? { needsLoginItemApproval: true } : {}),
+          },
+        });
+        return;
+      }
+      supervisor.tell({ type: 'tailscale-setup', id: request.id, outcome });
+    } catch (err) {
+      if (gen !== serverGen || supervisor.state.kind !== 'running') return;
+      supervisor.tell({ type: 'tailscale-setup', id: request.id, outcome: { kind: 'failed', output: (err as Error).message } });
+    }
+  }
+
   /**
    * Resolves the fallback working directory (`RELAY_DEFAULT_CWD`): fresh installs get `~/harnessrelay/chats`
    * created automatically and persisted in `desktop.json`; existing installs keep the user's home folder
@@ -1083,6 +1253,7 @@ function run(): void {
         defaultCwd,
         allowedHosts: name ? [name] : [],
         browserDir: browser,
+        rollbackDir: rollbackDir(userData),
       });
       await useRuntime(childEnv);
       const state = await supervisor.start(childEnv, prefs.port);
@@ -1780,6 +1951,24 @@ function run(): void {
       else if (response === 1) app.quit();
       return;
     }
+    if (shouldOfferCrashRollback({ record: rollbackRecord, error, alreadyPrompted: crashRollbackPrompted }) && rollbackRecord) {
+      crashRollbackPrompted = true;
+      const prevVer = rollbackRecord.previousVersion;
+      const { response } = await dialog.showMessageBox({
+        type: 'error',
+        message: t.startFailedAfterUpdate(__RELAY_VERSION__, prevVer),
+        detail: t.startFailedAfterUpdateDetail(prevVer, error.log.slice(-1500)),
+        buttons: [t.rollbackToPrevious(prevVer), t.showLog, t.ok],
+        defaultId: 0,
+        cancelId: 2,
+      });
+      if (response === 0) {
+        await rollbackVersion({ skipConfirm: true, preferRestoreDb: true });
+      } else if (response === 1) {
+        void shell.openPath(logFile);
+      }
+      return;
+    }
     const { response } = await dialog.showMessageBox({
       type: 'error',
       message: error.kind === 'timeout' ? t.startTimedOut : t.startFailed,
@@ -1934,7 +2123,8 @@ function run(): void {
     }
     rememberTailnet(net.dnsName);
     // Never take over what the computer already shares on an HTTPS port (nor when that is unknown).
-    const plan = sharePlan(await net.tailscale.serveStatus(), prefs.port);
+    // Upgrade ephemeral foreground serves to persistent `--bg` so sharing survives computer restarts.
+    const plan = persistentSharePlan(await net.tailscale.serveStatus(), prefs.port);
     if (plan.kind === 'unknown') {
       await dialog.showMessageBox({ type: 'warning', message: t.tailscaleFailed, detail: t.tailscaleStatusUnknown, buttons: [t.ok] });
       return;
@@ -2056,6 +2246,10 @@ function run(): void {
       updates: checksUpdates(),
       current: __RELAY_VERSION__,
       update,
+      rollback: rollbackRecord
+        ? toRollbackOffer(rollbackRecord, { offline: rollbackOffline, schemaChanged: rollbackSchemaChanged })
+        : undefined,
+      rolledBackFrom: prefs.rolledBackFrom,
       updating,
       checking,
       checkedAt,
@@ -2082,6 +2276,101 @@ function run(): void {
     await installUpdate();
   }
 
+  /** Rollback, chosen in the chat: asked first, as from the menu, with the chat's window in front for it. */
+  async function rollbackFromChat(): Promise<void> {
+    if (win && !win.isDestroyed()) {
+      if (win.isMinimized()) win.restore();
+      win.show();
+      win.focus();
+    }
+    await rollbackVersion();
+  }
+
+  /**
+   * Loads and validates any rollback record left by the previous update. Stale records (after a
+   * rollback or a manual reinstall) are cleared; stale `rolledBackFrom` entries are also cleared.
+   */
+  function initRollbackState(): void {
+    const loaded = loadRollbackState(userData);
+    const macApp = process.platform === 'darwin' && app.isPackaged ? macAppOf(process.execPath) : undefined;
+    const validation = validateRollbackRecord(loaded, {
+      platform: process.platform,
+      packaged: app.isPackaged,
+      currentVersion: __RELAY_VERSION__,
+      currentSemver: app.getVersion(),
+      userData,
+      macApp,
+      appImage: process.env.APPIMAGE,
+    });
+    if (loaded && validation.valid) {
+      rollbackRecord = loaded;
+      rollbackOffline = validation.offline;
+    } else {
+      rollbackRecord = undefined;
+      rollbackOffline = false;
+      try {
+        cleanupStaleRollbackArtifacts({
+          userData,
+          dataDir: nativeDataDir(),
+          currentVersion: __RELAY_VERSION__,
+          currentSemver: app.getVersion(),
+        });
+      } catch {
+        /* next start */
+      }
+      if (process.platform === 'win32' && wantsWsl()) {
+        void cleanupStaleWslRollbackSnapshot(wslHost(env));
+      }
+    }
+    // Clear `rolledBackFrom` once the user is running that version again or a newer one.
+    if (prefs.rolledBackFrom) {
+      const parsed = parseVersion(prefs.rolledBackFrom);
+      const stale =
+        prefs.rolledBackFrom === __RELAY_VERSION__ || (parsed.ok && compareSemver(semverOf(parsed.value), app.getVersion()) <= 0);
+      if (stale) {
+        const { rolledBackFrom: _r, ...rest } = prefs;
+        prefs = rest;
+        try {
+          savePrefs(prefsFile, prefs);
+        } catch {
+          /* kept in memory */
+        }
+      }
+    }
+  }
+
+  /** Clears `pendingVerification` once the newly updated version starts its server cleanly. */
+  function markRollbackVerified(): void {
+    if (!rollbackRecord?.pendingVerification) return;
+    const { pendingVerification: _p, ...verified } = rollbackRecord;
+    rollbackRecord = verified;
+    try {
+      saveRollbackState(userData, verified);
+    } catch {
+      /* best effort */
+    }
+  }
+
+  /** Checks asynchronously whether the live DB schema has advanced past the pre-update snapshot. */
+  async function refreshRollbackSchemaState(): Promise<void> {
+    const snap = rollbackRecord?.dbSnapshot;
+    if (!snap) {
+      rollbackSchemaChanged = false;
+      return;
+    }
+    try {
+      const liveSchema =
+        snap.runtime === 'wsl' ? await readWslDbSchemaVersion(wslHost(env)) : readSqliteUserVersion(join(nativeDataDir(), 'relay.db'));
+      const changed = hasSchemaAdvanced(liveSchema, snap.schemaVersion);
+      if (changed !== rollbackSchemaChanged) {
+        rollbackSchemaChanged = changed;
+        tellServer();
+      }
+    } catch {
+      /* keep previous value */
+    }
+  }
+
   function scheduleUpdateChecks(): void {
     setTimeout(() => void checkForUpdate(), FIRST_CHECK_MS).unref?.();
     setInterval(() => void checkForUpdate(true), CHECK_EVERY_MS).unref?.();
@@ -2090,9 +2379,9 @@ function run(): void {
   }
 
   /**
-   * What an update left behind: downloaded installers, on macOS the old app (`.Harness Relay.app.old`)
-   * or a staged one never used, and on Linux a new AppImage never put in place (the app quit while the
-   * update waited for the conversations).
+   * What an update left behind: downloaded installers, on macOS a swap leftover (`.old`) or unused
+   * staged bundle (keeping `.previous` while a valid rollback record references it), and on Linux a new
+   * AppImage never put in place.
    */
   function removeUpdateLeftovers(): void {
     try {
@@ -2103,7 +2392,7 @@ function run(): void {
     const bundle = process.platform === 'darwin' && app.isPackaged ? macAppOf(process.execPath) : undefined;
     if (bundle) {
       try {
-        removeMacLeftovers(bundle);
+        removeMacLeftovers(bundle, { keepPrevious: Boolean(rollbackRecord && rollbackRecord.kind === 'mac') });
       } catch {
         /* next time */
       }
@@ -2124,9 +2413,13 @@ function run(): void {
     tellServer();
   }
 
-  /** What the menu says of the update under way. */
+  /** What the menu says of the update or rollback under way. */
   function updatingLabel(u: Updating): string {
     if (u.kind === 'downloading') return t.updateDownloading(Math.floor(u.done * 100));
+    if (u.kind === 'rolling-back') {
+      if (u.phase === 'downloading') return t.rollbackDownloading(Math.floor(u.done * 100));
+      return u.phase === 'waiting' ? t.rollbackWaiting : t.rollbackRestoring;
+    }
     return u.kind === 'waiting' ? t.updateWaiting : t.updateInstalling;
   }
 
@@ -2142,34 +2435,43 @@ function run(): void {
   }
 
   /**
-   * The new version is ready: waits until no conversation has agents at work (update.ts, `whenIdle`),
+   * The target version is ready: waits until no conversation has agents at work (update.ts, `whenIdle`),
    * the menu saying so meanwhile, or until the user chooses to switch at once from the menu. False
    * when the app is quitting meanwhile: then nothing is put in place, and this version stays.
    */
-  async function waitForConversations(): Promise<boolean> {
+  async function waitForConversations(o: { rollback?: boolean } = {}): Promise<boolean> {
     const now = new Promise<void>((resolve) => (switchNow = resolve));
     try {
       await whenIdle({
         busy: busyConversations,
         now,
         // Once: the menu says the same thing until the wait is over.
-        onWaiting: () => updating?.kind !== 'waiting' && setUpdating({ kind: 'waiting' }),
+        onWaiting: () => {
+          if (o.rollback) {
+            if (!(updating?.kind === 'rolling-back' && updating.phase === 'waiting')) {
+              setUpdating({ kind: 'rolling-back', phase: 'waiting' });
+            }
+          } else if (updating?.kind !== 'waiting') {
+            setUpdating({ kind: 'waiting' });
+          }
+        },
       });
     } finally {
       switchNow = undefined;
     }
     if (quitting) return false;
-    setUpdating({ kind: 'installing' });
+    setUpdating(o.rollback ? { kind: 'rolling-back', phase: 'restoring' } : { kind: 'installing' });
     return true;
   }
 
-  /** The menu's "Switch to the new version now": asked first, since the conversations replying stop. */
+  /** The menu's "Switch to the new/previous version now": asked first, since replying conversations stop. */
   async function confirmSwitchNow(): Promise<void> {
     if (!switchNow) return;
     const replying = await busyConversations();
+    const isRollback = updating?.kind === 'rolling-back';
     const { response } = await dialog.showMessageBox({
       type: 'question',
-      message: t.updateSwitchConfirm,
+      message: isRollback ? t.rollbackSwitchConfirm : t.updateSwitchConfirm,
       detail: t.updateSwitchDetail(replying),
       buttons: [t.updateSwitch, t.cancel],
       defaultId: 0,
@@ -2191,15 +2493,49 @@ function run(): void {
     if (response === 0) void shell.openExternal(release.page);
   }
 
+  /** Takes a pre-update DB snapshot (native or WSL2) after the server has stopped. */
+  async function takePreUpdateSnapshot(activeRuntime: 'wsl' | 'native'): Promise<RollbackDbSnapshot | undefined> {
+    try {
+      if (process.platform === 'win32' && activeRuntime === 'wsl') {
+        const wslSnap = await snapshotWslDb(wslHost(env));
+        if (!wslSnap) return undefined;
+        return {
+          file: wslSnap.file,
+          runtime: 'wsl',
+          schemaVersion: wslSnap.schemaVersion,
+        };
+      }
+      return snapshotNativeDb({ dataDir: nativeDataDir() });
+    } catch (err) {
+      log.write(`[app] pre-update DB snapshot skipped: ${(err as Error).message}\n`);
+      return undefined;
+    }
+  }
+
   /**
    * Updates to `update` (update.ts): asks first, downloads and checks the installer, waits until no
-   * conversation has agents at work (or the user switches at once), puts the new version in place,
-   * then quits and the new one starts. Until the wait is over this version stays as it is, so quitting
-   * meanwhile keeps it. Asked for again while it runs (a second click, the menu and the chat), it does
-   * nothing (`updateOnce`).
+   * conversation has agents at work (or the user switches at once), keeps a rollback snapshot of the
+   * previous version and DB, puts the new version in place, then quits and the new one starts.
    */
-  function installUpdate(): Promise<void> {
-    return updateOnce();
+  async function installUpdate(): Promise<void> {
+    if (transitionBusy) return;
+    transitionBusy = true;
+    try {
+      await runUpdate();
+    } finally {
+      transitionBusy = false;
+    }
+  }
+
+  /** Rolls back to the previous version kept from the last update (`rollback.ts`). */
+  async function rollbackVersion(o?: { skipConfirm?: boolean; preferRestoreDb?: boolean }): Promise<void> {
+    if (transitionBusy) return;
+    transitionBusy = true;
+    try {
+      await runRollback(o);
+    } finally {
+      transitionBusy = false;
+    }
   }
 
   async function runUpdate(): Promise<void> {
@@ -2260,6 +2596,42 @@ function run(): void {
       poolDisposed = true;
       void updatePool.dispose();
     };
+    const recordUpdateRollback = async (o: {
+      activeRuntime: 'wsl' | 'native';
+      kind: 'mac' | 'win' | 'linux';
+      backupPath?: string;
+      backupSha256?: string;
+      previousAppImagePath?: string;
+    }) => {
+      const dbSnapshot = await takePreUpdateSnapshot(o.activeRuntime);
+      if (prefs.rolledBackFrom) {
+        const { rolledBackFrom: _r, ...rest } = prefs;
+        prefs = rest;
+        try {
+          savePrefs(prefsFile, prefs);
+        } catch {
+          /* best effort */
+        }
+      }
+      try {
+        saveRollbackState(userData, {
+          format: 1,
+          previousVersion: __RELAY_VERSION__,
+          previousSemver: app.getVersion(),
+          updatedToVersion: release.version,
+          updatedToSemver: release.semver,
+          updatedAt: Date.now(),
+          kind: o.kind,
+          ...(o.backupPath ? { backupPath: o.backupPath } : {}),
+          ...(o.backupSha256 ? { backupSha256: o.backupSha256 } : {}),
+          ...(o.previousAppImagePath ? { previousAppImagePath: o.previousAppImagePath } : {}),
+          ...(dbSnapshot ? { dbSnapshot } : {}),
+          pendingVerification: true,
+        });
+      } catch (err) {
+        log.write(`[app] could not persist rollback state: ${(err as Error).message}\n`);
+      }
+    };
     try {
       if (plan.kind === 'linux') {
         // Downloaded next to the AppImage, so that putting it in place is a rename.
@@ -2272,10 +2644,26 @@ function run(): void {
         }
         setUpdating({ kind: 'installing' });
         if (!(await waitForConversations())) return;
+        let appBackup: { backupPath: string; sha256: string } | undefined;
+        try {
+          appBackup = await backupAppImage(plan.appImage, userData);
+        } catch (err) {
+          log.write(`[app] could not back up previous AppImage: ${(err as Error).message}\n`);
+        }
         placeAppImage(downloaded, target, plan.appImage);
         if (process.platform === 'linux' && isAutostartOn(autostartFile(process.env, homedir())))
           writeAutostart([target, ...relaunchArgs()]);
-        await finishUpdate(relaunchCommand('linux', process.pid, target, relaunchEnv(process.env), relaunchArgs()));
+        await finishUpdate(relaunchCommand('linux', process.pid, target, relaunchEnv(process.env), relaunchArgs()), {
+          beforeSpawn: async (activeRuntime) => {
+            await recordUpdateRollback({
+              activeRuntime,
+              kind: 'linux',
+              backupPath: appBackup?.backupPath,
+              backupSha256: appBackup?.sha256,
+              previousAppImagePath: plan.appImage,
+            });
+          },
+        });
         return;
       }
       mkdirSync(updatesDir, { recursive: true });
@@ -2292,12 +2680,75 @@ function run(): void {
         // stay where they are until then), while the server still runs: a swap that fails leaves
         // everything as it was.
         if (!(await waitForConversations())) return;
-        swapMacApp(plan.app);
-        await finishUpdate(relaunchCommand('darwin', process.pid, plan.app, process.env));
+        const previousBundle = swapMacApp(plan.app, { keepPrevious: true });
+        await finishUpdate(relaunchCommand('darwin', process.pid, plan.app, process.env), {
+          beforeSpawn: async (activeRuntime) => {
+            await recordUpdateRollback({
+              activeRuntime,
+              kind: 'mac',
+              backupPath: previousBundle,
+            });
+          },
+        });
       } else {
         await verifyWindowsInstaller({ installer, currentExe: process.execPath, env: process.env });
         if (!(await waitForConversations())) return;
-        await finishUpdate({ bin: installer, args: WINDOWS_INSTALLER_ARGS, env: process.env });
+        let preSnapshot: RollbackDbSnapshot | undefined;
+        await finishUpdate(
+          { bin: installer, args: WINDOWS_INSTALLER_ARGS, env: process.env },
+          {
+            beforeSpawn: async (activeRuntime) => {
+              preSnapshot = await takePreUpdateSnapshot(activeRuntime);
+            },
+            // Commit the Windows installer cache & rollback manifest only after NSIS has spawned
+            // (NSIS --updated waits for this process to exit before modifying $INSTDIR).
+            afterSpawn: async () => {
+              let winCache: { previousPath?: string; previousSha256?: string } = {};
+              if (asset.sha256 && installer) {
+                try {
+                  winCache = await cacheWindowsInstallers({
+                    userData,
+                    currentVersion: __RELAY_VERSION__,
+                    currentSemver: app.getVersion(),
+                    nextVersion: release.version,
+                    nextSemver: release.semver,
+                    nextInstaller: installer,
+                    nextSha256: asset.sha256,
+                    nextAssetName: asset.name,
+                  });
+                } catch (err) {
+                  log.write(`[app] could not cache Windows installer for rollback: ${(err as Error).message}\n`);
+                }
+              }
+              if (prefs.rolledBackFrom) {
+                const { rolledBackFrom: _r, ...rest } = prefs;
+                prefs = rest;
+                try {
+                  savePrefs(prefsFile, prefs);
+                } catch {
+                  /* best effort */
+                }
+              }
+              try {
+                saveRollbackState(userData, {
+                  format: 1,
+                  previousVersion: __RELAY_VERSION__,
+                  previousSemver: app.getVersion(),
+                  updatedToVersion: release.version,
+                  updatedToSemver: release.semver,
+                  updatedAt: Date.now(),
+                  kind: 'win',
+                  ...(winCache.previousPath ? { backupPath: winCache.previousPath } : {}),
+                  ...(winCache.previousSha256 ? { backupSha256: winCache.previousSha256 } : {}),
+                  ...(preSnapshot ? { dbSnapshot: preSnapshot } : {}),
+                  pendingVerification: true,
+                });
+              } catch (err) {
+                log.write(`[app] could not persist rollback state: ${(err as Error).message}\n`);
+              }
+            },
+          },
+        );
       }
     } catch (err) {
       disposePool();
@@ -2314,18 +2765,320 @@ function run(): void {
     }
   }
 
-  /** Stops the server, starts what brings up the new version once this app has exited, and exits. */
-  async function finishUpdate({ bin, args, env: childEnv }: StartCommand): Promise<void> {
+  /**
+   * Executes a rollback to `rollbackRecord.previousVersion` across macOS, Linux, and Windows (including
+   * online fallback when the previous Windows installer wasn't cached yet, and optional DB snapshot
+   * restore when the SQLite schema advanced).
+   */
+  async function runRollback(o: { skipConfirm?: boolean; preferRestoreDb?: boolean } = {}): Promise<void> {
+    const record = rollbackRecord;
+    if (!record || updating) return;
+    const macApp = process.platform === 'darwin' && app.isPackaged ? macAppOf(process.execPath) : undefined;
+    const appImage = process.platform === 'linux' && app.isPackaged ? process.env.APPIMAGE : undefined;
+    const validation = validateRollbackRecord(record, {
+      platform: process.platform,
+      packaged: app.isPackaged,
+      currentVersion: __RELAY_VERSION__,
+      currentSemver: app.getVersion(),
+      userData,
+      macApp,
+      appImage,
+    });
+    if (!validation.valid) {
+      rollbackRecord = undefined;
+      rollbackOffline = false;
+      updateTray();
+      tellServer();
+      return;
+    }
+
+    // Check whether the live database schema has advanced since the pre-update snapshot.
+    let liveSchema: number | undefined;
+    if (record.dbSnapshot) {
+      try {
+        liveSchema =
+          record.dbSnapshot.runtime === 'wsl'
+            ? await readWslDbSchemaVersion(wslHost(env))
+            : readSqliteUserVersion(join(nativeDataDir(), 'relay.db'));
+      } catch {
+        liveSchema = undefined;
+      }
+    }
+    const schemaChanged = hasSchemaAdvanced(liveSchema, record.dbSnapshot?.schemaVersion);
+
+    let restoreDb = false;
+    if (!o.skipConfirm) {
+      if (schemaChanged && record.dbSnapshot) {
+        const { response } = await dialog.showMessageBox({
+          type: 'warning',
+          message: t.rollbackConfirm(record.previousVersion),
+          detail: t.rollbackSchemaChangedDetail(__RELAY_VERSION__, record.previousVersion),
+          buttons: [t.rollbackRestoreDb, t.rollbackKeepDb, t.cancel],
+          defaultId: 0,
+          cancelId: 2,
+        });
+        if (response === 0) restoreDb = true;
+        else if (response === 1) restoreDb = false;
+        else return;
+      } else {
+        const { response } = await dialog.showMessageBox({
+          type: 'question',
+          message: t.rollbackConfirm(record.previousVersion),
+          detail: validation.offline ? t.rollbackConfirmDetail : t.rollbackConfirmOnlineDetail,
+          buttons: [t.rollbackNow, t.cancel],
+          defaultId: 0,
+          cancelId: 1,
+        });
+        if (response !== 0) return;
+      }
+    } else {
+      // Crash-on-launch recovery (pendingVerification): always restore the pre-update DB snapshot
+      // (after saving a safety copy of the current DB) as promised in the error dialog.
+      restoreDb = Boolean(o.preferRestoreDb && record.dbSnapshot);
+    }
+
+    const restoreDatabaseIfNeeded = async () => {
+      if (!restoreDb || !record.dbSnapshot) return;
+      try {
+        if (record.dbSnapshot.runtime === 'wsl') {
+          await restoreWslDb(wslHost(env), {
+            updatedToVersion: record.updatedToVersion,
+          });
+        } else {
+          restoreNativeDb({
+            dataDir: nativeDataDir(),
+            snapshot: record.dbSnapshot,
+            updatedToVersion: record.updatedToVersion,
+          });
+        }
+      } catch (err) {
+        throw err instanceof UpdateError ? err : new UpdateError('replace', (err as Error).message);
+      }
+    };
+
+    const markRolledBack = () => {
+      prefs = { ...prefs, rolledBackFrom: __RELAY_VERSION__ };
+      try {
+        savePrefs(prefsFile, prefs);
+      } catch {
+        /* best effort */
+      }
+      clearRollbackState(userData);
+      rollbackRecord = undefined;
+      rollbackOffline = false;
+    };
+
+    let poolDisposed = false;
+    let updatePool: ReturnType<typeof updateConnections> | undefined;
+    const disposePool = () => {
+      if (poolDisposed || !updatePool) return;
+      poolDisposed = true;
+      void updatePool.dispose();
+    };
+
+    try {
+      if (record.kind === 'mac' && macApp && record.backupPath) {
+        setUpdating({ kind: 'rolling-back', phase: 'restoring' });
+        await verifyMacBundle({
+          bundle: record.backupPath,
+          currentApp: macApp,
+          bundleId: APP_ID,
+          semver: record.previousSemver,
+          env,
+        });
+        if (!(await waitForConversations({ rollback: true }))) return;
+        let swapped = false;
+        await finishUpdate(relaunchCommand('darwin', process.pid, macApp, process.env), {
+          beforeSpawn: async () => {
+            // Swap binary first (keeping .old) so a failed swap never touches the database.
+            rollbackMacApp(macApp, { keepOld: true });
+            swapped = true;
+            await restoreDatabaseIfNeeded();
+          },
+          onError: () => {
+            if (swapped) undoRollbackMacApp(macApp);
+          },
+          afterSpawn: async () => {
+            markRolledBack();
+            removeMacLeftovers(macApp, { keepPrevious: false });
+          },
+        });
+        return;
+      }
+
+      if (record.kind === 'linux' && appImage && record.backupPath && record.backupSha256) {
+        setUpdating({ kind: 'rolling-back', phase: 'restoring' });
+        const { staged, target } = await stageRollbackAppImage({
+          backupPath: record.backupPath,
+          expectedSha256: record.backupSha256,
+          currentAppImage: appImage,
+          previousAppImagePath: record.previousAppImagePath,
+        });
+        if (!(await waitForConversations({ rollback: true }))) {
+          rmSync(staged, { force: true });
+          return;
+        }
+        let placed = false;
+        await finishUpdate(relaunchCommand('linux', process.pid, target, relaunchEnv(process.env), relaunchArgs()), {
+          beforeSpawn: async () => {
+            // Replace the AppImage first so a replace failure never touches the database.
+            placeAppImage(staged, target, appImage);
+            placed = true;
+            await restoreDatabaseIfNeeded();
+          },
+          onError: () => {
+            if (!placed) rmSync(staged, { force: true });
+          },
+          afterSpawn: async () => {
+            if (process.platform === 'linux' && isAutostartOn(autostartFile(process.env, homedir())))
+              writeAutostart([target, ...relaunchArgs()]);
+            markRolledBack();
+          },
+        });
+        return;
+      }
+
+      if (record.kind === 'win') {
+        mkdirSync(updatesDir, { recursive: true });
+        let installer: string;
+        let installerSha256: string;
+        let installerAssetName: string;
+        if (validation.offline && record.backupPath && record.backupSha256 && existsSync(record.backupPath)) {
+          setUpdating({ kind: 'rolling-back', phase: 'restoring' });
+          installerAssetName = `Harness-Relay-${sanitizeVersionSegment(record.previousVersion)}-rollback.exe`;
+          installer = join(updatesDir, installerAssetName);
+          // Copy first, then verify SHA-256 and Authenticode on the exact copy being executed.
+          copyFileSync(record.backupPath, installer);
+          await verifyCachedWindowsInstaller(installer, record.backupSha256);
+          installerSha256 = record.backupSha256;
+        } else {
+          // Online fallback: fetch the official release for `record.previousVersion` from Mirror / GitHub.
+          setUpdating({ kind: 'rolling-back', phase: 'downloading', done: 0 });
+          let shown = -1;
+          const onProgress = (done: number) => {
+            const percent = Math.floor(done * 100);
+            if (percent === shown) return;
+            shown = percent;
+            setUpdating({ kind: 'rolling-back', phase: 'downloading', done });
+          };
+          const fetch: Fetch = (url, init) => net.fetch(url, init);
+          let prevRelease: UpdateRelease | undefined;
+          try {
+            prevRelease = await fetchReleaseByTag(fetch, {
+              tag: record.previousVersion,
+              source: UPDATE_SOURCE,
+              signal: AbortSignal.timeout(CHECK_TIMEOUT_MS),
+            });
+          } catch (err) {
+            throw err instanceof UpdateError ? err : new UpdateError('download', (err as Error).message);
+          }
+          const system = updateSystem(process.platform, process.arch);
+          const asset = system ? prevRelease?.assets[system] : undefined;
+          if (!prevRelease || !asset || !asset.sha256) {
+            throw new UpdateError('download', `no verified installer found for ${record.previousVersion}`);
+          }
+          installerAssetName = asset.name;
+          installerSha256 = asset.sha256;
+          installer = join(updatesDir, asset.name);
+          updatePool = updateConnections();
+          try {
+            await downloadUpdate({
+              fetch,
+              connections: updatePool.connections,
+              locate: locateRedirect,
+              source: UPDATE_SOURCE,
+              mirror: MIRROR,
+              tag: prevRelease.version,
+              lookupSignal: AbortSignal.timeout(CHECK_TIMEOUT_MS),
+              asset,
+              to: installer,
+              onProgress,
+            });
+          } finally {
+            disposePool();
+          }
+          setUpdating({ kind: 'rolling-back', phase: 'restoring' });
+        }
+        await verifyWindowsInstaller({ installer, currentExe: process.execPath, env: process.env });
+        if (!(await waitForConversations({ rollback: true }))) return;
+        await finishUpdate(
+          { bin: installer, args: WINDOWS_INSTALLER_ARGS, env: process.env },
+          {
+            beforeSpawn: async () => {
+              await restoreDatabaseIfNeeded();
+            },
+            // Only commit installer cache & clear rollback state after NSIS has spawned.
+            afterSpawn: async () => {
+              try {
+                recordRolledBackWindowsInstaller({
+                  userData,
+                  version: record.previousVersion,
+                  semver: record.previousSemver,
+                  installerPath: installer,
+                  sha256: installerSha256,
+                  assetName: installerAssetName,
+                });
+              } catch (err) {
+                log.write(`[app] could not update cached Windows installer during rollback: ${(err as Error).message}\n`);
+              }
+              markRolledBack();
+            },
+          },
+        );
+      }
+    } catch (err) {
+      disposePool();
+      setUpdating(undefined);
+      const failure = err instanceof UpdateError ? err.failure : 'replace';
+      const page = releaseTagPage(record.previousVersion);
+      const { response } = await dialog.showMessageBox({
+        type: 'error',
+        message: t.rollbackFailed,
+        detail: `${t.rollbackFailedDetail(failure)}\n\n${(err as Error).message}`.trim(),
+        buttons: [t.openDownloadPage, t.ok],
+        defaultId: 1,
+        cancelId: 1,
+      });
+      if (response === 0) void shell.openExternal(page);
+    }
+  }
+
+  /**
+   * Stops the server, runs `beforeSpawn` (while the database is cleanly closed), starts what brings up
+   * the target version once this app exits, runs `afterSpawn` bookkeeping (while the spawned relauncher
+   * or NSIS waits for this process to exit), and exits. If `beforeSpawn` or `spawnDetached` throws, runs
+   * `onError` and restarts the server cleanly.
+   */
+  async function finishUpdate(
+    { bin, args, env: childEnv }: StartCommand,
+    hooks?: {
+      beforeSpawn?: (activeRuntime: 'wsl' | 'native') => Promise<void>;
+      afterSpawn?: (activeRuntime: 'wsl' | 'native') => Promise<void>;
+      onError?: () => void;
+    },
+  ): Promise<void> {
+    const activeRuntime = runtime;
     quitting = true;
     await stopServer();
     try {
+      await hooks?.beforeSpawn?.(activeRuntime);
       await spawnDetached(bin, args, childEnv);
     } catch (err) {
-      // Nothing started the new version: run on as before (on macOS and Linux it is in place already).
+      try {
+        hooks?.onError?.();
+      } catch {
+        /* best effort */
+      }
+      // Nothing started the target version: run on as before.
       quitting = false;
       setUpdating(undefined);
       await startServer({ openWindow: false });
-      throw new UpdateError('start', (err as Error).message);
+      throw err instanceof UpdateError ? err : new UpdateError('start', (err as Error).message);
+    }
+    try {
+      await hooks?.afterSpawn?.(activeRuntime);
+    } catch (err) {
+      log.write(`[app] post-spawn transition bookkeeping warning: ${(err as Error).message}\n`);
     }
     setKeepAwake(false);
     log.close();
@@ -2380,19 +3133,68 @@ function run(): void {
     }
   }
 
-  async function setOpenAtLogin(on: boolean): Promise<void> {
+  /** Writes the OS login-item / Linux XDG autostart setting without showing any dialog. */
+  function writeOpenAtLogin(on: boolean): { needsApproval: boolean } {
     if (process.platform === 'linux') {
       if (on) writeAutostart(appCommand());
       else setAutostart(autostartFile(process.env, homedir()), false, '');
-    } else if (process.platform === 'win32') {
+      return { needsApproval: false };
+    }
+    if (process.platform === 'win32') {
       const [path, ...args] = appCommand();
       app.setLoginItemSettings({ openAtLogin: on, path, args: [...args, HIDDEN_ARG] });
-    } else {
-      app.setLoginItemSettings({ openAtLogin: on });
-      if (on && app.getLoginItemSettings().status === 'requires-approval') {
-        await dialog.showMessageBox({ type: 'info', message: t.loginItemApproval, detail: t.loginItemApprovalDetail, buttons: [t.ok] });
-      }
+      return { needsApproval: false };
     }
+    app.setLoginItemSettings({ openAtLogin: on });
+    return { needsApproval: on && app.getLoginItemSettings().status === 'requires-approval' };
+  }
+
+  /** Persists `openAtLoginInitialized: true` once so startup never overrides a later opt-out. */
+  function markOpenAtLoginInitialized(): void {
+    if (prefs.openAtLoginInitialized) return;
+    prefs = { ...prefs, openAtLoginInitialized: true };
+    try {
+      savePrefs(prefsFile, prefs);
+    } catch {
+      /* kept for this run */
+    }
+  }
+
+  /**
+   * Enables "Open at login" once by default on fresh desktop installs, without overriding existing
+   * installs or a user who later turns it off (in the tray menu or OS settings).
+   */
+  function initDefaultOpenAtLogin(): void {
+    const hasExistingInstall =
+      existsSync(join(nativeDataDir(), 'relay.db')) ||
+      existsSync(join(userData, 'data', 'relay.db')) ||
+      Boolean(prefs.wslRan) ||
+      Boolean(prefs.defaultFolder);
+    let decision = resolveDefaultOpenAtLogin({
+      initialized: Boolean(prefs.openAtLoginInitialized),
+      currentlyOn: openAtLogin(true),
+      hasExistingInstall,
+    });
+    if (decision.enableInOs) {
+      let enableOk = false;
+      try {
+        writeOpenAtLogin(true);
+        enableOk = true;
+      } catch {
+        enableOk = false;
+      }
+      cachedOpenAtLogin = undefined;
+      decision = finalizeDefaultOpenAtLogin(decision, enableOk);
+    }
+    if (decision.persistInitialized) markOpenAtLoginInitialized();
+  }
+
+  async function setOpenAtLogin(on: boolean): Promise<void> {
+    const { needsApproval } = writeOpenAtLogin(on);
+    if (needsApproval) {
+      await dialog.showMessageBox({ type: 'info', message: t.loginItemApproval, detail: t.loginItemApprovalDetail, buttons: [t.ok] });
+    }
+    markOpenAtLoginInitialized();
     cachedOpenAtLogin = undefined;
     openAtLogin(true);
     updateTray();
@@ -2496,7 +3298,18 @@ function run(): void {
         visible: !updating && !!update,
         click: () => void installUpdate(),
       },
-      { id: 'update-switch', label: t.updateSwitchNow, visible: updating?.kind === 'waiting', click: () => void confirmSwitchNow() },
+      {
+        id: 'rollback-offer',
+        label: rollbackRecord ? t.rollbackTo(rollbackRecord.previousVersion) : '',
+        visible: !updating && !!rollbackRecord,
+        click: () => void rollbackVersion(),
+      },
+      {
+        id: 'update-switch',
+        label: updating?.kind === 'rolling-back' ? t.rollbackSwitchNow : t.updateSwitchNow,
+        visible: updating?.kind === 'waiting' || (updating?.kind === 'rolling-back' && updating.phase === 'waiting'),
+        click: () => void confirmSwitchNow(),
+      },
       { id: 'quit', label: t.quit, click: () => app.quit() },
     ];
   }
@@ -2758,9 +3571,11 @@ function run(): void {
       (args[0] as { preventDefault?: () => void } | undefined)?.preventDefault?.();
       app.quit();
     });
+    initRollbackState();
     removeUpdateLeftovers();
     repairWindowsShortcuts();
     refreshAutostart();
+    initDefaultOpenAtLogin();
     createTray();
     setKeepAwake(prefs.keepAwake);
     const atLogin = startedAtLogin(

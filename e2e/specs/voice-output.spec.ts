@@ -89,7 +89,7 @@ test.describe('Voice output (TTS, spoken briefings & Lead Ask playback)', () => 
     // Verify speaker/role intro comes first and Markdown/table were converted into spoken prose instead of raw code tokens.
     const spoken = await page.evaluate(() => (window as unknown as { __ttsSpoken?: { text: string }[] }).__ttsSpoken ?? []);
     expect(spoken.length).toBeGreaterThan(0);
-    expect(spoken[0]!.text).toContain('This is Claude, played by Claude Code.');
+    expect(spoken[0]!.text).toContain('This is Anthropic Claude Code.');
     expect(spoken[0]!.text).toContain('Fake findings');
     expect(spoken[0]!.text).toContain('table with 2 columns');
     expect(spoken[0]!.text).not.toContain('const answer = 42');

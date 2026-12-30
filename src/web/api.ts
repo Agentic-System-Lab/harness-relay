@@ -2,11 +2,19 @@ import type { AttentionDigest } from '../shared/attention';
 import type {
   AppPreviewRequest,
   AppPreviewSession,
+  CrossProjectIntent,
+  CrossProjectRelay,
   ExpiredApprovalRecord,
   LedgerCategory,
+  LinkedProjectSummary,
   MemoryTidyPreview,
   MemoryTidyRunRecord,
+  PinnedItemRef,
+  PreviewStartProgress,
   ProjectLedgerEntry,
+  ProjectLink,
+  ProjectLinkRelation,
+  ProjectsMapPayload,
   PublishedApp,
   PublishPlan,
   PublishRequest,
@@ -14,7 +22,10 @@ import type {
   RenderRegion,
   SaveRecommendedCommandRequest,
   SaveRecommendedCommandResult,
+  TailscaleSetupOutcome,
+  TailscaleSetupStatus,
 } from '../shared/types';
+import { parsePreviewStartEvent, sseMessages } from './appPreview';
 import type { DraftApp, DraftAppAvailability } from '../shared/apps';
 import { AUTH_KEY_HEADER, SIGNED_OUT } from '../shared/auth';
 import { CWD_MISSING, DEFAULT_ACCOUNT, GIT_MISSING, STOP_HELD } from '../shared/types';
@@ -99,6 +110,9 @@ import type {
   GitInstallView,
   GitRequirement,
   GrokFolderTrust,
+  OpenDryRunRequest,
+  OpenDryRunResult,
+  OpenProvider,
   InboxItem,
   InboxReadRequest,
   InboxSummary,
@@ -114,6 +128,8 @@ import type {
   NativePart,
   NativeSetup,
   PickedFolders,
+  ProjectShareFileRef,
+  ProjectSharePageInput,
   Provider,
   ProviderAccountUpdate,
   ProviderModels,
@@ -295,7 +311,11 @@ async function signedOut(code: string | undefined, key: string | null, o: Sendin
 async function request<T>(method: string, path: string, body?: unknown, signal?: AbortSignal, o: Sending = {}): Promise<T> {
   const key = readKey();
   const requestHeaders = headers(method !== 'GET', key);
-  if ((path === '/api/auth' || path === '/api/auth/login') && /Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1)
+  if (
+    (path === '/api/auth' || path === '/api/auth/login' || path === '/api/auth/restore') &&
+    /Macintosh/.test(navigator.userAgent) &&
+    navigator.maxTouchPoints > 1
+  )
     requestHeaders['X-Relay-iPad'] = '1';
   const res = await fetch(path, {
     method,
@@ -480,8 +500,8 @@ const fileQuery = (root: string, path: string) => new URLSearchParams({ root, pa
 export const api = {
   // signing in
   /** Whether the server knows this browser (always, when it takes no sign-in). */
-  /** Whether this browser is signed in, and whether the desktop app started the server (no terminal then). */
-  authStatus: () => request<{ signedIn: boolean; desktop?: boolean }>('GET', '/api/auth'),
+  /** Whether this browser is signed in, whether the desktop app started the server, and whether HTTPS cookie restore is available. */
+  authStatus: () => request<{ signedIn: boolean; desktop?: boolean; restore?: boolean }>('GET', '/api/auth'),
   /** Signs this browser in with a one-time code; the server sets its cookie, the key is kept here. */
   signIn: (code: string) =>
     whileSigningIn(
@@ -500,6 +520,24 @@ export const api = {
         }
       })(),
     ),
+  /** Restores a missing localStorage key from an inherited HTTPS `__Host-` cookie (e.g. iOS Home Screen web app). */
+  restoreSession: () =>
+    whileSigningIn(
+      (async () => {
+        const timeout = timeoutSignal(SIGN_IN_TIMEOUT_MS);
+        try {
+          const { key } = await request<{ key?: unknown }>('POST', '/api/auth/restore', {}, timeout.signal, { signIn: true });
+          if (typeof key !== 'string') throw new Error(currentMessages().signIn.noAnswer);
+          writeKey(key);
+        } finally {
+          timeout.clear();
+        }
+      })(),
+    ),
+  /** Live computer Tailscale setup state (installation, connection, persistent `--bg` Serve, allowed host). */
+  tailscaleStatus: () => request<TailscaleSetupStatus>('GET', '/api/tailscale/status'),
+  /** Configures persistent (`--bg`) Tailscale Serve sharing on this computer and saves its tailnet host. */
+  tailscaleSetup: () => request<{ outcome: TailscaleSetupOutcome; status: TailscaleSetupStatus }>('POST', '/api/tailscale/setup'),
   /** A one-time code for another device (a phone), from this signed-in browser. */
   newSignInCode: () => request<{ code: string; expiresAt: number; phoneUrl?: string }>('POST', '/api/auth/codes'),
   signedInBrowsers: () => request<AuthSessionView[]>('GET', '/api/auth/sessions'),
@@ -618,6 +656,11 @@ export const api = {
   discardTaskOpening: (id: string) => request<{ ok: true }>('DELETE', `/api/conversations/${encodeURIComponent(id)}/task-opening`),
   /** Pin it to the top of the sidebar, or unpin it. */
   pinConversation: (id: string, pinned: boolean) => request<{ ok: true }>('PUT', `/api/conversations/${id}/pin`, { pinned }),
+  /** Reorder top-level conversation families within a single sidebar section (`groupId`, or `null` for Chats). */
+  reorderConversations: (groupId: string | null, ids: string[]) =>
+    request<{ ok: true }>('PUT', '/api/conversations/order', { groupId, ids }),
+  /** Reorder pinned items (conversations, groups, and projects together) in the Pinned section. */
+  reorderPinned: (items: PinnedItemRef[]) => request<{ ok: true }>('PUT', '/api/pinned/order', { items }),
   /** Set the conversation's schedule (it replaces the one there was). */
   saveSchedule: (id: string, b: ScheduleSubmission) =>
     writeSchedule(id, () => request<ConversationSchedule>('PUT', `/api/conversations/${id}/schedule`, b)),
@@ -636,6 +679,13 @@ export const api = {
   answerProposal: (id: string, messageId: string, action: 'create' | 'dismiss', timeZone: string) =>
     writeSchedule(id, () =>
       request<ConversationSchedule | { ok: true }>('POST', `/api/conversations/${id}/messages/${messageId}/schedule`, { action, timeZone }),
+    ),
+  /** Answer a policy-refusal member handoff card: dismiss it, or switch/add another member to answer the original question. */
+  answerPolicyHandoff: (id: string, messageId: string, body: { action: 'dismiss' } | { action: 'switch'; optionId: string }) =>
+    request<{ status: 'pending' | 'switched' | 'dismissed'; added?: boolean; agentId?: string }>(
+      'POST',
+      `/api/conversations/${id}/messages/${messageId}/policy-handoff`,
+      body,
     ),
   /** Have the lead agent design the team for the schedule's message (again). */
   designSchedule: (id: string) => request<{ ok: true }>('POST', `/api/conversations/${id}/schedule/design`),
@@ -661,13 +711,17 @@ export const api = {
   listGroups: () => request<ConversationGroup[]>('GET', '/api/groups'),
   createGroup: (name: string) => request<ConversationGroup>('POST', '/api/groups', { name }),
   renameGroup: (id: string, name: string) => request<ConversationGroup>('PATCH', `/api/groups/${id}`, { name }),
+  /** Pin a group or project to the top of the sidebar, or unpin it. */
+  pinGroup: (id: string, pinned: boolean) => request<{ ok: true }>('PUT', `/api/groups/${encodeURIComponent(id)}/pin`, { pinned }),
+  /** Reorder projects (`kind: 'project'`) or plain groups (`kind: 'group'`) in the sidebar. */
+  reorderGroups: (kind: 'project' | 'group', ids: string[]) => request<{ ok: true }>('PUT', '/api/groups/order', { kind, ids }),
   /** Its conversations go to the default group ("Other"); a task group's board goes with it. */
   /** `chats`: its chats deleted with it, else they go back to Chats. */
   deleteGroup: (id: string, chats = false) =>
     request<{ ok: true }>('DELETE', `/api/groups/${encodeURIComponent(id)}${chats ? '?chats=delete' : ''}`),
   // task groups
   /** Make a group a task group (with its goal, when given) or a plain group again. */
-  /** `root`: the project's folder (set once); `createRoot`: make it, when it is not there. */
+  /** `root`: the project's primary folder (set once); `createRoot`: make missing folder(s); `more.extraRoots`: extra project folders. */
   setTaskGroup: (
     id: string,
     task: boolean,
@@ -677,6 +731,8 @@ export const api = {
     attachments?: AttachmentUpload[],
     permission?: PermissionLevel,
     more: {
+      extraRoots?: string[];
+      confirmRemoveExtraRoots?: boolean;
       leadReview?: boolean;
       review?: TaskReview;
       start?: ProjectStart;
@@ -689,7 +745,10 @@ export const api = {
       task,
       ...(goal !== undefined ? { goal } : {}),
       ...(attachments?.length ? { attachments } : {}),
-      ...(root ? { root, ...(createRoot ? { createRoot } : {}) } : {}),
+      ...(root ? { root } : {}),
+      ...(more.extraRoots !== undefined ? { extraRoots: more.extraRoots } : {}),
+      ...(createRoot ? { createRoot } : {}),
+      ...(more.confirmRemoveExtraRoots ? { confirmRemoveExtraRoots: true } : {}),
       ...(permission !== undefined ? { permission } : {}),
       ...(more.leadReview !== undefined ? { leadReview: more.leadReview } : {}),
       ...(more.review !== undefined ? { review: more.review } : {}),
@@ -1205,6 +1264,14 @@ export const api = {
   /** The files these links of the shared messages point to: each once, with its size, or why it cannot go along. */
   shareFiles: (id: string, files: ShareFileRef[], upTo?: string) =>
     request<{ files: ShareFileInfo[] }>('POST', `/api/conversations/${id}/share/files`, { files, upTo }),
+  /** Put a project's multi-file shared pages (`index.html` + `task-<n>.html`) on the web as a secret gist. */
+  shareProject: (
+    groupId: string,
+    payload: { indexHtml: string; pages: ProjectSharePageInput[]; files?: ProjectShareFileRef[]; taskIds?: string[] },
+  ) => request<SharedPage>('POST', `/api/groups/${encodeURIComponent(groupId)}/task/share`, payload),
+  /** Check files linked across a project's tasks and goal attachments before creating a project share. */
+  shareProjectFiles: (groupId: string, files: ProjectShareFileRef[], taskIds?: string[]) =>
+    request<{ files: ShareFileInfo[] }>('POST', `/api/groups/${encodeURIComponent(groupId)}/task/share/files`, { files, taskIds }),
   /** The conversations shared so far, the newest first. */
   listShares: () => request<SharedPage[]>('GET', '/api/shares'),
   /** Delete a share's gist (its link stops working) and forget it. */
@@ -1282,13 +1349,17 @@ export const api = {
     ),
   projectLedger: (groupId: string) =>
     request<{ entries: ProjectLedgerEntry[] }>('GET', `/api/groups/${encodeURIComponent(groupId)}/task/ledger`),
-  addProjectLedger: (groupId: string, b: { category: LedgerCategory; text: string }) =>
+  addProjectLedger: (groupId: string, b: { category: LedgerCategory; text: string; shared?: boolean }) =>
     request<{ entry: ProjectLedgerEntry; entries: ProjectLedgerEntry[] }>(
       'POST',
       `/api/groups/${encodeURIComponent(groupId)}/task/ledger`,
       b,
     ),
-  updateProjectLedger: (groupId: string, entryId: string, b: { category?: LedgerCategory; text?: string; state?: 'active' | 'archived' }) =>
+  updateProjectLedger: (
+    groupId: string,
+    entryId: string,
+    b: { category?: LedgerCategory; text?: string; state?: 'active' | 'archived'; shared?: boolean },
+  ) =>
     request<{ entry: ProjectLedgerEntry; entries: ProjectLedgerEntry[] }>(
       'PATCH',
       `/api/groups/${encodeURIComponent(groupId)}/task/ledger/${encodeURIComponent(entryId)}`,
@@ -1298,6 +1369,53 @@ export const api = {
     request<{ entries: ProjectLedgerEntry[] }>(
       'DELETE',
       `/api/groups/${encodeURIComponent(groupId)}/task/ledger/${encodeURIComponent(entryId)}`,
+    ),
+  // Cross-project links, Lead-to-Lead relays, and global cross-project map (Phase 1 - 3).
+  projectsMap: () => request<ProjectsMapPayload>('GET', '/api/projects/map'),
+  projectLinks: (groupId: string) =>
+    request<{ links: ProjectLink[]; linkedProjects: LinkedProjectSummary[] }>(
+      'GET',
+      `/api/groups/${encodeURIComponent(groupId)}/task/links`,
+    ),
+  createProjectLink: (groupId: string, b: { targetGroupId: string; relation: ProjectLinkRelation; note?: string }) =>
+    request<{ link: ProjectLink; linkedProjects: LinkedProjectSummary[] }>(
+      'POST',
+      `/api/groups/${encodeURIComponent(groupId)}/task/links`,
+      b,
+    ),
+  updateProjectLink: (groupId: string, linkId: string, b: { relation?: ProjectLinkRelation; note?: string }) =>
+    request<{ link: ProjectLink; linkedProjects: LinkedProjectSummary[] }>(
+      'PATCH',
+      `/api/groups/${encodeURIComponent(groupId)}/task/links/${encodeURIComponent(linkId)}`,
+      b,
+    ),
+  deleteProjectLink: (groupId: string, linkId: string) =>
+    request<{ linkedProjects: LinkedProjectSummary[] }>(
+      'DELETE',
+      `/api/groups/${encodeURIComponent(groupId)}/task/links/${encodeURIComponent(linkId)}`,
+    ),
+  projectRelays: (groupId: string) =>
+    request<{ relays: CrossProjectRelay[] }>('GET', `/api/groups/${encodeURIComponent(groupId)}/task/relays`),
+  sendProjectRelay: (groupId: string, b: { targetGroupId: string; intent: CrossProjectIntent; text: string; threadId?: string }) =>
+    request<{ relay?: CrossProjectRelay; relays: CrossProjectRelay[] }>(
+      'POST',
+      `/api/groups/${encodeURIComponent(groupId)}/task/relays`,
+      b,
+    ),
+  approveProjectRelay: (groupId: string, relayId: string) =>
+    request<{ relay: CrossProjectRelay; relays: CrossProjectRelay[] }>(
+      'POST',
+      `/api/groups/${encodeURIComponent(groupId)}/task/relays/${encodeURIComponent(relayId)}/approve`,
+    ),
+  retryProjectRelay: (groupId: string, relayId: string) =>
+    request<{ relay: CrossProjectRelay; relays: CrossProjectRelay[] }>(
+      'POST',
+      `/api/groups/${encodeURIComponent(groupId)}/task/relays/${encodeURIComponent(relayId)}/retry`,
+    ),
+  dismissProjectRelay: (groupId: string, relayId: string) =>
+    request<{ relay: CrossProjectRelay; relays: CrossProjectRelay[] }>(
+      'POST',
+      `/api/groups/${encodeURIComponent(groupId)}/task/relays/${encodeURIComponent(relayId)}/dismiss`,
     ),
   // Suggestions to explore (Settings → Members → Lead member): each change answers with the whole view.
   suggestions: () => request<SuggestionsView>('GET', '/api/suggestions'),
@@ -1326,6 +1444,13 @@ export const api = {
   teamsInstall: () => request<import('../shared/types').TeamsConnection>('POST', '/api/apps/teams/install'),
   teamsConnect: () => request<import('../shared/types').TeamsConnection>('POST', '/api/apps/teams/signin'),
   teamsDisconnect: () => request<import('../shared/types').TeamsConnection>('DELETE', '/api/apps/teams/signin'),
+  outlookStatus: () => request<import('../shared/types').OutlookPsConnection>('GET', '/api/apps/outlook'),
+  outlookInstall: () => request<import('../shared/types').OutlookPsConnection>('POST', '/api/apps/outlook/install'),
+  outlookConnect: () => request<import('../shared/types').OutlookPsConnection>('POST', '/api/apps/outlook/signin'),
+  outlookDisconnect: () => request<import('../shared/types').OutlookPsConnection>('DELETE', '/api/apps/outlook/signin'),
+  outlookSending: () => request<import('../shared/types').OutlookPsConnection>('POST', '/api/apps/outlook/sending'),
+  disconnectOutlookSending: () => request<import('../shared/types').OutlookPsConnection>('DELETE', '/api/apps/outlook/sending'),
+  gwsStatus: () => request<import('../shared/types').GwsConnection>('GET', '/api/apps/gws'),
   githubSignOut: (login: string) => request<{ ok: true }>('POST', '/api/apps/github/signout', { login }),
   verifyDraftSlack: (permission: Permission, signal?: AbortSignal) =>
     request<DraftAppAvailability>('POST', '/api/apps/availability/slack/verify', { permission }, signal),
@@ -1362,8 +1487,63 @@ export const api = {
   /** A single-use address that opens a running preview's page in a tab of its own. */
   appPreviewTab: (id: string, session: string) =>
     request<{ url: string }>('POST', `${filesBase(id)}/preview/${encodeURIComponent(session)}/tab`, {}),
-  startAppPreview: (id: string, target: AppPreviewRequest, signal: AbortSignal) =>
-    request<AppPreviewSession>('POST', `${filesBase(id)}/preview`, target, signal),
+  startAppPreview: async (
+    id: string,
+    target: AppPreviewRequest,
+    signal: AbortSignal,
+    onProgress?: (progress: PreviewStartProgress) => void,
+    o: Sending = {},
+  ): Promise<AppPreviewSession> => {
+    if (!onProgress) return request<AppPreviewSession>('POST', `${filesBase(id)}/preview`, target, signal, o);
+    const key = readKey();
+    const res = await fetch(`${filesBase(id)}/preview`, {
+      method: 'POST',
+      headers: { ...headers(true, key), Accept: 'text/event-stream, application/json' },
+      body: JSON.stringify(target),
+      signal,
+    });
+    if (!res.ok) {
+      const err = (await res.json().catch(() => ({}))) as { error?: string; code?: string };
+      if (res.status === 401 && (await signedOut(err.code, key, o))) {
+        return api.startAppPreview(id, target, signal, onProgress, { ...o, resent: true });
+      }
+      throw new ApiError(err.error ?? `${res.status} ${res.statusText}`, res.status, err.code);
+    }
+    const contentType = res.headers.get('content-type')?.toLowerCase() ?? '';
+    if (!contentType.includes('text/event-stream') || !res.body) {
+      return (await res.json()) as AppPreviewSession;
+    }
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = '';
+    let session: AppPreviewSession | undefined;
+    let finished = false;
+    try {
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (value) buffer += decoder.decode(value, { stream: !done });
+        else if (done) buffer += decoder.decode();
+        const { messages, rest } = sseMessages(buffer);
+        buffer = rest;
+        for (const msg of messages) {
+          const event = parsePreviewStartEvent(msg);
+          if (!event) continue;
+          if (event.type === 'progress') onProgress(event);
+          else if (event.type === 'ready') session = event.session;
+          else if (event.type === 'error') throw new ApiError(event.message, event.status, event.code);
+        }
+        if (done) {
+          finished = true;
+          break;
+        }
+      }
+    } finally {
+      if (!finished) void reader.cancel().catch(() => {});
+      reader.releaseLock();
+    }
+    if (!session) throw new ApiError(currentMessages().appPreview.stepFailed.start, 502);
+    return session;
+  },
   /**
    * A container preview's terminal, as the server streams it (SSE). Read with fetch, not EventSource,
    * so that the key goes in its header like every other request's.
@@ -1546,6 +1726,8 @@ export const api = {
   checkUpdate: () => request<UpdateStatus>('POST', '/api/update/check'),
   /** Has the desktop app update to the newer version: it asks the user first, in its own dialog. */
   installUpdate: () => request<{ ok: true }>('POST', '/api/update/install'),
+  /** Has the desktop app roll back to the previous version: it asks the user first, in its own dialog. */
+  rollbackUpdate: () => request<{ ok: true }>('POST', '/api/update/rollback'),
   /** Tells the desktop app the language its window's chat shows: its menus and dialogs follow it. */
   desktopLang: (lang: Lang) => request<{ ok: true }>('PUT', '/api/desktop/lang', { lang }),
   /** A problem report's screenshots (each base64) up to GitHub, as a secret gist through the user's gh. */
@@ -1596,6 +1778,9 @@ export const api = {
   cancelGhLogin: () => request<{ ok: true }>('DELETE', '/api/gh/login'),
   logout: (p: Provider, account = '') =>
     request<{ ok: true; output: string }>('POST', `/api/providers/${p}/logout${accountQuery(account)}`),
+  dryRunOpenAgent: (p: OpenProvider, b: OpenDryRunRequest = {}, signal?: AbortSignal) =>
+    request<OpenDryRunResult>('POST', `/api/providers/${p}/dry-run`, b, signal),
+  cancelOpenDryRun: (p: OpenProvider) => request<{ ok: true; cancelled: boolean }>('DELETE', `/api/providers/${p}/dry-run`),
 
   // installing the CLIs from Settings
   clis: () => request<CliInstallView[]>('GET', '/api/clis'),

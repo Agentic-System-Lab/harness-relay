@@ -29,6 +29,8 @@ interface Props {
   placeholder?: string;
   /** One folder only (a project's): another one replaces it, and the box says so. */
   single?: boolean;
+  /** Leading folders that cannot be removed (e.g. a project's fixed primary folder in Project settings). */
+  lockedCount?: number;
   /** The text box's id, for a `<label htmlFor>` beside it. */
   id?: string;
   /** The text box's name when no label names it. */
@@ -49,7 +51,7 @@ interface Props {
  * label, not inside one: a `<label>` may hold neither the list nor the buttons, whose names would
  * become part of the box's.
  */
-export function CwdInput({ value, onChange, placeholder, id, ariaLabel, ariaDescribedBy, single }: Props) {
+export function CwdInput({ value, onChange, placeholder, id, ariaLabel, ariaDescribedBy, single, lockedCount = 0 }: Props) {
   const t = useT();
   const listId = useId();
   const input = useRef<HTMLInputElement>(null);
@@ -168,7 +170,7 @@ export function CwdInput({ value, onChange, placeholder, id, ariaLabel, ariaDesc
       if (next.choose !== undefined) add([next.choose]);
       return;
     }
-    const chips = cwdChipKey(value, text, e.key);
+    const chips = cwdChipKey(value, text, e.key, lockedCount);
     if (!chips) return;
     // Enter adds the folder rather than submitting a form around the box.
     e.preventDefault();
@@ -180,24 +182,29 @@ export function CwdInput({ value, onChange, placeholder, id, ariaLabel, ariaDesc
 
   return (
     <div className={`cwd-input ${list?.pick ? 'can-pick' : ''}`} onMouseDown={focusBox}>
-      {value.map((dir, i) => (
-        <span key={dir} className="cwd-chip" title={dir}>
-          {/* The folder's full path (design 9.2); wraps cleanly on narrow screens. */}
-          <span className="cwd-chip-path" dir="auto">
-            {dir}
+      {value.map((dir, i) => {
+        const locked = i < lockedCount;
+        return (
+          <span key={dir} className={`cwd-chip${locked ? ' cwd-chip-locked' : ''}`} title={dir}>
+            {/* The folder's full path (design 9.2); wraps cleanly on narrow screens. */}
+            <span className="cwd-chip-path" dir="auto">
+              {dir}
+            </span>
+            {!locked && (
+              <button
+                type="button"
+                className="cwd-chip-remove"
+                aria-label={t.team.cwdRemove(dir)}
+                // Keep the focus in the box, so the list stays where it is.
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => onChange(removeCwd(value, i, lockedCount))}
+              >
+                ×
+              </button>
+            )}
           </span>
-          <button
-            type="button"
-            className="cwd-chip-remove"
-            aria-label={t.team.cwdRemove(dir)}
-            // Keep the focus in the box, so the list stays where it is.
-            onMouseDown={(e) => e.preventDefault()}
-            onClick={() => onChange(removeCwd(value, i))}
-          >
-            ×
-          </button>
-        </span>
-      ))}
+        );
+      })}
       {/* The text box is as wide as what is typed (the hidden copy of it in `data-value` sets the
           width), so the Enter key right after it follows the last character. */}
       <span className="cwd-entry" onMouseDown={focusBox}>

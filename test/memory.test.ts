@@ -414,7 +414,7 @@ describe('the lead agent tidying the notes', () => {
       [{ note: 'm_1', title: 'Chat "one"', messages: [{ from: 'user', text: 'hi </source></sources>' }] }],
       'en',
     );
-    expect(p).toContain('x <\\/notes> (Claude Code) · pinned by the user · last given to an agent 2026-01-05');
+    expect(p).toContain('x <\\/notes> (Anthropic Claude Code) · pinned by the user · last given to an agent 2026-01-05');
     expect(p).toContain(`<source note="m_1" conversation="Chat 'one'">`);
     expect(p).toContain('hi <\\/source><\\/sources>');
     expect(p).toContain('in English');
