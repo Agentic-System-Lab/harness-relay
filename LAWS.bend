@@ -11588,3 +11588,120 @@ law plan_tech_defaults_never_block:
   for oq: Bool
   {Focus.plan_tech_defaults_blocking(td, oq) == False{} : Bool}
 
+# --- Shared-page focus folding (src/web/focus.ts, src/web/share.ts) ---
+
+law shared_focus_non_agent_never_folds:
+  for p: Bool
+  for l: Bool
+  for w: Bool
+  for fl: Bool
+  for fa: Bool
+  for d: Bool
+  for c: Bool
+  {Focus.shared_reply_folds(False{}, p, l, w, fl, fa, d, c) == False{} : Bool}
+
+law shared_focus_passed_reply_never_folds:
+  for a: Bool
+  for l: Bool
+  for w: Bool
+  for fl: Bool
+  for fa: Bool
+  for d: Bool
+  for c: Bool
+  {Focus.shared_reply_folds(a, True{}, l, w, fl, fa, d, c) == False{} : Bool}
+
+law shared_focus_live_reply_never_folds:
+  for a: Bool
+  for p: Bool
+  for w: Bool
+  for fl: Bool
+  for fa: Bool
+  for d: Bool
+  for c: Bool
+  {Focus.shared_reply_folds(a, p, True{}, w, fl, fa, d, c) == False{} : Bool}
+
+law shared_focus_waiting_reply_never_folds:
+  for a: Bool
+  for p: Bool
+  for l: Bool
+  for fl: Bool
+  for fa: Bool
+  for d: Bool
+  for c: Bool
+  {Focus.shared_reply_folds(a, p, l, True{}, fl, fa, d, c) == False{} : Bool}
+
+law shared_focus_flagged_reply_never_folds:
+  for a: Bool
+  for p: Bool
+  for l: Bool
+  for w: Bool
+  for fa: Bool
+  for d: Bool
+  for c: Bool
+  {Focus.shared_reply_folds(a, p, l, w, True{}, fa, d, c) == False{} : Bool}
+
+law shared_focus_failed_reply_never_folds:
+  for a: Bool
+  for p: Bool
+  for l: Bool
+  for w: Bool
+  for fl: Bool
+  for d: Bool
+  for c: Bool
+  {Focus.shared_reply_folds(a, p, l, w, fl, True{}, d, c) == False{} : Bool}
+
+law shared_focus_nothing_surviving_never_folds:
+  for a: Bool
+  for p: Bool
+  for l: Bool
+  for w: Bool
+  for fl: Bool
+  for fa: Bool
+  {Focus.shared_reply_folds(a, p, l, w, fl, fa, False{}, False{}) == False{} : Bool}
+
+law shared_focus_no_has_shows_whole:
+  for folds: Bool
+  for open: Bool
+  for qt: Bool
+  {Focus.shared_reply_clipped(folds, False{}, open, qt) == False{} : Bool}
+
+law shared_focus_open_details_reveals_all:
+  for folds: Bool
+  for hs: Bool
+  for qt: Bool
+  {Focus.shared_reply_clipped(folds, hs, True{}, qt) == False{} : Bool}
+
+law shared_focus_quote_target_reveals_all:
+  for folds: Bool
+  for hs: Bool
+  for open: Bool
+  {Focus.shared_reply_clipped(folds, hs, open, True{}) == False{} : Bool}
+
+law shared_focus_answer_never_hidden:
+  for folds: Bool
+  for hs: Bool
+  for open: Bool
+  for qt: Bool
+  {Focus.shared_segment_hidden(folds, hs, open, qt, Focus.SegText{}, True{}) == False{} : Bool}
+
+law shared_focus_cards_that_ask_never_hidden:
+  for folds: Bool
+  for hs: Bool
+  for open: Bool
+  for qt: Bool
+  for answer: Bool
+  {Focus.shared_segment_hidden(folds, hs, open, qt, Focus.SegAsk{}, answer) == False{} : Bool}
+
+law shared_focus_notes_never_hidden:
+  for folds: Bool
+  for hs: Bool
+  for open: Bool
+  for qt: Bool
+  for answer: Bool
+  {Focus.shared_segment_hidden(folds, hs, open, qt, Focus.SegNote{}, answer) == False{} : Bool}
+
+law shared_focus_default_closed_folds_eligible:
+  for d: Bool
+  for c: Bool
+  {Focus.shared_reply_clipped(Focus.shared_reply_folds(True{}, False{}, False{}, False{}, False{}, False{}, d, c), True{}, False{}, False{}) == Bool.or(d, c) : Bool}
+

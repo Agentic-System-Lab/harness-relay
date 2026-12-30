@@ -29,6 +29,7 @@ import { messageText } from './copy';
 import { clip, plainLine } from './plainText';
 export { clip, graphemes, plainLine } from './plainText';
 import type { Messages } from './i18n';
+import { FOCUS_LEAD, sharedReplyFolds, type SharedFoldFacts } from './focus';
 import { quoteElementId, replyElementId } from './review';
 
 /** Harness Relay's website: every shared page links to it. */
@@ -257,6 +258,21 @@ export const SHARE_PLAN_FOLD = {
 } as const;
 
 /**
+ * A member reply folded to its key points on a shared page (zero JS): a native `<details>` placed
+ * right after `.focus-answer` (matching `.focus-toggle` in the app) that starts closed so every
+ * eligible member reply shows its key points by default and expands details on click.
+ */
+export const SHARE_FOCUS_FOLD = {
+  details: 'share-focus-fold',
+  more: 'share-focus-more',
+  less: 'share-focus-less',
+  answer: 'focus-answer',
+  detail: 'focus-detail',
+  cut: 'focus-cut',
+  masked: 'masked',
+} as const;
+
+/**
  * How wide a window a shared page's roles are measured in (sharePage.tsx): wide enough for its widest
  * layout, with the chat's column at its widest and none of styles.css's narrow layouts (max-width media
  * queries) in force.
@@ -275,6 +291,70 @@ export function shareFold(o: { open: boolean; more: string; less: string }): str
     `<span class="share-fold-less">${escapeHtml(o.less)}</span>` +
     '</summary></details>'
   );
+}
+
+/**
+ * "Show full reply" / "Key points only" on a shared page, which runs no script: a native `<details>`
+ * starting closed by default whose `<summary>` unfolds and folds the reply with CSS alone (`SHARE_CSS`).
+ */
+export function shareFocusFold(o: { more: string; less: string }): string {
+  return (
+    `<details class="${SHARE_FOCUS_FOLD.details}"><summary class="show-more focus-toggle">` +
+    `<span class="${SHARE_FOCUS_FOLD.more}">${escapeHtml(o.more)}</span>` +
+    `<span class="${SHARE_FOCUS_FOLD.less}">${escapeHtml(o.less)}</span>` +
+    '</summary></details>'
+  );
+}
+
+/** What `shareFocusFolds()` reads and updates on a shared agent reply element: a DOM Element is one. */
+export interface FocusFoldElement {
+  classList: {
+    add(...names: string[]): void;
+    remove(...names: string[]): void;
+  };
+  style: {
+    setProperty(name: string, value: string): void;
+    removeProperty(name: string): string | void;
+  };
+  insertAdjacentHTML(where: 'afterend' | 'beforebegin' | 'beforeend', html: string): void;
+}
+
+export interface SharedReplyFoldEntry<E extends FocusFoldElement = FocusFoldElement> {
+  reply: E;
+  body: E;
+  answer?: E;
+  actions?: E;
+  facts: Omit<SharedFoldFacts, 'hasLeadCut'>;
+  lead?: { cut: number; masked: boolean };
+}
+
+/**
+ * Applies default key-points folding to each shared agent reply (`sharedReplyFolds()`):
+ * resets any live-screen fold classes/styles, cuts tall `.focus-answer` blocks to their measured
+ * opening, and inserts a closed `<details class="share-focus-fold">` toggle right after `.focus-answer`
+ * (or before `.msg-actions` / at the end of `.msg-body` if no `.focus-answer` is present).
+ * Replies that do not fold stay whole with no toggle.
+ */
+export function shareFocusFolds<E extends FocusFoldElement>(
+  entries: readonly SharedReplyFoldEntry<E>[],
+  words: { more: string; less: string },
+): void {
+  for (const entry of entries) {
+    entry.reply.classList.remove('focus-folded');
+    entry.answer?.classList.remove(SHARE_FOCUS_FOLD.cut, SHARE_FOCUS_FOLD.masked);
+    entry.answer?.style.removeProperty('--focus-cut');
+    const folds = sharedReplyFolds({ ...entry.facts, hasLeadCut: entry.lead !== undefined });
+    if (!folds) continue;
+    if (entry.answer && entry.lead) {
+      entry.answer.classList.add(SHARE_FOCUS_FOLD.cut);
+      if (entry.lead.masked) entry.answer.classList.add(SHARE_FOCUS_FOLD.masked);
+      entry.answer.style.setProperty('--focus-cut', `${Math.ceil(entry.lead.cut)}px`);
+    }
+    const toggle = shareFocusFold(words);
+    if (entry.answer) entry.answer.insertAdjacentHTML('afterend', toggle);
+    else if (entry.actions) entry.actions.insertAdjacentHTML('beforebegin', toggle);
+    else entry.body.insertAdjacentHTML('beforeend', toggle);
+  }
 }
 
 /** What shareRoleFolds() reads and changes of an element: a DOM Element is one. */
@@ -389,6 +469,20 @@ export const SHARE_CSS = `
   vertical-align: middle;
 }
 .share-fold { display: none; }
+.${SHARE_FOCUS_FOLD.details} { display: none; }
+.share-page .msg-agent .${SHARE_FOCUS_FOLD.answer}.${SHARE_FOCUS_FOLD.cut} {
+  --share-focus-cut: var(--focus-cut);
+  --share-focus-mask: none;
+}
+.share-page .msg-agent .${SHARE_FOCUS_FOLD.answer}.${SHARE_FOCUS_FOLD.cut}.${SHARE_FOCUS_FOLD.masked} {
+  --share-focus-mask: linear-gradient(to bottom, #000 calc(100% - 48px), transparent);
+}
+@media (max-width: 840px) {
+  .share-page .msg-agent .${SHARE_FOCUS_FOLD.answer}.${SHARE_FOCUS_FOLD.cut} {
+    --share-focus-cut: ${FOCUS_LEAD.max}px;
+    --share-focus-mask: linear-gradient(to bottom, #000 calc(100% - 48px), transparent);
+  }
+}
 @supports selector(:has(*)) {
   .share-fold { display: block; }
   .${SHARE_FOLD.box}:has(.share-fold:not([open])) p {
@@ -397,11 +491,35 @@ export const SHARE_CSS = `
     -webkit-box-orient: vertical;
     overflow: hidden;
   }
+  .${SHARE_FOCUS_FOLD.details} { display: block; align-self: flex-start; justify-self: start; margin: 0; }
+  .msg-agent:has(> .msg-body > .${SHARE_FOCUS_FOLD.details}:not([open])):not(:has(:target)) .${SHARE_FOCUS_FOLD.detail} {
+    display: none;
+  }
+  .msg-agent:has(> .msg-body > .${SHARE_FOCUS_FOLD.details}:not([open])):not(:has(:target)) .${SHARE_FOCUS_FOLD.answer}.${SHARE_FOCUS_FOLD.cut} {
+    max-height: var(--share-focus-cut);
+    overflow: hidden;
+    mask-image: var(--share-focus-mask);
+  }
+  .msg-agent:has(:target) > .msg-body > .${SHARE_FOCUS_FOLD.details}:not([open]) {
+    display: none;
+  }
 }
 .share-fold > summary { width: fit-content; list-style: none; cursor: pointer; }
 .share-fold > summary::-webkit-details-marker { display: none; }
 .share-fold[open] .share-fold-more,
 .share-fold:not([open]) .share-fold-less { display: none; }
+.${SHARE_FOCUS_FOLD.details} > summary { width: fit-content; margin: 0; list-style: none; cursor: pointer; }
+.${SHARE_FOCUS_FOLD.details} > summary::-webkit-details-marker { display: none; }
+.${SHARE_FOCUS_FOLD.details}[open] .${SHARE_FOCUS_FOLD.more},
+.${SHARE_FOCUS_FOLD.details}:not([open]) .${SHARE_FOCUS_FOLD.less} { display: none; }
+@media (pointer: coarse) {
+  .${SHARE_FOCUS_FOLD.details} > summary {
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
+    padding: 0;
+  }
+}
 .${SHARE_PLAN_FOLD.details} > summary { list-style: none; cursor: pointer; }
 .${SHARE_PLAN_FOLD.details} > summary::-webkit-details-marker { display: none; }
 .${SHARE_PLAN_FOLD.details}[open] > summary { margin-bottom: 8px; }

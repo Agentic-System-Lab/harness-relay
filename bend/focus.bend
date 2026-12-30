@@ -491,3 +491,54 @@ def explain_side_action_allowed(
 def plan_tech_defaults_blocking(has_tech_defaults: Bool, has_open_questions: Bool) -> Bool:
   False{}
 
+# Shared-page focus folding (`sharedReplyFolds`, `sharedReplyClipped`, `sharedSegmentHidden` in
+# src/web/focus.ts; `shareFocusFolds` and `SHARE_CSS` in src/web/share.ts):
+# - Every eligible member reply on a shared page starts folded to its key points by default,
+#   independent of the sharer's transient opened state, and reveals full details via a zero-JS
+#   native `<details class="share-focus-fold">` toggle.
+# - Never folds non-agent messages, passed replies, streaming replies, replies waiting on the user,
+#   replies flagged by a lead review in the shared range, failed replies, or replies with nothing
+#   surviving `SHARE_DROP` (no visible detail segment and no lead-cut answer).
+# - Zero-JS CSS clipping holds only when `:has()` is supported, `<details>` is closed, and no
+#   descendant review quote mark is `:target`; and even then ONLY hides the detail layer (never the
+#   answer, waiting decision cards, steps, UI cards, or notes).
+
+def shared_reply_folds(
+  is_agent: Bool,
+  passed: Bool,
+  live: Bool,
+  waiting: Bool,
+  flagged: Bool,
+  failed: Bool,
+  has_visible_detail: Bool,
+  has_lead_cut: Bool
+) -> Bool:
+  Bool.and(is_agent,
+    Bool.and(Bool.not(passed),
+      Bool.and(Bool.not(live),
+        Bool.and(Bool.not(waiting),
+          Bool.and(Bool.not(flagged),
+            Bool.and(Bool.not(failed),
+              Bool.or(has_visible_detail, has_lead_cut)))))))
+
+def shared_reply_clipped(
+  folds: Bool,
+  has_support: Bool,
+  details_open: Bool,
+  quote_targeted: Bool
+) -> Bool:
+  Bool.and(folds,
+    Bool.and(has_support,
+      Bool.and(Bool.not(details_open), Bool.not(quote_targeted))))
+
+def shared_segment_hidden(
+  folds: Bool,
+  has_support: Bool,
+  details_open: Bool,
+  quote_targeted: Bool,
+  kind: SegKind,
+  answer: Bool
+) -> Bool:
+  Bool.and(shared_reply_clipped(folds, has_support, details_open, quote_targeted),
+    folds_away(segment_layer(kind, answer)))
+

@@ -150,6 +150,62 @@ export function replyFolds(f: FoldFacts): boolean {
   return f.focus && !f.live && !f.waiting && !f.flagged && !f.failed && !f.opened && f.more;
 }
 
+/** What decides whether a reply folds to its key points by default on a shared page. */
+export interface SharedFoldFacts {
+  /** An agent reply (not a user message or system card). */
+  isAgent: boolean;
+  /** The member passed (`[PASS]`). */
+  passed: boolean;
+  /** The reply is still being written. */
+  live: boolean;
+  /** The team waits on the user's answer to this reply (`askingReplies`). */
+  waiting: boolean;
+  /** A ready lead review included in the shared range flagged it (`flagged`). */
+  flagged: boolean;
+  /** The reply failed. */
+  failed: boolean;
+  /** At least one `.focus-detail` element survived `SHARE_DROP` (e.g., pre-answer text). */
+  hasVisibleDetail: boolean;
+  /** The answer is taller than its opening (`leadCut` defined). */
+  hasLeadCut: boolean;
+}
+
+/**
+ * Whether a member's reply folds to its key points by default on a shared page: finished, non-passed
+ * agent replies that are not waiting on the user, not flagged by a lead review in the shared range,
+ * and did not fail, when something remains to fold after `SHARE_DROP` (surviving detail text or a
+ * lead-cut answer). Independent of whether the sharer had opened the reply on screen: shared pages
+ * always open with key points shown by default. Mirrors `shared_reply_folds` in bend/focus.bend.
+ */
+export function sharedReplyFolds(f: SharedFoldFacts): boolean {
+  return f.isAgent && !f.passed && !f.live && !f.waiting && !f.flagged && !f.failed && (f.hasVisibleDetail || f.hasLeadCut);
+}
+
+/**
+ * Whether a shared reply is currently clipped/folded by CSS alone: only when it folds, the reader's
+ * browser supports `:has()`, the native `<details class="share-focus-fold">` toggle is closed, and
+ * no quoted review mark inside it is `:target`. Mirrors `shared_reply_clipped` in bend/focus.bend.
+ */
+export function sharedReplyClipped(o: { folds: boolean; hasSupport: boolean; detailsOpen: boolean; quoteTargeted: boolean }): boolean {
+  return o.folds && o.hasSupport && !o.detailsOpen && !o.quoteTargeted;
+}
+
+/**
+ * Whether a segment inside a shared reply is hidden: only when the reply is clipped and the segment
+ * is in the detail layer (`foldsAway`). Mirrors `shared_segment_hidden` in bend/focus.bend.
+ */
+export function sharedSegmentHidden(o: {
+  folds: boolean;
+  hasSupport: boolean;
+  detailsOpen: boolean;
+  quoteTargeted: boolean;
+  kind: Segment['kind'];
+  answer: boolean;
+  notable?: boolean;
+}): boolean {
+  return sharedReplyClipped(o) && foldsAway(segmentLayer(o.kind, o.answer, o.notable));
+}
+
 /**
  * How tall a folded answer's opening is, in CSS pixels: about seven lines at most (the body's 28px
  * lines), cut where a block of it ends when that keeps three lines or more (`min`); and it folds only

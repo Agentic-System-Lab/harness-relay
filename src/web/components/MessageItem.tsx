@@ -3223,13 +3223,14 @@ function AgentMessage({
   );
 
   // Focus reading: the reply folds to its answer's opening (src/web/focus.ts). Everything stays in the page,
-  // hidden by the stylesheet only under the chat's `focus-reading`, so a share and the review's marks have it all.
+  // hidden by the stylesheet only under the chat's `focus-reading` (or a shared page's zero-JS toggle), so
+  // segment layers are always marked and review marks and shared pages have every word.
   const root = useRef<HTMLDivElement>(null);
   const answerBox = useRef<HTMLDivElement>(null);
   const [opened, setOpened] = useState(false);
   const [lead, setLead] = useState<{ cut: number; masked: boolean } | undefined>();
-  const layers = focus ? segmentLayers(shown, live) : undefined;
-  const answerAt = layers ? answerIndex(shown) : -1;
+  const layers = segmentLayers(shown, live);
+  const answerAt = answerIndex(shown);
   // Whether it could fold, its length aside: measured only then.
   const foldable = replyFolds({
     focus: Boolean(focus),

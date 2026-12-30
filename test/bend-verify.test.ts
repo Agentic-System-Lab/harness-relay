@@ -643,6 +643,9 @@ import {
   replyFolds,
   roundDigest,
   segmentLayer,
+  sharedReplyClipped,
+  sharedReplyFolds,
+  sharedSegmentHidden,
   startsRound,
   waitsOnUser,
   type NeedsItem,
@@ -15829,5 +15832,88 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
         expect(planTechDefaultsBlocking(td, oq)).toBe(Boolean(focus.plan_tech_defaults_blocking!(td, oq)));
       }
     }
+  });
+
+  it('cross-checks shared-page focus folding and zero-JS clipping invariants exhaustively against focus.bend', async () => {
+    const focus = await load('focus');
+    const bools = [false, true];
+    // Exhaustive 2^8 = 256 combinations for sharedReplyFolds.
+    for (let bits = 0; bits < 1 << 8; bits++) {
+      const [isAgent, passed, live, waiting, flaggedVal, failed, hasVisibleDetail, hasLeadCut] = Array.from({ length: 8 }, (_, i) =>
+        Boolean(bits & (1 << i)),
+      );
+      expect(Boolean(focus.shared_reply_folds!(isAgent, passed, live, waiting, flaggedVal, failed, hasVisibleDetail, hasLeadCut))).toBe(
+        sharedReplyFolds({
+          isAgent: isAgent!,
+          passed: passed!,
+          live: live!,
+          waiting: waiting!,
+          flagged: flaggedVal!,
+          failed: failed!,
+          hasVisibleDetail: hasVisibleDetail!,
+          hasLeadCut: hasLeadCut!,
+        }),
+      );
+    }
+
+    // Exhaustive 2^4 = 16 combinations for sharedReplyClipped and every segment kind for sharedSegmentHidden.
+    const kinds: Record<Segment['kind'], { tag: string; notable?: boolean }> = {
+      text: { tag: 'SegText' },
+      activity: { tag: 'SegActivity' },
+      todo: { tag: 'SegTodo' },
+      approval: { tag: 'SegAsk' },
+      approvals: { tag: 'SegApprovals', notable: false },
+      outbox: { tag: 'SegAsk' },
+      handover: { tag: 'SegAsk' },
+      secrets: { tag: 'SegAsk' },
+      command: { tag: 'SegAsk' },
+      'command-changed': { tag: 'SegAsk' },
+      steps: { tag: 'SegAsk' },
+      interactive: { tag: 'SegAsk' },
+      ui: { tag: 'SegAsk' },
+      schedule: { tag: 'SegAsk' },
+      'member-handoff': { tag: 'SegAsk' },
+      progress: { tag: 'SegNote' },
+      memory: { tag: 'SegNote' },
+      'memory-recalled': { tag: 'SegActivity' },
+      task: { tag: 'SegNote' },
+      notice: { tag: 'SegNote' },
+      job: { tag: 'SegNote' },
+      'html-widget': { tag: 'SegNote' },
+    };
+
+    for (const folds of bools) {
+      for (const hasSupport of bools) {
+        for (const detailsOpen of bools) {
+          for (const quoteTargeted of bools) {
+            expect(Boolean(focus.shared_reply_clipped!(folds, hasSupport, detailsOpen, quoteTargeted))).toBe(
+              sharedReplyClipped({ folds, hasSupport, detailsOpen, quoteTargeted }),
+            );
+            for (const [kind, spec] of Object.entries(kinds) as [Segment['kind'], { tag: string; notable?: boolean }][]) {
+              const notableCases = kind === 'approvals' ? bools : [false];
+              for (const notable of notableCases) {
+                const bendKind = kind === 'approvals' ? { $: spec.tag, notable } : { $: spec.tag };
+                for (const answer of bools) {
+                  expect(Boolean(focus.shared_segment_hidden!(folds, hasSupport, detailsOpen, quoteTargeted, bendKind, answer))).toBe(
+                    sharedSegmentHidden({ folds, hasSupport, detailsOpen, quoteTargeted, kind, answer, notable }),
+                  );
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+
+    // Verify the actual SHARE_CSS implementation matches the modeled `:has()`, `[open]`, `:target`, and `@supports` gates.
+    const { SHARE_CSS, SHARE_FOCUS_FOLD } = await import('../src/web/share');
+    expect(SHARE_CSS).toContain(`.${SHARE_FOCUS_FOLD.details} { display: none; }`);
+    expect(SHARE_CSS).toContain(
+      `.msg-agent:has(> .msg-body > .${SHARE_FOCUS_FOLD.details}:not([open])):not(:has(:target)) .${SHARE_FOCUS_FOLD.detail}`,
+    );
+    expect(SHARE_CSS).toContain(
+      `.msg-agent:has(> .msg-body > .${SHARE_FOCUS_FOLD.details}:not([open])):not(:has(:target)) .${SHARE_FOCUS_FOLD.answer}.${SHARE_FOCUS_FOLD.cut}`,
+    );
+    expect(SHARE_CSS).toContain(`.msg-agent:has(:target) > .msg-body > .${SHARE_FOCUS_FOLD.details}:not([open])`);
   });
 });

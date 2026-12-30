@@ -30,10 +30,14 @@ import {
   saveFocusReading,
   segmentLayer,
   segmentLayers,
+  sharedReplyClipped,
+  sharedReplyFolds,
+  sharedSegmentHidden,
   startsRound,
   waitsOnUser,
   withReadPosition,
   type FoldFacts,
+  type SharedFoldFacts,
 } from '../src/web/focus';
 import { waitingDecisions } from '../src/web/chat';
 
@@ -207,6 +211,57 @@ describe('replyFolds', () => {
     // A asked, B gave steps; the user answered B and the team runs: A's question still waits, and stays in sight.
     expect(waitsOnUser({ answerLater: true })).toBe(true);
     expect(replyFolds({ ...base, waiting: waitsOnUser({ answerLater: true }) })).toBe(false);
+  });
+});
+
+describe('sharedReplyFolds & shared-page zero-JS clipping', () => {
+  const base: SharedFoldFacts = {
+    isAgent: true,
+    passed: false,
+    live: false,
+    waiting: false,
+    flagged: false,
+    failed: false,
+    hasVisibleDetail: false,
+    hasLeadCut: true,
+  };
+
+  it('folds eligible finished agent replies with surviving detail text, a lead cut, or both', () => {
+    expect(sharedReplyFolds(base)).toBe(true);
+    expect(sharedReplyFolds({ ...base, hasVisibleDetail: true, hasLeadCut: false })).toBe(true);
+    expect(sharedReplyFolds({ ...base, hasVisibleDetail: true, hasLeadCut: true })).toBe(true);
+  });
+
+  it('never folds non-agent, passed, live, waiting, flagged, failed, or empty-after-strip replies', () => {
+    expect(sharedReplyFolds({ ...base, isAgent: false })).toBe(false);
+    expect(sharedReplyFolds({ ...base, passed: true })).toBe(false);
+    expect(sharedReplyFolds({ ...base, live: true })).toBe(false);
+    expect(sharedReplyFolds({ ...base, waiting: true })).toBe(false);
+    expect(sharedReplyFolds({ ...base, flagged: true })).toBe(false);
+    expect(sharedReplyFolds({ ...base, failed: true })).toBe(false);
+    // Short reply whose only detail was tool calls dropped by SHARE_DROP: no no-op toggle.
+    expect(sharedReplyFolds({ ...base, hasVisibleDetail: false, hasLeadCut: false })).toBe(false);
+  });
+
+  it('clips only when folded, :has() is supported, details is closed, and no quote inside is targeted', () => {
+    expect(sharedReplyClipped({ folds: true, hasSupport: true, detailsOpen: false, quoteTargeted: false })).toBe(true);
+    expect(sharedReplyClipped({ folds: false, hasSupport: true, detailsOpen: false, quoteTargeted: false })).toBe(false);
+    expect(sharedReplyClipped({ folds: true, hasSupport: false, detailsOpen: false, quoteTargeted: false })).toBe(false);
+    expect(sharedReplyClipped({ folds: true, hasSupport: true, detailsOpen: true, quoteTargeted: false })).toBe(false);
+    expect(sharedReplyClipped({ folds: true, hasSupport: true, detailsOpen: false, quoteTargeted: true })).toBe(false);
+  });
+
+  it('hides only the detail layer on shared pages, never the answer, cards that ask, or notes', () => {
+    const closed = { folds: true, hasSupport: true, detailsOpen: false, quoteTargeted: false };
+    expect(sharedSegmentHidden({ ...closed, kind: 'text', answer: false })).toBe(true);
+    expect(sharedSegmentHidden({ ...closed, kind: 'text', answer: true })).toBe(false);
+    expect(sharedSegmentHidden({ ...closed, kind: 'steps', answer: false })).toBe(false);
+    expect(sharedSegmentHidden({ ...closed, kind: 'ui', answer: false })).toBe(false);
+    expect(sharedSegmentHidden({ ...closed, kind: 'approval', answer: false })).toBe(false);
+    expect(sharedSegmentHidden({ ...closed, kind: 'progress', answer: false })).toBe(false);
+    expect(sharedSegmentHidden({ ...closed, kind: 'html-widget', answer: false })).toBe(false);
+    expect(sharedSegmentHidden({ ...closed, detailsOpen: true, kind: 'text', answer: false })).toBe(false);
+    expect(sharedSegmentHidden({ ...closed, quoteTargeted: true, kind: 'text', answer: false })).toBe(false);
   });
 });
 
