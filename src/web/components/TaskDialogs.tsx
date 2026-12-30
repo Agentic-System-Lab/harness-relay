@@ -66,7 +66,7 @@ export function TaskGroupDialog({
   const [permission, setPermission] = useState<PermissionLevel>(initialPermission);
   const [leadReview, setLeadReview] = useState(initialLeadReview);
   const [techDepth, setTechDepth] = useState<TechDepth | undefined>(initialTechDepth);
-  const [globalTechDepth, setGlobalTechDepth] = useState<TechDepth>('balanced');
+  const [globalTechDepth, setGlobalTechDepth] = useState<TechDepth>('plain');
   useEffect(() => {
     let live = true;
     api.getSettings().then(
@@ -462,7 +462,7 @@ export function ProjectSettingsDrawer({
   onDone: () => void;
 }) {
   const { t, lang } = useI18n();
-  const [fetchedGlobalTechDepth, setFetchedGlobalTechDepth] = useState<TechDepth>(globalTechDepth ?? 'balanced');
+  const [fetchedGlobalTechDepth, setFetchedGlobalTechDepth] = useState<TechDepth>(globalTechDepth ?? 'plain');
   useEffect(() => {
     if (globalTechDepth) {
       setFetchedGlobalTechDepth(globalTechDepth);

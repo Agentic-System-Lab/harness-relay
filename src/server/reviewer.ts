@@ -231,7 +231,7 @@ export function buildReviewPrompt(
   settings: Pick<ConversationSettings, 'permission' | 'cwd' | 'extraCwds'>,
   worktrees: MemberWorktrees[] = [],
   team: string[] = [],
-  techDepth: TechDepth = 'balanced',
+  techDepth: TechDepth = 'plain',
 ): string {
   const history = material.history.trim();
   const dirs = cwdsOf(settings);

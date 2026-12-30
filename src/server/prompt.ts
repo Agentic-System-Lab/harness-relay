@@ -1108,7 +1108,7 @@ function memorySaved(notes: readonly MemoryPartNote[]): string {
  * Communication depth instructions injected into agent briefings (`buildBriefing()`, `buildSideFollowUpBriefing()`).
  * Keeps technical implementation decisions off non-technical users' shoulders while preserving exact engineering quality.
  */
-export function communicationGuidance(depth: TechDepth = 'balanced'): string {
+export function communicationGuidance(depth: TechDepth = 'plain'): string {
   if (depth === 'plain') {
     return (
       '\n- Communication depth (PLAIN LANGUAGE FIRST): the user may not know the underlying technology or domain jargon. ' +
@@ -1312,10 +1312,11 @@ export function taskContext(o: {
 }): string {
   const others = o.threads.filter((t) => t.id !== o.self.id);
   const maxWakes = o.maxWakes ?? TASK_LIMITS.wakes;
+  const discoveryDepth = o.techDepth ?? 'plain';
   const discoveryDepthRule =
-    o.techDepth === 'technical'
+    discoveryDepth === 'technical'
       ? ' Cover scope, non-goals, architectural trade-offs, constraints, and acceptance criteria directly.'
-      : o.techDepth === 'plain'
+      : discoveryDepth === 'plain'
         ? ' Keep questions in plain everyday language focused ONLY on user experience, goals, scope, cost, and data — do NOT ask the user to choose technical architecture, frameworks, databases, or protocols (choose the simplest, safest technical defaults yourself and briefly state what they mean for the user). Prefer a ```relay-ui decision card with plain-language option effects and recommended: true defaults (or a simple ```mermaid flow diagram), and remind the user they can leave technical choices to the team.'
         : ' Separate product/experience questions from pure implementation details: ask the user in plain words about goals, user experience, scope, constraints, and acceptance criteria, while handling routine technical architecture choices with sensible recommended defaults (noting them briefly). Prefer a ```relay-ui decision card with recommended: true defaults and plain-language trade-offs when choices help.';
   const discovery =
@@ -1983,7 +1984,7 @@ export function formatSideFollowUpSteps(reply: Pick<ChatMessage, 'parts'>, maxCh
  * Always read-only and private to this side thread: never writes files, never hands off to teammates,
  * and never emits Harness Relay action blocks for the main conversation.
  */
-export function buildSideFollowUpBriefing(agent: AgentConfig, techDepth: TechDepth = 'balanced'): string {
+export function buildSideFollowUpBriefing(agent: AgentConfig, techDepth: TechDepth = 'plain'): string {
   const who = agent.id === LEAD_SKILL_AGENT_ID ? agent.name : `@${agent.name}`;
   const depthLine =
     techDepth === 'plain'

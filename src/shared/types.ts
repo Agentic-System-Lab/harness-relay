@@ -3050,8 +3050,8 @@ export const SHARE_FILE_URL_MAX = 512;
 
 /**
  * Technical explanation depth: how agents frame technical details, trade-offs, and requirements questions.
- * - `plain`: Plain language & user-visible outcomes first; avoid asking pure implementation details.
- * - `balanced`: Plain impact first with key trade-offs and sensible technical defaults (default).
+ * - `plain`: Plain language & user-visible outcomes first; avoid asking pure implementation details (default).
+ * - `balanced`: Plain impact first with key trade-offs and sensible technical defaults.
  * - `technical`: Full engineering & architectural detail.
  */
 export const TECH_DEPTHS = ['plain', 'balanced', 'technical'] as const;

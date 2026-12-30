@@ -46,7 +46,7 @@ function sampleConv(): Conversation {
 }
 
 describe('accessible technical communication', () => {
-  it('validates and resolves TechDepth with strict precedence (conv > project > global > balanced)', () => {
+  it('validates and resolves TechDepth with strict precedence (conv > project > global > plain)', () => {
     expect(isTechDepth('plain')).toBe(true);
     expect(isTechDepth('balanced')).toBe(true);
     expect(isTechDepth('technical')).toBe(true);
@@ -55,8 +55,8 @@ describe('accessible technical communication', () => {
 
     expect(resolveTechDepth('plain', 'technical', 'balanced')).toBe('plain');
     expect(resolveTechDepth(undefined, 'technical', 'plain')).toBe('technical');
-    expect(resolveTechDepth(undefined, undefined, 'plain')).toBe('plain');
-    expect(resolveTechDepth(undefined, undefined, undefined)).toBe('balanced');
+    expect(resolveTechDepth(undefined, undefined, 'balanced')).toBe('balanced');
+    expect(resolveTechDepth(undefined, undefined, undefined)).toBe('plain');
   });
 
   it('enforces delegation and side-explain guard invariants', () => {
@@ -376,8 +376,8 @@ describe('accessible technical communication', () => {
   });
 
   it('parses RELAY_TECH_DEPTH config and persists techDepth across settings, conversations, and projects via HTTP API', async () => {
-    expect(readConfig({}).config.techDepth).toBe('balanced');
-    expect(readConfig({ RELAY_TECH_DEPTH: 'plain' }).config.techDepth).toBe('plain');
+    expect(readConfig({}).config.techDepth).toBe('plain');
+    expect(readConfig({ RELAY_TECH_DEPTH: 'balanced' }).config.techDepth).toBe('balanced');
     expect(readConfig({ RELAY_TECH_DEPTH: 'TECHNICAL' }).config.techDepth).toBe('technical');
     expect(readConfig({ RELAY_TECH_DEPTH: 'invalid' }).problems.length).toBeGreaterThan(0);
 
@@ -403,13 +403,13 @@ describe('accessible technical communication', () => {
           ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
         });
 
-      // Global settings techDepth
+      // Global settings techDepth (defaults to 'plain')
       const s0 = (await (await req('/api/settings')).json()) as { techDepth: string };
-      expect(s0.techDepth).toBe('balanced');
+      expect(s0.techDepth).toBe('plain');
       expect((await req('/api/settings', 'PUT', { techDepth: 'bogus' })).status).toBe(400);
-      const s1 = (await (await req('/api/settings', 'PUT', { techDepth: 'plain' })).json()) as { techDepth: string };
-      expect(s1.techDepth).toBe('plain');
-      expect(settings.techDepth).toBe('plain');
+      const s1 = (await (await req('/api/settings', 'PUT', { techDepth: 'balanced' })).json()) as { techDepth: string };
+      expect(s1.techDepth).toBe('balanced');
+      expect(settings.techDepth).toBe('balanced');
 
       // Project techDepth persistence + keptTechDepth survival on demote + clearing via null on re-promote
       const gRes = await req('/api/groups', 'POST', { name: 'DemoProj' });

@@ -101,7 +101,7 @@ export function NewProject({
   const busy = Boolean(draft.creating);
   const setBusy = (creating: boolean) => update({ creating });
   const [error, setError] = useState('');
-  const [globalTechDepth, setGlobalTechDepth] = useState<TechDepth>('balanced');
+  const [globalTechDepth, setGlobalTechDepth] = useState<TechDepth>('plain');
   useEffect(() => {
     let live = true;
     api.getSettings().then(

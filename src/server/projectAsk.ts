@@ -278,7 +278,7 @@ export function buildProjectAskPrompt(
   history: readonly ProjectAskHistoryEntry[] = [],
   attachments?: readonly AttachmentPart[],
   resolvePath: (a: Pick<AttachmentPart, 'id' | 'name'>) => string = (a) => a.name,
-  techDepth: TechDepth = 'balanced',
+  techDepth: TechDepth = 'plain',
 ): string {
   const safeJson = (v: unknown) => JSON.stringify(v).replaceAll('<', '\\u003c').replaceAll('>', '\\u003e');
   const promptHistory = history.map((h) => ({

@@ -1325,7 +1325,7 @@ export class SettingsStore {
 
   /**
    * Default technical explanation depth (`plain` | `balanced` | `technical`), overridden per project or
-   * per conversation (`src/shared/communication.ts`). As Settings says, else `CONFIG.techDepth` (`balanced`).
+   * per conversation (`src/shared/communication.ts`). As Settings says, else `CONFIG.techDepth` (`plain`).
    */
   get techDepth(): TechDepth {
     const v = this.appSetting('tech_depth');

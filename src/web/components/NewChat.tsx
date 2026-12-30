@@ -88,7 +88,7 @@ export function NewChat({
   const { t, lang } = useI18n();
   const { maxTeamAgents } = useLimits();
   const [lead, setLead] = useState<LeadAgentSettings | null>(null);
-  const [globalTechDepth, setGlobalTechDepth] = useState<TechDepth>('balanced');
+  const [globalTechDepth, setGlobalTechDepth] = useState<TechDepth>('plain');
   const [defaults, setDefaults] = useState<Team | null>(null);
   const [loadError, setLoadError] = useState('');
   /** The lead agent writes the team checks: the chat cannot be started meanwhile. */

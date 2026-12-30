@@ -18,14 +18,14 @@ export function isTechDepth(value: unknown): value is TechDepth {
  *   1. Conversation override (`convDepth`)
  *   2. Project default (`projectDepth`)
  *   3. Global setting (`globalDepth`)
- *   4. Fallback (`'balanced'`)
+ *   4. Fallback (`'plain'`)
  * Mirrors `resolve_tech_depth` in `bend/focus.bend`.
  */
 export function resolveTechDepth(convDepth?: TechDepth, projectDepth?: TechDepth, globalDepth?: TechDepth): TechDepth {
   if (convDepth && isTechDepth(convDepth)) return convDepth;
   if (projectDepth && isTechDepth(projectDepth)) return projectDepth;
   if (globalDepth && isTechDepth(globalDepth)) return globalDepth;
-  return 'balanced';
+  return 'plain';
 }
 
 /**

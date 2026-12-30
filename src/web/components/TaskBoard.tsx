@@ -897,7 +897,7 @@ export function TaskBoard({
   // On a phone the page keeps a band of its colour at its top as it scrolls, under the menu button
   // (design 10.8), so that nothing passes beneath the button: a hairline under it once the page has
   // scrolled, and the task's name in it once the title has gone under it.
-  const [globalTechDepth, setGlobalTechDepth] = useState<TechDepth>('balanced');
+  const [globalTechDepth, setGlobalTechDepth] = useState<TechDepth>('plain');
   useEffect(() => {
     let live = true;
     api.getSettings().then(
@@ -2320,7 +2320,7 @@ function PlanCard({
         </div>
       )}
       {Boolean(plan.techDefaults?.length) && (
-        <details className="task-plan-notes task-plan-tech-defaults" open={!techDefaultsCollapsedByDefault(techDepth ?? 'balanced')}>
+        <details className="task-plan-notes task-plan-tech-defaults" open={!techDefaultsCollapsedByDefault(techDepth ?? 'plain')}>
           <summary className="task-plan-notes-title small">{k.techDefaults(plan.techDefaults!.length)}</summary>
           <ul>
             {plan.techDefaults!.map((item, i) => (

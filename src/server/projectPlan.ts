@@ -118,7 +118,7 @@ export function buildProjectPlanPrompt(
   existingThreads: readonly ExistingProjectThread[] = [],
   brief = '',
   maxThreads: number = PROJECT_PLAN_LIMITS.threads,
-  techDepth: TechDepth = 'balanced',
+  techDepth: TechDepth = 'plain',
 ): string {
   const asked = request.trim();
   const briefText = brief.trim();

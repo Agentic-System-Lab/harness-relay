@@ -83,7 +83,7 @@ export function NewSchedule({
   const { maxTeamAgents } = useLimits();
   const [lead, setLead] = useState<LeadAgentSettings | null>(null);
   const [defaults, setDefaults] = useState<Team | null>(null);
-  const [defaultTechDepth, setDefaultTechDepth] = useState<TechDepth>('balanced');
+  const [defaultTechDepth, setDefaultTechDepth] = useState<TechDepth>('plain');
   const [initial] = useState<NewAutomationDraft>(freshDraft);
   const current = savedDraft ?? initial;
   const { form: draft, withHook } = current;
@@ -112,7 +112,7 @@ export function NewSchedule({
       .then((settings) => {
         if (!live) return;
         setLead(settings.lead);
-        setDefaultTechDepth(settings.techDepth ?? 'balanced');
+        setDefaultTechDepth(settings.techDepth ?? 'plain');
         // The default working directory from Settings; answering right away unless the last chat waited to be confirmed.
         setDefaults(
           autoTeam(

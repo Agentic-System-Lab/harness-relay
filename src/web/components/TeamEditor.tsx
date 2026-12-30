@@ -179,7 +179,7 @@ export function LeadReviewOption({
  */
 export function TechDepthOption({
   value,
-  inherited = 'balanced',
+  inherited = 'plain',
   disabled,
   help,
   onChange,

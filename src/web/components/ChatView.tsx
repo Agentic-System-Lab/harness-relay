@@ -1131,7 +1131,7 @@ export function ChatView({
   // Focus reading (src/web/focus.ts), set in Settings → Members → Lead member: as this browser last saw it until
   // the server says, so that a chat opens as it will stay; never seen here, every reply whole until then.
   const [focusOn, setFocusOn] = useState(() => focusReading(browserStorage()));
-  const [globalTechDepth, setGlobalTechDepth] = useState<TechDepth>('balanced');
+  const [globalTechDepth, setGlobalTechDepth] = useState<TechDepth>('plain');
   useEffect(() => {
     let live = true;
     api.getSettings().then(

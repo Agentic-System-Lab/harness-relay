@@ -97,7 +97,7 @@ export interface ServerConfig extends ServerLimits {
   focusReading: boolean;
   /**
    * Default technical explanation depth (`plain` | `balanced` | `technical`), until changed in
-   * Settings → Members → Lead member (`SettingsStore.techDepth`): `balanced` unless `RELAY_TECH_DEPTH` sets another.
+   * Settings → Members → Lead member (`SettingsStore.techDepth`): `plain` unless `RELAY_TECH_DEPTH` sets another.
    */
   techDepth: TechDepth;
   /**
@@ -392,10 +392,10 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): { config: Serv
   const focusReading = onUnlessOff('RELAY_FOCUS_READING');
   const techDepth: TechDepth = (() => {
     const raw = env.RELAY_TECH_DEPTH?.trim().toLowerCase();
-    if (!raw) return 'balanced';
+    if (!raw) return 'plain';
     if (raw === 'plain' || raw === 'balanced' || raw === 'technical') return raw;
     problems.push(`RELAY_TECH_DEPTH=${env.RELAY_TECH_DEPTH} must be plain, balanced or technical.`);
-    return 'balanced';
+    return 'plain';
   })();
   const quietRuns = onUnlessOff('RELAY_QUIET_RUNS');
   const memberAvatars = onUnlessOff('RELAY_MEMBER_AVATARS');

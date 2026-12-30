@@ -34,8 +34,9 @@ test.describe('accessible technical communication (Phase 1 & Phase 2)', () => {
 
     const row = page.locator('#settings-lead-tech-depth');
     await expect(row).toBeVisible();
-    const plainRadio = row.getByRole('radio', { name: new RegExp(en.techDepth.options.plain.label) });
-    await plainRadio.check();
+    await expect(row.getByRole('radio', { name: new RegExp(en.techDepth.options.plain.label) })).toBeChecked();
+    const technicalRadio = row.getByRole('radio', { name: new RegExp(en.techDepth.options.technical.label) });
+    await technicalRadio.check();
     const leadCard = page.locator('#settings-lead');
     await leadCard.getByRole('button', { name: en.common.save }).click();
     await expect(leadCard.getByText(en.common.saved)).toBeVisible();
@@ -43,7 +44,7 @@ test.describe('accessible technical communication (Phase 1 & Phase 2)', () => {
     await page.reload();
     await page.locator('#settings-lead-tech-depth > summary').click();
     await expect(
-      page.locator('#settings-lead-tech-depth').getByRole('radio', { name: new RegExp(en.techDepth.options.plain.label) }),
+      page.locator('#settings-lead-tech-depth').getByRole('radio', { name: new RegExp(en.techDepth.options.technical.label) }),
     ).toBeChecked();
   });
 
@@ -93,7 +94,10 @@ test.describe('accessible technical communication (Phase 1 & Phase 2)', () => {
     expect(barBox!.x + barBox!.width).toBeLessThanOrEqual(320.5);
     expect(explainBox!.x + explainBox!.width).toBeLessThanOrEqual(barBox!.x + barBox!.width + 1);
 
+    await page.evaluate(() => window.getSelection()?.removeAllRanges());
     await page.setViewportSize({ width: 1280, height: 800 });
+    await expect(bar).toBeHidden();
+    await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
     await selectTextIn(firstReply.locator('.markdown').first(), 'SQLite');
     await expect(explainBtn).toBeVisible();
     await explainBtn.click();
