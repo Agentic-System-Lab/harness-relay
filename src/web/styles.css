@@ -18321,7 +18321,95 @@ mark.side-follow-up-mark:focus-visible {
   flex-wrap: wrap;
   align-items: center;
   gap: 8px;
-  flex: 0 0 auto;
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 100%;
+}
+.discovery-bar-actions button,
+.discovery-bar-actions a.primary,
+.discovery-bar-actions a.ghost {
+  max-width: 100%;
+}
+
+.new-chat-clarify {
+  margin: 10px 0 6px;
+}
+.new-chat-clarify-toggle {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  cursor: pointer;
+  font-size: 14px;
+  line-height: 1.5;
+  min-height: 36px;
+  padding: 6px 2px;
+}
+.new-chat-clarify-toggle input:disabled {
+  cursor: not-allowed;
+}
+.new-chat-clarify-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.chat-clarify-dialog-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.chat-clarify-summary {
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  font-size: 14px;
+  line-height: 1.6;
+}
+.chat-clarify-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 500;
+}
+.chat-clarify-field textarea {
+  width: 100%;
+  min-height: 220px;
+  resize: vertical;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 13px;
+  line-height: 1.6;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--text);
+}
+.chat-clarify-dialog-actions {
+  width: 100%;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.chat-clarify-dialog-end {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+@media (pointer: coarse) {
+  .new-chat-clarify-toggle {
+    min-height: 44px;
+    padding: 10px 2px;
+  }
+  .chat-clarify-dialog-actions button {
+    min-height: 44px;
+  }
 }
 .global-brief-strip {
   display: flex;

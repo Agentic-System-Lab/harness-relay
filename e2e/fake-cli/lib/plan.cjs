@@ -413,6 +413,27 @@ function projectReply(prompt) {
   return { text: json({ direction: 'The fake lead agent splits the work: the rules first, then the page.', ...extra, threads }), slow };
 }
 
+/** Synthesizes a standalone single-chat clarification discussion into an editable Markdown spec brief. */
+function chatClarifyBriefReply(prompt) {
+  const orig = tag(prompt, 'original_request');
+  const discussion = tag(prompt, 'discussion');
+  const slow = slowMs(directivesIn(orig + ' ' + discussion).slowbrief);
+  if (/e2e:brieffail\b/.test(orig + ' ' + discussion)) return { text: 'The fake lead agent could not synthesize the spec.', slow };
+  const cleanOrig = orig.replace(/e2e:\S+/g, '').trim() || 'Deliver the requested task';
+  const zh = /[\u4e00-\u9fff]/.test(orig + discussion);
+  return {
+    text: json({
+      brief: zh
+        ? `# 需求規格\n\n## 目標與交付物\n${cleanOrig}\n\n## 已確認範圍與限制\n- 依據上述討論確認核心範圍、效能與驗收條件（討論長度 ${discussion.length} 字元）。\n\n## 驗收標準\n- 符合確認規格並可直接驗收。`
+        : `# Confirmed Specification\n\n## Goal & Deliverables\n${cleanOrig}\n\n## Scope & Constraints\n- Incorporated confirmed decisions from the clarification discussion (${discussion.length} chars).\n\n## Acceptance Criteria\n- Meets all agreed constraints and passes verification.`,
+      summary: zh
+        ? '已彙整討論中的目標、範圍限制與驗收標準。'
+        : 'Distilled confirmed scope, constraints, and acceptance criteria from the discussion.',
+    }),
+    slow,
+  };
+}
+
 /** Synthesizes a project clarification discussion into a refined goal and lossless Markdown brief (`project-brief.md`). */
 function projectBriefReply(prompt) {
   const goal = tag(prompt, 'goal');
@@ -929,6 +950,8 @@ function plan(prompt, turn) {
     return [{ type: 'text', ...projectReply(prompt) }];
   if (/Reply with only this JSON object, in a ```json code block:\n\{"goal": "<refined goal>"/.test(prompt))
     return [{ type: 'text', ...projectBriefReply(prompt) }];
+  if (/Reply with only this JSON object, in a ```json code block:\n\{"brief": "<markdown specification brief>"/.test(prompt))
+    return [{ type: 'text', ...chatClarifyBriefReply(prompt) }];
   if (/Reply with only this JSON object:\n\{"changes"/.test(prompt)) return [{ type: 'text', text: tidyReply(prompt) }];
   if (/Reply with only this JSON object:\n\{"suggestions"/.test(prompt)) return [{ type: 'text', text: suggestReply(prompt) }];
   if (/Reply with only this JSON object: \{"decision": "approve" \| "ask"/.test(prompt))

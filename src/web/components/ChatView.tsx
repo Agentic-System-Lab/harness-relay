@@ -47,6 +47,14 @@ import { highlightsByReply, mayReviewAgain, nextReviewStart, unfinishedReview } 
 import { conversationHeading } from '../../shared/conversationTitle';
 import { followUpSources, topicCutoff } from '../../shared/followUp';
 import {
+  chatClarifyCanLaunch,
+  chatClarifyCanSynthesize,
+  chatClarifyShowsFollowUpRoute,
+  hasChatClarifyLeadReply,
+  hasUserAnsweredChatClarifyLead,
+  isChatClarifying,
+} from '../../shared/chatClarify';
+import {
   discoveryBarActionAllowed,
   discoveryBarMode,
   discoveryShowsComposer,
@@ -162,6 +170,7 @@ import { QuestionUsage } from './QuestionUsage';
 import { questionUsage } from '../questionUsage';
 import { QueueTray } from './QueueTray';
 import { ProjectBriefDialog } from './ProjectBriefDialog';
+import { ChatClarifyDialog } from './ChatClarifyDialog';
 import { OPEN_BRIEF } from '../alerts';
 import { LogoSpinner } from './Logo';
 import { RoleText } from './RoleText';
@@ -303,6 +312,7 @@ function reducer(s: State, e: Action): State {
           budgetStatuses: e.budgetStatuses,
           heldOpening: e.heldOpening,
           briefSynthesis: e.briefSynthesis,
+          clarify: e.clarify,
         },
       };
     case 'side_follow_up_thread':
@@ -629,6 +639,9 @@ export function ChatView({
   const [teamOpen, setTeamOpen] = useState(false);
   const [teamFocusBudget, setTeamFocusBudget] = useState(false);
   const [briefDialogOpen, setBriefDialogOpen] = useState(() => Boolean(brief));
+  const [clarifyDialogOpen, setClarifyDialogOpen] = useState(false);
+  const [clarifyBusy, setClarifyBusy] = useState(false);
+  const clarifyBusyRef = useRef(false);
   const [briefOpenedFromLink, setBriefOpenedFromLink] = useState(() => Boolean(brief));
   const [briefStarting, setBriefStarting] = useState(false);
   const briefStartingRef = useRef(false);
@@ -1769,7 +1782,9 @@ export function ChatView({
   // Stable while messages stream, so MessageItem (memoised) only re-renders the message that changed.
   const agents = state.conv?.agents;
   const allowsFollowUpRoute = Boolean(
-    state.conv && discoveryShowsFollowUpRoute(state.conv.taskRole === 'discovery', state.conv.agents.length),
+    state.conv &&
+    discoveryShowsFollowUpRoute(state.conv.taskRole === 'discovery', state.conv.agents.length) &&
+    chatClarifyShowsFollowUpRoute(isChatClarifying(state.conv.clarify), state.conv.agents.length),
   );
   const canFollowUp = Boolean(
     allowsFollowUpRoute &&
@@ -2971,6 +2986,98 @@ export function ChatView({
             </div>
           </div>
         )}
+        {!isDiscovery &&
+          isChatClarifying(conv.clarify) &&
+          conv.clarify &&
+          (() => {
+            const cc = t.chatClarify;
+            const clarify = conv.clarify;
+            const hasLeadReply = hasChatClarifyLeadReply(conv.messages);
+            const answeredLead = hasUserAnsweredChatClarifyLead(conv.messages);
+            const synthesizing = clarify.status === 'synthesizing' || clarifyBusy;
+            const canSummarize =
+              connected &&
+              !running &&
+              !synthesizing &&
+              (clarify.status === 'ready' || chatClarifyCanSynthesize(true, running, answeredLead));
+            const canSkip = connected && !synthesizing && chatClarifyCanLaunch(true, running, false, true);
+            const barClass =
+              clarify.status === 'ready' ? 'discovery-bar ready' : clarify.status === 'failed' ? 'discovery-bar warn' : 'discovery-bar';
+            const heading = synthesizing
+              ? cc.barSynthesizingTitle
+              : clarify.status === 'ready'
+                ? cc.barReadyTitle
+                : clarify.status === 'failed'
+                  ? cc.barFailedTitle
+                  : cc.barTitle;
+            const hint = synthesizing
+              ? cc.barSynthesizingHint
+              : clarify.status === 'ready'
+                ? clarify.summary || cc.barReadyHint
+                : clarify.status === 'failed'
+                  ? clarify.error || cc.barFailedTitle
+                  : !answeredLead
+                    ? hasLeadReply
+                      ? cc.barNeedAnswerHint
+                      : cc.barWaitingLeadHint
+                    : cc.barReadyToSynthesizeHint;
+            const primaryLabel =
+              clarify.status === 'ready' ? cc.reviewAction : clarify.status === 'failed' ? cc.retryAction : cc.summarizeAction;
+            const onPrimary = () => {
+              if (clarifyBusyRef.current) return;
+              if (clarify.status === 'ready') {
+                setClarifyDialogOpen(true);
+                return;
+              }
+              clarifyBusyRef.current = true;
+              setClarifyBusy(true);
+              setError('');
+              void api
+                .synthesizeChatClarify(conv.id, clarify.status === 'failed')
+                .then(() => {
+                  onChanged();
+                  setClarifyDialogOpen(true);
+                })
+                .catch((e: Error) => setError(e.message))
+                .finally(() => {
+                  clarifyBusyRef.current = false;
+                  setClarifyBusy(false);
+                });
+            };
+            const onSkip = () => {
+              if (clarifyBusyRef.current) return;
+              clarifyBusyRef.current = true;
+              setClarifyBusy(true);
+              setError('');
+              void api
+                .launchChatClarify(conv.id, { skip: true })
+                .then(() => onChanged())
+                .catch((e: Error) => setError(e.message))
+                .finally(() => {
+                  clarifyBusyRef.current = false;
+                  setClarifyBusy(false);
+                });
+            };
+            return (
+              <div className={barClass} role="region" aria-label={cc.barLabel}>
+                <div className="discovery-bar-copy">
+                  <strong className="discovery-bar-heading">
+                    {synthesizing && <LogoSpinner size={14} />}
+                    <span>{heading}</span>
+                  </strong>
+                  <span className="muted small">{hint}</span>
+                </div>
+                <div className="discovery-bar-actions">
+                  <button type="button" className="ghost small-button" disabled={!canSkip} onClick={onSkip}>
+                    {cc.skipAction}
+                  </button>
+                  <button type="button" className="primary small-button" disabled={!canSummarize} onClick={onPrimary}>
+                    {primaryLabel}
+                  </button>
+                </div>
+              </div>
+            );
+          })()}
         {isDiscovery &&
           taskGroup &&
           (() => {
@@ -3149,13 +3256,15 @@ export function ChatView({
                           ? conv.settings.steer
                             ? t.chat.placeholderSteer
                             : t.chat.placeholderBusy
-                          : waitingForTeam
-                            ? t.chat.placeholderAuto
-                            : autoTeam
-                              ? t.chat.placeholderNext
-                              : conv.settings.mode === 'relay' && conv.agents[0]
-                                ? t.chat.placeholderRelay(conv.agents[0].name)
-                                : t.chat.placeholder
+                          : isChatClarifying(conv.clarify)
+                            ? t.chatClarify.composerPlaceholder
+                            : waitingForTeam
+                              ? t.chat.placeholderAuto
+                              : autoTeam
+                                ? t.chat.placeholderNext
+                                : conv.settings.mode === 'relay' && conv.agents[0]
+                                  ? t.chat.placeholderRelay(conv.agents[0].name)
+                                  : t.chat.placeholder
             }
             onSend={send}
             loadSkills={loadSkills}
@@ -3197,6 +3306,9 @@ export function ChatView({
             }}
           />
         </Deferred>
+      )}
+      {clarifyDialogOpen && conv.clarify && isChatClarifying(conv.clarify) && (
+        <ChatClarifyDialog convId={conv.id} clarify={conv.clarify} onUpdated={onChanged} onClose={() => setClarifyDialogOpen(false)} />
       )}
       {briefDialogOpen &&
         briefDialogAllowed &&

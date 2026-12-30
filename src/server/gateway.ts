@@ -1240,23 +1240,24 @@ export function outboxTool(list: (convId: string) => OutboxItem[]): GatewayTool 
 }
 
 /**
- * On-demand detailed reference for Harness Relay's handoff blocks (`handoffs`) and app preview rules (`preview`).
- * Read-only, offered alongside any gateway grant so agents fetch the full specification only when needed
- * instead of paying for it in every turn's briefing.
+ * On-demand detailed reference for Harness Relay's handoff blocks (`handoffs`), app preview rules (`preview`),
+ * schedule proposals (`schedule`), and interactive replies (`generative-ui`).
+ * Read-only, offered alongside any gateway grant so agents fetch full specifications only when needed
+ * instead of paying for them in every turn's briefing.
  */
 export function guideTool(platform: NodeJS.Platform = process.platform): GatewayTool {
   return {
     name: 'relay_guide',
     tier: 'read',
     description:
-      'Return the full Harness Relay specification for a topic: "handoffs" (secret/fixed-command/interactive card syntax, pinning, $RELAY_SECRETS_FILE, exit codes) or "preview" (Dockerfile/compose/port/viewport rules for app previews).',
+      'Return the full Harness Relay specification for a topic: "handoffs" (secret/fixed-command/interactive card syntax, pinning, $RELAY_SECRETS_FILE, exit codes), "preview" (Dockerfile/compose/port/viewport rules for app previews), "schedule" (<schedule> repeat/event trigger schemas and fixed-command options), or "generative-ui" (relay-ui components, computed formulas, and relay-html tokens/APIs).',
     inputSchema: {
       type: 'object',
       properties: {
         topic: {
           type: 'string',
           enum: [...RELAY_GUIDE_TOPICS],
-          description: 'Which guide to return: "handoffs" or "preview".',
+          description: 'Which guide to return: "handoffs", "preview", "schedule", or "generative-ui".',
         },
       },
       required: ['topic'],

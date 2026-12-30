@@ -23,6 +23,7 @@ import ./bend/ui_layout.bend as UiLayout
 import ./bend/task_map.bend as TaskMap
 import ./bend/project_share.bend as ProjShare
 import ./bend/open_dry_run.bend as OpenDryRun
+import ./bend/chat_clarify.bend as ChatClarify
 import ./LAWS.bend as Laws
 
 # ============================================================================
@@ -14912,4 +14913,112 @@ def Laws.policy_handoff_apply_switches_existing_member():
   {==}
 
 def Laws.policy_handoff_apply_adds_and_switches_provider():
+  {==}
+
+# --- 26. Single-chat requirements clarification & on-demand relay_guide -----
+
+def Laws.chat_clarify_forces_read_only_matches_active(s):
+  {==}
+
+def Laws.chat_clarify_active_states_force_read_only():
+  {==}
+
+def Laws.chat_clarify_blocks_auto_team_matches_active(s):
+  {==}
+
+def Laws.chat_clarify_active_states_block_auto_team():
+  {==}
+
+def Laws.chat_clarify_done_never_forces_read_only():
+  {==}
+
+def Laws.chat_clarify_none_never_forces_read_only():
+  {==}
+
+def Laws.chat_clarify_creation_refuses_project(auto_team, has_msg, has_skills):
+  {==}
+
+def Laws.chat_clarify_creation_requires_auto_team(in_proj, has_msg, has_skills):
+  match in_proj:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.chat_clarify_creation_requires_first_message(in_proj, auto_team, has_skills):
+  match in_proj auto_team:
+    case True{} _:
+      {==}
+    case False{} True{}:
+      {==}
+    case False{} False{}:
+      {==}
+
+def Laws.chat_clarify_creation_refuses_skills(in_proj, auto_team, has_msg):
+  match in_proj auto_team has_msg:
+    case True{} _ _:
+      {==}
+    case False{} True{} True{}:
+      {==}
+    case False{} True{} False{}:
+      {==}
+    case False{} False{} _:
+      {==}
+
+def Laws.chat_clarify_creation_allowed_when_valid():
+  {==}
+
+def Laws.chat_clarify_synthesize_requires_active_idle_answered(active, running, answered):
+  match active running answered:
+    case True{} False{} True{}:
+      {==}
+    case True{} False{} False{}:
+      {==}
+    case True{} True{} _:
+      {==}
+    case False{} _ _:
+      {==}
+
+def Laws.chat_clarify_inactive_never_launches(running, has_brief, skip):
+  {==}
+
+def Laws.chat_clarify_launch_refuses_while_running(active, has_brief, skip):
+  match active:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.chat_clarify_launch_requires_brief_or_skip(active, running):
+  match active running:
+    case True{} True{}:
+      {==}
+    case True{} False{}:
+      {==}
+    case False{} _:
+      {==}
+
+def Laws.chat_clarify_launch_allowed_with_brief(skip):
+  {==}
+
+def Laws.chat_clarify_launch_allowed_with_skip(has_brief):
+  match has_brief:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.chat_clarify_hides_follow_up_route_for_sole_lead():
+  {==}
+
+def Laws.chat_clarify_edit_clears_ready_failed_and_synthesizing():
+  {==}
+
+def Laws.chat_clarify_edit_leaves_clarifying_done_none():
+  {==}
+
+def Laws.relay_guide_supports_all_four_topics():
+  {==}
+
+def Laws.relay_guide_rejects_unknown_topic():
   {==}

@@ -1980,6 +1980,14 @@ const zhTW = {
   projectBriefWrongGroup: '這個對話不屬於這個專案',
   projectBriefNotDiscovery: '這個對話不是需求釐清對話',
   projectClarificationNeedsAnswer: '請先在需求釐清對話中回答首席成員的問題，才能整理目標並規劃任務',
+  chatClarifyRole:
+    '首席成員：在組隊動工前，先透過簡潔、有結構的問題幫使用者釐清需求、範圍、非目標、限制與驗收標準。只讀取資料夾內容，不修改檔案。',
+  chatClarifyNotActive: '這個對話目前不在需求釐清階段',
+  chatClarifyNeedsAnswer: '請先回覆首席成員的問題，才能整理需求規格',
+  chatClarifyBriefEmpty: '請輸入要交給團隊執行的需求規格',
+  chatClarifyNotAllowed: '單一對話的「先釐清需求」僅適用於非專案、自動組隊且未指定技能的新對話',
+  chatClarifyCannotMoveToProject: '對話仍在單一對話需求釐清階段，請先開始團隊執行或跳過釐清，再移入專案',
+  chatClarifyAgentsFixed: '單一對話需求釐清階段僅由首席成員進行，請先開始團隊執行再調整成員',
   projectRootInRepo: (root: string) =>
     `這個資料夾在另一個 git repository 裡（${root}）。請選那個 repository 的最上層資料夾，或一個不在 repository 裡的資料夾`,
   projectCopyTooBig: (files: number) => `原本的資料夾太大，無法複製到專案（最多 ${files.toLocaleString('zh-TW')} 個檔案）`,
@@ -4322,6 +4330,16 @@ const en: ServerMessages = {
   projectBriefWrongGroup: 'This conversation does not belong to this project',
   projectBriefNotDiscovery: 'This conversation is not a requirements-clarification chat',
   projectClarificationNeedsAnswer: 'Answer the lead member’s questions in the clarification chat first before finalizing or planning tasks',
+  chatClarifyRole:
+    'Lead member: clarify the user’s requirements, scope, non-goals, constraints, and acceptance criteria through concise, structured questions before assembling the team. Read-only.',
+  chatClarifyNotActive: 'This conversation is not in requirements-clarification mode',
+  chatClarifyNeedsAnswer: 'Reply to the lead member’s questions first before summarizing the specification',
+  chatClarifyBriefEmpty: 'Provide a specification brief to hand off to the team',
+  chatClarifyNotAllowed: 'Clarify-first mode is only available for standalone auto-team chats with a first message and no slash skills',
+  chatClarifyCannotMoveToProject:
+    'This chat is still in single-chat requirements clarification; start the team or skip clarification before moving it into a project',
+  chatClarifyAgentsFixed:
+    'Team members cannot be replaced during single-chat requirements clarification; launch the team first to customize members',
   projectRootInRepo: (root: string) =>
     `This folder is inside another git repository (${root}). Choose that repository's top folder, or a folder in no repository`,
   projectCopyTooBig: (files: number) =>

@@ -5760,6 +5760,35 @@ export interface AgentSessionState {
   seen: string[];
 }
 
+export const CHAT_CLARIFY_LIMITS = {
+  briefChars: 8_000,
+  summaryChars: 400,
+  transcriptChars: 32_000,
+} as const;
+
+export type ChatClarifyStatus = 'clarifying' | 'synthesizing' | 'ready' | 'failed' | 'done';
+
+/** Single-chat requirements clarification state before Auto Team assembles the execution team. */
+export interface ChatClarifyState {
+  status: ChatClarifyStatus;
+  /** The user's original question that started this clarification. */
+  originalQuestion: string;
+  /** Synthesized structured specification brief, editable by the user before starting the team. */
+  brief?: string;
+  /** Short summary of what was clarified. */
+  summary?: string;
+  /** Error message when brief synthesis failed. */
+  error?: string;
+  /** Timestamp of the latest status update. */
+  updatedAt: number;
+}
+
+export interface ChatClarifyBriefDraft {
+  brief: string;
+  summary: string;
+  meta?: MessageMeta;
+}
+
 export interface Conversation {
   id: string;
   title: string;
@@ -5808,6 +5837,8 @@ export interface Conversation {
   taskRole?: TaskThreadRole;
   /** Background requirements-brief synthesis state for a discovery chat, when active, ready, or failed. */
   briefSynthesis?: ProjectBriefSynthesis;
+  /** Optional single-chat requirements-clarification state (standalone chats started with "Clarify first"). */
+  clarify?: ChatClarifyState;
   /** Live cumulative budget usage across any configured Conversation / Project / Schedule limits (read-only view for client). */
   budgetStatuses?: BudgetStatus[];
   /** It was branched from another conversation (see `ConversationBranch`). */
@@ -7234,6 +7265,7 @@ export type ServerEvent =
       budgetStatuses?: BudgetStatus[];
       heldOpening?: Conversation['heldOpening'];
       briefSynthesis?: Conversation['briefSynthesis'];
+      clarify?: Conversation['clarify'];
     }
   | { type: 'meeting'; meeting: MeetingView | null }
   | { type: 'meeting-segment'; meetingId: string; segment: MeetingSegment }

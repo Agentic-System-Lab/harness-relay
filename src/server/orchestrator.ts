@@ -150,6 +150,7 @@ import type {
 import { titleFrom } from '../shared/conversationTitle';
 import {
   BUDGET_EXCEEDED,
+  CHAT_CLARIFY_LIMITS,
   DOCTOR_SKILL,
   SKILL_MENU_LIMITS,
   FIXED_COMMAND_NEWS,
@@ -196,6 +197,16 @@ import type {
   SideFollowUpThread,
   WakeReason,
 } from '../shared/types';
+import {
+  chatClarifyBlocksAutoTeam,
+  chatClarifyCanLaunch,
+  chatClarifyCanSynthesize,
+  chatClarifyEditClearsSynthesis,
+  chatClarifyForcesReadOnly,
+  hasUserAnsweredChatClarifyLead,
+  isChatClarifying,
+} from '../shared/chatClarify';
+import { buildChatClarifyLaunchMessage } from './chatClarify';
 import { failureKey, needsOf, QUIET_ORIGINS, QUIET_PARTS, quietOutcome, repeatFailureStep } from '../shared/notify';
 import { buildAttention, type AttentionDigest } from '../shared/attention';
 import type { AlertKind, ConversationSummary } from '../shared/types';
@@ -630,7 +641,7 @@ import {
   secretScanPaths,
   secretsInChange,
 } from './projectFolders';
-import { redactKeyFormats, redactValues } from './redact';
+import { redactKeyFormats, redactSecrets, redactValues } from './redact';
 import { DATA_DIR, OPEN_HOMES_DIR, type SettingsStore } from './settings';
 import type { SendingHold, Store, StoredProjectPlan, TaskRequest, ThreadRuntimeSummary } from './store';
 import {
@@ -2517,6 +2528,8 @@ export class Orchestrator {
   /** In-flight background project brief synthesis jobs, keyed by discovery conversation id. */
   private briefSyntheses = new Map<string, { groupId: string; abort: AbortController }>();
   private briefSynthesisJobs = new Set<Promise<void>>();
+  /** In-flight standalone single-chat clarification synthesis runs, keyed by conversation id. */
+  private chatClarifySyntheses = new Map<string, { token: string; abort: AbortController; done: Promise<void> }>();
   /** In-flight background Ask-the-Project Q&A runs, keyed by `project_ask_threads.id`. */
   private projectAsks = new Map<string, { groupId: string; messageId: string; abort: AbortController; streamingText: string }>();
   private projectAskJobs = new Set<Promise<void>>();
@@ -2653,6 +2666,7 @@ export class Orchestrator {
       this.revisions.has(convId) ||
       this.branching.has(convId) ||
       this.briefSyntheses.has(convId) ||
+      this.chatClarifySyntheses.has(convId) ||
       this.hub.hasSubscribers(convId)
     ) {
       return true;
@@ -2801,7 +2815,9 @@ export class Orchestrator {
   private isBusy(id: string): boolean {
     // A fixed command, or an interactive command in the working directory, holding the folder (`folderHolds`):
     // nothing starts there until it ends (a message, Retry, Resend, Fix, a team confirmed, a schedule's time).
-    return this.runs.has(id) || this.reserved.has(id) || this.deleting.has(id) || this.folderHolds.has(id);
+    return (
+      this.runs.has(id) || this.reserved.has(id) || this.deleting.has(id) || this.folderHolds.has(id) || this.chatClarifySyntheses.has(id)
+    );
   }
 
   /** Reserve a conversation; the returned function releases it (once). */
@@ -2866,6 +2882,12 @@ export class Orchestrator {
       this.checking.get(convId)?.abort();
       this.briefSyntheses.get(convId)?.abort.abort();
       this.briefSyntheses.delete(convId);
+      const clarifySynth = this.chatClarifySyntheses.get(convId);
+      if (clarifySynth) {
+        clarifySynth.abort.abort();
+        this.chatClarifySyntheses.delete(convId);
+        await clarifySynth.done.catch(() => undefined);
+      }
       // A run being set up gives up when it sees the delete; a settings change or an apply finishes.
       for (let pending = this.reserved.get(convId); pending; pending = this.reserved.get(convId)) await pending;
       const run = this.runs.get(convId);
@@ -2943,6 +2965,7 @@ export class Orchestrator {
       this.drafts.settled(),
       this.adjustments.settled(),
       this.briefSynthesesSettled(),
+      ...[...this.chatClarifySyntheses.values()].map((s) => s.done),
       this.projectAsksSettled(),
       this.crossProjectRelaysSettled(),
       this.workspaceAsksSettled(),
@@ -5715,6 +5738,14 @@ export class Orchestrator {
           }
         }
       }
+      // Posting a new follow-up message in a standalone clarifying chat invalidates any previously
+      // synthesized spec (ready/failed) so the user re-synthesizes with the updated requirements.
+      if (content && conv.clarify && chatClarifyEditClearsSynthesis(conv.clarify.status)) {
+        conv.clarify = { status: 'clarifying', originalQuestion: conv.clarify.originalQuestion, updatedAt: Date.now() };
+        conv.updatedAt = conv.clarify.updatedAt;
+        this.store.saveMeta(conv);
+        this.emitConversation(conv);
+      }
       const files = saveAttachments(conv.id, uploads);
       try {
         await this.start(conv, text, {
@@ -6573,6 +6604,11 @@ export class Orchestrator {
     }
     const family = this.store.family(convId);
     this.checkFamilyMove(family);
+    if (groupId && this.store.getGroup(groupId)?.task) {
+      if (family.some((id) => isChatClarifying(this.store.get(id)?.clarify))) {
+        throw new HttpError(409, t().chatClarifyCannotMoveToProject);
+      }
+    }
     if (!root) {
       this.store.moveToGroup(convId, groupId);
       return;
@@ -7822,13 +7858,214 @@ export class Orchestrator {
     return true;
   }
 
-  /** Syncs every idle discovery chat whose default lead member tracks `settings.lead`. */
+  /** Syncs every idle discovery or standalone-clarification chat whose default lead member tracks `settings.lead`. */
   syncDiscoveryLeads(): void {
     if (this.closing) return;
-    for (const id of this.store.discoveryIds()) {
+    const ids = new Set([...this.store.discoveryIds(), ...this.store.clarifyingIds()]);
+    for (const id of ids) {
       const conv = this.store.get(id);
       if (conv) this.syncDiscoveryLead(conv);
     }
+  }
+
+  /** Aborts any in-flight standalone clarification synthesis, optionally resetting status back to `'clarifying'`. */
+  private abortChatClarifySynthesis(convId: string, resetStatus = false): boolean {
+    const live = this.chatClarifySyntheses.get(convId);
+    if (live) {
+      live.abort.abort();
+      this.chatClarifySyntheses.delete(convId);
+    }
+    if (live && resetStatus) {
+      const conv = this.store.get(convId);
+      if (conv?.clarify && chatClarifyEditClearsSynthesis(conv.clarify.status)) {
+        conv.clarify = { status: 'clarifying', originalQuestion: conv.clarify.originalQuestion, updatedAt: Date.now() };
+        conv.updatedAt = conv.clarify.updatedAt;
+        this.store.saveMeta(conv);
+        this.emitConversation(conv);
+      }
+    }
+    return Boolean(live);
+  }
+
+  /**
+   * Builds the sole read-only lead member used during standalone single-chat clarification (`clarifyFirst: true`).
+   * Refuses with 409 if the configured lead provider is paused.
+   */
+  makeClarifyLeadMember(): AgentConfig {
+    const lead = this.settings.lead;
+    if (this.isPaused(lead.provider)) {
+      throw new HttpError(409, t().leadPaused(this.pausedLabel(lead.provider)));
+    }
+    return {
+      id: randomUUID(),
+      name: t().leadSkillName,
+      provider: lead.provider,
+      role: t().chatClarifyRole,
+      followsLead: true,
+      ...(lead.model ? { model: lead.model } : {}),
+      ...(lead.effort ? { effort: lead.effort } : {}),
+      ...(lead.account ? { account: lead.account } : {}),
+    };
+  }
+
+  /**
+   * Synthesizes a standalone clarification chat's redacted transcript into an editable specification brief.
+   * Strictly read-only; never mutates project files or starts the execution team until the user confirms.
+   */
+  async synthesizeChatClarify(convId: string, force = false): Promise<Conversation> {
+    if (this.closing) throw new HttpError(503, t().shuttingDown);
+    const conv = this.store.get(convId);
+    if (!conv || this.deleting.has(convId)) throw new HttpError(404, t().conversationNotFound);
+    if (!isChatClarifying(conv.clarify)) throw new HttpError(400, t().chatClarifyNotActive);
+    if (this.isBusy(convId)) throw new HttpError(409, t().busy);
+    if (!chatClarifyCanSynthesize(true, false, hasUserAnsweredChatClarifyLead(conv.messages))) {
+      throw new HttpError(409, t().chatClarifyNeedsAnswer);
+    }
+    if (!force && conv.clarify!.status === 'ready' && conv.clarify!.brief) {
+      return conv;
+    }
+    if (conv.clarify!.status === 'synthesizing') {
+      throw new HttpError(409, t().busy);
+    }
+    // Register live synthesis slot synchronously BEFORE any await so concurrent synthesize/send/launch/move/delete
+    // calls immediately see `isBusy(convId) === true` (zero TOCTOU window).
+    const token = randomUUID();
+    const controller = new AbortController();
+    let resolveDone!: () => void;
+    const done = new Promise<void>((r) => (resolveDone = r));
+    this.chatClarifySyntheses.set(convId, { token, abort: controller, done });
+    const isMine = () =>
+      !controller.signal.aborted && !this.closing && !this.deleting.has(convId) && this.chatClarifySyntheses.get(convId)?.token === token;
+    try {
+      const known = await this.threadSecrets(conv);
+      if (this.closing) throw new HttpError(503, t().shuttingDown);
+      if (controller.signal.aborted || this.deleting.has(convId)) throw new HttpError(409, t().busy);
+      const latestConv = this.store.get(convId);
+      if (!latestConv) throw new HttpError(404, t().conversationNotFound);
+      if (!isChatClarifying(latestConv.clarify)) throw new HttpError(400, t().chatClarifyNotActive);
+      if (this.runs.has(convId) || this.reserved.has(convId) || this.folderHolds.has(convId)) {
+        throw new HttpError(409, t().busy);
+      }
+      if (!chatClarifyCanSynthesize(true, false, hasUserAnsweredChatClarifyLead(latestConv.messages))) {
+        throw new HttpError(409, t().chatClarifyNeedsAnswer);
+      }
+      const transcript = clarificationTranscript(latestConv.messages, CHAT_CLARIFY_LIMITS.transcriptChars, known);
+      if (!transcript.length) throw new HttpError(400, t().projectBriefEmpty);
+      const rawQuestion = latestConv.clarify!.originalQuestion;
+      const redactedQuestion = known.length ? redactValues(redactSecrets(rawQuestion), known).text : redactSecrets(rawQuestion);
+      const synthesizingAt = Date.now();
+      latestConv.clarify = { status: 'synthesizing', originalQuestion: rawQuestion, updatedAt: synthesizingAt };
+      latestConv.updatedAt = synthesizingAt;
+      this.store.saveMeta(latestConv);
+      this.emitConversation(latestConv);
+      const draft = await this.drafts.chatClarifyBrief(
+        {
+          convId: latestConv.id,
+          originalQuestion: redactedQuestion,
+          transcript,
+          cwds: cwdsOf(latestConv.settings),
+        },
+        controller.signal,
+      );
+      if (!isMine()) return this.store.get(convId) ?? latestConv;
+      const after = this.store.get(convId);
+      if (!after || !isChatClarifying(after.clarify)) return after ?? latestConv;
+      after.clarify = {
+        status: 'ready',
+        originalQuestion: after.clarify!.originalQuestion,
+        brief: draft.brief,
+        summary: draft.summary,
+        updatedAt: Date.now(),
+      };
+      after.updatedAt = after.clarify.updatedAt;
+      this.store.saveMeta(after);
+      this.emitConversation(after);
+      return after;
+    } catch (err) {
+      if (isMine()) {
+        const after = this.store.get(convId);
+        if (after && isChatClarifying(after.clarify) && after.clarify!.status === 'synthesizing') {
+          after.clarify = {
+            status: 'failed',
+            originalQuestion: after.clarify!.originalQuestion,
+            error: (err as Error).message,
+            updatedAt: Date.now(),
+          };
+          after.updatedAt = after.clarify.updatedAt;
+          this.store.saveMeta(after);
+          this.emitConversation(after);
+        }
+      }
+      throw err;
+    } finally {
+      if (this.chatClarifySyntheses.get(convId)?.token === token) this.chatClarifySyntheses.delete(convId);
+      resolveDone();
+    }
+  }
+
+  /**
+   * Transitions a standalone clarification chat into Auto Team execution:
+   * marks `clarify.status = 'done'`, clears the temporary single-lead member so Auto Team designs
+   * the execution team at the conversation's chosen permission, and posts the confirmed spec (or skip notice).
+   */
+  async launchChatClarify(convId: string, opts: { brief?: string; skip?: boolean } = {}): Promise<Conversation> {
+    if (this.closing) throw new HttpError(503, t().shuttingDown);
+    const conv = this.store.get(convId);
+    if (!conv || this.deleting.has(convId)) throw new HttpError(404, t().conversationNotFound);
+    const active = isChatClarifying(conv.clarify);
+    if (!active) throw new HttpError(400, t().chatClarifyNotActive);
+    const running = this.isBusy(convId) || conv.clarify?.status === 'synthesizing';
+    const skip = opts.skip === true;
+    const rawBrief = typeof opts.brief === 'string' ? opts.brief.trim() : (conv.clarify?.brief?.trim() ?? '');
+    const brief = rawBrief.slice(0, CHAT_CLARIFY_LIMITS.briefChars);
+    if (!chatClarifyCanLaunch(active, running, Boolean(brief), skip)) {
+      if (running) throw new HttpError(409, t().busy);
+      throw new HttpError(400, t().chatClarifyBriefEmpty);
+    }
+    const act = this.userAct(convId);
+    const originalQuestion = conv.clarify!.originalQuestion;
+    const launchText = buildChatClarifyLaunchMessage({
+      originalQuestion,
+      brief: skip ? undefined : brief,
+      skip,
+      lang: currentLang(),
+    });
+    const prevClarify = conv.clarify;
+    const prevAgents = conv.agents;
+    const prevPause = conv.pause;
+    const prevUpdatedAt = conv.updatedAt;
+    const now = Date.now();
+    conv.clarify = {
+      status: 'done',
+      originalQuestion,
+      ...(brief && !skip ? { brief } : {}),
+      ...(conv.clarify?.summary ? { summary: conv.clarify.summary } : {}),
+      updatedAt: now,
+    };
+    // Clear the temporary lead member so Auto Team designs the execution team cleanly, while retaining
+    // `conv.agentState` keys so `deleteConversation()` still cleans up open-agent home folders later.
+    conv.agents = [];
+    conv.pause = undefined;
+    conv.updatedAt = now;
+    this.store.saveMeta(conv);
+    this.emitConversation(conv);
+    try {
+      await this.send(convId, launchText, undefined, false, undefined, { followUp: 'team', by: act });
+    } catch (err) {
+      // Only roll back if the conversation was neither deleted nor mutated by another transition meanwhile.
+      const current = this.store.get(convId);
+      if (current && !this.deleting.has(convId) && current.clarify?.updatedAt === now) {
+        current.clarify = prevClarify;
+        current.agents = prevAgents;
+        current.pause = prevPause;
+        current.updatedAt = prevUpdatedAt;
+        this.store.saveMeta(current);
+        this.emitConversation(current);
+      }
+      throw err;
+    }
+    this.dropLeftMembers(conv);
+    return this.store.get(convId) ?? conv;
   }
 
   /**
@@ -8894,7 +9131,17 @@ export class Orchestrator {
       ...(source ? { followUp: source } : {}),
       ...(kept ? { only: [kept.agent], skill: kept.skill } : {}),
       ...(uses ? this.severalSkills(uses) : {}),
-      beforePost: () => this.truncateFrom(conv, messageId, files),
+      beforePost: () => {
+        this.truncateFrom(conv, messageId, files);
+        if (conv.clarify && isChatClarifying(conv.clarify) && conv.messages.every((m) => m.author.kind !== 'user')) {
+          const nextQuestion = text.trim().slice(0, CHAT_CLARIFY_LIMITS.briefChars);
+          if (nextQuestion) {
+            conv.clarify = { status: 'clarifying', originalQuestion: nextQuestion, updatedAt: Date.now() };
+            this.store.saveMeta(conv);
+            this.emitConversation(conv);
+          }
+        }
+      },
       question: 'edited',
       files,
     });
@@ -9035,17 +9282,25 @@ export class Orchestrator {
       const curParentGroup = this.store.groupOf(conv.id);
       if (curParentGroup && this.updatingProjectFolders.has(curParentGroup)) throw new HttpError(409, t().projectFoldersBusy);
       const now = Date.now();
+      const clarifyBranch =
+        kind === 'child' && isChatClarifying(conv.clarify) && conv.clarify
+          ? conv.clarify.status === 'synthesizing' || index < conv.messages.length - 1
+            ? { status: 'clarifying' as const, originalQuestion: conv.clarify.originalQuestion, updatedAt: now }
+            : structuredClone(conv.clarify)
+          : undefined;
+      const branchAgents = kind === 'topic' && isChatClarifying(conv.clarify) ? [] : structuredClone(conv.agents);
       chat = {
         id,
         title: kind === 'topic' ? t().defaultTitle : t().branchTitle(branch.fromTitle).slice(0, 200),
         createdAt: now,
         updatedAt: now,
-        agents: structuredClone(conv.agents),
+        agents: branchAgents,
         settings: structuredClone(conv.settings),
         messages,
         agentState: {},
         worktrees: {},
         ...(conv.allowRules?.length ? { allowRules: structuredClone(conv.allowRules) } : {}),
+        ...(clarifyBranch ? { clarify: clarifyBranch } : {}),
         ...(pause ? { pause } : {}),
         branch: { ...branch, ...worktrees },
       };
@@ -9190,6 +9445,11 @@ export class Orchestrator {
     }
     // Rewinding the conversation invalidates any in-flight, ready, or failed brief synthesis derived from it.
     this.clearBriefSynthesis(conv.id, conv.taskRole === 'discovery');
+    this.abortChatClarifySynthesis(conv.id, false);
+    if (conv.clarify && chatClarifyEditClearsSynthesis(conv.clarify.status)) {
+      conv.clarify = { status: 'clarifying', originalQuestion: conv.clarify.originalQuestion, updatedAt: Date.now() };
+      this.store.saveMeta(conv);
+    }
     // Whatever question the team waited on is answered by starting over from here.
     conv.pause = undefined;
     // A branch whose copied messages were dropped: they now end with the last one left, if any, and
@@ -9221,6 +9481,7 @@ export class Orchestrator {
    * run of their own after it) keep the current team.
    */
   private designs(conv: Conversation, text: string, opts: StartOptions): boolean {
+    if (chatClarifyBlocksAutoTeam(conv.clarify?.status)) return false;
     if (opts.only || opts.followUp) return false;
     // Several skills picked for the message: the lead agent arranges the team for them, whoever set the team.
     if (opts.skillsDesign) return true;
@@ -9919,7 +10180,9 @@ export class Orchestrator {
     // From here on, whatever throws lets go of the claim and the reservation (`finally`), a database write included.
     try {
       if (sole) this.setSoleMember(conv, sole);
-      const forcedReadOnly = Boolean(opts.forcedReadOnly || opts.restart?.record.forcedReadOnly);
+      const forcedReadOnly = Boolean(
+        opts.forcedReadOnly || opts.restart?.record.forcedReadOnly || chatClarifyForcesReadOnly(conv.clarify?.status),
+      );
       const fastUnattended = isUnattendedRun({
         autonomous: autonomousStart,
         unattended: Boolean(directScheduleSource) || (!opts.act && queuedAutomation),
@@ -10816,6 +11079,7 @@ export class Orchestrator {
   private stopActive(convId: string): Promise<void> | undefined {
     const winding = this.stopTeam(convId);
     if (winding) return winding;
+    if (this.abortChatClarifySynthesis(convId, true)) return undefined;
     // Else a fixed command's run its cards follow (`commandRunning()`): abort live runs first so a
     // full disk never leaves a publishing command running, then persist the Stop hold.
     const runs = [...this.commandRuns.values()].filter((r) => r.convId === convId);
@@ -11000,6 +11264,8 @@ export class Orchestrator {
     for (const r of this.sideFollowUpRuns.values()) r.abort.abort();
     for (const b of this.briefSyntheses.values()) b.abort.abort();
     this.briefSyntheses.clear();
+    for (const s of this.chatClarifySyntheses.values()) s.abort.abort();
+    this.chatClarifySyntheses.clear();
     for (const p of this.planning.values()) p.abort();
     this.planning.clear();
     this.adjustments.stopAll();
@@ -11040,6 +11306,7 @@ export class Orchestrator {
       ...(statuses.length ? { budgetStatuses: statuses } : {}),
       ...(heldOpening ? { heldOpening } : {}),
       ...(briefSynthesis ? { briefSynthesis } : {}),
+      ...(conv.clarify ? { clarify: conv.clarify } : {}),
     });
   }
 
@@ -19319,7 +19586,10 @@ export class Orchestrator {
       setupError = err; // reported as this turn's error below
     }
     try {
-      if (run.ws.isolated && !setupError) {
+      if (run.forcedReadOnly) {
+        // Strictly read-only turns (such as single-chat clarification) write nothing and need no git snapshot.
+        before = undefined;
+      } else if (run.ws.isolated && !setupError) {
         before = new Map();
         for (const wt of wts) before.set(wt.root, { commit: await worktreeHead(wt.root, wt.branch) });
       } else if (!run.ws.isolated && roots.length && !setupError) {

@@ -404,6 +404,11 @@ export const zhTW = {
     question: '想請團隊幫你做什麼？',
     scrollDown: '向下捲動以查看更多內容',
     sendQuestion: '送出問題',
+    startClarify: '先釐清需求',
+    clarifyFirst: '先由首席成員釐清需求再組隊',
+    clarifyFirstHint: '先在唯讀模式確認範圍、限制與驗收標準，整理規格後再組隊動工。',
+    clarifyFirstDisabled: '已指定 / 技能，將直接依技能啟動，不經先釐清階段。',
+    clarifyFirstSummary: '先釐清需求',
     examplesLabel: '範例問題',
     // Sent to the team for real (with Approve for me, where its folder allows changes): only tasks it can finish
     // without the user's files or accounts (design language, section 4).
@@ -431,6 +436,33 @@ export const zhTW = {
     confirmCreateCwd: (dirs: string) => `資料夾不存在：\n${dirs}\n要建立並開始對話嗎？`,
     templateNamePrompt: '範本名稱',
     creating: '建立中…',
+  },
+
+  chatClarify: {
+    barLabel: '需求釐清進度',
+    barTitle: '需求釐清中（唯讀）',
+    barWaitingLeadHint: '首席成員正在檢視你的需求，準備需要確認的關鍵問題。',
+    barNeedAnswerHint: '回覆首席成員的問題，確認細節後即可整理規格並組隊動工。',
+    barReadyToSynthesizeHint: '細節已討論得差不多時，點右側按鈕整理需求規格並開始組隊。',
+    barSynthesizingTitle: '正在整理需求規格…',
+    barSynthesizingHint: '首席成員正在將上述討論彙整成給團隊執行的完整規格。',
+    barReadyTitle: '需求規格已整理完成',
+    barReadyHint: '檢視或微調規格內容後，即可交由首席成員組隊並開始執行。',
+    barFailedTitle: '沒能整理出需求規格',
+    summarizeAction: '整理規格並開始組隊',
+    reviewAction: '檢視規格並開始組隊',
+    retryAction: '重試整理',
+    skipAction: '跳過釐清，直接組隊',
+    dialogTitle: '確認需求規格並組隊',
+    dialogIntro:
+      '以下是首席成員依剛才討論整理出的需求規格。你可以直接修改內容；按「確認規格並開始組隊」後，系統會依此為你組隊並切回原本設定的檔案權限開始執行。',
+    briefLabel: '給執行團隊的需求規格（Markdown）',
+    briefPlaceholder: '描述目標、範圍、非目標、限制與驗收標準…',
+    regenerate: '重新整理',
+    cancel: '取消',
+    launch: '確認規格並開始組隊',
+    launching: '正在啟動團隊…',
+    composerPlaceholder: '回覆首席成員的問題，或補充需求細節與限制…',
   },
 
   template: {

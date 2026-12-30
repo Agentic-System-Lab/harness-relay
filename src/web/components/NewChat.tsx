@@ -49,6 +49,8 @@ export interface NewChatDraft {
   waitForDepends?: boolean;
   /** Skills picked with `/` in the question (those still typed are sent with it). */
   skills?: SkillPick[];
+  /** Standalone chat: clarify requirements with the lead member (read-only) before assembling the team. */
+  clarifyFirst?: boolean;
 }
 export const emptyChatDraft: NewChatDraft = { question: '', files: [] };
 
@@ -160,6 +162,8 @@ export function NewChat({
   const plannedSkills = skillRequests(firstMessage, draft.skills ?? []);
   const canDeferOpening = dependsOn.length > 0 && draft.files.length === 0 && !plannedSkills?.length;
   const waitForDepends = canDeferOpening && draft.waitForDepends === true;
+  const canClarifyFirst = !project && !plannedSkills?.length;
+  const clarifyFirst = canClarifyFirst && draft.clarifyFirst === true;
   const canStart = Boolean(firstMessage) && !busy && !appChoices.checkingSelection && problems.length === 0;
   const start = async () => {
     if (!canStart) return;
@@ -182,6 +186,7 @@ export function NewChat({
             ...(dependsOn.length ? { dependsOn } : {}),
             ...(waitForDepends && !attachments.length && !skills?.length ? { waitForDepends: true } : {}),
             ...(skills ? { skills } : {}),
+            ...(clarifyFirst ? { clarifyFirst: true } : {}),
             ...(parsedBudget.value ? { budget: parsedBudget.value } : {}),
           });
         },
@@ -209,7 +214,7 @@ export function NewChat({
       error={error}
       problem={problems[0]}
       onSubmit={start}
-      submitLabel={busy ? t.newChat.creating : t.newChat.sendQuestion}
+      submitLabel={busy ? t.newChat.creating : clarifyFirst ? t.newChat.startClarify : t.newChat.sendQuestion}
       disabled={!canStart || drafting}
     >
       {/* The box asks by itself (its placeholder); the label is for screen readers. */}
@@ -281,6 +286,25 @@ export function NewChat({
           )}
         </>
       )}
+      {/* Standalone chat opt-in: clarify requirements with the lead member before assembling the execution team. */}
+      {!project && (
+        <div className="new-chat-clarify">
+          <label className="new-chat-clarify-toggle">
+            <span className="task-plan-box">
+              <input
+                type="checkbox"
+                checked={clarifyFirst}
+                disabled={busy || !canClarifyFirst}
+                onChange={(e) => update({ clarifyFirst: e.target.checked })}
+              />
+            </span>
+            <span className="new-chat-clarify-copy">
+              <span>{t.newChat.clarifyFirst}</span>
+              <span className="muted small">{canClarifyFirst ? t.newChat.clarifyFirstHint : t.newChat.clarifyFirstDisabled}</span>
+            </span>
+          </label>
+        </div>
+      )}
       {/* The defaults answer a first question as it is: the rest waits here, folded. */}
       <details className="chat-options more-settings">
         <summary>
@@ -289,6 +313,7 @@ export function NewChat({
             {[
               t.permissions[permissionLevel(team.settings)].label,
               ...cwdsOf(team.settings),
+              ...(clarifyFirst ? [t.newChat.clarifyFirstSummary] : []),
               team.settings.autoConfirm ? t.newChat.startImmediately : t.newChat.waitForMe,
               team.settings.leadReview ? t.team.leadReviewLine.on : t.team.leadReviewLine.off,
               ...(budgetSummary ? [budgetSummary] : []),

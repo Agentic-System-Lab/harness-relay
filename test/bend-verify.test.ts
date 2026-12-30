@@ -15636,4 +15636,94 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
       }
     }
   });
+
+  it('cross-checks Bend chat_clarify model and relay_guide topics against real TS code', async () => {
+    const cc = await load('chat_clarify');
+    const {
+      isChatClarifying,
+      chatClarifyForcesReadOnly,
+      chatClarifyBlocksAutoTeam,
+      chatClarifyCreationAllowed,
+      chatClarifyCanSynthesize,
+      chatClarifyCanLaunch,
+      chatClarifyShowsFollowUpRoute,
+      chatClarifyEditClearsSynthesis,
+    } = await import('../src/shared/chatClarify');
+    const { RELAY_GUIDE_TOPICS, relayGuide } = await import('../src/server/prompt');
+    const { guideTool } = await import('../src/server/gateway');
+
+    const statusPairs = [
+      [undefined, { $: 'StatusNone' }],
+      ['clarifying', { $: 'StatusClarifying' }],
+      ['synthesizing', { $: 'StatusSynthesizing' }],
+      ['ready', { $: 'StatusReady' }],
+      ['failed', { $: 'StatusFailed' }],
+      ['done', { $: 'StatusDone' }],
+    ] as const;
+
+    for (const [tsStatus, bendStatus] of statusPairs) {
+      const clarifyObj = tsStatus ? { status: tsStatus } : undefined;
+      expect(isChatClarifying(clarifyObj), `is_clarifying:${String(tsStatus)}`).toBe(Boolean(cc.is_clarifying!(bendStatus)));
+      expect(chatClarifyForcesReadOnly(tsStatus), `forces_ro:${String(tsStatus)}`).toBe(Boolean(cc.forces_read_only!(bendStatus)));
+      expect(chatClarifyBlocksAutoTeam(tsStatus), `blocks_auto:${String(tsStatus)}`).toBe(Boolean(cc.blocks_auto_team!(bendStatus)));
+      expect(chatClarifyEditClearsSynthesis(tsStatus), `edit_clears:${String(tsStatus)}`).toBe(
+        Boolean(cc.edit_clears_synthesis!(bendStatus)),
+      );
+    }
+
+    const bools = [false, true] as const;
+    for (const inProject of bools) {
+      for (const autoTeam of bools) {
+        for (const hasFirstMessage of bools) {
+          for (const hasSkills of bools) {
+            expect(
+              chatClarifyCreationAllowed({ inProject, autoTeam, hasFirstMessage, hasSkills }),
+              `create:${inProject}/${autoTeam}/${hasFirstMessage}/${hasSkills}`,
+            ).toBe(Boolean(cc.creation_allowed!(inProject, autoTeam, hasFirstMessage, hasSkills)));
+          }
+        }
+      }
+    }
+
+    for (const active of bools) {
+      for (const running of bools) {
+        for (const answered of bools) {
+          expect(chatClarifyCanSynthesize(active, running, answered), `synth:${active}/${running}/${answered}`).toBe(
+            Boolean(cc.can_synthesize!(active, running, answered)),
+          );
+        }
+        for (const hasBrief of bools) {
+          for (const skip of bools) {
+            expect(chatClarifyCanLaunch(active, running, hasBrief, skip), `launch:${active}/${running}/${hasBrief}/${skip}`).toBe(
+              Boolean(cc.can_launch!(active, running, hasBrief, skip)),
+            );
+          }
+        }
+      }
+      for (const agentCount of [0, 1, 2, 3]) {
+        expect(chatClarifyShowsFollowUpRoute(active, agentCount), `route:${active}/${agentCount}`).toBe(
+          Boolean(cc.shows_follow_up_route!(active, agentCount > 1)),
+        );
+      }
+    }
+
+    const topicPairs = [
+      ['handoffs', { $: 'TopicHandoffs' }],
+      ['preview', { $: 'TopicPreview' }],
+      ['schedule', { $: 'TopicSchedule' }],
+      ['generative-ui', { $: 'TopicGenerativeUi' }],
+      ['unknown', { $: 'TopicUnknown' }],
+    ] as const;
+    const tool = guideTool('darwin');
+    for (const [topic, bendTopic] of topicPairs) {
+      const bendValid = Boolean(cc.guide_topic_valid!(bendTopic));
+      const tsValid = (RELAY_GUIDE_TOPICS as readonly string[]).includes(topic);
+      expect(tsValid, `topic:${topic}`).toBe(bendValid);
+      const res = await tool.run!({ topic }, {} as never);
+      expect(!res.isError, `tool:${topic}`).toBe(bendValid);
+      if (bendValid) {
+        expect(res.text).toBe(relayGuide(topic as (typeof RELAY_GUIDE_TOPICS)[number], 'darwin'));
+      }
+    }
+  });
 });

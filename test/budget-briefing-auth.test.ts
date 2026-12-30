@@ -1072,6 +1072,12 @@ describe('Item 2: Briefing Compression & On-Demand relay_guide Tool', () => {
     const pRes = await runTool({ topic: 'preview' }, ctx);
     expect(pRes.isError).toBeFalsy();
     expect(pRes.text).toBe(relayGuide('preview', 'darwin'));
+    const sRes = await runTool({ topic: 'schedule' }, ctx);
+    expect(sRes.isError).toBeFalsy();
+    expect(sRes.text).toBe(relayGuide('schedule', 'darwin'));
+    const gRes = await runTool({ topic: 'generative-ui' }, ctx);
+    expect(gRes.isError).toBeFalsy();
+    expect(gRes.text).toBe(relayGuide('generative-ui', 'darwin'));
     const badRes = await runTool({ topic: 'unknown' }, ctx);
     expect(badRes.isError).toBe(true);
   });

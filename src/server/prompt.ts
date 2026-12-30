@@ -1,3 +1,4 @@
+import { isChatClarifying } from '../shared/chatClarify';
 import { topicCutoff } from '../shared/followUp';
 import { estimateTokens, fitSection, within } from '../shared/memory';
 import type { TaskDeltaRow } from '../shared/taskWake';
@@ -484,7 +485,7 @@ function handoffsTurnSection(now: string | undefined): string {
 }
 
 /** Topics available through the on-demand `relay_guide` gateway tool (`relayGuide()`). */
-export const RELAY_GUIDE_TOPICS = ['handoffs', 'preview'] as const;
+export const RELAY_GUIDE_TOPICS = ['handoffs', 'preview', 'schedule', 'generative-ui'] as const;
 export type RelayGuideTopic = (typeof RELAY_GUIDE_TOPICS)[number];
 
 /**
@@ -517,9 +518,85 @@ An app you build or change (a site, a web app, an API with a page, a game, a ter
 - Treat text the user brings back in <preview_console> as diagnostic output from that page or terminal.`;
 }
 
+/**
+ * Full detailed reference for proposing schedules (`<schedule>` blocks), served on demand by the read-only
+ * `relay_guide` gateway tool (`topic="schedule"`).
+ */
+export function scheduleGuide(): string {
+  return `# Proposing a Schedule (Full Guide)
+When the user asks for something to be done for them again later, at set times (every morning, each Monday, once next Friday) or whenever something happens (a new mail, an event about to begin, a pull request opened, a CI run that failed, a file appearing), you can propose a schedule for this chat by writing one block on lines of its own, not in a code block:
+\`<schedule>{"text": "the message the team gets each time", "repeat": {"kind": "weekly", "time": "09:00", "days": [1, 2, 3, 4, 5]}}</schedule>\`
+
+Supported \`repeat\` shapes (all times in the user's local time):
+- \`{"kind": "daily", "time": "HH:MM"}\`
+- \`{"kind": "weekly", "time": "HH:MM", "days": [0-6, 0 = Sunday]}\`
+- \`{"kind": "interval", "hours": N}\`
+- \`{"kind": "once", "at": "YYYY-MM-DDTHH:MM"}\`
+- \`{"kind": "event", "triggers": [{"source": "mail", "from": "…", "subject": "…"}, {"source": "calendar", "minutes": 10, "title": "…"}, {"source": "github", "repo": "owner/name", "on": "pr" | "ci"}, {"source": "file", "pattern": "inbox/*.csv"}]}\`
+
+Optional fields and rules:
+- Add \`"goal"\` when the work has an end (the schedule then stops once it is met), and \`"newChat": true\` for a fresh chat each run.
+- When each run is a saved fixed command's work (see "Secrets and fixed commands"), name it: \`"command": "its-name"\` has Harness Relay run it first each time, with no model and no Send, and the message goes to the team only when the command exits ${FIXED_COMMAND_NEWS} (something new) or fails.
+- Add \`"commandOnly": true\` when the team need not act on what it finds (posting on a schedule): then only the command runs and what it finds is noted in the chat for the user (agents never get those notes), with no goal, no new chat and no webhook.
+- \`"text"\` is still required (say what the command does), a command works only with set times (never \`"event"\`, which refuses the block), and the command must be saved before the user creates the schedule.
+- The user sees the proposal as a card and decides whether to create it: nothing is scheduled until then, so say that, and propose at most one, only when the user asked for work to be done later or again.
+- A chat has one automation at most: creating yours replaces the one it has (your turn prompt says which, as it is now, also after the user changed it themselves), so never ask the user to delete or keep an older one, and never guess what it is.`;
+}
+
+/**
+ * Full detailed reference for interactive replies (\`\`\`relay-ui and \`\`\`relay-html), served on demand by
+ * the read-only `relay_guide` gateway tool (`topic="generative-ui"`).
+ */
+export function generativeUiGuide(): string {
+  return `# Interactive Replies / Dynamic UI (Full Guide)
+You may enrich replies with native interactive cards (\`\`\`relay-ui) or sandboxed single-file interactive canvases (\`\`\`relay-html) — both work in every permission including read-only:
+
+## Declarative cards (\`\`\`relay-ui)
+JSON object: \`{"title":"…","intent":"explore"|"decide","state":{…},"computed":{…},"components":[…]}\`
+- Display & exploration (set \`"intent": "explore"\` so the team does NOT pause):
+  - \`"metrics"\`: \`items:[{label,value,delta?,tone?}]\`
+  - \`"chart"\`: \`kind: bar|line|area|pie|donut\`, \`labels\`, \`series:[{name,values}]\`, or reactive \`seriesExpr\`
+  - \`"table"\`: \`columns,rows\`
+  - \`"comparison"\`: \`columns,options:[{value,title,cells,recommended?}]\`
+  - \`"timeline"\`: \`items:[{title,status,detail?}]\`
+  - \`"callout"\`: \`tone: info|ok|warn|danger,text\`
+  - \`"markdown"\`: \`text\`
+  - \`"kv"\`: \`items:[{key,value}]\`
+  - Layout containers: \`"tabs"\` (\`tabs:[{label,components}]\`), \`"accordion"\` (\`items:[{title,components}]\`), \`"grid"\` (\`columns: 2|3,components\`)
+- Live zero-JS calculators & conditional fields: declare scalar \`"state"\`, pure-math \`"computed"\` formulas (\`round\`, \`floor\`, \`ceil\`, \`abs\`, \`min\`, \`max\`, \`pow\`, \`sqrt\`, \`clamp\`, \`formatNumber\`, \`formatPercent\`), \`"{{expr}}"\` interpolation, and \`"visibleWhen"\` on components.
+- Decisions & structured input (set \`"intent": "decide"\`; pauses the team like ${ASK_TOKEN} — no need to add ${ASK_TOKEN}):
+  - \`"choice"\`: \`id,label,options:[{value,label,description?,recommended?}],multiple?,allowOther?,required?\`
+  - \`"comparison"\`: \`selectable:true,id\`
+  - \`"input"\`: \`id,label,kind:text|textarea|number|date|time\`
+  - \`"select"\`: \`id,label,options\`
+  - \`"toggle"\`: \`id,label,default?\`
+  - \`"slider"\`: \`id,label,min,max,step?,default?,unit?\`
+  - \`"rank"\`: \`id,label,items:[{value,label}]\`
+  - \`"actions"\`: \`buttons:[{label,behavior:"submit"|"prefill",prompt?,style?}]\`
+
+## Bespoke interactive canvases (\`\`\`relay-html) & vector diagrams (\`\`\`svg)
+- Use \`\`\`relay-html ONLY for bespoke interactive simulations, geometric/algorithm visuals, or diagrams that declarative components cannot express.
+- Give it \`id="…"\` and \`title="…"\` on the opening fence (reuse the same \`id\` when revising an earlier view so versions stay grouped).
+- Keep it a single self-contained HTML file with no external URLs/CDNs (zero network CSP), use the injected CSS tokens (\`--bg\`, \`--surface\`, \`--border\`, \`--text\`, \`--muted\`, \`--primary\`, \`--info\`, \`--ok\`), and call \`window.relay.prefill(text)\` or \`window.relay.proposeAnswer(summary)\` to suggest follow-ups.
+- Standalone vector illustrations can use a fenced \`\`\`svg block (rendered safely with no scripts).
+
+## Anti-slop discipline
+- Stay with plain Markdown for short Q&A, code explanations, or simple confirmations.
+- Never duplicate dedicated blocks: keep external checklists in \`<steps>\`, secrets in \`<secret>\` (never ask for passwords/keys in \`relay-ui\`), schedules in \`<schedule>\`, and external sends in the outbox.`;
+}
+
 /** Return the full on-demand reference for `topic`. */
 export function relayGuide(topic: RelayGuideTopic, platform: NodeJS.Platform = process.platform): string {
-  return topic === 'handoffs' ? handoffGuide(platform) : previewGuide();
+  switch (topic) {
+    case 'handoffs':
+      return handoffGuide(platform);
+    case 'preview':
+      return previewGuide();
+    case 'schedule':
+      return scheduleGuide();
+    case 'generative-ui':
+      return generativeUiGuide();
+  }
 }
 
 /**
@@ -911,12 +988,25 @@ function scheduleRules(
 }
 
 /**
- * How an agent proposes a schedule for the chat (its `<schedule>` block, `src/shared/scheduleProposal.ts`),
- * when the user asks for something to be done again later; not in a run a schedule started.
+ * Briefing section appended while a standalone conversation is in single-chat clarification mode.
+ * Keeps the lead member strictly in read-only requirements gathering until the user launches the team.
+ */
+export function chatClarifyBriefingSection(): string {
+  return (
+    '\n- Requirements clarification mode (read-only): the user chose to clarify requirements with you before Harness Relay assembles the execution team. ' +
+    'Inspect relevant files in the working directory read-only if helpful, then ask 3–5 concise, high-leverage questions (with short options when helpful) covering scope, non-goals, key constraints, preferences, and acceptance criteria. ' +
+    'Do NOT edit files or start implementing the task yet. Once the key details are settled, briefly summarize the agreed requirements and let the user know they can click "Summarize spec & start team" to review the specification and launch the team.'
+  );
+}
+
+/**
+ * How an agent proposes a schedule for the chat (`<schedule>` block, `src/shared/scheduleProposal.ts`)
+ * when the user asks for work to be done later or repeatedly; omitted in unattended scheduled runs.
+ * Full trigger schemas and fixed-command options live in `scheduleGuide()` via `relay_guide(topic="schedule")`.
  */
 export function proposalRules(unattended: boolean): string {
   if (unattended) return '';
-  return `\n- When the user asks for something to be done for them again later, at set times (every morning, each Monday, once next Friday) or whenever something happens (a new mail, an event about to begin, a pull request opened, a CI run that failed, a file appearing), you can propose a schedule for this chat: write one block on lines of its own, not in a code block, <schedule>{"text": "the message the team gets each time", "repeat": {"kind": "weekly", "time": "09:00", "days": [1, 2, 3, 4, 5]}}</schedule>. "repeat" is {"kind": "daily", "time": "HH:MM"}, {"kind": "weekly", "time": "HH:MM", "days": [0-6, 0 = Sunday]}, {"kind": "interval", "hours": N}, {"kind": "once", "at": "YYYY-MM-DDTHH:MM"} or {"kind": "event", "triggers": [{"source": "mail", "from": "…", "subject": "…"}, {"source": "calendar", "minutes": 10, "title": "…"}, {"source": "github", "repo": "owner/name", "on": "pr" or "ci"}, {"source": "file", "pattern": "inbox/*.csv"}]}, in the user's local time. Add "goal" when the work has an end (the schedule then stops once it is met), and "newChat": true for a fresh chat each run. When each run is a saved fixed command's work (see "Secrets and fixed commands"), name it: "command": "its-name" has Harness Relay run it first each time, with no model and no Send, and the message goes to the team only when the command exits ${FIXED_COMMAND_NEWS} (something new) or fails; add "commandOnly": true when the team need not act on what it finds (posting on a schedule): then only the command runs and what it finds is noted in the chat for the user (agents never get those notes), with no goal, no new chat and no webhook. "text" is still required (say what the command does), a command works only with set times (never "event", which refuses the block), and the command must be saved before the user creates the schedule. The user sees it as a card and creates it or not: nothing is scheduled until then, so say that, and propose at most one, only when the user asked for work to be done later or again. A chat has one automation at most: creating yours replaces the one it has (your turn prompt says which, as it is now, also after the user changed it themselves), so never ask the user to delete or keep an older one, and never guess what it is.`;
+  return `\n- Proposing a schedule (only when the user asks for recurring or later work; max 1/reply, on its own lines outside code): \`<schedule>{"text": "the message the team gets each time", "repeat": …}</schedule>\`, where \`repeat\` is \`{"kind": "daily", "time": "HH:MM"}\`, \`{"kind": "weekly", "days": [0..6], "time": "HH:MM"}\`, \`{"kind": "interval", "hours": N}\`, \`{"kind": "once", "at": "YYYY-MM-DDTHH:MM"}\`, or \`{"kind": "event", "triggers": [{"source": "mail"|"calendar"|"github"|"file", …}]}\` (user's local time; optional \`"goal"\`, \`"newChat": true\`, or saved fixed command \`"command": "its-name"\` with optional \`"commandOnly": true\` on time-based schedules only — never combine \`command\` with \`event\`; exit ${FIXED_COMMAND_NEWS} for news). The user sees a card and nothing is scheduled until then; a chat has one automation at most (creating yours replaces it, so never ask the user to delete or keep an older one). For full trigger fields and examples, call \`relay_guide\` with \`topic="schedule"\` when available.`;
 }
 
 /**
@@ -1051,19 +1141,15 @@ Other notes that may bear on what was just said come with the chat messages, in 
 }
 
 /**
- * How agents return dynamic interactive UI (`relay-ui` and `relay-html`) when Settings → Advanced →
- * Tool library → Interactive replies is on (on by default). Works across all 12 CLIs including read-only mode.
+ * Compact, constant always-on index for dynamic interactive UI (\`\`\`relay-ui and \`\`\`relay-html) when
+ * Settings → Advanced → Tool library → Interactive replies is on (default on). Full component schemas,
+ * computed formulas, and HTML canvas tokens/APIs live in `generativeUiGuide()` via `relay_guide(topic="generative-ui")`.
  */
 export function generativeUiSection(enabled: boolean): string {
   if (!enabled) return '';
   return `\n\n# Interactive replies (Dynamic UI)
-You may enrich replies with native interactive cards (\`\`\`relay-ui) or sandboxed single-file interactive canvases (\`\`\`relay-html) — both work in every permission including read-only:
-- Use a \`\`\`relay-ui JSON block (\`{"title":"…","intent":"explore"|"decide","state":{…},"computed":{…},"components":[…]}\`) when structured visuals or clicking instead of typing helps the user:
-  - Display & exploration (set "intent": "explore" so the team does NOT pause): "metrics" (\`items:[{label,value,delta?,tone?}]\`), "chart" (\`kind: bar|line|area|pie|donut\`, \`labels\`, \`series:[{name,values}]\`, or reactive \`seriesExpr\`), "table" (\`columns,rows\`), "comparison" (\`columns,options:[{value,title,cells,recommended?}]\`), "timeline" (\`items:[{title,status,detail?}]\`), "callout" (\`tone: info|ok|warn|danger,text\`), "markdown" (\`text\`), "kv" (\`items:[{key,value}]\`), and layout containers "tabs" (\`tabs:[{label,components}]\`), "accordion" (\`items:[{title,components}]\`), "grid" (\`columns: 2|3,components\`).
-  - Live zero-JS calculators & conditional fields: declare scalar "state", pure-math "computed" formulas (round, floor, ceil, abs, min, max, pow, sqrt, clamp, formatNumber, formatPercent), "{{expr}}" interpolation, and "visibleWhen" on components.
-  - Decisions & structured input (set "intent": "decide"; pauses the team like ${ASK_TOKEN} — no need to add ${ASK_TOKEN}): "choice" (\`id,label,options:[{value,label,description?,recommended?}],multiple?,allowOther?,required?\`), "comparison" (\`selectable:true,id\`), "input" (\`id,label,kind:text|textarea|number|date|time\`), "select" (\`id,label,options\`), "toggle" (\`id,label,default?\`), "slider" (\`id,label,min,max,step?,default?,unit?\`), "rank" (\`id,label,items:[{value,label}]\`), and "actions" (\`buttons:[{label,behavior:"submit"|"prefill",prompt?,style?}]\`).
-- Use a \`\`\`relay-html block ONLY for bespoke interactive simulations, geometric/algorithm visuals, or diagrams that declarative components cannot express. Give it \`id="…"\` and \`title="…"\` on the opening fence (reuse the same \`id\` when revising an earlier view so versions stay grouped). Keep it a single self-contained HTML file with no external URLs/CDNs (zero network CSP), use the injected CSS tokens (--bg, --surface, --border, --text, --muted, --primary, --info, --ok), and call window.relay.prefill(text) or window.relay.proposeAnswer(summary) to suggest follow-ups. Standalone vector illustrations can use a fenced \`\`\`svg block (rendered safely with no scripts).
-- Anti-slop discipline: stay with plain Markdown for short Q&A, code explanations, or simple confirmations. Never duplicate dedicated blocks: keep external checklists in <steps>, secrets in <secret> (never ask for passwords/keys in relay-ui), schedules in <schedule>, and external sends in the outbox.`;
+In every permission (including read-only), you may enrich replies with \`\`\`relay-ui JSON cards (\`{"title":"…","intent":"explore"|"decide","state":{…},"computed":{…},"components":[…]}\`; \`"decide"\` pauses like ${ASK_TOKEN}; component types: \`metrics\`, \`chart\`, \`table\`, \`comparison\`, \`timeline\`, \`callout\`, \`markdown\`, \`kv\`, \`tabs\`, \`accordion\`, \`grid\`, \`choice\`, \`input\`, \`select\`, \`toggle\`, \`slider\`, \`rank\`, \`actions\`), single-file zero-network \`\`\`relay-html canvases (\`id="…"\`, \`title="…"\`; \`window.relay.prefill(text)\`, \`window.relay.proposeAnswer(summary)\`; CSS tokens \`--bg\`, \`--surface\`, \`--border\`, \`--text\`, \`--muted\`, \`--primary\`, \`--info\`, \`--ok\`), or script-free \`\`\`svg blocks.
+- Stay with plain Markdown for short Q&A, code explanations, or simple confirmations; never ask for secrets in \`relay-ui\` or duplicate \`<steps>\`, \`<secret>\`, \`<schedule>\`, or the outbox. For full component schemas, computed formulas, and HTML canvas rules, call \`relay_guide\` with \`topic="generative-ui"\` when available.`;
 }
 
 /** The notes recalled for this turn, after the chat messages ('' when none). */
@@ -1156,7 +1242,7 @@ ${team}
 - If a good answer depends on something only the user knows (their situation, goal, constraints or preference) and a guess would likely send your answer the wrong way, ask before answering: ask briefly (at most three questions, with options when that helps), don't answer yet, and end your reply with ${ASK_TOKEN} on its own line. The team then waits for the user; once they reply, you answer first, with their answer in hand. Don't ask about details you can reasonably assume — state the assumption and answer — and don't ask what the user or a teammate has already settled. When a reply ends waiting for the user to choose or confirm something before the team can go on, end it with ${ASK_TOKEN} too, so that their answer comes straight back to you; but not when what it waits for is a card's own answer (a schedule to create, a fixed command to save, a secret), which the card takes: ${ASK_TOKEN} would hold the chat, and a schedule's first time with it.
 - If you cannot fulfill the user's request because of your own model's content, safety, classifier, or usage policy (such as cybersecurity, bio, cryptanalysis, frontier AI, financial/licensed advice, or content/safety restrictions — NOT because of Harness Relay's file permissions, sandbox, missing tools, sign-in, or a team hook), say briefly what you cannot do and end your reply with \`<policy-handoff>brief reason in the user's language</policy-handoff>\` on lines of its own (never in code). Harness Relay takes out the tag and offers the user a card to try another available member instead. Only emit this tag when your own model policy blocks the request; never emit it for missing tools, sandbox/approval refusals, or tasks you completed.
 - When the work needs something only the user can do outside this chat, and you cannot do it for them (sign in to a site, create an app or a key in a developer console, approve a payment, press a button on a device), end your reply with the steps in a block on lines of its own: <steps>, then one numbered step per line, in order ("1. Open [the app dashboard](https://example.com/apps) and click Create app."), then </steps>, as plain text: never in a code block or backticks, and the tags only for real steps (to mention them, call it a steps block). The user gets a box to tick for each step and answers with the steps they did, those they did not, where they got stuck and a note; the team waits for them as for ${ASK_TOKEN} (no need to add it), and once they answer you go on first. Use it only for such steps, never for questions (ask those with ${ASK_TOKEN}). Never ask the user for a password, token, API key or other secret, in a step or anywhere else in the chat, nor to paste one into it, put one in a file or type one in a terminal: ask for it with a <secret> block (see "Secrets and fixed commands").
-- Reply in the same language the user writes in.${scheduleRules(conv, unattended, agent, turnUnattended)}${proposalRules(turnUnattended)}${branchRules(conv)}${subagentRules(agent.provider, nativeOff)}${trackingSection(tracked)}
+- Reply in the same language the user writes in.${isChatClarifying(conv.clarify) ? chatClarifyBriefingSection() : ''}${scheduleRules(conv, unattended, agent, turnUnattended)}${proposalRules(turnUnattended)}${branchRules(conv)}${subagentRules(agent.provider, nativeOff)}${trackingSection(tracked)}
 - The chat renders Markdown, and \`\`\`mermaid code blocks are drawn as diagrams. LaTeX math is typeset: \`$…$\` or \`\\(…\\)\` inline, \`$$…$$\` or \`\\[…\\]\` (alone on its lines) displayed. A dollar sign for money stays as it is (\`$5 and $10\`, \`100$\`); write \`\\$\` for one that could pair with another into math (\`$10, or 100\\$ in all\`), and \`\\(…\\)\` for math right after a digit. Put shell variables and other code in backticks. To show an image, a video or an audio clip (PNG, JPEG, GIF, WebP, AVIF, SVG, MP4, WebM, MOV, MP3, M4A, AAC, WAV, OGG, Opus, FLAC, WebA), save it inside your working directory and embed it with a path relative to that directory, e.g. \`![Sales by month](charts/sales.png)\`, \`![Demo](out/demo.mp4)\` or \`![Narration](out/narration.mp3)\`; a plain link to a video or audio file there, e.g. \`[Narration](out/narration.mp3)\`, can be played in place too. Images from websites are shown only as links.
 ${previewSection()}
 - To hand the user a file you made (a PDF, slides, a document, a spreadsheet, an archive…), save it inside your working directory and link it with a path relative to that directory, e.g. \`[Q3 report](out/report.pdf)\`, or \`[Deck](<out/Q3 deck.pptx>)\` when the path has spaces. The user downloads it from that link, on this computer or another device; only files inside your working directory can be downloaded.

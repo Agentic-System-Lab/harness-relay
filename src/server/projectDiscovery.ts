@@ -1,3 +1,4 @@
+import { isChatClarifying } from '../shared/chatClarify';
 import {
   PROJECT_BRIEF_FILENAME,
   PROJECT_BRIEF_LIMITS,
@@ -318,22 +319,23 @@ export function buildDiscoveryPlanFollowUpMessage(o: {
 const LEGACY_DISCOVERY_LEAD_NAMES = new Set(['Lead', 'Lead member', '首席成員']);
 
 /** Whether `conv`'s sole member tracks the configured global lead member (`settings.lead`). */
-export function tracksDiscoveryLead(conv: Pick<Conversation, 'taskRole' | 'agents'>): boolean {
-  if (conv.taskRole !== 'discovery' || conv.agents.length !== 1) return false;
+export function tracksDiscoveryLead(conv: Pick<Conversation, 'taskRole' | 'clarify' | 'agents'>): boolean {
+  const isLeadOnlyChat = conv.taskRole === 'discovery' || isChatClarifying(conv.clarify);
+  if (!isLeadOnlyChat || conv.agents.length !== 1) return false;
   const agent = conv.agents[0]!;
   if (agent.followsLead === true) return true;
   if (agent.followsLead === false) return false;
-  return LEGACY_DISCOVERY_LEAD_NAMES.has(agent.name);
+  return conv.taskRole === 'discovery' && LEGACY_DISCOVERY_LEAD_NAMES.has(agent.name);
 }
 
 /**
- * Synchronizes a discovery chat's default lead member with the current global `lead` settings.
- * Returns the updated `AgentConfig` when `provider`, `model`, `effort`, or `account` changed
- * (dropping provider-specific `limits` when switching CLIs), or `undefined` when already in sync
- * or not tracking `settings.lead`.
+ * Synchronizes a discovery or standalone-clarification chat's default lead member with the current
+ * global `lead` settings. Returns the updated `AgentConfig` when `provider`, `model`, `effort`, or
+ * `account` changed (dropping provider-specific `limits` when switching CLIs), or `undefined` when
+ * already in sync or not tracking `settings.lead`.
  */
 export function syncedDiscoveryLeadAgent(
-  conv: Pick<Conversation, 'taskRole' | 'agents'>,
+  conv: Pick<Conversation, 'taskRole' | 'clarify' | 'agents'>,
   lead: Pick<LeadAgentSettings, 'provider' | 'model' | 'effort' | 'account'>,
 ): AgentConfig | undefined {
   if (!tracksDiscoveryLead(conv)) return undefined;
@@ -362,11 +364,15 @@ export function syncedDiscoveryLeadAgent(
 
 /**
  * Preserves or clears `followsLead` when the user saves Team settings (`PATCH /api/conversations/:id`)
- * on a discovery chat: keeping the lead member's identity/provider/model/effort/account unchanged keeps
- * tracking `settings.lead`, while any manual customization pins the member (`followsLead: false`).
+ * on a discovery or standalone-clarification chat: keeping the lead member's identity/provider/model/effort/account
+ * unchanged keeps tracking `settings.lead`, while any manual customization pins the member (`followsLead: false`).
  */
-export function applyDiscoveryLeadEdit(conv: Pick<Conversation, 'taskRole' | 'agents'>, nextAgents: readonly AgentConfig[]): AgentConfig[] {
-  if (conv.taskRole !== 'discovery' || nextAgents.length !== 1) return [...nextAgents];
+export function applyDiscoveryLeadEdit(
+  conv: Pick<Conversation, 'taskRole' | 'clarify' | 'agents'>,
+  nextAgents: readonly AgentConfig[],
+): AgentConfig[] {
+  const isLeadOnlyChat = conv.taskRole === 'discovery' || isChatClarifying(conv.clarify);
+  if (!isLeadOnlyChat || nextAgents.length !== 1) return [...nextAgents];
   const prev = conv.agents.length === 1 ? conv.agents[0] : undefined;
   const next = nextAgents[0]!;
   const wasTracking = tracksDiscoveryLead(conv);

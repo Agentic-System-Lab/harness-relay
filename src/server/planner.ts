@@ -1181,8 +1181,8 @@ export function buildPlannerPrompt(
           '"keep": the current team suits this question as it is, for example a follow-up on the work it just did. Prefer this whenever it is true: its members keep what they learned in this conversation. Your reason tells the user why the team still fits.',
         ]
       : []),
-    '"template": a template fits the question as it is (its members, roles, mode and rounds all suit it). Prefer this over a new team whenever it is true; do not change a good template just to change it. Your reason tells the user why this template fits.',
-    '"adapted": a template is close, but this question needs changes: members added, removed or swapped, roles rewritten for it, another mode, or more or fewer rounds. Start from that template, return the whole changed team and the template\'s id as "baseTemplateId". Your reason tells the user what you changed and why.',
+    `"template": a template fits the question as it is (its members, roles, mode and rounds all suit it${guides ? ', and its providers are available without needing role adjustments for a different model guide' : ''}). Prefer this over a new team whenever it is true; do not change a good template just to change it. Your reason tells the user why this template fits.`,
+    `"adapted": a template is close, but this question needs changes: members added, removed or swapped, roles rewritten for this task's specific constraints${guides ? ' or tailored to the assigned model\'s prompting guide ("guide: …")' : ''}, another mode, or more or fewer rounds. Start from that template, return the whole changed team and the template's id as "baseTemplateId". Your reason tells the user what you changed and why.`,
     `"custom": no template is close${current ? ' and the current team does not fit' : ''}; design a team from scratch. Your reason tells the user why none of the templates fits.`,
   ];
 
