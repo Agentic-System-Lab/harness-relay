@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { createPublicKey, generateKeyPairSync, randomBytes, sign, verify, X509Certificate } from 'node:crypto';
+import { createPublicKey, generateKeyPairSync, randomBytes, sign, verify, X509Certificate, type KeyObject } from 'node:crypto';
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { request as httpsRequest } from 'node:https';
@@ -160,17 +160,44 @@ function inspectAndVerifyCsrDer(csrDer: Buffer): { subjectLen: number; spkiDer: 
   return { subjectLen: subjectNode!.content.length, spkiDer, dnsNames };
 }
 
-/** Signs an RFC 5280 X.509 v3 certificate in pure Node.js (ECDSA P-256) matching the CSR's SPKI & SANs. */
-function signCertFromCsrPureNode(csrDer: Buffer, expectedSans: string[]): string {
+/** Creates a pure-Node self-signed ECDSA P-256 Root CA certificate so tests verify real TLS chains with rejectUnauthorized: true. */
+function makeTestCa(): { caKey: KeyObject; caSubject: Buffer; caCertPem: string } {
+  const { privateKey: caKey, publicKey: caPub } = generateKeyPairSync('ec', { namedCurve: 'prime256v1' });
+  const sigAlg = derSeq(derOid('1.2.840.10045.4.3.2')); // ecdsa-with-SHA256
+  const serialBytes = Buffer.concat([Buffer.from([0x01]), randomBytes(8)]);
+  const caSubject = derSeq(derSet(derSeq(derOid('2.5.4.3'), derTag(0x0c, Buffer.from('Relay Test CA', 'utf8')))));
+  const now = new Date();
+  const validity = derSeq(derUtcTime(new Date(now.getTime() - 60_000)), derUtcTime(new Date(now.getTime() + 365 * 24 * 60 * 60 * 1000)));
+  const derTrue = Buffer.from([0x01, 0x01, 0xff]);
+  const basicConstraints = derSeq(derOid('2.5.29.19'), derTrue, derOctet(derSeq(derTrue)));
+  const keyUsage = derSeq(derOid('2.5.29.15'), derTrue, derOctet(derTag(0x03, Buffer.from([0x01, 0x06]))));
+  const extensions = derTag(0xa3, derSeq(basicConstraints, keyUsage));
+  const spkiDer = caPub.export({ type: 'spki', format: 'der' });
+  const tbs = derSeq(
+    derTag(0xa0, derTag(0x02, Buffer.from([0x02]))),
+    derTag(0x02, serialBytes),
+    sigAlg,
+    caSubject,
+    validity,
+    caSubject,
+    spkiDer,
+    extensions,
+  );
+  const signature = sign('sha256', tbs, caKey);
+  const certDer = derSeq(tbs, sigAlg, derBitString(signature));
+  const b64 = certDer.toString('base64').replace(/.{1,64}/g, '$&\n');
+  return { caKey, caSubject, caCertPem: `-----BEGIN CERTIFICATE-----\n${b64}-----END CERTIFICATE-----\n` };
+}
+
+/** Signs an RFC 5280 X.509 v3 leaf certificate in pure Node.js (ECDSA P-256) under `ca` matching the CSR's SPKI & SANs. */
+function signCertFromCsrPureNode(csrDer: Buffer, expectedSans: string[], ca: { caKey: KeyObject; caSubject: Buffer }): string {
   const parsed = inspectAndVerifyCsrDer(csrDer);
   // RFC 8555 §7.4 strict check: CSR SANs must match newOrder identifiers exactly, with empty Subject!
   expect(parsed.subjectLen).toBe(0);
   expect(parsed.dnsNames).toEqual(expectedSans);
 
-  const caKey = generateKeyPairSync('ec', { namedCurve: 'prime256v1' }).privateKey;
   const sigAlg = derSeq(derOid('1.2.840.10045.4.3.2')); // ecdsa-with-SHA256
   const serialBytes = Buffer.concat([Buffer.from([0x01]), randomBytes(8)]);
-  const issuer = derSeq(derSet(derSeq(derOid('2.5.4.3'), derTag(0x0c, Buffer.from('Relay Test CA', 'utf8')))));
   const subject = derSeq();
   const now = new Date();
   const notBefore = new Date(now.getTime() - 60_000);
@@ -185,13 +212,13 @@ function signCertFromCsrPureNode(csrDer: Buffer, expectedSans: string[]): string
     derTag(0xa0, derTag(0x02, Buffer.from([0x02]))), // version v3
     derTag(0x02, serialBytes),
     sigAlg,
-    issuer,
+    ca.caSubject,
     validity,
     subject,
     parsed.spkiDer,
     extensions,
   );
-  const signature = sign('sha256', tbs, caKey);
+  const signature = sign('sha256', tbs, ca.caKey);
   const certDer = derSeq(tbs, sigAlg, derBitString(signature));
   const b64 = certDer.toString('base64').replace(/.{1,64}/g, '$&\n');
   return `-----BEGIN CERTIFICATE-----\n${b64}-----END CERTIFICATE-----\n`;
@@ -224,6 +251,7 @@ async function startMockServer(
 
 /** Starts a strict RFC 8555 mock ACME CA that verifies CSR SANs == newOrder identifiers and signs certs in pure Node. */
 async function startMockAcmeServer(opts: { failChallenge?: boolean } = {}) {
+  const testCa = makeTestCa();
   let nonceSeq = 1;
   let issuedCertPem = '';
   let orderIdentifiers: string[] = [];
@@ -303,7 +331,7 @@ async function startMockAcmeServer(opts: { failChallenge?: boolean } = {}) {
       const jws = JSON.parse(body) as { payload: string };
       const payload = JSON.parse(Buffer.from(jws.payload, 'base64url').toString('utf8')) as { csr: string };
       const csrDer = Buffer.from(payload.csr, 'base64url');
-      issuedCertPem = signCertFromCsrPureNode(csrDer, orderIdentifiers);
+      issuedCertPem = signCertFromCsrPureNode(csrDer, orderIdentifiers, testCa);
       res.setHeader('Content-Type', 'application/json');
       res.end(JSON.stringify({ status: 'valid', certificate: `${acmeServer.url}/cert/1` }));
       return;
@@ -319,6 +347,7 @@ async function startMockAcmeServer(opts: { failChallenge?: boolean } = {}) {
   let acmeTriggered = false;
   return {
     url: acmeServer.url,
+    caCertPem: testCa.caCertPem,
     close: acmeServer.close,
     resetTrigger: () => {
       acmeTriggered = false;
@@ -601,7 +630,7 @@ describe('Preview TLS: DuckDNS / Cloudflare one-click auto-setup, pure-Node ACME
         tailscaleIp: '100.88.77.66',
         resolve4: async () => resolvedDnsIps,
         probeConnectHost: '127.0.0.1',
-        rejectUnauthorized: false,
+        ca: acme.caCertPem,
       },
     });
     cleanups.push(async () => {
@@ -682,10 +711,10 @@ describe('Preview TLS: DuckDNS / Cloudflare one-click auto-setup, pure-Node ACME
     expect(duckLog.some((u) => u.includes('clear=true'))).toBe(true);
 
     // 2. Preview-only HTTPS listener MUST reject /api/* AND *.localhost (HTTP + WebSocket!)
-    const fetchListener = (path: string, host: string, method = 'GET') =>
+    const fetchListener = (path: string, host: string, method = 'GET', servername = 'p-check.my-relay.duckdns.org') =>
       new Promise<{ status: number; body: string; headers: Record<string, string | string[] | undefined> }>((resolve, reject) => {
         const req = httpsRequest(
-          { host: '127.0.0.1', port: freePort, path, method, headers: { Host: host }, rejectUnauthorized: false },
+          { host: '127.0.0.1', port: freePort, servername, ca: acme.caCertPem, path, method, headers: { Host: host } },
           (res) => {
             const chunks: Buffer[] = [];
             res.on('data', (c: Buffer) => chunks.push(c));
@@ -703,9 +732,9 @@ describe('Preview TLS: DuckDNS / Cloudflare one-click auto-setup, pure-Node ACME
     expect((await fetchListener('/', `user@p-abc123.my-relay.duckdns.org:${freePort}`)).status).toBe(404);
 
     // WebSocket upgrade rejected for /api/* and *.localhost (socket destroyed immediately)
-    const testUpgrade = (host: string, path: string): Promise<string> =>
+    const testUpgrade = (host: string, path: string, servername = 'p-check.my-relay.duckdns.org'): Promise<string> =>
       new Promise((resolve) => {
-        const sock = tlsConnect({ host: '127.0.0.1', port: freePort, rejectUnauthorized: false }, () => {
+        const sock = tlsConnect({ host: '127.0.0.1', port: freePort, servername, ca: acme.caCertPem }, () => {
           sock.write(
             `GET ${path} HTTP/1.1\r\nHost: ${host}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n`,
           );
@@ -730,7 +759,7 @@ describe('Preview TLS: DuckDNS / Cloudflare one-click auto-setup, pure-Node ACME
     const opened = (await previewRes.json()) as { origin: string; url: string };
     const ticketUrl = new URL(opened.url);
     const previewAddr = new URL(opened.origin);
-    const served = await fetchListener(ticketUrl.pathname, previewAddr.host);
+    const served = await fetchListener(ticketUrl.pathname, previewAddr.host, 'GET', previewAddr.hostname);
     expect(served.status).toBe(200);
     const setCookie = Array.isArray(served.headers['set-cookie']) ? served.headers['set-cookie'].join('; ') : '';
     expect(setCookie).toContain('__Host-relay-preview=');
@@ -756,7 +785,14 @@ describe('Preview TLS: DuckDNS / Cloudflare one-click auto-setup, pure-Node ACME
     };
     const sseReceived = await new Promise<string>((resolve, reject) => {
       const req = httpsRequest(
-        { host: '127.0.0.1', port: freePort, path: '/__sse_test', headers: { Host: previewAddr.host }, rejectUnauthorized: false },
+        {
+          host: '127.0.0.1',
+          port: freePort,
+          servername: previewAddr.hostname,
+          ca: acme.caCertPem,
+          path: '/__sse_test',
+          headers: { Host: previewAddr.host },
+        },
         (res) => {
           let buf = '';
           res.on('data', (c: Buffer) => {

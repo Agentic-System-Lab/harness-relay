@@ -6403,7 +6403,7 @@ export const zhTW = {
     },
     auto: {
       intro:
-        '免裝 Caddy 或任何額外軟體、也不公開到公網：Harness Relay 會把萬用字元 DNS 指到這台電腦私有的 Tailscale 內網 IP，自動透過 Let’s Encrypt 簽發萬用字元 HTTPS 憑證，並內建預覽專用 HTTPS 伺服器。',
+        '不需要自己設定 DNS、憑證或反向代理，也不用裝 Caddy／任何額外軟體：Harness Relay 會自動完成全部三步（把萬用字元 DNS 指到這台電腦私有的 Tailscale 內網 IP、用 Let’s Encrypt 簽發萬用字元 HTTPS 憑證，並啟動僅限 tailnet 存取的內建預覽 HTTPS 伺服器）。',
       providers: {
         duckdns: 'DuckDNS（免費、約 2 分鐘）',
         cloudflare: 'Cloudflare（自有網域）',

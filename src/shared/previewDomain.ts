@@ -1,4 +1,4 @@
-import type { PreviewDomainSource, PreviewDomainValidationError, PreviewRemoteReason } from './types';
+import type { PreviewDomainSource, PreviewDomainValidationError, PreviewRemoteReason } from './types.ts';
 
 /** Common multi-label public suffixes used to keep remote preview hosts on a distinct site from the chat UI. */
 const MULTI_LABEL_PUBLIC_SUFFIXES = new Set([

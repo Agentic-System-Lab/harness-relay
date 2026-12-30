@@ -169,7 +169,7 @@ export interface PreviewTlsManagerOptions {
     resolve4?: (host: string) => Promise<string[]>;
     resolve6?: (host: string) => Promise<string[]>;
     probeConnectHost?: string;
-    rejectUnauthorized?: boolean;
+    ca?: string | Buffer;
   };
 }
 
@@ -784,16 +784,19 @@ export class PreviewTlsManager {
 
     // Step 2: Wildcard HTTPS TLS handshake & cert validity
     const connectHost = this.opts.testHooks?.probeConnectHost ?? resolvedIps[0]!;
-    const rejectUnauthorized = this.opts.testHooks?.rejectUnauthorized ?? true;
+    const tlsCa = this.opts.testHooks?.ca;
     try {
       const certInfo = await new Promise<{ validTo: string }>((resolve, reject) => {
-        const socket = tlsConnect({ host: connectHost, port, servername: testHost, rejectUnauthorized }, () => {
-          clearTimeout(timer);
-          const peer = socket.getPeerCertificate();
-          socket.end();
-          if (!peer || !peer.valid_to) return reject(new Error('No peer certificate returned'));
-          resolve({ validTo: peer.valid_to });
-        });
+        const socket = tlsConnect(
+          { host: connectHost, port, servername: testHost, rejectUnauthorized: true, ...(tlsCa ? { ca: tlsCa } : {}) },
+          () => {
+            clearTimeout(timer);
+            const peer = socket.getPeerCertificate();
+            socket.end();
+            if (!peer || !peer.valid_to) return reject(new Error('No peer certificate returned'));
+            resolve({ validTo: peer.valid_to });
+          },
+        );
         const timer = setTimeout(() => {
           socket.destroy();
           reject(new Error('TLS handshake timed out'));
@@ -837,7 +840,8 @@ export class PreviewTlsManager {
             path: `${PROBE_PREFIX}${nonce}`,
             method: 'GET',
             headers: { Host: hostWithPort, Connection: 'close' },
-            rejectUnauthorized,
+            rejectUnauthorized: true,
+            ...(tlsCa ? { ca: tlsCa } : {}),
           },
           (res) => {
             const chunks: Buffer[] = [];

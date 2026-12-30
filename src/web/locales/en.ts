@@ -6578,7 +6578,7 @@ export const en: Messages = {
     },
     auto: {
       intro:
-        'No Caddy or extra software to install, and nothing exposed to the public internet: Harness Relay points wildcard DNS to this computer’s private Tailscale IP, obtains a real wildcard HTTPS certificate via Let’s Encrypt DNS-01, and runs a built-in preview-only HTTPS listener.',
+        'No manual DNS, certificate, or reverse proxy setup — and no Caddy or extra software to install: Harness Relay automates all three steps for you (pointing wildcard DNS to this computer’s private Tailscale IP, obtaining a Let’s Encrypt wildcard certificate, and running a built-in tailnet-only preview HTTPS listener).',
       providers: {
         duckdns: 'DuckDNS (Free, ~2 min)',
         cloudflare: 'Cloudflare (Own domain)',

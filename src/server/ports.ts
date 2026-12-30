@@ -1,4 +1,4 @@
-import { isValidPreviewTlsPort, validatePreviewDomainSyntax } from '../shared/previewDomain';
+import { isValidPreviewTlsPort, validatePreviewDomainSyntax } from '../shared/previewDomain.ts';
 
 /**
  * Harness Relay's ports. `npm start` and the desktop app serve the API (and the built UI) on 8787;

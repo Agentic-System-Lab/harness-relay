@@ -608,16 +608,20 @@ export function RemotePreviewCard() {
       )}
 
       <details className="remote-preview-steps">
-        <summary>{rp.checklistSummary}</summary>
+        <summary>{mode === 'auto' ? rp.registrars.title : rp.checklistSummary}</summary>
         <div className="remote-preview-steps-body">
-          <p className="muted small">{rp.checklistIntro}</p>
-          <ol className="small">
-            {rp.steps.map((step, idx) => (
-              <li key={idx}>{step}</li>
-            ))}
-          </ol>
+          {mode === 'manual' && (
+            <>
+              <p className="muted small">{rp.checklistIntro}</p>
+              <ol className="small">
+                {rp.steps.map((step, idx) => (
+                  <li key={idx}>{step}</li>
+                ))}
+              </ol>
+            </>
+          )}
           <div className="remote-preview-registrars">
-            <p className="small remote-preview-registrars-title">{rp.registrars.title}</p>
+            {mode === 'manual' && <p className="small remote-preview-registrars-title">{rp.registrars.title}</p>}
             <ul className="small">
               <li>
                 <a href="https://www.duckdns.org/" target="_blank" rel="noreferrer">
