@@ -15314,3 +15314,23 @@ def Laws.shared_digest_no_trailing_review_appends_at_end(s):
 
 def Laws.shared_digest_placed_before_trailing_review():
   {==}
+
+# --- Cloud agent login method ordering -------------------------------------
+
+def Laws.cloud_login_both_browser_first(f, s):
+  {==}
+
+def Laws.cloud_login_both_device_second(f, s):
+  {==}
+
+def Laws.cloud_login_only_device_preserves_order(f, s):
+  {==}
+
+def Laws.cloud_login_only_browser_preserves_order(f, s):
+  {==}
+
+def Laws.cloud_login_neither_preserves_order(f, s):
+  {==}
+
+def Laws.non_cloud_login_always_empty(hb, hd, f, s):
+  {==}

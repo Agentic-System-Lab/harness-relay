@@ -111,6 +111,14 @@ function grokStatic() {
       }) + '\n',
     );
   }
+  if (args[0] === 'login' && args[1] === '--oauth') {
+    signIn.login('xai-browser@example.com');
+    return void process.stdout.write('Opening browser to sign in: https://accounts.x.ai.example.invalid/oauth\nLogged in.\n');
+  }
+  if (args[0] === 'login' && args[1] === '--device-auth') {
+    signIn.login('xai-device@example.com');
+    return void process.stdout.write('Open https://accounts.x.ai.example.invalid/device and confirm code: GROK-1234\nLogged in.\n');
+  }
   if (args[0] === 'logout') {
     signIn.logout();
     return void process.stdout.write('Logged out.\n');

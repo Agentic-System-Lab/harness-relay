@@ -219,9 +219,9 @@ Harness Relay 更新時開著的聊天頁面，會在一分鐘內（或你回到
 | Agent | 方式 | 操作 |
 | --- | --- | --- |
 | Anthropic Claude Code | Claude 訂閱帳號 / Anthropic Console | 開啟連結並授權，把頁面顯示的授權碼貼到輸入框，按 **送出**。 |
-| OpenAI Codex | ChatGPT 裝置碼 | 開啟連結、登入 ChatGPT，輸入畫面上的一次性代碼（點一下即可複製）。 |
 | OpenAI Codex | ChatGPT 瀏覽器登入 | 會在這台電腦開啟瀏覽器，在瀏覽器完成登入。 |
-| xAI Grok | xAI 裝置碼 / xAI 瀏覽器登入 | 開啟連結並確認代碼。 |
+| OpenAI Codex | ChatGPT 裝置碼 | 開啟連結、登入 ChatGPT，輸入畫面上的一次性代碼（點一下即可複製）。 |
+| xAI Grok | xAI 瀏覽器登入 / xAI 裝置碼 | 在這台電腦開啟瀏覽器完成 OAuth 登入，或開啟連結並確認代碼。 |
 | Google Antigravity | Google 帳號 | 在任何一台裝置的瀏覽器開啟連結（不會在這台電腦開瀏覽器）並登入 Google，再把頁面顯示的授權碼（或整個網址）貼到輸入框，按 **送出**。 |
 | GitHub Copilot | GitHub 帳號（裝置代碼） | 在任何一台裝置的瀏覽器開啟 GitHub 連結（`https://github.com/login/device`），輸入畫面上的代碼（點一下即可複製）並授權。 |
 | Meta Muse Code | Meta 帳號 | 在任何一台裝置的瀏覽器開啟連結（不會在這台電腦開瀏覽器）並登入你的 Meta 帳號，確認頁面上的代碼和連結下方顯示的一樣。 |

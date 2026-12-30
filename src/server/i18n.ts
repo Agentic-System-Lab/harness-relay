@@ -2427,10 +2427,10 @@ const zhTW = {
   login: {
     claudeSubscription: ['Claude 訂閱帳號', '用 Claude Pro / Max 帳號登入。開啟連結授權後，把頁面顯示的授權碼貼回來。'],
     claudeConsole: ['Anthropic Console', '用 Console 帳號登入（依 API 用量計費）。'],
-    codexDevice: ['ChatGPT 裝置碼', '開啟連結、登入 ChatGPT，輸入下方一次性代碼。'],
     codexBrowser: ['ChatGPT 瀏覽器登入', '在這台電腦開啟瀏覽器完成登入（需要本機 localhost 回呼）。'],
-    grokDevice: ['xAI 裝置碼', '開啟連結並確認下方代碼。'],
+    codexDevice: ['ChatGPT 裝置碼', '開啟連結、登入 ChatGPT，輸入下方一次性代碼。'],
     grokBrowser: ['xAI 瀏覽器登入', '在這台電腦開啟瀏覽器完成 OAuth 登入。'],
+    grokDevice: ['xAI 裝置碼', '開啟連結並確認下方代碼。'],
     antigravityGoogle: [
       'Google 帳號',
       '開啟下方連結，在任何一台裝置的瀏覽器登入 Google，再把頁面顯示的授權碼（或整個網址）貼回來。之後 Harness Relay 只用你方案內的 Gemini 模型執行它，不用 Claude、GPT 等其他廠商的模型。Google 只允許由一個人親自操作，不允許其他 agent 或自動任務驅動它：團隊、自動任務與排程請改用 Gemini API key（見使用者說明）。',
@@ -4791,10 +4791,10 @@ const en: ServerMessages = {
       'Sign in with a Claude Pro / Max account. Open the link, authorise, then paste back the code the page shows.',
     ],
     claudeConsole: ['Anthropic Console', 'Sign in with a Console account (billed by API usage).'],
-    codexDevice: ['ChatGPT device code', 'Open the link, sign in to ChatGPT and enter the one-time code below.'],
     codexBrowser: ['ChatGPT browser sign-in', 'Opens a browser on this computer to sign in (needs a localhost callback).'],
-    grokDevice: ['xAI device code', 'Open the link and confirm the code below.'],
+    codexDevice: ['ChatGPT device code', 'Open the link, sign in to ChatGPT and enter the one-time code below.'],
     grokBrowser: ['xAI browser sign-in', 'Opens a browser on this computer to finish the OAuth sign-in.'],
+    grokDevice: ['xAI device code', 'Open the link and confirm the code below.'],
     antigravityGoogle: [
       'Google account',
       "Open the link below in a browser on any device, sign in to Google, then paste back the code the page shows (or its whole address). Harness Relay then runs it on your plan's Gemini models only, never another maker's such as Claude or GPT. Google allows this only with one person driving it, not another agent or an automation: for teams, automations and schedules, use a Gemini API key (see the user guide).",

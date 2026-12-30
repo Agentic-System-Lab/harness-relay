@@ -10,10 +10,10 @@ process.env.RELAY_DATA_DIR = join(root, 'data');
 afterAll(() => removeTree(root, { restore: true }));
 
 const { openDatabase } = await import('../src/server/db');
-const { copilotTokenAuth, ProviderService, USAGE_TTL_MS } = await import('../src/server/providers');
-const { t } = await import('../src/server/i18n');
+const { copilotTokenAuth, loginMethodSpecs, orderLoginMethods, ProviderService, USAGE_TTL_MS } = await import('../src/server/providers');
+const { t, withLang } = await import('../src/server/i18n');
 const { SettingsStore } = await import('../src/server/settings');
-const { OPEN_PROVIDERS, catalogFor } = await import('../src/shared/types');
+const { CLOUD_PROVIDERS, OPEN_PROVIDERS, catalogFor } = await import('../src/shared/types');
 
 describe("a CLI's status when it cannot run", () => {
   const providers = () => {
@@ -869,4 +869,123 @@ console.log(JSON.stringify({ loggedIn: true, authMethod: 'claude.ai', email: fs.
       expect((await service.usage('claude')).plan).toBe('plan 2');
     },
   );
+});
+
+describe('cloud agent login methods ordering', () => {
+  const posixIt = process.platform === 'win32' ? it.skip : it;
+
+  it('orders browser sign-in first and device-code sign-in second whenever both exist, leaving single-flow providers unchanged', () => {
+    expect(
+      orderLoginMethods([
+        { id: 'device', kind: 'device' as const },
+        { id: 'browser', kind: 'browser' as const },
+      ]).map((m) => m.id),
+    ).toEqual(['browser', 'device']);
+
+    expect(
+      orderLoginMethods([
+        { id: 'extra', kind: 'other' as const },
+        { id: 'device', kind: 'device' as const },
+        { id: 'browser', kind: 'browser' as const },
+      ]).map((m) => m.id),
+    ).toEqual(['browser', 'device', 'extra']);
+
+    // Providers without both keep their original order unchanged.
+    expect(orderLoginMethods([{ id: 'device', kind: 'device' as const }]).map((m) => m.id)).toEqual(['device']);
+    expect(orderLoginMethods([{ id: 'browser', kind: 'browser' as const }]).map((m) => m.id)).toEqual(['browser']);
+    expect(
+      orderLoginMethods([
+        { id: 'claudeai', kind: 'other' as const },
+        { id: 'console', kind: 'other' as const },
+      ]).map((m) => m.id),
+    ).toEqual(['claudeai', 'console']);
+    expect(orderLoginMethods([])).toEqual([]);
+  });
+
+  it('lists browser sign-in before device code for Codex and Grok in both languages and keeps other providers unchanged', () => {
+    const service = new ProviderService(new SettingsStore(openDatabase(':memory:')));
+
+    for (const lang of ['zh-TW', 'en'] as const) {
+      withLang(lang, () => {
+        expect(service.loginMethods('codex').map((m) => m.id)).toEqual(['browser', 'device']);
+        expect(service.loginMethods('grok').map((m) => m.id)).toEqual(['oauth', 'device']);
+        expect(service.loginMethods('claude').map((m) => m.id)).toEqual(['claudeai', 'console']);
+        expect(service.loginMethods('antigravity').map((m) => m.id)).toEqual(['google']);
+        expect(service.loginMethods('copilot').map((m) => m.id)).toEqual(['device']);
+        expect(service.loginMethods('muse').map((m) => m.id)).toEqual(['meta']);
+
+        for (const p of OPEN_PROVIDERS) expect(service.loginMethods(p)).toEqual([]);
+        expect(service.loginMethods('acp:custom')).toEqual([]);
+
+        if (lang === 'zh-TW') {
+          expect(service.loginMethods('codex').map((m) => m.label)).toEqual(['ChatGPT 瀏覽器登入', 'ChatGPT 裝置碼']);
+          expect(service.loginMethods('grok').map((m) => m.label)).toEqual(['xAI 瀏覽器登入', 'xAI 裝置碼']);
+        } else {
+          expect(service.loginMethods('codex').map((m) => m.label)).toEqual(['ChatGPT browser sign-in', 'ChatGPT device code']);
+          expect(service.loginMethods('grok').map((m) => m.label)).toEqual(['xAI browser sign-in', 'xAI device code']);
+        }
+      });
+    }
+
+    for (const p of CLOUD_PROVIDERS) {
+      const specs = loginMethodSpecs(p);
+      const hasBrowser = specs.some((s) => s.kind === 'browser');
+      const hasDevice = specs.some((s) => s.kind === 'device');
+      if (hasBrowser && hasDevice) {
+        expect(specs[0]?.kind, p).toBe('browser');
+        expect(specs[1]?.kind, p).toBe('device');
+      }
+    }
+  });
+
+  posixIt('defaults startLogin to browser sign-in for Codex and Grok while still supporting explicit device-code sign-in', async () => {
+    const dir = join(root, 'login-order-cli');
+    mkdirSync(dir, { recursive: true });
+    const log = join(dir, 'invocations.jsonl');
+    const makeFake = (name: string) => {
+      const bin = join(dir, name);
+      writeFileSync(
+        bin,
+        `#!/usr/bin/env node
+const fs = require('node:fs');
+fs.appendFileSync(${JSON.stringify(log)}, JSON.stringify({ cli: ${JSON.stringify(name)}, argv: process.argv.slice(2) }) + '\\n');
+console.log('Signed in');
+`,
+        { mode: 0o755 },
+      );
+      return bin;
+    };
+
+    const settings = new SettingsStore(openDatabase(':memory:'));
+    settings.update('codex', { bin: makeFake('codex') });
+    settings.update('grok', { bin: makeFake('grok') });
+    const service = new ProviderService(settings);
+
+    const codexDefault = service.startLogin('codex');
+    expect(codexDefault.method).toBe('browser');
+    await vi.waitFor(() => expect(service.login('codex')?.state).toBe('success'));
+
+    const codexDevice = service.startLogin('codex', 'device');
+    expect(codexDevice.method).toBe('device');
+    await vi.waitFor(() => expect(service.login('codex')?.state).toBe('success'));
+
+    const grokDefault = service.startLogin('grok');
+    expect(grokDefault.method).toBe('oauth');
+    await vi.waitFor(() => expect(service.login('grok')?.state).toBe('success'));
+
+    const grokDevice = service.startLogin('grok', 'device');
+    expect(grokDevice.method).toBe('device');
+    await vi.waitFor(() => expect(service.login('grok')?.state).toBe('success'));
+
+    const calls = readFileSync(log, 'utf8')
+      .trim()
+      .split('\n')
+      .map((line) => JSON.parse(line) as { cli: string; argv: string[] });
+    expect(calls).toEqual([
+      { cli: 'codex', argv: ['login'] },
+      { cli: 'codex', argv: ['login', '--device-auth'] },
+      { cli: 'grok', argv: ['login', '--oauth'] },
+      { cli: 'grok', argv: ['login', '--device-auth'] },
+    ]);
+  });
 });

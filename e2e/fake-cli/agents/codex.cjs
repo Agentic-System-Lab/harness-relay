@@ -58,6 +58,20 @@ function codexStatic() {
     });
     return;
   }
+  if (cmd[0] === 'login' && cmd[1] === '--device-auth') {
+    signIn.login('chatgpt-device@example.com');
+    process.stdout.write('Open https://auth.openai.example.invalid/device and enter code: CODEX-1234\nSuccessfully logged in\n', () =>
+      exitAfterLog(0),
+    );
+    return;
+  }
+  if (cmd[0] === 'login' && cmd.length === 1) {
+    signIn.login('chatgpt-browser@example.com');
+    process.stdout.write('Opening browser to sign in: https://auth.openai.example.invalid/browser\nSuccessfully logged in\n', () =>
+      exitAfterLog(0),
+    );
+    return;
+  }
   if (cmd[0] === 'logout') {
     signIn.logout();
     return void process.stderr.write('Successfully logged out\n');

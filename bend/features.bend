@@ -2512,3 +2512,49 @@ def hosted_codex_effective_status(
     case HostedUnknown{} _ _:
       HostedUnknown{}
 
+# Cloud AI member login method ordering (`orderLoginMethods()`, `loginMethodSpecs()`, and
+# `LOGIN_METHODS` in `src/server/providers.ts`):
+# - Whenever a cloud agent offers both browser sign-in and device-code sign-in (OpenAI Codex,
+#   xAI Grok), browser sign-in is always the first option (index 0, default) and device-code
+#   sign-in is always the second option (index 1).
+# - Cloud agents that offer only device-code sign-in (GitHub Copilot, Meta Muse Code), only
+#   browser sign-in, or neither (Anthropic Claude Code, Google Antigravity) keep their own
+#   methods unchanged without inventing options.
+# - Open-source agents and custom ACP harnesses expose no sign-in methods.
+type LoginFlow is Data:
+  LoginNone{}
+  LoginBrowser{}
+  LoginDevice{}
+  LoginOther{}
+
+type LoginOrder is Data:
+  LoginOrderPair{
+    first: LoginFlow,
+    second: LoginFlow
+  }
+
+def login_method_order(
+  is_cloud: Bool,
+  has_browser: Bool,
+  has_device: Bool,
+  raw_first: LoginFlow,
+  raw_second: LoginFlow
+) -> LoginOrder:
+  match is_cloud has_browser has_device:
+    case False{} _ _:
+      LoginOrderPair{LoginNone{}, LoginNone{}}
+    case True{} True{} True{}:
+      LoginOrderPair{LoginBrowser{}, LoginDevice{}}
+    case True{} _ _:
+      LoginOrderPair{raw_first, raw_second}
+
+def login_order_first(o: LoginOrder) -> LoginFlow:
+  match o:
+    case LoginOrderPair{f, _}:
+      f
+
+def login_order_second(o: LoginOrder) -> LoginFlow:
+  match o:
+    case LoginOrderPair{_, s}:
+      s
+

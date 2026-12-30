@@ -116,7 +116,7 @@ RELAY_IMAGE=agenticsystemlab/harness-relay:latest
 - **從設定頁**（建議）：**設定 → 成員**，該 CLI 的卡片，**安裝 <CLI>**。Harness Relay 會把它放進 data volume（`/data/clis/<cli>`），所以重新啟動和重新建置後都還在，也能在那裡更新或退回（[從設定頁安裝 CLI](user-guide.zh-TW.md#從設定頁安裝-cli)）。
 - **在容器的 shell 裡**：`docker compose exec relay bash`，再 `npm install -g <套件>` 或用原廠的安裝程式。這些會裝進 home volume（`/home/node/.npm-global`、`/home/node/.local/bin`），它們在 `PATH` 上，也會一直留著。
 
-**登入**是在容器裡進行，那裡不會打開瀏覽器。請選會顯示連結或代碼的方式，跟從手機登入一樣（[用手機連線 → 步驟 3](remote-access.zh-TW.md#3-用手機打開)）：Codex 選 *ChatGPT device code*，不要選瀏覽器登入；Copilot 選 *GitHub account (device code)*；Antigravity 用它的連結。各 CLI 的登入存在 home volume 裡。
+**登入**是在容器裡進行，那裡不會打開瀏覽器。請選會顯示連結或代碼的方式，跟從手機登入一樣（[用手機連線 → 步驟 3](remote-access.zh-TW.md#3-用手機打開)）：Codex 選 *ChatGPT 裝置碼*、Grok 選 *xAI 裝置碼*，不要選瀏覽器登入；Copilot 選 *GitHub 帳號（裝置代碼）*；Antigravity 用它的連結。各 CLI 的登入存在 home volume 裡。
 
 容器裡沒有系統的 keyring：
 
