@@ -198,7 +198,7 @@ test.describe('Ask the Lead Member (side follow-up panel, background execution, 
     const input = panel.locator('.side-follow-up-composer textarea');
     await input.fill('Check background status e2e:slowask=2');
     await panel.locator('.side-follow-up-send').click();
-    await expect(panel.locator('.project-ask-typing')).toBeVisible();
+    await expect(panel.locator('.typing')).toBeVisible();
 
     await panel.locator('.side-follow-up-head .relay-dialog-close').click();
     await expect(panel).toBeHidden();
@@ -268,9 +268,9 @@ test.describe('Ask the Lead Member (side follow-up panel, background execution, 
     // Stop cancels an in-flight slow request cleanly and marks the reply stopped.
     await input.fill('Hold on e2e:slowask=10');
     await panel.locator('.side-follow-up-send').click();
-    await expect(panel.locator('.project-ask-typing')).toBeVisible();
+    await expect(panel.locator('.typing')).toBeVisible();
     await panel.locator('.side-follow-up-send.danger').click();
-    await expect(panel.locator('.project-ask-typing')).toBeHidden();
+    await expect(panel.locator('.typing')).toBeHidden();
     await expect(panel.locator('.side-follow-up-msg.agent').nth(1)).toContainText('Stopped');
 
     // Error shows inline error inside the agent message cleanly.

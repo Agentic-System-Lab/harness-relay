@@ -17337,14 +17337,6 @@ summary:focus-visible,
   translate: 0 -1px;
 }
 
-/* An underline ("Ask the whole team", "Ask @Claude instead") is ink under the words too, 3px under their
-   baseline (closer, it would touch the Chinese glyphs, which reach lower): its line is lifted 1px more.
-   Its words are then in the middle on macOS, Linux and Windows alike (Windows' Segoe UI sits 1px lower
-   in a line than the others, which an underline at the line's bottom took past 1px off). */
-.composer-context:has(.route-choice) > * {
-  translate: 0 -2px;
-}
-
 /* After 10 seconds of work (9.3): one quiet line above the message box, which stays usable. */
 .still-working {
   /* Lined up with the message box and the line above it. As tall as the decision reminder's line, which
