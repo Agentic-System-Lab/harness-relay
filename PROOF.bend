@@ -14985,3 +14985,111 @@ def Laws.relay_guide_supports_all_four_topics():
 
 def Laws.relay_guide_rejects_unknown_topic():
   {==}
+
+# --- 27. Accessible technical communication (src/shared/communication.ts) ---
+
+def Laws.tech_depth_conv_override_wins(c, p, g):
+  {==}
+
+def Laws.tech_depth_project_override_wins(p, g):
+  {==}
+
+def Laws.tech_depth_global_fallback(g):
+  {==}
+
+def Laws.delegate_ui_never_unattended(w, pm, r, c, res):
+  match w pm r c:
+    case False{} _ _ _:
+      {==}
+    case True{} True{} _ _:
+      {==}
+    case True{} False{} True{} _:
+      {==}
+    case True{} False{} False{} False{}:
+      {==}
+    case True{} False{} False{} True{}:
+      {==}
+
+def Laws.delegate_ui_never_restricted(w, pm, r, c, u):
+  match w pm r c u:
+    case False{} _ _ _ _:
+      {==}
+    case True{} True{} _ _ _:
+      {==}
+    case True{} False{} True{} _ _:
+      {==}
+    case True{} False{} False{} False{} _:
+      {==}
+    case True{} False{} False{} True{} True{}:
+      {==}
+    case True{} False{} False{} True{} False{}:
+      {==}
+
+def Laws.delegate_ui_never_in_plain_mode(w, r, c, u, res):
+  match w:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.delegate_ui_allowed_when_ready():
+  {==}
+
+def Laws.delegate_ask_never_unattended(w, r, c, res):
+  match w r c:
+    case False{} _ _:
+      {==}
+    case True{} True{} _:
+      {==}
+    case True{} False{} False{}:
+      {==}
+    case True{} False{} True{}:
+      {==}
+
+def Laws.delegate_ask_never_restricted(w, r, c, u):
+  match w r c u:
+    case False{} _ _ _:
+      {==}
+    case True{} True{} _ _:
+      {==}
+    case True{} False{} False{} _:
+      {==}
+    case True{} False{} True{} True{}:
+      {==}
+    case True{} False{} True{} False{}:
+      {==}
+
+def Laws.explain_side_never_when_deleted(re, ia, id, ip, ht, ac, mp, tb, be):
+  match re ia id ip ht ac mp tb:
+    case False{} _ _ _ _ _ _ _:
+      {==}
+    case True{} False{} _ _ _ _ _ _:
+      {==}
+    case True{} True{} False{} _ _ _ _ _:
+      {==}
+    case True{} True{} True{} True{} _ _ _ _:
+      {==}
+    case True{} True{} True{} False{} False{} _ _ _:
+      {==}
+    case True{} True{} True{} False{} True{} False{} _ _:
+      {==}
+    case True{} True{} True{} False{} True{} True{} False{} _:
+      {==}
+    case True{} True{} True{} False{} True{} True{} True{} True{}:
+      {==}
+    case True{} True{} True{} False{} True{} True{} True{} False{}:
+      {==}
+
+def Laws.explain_side_never_when_passed(re, ia, id, ht, ac, mp, tb, cd, be):
+  match re ia id:
+    case False{} _ _:
+      {==}
+    case True{} False{} _:
+      {==}
+    case True{} True{} False{}:
+      {==}
+    case True{} True{} True{}:
+      {==}
+
+def Laws.plan_tech_defaults_never_block(td, oq):
+  {==}

@@ -2,6 +2,7 @@ import { useEffect, useId, useMemo, useState } from 'react';
 import '../generativeUi.css';
 import type { UiAnswerValue, UiComponent, UiPart, UiScalar, UiSpec } from '../../shared/types';
 import { uiPlainText, walkUiComponents, walkVisibleUiComponents, type StreamingUiPreview } from '../../shared/ui';
+import { delegateUiAllowed, delegateUiValues } from '../../shared/communication';
 import { interpolateUiText, isUiVisible, resolveUiEnv, type ExprValue } from '../../shared/uiExpr';
 import { api } from '../api';
 import { useT } from '../i18n';
@@ -148,11 +149,14 @@ export function RelayUiCard({
   waiting,
   othersWaiting,
   later,
+  connected = true,
+  chatRunning = false,
   mentions,
   mediaBase,
   downloadBase,
   onPreview,
   onPrefill,
+  onExplainChoices,
 }: {
   part: UiPart;
   convId: string;
@@ -161,11 +165,14 @@ export function RelayUiCard({
   waiting: boolean;
   othersWaiting?: string;
   later?: boolean;
+  connected?: boolean;
+  chatRunning?: boolean;
   mentions: string[];
   mediaBase?: string;
   downloadBase?: string;
   onPreview?: (path: string) => void;
   onPrefill?: (text: string) => void;
+  onExplainChoices?: () => void;
 }) {
   const t = useT();
   const g = t.generativeUi;
@@ -201,18 +208,33 @@ export function RelayUiCard({
     setError('');
   };
 
-  const submitValues = async (override?: Record<string, UiAnswerValue>) => {
+  const submitValues = async (override?: Record<string, UiAnswerValue>, delegated = false) => {
     if (state !== 'waiting' || busy) return;
     setBusy(true);
     setError('');
     try {
-      await api.answerUi(convId, messageId, part.id, override ?? values);
+      await api.answerUi(convId, messageId, part.id, override ?? values, delegated);
       writeDraft(messageId, part.id);
     } catch (e) {
       setError((e as Error).message);
     } finally {
       setBusy(false);
     }
+  };
+
+  const canDelegate = delegateUiAllowed({
+    waiting: state === 'waiting',
+    plainMode,
+    running: chatRunning,
+    connected,
+    unattended: false,
+    restrictedCard: false,
+  });
+
+  const delegateToTeam = () => {
+    const recommended = delegateUiValues(part.spec, g.delegateFallback);
+    setValues(recommended);
+    void submitValues(recommended, true);
   };
 
   const hasExplicitSubmitAction = useMemo(() => {
@@ -287,10 +309,37 @@ export function RelayUiCard({
       )}
 
       {state === 'waiting' && !plainMode && !hasExplicitSubmitAction && (
-        <div className="ui-actions-row ui-submit-bar" style={{ justifyContent: 'flex-end' }}>
+        <div className="ui-actions-row ui-submit-bar">
+          <div className="ui-helper-actions">
+            {canDelegate && (
+              <button type="button" className="ghost small-button" disabled={busy} title={g.delegateTitle} onClick={delegateToTeam}>
+                {g.delegateButton}
+              </button>
+            )}
+            {onExplainChoices && (
+              <button type="button" className="ghost small-button" disabled={busy} title={g.explainTitle} onClick={onExplainChoices}>
+                {g.explainButton}
+              </button>
+            )}
+          </div>
           <button type="button" className="primary small-button" disabled={busy} onClick={() => void submitValues()}>
             {busy ? t.common.sending : (part.spec.submit ?? g.submit)}
           </button>
+        </div>
+      )}
+
+      {state === 'waiting' && !plainMode && hasExplicitSubmitAction && (canDelegate || onExplainChoices) && (
+        <div className="ui-actions-row ui-delegate-bar">
+          {canDelegate && (
+            <button type="button" className="ghost small-button" disabled={busy} title={g.delegateTitle} onClick={delegateToTeam}>
+              {g.delegateButton}
+            </button>
+          )}
+          {onExplainChoices && (
+            <button type="button" className="ghost small-button" disabled={busy} title={g.explainTitle} onClick={onExplainChoices}>
+              {g.explainButton}
+            </button>
+          )}
         </div>
       )}
 

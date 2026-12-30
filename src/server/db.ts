@@ -1480,6 +1480,10 @@ const MIGRATIONS: string[] = [
   // 110: restart auto-resume tracking on cross-project relays (`project_relays.resumes`, `lang`).
   `ALTER TABLE project_relays ADD COLUMN resumes INTEGER NOT NULL DEFAULT 0;
    ALTER TABLE project_relays ADD COLUMN lang TEXT;`,
+  // 111: technical explanation depth override on conversations (`conversations.tech_depth`) and
+  // projects (`conversation_groups.task_tech_depth`): `plain` | `balanced` | `technical`, NULL = inherit.
+  `ALTER TABLE conversations ADD COLUMN tech_depth TEXT;
+   ALTER TABLE conversation_groups ADD COLUMN task_tech_depth TEXT;`,
 ];
 
 /**

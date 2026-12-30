@@ -1,6 +1,6 @@
-import type { ConversationSchedule, ProviderModels, ProviderStatus } from '../../shared/types';
+import type { ConversationSchedule, ProviderModels, ProviderStatus, TechDepth } from '../../shared/types';
 import { useT } from '../i18n';
-import { LeadReviewOption, TeamEditor, type Team } from './TeamEditor';
+import { LeadReviewOption, TeamEditor, TechDepthOption, type Team } from './TeamEditor';
 
 /**
  * The team's options under New chat's and New automation's "More settings" (the pages' own disclosure):
@@ -81,10 +81,12 @@ export function CreationTeamOptions({
   team,
   onTeam,
   automaticLabel,
+  defaultTechDepth,
 }: {
   team: Team;
   onTeam: (team: Team) => void;
   automaticLabel: string;
+  defaultTechDepth?: TechDepth;
 }) {
   const t = useT();
   return (
@@ -106,6 +108,11 @@ export function CreationTeamOptions({
       <LeadReviewOption
         enabled={Boolean(team.settings.leadReview)}
         onChange={(on) => onTeam({ ...team, settings: { ...team.settings, leadReview: on || undefined } })}
+      />
+      <TechDepthOption
+        value={team.settings.techDepth}
+        inherited={defaultTechDepth}
+        onChange={(techDepth) => onTeam({ ...team, settings: { ...team.settings, techDepth } })}
       />
     </div>
   );

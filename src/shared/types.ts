@@ -3048,6 +3048,15 @@ export const SHARE_FILE_LINKS_MAX = 100;
  */
 export const SHARE_FILE_URL_MAX = 512;
 
+/**
+ * Technical explanation depth: how agents frame technical details, trade-offs, and requirements questions.
+ * - `plain`: Plain language & user-visible outcomes first; avoid asking pure implementation details (default).
+ * - `balanced`: Plain impact first with key trade-offs and sensible technical defaults.
+ * - `technical`: Full engineering & architectural detail.
+ */
+export const TECH_DEPTHS = ['plain', 'balanced', 'technical'] as const;
+export type TechDepth = (typeof TECH_DEPTHS)[number];
+
 export interface ConversationSettings {
   mode: Mode;
   /** Number of rounds for roundtable / parallel mode. */
@@ -3080,6 +3089,11 @@ export interface ConversationSettings {
    * and the ones after it.
    */
   leadReview?: boolean;
+  /**
+   * Technical explanation depth (`plain` = plain language & outcomes first, `balanced` = plain impact + key trade-offs,
+   * `technical` = full engineering detail). Absent: inherits from the project default, then global Settings (`SettingsView.techDepth`).
+   */
+  techDepth?: TechDepth;
   /**
    * What happens when an agent wants to do something its permission does not cover: ask the user in
    * the chat (default), have the lead agent review it and ask the user only about what it judges
@@ -6037,6 +6051,8 @@ export interface ConversationGroup {
   keptPermission?: PermissionLevel;
   /** Whether its tasks defaulted to lead review as a project, offered again when it is made one. */
   keptLeadReview?: boolean;
+  /** The default technical explanation depth it had as a project, offered again when it is made one. */
+  keptTechDepth?: TechDepth;
   /** The cumulative soft spending limit it had as a project, offered again when it is made one. */
   keptBudget?: BudgetLimit;
 }
@@ -6103,6 +6119,11 @@ export interface TaskGroupInfo {
    * Absent when off (the default).
    */
   leadReview?: boolean;
+  /**
+   * Default technical explanation depth for discovery, planning, reviews, and tasks in this project
+   * (`ConversationSettings.techDepth`). Absent: inherits the global setting (`SettingsView.techDepth`).
+   */
+  techDepth?: TechDepth;
   /** How its tasks go on once one finishes (`TaskReview`): `manual`, else absent (`auto`, as a project made before the choice). */
   review?: 'manual';
   /** How it was set to start (`ProjectStart`), as New project or Project settings last chose it; absent: not said. */
@@ -6458,6 +6479,8 @@ export interface TaskBoard {
   permission?: PermissionLevel;
   /** Whether new tasks started in this project default to lead review (`TaskGroupInfo.leadReview`). */
   leadReview?: boolean;
+  /** Default technical explanation depth for this project (`TaskGroupInfo.techDepth`). */
+  techDepth?: TechDepth;
   /** How its tasks go on once one finishes (`TaskGroupInfo.review`, `auto` when absent). */
   review?: TaskReview;
   /** How it was set to start (`TaskGroupInfo.start`), when said. */
@@ -6524,6 +6547,8 @@ export interface ProjectPlan {
   direction?: string;
   /** Key assumptions the lead member made where the goal left details unspecified. */
   assumptions?: string[];
+  /** Technical defaults chosen by the team so non-technical users can skip implementation choices. */
+  techDefaults?: string[];
   /** Important open questions that could materially change the task breakdown if answered differently. */
   openQuestions?: string[];
   threads?: PlannedThread[];
@@ -6700,6 +6725,7 @@ export const PROJECT_PLAN_LIMITS = {
   message: 4000,
   direction: 1200,
   assumptions: 5,
+  techDefaults: 5,
   questions: 5,
   noteChars: 300,
 } as const;
@@ -8310,6 +8336,11 @@ export interface SettingsView {
    * after it (on unless turned off; `src/web/focus.ts`).
    */
   focusReading: boolean;
+  /**
+   * Default technical explanation depth across chats and projects (`plain` | `balanced` | `technical`).
+   * May be overridden per project or per conversation (`src/shared/communication.ts`).
+   */
+  techDepth: TechDepth;
   /** Whether deterministic quiet-run & repeat-failure silence is enabled (`RELAY_QUIET_RUNS`, default on). */
   quietRuns: boolean;
   /**
@@ -8481,6 +8512,8 @@ export interface SettingsUpdate {
   chatTitles?: boolean;
   /** Whether chats open in focus reading (`SettingsView.focusReading`). */
   focusReading?: boolean;
+  /** Default technical explanation depth (`SettingsView.techDepth`). */
+  techDepth?: TechDepth;
   /** Whether deterministic quiet-run & repeat-failure silence is enabled (`SettingsView.quietRuns`). */
   quietRuns?: boolean;
   /** Whether member character avatars and clickable role profile modals are enabled (`SettingsView.memberAvatars`). */

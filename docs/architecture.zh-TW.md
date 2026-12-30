@@ -301,6 +301,15 @@ Harness Relay 讓執行撐過兩種中斷：成員發言時模型失敗，以及
 
 `bend/focus.bend` 為它建模（哪些回覆會收合、收合會隱藏什麼、本輪重點列出什麼、審閱摘要從哪裡來、對話何時算讀過），並在 `test/bend-verify.test.ts` 交叉檢查。
 
+## 非技術友善溝通與技術說明程度
+
+做技術性任務時，不熟該技術或領域的使用者常會卡在充滿術語的回覆或架構決策上。Harness Relay 在對話與專案中提供分層溝通深度與一鍵白話輔助（`src/shared/communication.ts`，並於 `bend/focus.bend` 形式驗證）：
+
+- **技術說明程度（`TechDepth`：`plain` 白話優先｜`balanced` 平衡｜`technical` 完整工程細節）。** 全域預設位於設定 → 成員 → 首席成員（`SettingsStore.techDepth`、`RELAY_TECH_DEPTH`，預設 `plain`），可在個別專案（`conversation_groups.task_tech_depth`，schema 111）與個別對話（`conversations.tech_depth`，schema 111）覆蓋。`resolveTechDepth()` 嚴格套用優先序：對話覆蓋 > 專案預設 > 全域預設 > `plain`。解析結果會同步注入 `buildBriefing()`、`buildSideFollowUpBriefing()`、`taskContext()` 的需求釐清模式、`buildDiscoveryOpeningMessage()`、`buildProjectPlanPrompt()`、`buildProjectBriefPrompt()`、`buildReviewPrompt()` 與 `buildProjectAskPrompt()`：在 `plain`（與 `balanced`）下，成員先講對使用者可見的結果與影響、純實作細節改由團隊採用穩妥預設而不拿來考使用者，真正影響體驗或範圍的取捨則用白話附建議選項提問。
+- **一鍵「交給團隊決定」。** 等待回答的純文字提問卡（`ask-card`）、等待選擇的互動決策卡（`relay-ui`，透過 `POST /api/conversations/:id/messages/:messageId/ui-answer` 的 `delegated: true` 與 `delegateUiValues()` 自動帶入通過驗證的建議預設），以及等待使用者回答的需求釐清對話，都提供次要的一鍵交給團隊決定按鈕。`delegateUiAllowed()` 與 `delegateAskAllowed()`（於 `bend/focus.bend` 證明）確保不會在無人值守、執行中、純文字檢視或受限卡片（核准、密鑰、寄件匣、步驟）上觸發。
+- **一鍵白話解釋。** 在成員回覆選取文字會顯示雙按鈕浮動列（**追問 @成員**｜**白話解釋**）；點**白話解釋**直接開啟私下 `SideFollowUpPanel` 並自動送出唯讀白話拆解請求，不進入主對話（由 `explainSideActionAllowed()` 把關並於 `bend/focus.bend` 證明）。空的側邊追問面板也提供快速按鈕（**白話翻譯這則回覆**，提問或決策卡回覆另附**幫我白話分析怎麼選**）。
+- **專案規劃草案分層。** `ProjectPlan` 把團隊暫定的技術實作預設（`techDefaults`，上限 `PROJECT_PLAN_LIMITS.techDefaults`，在 `PlanCard` 顯示為預設收合、不阻擋啟動的折疊區塊，`planTechDefaultsBlocking()` 於 `bend/focus.bend` 證明恆為 `false`）與需要使用者確認的 `openQuestions` 分開；每題 `openQuestions` 旁都附一鍵**白話解讀**，點了透過唯讀「問專案」請首席成員白話拆解並給建議，不喚醒任何任務。
+
 ## 成員卡通角色與動態著裝
 
 每個內建 CLI 成員都有專屬的原創日系賽璐珞原畫風卡通角色，主色完全延用原本的品牌色（`src/web/public/avatars/<species>/<outfit>.webp`），自訂 ACP 成員共用 `'acp'` 角色（`src/shared/avatar.ts`）。每種角色內建基礎立繪（`default`）與 8 套合身職業造型（含頭飾、服裝、道具與專屬姿勢：`architect`、`builder`、`reviewer`、`security`、`designer`、`researcher`、`writer`、`lead`），以靜態 WebP 按需載入，執行期零 token 消耗。

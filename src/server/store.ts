@@ -182,7 +182,9 @@ import {
   PROJECT_BRIEF_FILENAME,
   PROJECT_BRIEF_LIMITS,
   PROJECT_STARTS,
+  TECH_DEPTHS,
   type ProjectStart,
+  type TechDepth,
   type TaskReview,
   SUGGESTION_LIMITS,
   PROGRESS_STATUSES,
@@ -320,6 +322,7 @@ interface ConversationRow {
   auto_team: number;
   auto_confirm: number;
   lead_review: number;
+  tech_depth: string | null;
   approvals: string | null;
   steer: number;
   checks: string | null;
@@ -484,13 +487,14 @@ interface GroupRow {
   task_extra_roots: string | null;
   task_permission: string | null;
   task_lead_review: number | null;
+  task_tech_depth: string | null;
   task_review: string | null;
   task_start: string | null;
   task_budget: string | null;
 }
 
 /** The columns a group is read with (`Orchestrator.listGroups()` adds live execution-task progress for projects). */
-const GROUP_COLUMNS = `g.id, g.name, g.pinned_at, g.pin_position, g.task_position, g.task_since, g.task_updated_at, g.task_goal, g.task_root, g.task_extra_roots, g.task_permission, g.task_lead_review, g.task_review, g.task_start, g.task_budget`;
+const GROUP_COLUMNS = `g.id, g.name, g.pinned_at, g.pin_position, g.task_position, g.task_since, g.task_updated_at, g.task_goal, g.task_root, g.task_extra_roots, g.task_permission, g.task_lead_review, g.task_tech_depth, g.task_review, g.task_start, g.task_budget`;
 
 function parseExtraRoots(value: string | null | undefined): string[] | undefined {
   if (!value) return undefined;
@@ -513,6 +517,10 @@ function parseProjectStart(value: string | null): ProjectStart | undefined {
   return PROJECT_STARTS.find((s) => s === value);
 }
 
+function parseTechDepth(value: string | null | undefined): TechDepth | undefined {
+  return TECH_DEPTHS.find((d) => d === value);
+}
+
 function parseTaskRole(value: string | null | undefined): TaskThreadRole | undefined {
   return value === 'discovery' ? 'discovery' : undefined;
 }
@@ -525,6 +533,7 @@ function parseBudget(value: string | null | undefined): BudgetLimit | undefined 
 function groupOfRow(r: GroupRow): ConversationGroup {
   const permission = parsePermissionLevel(r.task_permission);
   const leadReview = Boolean(r.task_lead_review);
+  const techDepth = parseTechDepth(r.task_tech_depth);
   const budget = parseBudget(r.task_budget);
   const extraRoots = r.task_root ? parseExtraRoots(r.task_extra_roots) : undefined;
   const pin = {
@@ -544,6 +553,7 @@ function groupOfRow(r: GroupRow): ConversationGroup {
         ...root,
         ...(permission ? { permission } : {}),
         ...(leadReview ? { leadReview: true } : {}),
+        ...(techDepth ? { techDepth } : {}),
         ...(parseTaskReview(r.task_review) === 'manual' ? { review: 'manual' as const } : {}),
         ...(start ? { start } : {}),
         ...(budget ? { budget } : {}),
@@ -559,6 +569,7 @@ function groupOfRow(r: GroupRow): ConversationGroup {
     ...(extraRoots ? { keptExtraRoots: extraRoots } : {}),
     ...(permission ? { keptPermission: permission } : {}),
     ...(leadReview ? { keptLeadReview: true } : {}),
+    ...(techDepth ? { keptTechDepth: techDepth } : {}),
     ...(budget ? { keptBudget: budget } : {}),
   };
 }
@@ -2553,6 +2564,7 @@ export class Store {
         ...(c.auto_team ? { autoTeam: true } : {}),
         ...(c.auto_confirm ? { autoConfirm: true } : {}),
         ...(c.lead_review ? { leadReview: true } : {}),
+        ...(parseTechDepth(c.tech_depth) ? { techDepth: parseTechDepth(c.tech_depth) } : {}),
         ...approvalsOf(c.approvals, c.permission),
         ...(c.steer ? { steer: true } : {}),
         ...checkListOf(c.checks),
@@ -2960,8 +2972,8 @@ export class Store {
     this.db
       .prepare(
         `INSERT INTO conversations (id, title, created_at, updated_at, mode, rounds, max_hops, permission, cwd, extra_cwds,
-                                   auto_team, auto_confirm, lead_review, approvals, allow_rules, pause, branch, checks, steer, budget, task_role)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+                                   auto_team, auto_confirm, lead_review, tech_depth, approvals, allow_rules, pause, branch, checks, steer, budget, task_role)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         conv.id,
@@ -2977,6 +2989,7 @@ export class Store {
         s.autoTeam ? 1 : 0,
         s.autoConfirm ? 1 : 0,
         s.leadReview ? 1 : 0,
+        nul(s.techDepth),
         nul(s.approvals),
         conv.allowRules?.length ? JSON.stringify(conv.allowRules) : null,
         conv.pause ? JSON.stringify(conv.pause) : null,
@@ -2999,7 +3012,7 @@ export class Store {
       this.db
         .prepare(
           `UPDATE conversations SET title = ?, updated_at = ?, mode = ?, rounds = ?, max_hops = ?, permission = ?, cwd = ?,
-             extra_cwds = ?, auto_team = ?, auto_confirm = ?, lead_review = ?, approvals = ?, allow_rules = ?, pause = ?, branch = ?,
+             extra_cwds = ?, auto_team = ?, auto_confirm = ?, lead_review = ?, tech_depth = ?, approvals = ?, allow_rules = ?, pause = ?, branch = ?,
              checks = ?, steer = ?, budget = ?
            WHERE id = ?`,
         )
@@ -3015,6 +3028,7 @@ export class Store {
           s.autoTeam ? 1 : 0,
           s.autoConfirm ? 1 : 0,
           s.leadReview ? 1 : 0,
+          nul(s.techDepth),
           nul(s.approvals),
           conv.allowRules?.length ? JSON.stringify(conv.allowRules) : null,
           conv.pause ? JSON.stringify(conv.pause) : null,
@@ -4347,6 +4361,7 @@ export class Store {
       extraRoots?: readonly string[];
       permission?: PermissionLevel;
       leadReview?: boolean;
+      techDepth?: TechDepth | null;
       review?: TaskReview;
       start?: ProjectStart;
       budget?: BudgetLimit | null;
@@ -4433,6 +4448,9 @@ export class Store {
       }
       if (options.leadReview !== undefined) {
         this.db.prepare('UPDATE conversation_groups SET task_lead_review = ? WHERE id = ?').run(options.leadReview ? 1 : 0, id);
+      }
+      if (options.techDepth !== undefined) {
+        this.db.prepare('UPDATE conversation_groups SET task_tech_depth = ? WHERE id = ?').run(options.techDepth, id);
       }
       if (options.review !== undefined) {
         this.db.prepare('UPDATE conversation_groups SET task_review = ? WHERE id = ?').run(options.review, id);
@@ -7959,6 +7977,7 @@ export class Store {
       ...(group.task_root && parseExtraRoots(group.task_extra_roots) ? { extraRoots: parseExtraRoots(group.task_extra_roots) } : {}),
       ...(parsePermissionLevel(group.task_permission) ? { permission: parsePermissionLevel(group.task_permission) } : {}),
       ...(group.task_lead_review ? { leadReview: true } : {}),
+      ...(parseTechDepth(group.task_tech_depth) ? { techDepth: parseTechDepth(group.task_tech_depth) } : {}),
       ...(parseTaskReview(group.task_review) === 'manual' ? { review: 'manual' as const } : {}),
       ...(parseProjectStart(group.task_start) ? { start: parseProjectStart(group.task_start) } : {}),
       ...(parseBudget(group.task_budget) ? { budget: parseBudget(group.task_budget) } : {}),

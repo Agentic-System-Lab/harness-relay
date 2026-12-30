@@ -10372,6 +10372,65 @@ mark.side-follow-up-mark.flash {
   flex: 1 1 240px;
 }
 
+.ask-card-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+@media (pointer: coarse) {
+  .ask-card-actions .small-button {
+    min-height: 44px;
+  }
+}
+
+/* Technical explanation depth radio group in Settings → Members → Lead member */
+.tech-depth-radios {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 6px;
+}
+
+.tech-depth-radio {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  cursor: pointer;
+}
+
+.tech-depth-radio:has(input:checked) {
+  border-color: var(--text);
+  background: var(--surface);
+}
+
+.tech-depth-radio input {
+  margin-top: 3px;
+  flex: none;
+}
+
+.tech-depth-radio-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.tech-depth-radio-label {
+  font-size: 14px;
+  font-weight: 500;
+}
+
+@media (pointer: coarse) {
+  .tech-depth-radio {
+    min-height: 44px;
+  }
+}
+
 /* A reply that failed on its plan's usage limit: when its member answers again by itself, and Cancel (like the
    question card's Skip), under its error. */
 .limit-retry {
@@ -17359,42 +17418,95 @@ mark.side-follow-up-mark:focus-visible {
   }
 }
 
-/* Floating trigger pill shown above/below selected text inside an agent reply. */
-.selection-follow-up-trigger {
+/* Floating 2-action pill bar shown above/below selected text inside an agent reply. */
+.selection-follow-up-bar {
   position: fixed;
   z-index: 60;
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  height: 36px;
   max-width: calc(100vw - 16px);
-  padding: 0 12px;
   border-radius: 999px;
   border: 1px solid color-mix(in srgb, var(--info) 45%, var(--border));
   background: var(--bg);
+  box-shadow: var(--shadow);
+  overflow: hidden;
+}
+
+.selection-follow-up-sep {
+  width: 1px;
+  height: 18px;
+  background: var(--border);
+  flex: none;
+}
+
+.selection-follow-up-trigger,
+.selection-explain-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 36px;
+  padding: 0 12px;
+  border: 0;
+  background: transparent;
   color: var(--text);
   font-size: 13px;
   font-weight: 600;
-  box-shadow: var(--shadow);
   cursor: pointer;
   white-space: nowrap;
 }
 
-.selection-follow-up-trigger svg {
+.selection-follow-up-trigger {
+  min-width: 0;
+  overflow: hidden;
+}
+
+.selection-follow-up-trigger span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.selection-explain-trigger {
+  flex: none;
+}
+
+.selection-follow-up-trigger svg,
+.selection-explain-trigger svg {
   color: var(--info);
   flex: none;
 }
 
-.selection-follow-up-trigger:hover {
+.selection-follow-up-trigger:hover,
+.selection-explain-trigger:hover {
   background: var(--surface);
-  border-color: var(--info);
+}
+
+.selection-follow-up-trigger:focus-visible,
+.selection-explain-trigger:focus-visible {
+  outline: 2px solid var(--info);
+  outline-offset: -2px;
 }
 
 @media (pointer: coarse) {
-  .selection-follow-up-trigger {
+  .selection-follow-up-trigger,
+  .selection-explain-trigger {
     min-height: 44px;
     padding: 0 14px;
     font-size: 14px;
+  }
+}
+
+/* Quick one-click plain-language starter buttons inside an empty side follow-up panel. */
+.side-follow-up-starters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 8px;
+}
+
+@media (pointer: coarse) {
+  .side-follow-up-starters .small-button {
+    min-height: 44px;
   }
 }
 

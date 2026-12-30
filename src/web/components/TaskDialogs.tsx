@@ -14,6 +14,7 @@ import {
   type ProjectStart,
   type TaskBoard,
   type TaskReview,
+  type TechDepth,
 } from '../../shared/types';
 import type { DraftApp } from '../../shared/apps';
 import { ApiError, api, orCreateCwd } from '../api';
@@ -29,7 +30,7 @@ import { siteDocUrl } from '../siteDocs';
 import { normalizeProjectStart, projectStartOptions, type TaskMove } from '../taskGroups';
 import { ExternalIcon } from './icons';
 import { DialogClose, DialogShell } from './DialogShell';
-import { LeadReviewOption } from './TeamEditor';
+import { LeadReviewOption, TechDepthOption } from './TeamEditor';
 import { BudgetFields } from './BudgetFields';
 import { budgetToDraft, parseBudgetDraft, sameBudget } from '../budget';
 import { useDiscardGuard } from './DiscardConfirm';
@@ -60,9 +61,24 @@ export function TaskGroupDialog({
   const initial = group.task?.goal ?? group.keptGoal ?? '';
   const initialPermission: PermissionLevel = group.task?.permission ?? group.keptPermission ?? 'auto';
   const initialLeadReview = Boolean(group.task?.leadReview ?? group.keptLeadReview);
+  const initialTechDepth: TechDepth | undefined = group.task?.techDepth ?? group.keptTechDepth;
   const [goal, setGoal] = useState(initial);
   const [permission, setPermission] = useState<PermissionLevel>(initialPermission);
   const [leadReview, setLeadReview] = useState(initialLeadReview);
+  const [techDepth, setTechDepth] = useState<TechDepth | undefined>(initialTechDepth);
+  const [globalTechDepth, setGlobalTechDepth] = useState<TechDepth>('plain');
+  useEffect(() => {
+    let live = true;
+    api.getSettings().then(
+      (s) => {
+        if (live && s.techDepth) setGlobalTechDepth(s.techDepth);
+      },
+      () => undefined,
+    );
+    return () => {
+      live = false;
+    };
+  }, []);
   const goalId = useId();
   const effectivePermission = levelSettings(permission, {}).permission;
   const [files, setFiles] = useState<PendingFile[]>([]);
@@ -136,6 +152,7 @@ export function TaskGroupDialog({
           return api.setTaskGroup(id, true, fullGoal, folder, create || !chosen, attachments, permission, {
             ...(extraFolders.length || keptExtra.length ? { extraRoots: extraFolders } : {}),
             leadReview,
+            techDepth: techDepth ?? null,
             review,
             start: normalizeProjectStart(effectiveStart, hasExistingChats),
           });
@@ -184,6 +201,7 @@ export function TaskGroupDialog({
         folders.some((d, i) => d !== initialFolders[i]) ||
         permission !== initialPermission ||
         leadReview !== initialLeadReview ||
+        techDepth !== initialTechDepth ||
         effectiveStart !== initialStart ||
         review !== 'auto'
       }
@@ -281,6 +299,16 @@ export function TaskGroupDialog({
         disabled={busy}
         onChange={(on) => {
           setLeadReview(on);
+          setError('');
+        }}
+      />
+      <TechDepthOption
+        value={techDepth}
+        inherited={globalTechDepth}
+        disabled={busy}
+        help={t.techDepth.projectHelp}
+        onChange={(d) => {
+          setTechDepth(d);
           setError('');
         }}
       />
@@ -422,8 +450,35 @@ export function ReviewField({
  * what changing it does to the tasks that follow. Saved together; a changed way to start then asks the lead member to
  * plan (or, with tasks, to suggest changes).
  */
-export function ProjectSettingsDrawer({ board, onClose, onDone }: { board: TaskBoard; onClose: () => void; onDone: () => void }) {
+export function ProjectSettingsDrawer({
+  board,
+  globalTechDepth,
+  onClose,
+  onDone,
+}: {
+  board: TaskBoard;
+  globalTechDepth?: TechDepth;
+  onClose: () => void;
+  onDone: () => void;
+}) {
   const { t, lang } = useI18n();
+  const [fetchedGlobalTechDepth, setFetchedGlobalTechDepth] = useState<TechDepth>(globalTechDepth ?? 'plain');
+  useEffect(() => {
+    if (globalTechDepth) {
+      setFetchedGlobalTechDepth(globalTechDepth);
+      return;
+    }
+    let live = true;
+    api.getSettings().then(
+      (s) => {
+        if (live && s.techDepth) setFetchedGlobalTechDepth(s.techDepth);
+      },
+      () => undefined,
+    );
+    return () => {
+      live = false;
+    };
+  }, [globalTechDepth]);
   const k = t.taskGroup;
   const s = k.settings;
   const nameId = useId();
@@ -438,6 +493,7 @@ export function ProjectSettingsDrawer({ board, onClose, onDone }: { board: TaskB
   const initialStart = normalizeProjectStart(board.start ?? 'manual', hasTasks);
   const initialPermission: PermissionLevel = board.permission ?? 'auto';
   const initialLeadReview = Boolean(board.leadReview);
+  const initialTechDepth: TechDepth | undefined = board.techDepth;
   const initialReview: TaskReview = board.review ?? 'auto';
   const initialFolders = projectRootsOf(board);
   const [name, setName] = useState(board.name);
@@ -445,6 +501,7 @@ export function ProjectSettingsDrawer({ board, onClose, onDone }: { board: TaskB
   const [folders, setFolders] = useState<string[]>(initialFolders);
   const [permission, setPermission] = useState<PermissionLevel>(initialPermission);
   const [leadReview, setLeadReview] = useState(initialLeadReview);
+  const [techDepth, setTechDepth] = useState<TechDepth | undefined>(initialTechDepth);
   const [start, setStart] = useState<ProjectStart>(initialStart);
   const [review, setReview] = useState<TaskReview>(initialReview);
   const [budgetDraft, setBudgetDraft] = useState(() => budgetToDraft(board.budget));
@@ -462,6 +519,7 @@ export function ProjectSettingsDrawer({ board, onClose, onDone }: { board: TaskB
       Boolean(board.root) && (nextExtraRoots.length !== prevExtraRoots.length || nextExtraRoots.some((d, i) => d !== prevExtraRoots[i])),
     permission: permission !== initialPermission,
     leadReview: leadReview !== initialLeadReview,
+    techDepth: techDepth !== initialTechDepth,
     start: start !== initialStart,
     review: review !== initialReview,
     budget: !parsedBudget.error && !sameBudget(parsedBudget.value, board.budget),
@@ -481,6 +539,7 @@ export function ProjectSettingsDrawer({ board, onClose, onDone }: { board: TaskB
         changed.folders ||
         changed.permission ||
         changed.leadReview ||
+        changed.techDepth ||
         changed.start ||
         changed.review ||
         changed.budget
@@ -498,6 +557,7 @@ export function ProjectSettingsDrawer({ board, onClose, onDone }: { board: TaskB
               ...(changed.folders ? { extraRoots: nextExtraRoots } : {}),
               ...(confirmRemoveExtraRoots ? { confirmRemoveExtraRoots: true } : {}),
               ...(changed.leadReview ? { leadReview } : {}),
+              ...(changed.techDepth ? { techDepth: techDepth ?? null } : {}),
               ...(changed.review ? { review } : {}),
               ...(changed.start ? { start } : {}),
               ...(changed.budget ? { budget: parsedBudget.value ?? null } : {}),
@@ -646,6 +706,16 @@ export function ProjectSettingsDrawer({ board, onClose, onDone }: { board: TaskB
             help={s.leadReviewHelp}
             onChange={(on) => {
               setLeadReview(on);
+              setError('');
+            }}
+          />
+          <TechDepthOption
+            value={techDepth}
+            inherited={fetchedGlobalTechDepth}
+            disabled={busy}
+            help={t.techDepth.projectHelp}
+            onChange={(d) => {
+              setTechDepth(d);
               setError('');
             }}
           />

@@ -1033,7 +1033,10 @@ export const en: Messages = {
       adjust: 'What should change? (optional)',
       dismiss: 'Not now',
       assumptions: 'Key assumptions',
-      openQuestions: 'Worth clarifying first',
+      techDefaults: (n: number) => `Technical defaults chosen by the team (${n}, skippable)`,
+      openQuestions: 'Questions for you',
+      explainQuestion: 'Explain plainly',
+      explainQuestionTitle: 'Ask the lead member to explain this question, trade-offs, and recommendation in plain language',
       clarify: 'Clarify with the lead member',
       clarifyHint: 'Open a read-only chat seeded with the goal and open questions, then re-plan once requirements are settled.',
       keep: (title) => `Start “${title}”`,
@@ -1063,6 +1066,8 @@ export const en: Messages = {
         'Waiting for the lead member’s clarifying questions; answer them before updating the goal and reviewing tasks.',
       barNeedAnswerHint: 'Answer the lead member’s questions below first before finalizing the goal and planning tasks.',
       barNeedAnswerHintWithTasks: 'Answer the lead member’s questions below first before updating the goal and reviewing tasks.',
+      delegateTech: 'Leave technical details to the team',
+      delegateTechTitle: 'Ask the lead member to pick sensible technical defaults and focus only on user experience and scope',
       dialogNeedAnswer:
         'Return to the clarification chat and answer the lead member’s questions first before finalizing the goal and planning tasks.',
       boardPendingTitle: 'Waiting for your answers to clarify requirements',
@@ -2252,6 +2257,10 @@ export const en: Messages = {
     askedTag: 'Asked you',
     askWaiting: 'Waiting for your answer',
     askNote: (name) => `Reply below: @${name} gives its full answer with yours in hand, then the team goes on.`,
+    askDelegate: 'Let the team decide',
+    askDelegateTitle: 'Let the team pick the simplest safe defaults and explain the impact plainly',
+    askExplain: 'Explain plainly',
+    askExplainTitle: 'Privately ask the member to explain the questions and trade-offs in plain language',
     askNoteDesign: (name) => `Reply below so ${name} can design the right team for your requirements and get started.`,
     askSkip: 'Skip, let the team go on',
     askSkipDesign: 'Skip & design team',
@@ -6075,6 +6084,11 @@ export const en: Messages = {
     closed: 'Answered by message',
     later: 'Available once this turn ends',
     submit: 'Submit choice',
+    delegateButton: 'Let the team decide (use recommended)',
+    delegateTitle: 'Use the team’s recommended defaults for these technical choices',
+    delegateFallback: 'Use the team’s recommended default',
+    explainButton: 'Explain choices plainly',
+    explainTitle: 'Privately ask the member to break down these options and recommend one in plain language',
     plainView: 'Plain text',
     interactiveView: 'Interactive view',
     viewCode: 'View code',
@@ -6983,6 +6997,7 @@ export const en: Messages = {
         longTerm: 'memory, remember, forget, notes',
         suggestions: 'suggest, explore, ideas, topics, inbox, auto explore',
         focus: 'key points, conclusion, summary, digest, fold, collapse, full reply, reading, TL;DR',
+        techDepth: 'plain language, technical, depth, beginner, non-technical, jargon, communication, explain',
         config:
           'lead config, agent config, mcp, mcp server, skill, skills, hook, hooks, tool, tools, memory, instructions, plugins, subagents, override, custom',
         member:
@@ -7993,7 +8008,7 @@ export const en: Messages = {
       },
       {
         title: 'After a reply',
-        body: 'Listen to any reply or round briefing, inspect recalled memories, follow up privately in a side panel, or switch members when a model policy blocks a reply. / picks skills.',
+        body: 'Listen to replies, inspect memories, follow up privately, click Explain plainly or Let the team decide, set explanation depth, switch on model policy blocks, or pick / skills.',
         action: 'Open Voice output',
       },
       {
@@ -8007,7 +8022,7 @@ export const en: Messages = {
       },
       {
         title: 'Projects',
-        body: 'Share primary & extra folders; clarify scope, track verified cards & ledger, link related projects for semi-auto lead relays, ask the lead, or share; tasks auto-advance.',
+        body: 'Share primary & extra folders; clarify scope plainly, skim tech defaults, track verified cards & ledger, link projects for lead relays, ask the lead, or share; tasks auto-advance.',
       },
       {
         title: 'Connect other devices',
@@ -8202,6 +8217,11 @@ export const en: Messages = {
     wholeReplyTab: 'Whole reply',
     showInReply: 'Show in reply',
     askSelection: (name: string, lead = false) => `Ask ${lead ? name : `@${name}`}`,
+    explainSelection: 'Explain plainly',
+    explainSelectionTitle: 'Explain this highlighted excerpt privately in plain language without entering the main chat',
+    explainReply: 'Explain this reply plainly',
+    explainDecision: 'Help me decide in plain words',
+    quickStartersLabel: 'Quick questions',
     openSelectionHistory: (name: string, count: number, lead = false) =>
       `View follow-up history on this passage with ${lead ? name : `@${name}`} (${count})`,
     emptyMessage: (name: string, lead = false) =>
@@ -8225,6 +8245,28 @@ export const en: Messages = {
         actions > 0 ? `${actions} ${actions === 1 ? 'step' : 'steps'}` : '',
       ].filter(Boolean);
       return `Includes this reply’s thinking process (${parts.join(' · ')})`;
+    },
+  },
+
+  techDepth: {
+    title: 'Technical explanation depth',
+    summary: 'Control whether members lead with plain language or full engineering detail',
+    hint: 'Sets how members explain technical work, clarify requirements, and frame choices. Individual chats or projects can override this.',
+    projectHelp: 'Sets how plainly clarification, draft plans, and project tasks explain technical details.',
+    inherit: (resolvedLabel: string) => `Use default (${resolvedLabel})`,
+    options: {
+      plain: {
+        label: 'Plain language first',
+        hint: 'Lead with outcomes and practical impact; skip implementation quizzes and pick safe defaults.',
+      },
+      balanced: {
+        label: 'Balanced',
+        hint: 'Lead with plain-language impact, followed by key trade-offs and recommended defaults.',
+      },
+      technical: {
+        label: 'Full technical details',
+        hint: 'Discuss architecture, files, and implementation trade-offs directly.',
+      },
     },
   },
 };
