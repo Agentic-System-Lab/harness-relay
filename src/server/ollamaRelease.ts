@@ -21,42 +21,42 @@ export interface OllamaReleaseAsset {
 }
 
 // Verified official checksums from:
-// https://github.com/ollama/ollama/releases/download/v0.40.25/sha256sum.txt
+// https://github.com/ollama/ollama/releases/download/v0.40.26/sha256sum.txt
 export const OLLAMA_ASSETS: Record<OllamaAssetTarget, Omit<OllamaReleaseAsset, 'url'>> = {
   darwin: {
     filename: 'ollama-darwin.tgz',
     archive: 'tgz',
-    sha256: '156f23311c9c6fe4c103f9f8dcbb9333856993d670991ab77205cfe23eadd988',
-    size: 195_338_844,
+    sha256: '9398294c675959cbe0e01aa87682dc01efd36a38d307eaa7ce1ba4bae040ab3c',
+    size: 199_141_603,
   },
   'linux-x64': {
     filename: 'ollama-linux-amd64.tar.zst',
     archive: 'tar.zst',
-    sha256: '48dae470e2cf4a5d42d36dcf8a9364facef4bd277bf2a7a5e7518a9991d4ef99',
-    size: 1_756_992_961,
+    sha256: 'af4d3fd9162092b20626fcf1c28903d45fffe4b32a58a10343121467122a802d',
+    size: 1_757_318_934,
   },
   'linux-x64-rocm': {
     filename: 'ollama-linux-amd64-rocm.tar.zst',
     archive: 'tar.zst',
-    sha256: '7f2078a8515bfb6f01a272469e012e602ac6957e05c4b136e44c755f5ad5b265',
-    size: 1_088_215_264,
+    sha256: '989e254f25f70c16662db7b0119b919900c4b1a693c8bc83de38e0fcf935ea30',
+    size: 1_089_350_042,
   },
   'linux-arm64': {
     filename: 'ollama-linux-arm64.tar.zst',
     archive: 'tar.zst',
-    sha256: 'cdc2e8b70f6550fc42979eafc2dc1b8d1d2ed9343f430660696bb0a81027c373',
-    size: 1_822_796_688,
+    sha256: '9be76f2e6c315b9d60b4a4bdcf6620e91bb742ab238f0daffb71a4c8e110aaaa',
+    size: 1_822_722_683,
   },
   'win32-x64': {
     filename: 'ollama-windows-amd64.zip',
     archive: 'zip',
-    sha256: '200af8fb0c11526e1f35fff6302edd18908e571da77d30a228eeed49a73b0ec1',
-    size: 1_808_745_969,
+    sha256: '29af00634c3e9122d0c48bc4973b96b5a1fd62ce359b0a25043c36c522bfc891',
+    size: 1_812_044_673,
   },
   'win32-arm64': {
     filename: 'ollama-windows-arm64.zip',
     archive: 'zip',
-    sha256: '52b7b14809a96b14f982600a73dac4d23b9d53bdda49ead6018ea0fdb8570d3a',
-    size: 466_513_638,
+    sha256: 'fe1fd4d173883f2f4cc2dee2b33df05412afdc7ca4635690a3048aaa67687984',
+    size: 467_698_014,
   },
 };
