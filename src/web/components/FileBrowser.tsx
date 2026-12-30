@@ -866,12 +866,6 @@ function Preview({
           )}
         </div>
         <div className={copyable === undefined ? 'preview-actions' : `preview-actions copy-${copyAt}`} ref={actions}>
-          {editable && !inEditor && (
-            <button className="ghost small-button file-edit-button" onClick={() => setEditing(true)} title={t.filesEdit.editHint(name)}>
-              <PencilIcon size={14} />
-              <span className="action-label">{t.filesEdit.edit}</span>
-            </button>
-          )}
           {app && preview && onPreview && (
             <button className="ghost small-button" onClick={() => onPreview(app)} title={t.appPreview.open}>
               <PreviewIcon size={14} />
@@ -887,6 +881,12 @@ function Preview({
                 {t.files.source}
               </button>
             </div>
+          )}
+          {editable && !inEditor && (
+            <button className="ghost small-button file-edit-button" onClick={() => setEditing(true)} title={t.filesEdit.editHint(name)}>
+              <PencilIcon size={14} />
+              <span className="action-label">{t.filesEdit.edit}</span>
+            </button>
           )}
           {(preview?.kind === 'image' || preview?.kind === 'video' || preview?.kind === 'audio') && (
             <a className="ghost small-button button-link" href={raw} target="_blank" rel="noreferrer" title={t.files.openRaw}>

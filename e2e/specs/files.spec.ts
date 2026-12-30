@@ -572,6 +572,10 @@ test.describe('files and changes', () => {
     await expect(browser.locator('.code-text')).toHaveText(notebook);
     await browser.getByRole('radio', { name: 'Preview' }).click();
     await expect(browser.getByRole('heading', { name: 'Baseline' })).toBeVisible();
+    // Preview / Source toggle sits to the left of the Edit button.
+    const segBox = (await browser.locator('.preview-actions .segmented').boundingBox())!;
+    const editBox = (await browser.locator('.preview-actions .file-edit-button').boundingBox())!;
+    expect(segBox.x + segBox.width).toBeLessThanOrEqual(editBox.x + 1);
     await browser.getByRole('button', { name: 'Edit', exact: true }).click();
     await expect(browser.getByRole('textbox', { name: 'Contents of baseline.ipynb' })).toHaveValue(notebook);
     // While it is edited, its text box is there to select: no Copy contents.
