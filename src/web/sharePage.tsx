@@ -303,13 +303,12 @@ function measureFocusLeads(
       detached.querySelectorAll('video, audio, iframe, script, object, embed').forEach((m) => m.remove());
       const origImgs = Array.from(el.querySelectorAll('img'));
       Array.from(detached.querySelectorAll('img')).forEach((img, j) => {
-        if (img.getAttribute('src')?.startsWith('data:')) return;
         const d = imageDims.get(origImgs[j]!);
         if (d && d.width > 0 && d.height > 0) {
           const box = document.createElement('span');
           box.style.cssText = `display:inline-block;max-width:100%;width:${d.width}px;height:${d.height}px;`;
           img.replaceWith(box);
-        } else {
+        } else if (!img.getAttribute('src')?.startsWith('data:')) {
           img.remove();
         }
       });
@@ -386,7 +385,9 @@ function applyShareFocusFolds(
     const answer = body.querySelector<HTMLElement>(`:scope > .${SHARE_FOCUS_FOLD.answer}`) ?? undefined;
     const actions = body.querySelector<HTMLElement>(':scope > .msg-actions') ?? undefined;
     const msg = msgByDomId.get(reply.id);
-    const hasVisibleDetail = body.querySelector(`.${SHARE_FOCUS_FOLD.detail}`) !== null;
+    const hasVisibleDetail = Array.from(body.querySelectorAll(`.${SHARE_FOCUS_FOLD.detail}`)).some((el) =>
+      Boolean(el.textContent?.trim() || el.querySelector('img, svg, math, table, hr, pre')),
+    );
     const facts: SharedReplyFoldEntry['facts'] = msg
       ? {
           isAgent: msg.author.kind === 'agent',

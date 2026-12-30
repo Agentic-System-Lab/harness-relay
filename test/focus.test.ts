@@ -40,6 +40,9 @@ import {
   type SharedFoldFacts,
 } from '../src/web/focus';
 import { waitingDecisions } from '../src/web/chat';
+import { askingReplies } from '../src/shared/ask';
+import { highlightsByReply } from '../src/shared/review';
+import { messagesUpTo } from '../src/web/share';
 
 let n = 0;
 const text = (t: string): MessagePart => ({ type: 'text', text: t });
@@ -262,6 +265,60 @@ describe('sharedReplyFolds & shared-page zero-JS clipping', () => {
     expect(sharedSegmentHidden({ ...closed, kind: 'html-widget', answer: false })).toBe(false);
     expect(sharedSegmentHidden({ ...closed, detailsOpen: true, kind: 'text', answer: false })).toBe(false);
     expect(sharedSegmentHidden({ ...closed, quoteTargeted: true, kind: 'text', answer: false })).toBe(false);
+  });
+
+  it('respects upTo slicing for lead review flags while still recognizing answered vs waiting questions from full conversation history', () => {
+    const r1 = reply('r1', 'a1', 'Which database? [ASK_USER]', { asked: true });
+    const u2 = user('u2', 'Use Postgres.');
+    const r2 = reply('r2', 'a1', [text('Investigating schema.'), tool(), text('Postgres fits.')]);
+    const rev2 = review('v2', { highlights: [{ kind: 'risk', messageId: 'r2', agentName: 'a1', note: 'Missing migration' }] });
+    const all = [user('u1'), r1, u2, r2, rev2];
+
+    // Slicing upTo r1: r1 was already answered in the full conversation (u2 followed it), so askingReplies(all) is empty and r1 can fold.
+    const upToR1 = messagesUpTo(all, 'r1')!;
+    const waitingAll = new Set(askingReplies(all, undefined).map((m) => m.id));
+    expect(waitingAll.has('r1')).toBe(false);
+    expect(
+      sharedReplyFolds({
+        isAgent: true,
+        passed: false,
+        live: false,
+        waiting: waitingAll.has('r1'),
+        flagged: flagged(highlightsByReply(upToR1).get('r1')?.highlights),
+        failed: false,
+        hasVisibleDetail: false,
+        hasLeadCut: true,
+      }),
+    ).toBe(true);
+
+    // Slicing upTo r2 excludes rev2, so r2's pre-answer detail folds on that slice; including rev2 flags r2 so it stays whole.
+    const upToR2 = messagesUpTo(all, 'r2')!;
+    expect(flagged(highlightsByReply(upToR2).get('r2')?.highlights)).toBe(false);
+    expect(flagged(highlightsByReply(all).get('r2')?.highlights)).toBe(true);
+    expect(
+      sharedReplyFolds({
+        isAgent: true,
+        passed: false,
+        live: false,
+        waiting: false,
+        flagged: flagged(highlightsByReply(upToR2).get('r2')?.highlights),
+        failed: false,
+        hasVisibleDetail: true,
+        hasLeadCut: false,
+      }),
+    ).toBe(true);
+    expect(
+      sharedReplyFolds({
+        isAgent: true,
+        passed: false,
+        live: false,
+        waiting: false,
+        flagged: flagged(highlightsByReply(all).get('r2')?.highlights),
+        failed: false,
+        hasVisibleDetail: true,
+        hasLeadCut: false,
+      }),
+    ).toBe(false);
   });
 });
 

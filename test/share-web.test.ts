@@ -1384,6 +1384,7 @@ describe("a member reply's default key-points fold on a shared page", () => {
       overflow: 'hidden',
       'mask-image': 'var(--share-focus-mask)',
     });
+    expect(ruleFor(`.msg-agent:has(:target) > .msg-body > .${SHARE_FOCUS_FOLD.details}`).map((r) => r.decls.display)).toEqual(['none']);
 
     // Narrow viewports fall back to 196px with fade mask so wrapped text never hard-clips mid-line.
     const narrowCut = rules.find(

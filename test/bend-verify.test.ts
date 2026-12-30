@@ -15914,6 +15914,6 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
     expect(SHARE_CSS).toContain(
       `.msg-agent:has(> .msg-body > .${SHARE_FOCUS_FOLD.details}:not([open])):not(:has(:target)) .${SHARE_FOCUS_FOLD.answer}.${SHARE_FOCUS_FOLD.cut}`,
     );
-    expect(SHARE_CSS).toContain(`.msg-agent:has(:target) > .msg-body > .${SHARE_FOCUS_FOLD.details}:not([open])`);
+    expect(SHARE_CSS).toContain(`.msg-agent:has(:target) > .msg-body > .${SHARE_FOCUS_FOLD.details} {`);
   });
 });

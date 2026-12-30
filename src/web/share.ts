@@ -500,7 +500,7 @@ export const SHARE_CSS = `
     overflow: hidden;
     mask-image: var(--share-focus-mask);
   }
-  .msg-agent:has(:target) > .msg-body > .${SHARE_FOCUS_FOLD.details}:not([open]) {
+  .msg-agent:has(:target) > .msg-body > .${SHARE_FOCUS_FOLD.details} {
     display: none;
   }
 }
