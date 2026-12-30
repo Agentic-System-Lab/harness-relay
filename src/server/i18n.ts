@@ -1980,6 +1980,7 @@ const zhTW = {
   projectBriefWrongGroup: '這個對話不屬於這個專案',
   projectBriefNotDiscovery: '這個對話不是需求釐清對話',
   projectClarificationNeedsAnswer: '請先在需求釐清對話中回答首席成員的問題，才能整理目標並規劃任務',
+  clarifySkipNotActive: '這個對話目前沒有等待回答的組隊釐清問題',
   projectRootInRepo: (root: string) =>
     `這個資料夾在另一個 git repository 裡（${root}）。請選那個 repository 的最上層資料夾，或一個不在 repository 裡的資料夾`,
   projectCopyTooBig: (files: number) => `原本的資料夾太大，無法複製到專案（最多 ${files.toLocaleString('zh-TW')} 個檔案）`,
@@ -4322,6 +4323,7 @@ const en: ServerMessages = {
   projectBriefWrongGroup: 'This conversation does not belong to this project',
   projectBriefNotDiscovery: 'This conversation is not a requirements-clarification chat',
   projectClarificationNeedsAnswer: 'Answer the lead member’s questions in the clarification chat first before finalizing or planning tasks',
+  clarifySkipNotActive: 'This conversation is not waiting on team-design clarification questions',
   projectRootInRepo: (root: string) =>
     `This folder is inside another git repository (${root}). Choose that repository's top folder, or a folder in no repository`,
   projectCopyTooBig: (files: number) =>

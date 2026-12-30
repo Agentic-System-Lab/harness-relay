@@ -331,7 +331,14 @@ import { HttpError } from './errors';
 import { AutoGrouper } from './grouping';
 import { draftsDir, LeadDrafts } from './leadDrafts';
 import { projectInputs } from './projectInputs';
-import type { ProjectBriefAlertEvent, WorkspaceAskAlertEvent } from './alerts';
+import {
+  countTrailingDesignClarifies,
+  designClarifyAllowed,
+  resumesWithAutoTeam,
+  skipDesignClarifyAllowed,
+  taskUserMessageNotifies,
+} from '../shared/designClarify';
+import type { ProjectBriefAlertEvent, TaskUserMessageAlertEvent, WorkspaceAskAlertEvent } from './alerts';
 import { AdjustmentReviews, type ProposedProjectAdjustments } from './adjustmentReviews';
 import { quiescenceHasSignal } from './projectAdjustments';
 import {
@@ -424,6 +431,7 @@ import {
   buildPlannerPrompt,
   buildRevisePrompt,
   decidePlan,
+  decidePlanOrClarify,
   decideRevision,
   draftPlace,
   fallbackPlan,
@@ -437,6 +445,7 @@ import {
   planSchema,
   revisionSchema,
   teamSettings,
+  type PlanClarifyDecision,
   type PlanConversation,
   type PlanProject,
   type PlanDecision,
@@ -1057,6 +1066,10 @@ interface Run {
   reviewOnly?: string;
   /** Auto team: the lead agent designs the team for the question, and that is all this run does. */
   designs?: boolean;
+  /** Disallow `"clarify"` during this Auto Team design (user clicked "Skip & design team"). */
+  noClarify?: boolean;
+  /** Skills carried over from a lead-design clarification pause. */
+  clarifySkills?: SkillUse[];
   /** Verify an approved full-access design before applying its team. */
   checkPlan?: ChatMessage;
   /** The design is for the conversation's schedule: this is its message, which nobody posted (`designForSchedule`). */
@@ -1233,6 +1246,8 @@ interface StartOptions {
   question?: 'new' | 'edited';
   /** The current team answers: no team design (the team was just confirmed, or a schedule or a waiting message starts the run). */
   keepTeam?: boolean;
+  /** Disallow `"clarify"` during Auto Team design (user clicked "Skip & design team"). */
+  noClarify?: true;
   /**
    * The user's message answers this agent alone (its steps card): while others wait for the user too,
    * only it goes on, and the team keeps waiting for theirs (`takePause`).
@@ -1891,7 +1906,11 @@ export function branchPause(conv: Conversation, index: number): RunPause | undef
   // A skill the user picked for it: the answer is its own alone, as in the run (`Run.direct`).
   const skillQuestion = reply.usageQuestionId ? conv.messages.find((m) => m.id === reply.usageQuestionId) : undefined;
   const multiUses = skillsOf(skillQuestion);
-  if (skillOf(skillQuestion)?.agentId === askerId || (askerId === LEAD_SKILL_AGENT_ID && !multiUses?.length)) {
+  const pickedSkill = skillOf(skillQuestion);
+  if (reply.designClarify) {
+    return { mode, clarifyDesign: true, askers: [askerId], rest: [], participants: [], round: 1, rounds: 1 };
+  }
+  if (pickedSkill?.agentId === askerId || (askerId === LEAD_SKILL_AGENT_ID && !multiUses?.length)) {
     return { mode, direct: true, askers: [askerId], rest: [], participants: [askerId], round: 1, rounds: 1 };
   }
   if (mode === 'relay') {
@@ -2509,6 +2528,8 @@ export class Orchestrator {
   onProjectAdjustments?: (proposed: ProposedProjectAdjustments) => void;
   /** Background project brief synthesis finished or failed: the push notifications. */
   onProjectBrief?: (ev: ProjectBriefAlertEvent) => void;
+  /** A project task member sent `<task-message to="user">…</task-message>`: inbox & push notifications. */
+  onTaskUserMessage?: (ev: TaskUserMessageAlertEvent) => void;
   /** Background global Ask-the-Lead finished or failed: the push notifications. */
   onWorkspaceAsk?: (ev: WorkspaceAskAlertEvent) => void;
   /** Optional voice-input status supplier for restarted background global Ask-the-Lead runs. */
@@ -4552,12 +4573,23 @@ export class Orchestrator {
     }
     if (done?.actions.length) {
       this.addTaskActions(msg, done.groupId, done.name, done.actions);
-      if (
-        !this.closing &&
-        !this.deletingProjects.has(done.groupId) &&
-        done.actions.some((a) => (a.kind === 'message' && a.status === 'sent') || (a.kind === 'card' && !a.skipped))
-      )
-        this.adjustments.activity(done.groupId);
+      if (!this.closing && !this.deletingProjects.has(done.groupId)) {
+        if (done.actions.some((a) => (a.kind === 'message' && a.status === 'sent') || (a.kind === 'card' && !a.skipped))) {
+          this.adjustments.activity(done.groupId);
+        }
+        for (const a of done.actions) {
+          if (a.kind === 'message' && taskUserMessageNotifies(a.status === 'sent', Boolean(a.toUser))) {
+            this.onTaskUserMessage?.({
+              groupId: done.groupId,
+              groupName: done.name,
+              convId: conv.id,
+              convTitle: conv.title,
+              agent: agent.name,
+              text: a.text,
+            });
+          }
+        }
+      }
     }
     return { shares, undone: undoneOf(done?.actions ?? []) };
   }
@@ -5731,6 +5763,7 @@ export class Orchestrator {
           openingSource,
           request,
           act,
+          ...(!content && conv.pause?.clarifyDesign ? { noClarify: true as const } : {}),
           ...(autonomousSend ? { autonomous: true } : {}),
           ...(unattended ? { unattended } : {}),
           ...(refuseApprovals ? { refuseApprovals: true } : {}),
@@ -9234,6 +9267,8 @@ export class Orchestrator {
     if (opts.only || opts.followUp) return false;
     // Several skills picked for the message: the lead agent arranges the team for them, whoever set the team.
     if (opts.skillsDesign) return true;
+    // Answering or skipping a lead-design clarification pause re-runs team design (including manual-team multi-skill designs).
+    if (resumesWithAutoTeam(conv.pause)) return true;
     if (!conv.settings.autoTeam) return false;
     if (opts.designSchedule) return true;
     // Answering or skipping a resumable pause (matching mode, including a built-in skill's lead-member pause in a teamless chat) resumes it.
@@ -9967,6 +10002,8 @@ export class Orchestrator {
         !opts.checkPlan &&
         !opts.designSchedule &&
         !opts.skillsDesign &&
+        !resumesWithAutoTeam(conv.pause) &&
+        !opts.noClarify &&
         conv.agents.length > 0 &&
         text.trim()
       ) {
@@ -9996,6 +10033,8 @@ export class Orchestrator {
         !opts.checkPlan &&
         !opts.designSchedule &&
         !opts.skillsDesign &&
+        !resumesWithAutoTeam(conv.pause) &&
+        !opts.noClarify &&
         !sole &&
         conv.agents.length === 0 &&
         text.trim()
@@ -10177,6 +10216,8 @@ export class Orchestrator {
         ...(runWatchedJobWake ? { watchedJobWake: true } : {}),
         ...(forcedReadOnly ? { forcedReadOnly: true } : {}),
         ...(planning ? { designs: true } : {}),
+        ...(opts.noClarify ? { noClarify: true } : {}),
+        ...(paused?.clarifySkills?.length ? { clarifySkills: paused.clarifySkills } : {}),
         ...(reviewOnlyId ? { reviewOnly: reviewOnlyId } : {}),
         ...(opts.checkPlan ? { checkPlan: opts.checkPlan } : {}),
         ...(planning && opts.designSchedule && conv.schedule ? { designFor: conv.schedule.text } : {}),
@@ -11894,8 +11935,22 @@ export class Orchestrator {
 
     // The question: everything the user said since the team last spoke or a team was designed (a
     // stopped design leaves its question standing). What was said before is its context.
-    const since = questionStart(conv.messages);
-    const asked = conv.messages.slice(since).filter((m) => m.author.kind === 'user');
+    let since = questionStart(conv.messages);
+    let asked = conv.messages.slice(since).filter((m) => m.author.kind === 'user');
+    if (!asked.length && run.designFor === undefined) {
+      // User clicked "Skip & design team" without posting a new reply after one or more lead-design
+      // clarify messages: walk back across all alternating user + lead-clarify turns since the last
+      // completed team design or non-clarify agent reply so Q0 and any earlier answers/attachments stay intact.
+      let i = conv.messages.length - 1;
+      while (i >= 0) {
+        const m = conv.messages[i]!;
+        if (m.plan?.status === 'ready') break;
+        if (m.author.kind === 'agent' && !m.designClarify) break;
+        i--;
+      }
+      since = i + 1;
+      asked = conv.messages.slice(since).filter((m) => m.author.kind === 'user');
+    }
     const fileNames =
       run.designFor !== undefined
         ? (conv.schedule?.attachments ?? []).map(attachmentLabel)
@@ -11905,7 +11960,13 @@ export class Orchestrator {
       (run.designFor ?? asked.map(textOf).filter(Boolean).join('\n\n')) +
       (fileNames.length ? `\n\n(Attached files: ${fileNames.join(', ')})` : '');
     // The skills the user picked when they picked several (or the schedule's): the team needs a member for each.
-    const skills = run.designFor !== undefined ? conv.schedule?.skills : asked.flatMap((m) => skillsOf(m) ?? []);
+    const skills =
+      run.designFor !== undefined
+        ? conv.schedule?.skills
+        : (() => {
+            const fromAsked = asked.flatMap((m) => skillsOf(m) ?? []);
+            return fromAsked.length ? fromAsked : (run.clarifySkills ?? []);
+          })();
     const current: PlanConversation['current'] = conv.agents.length
       ? { agents: conv.agents, settings: { mode: conv.settings.mode, rounds: conv.settings.rounds, maxHops: conv.settings.maxHops } }
       : undefined;
@@ -11916,10 +11977,17 @@ export class Orchestrator {
     let reply = '';
     let failure: string | undefined;
     let decision: PlanDecision | undefined;
+    let clarifyDecision: PlanClarifyDecision | undefined;
     let result: RunResult | undefined;
     /** Which member uses each skill, as the lead answered (`skillsForPlan()`). */
     let rawSkills: unknown;
     const unattendedDesign = run.designFor !== undefined || this.isUnattendedRun(run);
+    const allowClarify = designClarifyAllowed({
+      isSchedule: run.designFor !== undefined,
+      unattended: unattendedDesign,
+      noClarify: Boolean(run.noClarify),
+      priorClarifyCount: countTrailingDesignClarifies(conv.messages, LEAD_SKILL_AGENT_ID),
+    });
     const editAllowed =
       conv.settings.permission !== 'full' ||
       !unattendedDesign ||
@@ -11957,8 +12025,9 @@ export class Orchestrator {
         ...(project ? { project } : {}),
         ...(skills?.length ? { skills } : {}),
         ...(budgets.length ? { budgets } : {}),
+        allowClarify,
       });
-      const planOutputSchema = planSchema(planCtx.available);
+      const planOutputSchema = planSchema(planCtx.available, allowClarify);
       const { turnRetries: retryLimit, modelSwitches: switchLimit } = liveLimits;
       let account = this.settings.resolveAccount(lead.provider, lead.account);
       let modelChoice: string | undefined = lead.model;
@@ -12131,8 +12200,13 @@ export class Orchestrator {
       // The lead agent's session belongs to this conversation too.
       if (result.sessionId) this.linkSession(conv, lead.provider, result.sessionId);
       const answer = leadReply(reply, result.structured);
-      decision = decidePlan(answer, ctx, lead, current, designPerm);
-      rawSkills = answer.skills;
+      const planResult = decidePlanOrClarify(answer, ctx, lead, current, designPerm, allowClarify);
+      if (planResult.source === 'clarify') {
+        clarifyDecision = planResult;
+      } else {
+        decision = planResult;
+        rawSkills = answer.skills;
+      }
     } catch (err) {
       if (!run.abort.signal.aborted) {
         console.warn('[orchestrator] team design failed:', (err as Error).message);
@@ -12148,6 +12222,49 @@ export class Orchestrator {
           }
         }
       }
+    }
+
+    if (clarifyDecision && !run.abort.signal.aborted) {
+      // Replace the temporary team-design placeholder with the lead member's asking reply and pause the chat:
+      // `conv.pause` sets `asking: true`, triggers Inbox + Push notifications (`answer`), and lists the chat
+      // under Needs attention (and Project Board "For me to handle" when inside a project).
+      const planIdx = conv.messages.indexOf(msg);
+      if (planIdx >= 0) conv.messages.splice(planIdx, 1);
+      this.store.deleteMessages(conv.id, [msg.id]);
+      const clarifyText = clarifyDecision.reason ? `${clarifyDecision.reason}\n\n${clarifyDecision.questions}` : clarifyDecision.questions;
+      const clarifyMsg: ChatMessage = {
+        id: randomUUID(),
+        author: { kind: 'agent', agentId: LEAD_SKILL_AGENT_ID },
+        agentName: t().leadSkillName,
+        provider: lead.provider,
+        ...(lead.model ? { model: lead.model } : {}),
+        ...(lead.effort ? { effort: lead.effort } : {}),
+        createdAt: Date.now(),
+        parts: [{ type: 'text', text: clarifyText }],
+        status: 'done',
+        asked: true,
+        designClarify: true,
+        usageQuestionId: run.usageQuestionId,
+        meta: { durationMs: Date.now() - started, ...stages.reduce(addUsage, {}) },
+      };
+      conv.messages.push(clarifyMsg);
+      this.store.saveMessage(conv.id, clarifyMsg, true);
+      this.pauseFor(
+        conv,
+        {
+          mode: conv.settings.mode,
+          askers: [LEAD_SKILL_AGENT_ID],
+          rest: [],
+          participants: [],
+          round: 1,
+          rounds: 1,
+          clarifyDesign: true,
+          ...(skills?.length ? { clarifySkills: skills } : {}),
+        },
+        run,
+      );
+      this.hub.emit(conv.id, { type: 'snapshot', conversation: forClient(conv), running: false, activeAgentIds: [] });
+      return;
     }
 
     const checkOnConfirm = Boolean(ctx?.staffing && designPerm === 'full' && !conv.settings.autoConfirm);
@@ -12229,6 +12346,24 @@ export class Orchestrator {
     }
     this.store.saveMessage(conv.id, msg, true);
     this.hub.emit(conv.id, { type: 'message', message: msg });
+  }
+
+  /**
+   * Skips a lead-member team-design clarification pause (`conv.pause.clarifyDesign === true`) and
+   * runs Auto Team design immediately with `noClarify: true` so the lead assembles the team now.
+   */
+  async skipDesignClarify(convId: string): Promise<void> {
+    if (this.closing) throw new HttpError(503, t().shuttingDown);
+    const conv = this.store.get(convId);
+    if (!conv || this.deleting.has(convId)) throw new HttpError(404, t().conversationNotFound);
+    const hasClarifyPause = Boolean(conv.pause?.clarifyDesign);
+    const busy = this.isBusy(convId);
+    if (!skipDesignClarifyAllowed({ hasClarifyPause, busy })) {
+      if (busy) throw new HttpError(409, t().busy);
+      throw new HttpError(400, t().clarifySkipNotActive);
+    }
+    const act = this.userAct(convId);
+    await this.start(conv, '', { noClarify: true, act });
   }
 
   /**

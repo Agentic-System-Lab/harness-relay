@@ -1727,7 +1727,8 @@ export function ChatView({
     const c = convRef.current;
     if (!c) return;
     setError('');
-    api.send(c.id, '', []).catch((e: Error) => setError(e.message));
+    const req = c.pause?.clarifyDesign ? api.skipDesignClarify(c.id) : api.send(c.id, '', []);
+    req.catch((e: Error) => setError(e.message));
   }, []);
 
   const onDelegateAsk = useCallback(() => {
@@ -2729,6 +2730,7 @@ export function ChatView({
                 showApproveForMeTip={conv.settings.permission === 'edit' && (conv.settings.approvals ?? 'ask') === 'ask'}
                 onRetry={showComposer ? onRetry : undefined}
                 waitingAnswer={askIds.has(m.id)}
+                clarifyDesign={askIds.has(m.id) && Boolean(conv.pause?.clarifyDesign)}
                 othersWaiting={askIds.has(m.id) ? othersWaiting(m.id) : undefined}
                 answerLater={answerLaterIds.has(m.id)}
                 onSkipQuestion={showComposer ? onSkipQuestion : undefined}

@@ -4975,6 +4975,8 @@ export interface ChatMessage {
   steered?: string[];
   /** An agent reply that asks the user something (it ended with `ASK_TOKEN`, or with steps for them to take): the team waited for the answer. */
   asked?: boolean;
+  /** A lead-member reply that paused Auto Team design to clarify requirements (`choice: "clarify"`). */
+  designClarify?: true;
   /**
    * An agent reply `aborted` because Harness Relay stopped while it was written (a shutdown, a restart, a crash),
    * not by the user's Stop: the team carries on by itself once it starts again (`DurableCheckpoint.resume`).
@@ -5396,6 +5398,13 @@ export interface RunPause {
   rounds: number;
   /** The run that asked was one a schedule that tracks a goal started: the answer's run goes on with the goal. */
   tracked?: TrackedRun;
+  /**
+   * True when the lead member paused during Auto Team design (`choice: "clarify"`) to ask the user
+   * clarifying questions before assembling the team. Replying re-runs Auto Team with the answers.
+   */
+  clarifyDesign?: true;
+  /** Skills picked on the message that triggered a lead-design clarification, carried forward on reply/skip. */
+  clarifySkills?: SkillUse[];
 }
 
 /**

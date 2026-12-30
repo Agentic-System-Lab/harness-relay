@@ -24,6 +24,7 @@ import ./bend/ui_layout.bend as UiLayout
 import ./bend/task_map.bend as TaskMap
 import ./bend/project_share.bend as ProjShare
 import ./bend/open_dry_run.bend as OpenDryRun
+import ./bend/chat_clarify.bend as ChatClarify
 
 # ============================================================================
 # Harness Relay Formal Laws (Bend 2)
@@ -11432,7 +11433,75 @@ law policy_handoff_apply_switches_existing_member:
 law policy_handoff_apply_adds_and_switches_provider:
   {Sec.policy_handoff_apply_action(True{}, True{}, True{}, False{}, True{}, False{}, True{}, False{}) == Sec.HandoffAddAndSwitch{} : Sec.PolicyHandoffAction}
 
-# --- Accessible technical communication (src/shared/communication.ts) -------
+# --- 26. On-demand team-design clarification, project task alerts & relay_guide ---
+
+law design_clarify_refuses_schedule:
+  for unattended: Bool
+  for no_clarify: Bool
+  for r: ChatClarify.ClarifyRounds
+  {ChatClarify.design_clarify_allowed(True{}, unattended, no_clarify, r) == False{} : Bool}
+
+law design_clarify_refuses_unattended:
+  for is_sched: Bool
+  for no_clarify: Bool
+  for r: ChatClarify.ClarifyRounds
+  {ChatClarify.design_clarify_allowed(is_sched, True{}, no_clarify, r) == False{} : Bool}
+
+law design_clarify_refuses_explicit_skip:
+  for is_sched: Bool
+  for unattended: Bool
+  for r: ChatClarify.ClarifyRounds
+  {ChatClarify.design_clarify_allowed(is_sched, unattended, True{}, r) == False{} : Bool}
+
+law design_clarify_refuses_at_cap:
+  for is_sched: Bool
+  for unattended: Bool
+  for no_clarify: Bool
+  {ChatClarify.design_clarify_allowed(is_sched, unattended, no_clarify, ChatClarify.Rounds2Plus{}) == False{} : Bool}
+
+law design_clarify_allowed_interactive_below_cap:
+  {Bool.and(
+    ChatClarify.design_clarify_allowed(False{}, False{}, False{}, ChatClarify.Rounds0{}),
+    ChatClarify.design_clarify_allowed(False{}, False{}, False{}, ChatClarify.Rounds1{})
+  ) == True{} : Bool}
+
+law design_clarify_resumes_auto_team_only_for_clarify_pause:
+  {Bool.and(
+    ChatClarify.resumes_with_auto_team(True{}),
+    Bool.not(ChatClarify.resumes_with_auto_team(False{}))
+  ) == True{} : Bool}
+
+law design_clarify_skip_requires_pause_and_idle:
+  for has_pause: Bool
+  for busy: Bool
+  {ChatClarify.skip_clarify_allowed(has_pause, busy) == Bool.and(has_pause, Bool.not(busy)) : Bool}
+
+law design_clarify_triggers_answer_need_when_idle:
+  for asking: Bool
+  for running: Bool
+  {ChatClarify.clarify_triggers_answer_need(asking, running) == Bool.and(asking, Bool.not(running)) : Bool}
+
+law task_user_message_notifies_iff_sent_to_user:
+  for sent: Bool
+  for to_user: Bool
+  {ChatClarify.task_user_message_notifies(sent, to_user) == Bool.and(sent, to_user) : Bool}
+
+law relay_guide_supports_all_four_topics:
+  {Bool.and(
+    ChatClarify.guide_topic_valid(ChatClarify.TopicHandoffs{}),
+    Bool.and(
+      ChatClarify.guide_topic_valid(ChatClarify.TopicPreview{}),
+      Bool.and(
+        ChatClarify.guide_topic_valid(ChatClarify.TopicSchedule{}),
+        ChatClarify.guide_topic_valid(ChatClarify.TopicGenerativeUi{})
+      )
+    )
+  ) == True{} : Bool}
+
+law relay_guide_rejects_unknown_topic:
+  {ChatClarify.guide_topic_valid(ChatClarify.TopicUnknown{}) == False{} : Bool}
+
+# --- 27. Accessible technical communication (src/shared/communication.ts) ---
 
 law tech_depth_conv_override_wins:
   for c: Focus.TechDepth

@@ -34,6 +34,7 @@ import {
   leadReply,
   withoutNulls,
   PLAN_SCHEMA,
+  PLAN_CLARIFY_SCHEMA,
   REVISION_SCHEMA,
   PLANNER_BRIEFING,
   REVISER_BRIEFING,
@@ -2203,7 +2204,7 @@ describe("the lead agent's answers in the shape its CLI is asked for", () => {
   }
 
   it('asks for every answer in a shape strict structured output takes, rooted in an object', () => {
-    for (const schema of [PLAN_SCHEMA, REVISION_SCHEMA, REVIEW_SCHEMA, GROUP_SCHEMA]) {
+    for (const schema of [PLAN_SCHEMA, PLAN_CLARIFY_SCHEMA, REVISION_SCHEMA, REVIEW_SCHEMA, GROUP_SCHEMA]) {
       expect(schema.type).toBe('object');
       expect(strictProblems(schema)).toEqual([]);
     }

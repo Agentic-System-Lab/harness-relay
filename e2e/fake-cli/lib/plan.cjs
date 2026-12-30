@@ -185,7 +185,24 @@ const providersIn = (list) =>
  * ten seconds, to be stopped or watched while it designs; `=<seconds>` for another time) with `e2e:slowplan`.
  */
 function planReply(prompt) {
-  const d = directivesIn(tag(prompt, 'question'));
+  const question = tag(prompt, 'question');
+  const d = directivesIn(question);
+  const canClarify = prompt.includes('"choice": "clarify"');
+  if (d.clarifydesign && canClarify) {
+    const isZh = /[\u4e00-\u9fff]/.test(question);
+    return {
+      text: json({
+        choice: 'clarify',
+        reason: isZh
+          ? '先確認兩個關鍵需求細節，能避免組錯團隊或走錯方向。'
+          : 'Clarifying two key details first will help pick the right team and avoid rework.',
+        questions: isZh
+          ? '1. 目標使用者是內部團隊還是外部客戶？\n2. 需要支援哪些平台（Web / CLI / 行動裝置）？'
+          : '1. Who is the primary audience (internal ops team or external customers)?\n2. Which target platforms should we prioritize (Web, CLI, or mobile)?',
+      }),
+      slow: slowMs(d.slowplan),
+    };
+  }
   return { text: planText(d, skillsAsked(prompt)), slow: slowMs(d.slowplan) };
 }
 

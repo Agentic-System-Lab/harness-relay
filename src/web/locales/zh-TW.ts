@@ -2268,7 +2268,9 @@ export const zhTW = {
     askDelegateTitle: '請團隊採用最簡單穩妥的建議做法直接進行，再用白話說明影響',
     askExplain: '幫我白話分析',
     askExplainTitle: '私下請成員用白話解釋問題與選項差別，不影響主對話',
+    askNoteDesign: (name: string) => `直接在下方回覆，${name}會依你的回答設計最適合的團隊並開始處理。`,
     askSkip: '略過，讓團隊繼續',
+    askSkipDesign: '跳過，直接組隊',
     queuedTitle: '在團隊回覆途中送出，於之後的回合送達；當時正在發言的成員，下一次發言時才會看到。',
     // Steering: the message went into these members' running turns.
     steeredTag: (names: string) => (names ? `已送進 ${names} 的回合` : '已送進進行中的回合'),

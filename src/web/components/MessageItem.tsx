@@ -1605,6 +1605,8 @@ interface Props {
   onShareTask?: () => Promise<void>;
   /** This reply's question waits for the user's answer (the team stopped for it). */
   waitingAnswer?: boolean;
+  /** True when the waiting question came from the lead member during Auto Team design (`choice: "clarify"`). */
+  clarifyDesign?: boolean;
   /** The other agents that wait for the user's answer too, as `@name`s (its steps card says an answer there is this reply's alone). */
   othersWaiting?: string;
   /** This reply's steps still wait for the user, while the team replies to another card's answer. */
@@ -2776,6 +2778,7 @@ export const MessageItem = memo(function MessageItem({
   showApproveForMeTip,
   onRetry,
   waitingAnswer,
+  clarifyDesign,
   othersWaiting,
   answerLater,
   onSkipQuestion,
@@ -2934,6 +2937,7 @@ export const MessageItem = memo(function MessageItem({
       showApproveForMeTip={showApproveForMeTip}
       onRetry={onRetry}
       waitingAnswer={waitingAnswer}
+      clarifyDesign={clarifyDesign}
       othersWaiting={othersWaiting}
       answerLater={answerLater}
       onSkipQuestion={onSkipQuestion}
@@ -3015,6 +3019,7 @@ function AgentMessage({
   showApproveForMeTip,
   onRetry,
   waitingAnswer,
+  clarifyDesign,
   othersWaiting,
   answerLater,
   onSkipQuestion,
@@ -3056,6 +3061,7 @@ function AgentMessage({
   | 'showApproveForMeTip'
   | 'onRetry'
   | 'waitingAnswer'
+  | 'clarifyDesign'
   | 'othersWaiting'
   | 'answerLater'
   | 'onSkipQuestion'
@@ -3571,7 +3577,7 @@ function AgentMessage({
         {waitingAnswer && !segs.some((x) => x.kind === 'steps' || (x.kind === 'ui' && x.part.asks)) && (
           <div className="ask-card" id={`ask-${msg.id}`}>
             <strong>{t.message.askWaiting}</strong>
-            <span className="muted">{t.message.askNote(name)}</span>
+            <span className="muted">{clarifyDesign ? t.message.askNoteDesign(name) : t.message.askNote(name)}</span>
             <div className="ask-card-actions">
               {onDelegateAsk &&
                 delegateAskAllowed({
@@ -3604,7 +3610,7 @@ function AgentMessage({
               )}
               {onSkipQuestion && (
                 <button type="button" className="ghost small-button" onClick={onSkipQuestion}>
-                  {t.message.askSkip}
+                  {clarifyDesign ? t.message.askSkipDesign : t.message.askSkip}
                 </button>
               )}
             </div>

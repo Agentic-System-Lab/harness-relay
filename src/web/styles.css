@@ -10159,6 +10159,13 @@ mark.side-follow-up-mark.flash {
   font-size: 13px;
 }
 
+@media (pointer: coarse) {
+  .approval-banner,
+  .ask-card button {
+    min-height: 44px;
+  }
+}
+
 /* The browser handed to the user (browser_hand_over): its card, and the screencast's panel over the chat. */
 .handover-card {
   border-color: color-mix(in srgb, var(--info) 45%, var(--border));

@@ -111,6 +111,23 @@ export class Inbox {
   }
 
   /**
+   * Record an inbox notification when a project task member sends `<task-message to="user">…</task-message>`:
+   * ensures non-blocking user-directed questions during active project tasks also appear in Notifications
+   * alongside Needs attention (`to-user`).
+   */
+  recordTaskUserMessage(ev: { convId: string; agent: string; text: string }): InboxItem | undefined {
+    const detail = ev.text.trim().slice(0, 200);
+    return this.deps.store.addNotification({
+      id: this.newId(),
+      conversationId: ev.convId,
+      kind: 'answer',
+      agent: ev.agent,
+      ...(detail ? { text: detail } : {}),
+      createdAt: this.now(),
+    });
+  }
+
+  /**
    * Record an inbox notification for a `commandOnly` schedule outcome (`news`, `changed`, `failed`) (C1):
    * since `commandOnly` runs no agent turn, `AlertTracker` would otherwise never see its status.
    */

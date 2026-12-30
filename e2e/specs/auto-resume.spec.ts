@@ -36,7 +36,12 @@ test.describe('restart auto-resume runtime limit', () => {
     const limitsRegion = page.getByRole('region', { name: 'Runtime limits' });
     const saveBtn = limitsRegion.getByRole('button', { name: 'Save', exact: true });
     await expect(saveBtn).toBeEnabled();
+    const saveResp = page.waitForResponse(
+      (res) => res.url().endsWith('/api/settings/limits') && res.request().method() === 'PUT' && res.ok(),
+    );
     await saveBtn.click();
+    await saveResp;
+    await expect(limitsRegion.getByRole('status')).toBeVisible();
     await expect(saveBtn).toBeDisabled();
 
     await page.reload();
@@ -46,11 +51,21 @@ test.describe('restart auto-resume runtime limit', () => {
     // Reset back to default 10.
     const resetBtn = rowAfterReload.getByRole('button', { name: /Reset/i });
     if (await resetBtn.isVisible()) {
+      const resetResp = page.waitForResponse(
+        (res) => res.url().endsWith('/api/settings/limits') && res.request().method() === 'PUT' && res.ok(),
+      );
       await resetBtn.click();
+      await resetResp;
     } else {
       await rowAfterReload.locator('input[type="number"]').fill('10');
+      if (await saveBtn.isEnabled()) {
+        const resetResp = page.waitForResponse(
+          (res) => res.url().endsWith('/api/settings/limits') && res.request().method() === 'PUT' && res.ok(),
+        );
+        await saveBtn.click();
+        await resetResp;
+      }
     }
-    if (await saveBtn.isEnabled()) await saveBtn.click();
     await expect(rowAfterReload.locator('input[type="number"]')).toHaveValue('10');
   });
 

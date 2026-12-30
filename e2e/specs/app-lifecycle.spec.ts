@@ -154,15 +154,28 @@ test('Obsidian selects a vault, reads its Markdown, then withholds the tool', as
   mkdirSync(join(vault, '.obsidian'), { recursive: true });
   writeFileSync(join(vault, 'Decisions.md'), 'Lifecycle vault note');
   // The native folder dialog is outside Chromium. All selection validation and reads still use Relay's server.
+  // Retry transient keep-alive resets when Playwright's route.fetch() hits Relay closing an idle socket.
   await page.route('**/api/cwds', async (route) => {
-    const response = await route.fetch();
+    let response;
+    for (let attempt = 1; ; attempt++) {
+      try {
+        response = await route.fetch();
+        break;
+      } catch (err) {
+        if (attempt >= 3 || !/ECONNRESET|ECONNREFUSED|socket hang up/.test(String(err))) throw err;
+      }
+    }
     await route.fulfill({ response, json: { ...(await response.json()), pick: true } });
   });
   await page.route('**/api/cwds/pick*', (route) => route.fulfill({ json: { paths: [vault], path: vault } }));
-  const row = await openCommonApp(page, relay, 'Obsidian');
-  await row.getByRole('button', { name: 'Choose vault' }).click();
-  await expect(row.getByRole('list', { name: 'Connected vaults' })).toContainText(vault);
-  await useNative(page, relay, row, 'Obsidian', 'obsidian_read', { path: 'Decisions.md' }, 'Lifecycle vault note');
+  try {
+    const row = await openCommonApp(page, relay, 'Obsidian');
+    await row.getByRole('button', { name: 'Choose vault' }).click();
+    await expect(row.getByRole('list', { name: 'Connected vaults' })).toContainText(vault);
+    await useNative(page, relay, row, 'Obsidian', 'obsidian_read', { path: 'Decisions.md' }, 'Lifecycle vault note');
+  } finally {
+    await page.unrouteAll({ behavior: 'ignoreErrors' });
+  }
 });
 
 type RemoteApp = 'notion' | 'heptabase';
