@@ -10,7 +10,9 @@ import {
   type ProviderModels,
   type ProviderStatus,
   type TaskThreadRole,
+  type TechDepth,
 } from '../../shared/types';
+import { resolveTechDepth } from '../../shared/communication';
 import { api, orCreateCwd } from '../api';
 import type { DraftApp } from '../../shared/apps';
 import { taskWithApps } from '../draftApps';
@@ -86,6 +88,7 @@ export function NewChat({
   const { t, lang } = useI18n();
   const { maxTeamAgents } = useLimits();
   const [lead, setLead] = useState<LeadAgentSettings | null>(null);
+  const [globalTechDepth, setGlobalTechDepth] = useState<TechDepth>('balanced');
   const [defaults, setDefaults] = useState<Team | null>(null);
   const [loadError, setLoadError] = useState('');
   /** The lead agent writes the team checks: the chat cannot be started meanwhile. */
@@ -119,6 +122,7 @@ export function NewChat({
       .then((settings) => {
         if (!current) return;
         setLead(settings.lead);
+        setGlobalTechDepth(settings.techDepth);
         // The default working directory from Settings; answering right away unless the last chat waited to be confirmed.
         const editRefused = root ? false : settings.defaultEditRefused;
         setDefaults(
@@ -291,6 +295,7 @@ export function NewChat({
               ...cwdsOf(team.settings),
               team.settings.autoConfirm ? t.newChat.startImmediately : t.newChat.waitForMe,
               team.settings.leadReview ? t.team.leadReviewLine.on : t.team.leadReviewLine.off,
+              ...(team.settings.techDepth ? [t.techDepth.options[team.settings.techDepth].label] : []),
               ...(budgetSummary ? [budgetSummary] : []),
             ].join(' · ')}
           </span>
@@ -309,6 +314,7 @@ export function NewChat({
           team={team}
           onTeam={(next) => onDraft({ ...draft, team: next, teamFor: teamKey })}
           automaticLabel={t.newChat.startImmediately}
+          defaultTechDepth={resolveTechDepth(undefined, project?.task?.techDepth, globalTechDepth)}
         />
         <BudgetFields value={budgetDraft} onChange={(budget) => update({ budget })} disabled={busy} error={parsedBudget.error} />
         <CreationChecks

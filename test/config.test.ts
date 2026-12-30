@@ -47,6 +47,7 @@ describe('server configuration from the environment', () => {
       runCode: false,
       chatTitles: true,
       focusReading: true,
+      techDepth: 'balanced',
       quietRuns: true,
       longTermMemory: true,
       memoryArchiveRetentionDays: 30,

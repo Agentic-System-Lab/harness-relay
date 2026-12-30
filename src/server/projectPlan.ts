@@ -7,6 +7,7 @@ import {
   type PlannedThread,
   type ProjectPlan,
   type TaskThreadRole,
+  type TechDepth,
 } from '../shared/types';
 import type { OutputSchema } from './agents/types';
 import { dependsProblem, keptDepends, projectTitleKey, renameTitleMentions } from '../shared/taskDepends';
@@ -95,6 +96,7 @@ export interface ExistingProjectThread {
 export const PROJECT_PLAN_SCHEMA: OutputSchema = strictObject({
   direction: { type: 'string' },
   assumptions: { type: 'array', items: { type: 'string' } },
+  techDefaults: { type: 'array', items: { type: 'string' } },
   openQuestions: { type: 'array', items: { type: 'string' } },
   threads: {
     type: 'array',
@@ -116,6 +118,7 @@ export function buildProjectPlanPrompt(
   existingThreads: readonly ExistingProjectThread[] = [],
   brief = '',
   maxThreads: number = PROJECT_PLAN_LIMITS.threads,
+  techDepth: TechDepth = 'balanced',
 ): string {
   const asked = request.trim();
   const briefText = brief.trim();
@@ -165,9 +168,16 @@ ${dataBody(asked, TAGS)}
       : ''
   }
 How to plan:
-- Say the direction you would take, in two to four sentences: how you split the work, and in what order its parts depend on each other.
-- List any non-obvious assumptions you had to make where the goal left details unspecified, in "assumptions" (at most ${PROJECT_PLAN_LIMITS.assumptions}, concise one-line items; [] when none).
-- List any critical open questions whose answers could materially change the task breakdown, in "openQuestions" (at most ${PROJECT_PLAN_LIMITS.questions}, concise one-line items; [] when the goal is clear enough to proceed).
+- Say the direction you would take, in two to four sentences: how you split the work, and in what order its parts depend on each other.${
+    techDepth === 'technical'
+      ? ''
+      : ' Write "direction", each chat\'s "title", and "purpose" in plain outcome-oriented language that a non-technical user understands (what visible result each step delivers), while keeping full technical precision inside each chat\'s "message" for the execution team.'
+  }
+- List any non-obvious product or scope assumptions you had to make where the goal left details unspecified, in "assumptions" (at most ${PROJECT_PLAN_LIMITS.assumptions}, concise one-line items; [] when none).
+- List any routine technical or architectural defaults the team chose so the user does not have to decide them (for example storage format, framework, or layout conventions), in "techDefaults" (at most ${PROJECT_PLAN_LIMITS.techDefaults}, concise one-line items stating the default and its practical benefit in plain words; [] when none). Put pure implementation choices here rather than in "openQuestions".
+- List only critical open questions whose answers materially affect the user's experience, scope, cost, or external constraints, in "openQuestions" (at most ${PROJECT_PLAN_LIMITS.questions}, concise one-line items${
+    techDepth === 'technical' ? '' : ' phrased in everyday user-facing terms without implementation jargon'
+  }; [] when the goal is clear enough to proceed).
 - Plan as few chats as the work needs, one to ${maxThreads}: one for each part a team of its own does better apart (other skills, other files, or a step that waits for another one's result). A small job is one chat. Keep tightly coupled work that needs frequent back-and-forth alignment or edits to the same files inside ONE chat so its team collaborates directly in a shared context; split into separate chats only when boundaries are clear and work hands off primarily in one direction via "dependsOn" and shared files (<task-share>), avoiding bidirectional ping-pong between chats.${
     hasExecutionTasks ? ' Plan only the additional chats needed alongside the existing tasks, using distinct titles.' : ''
   }${
@@ -181,7 +191,7 @@ How to plan:
 - Write in the language the goal is written in.
 
 Reply with only this JSON object, in a \`\`\`json code block:
-{"direction": "<the direction>", "assumptions": ["<key assumption>"], "openQuestions": ["<important open question>"], "threads": [{"title": "<title>", "purpose": "<what it handles>", "message": "<its first message>", "dependsOn": ["<the title of a chat of this plan it depends on>"]}]}`;
+{"direction": "<the direction>", "assumptions": ["<key assumption>"], "techDefaults": ["<team technical default>"], "openQuestions": ["<important open question>"], "threads": [{"title": "<title>", "purpose": "<what it handles>", "message": "<its first message>", "dependsOn": ["<the title of a chat of this plan it depends on>"]}]}`;
 }
 
 const cut = (s: string, max: number) => ([...s].length > max ? [...s].slice(0, max).join('') : s);
@@ -212,13 +222,15 @@ export function decideProjectPlan(
   raw: Record<string, unknown>,
   existingTitles: readonly string[] = [],
   limits: { maxThreads?: number; maxDepends?: number } = {},
-): { direction: string; assumptions?: string[]; openQuestions?: string[]; threads: PlannedThread[] } {
+): { direction: string; assumptions?: string[]; techDefaults?: string[]; openQuestions?: string[]; threads: PlannedThread[] } {
   const direction = cut(typeof raw.direction === 'string' ? raw.direction.trim() : '', PROJECT_PLAN_LIMITS.direction);
   const assumptions = planNotes(raw.assumptions, PROJECT_PLAN_LIMITS.assumptions);
+  const techDefaults = planNotes(raw.techDefaults, PROJECT_PLAN_LIMITS.techDefaults);
   const openQuestions = planNotes(raw.openQuestions, PROJECT_PLAN_LIMITS.questions);
   return {
     direction,
     ...(assumptions.length ? { assumptions } : {}),
+    ...(techDefaults.length ? { techDefaults } : {}),
     ...(openQuestions.length ? { openQuestions } : {}),
     threads: plannedThreads(raw.threads, existingTitles, limits),
   };

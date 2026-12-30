@@ -246,11 +246,14 @@ test.describe('the guided tour', () => {
     await expect(tour(page)).toContainText('Long commands run as jobs that wake members.');
     await tour(page).getByRole('button', { name: 'Next' }).click();
     await expect(shown(page)).toHaveText('After a reply');
-    await expect(tour(page)).toContainText('Listen to any reply or round briefing');
-    await expect(tour(page)).toContainText('inspect recalled memories');
-    await expect(tour(page)).toContainText('follow up privately in a side panel');
-    await expect(tour(page)).toContainText('switch members when a model policy blocks a reply');
-    await expect(tour(page)).toContainText('/ picks skills');
+    await expect(tour(page)).toContainText('Listen to replies');
+    await expect(tour(page)).toContainText('inspect memories');
+    await expect(tour(page)).toContainText('follow up privately');
+    await expect(tour(page)).toContainText('Explain plainly');
+    await expect(tour(page)).toContainText('Let the team decide');
+    await expect(tour(page)).toContainText('explanation depth');
+    await expect(tour(page)).toContainText('model policy blocks');
+    await expect(tour(page)).toContainText('/ skills');
     // Views & app previews: dedicated topic for interactive views, SVGs, diagrams, live app previews, region tagging, and auto-refresh.
     await listed(page, 'Views & app previews').click();
     await expect(tour(page)).toContainText('interactive views, SVGs, diagrams, and live app previews');
@@ -262,9 +265,10 @@ test.describe('the guided tour', () => {
     // Projects: multi-folder support, scope clarification, verified cards, ledger, cross-project links & semi-auto lead relays, lead ask, project sharing, and auto-advance.
     await listed(page, 'Projects').click();
     await expect(tour(page)).toContainText('Share primary & extra folders');
-    await expect(tour(page)).toContainText('clarify scope');
+    await expect(tour(page)).toContainText('clarify scope plainly');
+    await expect(tour(page)).toContainText('skim tech defaults');
     await expect(tour(page)).toContainText('verified cards & ledger');
-    await expect(tour(page)).toContainText('link related projects for semi-auto lead relays');
+    await expect(tour(page)).toContainText('link projects for lead relays');
     await expect(tour(page)).toContainText('ask the lead, or share');
     await expect(tour(page)).toContainText('tasks auto-advance');
     // Automations: schedules, events, quiet runs, Attention Digest, and optional soft budget in More settings.

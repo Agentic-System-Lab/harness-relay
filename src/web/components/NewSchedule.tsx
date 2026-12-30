@@ -7,6 +7,7 @@ import {
   type LeadAgentSettings,
   type ProviderModels,
   type ProviderStatus,
+  type TechDepth,
 } from '../../shared/types';
 import { api, orCreateCwd } from '../api';
 import { loadPart } from '../chunks';
@@ -82,6 +83,7 @@ export function NewSchedule({
   const { maxTeamAgents } = useLimits();
   const [lead, setLead] = useState<LeadAgentSettings | null>(null);
   const [defaults, setDefaults] = useState<Team | null>(null);
+  const [defaultTechDepth, setDefaultTechDepth] = useState<TechDepth>('balanced');
   const [initial] = useState<NewAutomationDraft>(freshDraft);
   const current = savedDraft ?? initial;
   const { form: draft, withHook } = current;
@@ -110,6 +112,7 @@ export function NewSchedule({
       .then((settings) => {
         if (!live) return;
         setLead(settings.lead);
+        setDefaultTechDepth(settings.techDepth ?? 'balanced');
         // The default working directory from Settings; answering right away unless the last chat waited to be confirmed.
         setDefaults(
           autoTeam(
@@ -282,7 +285,12 @@ export function NewSchedule({
           checksApart
         />
         {/* How the team starts and its review, then soft budget, then team checks. */}
-        <CreationTeamOptions team={team} onTeam={(next) => update({ team: next })} automaticLabel={t.newSchedule.useTeam} />
+        <CreationTeamOptions
+          team={team}
+          onTeam={(next) => update({ team: next })}
+          automaticLabel={t.newSchedule.useTeam}
+          defaultTechDepth={defaultTechDepth}
+        />
         <BudgetFields value={budgetDraft} onChange={(budget) => edit({ budget })} disabled={busy} error={parsedBudget.error} />
         <CreationChecks
           team={team}

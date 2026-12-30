@@ -33,6 +33,7 @@ const DIRECTIVES = {
   pdf: 'write a PDF named (relative to the working directory): two pages, three lines of text on the first (`SAMPLE_PAGES` in lib/pdf.cjs)',
   writeother: 'write the file named in the first other working directory the CLI was given (none: it says so)',
   ask: 'end the reply with a question for the user ([ASK_USER])',
+  uidecide: 'end the reply with a waiting relay-ui decision card with a recommended option',
   steps:
     'end the reply with a <steps> block of three steps for the user to take outside Harness Relay, the first with a link (a steps card)',
   handoff: 'mention the member named, to hand the floor to it (not when that member is speaking)',
@@ -407,6 +408,7 @@ function projectReply(prompt) {
   const extra = /e2e:planquestions\b/.test(goal)
     ? {
         assumptions: ['Single-player browser game with no backend persistence.'],
+        techDefaults: ['Store high scores in local browser storage so no server setup is required.'],
         openQuestions: ['Should it support custom board sizes?', 'Do we need a leaderboard?'],
       }
     : {};
@@ -1121,6 +1123,28 @@ function plan(prompt, turn) {
   }
   if (typeof d.handoff === 'string' && d.handoff.toLowerCase() !== me.toLowerCase()) text += ` @${d.handoff}, over to you.`;
   if (d.ask) text += '\n\nWhich option do you prefer, A or B? [ASK_USER]';
+  if (d.uidecide) {
+    text +=
+      '\n\n```relay-ui\n' +
+      JSON.stringify({
+        title: 'Choose where to store your notes',
+        subtitle: 'Pick the experience you want, or let the team use the recommended default.',
+        intent: 'decide',
+        components: [
+          {
+            type: 'choice',
+            id: 'storage',
+            label: 'Where should your data live?',
+            required: true,
+            options: [
+              { value: 'local', label: 'Keep on this computer', description: 'Zero setup, works offline', recommended: true },
+              { value: 'cloud', label: 'Sync across devices', description: 'Needs an online account' },
+            ],
+          },
+        ],
+      }) +
+      '\n```';
+  }
   if (d.steps) {
     text +=
       '\n\nPlease set up the app, then come back.\n\n<steps>\n1. Open [the example console](https://example.com/console) and create an app.\n' +

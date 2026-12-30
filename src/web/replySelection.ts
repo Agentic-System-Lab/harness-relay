@@ -78,6 +78,7 @@ export function createReplySelectionHub(host: SelectionEventHost) {
     const pos = selectionPopoverPosition(
       { top: rect.top, bottom: rect.bottom, left: rect.left, width: rect.width },
       { width: host.win.innerWidth, height: host.win.innerHeight },
+      { width: 250, height: 42 },
     );
     const quoteOccurrence = selectionOccurrenceInReply(ownerEl, range, quote);
     if (active && active !== owner) active.onSelection(null);

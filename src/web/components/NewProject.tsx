@@ -1,5 +1,13 @@
 import { useEffect, useId, useRef, useState } from 'react';
-import { GROUP_LIMITS, TASK_LIMITS, levelSettings, type PermissionLevel, type ProjectStart, type TaskReview } from '../../shared/types';
+import {
+  GROUP_LIMITS,
+  TASK_LIMITS,
+  levelSettings,
+  type PermissionLevel,
+  type ProjectStart,
+  type TaskReview,
+  type TechDepth,
+} from '../../shared/types';
 import type { DraftApp } from '../../shared/apps';
 import { api, orCreateCwd } from '../api';
 import { autoTeam } from '../autoTeam';
@@ -17,7 +25,7 @@ import { CreationPage } from './CreationPage';
 import { readUploads, type PendingFile } from './MessageFiles';
 import { newChatSkills } from './SkillMenu';
 import { PermissionField, ProjectFolderField, ReviewField, StartField } from './TaskDialogs';
-import { LeadReviewOption } from './TeamEditor';
+import { LeadReviewOption, TechDepthOption } from './TeamEditor';
 import { TaskInput } from './TaskInput';
 import { BudgetFields } from './BudgetFields';
 import { budgetToDraft, formatBudgetSummary, parseBudgetDraft, type BudgetDraft } from '../budget';
@@ -34,6 +42,8 @@ export interface NewProjectDraft {
   permission: PermissionLevel;
   /** Whether new tasks started in this project default to having the lead member review the team's replies. */
   leadReview: boolean;
+  /** Optional technical explanation depth override for this project (`plain` | `balanced` | `technical`). */
+  techDepth?: TechDepth;
   /** Optional soft spending limit draft for the project. */
   budget?: BudgetDraft;
   /** How it starts: clarify requirements with the lead member first, by default. */
@@ -91,6 +101,19 @@ export function NewProject({
   const busy = Boolean(draft.creating);
   const setBusy = (creating: boolean) => update({ creating });
   const [error, setError] = useState('');
+  const [globalTechDepth, setGlobalTechDepth] = useState<TechDepth>('balanced');
+  useEffect(() => {
+    let live = true;
+    api.getSettings().then(
+      (s) => {
+        if (live && s.techDepth) setGlobalTechDepth(s.techDepth);
+      },
+      () => undefined,
+    );
+    return () => {
+      live = false;
+    };
+  }, []);
   const edit = (patch: Partial<NewProjectDraft>) => {
     update(patch);
     setError('');
@@ -157,6 +180,7 @@ export function NewProject({
           return api.setTaskGroup(id, true, keptGoal, folder, create || !chosen, attachments, draft.permission, {
             ...(extraFolders.length ? { extraRoots: extraFolders } : {}),
             leadReview: draft.leadReview,
+            ...(draft.techDepth ? { techDepth: draft.techDepth } : {}),
             review: draft.review,
             start: skilled ? 'manual' : draft.start,
             ...(parsedBudget.value ? { budget: parsedBudget.value } : {}),
@@ -279,6 +303,7 @@ export function NewProject({
               {[
                 t.permissions[draft.permission].label,
                 draft.leadReview ? t.team.leadReviewLine.on : t.team.leadReviewLine.off,
+                ...(draft.techDepth ? [t.techDepth.options[draft.techDepth].label] : []),
                 ...(budgetSummary ? [budgetSummary] : []),
                 ...(skilled ? [] : [k.start[draft.start].label]),
                 k.review[draft.review].label,
@@ -288,6 +313,13 @@ export function NewProject({
           <div className="new-project-more-fields">
             <PermissionField value={draft.permission} disabled={busy} onChange={(permission) => edit({ permission })} />
             <LeadReviewOption enabled={draft.leadReview} disabled={busy} onChange={(leadReview) => edit({ leadReview })} />
+            <TechDepthOption
+              value={draft.techDepth}
+              inherited={globalTechDepth}
+              disabled={busy}
+              help={t.techDepth.projectHelp}
+              onChange={(techDepth) => edit({ techDepth })}
+            />
             <BudgetFields value={budgetDraft} disabled={busy} error={parsedBudget.error} onChange={(budget) => edit({ budget })} />
             {skilled ? (
               <p className="muted small task-start-skills" role="note">

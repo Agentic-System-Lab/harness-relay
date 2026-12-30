@@ -10,6 +10,7 @@ import {
   type SideFollowUpThread,
 } from '../../shared/types';
 import { sideFollowUpQuestionCount, sideFollowUpReplyStepCounts } from '../../shared/sideFollowUp';
+import { buildPlainExplainPrompt } from '../../shared/communication';
 import { api } from '../api';
 import { enterSends, isImeComposing, isTouchScreen } from '../chat';
 import { messageText, speaker } from '../copy';
@@ -159,14 +160,15 @@ export function SideFollowUpPanel({
     });
   };
 
-  const submit = async () => {
-    const text = draft.trim();
-    if ((!text && !files.length) || busy || sendingRef.current || resendingRef.current || !canSend || !connected) return;
+  const submit = async (overrideText?: string) => {
+    const text = (overrideText ?? draft).trim();
+    const useFiles = overrideText === undefined ? files : [];
+    if ((!text && !useFiles.length) || busy || sendingRef.current || resendingRef.current || !canSend || !connected) return;
     sendingRef.current = true;
     setError('');
     setSending(true);
     try {
-      const uploads = files.length ? await readUploads(files, t.composer.readFailed) : undefined;
+      const uploads = useFiles.length ? await readUploads(useFiles, t.composer.readFailed) : undefined;
       const res = await api.sendSideFollowUp(convId, {
         messageId: reply.id,
         text,
@@ -175,10 +177,12 @@ export function SideFollowUpPanel({
         kind,
         ...(kind === 'selection' && quote ? { quote, quoteOccurrence } : {}),
       });
-      setDraft('');
-      setFiles([]);
+      if (overrideText === undefined) {
+        setDraft('');
+        setFiles([]);
+      }
       // Bind target to the persisted threadId so subsequent turns stay pinned to this thread.
-      if (!thread || target.threadId !== res.threadId) {
+      if (!thread || target.threadId !== res.threadId || target.autoPrompt) {
         onSelectTarget(
           kind === 'selection' && quote
             ? { messageId: reply.id, kind: 'selection', quote, quoteOccurrence, threadId: res.threadId }
@@ -192,6 +196,21 @@ export function SideFollowUpPanel({
       setSending(false);
     }
   };
+
+  // One-click plain-language explain entry points open this panel with `autoPrompt` + `autoKey`:
+  // fire once per `autoKey` so the user gets an immediate private explanation without typing.
+  const firedAutoKeyRef = useRef<number | null>(null);
+  const submitRef = useRef(submit);
+  submitRef.current = submit;
+  useEffect(() => {
+    const prompt = target.autoPrompt?.trim();
+    const key = target.autoKey ?? 0;
+    if (!prompt || firedAutoKeyRef.current === key || !canSend || !connected || busy || sendingRef.current) return;
+    firedAutoKeyRef.current = key;
+    void submitRef.current(prompt);
+  }, [target.autoPrompt, target.autoKey, canSend, connected, busy]);
+
+  const replyHasDecision = Boolean(reply.asked || reply.parts.some((p) => p.type === 'ui' && p.asks));
 
   const stop = async () => {
     if (!thread) return;
@@ -464,74 +483,96 @@ export function SideFollowUpPanel({
           {!canSend ? (
             <p className="muted small side-follow-up-readonly">{s.memberUnavailable}</p>
           ) : (
-            <div className={`side-follow-up-input-box${dragging ? ' dragging' : ''}`}>
-              <AttachmentTray files={files} removeFile={removeFile} />
-              <div className="side-follow-up-input-row">
-                <AttachmentPicker addFiles={addFiles} onNotice={setError} />
-                <textarea
-                  ref={inputRef}
-                  rows={1}
-                  value={draft}
-                  disabled={!connected}
-                  readOnly={sending}
-                  placeholder={s.placeholder(name, isLead)}
-                  aria-label={s.panelTitle(name, isLead)}
-                  onChange={(e) => setDraft(e.target.value)}
-                  onPaste={onPaste}
-                  onKeyDown={(e) => {
-                    if (isImeComposing(e)) return; // IME (注音/拼音) candidate selection
-                    if (enterSends(e, isTouchScreen())) {
-                      e.preventDefault();
-                      void submit();
-                    }
-                  }}
-                />
-                <div className="side-follow-up-actions">
-                  <VoiceButton onText={insertVoice} onError={setError} />
-                  {streaming && thread ? (
+            <>
+              {messages.length === 0 && !busy && connected && (
+                <div className="side-follow-up-starters" role="group" aria-label={s.quickStartersLabel}>
+                  <button
+                    type="button"
+                    className="ghost small-button"
+                    onClick={() => void submit(buildPlainExplainPrompt(lang, kind === 'selection' ? 'selection' : 'reply'))}
+                  >
+                    {kind === 'selection' ? s.explainSelection : s.explainReply}
+                  </button>
+                  {replyHasDecision && kind === 'message' && (
                     <button
                       type="button"
-                      className="danger side-follow-up-send"
-                      aria-label={s.stop}
-                      title={s.stop}
-                      onClick={() => void stop()}
+                      className="ghost small-button"
+                      onClick={() => void submit(buildPlainExplainPrompt(lang, 'decision'))}
                     >
-                      <svg width={14} height={14} viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
-                        <rect x="3" y="3" width="10" height="10" rx="2" />
-                      </svg>
-                    </button>
-                  ) : (
-                    <button
-                      type="button"
-                      className="primary side-follow-up-send"
-                      disabled={!canSubmit}
-                      aria-label={s.send}
-                      title={s.send}
-                      onClick={() => void submit()}
-                    >
-                      {sending ? (
-                        <LogoSpinner size={14} />
-                      ) : (
-                        <svg
-                          width={16}
-                          height={16}
-                          viewBox="0 0 24 24"
-                          fill="none"
-                          stroke="currentColor"
-                          strokeWidth="2.2"
-                          strokeLinecap="round"
-                          strokeLinejoin="round"
-                          aria-hidden="true"
-                        >
-                          <path d="M12 19V5" />
-                          <path d="M5 12l7-7 7 7" />
-                        </svg>
-                      )}
+                      {s.explainDecision}
                     </button>
                   )}
                 </div>
+              )}
+              <div className={`side-follow-up-input-box${dragging ? ' dragging' : ''}`}>
+                <AttachmentTray files={files} removeFile={removeFile} />
+                <div className="side-follow-up-input-row">
+                  <AttachmentPicker addFiles={addFiles} onNotice={setError} />
+                  <textarea
+                    ref={inputRef}
+                    rows={1}
+                    value={draft}
+                    disabled={!connected}
+                    readOnly={sending}
+                    placeholder={s.placeholder(name, isLead)}
+                    aria-label={s.panelTitle(name, isLead)}
+                    onChange={(e) => setDraft(e.target.value)}
+                    onPaste={onPaste}
+                    onKeyDown={(e) => {
+                      if (isImeComposing(e)) return; // IME (注音/拼音) candidate selection
+                      if (enterSends(e, isTouchScreen())) {
+                        e.preventDefault();
+                        void submit();
+                      }
+                    }}
+                  />
+                  <div className="side-follow-up-actions">
+                    <VoiceButton onText={insertVoice} onError={setError} />
+                    {streaming && thread ? (
+                      <button
+                        type="button"
+                        className="danger side-follow-up-send"
+                        aria-label={s.stop}
+                        title={s.stop}
+                        onClick={() => void stop()}
+                      >
+                        <svg width={14} height={14} viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+                          <rect x="3" y="3" width="10" height="10" rx="2" />
+                        </svg>
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        className="primary side-follow-up-send"
+                        disabled={!canSubmit}
+                        aria-label={s.send}
+                        title={s.send}
+                        onClick={() => void submit()}
+                      >
+                        {sending ? (
+                          <LogoSpinner size={14} />
+                        ) : (
+                          <svg
+                            width={16}
+                            height={16}
+                            viewBox="0 0 24 24"
+                            fill="none"
+                            stroke="currentColor"
+                            strokeWidth="2.2"
+                            strokeLinecap="round"
+                            strokeLinejoin="round"
+                            aria-hidden="true"
+                          >
+                            <path d="M12 19V5" />
+                            <path d="M5 12l7-7 7 7" />
+                          </svg>
+                        )}
+                      </button>
+                    )}
+                  </div>
+                </div>
               </div>
-            </div>
+            </>
           )}
         </footer>
       </aside>

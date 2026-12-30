@@ -9,6 +9,7 @@ import {
   type ProjectBriefDraft,
   type ProjectBriefSynthesis,
   type ProjectPlan,
+  type TechDepth,
 } from '../shared/types';
 import type { OutputSchema } from './agents/types';
 import { dataAttr, dataBody } from './gateway';
@@ -129,6 +130,7 @@ export function buildProjectBriefPrompt(o: {
   goal: string;
   transcript: readonly TranscriptEntry[];
   existingBrief?: string;
+  techDepth?: TechDepth;
 }): string {
   const existingBlock = o.existingBrief?.trim()
     ? `
@@ -155,7 +157,11 @@ ${discussion}
 
 Produce:
 1. "goal": A clear, self-contained, actionable project goal (at most ${TASK_LIMITS.goalChars} characters, ideally 2 to 6 crisp sentences) in plain text without Markdown syntax, incorporating every confirmed decision, scope boundary, and acceptance criterion from the discussion. Every future task thread receives this goal directly in its context.
-2. "brief": A complete, well-structured Markdown requirements brief (at most ${PROJECT_BRIEF_LIMITS.briefChars} characters) that will be saved as ${PROJECT_BRIEF_FILENAME} and shared with the task planner and every execution task so no details are lost. Include sections such as Scope, Non-goals, Key Decisions & Trade-offs, Constraints, and Acceptance Criteria (only sections supported by the discussion or existing goal — never invent unconfirmed facts). Leave "brief" as "" only if "goal" alone already captures every single detail with zero loss.
+2. "brief": A complete, well-structured Markdown requirements brief (at most ${PROJECT_BRIEF_LIMITS.briefChars} characters) that will be saved as ${PROJECT_BRIEF_FILENAME} and shared with the task planner and every execution task so no details are lost. ${
+    o.techDepth === 'technical'
+      ? 'Include sections such as Scope, Non-goals, Key Decisions & Trade-offs, Technical Constraints, and Acceptance Criteria (only sections supported by the discussion or existing goal — never invent unconfirmed facts).'
+      : 'Put the plain-language human-readable overview FIRST (Goal & User Experience, Scope, Non-goals, Acceptance Criteria in everyday words), and keep any technical architecture choices or implementation defaults cleanly separated at the bottom under a dedicated "Technical Defaults & Implementation Notes" section so non-technical readers can review the user-facing parts easily while execution teams still get lossless engineering specs (only include facts supported by the discussion or existing goal — never invent unconfirmed facts).'
+  } Leave "brief" as "" only if "goal" alone already captures every single detail with zero loss.
 3. "summary": One or two short sentences explaining what was clarified or updated compared to the initial goal (at most ${PROJECT_BRIEF_LIMITS.summaryChars} characters).
 - Write in the language the user used in the discussion and goal.
 - Never include secrets, tokens, or passwords.
@@ -225,9 +231,18 @@ export function buildDiscoveryOpeningMessage(o: {
   goal: string;
   plan?: Pick<ProjectPlan, 'direction' | 'assumptions' | 'openQuestions'>;
   lang: 'en' | 'zh-TW';
+  techDepth?: TechDepth;
 }): string {
   const goal = o.goal.trim();
   const hasPlanContext = Boolean(o.plan && (o.plan.direction || o.plan.assumptions?.length || o.plan.openQuestions?.length));
+  const plainGuideZh =
+    o.techDepth === 'technical'
+      ? '請先檢視目標與專案資料夾／附加檔案（若有），先不要動工，提出最關鍵的 3–5 個問題來幫我釐清範圍、非目標、架構取捨、限制與驗收標準。'
+      : '請先檢視目標與專案資料夾／附加檔案（若有），先不要動工。請用白話、只針對會影響我實際使用體驗、範圍或花費的地方提出最關鍵的 3–5 個問題（附建議選項）；純技術架構或實作細節請先由你採用最簡單穩妥的預設做法，不必拿來考我。';
+  const plainGuideEn =
+    o.techDepth === 'technical'
+      ? 'Please inspect the goal and any project folder or attached files first without making changes, then ask 3–5 focused questions to clarify scope, non-goals, architecture trade-offs, constraints, and acceptance criteria.'
+      : 'Please inspect the goal and any project folder or attached files first without making changes. Ask 3–5 concise questions in plain everyday language focused only on user experience, scope, constraints, or cost (with recommended options); pick the simplest, safest technical defaults yourself instead of quizzing me on architecture details.';
   if (o.lang === 'zh-TW') {
     const lines = [`我想先和你釐清專案「${o.name}」的需求，再拆解與啟動任務。`, '', `目前的初步目標：`, goal];
     if (hasPlanContext && o.plan) {
@@ -242,10 +257,7 @@ export function buildDiscoveryOpeningMessage(o: {
         for (const q of o.plan.openQuestions) lines.push(`  - ${q}`);
       }
     } else {
-      lines.push(
-        '',
-        '請先檢視目標與專案資料夾／附加檔案（若有），先不要動工，提出最關鍵的 3–5 個問題來幫我釐清範圍、非目標、限制與驗收標準。',
-      );
+      lines.push('', plainGuideZh);
     }
     return lines.join('\n');
   }
@@ -270,10 +282,7 @@ export function buildDiscoveryOpeningMessage(o: {
       for (const q of o.plan.openQuestions) lines.push(`  - ${q}`);
     }
   } else {
-    lines.push(
-      '',
-      'Please inspect the goal and any project folder or attached files first without making changes, then ask 3–5 focused questions to clarify scope, non-goals, constraints, and acceptance criteria.',
-    );
+    lines.push('', plainGuideEn);
   }
   return lines.join('\n');
 }

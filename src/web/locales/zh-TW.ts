@@ -1104,7 +1104,10 @@ export const zhTW = {
       adjust: '想怎麼調整？（選填）',
       dismiss: '不用了',
       assumptions: '這次規劃的假設',
-      openQuestions: '建議先釐清的問題',
+      techDefaults: (n: number) => `團隊暫定的技術做法（${n} 項，不熟技術可略過）`,
+      openQuestions: '需要你確認的問題',
+      explainQuestion: '白話解讀',
+      explainQuestionTitle: '請首席成員用白話說明這題在決定什麼、差別與建議做法',
       clarify: '改與首席成員對話釐清',
       clarifyHint: '帶著目前目標與待釐清問題開一個唯讀對話，討論定案後再重新規劃。',
       keep: (title: string) => `開始「${title}」`,
@@ -1130,6 +1133,8 @@ export const zhTW = {
       barWaitingLeadHintWithTasks: '等待首席成員提出釐清問題；回答問題後才能更新目標並檢視任務。',
       barNeedAnswerHint: '請先在下方回答首席成員的問題，才能整理目標並規劃任務。',
       barNeedAnswerHintWithTasks: '請先在下方回答首席成員的問題，才能更新目標並檢視任務。',
+      delegateTech: '技術細節交給團隊決定',
+      delegateTechTitle: '請首席成員採用最簡單穩妥的技術預設，只用白話確認使用體驗與範圍',
       dialogNeedAnswer: '請先回到需求釐清對話回答首席成員的問題，才能整理專案目標與規格並規劃任務。',
       boardPendingTitle: '正在等候你回答需求釐清問題',
       boardPendingHint: '請先在需求釐清對話中回答首席成員的問題，才能規劃任務。',
@@ -2259,6 +2264,10 @@ export const zhTW = {
     askedTag: '向你提問',
     askWaiting: '等你回答',
     askNote: (name: string) => `直接在下方回覆：@${name} 會依你的回答給出完整答案，團隊再接著往下。`,
+    askDelegate: '交給團隊決定',
+    askDelegateTitle: '請團隊採用最簡單穩妥的建議做法直接進行，再用白話說明影響',
+    askExplain: '幫我白話分析',
+    askExplainTitle: '私下請成員用白話解釋問題與選項差別，不影響主對話',
     askSkip: '略過，讓團隊繼續',
     queuedTitle: '在團隊回覆途中送出，於之後的回合送達；當時正在發言的成員，下一次發言時才會看到。',
     // Steering: the message went into these members' running turns.
@@ -5922,6 +5931,11 @@ export const zhTW = {
     closed: '已改用文字回覆',
     later: '等這一輪結束後就能回答',
     submit: '送出選擇',
+    delegateButton: '交給團隊決定（採用建議）',
+    delegateTitle: '不熟這些技術細節時，直接採用團隊建議的預設做法繼續進行',
+    delegateFallback: '由團隊依建議做法決定',
+    explainButton: '幫我白話分析',
+    explainTitle: '在側邊私下請成員用白話拆解這些選項的差別與建議',
     plainView: '檢視純文字',
     interactiveView: '切回互動檢視',
     viewCode: '檢視程式碼',
@@ -6791,6 +6805,7 @@ export const zhTW = {
         longTerm: '記憶, 長期記憶, 記住, 忘記, 筆記, memory',
         suggestions: '提議, 建議, 探索, 推薦, 探索主題, 收件匣, suggestion, explore',
         focus: '重點, 本輪重點, 結論, 摘要, 收合, 展開, 完整回覆, 閱讀, focus, summary',
+        techDepth: '白話, 技術, 深度, 新手, 說明程度, 溝通, 術語, plain, technical, jargon, depth',
         config:
           '首席成員設定, 代理設定, 首席代理, agent config, mcp, mcp server, skill, hook, tool, 工具, 內建工具, 記憶, memory, 指示, instructions, plugin, subagent',
         member:
@@ -7789,7 +7804,7 @@ export const zhTW = {
       },
       {
         title: '收到回覆後',
-        body: '點回覆可展開記憶卡片或朗讀重點與語音簡報；點追問或選取文字可在側邊私下追問；遇模型政策限制時可一鍵改交其他成員。打 / 可挑技能，回覆也能附互動卡片與畫布。',
+        body: '點回覆可展開記憶卡片或朗讀重點與語音簡報；可設定技術說明程度、選取文字一鍵白話解釋或私下追問，提問與決策卡可交給團隊決定；遇模型政策限制可一鍵切換成員，打 / 可挑技能。',
         action: '開啟語音輸出設定',
       },
       {
@@ -7803,7 +7818,7 @@ export const zhTW = {
       },
       {
         title: '專案',
-        body: '建立支援多資料夾的專案：釐清規格、用看板與帳本同步、預設自動往下進行、在頁首唯讀問首席、一鍵分享專案，還能連結關聯專案共享帳本、透過首席半自動跨專案溝通，並在跨專案地圖總覽依賴。',
+        body: '建立支援多資料夾的專案：白話釐清規格（技術細節可交給團隊決定）、檢視折疊技術預設與逐題白話解讀、用看板與帳本同步、預設自動往下進行、唯讀問首席、一鍵分享專案，並連結關聯專案跨專案溝通。',
       },
       {
         title: '其他裝置直連',
@@ -7985,6 +8000,11 @@ export const zhTW = {
     wholeReplyTab: '整則回覆',
     showInReply: '回到原文',
     askSelection: (name: string, lead = false) => `追問 ${lead ? name : `@${name}`}`,
+    explainSelection: '白話解釋',
+    explainSelectionTitle: '用非技術白話私下解釋選取的內容，不影響主對話',
+    explainReply: '白話翻譯這則回覆',
+    explainDecision: '幫我白話分析怎麼選',
+    quickStartersLabel: '快速提問',
     openSelectionHistory: (name: string, count: number, lead = false) =>
       `查看與 ${lead ? name : `@${name}`} 針對這段文字的追問紀錄（${count} 次）`,
     emptyMessage: (name: string, lead = false) =>
@@ -8005,6 +8025,28 @@ export const zhTW = {
     stepsIncluded: (thoughts: number, actions: number) => {
       const parts = [thoughts > 0 ? `${thoughts} 段思考` : '', actions > 0 ? `${actions} 個步驟` : ''].filter(Boolean);
       return `已帶入這則回覆的思考過程（${parts.join(' · ')}）`;
+    },
+  },
+
+  techDepth: {
+    title: '技術說明程度',
+    summary: '控制成員用白話結果或完整工程細節溝通與提問',
+    hint: '決定成員解釋技術內容、釐清需求與提出選擇時的深度。單一對話或專案可另外覆蓋。',
+    projectHelp: '決定這個專案的需求釐清、規劃草案與任務成員要多白話地溝通。',
+    inherit: (resolvedLabel: string) => `沿用預設（${resolvedLabel}）`,
+    options: {
+      plain: {
+        label: '白話優先',
+        hint: '先講結果與對你的影響，不拿架構與實作細節考你，技術決策先採用建議預設。',
+      },
+      balanced: {
+        label: '平衡',
+        hint: '先講白話影響，再補關鍵取捨與建議預設。',
+      },
+      technical: {
+        label: '完整工程細節',
+        hint: '直接討論架構、檔案與實作細節。',
+      },
     },
   },
 };

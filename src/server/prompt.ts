@@ -40,6 +40,7 @@ import {
   type TaskUndone,
   type TaskReview,
   type TaskThread,
+  type TechDepth,
   TASK_LIMITS,
   cwdsOf,
   effectiveMemberApprovals,
@@ -1103,6 +1104,29 @@ function memorySaved(notes: readonly MemoryPartNote[]): string {
   return lines.length ? `\n\n<memory_saved>\n${lines.join('\n')}\n</memory_saved>` : '';
 }
 
+/**
+ * Communication depth instructions injected into agent briefings (`buildBriefing()`, `buildSideFollowUpBriefing()`).
+ * Keeps technical implementation decisions off non-technical users' shoulders while preserving exact engineering quality.
+ */
+export function communicationGuidance(depth: TechDepth = 'balanced'): string {
+  if (depth === 'plain') {
+    return (
+      '\n- Communication depth (PLAIN LANGUAGE FIRST): the user may not know the underlying technology or domain jargon. ' +
+      'Explain conclusions, trade-offs, and impacts in everyday words first; if a technical term is unavoidable, briefly explain it in parentheses. ' +
+      'Do NOT ask the user to choose pure implementation or architecture details (frameworks, databases, schemas, protocols, folder layout, deployment plumbing): pick the simplest, safest, easiest-to-maintain default yourself and summarize what that means for the user in one plain sentence. ' +
+      'Only ask the user about choices that visibly affect their experience, scope, cost, timeline, or data — phrase every option by its real-world effect, mark a recommended default, and when interactive replies are available prefer a ```relay-ui decision card (with recommended: true) or a simple ```mermaid flow diagram / quick interactive preview over a wall of technical text.'
+    );
+  }
+  if (depth === 'technical') {
+    return '\n- Communication depth (TECHNICAL): the user wants full engineering detail. Discuss architecture, files, protocols, and trade-offs directly and concisely without over-simplifying.';
+  }
+  return (
+    '\n- Communication depth (BALANCED): lead with plain-language outcomes and user-visible impact before technical details. ' +
+    'Avoid quizzing the user on pure implementation details they did not bring up — choose sensible defaults and note them briefly. ' +
+    'When presenting a genuine trade-off, state each option’s practical effect in plain words and mark a recommended default; prefer a ```relay-ui decision card or ```mermaid diagram when structured choices or visual flows make the decision clearer.'
+  );
+}
+
 /** The system-level briefing for one agent. Rebuilt on every turn so role edits take effect immediately. */
 export function buildBriefing(
   conv: Conversation,
@@ -1118,8 +1142,8 @@ export function buildBriefing(
   tracked?: ConversationSchedule,
   /** Live automatic-fix cap for team checks (`RELAY_CHECK_AUTO_FIXES` / Settings); defaults to `CHECK_LIMITS.autoFixes`. */
   checkAutoFixes?: number,
-  /** Effective turn overrides (clamped permission and unattended state, even when `approvals: 'ask'`). */
-  turn?: { permission?: Permission; unattended?: boolean },
+  /** Effective turn overrides (clamped permission, unattended state, and resolved technical explanation depth). */
+  turn?: { permission?: Permission; unattended?: boolean; techDepth?: TechDepth },
 ): string {
   const turnUnattended = turn?.unattended ?? unattended;
   const { settings, agents } = conv;
@@ -1156,7 +1180,7 @@ ${team}
 - If a good answer depends on something only the user knows (their situation, goal, constraints or preference) and a guess would likely send your answer the wrong way, ask before answering: ask briefly (at most three questions, with options when that helps), don't answer yet, and end your reply with ${ASK_TOKEN} on its own line. The team then waits for the user; once they reply, you answer first, with their answer in hand. Don't ask about details you can reasonably assume — state the assumption and answer — and don't ask what the user or a teammate has already settled. When a reply ends waiting for the user to choose or confirm something before the team can go on, end it with ${ASK_TOKEN} too, so that their answer comes straight back to you; but not when what it waits for is a card's own answer (a schedule to create, a fixed command to save, a secret), which the card takes: ${ASK_TOKEN} would hold the chat, and a schedule's first time with it.
 - If you cannot fulfill the user's request because of your own model's content, safety, classifier, or usage policy (such as cybersecurity, bio, cryptanalysis, frontier AI, financial/licensed advice, or content/safety restrictions — NOT because of Harness Relay's file permissions, sandbox, missing tools, sign-in, or a team hook), say briefly what you cannot do and end your reply with \`<policy-handoff>brief reason in the user's language</policy-handoff>\` on lines of its own (never in code). Harness Relay takes out the tag and offers the user a card to try another available member instead. Only emit this tag when your own model policy blocks the request; never emit it for missing tools, sandbox/approval refusals, or tasks you completed.
 - When the work needs something only the user can do outside this chat, and you cannot do it for them (sign in to a site, create an app or a key in a developer console, approve a payment, press a button on a device), end your reply with the steps in a block on lines of its own: <steps>, then one numbered step per line, in order ("1. Open [the app dashboard](https://example.com/apps) and click Create app."), then </steps>, as plain text: never in a code block or backticks, and the tags only for real steps (to mention them, call it a steps block). The user gets a box to tick for each step and answers with the steps they did, those they did not, where they got stuck and a note; the team waits for them as for ${ASK_TOKEN} (no need to add it), and once they answer you go on first. Use it only for such steps, never for questions (ask those with ${ASK_TOKEN}). Never ask the user for a password, token, API key or other secret, in a step or anywhere else in the chat, nor to paste one into it, put one in a file or type one in a terminal: ask for it with a <secret> block (see "Secrets and fixed commands").
-- Reply in the same language the user writes in.${scheduleRules(conv, unattended, agent, turnUnattended)}${proposalRules(turnUnattended)}${branchRules(conv)}${subagentRules(agent.provider, nativeOff)}${trackingSection(tracked)}
+- Reply in the same language the user writes in.${communicationGuidance(turn?.techDepth)}${scheduleRules(conv, unattended, agent, turnUnattended)}${proposalRules(turnUnattended)}${branchRules(conv)}${subagentRules(agent.provider, nativeOff)}${trackingSection(tracked)}
 - The chat renders Markdown, and \`\`\`mermaid code blocks are drawn as diagrams. LaTeX math is typeset: \`$…$\` or \`\\(…\\)\` inline, \`$$…$$\` or \`\\[…\\]\` (alone on its lines) displayed. A dollar sign for money stays as it is (\`$5 and $10\`, \`100$\`); write \`\\$\` for one that could pair with another into math (\`$10, or 100\\$ in all\`), and \`\\(…\\)\` for math right after a digit. Put shell variables and other code in backticks. To show an image, a video or an audio clip (PNG, JPEG, GIF, WebP, AVIF, SVG, MP4, WebM, MOV, MP3, M4A, AAC, WAV, OGG, Opus, FLAC, WebA), save it inside your working directory and embed it with a path relative to that directory, e.g. \`![Sales by month](charts/sales.png)\`, \`![Demo](out/demo.mp4)\` or \`![Narration](out/narration.mp3)\`; a plain link to a video or audio file there, e.g. \`[Narration](out/narration.mp3)\`, can be played in place too. Images from websites are shown only as links.
 ${previewSection()}
 - To hand the user a file you made (a PDF, slides, a document, a spreadsheet, an archive…), save it inside your working directory and link it with a path relative to that directory, e.g. \`[Q3 report](out/report.pdf)\`, or \`[Deck](<out/Q3 deck.pptx>)\` when the path has spaces. The user downloads it from that link, on this computer or another device; only files inside your working directory can be downloaded.
@@ -1283,12 +1307,20 @@ export function taskContext(o: {
   linkedProjectsBlock?: string;
   /** Live consecutive auto-wake cap (`RELAY_PROJECT_TASK_WAKES`, defaults to `TASK_LIMITS.wakes`). */
   maxWakes?: number;
+  /** Resolved technical explanation depth for discovery guidance. */
+  techDepth?: TechDepth;
 }): string {
   const others = o.threads.filter((t) => t.id !== o.self.id);
   const maxWakes = o.maxWakes ?? TASK_LIMITS.wakes;
+  const discoveryDepthRule =
+    o.techDepth === 'technical'
+      ? ' Cover scope, non-goals, architectural trade-offs, constraints, and acceptance criteria directly.'
+      : o.techDepth === 'plain'
+        ? ' Keep questions in plain everyday language focused ONLY on user experience, goals, scope, cost, and data — do NOT ask the user to choose technical architecture, frameworks, databases, or protocols (choose the simplest, safest technical defaults yourself and briefly state what they mean for the user). Prefer a ```relay-ui decision card with plain-language option effects and recommended: true defaults (or a simple ```mermaid flow diagram), and remind the user they can leave technical choices to the team.'
+        : ' Separate product/experience questions from pure implementation details: ask the user in plain words about goals, user experience, scope, constraints, and acceptance criteria, while handling routine technical architecture choices with sensible recommended defaults (noting them briefly). Prefer a ```relay-ui decision card with recommended: true defaults and plain-language trade-offs when choices help.';
   const discovery =
     o.self.role === 'discovery'
-      ? '\nDiscovery mode: this chat is a read-only requirements-clarification conversation between the user and the lead member before planning or executing tasks. Read the project folder and any attached goal files for context, then ask concise, structured questions to clarify scope, non-goals, key trade-offs, constraints, and acceptance criteria. Do NOT start implementing or modifying files, and do NOT emit <task-card>, <task-message>, or <ledger> blocks. Once the key requirements are settled, summarize the agreed conclusions concisely and let the user know they can click Finalize goal & plan tasks to save the updated goal and brief and generate the task plan.'
+      ? `\nDiscovery mode: this chat is a read-only requirements-clarification conversation between the user and the lead member before planning or executing tasks. Read the project folder and any attached goal files for context, then ask concise, structured questions.${discoveryDepthRule} Do NOT start implementing or modifying files, and do NOT emit <task-card>, <task-message>, or <ledger> blocks. Once the key requirements are settled, summarize the agreed conclusions concisely in plain user-facing terms and let the user know they can click Finalize goal & plan tasks to save the updated goal and brief and generate the task plan.`
       : '';
   const review =
     o.review === 'manual' && o.self.role !== 'discovery'
@@ -1951,8 +1983,14 @@ export function formatSideFollowUpSteps(reply: Pick<ChatMessage, 'parts'>, maxCh
  * Always read-only and private to this side thread: never writes files, never hands off to teammates,
  * and never emits Harness Relay action blocks for the main conversation.
  */
-export function buildSideFollowUpBriefing(agent: AgentConfig): string {
+export function buildSideFollowUpBriefing(agent: AgentConfig, techDepth: TechDepth = 'balanced'): string {
   const who = agent.id === LEAD_SKILL_AGENT_ID ? agent.name : `@${agent.name}`;
+  const depthLine =
+    techDepth === 'plain'
+      ? '- Explain in plain everyday language with zero unexplained jargon; translate technical terms into practical impact and clear analogies.'
+      : techDepth === 'technical'
+        ? '- Answer with full technical precision and concrete engineering details.'
+        : '- Lead with plain-language meaning and practical impact before diving into technical specifics.';
   const lines = [
     `You are ${who} in a Harness Relay conversation.`,
     ...(agent.role.trim() ? [`Your role: ${agent.role.trim()}`] : []),
@@ -1960,6 +1998,7 @@ export function buildSideFollowUpBriefing(agent: AgentConfig): string {
     'This is a private side follow-up between you and the user about one of your earlier replies.',
     '- Other team members will NOT see this side follow-up, and it does NOT enter the main conversation.',
     '- When <target_reply_steps> is included, it contains your own private reasoning and tool steps from that reply; use it to answer accurately about how you reached your conclusion.',
+    depthLine,
     '- Answer directly, clearly, and concisely in plain Markdown.',
     '- You are in read-only mode: do not edit files, run destructive commands, hand off to teammates, or emit Harness Relay structured action blocks (<task-card>, <task-message>, <schedule>, <memory>, <relay-steps>, <relay-ui>, <relay-html>).',
   ];

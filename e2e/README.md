@@ -6,7 +6,7 @@ What the end-to-end tests (`npm run test:e2e`) try today, area by area. They dri
 
 How they work, how to run one and how to write one is in the developer guide, [End-to-end tests](../docs/developer-guide.md#end-to-end-tests). This page is the list of scenarios: when you add, change or remove an end-to-end test, change this page and [its Chinese copy](README.zh-TW.md) in the same commit ([AGENTS.md](../AGENTS.md), "Documentation").
 
-There are 975 tests in 83 spec files, in each browser that runs them (Chromium by default). Some run only on some systems, or only where Harness Relay's own sandbox works: see [Platforms and browsers](#platforms-and-browsers).
+There are 978 tests in 84 spec files, in each browser that runs them (Chromium by default). Some run only on some systems, or only where Harness Relay's own sandbox works: see [Platforms and browsers](#platforms-and-browsers).
 
 ## Running them
 
@@ -46,6 +46,7 @@ In the tables below, the CLI column says which CLIs a test runs with: **each** m
 | [Changing a chat's team](#changing-a-chats-team) | [`team.spec.ts`](specs/team.spec.ts) | 5 | [User guide → Editing the team mid-chat](../docs/user-guide.md#editing-the-team-mid-chat) |
 | [The lead agent's review](#the-lead-agents-review) | [`review.spec.ts`](specs/review.spec.ts) | 16 | [User guide → Lead review](../docs/user-guide.md#lead-review), [Architecture → Lead review](../docs/architecture.md#lead-review) |
 | [Focus reading](#focus-reading) | [`focus.spec.ts`](specs/focus.spec.ts) | 13 | [User guide → Focus reading](../docs/user-guide.md#focus-reading), [Architecture → Focus reading](../docs/architecture.md#focus-reading) |
+| [Accessible technical communication](#accessible-technical-communication) | [`accessible-tech.spec.ts`](specs/accessible-tech.spec.ts) | 3 | [User guide → Technical explanation depth & plain-language help](../docs/user-guide.md#technical-explanation-depth--plain-language-help), [Architecture → Accessible technical communication](../docs/architecture.md#accessible-technical-communication) |
 | [Team checks](#team-checks) | [`checks.spec.ts`](specs/checks.spec.ts) | 13 | [User guide → Team checks](../docs/user-guide.md#team-checks), [Architecture → Team checks](../docs/architecture.md#team-checks) |
 | [A member's model and reasoning effort](#a-members-model-and-reasoning-effort) | [`models.spec.ts`](specs/models.spec.ts) | 13 | [User guide → Default model and reasoning effort](../docs/user-guide.md#default-model-and-reasoning-effort), [Team members](../docs/user-guide.md#team-members) |
 | [How members take turns](#how-members-take-turns) | [`turns.spec.ts`](specs/turns.spec.ts) | 65 | [Architecture → Turn scheduling](../docs/architecture.md#turn-scheduling-modes), [How agents share context](../docs/architecture.md#how-agents-share-context) |
@@ -234,6 +235,16 @@ The three examples stay on one line on the landing pages and the first-chat guid
 | Shows decision model probability, pass/miss status, and threshold in Question usage when enabled | Claude Code | With a local mock SystemOne server configured in Labs (`minConfidence: 0.85`), the first question misses `firstQuestion` (72% → `Not passed (threshold 85%)`, falling back to Team planning) while `leadReview` passes (`96% · Passed · skip review`); a follow-up passes `keepTeam` (`93% · Passed · keep team`, skipping Team planning), and all decision rows persist across reload with `—` in token/cost cells. Each skipped review leaves a card that says so, with **Review anyway** only on the one that ends the chat; clicked, the review runs (the same card ready) and Question usage adds its **Lead review** row after the pre-filter's. |
 | In Chinese, on a narrow phone: the review card | Claude Code | At 320px, in Chinese, the card has its title, the kind (風險), the steps, how many replies it read and **交給團隊**, and the page does not scroll sideways. |
 | In Chinese: Question usage shows decision model probability, pass/miss status, and threshold | Claude Code | With a mock SystemOne server in `zh-TW`, verifies `決策模型 · 首題分流 · 72% · 未過（閾值 85%）` (falling back to 組隊規劃) and `決策模型 · 沿用團隊 · 93% · 通過 · 沿用團隊（閾值 85%）` (skipping planning) across reload. |
+
+## Accessible technical communication
+
+[`accessible-tech.spec.ts`](specs/accessible-tech.spec.ts): **Technical explanation depth** (Settings → Members → Lead member, per-chat/per-project overrides), one-click **Explain plainly** on highlighted text and waiting questions/plans, and one-click **Let the team decide** delegation across chats, `relay-ui` decision cards, and project discovery bars.
+
+| Scenario | CLI | What is checked |
+| --- | --- | --- |
+| Settings → Lead member → Technical explanation depth saves, persists across reload, and is searchable | — | Searching `plain language` in Settings finds the Lead member's **Technical explanation depth** row, selecting **Plain language first** and saving persists across page reload. |
+| One-click plain-language explain on highlighted text, waiting question delegation, and `relay-ui` recommended delegation work across viewports | Claude Code | At 320px/390px/768px/1280px with zero horizontal overflow and zero selection-bar clipping: highlighting text shows the 2-button floating pill (**Ask @Claude** \| **Explain plainly**) that opens private side follow-up and auto-sends without mutating the main chat; clicking **Let the team decide** on a waiting question (`e2e:ask`) or **Let the team decide (use recommended)** on a waiting `relay-ui` decision card (`e2e:uidecide`) resumes the team with recommended defaults. |
+| Project discovery offers "Leave technical details to the team" and PlanCard shows collapsible `techDefaults` plus one-click question explanation | Claude Code | Creating a project with per-project **Plain language first** depth persists `task.techDepth`, shows **Leave technical details to the team** on the discovery bar, renders `PlanCard`'s `techDefaults` collapsed by default (expandable on click) with zero overflow at 320px–1280px, and opens read-only Ask-the-Project from each open question's **Explain plainly** button. |
 
 ## Focus reading
 

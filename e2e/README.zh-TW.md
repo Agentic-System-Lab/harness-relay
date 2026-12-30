@@ -6,7 +6,7 @@
 
 它們如何運作、怎麼執行單一測試、怎麼撰寫新測試，見開發者說明的[端對端測試](../docs/developer-guide.zh-TW.md#端對端測試)。這一頁是情境清單：新增、修改或刪除端對端測試時，請在同一個 commit 裡一起修改這一頁與[英文版](README.md)（見 [AGENTS.md](../AGENTS.md) 的「Documentation」）。
 
-目前共有 83 個 spec 檔、975 個測試，在每個執行的瀏覽器中各跑一次（預設是 Chromium）。有些只在某些系統上執行，或只在 Harness Relay 自己的沙箱能運作的地方執行：見[平台與瀏覽器](#平台與瀏覽器)。
+目前共有 84 個 spec 檔、978 個測試，在每個執行的瀏覽器中各跑一次（預設是 Chromium）。有些只在某些系統上執行，或只在 Harness Relay 自己的沙箱能運作的地方執行：見[平台與瀏覽器](#平台與瀏覽器)。
 
 ## 執行
 
@@ -46,6 +46,7 @@ Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。�
 | [修改對話的團隊](#修改對話的團隊) | [`team.spec.ts`](specs/team.spec.ts) | 5 | [使用者說明 → 對話中修改團隊](../docs/user-guide.zh-TW.md#對話中修改團隊) |
 | [首席 agent 的審閱](#首席-agent-的審閱) | [`review.spec.ts`](specs/review.spec.ts) | 16 | [使用者說明 → 首席 agent 審閱](../docs/user-guide.zh-TW.md#首席成員審閱)、[架構 → 首席 agent 審閱](../docs/architecture.zh-TW.md#首席成員審閱) |
 | [重點閱讀](#重點閱讀) | [`focus.spec.ts`](specs/focus.spec.ts) | 13 | [使用者說明 → 重點閱讀](../docs/user-guide.zh-TW.md#重點閱讀)、[架構 → 重點閱讀](../docs/architecture.zh-TW.md#重點閱讀) |
+| [非技術友善溝通與白話輔助](#非技術友善溝通與白話輔助) | [`accessible-tech.spec.ts`](specs/accessible-tech.spec.ts) | 3 | [使用者說明 → 技術說明程度與白話輔助](../docs/user-guide.zh-TW.md#技術說明程度與白話輔助)、[架構 → 非技術友善溝通與技術說明程度](../docs/architecture.zh-TW.md#非技術友善溝通與技術說明程度) |
 | [團隊檢查](#團隊檢查) | [`checks.spec.ts`](specs/checks.spec.ts) | 13 | [使用者說明 → 團隊檢查](../docs/user-guide.zh-TW.md#團隊檢查)、[架構 → 團隊檢查](../docs/architecture.zh-TW.md#團隊檢查) |
 | [成員的模型與推理強度](#成員的模型與推理強度) | [`models.spec.ts`](specs/models.spec.ts) | 13 | [使用者說明 → 預設模型與推理強度](../docs/user-guide.zh-TW.md#預設模型與推理強度)、[團隊成員](../docs/user-guide.zh-TW.md#團隊成員) |
 | [成員如何輪流發言](#成員如何輪流發言) | [`turns.spec.ts`](specs/turns.spec.ts) | 65 | [架構 → 發言排程](../docs/architecture.zh-TW.md#發言排程模式)、[agent 之間如何共享上下文](../docs/architecture.zh-TW.md#agent-之間如何共享上下文) |
@@ -236,6 +237,16 @@ Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。�
 | 開啟決策模型時，問題用量明細顯示機率、通過/未過與目前閾值 | Claude Code | 在實驗室設定本機假 SystemOne 伺服器（門檻 `0.85`）後，第一題未過 `firstQuestion`（72% → `Not passed (threshold 85%)`，退回組隊規劃）而 `leadReview` 通過略過審閱（96%）；追問通過 `keepTeam`（93%，略過組隊規劃），重新載入後所有決策列皆保留且 token/費用欄顯示 `—`。每次略過的審閱都留下一張說明的卡片，只有結束對話的那張有**仍要審閱**（Review anyway）；按下後審閱會跑（同一張卡片變成已完成），問題用量在預篩那列之後多一列**首席審閱**（Lead review）。 |
 | 中文、窄手機上的審閱卡片 | Claude Code | 在 320px、中文介面下，卡片有標題、類型（風險）、下一步、讀了幾則回覆與 **交給團隊**，頁面不會左右捲動。 |
 | 中文：問題用量明細在開啟決策模型時顯示機率、通過/未過與目前閾值 | Claude Code | 在 `zh-TW` 介面搭配假 SystemOne 伺服器，驗證 `決策模型 · 首題分流 · 72% · 未過（閾值 85%）`（退回組隊規劃）與 `決策模型 · 沿用團隊 · 93% · 通過 · 沿用團隊（閾值 85%）`（略過組隊），並於重新載入後保留。 |
+
+## 非技術友善溝通與白話輔助
+
+[`accessible-tech.spec.ts`](specs/accessible-tech.spec.ts)：**技術說明程度**（設定 → 成員 → 首席成員、個別對話與專案覆蓋）、選取文字與等待提問／規劃草案的一鍵**白話解釋／白話解讀**，以及一般提問、互動選擇卡（`relay-ui`）與專案需求釐清列的一鍵**交給團隊決定**。
+
+| 情境 | CLI | 檢查的內容 |
+| --- | --- | --- |
+| 設定 → 成員 → 首席成員 → 技術說明程度可搜尋、儲存並跨重載保留 | — | 在設定搜尋 `plain language` 可跳到首席成員的**技術說明程度**列；選擇**白話優先**並儲存後，重新載入頁面仍保持選取。 |
+| 選取文字一鍵白話解釋、等待提問委派與 `relay-ui` 建議預設委派於各寬度正常運作 | Claude Code | 於 320px／390px／768px／1280px 驗證零橫向捲動且選取浮動列不裁切：反白文字顯示雙鍵浮動列（**追問 @Claude**｜**白話解釋**），點白話解釋即開啟私下側邊追問並自動送出、不寫入主對話；在等待提問卡（`e2e:ask`）點**交給團隊決定**或在互動決策卡（`e2e:uidecide`）點**交給團隊決定（採用建議）**，以建議預設恢復團隊進度。 |
+| 專案需求釐清提供「技術細節交給團隊決定」，規劃草案顯示可折疊 `techDefaults` 與逐題一鍵白話解讀 | Claude Code | 建立專案時選擇專案專屬**白話優先**並保存於 `task.techDepth`，需求釐清列提供**技術細節交給團隊決定**，`PlanCard` 的 `techDefaults` 預設折疊（點擊可展開）且在 320px–1280px 零橫向捲動，點選待確認問題旁的**白話解讀**開啟唯讀「問專案」面板。 |
 
 ## 重點閱讀
 

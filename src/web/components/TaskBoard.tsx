@@ -26,7 +26,14 @@ import {
   type TaskCard,
   type TaskCardStatus,
   type TaskThread,
+  type TechDepth,
 } from '../../shared/types';
+import {
+  buildPlanQuestionExplainPrompt,
+  planTechDefaultsBlocking,
+  resolveTechDepth,
+  techDefaultsCollapsedByDefault,
+} from '../../shared/communication';
 import {
   composerShowsIdleBroadcastHint,
   defaultProjectMessageTarget,
@@ -890,6 +897,19 @@ export function TaskBoard({
   // On a phone the page keeps a band of its colour at its top as it scrolls, under the menu button
   // (design 10.8), so that nothing passes beneath the button: a hairline under it once the page has
   // scrolled, and the task's name in it once the title has gone under it.
+  const [globalTechDepth, setGlobalTechDepth] = useState<TechDepth>('balanced');
+  useEffect(() => {
+    let live = true;
+    api.getSettings().then(
+      (s) => {
+        if (live && s.techDepth) setGlobalTechDepth(s.techDepth);
+      },
+      () => undefined,
+    );
+    return () => {
+      live = false;
+    };
+  }, [id]);
   const bandRef = useRef<HTMLDivElement>(null);
   const titleRef = useRef<HTMLHeadingElement>(null);
   const planBannerRef = useRef<HTMLDivElement>(null);
@@ -1448,6 +1468,7 @@ export function TaskBoard({
           {adjustingFor === id && (
             <ProjectSettingsDrawer
               board={board}
+              globalTechDepth={globalTechDepth}
               onClose={() => {
                 setAdjustingFor(null);
                 requestAnimationFrame(() => (bandAdjustButton.current ?? adjustButton.current)?.focus({ preventScroll: true }));
@@ -1539,9 +1560,13 @@ export function TaskBoard({
           {board.plan && !planWorking && (
             <PlanCard
               plan={board.plan}
+              techDepth={resolveTechDepth(undefined, board.techDepth, globalTechDepth)}
               clarificationPending={Boolean(board.clarificationPending)}
               onStart={(threads, version) => act(() => api.startProjectPlan(id, threads, version))}
               onPlan={(ask) => act(() => api.planProject(id, board.plan?.mode ?? 'review', ask))}
+              onExplainQuestion={(question) =>
+                void startProjectAsk(buildPlanQuestionExplainPrompt(lang, question), undefined, { entry: 'quick-bar' })
+              }
               onClarify={async () => {
                 setError('');
                 try {
@@ -2165,22 +2190,27 @@ function AdjustmentWorkingBanner({ plan, onDismiss }: { plan: NonNullable<Board[
  */
 function PlanCard({
   plan,
+  techDepth,
   clarificationPending = false,
   projectTitles,
   onStart,
   onPlan,
+  onExplainQuestion,
   onClarify,
   onDismiss,
   onEdit,
   onEditing,
 }: {
   plan: ProjectPlan;
+  techDepth?: TechDepth;
   /** True while requirements clarification awaits the user's answer to the lead member before planning tasks. */
   clarificationPending?: boolean;
   /** The project's tasks' titles, which a planned chat renamed may not take. */
   projectTitles: readonly string[];
   onStart: (threads: PlannedThread[], version: string) => Promise<boolean>;
   onPlan: (ask: string) => Promise<boolean>;
+  /** Opens Ask-the-Project with a plain-language explanation request for one open question. */
+  onExplainQuestion?: (question: string) => void;
   /** Pivots from the proposed or failed plan into a read-only clarification chat with the lead member. */
   onClarify: () => Promise<boolean>;
   onDismiss: () => Promise<boolean>;
@@ -2289,13 +2319,35 @@ function PlanCard({
           </ul>
         </div>
       )}
+      {Boolean(plan.techDefaults?.length) && (
+        <details className="task-plan-notes task-plan-tech-defaults" open={!techDefaultsCollapsedByDefault(techDepth ?? 'balanced')}>
+          <summary className="task-plan-notes-title small">{k.techDefaults(plan.techDefaults!.length)}</summary>
+          <ul>
+            {plan.techDefaults!.map((item, i) => (
+              <li key={i} className="small muted">
+                {item}
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
       {Boolean(plan.openQuestions?.length) && (
         <div className="task-plan-notes task-plan-questions">
           <p className="task-plan-notes-title small">{k.openQuestions}</p>
-          <ul>
+          <ul className="task-plan-question-list">
             {plan.openQuestions!.map((item, i) => (
-              <li key={i} className="small">
-                {item}
+              <li key={i} className="small task-plan-question-row">
+                <span className="task-plan-question-text">{item}</span>
+                {onExplainQuestion && (
+                  <button
+                    type="button"
+                    className="ghost small-button task-plan-explain-btn"
+                    title={k.explainQuestionTitle}
+                    onClick={() => onExplainQuestion(item)}
+                  >
+                    {k.explainQuestion}
+                  </button>
+                )}
               </li>
             ))}
           </ul>
@@ -2384,7 +2436,13 @@ function PlanCard({
         <button
           type="button"
           className="primary"
-          disabled={busy || !kept.length || editing.size > 0 || (clarificationPending && !plan.retryStart)}
+          disabled={
+            busy ||
+            !kept.length ||
+            editing.size > 0 ||
+            (clarificationPending && !plan.retryStart) ||
+            planTechDefaultsBlocking(Boolean(plan.techDefaults?.length), Boolean(plan.openQuestions?.length))
+          }
           onClick={() => run(() => onStart(kept, plan.version ?? String(plan.at)))}
         >
           {plan.retryStart ? t.dialogs.retry : k.start(kept.length)}

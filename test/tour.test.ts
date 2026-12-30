@@ -337,10 +337,14 @@ describe('guided tour', () => {
     // The topics changed? Raise TOUR_VERSION in src/web/tour.ts and give it to each topic changed, so
     // that browsers which read them are asked about them again, then update both values here. For a
     // change not worth asking about again (a typo), update only the fingerprint.
-    expect({ version: TOUR_VERSION, fingerprint }).toEqual({ version: 96, fingerprint: 'dec63c13cca5' });
+    expect({ version: TOUR_VERSION, fingerprint }).toEqual({ version: 97, fingerprint: '9d482db8e755' });
     const repliesIdx = TOUR_STEPS.findIndex((s) => s.id === 'replies');
     expect(en.tour.steps[repliesIdx]!.body).toContain('model policy');
+    expect(en.tour.steps[repliesIdx]!.body).toContain('Explain plainly');
+    expect(en.tour.steps[repliesIdx]!.body).toContain('Let the team decide');
     expect(zhTW.tour.steps[repliesIdx]!.body).toContain('模型政策');
+    expect(zhTW.tour.steps[repliesIdx]!.body).toContain('白話解釋');
+    expect(zhTW.tour.steps[repliesIdx]!.body).toContain('交給團隊決定');
     expect(en.tour.steps[0]!.body).toContain('Anthropic Claude Code');
     expect(en.tour.steps[0]!.body).toContain('OpenAI Codex');
     expect(en.tour.steps[0]!.body).toContain('GitHub Copilot');

@@ -5,6 +5,7 @@ import { homedir } from 'node:os';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { mergeCompactionUsage } from '../shared/compaction';
+import { buildDelegateReplyMessage, resolveTechDepth } from '../shared/communication';
 import { isDefaultMeetingTitle, isMeetingSummaryRequest, meetingSummaryTitleFrom } from '../shared/meeting';
 import {
   ledgerEntryExternallyVisible,
@@ -5081,7 +5082,13 @@ export class Orchestrator {
    * against the original `UiSpec`, saves `answer` onto the part, and posts a readable user message with
    * structured `uiReply` that resumes the asking agent first (holding other parallel askers in `RunPause`).
    */
-  async answerUi(convId: string, messageId: string, partId: string, rawValues: unknown): Promise<{ queued: boolean; summary: string }> {
+  async answerUi(
+    convId: string,
+    messageId: string,
+    partId: string,
+    rawValues: unknown,
+    delegated = false,
+  ): Promise<{ queued: boolean; summary: string }> {
     // Refused before the card changes when a Stop of theirs came after it (`userAct()`).
     const by = this.userAct(convId);
     const conv = this.store.get(convId);
@@ -5096,8 +5103,9 @@ export class Orchestrator {
     const validated = validateUiAnswer(part.spec, rawValues);
     if (!validated.ok) throw new HttpError(400, t().generativeUi.invalidAnswer(validated.error));
     const g = t().generativeUi;
-    const summary =
+    const rawSummary =
       uiAnswerSummary(part.spec, validated.values, { yes: g.yes, no: g.no, separator: g.separator }) || JSON.stringify(validated.values);
+    const summary = delegated ? buildDelegateReplyMessage(currentLang(), 'ui', rawSummary) : rawSummary;
     const agentId = msg.author.kind === 'agent' ? msg.author.agentId : '';
 
     part.answer = { at: Date.now(), values: validated.values, summary };
@@ -7659,6 +7667,7 @@ export class Orchestrator {
           version,
           direction: plan.direction,
           ...(plan.assumptions?.length ? { assumptions: plan.assumptions } : {}),
+          ...(plan.techDefaults?.length ? { techDefaults: plan.techDefaults } : {}),
           ...(plan.openQuestions?.length ? { openQuestions: plan.openQuestions } : {}),
           threads: plan.threads,
           at: Date.now(),
@@ -7791,6 +7800,7 @@ export class Orchestrator {
         goal: group.task.goal,
         ...(plan && (plan.direction || plan.assumptions?.length || plan.openQuestions?.length) ? { plan } : {}),
         lang: currentLang(),
+        techDepth: resolveTechDepth(undefined, group.task.techDepth, this.settings.techDepth),
       });
       // Mark the auto-seeded opening with `openingSource: 'project'` so Relay-generated text and any
       // lead-authored plan direction/assumptions/openQuestions stay `OriginSuggested{}` (never trusted as user words).
@@ -12361,7 +12371,14 @@ export class Orchestrator {
                   backends: this.settings.backendsFor(lead.provider),
                   ...this.settings.leadRunNative(attemptLead, 'review'),
                   sandboxTerminal: this.settings.sandboxTerminal(lead.provider),
-                  prompt: buildReviewPrompt(material, conv.agents, conv.settings, worktrees, team),
+                  prompt: buildReviewPrompt(
+                    material,
+                    conv.agents,
+                    conv.settings,
+                    worktrees,
+                    team,
+                    resolveTechDepth(conv.settings.techDepth, this.store.taskGroupOf(conv.id)?.task?.techDepth, this.settings.techDepth),
+                  ),
                   systemPrompt: REVIEWER_BRIEFING,
                   outputSchema: REVIEW_SCHEMA,
                   cwd: conv.settings.cwd,
@@ -19931,7 +19948,12 @@ export class Orchestrator {
         const scheduled = this.scheduleNow(conv, seen);
         // Its task group, told when it changed since this session last heard it, and the task's messages
         // for this thread that came since its last turn (`task:` and `task-read:` keys).
-        const tasked = taskNow(this.store, conv, seen, agent, this.settings.limits().projectTaskWakes);
+        const techDepth = resolveTechDepth(
+          conv.settings.techDepth,
+          this.store.taskGroupOf(conv.id)?.task?.techDepth,
+          this.settings.techDepth,
+        );
+        const tasked = taskNow(this.store, conv, seen, agent, this.settings.limits().projectTaskWakes, techDepth);
         taskReadSeq = tasked?.readSeq;
         taskViewCommit = tasked?.viewCommit;
         taskExpectingReplies = tasked?.expectingReplies ?? [];
@@ -20517,7 +20539,15 @@ export class Orchestrator {
                 Boolean(run.refuseApprovals),
                 this.trackingSource(run)?.schedule,
                 this.settings.limits().checkAutoFixes,
-                { permission, unattended: unattendedRun },
+                {
+                  permission,
+                  unattended: unattendedRun,
+                  techDepth: resolveTechDepth(
+                    conv.settings.techDepth,
+                    this.store.taskGroupOf(conv.id)?.task?.techDepth,
+                    this.settings.techDepth,
+                  ),
+                },
               ),
               sessionId: state.sessionId,
               cwd,
@@ -22074,7 +22104,12 @@ export class Orchestrator {
       let account = agent.account ?? '';
       let modelChoice = agent.model;
       let effortChoice = agent.effort;
-      const systemPrompt = buildSideFollowUpBriefing(agent);
+      const sideDepth = resolveTechDepth(
+        conv.settings.techDepth,
+        this.store.taskGroupOf(conv.id)?.task?.techDepth,
+        this.settings.techDepth,
+      );
+      const systemPrompt = buildSideFollowUpBriefing(agent, sideDepth);
       const denial = process.platform === 'win32' ? undefined : await this.projectDenials(conv, isOpenProvider(agent.provider));
       const siblingSideDirs: string[] = [];
       if (process.platform !== 'win32') {

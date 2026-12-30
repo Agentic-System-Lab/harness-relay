@@ -11432,3 +11432,90 @@ law policy_handoff_apply_switches_existing_member:
 law policy_handoff_apply_adds_and_switches_provider:
   {Sec.policy_handoff_apply_action(True{}, True{}, True{}, False{}, True{}, False{}, True{}, False{}) == Sec.HandoffAddAndSwitch{} : Sec.PolicyHandoffAction}
 
+# --- Accessible technical communication (src/shared/communication.ts) -------
+
+law tech_depth_conv_override_wins:
+  for c: Focus.TechDepth
+  for p: Focus.OptTechDepth
+  for g: Focus.TechDepth
+  {Focus.resolve_tech_depth(Focus.DepthSome{c}, p, g) == c : Focus.TechDepth}
+
+law tech_depth_project_override_wins:
+  for p: Focus.TechDepth
+  for g: Focus.TechDepth
+  {Focus.resolve_tech_depth(Focus.DepthNone{}, Focus.DepthSome{p}, g) == p : Focus.TechDepth}
+
+law tech_depth_global_fallback:
+  for g: Focus.TechDepth
+  {Focus.resolve_tech_depth(Focus.DepthNone{}, Focus.DepthNone{}, g) == g : Focus.TechDepth}
+
+law delegate_ui_never_unattended:
+  for w: Bool
+  for pm: Bool
+  for r: Bool
+  for c: Bool
+  for res: Bool
+  {Focus.delegate_ui_allowed(w, pm, r, c, True{}, res) == False{} : Bool}
+
+law delegate_ui_never_restricted:
+  for w: Bool
+  for pm: Bool
+  for r: Bool
+  for c: Bool
+  for u: Bool
+  {Focus.delegate_ui_allowed(w, pm, r, c, u, True{}) == False{} : Bool}
+
+law delegate_ui_never_in_plain_mode:
+  for w: Bool
+  for r: Bool
+  for c: Bool
+  for u: Bool
+  for res: Bool
+  {Focus.delegate_ui_allowed(w, True{}, r, c, u, res) == False{} : Bool}
+
+law delegate_ui_allowed_when_ready:
+  {Focus.delegate_ui_allowed(True{}, False{}, False{}, True{}, False{}, False{}) == True{} : Bool}
+
+law delegate_ask_never_unattended:
+  for w: Bool
+  for r: Bool
+  for c: Bool
+  for res: Bool
+  {Focus.delegate_ask_allowed(w, r, c, True{}, res) == False{} : Bool}
+
+law delegate_ask_never_restricted:
+  for w: Bool
+  for r: Bool
+  for c: Bool
+  for u: Bool
+  {Focus.delegate_ask_allowed(w, r, c, u, True{}) == False{} : Bool}
+
+law explain_side_never_when_deleted:
+  for re: Bool
+  for ia: Bool
+  for id: Bool
+  for ip: Bool
+  for ht: Bool
+  for ac: Bool
+  for mp: Bool
+  for tb: Bool
+  for be: Bool
+  {Focus.explain_side_action_allowed(re, ia, id, ip, ht, ac, mp, tb, True{}, be) == False{} : Bool}
+
+law explain_side_never_when_passed:
+  for re: Bool
+  for ia: Bool
+  for id: Bool
+  for ht: Bool
+  for ac: Bool
+  for mp: Bool
+  for tb: Bool
+  for cd: Bool
+  for be: Bool
+  {Focus.explain_side_action_allowed(re, ia, id, True{}, ht, ac, mp, tb, cd, be) == False{} : Bool}
+
+law plan_tech_defaults_never_block:
+  for td: Bool
+  for oq: Bool
+  {Focus.plan_tech_defaults_blocking(td, oq) == False{} : Bool}
+

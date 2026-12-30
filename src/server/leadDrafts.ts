@@ -1,6 +1,7 @@
 import { mkdirSync, readdirSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { validTimeZone } from '../shared/schedule';
+import { resolveTechDepth } from '../shared/communication';
 import {
   PROJECT_ASK_LIMITS,
   PROVIDERS,
@@ -205,6 +206,7 @@ interface DraftRun {
 export interface ProjectPlanDraft {
   direction: string;
   assumptions?: string[];
+  techDefaults?: string[];
   openQuestions?: string[];
   threads: PlannedThread[];
   meta: MessageMeta;
@@ -394,11 +396,13 @@ export class LeadDrafts {
     }));
     const brief = this.store.projectBriefText(o.groupId) ?? '';
     const limits = this.settings.limits();
+    const projectDepth = this.store.getGroup(o.groupId)?.task?.techDepth;
+    const techDepth = resolveTechDepth(undefined, projectDepth, this.settings.techDepth);
     const answer = await this.run({
       key: `project.${o.groupId}`,
       projectGroup: o.groupId,
       filesSystemPrompt: PROJECT_FILES_PLAN_BRIEFING,
-      prompt: buildProjectPlanPrompt(o.name, o.goal, o.request, existingThreads, brief, limits.projectPlanMaxThreads),
+      prompt: buildProjectPlanPrompt(o.name, o.goal, o.request, existingThreads, brief, limits.projectPlanMaxThreads, techDepth),
       systemPrompt: PROJECT_PLAN_BRIEFING,
       outputSchema: PROJECT_PLAN_SCHEMA,
       signal,
@@ -422,11 +426,14 @@ export class LeadDrafts {
     signal?: AbortSignal,
   ): Promise<ProjectBriefDraft> {
     const existingBrief = this.store.projectBriefText(o.groupId);
+    const convDepth = o.conversationId ? this.store.get(o.conversationId)?.settings.techDepth : undefined;
+    const projectDepth = this.store.getGroup(o.groupId)?.task?.techDepth;
+    const techDepth = resolveTechDepth(convDepth, projectDepth, this.settings.techDepth);
     const answer = await this.run({
       key: o.conversationId ? `project-brief.${o.groupId}.${o.conversationId}` : `project-brief.${o.groupId}`,
       projectGroup: o.groupId,
       filesSystemPrompt: PROJECT_FILES_BRIEF_BRIEFING,
-      prompt: buildProjectBriefPrompt({ name: o.name, goal: o.goal, transcript: o.transcript, existingBrief }),
+      prompt: buildProjectBriefPrompt({ name: o.name, goal: o.goal, transcript: o.transcript, existingBrief, techDepth }),
       systemPrompt: PROJECT_BRIEF_BRIEFING,
       outputSchema: PROJECT_BRIEF_SCHEMA,
       signal,
@@ -500,6 +507,7 @@ export class LeadDrafts {
       }
     }
     const uploadsAllowed = projectAskUploadsAllowed(true, true, Boolean(opts.askId), allParts.length > 0);
+    const techDepth = resolveTechDepth(undefined, board.techDepth, this.settings.techDepth);
     let lastStreamed = '';
     const answer = await this.run({
       key: opts.askId ? `project-ask.${board.groupId}.${opts.askId}` : `project-ask.${board.groupId}`,
@@ -517,7 +525,7 @@ export class LeadDrafts {
       filesSystemPrompt: PROJECT_FILES_ASK_BRIEFING,
       dataOnly: true,
       ephemeralState: true,
-      prompt: (resolvePath) => buildProjectAskPrompt(ctx, question, history, opts.attachments, resolvePath),
+      prompt: (resolvePath) => buildProjectAskPrompt(ctx, question, history, opts.attachments, resolvePath, techDepth),
       systemPrompt: PROJECT_ASK_BRIEFING,
       outputSchema: PROJECT_ASK_SCHEMA,
       signal,
