@@ -2482,7 +2482,10 @@ describe('accounts', () => {
       'claudeai',
       'console',
     ]);
+    expect((await (await read('/api/providers/antigravity/login-methods')).json()).map((m: { id: string }) => m.id)).toEqual(['google']);
     expect((await (await read('/api/providers/copilot/login-methods')).json()).map((m: { id: string }) => m.id)).toEqual(['device']);
+    expect((await (await read('/api/providers/muse/login-methods')).json()).map((m: { id: string }) => m.id)).toEqual(['meta']);
+    expect(await (await read('/api/providers/opencode/login-methods')).json()).toEqual([]);
 
     const start = vi.spyOn(providers, 'startLogin').mockImplementation((p, method, account = '') => ({
       id: 'l-order',

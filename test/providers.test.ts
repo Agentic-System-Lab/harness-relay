@@ -875,12 +875,15 @@ describe('cloud agent login methods ordering', () => {
   const posixIt = process.platform === 'win32' ? it.skip : it;
 
   it('orders browser sign-in first and device-code sign-in second whenever both exist, leaving single-flow providers unchanged', () => {
-    expect(
-      orderLoginMethods([
-        { id: 'device', kind: 'device' as const },
-        { id: 'browser', kind: 'browser' as const },
-      ]).map((m) => m.id),
-    ).toEqual(['browser', 'device']);
+    const frozenPair = Object.freeze([
+      { id: 'device', kind: 'device' as const },
+      { id: 'browser', kind: 'browser' as const },
+    ]);
+    const orderedPair = orderLoginMethods(frozenPair);
+    expect(orderedPair.map((m) => m.id)).toEqual(['browser', 'device']);
+    // Does not mutate the input array.
+    expect(frozenPair.map((m) => m.id)).toEqual(['device', 'browser']);
+    expect(orderedPair).not.toBe(frozenPair);
 
     expect(
       orderLoginMethods([
@@ -965,12 +968,20 @@ console.log('Signed in');
     expect(codexDefault.method).toBe('browser');
     await vi.waitFor(() => expect(service.login('codex')?.state).toBe('success'));
 
+    const codexUnknown = service.startLogin('codex', 'nonexistent');
+    expect(codexUnknown.method).toBe('browser');
+    await vi.waitFor(() => expect(service.login('codex')?.state).toBe('success'));
+
     const codexDevice = service.startLogin('codex', 'device');
     expect(codexDevice.method).toBe('device');
     await vi.waitFor(() => expect(service.login('codex')?.state).toBe('success'));
 
     const grokDefault = service.startLogin('grok');
     expect(grokDefault.method).toBe('oauth');
+    await vi.waitFor(() => expect(service.login('grok')?.state).toBe('success'));
+
+    const grokUnknown = service.startLogin('grok', 'nonexistent');
+    expect(grokUnknown.method).toBe('oauth');
     await vi.waitFor(() => expect(service.login('grok')?.state).toBe('success'));
 
     const grokDevice = service.startLogin('grok', 'device');
@@ -983,7 +994,9 @@ console.log('Signed in');
       .map((line) => JSON.parse(line) as { cli: string; argv: string[] });
     expect(calls).toEqual([
       { cli: 'codex', argv: ['login'] },
+      { cli: 'codex', argv: ['login'] },
       { cli: 'codex', argv: ['login', '--device-auth'] },
+      { cli: 'grok', argv: ['login', '--oauth'] },
       { cli: 'grok', argv: ['login', '--oauth'] },
       { cli: 'grok', argv: ['login', '--device-auth'] },
     ]);

@@ -1,7 +1,8 @@
 'use strict';
 /*
  * The fake Grok (`grok`): `grok agent --no-leader stdio` (ACP: sessions, `session/update`,
- * `session/request_permission`, `_x.ai/billing`), `--version`, `models`, `inspect --json`, `logout`.
+ * `session/request_permission`, `_x.ai/billing`), `--version`, `models`, `inspect --json`,
+ * `login --oauth`, `login --device-auth`, `logout`.
  *
  * Whether a write happens is decided only by what Harness Relay gave it, as with the real one: yolo
  * mode, the answers to `session/request_permission`, and the folders of the sandbox profile

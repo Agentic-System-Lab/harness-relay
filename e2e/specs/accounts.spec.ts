@@ -1,7 +1,7 @@
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Locator, Page, Request } from '@playwright/test';
-import type { Provider, SettingsView } from '../../src/shared/types';
+import type { LoginSessionView, Provider, SettingsView } from '../../src/shared/types';
 import { expect, test } from '../fixtures';
 import { chooseChatAction, acceptNextDialog, finishedReply, openTeamChat, replies, send, settled } from '../support/app';
 import { defaultHome, eachCli, homeIn, logoutArgs, sessionFile, SIGNED_IN, statusInOwnFolder, type Cli, withClis } from '../support/clis';
@@ -502,6 +502,7 @@ test.describe('more than one account', () => {
     const checkProvider = async (
       provider: 'codex' | 'grok',
       expectedLabels: [string, string],
+      expectedBrowserMethod: 'browser' | 'oauth',
       expectedDefaultArgs: string[],
       expectedDeviceArgs: string[],
       deviceCode: string,
@@ -519,24 +520,43 @@ test.describe('more than one account', () => {
       if (provider === 'codex') acceptNextDialog(page);
       await block.getByRole('button', { name: /^(Sign in|Sign in again)$/ }).click();
       await expect(block.locator('.login-panel')).toContainText('Signed in ✓');
+      const browserSession = await relay.api<LoginSessionView>(`/api/providers/${provider}/login`);
+      expect(browserSession).toMatchObject({ state: 'success', method: expectedBrowserMethod });
       const browserLog = relay
         .fakeLog()
         .filter((e) => e.cli === provider && JSON.stringify(e.args) === JSON.stringify(expectedDefaultArgs));
       expect(browserLog.length).toBeGreaterThanOrEqual(1);
 
-      // Selecting the 2nd option (device code) runs the device-code flow and shows the code.
+      // Selecting the 2nd option (device code) runs the device-code flow and extracts the device code.
       await labels.nth(1).click();
       await expect(labels.nth(1).locator('input[type="radio"]')).toBeChecked();
       if (provider === 'codex') acceptNextDialog(page);
       await block.getByRole('button', { name: /^(Sign in|Sign in again)$/ }).click();
-      await expect(block.locator('.login-panel')).toContainText('Signed in ✓');
       await expect(block.locator('.login-panel')).toContainText(deviceCode);
+      await expect(block.locator('.login-panel')).toContainText('Signed in ✓');
+      const deviceSession = await relay.api<LoginSessionView>(`/api/providers/${provider}/login`);
+      expect(deviceSession).toMatchObject({ state: 'success', method: 'device' });
+      expect(deviceSession.codes).toContain(deviceCode);
       const deviceLog = relay.fakeLog().filter((e) => e.cli === provider && JSON.stringify(e.args) === JSON.stringify(expectedDeviceArgs));
       expect(deviceLog.length).toBeGreaterThanOrEqual(1);
     };
 
-    await checkProvider('codex', ['ChatGPT browser sign-in', 'ChatGPT device code'], ['login'], ['login', '--device-auth'], 'CODEX-1234');
-    await checkProvider('grok', ['xAI browser sign-in', 'xAI device code'], ['login', '--oauth'], ['login', '--device-auth'], 'GROK-1234');
+    await checkProvider(
+      'codex',
+      ['ChatGPT browser sign-in', 'ChatGPT device code'],
+      'browser',
+      ['login'],
+      ['login', '--device-auth'],
+      'CDEX-1234',
+    );
+    await checkProvider(
+      'grok',
+      ['xAI browser sign-in', 'xAI device code'],
+      'oauth',
+      ['login', '--oauth'],
+      ['login', '--device-auth'],
+      'GROK-1234',
+    );
 
     // Claude keeps its original subscription / Console order unchanged.
     await openSettings(page, relay, 'claude');

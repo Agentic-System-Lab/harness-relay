@@ -16120,6 +16120,27 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
       }
     }
 
+    // 1b. 3-element synthetic inputs (e.g. ['other', 'device', 'browser']) still place browser 1st and device 2nd whenever both exist.
+    const nonEmptyFlows: Exclude<Flow, 'none'>[] = ['browser', 'device', 'other'];
+    for (const a of nonEmptyFlows) {
+      for (const b of nonEmptyFlows) {
+        for (const c of nonEmptyFlows) {
+          const rawKinds = [a, b, c];
+          const hasBrowser = rawKinds.includes('browser');
+          const hasDevice = rawKinds.includes('device');
+          const ordered = orderLoginMethods(rawKinds.map((kind, i) => ({ id: `m${i}`, kind })));
+          expect(ordered).toHaveLength(3);
+          const bendOrder = features.login_method_order!(true, hasBrowser, hasDevice, toBendFlow(a), toBendFlow(b));
+          expect(toBendFlow(ordered[0]!.kind).$, `3-elem first (${a}, ${b}, ${c})`).toBe(
+            (features.login_order_first!(bendOrder) as { $: string }).$,
+          );
+          expect(toBendFlow(ordered[1]!.kind).$, `3-elem second (${a}, ${b}, ${c})`).toBe(
+            (features.login_order_second!(bendOrder) as { $: string }).$,
+          );
+        }
+      }
+    }
+
     // 2. Drive the real ProviderService.loginMethods() and loginMethodSpecs() for every provider.
     const db = openDatabase(':memory:');
     try {

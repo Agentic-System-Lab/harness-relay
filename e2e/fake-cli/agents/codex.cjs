@@ -2,7 +2,7 @@
 /*
  * The fake Codex (`codex`): `codex app-server` (JSON-RPC without the version field: threads, turns,
  * items, approval requests; `account/read` and `account/rateLimits/read`, the plan's limits),
- * `--version`, `login status`, `login --with-api-key`, `logout`, `debug models`.
+ * `--version`, `login`, `login --device-auth`, `login status`, `login --with-api-key`, `logout`, `debug models`.
  *
  * Whether a write happens is decided only by what Harness Relay gave it, as with the real one: the
  * thread's sandbox (`sandbox`, or the permission profile it names, with its `write` entries;
@@ -60,7 +60,7 @@ function codexStatic() {
   }
   if (cmd[0] === 'login' && cmd[1] === '--device-auth') {
     signIn.login('chatgpt-device@example.com');
-    process.stdout.write('Open https://auth.openai.example.invalid/device and enter code: CODEX-1234\nSuccessfully logged in\n', () =>
+    process.stdout.write('Open https://auth.openai.example.invalid/device and enter code: CDEX-1234\nSuccessfully logged in\n', () =>
       exitAfterLog(0),
     );
     return;
