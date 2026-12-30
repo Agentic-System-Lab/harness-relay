@@ -41,19 +41,27 @@ describe('where the sign-in page points', () => {
  * A page at `hash`, on a server that takes `good` once and says whether the browser is signed in
  * (or fails to, with `statusFails`). `calls` records what the page asked for, in order.
  */
-function fakePage(hash: string, o: { good?: string; signedIn?: boolean; desktop?: boolean; statusFails?: boolean } = {}) {
+function fakePage(
+  hash: string,
+  o: { good?: string; signedIn?: boolean; desktop?: boolean; restore?: boolean; restoreFails?: boolean; statusFails?: boolean } = {},
+) {
   const page = { hash, signedIn: o.signedIn ?? false, calls: [] as string[] };
   const deps: LinkDeps = {
     status: async () => {
       page.calls.push('status');
       if (o.statusFails) throw new Error('offline');
-      return { signedIn: page.signedIn, desktop: o.desktop };
+      return { signedIn: page.signedIn, desktop: o.desktop, ...(o.restore ? { restore: true } : {}) };
     },
     signIn: async (code) => {
       page.calls.push(`signIn ${code}`);
       // As the server refuses a code that does not work: 400.
       if (code !== o.good) throw Object.assign(new Error('wrong code'), { status: 400 });
       o.good = undefined;
+      page.signedIn = true;
+    },
+    restore: async () => {
+      page.calls.push('restore');
+      if (o.restoreFails) throw Object.assign(new Error('signed out'), { status: 401 });
       page.signedIn = true;
     },
     hash: () => page.hash,
@@ -118,6 +126,24 @@ describe("the page's first check", () => {
   it('goes by the server without a link, and says whether the desktop app started it', async () => {
     expect(await pageStart(fakePage('#/').deps)).toEqual({ signedIn: false, desktop: false });
     expect(await pageStart(fakePage('#/', { signedIn: true, desktop: true }).deps)).toEqual({ signedIn: true, desktop: true });
+  });
+
+  it('automatically restores an HTTPS Home Screen session when status advertises restore: true', async () => {
+    const { page, deps } = fakePage('#/', { restore: true, desktop: true });
+    expect(await pageStart(deps)).toEqual({ signedIn: true, desktop: true });
+    expect(page.calls).toEqual(['status', 'restore']);
+  });
+
+  it('falls back to signed-out cleanly when restore fails', async () => {
+    const { page, deps } = fakePage('#/', { restore: true, restoreFails: true });
+    expect(await pageStart(deps)).toEqual({ signedIn: false, desktop: false });
+    expect(page.calls).toEqual(['status', 'restore']);
+  });
+
+  it('prefers an explicit #code= link over cookie restore when both are present', async () => {
+    const { page, deps } = fakePage('#code=ABCD-EFGH', { good: 'ABCD-EFGH', restore: true });
+    expect(await pageStart(deps)).toEqual({ signedIn: true, desktop: false });
+    expect(page.calls).toEqual(['status', 'dropCode', 'signIn ABCD-EFGH']);
   });
 
   it('shows the sign-in page when the server cannot say', async () => {

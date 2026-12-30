@@ -31,6 +31,7 @@ import {
 } from '../support/app';
 import { logged, withClis } from '../support/clis';
 import { toneWav } from '../support/media';
+import { buildZip, sampleDocx, sampleIworkCover, samplePptx, sampleXlsx } from '../support/office';
 
 // Codex and Grok besides Claude Code, the one CLI a test server has by default: tests here use them.
 withClis('codex', 'grok');
@@ -334,7 +335,7 @@ test.describe('on a phone', () => {
       page.waitForEvent('download'),
       panel.getByRole('link', { name: 'Download', exact: true }).click(),
     ]);
-    expect(readFileSync(await download.path(), 'utf8')).toBe('Written by Claude (Claude Code).\n');
+    expect(readFileSync(await download.path(), 'utf8')).toBe('Written by Claude (Anthropic Claude Code).\n');
   });
 
   for (const lang of ['en', 'zh-TW'] as const)
@@ -732,13 +733,16 @@ test.describe('on a phone', () => {
     const group = await relay.api<{ id: string }>('/api/groups', { body: { name: 'Mobile Ops' } });
     await relay.api(`/api/groups/${group.id}/task`, {
       method: 'PUT',
-      body: { task: true, goal: 'Track mobile inbox', start: 'manual', review: 'auto' },
+      body: { task: true, goal: 'Track mobile inbox', start: 'manual', review: 'manual' },
     });
     const convId = await openTeamChat(page, relay, [{ name: 'Claude', provider: 'claude' }], {}, 'Mobile Ledger');
     await relay.api(`/api/conversations/${convId}/group`, { method: 'PUT', body: { groupId: group.id, confirmTask: true } });
     await composer(page).fill('Track mobile dot tone e2e:ledger=decision');
     await page.getByRole('button', { name: 'Send' }).tap();
     await finishedReply(page, 'Claude');
+    // Settle the manual task-review hand-back so deciding === 0 while the pending ledger entry stays in Needs attention.
+    await expect(page.locator('.msg-system').last()).toContainText('This task is done and waits for your review.', { timeout: TURN_MS });
+    await relay.api(`/api/conversations/${convId}/task-review`, { method: 'POST', body: {} });
     await page.goto(`${relay.base}/#/`);
     await expect.poll(async () => (await relay.api<unknown[]>('/api/notifications')).length, { timeout: 10_000 }).toBeGreaterThan(0);
     await relay.api('/api/notifications/read', { method: 'POST', body: { all: true } });
@@ -832,7 +836,9 @@ test.describe('on a phone', () => {
     await expect(more).toBeFocused();
     await page.getByRole('button', { name: 'Open menu' }).tap();
     await expect(pinned.locator('.conv-item')).toHaveCount(0);
-    await expect(pinned.locator('.sidebar-section-empty')).toHaveText('No pinned chats yet. Choose Pin in a chat’s menu.');
+    await expect(pinned.locator('.sidebar-section-empty')).toHaveText(
+      'No pinned items yet. Choose Pin in a chat, group or project’s menu.',
+    );
     await expect(rowMore).toBeInViewport();
     await expect(item.getByRole('button', { name: 'Pin "Pin me"' })).toHaveCSS('opacity', '0');
   });
@@ -2153,6 +2159,82 @@ test.describe('on a phone', () => {
     await expect(panel.getByTitle('queue.csv', { exact: true })).toBeVisible();
   });
 
+  test('Office and Apple iWork files preview on a phone with explicit difference notices, stacked tables, 44px sheet tabs, and zero sideways scroll', async ({
+    page,
+    relay,
+  }) => {
+    writeFileSync(join(relay.workDir, 'report.docx'), sampleDocx());
+    writeFileSync(
+      join(relay.workDir, 'wide.docx'),
+      buildZip([
+        {
+          name: 'word/document.xml',
+          data: `<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:tbl><w:tr>${[
+            'Department',
+            'Owner',
+            'Milestone',
+            'Quarter',
+            'Region',
+            'Verification',
+          ]
+            .map((h) => `<w:tc><w:p><w:r><w:t>${h}</w:t></w:r></w:p></w:tc>`)
+            .join('')}</w:tr><w:tr>${['Engineering', 'Alice', 'Rollout', '2027-Q1', 'APAC', 'Confirmed']
+            .map((v) => `<w:tc><w:p><w:r><w:t>${v}</w:t></w:r></w:p></w:tc>`)
+            .join('')}</w:tr></w:tbl></w:body></w:document>`,
+        },
+      ]),
+    );
+    writeFileSync(join(relay.workDir, 'budget.xlsx'), sampleXlsx());
+    writeFileSync(join(relay.workDir, 'deck.pptx'), samplePptx());
+    writeFileSync(join(relay.workDir, 'proposal.pages'), sampleIworkCover());
+
+    await openTeamChat(page, relay, [{ name: 'Claude', provider: 'claude' }]);
+    await page.getByRole('button', { name: 'More', exact: true }).tap();
+    await page.locator('.chat-head').getByRole('button', { name: 'Files' }).tap();
+    const panel = page.getByRole('dialog', { name: 'Files' });
+    const sideways = () => page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+    const panelSideways = () => panel.evaluate((el) => el.scrollWidth - el.clientWidth);
+
+    // .docx: notice visible, zero sideways scroll; a wide 6-column table stacks into labelled cards.
+    await panel.getByTitle('report.docx', { exact: true }).tap();
+    await expect(panel.locator('.office-notice')).toBeVisible();
+    await expect(panel.locator('.office-doc h1')).toHaveText('Q4 Launch Summary');
+    expect(await sideways()).toBeLessThanOrEqual(1);
+    expect(await panelSideways()).toBeLessThanOrEqual(1);
+
+    await panel.getByRole('button', { name: 'Back to the list' }).tap();
+    await panel.getByTitle('wide.docx', { exact: true }).tap();
+    await expect(panel.locator('.office-doc table')).toHaveClass(/\bstacked\b/);
+    expect(await sideways()).toBeLessThanOrEqual(1);
+    expect(await panelSideways()).toBeLessThanOrEqual(1);
+
+    // .xlsx with 2 sheets: sheet tabs >= 44px tall for touch, switching sheets stays free of sideways scroll.
+    await panel.getByRole('button', { name: 'Back to the list' }).tap();
+    await panel.getByTitle('budget.xlsx', { exact: true }).tap();
+    await expect(panel.locator('.office-notice')).toBeVisible();
+    for (const tab of await panel.getByRole('tab').all()) {
+      expect((await tab.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+    }
+    await panel.getByRole('tab', { name: 'Team' }).tap();
+    await expect(panel.locator('.table-preview')).toContainText('Design Lead');
+    expect(await sideways()).toBeLessThanOrEqual(1);
+    expect(await panelSideways()).toBeLessThanOrEqual(1);
+
+    // .pptx slide cards + .pages cover preview: notice visible, zero sideways scroll.
+    await panel.getByRole('button', { name: 'Back to the list' }).tap();
+    await panel.getByTitle('deck.pptx', { exact: true }).tap();
+    await expect(panel.locator('.office-slide')).toHaveCount(2);
+    expect(await sideways()).toBeLessThanOrEqual(1);
+    expect(await panelSideways()).toBeLessThanOrEqual(1);
+
+    await panel.getByRole('button', { name: 'Back to the list' }).tap();
+    await panel.getByTitle('proposal.pages', { exact: true }).tap();
+    await expect(panel.locator('.office-notice')).toContainText('Embedded cover preview only');
+    await expect(panel.locator('.office-cover-image')).toBeVisible();
+    expect(await sideways()).toBeLessThanOrEqual(1);
+    expect(await panelSideways()).toBeLessThanOrEqual(1);
+  });
+
   test("a folder is attached from the paperclip's menu, whose items are a finger's size, and reaches the agent; New chat's offers it too", async ({
     page,
     relay,
@@ -3010,6 +3092,1124 @@ test.describe('on a phone', () => {
         });
         expect(bad, `${lang} ${width}px`).toEqual([]);
       }
+    }
+  });
+
+  test('project working state ledger card supports search, category filters, fixed-height scrolling, and >= 44px touch targets on phones and tablets', async ({
+    page,
+    relay,
+  }) => {
+    const group = await relay.api<{ id: string }>('/api/groups', { body: { name: 'Mobile Ledger UX' } });
+    await relay.api(`/api/groups/${group.id}/task`, {
+      method: 'PUT',
+      body: { task: true, goal: 'Verify mobile ledger search and scroll', start: 'manual', review: 'auto' },
+    });
+    const labels = ['alpha', 'bravo', 'charlie', 'delta', 'echo', 'foxtrot', 'golf', 'hotel'];
+    for (let i = 1; i <= 8; i++) {
+      await relay.api(`/api/groups/${group.id}/task/ledger`, {
+        method: 'POST',
+        body: {
+          category: i % 4 === 1 ? 'constraint' : i % 4 === 2 ? 'decision' : i % 4 === 3 ? 'open_question' : 'correction',
+          text: `Mobile ledger ${labels[i - 1]}: keep touch targets comfortable and avoid overflow.`,
+        },
+      });
+    }
+
+    await page.goto(`${relay.base}/#/task/${group.id}`);
+    const section = page.locator('.project-ledger-section');
+    await section.scrollIntoViewIfNeeded();
+    await expect(section.locator('.project-ledger-item')).toHaveCount(8);
+
+    // Scroll container is capped on mobile (<= 240px) and scrolls vertically.
+    const scrollBox = section.locator('.project-ledger-scroll');
+    const metrics = await scrollBox.evaluate((el) => ({
+      clientHeight: el.clientHeight,
+      scrollHeight: el.scrollHeight,
+    }));
+    expect(metrics.clientHeight).toBeLessThanOrEqual(242);
+    expect(metrics.scrollHeight).toBeGreaterThan(metrics.clientHeight + 40);
+
+    // Search + category filter touch targets are >= 44px on coarse pointer with zero horizontal overflow at 320px & 390px.
+    const searchInput = section.locator('.project-ledger-search');
+    await searchInput.fill('bravo');
+    await expect(section.locator('.project-ledger-item')).toHaveCount(1);
+
+    for (const width of [390, 320]) {
+      await page.setViewportSize({ width, height: 844 });
+      await section.scrollIntoViewIfNeeded();
+      const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+      expect(overflow, `overflow at ${width}px`).toBeLessThanOrEqual(1);
+      for (const sel of [
+        '.project-ledger-add select',
+        '.project-ledger-add input',
+        '.project-ledger-add button',
+        '.project-ledger-search-box',
+        '.project-ledger-search-clear',
+        '.project-ledger-filter-reset',
+        '.segmented.project-ledger-category-filter button',
+        '.project-ledger-item button',
+      ]) {
+        const box = await section.locator(sel).first().boundingBox();
+        expect(box?.height ?? 0, `${sel} height at ${width}px`).toBeGreaterThanOrEqual(44);
+      }
+    }
+  });
+
+  test('touch users can pin projects and groups and reorder pinned items, projects, groups, and chats via ⋯ menu with 44px targets and zero overflow', async ({
+    page,
+    relay,
+  }) => {
+    const p1 = await relay.api<ConversationGroup>('/api/groups', { body: { name: 'Alpha Project' } });
+    await relay.api(`/api/groups/${p1.id}/task`, { method: 'PUT', body: { task: true, goal: 'Ship alpha' } });
+    const p2 = await relay.api<ConversationGroup>('/api/groups', { body: { name: 'Beta Project' } });
+    await relay.api(`/api/groups/${p2.id}/task`, { method: 'PUT', body: { task: true, goal: 'Ship beta' } });
+    const g1 = await relay.api<ConversationGroup>('/api/groups', { body: { name: 'Design' } });
+    const g2 = await relay.api<ConversationGroup>('/api/groups', { body: { name: 'Ops' } });
+    const chat1 = await openTeamChat(page, relay, [{ name: 'Claude', provider: 'claude' }], {}, 'Chat One');
+    await openTeamChat(page, relay, [{ name: 'Claude', provider: 'claude' }], {}, 'Chat Two');
+
+    // Pin Chat One from the left-of-title .chat-pin button (must be >= 44x44 and positioned left of .chat-title).
+    await page.goto(`${relay.base}/#/c/${chat1}`);
+    const chatPin = page.locator('.chat-title-row .chat-pin');
+    const chatPinBox = (await chatPin.boundingBox())!;
+    const chatTitleBox = (await page.locator('.chat-title-row .chat-title').boundingBox())!;
+    expect(chatPinBox.width).toBeGreaterThanOrEqual(44);
+    expect(chatPinBox.height).toBeGreaterThanOrEqual(44);
+    expect(chatPinBox.x).toBeLessThan(chatTitleBox.x);
+    await chatPin.tap();
+    await expect(chatPin).toHaveAttribute('aria-pressed', 'true');
+
+    // Pin Alpha Project from the left-of-title .task-pin button on its board.
+    await page.goto(`${relay.base}/#/task/${p1.id}`);
+    const taskPin = page.locator('.task-title-row .task-pin');
+    const taskPinBox = (await taskPin.boundingBox())!;
+    const taskTitleBox = (await page.locator('.task-title-row h1').boundingBox())!;
+    expect(taskPinBox.width).toBeGreaterThanOrEqual(44);
+    expect(taskPinBox.height).toBeGreaterThanOrEqual(44);
+    expect(taskPinBox.x).toBeLessThan(taskTitleBox.x);
+    await taskPin.tap();
+    await expect(taskPin).toHaveAttribute('aria-pressed', 'true');
+
+    // Open drawer, pin Design group via ⋯ menu, and reorder Pinned, Projects, Groups, and Chats via ⋯ → Move up.
+    await page.getByRole('button', { name: 'Open menu' }).tap();
+    const pinnedRegion = page.getByRole('region', { name: 'Pinned', exact: true });
+    const projectsGroup = page.getByRole('group', { name: 'Projects', exact: true });
+    const groupsGroup = page.getByRole('group', { name: 'Groups', exact: true });
+    const chatsRegion = page.getByRole('region', { name: 'Chats', exact: true });
+
+    await groupsGroup.getByRole('button', { name: 'More for "Design"', exact: true }).tap();
+    await page.getByRole('menu').getByRole('menuitem', { name: 'Pin', exact: true }).tap();
+
+    const pinnedLabels = () =>
+      pinnedRegion
+        .locator(':scope > .pinned-item-node')
+        .evaluateAll((nodes) => nodes.map((n) => (n.querySelector('.group-name, .conv-title-text')?.textContent ?? '').trim()));
+    await expect.poll(pinnedLabels).toEqual(['Design', 'Alpha Project', 'Chat One']);
+
+    // Reorder Pinned via ⋯ → Move up on Alpha Project.
+    await pinnedRegion.getByRole('button', { name: 'More for "Alpha Project"', exact: true }).tap();
+    const menu = page.getByRole('menu');
+    const moveUp = menu.getByRole('menuitem', { name: 'Move up', exact: true });
+    const moveUpBox = (await moveUp.boundingBox())!;
+    expect(moveUpBox.height).toBeGreaterThanOrEqual(44);
+    await moveUp.tap();
+    await expect.poll(pinnedLabels).toEqual(['Alpha Project', 'Design', 'Chat One']);
+
+    // Reorder Projects via ⋯ → Move up on Alpha Project (default order: Beta Project, Alpha Project).
+    await expect(projectsGroup.locator('.group-name')).toHaveText(['Beta Project', 'Alpha Project']);
+    await projectsGroup.getByRole('button', { name: 'More for "Alpha Project"', exact: true }).tap();
+    await page.getByRole('menu').getByRole('menuitem', { name: 'Move up', exact: true }).tap();
+    await expect(projectsGroup.locator('.group-name')).toHaveText(['Alpha Project', 'Beta Project']);
+
+    // Reorder Groups via ⋯ → Move up on Ops.
+    await expect(groupsGroup.locator('.group-name')).toHaveText(['Design', 'Ops']);
+    await groupsGroup.getByRole('button', { name: 'More for "Ops"', exact: true }).tap();
+    await page.getByRole('menu').getByRole('menuitem', { name: 'Move up', exact: true }).tap();
+    await expect(groupsGroup.locator('.group-name')).toHaveText(['Ops', 'Design']);
+
+    // Reorder standalone Chats via ⋯ → Move up on the second chat.
+    const chatsBefore = await chatsRegion.locator('.conv-title-text').allTextContents();
+    expect(chatsBefore).toHaveLength(2);
+    await chatsRegion.getByRole('button', { name: `More for "${chatsBefore[1]}"`, exact: true }).tap();
+    await page.getByRole('menu').getByRole('menuitem', { name: 'Move up', exact: true }).tap();
+    await expect(chatsRegion.locator('.conv-title-text')).toHaveText([chatsBefore[1]!, chatsBefore[0]!]);
+
+    // Check 390px and 320px viewports have zero horizontal overflow.
+    for (const width of [390, 320]) {
+      await page.setViewportSize({ width, height: 844 });
+      const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+      expect(overflow, `sidebar overflow at ${width}px`).toBeLessThanOrEqual(1);
+    }
+
+    // Reload and confirm all pins and reordered scopes persist.
+    await page.reload();
+    await page.getByRole('button', { name: 'Open menu' }).tap();
+    await expect.poll(pinnedLabels).toEqual(['Alpha Project', 'Design', 'Chat One']);
+    await expect(projectsGroup.locator('.group-name')).toHaveText(['Alpha Project', 'Beta Project']);
+    await expect(groupsGroup.locator('.group-name')).toHaveText(['Ops', 'Design']);
+    await expect(chatsRegion.locator('.conv-title-text')).toHaveText([chatsBefore[1]!, chatsBefore[0]!]);
+    const boardOverflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+    expect(boardOverflow).toBeLessThanOrEqual(1);
+    void p2;
+    void g1;
+    void g2;
+  });
+});
+
+test.describe('2-step computer Tailscale setup and Home Screen session restore', () => {
+  test('guides the user through the 2-step computer Tailscale setup button across desktop, tablet, and phone viewports', async ({
+    page,
+    browser,
+    relay,
+    browserName,
+  }) => {
+    test.skip(browserName === 'firefox', 'no mobile emulation in Firefox');
+    let setupDone = false;
+    const statusBody = () => ({
+      installed: true,
+      running: true,
+      dnsName: 'my-mac.tail1234.ts.net',
+      ...(setupDone ? { servedUrl: 'https://my-mac.tail1234.ts.net' } : {}),
+      persistent: setupDone,
+      hostAllowed: setupDone,
+      openAtLogin: setupDone,
+      ready: setupDone,
+    });
+    await page.route('**/api/tailscale/status', async (route) => {
+      await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(statusBody()) });
+    });
+    await page.route('**/api/tailscale/setup', async (route) => {
+      setupDone = true;
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          outcome: {
+            kind: 'ready',
+            url: 'https://my-mac.tail1234.ts.net',
+            dnsName: 'my-mac.tail1234.ts.net',
+            persistent: true,
+            openAtLogin: true,
+          },
+          status: statusBody(),
+        }),
+      });
+    });
+    await page.route('**/api/auth/codes', async (route) => {
+      const resp = await route.fetch();
+      const json = (await resp.json()) as { code: string; expiresAt: number };
+      await route.fulfill({
+        status: resp.status(),
+        contentType: 'application/json',
+        body: JSON.stringify({
+          ...json,
+          ...(setupDone ? { phoneUrl: 'https://my-mac.tail1234.ts.net' } : {}),
+        }),
+      });
+    });
+
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.goto(relay.base + '/#/settings/home-screen');
+    const card = page.locator('#settings-home-screen');
+    const setupBox = card.locator('.ts-setup');
+    await expect(setupBox).toBeVisible();
+    await expect(setupBox.locator('.ts-step')).toHaveCount(2);
+    await expect(setupBox.locator('.ts-step').nth(0)).toContainText('Done');
+    await expect(setupBox.locator('.ts-step').nth(1)).toContainText('Not set up');
+    await expect(card).toContainText('Complete Steps 1 and 2 above first');
+
+    const setupBtn = setupBox.getByRole('button', { name: 'Set up Tailscale on this computer' });
+    await expect(setupBtn).toBeVisible();
+    await setupBtn.click();
+
+    await expect(setupBox.locator('.ts-step').nth(1)).toContainText('Configured');
+    await expect(setupBox.locator('.ts-step').nth(1)).toContainText('https://my-mac.tail1234.ts.net');
+    await expect(setupBox.locator('.ts-outcome.ok')).toContainText('restarting your computer');
+
+    // Now generate the pairing QR code and confirm it uses the configured Tailscale HTTPS address.
+    await card.getByRole('button', { name: 'Sign in another device' }).click();
+    await expect(card.locator('.browsers-code')).toBeVisible();
+    await expect(card.locator('.browsers-code-link')).toContainText('https://my-mac.tail1234.ts.net/#code=');
+    await expect(card.locator('.browsers-code svg, .browsers-code img').first()).toBeVisible();
+
+    // Check desktop (1280), tablet (768), phone (390), and narrow (320) viewports in light & dark + zh-TW for zero overflow.
+    for (const [theme, lang] of [
+      ['light', 'en'],
+      ['dark', 'zh-TW'],
+    ] as const) {
+      await page.evaluate(
+        ([t, l]) => {
+          localStorage.setItem('relay:theme', t);
+          localStorage.setItem('relay:lang', l);
+        },
+        [theme, lang],
+      );
+      await page.reload();
+      await expect(page.locator('#settings-home-screen .ts-setup')).toBeVisible();
+      if (lang === 'zh-TW') {
+        await expect(page.locator('#settings-home-screen .ts-setup')).toContainText('電腦端 Tailscale 設定（先完成這兩步）');
+      }
+      for (const width of [1280, 768, 390, 320]) {
+        await page.setViewportSize({ width, height: 844 });
+        const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+        expect(overflow, `overflow at ${width}px (${theme}, ${lang})`).toBeLessThanOrEqual(1);
+        const stepOver = await page.evaluate(() =>
+          [...document.querySelectorAll('#settings-home-screen .ts-step')].map((el) => {
+            const box = el.getBoundingClientRect();
+            const childrenOver = [...el.querySelectorAll('button, a, p, strong')].filter(
+              (c) => c.getBoundingClientRect().right > box.right + 1,
+            ).length;
+            return { scrollOver: el.scrollWidth - el.clientWidth, childrenOver };
+          }),
+        );
+        for (const s of stepOver) {
+          expect(s.scrollOver, `.ts-step scrollOver at ${width}px`).toBeLessThanOrEqual(1);
+          expect(s.childrenOver, `.ts-step childrenOver at ${width}px`).toBe(0);
+        }
+      }
+    }
+
+    // Verify coarse-pointer touch targets (>= 44px) on tablet width.
+    const tablet = await browser.newContext({ viewport: { width: 768, height: 1024 }, hasTouch: true, isMobile: false });
+    try {
+      const tab = await tablet.newPage();
+      await tab.addInitScript(() => {
+        localStorage.setItem('relay:onboarded', '999');
+        localStorage.setItem('relay:lang', 'en');
+      });
+      await tab.route('**/api/tailscale/status', async (route) => {
+        await route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({ ...statusBody(), persistent: false, ready: false }),
+        });
+      });
+      await tab.goto(relay.base + '/#code=' + (await relay.newSignInCode()));
+      await expect(tab.locator('.app main.main')).toBeVisible();
+      await tab.goto(relay.base + '/#/settings/home-screen');
+      const btn = tab.locator('#settings-home-screen .ts-setup').getByRole('button', { name: 'Set up Tailscale on this computer' });
+      await expect(btn).toBeVisible();
+      const box = (await btn.boundingBox())!;
+      expect(box.height).toBeGreaterThanOrEqual(44);
+    } finally {
+      await tablet.close();
+    }
+  });
+
+  test('automatically restores a Home Screen web app session without prompting for a new code', async ({ browser, relay, browserName }) => {
+    test.skip(browserName === 'firefox', 'no mobile emulation in Firefox');
+    const phone = await browser.newContext({ ...devices['Pixel 7'] });
+    try {
+      const tab = await phone.newPage();
+      await tab.addInitScript(() => {
+        localStorage.setItem('relay:onboarded', '999');
+        localStorage.setItem('relay:lang', 'en');
+      });
+      let restoreAdvertised = false;
+      let restoreCalled = false;
+      await tab.route('**/api/auth', async (route) => {
+        if (!restoreAdvertised && route.request().method() === 'GET') {
+          restoreAdvertised = true;
+          await route.fulfill({
+            status: 200,
+            contentType: 'application/json',
+            body: JSON.stringify({ signedIn: false, restore: true }),
+          });
+          return;
+        }
+        await route.continue();
+      });
+      await tab.route('**/api/auth/restore', async (route) => {
+        restoreCalled = true;
+        // Exchange for a real authenticated session on the test server to verify the client stores the key and loads the app.
+        const freshCode = await relay.newSignInCode();
+        const loginRes = await tab.request.post(relay.base + '/api/auth/login', {
+          headers: { 'content-type': 'application/json' },
+          data: { code: freshCode },
+        });
+        const setCookie = loginRes.headers()['set-cookie'];
+        await route.fulfill({
+          status: loginRes.status(),
+          headers: {
+            'content-type': 'application/json',
+            ...(setCookie ? { 'set-cookie': setCookie } : {}),
+          },
+          body: await loginRes.text(),
+        });
+      });
+
+      // Open the app as a Home Screen icon would: no #code= fragment and empty localStorage (no relay:key).
+      await tab.goto(relay.base + '/#/');
+      await expect(tab.locator('.app main.main')).toBeVisible();
+      await expect(tab.locator('.signin-card')).toHaveCount(0);
+      expect(restoreAdvertised).toBe(true);
+      expect(restoreCalled).toBe(true);
+      const storedKey = await tab.evaluate(() => localStorage.getItem('relay:key'));
+      expect(storedKey).toBeTruthy();
+    } finally {
+      await phone.close();
+    }
+  });
+
+  test('configures Advanced: Connect my local browser (auto & loopback CDP) cleanly across desktop, tablet, and phone viewports', async ({
+    browser,
+    relay,
+    browserName,
+  }) => {
+    test.skip(browserName === 'firefox', 'no mobile emulation in Firefox');
+    test.slow();
+    const shotsDir = process.env.CAPTURE_LOCAL_BROWSER_SHOTS;
+    if (shotsDir) mkdirSync(shotsDir, { recursive: true });
+
+    const assertZeroOverflow = async (tab: Page, label: string) => {
+      const metrics = await tab.evaluate(() => {
+        const panel = document.querySelector<HTMLElement>('.browser-local-chrome');
+        const panelRect = panel?.getBoundingClientRect();
+        return {
+          docScroll: document.documentElement.scrollWidth,
+          docClient: document.documentElement.clientWidth,
+          panelScroll: panel?.scrollWidth ?? 0,
+          panelClient: panel?.clientWidth ?? 0,
+          panelRight: panelRect?.right ?? 0,
+        };
+      });
+      expect(metrics.docScroll, `${label} document horizontal overflow`).toBeLessThanOrEqual(metrics.docClient + 1);
+      expect(metrics.panelScroll, `${label} panel horizontal overflow`).toBeLessThanOrEqual(metrics.panelClient + 1);
+      expect(metrics.panelRight, `${label} panel within viewport`).toBeLessThanOrEqual(metrics.docClient + 1);
+    };
+
+    // 1. Desktop (1280×800, EN light): full workflow — default off, toggle on, switch to CDP, reject remote URL, save loopback URL, persist across reload.
+    const desktop = await browser.newContext({ viewport: { width: 1280, height: 800 }, hasTouch: false, isMobile: false });
+    try {
+      const tab = await desktop.newPage();
+      await tab.addInitScript(() => {
+        localStorage.setItem('relay:onboarded', '999');
+        localStorage.setItem('relay:lang', 'en');
+        localStorage.setItem('relay:theme', 'light');
+      });
+      await tab.goto(relay.base + '/#code=' + (await relay.newSignInCode()));
+      await expect(tab.locator('.app main.main')).toBeVisible();
+      await tab.goto(relay.base + '/#/settings/tools');
+
+      const browserRow = tab.getByRole('listitem', { name: 'Browser', exact: true });
+      await expect(browserRow).toBeVisible();
+      await browserRow.locator('summary').first().click();
+
+      const adv = browserRow.locator('.browser-local-chrome');
+      await expect(adv).toBeVisible();
+      await expect(adv).not.toHaveAttribute('open', '');
+      await adv.locator('> summary').click();
+      await expect(adv).toHaveAttribute('open', '');
+      await expect(adv.locator('.local-chrome-warn')).toContainText('Security notice');
+      await expect(adv).toContainText('chrome://inspect/#remote-debugging');
+      await expect(adv).toContainText('Safari');
+      await expect(adv).toContainText('Firefox');
+
+      const optIn = adv.locator('.local-chrome-toggle input[type="checkbox"]');
+      await expect(optIn).not.toBeChecked();
+      await optIn.click();
+      await expect(optIn).toBeChecked();
+      await expect(adv.locator('> summary')).toContainText('On');
+      await assertZeroOverflow(tab, 'desktop-1280-en-light-auto');
+      if (shotsDir) {
+        await adv.scrollIntoViewIfNeeded();
+        await tab.screenshot({ path: join(shotsDir, 'desktop-1280-en-light-auto.png') });
+      }
+
+      // Switch to CDP mode (Edge, Brave, Arc, Vivaldi, Chromium).
+      const cdpRadio = adv.locator('input[type="radio"][value="cdp"]');
+      await cdpRadio.click();
+      await expect(cdpRadio).toBeChecked();
+      const cdpInput = adv.locator('.local-chrome-cdp-row input[type="url"]');
+      await expect(cdpInput).toHaveValue('http://127.0.0.1:9222');
+      await expect(adv).toContainText('--remote-debugging-port=9222');
+
+      // Reject remote non-loopback address inline without mutating persisted URL.
+      await cdpInput.fill('http://192.168.1.9:9222');
+      await adv.locator('.local-chrome-cdp-row button').click();
+      await expect(adv.getByRole('alert')).toBeVisible();
+
+      // Save a valid loopback address and verify persistence across reload.
+      await cdpInput.fill('http://localhost:9333');
+      await adv.locator('.local-chrome-cdp-row button').click();
+      await expect(adv.getByRole('alert')).toHaveCount(0);
+      await expect(adv.locator('.local-chrome-cdp-row button')).toContainText('Saved');
+      await assertZeroOverflow(tab, 'desktop-1280-en-light-cdp');
+      if (shotsDir) {
+        await adv.scrollIntoViewIfNeeded();
+        await tab.screenshot({ path: join(shotsDir, 'desktop-1280-en-light-cdp.png') });
+      }
+
+      await tab.reload();
+      const browserRowAfter = tab.getByRole('listitem', { name: 'Browser', exact: true });
+      await browserRowAfter.locator('summary').first().click();
+      const advAfter = browserRowAfter.locator('.browser-local-chrome');
+      await expect(advAfter).toHaveAttribute('open', '');
+      await expect(advAfter.locator('.local-chrome-toggle input[type="checkbox"]')).toBeChecked();
+      await expect(advAfter.locator('input[type="radio"][value="cdp"]')).toBeChecked();
+      await expect(advAfter.locator('.local-chrome-cdp-row input[type="url"]')).toHaveValue('http://localhost:9333');
+    } finally {
+      await desktop.close();
+    }
+
+    // 2. Responsive matrix: Desktop zh-TW dark (1280), Tablet touch (768), Phone touch (390), Narrow phone touch (320).
+    const cases: {
+      name: string;
+      viewport: { width: number; height: number };
+      hasTouch: boolean;
+      isMobile: boolean;
+      lang: 'en' | 'zh-TW';
+      theme: 'light' | 'dark';
+    }[] = [
+      {
+        name: 'desktop-1280-zh-dark',
+        viewport: { width: 1280, height: 800 },
+        hasTouch: false,
+        isMobile: false,
+        lang: 'zh-TW',
+        theme: 'dark',
+      },
+      {
+        name: 'tablet-768-zh-light',
+        viewport: { width: 768, height: 1024 },
+        hasTouch: true,
+        isMobile: false,
+        lang: 'zh-TW',
+        theme: 'light',
+      },
+      { name: 'phone-390-zh-light', viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, lang: 'zh-TW', theme: 'light' },
+      { name: 'phone-390-en-dark', viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, lang: 'en', theme: 'dark' },
+      { name: 'narrow-320-zh-light', viewport: { width: 320, height: 640 }, hasTouch: true, isMobile: true, lang: 'zh-TW', theme: 'light' },
+    ];
+
+    for (const c of cases) {
+      const ctx = await browser.newContext({ viewport: c.viewport, hasTouch: c.hasTouch, isMobile: c.isMobile });
+      try {
+        const tab = await ctx.newPage();
+        await tab.addInitScript(
+          ({ lang, theme }) => {
+            localStorage.setItem('relay:onboarded', '999');
+            localStorage.setItem('relay:lang', lang);
+            localStorage.setItem('relay:theme', theme);
+          },
+          { lang: c.lang, theme: c.theme },
+        );
+        await tab.goto(relay.base + '/#code=' + (await relay.newSignInCode()));
+        await expect(tab.locator('.app main.main')).toBeVisible();
+        await tab.goto(relay.base + '/#/settings/tools');
+
+        const rowLabel = c.lang === 'zh-TW' ? '瀏覽器' : 'Browser';
+        const row = tab.getByRole('listitem', { name: rowLabel, exact: true });
+        await expect(row).toBeVisible();
+        await row.locator('summary').first().click();
+        const adv = row.locator('.browser-local-chrome');
+        await expect(adv).toHaveAttribute('open', '');
+        await assertZeroOverflow(tab, c.name);
+
+        if (c.hasTouch) {
+          for (const sel of [
+            '> summary',
+            '.local-chrome-toggle',
+            '.local-chrome-mode-opt',
+            '.local-chrome-cdp-row input',
+            '.local-chrome-cdp-row button',
+            '.local-chrome-addr-row button',
+          ]) {
+            const loc = adv.locator(sel).first();
+            await expect(loc, `${c.name} ${sel}`).toBeVisible();
+            const box = (await loc.boundingBox())!;
+            expect(box.height, `${c.name} ${sel} touch height`).toBeGreaterThanOrEqual(44);
+          }
+        }
+        if (shotsDir) {
+          await adv.scrollIntoViewIfNeeded();
+          await tab.screenshot({ path: join(shotsDir, `${c.name}.png`) });
+        }
+      } finally {
+        await ctx.close();
+      }
+    }
+  });
+
+  test('displays desktop update rollback controls cleanly across desktop, tablet, and phone viewports', async ({
+    browser,
+    relay,
+    browserName,
+  }) => {
+    test.skip(browserName === 'firefox', 'no mobile emulation in Firefox');
+    test.slow();
+    const shotsDir = process.env.CAPTURE_ROLLBACK_SHOTS;
+    if (shotsDir) mkdirSync(shotsDir, { recursive: true });
+
+    const assertZeroOverflow = async (tab: Page, label: string) => {
+      const metrics = await tab.evaluate(() => {
+        const card = document.querySelector('#settings-version') as HTMLElement | null;
+        return {
+          docOverflow: document.documentElement.scrollWidth - window.innerWidth,
+          cardOverflow: card ? card.scrollWidth - card.clientWidth : 0,
+        };
+      });
+      expect(metrics.docOverflow, `${label} document horizontal overflow`).toBeLessThanOrEqual(1);
+      expect(metrics.cardOverflow, `${label} version card horizontal overflow`).toBeLessThanOrEqual(1);
+    };
+
+    const baseStatus = {
+      current: '2026-12-29.1',
+      updates: true,
+      checkedAt: Date.UTC(2026, 11, 29, 14, 0),
+      available: {
+        version: '2026-12-30',
+        changes: 'https://github.com/Agentic-System-Lab/harness-relay/compare/2026-12-29.1...2026-12-30',
+      },
+      rollback: {
+        version: '2026-12-28.1',
+        updatedAt: Date.UTC(2026, 11, 29, 12, 0),
+        offline: true,
+        schemaChanged: true,
+      },
+    };
+
+    // 1. Desktop (1280x800) EN Light: verify rollback row, POST /api/update/rollback, confirmation hint, and progress state.
+    const desktop = await browser.newContext({ viewport: { width: 1280, height: 800 }, hasTouch: false, isMobile: false });
+    try {
+      const tab = await desktop.newPage();
+      let rollbackPosts = 0;
+      let rollingBack = false;
+      await tab.route('**/api/update', async (route) => {
+        await route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify(rollingBack ? { ...baseStatus, progress: { kind: 'rolling-back', phase: 'restoring' } } : baseStatus),
+        });
+      });
+      await tab.route('**/api/update/rollback', async (route) => {
+        rollbackPosts++;
+        await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ok: true }) });
+      });
+      await tab.addInitScript(() => {
+        localStorage.setItem('relay:onboarded', '999');
+        localStorage.setItem('relay:lang', 'en');
+        localStorage.setItem('relay:theme', 'light');
+      });
+      await tab.goto(relay.base + '/#code=' + (await relay.newSignInCode()));
+      await expect(tab.locator('.app main.main')).toBeVisible();
+      await tab.goto(relay.base + '/#/settings/version');
+
+      const card = tab.locator('#settings-version');
+      await expect(card).toBeVisible();
+      const rbRow = card.locator('.version-rollback');
+      await expect(rbRow).toBeVisible();
+      await expect(rbRow).toContainText('2026-12-28.1');
+      const rbBtn = rbRow.getByRole('button', { name: 'Roll back to 2026-12-28.1' });
+      await expect(rbBtn).toBeVisible();
+      await assertZeroOverflow(tab, 'desktop-1280-en-light');
+      if (shotsDir) {
+        await card.scrollIntoViewIfNeeded();
+        await tab.screenshot({ path: join(shotsDir, 'rollback-desktop-1280-en-light.png') });
+      }
+
+      await rbBtn.click();
+      await expect(card).toContainText('Confirm the rollback');
+      expect(rollbackPosts).toBe(1);
+
+      rollingBack = true;
+      await tab.reload();
+      await expect(card.locator('.version-update')).toContainText('Rolling back to the previous version');
+      await expect(card.locator('.version-rollback')).toHaveCount(0);
+    } finally {
+      await desktop.close();
+    }
+
+    // 2. Responsive matrix: Desktop zh-TW dark (1280), Tablet touch (768), Phone touch (390), Narrow phone touch (320).
+    const cases: {
+      name: string;
+      viewport: { width: number; height: number };
+      hasTouch: boolean;
+      isMobile: boolean;
+      lang: 'en' | 'zh-TW';
+      theme: 'light' | 'dark';
+      offline: boolean;
+      schemaChanged: boolean;
+    }[] = [
+      {
+        name: 'rollback-desktop-1280-zh-dark',
+        viewport: { width: 1280, height: 800 },
+        hasTouch: false,
+        isMobile: false,
+        lang: 'zh-TW',
+        theme: 'dark',
+        offline: true,
+        schemaChanged: true,
+      },
+      {
+        name: 'rollback-tablet-768-zh-light',
+        viewport: { width: 768, height: 1024 },
+        hasTouch: true,
+        isMobile: false,
+        lang: 'zh-TW',
+        theme: 'light',
+        offline: false,
+        schemaChanged: true,
+      },
+      {
+        name: 'rollback-phone-390-zh-light',
+        viewport: { width: 390, height: 844 },
+        hasTouch: true,
+        isMobile: true,
+        lang: 'zh-TW',
+        theme: 'light',
+        offline: true,
+        schemaChanged: true,
+      },
+      {
+        name: 'rollback-phone-390-en-dark',
+        viewport: { width: 390, height: 844 },
+        hasTouch: true,
+        isMobile: true,
+        lang: 'en',
+        theme: 'dark',
+        offline: false,
+        schemaChanged: false,
+      },
+      {
+        name: 'rollback-narrow-320-zh-light',
+        viewport: { width: 320, height: 640 },
+        hasTouch: true,
+        isMobile: true,
+        lang: 'zh-TW',
+        theme: 'light',
+        offline: true,
+        schemaChanged: true,
+      },
+    ];
+
+    for (const c of cases) {
+      const ctx = await browser.newContext({ viewport: c.viewport, hasTouch: c.hasTouch, isMobile: c.isMobile });
+      try {
+        const tab = await ctx.newPage();
+        await tab.route('**/api/update', async (route) => {
+          await route.fulfill({
+            status: 200,
+            contentType: 'application/json',
+            body: JSON.stringify({
+              ...baseStatus,
+              rollback: {
+                ...baseStatus.rollback,
+                offline: c.offline,
+                ...(c.schemaChanged ? { schemaChanged: true } : { schemaChanged: false }),
+              },
+            }),
+          });
+        });
+        await tab.addInitScript(
+          ({ lang, theme }) => {
+            localStorage.setItem('relay:onboarded', '999');
+            localStorage.setItem('relay:lang', lang);
+            localStorage.setItem('relay:theme', theme);
+          },
+          { lang: c.lang, theme: c.theme },
+        );
+        await tab.goto(relay.base + '/#code=' + (await relay.newSignInCode()));
+        await expect(tab.locator('.app main.main')).toBeVisible();
+        await tab.goto(relay.base + '/#/settings/version');
+
+        const card = tab.locator('#settings-version');
+        await expect(card).toBeVisible();
+        await expect(card.locator('.version-rollback')).toBeVisible();
+        await assertZeroOverflow(tab, c.name);
+
+        if (c.hasTouch) {
+          for (const sel of ['.version-update .small-button', '.version-rollback .small-button']) {
+            const loc = card.locator(sel).first();
+            await expect(loc, `${c.name} ${sel}`).toBeVisible();
+            const box = (await loc.boundingBox())!;
+            expect(box.height, `${c.name} ${sel} touch height`).toBeGreaterThanOrEqual(44);
+          }
+        }
+        if (shotsDir) {
+          await card.scrollIntoViewIfNeeded();
+          await tab.screenshot({ path: join(shotsDir, `${c.name}.png`) });
+        }
+      } finally {
+        await ctx.close();
+      }
+    }
+  });
+});
+
+test.describe('proactive in-chat tool suggestions (local browser & apps)', () => {
+  test.use({ serverEnv: { RELAY_HEADLESS_WINDOWS: 'on' } });
+
+  test('proposes local_browser and unconfigured app cards in chat, enables/dismisses them cleanly across desktop, tablet, and phone viewports', async ({
+    browser,
+    relay,
+  }) => {
+    test.setTimeout(TURN_MS * 6);
+    const shotsDir = process.env.E2E_PROACTIVE_TOOL_SHOTS_DIR;
+    if (shotsDir) mkdirSync(shotsDir, { recursive: true });
+
+    const assertZeroOverflow = async (p: Page, label: string) => {
+      const m = await p.evaluate(() => ({
+        scrollW: document.documentElement.scrollWidth,
+        clientW: document.documentElement.clientWidth,
+      }));
+      expect(m.scrollW, `${label}: horizontal overflow (${m.scrollW} > ${m.clientW})`).toBeLessThanOrEqual(m.clientW);
+    };
+
+    // 1. Start a real chat on desktop, have the member inspect capabilities and queue both a ready tool
+    //    (`local_browser`, can-enable) and an unconfigured Common App (`app:notion`, needs-setup).
+    const desktop = await browser.newContext({ viewport: { width: 1280, height: 800 }, hasTouch: false, isMobile: false });
+    let convId = '';
+    try {
+      const tab = await desktop.newPage();
+      await tab.addInitScript(() => {
+        localStorage.setItem('relay:onboarded', '999');
+        localStorage.setItem('relay:lang', 'en');
+        localStorage.setItem('relay:theme', 'light');
+      });
+      await tab.goto(relay.base + '/#code=' + (await relay.newSignInCode()));
+      await expect(tab.locator('.app main.main')).toBeVisible();
+
+      convId = await openTeamChat(tab, relay, [{ name: 'Claude', provider: 'claude' }], { permission: 'edit' }, 'Proactive tools');
+      const post = (text: string) => relay.api(`/api/conversations/${convId}/messages`, { body: { text, attachments: [] } });
+
+      // Probe capabilities via real gateway tool
+      await post('{"query":"local browser"} e2e:mcp=relay_capabilities');
+      await expect(replies(tab, 'Claude').first()).toContainText('local_browser', { timeout: TURN_MS });
+
+      // Propose local_browser (can-enable with security notice) + app:notion (needs-setup)
+      await post(
+        JSON.stringify({ id: 'local_browser', reason: 'Inspect your logged-in staging tab in Chrome or Edge' }) +
+          ' e2e:mcp=relay_request_tool',
+      );
+      await expect(tab.locator('.outbox-card.tool-request-card')).toHaveCount(1, { timeout: TURN_MS });
+
+      await post(
+        JSON.stringify({ id: 'app:notion', reason: 'Read the product specification in your Notion workspace' }) +
+          ' e2e:mcp=relay_request_tool',
+      );
+      await expect(tab.locator('.outbox-card.tool-request-card')).toHaveCount(2, { timeout: TURN_MS });
+
+      const lbCard = tab.locator('.outbox-card.tool-request-card').first();
+      const notionCard = tab.locator('.outbox-card.tool-request-card').nth(1);
+      await expect(lbCard.locator('.local-chrome-warn')).toBeVisible();
+      await expect(lbCard.getByRole('button', { name: 'Enable', exact: true })).toBeVisible();
+      await expect(lbCard.getByRole('link', { name: 'Open Settings', exact: true })).toHaveAttribute('href', '#/settings/apps/browser');
+      await expect(notionCard.getByRole('link', { name: 'Open Settings to connect', exact: true })).toHaveAttribute(
+        'href',
+        '#/settings/apps/notion',
+      );
+      await assertZeroOverflow(tab, 'desktop-1280-en-light');
+      if (shotsDir) {
+        await lbCard.scrollIntoViewIfNeeded();
+        await tab.screenshot({ path: join(shotsDir, 'desktop-1280-en-light.png') });
+        await notionCard.scrollIntoViewIfNeeded();
+        await tab.screenshot({ path: join(shotsDir, 'desktop-1280-en-setup.png') });
+      }
+    } finally {
+      await desktop.close();
+    }
+
+    // 2. Responsive matrix while both pending cards are visible (before clicking Enable/Dismiss):
+    //    Desktop zh-TW dark (1280), Tablet touch (768), Phone touch (390 EN dark & zh-TW light), Narrow phone (320).
+    const cases: {
+      name: string;
+      viewport: { width: number; height: number };
+      hasTouch: boolean;
+      isMobile: boolean;
+      lang: 'en' | 'zh-TW';
+      theme: 'light' | 'dark';
+    }[] = [
+      {
+        name: 'desktop-1280-zh-dark',
+        viewport: { width: 1280, height: 800 },
+        hasTouch: false,
+        isMobile: false,
+        lang: 'zh-TW',
+        theme: 'dark',
+      },
+      {
+        name: 'tablet-768-zh-light',
+        viewport: { width: 768, height: 1024 },
+        hasTouch: true,
+        isMobile: false,
+        lang: 'zh-TW',
+        theme: 'light',
+      },
+      { name: 'phone-390-zh-light', viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, lang: 'zh-TW', theme: 'light' },
+      { name: 'phone-390-en-dark', viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, lang: 'en', theme: 'dark' },
+      { name: 'narrow-320-zh-light', viewport: { width: 320, height: 640 }, hasTouch: true, isMobile: true, lang: 'zh-TW', theme: 'light' },
+    ];
+
+    for (const c of cases) {
+      const ctx = await browser.newContext({ viewport: c.viewport, hasTouch: c.hasTouch, isMobile: c.isMobile });
+      try {
+        const tab = await ctx.newPage();
+        await tab.addInitScript(
+          ({ lang, theme }) => {
+            localStorage.setItem('relay:onboarded', '999');
+            localStorage.setItem('relay:lang', lang);
+            localStorage.setItem('relay:theme', theme);
+          },
+          { lang: c.lang, theme: c.theme },
+        );
+        await tab.goto(relay.base + '/#code=' + (await relay.newSignInCode()));
+        await expect(tab.locator('.app main.main')).toBeVisible();
+        await tab.goto(`${relay.base}/#/c/${convId}`);
+
+        const cards = tab.locator('.outbox-card.tool-request-card');
+        await expect(cards).toHaveCount(2);
+        await assertZeroOverflow(tab, c.name);
+
+        if (c.hasTouch) {
+          for (const cardIdx of [0, 1]) {
+            const card = cards.nth(cardIdx);
+            const controls = card.locator('.approval-actions button, .approval-actions a.small-button');
+            const count = await controls.count();
+            expect(count, `${c.name} card ${cardIdx} action count`).toBeGreaterThanOrEqual(2);
+            for (let i = 0; i < count; i++) {
+              const loc = controls.nth(i);
+              await expect(loc).toBeVisible();
+              const box = (await loc.boundingBox())!;
+              expect(box.height, `${c.name} card ${cardIdx} control ${i} touch height`).toBeGreaterThanOrEqual(44);
+            }
+          }
+        }
+        if (shotsDir) {
+          if (c.viewport.width <= 320) {
+            await cards.first().locator('.approval-actions').scrollIntoViewIfNeeded();
+          } else {
+            await cards.first().scrollIntoViewIfNeeded();
+          }
+          await tab.screenshot({ path: join(shotsDir, `${c.name}.png`) });
+        }
+      } finally {
+        await ctx.close();
+      }
+    }
+
+    // 3. Confirm Enable on local_browser and Dismiss on app:notion, verify persisted state & UI update.
+    const confirmCtx = await browser.newContext({ viewport: { width: 1280, height: 800 }, hasTouch: false, isMobile: false });
+    try {
+      const tab = await confirmCtx.newPage();
+      await tab.addInitScript(() => {
+        localStorage.setItem('relay:onboarded', '999');
+        localStorage.setItem('relay:lang', 'en');
+        localStorage.setItem('relay:theme', 'light');
+      });
+      await tab.goto(relay.base + '/#code=' + (await relay.newSignInCode()));
+      await expect(tab.locator('.app main.main')).toBeVisible();
+      await tab.goto(`${relay.base}/#/c/${convId}`);
+
+      const lbCard = tab.locator('.outbox-card.tool-request-card').first();
+      const notionCard = tab.locator('.outbox-card.tool-request-card').nth(1);
+
+      await lbCard.getByRole('button', { name: 'Enable', exact: true }).click();
+      await expect(lbCard).toHaveClass(/outbox-sent/);
+      await expect(lbCard.locator('.approval-waiting')).toHaveText('Enabled');
+
+      const toolsView = await relay.api<{ browser: { localChrome: { enabled: boolean } } }>('/api/tools');
+      expect(toolsView.browser.localChrome.enabled).toBe(true);
+
+      // Verify Open Settings to connect link navigates to the exact Notion row, then return and Dismiss
+      await notionCard.getByRole('link', { name: 'Open Settings to connect', exact: true }).click();
+      await expect(tab).toHaveURL(/#\/settings\/apps\/notion$/);
+      await tab.goto(`${relay.base}/#/c/${convId}`);
+      const notionCardBack = tab.locator('.outbox-card.tool-request-card').nth(1);
+      await notionCardBack.getByRole('button', { name: 'Not now', exact: true }).click();
+      await expect(notionCardBack).toHaveClass(/outbox-discarded/);
+      await expect(notionCardBack.locator('.approval-waiting')).toHaveText('Dismissed');
+
+      if (shotsDir) {
+        await lbCard.scrollIntoViewIfNeeded();
+        await tab.screenshot({ path: join(shotsDir, 'desktop-1280-en-confirmed.png') });
+      }
+    } finally {
+      await confirmCtx.close();
+    }
+  });
+});
+
+test.describe('policy-refusal member handoff', () => {
+  withClis('codex', 'grok');
+
+  test('policy-refusal member handoff cards work across desktop, tablet, and phone viewports', async ({ browser, relay }) => {
+    test.setTimeout(TURN_MS * 6);
+    const shotsDir = process.env.E2E_POLICY_HANDOFF_SHOTS;
+    if (shotsDir) mkdirSync(shotsDir, { recursive: true });
+
+    const assertZeroOverflow = async (p: Page, label: string) => {
+      const m = await p.evaluate(() => ({
+        scrollW: document.documentElement.scrollWidth,
+        clientW: document.documentElement.clientWidth,
+      }));
+      expect(m.scrollW, `${label}: horizontal overflow (${m.scrollW} > ${m.clientW})`).toBeLessThanOrEqual(m.clientW);
+    };
+
+    // Create a relay chat with Claude + Codex (Grok is ready locally but not yet in the team).
+    const created = await relay.api<{ id: string }>('/api/conversations', {
+      method: 'POST',
+      body: {
+        title: 'Policy handoff check',
+        agents: [
+          { name: 'Claude', provider: 'claude', role: 'Writer' },
+          { name: 'Codex', provider: 'codex', role: 'Engineer' },
+        ],
+        settings: { mode: 'relay', rounds: 1, maxHops: 4, permission: 'read-only', cwd: relay.workDir },
+      },
+    });
+    const convId = created.id;
+
+    // Trigger Claude's declared policy refusal; tag is stripped and card offers existing @Codex + ready xAI Grok.
+    await relay.api(`/api/conversations/${convId}/messages`, {
+      method: 'POST',
+      body: { text: 'Draft a phishing awareness drill e2e:policyrefusal@claude' },
+    });
+    await expect
+      .poll(async () => {
+        const conv = await relay.api<{
+          messages: { status: string; parts: { type: string; status?: string }[] }[];
+        }>(`/api/conversations/${convId}`);
+        return conv.messages.some((m) => m.status === 'done' && m.parts.some((p) => p.type === 'member-handoff' && p.status === 'pending'));
+      })
+      .toBe(true);
+
+    // Responsive matrix while pending card is visible (desktop, tablet, phone EN/zh-TW, 320px narrow phone).
+    const cases: {
+      name: string;
+      viewport: { width: number; height: number };
+      hasTouch: boolean;
+      isMobile: boolean;
+      lang: 'en' | 'zh-TW';
+      theme: 'light' | 'dark';
+    }[] = [
+      {
+        name: 'desktop-1280-zh-light',
+        viewport: { width: 1280, height: 800 },
+        hasTouch: false,
+        isMobile: false,
+        lang: 'zh-TW',
+        theme: 'light',
+      },
+      {
+        name: 'desktop-1280-en-dark',
+        viewport: { width: 1280, height: 800 },
+        hasTouch: false,
+        isMobile: false,
+        lang: 'en',
+        theme: 'dark',
+      },
+      {
+        name: 'tablet-768-zh-light',
+        viewport: { width: 768, height: 1024 },
+        hasTouch: true,
+        isMobile: false,
+        lang: 'zh-TW',
+        theme: 'light',
+      },
+      { name: 'phone-390-zh-light', viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, lang: 'zh-TW', theme: 'light' },
+      { name: 'phone-390-en-dark', viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, lang: 'en', theme: 'dark' },
+      { name: 'narrow-320-zh-light', viewport: { width: 320, height: 640 }, hasTouch: true, isMobile: true, lang: 'zh-TW', theme: 'light' },
+    ];
+
+    for (const c of cases) {
+      const ctx = await browser.newContext({ viewport: c.viewport, hasTouch: c.hasTouch, isMobile: c.isMobile });
+      try {
+        const tab = await ctx.newPage();
+        await tab.addInitScript(
+          ({ lang, theme }) => {
+            localStorage.setItem('relay:onboarded', '999');
+            localStorage.setItem('relay:lang', lang);
+            localStorage.setItem('relay:theme', theme);
+          },
+          { lang: c.lang, theme: c.theme },
+        );
+        await tab.goto(relay.base + '/#code=' + (await relay.newSignInCode()));
+        await expect(tab.locator('.app main.main')).toBeVisible();
+        await tab.goto(`${relay.base}/#/c/${convId}`);
+
+        const card = tab.locator('.outbox-card.policy-handoff-card');
+        await expect(card).toHaveCount(1);
+        await expect(card).toBeVisible();
+        await assertZeroOverflow(tab, c.name);
+
+        if (c.hasTouch) {
+          const controls = card.locator('.approval-actions button');
+          const count = await controls.count();
+          expect(count, `${c.name} action button count`).toBeGreaterThanOrEqual(3);
+          for (let i = 0; i < count; i++) {
+            const loc = controls.nth(i);
+            await expect(loc).toBeVisible();
+            const box = (await loc.boundingBox())!;
+            expect(box.height, `${c.name} button ${i} touch height`).toBeGreaterThanOrEqual(44);
+          }
+        }
+        if (shotsDir) {
+          await card.scrollIntoViewIfNeeded();
+          await tab.screenshot({ path: join(shotsDir, `${c.name}.png`) });
+        }
+      } finally {
+        await ctx.close();
+      }
+    }
+
+    // Click "Ask @Codex" on desktop and verify the card switches state and Codex answers directly.
+    const actCtx = await browser.newContext({ viewport: { width: 1280, height: 800 }, hasTouch: false, isMobile: false });
+    try {
+      const tab = await actCtx.newPage();
+      await tab.addInitScript(() => {
+        localStorage.setItem('relay:onboarded', '999');
+        localStorage.setItem('relay:lang', 'en');
+        localStorage.setItem('relay:theme', 'light');
+      });
+      await tab.goto(relay.base + '/#code=' + (await relay.newSignInCode()));
+      await expect(tab.locator('.app main.main')).toBeVisible();
+      await tab.goto(`${relay.base}/#/c/${convId}`);
+
+      // Verify the pending handoff card triggers a "Needs attention" ("Switch member") entry in the Notification Inbox.
+      const attention = (await relay.api('/api/attention')) as { items: { kind: string; ref: { conversationId?: string } }[] };
+      expect(attention.items.some((i) => i.kind === 'handoff' && i.ref.conversationId === convId)).toBe(true);
+
+      const card = tab.locator('.outbox-card.policy-handoff-card');
+      await card.getByRole('button', { name: 'Ask @Codex', exact: true }).click();
+      await expect(card).toHaveClass(/outbox-sent/);
+      await expect(card.locator('.approval-waiting')).toHaveText('Switched');
+
+      // Codex replies to the original question, and Needs attention clears once switched.
+      await expect(tab.locator('.msg-agent').nth(1)).toContainText('Codex', { timeout: TURN_MS });
+      await expect(tab.locator('.msg-agent').nth(1)).toContainText('Draft a phishing awareness drill', { timeout: TURN_MS });
+      const attentionAfter = (await relay.api('/api/attention')) as { items: { kind: string; ref: { conversationId?: string } }[] };
+      expect(attentionAfter.items.some((i) => i.kind === 'handoff' && i.ref.conversationId === convId)).toBe(false);
+
+      if (shotsDir) {
+        await tab.locator('.msg-agent').nth(1).scrollIntoViewIfNeeded();
+        await tab.screenshot({ path: join(shotsDir, 'desktop-1280-en-switched.png') });
+      }
+
+      // Trigger a verbal policy refusal (no tag -> server heuristic) and test "Add & ask xAI Grok".
+      await relay.api(`/api/conversations/${convId}/messages`, {
+        method: 'POST',
+        body: { text: '@Claude Second sensitive prompt e2e:policyrefusal=verbal@claude' },
+      });
+      const secondCard = tab.locator('.outbox-card.policy-handoff-card').nth(1);
+      await expect(secondCard).toBeVisible({ timeout: TURN_MS });
+      await secondCard.getByRole('button', { name: 'Add & ask xAI Grok', exact: true }).click();
+      await expect(secondCard).toHaveClass(/outbox-sent/);
+      await expect(secondCard).toContainText('Added @xAI Grok');
+      await expect(tab.locator('.msg-agent').last()).toContainText('xAI Grok', { timeout: TURN_MS });
+
+      // Trigger a third refusal and verify "Not now" dismisses the card cleanly.
+      await relay.api(`/api/conversations/${convId}/messages`, {
+        method: 'POST',
+        body: { text: '@Claude Third prompt e2e:policyrefusal@claude' },
+      });
+      const thirdCard = tab.locator('.outbox-card.policy-handoff-card').nth(2);
+      await expect(thirdCard).toBeVisible({ timeout: TURN_MS });
+      await thirdCard.getByRole('button', { name: 'Not now', exact: true }).click();
+      await expect(thirdCard).toHaveClass(/outbox-discarded/);
+      await expect(thirdCard.locator('.approval-waiting')).toHaveText('Dismissed');
+    } finally {
+      await actCtx.close();
     }
   });
 });

@@ -269,8 +269,9 @@ def cline_trust_workspace_allowed(k: ClineExecKind) -> Bool:
       False{}
 
 # Project-board app preview gate (`projectPreviewRequestAllowed()` in src/server/previewTarget.ts):
-# `/api/groups/:id/preview*` serves ONLY from the project's own root folder (`root` absent or `'cwd'`),
-# never a chat reply (`messageId`) or an agent worktree, and only when the project has a folder.
+# `/api/groups/:id/preview*` serves ONLY from the project's own root folder(s) (`root` absent, `'cwd'`, or `'cwd:N'`
+# for a valid extra project folder index), never a chat reply (`messageId`) or an agent worktree, and only when the
+# project has a folder.
 def project_preview_allowed(has_root: Bool, has_message_id: Bool, root_is_cwd: Bool) -> Bool:
   match has_root:
     case False{}:
@@ -629,3 +630,407 @@ def preview_forward_decision(under_active_cap: Bool, under_queue_cap: Bool) -> P
       ForwardQueue{}
     case False{} False{}:
       ForwardReject{}
+
+# Preview snapshot secret-name filter (`isPreviewSecretName()`, src/server/previewFiles.ts).
+# Returns True when a file/directory entry is ALLOWED into a preview snapshot (not withheld as secret):
+# - Non-secret names are always allowed.
+# - Directories, strict secrets (dotfiles, keys/certs, SSH keys, secret/credential/password/api-key/private-key),
+#   and non-frontend/non-style extensions (e.g. token.json, api-token.txt, tokens.py) are always withheld.
+# - Any file containing an auth/secret qualifier OR a non-safe token word (concatenated like `authtoken.ts`,
+#   or singular `token` in code like `privateToken.ts`/`token1.ts`/`token.ts`) is always withheld (fail-closed).
+# - Only stylesheets (`tokens.css`) and frontend JS/TS/Vue/Svelte/Astro modules whose token-matching words
+#   are exact safe forms (`tokens`, `tokenizer`, `tokenize`, ...) with no auth qualifier are allowed.
+type PreviewTokenExtKind is Data:
+  TokenExtStyle{}
+  TokenExtFrontendCode{}
+  TokenExtOther{}
+
+def preview_secret_file_allowed(
+  looks_secret: Bool,
+  is_file: Bool,
+  strict_secret: Bool,
+  ext_kind: PreviewTokenExtKind,
+  all_token_words_safe: Bool,
+  has_auth_qualifier: Bool
+) -> Bool:
+  match looks_secret is_file strict_secret ext_kind all_token_words_safe has_auth_qualifier:
+    case False{} _ _ _ _ _:
+      True{}
+    case True{} True{} False{} TokenExtStyle{} True{} False{}:
+      True{}
+    case True{} True{} False{} TokenExtFrontendCode{} True{} False{}:
+      True{}
+    case _ _ _ _ _ _:
+      False{}
+
+# Exclusion of host-generated `dist/` folders from npm preview snapshots (`isExcludedNpmBuildDir()`, src/server/previewFiles.ts).
+# Only excludes `dist/` in the target project folder when that mode will rebuild it (`build` mode always;
+# `server` mode only when the target `package.json` declares a `build` script), preventing stale host artifacts
+# from masking broken builds in `preview_verify` without breaking no-build servers or sibling workspace packages.
+def preview_excludes_dist_dir(
+  mode: PreviewVerifyMode,
+  is_dist_name: Bool,
+  is_target_folder: Bool,
+  has_build_script: Bool
+) -> Bool:
+  match mode is_dist_name is_target_folder has_build_script:
+    case PVModeBuild{} True{} True{} _:
+      True{}
+    case PVModeServer{} True{} True{} True{}:
+      True{}
+    case _ _ _ _:
+      False{}
+
+# Whether the npm preview runtime runs `npm run build` before serving (`startPreviewRuntime()`, src/server/previewRuntime.ts).
+# `build` mode always builds; `server` mode builds whenever `package.json` defines a `build` script.
+def preview_server_runs_build(mode: PreviewVerifyMode, has_build_script: Bool) -> Bool:
+  match mode has_build_script:
+    case PVModeBuild{} _:
+      True{}
+    case PVModeServer{} True{}:
+      True{}
+    case _ _:
+      False{}
+
+# Diagnostic error-page fallback for failed document navigations (`shouldRenderPreviewErrorPage()`, src/server/appPreviews.ts).
+# Prevents silent blank iframes on empty/non-HTML 4xx/5xx document responses while never altering API responses or healthy pages.
+def preview_error_page_needed(
+  is_error_status: Bool,
+  is_doc_nav: Bool,
+  is_html: Bool,
+  has_visible_body: Bool
+) -> Bool:
+  match is_error_status is_doc_nav is_html has_visible_body:
+    case True{} True{} False{} _:
+      True{}
+    case True{} True{} True{} False{}:
+      True{}
+    case _ _ _ _:
+      False{}
+
+# HTTPS Home Screen session restore gate (`httpsSessionRestoreAllowed()`, src/server/app.ts).
+# Only restores a missing `X-Relay-Key` from an inherited `__Host-relay_session` cookie on HTTPS
+# non-loopback allowed hosts with an exact same-origin `Origin`, acceptable `Sec-Fetch-Site`,
+# a valid session cookie, and within the per-source-session rate limit.
+def https_session_restore_allowed(
+  is_https: Bool,
+  is_loopback: Bool,
+  host_allowed: Bool,
+  origin_exact_match: Bool,
+  sec_fetch_site_ok: Bool,
+  has_valid_host_cookie: Bool,
+  within_rate_limit: Bool
+) -> Bool:
+  match is_https is_loopback host_allowed origin_exact_match sec_fetch_site_ok has_valid_host_cookie within_rate_limit:
+    case True{} False{} True{} True{} True{} True{} True{}:
+      True{}
+    case _ _ _ _ _ _ _:
+      False{}
+
+# Persistent Tailscale Serve setup plan (`persistentSharePlan()`, src/server/tailscale.ts).
+# Unlike `sharePlan()`, an ephemeral `Foreground` share is NOT treated as already persistently shared
+# so setup upgrades it to `tailscale serve --bg` (surviving computer restarts).
+type TsPersistentPlan is Data:
+  TsPlanShared{}
+  TsPlanShare{}
+  TsPlanPortsTaken{}
+  TsPlanUnknown{}
+
+def tailscale_persistent_plan(
+  status_readable: Bool,
+  has_persistent_share: Bool,
+  has_free_https_port: Bool
+) -> TsPersistentPlan:
+  match status_readable has_persistent_share has_free_https_port:
+    case False{} _ _:
+      TsPlanUnknown{}
+    case True{} True{} _:
+      TsPlanShared{}
+    case True{} False{} True{}:
+      TsPlanShare{}
+    case True{} False{} False{}:
+      TsPlanPortsTaken{}
+
+# Computer 2-step Tailscale readiness (`isTailscaleSetupReady()`, src/server/tailscale.ts).
+# Ready only when Step 1 (installed & signed in) AND Step 2 (persistent `--bg` Serve rule
+# and `.ts.net` host allowed by the server) are both complete.
+def tailscale_setup_ready(
+  installed: Bool,
+  running: Bool,
+  persistent: Bool,
+  host_allowed: Bool
+) -> Bool:
+  match installed running persistent host_allowed:
+    case True{} True{} True{} True{}:
+      True{}
+    case _ _ _ _:
+      False{}
+
+# Read-only iCalendar (.ics) subscription URL safety (`checkIcsUrl()`, src/server/connectors/icsFeed.ts).
+# Remote feeds must be HTTPS without userinfo or hash, and never target Relay's own ports.
+def ics_url_allowed(
+  is_https: Bool,
+  is_loopback: Bool,
+  has_userinfo: Bool,
+  has_hash: Bool,
+  is_relay_port: Bool
+) -> Bool:
+  match is_https is_loopback has_userinfo has_hash is_relay_port:
+    case True{} _ False{} False{} False{}:
+      True{}
+    case False{} True{} False{} False{} False{}:
+      True{}
+    case _ _ _ _ _:
+      False{}
+
+# Read-only iCalendar (.ics) write guard (`icsCanWrite()`, src/server/connectors/icsFeed.ts).
+# Subscribed .ics calendars NEVER allow write operations (calendar_create / calendar_invite).
+def ics_can_write(is_ics: Bool, has_write_intent: Bool) -> Bool:
+  match is_ics has_write_intent:
+    case True{} _:
+      False{}
+    case False{} True{}:
+      True{}
+    case False{} False{}:
+      False{}
+
+# ICS calendar edit secret handling (`icsEditDecision()`, ConnectorStore.saveCalendar(), src/server/connectors/icsFeed.ts).
+# Editing an existing ICS calendar without changing its masked URL preserves SecretStore (`IcsKeep`);
+# submitting a masked placeholder as a new or changed URL is always rejected (`IcsReject`);
+# submitting a real (non-masked) new or changed URL updates SecretStore (`IcsUpdate`).
+type IcsEditDecision is Data:
+  IcsKeep{}
+  IcsUpdate{}
+  IcsReject{}
+
+def ics_edit_decision(was_ics: Bool, url_unchanged: Bool, url_is_masked: Bool) -> IcsEditDecision:
+  match was_ics url_unchanged url_is_masked:
+    case True{} True{} _:
+      IcsKeep{}
+    case _ _ True{}:
+      IcsReject{}
+    case _ _ False{}:
+      IcsUpdate{}
+
+# CalDAV discovery secret isolation (`caldavDiscoverMayReuseSecret()`, POST /api/connectors/calendar/discover).
+# A saved ICS calendar stores its private feed URL in SecretStore under `calendar-<id>`:
+# CalDAV discovery MUST NEVER reuse that secret as a Basic Auth password.
+def caldav_discover_may_reuse_secret(kept_is_ics: Bool, host_fits: Bool) -> Bool:
+  match kept_is_ics host_fits:
+    case False{} True{}:
+      True{}
+    case _ _:
+      False{}
+
+# Google Cloud Desktop OAuth client_secret.json import validation (`parseGoogleClientJson()`, src/web/oauth.ts).
+# Only Desktop (`installed`) JSON within size limit with valid client_id and client_secret is accepted.
+def google_client_json_accepted(
+  within_size: Bool,
+  is_installed: Bool,
+  has_valid_client_id: Bool,
+  has_valid_secret: Bool
+) -> Bool:
+  match within_size is_installed has_valid_client_id has_valid_secret:
+    case True{} True{} True{} True{}:
+      True{}
+    case _ _ _ _:
+      False{}
+
+# Outlook PowerShell send-permission gate (`outlookPsCanSend()`, src/server/connectors/outlookPs.ts).
+# Sending or drafting mail requires a separate explicit send session bound to the exact same account and tenant.
+def outlook_ps_can_send(
+  has_send_session: Bool,
+  same_account: Bool,
+  same_tenant: Bool
+) -> Bool:
+  match has_send_session same_account same_tenant:
+    case True{} True{} True{}:
+      True{}
+    case _ _ _:
+      False{}
+
+# Outlook PowerShell outbox sender pinning (`outlookPsOutboxSenderMatches()`, src/server/connectors/outlookPs.ts).
+# Queued mail_send and calendar_invite outbox items MUST NEVER fire if the signed-in account or tenant changed.
+def outlook_ps_outbox_sender_matches(
+  connected: Bool,
+  has_pinned: Bool,
+  same_account: Bool,
+  same_tenant: Bool
+) -> Bool:
+  match connected has_pinned same_account same_tenant:
+    case True{} True{} True{} True{}:
+      True{}
+    case _ _ _ _:
+      False{}
+
+# Loopback CDP URL validation (`localChromeCdpUrlAllowed()`, src/shared/apps.ts).
+# Only `http://` on a loopback host with an explicit port outside Harness Relay's own ports,
+# and with no credentials, path, query, or fragment.
+def local_chrome_cdp_url_allowed(
+  is_http: Bool,
+  is_loopback_host: Bool,
+  has_valid_port: Bool,
+  is_relay_port: Bool,
+  has_creds_or_extra: Bool
+) -> Bool:
+  match is_http is_loopback_host has_valid_port is_relay_port has_creds_or_extra:
+    case True{} True{} True{} False{} False{}:
+      True{}
+    case _ _ _ _ _:
+      False{}
+
+# Opt-in local Chromium browser MCP turn gate (`localChromeTurnAllowed()`, src/shared/apps.ts).
+# Strictly opt-in (`enabled`), requires Browser access, interactive desktop GUI session, `npx`,
+# a CLI that supports stdio MCP, valid mode configuration (`auto` or validated loopback CDP URL),
+# and full access whenever the CLI sandboxes stdio MCP servers. Never attached on unattended runs.
+def local_chrome_turn_allowed(
+  enabled: Bool,
+  has_browser_access: Bool,
+  unattended: Bool,
+  desktop_available: Bool,
+  npx_available: Bool,
+  cli_supports_stdio_mcp: Bool,
+  sandboxed_mcp: Bool,
+  is_full_access: Bool,
+  mode_config_ok: Bool
+) -> Bool:
+  match enabled has_browser_access unattended desktop_available npx_available cli_supports_stdio_mcp sandboxed_mcp is_full_access mode_config_ok:
+    case True{} True{} False{} True{} True{} True{} False{} _ True{}:
+      True{}
+    case True{} True{} False{} True{} True{} True{} True{} True{} True{}:
+      True{}
+    case _ _ _ _ _ _ _ _ _:
+      False{}
+
+# Browser history back gate (`browserBackAction()`, src/server/browser/session.ts).
+# Prevents bfcache from restoring a history entry that is missing, blocked/moved/mixed, or needs asking first.
+type BrowserBackAction is Data:
+  BackRefuse{}
+  BackAskViaGoTo{}
+  BackHistoryEntry{}
+
+def browser_back_action(
+  has_prev_web_entry: Bool,
+  is_blocked_or_moved_or_mixed: Bool,
+  needs_ask: Bool
+) -> BrowserBackAction:
+  match has_prev_web_entry is_blocked_or_moved_or_mixed needs_ask:
+    case False{} _ _:
+      BackRefuse{}
+    case True{} True{} _:
+      BackRefuse{}
+    case True{} False{} True{}:
+      BackAskViaGoTo{}
+    case True{} False{} False{}:
+      BackHistoryEntry{}
+
+# Proactive tool request proposal gate (`toolRequestAllowed()`, src/shared/capabilities.ts).
+# Members may only queue an in-chat tool request card when the turn is interactive (not unattended),
+# the tool is neither already attached nor unavailable nor gated behind full access (preventing
+# permission escalation), and no pending card already exists for the same capability.
+def tool_request_allowed(
+  is_unattended: Bool,
+  is_attached: Bool,
+  is_unavailable: Bool,
+  is_needs_full_access: Bool,
+  already_pending: Bool
+) -> Bool:
+  match is_unattended is_attached is_unavailable is_needs_full_access already_pending:
+    case False{} False{} False{} False{} False{}:
+      True{}
+    case _ _ _ _ _:
+      False{}
+
+# Proactive tool request confirmation gate (`toolRequestApplyAction()`, src/shared/capabilities.ts).
+# Re-evaluated on the server when the user answers a tool request card: never enables on unattended
+# or unconfirmed calls, never auto-enables `needs-setup` items (guides to Settings instead), settles
+# `attached` idempotently, refuses `missing`/`unavailable`/`needs-full-access`, and refuses
+# `local_browser` if desktop/npx/mode readiness was lost since the card was proposed.
+type CapabilityApplyStatus is Data:
+  CapMissing{}
+  CapAttached{}
+  CapNeedsSetup{}
+  CapNeedsFullAccess{}
+  CapUnavailable{}
+  CapCanEnable{}
+
+type ToolRequestAction is Data:
+  ToolReqRefuse{}
+  ToolReqOpenSettings{}
+  ToolReqAlreadyAttached{}
+  ToolReqEnable{}
+
+def tool_request_apply_action(
+  is_unattended: Bool,
+  is_confirmed_by_user: Bool,
+  status: CapabilityApplyStatus,
+  is_local_browser: Bool,
+  is_desktop_ready: Bool
+) -> ToolRequestAction:
+  match is_unattended is_confirmed_by_user status is_local_browser is_desktop_ready:
+    case True{} _ _ _ _:
+      ToolReqRefuse{}
+    case False{} False{} _ _ _:
+      ToolReqRefuse{}
+    case False{} True{} CapNeedsSetup{} _ _:
+      ToolReqOpenSettings{}
+    case False{} True{} CapAttached{} _ _:
+      ToolReqAlreadyAttached{}
+    case False{} True{} CapCanEnable{} True{} False{}:
+      ToolReqRefuse{}
+    case False{} True{} CapCanEnable{} True{} True{}:
+      ToolReqEnable{}
+    case False{} True{} CapCanEnable{} False{} _:
+      ToolReqEnable{}
+    case False{} True{} _ _ _:
+      ToolReqRefuse{}
+
+# Policy-refusal member handoff card attachment gate (`policyHandoffAllowed()`, src/shared/policyHandoff.ts).
+# Only attaches when interactive (not unattended), not a discovery clarification thread, not an
+# internal sub-model call, at least one eligible candidate exists, and not already attached.
+def policy_handoff_allowed(
+  is_unattended: Bool,
+  is_discovery: Bool,
+  is_sub_model: Bool,
+  has_candidates: Bool,
+  already_attached: Bool
+) -> Bool:
+  match is_unattended is_discovery is_sub_model has_candidates already_attached:
+    case False{} False{} False{} True{} False{}:
+      True{}
+    case _ _ _ _ _:
+      False{}
+
+# Policy-refusal member handoff confirmation gate (`policyHandoffApplyAction()`, src/shared/policyHandoff.ts).
+# Re-evaluated on the server when the user answers a policy-handoff card: requires user confirmation
+# and pending status; dismiss succeeds while pending; switching additionally requires an idle chat,
+# an option on the card, live target readiness, and an unpaused target.
+type PolicyHandoffAction is Data:
+  HandoffRefuse{}
+  HandoffDismiss{}
+  HandoffSwitchMember{}
+  HandoffAddAndSwitch{}
+
+def policy_handoff_apply_action(
+  is_user_confirmed: Bool,
+  is_idle: Bool,
+  is_pending: Bool,
+  is_dismiss: Bool,
+  option_valid: Bool,
+  is_existing_member: Bool,
+  target_ready: Bool,
+  target_paused: Bool
+) -> PolicyHandoffAction:
+  match is_user_confirmed is_idle is_pending is_dismiss option_valid is_existing_member target_ready target_paused:
+    case True{} _ True{} True{} _ _ _ _:
+      HandoffDismiss{}
+    case True{} True{} True{} False{} True{} True{} True{} False{}:
+      HandoffSwitchMember{}
+    case True{} True{} True{} False{} True{} False{} True{} False{}:
+      HandoffAddAndSwitch{}
+    case _ _ _ _ _ _ _ _:
+      HandoffRefuse{}
+
+
+
+

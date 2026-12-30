@@ -4,6 +4,13 @@ import { titleFrom } from '../src/shared/conversationTitle';
 import { fileNameProblem } from '../src/shared/fileNames';
 import { withoutHandBack } from '../src/shared/handBack';
 import { interactiveLine, maskValues, splitHandoffs, withoutHandoffBlocks } from '../src/shared/handoffs';
+import {
+  detectVerbalPolicyRefusal,
+  isPolicyRefusalErrorText,
+  isPolicyRerouteReason,
+  splitPolicyHandoff,
+  withoutPolicyHandoff,
+} from '../src/shared/policyHandoff';
 import { linkWords, splitUrls, urlLength } from '../src/shared/links';
 import { extractMeetingSummaryTitle, parseImportedTranscript } from '../src/shared/meeting';
 import { evidence, inferFollowUp } from '../src/shared/followUp';
@@ -69,6 +76,11 @@ const READERS: [name: string, read: Reader][] = [
   ['plainStep', (t) => plainStep(t, Infinity)],
   ['splitHandoffs', splitHandoffs],
   ['withoutHandoffBlocks', withoutHandoffBlocks],
+  ['splitPolicyHandoff', splitPolicyHandoff],
+  ['withoutPolicyHandoff', (t) => withoutPolicyHandoff(t, { partial: true })],
+  ['detectVerbalPolicyRefusal', (t) => detectVerbalPolicyRefusal(t)],
+  ['isPolicyRefusalErrorText', isPolicyRefusalErrorText],
+  ['isPolicyRerouteReason', isPolicyRerouteReason],
   ['interactiveLine', interactiveLine],
   ['splitUi', splitUi],
   ['splitHtmlWidgets', splitHtmlWidgets],

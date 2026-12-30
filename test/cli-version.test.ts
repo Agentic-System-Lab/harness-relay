@@ -153,7 +153,7 @@ posix("a CLI's version, read from its program", () => {
     expect(await tooOld('codex', bin, process.env)).toEqual(old);
     const err = await assertNotTooOld('codex', bin, process.env).catch((e: unknown) => e);
     expect(err).toBeInstanceOf(CliTooOldError);
-    expect((err as Error).message).toBe(t().cliTooOld('Codex', '0.27.0', MIN_VERSIONS.codex!));
+    expect((err as Error).message).toBe(t().cliTooOld('OpenAI Codex', '0.27.0', MIN_VERSIONS.codex!));
   });
 
   it('does not call a CLI too old when it cannot tell: not there, or no version in its answer', async () => {
@@ -417,7 +417,7 @@ posix("a CLI's version, read from its program", () => {
       for (const key of ['', 'test-key']) {
         const bin = logging(`runner-agy-key-${key ? 'set' : 'none'}`, '0.0.1');
         const err = await run('antigravity', bin, { ...process.env, GEMINI_API_KEY: key });
-        expect((err as Error).message).toBe(t().cliTooOld('Antigravity', '0.0.1', MIN_VERSIONS.antigravity!));
+        expect((err as Error).message).toBe(t().cliTooOld('Google Antigravity', '0.0.1', MIN_VERSIONS.antigravity!));
         expect(logged(bin).map((s) => s.args)).toEqual([['--version']]);
       }
     });
@@ -445,7 +445,7 @@ posix("a CLI's version, read from its program", () => {
       }));
       const err = await runner.run(options(bin)).catch((e: unknown) => e);
       expect(err).toBeInstanceOf(AgentRunError);
-      expect((err as Error).message).toBe(t().cliTooOld('Codex', '0.27.0', MIN_VERSIONS.codex!));
+      expect((err as Error).message).toBe(t().cliTooOld('OpenAI Codex', '0.27.0', MIN_VERSIONS.codex!));
       expect(ran).toBe(false);
       expect(starts(bin)).toEqual(['--version']);
     });
@@ -464,7 +464,7 @@ posix("a CLI's version, read from its program", () => {
       try {
         const err = await runner.run(options(bin)).catch((e: unknown) => e);
         expect(err).toBeInstanceOf(AgentRunError);
-        expect((err as Error).message).toBe(t().cliBeingReplaced('Codex'));
+        expect((err as Error).message).toBe(t().cliBeingReplaced('OpenAI Codex'));
         expect(ran).toBe(0);
         // Another program the CLI is pointed at runs as usual.
         const other = fake('codex-run-other', `codex-cli ${CHECKED_VERSIONS.codex}`);

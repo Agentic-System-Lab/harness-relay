@@ -547,7 +547,7 @@ describe('auto team', () => {
     expect(prompt).toContain('<question>\nAnd what is a functor?\n</question>');
     // What was said before, and the team that answered it.
     expect(prompt).toContain('[User]: I want to understand functional programming');
-    expect(prompt).toContain('[@Alice (Claude Code)]: Alice done');
+    expect(prompt).toContain('[@Alice (Anthropic Claude Code)]: Alice done');
     expect(prompt).toMatch(/<current_team>[\s\S]*"name":\s*"Bob"[\s\S]*<\/current_team>/);
     expect(prompt).toContain('"choice": "keep"');
     expect(plans(conv)[1]!.plan).toMatchObject({ source: 'kept', reason: 'Same topic.', awaitingConfirmation: true });

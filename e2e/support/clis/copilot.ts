@@ -9,7 +9,7 @@ export const copilot: CliFacts = {
   provider: 'copilot',
   bin: 'copilot',
   name: 'Copilot',
-  label: 'Copilot',
+  label: 'GitHub Copilot',
   implemented: true,
   version: 'v1.0.999',
   sandbox: 'own',

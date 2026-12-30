@@ -96,10 +96,10 @@ test.describe('copying', () => {
     await copy.click();
     await expect(reply.getByRole('button', { name: 'Copied' })).toBeVisible();
     const text = await clipboard(page);
-    expect(text).toMatch(/^Hello from Codex \(Codex\)\. You said: “Sum it up”\./);
+    expect(text).toMatch(/^Hello from Codex \(OpenAI Codex\)\. You said: “Sum it up”\./);
     // The source: a heading with its ##, the table's pipes, the code block's fence.
     expect(text).toContain('\n\n## Fake findings\n\n- first point\n- second point\n');
-    expect(text).toContain('| Codex | yes |');
+    expect(text).toContain('| OpenAI Codex | yes |');
     expect(text).toContain('```js\nconst answer = 42;\n```');
   });
 
@@ -118,16 +118,16 @@ test.describe('copying', () => {
       '**User**',
       'First question',
       '---',
-      '**@Claude** · Claude Code',
-      'Hello from Claude (Claude Code). You said: “First question”.',
+      '**@Claude** · Anthropic Claude Code',
+      'Hello from Claude (Anthropic Claude Code). You said: “First question”.',
     ];
     const second = [
       '---',
       '**User**',
       'Second question',
       '---',
-      '**@Claude** · Claude Code',
-      'Hello from Claude (Claude Code). You said: “Second question”.',
+      '**@Claude** · Anthropic Claude Code',
+      'Hello from Claude (Anthropic Claude Code). You said: “Second question”.',
     ];
 
     const dialog = await shareChat(page);
@@ -225,7 +225,7 @@ test.describe('sharing as a secret gist', () => {
     const earlier = page.getByRole('dialog', { name: 'Share this conversation' });
     const prefix = await sharedBody(earlier);
     await expect(earlier.getByRole('region', { name: 'Attach the files the replies link to' })).toHaveCount(0);
-    expect(prefix).toContain('Hello from Claude (Claude Code). You said: “Outline the slides”.');
+    expect(prefix).toContain('Hello from Claude (Anthropic Claude Code). You said: “Outline the slides”.');
     expect(prefix).not.toContain('Build the deck');
   });
 
@@ -476,12 +476,12 @@ test.describe('sharing as a secret gist', () => {
     expect(html).toMatch(/^<!doctype html>/i);
     expect(html).toContain('<title>Pelican facts · Harness Relay</title>');
     // What link previews show of it, before its styles: who answered and how it began, and its card.
-    expect(html).toContain('<meta name="description" content="Claude Code answered: What do pelicans eat? e2e:think e2e:tool">');
+    expect(html).toContain('<meta name="description" content="Anthropic Claude Code answered: What do pelicans eat? e2e:think e2e:tool">');
     expect(html).toMatch(/<meta name="share-card" content="data:image\/png;base64,[A-Za-z0-9+/]+={0,2}">/);
     expect(html.indexOf('name="share-card"')).toBeLessThan(html.indexOf('<style>'));
     const body = html.slice(html.indexOf('<body'));
     expect(body).toContain('What do pelicans eat?');
-    expect(body).toContain('Hello from Claude (Claude Code). You said: “What do pelicans eat?”.');
+    expect(body).toContain('Hello from Claude (Anthropic Claude Code). You said: “What do pelicans eat?”.');
     expect(body).not.toContain('tool-group');
     expect(body).not.toContain('is thinking about');
     expect(body).not.toContain('README.md');
@@ -497,9 +497,9 @@ test.describe('sharing as a secret gist', () => {
       `https://gist.github.com/relay-e2e/${gistId}`,
     );
     await expect(shared.page).toHaveTitle('Pelican facts · Harness Relay');
-    await expect(shared.frame.getByText('Hello from Claude (Claude Code). You said: “What do pelicans eat?”.')).toBeVisible();
+    await expect(shared.frame.getByText('Hello from Claude (Anthropic Claude Code). You said: “What do pelicans eat?”.')).toBeVisible();
     expect(await shared.page.locator('#share-frame').getAttribute('sandbox')).toBe(
-      'allow-downloads allow-popups allow-popups-to-escape-sandbox',
+      'allow-downloads allow-popups allow-popups-to-escape-sandbox allow-top-navigation-by-user-activation',
     );
     expect(shared.rawCalls).toEqual([`https://gist.githubusercontent.com/relay-e2e/${gistId}/raw/index.html`]);
     expect(shared.apiCalls).toEqual([]);
@@ -579,7 +579,7 @@ test.describe('sharing as a secret gist', () => {
     const html = await preview.text();
     const og = (key: string) => new RegExp(`<meta (?:property|name)="${key}" content="([^"]*)">`).exec(html)?.[1];
     expect(og('og:title')).toBe('Pelican facts');
-    expect(og('og:description')).toBe('Claude Code and Codex answered: What do pelicans eat?');
+    expect(og('og:description')).toBe('Anthropic Claude Code and OpenAI Codex answered: What do pelicans eat?');
     expect(og('og:url')).toBe(link);
     expect(og('og:image')).toBe(`${link}/card.png`);
     expect(og('twitter:card')).toBe('summary_large_image');

@@ -45,17 +45,19 @@ describe('infoLines', () => {
       'OS: darwin 25.6.0 (arm64)',
       'Node.js: v24.1.0',
       'Browser: Mozilla/5.0 Test',
-      'Claude Code: 2.1.3 (Claude Code)',
-      'Codex: not installed',
-      'Grok: installed',
+      'Anthropic Claude Code: 2.1.3 (Claude Code)',
+      'OpenAI Codex: not installed',
+      'xAI Grok: installed',
       'Language: en',
     ]);
   });
 
   it('names a CLI too old to run with its version and the one it needs (its version alone said nothing was wrong)', () => {
     const old = { ...status('codex', false, '0.27.0'), tooOld: '0.100.0' };
-    expect(infoLines({ providers: [old], userAgent: '', lang: 'en' }, en)[0]).toBe('Codex: 0.27.0 (too old: needs 0.100.0 or later)');
-    expect(infoLines({ providers: [old], userAgent: '', lang: 'zh-TW' }, zhTW)[0]).toBe('Codex：0.27.0（太舊，需要 0.100.0 以上）');
+    expect(infoLines({ providers: [old], userAgent: '', lang: 'en' }, en)[0]).toBe(
+      'OpenAI Codex: 0.27.0 (too old: needs 0.100.0 or later)',
+    );
+    expect(infoLines({ providers: [old], userAgent: '', lang: 'zh-TW' }, zhTW)[0]).toBe('OpenAI Codex：0.27.0（太舊，需要 0.100.0 以上）');
   });
 
   it("never names the user's files or accounts", () => {

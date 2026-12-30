@@ -1362,7 +1362,7 @@ describe('GET/POST/DELETE /api/workspace/ask — persisted background HTTP API &
     const tmpDb = join(project, 'v95-migrate.db');
     const migrated = openDatabase(tmpDb);
     try {
-      // Simulate a v95 database before migrations 96..105 ran.
+      // Simulate a v95 database before migrations 96..111 ran.
       migrated.exec(`
         INSERT INTO workspace_ask_state (id, lead_provider, lead_name, updated_at) VALUES (1, 'claude', 'Claude Code', 100);
         INSERT INTO workspace_ask_messages (id, seq, role, text, status, created_at) VALUES ('u1', 1, 'user', 'Hi', 'done', 100);
@@ -1371,6 +1371,13 @@ describe('GET/POST/DELETE /api/workspace/ask — persisted background HTTP API &
         DROP TABLE IF EXISTS external_bot_clients;
         ALTER TABLE conversations DROP COLUMN bot_source;
         ALTER TABLE conversation_groups DROP COLUMN bot_source;
+        ALTER TABLE project_ask_messages DROP COLUMN suggested_relays_json;
+        DROP INDEX IF EXISTS project_relays_thread; DROP INDEX IF EXISTS project_relays_to; DROP INDEX IF EXISTS project_relays_from; DROP TABLE IF EXISTS project_relays;
+        DROP INDEX IF EXISTS project_links_pair; DROP INDEX IF EXISTS project_links_to; DROP INDEX IF EXISTS project_links_from; DROP TABLE IF EXISTS project_links;
+        ALTER TABLE conversations DROP COLUMN sort_order; ALTER TABLE conversations DROP COLUMN pin_position;
+        ALTER TABLE conversation_groups DROP COLUMN task_position; ALTER TABLE conversation_groups DROP COLUMN pin_position; ALTER TABLE conversation_groups DROP COLUMN pinned_at;
+        ALTER TABLE shares DROP COLUMN tasks; ALTER TABLE shares DROP COLUMN group_id; ALTER TABLE shares DROP COLUMN kind;
+        DROP TRIGGER IF EXISTS task_updated_group; ALTER TABLE conversation_groups DROP COLUMN task_extra_roots;
         ALTER TABLE side_follow_up_messages DROP COLUMN notices_json; ALTER TABLE side_follow_up_messages DROP COLUMN lang; ALTER TABLE side_follow_up_messages DROP COLUMN resumes;
         ALTER TABLE project_ask_messages DROP COLUMN notices_json; ALTER TABLE project_ask_messages DROP COLUMN lang; ALTER TABLE project_ask_messages DROP COLUMN resumes;
         ALTER TABLE workspace_ask_messages DROP COLUMN notices_json; ALTER TABLE workspace_ask_messages DROP COLUMN lang; ALTER TABLE workspace_ask_messages DROP COLUMN resumes;

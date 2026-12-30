@@ -97,6 +97,9 @@ async function main() {
   const [cmd, sub, ...rest] = args;
   if (cmd === 'gist' && sub === 'create') return create(rest);
   if (cmd === 'gist' && sub === 'delete') return remove(rest);
+  if (cmd === 'api' && sub === 'gists' && rest.includes('--method') && rest[rest.indexOf('--method') + 1] === 'POST') {
+    return createApiGist(rest);
+  }
   if ((cmd === 'pr' || cmd === 'run') && sub === 'list') return list(github, cmd, rest);
   if (cmd === 'api' && rest.length === 1 && rest[0] === '--silent' && /^gists\/[^/?]+$/.test(sub || '')) {
     const id = sub.slice('gists/'.length);
@@ -181,6 +184,43 @@ async function create(rest) {
   fs.writeFileSync(path.join(gistDir(id), 'gist.json'), JSON.stringify({ id, description, public: isPublic, files: [file] }, null, 2));
   process.stderr.write(`- Creating gist ${file}\n✓ Created ${isPublic ? 'public' : 'secret'} gist ${file}\n`);
   process.stdout.write(`https://gist.github.com/relay-e2e/${id}\n`);
+}
+
+/** `api gists --method POST --input - --jq …`: creates a multi-page secret gist (holding index.html) from JSON on stdin. */
+async function createApiGist(rest) {
+  if (!rest.includes('--input') || rest[rest.indexOf('--input') + 1] !== '-') {
+    fail(`fake gh: not faked: gh api gists ${rest.join(' ')}`);
+  }
+  const raw = (await readStdin()).toString('utf8');
+  let body;
+  try {
+    body = JSON.parse(raw);
+  } catch {
+    fail('fake gh: invalid JSON body for api gists');
+  }
+  const files = body && typeof body.files === 'object' ? body.files : null;
+  if (!files || !files['index.html'] || typeof files['index.html'].content !== 'string') {
+    fail('fake gh: api gists only faked for multi-page HTML gists with index.html');
+  }
+  const id = crypto.randomBytes(16).toString('hex');
+  fs.mkdirSync(gistDir(id), { recursive: true });
+  const names = Object.keys(files);
+  for (const name of names) {
+    if (name.includes('/') || name.includes('\\') || name.includes('..')) fail(`fake gh: invalid file name ${name}`);
+    fs.writeFileSync(path.join(gistDir(id), name), String(files[name].content ?? ''), 'utf8');
+  }
+  const description = typeof body.description === 'string' ? body.description : '';
+  const isPublic = Boolean(body.public);
+  fs.writeFileSync(path.join(gistDir(id), 'gist.json'), JSON.stringify({ id, description, public: isPublic, files: names }, null, 2));
+  const out = {
+    id,
+    html_url: `https://gist.github.com/relay-e2e/${id}`,
+    files: names.map((filename) => ({
+      filename,
+      raw_url: `https://gist.githubusercontent.com/relay-e2e/${id}/raw/${encodeURIComponent(filename)}`,
+    })),
+  };
+  process.stdout.write(`${JSON.stringify(out)}\n`);
 }
 
 /** `pr list` or `run list` of a repository the test set up: what its file says, as gh prints it with `--json`. */

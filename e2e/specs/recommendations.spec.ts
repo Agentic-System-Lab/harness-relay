@@ -84,10 +84,15 @@ test.describe('recommended scenario tool kits in Settings', () => {
     await expect(section.locator('.kit-panel')).toContainText('Microchip Product Docs');
     await expect(section.locator('.kit-panel')).toContainText('KiCad CLI');
 
+    const toolsInitial = await relay.api<ToolLibraryView>('/api/tools');
+    const browserDefaultApplied = toolsInitial.browser.using ? 1 : 0;
+
     // Check the Cybersecurity & AppSec kit (threat modeling, OWASP audit, LLM/agent security, pentest/SARIF triage, SOC 2/ISO 27001 readiness, hygiene sandboxed script, Socket MCP, Semgrep/Trivy/Promptfoo CLIs).
     await expect(kitSelect.locator('option[value="cybersecurity"]')).toHaveText('Cybersecurity & AppSec');
     await kitSelect.selectOption('cybersecurity');
-    await expect(section.locator('.kit-panel .kit-panel-stats')).toHaveText(/^0\/25 applied · \d+\/9 CLIs installed$/);
+    await expect(section.locator('.kit-panel .kit-panel-stats')).toHaveText(
+      new RegExp(`^${browserDefaultApplied}/25 applied · \\d+/9 CLIs installed$`),
+    );
     await expect(section.locator('.kit-panel')).toContainText('threat-modeling');
     await expect(section.locator('.kit-panel')).toContainText('appsec-audit');
     await expect(section.locator('.kit-panel')).toContainText('llm-agent-security');
@@ -105,6 +110,30 @@ test.describe('recommended scenario tool kits in Settings', () => {
     await expect(section.locator('.kit-panel')).toContainText('3d-retopology-uv');
     await expect(section.locator('.kit-panel')).toContainText('Meshy 3D');
     await expect(section.locator('.kit-panel')).toContainText('Blender CLI');
+
+    // Check Manim Community and HyperFrames skills & CLIs across Marketing, Deep Research, and Product Design kits.
+    await kitSelect.selectOption('marketing-research');
+    await expect(section.locator('.kit-panel .kit-panel-stats')).toHaveText(
+      new RegExp(`^${browserDefaultApplied}/16 applied · \\d+/3 CLIs installed$`),
+    );
+    await expect(section.locator('.kit-panel')).toContainText('manim-math-animation');
+    await expect(section.locator('.kit-panel')).toContainText('hyperframes-video');
+    await expect(section.locator('.kit-panel')).toContainText('Manim Community CLI');
+    await expect(section.locator('.kit-panel')).toContainText('HyperFrames CLI');
+
+    await kitSelect.selectOption('deep-research');
+    await expect(section.locator('.kit-panel .kit-panel-stats')).toHaveText(
+      new RegExp(`^${browserDefaultApplied}/15 applied · \\d+/2 CLIs installed$`),
+    );
+    await expect(section.locator('.kit-panel')).toContainText('manim-math-animation');
+    await expect(section.locator('.kit-panel')).toContainText('Manim Community CLI');
+
+    await kitSelect.selectOption('product-design');
+    await expect(section.locator('.kit-panel .kit-panel-stats')).toHaveText(
+      new RegExp(`^${browserDefaultApplied}/16 applied · \\d+/2 CLIs installed$`),
+    );
+    await expect(section.locator('.kit-panel')).toContainText('hyperframes-video');
+    await expect(section.locator('.kit-panel')).toContainText('HyperFrames CLI');
 
     // Switch to Finance & Legal Review kit (four offline skills + Stripe + Notion + Drive + Mail + DuckDB/Pandoc CLIs).
     await kitSelect.selectOption('finance-legal');
@@ -305,6 +334,8 @@ test.describe('recommended scenario tool kits in Settings', () => {
   });
 
   test('starts collapsed once at least one recommended tool is already applied', async ({ page, relay }) => {
+    const toolsBefore = await relay.api<ToolLibraryView>('/api/tools');
+    const browserDefaultApplied = toolsBefore.browser.using ? 1 : 0;
     await relay.api('/api/tools/recommendations/apply', {
       method: 'POST',
       body: { itemIds: ['skill:contract-redline'], mode: 'on-demand' },
@@ -312,7 +343,7 @@ test.describe('recommended scenario tool kits in Settings', () => {
     await page.goto(`${relay.base}/#/settings/apps`);
     const section = page.locator('#recommended-tools');
     await expect(section).toBeVisible();
-    await expect(section).toContainText('1 applied');
+    await expect(section).toContainText(`${1 + browserDefaultApplied} applied`);
     await expect(section).not.toHaveAttribute('open', '');
   });
 
@@ -656,46 +687,79 @@ test.describe('Auto Team dynamic tool recommendations and on-demand auto-attach'
   });
 });
 
-test.describe('first-run scenario tool kits onboarding flow', () => {
+test.describe('first-run 2-step onboarding flow and default Browser access', () => {
   test.use({ tour: true });
 
-  test('guides a first-time user from ready member to scenario tool kits before asking a question', async ({ page, relay }) => {
-    // On first visit with a ready member, Home shows the 3-step cue and offers Pick scenario tool kits before Try a question.
+  test('guides a first-time user from ready member directly to asking a question while keeping creation-page shortcuts and default Browser access', async ({
+    page,
+    relay,
+  }) => {
+    // 1. On first visit with a ready member, Home shows the 2-step cue (Add a member → Try a question) without Pick tool kits.
     const steps = page.getByRole('list', { name: 'Getting started steps' });
     await expect(steps).toBeVisible();
-    await expect(steps.locator('.home-step')).toHaveCount(3);
+    await expect(steps.locator('.home-step')).toHaveCount(2);
     await expect(steps.locator('.home-step').nth(0)).toHaveClass(/done/);
+    await expect(steps.locator('.home-step').nth(0)).toContainText('Add a member');
     await expect(steps.locator('.home-step').nth(1)).toHaveAttribute('aria-current', 'step');
+    await expect(steps.locator('.home-step').nth(1)).toContainText('Try a question');
 
     const actions = page.locator('.home-actions');
-    const pickKits = actions.getByRole('link', { name: 'Pick scenario tool kits', exact: true });
-    await expect(pickKits).toBeVisible();
+    await expect(actions.getByRole('link', { name: 'Pick scenario tool kits', exact: true })).toHaveCount(0);
     await expect(actions.getByRole('link', { name: 'Try a question', exact: true })).toHaveAttribute('href', '#/new');
+    await expect(actions.getByRole('button', { name: 'More to create', exact: true })).toBeVisible();
+    await expect(actions.getByRole('button', { name: 'Take the tour', exact: true })).toBeVisible();
 
-    // Also verify Settings → Members shows the next-step CTA into scenario kits.
+    // Responsive check on Home with the 2-step cue across phone, tablet, and desktop viewports.
+    for (const viewport of [
+      { width: 320, height: 780 },
+      { width: 390, height: 844 },
+      { width: 768, height: 1024 },
+      { width: 1280, height: 900 },
+    ]) {
+      await page.setViewportSize(viewport);
+      const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+      expect(overflow, `Home overflow at ${viewport.width}px`).toBeLessThanOrEqual(1);
+    }
+    await page.setViewportSize({ width: 1280, height: 900 });
+
+    // 2. Settings → Members points directly to asking a question (no Pick scenario tool kits step 2).
     await page.goto(`${relay.base}/#/settings/overview`);
     const nextBanner = page.locator('#settings-overview .overview-next-step');
     await expect(nextBanner).toBeVisible();
-    await nextBanner.getByRole('link', { name: 'Next: Pick scenario tool kits', exact: true }).click();
+    await expect(nextBanner.getByRole('link', { name: /Pick scenario tool kits/ })).toHaveCount(0);
+    const startAsking = nextBanner.getByRole('link', { name: 'Start asking', exact: true });
+    await expect(startAsking).toHaveAttribute('href', '#/new');
 
-    // Lands on Settings → Tools with Recommended scenario kits expanded and the onboarding banner visible.
+    // 3. Settings → Tools still auto-expands Recommended scenario kits (no onboarding banner), and Common apps → Browser defaults to all members.
+    await page.goto(`${relay.base}/#/settings/apps`);
     const rec = page.locator('#recommended-tools');
     await expect(rec).toHaveAttribute('open', '');
-    const banner = rec.locator('.recommended-onboarding');
-    await expect(banner).toBeVisible();
-    await expect(banner.getByRole('link', { name: 'Skip, ask a question', exact: true })).toHaveAttribute('href', '#/new');
+    await expect(rec.locator('.recommended-onboarding')).toHaveCount(0);
 
-    // Applying a kit switches the banner CTA to Start asking → #/new.
-    await rec.getByRole('combobox', { name: 'Workflow scenario' }).selectOption('finance-legal');
-    await rec.getByRole('button', { name: 'Apply kit (on-demand)', exact: true }).click();
-    const startAsking = banner.getByRole('link', { name: 'Start asking', exact: true });
-    await expect(startAsking).toBeVisible();
-    await startAsking.click();
-    await expect(page).toHaveURL(/#\/new$/);
+    const browserRow = page.locator('#settings-apps-browser');
+    await expect(browserRow).toBeVisible();
+    await browserRow.locator(':scope > details > summary').click();
+    const browserAccess = browserRow.locator('.app-chat-access > summary');
+    await expect(browserAccess).toContainText(/Members using this tool · \d+/);
+    const tools = await relay.api<ToolLibraryView>('/api/tools');
+    const browserProviders = tools.relayTools.find((g) => g.group === 'browser')?.providers ?? [];
+    expect(browserProviders.length).toBeGreaterThanOrEqual(11);
+    expect(browserProviders).toContain('claude');
 
-    // Returning Home after finishing kit setup shows the normal Start/Try flow without the setup stepper.
+    // 4. Creation pages (New chat / New automation / New project) still preserve the scenario tool-kit shortcut even with Browser enabled by default.
+    for (const path of ['#/new', '#/schedule', '#/new-project']) {
+      await page.goto(`${relay.base}/${path}`);
+      await expect(page.locator('.creation-kits-nudge')).toBeVisible();
+    }
+
+    // 5. Starting a chat hides the first-run stepper on Home and the next-step banner in Settings → Members.
+    const id = await startChat(page, 'Hello team e2e:team=claude', { autoConfirm: true });
+    await finishedReply(page, 'Claude');
+    await settled(relay, id);
     await page.locator('.sidebar').getByRole('link', { name: 'Harness Relay', exact: true }).click();
     await expect(page.locator('.home-steps')).toHaveCount(0);
     await expect(page.locator('.home-actions .home-start')).toHaveAttribute('href', '#/new');
+    await page.goto(`${relay.base}/#/settings/overview`);
+    await expect(page.locator('#settings-overview .overview-next-step')).toHaveCount(0);
   });
 });

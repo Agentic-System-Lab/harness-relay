@@ -23,8 +23,9 @@ export type Route =
   | { page: 'new'; group?: string }
   | { page: 'schedule' }
   | { page: 'newProject' }
+  | { page: 'projectsMap' }
   | { page: 'chat'; id: string; messageId?: string; brief?: true }
-  | { page: 'task'; id: string; section?: ProjectSection; adjustments?: true; pendingSeq?: number; pendingLedgerId?: string }
+  | { page: 'task'; id: string; section?: ProjectSection; adjustments?: true; share?: true; pendingSeq?: number; pendingLedgerId?: string }
   | { page: 'settings'; section?: SettingsSection; item?: SettingsItem }
   | { page: 'externalBotConsent'; requestId: string };
 
@@ -171,6 +172,7 @@ export function routeFromHash(hash: string): Route {
       // `pending/<seq>` opens the For me to handle section and highlights that specific to-user message;
       // `pending/ledger/<entryId>` opens For me to handle and highlights that pending working-state ledger entry.
       if (tail === 'adjustments') return { page: 'task', id, adjustments: true };
+      if (tail === 'share') return { page: 'task', id, share: true };
       const pendingMatch = /^pending\/([1-9]\d*)$/.exec(tail);
       if (pendingMatch) {
         const seq = Number(pendingMatch[1]);
@@ -196,6 +198,7 @@ export function routeFromHash(hash: string): Route {
   }
   if (h === 'schedule') return { page: 'schedule' };
   if (h === 'new-project') return { page: 'newProject' };
+  if (h === 'projects/map') return { page: 'projectsMap' };
   if (h === 'settings') return { page: 'settings' };
   if (h.startsWith('settings/')) {
     const [name = '', item, ...more] = h.slice('settings/'.length).split('/');
@@ -226,6 +229,7 @@ export function hashFor(r: Route): string {
   if (r.page === 'task') {
     const base = `#/task/${encodeURIComponent(r.id)}`;
     if (r.adjustments) return `${base}/adjustments`;
+    if (r.share) return `${base}/share`;
     if (r.section === 'pending' && r.pendingSeq !== undefined && Number.isInteger(r.pendingSeq) && r.pendingSeq > 0) {
       return `${base}/pending/${r.pendingSeq}`;
     }
@@ -242,6 +246,7 @@ export function hashFor(r: Route): string {
   if (r.page === 'new') return r.group ? `#/new/${encodeURIComponent(r.group)}` : '#/new';
   if (r.page === 'schedule') return '#/schedule';
   if (r.page === 'newProject') return '#/new-project';
+  if (r.page === 'projectsMap') return '#/projects/map';
   return '#/';
 }
 

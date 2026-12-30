@@ -22,6 +22,8 @@ import ./bend/voice_output.bend as VoiceOut
 import ./bend/desktop_icons.bend as DeskIcons
 import ./bend/ui_layout.bend as UiLayout
 import ./bend/task_map.bend as TaskMap
+import ./bend/project_share.bend as ProjShare
+import ./bend/open_dry_run.bend as OpenDryRun
 import ./bend/external_bots.bend as ExtBots
 
 # ============================================================================
@@ -758,6 +760,9 @@ law project_chat_cwd_fixed:
 law project_chat_extra_cwds_refused:
   for changed: Bool
   {Proj.can_change_project_cwd(True{}, changed, True{}) == False{} : Bool}
+
+law project_chat_cwd_unchanged_allowed:
+  {Proj.can_change_project_cwd(True{}, False{}, False{}) == True{} : Bool}
 
 law secret_segment_detected_anywhere:
   for pre: List<&2, Proj.PathSeg>
@@ -1911,35 +1916,43 @@ law relay_note_keeps_the_hand_back:
 law no_hand_back_without_its_note:
   {Feat.handed_back(Nil{}) == False{} : Bool}
 
-# The hand-back needs the user once no run goes on, and never hides an approval or a team to confirm.
+# The hand-back and policy handoff need the user once no run goes on, and never hide an approval or a team to confirm.
 law idle_hand_back_needs_the_user:
-  {Feat.needs_of(False{}, False{}, False{}, False{}, False{}, True{}) == Feat.NeedHandBack{} : Feat.NeedKind}
+  {Feat.needs_of(False{}, False{}, False{}, False{}, False{}, False{}, True{}) == Feat.NeedHandBack{} : Feat.NeedKind}
+
+law idle_policy_handoff_needs_the_user:
+  for h: Bool
+  {Feat.needs_of(False{}, False{}, False{}, False{}, False{}, True{}, h) == Feat.NeedHandoff{} : Feat.NeedKind}
 
 law hand_back_needs_nothing_while_the_team_works:
   for a: Bool
   for b: Bool
+  for p: Bool
   for h: Bool
-  {Feat.needs_of(False{}, False{}, True{}, a, b, h) == Feat.NeedNone{} : Feat.NeedKind}
+  {Feat.needs_of(False{}, False{}, True{}, a, b, p, h) == Feat.NeedNone{} : Feat.NeedKind}
 
 law approval_comes_before_a_hand_back:
   for c: Bool
   for a: Bool
   for b: Bool
+  for p: Bool
   for h: Bool
   for r: Bool
-  {Feat.needs_of(True{}, c, r, a, b, h) == Feat.NeedApproval{} : Feat.NeedKind}
+  {Feat.needs_of(True{}, c, r, a, b, p, h) == Feat.NeedApproval{} : Feat.NeedKind}
 
 law confirm_team_needs_the_user:
   for r: Bool
   for a: Bool
   for b: Bool
+  for p: Bool
   for h: Bool
-  {Feat.needs_of(False{}, True{}, r, a, b, h) == Feat.NeedConfirm{} : Feat.NeedKind}
+  {Feat.needs_of(False{}, True{}, r, a, b, p, h) == Feat.NeedConfirm{} : Feat.NeedKind}
 
 law question_comes_before_a_hand_back:
   for b: Bool
+  for p: Bool
   for h: Bool
-  {Feat.needs_of(False{}, False{}, False{}, True{}, b, h) == Feat.NeedAnswer{} : Feat.NeedKind}
+  {Feat.needs_of(False{}, False{}, False{}, True{}, b, p, h) == Feat.NeedAnswer{} : Feat.NeedKind}
 
 # While Harness Relay has handed the chat back to the user, nothing it sends by itself starts the team: a job's
 # end, an automatic team-check fix, a project's wake by another task's member. The user's own message does.
@@ -2197,6 +2210,69 @@ law preview_auto_refresh_allows_container_full:
 law preview_auto_refresh_allows_static:
   for perm: Perm.Permission
   {GenUi.preview_auto_refresh_allowed(GenUi.PreviewStatic{}, perm) == True{} : Bool}
+
+law annotate_escape_yields_to_ime:
+  for dialogs_above: Bool
+  for voice_rec: Bool
+  {GenUi.annotate_escape_exits(True{}, dialogs_above, voice_rec) == False{} : Bool}
+
+law annotate_escape_yields_to_dialog:
+  for composing: Bool
+  for voice_rec: Bool
+  {GenUi.annotate_escape_exits(composing, True{}, voice_rec) == False{} : Bool}
+
+law annotate_escape_yields_to_voice:
+  for composing: Bool
+  for dialogs_above: Bool
+  {GenUi.annotate_escape_exits(composing, dialogs_above, True{}) == False{} : Bool}
+
+law annotate_escape_exits_when_clear:
+  {GenUi.annotate_escape_exits(False{}, False{}, False{}) == True{} : Bool}
+
+law annotation_screenshot_requires_png:
+  for b64: Bool
+  for cap: Bool
+  {GenUi.annotation_screenshot_valid(False{}, b64, cap) == False{} : Bool}
+
+law annotation_screenshot_requires_base64:
+  for png: Bool
+  for cap: Bool
+  {GenUi.annotation_screenshot_valid(png, False{}, cap) == False{} : Bool}
+
+law annotation_screenshot_requires_cap:
+  for png: Bool
+  for b64: Bool
+  {GenUi.annotation_screenshot_valid(png, b64, False{}) == False{} : Bool}
+
+law annotation_screenshot_valid_when_all_ok:
+  {GenUi.annotation_screenshot_valid(True{}, True{}, True{}) == True{} : Bool}
+
+law non_annotation_never_steals_attachment:
+  for img: Bool
+  for pfx: Bool
+  for picked: Bool
+  {GenUi.annotation_attachment_is_inline_shot(False{}, img, pfx, picked) == False{} : Bool}
+
+law non_image_never_inline_shot:
+  for msg: Bool
+  for pfx: Bool
+  for picked: Bool
+  {GenUi.annotation_attachment_is_inline_shot(msg, False{}, pfx, picked) == False{} : Bool}
+
+law unprefixed_image_never_inline_shot:
+  for msg: Bool
+  for img: Bool
+  for picked: Bool
+  {GenUi.annotation_attachment_is_inline_shot(msg, img, False{}, picked) == False{} : Bool}
+
+law second_annotation_shot_stays_in_rest:
+  for msg: Bool
+  for img: Bool
+  for pfx: Bool
+  {GenUi.annotation_attachment_is_inline_shot(msg, img, pfx, True{}) == False{} : Bool}
+
+law first_prefixed_annotation_shot_inlined:
+  {GenUi.annotation_attachment_is_inline_shot(True{}, True{}, True{}, False{}) == True{} : Bool}
 
 # --- 9. Meeting Notes & Voice Input (Local / Cloud) -------------------------
 
@@ -3865,63 +3941,74 @@ law search_waiting_always_needs_reply:
   for running: Bool
   for asking: Bool
   for blocked: Bool
+  for handoff: Bool
   for handed_back: Bool
   for unseen: Bool
   for last_reply: Focus.LastReplyState
-  {Focus.search_thread_section(True{}, confirm, running, asking, blocked, handed_back, unseen, last_reply) == Focus.SecNeedsReply{} : Focus.SearchSection}
+  {Focus.search_thread_section(True{}, confirm, running, asking, blocked, handoff, handed_back, unseen, last_reply) == Focus.SecNeedsReply{} : Focus.SearchSection}
 
 law search_confirm_always_needs_reply:
   for running: Bool
   for asking: Bool
   for blocked: Bool
+  for handoff: Bool
   for handed_back: Bool
   for unseen: Bool
   for last_reply: Focus.LastReplyState
-  {Focus.search_thread_section(False{}, True{}, running, asking, blocked, handed_back, unseen, last_reply) == Focus.SecNeedsReply{} : Focus.SearchSection}
+  {Focus.search_thread_section(False{}, True{}, running, asking, blocked, handoff, handed_back, unseen, last_reply) == Focus.SecNeedsReply{} : Focus.SearchSection}
 
 law search_running_without_decision_is_in_progress:
   for asking: Bool
   for blocked: Bool
+  for handoff: Bool
   for handed_back: Bool
   for unseen: Bool
   for last_reply: Focus.LastReplyState
-  {Focus.search_thread_section(False{}, False{}, True{}, asking, blocked, handed_back, unseen, last_reply) == Focus.SecRunning{} : Focus.SearchSection}
+  {Focus.search_thread_section(False{}, False{}, True{}, asking, blocked, handoff, handed_back, unseen, last_reply) == Focus.SecRunning{} : Focus.SearchSection}
 
 law search_idle_asking_needs_reply:
   for blocked: Bool
+  for handoff: Bool
   for handed_back: Bool
   for unseen: Bool
   for last_reply: Focus.LastReplyState
-  {Focus.search_thread_section(False{}, False{}, False{}, True{}, blocked, handed_back, unseen, last_reply) == Focus.SecNeedsReply{} : Focus.SearchSection}
+  {Focus.search_thread_section(False{}, False{}, False{}, True{}, blocked, handoff, handed_back, unseen, last_reply) == Focus.SecNeedsReply{} : Focus.SearchSection}
 
 law search_idle_blocked_needs_reply:
+  for handoff: Bool
   for handed_back: Bool
   for unseen: Bool
   for last_reply: Focus.LastReplyState
-  {Focus.search_thread_section(False{}, False{}, False{}, False{}, True{}, handed_back, unseen, last_reply) == Focus.SecNeedsReply{} : Focus.SearchSection}
+  {Focus.search_thread_section(False{}, False{}, False{}, False{}, True{}, handoff, handed_back, unseen, last_reply) == Focus.SecNeedsReply{} : Focus.SearchSection}
+
+law search_idle_handoff_needs_reply:
+  for handed_back: Bool
+  for unseen: Bool
+  for last_reply: Focus.LastReplyState
+  {Focus.search_thread_section(False{}, False{}, False{}, False{}, False{}, True{}, handed_back, unseen, last_reply) == Focus.SecNeedsReply{} : Focus.SearchSection}
 
 law search_idle_handed_back_needs_reply:
   for unseen: Bool
   for last_reply: Focus.LastReplyState
-  {Focus.search_thread_section(False{}, False{}, False{}, False{}, False{}, True{}, unseen, last_reply) == Focus.SecNeedsReply{} : Focus.SearchSection}
+  {Focus.search_thread_section(False{}, False{}, False{}, False{}, False{}, False{}, True{}, unseen, last_reply) == Focus.SecNeedsReply{} : Focus.SearchSection}
 
 law search_unseen_done_is_unread:
-  {Focus.search_thread_section(False{}, False{}, False{}, False{}, False{}, False{}, True{}, Focus.LastDone{}) == Focus.SecUnread{} : Focus.SearchSection}
+  {Focus.search_thread_section(False{}, False{}, False{}, False{}, False{}, False{}, False{}, True{}, Focus.LastDone{}) == Focus.SecUnread{} : Focus.SearchSection}
 
 law search_unseen_error_is_unread:
-  {Focus.search_thread_section(False{}, False{}, False{}, False{}, False{}, False{}, True{}, Focus.LastError{}) == Focus.SecUnread{} : Focus.SearchSection}
+  {Focus.search_thread_section(False{}, False{}, False{}, False{}, False{}, False{}, False{}, True{}, Focus.LastError{}) == Focus.SecUnread{} : Focus.SearchSection}
 
 law search_seen_idle_without_need_is_none:
   for last_reply: Focus.LastReplyState
-  {Focus.search_thread_section(False{}, False{}, False{}, False{}, False{}, False{}, False{}, last_reply) == Focus.SecNone{} : Focus.SearchSection}
+  {Focus.search_thread_section(False{}, False{}, False{}, False{}, False{}, False{}, False{}, False{}, last_reply) == Focus.SecNone{} : Focus.SearchSection}
 
 law search_aborted_idle_without_need_is_none:
   for unseen: Bool
-  {Focus.search_thread_section(False{}, False{}, False{}, False{}, False{}, False{}, unseen, Focus.LastAborted{}) == Focus.SecNone{} : Focus.SearchSection}
+  {Focus.search_thread_section(False{}, False{}, False{}, False{}, False{}, False{}, False{}, unseen, Focus.LastAborted{}) == Focus.SecNone{} : Focus.SearchSection}
 
 law search_empty_idle_without_need_is_none:
   for unseen: Bool
-  {Focus.search_thread_section(False{}, False{}, False{}, False{}, False{}, False{}, unseen, Focus.LastNone{}) == Focus.SecNone{} : Focus.SearchSection}
+  {Focus.search_thread_section(False{}, False{}, False{}, False{}, False{}, False{}, False{}, unseen, Focus.LastNone{}) == Focus.SecNone{} : Focus.SearchSection}
 
 law search_running_section_comes_first:
   {Focus.search_section_rank(Focus.SecRunning{}) == 0n : Nat}
@@ -6058,6 +6145,60 @@ law unanswered_brief_dialog_never_autostarts_synthesis:
 
 law manual_finalize_without_existing_starts_synthesis:
   {Proj.brief_synthesis_deep_link_autostarts(False{}, False{}, True{}) == True{} : Bool}
+
+law brief_synthesis_rewind_always_idle:
+  for s: Proj.BriefSynthState
+  {Proj.brief_synthesis_on_rewind(s) == Proj.BriefSynthIdle{} : Proj.BriefSynthState}
+
+law brief_synthesis_rewind_clears_non_idle:
+  {Bool.and(
+    Bool.and(
+      Proj.brief_synthesis_should_clear_on_rewind(Proj.BriefSynthRunning{}),
+      Proj.brief_synthesis_should_clear_on_rewind(Proj.BriefSynthReady{})
+    ),
+    Proj.brief_synthesis_should_clear_on_rewind(Proj.BriefSynthFailed{})
+  ) == True{} : Bool}
+
+law brief_synthesis_rewind_idle_noop:
+  {Proj.brief_synthesis_should_clear_on_rewind(Proj.BriefSynthIdle{}) == False{} : Bool}
+
+law brief_dialog_closes_when_synthesis_cleared:
+  {Proj.brief_dialog_should_close_on_clear(True{}, False{}, False{}, False{}, False{}) == True{} : Bool}
+
+law brief_dialog_stays_open_without_prior_synthesis:
+  for hs: Bool
+  for sav: Bool
+  for stp: Bool
+  for man: Bool
+  {Proj.brief_dialog_should_close_on_clear(False{}, hs, sav, stp, man) == False{} : Bool}
+
+law brief_dialog_stays_open_while_synthesis_present:
+  for had: Bool
+  for sav: Bool
+  for stp: Bool
+  for man: Bool
+  {Proj.brief_dialog_should_close_on_clear(had, True{}, sav, stp, man) == False{} : Bool}
+
+law brief_dialog_stays_open_while_saving:
+  for had: Bool
+  for hs: Bool
+  for stp: Bool
+  for man: Bool
+  {Proj.brief_dialog_should_close_on_clear(had, hs, True{}, stp, man) == False{} : Bool}
+
+law brief_dialog_stays_open_while_stopping:
+  for had: Bool
+  for hs: Bool
+  for sav: Bool
+  for man: Bool
+  {Proj.brief_dialog_should_close_on_clear(had, hs, sav, True{}, man) == False{} : Bool}
+
+law brief_dialog_stays_open_while_manual:
+  for had: Bool
+  for hs: Bool
+  for sav: Bool
+  for stp: Bool
+  {Proj.brief_dialog_should_close_on_clear(had, hs, sav, stp, True{}) == False{} : Bool}
 
 # --- Default-disabled telemetry for coding agents and third-party tools ---
 
@@ -8241,15 +8382,36 @@ law repeat_failure_first_always_notifies:
 law repeat_failure_same_silenced_when_quiet_on:
   {Auto.repeat_failure_notifies(True{}, True{}) == False{} : Bool}
 
-# P1 B1 (A6): Project working state ledger — agent & lead writes ALWAYS pending; user writes active.
-law agent_project_ledger_always_pending:
-  {Feat.project_ledger_needs_review(Feat.MemActorAgent{}) == True{} : Bool}
+# P1 B1: Project working state ledger — user writes always active; agent & lead writes pending under manual
+# task review and immediately active under auto task review ("Go on automatically when each task is done").
+law agent_project_ledger_pending_when_manual:
+  {Feat.project_ledger_needs_review(Feat.MemActorAgent{}, True{}) == True{} : Bool}
 
-law lead_project_ledger_always_pending:
-  {Feat.project_ledger_needs_review(Feat.MemActorLead{}) == True{} : Bool}
+law lead_project_ledger_pending_when_manual:
+  {Feat.project_ledger_needs_review(Feat.MemActorLead{}, True{}) == True{} : Bool}
+
+law agent_project_ledger_active_when_auto:
+  {Feat.project_ledger_needs_review(Feat.MemActorAgent{}, False{}) == False{} : Bool}
+
+law lead_project_ledger_active_when_auto:
+  {Feat.project_ledger_needs_review(Feat.MemActorLead{}, False{}) == False{} : Bool}
 
 law user_project_ledger_immediately_active:
-  {Feat.project_ledger_needs_review(Feat.MemActorUser{}) == False{} : Bool}
+  for manual_review: Bool
+  {Feat.project_ledger_needs_review(Feat.MemActorUser{}, manual_review) == False{} : Bool}
+
+law ledger_auto_switch_promotes_pending:
+  {Feat.project_ledger_state_on_auto_switch(Feat.MemUiPending{}, True{}) == Feat.MemUiActive{} : Feat.MemoryUiNoteState}
+
+law ledger_auto_switch_preserves_active:
+  {Feat.project_ledger_state_on_auto_switch(Feat.MemUiActive{}, True{}) == Feat.MemUiActive{} : Feat.MemoryUiNoteState}
+
+law ledger_auto_switch_preserves_archived:
+  {Feat.project_ledger_state_on_auto_switch(Feat.MemUiArchived{}, True{}) == Feat.MemUiArchived{} : Feat.MemoryUiNoteState}
+
+law ledger_manual_switch_preserves_all_states:
+  for st: Feat.MemoryUiNoteState
+  {Feat.project_ledger_state_on_auto_switch(st, False{}) == st : Feat.MemoryUiNoteState}
 
 # P2 B12: Single global run concurrency gate — NO follow-up bypass (N16) + human-wait seat yielding.
 law admission_followup_never_bypasses_limit:
@@ -9037,6 +9199,25 @@ law side_panel_header_never_overlaps_adjacent:
   for ctrl: UiLayout.HeaderControlKind
   {UiLayout.header_no_adjacent_overlap(UiLayout.side_panel_header_policy(panel, pointer, ctrl)) == True{} : Bool}
 
+law eager_component_in_lazy_sheet_never_valid:
+  {UiLayout.css_placement_valid(UiLayout.MountEager{}, UiLayout.SheetLazy{}) == False{} : Bool}
+
+law eager_sheet_always_loaded:
+  for lazy_visited: Bool
+  {UiLayout.stylesheet_loaded(UiLayout.SheetEager{}, lazy_visited) == True{} : Bool}
+
+law lazy_sheet_unloaded_before_first_click:
+  {UiLayout.stylesheet_loaded(UiLayout.SheetLazy{}, False{}) == False{} : Bool}
+
+law required_stylesheet_always_valid:
+  for mount: UiLayout.ComponentMount
+  {UiLayout.css_placement_valid(mount, UiLayout.required_stylesheet_load(mount)) == True{} : Bool}
+
+law css_placement_valid_iff_styled_before_first_click:
+  for mount: UiLayout.ComponentMount
+  for sheet: UiLayout.StylesheetLoad
+  {UiLayout.css_placement_valid(mount, sheet) == UiLayout.styled_before_first_click(mount, sheet) : Bool}
+
 # --- Task map: density, semantic zoom, lineage highlighting, filtering & fullscreen details (`src/web/taskMap.ts`) ---
 
 law task_map_complex_defaults_compact:
@@ -9296,6 +9477,1979 @@ law task_map_incomplete_discovery_visible_in_active_filter:
     TaskMap.task_is_finished(False{}, False{}, held, stalled, unshared),
     TaskMap.task_needs_attention(False{}, has_attention_signal)
   ) == True{} : Bool}
+
+# --- Project auto-advance adjustment auto-apply invariants ---
+
+law manual_review_never_auto_applies_adjustments:
+  for automatic: Bool
+  for initial: Bool
+  {Proj.adjustment_auto_applies(Proj.ReviewManual{}, automatic, initial) == False{} : Bool}
+
+law manual_request_never_auto_applies_adjustments:
+  for mode: Proj.TaskReviewMode
+  for initial: Bool
+  {Proj.adjustment_auto_applies(mode, False{}, initial) == False{} : Bool}
+
+law initial_review_never_auto_applies_adjustments:
+  for mode: Proj.TaskReviewMode
+  for automatic: Bool
+  {Proj.adjustment_auto_applies(mode, automatic, True{}) == False{} : Bool}
+
+law auto_review_auto_applies_automatic_non_initial:
+  {Proj.adjustment_auto_applies(Proj.ReviewAuto{}, True{}, False{}) == True{} : Bool}
+
+law auto_adjustment_never_applies_goal:
+  for purpose_by_user: Bool
+  {Proj.adjustment_item_auto_applicable(Proj.AdjGoal{}, purpose_by_user) == False{} : Bool}
+
+law auto_adjustment_never_applies_brief:
+  for purpose_by_user: Bool
+  {Proj.adjustment_item_auto_applicable(Proj.AdjBrief{}, purpose_by_user) == False{} : Bool}
+
+law auto_adjustment_never_overwrites_user_purpose:
+  {Proj.adjustment_item_auto_applicable(Proj.AdjPurpose{}, True{}) == False{} : Bool}
+
+law auto_adjustment_never_writes_project_goal:
+  {Proj.may_write_project_goal(Proj.GoalByAutoAdjustment{}) == False{} : Bool}
+
+law auto_adjustment_applies_board_task_items:
+  {Bool.and(
+    Bool.and(
+      Proj.auto_apply_item_permitted(Proj.ReviewAuto{}, True{}, False{}, Proj.AdjAdd{}, False{}),
+      Proj.auto_apply_item_permitted(Proj.ReviewAuto{}, True{}, False{}, Proj.AdjReopen{}, False{})
+    ),
+    Bool.and(
+      Proj.auto_apply_item_permitted(Proj.ReviewAuto{}, True{}, False{}, Proj.AdjMessage{}, False{}),
+      Proj.auto_apply_item_permitted(Proj.ReviewAuto{}, True{}, False{}, Proj.AdjPurpose{}, False{})
+    )
+  ) == True{} : Bool}
+
+law auto_adjustment_item_never_permits_goal_or_brief:
+  for mode: Proj.TaskReviewMode
+  for automatic: Bool
+  for initial: Bool
+  for purpose_by_user: Bool
+  {Bool.or(
+    Proj.auto_apply_item_permitted(mode, automatic, initial, Proj.AdjGoal{}, purpose_by_user),
+    Proj.auto_apply_item_permitted(mode, automatic, initial, Proj.AdjBrief{}, purpose_by_user)
+  ) == False{} : Bool}
+
+# --- Long-term memory Settings UI: strict Add-a-note vs Search/browse isolation and scope/kind filtering ---
+
+law memory_ui_add_text_preserves_search:
+  for add: Feat.MemoryUiAddDraft
+  for search: Feat.MemoryUiSearchState
+  for t: Bool
+  {Feat.memory_ui_panel_search(Feat.memory_ui_reduce(Feat.MemUiPanelState{add, search}, Feat.MemActSetAddText{t})) == search : Feat.MemoryUiSearchState}
+
+law memory_ui_add_scope_preserves_search:
+  for add: Feat.MemoryUiAddDraft
+  for search: Feat.MemoryUiSearchState
+  for sc: Feat.MemoryUiNoteScope
+  {Feat.memory_ui_panel_search(Feat.memory_ui_reduce(Feat.MemUiPanelState{add, search}, Feat.MemActSetAddScope{sc})) == search : Feat.MemoryUiSearchState}
+
+law memory_ui_add_kind_preserves_search:
+  for add: Feat.MemoryUiAddDraft
+  for search: Feat.MemoryUiSearchState
+  for k: Feat.MemoryUiNoteKind
+  {Feat.memory_ui_panel_search(Feat.memory_ui_reduce(Feat.MemUiPanelState{add, search}, Feat.MemActSetAddKind{k})) == search : Feat.MemoryUiSearchState}
+
+law memory_ui_clear_add_preserves_search:
+  for add: Feat.MemoryUiAddDraft
+  for search: Feat.MemoryUiSearchState
+  {Feat.memory_ui_panel_search(Feat.memory_ui_reduce(Feat.MemUiPanelState{add, search}, Feat.MemActClearAddSubmit{})) == search : Feat.MemoryUiSearchState}
+
+law memory_ui_search_query_preserves_add:
+  for add: Feat.MemoryUiAddDraft
+  for search: Feat.MemoryUiSearchState
+  for q: Bool
+  {Feat.memory_ui_panel_add(Feat.memory_ui_reduce(Feat.MemUiPanelState{add, search}, Feat.MemActSetSearchQuery{q})) == add : Feat.MemoryUiAddDraft}
+
+law memory_ui_search_scope_preserves_add:
+  for add: Feat.MemoryUiAddDraft
+  for search: Feat.MemoryUiSearchState
+  for sc: Feat.MemoryUiScopeFilter
+  {Feat.memory_ui_panel_add(Feat.memory_ui_reduce(Feat.MemUiPanelState{add, search}, Feat.MemActSetSearchScope{sc})) == add : Feat.MemoryUiAddDraft}
+
+law memory_ui_search_kind_preserves_add:
+  for add: Feat.MemoryUiAddDraft
+  for search: Feat.MemoryUiSearchState
+  for k: Feat.MemoryUiKindFilter
+  {Feat.memory_ui_panel_add(Feat.memory_ui_reduce(Feat.MemUiPanelState{add, search}, Feat.MemActSetSearchKind{k})) == add : Feat.MemoryUiAddDraft}
+
+law memory_ui_reset_search_preserves_add:
+  for add: Feat.MemoryUiAddDraft
+  for search: Feat.MemoryUiSearchState
+  {Feat.memory_ui_panel_add(Feat.memory_ui_reduce(Feat.MemUiPanelState{add, search}, Feat.MemActResetSearch{})) == add : Feat.MemoryUiAddDraft}
+
+law memory_ui_reset_search_clears_all_filters:
+  for add: Feat.MemoryUiAddDraft
+  for search: Feat.MemoryUiSearchState
+  {Feat.memory_ui_panel_search(Feat.memory_ui_reduce(Feat.MemUiPanelState{add, search}, Feat.MemActResetSearch{})) == Feat.MemUiSearchState{False{}, Feat.MemFilterScopeAll{}, Feat.MemFilterKindAll{}} : Feat.MemoryUiSearchState}
+
+law memory_ui_scope_all_matches_every_scope:
+  for sc: Feat.MemoryUiNoteScope
+  {Feat.memory_ui_matches_scope(sc, Feat.MemFilterScopeAll{}) == True{} : Bool}
+
+law memory_ui_kind_all_matches_every_kind:
+  for k: Feat.MemoryUiNoteKind
+  {Feat.memory_ui_matches_kind(k, Feat.MemFilterKindAll{}) == True{} : Bool}
+
+law memory_ui_everywhere_filter_excludes_folder:
+  {Feat.memory_ui_matches_scope(Feat.MemUiFolderA{}, Feat.MemFilterScopeEverywhere{}) == False{} : Bool}
+
+law memory_ui_everywhere_filter_excludes_group:
+  {Feat.memory_ui_matches_scope(Feat.MemUiGroupA{}, Feat.MemFilterScopeEverywhere{}) == False{} : Bool}
+
+law memory_ui_text_mismatch_excludes_note:
+  for ns: Feat.MemoryUiNoteState
+  for nsc: Feat.MemoryUiNoteScope
+  for nk: Feat.MemoryUiNoteKind
+  for tab: Feat.MemoryUiNoteState
+  for sf: Feat.MemoryUiScopeFilter
+  for kf: Feat.MemoryUiKindFilter
+  {Feat.memory_ui_note_matches(ns, nsc, nk, tab, sf, kf, False{}) == False{} : Bool}
+
+law memory_ui_empty_kind_empty_when_unfiltered:
+  {Feat.memory_ui_empty_kind(False{}, Feat.MemFilterScopeAll{}, Feat.MemFilterKindAll{}) == Feat.MemUiEmptyState{} : Feat.MemoryUiEmptyKind}
+
+law memory_ui_empty_kind_no_match_on_query:
+  for sf: Feat.MemoryUiScopeFilter
+  for kf: Feat.MemoryUiKindFilter
+  {Feat.memory_ui_empty_kind(True{}, sf, kf) == Feat.MemUiNoMatch{} : Feat.MemoryUiEmptyKind}
+
+law memory_ui_empty_kind_no_match_on_scope_filter:
+  for kf: Feat.MemoryUiKindFilter
+  {Feat.memory_ui_empty_kind(False{}, Feat.MemFilterScopeEverywhere{}, kf) == Feat.MemUiNoMatch{} : Feat.MemoryUiEmptyKind}
+
+law memory_ui_empty_kind_no_match_on_kind_filter:
+  for sf: Feat.MemoryUiScopeFilter
+  {Feat.memory_ui_empty_kind(False{}, sf, Feat.MemFilterKindFact{}) == Feat.MemUiNoMatch{} : Feat.MemoryUiEmptyKind}
+
+law memory_ui_clear_add_postcondition:
+  for at: Bool
+  for asc: Feat.MemoryUiNoteScope
+  for ak: Feat.MemoryUiNoteKind
+  for search: Feat.MemoryUiSearchState
+  {Feat.memory_ui_panel_add(Feat.memory_ui_reduce(Feat.MemUiPanelState{Feat.MemUiAddDraft{at, asc, ak}, search}, Feat.MemActClearAddSubmit{})) == Feat.MemUiAddDraft{False{}, asc, Feat.MemUiKindNone{}} : Feat.MemoryUiAddDraft}
+
+law memory_ui_state_mismatch_active_pending:
+  for nsc: Feat.MemoryUiNoteScope
+  for nk: Feat.MemoryUiNoteKind
+  for sf: Feat.MemoryUiScopeFilter
+  for kf: Feat.MemoryUiKindFilter
+  for text_ok: Bool
+  {Feat.memory_ui_note_matches(Feat.MemUiActive{}, nsc, nk, Feat.MemUiPending{}, sf, kf, text_ok) == False{} : Bool}
+
+law memory_ui_state_mismatch_active_archived:
+  for nsc: Feat.MemoryUiNoteScope
+  for nk: Feat.MemoryUiNoteKind
+  for sf: Feat.MemoryUiScopeFilter
+  for kf: Feat.MemoryUiKindFilter
+  for text_ok: Bool
+  {Feat.memory_ui_note_matches(Feat.MemUiActive{}, nsc, nk, Feat.MemUiArchived{}, sf, kf, text_ok) == False{} : Bool}
+
+law memory_ui_folder_a_filter_excludes_everywhere:
+  {Feat.memory_ui_matches_scope(Feat.MemUiEverywhere{}, Feat.MemFilterScopeFolderA{}) == False{} : Bool}
+
+law memory_ui_folder_a_filter_excludes_folder_b:
+  {Feat.memory_ui_matches_scope(Feat.MemUiFolderB{}, Feat.MemFilterScopeFolderA{}) == False{} : Bool}
+
+law memory_ui_folder_a_filter_excludes_group:
+  {Feat.memory_ui_matches_scope(Feat.MemUiGroupA{}, Feat.MemFilterScopeFolderA{}) == False{} : Bool}
+
+law memory_ui_kind_none_excludes_fact:
+  {Feat.memory_ui_matches_kind(Feat.MemUiKindFact{}, Feat.MemFilterKindNone{}) == False{} : Bool}
+
+law memory_ui_kind_fact_excludes_none:
+  {Feat.memory_ui_matches_kind(Feat.MemUiKindNone{}, Feat.MemFilterKindFact{}) == False{} : Bool}
+
+# Multi-folder project extra-root update and validation invariants (`src/server/projectFolders.ts`).
+law project_extra_roots_require_primary_root:
+  for is_proj: Bool
+  for busy: Bool
+  for unshared: Bool
+  for conf: Bool
+  {Proj.can_update_project_extra_roots(False{}, is_proj, busy, unshared, conf) == False{} : Bool}
+
+law project_extra_roots_require_project:
+  for has_root: Bool
+  for busy: Bool
+  for unshared: Bool
+  for conf: Bool
+  {Proj.can_update_project_extra_roots(has_root, False{}, busy, unshared, conf) == False{} : Bool}
+
+law project_extra_roots_refused_while_busy:
+  for has_root: Bool
+  for is_proj: Bool
+  for unshared: Bool
+  for conf: Bool
+  {Proj.can_update_project_extra_roots(has_root, is_proj, True{}, unshared, conf) == False{} : Bool}
+
+law project_extra_roots_unshared_removal_needs_confirm:
+  {Proj.can_update_project_extra_roots(True{}, True{}, False{}, True{}, False{}) == False{} : Bool}
+
+law project_extra_roots_confirmed_removal_allowed:
+  {Proj.can_update_project_extra_roots(True{}, True{}, False{}, True{}, True{}) == True{} : Bool}
+
+law project_extra_roots_clean_update_allowed:
+  for conf: Bool
+  {Proj.can_update_project_extra_roots(True{}, True{}, False{}, False{}, conf) == True{} : Bool}
+
+law project_extra_root_refuses_over_limit:
+  for nd: Bool
+  for nn: Bool
+  for ed: Bool
+  {Proj.project_extra_root_valid(False{}, nd, nn, ed) == False{} : Bool}
+
+law project_extra_root_refuses_duplicate:
+  for lim: Bool
+  for nn: Bool
+  for ed: Bool
+  {Proj.project_extra_root_valid(lim, False{}, nn, ed) == False{} : Bool}
+
+law project_extra_root_refuses_nested:
+  for lim: Bool
+  for nd: Bool
+  for ed: Bool
+  {Proj.project_extra_root_valid(lim, nd, False{}, ed) == False{} : Bool}
+
+law project_extra_root_refuses_disallowed_edit:
+  for lim: Bool
+  for nd: Bool
+  for nn: Bool
+  {Proj.project_extra_root_valid(lim, nd, nn, False{}) == False{} : Bool}
+
+law project_extra_root_valid_all_pass:
+  {Proj.project_extra_root_valid(True{}, True{}, True{}, True{}) == True{} : Bool}
+
+# Project working state ledger UI (src/web/projectLedger.ts): Add-entry vs. Search/filter isolation
+# and exact category/text filtering.
+law ledger_ui_add_text_preserves_search:
+  for add: Feat.LedgerUiAddDraft
+  for search: Feat.LedgerUiSearchState
+  for has_text: Bool
+  {Feat.ledger_ui_panel_search(Feat.ledger_ui_reduce(Feat.LedgerUiPanelState{add, search}, Feat.LedgerActSetAddText{has_text})) == search : Feat.LedgerUiSearchState}
+
+law ledger_ui_add_category_preserves_search:
+  for add: Feat.LedgerUiAddDraft
+  for search: Feat.LedgerUiSearchState
+  for cat: Feat.LedgerUiCategory
+  {Feat.ledger_ui_panel_search(Feat.ledger_ui_reduce(Feat.LedgerUiPanelState{add, search}, Feat.LedgerActSetAddCategory{cat})) == search : Feat.LedgerUiSearchState}
+
+law ledger_ui_clear_add_preserves_search:
+  for add: Feat.LedgerUiAddDraft
+  for search: Feat.LedgerUiSearchState
+  {Feat.ledger_ui_panel_search(Feat.ledger_ui_reduce(Feat.LedgerUiPanelState{add, search}, Feat.LedgerActClearAddSubmit{})) == search : Feat.LedgerUiSearchState}
+
+law ledger_ui_clear_add_postcondition:
+  for at: Bool
+  for ac: Feat.LedgerUiCategory
+  for search: Feat.LedgerUiSearchState
+  {Feat.ledger_ui_panel_add(Feat.ledger_ui_reduce(Feat.LedgerUiPanelState{Feat.LedgerUiAddDraft{at, ac}, search}, Feat.LedgerActClearAddSubmit{})) == Feat.LedgerUiAddDraft{False{}, ac} : Feat.LedgerUiAddDraft}
+
+law ledger_ui_search_query_preserves_add:
+  for add: Feat.LedgerUiAddDraft
+  for search: Feat.LedgerUiSearchState
+  for has_query: Bool
+  {Feat.ledger_ui_panel_add(Feat.ledger_ui_reduce(Feat.LedgerUiPanelState{add, search}, Feat.LedgerActSetSearchQuery{has_query})) == add : Feat.LedgerUiAddDraft}
+
+law ledger_ui_search_category_preserves_add:
+  for add: Feat.LedgerUiAddDraft
+  for search: Feat.LedgerUiSearchState
+  for cat: Feat.LedgerUiCategoryFilter
+  {Feat.ledger_ui_panel_add(Feat.ledger_ui_reduce(Feat.LedgerUiPanelState{add, search}, Feat.LedgerActSetSearchCategory{cat})) == add : Feat.LedgerUiAddDraft}
+
+law ledger_ui_reset_search_preserves_add:
+  for add: Feat.LedgerUiAddDraft
+  for search: Feat.LedgerUiSearchState
+  {Feat.ledger_ui_panel_add(Feat.ledger_ui_reduce(Feat.LedgerUiPanelState{add, search}, Feat.LedgerActResetSearch{})) == add : Feat.LedgerUiAddDraft}
+
+law ledger_ui_reset_search_clears_all_filters:
+  for add: Feat.LedgerUiAddDraft
+  for search: Feat.LedgerUiSearchState
+  {Feat.ledger_ui_panel_search(Feat.ledger_ui_reduce(Feat.LedgerUiPanelState{add, search}, Feat.LedgerActResetSearch{})) == Feat.LedgerUiSearchState{False{}, Feat.LedgerFilterAll{}} : Feat.LedgerUiSearchState}
+
+law ledger_ui_reset_all_clears_add_and_search:
+  for add: Feat.LedgerUiAddDraft
+  for search: Feat.LedgerUiSearchState
+  {Feat.ledger_ui_reduce(Feat.LedgerUiPanelState{add, search}, Feat.LedgerActResetAll{}) == Feat.LedgerUiPanelState{Feat.LedgerUiAddDraft{False{}, Feat.LedgerCatConstraint{}}, Feat.LedgerUiSearchState{False{}, Feat.LedgerFilterAll{}}} : Feat.LedgerUiPanelState}
+
+law ledger_ui_category_all_matches_every_category:
+  for cat: Feat.LedgerUiCategory
+  {Feat.ledger_ui_matches_category(cat, Feat.LedgerFilterAll{}) == True{} : Bool}
+
+# Universal exact self-match (4 pairs) and pairwise mutual exclusivity (12 pairs) across all 4 ledger categories.
+law ledger_ui_category_filter_exact_match:
+  for c1: Feat.LedgerUiCategory
+  for c2: Feat.LedgerUiCategory
+  {Feat.ledger_ui_matches_category(c1, Feat.ledger_ui_filter_of(c2)) == Feat.ledger_ui_cat_eq(c1, c2) : Bool}
+
+law ledger_ui_text_mismatch_excludes_entry:
+  for cat: Feat.LedgerUiCategory
+  for cf: Feat.LedgerUiCategoryFilter
+  {Feat.ledger_ui_entry_matches(cat, cf, False{}) == False{} : Bool}
+
+law ledger_ui_entry_matches_all_when_text_ok:
+  for cat: Feat.LedgerUiCategory
+  {Feat.ledger_ui_entry_matches(cat, Feat.LedgerFilterAll{}, True{}) == True{} : Bool}
+
+law ledger_ui_entry_matches_exact_category_when_text_ok:
+  for c1: Feat.LedgerUiCategory
+  for c2: Feat.LedgerUiCategory
+  {Feat.ledger_ui_entry_matches(c1, Feat.ledger_ui_filter_of(c2), True{}) == Feat.ledger_ui_cat_eq(c1, c2) : Bool}
+
+law ledger_ui_empty_kind_empty_when_unfiltered:
+  {Feat.ledger_ui_empty_kind(False{}, Feat.LedgerFilterAll{}) == Feat.MemUiEmptyState{} : Feat.MemoryUiEmptyKind}
+
+law ledger_ui_empty_kind_no_match_on_query:
+  for cf: Feat.LedgerUiCategoryFilter
+  {Feat.ledger_ui_empty_kind(True{}, cf) == Feat.MemUiNoMatch{} : Feat.MemoryUiEmptyKind}
+
+law ledger_ui_empty_kind_no_match_on_any_category_filter:
+  for cat: Feat.LedgerUiCategory
+  {Feat.ledger_ui_empty_kind(False{}, Feat.ledger_ui_filter_of(cat)) == Feat.MemUiNoMatch{} : Feat.MemoryUiEmptyKind}
+
+# --- Project Sharing (multi-file gist + same-gist top-frame viewer navigation) ---
+
+law project_share_top_target_only_valid_same_gist:
+  for i: ProjShare.LinkInput
+  {ProjShare.link_uses_top_target(ProjShare.viewer_link_mode(i)) == ProjShare.is_valid_project_page_input(i) : Bool}
+
+law project_share_unsafe_link_always_blocked:
+  {ProjShare.viewer_link_mode(ProjShare.InUnsafeScheme{}) == ProjShare.LinkBlocked{} : ProjShare.ViewerLinkMode}
+
+law project_share_invalid_page_link_blocked:
+  {ProjShare.viewer_link_mode(ProjShare.InInvalidProjectPage{}) == ProjShare.LinkBlocked{} : ProjShare.ViewerLinkMode}
+
+law project_share_external_always_blank_noopener:
+  {ProjShare.link_uses_blank_noopener(ProjShare.viewer_link_mode(ProjShare.InExternalSafe{})) == True{} : Bool}
+
+law project_share_upload_mode_single_without_subpages:
+  {ProjShare.project_share_upload_mode(False{}) == ProjShare.UploadSingleGist{} : ProjShare.UploadMode}
+
+law project_share_upload_mode_git_with_subpages:
+  {ProjShare.project_share_upload_mode(True{}) == ProjShare.UploadMultiPageGit{} : ProjShare.UploadMode}
+
+law project_share_streaming_task_never_shareable:
+  for has_messages: Bool
+  {ProjShare.project_task_shareable(True{}, has_messages) == False{} : Bool}
+
+law project_share_empty_task_never_shareable:
+  for streaming: Bool
+  {ProjShare.project_task_shareable(streaming, False{}) == False{} : Bool}
+
+law project_share_cannot_create_when_streaming_selected:
+  for busy: Bool
+  for has_content: Bool
+  for files_ready: Bool
+  for files_over: Bool
+  for tasks_over: Bool
+  {ProjShare.project_share_can_create(busy, has_content, True{}, files_ready, files_over, tasks_over) == False{} : Bool}
+
+law project_share_cannot_create_without_content:
+  for busy: Bool
+  for streaming: Bool
+  for files_ready: Bool
+  for files_over: Bool
+  for tasks_over: Bool
+  {ProjShare.project_share_can_create(busy, False{}, streaming, files_ready, files_over, tasks_over) == False{} : Bool}
+
+law project_share_cannot_create_over_file_limit:
+  for busy: Bool
+  for has_content: Bool
+  for streaming: Bool
+  for files_ready: Bool
+  for tasks_over: Bool
+  {ProjShare.project_share_can_create(busy, has_content, streaming, files_ready, True{}, tasks_over) == False{} : Bool}
+
+law project_share_cannot_create_over_task_limit:
+  for busy: Bool
+  for has_content: Bool
+  for streaming: Bool
+  for files_ready: Bool
+  for files_over: Bool
+  {ProjShare.project_share_can_create(busy, has_content, streaming, files_ready, files_over, True{}) == False{} : Bool}
+
+law project_share_ledger_only_active:
+  for s: ProjShare.LedgerEntryStatus
+  {ProjShare.project_ledger_shareable(s) == ProjShare.is_ledger_active(s) : Bool}
+
+law project_share_held_message_never_shared:
+  for has_text: Bool
+  {ProjShare.project_message_shareable(True{}, has_text) == False{} : Bool}
+
+law project_share_svg_label_empty_never_ellipsis:
+  for has_budget: Bool
+  for exceeds: Bool
+  {ProjShare.svg_label_uses_ellipsis(False{}, has_budget, exceeds) == False{} : Bool}
+
+law project_share_svg_label_zero_budget_never_ellipsis:
+  for non_empty: Bool
+  for exceeds: Bool
+  {ProjShare.svg_label_uses_ellipsis(non_empty, False{}, exceeds) == False{} : Bool}
+
+law project_share_svg_label_fits_without_ellipsis:
+  for non_empty: Bool
+  for has_budget: Bool
+  {ProjShare.svg_label_uses_ellipsis(non_empty, has_budget, False{}) == False{} : Bool}
+
+law project_share_svg_label_truncates_with_ellipsis:
+  {ProjShare.svg_label_uses_ellipsis(True{}, True{}, True{}) == True{} : Bool}
+
+# --- Office / OpenDocument / RTF / Apple iWork file preview (`bend/features.bend`) ---
+
+law office_every_preview_has_explicit_notice:
+  for data: Feat.OfficeDataKind
+  {Feat.office_notice_is_explicit(Feat.office_notice_kind(data)) == True{} : Bool}
+
+law office_never_allows_copy_contents:
+  for ed: Bool
+  for pdf: Bool
+  for failed: Bool
+  for is_text: Bool
+  for truncated: Bool
+  for whole: Bool
+  for has_text: Bool
+  {Feat.office_copy_allowed(ed, pdf, True{}, failed, is_text, truncated, whole, has_text) == False{} : Bool}
+
+law office_never_opens_text_editor:
+  for is_pdf: Bool
+  for has_error: Bool
+  for can_edit: Bool
+  {Feat.office_editable(is_pdf, True{}, has_error, can_edit) == False{} : Bool}
+
+law office_reads_as_page_when_not_editing:
+  for pdf: Bool
+  for is_media: Bool
+  {Feat.office_reads_as_page(False{}, pdf, True{}, is_media) == True{} : Bool}
+
+law office_href_rejects_javascript:
+  {Feat.office_href_allowed(Feat.HrefJavascript{}) == False{} : Bool}
+
+law office_href_rejects_data:
+  {Feat.office_href_allowed(Feat.HrefData{}) == False{} : Bool}
+
+law office_href_rejects_file:
+  {Feat.office_href_allowed(Feat.HrefFile{}) == False{} : Bool}
+
+law office_href_allows_https:
+  {Feat.office_href_allowed(Feat.HrefHttps{}) == True{} : Bool}
+
+law office_image_rejects_external:
+  for k: Feat.OfficeImageKind
+  {Feat.office_image_allowed(True{}, k) == False{} : Bool}
+
+law office_image_rejects_svg:
+  for ext: Bool
+  {Feat.office_image_allowed(ext, Feat.ImgSvg{}) == False{} : Bool}
+
+law office_image_allows_local_raster:
+  {Feat.office_image_allowed(False{}, Feat.ImgRaster{}) == True{} : Bool}
+
+law office_zip_rejects_encrypted:
+  for safe_path: Bool
+  for within_budget: Bool
+  {Feat.office_zip_entry_allowed(True{}, safe_path, within_budget) == False{} : Bool}
+
+law office_zip_rejects_path_escape:
+  for encrypted: Bool
+  for within_budget: Bool
+  {Feat.office_zip_entry_allowed(encrypted, False{}, within_budget) == False{} : Bool}
+
+law office_zip_rejects_over_budget:
+  for encrypted: Bool
+  for safe_path: Bool
+  {Feat.office_zip_entry_allowed(encrypted, safe_path, False{}) == False{} : Bool}
+
+# --- Cross-project links, shared ledger surface, and Lead-to-Lead relays ----------------------
+
+law cross_project_no_self_link:
+  for fp: Bool
+  for tp: Bool
+  for dup: Bool
+  for lim: Bool
+  for cyc: Bool
+  {Proj.can_create_project_link(True{}, fp, tp, dup, lim, cyc) == False{} : Bool}
+
+law cross_project_no_depends_cycle:
+  for same: Bool
+  for fp: Bool
+  for tp: Bool
+  for dup: Bool
+  for lim: Bool
+  {Proj.can_create_project_link(same, fp, tp, dup, lim, True{}) == False{} : Bool}
+
+law cross_project_ledger_pending_never_shared:
+  for shared: Bool
+  {Proj.ledger_entry_externally_visible(Proj.LvPending{}, shared) == False{} : Bool}
+
+law cross_project_ledger_archived_never_shared:
+  for shared: Bool
+  {Proj.ledger_entry_externally_visible(Proj.LvArchived{}, shared) == False{} : Bool}
+
+law cross_project_ledger_unshared_never_visible:
+  for state: Proj.LedgerVisState
+  {Proj.ledger_entry_externally_visible(state, False{}) == False{} : Bool}
+
+law cross_project_unlinked_always_rejected:
+  for allowed: Bool
+  for origin: Proj.CrossProjectOrigin
+  for intent: Proj.CrossProjectIntent
+  for rev: Proj.TaskReviewMode
+  for hop: Bool
+  for cyc: Bool
+  for pb: Bool
+  for cd: Bool
+  {Proj.cross_project_send_disposition(False{}, allowed, origin, intent, rev, hop, cyc, pb, cd) == Proj.XpReject{} : Proj.CrossProjectSendOutcome}
+
+law cross_project_system_never_requests:
+  for has_link: Bool
+  for allowed: Bool
+  for rev: Proj.TaskReviewMode
+  for hop: Bool
+  for cyc: Bool
+  for pb: Bool
+  for cd: Bool
+  {Proj.cross_project_send_disposition(has_link, allowed, Proj.XpSystem{}, Proj.XpRequest{}, rev, hop, cyc, pb, cd) == Proj.XpReject{} : Proj.CrossProjectSendOutcome}
+
+law cross_project_task_manual_holds:
+  for intent: Proj.CrossProjectIntent
+  for pb: Bool
+  for cd: Bool
+  {Proj.cross_project_send_disposition(True{}, True{}, Proj.XpTask{}, intent, Proj.ReviewManual{}, False{}, False{}, pb, cd) == Proj.XpHold{} : Proj.CrossProjectSendOutcome}
+
+law cross_project_autonomous_hop_cap_hands_back:
+  for intent: Proj.CrossProjectIntent
+  for rev: Proj.TaskReviewMode
+  for cyc: Bool
+  for pb: Bool
+  for cd: Bool
+  {Proj.cross_project_send_disposition(True{}, True{}, Proj.XpLead{}, intent, rev, True{}, cyc, pb, cd) == Proj.XpHandBack{} : Proj.CrossProjectSendOutcome}
+
+law cross_project_request_never_auto_applies:
+  for mode: Proj.TaskReviewMode
+  {Proj.cross_project_request_auto_applies(mode) == False{} : Bool}
+
+law cross_project_request_always_proposes:
+  {Proj.cross_project_target_action(Proj.XpRequest{}, False{}, False{}, False{}) == Proj.XpProposeAdjustment{} : Proj.CrossProjectTargetOutcome}
+
+law cross_project_question_auto_answers:
+  {Proj.cross_project_target_action(Proj.XpQuestion{}, False{}, False{}, False{}) == Proj.XpAutoAnswer{} : Proj.CrossProjectTargetOutcome}
+
+law cross_project_target_cycle_hands_back:
+  for intent: Proj.CrossProjectIntent
+  for hop: Bool
+  for paused: Bool
+  {Proj.cross_project_target_action(intent, hop, True{}, paused) == Proj.XpTargetHandBack{} : Proj.CrossProjectTargetOutcome}
+
+law cross_project_adjustment_request_never_auto:
+  {Proj.cross_project_adjustment_relay_auto_applies(Proj.XpRequest{}) == False{} : Bool}
+
+law cross_project_reference_blocks_autonomous_request:
+  for dir: Proj.LinkDirection
+  {Proj.cross_project_link_allows_intent(Proj.RelReference{}, dir, Proj.XpRequest{}, Proj.XpLead{}) == False{} : Bool}
+
+law xp_map_fullscreen_always_uses_graph_canvas:
+  for narrow: Bool
+  {Proj.xp_map_uses_graph_canvas(True{}, narrow) == True{} : Bool}
+
+law xp_map_wide_always_uses_graph_canvas:
+  for expanded: Bool
+  {Proj.xp_map_uses_graph_canvas(expanded, False{}) == True{} : Bool}
+
+law xp_map_semantic_zoom_always_compact:
+  for compact_choice: Bool
+  {Proj.xp_map_effective_compact(compact_choice, True{}) == True{} : Bool}
+
+law xp_map_inline_never_opens_fullscreen_details:
+  for narrow: Bool
+  for has_selected: Bool
+  {Proj.xp_map_fullscreen_details_mode(False{}, narrow, has_selected) == Proj.XpDetailsHidden{} : Proj.XpMapDetailsMode}
+
+law xp_map_narrow_fullscreen_uses_modal_sheet:
+  {Proj.xp_map_fullscreen_details_mode(True{}, True{}, True{}) == Proj.XpDetailsModalSheet{} : Proj.XpMapDetailsMode}
+
+law xp_map_wide_fullscreen_escape_closes_details_first:
+  {Proj.xp_map_fullscreen_escape(False{}, True{}) == Proj.XpEscCloseDetails{} : Proj.XpMapEscapeAction}
+
+law ask_relay_never_dispatches_without_user_click:
+  for target_linked: Bool
+  for has_message: Bool
+  {Proj.ask_relay_dispatches(False{}, target_linked, has_message) == False{} : Bool}
+
+law ask_relay_never_dispatches_to_unlinked_project:
+  for user_confirmed: Bool
+  for has_message: Bool
+  {Proj.ask_relay_dispatches(user_confirmed, False{}, has_message) == False{} : Bool}
+
+# --- Sidebar pinning & drag-and-drop reordering -----------------------------
+
+law sidebar_repin_preserves_order:
+  {Feat.sidebar_pin_effect(True{}, True{}) == Feat.PinNoop{} : Feat.SidebarPinEffect}
+
+law sidebar_new_pin_goes_to_top:
+  {Feat.sidebar_pin_effect(False{}, True{}) == Feat.PinPrependTop{} : Feat.SidebarPinEffect}
+
+law sidebar_unpin_clears_pinned:
+  {Feat.sidebar_pin_effect(True{}, False{}) == Feat.PinClear{} : Feat.SidebarPinEffect}
+
+law sidebar_unpin_unpinned_is_noop:
+  {Feat.sidebar_pin_effect(False{}, False{}) == Feat.PinNoop{} : Feat.SidebarPinEffect}
+
+law sidebar_reorder_rejects_out_of_scope:
+  for seen: Bool
+  {Feat.sidebar_reorder_accepts_item(False{}, seen) == False{} : Bool}
+
+law sidebar_reorder_rejects_duplicates:
+  for in_scope: Bool
+  {Feat.sidebar_reorder_accepts_item(in_scope, True{}) == False{} : Bool}
+
+law sidebar_move_across_groups_resets_sort_order:
+  {Feat.sidebar_move_resets_sort_order(True{}) == True{} : Bool}
+
+law sidebar_move_same_group_keeps_sort_order:
+  {Feat.sidebar_move_resets_sort_order(False{}) == False{} : Bool}
+
+law sidebar_single_item_never_steps:
+  for dir: Feat.SidebarStepDir
+  {Feat.sidebar_can_step_move(False{}, False{}, dir) == False{} : Bool}
+
+law sidebar_project_drag_never_drops_in_pinned:
+  for same: Bool
+  for proj: Bool
+  {Feat.sidebar_drop_action(Feat.DragProject{}, Feat.ZonePinned{}, same, proj) == Feat.DropIgnore{} : Feat.SidebarDropOutcome}
+
+law sidebar_project_drag_never_drops_in_groups:
+  for same: Bool
+  for proj: Bool
+  {Feat.sidebar_drop_action(Feat.DragProject{}, Feat.ZoneGroups{}, same, proj) == Feat.DropIgnore{} : Feat.SidebarDropOutcome}
+
+law sidebar_project_drag_never_drops_in_chats:
+  for same: Bool
+  for proj: Bool
+  {Feat.sidebar_drop_action(Feat.DragProject{}, Feat.ZoneChats{}, same, proj) == Feat.DropIgnore{} : Feat.SidebarDropOutcome}
+
+law sidebar_project_drag_reorders_projects:
+  for same: Bool
+  for proj: Bool
+  {Feat.sidebar_drop_action(Feat.DragProject{}, Feat.ZoneProjects{}, same, proj) == Feat.DropReorderProjects{} : Feat.SidebarDropOutcome}
+
+law sidebar_group_drag_never_drops_in_pinned:
+  for same: Bool
+  for proj: Bool
+  {Feat.sidebar_drop_action(Feat.DragGroup{}, Feat.ZonePinned{}, same, proj) == Feat.DropIgnore{} : Feat.SidebarDropOutcome}
+
+law sidebar_group_drag_never_drops_in_projects:
+  for same: Bool
+  for proj: Bool
+  {Feat.sidebar_drop_action(Feat.DragGroup{}, Feat.ZoneProjects{}, same, proj) == Feat.DropIgnore{} : Feat.SidebarDropOutcome}
+
+law sidebar_group_drag_never_drops_in_chats:
+  for same: Bool
+  for proj: Bool
+  {Feat.sidebar_drop_action(Feat.DragGroup{}, Feat.ZoneChats{}, same, proj) == Feat.DropIgnore{} : Feat.SidebarDropOutcome}
+
+law sidebar_group_drag_reorders_groups:
+  for same: Bool
+  for proj: Bool
+  {Feat.sidebar_drop_action(Feat.DragGroup{}, Feat.ZoneGroups{}, same, proj) == Feat.DropReorderGroups{} : Feat.SidebarDropOutcome}
+
+law sidebar_pinned_group_drag_reorders_pinned:
+  for same: Bool
+  for proj: Bool
+  {Feat.sidebar_drop_action(Feat.DragPinnedGroup{}, Feat.ZonePinned{}, same, proj) == Feat.DropReorderPinned{} : Feat.SidebarDropOutcome}
+
+law sidebar_pinned_group_drag_never_drops_in_projects:
+  for same: Bool
+  for proj: Bool
+  {Feat.sidebar_drop_action(Feat.DragPinnedGroup{}, Feat.ZoneProjects{}, same, proj) == Feat.DropIgnore{} : Feat.SidebarDropOutcome}
+
+law sidebar_pinned_group_drag_never_drops_in_groups:
+  for same: Bool
+  for proj: Bool
+  {Feat.sidebar_drop_action(Feat.DragPinnedGroup{}, Feat.ZoneGroups{}, same, proj) == Feat.DropIgnore{} : Feat.SidebarDropOutcome}
+
+law sidebar_pinned_group_drag_never_drops_in_chats:
+  for same: Bool
+  for proj: Bool
+  {Feat.sidebar_drop_action(Feat.DragPinnedGroup{}, Feat.ZoneChats{}, same, proj) == Feat.DropIgnore{} : Feat.SidebarDropOutcome}
+
+law sidebar_pinned_conv_reorders_in_pinned:
+  for same: Bool
+  for proj: Bool
+  {Feat.sidebar_drop_action(Feat.DragPinnedConv{}, Feat.ZonePinned{}, same, proj) == Feat.DropReorderPinned{} : Feat.SidebarDropOutcome}
+
+law sidebar_conv_never_drops_in_pinned:
+  for same: Bool
+  for proj: Bool
+  {Feat.sidebar_drop_action(Feat.DragConv{}, Feat.ZonePinned{}, same, proj) == Feat.DropIgnore{} : Feat.SidebarDropOutcome}
+
+law sidebar_conv_same_project_reorders_without_confirm:
+  for proj: Bool
+  {Feat.sidebar_drop_action(Feat.DragConv{}, Feat.ZoneProjects{}, True{}, proj) == Feat.DropReorderConvs{} : Feat.SidebarDropOutcome}
+
+law sidebar_conv_same_group_reorders_without_confirm:
+  for proj: Bool
+  {Feat.sidebar_drop_action(Feat.DragConv{}, Feat.ZoneGroups{}, True{}, proj) == Feat.DropReorderConvs{} : Feat.SidebarDropOutcome}
+
+law sidebar_conv_same_chats_reorders_without_confirm:
+  for proj: Bool
+  {Feat.sidebar_drop_action(Feat.DragConv{}, Feat.ZoneChats{}, True{}, proj) == Feat.DropReorderConvs{} : Feat.SidebarDropOutcome}
+
+law sidebar_conv_cross_project_always_confirms:
+  {Feat.sidebar_drop_action(Feat.DragConv{}, Feat.ZoneProjects{}, False{}, True{}) == Feat.DropConfirmProjectMove{} : Feat.SidebarDropOutcome}
+
+law sidebar_pinned_conv_cross_project_always_confirms:
+  {Feat.sidebar_drop_action(Feat.DragPinnedConv{}, Feat.ZoneProjects{}, False{}, True{}) == Feat.DropConfirmProjectMove{} : Feat.SidebarDropOutcome}
+
+law sidebar_conv_leaving_project_to_groups_confirms:
+  {Feat.sidebar_drop_action(Feat.DragConv{}, Feat.ZoneGroups{}, False{}, True{}) == Feat.DropConfirmProjectMove{} : Feat.SidebarDropOutcome}
+
+law sidebar_conv_leaving_project_to_chats_confirms:
+  {Feat.sidebar_drop_action(Feat.DragConv{}, Feat.ZoneChats{}, False{}, True{}) == Feat.DropConfirmProjectMove{} : Feat.SidebarDropOutcome}
+
+law sidebar_pinned_conv_leaving_project_to_groups_confirms:
+  {Feat.sidebar_drop_action(Feat.DragPinnedConv{}, Feat.ZoneGroups{}, False{}, True{}) == Feat.DropConfirmProjectMove{} : Feat.SidebarDropOutcome}
+
+law sidebar_pinned_conv_leaving_project_to_chats_confirms:
+  {Feat.sidebar_drop_action(Feat.DragPinnedConv{}, Feat.ZoneChats{}, False{}, True{}) == Feat.DropConfirmProjectMove{} : Feat.SidebarDropOutcome}
+
+law sidebar_pinned_conv_same_projects_ignores:
+  for proj: Bool
+  {Feat.sidebar_drop_action(Feat.DragPinnedConv{}, Feat.ZoneProjects{}, True{}, proj) == Feat.DropIgnore{} : Feat.SidebarDropOutcome}
+
+law sidebar_pinned_conv_same_groups_ignores:
+  for proj: Bool
+  {Feat.sidebar_drop_action(Feat.DragPinnedConv{}, Feat.ZoneGroups{}, True{}, proj) == Feat.DropIgnore{} : Feat.SidebarDropOutcome}
+
+law sidebar_pinned_conv_same_chats_ignores:
+  for proj: Bool
+  {Feat.sidebar_drop_action(Feat.DragPinnedConv{}, Feat.ZoneChats{}, True{}, proj) == Feat.DropIgnore{} : Feat.SidebarDropOutcome}
+
+law sidebar_first_item_never_steps_up:
+  for has_next: Bool
+  {Feat.sidebar_can_step_move(False{}, has_next, Feat.StepUp{}) == False{} : Bool}
+
+law sidebar_last_item_never_steps_down:
+  for has_prev: Bool
+  {Feat.sidebar_can_step_move(has_prev, False{}, Feat.StepDown{}) == False{} : Bool}
+
+# --- App preview blank-screen prevention, clean snapshots & secret-name boundary ----
+
+law preview_secret_withholds_dirs:
+  for strict: Bool
+  for ext: Sec.PreviewTokenExtKind
+  for safe_w: Bool
+  for auth: Bool
+  {Sec.preview_secret_file_allowed(True{}, False{}, strict, ext, safe_w, auth) == False{} : Bool}
+
+law preview_secret_withholds_strict_secrets:
+  for is_f: Bool
+  for ext: Sec.PreviewTokenExtKind
+  for safe_w: Bool
+  for auth: Bool
+  {Sec.preview_secret_file_allowed(True{}, is_f, True{}, ext, safe_w, auth) == False{} : Bool}
+
+law preview_secret_withholds_data_token_files:
+  for is_f: Bool
+  for strict: Bool
+  for safe_w: Bool
+  for auth: Bool
+  {Sec.preview_secret_file_allowed(True{}, is_f, strict, Sec.TokenExtOther{}, safe_w, auth) == False{} : Bool}
+
+law preview_secret_withholds_unsafe_token_words:
+  for is_f: Bool
+  for strict: Bool
+  for ext: Sec.PreviewTokenExtKind
+  for auth: Bool
+  {Sec.preview_secret_file_allowed(True{}, is_f, strict, ext, False{}, auth) == False{} : Bool}
+
+law preview_secret_withholds_auth_qualified_tokens:
+  for is_f: Bool
+  for strict: Bool
+  for ext: Sec.PreviewTokenExtKind
+  for safe_w: Bool
+  {Sec.preview_secret_file_allowed(True{}, is_f, strict, ext, safe_w, True{}) == False{} : Bool}
+
+law preview_secret_allows_safe_style_tokens:
+  {Sec.preview_secret_file_allowed(True{}, True{}, False{}, Sec.TokenExtStyle{}, True{}, False{}) == True{} : Bool}
+
+law preview_secret_allows_safe_frontend_code_tokens:
+  {Sec.preview_secret_file_allowed(True{}, True{}, False{}, Sec.TokenExtFrontendCode{}, True{}, False{}) == True{} : Bool}
+
+law preview_dist_excluded_in_npm_build:
+  for has_b: Bool
+  {Sec.preview_excludes_dist_dir(Sec.PVModeBuild{}, True{}, True{}, has_b) == True{} : Bool}
+
+law preview_dist_excluded_in_npm_server_with_build:
+  {Sec.preview_excludes_dist_dir(Sec.PVModeServer{}, True{}, True{}, True{}) == True{} : Bool}
+
+law preview_dist_kept_in_npm_server_without_build:
+  {Sec.preview_excludes_dist_dir(Sec.PVModeServer{}, True{}, True{}, False{}) == False{} : Bool}
+
+law preview_dist_kept_in_static:
+  for is_d: Bool
+  for is_t: Bool
+  for has_b: Bool
+  {Sec.preview_excludes_dist_dir(Sec.PVModeStatic{}, is_d, is_t, has_b) == False{} : Bool}
+
+law preview_dist_kept_in_container:
+  for is_d: Bool
+  for is_t: Bool
+  for has_b: Bool
+  {Sec.preview_excludes_dist_dir(Sec.PVModeContainer{}, is_d, is_t, has_b) == False{} : Bool}
+
+law preview_dist_kept_outside_target_folder:
+  for mode: Sec.PreviewVerifyMode
+  for is_d: Bool
+  for has_b: Bool
+  {Sec.preview_excludes_dist_dir(mode, is_d, False{}, has_b) == False{} : Bool}
+
+law preview_server_builds_when_build_script_exists:
+  {Sec.preview_server_runs_build(Sec.PVModeServer{}, True{}) == True{} : Bool}
+
+law preview_server_skips_build_without_build_script:
+  {Sec.preview_server_runs_build(Sec.PVModeServer{}, False{}) == False{} : Bool}
+
+law preview_build_mode_always_builds:
+  for has_b: Bool
+  {Sec.preview_server_runs_build(Sec.PVModeBuild{}, has_b) == True{} : Bool}
+
+law preview_static_mode_never_runs_npm_build:
+  for has_b: Bool
+  {Sec.preview_server_runs_build(Sec.PVModeStatic{}, has_b) == False{} : Bool}
+
+law preview_container_mode_never_runs_npm_build:
+  for has_b: Bool
+  {Sec.preview_server_runs_build(Sec.PVModeContainer{}, has_b) == False{} : Bool}
+
+law preview_error_page_never_wraps_ok_responses:
+  for nav: Bool
+  for html: Bool
+  for vis: Bool
+  {Sec.preview_error_page_needed(False{}, nav, html, vis) == False{} : Bool}
+
+law preview_error_page_never_wraps_api_requests:
+  for err: Bool
+  for html: Bool
+  for vis: Bool
+  {Sec.preview_error_page_needed(err, False{}, html, vis) == False{} : Bool}
+
+law preview_error_page_wraps_empty_or_non_html_doc_errors:
+  for vis: Bool
+  {Sec.preview_error_page_needed(True{}, True{}, False{}, vis) == True{} : Bool}
+
+law preview_error_page_wraps_blank_html_doc_errors:
+  {Sec.preview_error_page_needed(True{}, True{}, True{}, False{}) == True{} : Bool}
+
+law preview_error_page_preserves_visible_html_doc_errors:
+  {Sec.preview_error_page_needed(True{}, True{}, True{}, True{}) == False{} : Bool}
+
+# --- Default Relay tool group access & 2-step first-run onboarding ---
+
+law relay_browser_defaults_to_all_members:
+  {Feat.relay_group_effective_access(Feat.RGDefaultEnabled{}, Feat.RSUnset{}, False{}) == Feat.REAllMembers{} : Feat.RelayEffectiveAccess}
+
+law relay_opt_in_group_never_defaults_on:
+  for on_demand: Bool
+  {Feat.relay_group_effective_access(Feat.RGOptIn{}, Feat.RSUnset{}, on_demand) == Feat.RENone{} : Feat.RelayEffectiveAccess}
+
+law relay_explicit_empty_always_disables:
+  for kind: Feat.RelayGroupKind
+  for on_demand: Bool
+  {Feat.relay_group_effective_access(kind, Feat.RSExplicitEmpty{}, on_demand) == Feat.RENone{} : Feat.RelayEffectiveAccess}
+
+law relay_on_demand_never_defaults_to_all:
+  for kind: Feat.RelayGroupKind
+  {Feat.relay_group_effective_access(kind, Feat.RSUnset{}, True{}) == Feat.RENone{} : Feat.RelayEffectiveAccess}
+
+law relay_explicit_list_always_respected:
+  for kind: Feat.RelayGroupKind
+  for on_demand: Bool
+  {Feat.relay_group_effective_access(kind, Feat.RSExplicitList{}, on_demand) == Feat.REExplicit{} : Feat.RelayEffectiveAccess}
+
+law default_relay_app_never_suppresses_kit_prompt:
+  for applied: Bool
+  {Feat.rec_counts_as_user_applied(applied, True{}) == False{} : Bool}
+
+law applied_non_default_item_counts_as_user_applied:
+  {Feat.rec_counts_as_user_applied(True{}, False{}) == True{} : Bool}
+
+law unapplied_item_never_counts_as_user_applied:
+  for is_default: Bool
+  {Feat.rec_counts_as_user_applied(False{}, is_default) == False{} : Bool}
+
+law first_run_steps_hidden_with_conversations:
+  for has_base: Bool
+  {Feat.first_run_steps_shown(True{}, has_base) == False{} : Bool}
+
+law first_run_steps_hidden_after_tour_base:
+  for has_conv: Bool
+  {Feat.first_run_steps_shown(has_conv, True{}) == False{} : Bool}
+
+law first_run_steps_shown_on_fresh_visit:
+  {Feat.first_run_steps_shown(False{}, False{}) == True{} : Bool}
+
+law https_restore_requires_https:
+  for lp: Bool
+  for ha: Bool
+  for om: Bool
+  for sf: Bool
+  for ck: Bool
+  for rl: Bool
+  {Sec.https_session_restore_allowed(False{}, lp, ha, om, sf, ck, rl) == False{} : Bool}
+
+law https_restore_refuses_loopback:
+  for https: Bool
+  for ha: Bool
+  for om: Bool
+  for sf: Bool
+  for ck: Bool
+  for rl: Bool
+  {Sec.https_session_restore_allowed(https, True{}, ha, om, sf, ck, rl) == False{} : Bool}
+
+law https_restore_requires_allowed_host:
+  for https: Bool
+  for lp: Bool
+  for om: Bool
+  for sf: Bool
+  for ck: Bool
+  for rl: Bool
+  {Sec.https_session_restore_allowed(https, lp, False{}, om, sf, ck, rl) == False{} : Bool}
+
+law https_restore_requires_exact_origin:
+  for https: Bool
+  for lp: Bool
+  for ha: Bool
+  for sf: Bool
+  for ck: Bool
+  for rl: Bool
+  {Sec.https_session_restore_allowed(https, lp, ha, False{}, sf, ck, rl) == False{} : Bool}
+
+law https_restore_requires_same_origin_fetch_site:
+  for https: Bool
+  for lp: Bool
+  for ha: Bool
+  for om: Bool
+  for ck: Bool
+  for rl: Bool
+  {Sec.https_session_restore_allowed(https, lp, ha, om, False{}, ck, rl) == False{} : Bool}
+
+law https_restore_requires_valid_host_cookie:
+  for https: Bool
+  for lp: Bool
+  for ha: Bool
+  for om: Bool
+  for sf: Bool
+  for rl: Bool
+  {Sec.https_session_restore_allowed(https, lp, ha, om, sf, False{}, rl) == False{} : Bool}
+
+law https_restore_enforces_rate_limit:
+  for https: Bool
+  for lp: Bool
+  for ha: Bool
+  for om: Bool
+  for sf: Bool
+  for ck: Bool
+  {Sec.https_session_restore_allowed(https, lp, ha, om, sf, ck, False{}) == False{} : Bool}
+
+law https_restore_allows_when_all_guards_hold:
+  {Sec.https_session_restore_allowed(True{}, False{}, True{}, True{}, True{}, True{}, True{}) == True{} : Bool}
+
+law ts_persistent_plan_unknown_when_unreadable:
+  for pers: Bool
+  for free: Bool
+  {Sec.tailscale_persistent_plan(False{}, pers, free) == Sec.TsPlanUnknown{} : Sec.TsPersistentPlan}
+
+law ts_persistent_plan_shared_when_persistent:
+  for free: Bool
+  {Sec.tailscale_persistent_plan(True{}, True{}, free) == Sec.TsPlanShared{} : Sec.TsPersistentPlan}
+
+law ts_persistent_plan_upgrades_non_persistent_when_port_free:
+  {Sec.tailscale_persistent_plan(True{}, False{}, True{}) == Sec.TsPlanShare{} : Sec.TsPersistentPlan}
+
+law ts_persistent_plan_reports_ports_taken_when_none_free:
+  {Sec.tailscale_persistent_plan(True{}, False{}, False{}) == Sec.TsPlanPortsTaken{} : Sec.TsPersistentPlan}
+
+law ts_setup_requires_installed:
+  for run: Bool
+  for pers: Bool
+  for ha: Bool
+  {Sec.tailscale_setup_ready(False{}, run, pers, ha) == False{} : Bool}
+
+law ts_setup_requires_running:
+  for inst: Bool
+  for pers: Bool
+  for ha: Bool
+  {Sec.tailscale_setup_ready(inst, False{}, pers, ha) == False{} : Bool}
+
+law ts_setup_requires_persistent_serve:
+  for inst: Bool
+  for run: Bool
+  for ha: Bool
+  {Sec.tailscale_setup_ready(inst, run, False{}, ha) == False{} : Bool}
+
+law ts_setup_requires_allowed_host:
+  for inst: Bool
+  for run: Bool
+  for pers: Bool
+  {Sec.tailscale_setup_ready(inst, run, pers, False{}) == False{} : Bool}
+
+law ts_setup_ready_when_both_steps_complete:
+  {Sec.tailscale_setup_ready(True{}, True{}, True{}, True{}) == True{} : Bool}
+
+# --- Cloud AI Member Company-Prefix Naming ---------------------------------
+
+# Every cloud AI member display label carries its backing company prefix.
+law cloud_provider_label_has_company_prefix:
+  {Feat.provider_has_company_prefix(Feat.ProviderCloud{}) == True{} : Bool}
+
+# Open-source members never carry a cloud company prefix.
+law open_provider_label_no_company_prefix:
+  {Feat.provider_has_company_prefix(Feat.ProviderOpen{}) == False{} : Bool}
+
+# Custom ACP harnesses never carry a cloud company prefix.
+law custom_acp_label_no_company_prefix:
+  {Feat.provider_has_company_prefix(Feat.ProviderCustomAcp{}) == False{} : Bool}
+
+# Default chat @mention short handles never carry a cloud company prefix.
+law short_handle_never_has_company_prefix:
+  for kind: Feat.ProviderKind
+  {Feat.short_handle_has_company_prefix(kind) == False{} : Bool}
+
+# --- Simplified Common App Auth Security & State Invariants ----------------
+
+# Remote plain HTTP is never allowed for ICS subscription feeds.
+law ics_never_allows_remote_http:
+  for ui: Bool
+  for h: Bool
+  for rp: Bool
+  {Sec.ics_url_allowed(False{}, False{}, ui, h, rp) == False{} : Bool}
+
+# ICS URLs containing userinfo are never allowed.
+law ics_never_allows_userinfo:
+  for https: Bool
+  for lb: Bool
+  for h: Bool
+  for rp: Bool
+  {Sec.ics_url_allowed(https, lb, True{}, h, rp) == False{} : Bool}
+
+# ICS URLs containing a fragment hash are never allowed.
+law ics_never_allows_hash:
+  for https: Bool
+  for lb: Bool
+  for ui: Bool
+  for rp: Bool
+  {Sec.ics_url_allowed(https, lb, ui, True{}, rp) == False{} : Bool}
+
+# ICS URLs targeting Relay's own ports are never allowed.
+law ics_never_allows_relay_port:
+  for https: Bool
+  for lb: Bool
+  for ui: Bool
+  for h: Bool
+  {Sec.ics_url_allowed(https, lb, ui, h, True{}) == False{} : Bool}
+
+# Subscribed ICS calendars never allow write operations.
+law ics_never_allows_writes:
+  for write_intent: Bool
+  {Sec.ics_can_write(True{}, write_intent) == False{} : Bool}
+
+# Editing an existing ICS calendar without changing its masked URL preserves SecretStore.
+law ics_edit_unchanged_keeps_secret:
+  for masked: Bool
+  {Sec.ics_edit_decision(True{}, True{}, masked) == Sec.IcsKeep{} : Sec.IcsEditDecision}
+
+# Submitting a masked URL placeholder for a new or changed ICS calendar is always rejected.
+law ics_new_masked_url_rejected:
+  for unchanged: Bool
+  {Sec.ics_edit_decision(False{}, unchanged, True{}) == Sec.IcsReject{} : Sec.IcsEditDecision}
+
+law ics_changed_masked_url_rejected:
+  for was_ics: Bool
+  {Sec.ics_edit_decision(was_ics, False{}, True{}) == Sec.IcsReject{} : Sec.IcsEditDecision}
+
+# A saved ICS calendar's SecretStore entry is NEVER reused for CalDAV discovery.
+law ics_secret_never_reused_for_caldav_discover:
+  for host_fits: Bool
+  {Sec.caldav_discover_may_reuse_secret(True{}, host_fits) == False{} : Bool}
+
+# Oversized Google client JSON files are rejected.
+law google_json_rejects_oversized:
+  for inst: Bool
+  for cid: Bool
+  for sec: Bool
+  {Sec.google_client_json_accepted(False{}, inst, cid, sec) == False{} : Bool}
+
+# Non-Desktop (e.g. web) Google client JSON files are rejected.
+law google_json_rejects_non_desktop:
+  for sz: Bool
+  for cid: Bool
+  for sec: Bool
+  {Sec.google_client_json_accepted(sz, False{}, cid, sec) == False{} : Bool}
+
+# Google client JSON requires a valid client_id.
+law google_json_requires_client_id:
+  for sz: Bool
+  for inst: Bool
+  for sec: Bool
+  {Sec.google_client_json_accepted(sz, inst, False{}, sec) == False{} : Bool}
+
+# Google client JSON requires a valid client_secret.
+law google_json_requires_secret:
+  for sz: Bool
+  for inst: Bool
+  for cid: Bool
+  {Sec.google_client_json_accepted(sz, inst, cid, False{}) == False{} : Bool}
+
+# Valid Desktop Google client JSON is accepted.
+law google_json_accepts_valid_desktop:
+  {Sec.google_client_json_accepted(True{}, True{}, True{}, True{}) == True{} : Bool}
+
+# Outlook PowerShell read-only session never sends mail.
+law outlook_ps_read_session_never_sends:
+  for same_acct: Bool
+  for same_tenant: Bool
+  {Sec.outlook_ps_can_send(False{}, same_acct, same_tenant) == False{} : Bool}
+
+# Outlook PowerShell send requires matching account identity.
+law outlook_ps_send_requires_same_account:
+  for has_send: Bool
+  for same_tenant: Bool
+  {Sec.outlook_ps_can_send(has_send, False{}, same_tenant) == False{} : Bool}
+
+# Outlook PowerShell send requires matching tenant identity.
+law outlook_ps_send_requires_same_tenant:
+  for has_send: Bool
+  for same_acct: Bool
+  {Sec.outlook_ps_can_send(has_send, same_acct, False{}) == False{} : Bool}
+
+# Outlook PowerShell send is permitted when explicitly bound to the same account and tenant.
+law outlook_ps_send_allowed_when_bound:
+  {Sec.outlook_ps_can_send(True{}, True{}, True{}) == True{} : Bool}
+
+# Outlook PowerShell outbox items require an active session with matching pinned account and tenant.
+law outlook_ps_outbox_requires_connected:
+  for pinned: Bool
+  for same_acct: Bool
+  for same_tenant: Bool
+  {Sec.outlook_ps_outbox_sender_matches(False{}, pinned, same_acct, same_tenant) == False{} : Bool}
+
+law outlook_ps_outbox_requires_pinned:
+  for conn: Bool
+  for same_acct: Bool
+  for same_tenant: Bool
+  {Sec.outlook_ps_outbox_sender_matches(conn, False{}, same_acct, same_tenant) == False{} : Bool}
+
+law outlook_ps_outbox_requires_same_account:
+  for conn: Bool
+  for pinned: Bool
+  for same_tenant: Bool
+  {Sec.outlook_ps_outbox_sender_matches(conn, pinned, False{}, same_tenant) == False{} : Bool}
+
+law outlook_ps_outbox_requires_same_tenant:
+  for conn: Bool
+  for pinned: Bool
+  for same_acct: Bool
+  {Sec.outlook_ps_outbox_sender_matches(conn, pinned, same_acct, False{}) == False{} : Bool}
+
+law outlook_ps_outbox_allowed_when_matching:
+  {Sec.outlook_ps_outbox_sender_matches(True{}, True{}, True{}, True{}) == True{} : Bool}
+
+# Non-profile hosted Codex apps never promote `available` to `connected`.
+law hosted_codex_non_profile_never_promotes_available:
+  for verified: Bool
+  {Feat.hosted_codex_effective_status(Feat.HostedAvailable{}, False{}, verified) == Feat.HostedAvailable{} : Feat.HostedStatus}
+
+# Unverified hosted Codex apps never promote `available` to `connected`.
+law hosted_codex_unverified_never_promotes_available:
+  for has_profile: Bool
+  {Feat.hosted_codex_effective_status(Feat.HostedAvailable{}, has_profile, False{}) == Feat.HostedAvailable{} : Feat.HostedStatus}
+
+# Verified profile-checked hosted Codex apps promote `available` to `connected`.
+law hosted_codex_verified_profile_promotes_available:
+  {Feat.hosted_codex_effective_status(Feat.HostedAvailable{}, True{}, True{}) == Feat.HostedConnected{} : Feat.HostedStatus}
+
+# --- Full-phase restart auto-resume (`src/shared/durable.ts`) ---
+
+law durable_phase_planning_resumes_below_limit:
+  for c: Bool
+  for r: Nat
+  for d: Nat
+  {Dur.recovery_of(False{}, False{}, False{}, False{}, False{}, Dur.NextResumePlanning{}, c, r, Nat.add(r, 1n+d)) == Dur.StepResumePlanning{} : Dur.RecoveryStep}
+
+law durable_phase_checks_resumes_below_limit:
+  for c: Bool
+  for r: Nat
+  for d: Nat
+  {Dur.recovery_of(False{}, False{}, False{}, False{}, False{}, Dur.NextResumeChecks{}, c, r, Nat.add(r, 1n+d)) == Dur.StepResumeChecks{} : Dur.RecoveryStep}
+
+law durable_phase_lead_review_resumes_below_limit:
+  for c: Bool
+  for r: Nat
+  for d: Nat
+  {Dur.recovery_of(False{}, False{}, False{}, False{}, False{}, Dur.NextResumeLeadReview{}, c, r, Nat.add(r, 1n+d)) == Dur.StepResumeLeadReview{} : Dur.RecoveryStep}
+
+law durable_phase_planning_hands_back_at_zero_limit:
+  for c: Bool
+  for r: Nat
+  {Dur.recovery_of(False{}, False{}, False{}, False{}, False{}, Dur.NextResumePlanning{}, c, r, 0n) == Dur.StepHandBack{} : Dur.RecoveryStep}
+
+law durable_phase_checks_hands_back_at_zero_limit:
+  for c: Bool
+  for r: Nat
+  {Dur.recovery_of(False{}, False{}, False{}, False{}, False{}, Dur.NextResumeChecks{}, c, r, 0n) == Dur.StepHandBack{} : Dur.RecoveryStep}
+
+law durable_phase_lead_review_hands_back_at_zero_limit:
+  for c: Bool
+  for r: Nat
+  {Dur.recovery_of(False{}, False{}, False{}, False{}, False{}, Dur.NextResumeLeadReview{}, c, r, 0n) == Dur.StepHandBack{} : Dur.RecoveryStep}
+
+law durable_phase_resumes_respect_stop:
+  for p: Dur.Pending
+  for tr: Bool
+  for tl: Bool
+  for c: Bool
+  for r: Nat
+  for lim: Nat
+  {Dur.recovery_of(False{}, False{}, True{}, tr, tl, Dur.next_of(p), c, r, lim) == Dur.StepStopped{} : Dur.RecoveryStep}
+
+law durable_phase_resumes_respect_wait_user:
+  for p: Dur.Pending
+  for st: Bool
+  for tr: Bool
+  for tl: Bool
+  for c: Bool
+  for r: Nat
+  for lim: Nat
+  {Dur.recovery_of(False{}, True{}, st, tr, tl, Dur.next_of(p), c, r, lim) == Dur.StepWaitUser{} : Dur.RecoveryStep}
+
+law durable_phase_resumes_bounded:
+  for p: Dur.Pending
+  for lim: Nat
+  for d: Nat
+  {Dur.restarts_taking_step(1n+Nat.add(lim, d), Dur.next_of(p), 0n, lim) == lim : Nat}
+
+# --- Desktop default keep-awake & open-at-login (`desktop/src/prefs.ts`, `desktop/src/lifecycle.ts`) ---
+
+law default_keep_awake_unset_is_true:
+  {Inst.desktop_default_keep_awake(Inst.KeepAwakeUnset{}) == True{} : Bool}
+
+law default_keep_awake_explicit_false_stays_false:
+  {Inst.desktop_default_keep_awake(Inst.KeepAwakeFalse{}) == False{} : Bool}
+
+law default_keep_awake_explicit_true_stays_true:
+  {Inst.desktop_default_keep_awake(Inst.KeepAwakeTrue{}) == True{} : Bool}
+
+law default_open_at_login_fresh_install_enables_and_persists:
+  {Inst.desktop_default_open_at_login(False{}, False{}, False{}) == Inst.OpenAtLoginDec{True{}, True{}} : Inst.OpenAtLoginDecision}
+
+law default_open_at_login_initialized_never_reenables:
+  for currently_on: Bool
+  for existing: Bool
+  {Inst.desktop_default_open_at_login(True{}, currently_on, existing) == Inst.OpenAtLoginDec{False{}, False{}} : Inst.OpenAtLoginDecision}
+
+law default_open_at_login_existing_install_never_forces_enable:
+  for initialized: Bool
+  for currently_on: Bool
+  {Inst.oal_enable_in_os(Inst.desktop_default_open_at_login(initialized, currently_on, True{})) == False{} : Bool}
+
+law default_open_at_login_already_on_never_rewrites_os:
+  for initialized: Bool
+  for existing: Bool
+  {Inst.oal_enable_in_os(Inst.desktop_default_open_at_login(initialized, True{}, existing)) == False{} : Bool}
+
+law default_open_at_login_already_on_first_seen_persists_initialized:
+  for existing: Bool
+  {Inst.desktop_default_open_at_login(False{}, True{}, existing) == Inst.OpenAtLoginDec{False{}, True{}} : Inst.OpenAtLoginDecision}
+
+law default_open_at_login_existing_install_first_seen_persists_initialized:
+  for currently_on: Bool
+  {Inst.desktop_default_open_at_login(False{}, currently_on, True{}) == Inst.OpenAtLoginDec{False{}, True{}} : Inst.OpenAtLoginDecision}
+
+law default_open_at_login_enable_failure_does_not_persist:
+  {Inst.desktop_default_open_at_login_outcome(Inst.desktop_default_open_at_login(False{}, False{}, False{}), False{}) == Inst.OpenAtLoginDec{False{}, False{}} : Inst.OpenAtLoginDecision}
+
+law default_open_at_login_enable_success_persists:
+  {Inst.desktop_default_open_at_login_outcome(Inst.desktop_default_open_at_login(False{}, False{}, False{}), True{}) == Inst.OpenAtLoginDec{True{}, True{}} : Inst.OpenAtLoginDecision}
+
+law default_open_at_login_noop_outcome_preserves_decision:
+  for persist: Bool
+  for enable_ok: Bool
+  {Inst.desktop_default_open_at_login_outcome(Inst.OpenAtLoginDec{False{}, persist}, enable_ok) == Inst.OpenAtLoginDec{False{}, persist} : Inst.OpenAtLoginDecision}
+
+# --- Opt-in local Chromium browser MCP & browser_back security laws (`src/shared/apps.ts`, `src/server/browser/session.ts`) ---
+
+law local_chrome_cdp_requires_http:
+  for l: Bool
+  for p: Bool
+  for r: Bool
+  for x: Bool
+  {Sec.local_chrome_cdp_url_allowed(False{}, l, p, r, x) == False{} : Bool}
+
+law local_chrome_cdp_requires_loopback:
+  for h: Bool
+  for p: Bool
+  for r: Bool
+  for x: Bool
+  {Sec.local_chrome_cdp_url_allowed(h, False{}, p, r, x) == False{} : Bool}
+
+law local_chrome_cdp_requires_valid_port:
+  for h: Bool
+  for l: Bool
+  for r: Bool
+  for x: Bool
+  {Sec.local_chrome_cdp_url_allowed(h, l, False{}, r, x) == False{} : Bool}
+
+law local_chrome_cdp_forbids_relay_port:
+  for h: Bool
+  for l: Bool
+  for p: Bool
+  for x: Bool
+  {Sec.local_chrome_cdp_url_allowed(h, l, p, True{}, x) == False{} : Bool}
+
+law local_chrome_cdp_forbids_creds_or_extra:
+  for h: Bool
+  for l: Bool
+  for p: Bool
+  for r: Bool
+  {Sec.local_chrome_cdp_url_allowed(h, l, p, r, True{}) == False{} : Bool}
+
+law local_chrome_cdp_valid_allowed:
+  {Sec.local_chrome_cdp_url_allowed(True{}, True{}, True{}, False{}, False{}) == True{} : Bool}
+
+law local_chrome_default_off:
+  for b: Bool
+  for u: Bool
+  for d: Bool
+  for n: Bool
+  for c: Bool
+  for s: Bool
+  for f: Bool
+  for m: Bool
+  {Sec.local_chrome_turn_allowed(False{}, b, u, d, n, c, s, f, m) == False{} : Bool}
+
+law local_chrome_requires_browser_access:
+  for e: Bool
+  for u: Bool
+  for d: Bool
+  for n: Bool
+  for c: Bool
+  for s: Bool
+  for f: Bool
+  for m: Bool
+  {Sec.local_chrome_turn_allowed(e, False{}, u, d, n, c, s, f, m) == False{} : Bool}
+
+law local_chrome_never_unattended:
+  for e: Bool
+  for b: Bool
+  for d: Bool
+  for n: Bool
+  for c: Bool
+  for s: Bool
+  for f: Bool
+  for m: Bool
+  {Sec.local_chrome_turn_allowed(e, b, True{}, d, n, c, s, f, m) == False{} : Bool}
+
+law local_chrome_requires_desktop:
+  for e: Bool
+  for b: Bool
+  for u: Bool
+  for n: Bool
+  for c: Bool
+  for s: Bool
+  for f: Bool
+  for m: Bool
+  {Sec.local_chrome_turn_allowed(e, b, u, False{}, n, c, s, f, m) == False{} : Bool}
+
+law local_chrome_requires_npx:
+  for e: Bool
+  for b: Bool
+  for u: Bool
+  for d: Bool
+  for c: Bool
+  for s: Bool
+  for f: Bool
+  for m: Bool
+  {Sec.local_chrome_turn_allowed(e, b, u, d, False{}, c, s, f, m) == False{} : Bool}
+
+law local_chrome_requires_stdio_mcp:
+  for e: Bool
+  for b: Bool
+  for u: Bool
+  for d: Bool
+  for n: Bool
+  for s: Bool
+  for f: Bool
+  for m: Bool
+  {Sec.local_chrome_turn_allowed(e, b, u, d, n, False{}, s, f, m) == False{} : Bool}
+
+law local_chrome_sandboxed_requires_full_access:
+  for e: Bool
+  for b: Bool
+  for u: Bool
+  for d: Bool
+  for n: Bool
+  for c: Bool
+  for m: Bool
+  {Sec.local_chrome_turn_allowed(e, b, u, d, n, c, True{}, False{}, m) == False{} : Bool}
+
+law local_chrome_requires_valid_mode_config:
+  for e: Bool
+  for b: Bool
+  for u: Bool
+  for d: Bool
+  for n: Bool
+  for c: Bool
+  for s: Bool
+  for f: Bool
+  {Sec.local_chrome_turn_allowed(e, b, u, d, n, c, s, f, False{}) == False{} : Bool}
+
+law local_chrome_allowed_unsandboxed_interactive:
+  for f: Bool
+  {Sec.local_chrome_turn_allowed(True{}, True{}, False{}, True{}, True{}, True{}, False{}, f, True{}) == True{} : Bool}
+
+law local_chrome_allowed_sandboxed_full_access:
+  {Sec.local_chrome_turn_allowed(True{}, True{}, False{}, True{}, True{}, True{}, True{}, True{}, True{}) == True{} : Bool}
+
+law browser_back_without_prev_refuses:
+  for b: Bool
+  for a: Bool
+  {Sec.browser_back_action(False{}, b, a) == Sec.BackRefuse{} : Sec.BrowserBackAction}
+
+law browser_back_blocked_or_moved_refuses:
+  for a: Bool
+  {Sec.browser_back_action(True{}, True{}, a) == Sec.BackRefuse{} : Sec.BrowserBackAction}
+
+law browser_back_ask_never_uses_bfcache_history:
+  {Sec.browser_back_action(True{}, False{}, True{}) == Sec.BackAskViaGoTo{} : Sec.BrowserBackAction}
+
+law browser_back_allowed_uses_history:
+  {Sec.browser_back_action(True{}, False{}, False{}) == Sec.BackHistoryEntry{} : Sec.BrowserBackAction}
+
+# --- Built web app resolution & WSL2 server bundle integrity ----------------
+
+law web_app_valid_env_always_wins:
+  for bundled: Bool
+  {Inst.web_app_dir_choice(True{}, True{}, bundled) == Inst.WebSourceEnv{} : Inst.WebAppSource}
+
+law web_app_bundled_recovers_missing_env:
+  for env_idx: Bool
+  {Inst.web_app_dir_choice(False{}, env_idx, True{}) == Inst.WebSourceBundled{} : Inst.WebAppSource}
+
+law web_app_bundled_recovers_broken_env:
+  {Inst.web_app_dir_choice(True{}, False{}, True{}) == Inst.WebSourceBundled{} : Inst.WebAppSource}
+
+law web_app_bundled_always_found:
+  for has_env: Bool
+  for env_idx: Bool
+  for cwd_idx: Bool
+  {Inst.web_app_dir_found(has_env, env_idx, True{}, cwd_idx) == True{} : Bool}
+
+law web_app_unbundled_missing_env_preserves_env:
+  {Inst.web_app_dir_choice(True{}, False{}, False{}) == Inst.WebSourceEnv{} : Inst.WebAppSource}
+
+law web_app_unbundled_no_env_uses_cwd:
+  for env_idx: Bool
+  {Inst.web_app_dir_choice(False{}, env_idx, False{}) == Inst.WebSourceCwd{} : Inst.WebAppSource}
+
+law wsl_copy_never_reuses_without_web_index:
+  for complete: Bool
+  for server_mjs: Bool
+  for src_valid: Bool
+  {Wsl.is_wsl_copy_reuse(Wsl.wsl_server_copy_action(complete, server_mjs, False{}, src_valid)) == False{} : Bool}
+
+law wsl_copy_never_reuses_without_server_mjs:
+  for complete: Bool
+  for web_idx: Bool
+  for src_valid: Bool
+  {Wsl.is_wsl_copy_reuse(Wsl.wsl_server_copy_action(complete, False{}, web_idx, src_valid)) == False{} : Bool}
+
+law wsl_copy_never_reuses_without_complete:
+  for server_mjs: Bool
+  for web_idx: Bool
+  for src_valid: Bool
+  {Wsl.is_wsl_copy_reuse(Wsl.wsl_server_copy_action(False{}, server_mjs, web_idx, src_valid)) == False{} : Bool}
+
+law wsl_copy_reuses_only_complete_valid:
+  for src_valid: Bool
+  {Wsl.wsl_server_copy_action(True{}, True{}, True{}, src_valid) == Wsl.WslCopyReuse{} : Wsl.WslCopyAction}
+
+law wsl_copy_heals_missing_web_from_valid_src:
+  for complete: Bool
+  for server_mjs: Bool
+  {Wsl.wsl_server_copy_action(complete, server_mjs, False{}, True{}) == Wsl.WslCopyInstall{} : Wsl.WslCopyAction}
+
+law wsl_copy_fails_on_incomplete_src_when_missing_web:
+  for complete: Bool
+  for server_mjs: Bool
+  {Wsl.wsl_server_copy_action(complete, server_mjs, False{}, False{}) == Wsl.WslCopyFailIncomplete{} : Wsl.WslCopyAction}
+
+law tool_request_never_unattended:
+  for a: Bool
+  for u: Bool
+  for f: Bool
+  for p: Bool
+  {Sec.tool_request_allowed(True{}, a, u, f, p) == False{} : Bool}
+
+law tool_request_not_when_attached:
+  for n: Bool
+  for u: Bool
+  for f: Bool
+  for p: Bool
+  {Sec.tool_request_allowed(n, True{}, u, f, p) == False{} : Bool}
+
+law tool_request_not_when_unavailable:
+  for n: Bool
+  for a: Bool
+  for f: Bool
+  for p: Bool
+  {Sec.tool_request_allowed(n, a, True{}, f, p) == False{} : Bool}
+
+law tool_request_forbids_permission_escalation:
+  for n: Bool
+  for a: Bool
+  for u: Bool
+  for p: Bool
+  {Sec.tool_request_allowed(n, a, u, True{}, p) == False{} : Bool}
+
+law tool_request_dedupes_pending:
+  for n: Bool
+  for a: Bool
+  for u: Bool
+  for f: Bool
+  {Sec.tool_request_allowed(n, a, u, f, True{}) == False{} : Bool}
+
+law tool_request_allowed_when_eligible:
+  {Sec.tool_request_allowed(False{}, False{}, False{}, False{}, False{}) == True{} : Bool}
+
+law tool_request_apply_never_unattended:
+  for c: Bool
+  for s: Sec.CapabilityApplyStatus
+  for l: Bool
+  for d: Bool
+  {Sec.tool_request_apply_action(True{}, c, s, l, d) == Sec.ToolReqRefuse{} : Sec.ToolRequestAction}
+
+law tool_request_apply_requires_user_confirmation:
+  for n: Bool
+  for s: Sec.CapabilityApplyStatus
+  for l: Bool
+  for d: Bool
+  {Sec.tool_request_apply_action(n, False{}, s, l, d) == Sec.ToolReqRefuse{} : Sec.ToolRequestAction}
+
+law tool_request_apply_never_enables_needs_setup:
+  for l: Bool
+  for d: Bool
+  {Sec.tool_request_apply_action(False{}, True{}, Sec.CapNeedsSetup{}, l, d) == Sec.ToolReqOpenSettings{} : Sec.ToolRequestAction}
+
+law tool_request_apply_idempotent_when_attached:
+  for l: Bool
+  for d: Bool
+  {Sec.tool_request_apply_action(False{}, True{}, Sec.CapAttached{}, l, d) == Sec.ToolReqAlreadyAttached{} : Sec.ToolRequestAction}
+
+law tool_request_apply_refuses_missing:
+  for l: Bool
+  for d: Bool
+  {Sec.tool_request_apply_action(False{}, True{}, Sec.CapMissing{}, l, d) == Sec.ToolReqRefuse{} : Sec.ToolRequestAction}
+
+law tool_request_apply_refuses_unavailable:
+  for l: Bool
+  for d: Bool
+  {Sec.tool_request_apply_action(False{}, True{}, Sec.CapUnavailable{}, l, d) == Sec.ToolReqRefuse{} : Sec.ToolRequestAction}
+
+law tool_request_apply_refuses_needs_full_access:
+  for l: Bool
+  for d: Bool
+  {Sec.tool_request_apply_action(False{}, True{}, Sec.CapNeedsFullAccess{}, l, d) == Sec.ToolReqRefuse{} : Sec.ToolRequestAction}
+
+law tool_request_apply_local_browser_requires_desktop_ready:
+  {Sec.tool_request_apply_action(False{}, True{}, Sec.CapCanEnable{}, True{}, False{}) == Sec.ToolReqRefuse{} : Sec.ToolRequestAction}
+
+law tool_request_apply_enables_non_local_browser_when_ready:
+  for d: Bool
+  {Sec.tool_request_apply_action(False{}, True{}, Sec.CapCanEnable{}, False{}, d) == Sec.ToolReqEnable{} : Sec.ToolRequestAction}
+
+law tool_request_apply_enables_local_browser_when_desktop_ready:
+  {Sec.tool_request_apply_action(False{}, True{}, Sec.CapCanEnable{}, True{}, True{}) == Sec.ToolReqEnable{} : Sec.ToolRequestAction}
+
+# --- Desktop app update rollback (`desktop/src/rollback.ts`, `src/server/updates.ts`, `src/web/update.ts`) ---
+
+law desktop_rollback_requires_packaged:
+  for hr: Bool
+  for mr: Bool
+  for sp: Bool
+  for km: Bool
+  for p: Inst.RollbackPlatform
+  for lb: Bool
+  for dw: Bool
+  for vt: Bool
+  {Inst.desktop_rollback_validate(hr, False{}, mr, sp, km, p, lb, dw, vt) == Inst.RollbackInvalid{} : Inst.RollbackValidOutcome}
+
+law desktop_rollback_rejects_stale_version:
+  for hr: Bool
+  for pk: Bool
+  for sp: Bool
+  for km: Bool
+  for p: Inst.RollbackPlatform
+  for lb: Bool
+  for dw: Bool
+  for vt: Bool
+  {Inst.desktop_rollback_validate(hr, pk, False{}, sp, km, p, lb, dw, vt) == Inst.RollbackInvalid{} : Inst.RollbackValidOutcome}
+
+law desktop_rollback_rejects_same_version:
+  for hr: Bool
+  for pk: Bool
+  for mr: Bool
+  for km: Bool
+  for p: Inst.RollbackPlatform
+  for lb: Bool
+  for dw: Bool
+  for vt: Bool
+  {Inst.desktop_rollback_validate(hr, pk, mr, True{}, km, p, lb, dw, vt) == Inst.RollbackInvalid{} : Inst.RollbackValidOutcome}
+
+law desktop_rollback_mac_requires_local_backup:
+  for dw: Bool
+  for vt: Bool
+  {Inst.desktop_rollback_validate(True{}, True{}, True{}, False{}, True{}, Inst.RollbackMac{}, False{}, dw, vt) == Inst.RollbackInvalid{} : Inst.RollbackValidOutcome}
+
+law desktop_rollback_mac_requires_writable_dir:
+  for lb: Bool
+  for vt: Bool
+  {Inst.desktop_rollback_validate(True{}, True{}, True{}, False{}, True{}, Inst.RollbackMac{}, lb, False{}, vt) == Inst.RollbackInvalid{} : Inst.RollbackValidOutcome}
+
+law desktop_rollback_linux_requires_local_backup:
+  for dw: Bool
+  for vt: Bool
+  {Inst.desktop_rollback_validate(True{}, True{}, True{}, False{}, True{}, Inst.RollbackLinux{}, False{}, dw, vt) == Inst.RollbackInvalid{} : Inst.RollbackValidOutcome}
+
+law desktop_rollback_linux_requires_writable_dir:
+  for lb: Bool
+  for vt: Bool
+  {Inst.desktop_rollback_validate(True{}, True{}, True{}, False{}, True{}, Inst.RollbackLinux{}, lb, False{}, vt) == Inst.RollbackInvalid{} : Inst.RollbackValidOutcome}
+
+law desktop_rollback_rejects_platform_kind_mismatch:
+  for p: Inst.RollbackPlatform
+  for lb: Bool
+  for dw: Bool
+  for vt: Bool
+  {Inst.desktop_rollback_validate(True{}, True{}, True{}, False{}, False{}, p, lb, dw, vt) == Inst.RollbackInvalid{} : Inst.RollbackValidOutcome}
+
+law desktop_rollback_rejects_unsupported_platform:
+  for lb: Bool
+  for dw: Bool
+  for vt: Bool
+  {Inst.desktop_rollback_validate(True{}, True{}, True{}, False{}, True{}, Inst.RollbackOther{}, lb, dw, vt) == Inst.RollbackInvalid{} : Inst.RollbackValidOutcome}
+
+law desktop_rollback_win_prefers_offline_cache:
+  for dw: Bool
+  for vt: Bool
+  {Inst.desktop_rollback_validate(True{}, True{}, True{}, False{}, True{}, Inst.RollbackWin{}, True{}, dw, vt) == Inst.RollbackValidOffline{} : Inst.RollbackValidOutcome}
+
+law desktop_rollback_win_allows_online_tag_fallback:
+  for dw: Bool
+  {Inst.desktop_rollback_validate(True{}, True{}, True{}, False{}, True{}, Inst.RollbackWin{}, False{}, dw, True{}) == Inst.RollbackValidOnline{} : Inst.RollbackValidOutcome}
+
+law desktop_rollback_win_rejects_without_cache_or_tag:
+  for dw: Bool
+  {Inst.desktop_rollback_validate(True{}, True{}, True{}, False{}, True{}, Inst.RollbackWin{}, False{}, dw, False{}) == Inst.RollbackInvalid{} : Inst.RollbackValidOutcome}
+
+law desktop_crash_rollback_never_on_port_in_use:
+  for hr: Bool
+  for pv: Bool
+  for ap: Bool
+  {Inst.desktop_crash_rollback_offer(hr, pv, ap, Inst.StartErrPortInUse{}) == False{} : Bool}
+
+law desktop_crash_rollback_never_after_verified:
+  for hr: Bool
+  for ap: Bool
+  for e: Inst.DesktopStartErrKind
+  {Inst.desktop_crash_rollback_offer(hr, False{}, ap, e) == False{} : Bool}
+
+law desktop_crash_rollback_prompts_at_most_once:
+  for hr: Bool
+  for pv: Bool
+  for e: Inst.DesktopStartErrKind
+  {Inst.desktop_crash_rollback_offer(hr, pv, True{}, e) == False{} : Bool}
+
+law desktop_crash_rollback_offers_on_first_exit:
+  {Inst.desktop_crash_rollback_offer(True{}, True{}, False{}, Inst.StartErrExited{}) == True{} : Bool}
+
+law desktop_crash_rollback_offers_on_first_timeout:
+  {Inst.desktop_crash_rollback_offer(True{}, True{}, False{}, Inst.StartErrTimeout{}) == True{} : Bool}
+
+law desktop_rollback_api_refuses_when_under_way:
+  for hp: Bool
+  for ho: Bool
+  {Inst.desktop_rollback_api_gate(True{}, hp, ho) == Inst.RbApiUnderWay{} : Inst.DesktopRollbackApiOutcome}
+
+law desktop_rollback_api_refuses_without_parent:
+  for ho: Bool
+  {Inst.desktop_rollback_api_gate(False{}, False{}, ho) == Inst.RbApiNone{} : Inst.DesktopRollbackApiOutcome}
+
+law desktop_rollback_api_refuses_without_offer:
+  for hp: Bool
+  {Inst.desktop_rollback_api_gate(False{}, hp, False{}) == Inst.RbApiNone{} : Inst.DesktopRollbackApiOutcome}
+
+law desktop_rollback_api_asks_when_ready:
+  {Inst.desktop_rollback_api_gate(False{}, True{}, True{}) == Inst.RbApiAsked{} : Inst.DesktopRollbackApiOutcome}
+
+law desktop_update_dialog_skips_rolled_back_version:
+  for ha: Bool
+  for aw: Bool
+  for hp: Bool
+  for md: Bool
+  for mc: Bool
+  {Inst.desktop_update_dialog_should_offer(ha, aw, hp, md, mc, True{}) == False{} : Bool}
+
+law desktop_update_dialog_offers_newer_fix_release:
+  {Inst.desktop_update_dialog_should_offer(True{}, True{}, False{}, False{}, False{}, False{}) == True{} : Bool}
+
+law desktop_rollback_schema_unchanged_preserves_live_db:
+  for hl: Bool
+  for hs: Bool
+  {Inst.desktop_rollback_schema_advanced(hl, hs, False{}) == False{} : Bool}
+
+law desktop_rollback_schema_advanced_requires_live_known:
+  for gt: Bool
+  {Inst.desktop_rollback_schema_advanced(False{}, True{}, gt) == False{} : Bool}
+
+law desktop_rollback_schema_advanced_requires_snapshot_known:
+  for gt: Bool
+  {Inst.desktop_rollback_schema_advanced(True{}, False{}, gt) == False{} : Bool}
+
+# --- Open-source coding agent dry-run connection tests (`bend/open_dry_run.bend`) ---
+
+law open_dry_run_refuses_non_open_provider:
+  for impl: Bool
+  for busy: Bool
+  {OpenDryRun.open_dry_run_gate(False{}, impl, busy) == OpenDryRun.GateNotOpen{} : OpenDryRun.DryRunGate}
+
+law open_dry_run_refuses_unimplemented:
+  for busy: Bool
+  {OpenDryRun.open_dry_run_gate(True{}, False{}, busy) == OpenDryRun.GateNotImplemented{} : OpenDryRun.DryRunGate}
+
+law open_dry_run_single_flight_busy:
+  {OpenDryRun.open_dry_run_gate(True{}, True{}, True{}) == OpenDryRun.GateBusy{} : OpenDryRun.DryRunGate}
+
+law open_dry_run_admits_ready_idle_open_provider:
+  {OpenDryRun.gate_is_allowed(OpenDryRun.open_dry_run_gate(True{}, True{}, False{})) == True{} : Bool}
+
+law open_dry_run_policy_always_least_privilege:
+  {OpenDryRun.policy_is_safe(OpenDryRun.open_dry_run_policy()) == True{} : Bool}
+
+law open_dry_run_missing_model_never_ok:
+  for b: Bool
+  for s: Bool
+  for c: Bool
+  for t: Bool
+  for k: Bool
+  for r: Bool
+  {OpenDryRun.is_dry_run_ok(OpenDryRun.open_dry_run_outcome(False{}, b, s, c, t, k, r)) == False{} : Bool}
+
+law open_dry_run_missing_backend_never_ok:
+  for s: Bool
+  for c: Bool
+  for t: Bool
+  for k: Bool
+  for r: Bool
+  {OpenDryRun.is_dry_run_ok(OpenDryRun.open_dry_run_outcome(True{}, False{}, s, c, t, k, r)) == False{} : Bool}
+
+law open_dry_run_sandbox_refusal_never_ok:
+  for c: Bool
+  for t: Bool
+  for k: Bool
+  for r: Bool
+  {OpenDryRun.is_dry_run_ok(OpenDryRun.open_dry_run_outcome(True{}, True{}, False{}, c, t, k, r)) == False{} : Bool}
+
+law open_dry_run_cancelled_never_ok:
+  for t: Bool
+  for k: Bool
+  for r: Bool
+  {OpenDryRun.is_dry_run_ok(OpenDryRun.open_dry_run_outcome(True{}, True{}, True{}, True{}, t, k, r)) == False{} : Bool}
+
+law open_dry_run_timeout_never_ok:
+  for k: Bool
+  for r: Bool
+  {OpenDryRun.is_dry_run_ok(OpenDryRun.open_dry_run_outcome(True{}, True{}, True{}, False{}, True{}, k, r)) == False{} : Bool}
+
+law open_dry_run_cli_error_never_ok:
+  for r: Bool
+  {OpenDryRun.is_dry_run_ok(OpenDryRun.open_dry_run_outcome(True{}, True{}, True{}, False{}, False{}, False{}, r)) == False{} : Bool}
+
+law open_dry_run_empty_reply_never_ok:
+  {OpenDryRun.is_dry_run_ok(OpenDryRun.open_dry_run_outcome(True{}, True{}, True{}, False{}, False{}, True{}, False{})) == False{} : Bool}
+
+law open_dry_run_ok_only_when_all_pass:
+  {OpenDryRun.open_dry_run_outcome(True{}, True{}, True{}, False{}, False{}, True{}, True{}) == OpenDryRun.DryRunOk{} : OpenDryRun.DryRunOutcome}
+
+law open_dry_run_button_requires_installed:
+  for o: Bool
+  for b: Bool
+  for r: Bool
+  {OpenDryRun.open_dry_run_button_enabled(False{}, o, b, r) == False{} : Bool}
+
+law open_dry_run_button_refuses_too_old:
+  for i: Bool
+  for b: Bool
+  for r: Bool
+  {OpenDryRun.open_dry_run_button_enabled(i, True{}, b, r) == False{} : Bool}
+
+law open_dry_run_button_requires_backend:
+  for i: Bool
+  for o: Bool
+  for r: Bool
+  {OpenDryRun.open_dry_run_button_enabled(i, o, False{}, r) == False{} : Bool}
+
+law open_dry_run_button_disabled_while_running:
+  for i: Bool
+  for o: Bool
+  for b: Bool
+  {OpenDryRun.open_dry_run_button_enabled(i, o, b, True{}) == False{} : Bool}
+
+law open_dry_run_button_enabled_when_ready:
+  {OpenDryRun.open_dry_run_button_enabled(True{}, False{}, True{}, False{}) == True{} : Bool}
+
+# --- WSL2 -> Windows loopback bridge admission & fallback gates -------------
+
+law wsl_bridge_refuses_invalid_port:
+  for s: Bool
+  for f: Bool
+  {Wsl.wsl_bridge_port_allowed(False{}, s, f) == False{} : Bool}
+
+law wsl_bridge_refuses_windows_system_port:
+  for v: Bool
+  for f: Bool
+  {Wsl.wsl_bridge_port_allowed(v, True{}, f) == False{} : Bool}
+
+law wsl_bridge_refuses_forbidden_loop_port:
+  for v: Bool
+  for s: Bool
+  {Wsl.wsl_bridge_port_allowed(v, s, True{}) == False{} : Bool}
+
+law wsl_bridge_allows_valid_non_forbidden_port:
+  {Wsl.wsl_bridge_port_allowed(True{}, False{}, False{}) == True{} : Bool}
+
+law wsl_bridge_fallback_requires_loopback:
+  for r: Bool
+  for c: Bool
+  for u: Bool
+  {Wsl.wsl_bridge_fallback_allowed(False{}, r, c, u) == False{} : Bool}
+
+law wsl_bridge_fallback_refuses_relay_port:
+  for l: Bool
+  for c: Bool
+  for u: Bool
+  {Wsl.wsl_bridge_fallback_allowed(l, True{}, c, u) == False{} : Bool}
+
+law wsl_bridge_fallback_requires_connected_bridge:
+  for l: Bool
+  for r: Bool
+  for u: Bool
+  {Wsl.wsl_bridge_fallback_allowed(l, r, False{}, u) == False{} : Bool}
+
+law wsl_bridge_fallback_requires_unreachable_error:
+  for l: Bool
+  for r: Bool
+  for c: Bool
+  {Wsl.wsl_bridge_fallback_allowed(l, r, c, False{}) == False{} : Bool}
+
+law wsl_bridge_fallback_allows_local_refused_when_connected:
+  {Wsl.wsl_bridge_fallback_allowed(True{}, False{}, True{}, True{}) == True{} : Bool}
+
+law policy_handoff_never_unattended:
+  for d: Bool
+  for s: Bool
+  for c: Bool
+  for a: Bool
+  {Sec.policy_handoff_allowed(True{}, d, s, c, a) == False{} : Bool}
+
+law policy_handoff_never_in_discovery:
+  for u: Bool
+  for s: Bool
+  for c: Bool
+  for a: Bool
+  {Sec.policy_handoff_allowed(u, True{}, s, c, a) == False{} : Bool}
+
+law policy_handoff_never_for_sub_model:
+  for u: Bool
+  for d: Bool
+  for c: Bool
+  for a: Bool
+  {Sec.policy_handoff_allowed(u, d, True{}, c, a) == False{} : Bool}
+
+law policy_handoff_requires_candidates:
+  for u: Bool
+  for d: Bool
+  for s: Bool
+  for a: Bool
+  {Sec.policy_handoff_allowed(u, d, s, False{}, a) == False{} : Bool}
+
+law policy_handoff_dedupes_per_message:
+  for u: Bool
+  for d: Bool
+  for s: Bool
+  for c: Bool
+  {Sec.policy_handoff_allowed(u, d, s, c, True{}) == False{} : Bool}
+
+law policy_handoff_allowed_when_eligible:
+  {Sec.policy_handoff_allowed(False{}, False{}, False{}, True{}, False{}) == True{} : Bool}
+
+law policy_handoff_apply_requires_user_confirmation:
+  for idle: Bool
+  for pending: Bool
+  for dismiss: Bool
+  for opt: Bool
+  for existing: Bool
+  for ready: Bool
+  for paused: Bool
+  {Sec.policy_handoff_apply_action(False{}, idle, pending, dismiss, opt, existing, ready, paused) == Sec.HandoffRefuse{} : Sec.PolicyHandoffAction}
+
+law policy_handoff_apply_requires_pending:
+  for confirmed: Bool
+  for idle: Bool
+  for dismiss: Bool
+  for opt: Bool
+  for existing: Bool
+  for ready: Bool
+  for paused: Bool
+  {Sec.policy_handoff_apply_action(confirmed, idle, False{}, dismiss, opt, existing, ready, paused) == Sec.HandoffRefuse{} : Sec.PolicyHandoffAction}
+
+law policy_handoff_apply_dismisses_when_pending:
+  for idle: Bool
+  for opt: Bool
+  for existing: Bool
+  for ready: Bool
+  for paused: Bool
+  {Sec.policy_handoff_apply_action(True{}, idle, True{}, True{}, opt, existing, ready, paused) == Sec.HandoffDismiss{} : Sec.PolicyHandoffAction}
+
+law policy_handoff_apply_requires_idle_to_switch:
+  for opt: Bool
+  for existing: Bool
+  for ready: Bool
+  for paused: Bool
+  {Sec.policy_handoff_apply_action(True{}, False{}, True{}, False{}, opt, existing, ready, paused) == Sec.HandoffRefuse{} : Sec.PolicyHandoffAction}
+
+law policy_handoff_apply_requires_valid_option:
+  for existing: Bool
+  for ready: Bool
+  for paused: Bool
+  {Sec.policy_handoff_apply_action(True{}, True{}, True{}, False{}, False{}, existing, ready, paused) == Sec.HandoffRefuse{} : Sec.PolicyHandoffAction}
+
+law policy_handoff_apply_requires_ready_target:
+  for existing: Bool
+  for paused: Bool
+  {Sec.policy_handoff_apply_action(True{}, True{}, True{}, False{}, True{}, existing, False{}, paused) == Sec.HandoffRefuse{} : Sec.PolicyHandoffAction}
+
+law policy_handoff_apply_refuses_paused_target:
+  for existing: Bool
+  {Sec.policy_handoff_apply_action(True{}, True{}, True{}, False{}, True{}, existing, True{}, True{}) == Sec.HandoffRefuse{} : Sec.PolicyHandoffAction}
+
+law policy_handoff_apply_switches_existing_member:
+  {Sec.policy_handoff_apply_action(True{}, True{}, True{}, False{}, True{}, True{}, True{}, False{}) == Sec.HandoffSwitchMember{} : Sec.PolicyHandoffAction}
+
+law policy_handoff_apply_adds_and_switches_provider:
+  {Sec.policy_handoff_apply_action(True{}, True{}, True{}, False{}, True{}, False{}, True{}, False{}) == Sec.HandoffAddAndSwitch{} : Sec.PolicyHandoffAction}
 
 # --- External Bots (Remote MCP, OAuth 2.1, Outbound Webhooks) ---
 

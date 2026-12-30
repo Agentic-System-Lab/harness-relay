@@ -4,7 +4,8 @@ import type { Duplex } from 'node:stream';
 import { HttpError } from './errors';
 import { t } from './i18n';
 import { join } from 'node:path';
-import { PUBLISH_CHANGED, type AppPreviewRequest, type GatewayTier } from '../shared/types';
+import { PUBLISH_CHANGED, type AppPreviewRequest, type GatewayTier, type PreviewStartProgress } from '../shared/types';
+import { IFRAME_REGION_CAPTURE_JS } from '../shared/ui';
 import { previewDigest, previewFileResponse, previewSnapshot } from './previewFiles';
 import type { PreviewForPublish } from './publish';
 import { startContainerPreview, type PreviewTerminal } from './previewContainer';
@@ -222,27 +223,30 @@ function headersFor(parent: string, address?: URL) {
   });
 }
 
-function bridge(parent: string): string {
+function bridge(parent: string, initialError?: string): string {
   return (
     '<script>(()=>{const relay=' +
     JSON.stringify(parent) +
     ';const ParseURL=URL;' +
-    'let annotOn=false,annotBox=null,annotDrag=null,dragStart=null,suppressClick=0;' +
+    'let annotOn=false,annotBox=null,annotDrag=null,dragStart=null,suppressClick=0,annotSeq=0;' +
+    IFRAME_REGION_CAPTURE_JS +
     'const mkOverlay=id=>{const el=document.createElement("div");el.id=id;el.style.cssText="position:fixed;pointer-events:none;z-index:2147483647;border:2px solid #2563eb;background:rgba(37,99,235,0.12);border-radius:4px;display:none;box-sizing:border-box";document.documentElement.appendChild(el);return el};' +
     'const boxRect=(el,r)=>{el.style.display="block";el.style.left=r.left+"px";el.style.top=r.top+"px";el.style.width=Math.max(2,r.width)+"px";el.style.height=Math.max(2,r.height)+"px"};' +
     'const cssPath=el=>{const parts=[];let cur=el;for(let d=0;cur&&cur.nodeType===1&&d<5;d++){let s=String(cur.tagName||"").toLowerCase();if(cur.id){s+="#"+String(cur.id).slice(0,40);parts.unshift(s);break}if(cur.classList&&cur.classList.length){s+="."+[...cur.classList].slice(0,2).map(c=>String(c).slice(0,30)).join(".")}parts.unshift(s);cur=cur.parentElement}return parts.join(" > ").slice(0,200)};' +
     'const pct=(n,den)=>den>0?Math.max(0,Math.min(100,Math.round((n/den)*1000)/10)):0;' +
-    'const clearAnnot=()=>{dragStart=null;if(annotBox)annotBox.style.display="none";if(annotDrag)annotDrag.style.display="none"};' +
+    'const clearAnnot=()=>{annotSeq++;dragStart=null;if(annotBox)annotBox.style.display="none";if(annotDrag)annotDrag.style.display="none"};' +
     'const setAnnot=(on,clear)=>{annotOn=on;if(clear||!on)clearAnnot();if(typeof document==="undefined"||!document.documentElement)return;document.documentElement.style.cursor=on?"crosshair":"";if(on){if(!annotBox||!annotBox.isConnected)annotBox=mkOverlay("__relay_annot_box");if(!annotDrag||!annotDrag.isConnected)annotDrag=mkOverlay("__relay_annot_drag")}};' +
     'const pickTarget=(x,y)=>{if(typeof document==="undefined"||typeof document.elementFromPoint!=="function")return null;const el=document.elementFromPoint(x,y);if(!el||el===annotBox||el===annotDrag||el===document.documentElement)return null;return el};' +
     'const sendSelect=selection=>{if(parent!==window)parent.postMessage({type:"relay-preview-select",selection},relay)};' +
+    'const emitSelect=(payload,l,t,w,h)=>{const seq=++annotSeq;captureRegion(l,t,w,h,shot=>{if(!annotOn||seq!==annotSeq)return;sendSelect(shot?Object.assign({},payload,{screenshot:shot}):payload)})};' +
     'addEventListener("message",e=>{if(e.source!==parent||e.origin!==relay)return;if(e.data==="relay-preview-reload"){location.reload();return}if(e.data&&typeof e.data==="object"&&e.data.type==="relay-preview-annotate")setAnnot(Boolean(e.data.active),Boolean(e.data.clear))});' +
     'addEventListener("pointermove",e=>{if(!annotOn)return;if(dragStart){const l=Math.min(dragStart.x,e.clientX),t=Math.min(dragStart.y,e.clientY),w=Math.abs(e.clientX-dragStart.x),h=Math.abs(e.clientY-dragStart.y);if(w>=8||h>=8){if(annotBox)annotBox.style.display="none";if(annotDrag)boxRect(annotDrag,{left:l,top:t,width:w,height:h});return}}const el=pickTarget(e.clientX,e.clientY);if(el&&annotBox)boxRect(annotBox,el.getBoundingClientRect())},true);' +
     'addEventListener("pointerdown",e=>{if(!annotOn||e.button!==0)return;e.preventDefault();e.stopPropagation();clearAnnot();dragStart={x:e.clientX,y:e.clientY,el:pickTarget(e.clientX,e.clientY)}},true);' +
-    'addEventListener("pointerup",e=>{if(!annotOn||!dragStart)return;e.preventDefault();e.stopPropagation();suppressClick=Date.now()+400;const st=dragStart;dragStart=null;const vw=Math.max(1,typeof innerWidth==="number"?innerWidth:1),vh=Math.max(1,typeof innerHeight==="number"?innerHeight:1);const path=typeof location!=="undefined"&&typeof location.pathname==="string"?location.pathname.slice(0,200):"";const l=Math.min(st.x,e.clientX),t=Math.min(st.y,e.clientY),w=Math.abs(e.clientX-st.x),h=Math.abs(e.clientY-st.y);if(w>=10&&h>=10){const els=[];try{for(const node of document.querySelectorAll("h1,h2,h3,h4,p,button,a,input,select,textarea,label,canvas,svg,table,section,li")){if(els.length>=5)break;const r=node.getBoundingClientRect();if(r.width<=0||r.height<=0)continue;if(r.right>=l&&r.left<=l+w&&r.bottom>=t&&r.top<=t+h){const txt=(node.innerText||node.getAttribute("aria-label")||"").replace(/\\s+/g," ").trim().slice(0,50);els.push(cssPath(node)+(txt?" (\\""+txt+"\\")":""))}}}catch{}sendSelect({mode:"region",x:pct(l,vw),y:pct(t,vh),width:pct(w,vw),height:pct(h,vh),viewportWidth:vw,viewportHeight:vh,elements:els,pathname:path||undefined});return}const el=st.el||pickTarget(e.clientX,e.clientY);if(!el)return;const r=el.getBoundingClientRect();if(annotBox)boxRect(annotBox,r);if(annotDrag)annotDrag.style.display="none";const txt=(el.innerText||el.getAttribute("aria-label")||"").replace(/\\s+/g," ").trim().slice(0,160);const snip=(el.outerHTML||"").replace(/\\s+/g," ").trim().slice(0,300);sendSelect({mode:"element",selector:cssPath(el),tag:String(el.tagName||"").toLowerCase(),text:txt||undefined,snippet:snip||undefined,x:pct(r.left,vw),y:pct(r.top,vh),width:pct(r.width,vw),height:pct(r.height,vh),viewportWidth:vw,viewportHeight:vh,pathname:path||undefined})},true);' +
+    'addEventListener("pointerup",e=>{if(!annotOn||!dragStart)return;e.preventDefault();e.stopPropagation();suppressClick=Date.now()+400;const st=dragStart;dragStart=null;const vw=Math.max(1,typeof innerWidth==="number"?innerWidth:1),vh=Math.max(1,typeof innerHeight==="number"?innerHeight:1);const path=typeof location!=="undefined"&&typeof location.pathname==="string"?location.pathname.slice(0,200):"";const l=Math.min(st.x,e.clientX),t=Math.min(st.y,e.clientY),w=Math.abs(e.clientX-st.x),h=Math.abs(e.clientY-st.y);if(w>=10&&h>=10){const els=[];try{for(const node of document.querySelectorAll("h1,h2,h3,h4,p,button,a,input,select,textarea,label,canvas,svg,table,section,li")){if(els.length>=5)break;const r=node.getBoundingClientRect();if(r.width<=0||r.height<=0)continue;if(r.right>=l&&r.left<=l+w&&r.bottom>=t&&r.top<=t+h){const txt=(node.innerText||node.getAttribute("aria-label")||"").replace(/\\s+/g," ").trim().slice(0,50);els.push(cssPath(node)+(txt?" (\\""+txt+"\\")":""))}}}catch{}emitSelect({mode:"region",x:pct(l,vw),y:pct(t,vh),width:pct(w,vw),height:pct(h,vh),viewportWidth:vw,viewportHeight:vh,elements:els,pathname:path||undefined},l,t,w,h);return}const el=st.el||pickTarget(e.clientX,e.clientY);if(!el)return;const r=el.getBoundingClientRect();if(annotBox)boxRect(annotBox,r);if(annotDrag)annotDrag.style.display="none";const txt=(el.innerText||el.getAttribute("aria-label")||"").replace(/\\s+/g," ").trim().slice(0,160);const snip=(el.outerHTML||"").replace(/\\s+/g," ").trim().slice(0,300);emitSelect({mode:"element",selector:cssPath(el),tag:String(el.tagName||"").toLowerCase(),text:txt||undefined,snippet:snip||undefined,x:pct(r.left,vw),y:pct(r.top,vh),width:pct(r.width,vw),height:pct(r.height,vh),viewportWidth:vw,viewportHeight:vh,pathname:path||undefined},r.left,r.top,r.width,r.height)},true);' +
     'addEventListener("click",e=>{if(annotOn||Date.now()<suppressClick){e.preventDefault();e.stopPropagation()}},true);' +
     'let count=0;' +
     'const report=value=>{if(parent!==window&&count++<50)parent.postMessage({type:"relay-preview-error",message:String(value).slice(0,2048)},relay)};' +
+    (initialError ? 'report(' + JSON.stringify(initialError).replace(/</g, '\\u003c') + ');' : '') +
     'const str=v=>typeof v==="string"?v:v&&typeof v.baseVal==="string"?v.baseVal:"";' +
     'const isProxyScript=(el,resolved)=>{' +
     'if(String(el.tagName||"").toLowerCase()!=="script")return false;' +
@@ -267,6 +271,86 @@ function bridge(parent: string): string {
     'addEventListener("unhandledrejection",e=>report(e.reason));' +
     'const original=console.error;console.error=(...args)=>{original.apply(console,args);report(args.join(" "))}})()</script>'
   );
+}
+
+/** Whether a preview request is a browser document navigation (iframe or top-level tab), never an API fetch/XHR. */
+export function isDocumentNavigation(request: Request): boolean {
+  if (request.method !== 'GET') return false;
+  const mode = request.headers.get('sec-fetch-mode')?.toLowerCase();
+  const dest = request.headers.get('sec-fetch-dest')?.toLowerCase();
+  if (mode === 'navigate' || dest === 'iframe' || dest === 'document') return true;
+  if (mode || dest) return false;
+  return Boolean(request.headers.get('accept')?.toLowerCase().includes('text/html'));
+}
+
+const HTML_VISIBILITY_SCAN_LIMIT = 65_536;
+const NON_VISIBLE_CONTAINERS = new Set(['head', 'title', 'script', 'style', 'noscript', 'template']);
+
+/**
+ * Single-pass linear-time (`O(N)`) check for whether an HTML document contains any visible text
+ * outside `<head>`, `<title>`, `<script>`, `<style>`, `<noscript>`, `<template>`, and comments.
+ * Bounded to `HTML_VISIBILITY_SCAN_LIMIT` chars so malformed/huge responses never stall the event loop.
+ */
+function hasVisibleHtmlBody(html: string): boolean {
+  const text = html.length > HTML_VISIBILITY_SCAN_LIMIT ? html.slice(0, HTML_VISIBILITY_SCAN_LIMIT) : html;
+  const lower = text.toLowerCase();
+  const len = text.length;
+  let i = 0;
+  let skipUntilTag: string | undefined;
+  while (i < len) {
+    if (skipUntilTag) {
+      const close = lower.indexOf('</' + skipUntilTag, i);
+      if (close < 0) return false;
+      const gt = text.indexOf('>', close + 2 + skipUntilTag.length);
+      if (gt < 0) return false;
+      i = gt + 1;
+      skipUntilTag = undefined;
+      continue;
+    }
+    const ch = text[i]!;
+    if (ch === '<') {
+      if (text.startsWith('<!--', i)) {
+        const end = text.indexOf('-->', i + 4);
+        if (end < 0) return false;
+        i = end + 3;
+        continue;
+      }
+      const gt = text.indexOf('>', i + 1);
+      if (gt < 0) return false;
+      let j = i + 1;
+      while (j < gt && text[j] === ' ') j++;
+      if (text[j] !== '/' && text[j] !== '!') {
+        let k = j;
+        while (k < gt && /[a-z0-9]/i.test(text[k]!)) k++;
+        const tag = lower.slice(j, k);
+        if (NON_VISIBLE_CONTAINERS.has(tag) && text[gt - 1] !== '/') {
+          skipUntilTag = tag;
+        }
+      }
+      i = gt + 1;
+      continue;
+    }
+    if (!/\s/.test(ch)) return true;
+    i++;
+  }
+  return false;
+}
+
+/**
+ * Whether an upstream HTTP error on a document navigation would otherwise render a silent blank screen
+ * (empty body, `<head>`/`<title>`-only HTML, or non-HTML error response) and must be wrapped in Relay's
+ * diagnostic error page. Mirrors `preview_error_page_needed` in `bend/security.bend`.
+ */
+export function shouldRenderPreviewErrorPage(
+  status: number,
+  isDocNav: boolean,
+  contentType: string | undefined,
+  bodyText: string,
+): boolean {
+  if (status < 400 || !isDocNav) return false;
+  const mime = contentType?.split(';')[0]?.trim().toLowerCase() ?? '';
+  if (mime !== 'text/html') return true;
+  return !hasVisibleHtmlBody(bodyText);
 }
 
 /** Cap on buffered HTML responses for preview bridge injection (prevents OOM from huge upstream HTML). */
@@ -294,18 +378,24 @@ function hasCookieToken(cookieHeader: string | undefined, expected: string): boo
   return matched;
 }
 
-function errorPage(session: Session, status = 403, message = session.cookieMessage): Response {
+function errorPage(session: Session, status = 403, message = session.cookieMessage, detail?: string): Response {
   const headers = headersFor(session.parent, session.address);
   headers.set('content-type', 'text/html; charset=utf-8');
-  const safeJson = (v: unknown) => JSON.stringify(v).replace(/<\/script/gi, '<\\/script');
+  const safeJson = (v: unknown) => JSON.stringify(v).replace(/</g, '\\u003c');
+  const trimmedDetail = detail?.trim().slice(0, 1024);
+  const reported = trimmedDetail ? `${message}: ${trimmedDetail.replace(/[\r\n]+/g, ' ').slice(0, 300)}` : message;
   return new Response(
-    '<!doctype html><meta charset="utf-8"><p>' +
+    '<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">' +
+      '<style>:root{color-scheme:light dark}body{margin:0;padding:24px 20px;font:14px/1.6 system-ui,-apple-system,sans-serif;background:#fff;color:#111827}main{max-width:560px;overflow-wrap:anywhere}h1{margin:0 0 8px;font-size:16px;font-weight:600}pre{margin:12px 0 0;padding:12px;border-radius:8px;background:#f3f4f6;white-space:pre-wrap;overflow-wrap:anywhere;font:12px/1.5 ui-monospace,SFMono-Regular,monospace}@media(prefers-color-scheme:dark){body{background:#111827;color:#f3f4f6}pre{background:#1f2937}}</style>' +
+      '<main><h1>' +
       escapeHtml(message) +
-      '</p><script>if(parent!==window)parent.postMessage({type:"relay-preview-error",message:' +
-      safeJson(message) +
-      '},' +
+      '</h1>' +
+      (trimmedDetail ? '<pre>' + escapeHtml(trimmedDetail) + '</pre>' : '') +
+      '</main><script>(()=>{const relay=' +
       safeJson(session.parent) +
-      ')</script>',
+      ';addEventListener("message",e=>{if(e.source===parent&&e.origin===relay&&e.data==="relay-preview-reload")location.reload()});if(parent!==window)parent.postMessage({type:"relay-preview-error",message:' +
+      safeJson(reported) +
+      '},relay)})()</script>',
     { status, headers },
   );
 }
@@ -331,6 +421,7 @@ export class AppPreviews {
     live?: () => boolean,
     exists?: () => boolean,
     browser?: string,
+    onProgress?: (progress: PreviewStartProgress) => void,
   ) {
     signal.throwIfAborted();
     const previous = [...this.sessions.values()].find((s) => s.conversation === conversation);
@@ -376,7 +467,9 @@ export class AppPreviews {
     if (signal.aborted) cancel();
     session.pending = (async () => {
       const lifetime = session.controller.signal;
+      onProgress?.({ stage: 'snapshot', step: 'prepare' });
       // A workspace member installs and runs from its workspace root's copy, lockfile included.
+      const workspace = target.npmRoot !== undefined ? workspaceIn(target.npmRoot, target.folder) : undefined;
       const files = await previewSnapshot(
         target.root,
         target.npmRoot ?? target.folder,
@@ -384,12 +477,14 @@ export class AppPreviews {
         lifetime,
         target.isPrivate,
         target.entry,
+        workspace ?? '',
       );
       session.digest = previewDigest(files, files.executables);
       session.partial = files.partial;
       lifetime.throwIfAborted();
       if (target.mode === 'static') {
         if (!files.has(target.entry)) throw new HttpError(404, t().previewTarget);
+        onProgress?.({ stage: 'start', step: 'start' });
         session.service = { request: async (req) => previewFileResponse(files, req, target.entry), stop: async () => {} };
       } else if (target.mode === 'container') {
         // It answers at once: the build and its services report through the terminal.
@@ -424,6 +519,7 @@ export class AppPreviews {
             executables: files.executables,
             mode: target.mode,
             ...(target.npmRoot !== undefined && { workspace: workspaceIn(target.npmRoot, target.folder) }),
+            ...(onProgress && { onProgress }),
             signal: lifetime,
             owner: this.owner,
           });
@@ -703,7 +799,16 @@ export class AppPreviews {
     if (!s.pageSeen) throw new HttpError(409, t().publish.notReady);
     s.idle = this.now() + IDLE;
     const { target } = s;
-    const files = await previewSnapshot(target.root, target.npmRoot ?? target.folder, target.mode, signal, target.isPrivate, target.entry);
+    const workspace = target.npmRoot !== undefined ? workspaceIn(target.npmRoot, target.folder) : undefined;
+    const files = await previewSnapshot(
+      target.root,
+      target.npmRoot ?? target.folder,
+      target.mode,
+      signal,
+      target.isPrivate,
+      target.entry,
+      workspace ?? '',
+    );
     if (previewDigest(files, files.executables) !== s.digest) throw new HttpError(409, t().publish.changed, PUBLISH_CHANGED);
     return {
       conversationId: conversation,
@@ -896,7 +1001,10 @@ export class AppPreviews {
         init.duplex = 'half';
       }
       const res = await s.service.request(new Request(upstream, init));
-      if (res.status >= 500) pushConsoleError(s.consoleErrors, `HTTP ${res.status} on ${request.method} ${url.pathname}`);
+      const docNav = isDocumentNavigation(request);
+      if (res.status >= 500 || (res.status >= 400 && docNav)) {
+        pushConsoleError(s.consoleErrors, `HTTP ${res.status} on ${request.method} ${url.pathname}`);
+      }
       const safe = headersFor(s.parent, s.address);
       for (const name of ['content-type', 'content-range', 'accept-ranges', 'etag', 'last-modified']) {
         const value = res.headers.get(name);
@@ -911,13 +1019,27 @@ export class AppPreviews {
         next.host = s.address.host;
         safe.set('location', next.href);
       }
+      const contentType = safe.get('content-type') ?? undefined;
+      const mime = contentType?.split(';')[0]?.trim().toLowerCase();
       let body: BodyInit | null = res.body;
       if (request.method === 'HEAD' || [204, 205, 304].includes(res.status)) body = null;
-      else if (safe.get('content-type')?.split(';')[0]?.trim().toLowerCase() === 'text/html') {
+      else if (mime === 'text/html' && res.status !== 206) {
         const html = await readBoundedText(res, PREVIEW_HTML_MAX_BYTES);
+        const statusText = STATUS_CODES[res.status] ?? '';
+        const httpError =
+          res.status >= 400 && docNav ? `HTTP ${res.status}${statusText ? ' ' + statusText : ''} on ${url.pathname}` : undefined;
+        if (httpError && shouldRenderPreviewErrorPage(res.status, docNav, contentType, html)) {
+          return errorPage(s, res.status, httpError);
+        }
         safe.set('content-type', 'text/html; charset=utf-8');
         const doctype = html.match(/^\s*<!doctype\s+html\s*>/i)?.[0] ?? '';
-        body = doctype + bridge(s.parent) + html.slice(doctype.length);
+        body = doctype + bridge(s.parent, httpError) + html.slice(doctype.length);
+      } else if (res.status >= 400 && docNav) {
+        const statusText = STATUS_CODES[res.status] ?? '';
+        const summary = `HTTP ${res.status}${statusText ? ' ' + statusText : ''} on ${url.pathname}`;
+        const detail = isReadableContentType(contentType ?? '') ? await readBoundedText(res, 1024) : '';
+        if (!detail) void res.body?.cancel().catch(() => {});
+        return errorPage(s, res.status, summary, detail || undefined);
       }
       return new Response(body, { status: res.status, headers: safe });
     } catch {

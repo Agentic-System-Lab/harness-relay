@@ -75,7 +75,7 @@ import { PREVIEW_WIDTH_KEY, storedPreviewWidth } from './appPreview';
 import { EMPTY_INBOX, inboxCounts, mobileMenuDotTone, readOnView, readViewKey, sameSummary } from './inbox';
 import { refreshLimits } from './limits';
 import { latestLoader, newerStatuses } from './refresh';
-import { pendingPinTime, type PendingPins } from './sidebar';
+import { groupPinnedAt, pendingPinTime, pendingTopPinPosition, type PendingPins } from './sidebar';
 import { askOnNewChat, readAsked, writeAsked } from './sandboxSetup';
 import { readNoticeSeen, showNotice, withheldByCli, writeNoticeSeen } from './agentEnv';
 import { useSandboxSetup } from './useSandboxSetup';
@@ -93,11 +93,12 @@ import {
 import { useDialogsHeld, useDialogsOpen } from './components/useDialog';
 import { useSidebarDrawer } from './components/useSidebarDrawer';
 import { type ReportKind } from './report';
-import { markKitsSetupDone, pendingTour, readGuide, readKitsSetupDone, shouldOfferKitSetup } from './tour';
+import { pendingTour, readGuide, shouldShowFirstRunSteps } from './tour';
 
 // Loaded when first opened, not with the page: Settings and its panels, and the guided tour.
 const SettingsPage = lazyPart(() => import('./components/SettingsPage').then((m) => m.SettingsPage));
 const TaskBoard = lazyPart(() => import('./components/TaskBoard').then((m) => m.TaskBoard));
+const ProjectsMapView = lazyPart(() => import('./components/ProjectsMapView').then((m) => m.ProjectsMapView));
 const Onboarding = lazyPart(() => import('./components/Onboarding').then((m) => m.Onboarding));
 const ReportDialog = lazyPart(() => import('./components/ReportDialog').then((m) => m.ReportDialog));
 const SandboxSetupDialog = lazyPart(() => import('./components/SandboxSetupDialog').then((m) => m.SandboxSetupDialog));
@@ -145,10 +146,11 @@ export function navigate(r: Route): void {
   window.location.hash = hashFor(r);
 }
 
-/** Signing in with a link's code, in this page's address. */
+/** Signing in with a link's code, in this page's address, or restoring from an inherited HTTPS cookie. */
 const LINK: LinkDeps = {
   status: api.authStatus,
   signIn: api.signIn,
+  restore: api.restoreSession,
   hash: () => window.location.hash,
   dropCode: () => {
     const url = new URL(location.href);
@@ -231,11 +233,6 @@ function RelayApp() {
   const [tourStart] = useState(pendingTour);
   const [tourOpen, setTourOpen] = useState(false);
   const [tourAsk, setTourAsk] = useState(tourStart === 'ask');
-  const [kitsSetupDone, setKitsSetupDone] = useState(readKitsSetupDone);
-  const completeKitSetup = useCallback(() => {
-    markKitsSetupDone();
-    setKitsSetupDone(true);
-  }, []);
   const [reportOpen, setReportOpen] = useState<false | { kind?: ReportKind }>(false);
   const openReport = useCallback((kind?: ReportKind) => setReportOpen({ kind }), []);
   // Global read-only Ask the Lead Member right-hand side panel (runs in the background on the server).
@@ -314,6 +311,7 @@ function RelayApp() {
   /** The chats waiting for the user's decision: the menu button says so while the drawer is closed (10.6). */
   const deciding = conversations.filter((c) => c.waiting).length;
   const [pins, setPins] = useState<PendingPins>({});
+  const [groupPins, setGroupPins] = useState<PendingPins>({});
   const [groups, setGroups] = useState<ConversationGroup[]>([]);
   const [providers, setProviders] = useState<ProviderStatus[]>([]);
   const [catalog, setCatalog] = useState<ProviderModels[]>([]);
@@ -448,18 +446,63 @@ function RelayApp() {
 
   const pinConversation = async (id: string, pinned: boolean) => {
     if (id in pins) return;
-    const at = pinned ? pendingPinTime(conversations, pins) : undefined;
+    const at = pinned ? pendingPinTime(conversations, pins, Date.now(), groups, groupPins) : undefined;
+    const pos = pinned ? pendingTopPinPosition(conversations, groups) : undefined;
     setPins((p) => ({ ...p, [id]: at ?? null }));
     try {
       await api.pinConversation(id, pinned);
       // The write is confirmed. Ignore any list requested before it, then refresh for the server's timestamp.
       shown.current = asked.current + 1;
       lastListJson.current = '';
-      setConversations((list) => list.map((c) => (c.id === id ? { ...c, pinnedAt: at } : c)));
+      setConversations((list) =>
+        list.map((c) => {
+          if (c.id !== id) return c;
+          if (!pinned) {
+            const { pinnedAt: _a, pinPosition: _p, ...rest } = c;
+            return rest;
+          }
+          return {
+            ...c,
+            pinnedAt: c.pinnedAt ?? at,
+            ...(c.pinPosition !== undefined ? {} : pos !== undefined ? { pinPosition: pos } : {}),
+          };
+        }),
+      );
     } catch (e) {
       alert(t.sidebar.pinFailed((e as Error).message));
     } finally {
       setPins(({ [id]: _done, ...others }) => others);
+    }
+    refreshConversations();
+  };
+
+  const pinGroup = async (id: string, pinned: boolean) => {
+    if (id in groupPins) return;
+    const at = pinned ? pendingPinTime(conversations, pins, Date.now(), groups, groupPins) : undefined;
+    const pos = pinned ? pendingTopPinPosition(conversations, groups) : undefined;
+    setGroupPins((p) => ({ ...p, [id]: at ?? null }));
+    try {
+      await api.pinGroup(id, pinned);
+      shown.current = asked.current + 1;
+      lastGroupsJson.current = '';
+      setGroups((list) =>
+        list.map((g) => {
+          if (g.id !== id) return g;
+          if (!pinned) {
+            const { pinnedAt: _a, pinPosition: _p, ...rest } = g;
+            return rest;
+          }
+          return {
+            ...g,
+            pinnedAt: g.pinnedAt ?? at,
+            ...(g.pinPosition !== undefined ? {} : pos !== undefined ? { pinPosition: pos } : {}),
+          };
+        }),
+      );
+    } catch (e) {
+      alert(t.sidebar.pinFailed((e as Error).message));
+    } finally {
+      setGroupPins(({ [id]: _done, ...others }) => others);
     }
     refreshConversations();
   };
@@ -733,6 +776,11 @@ function RelayApp() {
     fastUntil.current = Date.now() + AFTER_UPDATE_MS;
     pollUpdate.current();
   }, [update]);
+  const rollbackUpdate = useCallback(async () => {
+    await api.rollbackUpdate();
+    fastUntil.current = Date.now() + AFTER_UPDATE_MS;
+    pollUpdate.current();
+  }, []);
   const [gitOffer, setGitOffer] = useState<{ requirement: GitRequirement; open: boolean; revision: number }>();
   useEffect(() => {
     const request = (event: Event) => {
@@ -864,10 +912,7 @@ function RelayApp() {
     setEnvItems(undefined);
   };
 
-  const offerKitSetup = useMemo(
-    () => shouldOfferKitSetup(readGuide(), kitsSetupDone, conversations.length > 0),
-    [kitsSetupDone, conversations.length, tourOpen],
-  );
+  const firstRunSteps = useMemo(() => shouldShowFirstRunSteps(readGuide(), conversations.length > 0), [conversations.length, tourOpen]);
 
   const handleBriefDialogChange = useCallback((convId: string | undefined) => {
     viewingBriefRef.current = convId;
@@ -954,6 +999,8 @@ function RelayApp() {
           conversations={conversations}
           pins={pins}
           onPin={pinConversation}
+          groupPins={groupPins}
+          onPinGroup={pinGroup}
           groups={groups}
           seen={seen ?? {}}
           providers={providers}
@@ -1063,7 +1110,7 @@ function RelayApp() {
                   mobile={mobile}
                   waiting={conversations.find((c) => c.confirmTeam)}
                   welcome={tourStart === 'welcome' && !tourOpen ? { onTour: openTour } : undefined}
-                  kitSetup={offerKitSetup ? { onSkip: completeKitSetup } : undefined}
+                  firstRunSteps={firstRunSteps}
                   // How many members can answer (undefined until the server said): none, and the first step is adding one.
                   members={providers.length ? providers.filter((p) => providerState(p) === 'ok').length : undefined}
                   onNewMeeting={() => void startNewMeeting()}
@@ -1148,12 +1195,25 @@ function RelayApp() {
                   id={route.id}
                   section={route.section}
                   adjustments={route.adjustments}
+                  share={route.share}
                   pendingSeq={route.pendingSeq}
                   pendingLedgerId={route.pendingLedgerId}
                   conversations={conversations}
+                  groups={groups}
                   seen={seen ?? {}}
+                  pinned={(() => {
+                    const g = groups.find((x) => x.id === route.id);
+                    return g ? groupPinnedAt(g, groupPins) !== undefined : false;
+                  })()}
+                  pinDisabled={route.id in groupPins}
+                  onPin={(on) => pinGroup(route.id, on)}
                   onChanged={refreshConversations}
                 />
+              </Deferred>
+            )}
+            {route.page === 'projectsMap' && (
+              <Deferred inPage>
+                <ProjectsMapView onChanged={refreshConversations} />
               </Deferred>
             )}
             {route.page === 'settings' && (
@@ -1167,12 +1227,12 @@ function RelayApp() {
                   catalog={catalog}
                   refreshProviders={refreshProviderInfo}
                   onShowTour={openTour}
-                  offerKitSetup={offerKitSetup}
-                  onCompleteKitSetup={completeKitSetup}
+                  firstRunSteps={firstRunSteps}
                   onOpenReport={openReport}
                   update={update}
                   onCheckUpdate={checkUpdate}
                   onInstallUpdate={installUpdate}
+                  onRollbackUpdate={rollbackUpdate}
                 />
               </Deferred>
             )}

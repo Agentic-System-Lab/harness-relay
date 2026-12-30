@@ -415,7 +415,7 @@ test.describe('the sidebar', () => {
     const groupsSection = page.getByRole('group', { name: 'Groups', exact: true });
     await expect(groupsSection.getByRole('region', { name: 'Billing', exact: true })).toBeVisible();
     const menu = await rowMenu(page, billing);
-    await expect(menu.locator('.menu-pop-label')).toHaveText(['Rename group', 'Make it a project', 'Delete group']);
+    await expect(menu.locator('.menu-pop-label')).toHaveText(['Pin', 'Rename group', 'Make it a project', 'Delete group']);
     await page.keyboard.press('Escape');
 
     /**
@@ -514,7 +514,9 @@ test.describe('the sidebar', () => {
     /** Pinned with nothing in it: still there, saying how to pin one. */
     const nothingPinned = async () => {
       await expect(pinnedRegion.locator('.conv-item')).toHaveCount(0);
-      await expect(pinnedRegion.locator('.sidebar-section-empty')).toHaveText('No pinned chats yet. Choose Pin in a chat’s menu.');
+      await expect(pinnedRegion.locator('.sidebar-section-empty')).toHaveText(
+        'No pinned items yet. Choose Pin in a chat, group or project’s menu.',
+      );
     };
     const pinnedAt = async (id: string) =>
       (await relay.api<ConversationSummary[]>('/api/conversations')).find((c) => c.id === id)?.pinnedAt;
@@ -727,7 +729,7 @@ test.describe('the sidebar', () => {
     await expect(sections.nth(1)).toHaveAccessibleName('Projects');
     await expect(sections.nth(2)).toHaveAccessibleName('Groups');
     await expect(sections.nth(3)).toHaveAccessibleName('Chats');
-    await expect(sections.nth(0)).toContainText('No pinned chats yet. Choose Pin in a chat’s menu.');
+    await expect(sections.nth(0)).toContainText('No pinned items yet. Choose Pin in a chat, group or project’s menu.');
     await expect(sections.nth(1)).toContainText('No projects yet. Choose New project in the menu beside New chat.');
     await expect(sections.nth(2)).toContainText('No groups yet. Choose New group in the menu beside New chat.');
     await expect(sections.nth(3)).toContainText('No chats yet. Start one with New chat above.');
@@ -800,17 +802,20 @@ test.describe('the sidebar', () => {
 
     // With the names, the chevron turned down still ends there (once it has turned).
     await toggle.click();
-    await expect(health.locator('a[href="#/settings/antigravity"]')).toContainText('Antigravity');
+    await expect(health.locator('a[href="#/settings/antigravity"]')).toContainText('Google Antigravity');
     await expect.poll(async () => Math.abs((await measure()).chevron - dots.reportIcon)).toBeLessThan(0.5);
     expect((await measure()).overflow).toBe(0);
-    // Beside the names, the ＋ is centred on their line, as the dots are.
+    // Beside the names (or on the toggle's row when the names fill the previous line), the ＋ is centred on its line.
     const centre = (el: Locator) =>
       el.evaluate((node) => {
         const r = node.getBoundingClientRect();
         return r.top + r.height / 2;
       });
+    const addCentre = await centre(page.locator('.provider-health .health-add'));
     const nameCentre = await centre(page.locator('.provider-health a.health .health-name').last());
-    expect(Math.abs((await centre(page.locator('.provider-health .health-add'))) - nameCentre)).toBeLessThanOrEqual(1);
+    const toggleCentre = await centre(toggle);
+    const peerCentre = Math.abs(addCentre - nameCentre) <= 10 ? nameCentre : toggleCentre;
+    expect(Math.abs(addCentre - peerCentre)).toBeLessThanOrEqual(1);
     await add.click();
     await expect(page).toHaveURL(/#\/settings\/overview$/);
     await expect(page.getByRole('region', { name: 'Available members' })).toBeVisible();
@@ -1002,5 +1007,140 @@ test.describe('the sidebar', () => {
     await deleteBtn.click();
     await expect(homePage(page)).toBeVisible();
     await expect.poll(async () => (await relay.api<{ id: string }[]>('/api/conversations')).some((c) => c.id === meetingId)).toBe(false);
+  });
+
+  test('projects and groups can be pinned, and projects, groups, chats within groups/projects, standalone chats, and pinned items can be drag-reordered', async ({
+    page,
+    relay,
+  }) => {
+    test.setTimeout(90_000);
+    // Create 2 projects, 2 plain groups, 2 chats inside a group, 2 chats inside a project, and 2 standalone chats.
+    const projA = await relay.api<ConversationGroup>('/api/groups', { body: { name: 'Alpha Project' } });
+    await relay.api(`/api/groups/${projA.id}/task`, { method: 'PUT', body: { task: true, goal: 'Ship alpha' } });
+    const projB = await relay.api<ConversationGroup>('/api/groups', { body: { name: 'Beta Project' } });
+    await relay.api(`/api/groups/${projB.id}/task`, { method: 'PUT', body: { task: true, goal: 'Ship beta' } });
+    const grpA = await relay.api<ConversationGroup>('/api/groups', { body: { name: 'Design Group' } });
+    const grpB = await relay.api<ConversationGroup>('/api/groups', { body: { name: 'Ops Group' } });
+
+    const chat1 = await openTeamChat(page, relay, [{ name: 'Claude', provider: 'claude' }], {}, 'Standalone One');
+    const chat2 = await openTeamChat(page, relay, [{ name: 'Claude', provider: 'claude' }], {}, 'Standalone Two');
+    const gChat1 = await openTeamChat(page, relay, [{ name: 'Claude', provider: 'claude' }], {}, 'Design Spec');
+    const gChat2 = await openTeamChat(page, relay, [{ name: 'Claude', provider: 'claude' }], {}, 'Design Audit');
+    const pChat1 = await openTeamChat(page, relay, [{ name: 'Claude', provider: 'claude' }], {}, 'Alpha API');
+    const pChat2 = await openTeamChat(page, relay, [{ name: 'Claude', provider: 'claude' }], {}, 'Alpha UI');
+    await relay.api(`/api/conversations/${gChat1}/group`, { method: 'PUT', body: { groupId: grpA.id } });
+    await relay.api(`/api/conversations/${gChat2}/group`, { method: 'PUT', body: { groupId: grpA.id } });
+    await relay.api(`/api/conversations/${pChat1}/group`, { method: 'PUT', body: { groupId: projA.id, confirmTask: true } });
+    await relay.api(`/api/conversations/${pChat2}/group`, { method: 'PUT', body: { groupId: projA.id, confirmTask: true } });
+
+    await page.goto(`${relay.base}/#/c/${chat1}`);
+    const pinnedRegion = page.getByRole('region', { name: 'Pinned', exact: true });
+    const projectsGroup = page.getByRole('group', { name: 'Projects', exact: true });
+    const groupsGroup = page.getByRole('group', { name: 'Groups', exact: true });
+    const chatsRegion = page.getByRole('region', { name: 'Chats', exact: true });
+
+    const dragToEdge = async (from: Locator, target: Locator, edge: 'before' | 'after') => {
+      await from.scrollIntoViewIfNeeded();
+      await target.scrollIntoViewIfNeeded();
+      const fromBox = (await from.boundingBox())!;
+      const box = (await target.boundingBox())!;
+      await from.dragTo(target, {
+        sourcePosition: { x: Math.min(36, Math.max(12, Math.floor(fromBox.width / 4))), y: Math.max(4, Math.floor(fromBox.height / 2)) },
+        targetPosition: {
+          x: Math.min(36, Math.max(12, Math.floor(box.width / 4))),
+          y: edge === 'before' ? 4 : Math.max(4, Math.floor(box.height - 4)),
+        },
+      });
+    };
+
+    // 1. Default order: projects newest first (Beta, Alpha), plain groups creation order (Design, Ops).
+    await expect(projectsGroup.locator('.group-name')).toHaveText(['Beta Project', 'Alpha Project']);
+    await expect(groupsGroup.locator('.group-name')).toHaveText(['Design Group', 'Ops Group']);
+
+    // 2. Drag-reorder Projects: move Alpha Project before Beta Project.
+    await dragToEdge(
+      projectsGroup.getByRole('region', { name: 'Alpha Project', exact: true }).locator('.group-head'),
+      projectsGroup.getByRole('region', { name: 'Beta Project', exact: true }),
+      'before',
+    );
+    await expect(projectsGroup.locator('.group-name')).toHaveText(['Alpha Project', 'Beta Project']);
+
+    // 3. Drag-reorder Groups: move Ops Group before Design Group.
+    await dragToEdge(
+      groupsGroup.getByRole('region', { name: 'Ops Group', exact: true }).locator('.group-head'),
+      groupsGroup.getByRole('region', { name: 'Design Group', exact: true }),
+      'before',
+    );
+    await expect(groupsGroup.locator('.group-name')).toHaveText(['Ops Group', 'Design Group']);
+
+    // 4. Drag-reorder conversations inside a Group (Design Group).
+    const designSec = groupsGroup.getByRole('region', { name: 'Design Group', exact: true });
+    const designBefore = await designSec.locator('.conv-title-text').allTextContents();
+    expect(designBefore).toHaveLength(2);
+    await dragToEdge(row(page, designSec, designBefore[1]!), row(page, designSec, designBefore[0]!), 'before');
+    await expect(designSec.locator('.conv-title-text')).toHaveText([designBefore[1]!, designBefore[0]!]);
+
+    // 5. Drag-reorder conversations inside a Project (Alpha Project) — never prompts for project move confirmation.
+    const alphaSec = projectsGroup.getByRole('region', { name: 'Alpha Project', exact: true });
+    const alphaBefore = await alphaSec.locator('.conv-title-text').allTextContents();
+    expect(alphaBefore).toHaveLength(2);
+    await dragToEdge(row(page, alphaSec, alphaBefore[1]!), row(page, alphaSec, alphaBefore[0]!), 'before');
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+    await expect(alphaSec.locator('.conv-title-text')).toHaveText([alphaBefore[1]!, alphaBefore[0]!]);
+
+    // 6. Drag-reorder standalone Chats.
+    const chatsBefore = await chatsRegion.locator('.conv-title-text').allTextContents();
+    expect(chatsBefore).toHaveLength(2);
+    await dragToEdge(row(page, chatsRegion, chatsBefore[1]!), row(page, chatsRegion, chatsBefore[0]!), 'before');
+    await expect(chatsRegion.locator('.conv-title-text')).toHaveText([chatsBefore[1]!, chatsBefore[0]!]);
+
+    // 7. Pin a Chat, a Group (via corner pin on hover), and a Project (via ⋯ menu).
+    await row(page, chatsRegion, 'Standalone One').hover();
+    await row(page, chatsRegion, 'Standalone One').locator('.conv-pin').click();
+    const designHead = designSec.locator('.group-head');
+    await designHead.hover();
+    await designHead.locator('.conv-pin').click();
+    await (await rowMenu(page, alphaSec)).getByRole('menuitem', { name: 'Pin', exact: true }).click();
+
+    // Pinned lists all 3 items (most recently pinned first: Alpha Project, Design Group, Standalone One).
+    const pinnedLabels = () =>
+      pinnedRegion
+        .locator(':scope > .pinned-item-node')
+        .evaluateAll((nodes) => nodes.map((n) => (n.querySelector('.group-name, .conv-title-text')?.textContent ?? '').trim()));
+    await expect.poll(pinnedLabels).toEqual(['Alpha Project', 'Design Group', 'Standalone One']);
+
+    // Expanding a pinned plain group shows its chats right inside Pinned.
+    await pinnedRegion.locator('.pinned-group-node .group-toggle', { hasText: 'Design Group' }).click();
+    await expect(pinnedRegion.locator('.pinned-group-children .conv-title-text')).toHaveText([designBefore[1]!, designBefore[0]!]);
+    // Collapse it back to keep Pinned compact before dragging.
+    await pinnedRegion.locator('.pinned-group-node .group-toggle', { hasText: 'Design Group' }).click();
+    await expect(pinnedRegion.locator('.pinned-group-children')).toHaveCount(0);
+
+    // 8. Drag-reorder mixed Pinned items: move Standalone One above Alpha Project.
+    await dragToEdge(
+      pinnedRegion.locator('.pinned-item-node', { hasText: 'Standalone One' }).locator('.conv-item'),
+      pinnedRegion.locator('.pinned-item-node', { hasText: 'Alpha Project' }),
+      'before',
+    );
+    await expect.poll(pinnedLabels).toEqual(['Standalone One', 'Alpha Project', 'Design Group']);
+
+    // 9. Reload persists ALL 5 reordered scopes and all pins.
+    await page.reload();
+    await expect.poll(pinnedLabels).toEqual(['Standalone One', 'Alpha Project', 'Design Group']);
+    await expect(projectsGroup.locator('.group-name')).toHaveText(['Alpha Project', 'Beta Project']);
+    await expect(groupsGroup.locator('.group-name')).toHaveText(['Ops Group', 'Design Group']);
+    await expect(designSec.locator('.conv-title-text')).toHaveText([designBefore[1]!, designBefore[0]!]);
+    await expect(alphaSec.locator('.conv-title-text')).toHaveText([alphaBefore[1]!, alphaBefore[0]!]);
+    await expect(chatsRegion.locator('.conv-title-text')).toHaveText([chatsBefore[1]!, chatsBefore[0]!]);
+
+    // 10. Pin button on TaskBoard header reflects pinned state and can unpin the project.
+    await pinnedRegion.locator('.pinned-group-node .group-link', { hasText: 'Alpha Project' }).click();
+    await expect(page).toHaveURL(new RegExp(`#/task/${projA.id}$`));
+    const taskPin = page.locator('.task-head .task-pin');
+    await expect(taskPin).toHaveAttribute('aria-pressed', 'true');
+    await taskPin.click();
+    await expect(taskPin).toHaveAttribute('aria-pressed', 'false');
+    await expect.poll(pinnedLabels).toEqual(['Standalone One', 'Design Group']);
+    void chat2;
   });
 });

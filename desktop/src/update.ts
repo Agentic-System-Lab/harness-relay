@@ -57,7 +57,7 @@ import {
   updateCopyUrl,
 } from '../../site/assets/downloads.js';
 import { capture } from '../../src/server/process';
-import type { DesktopUpdate, UpdateProgress } from '../../src/shared/types';
+import type { DesktopUpdate, RollbackOffer, UpdateProgress } from '../../src/shared/types';
 import { rateLimitWait, type UpdateSource } from './updateSource';
 
 /**
@@ -216,8 +216,14 @@ export function mayAskGitHub(askedAt: number | undefined, now: number): boolean 
 
 export type UpdateSystem = keyof typeof INSTALLERS;
 
-/** An update under way, as the app keeps it: downloading (`done`, 0 to 1), being checked and put in place, or waiting for the conversations. */
-export type Updating = { kind: 'downloading'; done: number } | { kind: 'installing' } | { kind: 'waiting' };
+/** An update or rollback under way, as the app keeps it. */
+export type Updating =
+  | { kind: 'downloading'; done: number }
+  | { kind: 'installing' }
+  | { kind: 'waiting' }
+  | { kind: 'rolling-back'; phase: 'downloading'; done: number }
+  | { kind: 'rolling-back'; phase: 'restoring' }
+  | { kind: 'rolling-back'; phase: 'waiting' };
 
 /**
  * What the chat shows of updates (the server passes it on, src/server/updates.ts), from what the app
@@ -228,6 +234,8 @@ export function chatUpdate(o: {
   /** The running app's version, as released (`__RELAY_VERSION__`): where the changes since it are read from (`changesPage`). */
   current: string;
   update?: UpdateRelease;
+  rollback?: RollbackOffer;
+  rolledBackFrom?: string;
   updating?: Updating;
   checking: boolean;
   checkedAt?: number;
@@ -235,12 +243,30 @@ export function chatUpdate(o: {
   /** The last check was refused for GitHub's rate limit: when the app asks again (`retryAfterLimit()`). */
   limitedUntil?: number;
 }): DesktopUpdate {
-  if (!o.updates) return { updates: false };
   const u = o.updating;
-  const progress: UpdateProgress | undefined = u?.kind === 'downloading' ? { kind: 'downloading', percent: Math.floor(u.done * 100) } : u;
+  let progress: UpdateProgress | undefined;
+  if (u?.kind === 'downloading') {
+    progress = { kind: 'downloading', percent: Math.floor(u.done * 100) };
+  } else if (u?.kind === 'rolling-back') {
+    progress =
+      u.phase === 'downloading'
+        ? { kind: 'rolling-back', phase: 'downloading', percent: Math.floor(u.done * 100) }
+        : { kind: 'rolling-back', phase: u.phase };
+  } else {
+    progress = u;
+  }
+  if (!o.updates) {
+    return {
+      updates: false,
+      ...(o.rollback ? { rollback: o.rollback } : {}),
+      ...(progress?.kind === 'rolling-back' ? { progress } : {}),
+    };
+  }
   return {
     updates: true,
     ...(o.update ? { available: { version: o.update.version, changes: changesPage(o.update, o.current) } } : {}),
+    ...(o.rollback ? { rollback: o.rollback } : {}),
+    ...(o.rolledBackFrom ? { rolledBackFrom: o.rolledBackFrom } : {}),
     ...(progress ? { progress } : {}),
     ...(o.checking ? { checking: true } : {}),
     ...(o.checkedAt !== undefined ? { checkedAt: o.checkedAt } : {}),
@@ -449,6 +475,31 @@ export async function checkLatest(
   if (candidates) return newestRelease(json, source, true);
   const latest = parseRelease(json, source);
   return latest && !latest.candidate ? latest : undefined;
+}
+
+/**
+ * Asks GitHub for a specific release by its tag (used by Windows rollback when the previous release's
+ * installer was not cached locally yet). Returns undefined on 404 or an unparseable release.
+ */
+export async function fetchReleaseByTag(
+  fetch: Fetch,
+  o: { tag: string; source: UpdateSource; signal?: AbortSignal; now?: () => number },
+): Promise<UpdateRelease | undefined> {
+  const { tag, source, signal, now = Date.now } = o;
+  if (!parseVersion(tag).ok) return undefined;
+  const res = await fetch(`https://api.github.com/repos/${REPO}/releases/tags/${encodeURIComponent(tag)}`, {
+    headers: API_HEADERS,
+    signal,
+  });
+  if (res.status === 404) return undefined;
+  if (!res.ok) {
+    const at = now();
+    const wait = await rateLimitWait(res, at);
+    res.body?.cancel().catch(() => undefined);
+    throw wait === undefined ? new Error(`GitHub answered ${res.status}`) : new CheckLimited(res.status, at + wait);
+  }
+  const json: unknown = await res.json();
+  return parseRelease(json, source);
 }
 
 /**
@@ -932,7 +983,7 @@ async function readBody(
 }
 
 /** The SHA-256 of a file, in lowercase hex. */
-async function sha256Of(file: string): Promise<string> {
+export async function sha256Of(file: string): Promise<string> {
   const hash = createHash('sha256');
   for await (const chunk of createReadStream(file)) hash.update(chunk as Buffer);
   return hash.digest('hex');
@@ -1337,14 +1388,61 @@ export async function whenIdle(o: {
 
 // --- macOS ----------------------------------------------------------------------------------
 
-/** The new app, copied next to the running one (`.<name>.update`), and the old one after the swap (`.<name>.old`). */
-export function macStaging(app: string): { staged: string; old: string } {
-  return { staged: join(dirname(app), `.${basename(app)}.update`), old: join(dirname(app), `.${basename(app)}.old`) };
+/**
+ * The new app, copied next to the running one (`.<name>.update`), the old one during a swap
+ * (`.<name>.old`), and the kept previous version for rollback (`.<name>.previous`).
+ */
+export function macStaging(app: string): { staged: string; old: string; previous: string } {
+  const dir = dirname(app);
+  const name = basename(app);
+  return {
+    staged: join(dir, `.${name}.update`),
+    old: join(dir, `.${name}.old`),
+    previous: join(dir, `.${name}.previous`),
+  };
 }
 
 /** Extracts the 10-character Apple TeamIdentifier from `codesign -dvv` stderr, or undefined when ad-hoc / unset. */
 export function macTeamIdentifier(codesignStderr: string): string | undefined {
   return /^TeamIdentifier=([A-Z0-9]{10})$/m.exec(codesignStderr)?.[1];
+}
+
+/**
+ * Checks a macOS `.app` bundle (staged update or kept `.previous` rollback copy): its code signature
+ * holds (and matches the running app's Apple Team ID when the running app is signed with one), and
+ * its `CFBundleIdentifier` and `CFBundleShortVersionString` match what is expected.
+ */
+export async function verifyMacBundle(o: {
+  bundle: string;
+  currentApp: string;
+  bundleId: string;
+  semver: string;
+  env: NodeJS.ProcessEnv;
+  expectedTeamId?: string;
+}): Promise<void> {
+  const signature = await capture('/usr/bin/codesign', ['--verify', '--deep', '--strict', o.bundle], o.env, { timeoutMs: 120_000 });
+  if (signature.code !== 0) throw new UpdateError('verify', signature.stderr.trim() || 'codesign --verify failed');
+  let expectedTeam = o.expectedTeamId;
+  if (expectedTeam === undefined) {
+    const current = await capture('/usr/bin/codesign', ['-dvv', o.currentApp], o.env, { timeoutMs: 60_000 });
+    if (current.code !== 0) throw new UpdateError('verify', current.stderr.trim() || 'codesign -dvv failed');
+    expectedTeam = macTeamIdentifier(current.stderr);
+  }
+  if (expectedTeam) {
+    const bundleInfo = await capture('/usr/bin/codesign', ['-dvv', o.bundle], o.env, { timeoutMs: 60_000 });
+    if (bundleInfo.code !== 0) throw new UpdateError('verify', bundleInfo.stderr.trim() || 'codesign -dvv failed');
+    const bundleTeam = macTeamIdentifier(bundleInfo.stderr);
+    if (bundleTeam !== expectedTeam) {
+      throw new UpdateError('verify', `team id ${bundleTeam ?? 'not set'}, expected ${expectedTeam}`);
+    }
+  }
+  const plist = join(o.bundle, 'Contents', 'Info.plist');
+  const read = async (key: string) =>
+    (await capture('/usr/bin/plutil', ['-extract', key, 'raw', '-o', '-', plist], o.env, { timeoutMs: 10_000 })).stdout.trim();
+  const id = await read('CFBundleIdentifier');
+  if (id !== o.bundleId) throw new UpdateError('verify', `bundle id ${id}, expected ${o.bundleId}`);
+  const version = await read('CFBundleShortVersionString');
+  if (version !== o.semver) throw new UpdateError('verify', `version ${version}, expected ${o.semver}`);
 }
 
 /**
@@ -1393,29 +1491,14 @@ export async function stageMacApp(o: {
     }
   }
   try {
-    const signature = await capture('/usr/bin/codesign', ['--verify', '--deep', '--strict', staged], o.env, { timeoutMs: 120_000 });
-    if (signature.code !== 0) throw new UpdateError('verify', signature.stderr.trim() || 'codesign --verify failed');
-    let expectedTeam = o.expectedTeamId;
-    if (expectedTeam === undefined) {
-      const current = await capture('/usr/bin/codesign', ['-dvv', o.app], o.env, { timeoutMs: 60_000 });
-      if (current.code !== 0) throw new UpdateError('verify', current.stderr.trim() || 'codesign -dvv failed');
-      expectedTeam = macTeamIdentifier(current.stderr);
-    }
-    if (expectedTeam) {
-      const stagedInfo = await capture('/usr/bin/codesign', ['-dvv', staged], o.env, { timeoutMs: 60_000 });
-      if (stagedInfo.code !== 0) throw new UpdateError('verify', stagedInfo.stderr.trim() || 'codesign -dvv failed');
-      const stagedTeam = macTeamIdentifier(stagedInfo.stderr);
-      if (stagedTeam !== expectedTeam) {
-        throw new UpdateError('verify', `team id ${stagedTeam ?? 'not set'}, expected ${expectedTeam}`);
-      }
-    }
-    const plist = join(staged, 'Contents', 'Info.plist');
-    const read = async (key: string) =>
-      (await capture('/usr/bin/plutil', ['-extract', key, 'raw', '-o', '-', plist], o.env, { timeoutMs: 10_000 })).stdout.trim();
-    const id = await read('CFBundleIdentifier');
-    if (id !== o.bundleId) throw new UpdateError('verify', `bundle id ${id}, expected ${o.bundleId}`);
-    const version = await read('CFBundleShortVersionString');
-    if (version !== o.semver) throw new UpdateError('verify', `version ${version}, expected ${o.semver}`);
+    await verifyMacBundle({
+      bundle: staged,
+      currentApp: o.app,
+      bundleId: o.bundleId,
+      semver: o.semver,
+      env: o.env,
+      expectedTeamId: o.expectedTeamId,
+    });
   } catch (err) {
     rmSync(staged, { recursive: true, force: true });
     throw err;
@@ -1425,10 +1508,12 @@ export async function stageMacApp(o: {
 
 /**
  * Puts the staged app in place of the running one: the running one moves aside (`.<name>.old`, removed
- * at the next start), the new one takes its name. When the second step fails, the first is undone.
+ * at the next start — or promoted to `.<name>.previous` when `keepPrevious` is true, so the user can
+ * roll back if the new version has issues), and the new one takes its name. When the second step fails,
+ * the first is undone.
  */
-export function swapMacApp(app: string): void {
-  const { staged, old } = macStaging(app);
+export function swapMacApp(app: string, o: { keepPrevious?: boolean } = {}): string | undefined {
+  const { staged, old, previous } = macStaging(app);
   rmSync(old, { recursive: true, force: true });
   try {
     renameSync(app, old);
@@ -1441,12 +1526,67 @@ export function swapMacApp(app: string): void {
     renameSync(old, app);
     throw new UpdateError('replace', (err as Error).message);
   }
+  if (!o.keepPrevious) return undefined;
+  try {
+    rmSync(previous, { recursive: true, force: true });
+    renameSync(old, previous);
+    return previous;
+  } catch {
+    // The new app is already in place; leaving `old` behind to be cleaned at next start is safe.
+    return undefined;
+  }
 }
 
-/** What an update leaves next to the app (the old app, or a staged one never used): removed at start. */
-export function removeMacLeftovers(app: string): void {
-  const { staged, old } = macStaging(app);
-  for (const path of [staged, old]) if (existsSync(path)) rmSync(path, { recursive: true, force: true });
+/**
+ * Restores the kept previous macOS `.app` bundle (`.<name>.previous`) in place of the running app.
+ * Moves the running app aside (`.<name>.old`) first; if putting `previous` in place fails, the running
+ * app is restored. When `keepOld` is false (default), `.old` is removed after the swap; when `keepOld`
+ * is true, `.old` is kept so `undoRollbackMacApp()` can undo the swap if a later step fails before relaunch.
+ */
+export function rollbackMacApp(app: string, o: { keepOld?: boolean } = {}): void {
+  const { old, previous } = macStaging(app);
+  if (!existsSync(previous)) throw new UpdateError('replace', 'previous app bundle is missing');
+  try {
+    rmSync(old, { recursive: true, force: true });
+    renameSync(app, old);
+  } catch (err) {
+    throw new UpdateError('replace', (err as Error).message);
+  }
+  try {
+    renameSync(previous, app);
+  } catch (err) {
+    renameSync(old, app);
+    throw new UpdateError('replace', (err as Error).message);
+  }
+  if (!o.keepOld) {
+    try {
+      rmSync(old, { recursive: true, force: true });
+    } catch {
+      /* cleaned at next start by removeMacLeftovers */
+    }
+  }
+}
+
+/** Reverses a `rollbackMacApp(app, { keepOld: true })` swap if a subsequent step fails before relaunch. */
+export function undoRollbackMacApp(app: string): void {
+  const { old, previous } = macStaging(app);
+  if (!existsSync(old) || existsSync(previous)) return;
+  try {
+    renameSync(app, previous);
+    renameSync(old, app);
+  } catch {
+    /* best effort */
+  }
+}
+
+/**
+ * What an update leaves next to the app (a staged one never used, a swap leftover `.old`, and a
+ * `.previous` copy when no valid rollback record keeps it): removed at start.
+ */
+export function removeMacLeftovers(app: string, o: { keepPrevious?: boolean } = {}): void {
+  const { staged, old, previous } = macStaging(app);
+  const paths = o.keepPrevious ? [staged, old] : [staged, old, previous];
+  for (const path of paths) if (existsSync(path)) rmSync(path, { recursive: true, force: true });
 }
 
 // --- Windows --------------------------------------------------------------------------------
@@ -1624,13 +1764,20 @@ export function appImageDownload(current: string, assetName: string): string {
 }
 
 /**
- * What an update left next to the running AppImage (`appImageDownload`, and its `.part`): a download
- * the app quit before it was put in place, while it waited for the conversations. Removed at start.
+ * What an update or rollback left next to the running AppImage (`appImageDownload`, its `.part`, or a
+ * staged `.rollback`/`.rollback.tmp` file): removed at start.
  */
 export function removeAppImageLeftovers(current: string): void {
   const dir = dirname(current);
+  const currentBase = basename(current);
   for (const name of readdirSync(dir)) {
-    if (/^\.Harness-Relay-[A-Za-z0-9._-]+\.AppImage\.download(\.part)?$/.test(name)) rmSync(join(dir, name), { force: true });
+    if (
+      /^\.Harness-Relay-[A-Za-z0-9._-]+\.AppImage\.(download(\.part)?|rollback(\.tmp)?)$/.test(name) ||
+      name === `.${currentBase}.rollback` ||
+      name === `.${currentBase}.rollback.tmp`
+    ) {
+      rmSync(join(dir, name), { force: true });
+    }
   }
 }
 

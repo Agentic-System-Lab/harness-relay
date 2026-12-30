@@ -1588,18 +1588,21 @@ export function createCopilotUpdateHandler(emit: (e: AgentEvent) => void, opts: 
         closeText();
         emit({
           type: 'notice',
-          text: d.success === false ? t().cliCompactFailed('Copilot', text(d.error) ?? text(d.failureReason)) : t().cliCompacted('Copilot'),
+          text:
+            d.success === false
+              ? t().cliCompactFailed(PROVIDER_LABEL.copilot, text(d.error) ?? text(d.failureReason))
+              : t().cliCompacted(PROVIDER_LABEL.copilot),
         });
         return;
       case 'assistant.turn_retry':
         closeText();
-        emit({ type: 'notice', text: t().cliRetrying('Copilot', undefined, undefined, text(d.reason)) });
+        emit({ type: 'notice', text: t().cliRetrying(PROVIDER_LABEL.copilot, undefined, undefined, text(d.reason)) });
         return;
       case 'session.model_change':
         // Its own switch only (a rate limit's, say), not the model this turn set.
         if (!text(d.newModel) || !(text(d.cause) || COPILOT_OWN_MODEL_CHANGE.has(d.source))) return;
         closeText();
-        emit({ type: 'notice', text: t().cliModelSwitched('Copilot', text(d.previousModel) ?? '', d.newModel) });
+        emit({ type: 'notice', text: t().cliModelSwitched(PROVIDER_LABEL.copilot, text(d.previousModel) ?? '', d.newModel) });
         return;
     }
   }
@@ -2102,6 +2105,8 @@ async function copilotTurn(o: RunOptions, args: string[], env: NodeJS.ProcessEnv
     if (userAborted) throw new AgentRunError(t().stopped, true);
     if (failed) throw new AgentRunError(failed);
     if (result?.stopReason === 'cancelled') throw new AgentRunError(t().copilotCancelled);
+    if (result?.stopReason === 'refusal')
+      throw new AgentRunError(t().openRefusal(PROVIDER_LABEL.copilot), false, undefined, undefined, true);
     // The turn's: one process per turn, and its count starts when the process opens the session. Its
     // model calls' own events when the answer has none; their AI credits, which it never has.
     const answered = acpTokens(result?.usage);

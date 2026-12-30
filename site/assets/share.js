@@ -17,6 +17,15 @@ export const API_HOST = 'https://api.github.com/';
 /** The page's file in its gist (`SHARE_FILE` in src/server/share.ts). */
 export const SHARE_FILE = 'index.html';
 
+/** Whitelisted task subpage filename inside a shared project gist (`task-1.html`..`task-9999.html`). */
+export const TASK_FILE = /^task-[1-9]\d{0,3}\.html$/;
+
+/** Safe in-page anchor id carried when navigating from a project board/card into a task subpage. */
+export const PAGE_ANCHOR = /^[A-Za-z0-9_-]{1,128}$/;
+
+/** Internal placeholder href scheme linking between pages inside the same shared project gist. */
+export const PAGE_SCHEME = 'relay-share-page:';
+
 /** What every page Harness Relay shares says made it (`<meta name="generator">`, shareDocument() in src/web/share.ts). */
 export const GENERATOR = 'Harness Relay';
 
@@ -26,25 +35,49 @@ const OWNER = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$/;
 /** A gist's id, as Harness Relay's shares have them (`validGistId` in src/server/share.ts). */
 const GIST_ID = /^[0-9a-f]{20,}$/;
 
-/** The gist a viewer address's fragment names: `#<owner>/<id>`, or `#<id>` (its owner then unknown), or undefined. */
+/**
+ * The gist (and optional project subpage + anchor) a viewer address's fragment names:
+ * - `#<owner>/<id>` or `#<id>` (the root `index.html`)
+ * - `#<owner>/<id>/<task-N.html>[/<anchor>]` or `#<id>/<task-N.html>[/<anchor>]`
+ * Undefined for anything else.
+ */
 export function gistOf(hash) {
   if (typeof hash !== 'string') return undefined;
   const parts = hash.replace(/^#/, '').replace(/\/$/, '').split('/');
-  if (parts.length > 2) return undefined;
+  if (parts.length < 1 || parts.length > 4) return undefined;
   let decoded;
   try {
     decoded = parts.map((p) => decodeURIComponent(p));
   } catch {
     return undefined;
   }
-  const [owner, id] = decoded.length === 2 ? decoded : [undefined, decoded[0]];
-  if (!GIST_ID.test(id) || (owner !== undefined && !OWNER.test(owner))) return undefined;
-  return owner === undefined ? { id } : { owner, id };
+  let owner;
+  let id;
+  let rest;
+  if (GIST_ID.test(decoded[0])) {
+    id = decoded[0];
+    rest = decoded.slice(1);
+  } else if (decoded.length >= 2 && OWNER.test(decoded[0]) && GIST_ID.test(decoded[1])) {
+    owner = decoded[0];
+    id = decoded[1];
+    rest = decoded.slice(2);
+  } else {
+    return undefined;
+  }
+  if (rest.length > 2) return undefined;
+  const [file, anchor] = rest;
+  if (file !== undefined && !TASK_FILE.test(file)) return undefined;
+  if (anchor !== undefined && !PAGE_ANCHOR.test(anchor)) return undefined;
+  const out = owner === undefined ? { id } : { owner, id };
+  if (file !== undefined) out.file = file;
+  if (anchor !== undefined) out.anchor = anchor;
+  return out;
 }
 
 /** The gist's page file, as GitHub serves it raw (its newest version); the gist's owner must be known. */
 export function rawUrl(gist) {
-  return `${RAW_HOST}${encodeURIComponent(gist.owner)}/${encodeURIComponent(gist.id)}/raw/${SHARE_FILE}`;
+  const file = gist.file && TASK_FILE.test(gist.file) ? gist.file : SHARE_FILE;
+  return `${RAW_HOST}${encodeURIComponent(gist.owner)}/${encodeURIComponent(gist.id)}/raw/${encodeURIComponent(file)}`;
 }
 
 /** Where GitHub's API describes the gist. */
@@ -56,10 +89,11 @@ export function apiUrl(id) {
  * The gist's owner and its page file's raw address, from GitHub's API answer about gist `id`: only an
  * address of that gist on RAW_HOST, under that owner. Undefined for anything else.
  */
-export function pageFromApi(info, id) {
+export function pageFromApi(info, id, file = SHARE_FILE) {
   if (!info || typeof info !== 'object' || info.id !== id) return undefined;
+  const targetFile = file === SHARE_FILE || TASK_FILE.test(file) ? file : SHARE_FILE;
   const owner = info.owner?.login;
-  const raw = info.files?.[SHARE_FILE]?.raw_url;
+  const raw = info.files?.[targetFile]?.raw_url;
   if (typeof owner !== 'string' || !OWNER.test(owner) || typeof raw !== 'string') return undefined;
   let url;
   try {
@@ -112,6 +146,7 @@ export const WORDS = {
     offline: "This page's text is still here. Pictures will show once you're back online.",
     home: 'Back to the home page',
     homeHref: '../',
+    jumpTarget: 'Jump to linked reply',
   },
   'zh-TW': {
     title: '分享的對話 · Harness Relay',
@@ -130,20 +165,52 @@ export const WORDS = {
     offline: '這頁的文字還在。圖片等網路恢復再顯示。',
     home: '回到首頁',
     homeHref: '../zh-TW/',
+    jumpTarget: '跳至來源回覆',
   },
 };
 
 /**
- * How the frame takes a link. One within the page (`#…`, a review point's @name) would resolve against
- * this viewer's address in a srcdoc frame, and open the viewer in it: pointed at the frame's own
- * document instead, it scrolls there, and its words match `:target`. Every other link opens in a tab
- * of its own, which never learns what opened it (`noopener`: else, in Firefox, a page it opens could
- * move this tab elsewhere) nor gets a referrer.
+ * Builds the canonical viewer URL for a page inside the same gist (`index.html` or `task-<n>.html`,
+ * with an optional in-page anchor id).
  */
-export function linkPlan(href) {
+export function viewerPageHref(gist, file, anchor, baseUrl) {
+  const base =
+    baseUrl ??
+    (typeof location !== 'undefined' && location.origin && location.origin !== 'null'
+      ? `${location.origin}${location.pathname}`
+      : 'https://harnessrelay.app/share/');
+  const prefix = `${gist.owner === undefined ? '' : `${encodeURIComponent(gist.owner)}/`}${encodeURIComponent(gist.id)}`;
+  if (file === SHARE_FILE) return `${base}#${prefix}`;
+  return `${base}#${prefix}/${encodeURIComponent(file)}${anchor ? `/${encodeURIComponent(anchor)}` : ''}`;
+}
+
+/**
+ * How the frame takes a link:
+ * - Same-page anchor (`#…`): points at `about:srcdoc#…` inside the frame so it scrolls and matches `:target`.
+ * - Same-gist project subpage (`relay-share-page:<file>[#<anchor>]`): strictly validated against whitelisted
+ *   filenames (`index.html` or `task-<n>.html`) and anchor ids, rewritten to the viewer's own URL on the
+ *   current gist with `target: '_top'` for seamless same-tab navigation with browser history.
+ * - Safe external link (`http:`, `https:`, `mailto:`): opens in a new tab with `noopener noreferrer`.
+ * - Anything else (`javascript:`, `data:`, invalid `relay-share-page:`, unknown schemes): `{ blocked: true }`.
+ */
+export function linkPlan(href, gist, baseUrl) {
   if (typeof href !== 'string') return undefined;
-  if (href.startsWith('#')) return { href: `about:srcdoc${href}` };
-  return { href, target: '_blank', rel: 'noopener noreferrer' };
+  const trimmed = href.trim();
+  if (!trimmed) return { blocked: true };
+  if (trimmed.startsWith('#')) return { href: `about:srcdoc${trimmed}` };
+  if (trimmed.startsWith(PAGE_SCHEME)) {
+    if (!gist) return { blocked: true };
+    const rest = trimmed.slice(PAGE_SCHEME.length);
+    const hash = rest.indexOf('#');
+    const file = hash < 0 ? rest : rest.slice(0, hash);
+    const anchor = hash < 0 ? undefined : rest.slice(hash + 1);
+    const validFile = file === SHARE_FILE || TASK_FILE.test(file);
+    const validAnchor = anchor === undefined || (file !== SHARE_FILE && PAGE_ANCHOR.test(anchor));
+    if (!validFile || !validAnchor) return { blocked: true };
+    return { href: viewerPageHref(gist, file, anchor, baseUrl), target: '_top' };
+  }
+  if (/^(?:https?:|mailto:)/i.test(trimmed)) return { href: trimmed, target: '_blank', rel: 'noopener noreferrer' };
+  return { blocked: true };
 }
 
 /**
@@ -259,6 +326,7 @@ const ASK = { credentials: 'omit', referrerPolicy: 'no-referrer' };
  * with its owner as GitHub has it now; or `{ failure }`. Throws when GitHub cannot be reached at all.
  */
 export async function readPage(gist, get = fetch) {
+  const targetFile = gist.file && TASK_FILE.test(gist.file) ? gist.file : SHARE_FILE;
   let res = gist.owner === undefined ? undefined : await get(rawUrl(gist), ASK);
   if (!res || res.status === 404) {
     // The raw files said it is not there: whatever the API cannot say (its limit reached, or out of
@@ -273,17 +341,75 @@ export async function readPage(gist, get = fetch) {
     }
     const failure = failureOf(api.status);
     if (failure) return res ? notFound : { failure };
-    const found = pageFromApi(await api.json().catch(() => undefined), gist.id);
+    const found = pageFromApi(await api.json().catch(() => undefined), gist.id, targetFile);
     if (!found) return notFound;
-    gist = { owner: found.owner, id: gist.id };
+    gist = {
+      owner: found.owner,
+      id: gist.id,
+      ...(gist.file ? { file: gist.file } : {}),
+      ...(gist.anchor ? { anchor: gist.anchor } : {}),
+    };
     res = await get(found.raw, ASK);
   }
   const failure = failureOf(res.status);
   return failure ? { failure, gist } : { gist, html: await res.text() };
 }
 
+/** In-memory cache of fetched pages for this tab so navigating between a project hub and its tasks is instant. */
+const PAGE_CACHE_MAX = 32;
+const pageCache = new Map();
+
+function cacheKey(gist) {
+  return `${gist.owner ?? ''}/${gist.id}/${gist.file ?? SHARE_FILE}`;
+}
+
+function rememberPage(gist, html) {
+  const key = cacheKey(gist);
+  if (pageCache.has(key)) pageCache.delete(key);
+  else if (pageCache.size >= PAGE_CACHE_MAX) pageCache.delete(pageCache.keys().next().value);
+  pageCache.set(key, { gist, html });
+}
+
 let shown = 0;
 /** The state on screen: `failed` while GitHub could not be read, which the network coming back retries. */
+/** XLink namespace URI for SVG `<a xlink:href="...">` links. */
+const XLINK_NS = 'http://www.w3.org/1999/xlink';
+
+/**
+ * Strips `<base>` elements (preventing `<base target="_top">` hijacking) and rewrites every `<a>`
+ * and `<area>` element—including SVG `<a xlink:href>`—through `linkPlan()`, removing `xlink:href`
+ * unconditionally and stripping `href`, `target`, and `rel` for blocked or empty links.
+ */
+export function sanitizeLinks(page, gist, baseUrl) {
+  for (const base of page.querySelectorAll('base')) base.remove();
+  for (const a of page.querySelectorAll('a, area')) {
+    const raw = a.getAttribute('href') ?? a.getAttributeNS?.(XLINK_NS, 'href') ?? a.getAttribute('xlink:href');
+    a.removeAttributeNS?.(XLINK_NS, 'href');
+    a.removeAttribute('xlink:href');
+    if (raw === null) {
+      a.removeAttribute('target');
+      a.removeAttribute('rel');
+      continue;
+    }
+    const plan = linkPlan(raw, gist, baseUrl);
+    if (!plan || plan.blocked) {
+      a.removeAttribute('href');
+      a.removeAttribute('target');
+      a.removeAttribute('rel');
+      continue;
+    }
+    a.setAttribute('href', plan.href);
+    if (plan.target) {
+      a.setAttribute('target', plan.target);
+      if (plan.rel) a.setAttribute('rel', plan.rel);
+      else a.removeAttribute('rel');
+    } else {
+      a.removeAttribute('target');
+      a.removeAttribute('rel');
+    }
+  }
+}
+
 let state = '';
 
 async function show() {
@@ -297,17 +423,31 @@ async function show() {
   sayOffline(el, words);
   state = '';
   if (!gist) return say(el, words, words.gone, undefined, { home: true });
-  say(el, words, words.loading, gist);
 
+  const cached = pageCache.get(cacheKey(gist));
   let read;
-  try {
-    read = await readPage(gist);
-  } catch {
+  if (cached) {
+    read = {
+      gist: {
+        owner: cached.gist.owner,
+        id: cached.gist.id,
+        ...(gist.file ? { file: gist.file } : {}),
+        ...(gist.anchor ? { anchor: gist.anchor } : {}),
+      },
+      html: cached.html,
+    };
+  } else {
+    say(el, words, words.loading, gist);
+    try {
+      read = await readPage(gist);
+    } catch {
+      if (run !== shown) return;
+      state = 'failed';
+      return say(el, words, words.failed, gist, { retry: true, detail: words.noConnection });
+    }
     if (run !== shown) return;
-    state = 'failed';
-    return say(el, words, words.failed, gist, { retry: true, detail: words.noConnection });
+    if (!read.failure) rememberPage(read.gist ?? gist, read.html);
   }
-  if (run !== shown) return;
   gist = read.gist ?? gist;
   if (read.failure?.kind === 'notFound') return say(el, words, words.gone, gist, { home: true });
   if (read.failure) {
@@ -324,14 +464,19 @@ async function show() {
   if (!isSharedPage(page.querySelector('meta[name="generator"]')?.getAttribute('content')))
     return say(el, words, words.notShared, gist, { home: true });
   dropRetired(page);
-  for (const a of page.querySelectorAll('a[href], area[href]')) {
-    const plan = linkPlan(a.getAttribute('href'));
-    a.setAttribute('href', plan.href);
-    if (plan.target) {
-      a.setAttribute('target', plan.target);
-      a.setAttribute('rel', plan.rel);
-    } else {
-      a.removeAttribute('target');
+  sanitizeLinks(page, gist);
+  if (gist.anchor) {
+    const targetEl = page.getElementById(gist.anchor);
+    if (targetEl) {
+      targetEl.classList.add('share-linked-target');
+      const nav = page.querySelector('.share-project-nav');
+      if (nav) {
+        const jump = page.createElement('a');
+        jump.className = 'share-jump-target';
+        jump.setAttribute('href', `about:srcdoc#${gist.anchor}`);
+        jump.textContent = `↓ ${words.jumpTarget}`;
+        nav.append(jump);
+      }
     }
   }
   document.title = page.title.trim() || words.title;

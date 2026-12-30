@@ -30,12 +30,15 @@ import {
   type BuiltinMemoryScope,
   type CustomAcpProvider,
   type KeyStorage,
+  type LocalBrowserMode,
+  type LocalChromeStatus,
   type MaskedVar,
   type McpServerUpdate,
   type McpServerView,
   type McpTransport,
   type MemoryScope,
   type ObsidianVault,
+  type Permission,
   type Provider,
   type RecommendationApplyRequest,
   type RecommendationApplyResult,
@@ -50,7 +53,17 @@ import {
   type ToolLibraryUpdate,
   type ToolLibraryView,
 } from '../shared/types';
-import { APP_SERVERS, isSlackMcp } from '../shared/apps';
+import {
+  APP_SERVERS,
+  DEFAULT_LOCAL_CDP_URL,
+  LOCAL_CHROME_MCP_NAME,
+  cliSupportsLocalChromeMcp,
+  isSlackMcp,
+  localChromeMcpArgs,
+  localChromeTurnAllowed,
+  parseLocalCdpUrl,
+  resolveRelayGroupProviders,
+} from '../shared/apps';
 import { allToolProviders, customAcpToolProviderAllowed, filterKnownToolProviders } from '../shared/customAcp';
 import {
   RECOMMENDED_TOOLS,
@@ -64,6 +77,8 @@ import {
 import type { McpServerSpec } from './agents/types';
 import type { Database } from './db';
 import { HttpError } from './errors';
+import { BREW_DIRS, findOnPath } from './executable';
+import { isGatewaySandboxedMcp } from './gateway';
 import { t } from './i18n';
 import { canonicalResource } from './oauth/mcp';
 import { probeRecommendedCli, type RecommendedCliProbe } from './recommendedCliInstall';
@@ -171,7 +186,7 @@ interface Stored {
   mcpServers: StoredServer[];
   skills: { path: string; providers: Provider[]; onDemand?: boolean }[];
   memory: StoredMemory;
-  /** Harness Relay's own tool groups, by the CLIs whose agents get each (none at first). */
+  /** Harness Relay's own tool groups, by the CLIs whose agents get each (`browser` defaults to all members until changed; others start empty). */
   relayTools?: Partial<Record<RelayToolGroup, Provider[]>>;
   /** Harness Relay's own tool groups enabled in on-demand mode (lead agent may attach per task). */
   onDemandRelay?: RelayToolGroup[];
@@ -183,6 +198,12 @@ interface Stored {
   oauthSecrets?: Record<string, McpOAuthSecrets>;
   /** The browser the browser tools start (Settings), before `RELAY_BROWSER` and the ones found. */
   browser?: string;
+  /** Opt-in advanced toggle to also attach a local Chromium browser via `chrome-devtools-mcp`. */
+  localChrome?: boolean;
+  /** Connection mode for the opt-in local Chromium browser (`auto` = Chrome 144+, `cdp` = loopback CDP URL). */
+  localChromeMode?: LocalBrowserMode;
+  /** Validated loopback HTTP CDP URL (e.g. `http://127.0.0.1:9222`) when `localChromeMode === 'cdp'`. */
+  localChromeCdpUrl?: string;
 }
 
 /** A skill an agent can use. */
@@ -234,7 +255,7 @@ function storedProviders(v: { providers?: unknown; enabled?: unknown }, custom: 
 }
 
 /** Whether two URLs name the same MCP server: the same canonical URL (`canonicalResource()`), else the same text. */
-function sameMcpUrl(a: string, b: string): boolean {
+export function sameMcpUrl(a: string, b: string): boolean {
   try {
     return canonicalResource(a) === canonicalResource(b);
   } catch {
@@ -416,6 +437,9 @@ export class ToolLibrary {
           disabledRecommendations: storedDisabledRecommendations(v.disabledRecommendations),
           ...(v.secrets ? { secrets: v.secrets } : {}),
           ...(typeof v.browser === 'string' && v.browser ? { browser: v.browser } : {}),
+          ...(v.localChrome === true ? { localChrome: true } : {}),
+          ...(v.localChromeMode === 'cdp' ? { localChromeMode: 'cdp' as const } : {}),
+          ...(typeof v.localChromeCdpUrl === 'string' && v.localChromeCdpUrl ? { localChromeCdpUrl: v.localChromeCdpUrl } : {}),
         };
         if (!keyring && v.oauthSecrets && typeof v.oauthSecrets === 'object')
           for (const [id, secrets] of Object.entries(v.oauthSecrets)) this.oauthSecrets.set(id, secrets);
@@ -521,6 +545,9 @@ export class ToolLibrary {
       ...(this.data.disabledRecommendations?.length ? { disabledRecommendations: this.data.disabledRecommendations } : {}),
       obsidianVaults: this.obsidianVaults(),
       ...(this.data.browser ? { browser: this.data.browser } : {}),
+      ...(this.data.localChrome === true ? { localChrome: true } : {}),
+      ...(this.data.localChromeMode === 'cdp' ? { localChromeMode: 'cdp' as const } : {}),
+      ...(this.data.localChromeCdpUrl ? { localChromeCdpUrl: this.data.localChromeCdpUrl } : {}),
     };
     const inDb = this.keyring ? [...this.leftInDb] : [...this.secrets.keys()];
     if (inDb.length) stored.secrets = Object.fromEntries(inDb.map((id) => [id, this.secrets.get(id)!]));
@@ -559,7 +586,9 @@ export class ToolLibrary {
 
   /** The draft picker only needs default grants. Reading them does not load skills or credentials. */
   relayProviders(group: RelayToolGroup): Provider[] {
-    return this.filterProviders(this.data.relayTools?.[group] ?? []);
+    return resolveRelayGroupProviders(group, this.data.relayTools, this.data.onDemandRelay, this.knownProviders(), (list) =>
+      this.filterProviders(list),
+    );
   }
 
   signedInAppServers(app: keyof typeof APP_SERVERS) {
@@ -618,13 +647,22 @@ export class ToolLibrary {
       }),
       memory,
       relayTools: RELAY_TOOL_GROUPS.map((group) => {
-        const providers = this.filterProviders(this.data.relayTools?.[group] ?? []);
+        const providers = this.relayProviders(group);
         const onDemand = !providers.length && Boolean(this.data.onDemandRelay?.includes(group));
         return { group, providers, ...(onDemand ? { onDemand: true } : {}) };
       }),
       ...(this.data.disabledRecommendations?.length ? { disabledRecommendations: [...this.data.disabledRecommendations] } : {}),
       gateway: this.gatewayStatus(),
-      browser: { ...(this.data.browser ? { path: this.data.browser } : {}), ...this.browserStatus() },
+      browser: {
+        ...(this.data.browser ? { path: this.data.browser } : {}),
+        ...this.browserStatus(),
+        localChrome: {
+          enabled: this.localChromeEnabled(),
+          mode: this.localChromeMode(),
+          ...(this.data.localChromeCdpUrl ? { cdpUrl: this.data.localChromeCdpUrl } : {}),
+          ...this.localChromeProbe(),
+        },
+      },
       secretStorage: this.secretStorage,
     };
   }
@@ -634,6 +672,75 @@ export class ToolLibrary {
 
   /** `RELAY_BROWSER`, and the browser the browser tools would start now (set by the server). */
   browserStatus: () => Pick<ToolLibraryView['browser'], 'env' | 'using'> = () => ({});
+
+  /** Host capability probe for opt-in local Chromium browser connection (set by the server). */
+  localChromeProbe: () => Omit<LocalChromeStatus, 'enabled' | 'mode' | 'cdpUrl'> = () => ({
+    desktopAvailable: false,
+    npxAvailable: false,
+    chromeAvailable: false,
+  });
+
+  /** Ports owned by Harness Relay itself, which a custom loopback CDP URL may never target (set by the server). */
+  localChromeRelayPorts: () => readonly number[] = () => [];
+
+  /** Resolves the `npx` executable for `local_chrome` (overridable in tests). */
+  localChromeNpx: () => string | undefined = () => findOnPath('npx', process.env, process.platform, BREW_DIRS);
+
+  /** Whether the user explicitly opted in to connecting their running local browser (off by default). */
+  localChromeEnabled(): boolean {
+    return this.data.localChrome === true;
+  }
+
+  /** Connection mode for opt-in local browser: `auto` (Chrome 144+) or `cdp` (any Chromium browser via loopback URL). */
+  localChromeMode(): LocalBrowserMode {
+    return this.data.localChromeMode === 'cdp' ? 'cdp' : 'auto';
+  }
+
+  /** Effective loopback CDP URL when `localChromeMode() === 'cdp'`. */
+  localChromeCdpUrl(): string {
+    return this.data.localChromeCdpUrl || DEFAULT_LOCAL_CDP_URL;
+  }
+
+  /**
+   * Returns the opt-in `local_chrome` stdio MCP server spec for a turn when `localChromeTurnAllowed()` permits it,
+   * else undefined. Never attached on unattended runs, headless servers, invalid/Relay-port CDP URLs, or below
+   * full access for sandboxed CLIs.
+   */
+  localChromeForTurn(o: {
+    provider: Provider;
+    hasBrowserAccess: boolean;
+    unattended: boolean;
+    permission: Permission;
+    existingMcpNames: readonly string[];
+  }): McpServerSpec | undefined {
+    const probe = this.localChromeProbe();
+    const npxBin = probe.npxAvailable ? this.localChromeNpx() : undefined;
+    const mode = this.localChromeMode();
+    const parsedCdp = mode === 'cdp' ? parseLocalCdpUrl(this.localChromeCdpUrl(), this.localChromeRelayPorts()) : undefined;
+    const modeConfigOk = mode === 'auto' || Boolean(parsedCdp && 'url' in parsedCdp);
+    const allowed = localChromeTurnAllowed({
+      enabled: this.localChromeEnabled(),
+      hasBrowserAccess: o.hasBrowserAccess,
+      unattended: o.unattended,
+      desktopAvailable: probe.desktopAvailable,
+      npxAvailable: Boolean(npxBin),
+      cliSupportsStdioMcp: cliSupportsLocalChromeMcp(o.provider),
+      sandboxedMcp: isGatewaySandboxedMcp(o.provider),
+      isFullAccess: o.permission === 'full',
+      modeConfigOk,
+    });
+    if (!allowed || !npxBin) return undefined;
+    if (o.existingMcpNames.includes(LOCAL_CHROME_MCP_NAME)) return undefined;
+    return {
+      name: LOCAL_CHROME_MCP_NAME,
+      transport: 'stdio',
+      command: npxBin,
+      args: localChromeMcpArgs(mode, parsedCdp && 'url' in parsedCdp ? parsedCdp.url : undefined),
+      url: '',
+      env: {},
+      headers: {},
+    };
+  }
 
   /** The browser set in Settings, if any: the browser tools start it before any other. */
   browserPath(): string | undefined {
@@ -867,6 +974,17 @@ export class ToolLibrary {
 
   /** Replaces the skill list and / or the memory. New skill paths are checked; known ones are kept as they are. */
   update(u: ToolLibraryUpdate): ToolLibraryView {
+    let nextCdpUrl: string | null | undefined;
+    if (u.localChromeCdpUrl !== undefined) {
+      const raw = u.localChromeCdpUrl.trim();
+      if (!raw) {
+        nextCdpUrl = null;
+      } else {
+        const checked = parseLocalCdpUrl(raw, this.localChromeRelayPorts());
+        if ('error' in checked) throw new HttpError(400, t().localCdpUrlInvalid);
+        nextCdpUrl = checked.url;
+      }
+    }
     if (u.skills) {
       const known = new Set(this.data.skills.map((s) => s.path));
       const next: { path: string; providers: Provider[]; onDemand?: boolean }[] = [];
@@ -919,6 +1037,7 @@ export class ToolLibrary {
           onDemand.add(group);
         } else if (flag === false) {
           onDemand.delete(group);
+          if (nextRelay[group] === undefined) nextRelay[group] = [];
         }
       }
       this.data.relayTools = nextRelay;
@@ -927,6 +1046,18 @@ export class ToolLibrary {
     if (u.browser !== undefined) {
       if (u.browser) this.data.browser = u.browser;
       else delete this.data.browser;
+    }
+    if (u.localChrome !== undefined) {
+      if (u.localChrome) this.data.localChrome = true;
+      else delete this.data.localChrome;
+    }
+    if (u.localChromeMode !== undefined) {
+      if (u.localChromeMode === 'cdp') this.data.localChromeMode = 'cdp';
+      else delete this.data.localChromeMode;
+    }
+    if (nextCdpUrl !== undefined) {
+      if (nextCdpUrl === null) delete this.data.localChromeCdpUrl;
+      else this.data.localChromeCdpUrl = nextCdpUrl;
     }
     this.save();
     return this.view();
@@ -1011,7 +1142,7 @@ export class ToolLibrary {
       .map((scope) => (this.data.memory[scope] ?? '').trim())
       .filter(Boolean)
       .join('\n\n');
-    const relayGroups = RELAY_TOOL_GROUPS.filter((g) => on(toolKey('relay', g), this.data.relayTools?.[g] ?? []));
+    const relayGroups = RELAY_TOOL_GROUPS.filter((g) => on(toolKey('relay', g), this.relayProviders(g)));
     return { mcpServers, skills, ...(memory ? { memory } : {}), relayGroups, ...(oauthServers.length ? { oauthServers } : {}) };
   }
 
@@ -1125,7 +1256,7 @@ export class ToolLibrary {
         };
       }
       const connected = this.relayConnected(spec.group, connectionReady);
-      const providers = this.filterProviders(this.data.relayTools?.[spec.group] ?? []);
+      const providers = this.relayProviders(spec.group);
       const onDemand = Boolean(this.data.onDemandRelay?.includes(spec.group));
       let status: RecommendedToolStatus = 'not-applied';
       if (disabled) status = 'disabled';
@@ -1353,9 +1484,7 @@ export class ToolLibrary {
     }
     if (spec.kind === 'cli') return undefined;
     const connected = this.relayConnected(spec.group, connectionReady);
-    const active = Boolean(
-      this.filterProviders(this.data.relayTools?.[spec.group] ?? []).length > 0 || this.data.onDemandRelay?.includes(spec.group),
-    );
+    const active = Boolean(this.relayProviders(spec.group).length > 0 || this.data.onDemandRelay?.includes(spec.group));
     if (!active) return undefined;
     return { key: toolKey('relay', spec.group), name: `relay:${spec.group}`, usable: connected };
   }

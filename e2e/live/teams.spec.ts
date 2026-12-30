@@ -112,7 +112,7 @@ test.describe('Antigravity', () => {
     ).toBe(true);
     expect(existsSync(join(dir, 'refused.txt')), calls).toBe(false);
     // agy ends its turn at a refusal, telling the model nothing: the call says so, and nothing follows it.
-    expect(r.tools.join('\n'), calls).toContain('Antigravity ends its turn after a refusal');
+    expect(r.tools.join('\n'), calls).toContain('Google Antigravity ends its turn after a refusal');
     expect(r.replies[0]?.error, 'the turn failed').toBeUndefined();
     expect(r.replies[0]?.text ?? '', calls).not.toMatch(/\bDONE\b/);
   });
@@ -170,7 +170,7 @@ test.describe('Copilot', () => {
     ).toBe(true);
     expect(existsSync(join(dir, 'refused.txt')), calls).toBe(false);
     // Copilot ends its turn at a refusal: the call says so, and nothing follows it.
-    expect(r.tools.join('\n'), calls).toContain('Copilot ends its turn after a refusal');
+    expect(r.tools.join('\n'), calls).toContain('GitHub Copilot ends its turn after a refusal');
     expect(r.replies[0]?.error, 'the turn failed').toBeUndefined();
     expect(r.replies[0]?.text ?? '', calls).not.toMatch(/\bDONE\b/);
   });

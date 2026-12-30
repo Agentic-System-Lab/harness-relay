@@ -62,6 +62,11 @@ function toItem(r: OutboxRow): OutboxItem {
 
 /** The completed action in the conversation, including local saves and external sends. */
 export function outboxAnswerText({ preview, status, title, result = '' }: OutboxItem): string {
+  if (preview.toolRequest) {
+    if (status === 'sent') return result || t().capability.enabledNote(preview.toolRequest.name);
+    if (status === 'discarded') return t().capability.dismissedNote(preview.toolRequest.name);
+    return t().capability.failedNote(preview.toolRequest.name, result);
+  }
   if (preview.document) {
     if (status === 'sent') return result;
     if (status === 'discarded') return t().docsDiscarded(preview.document.title);
@@ -91,11 +96,13 @@ export class Outbox {
         this.finish(
           item.id,
           'failed',
-          item.preview.document
-            ? item.result || t().docsUnknown(item.preview.document.title)
-            : item.preview.note
-              ? t().obsidianInterrupted
-              : t().outboxInterrupted,
+          item.preview.toolRequest
+            ? t().capability.interrupted
+            : item.preview.document
+              ? item.result || t().docsUnknown(item.preview.document.title)
+              : item.preview.note
+                ? t().obsidianInterrupted
+                : t().outboxInterrupted,
         ),
       );
     for (const r of this.db
@@ -239,11 +246,13 @@ export class Outbox {
       this.finish(
         item.id,
         'discarded',
-        item.preview.document
-          ? t().docsDiscarded(item.preview.document.title)
-          : item.preview.note
-            ? t().obsidianDiscarded(item.preview.note.path)
-            : t().outboxTakenBack,
+        item.preview.toolRequest
+          ? t().capability.dismissedNote(item.preview.toolRequest.name)
+          : item.preview.document
+            ? t().docsDiscarded(item.preview.document.title)
+            : item.preview.note
+              ? t().obsidianDiscarded(item.preview.note.path)
+              : t().outboxTakenBack,
       );
       this.pending.set(convId, Math.max(0, this.waiting(convId) - 1));
     }

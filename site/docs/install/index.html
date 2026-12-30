@@ -456,11 +456,11 @@
               </tr>
               <tr>
                 <th scope="row">Open at login</th>
-                <td>Starts the app when you log in, without opening its window.</td>
+                <td>Starts the app when you log in, without opening its window. On for a new install.</td>
               </tr>
               <tr>
                 <th scope="row">Keep this computer awake while running</th>
-                <td>Keeps the computer from going to sleep by itself, so your phone can reach it. A MacBook still sleeps when you close the lid.</td>
+                <td>Keeps the computer from going to sleep by itself, so your phone can reach it. On for a new install. A MacBook still sleeps when you close the lid.</td>
               </tr>
               <tr>
                 <th scope="row">Restart server…</th>
@@ -492,8 +492,8 @@
           <h2 id="what-else-title">What else you need</h2>
           <h3 id="install-an-agent">At least one member</h3>
           <p>
-            Your members are programs you already have: any of the six you sign in to (Claude Code, Codex, Grok,
-            Antigravity, Copilot and Muse Code) or the five open-source ones (OpenCode, Goose, Cline, OpenHands and
+            Your members are programs you already have: any of the six you sign in to (Anthropic Claude Code, OpenAI Codex, xAI Grok,
+            Google Antigravity, GitHub Copilot and Meta Muse Code) or the five open-source ones (OpenCode, Goose, Cline, OpenHands and
             Pi), in any mix. One is enough to start. <a href="../agents/">Add members</a> shows how to sign each one
             in.
           </p>
@@ -549,6 +549,14 @@
             day adds a number, <code>2026-11-10.1</code>. A version ending in <code>-rc</code> is a release candidate, made to
             be tried before a release: the website offers releases only, and an app that is a release candidate also updates
             to the next release candidate.
+          </p>
+          <p>
+            <b>Rolling back an update:</b> before switching to a new version, the app keeps a recoverable backup of the previous
+            version and a pre-update snapshot of its database. If a new version runs into trouble, roll back from
+            <b>Settings → Advanced → Version</b>, from <b>Roll back to …</b> in the menu, or directly from the startup error
+            dialog if the updated server fails to start. When the database schema did not change, your newer conversations stay
+            intact; when it did, you can restore the pre-update snapshot (a safety copy of the newer database is kept first) or
+            roll back the app only.
           </p>
         </section>
 
@@ -716,7 +724,9 @@ EOF
               when no restart is needed, or on the next launch after you restart Windows; Settings also offers a button to check and
               apply WSL2 immediately if you already restarted). If you already have conversations on native
               Windows, switching to WSL2 for the first time offers to copy your conversations, settings and keys over without touching
-              your original Windows data. <b>Run in WSL2</b> in the menu moves it either way.
+              your original Windows data. Local model servers (llama.cpp, Ollama, LM Studio, vLLM) and HTTP MCP servers running on
+              Windows' <code>127.0.0.1</code> / <code>localhost</code> work directly from WSL2 without editing <code>.wslconfig</code>.
+              <b>Run in WSL2</b> in the menu moves it either way.
             </p>
             <div class="doc-note is-warn">
               <svg aria-hidden="true"><use href="#i-shield" /></svg>

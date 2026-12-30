@@ -114,7 +114,7 @@ test.describe('auto team with exhausted CLI quotas', () => {
   test('refreshes quota before starting the next team and replaces a newly exhausted model', async ({ page, relay }) => {
     await relay.api('/api/settings', { method: 'PUT', body: { lead: { provider: 'codex' } } });
     const id = await startChat(page, 'Choose Claude first e2e:team=claude', { autoConfirm: true, permission: 'read-only' });
-    await expect((await finishedReply(page, 'Claude')).locator('.provider-tag')).toHaveText('Claude Code');
+    await expect((await finishedReply(page, 'Claude')).locator('.provider-tag')).toHaveText('Anthropic Claude Code');
     await settled(relay, id);
 
     const claudeUsage = relay.fakeLog().find((entry) => entry.cli === 'claude' && entry.usage === 42);
@@ -122,7 +122,7 @@ test.describe('auto team with exhausted CLI quotas', () => {
     writeFileSync(join(claudeUsage!.home!, 'e2e-plan-exhausted'), '');
     // Claude answered alone: the whole team (a new design) only when asked.
     await sendToTeam(page, 'Choose Claude again e2e:team=claude');
-    await expect((await finishedReply(page, 'Claude')).locator('.provider-tag')).toHaveText('Codex');
+    await expect((await finishedReply(page, 'Claude')).locator('.provider-tag')).toHaveText('OpenAI Codex');
     // Used at once, the design folds once its team answered (unless it explains a fallback); opened, it says what it adjusted.
     if (await page.locator('.plan-card.plan-folded').count()) await unfoldPlan(page);
     await expect(page.locator('.plan-card').last()).toContainText('adjusted to use available accounts or models');
@@ -131,7 +131,7 @@ test.describe('auto team with exhausted CLI quotas', () => {
     expect(conv.messages.findLast((m) => m.plan)?.plan?.agents?.map((a) => a.provider)).toEqual(['codex']);
     const lead = relay.fakeLog().findLast((entry) => entry.cli === 'codex' && entry.prompt?.includes('Coding agents you can use'));
     expect(lead?.prompt).toBeDefined();
-    expect(lead?.prompt).not.toContain('- claude (Claude Code)');
+    expect(lead?.prompt).not.toContain('- claude (Anthropic Claude Code)');
   });
 
   test.describe('the configured lead is exhausted', () => {
@@ -141,7 +141,7 @@ test.describe('auto team with exhausted CLI quotas', () => {
       await relay.api('/api/settings', { method: 'PUT', body: { lead: { provider: 'claude' } } });
       const id = await startChat(page, 'Choose a team', { permission: 'read-only' });
       const card = await proposedTeam(page);
-      const warning = card.getByText(/The lead member \(Claude Code\) reached its 5-hour limit/);
+      const warning = card.getByText(/The lead member \(Anthropic Claude Code\) reached its 5-hour limit/);
       await expect(warning).toContainText('reported reset time');
       await expect(card).toContainText('Default team for this task · General-question panel');
       await page.reload();
@@ -240,8 +240,8 @@ test.describe('a new chat', () => {
 
     await confirmTeam(page);
     const reply = await finishedReply(page, 'Claude');
-    await expect(reply).toContainText('Hello from Claude (Claude Code). You said: “What does this project do?”.');
-    await expect(reply.locator('.provider-tag')).toHaveText('Claude Code');
+    await expect(reply).toContainText('Hello from Claude (Anthropic Claude Code). You said: “What does this project do?”.');
+    await expect(reply.locator('.provider-tag')).toHaveText('Anthropic Claude Code');
 
     // The conversation is in the sidebar under its first question, and the reply is kept.
     await expect(page.locator('.conv-link', { hasText: 'What does this project do?' })).toBeVisible();

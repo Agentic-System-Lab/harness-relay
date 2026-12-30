@@ -24,6 +24,7 @@ import {
 import { homedir } from 'node:os';
 import { basename, dirname, join, relative } from 'node:path';
 import { endpointEffort, PROVIDER_LABEL, type NativeOnPart, type NativePart, type Permission, type TokenLimits } from '../../shared/types';
+import { isPolicyRerouteReason } from '../../shared/policyHandoff';
 import { endpointKeyEnv, endpointRunModel, ENDPOINT_KEY_ENV } from '../backends';
 import { outputReserve, runLimits } from '../contextWindow';
 import { isPublishCommand } from '../commands';
@@ -1214,6 +1215,7 @@ export function createGrokUpdateHandler(emit: (e: AgentEvent) => void) {
   let turnOpen = false;
   let lastHeard = Date.now();
   let onChange: (() => void) | undefined;
+  let policyReroutedReason: string | undefined;
   const changed = () => onChange?.();
 
   const closeText = () => {
@@ -1382,20 +1384,25 @@ export function createGrokUpdateHandler(emit: (e: AgentEvent) => void) {
     const n = (v: unknown) => (typeof v === 'number' && v > 0 ? v : undefined);
     switch (u.sessionUpdate) {
       case 'auto_compact_completed':
-        emit({ type: 'notice', text: t().cliCompacted('Grok') });
+        emit({ type: 'notice', text: t().cliCompacted(PROVIDER_LABEL.grok) });
         return true;
       case 'auto_compact_failed':
-        emit({ type: 'notice', text: t().cliCompactFailed('Grok', text(u.error) ?? text(u.reason)) });
+        emit({ type: 'notice', text: t().cliCompactFailed(PROVIDER_LABEL.grok, text(u.error) ?? text(u.reason)) });
         return true;
       case 'model_auto_switched':
-        if (text(u.new_model_id))
-          emit({ type: 'notice', text: t().cliModelSwitched('Grok', String(u.previous_model_id ?? ''), String(u.new_model_id)) });
+        if (text(u.new_model_id)) {
+          const noticeText = t().cliModelSwitched(PROVIDER_LABEL.grok, String(u.previous_model_id ?? ''), String(u.new_model_id));
+          emit({ type: 'notice', text: noticeText });
+          if (isPolicyRerouteReason(u.reason)) {
+            policyReroutedReason = `${noticeText} (${String(u.reason).trim()})`;
+          }
+        }
         return true;
       case 'auto_recovery_started':
-        emit({ type: 'notice', text: t().cliRetrying('Grok', n(u.attempt), n(u.max_retries), text(u.error)) });
+        emit({ type: 'notice', text: t().cliRetrying(PROVIDER_LABEL.grok, n(u.attempt), n(u.max_retries), text(u.error)) });
         return true;
       case 'auto_recovery_exhausted':
-        emit({ type: 'notice', text: t().cliRetryFailed('Grok', text(u.error)) });
+        emit({ type: 'notice', text: t().cliRetryFailed(PROVIDER_LABEL.grok, text(u.error)) });
         return true;
     }
     return false;
@@ -1535,6 +1542,9 @@ export function createGrokUpdateHandler(emit: (e: AgentEvent) => void) {
     /** The most recent tool call that did not complete, with grok's stated reason. */
     get lastFailure() {
       return lastFailure;
+    },
+    get policyReroutedReason() {
+      return policyReroutedReason;
     },
   };
 }
@@ -1928,6 +1938,7 @@ async function grokTurn(o: RunOptions, args: string[], sandbox: string | undefin
     // and what was still at work shows as cut off (`cutOff()` above).
     if (timedOut && (!result || result.stopReason === 'cancelled')) throw new AgentRunError(t().timedOut);
     if (result?.stopReason === 'cancelled') throw new AgentRunError(describeGrokCancel(updates.lastFailure, o.permission));
+    if (result?.stopReason === 'refusal') throw new AgentRunError(t().openRefusal(PROVIDER_LABEL.grok), false, undefined, undefined, true);
 
     const u = result?._meta?.usage ?? {};
     return {
@@ -1935,6 +1946,7 @@ async function grokTurn(o: RunOptions, args: string[], sandbox: string | undefin
       costUsd: typeof u.costUsdTicks === 'number' ? u.costUsdTicks / TICKS_PER_USD : undefined,
       inputTokens: typeof u.inputTokens === 'number' ? u.inputTokens : undefined,
       outputTokens: typeof u.outputTokens === 'number' ? u.outputTokens : undefined,
+      ...(updates.policyReroutedReason ? { policyRefusal: true, policyRefusalReason: updates.policyReroutedReason } : {}),
     };
   } catch (err) {
     if (userAborted) throw new AgentRunError(t().stopped, true);

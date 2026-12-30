@@ -124,12 +124,12 @@ describe('naming the team the lead agent chose', () => {
     const base = { status: 'ready', source: 'fallback', lead } as const;
     const reason = '首席 agent 沒有給出可用的團隊設計（You’ve hit your weekly limit · resets Nov 20, 6pm (Asia/Taipei)），改用預設範本。';
     expect(fallbackExplanation({ ...base, reason }, zhTW, 'zh-TW')).toEqual({
-      explanation: '首席成員（Claude Code）的每週額度已達上限。服務回報的重設時間為 Nov 20, 6pm (Asia/Taipei)。',
+      explanation: '首席成員（Anthropic Claude Code）的每週額度已達上限。服務回報的重設時間為 Nov 20, 6pm (Asia/Taipei)。',
       diagnostic: reason,
     });
     const quota = 'The lead agent did not produce a usable team design (quota exceeded); keeping the current team.';
     expect(fallbackExplanation({ ...base, reason: quota }, en, 'en').explanation).toBe(
-      'The lead member (Claude Code) reached its usage limit.',
+      'The lead member (Anthropic Claude Code) reached its usage limit.',
     );
     for (const detail of [
       'Reached your weekly usage limit. The provider could not provide a reset time.',
@@ -145,7 +145,7 @@ describe('naming the team the lead agent chose', () => {
     expect(fallbackExplanation({ ...base, reason: 'Did not hit your weekly limit.' }, en, 'en').explanation).toBeUndefined();
     const offline = 'the CLI could not read weekly usage';
     expect(fallbackExplanation({ ...base, reason: offline, leadUnavailable: true }, zhTW, 'zh-TW')).toEqual({
-      explanation: zhTW.plan.leadUnavailable('Claude Code'),
+      explanation: zhTW.plan.leadUnavailable('Anthropic Claude Code'),
       diagnostic: offline,
     });
     expect(fallbackExplanation(base, en, 'en')).toEqual({ diagnostic: undefined, explanation: undefined });
@@ -243,7 +243,7 @@ describe('copying a conversation', () => {
         '',
         '---',
         '',
-        '**@Analyst** · Claude Code',
+        '**@Analyst** · Anthropic Claude Code',
         '',
         '先查資料。',
         '',
@@ -254,7 +254,7 @@ describe('copying a conversation', () => {
         '',
         '---',
         '',
-        '**@Critic** · Grok',
+        '**@Critic** · xAI Grok',
         '',
         '我核對一下。',
         '',
@@ -371,10 +371,10 @@ describe('copying code and errors', () => {
       { ...renamed, messages: [agentMsg('x', { agentName: 'Analyst', provider: 'claude', parts: [{ type: 'text', text: 'hi' }] })] },
       en,
     );
-    expect(md).toContain('**@Analyst** · Claude Code\n\nhi');
+    expect(md).toContain('**@Analyst** · Anthropic Claude Code\n\nhi');
     // Old messages without a snapshot fall back to the agent as it is now.
     const fallback = conversationMarkdown({ ...renamed, messages: [agentMsg('x', { parts: [{ type: 'text', text: 'hi' }] })] }, en);
-    expect(fallback).toContain('**@Researcher** · Codex\n\nhi');
+    expect(fallback).toContain('**@Researcher** · OpenAI Codex\n\nhi');
   });
 });
 
@@ -525,10 +525,10 @@ describe("the lead agent's changes to a team, in words", () => {
       { kind: 'hops', maxHops: 4 },
     ] as const;
     expect(changes.map((c) => teamChangeText(c, en))).toEqual([
-      'added @Tester (Codex)',
+      'added @Tester (OpenAI Codex)',
       'removed @Bob',
       'renamed @Bob to @Builder',
-      'moved @Builder to Grok',
+      'moved @Builder to xAI Grok',
       "rewrote @Alice's role",
       "changed @Alice's model or effort",
       'changed the speaking order',
@@ -537,10 +537,10 @@ describe("the lead agent's changes to a team, in words", () => {
       'at most 4 hand-offs',
     ]);
     expect(changes.map((c) => teamChangeText(c, zhTW))).toEqual([
-      '新增 @Tester（Codex）',
+      '新增 @Tester（OpenAI Codex）',
       '移除 @Bob',
       '@Bob 改名為 @Builder',
-      '@Builder 改用 Grok',
+      '@Builder 改用 xAI Grok',
       '改寫 @Alice 的角色',
       '調整 @Alice 的模型或推理強度',
       '調整發言順序',

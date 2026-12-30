@@ -28,6 +28,7 @@ import { openhandsAgent, OPENHANDS_MAX_PROMPT_BYTES } from './openhands';
 import type { PromptByteEncoding } from '../promptFit';
 import { piAgent } from './pi';
 import { agentProtectedReads, realPath, signInFolders } from '../protect';
+import { getWslHostBridge } from '../wslHostBridge';
 import { AgentRunError, type AgentRunner, type RunOptions } from './types';
 
 /** The open agents (OpenCode, Goose, Cline, OpenHands, Pi): each adapter's definition, from its own file. */
@@ -97,6 +98,50 @@ export function runProtectedPaths(provider: Provider, o: Pick<RunOptions, 'permi
 }
 
 /**
+ * In Windows desktop WSL2 NAT mode, rewrites loopback custom-endpoint URLs (when not already
+ * routed through `LlmCostProxy` or listening inside WSL2) and loopback HTTP MCP server URLs to
+ * ephemeral `WslHostBridge` forwarders so child CLIs reach Windows' localhost transparently.
+ * Returns `o` untouched everywhere else.
+ */
+async function bridgeRunOptions(o: RunOptions): Promise<RunOptions> {
+  const bridge = getWslHostBridge();
+  if (!bridge?.connected()) return o;
+  let nextBackends = o.backends;
+  if (nextBackends?.endpoints.length) {
+    let changed = false;
+    const endpoints = await Promise.all(
+      nextBackends.endpoints.map(async (ep) => {
+        const forwarded = await bridge.forwardLoopbackUrl(ep.baseUrl);
+        if (forwarded !== ep.baseUrl) {
+          changed = true;
+          return { ...ep, baseUrl: forwarded };
+        }
+        return ep;
+      }),
+    );
+    if (changed) nextBackends = { ...nextBackends, endpoints };
+  }
+  let nextMcp = o.mcpServers;
+  if (nextMcp?.length) {
+    let changed = false;
+    const servers = await Promise.all(
+      nextMcp.map(async (s) => {
+        if (s.transport !== 'http') return s;
+        const forwarded = await bridge.forwardLoopbackUrl(s.url);
+        if (forwarded !== s.url) {
+          changed = true;
+          return { ...s, url: forwarded };
+        }
+        return s;
+      }),
+    );
+    if (changed) nextMcp = servers;
+  }
+  if (nextBackends === o.backends && nextMcp === o.mcpServers) return o;
+  return { ...o, ...(nextBackends ? { backends: nextBackends } : {}), ...(nextMcp ? { mcpServers: nextMcp } : {}) };
+}
+
+/**
  * The runner `runner()` gives, refusing a run on a CLI older than Harness Relay supports (`tooOld()`)
  * before it starts: it would take what it is started with for a prompt (Codex 0.27 opens its terminal
  * UI and fails). The runner is looked up when a run starts: its module may still be loading when this
@@ -120,7 +165,8 @@ export function newEnoughOnly(provider: BuiltinProvider, runner: () => AgentRunn
       };
       // Every account folder kept from it, but its own (`runProtectedPaths()`).
       const protectedPaths = runProtectedPaths(provider, o);
-      const result = await runner().run({ ...o, onEvent, ...(protectedPaths ? { protectedPaths } : {}) });
+      const bridged = await bridgeRunOptions(o);
+      const result = await runner().run({ ...bridged, onEvent, ...(protectedPaths ? { protectedPaths } : {}) });
       if (result.sessionId) logSession(provider, result.sessionId);
       return result;
     },
@@ -162,7 +208,12 @@ export function runnerFor(provider: Provider, customAcp?: CustomAcpStore): Agent
   if (isBuiltinProvider(provider)) return runners[provider];
   if (isCustomAcpProvider(provider)) {
     const harness = customAcp?.get(customAcpSlug(provider));
-    return harness ? customAcpRunner(harness) : undefined;
+    if (!harness) return undefined;
+    const inner = customAcpRunner(harness);
+    return {
+      provider: inner.provider,
+      run: async (o) => inner.run(await bridgeRunOptions(o)),
+    };
   }
   return undefined;
 }

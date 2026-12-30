@@ -247,6 +247,12 @@ function replyBlock(p: Exclude<MessagePart, { type: 'tool' }>): Record<string, u
     case 'progress':
       return { type: 'text', text: `[Progress on the tracked goal: ${p.status}${p.text ? ` — ${p.text}` : ''}]` };
     case 'outbox': {
+      if (p.preview.toolRequest) {
+        return {
+          type: 'text',
+          text: `[Suggested a tool for the user to enable: ${p.title} — ${p.status === 'sent' ? 'enabled' : p.status}${p.result ? ` (${p.result})` : ''}]`,
+        };
+      }
       const save = p.preview.note || p.preview.document;
       return {
         type: 'text',
@@ -303,6 +309,18 @@ function replyBlock(p: Exclude<MessagePart, { type: 'tool' }>): Record<string, u
     }
     case 'html-widget':
       return { type: 'text', text: `[Interactive view${p.title ? `: ${p.title}` : ''}${p.summary ? ` — ${p.summary}` : ''}]` };
+    case 'member-handoff': {
+      const outcome =
+        p.status === 'switched' && p.chosen
+          ? `switched to @${p.chosen.name}`
+          : p.status === 'dismissed'
+            ? 'dismissed'
+            : `candidates: ${p.options.map((o) => o.name).join(', ')}`;
+      return {
+        type: 'text',
+        text: `[Model policy refusal handoff (${p.source})${p.reason ? `: ${p.reason}` : ''} — ${outcome}]`,
+      };
+    }
   }
 }
 

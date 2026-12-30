@@ -216,9 +216,10 @@ async function main(): Promise<number> {
       check(wire[Number(option)] === state, `fuse ${name}: ${state === ON ? 'on' : 'off'}`);
     }
     const server = join(app.resources, 'server');
+    const webIndex = join(server, 'web', 'index.html');
     check(
-      existsSync(join(server, 'server.mjs')) && existsSync(join(server, 'web', 'index.html')),
-      'the server and the web app are in its resources',
+      existsSync(join(server, 'server.mjs')) && existsSync(webIndex) && readFileSync(webIndex, 'utf8').includes('<title>Harness Relay'),
+      'the server and the built web app are in its resources',
     );
     const napi = join(server, 'node_modules', '@napi-rs');
     const keyring = existsSync(napi) ? readdirSync(napi) : [];

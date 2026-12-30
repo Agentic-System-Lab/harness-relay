@@ -254,7 +254,7 @@ test.describe('focus reading', () => {
     const lines = digest(page).locator('.focus-lines li');
     await expect(lines).toHaveCount(2);
     await expect(lines.first()).toContainText('@Claude');
-    await expect(lines.first()).toContainText('Hello from Claude (Claude Code).');
+    await expect(lines.first()).toContainText('Hello from Claude (Anthropic Claude Code).');
     await expect(lines.last()).toContainText('@Second');
     await expectMembersStacked(page);
     // A pointer that hovers underlines the line's sentence (hovered on the sentence itself: the middle of the

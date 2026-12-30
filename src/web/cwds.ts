@@ -127,18 +127,24 @@ export function addCwds(dirs: readonly string[], more: readonly string[], max = 
   return out;
 }
 
-/** The working directories without the one at `i`. */
-export function removeCwd(dirs: readonly string[], i: number): string[] {
+/** The working directories without the one at `i` (locked indices `< lockedCount` are never removed). */
+export function removeCwd(dirs: readonly string[], i: number, lockedCount = 0): string[] {
+  if (i < lockedCount) return [...dirs];
   return dirs.filter((_, j) => j !== i);
 }
 
 /**
  * A key in the box that is not the list's (`cwdMenuKey` goes first): Enter adds what is typed as a
- * working directory, and Backspace in an empty box takes the last one out. Undefined: not the box's.
+ * working directory, and Backspace in an empty box takes the last unlocked one out. Undefined: not the box's.
  */
-export function cwdChipKey(dirs: readonly string[], text: string, key: string): { dirs: string[]; text: string } | undefined {
+export function cwdChipKey(
+  dirs: readonly string[],
+  text: string,
+  key: string,
+  lockedCount = 0,
+): { dirs: string[]; text: string } | undefined {
   if (key === 'Enter' && text.trim()) return { dirs: addCwds(dirs, [text]), text: '' };
-  if (key === 'Backspace' && !text && dirs.length) return { dirs: dirs.slice(0, -1), text: '' };
+  if (key === 'Backspace' && !text && dirs.length > lockedCount) return { dirs: dirs.slice(0, -1), text: '' };
   return undefined;
 }
 

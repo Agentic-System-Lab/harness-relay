@@ -18,6 +18,17 @@ import {
 } from '../support/app';
 import { CLIS, eachCli, eachHalf, endsTurnNote, logged, member, needsBelowFull, teamOf, teams, withClis } from '../support/clis';
 import { toneWav } from '../support/media';
+import {
+  sampleDocx,
+  sampleEncryptedDocx,
+  sampleIworkCover,
+  sampleOdp,
+  sampleOds,
+  sampleOdt,
+  samplePptx,
+  sampleRtf,
+  sampleXlsx,
+} from '../support/office';
 
 // Codex and Grok besides Claude Code, the one CLI a test server has by default: tests here use them.
 withClis('codex', 'grok');
@@ -64,7 +75,7 @@ test.describe('files and changes', () => {
     await expect(reply).toContainText('I wrote notes/plan.md.');
 
     // The file is in the working directory, which became a git repository for the snapshots.
-    expect(readFileSync(join(relay.workDir, 'notes', 'plan.md'), 'utf8')).toBe('Written by Claude (Claude Code).\n');
+    expect(readFileSync(join(relay.workDir, 'notes', 'plan.md'), 'utf8')).toBe('Written by Claude (Anthropic Claude Code).\n');
     expect(existsSync(join(relay.workDir, '.git'))).toBe(true);
 
     const changes = reply.locator('.changes-card');
@@ -78,12 +89,12 @@ test.describe('files and changes', () => {
     await expect(file).toHaveAttribute('aria-expanded', 'false');
     await expect(file).toContainText('A');
     await expect(file).toContainText('+1');
-    await expect(diff).not.toContainText('Written by Claude (Claude Code).');
+    await expect(diff).not.toContainText('Written by Claude (Anthropic Claude Code).');
     // One file: nothing to open all at once.
     await expect(diff.getByRole('button', { name: 'Expand all' })).toHaveCount(0);
     await file.click();
     await expect(file).toHaveAttribute('aria-expanded', 'true');
-    await expect(diff.locator('.d-add')).toHaveText(['+Written by Claude (Claude Code).']);
+    await expect(diff.locator('.d-add')).toHaveText(['+Written by Claude (Anthropic Claude Code).']);
     await file.click();
     await expect(diff.locator('.diff-view')).toHaveCount(0);
     await diff.getByRole('button', { name: 'Close' }).click();
@@ -155,8 +166,8 @@ test.describe('files and changes', () => {
     await confirmTeam(page);
     const reply = await finishedReply(page, 'Claude');
     const card = reply.getByRole('region', { name: 'summary.md' });
-    await expect(card.locator('.result-card-preview')).toHaveText('Written by Claude (Claude Code).');
-    await expect(card.locator('.result-card-head')).toContainText('MD · 33 B');
+    await expect(card.locator('.result-card-preview')).toHaveText('Written by Claude (Anthropic Claude Code).');
+    await expect(card.locator('.result-card-head')).toContainText('MD · 43 B');
     // A line longer than the card stays inside it, cut with an ellipsis, on a desktop and on a phone.
     const line = card.locator('.result-card-preview p').first();
     await line.evaluate((p) => (p.textContent = 'A very long first line of a document '.repeat(12)));
@@ -184,7 +195,7 @@ test.describe('files and changes', () => {
     // Open: the Files panel, on the file.
     await card.getByRole('button', { name: 'Open' }).click();
     const browser = page.getByRole('dialog', { name: 'Files' });
-    await expect(browser).toContainText('Written by Claude (Claude Code).');
+    await expect(browser).toContainText('Written by Claude (Anthropic Claude Code).');
     await expect(browser).toContainText('summary.md');
     await page.keyboard.press('Escape');
     await expect(browser).toHaveCount(0);
@@ -194,7 +205,7 @@ test.describe('files and changes', () => {
     const second = replies(page, 'Claude').last();
     await expect(second.locator('.changes-card')).toContainText('src/fix.ts', { timeout: TURN_MS });
     await expect(second.locator('.result-card')).toHaveCount(0);
-    expect(readFileSync(join(relay.workDir, 'notes', 'summary.md'), 'utf8')).toBe('Written by Claude (Claude Code).\n');
+    expect(readFileSync(join(relay.workDir, 'notes', 'summary.md'), 'utf8')).toBe('Written by Claude (Anthropic Claude Code).\n');
   });
 
   test("a PDF is drawn page by page in Files, and a reply's PDF shows its first lines on its result card", async ({ page, relay }) => {
@@ -364,7 +375,7 @@ test.describe('files and changes', () => {
     acceptNextDialog(page);
     await codex.getByRole('button', { name: 'Apply to folder' }).click();
     await expect.poll(() => existsSync(join(relay.workDir, 'result.txt'))).toBe(true);
-    expect(readFileSync(join(relay.workDir, 'result.txt'), 'utf8')).toBe('Written by Codex (Codex).\n');
+    expect(readFileSync(join(relay.workDir, 'result.txt'), 'utf8')).toBe('Written by Codex (OpenAI Codex).\n');
   });
 
   test('a second chat writing in the same folder meanwhile works in a worktree of its own, and Apply brings its changes in', async ({
@@ -393,7 +404,7 @@ test.describe('files and changes', () => {
     const second = browser.locator('.file-row').filter({ has: page.locator('.file-name', { hasText: /^second\.txt$/ }) });
     await expect(second.locator('.file-sub')).toHaveText('Changed by Codex just now');
     await second.locator('.file-item').click();
-    await expect(browser.locator('.code-text')).toContainText('Written by Codex (Codex).');
+    await expect(browser.locator('.code-text')).toContainText('Written by Codex (OpenAI Codex).');
     await expect(browser.locator('.file-locked')).toContainText("This file can't be changed right now. It's read-only for now.");
     await expect(browser.getByRole('button', { name: 'Edit', exact: true })).toHaveCount(0);
     await page.keyboard.press('Escape');
@@ -409,7 +420,7 @@ test.describe('files and changes', () => {
     acceptNextDialog(page);
     await card.getByRole('button', { name: 'Apply to folder' }).click();
     await expect.poll(() => existsSync(join(relay.workDir, 'second.txt'))).toBe(true);
-    expect(readFileSync(join(relay.workDir, 'second.txt'), 'utf8')).toBe('Written by Codex (Codex).\n');
+    expect(readFileSync(join(relay.workDir, 'second.txt'), 'utf8')).toBe('Written by Codex (OpenAI Codex).\n');
     await expect(page.locator('.msg-system').filter({ hasText: "Applied the team's changes" })).toBeVisible();
     await expect(card.getByRole('button', { name: 'Apply to folder' })).toHaveCount(0);
   });
@@ -1154,7 +1165,7 @@ test.describe('files and changes', () => {
       'work/src/lib/math.ts',
     ]);
     expect(all.entries.get('work/src/hello.ts')!.toString('utf8')).toBe(readFileSync(join(relay.workDir, 'src', 'hello.ts'), 'utf8'));
-    expect(all.entries.get('work/notes/plan.md')!.toString('utf8')).toBe('Written by Claude (Claude Code).\n');
+    expect(all.entries.get('work/notes/plan.md')!.toString('utf8')).toBe('Written by Claude (Anthropic Claude Code).\n');
 
     // A folder of the list, from its row.
     const src = await downloadZip(page, browser.getByRole('button', { name: 'Download "src" as a ZIP file' }));
@@ -1392,5 +1403,112 @@ test.describe('files and changes', () => {
     await expect(browser.locator('.warn-line')).toHaveText('Could not preview this table. Showing its source.');
     await expect(browser.getByRole('radio', { name: 'Preview' })).toHaveCount(0);
     await expect(browser.locator('.code-view')).toContainText('"unclosed,2');
+  });
+
+  test('Office, OpenDocument, RTF, and Apple iWork files preview with native-Office difference notices, sheet tabs, slide cards, encrypted fallback, and ResultCard lines', async ({
+    page,
+    relay,
+  }) => {
+    writeFileSync(join(relay.workDir, 'report.docx'), sampleDocx());
+    writeFileSync(join(relay.workDir, 'budget.xlsx'), sampleXlsx());
+    writeFileSync(join(relay.workDir, 'deck.pptx'), samplePptx());
+    writeFileSync(join(relay.workDir, 'brief.odt'), sampleOdt());
+    writeFileSync(join(relay.workDir, 'sheet.ods'), sampleOds());
+    writeFileSync(join(relay.workDir, 'slides.odp'), sampleOdp());
+    writeFileSync(join(relay.workDir, 'memo.rtf'), sampleRtf());
+    writeFileSync(join(relay.workDir, 'proposal.pages'), sampleIworkCover());
+    writeFileSync(join(relay.workDir, 'secret.docx'), sampleEncryptedDocx());
+    writeFileSync(join(relay.workDir, 'corrupt.docx'), 'not a zip archive');
+
+    await openTeamChat(page, relay, [{ name: 'Claude', provider: 'claude' }]);
+    await chooseChatAction(page, 'Files');
+    const browser = page.getByRole('dialog', { name: 'Files' });
+    const list = browser.locator('.file-list');
+
+    // .docx: explicit native-Office notice, heading, safe-only link, local PNG image, table, no Edit/Copy/Source.
+    await list.getByTitle('report.docx', { exact: true }).click();
+    await expect(browser.locator('.office-notice')).toContainText('Simplified preview (differs from native Office)');
+    await expect(browser.locator('.office-doc h1')).toHaveText('Q4 Launch Summary');
+    await expect(browser.locator('.office-doc a', { hasText: 'live metrics' })).toHaveAttribute('href', 'https://example.com/report');
+    await expect(browser.locator('.office-doc a', { hasText: 'blocked link' })).toHaveCount(0);
+    await expect(browser.locator('.office-doc')).toContainText('blocked link');
+    await expect(browser.locator('.office-doc img')).toHaveCount(1);
+    await expect(browser.locator('.office-doc table thead th')).toHaveText(['Owner', 'Milestone', 'Target Region', 'Verification Notes']);
+    await expect(browser.getByRole('button', { name: 'Edit', exact: true })).toHaveCount(0);
+    await expect(browser.getByRole('button', { name: 'Copy contents' })).toHaveCount(0);
+    await expect(browser.getByRole('radio', { name: 'Preview' })).toHaveCount(0);
+
+    // .xlsx: spreadsheet notice, sheet count & shape in title, sheet tabs switch cleanly.
+    await list.getByTitle('budget.xlsx', { exact: true }).click();
+    await expect(browser.locator('.office-notice')).toContainText('Formulas are not recalculated');
+    await expect(browser.locator('.preview-title')).toContainText('2 sheets · 1 row · 4 columns');
+    await expect(browser.locator('.table-preview tbody tr').first().locator('td')).toHaveText(['Q1', '2026-01-01', '1250', 'TRUE']);
+    await browser.getByRole('tab', { name: 'Team' }).click();
+    await expect(browser.locator('.preview-title')).toContainText('2 sheets · 1 row · 2 columns');
+    await expect(browser.locator('.table-preview tbody tr').first().locator('td')).toHaveText(['Bob', 'Design Lead']);
+
+    // .pptx: presentation notice, slide count, slide cards with bullets, embedded image, table, and speaker notes.
+    await list.getByTitle('deck.pptx', { exact: true }).click();
+    await expect(browser.locator('.office-notice')).toContainText('Slide positioning, themes, shapes, animations');
+    await expect(browser.locator('.preview-title')).toContainText('2 slides');
+    await expect(browser.locator('.office-slide')).toHaveCount(2);
+    await expect(browser.locator('.office-slide').first()).toContainText('Product Roadmap 2027');
+    await expect(browser.locator('.office-slide').first().locator('.office-slide-notes')).toContainText('zero-dependency browser parsing');
+    await expect(browser.locator('.office-slide').nth(1).locator('table')).toContainText('12 KB');
+
+    // .odt / .ods / .odp
+    await list.getByTitle('brief.odt', { exact: true }).click();
+    await expect(browser.locator('.office-doc h1')).toHaveText('Design Brief');
+    await expect(browser.locator('.office-doc table')).toContainText('Ready');
+
+    await list.getByTitle('sheet.ods', { exact: true }).click();
+    await expect(browser.locator('.preview-title')).toContainText('1 sheet · 1 row · 2 columns');
+    await expect(browser.locator('.table-preview tbody tr').first().locator('td')).toHaveText(['Hosting', '42']);
+
+    await list.getByTitle('slides.odp', { exact: true }).click();
+    await expect(browser.locator('.office-slide')).toHaveCount(1);
+    await expect(browser.locator('.office-slide').first()).toContainText('OpenDeck Intro');
+    await expect(browser.locator('.office-slide-notes')).toContainText('Speaker reminder');
+
+    // .rtf: rendered as Office document (never plain-text editor / Copy contents even though ASCII text).
+    await list.getByTitle('memo.rtf', { exact: true }).click();
+    await expect(browser.locator('.office-notice')).toContainText('Simplified preview (differs from native Office)');
+    await expect(browser.locator('.office-doc')).toContainText('Meeting Memo');
+    await expect(browser.locator('.office-doc')).toContainText('Hello world and 中文 (é).');
+    await expect(browser.locator('.office-doc table')).toContainText('Val 2');
+    await expect(browser.getByRole('button', { name: 'Edit', exact: true })).toHaveCount(0);
+    await expect(browser.getByRole('button', { name: 'Copy contents' })).toHaveCount(0);
+
+    // Apple iWork (.pages): explicit embedded-cover limitation notice + cover image.
+    await list.getByTitle('proposal.pages', { exact: true }).click();
+    await expect(browser.locator('.office-notice')).toContainText('Embedded cover preview only');
+    await expect(browser.locator('.preview-title')).toContainText('Cover preview');
+    await expect(browser.locator('.office-cover-image')).toBeVisible();
+
+    // Encrypted & corrupt Office files show clear fallback messages + Download button.
+    await list.getByTitle('secret.docx', { exact: true }).click();
+    await expect(browser.locator('.preview-unshown')).toContainText('password-protected');
+    await expect(browser.locator('.preview-unshown').getByRole('link', { name: 'Download' })).toHaveAttribute('download', 'secret.docx');
+
+    await list.getByTitle('corrupt.docx', { exact: true }).click();
+    await expect(browser.locator('.preview-unshown')).toContainText("can't be shown here");
+    await expect(browser.locator('.preview-unshown').getByRole('link', { name: 'Download' })).toHaveAttribute('download', 'corrupt.docx');
+
+    await browser.getByRole('button', { name: 'Close' }).click();
+
+    // ResultCard: a .docx created by a reply shows its opening 3 lines and opens in Files on click.
+    await startChat(page, 'Write the quarterly report e2e:write=notes/quarterly.docx', { permission: 'edit' });
+    await confirmTeam(page);
+    await finishedReply(page, 'Claude');
+    writeFileSync(join(relay.workDir, 'notes', 'quarterly.docx'), sampleDocx());
+    await page.reload();
+    const card = page.getByRole('region', { name: 'quarterly.docx' });
+    await expect(card.locator('.result-card-preview p')).toHaveText([
+      'Q4 Launch Summary',
+      'Status: On track — see live metrics and blocked link',
+      'Verify API latency',
+    ]);
+    await card.getByRole('button', { name: 'Open' }).click();
+    await expect(page.getByRole('dialog', { name: 'Files' }).locator('.office-doc h1')).toHaveText('Q4 Launch Summary');
   });
 });

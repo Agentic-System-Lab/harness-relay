@@ -457,6 +457,34 @@ export const RECOMMENDED_TOOLS: readonly RecommendedToolSpec[] = [
       'Produce an edit decision list (EDL) with time-coded cut points, dead-air trims, B-roll/caption safe-zone checks, and platform delivery specs (16:9 & 9:16).',
   },
   {
+    id: 'skill:manim-math-animation',
+    kind: 'skill',
+    slug: 'manim-math-animation',
+    kits: ['marketing-research', 'deep-research'],
+    source: {
+      repo: 'adithya-s-k/manim_skill',
+      path: 'skills/manim-composer/SKILL.md',
+      commit: 'cef045011722',
+      license: 'MIT',
+    },
+    leadSummary:
+      'Plan 3Blue1Brown-style mathematical and technical explainer scenes (scenes.md) and implement/render them locally with Manim Community Edition (manim CLI, MathTex, Axes, ThreeDScene, ValueTracker).',
+  },
+  {
+    id: 'skill:hyperframes-video',
+    kind: 'skill',
+    slug: 'hyperframes-video',
+    kits: ['marketing-research', 'product-design'],
+    source: {
+      repo: 'heygen-com/hyperframes',
+      path: 'skills/hyperframes/SKILL.md',
+      commit: '408b524f9279',
+      license: 'Apache-2.0',
+    },
+    leadSummary:
+      'Author, validate, preview, and render deterministic HTML/CSS/GSAP videos (product launches, explainers, kinetic typography, charts, and 16:9 / 9:16 social clips) locally with the HyperFrames CLI.',
+  },
+  {
     id: 'skill:deck-outline',
     kind: 'skill',
     slug: 'deck-outline',
@@ -1775,6 +1803,32 @@ export const RECOMMENDED_TOOLS: readonly RecommendedToolSpec[] = [
     leadSummary: 'Official FFmpeg CLI for offline video cutting, transcoding, audio normalization, and frame extraction.',
   },
   {
+    id: 'cli:manim',
+    kind: 'cli',
+    slug: 'manim',
+    binary: 'manim',
+    officialBy: 'Manim Community',
+    docsUrl: 'https://docs.manim.community/en/stable/installation.html',
+    installHint: 'uv tool install manim',
+    sandboxNote: 'sandbox-ok',
+    kits: ['marketing-research', 'deep-research'],
+    leadSummary:
+      'Official Manim Community CLI (manim) for rendering 2D/3D mathematical and technical explainer animations locally (requires FFmpeg and LaTeX for MathTex).',
+  },
+  {
+    id: 'cli:hyperframes',
+    kind: 'cli',
+    slug: 'hyperframes',
+    binary: 'hyperframes',
+    officialBy: 'HeyGen (HyperFrames)',
+    docsUrl: 'https://github.com/heygen-com/hyperframes',
+    installHint: 'npm install -g hyperframes',
+    sandboxNote: 'device-or-daemon',
+    kits: ['marketing-research', 'product-design'],
+    leadSummary:
+      'Official HyperFrames CLI (hyperframes) for validating, previewing, snapshotting, and rendering deterministic HTML/CSS/GSAP compositions into MP4 locally (uses local Chromium and FFmpeg).',
+  },
+  {
     id: 'cli:blender',
     kind: 'cli',
     slug: 'blender',
@@ -2038,6 +2092,7 @@ export const SCENARIO_KITS: readonly ScenarioKitSpec[] = [
       'skill:frontend-prototype',
       'skill:accessibility-review',
       'skill:deck-outline',
+      'skill:hyperframes-video',
       'mcp:figma',
       'mcp:framer',
       'mcp:miro',
@@ -2049,6 +2104,7 @@ export const SCENARIO_KITS: readonly ScenarioKitSpec[] = [
       'mcp:atlassian',
       'relay:drive',
       'cli:pandoc',
+      'cli:hyperframes',
     ],
   },
   {
@@ -2060,6 +2116,8 @@ export const SCENARIO_KITS: readonly ScenarioKitSpec[] = [
       'skill:copy-editing',
       'skill:video-script-storyboard',
       'skill:video-cut-review',
+      'skill:manim-math-animation',
+      'skill:hyperframes-video',
       'mcp:canva',
       'mcp:webflow',
       'mcp:sanity',
@@ -2070,6 +2128,8 @@ export const SCENARIO_KITS: readonly ScenarioKitSpec[] = [
       'mcp:notion',
       'relay:drive',
       'cli:ffmpeg',
+      'cli:manim',
+      'cli:hyperframes',
     ],
   },
   {
@@ -2081,6 +2141,7 @@ export const SCENARIO_KITS: readonly ScenarioKitSpec[] = [
       'skill:decision-brief',
       'skill:deck-outline',
       'skill:study-feynman-coach',
+      'skill:manim-math-animation',
       'mcp:openalex',
       'mcp:huggingface',
       'mcp:microsoft-learn',
@@ -2091,6 +2152,7 @@ export const SCENARIO_KITS: readonly ScenarioKitSpec[] = [
       'mcp:deepwiki',
       'relay:drive',
       'cli:pandoc',
+      'cli:manim',
     ],
   },
   {

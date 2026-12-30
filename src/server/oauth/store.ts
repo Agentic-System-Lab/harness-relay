@@ -14,7 +14,7 @@ import type { Database } from '../db';
 import { HttpError } from '../errors';
 import { t } from '../i18n';
 import type { SecretStore } from '../secrets';
-import { BUILT_IN_CLIENTS, type OAuthClient, type OAuthIdentity } from './providers';
+import { builtInOAuthClient, type OAuthClient, type OAuthIdentity } from './providers';
 
 /*
  * The accounts that sign in with OAuth and the apps they sign in with, kept under `oauth` in
@@ -111,8 +111,8 @@ export class OAuthStore {
       const secret = this.secret(`oauth-client-${provider}`);
       return { clientId: own.clientId, ...(own.tenant ? { tenant: own.tenant } : {}), ...(secret ? { secret } : {}), builtIn: false };
     }
-    const builtIn = BUILT_IN_CLIENTS[provider];
-    return builtIn ? { clientId: builtIn, builtIn: true } : undefined;
+    const builtIn = builtInOAuthClient(provider);
+    return builtIn ? { ...builtIn, builtIn: true } : undefined;
   }
 
   /**

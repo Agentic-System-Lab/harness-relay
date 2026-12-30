@@ -96,9 +96,12 @@ export function lineCount(text: string): number {
  * panel under the panel's head. Not while it is edited (its text box fills the panel), nor for an
  * image, a video or audio, which fit the panel. A PDF reads as a page, whatever the server took it for.
  */
-export function previewReadsAsPage(kind: FilePreviewKind | undefined, { editing, pdf }: { editing: boolean; pdf: boolean }): boolean {
+export function previewReadsAsPage(
+  kind: FilePreviewKind | undefined,
+  { editing, pdf, office = false }: { editing: boolean; pdf: boolean; office?: boolean },
+): boolean {
   if (editing) return false;
-  return pdf || (kind !== 'image' && kind !== 'video' && kind !== 'audio');
+  return pdf || office || (kind !== 'image' && kind !== 'video' && kind !== 'audio');
 }
 
 /**
@@ -109,16 +112,35 @@ export function previewReadsAsPage(kind: FilePreviewKind | undefined, { editing,
  * shown (no text to copy); an empty file (nothing to copy); one over the preview's limit (only its
  * beginning came: a part would pass for the whole, and Download has it all); text that is not valid
  * UTF-8 or holds a NUL (shown with U+FFFD for what could not be read, or cut where it is pasted: not the
- * file); a PDF (drawn, whatever the server took it for); after the file failed to load again (what is
- * held is no longer what the file holds); nor while it is edited (its text box is there to select, and
- * what it copied would not be what was typed).
+ * file); a PDF or an Office file (drawn/parsed, whatever the server took it for); after the file failed
+ * to load again (what is held is no longer what the file holds); nor while it is edited (its text box is
+ * there to select, and what it copied would not be what was typed).
  */
 export function copyableText(
   preview: FilePreview | null | undefined,
-  { editing, pdf, failed }: { editing: boolean; pdf: boolean; failed: boolean },
+  { editing, pdf, office = false, failed }: { editing: boolean; pdf: boolean; office?: boolean; failed: boolean },
 ): string | undefined {
-  if (editing || pdf || failed || preview?.kind !== 'text' || preview.truncated || !preview.whole || !preview.text) return undefined;
+  if (editing || pdf || office || failed || preview?.kind !== 'text' || preview.truncated || !preview.whole || !preview.text)
+    return undefined;
   return preview.text;
+}
+
+/**
+ * Whether the Files panel allows opening the text editor for a file (`bend/features.bend`: `office_editable`).
+ * PDFs, Office/RTF files, and failed reloads never open in the plain-text editor.
+ */
+export function isFileEditable({
+  pdf,
+  office,
+  failed,
+  canEditPreview,
+}: {
+  pdf: boolean;
+  office: boolean;
+  failed: boolean;
+  canEditPreview: boolean;
+}): boolean {
+  return !pdf && !office && !failed && canEditPreview;
 }
 
 /** Where a file's Copy contents goes in its actions (FileBrowser measures the widths). */

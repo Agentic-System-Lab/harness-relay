@@ -314,7 +314,7 @@ async function grokTurn(peer, sessionId, s, steps) {
 module.exports = {
   provider: 'grok',
   bin: 'grok',
-  label: 'Grok',
+  label: 'xAI Grok',
   name: 'Grok',
   version: 'grok 1.0.999',
   versionRe: /^grok 1\.0\.999$/m,

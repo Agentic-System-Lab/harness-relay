@@ -173,13 +173,31 @@ export const GH_SIGNED_OUT = 'gh-signed-out';
 /** The oldest GitHub CLI that shares work with: `gh gist delete --yes` came in 2.66.0. */
 export const GH_MIN_VERSION = '2.66.0';
 
+/** The built-in proprietary / cloud AI members (each backed by a model company). */
+export type CloudProvider = Exclude<BuiltinProvider, OpenProvider>;
+export const CLOUD_PROVIDERS: readonly CloudProvider[] = ['claude', 'codex', 'grok', 'antigravity', 'copilot', 'muse'];
+
+export function isCloudProvider(p: Provider): p is CloudProvider {
+  return (CLOUD_PROVIDERS as readonly string[]).includes(p);
+}
+
+/** Backing company name prepended before each cloud AI member's name across the UI. */
+export const PROVIDER_COMPANY: Record<CloudProvider, string> = {
+  claude: 'Anthropic',
+  codex: 'OpenAI',
+  grok: 'xAI',
+  antigravity: 'Google',
+  copilot: 'GitHub',
+  muse: 'Meta',
+};
+
 export const PROVIDER_LABEL: Record<BuiltinProvider, string> = {
-  claude: 'Claude Code',
-  codex: 'Codex',
-  grok: 'Grok',
-  antigravity: 'Antigravity',
-  copilot: 'Copilot',
-  muse: 'Muse Code',
+  claude: 'Anthropic Claude Code',
+  codex: 'OpenAI Codex',
+  grok: 'xAI Grok',
+  antigravity: 'Google Antigravity',
+  copilot: 'GitHub Copilot',
+  muse: 'Meta Muse Code',
   opencode: 'OpenCode',
   goose: 'Goose',
   cline: 'Cline',
@@ -187,7 +205,22 @@ export const PROVIDER_LABEL: Record<BuiltinProvider, string> = {
   pi: 'Pi',
 };
 
-/** Display name for any provider: built-in CLI label, or the custom ACP harness's saved name (falling back to its slug). */
+/** Short chat @mention handle for a default or newly added member on each built-in CLI (never includes the company prefix). */
+export const PROVIDER_SHORT_NAME: Record<BuiltinProvider, string> = {
+  claude: 'Claude',
+  codex: 'Codex',
+  grok: 'Grok',
+  antigravity: 'Antigravity',
+  copilot: 'Copilot',
+  muse: 'Muse',
+  opencode: 'OpenCode',
+  goose: 'Goose',
+  cline: 'Cline',
+  openhands: 'OpenHands',
+  pi: 'Pi',
+};
+
+/** Display name for any provider: built-in CLI label (cloud AI members prefixed with their company name), or the custom ACP harness's saved name (falling back to its slug). */
 export function providerLabel(p: Provider, custom?: readonly { id: string; name: string }[] | readonly ProviderStatus[]): string {
   if (isBuiltinProvider(p)) return PROVIDER_LABEL[p];
   if (isCustomAcpProvider(p)) {
@@ -201,6 +234,20 @@ export function providerLabel(p: Provider, custom?: readonly { id: string; name:
     return slug;
   }
   return p;
+}
+
+/** Short @mention handle for a provider: built-in short name (without company prefix), or the first word of a custom ACP harness's label. */
+export function providerShortName(p: Provider, custom?: readonly { id: string; name: string }[] | readonly ProviderStatus[]): string {
+  if (isBuiltinProvider(p)) return PROVIDER_SHORT_NAME[p];
+  return providerLabel(p, custom).split(' ')[0]!;
+}
+
+/**
+ * Whether `providerLabel(p)` carries a cloud company prefix (`Anthropic `, `OpenAI `, etc.).
+ * Mirrors `provider_has_company_prefix` in `bend/features.bend`.
+ */
+export function providerHasCompanyPrefix(p: Provider): boolean {
+  return isCloudProvider(p) && PROVIDER_LABEL[p].startsWith(`${PROVIDER_COMPANY[p]} `);
 }
 
 /** UI languages. The server localizes its messages from the `X-Relay-Lang` request header. */
@@ -733,12 +780,14 @@ export interface MailAccountView {
   oauth?: string;
 }
 
-/** A calendar the calendar tools use (CalDAV), as the UI sees it. */
+/** A calendar the calendar tools use (CalDAV, Microsoft Graph, or a read-only iCal .ics subscription), as the UI sees it. */
 export interface CalendarAccountView {
   id: string;
   name: string;
-  /** The calendar collection's address (https). */
+  /** The calendar collection's address (https), or for `ics` a masked display URL (the private URL stays in SecretStore). */
   url: string;
+  /** Calendar transport: `caldav` (default, read/write or OAuth) or `ics` (read-only private iCalendar feed). */
+  kind?: 'caldav' | 'ics';
   username: string;
   /** The address invitations are sent from (the calendar's owner). */
   address?: string;
@@ -864,6 +913,32 @@ export const CONNECTOR_LIMITS = { accounts: 10, name: 60 };
 /** An outbox item: what a `send` call would do, kept until the user sends or discards it. */
 export type OutboxStatus = 'pending' | 'sending' | 'sent' | 'discarded' | 'failed';
 
+/** Category of a Harness Relay capability discoverable by members via `relay_capabilities`. */
+export type CapabilityKind = 'local_browser' | 'app' | 'mcp' | 'skill' | 'recommended';
+
+/** Current availability of a Harness Relay capability for a member's turn. */
+export type CapabilityStatus = 'attached' | 'can-enable' | 'needs-setup' | 'needs-full-access' | 'unavailable';
+
+/** Server-side action when a user confirms a tool request card in the chat. */
+export type ToolRequestApplyAction = 'refuse' | 'open-settings' | 'already-attached' | 'enable';
+
+/**
+ * A member's proactive tool request shown in the chat outbox: explains why the tool helps,
+ * whether the user can enable it in one click (`can-enable`) or must connect/configure it in
+ * Settings first (`needs-setup`), plus an optional security warning or setup hint.
+ */
+export interface OutboxToolRequestPreview {
+  capabilityId: string;
+  kind: CapabilityKind;
+  name: string;
+  status: 'can-enable' | 'needs-setup';
+  /** In-app Settings hash route (`#/settings/apps/...` or `#/settings/tools/...`). */
+  settingsHref: string;
+  reason?: string;
+  warning?: string;
+  setupHint?: string;
+}
+
 /** What an outbox item shows the user before they send it: each field, as it will go out. */
 export interface OutboxPreview {
   fields: { label: string; value: string }[];
@@ -873,6 +948,8 @@ export interface OutboxPreview {
   note?: { vault: string; path: string; before: string | null; after: string };
   /** A direct Google Docs creation or literal text edit. A new document has no ID until confirmed. */
   document?: { account: string; title: string; id?: string; tab?: string; tabId?: string; before: string | null; after: string };
+  /** A member's proactive request to enable or set up a Harness Relay tool. */
+  toolRequest?: OutboxToolRequestPreview;
 }
 
 export interface OutboxItem {
@@ -1099,10 +1176,23 @@ export type TeamsConnection =
   | { status: 'connected'; account: string; canPost?: true; posting?: TeamsPostingState }
   | { status: 'error'; message: string; retry?: 'install' };
 
-export type HostedApp = 'slack';
+export type HostedApp = 'slack' | 'gmail' | 'google-calendar' | 'google-drive' | 'outlook-mail' | 'outlook-calendar';
 export type HostedProvider = 'claude' | 'codex';
 /** A passive Codex check reports runtime availability. Only its explicit self-profile check can report connected. */
 export type HostedAppStatus = 'connected' | 'available' | 'needs-auth' | 'not-found' | 'disabled' | 'unknown';
+
+export type OutlookPsSendingState = { status: 'signing-in'; code?: string; url?: string } | { status: 'error'; message: string };
+
+/** Microsoft Graph PowerShell device-code session for Outlook Mail & Calendar without an Entra app registration. */
+export type OutlookPsConnection =
+  | { status: 'missing-powershell' | 'missing-module' | 'signed-out' | 'installing' }
+  | { status: 'signing-in'; code?: string; url?: string }
+  | { status: 'connected'; account: string; canSend?: true; sending?: OutlookPsSendingState }
+  | { status: 'error'; message: string; retry?: 'install' };
+
+/** Local Google Workspace CLI (`gwscli`) availability and sign-in status. */
+export type GwsConnection =
+  { status: 'connected'; account: string; version?: string } | { status: 'signed-out'; version?: string } | { status: 'missing' };
 
 export type SlackPostingConnection = { status: 'signed-out' } | { status: 'connected'; workspace: string; sender: string };
 
@@ -1117,6 +1207,23 @@ export interface ObsidianVault {
   id: string;
   /** Canonical absolute path on the server. */
   path: string;
+}
+
+export type LocalBrowserMode = 'auto' | 'cdp';
+
+export interface LocalChromeStatus {
+  /** Explicitly enabled by the user (off by default). */
+  enabled: boolean;
+  /** Connection mode: `auto` (Google Chrome 144+ --autoConnect) or `cdp` (any Chromium browser via loopback --browserUrl). */
+  mode: LocalBrowserMode;
+  /** Loopback HTTP CDP endpoint URL (e.g. `http://127.0.0.1:9222`) used when `mode === 'cdp'`. */
+  cdpUrl?: string;
+  /** Whether this computer runs in a local desktop GUI session (not headless/SSH/container). */
+  desktopAvailable: boolean;
+  /** Whether `npx` is available on PATH to run `chrome-devtools-mcp`. */
+  npxAvailable: boolean;
+  /** Whether a local Chromium/Chrome/Edge executable was detected on this computer. */
+  chromeAvailable: boolean;
 }
 
 export interface ToolLibraryView {
@@ -1138,9 +1245,9 @@ export interface ToolLibraryView {
   /**
    * Which browser the browser tools start: `path`, set in Settings, before `env` (`RELAY_BROWSER`),
    * before the system's Chrome, Chromium or Edge and Playwright's Chromium; `using`, the first of them
-   * there is now (none: no browser was found).
+   * there is now (none: no browser was found); `localChrome`, the opt-in local browser MCP mode.
    */
-  browser: { path?: string; env?: string; using?: string };
+  browser: { path?: string; env?: string; using?: string; localChrome?: LocalChromeStatus };
   /**
    * Notes agents get in their briefing, in every conversation: `all` for every agent, and a part for
    * each CLI's agents. Empty = none.
@@ -1161,6 +1268,12 @@ export interface ToolLibraryUpdate {
   memory?: Partial<Record<MemoryScope, string>>;
   /** The browser the browser tools start: its executable, a full path to a file; empty for none (found by itself). */
   browser?: string;
+  /** Opt-in advanced toggle to also connect a local Chromium browser via chrome-devtools-mcp. */
+  localChrome?: boolean;
+  /** Connection mode for opt-in local browser (`auto` = Chrome 144+ --autoConnect, `cdp` = loopback --browserUrl). */
+  localChromeMode?: LocalBrowserMode;
+  /** Loopback HTTP CDP endpoint URL (e.g. `http://127.0.0.1:9222`) when `localChromeMode === 'cdp'`. */
+  localChromeCdpUrl?: string;
 }
 
 // --- Recommended scenario tool kits & dynamic recommendations -----------------------------------
@@ -1536,6 +1649,8 @@ export interface ProjectLedgerEntry {
   category: LedgerCategory;
   text: string;
   state: LedgerState;
+  /** When `true` and `state === 'active'`, exposed on this project's read-only shared surface for linked projects. */
+  shared?: boolean;
   author: MemoryAuthor;
   conversationId?: string;
   messageId?: string;
@@ -2097,6 +2212,23 @@ export type PreviewTerminalEvent =
   /** The preview stopped. */
   | { type: 'closed' };
 
+/** Fine-grained startup sub-stages reported while starting an app preview. */
+export type PreviewStartStage = 'snapshot' | 'image' | 'packages' | 'install' | 'build' | 'collect' | 'start';
+
+/** Progress payload emitted during `POST …/preview` when the client requests SSE progress. */
+export interface PreviewStartProgress {
+  stage: PreviewStartStage;
+  step: 'prepare' | 'build' | 'start';
+  done?: number;
+  total?: number;
+}
+
+/** SSE event sent by `POST …/preview` when `Accept: text/event-stream` is requested. */
+export type PreviewStartEvent =
+  | ({ type: 'progress' } & PreviewStartProgress)
+  | { type: 'ready'; session: AppPreviewSession }
+  | { type: 'error'; status: number; message: string; code?: string };
+
 // --- Publishing a previewed app (Render, Neon) --------------------------------------------------
 
 /** Render's regions, in the order Settings lists them. Render's own default is the first. */
@@ -2429,6 +2561,36 @@ export interface ZipCheck {
  */
 export const SHARE_MAX_BYTES = 10_000_000;
 
+/** Maximum number of task conversation subpages included in a single shared project gist. */
+export const SHARE_PROJECT_TASKS_MAX = 50;
+
+/** Whether a shared page is a single conversation or a multi-page project. */
+export type ShareKind = 'conversation' | 'project';
+
+/** Which optional overview sections a project share includes on `index.html`. */
+export interface ProjectShareSections {
+  goal: boolean;
+  map: boolean;
+  board: boolean;
+  messages: boolean;
+  ledger: boolean;
+}
+
+/**
+ * A file linked from a shared project: either a reply's file link inside one of the project's
+ * included tasks (`kind: 'reply'`), or one of the project's own goal attachments (`kind: 'goal'`).
+ */
+export type ProjectShareFileRef =
+  { kind: 'reply'; conversationId: string; messageId: string; path: string } | { kind: 'goal'; attachmentId: string; name: string };
+
+/** One task conversation HTML subpage uploaded alongside `index.html` in a project share gist. */
+export interface ProjectSharePageInput {
+  /** Gist filename (`task-1.html`..`task-9999.html`). */
+  file: string;
+  /** The rendered zero-JS HTML document for this task conversation. */
+  html: string;
+}
+
 /**
  * Where a shared conversation can be read: the page (`url`, on Harness Relay's viewer, `shareViewerUrl()`
  * in src/shared/share.ts; on gistpreview.github.io for a share made before it) and its gist (`id`, and
@@ -2501,6 +2663,7 @@ export const ALERT_KINDS = [
   'confirm',
   'answer',
   'blocked',
+  'handoff',
   'handback',
   'adjustments',
   'brief',
@@ -2814,16 +2977,24 @@ export interface AlertPayload {
   kind: AlertKind | 'test';
 }
 
-/** A conversation put on the web, as Harness Relay keeps track of it (Settings lists them to remove). */
+/** A conversation or project put on the web, as Harness Relay keeps track of it (Settings lists them to remove). */
 export interface SharedPage extends ShareLink {
+  /** Whether this share is a single conversation (default) or a multi-page project. */
+  kind?: ShareKind;
   conversationId: string;
-  /** The conversation's title when it was shared. */
+  /** The project's group id when `kind === 'project'`. */
+  groupId?: string;
+  /** The conversation's or project's title when it was shared. */
   title: string;
   /** Shared up to and including this agent reply; the whole conversation without it. */
   upTo?: { messageId: string; agentName: string };
   createdAt: number;
   /** The conversation was deleted since (its page is still on the web). */
   conversationGone?: boolean;
+  /** The project was deleted or turned back into a plain group since (its page is still on the web). */
+  groupGone?: boolean;
+  /** How many task conversation subpages went along with a project share. */
+  tasks?: number;
   /** How many files its replies link to went along, in the files gist (none: left out). */
   files?: number;
   /**
@@ -3507,9 +3678,17 @@ export interface ReviseTeamRequest {
 /** The most working directories a conversation may have (`cwd` and `extraCwds` together). */
 export const MAX_CWDS = 8;
 
+/** Error code when removing an extra project folder would discard unshared worktree changes without explicit confirmation. */
+export const PROJECT_EXTRA_ROOT_UNSHARED = 'project-extra-root-unshared';
+
 /** A conversation's working directories: `cwd`, then `extraCwds`. */
 export function cwdsOf(s: { cwd: string; extraCwds?: readonly string[] }): string[] {
   return [s.cwd, ...(s.extraCwds ?? [])];
+}
+
+/** A project's folders: `root`, then `extraRoots` (empty when the project has no folder). */
+export function projectRootsOf(p: { root?: string; extraRoots?: readonly string[] } | undefined): string[] {
+  return p?.root ? [p.root, ...(p.extraRoots ?? [])] : [];
 }
 
 /** `cwd` and `extraCwds` for a list of working directories (the first is `cwd`). */
@@ -4318,7 +4497,62 @@ export type MessagePart =
       html?: string;
       file?: string;
       summary?: string;
-    };
+    }
+  /**
+   * Recommendation to switch to another member when this reply hit the model's own content/safety
+   * policy (`src/shared/policyHandoff.ts`). Never auto-switches: the user clicks a candidate or dismisses.
+   */
+  | MemberHandoffPart;
+
+/** How a model policy refusal was detected for a member's reply. */
+export type PolicyRefusalSource = 'api' | 'declared' | 'heuristic';
+
+/** Lifecycle of a policy-refusal member handoff card. */
+export type MemberHandoffStatus = 'pending' | 'switched' | 'dismissed';
+
+/** Server-side action decided by `policyHandoffApplyAction()` when a user answers a handoff card. */
+export type PolicyHandoffApplyAction = 'refuse' | 'dismiss' | 'switch-member' | 'add-and-switch';
+
+/** One candidate member or locally ready CLI offered on a policy-refusal handoff card. */
+export interface MemberHandoffOption {
+  /** Stable identifier (`member:<agentId>` or `provider:<provider>`). */
+  id: string;
+  /** Existing conversation member (`member`), or a locally ready CLI that can be added (`provider`). */
+  kind: 'member' | 'provider';
+  /** Conversation member id when `kind === 'member'`. */
+  agentId?: string;
+  /** Display name (`Name` for an existing member, or provider label for a ready CLI). */
+  name: string;
+  /** Provider of this candidate. */
+  provider: Provider;
+  /** Optional model id snapshot when known. */
+  model?: string;
+  /** Concise role summary for an existing member. */
+  role?: string;
+}
+
+/** In-message card recommending the user switch to another member after a model policy refusal. */
+export interface MemberHandoffPart {
+  type: 'member-handoff';
+  source: PolicyRefusalSource;
+  /** Concise explanation of what the model's policy blocked (user's language when available). */
+  reason?: string;
+  /** Ranked candidates: existing conversation members first, then locally ready other CLIs. */
+  options: MemberHandoffOption[];
+  status: MemberHandoffStatus;
+  /** Selected candidate once the user clicked a switch button. */
+  chosen?: {
+    id: string;
+    kind: 'member' | 'provider';
+    agentId: string;
+    name: string;
+    provider: Provider;
+    added?: true;
+  };
+}
+
+/** Bounds for policy-refusal member handoff cards (`src/shared/policyHandoff.ts`). */
+export const POLICY_HANDOFF_LIMITS = { maxOptions: 4, reasonChars: 280 };
 
 /** How an interactive command's run from its card goes (`src/server/interactive.ts`), as the card shows it. */
 export interface InteractiveSession {
@@ -5282,10 +5516,59 @@ export interface DurableCheckpoint {
   began?: true;
   /**
    * What a run that designs (phase `planning`) designs: the team for a message, an automation's team, the team for an
-   * automation's several skills, or the check of a team the user confirmed. A restart that cuts it off says what to
-   * press for each (`cutOffAtRestart()`).
+   * automation's several skills, or the check of a team the user confirmed. A restart that cuts it off resumes it while
+   * restarts remain (`resume_planning`), or says what to press (`cutOffAtRestart()`).
    */
   design?: DurableDesign;
+  /** Plan card message id created during `planning` (or confirmed plan card for `team_check`), reused on restart resume. */
+  planMessageId?: string;
+  /** Provenance carried across a restarted `planning` run so auto-confirm & budgets preserve unattended/autonomous flags. */
+  planContext?: {
+    refuseApprovals?: boolean;
+    unattended?: string;
+    autonomous?: boolean;
+    projectWake?: boolean;
+    watchedJobWake?: boolean;
+    forcedReadOnly?: boolean;
+    usageQuestionId?: string;
+    skillsDesign?: boolean;
+  };
+  /** Checks card message id created during `checks` (post-turn or standalone recheck), resumed on restart. */
+  checksMessageId?: string;
+  /** True when a `checks` durable run was started by a standalone user recheck (`recheckChecks()`). */
+  checksRecheck?: boolean;
+  /** Preserves explicit user confirmation of modified check-config files across restart of a confirmed recheck. */
+  checksConfirm?: boolean;
+  /** Message index where the run's agent replies began, for resuming post-turn checks/auto-fix/review. */
+  checksRunFrom?: number;
+  /** Prior auto-fix attempt count carried into post-turn checks so auto-fix limits hold across restarts. */
+  checksAutoFix?: number;
+  /** Context carried into post-turn checks for unattended/autonomous/read-only enforcement and follow-up review. */
+  checksContext?: {
+    refuseApprovals?: boolean;
+    unattended?: string;
+    autonomous?: boolean;
+    projectWake?: boolean;
+    watchedJobWake?: boolean;
+    forcedReadOnly?: boolean;
+    usageQuestionId?: string;
+  };
+  /** Review card message id created during `lead_review` (or targeted by `reviewAgain()`), reused on restart resume. */
+  reviewMessageId?: string;
+  /** True when a `lead_review` durable run was started by manual `reviewAgain()`. */
+  reviewOnly?: boolean;
+  /** Question usage id carried into a resumed `lead_review` run. */
+  reviewUsageQuestionId?: string;
+  /** Context carried into post-turn lead review for unattended/autonomous/read-only provenance across restarts. */
+  reviewContext?: {
+    refuseApprovals?: boolean;
+    unattended?: string;
+    autonomous?: boolean;
+    projectWake?: boolean;
+    watchedJobWake?: boolean;
+    forcedReadOnly?: boolean;
+    usageQuestionId?: string;
+  };
   /**
    * The user stopped this run (their Stop, the chat's or a message's "Stop and ask this instead": `Orchestrator.stopHold()`,
    * written with the hold): a restart that finds it still `running` carries nothing of it on (`recoveryStep()`'s
@@ -5652,6 +5935,12 @@ export interface ConversationSummary {
    */
   blocked?: boolean;
   /**
+   * An agent reply since the latest user message hit a model policy limit and offers a pending
+   * `member-handoff` card recommending another member (`src/shared/policyHandoff.ts`): needs the user
+   * until they switch, dismiss, or send a new message.
+   */
+  policyHandoff?: boolean;
+  /**
    * Harness Relay stopped the team at one of its limits and handed the chat back to the user (a note of its
    * own, `HandBackReason`), and no message or reply came since (`handBackNote()` in `src/shared/handBack.ts`):
    * it needs the user to let the team continue or say what next.
@@ -5678,10 +5967,17 @@ export interface ConversationSummary {
    */
   groupId?: string;
   /**
-   * When the user pinned it (absent: not pinned). The sidebar lists the pinned conversations above
-   * the groups, the one pinned last first; each stays in its group too.
+   * When the user pinned it (absent: not pinned). The sidebar lists pinned items above Projects,
+   * ordered by `pinPosition` (or newest pinned first when absent); each stays in its own section too.
    */
   pinnedAt?: number;
+  /** Explicit position among pinned items in the sidebar (lower comes first; absent when unpinned or legacy). */
+  pinPosition?: number;
+  /**
+   * Explicit custom position among top-level conversation families inside its sidebar section (group, project, or Chats).
+   * Lower comes first; absent means ordered by latest activity (`updatedAt` descending) above manually ordered items.
+   */
+  sortOrder?: number;
   /** It has a local/cloud meeting notes session attached (shows a meeting icon in the sidebar). */
   hasMeeting?: boolean;
   /** The lead agent is sorting it into one of the user's groups (by its first message). */
@@ -5722,6 +6018,13 @@ export interface ConversationGroup {
   id: string;
   name: string;
   /**
+   * When the user pinned this project or group (absent: not pinned). Pinned projects and groups appear
+   * under Pinned at the top of the sidebar alongside pinned chats, while staying in Projects or Groups.
+   */
+  pinnedAt?: number;
+  /** Explicit position among pinned items in the sidebar (lower comes first; absent when unpinned). */
+  pinPosition?: number;
+  /**
    * The user made it a task group (docs/architecture.md, "Task groups"): its conversations are the
    * task's threads, whose agents see the task's goal, its other threads and its board, and send each
    * other messages. Absent: a plain group.
@@ -5734,6 +6037,8 @@ export interface ConversationGroup {
   keptGoal?: string;
   /** The folder it had as a project, offered again when it is made one (a project's folder is set once). */
   keptRoot?: string;
+  /** The extra folders it had as a project, offered again when it is made one. */
+  keptExtraRoots?: string[];
   /** The default file permission level it had as a project, offered again when it is made one. */
   keptPermission?: PermissionLevel;
   /** Whether its tasks defaulted to lead review as a project, offered again when it is made one. */
@@ -5743,6 +6048,34 @@ export interface ConversationGroup {
   /** External bot client that created this project (`conversation_groups.bot_source`), if any. */
   botSource?: ExternalBotSource;
 }
+
+/** What kind of item a reference in the sidebar's Pinned section points to. */
+export type PinnedItemKind = 'conversation' | 'group';
+
+/** Identifies a single item (chat, plain group, or project) in the Pinned section. */
+export interface PinnedItemRef {
+  kind: PinnedItemKind;
+  id: string;
+}
+
+/** What kind of sidebar drag is in progress. */
+export type SidebarDragKind = 'pinned-conv' | 'pinned-group' | 'project' | 'group' | 'conversation';
+
+/** Which section of the sidebar a drag is hovering or dropping over. */
+export type SidebarDropZone = 'pinned' | 'projects' | 'groups' | 'chats';
+
+/** Whether dropping places the dragged item above or below the target row. */
+export type SidebarDropEdge = 'before' | 'after';
+
+/** Resolved action for a sidebar drag-and-drop gesture (proved in `bend/features.bend`). */
+export type SidebarDropOutcome =
+  'ignore' | 'reorder-pinned' | 'reorder-projects' | 'reorder-groups' | 'reorder-conversations' | 'move-group' | 'confirm-project-move';
+
+/** Effect of a pin/unpin toggle on stored pin metadata (proved in `bend/features.bend`). */
+export type SidebarPinEffect = 'noop' | 'prepend-top' | 'clear';
+
+/** Step direction for keyboard/touch menu reordering (`Move up` / `Move down`). */
+export type SidebarStepDirection = 'up' | 'down';
 
 /** The longest group name, and the most groups there can be. */
 export const GROUP_LIMITS = { maxName: 40, maxGroups: 50 };
@@ -5762,6 +6095,12 @@ export interface TaskGroupInfo {
    * its own worktree of it. Absent for a project made before folders, until the user sets one.
    */
   root?: string;
+  /**
+   * Additional folders shared by every chat in the project (absent: none). Each is an independent git repository's top
+   * folder; chats get their own team worktree of each and share changes back atomically. May be added or removed later
+   * in Project settings.
+   */
+  extraRoots?: string[];
   /**
    * Default file permission level for new tasks started in this project (`read-only`, `edit`, `auto`, `full`).
    * Absent on older projects: defaults to `auto` (Approve for me).
@@ -6121,6 +6460,8 @@ export interface TaskBoard {
   clarificationPending?: boolean;
   /** The project's folder (`TaskGroupInfo.root`). */
   root?: string;
+  /** Additional folders shared by every chat in the project (`TaskGroupInfo.extraRoots`). */
+  extraRoots?: string[];
   /** The project's default file permission level for new tasks (`TaskGroupInfo.permission`). */
   permission?: PermissionLevel;
   /** Whether new tasks started in this project default to lead review (`TaskGroupInfo.leadReview`). */
@@ -6133,6 +6474,10 @@ export interface TaskBoard {
   budget?: BudgetLimit;
   /** Cumulative recorded usage across all threads in this project. */
   budgetUsage?: BudgetUsage;
+  /** Projects explicitly linked to this project, with their read-only shared surface (goal, progress, shared active ledger). */
+  linkedProjects?: LinkedProjectSummary[];
+  /** Cross-project Lead-to-Lead relay messages involving this project (newest last, capped at `CROSS_PROJECT_LIMITS.relaysShown`). */
+  relays?: CrossProjectRelay[];
 }
 
 /**
@@ -6145,13 +6490,18 @@ export const PROJECT_STARTS = ['clarify', 'review', 'auto', 'manual'] as const;
 export type ProjectStart = (typeof PROJECT_STARTS)[number];
 
 /**
- * How a project's tasks go on once one finishes (New project, Project settings): `manual`, the default, notifies the user
- * and hands the task back for their review (`HandBackReason` `task-review`); its messages to the other tasks are held
- * and the tasks that depend on it wait until the user approves it. `auto`: they go on at once, the tasks that depend on
- * it starting once it finishes. A project made before the choice is `auto`.
+ * How a project's tasks go on once one finishes (New project, Project settings): `auto`, the default, lets finished
+ * tasks' messages go out at once, starts dependent tasks once upstream work is done, and automatically applies
+ * eligible automatic project adjustment suggestions (goal, brief, and user-written task purposes still wait for user
+ * confirmation). `manual` notifies the user and hands each finished task back for review (`HandBackReason`
+ * `task-review`), holding its messages and dependent tasks until approved, and keeps all adjustment suggestions for
+ * user review. A project made before the choice is `auto`.
  */
-export const TASK_REVIEWS = ['manual', 'auto'] as const;
+export const TASK_REVIEWS = ['auto', 'manual'] as const;
 export type TaskReview = (typeof TASK_REVIEWS)[number];
+
+/** Synthetic `TaskMessage.from.threadId` recorded when an automatic project adjustment sends a lead-originated nudge. */
+export const ADJUSTMENT_LEAD_SENDER = '@lead';
 
 /** A chat the lead member plans for a project: its title, what it handles, and its first message. */
 export interface PlannedThread {
@@ -6197,7 +6547,145 @@ export type ProjectAdjustment = { id: string; reason: string } & (
   | { kind: 'message'; threadId: string; title: string; message: string }
   | { kind: 'goal'; title: string; previous: string; goal: string }
   | { kind: 'brief'; title: string; previous: string; brief: string }
+  | {
+      kind: 'relay';
+      title: string;
+      targetGroupId: string;
+      targetGroupName: string;
+      intent: CrossProjectIntent;
+      message: string;
+    }
 );
+
+// --- Cross-project links and Lead-to-Lead relays ---------------------------------------------
+
+/** Relationship types between two explicitly linked projects (`project_links.relation`). */
+export const PROJECT_LINK_RELATIONS = ['depends-on', 'peer', 'reference'] as const;
+export type ProjectLinkRelation = (typeof PROJECT_LINK_RELATIONS)[number];
+
+/** Intent of a cross-project Lead-to-Lead relay message (`project_relays.intent`). */
+export const CROSS_PROJECT_INTENTS = ['question', 'notice', 'request'] as const;
+export type CrossProjectIntent = (typeof CROSS_PROJECT_INTENTS)[number];
+
+/** Who initiated a cross-project relay message (`project_relays.origin`). */
+export const CROSS_PROJECT_ORIGINS = ['user', 'lead', 'task', 'system'] as const;
+export type CrossProjectOrigin = (typeof CROSS_PROJECT_ORIGINS)[number];
+
+/** Lifecycle state of a cross-project relay (`project_relays.status`). */
+export const CROSS_PROJECT_STATUSES = [
+  'pending_send',
+  'answering',
+  'answered',
+  'proposed',
+  'delivered',
+  'handed_back',
+  'dismissed',
+  'failed',
+] as const;
+export type CrossProjectStatus = (typeof CROSS_PROJECT_STATUSES)[number];
+
+/** Why automatic cross-project relay processing paused and handed back to the user. */
+export const CROSS_PROJECT_HAND_BACK_REASONS = ['hop-cap', 'cycle', 'permission-ceiling', 'cooldown', 'lead-paused'] as const;
+export type CrossProjectHandBackReason = (typeof CROSS_PROJECT_HAND_BACK_REASONS)[number];
+
+/** Hard bounds for cross-project links, shared surfaces, and Lead-to-Lead relays. */
+export const CROSS_PROJECT_LIMITS = {
+  maxLinksPerProject: 20,
+  noteChars: 300,
+  messageChars: 2000,
+  replyChars: 4000,
+  maxHops: 3,
+  relaysKept: 200,
+  relaysShown: 40,
+  surfaceTokens: 1200,
+  surfaceSharedLedgerPerProject: 8,
+  cooldownMs: 5 * 60_000,
+  relaysPerReply: 3,
+} as const;
+
+/** An explicit user-created link between two projects (`project_links`). */
+export interface ProjectLink {
+  id: string;
+  fromGroupId: string;
+  toGroupId: string;
+  relation: ProjectLinkRelation;
+  note?: string;
+  createdAt: number;
+  updatedAt: number;
+}
+
+/** Read-only summary of one linked project injected onto a project's board and prompt surface. */
+export interface LinkedProjectSummary {
+  link: ProjectLink;
+  projectId: string;
+  name: string;
+  goal: string;
+  /** From the viewing project's perspective: `outgoing` (`from === self`), `incoming` (`to === self`), or `peer`. */
+  direction: 'outgoing' | 'incoming' | 'peer';
+  progress?: { done: number; total: number };
+  permission?: PermissionLevel;
+  review?: TaskReview;
+  /** Only `state === 'active' && shared === true` ledger entries from the linked project. */
+  sharedLedger: ProjectLedgerEntry[];
+  /** Number of pending/handed-back/failed cross-project relays involving this pair. */
+  pendingRelayCount: number;
+}
+
+/** One persisted cross-project Lead-to-Lead relay message (`project_relays`). */
+export interface CrossProjectRelay {
+  id: string;
+  threadId: string;
+  fromGroupId: string;
+  fromGroupName: string;
+  toGroupId: string;
+  toGroupName: string;
+  intent: CrossProjectIntent;
+  origin: CrossProjectOrigin;
+  sourceThreadId?: string;
+  sourceThreadTitle?: string;
+  sourceAgentName?: string;
+  fromPermission: Permission;
+  hop: number;
+  chain: string[];
+  text: string;
+  status: CrossProjectStatus;
+  replyText?: string;
+  adjustmentVersion?: string;
+  handBackReason?: CrossProjectHandBackReason;
+  error?: string;
+  hidden?: number;
+  /** Consecutive restart auto-resumes already used for this relay (`backgroundResumeStep()`). */
+  resumes?: number;
+  /** Language of the request that initiated or retried this relay, restored across restarts. */
+  lang?: Lang;
+  createdAt: number;
+  updatedAt: number;
+  answeredAt?: number;
+}
+
+/** One project node on the global Cross-Project Map (`GET /api/projects/map`). */
+export interface ProjectsMapNode {
+  id: string;
+  name: string;
+  goal: string;
+  since: number;
+  updatedAt: number;
+  progress?: { done: number; total: number };
+  permission?: PermissionLevel;
+  review?: TaskReview;
+  taskCount: number;
+  sharedLedgerCount: number;
+  pendingAdjustments: number;
+  pendingRelaysIn: number;
+  pendingRelaysOut: number;
+}
+
+/** Global cross-project dependency & relay overview (`GET /api/projects/map`). */
+export interface ProjectsMapPayload {
+  projects: ProjectsMapNode[];
+  links: ProjectLink[];
+  relays: CrossProjectRelay[];
+}
 
 export interface ProjectAdjustmentPlan {
   version: string;
@@ -6257,6 +6745,7 @@ export const PROJECT_ASK_LIMITS = {
   followUpChars: 4000,
   adjustmentRequestChars: 2000,
   maxSuggestedTasks: 3,
+  maxSuggestedRelays: 3,
   maxHistory: 6,
   historyAnswerChars: 2000,
 } as const;
@@ -6285,12 +6774,25 @@ export interface ProjectAskSuggestedAdjustment {
   request: string;
 }
 
+/**
+ * Optional read-only suggestion to dispatch a cross-project relay (`POST /api/groups/:id/task/relays`)
+ * to an explicitly linked project's Lead member. Never sends automatically; requires the user's explicit click.
+ */
+export interface ProjectAskSuggestedRelay {
+  targetGroupId: string;
+  targetGroupName: string;
+  intent: CrossProjectIntent;
+  reason: string;
+  message: string;
+}
+
 /** Read-only answer from the lead member for a question about the whole project. */
 export interface ProjectAskReply {
   question: string;
   answer: string;
   suggestedTasks: ProjectAskSuggestedTask[];
   suggestedAdjustment?: ProjectAskSuggestedAdjustment;
+  suggestedRelays?: ProjectAskSuggestedRelay[];
   meta?: MessageMeta;
 }
 
@@ -6351,6 +6853,7 @@ export interface ProjectAskMessage {
   notices?: string[];
   suggestedTasks?: ProjectAskSuggestedTask[];
   suggestedAdjustment?: ProjectAskSuggestedAdjustment;
+  suggestedRelays?: ProjectAskSuggestedRelay[];
   createdAt: number;
   meta?: MessageMeta;
 }
@@ -7200,7 +7703,7 @@ export const DEFAULT_LIMITS: ServerLimits = {
   jobWakesInARow: 10,
   turnRetries: 2,
   modelSwitches: 2,
-  restartResumes: 2,
+  restartResumes: 10,
   turnHeartbeatMinutes: 15,
   freshHistoryMaxChars: 200_000,
   eventRetries: 2,
@@ -7382,7 +7885,7 @@ export const SERVER_LIMIT_SPECS: Record<ServerLimitKey, ServerLimitSpec> = {
     key: 'restartResumes',
     env: 'RELAY_RESTART_RESUMES',
     min: 0,
-    max: 5,
+    max: 20,
     defaultValue: DEFAULT_LIMITS.restartResumes,
   },
   turnHeartbeatMinutes: {
@@ -9119,7 +9622,23 @@ export interface TtsBriefingResult {
 // --- The desktop app (desktop/) and the server it runs in an Electron utility process ---------
 
 /** An update of the desktop app under way: downloading, being checked and put in place, or waiting for the conversations. */
-export type UpdateProgress = { kind: 'downloading'; percent: number } | { kind: 'installing' } | { kind: 'waiting' };
+export type UpdateProgress =
+  | { kind: 'downloading'; percent: number }
+  | { kind: 'installing' }
+  | { kind: 'waiting' }
+  | { kind: 'rolling-back'; phase: 'downloading' | 'restoring' | 'waiting'; percent?: number };
+
+/** A previous version kept from the last update, ready to roll back to (`desktop/src/rollback.ts`). */
+export interface RollbackOffer {
+  /** The previous release version (e.g. `2026-12-28.1`). */
+  version: string;
+  /** Epoch ms when the update from this version took place. */
+  updatedAt: number;
+  /** True when the previous app/installer is stored locally; false when rolling back downloads it (Windows first upgrade). */
+  offline: boolean;
+  /** True when the database schema version has advanced since the pre-update snapshot (if known). */
+  schemaChanged?: boolean;
+}
 
 /** What the desktop app says of its updates (desktop/src/update.ts), each time that changes. */
 export interface DesktopUpdate {
@@ -9130,6 +9649,10 @@ export interface DesktopUpdate {
    * running version is read (GitHub's comparison of the two; the release's page for a build of your own).
    */
   available?: { version: string; changes: string };
+  /** A previous version kept from the last update that the user can roll back to. */
+  rollback?: RollbackOffer;
+  /** The version the user last rolled back from: its automatic dialog offer is skipped until a newer version comes out. */
+  rolledBackFrom?: string;
   progress?: UpdateProgress;
   /** GitHub is being asked now. */
   checking?: boolean;
@@ -9155,6 +9678,51 @@ export interface UpdateStatus extends DesktopUpdate {
   current: string;
 }
 
+/** Tailscale status reported by the desktop app (or local probe) before host-allowlist readiness is merged. */
+export interface TailscaleDesktopStatus {
+  /** Whether the Tailscale CLI/app was found on this computer. */
+  installed: boolean;
+  /** Whether Tailscale is signed in and connected (`BackendState === 'Running'`). */
+  running: boolean;
+  /** This computer's MagicDNS hostname (e.g. `my-computer.tail1234.ts.net`), when known. */
+  dnsName?: string;
+  /** Active private HTTPS Serve URL for this server's port, when shared. */
+  servedUrl?: string;
+  /** True only when the Serve rule is background/persistent (`--bg`, survives computer restarts). */
+  persistent: boolean;
+  /** Desktop app only: whether Open at login is currently turned on. */
+  openAtLogin?: boolean;
+}
+
+/** Computer Tailscale setup state shown in Settings → Notifications → Open on another device (`GET /api/tailscale/status`). */
+export interface TailscaleSetupStatus extends TailscaleDesktopStatus {
+  /** Whether this server currently accepts requests for `dnsName`. */
+  hostAllowed: boolean;
+  /** True only when Step 1 (installed & signed in) and Step 2 (persistent `--bg` Serve + allowed host) are complete. */
+  ready: boolean;
+  /** Whether the server runs inside the desktop app. */
+  desktopApp: boolean;
+}
+
+/** Result of clicking "Set up Tailscale on this computer" (`POST /api/tailscale/setup`). */
+export type TailscaleSetupOutcome =
+  | {
+      kind: 'ready';
+      url: string;
+      dnsName: string;
+      persistent: true;
+      openAtLogin?: boolean;
+      needsLoginItemApproval?: boolean;
+    }
+  | { kind: 'missing' }
+  | { kind: 'not-running' }
+  | { kind: 'needs-approval'; link: string }
+  | { kind: 'access-denied'; output: string }
+  | { kind: 'ports-taken' }
+  | { kind: 'status-unknown' }
+  | { kind: 'not-persistent'; output?: string }
+  | { kind: 'failed'; output: string };
+
 /** What the desktop app tells the server it started. */
 export type DesktopToServer =
   | { type: 'shutdown' }
@@ -9169,7 +9737,11 @@ export type DesktopToServer =
   /** The folders the user chose in the dialog `pick-folder` asked for (by its id), as paths the server reads; none when cancelled. */
   | { type: 'picked-folder'; id: number; folders: string[] }
   /** The private Tailscale HTTPS address sharing the server's port (`phone-address`, by its id), or undefined when none. */
-  | { type: 'phone-address'; id: number; url?: string };
+  | { type: 'phone-address'; id: number; url?: string }
+  /** Live Tailscale installation/sharing status for `tailscale-status` (by its id). */
+  | { type: 'tailscale-status'; id: number; status?: TailscaleDesktopStatus }
+  /** Result of configuring persistent Tailscale sharing for `tailscale-setup` (by its id). */
+  | { type: 'tailscale-setup'; id: number; outcome: TailscaleSetupOutcome };
 
 /** What the server tells the desktop app that started it. */
 export type ServerToDesktop =
@@ -9182,6 +9754,8 @@ export type ServerToDesktop =
   | { type: 'update-check'; id: number }
   /** The user asks from the chat: update to the newer release (the app asks first, as from its menu). */
   | { type: 'update-install' }
+  /** The user asks from the chat: roll back to the previous release (the app asks first, as from its menu). */
+  | { type: 'update-rollback' }
   /**
    * Windows: the user asks from the chat (Settings → Advanced → Sandboxes or New chat's dialog) to
    * install/update/enable WSL2 and switch to it, optionally copying native Windows data on first switch.
@@ -9207,7 +9781,18 @@ export type ServerToDesktop =
    * The server asks the desktop app for the private Tailscale HTTPS address sharing `port` (in WSL2,
    * Tailscale runs on Windows where the server cannot reach it): answered by `phone-address`, its id.
    */
-  | { type: 'phone-address'; id: number; port: number };
+  | { type: 'phone-address'; id: number; port: number }
+  /** The server asks the desktop app for live Tailscale status for `port`: answered by `tailscale-status`, its id. */
+  | { type: 'tailscale-status'; id: number; port: number }
+  /** The user clicked Set up Tailscale in Settings: asks the desktop app to configure persistent `--bg` Serve for `port`. */
+  | { type: 'tailscale-setup'; id: number; port: number }
+  /**
+   * Windows (in WSL2 mode): the server started its local loopback bridge listener on `port`
+   * (bound to 127.0.0.1 inside WSL2) with per-run authentication `token`. The desktop app connects
+   * from Windows through WSL2 localhost forwarding so WSL2 can reach local servers bound to Windows'
+   * loopback (such as local model servers and HTTP MCP servers) even under WSL2 NAT networking.
+   */
+  | { type: 'wsl-bridge'; port: number; token: string };
 
 /** A hand-off block of a reply (`<secret>`, `<command>`, `<command-run>`, `<interactive>`), as `splitHandoffs()` reads it. */
 export type HandoffBlock =
@@ -9561,6 +10146,61 @@ export interface MeetingSummaryRequest {
   template?: MeetingSummaryTemplate;
   /** Optional user-entered additional requirements for organizing or presenting the meeting notes. */
   instructions?: string;
+}
+
+// --- Open-source coding agent dry-run model connection test (src/shared/openDryRun.ts, src/server/openDryRun.ts) ---
+
+/** Admission gate result for `POST /api/providers/:provider/dry-run`. */
+export type OpenDryRunGate = 'allowed' | 'not-open' | 'not-implemented' | 'busy';
+
+/** Classification of a completed or refused open-agent dry run. */
+export type OpenDryRunOutcome =
+  'ok' | 'missing-model' | 'missing-backend' | 'sandbox-refused' | 'cancelled' | 'timeout' | 'cli-error' | 'empty-reply';
+
+/** Immutable least-privilege execution policy for every open-agent dry run (proved in `bend/open_dry_run.bend`). */
+export interface OpenDryRunPolicy {
+  readonly permission: 'read-only';
+  readonly isolatedCwd: true;
+  readonly ephemeralState: true;
+  readonly allowMcp: false;
+  readonly allowNative: false;
+  readonly allowApprovals: false;
+  readonly useSavedBinOnly: true;
+}
+
+/** Optional body for `POST /api/providers/:provider/dry-run`. */
+export interface OpenDryRunRequest {
+  /** Model ID (`<backend>/<model>`) to test; falls back to the member's saved default or CLI default. */
+  model?: string;
+  /** Optional reasoning effort override to test alongside `model`. */
+  effort?: string;
+}
+
+/** Structured result of an open-source coding agent model connection dry run (never contains secrets). */
+export interface OpenDryRunResult {
+  ok: boolean;
+  outcome: OpenDryRunOutcome;
+  provider: OpenProvider;
+  /** Resolved `<backend>/<model>` that was tested, when one could be determined. */
+  model?: string;
+  /** Backend id (`openai`, `anthropic`, `xai`, or custom endpoint slug). */
+  backend?: string;
+  /** Human-readable backend name (e.g. `OpenAI`, `Ollama (local)`). */
+  backendLabel?: string;
+  /** Effective reasoning effort passed to the CLI, if any. */
+  effort?: string;
+  /** Wall-clock latency in milliseconds. */
+  durationMs: number;
+  /** Short trimmed preview of the model's reply when `ok` is true (secrets masked). */
+  reply?: string;
+  /** Token usage reported by the CLI, when available. */
+  inputTokens?: number;
+  outputTokens?: number;
+  costUsd?: number;
+  /** Actionable failure message in the user's language (secrets masked) when `ok` is false. */
+  error?: string;
+  /** Epoch milliseconds when the dry run finished. */
+  checkedAt: number;
 }
 
 // --- External bots (Remote MCP + OAuth 2.1 + Outbound Webhooks) -----------------------------------------

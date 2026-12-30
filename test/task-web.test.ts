@@ -6,13 +6,16 @@ import { describe, expect, it } from 'vitest';
 import { t as serverT, withLang } from '../src/server/i18n';
 import { autoTeam } from '../src/web/autoTeam';
 import {
+  ADJUSTMENT_LEAD_SENDER,
   HAND_BACK_REASONS,
+  TASK_REVIEWS,
   type ConversationGroup,
   type ConversationSummary,
   type TaskAutomation,
   type TaskCard,
   type TaskMessage,
 } from '../src/shared/types';
+import { emptyProjectDraft } from '../src/web/components/NewProject';
 import { en } from '../src/web/locales/en';
 import { zhTW } from '../src/web/locales/zh-TW';
 import { hashFor, routeFromHash } from '../src/web/route';
@@ -675,6 +678,26 @@ describe('project overview automations & goal copy', () => {
     expect(normalizeProjectStart('clarify', true)).toBe('review');
     expect(normalizeProjectStart('auto', true)).toBe('review');
     expect(normalizeProjectStart('manual', true)).toBe('manual');
+  });
+
+  it('defaults project task review to auto, puts auto before manual, and labels lead-adjustment messages clearly', () => {
+    expect(TASK_REVIEWS).toEqual(['auto', 'manual']);
+    expect(emptyProjectDraft.review).toBe('auto');
+    const rows = messageRows(
+      [
+        {
+          id: 'm-lead',
+          seq: 1,
+          from: { threadId: ADJUSTMENT_LEAD_SENDER, title: 'Lead member', name: 'Lead' },
+          to: { threadId: 't1', title: 'API' },
+          text: 'Finish the handoff',
+          createdAt: 1000,
+        },
+      ],
+      (id) => (id === 't1' ? 'API' : undefined),
+      en.taskGroup,
+    );
+    expect(rows[0]).toMatchObject({ sender: en.taskGroup.toLead, agent: '', recipient: 'API' });
   });
 
   it('folds project home goals only past 5 lines and exposes bilingual Show full goal / collapse labels', () => {

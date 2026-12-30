@@ -166,13 +166,11 @@ export const en: Messages = {
     tagline: 'Hand the work to an AI team',
     start: 'Start a new chat',
     addMember: 'Add your first member',
-    pickKits: 'Pick scenario tool kits',
     tryQuestion: 'Try a question',
     tour: 'Take the tour',
     waiting: (title) => `Confirm the team for “${title}”`,
     setupStepsLabel: 'Getting started steps',
     stepMember: 'Add a member',
-    stepKits: 'Pick tool kits',
     stepAsk: 'Try a question',
   },
 
@@ -204,7 +202,7 @@ export const en: Messages = {
     deleteProject: 'Delete project',
     dropToMove: 'Drop to move it here',
     dropToConfirm: 'Drop, then confirm',
-    noPinned: 'No pinned chats yet. Choose Pin in a chat’s menu.',
+    noPinned: 'No pinned items yet. Choose Pin in a chat, group or project’s menu.',
     noProjects: 'No projects yet. Choose New project in the menu beside New chat.',
     noGroups: 'No groups yet. Choose New group in the menu beside New chat.',
     noChats: 'No chats yet. Start one with New chat above.',
@@ -217,6 +215,7 @@ export const en: Messages = {
       confirm: 'Confirm the team',
       answer: 'Answer needed',
       blocked: 'Goal held up',
+      handoff: 'Switch member',
       handback: 'Back to you',
       running: 'Replying',
       error: 'Error',
@@ -251,6 +250,9 @@ export const en: Messages = {
     hideBranches: (n) => (n === 1 ? 'Hide 1 branched conversation' : `Hide ${n} branched conversations`),
     deletedChat: 'Deleted conversation',
     moveFailed: (message) => `Could not move the conversation: ${message}`,
+    moveUp: 'Move up',
+    moveDown: 'Move down',
+    reorderFailed: (message) => `Could not update order: ${message}`,
     pinned: 'Pinned',
     pin: (title) => `Pin "${title}"`,
     unpin: (title) => `Unpin "${title}"`,
@@ -432,7 +434,7 @@ export const en: Messages = {
     fullInProject:
       'Full access has no sandbox: this chat’s members can read the other chats’ worktrees and change the project’s folder directly, past the checks a share goes through. Use Full access anyway?',
     cwdInProject:
-      'This chat works in the project’s folder: it isn’t changed here. Its team makes changes in this chat’s own worktree, then shares them with the project.',
+      'This chat works in the project’s folders and can’t be changed on its own. Its team edits in its own worktrees and shares back; add or remove extra folders in Project settings.',
     members: 'Team members',
     currentMembers: 'Current team',
     currentNote:
@@ -880,11 +882,11 @@ export const en: Messages = {
     goalHelp:
       'Describe the outcome, deliverables, audience, or schedule you want (including recurring automations) so members can plan and split the work. Put reference files in the project folder or attach them below for members to read.',
     goalExamplesLink: 'See goal examples',
-    rootLabel: 'Project folder',
-    rootPlaceholder: 'Choose a folder',
+    rootLabel: 'Project folders',
+    rootPlaceholder: 'Choose one or more folders',
     rootHelp:
-      'The project’s tasks all work in this folder: members read it, but change only their task’s own git worktree, then share with it.',
-    confirmCreateRoot: (path) => `This folder isn’t there yet. Create it?\n\n${path}`,
+      'Every task in the project shares the primary folder and any extra folders (up to 8): members read them, edit only their own git worktrees, and share changes back together. Extra folders can be added or removed later in Project settings.',
+    confirmCreateRoot: (path) => `These folder(s) aren’t there yet. Create them?\n\n${path}`,
     files: 'Files',
     filesTitle: (name) => `Files of “${name}”`,
     setRoot: 'Set the project folder',
@@ -894,6 +896,7 @@ export const en: Messages = {
     shareAnywayChecks: (detail) =>
       `Team checks did not pass on the candidate share:\n\n${detail}\n\nShare with the project anyway? The failure is kept.`,
     rootLine: 'Folder',
+    rootSummary: (count) => `Folders (${count})`,
     noRoot: 'This project has no folder yet: its tasks work in their own working directories.',
     start: {
       legend: 'How it starts',
@@ -926,30 +929,35 @@ export const en: Messages = {
     },
     review: {
       legend: 'Task review',
-      manual: {
-        label: 'Notify me to review each task when it’s done; go on once I approve',
-        hint: 'You’re notified when a task is done. Only after you look at the result and press “Approve and continue” do its messages to other tasks go out and the tasks that depend on it start; to change something, say so in that task.',
-      },
       auto: {
         label: 'Go on automatically when each task is done',
-        hint: 'No review: its messages go out at once, and the tasks that depend on it start once it’s done. You can step into any task at any time.',
+        hint: 'No review: its messages go out at once, dependent tasks start once it’s done, agent entries for the project working state ledger become active right away, and automatic task adjustment suggestions apply on their own (changes to the goal, requirements brief, or a task purpose you wrote still wait for your confirmation). You can step into any task at any time.',
+      },
+      manual: {
+        label: 'Notify me to review each task when it’s done; go on once I approve',
+        hint: 'You’re notified when a task is done. Only after you look at the result and press “Approve and continue” do its messages to other tasks go out and the tasks that depend on it start; agent entries for the project working state ledger and suggested task adjustments also wait for your confirmation. To change something, say so in that task.',
       },
     },
     settings: {
       open: 'Project settings',
       intro: (name) =>
-        `The name, goal, file permission, lead review, how it starts and task review of “${name}”. Below each: what changing it does to the tasks that follow.`,
+        `The name, goal, project folders, file permission, lead review, how it starts and task review of “${name}”. Below each: what changing it does to the tasks that follow.`,
       nameHelp: 'Renaming interrupts no task: each task’s members see the new name from their next turn.',
       goalHelp:
-        'Saving a new goal asks the lead member to review the current division of work once and suggest changes for you to decide on; tasks at work aren’t interrupted, and their members see the new goal from their next turn.',
+        'Saving a new goal asks the lead member to review the current division of work once (applying task adjustments automatically when going on automatically, or proposing them for you to decide on under manual review); tasks at work aren’t interrupted, and their members see the new goal from their next turn.',
       goalHelpNoTasks: 'No tasks yet: the lead member plans them for the new goal.',
+      foldersHelp:
+        'The primary folder stays fixed; add or remove extra folders anytime while tasks are idle. Changes sync across every task, the Files panel, and App previews.',
+      confirmRemoveExtraRoots: (detail) => `${detail}\n\nRemove these extra folders anyway and discard those unshared worktree changes?`,
       permissionHelp: 'Applies only to tasks started from now on; tasks already started keep their own.',
       leadReviewHelp: 'Applies only to tasks started from now on; tasks already started keep their own.',
       startHelp:
         'Change how it starts and save, and the lead member plans tasks for the current goal; when the project already has tasks, it suggests changes for you to decide on instead.',
-      reviewToAuto: 'Switching to going on automatically approves every task waiting for your review, and the project goes on at once.',
+      reviewToAuto:
+        'Switching to going on automatically approves every task waiting for your review, activates pending project working state ledger entries, auto-applies pending automatic task adjustments, and the project goes on at once.',
       reviewToManual: 'Switching to reviewing applies from the next task that’s done; tasks already done aren’t affected.',
-      reviewHelp: 'Affects only tasks done from now on; switching to going on automatically approves every task waiting for your review.',
+      reviewHelp:
+        'Affects tasks done, ledger entries, and automatic adjustments from now on; switching to going on automatically approves tasks waiting for your review, activates pending project working state ledger entries, and auto-applies pending automatic task adjustments.',
       permissionTerm: 'File permission',
       leadReviewTerm: 'Lead review',
       leadReviewValue: { on: 'On', off: 'Off' },
@@ -1171,6 +1179,7 @@ export const en: Messages = {
         message: 'Send message to task',
         goal: 'Update project goal',
         brief: 'Update requirements brief',
+        relay: 'Cross-project lead relay',
       },
       reason: 'Reason',
       previous: 'Current purpose',
@@ -1214,6 +1223,160 @@ export const en: Messages = {
         'This suggestion changed while you were editing it: fields you hadn’t changed now show the new content, and yours are kept.',
       saveAgain: 'The suggestions were just updated; this one didn’t change. Save again.',
       editLost: 'While you were editing, the suggestions were replaced, applied or dismissed, so your unsaved changes weren’t kept.',
+    },
+    crossProject: {
+      title: 'Linked projects & lead relay',
+      subtitle:
+        'Explicitly link related projects to share published working-state entries read-only and coordinate semi-automatically through their lead members.',
+      openMap: 'Cross-project map',
+      linkButton: 'Link project',
+      hideLinkForm: 'Hide form',
+      targetLabel: 'Project to link',
+      targetPlaceholder: 'Choose another project…',
+      relationLabel: 'Relationship',
+      noteLabel: 'Relationship note (optional)',
+      notePlaceholder: 'e.g. Depends on upstream API contract and auth schema',
+      createLink: 'Create link',
+      unlink: 'Unlink',
+      unlinkConfirm: (name) =>
+        `Unlink “${name}”? Their leads and tasks will stop seeing each other’s shared ledger entries and cross-project relays.`,
+      noOtherProjects: 'No other projects available to link yet. Create a second project to connect them here.',
+      noLinksYet: 'No linked projects yet. Unlinked projects stay strictly isolated by default.',
+      relations: {
+        'depends-on': 'Depends on (upstream)',
+        peer: 'Peer collaboration',
+        reference: 'Read-only reference',
+      },
+      directionLabel: {
+        dependsOut: 'Depends on',
+        dependsIn: 'Depended on by',
+        peer: 'Peer',
+        refOut: 'References',
+        refIn: 'Referenced by',
+      },
+      sharedLedgerTitle: 'Shared surface',
+      noSharedLedger: 'No active ledger entries marked as shared yet',
+      ledgerSharedBadge: 'Shared',
+      ledgerShareAction: 'Share externally',
+      ledgerUnshareAction: 'Unshare',
+      ledgerShareTitle: 'Expose this active working-state entry read-only to explicitly linked projects',
+      relayTitle: 'Lead-to-lead relays',
+      relayHint:
+        'Questions are answered read-only by the target project’s lead; notices are delivered one-way; change requests enter the target project’s adjustments for your confirmation.',
+      relayTargetLabel: 'Target linked project',
+      relayIntentLabel: 'Intent',
+      relayTextLabel: 'Message to target lead',
+      relayPlaceholder: 'Ask the linked project’s lead, send an update, or request a coordinated change…',
+      relaySend: 'Send via lead',
+      relayFollowUp: 'Follow up',
+      relayFollowUpActive: 'Following up in the same cross-project thread',
+      cancelFollowUp: 'Cancel follow-up',
+      relayEmpty: 'No cross-project lead relays yet.',
+      intents: {
+        question: 'Read-only question (auto-answer)',
+        notice: 'One-way notice',
+        request: 'Change request (awaits target confirmation)',
+      },
+      intentShort: {
+        question: 'Question',
+        notice: 'Notice',
+        request: 'Request',
+      },
+      origins: {
+        user: 'User',
+        lead: 'Lead proposal',
+        task: 'Task request',
+        system: 'Auto sync',
+      },
+      statuses: {
+        pending_send: 'Awaiting send approval',
+        answering: 'Target lead reviewing…',
+        answered: 'Answered by target lead',
+        proposed: 'Proposed on target project',
+        delivered: 'Delivered',
+        handed_back: 'Handed back to you',
+        dismissed: 'Dismissed',
+        failed: 'Failed',
+      },
+      handBackReasons: {
+        'hop-cap': 'Reached automatic cross-project hop limit',
+        cycle: 'Detected a cross-project relay cycle; paused automatic routing',
+        'permission-ceiling': 'Request crosses into a higher-permission project; requires your approval to send',
+        cooldown: 'Automatic notice skipped during cooldown',
+        'lead-paused': 'Lead member is currently paused',
+      },
+      approveAndSend: 'Approve & send',
+      retry: 'Retry',
+      dismiss: 'Dismiss',
+      viewTargetAdjustments: 'Review target adjustments →',
+      leadReplyLabel: (project) => `${project} lead reply`,
+      redactedNote: (n) => (n === 1 ? '1 suspected secret redacted' : `${n} suspected secrets redacted`),
+      relayControls: {
+        searchPlaceholder: 'Search project, message, reply, or status…',
+        searchClear: 'Clear search',
+        allIntents: 'All',
+        statusLabel: 'Status',
+        statuses: {
+          all: 'All statuses',
+          actionable: 'Needs attention / active',
+          completed: 'Answered / delivered',
+          dismissed: 'Dismissed',
+        },
+        sortLabel: 'Sort',
+        sorts: {
+          newest: 'Newest first',
+          oldest: 'Oldest first',
+          'actionable-first': 'Action needed first',
+        },
+        showing: (shown: number, total: number) => `Showing ${shown} of ${total}`,
+        reset: 'Reset filters',
+        noMatches: 'No relays match the current search or filters.',
+      },
+      map: {
+        title: 'Cross-project map',
+        subtitle:
+          'Overview of dependencies and links across projects, published shared working state, and lead-to-lead cross-project relays.',
+        linkProjects: 'Link projects',
+        fromProject: 'From project',
+        toProject: 'To project',
+        emptyProjects: 'No projects yet. Create two or more projects to manage cross-project links and lead relays here.',
+        openBoard: 'Open board',
+        tasksCount: (n) => (n === 1 ? '1 task' : `${n} tasks`),
+        sharedCount: (n) => (n === 1 ? '1 shared contract' : `${n} shared contracts`),
+        pendingAdjustments: (n) => (n === 1 ? '1 pending adjustment' : `${n} pending adjustments`),
+        pendingRelays: (n) => (n === 1 ? '1 active relay' : `${n} active relays`),
+        recentRelays: 'Lead-to-lead relays',
+        linksList: 'Project links',
+        noLinks: 'No project links yet.',
+        filterAll: 'All projects',
+        filterLinked: 'Linked only',
+        legendDepends: 'Upstream → downstream (depends on)',
+        legendPeer: 'Peer collaboration (bidirectional)',
+        legendReference: 'Referenced → referencing',
+        edgeShort: {
+          'depends-on': 'Depends',
+          peer: 'Peer',
+          reference: 'Ref',
+        },
+        layerHeading: (index: number, total: number) =>
+          index === 0 ? 'Upstream (Layer 1)' : index === total - 1 ? `Downstream (Layer ${index + 1})` : `Layer ${index + 1}`,
+        focusHint: 'Hover or click a project to highlight its links',
+        clearSelection: 'Clear selection',
+        selectedLabel: (name: string) => `Selected: ${name}`,
+        zoomIn: 'Zoom in',
+        zoomOut: 'Zoom out',
+        zoomReset: (pct: number) => `Zoom ${pct}% — reset to 100%`,
+        fitView: 'Fit',
+        fitViewTitle: 'Fit entire cross-project map in view',
+        expand: 'Fullscreen',
+        expandTitle: 'Open cross-project map in fullscreen',
+        expandGraphMobile: 'Interactive graph',
+        densityCompact: 'Compact',
+        densityDetailed: 'Detailed',
+        densityLabel: 'Card density',
+        detailsTitle: 'Project details',
+        noRelaysForProject: 'No cross-project relays for this project yet.',
+      },
     },
     goalPlaceholder:
       'e.g. Review the meeting notes in the folder and send a one-page summary of decisions to the team every Friday at 17:00',
@@ -1349,6 +1512,7 @@ export const en: Messages = {
       confirm: 'Review team',
       waiting: 'Review decision',
       blocked: 'Open blocked task',
+      handoff: 'Switch member',
       handback: 'Pick it up',
     },
     reviewTask: 'Review it',
@@ -1490,6 +1654,11 @@ export const en: Messages = {
       requestAdjustment: 'Ask lead to suggest adjustments',
       adjustmentRequested: 'Adjustment review started',
       adjustmentBusy: 'A project adjustment review or apply is already in progress.',
+      suggestedRelaysTitle: 'Suggested cross-project action',
+      sendRelay: (intentLabel: string, targetName: string) => `Send ${intentLabel} to “${targetName}” lead`,
+      relaySent: (targetName: string) => `Sent to “${targetName}” lead`,
+      relayTargetUnlinked: 'This project is no longer linked.',
+      relayRequestNotice: 'The target lead will propose adjustments for your confirmation in For me to handle.',
       headerBtn: 'Ask lead',
       headerBtnTitle: 'Ask the lead member about this project (read-only, never wakes tasks)',
       headerBtnStreaming: 'Lead member is answering a project question…',
@@ -2220,9 +2389,21 @@ export const en: Messages = {
       setupGuide: { google: 'Google OAuth 2.0 setup guide', microsoft: 'Microsoft OAuth 2.0 setup guide' },
       settingsTitle: 'Sign-in settings (OAuth 2.0)',
       settingsHint:
-        'Choose a provider to set up its app registration. Each linked account lists the services it uses. Disconnecting an account removes its access to all of those services in Relay.',
+        'For advanced direct connections: most users can start faster with Quick connect (Claude / Codex), App Passwords, read-only .ics links, or Microsoft Graph sign-in above. Configure an OAuth app registration here when you need direct OAuth access or background triggers.',
       settingsFor: { google: 'Google sign-in settings', microsoft: 'Microsoft sign-in settings' },
       configure: { google: 'Set up Google sign-in', microsoft: 'Set up Microsoft sign-in' },
+      googlePersonalMode: 'Quick setup with Google Cloud Personal Mode (skips consent screen & 7-day expiry)',
+      googlePersonalModeHint:
+        'Best for a personal account: enables Workspace APIs in one step, downloads Desktop client_secret.json, then import it below.',
+      googleJsonLabel: 'Import Google client_secret.json (choose a file or drop it here)',
+      googleJsonChoose: 'Choose client_secret.json',
+      googleJsonLoaded: 'Filled Client ID and Client secret from JSON. Click Save to finish.',
+      googleJsonErrors: {
+        'too-large': 'File is too large (64 KB limit). Choose the OAuth client JSON downloaded from Google Cloud.',
+        'invalid-json': 'Could not parse this JSON file. Download it again from Google Cloud.',
+        'wrong-type': 'This is a Web application credential. Create a Desktop app OAuth client instead.',
+        'missing-fields': 'File is missing installed.client_id or client_secret. Make sure it is a Desktop OAuth credential.',
+      },
       clientId: 'Client ID',
       tenant: 'Tenant',
       tenantHint: 'common (work, school and personal accounts), organizations, consumers, or your tenant’s ID or domain.',
@@ -2320,6 +2501,7 @@ export const en: Messages = {
       'reply-timeout': 'Reply timeout',
       handback: 'Back to you',
       blocked: 'Goal held up',
+      handoff: 'Switch member',
       outbox: 'Pending send',
       adjustments: 'Adjustments',
       'ledger-review': 'Ledger pending',
@@ -2333,13 +2515,24 @@ export const en: Messages = {
     attentionRerun: 'Rerun turn',
     attentionDismiss: 'Dismiss',
     ledgerTitle: 'Project working state ledger',
-    ledgerHint:
-      'Shared constraints, open questions, corrections, and decisions across project threads. Agent proposals always wait for approval before zero-model injection.',
+    ledgerHintAuto:
+      'Shared constraints, open questions, corrections, and decisions across project threads. Under automatic continuation, agent entries become active right away for zero-model injection; you can add or remove entries anytime.',
+    ledgerHintManual:
+      'Shared constraints, open questions, corrections, and decisions across project threads. Under manual review, agent proposals wait for your approval before zero-model injection.',
+    ledgerAddCategory: 'New ledger entry type',
     ledgerAddPlaceholder: 'Add a shared constraint, decision, or open question…',
     ledgerAdd: 'Add entry',
     ledgerApprove: 'Approve',
     ledgerPending: 'Pending',
     ledgerEmpty: 'No project working state ledger entries yet.',
+    ledgerNoMatch: 'No ledger entries match your search or type filter.',
+    ledgerSearch: 'Search ledger',
+    ledgerSearchPlaceholder: 'Search text, type, status, or member…',
+    ledgerClearSearch: 'Clear ledger search',
+    ledgerFilterCategory: 'Filter ledger by type',
+    ledgerAllCategories: 'All',
+    ledgerCount: (n: number) => (n === 1 ? '1 entry' : `${n} entries`),
+    ledgerListLabel: 'Project working state ledger entries',
     ledgerCategories: {
       constraint: 'Constraint',
       open_question: 'Open question',
@@ -2351,14 +2544,26 @@ export const en: Messages = {
       pending: (n: number) => `Waiting ${n}`,
       archived: (n: number) => `Set aside ${n}`,
     },
+    settingsTitle: 'Memory settings',
+    addTitle: 'Add a note',
+    addScopeHint: 'Applies only to this new note, not the list below',
+    browseTitle: 'Search & browse notes',
     search: 'Search memory',
+    searchPlaceholder: 'Search text, scope, kind, or ID…',
+    clearSearch: 'Clear memory search',
+    filterScope: 'Filter by scope',
+    allScopes: 'All scopes',
+    filterKind: 'Filter by kind',
+    allKinds: 'All kinds',
+    resetFilters: 'Reset filters',
+    matchCount: (shown: number, total: number) => `Showing ${shown} of ${total}`,
     empty: {
       active:
         'No notes yet. A member saves one when you ask it to remember something, or when it comes across something worth remembering.',
       pending: 'No notes are waiting for you.',
       archived: 'No notes are set aside.',
     },
-    noMatch: 'No note matches.',
+    noMatch: 'No notes match your search or filters.',
     add: 'Add a note',
     addPlaceholder: 'For example: I use pnpm, not npm.',
     scope: 'Holds in',
@@ -2691,6 +2896,41 @@ export const en: Messages = {
     discard: 'Not now',
     mailSent: 'Sent',
     confirm: 'Confirm and send',
+    toolRequest: {
+      label: (agent: string) => `Tool suggestion from @${agent}`,
+      needsSetupBadge: 'Needs setup',
+      enable: 'Enable',
+      openSettings: 'Open Settings',
+      openSettingsToConnect: 'Open Settings to connect',
+      dismiss: 'Not now',
+      hintEnable: 'Nothing has been enabled yet. Click Enable to activate this tool for the next turn, or open Settings to review options.',
+      hintSetup: 'This tool needs an account or environment setup in Settings before members can use it.',
+      status: {
+        pending: 'Waiting for you',
+        sending: 'Enabling…',
+        sent: 'Enabled',
+        discarded: 'Dismissed',
+        failed: 'Could not enable',
+      },
+    },
+  },
+  policyHandoff: {
+    title: 'Try another member?',
+    ariaLabel: (agent: string, isLead?: boolean) =>
+      `Switch member suggestion after ${isLead ? agent : `@${agent}`} hit a model policy limit`,
+    intro: (agent: string, isLead?: boolean) =>
+      `${isLead ? agent : `@${agent}`} could not complete this request under its model policy. Hand off the original question to another available member below.`,
+    askMember: (name: string) => `Ask @${name}`,
+    addAndAsk: (name: string) => `Add & ask ${name}`,
+    switching: 'Switching…',
+    dismiss: 'Not now',
+    switched: (name: string) => `Handed off to @${name}.`,
+    switchedAdded: (name: string) => `Added @${name} to this team and handed off the question.`,
+    status: {
+      pending: 'Model policy limit',
+      switched: 'Switched',
+      dismissed: 'Dismissed',
+    },
   },
   approval: {
     heading: {
@@ -3919,6 +4159,8 @@ export const en: Messages = {
       confirm: () => "The lead member's team is ready for you to confirm",
       answer: (agent) => (agent ? `${agent} asked you something` : 'A member asked you something'),
       blocked: (agent) => (agent ? `${agent} says the goal is held up and needs you` : "An automation's goal is held up and needs you"),
+      handoff: (agent) =>
+        agent ? `${agent} hit a model policy limit — try another member` : 'A member hit a model policy limit — try another member',
       handback: (_agent, reason) =>
         reason === 'task-review'
           ? 'A task is done and waits for your review'
@@ -3978,7 +4220,7 @@ export const en: Messages = {
       confirm: 'Add',
       launch: 'Open from the Home Screen',
       launchHint:
-        'Tap the Harness Relay icon with three colored dots on your Home Screen. If it asks you to sign in, get a fresh code from your computer.',
+        'Tap the Harness Relay icon with three colored dots on your Home Screen to continue right away (on Safari for iOS / iPadOS 17.2+, your sign-in carries over automatically without needing a new code).',
       notify:
         'On iOS / iPadOS 16.4 or later, open Harness Relay from its Home Screen icon for Lock Screen notifications. In Settings → Notifications, turn on Show notifications, tap Allow, then Send a test notification.',
     },
@@ -4013,9 +4255,64 @@ export const en: Messages = {
       'Scan the download code, or open the download page on this computer. Install Tailscale on both devices, sign in to the same Tailscale account, and allow the VPN connection.',
     download: 'Open the official Tailscale download page',
     ready: 'Once your other device is connected to Tailscale, use the button below to create a one-time sign-in code.',
+    readyAfterSteps:
+      'Both computer steps are done! Once your other device is connected to the same Tailscale account, click below for a one-time sign-in QR code.',
+    finishStepsFirst: 'Complete Steps 1 and 2 above first, then click below to generate a phone sign-in QR code.',
     scan: 'Scan to sign in to Harness Relay',
     local:
-      'For a sign-in QR code, choose Share with your phone (Tailscale)… in the desktop app, or, with npm start, enable Tailscale Serve and add the shared hostname to RELAY_ALLOWED_HOSTS. You can also enter the code below on the other device’s sign-in page.',
+      'For a sign-in QR code, finish Steps 1 and 2 above and click “Set up Tailscale on this computer”. You can also enter the code below on the other device’s sign-in page.',
+    computerSetup: {
+      heading: 'Computer Tailscale setup (complete these two steps first)',
+      intro:
+        'Complete both steps on this computer first so Tailscale sharing stays active after restarting your computer, then create a sign-in QR code.',
+      step1Title: 'Install and sign in to Tailscale',
+      step1Installed: 'Done',
+      step1NotRunning: 'Not connected',
+      step1Missing: 'Not installed',
+      step1Checking: 'Checking…',
+      step1DoneHint: (dnsName: string) =>
+        `This computer is connected to Tailscale (${dnsName}). Install Tailscale and sign in to the same account on your phone or tablet too.`,
+      step1NotRunningHint: 'Tailscale was found, but it is not connected yet. Open Tailscale and sign in, then click Check again.',
+      step1MissingHint: 'Install Tailscale on this computer and sign in first (on a Mac, the Tailscale app is enough).',
+      downloadComputer: 'Download & install Tailscale',
+      recheck: 'Check again',
+      step2Title: 'Set up Tailscale on this computer (persists after restart)',
+      step2Ready: 'Configured',
+      step2Temp: 'Temporary only',
+      step2Pending: 'Not set up',
+      step2Hint:
+        'Click below to configure persistent Tailscale background sharing and save this computer’s address so phone access keeps working after a computer restart.',
+      step2TempHint:
+        'Sharing is currently temporary and will stop after a computer restart. Click below to switch it to persistent background sharing.',
+      step2ReadyDesktopAuto: (url: string) =>
+        `Persistent background sharing (${url}) and Open at login are enabled, so this setup stays ready after restarting your computer.`,
+      step2ReadyDesktopManual: (url: string) =>
+        `Persistent background sharing (${url}) and this computer’s address are saved so sharing returns after a restart. Enable Open at login in the desktop menu to start Harness Relay automatically at login.`,
+      step2ReadySource: (url: string) =>
+        `Persistent background sharing (${url}) and this computer’s address are saved, so it keeps working after restarting your computer and Harness Relay.`,
+      setupButton: 'Set up Tailscale on this computer',
+      recheckSetupButton: 'Re-check setup',
+      settingUp: 'Setting up Tailscale…',
+      outcomeReady:
+        'Tailscale is set up and verified to persist after restarting your computer. You can now generate a QR code for your phone.',
+      loginItemApprovalHint:
+        'To also start the desktop app automatically after a restart, allow Harness Relay in macOS System Settings → General → Login Items & Extensions.',
+      outcomeMissing: 'Tailscale was not found yet. Finish Step 1 (download, install, and sign in to Tailscale), then click Set up again.',
+      outcomeNotRunning: 'Tailscale is not connected yet. Open Tailscale on this computer, sign in, and click Set up Tailscale again.',
+      outcomeNeedsApproval:
+        'Serve and HTTPS need to be enabled for your tailnet first. Open Tailscale’s approval page, allow it there, and click Set up Tailscale again.',
+      openApprovalPage: 'Open Tailscale approval page',
+      outcomeAccessDenied:
+        'On Linux, Tailscale needs permission for this user to change settings. Run this command once in a terminal, then click Set up Tailscale again:',
+      operatorCommand: 'sudo tailscale set --operator=$USER',
+      outcomePortsTaken:
+        'HTTPS ports 443, 8443, and 10000 on this computer already share other services. Free one with tailscale serve --https=<port> off or share on another port.',
+      outcomeStatusUnknown:
+        'Could not read this computer’s current Tailscale Serve configuration, so nothing was changed. Check that Tailscale is running and try again.',
+      outcomeNotPersistent:
+        'Could not confirm persistent background sharing yet, so it might not survive a restart. Click Set up Tailscale again to retry.',
+      outcomeFailed: (detail: string) => `Setup failed: ${detail}`,
+    },
     title: 'Signed-in browsers',
     hint: 'The browsers that can drive Harness Relay, the latest used first. Sign out the ones you no longer use.',
     current: 'this browser',
@@ -4161,7 +4458,7 @@ export const en: Messages = {
     },
     page: {
       tagline:
-        'A local task assistant in which the real Claude Code, Codex, Grok, Antigravity, Copilot and Muse Code CLIs and open-source coding agents work together',
+        'A local task assistant in which the real Anthropic Claude Code, OpenAI Codex, xAI Grok, Google Antigravity, GitHub Copilot and Meta Muse Code CLIs and open-source coding agents work together',
       note: (date) => `Shared ${date}`,
       sharedOn: (date) => `Shared on ${date}`,
       copy: 'This is a shared copy',
@@ -4208,6 +4505,11 @@ export const en: Messages = {
       removing: 'Removing…',
       whole: 'Whole conversation',
       upTo: (name) => `Up to @${name}'s reply`,
+      projectBadge: 'Project',
+      projectTasks: (n) => `${n} ${n === 1 ? 'task chat' : 'task chats'}`,
+      projectOverview: 'Overview only',
+      openProject: 'Open project',
+      projectGone: 'Project deleted',
       files: (n) => `${n} ${n === 1 ? 'file' : 'files'} included`,
       unfinished: 'Not finished: only the gist with the files is on GitHub, without the page. Remove it.',
       openFiles: 'Open the files on GitHub',
@@ -4216,6 +4518,71 @@ export const en: Messages = {
       openGist: 'Open the gist on GitHub',
       removed: (n) => `Removed ${n} shared ${n === 1 ? 'page' : 'pages'}.`,
       failed: (title, error) => `"${title}" was not removed: ${error}`,
+    },
+    project: {
+      button: 'Share',
+      buttonTitle: 'Copy the project as Markdown, or share it as a public link',
+      menuItem: 'Share project',
+      title: 'Share this project',
+      intro:
+        "Anyone with the link can browse this project's overview and selected task conversations. The link doesn't show up in searches.",
+      sectionsHeading: 'Project sections to include',
+      sectionGoal: 'Goal, progress and requirements brief',
+      sectionMap: 'Task dependency map',
+      sectionBoard: 'Board cards',
+      sectionMessages: 'Project messages',
+      sectionLedger: 'Project working state ledger',
+      tasksHeading: 'Task conversations to include',
+      tasksHint: 'Each checked task becomes its own page linked from the overview, task map, and board cards.',
+      selectAllTasks: 'Select all tasks',
+      deselectAllTasks: 'Deselect all',
+      taskStreaming: 'Still replying: wait until done or uncheck',
+      taskEmpty: 'No messages yet',
+      taskDiscovery: 'Requirements clarification',
+      taskMessagesCount: (n) => `${n} ${n === 1 ? 'message' : 'messages'}`,
+      preparingTask: (done, total) => `Preparing project and task pages (${done}/${total})…`,
+      preparingHub: 'Preparing project overview…',
+      uploading: 'Uploading to GitHub…',
+      linkHint:
+        "Uploads the project overview and selected task pages together into one secret gist with your GitHub CLI (gh) account, shown on Harness Relay's website. Anyone with the link can browse between tasks; it is not listed or searchable.",
+      nothingSelected: 'Check at least one section or one task to share.',
+      streamingBlocked: 'A selected task is still replying: wait for it to finish, or uncheck it first.',
+      tasksLimit: (max: number) => `At most ${max} task conversations can be included in one shared project.`,
+      tasksIncluded: (n) => `${n} task ${n === 1 ? 'conversation page is' : 'conversation pages are'} included.`,
+      card: 'Shared project',
+      summaryProgress: (done, total) => `${done}/${total} tasks done`,
+      summaryTasks: (n) => `${n} ${n === 1 ? 'task' : 'tasks'}`,
+      backToProject: (name) => `← Back to "${name}"`,
+      prevTask: '← Previous task',
+      nextTask: 'Next task →',
+      taskPosition: (index, total) => `Task ${index} of ${total}`,
+      openTask: 'Read conversation →',
+      viewSource: 'View source reply →',
+      briefHeading: 'Requirements specification',
+      goalAttachmentsHeading: 'Goal attachments',
+      mapLegendDepends: 'Dependency',
+      mapLegendMessages: 'Messages',
+      toAll: 'All tasks',
+      toUser: 'User',
+      noTasks: 'No tasks in this project yet.',
+      noCards: 'No cards yet',
+      noMessages: 'No cross-task messages yet',
+      noLedger: 'No active ledger entries',
+      handoffOwner: 'Owner',
+      handoffCriteria: 'Criteria',
+      handoffScope: 'Scope',
+      handoffRisks: 'Risks',
+      handoffArtifact: 'Artifact',
+      evidenceVerified: 'Verified',
+      evidenceApproved: 'Approved',
+      evidenceSelf: 'Self-reported',
+      dependsOn: (names) => `Depends on: ${names}`,
+      navOverview: 'Overview',
+      navMap: 'Map',
+      navTasks: 'Tasks',
+      navBoard: 'Board',
+      navMessages: 'Messages',
+      navLedger: 'Ledger',
     },
   },
 
@@ -4278,6 +4645,45 @@ export const en: Messages = {
     codexAccountsHint: 'Open Connected accounts in ChatGPT to check which account is signed in.',
     manageHosted: 'Manage connection',
     hostedSlackHint: 'Connect the member you use to your Slack workspace. Your workspace may require administrator approval.',
+    hostedQuickTitle: 'Quick connect (no OAuth setup, for Claude / Codex)',
+    hostedQuickHint: 'Authorize once in Claude or Codex—no Google Cloud or Microsoft Entra app registration needed.',
+    hostedServices: {
+      slack: 'Slack',
+      gmail: 'Gmail',
+      'google-calendar': 'Google Calendar',
+      'google-drive': 'Google Drive',
+      'outlook-mail': 'Outlook Mail',
+      'outlook-calendar': 'Outlook Calendar',
+    },
+    gmailAppPasswordTitle: 'Quick direct connect: Gmail App Password (30 seconds, no 7-day expiry)',
+    gmailAppPasswordHint:
+      'With 2-Step Verification enabled, create a 16-character App Password to connect directly for all members and mail triggers.',
+    gmailAppPasswordLabel: 'Google App Password',
+    gmailAppPasswordHelp: 'Create a Google App Password',
+    icsTitle: 'Read-only subscription link (iCal .ics, no OAuth setup)',
+    icsHint: 'Copy the secret address in iCal format from Google Calendar (Settings → Integrate calendar) to read events without OAuth.',
+    icsName: 'Calendar name',
+    icsUrl: 'Private iCal (.ics) URL',
+    icsBadge: 'Read-only (.ics)',
+    icsSwitchToIcs: 'Use a read-only .ics subscription link instead',
+    icsSwitchToCaldav: 'Use CalDAV instead (read & write)',
+    advancedOAuthTitle: 'Advanced direct connect (OAuth 2.0)',
+    outlookPsTitle: 'Quick direct connect: Microsoft Graph sign-in (no Entra app needed)',
+    outlookPsHint:
+      'Sign in with a work or school Microsoft 365 account via device code to read mail and manage calendar without registering an OAuth app.',
+    outlookPsSignIn: 'Sign in to Outlook with Microsoft Graph',
+    outlookPsPowerShell: 'Zero-OAuth Outlook sign-in needs PowerShell 7 and Microsoft Graph. Relay can install both on this computer.',
+    outlookPsInstallGraph: 'Install Microsoft Graph for Outlook',
+    outlookPsInstalling: 'Preparing Outlook sign-in…',
+    outlookPsWaiting: 'Getting a sign-in code from Microsoft…',
+    outlookPsSendHint: 'To draft or send mail from Relay, enable sending. Every outgoing email still waits for your confirmation.',
+    outlookPsEnableSend: 'Enable sending & drafts',
+    outlookPsDisableSend: 'Turn off sending',
+    outlookPsSendEnabled: 'Sending & drafts enabled',
+    gwsTitle: 'Local Google Workspace CLI (gwscli)',
+    gwsConnected: (account: string) => `Connected via local gwscli (${account})`,
+    gwsSignedOut: 'Local gwscli detected. Run gwscli auth login to read Drive without setting up Google OAuth in Relay.',
+    gwsRefresh: 'Recheck gwscli',
     postingAssistants: (count) => 'Members who can draft messages' + (count ? ' · ' + count : ''),
 
     connectApp: (name) => `Connect ${name}`,
@@ -4468,7 +4874,8 @@ export const en: Messages = {
         'Apply vetted offline skills, official HTTPS MCP servers, and built-in apps by workflow scenario—on-demand by default and never auto-upgraded.',
       mail: 'Connect Gmail, Outlook or another mailbox.',
       calendar: 'Connect Apple Calendar (iCloud), Google Calendar, Outlook or another CalDAV calendar.',
-      browser: 'Open pages, read them and take screenshots in a chat.',
+      browser:
+        'Open pages, scroll, fill forms, press keys and take screenshots in an isolated browser (with optional local Chromium browser mode).',
       computer:
         'A Linux desktop (Cua) the members and you share: screenshots, clicks, typing and commands, and you can take control at any time.',
       drive: 'Find files and read Google Docs. Preview and confirm document changes in Relay.',
@@ -4498,6 +4905,41 @@ export const en: Messages = {
         `The full path of a Chromium, Chrome or Edge executable. Left empty, ${env ? `RELAY_BROWSER's (${env}), else ` : ''}the first found on this computer: Chrome, Chromium or Edge, then Playwright's Chromium. Chats that start after a change use it.`,
       browserUsing: (path) => `In use: ${path}`,
       browserNone: 'No browser found: the browser tools cannot start until you set one, or install Chrome, Chromium or Edge.',
+      localChrome: {
+        title: 'Advanced: Connect my local browser',
+        enabledBadge: 'On',
+        intro:
+          "Keep Harness Relay's isolated browser as the safe default for public pages and automations. Turn this on to also attach your running local Chromium browser (Chrome, Edge, Brave, Arc, Vivaldi, or Chromium) via Chrome DevTools MCP when an interactive chat needs your signed-in tabs, multi-tab OAuth popups, downloads, or DevTools.",
+        warning:
+          'Security notice: Connecting your personal browser lets members read and act inside your signed-in accounts on open tabs. Desktop only — never attached to scheduled or unattended automations. Chrome 144+ prompts Allow on each connection; CDP mode accepts loopback addresses on this computer only.',
+        toggleLabel: 'Connect my running local browser (opt-in)',
+        checkDesktopOk: 'Local desktop session detected',
+        checkDesktopMissing: 'Not available on headless, SSH, or container servers (requires a local desktop GUI)',
+        checkNpxOk: 'npx is available on PATH',
+        checkNpxMissing: 'npx was not found on PATH (install Node.js to run Chrome DevTools MCP)',
+        checkChromeOk: 'Local Chromium browser detected',
+        checkChromeMissing: 'No local Chrome, Chromium, or Edge executable detected on this computer',
+        modeLegend: 'Connection mode',
+        modeAutoTitle: 'Google Chrome 144+ (recommended)',
+        modeAutoHint: 'Auto-connect with a per-session Allow dialog in Chrome.',
+        modeCdpTitle: 'Other Chromium browsers (Edge, Brave, Arc, Vivaldi, Chromium)',
+        modeCdpHint: 'Connect through a local debug port on this computer (--remote-debugging-port).',
+        setupAutoTitle: 'How to enable in Google Chrome (144+):',
+        step1: 'Open this address in Chrome and turn on Remote debugging:',
+        step2: 'Keep Chrome running. When a member connects during an interactive chat, click Allow in Chrome’s prompt.',
+        setupCdpTitle: 'How to connect Edge, Brave, Arc, Vivaldi, Chromium, or a custom Chrome profile:',
+        cdpUrlLabel: 'Local debug address (loopback only)',
+        cdpUrlHint: 'Only http://127.0.0.1:<port>, http://localhost:<port>, or http://[::1]:<port> (never a Harness Relay port).',
+        cdpSave: 'Save',
+        cdpSaved: 'Saved',
+        cdpStep1:
+          'Start your Chromium browser with remote debugging enabled (Chromium 136+ also requires a separate --user-data-dir folder):',
+        cdpStep2: 'Keep that browser open and save its local address above. Never expose a remote debugging port outside this computer.',
+        unsupportedBrowsersNote:
+          'Not supported for live attachment: Safari (no Chrome DevTools Protocol) and Firefox (uses WebDriver BiDi). Use the built-in isolated browser for those workflows.',
+        cliNote:
+          'Works directly with Claude Code, Codex, Antigravity, and Cursor; sandboxed CLIs (Grok, Muse Code, open agents, custom ACP) require Full Access; Copilot ACP does not support stdio MCP.',
+      },
       unavailable: {
         'not-started': 'Not available now: the server could not start them (its log says why).',
         'no-node':
@@ -4617,15 +5059,8 @@ export const en: Messages = {
         dismiss: 'Dismiss scenario tool kits tip',
       },
       onboarding: {
-        memberNextHint:
-          'Your first member is ready. Next, apply a scenario tool kit tailored to your work before asking your first question.',
-        memberNextAction: 'Next: Pick scenario tool kits',
-        memberSkipAsk: 'Skip and try a question',
-        kitsHint:
-          'Pick a scenario kit for your workflow (applied on-demand by default with zero overhead on unrelated chats), then ask your first question.',
-        kitsAppliedHint: (count) => `${count} ${count === 1 ? 'tool' : 'tools'} applied! You are ready to ask your first question.`,
+        memberNextHint: 'Your first member is ready. You can now ask your first question.',
         startAsking: 'Start asking',
-        skipAsking: 'Skip, ask a question',
       },
       kind: {
         skill: 'Skill',
@@ -4691,17 +5126,17 @@ export const en: Messages = {
         'product-design': {
           name: 'Product Specs & Prototyping',
           summary:
-            'Turn interviews into PRDs, critique UX flows and screens, run accessibility audits, outline pitch decks, and build live prototypes.',
+            'Turn interviews into PRDs, critique UX flows and screens, run accessibility audits, outline pitch decks, and build live prototypes or HyperFrames HTML launch videos.',
         },
         'marketing-research': {
           name: 'Marketing, Copy & Video',
           summary:
-            'Analyze live competitor pricing pages, write and edit conversion copy, and plan short-form or launch video storyboards and edit cut lists.',
+            'Analyze live competitor pricing pages, write and edit conversion copy, plan video storyboards and cut lists, and build Manim math animations or HyperFrames HTML videos.',
         },
         'deep-research': {
           name: 'Deep Research & Learning',
           summary:
-            'Cross-check studies with inline citations, build decision briefs and deck storylines, learn deeply via Feynman coaching, and connect note vaults.',
+            'Cross-check studies with inline citations, build decision briefs and deck storylines, learn via Feynman coaching, create Manim math explainers, and connect note vaults.',
         },
         'data-analytics': {
           name: 'Data Engineering, BI & AI',
@@ -4873,6 +5308,16 @@ export const en: Messages = {
           name: 'Video cut plan & EDL review (video-cut-review)',
           description:
             'Create a time-coded edit decision list (EDL) with dead-air trims, B-roll cues, caption safe-zone QA, and 16:9 / 9:16 delivery specs.',
+        },
+        'skill:manim-math-animation': {
+          name: 'Math & technical animation (manim-math-animation)',
+          description:
+            'Plan 3Blue1Brown-style explainer storyboards (scenes.md) and build/render animations locally with Manim Community (MathTex, Axes, ThreeDScene, ValueTracker).',
+        },
+        'skill:hyperframes-video': {
+          name: 'HTML programmatic video (hyperframes-video)',
+          description:
+            'Author, lint, preview, and render deterministic HTML/CSS/GSAP videos (product launches, explainers, kinetic type, charts, and 16:9 / 9:16 clips) locally with HyperFrames.',
         },
         'skill:deck-outline': {
           name: 'Presentation deck outline (deck-outline)',
@@ -5404,6 +5849,16 @@ export const en: Messages = {
           name: 'FFmpeg CLI (ffmpeg)',
           description: 'Official media toolkit for offline video cutting, transcoding, audio normalization, and frame grabs.',
         },
+        'cli:manim': {
+          name: 'Manim Community CLI (manim)',
+          description:
+            'Official Manim Community CLI for rendering 2D/3D math and technical explainer animations locally (requires FFmpeg and LaTeX for MathTex).',
+        },
+        'cli:hyperframes': {
+          name: 'HyperFrames CLI (hyperframes)',
+          description:
+            'Official open-source HyperFrames CLI for checking, snapshotting, previewing, and rendering HTML/CSS/GSAP compositions to MP4 locally (uses local Chromium and FFmpeg).',
+        },
         'cli:blender': {
           name: 'Blender CLI (blender)',
           description: 'Official Blender CLI for headless 3D inspection, baking, and glTF/FBX/USD asset export.',
@@ -5644,6 +6099,8 @@ export const en: Messages = {
     wholeTeamHint: 'Whole team when none selected',
     annotatePlaceholder: 'Ask or request a change…',
     annotateDefaultPrompt: 'Please take a look at the selected region:',
+    annotationScreenshotAlt: 'Selected region screenshot',
+    annotationDetails: 'Selection details',
     sendToMember: 'Send',
     reload: 'Reload',
     download: 'Download',
@@ -6006,6 +6463,15 @@ export const en: Messages = {
     steps: { prepare: 'Prepare', build: 'Build', start: 'Start' },
     stepNow: { prepare: 'Preparing…', build: 'Building…', start: 'Starting…' },
     stepFailed: { prepare: "Preparing didn't finish.", build: "The build didn't finish.", start: "Starting didn't finish." },
+    stages: {
+      snapshot: 'Preparing project files…',
+      image: 'Downloading preview runtime image…',
+      packages: (done: number, total: number) => `Downloading packages (${done}/${total})…`,
+      install: 'Installing dependencies…',
+      build: 'Building app…',
+      collect: 'Collecting built output…',
+      start: 'Starting preview server…',
+    },
     opened: 'The preview is open.',
     needsDocker: 'This preview needs Docker.',
     invalid: 'This address could not be opened on a separate preview origin.',
@@ -6227,6 +6693,32 @@ export const en: Messages = {
     downloadHint: (name) => `Save ${name} to this device`,
     pdfPages: (n) => (n === 1 ? '1 page' : `${n} pages`),
     pdfPage: (n, total) => `Page ${n} of ${total}`,
+    officeSheets: (n) => (n === 1 ? '1 sheet' : `${n} sheets`),
+    officeSlides: (n) => (n === 1 ? '1 slide' : `${n} slides`),
+    officeSlideOf: (n, total) => `Slide ${n} of ${total}`,
+    officeSheetTabs: 'Sheets',
+    officeNotes: 'Speaker notes',
+    officeImage: 'Embedded image',
+    officeCoverPreview: 'Cover preview',
+    officeEmptySheet: 'This sheet is empty.',
+    officeEmptyDoc: 'This document has no readable content.',
+    officeMoreBlocks: (n) => (n === 1 ? 'Show 1 more block' : `Show ${n} more blocks`),
+    officeMoreSlides: (n) => (n === 1 ? 'Show 1 more slide' : `Show ${n} more slides`),
+    officeEncrypted: 'This file is password-protected and cannot be previewed here. Download it to open in native Office.',
+    officeTooLarge: (size) => `This file is larger than the ${size} preview limit. Download it to open in native Office.`,
+    officeTruncated: 'Large file: only the beginning is shown. Download it to view everything in native Office.',
+    officeNotice: {
+      document:
+        'Simplified preview (differs from native Office): shows text, lists, tables, and embedded images only. Page breaks, layout, headers/footers, floating elements, track changes, comments, equations, and macros are not rendered—download to view in native Office.',
+      spreadsheet:
+        'Simplified preview (differs from native Office): shows sheet cell text and cached formula results only. Formulas are not recalculated, and charts, conditional formatting, merged-cell styling, pivot tables, and macros are omitted—download to open in native Office.',
+      presentation:
+        'Simplified preview (differs from native Office): shows slide text, tables, embedded images, and speaker notes in order. Slide positioning, themes, shapes, animations, and embedded media are not rendered—download to open in native Office.',
+      iworkPdf:
+        'Embedded preview (may differ slightly from native Apple iWork): shows the QuickLook PDF saved inside this file without interactivity, formulas, or animations. Download to open in Pages, Numbers, or Keynote on Mac.',
+      iworkImage:
+        'Embedded cover preview only (not full content): modern Apple iWork files (.pages, .numbers, .key) use a proprietary binary format, so full pages, sheets, or slides cannot be parsed here. Download to open on Mac, or export as PDF or Office.',
+    },
     lines: (n) => (n === 1 ? '1 line' : `${n} lines`),
     back: 'Back to the list',
     linkHint: 'Symbolic link',
@@ -6355,11 +6847,20 @@ export const en: Messages = {
       downloading: (percent) => `Downloading the update… (${percent}%)`,
       installing: 'Installing the update…',
       waiting: 'Update ready: it switches once replies finish.',
+      rollbackDownloading: (percent) => `Downloading previous version… (${percent}%)`,
+      rollbackRestoring: 'Rolling back to the previous version…',
+      rollbackWaiting: 'Previous version ready: it switches once replies finish.',
       update: 'Update',
       whatChanged: 'What’s changed',
       confirmHere: 'Confirm the update in the dialog Harness Relay opened.',
       confirmThere: 'Confirm the update on the computer that runs Harness Relay, in the dialog it opened.',
-      hint: 'The desktop app checks GitHub for a new version every hour; Check again checks at once (at most every five minutes). An update waits for replies to finish before it switches.',
+      rollbackLabel: (version) => `Previous version kept: ${version}`,
+      rollbackOnlineNote: ' (downloads and verifies the official installer when rolling back)',
+      rollbackSchemaNote: ' (this version upgraded the database schema; you can restore the pre-update snapshot when rolling back)',
+      rollbackButton: (version) => `Roll back to ${version}`,
+      confirmRollbackHere: 'Confirm the rollback in the dialog Harness Relay opened.',
+      confirmRollbackThere: 'Confirm the rollback on the computer that runs Harness Relay, in the dialog it opened.',
+      hint: 'The desktop app checks GitHub for a new version every hour; Check again checks at once (at most every five minutes). An update waits for replies to finish before it switches, and keeps the previous version so you can roll back if needed.',
     },
     language: 'Language',
     languageHint: 'Chosen from your browser language on the first visit, then remembered in this browser.',
@@ -6467,7 +6968,7 @@ export const en: Messages = {
       hints: {
         member:
           'Install or update it, sign in and accounts, API keys, default model and reasoning effort, per-turn limits, executable, environment variables.',
-        openAgent: 'Install or update it, the model connection it uses, its default model, turn limits and its own settings.',
+        openAgent: 'Install or update it, dry-run its model connection, set its default model, turn limits and its own settings.',
         homeScreen: 'Open Harness Relay on a phone or tablet, as it runs on this computer, and add it to the Home Screen.',
       },
       /** Other words each one is found by (not shown), separated by commas: words people type. */
@@ -6484,7 +6985,8 @@ export const en: Messages = {
           'lead config, agent config, mcp, mcp server, skill, skills, hook, hooks, tool, tools, memory, instructions, plugins, subagents, override, custom',
         member:
           'sign in, sign out, log in, login, log out, logout, pause, resume, paused, account, API key, token, model, reasoning effort, executable, path, environment variables, env, install, update, roll back, usage, plan, quota, credits, limits, subagents',
-        openAgent: 'open source, open agent, model connection, endpoint, pause, resume, paused, install, update, model, steps',
+        openAgent:
+          'open source, open agent, model connection, endpoint, dry run, test connection, pause, resume, paused, install, update, model, steps',
         memberLimit: 'cost limit, per-turn limit, session limit, USD, steps, cap, budget',
         backends:
           'model connections, endpoint, API key, provider, OpenAI, Anthropic, xAI, Ollama, local Ollama, install, remove, warm up, memory check, vLLM, llama.cpp, OpenAI-compatible, local model, context window',
@@ -6503,7 +7005,7 @@ export const en: Messages = {
         heptabase: 'knowledge base, whiteboards, notes, cards',
         obsidian: 'notes, Markdown, vault',
         github: 'gh, pull requests, PR, repository, share, sign in',
-        browser: 'web pages, websites, screenshots, Chrome, Chromium, web',
+        browser: 'web pages, websites, screenshots, Chrome, Chromium, Edge, Brave, Arc, Vivaldi, CDP, web',
         computer: 'Linux desktop, virtual machine, VM, container, Docker, take control, remote desktop',
         oauth: 'OAuth, sign-in settings, client ID, client secret, app registration, Google, Microsoft, tenant',
         notifications: 'notifications, sound, push, alerts, chime',
@@ -6586,6 +7088,35 @@ export const en: Messages = {
         "The Claude subscription and Grok's sign-in cannot be used by these CLIs (Anthropic does not allow its subscription in third-party programs): use an API key or your own endpoint.",
       goBackends: 'Go to Model connections →',
       noCliDefault: 'CLI default: none (members need a model)',
+      dryRun: {
+        title: 'Test model connection (dry run)',
+        hint: 'Sends a minimal read-only ping inside an isolated empty folder and sandbox to verify this CLI can reach and answer with your model connection, without changing files or chats.',
+        modelLabel: 'Model to test',
+        customOption: 'Custom model ID…',
+        customPlaceholder: 'e.g. openai/gpt-5.4-nano or ollama/qwen3:8b',
+        noModelsOption: 'No models listed yet (enter a custom ID or add a Model connection)',
+        run: 'Test connection',
+        rerun: 'Test again',
+        running: 'Testing…',
+        cancel: 'Cancel',
+        needInstall: 'Install this CLI first to run a dry-run connection test.',
+        needUpdate: 'Update this CLI to a supported version before running a dry-run test.',
+        needBackend: 'Add an API key or custom endpoint under Model connections below before testing.',
+        needModel: 'Choose or enter a model ID as "backend/model" to test.',
+        outcomes: {
+          ok: 'Model connection succeeded',
+          'missing-model': 'No model selected',
+          'missing-backend': 'Model connection not configured',
+          'sandbox-refused': 'Blocked by sandbox',
+          cancelled: 'Dry run cancelled',
+          timeout: 'Connection timed out',
+          'cli-error': 'Model connection failed',
+          'empty-reply': 'Model returned an empty reply',
+        },
+        replyLabel: 'Reply',
+        tokens: (inp, out) => `${inp} in · ${out} out tokens`,
+        cost: (usd) => `$${usd < 0.0001 ? '<0.0001' : usd.toFixed(4)}`,
+      },
       sandboxTerminal: {
         label: 'Let OpenHands use a terminal in the sandbox: its commands can then read and write your other terminal windows',
         detail:
@@ -6724,7 +7255,8 @@ export const en: Messages = {
       keyUnreadable:
         'Could not be read from the credential store (it may be locked, or the key it was encrypted with is gone); enter it again to replace it.',
       endpoints: 'Custom endpoints',
-      endpointAccess: 'Works with the five open-source members above, plus Claude Code, Codex, Grok and GitHub Copilot.',
+      endpointAccess:
+        'Works with the five open-source members above, plus Anthropic Claude Code, OpenAI Codex, xAI Grok and GitHub Copilot.',
       endpointsHint: 'Add an OpenAI-compatible server and choose which models appear in your members’ model menus.',
       loadModels: 'Load models',
       confirmUnverifiedModels: 'Save these model IDs without verification?',
@@ -6754,12 +7286,12 @@ export const en: Messages = {
       deleted: 'Deleted',
       deletedEndpoints: 'Deleted endpoints',
       deletedEndpointsHint:
-        "Claude Code, Codex, Grok and GitHub Copilot members still on a model of one of these (its id/…) fail their turn instead of reaching the CLI's own service. If a model of a CLI's own starts with the same name (a qwen/… of your Codex config, say), forget the endpoint to use that model again.",
+        "Anthropic Claude Code, OpenAI Codex, xAI Grok and GitHub Copilot members still on a model of one of these (its id/…) fail their turn instead of reaching the CLI's own service. If a model of a CLI's own starts with the same name (a qwen/… of your Codex config, say), forget the endpoint to use that model again.",
       forgetDeleted: 'Forget',
       forgotten: (id) => `Forgot "${id}"`,
       limitsTitle: 'Context windows and output limits',
       limitsHint:
-        "How many tokens each model can hold at once (its context window, the answer's included), and the most one answer may have. Save reads the context window from the server where it reports one (vLLM and llama.cpp do); a number you type wins. OpenCode, Goose, Pi, OpenHands, Claude Code, Codex, Grok and GitHub Copilot apply it, and the RLM sub-model's questions stay within it; Cline cannot compact over ACP and does not use it.",
+        "How many tokens each model can hold at once (its context window, the answer's included), and the most one answer may have. Save reads the context window from the server where it reports one (vLLM and llama.cpp do); a number you type wins. OpenCode, Goose, Pi, OpenHands, Anthropic Claude Code, OpenAI Codex, xAI Grok and GitHub Copilot apply it, and the RLM sub-model's questions stay within it; Cline cannot compact over ACP and does not use it.",
       contextWindow: 'Context window (tokens)',
       outputLimit: 'Output limit (tokens)',
       fromServer: (n) => `${n} (from the server)`,
@@ -6782,7 +7314,7 @@ export const en: Messages = {
       ollama: {
         title: 'Ollama (local)',
         access:
-          'Install Ollama in one click and connect local models for open-source members, Claude Code, Codex, Grok and GitHub Copilot.',
+          'Install Ollama in one click and connect local models for open-source members, Anthropic Claude Code, OpenAI Codex, xAI Grok and GitHub Copilot.',
         hint: 'Connect multiple local models one by one. Harness Relay checks available memory before connecting and warms up each model before adding it; only one model preparation runs at a time.',
         notInstalled: 'Ollama is not installed',
         managedRunning: (version) => `Ollama${version ? ` v${version}` : ''} (managed by Harness Relay) · Running`,
@@ -6836,23 +7368,23 @@ export const en: Messages = {
     },
     ownEndpoint: {
       claude:
-        'Claude Code can also run on your own endpoint (Model connections): give a member one of its models, such as homelab/gemma4:e4b, or pick one under Default model and reasoning effort below to make it the default for members without a model of their own. The server must also serve the Anthropic Messages API (/v1/messages); Claude Code then needs no sign-in, and yours is not sent there.',
+        'Anthropic Claude Code can also run on your own endpoint (Model connections): give a member one of its models, such as homelab/gemma4:e4b, or pick one under Default model and reasoning effort below to make it the default for members without a model of their own. The server must also serve the Anthropic Messages API (/v1/messages); Anthropic Claude Code then needs no sign-in, and yours is not sent there.',
       codex:
-        'Codex can also run on your own endpoint (Model connections): give a member one of its models, such as homelab/gemma4:e4b, or pick one under Default model and reasoning effort below to make it the default for members without a model of their own. The server must also serve the Responses API (/v1/responses); Codex then needs no sign-in, and yours is not sent there. It sends only an effort every endpoint takes (none, low, medium, high), medium in place of another.',
-      grok: "Grok can also run on your own endpoint (Model connections): give a member one of its models, such as homelab/gemma4:e4b, or pick one under Default model and reasoning effort below to make it the default for members without a model of their own. The server must serve Chat Completions (/v1/chat/completions). Grok still needs its sign-in (or an API key) to start, but does not send it there; Harness Relay adds the endpoints' models to Grok's config.toml, hidden from Grok's own model picker. These models run without an effort.",
+        'OpenAI Codex can also run on your own endpoint (Model connections): give a member one of its models, such as homelab/gemma4:e4b, or pick one under Default model and reasoning effort below to make it the default for members without a model of their own. The server must also serve the Responses API (/v1/responses); OpenAI Codex then needs no sign-in, and yours is not sent there. It sends only an effort every endpoint takes (none, low, medium, high), medium in place of another.',
+      grok: "xAI Grok can also run on your own endpoint (Model connections): give a member one of its models, such as homelab/gemma4:e4b, or pick one under Default model and reasoning effort below to make it the default for members without a model of their own. The server must serve Chat Completions (/v1/chat/completions). xAI Grok still needs its sign-in (or an API key) to start, but does not send it there; Harness Relay adds the endpoints' models to Grok's config.toml, hidden from Grok's own model picker. These models run without an effort.",
       copilot:
-        "Copilot can also run on your own endpoint (Model connections): give a member one of its models, such as homelab/gemma4:e4b, or pick one under Default model and reasoning effort below to make it the default for members without a model of their own. The server must serve Chat Completions (/v1/chat/completions); Harness Relay points Copilot at it with Copilot's own BYOK variables (COPILOT_PROVIDER_*), so Copilot then needs no GitHub sign-in, and yours is not sent there. It sends only an effort every endpoint takes (low, medium, high).",
+        "GitHub Copilot can also run on your own endpoint (Model connections): give a member one of its models, such as homelab/gemma4:e4b, or pick one under Default model and reasoning effort below to make it the default for members without a model of their own. The server must serve Chat Completions (/v1/chat/completions); Harness Relay points GitHub Copilot at it with Copilot's own BYOK variables (COPILOT_PROVIDER_*), so GitHub Copilot then needs no GitHub sign-in, and yours is not sent there. It sends only an effort every endpoint takes (low, medium, high).",
     },
     apiKeyHelp: {
       claude:
-        'Once saved, Harness Relay passes ANTHROPIC_API_KEY when it starts Claude Code (API billing, which takes precedence over a subscription sign-in).',
-      codex: 'Runs codex login --with-api-key; Codex keeps the key itself (replacing the current ChatGPT sign-in).',
-      grok: 'Once saved, Harness Relay passes XAI_API_KEY when it starts Grok.',
+        'Once saved, Harness Relay passes ANTHROPIC_API_KEY when it starts Anthropic Claude Code (API billing, which takes precedence over a subscription sign-in).',
+      codex: 'Runs codex login --with-api-key; OpenAI Codex keeps the key itself (replacing the current ChatGPT sign-in).',
+      grok: 'Once saved, Harness Relay passes XAI_API_KEY when it starts xAI Grok.',
       antigravity:
-        'Once saved, Harness Relay passes GEMINI_API_KEY when it starts Antigravity, and adds modelProvider: "gemini" to that run\'s own settings, so it runs on the Gemini API (billed by usage) instead of your Google sign-in; your own settings file is not changed.',
+        'Once saved, Harness Relay passes GEMINI_API_KEY when it starts Google Antigravity, and adds modelProvider: "gemini" to that run\'s own settings, so it runs on the Gemini API (billed by usage) instead of your Google sign-in; your own settings file is not changed.',
       copilot:
-        'Once saved, Harness Relay passes COPILOT_GITHUB_TOKEN when it starts Copilot (ahead of the GitHub sign-in it keeps). Use a fine-grained personal access token with the "Copilot Requests" permission; Copilot does not take classic tokens (ghp_).',
-      muse: 'Once saved, Harness Relay passes META_API_KEY when it starts Muse Code, which then runs on that key (Meta API billing) instead of your Meta account sign-in.',
+        'Once saved, Harness Relay passes COPILOT_GITHUB_TOKEN when it starts GitHub Copilot (ahead of the GitHub sign-in it keeps). Use a fine-grained personal access token with the "Copilot Requests" permission; GitHub Copilot does not take classic tokens (ghp_).',
+      muse: 'Once saved, Harness Relay passes META_API_KEY when it starts Meta Muse Code, which then runs on that key (Meta API billing) instead of your Meta account sign-in.',
     },
     cliInstall: {
       install: (p) => `Install ${p}`,
@@ -7257,13 +7789,13 @@ export const en: Messages = {
       modelSwitches: {
         label: 'Automatic model switches in a turn',
         description:
-          "How many times a member's turn may move to another model of its CLI, or the same model on another account, when its model keeps failing or its plan's limit is reached. Never to another CLI, nor off your own endpoint. 0 turns switching off.",
+          "How many times a member's turn, team design or lead review may move to another model of its CLI, or the same model on another account, when its model keeps failing or its plan's limit is reached. Never to another CLI, nor off your own endpoint. 0 turns switching off.",
         unit: 'times',
       },
       restartResumes: {
         label: 'Continue after a restart',
         description:
-          'How many times in a row a reply cut off when Harness Relay stopped (a restart, an update, a crash) carries on by itself once it starts again. 0: it waits for you to Continue.',
+          'How many times in a row a team design, reply, team checks, lead review, side follow-up or cross-project relay cut off when Harness Relay stopped (a restart, an update, a crash) carries on by itself once it starts again. 0: it waits for you to Continue.',
         unit: 'times',
       },
       turnHeartbeatMinutes: {
@@ -7436,16 +7968,16 @@ export const en: Messages = {
     steps: [
       {
         title: 'Meet Harness Relay',
-        body: 'Claude Code, Codex, Copilot and other AI members team up in one chat to get your task done, all on your own computer.',
+        body: 'Anthropic Claude Code, OpenAI Codex, GitHub Copilot and other AI members team up in one chat to get your task done, all on your own computer.',
       },
       {
         title: 'Get a member ready',
-        body: 'Add members in Settings (keys, Ollama, or custom ACP). Pause without signing out; toggle avatars, route lead tasks by model, set lead agent config & memory, or use Search settings.',
+        body: 'Add members in Settings (keys, Ollama, ACP) & dry-run open agents. Pause anytime; toggle avatars, route lead tasks by model, set lead agent config & memory, or use Search settings.',
         action: 'Open Settings',
       },
       {
         title: 'Apps & scenario kits',
-        body: 'Apply vetted offline skills, official HTTPS MCPs and built-in apps by workflow—on-demand to save tokens, for built-in or custom ACP members. Auto team can also suggest tools.',
+        body: 'Built-in Browser is on (Shadow DOM, optional local Chromium); quick-connect mail/Drive without OAuth setup, apply custom ACP kits, or let members suggest & enable tools in chat.',
         action: 'Open Tools',
       },
       {
@@ -7455,12 +7987,12 @@ export const en: Messages = {
       },
       {
         title: 'While the team works',
-        body: 'Follow replies, listen, or stop; use Search or Ask lead (voice in/out) to check progress. ⋯ → Files edits folders. Long commands run as jobs that wake members.',
+        body: 'Follow replies, listen, or stop; use Search or Ask lead to check progress. Pin chats, groups & projects and drag to reorder them. Long commands run as jobs that wake members.',
         action: 'Open background jobs',
       },
       {
         title: 'After a reply',
-        body: 'Listen to any reply or round briefing, inspect recalled memories, or follow up privately in a side panel; past follow-ups stay clickable. / picks skills; replies hold cards.',
+        body: 'Listen to any reply or round briefing, inspect recalled memories, follow up privately in a side panel, or switch members when a model policy blocks a reply. / picks skills.',
         action: 'Open Voice output',
       },
       {
@@ -7474,11 +8006,11 @@ export const en: Messages = {
       },
       {
         title: 'Projects',
-        body: 'Clarify requirements in one chat, track verified cards and the ledger, and ask the lead from the pinned header or blocker shortcuts—answers stream in a read-only side panel.',
+        body: 'Share primary & extra folders; clarify scope, track verified cards & ledger, link related projects for semi-auto lead relays, ask the lead, or share; tasks auto-advance.',
       },
       {
         title: 'Devices & external bots',
-        body: 'Use Tailscale on your phone, or turn on External bots (Remote MCP + OAuth 2.1) for Claude Duet, Grok Bot, OpenAI Dot, and Meta Muse—defaults to Approve for me.',
+        body: 'Complete the 2-step Tailscale setup and add to Home Screen on your phone, or turn on External bots (Remote MCP + OAuth 2.1) for Claude Duet, Grok Bot, OpenAI Dot, and Meta Muse.',
         action: ['Open on another device', 'External bots'],
       },
       {

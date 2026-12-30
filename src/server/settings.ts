@@ -102,6 +102,7 @@ import { ConnectorStore } from './connectors/accounts';
 import { McpOAuth } from './oauth/mcp';
 import { OAuthService } from './oauth/service';
 import { OAuthStore } from './oauth/store';
+import { normalizeTsNetHost } from './tailscale';
 
 export const DATA_DIR = resolve(process.env.RELAY_DATA_DIR ?? join(process.cwd(), 'data'));
 export const DB_FILE = join(DATA_DIR, 'relay.db');
@@ -501,6 +502,8 @@ export class SettingsStore {
   private agentsView: string;
   /** Where "Open AgentsView" goes, when not to `agentsView`. */
   private agentsViewLinkValue: string;
+  /** User-configured Tailscale `.ts.net` hostname saved by Setup so standalone restarts keep allowing it. */
+  private tailscaleHostValue: string;
   /** The account folders that could not be made, each said once (env() runs for every CLI start and status check). */
   private madeHomes = new Set<string>();
   /** With a keyring: accounts (`slot`) whose key is still in the database because moving it failed. */
@@ -629,6 +632,7 @@ export class SettingsStore {
     this.rememberOpenAgentRoot();
     this.agentsView = this.appSetting('agentsview_url') ?? '';
     this.agentsViewLinkValue = this.appSetting('agentsview_link') ?? '';
+    this.tailscaleHostValue = normalizeTsNetHost(this.appSetting('tailscale_host')) ?? '';
     this.customAcp = new CustomAcpStore(db);
     const lead = db.prepare("SELECT value FROM app_settings WHERE key = 'lead_agent'").get() as { value: string } | undefined;
     if (lead) {
@@ -1279,6 +1283,17 @@ export class SettingsStore {
   setAgentsViewLink(url: string): void {
     this.agentsViewLinkValue = url;
     this.saveAppSetting('agentsview_link', url);
+  }
+
+  /** Saved Tailscale `.ts.net` hostname from Setup (empty when unset or invalid). */
+  get tailscaleHost(): string {
+    return this.tailscaleHostValue;
+  }
+
+  setTailscaleHost(host: string): void {
+    const clean = normalizeTsNetHost(host) ?? '';
+    this.tailscaleHostValue = clean;
+    this.saveAppSetting('tailscale_host', clean);
   }
 
   /**

@@ -375,3 +375,70 @@ def wsl_docker_needs_restart(group_changed: Bool, server_in_docker_group: Bool) 
       False{}
     case _ _:
       True{}
+
+# --- 8. WSL2 server bundle copy integrity (`COPY_SCRIPT`, `wslServerCopyAction`) ---
+
+type WslCopyAction is Data:
+  WslCopyReuse{}
+  WslCopyInstall{}
+  WslCopyFailIncomplete{}
+
+# Mirrors `wslServerCopyAction()` and `COPY_SCRIPT` in `desktop/src/wsl.ts`:
+# - Reuses a cached WSL2 server directory ONLY when `.complete`, `server.mjs`, AND `web/index.html`
+#   all exist.
+# - Otherwise re-copies from the Windows source if valid (`WslCopyInstall`), or fails closed
+#   (`WslCopyFailIncomplete`) without marking an incomplete bundle `.complete`.
+def wsl_server_copy_action(
+  has_complete: Bool,
+  has_server_mjs: Bool,
+  has_web_index: Bool,
+  src_valid: Bool
+) -> WslCopyAction:
+  match has_complete has_server_mjs has_web_index src_valid:
+    case True{} True{} True{} _:
+      WslCopyReuse{}
+    case _ _ _ True{}:
+      WslCopyInstall{}
+    case _ _ _ False{}:
+      WslCopyFailIncomplete{}
+
+def is_wsl_copy_reuse(a: WslCopyAction) -> Bool:
+  match a:
+    case WslCopyReuse{}:
+      True{}
+    case _:
+      False{}
+
+# --- 9. WSL2 -> Windows loopback bridge admission & fallback gates -----------
+
+# Mirrors `wslBridgePortAllowed()` (`src/shared/wslBridge.ts`):
+# Admits a Windows loopback dial target ONLY when the port is a valid TCP port (1..65535),
+# NOT a blocked Windows system service port (135/139/445/3389/5985/5986), and NOT in the
+# forbidden loop-prevention set (Relay server port, bridge tunnel port, active forwarder ports).
+def wsl_bridge_port_allowed(
+  valid_port: Bool,
+  is_system_port: Bool,
+  is_forbidden_port: Bool
+) -> Bool:
+  match valid_port is_system_port is_forbidden_port:
+    case True{} False{} False{}:
+      True{}
+    case _ _ _:
+      False{}
+
+# Mirrors `wslBridgeFallbackAllowed()` (`src/shared/wslBridge.ts`):
+# Falls back from a failed local WSL2 loopback dial to the Windows host bridge ONLY when the
+# target host is strictly loopback, the port is not one of Harness Relay's own ports, the
+# authenticated Windows bridge is connected, and the local error is local-unreachable
+# (ECONNREFUSED / EHOSTUNREACH / ENETUNREACH / EADDRNOTAVAIL).
+def wsl_bridge_fallback_allowed(
+  is_loopback: Bool,
+  is_relay_port: Bool,
+  bridge_connected: Bool,
+  is_unreachable_err: Bool
+) -> Bool:
+  match is_loopback is_relay_port bridge_connected is_unreachable_err:
+    case True{} False{} True{} True{}:
+      True{}
+    case _ _ _ _:
+      False{}

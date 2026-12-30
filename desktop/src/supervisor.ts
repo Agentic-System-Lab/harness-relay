@@ -57,16 +57,33 @@ interface Request {
  */
 export type ServerRequest = Extract<
   ServerToDesktop,
-  { type: 'update-check' | 'update-install' | 'wsl-setup' | 'wsl-docker-setup' | 'lang' | 'pick-folder' | 'phone-address' }
+  {
+    type:
+      | 'update-check'
+      | 'update-install'
+      | 'update-rollback'
+      | 'wsl-setup'
+      | 'wsl-docker-setup'
+      | 'wsl-bridge'
+      | 'lang'
+      | 'pick-folder'
+      | 'phone-address'
+      | 'tailscale-status'
+      | 'tailscale-setup';
+  }
 >;
 const REQUESTS: ServerRequest['type'][] = [
   'update-check',
   'update-install',
+  'update-rollback',
   'wsl-setup',
   'wsl-docker-setup',
+  'wsl-bridge',
   'lang',
   'pick-folder',
   'phone-address',
+  'tailscale-status',
+  'tailscale-setup',
 ];
 
 export class Supervisor extends EventEmitter<{ state: [ServerState]; output: [string]; request: [ServerRequest] }> {
@@ -224,7 +241,12 @@ export class Supervisor extends EventEmitter<{ state: [ServerState]; output: [st
   }
 
   /** Tells the running server `message` (nothing when none runs: a server tells the app once it listens). */
-  tell(message: Extract<DesktopToServer, { type: 'update' | 'wsl' | 'picked-folder' | 'phone-address' }>): void {
+  tell(
+    message: Extract<
+      DesktopToServer,
+      { type: 'update' | 'wsl' | 'picked-folder' | 'phone-address' | 'tailscale-status' | 'tailscale-setup' }
+    >,
+  ): void {
     if (this.child && this.state.kind === 'running') this.child.postMessage(message);
   }
 

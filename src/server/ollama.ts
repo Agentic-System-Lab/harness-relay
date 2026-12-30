@@ -56,6 +56,7 @@ import { t } from './i18n';
 import { portableInstallEnv, publishPortableDirectory, systemArchiveTool } from './portableInstall';
 import { capture, runProcess } from './process';
 import { isLoopbackHost, relayPorts } from './relaySandbox';
+import { getWslHostBridge, wslBridgeRequestOptions } from './wslHostBridge';
 import {
   OLLAMA_ASSETS,
   OLLAMA_ASSET_TARGETS,
@@ -617,6 +618,14 @@ function streamOllamaPull(
       finish(() => rejectPull(new Error(t().ollamaCancelled)));
     };
     const reqFn = target.protocol === 'https:' ? httpsRequest : httpRequest;
+    const bridge = getWslHostBridge();
+    const targetPort = Number(target.port || (target.protocol === 'https:' ? 443 : 80));
+    const useBridge = Boolean(
+      bridge?.connected() &&
+      (target.protocol === 'http:' || target.protocol === 'https:') &&
+      isLoopbackHost(target.hostname) &&
+      !relayPorts().includes(targetPort),
+    );
     const req = reqFn(
       {
         hostname: target.hostname,
@@ -627,6 +636,7 @@ function streamOllamaPull(
           'Content-Type': 'application/json',
           'Content-Length': Buffer.byteLength(payload),
         },
+        ...(useBridge ? wslBridgeRequestOptions(target.protocol as 'http:' | 'https:', bridge!, signal) : {}),
       },
       (res) => {
         bump();
@@ -916,10 +926,16 @@ export class OllamaManager {
     return OLLAMA_ENDPOINT_ID;
   }
 
+  private async ollamaRequestUrl(baseUrl: string, path: string): Promise<string> {
+    const bridge = getWslHostBridge();
+    const resolvedBase = bridge?.connected() ? await bridge.forwardLoopbackUrl(baseUrl) : baseUrl;
+    return `${resolvedBase}${path}`;
+  }
+
   private async probeVersionAt(baseUrl: string, signal?: AbortSignal): Promise<string | undefined> {
     try {
       const timeout = AbortSignal.timeout(1500);
-      const res = await this.fetchFn(`${baseUrl}/api/version`, {
+      const res = await this.fetchFn(await this.ollamaRequestUrl(baseUrl, '/api/version'), {
         signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
       });
       if (!res.ok) return undefined;
@@ -933,7 +949,7 @@ export class OllamaManager {
   private async fetchLocalTags(baseUrl: string, signal?: AbortSignal): Promise<OllamaTagEntry[]> {
     try {
       const timeout = AbortSignal.timeout(4000);
-      const res = await this.fetchFn(`${baseUrl}/api/tags`, {
+      const res = await this.fetchFn(await this.ollamaRequestUrl(baseUrl, '/api/tags'), {
         signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
       });
       if (!res.ok) return [];
@@ -970,7 +986,7 @@ export class OllamaManager {
     if (!baseUrl) return 0;
     try {
       const timeout = AbortSignal.timeout(2000);
-      const res = await this.fetchFn(`${baseUrl}/api/ps`, {
+      const res = await this.fetchFn(await this.ollamaRequestUrl(baseUrl, '/api/ps'), {
         signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
       });
       if (!res.ok) return 0;
@@ -992,7 +1008,7 @@ export class OllamaManager {
   private async fetchShowContext(baseUrl: string, model: string, signal?: AbortSignal): Promise<number | undefined> {
     try {
       const timeout = AbortSignal.timeout(4000);
-      const res = await this.fetchFn(`${baseUrl}/api/show`, {
+      const res = await this.fetchFn(await this.ollamaRequestUrl(baseUrl, '/api/show'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ model }),
@@ -1646,7 +1662,7 @@ export class OllamaManager {
     const timeout = AbortSignal.timeout(this.warmupTimeoutMs);
     let res: Response;
     try {
-      res = await this.fetchFn(`${baseUrl}/api/generate`, {
+      res = await this.fetchFn(await this.ollamaRequestUrl(baseUrl, '/api/generate'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({

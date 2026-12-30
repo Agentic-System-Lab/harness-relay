@@ -302,6 +302,7 @@ def project_writes_in_root(in_project_folder: Bool) -> Bool:
 type GoalWriter is Data:
   GoalByUser{}
   GoalByAdjustmentApply{current_version: Bool, selected: Bool, targets_current: Bool}
+  GoalByAutoAdjustment{}
   GoalByLead{}
   GoalByAgentReply{}
   GoalByDiscoverySynthesis{}
@@ -312,6 +313,8 @@ def may_write_project_goal(writer: GoalWriter) -> Bool:
       True{}
     case GoalByAdjustmentApply{current_version, selected, targets_current}:
       applies_adjustment(current_version, selected, targets_current)
+    case GoalByAutoAdjustment{}:
+      False{}
     case GoalByLead{}:
       False{}
     case GoalByAgentReply{}:
@@ -331,14 +334,51 @@ def project_folder_readable(has_root: Bool, is_protected: Bool, spelled_only: Bo
     case _ _ _ _:
       False{}
 
-def can_change_project_cwd(in_project_folder: Bool, cwd_changed: Bool, has_extra_cwds: Bool) -> Bool:
-  match in_project_folder cwd_changed has_extra_cwds:
+# A chat working in its project's folders (`in_project_folder = True{}`) may save other settings while keeping
+# its folder list unchanged, but NEVER change `cwd` or add/remove/reorder `extraCwds` via per-chat settings
+# (`canChangeProjectCwd()` in src/server/projectFolders.ts).
+def can_change_project_cwd(in_project_folder: Bool, cwd_changed: Bool, extra_cwds_changed: Bool) -> Bool:
+  match in_project_folder cwd_changed extra_cwds_changed:
     case True{} True{} _:
       False{}
     case True{} _ True{}:
       False{}
     case _ _ _:
       True{}
+
+# Updating a project's extra folders (`canUpdateProjectExtraRoots()` in src/server/projectFolders.ts):
+# requires an active project with a primary folder, no busy/running/sharing project threads, and explicit user
+# confirmation whenever removing an extra folder would discard unshared worktree changes.
+def can_update_project_extra_roots(
+  has_root: Bool,
+  is_project: Bool,
+  any_thread_busy: Bool,
+  any_unshared_removed: Bool,
+  user_confirmed_remove: Bool
+) -> Bool:
+  match has_root is_project any_thread_busy:
+    case True{} True{} False{}:
+      match any_unshared_removed user_confirmed_remove:
+        case True{} False{}:
+          False{}
+        case _ _:
+          True{}
+    case _ _ _:
+      False{}
+
+# Extra project folder admission (`projectExtraRootValid()` in src/server/projectFolders.ts):
+# accepted only when within MAX_CWDS, not a duplicate, not nested with another project folder, and allowed for edit.
+def project_extra_root_valid(
+  within_limit: Bool,
+  not_duplicate: Bool,
+  not_nested: Bool,
+  edit_allowed: Bool
+) -> Bool:
+  match within_limit not_duplicate not_nested edit_allowed:
+    case True{} True{} True{} True{}:
+      True{}
+    case _ _ _ _:
+      False{}
 
 # Secret path segment detection across ALL segments of a relative path
 # (catches both secret filenames like `.env` and files inside secret directories like `secrets/app.json`).
@@ -1356,6 +1396,49 @@ def brief_dialog_visible(state: BriefSynthState) -> Bool:
     case BriefSynthFailed{}:
       True{}
 
+# Mirrors `briefSynthesisClearedOnRewind()` in `src/server/projectDiscovery.ts` and
+# `Orchestrator.truncateFrom()` (`resend` / `retry`):
+# Rewinding a conversation (`resend` or `retry`) ALWAYS clears any active or stored
+# brief synthesis (running, ready, or failed) back to idle (`BriefSynthIdle{}`).
+def brief_synthesis_should_clear_on_rewind(current: BriefSynthState) -> Bool:
+  match current:
+    case BriefSynthIdle{}:
+      False{}
+    case BriefSynthRunning{}:
+      True{}
+    case BriefSynthReady{}:
+      True{}
+    case BriefSynthFailed{}:
+      True{}
+
+def brief_synthesis_on_rewind(current: BriefSynthState) -> BriefSynthState:
+  match current:
+    case BriefSynthIdle{}:
+      BriefSynthIdle{}
+    case BriefSynthRunning{}:
+      BriefSynthIdle{}
+    case BriefSynthReady{}:
+      BriefSynthIdle{}
+    case BriefSynthFailed{}:
+      BriefSynthIdle{}
+
+# Mirrors `briefDialogShouldCloseOnClear()` in `src/shared/notify.ts`:
+# An open `ProjectBriefDialog` auto-closes when its live synthesis transitions to absent
+# (`had_synth == True{}` and `has_synth == False{}`) unless the user is actively saving,
+# discarding, or editing manually.
+def brief_dialog_should_close_on_clear(
+  had_synth: Bool,
+  has_synth: Bool,
+  saving: Bool,
+  stopping: Bool,
+  manual: Bool
+) -> Bool:
+  match had_synth has_synth saving stopping manual:
+    case True{} False{} False{} False{} False{}:
+      True{}
+    case _ _ _ _ _:
+      False{}
+
 # Requirements clarification answer-before-plan invariants (`src/shared/projectDiscovery.ts`,
 # `Orchestrator.startProjectBriefSynthesis()`, `Orchestrator.planProject()`,
 # `Orchestrator.startPlannedThreads()`, `ChatView.tsx`, `ProjectBriefDialog.tsx`,
@@ -2304,6 +2387,325 @@ def adjustment_restores_request(
 ) -> Bool:
   match state has_saved_request input_has_text:
     case AdjFailed{} True{} False{}:
+      True{}
+    case _ _ _:
+      False{}
+
+# Kinds of proposed project adjustments (`ProjectAdjustment['kind']` in `src/shared/types.ts`).
+type AdjustmentKind is Data:
+  AdjAdd{}
+  AdjReopen{}
+  AdjPurpose{}
+  AdjMessage{}
+  AdjGoal{}
+  AdjBrief{}
+
+# Mirrors `shouldAutoApplyAdjustments()` in `src/server/projectAdjustments.ts`:
+# automatic background adjustment reviews (`activity`, `quiescent`, `changedGoal`) auto-apply
+# eligible task adjustments ONLY when the project runs in `ReviewAuto` mode and the review is
+# not an initial group-conversion review (`initial = False`). Manual reviews and `ReviewManual`
+# projects always wait for explicit user confirmation.
+def adjustment_auto_applies(
+  mode: TaskReviewMode,
+  automatic: Bool,
+  initial: Bool
+) -> Bool:
+  match mode automatic initial:
+    case ReviewAuto{} True{} False{}:
+      True{}
+    case _ _ _:
+      False{}
+
+# Mirrors `canAutoApplyAdjustmentItem()` in `src/server/projectAdjustments.ts`:
+# autonomous adjustment auto-apply may apply board/task execution items (`add`, `reopen`, `message`,
+# and `purpose` on tasks whose purpose is not user-owned), and NEVER auto-applies `goal`, `brief`,
+# or a `purpose` targeting a user-owned purpose (preserving `may_write_project_goal` and
+# `write_owned_field`).
+def adjustment_item_auto_applicable(
+  kind: AdjustmentKind,
+  purpose_by_user: Bool
+) -> Bool:
+  match kind purpose_by_user:
+    case AdjGoal{} _:
+      False{}
+    case AdjBrief{} _:
+      False{}
+    case AdjPurpose{} True{}:
+      False{}
+    case _ _:
+      True{}
+
+# Combined gate for whether one adjustment item may auto-apply without explicit user confirmation.
+def auto_apply_item_permitted(
+  mode: TaskReviewMode,
+  automatic: Bool,
+  initial: Bool,
+  kind: AdjustmentKind,
+  purpose_by_user: Bool
+) -> Bool:
+  Bool.and(adjustment_auto_applies(mode, automatic, initial), adjustment_item_auto_applicable(kind, purpose_by_user))
+
+# --- Cross-project links, shared ledger surface, and Lead-to-Lead relays ----------------------
+
+type ProjectLinkRel is Data:
+  RelDependsOn{}
+  RelPeer{}
+  RelReference{}
+
+type LinkDirection is Data:
+  DirOutgoing{}
+  DirIncoming{}
+  DirPeer{}
+
+type CrossProjectIntent is Data:
+  XpQuestion{}
+  XpNotice{}
+  XpRequest{}
+
+type CrossProjectOrigin is Data:
+  XpUser{}
+  XpLead{}
+  XpTask{}
+  XpSystem{}
+
+type CrossProjectSendOutcome is Data:
+  XpReject{}
+  XpHold{}
+  XpHandBack{}
+  XpSkip{}
+  XpSend{}
+
+type CrossProjectTargetOutcome is Data:
+  XpAutoAnswer{}
+  XpDeliverOnly{}
+  XpProposeAdjustment{}
+  XpTargetHandBack{}
+
+type LedgerVisState is Data:
+  LvActive{}
+  LvPending{}
+  LvArchived{}
+
+# Mirrors `canCreateProjectLink()` in `src/shared/crossProject.ts`.
+def can_create_project_link(
+  same_project: Bool,
+  from_is_project: Bool,
+  to_is_project: Bool,
+  already_linked: Bool,
+  under_limit: Bool,
+  closes_depends_cycle: Bool
+) -> Bool:
+  match same_project from_is_project to_is_project already_linked under_limit closes_depends_cycle:
+    case False{} True{} True{} False{} True{} False{}:
+      True{}
+    case _ _ _ _ _ _:
+      False{}
+
+# Mirrors `ledgerEntryExternallyVisible()` in `src/shared/projectLedger.ts`:
+# ONLY `active` entries explicitly marked `shared = True` appear on the external surface.
+def ledger_entry_externally_visible(state: LedgerVisState, shared: Bool) -> Bool:
+  match state shared:
+    case LvActive{} True{}:
+      True{}
+    case _ _:
+      False{}
+
+# Mirrors `crossProjectLinkAllowsIntent()` in `src/shared/crossProject.ts`.
+def cross_project_link_allows_intent(
+  rel: ProjectLinkRel,
+  dir: LinkDirection,
+  intent: CrossProjectIntent,
+  origin: CrossProjectOrigin
+) -> Bool:
+  match rel dir intent origin:
+    case RelDependsOn{} _ _ _:
+      True{}
+    case RelPeer{} _ _ _:
+      True{}
+    case RelReference{} _ _ XpUser{}:
+      True{}
+    case RelReference{} DirOutgoing{} XpQuestion{} _:
+      True{}
+    case RelReference{} DirIncoming{} XpQuestion{} _:
+      True{}
+    case RelReference{} DirIncoming{} XpNotice{} _:
+      True{}
+    case RelReference{} DirPeer{} XpQuestion{} _:
+      True{}
+    case RelReference{} _ _ _:
+      False{}
+
+# Mirrors `crossProjectPermissionBlocked()` in `src/shared/crossProject.ts`.
+def cross_project_permission_blocked(
+  intent: CrossProjectIntent,
+  from_perm: P.Permission,
+  to_perm: P.Permission
+) -> Bool:
+  match intent:
+    case XpRequest{}:
+      P.permission_above(to_perm, from_perm)
+    case XpQuestion{}:
+      False{}
+    case XpNotice{}:
+      False{}
+
+# Mirrors `crossProjectSendDisposition()` in `src/shared/crossProject.ts`.
+def cross_project_send_disposition(
+  has_link: Bool,
+  intent_allowed: Bool,
+  origin: CrossProjectOrigin,
+  intent: CrossProjectIntent,
+  sender_review: TaskReviewMode,
+  hop_exceeded: Bool,
+  closes_cycle: Bool,
+  permission_blocked: Bool,
+  in_cooldown: Bool
+) -> CrossProjectSendOutcome:
+  match has_link intent_allowed:
+    case False{} _:
+      XpReject{}
+    case True{} False{}:
+      XpReject{}
+    case True{} True{}:
+      match origin:
+        case XpSystem{}:
+          match intent in_cooldown:
+            case XpNotice{} True{}:
+              XpSkip{}
+            case XpNotice{} False{}:
+              XpSend{}
+            case _ _:
+              XpReject{}
+        case XpUser{}:
+          XpSend{}
+        case XpLead{}:
+          match intent hop_exceeded closes_cycle permission_blocked:
+            case _ True{} _ _:
+              XpHandBack{}
+            case _ False{} True{} _:
+              XpHandBack{}
+            case XpRequest{} False{} False{} True{}:
+              XpHold{}
+            case _ False{} False{} _:
+              XpSend{}
+        case XpTask{}:
+          match intent sender_review hop_exceeded closes_cycle permission_blocked:
+            case _ _ True{} _ _:
+              XpHandBack{}
+            case _ _ False{} True{} _:
+              XpHandBack{}
+            case _ ReviewManual{} False{} False{} _:
+              XpHold{}
+            case XpRequest{} ReviewAuto{} False{} False{} True{}:
+              XpHold{}
+            case _ ReviewAuto{} False{} False{} _:
+              XpSend{}
+
+# Mirrors `crossProjectTargetAction()` in `src/shared/crossProject.ts`.
+def cross_project_target_action(
+  intent: CrossProjectIntent,
+  hop_exceeded: Bool,
+  closes_cycle: Bool,
+  lead_paused: Bool
+) -> CrossProjectTargetOutcome:
+  match intent hop_exceeded closes_cycle lead_paused:
+    case _ True{} _ _:
+      XpTargetHandBack{}
+    case _ False{} True{} _:
+      XpTargetHandBack{}
+    case XpNotice{} False{} False{} _:
+      XpDeliverOnly{}
+    case XpQuestion{} False{} False{} True{}:
+      XpTargetHandBack{}
+    case XpQuestion{} False{} False{} False{}:
+      XpAutoAnswer{}
+    case XpRequest{} False{} False{} True{}:
+      XpTargetHandBack{}
+    case XpRequest{} False{} False{} False{}:
+      XpProposeAdjustment{}
+
+# Mirrors `crossProjectRequestAutoApplies()` in `src/shared/crossProject.ts`:
+# Semi-automatic invariant: cross-project `request` NEVER auto-applies on the target project.
+def cross_project_request_auto_applies(target_review: TaskReviewMode) -> Bool:
+  match target_review:
+    case ReviewAuto{}:
+      False{}
+    case ReviewManual{}:
+      False{}
+
+# Mirrors `crossProjectAdjustmentRelayAutoApplies()` in `src/shared/crossProject.ts`:
+# Only read-only `question` and informational `notice` may auto-apply in `auto` mode; `request` always waits.
+def cross_project_adjustment_relay_auto_applies(intent: CrossProjectIntent) -> Bool:
+  match intent:
+    case XpRequest{}:
+      False{}
+    case XpQuestion{}:
+      True{}
+    case XpNotice{}:
+      True{}
+
+# --- Global Cross-Project Map interactive canvas, zoom/density, and fullscreen invariants ------
+
+type XpMapDetailsMode is Data:
+  XpDetailsHidden{}
+  XpDetailsSideBySide{}
+  XpDetailsModalSheet{}
+
+type XpMapEscapeAction is Data:
+  XpEscCloseDetails{}
+  XpEscCloseFullscreen{}
+
+# Mirrors `xpMapUsesGraphCanvas()` in `src/web/projectsMap.ts`:
+# Wide viewports always render the interactive horizontal SVG graph canvas; narrow phones use
+# stacked layer cards inline and switch to the zoomable/pannable SVG graph canvas in fullscreen.
+def xp_map_uses_graph_canvas(expanded: Bool, narrow: Bool) -> Bool:
+  match expanded narrow:
+    case True{} _:
+      True{}
+    case False{} False{}:
+      True{}
+    case False{} True{}:
+      False{}
+
+# Mirrors `xpMapEffectiveCompact()` in `src/web/projectsMap.ts`:
+# Semantic zoom (zoomed out <= 68%) always forces compact cards regardless of density toggle.
+def xp_map_effective_compact(compact_choice: Bool, semantic_zoom: Bool) -> Bool:
+  match semantic_zoom:
+    case True{}:
+      True{}
+    case False{}:
+      compact_choice
+
+# Mirrors `xpMapFullscreenDetailsMode()` in `src/web/projectsMap.ts`:
+# Inline mode never pops a modal overlay (selection filters the lists below); fullscreen opens a
+# non-blocking side-by-side pane on wide viewports and a modal bottom sheet on narrow viewports.
+def xp_map_fullscreen_details_mode(expanded: Bool, narrow: Bool, has_selected: Bool) -> XpMapDetailsMode:
+  match expanded narrow has_selected:
+    case False{} _ _:
+      XpDetailsHidden{}
+    case True{} _ False{}:
+      XpDetailsHidden{}
+    case True{} False{} True{}:
+      XpDetailsSideBySide{}
+    case True{} True{} True{}:
+      XpDetailsModalSheet{}
+
+# Mirrors `xpMapFullscreenEscapeAction()` in `src/web/projectsMap.ts`:
+# Wide fullscreen with details open closes details first; otherwise Escape closes fullscreen.
+def xp_map_fullscreen_escape(narrow: Bool, has_selected: Bool) -> XpMapEscapeAction:
+  match narrow has_selected:
+    case False{} True{}:
+      XpEscCloseDetails{}
+    case _ _:
+      XpEscCloseFullscreen{}
+
+# Mirrors `askRelayDispatches()` in `src/shared/projectAsk.ts`:
+# A suggested cross-project relay inside Ask-the-Project NEVER sends automatically; it dispatches
+# only when the user explicitly clicks the action button, the target project is still linked,
+# and the message is non-empty.
+def ask_relay_dispatches(user_confirmed: Bool, target_linked: Bool, has_message: Bool) -> Bool:
+  match user_confirmed target_linked has_message:
+    case True{} True{} True{}:
       True{}
     case _ _ _:
       False{}

@@ -17,7 +17,19 @@ type State =
  * now) when it comes into view, at the panel's width. `url`: its download address; `onPages`: how many
  * pages it has, for the panel's title line; `fallback`: what shows when it cannot be drawn.
  */
-export function PdfPreview({ url, onPages, fallback }: { url: string; onPages?: (n: number) => void; fallback: React.ReactNode }) {
+export function PdfPreview({
+  url,
+  data,
+  onPages,
+  onFailed,
+  fallback,
+}: {
+  url?: string;
+  data?: Uint8Array;
+  onPages?: (n: number) => void;
+  onFailed?: () => void;
+  fallback: React.ReactNode;
+}) {
   const t = useT();
   const [view, setView] = useState<State>({ state: 'loading' });
   const containerRef = useRef<HTMLDivElement>(null);
@@ -30,8 +42,8 @@ export function PdfPreview({ url, onPages, fallback }: { url: string; onPages?: 
     void (async () => {
       try {
         const pdf = await import('../pdf');
-        const bytes = await pdf.fileBytes(url, PDF_PREVIEW_MAX_BYTES, ac.signal);
-        if (stop) return;
+        const bytes = data ? data.slice() : url ? await pdf.fileBytes(url, PDF_PREVIEW_MAX_BYTES, ac.signal) : null;
+        if (!bytes || stop) return;
         const opened = await pdf.openPdf(bytes);
         if (stop) {
           void opened.loadingTask.destroy();
@@ -47,7 +59,10 @@ export function PdfPreview({ url, onPages, fallback }: { url: string; onPages?: 
         onPages?.(opened.numPages);
         setView({ state: 'ready', doc: opened, sizes });
       } catch {
-        if (!stop) setView({ state: 'failed' });
+        if (!stop) {
+          setView({ state: 'failed' });
+          onFailed?.();
+        }
       }
     })();
     return () => {
@@ -56,7 +71,7 @@ export function PdfPreview({ url, onPages, fallback }: { url: string; onPages?: 
       void doc?.loadingTask.destroy();
       doc = undefined;
     };
-  }, [url]);
+  }, [url, data]);
 
   // Share one IntersectionObserver + one ResizeObserver across all pages and reclaim offscreen canvases.
   useEffect(() => {

@@ -133,6 +133,9 @@ export interface Fake {
   gates: Record<string, Promise<void>>;
   /** What the fake lead agent replies when asked to design a team (auto team). */
   leadReply: string;
+  leadFail: string | undefined;
+  leadFailTimes: number | undefined;
+  writeFiles: boolean;
   /** When set, the fake lead agent waits for it before replying. */
   leadGate: Promise<void> | undefined;
   /** What the fake lead agent replies when asked to change a team (team drawer). */
@@ -184,7 +187,7 @@ export interface Fake {
   /** When set, the fake lead agent's CLI fails with this message when asked for a draft. */
   draftFail: string | undefined;
   /** Runs inside an agent's fake CLI turn after it wrote its files (e.g. to commit them itself). */
-  during: ((name: string, cwd: string) => void) | undefined;
+  during: ((name: string, cwd: string, addDirs?: readonly string[]) => void) | undefined;
   /** Agents that ask the user a question until their prompt carries an answer ("ANSWER:"). */
   asking: Set<string>;
   /** Makes an agent's fake CLI run fail (after it wrote its files), e.g. to simulate a rate limit. */
@@ -216,6 +219,9 @@ const fresh = (): Fake => ({
   gate: Promise.resolve(),
   gates: {},
   leadReply: '',
+  leadFail: undefined,
+  leadFailTimes: undefined,
+  writeFiles: true,
   leadGate: undefined,
   reviseReply: '',
   reviseGate: undefined,
@@ -506,6 +512,9 @@ beforeAll(() => {
           effort: o.effort,
         });
         if (fake.leadGate) await fake.leadGate;
+        if (fake.leadFail && (fake.leadFailTimes === undefined || fake.leadFailTimes-- > 0)) {
+          throw new Error(fake.leadFail);
+        }
         fake.schemas.lead = o.outputSchema;
         o.onEvent({ type: 'text', text: fake.leadReply });
         o.onEvent({ type: 'text_end' });
@@ -535,11 +544,13 @@ beforeAll(() => {
         ...(o.protectedPaths ? { protectedPaths: o.protectedPaths } : {}),
         ...(o.readDirs ? { readDirs: o.readDirs } : {}),
       });
-      writeFileSync(join(o.cwd, 'shared.txt'), `written by ${name}\n`);
-      writeFileSync(join(o.cwd, `${name}.txt`), `${name}\n`);
-      // In each other working directory too.
-      for (const dir of o.addDirs ?? []) writeFileSync(join(dir, `${name}.txt`), `${name} was here\n`);
-      fake.during?.(name, o.cwd);
+      if (fake.writeFiles) {
+        writeFileSync(join(o.cwd, 'shared.txt'), `written by ${name}\n`);
+        writeFileSync(join(o.cwd, `${name}.txt`), `${name}\n`);
+        // In each other working directory too.
+        for (const dir of o.addDirs ?? []) writeFileSync(join(dir, `${name}.txt`), `${name} was here\n`);
+      }
+      fake.during?.(name, o.cwd, o.addDirs);
       // Steering: from here until it ends, the turn may take a message (or refuse one).
       const call = calls.findLast((c) => c.name === name)!;
       if (fake.steer.has(name)) {

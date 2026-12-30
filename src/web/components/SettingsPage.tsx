@@ -33,6 +33,7 @@ import {
   type LoginSessionView,
   type MemorySettings,
   type MemoryView,
+  type OpenDryRunResult,
   type OpenProvider,
   type Provider,
   type ProviderAccountView,
@@ -64,7 +65,6 @@ import { scrollInContainer } from '../scroll';
 import { setSeasonalEnabled, useSeasonalEnabled, useSeasonalTheme } from '../seasonal';
 import { setThemeChoice, THEMES, useThemeChoice } from '../theme';
 import {
-  RECOMMENDED_TOOLS_ANCHOR,
   SETTINGS_CATEGORIES,
   categoryOf,
   isCategory,
@@ -72,7 +72,6 @@ import {
   openAnchor,
   openItem,
   peekPendingAnchor,
-  revealAnchor,
   scrollToSection,
   sectionId,
   hashFor,
@@ -148,6 +147,7 @@ import { VersionCard } from './VersionSettings';
 import { VoiceCard } from './VoiceSettings';
 import { TtsCard } from './TtsSettings';
 import { memberStaysInOverview } from '../../shared/memberPause';
+import { DRY_RUN_CUSTOM_VALUE, defaultDryRunModel, dryRunButtonEnabled, dryRunModelOptions, formatDryRunDuration } from '../openDryRun';
 import { CheckIcon, ChevronIcon, PauseIcon, PlayIcon } from './icons';
 import { LogoSpinner } from './Logo';
 
@@ -162,8 +162,7 @@ interface Props {
   catalog: ProviderModels[];
   refreshProviders: (force?: boolean) => Promise<void>;
   onShowTour: () => void;
-  offerKitSetup?: boolean;
-  onCompleteKitSetup?: () => void;
+  firstRunSteps?: boolean;
   onOpenReport?: (kind?: ReportKind) => void;
   /** This version and the desktop app's updates (undefined until the server answered). */
   update?: UpdateStatus;
@@ -171,6 +170,8 @@ interface Props {
   onCheckUpdate: () => Promise<void>;
   /** Has the desktop app update (it asks the user first). */
   onInstallUpdate: () => Promise<void>;
+  /** Has the desktop app roll back to the previous version (it asks the user first). */
+  onRollbackUpdate?: () => Promise<void>;
 }
 
 /** The CLIs with a sign-in of their own, and so with accounts and API keys (not the open agents). */
@@ -205,12 +206,12 @@ export function SettingsPage({
   catalog,
   refreshProviders,
   onShowTour,
-  offerKitSetup,
-  onCompleteKitSetup,
+  firstRunSteps,
   onOpenReport,
   update,
   onCheckUpdate,
   onInstallUpdate,
+  onRollbackUpdate,
 }: Props) {
   const { t, lang, setLang } = useI18n();
   const category = categoryOf(section);
@@ -593,8 +594,7 @@ export function SettingsPage({
                 onTogglePause={togglePause}
                 adding={addOpen}
                 onAdd={() => setAdding(!addOpen)}
-                offerKitSetup={offerKitSetup}
-                onSkipKitSetup={onCompleteKitSetup}
+                firstRunSteps={firstRunSteps}
                 memberAvatars={settings ? settings.memberAvatars : memberAvatarsPref(avatarStorage())}
                 onSettings={setSettings}
               />
@@ -702,8 +702,6 @@ export function SettingsPage({
                   customHarnesses={settings?.customAcp ?? []}
                   onLibraryChanged={tools.setLib}
                   autoExpand={section === 'apps' && !item}
-                  onboarding={offerKitSetup}
-                  onCompleteOnboarding={onCompleteKitSetup}
                   onSuggest={onOpenReport ? () => onOpenReport('idea') : undefined}
                   selectedKitRequest={landing?.entry.kit ? { kit: landing.entry.kit, key: landing.key } : undefined}
                 />
@@ -784,7 +782,7 @@ export function SettingsPage({
 
             <CategoryPanel category="advanced" shown={shownCategory}>
               {/* What is changed most first (the version, the default folder, voice input, the tool library), Labs last. */}
-              <VersionCard status={update} onUpdate={onInstallUpdate} />
+              <VersionCard status={update} onUpdate={onInstallUpdate} onRollback={onRollbackUpdate} />
 
               <section className="card" id={sectionId('cwd')}>
                 <SectionTitle section="cwd">{t.settings.cwd}</SectionTitle>
@@ -894,8 +892,7 @@ function MembersOverview({
   onTogglePause,
   adding,
   onAdd,
-  offerKitSetup,
-  onSkipKitSetup,
+  firstRunSteps,
   memberAvatars,
   onSettings,
 }: {
@@ -907,8 +904,7 @@ function MembersOverview({
   onTogglePause: (provider: Provider, nextPaused: boolean) => Promise<void>;
   adding: boolean;
   onAdd: () => void;
-  offerKitSetup?: boolean;
-  onSkipKitSetup?: () => void;
+  firstRunSteps?: boolean;
   memberAvatars: boolean;
   onSettings: (s: SettingsView) => void;
 }) {
@@ -1107,19 +1103,12 @@ function MembersOverview({
           })}
         </ul>
       )}
-      {!checking && readyNames.length > 0 && offerKitSetup && (
+      {!checking && readyNames.length > 0 && firstRunSteps && (
         <div className="overview-next-step">
           <p className="small">{t.tools.recommendations.onboarding.memberNextHint}</p>
           <div className="overview-next-step-actions">
-            <a
-              className="primary small-button button-link"
-              href={settingsHref('apps')}
-              onClick={() => revealAnchor(RECOMMENDED_TOOLS_ANCHOR)}
-            >
-              {t.tools.recommendations.onboarding.memberNextAction}
-            </a>
-            <a className="link-button small-button" href={hashFor({ page: 'new' })} onClick={onSkipKitSetup}>
-              {t.tools.recommendations.onboarding.memberSkipAsk}
+            <a className="primary small-button button-link" href={hashFor({ page: 'new' })}>
+              {t.tools.recommendations.onboarding.startAsking}
             </a>
           </div>
         </div>
@@ -2550,6 +2539,15 @@ function OpenAgentCard({
       <p className="muted small">{o.sandbox}</p>
       {o.notes[provider] && <p className="muted small">{o.notes[provider]}</p>}
 
+      <OpenAgentDryRun
+        provider={provider}
+        status={checking ? undefined : status}
+        catalog={catalog}
+        cardModel={model}
+        cardEffort={effort}
+        savedDefault={account?.defaultModel}
+      />
+
       <details className="sub">
         <summary>
           {t.settings.defaults}
@@ -2615,6 +2613,233 @@ function OpenAgentCard({
 
       {note && <p className="muted small">{note}</p>}
     </section>
+  );
+}
+
+/**
+ * Isolated, read-only model connection dry-run test inside an open-source coding agent's card.
+ * Sends a minimal ping through the real CLI (inside Harness Relay's OS sandbox and an empty temp
+ * directory) so users can confirm their API key or custom endpoint works before starting a chat.
+ */
+function OpenAgentDryRun({
+  provider,
+  status,
+  catalog,
+  cardModel,
+  cardEffort,
+  savedDefault,
+}: {
+  provider: OpenProvider;
+  status?: ProviderStatus;
+  catalog?: ProviderModels;
+  cardModel: string;
+  cardEffort: string;
+  savedDefault?: string;
+}) {
+  const t = useT();
+  const d = t.settings.open.dryRun;
+  const selectId = useId();
+  const [selectedModel, setSelectedModel] = useState<string | null>(null);
+  const [customModel, setCustomModel] = useState('');
+  const [running, setRunning] = useState(false);
+  const [result, setResult] = useState<OpenDryRunResult | null>(null);
+  const [requestError, setRequestError] = useState('');
+  const abortRef = useRef<AbortController | null>(null);
+
+  useEffect(
+    () => () => {
+      if (abortRef.current) {
+        abortRef.current.abort();
+        abortRef.current = null;
+        void api.cancelOpenDryRun(provider).catch(() => undefined);
+      }
+    },
+    [provider],
+  );
+
+  const suggested = defaultDryRunModel({ cardModel, savedDefault, catalog });
+  const options = useMemo(() => dryRunModelOptions(catalog, suggested), [catalog, suggested]);
+  const isCustom = selectedModel === DRY_RUN_CUSTOM_VALUE;
+  const effectiveModel = isCustom ? customModel.trim() : (selectedModel ?? suggested);
+  const selectValue = isCustom
+    ? DRY_RUN_CUSTOM_VALUE
+    : options.some((m) => m.id === effectiveModel)
+      ? effectiveModel
+      : options.length > 0
+        ? options[0]!.id
+        : DRY_RUN_CUSTOM_VALUE;
+  const showCustomInput = isCustom || options.length === 0;
+  const targetModel = showCustomInput ? (isCustom ? customModel.trim() : customModel.trim() || effectiveModel) : selectValue;
+
+  const readyToRun = dryRunButtonEnabled(status, running);
+  const canClick = readyToRun && Boolean(targetModel);
+
+  const disabledHint = !status
+    ? undefined
+    : status.tooOld
+      ? d.needUpdate
+      : !status.installed
+        ? d.needInstall
+        : status.auth.loggedIn !== true
+          ? d.needBackend
+          : !targetModel
+            ? d.needModel
+            : undefined;
+
+  const runDryRun = async () => {
+    if (!canClick) return;
+    const ctrl = new AbortController();
+    abortRef.current = ctrl;
+    setRunning(true);
+    setRequestError('');
+    try {
+      const res = await api.dryRunOpenAgent(
+        provider,
+        {
+          model: targetModel,
+          ...(cardEffort && targetModel === (cardModel || savedDefault || '') ? { effort: cardEffort } : {}),
+        },
+        ctrl.signal,
+      );
+      setResult(res);
+    } catch (err) {
+      if (ctrl.signal.aborted) {
+        setResult({
+          ok: false,
+          outcome: 'cancelled',
+          provider,
+          model: targetModel,
+          durationMs: 0,
+          error: d.outcomes.cancelled,
+          checkedAt: Date.now(),
+        });
+      } else {
+        setResult(null);
+        setRequestError((err as Error).message);
+      }
+    } finally {
+      if (abortRef.current === ctrl) abortRef.current = null;
+      setRunning(false);
+    }
+  };
+
+  const cancelDryRun = () => {
+    abortRef.current?.abort();
+    void api.cancelOpenDryRun(provider).catch(() => undefined);
+  };
+
+  const resultTone = result ? (result.ok ? 'pass' : result.outcome === 'cancelled' ? 'cancelled' : 'fail') : '';
+
+  return (
+    <div className="open-dry-run" data-open-dry-run={provider}>
+      <div className="open-dry-run-head">
+        <strong>{d.title}</strong>
+        <p className="muted small">{d.hint}</p>
+      </div>
+
+      <div className="open-dry-run-controls">
+        <div className="open-dry-run-model">
+          <label className="visually-hidden" htmlFor={selectId}>
+            {d.modelLabel}
+          </label>
+          <select
+            id={selectId}
+            value={selectValue}
+            disabled={running}
+            onChange={(e) => {
+              const v = e.target.value;
+              setSelectedModel(v);
+              setRequestError('');
+              const seed = selectValue !== DRY_RUN_CUSTOM_VALUE ? selectValue : effectiveModel;
+              if (v === DRY_RUN_CUSTOM_VALUE && !customModel && seed) setCustomModel(seed);
+            }}
+          >
+            {options.length === 0 && <option value={DRY_RUN_CUSTOM_VALUE}>{d.noModelsOption}</option>}
+            {options.map((m) => (
+              <option key={m.id} value={m.id}>
+                {m.label && m.label !== m.id ? `${m.label} (${m.id})` : m.id}
+              </option>
+            ))}
+            {options.length > 0 && <option value={DRY_RUN_CUSTOM_VALUE}>{d.customOption}</option>}
+          </select>
+          {showCustomInput && (
+            <input
+              type="text"
+              value={customModel}
+              placeholder={d.customPlaceholder}
+              disabled={running}
+              spellCheck={false}
+              autoComplete="off"
+              aria-label={d.modelLabel}
+              onChange={(e) => {
+                setCustomModel(e.target.value);
+                setRequestError('');
+              }}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && canClick) void runDryRun();
+              }}
+            />
+          )}
+        </div>
+
+        <div className="open-dry-run-actions">
+          {running ? (
+            <>
+              <span className="open-dry-run-running small muted" role="status">
+                <LogoSpinner />
+                <span>{d.running}</span>
+              </span>
+              <button type="button" className="ghost small-button" onClick={cancelDryRun}>
+                {d.cancel}
+              </button>
+            </>
+          ) : (
+            <button type="button" className="ghost open-dry-run-btn" disabled={!canClick} onClick={() => void runDryRun()}>
+              {result ? d.rerun : d.run}
+            </button>
+          )}
+        </div>
+      </div>
+
+      {disabledHint && !running && <p className="muted small open-dry-run-hint">{disabledHint}</p>}
+
+      {requestError && (
+        <p className="error-line" role="alert">
+          {requestError}
+        </p>
+      )}
+
+      {result && !running && (
+        <div className={`open-dry-run-result ${resultTone}`} role={result.ok ? 'status' : 'alert'} aria-live="polite">
+          <div className="open-dry-run-result-head">
+            <strong>
+              {result.ok ? '✓ ' : result.outcome === 'cancelled' ? '' : '✕ '}
+              {d.outcomes[result.outcome]}
+            </strong>
+            <span className="muted small open-dry-run-meta">
+              {[
+                result.model,
+                result.backendLabel,
+                result.effort && t.effortLabel(result.effort),
+                result.durationMs > 0 ? formatDryRunDuration(result.durationMs) : undefined,
+                result.inputTokens !== undefined && result.outputTokens !== undefined
+                  ? d.tokens(result.inputTokens, result.outputTokens)
+                  : undefined,
+                result.costUsd !== undefined && result.costUsd > 0 ? d.cost(result.costUsd) : undefined,
+              ]
+                .filter(Boolean)
+                .join(' · ')}
+            </span>
+          </div>
+          {result.ok && result.reply && (
+            <p className="small open-dry-run-reply">
+              <span className="muted">{d.replyLabel}:</span> <code>{result.reply}</code>
+            </p>
+          )}
+          {!result.ok && result.error && <p className="small open-dry-run-error">{result.error}</p>}
+        </div>
+      )}
+    </div>
   );
 }
 

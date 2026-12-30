@@ -1,5 +1,5 @@
 import {
-  PROVIDER_LABEL,
+  PROVIDER_SHORT_NAME,
   accountUsable,
   customAcpSlug,
   isBuiltinProvider,
@@ -29,6 +29,7 @@ export function convStatus(c: ConversationSummary, seenAt: number | undefined): 
   if (c.confirmTeam) return 'confirm';
   if (c.asking && !c.running) return 'answer';
   if (c.blocked && !c.running) return 'blocked';
+  if (c.policyHandoff && !c.running) return 'handoff';
   if (c.handedBack && !c.running) return 'handback';
   if (c.running) return 'running';
   if (!c.lastStatus || (seenAt ?? 0) >= c.updatedAt) return undefined;
@@ -65,21 +66,6 @@ export function providerColor(p: Provider): string {
   if (isCustomAcpProvider(p)) return 'var(--acp)';
   return '#64748b';
 }
-
-/** A new member's name on each CLI, before a number makes it unique. */
-const AGENT_NAME: Record<BuiltinProvider, string> = {
-  claude: 'Claude',
-  codex: 'Codex',
-  grok: 'Grok',
-  antigravity: 'Antigravity',
-  copilot: 'Copilot',
-  muse: 'Muse',
-  opencode: 'OpenCode',
-  goose: 'Goose',
-  cline: 'Cline',
-  openhands: 'OpenHands',
-  pi: 'Pi',
-};
 
 /** A model, reasoning effort and account picked for one CLI ('' or absent: that CLI's default). */
 export interface ModelChoice {
@@ -146,7 +132,7 @@ export function readyAccount(status: ProviderStatus | undefined): string | undef
 
 export function newAgent(provider: Provider, taken: string[], customName?: string): AgentConfig {
   const rawBase = isBuiltinProvider(provider)
-    ? AGENT_NAME[provider]
+    ? PROVIDER_SHORT_NAME[provider]
     : (customName || (isCustomAcpProvider(provider) ? customAcpSlug(provider) : 'Agent')).replace(/[^\p{L}\p{N}_-]+/gu, '').slice(0, 24) ||
       'Agent';
   const base = rawBase;

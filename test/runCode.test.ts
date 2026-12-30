@@ -1151,7 +1151,7 @@ describe("RLM's sub-model through a CLI", () => {
   it('tells the agent each question starts the CLI and max_tokens is only asked for', () => {
     const d = runCodeDescription('cli:claude/haiku');
     expect(d).toContain('asks a sub-model (cli:claude/haiku) one question, with no tools');
-    expect(d).toContain('through Claude Code');
+    expect(d).toContain('through Anthropic Claude Code');
     expect(runCodeDescription('homelab/tiny')).not.toContain('starts that CLI');
   });
 

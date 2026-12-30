@@ -1,3 +1,4 @@
+import { join } from 'node:path';
 import type { Page } from '@playwright/test';
 import type { MemoryView } from '../../src/shared/types';
 import { expect, test } from '../fixtures';
@@ -149,9 +150,11 @@ test.describe('long-term memory', () => {
     await expect(enabled).not.toBeChecked();
     await expect(memory.getByRole('button', { name: 'Add a note' })).toHaveCount(0);
     await expect(memory.getByRole('button', { name: 'Tidy up now' })).toHaveCount(0);
-    // Turned on, the rest shows; it is saved only with the card's Save, then kept.
-    await enabled.click();
+    // Turned on, the rest shows and focus stays on the checkbox; it is saved only with the card's Save, then kept.
+    await enabled.focus();
+    await page.keyboard.press('Space');
     await expect(enabled).toBeChecked();
+    await expect(enabled).toBeFocused();
     await expect(memory.getByRole('button', { name: 'Add a note' })).toBeVisible();
     await expect(memory.getByRole('button', { name: 'Tidy up now' })).toBeDisabled();
     expect((await relay.api<MemoryView>('/api/memory')).settings.enabled).toBe(false);
@@ -229,5 +232,225 @@ test.describe('long-term memory in a new install', () => {
     await expect(memory.locator('.memory-row')).toHaveCount(1);
     expect(await page.locator('#settings-lead').evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(0);
     expect(await memory.getByRole('tablist').evaluate((el) => getComputedStyle(el).overflowX)).toBe('auto');
+  });
+});
+
+test.describe('long-term memory Settings UI separation and scope/kind search', () => {
+  test('separates Add-a-note from Search & browse, filters by scope and kind, and supports keyword search on scope/kind', async ({
+    page,
+    relay,
+  }) => {
+    await on(relay);
+    const backendDir = join(relay.workDir, 'backend-service');
+    const frontendDir = join(relay.workDir, 'frontend-web');
+    await relay.api('/api/memory/notes', {
+      method: 'POST',
+      body: { text: 'Use pnpm instead of npm', kind: 'preference' },
+    });
+    await relay.api('/api/memory/notes', {
+      method: 'POST',
+      body: { text: 'Backend listens on port 8787', cwd: backendDir, kind: 'fact' },
+    });
+    await relay.api('/api/memory/notes', {
+      method: 'POST',
+      body: { text: 'Ship release builds on Fridays', cwd: frontendDir, kind: 'decision' },
+    });
+    await relay.api('/api/memory/notes', {
+      method: 'POST',
+      body: { text: 'Keep migrations idempotent' },
+    });
+
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await page.goto(`${relay.base}/#/settings/lead`);
+    const memory = await leadMemory(page);
+
+    const addSection = memory.locator('.memory-add');
+    const browseSection = memory.locator('.memory-browse-section');
+    await expect(addSection).toBeVisible();
+    await expect(browseSection).toBeVisible();
+
+    // Top Add-a-note panel sits clearly above the bottom Search & browse section.
+    const [addBox, browseBox] = await Promise.all([
+      addSection.evaluate((el) => el.getBoundingClientRect().toJSON() as DOMRect),
+      browseSection.evaluate((el) => el.getBoundingClientRect().toJSON() as DOMRect),
+    ]);
+    expect(browseBox.top).toBeGreaterThan(addBox.bottom);
+
+    // Desktop same-row vertical alignment in Add-a-note controls (selects + submit button share center within 1px).
+    const addControls = await Promise.all([
+      addSection.getByLabel('Holds in').evaluate((el) => el.getBoundingClientRect().toJSON() as DOMRect),
+      addSection.getByLabel('Kind').evaluate((el) => el.getBoundingClientRect().toJSON() as DOMRect),
+      addSection.getByRole('button', { name: 'Add a note' }).evaluate((el) => el.getBoundingClientRect().toJSON() as DOMRect),
+    ]);
+    const mid = (r: DOMRect) => r.top + r.height / 2;
+    expect(Math.abs(mid(addControls[0]) - mid(addControls[1]))).toBeLessThanOrEqual(1);
+    expect(Math.abs(mid(addControls[0]) - mid(addControls[2]))).toBeLessThanOrEqual(1);
+
+    // Initially all 4 active notes show.
+    await expect(browseSection.locator('.memory-row')).toHaveCount(4);
+
+    // Changing Add-a-note's scope & kind NEVER alters the Search results below.
+    await addSection.getByLabel('Holds in').selectOption(backendDir);
+    await addSection.getByLabel('Kind').selectOption('temporary');
+    await expect(browseSection.locator('.memory-row')).toHaveCount(4);
+    await expect(browseSection.getByLabel('Filter by scope')).toHaveValue('all');
+    await expect(browseSection.getByLabel('Filter by kind')).toHaveValue('all');
+
+    // Filtering Search by scope & kind narrows the list without touching Add-a-note's selects.
+    await browseSection.getByLabel('Filter by scope').selectOption(`folder:${backendDir}`);
+    await expect(browseSection.locator('.memory-row')).toHaveCount(1);
+    await expect(browseSection.locator('.memory-row')).toContainText('Backend listens on port 8787');
+    await expect(browseSection.locator('.memory-filter-status')).toContainText('Showing 1 of 4');
+    await expect(addSection.getByLabel('Holds in')).toHaveValue(backendDir);
+    await expect(addSection.getByLabel('Kind')).toHaveValue('temporary');
+
+    // Combining scope + kind that has no match shows the no-match state and Reset filters restores all notes.
+    await browseSection.getByLabel('Filter by kind').selectOption('preference');
+    await expect(browseSection.locator('.memory-row')).toHaveCount(0);
+    await expect(browseSection).toContainText('No notes match your search or filters.');
+    await browseSection.locator('.memory-empty-state').getByRole('button', { name: 'Reset filters' }).click();
+    await expect(browseSection.locator('.memory-row')).toHaveCount(4);
+    // Resetting search still keeps Add-a-note draft intact.
+    await expect(addSection.getByLabel('Holds in')).toHaveValue(backendDir);
+    await expect(addSection.getByLabel('Kind')).toHaveValue('temporary');
+
+    // Filtering by Unspecified kind matches only notes without a kind.
+    await browseSection.getByLabel('Filter by kind').selectOption('none');
+    await expect(browseSection.locator('.memory-row')).toHaveCount(1);
+    await expect(browseSection.locator('.memory-row')).toContainText('Keep migrations idempotent');
+    await browseSection.getByLabel('Filter by kind').selectOption('all');
+
+    // Keyword search matches scope & kind labels (EN and zh-TW).
+    const searchInput = browseSection.getByRole('searchbox', { name: 'Search memory' });
+    await searchInput.fill('preference');
+    await expect(browseSection.locator('.memory-row')).toHaveCount(1);
+    await expect(browseSection.locator('.memory-row')).toContainText('Use pnpm instead of npm');
+    await searchInput.fill('事實 backend');
+    await expect(browseSection.locator('.memory-row')).toHaveCount(1);
+    await expect(browseSection.locator('.memory-row')).toContainText('Backend listens on port 8787');
+    await searchInput.fill('所有對話 未指定');
+    await expect(browseSection.locator('.memory-row')).toHaveCount(1);
+    await expect(browseSection.locator('.memory-row')).toContainText('Keep migrations idempotent');
+
+    // Clear search button clears the query and keeps focus on the input.
+    await browseSection.getByRole('button', { name: 'Clear memory search' }).click();
+    await expect(searchInput).toHaveValue('');
+    await expect(searchInput).toBeFocused();
+    await expect(browseSection.locator('.memory-row')).toHaveCount(4);
+
+    // Escape in the search input clears the query while preserving focus.
+    await searchInput.fill('decision');
+    await expect(browseSection.locator('.memory-row')).toHaveCount(1);
+    await searchInput.press('Escape');
+    await expect(searchInput).toHaveValue('');
+    await expect(searchInput).toBeFocused();
+    await expect(browseSection.locator('.memory-row')).toHaveCount(4);
+
+    // Submitting a new note via Add-a-note while Search filters are active clears draft text/kind,
+    // keeps Add-a-note scope, and leaves Search filters completely untouched.
+    await browseSection.getByLabel('Filter by scope').selectOption(`folder:${frontendDir}`);
+    await expect(browseSection.locator('.memory-row')).toHaveCount(1);
+    await addSection.getByRole('textbox', { name: 'Add a note' }).fill('Cache responses for 60s');
+    await addSection.getByRole('button', { name: 'Add a note' }).click();
+    await expect(addSection.getByRole('textbox', { name: 'Add a note' })).toHaveValue('');
+    await expect(addSection.getByLabel('Holds in')).toHaveValue(backendDir);
+    await expect(addSection.getByLabel('Kind')).toHaveValue('');
+    // Active search filter remains on frontendDir (still showing 1 of 5).
+    await expect(browseSection.getByLabel('Filter by scope')).toHaveValue(`folder:${frontendDir}`);
+    await expect(browseSection.locator('.memory-filter-status')).toContainText('Showing 1 of 5');
+    await browseSection.getByRole('button', { name: 'Reset filters' }).first().click();
+    await expect(browseSection.locator('.memory-row')).toHaveCount(5);
+    await expect(browseSection.locator('.memory-row', { hasText: 'Cache responses for 60s' })).toBeVisible();
+  });
+});
+
+test.describe('long-term memory on touch phones and tablets (zh-TW)', () => {
+  test.use({ hasTouch: true, isMobile: true, viewport: { width: 390, height: 844 }, lang: 'zh-TW' });
+  test.skip(({ browserName }) => browserName === 'firefox', 'no mobile emulation in Firefox');
+
+  test('stays free of horizontal overflow with 44px touch targets at 320px, 390px, and 768px', async ({ page, relay }) => {
+    await on(relay);
+    await relay.api('/api/memory/notes', {
+      method: 'POST',
+      body: {
+        text: '使用 pnpm 管理套件，不混用 npm',
+        cwd: join(relay.workDir, 'workspace', 'super-long-project-directory-name-for-mobile-check'),
+        kind: 'preference',
+      },
+    });
+    await relay.api('/api/memory/notes', {
+      method: 'POST',
+      body: { text: '每週五下午發版', kind: 'decision' },
+    });
+
+    await page.goto(`${relay.base}/#/settings/lead`);
+    const memory = page.locator('#settings-lead-memory');
+    await memory.locator(':scope > summary').click();
+    await expect(memory).toHaveAttribute('open', '');
+    const searchInput = memory.getByRole('searchbox', { name: '搜尋記憶' });
+    await searchInput.fill('偏好');
+    await expect(memory.locator('.memory-row')).toHaveCount(1);
+
+    for (const width of [320, 390, 768]) {
+      await page.setViewportSize({ width, height: 844 });
+      const overflow = await page.locator('.settings-page').evaluate((el) => el.scrollWidth - el.clientWidth);
+      expect(overflow, `settings-page overflow at ${width}px`).toBeLessThanOrEqual(0);
+      const cardOverflow = await page.locator('#settings-lead').evaluate((el) => el.scrollWidth - el.clientWidth);
+      expect(cardOverflow, `lead card overflow at ${width}px`).toBeLessThanOrEqual(0);
+
+      for (const locator of [
+        memory.locator('.memory-tidy button'),
+        memory.locator('.memory-add select').first(),
+        memory.locator('.memory-add select').nth(1),
+        memory.locator('.memory-add-submit'),
+        memory.locator('.memory-list-head .segmented button').first(),
+        memory.locator('.memory-search-box'),
+        memory.locator('.memory-filter-grid select').first(),
+        memory.locator('.memory-filter-grid select').nth(1),
+        memory.locator('.memory-filter-reset').first(),
+        memory.locator('.memory-row-actions button').first(),
+      ]) {
+        const box = await locator.evaluate((el) => el.getBoundingClientRect().toJSON() as DOMRect);
+        expect(box.height, `touch target height at ${width}px`).toBeGreaterThanOrEqual(44);
+      }
+      const inputHeight = await memory.locator('.memory-search').evaluate((el) => el.getBoundingClientRect().height);
+      expect(inputHeight, `search input height inside 44px box at ${width}px`).toBeGreaterThanOrEqual(42);
+      const clearBox = await memory.locator('.memory-search-clear').evaluate((el) => el.getBoundingClientRect().toJSON() as DOMRect);
+      expect(clearBox.width, `clear width at ${width}px`).toBeGreaterThanOrEqual(44);
+      expect(clearBox.height + 2, `clear reach at ${width}px`).toBeGreaterThanOrEqual(44);
+
+      // Tablet 768px coarse-pointer vertical alignment in Add-a-note controls (<= 1px).
+      if (width === 768) {
+        const rects = await Promise.all([
+          memory
+            .locator('.memory-add select')
+            .first()
+            .evaluate((el) => el.getBoundingClientRect().toJSON() as DOMRect),
+          memory
+            .locator('.memory-add select')
+            .nth(1)
+            .evaluate((el) => el.getBoundingClientRect().toJSON() as DOMRect),
+          memory.locator('.memory-add-submit').evaluate((el) => el.getBoundingClientRect().toJSON() as DOMRect),
+        ]);
+        const mid = (r: DOMRect) => r.top + r.height / 2;
+        expect(Math.abs(mid(rects[0]) - mid(rects[1]))).toBeLessThanOrEqual(1);
+        expect(Math.abs(mid(rects[0]) - mid(rects[2]))).toBeLessThanOrEqual(1);
+      }
+    }
+
+    // Mobile NoteRow edit mode stays free of overflow and keeps 44px touch targets at 320px.
+    await page.setViewportSize({ width: 320, height: 844 });
+    await memory.locator('.memory-row-actions').getByRole('button', { name: '編輯' }).click();
+    const editBox = memory.locator('.memory-edit');
+    await expect(editBox).toBeVisible();
+    expect(await page.locator('#settings-lead').evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(0);
+    for (const el of [
+      editBox.locator('select'),
+      editBox.getByRole('button', { name: '取消' }),
+      editBox.getByRole('button', { name: '儲存' }),
+    ]) {
+      const h = await el.evaluate((node) => node.getBoundingClientRect().height);
+      expect(h).toBeGreaterThanOrEqual(44);
+    }
   });
 });

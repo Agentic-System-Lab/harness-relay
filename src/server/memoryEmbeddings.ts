@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import type { MemoryEmbeddingSettings, MemoryNote } from '../shared/types';
 import type { Store } from './store';
+import { getWslHostBridge } from './wslHostBridge';
 
 /*
  * Optional local vector layer for long-term memory (P1 M1b):
@@ -61,7 +62,9 @@ export class LocalMemoryEmbeddings {
   /** Request a single embedding vector from a validated loopback Ollama or OpenAI-compatible server. */
   async embed(cfg: MemoryEmbeddingSettings, text: string, timeoutMs = 4000): Promise<number[] | undefined> {
     if (!cfg.enabled || !cfg.model.trim() || !isLoopbackEmbeddingUrl(cfg.baseUrl)) return undefined;
-    const base = cfg.baseUrl.trim().replace(/\/+$/, '');
+    const rawBase = cfg.baseUrl.trim().replace(/\/+$/, '');
+    const bridge = getWslHostBridge();
+    const base = bridge?.connected() ? await bridge.forwardLoopbackUrl(rawBase) : rawBase;
     const ctrl = new AbortController();
     const timer = setTimeout(() => ctrl.abort(), timeoutMs);
     try {

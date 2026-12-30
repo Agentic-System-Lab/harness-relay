@@ -587,13 +587,16 @@ export type Segment =
   /** Declarative native UI card (`relay-ui`). */
   | { kind: 'ui'; part: UiPart; key: number }
   /** Sandboxed HTML interactive canvas (`relay-html` or local `.html`). */
-  | { kind: 'html-widget'; part: HtmlWidgetPart; key: number };
+  | { kind: 'html-widget'; part: HtmlWidgetPart; key: number }
+  /** Recommendation to switch to another member when this reply hit a model policy limit. */
+  | { kind: 'member-handoff'; part: MemberHandoffPart; key: number };
 
 export type OutboxPart = Extract<MessagePart, { type: 'outbox' }>;
 export type MemoryPart = Extract<MessagePart, { type: 'memory' }>;
 export type MemoryRecalledPart = Extract<MessagePart, { type: 'memory-recalled' }>;
 export type TaskPart = Extract<MessagePart, { type: 'task' }>;
 export type SchedulePart = Extract<MessagePart, { type: 'schedule' }>;
+export type MemberHandoffPart = Extract<MessagePart, { type: 'member-handoff' }>;
 
 /**
  * Text that comes into the message box (`Composer`'s `restore`): ahead of what is typed there. A
@@ -710,6 +713,9 @@ export function segments(parts: MessagePart[], live = true): Segment[] {
       case 'html-widget':
         if (p.html || p.file) pushOther({ kind: 'html-widget', part: p, key: i });
         break;
+      case 'member-handoff':
+        if (p.options.length || p.status !== 'pending') pushOther({ kind: 'member-handoff', part: p, key: i });
+        break;
     }
   });
   if (runActivity) runActivity.last = true;
@@ -725,7 +731,15 @@ export function segments(parts: MessagePart[], live = true): Segment[] {
 export function shownSegments(segs: Segment[], passed: boolean, live: boolean): { shown: Segment[]; typing: boolean } {
   return {
     shown: passed
-      ? segs.filter((s) => s.kind === 'notice' || s.kind === 'memory' || s.kind === 'task' || s.kind === 'schedule' || s.kind === 'job')
+      ? segs.filter(
+          (s) =>
+            s.kind === 'notice' ||
+            s.kind === 'memory' ||
+            s.kind === 'task' ||
+            s.kind === 'schedule' ||
+            s.kind === 'job' ||
+            s.kind === 'member-handoff',
+        )
       : segs,
     typing: live && segs.every((s) => s.kind === 'notice' || s.kind === 'memory-recalled'),
   };

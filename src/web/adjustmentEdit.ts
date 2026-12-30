@@ -232,6 +232,7 @@ export function adjustmentDraft(
   }
   if (item.kind === 'purpose') return { title: item.title, purpose: item.purpose, message: '', goal: '', brief: '', depends: [] };
   if (item.kind === 'message') return { title: item.title, purpose: '', message: item.message, goal: '', brief: '', depends: [] };
+  if (item.kind === 'relay') return { title: item.title, purpose: '', message: item.message, goal: '', brief: '', depends: [] };
   if (item.kind === 'goal') return { title: item.title, purpose: '', message: '', goal: item.goal, brief: '', depends: [] };
   if (item.kind === 'brief') return { title: item.title, purpose: '', message: '', goal: '', brief: item.brief, depends: [] };
   return { title: item.title, purpose: '', message: '', goal: '', brief: '', depends: [] };
@@ -278,6 +279,7 @@ export function sameAdjustmentItem(
 ): boolean {
   if (before.kind === 'purpose') return before.purpose === after.purpose;
   if (before.kind === 'message') return before.message === after.message;
+  if (before.kind === 'relay') return before.message === after.message;
   if (before.kind === 'goal') return before.goal === after.goal;
   if (before.kind === 'brief') return before.brief === after.brief;
   if (before.kind === 'add') {
