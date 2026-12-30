@@ -229,8 +229,8 @@ test.describe('the guided tour', () => {
     await expect(tour(page).getByRole('link', { name: 'Open Tools' })).toHaveAttribute('href', /#\/settings\/apps$/);
     await tour(page).getByRole('button', { name: 'Next' }).click();
     await expect(shown(page)).toHaveText('Start a chat');
-    await expect(tour(page)).toContainText('cap a member read-only in Team settings');
-    await expect(tour(page)).toContainText('local or cloud voice input or attach files');
+    await expect(tour(page)).toContainText('start meeting notes (record or upload VTT/SRT/TXT)');
+    await expect(tour(page)).toContainText('cap members read-only, use voice input, or attach files.');
     await expect(listed(page, 'While the team works')).toContainText('Updated');
     await expect(listed(page, 'After a reply')).toContainText('Updated');
     await expect(listed(page, 'Views & app previews')).not.toContainText('Updated');
