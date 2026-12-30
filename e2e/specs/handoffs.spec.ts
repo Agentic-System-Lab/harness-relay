@@ -350,4 +350,189 @@ test.describe('secrets and fixed commands', () => {
     await expect(result).toContainText('exit code 0');
     await expect(result.locator('.warn-line')).toContainText('The sandbox refused the hosts it tried to reach: refused.example.com');
   });
+
+  test('Settings → Advanced → Secrets and commands caps height and scrolls overflowing folders across desktop, tablet, and 320px without horizontal overflow', async ({
+    page,
+    relay,
+  }) => {
+    await page.goto(`${relay.base}/#/settings/handoffs`);
+    const card = page.locator('#settings-handoffs');
+    await expect(card).toContainText('No folder keeps secrets or fixed commands yet.');
+    // Empty state stays compact without rendering a scroll container.
+    await expect(card.locator('.handoff-folders-scroll')).toHaveCount(0);
+
+    const now = Date.now();
+    const folders: FolderHandoffs[] = Array.from({ length: 6 }, (_, i) => {
+      const folder = `/Users/tester/workspace/very-long-monorepo-project-folder-segment-${i + 1}/services/release-pipeline`;
+      return {
+        folder,
+        secrets: [
+          { name: `DEPLOY_API_SECRET_TOKEN_CLUSTER_${i + 1}`, setAt: now - (i + 1) * 60_000 },
+          { name: `SIGNING_PRIVATE_KEY_ENV_${i + 1}`, setAt: now - (i + 2) * 120_000 },
+        ],
+        commands: [
+          {
+            id: `cmd-${i + 1}`,
+            folder,
+            name: `publish-release-artifact-${i + 1}`,
+            run: `node scripts/deploy-release.mjs --cluster=prod-${i + 1} --region=asia-east1 --verify-checksum`,
+            hosts: [`api-${i + 1}.deploy.example.com`, 'registry.example.com'],
+            secrets: [`DEPLOY_API_SECRET_TOKEN_CLUSTER_${i + 1}`],
+            createdAt: now - (i + 2) * 60_000,
+            pinnedAt: now - (i + 1) * 60_000,
+            lastRun: { at: now - (i + 1) * 30_000, status: 'passed', stopped: false, source: 'try' },
+          },
+        ],
+      };
+    });
+
+    await page.route('**/api/handoffs', async (route) => {
+      if (route.request().method() === 'GET') {
+        return route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({ storage: true, folders }),
+        });
+      }
+      await route.continue();
+    });
+
+    try {
+      await page.reload();
+      const scrollBox = card.locator('.handoff-folders-scroll');
+      await expect(scrollBox).toBeVisible();
+      await expect(scrollBox.locator('.handoff-folder')).toHaveCount(6);
+
+      for (const vp of [
+        { width: 1280, height: 800, maxCap: 360 },
+        { width: 768, height: 1024, maxCap: 360 },
+        { width: 320, height: 568, maxCap: 284 },
+      ]) {
+        await page.setViewportSize({ width: vp.width, height: vp.height });
+        const metrics = await scrollBox.evaluate((el) => {
+          const cs = getComputedStyle(el);
+          return {
+            overflowY: cs.overflowY,
+            overflowX: cs.overflowX,
+            clientHeight: el.clientHeight,
+            scrollHeight: el.scrollHeight,
+            scrollWidth: el.scrollWidth,
+            clientWidth: el.clientWidth,
+            docOverflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+          };
+        });
+        expect(metrics.overflowY, `overflowY at ${vp.width}px`).toBe('auto');
+        expect(metrics.overflowX, `overflowX at ${vp.width}px`).toBe('hidden');
+        expect(metrics.clientHeight, `capped height at ${vp.width}px`).toBeLessThanOrEqual(vp.maxCap + 1);
+        expect(metrics.scrollHeight, `scrolls vertically at ${vp.width}px`).toBeGreaterThan(metrics.clientHeight);
+        expect(metrics.scrollWidth, `no inner horizontal overflow at ${vp.width}px`).toBeLessThanOrEqual(metrics.clientWidth + 1);
+        expect(metrics.docOverflow, `no page horizontal overflow at ${vp.width}px`).toBeLessThanOrEqual(1);
+      }
+
+      // Scrolling down inside the box moves scrollTop while keeping card title & intro fixed above.
+      await page.setViewportSize({ width: 1280, height: 800 });
+      await card.scrollIntoViewIfNeeded();
+      const title = card.getByRole('heading', { name: 'Secrets and commands' });
+      const offsetBefore = await title.evaluate(
+        (h) => h.getBoundingClientRect().top - h.closest('#settings-handoffs')!.getBoundingClientRect().top,
+      );
+      const moved = await scrollBox.evaluate((el) => {
+        el.scrollTop = el.scrollHeight;
+        return el.scrollTop;
+      });
+      expect(moved).toBeGreaterThan(100);
+      const offsetAfter = await title.evaluate(
+        (h) => h.getBoundingClientRect().top - h.closest('#settings-handoffs')!.getBoundingClientRect().top,
+      );
+      expect(Math.abs(offsetAfter - offsetBefore)).toBeLessThanOrEqual(1);
+      await expect(scrollBox).toContainText('publish-release-artifact-6');
+    } finally {
+      await page.unrouteAll({ behavior: 'ignoreErrors' });
+    }
+  });
+});
+
+test.describe('secrets and fixed commands in zh-TW on touch phone', () => {
+  test.use({ lang: 'zh-TW', hasTouch: true, viewport: { width: 390, height: 844 } });
+
+  test('keeps 44px touch targets, bounded scroll height, and zero horizontal overflow at 390px and 320px', async ({ page, relay }) => {
+    const now = Date.now();
+    const folders: FolderHandoffs[] = Array.from({ length: 5 }, (_, i) => {
+      const folder = `/Users/tester/專案資料夾/ultra-long-service-directory-name-${i + 1}/scripts`;
+      return {
+        folder,
+        secrets: [{ name: `PRODUCTION_WEBHOOK_SIGNING_SECRET_${i + 1}`, setAt: now - (i + 1) * 60_000 }],
+        commands: [
+          {
+            id: `zh-cmd-${i + 1}`,
+            folder,
+            name: `部署驗證腳本-${i + 1}`,
+            run: `sh scripts/verify-deploy-${i + 1}.sh --strict --env=production`,
+            hosts: [`deploy-${i + 1}.example.com`],
+            secrets: [`PRODUCTION_WEBHOOK_SIGNING_SECRET_${i + 1}`],
+            createdAt: now - (i + 2) * 60_000,
+            pinnedAt: now - (i + 1) * 60_000,
+            lastRun: { at: now - 30_000, status: 'passed', stopped: false, source: 'try' },
+          },
+        ],
+      };
+    });
+
+    await page.route('**/api/handoffs', async (route) => {
+      if (route.request().method() === 'GET') {
+        return route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({ storage: true, folders }),
+        });
+      }
+      await route.continue();
+    });
+
+    try {
+      await page.goto(`${relay.base}/#/settings/handoffs`);
+      const card = page.locator('#settings-handoffs');
+      await expect(card.getByRole('heading', { name: '密鑰與固定指令' })).toBeVisible();
+      const scrollBox = card.locator('.handoff-folders-scroll');
+      await expect(scrollBox).toBeVisible();
+
+      for (const vp of [
+        { width: 390, height: 844, maxCap: 300 },
+        { width: 320, height: 568, maxCap: 284 },
+      ]) {
+        await page.setViewportSize({ width: vp.width, height: vp.height });
+        const m = await scrollBox.evaluate((el) => ({
+          clientHeight: el.clientHeight,
+          scrollHeight: el.scrollHeight,
+          scrollWidth: el.scrollWidth,
+          clientWidth: el.clientWidth,
+          docOverflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+        }));
+        expect(m.clientHeight).toBeLessThanOrEqual(vp.maxCap + 1);
+        expect(m.scrollHeight).toBeGreaterThan(m.clientHeight);
+        expect(m.scrollWidth).toBeLessThanOrEqual(m.clientWidth + 1);
+        expect(m.docOverflow).toBeLessThanOrEqual(1);
+      }
+
+      // Coarse-pointer touch targets: Replace, Remove, and expanded Replace input + Save >= 44px.
+      await page.setViewportSize({ width: 390, height: 844 });
+      const replaceBtn = scrollBox.getByRole('button', { name: '取代' }).first();
+      const removeBtn = scrollBox.getByRole('button', { name: '刪除' }).first();
+      for (const btn of [replaceBtn, removeBtn]) {
+        const box = await btn.boundingBox();
+        expect(box).not.toBeNull();
+        expect(box!.height).toBeGreaterThanOrEqual(44);
+      }
+      await replaceBtn.tap();
+      const input = scrollBox.locator('input[type="password"]').first();
+      const saveBtn = scrollBox.getByRole('button', { name: '儲存' }).first();
+      for (const ctrl of [input, saveBtn]) {
+        const box = await ctrl.boundingBox();
+        expect(box).not.toBeNull();
+        expect(box!.height).toBeGreaterThanOrEqual(44);
+      }
+    } finally {
+      await page.unrouteAll({ behavior: 'ignoreErrors' });
+    }
+  });
 });

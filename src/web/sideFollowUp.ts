@@ -445,3 +445,34 @@ export function cssPlacementValid(mount: ComponentMount, sheet: StylesheetLoad):
 export function styledBeforeFirstClick(mount: ComponentMount, sheet: StylesheetLoad): boolean {
   return mount === 'lazy' || stylesheetLoaded(sheet, false);
 }
+
+export type SettingsScrollCard = 'handoffs' | 'shares';
+
+export interface ScrollBoxSpec {
+  hasMaxHeight: boolean;
+  yAuto: boolean;
+  declaredX: OverflowXPolicy;
+  headerOutsideScroll: boolean;
+}
+
+/** Canonical bounded-height scroll box policy for Settings → Advanced list cards. Mirrors `bend/ui_layout.bend`. */
+export function settingsCardScrollPolicy(_card: SettingsScrollCard, _compact: boolean): ScrollBoxSpec {
+  return {
+    hasMaxHeight: true,
+    yAuto: true,
+    declaredX: 'hidden',
+    headerOutsideScroll: true,
+  };
+}
+
+/** Whether a Settings → Advanced scroll box upholds bounded vertical scrolling with no horizontal overflow. Mirrors `bend/ui_layout.bend`. */
+export function settingsScrollBoxValid(spec: ScrollBoxSpec): boolean {
+  return (
+    spec.hasMaxHeight && spec.yAuto && spec.headerOutsideScroll && scrollPaneHorizontalLocked('vertical-only', spec.yAuto, spec.declaredX)
+  );
+}
+
+/** Whether a Settings → Advanced card scrolls vertically: only when populated, overflowing, and backed by a valid bounded scroll box. Mirrors `bend/ui_layout.bend`. */
+export function settingsCardScrollsWhenOverflow(hasItems: boolean, contentExceedsCap: boolean, spec: ScrollBoxSpec): boolean {
+  return hasItems && contentExceedsCap && settingsScrollBoxValid(spec);
+}

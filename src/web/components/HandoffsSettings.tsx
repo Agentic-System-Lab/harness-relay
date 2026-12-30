@@ -126,70 +126,75 @@ export function HandoffsCard() {
       ) : (
         <>
           {!view.storage && <p className="warn-line">{c.noStorage}</p>}
-          {!view.folders.length && <p className="muted small">{c.empty}</p>}
-          {view.folders.map((f) => (
-            <fieldset key={f.folder} className="publish-provider handoff-folder">
-              <legend>
-                <code>{f.folder}</code>
-              </legend>
-              {f.secrets.length > 0 && (
-                <>
-                  <h4 className="handoff-setting-title">{c.secrets}</h4>
-                  <ul className="handoff-setting-list">
-                    {f.secrets.map((s) => (
-                      <SecretRow
-                        key={s.name}
-                        folder={f.folder}
-                        name={s.name}
-                        setAt={s.setAt}
-                        disabled={!view.storage}
-                        onChanged={load}
-                        onNote={setNote}
-                      />
-                    ))}
-                  </ul>
-                </>
-              )}
-              {f.commands.length > 0 && (
-                <>
-                  <h4 className="handoff-setting-title">{c.commands}</h4>
-                  <ul className="handoff-setting-list">
-                    {f.commands.map((cmd) => (
-                      <li key={cmd.id} className="handoff-setting-row">
-                        <div className="handoff-setting-head">
-                          <strong>{cmd.name}</strong>
-                          <span className="handoff-setting-actions">
-                            <button type="button" className="ghost small-button" onClick={() => void removeCommand(cmd.id, cmd.name)}>
-                              {c.remove}
-                            </button>
-                          </span>
-                        </div>
-                        <code className="handoff-run">{cmd.run}</code>
-                        <span className="muted small">
-                          {[
-                            cmd.hosts.length ? cmd.hosts.join(', ') : t.handoffs.command.noHosts,
-                            cmd.secrets.length ? cmd.secrets.join(', ') : '',
-                            cmd.lastRun
-                              ? c.lastRun(
-                                  cmd.lastRun.stopped ? t.handoffs.command.stopped : t.handoffs.command.result[cmd.lastRun.status],
-                                  relativeTime(cmd.lastRun.at, t),
-                                )
-                              : c.never,
-                            // Hosts the sandbox refused it, also on a run that passed: what needed them may not have been done.
-                            cmd.lastRun && refusedHostsToTell(cmd.lastRun).length
-                              ? c.lastRefused(refusedHostsToTell(cmd.lastRun).join(', '))
-                              : '',
-                          ]
-                            .filter(Boolean)
-                            .join(' · ')}
-                        </span>
-                      </li>
-                    ))}
-                  </ul>
-                </>
-              )}
-            </fieldset>
-          ))}
+          {!view.folders.length ? (
+            <p className="muted small">{c.empty}</p>
+          ) : (
+            <div className="handoff-folders-scroll">
+              {view.folders.map((f) => (
+                <fieldset key={f.folder} className="publish-provider handoff-folder">
+                  <legend>
+                    <code>{f.folder}</code>
+                  </legend>
+                  {f.secrets.length > 0 && (
+                    <>
+                      <h4 className="handoff-setting-title">{c.secrets}</h4>
+                      <ul className="handoff-setting-list">
+                        {f.secrets.map((s) => (
+                          <SecretRow
+                            key={s.name}
+                            folder={f.folder}
+                            name={s.name}
+                            setAt={s.setAt}
+                            disabled={!view.storage}
+                            onChanged={load}
+                            onNote={setNote}
+                          />
+                        ))}
+                      </ul>
+                    </>
+                  )}
+                  {f.commands.length > 0 && (
+                    <>
+                      <h4 className="handoff-setting-title">{c.commands}</h4>
+                      <ul className="handoff-setting-list">
+                        {f.commands.map((cmd) => (
+                          <li key={cmd.id} className="handoff-setting-row">
+                            <div className="handoff-setting-head">
+                              <strong>{cmd.name}</strong>
+                              <span className="handoff-setting-actions">
+                                <button type="button" className="ghost small-button" onClick={() => void removeCommand(cmd.id, cmd.name)}>
+                                  {c.remove}
+                                </button>
+                              </span>
+                            </div>
+                            <code className="handoff-run">{cmd.run}</code>
+                            <span className="muted small">
+                              {[
+                                cmd.hosts.length ? cmd.hosts.join(', ') : t.handoffs.command.noHosts,
+                                cmd.secrets.length ? cmd.secrets.join(', ') : '',
+                                cmd.lastRun
+                                  ? c.lastRun(
+                                      cmd.lastRun.stopped ? t.handoffs.command.stopped : t.handoffs.command.result[cmd.lastRun.status],
+                                      relativeTime(cmd.lastRun.at, t),
+                                    )
+                                  : c.never,
+                                // Hosts the sandbox refused it, also on a run that passed: what needed them may not have been done.
+                                cmd.lastRun && refusedHostsToTell(cmd.lastRun).length
+                                  ? c.lastRefused(refusedHostsToTell(cmd.lastRun).join(', '))
+                                  : '',
+                              ]
+                                .filter(Boolean)
+                                .join(' · ')}
+                            </span>
+                          </li>
+                        ))}
+                      </ul>
+                    </>
+                  )}
+                </fieldset>
+              ))}
+            </div>
+          )}
         </>
       )}
       {note.text && <p className={note.error ? 'error-line' : 'muted small'}>{note.text}</p>}

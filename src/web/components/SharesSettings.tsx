@@ -100,7 +100,7 @@ export function SharesCard() {
               {busy ? l.removing : l.removeSelected(selected.size)}
             </button>
           </div>
-          <ul className="share-list">
+          <ul className="share-list share-list-scroll">
             {shares.map((s) => (
               <li key={s.id} className={`share-row ${selected.has(s.id) ? 'selected' : ''}`}>
                 <input type="checkbox" checked={selected.has(s.id)} disabled={busy} onChange={() => toggle(s.id)} aria-label={s.title} />
