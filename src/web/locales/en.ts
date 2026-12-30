@@ -3249,7 +3249,7 @@ export const en: Messages = {
     /** Settings → Members → Lead member: its folded row. */
     title: 'Focus reading',
     summary: 'Fold replies to their conclusions and sum up each round',
-    hint: "When the team says a lot, see the results first: each finished reply shows only its opening, its conclusion, and Show full reply opens the discussion, reasoning and tool steps; after each round, This round at a glance lists what needs you, a summary of the lead member's review and each member's first sentence. Nothing is deleted, and a shared page also folds each member's answer to its key points by default (Show full reply opens it).",
+    hint: "When the team says a lot, see the results first: each finished reply shows only its opening, its conclusion, and Show full reply opens the discussion, reasoning and tool steps; after each round, This round at a glance lists what needs you, a summary of the lead member's review and each member's first sentence. Nothing is deleted, and a shared page also folds each member's answer to its key points by default (Show full reply opens it) and brings This round at a glance along when the round has one.",
     on: 'Open chats in focus reading',
     showFull: 'Show full reply',
     showLead: 'Key points only',

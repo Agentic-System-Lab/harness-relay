@@ -643,12 +643,17 @@ import {
   replyFolds,
   roundDigest,
   segmentLayer,
+  sharedDigestBeforeReview,
+  sharedDigestPartShown,
+  sharedDigestShown,
   sharedReplyClipped,
   sharedReplyFolds,
+  sharedRoundDigest,
   sharedSegmentHidden,
   startsRound,
   waitsOnUser,
   type NeedsItem,
+  type SharedDigestPart,
 } from '../src/web/focus';
 import { SEARCH_SECTION_ORDER, searchThreadBucket, searchThreadSections, type SearchThreadSectionKey } from '../src/web/sidebar';
 import {
@@ -15915,5 +15920,83 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
       `.msg-agent:has(> .msg-body > .${SHARE_FOCUS_FOLD.details}:not([open])):not(:has(:target)) .${SHARE_FOCUS_FOLD.answer}.${SHARE_FOCUS_FOLD.cut}`,
     );
     expect(SHARE_CSS).toContain(`.msg-agent:has(:target) > .msg-body > .${SHARE_FOCUS_FOLD.details} {`);
+  });
+
+  it('cross-checks shared-page round digest visibility, section exclusions, and placement against focus.bend', async () => {
+    const focus = await load('focus');
+    const bools = [false, true];
+    const parts: [SharedDigestPart, { $: string }][] = [
+      ['reviewSummary', { $: 'PartReviewSummary' }],
+      ['reviewNote', { $: 'PartReviewNote' }],
+      ['memberLines', { $: 'PartMemberLines' }],
+      ['needs', { $: 'PartNeeds' }],
+      ['noReviewHint', { $: 'PartNoReviewHint' }],
+      ['audioActions', { $: 'PartAudioActions' }],
+    ];
+
+    for (const hasReview of bools) {
+      for (const hasReviewNote of bools) {
+        for (const memberLines of [0, 1, 2, 3, 4]) {
+          const shown = sharedDigestShown({ hasReview, hasReviewNote, memberLines });
+          expect(Boolean(focus.shared_digest_shown!(hasReview, hasReviewNote, memberLines))).toBe(shown);
+          for (const [part, bendPart] of parts) {
+            expect(Boolean(focus.shared_digest_part_shown!(bendPart, hasReview, hasReviewNote, memberLines))).toBe(
+              sharedDigestPartShown(part, { hasReview, hasReviewNote, memberLines }),
+            );
+          }
+          for (const endsWithReview of bools) {
+            expect(Boolean(focus.shared_digest_before_review!(shown, endsWithReview))).toBe(
+              sharedDigestBeforeReview(shown, endsWithReview),
+            );
+          }
+        }
+      }
+    }
+
+    // Drive real sharedRoundDigest + shareFocusDigest and verify forbidden elements never appear in emitted HTML.
+    const { shareFocusDigest } = await import('../src/web/share');
+    const { en } = await import('../src/web/locales/en');
+    const { zhTW } = await import('../src/web/locales/zh-TW');
+    const twoMembers = [
+      {
+        id: 'u1',
+        author: { kind: 'user' as const },
+        createdAt: 1,
+        parts: [{ type: 'text' as const, text: 'Go' }],
+        status: 'done' as const,
+      },
+      {
+        id: 'r1',
+        author: { kind: 'agent' as const, agentId: 'a1' },
+        agentName: 'Analyst',
+        createdAt: 2,
+        parts: [{ type: 'text' as const, text: 'First conclusion. Details.' }],
+        status: 'done' as const,
+      },
+      {
+        id: 'r2',
+        author: { kind: 'agent' as const, agentId: 'a2' },
+        agentName: 'Reviewer',
+        createdAt: 3,
+        parts: [{ type: 'text' as const, text: 'Second conclusion. More.' }],
+        status: 'done' as const,
+      },
+    ];
+    const digest = sharedRoundDigest(twoMembers);
+    expect(digest).toBeDefined();
+    for (const loc of [en, zhTW]) {
+      const html = shareFocusDigest({ digest: digest!, logo: '<svg></svg>', words: loc.focus });
+      expect(html).toContain('class="focus-digest"');
+      expect(html).toContain(loc.focus.digest);
+      expect(html).toContain(loc.focus.members);
+      expect(html).not.toContain('focus-hint');
+      expect(html).not.toContain(loc.focus.noReview);
+      expect(html).not.toContain('focus-digest-actions');
+      expect(html).not.toContain('focus-digest-listen-btn');
+      expect(html).not.toContain(loc.tts.listenDigest);
+      expect(html).not.toContain(loc.tts.briefing);
+      expect(html).not.toContain('focus-needs');
+      expect(html).not.toContain('<button');
+    }
   });
 });

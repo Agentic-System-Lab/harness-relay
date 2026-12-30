@@ -29,8 +29,8 @@ import { messageText } from './copy';
 import { clip, plainLine } from './plainText';
 export { clip, graphemes, plainLine } from './plainText';
 import type { Messages } from './i18n';
-import { FOCUS_LEAD, sharedReplyFolds, type SharedFoldFacts } from './focus';
-import { quoteElementId, replyElementId } from './review';
+import { FOCUS_LEAD, sharedReplyFolds, type SharedFoldFacts, type SharedRoundDigest } from './focus';
+import { quoteElementId, replyElementId, reviewElementId } from './review';
 
 /** Harness Relay's website: every shared page links to it. */
 export const HARNESS_RELAY_URL = 'https://harnessrelay.app/';
@@ -306,6 +306,64 @@ export function shareFocusFold(o: { more: string; less: string }): string {
   );
 }
 
+/**
+ * Pure-HTML zero-JS "This round at a glance" (`.focus-digest`) card for a shared page: keeps the
+ * logo header, ready lead review summary (with `#review-<id>` jump link when on page) or
+ * skipped/failed note, and each member's first sentence (linking to `#msg-<id>` when on page).
+ * Never emits "Needs you", the "enable lead review in Team settings" hint, or the top-right
+ * "Listen" / "Spoken briefing" buttons.
+ */
+export function shareFocusDigest(o: {
+  digest: SharedRoundDigest;
+  logo: string;
+  onPageReplies?: ReadonlySet<string>;
+  onPageReviews?: ReadonlySet<string>;
+  words: Pick<Messages['focus'], 'digest' | 'reviewSummary' | 'readReview' | 'reviewNote' | 'members'>;
+}): string {
+  const { digest, words } = o;
+  const sections: string[] = [];
+  if (digest.review) {
+    const link =
+      !o.onPageReviews || o.onPageReviews.has(digest.review.id)
+        ? `<a class="ghost small-button focus-go focus-read-review" href="#${escapeHtml(reviewElementId(digest.review.id))}">${escapeHtml(words.readReview)}</a>`
+        : '';
+    sections.push(
+      '<div class="focus-section">' +
+        `<h4>${escapeHtml(words.reviewSummary)}</h4>` +
+        `<p class="focus-review-summary">${escapeHtml(digest.review.summary)}</p>` +
+        link +
+        '</div>',
+    );
+  } else if (digest.reviewNote) {
+    sections.push(
+      '<div class="focus-section">' +
+        `<h4>${escapeHtml(words.reviewSummary)}</h4>` +
+        `<p class="muted focus-review-note">${escapeHtml(words.reviewNote[digest.reviewNote])}</p>` +
+        '</div>',
+    );
+  }
+  if (digest.lines.length >= 2) {
+    const items = digest.lines
+      .map((l) => {
+        const name = l.lead ? l.agent : `@${l.agent}`;
+        const inner = `<strong>${escapeHtml(name)}</strong><span>${escapeHtml(l.text)}</span>`;
+        if (!o.onPageReplies || o.onPageReplies.has(l.messageId)) {
+          return `<li><a class="focus-line focus-go" href="#${escapeHtml(replyElementId(l.messageId))}">${inner}</a></li>`;
+        }
+        return `<li><div class="focus-line focus-line-static">${inner}</div></li>`;
+      })
+      .join('');
+    sections.push(`<div class="focus-section"><h4>${escapeHtml(words.members)}</h4><ul class="focus-lines">${items}</ul></div>`);
+  }
+  if (!sections.length) return '';
+  return (
+    `<section class="focus-digest" aria-label="${escapeHtml(words.digest)}">` +
+    `<header class="focus-digest-head"><span class="focus-digest-title">${o.logo}<strong>${escapeHtml(words.digest)}</strong></span></header>` +
+    sections.join('') +
+    '</section>'
+  );
+}
+
 /** What `shareFocusFolds()` reads and updates on a shared agent reply element: a DOM Element is one. */
 export interface FocusFoldElement {
   classList: {
@@ -519,6 +577,25 @@ export const SHARE_CSS = `
     min-height: 44px;
     padding: 0;
   }
+}
+.share-page .focus-digest .focus-digest-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.share-page .focus-digest a.focus-line,
+.share-page .focus-digest a.focus-read-review {
+  text-decoration: none;
+}
+.share-page .focus-digest a.focus-read-review {
+  display: inline-flex;
+  align-items: center;
+}
+.share-page .focus-digest .focus-line-static {
+  cursor: default;
+}
+.share-page .focus-digest .focus-line-static:hover span {
+  text-decoration: none;
 }
 .${SHARE_PLAN_FOLD.details} > summary { list-style: none; cursor: pointer; }
 .${SHARE_PLAN_FOLD.details} > summary::-webkit-details-marker { display: none; }

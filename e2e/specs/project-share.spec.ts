@@ -50,19 +50,22 @@ test.describe('project sharing (multi-file secret gist)', () => {
       },
     });
 
-    // Create 2 task conversations inside the project and produce real replies.
+    // Create 2 task conversations inside the project and produce real replies (2 members on task1 so it has a round digest).
     const task1 = await relay.api<{ id: string }>('/api/conversations', {
       body: {
         title: 'Backend API',
         groupId: group.id,
-        agents: [{ id: 'm1', name: 'Backend', provider: 'claude', role: 'Build API routes and persistence.' }],
+        agents: [
+          { id: 'm1', name: 'Backend', provider: 'claude', role: 'Build API routes and persistence.' },
+          { id: 'm1b', name: 'Reviewer', provider: 'claude', role: 'Review API contracts and edge cases.' },
+        ],
         settings: { mode: 'roundtable', rounds: 1, maxHops: 4, permission: 'read-only', cwd: projDir },
       },
     });
     await page.goto(`${relay.base}/#/c/${task1.id}`);
     await expect(composer(page)).toBeVisible();
     await send(page, 'Implement the launch API endpoint e2e:long');
-    await finishedReply(page, 'Backend');
+    await finishedReply(page, 'Reviewer');
     await settled(relay, task1.id);
 
     const task2 = await relay.api<{ id: string }>('/api/conversations', {
@@ -188,12 +191,21 @@ test.describe('project sharing (multi-file secret gist)', () => {
     expect(await taskReply.locator('.focus-answer').evaluate((el) => el.getBoundingClientRect().height)).toBeGreaterThan(600);
     await taskFold.locator('summary').click();
     await expect(taskFold).not.toHaveAttribute('open', '');
+    // Multi-member task subpage includes the clean zero-JS round digest (no hint or audio actions).
+    const taskDigest = shared.frame.locator('.focus-digest');
+    await expect(taskDigest).toBeVisible();
+    await expect(taskDigest).toContainText('This round at a glance');
+    await expect(taskDigest.locator('a.focus-line')).toHaveCount(2);
+    await expect(taskDigest.locator('.focus-hint')).toHaveCount(0);
+    await expect(taskDigest.locator('.focus-digest-actions')).toHaveCount(0);
+    await expect(taskDigest.locator('button')).toHaveCount(0);
     await snap(shared.page, '03-shared-project-task-subpage.png');
 
-    // Navigate to Next task -> task-2.html in the same tab.
+    // Navigate to Next task -> task-2.html in the same tab (single member without lead review -> no round digest).
     await shared.frame.locator('.share-project-nav a', { hasText: 'Next task' }).click();
     await expect(shared.page).toHaveURL(new RegExp(`#relay-e2e/${gistId}/task-2\\.html$`));
     await expect(shared.frame.getByText('Build the launch dashboard UI', { exact: true })).toBeVisible({ timeout: 15_000 });
+    await expect(shared.frame.locator('.focus-digest')).toHaveCount(0);
 
     // Click "← Back to ..." returns to the project hub in the same tab!
     await shared.frame.locator('.share-project-back').click();

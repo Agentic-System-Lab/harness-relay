@@ -38,6 +38,7 @@ import {
   SHARE_FOLD,
   SHARE_KEEP_BUTTONS,
   SHARE_WIDEST,
+  shareFocusDigest,
   shareFocusFold,
   shareFocusFolds,
   shareFold,
@@ -1410,5 +1411,95 @@ describe("a member reply's default key-points fold on a shared page", () => {
     ]) {
       expect(ruleFor(s).map((r) => r.decls.display)).toEqual(['none']);
     }
+  });
+});
+
+describe('shared page round digest (zero-JS FocusDigest)', () => {
+  it('renders a multi-member digest without the no-review hint, Needs you, or top-right audio buttons', () => {
+    const digest = {
+      lines: [
+        { messageId: 'r1', agent: '能力對照分析師', lead: false, text: '結論：還不足以證明。' },
+        { messageId: 'r2', agent: 'Lead', lead: true, text: '驗收判定：不通過。' },
+      ],
+    };
+    const html = shareFocusDigest({
+      digest,
+      logo: '<svg class="logo"></svg>',
+      onPageReplies: new Set(['r1', 'r2']),
+      words: zhTW.focus,
+    });
+    expect(html).toContain('<section class="focus-digest" aria-label="本輪重點">');
+    expect(html).toContain('<svg class="logo"></svg><strong>本輪重點</strong>');
+    expect(html).toContain('<h4>各成員重點</h4>');
+    expect(html).toContain(
+      '<a class="focus-line focus-go" href="#msg-r1"><strong>@能力對照分析師</strong><span>結論：還不足以證明。</span></a>',
+    );
+    expect(html).toContain('<a class="focus-line focus-go" href="#msg-r2"><strong>Lead</strong><span>驗收判定：不通過。</span></a>');
+    // Explicitly omitted on shared pages.
+    expect(html).not.toContain('focus-hint');
+    expect(html).not.toContain(zhTW.focus.noReview);
+    expect(html).not.toContain('focus-digest-actions');
+    expect(html).not.toContain('focus-digest-listen-btn');
+    expect(html).not.toContain(zhTW.tts.listenDigest);
+    expect(html).not.toContain(zhTW.tts.briefing);
+    expect(html).not.toContain('focus-needs');
+    expect(html).not.toContain('<button');
+    expect(html).not.toContain('<script');
+  });
+
+  it('renders review summary with #review link when on page, skipped/failed review note, and static fallback for off-page replies', () => {
+    const withReview = shareFocusDigest({
+      digest: {
+        review: { id: 'v1', summary: 'Team agrees on <B> & "C".' },
+        lines: [
+          { messageId: 'r1', agent: 'A<1>', lead: false, text: 'Use "A".' },
+          { messageId: 'r2', agent: 'B', lead: false, text: 'Use B.' },
+        ],
+        beforeReviewId: 'v1',
+      },
+      logo: '<svg></svg>',
+      onPageReplies: new Set(['r1']),
+      onPageReviews: new Set(['v1']),
+      words: en.focus,
+    });
+    expect(withReview).toContain('<h4>Review summary</h4>');
+    expect(withReview).toContain('<p class="focus-review-summary">Team agrees on &lt;B&gt; &amp; &quot;C&quot;.</p>');
+    expect(withReview).toContain('<a class="ghost small-button focus-go focus-read-review" href="#review-v1">Read the review</a>');
+    expect(withReview).toContain(
+      '<a class="focus-line focus-go" href="#msg-r1"><strong>@A&lt;1&gt;</strong><span>Use &quot;A&quot;.</span></a>',
+    );
+    expect(withReview).toContain('<div class="focus-line focus-line-static"><strong>@B</strong><span>Use B.</span></div>');
+
+    // Review off-page omits the jump link; skipped note renders muted note with no link.
+    const noReviewLink = shareFocusDigest({
+      digest: { review: { id: 'v1', summary: 'Summary.' }, lines: [] },
+      logo: '<svg></svg>',
+      onPageReviews: new Set(),
+      words: en.focus,
+    });
+    expect(noReviewLink).toContain('Summary.');
+    expect(noReviewLink).not.toContain('focus-read-review');
+
+    const withNote = shareFocusDigest({
+      digest: { reviewNote: 'skipped', lines: [] },
+      logo: '<svg></svg>',
+      words: en.focus,
+    });
+    expect(withNote).toContain(en.focus.reviewNote.skipped);
+    expect(withNote).not.toContain('focus-read-review');
+
+    // Empty digest produces nothing.
+    expect(shareFocusDigest({ digest: { lines: [] }, logo: '<svg></svg>', words: en.focus })).toBe('');
+  });
+
+  it('includes SHARE_CSS rules for the shared focus digest header and anchor links', () => {
+    const rules = cssRules(SHARE_CSS);
+    const hasDecl = (selector: string, prop: string, val: string) =>
+      rules.some((r) => r.selectors.includes(selector) && r.decls[prop] === val);
+    expect(hasDecl('.share-page .focus-digest .focus-digest-title', 'display', 'inline-flex')).toBe(true);
+    expect(hasDecl('.share-page .focus-digest a.focus-line', 'text-decoration', 'none')).toBe(true);
+    expect(hasDecl('.share-page .focus-digest a.focus-read-review', 'text-decoration', 'none')).toBe(true);
+    expect(hasDecl('.share-page .focus-digest a.focus-read-review', 'display', 'inline-flex')).toBe(true);
+    expect(hasDecl('.share-page .focus-digest .focus-line-static', 'cursor', 'default')).toBe(true);
   });
 });

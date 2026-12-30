@@ -28,7 +28,8 @@ import { sharedMemberProfileLinked } from '../shared/avatar';
 import { highlightsByReply } from '../shared/review';
 import { api } from './api';
 import { resolveMemberProfileView, type MemberProfileTarget, type MemberProfileView } from './avatars';
-import { flagged, leadCut, sharedReplyFolds } from './focus';
+import { flagged, leadCut, sharedReplyFolds, sharedRoundDigest } from './focus';
+import './focus.css';
 import { formatSideFollowUpMeta, hasSideFollowUpMeta } from './sideFollowUp';
 import { formatBytes, modelSummary } from './util';
 import { fileName, isAudio, isVideo } from '../shared/media';
@@ -66,6 +67,7 @@ import {
   shareAgents,
   shareDecision,
   shareDocument,
+  shareFocusDigest,
   shareFocusFolds,
   shareFooter,
   shareInfoBar,
@@ -419,6 +421,35 @@ function applyShareFocusFolds(
     lead: leads.get(item.reply),
   }));
   shareFocusFolds(entries, { more: t.focus.showFull, less: t.focus.showLead });
+}
+
+/**
+ * Inserts a clean zero-JS "This round at a glance" (`.focus-digest`) card into `list` when the
+ * last round in `range` has digest content (lead review summary/note or 2+ member lines). Placed
+ * immediately before the trailing lead review card when `range` ends with one (`beforeReviewId`),
+ * else at the end of `list`. Omits "Needs you", the "enable lead review in Team settings" hint,
+ * and the top-right "Listen" / "Spoken briefing" buttons.
+ */
+function attachShareFocusDigest(page: HTMLElement, list: HTMLElement, range: readonly ChatMessage[], t: Messages): void {
+  const digest = sharedRoundDigest(range);
+  if (!digest) return;
+  const onPageReplies = new Set(
+    range.filter((m) => m.author.kind === 'agent' && page.querySelector(`#${CSS.escape(replyElementId(m.id))}`)).map((m) => m.id),
+  );
+  const onPageReviews = new Set(
+    range.filter((m) => m.review && page.querySelector(`#${CSS.escape(reviewElementId(m.id))}`)).map((m) => m.id),
+  );
+  const html = shareFocusDigest({
+    digest,
+    logo: svgOf(<Logo size={18} />),
+    onPageReplies,
+    onPageReviews,
+    words: t.focus,
+  });
+  if (!html) return;
+  const target = digest.beforeReviewId ? list.querySelector(`:scope > #${CSS.escape(reviewElementId(digest.beforeReviewId))}`) : null;
+  if (target) target.insertAdjacentHTML('beforebegin', html);
+  else list.insertAdjacentHTML('beforeend', html);
 }
 
 /**
@@ -1038,6 +1069,9 @@ export async function sharePage(o: {
   linkReviewPoints(page, range, marked);
   // Fold each eligible member reply to its key points by default, with a zero-JS toggle to reveal details.
   applyShareFocusFolds(page, o.messages, range, css, o.lang, t, { pause: o.pause, imageDims });
+  // Include "This round at a glance" when the shared range's last round has digest content (zero JS,
+  // without the "enable lead review in Team settings" hint, "Needs you", or TTS/briefing buttons).
+  attachShareFocusDigest(page, list, range, t);
   const avatarsEnabled = o.avatarsEnabled ?? true;
   const sideProfiles = new Map<string, MemberProfileView>();
   const includedSideFollowUps = sideFollowUpShareThreads(o.sideFollowUps, new Set(range.map((m) => m.id)));

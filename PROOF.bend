@@ -15247,3 +15247,55 @@ def Laws.shared_focus_default_closed_folds_eligible(d, c):
       {==}
     case False{} False{}:
       {==}
+
+# --- Shared-page round digest ----------------------------------------------
+
+def Laws.shared_digest_empty_round_hidden():
+  {==}
+
+def Laws.shared_digest_single_member_without_review_hidden():
+  {==}
+
+def Laws.shared_digest_two_plus_members_shown(r, rn, extra):
+  match r rn:
+    case True{} _:
+      {==}
+    case False{} True{}:
+      {==}
+    case False{} False{}:
+      {==}
+
+def Laws.shared_digest_review_always_shown(rn, m):
+  {==}
+
+def Laws.shared_digest_review_note_always_shown(r, m):
+  match r:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.shared_digest_never_shows_needs(r, rn, m):
+  {==}
+
+def Laws.shared_digest_never_shows_no_review_hint(r, rn, m):
+  {==}
+
+def Laws.shared_digest_never_shows_audio_actions(r, rn, m):
+  {==}
+
+def Laws.shared_digest_review_suppresses_note(rn, m):
+  {==}
+
+def Laws.shared_digest_hidden_never_placed_before_review(ew):
+  {==}
+
+def Laws.shared_digest_no_trailing_review_appends_at_end(s):
+  match s:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.shared_digest_placed_before_trailing_review():
+  {==}
