@@ -1,8 +1,18 @@
-// Harness Relay's service worker: it shows the push notifications the server sends when agents finish
-// or need the user (src/server/push.ts, src/server/alerts.ts), and opens the chat when one is clicked.
-// The page registers it only once notifications are turned on (src/web/alerts.ts). It handles no
-// requests and keeps nothing offline: every page and API request goes to the server as before.
-// Written by hand, not built: it is copied into the build as it is, like the rest of public/.
+// Harness Relay's service worker:
+// 1. Shows push notifications the server sends when agents finish or need the user
+//    (src/server/push.ts, src/server/alerts.ts), and opens the chat when one is clicked.
+// 2. Intercepts Android / Chromium PWA Web Share Target POSTs to `/share-target`, stores the
+//    shared files and text temporarily in IndexedDB (`relay-share-target`), and redirects to
+//    `/?shared=<id>#/new` so the signed-in page attaches them to New chat without touching the server.
+// Every other page and API request passes straight through to the server untouched (nothing cached offline).
+// Written by hand, not built: copied into the build as-is, like the rest of public/.
+
+const SHARE_DB = 'relay-share-target';
+const SHARE_STORE = 'shares';
+const SHARE_TTL_MS = 15 * 60 * 1000;
+const SHARE_MAX_FILES = 10;
+const SHARE_MAX_FILE_BYTES = 20 * 1024 * 1024;
+const SHARE_MAX_TOTAL_BYTES = 50 * 1024 * 1024;
 
 self.addEventListener('install', () => self.skipWaiting());
 self.addEventListener('activate', (event) => event.waitUntil(self.clients.claim()));
@@ -16,6 +26,121 @@ function sameSite(url) {
     return self.location.origin + '/';
   }
 }
+
+function shareRedirect(path) {
+  return Response.redirect(new URL(path, self.location.origin).href, 303);
+}
+
+function openShareDb() {
+  return new Promise((resolve, reject) => {
+    const req = indexedDB.open(SHARE_DB, 1);
+    req.onupgradeneeded = () => {
+      const db = req.result;
+      if (!db.objectStoreNames.contains(SHARE_STORE)) {
+        db.createObjectStore(SHARE_STORE, { keyPath: 'id' });
+      }
+    };
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error || new Error('IndexedDB unavailable'));
+  });
+}
+
+async function storeSharedPayload(record) {
+  const db = await openShareDb();
+  try {
+    await new Promise((resolve, reject) => {
+      const tx = db.transaction(SHARE_STORE, 'readwrite');
+      const store = tx.objectStore(SHARE_STORE);
+      const cutoff = Date.now() - SHARE_TTL_MS;
+      const cursorReq = store.openCursor();
+      cursorReq.onsuccess = () => {
+        const cursor = cursorReq.result;
+        if (cursor) {
+          const val = cursor.value;
+          if (!val || typeof val.createdAt !== 'number' || val.createdAt < cutoff) {
+            cursor.delete();
+          }
+          cursor.continue();
+        }
+      };
+      store.put(record);
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error || new Error('Failed to save share'));
+      tx.onabort = () => reject(tx.error || new Error('Share transaction aborted'));
+    });
+  } finally {
+    db.close();
+  }
+}
+
+function makeShareId() {
+  if (self.crypto && typeof self.crypto.randomUUID === 'function') return self.crypto.randomUUID();
+  return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`;
+}
+
+async function handleShareTarget(request) {
+  try {
+    const formData = await request.formData();
+    const asText = (key) => {
+      const v = formData.get(key);
+      return typeof v === 'string' ? v.trim() : '';
+    };
+    const title = asText('title');
+    const text = asText('text');
+    const url = asText('url');
+    const rawFiles = formData.getAll('files');
+    const files = [];
+    let totalBytes = 0;
+    for (const item of rawFiles) {
+      if (item && typeof item === 'object' && typeof item.arrayBuffer === 'function' && item.size > 0) {
+        if (item.size > SHARE_MAX_FILE_BYTES) {
+          return shareRedirect('/?share_error=too_large#/new');
+        }
+        if (totalBytes + item.size > SHARE_MAX_TOTAL_BYTES) {
+          return shareRedirect('/?share_error=too_large#/new');
+        }
+        const data = await item.arrayBuffer();
+        if (data.byteLength > SHARE_MAX_FILE_BYTES || totalBytes + data.byteLength > SHARE_MAX_TOTAL_BYTES) {
+          return shareRedirect('/?share_error=too_large#/new');
+        }
+        totalBytes += data.byteLength;
+        files.push({
+          name: typeof item.name === 'string' && item.name ? item.name : 'shared-file',
+          type: typeof item.type === 'string' && item.type ? item.type : 'application/octet-stream',
+          data,
+        });
+        if (files.length >= SHARE_MAX_FILES) break;
+      }
+    }
+    if (!files.length && !title && !text && !url) {
+      return shareRedirect('/?share_error=empty#/new');
+    }
+    const id = makeShareId();
+    await storeSharedPayload({
+      id,
+      createdAt: Date.now(),
+      title,
+      text,
+      url,
+      files,
+    });
+    return shareRedirect(`/?shared=${encodeURIComponent(id)}#/new`);
+  } catch {
+    return shareRedirect('/?share_error=failed#/new');
+  }
+}
+
+self.addEventListener('fetch', (event) => {
+  if (event.request.method !== 'POST') return;
+  let u;
+  try {
+    u = new URL(event.request.url);
+  } catch {
+    return;
+  }
+  if (u.origin !== self.location.origin || u.pathname !== '/share-target') return;
+  event.respondWith(handleShareTarget(event.request));
+});
 
 // Every push shows a notification, right away: Safari takes a subscription away whose pushes show
 // none. The server sends none to a browser whose Harness Relay page is in front: that page tells it.

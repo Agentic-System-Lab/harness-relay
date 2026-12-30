@@ -10227,3 +10227,64 @@ export interface OpenDryRunResult {
   /** Epoch milliseconds when the dry run finished. */
   checkedAt: number;
 }
+
+/** Limits for temporary phone share intake batches (`src/server/shareIntake.ts`). */
+export const SHARE_INTAKE_LIMITS = {
+  maxFiles: ATTACHMENT_LIMITS.maxFiles,
+  maxBytes: ATTACHMENT_LIMITS.maxBytes,
+  maxTotalBytes: 50 * 1024 * 1024,
+  ttlMs: 15 * 60_000,
+  maxActiveTokens: 10,
+  maxPendingIntakes: 20,
+  maxTitleChars: 256,
+  maxTextChars: 16_384,
+  maxUrlChars: 2048,
+} as const;
+
+/** One active iPhone Shortcut share-intake token as shown in Settings (never includes the secret or hash). */
+export interface ShareIntakeTokenView {
+  id: string;
+  label: string;
+  createdAt: number;
+  lastUsedAt?: number;
+}
+
+/** Returned once when a signed-in browser creates a new share-intake token for phone pairing. */
+export interface ShareIntakeTokenCreated {
+  token: string;
+  view: ShareIntakeTokenView;
+  shortcutName: string;
+  shortcutSigned: boolean;
+  shortcutUrl?: string;
+  serverUrl?: string;
+  pairingPayload: string;
+}
+
+/** Current phone share-intake setup status for Settings → Notifications → Open on another device. */
+export interface ShareIntakeStatus {
+  tokens: ShareIntakeTokenView[];
+  shortcutName: string;
+  shortcutSigned: boolean;
+  shortcutUrl?: string;
+  serverUrl?: string;
+}
+
+/** One staged file returned when a signed-in browser claims a temporary share intake batch. */
+export interface ShareIntakeFile {
+  name: string;
+  mimeType: string;
+  size: number;
+  /** Base64 file contents. */
+  data: string;
+}
+
+/** Temporary share batch returned once on `POST /api/share-intake/:id/claim`. */
+export interface ShareIntakePayload {
+  id: string;
+  title?: string;
+  text?: string;
+  url?: string;
+  files: ShareIntakeFile[];
+  createdAt: number;
+  expiresAt: number;
+}

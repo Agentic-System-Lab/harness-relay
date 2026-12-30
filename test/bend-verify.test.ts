@@ -215,9 +215,11 @@ import {
   protectedReads,
   agentProtectedReads,
   realPath,
+  shareIntakeRoot,
   signInFolders,
   workspaceAskAttachmentsRoot,
 } from '../src/server/protect';
+import { shareIntakeClaimAllowed, shareIntakeDepositAllowed, shareTokenVerifyAllowed } from '../src/shared/shareIntake';
 import { CLAUDE_PROVIDER_SWITCHES, MODEL_KEY_VARS, ownKeyVars, type SignInProvider } from '../src/server/agentEnv';
 import { claudeAutoAllowsReadOnly, claudeEndpointEnv, claudeEndpointProcessEnv, claudeSandboxSettings } from '../src/server/agents/claude';
 import { antigravityApprovalRequest, antigravityPermissionDecision, antigravitySandboxEnabled } from '../src/server/agents/antigravity';
@@ -2937,9 +2939,87 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
           has_valid_key: true,
           has_valid_hook_token: false,
           has_valid_oauth_state: false,
+          has_valid_share_token: false,
         },
       ),
     ).toBe(false);
+    // RouteShareIntake: requires host, origin, JSON, MethodWrite, and valid share token; share token alone grants no other route.
+    expect(
+      secMod.http_request_allowed!(
+        { $: 'RouteShareIntake' },
+        { $: 'MethodWrite' },
+        {
+          $: 'AuthCreds',
+          host_allowed: true,
+          origin_ok: true,
+          is_json: true,
+          has_valid_cookie: false,
+          has_valid_key: false,
+          has_valid_hook_token: false,
+          has_valid_oauth_state: false,
+          has_valid_share_token: true,
+        },
+      ),
+    ).toBe(true);
+    expect(
+      secMod.http_request_allowed!(
+        { $: 'RouteApi' },
+        { $: 'MethodGet' },
+        {
+          $: 'AuthCreds',
+          host_allowed: true,
+          origin_ok: true,
+          is_json: false,
+          has_valid_cookie: false,
+          has_valid_key: false,
+          has_valid_hook_token: false,
+          has_valid_oauth_state: false,
+          has_valid_share_token: true,
+        },
+      ),
+    ).toBe(false);
+    for (const hasBearerToken of [true, false]) {
+      for (const tokenActive of [true, false]) {
+        for (const rateLimited of [true, false]) {
+          expect(secMod.share_token_verify_allowed!(hasBearerToken, tokenActive, rateLimited)).toBe(
+            shareTokenVerifyAllowed({ hasBearerToken, tokenActive, rateLimited }),
+          );
+        }
+      }
+    }
+    for (const hasContent of [true, false]) {
+      for (const fileCountOk of [true, false]) {
+        for (const sizesOk of [true, false]) {
+          for (const pendingUnderCap of [true, false]) {
+            expect(secMod.share_intake_deposit_allowed!(hasContent, fileCountOk, sizesOk, pendingUnderCap)).toBe(
+              shareIntakeDepositAllowed({ hasContent, fileCountOk, sizesOk, pendingUnderCap }),
+            );
+          }
+        }
+      }
+    }
+    for (const signedIn of [true, false]) {
+      for (const exists of [true, false]) {
+        for (const expired of [true, false]) {
+          for (const consumed of [true, false]) {
+            expect(secMod.share_intake_claim_allowed!(signedIn, exists, expired, consumed)).toBe(
+              shareIntakeClaimAllowed({ signedIn, exists, expired, consumed }),
+            );
+          }
+        }
+      }
+    }
+    if (process.platform !== 'win32') {
+      const dir = mkdtempSync(join(tmpdir(), 'relay-bend-share-'));
+      try {
+        const intakeDir = shareIntakeRoot(dir);
+        mkdirSync(intakeDir, { recursive: true, mode: 0o700 });
+        expect(protectedReads({ dataDir: dir })).toContain(intakeDir);
+        expect(agentProtectedReads({ dataDir: dir })).toContain(intakeDir);
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    }
     for (const https of [true, false]) {
       for (const known of [true, false]) {
         for (const port of ['', ':8443']) {

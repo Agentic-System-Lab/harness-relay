@@ -129,6 +129,16 @@ npm start
 
 這樣安裝後，Harness Relay 會像獨立的 App 一樣打開，沒有 Chrome 的網址列，也會出現在你的應用程式清單裡。如果 Chrome 只提供 **建立捷徑**（Create shortcut），例如用 `http://` 網址打開時，這個捷徑會在 Chrome 裡打開頁面，圖示上會有小小的 Chrome 標誌。Samsung Internet 也有同樣的功能，在選單的 **新增頁面至 → 主螢幕**（Add page to → Home screen）。
 
+### 從手機直接分享檔案
+
+透過 HTTPS 在手機登入後，你可以在其他 App 按「分享」，直接把檔案、照片、PDF 或連結送進 Harness Relay 的**新對話**輸入框提問：
+
+- **Android（已安裝的 PWA）**：透過 HTTPS 把 Harness Relay 安裝到主畫面後，在「檔案」、「相簿」、PDF 檢視器或任何 App 按 **分享** 並選擇 **Harness Relay**。主畫面 App 的 Service Worker 會在本機 IndexedDB 暫存檔案並跳轉到**新對話**，自動掛好附件等你輸入問題送出。
+- **iPhone 與 iPad（Apple 捷徑）**：因為 iOS 的主畫面網頁 App 無法出現在系統分享表單，請在手機打開 **設定 → 通知 → 在其他裝置打開**（切換到 **iOS/iPadOS · Safari**）設定通用 Apple 捷徑 **Send to Harness Relay**：
+  1. **安裝一次通用捷徑**：捷徑本身不含伺服器網址或金鑰。伺服器跑在 macOS 時會自動用 `shortcuts sign --mode anyone` 簽章；在 Linux 或 Windows 上可在 Mac 執行 `npx tsx scripts/ios-shortcut.ts --sign` 產出已簽章檔案、將 `RELAY_IOS_SHORTCUT_URL` 指向已簽章的 iCloud 捷徑連結，或展開介面內的手動步驟建立。
+  2. **一鍵配對**：點 **配對 iPhone 捷徑**，再點 **在「捷徑」App 中完成配對**。Harness Relay 會建立一組可隨時撤銷的專用上傳金鑰，透過 `shortcuts://` 直接交由你 iPhone 上的「捷徑」App 存到 iCloud 雲碟的 `Shortcuts/HarnessRelay/config.json`（不經過 Apple 伺服器；請確認 iPhone 已開啟 iCloud 雲碟）。
+  3. **從任何 App 分享**：在任何檔案、照片或 PDF 按 **分享 → Send to Harness Relay**，捷徑會把檔案暫存到後端單次領取的隔離暫存區（15 分鐘自動過期、對所有沙箱與成員隱藏），並在 Safari 打開 Harness Relay 的**新對話**自動掛上檔案（因為 Apple 捷徑會以 Safari 開啟網址，若先前只在主畫面圖示登入過，首次分享時在 Safari 登入一次即可，檔案會保留並在登入後自動掛上）。這組上傳金鑰只能暫存檔案，無法讀取任何對話或啟動團隊，也能隨時在同一個設定卡撤銷。
+
 ### 手機上的通知
 
 想把手機放在口袋裡也知道 agent 回覆完或需要你，就在手機上打開 **設定 → 通知**（iPhone 與 iPad 要在主畫面的圖示裡打開：Safari 自己的分頁收不到通知），開啟 **顯示系統通知**。之後只要電腦在執行 Harness Relay、而且連得上網路，手機就會收到推播通知，即使 Harness Relay 沒開著、手機鎖定了也會。收通知不需要手機開著 Tailscale，打開對話才需要。詳見[通知與提示音](user-guide.zh-TW.md#通知與提示音)。

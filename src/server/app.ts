@@ -254,6 +254,10 @@ import {
   type GistUpload,
 } from './share';
 import { parseScreenshots, uploadScreenshots } from './screenshots';
+import { ShareIntakeStore, type RawShareDepositInput } from './shareIntake';
+import { resolveIosShortcut, type ResolvedIosShortcut } from './iosShortcut';
+import { IOS_SHORTCUT_NAME, buildShortcutPairingPayload, normalizeShareServerOrigin } from '../shared/shareIntake';
+import { SHARE_INTAKE_LIMITS } from '../shared/types';
 import { Updates } from './updates';
 import { DesktopWsl } from './desktopWsl';
 import { listEndpointModels, verifyEndpointModels } from './endpointModels';
@@ -452,6 +456,10 @@ export interface AppDeps {
   oauth?: OAuthService;
   /** The tool library MCP servers' own sign-ins (`oauth/mcp.ts`), with `oauth`'s sign-ins; Settings' own when not given. */
   mcpOAuth?: McpOAuth;
+  /** Temporary phone share-intake staging & revocable tokens (`shareIntake.ts`); defaults to a store on `store.database`. */
+  shareIntake?: ShareIntakeStore;
+  /** Universal iPhone Shortcut template resolver (`iosShortcut.ts`); a fake in tests. */
+  iosShortcut?: () => ResolvedIosShortcut;
   /**
    * Why Settings → Advanced → Labs' modes cannot run on this computer (no sandbox for the code, no Node.js), in the
    * request's language, or undefined when they can (a fake in tests: the real one starts a sandbox).
@@ -686,6 +694,8 @@ export function createApp({
   scheduler,
   oauth = settings.oauth,
   mcpOAuth = settings.mcpOAuth,
+  shareIntake = new ShareIntakeStore(store.database),
+  iosShortcut = () => resolveIosShortcut(),
   previews = new AppPreviews('test'),
   handovers = new Handovers(),
   computer = new ComputerService({
@@ -826,8 +836,14 @@ export function createApp({
     }
     // User-facing server text follows the UI language — also in runs this request starts.
     return withLang(parseLang(c.req.header('x-relay-lang'), c.req.header('accept-language')), async () => {
-      // A schedule's webhook takes its own token instead (checked by its route), for programs, not browsers.
-      if (auth && !OPEN.has(`${c.req.method} ${c.req.path}`) && !(c.req.method === 'POST' && HOOK_PATH.test(c.req.path))) {
+      // A schedule's webhook (`POST /api/hooks/:id`) and phone share intake (`POST /api/share-intake`)
+      // each verify their own dedicated revocable token in their route handler.
+      if (
+        auth &&
+        !OPEN.has(`${c.req.method} ${c.req.path}`) &&
+        !(c.req.method === 'POST' && HOOK_PATH.test(c.req.path)) &&
+        !(c.req.method === 'POST' && c.req.path === SHARE_INTAKE_PATH)
+      ) {
         const session = auth.check(sessionCookieOf(c), requestKey(c));
         if (!session) return c.json({ error: desktopApp ? t().signedOutDesktop : t().signedOut, code: SIGNED_OUT }, 401);
         sessions.set(c.req.raw, session);
@@ -854,6 +870,8 @@ export function createApp({
   const callbackMisses: number[] = [];
   /** A schedule's webhook (`POST /api/hooks/:id`): its route checks the token it was given. */
   const HOOK_PATH = /^\/api\/hooks\/[^/]+$/;
+  /** Temporary phone share staging (`POST /api/share-intake`): its route checks its Bearer token. */
+  const SHARE_INTAKE_PATH = '/api/share-intake';
   /** When each webhook was last called, by conversation: at most one call per `TRACKING_LIMITS.hookIntervalMs`. */
   const hookCalls = new Map<string, number>();
   /** The session each request came from. */
@@ -874,7 +892,7 @@ export function createApp({
   }
   // (A project's files, on its board, load the same way: `/api/groups/:id/files/…`.)
   const BROWSER_LOADS =
-    /^\/api\/(conversations\/[^/]+\/(attachments\/[^/]+|messages\/[^/]+\/(media|download)|side-follow-ups\/[^/]+\/messages\/[^/]+\/media|files\/(raw|download|zip))|groups\/[^/]+\/(files\/(raw|download|zip)|task\/asks\/[^/]+\/attachments\/[^/]+)|workspace\/ask\/attachments\/[^/]+)$/;
+    /^\/api\/(conversations\/[^/]+\/(attachments\/[^/]+|messages\/[^/]+\/(media|download)|side-follow-ups\/[^/]+\/messages\/[^/]+\/media|files\/(raw|download|zip))|groups\/[^/]+\/(files\/(raw|download|zip)|task\/asks\/[^/]+\/attachments\/[^/]+)|workspace\/ask\/attachments\/[^/]+|share-intake\/shortcut)$/;
 
   // --- Signing in ---------------------------------------------------------------------
 
@@ -1069,6 +1087,129 @@ export function createApp({
       }
     }
     return c.json({ ok: true });
+  });
+
+  // --- Phone share intake (iPhone Shortcut pairing + temporary staging + Android SW fallback) ---
+
+  const resolveShareServerOrigin = async (c: Context): Promise<string | undefined> => {
+    const tailscale = await Promise.resolve()
+      .then(() => phoneAddress?.())
+      .catch(() => undefined);
+    const tailscaleOrigin = allowedPhoneOrigin(tailscale, extraHosts);
+    if (tailscaleOrigin) return tailscaleOrigin;
+    const host = c.req.header('host')?.trim();
+    if (!host || !hostAllowed(host)) return undefined;
+    const proto = isHttpsRequest(c) ? 'https' : 'http';
+    return normalizeShareServerOrigin(`${proto}://${host}`);
+  };
+
+  /** Current iPhone Shortcut setup & active revocable share tokens (signed-in browser only). */
+  app.get('/api/share-intake/status', async (c) => {
+    const resolved = iosShortcut();
+    const serverUrl = await resolveShareServerOrigin(c);
+    return c.json({
+      tokens: shareIntake.listTokens(),
+      shortcutName: IOS_SHORTCUT_NAME,
+      shortcutSigned: resolved.signed,
+      ...(resolved.externalUrl ? { shortcutUrl: resolved.externalUrl } : {}),
+      ...(serverUrl ? { serverUrl } : {}),
+    });
+  });
+
+  /** Creates a new revocable upload token for pairing an iPhone Shortcut (signed-in browser only). */
+  app.post('/api/share-intake/tokens', async (c) => {
+    const b = await body<{ label?: unknown }>(c);
+    const label = typeof b.label === 'string' && b.label.trim() ? b.label.trim() : deviceLabel(c);
+    const resolved = iosShortcut();
+    const serverUrl = await resolveShareServerOrigin(c);
+    if (!serverUrl) throw new HttpError(400, t().invalidField('serverUrl'));
+    const created = shareIntake.createToken(label);
+    const pairingPayload = buildShortcutPairingPayload(serverUrl, created.token);
+    return c.json(
+      {
+        token: created.token,
+        view: created.view,
+        shortcutName: IOS_SHORTCUT_NAME,
+        shortcutSigned: resolved.signed,
+        ...(resolved.externalUrl ? { shortcutUrl: resolved.externalUrl } : {}),
+        serverUrl,
+        pairingPayload,
+      },
+      201,
+    );
+  });
+
+  /** Revokes a paired phone shortcut token immediately (signed-in browser only). */
+  app.delete('/api/share-intake/tokens/:id', (c) => {
+    if (!shareIntake.revokeToken(c.req.param('id'))) throw new HttpError(404, t().shareIntakeNoToken);
+    return c.json({ ok: true });
+  });
+
+  /** Downloads the universal secret-free Apple Shortcut template (signed-in browser only; BROWSER_LOADS). */
+  app.get('/api/share-intake/shortcut', (c) => {
+    const resolved = iosShortcut();
+    if (resolved.externalUrl) return c.redirect(resolved.externalUrl, 302);
+    const bytes = resolved.bytes ?? Buffer.alloc(0);
+    return new Response(new Uint8Array(bytes), {
+      headers: {
+        'Content-Type': 'application/octet-stream',
+        'Content-Disposition': contentDisposition('attachment', `${IOS_SHORTCUT_NAME}.shortcut`),
+        'X-Content-Type-Options': 'nosniff',
+        'Cache-Control': 'no-store',
+        'X-Relay-Shortcut-Signed': resolved.signed ? '1' : '0',
+      },
+    });
+  });
+
+  const shareIntakeBodyLimit = bodyLimit({
+    maxSize: Math.ceil(SHARE_INTAKE_LIMITS.maxTotalBytes / 3) * 4 + 256 * 1024,
+    onError: (c) => c.json({ error: t().shareIntakeTotalTooLarge(Math.round(SHARE_INTAKE_LIMITS.maxTotalBytes / (1024 * 1024))) }, 413),
+  });
+
+  /**
+   * Deposits shared files/text from a paired iPhone Shortcut into isolated temporary staging.
+   * Authenticated ONLY by a revocable Bearer share token (verified before reading the body).
+   * Never creates a conversation or runs any agent.
+   */
+  app.post(
+    '/api/share-intake',
+    async (c, next) => {
+      const authHeader = c.req.header('authorization') ?? '';
+      const bearer = /^Bearer\s+(\S+)$/i.exec(authHeader)?.[1];
+      const check = shareIntake.verifyToken(bearer);
+      if (check.rateLimited) return c.json({ error: t().shareIntakeTooManyAuth }, 429);
+      if (!check.ok || !check.tokenId) return c.json({ error: t().shareIntakeBadToken }, 401);
+      c.set('shareTokenId' as never, check.tokenId as never);
+      await next();
+    },
+    shareIntakeBodyLimit,
+    async (c) => {
+      const tokenId = c.get('shareTokenId' as never) as unknown as string;
+      const b = await body<RawShareDepositInput>(c);
+      const deposited = shareIntake.deposit(tokenId, b);
+      const origin = await resolveShareServerOrigin(c);
+      const openUrl = origin
+        ? `${origin}/?intake=${encodeURIComponent(deposited.id)}#/new`
+        : `/?intake=${encodeURIComponent(deposited.id)}#/new`;
+      return c.json({ id: deposited.id, expiresAt: deposited.expiresAt, fileCount: deposited.fileCount, openUrl }, 201);
+    },
+  );
+
+  /** Atomically claims and deletes a staged phone share batch (signed-in browser only; single-use). */
+  app.post('/api/share-intake/:id/claim', (c) => {
+    const claimed = shareIntake.claim(c.req.param('id'), true);
+    if (!claimed) throw new HttpError(404, t().shareIntakeNotFound);
+    return c.json(claimed);
+  });
+
+  /**
+   * Fallback when an Android PWA posts to `/share-target` before the Service Worker has activated:
+   * never reads or stores the unauthenticated multipart body; redirects cleanly with an actionable error.
+   */
+  app.post('/share-target', (c) => {
+    const host = c.req.header('host') ?? '';
+    if (!hostAllowed(host)) return c.text('Forbidden host', 403);
+    return c.redirect('/?share_error=sw#/new', 303);
   });
 
   /**

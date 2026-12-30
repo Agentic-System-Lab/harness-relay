@@ -43,6 +43,14 @@ function pastedName(file: File): string {
   return `pasted-${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}-${pad(d.getHours())}${pad(d.getMinutes())}${pad(d.getSeconds())}.${ext}`;
 }
 
+/** Wraps plain browser `File` objects (for example from a phone share handoff) into `PendingFile` entries. */
+export function pendingFilesFromList(files: readonly File[]): PendingFile[] {
+  return files.map((item) => {
+    const named = item.name && item.name !== 'image.png' ? item : new File([item], pastedName(item), { type: item.type });
+    return { id: ++nextFileId, file: named };
+  });
+}
+
 export async function readUploads(files: PendingFile[], readFailed: string): Promise<AttachmentUpload[]> {
   return Promise.all(
     files.map(async (p): Promise<AttachmentUpload> => {

@@ -1601,7 +1601,8 @@ law api_write_requires_key:
   for ck: Bool
   for ht: Bool
   for os: Bool
-  {Sec.http_request_allowed(Sec.RouteApi{}, Sec.MethodWrite{}, Sec.AuthCreds{h, o, j, ck, False{}, ht, os}) == False{} : Bool}
+  for st: Bool
+  {Sec.http_request_allowed(Sec.RouteApi{}, Sec.MethodWrite{}, Sec.AuthCreds{h, o, j, ck, False{}, ht, os, st}) == False{} : Bool}
 
 law browser_load_never_allows_write:
   for c: Sec.AuthCreds
@@ -1616,7 +1617,8 @@ law untrusted_host_always_rejected:
   for ky: Bool
   for ht: Bool
   for os: Bool
-  {Sec.http_request_allowed(r, m, Sec.AuthCreds{False{}, o, j, ck, ky, ht, os}) == False{} : Bool}
+  for st: Bool
+  {Sec.http_request_allowed(r, m, Sec.AuthCreds{False{}, o, j, ck, ky, ht, os, st}) == False{} : Bool}
 
 law untrusted_origin_always_rejected:
   for r: Sec.RouteKind
@@ -1627,7 +1629,8 @@ law untrusted_origin_always_rejected:
   for ky: Bool
   for ht: Bool
   for os: Bool
-  {Sec.http_request_allowed(r, m, Sec.AuthCreds{h, False{}, j, ck, ky, ht, os}) == False{} : Bool}
+  for st: Bool
+  {Sec.http_request_allowed(r, m, Sec.AuthCreds{h, False{}, j, ck, ky, ht, os, st}) == False{} : Bool}
 
 law write_without_json_always_rejected:
   for r: Sec.RouteKind
@@ -1637,7 +1640,102 @@ law write_without_json_always_rejected:
   for ky: Bool
   for ht: Bool
   for os: Bool
-  {Sec.http_request_allowed(r, Sec.MethodWrite{}, Sec.AuthCreds{h, o, False{}, ck, ky, ht, os}) == False{} : Bool}
+  for st: Bool
+  {Sec.http_request_allowed(r, Sec.MethodWrite{}, Sec.AuthCreds{h, o, False{}, ck, ky, ht, os, st}) == False{} : Bool}
+
+law share_intake_requires_token:
+  for h: Bool
+  for o: Bool
+  for j: Bool
+  for ck: Bool
+  for ky: Bool
+  for ht: Bool
+  for os: Bool
+  {Sec.http_request_allowed(Sec.RouteShareIntake{}, Sec.MethodWrite{}, Sec.AuthCreds{h, o, j, ck, ky, ht, os, False{}}) == False{} : Bool}
+
+law share_intake_rejects_get:
+  for c: Sec.AuthCreds
+  {Sec.http_request_allowed(Sec.RouteShareIntake{}, Sec.MethodGet{}, c) == False{} : Bool}
+
+law share_token_never_grants_api:
+  for m: Sec.HttpMethod
+  for h: Bool
+  for o: Bool
+  for j: Bool
+  {Sec.http_request_allowed(Sec.RouteApi{}, m, Sec.AuthCreds{h, o, j, False{}, False{}, False{}, False{}, True{}}) == False{} : Bool}
+
+law share_token_never_grants_browser_load:
+  for m: Sec.HttpMethod
+  for h: Bool
+  for o: Bool
+  for j: Bool
+  {Sec.http_request_allowed(Sec.RouteBrowserLoad{}, m, Sec.AuthCreds{h, o, j, False{}, False{}, False{}, False{}, True{}}) == False{} : Bool}
+
+law share_token_rejects_missing:
+  for a: Bool
+  for r: Bool
+  {Sec.share_token_verify_allowed(False{}, a, r) == False{} : Bool}
+
+law share_token_rejects_revoked:
+  for b: Bool
+  for r: Bool
+  {Sec.share_token_verify_allowed(b, False{}, r) == False{} : Bool}
+
+law share_token_rejects_rate_limited:
+  for b: Bool
+  for a: Bool
+  {Sec.share_token_verify_allowed(b, a, True{}) == False{} : Bool}
+
+law share_deposit_rejects_empty:
+  for fc: Bool
+  for sz: Bool
+  for cap: Bool
+  {Sec.share_intake_deposit_allowed(False{}, fc, sz, cap) == False{} : Bool}
+
+law share_deposit_rejects_too_many_files:
+  for hc: Bool
+  for sz: Bool
+  for cap: Bool
+  {Sec.share_intake_deposit_allowed(hc, False{}, sz, cap) == False{} : Bool}
+
+law share_deposit_rejects_oversized:
+  for hc: Bool
+  for fc: Bool
+  for cap: Bool
+  {Sec.share_intake_deposit_allowed(hc, fc, False{}, cap) == False{} : Bool}
+
+law share_deposit_rejects_over_cap:
+  for hc: Bool
+  for fc: Bool
+  for sz: Bool
+  {Sec.share_intake_deposit_allowed(hc, fc, sz, False{}) == False{} : Bool}
+
+law share_claim_requires_signed_in:
+  for ex: Bool
+  for exp: Bool
+  for cons: Bool
+  {Sec.share_intake_claim_allowed(False{}, ex, exp, cons) == False{} : Bool}
+
+law share_claim_requires_exists:
+  for si: Bool
+  for exp: Bool
+  for cons: Bool
+  {Sec.share_intake_claim_allowed(si, False{}, exp, cons) == False{} : Bool}
+
+law share_claim_rejects_expired:
+  for si: Bool
+  for ex: Bool
+  for cons: Bool
+  {Sec.share_intake_claim_allowed(si, ex, True{}, cons) == False{} : Bool}
+
+law share_claim_rejects_consumed:
+  for si: Bool
+  for ex: Bool
+  for exp: Bool
+  {Sec.share_intake_claim_allowed(si, ex, exp, True{}) == False{} : Bool}
+
+law share_claim_allows_valid:
+  {Sec.share_intake_claim_allowed(True{}, True{}, False{}, False{}) == True{} : Bool}
 
 law push_requires_https:
   for al: Bool

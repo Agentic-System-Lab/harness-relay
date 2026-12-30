@@ -1484,6 +1484,29 @@ const MIGRATIONS: string[] = [
   // projects (`conversation_groups.task_tech_depth`): `plain` | `balanced` | `technical`, NULL = inherit.
   `ALTER TABLE conversations ADD COLUMN tech_depth TEXT;
    ALTER TABLE conversation_groups ADD COLUMN task_tech_depth TEXT;`,
+  // 112: Phone share intake tokens (SHA-256 hashes only) and single-use temporary share intake staging batches.
+  `CREATE TABLE IF NOT EXISTS share_intake_tokens (
+    id           TEXT PRIMARY KEY,
+    token_hash   TEXT NOT NULL UNIQUE,
+    label        TEXT NOT NULL,
+    created_at   INTEGER NOT NULL,
+    last_used_at INTEGER,
+    revoked_at   INTEGER
+  );
+  CREATE INDEX IF NOT EXISTS share_intake_tokens_active ON share_intake_tokens(revoked_at, created_at DESC);
+  CREATE TABLE IF NOT EXISTS share_intakes (
+    id          TEXT PRIMARY KEY,
+    token_id    TEXT,
+    title       TEXT,
+    text        TEXT,
+    url         TEXT,
+    files_json  TEXT NOT NULL,
+    total_bytes INTEGER NOT NULL,
+    created_at  INTEGER NOT NULL,
+    expires_at  INTEGER NOT NULL,
+    consumed_at INTEGER
+  );
+  CREATE INDEX IF NOT EXISTS share_intakes_expires ON share_intakes(expires_at);`,
 ];
 
 /**

@@ -22,6 +22,9 @@ import type {
   RenderRegion,
   SaveRecommendedCommandRequest,
   SaveRecommendedCommandResult,
+  ShareIntakePayload,
+  ShareIntakeStatus,
+  ShareIntakeTokenCreated,
   TailscaleSetupOutcome,
   TailscaleSetupStatus,
   TechDepth,
@@ -543,6 +546,12 @@ export const api = {
     await request<{ ok: true }>('DELETE', `/api/auth/sessions/${encodeURIComponent(id)}`);
     if (current) clearKey();
   },
+  // phone share intake (Android PWA share_target + iPhone Apple Shortcut pairing)
+  shareIntakeStatus: () => request<ShareIntakeStatus>('GET', '/api/share-intake/status'),
+  createShareIntakeToken: (label?: string) => request<ShareIntakeTokenCreated>('POST', '/api/share-intake/tokens', label ? { label } : {}),
+  revokeShareIntakeToken: (id: string) => request<{ ok: true }>('DELETE', `/api/share-intake/tokens/${encodeURIComponent(id)}`),
+  claimShareIntake: (id: string) => request<ShareIntakePayload>('POST', `/api/share-intake/${encodeURIComponent(id)}/claim`, {}),
+  iosShortcutDownloadUrl: () => '/api/share-intake/shortcut',
   // notifications
   /** The notification inbox (the sidebar's bell): every notification kept, the newest first. */
   notifications: () => request<InboxItem[]>('GET', '/api/notifications'),

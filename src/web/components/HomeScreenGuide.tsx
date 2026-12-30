@@ -6,6 +6,7 @@ import { useT } from '../i18n';
 import { sectionId, settingsHref } from '../route';
 import { DownloadIcon, PlusIcon, ShareIcon } from './icons';
 import { Logo } from './Logo';
+import { PhoneShareSetup } from './PhoneShareSetup';
 import { SectionTitle } from './SectionTitle';
 
 /** Zoomed-in illustrations of the controls on the phone. The captions describe every action. */
@@ -73,6 +74,7 @@ export function HomeScreenGuide({ phone }: { phone: BrowserSessions['phone'] }) 
           <p>{steps.launchHint}</p>
         </li>
       </ol>
+      <PhoneShareSetup platform={platform} />
       <div className="guide-notifications" id="settings-home-notify">
         <h4>{t.notifications}</h4>
         <p className="small">{steps.notify}</p>

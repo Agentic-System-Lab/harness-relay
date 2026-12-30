@@ -1717,6 +1717,171 @@ p {
   list-style: none;
   counter-reset: guide-step;
 }
+.guide-share {
+  display: grid;
+  gap: 10px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+}
+.guide-share h4,
+.guide-share h5,
+.guide-share p {
+  margin: 0;
+}
+.guide-share h5 {
+  font-size: 13px;
+  font-weight: 600;
+}
+.guide-share-body {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+}
+.guide-share-ready {
+  color: var(--ok);
+}
+.guide-share-step {
+  display: grid;
+  gap: 6px;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface);
+  min-width: 0;
+}
+.guide-share-step strong {
+  font-size: 14px;
+}
+.guide-share-step p,
+.guide-share-manual li {
+  overflow-wrap: anywhere;
+}
+.guide-share-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 2px;
+}
+.guide-share-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  text-decoration: none;
+  max-width: 100%;
+  white-space: normal;
+  text-align: left;
+}
+.guide-share-btn svg {
+  flex-shrink: 0;
+}
+.guide-share-manual {
+  margin-top: 2px;
+}
+.guide-share-manual > summary {
+  cursor: pointer;
+  color: var(--muted);
+}
+.guide-share-manual ol {
+  margin: 6px 0 0;
+  padding-left: 18px;
+  display: grid;
+  gap: 4px;
+}
+.guide-share-paired {
+  display: grid;
+  gap: 8px;
+  margin-top: 4px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  border-left: 4px solid var(--info);
+  background: var(--bg);
+}
+.guide-share-tokens {
+  display: grid;
+  gap: 6px;
+}
+.guide-share-token-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 6px;
+}
+.guide-share-token-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+  min-width: 0;
+}
+.guide-share-token-info {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+.guide-share-token-label {
+  font-size: 13px;
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+.guide-share-revoke {
+  flex-shrink: 0;
+}
+.share-intake-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 12px;
+  margin-bottom: 10px;
+  border: 1px solid var(--border);
+  border-left: 4px solid var(--info);
+  border-radius: 10px;
+  background: var(--surface);
+  font-size: 13px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.share-intake-banner.is-error {
+  border-left-color: var(--danger);
+}
+.share-intake-dismiss {
+  flex-shrink: 0;
+  min-width: 28px;
+  padding: 2px 8px;
+  font-size: 16px;
+  line-height: 1;
+}
+@media (pointer: coarse) {
+  .guide-share-btn,
+  .guide-share-revoke,
+  .share-intake-dismiss {
+    min-height: 44px;
+    display: inline-flex;
+    align-items: center;
+  }
+  .guide-share-manual > summary {
+    min-height: 44px;
+    padding: 11px 0;
+    box-sizing: border-box;
+  }
+  .share-intake-dismiss {
+    min-width: 44px;
+    justify-content: center;
+  }
+}
+@media (max-width: 420px) {
+  .guide-share-token-row {
+    flex-wrap: wrap;
+  }
+}
 .guide-notifications {
   display: grid;
   gap: 4px;

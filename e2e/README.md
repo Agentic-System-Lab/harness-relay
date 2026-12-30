@@ -6,7 +6,7 @@ What the end-to-end tests (`npm run test:e2e`) try today, area by area. They dri
 
 How they work, how to run one and how to write one is in the developer guide, [End-to-end tests](../docs/developer-guide.md#end-to-end-tests). This page is the list of scenarios: when you add, change or remove an end-to-end test, change this page and [its Chinese copy](README.zh-TW.md) in the same commit ([AGENTS.md](../AGENTS.md), "Documentation").
 
-There are 981 tests in 85 spec files, in each browser that runs them (Chromium by default). Some run only on some systems, or only where Harness Relay's own sandbox works: see [Platforms and browsers](#platforms-and-browsers).
+There are 983 tests in 85 spec files, in each browser that runs them (Chromium by default). Some run only on some systems, or only where Harness Relay's own sandbox works: see [Platforms and browsers](#platforms-and-browsers).
 
 ## Running them
 
@@ -112,7 +112,7 @@ In the tables below, the CLI column says which CLIs a test runs with: **each** m
 | [Notifications and sound](#notifications-and-sound) | [`notifications.spec.ts`](specs/notifications.spec.ts) | 10 | [User guide → Notifications and sound](../docs/user-guide.md#notifications-and-sound), [Notification inbox](../docs/user-guide.md#notification-inbox), [Architecture → Notifications](../docs/architecture.md#notifications) |
 | [Limits the environment sets](#limits-the-environment-sets) | [`limits.spec.ts`](specs/limits.spec.ts) | 6 | [Developer guide → Environment variables](../docs/developer-guide.md#environment-variables) |
 | [Languages](#languages) | [`i18n.spec.ts`](specs/i18n.spec.ts) | 7 | [Architecture → Languages](../docs/architecture.md#languages) |
-| [On a phone](#on-a-phone) | [`mobile.spec.ts`](specs/mobile.spec.ts) | 62 | [Use it from your phone](../docs/remote-access.md) |
+| [On a phone](#on-a-phone) | [`mobile.spec.ts`](specs/mobile.spec.ts) | 64 | [Use it from your phone](../docs/remote-access.md) |
 
 ## Documentation contents
 
@@ -1333,6 +1333,8 @@ The tool library's **Open member settings** leads to Settings' **Members**, with
 | Proposes local_browser and unconfigured app cards in chat, enables/dismisses them cleanly across desktop, tablet, and phone viewports | — | Drives real `relay_capabilities` and `relay_request_tool` gateway calls to queue both a ready `local_browser` card (with security notice, Enable, Open Settings, Not now) and a `needs-setup` `app:notion` card (Open Settings to connect, Not now); verifies ≥ 44px touch targets on every button and link across 768px, 390px, and 320px with zero horizontal overflow in EN/zh-TW and light/dark themes, then verifies clicking **Enable** persists `localChrome: true` and clicking **Not now** dismisses cleanly. |
 | Displays desktop update rollback controls cleanly across desktop, tablet, and phone viewports | — | Under `#/settings/version`, verifies the `.version-rollback` row (offline/online & schema-changed notes), triggers `POST /api/update/rollback`, shows confirmation hint and rolling-back progress status, enforces ≥ 44px touch height on `.version-update` and `.version-rollback` buttons on touch devices, and checks zero horizontal overflow across 1280px, 768px, 390px, and 320px in EN/zh-TW and light/dark themes. |
 | Policy-refusal member handoff cards work across desktop, tablet, and phone viewports | Claude Code, Codex, Grok | Triggers Claude's policy refusal (`e2e:policyrefusal@claude`) in a Claude + Codex chat with Grok locally ready; verifies the `<policy-handoff>` tag is stripped and the **Try another member?** card ranks existing `@Codex` before ready `xAI Grok`, passes ≥ 44px touch targets and zero horizontal overflow across 1280px, 768px, 390px, and 320px in EN/zh-TW and light/dark themes (Chromium & WebKit), and verifies clicking **Ask @Codex**, verbal heuristic + **Add & ask xAI Grok**, and **Not now** (dismiss). |
+| Phone share: iPhone Shortcut one-tap pairing deposits files into New chat and revoking blocks reuse | — | In **Settings → Notifications → Open on another device**, selecting **iOS/iPadOS · Safari** exposes the universal Shortcut download and **Pair iPhone Shortcut**, producing a `shortcuts://run-shortcut` pairing link with `relaySharePair: 1` and a `hrsi_` Bearer token. Uploading a PDF to `POST /api/share-intake` with that Bearer token alone (no browser cookie) returns an `openUrl` whose visit claims the staged payload once, strips `?intake=`, attaches `q4-report.pdf` and the prompt in New chat, and shows the `.share-intake-banner`; revoking the token immediately causes subsequent `POST /api/share-intake` calls to fail with 401. |
+| Phone share: Android PWA IndexedDB handoff attaches file and stays clean across device widths, languages, and themes | — | Seeding an IndexedDB record in `relay-share-target` as `public/sw.js` does on `POST /share-target` and opening `/?shared=…#/new` claims it once, strips `?shared=`, attaches `site-photo.png`, fills the formatted prompt, and shows `.share-intake-banner`; reopening the same URL displays the error banner. Across 320px, 390px, 768px, and 1280px viewports in both Traditional Chinese and English and both light and dark themes, `#settings-home-share` has zero horizontal overflow and every `.guide-share-btn` keeps a ≥ 44px touch height. |
 
 ## Each CLI at a glance
 

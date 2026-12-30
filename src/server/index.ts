@@ -68,8 +68,10 @@ import {
   relayTmpDir,
   voiceDirProblem,
   projectAskAttachmentsRoot,
+  shareIntakeRoot,
   workspaceAskAttachmentsRoot,
 } from './protect';
+import { ShareIntakeStore } from './shareIntake';
 import { prepareProjectInputs } from './projectInputs';
 import { CONFIG, CONFIG_PROBLEMS } from './config';
 import { OPEN_PROVIDERS, type Lang } from '../shared/types';
@@ -145,6 +147,7 @@ prepareProjectInputs();
 for (const [label, dir] of [
   ['Ask-the-Lead', workspaceAskAttachmentsRoot()],
   ['Ask-the-Project', projectAskAttachmentsRoot()],
+  ['Share-Intake', shareIntakeRoot()],
 ] as const) {
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   const st = lstatSync(dir);
@@ -154,6 +157,16 @@ for (const [label, dir] of [
 }
 const db = openDatabase(DB_FILE);
 const auth = new AuthStore(db);
+const shareIntake = new ShareIntakeStore(db);
+shareIntake.prune();
+const shareIntakePruneTimer = setInterval(() => {
+  try {
+    shareIntake.prune();
+  } catch {
+    /* ignore background prune errors */
+  }
+}, 5 * 60_000);
+shareIntakePruneTimer.unref();
 // The OS credential store, else the database encrypted with the key file: refuse to start without
 // that key rather than keep secrets that could not be read back.
 let secrets: SecretStore;
@@ -639,6 +652,7 @@ const app = createApp({
   outlookPs,
   gwsCheck,
   auth,
+  shareIntake,
   store,
   settings,
   hub,
@@ -881,6 +895,7 @@ async function shutdown(code = 0): Promise<void> {
     void wslHostBridge.stop();
   }
   browser.closeAll();
+  clearInterval(shareIntakePruneTimer);
   // The chats' computers are suspended, to wake with the next server.
   const computersStopped = computer.shutdown();
   providers.shutdown();

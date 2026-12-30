@@ -337,7 +337,7 @@ describe('guided tour', () => {
     // The topics changed? Raise TOUR_VERSION in src/web/tour.ts and give it to each topic changed, so
     // that browsers which read them are asked about them again, then update both values here. For a
     // change not worth asking about again (a typo), update only the fingerprint.
-    expect({ version: TOUR_VERSION, fingerprint }).toEqual({ version: 97, fingerprint: '9d482db8e755' });
+    expect({ version: TOUR_VERSION, fingerprint }).toEqual({ version: 98, fingerprint: '05fa60049092' });
     const repliesIdx = TOUR_STEPS.findIndex((s) => s.id === 'replies');
     expect(en.tour.steps[repliesIdx]!.body).toContain('model policy');
     expect(en.tour.steps[repliesIdx]!.body).toContain('Explain plainly');
@@ -355,8 +355,11 @@ describe('guided tour', () => {
     const phoneIdx = TOUR_STEPS.findIndex((s) => s.id === 'phone');
     expect(en.tour.steps[phoneIdx]!.body).toContain('2-step Tailscale setup');
     expect(en.tour.steps[phoneIdx]!.body).toContain('Home Screen');
+    expect(en.tour.steps[phoneIdx]!.body).toContain('iPhone Shortcut');
     expect(zhTW.tour.steps[phoneIdx]!.body).toContain('兩步 Tailscale 設定');
     expect(zhTW.tour.steps[phoneIdx]!.body).toContain('加入主畫面');
+    expect(zhTW.tour.steps[phoneIdx]!.body).toContain('iPhone Apple 捷徑');
+    expect(changed(parseGuide(null, guide({ seen: { phone: 90 } })), 'phone')).toBe(true);
     const teamIdx = TOUR_STEPS.findIndex((s) => s.id === 'team');
     expect(en.tour.steps[teamIdx]!.body).toContain('Pin chats, groups & projects');
     expect(en.tour.steps[teamIdx]!.body).toContain('drag to reorder');

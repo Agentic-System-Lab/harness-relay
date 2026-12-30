@@ -94,6 +94,10 @@ import { useDialogsHeld, useDialogsOpen } from './components/useDialog';
 import { useSidebarDrawer } from './components/useSidebarDrawer';
 import { type ReportKind } from './report';
 import { pendingTour, readGuide, shouldShowFirstRunSteps } from './tour';
+import { acceptAttachments } from './attachments';
+import { pendingFilesFromList } from './components/MessageFiles';
+import { claimPendingShare, parseShareLaunchParams, registerShareServiceWorker, stripShareLaunchParams } from './shareTarget';
+import { formatBytes } from './util';
 
 // Loaded when first opened, not with the page: Settings and its panels, and the guided tour.
 const SettingsPage = lazyPart(() => import('./components/SettingsPage').then((m) => m.SettingsPage));
@@ -298,6 +302,9 @@ function RelayApp() {
   }, []);
   const [appStatus] = useState(() => new DraftAppStatus());
   const [chatDraft, setChatDraft] = useState(emptyChatDraft);
+  const chatDraftRef = useRef(chatDraft);
+  chatDraftRef.current = chatDraft;
+  const [shareNotice, setShareNotice] = useState<{ kind: 'info' | 'error'; text: string }>();
   /** New project's form, kept while the user looks elsewhere (it is reset once the project is made). */
   const [projectDraft, setProjectDraft] = useState(emptyProjectDraft);
   const [startingChat, setStartingChat] = useState(false);
@@ -545,6 +552,62 @@ function RelayApp() {
       })
       .catch(() => undefined);
   }, [refreshConversations, refreshProviderInfo]);
+
+  // Register the service worker proactively so Android PWA Web Share Target works even before notifications are enabled.
+  useEffect(() => {
+    void registerShareServiceWorker();
+  }, []);
+
+  // Capture incoming share query params once so React StrictMode's double-effect still awaits the deduplicated claim after replaceState.
+  const [initialShare] = useState(() => parseShareLaunchParams(window.location.search));
+
+  // Claim files or text shared from Android PWA (`?shared=`) or iPhone Apple Shortcut (`?intake=`) and attach them to New chat.
+  useEffect(() => {
+    if (!initialShare) return;
+    const cleaned = stripShareLaunchParams(window.location.href);
+    if (cleaned !== window.location.href) history.replaceState(null, '', cleaned);
+    navigate({ page: 'new' });
+    let active = true;
+    void claimPendingShare(initialShare, { claimIntake: api.claimShareIntake }).then((result) => {
+      if (!active) return;
+      const msg = messagesNow.current;
+      if (!result.ok) {
+        const text =
+          result.reason === 'failed' && result.message
+            ? result.message
+            : (msg.newChat.sharedErrors[result.reason] ?? msg.newChat.sharedErrors.failed);
+        setShareNotice({ kind: 'error', text });
+        return;
+      }
+      const { files, prompt } = result.data;
+      const cur = chatDraftRef.current;
+      const existingBytes = cur.files.reduce((sum, p) => sum + (p.folder ? p.folder.size : p.file ? p.file.size : 0), 0);
+      let acceptedFiles: File[] = [];
+      let limitNotice = '';
+      if (files.length) {
+        const checked = acceptAttachments(files, { count: cur.files.length, bytes: existingBytes }, msg.composer, formatBytes);
+        acceptedFiles = checked.accepted.filter((item): item is File => item instanceof File);
+        limitNotice = checked.notice;
+      }
+      const added = pendingFilesFromList(acceptedFiles);
+      setChatDraft((prev) => {
+        const question = prompt ? (prev.question.trim() ? `${prev.question.trim()}\n\n${prompt}` : prompt) : prev.question;
+        return {
+          ...prev,
+          question,
+          files: added.length ? [...prev.files, ...added] : prev.files,
+        };
+      });
+      setShareNotice({
+        kind: limitNotice && acceptedFiles.length === 0 && !prompt ? 'error' : 'info',
+        text: limitNotice || msg.newChat.sharedAttached(acceptedFiles.length),
+      });
+      requestAnimationFrame(() => document.getElementById('first-question')?.focus());
+    });
+    return () => {
+      active = false;
+    };
+  }, [initialShare]);
 
   // What you have already seen of each conversation, to mark replies that arrived while you were elsewhere.
   const [seen, setSeen] = useState<SeenMap | null>(readSeen);
@@ -1134,8 +1197,11 @@ function RelayApp() {
                 setError={setChatError}
                 providers={providers}
                 catalog={catalog}
+                shareNotice={shareNotice}
+                onDismissShareNotice={() => setShareNotice(undefined)}
                 onCreated={(conv) => {
                   setChatDraft(emptyChatDraft);
+                  setShareNotice(undefined);
                   showCreated('new', conv.id);
                 }}
               />

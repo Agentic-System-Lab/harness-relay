@@ -6,7 +6,7 @@
 
 它們如何運作、怎麼執行單一測試、怎麼撰寫新測試，見開發者說明的[端對端測試](../docs/developer-guide.zh-TW.md#端對端測試)。這一頁是情境清單：新增、修改或刪除端對端測試時，請在同一個 commit 裡一起修改這一頁與[英文版](README.md)（見 [AGENTS.md](../AGENTS.md) 的「Documentation」）。
 
-目前共有 85 個 spec 檔、981 個測試，在每個執行的瀏覽器中各跑一次（預設是 Chromium）。有些只在某些系統上執行，或只在 Harness Relay 自己的沙箱能運作的地方執行：見[平台與瀏覽器](#平台與瀏覽器)。
+目前共有 85 個 spec 檔、983 個測試，在每個執行的瀏覽器中各跑一次（預設是 Chromium）。有些只在某些系統上執行，或只在 Harness Relay 自己的沙箱能運作的地方執行：見[平台與瀏覽器](#平台與瀏覽器)。
 
 ## 執行
 
@@ -112,7 +112,7 @@ Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。�
 | [通知與提示音](#通知與提示音) | [`notifications.spec.ts`](specs/notifications.spec.ts) | 10 | [使用者說明 → 通知與提示音](../docs/user-guide.zh-TW.md#通知與提示音)、[通知收件匣](../docs/user-guide.zh-TW.md#通知收件匣)、[架構 → 通知](../docs/architecture.zh-TW.md#通知) |
 | [環境變數設定的上限](#環境變數設定的上限) | [`limits.spec.ts`](specs/limits.spec.ts) | 6 | [開發者說明 → 環境變數](../docs/developer-guide.zh-TW.md#環境變數) |
 | [語言](#語言) | [`i18n.spec.ts`](specs/i18n.spec.ts) | 7 | [架構 → 語言](../docs/architecture.zh-TW.md#語言) |
-| [在手機上](#在手機上) | [`mobile.spec.ts`](specs/mobile.spec.ts) | 62 | [用手機連線](../docs/remote-access.zh-TW.md) |
+| [在手機上](#在手機上) | [`mobile.spec.ts`](specs/mobile.spec.ts) | 64 | [用手機連線](../docs/remote-access.zh-TW.md) |
 
 測試以英文介面執行，所以下面括號裡附上測試實際操作的英文標籤。
 
@@ -1334,6 +1334,8 @@ Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。�
 | 對話內主動提議本機瀏覽器與未連線 App 卡片，並跨桌機、平板與手機寬度驗證啟用與略過 | — | 透過真實 `relay_capabilities` 與 `relay_request_tool` gateway 呼叫，在對話中建立就緒的 `local_browser` 卡片（含安全提醒、啟用、前往設定、不用了）與待設定的 `app:notion` 卡片（含前往設定連接、不用了）；驗證 1280px、768px、390px、320px 在英／中與淺／深色下的零橫向溢位及粗指標裝置所有按鈕與連結高度 ≥ 44px，最後驗證點選「啟用」持久開啟 `localChrome`、點選「不用了」正常略過。 |
 | 跨桌機、平板與手機寬度顯示桌面版更新退回控制列 | — | 在 `#/settings/version` 驗證 `.version-rollback` 退回列（本機／線上與資料庫結構升級說明）、送出 `POST /api/update/rollback`、顯示確認提示與退回進行中狀態，並在 1280px、768px、390px 與 320px、英／中與淺／深色下確認觸控按鈕高度 ≥ 44px 與零橫向溢位。 |
 | 模型政策受限時的切換成員建議卡片，跨桌機、平板與手機寬度運作正常 | Claude Code、Codex、Grok | 在 Claude + Codex 對話（本機另備妥 Grok）觸發 Claude 的政策拒答（`e2e:policyrefusal@claude`），確認 `<policy-handoff>` 標籤被剝除並顯示「改由其他成員試試看？」卡片（優先列出既有 `@Codex`，其次為本機就緒的 `xAI Grok`）；驗證 1280px、768px、390px、320px 在英／中與淺／深色下零橫向溢位且觸控按鈕高度 ≥ 44px（Chromium 與 WebKit），並驗證點選 **Ask @Codex**、口頭拒答偵測＋**Add & ask xAI Grok** 與 **Not now**（略過）。 |
+| 手機直接分享：iPhone 捷徑一鍵配對上傳檔案至新對話，撤銷後立即無法使用 | — | 在**設定 → 通知 → 在其他裝置開啟**切換至 **iOS/iPadOS · Safari**，顯示通用捷徑下載與**配對 iPhone 捷徑**（Pair iPhone Shortcut），產生含 `relaySharePair: 1` 與 `hrsi_` Bearer 權杖的 `shortcuts://run-shortcut` 連結。只帶該 Bearer 權杖（不帶瀏覽器 cookie）將 PDF 送至 `POST /api/share-intake` 後，開啟回傳的 `openUrl` 會一次性領取檔案、清除 `?intake=`、在新對話附加 `q4-report.pdf` 與文字並顯示 `.share-intake-banner`；回到設定頁按**撤銷**（Revoke）後，同一權杖再次上傳立即回 401。 |
+| 手機直接分享：Android PWA IndexedDB 交接附加檔案，並在各裝置寬度、雙語與深淺主題維持無橫向溢位 | — | 依 `public/sw.js` 處理 `POST /share-target` 的格式寫入 `relay-share-target` IndexedDB 紀錄後開啟 `/?shared=…#/new`，一次性領取並清除 `?shared=`、附加 `site-photo.png`、填入整理後文字並顯示 `.share-intake-banner`；重複開啟同一網址改顯示錯誤橫幅。在 320px、390px、768px 與 1280px 寬度下，涵蓋繁體中文與英文、淺色與深色主題，`#settings-home-share` 皆無橫向捲動且每顆 `.guide-share-btn` 觸控高度 ≥ 44px。 |
 
 ## 各 CLI 一覽
 
