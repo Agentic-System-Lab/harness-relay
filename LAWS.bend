@@ -11976,3 +11976,54 @@ law channel_ingest_denies_rate_limited:
 
 law channel_event_filter_blocks_unmatched:
   {WorkOps.channel_event_accepted(True{}, False{}) == False{} : Bool}
+
+law isolated_ingress_denies_non_post:
+  for p: Bool
+  for j: Bool
+  for b: Bool
+  for a: Bool
+  {WorkOps.isolated_ingress_allowed(False{}, p, j, b, a) == False{} : Bool}
+
+law isolated_ingress_denies_non_ingest_path:
+  for m: Bool
+  for j: Bool
+  for b: Bool
+  for a: Bool
+  {WorkOps.isolated_ingress_allowed(m, False{}, j, b, a) == False{} : Bool}
+
+law isolated_ingress_denies_non_json:
+  for m: Bool
+  for p: Bool
+  for b: Bool
+  for a: Bool
+  {WorkOps.isolated_ingress_allowed(m, p, False{}, b, a) == False{} : Bool}
+
+law isolated_ingress_denies_oversized_body:
+  for m: Bool
+  for p: Bool
+  for j: Bool
+  for a: Bool
+  {WorkOps.isolated_ingress_allowed(m, p, j, False{}, a) == False{} : Bool}
+
+law isolated_ingress_denies_unauthenticated:
+  for m: Bool
+  for p: Bool
+  for j: Bool
+  for b: Bool
+  {WorkOps.isolated_ingress_allowed(m, p, j, b, False{}) == False{} : Bool}
+
+law channel_auth_denies_disabled:
+  for b: Bool
+  for hc: Bool
+  for hv: Bool
+  {WorkOps.channel_auth_accepted(False{}, b, hc, hv) == False{} : Bool}
+
+law channel_auth_denies_unconfigured_hmac_without_bearer:
+  for e: Bool
+  for hv: Bool
+  {WorkOps.channel_auth_accepted(e, False{}, False{}, hv) == False{} : Bool}
+
+law channel_auth_denies_invalid_credentials:
+  for e: Bool
+  for hc: Bool
+  {WorkOps.channel_auth_accepted(e, False{}, hc, False{}) == False{} : Bool}

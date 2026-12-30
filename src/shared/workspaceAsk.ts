@@ -51,6 +51,7 @@ export const WORKSPACE_ASK_SETTINGS_SECTIONS = [
   'sandboxes',
   'limits',
   'handoffs',
+  'channels',
   'sessions',
   'remote-preview',
   'publish',
@@ -73,7 +74,7 @@ export const WORKSPACE_ASK_APPS_ITEMS = [
   'computer',
 ] as const;
 
-export const WORKSPACE_ASK_LIBRARY_ITEMS = ['mcp', 'skills', 'memory', 'jobs', 'ui', 'cost', 'hooks', 'checks'] as const;
+export const WORKSPACE_ASK_LIBRARY_ITEMS = ['mcp', 'skills', 'memory', 'jobs', 'ui', 'cost', 'guard', 'hooks', 'checks'] as const;
 
 const SETTINGS_SECTION_SET = new Set<string>(WORKSPACE_ASK_SETTINGS_SECTIONS);
 const APPS_ITEM_SET = new Set<string>(WORKSPACE_ASK_APPS_ITEMS);

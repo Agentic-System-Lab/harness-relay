@@ -15534,3 +15534,65 @@ def Laws.channel_ingest_denies_rate_limited(enabled, hash_ok):
 def Laws.channel_event_filter_blocks_unmatched():
   {==}
 
+def Laws.isolated_ingress_denies_non_post(p, j, b, a):
+  {==}
+
+def Laws.isolated_ingress_denies_non_ingest_path(m, j, b, a):
+  match m:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.isolated_ingress_denies_non_json(m, p, b, a):
+  match m p:
+    case False{} _:
+      {==}
+    case True{} False{}:
+      {==}
+    case True{} True{}:
+      {==}
+
+def Laws.isolated_ingress_denies_oversized_body(m, p, j, a):
+  match m p j:
+    case False{} _ _:
+      {==}
+    case True{} False{} _:
+      {==}
+    case True{} True{} False{}:
+      {==}
+    case True{} True{} True{}:
+      {==}
+
+def Laws.isolated_ingress_denies_unauthenticated(m, p, j, b):
+  match m p j b:
+    case False{} _ _ _:
+      {==}
+    case True{} False{} _ _:
+      {==}
+    case True{} True{} False{} _:
+      {==}
+    case True{} True{} True{} False{}:
+      {==}
+    case True{} True{} True{} True{}:
+      {==}
+
+def Laws.channel_auth_denies_disabled(b, hc, hv):
+  {==}
+
+def Laws.channel_auth_denies_unconfigured_hmac_without_bearer(e, hv):
+  match e:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.channel_auth_denies_invalid_credentials(e, hc):
+  match e hc:
+    case False{} _:
+      {==}
+    case True{} False{}:
+      {==}
+    case True{} True{}:
+      {==}
+

@@ -10337,16 +10337,17 @@ export interface ActionGuardRule {
   updatedAt: number;
 }
 
-export type InboundChannelKind = 'webhook' | 'telegram' | 'line' | 'slack' | 'email-bridge' | 'form' | 'payment';
+export type InboundChannelKind = 'webhook' | 'github' | 'payment' | 'line' | 'telegram' | 'slack' | 'email-bridge' | 'form';
 
 export const INBOUND_CHANNEL_KINDS: readonly InboundChannelKind[] = [
   'webhook',
-  'telegram',
+  'github',
+  'payment',
   'line',
+  'telegram',
   'slack',
   'email-bridge',
   'form',
-  'payment',
 ];
 
 export interface InboundChannel {
@@ -10359,11 +10360,28 @@ export interface InboundChannel {
   promptTemplate: string;
   targetConversationId?: string;
   targetGroupId?: string;
+  /** Whether a platform HMAC signing secret is stored in SecretStore (the secret itself is never returned). */
+  hasSigningSecret?: boolean;
   enabled: boolean;
   eventCount: number;
   lastEventAt?: number;
   createdAt: number;
   updatedAt: number;
+}
+
+export type ChannelTunnelProvider = 'cloudflared' | 'tailscale';
+
+export interface ChannelTunnelStatus {
+  state: 'off' | 'starting' | 'running' | 'error';
+  provider?: ChannelTunnelProvider;
+  publicUrl?: string;
+  ingressPort?: number;
+  error?: string;
+  available: {
+    cloudflared: boolean;
+    tailscale: boolean;
+    tailscaleHost?: string;
+  };
 }
 
 export type OpsAuditCategory = 'guard' | 'outbox' | 'channel';

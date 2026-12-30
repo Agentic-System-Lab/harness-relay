@@ -152,6 +152,7 @@ import { titleFrom } from '../shared/conversationTitle';
 import {
   BUDGET_EXCEEDED,
   DOCTOR_SKILL,
+  GATEWAY_SERVER_NAME,
   SKILL_MENU_LIMITS,
   FIXED_COMMAND_NEWS,
   HANDOFF_LIMITS,
@@ -5321,8 +5322,23 @@ export class Orchestrator {
 
   /** Returns the matching `send`-tier Action Guard rule for an approval request, if any. */
   private matchSendGuard(req: ApprovalRequest) {
+    if (req.guardBlocked) {
+      return {
+        candidate: req.tool ?? req.detail ?? 'gateway',
+        rule: {
+          label: 'Action Guard',
+          reason: req.reason ?? '',
+        },
+      };
+    }
     if (!this.workspaceOps) return undefined;
-    const candidates = [req.tool, req.command, req.detail].filter((v): v is string => Boolean(v && v.trim()));
+    const rawCandidates = [req.tool, req.command, req.detail].filter((v): v is string => Boolean(v && v.trim()));
+    const candidates: string[] = [];
+    for (const c of rawCandidates) {
+      candidates.push(c);
+      // Gateway approval requests prefix built-in tools with `relay:`: also match against the bare tool name.
+      if (c.startsWith(`${GATEWAY_SERVER_NAME}:`)) candidates.push(c.slice(GATEWAY_SERVER_NAME.length + 1));
+    }
     for (const candidate of candidates) {
       const evaluated = this.workspaceOps.evaluateGuard(candidate, 'read');
       if (evaluated.tier === 'send' && evaluated.matchedRule) {

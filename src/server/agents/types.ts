@@ -108,6 +108,8 @@ export interface ApprovalRequest {
   connection?: boolean;
   /** More access for the rest of the turn (Codex's permissions request): "Approve for me" never grants it for the user. */
   grant?: boolean;
+  /** Enforced by a `send`-tier Action Guard rule: never bypassed by `allowRules` or "Approve for me". */
+  guardBlocked?: true;
 }
 
 export interface RunOptions {

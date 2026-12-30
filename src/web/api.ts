@@ -26,6 +26,8 @@ import type {
   TailscaleSetupStatus,
   ActionGuardRule,
   ActionGuardTier,
+  ChannelTunnelProvider,
+  ChannelTunnelStatus,
   GlobalOutboxItem,
   InboundChannel,
   InboundChannelKind,
@@ -1906,7 +1908,11 @@ export const api = {
     return request<{ entries: OpsAuditEntry[] }>('GET', `/api/audit${qs ? `?${qs}` : ''}`);
   },
 
-  // Inbound Channels (External Webhooks)
+  // Inbound Channels (External Webhooks) & Isolated Public Tunnel
+  channelTunnelStatus: () => request<ChannelTunnelStatus>('GET', '/api/channels/tunnel'),
+  startChannelTunnel: (provider: 'auto' | ChannelTunnelProvider = 'auto') =>
+    request<ChannelTunnelStatus>('POST', '/api/channels/tunnel/start', { provider }),
+  stopChannelTunnel: () => request<ChannelTunnelStatus>('POST', '/api/channels/tunnel/stop', {}),
   channels: () => request<{ channels: InboundChannel[] }>('GET', '/api/channels'),
   createChannel: (b: {
     kind: InboundChannelKind;
@@ -1915,11 +1921,14 @@ export const api = {
     promptTemplate?: string;
     targetConversationId?: string;
     targetGroupId?: string;
+    signingSecret?: string;
     enabled?: boolean;
   }) => request<{ channel: InboundChannel; token: string }>('POST', '/api/channels', b),
   updateChannel: (
     id: string,
-    b: Partial<Pick<InboundChannel, 'name' | 'eventFilter' | 'promptTemplate' | 'targetConversationId' | 'targetGroupId' | 'enabled'>>,
+    b: Partial<Pick<InboundChannel, 'name' | 'eventFilter' | 'promptTemplate' | 'targetConversationId' | 'targetGroupId' | 'enabled'>> & {
+      signingSecret?: string | null;
+    },
   ) => request<{ channel: InboundChannel }>('PATCH', `/api/channels/${encodeURIComponent(id)}`, b),
   deleteChannel: (id: string) => request<{ ok: true }>('DELETE', `/api/channels/${encodeURIComponent(id)}`),
   testChannel: (id: string, b?: { eventType?: string; payload?: unknown }) =>

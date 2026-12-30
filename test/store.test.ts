@@ -5709,6 +5709,16 @@ describe('Store schedules', () => {
     db.exec(`${UNDO_SCHEMA_111} PRAGMA user_version = 110;`);
     const upgraded = reopen();
     expect(Number((upgraded.prepare('PRAGMA user_version').get() as { user_version: number }).user_version)).toBe(112);
+    const tables = (
+      upgraded
+        .prepare(
+          "SELECT name FROM sqlite_master WHERE type = 'table' AND name IN ('action_guard_rules', 'inbound_channels', 'ops_audit_log')",
+        )
+        .all() as { name: string }[]
+    )
+      .map((r) => r.name)
+      .sort();
+    expect(tables).toEqual(['action_guard_rules', 'inbound_channels', 'ops_audit_log']);
     const convCols = (upgraded.prepare("PRAGMA table_info('conversations')").all() as { name: string }[]).map((c) => c.name);
     const groupCols = (upgraded.prepare("PRAGMA table_info('conversation_groups')").all() as { name: string }[]).map((c) => c.name);
     expect(convCols).toContain('tech_depth');

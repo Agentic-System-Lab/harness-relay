@@ -230,6 +230,7 @@ import { createFolder, deletePath, rootReadOnly, saveText, uploadFile } from './
 import { zipStream } from './zip';
 import { copyGrokTrust, restoreGrokTrustAll, trustGrokFolderAll } from './grokTrust';
 import { NativeSetupService, listedFile, nativeForClient } from './native';
+import { ChannelTunnelService } from './channelTunnel';
 import { WorkspaceOpsService } from './workspaceOps';
 import { registerWorkspaceOpsRoutes } from './workspaceOpsRoutes';
 import type { Hub } from './hub';
@@ -373,6 +374,8 @@ export interface AppDeps {
   meetings?: MeetingService;
   /** Universal workspace operations (Action Guard, Inbound Channels, Ops Audit); created when not given. */
   ops?: WorkspaceOpsService;
+  /** Isolated public webhook ingress & one-click tunnel manager; created when not given. */
+  channelTunnel?: ChannelTunnelService;
   /** Installs and removes the CLIs from Settings; created when not given (it does nothing until asked). */
   clis?: CliInstaller;
   /** Isolated one-click installer/remover for recommended official CLIs; created when not given. */
@@ -660,6 +663,7 @@ export function createApp({
   openDryRun = new OpenDryRunService({ settings, providers }),
   meetings = new MeetingService(store.database, voice, hub),
   ops = new WorkspaceOpsService(store.database, store),
+  channelTunnel = new ChannelTunnelService(),
   clis = new CliInstaller(settings, { changed: (p) => providers.invalidate(p), busy: () => orchestrator.anyRunning() }),
   recommendedCli = createRecommendedCliManager(),
   sandboxSetup = new SandboxSetup({ changed: () => providers.invalidate() }),
@@ -7231,7 +7235,7 @@ export function createApp({
   });
 
   orchestrator.workspaceOps ??= ops;
-  registerWorkspaceOpsRoutes(app, { ops, orchestrator, store, settings, hub });
+  registerWorkspaceOpsRoutes(app, { ops, orchestrator, store, settings, hub, tunnel: channelTunnel });
 
   return app;
 }

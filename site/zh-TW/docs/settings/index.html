@@ -419,7 +419,8 @@
             <b>設定 → 進階</b>收錄進階工具擴充、實驗功能、雲端發布與整台伺服器的運作上限：
           </p>
           <ul>
-            <li><b>工具庫</b>：由你維護的共用記憶檔、自訂 MCP 伺服器（stdio 與 HTTP）、自訂 skill、hook 與背景工作設定。</li>
+            <li><b>工具庫</b>：由你維護的共用記憶檔、自訂 MCP 伺服器（stdio 與 HTTP）、自訂 skill、<a href="../tools/#action-guard">動作安全護欄與稽核紀錄</a>、hook 與背景工作設定。</li>
+            <li><b>外部事件與通訊通道</b>：專屬驗證權杖保護的外部事件橋接（表單、金流、GitHub／LINE Webhook 與通訊橋接），預設僅接受本機 loopback 呼叫，可選設存於系統金鑰庫的平台 HMAC 簽章密鑰，並可一鍵開啟獨立隔離埠的外網公開接收器（<a href="../automations/#webhook">查看說明</a>）。</li>
             <li><b>實驗室</b>：預設關閉的實驗功能，包含沙盒化的 <code>run_code</code> 執行與 RLM 模式。</li>
             <li><b>遠端應用程式預覽</b>（<code>RELAY_PREVIEW_DOMAIN</code>）：設定在手機或其他裝置開啟應用程式預覽時使用的獨立 HTTPS 網域——支援輸入 DuckDNS／Cloudflare Token 一鍵自動完成萬用字元 DNS 與 Let&rsquo;s Encrypt HTTPS（僅限 Tailscale 存取）或手動輸入，並提供三步自動檢查（<a href="../phone/#app-previews">在手機上預覽應用程式</a>）。</li>
             <li><b>發布到雲端</b>：儲存 Render、Neon 與 Cloudflare 憑證，一鍵發布團隊建置的應用程式。</li>

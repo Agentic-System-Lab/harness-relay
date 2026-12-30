@@ -125,13 +125,21 @@ export function ActionGuardSection() {
         <div className="button-row">
           {COMMON_GUARD_PRESETS.map((preset) => {
             const added = existingPatterns.has(preset.toolPattern.toLowerCase());
+            const copy = g.presets[preset.id];
             return (
               <button
                 key={preset.toolPattern}
                 type="button"
                 className="ghost small-button"
                 disabled={busy || added}
-                onClick={() => void addRule(preset)}
+                onClick={() =>
+                  void addRule({
+                    toolPattern: preset.toolPattern,
+                    label: copy.label,
+                    reason: copy.reason,
+                    tier: preset.tier,
+                  })
+                }
               >
                 {added ? `${preset.toolPattern} ✓` : `+ ${preset.toolPattern}`}
               </button>
@@ -172,7 +180,6 @@ export function ActionGuardSection() {
             <select value={tier} onChange={(e) => setTier(e.target.value as ActionGuardTier)} disabled={busy}>
               <option value="send">{g.tiers.send}</option>
               <option value="act">{g.tiers.act}</option>
-              <option value="read">{g.tiers.read}</option>
             </select>
           </label>
         </div>

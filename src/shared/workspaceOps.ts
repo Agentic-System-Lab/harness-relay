@@ -76,37 +76,51 @@ export function channelEventAccepted(eventFilter: string, eventType: string): bo
   return allowed.includes(eventType.trim().toLowerCase());
 }
 
-export interface ActionGuardPreset {
-  toolPattern: string;
-  label: string;
-  reason: string;
-  tier: ActionGuardTier;
+/** Strictly matches only `/api/channels/<uuid-or-id>/ingest` on the isolated public ingress server. */
+export const ISOLATED_CHANNEL_INGEST_RE = /^\/api\/channels\/([0-9a-f-]{8,64})\/ingest$/i;
+
+/**
+ * Pure admission gate for the dedicated isolated public channel ingress server (`src/server/channelTunnel.ts`).
+ * Mirrors `isolated_ingress_allowed` in `bend/workspace_ops.bend`.
+ */
+export function isolatedIngressAllowed(o: {
+  method: string;
+  path: string;
+  contentType: string;
+  bodyWithinLimit: boolean;
+  authOk: boolean;
+}): boolean {
+  const mediaType = o.contentType.split(';')[0]?.trim().toLowerCase() ?? '';
+  return (
+    o.method.toUpperCase() === 'POST' &&
+    ISOLATED_CHANNEL_INGEST_RE.test(o.path) &&
+    mediaType === 'application/json' &&
+    o.bodyWithinLimit &&
+    o.authOk
+  );
 }
 
-/** Built-in quick-add guard presets for common high-risk external actions. */
-export const COMMON_GUARD_PRESETS: readonly ActionGuardPreset[] = [
-  {
-    toolPattern: '*refund*',
-    label: '退款與帳務變更',
-    reason: '涉及真實金流與退款，必須由本人確認後才執行。',
-    tier: 'send',
-  },
-  {
-    toolPattern: '*deploy*',
-    label: '正式環境部署與發布',
-    reason: '上線部署影響外部使用者，必須經由本人明確核准。',
-    tier: 'send',
-  },
-  {
-    toolPattern: '*mail*send*',
-    label: '對外寄出電子郵件',
-    reason: '發信給外部客戶或聯絡人前須經由人工確認內容。',
-    tier: 'send',
-  },
-  {
-    toolPattern: '*klaviyo*send*',
-    label: '大量行銷推播與電子報',
-    reason: '群發推播會同時送達大量訂閱者，必須先人工審核。',
-    tier: 'send',
-  },
+/**
+ * Pure channel credential gate combining Bearer token and optional platform HMAC signature verification.
+ * Mirrors `channel_auth_accepted` in `bend/workspace_ops.bend`.
+ */
+export function channelAuthAccepted(o: { enabled: boolean; bearerMatch: boolean; hmacConfigured: boolean; hmacValid: boolean }): boolean {
+  if (!o.enabled) return false;
+  return o.bearerMatch || (o.hmacConfigured && o.hmacValid);
+}
+
+export type CommonGuardPresetId = 'refund' | 'deploy' | 'mailSend' | 'bulkSend';
+
+export interface CommonGuardPresetSpec {
+  id: CommonGuardPresetId;
+  toolPattern: string;
+  tier: 'send';
+}
+
+/** Built-in quick-add guard preset definitions (localized labels/reasons live in `src/web/locales/`). */
+export const COMMON_GUARD_PRESETS: readonly CommonGuardPresetSpec[] = [
+  { id: 'refund', toolPattern: '*refund*', tier: 'send' },
+  { id: 'deploy', toolPattern: '*deploy*', tier: 'send' },
+  { id: 'mailSend', toolPattern: '*mail*send*', tier: 'send' },
+  { id: 'bulkSend', toolPattern: '*klaviyo*send*', tier: 'send' },
 ];

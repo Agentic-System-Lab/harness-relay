@@ -16485,5 +16485,42 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
         );
       }
     }
+
+    // 4. Exhaustive 2^5 cross-check of isolated_ingress_allowed against isolatedIngressAllowed()
+    const { isolatedIngressAllowed, channelAuthAccepted } = await import('../src/shared/workspaceOps');
+    for (const isPost of bools) {
+      for (const isIngestPath of bools) {
+        for (const isJson of bools) {
+          for (const bodyWithinLimit of bools) {
+            for (const authOk of bools) {
+              const tsOk = isolatedIngressAllowed({
+                method: isPost ? 'POST' : 'GET',
+                path: isIngestPath ? '/api/channels/5aa2d865-cb69-4fbc-8969-29a9c10b2496/ingest' : '/api/settings',
+                contentType: isJson ? 'application/json; charset=utf-8' : 'text/plain',
+                bodyWithinLimit,
+                authOk,
+              });
+              expect(tsOk, `ingress:${isPost}/${isIngestPath}/${isJson}/${bodyWithinLimit}/${authOk}`).toBe(
+                Boolean(workOps.isolated_ingress_allowed!(isPost, isIngestPath, isJson, bodyWithinLimit, authOk)),
+              );
+            }
+          }
+        }
+      }
+    }
+
+    // 5. Exhaustive 2^4 cross-check of channel_auth_accepted against channelAuthAccepted()
+    for (const enabled of bools) {
+      for (const bearerMatch of bools) {
+        for (const hmacConfigured of bools) {
+          for (const hmacValid of bools) {
+            const tsOk = channelAuthAccepted({ enabled, bearerMatch, hmacConfigured, hmacValid });
+            expect(tsOk, `auth:${enabled}/${bearerMatch}/${hmacConfigured}/${hmacValid}`).toBe(
+              Boolean(workOps.channel_auth_accepted!(enabled, bearerMatch, hmacConfigured, hmacValid)),
+            );
+          }
+        }
+      }
+    }
   });
 });

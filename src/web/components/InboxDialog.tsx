@@ -273,7 +273,9 @@ export function InboxDialog({ summary, onClose, onChanged, onOpened }: Props) {
     setBusy(true);
     setError(undefined);
     try {
-      await api.batchAnswerOutbox(action, [{ convId: item.convId, itemId: item.id }]);
+      const res = await api.batchAnswerOutbox(action, [{ convId: item.convId, itemId: item.id }]);
+      const failed = res.results.find((r) => !r.ok);
+      if (failed?.error) setError(failed.error);
       await reloadOutbox();
       onChanged();
     } catch (e) {
@@ -290,12 +292,17 @@ export function InboxDialog({ summary, onClose, onChanged, onOpened }: Props) {
     setBusy(true);
     setError(undefined);
     try {
-      const res = await api.batchAnswerOutbox(
-        action,
-        chosen.map((item) => ({ convId: item.convId, itemId: item.id })),
-      );
-      const failed = res.results.find((r) => !r.ok);
-      if (failed?.error) setError(failed.error);
+      let firstError: string | undefined;
+      for (let i = 0; i < chosen.length; i += 30) {
+        const chunk = chosen.slice(i, i + 30);
+        const res = await api.batchAnswerOutbox(
+          action,
+          chunk.map((item) => ({ convId: item.convId, itemId: item.id })),
+        );
+        const failed = res.results.find((r) => !r.ok);
+        if (!firstError && failed?.error) firstError = failed.error;
+      }
+      if (firstError) setError(firstError);
       setSelectedOutbox(new Set());
       await reloadOutbox();
       onChanged();
@@ -466,6 +473,15 @@ export function InboxDialog({ summary, onClose, onChanged, onOpened }: Props) {
                                       <span className="muted small attention-detail">
                                         {item.conversationTitle} · {item.agentName} · {relativeTime(item.createdAt, t)}
                                       </span>
+                                      {item.preview.fields.length > 0 && (
+                                        <div className="inbox-outbox-fields small muted">
+                                          {item.preview.fields.slice(0, 3).map((f, idx) => (
+                                            <span key={idx}>
+                                              <strong>{f.label}:</strong> {f.value}
+                                            </span>
+                                          ))}
+                                        </div>
+                                      )}
                                     </div>
                                   </div>
                                   <div className="button-row">
@@ -551,7 +567,7 @@ export function InboxDialog({ summary, onClose, onChanged, onOpened }: Props) {
                           </ul>
                           {attention.truncated > 0 && (
                             <p className="muted small attention-truncated">
-                              {m.attentionTruncated(attention.items.length, attention.items.length + attention.truncated)}
+                              {m.attentionTruncated(nonOutboxAttention.length, nonOutboxAttention.length + attention.truncated)}
                             </p>
                           )}
                         </>

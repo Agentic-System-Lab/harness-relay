@@ -144,7 +144,8 @@ export class Outbox {
 
   /** Cross-conversation outbox listing (most recent first) for the Global Outbox inside the Inbox. */
   listAll(options?: { status?: OutboxStatus; limit?: number }): OutboxItem[] {
-    const limit = Math.max(1, Math.min(200, Math.floor(options?.limit ?? 100)));
+    const raw = options?.limit;
+    const limit = Math.max(1, Math.min(200, Math.floor(typeof raw === 'number' && Number.isFinite(raw) ? raw : 100)));
     if (options?.status) {
       return (
         this.db

@@ -6,7 +6,7 @@
 
 它們如何運作、怎麼執行單一測試、怎麼撰寫新測試，見開發者說明的[端對端測試](../docs/developer-guide.zh-TW.md#端對端測試)。這一頁是情境清單：新增、修改或刪除端對端測試時，請在同一個 commit 裡一起修改這一頁與[英文版](README.md)（見 [AGENTS.md](../AGENTS.md) 的「Documentation」）。
 
-目前共有 85 個 spec 檔、999 個測試，在每個執行的瀏覽器中各跑一次（預設是 Chromium）。有些只在某些系統上執行，或只在 Harness Relay 自己的沙箱能運作的地方執行：見[平台與瀏覽器](#平台與瀏覽器)。
+目前共有 86 個 spec 檔、1000 個測試，在每個執行的瀏覽器中各跑一次（預設是 Chromium）。有些只在某些系統上執行，或只在 Harness Relay 自己的沙箱能運作的地方執行：見[平台與瀏覽器](#平台與瀏覽器)。
 
 ## 執行
 
@@ -89,6 +89,7 @@ Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。�
 | [側邊欄](#側邊欄) | [`sidebar.spec.ts`](specs/sidebar.spec.ts), [`workspace-ask.spec.ts`](specs/workspace-ask.spec.ts) | 25 | [使用者說明 → 群組](../docs/user-guide.zh-TW.md#群組)、[釘選的對話](../docs/user-guide.zh-TW.md#釘選的對話)、[搜尋](../docs/user-guide.zh-TW.md#搜尋)、[快速問首席成員](../docs/user-guide.zh-TW.md#快速問首席成員)、[在 GitHub 給 Harness Relay 一顆星星](../docs/user-guide.zh-TW.md#在-github-給-harness-relay-一顆星星) |
 | [首席 agent 在團隊之外的協助](#首席-agent-在團隊之外的協助) | [`lead-drafts.spec.ts`](specs/lead-drafts.spec.ts) | 8 | [使用者說明 → 範本](../docs/user-guide.zh-TW.md#範本)、[團隊檢查](../docs/user-guide.zh-TW.md#團隊檢查)、[自動任務](../docs/user-guide.zh-TW.md#自動任務)、[群組](../docs/user-guide.zh-TW.md#群組)、[架構 → 自動組隊](../docs/architecture.zh-TW.md#自動組隊) |
 | [自動任務](#自動任務) | [`schedule.spec.ts`](specs/schedule.spec.ts) | 13 | [使用者說明 → 自動任務](../docs/user-guide.zh-TW.md#自動任務)、[架構 → 排程](../docs/architecture.zh-TW.md#排程) |
+| [動作安全護欄、集中簽核與外部事件通道](#動作安全護欄集中簽核與外部事件通道) | [`workspace-ops.spec.ts`](specs/workspace-ops.spec.ts) | 1 | [使用者說明 → 動作安全護欄](../docs/user-guide.zh-TW.md#動作安全護欄)、[架構 → 核准](../docs/architecture.zh-TW.md#核准) |
 | [設定](#設定) | [`settings.spec.ts`](specs/settings.spec.ts) | 28 | [使用者說明 → 登入](../docs/user-guide.zh-TW.md#登入)、[實驗室](../docs/user-guide.zh-TW.md#實驗室)、[首席 agent](../docs/user-guide.zh-TW.md#首席成員)、[開源 agent → 模型來源](../docs/open-agents.zh-TW.md#模型來源) |
 | [暫停與恢復成員](#暫停與恢復成員) | [`member-pause.spec.ts`](specs/member-pause.spec.ts) | 2 | [使用者說明 → 暫停與恢復成員](../docs/user-guide.zh-TW.md#暫停與恢復成員)、[架構 → Provider](../docs/architecture.zh-TW.md#provider狀態登入與模型) |
 | [開源成員模型連線乾跑測試](#開源成員模型連線乾跑測試) | [`open-dry-run.spec.ts`](specs/open-dry-run.spec.ts) | 4 | [使用者說明 → 模型連線](../docs/user-guide.zh-TW.md#模型連線)、[開源 agent → 模型來源](../docs/open-agents.zh-TW.md#模型來源) |
@@ -1021,6 +1022,14 @@ Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。�
 | 輸入未設定模型來源的自訂模型 ID 時顯示可操作錯誤 | Pi | 切換至**自訂模型 ID…**並輸入 `xai/grok-unconfigured`，送出後顯示**尚未設定模型連線**與 `xai` 提示。 |
 | 320px、375px、768px、1280px 英文與繁體中文零橫向捲動 | Pi | 驗證在窄手機、手機、平板與桌面寬度以及中英文介面下皆無橫向捲動且元件完整落在視窗內。 |
 | 觸控裝置按鈕高度 ≥44px | Pi | 於觸控模擬（`hasTouch: true`、375×812）下驗證**測試連線**按鈕高度 ≥44px。 |
+
+## 動作安全護欄、集中簽核與外部事件通道
+
+[`workspace-ops.spec.ts`](specs/workspace-ops.spec.ts)：驗證通用動作安全護欄與稽核紀錄（`#/settings/tools/guard`）、外部事件與通訊通道與隔離式外網接收器控制面板（`#/settings/channels`），以及跨 320px–1280px 零橫向捲動與鈴鐺收件匣。
+
+| 情境 | CLI | 驗證重點 |
+| --- | --- | --- |
+| 動作安全護欄 CRUD、稽核紀錄、外部事件通道含 HMAC 簽章密鑰與隔離外網接收器、收件匣，以及 320px–1280px 零橫向捲動 | Claude Code | 一鍵套用常用護欄、新增自訂萬用字元規則、切換啟用狀態、展開近期操作紀錄、檢查 `#/settings/tools/guard` 在 320px–1280px 零橫向捲動；建立附選填平台 HMAC 簽章密鑰的外部事件通道、驗證一次性 `hrc_` Bearer 權杖顯示與 HMAC 標章、驗證隔離外網接收器卡片、送出測試事件並出現**開啟對話**連結、開啟鈴鐺收件匣，並檢查 320px、390px、768px 與 1280px 零橫向捲動。 |
 
 ## 自訂 ACP harness
 

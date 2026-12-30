@@ -20625,7 +20625,8 @@ mark.side-follow-up-mark:focus-visible {
   word-break: break-all;
 }
 
-.ops-token-box {
+.ops-token-box,
+.ops-tunnel-box {
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -20634,6 +20635,17 @@ mark.side-follow-up-mark:focus-visible {
   border: 1px solid var(--border);
   border-radius: 10px;
   background-color: var(--surface);
+}
+
+.ops-tunnel-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.ops-tunnel-controls select {
+  min-width: 180px;
 }
 
 .ops-code-line {
@@ -20717,13 +20729,31 @@ mark.side-follow-up-mark:focus-visible {
   margin-top: 4px;
 }
 
+.inbox-outbox-fields {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  margin-top: 2px;
+  overflow-wrap: anywhere;
+}
+
 @media (pointer: coarse) {
+  .ops-preset-row button,
   .ops-form input,
   .ops-form select,
+  .ops-form button,
+  .ops-tunnel-controls select,
+  .ops-tunnel-controls button,
+  .ops-audit-body button,
+  .ops-audit-details summary,
   .ops-list-item button,
   .ops-token-box button,
   .inbox-outbox-head button,
   .inbox-outbox-item button {
     min-height: 44px;
+  }
+  .inbox-outbox-row input[type='checkbox'] {
+    min-width: 24px;
+    min-height: 24px;
   }
 }

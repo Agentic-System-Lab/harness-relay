@@ -139,3 +139,27 @@ def channel_event_accepted(has_filter: Bool, event_matches: Bool) -> Bool:
       True{}
     case True{}:
       event_matches
+
+# Dedicated isolated public channel ingress admission gate (`src/server/channelTunnel.ts`).
+# NEVER exposes non-POST methods, non-ingest paths, non-JSON bodies, oversized payloads, or unauthenticated callers.
+def isolated_ingress_allowed(
+  is_post: Bool,
+  is_ingest_path: Bool,
+  is_json: Bool,
+  body_within_limit: Bool,
+  auth_ok: Bool
+) -> Bool:
+  Bool.and(is_post,
+    Bool.and(is_ingest_path,
+      Bool.and(is_json,
+        Bool.and(body_within_limit, auth_ok))))
+
+# Combined channel credential gate: channel must be enabled AND either Bearer token matches
+# OR an HMAC signing secret is configured AND validates the raw bytes.
+def channel_auth_accepted(
+  enabled: Bool,
+  bearer_match: Bool,
+  hmac_configured: Bool,
+  hmac_valid: Bool
+) -> Bool:
+  Bool.and(enabled, Bool.or(bearer_match, Bool.and(hmac_configured, hmac_valid)))

@@ -1108,6 +1108,7 @@ export class ToolGateway {
         tool: gatewayApprovalTool(tool.name),
         detail: described.title,
         ...(reason ? { reason } : {}),
+        ...(forcedAskByGuard ? { noRule: true, guardBlocked: true as const } : {}),
         noLock: true,
       }).finally(() => answered?.());
       if (!answer.allow) return { text: `The user declined ${tool.name}${answer.note ? `: ${answer.note}` : ''}.`, isError: true };

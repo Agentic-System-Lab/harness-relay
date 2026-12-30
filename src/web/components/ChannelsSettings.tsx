@@ -1,5 +1,12 @@
 import { useCallback, useEffect, useState } from 'react';
-import { INBOUND_CHANNEL_KINDS, type ConversationSummary, type InboundChannel, type InboundChannelKind } from '../../shared/types';
+import {
+  INBOUND_CHANNEL_KINDS,
+  type ChannelTunnelProvider,
+  type ChannelTunnelStatus,
+  type ConversationSummary,
+  type InboundChannel,
+  type InboundChannelKind,
+} from '../../shared/types';
 import { api } from '../api';
 import { useT } from '../i18n';
 import { hashFor, sectionId } from '../route';
@@ -8,19 +15,25 @@ import { SectionTitle } from './SectionTitle';
 
 /**
  * Settings → Advanced → Inbound channels (`#/settings/channels`):
- * Token-authenticated external webhooks that turn external messages, form submissions, or payment
- * events into untrusted `<event>` data inside a conversation.
+ * 1. Opt-in isolated public webhook receiver (`cloudflared` or `tailscale funnel --https=8443`),
+ *    routing strictly to a dedicated loopback ingress port that accepts only `POST /api/channels/:id/ingest`.
+ * 2. Per-channel Bearer token (SHA-256 hashed) + optional platform HMAC signing secret (Stripe / GitHub / LINE)
+ *    stored in `SecretStore`.
  */
 export function ChannelsCard({ onConversationsChanged }: { onConversationsChanged?: () => void }) {
   const t = useT();
   const c = t.workspaceOps.channels;
   const [channels, setChannels] = useState<InboundChannel[]>([]);
   const [conversations, setConversations] = useState<ConversationSummary[]>([]);
+  const [tunnel, setTunnel] = useState<ChannelTunnelStatus | null>(null);
+  const [tunnelChoice, setTunnelChoice] = useState<'auto' | ChannelTunnelProvider>('auto');
+  const [tunnelBusy, setTunnelBusy] = useState(false);
   const [name, setName] = useState('');
   const [kind, setKind] = useState<InboundChannelKind>('webhook');
   const [eventFilter, setEventFilter] = useState('');
   const [targetConvId, setTargetConvId] = useState('');
   const [promptTemplate, setPromptTemplate] = useState('');
+  const [signingSecret, setSigningSecret] = useState('');
   const [newToken, setNewToken] = useState<{ channelId: string; channelName: string; token: string } | null>(null);
   const [copiedKey, setCopiedKey] = useState('');
   const [statusNote, setStatusNote] = useState('');
@@ -30,9 +43,14 @@ export function ChannelsCard({ onConversationsChanged }: { onConversationsChange
 
   const reload = useCallback(async () => {
     try {
-      const [chRes, convRes] = await Promise.all([api.channels(), api.listConversations()]);
+      const [chRes, convRes, tunRes] = await Promise.all([
+        api.channels(),
+        api.listConversations(),
+        api.channelTunnelStatus().catch(() => null),
+      ]);
       setChannels(chRes.channels);
       setConversations(convRes.slice(0, 80));
+      if (tunRes) setTunnel(tunRes);
       setError('');
     } catch (e) {
       setError((e as Error).message);
@@ -53,6 +71,32 @@ export function ChannelsCard({ onConversationsChanged }: { onConversationsChange
     }
   };
 
+  const startTunnel = async () => {
+    setTunnelBusy(true);
+    setError('');
+    try {
+      const next = await api.startChannelTunnel(tunnelChoice);
+      setTunnel(next);
+      if (next.error) setError(next.error);
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setTunnelBusy(false);
+    }
+  };
+
+  const stopTunnel = async () => {
+    setTunnelBusy(true);
+    setError('');
+    try {
+      setTunnel(await api.stopChannelTunnel());
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setTunnelBusy(false);
+    }
+  };
+
   const create = async () => {
     if (!name.trim()) return;
     setBusy(true);
@@ -65,11 +109,13 @@ export function ChannelsCard({ onConversationsChanged }: { onConversationsChange
         eventFilter: eventFilter.trim(),
         promptTemplate: promptTemplate.trim(),
         ...(targetConvId ? { targetConversationId: targetConvId } : {}),
+        ...(signingSecret.trim() ? { signingSecret: signingSecret.trim() } : {}),
       });
       setNewToken({ channelId: res.channel.id, channelName: res.channel.name, token: res.token });
       setName('');
       setEventFilter('');
       setPromptTemplate('');
+      setSigningSecret('');
       await reload();
     } catch (e) {
       setError((e as Error).message);
@@ -122,7 +168,12 @@ export function ChannelsCard({ onConversationsChanged }: { onConversationsChange
     }
   };
 
-  const endpointOf = (id: string) => `${location.origin}/api/channels/${encodeURIComponent(id)}/ingest`;
+  const localEndpointOf = (id: string) => `${location.origin}/api/channels/${encodeURIComponent(id)}/ingest`;
+  const publicEndpointOf = (id: string) =>
+    tunnel?.state === 'running' && tunnel.publicUrl ? `${tunnel.publicUrl}/api/channels/${encodeURIComponent(id)}/ingest` : undefined;
+
+  const tunnelRunning = tunnel?.state === 'running' && Boolean(tunnel.publicUrl);
+  const anyTunnelCli = Boolean(tunnel?.available.cloudflared || tunnel?.available.tailscale);
 
   return (
     <section className="card" id={sectionId('channels')} aria-label={c.title}>
@@ -144,19 +195,70 @@ export function ChannelsCard({ onConversationsChanged }: { onConversationsChange
         </p>
       )}
 
+      <div className="ops-tunnel-box">
+        <div className="ops-list-head">
+          <strong>{c.tunnel.title}</strong>
+          <span className="ops-badge">{tunnelRunning ? c.tunnel.statusRunning : c.tunnel.statusOff}</span>
+        </div>
+        <p className="muted small">{c.tunnel.hint}</p>
+        {tunnelRunning && tunnel?.publicUrl && (
+          <div className="ops-code-line">
+            <code>{tunnel.publicUrl}</code>
+          </div>
+        )}
+        <div className="ops-tunnel-controls">
+          {!tunnelRunning && (
+            <select
+              aria-label={c.tunnel.providerLabel}
+              value={tunnelChoice}
+              onChange={(e) => setTunnelChoice(e.target.value as 'auto' | ChannelTunnelProvider)}
+              disabled={tunnelBusy}
+            >
+              <option value="auto">{c.tunnel.providers.auto}</option>
+              <option value="cloudflared">{c.tunnel.providers.cloudflared}</option>
+              <option value="tailscale">{c.tunnel.providers.tailscale}</option>
+            </select>
+          )}
+          {tunnelRunning ? (
+            <button type="button" className="ghost small-button danger" disabled={tunnelBusy} onClick={() => void stopTunnel()}>
+              {tunnelBusy ? c.tunnel.stopping : c.tunnel.stopButton}
+            </button>
+          ) : (
+            <button type="button" className="primary small-button" disabled={tunnelBusy} onClick={() => void startTunnel()}>
+              {tunnelBusy ? c.tunnel.starting : c.tunnel.startButton}
+            </button>
+          )}
+        </div>
+        {tunnel && !tunnelRunning && !anyTunnelCli && <p className="muted small">{c.tunnel.installHint}</p>}
+      </div>
+
       {newToken && (
         <div className="ops-token-box" role="status">
           <p className="small">
             <strong>{c.tokenCreatedTitle(newToken.channelName)}</strong> — {c.tokenOnceHint}
           </p>
+          {publicEndpointOf(newToken.channelId) && (
+            <div className="ops-code-line">
+              <code>{publicEndpointOf(newToken.channelId)}</code>
+            </div>
+          )}
           <div className="ops-code-line">
-            <code>{endpointOf(newToken.channelId)}</code>
+            <code>{localEndpointOf(newToken.channelId)}</code>
           </div>
           <div className="ops-code-line">
             <code>{newToken.token}</code>
           </div>
           <div className="button-row">
-            <button type="button" className="ghost small-button" onClick={() => void copyText('url', endpointOf(newToken.channelId))}>
+            {publicEndpointOf(newToken.channelId) && (
+              <button
+                type="button"
+                className="primary small-button"
+                onClick={() => void copyText('pubUrl', publicEndpointOf(newToken.channelId)!)}
+              >
+                {copiedKey === 'pubUrl' ? c.copied : c.copyPublicUrl}
+              </button>
+            )}
+            <button type="button" className="ghost small-button" onClick={() => void copyText('url', localEndpointOf(newToken.channelId))}>
               {copiedKey === 'url' ? c.copied : c.copyUrl}
             </button>
             <button type="button" className="ghost small-button" onClick={() => void copyText('token', newToken.token)}>
@@ -168,7 +270,7 @@ export function ChannelsCard({ onConversationsChanged }: { onConversationsChange
               onClick={() =>
                 void copyText(
                   'curl',
-                  `curl -X POST "${endpointOf(newToken.channelId)}" -H "Content-Type: application/json" -H "Authorization: Bearer ${newToken.token}" -d '{"type":"message","summary":"Hello from webhook"}'`,
+                  `curl -X POST "${publicEndpointOf(newToken.channelId) ?? localEndpointOf(newToken.channelId)}" -H "Content-Type: application/json" -H "Authorization: Bearer ${newToken.token}" -d '{"type":"message","summary":"Hello from webhook"}'`,
                 )
               }
             >
@@ -227,16 +329,27 @@ export function ChannelsCard({ onConversationsChanged }: { onConversationsChange
             />
           </label>
           <label className="ops-field">
-            <span className="small muted">{c.promptLabel}</span>
+            <span className="small muted">{c.signingSecretLabel}</span>
             <input
-              type="text"
-              value={promptTemplate}
-              onChange={(e) => setPromptTemplate(e.target.value)}
-              placeholder={c.promptPlaceholder}
+              type="password"
+              autoComplete="new-password"
+              value={signingSecret}
+              onChange={(e) => setSigningSecret(e.target.value)}
+              placeholder={c.signingSecretPlaceholder}
               disabled={busy}
             />
           </label>
         </div>
+        <label className="ops-field">
+          <span className="small muted">{c.promptLabel}</span>
+          <input
+            type="text"
+            value={promptTemplate}
+            onChange={(e) => setPromptTemplate(e.target.value)}
+            placeholder={c.promptPlaceholder}
+            disabled={busy}
+          />
+        </label>
         <div className="button-row">
           <button type="submit" className="primary small-button" disabled={busy || !name.trim()}>
             {c.createButton}
@@ -248,33 +361,47 @@ export function ChannelsCard({ onConversationsChanged }: { onConversationsChange
         <p className="muted small">{c.empty}</p>
       ) : (
         <ul className="ops-list">
-          {channels.map((ch) => (
-            <li key={ch.id} className={`ops-list-item${ch.enabled ? '' : ' is-muted'}`}>
-              <div className="ops-list-main">
-                <div className="ops-list-head">
-                  <strong>{ch.name}</strong>
-                  <span className="ops-badge">{c.kinds[ch.kind]}</span>
-                  <span className="muted small">{c.eventCount(ch.eventCount)}</span>
-                  {ch.lastEventAt && <span className="muted small">· {relativeTime(ch.lastEventAt, t)}</span>}
+          {channels.map((ch) => {
+            const pubUrl = publicEndpointOf(ch.id);
+            return (
+              <li key={ch.id} className={`ops-list-item${ch.enabled ? '' : ' is-muted'}`}>
+                <div className="ops-list-main">
+                  <div className="ops-list-head">
+                    <strong>{ch.name}</strong>
+                    <span className="ops-badge">{c.kinds[ch.kind]}</span>
+                    {ch.hasSigningSecret && <span className="ops-badge">{c.hmacEnabledBadge}</span>}
+                    <span className="muted small">{c.eventCount(ch.eventCount)}</span>
+                    {ch.lastEventAt && <span className="muted small">· {relativeTime(ch.lastEventAt, t)}</span>}
+                  </div>
+                  <div className="muted small ops-endpoint-text">
+                    <code>{pubUrl ? `POST ${pubUrl}` : `POST /api/channels/${ch.id}/ingest`}</code>
+                    {ch.eventFilter && <span> · {c.filterSummary(ch.eventFilter)}</span>}
+                  </div>
                 </div>
-                <div className="muted small ops-endpoint-text">
-                  <code>POST /api/channels/{ch.id}/ingest</code>
-                  {ch.eventFilter && <span> · {c.filterSummary(ch.eventFilter)}</span>}
+                <div className="button-row">
+                  {pubUrl && (
+                    <button
+                      type="button"
+                      className="ghost small-button"
+                      disabled={busy}
+                      onClick={() => void copyText(`pub-${ch.id}`, pubUrl)}
+                    >
+                      {copiedKey === `pub-${ch.id}` ? c.copied : c.copyPublicUrl}
+                    </button>
+                  )}
+                  <button type="button" className="ghost small-button" disabled={busy} onClick={() => void sendTest(ch)}>
+                    {c.testButton}
+                  </button>
+                  <button type="button" className="ghost small-button" disabled={busy} onClick={() => void toggle(ch)}>
+                    {ch.enabled ? c.disable : c.enable}
+                  </button>
+                  <button type="button" className="ghost small-button danger" disabled={busy} onClick={() => void remove(ch)}>
+                    {t.common.remove}
+                  </button>
                 </div>
-              </div>
-              <div className="button-row">
-                <button type="button" className="ghost small-button" disabled={busy} onClick={() => void sendTest(ch)}>
-                  {c.testButton}
-                </button>
-                <button type="button" className="ghost small-button" disabled={busy} onClick={() => void toggle(ch)}>
-                  {ch.enabled ? c.disable : c.enable}
-                </button>
-                <button type="button" className="ghost small-button danger" disabled={busy} onClick={() => void remove(ch)}>
-                  {t.common.remove}
-                </button>
-              </div>
-            </li>
-          ))}
+              </li>
+            );
+          })}
         </ul>
       )}
     </section>

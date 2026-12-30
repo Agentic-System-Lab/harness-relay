@@ -116,6 +116,7 @@ import { GitInstall } from './gitInstall';
 import { resolveWebAppDir, serveWebApp } from './web';
 import { NativeSetupService } from './native';
 import { plannerContext } from './planner';
+import { ChannelTunnelService } from './channelTunnel';
 import { WorkspaceOpsService } from './workspaceOps';
 
 // A failure in a background task (a run winding down, a stream write) must not take the server — and
@@ -181,7 +182,8 @@ const tts = new TtsService(settings);
 const decisionManager = new DecisionModelManager(DATA_DIR);
 const ollama = new OllamaManager(DATA_DIR);
 const meetings = new MeetingService(db, voice, hub);
-const workspaceOps = new WorkspaceOpsService(db, store);
+const workspaceOps = new WorkspaceOpsService(db, store, secrets);
+const channelTunnel = new ChannelTunnelService();
 // Sends each conversation to AgentsView, when its address is set.
 const agentsView = new AgentsViewSync(() => settings.agentsViewUrl);
 const teams = new TeamsGraph();
@@ -677,6 +679,7 @@ const app = createApp({
   ollama,
   meetings,
   ops: workspaceOps,
+  channelTunnel,
   clis,
   sandboxSetup,
   gitInstall,
@@ -922,6 +925,7 @@ async function shutdown(code = 0): Promise<void> {
   tts.shutdown();
   decisionManager.stop();
   ollama.stop();
+  void channelTunnel.stop();
   // Installs under way stop; each cleans up after itself (on Windows, the user's PATH put back).
   const installsStopped = Promise.all([
     previews.close(),

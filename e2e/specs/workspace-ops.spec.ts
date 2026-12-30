@@ -27,18 +27,30 @@ test('Action guard CRUD, activity log, and Inbound channels flow work end-to-end
   await guardDetails.locator('.ops-audit-details summary').click();
   await expect(guardDetails.locator('.ops-audit-item').first()).toBeVisible();
 
+  // Check zero horizontal overflow on Action Guard across widths
+  for (const width of [320, 390, 768, 1280]) {
+    await page.setViewportSize({ width, height: 800 });
+    const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+    expect(overflow, `horizontal overflow at ${width}px on #/settings/tools/guard`).toBeLessThanOrEqual(1);
+  }
+  await page.setViewportSize({ width: 1280, height: 800 });
+
   // 2. Inbound channels inside Settings → Advanced (#/settings/channels)
   await page.goto(`${relay.base}/#/settings/channels`);
   const channelsCard = page.locator('#settings-channels');
   await expect(channelsCard).toBeVisible();
+  await expect(channelsCard.locator('.ops-tunnel-box')).toBeVisible();
+
   await channelsCard.getByPlaceholder('e.g. Customer support form').fill('Stripe Billing');
   await channelsCard.getByLabel('Source type').selectOption('payment');
+  await channelsCard.getByPlaceholder('Stored in OS credential store; verifies HMAC signatures').fill('whsec_e2e_test_secret');
   await channelsCard.getByRole('button', { name: 'Create channel' }).click();
 
-  // One-time Bearer token reveal box
+  // One-time Bearer token reveal box + HMAC badge
   const tokenBox = channelsCard.locator('.ops-token-box');
   await expect(tokenBox).toBeVisible();
   await expect(tokenBox).toContainText('hrc_');
+  await expect(channelsCard.locator('.ops-list-item').first()).toContainText('HMAC');
 
   // Send test event and verify chat link appears
   await channelsCard.locator('.ops-list-item').first().getByRole('button', { name: 'Send test event' }).click();
@@ -50,4 +62,10 @@ test('Action guard CRUD, activity log, and Inbound channels flow work end-to-end
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
     expect(overflow, `horizontal overflow at ${width}px on #/settings/channels`).toBeLessThanOrEqual(1);
   }
+
+  // 4. Bell Inbox opens cleanly
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.goto(`${relay.base}/#/`);
+  await page.locator('button.inbox-button').first().click();
+  await expect(page.locator('.inbox-dialog')).toBeVisible();
 });

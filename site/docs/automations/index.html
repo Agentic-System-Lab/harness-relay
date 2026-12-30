@@ -572,11 +572,15 @@
               the team is busy is refused at once, so the program can call again.
             </p>
             <p>
-              For general-purpose external event bridges that route into any conversation (such as web forms, payment hooks,
+              For general-purpose external event bridges that route into any conversation (such as web forms, Stripe/GitHub/LINE webhooks,
               or messaging bridges) without creating a scheduled automation first, open <b>Settings → Advanced → Inbound channels &amp; webhooks</b>.
-              Each channel issues a one-time Bearer token (stored only as a SHA-256 hash), supports optional event-type filtering
-              and a custom prompt instruction, wraps every payload strictly as untrusted event data, and
-              includes a <b>Send test event</b> button to verify routing directly from Settings.
+              Each channel issues a one-time Bearer token (stored only as a SHA-256 hash), supports optional platform HMAC signing secrets
+              (stored in your OS credential store for Stripe, GitHub, and LINE), event-type filtering, and a custom prompt instruction.
+              Direct ingestion on the main server is loopback-only by default; when you need to receive webhooks from internet services,
+              turn on the opt-in <b>Public webhook receiver (isolated tunnel)</b> in one click using <code>cloudflared</code> or
+              <code>tailscale funnel</code> on port <code>8443</code> — backed by a dedicated ingress port that accepts only channel
+              JSON POSTs and never exposes the main Harness Relay app. Every received payload is stored strictly as untrusted event data
+              (never trusted as user intent for Approve for me), and you can click <b>Send test event</b> to verify routing directly from Settings.
             </p>
           </section>
         </details>
