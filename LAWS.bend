@@ -11784,3 +11784,37 @@ law shared_digest_no_trailing_review_appends_at_end:
 law shared_digest_placed_before_trailing_review:
   {Focus.shared_digest_before_review(True{}, True{}) == True{} : Bool}
 
+# --- Cloud agent login method ordering (src/server/providers.ts) ---
+
+law cloud_login_both_browser_first:
+  for f: Feat.LoginFlow
+  for s: Feat.LoginFlow
+  {Feat.login_order_first(Feat.login_method_order(True{}, True{}, True{}, f, s)) == Feat.LoginBrowser{} : Feat.LoginFlow}
+
+law cloud_login_both_device_second:
+  for f: Feat.LoginFlow
+  for s: Feat.LoginFlow
+  {Feat.login_order_second(Feat.login_method_order(True{}, True{}, True{}, f, s)) == Feat.LoginDevice{} : Feat.LoginFlow}
+
+law cloud_login_only_device_preserves_order:
+  for f: Feat.LoginFlow
+  for s: Feat.LoginFlow
+  {Feat.login_method_order(True{}, False{}, True{}, f, s) == Feat.LoginOrderPair{f, s} : Feat.LoginOrder}
+
+law cloud_login_only_browser_preserves_order:
+  for f: Feat.LoginFlow
+  for s: Feat.LoginFlow
+  {Feat.login_method_order(True{}, True{}, False{}, f, s) == Feat.LoginOrderPair{f, s} : Feat.LoginOrder}
+
+law cloud_login_neither_preserves_order:
+  for f: Feat.LoginFlow
+  for s: Feat.LoginFlow
+  {Feat.login_method_order(True{}, False{}, False{}, f, s) == Feat.LoginOrderPair{f, s} : Feat.LoginOrder}
+
+law non_cloud_login_always_empty:
+  for hb: Bool
+  for hd: Bool
+  for f: Feat.LoginFlow
+  for s: Feat.LoginFlow
+  {Feat.login_method_order(False{}, hb, hd, f, s) == Feat.LoginOrderPair{Feat.LoginNone{}, Feat.LoginNone{}} : Feat.LoginOrder}
+

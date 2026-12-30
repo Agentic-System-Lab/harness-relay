@@ -16082,4 +16082,104 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
       }
     }
   });
+
+  it('cross-checks cloud agent browser-first login method ordering against bend/features.bend', async () => {
+    const features = await load('features');
+    const { openDatabase } = await import('../src/server/db');
+    const { SettingsStore } = await import('../src/server/settings');
+    const { ProviderService, loginMethodSpecs, orderLoginMethods } = await import('../src/server/providers');
+    type Flow = 'none' | 'browser' | 'device' | 'other';
+    const toBendFlow = (f: Flow) => ({
+      $: f === 'browser' ? 'LoginBrowser' : f === 'device' ? 'LoginDevice' : f === 'other' ? 'LoginOther' : 'LoginNone',
+    });
+
+    // 1. Exhaustive cross-check of orderLoginMethods() against login_method_order() over all synthetic
+    //    (first, second) flow pairs for cloud providers and empty lists for non-cloud providers.
+    const flows: Flow[] = ['none', 'browser', 'device', 'other'];
+    for (const rawFirst of flows) {
+      for (const rawSecond of flows) {
+        if (rawFirst === 'none' && rawSecond !== 'none') continue;
+        const rawKinds = [rawFirst, rawSecond].filter((f): f is Exclude<Flow, 'none'> => f !== 'none');
+        const hasBrowser = rawKinds.includes('browser');
+        const hasDevice = rawKinds.includes('device');
+
+        // Cloud provider: orderLoginMethods()
+        const ordered = orderLoginMethods(rawKinds.map((kind, i) => ({ id: `m${i}`, kind })));
+        const tsFirst: Flow = ordered[0]?.kind ?? 'none';
+        const tsSecond: Flow = ordered[1]?.kind ?? 'none';
+        const bendOrder = features.login_method_order!(true, hasBrowser, hasDevice, toBendFlow(rawFirst), toBendFlow(rawSecond));
+        const bendFirst = (features.login_order_first!(bendOrder) as { $: string }).$;
+        const bendSecond = (features.login_order_second!(bendOrder) as { $: string }).$;
+        expect(toBendFlow(tsFirst).$, `cloud first (${rawFirst}, ${rawSecond})`).toBe(bendFirst);
+        expect(toBendFlow(tsSecond).$, `cloud second (${rawFirst}, ${rawSecond})`).toBe(bendSecond);
+
+        // Non-cloud provider always yields empty methods.
+        const bendNonCloud = features.login_method_order!(false, hasBrowser, hasDevice, toBendFlow(rawFirst), toBendFlow(rawSecond));
+        expect((features.login_order_first!(bendNonCloud) as { $: string }).$).toBe('LoginNone');
+        expect((features.login_order_second!(bendNonCloud) as { $: string }).$).toBe('LoginNone');
+      }
+    }
+
+    // 1b. 3-element synthetic inputs (e.g. ['other', 'device', 'browser']) still place browser 1st and device 2nd whenever both exist.
+    const nonEmptyFlows: Exclude<Flow, 'none'>[] = ['browser', 'device', 'other'];
+    for (const a of nonEmptyFlows) {
+      for (const b of nonEmptyFlows) {
+        for (const c of nonEmptyFlows) {
+          const rawKinds = [a, b, c];
+          const hasBrowser = rawKinds.includes('browser');
+          const hasDevice = rawKinds.includes('device');
+          const ordered = orderLoginMethods(rawKinds.map((kind, i) => ({ id: `m${i}`, kind })));
+          expect(ordered).toHaveLength(3);
+          const bendOrder = features.login_method_order!(true, hasBrowser, hasDevice, toBendFlow(a), toBendFlow(b));
+          expect(toBendFlow(ordered[0]!.kind).$, `3-elem first (${a}, ${b}, ${c})`).toBe(
+            (features.login_order_first!(bendOrder) as { $: string }).$,
+          );
+          expect(toBendFlow(ordered[1]!.kind).$, `3-elem second (${a}, ${b}, ${c})`).toBe(
+            (features.login_order_second!(bendOrder) as { $: string }).$,
+          );
+        }
+      }
+    }
+
+    // 2. Drive the real ProviderService.loginMethods() and loginMethodSpecs() for every provider.
+    const db = openDatabase(':memory:');
+    try {
+      const service = new ProviderService(new SettingsStore(db));
+      const allProviders: Provider[] = [...PROVIDERS, 'acp:custom-test'];
+      for (const p of allProviders) {
+        const isCloud = isCloudProvider(p);
+        const specs = loginMethodSpecs(p);
+        const apiMethods = service.loginMethods(p);
+        expect(
+          apiMethods.map((m) => m.id),
+          `${p} API matches specs`,
+        ).toEqual(specs.map((s) => s.id));
+
+        const hasBrowser = specs.some((s) => s.kind === 'browser');
+        const hasDevice = specs.some((s) => s.kind === 'device');
+        const first: Flow = specs[0]?.kind ?? 'none';
+        const second: Flow = specs[1]?.kind ?? 'none';
+
+        const bendOrder = features.login_method_order!(isCloud, hasBrowser, hasDevice, toBendFlow(first), toBendFlow(second));
+        expect(toBendFlow(first).$, `${p} first flow`).toBe((features.login_order_first!(bendOrder) as { $: string }).$);
+        expect(toBendFlow(second).$, `${p} second flow`).toBe((features.login_order_second!(bendOrder) as { $: string }).$);
+
+        if (isCloud && hasBrowser && hasDevice) {
+          expect(specs[0]?.kind, `${p} must put browser first`).toBe('browser');
+          expect(specs[1]?.kind, `${p} must put device second`).toBe('device');
+        }
+      }
+      // Concrete assertions for every cloud provider.
+      expect(service.loginMethods('codex').map((m) => m.id)).toEqual(['browser', 'device']);
+      expect(service.loginMethods('grok').map((m) => m.id)).toEqual(['oauth', 'device']);
+      expect(service.loginMethods('claude').map((m) => m.id)).toEqual(['claudeai', 'console']);
+      expect(service.loginMethods('antigravity').map((m) => m.id)).toEqual(['google']);
+      expect(service.loginMethods('copilot').map((m) => m.id)).toEqual(['device']);
+      expect(service.loginMethods('muse').map((m) => m.id)).toEqual(['meta']);
+      for (const p of OPEN_PROVIDERS) expect(service.loginMethods(p)).toEqual([]);
+      expect(service.loginMethods('acp:custom-test')).toEqual([]);
+    } finally {
+      db.close();
+    }
+  });
 });
