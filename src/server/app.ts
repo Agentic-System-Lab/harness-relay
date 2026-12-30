@@ -806,7 +806,7 @@ export function createApp({
     if (isShuttingDown?.()) return c.json({ error: 'Server is shutting down' }, 503);
     const host = (c.req.header('host') ?? '').toLowerCase();
     if (isPreviewHost(host, effectivePreviewDomain())) {
-      const probe = previewTls?.matchProbe(c.req.path, host);
+      const probe = previewTls?.matchProbe(c.req.path, host, c.req.method);
       if (probe) {
         c.header('cache-control', 'no-store');
         return c.json(probe);
@@ -2332,12 +2332,14 @@ export function createApp({
     c.json(previewTls ? await previewTls.fullView(basePreviewDomain) : settings.previewDomainView(basePreviewDomain)),
   );
   app.put('/api/settings/preview-domain', async (c) => {
+    if (previewTls?.isBusy()) throw new HttpError(409, t().previewAutoBusy);
     const b = await body<{ domain?: unknown }>(c);
     const res = settings.setPreviewDomain(b.domain, {
       envDomain: basePreviewDomain,
       parentHosts: previewParentHosts(c),
     });
     if ('error' in res) throw new HttpError(400, res.error);
+    await previewTls?.onManualDomainChange(res.effective);
     return c.json(previewTls ? await previewTls.fullView(basePreviewDomain) : res);
   });
   app.post('/api/settings/preview-domain/auto', async (c) => {
@@ -2356,7 +2358,7 @@ export function createApp({
   });
   app.post('/api/settings/preview-domain/auto/renew', async (c) => {
     if (!previewTls) throw new HttpError(503, 'Automatic preview TLS is unavailable in this server mode.');
-    return c.json(await previewTls.renew(basePreviewDomain));
+    return c.json(await previewTls.renew(basePreviewDomain, previewParentHosts(c)));
   });
   app.delete('/api/settings/preview-domain/auto', async (c) => {
     if (!previewTls) throw new HttpError(503, 'Automatic preview TLS is unavailable in this server mode.');

@@ -849,7 +849,7 @@ const server = serve({ fetch: app.fetch, port, hostname: host }, (info) => {
   // Reconnect a previously configured managed ollaya decision model in the background.
   void decisionManager.restore(settings);
   // Restore built-in Tailscale-only preview HTTPS listener if DuckDNS/Cloudflare auto-TLS is configured.
-  void previewTls.startIfConfigured();
+  void previewTls.startIfConfigured(CONFIG.previewDomain);
   // Reconnect or restart a managed local Ollama daemon if local Ollama models were connected.
   // In WSL2 desktop mode, briefly wait for the Windows loopback bridge so a Windows Ollama daemon
   // on 127.0.0.1:11434 is discovered on cold startup.

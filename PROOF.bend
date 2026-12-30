@@ -15415,14 +15415,36 @@ def Laws.preview_tls_bind_rejects_invalid_port(ip_ok):
 def Laws.preview_tls_bind_allows_tailscale_unprivileged():
   {==}
 
-def Laws.preview_tls_request_denies_api_and_non_preview():
+def Laws.preview_tls_request_denies_localhost(remote_ok, probe_ok, host_ok):
+  match remote_ok:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.preview_tls_request_denies_api_and_non_preview(localhost, host_ok):
+  match localhost:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.preview_tls_request_denies_probe_host_mismatch(localhost, probe_ok):
+  match localhost:
+    case True{}:
+      {==}
+    case False{}:
+      match probe_ok:
+        case True{}:
+          {==}
+        case False{}:
+          {==}
+
+def Laws.preview_tls_request_allows_remote_preview_host(probe_ok, host_ok):
   {==}
 
-def Laws.preview_tls_request_allows_preview_host(probe_ok):
-  {==}
-
-def Laws.preview_tls_request_allows_valid_probe(preview_ok):
-  match preview_ok:
+def Laws.preview_tls_request_allows_matching_probe(remote_ok):
+  match remote_ok:
     case True{}:
       {==}
     case False{}:

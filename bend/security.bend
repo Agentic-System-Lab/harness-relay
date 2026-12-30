@@ -1115,14 +1115,22 @@ def preview_tls_bind_allowed(is_tailscale_ipv4: Bool, port_unprivileged: Bool) -
       False{}
 
 # Built-in preview-only HTTPS listener request gate (`previewTlsRequestAllowed()`, src/server/previewTls.ts).
-# Serves ONLY active preview hostnames or a valid active one-time health probe; never `/api/*` or chat UI.
-def preview_tls_request_allowed(is_preview_host: Bool, is_valid_probe: Bool) -> Bool:
-  match is_preview_host is_valid_probe:
-    case True{} _:
+# Always rejects `*.localhost`; serves ONLY active managed remote preview hostnames or a valid active
+# one-time health probe whose `Host` matches `expectedHost`; never `/api/*`, `*.localhost`, or chat UI.
+def preview_tls_request_allowed(
+  is_remote_preview_host: Bool,
+  is_localhost_host: Bool,
+  is_valid_probe: Bool,
+  probe_host_matches: Bool
+) -> Bool:
+  match is_remote_preview_host is_localhost_host is_valid_probe probe_host_matches:
+    case _ True{} _ _:
+      False{}
+    case True{} False{} _ _:
       True{}
-    case False{} True{}:
+    case False{} False{} True{} True{}:
       True{}
-    case False{} False{}:
+    case False{} False{} _ _:
       False{}
 
 # CSP `frame-src` non-443 HTTPS port suffix guard (`previewFramePolicy()`, src/server/ports.ts).

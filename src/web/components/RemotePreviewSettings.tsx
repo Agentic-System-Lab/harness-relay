@@ -260,9 +260,38 @@ export function RemotePreviewCard() {
   const describedBy = validationMessage ? `${hintId} ${errId}` : hintId;
 
   const autoDomainId = 'remote-preview-auto-domain';
+  const autoDomainErrId = 'remote-preview-auto-domain-error';
   const autoTokenId = 'remote-preview-auto-token';
   const autoPortId = 'remote-preview-auto-port';
-  const providerLabel = view?.auto?.provider === 'cloudflare' ? 'Cloudflare' : 'DuckDNS';
+  const autoPortHintId = 'remote-preview-auto-port-hint';
+  const autoPortErrId = 'remote-preview-auto-port-error';
+  const autoTabId = 'remote-preview-tab-auto';
+  const manualTabId = 'remote-preview-tab-manual';
+  const autoPanelId = 'remote-preview-panel-auto';
+  const manualPanelId = 'remote-preview-panel-manual';
+  const activeAuto = view?.auto && view.auto.domain === view.effective ? view.auto : undefined;
+  const providerLabel = activeAuto?.provider === 'cloudflare' ? 'Cloudflare' : 'DuckDNS';
+
+  const selectMode = (nextMode: 'auto' | 'manual') => {
+    setMode(nextMode);
+    setModeChosen(true);
+  };
+
+  const onModeKeyDown = (e: React.KeyboardEvent) => {
+    if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
+      e.preventDefault();
+      selectMode(mode === 'auto' ? 'manual' : 'auto');
+    }
+  };
+
+  const onProviderKeyDown = (e: React.KeyboardEvent) => {
+    if (busy) return;
+    if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
+      e.preventDefault();
+      setProvider(provider === 'duckdns' ? 'cloudflare' : 'duckdns');
+      setNote(undefined);
+    }
+  };
 
   return (
     <section className="card remote-preview-card" id={sectionId('remote-preview')} aria-label={rp.title}>
@@ -279,7 +308,7 @@ export function RemotePreviewCard() {
             </Fragment>
           ))}
         </code>
-        {view?.auto ? (
+        {activeAuto ? (
           <span className="runtime-limit-source is-saved">{rp.auto.activeBadge(providerLabel)}</span>
         ) : (
           view && <span className={`runtime-limit-source is-${view.source}`}>{rp.sources[view.source]}</span>
@@ -288,35 +317,33 @@ export function RemotePreviewCard() {
 
       {view?.env && <p className="muted small remote-preview-env-note">{rp.envNote(view.env)}</p>}
 
-      <div className="remote-preview-modes" role="tablist" aria-label={rp.title}>
+      <div className="remote-preview-modes" role="tablist" aria-label={rp.title} onKeyDown={onModeKeyDown}>
         <button
+          id={autoTabId}
           type="button"
           role="tab"
           aria-selected={mode === 'auto'}
+          aria-controls={autoPanelId}
           className={`ghost small-button remote-preview-mode-tab${mode === 'auto' ? ' is-active' : ''}`}
-          onClick={() => {
-            setMode('auto');
-            setModeChosen(true);
-          }}
+          onClick={() => selectMode('auto')}
         >
           {rp.modes.auto}
         </button>
         <button
+          id={manualTabId}
           type="button"
           role="tab"
           aria-selected={mode === 'manual'}
+          aria-controls={manualPanelId}
           className={`ghost small-button remote-preview-mode-tab${mode === 'manual' ? ' is-active' : ''}`}
-          onClick={() => {
-            setMode('manual');
-            setModeChosen(true);
-          }}
+          onClick={() => selectMode('manual')}
         >
           {rp.modes.manual}
         </button>
       </div>
 
       {mode === 'auto' ? (
-        <div className="remote-preview-auto">
+        <div id={autoPanelId} role="tabpanel" aria-labelledby={autoTabId} className="remote-preview-auto">
           <p className="muted small remote-preview-hint">{rp.auto.intro}</p>
 
           <p className={`small remote-preview-ts-banner${view?.tailscaleRunning && view?.detectedTailscaleIp ? ' is-ok' : ' is-warn'}`}>
@@ -325,23 +352,23 @@ export function RemotePreviewCard() {
               : rp.auto.tailscaleMissing}
           </p>
 
-          {view?.auto && (
+          {activeAuto && (
             <div className="remote-preview-active-box">
               <div className="remote-preview-active-head">
                 <code className="remote-preview-active-url">
-                  https://*.{view.auto.domain}
-                  {view.auto.port !== 443 ? `:${view.auto.port}` : ''}
+                  https://*.{activeAuto.domain}
+                  {activeAuto.port !== 443 ? `:${activeAuto.port}` : ''}
                 </code>
-                <span className={`remote-preview-listener-pill${view.auto.listenerActive ? ' is-on' : ' is-off'}`}>
-                  {view.auto.listenerActive ? rp.auto.listenerOn : rp.auto.listenerOff}
+                <span className={`remote-preview-listener-pill${activeAuto.listenerActive ? ' is-on' : ' is-off'}`}>
+                  {activeAuto.listenerActive ? rp.auto.listenerOn : rp.auto.listenerOff}
                 </span>
               </div>
-              {view.auto.certExpiresAt && (
-                <p className="muted small remote-preview-hint">{rp.auto.certExpires(formatExpiryDate(view.auto.certExpiresAt))}</p>
+              {activeAuto.certExpiresAt && (
+                <p className="muted small remote-preview-hint">{rp.auto.certExpires(formatExpiryDate(activeAuto.certExpiresAt))}</p>
               )}
-              {view.auto.lastError && (
+              {activeAuto.lastError && (
                 <p className="error-line small" role="alert">
-                  {view.auto.lastError}
+                  {activeAuto.lastError}
                 </p>
               )}
               <div className="remote-preview-actions">
@@ -355,7 +382,7 @@ export function RemotePreviewCard() {
             </div>
           )}
 
-          <div className="remote-preview-providers" role="radiogroup" aria-label={rp.modes.auto}>
+          <div className="remote-preview-providers" role="radiogroup" aria-label={rp.modes.auto} onKeyDown={onProviderKeyDown}>
             <button
               type="button"
               role="radio"
@@ -411,6 +438,7 @@ export function RemotePreviewCard() {
               spellCheck={false}
               autoCapitalize="off"
               autoComplete="off"
+              aria-describedby={autoValidationError ? autoDomainErrId : undefined}
               aria-invalid={Boolean(autoValidationError) || undefined}
               onChange={(e) => {
                 setAutoDomain(e.target.value);
@@ -418,7 +446,7 @@ export function RemotePreviewCard() {
               }}
             />
             {autoValidationError && (
-              <p className="error-line small" role="alert">
+              <p id={autoDomainErrId} className="error-line small" role="alert">
                 {autoValidationError}
               </p>
             )}
@@ -432,7 +460,7 @@ export function RemotePreviewCard() {
               id={autoTokenId}
               type="password"
               placeholder={
-                canReuseToken && view?.auto?.tokenMasked ? rp.auto.tokenSavedPlaceholder(view.auto.tokenMasked) : rp.auto.tokenPlaceholder
+                canReuseToken && activeAuto?.tokenMasked ? rp.auto.tokenSavedPlaceholder(activeAuto.tokenMasked) : rp.auto.tokenPlaceholder
               }
               value={autoToken}
               disabled={busy || !view}
@@ -457,15 +485,18 @@ export function RemotePreviewCard() {
               className="remote-preview-port-input"
               value={autoPort}
               disabled={busy || !view}
+              aria-describedby={portError ? `${autoPortHintId} ${autoPortErrId}` : autoPortHintId}
               aria-invalid={Boolean(portError) || undefined}
               onChange={(e) => {
                 setAutoPort(e.target.value);
                 setNote(undefined);
               }}
             />
-            <p className="muted small remote-preview-hint">{rp.auto.portHint}</p>
+            <p id={autoPortHintId} className="muted small remote-preview-hint">
+              {rp.auto.portHint}
+            </p>
             {portError && (
-              <p className="error-line small" role="alert">
+              <p id={autoPortErrId} className="error-line small" role="alert">
                 {portError}
               </p>
             )}
@@ -487,7 +518,7 @@ export function RemotePreviewCard() {
           </div>
         </div>
       ) : (
-        <>
+        <div id={manualPanelId} role="tabpanel" aria-labelledby={manualTabId}>
           <div className="remote-preview-field">
             <label className="small" htmlFor={inputId}>
               {rp.fieldLabel}
@@ -543,7 +574,7 @@ export function RemotePreviewCard() {
               {rp.docsLink}
             </a>
           </div>
-        </>
+        </div>
       )}
 
       {note && (

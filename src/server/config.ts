@@ -32,6 +32,8 @@ import { parseDirectComputer, type DirectComputer } from './computer/direct';
 export interface ServerConfig extends ServerLimits {
   turnTimeoutMs: number;
   previewDomain?: string;
+  /** Optional ACME v2 directory URL override (`RELAY_ACME_DIRECTORY_URL`, https or loopback stand-in; default Let's Encrypt production). */
+  acmeDirectoryUrl?: string;
   /** The folder the voice models are in (`<base>/<file>`); undefined = Hugging Face, pinned to one commit. */
   voiceModelBaseUrl?: string;
   /** The folder the voice engine's archives are in (`<base>/<asset>`); undefined = whisper.cpp's release on GitHub (or `whisper-<tag>` for macOS prebuilt builds). */
@@ -508,8 +510,10 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): { config: Serv
       `RELAY_EXPECT_REPLY_TIMEOUT_HOURS=${expectReplyTimeoutHours} must be greater than RELAY_EXPECT_REPLY_REMINDER_HOURS=${expectReplyReminderHours} when both are enabled.`,
     );
   }
+  const acmeDirectoryUrl = secure('RELAY_ACME_DIRECTORY_URL');
   const config: ServerConfig = {
     ...(previewDomain ? { previewDomain } : {}),
+    ...(acmeDirectoryUrl ? { acmeDirectoryUrl } : {}),
     maxAccounts: whole('RELAY_MAX_ACCOUNTS', DEFAULT_LIMITS.maxAccounts),
     maxTeamAgents,
     maxAutoTeamAgents,

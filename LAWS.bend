@@ -11896,16 +11896,30 @@ law preview_tls_bind_rejects_invalid_port:
 law preview_tls_bind_allows_tailscale_unprivileged:
   {Sec.preview_tls_bind_allowed(True{}, True{}) == True{} : Bool}
 
-law preview_tls_request_denies_api_and_non_preview:
-  {Sec.preview_tls_request_allowed(False{}, False{}) == False{} : Bool}
-
-law preview_tls_request_allows_preview_host:
+law preview_tls_request_denies_localhost:
+  for remote_ok: Bool
   for probe_ok: Bool
-  {Sec.preview_tls_request_allowed(True{}, probe_ok) == True{} : Bool}
+  for host_ok: Bool
+  {Sec.preview_tls_request_allowed(remote_ok, True{}, probe_ok, host_ok) == False{} : Bool}
 
-law preview_tls_request_allows_valid_probe:
-  for preview_ok: Bool
-  {Sec.preview_tls_request_allowed(preview_ok, True{}) == True{} : Bool}
+law preview_tls_request_denies_api_and_non_preview:
+  for localhost: Bool
+  for host_ok: Bool
+  {Sec.preview_tls_request_allowed(False{}, localhost, False{}, host_ok) == False{} : Bool}
+
+law preview_tls_request_denies_probe_host_mismatch:
+  for localhost: Bool
+  for probe_ok: Bool
+  {Sec.preview_tls_request_allowed(False{}, localhost, probe_ok, False{}) == False{} : Bool}
+
+law preview_tls_request_allows_remote_preview_host:
+  for probe_ok: Bool
+  for host_ok: Bool
+  {Sec.preview_tls_request_allowed(True{}, False{}, probe_ok, host_ok) == True{} : Bool}
+
+law preview_tls_request_allows_matching_probe:
+  for remote_ok: Bool
+  {Sec.preview_tls_request_allowed(remote_ok, False{}, True{}, True{}) == True{} : Bool}
 
 law csp_preview_port_suffix_never_on_invalid_domain:
   for is_localhost: Bool

@@ -21,6 +21,34 @@ export interface PreviewDnsTransport {
   cloudflareOrigin?: string;
 }
 
+async function readBoundedResponse(res: Response): Promise<string> {
+  const reader = res.body?.getReader();
+  if (!reader) {
+    const buf = Buffer.from(await res.arrayBuffer());
+    if (buf.length > MAX_BODY_BYTES) throw new Error('DNS provider response exceeded size limit');
+    return buf.toString('utf8');
+  }
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (value) {
+        total += value.byteLength;
+        if (total > MAX_BODY_BYTES) {
+          await reader.cancel().catch(() => {});
+          throw new Error('DNS provider response exceeded size limit');
+        }
+        chunks.push(value);
+      }
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  return Buffer.concat(chunks).toString('utf8');
+}
+
 async function safeFetchText(
   url: URL,
   expectedOrigin: string,
@@ -30,13 +58,25 @@ async function safeFetchText(
   if (url.origin !== expectedOrigin) {
     throw new Error(`DNS provider URL origin mismatch: refused ${url.origin}`);
   }
+  const safeTarget = `${url.origin}${url.pathname}`;
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), DNS_TIMEOUT_MS);
   try {
-    const res = await fetchImpl(url.href, { ...init, redirect: 'error', signal: controller.signal });
-    const buf = Buffer.from(await res.arrayBuffer());
-    if (buf.length > MAX_BODY_BYTES) throw new Error('DNS provider response exceeded size limit');
-    return { status: res.status, ok: res.ok, text: buf.toString('utf8') };
+    let res: Response;
+    try {
+      res = await fetchImpl(url.href, { ...init, redirect: 'error', signal: controller.signal });
+    } catch (err) {
+      const name = err instanceof Error ? err.name : 'Error';
+      const code =
+        err && typeof err === 'object' && 'code' in err && typeof (err as { code?: unknown }).code === 'string'
+          ? (err as { code: string }).code
+          : undefined;
+      // Never echo raw err.message because fetch/proxy errors can embed url.href (which carries DuckDNS ?token=...).
+      const detail = name === 'AbortError' ? 'request timed out' : code || name;
+      throw new Error(`DNS provider request to ${safeTarget} failed (${detail}).`);
+    }
+    const text = await readBoundedResponse(res);
+    return { status: res.status, ok: res.ok, text };
   } finally {
     clearTimeout(timer);
   }
@@ -65,7 +105,7 @@ export async function duckDnsSetIp(
   const norm = normalizeDuckDnsDomain(rawDomain);
   if (!norm.ok) throw new Error('Invalid DuckDNS subdomain.');
   if (!token.trim()) throw new Error('DuckDNS token is required.');
-  if (!isTailscaleIpv4(ip) && !transport.duckDnsOrigin) throw new Error('Target IP must be a private Tailscale IPv4.');
+  if (!isTailscaleIpv4(ip)) throw new Error('Target IP must be a private Tailscale IPv4.');
   await duckDnsUpdate({ domains: norm.label, ip }, token, transport);
   return { label: norm.label, domain: norm.domain };
 }
@@ -150,7 +190,11 @@ export async function cloudflareResolveZone(
   throw new Error(`No active Cloudflare zone found for ${checked.domain}. Check Zone:Read permission on the API token.`);
 }
 
-/** Creates or updates a DNS-only (`proxied: false`) wildcard `A` record `*.<domain>` pointing to `ip`. */
+/**
+ * Creates or updates a DNS-only (`proxied: false`) wildcard `A` record `*.<domain>` pointing to `ip`.
+ * Removes conflicting `CNAME`/`AAAA` records and stale duplicate `A` records on `*.<domain>` so
+ * IPv6-first phones and round-robin DNS do not break remote previews.
+ */
 export async function cloudflareUpsertWildcardA(
   zoneId: string,
   domain: string,
@@ -158,24 +202,36 @@ export async function cloudflareUpsertWildcardA(
   token: string,
   transport: PreviewDnsTransport = {},
 ): Promise<void> {
-  if (!isTailscaleIpv4(ip) && !transport.cloudflareOrigin) {
+  if (!isTailscaleIpv4(ip)) {
     throw new Error('Target IP must be a private Tailscale IPv4.');
   }
   const name = `*.${domain.toLowerCase()}`;
-  const existing = await cfApi<Array<{ id: string }>>(
-    `/zones/${encodeURIComponent(zoneId)}/dns_records?type=A&name=${encodeURIComponent(name)}`,
-    token,
-    { method: 'GET' },
-    transport,
-  );
+  const existing =
+    (await cfApi<Array<{ id: string; type?: string }>>(
+      `/zones/${encodeURIComponent(zoneId)}/dns_records?name=${encodeURIComponent(name)}`,
+      token,
+      { method: 'GET' },
+      transport,
+    )) ?? [];
+
+  // Remove conflicting CNAME/AAAA records on *.<domain> before writing the A record.
+  const conflicting = existing.filter((r) => r.type === 'CNAME' || r.type === 'AAAA');
+  for (const rec of conflicting) {
+    await cloudflareDeleteRecord(zoneId, rec.id, token, transport);
+  }
+
+  const existingA = existing.filter((r) => !r.type || r.type === 'A');
   const payload = { type: 'A', name, content: ip, ttl: 120, proxied: false };
-  if (existing?.length) {
+  if (existingA.length) {
     await cfApi(
-      `/zones/${encodeURIComponent(zoneId)}/dns_records/${encodeURIComponent(existing[0]!.id)}`,
+      `/zones/${encodeURIComponent(zoneId)}/dns_records/${encodeURIComponent(existingA[0]!.id)}`,
       token,
       { method: 'PUT', body: payload },
       transport,
     );
+    for (const extra of existingA.slice(1)) {
+      await cloudflareDeleteRecord(zoneId, extra.id, token, transport);
+    }
   } else {
     await cfApi(`/zones/${encodeURIComponent(zoneId)}/dns_records`, token, { method: 'POST', body: payload }, transport);
   }

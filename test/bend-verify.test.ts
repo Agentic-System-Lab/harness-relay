@@ -16294,7 +16294,8 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
 
     // 5. Exhaustive 2^2 cross-check of preview_tls_bind_allowed against previewTlsBindAllowed().
     const { previewTlsBindAllowed } = await import('../src/shared/previewDomain');
-    const { previewTlsRequestAllowed } = await import('../src/server/previewTls');
+    const { isLocalhostPreviewHost, isManagedRemotePreviewHost, previewProbePathMatch, previewTlsRequestAllowed, probeHostMatches } =
+      await import('../src/server/previewTls');
     for (const isTailscale of bools) {
       for (const portOk of bools) {
         const ip = isTailscale ? '100.88.12.34' : '0.0.0.0';
@@ -16305,14 +16306,33 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
       }
     }
 
-    // 6. Exhaustive 2^2 cross-check of preview_tls_request_allowed against previewTlsRequestAllowed().
-    for (const isPreviewHostMatch of bools) {
-      for (const isValidProbe of bools) {
-        expect(previewTlsRequestAllowed(isPreviewHostMatch, isValidProbe), `req:${isPreviewHostMatch}/${isValidProbe}`).toBe(
-          Boolean(sec.preview_tls_request_allowed!(isPreviewHostMatch, isValidProbe)),
-        );
+    // 6. Exhaustive 2^4 cross-check of preview_tls_request_allowed against previewTlsRequestAllowed()
+    //    plus concrete host/probe helper invariants (rejects *.localhost, @, wrong port, UTF-8 RangeError).
+    for (const isRemotePreviewHost of bools) {
+      for (const isLocalhostHost of bools) {
+        for (const isValidProbe of bools) {
+          for (const probeHostOk of bools) {
+            expect(
+              previewTlsRequestAllowed(isRemotePreviewHost, isLocalhostHost, isValidProbe, probeHostOk),
+              `req:${isRemotePreviewHost}/${isLocalhostHost}/${isValidProbe}/${probeHostOk}`,
+            ).toBe(Boolean(sec.preview_tls_request_allowed!(isRemotePreviewHost, isLocalhostHost, isValidProbe, probeHostOk)));
+          }
+        }
       }
     }
+    expect(isLocalhostPreviewHost('p-abc123.localhost:8787')).toBe(true);
+    expect(isManagedRemotePreviewHost('p-abc123.localhost:8444', 'my-relay.duckdns.org', 8444)).toBe(false);
+    expect(isManagedRemotePreviewHost('user@p-abc123.my-relay.duckdns.org:8444', 'my-relay.duckdns.org', 8444)).toBe(false);
+    expect(isManagedRemotePreviewHost('p-abc123.my-relay.duckdns.org:9999', 'my-relay.duckdns.org', 8444)).toBe(false);
+    expect(isManagedRemotePreviewHost('p-abc123.my-relay.duckdns.org:8444', 'my-relay.duckdns.org', 8444)).toBe(true);
+    expect(probeHostMatches('p-check-1.example.net:443', 'p-check-1.example.net', 443)).toBe(true);
+    expect(probeHostMatches('evil.invalid:8444', 'p-check-1.example.net:8444', 8444)).toBe(false);
+    expect(
+      previewProbePathMatch(`/.well-known/relay-preview-check/${'é'.repeat(32)}`, {
+        nonce: 'a'.repeat(32),
+        expiresAt: Date.now() + 10_000,
+      }),
+    ).toBe(false);
 
     // 7. Exhaustive 2^4 cross-check of csp_preview_port_suffix against previewFramePolicy().
     for (const syntaxValid of bools) {

@@ -3,11 +3,12 @@
  * without any external binary (no Caddy, certbot, or acme.sh) and without exposing port 80/443 publicly.
  *
  * Uses only `node:crypto` (ECDSA P-256 account + domain keys, IEEE P1363 ES256 JWS, minimal PKCS#10 DER CSR
- * with `subjectAltName` covering `*.<domain>` and `<domain>`) and non-redirecting HTTPS requests pinned to the
- * ACME directory's origin.
+ * with empty Subject and `subjectAltName` matching `*.<domain>` per RFC 8555 §7.4) and non-redirecting
+ * HTTPS requests pinned to the ACME directory's origin.
  */
 import { createHash, createPrivateKey, createPublicKey, generateKeyPairSync, sign, X509Certificate, type KeyObject } from 'node:crypto';
 import { resolveTxt } from 'node:dns/promises';
+import { CONFIG } from './config';
 
 export const LETS_ENCRYPT_DIRECTORY = 'https://acme-v02.api.letsencrypt.org/directory';
 export const LETS_ENCRYPT_STAGING_DIRECTORY = 'https://acme-staging-v02.api.letsencrypt.org/directory';
@@ -62,7 +63,6 @@ function derTag(tag: number, content: Buffer): Buffer {
 const derSeq = (...parts: Buffer[]) => derTag(0x30, Buffer.concat(parts));
 const derSet = (...parts: Buffer[]) => derTag(0x31, Buffer.concat(parts));
 const derInt = (n: number) => derTag(0x02, Buffer.from([n]));
-const derUtf8 = (s: string) => derTag(0x0c, Buffer.from(s, 'utf8'));
 const derOctet = (b: Buffer) => derTag(0x04, b);
 const derBitString = (b: Buffer) => derTag(0x03, Buffer.concat([Buffer.from([0x00]), b]));
 
@@ -87,23 +87,21 @@ function derOid(oid: string): Buffer {
 }
 
 /**
- * Builds a RFC 2986 PKCS#10 DER Certificate Signing Request signed with an ECDSA P-256 private key
- * (`ecdsa-with-SHA256`, OID `1.2.840.10045.4.3.2`) requesting SANs for `*.<domain>` and `<domain>`.
+ * Builds an RFC 2986 PKCS#10 DER Certificate Signing Request signed with an ECDSA P-256 private key
+ * (`ecdsa-with-SHA256`, OID `1.2.840.10045.4.3.2`) with an empty Subject (avoiding RFC 5280's 64-byte
+ * Common Name limit) and `subjectAltName` containing ONLY `*.<domain>` to match the `newOrder`
+ * wildcard identifier per RFC 8555 §7.4.
  */
 export function buildWildcardCsrDer(domain: string, privateKey: KeyObject): Buffer {
   const clean = domain.trim().toLowerCase().replace(/\.$/, '');
-  const spki = privateKey.export({ type: 'pkcs8', format: 'der' });
-  void spki; // ensure privateKey is valid before deriving public SPKI
   const pubSpki = createPublicSpkiDer(privateKey);
 
-  // Subject: CN=*.<domain>
-  const cnAttr = derSeq(derOid('2.5.4.3'), derUtf8(`*.${clean}`));
-  const subject = derSeq(derSet(cnAttr));
+  // Empty Subject (SEQUENCE {}) per RFC 8555 / CABF — identifiers live solely in subjectAltName.
+  const subject = derSeq();
 
   // ExtensionRequest (1.2.840.113549.1.9.14) -> subjectAltName (2.5.29.17) -> dNSName [2]
   const dnsWildcard = derTag(0x82, Buffer.from(`*.${clean}`, 'ascii'));
-  const dnsApex = derTag(0x82, Buffer.from(clean, 'ascii'));
-  const sanExt = derSeq(derOid('2.5.29.17'), derOctet(derSeq(dnsWildcard, dnsApex)));
+  const sanExt = derSeq(derOid('2.5.29.17'), derOctet(derSeq(dnsWildcard)));
   const extReqAttr = derSeq(derOid('1.2.840.113549.1.9.14'), derSet(derSeq(sanExt)));
   const attributes = derTag(0xa0, extReqAttr);
 
@@ -178,13 +176,37 @@ function assertSameOrigin(url: string, expectedOrigin: string): URL {
 }
 
 async function readBoundedText(res: Response): Promise<string> {
-  const buf = Buffer.from(await res.arrayBuffer());
-  if (buf.length > MAX_BODY_BYTES) throw new Error('ACME response exceeded size limit');
-  return buf.toString('utf8');
+  const reader = res.body?.getReader();
+  if (!reader) {
+    const buf = Buffer.from(await res.arrayBuffer());
+    if (buf.length > MAX_BODY_BYTES) throw new Error('ACME response exceeded size limit');
+    return buf.toString('utf8');
+  }
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (value) {
+        total += value.byteLength;
+        if (total > MAX_BODY_BYTES) {
+          await reader.cancel().catch(() => {});
+          throw new Error('ACME response exceeded size limit');
+        }
+        chunks.push(value);
+      }
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  return Buffer.concat(chunks).toString('utf8');
 }
 
 async function defaultWaitForTxt(domain: string, expected: string, intervalMs: number): Promise<void> {
   const host = `_acme-challenge.${domain}`;
+  // Brief initial delay so local stub resolvers do not negative-cache NXDOMAIN before provider propagation.
+  await sleep(intervalMs);
   for (let i = 0; i < TXT_PROPAGATION_ATTEMPTS; i++) {
     try {
       const records = await resolveTxt(host);
@@ -209,8 +231,13 @@ export async function obtainWildcardCertificate(
   opts: AcmeFetchOptions & { existingAccountKeyPem?: string } = {},
 ): Promise<WildcardCertResult> {
   const cleanDomain = domain.trim().toLowerCase().replace(/\.$/, '');
-  const directoryUrl = opts.directoryUrl || process.env.RELAY_ACME_DIRECTORY_URL?.trim() || LETS_ENCRYPT_DIRECTORY;
-  const expectedOrigin = new URL(directoryUrl).origin;
+  const directoryUrl = opts.directoryUrl || CONFIG.acmeDirectoryUrl || LETS_ENCRYPT_DIRECTORY;
+  const parsedDir = new URL(directoryUrl);
+  const isLoopback = /^(127\.0\.0\.1|localhost|\[::1\])$/.test(parsedDir.hostname);
+  if (parsedDir.protocol !== 'https:' && !isLoopback) {
+    throw new Error('ACME directory URL must use https (plain http only for loopback testing).');
+  }
+  const expectedOrigin = parsedDir.origin;
   const fetchFn = opts.fetchImpl ?? fetch;
   const pollMs = opts.pollIntervalMs ?? ORDER_POLL_INTERVAL_MS;
 
@@ -298,70 +325,76 @@ export async function obtainWildcardCertificate(
     throw new Error('ACME order response was incomplete');
   }
 
-  // 4. Fetch authorization and locate DNS-01 challenge
-  const authzUrl = order.authorizations[0]!;
-  const authzResp = await signedPost(authzUrl, '');
-  if (!authzResp.res.ok) throw new Error(`ACME authorization fetch failed (${authzResp.res.status})`);
-  const authz = JSON.parse(authzResp.text) as {
-    status: string;
-    challenges?: Array<{ type: string; url: string; token: string; status: string }>;
-  };
+  let certUrl = order.status === 'valid' ? order.certificate : undefined;
+  let orderStatus = order.status;
 
-  if (authz.status !== 'valid') {
-    const dns01 = authz.challenges?.find((c) => c.type === 'dns-01');
-    if (!dns01 || !dns01.url || !dns01.token) {
-      throw new Error('ACME server did not offer a dns-01 challenge');
-    }
-    const digest = acmeDns01Digest(dns01.token, accountJwk);
-    await dns.setTxt(digest);
-    try {
-      if (opts.waitForTxt) {
-        await opts.waitForTxt(cleanDomain, digest);
-      } else {
-        await defaultWaitForTxt(cleanDomain, digest, Math.min(pollMs, TXT_PROPAGATION_INTERVAL_MS));
+  if (!certUrl) {
+    // 4. Fetch authorization and locate DNS-01 challenge
+    const authzUrl = order.authorizations[0]!;
+    const authzResp = await signedPost(authzUrl, '');
+    if (!authzResp.res.ok) throw new Error(`ACME authorization fetch failed (${authzResp.res.status})`);
+    const authz = JSON.parse(authzResp.text) as {
+      status: string;
+      challenges?: Array<{ type: string; url: string; token: string; status: string }>;
+    };
+
+    if (authz.status !== 'valid') {
+      const dns01 = authz.challenges?.find((c) => c.type === 'dns-01');
+      if (!dns01 || !dns01.url || !dns01.token) {
+        throw new Error('ACME server did not offer a dns-01 challenge');
       }
-      const trigger = await signedPost(dns01.url, {});
-      if (!trigger.res.ok) {
-        throw new Error(`ACME DNS-01 challenge trigger failed (${trigger.res.status}): ${trigger.text.slice(0, 240)}`);
-      }
-      // Poll authorization until valid
-      let authStatus = authz.status;
-      for (let i = 0; i < ORDER_POLL_ATTEMPTS; i++) {
-        const check = await signedPost(authzUrl, '');
-        if (!check.res.ok) throw new Error(`ACME authorization poll failed (${check.res.status})`);
-        const parsed = JSON.parse(check.text) as { status: string; challenges?: Array<{ error?: { detail?: string } }> };
-        authStatus = parsed.status;
-        if (authStatus === 'valid') break;
-        if (authStatus === 'invalid') {
-          const detail = parsed.challenges?.find((c) => c.error?.detail)?.error?.detail ?? 'DNS-01 validation failed';
-          throw new Error(`ACME DNS-01 validation failed: ${detail}`);
+      const digest = acmeDns01Digest(dns01.token, accountJwk);
+      await dns.setTxt(digest);
+      try {
+        if (opts.waitForTxt) {
+          await opts.waitForTxt(cleanDomain, digest);
+        } else {
+          await defaultWaitForTxt(cleanDomain, digest, Math.min(pollMs, TXT_PROPAGATION_INTERVAL_MS));
         }
-        await sleep(pollMs);
+        const trigger = await signedPost(dns01.url, {});
+        if (!trigger.res.ok) {
+          throw new Error(`ACME DNS-01 challenge trigger failed (${trigger.res.status}): ${trigger.text.slice(0, 240)}`);
+        }
+        // Poll authorization until valid
+        let authStatus = authz.status;
+        for (let i = 0; i < ORDER_POLL_ATTEMPTS; i++) {
+          const check = await signedPost(authzUrl, '');
+          if (!check.res.ok) throw new Error(`ACME authorization poll failed (${check.res.status})`);
+          const parsed = JSON.parse(check.text) as { status: string; challenges?: Array<{ error?: { detail?: string } }> };
+          authStatus = parsed.status;
+          if (authStatus === 'valid') break;
+          if (authStatus === 'invalid') {
+            const detail = parsed.challenges?.find((c) => c.error?.detail)?.error?.detail ?? 'DNS-01 validation failed';
+            throw new Error(`ACME DNS-01 validation failed: ${detail}`);
+          }
+          await sleep(pollMs);
+        }
+        if (authStatus !== 'valid') throw new Error('Timed out waiting for ACME DNS-01 validation');
+      } finally {
+        await dns.clearTxt().catch(() => {});
       }
-      if (authStatus !== 'valid') throw new Error('Timed out waiting for ACME DNS-01 validation');
-    } finally {
-      await dns.clearTxt().catch(() => {});
     }
-  }
 
-  // 5. Finalize order with wildcard CSR
-  const csrDer = buildWildcardCsrDer(cleanDomain, domainKey);
-  const fin = await signedPost(order.finalize, { csr: b64u(csrDer) });
-  if (!fin.res.ok) {
-    throw new Error(`ACME order finalization failed (${fin.res.status}): ${fin.text.slice(0, 240)}`);
-  }
+    // 5. Finalize order with wildcard CSR (unless order already became valid)
+    const csrDer = buildWildcardCsrDer(cleanDomain, domainKey);
+    const fin = await signedPost(order.finalize, { csr: b64u(csrDer) });
+    if (!fin.res.ok) {
+      throw new Error(`ACME order finalization failed (${fin.res.status}): ${fin.text.slice(0, 240)}`);
+    }
 
-  // 6. Poll order until certificate URL is ready
-  let certUrl = (JSON.parse(fin.text) as { certificate?: string; status?: string }).certificate;
-  let orderStatus = (JSON.parse(fin.text) as { status?: string }).status ?? 'processing';
-  for (let i = 0; !certUrl && i < ORDER_POLL_ATTEMPTS; i++) {
-    if (orderStatus === 'invalid') throw new Error('ACME order became invalid during finalization');
-    await sleep(pollMs);
-    const poll = await signedPost(orderUrl, '');
-    if (!poll.res.ok) throw new Error(`ACME order poll failed (${poll.res.status})`);
-    const parsed = JSON.parse(poll.text) as { status?: string; certificate?: string };
-    orderStatus = parsed.status ?? orderStatus;
-    certUrl = parsed.certificate;
+    // 6. Poll order until certificate URL is ready
+    const finParsed = JSON.parse(fin.text) as { certificate?: string; status?: string };
+    certUrl = finParsed.certificate;
+    orderStatus = finParsed.status ?? 'processing';
+    for (let i = 0; !certUrl && i < ORDER_POLL_ATTEMPTS; i++) {
+      if (orderStatus === 'invalid') throw new Error('ACME order became invalid during finalization');
+      await sleep(pollMs);
+      const poll = await signedPost(orderUrl, '');
+      if (!poll.res.ok) throw new Error(`ACME order poll failed (${poll.res.status})`);
+      const parsed = JSON.parse(poll.text) as { status?: string; certificate?: string };
+      orderStatus = parsed.status ?? orderStatus;
+      certUrl = parsed.certificate;
+    }
   }
   if (!certUrl) throw new Error('Timed out waiting for ACME certificate issuance');
 
