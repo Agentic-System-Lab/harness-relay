@@ -6,7 +6,8 @@
  * profile.
  *
  * The Contributors workflow (.github/workflows/contributors.yml) runs it after each push to main and
- * every week, and puts what changed in a pull request. By hand, with your own `gh`:
+ * every week, and puts what changed on `contributors/update` (in a pull request when GitHub Actions
+ * may open one, otherwise tracked by an issue). By hand, with your own `gh`:
  *   npx tsx scripts/contributors.ts           update the READMEs
  *   npx tsx scripts/contributors.ts --check   only say whether they are up to date (exit 1 when not)
  *
