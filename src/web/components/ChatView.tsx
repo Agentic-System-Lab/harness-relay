@@ -3209,9 +3209,6 @@ export function ChatView({
             attachFile={attachFile}
           />
         )}
-        <p className="cwd-line muted small" title={cwdsOf(conv.settings).join('\n')}>
-          📁 {cwdsOf(conv.settings).join(' · ')}
-        </p>
       </div>
 
       {diff && <DiffModal title={diff.title} load={diff.load} onClose={() => setDiff(null)} />}

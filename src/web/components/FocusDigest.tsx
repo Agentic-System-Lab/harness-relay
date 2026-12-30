@@ -125,6 +125,8 @@ export function FocusDigest({
     briefingAbortRef.current?.abort();
     const ac = new AbortController();
     briefingAbortRef.current = ac;
+    // Bless the shared audio element synchronously inside the tap gesture before the async briefing LLM call.
+    ttsPlayer.unlockAudio();
     setBriefingBusy(true);
     try {
       const res = await api.conversationBriefing(convId, { lang }, ac.signal);
