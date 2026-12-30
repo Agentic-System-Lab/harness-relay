@@ -6,7 +6,7 @@
 
 它們如何運作、怎麼執行單一測試、怎麼撰寫新測試，見開發者說明的[端對端測試](../docs/developer-guide.zh-TW.md#端對端測試)。這一頁是情境清單：新增、修改或刪除端對端測試時，請在同一個 commit 裡一起修改這一頁與[英文版](README.md)（見 [AGENTS.md](../AGENTS.md) 的「Documentation」）。
 
-目前共有 85 個 spec 檔、981 個測試，在每個執行的瀏覽器中各跑一次（預設是 Chromium）。有些只在某些系統上執行，或只在 Harness Relay 自己的沙箱能運作的地方執行：見[平台與瀏覽器](#平台與瀏覽器)。
+目前共有 85 個 spec 檔、984 個測試，在每個執行的瀏覽器中各跑一次（預設是 Chromium）。有些只在某些系統上執行，或只在 Harness Relay 自己的沙箱能運作的地方執行：見[平台與瀏覽器](#平台與瀏覽器)。
 
 ## 執行
 
@@ -105,7 +105,7 @@ Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。�
 | [各 CLI 自己載入的內容，以及 Grok 的信任](#各-cli-自己載入的內容以及-grok-的信任) | [`native.spec.ts`](specs/native.spec.ts) | 7 | [使用者說明 → 各 CLI 自己載入的內容](../docs/user-guide.zh-TW.md#各-cli-自己載入的內容)、[Subagent 與 workflow](../docs/user-guide.zh-TW.md#subagent-與-workflow)、[架構 → 各 CLI 自己載入的內容](../docs/architecture.zh-TW.md#各-cli-自己載入的內容) |
 | [成員的工作紀錄與 AgentsView](#成員的工作紀錄與-agentsview) | [`sessions.spec.ts`](specs/sessions.spec.ts) | 10 | [使用者說明 → 成員的工作紀錄](../docs/user-guide.zh-TW.md#成員的工作紀錄各-cli-自己的資料夾與-agentsview)、[架構 → Agent 的家目錄與 AgentsView](../docs/architecture.zh-TW.md#agent-的家目錄與-agentsview) |
 | [語音輸入的安裝](#語音輸入的安裝) | [`voice.spec.ts`](specs/voice.spec.ts) | 5 | [使用者說明 → 語音輸入](../docs/user-guide.zh-TW.md#語音輸入)、[架構 → 語音輸入](../docs/architecture.zh-TW.md#語音輸入) |
-| [整理會議筆記](#整理會議筆記) | [`meetings.spec.ts`](specs/meetings.spec.ts) | 4 | [使用者說明 → 會議筆記](../docs/user-guide.zh-TW.md#會議筆記)、[架構 → 會議筆記](../docs/architecture.zh-TW.md#會議筆記) |
+| [整理會議筆記與上傳逐字稿](#整理會議筆記與上傳逐字稿) | [`meetings.spec.ts`](specs/meetings.spec.ts) | 7 | [使用者說明 → 會議筆記](../docs/user-guide.zh-TW.md#會議筆記)、[架構 → 會議筆記](../docs/architecture.zh-TW.md#會議筆記) |
 | [回報問題](#回報問題) | [`report.spec.ts`](specs/report.spec.ts) | 9 | [使用者說明 → 回報問題](../docs/user-guide.zh-TW.md#回報問題)、[架構 → 回報問題](../docs/architecture.zh-TW.md#回報問題) |
 | [使用導覽與主題](#使用導覽與主題) | [`appearance.spec.ts`](specs/appearance.spec.ts) | 14 | [使用者說明 → 介面語言與使用導覽](../docs/user-guide.zh-TW.md#介面語言與使用導覽) |
 | [成員卡通角色圖案](#成員卡通角色圖案) | [`avatars.spec.ts`](specs/avatars.spec.ts) | 6 | [使用者說明 → 成員卡通角色圖案](../docs/user-guide.zh-TW.md#成員卡通角色圖案)、[架構 → 成員卡通角色與動態著裝](../docs/architecture.zh-TW.md#成員卡通角色與動態著裝) |
@@ -1186,16 +1186,19 @@ Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。�
 | 安裝的步驟排成一列，向螢幕閱讀器說明狀態，下載顯示在進度條上 | 步驟排成一列、目前的步驟標為 `aria-current`、下載百分比與進度條的填色；安裝狀態旁有 app 的載入標示，新對話、新自動任務和聊天輸入列的麥克風右上角都有 12px 的安裝標示。 |
 | 安裝失敗時說明停在哪一步 | 停下的步驟顯示為失敗。 |
 
-## 整理會議筆記
+## 整理會議筆記與上傳逐字稿
 
-[`meetings.spec.ts`](specs/meetings.spec.ts)：在團隊對話裡按**結束並整理**。會議的逐字稿透過 HTTP API 匯入（不錄音：測試沒有麥克風或螢幕可以擷取），對話框從對話的 ⋯ 選單打開。
+[`meetings.spec.ts`](specs/meetings.spec.ts)：在團隊對話裡按**結束並整理**，以及透過**匯入逐字稿**上傳 `.vtt`／`.srt` 檔案（含不支援格式拒絕、關閉放棄確認與手機觸控目標檢查）；不錄音（測試沒有麥克風或螢幕可以擷取）。
 
 | 情境 | 檢查的內容 |
 | --- | --- |
 | 由誰整理、摘要格式卡片與選填的其他整理需求，預設選自動偵測，在窄手機上照預設送出（中文，320px） | 兩組單選卡片，以標題命名（由誰整理、摘要格式），摘要格式下方放選填輸入欄（其他整理需求（選填））：選的是整個團隊與自動偵測，格式依序是自動偵測、一頁摘要、決策紀錄、客戶跟進，自動偵測的卡片說明由成員決定；每張卡片與輸入欄都在對話框內，畫面不會左右捲動；按**開始整理**送出 `{ runner: 'team', template: 'auto' }`，對話框關閉。 |
 | 填寫其他整理需求時會一起送出，關閉前會確認放棄未送出內容（中文） | 在**其他整理需求（選填）**輸入文字後按關閉，會先詢問是否放棄；選**繼續編輯**會保留內容，確認**放棄**重開後清空，純空白不觸發確認且送出時略過，按**開始整理**送出 `{ runner: 'team', template: 'auto', instructions: '最後用簡報呈現' }`。 |
 | 選了首席成員、另一種格式並填寫整理需求就照選的送出（英文） | 點標題選 **Lead member (fast)**、點卡片上那一行說明選決策紀錄，並在 **Additional instructions (optional)** 輸入前後有空白的文字；按 **Summarize now** 送出 `{ runner: 'lead', template: 'decisions', instructions: 'Present as slides at the end' }`。 |
-| 手機觸控目標高度（Pixel 7） | 選填的整理需求輸入欄在觸控裝置上高度至少 44px，不超出對話框、沒有左右捲動。 |
+| 結束並整理的手機觸控目標高度（Pixel 7） | 選填的整理需求輸入欄在觸控裝置上高度至少 44px，不超出對話框、沒有左右捲動。 |
+| 上傳 VTT 檔、拒絕不支援格式、320px 版面與匯入段落（中文，320px） | 選取不支援的 `.pdf` 會在對話框內顯示錯誤提示並保持停用送出；選取 `.vtt` 檔後清除錯誤、顯示檔名與讀取段落數並填入文字框，320px 無左右捲動；按「清除」清空，再上傳並送出後段落出現在會議筆記面板。 |
+| 上傳 SRT 檔、關閉前放棄確認與匯入段落（英文） | 選取 `.srt` 檔後載入段落且按鈕切為 **Replace file**；直接關閉會跳出放棄確認並在重開後重置文字框；再次上傳並點 **Import transcript** 後段落顯示在會議面板。 |
+| 逐字稿上傳按鈕的手機觸控目標高度（Pixel 7） | `.meeting-import-dropzone` 內的 **Choose file**、**Replace file** 與 **Clear** 按鈕高度皆至少 44px，不超出對話框、沒有左右捲動。 |
 
 ## 成員卡通角色圖案
 
@@ -1487,7 +1490,7 @@ CI 會檢查端對端測試花了多久（[`scripts/e2e-budget.ts`](../scripts/e
 - **交接的視窗，以及完全存取以下的畫面串流。** 沒有 spec 會開出顯示在執行 Harness Relay 的電腦上的視窗（它以無頭模式開啟，`RELAY_HEADLESS_WINDOWS`），也沒有在視窗中通過 CAPTCHA：它的啟動參數與環境變數、在哪裡提供，以及交接的票在 `test/handover.test.ts`，並在 Mac 上手動試過（視窗開在那個網頁、`chrome://` 頁面與檔案會被送回、新分頁會被關閉、視窗關閉後登入的 session cookie 還在）。spec 也沒有在面板中回答新主機的詢問、真正的輸入法組字（它們直接插入文字）、貼上，或會把瀏覽器當成自動化瀏覽器的網站。
 - **WSL2 裡的背景工作。** CI 不在 WSL2 裡跑端對端測試，桌面 app 在那裡的檢查（`--smoke-test-wsl`）也不啟動背景工作。[`jobs.spec.ts`](specs/jobs.spec.ts) 和在 Harness Relay 自己的沙箱裡的工作管理者，是在 GitHub 的 Windows runner 上手動試的（2026 年 12 月 2 日：WSL 3.0.5、Ubuntu 24.04），分別在 interop 開著與照桌面 app 設定的發行版裡（[沙箱 → 已測試的範圍](../docs/sandboxing.zh-TW.md#已測試的範圍)）。
 - **真正的 Cua 電腦，以及安裝 Cua。** spec 用的是假的 `cua`；安裝 Cua 要從 GitHub 下載發行版，`test/computer.test.ts` 則改用替身壓縮檔。真正的電腦用 HTTP API 與介面手動試過：在 Linux arm64 上（Docker，gVisor 改用 runc），由真正的 Claude Code 與 Codex 操作（開終端機、輸入並執行指令、可編輯模式下的核准），也從卡片在面板中接手交接；在 Apple silicon 的 macOS 上，由 Cua 自己的 Linux 虛擬機建立電腦；在 Parallels 裡的 Windows 11 on Arm 上，從設定安裝了 Cua，但沒有虛擬化時它的 WSL 2 執行環境無法啟動，真正的 Claude Code 收到這個結果後說明了原因。設定頁下載桌面映像檔用真正的 `cua` 0.31.2 在 Linux x64 的 Docker 上試過：從 cua 的記錄讀出的進度一直到映像檔的 1,401 MB，接著記錄下來，之後的 `sb create linux` 沒有再下載；在 macOS 和 Windows 上由同一次下載準備 Cua 自己的 Linux 虛擬機，則沒有試過。移除 Cua 用真正的 `cua` 試過：在 Linux arm64 上，Cua 的家目錄裡還有另一個沙箱時（它和它用的映像檔都保留下來），以及沒有時（先刪除電腦，再從 Docker 移除 Cua 的輔助容器與映像檔，之後從頭重新安裝 Cua 並建立電腦）；在 macOS 上還留著另一個伺服器的電腦，所以 Cua 的 Linux 虛擬機保留下來。spec 沒有試過慢速連線下面板的畫面，以及手機在畫面上的觸控。經過 Harness Relay 代理的 Cua 自己的檢視器（cua-spacesd 的頁面，Cua 0.31.2）在 Apple silicon 的 macOS 上手動試過，用 Playwright 操作 Chromium：觀看時，點擊和在終端機裡打的字都沒有送到；接手後分頁重新載入，在裡面打的指令執行了；交還後它重新載入回到觀看，打字又送不到，在不讓它重新載入的分頁裡也一樣，代理結束了它的串流。升到 Cua 0.31.7 與退回，用真正的 `cua` 在 Apple silicon 的 macOS（Cua 的虛擬機）與 Linux arm64（Docker，gVisor 改用 runc）上手動試過：設定頁在 0.31.2 上**更新**並把它保留在 `cua.previous`、建立並使用電腦（macOS 上由真正的 Claude Code 操作：截圖、指令、上傳、下載、開網頁）、面板、關機與喚醒、經過代理串流的 Cua 檢視器（macOS）、電腦開機時**退回**、那台電腦在 0.31.2 下喚醒並使用（檔案都在），以及再次**更新**並保留 0.31.2；Windows 上沒有試，那裡的虛擬機沒有給 Cua 的 WSL 執行環境虛擬化。升到 Cua 0.31.22 在 2026 年 12 月 13 日用同樣的方式試過，在 Apple silicon 的 macOS（Cua 的虛擬機，gVisor）與 Linux arm64（Docker，gVisor 改用 runc）上，透過 HTTP API，agent 的工具則直接呼叫 `cua mcp`：設定頁在 0.31.7 上**更新**並把它保留在 `cua.previous`、下載桌面映像檔、建立電腦（macOS 上 10 秒，Linux 上 6 秒）、用過它的每個工具、把檔案傳進去再拿回來、面板的畫面、接手與輸入、經過代理串流的 Cua 檢視器（macOS）、關機與喚醒（macOS 上 4 秒，Linux 上不到半秒，開著的程式都還在）、容器被停止後重新啟動（macOS：7 秒，從頭開機，檔案都在）、從設定刪除，以及電腦開機時**退回**（Linux）；Windows 上沒有試。Harness Relay 旁邊的電腦（`RELAY_COMPUTER`）在這裡只用假的 `cua` 測；Docker 映像檔旁邊真正的 Cua 桌面由 `scripts/docker/check.ts --offline` 在 Docker workflow 裡測（[用 Docker 執行 → 測試過什麼](../docs/docker.zh-TW.md#測試過什麼)）。
-- **會議筆記的大部分。** spec 透過 HTTP API 匯入逐字稿，只檢查「結束並整理」的對話框：錄音、轉文字與語者分離需要麥克風、螢幕與語音模型，離線測試做不到。改在離線測試中涵蓋（`test/meetings.test.ts`、`test/orchestrator-team.test.ts`）：每種格式與語言的整理提示、對話還沒有團隊時只由首席成員整理（不設計團隊、以它的 CLI 命名；已有團隊、設計等待確認、對話忙碌或首席 agent 無法執行時不會；執行沒開始時復原），以及不論摘要怎麼送出（排進佇列、由設計的團隊整理、回答問題之後、按「繼續」、重新啟動之後）對話都依摘要改名，但不蓋過使用者取的標題。
+- **會議筆記的大部分。** spec 檢查「結束並整理」對話框與「匯入逐字稿」檔案上傳，不涵蓋即時錄音：錄音、轉文字與語者分離需要麥克風、螢幕與語音模型，離線測試做不到。改在離線測試中涵蓋（`test/meetings.test.ts`、`test/orchestrator-team.test.ts`）：每種格式與語言的整理提示、對話還沒有團隊時只由首席成員整理（不設計團隊、以它的 CLI 命名；已有團隊、設計等待確認、對話忙碌或首席 agent 無法執行時不會；執行沒開始時復原），以及不論摘要怎麼送出（排進佇列、由設計的團隊整理、回答問題之後、按「繼續」、重新啟動之後）對話都依摘要改名，但不蓋過使用者取的標題。
 - **長期記憶的大部分。**端對端測試檢查記下、提供、擱置、還原、釘選與整理記憶，新安裝時就是開啟的，以及關閉記憶。以下情況在離線測試中涵蓋（`test/memory.test.ts`、`test/orchestrator-memory.test.ts`）：修正與 forget、等使用者確認的記憶（需確認）、使用者自己的記憶不讓 agent 改動、只適用一個資料夾的記憶、每個 session 只提供一次、自動整理與它的變更遵守的規則。
 - **發布到真的 Render 與 Neon**：spec 用的是它們 API 的替身；以及透過 UI 發布後端、`Dockerfile` 或含 PostgreSQL 的 compose 檔（Neon 專案、用 `psql` 執行的初始化腳本、改寫的環境變數），這些由 `test/publish.test.ts` 用替身與真的 git 測試，`test/publish-initdb.test.ts` 用假的 Docker 測試（真的 `psql` 已手動試過）。
 - **主動提議探索的大部分。** 端對端測試檢查新安裝時就是開啟的、關掉再開啟它、立即找、附原因標為沒興趣、從收件匣探索、不先問就探索，以及讀取使用者自己的一段 Claude Code 對話。以下在離線測試中涵蓋（`test/suggestions.test.ts`、`test/outside-history.test.ts`、`test/orchestrator-suggestions.test.ts`、`test/suggestions-web.test.ts`、`test/alerts.test.ts`、`test/cli-version.test.ts`）：自己執行的查看（累積足夠的新內容、一天最多一次）、關閉時停止進行中的查看、查看失敗、等待中提議的上限、其他每個 CLI 的讀取器（Codex、Grok、Antigravity、Copilot、Muse Code 與開源 agent：各自把對話放在哪裡、讀什麼、略過什麼）、依執行回報的 session id（`cli_sessions`）略過 Harness Relay 自己的執行，以及什麼都不標記的 CLI 依對話的時間略過、CLI 的資料庫旁邊不留下 `-wal` 或 `-shm`、遮掉的密鑰、探索對話使用的資料夾、推播通知，以及頁面自己的提示音與通知。真正的首席 agent 提議的主題值不值得探索，這裡沒有測試。

@@ -471,6 +471,62 @@
   padding-top: 6px;
 }
 
+.meeting-import-dropzone {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 12px;
+  padding: 12px 14px;
+  border: 1px dashed var(--border);
+  border-radius: 12px;
+  background: var(--surface);
+  min-width: 0;
+  max-width: 100%;
+  transition:
+    border-color 140ms ease,
+    background 140ms ease;
+}
+
+.meeting-import-dropzone.dragging {
+  border-color: var(--info);
+  background: color-mix(in srgb, var(--info) 8%, var(--surface));
+}
+
+.meeting-import-dropzone-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1 1 200px;
+  overflow-wrap: anywhere;
+}
+
+.meeting-import-dropzone-copy strong {
+  font-size: 13.5px;
+  line-height: 1.45;
+  font-weight: 600;
+}
+
+.meeting-import-dropzone-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+  max-width: 100%;
+}
+
+.meeting-import-dropzone-actions button {
+  max-width: 100%;
+}
+
+@media (max-width: 420px) {
+  .meeting-import-dropzone {
+    padding: 10px 12px;
+  }
+}
+
 @media (max-width: 820px) {
   .global-meeting-strip {
     padding: 6px 12px;
@@ -480,7 +536,8 @@
 
 @media (pointer: coarse) {
   .meeting-tab,
-  .meeting-seg-btn {
+  .meeting-seg-btn,
+  .meeting-import-dropzone-actions button {
     min-height: 44px;
     padding-inline: 12px;
   }

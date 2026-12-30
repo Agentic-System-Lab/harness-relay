@@ -2817,6 +2817,21 @@ def Laws.meeting_summary_lead_never_gets_team_format_note(tmpl):
     case Feat.SumClient{}:
       {==}
 
+def Laws.transcript_upload_rejects_unsupported_type(within_limit, is_bin, has_seg):
+  {==}
+
+def Laws.transcript_upload_rejects_oversized(is_bin, has_seg):
+  {==}
+
+def Laws.transcript_upload_rejects_binary(has_seg):
+  {==}
+
+def Laws.transcript_upload_rejects_empty():
+  {==}
+
+def Laws.transcript_upload_accepts_valid():
+  {==}
+
 def Laws.voice_cloud_ready_without_local_engine():
   {==}
 

@@ -7998,7 +7998,7 @@ export const en: Messages = {
       },
       {
         title: 'Start a chat',
-        body: 'Ask a question, tap an example or start meeting notes. Set folders and access in More settings, cap a member read-only in Team settings, use local or cloud voice input or attach files.',
+        body: 'Ask a question, tap an example, or start meeting notes (record or upload VTT/SRT/TXT). Set folders & access in More settings, cap members read-only, use voice input, or attach files.',
         action: 'Start a new chat',
       },
       {
@@ -8199,7 +8199,22 @@ export const en: Messages = {
     endOnly: 'End only, summarize later',
     startSummarize: 'Summarize now',
     importModalTitle: 'Import transcript or notes',
-    importModalIntro: 'Paste a WebVTT, SRT or plain-text transcript from Teams, Google Meet or Zoom to include it in this meeting.',
+    importModalIntro:
+      'Upload a VTT, SRT, TXT or Markdown transcript file from Teams, Google Meet or Zoom, or paste it below to include it in this meeting.',
+    importFilePrompt: 'Drop a transcript file here, or choose one from this device',
+    importFileHint: (limit: string) => `Supports .vtt, .srt, .txt, .md · Up to ${limit}`,
+    importFileLoaded: (segments: number, size: string) => `${segments} ${segments === 1 ? 'segment' : 'segments'} ready · ${size}`,
+    importChooseFile: 'Choose file',
+    importReplaceFile: 'Replace file',
+    importClearFile: 'Clear',
+    importTextareaLabel: 'Transcript text',
+    importFileErrors: {
+      'unsupported-type': 'Only VTT, SRT, TXT or Markdown (.vtt, .srt, .txt, .md) transcript files are supported.',
+      'too-large': 'This file is too large (max 512 KB). Split the transcript or paste the part you need.',
+      binary: 'This file does not look like a plain-text transcript.',
+      empty: 'This file has no readable transcript lines to import.',
+      'read-failed': 'Could not read that file. Try choosing it again or pasting the text below.',
+    },
     importPlaceholder: 'Paste VTT, SRT or plain text (optional [01:20] timestamps and speaker names)…',
     importSubmit: 'Import transcript',
     discardModalTitle: 'Discard raw transcript?',

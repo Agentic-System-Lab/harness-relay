@@ -10101,6 +10101,10 @@ export const MEETING_LIMITS = {
   maxToolChars: 16_000,
   /** Maximum segments stored per meeting. */
   maxSegments: 4_000,
+  /** Maximum size in bytes of an uploaded transcript file. */
+  maxImportBytes: 512 * 1024,
+  /** Maximum character length of imported transcript text. */
+  maxImportChars: 512 * 1024,
 } as const;
 
 export type MeetingStatus = 'prep' | 'recording' | 'paused' | 'ended';
@@ -10111,6 +10115,11 @@ export type MeetingPausedReason = 'user' | 'lease' | 'silence' | 'limit';
 export type MeetingSummaryRunner = 'team' | 'lead';
 /** The summary format End & summarize asks for; `auto` (Auto-detect, the default) leaves it to the members, from what they know of the meeting. */
 export type MeetingSummaryTemplate = 'auto' | 'onepage' | 'decisions' | 'client';
+/** Validation failure codes when uploading a transcript file into meeting notes. */
+export type TranscriptFileError = 'unsupported-type' | 'too-large' | 'binary' | 'empty' | 'read-failed';
+/** Result of validating and decoding an uploaded transcript file. */
+export type TranscriptUploadResult =
+  { ok: true; text: string; segmentCount: number } | { ok: false; reason: Exclude<TranscriptFileError, 'read-failed'> };
 
 export interface MeetingContext {
   time?: string;

@@ -167,7 +167,7 @@ describe('guided tour', () => {
     expect(unread(parseGuide('1', null))).toEqual(ALL);
     // A topic read since counts, whatever the old version.
     // Getting a member ready read in 63, before it told of one-click local Ollama (71): asked about again, as changed.
-    const before = parseGuide('20', guide({ seen: { welcome: 91, agents: 63, chat: 64 } }));
+    const before = parseGuide('20', guide({ seen: { welcome: 91, agents: 63, chat: 98 } }));
     expect(unread(before)[0]).toBe('agents');
     expect(changed(before, 'agents')).toBe(true);
     const agents = TOUR_STEPS.findIndex((s) => s.id === 'agents');
@@ -185,8 +185,12 @@ describe('guided tour', () => {
     expect(zhTW.tour.steps[agents]!.body).toContain('卡通頭像');
     expect(zhTW.tour.steps[agents]!.body).toContain('暫停');
     expect(zhTW.tour.steps[agents]!.body).toContain('乾跑測試');
+    const chat = TOUR_STEPS.findIndex((s) => s.id === 'chat');
+    expect(en.tour.steps[chat]!.body).toContain('upload VTT/SRT/TXT');
+    expect(zhTW.tour.steps[chat]!.body).toContain('上傳逐字稿檔');
+    expect(changed(parseGuide('20', guide({ seen: { chat: 64 } })), 'chat')).toBe(true);
     expect(changed(parseGuide('20', guide({ seen: { agents: 94 } })), 'agents')).toBe(true);
-    expect(unread(parseGuide('20', guide({ seen: { welcome: 91, agents: 95, chat: 64 } })))).toEqual([
+    expect(unread(parseGuide('20', guide({ seen: { welcome: 91, agents: 95, chat: 98 } })))).toEqual([
       'apps',
       'team',
       'replies',
@@ -337,7 +341,7 @@ describe('guided tour', () => {
     // The topics changed? Raise TOUR_VERSION in src/web/tour.ts and give it to each topic changed, so
     // that browsers which read them are asked about them again, then update both values here. For a
     // change not worth asking about again (a typo), update only the fingerprint.
-    expect({ version: TOUR_VERSION, fingerprint }).toEqual({ version: 97, fingerprint: '9d482db8e755' });
+    expect({ version: TOUR_VERSION, fingerprint }).toEqual({ version: 98, fingerprint: 'adf7d6464a4a' });
     const repliesIdx = TOUR_STEPS.findIndex((s) => s.id === 'replies');
     expect(en.tour.steps[repliesIdx]!.body).toContain('model policy');
     expect(en.tour.steps[repliesIdx]!.body).toContain('Explain plainly');

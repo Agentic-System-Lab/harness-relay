@@ -2332,6 +2332,27 @@ law meeting_summary_lead_never_gets_team_format_note:
   for tmpl: Feat.SummaryTemplate
   {Feat.meeting_summary_team_format_note(tmpl, Feat.SumLead{}) == False{} : Bool}
 
+law transcript_upload_rejects_unsupported_type:
+  for within_limit: Bool
+  for is_bin: Bool
+  for has_seg: Bool
+  {Feat.transcript_upload_gate(False{}, within_limit, is_bin, has_seg) == Feat.UploadUnsupportedType{} : Feat.TranscriptUploadOutcome}
+
+law transcript_upload_rejects_oversized:
+  for is_bin: Bool
+  for has_seg: Bool
+  {Feat.transcript_upload_gate(True{}, False{}, is_bin, has_seg) == Feat.UploadTooLarge{} : Feat.TranscriptUploadOutcome}
+
+law transcript_upload_rejects_binary:
+  for has_seg: Bool
+  {Feat.transcript_upload_gate(True{}, True{}, True{}, has_seg) == Feat.UploadBinary{} : Feat.TranscriptUploadOutcome}
+
+law transcript_upload_rejects_empty:
+  {Feat.transcript_upload_gate(True{}, True{}, False{}, False{}) == Feat.UploadEmpty{} : Feat.TranscriptUploadOutcome}
+
+law transcript_upload_accepts_valid:
+  {Feat.transcript_upload_gate(True{}, True{}, False{}, True{}) == Feat.UploadOk{} : Feat.TranscriptUploadOutcome}
+
 law voice_cloud_ready_without_local_engine:
   {Feat.voice_is_ready(Feat.VoiceCloud{}, False{}, False{}, True{}, True{}) == True{} : Bool}
 

@@ -4,11 +4,13 @@ import { join } from 'node:path';
 import { afterAll, describe, expect, it, vi } from 'vitest';
 import {
   buildMeetingSummaryPrompt,
+  decodeTranscriptBytes,
   extractMeetingSummaryTitle,
   formatMeetingTime,
   formatTranscriptWindow,
   isDefaultMeetingTitle,
   isMeetingSummaryRequest,
+  isTranscriptFileType,
   MEETING_SUMMARY_TEMPLATES,
   meetingSummaryInstructions,
   meetingSummaryTemplate,
@@ -16,6 +18,8 @@ import {
   parseImportedTranscript,
   parseMeetingTime,
   segmentLooksActionable,
+  validateTranscriptFileMeta,
+  validateTranscriptUpload,
 } from '../src/shared/meeting';
 import { type ChatMessage, MEETING_LIMITS, type ServerEvent, STOP_HELD } from '../src/shared/types';
 import { captureFailure, detectCaptureEnvironment, MeetingCaptureError, systemAudioDeniedHint } from '../src/web/meetingCapture';
@@ -819,9 +823,17 @@ describe('MeetingService & HTTP routes', () => {
     expect(meetings.queryTranscript('conv-http', { fromSeconds: 50, toSeconds: 70 })).not.toContain('Ship it Friday');
     expect(meetings.queryTranscript('conv-http', { starredOnly: true })).toContain('No transcript segments matched');
 
-    // Oversized import rejected with 400
+    // Oversized or binary (NUL byte) import rejected with 400
     expect(
-      (await app.request('/api/conversations/conv-http/meeting/import', jsonReq('POST', { text: 'a'.repeat(512 * 1024 + 1) }))).status,
+      (
+        await app.request(
+          '/api/conversations/conv-http/meeting/import',
+          jsonReq('POST', { text: 'a'.repeat(MEETING_LIMITS.maxImportChars + 1) }),
+        )
+      ).status,
+    ).toBe(400);
+    expect(
+      (await app.request('/api/conversations/conv-http/meeting/import', jsonReq('POST', { text: '[00:01] Alice: hi\u0000' }))).status,
     ).toBe(400);
 
     // Multi-agent prompt delivery: sinceSeqOverride lets agent 2 see the same delta as agent 1 before run commits
@@ -1020,5 +1032,85 @@ describe('MeetingService & HTTP routes', () => {
     // A browser: the permission, or the picker's Share audio box.
     expect(systemAudioDeniedHint('Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) Chrome/146.0.0.0 Safari/537.36')).toBe('browser');
     expect(systemAudioDeniedHint('Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/146.0.0.0 Safari/537.36')).toBe('browser');
+  });
+
+  it('validates and decodes uploaded transcript files (extensions, size, BOM/UTF-16, binary and empty)', () => {
+    // Supported extensions (case-insensitive, with or without MIME) and extensionless text MIME
+    expect(isTranscriptFileType('standup.vtt')).toBe(true);
+    expect(isTranscriptFileType('MEETING.SRT', '')).toBe(true);
+    expect(isTranscriptFileType('notes.txt', 'text/plain')).toBe(true);
+    expect(isTranscriptFileType('summary.md')).toBe(true);
+    expect(isTranscriptFileType('C:\\exports\\team.vtt')).toBe(true);
+    expect(isTranscriptFileType('transcript', 'text/plain; charset=utf-8')).toBe(true);
+    expect(isTranscriptFileType('captions', 'text/vtt')).toBe(true);
+
+    // Unsupported extensions are rejected even with text/plain or empty MIME
+    expect(isTranscriptFileType('recording.mp3', 'audio/mpeg')).toBe(false);
+    expect(isTranscriptFileType('slides.pdf', 'application/pdf')).toBe(false);
+    expect(isTranscriptFileType('notes.docx', '')).toBe(false);
+    expect(isTranscriptFileType('script.js', 'text/plain')).toBe(false);
+    expect(isTranscriptFileType('no-ext', '')).toBe(false);
+
+    // Metadata pre-checks run before reading bytes into memory
+    expect(validateTranscriptFileMeta({ name: 'slides.pdf', size: 100 })).toBe('unsupported-type');
+    expect(validateTranscriptFileMeta({ name: 'big.vtt', size: MEETING_LIMITS.maxImportBytes + 1 })).toBe('too-large');
+    expect(validateTranscriptFileMeta({ name: 'empty.txt', size: 0 })).toBe('empty');
+    expect(validateTranscriptFileMeta({ name: 'ok.vtt', size: 64 })).toBeNull();
+
+    // UTF-8 with BOM + WebVTT voice tag with class annotation
+    const vttText = '\uFEFFWEBVTT\r\n\r\n00:00:01.000 --> 00:00:04.000 align:start\r\n<v.loud Alice>Ship Friday</v>\r\n';
+    const vttBytes = new TextEncoder().encode(vttText);
+    const vttRes = validateTranscriptUpload({ name: 'zoom.vtt', size: vttBytes.byteLength }, vttBytes);
+    expect(vttRes).toEqual({ ok: true, text: vttText.slice(1), segmentCount: 1 });
+    expect(parseImportedTranscript(vttText)).toEqual([
+      { stream: 'them', speaker: 'Alice', startMs: 1000, endMs: 4000, text: 'Ship Friday' },
+    ]);
+
+    // UTF-16LE with BOM decodes cleanly without triggering binary rejection
+    const plain = '[00:05] Bob: Ready';
+    const utf16le = new Uint8Array(2 + plain.length * 2);
+    utf16le[0] = 0xff;
+    utf16le[1] = 0xfe;
+    for (let i = 0; i < plain.length; i++) {
+      utf16le[2 + i * 2] = plain.charCodeAt(i) & 0xff;
+      utf16le[2 + i * 2 + 1] = plain.charCodeAt(i) >> 8;
+    }
+    expect(decodeTranscriptBytes(utf16le)).toBe(plain);
+    expect(validateTranscriptUpload({ name: 'notepad.txt', size: utf16le.byteLength }, utf16le)).toEqual({
+      ok: true,
+      text: plain,
+      segmentCount: 1,
+    });
+
+    // UTF-16BE with BOM decodes cleanly
+    const utf16be = new Uint8Array(2 + plain.length * 2);
+    utf16be[0] = 0xfe;
+    utf16be[1] = 0xff;
+    for (let i = 0; i < plain.length; i++) {
+      utf16be[2 + i * 2] = plain.charCodeAt(i) >> 8;
+      utf16be[2 + i * 2 + 1] = plain.charCodeAt(i) & 0xff;
+    }
+    expect(decodeTranscriptBytes(utf16be)).toBe(plain);
+
+    // Binary content (NUL bytes) in a renamed .txt is rejected
+    const binBytes = new Uint8Array([0x50, 0x4b, 0x03, 0x04, 0x00, 0x14]);
+    expect(validateTranscriptUpload({ name: 'fake.txt', size: binBytes.byteLength }, binBytes)).toEqual({
+      ok: false,
+      reason: 'binary',
+    });
+
+    // Whitespace-only file is rejected as empty
+    const blankBytes = new TextEncoder().encode('   \n\t\r\n  ');
+    expect(validateTranscriptUpload({ name: 'blank.txt', size: blankBytes.byteLength }, blankBytes)).toEqual({
+      ok: false,
+      reason: 'empty',
+    });
+
+    // Oversized bytes rejected even if metadata size was smaller
+    const tooBig = new Uint8Array(MEETING_LIMITS.maxImportBytes + 1).fill(0x61);
+    expect(validateTranscriptUpload({ name: 'huge.txt', size: 10 }, tooBig)).toEqual({
+      ok: false,
+      reason: 'too-large',
+    });
   });
 });
