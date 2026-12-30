@@ -542,3 +542,60 @@ def shared_segment_hidden(
   Bool.and(shared_reply_clipped(folds, has_support, details_open, quote_targeted),
     folds_away(segment_layer(kind, answer)))
 
+# Shared-page round digest (`sharedDigestShown`, `sharedDigestPartShown`, `sharedDigestBeforeReview`
+# in src/web/focus.ts; `shareFocusDigest` in src/web/share.ts):
+# - A shared page includes "This round at a glance" (`.focus-digest`) if and only if the last round
+#   in the shared range has a ready lead review summary, a skipped/failed review note, or two or more
+#   member lines (`member_lines >= 2`).
+# - Never emits app-only hints, prompts, or controls on shared pages: no "Needs you" (`PartNeeds`),
+#   no "No lead member's review / tick Team settings" hint (`PartNoReviewHint`), and no top-right
+#   "Listen" / "Spoken briefing" audio actions (`PartAudioActions`).
+# - A ready review summary suppresses any skipped/failed review note.
+# - Placed immediately above the trailing lead review card when the shared range ends with one,
+#   otherwise at the end of the message list.
+
+type SharedDigestPart is Data:
+  PartReviewSummary{}
+  PartReviewNote{}
+  PartMemberLines{}
+  PartNeeds{}
+  PartNoReviewHint{}
+  PartAudioActions{}
+
+def shared_digest_has_members(member_lines: Nat) -> Bool:
+  match member_lines:
+    case 0n:
+      False{}
+    case 1n+rest:
+      match rest:
+        case 0n:
+          False{}
+        case 1n+_:
+          True{}
+
+def shared_digest_shown(has_review: Bool, has_review_note: Bool, member_lines: Nat) -> Bool:
+  Bool.or(has_review, Bool.or(has_review_note, shared_digest_has_members(member_lines)))
+
+def shared_digest_part_shown(
+  part: SharedDigestPart,
+  has_review: Bool,
+  has_review_note: Bool,
+  member_lines: Nat
+) -> Bool:
+  match part:
+    case PartReviewSummary{}:
+      has_review
+    case PartReviewNote{}:
+      Bool.and(Bool.not(has_review), has_review_note)
+    case PartMemberLines{}:
+      shared_digest_has_members(member_lines)
+    case PartNeeds{}:
+      False{}
+    case PartNoReviewHint{}:
+      False{}
+    case PartAudioActions{}:
+      False{}
+
+def shared_digest_before_review(shown: Bool, ends_with_review: Bool) -> Bool:
+  Bool.and(shown, ends_with_review)
+

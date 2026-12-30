@@ -413,6 +413,92 @@ export function digestBefore(messages: readonly ChatMessage[]): string | undefin
   return at;
 }
 
+/** Sections/controls of "This round at a glance" evaluated for a shared page. */
+export type SharedDigestPart = 'reviewSummary' | 'reviewNote' | 'memberLines' | 'needs' | 'noReviewHint' | 'audioActions';
+
+/** Facts about the last round in a shared range that decide what the shared digest shows. */
+export interface SharedDigestFacts {
+  /** A ready lead review with a non-empty summary exists for the last round in the shared range. */
+  hasReview: boolean;
+  /** The last round's review was skipped or failed (no ready summary). */
+  hasReviewNote: boolean;
+  /** Number of members with a finished non-empty answer in the last round in the shared range. */
+  memberLines: number;
+}
+
+/**
+ * Whether a shared page includes "This round at a glance" (`.focus-digest`): only when the last
+ * round in the shared range has a ready lead review summary, a skipped/failed review note, or two
+ * or more member lines. Mirrors `shared_digest_shown` in bend/focus.bend.
+ */
+export function sharedDigestShown(f: SharedDigestFacts): boolean {
+  return f.hasReview || f.hasReviewNote || f.memberLines >= 2;
+}
+
+/**
+ * Whether a part of "This round at a glance" appears on a shared page: review summary when ready,
+ * skipped/failed review note only when no ready summary exists, member lines when two or more
+ * members answered; never "Needs you" (a shared copy never asks its reader), never the "no lead
+ * review / tick Team settings" hint, and never the top-right "Listen" / "Spoken briefing" buttons.
+ * Mirrors `shared_digest_part_shown` in bend/focus.bend.
+ */
+export function sharedDigestPartShown(part: SharedDigestPart, f: SharedDigestFacts): boolean {
+  switch (part) {
+    case 'reviewSummary':
+      return f.hasReview;
+    case 'reviewNote':
+      return !f.hasReview && f.hasReviewNote;
+    case 'memberLines':
+      return f.memberLines >= 2;
+    case 'needs':
+    case 'noReviewHint':
+    case 'audioActions':
+      return false;
+  }
+}
+
+/**
+ * Whether a shared round digest is placed immediately above the trailing lead review card instead
+ * of at the end of the message list. Mirrors `shared_digest_before_review` in bend/focus.bend.
+ */
+export function sharedDigestBeforeReview(shown: boolean, endsWithReview: boolean): boolean {
+  return shown && endsWithReview;
+}
+
+/** What a shared page's round digest holds for the last round in the shared range. */
+export interface SharedRoundDigest {
+  review?: { id: string; summary: string };
+  reviewNote?: 'skipped' | 'failed';
+  lines: DigestLine[];
+  /** Id of the trailing review message this digest should be inserted before, if any (`digestBefore`). */
+  beforeReviewId?: string;
+}
+
+/**
+ * Builds the round digest for a shared page's message range (`range`), or `undefined` when the
+ * last round has nothing to show on a shared page (no ready review summary, no skipped/failed
+ * review note, and fewer than two members). Never includes "Needs you", the "enable lead review in
+ * Team settings" hint, or the top-right "Listen" / "Spoken briefing" controls.
+ */
+export function sharedRoundDigest(messages: readonly ChatMessage[]): SharedRoundDigest | undefined {
+  const d = roundDigest(messages);
+  const review = d.review;
+  const reviewNote = review ? undefined : d.reviewNote;
+  const facts: SharedDigestFacts = {
+    hasReview: Boolean(review),
+    hasReviewNote: Boolean(reviewNote),
+    memberLines: d.lines.length,
+  };
+  if (!sharedDigestShown(facts)) return undefined;
+  const before = digestBefore(messages);
+  return {
+    ...(sharedDigestPartShown('reviewSummary', facts) && review ? { review } : {}),
+    ...(sharedDigestPartShown('reviewNote', facts) && reviewNote ? { reviewNote } : {}),
+    lines: sharedDigestPartShown('memberLines', facts) ? d.lines : [],
+    ...(sharedDigestBeforeReview(true, before !== undefined) && before ? { beforeReviewId: before } : {}),
+  };
+}
+
 /**
  * Where the list stops as a round ends with the lead member's review under the digest: the digest's top
  * `margin` below the list's top, when going to the end would scroll it out of view, so the round is read

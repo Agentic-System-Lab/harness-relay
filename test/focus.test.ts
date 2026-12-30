@@ -30,8 +30,12 @@ import {
   saveFocusReading,
   segmentLayer,
   segmentLayers,
+  sharedDigestBeforeReview,
+  sharedDigestPartShown,
+  sharedDigestShown,
   sharedReplyClipped,
   sharedReplyFolds,
+  sharedRoundDigest,
   sharedSegmentHidden,
   startsRound,
   waitsOnUser,
@@ -650,6 +654,102 @@ describe('digestBefore', () => {
     expect(digestBefore([user('u1'), reply('r1', 'a1', 'A.'), review('v1'), reply('r2', 'a1', 'Fixed.')])).toBeUndefined();
     // The user wrote after it: a new round.
     expect(digestBefore([user('u1'), reply('r1', 'a1', 'A.'), review('v1'), user('u2')])).toBeUndefined();
+  });
+});
+
+describe('sharedRoundDigest & shared-page digest rules', () => {
+  it('shows the shared digest only when the round has a review summary, a skipped/failed note, or 2+ member lines', () => {
+    expect(sharedDigestShown({ hasReview: false, hasReviewNote: false, memberLines: 0 })).toBe(false);
+    expect(sharedDigestShown({ hasReview: false, hasReviewNote: false, memberLines: 1 })).toBe(false);
+    expect(sharedDigestShown({ hasReview: false, hasReviewNote: false, memberLines: 2 })).toBe(true);
+    expect(sharedDigestShown({ hasReview: true, hasReviewNote: false, memberLines: 0 })).toBe(true);
+    expect(sharedDigestShown({ hasReview: false, hasReviewNote: true, memberLines: 1 })).toBe(true);
+  });
+
+  it('never allows Needs you, the no-review Team settings hint, or audio actions on shared pages', () => {
+    for (const hasReview of [false, true]) {
+      for (const hasReviewNote of [false, true]) {
+        for (const memberLines of [0, 1, 2, 3]) {
+          const facts = { hasReview, hasReviewNote, memberLines };
+          expect(sharedDigestPartShown('needs', facts)).toBe(false);
+          expect(sharedDigestPartShown('noReviewHint', facts)).toBe(false);
+          expect(sharedDigestPartShown('audioActions', facts)).toBe(false);
+          expect(sharedDigestPartShown('reviewSummary', facts)).toBe(hasReview);
+          expect(sharedDigestPartShown('reviewNote', facts)).toBe(!hasReview && hasReviewNote);
+          expect(sharedDigestPartShown('memberLines', facts)).toBe(memberLines >= 2);
+        }
+      }
+    }
+    expect(sharedDigestBeforeReview(false, true)).toBe(false);
+    expect(sharedDigestBeforeReview(true, false)).toBe(false);
+    expect(sharedDigestBeforeReview(true, true)).toBe(true);
+  });
+
+  it('builds the shared digest from the shared range only, honoring upTo slices and trailing review placement', () => {
+    const r1 = reply('r1', 'a1', 'Conclusion A. More details.');
+    const r2 = reply('r2', 'a2', 'Conclusion B. More details.');
+    const rev1 = review('v1', { summary: 'Both agree on A+B.' });
+    const askOnly = reply('r3', 'a1', 'Which one? [ASK_USER]', { asked: true });
+    const failOnly = reply('r4', 'a1', 'Boom', { status: 'error' });
+
+    // Single member without review (even when asking or failed): no shared digest.
+    expect(sharedRoundDigest([user('u1'), r1])).toBeUndefined();
+    expect(sharedRoundDigest([user('u1'), askOnly])).toBeUndefined();
+    expect(sharedRoundDigest([user('u1'), failOnly])).toBeUndefined();
+
+    // Two members without lead review: member lines only, appended at end (no beforeReviewId).
+    expect(sharedRoundDigest([user('u1'), r1, r2])).toEqual({
+      lines: [
+        { messageId: 'r1', agent: 'a1', lead: false, text: 'Conclusion A.' },
+        { messageId: 'r2', agent: 'a2', lead: false, text: 'Conclusion B.' },
+      ],
+    });
+
+    // Single member with ready lead review: review summary only, placed before the review card.
+    expect(sharedRoundDigest([user('u1'), r1, rev1])).toEqual({
+      review: { id: 'v1', summary: 'Both agree on A+B.' },
+      lines: [],
+      beforeReviewId: 'v1',
+    });
+
+    // Two members with ready lead review: summary + member lines, placed before the review card.
+    expect(sharedRoundDigest([user('u1'), r1, r2, rev1])).toEqual({
+      review: { id: 'v1', summary: 'Both agree on A+B.' },
+      lines: [
+        { messageId: 'r1', agent: 'a1', lead: false, text: 'Conclusion A.' },
+        { messageId: 'r2', agent: 'a2', lead: false, text: 'Conclusion B.' },
+      ],
+      beforeReviewId: 'v1',
+    });
+
+    // Skipped / failed review note without ready summary.
+    expect(sharedRoundDigest([user('u1'), r1, r2, review('v2', { status: 'skipped' })])).toEqual({
+      reviewNote: 'skipped',
+      lines: [
+        { messageId: 'r1', agent: 'a1', lead: false, text: 'Conclusion A.' },
+        { messageId: 'r2', agent: 'a2', lead: false, text: 'Conclusion B.' },
+      ],
+      beforeReviewId: 'v2',
+    });
+
+    // upTo slicing: Round 1 (2 members + review) followed by Round 2 (1 member asking).
+    const all = [user('u1'), r1, r2, rev1, user('u2'), askOnly];
+    expect(sharedRoundDigest(all)).toBeUndefined();
+    expect(sharedRoundDigest(messagesUpTo(all, 'r1')!)).toBeUndefined();
+    expect(sharedRoundDigest(messagesUpTo(all, 'r2')!)).toEqual({
+      lines: [
+        { messageId: 'r1', agent: 'a1', lead: false, text: 'Conclusion A.' },
+        { messageId: 'r2', agent: 'a2', lead: false, text: 'Conclusion B.' },
+      ],
+    });
+    expect(sharedRoundDigest(messagesUpTo(all, 'v1')!)).toEqual({
+      review: { id: 'v1', summary: 'Both agree on A+B.' },
+      lines: [
+        { messageId: 'r1', agent: 'a1', lead: false, text: 'Conclusion A.' },
+        { messageId: 'r2', agent: 'a2', lead: false, text: 'Conclusion B.' },
+      ],
+      beforeReviewId: 'v1',
+    });
   });
 });
 

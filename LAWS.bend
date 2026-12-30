@@ -11726,3 +11726,61 @@ law shared_focus_default_closed_folds_eligible:
   for c: Bool
   {Focus.shared_reply_clipped(Focus.shared_reply_folds(True{}, False{}, False{}, False{}, False{}, False{}, d, c), True{}, False{}, False{}) == Bool.or(d, c) : Bool}
 
+# --- Shared-page round digest (src/web/focus.ts, src/web/share.ts) ---
+
+law shared_digest_empty_round_hidden:
+  {Focus.shared_digest_shown(False{}, False{}, 0n) == False{} : Bool}
+
+law shared_digest_single_member_without_review_hidden:
+  {Focus.shared_digest_shown(False{}, False{}, 1n) == False{} : Bool}
+
+law shared_digest_two_plus_members_shown:
+  for r: Bool
+  for rn: Bool
+  for extra: Nat
+  {Focus.shared_digest_shown(r, rn, 1n+1n+extra) == True{} : Bool}
+
+law shared_digest_review_always_shown:
+  for rn: Bool
+  for m: Nat
+  {Focus.shared_digest_shown(True{}, rn, m) == True{} : Bool}
+
+law shared_digest_review_note_always_shown:
+  for r: Bool
+  for m: Nat
+  {Focus.shared_digest_shown(r, True{}, m) == True{} : Bool}
+
+law shared_digest_never_shows_needs:
+  for r: Bool
+  for rn: Bool
+  for m: Nat
+  {Focus.shared_digest_part_shown(Focus.PartNeeds{}, r, rn, m) == False{} : Bool}
+
+law shared_digest_never_shows_no_review_hint:
+  for r: Bool
+  for rn: Bool
+  for m: Nat
+  {Focus.shared_digest_part_shown(Focus.PartNoReviewHint{}, r, rn, m) == False{} : Bool}
+
+law shared_digest_never_shows_audio_actions:
+  for r: Bool
+  for rn: Bool
+  for m: Nat
+  {Focus.shared_digest_part_shown(Focus.PartAudioActions{}, r, rn, m) == False{} : Bool}
+
+law shared_digest_review_suppresses_note:
+  for rn: Bool
+  for m: Nat
+  {Focus.shared_digest_part_shown(Focus.PartReviewNote{}, True{}, rn, m) == False{} : Bool}
+
+law shared_digest_hidden_never_placed_before_review:
+  for ew: Bool
+  {Focus.shared_digest_before_review(False{}, ew) == False{} : Bool}
+
+law shared_digest_no_trailing_review_appends_at_end:
+  for s: Bool
+  {Focus.shared_digest_before_review(s, False{}) == False{} : Bool}
+
+law shared_digest_placed_before_trailing_review:
+  {Focus.shared_digest_before_review(True{}, True{}) == True{} : Bool}
+

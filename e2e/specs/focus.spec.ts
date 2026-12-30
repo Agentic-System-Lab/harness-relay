@@ -347,7 +347,7 @@ test.describe('focus reading', () => {
     await expect(digest(page).locator('.focus-need')).toHaveText(/@Claude could not finish its reply/);
   });
 
-  test('a shared chat folds each eligible member reply to key points by default with a zero-JS toggle, without the digest', async ({
+  test('a shared chat folds each eligible member reply to key points by default with a zero-JS toggle, includes the round digest when the shared round has one, and omits app-only digest controls and hints', async ({
     page,
     relay,
   }) => {
@@ -406,7 +406,7 @@ test.describe('focus reading', () => {
     const gistId = (await link.inputValue()).split('/').pop()!;
     const html = readFileSync(join(relay.root, 'fake-github', 'gists', gistId, 'index.html'), 'utf8');
     const body = html.slice(html.indexOf('<body'));
-    // Every word stays in the HTML; no digest, no live focus-reading class, no script.
+    // Every word stays in the HTML; the last round only had one asking member (no review, < 2 members), so no digest.
     expect(body).toContain('Padding paragraph 40 of a long reply.');
     expect(body).not.toContain('focus-digest');
     expect(body).not.toContain('focus-reading');
@@ -456,18 +456,32 @@ test.describe('focus reading', () => {
     expect(await firstClaude.locator('.focus-answer').evaluate((el) => el.getBoundingClientRect().height)).toBeLessThanOrEqual(200);
     await shared.page.close();
 
-    // Turning Focus reading off in Settings and sharing again STILL defaults eligible shared replies to key points.
+    // Turning Focus reading off in Settings and sharing again STILL defaults eligible shared replies to key points,
+    // and sharing up to Round 1's second member includes Round 1's round digest without the no-review hint or audio actions.
     await dialog.getByRole('button', { name: 'Close' }).click();
     await relay.api('/api/settings', { method: 'PUT', body: { focusReading: false } });
     await page.reload();
     await expect(page.locator('.chat')).not.toHaveClass(/focus-reading/);
-    await chooseChatAction(page, 'Share');
+    const firstSecondLive = replies(page, 'Second').first();
+    await firstSecondLive.hover();
+    await firstSecondLive.getByRole('button', { name: 'Share', exact: true }).click();
     const offDialog = page.getByRole('dialog', { name: 'Share this conversation' });
     await offDialog.getByRole('button', { name: 'Create share link' }).click();
     const offLink = offDialog.getByRole('textbox', { name: 'Public link' });
     await expect(offLink).toHaveValue(/^https:\/\/share\.harnessrelay\.app\//);
     const offGistId = (await offLink.inputValue()).split('/').pop()!;
+    const offHtml = readFileSync(join(relay.root, 'fake-github', 'gists', offGistId, 'index.html'), 'utf8');
+    const offBody = offHtml.slice(offHtml.indexOf('<body'));
+    expect(offBody).toContain('class="focus-digest"');
+    expect(offBody).not.toContain('focus-hint');
+    expect(offBody).not.toContain('No lead member');
+    expect(offBody).not.toContain('focus-digest-actions');
+    expect(offBody).not.toContain('focus-digest-listen-btn');
+    expect(offBody).not.toContain('focus-needs');
+    expect(offBody).not.toContain('<script');
+
     const sharedOff = await openShared(page.context(), fakeGithub(relay), shareViewerUrl(FAKE_OWNER, offGistId));
+    await sharedOff.page.setViewportSize({ width: 1280, height: 800 });
     await expect(sharedOff.frame.locator('.msg-agent').first().locator('details.share-focus-fold')).not.toHaveAttribute('open', '');
     expect(
       await sharedOff.frame
@@ -476,14 +490,34 @@ test.describe('focus reading', () => {
         .locator('.focus-answer')
         .evaluate((el) => el.getBoundingClientRect().height),
     ).toBeLessThanOrEqual(200);
+    const sharedDigest = sharedOff.frame.locator('.focus-digest');
+    await expect(sharedDigest).toBeVisible();
+    await expect(sharedDigest).toContainText('This round at a glance');
+    await expect(sharedDigest).toContainText('What each member said');
+    await expect(sharedDigest.locator('a.focus-line')).toHaveCount(2);
+    await expect(sharedDigest.locator('a.focus-line').first()).toContainText('@Claude');
+    await expect(sharedDigest.locator('a.focus-line').last()).toContainText('@Second');
+    await expect(sharedDigest.locator('.focus-hint')).toHaveCount(0);
+    await expect(sharedDigest.locator('.focus-digest-actions')).toHaveCount(0);
+    await expect(sharedDigest.locator('button')).toHaveCount(0);
+    await sharedDigest.scrollIntoViewIfNeeded();
+    await snap(sharedOff.page, '01-share-digest-desktop-1280-en-light.png');
+    await sharedDigest.locator('a.focus-line').first().click();
+    await expect(sharedOff.frame.locator('.msg-agent').first()).toBeInViewport();
     await sharedOff.page.close();
   });
 
-  test("on a shared page, a flagged reply stays whole and a review note's quote link unfolds a folded reply with zero JS", async ({
+  test("on a shared page, a flagged reply stays whole, a review note's quote link unfolds a folded reply with zero JS, and the round digest sits above the trailing review without Needs you or audio actions", async ({
     page,
     relay,
   }) => {
     test.setTimeout(TURN_MS * 3);
+    const captureDir = process.env.E2E_CAPTURE_DIR;
+    const snap = async (p: Page, name: string) => {
+      if (!captureDir) return;
+      mkdirSync(captureDir, { recursive: true });
+      await p.screenshot({ path: join(captureDir, name), fullPage: false });
+    };
     const id = await openTeamChat(
       page,
       relay,
@@ -511,6 +545,7 @@ test.describe('focus reading', () => {
     const gistId = (await link.inputValue()).split('/').pop()!;
 
     const shared = await openShared(page.context(), fakeGithub(relay), shareViewerUrl(FAKE_OWNER, gistId));
+    await shared.page.setViewportSize({ width: 1280, height: 800 });
     const firstReply = shared.frame.locator('.msg-agent').first();
     const flaggedReply = shared.frame.locator('.msg-agent').nth(2);
 
@@ -519,6 +554,29 @@ test.describe('focus reading', () => {
     expect(await firstReply.locator('.focus-answer').evaluate((el) => el.getBoundingClientRect().height)).toBeLessThanOrEqual(200);
     await expect(flaggedReply.locator('details.share-focus-fold')).toHaveCount(0);
     expect(await flaggedReply.locator('.focus-answer').evaluate((el) => el.getBoundingClientRect().height)).toBeGreaterThan(600);
+
+    // Shared round digest appears right above Round 2's trailing review card, with summary + Read the review + member lines,
+    // and without Needs you, no-review hint, or audio actions.
+    const sharedDigest = shared.frame.locator('.focus-digest');
+    await expect(sharedDigest).toBeVisible();
+    expect(
+      await shared.frame.locator('.messages-inner').evaluate((list) => {
+        const cards = list.querySelectorAll('.review-card');
+        const lastReview = cards[cards.length - 1]!;
+        return list.querySelector('.focus-digest')!.nextElementSibling === lastReview;
+      }),
+    ).toBe(true);
+    await expect(sharedDigest.locator('.focus-review-summary')).toHaveText('The fake lead agent read 2 replies.');
+    await expect(sharedDigest.locator('a.focus-read-review')).toHaveText('Read the review');
+    await expect(sharedDigest.locator('a.focus-line')).toHaveCount(2);
+    await expect(sharedDigest.locator('.focus-needs')).toHaveCount(0);
+    await expect(sharedDigest.locator('.focus-hint')).toHaveCount(0);
+    await expect(sharedDigest.locator('.focus-digest-actions')).toHaveCount(0);
+    await expect(sharedDigest.locator('button')).toHaveCount(0);
+    await sharedDigest.scrollIntoViewIfNeeded();
+    await snap(shared.page, '02-share-digest-review-desktop-1280-en-light.png');
+    await sharedDigest.locator('a.focus-read-review').click();
+    await expect(shared.frame.locator('.review-card').last()).toBeInViewport();
 
     // Clicking the first review card's @Claude link targets the quoted <mark> past the cut -> zero-JS :has(:target) unfolds the reply!
     await shared.frame.locator('.review-card').first().locator('a.review-reply-link').first().click();
@@ -1070,6 +1128,11 @@ test.describe('shared page focus folding on touch phones (zh-TW & dark 320px)', 
     await finishedReply(page, '審查員');
     await settled(relay, id);
 
+    // Live chat shows the round digest WITH the no-review Team settings hint and Listen / Spoken briefing actions.
+    await expect(digest(page).locator('.focus-hint')).toContainText('這一輪沒有首席成員審閱');
+    await expect(digest(page).getByRole('button', { name: '聽重點' })).toBeVisible();
+    await expect(digest(page).getByRole('button', { name: '語音簡報' })).toBeVisible();
+
     await page.getByRole('button', { name: '更多', exact: true }).tap();
     await page.locator('.chat-head-actions').getByRole('button', { name: '分享', exact: true }).tap();
     const dialog = page.getByRole('dialog', { name: '把這段對話分享出去' });
@@ -1084,32 +1147,53 @@ test.describe('shared page focus folding on touch phones (zh-TW & dark 320px)', 
     await expect(summary).toContainText('顯示完整回覆', { useInnerText: true });
     expect((await summary.boundingBox())!.height).toBeGreaterThanOrEqual(44);
     expect(await firstReply.locator('.focus-answer').evaluate((el) => el.getBoundingClientRect().height)).toBeLessThanOrEqual(200);
+    // Shared page includes 本輪重點 WITHOUT the no-review Team settings hint or top-right 聽重點 / 語音簡報 buttons.
+    const sharedDigest = shared.frame.locator('.focus-digest');
+    await expect(sharedDigest).toBeVisible();
+    await expect(sharedDigest).toContainText('本輪重點');
+    await expect(sharedDigest).toContainText('各成員重點');
+    await expect(sharedDigest.locator('a.focus-line')).toHaveCount(2);
+    await expect(sharedDigest.locator('a.focus-line').first()).toContainText('@架構師');
+    await expect(sharedDigest.locator('a.focus-line').last()).toContainText('@審查員');
+    await expect(sharedDigest).not.toContainText('這一輪沒有首席成員審閱');
+    await expect(sharedDigest).not.toContainText('聽重點');
+    await expect(sharedDigest).not.toContainText('語音簡報');
+    await expect(sharedDigest.locator('.focus-hint')).toHaveCount(0);
+    await expect(sharedDigest.locator('.focus-digest-actions')).toHaveCount(0);
+    await expect(sharedDigest.locator('button')).toHaveCount(0);
+    expect((await sharedDigest.locator('a.focus-line').first().boundingBox())!.height).toBeGreaterThanOrEqual(44);
     // Zero horizontal overflow on 390px zh-TW touch phone.
     expect(await shared.frame.locator(':root').evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(0);
-    await snap(shared.page, '03-share-focus-folded-mobile-390-zh-TW-light.png');
+    await sharedDigest.scrollIntoViewIfNeeded();
+    await snap(shared.page, '03-share-digest-mobile-390-zh-TW-light.png');
 
-    // Tap to expand details.
+    // Tap a member line in the digest to jump to its reply, then tap to expand details.
+    await sharedDigest.locator('a.focus-line').first().tap();
+    await expect(firstReply).toBeInViewport();
     await summary.tap();
     await expect(summary).toContainText('只看重點', { useInnerText: true });
     expect(await firstReply.locator('.focus-answer').evaluate((el) => el.getBoundingClientRect().height)).toBeGreaterThan(600);
     expect(await shared.frame.locator(':root').evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(0);
-    await snap(shared.page, '04-share-focus-expanded-mobile-390-zh-TW-light.png');
 
-    // Tap again to fold back, then check 320px dark mode + 768px tablet.
+    // Tap again to fold back, then check 320px dark mode + 768px tablet + 1280px desktop.
     await summary.tap();
     await expect(summary).toContainText('顯示完整回覆', { useInnerText: true });
     await shared.page.emulateMedia({ colorScheme: 'dark' });
     await shared.page.setViewportSize({ width: 320, height: 640 });
     expect((await summary.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+    expect((await sharedDigest.locator('a.focus-line').first().boundingBox())!.height).toBeGreaterThanOrEqual(44);
     expect(await shared.frame.locator(':root').evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(0);
-    await snap(shared.page, '05-share-focus-folded-mobile-320-zh-TW-dark.png');
+    await sharedDigest.scrollIntoViewIfNeeded();
+    await snap(shared.page, '04-share-digest-mobile-320-zh-TW-dark.png');
 
     await shared.page.setViewportSize({ width: 768, height: 1024 });
     expect(await shared.frame.locator(':root').evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(0);
-    await snap(shared.page, '06-share-focus-folded-tablet-768-zh-TW-dark.png');
+    await sharedDigest.scrollIntoViewIfNeeded();
+    await snap(shared.page, '05-share-digest-tablet-768-zh-TW-dark.png');
 
     await shared.page.setViewportSize({ width: 1280, height: 800 });
-    await snap(shared.page, '07-share-focus-folded-desktop-1280-zh-TW-dark.png');
+    await sharedDigest.scrollIntoViewIfNeeded();
+    await snap(shared.page, '06-share-digest-desktop-1280-zh-TW-dark.png');
     await shared.page.close();
   });
 });
