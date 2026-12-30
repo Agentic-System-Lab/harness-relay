@@ -1225,6 +1225,7 @@ function RelayApp() {
                   providers={providers}
                   catalog={catalog}
                   refreshProviders={refreshProviderInfo}
+                  onWorkspaceChanged={refreshConversations}
                   onShowTour={openTour}
                   firstRunSteps={firstRunSteps}
                   onOpenReport={openReport}

@@ -100,6 +100,7 @@ test('each row of Apps and tools has an address of its own, which opens it in it
     jobs: 'Background jobs',
     ui: 'Interactive replies',
     cost: 'Token cost optimization',
+    guard: 'Action guard',
     hooks: 'Hooks',
     checks: 'Default team checks',
   };

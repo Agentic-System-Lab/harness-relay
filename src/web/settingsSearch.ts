@@ -511,6 +511,7 @@ export function settingsEntries(t: Messages, customAcp: readonly CustomAcpHarnes
     jobs: t.tools.jobs.title,
     ui: t.tools.generativeUi.title,
     cost: t.tools.costOptimization.title,
+    guard: t.workspaceOps.guard.title,
     hooks: t.checks.hooks,
     checks: t.tools.checksDefault,
   };
@@ -670,6 +671,7 @@ export function settingsEntries(t: Messages, customAcp: readonly CustomAcpHarnes
     keywords: [...words('handoffs'), t.handoffs.settings.secrets, t.handoffs.settings.commands],
     shared: [],
   });
+  card('channels', t.workspaceOps.channels.title, t.workspaceOps.channels.hint, 'channels');
   card('sessions', s.sessions, s.sessionsHint, 'sessions');
   entries.push(
     {

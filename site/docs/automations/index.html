@@ -571,6 +571,13 @@
               minutes later, as for an event, but not a call that came while the automation was off. A call that comes while
               the team is busy is refused at once, so the program can call again.
             </p>
+            <p>
+              For general-purpose external event bridges that route into any conversation (such as web forms, payment hooks,
+              or messaging bridges) without creating a scheduled automation first, open <b>Settings → Advanced → Inbound channels &amp; webhooks</b>.
+              Each channel issues a one-time Bearer token (stored only as a SHA-256 hash), supports optional event-type filtering
+              and a custom prompt instruction, wraps every payload strictly as untrusted event data, and
+              includes a <b>Send test event</b> button to verify routing directly from Settings.
+            </p>
           </section>
         </details>
 

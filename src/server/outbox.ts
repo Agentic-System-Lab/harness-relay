@@ -142,6 +142,26 @@ export class Outbox {
     ).map(toItem);
   }
 
+  /** Cross-conversation outbox listing (most recent first) for the Global Outbox inside the Inbox. */
+  listAll(options?: { status?: OutboxStatus; limit?: number }): OutboxItem[] {
+    const limit = Math.max(1, Math.min(200, Math.floor(options?.limit ?? 100)));
+    if (options?.status) {
+      return (
+        this.db
+          .prepare('SELECT * FROM outbox WHERE status = ? ORDER BY created_at DESC LIMIT ?')
+          .all(options.status, limit) as unknown as OutboxRow[]
+      ).map(toItem);
+    }
+    return (this.db.prepare('SELECT * FROM outbox ORDER BY created_at DESC LIMIT ?').all(limit) as unknown as OutboxRow[]).map(toItem);
+  }
+
+  /** Total pending outbox items across all conversations. */
+  pendingTotal(): number {
+    let total = 0;
+    for (const count of this.pending.values()) total += count;
+    return total;
+  }
+
   /**
    * Put a call in the outbox, unless an equal one (the same tool and arguments, from the same
    * conversation) is still waiting: that one is returned (`existing`), so a run tried again does not

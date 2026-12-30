@@ -325,6 +325,7 @@ import {
   type ToolGateway,
 } from './gateway';
 import { outboxAnswerText, type Outbox } from './outbox';
+import type { WorkspaceOpsService } from './workspaceOps';
 import type { TraceSink } from './agentsview';
 import { approvalKeys, exactLineRule, isAllowed } from './approvals';
 import { HttpError } from './errors';
@@ -2514,6 +2515,8 @@ export class Orchestrator {
   /** Harness Relay's own tools (`gateway.ts`), when the server runs them, and their outbox. */
   gateway?: ToolGateway;
   outbox?: Outbox;
+  /** Universal workspace operations (Action Guard policies, audit log, inbound channels, packs). */
+  workspaceOps?: WorkspaceOpsService;
   /** Optional Phase 2 loopback LLM compaction proxy (controlled live by `SettingsStore.costOptimization()`). */
   costProxy?: LlmCostProxy;
   private readonly costProxyRoutes = new Map<
@@ -5201,8 +5204,33 @@ export class Orchestrator {
       ran ? `${runForAgent(ran.name, ran.run, 'outbox')}${outputForAgent(ran.run.output)}` : withLang('en', () => outboxAnswerText(item)),
     );
     this.systemNote(conv, ran ? t().handoffs.outboxRunNote(ran.name, ran.run) : outboxAnswerText(item));
+    this.workspaceOps?.recordAudit(
+      'outbox',
+      `outbox.${item.status}`,
+      `${item.status === 'sent' ? 'Approved' : item.status === 'discarded' ? 'Discarded' : 'Failed'} "${item.title}" (${item.tool})`,
+      'user',
+      conv.id,
+    );
     this.emitStatus(conv.id);
     return item;
+  }
+
+  /** Cross-conversation pending/recent Outbox items annotated with conversation titles. */
+  listGlobalOutbox(options?: {
+    status?: import('../shared/types').OutboxStatus;
+    limit?: number;
+  }): import('../shared/types').GlobalOutboxItem[] {
+    if (!this.outbox) return [];
+    const titles = new Map(this.store.list((id) => this.isRunning(id)).map((c) => [c.id, c.title]));
+    return this.outbox.listAll(options).map((item) => ({
+      ...item,
+      conversationTitle: titles.get(item.convId) ?? item.convId,
+    }));
+  }
+
+  /** Total pending Outbox items across all conversations. */
+  pendingOutboxTotal(): number {
+    return this.outbox?.pendingTotal() ?? 0;
   }
 
   /** The user's answer to an approval request shown in the chat. */
@@ -5258,6 +5286,20 @@ export class Orchestrator {
     const settled = (first: ApprovalReview) => ({ first, verdict: Promise.resolve(first), stop: () => {} });
     const never = neverReviewed(req);
     if (never) return settled({ status: 'skipped', reason: never === 'grant' ? t().approvalReviewGrant : t().approvalReviewPublish });
+    const guardMatch = this.matchSendGuard(req);
+    if (guardMatch) {
+      this.workspaceOps?.recordAudit(
+        'guard',
+        'guard.blocked_auto',
+        `Action Guard "${guardMatch.rule.label}" required manual approval for "${guardMatch.candidate}"`,
+        agent.name,
+        conv.id,
+      );
+      return settled({
+        status: 'skipped',
+        reason: guardMatch.rule.reason || `Action Guard "${guardMatch.rule.label}" requires your manual approval.`,
+      });
+    }
     const key = reviewKey(req);
     const known = key === undefined ? undefined : run.reviewed?.get(key);
     if (known !== undefined) return settled({ status: 'approved', ...(known ? { reason: known } : {}) });
@@ -5275,6 +5317,19 @@ export class Orchestrator {
       };
     });
     return { first: { status: 'reviewing' }, verdict, stop: () => stop.abort() };
+  }
+
+  /** Returns the matching `send`-tier Action Guard rule for an approval request, if any. */
+  private matchSendGuard(req: ApprovalRequest) {
+    if (!this.workspaceOps) return undefined;
+    const candidates = [req.tool, req.command, req.detail].filter((v): v is string => Boolean(v && v.trim()));
+    for (const candidate of candidates) {
+      const evaluated = this.workspaceOps.evaluateGuard(candidate, 'read');
+      if (evaluated.tier === 'send' && evaluated.matchedRule) {
+        return { candidate, rule: evaluated.matchedRule };
+      }
+    }
+    return undefined;
   }
 
   /** Reviews running now ("Approve for me"), and those waiting for one to end (`APPROVAL_REVIEW_LIMITS.atOnce`). */
@@ -19767,13 +19822,19 @@ export class Orchestrator {
             };
             textOpen = false;
             msg.parts.push(part);
-            const allowRuleOk = allowRuleApplies(
-              conv.settings.permission,
-              agent.permission,
-              unattendedRun,
-              Boolean(run.forcedReadOnly),
-              outsideSandbox,
-            );
+            const sendGuard = this.matchSendGuard(req);
+            const allowRuleOk =
+              !sendGuard &&
+              allowRuleApplies(conv.settings.permission, agent.permission, unattendedRun, Boolean(run.forcedReadOnly), outsideSandbox);
+            if (sendGuard && isAllowed(conv.allowRules, req.kind, keys)) {
+              this.workspaceOps?.recordAudit(
+                'guard',
+                'guard.overrode_allow_rule',
+                `Action Guard "${sendGuard.rule.label}" overrode saved "Always allow" for "${sendGuard.candidate}"`,
+                agent.name,
+                conv.id,
+              );
+            }
             if (allowRuleOk && isAllowed(conv.allowRules, req.kind, keys)) {
               const busy = req.noLock ? undefined : this.lockForApproval(conv, run);
               Object.assign(part, busy ? { status: 'denied', note: busy } : { status: 'allowed', always: true, auto: true });

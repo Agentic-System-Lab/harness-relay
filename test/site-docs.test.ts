@@ -523,6 +523,7 @@ describe('the docs', () => {
       'background-jobs',
       'interactive-replies',
       'token-cost-optimization',
+      'action-guard',
       'hooks',
       'default-team-checks',
       'own-setup',

@@ -116,6 +116,7 @@ import { GitInstall } from './gitInstall';
 import { resolveWebAppDir, serveWebApp } from './web';
 import { NativeSetupService } from './native';
 import { plannerContext } from './planner';
+import { WorkspaceOpsService } from './workspaceOps';
 
 // A failure in a background task (a run winding down, a stream write) must not take the server — and
 // every other conversation — down with it.
@@ -180,6 +181,7 @@ const tts = new TtsService(settings);
 const decisionManager = new DecisionModelManager(DATA_DIR);
 const ollama = new OllamaManager(DATA_DIR);
 const meetings = new MeetingService(db, voice, hub);
+const workspaceOps = new WorkspaceOpsService(db, store);
 // Sends each conversation to AgentsView, when its address is set.
 const agentsView = new AgentsViewSync(() => settings.agentsViewUrl);
 const teams = new TeamsGraph();
@@ -284,6 +286,10 @@ const orchestrator = new Orchestrator(
 // Harness Relay's (the gateway), and the outbox of what they asked to send.
 const outbox = new Outbox(db);
 const gateway = new ToolGateway(DATA_DIR, relayTmpDir(), () => gatewayNode());
+gateway.actionGuard = (toolName, baseTier) => {
+  const res = workspaceOps.evaluateGuard(toolName, baseTier);
+  return res.matchedRule ? { tier: res.tier, label: res.matchedRule.label, reason: res.matchedRule.reason } : { tier: res.tier };
+};
 const browser = new BrowserService({
   dataDir: DATA_DIR,
   // The browser set in Settings, else RELAY_BROWSER's, else one found on this computer.
@@ -426,6 +432,7 @@ orchestrator.interactiveDeps = {
   askpass: (ask) => gateway.askpassGrant(ask) ?? (gateway.unavailable() === 'no-node' ? 'no-node' : 'off'),
 };
 orchestrator.outbox = outbox;
+orchestrator.workspaceOps = workspaceOps;
 orchestrator.reconcileOutbox();
 settings.tools.browserStatus = () => {
   const using = findBrowser({ configured: settings.tools.browserPath() ?? CONFIG.browser });
@@ -669,6 +676,7 @@ const app = createApp({
   decisionManager,
   ollama,
   meetings,
+  ops: workspaceOps,
   clis,
   sandboxSetup,
   gitInstall,

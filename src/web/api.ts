@@ -24,6 +24,14 @@ import type {
   SaveRecommendedCommandResult,
   TailscaleSetupOutcome,
   TailscaleSetupStatus,
+  ActionGuardRule,
+  ActionGuardTier,
+  GlobalOutboxItem,
+  InboundChannel,
+  InboundChannelKind,
+  OpsAuditCategory,
+  OpsAuditEntry,
+  OutboxStatus,
   TechDepth,
 } from '../shared/types';
 import { parsePreviewStartEvent, sseMessages } from './appPreview';
@@ -1867,4 +1875,53 @@ export const api = {
   summarizeMeeting: (convId: string, b: MeetingSummaryRequest & { elapsedMs?: number } = {}) =>
     request<{ meeting: MeetingView }>('POST', `/api/conversations/${convId}/meeting/summarize`, b),
   discardMeeting: (convId: string) => request<{ meeting: MeetingView }>('DELETE', `/api/conversations/${convId}/meeting`),
+
+  // Global Outbox (cross-conversation approval queue)
+  globalOutbox: (opts?: { status?: OutboxStatus; limit?: number }) => {
+    const q = new URLSearchParams();
+    if (opts?.status) q.set('status', opts.status);
+    if (opts?.limit) q.set('limit', String(opts.limit));
+    const qs = q.toString();
+    return request<{ items: GlobalOutboxItem[]; pendingCount: number }>('GET', `/api/outbox${qs ? `?${qs}` : ''}`);
+  },
+  batchAnswerOutbox: (action: 'send' | 'discard', items: { convId: string; itemId: string }[]) =>
+    request<{ results: { convId: string; itemId: string; ok: boolean; error?: string }[]; pendingCount: number }>(
+      'POST',
+      '/api/outbox/batch',
+      { action, items },
+    ),
+
+  // Action Guard & Ops Audit
+  guardRules: () => request<{ rules: ActionGuardRule[] }>('GET', '/api/guard/rules'),
+  createGuardRule: (b: { toolPattern: string; label: string; reason?: string; tier?: ActionGuardTier; enabled?: boolean }) =>
+    request<{ rule: ActionGuardRule }>('POST', '/api/guard/rules', b),
+  updateGuardRule: (id: string, b: Partial<Pick<ActionGuardRule, 'toolPattern' | 'label' | 'reason' | 'tier' | 'enabled'>>) =>
+    request<{ rule: ActionGuardRule }>('PUT', `/api/guard/rules/${encodeURIComponent(id)}`, b),
+  deleteGuardRule: (id: string) => request<{ ok: true }>('DELETE', `/api/guard/rules/${encodeURIComponent(id)}`),
+  opsAudit: (opts?: { limit?: number; category?: OpsAuditCategory }) => {
+    const q = new URLSearchParams();
+    if (opts?.limit) q.set('limit', String(opts.limit));
+    if (opts?.category) q.set('category', opts.category);
+    const qs = q.toString();
+    return request<{ entries: OpsAuditEntry[] }>('GET', `/api/audit${qs ? `?${qs}` : ''}`);
+  },
+
+  // Inbound Channels (External Webhooks)
+  channels: () => request<{ channels: InboundChannel[] }>('GET', '/api/channels'),
+  createChannel: (b: {
+    kind: InboundChannelKind;
+    name: string;
+    eventFilter?: string;
+    promptTemplate?: string;
+    targetConversationId?: string;
+    targetGroupId?: string;
+    enabled?: boolean;
+  }) => request<{ channel: InboundChannel; token: string }>('POST', '/api/channels', b),
+  updateChannel: (
+    id: string,
+    b: Partial<Pick<InboundChannel, 'name' | 'eventFilter' | 'promptTemplate' | 'targetConversationId' | 'targetGroupId' | 'enabled'>>,
+  ) => request<{ channel: InboundChannel }>('PATCH', `/api/channels/${encodeURIComponent(id)}`, b),
+  deleteChannel: (id: string) => request<{ ok: true }>('DELETE', `/api/channels/${encodeURIComponent(id)}`),
+  testChannel: (id: string, b?: { eventType?: string; payload?: unknown }) =>
+    request<{ ok: true; conversationId: string; messageId: string }>('POST', `/api/channels/${encodeURIComponent(id)}/test`, b ?? {}),
 };

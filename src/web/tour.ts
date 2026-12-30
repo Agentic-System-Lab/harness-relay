@@ -11,7 +11,7 @@ const GUIDE_KEY = 'relay:guide';
 export const KITS_COLLAPSED_KEY = 'relay:kits-collapsed';
 /** Set when the user dismisses the scenario tool-kit shortcut in New chat / automation / project. */
 export const KITS_PROMPT_DISMISSED_KEY = 'relay:kits-prompt-dismissed';
-export const TOUR_VERSION = 98;
+export const TOUR_VERSION = 99;
 
 /** Ordered like tour.steps in both locales. Topics added after the checklist also record when they first appeared. */
 export const TOUR_STEPS = [
@@ -22,11 +22,11 @@ export const TOUR_STEPS = [
   { id: 'team', revision: 87 }, // replies as they come, Search modal quick-switch, Ask the Lead Member (read-only text/voice Q&A with audio playback & routing), pin chats/groups/projects & drag-reorder sidebar items, auto-read, the Files panel, background jobs (their row)
   { id: 'replies', revision: 97, introduced: 47 }, // technical explanation depth (plain/balanced/technical), one-click plain-language explain on selections & replies, one-click "Let the team decide" on questions & relay-ui decision cards, collapsible recalled-memory disclosure & memory cards, voice output (listen to replies, round digests & spoken briefings, distinct member voices), interactive cards & canvases, private side follow-ups (whole reply or selected text with history cues & share page), policy-refusal member handoff cards (one-click switch to teammate or ready local CLI), whoever answered alone answers next, skills picked with /, share through a reply, each stage's usage
   { id: 'previews', revision: 66, introduced: 66 }, // unified interactive views (HTML, SVG, Mermaid) and live App Previews: version history, live editing, Point & ask @member tagging, auto-refresh
-  { id: 'automations', revision: 81 }, // scheduled/event/native file-watch tasks, quiet background runs (on by default), once-per-failure alert deduplication, Attention Digest inbox, and optional soft budget limits in More settings
+  { id: 'automations', revision: 99 }, // scheduled/event/native file-watch tasks, inbound channels, quiet background runs (on by default), cross-chat outbox review in Inbox, and optional soft budget limits in More settings
   { id: 'tasks', revision: 97, introduced: 55 }, // task groups: multi-folder projects (primary + editable extra folders shared across all tasks with atomic worktree shares), per-project technical explanation depth, "Leave technical details to the team" in discovery chats, collapsible skippable technical defaults & one-click plain-language open-question explanations on draft plans, default auto-advance task review + auto-applying eligible automatic task adjustments, single reusable requirements-clarification chat & direct-background lossless brief, plan assumptions/questions, verified cards, Project Working State Ledger (with optional external sharing), explicit cross-project links + semi-automatic Lead-to-Lead relays + global Cross-Project Map (#/projects/map), accented sticky header Ask-the-Lead button, project sharing (multi-file secret gist with overview, static SVG task map, board, messages, active ledger & per-task subpages), project budget, board and member requests
   { id: 'phone', revision: 90 }, // 2-step computer Tailscale setup with persistent --bg sharing across restarts and automatic Home Screen web app session restore without re-entering a code
   { id: 'computer', revision: 49, introduced: 49 }, // the chat's Cua computer: watched, taken control of
-  { id: 'customize', revision: 81, introduced: 62 }, // Settings → Teams (team templates), Settings → Tools (tool library incl. Token cost optimization & Question usage savings), Settings → Notifications (quiet background runs), and Settings → Advanced (30 live runtime limits)
+  { id: 'customize', revision: 99, introduced: 62 }, // Settings → Teams (team templates), Settings → Tools (tool library incl. Token cost optimization & Action guard), Settings → Notifications (quiet background runs), and Settings → Advanced (inbound channels & 30 live runtime limits)
   { id: 'labs', revision: 60, introduced: 48 }, // CodeAct, RLM, and Decision model (Laya / SystemOne or fast model connection)
 ] as const satisfies readonly { id: string; revision: number; introduced?: number }[];
 

@@ -10321,3 +10321,63 @@ export interface OpenDryRunResult {
   /** Epoch milliseconds when the dry run finished. */
   checkedAt: number;
 }
+
+/** Universal Action Guard safety tier: only tightens `read` < `act` < `send`, never weakens. */
+export type ActionGuardTier = 'read' | 'act' | 'send';
+
+export interface ActionGuardRule {
+  id: string;
+  /** Case-insensitive glob matching tool name (e.g. `*refund*`, `*deploy*`, `*mail*send*`). */
+  toolPattern: string;
+  label: string;
+  reason: string;
+  tier: ActionGuardTier;
+  enabled: boolean;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export type InboundChannelKind = 'webhook' | 'telegram' | 'line' | 'slack' | 'email-bridge' | 'form' | 'payment';
+
+export const INBOUND_CHANNEL_KINDS: readonly InboundChannelKind[] = [
+  'webhook',
+  'telegram',
+  'line',
+  'slack',
+  'email-bridge',
+  'form',
+  'payment',
+];
+
+export interface InboundChannel {
+  id: string;
+  kind: InboundChannelKind;
+  name: string;
+  /** Optional comma-separated event type filter (empty = accept all events). */
+  eventFilter: string;
+  /** Instruction sent to the target chat alongside the incoming `<event>` payload. */
+  promptTemplate: string;
+  targetConversationId?: string;
+  targetGroupId?: string;
+  enabled: boolean;
+  eventCount: number;
+  lastEventAt?: number;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export type OpsAuditCategory = 'guard' | 'outbox' | 'channel';
+
+export interface OpsAuditEntry {
+  id: string;
+  category: OpsAuditCategory;
+  action: string;
+  summary: string;
+  actor: string;
+  conversationId?: string;
+  createdAt: number;
+}
+
+export interface GlobalOutboxItem extends OutboxItem {
+  conversationTitle: string;
+}

@@ -25,6 +25,7 @@ import ./bend/task_map.bend as TaskMap
 import ./bend/project_share.bend as ProjShare
 import ./bend/open_dry_run.bend as OpenDryRun
 import ./bend/chat_clarify.bend as ChatClarify
+import ./bend/workspace_ops.bend as WorkOps
 
 # ============================================================================
 # Harness Relay Formal Laws (Bend 2)
@@ -11935,3 +11936,43 @@ law csp_preview_port_suffix_never_on_default_443:
 
 law csp_preview_port_suffix_allows_valid_custom_port:
   {Sec.csp_preview_port_suffix(True{}, False{}, True{}, False{}) == True{} : Bool}
+
+# --- Universal Workspace Operations (Action Guard & Inbound Channels) --------
+
+law guard_tier_never_weakens:
+  for base: WorkOps.GuardTier
+  for rule: WorkOps.GuardTier
+  {WorkOps.tier_gte(WorkOps.tighten_tier(base, rule), base) == True{} : Bool}
+
+law guard_send_blocks_allow_rules:
+  for base_allow_ok: Bool
+  {WorkOps.allow_rule_may_bypass(True{}, base_allow_ok) == False{} : Bool}
+
+law guard_send_blocks_approve_for_me:
+  for base_auto_ok: Bool
+  {WorkOps.approve_for_me_may_auto(True{}, base_auto_ok) == False{} : Bool}
+
+law guard_send_never_runs_gateway_tool_automatically:
+  for base_tier: WorkOps.GuardTier
+  for perm: WorkOps.GwPerm
+  for can_ask: Bool
+  for unattended: Bool
+  {WorkOps.is_gw_run(WorkOps.gateway_guarded_decision(base_tier, True{}, WorkOps.GuardSend{}, perm, can_ask, unattended)) == False{} : Bool}
+
+law channel_ingest_denies_disabled:
+  for hash_ok: Bool
+  for rate_ok: Bool
+  {WorkOps.channel_ingest_allowed(False{}, hash_ok, rate_ok) == False{} : Bool}
+
+law channel_ingest_denies_bad_token:
+  for enabled: Bool
+  for rate_ok: Bool
+  {WorkOps.channel_ingest_allowed(enabled, False{}, rate_ok) == False{} : Bool}
+
+law channel_ingest_denies_rate_limited:
+  for enabled: Bool
+  for hash_ok: Bool
+  {WorkOps.channel_ingest_allowed(enabled, hash_ok, False{}) == False{} : Bool}
+
+law channel_event_filter_blocks_unmatched:
+  {WorkOps.channel_event_accepted(True{}, False{}) == False{} : Bool}

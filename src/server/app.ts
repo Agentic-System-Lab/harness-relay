@@ -230,6 +230,8 @@ import { createFolder, deletePath, rootReadOnly, saveText, uploadFile } from './
 import { zipStream } from './zip';
 import { copyGrokTrust, restoreGrokTrustAll, trustGrokFolderAll } from './grokTrust';
 import { NativeSetupService, listedFile, nativeForClient } from './native';
+import { WorkspaceOpsService } from './workspaceOps';
+import { registerWorkspaceOpsRoutes } from './workspaceOpsRoutes';
 import type { Hub } from './hub';
 import { byteRange, contentDisposition, mediaRoots, mediaType, resolveDownload, resolveMedia, resolveSideFollowUpMedia } from './media';
 import { titleFrom } from '../shared/conversationTitle';
@@ -369,6 +371,8 @@ export interface AppDeps {
   openDryRun?: OpenDryRunService;
   /** Local meeting notes; created on demand when not given. */
   meetings?: MeetingService;
+  /** Universal workspace operations (Action Guard, Inbound Channels, Ops Audit); created when not given. */
+  ops?: WorkspaceOpsService;
   /** Installs and removes the CLIs from Settings; created when not given (it does nothing until asked). */
   clis?: CliInstaller;
   /** Isolated one-click installer/remover for recommended official CLIs; created when not given. */
@@ -655,6 +659,7 @@ export function createApp({
   probeCustomAcp = probeCustomAcpHarness,
   openDryRun = new OpenDryRunService({ settings, providers }),
   meetings = new MeetingService(store.database, voice, hub),
+  ops = new WorkspaceOpsService(store.database, store),
   clis = new CliInstaller(settings, { changed: (p) => providers.invalidate(p), busy: () => orchestrator.anyRunning() }),
   recommendedCli = createRecommendedCliManager(),
   sandboxSetup = new SandboxSetup({ changed: () => providers.invalidate() }),
@@ -841,8 +846,12 @@ export function createApp({
     }
     // User-facing server text follows the UI language — also in runs this request starts.
     return withLang(parseLang(c.req.header('x-relay-lang'), c.req.header('accept-language')), async () => {
-      // A schedule's webhook takes its own token instead (checked by its route), for programs, not browsers.
-      if (auth && !OPEN.has(`${c.req.method} ${c.req.path}`) && !(c.req.method === 'POST' && HOOK_PATH.test(c.req.path))) {
+      // A schedule's webhook or an inbound channel takes its own token instead (checked by its route), for programs, not browsers.
+      if (
+        auth &&
+        !OPEN.has(`${c.req.method} ${c.req.path}`) &&
+        !(c.req.method === 'POST' && (HOOK_PATH.test(c.req.path) || CHANNEL_INGEST_PATH.test(c.req.path)))
+      ) {
         const session = auth.check(sessionCookieOf(c), requestKey(c));
         if (!session) return c.json({ error: desktopApp ? t().signedOutDesktop : t().signedOut, code: SIGNED_OUT }, 401);
         sessions.set(c.req.raw, session);
@@ -869,6 +878,8 @@ export function createApp({
   const callbackMisses: number[] = [];
   /** A schedule's webhook (`POST /api/hooks/:id`): its route checks the token it was given. */
   const HOOK_PATH = /^\/api\/hooks\/[^/]+$/;
+  /** An inbound channel's webhook (`POST /api/channels/:id/ingest`): its route checks its SHA-256 Bearer token. */
+  const CHANNEL_INGEST_PATH = /^\/api\/channels\/[^/]+\/ingest$/;
   /** When each webhook was last called, by conversation: at most one call per `TRACKING_LIMITS.hookIntervalMs`. */
   const hookCalls = new Map<string, number>();
   /** The session each request came from. */
@@ -7218,6 +7229,9 @@ export function createApp({
       }
     });
   });
+
+  orchestrator.workspaceOps ??= ops;
+  registerWorkspaceOpsRoutes(app, { ops, orchestrator, store, settings, hub });
 
   return app;
 }
