@@ -2309,9 +2309,18 @@ export function createApp({
   app.get('/api/settings/preview-domain', (c) => c.json(settings.previewDomainView(basePreviewDomain)));
   app.put('/api/settings/preview-domain', async (c) => {
     const b = await body<{ domain?: unknown }>(c);
+    let originHost = '';
+    const originHeader = c.req.header('origin');
+    if (originHeader) {
+      try {
+        originHost = new URL(originHeader).host;
+      } catch {
+        /* ignore malformed Origin */
+      }
+    }
     const res = settings.setPreviewDomain(b.domain, {
       envDomain: basePreviewDomain,
-      parentHost: c.req.header('host') ?? '',
+      parentHosts: [c.req.header('host') ?? '', originHost],
     });
     if ('error' in res) throw new HttpError(400, res.error);
     return c.json(res);

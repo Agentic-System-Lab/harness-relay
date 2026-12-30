@@ -1886,14 +1886,21 @@ export class SettingsStore {
    * Rejects invalid DNS syntax, `.localhost`, and any domain sharing a site with a non-local `parentHost`
    * without modifying stored values.
    */
-  setPreviewDomain(raw: unknown, opts: { envDomain?: string; parentHost?: string } = {}): PreviewDomainSettingsView | { error: string } {
+  setPreviewDomain(
+    raw: unknown,
+    opts: { envDomain?: string; parentHost?: string; parentHosts?: readonly string[] } = {},
+  ): PreviewDomainSettingsView | { error: string } {
     const envDomain = opts.envDomain !== undefined ? opts.envDomain : CONFIG.previewDomain;
     if (raw === null || (typeof raw === 'string' && raw.trim() === '')) {
       this.db.prepare("DELETE FROM app_settings WHERE key = 'preview_domain'").run();
       return this.previewDomainView(envDomain);
     }
     if (typeof raw !== 'string') return { error: t().previewDomainInvalid };
-    const checked = validatePreviewDomain(raw, opts.parentHost);
+    const hosts = [opts.parentHost, ...(opts.parentHosts ?? [])].filter((h): h is string => Boolean(h));
+    let checked = validatePreviewDomain(raw, hosts[0]);
+    for (let i = 1; checked.ok && i < hosts.length; i++) {
+      checked = validatePreviewDomain(raw, hosts[i]);
+    }
     if (!checked.ok) {
       if (checked.error === 'localhost') return { error: t().previewDomainLocalhost };
       if (checked.error === 'same-site') return { error: t().previewDomainSameSite };

@@ -1358,6 +1358,27 @@ describe('preview proxy headers and bridge error reporting', () => {
         source: 'env',
       });
       expect(settings.previewDomainView(undefined)).toEqual({ source: 'unset' });
+
+      // 6. Reverse proxies sending Host: 127.0.0.1 with a remote Origin still enforce same-site SEC-12 on save.
+      const proxySameSite = await app.request('/api/settings/preview-domain', {
+        method: 'PUT',
+        headers: {
+          host: '127.0.0.1:8787',
+          origin: 'https://mac.tail1234.ts.net',
+          'content-type': 'application/json',
+        },
+        body: JSON.stringify({ domain: 'preview.tail1234.ts.net' }),
+      });
+      expect(proxySameSite.status).toBe(400);
+
+      // 7. Bare and bracketed IPv6 loopback hosts stay local without corrupting bare IPv6 addresses.
+      const { isLocalPreviewHost, stripHostPort } = await import('../src/shared/previewDomain');
+      expect(stripHostPort('::1')).toBe('::1');
+      expect(stripHostPort('[::1]:8787')).toBe('[::1]');
+      expect(stripHostPort('2001:db8::1')).toBe('2001:db8::1');
+      expect(isLocalPreviewHost('::1')).toBe(true);
+      expect(isLocalPreviewHost('[::1]:8787')).toBe(true);
+      expect(isLocalPreviewHost('2001:db8::1')).toBe(false);
     } finally {
       await previews.close();
       rmSync(dir, { recursive: true, force: true });

@@ -54,8 +54,8 @@ export function RemotePreviewCard() {
 
   const baseline = view?.effective ?? '';
   const changed = trimmed.toLowerCase() !== baseline;
-  const canSave = Boolean(view) && !busy && changed && (!trimmed || Boolean(validation?.ok));
-  const canClear = Boolean(view) && !busy && (view?.source === 'saved' || Boolean(trimmed && trimmed !== (view?.env ?? '')));
+  const canSave = Boolean(view) && !busy && changed && (trimmed ? Boolean(validation?.ok) : view?.source === 'saved');
+  const canClear = Boolean(view) && !busy && (view?.source === 'saved' || trimmed.toLowerCase() !== (view?.env ?? ''));
 
   const save = async () => {
     if (!canSave) return;

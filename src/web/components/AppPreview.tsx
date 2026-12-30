@@ -1137,6 +1137,7 @@ export function AppPreview({
             <div className="app-preview-remote" role="alert">
               <p className="app-preview-remote-title">{p.remoteDomain.title}</p>
               <p className="muted small">{p.remoteDomain.hint}</p>
+              {!failure.includes('RELAY_PREVIEW_DOMAIN') && <p className="small">{failure}</p>}
               <div className="app-preview-remote-actions">
                 <a className="primary small-button app-preview-remote-link" href={settingsHref('remote-preview')} onClick={() => onClose()}>
                   {p.remoteDomain.openSettings}

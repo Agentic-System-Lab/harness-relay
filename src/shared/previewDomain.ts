@@ -32,7 +32,7 @@ const MULTI_LABEL_PUBLIC_SUFFIXES = new Set([
 
 const PREVIEW_DOMAIN_RE = /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/;
 
-/** Extracts the lowercase hostname from a Host header or hostname string (preserving bracketed IPv6). */
+/** Extracts the lowercase hostname from a Host header or hostname string (preserving bare and bracketed IPv6). */
 export function stripHostPort(host: string): string {
   const trimmed = host.trim().toLowerCase();
   if (!trimmed) return '';
@@ -40,7 +40,9 @@ export function stripHostPort(host: string): string {
     const close = trimmed.indexOf(']');
     return close > 0 ? trimmed.slice(0, close + 1) : trimmed;
   }
-  return (trimmed.split(':')[0] ?? '').replace(/\.$/, '');
+  const firstColon = trimmed.indexOf(':');
+  if (firstColon !== -1 && trimmed.indexOf(':', firstColon + 1) !== -1) return trimmed;
+  return (firstColon === -1 ? trimmed : trimmed.slice(0, firstColon)).replace(/\.$/, '');
 }
 
 /** Whether `hostname` is a loopback host where local `p-….localhost` previews work without a dedicated HTTPS domain. */
@@ -130,8 +132,8 @@ export function remotePreviewFailureReason(
   if (isLocalPreviewHost(parent.hostname)) return undefined;
   if (parent.protocol !== 'https:') return 'not-https';
   if (!domain) return 'missing';
-  const clean = domain.trim().toLowerCase().replace(/\.$/, '');
-  if (!validatePreviewDomainSyntax(clean).ok) return 'missing';
-  if (previewDomainSharesSite(clean, parent.hostname)) return 'same-site';
+  const syntax = validatePreviewDomainSyntax(domain);
+  if (!syntax.ok) return 'missing';
+  if (previewDomainSharesSite(syntax.domain, parent.hostname)) return 'same-site';
   return undefined;
 }

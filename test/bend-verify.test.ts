@@ -16247,6 +16247,9 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
         }
       }
     }
+    for (const malformed of ['https://bad.example.net', '*.example.net', 'sub.localhost']) {
+      expect(remotePreviewFailureReason(new URL('https://relay.my-tailnet.ts.net'), malformed)).toBe('missing');
+    }
 
     // 3. Exhaustive 2^4 cross-check of preview_domain_save_allowed against validatePreviewDomain() and SettingsStore.setPreviewDomain().
     for (const syntaxValid of bools) {
