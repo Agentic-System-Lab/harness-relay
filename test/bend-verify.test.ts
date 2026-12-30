@@ -12863,48 +12863,105 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
     const publishTsx = readFileSync(join(webDir, 'components/PublishSettings.tsx'), 'utf8');
     const browsersTsx = readFileSync(join(webDir, 'components/BrowsersSettings.tsx'), 'utf8');
 
+    // Balanced-brace `@media (...)` extractor so assertions never cross unrelated media blocks.
+    const mediaBodies = (css: string, condition: RegExp): string => {
+      const clean = stripComments(css);
+      const out: string[] = [];
+      let i = 0;
+      while (i < clean.length) {
+        if (clean[i] === '@') {
+          const rest = clean.slice(i);
+          const m = /^@media\s*([^{]+)\{/.exec(rest);
+          if (m) {
+            const start = i + m[0].length;
+            let j = start;
+            let depth = 1;
+            while (j < clean.length && depth > 0) {
+              if (clean[j] === '{') depth++;
+              else if (clean[j] === '}') depth--;
+              j++;
+            }
+            if (condition.test(m[1]!)) out.push(clean.slice(start, j - 1));
+            i = j;
+            continue;
+          }
+        }
+        i++;
+      }
+      return out.join('\n');
+    };
+    const findClosingTag = (tsx: string, openMarker: string, tag: 'div' | 'ul'): { open: number; close: number } => {
+      const open = tsx.indexOf(openMarker);
+      expect(open, `marker ${openMarker} must exist`).toBeGreaterThanOrEqual(0);
+      const tagRe = new RegExp(`<(\\/?)${tag}\\b[^>]*>`, 'g');
+      tagRe.lastIndex = open;
+      let depth = 0;
+      let m: RegExpExecArray | null;
+      while ((m = tagRe.exec(tsx)) !== null) {
+        if (m[1] === '/') {
+          depth--;
+          if (depth === 0) return { open, close: m.index + m[0].length };
+        } else if (!m[0].endsWith('/>')) {
+          depth++;
+        }
+      }
+      throw new Error(`Unclosed <${tag}> for ${openMarker}`);
+    };
+    const mustIndex = (src: string, needle: string): number => {
+      const idx = src.indexOf(needle);
+      expect(idx, `expected "${needle}" to exist`).toBeGreaterThanOrEqual(0);
+      return idx;
+    };
+
+    const handoffsScrollSpan = findClosingTag(handoffsTsx, '<div className="handoff-folders-scroll">', 'div');
     const handoffsScrollBase = ruleBody(topLevelFiles.handoffs, '.handoff-folders-scroll');
     const handoffsScrollSpec: ScrollBoxSpec = {
       hasMaxHeight: /max-height:\s*(?!none\b)[^;]+;/.test(handoffsScrollBase),
       yAuto: /overflow-y:\s*auto\s*;/.test(handoffsScrollBase),
       declaredX: declaredOverflowX(handoffsScrollBase),
       headerOutsideScroll:
-        handoffsTsx.indexOf('<SectionTitle section="handoffs">') < handoffsTsx.indexOf('className="handoff-folders-scroll"') &&
-        handoffsTsx.indexOf('{c.intro}') < handoffsTsx.indexOf('className="handoff-folders-scroll"') &&
-        handoffsTsx.indexOf('className="handoff-folders-scroll"') < handoffsTsx.indexOf('{note.text &&'),
+        mustIndex(handoffsTsx, '<SectionTitle section="handoffs">') < handoffsScrollSpan.open &&
+        mustIndex(handoffsTsx, '{c.intro}') < handoffsScrollSpan.open &&
+        mustIndex(handoffsTsx, '{!view.storage &&') < handoffsScrollSpan.open &&
+        handoffsScrollSpan.close < mustIndex(handoffsTsx, '{note.text &&'),
     };
     expect(settingsScrollBoxValid(handoffsScrollSpec), 'HandoffsSettings bounded scroll box').toBe(true);
     expect(settingsCardScrollsWhenOverflow(true, true, handoffsScrollSpec)).toBe(true);
     expect(settingsCardScrollsWhenOverflow(false, true, handoffsScrollSpec)).toBe(false);
-    expect(cssFiles.handoffs).toMatch(
-      /@media\s*\(max-width:\s*600px\)\s*\{[^}]*\.handoff-folders-scroll\s*\{[^}]*max-height:\s*(?!none\b)/,
-    );
-    expect(cssFiles.handoffs).toMatch(
-      /@media\s*\(pointer:\s*coarse\)\s*\{[^}]*\.handoff-setting-actions \.small-button[^}]*min-height:\s*44px\s*;/,
-    );
+    const handoffsCompactMedia = mediaBodies(cssFiles.handoffs, /\(max-width:\s*600px\)/);
+    expect(handoffsCompactMedia).toMatch(/\.handoff-folders-scroll\s*\{[^}]*max-height:\s*(?!none\b)/);
+    const handoffsCoarseMedia = mediaBodies(cssFiles.handoffs, /\(pointer:\s*coarse\)/);
+    expect(handoffsCoarseMedia).toMatch(/\.handoff-setting-actions \.small-button[\s\S]*?min-height:\s*44px\s*;/);
+    expect(topLevelFiles.handoffs).not.toMatch(/\.handoff-setting-actions \.small-button[^{]*\{[^}]*min-height:\s*44px/);
     expect(handoffsTsx).toMatch(
       /!view\.folders\.length\s*\?\s*\(\s*<p className="muted small">\{c\.empty\}<\/p>\s*\)\s*:\s*\(\s*<div className="handoff-folders-scroll">/,
     );
 
+    const sharesScrollSpan = findClosingTag(sharesTsx, '<ul className="share-list share-list-scroll">', 'ul');
     const sharesScrollBase = ruleBody(topLevelFiles.styles, '.share-list.share-list-scroll');
     const sharesScrollSpec: ScrollBoxSpec = {
       hasMaxHeight: /max-height:\s*(?!none\b)[^;]+;/.test(sharesScrollBase),
       yAuto: /overflow-y:\s*auto\s*;/.test(sharesScrollBase),
       declaredX: declaredOverflowX(sharesScrollBase),
       headerOutsideScroll:
-        sharesTsx.indexOf('<SectionTitle section="shares">') < sharesTsx.indexOf('className="share-list share-list-scroll"') &&
-        sharesTsx.indexOf('className="share-list-bar"') < sharesTsx.indexOf('className="share-list share-list-scroll"') &&
-        sharesTsx.indexOf('className="share-list share-list-scroll"') < sharesTsx.indexOf('{note.text &&'),
+        mustIndex(sharesTsx, '<SectionTitle section="shares">') < sharesScrollSpan.open &&
+        mustIndex(sharesTsx, '{l.hint}') < sharesScrollSpan.open &&
+        mustIndex(sharesTsx, 'className="share-list-bar"') < sharesScrollSpan.open &&
+        sharesScrollSpan.close < mustIndex(sharesTsx, '{note.text &&') &&
+        sharesScrollSpan.close < mustIndex(sharesTsx, '{gh && <GhHelp'),
     };
     expect(settingsScrollBoxValid(sharesScrollSpec), 'SharesSettings bounded scroll box').toBe(true);
     expect(settingsCardScrollsWhenOverflow(true, true, sharesScrollSpec)).toBe(true);
     expect(settingsCardScrollsWhenOverflow(false, true, sharesScrollSpec)).toBe(false);
-    expect(cssFiles.styles).toMatch(
-      /@media\s*\(max-width:\s*600px\)\s*\{[^}]*\.share-list\.share-list-scroll\s*\{[^}]*max-height:\s*(?!none\b)/,
+    const stylesCompactMedia = mediaBodies(cssFiles.styles, /\(max-width:\s*600px\)/);
+    expect(stylesCompactMedia).toMatch(/\.share-list\.share-list-scroll\s*\{[^}]*max-height:\s*(?!none\b)/);
+    const stylesCoarseMedia = mediaBodies(cssFiles.styles, /\(pointer:\s*coarse\)/);
+    expect(stylesCoarseMedia).toMatch(
+      /\.share-list-bar \.check-row,\s*\.share-list-bar \.small-button,\s*\.share-list-scroll \.share-row \.small-button\s*\{[^}]*min-height:\s*44px\s*;/,
     );
-    expect(cssFiles.styles).toMatch(
-      /@media\s*\(pointer:\s*coarse\)\s*\{[\s\S]*?\.share-list-scroll \.share-row \.small-button\s*\{[^}]*min-height:\s*44px\s*;/,
-    );
+    expect(stylesCoarseMedia).toMatch(/\.share-list-scroll \.share-row-check\s*\{[^}]*min-width:\s*44px\s*;[^}]*min-height:\s*44px\s*;/);
+    expect(topLevelFiles.styles).not.toMatch(/\.share-list-scroll \.share-row \.small-button[^{]*\{[^}]*min-height:\s*44px/);
+    expect(topLevelFiles.styles).not.toMatch(/\.share-list-scroll \.share-row-check[^{]*\{[^}]*min-height:\s*44px/);
     // Sibling cards using `.share-list` must stay unaffected.
     expect(publishTsx).not.toContain('share-list-scroll');
     expect(browsersTsx).not.toContain('share-list-scroll');

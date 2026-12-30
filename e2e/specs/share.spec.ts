@@ -1314,13 +1314,15 @@ test.describe('Settings → Advanced → Shared conversations bounded scroll', (
           expect(m.docOverflow).toBeLessThanOrEqual(1);
         }
 
-        // Coarse-pointer touch targets >= 44px, and Select all stays vertically centered with Remove selected.
+        // Coarse-pointer touch targets >= 44px (including per-row checkbox wrapper), and Select all stays vertically centered with Remove selected.
         await page.setViewportSize({ width: 390, height: 844 });
         const selectAll = card.locator('.share-list-bar .check-row');
         const removeSelected = card.locator('.share-list-bar .small-button');
+        const rowCheck = list.locator('.share-row-check').first();
         const controls = [
           selectAll,
           removeSelected,
+          rowCheck,
           list.locator('a.share-row-title').first(),
           list.locator('.share-row .small-button').first(),
         ];
@@ -1329,6 +1331,10 @@ test.describe('Settings → Advanced → Shared conversations bounded scroll', (
           expect(box).not.toBeNull();
           expect(box!.height).toBeGreaterThanOrEqual(44);
         }
+        const rowCheckBox = await rowCheck.boundingBox();
+        expect(rowCheckBox!.width).toBeGreaterThanOrEqual(44);
+        await rowCheck.tap();
+        await expect(removeSelected).toBeEnabled();
         const [selectBox, removeBox] = await Promise.all([selectAll.boundingBox(), removeSelected.boundingBox()]);
         expect(Math.abs(selectBox!.y + selectBox!.height / 2 - (removeBox!.y + removeBox!.height / 2))).toBeLessThanOrEqual(1.5);
       } finally {

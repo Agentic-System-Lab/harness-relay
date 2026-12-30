@@ -531,6 +531,30 @@ test.describe('secrets and fixed commands in zh-TW on touch phone', () => {
         expect(box).not.toBeNull();
         expect(box!.height).toBeGreaterThanOrEqual(44);
       }
+
+      // Expanded Replace row also keeps zero horizontal overflow at 320px, including in the last scrolled folder.
+      await page.setViewportSize({ width: 320, height: 568 });
+      const expanded320 = await scrollBox.evaluate((el) => ({
+        innerOverflow: el.scrollWidth - el.clientWidth,
+        docOverflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+      }));
+      expect(expanded320.innerOverflow).toBeLessThanOrEqual(1);
+      expect(expanded320.docOverflow).toBeLessThanOrEqual(1);
+
+      const lastReplaceBtn = scrollBox.locator('.handoff-folder').last().getByRole('button', { name: '取代' }).first();
+      await lastReplaceBtn.scrollIntoViewIfNeeded();
+      await lastReplaceBtn.tap();
+      const lastInput = scrollBox.locator('.handoff-folder').last().locator('input[type="password"]').first();
+      await lastInput.scrollIntoViewIfNeeded();
+      await expect(lastInput).toBeVisible();
+      const bottom320 = await scrollBox.evaluate((el) => ({
+        scrollTop: el.scrollTop,
+        innerOverflow: el.scrollWidth - el.clientWidth,
+        docOverflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+      }));
+      expect(bottom320.scrollTop).toBeGreaterThan(0);
+      expect(bottom320.innerOverflow).toBeLessThanOrEqual(1);
+      expect(bottom320.docOverflow).toBeLessThanOrEqual(1);
     } finally {
       await page.unrouteAll({ behavior: 'ignoreErrors' });
     }
