@@ -9,6 +9,8 @@ import {
   type MeetingSummaryRunner,
   type MeetingSummaryTemplate,
   type MeetingView,
+  type TranscriptFileError,
+  type TranscriptUploadResult,
 } from './types';
 import { replaceLinks } from './links';
 
@@ -120,13 +122,89 @@ export function meetingNoticeText(lang: Lang, cloudLabel?: string): string {
  */
 const SPEAKER = /^([^:：]{1,40})[:：](?=(\s*))\2(.+)$/;
 
+/** File extensions accepted when uploading a meeting transcript file. */
+export const MEETING_IMPORT_EXTENSIONS = ['.vtt', '.srt', '.txt', '.md'] as const;
+
+/** Value for `<input type="file" accept=…>` when uploading a transcript file. */
+export const MEETING_IMPORT_ACCEPT = '.vtt,.srt,.txt,.md,text/vtt,text/plain,text/markdown,application/x-subrip';
+
+const MEETING_IMPORT_MIME_TYPES = new Set([
+  'text/vtt',
+  'text/plain',
+  'text/markdown',
+  'text/x-markdown',
+  'application/x-subrip',
+  'application/subrip',
+]);
+
 /**
- * Parses pasted plain text, WebVTT or SRT into structured segments for post-meeting import.
+ * Whether a file's name (or MIME type when the file has no extension) is a supported plain-text
+ * transcript format (`.vtt`, `.srt`, `.txt`, `.md`).
+ */
+export function isTranscriptFileType(name: string, mimeType = ''): boolean {
+  const trimmed = name.trim();
+  const sep = Math.max(trimmed.lastIndexOf('/'), trimmed.lastIndexOf('\\'));
+  const lower = (sep >= 0 ? trimmed.slice(sep + 1) : trimmed).toLowerCase();
+  if (MEETING_IMPORT_EXTENSIONS.some((ext) => lower.endsWith(ext))) return true;
+  // A filename with an explicit extension that is not in the supported list (e.g. `.pdf`, `.mp3`, `.docx`) is rejected.
+  const dot = lower.lastIndexOf('.');
+  if (dot > 0 && dot < lower.length - 1) return false;
+  const mime = mimeType.split(';', 1)[0]!.trim().toLowerCase();
+  return MEETING_IMPORT_MIME_TYPES.has(mime);
+}
+
+/** Checks file name, MIME type and byte size before reading an uploaded transcript file into memory. */
+export function validateTranscriptFileMeta(file: {
+  name: string;
+  size: number;
+  type?: string;
+}): Exclude<TranscriptFileError, 'binary' | 'read-failed'> | null {
+  if (!isTranscriptFileType(file.name, file.type)) return 'unsupported-type';
+  if (!Number.isFinite(file.size) || file.size > MEETING_LIMITS.maxImportBytes) return 'too-large';
+  if (file.size <= 0) return 'empty';
+  return null;
+}
+
+/** Decodes uploaded transcript bytes as UTF-16 (when BOM-marked) or UTF-8, stripping any leading BOM. */
+export function decodeTranscriptBytes(bytes: Uint8Array): string {
+  let text: string;
+  if (bytes.byteLength >= 2 && bytes[0] === 0xff && bytes[1] === 0xfe) {
+    text = new TextDecoder('utf-16le').decode(bytes);
+  } else if (bytes.byteLength >= 2 && bytes[0] === 0xfe && bytes[1] === 0xff) {
+    text = new TextDecoder('utf-16be').decode(bytes);
+  } else {
+    text = new TextDecoder('utf-8').decode(bytes);
+  }
+  return text.replace(/^\uFEFF/, '');
+}
+
+/**
+ * Validates and decodes an uploaded transcript file (metadata + raw bytes).
+ * Mirrors `transcript_upload_gate` in `bend/features.bend`.
+ */
+export function validateTranscriptUpload(file: { name: string; size: number; type?: string }, bytes: Uint8Array): TranscriptUploadResult {
+  if (!isTranscriptFileType(file.name, file.type)) return { ok: false, reason: 'unsupported-type' };
+  if (!Number.isFinite(file.size) || file.size > MEETING_LIMITS.maxImportBytes || bytes.byteLength > MEETING_LIMITS.maxImportBytes) {
+    return { ok: false, reason: 'too-large' };
+  }
+  const text = decodeTranscriptBytes(bytes);
+  if (text.includes('\u0000')) return { ok: false, reason: 'binary' };
+  if (text.length > MEETING_LIMITS.maxImportChars) return { ok: false, reason: 'too-large' };
+  const segments = parseImportedTranscript(text);
+  if (!segments.length) return { ok: false, reason: 'empty' };
+  return { ok: true, text, segmentCount: segments.length };
+}
+
+/**
+ * Parses pasted or uploaded plain text, WebVTT or SRT into structured segments for post-meeting import.
  */
 export function parseImportedTranscript(
   raw: string,
 ): Array<{ stream: 'me' | 'them'; speaker?: string; startMs: number; endMs: number; text: string }> {
-  const text = raw.replace(/\r\n/g, '\n').trim();
+  const text = raw
+    .replace(/^\uFEFF/, '')
+    .replace(/\r\n?/g, '\n')
+    .trim();
   if (!text) return [];
   const out: Array<{ stream: 'me' | 'them'; speaker?: string; startMs: number; endMs: number; text: string }> = [];
 
@@ -149,9 +227,9 @@ export function parseImportedTranscript(
         .join(' ')
         .trim();
       if (!body) continue;
-      // VTT voice tag `<v Name>text</v>` or `Name: text`
+      // VTT voice tag `<v Name>text</v>` (or `<v.class Name>text</v>`) or `Name: text`
       // One space, then the name (trimmed after): `\s+` before it tried each way of sharing the spaces with the name.
-      const vTag = /^<v\s([^>]+)>([\s\S]*?)(?:<\/v>)?$/i.exec(body);
+      const vTag = /^<v(?:\.[^>.\s]+)*\s([^>]+)>([\s\S]*?)(?:<\/v>)?$/i.exec(body);
       if (vTag) {
         out.push({ stream: 'them', speaker: vTag[1]!.trim(), startMs, endMs, text: vTag[2]!.trim() });
         continue;

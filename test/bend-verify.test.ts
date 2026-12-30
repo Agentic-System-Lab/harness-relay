@@ -623,6 +623,7 @@ import {
   isMeetingSummaryRequest,
   meetingSummaryInstructions,
   MEETING_SUMMARY_TEMPLATES,
+  validateTranscriptUpload,
 } from '../src/shared/meeting';
 import { MeetingService } from '../src/server/meetings';
 import { ENGINE_BUILDS, MACOS_ENGINE_BASE_URL, resolveCloudApi, selectEngineInstaller, VoiceService } from '../src/server/voice';
@@ -3541,6 +3542,40 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
               expect(prompt.includes(teamNote)).toBe(shape.includes_team_format_note);
               const instrPrefix = lang === 'zh-TW' ? '其他整理需求：' : 'Additional instructions:';
               expect(prompt.includes(instrPrefix)).toBe(shape.includes_instructions);
+            }
+          }
+        }
+      }
+
+      // 7. Transcript file upload gate: Bend model vs. real validateTranscriptUpload (all 16 boolean cases)
+      const encode = (s: string) => new TextEncoder().encode(s);
+      const bendOutcome = (res: ReturnType<typeof validateTranscriptUpload>): string =>
+        res.ok
+          ? 'UploadOk'
+          : res.reason === 'unsupported-type'
+            ? 'UploadUnsupportedType'
+            : res.reason === 'too-large'
+              ? 'UploadTooLarge'
+              : res.reason === 'binary'
+                ? 'UploadBinary'
+                : 'UploadEmpty';
+      for (const typeOk of [false, true]) {
+        for (const withinLimit of [false, true]) {
+          for (const isBinary of [false, true]) {
+            for (const hasSegments of [false, true]) {
+              const name = typeOk ? 'meeting.vtt' : 'slides.pdf';
+              const body = isBinary
+                ? hasSegments
+                  ? '[00:05] Alice: hi\u0000'
+                  : '\u0000\u0000'
+                : hasSegments
+                  ? '[00:05] Alice: We ship Friday.'
+                  : '   \n  ';
+              const bytes = encode(body);
+              const size = withinLimit ? bytes.byteLength : MEETING_LIMITS.maxImportBytes + 1;
+              const actual = bendOutcome(validateTranscriptUpload({ name, size }, bytes));
+              const expected = (featMod.transcript_upload_gate!(typeOk, withinLimit, isBinary, hasSegments) as { $: string }).$;
+              expect(actual, `typeOk=${typeOk} withinLimit=${withinLimit} isBinary=${isBinary} hasSegments=${hasSegments}`).toBe(expected);
             }
           }
         }

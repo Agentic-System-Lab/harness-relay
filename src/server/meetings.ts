@@ -528,9 +528,9 @@ export class MeetingService {
     return updated;
   }
 
-  /** Imports pasted text / VTT / SRT transcript into the conversation's meeting. */
+  /** Imports pasted or uploaded text / VTT / SRT transcript into the conversation's meeting. */
   importTranscript(conversationId: string, rawText: string, title?: string): MeetingView {
-    if (rawText.length > 512 * 1024) throw new HttpError(400, t().invalidField('text'));
+    if (rawText.length > MEETING_LIMITS.maxImportChars || rawText.includes('\u0000')) throw new HttpError(400, t().invalidField('text'));
     const parsed = parseImportedTranscript(rawText);
     if (!parsed.length) throw new HttpError(400, t().meetingImportEmpty);
     const existing = this.db.prepare('SELECT * FROM meetings WHERE conversation_id = ?').get(conversationId) as MeetingRow | undefined;

@@ -288,6 +288,33 @@ def meeting_summary_keeps_opening(shape: SummaryPromptShape) -> Bool:
     case SumPrompt{keeps, _, _}:
       keeps
 
+# Transcript file upload validation (`src/shared/meeting.ts`): accepts only supported text
+# transcript types within the byte limit, non-binary, and with at least one parsed segment.
+type TranscriptUploadOutcome is Data:
+  UploadOk{}
+  UploadUnsupportedType{}
+  UploadTooLarge{}
+  UploadBinary{}
+  UploadEmpty{}
+
+def transcript_upload_gate(
+  type_ok: Bool,
+  within_size_limit: Bool,
+  is_binary: Bool,
+  has_segments: Bool
+) -> TranscriptUploadOutcome:
+  match type_ok within_size_limit is_binary has_segments:
+    case False{} _ _ _:
+      UploadUnsupportedType{}
+    case True{} False{} _ _:
+      UploadTooLarge{}
+    case True{} True{} True{} _:
+      UploadBinary{}
+    case True{} True{} False{} False{}:
+      UploadEmpty{}
+    case True{} True{} False{} True{}:
+      UploadOk{}
+
 # Voice input (`src/server/voice.ts`): local vs. cloud readiness and OpenAI-compatible API routing.
 type VoiceMode is Data:
   VoiceLocal{}
