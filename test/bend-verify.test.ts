@@ -15984,19 +15984,46 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
     ];
     const digest = sharedRoundDigest(twoMembers);
     expect(digest).toBeDefined();
+    // Single-member round without review yields no shared digest (matches shared_digest_shown(false, false, 1)).
+    expect(sharedRoundDigest(twoMembers.slice(0, 2))).toBeUndefined();
+    // Ready review suppresses skipped/failed review note and places digest before the trailing review.
+    const readyReview = {
+      id: 'v1',
+      author: { kind: 'system' as const },
+      createdAt: 4,
+      parts: [],
+      status: 'done' as const,
+      review: { status: 'ready' as const, lead: { provider: 'claude' as const }, summary: 'Agreed.', highlights: [] },
+    };
+    const skippedReview = {
+      id: 'v0',
+      author: { kind: 'system' as const },
+      createdAt: 3.5,
+      parts: [],
+      status: 'done' as const,
+      review: { status: 'skipped' as const, lead: { provider: 'claude' as const } },
+    };
+    const withReady = sharedRoundDigest([...twoMembers, skippedReview, readyReview]);
+    expect(withReady).toMatchObject({ review: { id: 'v1', summary: 'Agreed.' }, beforeReviewId: 'v0' });
+    expect(withReady?.reviewNote).toBeUndefined();
+    const withSkipped = sharedRoundDigest([...twoMembers.slice(0, 2), skippedReview]);
+    expect(withSkipped).toMatchObject({ reviewNote: 'skipped', lines: [], beforeReviewId: 'v0' });
+    expect(withSkipped?.review).toBeUndefined();
+
     for (const loc of [en, zhTW]) {
-      const html = shareFocusDigest({ digest: digest!, logo: '<svg></svg>', words: loc.focus });
-      expect(html).toContain('class="focus-digest"');
-      expect(html).toContain(loc.focus.digest);
-      expect(html).toContain(loc.focus.members);
-      expect(html).not.toContain('focus-hint');
-      expect(html).not.toContain(loc.focus.noReview);
-      expect(html).not.toContain('focus-digest-actions');
-      expect(html).not.toContain('focus-digest-listen-btn');
-      expect(html).not.toContain(loc.tts.listenDigest);
-      expect(html).not.toContain(loc.tts.briefing);
-      expect(html).not.toContain('focus-needs');
-      expect(html).not.toContain('<button');
+      for (const d of [digest!, withReady!, withSkipped!]) {
+        const html = shareFocusDigest({ digest: d, logo: '<svg></svg>', words: loc.focus });
+        expect(html).toContain('class="focus-digest"');
+        expect(html).toContain(loc.focus.digest);
+        expect(html).not.toContain('focus-hint');
+        expect(html).not.toContain(loc.focus.noReview);
+        expect(html).not.toContain('focus-digest-actions');
+        expect(html).not.toContain('focus-digest-listen-btn');
+        expect(html).not.toContain(loc.tts.listenDigest);
+        expect(html).not.toContain(loc.tts.briefing);
+        expect(html).not.toContain('focus-needs');
+        expect(html).not.toContain('<button');
+      }
     }
   });
 });
