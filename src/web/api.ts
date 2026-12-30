@@ -1216,6 +1216,7 @@ export const api = {
       `/api/conversations/${id}/messages/${messageId}/confirm-plan`,
       applyRecommendations?.length ? { applyRecommendations } : undefined,
     ),
+  skipDesignClarify: (id: string) => request<{ ok: true }>('POST', `/api/conversations/${encodeURIComponent(id)}/clarify/skip`),
   applyPlanRecommendations: (id: string, messageId: string, itemIds: string[]) =>
     request<{ applied: string[]; needsSignIn: string[]; needsConnection: string[] }>(
       'POST',

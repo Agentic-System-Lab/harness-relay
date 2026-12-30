@@ -2252,7 +2252,9 @@ export const en: Messages = {
     askedTag: 'Asked you',
     askWaiting: 'Waiting for your answer',
     askNote: (name) => `Reply below: @${name} gives its full answer with yours in hand, then the team goes on.`,
+    askNoteDesign: (name) => `Reply below so ${name} can design the right team for your requirements and get started.`,
     askSkip: 'Skip, let the team go on',
+    askSkipDesign: 'Skip & design team',
     queuedTitle:
       'Sent while the team was replying and delivered before a later turn; whoever was speaking then sees it on their next turn.',
     steeredTag: (names) => (names ? `Sent into ${names}'s turn` : 'Sent into a running turn'),

@@ -15636,4 +15636,83 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
       }
     }
   });
+
+  it('cross-checks Bend chat_clarify model (designClarify, notifications, and relay_guide topics) against real TS code', async () => {
+    const cc = await load('chat_clarify');
+    const { designClarifyAllowed, resumesWithAutoTeam, skipDesignClarifyAllowed, taskUserMessageNotifies } =
+      await import('../src/shared/designClarify');
+    const { needsOf } = await import('../src/shared/notify');
+    const { RELAY_GUIDE_TOPICS, relayGuide } = await import('../src/server/prompt');
+    const { guideTool } = await import('../src/server/gateway');
+
+    const bools = [false, true] as const;
+    const roundPairs = [
+      [0, { $: 'Rounds0' }],
+      [1, { $: 'Rounds1' }],
+      [2, { $: 'Rounds2Plus' }],
+      [3, { $: 'Rounds2Plus' }],
+    ] as const;
+
+    for (const isSchedule of bools) {
+      for (const unattended of bools) {
+        for (const noClarify of bools) {
+          for (const [priorClarifyCount, bendRounds] of roundPairs) {
+            expect(
+              designClarifyAllowed({ isSchedule, unattended, noClarify, priorClarifyCount }),
+              `design_clarify:${isSchedule}/${unattended}/${noClarify}/${priorClarifyCount}`,
+            ).toBe(Boolean(cc.design_clarify_allowed!(isSchedule, unattended, noClarify, bendRounds)));
+          }
+        }
+      }
+    }
+
+    for (const isClarifyDesign of bools) {
+      expect(resumesWithAutoTeam(isClarifyDesign ? { clarifyDesign: true } : {}), `resume:${isClarifyDesign}`).toBe(
+        Boolean(cc.resumes_with_auto_team!(isClarifyDesign)),
+      );
+    }
+
+    for (const hasClarifyPause of bools) {
+      for (const busy of bools) {
+        expect(skipDesignClarifyAllowed({ hasClarifyPause, busy }), `skip:${hasClarifyPause}/${busy}`).toBe(
+          Boolean(cc.skip_clarify_allowed!(hasClarifyPause, busy)),
+        );
+      }
+    }
+
+    for (const asking of bools) {
+      for (const running of bools) {
+        expect(needsOf({ asking, running }) === 'answer', `need:${asking}/${running}`).toBe(
+          Boolean(cc.clarify_triggers_answer_need!(asking, running)),
+        );
+      }
+    }
+
+    for (const sent of bools) {
+      for (const toUser of bools) {
+        expect(taskUserMessageNotifies(sent, toUser), `task_user_msg:${sent}/${toUser}`).toBe(
+          Boolean(cc.task_user_message_notifies!(sent, toUser)),
+        );
+      }
+    }
+
+    const topicPairs = [
+      ['handoffs', { $: 'TopicHandoffs' }],
+      ['preview', { $: 'TopicPreview' }],
+      ['schedule', { $: 'TopicSchedule' }],
+      ['generative-ui', { $: 'TopicGenerativeUi' }],
+      ['unknown', { $: 'TopicUnknown' }],
+    ] as const;
+    const tool = guideTool('darwin');
+    for (const [topic, bendTopic] of topicPairs) {
+      const bendValid = Boolean(cc.guide_topic_valid!(bendTopic));
+      const tsValid = (RELAY_GUIDE_TOPICS as readonly string[]).includes(topic);
+      expect(tsValid, `topic:${topic}`).toBe(bendValid);
+      const res = await tool.run!({ topic }, {} as never);
+      expect(!res.isError, `tool:${topic}`).toBe(bendValid);
+      if (bendValid) {
+        expect(res.text).toBe(relayGuide(topic as (typeof RELAY_GUIDE_TOPICS)[number], 'darwin'));
+      }
+    }
+  });
 });

@@ -23,6 +23,7 @@ import ./bend/ui_layout.bend as UiLayout
 import ./bend/task_map.bend as TaskMap
 import ./bend/project_share.bend as ProjShare
 import ./bend/open_dry_run.bend as OpenDryRun
+import ./bend/chat_clarify.bend as ChatClarify
 import ./LAWS.bend as Laws
 
 # ============================================================================
@@ -14912,4 +14913,75 @@ def Laws.policy_handoff_apply_switches_existing_member():
   {==}
 
 def Laws.policy_handoff_apply_adds_and_switches_provider():
+  {==}
+
+# --- 26. On-demand team-design clarification, project task alerts & relay_guide ---
+
+def Laws.design_clarify_refuses_schedule(unattended, no_clarify, r):
+  {==}
+
+def Laws.design_clarify_refuses_unattended(is_sched, no_clarify, r):
+  match is_sched:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.design_clarify_refuses_explicit_skip(is_sched, unattended, r):
+  match is_sched unattended:
+    case True{} _:
+      {==}
+    case False{} True{}:
+      {==}
+    case False{} False{}:
+      {==}
+
+def Laws.design_clarify_refuses_at_cap(is_sched, unattended, no_clarify):
+  match is_sched unattended no_clarify:
+    case False{} False{} False{}:
+      {==}
+    case False{} False{} True{}:
+      {==}
+    case False{} True{} _:
+      {==}
+    case True{} _ _:
+      {==}
+
+def Laws.design_clarify_allowed_interactive_below_cap():
+  {==}
+
+def Laws.design_clarify_resumes_auto_team_only_for_clarify_pause():
+  {==}
+
+def Laws.design_clarify_skip_requires_pause_and_idle(has_pause, busy):
+  match has_pause busy:
+    case True{} True{}:
+      {==}
+    case True{} False{}:
+      {==}
+    case False{} _:
+      {==}
+
+def Laws.design_clarify_triggers_answer_need_when_idle(asking, running):
+  match asking running:
+    case True{} True{}:
+      {==}
+    case True{} False{}:
+      {==}
+    case False{} _:
+      {==}
+
+def Laws.task_user_message_notifies_iff_sent_to_user(sent, to_user):
+  match sent to_user:
+    case True{} True{}:
+      {==}
+    case True{} False{}:
+      {==}
+    case False{} _:
+      {==}
+
+def Laws.relay_guide_supports_all_four_topics():
+  {==}
+
+def Laws.relay_guide_rejects_unknown_topic():
   {==}

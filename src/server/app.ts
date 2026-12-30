@@ -6910,6 +6910,12 @@ export function createApp({
     return c.json(forClient(await orchestrator.branch(c.req.param('id'), c.req.param('messageId'), kind)));
   });
 
+  // Skip a lead-member team-design clarification pause and design the team immediately.
+  app.post('/api/conversations/:id/clarify/skip', async (c) => {
+    await orchestrator.skipDesignClarify(c.req.param('id'));
+    return c.json({ ok: true }, 202);
+  });
+
   // Accept the team the lead agent designed for a question (auto team); that team then answers it.
   app.post('/api/conversations/:id/messages/:messageId/confirm-plan', async (c) => {
     const rawText = await c.req.text();
