@@ -102,6 +102,8 @@ export function TtsCard({ refreshKey = 0, active = true }: { refreshKey?: number
 
   const stopRefPreview = () => {
     if (previewAudioRef.current) {
+      previewAudioRef.current.onended = null;
+      previewAudioRef.current.onerror = null;
       previewAudioRef.current.pause();
       previewAudioRef.current = null;
     }
@@ -125,8 +127,16 @@ export function TtsCard({ refreshKey = 0, active = true }: { refreshKey?: number
     return () => {
       if (recordTimerRef.current !== null) window.clearInterval(recordTimerRef.current);
       recorderRef.current?.cancel();
-      if (previewAudioRef.current) previewAudioRef.current.pause();
-      if (previewObjectUrlRef.current) URL.revokeObjectURL(previewObjectUrlRef.current);
+      if (previewAudioRef.current) {
+        previewAudioRef.current.onended = null;
+        previewAudioRef.current.onerror = null;
+        previewAudioRef.current.pause();
+        previewAudioRef.current = null;
+      }
+      if (previewObjectUrlRef.current) {
+        URL.revokeObjectURL(previewObjectUrlRef.current);
+        previewObjectUrlRef.current = null;
+      }
     };
   }, []);
 

@@ -878,5 +878,154 @@ describe('TtsPlayer & pickBrowserVoice', () => {
     player.unlockAudio();
     expect(audios.length).toBe(1);
     expect(playLog.at(-1)!.src.startsWith('data:audio/wav;base64,')).toBe(true);
+
+    // Even when a prior NotAllowedError left state === 'error' with activeObjectUrl preserved,
+    // calling unlockAudio() for a new action (e.g. Spoken briefing) revokes the old URL and primes cleanly.
+    blockNextBlobPlay = true;
+    player.playText({
+      sourceId: 'digest:c2',
+      text: '第二次測試。',
+      speakerKey: '__digest__',
+      speakerName: '本輪重點',
+      lang: 'zh-TW',
+      kind: 'digest',
+      alreadySpokenProse: true,
+    });
+    await vi.waitFor(() => expect(player.getSnapshot().state).toBe('error'));
+    const failedUrl = audios[0]!.src;
+    expect(failedUrl).toBe('blob:ios-recovery:2');
+    player.unlockAudio();
+    expect(revoked).toContain(failedUrl);
+    expect(audios[0]!.src.startsWith('data:audio/wav;base64,')).toBe(true);
+    player.stop();
+  });
+
+  it('re-binds audio handlers after pausing during loading/playing and ignores AbortError when paused mid-resume', async () => {
+    let urlSeq = 0;
+    let speakCalls = 0;
+    let rejectPendingPlay: ((err: Error) => void) | undefined;
+    let deferBlobPlay = true;
+    let audio!: {
+      src: string;
+      muted: boolean;
+      preload: string;
+      playsInline: boolean;
+      playbackRate: number;
+      onended: (() => void) | null;
+      onerror: (() => void) | null;
+      setAttribute: ReturnType<typeof vi.fn>;
+      pause: ReturnType<typeof vi.fn>;
+      play: ReturnType<typeof vi.fn>;
+    };
+
+    class FakeAudio {
+      src = '';
+      muted = false;
+      preload = '';
+      playsInline = false;
+      playbackRate = 1;
+      onended: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+      constructor() {
+        audio = this;
+      }
+      setAttribute = vi.fn();
+      pause = vi.fn();
+      play = vi.fn(async () => {
+        if (this.src.startsWith('blob:') && deferBlobPlay) {
+          deferBlobPlay = false;
+          await new Promise<void>((_, rej) => {
+            rejectPendingPlay = rej;
+          });
+        }
+      });
+    }
+
+    vi.stubGlobal('Audio', FakeAudio);
+    vi.stubGlobal('URL', {
+      createObjectURL: vi.fn(() => `blob:pause-race:${++urlSeq}`),
+      revokeObjectURL: vi.fn(),
+    });
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: string) => {
+        if (String(input).includes('/api/tts/speak')) {
+          speakCalls++;
+          return new Response(new Uint8Array([1, 2, 3, 4]), { status: 200, headers: { 'content-type': 'audio/wav' } });
+        }
+        return new Response('{}', { status: 200 });
+      }),
+    );
+
+    const player = new TtsPlayer();
+    player.syncStatus({
+      ready: true,
+      mode: 'local',
+      speechDepth: 'focus',
+      autoRead: false,
+      streamRead: false,
+      rate: 1,
+      distinctVoices: true,
+      speakerCue: false,
+      cloud: { ready: false, backend: 'openai', model: 'tts-1', voice: 'alloy', backends: [] },
+      local: {
+        ready: true,
+        backend: 'auto',
+        activeBackend: 'sherpa-cpu',
+        hardware: { platform: 'linux-x64', gpu: 'none', gpuLabel: 'CPU', recommendedBackend: 'sherpa-cpu' },
+        backends: [{ id: 'sherpa-cpu', installed: true, supported: true, recommended: true }],
+        engine: { installed: true, supported: true },
+        models: [],
+        model: 'kokoro-v1.1',
+        gpuModels: [],
+        gpuModel: 'qwen3-base-0.6b',
+        refVoice: { source: 'builtin-tw', text: '', hasCustomAudio: false },
+        bin: '',
+        dir: '',
+        warmup: { state: 'ready', ms: 500 },
+      },
+      briefing: { model: '', available: [], ready: false },
+      platform: 'linux-x64',
+    });
+
+    // 1. Pause while playServerChunk() is awaiting audio.play() (state === 'loading'), then resume().
+    player.playText({
+      sourceId: 'pause-race',
+      text: '簡短測試句子。',
+      speakerKey: 'a1',
+      speakerName: 'Claude',
+      lang: 'zh-TW',
+      alreadySpokenProse: true,
+    });
+    await vi.waitFor(() => expect(rejectPendingPlay).toBeDefined());
+    expect(player.getSnapshot().state).toBe('loading');
+    player.pause();
+    expect(player.getSnapshot().state).toBe('paused');
+    rejectPendingPlay!(new DOMException('Interrupted by pause', 'AbortError'));
+    rejectPendingPlay = undefined;
+
+    // Resuming plays the loaded blob and re-binds onended to the new runToken.
+    player.resume();
+    expect(player.getSnapshot().state).toBe('playing');
+
+    // 2. Pause while resumeLoadedAudio()'s audio.play() is pending -> AbortError must NOT unpause or re-fetch.
+    deferBlobPlay = true;
+    player.pause();
+    player.resume();
+    await vi.waitFor(() => expect(rejectPendingPlay).toBeDefined());
+    const speaksBeforePause = speakCalls;
+    player.pause();
+    expect(player.getSnapshot().state).toBe('paused');
+    rejectPendingPlay!(new DOMException('Interrupted by pause', 'AbortError'));
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(player.getSnapshot().state).toBe('paused');
+    expect(speakCalls).toBe(speaksBeforePause);
+
+    // 3. Final resume plays and onended cleanly advances to idle (never stuck in 'playing').
+    player.resume();
+    expect(player.getSnapshot().state).toBe('playing');
+    audio.onended?.();
+    expect(player.getSnapshot().state).toBe('idle');
   });
 });

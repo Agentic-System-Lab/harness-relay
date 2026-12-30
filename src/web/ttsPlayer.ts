@@ -282,7 +282,13 @@ export class TtsPlayer {
    */
   unlockAudio(): void {
     if (this.prefs.mode === 'browser') return;
-    if (this.state === 'playing' || this.activeObjectUrl) return;
+    if (this.state === 'playing' || this.state === 'paused') return;
+    if (this.state === 'loading' && this.activeObjectUrl) return;
+    // Clear any preserved blob URL from a prior NotAllowedError so a new user action (e.g. Spoken briefing)
+    // can prime the shared audio element synchronously inside the tap gesture.
+    if (this.state === 'error' && this.activeObjectUrl) {
+      this.revokeObjectUrl();
+    }
     const audio = this.ensureAudioElement();
     if (!audio) return;
     primeAudioElement(audio, () => !this.activeObjectUrl && audio.src === SILENT_WAV_DATA_URI);
@@ -724,6 +730,9 @@ export class TtsPlayer {
       this.prefetchAbort?.abort();
       this.prefetchAbort = undefined;
       this.prefetch.clear();
+    } else if (this.prefs.mode !== 'browser') {
+      // Invalidate any pending HTMLAudioElement.play() promise from resumeLoadedAudio() so its AbortError cannot unpause.
+      this.runToken++;
     }
     this.state = 'paused';
     this.updateMediaSession('paused');
@@ -749,19 +758,21 @@ export class TtsPlayer {
 
   private resumeLoadedAudio(): void {
     const audio = this.audioEl;
-    if (!audio || !this.currentItem || !this.activeObjectUrl || audio.src !== this.activeObjectUrl) {
+    const item = this.currentItem;
+    if (!audio || !item || !this.activeObjectUrl || audio.src !== this.activeObjectUrl) {
       this.unlockAudio();
       this.playCurrentChunk();
       return;
     }
-    const token = this.runToken;
+    const token = ++this.runToken;
     audio.muted = false;
+    this.bindAudioHandlers(audio, item, token);
     this.error = undefined;
     this.state = 'playing';
     this.updateMediaSession('playing');
     this.emit();
     void audio.play().catch(() => {
-      if (this.runToken !== token) return;
+      if (this.runToken !== token || this.state !== 'playing') return;
       this.playCurrentChunk();
     });
   }
@@ -1144,6 +1155,35 @@ export class TtsPlayer {
     this.audioSynthesizedRate = synthRate;
     audio.playbackRate = Math.max(0.5, Math.min(2, this.prefs.rate / synthRate));
 
+    this.bindAudioHandlers(audio, item, token);
+
+    try {
+      await audio.play();
+      if (this.runToken !== token) return;
+      this.state = 'playing';
+      this.error = undefined;
+      this.emit();
+    } catch (err) {
+      if (this.runToken !== token) return;
+      if (isAutoplayBlockedError(err)) {
+        // Keep `activeObjectUrl` loaded on `audio` so tapping Play/Retry resumes immediately inside
+        // the user's tap gesture without re-synthesizing from the server.
+        this.state = 'error';
+        this.error =
+          item.lang === 'zh-TW' ? '瀏覽器阻擋了自動播放，請點一下播放繼續。' : 'Browser blocked autoplay — tap Play to continue.';
+        this.emit();
+        return;
+      }
+      audio.onended = null;
+      audio.onerror = null;
+      this.revokeObjectUrl();
+      this.state = 'error';
+      this.error = err instanceof Error ? err.message : String(err);
+      this.emit();
+    }
+  }
+
+  private bindAudioHandlers(audio: HTMLAudioElement, item: TtsQueueItem, token: number): void {
     audio.onended = () => {
       if (this.runToken !== token) return;
       audio.onended = null;
@@ -1161,31 +1201,6 @@ export class TtsPlayer {
       this.error = item.lang === 'zh-TW' ? '音訊播放失敗。' : 'Audio playback failed.';
       this.emit();
     };
-
-    try {
-      await audio.play();
-      if (this.runToken !== token) return;
-      this.state = 'playing';
-      this.error = undefined;
-      this.emit();
-    } catch (err) {
-      if (this.runToken !== token) return;
-      if (isAutoplayBlockedError(err)) {
-        // Keep `activeObjectUrl` loaded on `audio` with `onended`/`onerror` intact so tapping Play
-        // resumes immediately inside the user's tap gesture without re-synthesizing from the server.
-        this.state = 'error';
-        this.error =
-          item.lang === 'zh-TW' ? '瀏覽器阻擋了自動播放，請點一下播放繼續。' : 'Browser blocked autoplay — tap Play to continue.';
-        this.emit();
-        return;
-      }
-      audio.onended = null;
-      audio.onerror = null;
-      this.revokeObjectUrl();
-      this.state = 'error';
-      this.error = err instanceof Error ? err.message : String(err);
-      this.emit();
-    }
   }
 
   private advanceAfterItem(): void {
