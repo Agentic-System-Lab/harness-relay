@@ -43,6 +43,7 @@ import {
   CUSTOM_ACP_LIMITS,
   HANDOFF_LIMITS,
   LEAD_SKILL_AGENT_ID,
+  MEETING_LIMITS,
   SKILL_MENU_LIMITS,
   STOP_HELD,
   applyConvPermissionToAgents,
@@ -2777,14 +2778,18 @@ export function createApp({
     return c.json({ segment: meetings.toggleStar(id, segId, starred) });
   });
 
-  app.post('/api/conversations/:id/meeting/import', async (c) => {
-    const id = c.req.param('id');
-    const conv = getConv(id);
-    const b = await body<{ text?: unknown; title?: unknown }>(c);
-    if (typeof b.text !== 'string') throw new HttpError(400, t().meetingImportEmpty);
-    const title = typeof b.title === 'string' && b.title.trim() ? b.title.trim() : conv.title;
-    return c.json({ meeting: meetings.importTranscript(id, b.text, title) });
-  });
+  app.post(
+    '/api/conversations/:id/meeting/import',
+    bodyLimit({ maxSize: MEETING_LIMITS.maxImportBytes * 6 + 64 * 1024, onError: (c) => c.json({ error: t().invalidField('text') }, 413) }),
+    async (c) => {
+      const id = c.req.param('id');
+      const conv = getConv(id);
+      const b = await body<{ text?: unknown; title?: unknown }>(c);
+      if (typeof b.text !== 'string') throw new HttpError(400, t().meetingImportEmpty);
+      const title = typeof b.title === 'string' && b.title.trim() ? b.title.trim() : conv.title;
+      return c.json({ meeting: meetings.importTranscript(id, b.text, title) });
+    },
+  );
 
   app.post('/api/conversations/:id/meeting/summarize', async (c) => {
     const id = c.req.param('id');

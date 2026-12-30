@@ -10116,10 +10116,10 @@ export type MeetingSummaryRunner = 'team' | 'lead';
 /** The summary format End & summarize asks for; `auto` (Auto-detect, the default) leaves it to the members, from what they know of the meeting. */
 export type MeetingSummaryTemplate = 'auto' | 'onepage' | 'decisions' | 'client';
 /** Validation failure codes when uploading a transcript file into meeting notes. */
-export type TranscriptFileError = 'unsupported-type' | 'too-large' | 'binary' | 'empty' | 'read-failed';
+export type TranscriptFileError = 'unsupported-type' | 'too-large' | 'binary' | 'empty' | 'multiple-files' | 'read-failed';
 /** Result of validating and decoding an uploaded transcript file. */
 export type TranscriptUploadResult =
-  { ok: true; text: string; segmentCount: number } | { ok: false; reason: Exclude<TranscriptFileError, 'read-failed'> };
+  { ok: true; text: string; segmentCount: number } | { ok: false; reason: Exclude<TranscriptFileError, 'multiple-files' | 'read-failed'> };
 
 export interface MeetingContext {
   time?: string;

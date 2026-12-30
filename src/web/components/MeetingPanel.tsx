@@ -13,6 +13,7 @@ import {
   MEETING_SUMMARY_TEMPLATES,
   formatMeetingTime,
   meetingNoticeText,
+  parseImportedTranscript,
   segmentLooksActionable,
   segmentSpeakerLabel,
   validateTranscriptFileMeta,
@@ -116,6 +117,7 @@ export function MeetingPanel({
   const notesTimer = useRef<number | undefined>(undefined);
   const pendingNotes = useRef<{ convId: string; text: string } | null>(null);
   const lastMeetingId = useRef<string | undefined>(meeting?.id);
+  const importReadSeq = useRef(0);
 
   useEffect(() => {
     if (!meeting) return;
@@ -149,12 +151,10 @@ export function MeetingPanel({
   const choiceId = useId();
   const [importOpen, setImportOpen] = useState(false);
   const [importText, setImportText] = useState('');
-  const [importFile, setImportFile] = useState<{ name: string; size: number; segments: number } | null>(null);
+  const [importFile, setImportFile] = useState<{ name: string; size: number; segments: number; text: string } | null>(null);
   const [importError, setImportError] = useState('');
   const [draggingImport, setDraggingImport] = useState(false);
   const importFileInputRef = useRef<HTMLInputElement>(null);
-  const importDragDepth = useRef(0);
-  const importReadSeq = useRef(0);
   const [discardOpen, setDiscardOpen] = useState(false);
 
   const lastSummaryToken = useRef(openSummaryToken ?? 0);
@@ -327,9 +327,18 @@ export function MeetingPanel({
     }
   };
 
+  const importLimitLabel = formatBytes(MEETING_LIMITS.maxImportBytes);
+  const importFileErrorMessage = (reason: keyof typeof m.importFileErrors) => {
+    const entry = m.importFileErrors[reason];
+    return typeof entry === 'function' ? entry(importLimitLabel) : entry;
+  };
+  const importEditedSegments = useMemo(() => {
+    if (!importFile || importText === importFile.text) return null;
+    return parseImportedTranscript(importText).length;
+  }, [importFile, importText]);
+
   const closeImport = () => {
     importReadSeq.current += 1;
-    importDragDepth.current = 0;
     setImportOpen(false);
     setImportText('');
     setImportFile(null);
@@ -350,57 +359,66 @@ export function MeetingPanel({
     setImportError('');
     const metaErr = validateTranscriptFileMeta(file);
     if (metaErr) {
-      setImportError(m.importFileErrors[metaErr]);
+      setImportError(importFileErrorMessage(metaErr));
       return;
     }
     let bytes: Uint8Array;
     try {
       bytes = new Uint8Array(await file.arrayBuffer());
     } catch {
-      if (seq === importReadSeq.current) setImportError(m.importFileErrors['read-failed']);
+      if (seq === importReadSeq.current) setImportError(importFileErrorMessage('read-failed'));
       return;
     }
     if (seq !== importReadSeq.current) return;
     const result = validateTranscriptUpload(file, bytes);
     if (!result.ok) {
-      setImportError(m.importFileErrors[result.reason]);
+      setImportError(importFileErrorMessage(result.reason));
       return;
     }
     setImportText(result.text);
-    setImportFile({ name: file.name, size: file.size, segments: result.segmentCount });
+    setImportFile({ name: file.name, size: bytes.byteLength, segments: result.segmentCount, text: result.text });
     setImportError('');
   };
 
   const handleImportDragEnter = (e: DragEvent<HTMLDivElement>) => {
-    if (busy || !e.dataTransfer.types.includes('Files')) return;
+    if (!e.dataTransfer.types.includes('Files')) return;
     e.preventDefault();
-    importDragDepth.current += 1;
-    setDraggingImport(true);
+    if (!busy) setDraggingImport(true);
   };
 
   const handleImportDragOver = (e: DragEvent<HTMLDivElement>) => {
-    if (busy || !e.dataTransfer.types.includes('Files')) return;
+    if (!e.dataTransfer.types.includes('Files')) return;
     e.preventDefault();
-    e.dataTransfer.dropEffect = 'copy';
+    e.dataTransfer.dropEffect = busy ? 'none' : 'copy';
   };
 
   const handleImportDragLeave = (e: DragEvent<HTMLDivElement>) => {
     if (!e.dataTransfer.types.includes('Files')) return;
-    importDragDepth.current = Math.max(0, importDragDepth.current - 1);
-    if (importDragDepth.current === 0) setDraggingImport(false);
+    if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDraggingImport(false);
   };
 
   const handleImportDrop = (e: DragEvent<HTMLDivElement>) => {
     if (!e.dataTransfer.types.includes('Files')) return;
     e.preventDefault();
-    importDragDepth.current = 0;
     setDraggingImport(false);
     if (busy) return;
+    if (e.dataTransfer.files.length > 1) {
+      setImportError(importFileErrorMessage('multiple-files'));
+      return;
+    }
     void handleImportFile(e.dataTransfer.files?.[0]);
   };
 
   const handleImport = async () => {
     if (!importText.trim()) return;
+    if (importText.includes('\u0000')) {
+      setImportError(importFileErrorMessage('binary'));
+      return;
+    }
+    if (importText.length > MEETING_LIMITS.maxImportChars) {
+      setImportError(importFileErrorMessage('too-large'));
+      return;
+    }
     setBusy(true);
     setLocalError('');
     setImportError('');
@@ -1124,10 +1142,12 @@ export function MeetingPanel({
           <div className={`meeting-import-dropzone ${draggingImport ? 'dragging' : ''}`}>
             <div className="meeting-import-dropzone-copy">
               <strong>{importFile ? importFile.name : m.importFilePrompt}</strong>
-              <span className="muted small">
+              <span className="muted small" role="status" aria-live="polite">
                 {importFile
-                  ? m.importFileLoaded(importFile.segments, formatBytes(importFile.size))
-                  : m.importFileHint(formatBytes(MEETING_LIMITS.maxImportBytes))}
+                  ? importEditedSegments !== null
+                    ? m.importFileEdited(importEditedSegments)
+                    : m.importFileLoaded(importFile.segments, formatBytes(importFile.size))
+                  : m.importFileHint(importLimitLabel)}
               </span>
             </div>
             <div className="meeting-import-dropzone-actions">

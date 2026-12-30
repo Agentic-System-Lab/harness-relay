@@ -287,11 +287,65 @@ test.describe('Import transcript file upload', () => {
       mimeType: 'application/x-subrip',
       buffer: Buffer.from(SAMPLE_SRT, 'utf8'),
     });
+    // Editing the textarea after upload updates the live edited segment count instead of keeping stale metadata.
+    const box = dialog.getByRole('textbox', { name: 'Transcript text' });
+    await box.fill(`${SAMPLE_SRT}\n\n3\n00:00:25,000 --> 00:00:30,000\nDave: Shipped!`);
+    await expect(dialog).toContainText('Edited · 3 segments ready');
+
+    // Replace file resets to the new file's metadata; binary & oversized errors show inline alerts.
+    await fileInput.setInputFiles({
+      name: 'binary.txt',
+      mimeType: 'text/plain',
+      buffer: Buffer.from([0x41, 0x00, 0x42]),
+    });
+    await expect(dialog.getByRole('alert')).toContainText('plain-text transcript');
+    await fileInput.setInputFiles({
+      name: 'oversized.txt',
+      mimeType: 'text/plain',
+      buffer: Buffer.alloc(512 * 1024 + 1, 0x61),
+    });
+    await expect(dialog.getByRole('alert')).toContainText('512 KB');
+
+    await fileInput.setInputFiles({
+      name: 'launch.srt',
+      mimeType: 'application/x-subrip',
+      buffer: Buffer.from(SAMPLE_SRT, 'utf8'),
+    });
+    await expect(dialog.getByRole('alert')).toBeHidden();
     await dialog.getByRole('button', { name: 'Import transcript' }).click();
     await expect(dialog).toBeHidden();
     const meetingPanel = page.locator('.meeting-panel');
     await expect(meetingPanel).toContainText('Let us review the launch checklist.');
     await expect(meetingPanel).toContainText('Tests and docs are ready.');
+
+    // Opening Import transcript from the panel's ⋯ menu after import also supports drag-and-drop and multi-file rejection.
+    await meetingPanel.getByRole('button', { name: 'More meeting actions' }).click();
+    await page.getByRole('menuitem', { name: 'Import transcript' }).click();
+    await expect(dialog).toBeVisible();
+
+    const multi = await page.evaluateHandle(() => {
+      const dt = new DataTransfer();
+      dt.items.add(new File(['[00:01] A: one'], 'one.txt', { type: 'text/plain' }));
+      dt.items.add(new File(['[00:02] B: two'], 'two.txt', { type: 'text/plain' }));
+      return dt;
+    });
+    await dialog.dispatchEvent('drop', { dataTransfer: multi });
+    await expect(dialog.getByRole('alert')).toContainText('one transcript file at a time');
+
+    const single = await page.evaluateHandle(() => {
+      const dt = new DataTransfer();
+      dt.items.add(new File(['[00:30] Eve: Dropped via drag and drop.'], 'dropped.txt', { type: 'text/plain' }));
+      return dt;
+    });
+    await dialog.dispatchEvent('dragenter', { dataTransfer: single });
+    await expect(dialog.locator('.meeting-import-dropzone')).toHaveClass(/dragging/);
+    await dialog.dispatchEvent('drop', { dataTransfer: single });
+    await expect(dialog.locator('.meeting-import-dropzone')).not.toHaveClass(/dragging/);
+    await expect(dialog).toContainText('dropped.txt');
+    await expect(dialog).toContainText('1 segment ready');
+    await dialog.getByRole('button', { name: 'Import transcript' }).click();
+    await expect(dialog).toBeHidden();
+    await expect(meetingPanel).toContainText('Dropped via drag and drop.');
   });
 
   test.describe('touch target on mobile', () => {
