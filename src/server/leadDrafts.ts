@@ -13,7 +13,6 @@ import {
   isEffortAllowed,
   resolveRunEffort,
   type Permission,
-  type ChatClarifyBriefDraft,
   type ChecksDraftRequest,
   type ChecksRevision,
   type CrossProjectRelay,
@@ -95,7 +94,6 @@ import {
   workspaceAskContext,
   type WorkspaceAskSnapshotInput,
 } from './workspaceAsk';
-import { CHAT_CLARIFY_BRIEF_BRIEFING, CHAT_CLARIFY_BRIEF_SCHEMA, buildChatClarifyBriefPrompt, decideChatClarifyBrief } from './chatClarify';
 import {
   PROJECT_BRIEF_BRIEFING,
   PROJECT_BRIEF_SCHEMA,
@@ -413,25 +411,6 @@ export class LeadDrafts {
       }),
       meta: answer.meta,
     }));
-  }
-
-  /**
-   * Read-only synthesis of a standalone single-chat clarification discussion into an editable
-   * specification brief for the user to review before assembling the execution team.
-   */
-  async chatClarifyBrief(
-    o: { convId: string; originalQuestion: string; transcript: readonly TranscriptEntry[]; cwds?: string[] },
-    signal?: AbortSignal,
-  ): Promise<ChatClarifyBriefDraft> {
-    const answer = await this.run({
-      key: `chat-clarify.${o.convId}`,
-      cwds: o.cwds,
-      prompt: buildChatClarifyBriefPrompt({ originalQuestion: o.originalQuestion, transcript: o.transcript }),
-      systemPrompt: CHAT_CLARIFY_BRIEF_BRIEFING,
-      outputSchema: CHAT_CLARIFY_BRIEF_SCHEMA,
-      signal,
-    });
-    return this.decide(() => ({ ...decideChatClarifyBrief(answer.raw), meta: answer.meta }));
   }
 
   /**

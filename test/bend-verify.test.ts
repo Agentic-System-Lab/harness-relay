@@ -15637,72 +15637,61 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
     }
   });
 
-  it('cross-checks Bend chat_clarify model and relay_guide topics against real TS code', async () => {
+  it('cross-checks Bend chat_clarify model (designClarify, notifications, and relay_guide topics) against real TS code', async () => {
     const cc = await load('chat_clarify');
-    const {
-      isChatClarifying,
-      chatClarifyForcesReadOnly,
-      chatClarifyBlocksAutoTeam,
-      chatClarifyCreationAllowed,
-      chatClarifyCanSynthesize,
-      chatClarifyCanLaunch,
-      chatClarifyShowsFollowUpRoute,
-      chatClarifyEditClearsSynthesis,
-    } = await import('../src/shared/chatClarify');
+    const { designClarifyAllowed, resumesWithAutoTeam, skipDesignClarifyAllowed, taskUserMessageNotifies } =
+      await import('../src/shared/designClarify');
+    const { needsOf } = await import('../src/shared/notify');
     const { RELAY_GUIDE_TOPICS, relayGuide } = await import('../src/server/prompt');
     const { guideTool } = await import('../src/server/gateway');
 
-    const statusPairs = [
-      [undefined, { $: 'StatusNone' }],
-      ['clarifying', { $: 'StatusClarifying' }],
-      ['synthesizing', { $: 'StatusSynthesizing' }],
-      ['ready', { $: 'StatusReady' }],
-      ['failed', { $: 'StatusFailed' }],
-      ['done', { $: 'StatusDone' }],
+    const bools = [false, true] as const;
+    const roundPairs = [
+      [0, { $: 'Rounds0' }],
+      [1, { $: 'Rounds1' }],
+      [2, { $: 'Rounds2Plus' }],
+      [3, { $: 'Rounds2Plus' }],
     ] as const;
 
-    for (const [tsStatus, bendStatus] of statusPairs) {
-      const clarifyObj = tsStatus ? { status: tsStatus } : undefined;
-      expect(isChatClarifying(clarifyObj), `is_clarifying:${String(tsStatus)}`).toBe(Boolean(cc.is_clarifying!(bendStatus)));
-      expect(chatClarifyForcesReadOnly(tsStatus), `forces_ro:${String(tsStatus)}`).toBe(Boolean(cc.forces_read_only!(bendStatus)));
-      expect(chatClarifyBlocksAutoTeam(tsStatus), `blocks_auto:${String(tsStatus)}`).toBe(Boolean(cc.blocks_auto_team!(bendStatus)));
-      expect(chatClarifyEditClearsSynthesis(tsStatus), `edit_clears:${String(tsStatus)}`).toBe(
-        Boolean(cc.edit_clears_synthesis!(bendStatus)),
+    for (const isSchedule of bools) {
+      for (const unattended of bools) {
+        for (const noClarify of bools) {
+          for (const [priorClarifyCount, bendRounds] of roundPairs) {
+            expect(
+              designClarifyAllowed({ isSchedule, unattended, noClarify, priorClarifyCount }),
+              `design_clarify:${isSchedule}/${unattended}/${noClarify}/${priorClarifyCount}`,
+            ).toBe(Boolean(cc.design_clarify_allowed!(isSchedule, unattended, noClarify, bendRounds)));
+          }
+        }
+      }
+    }
+
+    for (const isClarifyDesign of bools) {
+      expect(resumesWithAutoTeam(isClarifyDesign ? { clarifyDesign: true } : {}), `resume:${isClarifyDesign}`).toBe(
+        Boolean(cc.resumes_with_auto_team!(isClarifyDesign)),
       );
     }
 
-    const bools = [false, true] as const;
-    for (const inProject of bools) {
-      for (const autoTeam of bools) {
-        for (const hasFirstMessage of bools) {
-          for (const hasSkills of bools) {
-            expect(
-              chatClarifyCreationAllowed({ inProject, autoTeam, hasFirstMessage, hasSkills }),
-              `create:${inProject}/${autoTeam}/${hasFirstMessage}/${hasSkills}`,
-            ).toBe(Boolean(cc.creation_allowed!(inProject, autoTeam, hasFirstMessage, hasSkills)));
-          }
-        }
+    for (const hasClarifyPause of bools) {
+      for (const busy of bools) {
+        expect(skipDesignClarifyAllowed({ hasClarifyPause, busy }), `skip:${hasClarifyPause}/${busy}`).toBe(
+          Boolean(cc.skip_clarify_allowed!(hasClarifyPause, busy)),
+        );
       }
     }
 
-    for (const active of bools) {
+    for (const asking of bools) {
       for (const running of bools) {
-        for (const answered of bools) {
-          expect(chatClarifyCanSynthesize(active, running, answered), `synth:${active}/${running}/${answered}`).toBe(
-            Boolean(cc.can_synthesize!(active, running, answered)),
-          );
-        }
-        for (const hasBrief of bools) {
-          for (const skip of bools) {
-            expect(chatClarifyCanLaunch(active, running, hasBrief, skip), `launch:${active}/${running}/${hasBrief}/${skip}`).toBe(
-              Boolean(cc.can_launch!(active, running, hasBrief, skip)),
-            );
-          }
-        }
+        expect(needsOf({ asking, running }) === 'answer', `need:${asking}/${running}`).toBe(
+          Boolean(cc.clarify_triggers_answer_need!(asking, running)),
+        );
       }
-      for (const agentCount of [0, 1, 2, 3]) {
-        expect(chatClarifyShowsFollowUpRoute(active, agentCount), `route:${active}/${agentCount}`).toBe(
-          Boolean(cc.shows_follow_up_route!(active, agentCount > 1)),
+    }
+
+    for (const sent of bools) {
+      for (const toUser of bools) {
+        expect(taskUserMessageNotifies(sent, toUser), `task_user_msg:${sent}/${toUser}`).toBe(
+          Boolean(cc.task_user_message_notifies!(sent, toUser)),
         );
       }
     }

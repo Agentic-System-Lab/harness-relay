@@ -614,13 +614,7 @@ export const api = {
     skills?: SkillRequest[];
     /** Optional soft spending limit for this conversation. */
     budget?: BudgetLimit;
-    /** Standalone auto-team chat: clarify requirements with the lead member (read-only) before assembling the team. */
-    clarifyFirst?: boolean;
   }) => postTask<Conversation>('/api/conversations', b),
-  synthesizeChatClarify: (id: string, force = false) =>
-    request<Conversation>('POST', `/api/conversations/${encodeURIComponent(id)}/clarify/synthesize`, force ? { force: true } : {}),
-  launchChatClarify: (id: string, opts: { brief?: string; skip?: boolean } = {}) =>
-    request<{ ok: true; conversation: Conversation }>('POST', `/api/conversations/${encodeURIComponent(id)}/clarify/launch`, opts),
   updateConversation: (
     id: string,
     b: Partial<Pick<Conversation, 'title' | 'agents' | 'settings'>> & { budget?: BudgetLimit | null; createCwd?: boolean },
@@ -1222,6 +1216,7 @@ export const api = {
       `/api/conversations/${id}/messages/${messageId}/confirm-plan`,
       applyRecommendations?.length ? { applyRecommendations } : undefined,
     ),
+  skipDesignClarify: (id: string) => request<{ ok: true }>('POST', `/api/conversations/${encodeURIComponent(id)}/clarify/skip`),
   applyPlanRecommendations: (id: string, messageId: string, itemIds: string[]) =>
     request<{ applied: string[]; needsSignIn: string[]; needsConnection: string[] }>(
       'POST',

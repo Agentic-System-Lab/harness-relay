@@ -1,90 +1,71 @@
 import Base
 
-# Formal model of Harness Relay's standalone single-chat requirements clarification ("Clarify first",
-# `src/shared/chatClarify.ts`) and on-demand `relay_guide` topic coverage (`src/server/prompt.ts`).
+# Formal model of Harness Relay's lightweight on-demand requirements clarification during Auto Team
+# design (`src/shared/designClarify.ts`), active project task user notifications, and on-demand
+# `relay_guide` topic coverage (`src/server/prompt.ts`).
 #
 # Invariants proved in LAWS.bend / PROOF.bend:
-# 1. Active single-chat clarification (`Clarifying`, `Synthesizing`, `Ready`, `Failed`) ALWAYS forces
-#    strictly read-only execution and blocks Auto Team design; `None` and `Done` never do.
-# 2. Creating a chat in clarify-first mode requires standalone (`!in_project`), `auto_team`,
-#    a non-empty first message, and no `/` skills.
-# 3. Synthesizing a specification brief requires active clarification, idle chat, and a user answer
-#    after a completed lead reply.
-# 4. Launching the execution team requires active clarification, idle chat, and either a non-empty
-#    brief or explicit `skip`.
-# 5. Follow-up routing bar is suppressed while clarifying with a sole lead member (`agent_count <= 1`).
-# 6. Edit-and-resend/rewind clears `Ready`, `Failed`, and `Synthesizing` back to `Clarifying`, never
-#    mutating `Clarifying`, `Done`, or `None`.
-# 7. Every supported `relay_guide` topic (`Handoffs`, `Preview`, `Schedule`, `GenerativeUi`) is known
+# 1. Lead-member team-design clarification (`choice: "clarify"`) is NEVER allowed for scheduled runs,
+#    unattended runs, explicit user skip (`no_clarify`), or once `MAX_DESIGN_CLARIFY_ROUNDS` (2)
+#    consecutive clarification rounds have occurred; it IS allowed for interactive runs below cap.
+# 2. Answering a conversation pause re-enters Auto Team design iff `pause.clarifyDesign` is true.
+# 3. Skipping a lead-design clarification (`POST /api/conversations/:id/clarify/skip`) is allowed
+#    iff the conversation is idle and currently paused on a lead-design clarification.
+# 4. Clarifying questions pause the conversation (`asking == True`, `running == False`), producing
+#    an urgent `answer` need (notifying the user and appearing in Needs attention).
+# 5. A project task's `<task-message to="user">` triggers inbox + push notification iff it was sent
+#    and addressed to the user.
+# 6. Every supported `relay_guide` topic (`Handoffs`, `Preview`, `Schedule`, `GenerativeUi`) is known
 #    and returns a full on-demand guide; unknown topics are rejected.
 
-type ClarifyStatus is Data:
-  StatusNone{}
-  StatusClarifying{}
-  StatusSynthesizing{}
-  StatusReady{}
-  StatusFailed{}
-  StatusDone{}
+type ClarifyRounds is Data:
+  Rounds0{}
+  Rounds1{}
+  Rounds2Plus{}
 
-def is_clarifying(s: ClarifyStatus) -> Bool:
-  match s:
-    case StatusNone{}:
-      False{}
-    case StatusDone{}:
-      False{}
-    case _:
+def rounds_below_cap(r: ClarifyRounds) -> Bool:
+  match r:
+    case Rounds0{}:
       True{}
+    case Rounds1{}:
+      True{}
+    case Rounds2Plus{}:
+      False{}
 
-def forces_read_only(s: ClarifyStatus) -> Bool:
-  is_clarifying(s)
-
-def blocks_auto_team(s: ClarifyStatus) -> Bool:
-  is_clarifying(s)
-
-def creation_allowed(
-  in_project: Bool,
-  auto_team: Bool,
-  has_first_msg: Bool,
-  has_skills: Bool
+def design_clarify_allowed(
+  is_schedule: Bool,
+  unattended: Bool,
+  no_clarify: Bool,
+  prior_rounds: ClarifyRounds
 ) -> Bool:
-  match in_project auto_team has_first_msg has_skills:
-    case False{} True{} True{} False{}:
-      True{}
-    case _ _ _ _:
-      False{}
-
-def can_synthesize(active: Bool, running: Bool, user_answered_lead: Bool) -> Bool:
-  match active running user_answered_lead:
-    case True{} False{} True{}:
-      True{}
+  match is_schedule unattended no_clarify:
+    case False{} False{} False{}:
+      rounds_below_cap(prior_rounds)
     case _ _ _:
       False{}
 
-def can_launch(active: Bool, running: Bool, has_brief: Bool, skip: Bool) -> Bool:
-  match active running has_brief skip:
-    case True{} False{} True{} _:
-      True{}
-    case True{} False{} False{} True{}:
-      True{}
-    case _ _ _ _:
-      False{}
+def resumes_with_auto_team(is_clarify_design: Bool) -> Bool:
+  is_clarify_design
 
-def shows_follow_up_route(active: Bool, has_multi_agents: Bool) -> Bool:
-  match active has_multi_agents:
+def skip_clarify_allowed(has_clarify_pause: Bool, busy: Bool) -> Bool:
+  match has_clarify_pause busy:
     case True{} False{}:
-      False{}
+      True{}
     case _ _:
-      True{}
+      False{}
 
-def edit_clears_synthesis(s: ClarifyStatus) -> Bool:
-  match s:
-    case StatusReady{}:
+def clarify_triggers_answer_need(asking: Bool, running: Bool) -> Bool:
+  match asking running:
+    case True{} False{}:
       True{}
-    case StatusFailed{}:
+    case _ _:
+      False{}
+
+def task_user_message_notifies(sent: Bool, to_user: Bool) -> Bool:
+  match sent to_user:
+    case True{} True{}:
       True{}
-    case StatusSynthesizing{}:
-      True{}
-    case _:
+    case _ _:
       False{}
 
 type GuideTopic is Data:

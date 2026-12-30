@@ -64,7 +64,6 @@ import { canInstallRecommendedCli, canRemoveRecommendedCli, recommendedToolById 
 import { aboutInfo, relayVersion } from './about';
 import { CliInstaller } from './cliInstall';
 import { SandboxSetup } from './sandboxSetup';
-import { chatClarifyCreationAllowed, chatClarifyEditClearsSynthesis, isChatClarifying } from '../shared/chatClarify';
 import { composerSubmitWakesTask, messageTargetKind } from '../shared/projectAsk';
 import { ledgerEntryExternallyVisible, projectLedgerNeedsReview } from '../shared/projectLedger';
 import { isCrossProjectIntent, isProjectLinkRelation } from '../shared/crossProject';
@@ -1105,20 +1104,6 @@ export function createApp({
         return false;
       }
     });
-
-  /** An optional JSON object body: empty body yields `{}`, malformed or non-object JSON throws 400. */
-  async function optionalBody<T extends Record<string, unknown>>(c: Context): Promise<Partial<T>> {
-    const raw = await c.req.text();
-    if (!raw.trim()) return {};
-    let value: unknown;
-    try {
-      value = JSON.parse(raw);
-    } catch {
-      throw new HttpError(400, 'Invalid JSON body');
-    }
-    if (value === null || typeof value !== 'object' || Array.isArray(value)) throw new HttpError(400, 'Invalid JSON body');
-    return value as Partial<T>;
-  }
 
   /** The request's JSON body, which must be an object. */
   async function body<T>(c: Context): Promise<T> {
@@ -3087,14 +3072,6 @@ export function createApp({
     const goal = b.goal === undefined ? undefined : taskText(b.goal, 'goal', TASK_LIMITS.goalChars);
     // A task group needs a goal: given now, or the one it has (never cleared).
     if (b.task && !(goal ?? group.task?.goal)) throw new HttpError(400, t().taskGoalRequired);
-    // Converting a plain group with an active single-chat clarification into a project would break
-    // standalone clarification invariants: ask the user to start the team or skip clarification first.
-    if (b.task && !group.task) {
-      const groupThreads = store.list(() => false).filter((ch) => ch.groupId === group.id);
-      if (groupThreads.some((ch) => isChatClarifying(store.get(ch.id)?.clarify))) {
-        throw new HttpError(409, t().chatClarifyCannotMoveToProject);
-      }
-    }
     if (!b.task && b.attachments !== undefined) throw new HttpError(400, t().invalidField('attachments'));
     if (!b.task && b.permission !== undefined) throw new HttpError(400, t().invalidField('permission'));
     if (!b.task && b.leadReview !== undefined) throw new HttpError(400, t().invalidField('leadReview'));
@@ -4472,11 +4449,9 @@ export function createApp({
         dependsOn?: unknown;
         waitForDepends?: unknown;
         skills?: unknown;
-        clarifyFirst?: unknown;
       }
     >(c);
     if (b.firstMessage !== undefined && typeof b.firstMessage !== 'string') throw new HttpError(400, t().invalidField('firstMessage'));
-    if (b.clarifyFirst !== undefined && typeof b.clarifyFirst !== 'boolean') throw new HttpError(400, t().invalidField('clarifyFirst'));
     // Skills picked in New chat (`POST /api/new-chat/skills`' menu), each for a CLI, with a first message to send
     // (auto team): one's member becomes the chat's team of one, with no team designed; several go to the team the
     // lead member designs for them.
@@ -4490,18 +4465,6 @@ export function createApp({
     // A task of a project: the project's tasks it depends on (none in another group, nor in none).
     const dependsOn = b.dependsOn === undefined ? undefined : taskDependsOn(b.dependsOn, groupId);
     const firstMessage = b.firstMessage?.trim();
-    const clarifyFirst = b.clarifyFirst === true;
-    if (
-      clarifyFirst &&
-      !chatClarifyCreationAllowed({
-        inProject: Boolean(groupId),
-        autoTeam: b.settings?.autoTeam === true,
-        hasFirstMessage: Boolean(firstMessage),
-        hasSkills: Boolean(skills?.length),
-      })
-    ) {
-      throw new HttpError(400, t().chatClarifyNotAllowed);
-    }
     if (b.attachments !== undefined && (!Array.isArray(b.attachments) || (b.attachments.length && !firstMessage))) {
       throw new HttpError(400, t().invalidField('attachments'));
     }
@@ -4514,13 +4477,8 @@ export function createApp({
       }
       const now = Date.now();
       // Auto team: the lead agent designs the team for each question, starting with the first.
-      // Clarify-first: starts with a sole read-only lead member until the user confirms the spec.
       // The agents first: creating a missing working directory is a side effect.
-      const agents = clarifyFirst
-        ? [orchestrator.makeClarifyLeadMember()]
-        : b.settings?.autoTeam === true
-          ? []
-          : validateAgents(b.agents, getLimits().maxTeamAgents);
+      const agents = b.settings?.autoTeam === true ? [] : validateAgents(b.agents, getLimits().maxTeamAgents);
       assertKnownProviders(agents.map((a) => a.provider));
       assertNoPausedAssignment(agents);
       // In a project with folder(s): those folders alone, whatever folders were sent (its team works in its own worktree of each).
@@ -4542,32 +4500,11 @@ export function createApp({
         agentState: {},
         worktrees: {},
         ...(budget ? { budget } : {}),
-        ...(clarifyFirst && firstMessage
-          ? { clarify: { status: 'clarifying' as const, originalQuestion: firstMessage, updatedAt: now } }
-          : {}),
       };
       await newConversation(conv, first, request, false, groupId, dependsOn, b.waitForDepends === true);
       return conv;
     });
     return c.json(clientConv(created));
-  });
-
-  app.post('/api/conversations/:id/clarify/synthesize', async (c) => {
-    const b = await optionalBody<{ force?: unknown }>(c);
-    if (b.force !== undefined && typeof b.force !== 'boolean') throw new HttpError(400, t().invalidField('force'));
-    const conv = await orchestrator.synthesizeChatClarify(c.req.param('id'), b.force === true);
-    return c.json(clientConv(conv));
-  });
-
-  app.post('/api/conversations/:id/clarify/launch', async (c) => {
-    const b = await optionalBody<{ brief?: unknown; skip?: unknown }>(c);
-    if (b.brief !== undefined && typeof b.brief !== 'string') throw new HttpError(400, t().invalidField('brief'));
-    if (b.skip !== undefined && typeof b.skip !== 'boolean') throw new HttpError(400, t().invalidField('skip'));
-    const conv = await orchestrator.launchChatClarify(c.req.param('id'), {
-      ...(typeof b.brief === 'string' ? { brief: b.brief } : {}),
-      ...(b.skip === true ? { skip: true } : {}),
-    });
-    return c.json({ ok: true, conversation: clientConv(conv) }, 202);
   });
 
   function scheduleFileChanges(input: unknown) {
@@ -4731,11 +4668,6 @@ export function createApp({
       t().busySettings,
       async () => {
         const agents = b.agents ? applyDiscoveryLeadEdit(conv, validateAgents(b.agents, getLimits().maxTeamAgents)) : conv.agents;
-        if (b.agents && isChatClarifying(conv.clarify)) {
-          if (agents.length !== 1 || agents[0]!.id !== conv.agents[0]?.id) {
-            throw new HttpError(409, t().chatClarifyAgentsFixed);
-          }
-        }
         assertKnownProviders(agents.map((a) => a.provider));
         if (b.agents) assertNoPausedAssignment(agents, conv.agents);
         // After the agents: creating a missing working directory is a side effect.
@@ -4760,15 +4692,9 @@ export function createApp({
           else delete next.steer;
         }
         const prevPermission = conv.settings.permission;
-        const prevCwds = cwdsOf(conv.settings);
-        const nextCwds = cwdsOf(next);
-        const cwdsChanged = prevCwds.length !== nextCwds.length || prevCwds.some((d, i) => d !== nextCwds[i]);
         const nextAgents = b.agents ? agents : applyConvPermissionToAgents(prevPermission, next.permission, agents);
         conv.agents = nextAgents;
         conv.settings = next;
-        if (cwdsChanged && conv.clarify && chatClarifyEditClearsSynthesis(conv.clarify.status)) {
-          conv.clarify = { status: 'clarifying', originalQuestion: conv.clarify.originalQuestion, updatedAt: Date.now() };
-        }
         confirmed = orchestrator.teamSetByHand(conv, Boolean(b.agents), prevPermission);
         return save();
       },
@@ -6982,6 +6908,12 @@ export function createApp({
     const kind = c.req.query('kind') ?? 'child';
     if (kind !== 'child' && kind !== 'topic') throw new HttpError(400, t().badBranchKind);
     return c.json(forClient(await orchestrator.branch(c.req.param('id'), c.req.param('messageId'), kind)));
+  });
+
+  // Skip a lead-member team-design clarification pause and design the team immediately.
+  app.post('/api/conversations/:id/clarify/skip', async (c) => {
+    await orchestrator.skipDesignClarify(c.req.param('id'));
+    return c.json({ ok: true }, 202);
   });
 
   // Accept the team the lead agent designed for a question (auto team); that team then answers it.

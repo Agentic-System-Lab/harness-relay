@@ -14915,38 +14915,20 @@ def Laws.policy_handoff_apply_switches_existing_member():
 def Laws.policy_handoff_apply_adds_and_switches_provider():
   {==}
 
-# --- 26. Single-chat requirements clarification & on-demand relay_guide -----
+# --- 26. On-demand team-design clarification, project task alerts & relay_guide ---
 
-def Laws.chat_clarify_forces_read_only_matches_active(s):
+def Laws.design_clarify_refuses_schedule(unattended, no_clarify, r):
   {==}
 
-def Laws.chat_clarify_active_states_force_read_only():
-  {==}
-
-def Laws.chat_clarify_blocks_auto_team_matches_active(s):
-  {==}
-
-def Laws.chat_clarify_active_states_block_auto_team():
-  {==}
-
-def Laws.chat_clarify_done_never_forces_read_only():
-  {==}
-
-def Laws.chat_clarify_none_never_forces_read_only():
-  {==}
-
-def Laws.chat_clarify_creation_refuses_project(auto_team, has_msg, has_skills):
-  {==}
-
-def Laws.chat_clarify_creation_requires_auto_team(in_proj, has_msg, has_skills):
-  match in_proj:
+def Laws.design_clarify_refuses_unattended(is_sched, no_clarify, r):
+  match is_sched:
     case True{}:
       {==}
     case False{}:
       {==}
 
-def Laws.chat_clarify_creation_requires_first_message(in_proj, auto_team, has_skills):
-  match in_proj auto_team:
+def Laws.design_clarify_refuses_explicit_skip(is_sched, unattended, r):
+  match is_sched unattended:
     case True{} _:
       {==}
     case False{} True{}:
@@ -14954,43 +14936,25 @@ def Laws.chat_clarify_creation_requires_first_message(in_proj, auto_team, has_sk
     case False{} False{}:
       {==}
 
-def Laws.chat_clarify_creation_refuses_skills(in_proj, auto_team, has_msg):
-  match in_proj auto_team has_msg:
+def Laws.design_clarify_refuses_at_cap(is_sched, unattended, no_clarify):
+  match is_sched unattended no_clarify:
+    case False{} False{} False{}:
+      {==}
+    case False{} False{} True{}:
+      {==}
+    case False{} True{} _:
+      {==}
     case True{} _ _:
       {==}
-    case False{} True{} True{}:
-      {==}
-    case False{} True{} False{}:
-      {==}
-    case False{} False{} _:
-      {==}
 
-def Laws.chat_clarify_creation_allowed_when_valid():
+def Laws.design_clarify_allowed_interactive_below_cap():
   {==}
 
-def Laws.chat_clarify_synthesize_requires_active_idle_answered(active, running, answered):
-  match active running answered:
-    case True{} False{} True{}:
-      {==}
-    case True{} False{} False{}:
-      {==}
-    case True{} True{} _:
-      {==}
-    case False{} _ _:
-      {==}
-
-def Laws.chat_clarify_inactive_never_launches(running, has_brief, skip):
+def Laws.design_clarify_resumes_auto_team_only_for_clarify_pause():
   {==}
 
-def Laws.chat_clarify_launch_refuses_while_running(active, has_brief, skip):
-  match active:
-    case True{}:
-      {==}
-    case False{}:
-      {==}
-
-def Laws.chat_clarify_launch_requires_brief_or_skip(active, running):
-  match active running:
+def Laws.design_clarify_skip_requires_pause_and_idle(has_pause, busy):
+  match has_pause busy:
     case True{} True{}:
       {==}
     case True{} False{}:
@@ -14998,24 +14962,23 @@ def Laws.chat_clarify_launch_requires_brief_or_skip(active, running):
     case False{} _:
       {==}
 
-def Laws.chat_clarify_launch_allowed_with_brief(skip):
-  {==}
-
-def Laws.chat_clarify_launch_allowed_with_skip(has_brief):
-  match has_brief:
-    case True{}:
+def Laws.design_clarify_triggers_answer_need_when_idle(asking, running):
+  match asking running:
+    case True{} True{}:
       {==}
-    case False{}:
+    case True{} False{}:
+      {==}
+    case False{} _:
       {==}
 
-def Laws.chat_clarify_hides_follow_up_route_for_sole_lead():
-  {==}
-
-def Laws.chat_clarify_edit_clears_ready_failed_and_synthesizing():
-  {==}
-
-def Laws.chat_clarify_edit_leaves_clarifying_done_none():
-  {==}
+def Laws.task_user_message_notifies_iff_sent_to_user(sent, to_user):
+  match sent to_user:
+    case True{} True{}:
+      {==}
+    case True{} False{}:
+      {==}
+    case False{} _:
+      {==}
 
 def Laws.relay_guide_supports_all_four_topics():
   {==}

@@ -40,7 +40,6 @@ import type {
   AgentWorktree,
   FileChange,
   MessageChanges,
-  ChatClarifyState,
   ChatMessage,
   Conversation,
   BudgetLimit,
@@ -331,7 +330,6 @@ interface ConversationRow {
   branch: string | null;
   budget: string | null;
   task_role: string | null;
-  clarify_json?: string | null;
 }
 
 interface AgentRow {
@@ -517,27 +515,6 @@ function parseProjectStart(value: string | null): ProjectStart | undefined {
 
 function parseTaskRole(value: string | null | undefined): TaskThreadRole | undefined {
   return value === 'discovery' ? 'discovery' : undefined;
-}
-
-const CLARIFY_STATUSES = new Set(['clarifying', 'synthesizing', 'ready', 'failed', 'done']);
-
-function parseClarify(value: string | null | undefined): ChatClarifyState | undefined {
-  if (!value) return undefined;
-  const raw = parseJson<Record<string, unknown> | null>(value, null);
-  if (!raw || typeof raw !== 'object') return undefined;
-  const status =
-    typeof raw.status === 'string' && CLARIFY_STATUSES.has(raw.status) ? (raw.status as ChatClarifyState['status']) : undefined;
-  const originalQuestion = typeof raw.originalQuestion === 'string' ? raw.originalQuestion : undefined;
-  if (!status || originalQuestion === undefined) return undefined;
-  const updatedAt = typeof raw.updatedAt === 'number' && Number.isFinite(raw.updatedAt) ? raw.updatedAt : 0;
-  return {
-    status,
-    originalQuestion,
-    ...(typeof raw.brief === 'string' ? { brief: raw.brief } : {}),
-    ...(typeof raw.summary === 'string' ? { summary: raw.summary } : {}),
-    ...(typeof raw.error === 'string' ? { error: raw.error } : {}),
-    updatedAt,
-  };
 }
 
 function parseBudget(value: string | null | undefined): BudgetLimit | undefined {
@@ -1306,7 +1283,7 @@ function toMessage(r: MessageRow, parts: MessagePart[], files: FileChange[]): Ch
     ...taskWakeOf(r.task_wake),
     ...(r.suggested ? { suggested: true, openingSource: r.suggested === 2 ? ('project' as const) : ('exploration' as const) } : {}),
     ...(r.usage_question_id ? { usageQuestionId: r.usage_question_id } : {}),
-    asked: r.asked ? true : undefined,
+    ...(r.asked ? { asked: true, ...(r.asked === 2 ? { designClarify: true as const } : {}) } : {}),
     ...(r.interrupted ? { interrupted: true } : {}),
     scheduled: r.scheduled ? true : undefined,
     ...(r.schedule_id ? { scheduleId: r.schedule_id } : {}),
@@ -1988,17 +1965,6 @@ export class Store {
       ).run();
       // Cut off by the server stopping, not by the user's Stop: the team carries on by itself (`resumeInterrupted()`).
       db.prepare("UPDATE messages SET status = 'aborted', interrupted = 1 WHERE status = 'streaming'").run();
-      // A single-chat clarification synthesis cut off by a server stop resets cleanly back to `clarifying`.
-      const clarifyingRows = db.prepare(`SELECT id, clarify_json FROM conversations WHERE clarify_json LIKE '%"synthesizing"%'`).all() as {
-        id: string;
-        clarify_json: string | null;
-      }[];
-      const resetClarify = db.prepare('UPDATE conversations SET clarify_json = ? WHERE id = ?');
-      for (const r of clarifyingRows) {
-        const parsed = parseClarify(r.clarify_json);
-        if (parsed?.status !== 'synthesizing') continue;
-        resetClarify.run(JSON.stringify({ status: 'clarifying', originalQuestion: parsed.originalQuestion, updatedAt: Date.now() }), r.id);
-      }
       // A team checks command it was still running did not finish: the card can be checked again.
       const checking = db.prepare(`SELECT id, checks FROM messages WHERE checks LIKE '%"running"%'`).all() as {
         id: string;
@@ -2601,7 +2567,6 @@ export class Store {
       ...(schedule ? { schedule } : {}),
       ...(parseBudget(c.budget) ? { budget: parseBudget(c.budget) } : {}),
       ...(parseTaskRole(c.task_role) ? { taskRole: parseTaskRole(c.task_role) } : {}),
-      ...(parseClarify(c.clarify_json) ? { clarify: parseClarify(c.clarify_json) } : {}),
       ...branchOf(c.branch),
       ...(sideFollowUps.length ? { sideFollowUps } : {}),
     };
@@ -2995,8 +2960,8 @@ export class Store {
     this.db
       .prepare(
         `INSERT INTO conversations (id, title, created_at, updated_at, mode, rounds, max_hops, permission, cwd, extra_cwds,
-                                   auto_team, auto_confirm, lead_review, approvals, allow_rules, pause, branch, checks, steer, budget, task_role, clarify_json)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+                                   auto_team, auto_confirm, lead_review, approvals, allow_rules, pause, branch, checks, steer, budget, task_role)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         conv.id,
@@ -3020,7 +2985,6 @@ export class Store {
         s.steer ? 1 : 0,
         conv.budget ? JSON.stringify(conv.budget) : null,
         nul(conv.taskRole),
-        conv.clarify ? JSON.stringify(conv.clarify) : null,
       );
     if (request) this.recordTask(request, conv.id, null);
     this.writeAgents(conv);
@@ -3036,7 +3000,7 @@ export class Store {
         .prepare(
           `UPDATE conversations SET title = ?, updated_at = ?, mode = ?, rounds = ?, max_hops = ?, permission = ?, cwd = ?,
              extra_cwds = ?, auto_team = ?, auto_confirm = ?, lead_review = ?, approvals = ?, allow_rules = ?, pause = ?, branch = ?,
-             checks = ?, steer = ?, budget = ?, clarify_json = ?
+             checks = ?, steer = ?, budget = ?
            WHERE id = ?`,
         )
         .run(
@@ -3058,7 +3022,6 @@ export class Store {
           s.checks ? JSON.stringify(s.checks) : null,
           s.steer ? 1 : 0,
           conv.budget ? JSON.stringify(conv.budget) : null,
-          conv.clarify ? JSON.stringify(conv.clarify) : null,
           conv.id,
         );
       this.writeAgents(conv);
@@ -3599,7 +3562,7 @@ export class Store {
         m.plan ? JSON.stringify(m.plan) : null,
         m.review ? JSON.stringify(m.review) : null,
         m.queued ? 1 : null,
-        m.asked ? 1 : null,
+        m.designClarify ? 2 : m.asked ? 1 : null,
         m.scheduled ? 1 : null,
         nul(m.scheduleId),
         m.autonomous ? 1 : 0,
@@ -5461,24 +5424,6 @@ export class Store {
         )
         .all() as { id: string }[]
     ).map((r) => r.id);
-  }
-
-  /** Conversation ids currently in active standalone requirements clarification (`clarify.status !== 'done'`). */
-  clarifyingIds(): string[] {
-    const rows = this.db.prepare(`SELECT id, clarify_json FROM conversations WHERE clarify_json IS NOT NULL`).all() as {
-      id: string;
-      clarify_json: string;
-    }[];
-    const ids: string[] = [];
-    for (const row of rows) {
-      try {
-        const parsed = JSON.parse(row.clarify_json) as { status?: string };
-        if (parsed.status && parsed.status !== 'done') ids.push(row.id);
-      } catch {
-        // ignore malformed row
-      }
-    }
-    return ids;
   }
 
   /** What each of a project's tasks depends on: tasks of `ids` (the project's, in its order), in that order. */

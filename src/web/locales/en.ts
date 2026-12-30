@@ -339,11 +339,6 @@ export const en: Messages = {
     question: 'What would you like the team to do?',
     scrollDown: 'Scroll down to see more',
     sendQuestion: 'Send question',
-    startClarify: 'Start clarifying',
-    clarifyFirst: 'Clarify requirements with the lead member first',
-    clarifyFirstHint: 'Confirm scope, constraints, and acceptance criteria in a read-only chat before assembling the team.',
-    clarifyFirstDisabled: 'Slash skills route directly without a separate clarification phase.',
-    clarifyFirstSummary: 'Clarify first',
     examplesLabel: 'Example questions',
     // Sent to the team for real (with Approve for me, where its folder allows changes): only tasks it can finish
     // without the user's files or accounts (design language, section 4).
@@ -371,33 +366,6 @@ export const en: Messages = {
     confirmCreateCwd: (dirs) => `These folders do not exist:\n${dirs}\nCreate them and start the conversation?`,
     templateNamePrompt: 'Template name',
     creating: 'Creating…',
-  },
-
-  chatClarify: {
-    barLabel: 'Requirements clarification',
-    barTitle: 'Clarifying requirements (read-only)',
-    barWaitingLeadHint: 'The lead member is reviewing your request and preparing key questions.',
-    barNeedAnswerHint: 'Reply to the lead member’s questions, then summarize the specification to assemble the team.',
-    barReadyToSynthesizeHint: 'Once the key details are settled, summarize the specification and launch the execution team.',
-    barSynthesizingTitle: 'Summarizing specification…',
-    barSynthesizingHint: 'The lead member is distilling your discussion into a complete brief for the execution team.',
-    barReadyTitle: 'Specification draft ready',
-    barReadyHint: 'Review or edit the specification, then hand it to the lead member to assemble the team.',
-    barFailedTitle: 'Could not summarize the specification',
-    summarizeAction: 'Summarize spec & start team',
-    reviewAction: 'Review spec & start team',
-    retryAction: 'Retry summary',
-    skipAction: 'Skip & start team',
-    dialogTitle: 'Review specification & start team',
-    dialogIntro:
-      'The lead member distilled your discussion into this specification brief. Edit anything you like; clicking “Confirm spec & start team” hands it off to Auto Team using your chosen file permission.',
-    briefLabel: 'Specification brief for the team (Markdown)',
-    briefPlaceholder: 'Describe goals, scope, non-goals, constraints, and acceptance criteria…',
-    regenerate: 'Regenerate',
-    cancel: 'Cancel',
-    launch: 'Confirm spec & start team',
-    launching: 'Starting team…',
-    composerPlaceholder: 'Reply to the lead member’s questions, or add constraints and details…',
   },
 
   template: {
@@ -2284,7 +2252,9 @@ export const en: Messages = {
     askedTag: 'Asked you',
     askWaiting: 'Waiting for your answer',
     askNote: (name) => `Reply below: @${name} gives its full answer with yours in hand, then the team goes on.`,
+    askNoteDesign: (name) => `Reply below so ${name} can design the right team for your requirements and get started.`,
     askSkip: 'Skip, let the team go on',
+    askSkipDesign: 'Skip & design team',
     queuedTitle:
       'Sent while the team was replying and delivered before a later turn; whoever was speaking then sees it on their next turn.',
     steeredTag: (names) => (names ? `Sent into ${names}'s turn` : 'Sent into a running turn'),

@@ -4961,6 +4961,8 @@ export interface ChatMessage {
   steered?: string[];
   /** An agent reply that asks the user something (it ended with `ASK_TOKEN`, or with steps for them to take): the team waited for the answer. */
   asked?: boolean;
+  /** A lead-member reply that paused Auto Team design to clarify requirements (`choice: "clarify"`). */
+  designClarify?: true;
   /**
    * An agent reply `aborted` because Harness Relay stopped while it was written (a shutdown, a restart, a crash),
    * not by the user's Stop: the team carries on by itself once it starts again (`DurableCheckpoint.resume`).
@@ -5382,6 +5384,13 @@ export interface RunPause {
   rounds: number;
   /** The run that asked was one a schedule that tracks a goal started: the answer's run goes on with the goal. */
   tracked?: TrackedRun;
+  /**
+   * True when the lead member paused during Auto Team design (`choice: "clarify"`) to ask the user
+   * clarifying questions before assembling the team. Replying re-runs Auto Team with the answers.
+   */
+  clarifyDesign?: true;
+  /** Skills picked on the message that triggered a lead-design clarification, carried forward on reply/skip. */
+  clarifySkills?: SkillUse[];
 }
 
 /**
@@ -5760,35 +5769,6 @@ export interface AgentSessionState {
   seen: string[];
 }
 
-export const CHAT_CLARIFY_LIMITS = {
-  briefChars: 8_000,
-  summaryChars: 400,
-  transcriptChars: 32_000,
-} as const;
-
-export type ChatClarifyStatus = 'clarifying' | 'synthesizing' | 'ready' | 'failed' | 'done';
-
-/** Single-chat requirements clarification state before Auto Team assembles the execution team. */
-export interface ChatClarifyState {
-  status: ChatClarifyStatus;
-  /** The user's original question that started this clarification. */
-  originalQuestion: string;
-  /** Synthesized structured specification brief, editable by the user before starting the team. */
-  brief?: string;
-  /** Short summary of what was clarified. */
-  summary?: string;
-  /** Error message when brief synthesis failed. */
-  error?: string;
-  /** Timestamp of the latest status update. */
-  updatedAt: number;
-}
-
-export interface ChatClarifyBriefDraft {
-  brief: string;
-  summary: string;
-  meta?: MessageMeta;
-}
-
 export interface Conversation {
   id: string;
   title: string;
@@ -5837,8 +5817,6 @@ export interface Conversation {
   taskRole?: TaskThreadRole;
   /** Background requirements-brief synthesis state for a discovery chat, when active, ready, or failed. */
   briefSynthesis?: ProjectBriefSynthesis;
-  /** Optional single-chat requirements-clarification state (standalone chats started with "Clarify first"). */
-  clarify?: ChatClarifyState;
   /** Live cumulative budget usage across any configured Conversation / Project / Schedule limits (read-only view for client). */
   budgetStatuses?: BudgetStatus[];
   /** It was branched from another conversation (see `ConversationBranch`). */
@@ -7265,7 +7243,6 @@ export type ServerEvent =
       budgetStatuses?: BudgetStatus[];
       heldOpening?: Conversation['heldOpening'];
       briefSynthesis?: Conversation['briefSynthesis'];
-      clarify?: Conversation['clarify'];
     }
   | { type: 'meeting'; meeting: MeetingView | null }
   | { type: 'meeting-segment'; meetingId: string; segment: MeetingSegment }

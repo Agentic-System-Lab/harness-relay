@@ -11433,124 +11433,58 @@ law policy_handoff_apply_switches_existing_member:
 law policy_handoff_apply_adds_and_switches_provider:
   {Sec.policy_handoff_apply_action(True{}, True{}, True{}, False{}, True{}, False{}, True{}, False{}) == Sec.HandoffAddAndSwitch{} : Sec.PolicyHandoffAction}
 
-# --- 26. Single-chat requirements clarification & on-demand relay_guide -----
+# --- 26. On-demand team-design clarification, project task alerts & relay_guide ---
 
-law chat_clarify_forces_read_only_matches_active:
-  for s: ChatClarify.ClarifyStatus
-  {ChatClarify.forces_read_only(s) == ChatClarify.is_clarifying(s) : Bool}
+law design_clarify_refuses_schedule:
+  for unattended: Bool
+  for no_clarify: Bool
+  for r: ChatClarify.ClarifyRounds
+  {ChatClarify.design_clarify_allowed(True{}, unattended, no_clarify, r) == False{} : Bool}
 
-law chat_clarify_active_states_force_read_only:
+law design_clarify_refuses_unattended:
+  for is_sched: Bool
+  for no_clarify: Bool
+  for r: ChatClarify.ClarifyRounds
+  {ChatClarify.design_clarify_allowed(is_sched, True{}, no_clarify, r) == False{} : Bool}
+
+law design_clarify_refuses_explicit_skip:
+  for is_sched: Bool
+  for unattended: Bool
+  for r: ChatClarify.ClarifyRounds
+  {ChatClarify.design_clarify_allowed(is_sched, unattended, True{}, r) == False{} : Bool}
+
+law design_clarify_refuses_at_cap:
+  for is_sched: Bool
+  for unattended: Bool
+  for no_clarify: Bool
+  {ChatClarify.design_clarify_allowed(is_sched, unattended, no_clarify, ChatClarify.Rounds2Plus{}) == False{} : Bool}
+
+law design_clarify_allowed_interactive_below_cap:
   {Bool.and(
-    ChatClarify.forces_read_only(ChatClarify.StatusClarifying{}),
-    Bool.and(
-      ChatClarify.forces_read_only(ChatClarify.StatusSynthesizing{}),
-      Bool.and(
-        ChatClarify.forces_read_only(ChatClarify.StatusReady{}),
-        ChatClarify.forces_read_only(ChatClarify.StatusFailed{})
-      )
-    )
+    ChatClarify.design_clarify_allowed(False{}, False{}, False{}, ChatClarify.Rounds0{}),
+    ChatClarify.design_clarify_allowed(False{}, False{}, False{}, ChatClarify.Rounds1{})
   ) == True{} : Bool}
 
-law chat_clarify_blocks_auto_team_matches_active:
-  for s: ChatClarify.ClarifyStatus
-  {ChatClarify.blocks_auto_team(s) == ChatClarify.is_clarifying(s) : Bool}
-
-law chat_clarify_active_states_block_auto_team:
+law design_clarify_resumes_auto_team_only_for_clarify_pause:
   {Bool.and(
-    ChatClarify.blocks_auto_team(ChatClarify.StatusClarifying{}),
-    Bool.and(
-      ChatClarify.blocks_auto_team(ChatClarify.StatusSynthesizing{}),
-      Bool.and(
-        ChatClarify.blocks_auto_team(ChatClarify.StatusReady{}),
-        ChatClarify.blocks_auto_team(ChatClarify.StatusFailed{})
-      )
-    )
+    ChatClarify.resumes_with_auto_team(True{}),
+    Bool.not(ChatClarify.resumes_with_auto_team(False{}))
   ) == True{} : Bool}
 
-law chat_clarify_done_never_forces_read_only:
-  {ChatClarify.forces_read_only(ChatClarify.StatusDone{}) == False{} : Bool}
+law design_clarify_skip_requires_pause_and_idle:
+  for has_pause: Bool
+  for busy: Bool
+  {ChatClarify.skip_clarify_allowed(has_pause, busy) == Bool.and(has_pause, Bool.not(busy)) : Bool}
 
-law chat_clarify_none_never_forces_read_only:
-  {ChatClarify.forces_read_only(ChatClarify.StatusNone{}) == False{} : Bool}
-
-law chat_clarify_creation_refuses_project:
-  for auto_team: Bool
-  for has_msg: Bool
-  for has_skills: Bool
-  {ChatClarify.creation_allowed(True{}, auto_team, has_msg, has_skills) == False{} : Bool}
-
-law chat_clarify_creation_requires_auto_team:
-  for in_proj: Bool
-  for has_msg: Bool
-  for has_skills: Bool
-  {ChatClarify.creation_allowed(in_proj, False{}, has_msg, has_skills) == False{} : Bool}
-
-law chat_clarify_creation_requires_first_message:
-  for in_proj: Bool
-  for auto_team: Bool
-  for has_skills: Bool
-  {ChatClarify.creation_allowed(in_proj, auto_team, False{}, has_skills) == False{} : Bool}
-
-law chat_clarify_creation_refuses_skills:
-  for in_proj: Bool
-  for auto_team: Bool
-  for has_msg: Bool
-  {ChatClarify.creation_allowed(in_proj, auto_team, has_msg, True{}) == False{} : Bool}
-
-law chat_clarify_creation_allowed_when_valid:
-  {ChatClarify.creation_allowed(False{}, True{}, True{}, False{}) == True{} : Bool}
-
-law chat_clarify_synthesize_requires_active_idle_answered:
-  for active: Bool
+law design_clarify_triggers_answer_need_when_idle:
+  for asking: Bool
   for running: Bool
-  for answered: Bool
-  {ChatClarify.can_synthesize(active, running, answered) == Bool.and(active, Bool.and(Bool.not(running), answered)) : Bool}
+  {ChatClarify.clarify_triggers_answer_need(asking, running) == Bool.and(asking, Bool.not(running)) : Bool}
 
-law chat_clarify_inactive_never_launches:
-  for running: Bool
-  for has_brief: Bool
-  for skip: Bool
-  {ChatClarify.can_launch(False{}, running, has_brief, skip) == False{} : Bool}
-
-law chat_clarify_launch_refuses_while_running:
-  for active: Bool
-  for has_brief: Bool
-  for skip: Bool
-  {ChatClarify.can_launch(active, True{}, has_brief, skip) == False{} : Bool}
-
-law chat_clarify_launch_requires_brief_or_skip:
-  for active: Bool
-  for running: Bool
-  {ChatClarify.can_launch(active, running, False{}, False{}) == False{} : Bool}
-
-law chat_clarify_launch_allowed_with_brief:
-  for skip: Bool
-  {ChatClarify.can_launch(True{}, False{}, True{}, skip) == True{} : Bool}
-
-law chat_clarify_launch_allowed_with_skip:
-  for has_brief: Bool
-  {ChatClarify.can_launch(True{}, False{}, has_brief, True{}) == True{} : Bool}
-
-law chat_clarify_hides_follow_up_route_for_sole_lead:
-  {ChatClarify.shows_follow_up_route(True{}, False{}) == False{} : Bool}
-
-law chat_clarify_edit_clears_ready_failed_and_synthesizing:
-  {Bool.and(
-    ChatClarify.edit_clears_synthesis(ChatClarify.StatusReady{}),
-    Bool.and(
-      ChatClarify.edit_clears_synthesis(ChatClarify.StatusFailed{}),
-      ChatClarify.edit_clears_synthesis(ChatClarify.StatusSynthesizing{})
-    )
-  ) == True{} : Bool}
-
-law chat_clarify_edit_leaves_clarifying_done_none:
-  {Bool.and(
-    Bool.not(ChatClarify.edit_clears_synthesis(ChatClarify.StatusClarifying{})),
-    Bool.and(
-      Bool.not(ChatClarify.edit_clears_synthesis(ChatClarify.StatusDone{})),
-      Bool.not(ChatClarify.edit_clears_synthesis(ChatClarify.StatusNone{}))
-    )
-  ) == True{} : Bool}
+law task_user_message_notifies_iff_sent_to_user:
+  for sent: Bool
+  for to_user: Bool
+  {ChatClarify.task_user_message_notifies(sent, to_user) == Bool.and(sent, to_user) : Bool}
 
 law relay_guide_supports_all_four_topics:
   {Bool.and(
