@@ -409,3 +409,85 @@ def approval_display_mode(unique: Nat) -> ApprovalDisplay:
         case 1n+_:
           DispGroup{}
 
+# Accessible technical communication model (src/shared/communication.ts):
+# - Effective technical explanation depth precedence (`resolveTechDepth`):
+#   conversation override > project default > global setting.
+# - One-click "Let the team decide" delegation (`delegateUiAllowed`, `delegateAskAllowed`):
+#   never fires unattended, while running, disconnected, not waiting, in raw plain-text view,
+#   or on restricted cards (approvals, secrets, outbox, steps).
+# - One-click plain-language explain via private side follow-up (`explainSideActionAllowed`):
+#   enforces the same read-only, non-deleted, non-passed, member-present isolation boundary.
+# - Project plan technical defaults (`planTechDefaultsBlocking`):
+#   informational and skippable, never blocking plan launch.
+
+type TechDepth is Data:
+  DepthPlain{}
+  DepthBalanced{}
+  DepthTechnical{}
+
+type OptTechDepth is Data:
+  DepthNone{}
+  DepthSome{val: TechDepth}
+
+def resolve_tech_depth(conv: OptTechDepth, proj: OptTechDepth, global: TechDepth) -> TechDepth:
+  match conv:
+    case DepthSome{val}:
+      val
+    case DepthNone{}:
+      match proj:
+        case DepthSome{val}:
+          val
+        case DepthNone{}:
+          global
+
+def delegate_ui_allowed(
+  waiting: Bool,
+  plain_mode: Bool,
+  running: Bool,
+  connected: Bool,
+  unattended: Bool,
+  restricted: Bool
+) -> Bool:
+  Bool.and(waiting,
+    Bool.and(Bool.not(plain_mode),
+      Bool.and(Bool.not(running),
+        Bool.and(connected,
+          Bool.and(Bool.not(unattended), Bool.not(restricted))))))
+
+def delegate_ask_allowed(
+  waiting: Bool,
+  running: Bool,
+  connected: Bool,
+  unattended: Bool,
+  restricted: Bool
+) -> Bool:
+  Bool.and(waiting,
+    Bool.and(Bool.not(running),
+      Bool.and(connected,
+        Bool.and(Bool.not(unattended), Bool.not(restricted)))))
+
+def explain_side_action_allowed(
+  reply_exists: Bool,
+  is_agent: Bool,
+  is_done: Bool,
+  is_passed: Bool,
+  has_text: Bool,
+  after_cutoff: Bool,
+  member_present: Bool,
+  thread_busy: Bool,
+  conv_deleted: Bool,
+  budget_exceeded: Bool
+) -> Bool:
+  Bool.and(reply_exists,
+    Bool.and(is_agent,
+      Bool.and(is_done,
+        Bool.and(Bool.not(is_passed),
+          Bool.and(has_text,
+            Bool.and(after_cutoff,
+              Bool.and(member_present,
+                Bool.and(Bool.not(thread_busy),
+                  Bool.and(Bool.not(conv_deleted), Bool.not(budget_exceeded))))))))))
+
+def plan_tech_defaults_blocking(has_tech_defaults: Bool, has_open_questions: Bool) -> Bool:
+  False{}
+

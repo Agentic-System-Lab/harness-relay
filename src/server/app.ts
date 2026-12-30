@@ -151,6 +151,8 @@ import {
   PERMISSION_LEVELS,
   PROJECT_STARTS,
   TASK_REVIEWS,
+  TECH_DEPTHS,
+  type TechDepth,
   PERMISSION_ORDER,
   CWD_MISSING,
   type Permission,
@@ -1342,12 +1344,16 @@ export function createApp({
       agentsViewLink?: unknown;
       chatTitles?: unknown;
       focusReading?: unknown;
+      techDepth?: unknown;
       quietRuns?: unknown;
       memberAvatars?: unknown;
       checksDefault?: unknown;
     }>(c);
     if (b.chatTitles !== undefined && typeof b.chatTitles !== 'boolean') throw new HttpError(400, t().invalidField('chatTitles'));
     if (b.focusReading !== undefined && typeof b.focusReading !== 'boolean') throw new HttpError(400, t().invalidField('focusReading'));
+    if (b.techDepth !== undefined && (typeof b.techDepth !== 'string' || !(TECH_DEPTHS as readonly string[]).includes(b.techDepth))) {
+      throw new HttpError(400, t().invalidField('techDepth'));
+    }
     if (b.quietRuns !== undefined && typeof b.quietRuns !== 'boolean') throw new HttpError(400, t().invalidField('quietRuns'));
     if (b.memberAvatars !== undefined && typeof b.memberAvatars !== 'boolean') throw new HttpError(400, t().invalidField('memberAvatars'));
     // Validate everything before saving anything; the folders last, since creating them is a side effect.
@@ -1401,6 +1407,9 @@ export function createApp({
     if (checksDefault !== undefined) settings.setChecksDefault(checksDefault ?? undefined);
     if (typeof b.chatTitles === 'boolean') settings.setChatTitles(b.chatTitles);
     if (typeof b.focusReading === 'boolean') settings.setFocusReading(b.focusReading);
+    if (typeof b.techDepth === 'string' && (TECH_DEPTHS as readonly string[]).includes(b.techDepth)) {
+      settings.setTechDepth(b.techDepth as TechDepth);
+    }
     if (typeof b.quietRuns === 'boolean') settings.setQuietRuns(b.quietRuns);
     if (typeof b.memberAvatars === 'boolean') settings.setMemberAvatars(b.memberAvatars);
     if (home !== undefined && home !== settings.agentHome) {
@@ -3160,6 +3169,7 @@ export function createApp({
       confirmRemoveExtraRoots?: unknown;
       permission?: unknown;
       leadReview?: unknown;
+      techDepth?: unknown;
       review?: unknown;
       start?: unknown;
       budget?: unknown;
@@ -3216,6 +3226,16 @@ export function createApp({
     if (!b.task && b.attachments !== undefined) throw new HttpError(400, t().invalidField('attachments'));
     if (!b.task && b.permission !== undefined) throw new HttpError(400, t().invalidField('permission'));
     if (!b.task && b.leadReview !== undefined) throw new HttpError(400, t().invalidField('leadReview'));
+    if (!b.task && b.techDepth !== undefined) throw new HttpError(400, t().invalidField('techDepth'));
+    const techDepth: TechDepth | null | undefined =
+      b.techDepth === undefined
+        ? undefined
+        : b.techDepth === null || b.techDepth === ''
+          ? null
+          : (TECH_DEPTHS.find((d) => d === b.techDepth) ??
+            (() => {
+              throw new HttpError(400, t().invalidField('techDepth'));
+            })());
     const leadReview =
       b.leadReview === undefined
         ? undefined
@@ -3392,6 +3412,7 @@ export function createApp({
         ...(extraRoots !== undefined && !extraRootsChanged ? { extraRoots } : {}),
         permission,
         leadReview,
+        ...(techDepth !== undefined ? { techDepth } : {}),
         review,
         start,
         ...(b.budget !== undefined ? { budget: budget ?? null } : {}),
@@ -6976,9 +6997,10 @@ export function createApp({
   // Answer an interactive `ui` card (`relay-ui`): validates values against the original spec, records the
   // answer on the part, posts the readable summary + structured `<ui_response>` and resumes the asking agent.
   app.post('/api/conversations/:id/messages/:messageId/ui-answer', async (c) => {
-    const b = await body<{ partId?: unknown; values?: unknown }>(c);
+    const b = await body<{ partId?: unknown; values?: unknown; delegated?: unknown }>(c);
     if (typeof b.partId !== 'string' || !b.partId.trim()) throw new HttpError(400, t().invalidField('partId'));
-    const res = await orchestrator.answerUi(c.req.param('id'), c.req.param('messageId'), b.partId.trim(), b.values);
+    if (b.delegated !== undefined && typeof b.delegated !== 'boolean') throw new HttpError(400, t().invalidField('delegated'));
+    const res = await orchestrator.answerUi(c.req.param('id'), c.req.param('messageId'), b.partId.trim(), b.values, b.delegated === true);
     return c.json({ ok: true, queued: res.queued, summary: res.summary }, 202);
   });
 
@@ -7049,6 +7071,12 @@ export function createApp({
     const kind = c.req.query('kind') ?? 'child';
     if (kind !== 'child' && kind !== 'topic') throw new HttpError(400, t().badBranchKind);
     return c.json(forClient(await orchestrator.branch(c.req.param('id'), c.req.param('messageId'), kind)));
+  });
+
+  // Skip a lead-member team-design clarification pause and design the team immediately.
+  app.post('/api/conversations/:id/clarify/skip', async (c) => {
+    await orchestrator.skipDesignClarify(c.req.param('id'));
+    return c.json({ ok: true }, 202);
   });
 
   // Accept the team the lead agent designed for a question (auto team); that team then answers it.

@@ -176,7 +176,9 @@ describe('project discovery pure helpers', () => {
     const freshEn = buildDiscoveryOpeningMessage({ name: 'Atlas', goal: 'Build search', lang: 'en' });
     expect(freshEn).toContain('Atlas');
     expect(freshEn).toContain('Build search');
-    expect(freshEn).toContain('3–5 focused questions');
+    expect(freshEn).toContain('3–5 concise questions');
+    const freshTechEn = buildDiscoveryOpeningMessage({ name: 'Atlas', goal: 'Build search', lang: 'en', techDepth: 'technical' });
+    expect(freshTechEn).toContain('3–5 focused questions');
 
     const fromPlanZh = buildDiscoveryOpeningMessage({
       name: '星圖',

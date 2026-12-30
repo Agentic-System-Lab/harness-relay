@@ -24,6 +24,7 @@ import {
   SERVER_LIMIT_SPECS,
   type ServerLimitKey,
   type ServerLimits,
+  type TechDepth,
   customAcpSlug,
   isBuiltinProvider,
   isCustomAcpProvider,
@@ -1323,6 +1324,19 @@ export class SettingsStore {
   }
 
   /**
+   * Default technical explanation depth (`plain` | `balanced` | `technical`), overridden per project or
+   * per conversation (`src/shared/communication.ts`). As Settings says, else `CONFIG.techDepth` (`plain`).
+   */
+  get techDepth(): TechDepth {
+    const v = this.appSetting('tech_depth');
+    return v === 'plain' || v === 'balanced' || v === 'technical' ? v : CONFIG.techDepth;
+  }
+
+  setTechDepth(depth: TechDepth): void {
+    this.saveAppSetting('tech_depth', depth);
+  }
+
+  /**
    * Deterministic quiet runs and once-per-failure alert deduplication (`RELAY_QUIET_RUNS`, default on).
    * Turning off restores every `done` / `error` alert for system-triggered runs.
    */
@@ -2100,6 +2114,7 @@ export class SettingsStore {
       agentsViewLink: this.agentsViewLinkValue,
       chatTitles: this.chatTitles,
       focusReading: this.focusReading,
+      techDepth: this.techDepth,
       quietRuns: this.quietRuns,
       memberAvatars: this.memberAvatars,
       ...(this.checksDefault ? { checksDefault: this.checksDefault } : {}),

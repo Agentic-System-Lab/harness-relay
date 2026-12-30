@@ -27,7 +27,7 @@ describe('the lead agent’s plan for a project’s chats', () => {
     expect(prompt).toContain('Reply with only this JSON object, in a ```json code block:\n{"direction"');
     expect(buildProjectPlanPrompt('Game', 'Build it')).not.toContain('<request>');
     expect(buildProjectPlanPrompt('Game', 'Build it')).not.toContain('<existing_tasks>');
-    expect(PROJECT_PLAN_SCHEMA).toMatchObject({ required: ['direction', 'assumptions', 'openQuestions', 'threads'] });
+    expect(PROJECT_PLAN_SCHEMA).toMatchObject({ required: ['direction', 'assumptions', 'techDefaults', 'openQuestions', 'threads'] });
     expect(PROJECT_FILES_PLAN_BRIEFING).toContain('project folder');
   });
 
