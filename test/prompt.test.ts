@@ -135,7 +135,7 @@ describe('renderMessage', () => {
 
   it('marks failed and stopped replies', () => {
     expect(renderMessage(conv, agentMessage({ status: 'error', changes }))).toMatch(
-      /^<message from="@Builder" via="Claude Code" status="failed">/,
+      /^<message from="@Builder" via="Anthropic Claude Code" status="failed">/,
     );
     expect(renderMessage(conv, agentMessage({ status: 'aborted', parts: [{ type: 'text', text: 'half' }] }))).toContain('status="stopped"');
   });

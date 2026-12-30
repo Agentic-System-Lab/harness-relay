@@ -37,6 +37,7 @@ export function CommonApps({
   browserSettings,
   hostedAccounts,
   activeApps,
+  outlookPs,
 }: {
   lib: ToolLibraryView;
   oauth: OAuthView | null;
@@ -49,6 +50,7 @@ export function CommonApps({
   browserSettings: ReactNode;
   hostedAccounts: HostedAccounts;
   activeApps: boolean;
+  outlookPs?: import('../../shared/types').OutlookPsConnection;
 }) {
   const t = useT();
   const a = t.apps;
@@ -79,13 +81,17 @@ export function CommonApps({
         {(['mail', 'calendar'] as const).map((kind) => {
           const count = connectors?.[kind].length ?? 0;
           const grants = oauth?.accounts.filter((account) => account.uses.includes(kind)) ?? [];
+          const outlookStatus =
+            outlookPs?.status === 'connected' ? [outlookPs.account, t.connectors.oauth.connected].join(' · ') : undefined;
           const status = grants.some((account) => account.status === 'reauth')
             ? t.connectors.oauth.reauth
             : count
               ? a.added[kind](count)
-              : grants.length
-                ? a.signedInFor[kind]
-                : undefined;
+              : outlookStatus
+                ? outlookStatus
+                : grants.length
+                  ? a.signedInFor[kind]
+                  : undefined;
           return (
             <AppRow
               key={kind}
@@ -143,6 +149,8 @@ export function CommonApps({
           client={oauth?.clients.find((c) => c.provider === 'google')}
           onDone={refreshAccounts}
           access={relayAccess('drive')}
+          hostedAccounts={hostedAccounts}
+          activeApps={activeApps}
         />
         {(Object.keys(remote) as (keyof typeof remote)[]).map((key) => {
           const server = lib.mcpServers.find((s) => s.app === key);

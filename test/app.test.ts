@@ -2444,7 +2444,7 @@ describe('accounts', () => {
     settings.update('codex', { bin });
     const res = await call('POST', '/api/providers/codex/login', { method: 'device' });
     expect(res.status).toBe(409);
-    expect((await res.json()).error).toMatch(/^Codex 0\.27\.0 is too old: Harness Relay needs \d+\.\d+\.\d+ or later/);
+    expect((await res.json()).error).toMatch(/^OpenAI Codex 0\.27\.0 is too old: Harness Relay needs \d+\.\d+\.\d+ or later/);
     // `codex login` was never started.
     expect(readFileSync(`${bin}.starts`, 'utf8').trim().split('\n')).toEqual(['--version']);
   });
@@ -3376,6 +3376,100 @@ describe('sidebar groups', () => {
     expect((await listed()).pinnedAt).toBeUndefined();
   });
 
+  it('pins projects and groups and reorders projects, groups, conversations, and pinned items via HTTP API', async () => {
+    const g1 = (await (await create('Design')).json()) as { id: string };
+    const g2 = (await (await create('Docs')).json()) as { id: string };
+    const p1 = (await (await create('Launch')).json()) as { id: string };
+    const p2 = (await (await create('Mobile')).json()) as { id: string };
+    expect((await app.request(`/api/groups/${p1.id}/task`, json('PUT', { task: true, goal: 'Ship 1' }))).status).toBe(200);
+    expect((await app.request(`/api/groups/${p2.id}/task`, json('PUT', { task: true, goal: 'Ship 2' }))).status).toBe(200);
+
+    const c1 = await createConversation();
+    const c2 = await createConversation();
+    const gc1 = await createConversation();
+    const gc2 = await createConversation();
+    expect((await app.request(`/api/conversations/${gc1.id}/group`, json('PUT', { groupId: g1.id }))).status).toBe(200);
+    expect((await app.request(`/api/conversations/${gc2.id}/group`, json('PUT', { groupId: g1.id }))).status).toBe(200);
+
+    // Pin group, project, and conversation; validate errors.
+    expect((await app.request(`/api/groups/${g1.id}/pin`, json('PUT', { pinned: 'yes' }))).status).toBe(400);
+    expect((await app.request('/api/groups/nope/pin', json('PUT', { pinned: true }))).status).toBe(404);
+    expect((await app.request(`/api/groups/${g1.id}/pin`, json('PUT', { pinned: true }))).status).toBe(200);
+    expect((await app.request(`/api/groups/${p1.id}/pin`, json('PUT', { pinned: true }))).status).toBe(200);
+    expect((await app.request(`/api/conversations/${c1.id}/pin`, json('PUT', { pinned: true }))).status).toBe(200);
+
+    // Reorder projects and plain groups separately.
+    expect((await app.request('/api/groups/order', json('PUT', { kind: 'bad', ids: [] }))).status).toBe(400);
+    expect((await app.request('/api/groups/order', json('PUT', { kind: 'project', ids: [p1.id, p2.id] }))).status).toBe(200);
+    expect((await app.request('/api/groups/order', json('PUT', { kind: 'group', ids: [g2.id, g1.id] }))).status).toBe(200);
+    const groupsAfter = (await (await get('/api/groups')).json()) as {
+      id: string;
+      task?: unknown;
+      pinnedAt?: number;
+      pinPosition?: number;
+    }[];
+    expect(groupsAfter.filter((g) => g.task).map((g) => g.id)).toEqual([p1.id, p2.id]);
+    expect(groupsAfter.filter((g) => !g.task).map((g) => g.id)).toEqual([g2.id, g1.id]);
+
+    // Reorder conversations in Chats and inside a group; validate errors.
+    expect((await app.request('/api/conversations/order', json('PUT', { groupId: 'nope', ids: [] }))).status).toBe(404);
+    expect((await app.request('/api/conversations/order', json('PUT', { groupId: 123, ids: [] }))).status).toBe(400);
+    expect((await app.request('/api/conversations/order', json('PUT', { groupId: null, ids: [c1.id, c2.id] }))).status).toBe(200);
+    expect((await app.request('/api/conversations/order', json('PUT', { groupId: g1.id, ids: [gc2.id, gc1.id] }))).status).toBe(200);
+    const convsAfter = (await (await get('/api/conversations')).json()) as ConversationSummary[];
+    expect(convsAfter.find((c) => c.id === c1.id)?.sortOrder).toBe(0);
+    expect(convsAfter.find((c) => c.id === c2.id)?.sortOrder).toBe(1);
+    expect(convsAfter.find((c) => c.id === gc2.id)?.sortOrder).toBe(0);
+    expect(convsAfter.find((c) => c.id === gc1.id)?.sortOrder).toBe(1);
+
+    // Reorder mixed pinned items; validate errors.
+    expect((await app.request('/api/pinned/order', json('PUT', { items: [{ kind: 'bad', id: 'x' }] }))).status).toBe(400);
+    expect(
+      (
+        await app.request(
+          '/api/pinned/order',
+          json('PUT', {
+            items: [
+              { kind: 'group', id: g1.id },
+              { kind: 'conversation', id: c1.id },
+              { kind: 'group', id: p1.id },
+            ],
+          }),
+        )
+      ).status,
+    ).toBe(200);
+    const gAfterPinOrder = (await (await get('/api/groups')).json()) as { id: string; pinPosition?: number }[];
+    const cAfterPinOrder = (await (await get('/api/conversations')).json()) as ConversationSummary[];
+    expect(gAfterPinOrder.find((g) => g.id === g1.id)?.pinPosition).toBe(0);
+    expect(cAfterPinOrder.find((c) => c.id === c1.id)?.pinPosition).toBe(1);
+    expect(gAfterPinOrder.find((g) => g.id === p1.id)?.pinPosition).toBe(2);
+
+    // Payload limit boundaries, empty IDs, and duplicate IDs.
+    expect((await app.request('/api/groups/order', json('PUT', { kind: 'group', ids: Array(501).fill('x') }))).status).toBe(400);
+    expect((await app.request('/api/groups/order', json('PUT', { kind: 'group', ids: [''] }))).status).toBe(400);
+    expect((await app.request('/api/conversations/order', json('PUT', { groupId: null, ids: Array(2001).fill('x') }))).status).toBe(400);
+    expect((await app.request('/api/conversations/order', json('PUT', { groupId: null, ids: [''] }))).status).toBe(400);
+    expect(
+      (
+        await app.request(
+          '/api/pinned/order',
+          json('PUT', { items: Array.from({ length: 2001 }, () => ({ kind: 'conversation', id: 'x' })) }),
+        )
+      ).status,
+    ).toBe(400);
+    expect((await app.request('/api/pinned/order', json('PUT', { items: [{ kind: 'conversation', id: '' }] }))).status).toBe(400);
+    // Duplicate IDs are deduplicated safely without error.
+    expect((await app.request('/api/groups/order', json('PUT', { kind: 'group', ids: [g1.id, g1.id, g2.id] }))).status).toBe(200);
+
+    // Unpin group, and deleting a still-pinned project removes it cleanly.
+    expect((await app.request(`/api/groups/${g1.id}/pin`, json('PUT', { pinned: false }))).status).toBe(200);
+    const gUnpinned = (await (await get('/api/groups')).json()) as { id: string; pinnedAt?: number }[];
+    expect(gUnpinned.find((g) => g.id === g1.id)?.pinnedAt).toBeUndefined();
+    expect((await app.request(`/api/groups/${p1.id}`, json('DELETE', {}))).status).toBe(200);
+    const gAfterDel = (await (await get('/api/groups')).json()) as { id: string }[];
+    expect(gAfterDel.some((g) => g.id === p1.id)).toBe(false);
+  });
+
   it('moves a branched conversation with its family, and lists where each was branched from', async () => {
     const original = await createConversation();
     const branch = await createConversation();
@@ -3447,6 +3541,18 @@ describe('/api/update', () => {
     const busyText = ((await busy.json()) as { error: string }).error;
     expect(busyText).toMatch(/under way|進行中/);
     expect(busyText).not.toBe(noneText);
+
+    // Rollback: 409 while an update is under way, 409 when no previous version is kept, 200 when offered.
+    const rbBusy = await own.request('/api/update/rollback', json('POST', {}));
+    expect(rbBusy.status).toBe(409);
+    say({ updates: true } as Parameters<typeof say>[0]);
+    const rbNone = await own.request('/api/update/rollback', json('POST', {}));
+    expect(rbNone.status).toBe(409);
+    expect(((await rbNone.json()) as { error: string }).error).toMatch(/no previous version|沒有可以退回/);
+    say({ updates: true, rollback: { version: '2026-11-10', updatedAt: 5000, offline: true } } as Parameters<typeof say>[0]);
+    const rbOk = await own.request('/api/update/rollback', json('POST', {}));
+    expect(rbOk.status).toBe(200);
+    expect(sent).toEqual([{ type: 'update-check', id: 1 }, { type: 'update-install' }, { type: 'update-rollback' }]);
   });
 });
 
@@ -3976,7 +4082,39 @@ describe('tool library', () => {
       browser: { path?: string };
     };
     expect(chosen.browser.path).toBe(process.execPath);
-    expect(((await (await app.request('/api/tools', json('PUT', { browser: '' }))).json()) as { browser: object }).browser).toEqual({});
+    expect(((await (await app.request('/api/tools', json('PUT', { browser: '' }))).json()) as { browser: object }).browser).toEqual({
+      localChrome: { enabled: false, mode: 'auto', desktopAvailable: false, npxAvailable: false, chromeAvailable: false },
+    });
+    expect((await app.request('/api/tools', json('PUT', { localChrome: 'yes' }))).status).toBe(400);
+    expect((await app.request('/api/tools', json('PUT', { localChromeMode: 'safari' }))).status).toBe(400);
+    for (const badUrl of [
+      'https://127.0.0.1:9222',
+      'http://192.168.0.10:9222',
+      'http://user:pass@127.0.0.1:9222',
+      'http://127.0.0.1:9222/json/version',
+      'http://127.0.0.1',
+    ]) {
+      expect((await app.request('/api/tools', json('PUT', { localChromeCdpUrl: badUrl }))).status, badUrl).toBe(400);
+    }
+    const lcOn = (await (
+      await app.request(
+        '/api/tools',
+        json('PUT', { localChrome: true, localChromeMode: 'cdp', localChromeCdpUrl: 'http://127.0.0.1:9222/' }),
+      )
+    ).json()) as {
+      browser: { localChrome?: { enabled: boolean; mode: string; cdpUrl?: string } };
+    };
+    expect(lcOn.browser.localChrome?.enabled).toBe(true);
+    expect(lcOn.browser.localChrome?.mode).toBe('cdp');
+    expect(lcOn.browser.localChrome?.cdpUrl).toBe('http://127.0.0.1:9222');
+    const lcOff = (await (
+      await app.request('/api/tools', json('PUT', { localChrome: false, localChromeMode: 'auto', localChromeCdpUrl: '' }))
+    ).json()) as {
+      browser: { localChrome?: { enabled: boolean; mode: string; cdpUrl?: string } };
+    };
+    expect(lcOff.browser.localChrome?.enabled).toBe(false);
+    expect(lcOff.browser.localChrome?.mode).toBe('auto');
+    expect(lcOff.browser.localChrome?.cdpUrl).toBeUndefined();
     const relay = (await (await app.request('/api/tools', json('PUT', { relayTools: { browser: ['codex', 'claude'] } }))).json()) as {
       relayTools: unknown;
       gateway: unknown;
@@ -4359,7 +4497,7 @@ describe('what each CLI loads by itself', () => {
       mcpServers: [],
       memory: [],
       memoryFromFiles: true,
-      errors: ['Codex did not answer in time.'],
+      errors: ['OpenAI Codex did not answer in time.'],
       checkedAt: 1,
     });
     // A folder cannot be chosen: other sites must not be able to start a CLI in one.

@@ -1,14 +1,18 @@
-import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useReducer, useRef, useState, type ReactNode } from 'react';
 import {
   LEDGER_CATEGORIES,
+  LEDGER_LIMITS,
   PROJECT_ASK_LIMITS,
   PROJECT_ASK_TARGET,
   PROJECT_BRIEF_FILENAME,
   TASK_CARD_STATUSES,
   TASK_LIMITS,
   TASK_PROGRESS_BUCKETS,
+  cwdSettings,
   isFolderAttachment,
+  projectRootsOf,
   type Conversation,
+  type ConversationGroup,
   type ConversationSummary,
   type LedgerCategory,
   type PlannedThread,
@@ -83,26 +87,41 @@ import { convStatus, formatBytes, relativeTime, statusLabel } from '../util';
 import { insertTranscript } from '../voice';
 import '../taskBoard.css';
 import {
+  INITIAL_LEDGER_PANEL_STATE,
+  hasActiveLedgerFilters,
+  ledgerCategoryCounts,
+  ledgerEmptyKind,
+  ledgerPanelReducer,
+  shownLedgerEntries,
+  type LedgerCategoryFilter,
+} from '../projectLedger';
+import {
   ArrowUpRightIcon,
   BoardIcon,
+  ChevronIcon,
   ClockIcon,
   FolderIcon,
   MailIcon,
   MoreIcon,
   PaperclipIcon,
   PencilIcon,
+  PinIcon,
   PlusIcon,
+  SearchIcon,
+  ShareIcon,
   SlidersIcon,
   SparkleIcon,
   TrashIcon,
 } from './icons';
 import { Deferred, lazyPart } from './Deferred';
 import { ProjectMessages } from './ProjectMessages';
+import { CrossProjectPanel } from './CrossProjectPanel';
 import { ProjectAskPanel } from './ProjectAskPanel';
 import { ProjectSectionNav } from './ProjectSectionNav';
 import { PendingProjectMessages } from './PendingProjectMessages';
 import { ProjectAdjustments, ProjectAdjustmentToggle } from './ProjectAdjustments';
 import { ProjectFolderDialog, ProjectSettingsDrawer } from './TaskDialogs';
+import { ProjectShareDialog } from './ProjectShareDialog';
 import { ProjectBriefViewerDialog } from './ProjectBriefDialog';
 import { Loading } from './Loading';
 import { LogoSpinner } from './Logo';
@@ -126,15 +145,24 @@ interface Props {
   /** The task group's id. */
   id: string;
   conversations: ConversationSummary[];
+  groups?: ConversationGroup[];
   seen: Record<string, number>;
   /** The section a link opened the page at (#/task/<id>/board: a reply's Board link). */
   section?: ProjectSection;
   /** Opened from a project adjustment notification (#/task/<id>/adjustments): expand and jump to the panel. */
   adjustments?: true;
+  /** Opened from Sidebar's "Share project" menu (#/task/<id>/share): open ProjectShareDialog immediately. */
+  share?: true;
   /** Opened from an inbox `to-user` attention item (#/task/<id>/pending/<seq>): scroll to and highlight it. */
   pendingSeq?: number;
   /** Opened from an inbox `ledger-review` attention item (#/task/<id>/pending/ledger/<entryId>): scroll to and highlight it. */
   pendingLedgerId?: string;
+  /** Whether this project is pinned in the sidebar. */
+  pinned?: boolean;
+  /** Whether a pin/unpin write is in flight for this project. */
+  pinDisabled?: boolean;
+  /** Pin or unpin this project in the sidebar. */
+  onPin?: (pinned: boolean) => void;
   /** Refresh the sidebar's conversation list after an action that changes a task's status. */
   onChanged?: () => void | Promise<void>;
 }
@@ -145,15 +173,15 @@ interface Props {
  * columns, and the messages the threads send each other. The board's data is the server's
  * (`GET /api/groups/:id/task`), looked at again every few seconds; the threads' state is the sidebar's list.
  */
-/** The project's folder as the Files panel takes it: its reads go to the project's own routes (`projectFilesId()`). */
-function projectConv(id: string, name: string, root: string): Conversation {
+/** The project's folder(s) as the Files panel takes them: reads go to the project's own routes (`projectFilesId()`). */
+function projectConv(id: string, name: string, root: string, extraRoots?: readonly string[]): Conversation {
   return {
     id: projectFilesId(id),
     title: name,
     createdAt: 0,
     updatedAt: 0,
     agents: [],
-    settings: { mode: 'relay', rounds: 1, maxHops: 1, permission: 'read-only', cwd: root },
+    settings: { mode: 'relay', rounds: 1, maxHops: 1, permission: 'read-only', ...cwdSettings([root, ...(extraRoots ?? [])]) },
     messages: [],
     agentState: {},
     worktrees: {},
@@ -388,7 +416,21 @@ function ProjectAutomations({ automations }: { automations: TaskAutomation[] }) 
   );
 }
 
-export function TaskBoard({ id, conversations, seen, section, adjustments, pendingSeq, pendingLedgerId, onChanged }: Props) {
+export function TaskBoard({
+  id,
+  conversations,
+  groups = [],
+  seen,
+  section,
+  adjustments,
+  share,
+  pendingSeq,
+  pendingLedgerId,
+  pinned = false,
+  pinDisabled = false,
+  onPin,
+  onChanged,
+}: Props) {
   const { t, lang } = useI18n();
   const cardTime = useMemo(() => new Intl.DateTimeFormat(lang, { dateStyle: 'medium', timeStyle: 'short' }), [lang]);
   const k = t.taskGroup;
@@ -426,6 +468,7 @@ export function TaskBoard({ id, conversations, seen, section, adjustments, pendi
   );
   const [routedAskKeys, setRoutedAskKeys] = useState<ReadonlySet<string>>(() => new Set());
   const [requestedAdjustmentKeys, setRequestedAdjustmentKeys] = useState<ReadonlySet<string>>(() => new Set());
+  const [sentRelayAskKeys, setSentRelayAskKeys] = useState<ReadonlySet<string>>(() => new Set());
   const [jumpMessage, setJumpMessage] = useState<{ id: string; seq: number } | null>(null);
   const [previewWidth, setPreviewWidth] = useState<number | undefined>(() => {
     try {
@@ -446,6 +489,11 @@ export function TaskBoard({ id, conversations, seen, section, adjustments, pendi
   }, []);
   const [viewingBriefId, setViewingBriefId] = useState<string | null>(null);
   const [settingRoot, setSettingRoot] = useState(false);
+  /** Share project dialog open (`#/task/<id>/share` or clicking Share in the header). */
+  const [sharing, setSharing] = useState(Boolean(share));
+  useEffect(() => {
+    if (share) setSharing(true);
+  }, [share]);
   const [addingCard, setAddingCard] = useState(false);
   const [reviewOpen, setReviewOpen] = useState(Boolean(adjustments));
   const [reviewJumpSeq, setReviewJumpSeq] = useState(() => (adjustments ? 1 : 0));
@@ -499,6 +547,7 @@ export function TaskBoard({ id, conversations, seen, section, adjustments, pendi
     quickAskBusyRef.current = false;
     setRoutedAskKeys(new Set());
     setRequestedAdjustmentKeys(new Set());
+    setSentRelayAskKeys(new Set());
     setJumpMessage(null);
     return () => {
       projectSessionRef.current += 1;
@@ -546,10 +595,19 @@ export function TaskBoard({ id, conversations, seen, section, adjustments, pendi
 
   const [ledger, setLedger] = useState<ProjectLedgerEntry[]>([]);
   const [ledgerLoaded, setLedgerLoaded] = useState(false);
-  const [ledgerCat, setLedgerCat] = useState<LedgerCategory>('constraint');
-  const [ledgerText, setLedgerText] = useState('');
+  const [ledgerPanel, dispatchLedger] = useReducer(ledgerPanelReducer, INITIAL_LEDGER_PANEL_STATE);
   const [ledgerBusy, setLedgerBusy] = useState(false);
+  const [ledgerError, setLedgerError] = useState('');
   const ledgerAsked = useRef(0);
+  const [rootsOpen, setRootsOpen] = useState(false);
+  const rootsListId = useId();
+  const ledgerSearchRef = useRef<HTMLInputElement>(null);
+  const ledgerFilterRefs = useRef<Partial<Record<LedgerCategoryFilter, HTMLButtonElement | null>>>({});
+
+  const ledgerCounts = useMemo(() => ledgerCategoryCounts(ledger), [ledger]);
+  const isLedgerFiltered = hasActiveLedgerFilters(ledgerPanel.search);
+  const shownLedger = useMemo(() => shownLedgerEntries(ledger, ledgerPanel.search), [ledger, ledgerPanel.search]);
+  const ledgerEmpty = ledgerEmptyKind(ledgerPanel.search);
 
   const applyLedger = useCallback((entries: ProjectLedgerEntry[]) => {
     ledgerAsked.current += 1;
@@ -576,7 +634,11 @@ export function TaskBoard({ id, conversations, seen, section, adjustments, pendi
   useEffect(() => {
     lastBoardJson.current = '';
     setBoard(undefined);
+    setRootsOpen(false);
+    setLedger([]);
     setLedgerLoaded(false);
+    setLedgerError('');
+    dispatchLedger({ type: 'reset-all' });
     void load();
     void loadLedger();
     // P2 B9: subscribe to global SSE push events for immediate TaskBoard & Ledger refresh (with polling fallback).
@@ -1076,6 +1138,17 @@ export function TaskBoard({ id, conversations, seen, section, adjustments, pendi
                   </button>
                 )}
                 <button
+                  type="button"
+                  className="ghost small-button task-share"
+                  onClick={() => setSharing(true)}
+                  aria-haspopup="dialog"
+                  aria-label={t.share.project.button}
+                  title={t.share.project.buttonTitle}
+                >
+                  <ShareIcon size={14} />
+                  <span className="task-band-btn-label">{t.share.project.button}</span>
+                </button>
+                <button
                   ref={bandAdjustButton}
                   type="button"
                   className="ghost small-button task-adjust"
@@ -1143,9 +1216,21 @@ export function TaskBoard({ id, conversations, seen, section, adjustments, pendi
                     aria-label={k.filesTitle(board.name)}
                     title={k.filesTitle(board.name)}
                   >
-                    <FolderIcon size={14} /> <span className="ellipsis">{k.files}</span>
+                    <FolderIcon size={14} />
+                    <span className="ellipsis">{k.files}</span>
                   </button>
                 )}
+                <button
+                  type="button"
+                  className="ghost small-button task-share"
+                  onClick={() => setSharing(true)}
+                  aria-haspopup="dialog"
+                  aria-label={t.share.project.button}
+                  title={t.share.project.buttonTitle}
+                >
+                  <ShareIcon size={14} />
+                  <span className="ellipsis task-share-label">{t.share.project.button}</span>
+                </button>
                 {/* Its name, goal, default permission, how it starts and its task review, in a drawer as a chat's team settings. */}
                 <button
                   ref={adjustButton}
@@ -1155,11 +1240,25 @@ export function TaskBoard({ id, conversations, seen, section, adjustments, pendi
                   aria-haspopup="dialog"
                   title={k.settings.open}
                 >
-                  <SlidersIcon size={14} /> <span className="ellipsis">{k.settings.open}</span>
+                  <SlidersIcon size={14} />
+                  <span className="ellipsis">{k.settings.open}</span>
                 </button>
               </div>
             </div>
-            <div className="page-title-row">
+            <div className="page-title-row task-title-row">
+              {onPin && (
+                <button
+                  type="button"
+                  className={`icon-button task-pin ${pinned ? 'pinned' : ''}`}
+                  disabled={pinDisabled}
+                  aria-pressed={pinned}
+                  aria-label={pinned ? t.sidebar.unpin(board.name) : t.sidebar.pin(board.name)}
+                  title={pinned ? t.sidebar.unpin(board.name) : t.sidebar.pin(board.name)}
+                  onClick={() => onPin(!pinned)}
+                >
+                  <PinIcon size={15} upright={pinned} />
+                </button>
+              )}
               <h1 ref={titleRef} id={`${id}-overview`} tabIndex={-1}>
                 {board.name}
               </h1>
@@ -1250,11 +1349,46 @@ export function TaskBoard({ id, conversations, seen, section, adjustments, pendi
                 })}
               </div>
             )}
-            <p className="task-root muted small">
+            <div className="task-root muted small">
               {board.root ? (
-                <>
-                  {k.rootLine} <code>{board.root}</code>
-                </>
+                (() => {
+                  const roots = projectRootsOf(board);
+                  if (roots.length === 1) {
+                    return (
+                      <>
+                        <span className="task-root-label">{k.rootLine}</span>
+                        <div className="task-root-list">
+                          <code className="task-root-chip" dir="auto">
+                            {roots[0]}
+                          </code>
+                        </div>
+                      </>
+                    );
+                  }
+                  return (
+                    <>
+                      <button
+                        type="button"
+                        className="task-root-toggle"
+                        aria-expanded={rootsOpen}
+                        aria-controls={rootsListId}
+                        onClick={() => setRootsOpen((o) => !o)}
+                      >
+                        <ChevronIcon size={13} />
+                        <span>{k.rootSummary(roots.length)}</span>
+                      </button>
+                      {rootsOpen && (
+                        <div id={rootsListId} className="task-root-list">
+                          {roots.map((dir) => (
+                            <code key={dir} className="task-root-chip" dir="auto">
+                              {dir}
+                            </code>
+                          ))}
+                        </div>
+                      )}
+                    </>
+                  );
+                })()
               ) : (
                 <>
                   {k.noRoot}{' '}
@@ -1263,7 +1397,7 @@ export function TaskBoard({ id, conversations, seen, section, adjustments, pendi
                   </button>
                 </>
               )}
-            </p>
+            </div>
             <ProjectProgress
               board={board}
               threads={threads}
@@ -1289,7 +1423,7 @@ export function TaskBoard({ id, conversations, seen, section, adjustments, pendi
           {files && board.root && (
             <Deferred onClose={() => setFiles(false)}>
               <FileBrowser
-                conv={projectConv(id, board.name, board.root)}
+                conv={projectConv(id, board.name, board.root, board.extraRoots)}
                 onClose={() => setFiles(false)}
                 onPreview={(target) => {
                   setFiles(false);
@@ -1300,6 +1434,17 @@ export function TaskBoard({ id, conversations, seen, section, adjustments, pendi
             </Deferred>
           )}
           {settingRoot && <ProjectFolderDialog groupId={id} onClose={() => setSettingRoot(false)} onDone={() => void load()} />}
+          {sharing && (
+            <ProjectShareDialog
+              board={board}
+              threads={threads}
+              ledger={ledger}
+              onClose={() => {
+                setSharing(false);
+                if (share) navigate({ page: 'task', id });
+              }}
+            />
+          )}
           {adjustingFor === id && (
             <ProjectSettingsDrawer
               board={board}
@@ -1307,7 +1452,7 @@ export function TaskBoard({ id, conversations, seen, section, adjustments, pendi
                 setAdjustingFor(null);
                 requestAnimationFrame(() => (bandAdjustButton.current ?? adjustButton.current)?.focus({ preventScroll: true }));
               }}
-              onDone={() => void Promise.all([load(), onChanged?.()])}
+              onDone={() => void Promise.all([load(), loadLedger(), onChanged?.()])}
             />
           )}
 
@@ -1500,100 +1645,304 @@ export function TaskBoard({ id, conversations, seen, section, adjustments, pendi
           </section>
 
           <section className="task-section project-ledger-section" aria-labelledby={`${id}-ledger`}>
-            <div className="task-section-head">
-              <h2 id={`${id}-ledger`} tabIndex={-1}>
-                {t.longTerm.ledgerTitle}
-              </h2>
-            </div>
-            <p className="muted small">{t.longTerm.ledgerHint}</p>
-            <div className="project-ledger-add">
-              <select
-                aria-label={t.longTerm.ledgerTitle}
-                value={ledgerCat}
-                onChange={(e) => setLedgerCat(e.target.value as LedgerCategory)}
-              >
-                {LEDGER_CATEGORIES.map((cat) => (
-                  <option key={cat} value={cat}>
-                    {t.longTerm.ledgerCategories[cat]}
-                  </option>
-                ))}
-              </select>
-              <input
-                type="text"
-                value={ledgerText}
-                placeholder={t.longTerm.ledgerAddPlaceholder}
-                onChange={(e) => setLedgerText(e.target.value)}
-              />
-              <button
-                type="button"
-                className="primary small-button"
-                disabled={ledgerBusy || !ledgerText.trim()}
-                onClick={async () => {
-                  setLedgerBusy(true);
-                  try {
-                    const res = await api.addProjectLedger(id, { category: ledgerCat, text: ledgerText.trim() });
-                    applyLedger(res.entries);
-                    setLedgerText('');
-                  } finally {
-                    setLedgerBusy(false);
-                  }
-                }}
-              >
-                {t.longTerm.ledgerAdd}
-              </button>
-            </div>
-            {ledger.length === 0 ? (
-              <p className="muted small">{t.longTerm.ledgerEmpty}</p>
-            ) : (
-              <ul className="project-ledger-list">
-                {ledger.map((entry) => (
-                  <li key={entry.id} className={`project-ledger-item project-ledger-${entry.state}`}>
-                    <span className={`ledger-cat-badge ledger-cat-${entry.category}`}>{t.longTerm.ledgerCategories[entry.category]}</span>
-                    {entry.state === 'pending' && <span className="ledger-pending-badge">{t.longTerm.ledgerPending}</span>}
-                    <span className="project-ledger-text">{entry.text}</span>
-                    <div className="button-row">
-                      {entry.state === 'pending' && (
+            {(() => {
+              const submitLedgerAdd = async () => {
+                const text = ledgerPanel.add.text.trim();
+                if (ledgerBusy || !text) return;
+                setLedgerBusy(true);
+                setLedgerError('');
+                try {
+                  const res = await api.addProjectLedger(id, { category: ledgerPanel.add.category, text });
+                  applyLedger(res.entries);
+                  dispatchLedger({ type: 'clear-add-after-submit' });
+                } catch (err) {
+                  setLedgerError(k.failed((err as Error).message));
+                } finally {
+                  setLedgerBusy(false);
+                }
+              };
+              const filterChoices: readonly LedgerCategoryFilter[] = ['all', ...LEDGER_CATEGORIES];
+              const onFilterKeyDown = (e: React.KeyboardEvent<HTMLButtonElement>, idx: number) => {
+                let nextIdx: number | undefined;
+                if (e.key === 'ArrowRight' || e.key === 'ArrowDown') nextIdx = (idx + 1) % filterChoices.length;
+                else if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') nextIdx = (idx - 1 + filterChoices.length) % filterChoices.length;
+                else if (e.key === 'Home') nextIdx = 0;
+                else if (e.key === 'End') nextIdx = filterChoices.length - 1;
+                if (nextIdx === undefined) return;
+                e.preventDefault();
+                const nextCat = filterChoices[nextIdx]!;
+                dispatchLedger({ type: 'set-search-category', category: nextCat });
+                const btn = ledgerFilterRefs.current[nextCat];
+                if (btn) {
+                  btn.focus();
+                  scrollInContainer(btn, { block: 'nearest', inline: 'nearest', container: btn.parentElement });
+                }
+              };
+              return (
+                <>
+                  <div className="task-section-head project-ledger-head">
+                    <h2 id={`${id}-ledger`} tabIndex={-1}>
+                      {t.longTerm.ledgerTitle}
+                    </h2>
+                    <div className="project-ledger-filter-status">
+                      <span className="muted small" aria-live="polite">
+                        {isLedgerFiltered
+                          ? t.longTerm.matchCount(shownLedger.length, ledger.length)
+                          : ledger.length > 0
+                            ? t.longTerm.ledgerCount(ledger.length)
+                            : ''}
+                      </span>
+                      {isLedgerFiltered && (
                         <button
                           type="button"
-                          className="primary small-button"
-                          disabled={ledgerBusy}
-                          onClick={async () => {
-                            setLedgerBusy(true);
-                            try {
-                              const res = await api.updateProjectLedger(id, entry.id, { state: 'active' });
-                              applyLedger(res.entries);
-                              await onChanged?.();
-                            } finally {
-                              setLedgerBusy(false);
-                            }
-                          }}
+                          className="ghost small-button project-ledger-filter-reset"
+                          onClick={() => dispatchLedger({ type: 'reset-search' })}
                         >
-                          {t.longTerm.ledgerApprove}
+                          {t.longTerm.resetFilters}
                         </button>
                       )}
+                    </div>
+                  </div>
+                  <p className="muted small">{board.review === 'manual' ? t.longTerm.ledgerHintManual : t.longTerm.ledgerHintAuto}</p>
+                  <div className="project-ledger-card">
+                    <div className="project-ledger-add">
+                      <select
+                        aria-label={t.longTerm.ledgerAddCategory}
+                        value={ledgerPanel.add.category}
+                        onChange={(e) => dispatchLedger({ type: 'set-add-category', category: e.target.value as LedgerCategory })}
+                      >
+                        {LEDGER_CATEGORIES.map((cat) => (
+                          <option key={cat} value={cat}>
+                            {t.longTerm.ledgerCategories[cat]}
+                          </option>
+                        ))}
+                      </select>
+                      <input
+                        type="text"
+                        value={ledgerPanel.add.text}
+                        maxLength={LEDGER_LIMITS.maxEntryChars}
+                        placeholder={t.longTerm.ledgerAddPlaceholder}
+                        aria-label={t.longTerm.ledgerAddPlaceholder}
+                        onChange={(e) => dispatchLedger({ type: 'set-add-text', text: e.target.value })}
+                        onKeyDown={(e) => {
+                          if (e.key !== 'Enter' || e.nativeEvent.isComposing || e.keyCode === 229) return;
+                          e.preventDefault();
+                          void submitLedgerAdd();
+                        }}
+                      />
                       <button
                         type="button"
-                        className="ghost small-button"
-                        disabled={ledgerBusy}
-                        onClick={async () => {
-                          setLedgerBusy(true);
-                          try {
-                            const res = await api.deleteProjectLedger(id, entry.id);
-                            applyLedger(res.entries);
-                            await onChanged?.();
-                          } finally {
-                            setLedgerBusy(false);
-                          }
-                        }}
+                        className="primary small-button"
+                        disabled={ledgerBusy || !ledgerPanel.add.text.trim()}
+                        onClick={() => void submitLedgerAdd()}
                       >
-                        {t.longTerm.delete}
+                        {t.longTerm.ledgerAdd}
                       </button>
                     </div>
-                  </li>
-                ))}
-              </ul>
-            )}
+
+                    {ledgerError && (
+                      <p className="error-line" role="alert">
+                        {ledgerError}
+                      </p>
+                    )}
+
+                    <div className="project-ledger-controls">
+                      <div
+                        className="project-ledger-search-box"
+                        role="search"
+                        aria-label={t.longTerm.ledgerSearch}
+                        onClick={(e) => {
+                          if ((e.target as HTMLElement).closest('button')) return;
+                          ledgerSearchRef.current?.focus();
+                        }}
+                      >
+                        <SearchIcon size={16} />
+                        <input
+                          ref={ledgerSearchRef}
+                          type="search"
+                          className="project-ledger-search"
+                          value={ledgerPanel.search.query}
+                          placeholder={t.longTerm.ledgerSearchPlaceholder}
+                          aria-label={t.longTerm.ledgerSearch}
+                          enterKeyHint="search"
+                          autoComplete="off"
+                          spellCheck={false}
+                          onChange={(e) => dispatchLedger({ type: 'set-search-query', query: e.target.value })}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Escape' && !e.nativeEvent.isComposing && e.keyCode !== 229 && ledgerPanel.search.query) {
+                              e.preventDefault();
+                              e.stopPropagation();
+                              dispatchLedger({ type: 'set-search-query', query: '' });
+                            }
+                          }}
+                        />
+                        {ledgerPanel.search.query && (
+                          <button
+                            type="button"
+                            className="icon-button project-ledger-search-clear"
+                            aria-label={t.longTerm.ledgerClearSearch}
+                            title={t.longTerm.ledgerClearSearch}
+                            onClick={() => {
+                              dispatchLedger({ type: 'set-search-query', query: '' });
+                              ledgerSearchRef.current?.focus();
+                            }}
+                          >
+                            ×
+                          </button>
+                        )}
+                      </div>
+
+                      <div
+                        className="segmented project-ledger-category-filter"
+                        role="radiogroup"
+                        aria-label={t.longTerm.ledgerFilterCategory}
+                      >
+                        {filterChoices.map((cat, idx) => {
+                          const count = ledgerCounts[cat];
+                          const selected = ledgerPanel.search.category === cat;
+                          return (
+                            <button
+                              key={cat}
+                              ref={(el) => {
+                                ledgerFilterRefs.current[cat] = el;
+                              }}
+                              type="button"
+                              role="radio"
+                              aria-checked={selected}
+                              tabIndex={selected ? 0 : -1}
+                              className={selected ? 'on' : ''}
+                              onClick={() => dispatchLedger({ type: 'set-search-category', category: cat })}
+                              onKeyDown={(e) => onFilterKeyDown(e, idx)}
+                            >
+                              <span>{cat === 'all' ? t.longTerm.ledgerAllCategories : t.longTerm.ledgerCategories[cat]}</span>
+                              {count > 0 && <span className="project-ledger-filter-count">{count}</span>}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+
+                    <div
+                      className="project-ledger-scroll"
+                      role="region"
+                      aria-label={t.longTerm.ledgerListLabel}
+                      tabIndex={shownLedger.length > 0 ? 0 : undefined}
+                    >
+                      {shownLedger.length === 0 ? (
+                        ledgerEmpty === 'no-match' ? (
+                          <div className="project-ledger-empty-state">
+                            <p className="muted small">{t.longTerm.ledgerNoMatch}</p>
+                            <button
+                              type="button"
+                              className="ghost small-button project-ledger-filter-reset"
+                              onClick={() => dispatchLedger({ type: 'reset-search' })}
+                            >
+                              {t.longTerm.resetFilters}
+                            </button>
+                          </div>
+                        ) : (
+                          <p className="muted small project-ledger-empty">{t.longTerm.ledgerEmpty}</p>
+                        )
+                      ) : (
+                        <ul className="project-ledger-list">
+                          {shownLedger.map((entry) => (
+                            <li key={entry.id} className={`project-ledger-item project-ledger-${entry.state}`}>
+                              <span className={`ledger-cat-badge ledger-cat-${entry.category}`}>
+                                {t.longTerm.ledgerCategories[entry.category]}
+                              </span>
+                              {entry.state === 'pending' && <span className="ledger-pending-badge">{t.longTerm.ledgerPending}</span>}
+                              {entry.state === 'active' && entry.shared && (
+                                <span className="xp-badge xp-badge-shared">{k.crossProject.ledgerSharedBadge}</span>
+                              )}
+                              <span className="project-ledger-text">{entry.text}</span>
+                              <div className="button-row">
+                                {entry.state === 'active' && (
+                                  <button
+                                    type="button"
+                                    className="ghost small-button"
+                                    disabled={ledgerBusy}
+                                    title={k.crossProject.ledgerShareTitle}
+                                    onClick={async () => {
+                                      setLedgerBusy(true);
+                                      setLedgerError('');
+                                      try {
+                                        const res = await api.updateProjectLedger(id, entry.id, { shared: !entry.shared });
+                                        applyLedger(res.entries);
+                                        await onChanged?.();
+                                      } catch (err) {
+                                        setLedgerError(k.failed((err as Error).message));
+                                      } finally {
+                                        setLedgerBusy(false);
+                                      }
+                                    }}
+                                  >
+                                    {entry.shared ? k.crossProject.ledgerUnshareAction : k.crossProject.ledgerShareAction}
+                                  </button>
+                                )}
+                                {entry.state === 'pending' && (
+                                  <button
+                                    type="button"
+                                    className="primary small-button"
+                                    disabled={ledgerBusy}
+                                    onClick={async () => {
+                                      setLedgerBusy(true);
+                                      setLedgerError('');
+                                      try {
+                                        const res = await api.updateProjectLedger(id, entry.id, { state: 'active' });
+                                        applyLedger(res.entries);
+                                        await onChanged?.();
+                                      } catch (err) {
+                                        setLedgerError(k.failed((err as Error).message));
+                                      } finally {
+                                        setLedgerBusy(false);
+                                      }
+                                    }}
+                                  >
+                                    {t.longTerm.ledgerApprove}
+                                  </button>
+                                )}
+                                <button
+                                  type="button"
+                                  className="ghost small-button"
+                                  disabled={ledgerBusy}
+                                  onClick={async () => {
+                                    setLedgerBusy(true);
+                                    setLedgerError('');
+                                    try {
+                                      const res = await api.deleteProjectLedger(id, entry.id);
+                                      applyLedger(res.entries);
+                                      await onChanged?.();
+                                    } catch (err) {
+                                      setLedgerError(k.failed((err as Error).message));
+                                    } finally {
+                                      setLedgerBusy(false);
+                                    }
+                                  }}
+                                >
+                                  {t.longTerm.delete}
+                                </button>
+                              </div>
+                            </li>
+                          ))}
+                        </ul>
+                      )}
+                    </div>
+                  </div>
+                </>
+              );
+            })()}
           </section>
+
+          <CrossProjectPanel
+            groupId={id}
+            groups={groups}
+            linkedProjects={board.linkedProjects ?? []}
+            relays={board.relays ?? []}
+            onReload={async () => {
+              await load();
+              await onChanged?.();
+            }}
+          />
 
           <section className="task-section" aria-labelledby={`${id}-board`}>
             <div className="task-section-head task-card-section-head">
@@ -1670,6 +2019,7 @@ export function TaskBoard({ id, conversations, seen, section, adjustments, pendi
             askThreads={askOverview.threads}
             starters={askStarters}
             threads={board.threads}
+            linkedProjects={board.linkedProjects}
             adjustmentPlan={board.adjustmentPlan}
             clarificationPending={Boolean(board.clarificationPending)}
             routedKeys={routedAskKeys}
@@ -1694,6 +2044,23 @@ export function TaskBoard({ id, conversations, seen, section, adjustments, pendi
               if (res.ok) openAdjustments();
               return res;
             }}
+            sentRelayKeys={sentRelayAskKeys}
+            onMarkRelaySent={(key) =>
+              setSentRelayAskKeys((prev) => {
+                const next = new Set(prev);
+                next.add(key);
+                return next;
+              })
+            }
+            onSendRelay={(relay) =>
+              actResult(() =>
+                api.sendProjectRelay(id, {
+                  targetGroupId: relay.targetGroupId,
+                  intent: relay.intent,
+                  text: relay.message,
+                }),
+              )
+            }
             onSelectAsk={(nextId) => openAsk(nextId)}
             onCreatedAsk={(created) => openAsk(created.id, created)}
             onDeletedAsk={(deletedId) => {

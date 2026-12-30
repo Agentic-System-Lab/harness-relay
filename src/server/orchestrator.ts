@@ -6,7 +6,26 @@ import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'nod
 import { isDeepStrictEqual } from 'node:util';
 import { mergeCompactionUsage } from '../shared/compaction';
 import { isDefaultMeetingTitle, isMeetingSummaryRequest, meetingSummaryTitleFrom } from '../shared/meeting';
-import { projectLedgerNeedsReview, splitLedgerBlocks } from '../shared/projectLedger';
+import {
+  ledgerEntryExternallyVisible,
+  projectLedgerNeedsReview,
+  splitLedgerBlocks,
+  truncateRedactedLedgerText,
+} from '../shared/projectLedger';
+import {
+  canCreateProjectLink,
+  crossProjectLinkAllowsIntent,
+  crossProjectLinkClosesDependsCycle,
+  crossProjectPermissionBlocked,
+  crossProjectRelayClosesCycle,
+  crossProjectSendDisposition,
+  crossProjectTargetAction,
+  findLinkedProject,
+  isCrossProjectIntent,
+  isProjectLinkRelation,
+  splitRelayBlocks,
+} from '../shared/crossProject';
+import { cutSafeText, redactCrossProjectText } from './crossProject';
 import { RunAdmissionGate, type RunEntryPoint } from '../shared/runAdmission';
 import { taskProgressDone } from '../shared/projectProgress';
 import {
@@ -43,6 +62,7 @@ import type {
   CheckOutcome,
   CompactionUsage,
   DurableCheckpoint,
+  DurableDesign,
   DurableRunOrigin,
   DurableRunRecord,
   DurableSignalRecord,
@@ -74,11 +94,22 @@ import type {
   RelayToolGroup,
   ReportedUsage,
   MessagePart,
+  MemberHandoffPart,
   MemoryPartNote,
+  PolicyRefusalSource,
   HandoverPart,
   OutboxItem,
   Lang,
   PlannedThread,
+  ProjectLink,
+  ProjectLinkRelation,
+  ProjectsMapNode,
+  ProjectsMapPayload,
+  CrossProjectHandBackReason,
+  CrossProjectIntent,
+  CrossProjectOrigin,
+  CrossProjectRelay,
+  LinkedProjectSummary,
   TaskBoard,
   TaskPartAction,
   TaskThread,
@@ -125,10 +156,13 @@ import {
   HANDOFF_LIMITS,
   INTERACTIVE_LIMITS,
   MAX_CWDS,
+  PROJECT_EXTRA_ROOT_UNSHARED,
   STOP_HELD,
   attachmentLabel,
   applyConvPermissionToAgents,
   allowRuleApplies,
+  cwdSettings,
+  projectRootsOf,
   effectiveMemberApprovals,
   effectiveMemberPermission,
   effectiveTurnPermission,
@@ -146,6 +180,7 @@ import {
   projectOpeningUnattended,
   resolveRunEffort,
   PROVIDERS,
+  POLICY_HANDOFF_LIMITS,
   SCHEDULE_LIMITS,
 } from '../shared/types';
 import type { SkillInvocation, SkillMenu, SkillMenuGroup, SkillRequest, SkillUse } from '../shared/types';
@@ -186,6 +221,16 @@ import {
   type JobPlace,
 } from './jobs';
 import { checkProposal, interactiveLine, maskValues, refusedHostsToTell, splitHandoffs, withoutHandoffBlocks } from '../shared/handoffs';
+import {
+  detectVerbalPolicyRefusal,
+  isPolicyRefusalErrorText,
+  policyHandoffAllowed,
+  policyHandoffApplyAction,
+  selectPolicyHandoffCandidates,
+  splitPolicyHandoff,
+  uniqueMemberName,
+  withoutPolicyHandoff,
+} from '../shared/policyHandoff';
 import { askingReplies, splitAsk } from '../shared/ask';
 import { splitSteps, stepsAnswerText, stepsOfMessage, withoutStepsTail } from '../shared/steps';
 import { splitHtmlWidgets, splitUi, uiAnswerSummary, uiPartsOfMessage, validateUiAnswer } from '../shared/ui';
@@ -214,6 +259,8 @@ import {
   CHECK_RESULT_LIMITS,
   GIT_MISSING,
   HOOK_PROVIDERS,
+  ADJUSTMENT_LEAD_SENDER,
+  CROSS_PROJECT_LIMITS,
   LEAD_SKILL_AGENT_ID,
   LEDGER_LIMITS,
   leadRecord,
@@ -240,6 +287,7 @@ import {
   permissionAbove,
   planSavable,
   providerLabel,
+  providerShortName,
 } from '../shared/types';
 import {
   addressedFollowUp,
@@ -286,6 +334,7 @@ import type { ProjectBriefAlertEvent, WorkspaceAskAlertEvent } from './alerts';
 import { AdjustmentReviews, type ProposedProjectAdjustments } from './adjustmentReviews';
 import { quiescenceHasSignal } from './projectAdjustments';
 import {
+  briefSynthesisClearedOnRewind,
   briefSynthesisCommitAllowed,
   briefSynthesisStartAction,
   buildDiscoveryOpeningMessage,
@@ -321,6 +370,7 @@ import {
   openingGoes,
   outstandingBlocks,
   projectFolderOf,
+  projectFoldersOf,
   runEndStep,
   stoppedLast,
   taskDone,
@@ -567,6 +617,7 @@ import { privateRoots } from './agents/open';
 import { agentProtectedReads, copilotPolicyCwdDir, isOutsideRel, protectedReads, relaySandboxDirs } from './protect';
 import { questionDir } from './cliSubModel';
 import {
+  canUpdateProjectExtraRoots,
   importChatFiles,
   type ChatFileImport,
   projectBroughtNote,
@@ -574,6 +625,7 @@ import {
   projectHead,
   projectReadDirs,
   projectRebaseHead,
+  projectRootLabels,
   secretScan,
   secretScanPaths,
   secretsInChange,
@@ -842,13 +894,16 @@ export function scheduleForClient(s: ConversationSchedule): ConversationSchedule
   return { ...rest, watches: rest.watches.map(({ seen: _seen, files: _files, heldFiles: _held, ...watch }) => watch) };
 }
 
-/** A reversible import of one chat’s files into its project worktree. */
+/** A reversible import of one chat’s files into its project worktree(s). */
 interface ProjectFolderImport {
   conv: Conversation;
   copied: boolean;
   files?: ChatFileImport;
+  imports?: ChatFileImport[];
   worktree?: AgentWorktree;
+  worktrees?: AgentWorktree[];
   previous?: AgentWorktree;
+  previousWorktrees?: AgentWorktree[];
 }
 
 /** Where agents of one run write. */
@@ -990,6 +1045,11 @@ interface Run {
    */
   refuseApprovals?: boolean;
   /**
+   * The user switched a policy-refused request from another member to this member (`answerPolicyHandoff`).
+   * Runs only that member for one round and suppresses further relay handoffs.
+   */
+  policyHandoff?: { fromName: string; questionText?: string };
+  /**
    * The lead review alone, which the user asked for again (`reviewAgain()`): no turns, no checks, no pre-filter, no
    * folder taken. The id of the card whose replies it reviews, which it turns back to reviewing in place.
    */
@@ -1069,6 +1129,18 @@ interface Run {
   madeUp?: boolean;
   /** Precomputed schedule written atomically into the initial durable checkpoint in `createRun()`. */
   precomputedSchedule?: Schedule;
+  /** Interrupted plan card message id reused in place when resuming an interrupted `planning` run. */
+  reusePlanMessageId?: string;
+  /** Interrupted review card message id reused in place when resuming an interrupted `lead_review` run. */
+  reuseReviewMessageId?: string;
+  /** Resuming a post-turn `checks` phase (skipping turns, running checks + auto-fix + lead review). */
+  resumedChecks?: {
+    checksMessageId?: string;
+    checksRunFrom?: number;
+    checksConfirm?: boolean;
+  };
+  /** Resuming a post-turn `lead_review` phase directly (skipping turns and checks). */
+  resumedLeadReview?: boolean;
 }
 
 /** A member's running turn that can take a message now (steering). */
@@ -1101,6 +1173,29 @@ interface StartOptions {
    * its turns stood, and who speaks now (`resumeInterrupted()`).
    */
   restart?: { runId: string; record: RunResume; schedule: Schedule; cutOff: string[]; userRequested?: boolean };
+  /** Carry on an interrupted `planning` run (team design or confirmed-team check) in its existing durable record. */
+  restartPlanning?: {
+    runId: string;
+    design: DurableDesign;
+    planMessageId?: string;
+    userRequested?: boolean;
+  };
+  /** Carry on an interrupted post-turn `checks` phase in its existing durable record. */
+  restartChecks?: {
+    runId: string;
+    checksMessageId?: string;
+    checksRunFrom?: number;
+    checksAutoFix?: number;
+    checksConfirm?: boolean;
+    userRequested?: boolean;
+  };
+  /** Carry on an interrupted `lead_review` phase (post-turn or `reviewAgain`) in its existing durable record. */
+  restartReview?: {
+    runId: string;
+    reviewMessageId?: string;
+    reviewOnly?: boolean;
+    userRequested?: boolean;
+  };
   openingSource?: ChatMessage['openingSource'];
   followUp?: FollowUpSource;
   /** The skill the user picked for this message (`/name`), kept on it: it goes to that member alone (`only`). */
@@ -1119,6 +1214,8 @@ interface StartOptions {
   beforePost?: () => void;
   /** Run just these agents, for one round (retrying replies). */
   only?: AgentConfig[];
+  /** Policy-refusal handoff context when the user clicked a switch option on a `member-handoff` card. */
+  policyHandoff?: { fromName: string; questionText?: string };
   /** The user asked for the round's lead review again (`reviewAgain()`): no turns, the review alone, on this card. */
   reviewOnly?: string;
   /**
@@ -1869,6 +1966,26 @@ function takeHandoffBlocks(msg: ChatMessage): HandoffBlock[] {
   return blocks;
 }
 
+/**
+ * Takes a finished reply's `<policy-handoff>…</policy-handoff>` block out of its text parts and returns
+ * the first declared reason, if any.
+ */
+function takePolicyHandoff(msg: ChatMessage): { reason?: string } | undefined {
+  let declared: { reason?: string } | undefined;
+  const remove: number[] = [];
+  for (let i = 0; i < msg.parts.length; i++) {
+    const part = msg.parts[i]!;
+    if (part.type !== 'text') continue;
+    const split = splitPolicyHandoff(part.text);
+    if (!split.declared && split.text === part.text) continue;
+    if (split.declared && (!declared || (!declared.reason && split.declared.reason))) declared = split.declared;
+    if (split.text) part.text = split.text;
+    else remove.push(i);
+  }
+  for (let i = remove.length - 1; i >= 0; i--) msg.parts.splice(remove[i]!, 1);
+  return declared;
+}
+
 function reportedUsage(result?: ReportedUsage): ReportedUsage {
   return { costUsd: result?.costUsd, inputTokens: result?.inputTokens, outputTokens: result?.outputTokens };
 }
@@ -2404,6 +2521,10 @@ export class Orchestrator {
   private projectAsks = new Map<string, { groupId: string; messageId: string; abort: AbortController; streamingText: string }>();
   private projectAskJobs = new Set<Promise<void>>();
   private projectAskListeners = new Map<string, Set<{ onEvent: (ev: ProjectAskStreamEvent) => void; onClose?: () => void }>>();
+  private crossProjectRelays = new Map<string, { fromGroupId: string; toGroupId: string; abort: AbortController }>();
+  private crossProjectJobs = new Set<Promise<void>>();
+  /** Tracks the most recent cross-project relay thread delivered to a task conversation so follow-up `<task-relay>` inherits hop/cycle tracking. */
+  private lastCrossProjectThreadByConv = new Map<string, string>();
   /** In-flight background global Ask-the-Lead run (single-flight), with live partial answer buffer. */
   private workspaceAskRun?: { messageId: string; abort: AbortController; streamingText: string };
   private workspaceAskJobs = new Set<Promise<void>>();
@@ -2463,6 +2584,7 @@ export class Orchestrator {
       unavailable: (id) => {
         if (this.closing) return new HttpError(503, t().shuttingDown);
         if (this.deletingProjects.has(id)) return new HttpError(409, t().projectPlanChanged);
+        if (this.updatingProjectFolders.has(id)) return new HttpError(409, t().projectFoldersBusy);
         return undefined;
       },
       clarificationPending: (id) => this.projectClarificationPending(id),
@@ -2471,9 +2593,21 @@ export class Orchestrator {
       wake: (convId) => {
         this.wakeThread(convId);
       },
+      dispatchRelay: (groupId, item, origin, opts) => {
+        void this.sendCrossProjectRelay({
+          fromGroupId: groupId,
+          toGroupId: item.targetGroupId,
+          intent: item.intent,
+          text: item.message,
+          origin,
+          ...(opts?.approvedByUser ? { approvedByUser: true } : {}),
+          ...(opts?.threadId ? { threadId: opts.threadId } : {}),
+        }).catch(() => undefined);
+      },
       proposed: (proposal) => this.onProjectAdjustments?.(proposal),
       maxDepends: () => this.settings.limits().projectMaxDependsOn,
       timeoutMs: () => this.settings.limits().turnTimeoutMinutes * 60_000,
+      projectPermission: (id) => this.effectiveProjectPermission(id),
     });
     this.memory = new LongTermMemory(store, settings, {
       cardChanged: (note, status) => this.updateMemoryCard(note, status),
@@ -2810,6 +2944,7 @@ export class Orchestrator {
       this.adjustments.settled(),
       this.briefSynthesesSettled(),
       this.projectAsksSettled(),
+      this.crossProjectRelaysSettled(),
       this.workspaceAsksSettled(),
       this.memory.settled(),
       this.suggestions.settled(),
@@ -4262,32 +4397,55 @@ export class Orchestrator {
     const none = { shares: [], undone: [] };
     const taskGroup = this.store.taskGroupOf(conv.id);
     if (!taskGroup) return none;
-    // P1 B1: extract `<ledger category="...">` blocks from finished agent replies; ALWAYS enters `pending` (A6).
-    if (finished) {
+    let cachedKnownSecrets: string[] | undefined;
+    const getKnownSecrets = async (): Promise<string[]> => {
+      if (!cachedKnownSecrets) cachedKnownSecrets = await this.threadSecrets(conv, agent);
+      return cachedKnownSecrets;
+    };
+    // P1 B1: always strip `<ledger category="...">` blocks from reply text so raw tags never leak on failed,
+    // stopped, or discovery turns; persist only from finished non-discovery replies (redacting full text BEFORE
+    // truncating so secrets straddling `LEDGER_LIMITS.maxEntryChars` are never leaked).
+    {
+      const canPersistLedger = finished && conv.taskRole !== 'discovery';
       const ledgerNow = Date.now();
-      let remainingLedgerRoom = Math.max(0, LEDGER_LIMITS.maxEntriesPerProject - this.store.projectLedger(taskGroup.id).length);
+      const taskReview = taskGroup.task?.review ?? 'auto';
+      const entryState = projectLedgerNeedsReview('agent', taskReview) ? ('pending' as const) : ('active' as const);
+      let remainingLedgerRoom = canPersistLedger
+        ? Math.max(0, LEDGER_LIMITS.maxEntriesPerProject - this.store.projectLedger(taskGroup.id).length)
+        : 0;
       let insertedLedger = 0;
       for (let i = from; i < msg.parts.length; i++) {
         const part = msg.parts[i]!;
         if (part.type !== 'text') continue;
         const lSplit = splitLedgerBlocks(part.text);
         if (!lSplit.ops.length) continue;
-        for (const lop of lSplit.ops) {
-          if (remainingLedgerRoom <= 0) break;
-          this.store.saveProjectLedgerEntry({
-            id: `pl_${randomUUID().replace(/-/g, '').slice(0, 10)}`,
-            groupId: taskGroup.id,
-            category: lop.category,
-            text: lop.text,
-            state: projectLedgerNeedsReview('agent') ? 'pending' : 'active',
-            author: { kind: 'agent', name: agent.name, provider: agent.provider },
-            conversationId: conv.id,
-            messageId: msg.id,
-            createdAt: ledgerNow,
-            updatedAt: ledgerNow,
-          });
-          remainingLedgerRoom--;
-          insertedLedger++;
+        if (canPersistLedger && remainingLedgerRoom > 0) {
+          const known = await getKnownSecrets();
+          for (const lop of lSplit.ops) {
+            if (remainingLedgerRoom <= 0) break;
+            const redacted = redactValues(redactKeyFormats(lop.text).text, known).text;
+            const cleanText = truncateRedactedLedgerText(redacted, LEDGER_LIMITS.maxEntryChars);
+            if (!cleanText) continue;
+            const entry = {
+              id: `pl_${randomUUID().replace(/-/g, '').slice(0, 10)}`,
+              groupId: taskGroup.id,
+              category: lop.category,
+              text: cleanText,
+              state: entryState,
+              ...(lop.shared ? { shared: true as const } : {}),
+              author: { kind: 'agent' as const, name: agent.name, provider: agent.provider },
+              conversationId: conv.id,
+              messageId: msg.id,
+              createdAt: ledgerNow,
+              updatedAt: ledgerNow,
+            };
+            this.store.saveProjectLedgerEntry(entry);
+            if (ledgerEntryExternallyVisible(entry.state, Boolean(entry.shared))) {
+              void this.notifyLinkedProjectsOfSharedLedger(taskGroup.id, cleanText).catch(() => undefined);
+            }
+            remainingLedgerRoom--;
+            insertedLedger++;
+          }
         }
         if (lSplit.text) part.text = lSplit.text;
         else {
@@ -4297,6 +4455,67 @@ export class Orchestrator {
       }
       if (insertedLedger > 0) {
         this.hub.emitGlobal({ type: 'board_changed', groupId: taskGroup.id, at: ledgerNow });
+      }
+    }
+    // Cross-project `<task-relay>` blocks (trigger c): always strip raw tags from reply text so they never leak
+    // on failed, stopped, or discovery turns; dispatch only from finished non-discovery replies to explicitly linked projects.
+    {
+      const canDispatchRelay = finished && conv.taskRole !== 'discovery';
+      const relayOps: { project: string; intent: CrossProjectIntent; text: string }[] = [];
+      for (let i = from; i < msg.parts.length; i++) {
+        const part = msg.parts[i]!;
+        if (part.type !== 'text') continue;
+        const rSplit = splitRelayBlocks(part.text);
+        if (!rSplit.ops.length) continue;
+        if (canDispatchRelay) {
+          for (const op of rSplit.ops) {
+            if (relayOps.length >= CROSS_PROJECT_LIMITS.relaysPerReply) break;
+            relayOps.push(op);
+          }
+        }
+        if (rSplit.text) part.text = rSplit.text;
+        else {
+          msg.parts.splice(i, 1);
+          i--;
+        }
+      }
+      if (relayOps.length) {
+        const linked = this.store.linkedProjectSummaries(taskGroup.id);
+        const known = await getKnownSecrets();
+        const senderPerm = provenance?.permission ?? effectiveMemberPermission(conv.settings.permission, agent.permission);
+        const inheritedThreadId = this.lastCrossProjectThreadByConv.get(conv.id);
+        const skipNotes: string[] = [];
+        for (const rop of relayOps) {
+          const target = findLinkedProject(linked, rop.project);
+          if (!target) {
+            skipNotes.push(t().projectRelayTaskSkipped(rop.project, t().projectRelayUnlinked));
+            continue;
+          }
+          const preRedacted = redactCrossProjectText(rop.text, known);
+          const boundedText = cutSafeText(preRedacted.text.trim(), CROSS_PROJECT_LIMITS.messageChars);
+          if (!boundedText) continue;
+          try {
+            await this.sendCrossProjectRelay({
+              fromGroupId: taskGroup.id,
+              toGroupId: target.projectId,
+              intent: rop.intent,
+              text: boundedText,
+              origin: 'task',
+              ...(inheritedThreadId ? { threadId: inheritedThreadId } : {}),
+              sourceThreadId: conv.id,
+              sourceThreadTitle: conv.title,
+              sourceAgentName: agent.name,
+              fromPermission: senderPerm,
+              knownSecrets: known,
+              preRedactedHidden: preRedacted.hidden,
+            });
+          } catch (err) {
+            skipNotes.push(t().projectRelayTaskSkipped(target.name, (err as Error).message));
+          }
+        }
+        if (skipNotes.length) {
+          msg.parts.push({ type: 'text', text: skipNotes.join('\n') });
+        }
       }
     }
     const ops: TaskOp[] = [];
@@ -4312,7 +4531,7 @@ export class Orchestrator {
     if (!ops.length) return none;
     // A share is done once the reply's other blocks are (`shareFromReply()`): what changed, said once, however many.
     const shares = finished ? ops.flatMap((op) => (op.kind === 'share' ? [op.text] : [])) : [];
-    const known = await this.threadSecrets(conv, agent);
+    const known = await getKnownSecrets();
     const done = applyTaskOps(
       this.store,
       conv,
@@ -4479,6 +4698,280 @@ export class Orchestrator {
     part.status = status;
     this.store.saveMessage(conv.id, msg, true);
     this.hub.emit(conv.id, { type: 'message', message: msg });
+  }
+
+  /**
+   * Answer a policy-refusal member handoff card (`POST /api/conversations/:id/messages/:messageId/policy-handoff`):
+   * - `dismiss`: marks the card dismissed without starting a turn.
+   * - `switch`: re-validates live availability on the server (`policyHandoffApplyAction()`), optionally adds
+   *   a locally ready CLI to the team (inheriting the refusing member's role and permission cap, never escalating),
+   *   marks the card switched, and hands off the original user question directly to the selected member.
+   */
+  async answerPolicyHandoff(
+    convId: string,
+    messageId: string,
+    input: { action: 'dismiss' } | { action: 'switch'; optionId: string },
+  ): Promise<{ status: MemberHandoffPart['status']; added?: boolean; agentId?: string }> {
+    const conv0 = this.store.get(convId);
+    if (!conv0 || this.deleting.has(convId)) throw new HttpError(404, t().conversationNotFound);
+    const msg0 = conv0.messages.find((m) => m.id === messageId);
+    const part0 = msg0?.parts.find((p): p is MemberHandoffPart => p.type === 'member-handoff');
+    if (!msg0 || !part0) throw new HttpError(404, t().policyHandoff.notFound);
+
+    if (input.action === 'dismiss') {
+      const decision = policyHandoffApplyAction({
+        isUserConfirmed: true,
+        isIdle: true,
+        isPending: part0.status === 'pending',
+        isDismiss: true,
+        optionValid: false,
+        isExistingMember: false,
+        targetReady: false,
+        targetPaused: false,
+      });
+      if (decision !== 'dismiss') throw new HttpError(409, t().policyHandoff.alreadyAnswered);
+      part0.status = 'dismissed';
+      this.store.saveMessage(conv0.id, msg0, true);
+      this.hub.emit(conv0.id, { type: 'message', message: msg0 });
+      return { status: 'dismissed' };
+    }
+
+    const act = this.userAct(convId);
+    let conv = this.getIdle(convId);
+    let msg = conv.messages.find((m) => m.id === messageId);
+    let part = msg?.parts.find((p): p is MemberHandoffPart => p.type === 'member-handoff');
+    if (!msg || !part) throw new HttpError(404, t().policyHandoff.notFound);
+    if (part.status !== 'pending') throw new HttpError(409, t().policyHandoff.alreadyAnswered);
+
+    const option = part.options.find((o) => o.id === input.optionId);
+    if (!option) throw new HttpError(400, t().policyHandoff.invalidOption);
+
+    let refusingAgent = msg.author.kind === 'agent' ? this.agentById(conv, msg.author.agentId) : undefined;
+    let target: AgentConfig;
+    let added = false;
+
+    if (option.kind === 'member') {
+      const existing = option.agentId ? conv.agents.find((a) => a.id === option.agentId) : undefined;
+      const targetPaused = Boolean(existing && this.isPaused(existing.provider));
+      const decision = policyHandoffApplyAction({
+        isUserConfirmed: true,
+        isIdle: true,
+        isPending: part.status === 'pending',
+        isDismiss: false,
+        optionValid: true,
+        isExistingMember: true,
+        targetReady: Boolean(existing),
+        targetPaused,
+      });
+      if (decision !== 'switch-member' || !existing) {
+        if (existing && targetPaused) throw new HttpError(409, t().memberPausedTurn(this.pausedLabel(existing.provider)));
+        throw new HttpError(409, t().policyHandoff.memberGone(option.name));
+      }
+      target = existing;
+    } else {
+      const effectivePerm = effectiveMemberPermission(conv.settings.permission, refusingAgent?.permission);
+      const [ctx, defaultModel] = await Promise.all([
+        this.planner.context(undefined, undefined, false, effectivePerm).catch(() => undefined),
+        isOpenProvider(option.provider) ? this.planner.defaultModel?.(option.provider).catch(() => undefined) : Promise.resolve(undefined),
+      ]);
+      // Re-validate idle state, card status, pause state, and team limit atomically after all awaits (no TOCTOU).
+      conv = this.getIdle(convId);
+      msg = conv.messages.find((m) => m.id === messageId);
+      part = msg?.parts.find((p): p is MemberHandoffPart => p.type === 'member-handoff');
+      if (!msg || !part) throw new HttpError(404, t().policyHandoff.notFound);
+      if (part.status !== 'pending') throw new HttpError(409, t().policyHandoff.alreadyAnswered);
+      refusingAgent = msg.author.kind === 'agent' ? this.agentById(conv, msg.author.agentId) : undefined;
+
+      const maxAgents = this.settings.limits().maxTeamAgents;
+      const targetPaused = this.isPaused(option.provider);
+      const available = Boolean(ctx?.available.includes(option.provider));
+      const hasRoom = conv.agents.length < maxAgents;
+      const decision = policyHandoffApplyAction({
+        isUserConfirmed: true,
+        isIdle: true,
+        isPending: part.status === 'pending',
+        isDismiss: false,
+        optionValid: true,
+        isExistingMember: false,
+        targetReady: available && hasRoom,
+        targetPaused,
+      });
+      if (decision !== 'add-and-switch') {
+        if (targetPaused) throw new HttpError(409, t().memberPausedTurn(this.pausedLabel(option.provider)));
+        if (!hasRoom) throw new HttpError(409, t().policyHandoff.teamFull(maxAgents));
+        throw new HttpError(409, t().policyHandoff.providerUnavailable(this.pausedLabel(option.provider)));
+      }
+      const account = ctx?.accounts?.[option.provider]?.[0] || undefined;
+      const clampedPerm = normalizePlannedMemberPermission(conv.settings.permission, refusingAgent?.permission);
+      target = {
+        id: randomUUID(),
+        name: uniqueMemberName(
+          option.name || this.pausedLabel(option.provider),
+          conv.agents.map((a) => a.name),
+        ),
+        provider: option.provider,
+        role: refusingAgent?.role || 'General-purpose assistant.',
+        ...(defaultModel ? { model: defaultModel } : {}),
+        ...(account ? { account } : {}),
+        // Preserve any stricter per-member permission cap from the refusing member; never escalate.
+        ...(clampedPerm ? { permission: clampedPerm } : {}),
+      };
+      conv.agents.push(target);
+      this.store.saveMeta(conv);
+      added = true;
+    }
+
+    const msgIdx = conv.messages.indexOf(msg);
+    const question =
+      (msg.usageQuestionId ? conv.messages.find((m) => m.id === msg.usageQuestionId) : undefined) ??
+      conv.messages.slice(0, msgIdx >= 0 ? msgIdx : conv.messages.length).findLast((m) => m.author.kind === 'user');
+    const questionText = question ? textOf(question).slice(0, 1200) : undefined;
+    const fromName = msg.agentName ?? refusingAgent?.name ?? 'member';
+
+    part.status = 'switched';
+    part.chosen = {
+      id: option.id,
+      kind: option.kind,
+      agentId: target.id,
+      name: target.name,
+      provider: target.provider,
+      ...(added ? { added: true } : {}),
+    };
+    this.store.saveMessage(conv.id, msg, true);
+    this.hub.emit(conv.id, { type: 'message', message: msg });
+    if (added) this.emitConversation(conv);
+
+    try {
+      await this.start(conv, '', {
+        act,
+        only: [target],
+        usageQuestionId: question?.id,
+        policyHandoff: { fromName, ...(questionText ? { questionText } : {}) },
+      });
+    } catch (err) {
+      part.status = 'pending';
+      delete part.chosen;
+      this.store.saveMessage(conv.id, msg, true);
+      this.hub.emit(conv.id, { type: 'message', message: msg });
+      if (added) {
+        conv.agents = conv.agents.filter((a) => a.id !== target.id);
+        this.store.saveMeta(conv);
+        this.emitConversation(conv);
+      }
+      throw err;
+    }
+    return { status: 'switched', ...(added ? { added: true } : {}), agentId: target.id };
+  }
+
+  /**
+   * Fast, bounded lookup of locally ready providers permitted at `permission`, falling back to `[]`
+   * on error or timeout so a slow probe never delays a finished reply.
+   */
+  private async availableProvidersForHandoff(permission: Permission): Promise<Provider[]> {
+    const TIMEOUT_MS = 2500;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      const ctx = await Promise.race([
+        this.planner.context(undefined, undefined, false, permission).catch(() => undefined),
+        new Promise<undefined>((resolve) => {
+          timer = setTimeout(() => resolve(undefined), TIMEOUT_MS);
+        }),
+      ]);
+      return ctx?.available ?? [];
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+  }
+
+  /**
+   * Collect agents and providers that already hit a model policy refusal on this same question,
+   * so consecutive handoff cards never suggest bouncing back to an already-refused member.
+   */
+  private alreadyRefusedForQuestion(
+    conv: Conversation,
+    questionId: string | undefined,
+    currentMsgId: string,
+  ): { excludeAgentIds: Set<string>; excludeProviders: Set<Provider> } {
+    const excludeAgentIds = new Set<string>();
+    const excludeProviders = new Set<Provider>();
+    const scope = questionId
+      ? conv.messages.filter((m) => m.id !== currentMsgId && m.usageQuestionId === questionId)
+      : (() => {
+          const idx = conv.messages.findIndex((m) => m.id === currentMsgId);
+          const before = idx >= 0 ? conv.messages.slice(0, idx) : conv.messages;
+          const sinceUser = before.findLastIndex((m) => m.author.kind === 'user');
+          return before.slice(sinceUser >= 0 ? sinceUser + 1 : 0);
+        })();
+    for (const m of scope) {
+      if (m.author.kind !== 'agent') continue;
+      if (!m.parts.some((p) => p.type === 'member-handoff')) continue;
+      excludeAgentIds.add(m.author.agentId);
+      if (m.provider) excludeProviders.add(m.provider);
+    }
+    return { excludeAgentIds, excludeProviders };
+  }
+
+  /**
+   * Attach a `member-handoff` recommendation card to `msg` when a model policy refusal was detected
+   * and `policyHandoffAllowed()` permits it.
+   */
+  private async attachPolicyHandoff(
+    conv: Conversation,
+    agent: AgentConfig,
+    msg: ChatMessage,
+    run: Run,
+    refusal: { source: PolicyRefusalSource; reason?: string },
+  ): Promise<void> {
+    const isUnattended = this.isUnattendedRun(run);
+    const taskGroup = this.store.taskGroupOf(conv.id);
+    const isDiscovery =
+      conv.taskRole === 'discovery' ||
+      Boolean(taskGroup && this.store.taskThreads(taskGroup.id).some((th) => th.id === conv.id && th.role === 'discovery'));
+    const alreadyAttached = msg.parts.some((p) => p.type === 'member-handoff');
+    if (
+      !policyHandoffAllowed({
+        isUnattended,
+        isDiscovery,
+        isSubModel: false,
+        hasCandidates: true,
+        alreadyAttached,
+      })
+    ) {
+      return;
+    }
+    const effectivePerm = effectiveMemberPermission(conv.settings.permission, agent.permission);
+    const availableProviders = await this.availableProvidersForHandoff(effectivePerm);
+    const pausedProviders = new Set<Provider>(
+      [...PROVIDERS, ...this.settings.customAcp.list().map((h) => h.provider)].filter((p) => this.isPaused(p)),
+    );
+    const { excludeAgentIds, excludeProviders } = this.alreadyRefusedForQuestion(conv, msg.usageQuestionId ?? run.usageQuestionId, msg.id);
+    const options = selectPolicyHandoffCandidates({
+      refusingAgent: agent,
+      team: conv.agents,
+      availableProviders,
+      pausedProviders,
+      excludeAgentIds,
+      excludeProviders,
+      labelOf: (p) => this.pausedLabel(p),
+    });
+    if (
+      !policyHandoffAllowed({
+        isUnattended,
+        isDiscovery,
+        isSubModel: false,
+        hasCandidates: options.length > 0,
+        alreadyAttached: msg.parts.some((p) => p.type === 'member-handoff'),
+      })
+    ) {
+      return;
+    }
+    msg.parts.push({
+      type: 'member-handoff',
+      source: refusal.source,
+      ...(refusal.reason ? { reason: refusal.reason } : {}),
+      options,
+      status: 'pending',
+    });
   }
 
   /** The card of a long-term memory note in the reply that saved it, as the note now is. */
@@ -4719,7 +5212,7 @@ export class Orchestrator {
     req: ApprovalRequest,
     dirs: string[],
     msg: ChatMessage,
-    readRoot?: string,
+    readRoots?: readonly string[],
   ): { first: ApprovalReview; verdict: Promise<ApprovalReview>; stop: () => void } | undefined {
     if (nothingToReview(req)) return undefined;
     const settled = (first: ApprovalReview) => ({ first, verdict: Promise.resolve(first), stop: () => {} });
@@ -4730,7 +5223,7 @@ export class Orchestrator {
     if (known !== undefined) return settled({ status: 'approved', ...(known ? { reason: known } : {}) });
     const stop = new AbortController();
     const signal = AbortSignal.any([run.abort.signal, stop.signal]);
-    const verdict = this.reviewApproval(conv, agent, req, dirs, signal, msg, readRoot).then((v): ApprovalReview => {
+    const verdict = this.reviewApproval(conv, agent, req, dirs, signal, msg, readRoots).then((v): ApprovalReview => {
       if ('failed' in v) return { status: 'failed', reason: v.failed };
       if (v.approve && key !== undefined) (run.reviewed ??= new Map()).set(key, v.reason);
       return {
@@ -4795,21 +5288,30 @@ export class Orchestrator {
     dirs: string[],
     signal: AbortSignal,
     msg: ChatMessage,
-    readRoot?: string,
+    readRoots?: readonly string[],
   ): Promise<ApprovalVerdict | { failed: string }> {
     const timeout = AbortSignal.timeout(APPROVAL_REVIEW_LIMITS.timeoutMs);
     const both = AbortSignal.any([signal, timeout]);
     // The project the chat is in: its goal is the user's own words, for every chat of it (the lead's openings too). Its
-    // folder is named only when the turn's run was given it to read (`readRoot`): not on Windows, nor where it was kept
+    // folder(s) are named only when the turn's run was given them to read (`readRoots`): not on Windows, nor where kept
     // whole, nor on a drive whose rules hold only as spelled.
     const group = this.store.taskGroupOf(conv.id);
+    const [readRoot, ...readExtra] = readRoots ?? [];
     const input = {
       request: req,
       messages: conv.messages,
       agent: { name: agent.name, provider: agent.provider },
       permission: effectiveMemberPermission(conv.settings.permission, agent.permission),
       cwds: dirs,
-      ...(group ? { project: { name: group.name, goal: group.task.goal, ...(readRoot ? { root: readRoot } : {}) } } : {}),
+      ...(group
+        ? {
+            project: {
+              name: group.name,
+              goal: group.task.goal,
+              ...(readRoot ? { root: readRoot, ...(readExtra.length ? { extraRoots: readExtra } : {}) } : {}),
+            },
+          }
+        : {}),
     };
     // Fast fail-closed triage runs before taking a slow CLI review slot so ~30ms decisions never queue behind CLI turns.
     const fastVerdict = await decideApproval(this.settings.decisionModel(), input, both, undefined, (trace) =>
@@ -4880,18 +5382,27 @@ export class Orchestrator {
     req: ApprovalRequest,
     dirs: string[],
     signal: AbortSignal,
-    readRoot?: string,
+    readRoots?: readonly string[],
   ): Promise<ApprovalExplainVerdict | { failed: string }> {
     const timeout = AbortSignal.timeout(APPROVAL_REVIEW_LIMITS.timeoutMs);
     const both = AbortSignal.any([signal, timeout]);
     const group = this.store.taskGroupOf(conv.id);
+    const [readRoot, ...readExtra] = readRoots ?? [];
     const input = {
       request: req,
       messages: conv.messages,
       agent: { name: agent.name, provider: agent.provider },
       permission: effectiveMemberPermission(conv.settings.permission, agent.permission),
       cwds: dirs,
-      ...(group ? { project: { name: group.name, goal: group.task.goal, ...(readRoot ? { root: readRoot } : {}) } } : {}),
+      ...(group
+        ? {
+            project: {
+              name: group.name,
+              goal: group.task.goal,
+              ...(readRoot ? { root: readRoot, ...(readExtra.length ? { extraRoots: readExtra } : {}) } : {}),
+            },
+          }
+        : {}),
     };
     let release: () => void;
     try {
@@ -6051,20 +6562,29 @@ export class Orchestrator {
   }
 
   /**
-   * Moves a conversation family to `groupId` (`null`: Chats). When entering a project with a folder (`root`),
+   * Moves a conversation family to `groupId` (`null`: Chats). When entering a project with folder(s) (`root`, `extraRoots`),
    * prepares every moving chat's worktree and copies its files FIRST so any failure (e.g. 413 copy limit)
    * leaves the database group, prior project metadata, and every chat's settings untouched.
    */
-  async moveFamilyToProject(convId: string, groupId: string | null, root?: string): Promise<void> {
+  async moveFamilyToProject(convId: string, groupId: string | null, root?: string, extraRoots: readonly string[] = []): Promise<void> {
+    const fromGroup = this.store.groupOf(convId);
+    if ((groupId && this.updatingProjectFolders.has(groupId)) || (fromGroup && this.updatingProjectFolders.has(fromGroup))) {
+      throw new HttpError(409, t().projectFoldersBusy);
+    }
     const family = this.store.family(convId);
     this.checkFamilyMove(family);
     if (!root) {
       this.store.moveToGroup(convId, groupId);
       return;
     }
+    const targetRoots = [root, ...extraRoots];
+    const matchesTarget = (s: { cwd: string; extraCwds?: readonly string[] }) => {
+      const cur = cwdsOf(s);
+      return cur.length === targetRoots.length && cur.every((d, i) => sameFolder(d, targetRoots[i]!));
+    };
     const moving = family.filter((id) => {
       const s = this.store.get(id)?.settings;
-      return Boolean(s && (!sameFolder(s.cwd, root) || s.extraCwds?.length));
+      return Boolean(s && !matchesTarget(s));
     });
     if (moving.some((id) => this.isBusy(id) || this.isRunning(id))) throw new HttpError(409, t().projectBusyMove);
     // Reserve every moving chat for the full async preparation + commit window so no run, settings change,
@@ -6076,12 +6596,16 @@ export class Orchestrator {
         const conv = this.store.get(id);
         if (conv) prepared.push(await this.prepareProjectImport(conv, root, conv.settings.cwd));
       }
+      const curFromGroup = this.store.groupOf(convId);
+      if ((groupId && this.updatingProjectFolders.has(groupId)) || (curFromGroup && this.updatingProjectFolders.has(curFromGroup))) {
+        throw new HttpError(409, t().projectFoldersBusy);
+      }
       if (moving.some((id) => this.isRunning(id) || this.deleting.has(id) || !this.store.get(id))) {
         throw new HttpError(409, t().projectBusyMove);
       }
       this.checkFamilyMove(this.store.family(convId), moving);
       for (const id of family) this.ensureWorktreeSlot(id);
-      this.store.putProjectFolders(root, prepared, { id: convId, groupId });
+      this.store.putProjectFolders(root, prepared, { id: convId, groupId }, extraRoots);
     } catch (err) {
       const failures: unknown[] = [];
       for (const p of prepared.reverse()) {
@@ -6105,22 +6629,30 @@ export class Orchestrator {
   }
 
   /**
-   * Puts a chat of a project that has a folder to work in it (docs/architecture.md, "Project folders"): the
-   * project's folder becomes its only working directory, where its team never writes: it works
-   * in its own worktree of it (`TEAM_WORKTREE`, made before its first turn that writes), which it shares back
-   * (`shareWork()`). `copyFrom`: a folder whose work it brings along (a chat moving in: its old folder, whose
-   * files git does not ignore are copied, the old folder not changed; a branch: the worktree of the chat it was
-   * branched from), copied into that worktree, made now from the project as it is (also for a branch that works
-   * in the project's folder already). Returns whether its working directory changed.
+   * Puts a chat of a project that has folder(s) to work in them (docs/architecture.md, "Project folders"): the
+   * project's folders (`root` + `extraRoots`) become its working directories, where its team never writes: it works
+   * in its own worktree of each (`TEAM_WORKTREE`, made before its first turn that writes), which it shares back
+   * (`shareWork()`). `copyFrom`: a folder (imported into the primary `root`) or a per-root map (for branches of a
+   * multi-folder project chat). Returns whether its working directories changed.
    */
-  async giveProjectFolder(convId: string, root: string, copyFrom?: string): Promise<boolean> {
+  async giveProjectFolder(
+    convId: string,
+    root: string,
+    copyFrom?: string | ReadonlyMap<string, string>,
+    extraRoots: readonly string[] = [],
+  ): Promise<boolean> {
     const conv = this.store.get(convId);
     if (!conv) return false;
     this.ensureWorktreeSlot(conv.id);
-    const moves = conv.settings.cwd !== root || Boolean(conv.settings.extraCwds?.length);
-    const p = await this.prepareProjectImport(conv, root, copyFrom);
+    const targetRoots = [root, ...extraRoots];
+    const cur = cwdsOf(conv.settings);
+    const moves = cur.length !== targetRoots.length || cur.some((d, i) => d !== targetRoots[i]);
+    const p =
+      typeof copyFrom === 'string' || copyFrom === undefined
+        ? await this.prepareProjectImport(conv, root, copyFrom)
+        : await this.prepareMultiProjectImport(conv, copyFrom);
     try {
-      this.store.putProjectFolders(root, [p]);
+      this.store.putProjectFolders(root, [p], undefined, extraRoots);
     } catch (err) {
       await this.finishProjectImport(p, false);
       throw err;
@@ -6128,8 +6660,223 @@ export class Orchestrator {
     await this.finishProjectImport(p, true).catch((err: unknown) =>
       console.warn('[project] Could not remove a completed import backup', err),
     );
-    if (moves || p.worktree) this.emitConversation(conv);
+    if (moves || p.worktree || p.worktrees?.length) this.emitConversation(conv);
     return moves;
+  }
+
+  /** Whether a project-level extra-folder update is currently in progress for `groupId`. */
+  isUpdatingProjectFolders(groupId: string): boolean {
+    return this.updatingProjectFolders.has(groupId);
+  }
+
+  /** Whether any thread or lifecycle operation in `groupId` currently blocks modifying project folders. */
+  isProjectFoldersBusy(groupId: string): boolean {
+    if (
+      this.updatingProjectFolders.has(groupId) ||
+      this.deletingProjects.has(groupId) ||
+      this.startingPlans.has(groupId) ||
+      this.adjustments.active(groupId)
+    )
+      return true;
+    const threadIds = this.store.taskThreads(groupId).map((th) => th.id);
+    return (
+      threadIds.some(
+        (id) =>
+          this.isBusy(id) ||
+          this.isRunning(id) ||
+          this.checking.has(id) ||
+          this.opening.has(id) ||
+          this.reserved.has(id) ||
+          this.deleting.has(id),
+      ) || [...this.sharing].some((s) => s.groupId === groupId || threadIds.includes(s.convId))
+    );
+  }
+
+  /** Finds unshared worktree edits across `removedRoots` for `affectedChats`. */
+  private async findUnsharedRemovedExtraRoots(
+    root: string,
+    currentExtra: readonly string[],
+    removedRoots: readonly string[],
+    affectedChats: readonly Conversation[],
+  ): Promise<string[]> {
+    if (!removedRoots.length) return [];
+    const labels = projectRootLabels([root, ...currentExtra]);
+    const unsharedHits: string[] = [];
+    for (const conv of affectedChats) {
+      for (const removed of removedRoots) {
+        const wts = Object.values(conv.worktrees ?? {})
+          .flat()
+          .filter((w) => sameFolder(w.root, removed));
+        for (const wt of wts) {
+          if (wt.needsReset || !existsSync(wt.path)) continue;
+          const dirty = await worktreeChanged(wt.root, wt.path, wt.branch, wt.base).catch(() => true);
+          if (dirty) {
+            unsharedHits.push(`${conv.title} (${labels.get(removed) ?? basename(removed)})`);
+            break;
+          }
+        }
+      }
+    }
+    return [...new Set(unsharedHits)];
+  }
+
+  /**
+   * Read-only pre-check used before creating any newly added directories on disk: throws
+   * `409 project-extra-root-unshared` if removing an extra folder would discard unshared worktree edits.
+   */
+  async checkRemovedExtraRootsUnshared(groupId: string, nextExtraRoots: readonly string[]): Promise<void> {
+    const group = this.store.getGroup(groupId);
+    const root = group?.task?.root;
+    if (!group?.task || !root) return;
+    const currentExtra = group.task.extraRoots ?? [];
+    const removedRoots = currentExtra.filter((r) => !nextExtraRoots.some((n) => sameFolder(n, r)));
+    if (!removedRoots.length) return;
+    const affectedChats: Conversation[] = [];
+    for (const th of this.store.taskThreads(groupId)) {
+      const conv = this.store.get(th.id);
+      if (conv && projectFolderOf(this.store, conv) !== undefined) affectedChats.push(conv);
+    }
+    const unsharedHits = await this.findUnsharedRemovedExtraRoots(root, currentExtra, removedRoots, affectedChats);
+    if (
+      !canUpdateProjectExtraRoots({
+        hasRoot: true,
+        isProject: true,
+        anyThreadBusy: false,
+        anyUnsharedRemoved: unsharedHits.length > 0,
+        userConfirmedRemove: false,
+      })
+    ) {
+      throw new HttpError(409, t().projectExtraRootUnshared(unsharedHits.join(', ')), PROJECT_EXTRA_ROOT_UNSHARED);
+    }
+  }
+
+  /**
+   * Updates a project's extra folders (`task_extra_roots`) after creation and syncs every project chat's `extraCwds`
+   * atomically. Refuses (409) while any project thread is running, busy, sharing, checking, opening, or reserved,
+   * while another folder update is active on `groupId`, or while removing an extra folder would discard unshared
+   * worktree changes without explicit confirmation (`confirmRemove: true`).
+   */
+  async updateProjectExtraRoots(groupId: string, nextExtraRoots: readonly string[], opts: { confirmRemove?: boolean } = {}): Promise<void> {
+    const group = this.store.getGroup(groupId);
+    const root = group?.task?.root;
+    const isProject = Boolean(group?.task);
+    if (!isProject || !root) throw new HttpError(400, t().projectExtraRootsRequireRoot);
+    if (this.updatingProjectFolders.has(groupId)) throw new HttpError(409, t().projectFoldersBusy);
+    const anyThreadBusy = this.isProjectFoldersBusy(groupId);
+    if (
+      !canUpdateProjectExtraRoots({
+        hasRoot: true,
+        isProject: true,
+        anyThreadBusy,
+        anyUnsharedRemoved: false,
+        userConfirmedRemove: true,
+      })
+    ) {
+      throw new HttpError(409, t().projectFoldersBusy);
+    }
+    // Project-level lock covers the entire reserve + async git inspection + atomic commit window so concurrent
+    // extra-root updates, new chats, moves, branches, plan starts, and deletions cannot interleave.
+    this.updatingProjectFolders.add(groupId);
+    const toRemoveOnDisk: AgentWorktree[] = [];
+    const updatedConvs: Conversation[] = [];
+    const clearedUnsharedConvs: Conversation[] = [];
+    let releases: (() => void)[] = [];
+    try {
+      const threadIds = this.store.taskThreads(groupId).map((th) => th.id);
+      releases = threadIds.map((id) => this.reserve(id));
+      const checkStillIdle = () => {
+        const latest = this.store.getGroup(groupId);
+        if (!latest?.task?.root || latest.task.root !== root) throw new HttpError(400, t().projectExtraRootsRequireRoot);
+        const latestThreadIds = this.store.taskThreads(groupId).map((th) => th.id);
+        const stillBusy =
+          this.deletingProjects.has(groupId) ||
+          this.startingPlans.has(groupId) ||
+          this.adjustments.active(groupId) ||
+          latestThreadIds.some((id) => !threadIds.includes(id)) ||
+          threadIds.some(
+            (id) =>
+              this.isRunning(id) || this.checking.has(id) || this.opening.has(id) || this.deleting.has(id) || this.folderHolds.has(id),
+          ) ||
+          [...this.sharing].some((s) => s.groupId === groupId || threadIds.includes(s.convId));
+        if (stillBusy) throw new HttpError(409, t().projectFoldersBusy);
+        return latest;
+      };
+
+      const latest = checkStillIdle();
+      const currentExtra = latest.task!.extraRoots ?? [];
+      const removedRoots = currentExtra.filter((r) => !nextExtraRoots.some((n) => sameFolder(n, r)));
+      const remainingRoots = [root, ...nextExtraRoots];
+      const affectedChats: Conversation[] = [];
+      for (const id of threadIds) {
+        const conv = this.store.get(id);
+        if (conv && projectFolderOf(this.store, conv) !== undefined) affectedChats.push(conv);
+      }
+
+      // Check for unshared worktree changes in any folder being removed.
+      const unsharedHits = await this.findUnsharedRemovedExtraRoots(root, currentExtra, removedRoots, affectedChats);
+      if (
+        !canUpdateProjectExtraRoots({
+          hasRoot: true,
+          isProject: true,
+          anyThreadBusy: false,
+          anyUnsharedRemoved: unsharedHits.length > 0,
+          userConfirmedRemove: Boolean(opts.confirmRemove),
+        })
+      ) {
+        throw new HttpError(409, t().projectExtraRootUnshared(unsharedHits.join(', ')), PROJECT_EXTRA_ROOT_UNSHARED);
+      }
+
+      // Compute updated unshared flags and collect disk worktrees to clean up after commit.
+      const chatUpdates: { conv: Conversation; removedRoots: string[]; unshared?: boolean }[] = [];
+      for (const conv of affectedChats) {
+        const droppedForConv: string[] = [];
+        for (const removed of removedRoots) {
+          for (const list of Object.values(conv.worktrees ?? {})) {
+            for (const wt of list) {
+              if (sameFolder(wt.root, removed)) {
+                toRemoveOnDisk.push(wt);
+                if (!droppedForConv.includes(wt.root)) droppedForConv.push(wt.root);
+              }
+            }
+          }
+        }
+        let unshared: boolean | undefined;
+        if (droppedForConv.length && this.store.taskUnshared(conv.id) === true) {
+          let stillDirty = false;
+          for (const rem of remainingRoots) {
+            const wt = this.projectWorktree(conv, rem);
+            if (wt && (await worktreeChanged(wt.root, wt.path, wt.branch, wt.base).catch(() => true))) {
+              stillDirty = true;
+              break;
+            }
+          }
+          unshared = stillDirty;
+          if (!stillDirty) clearedUnsharedConvs.push(conv);
+        }
+        chatUpdates.push({ conv, removedRoots: droppedForConv, ...(unshared !== undefined ? { unshared } : {}) });
+        updatedConvs.push(conv);
+      }
+
+      // Final synchronous re-check right after all async git probes and right before the atomic DB commit.
+      checkStillIdle();
+      this.store.updateProjectExtraRoots(groupId, nextExtraRoots, chatUpdates);
+    } finally {
+      for (const release of releases) release();
+      this.updatingProjectFolders.delete(groupId);
+    }
+
+    for (const wt of toRemoveOnDisk) {
+      await removeWorktree(wt.root, wt.path, wt.branch).catch(() => {});
+      if (basename(dirname(wt.path)).startsWith(`${TEAM_WORKTREE}-`)) rmSync(dirname(wt.path), { recursive: true, force: true });
+    }
+    for (const conv of clearedUnsharedConvs) {
+      this.clearReviewUnshared(conv);
+      this.settleHandBack(conv, 'task-unshared');
+    }
+    for (const conv of updatedConvs) {
+      this.emitConversation(conv);
+      this.warmTracking(conv);
+    }
   }
 
   /** The team's own worktree of the project's folder a chat works in, when it has one not to be made again. */
@@ -6165,13 +6912,53 @@ export class Orchestrator {
     }
   }
 
+  /** Prepare reversible imports across multiple project roots (used when branching a multi-folder project chat). */
+  private async prepareMultiProjectImport(conv: Conversation, copyFrom: ReadonlyMap<string, string>): Promise<ProjectFolderImport> {
+    const p: ProjectFolderImport = { conv, copied: false, imports: [], worktrees: [], previousWorktrees: [] };
+    try {
+      for (const [root, from] of copyFrom) {
+        if (!from || !existsSync(from) || sameFolder(from, root)) continue;
+        let wt = this.projectWorktree(conv, root);
+        if (!wt) {
+          const prev = conv.worktrees[TEAM_WORKTREE]?.find((w) => w.root === root);
+          if (prev) p.previousWorktrees!.push(prev);
+          const hash = createHash('sha256').update(root).digest('hex').slice(0, 8);
+          let place = this.teamPlace(conv, hash, root);
+          if (prev || existsSync(place.path)) {
+            const suffix = randomUUID();
+            place = this.teamPlace(conv, hash + '-' + suffix, root);
+            place.branch += '-' + suffix;
+          }
+          const base = (await projectHead(root, this.snapshotExcludes())).commit;
+          wt = { root, ...place, base, needsReset: false };
+          p.worktrees!.push(wt);
+          await createWorktree(root, wt.path, wt.branch, base, true);
+        }
+        const imp = await importChatFiles(from, wt.path, [wt.path, root]);
+        p.imports!.push(imp);
+        if (imp.count > 0) p.copied = true;
+      }
+      return p;
+    } catch (err) {
+      await this.finishProjectImport(p, false);
+      throw err;
+    }
+  }
+
   private async finishProjectImport(p: ProjectFolderImport, committed: boolean): Promise<void> {
-    if (committed) p.files?.commit();
-    else p.files?.rollback();
-    const gone = committed ? p.previous : p.worktree;
-    if (gone) {
-      await removeWorktree(gone.root, gone.path, gone.branch);
-      if (basename(dirname(gone.path)).startsWith(`${TEAM_WORKTREE}-`)) rmSync(dirname(gone.path), { recursive: true, force: true });
+    if (committed) {
+      p.files?.commit();
+      for (const imp of p.imports ?? []) imp.commit();
+    } else {
+      p.files?.rollback();
+      for (const imp of [...(p.imports ?? [])].reverse()) imp.rollback();
+    }
+    const gone = committed
+      ? [...(p.previous ? [p.previous] : []), ...(p.previousWorktrees ?? [])]
+      : [...(p.worktree ? [p.worktree] : []), ...(p.worktrees ?? [])];
+    for (const wt of gone) {
+      await removeWorktree(wt.root, wt.path, wt.branch);
+      if (basename(dirname(wt.path)).startsWith(`${TEAM_WORKTREE}-`)) rmSync(dirname(wt.path), { recursive: true, force: true });
     }
   }
 
@@ -6220,12 +7007,13 @@ export class Orchestrator {
     const holds = (dir: string, path: string) => path === dir || path.startsWith(dir + sep);
     const worktrees = join(DATA_DIR, 'worktrees');
     const group = this.store.taskGroupOf(conv.id);
-    const root = group?.task?.root;
-    // Reserve sibling project threads' worktree directories (including other projects sharing the same folder)
+    const projectRoots = projectRootsOf(group?.task);
+    // Reserve sibling project threads' worktree directories (including other projects sharing any of these folders)
     // now so sandboxes deny them even before their first write turn.
-    if (group && root) {
+    if (group && projectRoots.length) {
       for (const g of this.store.listGroups()) {
-        if (!g.task?.root || !sameFolder(g.task.root, root)) continue;
+        const gRoots = projectRootsOf(g.task);
+        if (!gRoots.length || !gRoots.some((gr) => projectRoots.some((pr) => sameFolder(gr, pr)))) continue;
         for (const th of this.store.taskThreads(g.id)) {
           if (th.id !== conv.id) this.ensureWorktreeSlot(th.id);
         }
@@ -6240,25 +7028,26 @@ export class Orchestrator {
     } catch {
       // No worktrees yet.
     }
-    if (!root) return { paths: theirs, whole: unseen([], { paths: [], folded: [] }) };
+    if (!projectRoots.length) return { paths: theirs, whole: unseen([], { paths: [], folded: [] }) };
+    const rootSet = new Set(projectRoots);
     const legacy = Object.values(conv.worktrees ?? {})
       .flat()
-      .filter((w) => w.root === root && !isolatedProjectCheckout(root, w.path));
-    // Its working directory is the project's folder alone (`giveProjectFolder()`): the walks of it and of old checkouts.
-    const scans = await Promise.all([secretScan(root), ...legacy.map((w) => secretScan(w.path, true))]);
-    const roots = [root, ...legacy.map((w) => w.path)];
-    const fixed = [...theirs, ...projectGitPaths(root), ...legacy.map((w) => join(w.path, '.git'))];
+      .filter((w) => rootSet.has(w.root) && !isolatedProjectCheckout(w.root, w.path));
+    // Walk every project folder and any legacy checkouts together under one shared sandbox budget.
+    const scans = await Promise.all([...projectRoots.map((r) => secretScan(r)), ...legacy.map((w) => secretScan(w.path, true))]);
+    const roots = [...projectRoots, ...legacy.map((w) => w.path)];
+    const fixed = [...new Set([...theirs, ...projectRoots.flatMap((r) => projectGitPaths(r)), ...legacy.map((w) => join(w.path, '.git'))])];
     // One budget for them all, the other chats' folders and the project's git folders counted first: a run's sandbox
-    // is told so many paths at most. (At worst the project's folder whole, which the team, in its own worktree, never
+    // is told so many paths at most. (At worst a project's folder whole, which the team, in its own worktree, never
     // reads, and the user is told.)
     const max = protectedPathsMax().secrets;
-    const used = costOf(root, fixed);
+    const used = costOf(projectRoots[0]!, fixed);
     const cover = await coverAll(
       scans.map((scan, i) => ({ root: resolve(roots[i]!), paths: secretScanPaths(scan), names: literal })),
       {
         paths: Math.max(1, max.paths - used.paths),
         nodes: Math.max(1, max.nodes - used.nodes),
-        bytes: Math.max(Buffer.byteLength(root), max.bytes - used.bytes),
+        bytes: Math.max(Buffer.byteLength(projectRoots[0]!), max.bytes - used.bytes),
       },
     );
     return { paths: [...fixed, ...cover.paths], whole: unseen(scans, cover) };
@@ -6287,16 +7076,21 @@ export class Orchestrator {
     return next;
   }
 
+  /** Acquire per-folder project locks in canonical sorted order so multi-folder shares/syncs never deadlock. */
+  private inProjects<T>(roots: readonly string[], run: () => Promise<T>): Promise<T> {
+    const unique = [...new Map(roots.map((r) => [foldCase(realOf(r)), r])).entries()]
+      .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+      .map(([, r]) => r);
+    const step = (idx: number): Promise<T> => (idx >= unique.length ? run() : this.inProject(unique[idx]!, () => step(idx + 1)));
+    return step(0);
+  }
+
   /**
-   * Shares what a chat's team changed in its worktree of the project's folder (docs/architecture.md, "Project
-   * folders"): its files recorded on its branch (`commitWorktree()`), the change since the project's snapshot the
-   * worktree is based on checked (a file whose name says it holds secrets, a line holding a key in its maker's
-   * format or a value the chat knows is secret, unless the user said to share anyway: `force`; then the project's
-   * changes since, by `checkPatch()`), applied to the project's folder (with its lock: never while another
-   * conversation writes there), which is then recorded; the other chats' changes come back into the worktree
-   * (`applyOnto()`), after which it is based on the project as it is, and a project message tells the other
-   * chats. `by`: the agent that wrote `<task-share>`, or the user (the board, a reply's Apply). Never applies
-   * anything partly.
+   * Shares what a chat's team changed in its worktree(s) of the project's folder(s) (docs/architecture.md, "Project
+   * folders"): every changed worktree is recorded on its branch (`commitWorktree()`), checked for secrets (unless
+   * the user passed `force`), locked and checked for conflicts (`checkPatch()`) and pre-share team checks
+   * (`checkBeforeShare()`) BEFORE any root is written — so a problem in any folder leaves every folder untouched.
+   * Passing patches are applied all together, each worktree rebased, and a project message summarizes what was shared.
    */
   async shareWork(
     convId: string,
@@ -6309,7 +7103,7 @@ export class Orchestrator {
     const opts: ShareWorkOptions = typeof options === 'boolean' ? { force: options } : options;
     const conv = this.store.get(convId);
     const group = this.store.taskGroupOf(convId);
-    const root = conv ? projectFolderOf(this.store, conv) : undefined;
+    const roots = conv ? projectFoldersOf(this.store, conv) : [];
     const said = async () => {
       const known = conv ? await this.threadSecrets(conv, by) : [];
       const blanked = redactValues(redactKeyFormats(summary.trim()).text, known).text;
@@ -6320,7 +7114,7 @@ export class Orchestrator {
       });
       return { known, blanked, result };
     };
-    if (!conv || !group || !root) return (await said()).result({ status: 'skipped', reason: 'no-folder' });
+    if (!conv || !group || !roots.length) return (await said()).result({ status: 'skipped', reason: 'no-folder' });
     if (by && (turn?.permission === 'read-only' || !sharesWithProject(this.store, conv, by))) {
       return (await said()).result({
         status: 'refused',
@@ -6338,10 +7132,13 @@ export class Orchestrator {
     this.sharing.add(share);
     const runShare = async () => {
       const { known, blanked, result } = await said();
-      return await this.inProject(root, async () => {
+      return await this.inProjects(roots, async () => {
         const current = this.store.taskGroupOf(convId);
-        if (current?.id !== group.id || current.task.root !== root) return result({ status: 'skipped', reason: 'no-folder' });
-        const done = await this.shareInProject(conv, group, root, blanked, known, result, by, opts, signal, turn);
+        const currentRoots = projectRootsOf(current?.task);
+        if (current?.id !== group.id || currentRoots.length !== roots.length || currentRoots.some((r, i) => r !== roots[i])) {
+          return result({ status: 'skipped', reason: 'no-folder' });
+        }
+        const done = await this.shareInProject(conv, group, roots, blanked, known, result, by, opts, signal, turn);
         if (done.status === 'shared' || done.reason === 'nothing') this.store.setTaskUnshared(convId, false);
         return done;
       });
@@ -6364,11 +7161,11 @@ export class Orchestrator {
     return done;
   }
 
-  /** `shareWork()` in the project's folder, its other writers held off. */
+  /** `shareWork()` across the project's folder(s), their other writers held off. */
   private async shareInProject(
     conv: Conversation,
     group: { id: string },
-    root: string,
+    roots: readonly string[],
     blanked: string,
     known: string[],
     result: (r: Omit<Extract<TaskPartAction, { kind: 'share' }>, 'kind' | 'text'>) => Extract<TaskPartAction, { kind: 'share' }>,
@@ -6379,46 +7176,76 @@ export class Orchestrator {
   ): Promise<Extract<TaskPartAction, { kind: 'share' }>> {
     const convId = conv.id;
     const byUser = !by;
-    // Its team never wrote there (or its work was dropped): nothing of its own to share.
-    const wt = this.projectWorktree(conv, root);
-    if (!wt) return result({ status: 'skipped', reason: 'nothing' });
-    await commitWorktree(root, wt.path, wt.branch, blanked || 'Shared with the project');
-    const tip = await worktreeHead(root, wt.branch);
-    const changed = await diffFiles(root, wt.base, tip);
-    const files = changed.map((f) => f.path);
-    if (!changed.length) return result({ status: 'skipped', reason: 'nothing' });
-    // Secret scan: only an explicit user override (`force`) bypasses it, never an agent `<task-share>`.
-    if (!resolveShareOverrides(byUser, opts, false).force) {
-      const found = await secretsInChange(root, wt.base, tip, changed, known);
-      if (found.length) return result({ status: 'refused', reason: 'secret', files, detail: found.join('\n') });
+    const multi = roots.length > 1;
+    const labels = projectRootLabels(roots);
+    const displayPath = (root: string, path: string) => (multi ? `${labels.get(root) ?? basename(root)}/${path}` : path);
+
+    const entries: { root: string; wt: AgentWorktree; tip: string; changed: FileChange[] }[] = [];
+    for (const root of roots) {
+      const wt = this.projectWorktree(conv, root);
+      if (!wt) continue;
+      await commitWorktree(root, wt.path, wt.branch, blanked || 'Shared with the project');
+      const tip = await worktreeHead(root, wt.branch);
+      const changed = await diffFiles(root, wt.base, tip);
+      if (changed.length) entries.push({ root, wt, tip, changed });
     }
-    // The project's folder is written: never while something else writes in it (a conversation outside the project,
-    // or this one's own write there: an action approved in a read-only turn, a member's parallel result applied).
-    const taken = this.dirLocks.get(root) === conv.id ? { title: conv.title } : this.lockHolder([root], conv);
-    if (taken) return result({ status: 'refused', reason: 'busy', files, detail: taken.title });
-    this.lockDirs([root], conv);
-    let card: ChatMessage | undefined;
-    try {
-      let patch;
-      try {
-        patch = await checkPatch(root, wt.base, tip);
-      } catch (err) {
-        if (err instanceof HttpError && err.status === 409)
-          return result({ status: 'refused', reason: 'conflict', files, detail: err.message });
-        throw err;
+    if (!entries.length) return result({ status: 'skipped', reason: 'nothing' });
+    const files = entries.flatMap((e) => e.changed.map((f) => displayPath(e.root, f.path)));
+
+    // Secret scan across EVERY changed folder: only an explicit user override (`force`) bypasses it, never an agent `<task-share>`.
+    if (!resolveShareOverrides(byUser, opts, false).force) {
+      const secretFindings: string[] = [];
+      for (const e of entries) {
+        const found = await secretsInChange(e.root, e.wt.base, e.tip, e.changed, known);
+        for (const line of found) secretFindings.push(multi ? `[${labels.get(e.root) ?? basename(e.root)}] ${line}` : line);
       }
-      if (!patch) return result({ status: 'skipped', reason: 'nothing' });
-      // Pre-share team checks (`share_precheck_result` in `bend/projects.bend`): evaluate configured checks on an
-      // isolated candidate merged copy (`rootSnap` + `patch`) BEFORE writing to the project root, bound to the exact
-      // candidate version (`<rootTree>:<tip>:<checksDigest>`). Only an explicit user override bound to the latest
-      // non-stale `when: 'share'` check card for this exact candidate and check configuration may skip.
+      if (secretFindings.length) return result({ status: 'refused', reason: 'secret', files, detail: secretFindings.join('\n') });
+    }
+
+    // Lock all target project folders (including unchanged roots when pre-share commands run on non-Windows).
+    const hasCmds = Boolean(
+      hasApplyChecks(conv.settings.checks) && conv.settings.checks?.commands?.length && this.checkCommandDeps.platform !== 'win32',
+    );
+    const lockTargets = hasCmds ? [...roots] : entries.map((e) => e.root);
+    for (const r of lockTargets) {
+      const taken = this.dirLocks.get(r) === conv.id ? { title: conv.title } : this.lockHolder([r], conv);
+      if (taken) return result({ status: 'refused', reason: 'busy', files, detail: taken.title });
+    }
+    this.lockDirs(lockTargets, conv);
+    let card: ChatMessage | undefined;
+    const checked: { entry: (typeof entries)[number]; patch: CheckedPatch }[] = [];
+    try {
+      // Check EVERY patch before running checks or applying ANY root (all-or-nothing).
+      for (const entry of entries) {
+        let patch: CheckedPatch | null;
+        try {
+          patch = await checkPatch(entry.root, entry.wt.base, entry.tip);
+        } catch (err) {
+          if (err instanceof HttpError && err.status === 409) {
+            const detail = multi ? `[${labels.get(entry.root) ?? basename(entry.root)}] ${err.message}` : err.message;
+            return result({ status: 'refused', reason: 'conflict', files, detail });
+          }
+          throw err;
+        }
+        if (patch) checked.push({ entry, patch });
+      }
+      if (!checked.length) return result({ status: 'skipped', reason: 'nothing' });
+      // Pre-share team checks (`share_precheck_result` in `bend/projects.bend`): evaluate configured checks on
+      // isolated candidate merged copies BEFORE writing to any project root, bound to the exact candidate version.
       if (hasApplyChecks(conv.settings.checks)) {
-        const rootSnap = await snapshot(root, this.snapshotExcludes());
+        const rootSnaps = new Map<string, { commit: string; tree: string }>();
+        for (const r of roots) {
+          rootSnaps.set(r, await snapshot(r, this.snapshotExcludes()));
+        }
         const checksDigest = createHash('sha256')
           .update(JSON.stringify(conv.settings.checks ?? null))
           .digest('hex')
           .slice(0, 16);
-        const shareVersion = `${rootSnap.tree}:${tip}:${checksDigest}`;
+        const tipsByRoot = new Map(checked.map(({ entry }) => [entry.root, entry.tip]));
+        const shareVersion =
+          roots.length === 1
+            ? `${rootSnaps.get(roots[0]!)!.tree}:${checked[0]!.entry.tip}:${checksDigest}`
+            : `${roots.map((r) => `${rootSnaps.get(r)!.tree}@${tipsByRoot.get(r) ?? '-'}`).join(',')}:${checksDigest}`;
         const of = { agentId: TEAM_WORKTREE, name: t().teamName, heads: shareVersion };
         const latest = latestChecks(conv.messages);
         const mine =
@@ -6440,19 +7267,7 @@ export class Orchestrator {
             this.emitStatus(convId);
           }
           try {
-            card = await this.checkBeforeShare(
-              conv,
-              root,
-              rootSnap.commit,
-              of,
-              patch,
-              wt.base,
-              tip,
-              by,
-              checkSignal,
-              eff.confirmChecks,
-              turn,
-            );
+            card = await this.checkBeforeShare(conv, roots, rootSnaps, of, checked, by, checkSignal, eff.confirmChecks, turn);
           } finally {
             if (ownAbort) {
               this.checking.delete(convId);
@@ -6504,9 +7319,11 @@ export class Orchestrator {
           }
         }
       }
-      await applyPatch(patch);
+      for (const { patch } of checked) {
+        await applyPatch(patch);
+      }
     } finally {
-      this.unlockDirs([root], conv.id);
+      this.unlockDirs(lockTargets, conv.id);
     }
     if (card?.checks) {
       this.markChecksStale(conv, card);
@@ -6514,12 +7331,16 @@ export class Orchestrator {
       this.hub.emit(conv.id, { type: 'message', message: card });
       this.store.saveMessage(conv.id, card, true);
     }
-    const head = await projectRebaseHead(root, this.snapshotExcludes(), tip);
-    // The others' changes since its worktree's base come back (the worktree as recorded, `tip`, to the project now).
-    const back = await applyOnto(root, tip, head.commit, wt.path).catch(() => ({ conflict: '' }));
-    if (!back || 'files' in back) await this.rebaseProjectWorktree(conv, wt, head.commit, 'Brought the project in after sharing');
+    const shareRefs: string[] = [];
+    for (const { entry } of checked) {
+      const head = await projectRebaseHead(entry.root, this.snapshotExcludes(), entry.tip);
+      shareRefs.push(multi ? `${labels.get(entry.root) ?? basename(entry.root)}:${head.commit.slice(0, 12)}` : head.commit.slice(0, 12));
+      // The others' changes since its worktree's base come back (the worktree as recorded, `tip`, to the project now).
+      const back = await applyOnto(entry.root, entry.tip, head.commit, entry.wt.path).catch(() => ({ conflict: '' }));
+      if (!back || 'files' in back) await this.rebaseProjectWorktree(conv, entry.wt, head.commit, 'Brought the project in after sharing');
+    }
     const shareAt = Date.now();
-    const shareRef = head.commit.slice(0, 12);
+    const shareRef = shareRefs.join(', ');
     this.store.addTaskMessage(
       group.id,
       {
@@ -6537,7 +7358,7 @@ export class Orchestrator {
             ? `${files.slice(0, SHARED_FILES_LISTED).join(', ')}${t().projectSharedMore(files.length - SHARED_FILES_LISTED)}`
             : files.join(', ')
         }`,
-        // Authoritative delivery version recorded by Harness Relay after applying to the project folder.
+        // Authoritative delivery version recorded by Harness Relay after applying to the project folder(s).
         handoff: {
           owner: by ? `${conv.title} (@${by.name})` : conv.title,
           artifact: shareRef,
@@ -6562,20 +7383,17 @@ export class Orchestrator {
   }
 
   /**
-   * Team checks of a project chat's candidate share before writing to the project root, posted as a `when: 'share'`
-   * card: evaluates protected paths against the patch and runs configured commands inside an isolated check tree
-   * (`rootCommit` with `patch` applied on top and installed dependencies linked via `linkDependencies()`), never
-   * modifying the project root before checks pass. Commands wait for user confirmation when check/test config files
-   * changed in the candidate (`confirm`). Cleans up the check tree in `finally`.
+   * Team checks of a project chat's candidate share before writing to any project root, posted as a `when: 'share'`
+   * card: evaluates protected paths against every checked patch and runs configured commands inside isolated check
+   * trees (one per project root, with candidate patches applied and installed dependencies linked via
+   * `linkDependencies()`), never modifying any project root before checks pass.
    */
   private async checkBeforeShare(
     conv: Conversation,
-    root: string,
-    rootCommit: string,
+    roots: readonly string[],
+    rootSnaps: ReadonlyMap<string, { commit: string; tree: string }>,
     of: { agentId: string; name: string; heads: string },
-    patch: CheckedPatch,
-    base: string,
-    head: string,
+    checked: readonly { entry: { root: string; wt: AgentWorktree; tip: string }; patch: CheckedPatch }[],
     by: AgentConfig | undefined,
     signal: AbortSignal,
     confirm: boolean,
@@ -6587,8 +7405,10 @@ export class Orchestrator {
     const patterns = listPatterns(list);
     if (patterns.length) {
       const status = { A: 'added', M: 'changed', D: 'removed' } as const;
-      const findings = patch.files.flatMap((file) =>
-        isProtected(file.path, patterns) ? [{ path: file.path, change: status[file.status], ...(by ? { by: by.name } : {}) }] : [],
+      const findings = checked.flatMap(({ patch }) =>
+        patch.files.flatMap((file) =>
+          isProtected(file.path, patterns) ? [{ path: file.path, change: status[file.status], ...(by ? { by: by.name } : {}) }] : [],
+        ),
       );
       outcomes.push({ rule: 'paths', status: findings.length ? 'failed' : 'passed', ...(findings.length ? { findings } : {}) });
     }
@@ -6633,9 +7453,12 @@ export class Orchestrator {
     );
     if (!commands.length || windows) return msg;
     let why: string | undefined;
-    const span = new Map<string, { base: string; head: string; files: Set<string> }>([
-      [root, { base, head, files: new Set(patch.files.map((f) => f.path)) }],
-    ]);
+    const span = new Map<string, { base: string; head: string; files: Set<string> }>(
+      checked.map(({ entry, patch }) => [
+        entry.root,
+        { base: entry.wt.base, head: entry.tip, files: new Set(patch.files.map((f) => f.path)) },
+      ]),
+    );
     const gate = confirm ? [] : await this.configChangesIn(conv, span, commands).catch((err: Error) => ((why = err.message), []));
     const unattendedShare = Boolean(turn?.unattended || turn?.refuseApprovals);
     if (gate.length) {
@@ -6643,22 +7466,28 @@ export class Orchestrator {
       return msg;
     }
     const trees = join(checkTreesDir(), `${conv.id.slice(0, 8)}-${randomUUID().slice(0, 8)}`);
-    const path = join(trees, '0');
-    let made = false;
+    const patchByRoot = new Map(checked.map(({ entry, patch }) => [entry.root, patch]));
+    const made: { root: string; path: string }[] = [];
     try {
       if (why) throw new Error(why);
-      await addCheckTree(root, path, rootCommit);
-      made = true;
-      await applyPatchIn(path, patch);
-      linkDependencies(root, path, this.snapshotExcludes());
-      const copies = [{ userCwd: root, cwd: path }];
+      const copies: { userCwd: string; cwd: string }[] = [];
+      for (let i = 0; i < roots.length; i++) {
+        const r = roots[i]!;
+        const path = join(trees, String(i));
+        await addCheckTree(r, path, rootSnaps.get(r)!.commit);
+        made.push({ root: r, path });
+        const patch = patchByRoot.get(r);
+        if (patch) await applyPatchIn(path, patch);
+        linkDependencies(r, path, this.snapshotExcludes());
+        copies.push({ userCwd: r, cwd: path });
+      }
       // In the sandbox whenever it starts here or the share comes from an unattended turn; with interactive full access and none, as the agents run.
       const effectivePerm = turn?.permission ?? conv.settings.permission;
       const sandboxed = unattendedShare || effectivePerm !== 'full' || (await this.checkCommandDeps.sandboxAvailable()).ok;
       await this.runResultCommands(conv, msg, commands, {
         signal,
         startedAt: started,
-        cwds: [path],
+        cwds: copies.map((c) => c.cwd),
         mapCommand: (command) => mapCheckFolder(command, copies),
         as: sandboxed ? 'edit' : 'full',
       });
@@ -6666,7 +7495,7 @@ export class Orchestrator {
       why = (err as Error).message;
     } finally {
       this.settleCommands(conv, msg, started, why);
-      if (made) await removeWorktree(root, path).catch(() => undefined);
+      for (const m of made) await removeWorktree(m.root, m.path).catch(() => undefined);
       rmSync(trees, { recursive: true, force: true });
     }
     return msg;
@@ -6683,29 +7512,42 @@ export class Orchestrator {
   }
 
   /**
-   * Brings the project's changes since a chat's team worktree's base into it, before a member's turn
-   * (`applyOnto()`): then it is based on the project as it is. Returns what its turn is told: the files brought
+   * Brings the project's changes since a chat's team worktree(s)' bases into them, before a member's turn
+   * (`applyOnto()`): then each is based on the project as it is. Returns what its turn is told: the files brought
    * in, or (the team changed the same lines) that they could not be; nothing when nothing changed, or the
-   * chat's team has no worktree of the project's folder (it is made from the project as it is).
+   * chat's team has no worktrees of the project's folders yet.
    */
   private async bringProjectIn(conv: Conversation): Promise<string | undefined> {
-    const root = projectFolderOf(this.store, conv);
-    if (!root || !this.projectWorktree(conv, root)) return undefined;
-    return this.inProject(root, async () => {
-      const wt = this.projectWorktree(conv, root);
-      if (!wt) return undefined;
-      const head = await projectRebaseHead(root, this.snapshotExcludes(), wt.base);
-      if (head.tree === (await treeOf(root, wt.base))) return undefined;
-      const brought = await applyOnto(root, wt.base, head.commit, wt.path);
-      if (!brought) {
-        await this.rebaseProjectWorktree(conv, wt, head.commit, 'Brought the project in');
-        return undefined;
+    const roots = projectFoldersOf(this.store, conv);
+    const activeRoots = roots.filter((r) => Boolean(this.projectWorktree(conv, r)));
+    if (!activeRoots.length) return undefined;
+    const multi = roots.length > 1;
+    const labels = projectRootLabels(roots);
+    return this.inProjects(activeRoots, async () => {
+      const broughtFiles: string[] = [];
+      const conflicts: string[] = [];
+      for (const root of activeRoots) {
+        const wt = this.projectWorktree(conv, root);
+        if (!wt) continue;
+        const head = await projectRebaseHead(root, this.snapshotExcludes(), wt.base);
+        if (head.tree === (await treeOf(root, wt.base))) continue;
+        const brought = await applyOnto(root, wt.base, head.commit, wt.path);
+        if (!brought) {
+          await this.rebaseProjectWorktree(conv, wt, head.commit, 'Brought the project in');
+          continue;
+        }
+        if ('files' in brought) {
+          await this.rebaseProjectWorktree(conv, wt, head.commit, 'Brought the project in');
+          const label = labels.get(root) ?? basename(root);
+          for (const f of brought.files) broughtFiles.push(multi ? `${label}/${f.path}` : f.path);
+        } else {
+          conflicts.push(projectConflictNote(brought.conflict, multi ? (labels.get(root) ?? basename(root)) : undefined));
+        }
       }
-      if ('files' in brought) {
-        await this.rebaseProjectWorktree(conv, wt, head.commit, 'Brought the project in');
-        return projectBroughtNote(brought.files.map((f) => f.path));
-      }
-      return projectConflictNote(brought.conflict);
+      const notes: string[] = [];
+      if (broughtFiles.length) notes.push(projectBroughtNote(broughtFiles));
+      notes.push(...conflicts);
+      return notes.length ? notes.join('\n') : undefined;
     });
   }
 
@@ -6713,17 +7555,31 @@ export class Orchestrator {
   private planning = new Map<string, AbortController>();
   private startingPlans = new Map<string, Promise<string[]>>();
   private deletingProjects = new Set<string>();
+  /** Projects currently applying an atomic extra-folder update (`updateProjectExtraRoots()`). */
+  private updatingProjectFolders = new Set<string>();
   /** The chats whose first message, kept while the tasks they depend on were unfinished, is being sent (`sendOpening()`). */
   private opening = new Set<string>();
 
   /** Called synchronously before demotion or deletion can clear project state. */
   prepareProjectRemoval(id: string): void {
+    if (this.updatingProjectFolders.has(id)) throw new HttpError(409, t().projectFoldersBusy);
     if ([...this.sharing].some((share) => share.groupId === id)) throw new HttpError(409, t().projectSharing);
     if (this.adjustments.active(id)) throw new HttpError(409, t().projectPlanStarting);
     this.dropProjectPlan(id);
     this.adjustments.cancel(id);
     this.clearProjectBriefSyntheses(id, { includeRunning: true });
     this.cancelProjectAsks(id);
+    this.cancelCrossProjectRelays(id);
+  }
+
+  /** Aborts any in-flight cross-project Q&A runs involving `groupId` (as sender or target). */
+  private cancelCrossProjectRelays(groupId: string): void {
+    for (const [relayId, entry] of [...this.crossProjectRelays.entries()]) {
+      if (entry.fromGroupId === groupId || entry.toGroupId === groupId) {
+        entry.abort.abort();
+        this.crossProjectRelays.delete(relayId);
+      }
+    }
   }
 
   /** Group deletion awaits each chat's cleanup. A stale board cannot launch more chats during those waits. */
@@ -6771,6 +7627,7 @@ export class Orchestrator {
     resumeOpts?: { version: string; resumes: number; lang?: Lang },
   ): void {
     if (this.closing) throw new HttpError(503, t().shuttingDown);
+    if (this.updatingProjectFolders.has(groupId)) throw new HttpError(409, t().projectFoldersBusy);
     if (this.startingPlans.has(groupId) || this.deletingProjects.has(groupId)) throw new HttpError(409, t().projectPlanStarting);
     const group = this.store.getGroup(groupId);
     if (!group?.task) throw new HttpError(404, t().groupNotFound);
@@ -6837,6 +7694,7 @@ export class Orchestrator {
    */
   async startProjectClarification(groupId: string, options: { fromPlan?: boolean } = {}): Promise<Conversation> {
     if (this.closing) throw new HttpError(503, t().shuttingDown);
+    if (this.updatingProjectFolders.has(groupId)) throw new HttpError(409, t().projectFoldersBusy);
     if (this.deletingProjects.has(groupId)) throw new HttpError(409, t().projectPlanStarting);
     const group = this.store.getGroup(groupId);
     if (!group?.task) throw new HttpError(404, t().groupNotFound);
@@ -6894,8 +7752,10 @@ export class Orchestrator {
       ...(lead.effort ? { effort: lead.effort } : {}),
       ...(lead.account ? { account: lead.account } : {}),
     };
-    const root = group.task.root;
-    const where = root ? { cwd: root, extraCwds: [] } : { cwd: this.settings.defaultCwd, extraCwds: this.settings.defaultExtraCwds };
+    const projectRoots = projectRootsOf(group.task);
+    const where = projectRoots.length
+      ? cwdSettings(projectRoots)
+      : { cwd: this.settings.defaultCwd, extraCwds: this.settings.defaultExtraCwds };
     const settings = validateSettings(
       {
         mode: 'roundtable',
@@ -7005,8 +7865,10 @@ export class Orchestrator {
     if (conv.taskRole !== 'discovery') throw new HttpError(400, t().projectBriefNotDiscovery);
     if (!discoveryCanStartSynthesis(true, false, answered)) throw new HttpError(409, t().projectClarificationNeedsAnswer);
     const known = await this.threadSecrets(conv);
-    if (group.task.root && !cwdsOf(conv.settings).includes(group.task.root)) {
-      known.push(...(await knownSecrets({ folders: [group.task.root], env: {}, saved: [] })));
+    const convCwds = cwdsOf(conv.settings);
+    const missingProjectRoots = projectRootsOf(group.task).filter((r) => !convCwds.includes(r));
+    if (missingProjectRoots.length) {
+      known.push(...(await knownSecrets({ folders: missingProjectRoots, env: {}, saved: [] })));
     }
     if (this.closing) throw new HttpError(503, t().shuttingDown);
     if (this.deletingProjects.has(groupId)) throw new HttpError(409, t().projectPlanStarting);
@@ -7161,12 +8023,23 @@ export class Orchestrator {
     this.cancelBriefSynthesisForConversation(convId);
   }
 
+  /** Aborts any in-flight brief synthesis and clears its persisted row and unread brief notifications without emitting. */
+  private clearBriefSynthesis(convId: string, forceDbCleanup = false): void {
+    const hadLive = this.briefSyntheses.has(convId);
+    const stored = this.store.briefSynthesis(convId);
+    if (hadLive) {
+      this.briefSyntheses.get(convId)?.abort.abort();
+      this.briefSyntheses.delete(convId);
+    }
+    if (forceDbCleanup || hadLive || briefSynthesisClearedOnRewind(stored)) {
+      this.store.setBriefSynthesis(convId, null);
+      this.store.readBriefNotifications(convId);
+    }
+  }
+
   /** Stops and clears any stored brief synthesis for a single conversation (e.g. leaving its project). */
   cancelBriefSynthesisForConversation(convId: string): void {
-    this.briefSyntheses.get(convId)?.abort.abort();
-    this.briefSyntheses.delete(convId);
-    this.store.setBriefSynthesis(convId, null);
-    this.store.readBriefNotifications(convId);
+    this.clearBriefSynthesis(convId, true);
     const conv = this.store.get(convId);
     if (conv) this.emitConversation(conv);
   }
@@ -7238,6 +8111,7 @@ export class Orchestrator {
   /** Reserve one batch for the selected tasks. Recover the same chat IDs and opening-message receipts on retry. */
   async startPlannedThreads(groupId: string, threads: readonly PlannedThread[], suggested: boolean, version?: string): Promise<string[]> {
     if (this.closing) throw new HttpError(503, t().shuttingDown);
+    if (this.updatingProjectFolders.has(groupId)) throw new HttpError(409, t().projectFoldersBusy);
     if (this.deletingProjects.has(groupId)) throw new HttpError(409, t().projectPlanChanged);
     const group = this.store.getGroup(groupId);
     if (!group?.task) throw new HttpError(404, t().groupNotFound);
@@ -7317,8 +8191,8 @@ export class Orchestrator {
       this.store.holdTaskOpening(groupId, id, message, suggested, currentLang());
       return;
     }
-    const root = this.store.getGroup(groupId)?.task?.root;
-    if (root) await this.giveProjectFolder(id, root);
+    const groupTask = this.store.getGroup(groupId)?.task;
+    if (groupTask?.root) await this.giveProjectFolder(id, groupTask.root, undefined, groupTask.extraRoots ?? []);
     if (this.store.groupOf(id) !== groupId) return;
     // A chat that waited: the user started it meanwhile by writing in it (also while its folder was being made), so it
     // is theirs, and the plan's first message is never sent into the conversation under way (`sendOpening()` forgets
@@ -7340,11 +8214,31 @@ export class Orchestrator {
     });
   }
 
-  private plannedChats(groupId: string, threads: readonly PlannedThread[]): Conversation[] {
-    // In the project's folder when it has one, its team in its own worktree of it; else the default folders.
+  private effectiveProjectPermission(groupId: string): Permission {
     const task = this.store.getGroup(groupId)?.task;
-    const root = task?.root;
-    const where = root ? { cwd: root, extraCwds: [] } : { cwd: this.settings.defaultCwd, extraCwds: this.settings.defaultExtraCwds };
+    if (!task) return 'read-only';
+    const projectRoots = projectRootsOf(task);
+    const where = projectRoots.length
+      ? cwdSettings(projectRoots)
+      : { cwd: this.settings.defaultCwd, extraCwds: this.settings.defaultExtraCwds };
+    const level = task.permission ?? 'auto';
+    const resolved = levelSettings(level, {}).permission;
+    if (
+      resolved !== 'read-only' &&
+      relayFolderRefusal({ permission: resolved, ...where }, agentFolderOptions(this.settings)) !== undefined
+    ) {
+      return 'read-only';
+    }
+    return resolved;
+  }
+
+  private plannedChats(groupId: string, threads: readonly PlannedThread[]): Conversation[] {
+    // In the project's folder(s) when it has any, its team in its own worktree of each; else the default folders.
+    const task = this.store.getGroup(groupId)?.task;
+    const projectRoots = projectRootsOf(task);
+    const where = projectRoots.length
+      ? cwdSettings(projectRoots)
+      : { cwd: this.settings.defaultCwd, extraCwds: this.settings.defaultExtraCwds };
     const checks = this.settings.checksDefault;
     const base = {
       mode: 'roundtable' as const,
@@ -8097,6 +8991,8 @@ export class Orchestrator {
     const conv = this.store.get(convId);
     if (!conv || this.deleting.has(convId)) throw new HttpError(404, t().conversationNotFound);
     if (this.closing) throw new HttpError(503, t().shuttingDown);
+    const parentGroup = this.store.groupOf(convId);
+    if (parentGroup && this.updatingProjectFolders.has(parentGroup)) throw new HttpError(409, t().projectFoldersBusy);
     const index = this.branchIndex(conv, messageId);
     // Deleting this conversation, and shutdown, wait for it: its attached files are being copied.
     const work = this.makeBranch(conv, index, kind);
@@ -8136,6 +9032,8 @@ export class Orchestrator {
       // they were: a conversation it comes from that was deleted meanwhile, which only this
       // conversation waits for, is then known as deleted, with where it came from (`via`).
       if (copied.every((m, i) => conv.messages[i]?.id === m.id)) branch = origin();
+      const curParentGroup = this.store.groupOf(conv.id);
+      if (curParentGroup && this.updatingProjectFolders.has(curParentGroup)) throw new HttpError(409, t().projectFoldersBusy);
       const now = Date.now();
       chat = {
         id,
@@ -8161,12 +9059,24 @@ export class Orchestrator {
       this.store.setTaskRole(id, conv.taskRole);
       chat = this.store.get(id) ?? chat;
     }
-    // A branch that joined a project with a folder works in it, its team's worktree of it with its source's work:
-    // its source's team's worktree when it worked there too, else its source's folder.
-    const joined = this.store.taskGroupOf(id)?.task?.root;
+    // A branch that joined a project with folder(s) works in them, its team's worktree(s) with its source's work:
+    // its source's team worktree(s) when it worked there too, else its source's folder into the primary root.
+    const joinedTask = this.store.taskGroupOf(id)?.task;
+    const joined = joinedTask?.root;
     if (joined) {
-      const from = conv.settings.cwd === joined ? this.projectWorktree(conv, joined)?.path : conv.settings.cwd;
-      await this.giveProjectFolder(id, joined, from).catch((err) =>
+      const extraRoots = joinedTask?.extraRoots ?? [];
+      let copyFrom: string | Map<string, string> | undefined;
+      if (conv.settings.cwd === joined) {
+        const byRoot = new Map<string, string>();
+        for (const r of [joined, ...extraRoots]) {
+          const wtPath = this.projectWorktree(conv, r)?.path;
+          if (wtPath) byRoot.set(r, wtPath);
+        }
+        copyFrom = byRoot.size ? byRoot : undefined;
+      } else {
+        copyFrom = conv.settings.cwd;
+      }
+      await this.giveProjectFolder(id, joined, copyFrom, extraRoots).catch((err) =>
         console.warn('[orchestrator] could not give a branch its project folder:', (err as Error).message),
       );
       // Its source's worktree copied: it has to share what its source had not.
@@ -8278,6 +9188,8 @@ export class Orchestrator {
       // A project's chat: what its team had not shared went with them.
       if (agentId === TEAM_WORKTREE && list.length && projectFolderOf(this.store, conv)) this.store.setTaskUnshared(conv.id, false);
     }
+    // Rewinding the conversation invalidates any in-flight, ready, or failed brief synthesis derived from it.
+    this.clearBriefSynthesis(conv.id, conv.taskRole === 'discovery');
     // Whatever question the team waited on is answered by starting over from here.
     conv.pause = undefined;
     // A branch whose copied messages were dropped: they now end with the last one left, if any, and
@@ -8363,7 +9275,7 @@ export class Orchestrator {
     if (this.isPaused(lead.provider)) return undefined;
     return {
       id: randomUUID(),
-      name: providerLabel(lead.provider, this.settings.customAcp.list()).split(' ')[0]!,
+      name: providerShortName(lead.provider, this.settings.customAcp.list()),
       provider: lead.provider,
       role: t().leadAloneRole,
       ...(lead.model ? { model: lead.model } : {}),
@@ -8384,7 +9296,7 @@ export class Orchestrator {
     }
     return {
       id: randomUUID(),
-      name: providerLabel(lead.provider, this.settings.customAcp.list()).split(' ')[0]!,
+      name: providerShortName(lead.provider, this.settings.customAcp.list()),
       provider: lead.provider,
       role: t().leadAloneRole,
       ...(lead.model ? { model: lead.model } : {}),
@@ -8708,7 +9620,7 @@ export class Orchestrator {
     const account = own ? lead.account : ctx.accounts?.[p]?.[0] || undefined;
     return {
       id: randomUUID(),
-      name: providerLabel(p, this.settings.customAcp.list()).split(' ')[0]!,
+      name: providerShortName(p, this.settings.customAcp.list()),
       provider: p,
       role: t().skillAloneRole,
       ...(own && lead.model ? { model: lead.model } : {}),
@@ -8883,6 +9795,10 @@ export class Orchestrator {
     // for them. A run a restart carries on is no new start: one the user stopped is never carried on (`recoveryStep()`'s
     // `stopped`, from its own record).
     if (!opts.restart) {
+      // A fresh user turn in this task resets any inherited autonomous cross-project relay thread chain.
+      if (!opts.taskWake && !opts.scheduled && !opts.unattended && !opts.scheduleSource) {
+        this.lastCrossProjectThreadByConv.delete(conv.id);
+      }
       // The user's own act, which a Stop they pressed while it was on its way calls off, held or not.
       this.refuseOutdated(conv.id, opts.act);
       if (!stopGate(conv.heldByStop !== undefined, this.actorOf(conv.id, opts.act)).starts)
@@ -8972,16 +9888,22 @@ export class Orchestrator {
     let sole = opts.soleMember && !conv.agents.length ? opts.soleMember : undefined;
     let only = opts.followUp ? [opts.followUp.agent] : sole ? [sole] : opts.only;
     const convId = conv.id;
+    const carryRunId = opts.restart?.runId ?? opts.restartPlanning?.runId ?? opts.restartChecks?.runId ?? opts.restartReview?.runId;
+    const isRestart = Boolean(carryRunId);
+    const reviewOnlyId = opts.reviewOnly ?? (opts.restartReview?.reviewOnly ? opts.restartReview.reviewMessageId : undefined);
+    const isReadOnlyReview = Boolean(reviewOnlyId || opts.restartReview);
     // A run that designs the team writes nothing (the lead agent is read-only and nobody else
     // speaks), so it locks nothing.
-    let planning = !opts.restart && !opts.reviewOnly && (Boolean(opts.checkPlan) || (!sole && this.designs(conv, text, opts)));
+    let planning =
+      Boolean(opts.restartPlanning) ||
+      (!isRestart && !reviewOnlyId && (Boolean(opts.checkPlan) || (!sole && this.designs(conv, text, opts))));
     // Reserved until the run is registered, so a settings change or an apply cannot slip in while the
     // workspace (or the optional keep-team gate) is prepared, and a delete waits for it; a message sent
     // meanwhile waits in the queue.
     const release = this.reserve(convId);
     // A carried-on run's record is named by the hold around its start (`holdForCarryOn()`), held all through it.
     const claim = this.claims.claim(convId);
-    if (opts.reviewOnly) this.reviewOnly.add(convId);
+    if (reviewOnlyId) this.reviewOnly.add(convId);
     // Messages queued from now on were sent after this one: they wait for the first turn. When the
     // user answers an agent's question, scheduled messages stay queued too: the run picks up where
     // the team stopped, so they wait for a turn of an agent they are for, or for a run of their own.
@@ -9003,7 +9925,7 @@ export class Orchestrator {
         unattended: Boolean(directScheduleSource) || (!opts.act && queuedAutomation),
         refuseApprovals:
           Boolean(opts.refuseApprovals) || Boolean(opts.restart?.record.refuseApprovals) || (!opts.act && queuedUnattendedRefusal),
-        autoFix: Boolean(opts.autoFix || opts.restart?.record.autoFix),
+        autoFix: Boolean(opts.autoFix || opts.restart?.record.autoFix || opts.restartChecks?.checksAutoFix),
         projectWake: interactiveProjectWake,
         watchedJobWake: watchedJobStart,
       });
@@ -9028,7 +9950,16 @@ export class Orchestrator {
       };
       const decCfg = this.settings.decisionModel();
       let preDecision: DecisionUsage | undefined;
-      if (decCfg && planning && !opts.checkPlan && !opts.designSchedule && !opts.skillsDesign && conv.agents.length > 0 && text.trim()) {
+      if (
+        decCfg &&
+        planning &&
+        !isRestart &&
+        !opts.checkPlan &&
+        !opts.designSchedule &&
+        !opts.skillsDesign &&
+        conv.agents.length > 0 &&
+        text.trim()
+      ) {
         const keepDecision = await decideKeepTeam(
           decCfg,
           {
@@ -9051,6 +9982,7 @@ export class Orchestrator {
       } else if (
         decCfg &&
         planning &&
+        !isRestart &&
         !opts.checkPlan &&
         !opts.designSchedule &&
         !opts.skillsDesign &&
@@ -9078,9 +10010,9 @@ export class Orchestrator {
       }
       if (planning) this.designing.add(convId);
       // The review alone or a forced read-only run writes nothing: it reads the folders as they are, making no repository.
-      const ws = opts.reviewOnly || forcedReadOnly ? await this.readWorkspace(conv) : await this.prepareWorkspace(conv);
+      const ws = isReadOnlyReview || forcedReadOnly ? await this.readWorkspace(conv) : await this.prepareWorkspace(conv);
       // The repositories the team would write in, taking turns there (not in parallel mode's worktrees).
-      const writes = ws.folders && !ws.isolated && !planning && !forcedReadOnly ? rootsOf(ws) : undefined;
+      const writes = ws.folders && !ws.isolated && !planning && !isReadOnlyReview && !forcedReadOnly ? rootsOf(ws) : undefined;
       // Its own worktrees still hold work that is not applied: it goes on there, whoever writes in the folders.
       const pending = writes ? await this.teamWorkPending(conv, writes) : false;
       // Deleted meanwhile (the delete may even have finished already), or the server is stopping.
@@ -9133,7 +10065,7 @@ export class Orchestrator {
       // it, which it shares back (`shareWork()`).
       const ownWorktree = exploresSuggestion(conv) || projectFolderOf(this.store, conv) !== undefined;
       // The review alone writes nothing: it takes no folder, and reads the team's work where it is.
-      if (writes && opts.reviewOnly) ws.isolated = ws.team = pending || ownWorktree;
+      if (writes && isReadOnlyReview) ws.isolated = ws.team = pending || ownWorktree;
       else if (writes) decide(writes, pending || ownWorktree);
       beforePost?.();
       // A rewind (a resend or a retry) dropped what the team's worktrees held, marking them for a reset:
@@ -9175,7 +10107,7 @@ export class Orchestrator {
       // A run a restart carries on takes no pause, nor reads one: one the chat has then is for other members, which it
       // waits for beside the run (`RunResume.answersOne`). Its kind is its record's. A start stopped before posting
       // anything leaves `conv.pause` intact too, so a waiting question or `<steps>` card is not lost.
-      const paused = opts.restart || (claim.stopped && !posted.length) ? undefined : conv.pause;
+      const paused = isRestart || (claim.stopped && !posted.length) ? undefined : conv.pause;
       const pausedTracked = paused?.tracked;
       const pausedFollowUp = paused?.followUp;
       const pausedDirect = paused?.direct;
@@ -9188,10 +10120,10 @@ export class Orchestrator {
       // the one a restart carries on.
       const signalId = opts.signalId;
       // What started it is its record's: a run a restart carries on is what it was (a turn taken again, say).
-      const origin = opts.restart ? this.store.durable.getRun(opts.restart.runId)?.origin : (opts.origin ?? originOf(opts));
+      const origin = carryRunId ? this.store.durable.getRun(carryRunId)?.origin : (opts.origin ?? originOf(opts));
       // Whether it ends the user's Stop (`stopGate()`): their act, unless they pressed Stop while it was on its way or set
       // up (which stops it below when it was the team's Stop: `claim.stopped`), the hold kept (`actorOf()`).
-      const goesOn = !opts.restart && conv.heldByStop !== undefined && this.actorOf(convId, opts.act) === 'user';
+      const goesOn = !isRestart && conv.heldByStop !== undefined && this.actorOf(convId, opts.act) === 'user';
       const noHumanPosted = posted.every((m) => !byUser(m));
       const postedAutomation = noHumanPosted ? posted.find((m) => m.scheduled || m.job?.automation) : undefined;
       const schedApprovals = (opts.scheduleSource ? this.store.get(opts.scheduleSource) : conv)?.schedule?.approvals;
@@ -9213,6 +10145,7 @@ export class Orchestrator {
         ((posted.length > 0 && posted.every(isWatchedJobMsg)) || (watchedJobStart && posted.length === 0));
       const builtRun: Run = {
         followUp: opts.followUp?.text.slice(0, 600) ?? ((resume && pausedFollowUp) || restarted?.followUp ? '' : undefined),
+        ...(opts.policyHandoff ? { policyHandoff: opts.policyHandoff } : {}),
         ...(runDirect(Boolean(opts.skill), Boolean(resume), Boolean(pausedDirect)) || restarted?.direct ? { direct: true as const } : {}),
         usageQuestionId:
           opts.usageQuestionId ??
@@ -9234,18 +10167,34 @@ export class Orchestrator {
         ...(runWatchedJobWake ? { watchedJobWake: true } : {}),
         ...(forcedReadOnly ? { forcedReadOnly: true } : {}),
         ...(planning ? { designs: true } : {}),
-        ...(opts.reviewOnly ? { reviewOnly: opts.reviewOnly } : {}),
+        ...(reviewOnlyId ? { reviewOnly: reviewOnlyId } : {}),
         ...(opts.checkPlan ? { checkPlan: opts.checkPlan } : {}),
         ...(planning && opts.designSchedule && conv.schedule ? { designFor: conv.schedule.text } : {}),
         ...(tracking ? { tracking: { ...tracking, from: conv.messages.length } } : {}),
-        from: conv.messages.length,
+        from: opts.restartChecks?.checksRunFrom ?? conv.messages.length,
         ...(pausedChecks ? { pausedChecks } : {}),
         // An automation's run: its own messages, a background job's end that one of its runs started, or a turn it put
         // off until a usage limit reset, taken again.
         ...(runUnattended ? { unattended: runUnattended } : {}),
         ...(opts.scheduledQueueOnly ? { scheduledQueueOnly: true } : {}),
         ...(opts.fixChecks ? { fixChecks: opts.fixChecks } : {}),
-        ...(opts.autoFix ? { autoFix: opts.autoFix } : {}),
+        ...(opts.autoFix !== undefined
+          ? { autoFix: opts.autoFix }
+          : opts.restartChecks?.checksAutoFix !== undefined
+            ? { autoFix: opts.restartChecks.checksAutoFix }
+            : {}),
+        ...(opts.restartPlanning?.planMessageId ? { reusePlanMessageId: opts.restartPlanning.planMessageId } : {}),
+        ...(opts.restartReview?.reviewMessageId ? { reuseReviewMessageId: opts.restartReview.reviewMessageId } : {}),
+        ...(opts.restartChecks
+          ? {
+              resumedChecks: {
+                ...(opts.restartChecks.checksMessageId ? { checksMessageId: opts.restartChecks.checksMessageId } : {}),
+                ...(opts.restartChecks.checksRunFrom !== undefined ? { checksRunFrom: opts.restartChecks.checksRunFrom } : {}),
+                ...(opts.restartChecks.checksConfirm ? { checksConfirm: true } : {}),
+              },
+            }
+          : {}),
+        ...(opts.restartReview && !opts.restartReview.reviewOnly ? { resumedLeadReview: true } : {}),
         // Carrying on a run a stop cut off: what it could do and whom it was for, as it was, and one more restart.
         ...(restarted
           ? {
@@ -9261,18 +10210,24 @@ export class Orchestrator {
               cutOff: new Set(opts.restart!.cutOff),
             }
           : {}),
-        durableRunId: opts.restart?.runId ?? '',
+        durableRunId: carryRunId ?? '',
         origin: origin!,
         ...(opts.wakeReasons?.length ? { wakeReasons: [...opts.wakeReasons] } : {}),
         userRequested: opts.restart
           ? opts.restart.userRequested
-          : Boolean(
-              opts.userRequested ||
-              opts.request ||
-              (opts.taskWake && 'byUser' in opts.taskWake) ||
-              opts.wakeReasons?.includes('approved') ||
-              !QUIET_ORIGINS.includes(origin!),
-            ),
+          : opts.restartPlanning
+            ? opts.restartPlanning.userRequested
+            : opts.restartChecks
+              ? opts.restartChecks.userRequested
+              : opts.restartReview
+                ? opts.restartReview.userRequested
+                : Boolean(
+                    opts.userRequested ||
+                    opts.request ||
+                    (opts.taskWake && 'byUser' in opts.taskWake) ||
+                    opts.wakeReasons?.includes('approved') ||
+                    !QUIET_ORIGINS.includes(origin!),
+                  ),
         needAtStart: needsOf({
           running: false,
           waiting: this.isWaiting(conv.id),
@@ -9289,7 +10244,7 @@ export class Orchestrator {
       const runWakeReasons = wakeReasonsOf({
         origin: origin!,
         causes: opts.wakeReasons,
-        cutOff: Boolean(opts.restart),
+        cutOff: isRestart,
       });
       if (runWakeReasons.length) builtRun.wakeReasons = runWakeReasons;
       // Precompute the starting turn schedule and initial `resume` checkpoint synchronously so `createRun()`
@@ -9297,21 +10252,33 @@ export class Orchestrator {
       // transaction — closing the SIGKILL window between `createRun()` and `execute()`'s starting checkpoint.
       const initialUnattendedEnd = this.unattendedProvenance(conv, builtRun);
       let initialResume: RunResume | undefined;
-      if (!opts.restart && !planning && !opts.reviewOnly && !builtRun.tracking?.retries) {
+      if (!isRestart && !planning && !reviewOnlyId && !builtRun.tracking?.retries) {
         this.assignSkillsFor(conv, builtRun);
         const s = this.turnSchedule(conv, posted, builtRun, only, resume);
         builtRun.precomputedSchedule = s;
         initialResume = this.buildResumeCheckpoint(conv, builtRun, s, startPlace(conv.settings.mode, s));
       }
       const inFlightTracking = tracking?.retries && this.store.get(tracking.sourceId)?.schedule?.goal ? tracking : undefined;
+      const planContext = planning
+        ? {
+            ...(builtRun.refuseApprovals ? { refuseApprovals: true } : {}),
+            ...(builtRun.unattended ? { unattended: builtRun.unattended } : {}),
+            ...(builtRun.autonomous ? { autonomous: true } : {}),
+            ...(builtRun.projectWake ? { projectWake: true } : {}),
+            ...(builtRun.watchedJobWake ? { watchedJobWake: true } : {}),
+            ...(builtRun.forcedReadOnly ? { forcedReadOnly: true } : {}),
+            ...(builtRun.usageQuestionId ? { usageQuestionId: builtRun.usageQuestionId } : {}),
+            ...(opts.skillsDesign ? { skillsDesign: true } : {}),
+          }
+        : undefined;
       runId =
-        opts.restart?.runId ??
+        carryRunId ??
         this.store.durable.createRun({
           conversationId: convId,
           origin: origin!,
           ...(runWakeReasons.length ? { wakeReasons: runWakeReasons } : {}),
-          phase: planning ? 'planning' : opts.reviewOnly ? 'lead_review' : 'turns',
-          // What it designs, for a restart that cuts it off to say what to press (`cutOffKind()`).
+          phase: planning ? 'planning' : reviewOnlyId ? 'lead_review' : 'turns',
+          // What it designs, for a restart that cuts it off to carry it on (`resume_planning`) or say what to press (`cutOffKind()`).
           checkpoint: {
             ...(signalId ? { signalId } : {}),
             // Stopped by the user while it was set up (`claims.stop()`): never carried on by a restart either.
@@ -9327,6 +10294,15 @@ export class Orchestrator {
                     designSchedule: Boolean(opts.designSchedule),
                     skillsDesign: Boolean(opts.skillsDesign),
                   }),
+                  ...(opts.checkPlan ? { planMessageId: opts.checkPlan.id } : {}),
+                  ...(planContext && Object.keys(planContext).length ? { planContext } : {}),
+                }
+              : {}),
+            ...(reviewOnlyId
+              ? {
+                  reviewMessageId: reviewOnlyId,
+                  reviewOnly: true,
+                  ...(builtRun.usageQuestionId ? { reviewUsageQuestionId: builtRun.usageQuestionId } : {}),
                 }
               : {}),
             lang: currentLang(),
@@ -9354,7 +10330,7 @@ export class Orchestrator {
         }
       }
       // For restarted runs (which skipped `createRun()`), still persist unattended provenance.
-      if (opts.restart && initialUnattendedEnd) {
+      if (isRestart && initialUnattendedEnd) {
         this.store.durable.patchCheckpoint(runId, { unattendedEnd: initialUnattendedEnd });
       }
       this.markInFlight(tracking, runId);
@@ -9409,7 +10385,7 @@ export class Orchestrator {
                 ? 'task-wake'
                 : activeRun.origin === 'job'
                   ? 'job-wake'
-                  : opts.restart
+                  : isRestart
                     ? 'resume'
                     : 'user';
     let runThrew: string | undefined;
@@ -10029,6 +11005,9 @@ export class Orchestrator {
     this.adjustments.stopAll();
     for (const a of this.projectAsks.values()) a.abort.abort();
     this.projectAsks.clear();
+    for (const c of this.crossProjectRelays.values()) c.abort.abort();
+    this.crossProjectRelays.clear();
+    this.lastCrossProjectThreadByConv.clear();
     this.workspaceAskRun?.abort.abort();
     this.workspaceAskRun = undefined;
     this.clearWakeTimers();
@@ -10336,7 +11315,7 @@ export class Orchestrator {
     bases: Map<string, string>,
     where: (hash: string, root: string) => { path: string; branch: string },
   ): Promise<void> {
-    const project = projectFolderOf(this.store, conv);
+    const projectRoots = new Set(projectFoldersOf(this.store, conv));
     const had = conv.worktrees[id] ?? [];
     for (const gone of had.filter((w) => !roots.includes(w.root))) {
       await removeWorktree(gone.root, gone.path, gone.branch).catch(() => {});
@@ -10349,15 +11328,16 @@ export class Orchestrator {
         next.push(cur);
         continue;
       }
+      const isProjectRoot = projectRoots.has(root);
       let base = bases.get(root);
       if (!base) {
-        const take = root === project ? projectHead : snapshot;
+        const take = isProjectRoot ? projectHead : snapshot;
         base = (await take(root, this.snapshotExcludes())).commit;
         bases.set(root, base);
       }
       const place = cur ?? where(createHash('sha256').update(root).digest('hex').slice(0, 8), root);
       const wt: AgentWorktree = { root, path: place.path, branch: place.branch, base, needsReset: false };
-      await createWorktree(root, wt.path, wt.branch, base, root === project);
+      await createWorktree(root, wt.path, wt.branch, base, isProjectRoot);
       next.push(wt);
       this.store.saveWorktree(conv.id, id, wt);
     }
@@ -10872,7 +11852,10 @@ export class Orchestrator {
   private async designTeam(conv: Conversation, run: Run): Promise<void> {
     const stages: PlanUsage[] = [];
     const lead = this.settings.leadFor('design');
-    const msg: ChatMessage = {
+    const reused = run.reusePlanMessageId
+      ? conv.messages.find((m) => m.id === run.reusePlanMessageId && m.plan && m.status === 'aborted' && m.interrupted)
+      : undefined;
+    const msg: ChatMessage = reused ?? {
       id: randomUUID(),
       author: { kind: 'system' },
       createdAt: Date.now(),
@@ -10881,9 +11864,23 @@ export class Orchestrator {
       usageQuestionId: run.designFor === undefined ? run.usageQuestionId : undefined,
       plan: { status: 'planning', usage: stages, lead: leadRecord(lead), ...(run.designFor !== undefined ? { forSchedule: true } : {}) },
     };
-    conv.messages.push(msg);
+    if (reused) {
+      reused.parts = [];
+      reused.status = 'streaming';
+      delete reused.interrupted;
+      delete reused.meta;
+      reused.plan = {
+        status: 'planning',
+        usage: stages,
+        lead: leadRecord(lead),
+        ...(run.designFor !== undefined ? { forSchedule: true } : {}),
+      };
+    } else {
+      conv.messages.push(msg);
+    }
     this.hub.emit(conv.id, { type: 'message', message: msg });
     this.store.saveMessage(conv.id, msg, true);
+    if (run.durableRunId) this.store.durable.patchCheckpoint(run.durableRunId, { planMessageId: msg.id });
 
     // The question: everything the user said since the team last spoke or a team was designed (a
     // stopped design leaves its question standing). What was said before is its context.
@@ -10940,8 +11937,6 @@ export class Orchestrator {
       const planning: PlanUsage = { kind: 'planning' };
       stages.push(planning);
       const budgets = this.budgetStatusesFor(conv);
-      const leadModel = await this.modelFor(lead.provider, lead.model, lead.account);
-      const leadEffort = await this.effortFor(lead.provider, leadModel, lead.effort, lead.account);
       const leadRunner = runnerFor(lead.provider, this.settings.customAcp);
       if (!leadRunner) throw new AgentRunError(t().unknownProvider(lead.provider));
       const planCtx = ctx;
@@ -10954,14 +11949,54 @@ export class Orchestrator {
         ...(budgets.length ? { budgets } : {}),
       });
       const planOutputSchema = planSchema(planCtx.available);
-      const retryLimit = liveLimits.turnRetries;
+      const { turnRetries: retryLimit, modelSwitches: switchLimit } = liveLimits;
+      let account = this.settings.resolveAccount(lead.provider, lead.account);
+      let modelChoice: string | undefined = lead.model;
+      let effortChoice: string | undefined = lead.effort;
+      const triedAssignments = new Set<string>();
+      const modelsOf = (catalog: ProviderModels | undefined): AccountModels | undefined =>
+        catalog ? { ids: catalog.models.map((m) => m.id), defaultModel: catalog.defaultModel } : undefined;
+      const effectiveOf = async (a: Assignment) => {
+        const catalog = await this.catalogOf(lead.provider, a.account);
+        return { current: effectiveAssignment(a, modelsOf(catalog)), catalog };
+      };
+      const fallbacksFor = async (kind: RunErrorKind, current: Assignment, catalog: ProviderModels | undefined) =>
+        fallbackChoices({
+          provider: lead.provider,
+          kind,
+          current,
+          accounts: await this.accountsOf(lead.provider),
+          models: (a) => (a === current.account ? modelsOf(catalog) : undefined),
+          placeOf: (m) => this.placeOf(lead.provider, m),
+          passedOver: new Set([...triedAssignments, ...this.passedOverKeys()]),
+        });
       let retries = 0;
+      let switches = 0;
+      if (switchLimit > 0) {
+        const { current: cur, catalog } = await effectiveOf({ account, model: await this.modelFor(lead.provider, modelChoice, account) });
+        const cooling = this.cooling(lead.provider, cur);
+        if (cooling && switches < switchLimit) {
+          const choices = await fallbacksFor(cooling.kind, cur, catalog);
+          if (choices[0]) {
+            switches++;
+            account = choices[0].account;
+            modelChoice = choices[0].model;
+            const nextCatalog = account === cur.account ? catalog : await this.catalogOf(lead.provider, account);
+            if (effortChoice && !isEffortAllowed(nextCatalog, modelChoice, effortChoice, lead.provider)) effortChoice = undefined;
+          }
+        }
+      }
       let spent: ReportedUsage = {};
       for (;;) {
         if (this.isPaused(lead.provider)) {
           msg.plan!.leadUnavailable = true;
           throw new AgentRunError(t().leadPaused(this.pausedLabel(lead.provider)));
         }
+        const leadModel = await this.modelFor(lead.provider, modelChoice, account);
+        const leadEffort = await this.effortFor(lead.provider, leadModel, effortChoice, account);
+        const { current: ranCurrent } = await effectiveOf({ account, model: leadModel });
+        triedAssignments.add(recoveryKey(lead.provider, ranCurrent));
+        const attemptLead = { ...lead, account: account || undefined, model: leadModel, effort: leadEffort };
         reply = '';
         const heartbeat = new TurnHeartbeat({
           heartbeatMs: this.settings.limits().turnHeartbeatMinutes * 60_000,
@@ -10975,9 +12010,9 @@ export class Orchestrator {
               () =>
                 leadRunner.run({
                   bin: this.settings.bin(lead.provider),
-                  env: this.settings.env(lead.provider, lead.account),
+                  env: this.settings.env(lead.provider, account),
                   backends: this.settings.backendsFor(lead.provider),
-                  ...this.settings.leadRunNative(lead, 'design'),
+                  ...this.settings.leadRunNative(attemptLead, 'design'),
                   sandboxTerminal: this.settings.sandboxTerminal(lead.provider),
                   prompt: planPrompt,
                   systemPrompt: PLANNER_BRIEFING,
@@ -11016,7 +12051,7 @@ export class Orchestrator {
           });
           spent = addUsage(spent, result);
           Object.assign(planning, spent);
-          this.clearAuthExpired(lead.provider, lead.account ?? '', 'turn_succeeded');
+          this.clearAuthExpired(lead.provider, account, 'turn_succeeded');
           break;
         } catch (err) {
           if (err instanceof AgentRunError && err.usage) {
@@ -11029,33 +12064,56 @@ export class Orchestrator {
           }
           if (run.abort.signal.aborted || (err instanceof AgentRunError && err.aborted)) throw err;
           const kind = classifyRunError((err as Error).message, err instanceof AgentRunError ? err.kind : undefined);
-          const step = recoveryStep({
-            kind,
-            aborted: false,
-            said: false,
-            canContinue: false,
-            retries,
-            retryLimit,
-            switches: 0,
-            switchLimit: 0,
-            hasFallback: false,
-          });
-          if (step !== 'retry') {
-            if (kind === 'auth') this.reportAuthExpired(conv, lead.provider, lead.account ?? '', (err as Error).message, run.durableRunId);
+          const { current: cur, catalog } = await effectiveOf({ account, model: leadModel });
+          const stepOf = (hasFallback: boolean) =>
+            recoveryStep({
+              kind,
+              aborted: false,
+              said: false,
+              canContinue: false,
+              retries,
+              retryLimit,
+              switches,
+              switchLimit,
+              hasFallback,
+            });
+          let step = stepOf(true);
+          const choices = step === 'switch' ? await fallbacksFor(kind, cur, catalog) : [];
+          if (step === 'switch' && !choices.length) step = stepOf(false);
+          if (step === 'fail') {
+            if (SWITCHED_KINDS.includes(kind) && (!RETRIED_KINDS.includes(kind) || retries >= retryLimit)) {
+              this.passOver(lead.provider, cur, kind);
+            }
+            if (kind === 'auth') this.reportAuthExpired(conv, lead.provider, account, (err as Error).message, run.durableRunId);
             msg.plan!.leadUnavailable = true;
             throw err;
           }
-          retries++;
-          console.warn(`[orchestrator] team design failed (${kind}), trying again (${retries}/${retryLimit}):`, (err as Error).message);
-          await this.withProviderAbort(lead.provider, run.abort.signal, (waitSignal, pauseAbort) =>
-            waitOrStop(this.retryWaitMs(retries), waitSignal).catch((waitErr) => {
-              if (pauseAbort.signal.aborted && !run.abort.signal.aborted) {
-                msg.plan!.leadUnavailable = true;
-                throw new AgentRunError(t().leadPaused(this.pausedLabel(lead.provider)));
-              }
-              throw waitErr;
-            }),
-          );
+          if (step === 'retry') {
+            retries++;
+            console.warn(`[orchestrator] team design failed (${kind}), trying again (${retries}/${retryLimit}):`, (err as Error).message);
+            await this.withProviderAbort(lead.provider, run.abort.signal, (waitSignal, pauseAbort) =>
+              waitOrStop(this.retryWaitMs(retries), waitSignal).catch((waitErr) => {
+                if (pauseAbort.signal.aborted && !run.abort.signal.aborted) {
+                  msg.plan!.leadUnavailable = true;
+                  throw new AgentRunError(t().leadPaused(this.pausedLabel(lead.provider)));
+                }
+                throw waitErr;
+              }),
+            );
+          } else {
+            switches++;
+            this.passOver(lead.provider, cur, kind);
+            const next = choices[0]!;
+            console.warn(
+              `[orchestrator] team design failed (${kind}), switching to ${next.model ?? 'default'} (${next.account || 'default'}):`,
+              (err as Error).message,
+            );
+            const prevAccount = account;
+            account = next.account;
+            modelChoice = next.model;
+            const nextCatalog = account === prevAccount ? catalog : await this.catalogOf(lead.provider, account);
+            if (effortChoice && !isEffortAllowed(nextCatalog, modelChoice, effortChoice, lead.provider)) effortChoice = undefined;
+          }
         } finally {
           heartbeat.dispose();
         }
@@ -11095,6 +12153,7 @@ export class Orchestrator {
     msg.meta = { durationMs: Date.now() - started, ...stages.reduce(addUsage, {}) };
     if (run.abort.signal.aborted) {
       msg.status = 'aborted';
+      if (this.closing) msg.interrupted = true;
     } else if (!decision) {
       msg.plan = { ...msg.plan!, status: 'failed', reason: failure };
       msg.status = 'done';
@@ -11170,8 +12229,14 @@ export class Orchestrator {
    * reads these replies again.
    */
   private async reviewReplies(conv: Conversation, run: Run, again?: ChatMessage): Promise<void> {
+    // When resuming an interrupted post-turn review after restart, reuse the interrupted card in place.
+    const reuseInterrupted =
+      !again && run.reuseReviewMessageId
+        ? conv.messages.find((m) => m.id === run.reuseReviewMessageId && m.review && m.status === 'aborted' && m.interrupted)
+        : undefined;
+    const targetCard = again ?? reuseInterrupted;
     // Reviewed again: what came before its card, which reads as it did when the card was made.
-    const material = reviewMaterial(again ? conv.messages.slice(0, conv.messages.indexOf(again)) : conv.messages);
+    const material = reviewMaterial(targetCard ? conv.messages.slice(0, conv.messages.indexOf(targetCard)) : conv.messages);
     if (!material.replies.length) return;
     const lead = this.settings.leadFor('review');
     const replyIds = material.replies.map((m) => m.id);
@@ -11190,8 +12255,8 @@ export class Orchestrator {
     // Reviewed again: the same card, reviewing once more in its place, its question's usage kept. What it was
     // comes back when this review is stopped, and what it spent before is added to what this one spends.
     const before = again ? { status: again.status, review: again.review } : undefined;
-    const earlier = { durationMs: again?.meta?.durationMs ?? 0, spent: reportedUsage(again?.meta) };
-    const msg: ChatMessage = again ?? {
+    const earlier = { durationMs: targetCard?.meta?.durationMs ?? 0, spent: reportedUsage(targetCard?.meta) };
+    const msg: ChatMessage = targetCard ?? {
       id: randomUUID(),
       author: { kind: 'system' },
       createdAt: Date.now(),
@@ -11200,14 +12265,21 @@ export class Orchestrator {
       usageQuestionId: run.usageQuestionId,
       review: reviewing,
     };
-    if (again) {
-      again.status = 'streaming';
-      again.review = reviewing;
-      delete again.meta;
+    if (targetCard) {
+      targetCard.status = 'streaming';
+      delete targetCard.interrupted;
+      targetCard.review = reviewing;
+      delete targetCard.meta;
     } else conv.messages.push(msg);
     this.hub.emit(conv.id, { type: 'message', message: msg });
     // Reviewed again, the card is saved only once this review ends: a server killed meanwhile finds it as it was.
     if (!again) this.store.saveMessage(conv.id, msg, true);
+    if (run.durableRunId) {
+      this.store.durable.patchCheckpoint(run.durableRunId, {
+        reviewMessageId: msg.id,
+        ...(run.usageQuestionId ? { reviewUsageQuestionId: run.usageQuestionId } : {}),
+      });
+    }
 
     this.reviewing.add(conv.id);
     // Stop stops it with the run; switching lead review off stops it alone.
@@ -11218,28 +12290,63 @@ export class Orchestrator {
     let spent: ReportedUsage = earlier.spent;
     let review: Pick<LeadReview, 'summary' | 'highlights' | 'nextSteps'> | undefined;
     let failure = '';
-    // Tries again on the same model when its connection, the service or a rate limit failed it, as a member's turn
-    // does (`recoveryStep()`), within the live limit of retries; never on another model: the lead member's is the
-    // user's choice. A reply it could not read is not tried again.
-    const retryLimit = this.settings.limits().turnRetries;
+    const { turnRetries: retryLimit, modelSwitches: switchLimit } = this.settings.limits();
+    let account = this.settings.resolveAccount(lead.provider, lead.account);
+    let modelChoice: string | undefined = lead.model;
+    let effortChoice: string | undefined = lead.effort;
+    const triedAssignments = new Set<string>();
+    const modelsOf = (catalog: ProviderModels | undefined): AccountModels | undefined =>
+      catalog ? { ids: catalog.models.map((m) => m.id), defaultModel: catalog.defaultModel } : undefined;
+    const effectiveOf = async (a: Assignment) => {
+      const catalog = await this.catalogOf(lead.provider, a.account);
+      return { current: effectiveAssignment(a, modelsOf(catalog)), catalog };
+    };
+    const fallbacksFor = async (kind: RunErrorKind, current: Assignment, catalog: ProviderModels | undefined) =>
+      fallbackChoices({
+        provider: lead.provider,
+        kind,
+        current,
+        accounts: await this.accountsOf(lead.provider),
+        models: (a) => (a === current.account ? modelsOf(catalog) : undefined),
+        placeOf: (m) => this.placeOf(lead.provider, m),
+        passedOver: new Set([...triedAssignments, ...this.passedOverKeys()]),
+      });
     let retries = 0;
+    let switches = 0;
     try {
       if (this.isPaused(lead.provider)) {
         throw new AgentRunError(t().leadPaused(this.pausedLabel(lead.provider)));
+      }
+      if (switchLimit > 0) {
+        const { current: cur, catalog } = await effectiveOf({ account, model: await this.modelFor(lead.provider, modelChoice, account) });
+        const cooling = this.cooling(lead.provider, cur);
+        if (cooling && switches < switchLimit) {
+          const choices = await fallbacksFor(cooling.kind, cur, catalog);
+          if (choices[0]) {
+            switches++;
+            account = choices[0].account;
+            modelChoice = choices[0].model;
+            const nextCatalog = account === cur.account ? catalog : await this.catalogOf(lead.provider, account);
+            if (effortChoice && !isEffortAllowed(nextCatalog, modelChoice, effortChoice, lead.provider)) effortChoice = undefined;
+          }
+        }
       }
       for (;;) {
         if (this.isPaused(lead.provider)) {
           failure = t().leadPaused(this.pausedLabel(lead.provider));
           break;
         }
+        const reviewModel = await this.modelFor(lead.provider, modelChoice, account);
+        const reviewEffort = await this.effortFor(lead.provider, reviewModel, effortChoice, account);
+        const { current: ranCurrent } = await effectiveOf({ account, model: reviewModel });
+        triedAssignments.add(recoveryKey(lead.provider, ranCurrent));
+        const attemptLead = { ...lead, account: account || undefined, model: reviewModel, effort: reviewEffort };
         const heartbeat = new TurnHeartbeat({
           heartbeatMs: this.settings.limits().turnHeartbeatMinutes * 60_000,
           now: this.clock,
         });
         try {
           let reply = '';
-          const reviewModel = await this.modelFor(lead.provider, lead.model, lead.account);
-          const reviewEffort = await this.effortFor(lead.provider, reviewModel, lead.effort, lead.account);
           const reviewRunner = runnerFor(lead.provider, this.settings.customAcp);
           if (!reviewRunner) throw new AgentRunError(t().unknownProvider(lead.provider));
           let pausedDuringReview = false;
@@ -11250,9 +12357,9 @@ export class Orchestrator {
               () =>
                 reviewRunner.run({
                   bin: this.settings.bin(lead.provider),
-                  env: this.settings.env(lead.provider, lead.account),
+                  env: this.settings.env(lead.provider, account),
                   backends: this.settings.backendsFor(lead.provider),
-                  ...this.settings.leadRunNative(lead, 'review'),
+                  ...this.settings.leadRunNative(attemptLead, 'review'),
                   sandboxTerminal: this.settings.sandboxTerminal(lead.provider),
                   prompt: buildReviewPrompt(material, conv.agents, conv.settings, worktrees, team),
                   systemPrompt: REVIEWER_BRIEFING,
@@ -11290,7 +12397,7 @@ export class Orchestrator {
             throw err;
           });
           spent = addUsage(spent, result);
-          this.clearAuthExpired(lead.provider, lead.account ?? '', 'turn_succeeded');
+          this.clearAuthExpired(lead.provider, account, 'turn_succeeded');
           // The lead agent's session belongs to this conversation too.
           if (result.sessionId) this.linkSession(conv, lead.provider, result.sessionId);
           review = parseReviewReply(reply, material.replies, result.structured);
@@ -11303,37 +12410,60 @@ export class Orchestrator {
           }
           if (signal.aborted || (err instanceof AgentRunError && err.aborted)) break;
           const kind = classifyRunError((err as Error).message, err instanceof AgentRunError ? err.kind : undefined);
-          const step = recoveryStep({
-            kind,
-            aborted: false,
-            said: false,
-            canContinue: false,
-            retries,
-            retryLimit,
-            switches: 0,
-            switchLimit: 0,
-            hasFallback: false,
-          });
-          if (step !== 'retry') {
-            if (kind === 'auth') this.reportAuthExpired(conv, lead.provider, lead.account ?? '', (err as Error).message, run.durableRunId);
+          const { current: cur, catalog } = await effectiveOf({ account, model: reviewModel });
+          const stepOf = (hasFallback: boolean) =>
+            recoveryStep({
+              kind,
+              aborted: false,
+              said: false,
+              canContinue: false,
+              retries,
+              retryLimit,
+              switches,
+              switchLimit,
+              hasFallback,
+            });
+          let step = stepOf(true);
+          const choices = step === 'switch' ? await fallbacksFor(kind, cur, catalog) : [];
+          if (step === 'switch' && !choices.length) step = stepOf(false);
+          if (step === 'fail') {
+            if (SWITCHED_KINDS.includes(kind) && (!RETRIED_KINDS.includes(kind) || retries >= retryLimit)) {
+              this.passOver(lead.provider, cur, kind);
+            }
+            if (kind === 'auth') this.reportAuthExpired(conv, lead.provider, account, (err as Error).message, run.durableRunId);
             console.warn('[orchestrator] lead review failed:', (err as Error).message);
             failure = (err as Error).message.trim().slice(0, 500);
             break;
           }
-          retries++;
-          console.warn(`[orchestrator] lead review failed (${kind}), trying again (${retries}/${retryLimit}):`, (err as Error).message);
-          // Stopped while it waits: its card says so, as for a review stopped under way.
-          let pausedDuringWait = false;
-          await this.withProviderAbort(lead.provider, signal, (waitSignal, pauseAbort) =>
-            waitOrStop(this.retryWaitMs(retries), waitSignal).catch(() => {
-              if (pauseAbort.signal.aborted && !signal.aborted) pausedDuringWait = true;
-            }),
-          );
-          if (pausedDuringWait || (this.isPaused(lead.provider) && !signal.aborted)) {
-            failure = t().leadPaused(this.pausedLabel(lead.provider));
-            break;
+          if (step === 'retry') {
+            retries++;
+            console.warn(`[orchestrator] lead review failed (${kind}), trying again (${retries}/${retryLimit}):`, (err as Error).message);
+            // Stopped while it waits: its card says so, as for a review stopped under way.
+            let pausedDuringWait = false;
+            await this.withProviderAbort(lead.provider, signal, (waitSignal, pauseAbort) =>
+              waitOrStop(this.retryWaitMs(retries), waitSignal).catch(() => {
+                if (pauseAbort.signal.aborted && !signal.aborted) pausedDuringWait = true;
+              }),
+            );
+            if (pausedDuringWait || (this.isPaused(lead.provider) && !signal.aborted)) {
+              failure = t().leadPaused(this.pausedLabel(lead.provider));
+              break;
+            }
+            if (signal.aborted) break;
+          } else {
+            switches++;
+            this.passOver(lead.provider, cur, kind);
+            const next = choices[0]!;
+            console.warn(
+              `[orchestrator] lead review failed (${kind}), switching to ${next.model ?? 'default'} (${next.account || 'default'}):`,
+              (err as Error).message,
+            );
+            const prevAccount = account;
+            account = next.account;
+            modelChoice = next.model;
+            const nextCatalog = account === prevAccount ? catalog : await this.catalogOf(lead.provider, account);
+            if (effortChoice && !isEffortAllowed(nextCatalog, modelChoice, effortChoice, lead.provider)) effortChoice = undefined;
           }
-          if (signal.aborted) break;
         } finally {
           heartbeat.dispose();
         }
@@ -11350,6 +12480,7 @@ export class Orchestrator {
       if (before.review) msg.review = before.review;
     } else if (signal.aborted) {
       msg.status = 'aborted';
+      if (this.closing) msg.interrupted = true;
     } else {
       const read = { replyIds, ...(material.fromId ? { fromId: material.fromId } : {}) };
       msg.review = review
@@ -11700,7 +12831,14 @@ export class Orchestrator {
     if (o.signal.aborted) {
       for (const c of commands) {
         const now = msg.checks!.outcomes.find((x) => x.rule === 'command' && x.commandId === c.id);
-        if (now?.status === 'running') set({ ...now, status: 'error', reason: t().stoppedNote, notRun: 'stopped' });
+        if (now?.status === 'running') {
+          set({
+            ...now,
+            status: 'error',
+            reason: this.closing ? t().checksInterrupted : t().stoppedNote,
+            notRun: this.closing ? 'interrupted' : 'stopped',
+          });
+        }
       }
     }
   }
@@ -11772,41 +12910,102 @@ export class Orchestrator {
    * while they are checked.
    */
   private async finishChecks(conv: Conversation, run: Run): Promise<void> {
-    if ((!run.checks && !run.checksError) || run.abort.signal.aborted || this.closing) return;
+    if ((!run.checks && !run.checksError && !run.resumedChecks) || run.abort.signal.aborted || this.closing) return;
     if (this.deleting.has(conv.id) || this.store.get(conv.id) !== conv) return;
     const replies = conv.messages.slice(run.from).filter((m) => m.author.kind === 'agent');
     // In a project folder chat, if this run already ran pre-share team checks (`when: 'share'`) on the worktree's
     // final state (no agent turn or file edits happened afterwards, and previewApp covered every changed reply in
     // this run when enabled), keep that card as the latest check result rather than shadowing it with a `when: 'run'`
     // card that marks commands N/A.
-    const projRoot = run.ws.team ? projectFolderOf(this.store, conv) : undefined;
-    if (projRoot) {
+    const projRoots = run.ws.team ? projectFoldersOf(this.store, conv) : [];
+    if (projRoots.length) {
       const runMsgs = conv.messages.slice(run.from);
       const lastShareIdx = runMsgs.findLastIndex((m) => m.checks?.when === 'share' && !m.checks.historical);
       const lastAgentIdx = runMsgs.findLastIndex((m) => m.author.kind === 'agent');
       if (lastShareIdx > lastAgentIdx) {
         const shareCard = runMsgs[lastShareIdx]!;
-        const wt = this.projectWorktree(conv, projRoot);
-        const tip = wt ? await worktreeHead(projRoot, wt.branch).catch(() => undefined) : undefined;
-        const checkedTip = shareCard.checks?.applyOf?.heads?.split(':')[1];
+        let tipsMatch = false;
+        const heads = shareCard.checks?.applyOf?.heads;
+        if (projRoots.length === 1) {
+          const wt = this.projectWorktree(conv, projRoots[0]!);
+          const tip = wt ? await worktreeHead(projRoots[0]!, wt.branch).catch(() => undefined) : undefined;
+          const checkedTip = heads?.split(':')[1];
+          tipsMatch = Boolean(tip && checkedTip && tip === checkedTip);
+        } else if (heads) {
+          const checkedParts = heads.split(':')[0]?.split(',') ?? [];
+          if (checkedParts.length === projRoots.length) {
+            tipsMatch = true;
+            for (let i = 0; i < projRoots.length; i++) {
+              const r = projRoots[i]!;
+              const checkedTip = checkedParts[i]?.split('@')[1];
+              const wt = this.projectWorktree(conv, r);
+              const tip = wt ? await worktreeHead(r, wt.branch).catch(() => undefined) : undefined;
+              if (checkedTip === '-') {
+                if (wt && (await worktreeChanged(wt.root, wt.path, wt.branch, wt.base).catch(() => true))) {
+                  tipsMatch = false;
+                  break;
+                }
+              } else if (!tip || tip !== checkedTip) {
+                tipsMatch = false;
+                break;
+              }
+            }
+          }
+        }
         const checkedApps = new Set(shareCard.checks?.appReplies ?? []);
         const previewCovered =
           !conv.settings.checks?.previewApp ||
           replies.filter((r) => r.changes?.some((c) => c.files.length)).every((r) => checkedApps.has(r.id));
-        if (previewCovered && (shareCard.checks?.applied || (tip && checkedTip && tip === checkedTip))) return;
+        if (previewCovered && (shareCard.checks?.applied || tipsMatch)) return;
       }
     }
     const started = Date.now();
     let outcomes: CheckOutcome[];
     let touched = true;
-    try {
-      if (!run.checks) throw new Error(run.checksError);
-      // The team's own worktrees are where its checks look already.
-      const worktrees = run.ws.isolated && !run.ws.team ? await this.worktreeChanges(conv, run.ws.folders ?? []) : [];
-      ({ outcomes, touched } = await run.checks.finish(worktrees));
-    } catch (err) {
-      // The commands are posted below when they can run; when the checks could not start, as these.
-      outcomes = this.unchecked(conv, (err as Error).message, !run.checks);
+    let storedBaseline: StoredBaseline | undefined;
+    if (!run.checks && run.resumedChecks) {
+      const list = conv.settings.checks;
+      const oldCard = run.resumedChecks.checksMessageId
+        ? conv.messages.find((m) => m.id === run.resumedChecks!.checksMessageId && m.checks)
+        : undefined;
+      const held = checksHold(conv.messages);
+      storedBaseline =
+        (oldCard ? this.store.checksBaseline<StoredBaseline>(conv.id, oldCard.id) : undefined) ??
+        (held ? this.store.checksBaseline<StoredBaseline>(conv.id, held.id) : undefined);
+      const builtIn = list ? { ...list, commands: [] } : undefined;
+      if (hasChecks(builtIn)) {
+        if (!storedBaseline) {
+          outcomes = this.unchecked({ ...conv, settings: { ...conv.settings, checks: builtIn } }, t().checksNoBaseline);
+        } else {
+          try {
+            const folders = run.ws.folders ?? (await this.foldersNow(conv));
+            const parallel = run.ws.isolated && !run.ws.team;
+            const worktrees = parallel ? await this.worktreeChanges(conv, folders) : [];
+            const own = run.ws.team ? this.teamDirs(conv, folders) : [];
+            const where = own.length ? own : folders;
+            outcomes = await recheckFrom(
+              builtIn,
+              this.checkFolders(where, parallel || own.length > 0, own.length > 0),
+              storedBaseline,
+              worktrees,
+            );
+          } catch (err) {
+            outcomes = this.unchecked({ ...conv, settings: { ...conv.settings, checks: builtIn } }, (err as Error).message);
+          }
+        }
+      } else {
+        outcomes = [];
+      }
+    } else {
+      try {
+        if (!run.checks) throw new Error(run.checksError);
+        // The team's own worktrees are where its checks look already.
+        const worktrees = run.ws.isolated && !run.ws.team ? await this.worktreeChanges(conv, run.ws.folders ?? []) : [];
+        ({ outcomes, touched } = await run.checks.finish(worktrees));
+      } catch (err) {
+        // The commands are posted below when they can run; when the checks could not start, as these.
+        outcomes = this.unchecked(conv, (err as Error).message, !run.checks);
+      }
     }
     // The app the team built opens in a preview: from the files its turns changed, whatever else could be checked.
     let appReplies: string[] | undefined;
@@ -11814,14 +13013,14 @@ export class Orchestrator {
       appReplies = this.appReplies(conv, [...(run.pausedChecks?.checks?.replyIds ?? []), ...replies.map((m) => m.id)]);
       outcomes = [...outcomes.filter((o) => o.rule !== 'preview'), this.previewOutcome(conv, appReplies)];
     }
-    if (!run.pausedChecks && !touched && !replies.some((m) => m.changes?.some((c) => c.files.length))) return;
+    if (!run.pausedChecks && !run.resumedChecks && !touched && !replies.some((m) => m.changes?.some((c) => c.files.length))) return;
     // Commands the latest result was kept from running for stay kept from it until the user confirms
     // or skips it: a later run that did not touch the settings again does not run them unconfirmed.
-    const carried = this.heldGate(conv);
+    const carried = run.resumedChecks?.checksConfirm ? [] : this.heldGate(conv);
     // Commands once the team has finished, in the working directories: not when it stopped to ask the
     // user something, nor in parallel mode, whose results are in the members' worktrees, nor in the
     // team's own: they run when the result is applied.
-    const commands = run.checks ? (conv.settings.checks?.commands ?? []) : [];
+    const commands = run.checks || run.resumedChecks ? (conv.settings.checks?.commands ?? []) : [];
     // Only the app preview to check, and no turn made an app: nothing to say (unless a failure waits, which this passes).
     if (!commands.length && outcomes.every((o) => o.rule === 'preview' && o.status === 'na') && !checksHold(conv.messages)) return;
     const skipped = conv.pause
@@ -11833,7 +13032,7 @@ export class Orchestrator {
           : undefined;
     let why: string | undefined;
     let changed: string[] = [];
-    if (commands.length && !run.ws.isolated) {
+    if (commands.length && !run.ws.isolated && !run.resumedChecks?.checksConfirm) {
       try {
         changed = await this.changedCheckConfig(conv, replies, commands);
       } catch (err) {
@@ -11862,7 +13061,9 @@ export class Orchestrator {
         },
       ),
     );
-    if (run.checks) this.store.saveChecksBaseline(conv.id, msg.id, run.checks.baseline);
+    const baselineToSave = run.checks?.baseline ?? storedBaseline;
+    if (baselineToSave) this.store.saveChecksBaseline(conv.id, msg.id, baselineToSave);
+    if (run.durableRunId) this.store.durable.patchCheckpoint(run.durableRunId, { checksMessageId: msg.id });
     if (commands.length && !skipped) {
       const unattendedRun = this.isUnattendedRun(run);
       const editAllowed =
@@ -12176,8 +13377,544 @@ export class Orchestrator {
     if (board) {
       this.enrichTaskThreads(groupId, board.threads);
       if (this.projectClarificationPending(groupId)) board.clarificationPending = true;
+      board.linkedProjects = this.store.linkedProjectSummaries(groupId, (id) => this.projectTaskProgress(id));
+      board.relays = this.store.projectRelays(groupId);
     }
     return board;
+  }
+
+  // --- Cross-project links & Lead-to-Lead relays (Phase 1 - 3) ----------------------------------
+
+  private async crossProjectRelaysSettled(): Promise<void> {
+    await Promise.allSettled([...this.crossProjectJobs]);
+  }
+
+  private async projectKnownSecrets(groupId: string): Promise<string[]> {
+    const group = this.store.getGroup(groupId);
+    const roots = group?.task ? projectRootsOf(group.task) : [];
+    const savedSecrets: string[] = [];
+    for (const entry of this.settings.handoffs.folders()) {
+      if (!entry.secrets.length) continue;
+      try {
+        for (const val of Object.values(this.settings.handoffs.values(entry.folder))) {
+          if (val) savedSecrets.push(val);
+        }
+      } catch {
+        // Keyring locked or unavailable: continue with pattern-based and project-folder redaction.
+      }
+    }
+    if (!roots.length && !savedSecrets.length) return [];
+    return knownSecrets({ folders: roots, env: {}, saved: savedSecrets });
+  }
+
+  linkedProjectsOf(groupId: string): LinkedProjectSummary[] {
+    return this.store.linkedProjectSummaries(groupId, (id) => this.projectTaskProgress(id));
+  }
+
+  createProjectLink(
+    fromGroupId: string,
+    toGroupId: string,
+    relation: ProjectLinkRelation,
+    note?: string,
+  ): { link: ProjectLink; linkedProjects: LinkedProjectSummary[] } {
+    if (!isProjectLinkRelation(relation)) throw new HttpError(400, t().invalidField('relation'));
+    const from = this.store.getGroup(fromGroupId);
+    const to = this.store.getGroup(toGroupId);
+    if (!from?.task || !to?.task) throw new HttpError(404, t().groupNotFound);
+    const sameProject = fromGroupId === toGroupId;
+    if (sameProject) throw new HttpError(400, t().projectLinkSelf);
+    const existing = this.store.projectLinkBetween(fromGroupId, toGroupId);
+    if (existing) throw new HttpError(409, t().projectLinkExists);
+    const allLinks = this.store.projectLinks();
+    const fromCount = allLinks.filter((l) => l.fromGroupId === fromGroupId || l.toGroupId === fromGroupId).length;
+    const toCount = allLinks.filter((l) => l.fromGroupId === toGroupId || l.toGroupId === toGroupId).length;
+    const underLimit = fromCount < CROSS_PROJECT_LIMITS.maxLinksPerProject && toCount < CROSS_PROJECT_LIMITS.maxLinksPerProject;
+    if (!underLimit) throw new HttpError(409, t().projectLinkLimit(CROSS_PROJECT_LIMITS.maxLinksPerProject));
+    const closesDependsCycle = crossProjectLinkClosesDependsCycle(allLinks, fromGroupId, toGroupId, relation);
+    if (closesDependsCycle) throw new HttpError(409, t().projectLinkCycle);
+    if (
+      !canCreateProjectLink({
+        sameProject,
+        fromIsProject: true,
+        toIsProject: true,
+        alreadyLinked: false,
+        underLimit,
+        closesDependsCycle,
+      })
+    ) {
+      throw new HttpError(400, t().invalidField('relation'));
+    }
+    if (note !== undefined && typeof note !== 'string') throw new HttpError(400, t().invalidField('note'));
+    const trimmedNote = typeof note === 'string' ? note.replace(/\s+/g, ' ').trim() : '';
+    if (trimmedNote.length > CROSS_PROJECT_LIMITS.noteChars) throw new HttpError(400, t().taskTooLong(CROSS_PROJECT_LIMITS.noteChars));
+    const now = this.clock();
+    const link: ProjectLink = {
+      id: `plk_${randomUUID().replace(/-/g, '').slice(0, 10)}`,
+      fromGroupId,
+      toGroupId,
+      relation,
+      ...(trimmedNote ? { note: trimmedNote } : {}),
+      createdAt: now,
+      updatedAt: now,
+    };
+    this.store.saveProjectLink(link);
+    this.hub.emitGlobal({ type: 'board_changed', groupId: fromGroupId, at: now });
+    this.hub.emitGlobal({ type: 'board_changed', groupId: toGroupId, at: now });
+    return { link, linkedProjects: this.linkedProjectsOf(fromGroupId) };
+  }
+
+  updateProjectLink(
+    groupId: string,
+    linkId: string,
+    patch: { relation?: unknown; note?: unknown },
+  ): { link: ProjectLink; linkedProjects: LinkedProjectSummary[] } {
+    const existing = this.store.projectLinkById(linkId);
+    if (!existing || (existing.fromGroupId !== groupId && existing.toGroupId !== groupId)) {
+      throw new HttpError(404, t().projectLinkNotFound);
+    }
+    let relation = existing.relation;
+    if (patch.relation !== undefined) {
+      if (!isProjectLinkRelation(patch.relation)) throw new HttpError(400, t().invalidField('relation'));
+      relation = patch.relation;
+    }
+    if (relation === 'depends-on' && relation !== existing.relation) {
+      const others = this.store.projectLinks().filter((l) => l.id !== existing.id);
+      if (crossProjectLinkClosesDependsCycle(others, existing.fromGroupId, existing.toGroupId, relation)) {
+        throw new HttpError(409, t().projectLinkCycle);
+      }
+    }
+    let note = existing.note;
+    if (patch.note !== undefined) {
+      if (typeof patch.note !== 'string') throw new HttpError(400, t().invalidField('note'));
+      const trimmed = patch.note.replace(/\s+/g, ' ').trim();
+      if (trimmed.length > CROSS_PROJECT_LIMITS.noteChars) throw new HttpError(400, t().taskTooLong(CROSS_PROJECT_LIMITS.noteChars));
+      note = trimmed || undefined;
+    }
+    const now = this.clock();
+    const updated: ProjectLink = {
+      ...existing,
+      relation,
+      ...(note ? { note } : { note: undefined }),
+      updatedAt: now,
+    };
+    this.store.saveProjectLink(updated);
+    this.hub.emitGlobal({ type: 'board_changed', groupId: existing.fromGroupId, at: now });
+    this.hub.emitGlobal({ type: 'board_changed', groupId: existing.toGroupId, at: now });
+    return { link: updated, linkedProjects: this.linkedProjectsOf(groupId) };
+  }
+
+  deleteProjectLink(groupId: string, linkId: string): { linkedProjects: LinkedProjectSummary[] } {
+    const existing = this.store.projectLinkById(linkId);
+    if (!existing || (existing.fromGroupId !== groupId && existing.toGroupId !== groupId)) {
+      throw new HttpError(404, t().projectLinkNotFound);
+    }
+    this.store.deleteProjectLink(existing.id);
+    const now = this.clock();
+    this.hub.emitGlobal({ type: 'board_changed', groupId: existing.fromGroupId, at: now });
+    this.hub.emitGlobal({ type: 'board_changed', groupId: existing.toGroupId, at: now });
+    return { linkedProjects: this.linkedProjectsOf(groupId) };
+  }
+
+  /**
+   * Sends (or holds / hands back) a cross-project Lead-to-Lead relay between two explicitly linked projects.
+   * Enforces every semi-automatic safety gate: explicit link, direction/intent rule, source secret redaction,
+   * hop cap, cycle check, sender manual-review hold, and permission ceiling.
+   */
+  async sendCrossProjectRelay(opts: {
+    fromGroupId: string;
+    toGroupId: string;
+    intent: CrossProjectIntent;
+    text: string;
+    origin: CrossProjectOrigin;
+    approvedByUser?: boolean;
+    threadId?: string;
+    sourceThreadId?: string;
+    sourceThreadTitle?: string;
+    sourceAgentName?: string;
+    fromPermission?: Permission;
+    knownSecrets?: readonly string[];
+    preRedactedHidden?: number;
+  }): Promise<CrossProjectRelay | undefined> {
+    if (!isCrossProjectIntent(opts.intent)) throw new HttpError(400, t().invalidField('intent'));
+    const rawText = opts.text.trim();
+    if (!rawText || rawText.length > CROSS_PROJECT_LIMITS.messageChars) {
+      throw new HttpError(400, rawText ? t().taskTooLong(CROSS_PROJECT_LIMITS.messageChars) : t().invalidField('text'));
+    }
+    const from = this.store.getGroup(opts.fromGroupId);
+    const to = this.store.getGroup(opts.toGroupId);
+    if (!from?.task || !to?.task) throw new HttpError(404, t().groupNotFound);
+    const link = this.store.projectLinkBetween(opts.fromGroupId, opts.toGroupId);
+    if (!link) throw new HttpError(409, t().projectRelayUnlinked);
+    const direction: 'outgoing' | 'incoming' | 'peer' =
+      link.relation === 'peer' ? 'peer' : link.fromGroupId === opts.fromGroupId ? 'outgoing' : 'incoming';
+    const userApproved = opts.origin === 'user' || opts.approvedByUser === true;
+    const gateOrigin: CrossProjectOrigin = userApproved ? 'user' : opts.origin;
+    const intentAllowed = crossProjectLinkAllowsIntent(link.relation, direction, opts.intent, gateOrigin);
+    if (!intentAllowed) throw new HttpError(409, t().projectRelayNotAllowed);
+
+    const threadId = opts.threadId?.trim() || `xpt_${randomUUID().replace(/-/g, '').slice(0, 10)}`;
+    const prior = opts.threadId ? this.store.projectRelayThread(threadId) : [];
+    const lastPrior = prior[prior.length - 1];
+    const hop = lastPrior ? lastPrior.hop + 1 : 0;
+    const prevChain = lastPrior ? lastPrior.chain : [];
+    const closesCycle = !userApproved && crossProjectRelayClosesCycle(prevChain, opts.toGroupId);
+    const hopExceeded = !userApproved && hop >= CROSS_PROJECT_LIMITS.maxHops;
+    const fromPermission = opts.fromPermission ?? this.effectiveProjectPermission(opts.fromGroupId);
+    const targetPermission = this.effectiveProjectPermission(opts.toGroupId);
+    const permissionBlocked = !userApproved && crossProjectPermissionBlocked(opts.intent, fromPermission, targetPermission);
+    const now = this.clock();
+    const lastSysAt = opts.origin === 'system' ? this.store.lastSystemRelayAt(opts.fromGroupId, opts.toGroupId) : undefined;
+    const inCooldown = lastSysAt !== undefined && now - lastSysAt < CROSS_PROJECT_LIMITS.cooldownMs;
+
+    const disposition = crossProjectSendDisposition({
+      hasLink: true,
+      intentAllowed,
+      origin: gateOrigin,
+      intent: opts.intent,
+      senderReview: from.task.review ?? 'auto',
+      hopExceeded,
+      closesCycle,
+      permissionBlocked,
+      inCooldown,
+    });
+    if (disposition === 'reject') throw new HttpError(409, t().projectRelayNotAllowed);
+    if (disposition === 'skip') return undefined;
+
+    // Always secret-redact outgoing cross-project relays (including Lead-proposed and user-approved items)
+    // so source project credentials can never leak across project boundaries.
+    const known = opts.knownSecrets ?? (await this.projectKnownSecrets(opts.fromGroupId));
+    const redacted = redactCrossProjectText(rawText, known);
+    const totalHidden = (opts.preRedactedHidden ?? 0) + redacted.hidden;
+    const chain = prevChain.includes(opts.fromGroupId) ? [...prevChain] : [...prevChain, opts.fromGroupId];
+    let status: CrossProjectRelay['status'] = 'delivered';
+    let handBackReason: CrossProjectHandBackReason | undefined;
+    if (disposition === 'hold') {
+      status = 'pending_send';
+      if (permissionBlocked) handBackReason = 'permission-ceiling';
+    } else if (disposition === 'hand_back') {
+      status = 'handed_back';
+      handBackReason = closesCycle ? 'cycle' : 'hop-cap';
+    } else {
+      status = opts.intent === 'notice' ? 'delivered' : 'answering';
+    }
+
+    const relay: CrossProjectRelay = {
+      id: `xpr_${randomUUID().replace(/-/g, '').slice(0, 10)}`,
+      threadId,
+      fromGroupId: opts.fromGroupId,
+      fromGroupName: from.name,
+      toGroupId: opts.toGroupId,
+      toGroupName: to.name,
+      intent: opts.intent,
+      origin: opts.origin,
+      ...(opts.sourceThreadId ? { sourceThreadId: opts.sourceThreadId } : {}),
+      ...(opts.sourceThreadTitle ? { sourceThreadTitle: opts.sourceThreadTitle } : {}),
+      ...(opts.sourceAgentName ? { sourceAgentName: opts.sourceAgentName } : {}),
+      fromPermission,
+      hop,
+      chain,
+      text: redacted.text,
+      status,
+      ...(handBackReason ? { handBackReason } : {}),
+      ...(totalHidden ? { hidden: totalHidden } : {}),
+      resumes: 0,
+      lang: currentLang(),
+      createdAt: now,
+      updatedAt: now,
+    };
+    this.store.saveProjectRelay(relay);
+    this.emitCrossProjectChange(relay);
+
+    if (disposition === 'send') {
+      this.dispatchCrossProjectRelay(relay, userApproved);
+    }
+    return this.store.projectRelay(relay.id) ?? relay;
+  }
+
+  /** User explicitly approves a `pending_send` or `handed_back` relay on its sender project to dispatch now. */
+  approveCrossProjectRelay(groupId: string, relayId: string): CrossProjectRelay {
+    const relay = this.store.projectRelay(relayId);
+    if (!relay || (relay.fromGroupId !== groupId && relay.toGroupId !== groupId)) {
+      throw new HttpError(404, t().projectRelayNotFound);
+    }
+    if (relay.status === 'answering') throw new HttpError(409, t().projectRelayBusy);
+    if (relay.status !== 'pending_send' && relay.status !== 'handed_back') {
+      throw new HttpError(409, t().projectPlanChanged);
+    }
+    if (!this.store.projectLinkBetween(relay.fromGroupId, relay.toGroupId)) {
+      throw new HttpError(409, t().projectRelayUnlinked);
+    }
+    const next: CrossProjectRelay = {
+      ...relay,
+      status: relay.intent === 'notice' ? 'delivered' : 'answering',
+      handBackReason: undefined,
+      error: undefined,
+      resumes: 0,
+      lang: currentLang(),
+      updatedAt: this.clock(),
+    };
+    this.store.saveProjectRelay(next);
+    this.emitCrossProjectChange(next);
+    this.dispatchCrossProjectRelay(next, true);
+    return this.store.projectRelay(next.id) ?? next;
+  }
+
+  /** User retries a `failed` or `handed_back` cross-project relay. */
+  retryCrossProjectRelay(groupId: string, relayId: string): CrossProjectRelay {
+    const relay = this.store.projectRelay(relayId);
+    if (!relay || (relay.fromGroupId !== groupId && relay.toGroupId !== groupId)) {
+      throw new HttpError(404, t().projectRelayNotFound);
+    }
+    if (relay.status === 'answering') throw new HttpError(409, t().projectRelayBusy);
+    if (relay.status !== 'failed' && relay.status !== 'handed_back') {
+      throw new HttpError(409, t().projectPlanChanged);
+    }
+    if (!this.store.projectLinkBetween(relay.fromGroupId, relay.toGroupId)) {
+      throw new HttpError(409, t().projectRelayUnlinked);
+    }
+    const next: CrossProjectRelay = {
+      ...relay,
+      status: relay.intent === 'notice' ? 'delivered' : 'answering',
+      handBackReason: undefined,
+      error: undefined,
+      resumes: 0,
+      lang: currentLang(),
+      updatedAt: this.clock(),
+    };
+    this.store.saveProjectRelay(next);
+    this.emitCrossProjectChange(next);
+    this.dispatchCrossProjectRelay(next, true);
+    return this.store.projectRelay(next.id) ?? next;
+  }
+
+  /** User dismisses a `pending_send`, `handed_back`, or `failed` cross-project relay. */
+  dismissCrossProjectRelay(groupId: string, relayId: string): CrossProjectRelay {
+    const relay = this.store.projectRelay(relayId);
+    if (!relay || (relay.fromGroupId !== groupId && relay.toGroupId !== groupId)) {
+      throw new HttpError(404, t().projectRelayNotFound);
+    }
+    if (relay.status === 'answering') {
+      this.crossProjectRelays.get(relay.id)?.abort.abort();
+      this.crossProjectRelays.delete(relay.id);
+      if (relay.intent === 'request') this.adjustments.cancel(relay.toGroupId);
+    }
+    const next: CrossProjectRelay = {
+      ...relay,
+      status: 'dismissed',
+      handBackReason: undefined,
+      updatedAt: this.clock(),
+    };
+    this.store.saveProjectRelay(next);
+    this.emitCrossProjectChange(next);
+    return next;
+  }
+
+  private emitCrossProjectChange(relay: Pick<CrossProjectRelay, 'fromGroupId' | 'toGroupId' | 'updatedAt'>): void {
+    this.hub.emitGlobal({ type: 'board_changed', groupId: relay.fromGroupId, at: relay.updatedAt });
+    this.hub.emitGlobal({ type: 'board_changed', groupId: relay.toGroupId, at: relay.updatedAt });
+  }
+
+  private dispatchCrossProjectRelay(relay: CrossProjectRelay, byUser = false): void {
+    if (this.closing) return;
+    const lead = this.settings.leadFor('data-draft');
+    const leadPaused = this.settings.isProviderPaused(lead.provider);
+    const action = crossProjectTargetAction({
+      intent: relay.intent,
+      hopExceeded: !byUser && relay.hop >= CROSS_PROJECT_LIMITS.maxHops,
+      closesCycle: !byUser && crossProjectRelayClosesCycle(relay.chain, relay.toGroupId),
+      leadPaused,
+    });
+    if (action === 'hand_back') {
+      const reason: CrossProjectHandBackReason = leadPaused
+        ? 'lead-paused'
+        : crossProjectRelayClosesCycle(relay.chain, relay.toGroupId)
+          ? 'cycle'
+          : 'hop-cap';
+      const updated: CrossProjectRelay = { ...relay, status: 'handed_back', handBackReason: reason, updatedAt: this.clock() };
+      this.store.saveProjectRelay(updated);
+      this.emitCrossProjectChange(updated);
+      return;
+    }
+    if (action === 'deliver_only') {
+      if (relay.status !== 'delivered') {
+        const updated: CrossProjectRelay = { ...relay, status: 'delivered', updatedAt: this.clock() };
+        this.store.saveProjectRelay(updated);
+        this.emitCrossProjectChange(updated);
+      }
+      return;
+    }
+    if (action === 'propose_adjustment') {
+      const lang = currentLang();
+      withLang(lang, () => {
+        this.adjustments.requestCrossProject(relay.toGroupId, relay, (outcome) => {
+          const live = this.store.projectRelay(relay.id);
+          if (!live || live.status === 'dismissed') return;
+          const now = this.clock();
+          const updated: CrossProjectRelay = {
+            ...live,
+            status: outcome.status,
+            ...(outcome.version ? { adjustmentVersion: outcome.version } : {}),
+            ...(outcome.error ? { error: outcome.error } : { error: undefined }),
+            updatedAt: now,
+            ...(outcome.status !== 'failed' ? { answeredAt: now } : {}),
+          };
+          this.store.saveProjectRelay(updated);
+          this.emitCrossProjectChange(updated);
+        });
+      });
+      return;
+    }
+    // `action === 'auto_answer'`: strictly read-only Lead Q&A against the target project only.
+    const controller = new AbortController();
+    this.crossProjectRelays.set(relay.id, { fromGroupId: relay.fromGroupId, toGroupId: relay.toGroupId, abort: controller });
+    const lang = currentLang();
+    const job = withLang(lang, async () => {
+      try {
+        const targetBoard = this.taskBoard(relay.toGroupId);
+        if (!targetBoard || controller.signal.aborted || this.closing) return;
+        const brief = this.store.projectBriefText(relay.toGroupId);
+        const targetSecrets = await this.projectKnownSecrets(relay.toGroupId);
+        if (controller.signal.aborted || this.closing) return;
+        const threadHistory = this.store.projectRelayThread(relay.threadId);
+        const reply = await this.drafts.crossProjectAnswer(
+          brief ? { ...targetBoard, brief } : targetBoard,
+          relay,
+          threadHistory,
+          controller.signal,
+          targetSecrets,
+        );
+        if (controller.signal.aborted || this.closing) return;
+        const live = this.store.projectRelay(relay.id);
+        if (!live || live.status === 'dismissed') return;
+        const now = this.clock();
+        const updated: CrossProjectRelay = {
+          ...live,
+          status: 'answered',
+          replyText: reply.answer,
+          ...(reply.hidden ? { hidden: (live.hidden ?? 0) + reply.hidden } : {}),
+          error: undefined,
+          updatedAt: now,
+          answeredAt: now,
+        };
+        this.store.saveProjectRelay(updated);
+        // If a specific task thread in the source project initiated this question, deliver the redacted answer
+        // back to that task as a read-only Lead-mediated project message (never waking higher-permission tasks unsafely),
+        // and remember `threadId` so autonomous follow-up `<task-relay>` blocks inherit hop & cycle tracking.
+        if (updated.sourceThreadId && this.store.taskGroupOf(updated.sourceThreadId)?.id === updated.fromGroupId) {
+          const srcThread = this.store.get(updated.sourceThreadId);
+          if (srcThread && srcThread.taskRole !== 'discovery') {
+            this.lastCrossProjectThreadByConv.set(srcThread.id, updated.threadId);
+            this.store.addTaskMessage(
+              updated.fromGroupId,
+              {
+                from: { threadId: ADJUSTMENT_LEAD_SENDER, title: 'Lead member', name: 'Lead' },
+                fromPermission: 'read-only',
+                to: { threadId: srcThread.id, title: srcThread.title },
+                text: cutSafeText(t().projectRelayAnswerNote(updated.toGroupName, reply.answer), TASK_LIMITS.messageChars),
+              },
+              now,
+            );
+            this.requestTaskWake(srcThread.id, { kind: 'task-message' });
+          }
+        }
+        this.emitCrossProjectChange(updated);
+      } catch (err) {
+        if (controller.signal.aborted || this.closing) return;
+        const live = this.store.projectRelay(relay.id);
+        if (!live || live.status === 'dismissed') return;
+        const updated: CrossProjectRelay = {
+          ...live,
+          status: 'failed',
+          error: (err as Error).message,
+          updatedAt: this.clock(),
+        };
+        this.store.saveProjectRelay(updated);
+        this.emitCrossProjectChange(updated);
+      } finally {
+        if (this.crossProjectRelays.get(relay.id)?.abort === controller) this.crossProjectRelays.delete(relay.id);
+      }
+    });
+    this.crossProjectJobs.add(job);
+    void job.finally(() => this.crossProjectJobs.delete(job));
+  }
+
+  /**
+   * Phase 2 automatic notice: when a project's shared active ledger entry is created or published, notify linked
+   * downstream / peer / referencing projects (cooldown-gated, read-only `notice`, never mutates target tasks).
+   */
+  async notifyLinkedProjectsOfSharedLedger(groupId: string, entryText: string): Promise<void> {
+    if (this.closing || this.deletingProjects.has(groupId)) return;
+    const group = this.store.getGroup(groupId);
+    if (!group?.task) return;
+    const linked = this.store.linkedProjectSummaries(groupId);
+    for (const lp of linked) {
+      // Notify projects that depend on us (incoming `depends-on`), reference us (incoming `reference`), or collaborate as `peer`.
+      if (lp.link.relation === 'depends-on' && lp.direction !== 'incoming') continue;
+      if (lp.link.relation === 'reference' && lp.direction !== 'incoming') continue;
+      const notice = t().projectRelayLedgerSharedNotice(group.name, entryText.slice(0, 400));
+      await this.sendCrossProjectRelay({
+        fromGroupId: groupId,
+        toGroupId: lp.projectId,
+        intent: 'notice',
+        text: notice,
+        origin: 'system',
+      }).catch(() => undefined);
+    }
+  }
+
+  /**
+   * Phase 2 automatic milestone notice: when all execution tasks in an upstream project finish, notify linked
+   * downstream `depends-on` projects (cooldown-gated, read-only `notice`).
+   */
+  async notifyLinkedProjectsOfMilestone(groupId: string): Promise<void> {
+    if (this.closing || this.deletingProjects.has(groupId)) return;
+    const group = this.store.getGroup(groupId);
+    const progress = this.projectTaskProgress(groupId);
+    if (!group?.task || !progress || progress.total === 0 || progress.done < progress.total) return;
+    const linked = this.store.linkedProjectSummaries(groupId);
+    for (const lp of linked) {
+      if (lp.link.relation !== 'depends-on' || lp.direction !== 'incoming') continue;
+      const notice = t().projectRelayMilestoneNotice(group.name, progress.done, progress.total);
+      await this.sendCrossProjectRelay({
+        fromGroupId: groupId,
+        toGroupId: lp.projectId,
+        intent: 'notice',
+        text: notice,
+        origin: 'system',
+      }).catch(() => undefined);
+    }
+  }
+
+  /** Phase 3: Global Cross-Project Dependency & Relay Map payload (`GET /api/projects/map`). */
+  projectsMap(): ProjectsMapPayload {
+    const groups = this.listGroups().filter((g) => Boolean(g.task));
+    const links = this.store.projectLinks();
+    const relays = this.store.projectRelays(undefined, CROSS_PROJECT_LIMITS.relaysShown);
+    const pendingCounts = this.store.projectRelayPendingCounts();
+    const updatedAtByProject = this.store.projectUpdatedAtMap();
+    const projects: ProjectsMapNode[] = groups.map((g) => {
+      const threads = this.store.taskThreads(g.id).filter((th) => th.role !== 'discovery');
+      const sharedLedgerCount = this.store.sharedProjectLedger(g.id).length;
+      const adj = this.store.adjustmentPlan(g.id);
+      const pendingAdjustments = adj?.state === 'proposed' ? (adj.items?.length ?? 0) : 0;
+      const counts = pendingCounts.get(g.id);
+      return {
+        id: g.id,
+        name: g.name,
+        goal: g.task!.goal,
+        since: g.task!.since,
+        updatedAt: updatedAtByProject.get(g.id) ?? g.task!.since,
+        ...(g.task!.progress ? { progress: g.task!.progress } : {}),
+        ...(g.task!.permission ? { permission: g.task!.permission } : {}),
+        ...(g.task!.review ? { review: g.task!.review } : {}),
+        taskCount: threads.length,
+        sharedLedgerCount,
+        pendingAdjustments,
+        pendingRelaysIn: counts?.in ?? 0,
+        pendingRelaysOut: counts?.out ?? 0,
+      };
+    });
+    return { projects, links, relays };
   }
 
   /** Lightweight read-only board slice for `attentionDigest()` (zero DB writes, no budget-usage flush). */
@@ -12597,6 +14334,7 @@ export class Orchestrator {
           text: reply.answer,
           suggestedTasks: reply.suggestedTasks,
           suggestedAdjustment: reply.suggestedAdjustment,
+          suggestedRelays: reply.suggestedRelays,
           meta: reply.meta,
         });
         if (!committed) return;
@@ -13188,12 +14926,11 @@ export class Orchestrator {
     const groupById = new Map(groups.map((g) => [g.id, g]));
     const secretFolders = new Set<string>();
     for (const g of projectGroups) {
-      if (g.task?.root) secretFolders.add(g.task.root);
+      for (const r of projectRootsOf(g.task)) secretFolders.add(r);
     }
     for (const c of conversations) {
       if (!highlightIdSet.has(c.id) || !c.groupId) continue;
-      const root = groupById.get(c.groupId)?.task?.root;
-      if (root) secretFolders.add(root);
+      for (const r of projectRootsOf(groupById.get(c.groupId)?.task)) secretFolders.add(r);
     }
     const known =
       secretFolders.size || savedSecrets.length ? await knownSecrets({ folders: [...secretFolders], env: {}, saved: savedSecrets }) : [];
@@ -13362,7 +15099,13 @@ export class Orchestrator {
       // refuses then, and the next start sends what waited).
     } else if (step === 'unshared') {
       this.handBack(conv, 'task-unshared', t().taskUnshared.note(waiting));
-    } else if (step === 'release') this.releaseOpenings(group.id, unattendedFrom ? { unattended: unattendedFrom } : undefined);
+    } else if (step === 'release') {
+      this.releaseOpenings(group.id, unattendedFrom ? { unattended: unattendedFrom } : undefined);
+      const prog = this.projectTaskProgress(group.id);
+      if (prog && prog.total > 0 && prog.done === prog.total) {
+        void this.notifyLinkedProjectsOfMilestone(group.id).catch(() => undefined);
+      }
+    }
     // When every execution task of the project is now idle with unfinished work and no user decision waiting,
     // ask the lead member to review (read-only proposal, gated by cooldown and `shouldTriggerQuiescenceReview()`).
     if (conv.taskRole !== 'discovery') this.maybeCheckProjectQuiescence(group.id);
@@ -13510,7 +15253,9 @@ export class Orchestrator {
 
   /**
    * A project's review choice changed (`PUT /api/groups/:id/task` with `review`): when its tasks no longer wait for the
-   * user's review (`auto`), every review hand-back is settled as approved and everything held goes on (`goOn()`).
+   * user's review (`auto`), every review hand-back is settled as approved, pending project working state ledger entries
+   * are promoted to active before tasks resume, everything held goes on (`goOn()`), and any pending automatic project
+   * adjustment proposal auto-applies its eligible task adjustments (`autoApplyPending()`).
    */
   taskReviewChanged(groupId: string): void {
     const group = this.store.getGroup(groupId);
@@ -13520,7 +15265,16 @@ export class Orchestrator {
       const conv = this.store.get(thread.id);
       if (conv && !this.isRunning(conv.id) && this.approvedNote(conv)) approved.push(conv.id);
     }
+    const now = Date.now();
+    const promotedShared = this.store.projectLedger(groupId).filter((e) => e.state === 'pending' && Boolean(e.shared));
+    if (this.store.approvePendingProjectLedger(groupId, now) > 0) {
+      this.hub.emitGlobal({ type: 'board_changed', groupId, at: now });
+      for (const entry of promotedShared) {
+        void this.notifyLinkedProjectsOfSharedLedger(groupId, entry.text).catch(() => undefined);
+      }
+    }
     this.goOn(groupId, approved);
+    this.adjustments.autoApplyPending(groupId);
   }
 
   /**
@@ -14055,10 +15809,10 @@ export class Orchestrator {
    * changes kept from running (`configChanged`) runs only once the user has confirmed (`confirm`). What
    * waits in the queue goes once it is done, if it passes.
    */
-  async recheckChecks(convId: string, messageId: string, o: { confirm?: boolean } = {}): Promise<ChatMessage> {
+  async recheckChecks(convId: string, messageId: string, o: { confirm?: boolean; reuseRunId?: string } = {}): Promise<ChatMessage> {
     const conv = this.store.get(convId);
     if (!conv) throw new HttpError(404, t().conversationNotFound);
-    this.checkAvailable(convId, t().busy);
+    if (!o.reuseRunId) this.checkAvailable(convId, t().busy);
     const old = this.latestChecksMessage(conv, messageId);
     const list = conv.settings.checks;
     const commands = list?.commands ?? [];
@@ -14082,10 +15836,23 @@ export class Orchestrator {
     const abort = new AbortController();
     let roots: string[] = [];
     let next: ChatMessage;
+    let recheckRunId: string | undefined = o.reuseRunId;
     const started = Date.now();
     try {
       if (runs) {
         roots = [...new Set((await this.foldersNow(conv)).map((f) => f.root))];
+        const stopped = Boolean(
+          o.reuseRunId && (this.claims.isStopped(convId) || this.store.durable.getRun(o.reuseRunId)?.checkpoint.stopped),
+        );
+        if (this.closing || this.deleting.has(convId) || stopped) {
+          if (recheckRunId && !this.closing && !this.deleting.has(convId)) {
+            this.store.durable.transition(recheckRunId, 'aborted', { detail: { reason: 'stopped' } });
+            recheckRunId = undefined;
+          }
+          release();
+          this.emitStatus(convId);
+          return old;
+        }
         this.lockDirs(roots, conv);
         this.checking.set(convId, abort);
         this.emitStatus(convId);
@@ -14130,7 +15897,32 @@ export class Orchestrator {
         }),
       );
       if (baseline) this.store.saveChecksBaseline(conv.id, next.id, baseline);
+      if (runs) {
+        if (recheckRunId) {
+          this.store.durable.patchCheckpoint(recheckRunId, {
+            checksMessageId: next.id,
+            checksRecheck: true,
+            ...(o.confirm ? { checksConfirm: true } : {}),
+          });
+        } else {
+          recheckRunId = this.store.durable.createRun({
+            conversationId: convId,
+            origin: 'user',
+            phase: 'checks',
+            checkpoint: {
+              checksMessageId: next.id,
+              checksRecheck: true,
+              ...(o.confirm ? { checksConfirm: true } : {}),
+              lang: currentLang(),
+            },
+          }).id;
+        }
+      } else if (recheckRunId && !this.closing && !this.deleting.has(convId)) {
+        this.store.durable.transition(recheckRunId, 'completed');
+        recheckRunId = undefined;
+      }
       const posted = next;
+      const runRecordId = recheckRunId;
       const work = (async () => {
         let why: string | undefined;
         try {
@@ -14146,6 +15938,11 @@ export class Orchestrator {
           console.error('[orchestrator] team checks failed:', err);
         } finally {
           this.settleCommands(conv, posted, started, why);
+          if (runRecordId && !this.closing && !this.deleting.has(convId)) {
+            this.store.durable.transition(runRecordId, abort.signal.aborted ? 'aborted' : why ? 'failed' : 'completed', {
+              detail: abort.signal.aborted ? { reason: 'stopped' } : undefined,
+            });
+          }
           if (roots.length) this.unlockDirs(roots, conv.id);
           this.checking.delete(convId);
           release();
@@ -14161,6 +15958,9 @@ export class Orchestrator {
       void work.finally(() => this.checkWork.delete(work));
       if (!runs) await work;
     } catch (err) {
+      if (recheckRunId && !this.closing && !this.deleting.has(convId)) {
+        this.store.durable.transition(recheckRunId, 'aborted', { detail: { reason: 'start_failed' } });
+      }
       if (roots.length && this.checking.get(convId) === abort) this.unlockDirs(roots, conv.id);
       if (this.checking.get(convId) === abort) this.checking.delete(convId);
       release();
@@ -14691,8 +16491,6 @@ export class Orchestrator {
       };
       if (signal.aborted) throw stopped();
       const budgets = this.budgetStatusesFor(conv);
-      const leadModel = await this.modelFor(lead.provider, lead.model, lead.account);
-      const leadEffort = await this.effortFor(lead.provider, leadModel, lead.effort, lead.account);
       const leadRunner = runnerFor(lead.provider, this.settings.customAcp);
       if (!leadRunner) throw new AgentRunError(t().unknownProvider(lead.provider));
       const revisePrompt = buildRevisePrompt(request, draft, { ...place, permission: revisePerm }, ctx, {
@@ -14708,13 +16506,53 @@ export class Orchestrator {
         ...(budgets.length ? { budgets } : {}),
       });
       const reviseOutputSchema = revisionSchema(ctx.available);
-      const retryLimit = liveLimits.turnRetries;
+      const { turnRetries: retryLimit, modelSwitches: switchLimit } = liveLimits;
+      let account = this.settings.resolveAccount(lead.provider, lead.account);
+      let modelChoice: string | undefined = lead.model;
+      let effortChoice: string | undefined = lead.effort;
+      const triedAssignments = new Set<string>();
+      const modelsOf = (catalog: ProviderModels | undefined): AccountModels | undefined =>
+        catalog ? { ids: catalog.models.map((m) => m.id), defaultModel: catalog.defaultModel } : undefined;
+      const effectiveOf = async (a: Assignment) => {
+        const catalog = await this.catalogOf(lead.provider, a.account);
+        return { current: effectiveAssignment(a, modelsOf(catalog)), catalog };
+      };
+      const fallbacksFor = async (kind: RunErrorKind, current: Assignment, catalog: ProviderModels | undefined) =>
+        fallbackChoices({
+          provider: lead.provider,
+          kind,
+          current,
+          accounts: await this.accountsOf(lead.provider),
+          models: (a) => (a === current.account ? modelsOf(catalog) : undefined),
+          placeOf: (m) => this.placeOf(lead.provider, m),
+          passedOver: new Set([...triedAssignments, ...this.passedOverKeys()]),
+        });
       let retries = 0;
+      let switches = 0;
+      if (switchLimit > 0) {
+        const { current: cur, catalog } = await effectiveOf({ account, model: await this.modelFor(lead.provider, modelChoice, account) });
+        const cooling = this.cooling(lead.provider, cur);
+        if (cooling && switches < switchLimit) {
+          const choices = await fallbacksFor(cooling.kind, cur, catalog);
+          if (choices[0]) {
+            switches++;
+            account = choices[0].account;
+            modelChoice = choices[0].model;
+            const nextCatalog = account === cur.account ? catalog : await this.catalogOf(lead.provider, account);
+            if (effortChoice && !isEffortAllowed(nextCatalog, modelChoice, effortChoice, lead.provider)) effortChoice = undefined;
+          }
+        }
+      }
       let spent: ReportedUsage = {};
       for (;;) {
         if (this.isPaused(lead.provider)) {
           throw new HttpError(409, t().leadPaused(this.pausedLabel(lead.provider)));
         }
+        const leadModel = await this.modelFor(lead.provider, modelChoice, account);
+        const leadEffort = await this.effortFor(lead.provider, leadModel, effortChoice, account);
+        const { current: ranCurrent } = await effectiveOf({ account, model: leadModel });
+        triedAssignments.add(recoveryKey(lead.provider, ranCurrent));
+        const attemptLead = { ...lead, account: account || undefined, model: leadModel, effort: leadEffort };
         reply = '';
         const heartbeat = new TurnHeartbeat({
           heartbeatMs: this.settings.limits().turnHeartbeatMinutes * 60_000,
@@ -14728,9 +16566,9 @@ export class Orchestrator {
               () =>
                 leadRunner.run({
                   bin: this.settings.bin(lead.provider),
-                  env: this.settings.env(lead.provider, lead.account),
+                  env: this.settings.env(lead.provider, account),
                   backends: this.settings.backendsFor(lead.provider),
-                  ...this.settings.leadRunNative(lead, 'design'),
+                  ...this.settings.leadRunNative(attemptLead, 'design'),
                   sandboxTerminal: this.settings.sandboxTerminal(lead.provider),
                   prompt: revisePrompt,
                   systemPrompt: REVISER_BRIEFING,
@@ -14767,7 +16605,7 @@ export class Orchestrator {
           });
           spent = addUsage(spent, attemptResult);
           result = { ...attemptResult, ...spent };
-          this.clearAuthExpired(lead.provider, lead.account ?? '', 'turn_succeeded');
+          this.clearAuthExpired(lead.provider, account, 'turn_succeeded');
           break;
         } catch (err) {
           if (err instanceof AgentRunError && err.usage) spent = addUsage(spent, err.usage);
@@ -14776,31 +16614,54 @@ export class Orchestrator {
             throw new HttpError(409, t().leadPaused(this.pausedLabel(lead.provider)));
           }
           const kind = classifyRunError((err as Error).message, err instanceof AgentRunError ? err.kind : undefined);
-          const step = recoveryStep({
-            kind,
-            aborted: false,
-            said: false,
-            canContinue: false,
-            retries,
-            retryLimit,
-            switches: 0,
-            switchLimit: 0,
-            hasFallback: false,
-          });
-          if (step !== 'retry') {
-            if (kind === 'auth') this.reportAuthExpired(conv, lead.provider, lead.account ?? '', (err as Error).message);
+          const { current: cur, catalog } = await effectiveOf({ account, model: leadModel });
+          const stepOf = (hasFallback: boolean) =>
+            recoveryStep({
+              kind,
+              aborted: false,
+              said: false,
+              canContinue: false,
+              retries,
+              retryLimit,
+              switches,
+              switchLimit,
+              hasFallback,
+            });
+          let step = stepOf(true);
+          const choices = step === 'switch' ? await fallbacksFor(kind, cur, catalog) : [];
+          if (step === 'switch' && !choices.length) step = stepOf(false);
+          if (step === 'fail') {
+            if (SWITCHED_KINDS.includes(kind) && (!RETRIED_KINDS.includes(kind) || retries >= retryLimit)) {
+              this.passOver(lead.provider, cur, kind);
+            }
+            if (kind === 'auth') this.reportAuthExpired(conv, lead.provider, account, (err as Error).message);
             throw err;
           }
-          retries++;
-          console.warn(`[orchestrator] team revision failed (${kind}), trying again (${retries}/${retryLimit}):`, (err as Error).message);
-          await this.withProviderAbort(lead.provider, signal, (waitSignal, pauseAbort) =>
-            waitOrStop(this.retryWaitMs(retries), waitSignal).catch((waitErr) => {
-              if (pauseAbort.signal.aborted && !signal.aborted) {
-                throw new HttpError(409, t().leadPaused(this.pausedLabel(lead.provider)));
-              }
-              throw waitErr;
-            }),
-          );
+          if (step === 'retry') {
+            retries++;
+            console.warn(`[orchestrator] team revision failed (${kind}), trying again (${retries}/${retryLimit}):`, (err as Error).message);
+            await this.withProviderAbort(lead.provider, signal, (waitSignal, pauseAbort) =>
+              waitOrStop(this.retryWaitMs(retries), waitSignal).catch((waitErr) => {
+                if (pauseAbort.signal.aborted && !signal.aborted) {
+                  throw new HttpError(409, t().leadPaused(this.pausedLabel(lead.provider)));
+                }
+                throw waitErr;
+              }),
+            );
+          } else {
+            switches++;
+            this.passOver(lead.provider, cur, kind);
+            const next = choices[0]!;
+            console.warn(
+              `[orchestrator] team revision failed (${kind}), switching to ${next.model ?? 'default'} (${next.account || 'default'}):`,
+              (err as Error).message,
+            );
+            const prevAccount = account;
+            account = next.account;
+            modelChoice = next.model;
+            const nextCatalog = account === prevAccount ? catalog : await this.catalogOf(lead.provider, account);
+            if (effortChoice && !isEffortAllowed(nextCatalog, modelChoice, effortChoice, lead.provider)) effortChoice = undefined;
+          }
         } finally {
           heartbeat.dispose();
         }
@@ -14901,6 +16762,19 @@ export class Orchestrator {
       await this.reviewReplies(conv, run, card);
       return;
     }
+    if (run.resumedLeadReview) {
+      if (!this.reviewsNow(conv, run)) return;
+      await this.runLeadReviewPhase(conv, run);
+      return;
+    }
+    if (run.resumedChecks) {
+      this.enterPhase(run, 'checks');
+      await this.finishChecks(conv, run);
+      if (run.autoFixNext) this.enterPhase(run, 'auto_fix');
+      if (!this.reviewsNow(conv, run)) return;
+      await this.runLeadReviewPhase(conv, run);
+      return;
+    }
     // Reuse the schedule precomputed atomically with `createRun()` when present (skipping a second
     // transaction for `{ starting: true }`), else compute and checkpoint it now (e.g. restarted runs).
     let s: Schedule;
@@ -14927,32 +16801,76 @@ export class Orchestrator {
     if (!this.closing) this.clearCheckpoint(run);
     // Before the review, and while the folders are still locked: the review reads the result too.
     this.enterPhase(run, 'checks');
+    if (!run.abort.signal.aborted && !this.closing && hasChecks(conv.settings.checks)) {
+      const checksContext = {
+        ...(run.refuseApprovals ? { refuseApprovals: true } : {}),
+        ...(run.unattended ? { unattended: run.unattended } : {}),
+        ...(run.autonomous ? { autonomous: true } : {}),
+        ...(run.projectWake ? { projectWake: true } : {}),
+        ...(run.watchedJobWake ? { watchedJobWake: true } : {}),
+        ...(run.forcedReadOnly ? { forcedReadOnly: true } : {}),
+        ...(run.usageQuestionId ? { usageQuestionId: run.usageQuestionId } : {}),
+      };
+      this.store.durable.patchCheckpoint(run.durableRunId, {
+        checksRunFrom: run.from,
+        ...(run.autoFix !== undefined ? { checksAutoFix: run.autoFix } : {}),
+        ...(Object.keys(checksContext).length ? { checksContext } : {}),
+      });
+    }
     await this.finishChecks(conv, run);
     // The team checks did not pass and fix themselves: the run's end starts the fix (`startAutoFix()`).
     if (run.autoFixNext) this.enterPhase(run, 'auto_fix');
     if (!this.reviewsNow(conv, run)) return;
+    await this.runLeadReviewPhase(conv, run);
+  }
+
+  /** Runs the lead-review phase (optional pre-filter + reviewReplies), reusing an interrupted review card if present. */
+  private async runLeadReviewPhase(conv: Conversation, run: Run): Promise<void> {
     this.enterPhase(run, 'lead_review');
-    const reviewMat = reviewMaterial(conv.messages);
-    const reviewTarget = reviewMat.replies.findLast((m) => m.usageQuestionId === run.usageQuestionId) ?? reviewMat.replies.at(-1);
-    const reviewSkip = await decideLeadReviewNeeded(
-      this.settings.decisionModel(),
-      {
-        replies: reviewMat.replies.map((m) => {
-          const author = m.author;
-          return {
-            author: author.kind === 'agent' ? (this.agentById(conv, author.agentId)?.name ?? m.agentName ?? author.agentId) : author.kind,
-            text: textOf(m),
-            changedFiles: (m.changes ?? []).flatMap((c) => c.files.map((f) => f.path)),
-          };
-        }),
-        hasFailedChecks: conv.messages.slice(reviewStart(conv.messages)).some((m) => Boolean(m.checks && m.checks.status !== 'passed')),
-      },
-      run.abort.signal,
-      undefined,
-      (trace) => this.recordDecision(conv, reviewTarget, trace),
+    if (!run.abort.signal.aborted && !this.closing) {
+      const reviewContext = {
+        ...(run.refuseApprovals ? { refuseApprovals: true } : {}),
+        ...(run.unattended ? { unattended: run.unattended } : {}),
+        ...(run.autonomous ? { autonomous: true } : {}),
+        ...(run.projectWake ? { projectWake: true } : {}),
+        ...(run.watchedJobWake ? { watchedJobWake: true } : {}),
+        ...(run.forcedReadOnly ? { forcedReadOnly: true } : {}),
+        ...(run.usageQuestionId ? { usageQuestionId: run.usageQuestionId } : {}),
+      };
+      if (run.usageQuestionId || Object.keys(reviewContext).length) {
+        this.store.durable.patchCheckpoint(run.durableRunId, {
+          ...(run.usageQuestionId ? { reviewUsageQuestionId: run.usageQuestionId } : {}),
+          ...(Object.keys(reviewContext).length ? { reviewContext } : {}),
+        });
+      }
+    }
+    const hasInterruptedCard = Boolean(
+      run.reuseReviewMessageId &&
+      conv.messages.some((m) => m.id === run.reuseReviewMessageId && m.review && m.status === 'aborted' && m.interrupted),
     );
-    // Skipped: a card says so, with a way to have it reviewed all the same (`reviewAgain()`).
-    if (reviewSkip === 'skip') return this.skippedReview(conv, run);
+    if (!hasInterruptedCard) {
+      const reviewMat = reviewMaterial(conv.messages);
+      const reviewTarget = reviewMat.replies.findLast((m) => m.usageQuestionId === run.usageQuestionId) ?? reviewMat.replies.at(-1);
+      const reviewSkip = await decideLeadReviewNeeded(
+        this.settings.decisionModel(),
+        {
+          replies: reviewMat.replies.map((m) => {
+            const author = m.author;
+            return {
+              author: author.kind === 'agent' ? (this.agentById(conv, author.agentId)?.name ?? m.agentName ?? author.agentId) : author.kind,
+              text: textOf(m),
+              changedFiles: (m.changes ?? []).flatMap((c) => c.files.map((f) => f.path)),
+            };
+          }),
+          hasFailedChecks: conv.messages.slice(reviewStart(conv.messages)).some((m) => Boolean(m.checks && m.checks.status !== 'passed')),
+        },
+        run.abort.signal,
+        undefined,
+        (trace) => this.recordDecision(conv, reviewTarget, trace),
+      );
+      // Skipped: a card says so, with a way to have it reviewed all the same (`reviewAgain()`).
+      if (reviewSkip === 'skip') return this.skippedReview(conv, run);
+    }
     run.reviewing = true;
     // The review writes nothing: other conversations may write in these folders meanwhile.
     if (run.lockRoots) {
@@ -15137,7 +17055,7 @@ export class Orchestrator {
         hopsLeft--;
         const msg = await this.turn(conv, agent, run, { mode, round: 1, rounds: 1, handedBy, hopsLeft, answered: answered(agent) });
         await run.checks?.checkpoint(agent.name);
-        if (relayHandsOff(spoke(msg), run.followUp !== undefined, Boolean(run.direct))) {
+        if (relayHandsOff(spoke(msg), run.followUp !== undefined, Boolean(run.direct || run.policyHandoff))) {
           for (const next of activeSpeakers(parseMentions(textOf(msg), conv.agents, agent.id), (p) => this.isPaused(p))) {
             if (!queue.some((q) => q.agent.id === next.id)) queue.push({ agent: next, handedBy: agent.name });
           }
@@ -15625,7 +17543,70 @@ export class Orchestrator {
       });
     }
 
-    // 3. Private Side Follow-Up
+    // 3a. Interrupted Cross-Project Relays (bounded auto-resume via `backgroundResumeStep()`, fallback to failed).
+    const resumedCrossProjectRelayIds = new Set<string>();
+    const relayLead = this.settings.leadFor('data-draft');
+    const relayLeadName = providerLabel(relayLead.provider, this.settings.customAcp.list());
+    const relayLeadPaused = this.settings.isProviderPaused(relayLead.provider);
+    for (const relay of this.store.interruptedCrossProjectRelays()) {
+      const lang: Lang = relay.lang === 'en' ? 'en' : 'zh-TW';
+      const fromGroup = this.store.getGroup(relay.fromGroupId);
+      const toGroup = this.store.getGroup(relay.toGroupId);
+      const linked = Boolean(this.store.projectLinkBetween(relay.fromGroupId, relay.toGroupId));
+      const targetValid = Boolean(
+        fromGroup?.task &&
+        toGroup?.task &&
+        linked &&
+        !this.deletingProjects.has(relay.fromGroupId) &&
+        !this.deletingProjects.has(relay.toGroupId) &&
+        !this.crossProjectRelays.has(relay.id) &&
+        relay.intent !== 'notice',
+      );
+      const hasInput = Boolean(relay.text.trim());
+      const step = backgroundResumeStep({
+        targetValid,
+        hasInput,
+        providerPaused: relayLeadPaused,
+        closing: this.closing,
+        resumes: relay.resumes ?? 0,
+        limit,
+      });
+      withLang(lang, () => {
+        if (step === 'resume') {
+          const resumed: CrossProjectRelay = {
+            ...relay,
+            resumes: (relay.resumes ?? 0) + 1,
+            lang,
+            error: undefined,
+            updatedAt: this.clock(),
+          };
+          this.store.saveProjectRelay(resumed);
+          // Already entered `'answering'` before restart (hop/cycle gates already passed or user-approved);
+          // `leadPaused` is still enforced by both `backgroundResumeStep` and `dispatchCrossProjectRelay`.
+          this.dispatchCrossProjectRelay(resumed, true);
+          if (resumed.intent === 'request' && this.adjustments.active(resumed.toGroupId)) {
+            resumedCrossProjectRelayIds.add(resumed.id);
+          }
+          this.emitCrossProjectChange(resumed);
+        } else {
+          const error = relayLeadPaused
+            ? t().leadPaused(relayLeadName)
+            : step === 'exhausted' && limit > 0
+              ? t().askNotResumedAfterRestart(limit)
+              : t().projectRelayInterrupted;
+          const updated: CrossProjectRelay = {
+            ...relay,
+            status: 'failed',
+            error,
+            updatedAt: this.clock(),
+          };
+          this.store.saveProjectRelay(updated);
+          this.emitCrossProjectChange(updated);
+        }
+      });
+    }
+
+    // 3b. Private Side Follow-Up
     for (const sf of this.store.interruptedSideFollowUps()) {
       const lang: Lang = sf.lang === 'en' ? 'en' : 'zh-TW';
       const conv = this.deleting.has(sf.conversationId) ? undefined : this.store.get(sf.conversationId);
@@ -15763,6 +17744,15 @@ export class Orchestrator {
     for (const { groupId, plan } of this.store.interruptedAdjustmentReviews()) {
       if (this.adjustments.active(groupId)) continue;
       const lang: Lang = plan.lang === 'en' ? 'en' : 'zh-TW';
+      // Cross-project `request` reviews paired with a relay resumed above are already restarted with their callback;
+      // those whose relay failed above must not resume detached from their relay callback.
+      if (plan.crossProjectRelayId) {
+        if (resumedCrossProjectRelayIds.has(plan.crossProjectRelayId)) continue;
+        withLang(lang, () => {
+          this.store.setAdjustments(groupId, { ...plan, state: 'failed', error: t().projectRelayInterrupted });
+        });
+        continue;
+      }
       const group = this.store.getGroup(groupId);
       const targetValid = Boolean(
         group?.task &&
@@ -15948,13 +17938,83 @@ export class Orchestrator {
     const handedOver = cp.outcome;
     const limit = this.settings.limits().restartResumes;
     const restart = !handedOver && cp.resume && cp.resume.mode === conv.settings.mode ? this.restartSchedule(conv, cp.resume) : undefined;
+    const hasTeam = conv.agents.length > 0 || leadOnlySkills(conv.schedule?.skills);
+    const phaseCutOffKind = cutOffNotes(rec.phase)
+      ? cutOffKind(rec.phase as 'planning' | 'checks' | 'lead_review', cp.design, hasTeam)
+      : undefined;
+    let phaseNext: 'resume_planning' | 'resume_checks' | 'resume_lead_review' | undefined;
+    if (!handedOver && !restart && !cp.answerNext && !cp.autoFixNext) {
+      if (rec.phase === 'planning') {
+        if (cp.design === 'team_check') {
+          const planMsg = cp.planMessageId
+            ? conv.messages.find(
+                (m) => m.id === cp.planMessageId && m.plan?.status === 'ready' && m.plan.awaitingConfirmation && m.plan.checkOnConfirm,
+              )
+            : undefined;
+          if (planMsg && !conv.pause && !planMsg.plan!.agents?.some((a) => this.isPaused(a.provider))) {
+            phaseNext = 'resume_planning';
+          }
+        } else if (cp.design === 'automation' || cp.design === 'skills') {
+          const designLead = this.settings.leadFor('design');
+          if (conv.schedule && !conv.pause && !pendingPlan(conv.messages) && !this.isPaused(designLead.provider)) {
+            phaseNext = 'resume_planning';
+          }
+        } else {
+          const designLead = this.settings.leadFor('design');
+          const since = questionStart(conv.messages);
+          const hasQuestion = conv.messages.slice(since).some((m) => m.author.kind === 'user');
+          if (
+            (conv.settings.autoTeam || Boolean(cp.planContext?.skillsDesign)) &&
+            hasQuestion &&
+            !conv.pause &&
+            !pendingPlan(conv.messages) &&
+            !this.isPaused(designLead.provider)
+          ) {
+            phaseNext = 'resume_planning';
+          }
+        }
+      } else if (rec.phase === 'checks') {
+        if (hasChecks(conv.settings.checks)) {
+          if (cp.checksRecheck) {
+            const latest = latestChecks(conv.messages);
+            if (cp.checksMessageId && latest?.id === cp.checksMessageId && !latest.checks?.skippedAt) {
+              phaseNext = 'resume_checks';
+            }
+          } else if (!conv.pause) {
+            const hasCard = cp.checksMessageId
+              ? conv.messages.some((m) => m.id === cp.checksMessageId && Boolean(m.checks))
+              : Boolean(checksHold(conv.messages));
+            if (hasCard) phaseNext = 'resume_checks';
+          }
+        }
+      } else if (rec.phase === 'lead_review') {
+        const reviewLead = this.settings.leadFor('review');
+        if (!this.isPaused(reviewLead.provider) && !conv.pause && !conv.queue?.length) {
+          if (cp.reviewOnly) {
+            const card = conv.messages.at(-1);
+            if (
+              cp.reviewMessageId &&
+              card?.id === cp.reviewMessageId &&
+              unfinishedReview(card.review) &&
+              hasNewReplies(conv.messages.slice(0, -1))
+            ) {
+              phaseNext = 'resume_lead_review';
+            }
+          } else if (conv.settings.leadReview && hasNewReplies(conv.messages)) {
+            phaseNext = 'resume_lead_review';
+          }
+        }
+      }
+    }
     const next: PendingStep | undefined = cp.answerNext
       ? 'answer'
       : cp.autoFixNext
         ? 'auto_fix'
-        : conv.queue?.length
-          ? 'drain_queue'
-          : undefined;
+        : phaseNext
+          ? phaseNext
+          : conv.queue?.length
+            ? 'drain_queue'
+            : undefined;
     const step = durableRecoveryStep({
       // Taken for something else meanwhile (a request about to change it, a command holding its folder): the user
       // moved on, so the run is not carried on, now or at a later start.
@@ -15996,13 +18056,10 @@ export class Orchestrator {
     switch (step) {
       case 'settle':
         end('restart');
-        // Cut off in a phase that does not carry on by itself (a team design, the team checks, the lead's review): the
+        // Cut off in a phase that could not carry on by itself (e.g. target unavailable or no longer configured): the
         // chat says so, and what to press, unless the user moved on meanwhile, or what started it is sent again.
-        if (!handedOver && !resent && !this.runs.has(conv.id) && !this.isBusy(conv.id) && cutOffNotes(rec.phase)) {
-          // The button its note names is the one the automation's settings show now (`ScheduleDrawer`).
-          const hasTeam = conv.agents.length > 0 || leadOnlySkills(conv.schedule?.skills);
-          const kind = cutOffKind(rec.phase as 'planning' | 'checks' | 'lead_review', rec.checkpoint.design, hasTeam);
-          this.systemNote(conv, t().cutOffAtRestart(kind));
+        if (!handedOver && !resent && !this.runs.has(conv.id) && !this.isBusy(conv.id) && phaseCutOffKind) {
+          this.systemNote(conv, t().cutOffAtRestart(phaseCutOffKind));
         }
         // Its run ended at the stop with nobody left to speak: a project's task is reviewed (or the tasks that wait for
         // it start) now, as at any run's end (`taskRunEnded()`, which a run ending while Relay stops never reached).
@@ -16038,8 +18095,13 @@ export class Orchestrator {
         // wait until the user carries it on (`taskFinished()`), not starting from the sweep below.
         const project = this.store.taskGroupOf(conv.id) ? ('relay' as const) : undefined;
         const shown = limit && rec.resumes >= limit ? limit : 0;
-        // Its turns, or the step its end was about to take: the note says which, and what to press.
-        const note = restart || !next ? t().notResumedAfterRestart(shown) : t().stepNotTakenAfterRestart(next, shown);
+        // Its turns, its phase, or the step its end was about to take: the note says which, and what to press.
+        const note =
+          restart || !next
+            ? t().notResumedAfterRestart(shown)
+            : next === 'resume_planning' || next === 'resume_checks' || next === 'resume_lead_review'
+              ? t().phaseNotResumedAfterRestart(phaseCutOffKind!, shown)
+              : t().stepNotTakenAfterRestart(next, shown);
         this.systemNote(conv, note, [], project);
         this.takeHandBack(conv, false);
         this.replyTimeoutStep(conv);
@@ -16066,6 +18128,83 @@ export class Orchestrator {
         );
         if (!started && !this.closing) durable.endHandOver(conv.id);
         return undefined;
+      }
+      case 'resume_planning': {
+        const planBudgetHit = this.checkBudgetHit(conv, {
+          scheduleSourceId: cp.planContext?.unattended,
+          autonomous: Boolean(
+            cp.planContext?.autonomous ||
+            cp.planContext?.unattended ||
+            cp.planContext?.refuseApprovals ||
+            cp.planContext?.projectWake ||
+            cp.planContext?.watchedJobWake,
+          ),
+        });
+        if (planBudgetHit) {
+          durable.transition(runId, 'aborted', { detail: { reason: 'budget', scope: planBudgetHit.scope, metric: planBudgetHit.metric } });
+          this.handleBudgetExceeded(conv, planBudgetHit, runId);
+          return undefined;
+        }
+        if (!durable.carryOn(runId, { restart: true, detail: { step } })) return undefined;
+        const reusesPlanCard = Boolean(cp.planMessageId && conv.messages.some((m) => m.id === cp.planMessageId && Boolean(m.plan)));
+        if (phaseCutOffKind && !reusesPlanCard) this.systemNote(conv, t().resumedPhaseAfterRestart(phaseCutOffKind));
+        const release = this.holdForCarryOn(conv.id, runId);
+        return () => (this.closing ? Promise.resolve() : this.carryOnPlanningRun(conv, runId, cp)).finally(release);
+      }
+      case 'resume_checks': {
+        if (!cp.checksRecheck) {
+          const checksBudgetHit = this.checkBudgetHit(conv, {
+            scheduleSourceId: cp.checksContext?.unattended,
+            autonomous: Boolean(
+              cp.checksContext?.autonomous ||
+              cp.checksContext?.unattended ||
+              cp.checksContext?.refuseApprovals ||
+              cp.checksContext?.projectWake ||
+              cp.checksContext?.watchedJobWake,
+            ),
+          });
+          if (checksBudgetHit) {
+            durable.transition(runId, 'aborted', {
+              detail: { reason: 'budget', scope: checksBudgetHit.scope, metric: checksBudgetHit.metric },
+            });
+            this.handleBudgetExceeded(conv, checksBudgetHit, runId);
+            return undefined;
+          }
+        }
+        if (!durable.carryOn(runId, { restart: true, detail: { step } })) return undefined;
+        if (phaseCutOffKind) this.systemNote(conv, t().resumedPhaseAfterRestart(phaseCutOffKind));
+        const release = this.holdForCarryOn(conv.id, runId);
+        return () => (this.closing ? Promise.resolve() : this.carryOnChecksRun(conv, runId, cp)).finally(release);
+      }
+      case 'resume_lead_review': {
+        const revCtx = cp.reviewContext;
+        const reviewBudgetHit = this.checkBudgetHit(conv, {
+          scheduleSourceId: revCtx?.unattended ?? recoveredUnattended?.unattended,
+          autonomous: Boolean(
+            revCtx?.autonomous ||
+            revCtx?.unattended ||
+            revCtx?.refuseApprovals ||
+            revCtx?.projectWake ||
+            revCtx?.watchedJobWake ||
+            recoveredUnattended,
+          ),
+        });
+        if (reviewBudgetHit) {
+          durable.transition(runId, 'aborted', {
+            detail: { reason: 'budget', scope: reviewBudgetHit.scope, metric: reviewBudgetHit.metric },
+          });
+          this.handleBudgetExceeded(conv, reviewBudgetHit, runId);
+          return undefined;
+        }
+        if (!durable.carryOn(runId, { restart: true, detail: { step } })) return undefined;
+        // When reusing an existing review card in place (manual Review-again or interrupted post-turn card),
+        // the card must remain the last message (`mayReviewAgain`), so avoid appending a trailing system note.
+        const reusesReviewCard = Boolean(cp.reviewMessageId && conv.messages.some((m) => m.id === cp.reviewMessageId && Boolean(m.review)));
+        if (phaseCutOffKind && !cp.reviewOnly && !reusesReviewCard) {
+          this.systemNote(conv, t().resumedPhaseAfterRestart(phaseCutOffKind));
+        }
+        const release = this.holdForCarryOn(conv.id, runId);
+        return () => (this.closing ? Promise.resolve() : this.carryOnReviewRun(conv, runId, cp)).finally(release);
       }
       case 'resume_session':
       case 'resume_fresh':
@@ -16149,6 +18288,149 @@ export class Orchestrator {
       if (cp.signalId) this.settleRunSignal(conv, cp.signalId, runId, { failed: true, stopped: false });
       this.store.durable.transition(runId, 'aborted', { detail: { reason: 'start_failed' } });
       console.warn('[orchestrator] could not carry on a run:', (err as Error).message);
+      if (!(err instanceof HttpError && (err.status === 404 || err.code === BUDGET_EXCEEDED))) {
+        this.systemNote(conv, t().runFailed((err as Error).message));
+      }
+    }
+  }
+
+  /** Carries on an interrupted team-design or confirmed-team-check phase after restart. */
+  private async carryOnPlanningRun(conv: Conversation, runId: string, cp: DurableCheckpoint): Promise<void> {
+    const rec = this.store.durable.getRun(runId);
+    if (this.closing || this.runs.has(conv.id) || rec?.status !== 'running') return;
+    if (rec.checkpoint.stopped || this.claims.isStopped(conv.id)) {
+      if (cp.signalId) this.settleRunSignal(conv, cp.signalId, runId, { failed: false, stopped: true });
+      this.store.durable.transition(runId, 'aborted', { detail: { reason: 'stopped' } });
+      return;
+    }
+    const planMsg =
+      cp.design === 'team_check' && cp.planMessageId
+        ? conv.messages.find(
+            (m) => m.id === cp.planMessageId && m.plan?.status === 'ready' && m.plan.awaitingConfirmation && m.plan.checkOnConfirm,
+          )
+        : undefined;
+    if (cp.design === 'team_check' && !planMsg) {
+      this.store.durable.transition(runId, 'aborted', { detail: { reason: 'gone' } });
+      return;
+    }
+    const ctx = cp.planContext;
+    try {
+      await this.start(conv, '', {
+        act: undefined,
+        restartPlanning: {
+          runId,
+          design: cp.design ?? 'message',
+          ...(cp.planMessageId ? { planMessageId: cp.planMessageId } : {}),
+          ...(cp.userRequested !== undefined ? { userRequested: cp.userRequested } : {}),
+        },
+        ...(planMsg ? { checkPlan: planMsg } : {}),
+        ...(cp.design === 'automation' || cp.design === 'skills' ? { designSchedule: true } : {}),
+        ...(cp.design === 'skills' || ctx?.skillsDesign ? { skillsDesign: true } : {}),
+        ...(ctx?.refuseApprovals ? { refuseApprovals: true } : {}),
+        ...(ctx?.unattended ? { unattended: ctx.unattended } : {}),
+        ...(ctx?.autonomous ? { autonomous: true } : {}),
+        ...(ctx?.projectWake ? { projectWake: true } : {}),
+        ...(ctx?.watchedJobWake ? { watchedJobWake: true } : {}),
+        ...(ctx?.forcedReadOnly ? { forcedReadOnly: true } : {}),
+        ...(ctx?.usageQuestionId ? { usageQuestionId: ctx.usageQuestionId } : {}),
+        ...(cp.signalId ? { signalId: cp.signalId } : {}),
+        ...(cp.tracking && !cp.tracking.retries ? { tracking: cp.tracking } : {}),
+      });
+    } catch (err) {
+      if (this.closing) return;
+      if (cp.signalId) this.settleRunSignal(conv, cp.signalId, runId, { failed: true, stopped: false });
+      this.store.durable.transition(runId, 'aborted', { detail: { reason: 'start_failed' } });
+      console.warn('[orchestrator] could not carry on team design:', (err as Error).message);
+      if (!(err instanceof HttpError && (err.status === 404 || err.code === BUDGET_EXCEEDED))) {
+        this.systemNote(conv, t().runFailed((err as Error).message));
+      }
+    }
+  }
+
+  /** Carries on interrupted post-turn team checks or a standalone recheck after restart. */
+  private async carryOnChecksRun(conv: Conversation, runId: string, cp: DurableCheckpoint): Promise<void> {
+    const rec = this.store.durable.getRun(runId);
+    if (this.closing || this.runs.has(conv.id) || rec?.status !== 'running') return;
+    if (rec.checkpoint.stopped || this.claims.isStopped(conv.id)) {
+      if (cp.signalId) this.settleRunSignal(conv, cp.signalId, runId, { failed: false, stopped: true });
+      this.store.durable.transition(runId, 'aborted', { detail: { reason: 'stopped' } });
+      return;
+    }
+    try {
+      if (cp.checksRecheck && cp.checksMessageId) {
+        await this.recheckChecks(conv.id, cp.checksMessageId, {
+          ...(cp.checksConfirm ? { confirm: true } : {}),
+          reuseRunId: runId,
+        });
+        return;
+      }
+      const ctx = cp.checksContext;
+      await this.start(conv, '', {
+        act: undefined,
+        restartChecks: {
+          runId,
+          ...(cp.checksMessageId ? { checksMessageId: cp.checksMessageId } : {}),
+          ...(cp.checksRunFrom !== undefined ? { checksRunFrom: cp.checksRunFrom } : {}),
+          ...(cp.checksConfirm ? { checksConfirm: true } : {}),
+          ...(cp.checksAutoFix !== undefined ? { checksAutoFix: cp.checksAutoFix } : {}),
+          ...(cp.userRequested !== undefined ? { userRequested: cp.userRequested } : {}),
+        },
+        ...(ctx?.refuseApprovals ? { refuseApprovals: true } : {}),
+        ...(ctx?.unattended ? { unattended: ctx.unattended } : {}),
+        ...(ctx?.autonomous ? { autonomous: true } : {}),
+        ...(ctx?.projectWake ? { projectWake: true } : {}),
+        ...(ctx?.watchedJobWake ? { watchedJobWake: true } : {}),
+        ...(ctx?.forcedReadOnly ? { forcedReadOnly: true } : {}),
+        ...(ctx?.usageQuestionId ? { usageQuestionId: ctx.usageQuestionId } : {}),
+        ...(cp.signalId ? { signalId: cp.signalId } : {}),
+        ...(cp.tracking && !cp.tracking.retries ? { tracking: cp.tracking } : {}),
+      });
+    } catch (err) {
+      if (this.closing) return;
+      if (cp.signalId) this.settleRunSignal(conv, cp.signalId, runId, { failed: true, stopped: false });
+      this.store.durable.transition(runId, 'aborted', { detail: { reason: 'start_failed' } });
+      console.warn('[orchestrator] could not carry on team checks:', (err as Error).message);
+      if (!(err instanceof HttpError && (err.status === 404 || err.code === BUDGET_EXCEEDED))) {
+        this.systemNote(conv, t().runFailed((err as Error).message));
+      }
+    }
+  }
+
+  /** Carries on an interrupted post-turn lead review or Review-again run after restart. */
+  private async carryOnReviewRun(conv: Conversation, runId: string, cp: DurableCheckpoint): Promise<void> {
+    const rec = this.store.durable.getRun(runId);
+    if (this.closing || this.runs.has(conv.id) || rec?.status !== 'running') return;
+    if (rec.checkpoint.stopped || this.claims.isStopped(conv.id)) {
+      if (cp.signalId) this.settleRunSignal(conv, cp.signalId, runId, { failed: false, stopped: true });
+      this.store.durable.transition(runId, 'aborted', { detail: { reason: 'stopped' } });
+      return;
+    }
+    const ctx = cp.reviewContext;
+    const usageQuestionId = ctx?.usageQuestionId ?? cp.reviewUsageQuestionId;
+    try {
+      await this.start(conv, '', {
+        act: undefined,
+        restartReview: {
+          runId,
+          ...(cp.reviewMessageId ? { reviewMessageId: cp.reviewMessageId } : {}),
+          ...(cp.reviewOnly ? { reviewOnly: true } : {}),
+          ...(cp.userRequested !== undefined ? { userRequested: cp.userRequested } : {}),
+        },
+        ...(ctx?.refuseApprovals ? { refuseApprovals: true } : {}),
+        ...(ctx?.unattended ? { unattended: ctx.unattended } : {}),
+        ...(ctx?.autonomous ? { autonomous: true } : {}),
+        ...(ctx?.projectWake ? { projectWake: true } : {}),
+        ...(ctx?.watchedJobWake ? { watchedJobWake: true } : {}),
+        ...(ctx?.forcedReadOnly ? { forcedReadOnly: true } : {}),
+        ...(usageQuestionId ? { usageQuestionId } : {}),
+        ...(cp.signalId ? { signalId: cp.signalId } : {}),
+        ...(cp.tracking && !cp.tracking.retries ? { tracking: cp.tracking } : {}),
+      });
+    } catch (err) {
+      if (this.closing) return;
+      if (cp.signalId) this.settleRunSignal(conv, cp.signalId, runId, { failed: true, stopped: false });
+      this.store.durable.transition(runId, 'aborted', { detail: { reason: 'start_failed' } });
+      console.warn('[orchestrator] could not carry on lead review:', (err as Error).message);
       if (!(err instanceof HttpError && (err.status === 404 || err.code === BUDGET_EXCEEDED))) {
         this.systemNote(conv, t().runFailed((err as Error).message));
       }
@@ -16838,6 +19120,7 @@ export class Orchestrator {
   private async turn(conv: Conversation, agent: AgentConfig, run: Run, info: TurnInfo): Promise<ChatMessage> {
     info.followUp = run.followUp;
     if (run.direct) info.direct = true;
+    if (run.policyHandoff) info.policyHandoff = run.policyHandoff;
     // Harness Relay stopping cut its last turn off: it carries on, told so once.
     if (run.cutOff?.delete(agent.id)) info.cutOff = true;
     // A turn of its put off until its plan's usage limit resets is moot now that it takes one (`makeUpTurn()`).
@@ -17165,8 +19448,8 @@ export class Orchestrator {
     const waiting = new Set<string>();
     /** The turn's cleanup has started: a request that comes now is refused without asking. */
     let turnOver = false;
-    /** The project's folder, when this attempt's run was given it to read (`projectReadDirs()`): the review is told so. */
-    let readRoot: string | undefined;
+    /** The project's folder(s), when this attempt's run was given them to read (`projectReadDirs()`): the review is told so. */
+    let readRoots: string[] = [];
     /**
      * The model and effort this turn runs on: the member's own, until its model keeps failing and the turn moves to
      * another (`moveTo`); `ranModel` the one its latest attempt ran (the effective one, the CLI's default named).
@@ -17357,7 +19640,7 @@ export class Orchestrator {
             }
             const review =
               memberApprovals === 'auto' && !unattendedRun
-                ? this.startReview(conv, run, agent, req, [cwd, ...addDirs], msg, readRoot)
+                ? this.startReview(conv, run, agent, req, [cwd, ...addDirs], msg, readRoots)
                 : undefined;
             if (review) part.review = review.first;
             const reviewing = part.review?.status === 'reviewing';
@@ -17389,23 +19672,23 @@ export class Orchestrator {
                       this.hub.emit(conv.id, { type: 'message', message: msg });
                       saveReply(true);
                       const lang = currentLang();
-                      void withLang(lang, () => this.runApprovalExplain(conv, agent, req, [cwd, ...addDirs], explainSignal, readRoot)).then(
-                        (res) => {
-                          if (pending.done || this.approvals.get(part.id) !== pending || explainSignal.aborted) return;
-                          part.explain =
-                            'failed' in res
-                              ? { status: 'failed', error: res.failed }
-                              : {
-                                  status: 'done',
-                                  ...(res.summary ? { summary: res.summary } : {}),
-                                  ...(res.whyOutside ? { whyOutside: res.whyOutside } : {}),
-                                  ...(res.risk ? { risk: res.risk } : {}),
-                                  ...(res.suggestion ? { suggestion: res.suggestion } : {}),
-                                };
-                          this.hub.emit(conv.id, { type: 'message', message: msg });
-                          saveReply(true);
-                        },
-                      );
+                      void withLang(lang, () =>
+                        this.runApprovalExplain(conv, agent, req, [cwd, ...addDirs], explainSignal, readRoots),
+                      ).then((res) => {
+                        if (pending.done || this.approvals.get(part.id) !== pending || explainSignal.aborted) return;
+                        part.explain =
+                          'failed' in res
+                            ? { status: 'failed', error: res.failed }
+                            : {
+                                status: 'done',
+                                ...(res.summary ? { summary: res.summary } : {}),
+                                ...(res.whyOutside ? { whyOutside: res.whyOutside } : {}),
+                                ...(res.risk ? { risk: res.risk } : {}),
+                                ...(res.suggestion ? { suggestion: res.suggestion } : {}),
+                              };
+                        this.hub.emit(conv.id, { type: 'message', message: msg });
+                        saveReply(true);
+                      });
                     }
                   : undefined;
                 const grantFolder = blockedFolder
@@ -17585,6 +19868,8 @@ export class Orchestrator {
     let taskExpectingReplies: { threadId: string; title: string }[] = [];
     let spent: ReportedUsage = {};
     let compaction: CompactionUsage | undefined;
+    let apiPolicyRefusal = false;
+    let apiPolicyRefusalReason: string | undefined;
     // `repair`: the turn's reply left out cards it needs (`handoffGaps()`), and this one more run of the same
     // session asks for them, in the same reply: its prompt alone, nothing of the chat delivered nor seen.
     // `recovery`: an attempt after one that failed (`turn()`'s loop), told it carries on or is sent again.
@@ -17829,10 +20114,10 @@ export class Orchestrator {
       const sideRoot = sideAttachmentsRoot(conv.id);
       const sideDeny = permission === 'full' || process.platform === 'win32' || !existsSync(sideRoot) ? [] : [sideRoot];
       const denied = [...(denial?.paths ?? []), ...sideDeny];
-      // The project's folder, read as part of the project (never written: the team works in its worktree), where the
-      // run's sandbox keeps its secret files from it whatever their spelling. The review is told only then.
-      const projectRead = projectReadDirs(this.store.taskGroupOf(conv.id)?.task.root, denial?.paths);
-      readRoot = projectRead[0];
+      // The project's folder(s), read as part of the project (never written: the team works in its worktrees), where the
+      // run's sandbox keeps their secret files from it whatever their spelling. The review is told only then.
+      const projectRead = projectReadDirs(projectRootsOf(this.store.taskGroupOf(conv.id)?.task), denial?.paths);
+      readRoots = projectRead;
       // A folder kept from the run whole in place of what it holds (not looked through, or holding secret files no
       // sandbox can be told one by one): the user is told which and why, once while it stays so.
       const secretsWhole = denial?.whole.paths ?? [];
@@ -17843,6 +20128,7 @@ export class Orchestrator {
       if (repair === undefined) {
         // Told apart for the members whose sandbox takes every path as a name, whose folders kept whole may differ;
         // the same folders, for the same reasons, are told once.
+        const projectFolders = projectFoldersOf(this.store, conv);
         this.tellOnce(
           conv,
           msg,
@@ -17850,7 +20136,7 @@ export class Orchestrator {
           secretsWhole.length
             ? t().secretsWhole(
                 secretsWhole.length,
-                shownIn(secretsWhole.slice(0, 3), [projectFolderOf(this.store, conv) ?? cwd]),
+                shownIn(secretsWhole.slice(0, 3), projectFolders.length ? projectFolders : [cwd]),
                 denial!.whole,
               )
             : undefined,
@@ -17925,6 +20211,7 @@ export class Orchestrator {
                 convId: conv.id,
                 agentId: agent.id,
                 agentName: agent.name,
+                provider: agent.provider,
                 messageId: msg.id,
                 cwd,
                 ...(denied.length ? { protectedPaths: denied } : {}),
@@ -18183,6 +20470,18 @@ export class Orchestrator {
             saveReply(true);
           }
         }
+        const localChromeMcp = this.settings.tools.localChromeForTurn({
+          provider: agent.provider,
+          hasBrowserAccess: Boolean(relay && tools.relayGroups.includes('browser')),
+          unattended: unattendedRun,
+          permission,
+          existingMcpNames: tools.mcpServers.map((s) => s.name),
+        });
+        const turnMcpServers = [
+          ...(relay ? tools.mcpServers.filter((s) => !reservedMcpName(s.name)) : tools.mcpServers),
+          ...(relay ? [relay.spec] : []),
+          ...(localChromeMcp ? [localChromeMcp] : []),
+        ];
         // Any output of the CLI's process (and of what it starts) is a sign of life for the watchdog, events or not.
         const result = await withOutputActivity(
           () => heartbeat.alive(),
@@ -18204,6 +20503,8 @@ export class Orchestrator {
                 {
                   ...tools,
                   grantedGroups: relay ? tools.relayGroups : undefined,
+                  ...(relay ? { capabilities: true } : {}),
+                  ...(localChromeMcp ? { localChrome: true } : {}),
                   ...(relay && jobsOn ? { jobs: { sandboxed: !full, perChat: this.jobs.limits.jobsPerChat } } : {}),
                   ...(hasMeeting ? { meeting: true } : {}),
                   ...(relay && hasPreview ? { preview: true } : {}),
@@ -18235,7 +20536,7 @@ export class Orchestrator {
               requestApproval: cliApproval(Boolean(relay)),
               images: [...imageInputs(conv.id, files), ...(inputs?.images ?? [])],
               attachmentsDir: files.length || namesAttachments ? attachmentsDir(conv.id) : undefined,
-              mcpServers: relay ? [...tools.mcpServers.filter((s) => !reservedMcpName(s.name)), relay.spec] : tools.mcpServers,
+              mcpServers: turnMcpServers,
               readDirs: [...tools.skills.map((s) => s.dir), ...(inputs ? [inputs.cwd] : []), ...projectRead],
               ...(denied.length || inputs
                 ? {
@@ -18249,6 +20550,10 @@ export class Orchestrator {
             }),
         );
         spent = addUsage(spent, result);
+        if (result.policyRefusal) {
+          apiPolicyRefusal = true;
+          if (result.policyRefusalReason) apiPolicyRefusalReason = result.policyRefusalReason;
+        }
         this.clearAuthExpired(agent.provider, account, 'turn_succeeded');
         if (meetingDelta) {
           (run.meetingPromptedBy ??= new Map()).set(agent.id, meetingDelta.maxSeq);
@@ -18433,6 +20738,14 @@ export class Orchestrator {
           break;
         } catch (err) {
           if ((err instanceof AgentRunError && err.aborted) || run.abort.signal.aborted || this.isPaused(agent.provider)) throw err;
+          // A provider content/safety policy refusal is never retried, never resets the session, and never cools down the model.
+          if ((err instanceof AgentRunError && err.policyRefusal) || isPolicyRefusalErrorText((err as Error).message)) {
+            this.store.durable.appendEvent(conv.id, run.durableRunId, 'turn_failed', {
+              agent: agent.name,
+              kind: 'other',
+            });
+            throw err;
+          }
           const kind = classifyRunError((err as Error).message, err instanceof AgentRunError ? err.kind : undefined);
           const said = agentSaid(msg);
           // A stale or missing CLI session (e.g. the working directory changed): start over in a fresh session, once.
@@ -18536,6 +20849,7 @@ export class Orchestrator {
       // ask marker, a steps block and a <progress> block end it.
       this.takeMemory(conv, msg, agent);
       takeSchedule(msg);
+      const declaredPolicyHandoff = takePolicyHandoff(msg);
       // Its task blocks (messages to other threads, cards, its thread's purpose), in a task group's thread;
       // then its share with the project's folder. A block not sent or applied is asked for again below. Sending from
       // here until its wake is settled: what it sends is read by no task until then (`doneSending()`).
@@ -18742,6 +21056,27 @@ export class Orchestrator {
         ]),
       ]);
       const text = textOf(msg);
+      const policyRefusalDetected: { source: PolicyRefusalSource; reason?: string } | undefined = apiPolicyRefusal
+        ? {
+            source: 'api',
+            ...(declaredPolicyHandoff?.reason || apiPolicyRefusalReason
+              ? { reason: declaredPolicyHandoff?.reason ?? apiPolicyRefusalReason }
+              : {}),
+          }
+        : declaredPolicyHandoff
+          ? { source: 'declared', ...(declaredPolicyHandoff.reason ? { reason: declaredPolicyHandoff.reason } : {}) }
+          : !unattendedRun && !isPass(text)
+            ? (() => {
+                const verbalReason = detectVerbalPolicyRefusal(text, {
+                  hasToolActivity: msg.parts.some((p) => p.type === 'tool'),
+                  hasFileChanges: Boolean(msg.changes?.some((c) => c.files.length)),
+                });
+                return verbalReason ? { source: 'heuristic' as const, reason: verbalReason } : undefined;
+              })()
+            : undefined;
+      if (policyRefusalDetected && !run.abort.signal.aborted) {
+        await this.attachPolicyHandoff(conv, agent, msg, run, policyRefusalDetected);
+      }
       // A reply that only reported on the goal, only asked to send something, only gave steps or only wrote to its
       // task group said something.
       msg.passed =
@@ -18760,7 +21095,8 @@ export class Orchestrator {
               p.type === 'ui' ||
               p.type === 'html-widget' ||
               p.type === 'interactive' ||
-              p.type === 'schedule',
+              p.type === 'schedule' ||
+              p.type === 'member-handoff',
           ));
       msg.status = 'done';
       outcome = 'done';
@@ -18820,10 +21156,27 @@ export class Orchestrator {
       for (let i = msg.parts.length - 1; i >= 0; i--) {
         const part = msg.parts[i]!;
         if (part.type !== 'text') continue;
-        const text = withoutStepsTail(splitSteps(withoutHandoffBlocks(part.text, { partial: false })).text);
+        const text = withoutPolicyHandoff(withoutStepsTail(splitSteps(withoutHandoffBlocks(part.text, { partial: false })).text), {
+          partial: true,
+        });
         if (text === part.text) continue;
         if (text.trim()) part.text = text;
         else msg.parts.splice(i, 1);
+      }
+      if (!aborted && !run.abort.signal.aborted) {
+        try {
+          const errMsg = typeof (err as Error)?.message === 'string' ? (err as Error).message : String(err ?? '');
+          if ((err instanceof AgentRunError && err.policyRefusal) || isPolicyRefusalErrorText(errMsg)) {
+            const reason = errMsg.replace(/\s+/g, ' ').trim();
+            const max = POLICY_HANDOFF_LIMITS.reasonChars;
+            await this.attachPolicyHandoff(conv, agent, msg, run, {
+              source: 'api',
+              ...(reason ? { reason: reason.length > max ? reason.slice(0, max - 1).trimEnd() + '…' : reason } : {}),
+            });
+          }
+        } catch (handoffErr) {
+          console.warn('[orchestrator] could not attach policy handoff card:', (handoffErr as Error).message);
+        }
       }
       finalizeGeneratedMedia(msg, generatedMedia, [
         ...new Set([

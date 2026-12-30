@@ -29,11 +29,21 @@ export const projectPreviewOwner = (groupId: string): string => `project:${group
 
 /**
  * Gate for `/api/groups/:id/preview*` requests (`bend/security.bend`: `project_preview_allowed`).
- * A project board previews only from its own project folder (`root` absent or `'cwd'`),
- * never a chat reply (`messageId`) or an agent worktree, and only when the project has a folder.
+ * A project board previews only from its own project folder(s) (`root` absent, `'cwd'`, or `'cwd:N'` for an
+ * extra project folder `1 <= N < rootCount`), never a chat reply (`messageId`) or an agent worktree, and only
+ * when the project has a folder.
  */
-export function projectPreviewRequestAllowed(hasRoot: boolean, input: Pick<Partial<AppPreviewRequest>, 'root' | 'messageId'>): boolean {
-  return hasRoot && input.messageId === undefined && (input.root === undefined || input.root === 'cwd');
+export function projectPreviewRequestAllowed(
+  hasRoot: boolean,
+  input: Pick<Partial<AppPreviewRequest>, 'root' | 'messageId'>,
+  rootCount = 1,
+): boolean {
+  if (!hasRoot || input.messageId !== undefined) return false;
+  if (input.root === undefined || input.root === 'cwd') return true;
+  const m = /^cwd:([1-9]\d*)$/.exec(input.root);
+  if (!m) return false;
+  const idx = Number(m[1]);
+  return Number.isSafeInteger(idx) && idx < rootCount;
 }
 
 type PreviewLocation = Pick<PreviewTarget, 'root' | 'folder'> & { isPrivate: (path: string) => boolean };

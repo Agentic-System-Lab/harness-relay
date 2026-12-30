@@ -3,7 +3,7 @@ import { api } from '../api';
 import { useT } from '../i18n';
 import { RECOMMENDED_TOOLS_ANCHOR, revealAnchor, settingsHref } from '../route';
 import { prefersReducedMotion, scrollInContainer } from '../scroll';
-import { dismissKitsPrompt, readKitsPromptDismissed, shouldShowKitPrompt } from '../tour';
+import { countUserAppliedRecommendations, dismissKitsPrompt, readKitsPromptDismissed, shouldShowKitPrompt } from '../tour';
 import { AppsIcon, ArrowDownIcon } from './icons';
 
 /** Dismissible one-line scenario tool-kit shortcut shown on creation pages until a tool is applied or dismissed. */
@@ -20,8 +20,7 @@ function CreationKitsNudge() {
       .toolRecommendations()
       .then((view) => {
         if (!live) return;
-        const applied = view.items.filter((i) => i.status === 'on-demand' || i.status === 'always').length;
-        setAppliedCount(applied);
+        setAppliedCount(countUserAppliedRecommendations(view.items));
       })
       .catch(() => {
         /* non-critical discovery prompt */

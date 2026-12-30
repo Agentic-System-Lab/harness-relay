@@ -14,8 +14,63 @@ import { tmpdir } from 'node:os';
 import { basename, dirname, join, relative, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import {
+  XP_MAP_ZOOM,
+  xpMapEffectiveCompact,
+  xpMapFullscreenDetailsMode,
+  xpMapFullscreenEscapeAction,
+  xpMapUsesGraphCanvas,
+  type ProjectsMapDensity,
+} from '../src/web/projectsMap';
+import {
+  canCreateProjectLink,
+  crossProjectAdjustmentRelayAutoApplies,
+  crossProjectLinkAllowsIntent,
+  crossProjectPermissionBlocked,
+  crossProjectRequestAutoApplies,
+  crossProjectSendDisposition,
+  crossProjectTargetAction,
+} from '../src/shared/crossProject';
+import { ledgerEntryExternallyVisible } from '../src/shared/projectLedger';
+import {
+  applyReorder,
+  sidebarCanStepMove,
+  sidebarDropAction,
+  sidebarMoveResetsSortOrder,
+  sidebarPinEffect,
+  sidebarReorderAcceptsItem,
+} from '../src/shared/sidebarOrder';
+import {
+  cliSupportsLocalChromeMcp,
+  hostedCodexEffectiveStatus,
+  isDefaultEnabledRelayGroup,
+  localChromeCdpUrlAllowed,
+  localChromeTurnAllowed,
+  parseLocalCdpUrl,
+  resolveRelayGroupProviders,
+} from '../src/shared/apps';
+import { browserBackAction, type NavigationVerdict } from '../src/server/browser/session';
+import { capabilityTools } from '../src/server/capabilities';
+import { Outbox } from '../src/server/outbox';
+import { RELAY_REQUEST_TOOL, toolRequestAllowed, toolRequestApplyAction } from '../src/shared/capabilities';
+import type { CapabilityStatus } from '../src/shared/types';
+import { caldavDiscoverMayReuseSecret, checkIcsUrl, icsCanWrite, icsEditDecision, maskIcsUrl } from '../src/server/connectors/icsFeed';
+import { outlookPsCanSend, outlookPsOutboxSenderMatches } from '../src/server/connectors/outlookPs';
+import { parseGoogleClientJson } from '../src/web/oauth';
+import { countsAsUserAppliedRecommendation, parseGuide, shouldShowFirstRunSteps } from '../src/web/tour';
+import type { SidebarDragKind, SidebarDropZone, SidebarStepDirection } from '../src/shared/types';
+import {
+  classifyViewerLink,
+  projectLedgerShareable,
+  projectMessageShareable,
+  projectShareCanCreate,
+  projectShareUploadMode,
+  projectTaskShareable,
+} from '../src/shared/projectShare';
+import { linkPlan as viewerLinkPlan } from '../site/assets/share.js';
+import {
   applyProjectAskDelta,
   askAdjustmentStartsReview,
+  askRelayDispatches,
   askRouteWakesTask,
   canRouteAskToTask,
   compareProjectMessagesByTime,
@@ -77,17 +132,23 @@ import { messageRows } from '../src/web/projectMessages';
 import {
   buttonStylePolicy,
   buttonWrapValid,
+  cssPlacementValid,
   effectiveOverflowX,
   requiredOverflowX,
+  requiredStylesheetLoad,
   scrollPaneHorizontalLocked,
   sidePanelHeaderPolicy,
+  styledBeforeFirstClick,
+  stylesheetLoaded,
   type ButtonLabelKind,
+  type ComponentMount,
   type HeaderControlKind,
   type OverflowXPolicy,
   type PointerKind,
   type RadiusPolicy,
   type ScrollPaneAxis,
   type SidePanelKind,
+  type StylesheetLoad,
   type WrapPolicy,
 } from '../src/web/sideFollowUp';
 import {
@@ -200,7 +261,12 @@ import {
 import { showsEndpointContextWarning } from '../src/web/backends';
 import { parseSeasonalEnabled, resolveSeasonalTheme, type SeasonalThemeId } from '../src/web/seasonal';
 import { briefSaveAction } from '../src/web/briefFormat';
-import { briefSynthesisCommitAllowed, briefSynthesisStartAction, tracksDiscoveryLead } from '../src/server/projectDiscovery';
+import {
+  briefSynthesisClearedOnRewind,
+  briefSynthesisCommitAllowed,
+  briefSynthesisStartAction,
+  tracksDiscoveryLead,
+} from '../src/server/projectDiscovery';
 import { runProtectedPaths, runners } from '../src/server/agents/index';
 import { versionBefore, tooOldFor } from '../src/shared/cliVersions';
 import {
@@ -251,6 +317,14 @@ import {
   evaluateCustomAcpVerdict,
   type CustomAcpProbeFacts,
 } from '../src/shared/customAcp';
+import {
+  canStartOpenDryRun,
+  classifyOpenDryRunOutcome,
+  isOpenDryRunSuccess,
+  openDryRunGate,
+  openDryRunPolicy,
+} from '../src/shared/openDryRun';
+import { OpenDryRunService } from '../src/server/openDryRun';
 import { answerCustomAcpPermission, pickCustomAcpPermissionConfig } from '../src/server/agents/customAcp';
 import { isGatewayFullAccessOnly, isGatewayOverHttp, isGatewaySandboxedMcp } from '../src/server/gateway';
 import { ToolLibrary } from '../src/server/tools';
@@ -261,7 +335,9 @@ import {
   readDelimited,
   type DelimitedView,
 } from '../src/web/delimited';
-import { copyableText } from '../src/web/files';
+import { copyableText, isFileEditable, previewReadsAsPage } from '../src/web/files';
+import { officeAllowsTextActions, officeNoticeKind, safeOfficeHref, safeOfficeImageMime } from '../src/web/officeKind';
+import { normalizeZipPath } from '../src/web/zipRead';
 import {
   hasFolderPreviewEntry,
   previewAcceptsSelectMessage,
@@ -338,20 +414,33 @@ import {
   STOP_HELD,
   ENDPOINT_CONTEXT_IGNORED,
   endpointContextIgnored,
+  CLOUD_PROVIDERS,
+  PROVIDER_COMPANY,
+  PROVIDER_LABEL,
+  PROVIDER_SHORT_NAME,
+  isCloudProvider,
+  providerHasCompanyPrefix,
+  providerLabel,
+  providerShortName,
   OPEN_ENDPOINT_EFFORTS,
   OPEN_PROVIDERS,
   ENDPOINT_CLI,
+  ADJUSTMENT_LEAD_SENDER,
   resolveRunEffort,
   inheritedEffort,
   isEffortAllowed,
   type AppPreviewRequest,
+  type Provider,
   type ProviderModels,
 } from '../src/shared/types';
 import { providerRefusedAtPermission, plannerContext, memberAvailable, fitAgents } from '../src/server/planner';
-import { allowedPhoneOrigin, createApp, isLoopbackWebhookRequest } from '../src/server/app';
-import { phoneAddressRoute, resolvePhoneAddress, servedUrl } from '../src/server/tailscale';
+import { allowedPhoneOrigin, createApp, httpsSessionRestoreAllowed, isLoopbackWebhookRequest } from '../src/server/app';
+import { AuthStore } from '../src/server/auth';
+import { isTailscaleSetupReady, persistentSharePlan, phoneAddressRoute, resolvePhoneAddress, servedUrl } from '../src/server/tailscale';
 import { ProviderService } from '../src/server/providers';
-import { AppPreviews, previewObserveAllowed } from '../src/server/appPreviews';
+import { AppPreviews, previewObserveAllowed, shouldRenderPreviewErrorPage } from '../src/server/appPreviews';
+import { serverNeedsBuild } from '../src/server/previewDockerPackages';
+import { isExcludedNpmBuildDir, isPreviewSecretName } from '../src/server/previewFiles';
 import { previewForwardDecision } from '../src/server/previewRuntime';
 import { previewVerifyAllowed, previewVerifyProxyAllowed } from '../src/server/previewVerify';
 import { previewFrameError, previewFrameSelect, startsByItself } from '../src/web/appPreview';
@@ -394,6 +483,7 @@ import {
   AlertTracker,
   alertFor,
   briefDialogShouldAutoStart,
+  briefDialogShouldCloseOnClear,
   briefDialogVisible,
   briefHeldPushValid,
   commandOnlyAlertKind,
@@ -472,7 +562,13 @@ import {
 } from '../src/shared/avatar';
 import { notesKept, Store } from '../src/server/store';
 import { openDatabase } from '../src/server/db';
-import { importChatFiles, projectReadDirs } from '../src/server/projectFolders';
+import {
+  canChangeProjectCwd,
+  canUpdateProjectExtraRoots,
+  importChatFiles,
+  projectExtraRootValid,
+  projectReadDirs,
+} from '../src/server/projectFolders';
 import { checkRandomScans } from './scanTrees';
 import { attemptsOf } from './turnAttempts';
 import { messageTarget, splitTask } from '../src/shared/task';
@@ -515,9 +611,11 @@ import {
   adjustmentEditable,
   adjustmentReviewTimeoutMs,
   adjustmentTarget,
+  canAutoApplyAdjustmentItem,
   canTargetAdjustmentMessage,
   persistedAdjustmentRequest,
   quiescenceHasSignal,
+  shouldAutoApplyAdjustments,
   shouldTriggerQuiescenceReview,
 } from '../src/server/projectAdjustments';
 import { AdjustmentReviews } from '../src/server/adjustmentReviews';
@@ -531,7 +629,14 @@ import {
 import { MeetingService } from '../src/server/meetings';
 import { ENGINE_BUILDS, MACOS_ENGINE_BASE_URL, resolveCloudApi, selectEngineInstaller, VoiceService } from '../src/server/voice';
 import { uiSpecAsks, validateUiAnswer } from '../src/shared/ui';
-import { parseWidgetBridgeMessage } from '../src/web/widget';
+import {
+  ANNOTATION_ATTACHMENT_PREFIX,
+  annotateEscapeAction,
+  parseAnnotationScreenshot,
+  parseWidgetBridgeMessage,
+  splitAnnotationAttachments,
+} from '../src/web/widget';
+import { clipSvgLabel } from '../src/web/projectShare';
 import {
   foldsAway,
   needsYou,
@@ -2027,6 +2132,49 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
       }
     }
 
+    // Exhaustive cross-check of `canChangeProjectCwd` against `projects.can_change_project_cwd`.
+    for (const inProject of [false, true]) {
+      for (const cwdChanged of [false, true]) {
+        for (const extraChanged of [false, true]) {
+          const cur = ['/proj/main', '/proj/extra'];
+          const next = [cwdChanged ? '/proj/other' : '/proj/main', ...(extraChanged ? ['/proj/extra2'] : ['/proj/extra'])];
+          expect(canChangeProjectCwd(inProject, cur, next), JSON.stringify({ inProject, cwdChanged, extraChanged })).toBe(
+            model.can_change_project_cwd!(inProject, cwdChanged, extraChanged),
+          );
+        }
+      }
+    }
+
+    // Exhaustive cross-check of `canUpdateProjectExtraRoots` against `projects.can_update_project_extra_roots`.
+    for (const hasRoot of [false, true]) {
+      for (const isProject of [false, true]) {
+        for (const anyThreadBusy of [false, true]) {
+          for (const anyUnsharedRemoved of [false, true]) {
+            for (const userConfirmedRemove of [false, true]) {
+              expect(
+                canUpdateProjectExtraRoots({ hasRoot, isProject, anyThreadBusy, anyUnsharedRemoved, userConfirmedRemove }),
+                JSON.stringify({ hasRoot, isProject, anyThreadBusy, anyUnsharedRemoved, userConfirmedRemove }),
+              ).toBe(model.can_update_project_extra_roots!(hasRoot, isProject, anyThreadBusy, anyUnsharedRemoved, userConfirmedRemove));
+            }
+          }
+        }
+      }
+    }
+
+    // Exhaustive cross-check of `projectExtraRootValid` against `projects.project_extra_root_valid`.
+    for (const withinLimit of [false, true]) {
+      for (const notDuplicate of [false, true]) {
+        for (const notNested of [false, true]) {
+          for (const editAllowed of [false, true]) {
+            expect(
+              projectExtraRootValid({ withinLimit, notDuplicate, notNested, editAllowed }),
+              JSON.stringify({ withinLimit, notDuplicate, notNested, editAllowed }),
+            ).toBe(model.project_extra_root_valid!(withinLimit, notDuplicate, notNested, editAllowed));
+          }
+        }
+      }
+    }
+
     // A member's reply, whatever it writes, leaves the goal as the user wrote it.
     const db = openDatabase(':memory:');
     try {
@@ -2087,6 +2235,7 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
     const storeGoalCallers: string[] = [];
     const storeBriefCallers: string[] = [];
     const reserveCallers: string[] = [];
+    const reserveAutoCallers: string[] = [];
     const applyCallers: string[] = [];
     const internalApplyCallers: string[] = [];
     // Who calls them in the server (the page's own `api.setTaskGroup` and `api.applyProjectAdjustments`).
@@ -2125,6 +2274,9 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
         if (/\.reserveAdjustments\(/.test(line) && name(file).startsWith('src/server/') && name(file) !== 'src/server/store.ts') {
           reserveCallers.push(`${name(file)} ${methodOf(lines, i) ?? `line ${i + 1}`}`);
         }
+        if (/\.reserveAutoAdjustments\(/.test(line) && name(file).startsWith('src/server/') && name(file) !== 'src/server/store.ts') {
+          reserveAutoCallers.push(`${name(file)} ${methodOf(lines, i) ?? `line ${i + 1}`}`);
+        }
         if (/\.adjustments\.apply\(/.test(line) && name(file).startsWith('src/server/')) {
           applyCallers.push(`${name(file)} ${name(file) === 'src/server/app.ts' ? routeOf(lines, i) : `line ${i + 1}`}`);
         }
@@ -2139,9 +2291,11 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
     expect(storeBriefCallers.sort()).toEqual(['reserveAdjustments', 'setTaskGroup']);
     expect(callers).toEqual(["src/server/app.ts app.put('/api/groups/:id/task')"]);
     expect(reserveCallers).toEqual(['src/server/adjustmentReviews.ts apply']);
+    expect(reserveAutoCallers).toEqual(['src/server/adjustmentReviews.ts autoApply']);
     expect(applyCallers).toEqual(["src/server/app.ts app.post('/api/groups/:id/task/adjustments/apply')"]);
     expect(internalApplyCallers).toEqual([]);
     expect(model.may_write_project_goal!({ $: 'GoalByUser' })).toBe(true);
+    expect(model.may_write_project_goal!({ $: 'GoalByAutoAdjustment' })).toBe(false);
     expect(model.may_write_project_goal!({ $: 'GoalByLead' })).toBe(false);
     expect(model.may_write_project_goal!({ $: 'GoalByAgentReply' })).toBe(false);
     expect(model.may_write_project_goal!({ $: 'GoalByDiscoverySynthesis' })).toBe(false);
@@ -2984,6 +3138,7 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
       confirm: 'NeedConfirm',
       answer: 'NeedAnswer',
       blocked: 'NeedBlocked',
+      handoff: 'NeedHandoff',
       handback: 'NeedHandBack',
     };
     const bools = [false, true];
@@ -2992,13 +3147,14 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
         for (const running of bools)
           for (const asking of bools)
             for (const blocked of bools)
-              for (const handedBack of bools) {
-                const model = featMod.needs_of!(waiting, confirmTeam, running, asking, blocked, handedBack) as {
-                  $: string;
-                };
-                const need = needsOf({ waiting, confirmTeam, running, asking, blocked, handedBack });
-                expect(need ? NEED[need] : 'NeedNone').toBe(model.$);
-              }
+              for (const policyHandoff of bools)
+                for (const handedBack of bools) {
+                  const model = featMod.needs_of!(waiting, confirmTeam, running, asking, blocked, policyHandoff, handedBack) as {
+                    $: string;
+                  };
+                  const need = needsOf({ waiting, confirmTeam, running, asking, blocked, policyHandoff, handedBack });
+                  expect(need ? NEED[need] : 'NeedNone').toBe(model.$);
+                }
 
     // What may start the team while the chat is handed back: by each message's origin, as the gates read it.
     const orchMod = await load('orchestrator');
@@ -3277,13 +3433,15 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
     expect((featMod.alert_transition!(false, false, true, { $: 'EndStopped' }) as { $: string }).$).toBe('AlertNone');
     for (const confirmTeam of [true, false]) {
       for (const asking of [true, false]) {
-        for (const handedBack of [true, false]) {
-          // A need the first list already shows: a team to confirm, a question, or a chat Relay handed back at one of its limits.
-          const actual = alertFor(undefined, { running: false, confirmTeam, asking, handedBack });
-          const need = featMod.needs_of!(false, confirmTeam, false, asking, false, handedBack) as { $: string };
-          expect((featMod.alert_transition!(true, need.$ !== 'NeedNone', false, { $: 'EndNone' }) as { $: string }).$).toBe(
-            actual === 'confirm' || actual === 'answer' || actual === 'handback' ? 'AlertNeed' : 'AlertNone',
-          );
+        for (const policyHandoff of [true, false]) {
+          for (const handedBack of [true, false]) {
+            // A need the first list already shows: a team to confirm, a question, a pending policy handoff, or a chat Relay handed back.
+            const actual = alertFor(undefined, { running: false, confirmTeam, asking, policyHandoff, handedBack });
+            const need = featMod.needs_of!(false, confirmTeam, false, asking, false, policyHandoff, handedBack) as { $: string };
+            expect((featMod.alert_transition!(true, need.$ !== 'NeedNone', false, { $: 'EndNone' }) as { $: string }).$).toBe(
+              actual === 'confirm' || actual === 'answer' || actual === 'handoff' || actual === 'handback' ? 'AlertNeed' : 'AlertNone',
+            );
+          }
         }
       }
     }
@@ -3653,6 +3811,49 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
         expect(uiMod.preview_auto_refresh_allowed!(bendMode, bendPerm)).toBe(startsByItself(mode, perm));
       }
     }
+
+    // Point & ask Escape guard: exhaustively cross-check all 8 states against annotateEscapeAction().
+    for (const isComposing of [false, true]) {
+      for (const dialogsAbove of [false, true]) {
+        for (const voiceRecording of [false, true]) {
+          expect(uiMod.annotate_escape_exits!(isComposing, dialogsAbove, voiceRecording)).toBe(
+            annotateEscapeAction({ isComposing, dialogsAbove, voiceRecording }) === 'exit',
+          );
+        }
+      }
+    }
+
+    // Point & ask screenshot validator: exhaustively cross-check PNG/base64/cap combinations against parseAnnotationScreenshot().
+    const validB64 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
+    for (const isPng of [false, true]) {
+      for (const b64Ok of [false, true]) {
+        for (const withinCap of [false, true]) {
+          const url = `${isPng ? 'data:image/png;base64,' : 'data:image/svg+xml;base64,'}${b64Ok ? validB64 : 'bad!!!'}`;
+          const cap = withinCap ? 1024 : 8;
+          expect(Boolean(parseAnnotationScreenshot(url, cap))).toBe(uiMod.annotation_screenshot_valid!(isPng, b64Ok, withinCap));
+        }
+      }
+    }
+
+    // Point & ask inline attachment splitter: exhaustively cross-check all 16 combinations against splitAnnotationAttachments().
+    for (const isAnnotation of [false, true]) {
+      for (const isImage of [false, true]) {
+        for (const hasPrefix of [false, true]) {
+          for (const alreadyPicked of [false, true]) {
+            const existing = alreadyPicked ? [{ id: 'first', name: `${ANNOTATION_ATTACHMENT_PREFIX}0.png`, mimeType: 'image/png' }] : [];
+            const candidate = {
+              id: 'cand',
+              name: hasPrefix ? `${ANNOTATION_ATTACHMENT_PREFIX}1.png` : 'photo.png',
+              mimeType: isImage ? 'image/png' : 'text/plain',
+            };
+            const { screenshot } = splitAnnotationAttachments([...existing, candidate], isAnnotation);
+            expect(screenshot?.id === 'cand').toBe(
+              uiMod.annotation_attachment_is_inline_shot!(isAnnotation, isImage, hasPrefix, alreadyPicked),
+            );
+          }
+        }
+      }
+    }
   });
 
   it('matches focus reading: which replies fold, what a fold hides, what needs the user, the review summary, and reading', async () => {
@@ -3695,6 +3896,7 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
       interactive: { tag: 'SegAsk' },
       ui: { tag: 'SegAsk' },
       schedule: { tag: 'SegAsk' },
+      'member-handoff': { tag: 'SegAsk' },
       progress: { tag: 'SegNote' },
       memory: { tag: 'SegNote' },
       'memory-recalled': { tag: 'SegActivity' },
@@ -4059,12 +4261,18 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
       StepAnswer: 'answer',
       StepAutoFix: 'auto_fix',
       StepDrainQueue: 'drain_queue',
+      StepResumePlanning: 'resume_planning',
+      StepResumeChecks: 'resume_checks',
+      StepResumeLeadReview: 'resume_lead_review',
     };
     const nexts: [PendingStep | undefined, string][] = [
       [undefined, 'NextNone'],
       ['answer', 'NextAnswer'],
       ['auto_fix', 'NextAutoFix'],
       ['drain_queue', 'NextDrainQueue'],
+      ['resume_planning', 'NextResumePlanning'],
+      ['resume_checks', 'NextResumeChecks'],
+      ['resume_lead_review', 'NextResumeLeadReview'],
     ];
     const seen = new Set<string>();
     for (const busy of [false, true])
@@ -4095,7 +4303,7 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
 
     // Restarts in a row on a run whose end keeps its step, each counted as the store counts it: how many take it before
     // one hands it back, for every step and limit, with restarts to spare and too few.
-    const pending = new Set<string>(['answer', 'auto_fix', 'drain_queue']);
+    const pending = new Set<string>(['answer', 'auto_fix', 'drain_queue', 'resume_planning', 'resume_checks', 'resume_lead_review']);
     for (const [next, bNext] of nexts)
       for (const limit of [0, 1, 2, 3])
         for (const fuel of [0, 1, 2, 3, 4, 6]) {
@@ -5674,36 +5882,38 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
         for (const running of bools)
           for (const asking of bools)
             for (const blocked of bools)
-              for (const handedBack of bools)
-                for (const unseen of bools)
-                  for (const [lastStatus, lastTag] of lastReplies) {
-                    const conv: ConversationSummary = {
-                      id: 'c1',
-                      title: 'Thread',
-                      createdAt: 100,
-                      updatedAt: 200,
-                      agents: [],
-                      running,
-                      ...(waiting ? { waiting: true } : {}),
-                      ...(confirmTeam ? { confirmTeam: true } : {}),
-                      ...(asking ? { asking: true } : {}),
-                      ...(blocked ? { blocked: true } : {}),
-                      ...(handedBack ? { handedBack: true } : {}),
-                      ...(lastStatus ? { lastStatus } : {}),
-                    };
-                    const seenAt = unseen ? 100 : 200;
-                    const bucket = searchThreadBucket(conv, seenAt);
-                    const bend = tagOf(
-                      focus.search_thread_section!(waiting, confirmTeam, running, asking, blocked, handedBack, unseen, {
-                        $: lastTag,
-                      }),
-                    );
-                    expect(sectionTag(bucket?.key)).toBe(bend);
-                    // Disjointness & completeness in searchThreadSections(): appears in at most one section, matching bucket.
-                    const sections = searchThreadSections([conv], { [conv.id]: seenAt });
-                    const appearances = sections.flatMap((s) => s.items.map((item) => s.key));
-                    expect(appearances).toEqual(bucket ? [bucket.key] : []);
-                  }
+              for (const policyHandoff of bools)
+                for (const handedBack of bools)
+                  for (const unseen of bools)
+                    for (const [lastStatus, lastTag] of lastReplies) {
+                      const conv: ConversationSummary = {
+                        id: 'c1',
+                        title: 'Thread',
+                        createdAt: 100,
+                        updatedAt: 200,
+                        agents: [],
+                        running,
+                        ...(waiting ? { waiting: true } : {}),
+                        ...(confirmTeam ? { confirmTeam: true } : {}),
+                        ...(asking ? { asking: true } : {}),
+                        ...(blocked ? { blocked: true } : {}),
+                        ...(policyHandoff ? { policyHandoff: true } : {}),
+                        ...(handedBack ? { handedBack: true } : {}),
+                        ...(lastStatus ? { lastStatus } : {}),
+                      };
+                      const seenAt = unseen ? 100 : 200;
+                      const bucket = searchThreadBucket(conv, seenAt);
+                      const bend = tagOf(
+                        focus.search_thread_section!(waiting, confirmTeam, running, asking, blocked, policyHandoff, handedBack, unseen, {
+                          $: lastTag,
+                        }),
+                      );
+                      expect(sectionTag(bucket?.key)).toBe(bend);
+                      // Disjointness & completeness in searchThreadSections(): appears in at most one section, matching bucket.
+                      const sections = searchThreadSections([conv], { [conv.id]: seenAt });
+                      const appearances = sections.flatMap((s) => s.items.map((item) => s.key));
+                      expect(appearances).toEqual(bucket ? [bucket.key] : []);
+                    }
 
     // Display order cross-check: SEARCH_SECTION_ORDER and searchThreadSections() match search_section_rank / search_section_before.
     const allTags = [...SEARCH_SECTION_ORDER.map((k) => sectionTag(k)), 'SecNone'] as const;
@@ -6443,6 +6653,105 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
     }
     for (const [state, tag] of synthStates) {
       expect(briefDialogVisible(state), JSON.stringify({ state })).toBe(projects.brief_dialog_visible!({ $: tag }));
+      expect(briefSynthesisClearedOnRewind(state ? { state } : undefined), JSON.stringify({ state })).toBe(
+        projects.brief_synthesis_should_clear_on_rewind!({ $: tag }),
+      );
+      expect((projects.brief_synthesis_on_rewind!({ $: tag }) as { $?: string }).$).toBe('BriefSynthIdle');
+    }
+    for (const hadSynthesis of bools) {
+      for (const hasSynthesis of bools) {
+        for (const saving of bools) {
+          for (const stopping of bools) {
+            for (const manualOverride of bools) {
+              expect(
+                briefDialogShouldCloseOnClear({ hadSynthesis, hasSynthesis, saving, stopping, manualOverride }),
+                JSON.stringify({ hadSynthesis, hasSynthesis, saving, stopping, manualOverride }),
+              ).toBe(projects.brief_dialog_should_close_on_clear!(hadSynthesis, hasSynthesis, saving, stopping, manualOverride));
+            }
+          }
+        }
+      }
+    }
+
+    // 3b. Real-code Orchestrator cross-check for brief_synthesis_on_rewind across both resend & retry and all 4 BriefSynthStates.
+    const rewindDb = openDatabase(':memory:');
+    const rewindDir = mkdtempSync(join(tmpdir(), 'relay-bend-brief-rewind-'));
+    const origClaudeForRewind = runners.claude;
+    runners.claude = {
+      ...origClaudeForRewind,
+      run: async (opts) => {
+        opts.onEvent({ type: 'text', text: 'Re-answered' });
+        return { sessionId: 'sess-bend-rewind', costUsd: 0 };
+      },
+    };
+    try {
+      const store = new Store(rewindDb);
+      const settings = new SettingsStore(rewindDb);
+      const hub = new Hub();
+      const orch = new Orchestrator(store, hub, settings);
+      store.createGroup({ id: 'g-brief-rewind', name: 'Brief Rewind' });
+      store.setTaskGroup('g-brief-rewind', true, 'Goal', 1, { start: 'clarify' });
+      for (const action of ['resend', 'retry'] as const) {
+        for (const [state, tag] of synthStates) {
+          const cid = `c-br-${action}-${tag}`;
+          store.create({
+            id: cid,
+            title: cid,
+            createdAt: 1,
+            updatedAt: 1,
+            agents: [{ id: 'a1', name: 'Lead', provider: 'claude', role: '' }],
+            settings: { mode: 'roundtable', rounds: 1, maxHops: 4, permission: 'read-only', cwd: rewindDir },
+            messages: [
+              { id: `${cid}-u1`, createdAt: 1, status: 'done', author: { kind: 'user' }, parts: [{ type: 'text', text: 'Q1' }] },
+              {
+                id: `${cid}-a1`,
+                createdAt: 2,
+                status: 'done',
+                author: { kind: 'agent', agentId: 'a1' },
+                parts: [{ type: 'text', text: 'A1' }],
+              },
+              { id: `${cid}-u2`, createdAt: 3, status: 'done', author: { kind: 'user' }, parts: [{ type: 'text', text: 'Q2' }] },
+            ],
+            agentState: {},
+            worktrees: {},
+            taskRole: 'discovery',
+          });
+          store.moveToGroup(cid, 'g-brief-rewind');
+          store.setTaskRole(cid, 'discovery');
+          let resolveLate: ((v: { goal: string; brief: string; summary: string }) => void) | undefined;
+          if (state === 'synthesizing') {
+            vi.spyOn(orch.drafts, 'projectBrief').mockImplementationOnce(
+              () =>
+                new Promise((resolve) => {
+                  resolveLate = resolve;
+                }),
+            );
+            await orch.startProjectBriefSynthesis('g-brief-rewind', cid);
+          } else if (state) {
+            store.setBriefSynthesis(cid, {
+              version: `v-${cid}`,
+              groupId: 'g-brief-rewind',
+              conversationId: cid,
+              state,
+              ...(state === 'ready' ? { draft: { goal: 'G', brief: 'B', summary: 'S' } } : { error: 'Failed' }),
+              at: 10,
+            });
+          }
+          if (action === 'resend') await orch.resend(cid, `${cid}-u1`, 'Edited Q1');
+          else await orch.retry(cid, `${cid}-a1`);
+          await vi.waitFor(() => expect(orch.isRunning(cid)).toBe(false));
+          resolveLate?.({ goal: 'Late', brief: 'Late', summary: 'Late' });
+          await orch.briefSynthesesSettled();
+          const bendNext = projects.brief_synthesis_on_rewind!({ $: tag }) as { $?: string };
+          const actualAfter = store.briefSynthesis(cid)?.state;
+          expect(actualAfter === undefined ? 'BriefSynthIdle' : actualAfter, JSON.stringify({ action, state })).toBe(bendNext.$);
+        }
+      }
+      orch.stopAll();
+    } finally {
+      runners.claude = origClaudeForRewind;
+      rewindDb.close();
+      rmSync(rewindDir, { recursive: true, force: true });
     }
 
     // 4. Discovery clarification answer-before-plan & single-lead follow-up route vs Bend projects.bend
@@ -8616,6 +8925,18 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
           // Omitted `root` also counts as `cwd`.
           if (rootIsCwd) {
             expect(projectPreviewRequestAllowed(hasRoot, hasMessageId ? { messageId: 'm1' } : {})).toBe(bendAllowed);
+            // Extra project folder indices `cwd:1`..`cwd:(rootCount-1)` also match `rootIsCwd = true`.
+            expect(projectPreviewRequestAllowed(hasRoot, { ...(hasMessageId ? { messageId: 'm1' } : {}), root: 'cwd:1' }, 2)).toBe(
+              bendAllowed,
+            );
+          } else {
+            // Out-of-range extra folder index and `cwd:0` are always refused.
+            expect(projectPreviewRequestAllowed(hasRoot, { ...(hasMessageId ? { messageId: 'm1' } : {}), root: 'cwd:2' }, 2)).toBe(
+              bendAllowed,
+            );
+            expect(projectPreviewRequestAllowed(hasRoot, { ...(hasMessageId ? { messageId: 'm1' } : {}), root: 'cwd:0' }, 2)).toBe(
+              bendAllowed,
+            );
           }
         }
       }
@@ -11174,7 +11495,14 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
     const verdictTag = { apply: 'MemApply', review: 'MemReview', refuse: 'MemRefuse' } as const;
 
     for (const a of actors) {
-      expect(projectLedgerNeedsReview(a.ts)).toBe(Boolean(feat.project_ledger_needs_review!(a.bend)));
+      for (const review of [
+        { ts: 'auto' as const, bend: false },
+        { ts: 'manual' as const, bend: true },
+      ]) {
+        expect(projectLedgerNeedsReview(a.ts, review.ts), `${a.ts}/${review.ts}`).toBe(
+          Boolean(feat.project_ledger_needs_review!(a.bend, review.bend)),
+        );
+      }
       for (const op of ops) {
         for (const sc of scopes) {
           for (const rev of [false, true]) {
@@ -11668,6 +11996,78 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
       const actual = previewForwardDecision(active, queued);
       const bend = sec.preview_forward_decision!(underActive, underQueue) as { $: string };
       expect(decisionTag[actual]).toBe(bend.$);
+    }
+
+    // Cross-check preview_secret_file_allowed against isPreviewSecretName().
+    const secretCases = [
+      ['app.ts', true, false, false, { $: 'TokenExtFrontendCode' }, true, false],
+      ['tokens.css', true, true, false, { $: 'TokenExtStyle' }, true, false],
+      ['authtoken.css', true, true, false, { $: 'TokenExtStyle' }, false, false],
+      ['tokens.ts', true, true, false, { $: 'TokenExtFrontendCode' }, true, false],
+      ['inlineTokens.ts', true, true, false, { $: 'TokenExtFrontendCode' }, true, false],
+      ['tokenizer.ts', true, true, false, { $: 'TokenExtFrontendCode' }, true, false],
+      ['token.ts', true, true, false, { $: 'TokenExtFrontendCode' }, false, false],
+      ['authtoken.ts', true, true, false, { $: 'TokenExtFrontendCode' }, false, false],
+      ['privateToken.ts', true, true, false, { $: 'TokenExtFrontendCode' }, false, true],
+      ['authTokens.ts', true, true, false, { $: 'TokenExtFrontendCode' }, true, true],
+      ['tokens.py', true, true, false, { $: 'TokenExtOther' }, true, false],
+      ['token.json', true, true, false, { $: 'TokenExtOther' }, false, false],
+      ['api-token.txt', true, true, false, { $: 'TokenExtOther' }, false, true],
+      ['secretTokens.ts', true, true, true, { $: 'TokenExtFrontendCode' }, true, false],
+      ['.env', true, true, true, { $: 'TokenExtOther' }, false, false],
+      ['tokens', false, true, false, { $: 'TokenExtOther' }, true, false],
+    ] as const;
+    for (const [name, isFile, looksSec, strictSec, extKind, safeWords, authQual] of secretCases) {
+      const allowedActual = !isPreviewSecretName(name, isFile);
+      const allowedBend = Boolean(sec.preview_secret_file_allowed!(looksSec, isFile, strictSec, extKind, safeWords, authQual));
+      expect(allowedActual, name).toBe(allowedBend);
+    }
+
+    // Cross-check preview_excludes_dist_dir against isExcludedNpmBuildDir().
+    const modeTag = {
+      static: { $: 'PVModeStatic' },
+      build: { $: 'PVModeBuild' },
+      server: { $: 'PVModeServer' },
+      container: { $: 'PVModeContainer' },
+    } as const;
+    for (const mode of ['static', 'build', 'server', 'container'] as const) {
+      for (const dirName of ['dist', 'src'] as const) {
+        for (const isTarget of [false, true]) {
+          for (const hasBuild of [false, true]) {
+            const actual = isExcludedNpmBuildDir(mode, dirName, isTarget, hasBuild);
+            const expected = Boolean(sec.preview_excludes_dist_dir!(modeTag[mode], dirName === 'dist', isTarget, hasBuild));
+            expect(actual, `${mode}:${dirName}:${isTarget}:${hasBuild}`).toBe(expected);
+          }
+        }
+      }
+    }
+
+    // Cross-check preview_server_runs_build against serverNeedsBuild() + mode logic.
+    for (const mode of ['static', 'build', 'server', 'container'] as const) {
+      for (const hasBuild of [false, true]) {
+        const project = hasBuild ? { scripts: { build: 'vite build', start: 'vite preview' } } : { scripts: { start: 'node server.js' } };
+        const actual = mode === 'build' || (mode === 'server' && serverNeedsBuild(project));
+        const expected = Boolean(sec.preview_server_runs_build!(modeTag[mode], hasBuild));
+        expect(actual, `${mode}:${hasBuild}`).toBe(expected);
+      }
+    }
+
+    // Cross-check preview_error_page_needed against shouldRenderPreviewErrorPage().
+    for (const isError of [false, true]) {
+      for (const isDocNav of [false, true]) {
+        for (const isHtml of [false, true]) {
+          for (const hasVisible of [false, true]) {
+            const actual = shouldRenderPreviewErrorPage(
+              isError ? 404 : 200,
+              isDocNav,
+              isHtml ? 'text/html; charset=utf-8' : 'text/plain',
+              hasVisible ? '<p>Not Found</p>' : '',
+            );
+            const expected = Boolean(sec.preview_error_page_needed!(isError, isDocNav, isHtml, hasVisible));
+            expect(actual, JSON.stringify({ isError, isDocNav, isHtml, hasVisible })).toBe(expected);
+          }
+        }
+      }
     }
   });
 
@@ -12315,6 +12715,164 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
     expect(cssFiles.taskBoard).not.toMatch(/\.project-ask-new-btn[^{]*\{[^}]*min-height:\s*44px/);
     expect(cssFiles.taskBoard).not.toMatch(/\.project-ask-delete-btn[^{]*\{[^}]*min-height:\s*44px/);
     expect(cssFiles.dialogs).not.toMatch(/\.lead-ask-clear[^{]*\{[^}]*min-height:\s*44px/);
+
+    // 5. Exhaustive eager-component stylesheet delivery cross-check (Bend <-> TS) + real import-graph audit.
+    const mountTag: Record<ComponentMount, string> = { eager: 'MountEager', lazy: 'MountLazy' };
+    const sheetTag: Record<StylesheetLoad, string> = { eager: 'SheetEager', lazy: 'SheetLazy' };
+    const mounts: ComponentMount[] = ['eager', 'lazy'];
+    const sheets: StylesheetLoad[] = ['eager', 'lazy'];
+    for (const sheet of sheets) {
+      for (const visited of [false, true]) {
+        const tsLoaded = stylesheetLoaded(sheet, visited);
+        const bendLoaded = ui.stylesheet_loaded!({ $: sheetTag[sheet] }, visited);
+        expect(tsLoaded, `stylesheetLoaded(${sheet}, ${visited})`).toBe(bendLoaded);
+      }
+    }
+    for (const mount of mounts) {
+      const tsReq = requiredStylesheetLoad(mount);
+      const bendReq = ui.required_stylesheet_load!({ $: mountTag[mount] }) as { $: string };
+      expect(sheetTag[tsReq], `requiredStylesheetLoad(${mount})`).toBe(bendReq.$);
+      for (const sheet of sheets) {
+        const tsValid = cssPlacementValid(mount, sheet);
+        const bendValid = ui.css_placement_valid!({ $: mountTag[mount] }, { $: sheetTag[sheet] });
+        expect(tsValid, `cssPlacementValid(${mount}, ${sheet})`).toBe(bendValid);
+
+        const tsBefore = styledBeforeFirstClick(mount, sheet);
+        const bendBefore = ui.styled_before_first_click!({ $: mountTag[mount] }, { $: sheetTag[sheet] });
+        expect(tsBefore, `styledBeforeFirstClick(${mount}, ${sheet})`).toBe(bendBefore);
+      }
+    }
+
+    // Walk the actual static import graph from `src/web/main.tsx` (excluding dynamic `import()` / `lazyPart`)
+    // to verify eager components never depend on selectors trapped in lazy-only stylesheets.
+    const webDir = join(process.cwd(), 'src/web');
+    const eagerFiles = new Set<string>();
+    const eagerCss = new Set<string>();
+    const queue = [join(webDir, 'main.tsx')];
+    const stripJsComments = (code: string): string => code.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:\\])\/\/[^\n]*/g, '$1');
+    const isAllTypeNamedSpecifiers = (clause: string): boolean => {
+      const m = /^\{\s*([\s\S]*?)\s*\}$/.exec(clause.trim());
+      if (!m) return false;
+      const items = m[1]!
+        .split(',')
+        .map((s) => s.trim())
+        .filter(Boolean);
+      return items.length > 0 && items.every((item) => /^type\s+/.test(item));
+    };
+    const resolveStaticImport = (fromFile: string, spec: string): string | null => {
+      if (!spec.startsWith('.')) return null;
+      const base = join(dirname(fromFile), spec);
+      const candidates = [base, `${base}.ts`, `${base}.tsx`, `${base}.js`, join(base, 'index.ts'), join(base, 'index.tsx')];
+      for (const cand of candidates) {
+        if ((cand.endsWith('.css') || cand.endsWith('.ts') || cand.endsWith('.tsx') || cand.endsWith('.js')) && existsSync(cand)) {
+          return cand;
+        }
+      }
+      return null;
+    };
+    while (queue.length > 0) {
+      const file = queue.shift()!;
+      if (eagerFiles.has(file)) continue;
+      eagerFiles.add(file);
+      const src = stripJsComments(readFileSync(file, 'utf8'));
+      const specs: string[] = [];
+      for (const m of src.matchAll(/^\s*import\s+['"]([^'"]+)['"]/gm)) specs.push(m[1]!);
+      for (const m of src.matchAll(/^\s*(?:import|export)\s+(?!type\s)([^;'"]*?)\bfrom\s+['"]([^'"]+)['"]/gm)) {
+        if (isAllTypeNamedSpecifiers(m[1]!)) continue;
+        specs.push(m[2]!);
+      }
+      for (const spec of specs) {
+        const resolved = resolveStaticImport(file, spec);
+        if (!resolved) continue;
+        if (resolved.endsWith('.css')) eagerCss.add(relative(webDir, resolved).replace(/\\/g, '/'));
+        else if (resolved.endsWith('.ts') || resolved.endsWith('.tsx')) queue.push(resolved);
+      }
+    }
+    const crossProjectCss = readFileSync(join(webDir, 'crossProject.css'), 'utf8');
+    const sidebarGroupsPath = join(webDir, 'components/SidebarGroups.tsx');
+    expect(eagerFiles.has(sidebarGroupsPath), 'SidebarGroups.tsx must be in eager entry graph').toBe(true);
+    expect(eagerCss.has('styles.css'), 'styles.css must be eagerly imported').toBe(true);
+    expect(eagerCss.has('crossProject.css'), 'crossProject.css stays lazy-only').toBe(false);
+
+    // `.xp-sidebar-map-btn` is rendered by eager `SidebarGroups.tsx`, so its rules MUST live in eager `styles.css`
+    // (never only in lazy `crossProject.css`) and satisfy Bend's `cssPlacementValid` / `styledBeforeFirstClick`.
+    const sidebarMapBtnBody = ruleBody(topLevelFiles.styles, '.xp-sidebar-map-btn');
+    expect(sidebarMapBtnBody).toMatch(/display:\s*inline-flex\s*;/);
+    expect(sidebarMapBtnBody).toMatch(/text-decoration:\s*none\s*;/);
+    expect(sidebarMapBtnBody).toMatch(/white-space:\s*nowrap\s*;/);
+    expect(cssFiles.styles).toMatch(/\.xp-sidebar-map-btn:hover,\s*\.xp-sidebar-map-btn\[aria-current='page'\]\s*\{/);
+    expect(cssFiles.styles).toMatch(/\.xp-sidebar-map-btn:focus-visible\s*\{/);
+    expect(cssFiles.styles).toMatch(
+      /@media\s*\(hover:\s*none\),\s*\(pointer:\s*coarse\)\s*\{[^}]*\.xp-sidebar-map-btn\s*\{[^}]*min-height:\s*44px\s*;/,
+    );
+    expect(stripComments(crossProjectCss)).not.toMatch(/\.xp-sidebar-map-btn\b/);
+
+    // Derive the actual stylesheet load classification for `.xp-sidebar-map-btn` from which CSS file defines it.
+    const allCssFiles = readdirSync(webDir).filter((f) => f.endsWith('.css'));
+    const definingSheets = allCssFiles.filter((f) => /\.xp-sidebar-map-btn\b/.test(stripComments(readFileSync(join(webDir, f), 'utf8'))));
+    expect(definingSheets.length, '.xp-sidebar-map-btn must be defined in at least one stylesheet').toBeGreaterThan(0);
+    const mapBtnSheet: StylesheetLoad = definingSheets.some((f) => eagerCss.has(f)) ? 'eager' : 'lazy';
+    expect(cssPlacementValid('eager', mapBtnSheet)).toBe(true);
+    expect(styledBeforeFirstClick('eager', mapBtnSheet)).toBe(true);
+
+    // Generalized regression guard: no class selector defined exclusively in lazy `crossProject.css` or `filesEdit.css`
+    // may be used in a JSX `className` (static or dynamic expression) of any eagerly-mounted component.
+    const eagerClassSet = new Set<string>();
+    for (const relCss of eagerCss) {
+      const content = stripComments(readFileSync(join(webDir, relCss), 'utf8'));
+      for (const m of content.matchAll(/\.([a-zA-Z_-][a-zA-Z0-9_-]*)/g)) eagerClassSet.add(m[1]!);
+    }
+    const extractClassTokens = (src: string): string[] => {
+      const tokens: string[] = [];
+      const pushStr = (s: string) => {
+        for (const tok of s.split(/\s+/).filter(Boolean)) tokens.push(tok);
+      };
+      for (const m of src.matchAll(/\bclassName\s*=\s*(?:"([^"]*)"|'([^']*)')/g)) {
+        pushStr(m[1] ?? m[2] ?? '');
+      }
+      // Balanced-brace scan for dynamic `className={...}` expressions (template literals, ternaries, arrays).
+      for (const m of src.matchAll(/\bclassName\s*=\s*\{/g)) {
+        let i = m.index! + m[0].length;
+        let depth = 1;
+        while (i < src.length && depth > 0) {
+          if (src[i] === '{') depth++;
+          else if (src[i] === '}') depth--;
+          i++;
+        }
+        const expr = src.slice(m.index! + m[0].length, i - 1);
+        for (const lit of expr.matchAll(/'([^']*)'|"([^"]*)"|`([^`]*)`/g)) {
+          const raw =
+            lit[1] ??
+            lit[2] ??
+            (lit[3] ?? '').replace(/\$\{([^}]*)\}/g, (_, inner: string) => {
+              for (const sub of inner.matchAll(/'([^']*)'|"([^"]*)"/g)) pushStr(sub[1] ?? sub[2] ?? '');
+              return ' ';
+            });
+          pushStr(raw);
+        }
+      }
+      return tokens;
+    };
+    for (const lazySheet of ['crossProject.css', 'filesEdit.css']) {
+      expect(eagerCss.has(lazySheet), `${lazySheet} stays lazy-only`).toBe(false);
+      const lazyCss = stripComments(readFileSync(join(webDir, lazySheet), 'utf8'));
+      const lazyOnlyClasses = new Set<string>();
+      for (const m of lazyCss.matchAll(/\.([a-zA-Z_-][a-zA-Z0-9_-]*)/g)) {
+        if (!eagerClassSet.has(m[1]!)) lazyOnlyClasses.add(m[1]!);
+      }
+      for (const eagerFile of eagerFiles) {
+        if (!eagerFile.endsWith('.tsx')) continue;
+        const src = stripJsComments(readFileSync(eagerFile, 'utf8'));
+        for (const token of extractClassTokens(src)) {
+          if (lazyOnlyClasses.has(token)) {
+            expect(
+              cssPlacementValid('eager', 'lazy'),
+              `Eager component ${relative(webDir, eagerFile)} uses lazy-only ${lazySheet} class .${token}`,
+            ).toBe(true);
+          }
+        }
+      }
+    }
   });
 
   it('cross-checks Bend task_map against TS density, semantic zoom, lineage, filter, and fullscreen helpers', async () => {
@@ -12635,6 +13193,2527 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
       }
     } finally {
       rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('cross-checks project auto-advance adjustment auto-apply policy against Bend models (driving real AdjustmentReviews and Store)', async () => {
+    const proj = await load('projects');
+    const reviewModes = [
+      { ts: 'auto' as const, bend: { $: 'ReviewAuto' } },
+      { ts: 'manual' as const, bend: { $: 'ReviewManual' } },
+    ];
+    const kinds = [
+      { ts: 'add' as const, bend: { $: 'AdjAdd' } },
+      { ts: 'reopen' as const, bend: { $: 'AdjReopen' } },
+      { ts: 'purpose' as const, bend: { $: 'AdjPurpose' } },
+      { ts: 'message' as const, bend: { $: 'AdjMessage' } },
+      { ts: 'goal' as const, bend: { $: 'AdjGoal' } },
+      { ts: 'brief' as const, bend: { $: 'AdjBrief' } },
+    ];
+
+    // 1. Exhaustive 2 × 2 × 2 = 8 cross-check of shouldAutoApplyAdjustments vs adjustment_auto_applies.
+    for (const mode of reviewModes) {
+      for (const automatic of [false, true]) {
+        for (const initial of [false, true]) {
+          expect(shouldAutoApplyAdjustments(mode.ts, automatic, initial)).toBe(
+            Boolean(proj.adjustment_auto_applies!(mode.bend, automatic, initial)),
+          );
+        }
+      }
+    }
+
+    // 2. Exhaustive 6 × 2 = 12 cross-check of canAutoApplyAdjustmentItem vs adjustment_item_auto_applicable,
+    //    and 96-case combined cross-check against auto_apply_item_permitted.
+    for (const kind of kinds) {
+      for (const purposeByUser of [false, true]) {
+        const itemOk = canAutoApplyAdjustmentItem(kind.ts, purposeByUser);
+        expect(itemOk).toBe(Boolean(proj.adjustment_item_auto_applicable!(kind.bend, purposeByUser)));
+        for (const mode of reviewModes) {
+          for (const automatic of [false, true]) {
+            for (const initial of [false, true]) {
+              expect(shouldAutoApplyAdjustments(mode.ts, automatic, initial) && itemOk).toBe(
+                Boolean(proj.auto_apply_item_permitted!(mode.bend, automatic, initial, kind.bend, purposeByUser)),
+              );
+            }
+          }
+        }
+      }
+    }
+
+    // 3. Drive real AdjustmentReviews + Store across review modes (auto/manual) and triggers (activity/request/initial).
+    const makeChat = (id: string, title: string, createdAt: number) => ({
+      id,
+      title,
+      createdAt,
+      updatedAt: createdAt,
+      agents: [],
+      settings: { mode: 'roundtable' as const, rounds: 1, maxHops: 4, permission: 'edit' as const, cwd: process.cwd() },
+      messages: [],
+      agentState: {},
+      worktrees: {},
+    });
+    const db = openDatabase(':memory:');
+    try {
+      const store = new Store(db);
+      const scenarios = [
+        { id: 'auto-act', review: 'auto' as const, trigger: 'activity' as const, automatic: true, initial: false },
+        { id: 'manual-act', review: 'manual' as const, trigger: 'activity' as const, automatic: true, initial: false },
+        { id: 'auto-req', review: 'auto' as const, trigger: 'request' as const, automatic: false, initial: false },
+        { id: 'auto-init', review: 'auto' as const, trigger: 'initial' as const, automatic: false, initial: true },
+      ];
+      for (const sc of scenarios) {
+        store.createGroup({ id: sc.id, name: sc.id });
+        store.setTaskGroup(sc.id, true, 'Original goal', 1, { review: sc.review, brief: '## Original brief' });
+        const agentChat = makeChat(`${sc.id}-agent`, 'AgentOwned', 1);
+        const userChat = makeChat(`${sc.id}-user`, 'UserOwned', 2);
+        store.create(agentChat);
+        store.create(userChat);
+        store.moveToGroup(agentChat.id, sc.id);
+        store.moveToGroup(userChat.id, sc.id);
+        store.setTaskPurpose(agentChat.id, 'Old agent remit', 'agent');
+        store.setTaskPurpose(userChat.id, 'User remit', 'user');
+        const doneCard = store.addTaskCard(sc.id, { title: 'Done card', status: 'done', author: { kind: 'user' } })!;
+        const opened: string[] = [];
+        const woken: string[] = [];
+        const proposedItems = [
+          { id: 'i-add', kind: 'add' as const, title: 'Follow-up', purpose: 'Own follow-up', message: 'Start follow-up', reason: 'Add' },
+          { id: 'i-reopen', kind: 'reopen' as const, cardId: doneCard.id, title: doneCard.title, reason: 'Reopen' },
+          {
+            id: 'i-p-agent',
+            kind: 'purpose' as const,
+            threadId: agentChat.id,
+            title: agentChat.title,
+            previous: 'Old agent remit',
+            purpose: 'Updated agent remit',
+            reason: 'Refine agent remit',
+          },
+          {
+            id: 'i-p-user',
+            kind: 'purpose' as const,
+            threadId: userChat.id,
+            title: userChat.title,
+            previous: 'User remit',
+            purpose: 'Attempt overwrite user remit',
+            reason: 'Refine user remit',
+          },
+          {
+            id: 'i-msg',
+            kind: 'message' as const,
+            threadId: agentChat.id,
+            title: agentChat.title,
+            message: 'Please finish handoff',
+            reason: 'Nudge',
+          },
+          { id: 'i-goal', kind: 'goal' as const, title: sc.id, previous: 'Original goal', goal: 'Hijacked goal', reason: 'Change goal' },
+          {
+            id: 'i-brief',
+            kind: 'brief' as const,
+            title: sc.id,
+            previous: '## Original brief',
+            brief: '## Hijacked brief',
+            reason: 'Change brief',
+          },
+        ];
+        const reviews = new AdjustmentReviews(store, { adjustments: async () => proposedItems } as never, {
+          unavailable: () => undefined,
+          create: (_gid, threads) => threads.map((th, idx) => makeChat(`${sc.id}-new-${idx}`, th.title, 10 + idx)),
+          open: async (_gid, cid) => {
+            opened.push(cid);
+          },
+          wake: (cid) => {
+            woken.push(cid);
+          },
+          projectPermission: () => 'edit',
+        });
+
+        if (sc.trigger === 'activity') reviews.activity(sc.id);
+        else if (sc.trigger === 'request') reviews.request(sc.id, 'Check board', null, false);
+        else reviews.request(sc.id, '', null, true);
+        await reviews.settled();
+
+        const bendMode = sc.review === 'auto' ? { $: 'ReviewAuto' } : { $: 'ReviewManual' };
+        const expectAuto = Boolean(proj.adjustment_auto_applies!(bendMode, sc.automatic, sc.initial));
+
+        // Goal, brief, and user-owned purpose are NEVER written autonomously under ANY scenario.
+        expect(store.getGroup(sc.id)!.task!.goal).toBe('Original goal');
+        expect(store.projectBriefText(sc.id)).toBe('## Original brief');
+        expect(store.taskThreads(sc.id).find((th) => th.id === userChat.id)?.purpose).toBe('User remit');
+        expect(store.taskThreads(sc.id).find((th) => th.id === userChat.id)?.purposeBy).toBe('user');
+
+        // Auto-applicable board/task items apply iff Bend adjustment_auto_applies is true.
+        expect(opened.length === 1).toBe(expectAuto);
+        expect(woken).toEqual(expectAuto ? [agentChat.id] : []);
+        expect(store.taskCard(sc.id, doneCard.id)?.status === 'doing').toBe(expectAuto);
+        expect(store.taskThreads(sc.id).find((th) => th.id === agentChat.id)?.purpose === 'Updated agent remit').toBe(expectAuto);
+
+        const remainingKinds = (store.adjustmentPlan(sc.id)?.items ?? []).map((it) => it.kind).sort();
+        if (expectAuto) {
+          // Only goal, brief, and user-owned purpose remain proposed for user confirmation.
+          expect(remainingKinds).toEqual(['brief', 'goal', 'purpose']);
+          // Auto-applied message carries lead-adjustment provenance (never user-originated).
+          const sent = store.taskMessages(sc.id).find((m) => m.text === 'Please finish handoff');
+          expect(sent?.from?.threadId).toBe(ADJUSTMENT_LEAD_SENDER);
+          expect(sent?.fromPermission).toBe('edit');
+          // Direct reserveAutoAdjustments MUST refuse goal/brief/user-owned purpose.
+          const remPlan = store.storedAdjustments(sc.id)!;
+          for (const rem of remPlan.items!) {
+            expect(() => store.reserveAutoAdjustments(sc.id, remPlan.version, [rem.id], [])).toThrow();
+          }
+        } else {
+          expect(remainingKinds).toEqual(['add', 'brief', 'goal', 'message', 'purpose', 'purpose', 'reopen']);
+          // Direct reserveAutoAdjustments MUST also enforce shouldAutoApplyAdjustments() at the store transaction level.
+          const blockedPlan = store.storedAdjustments(sc.id)!;
+          expect(() => store.reserveAutoAdjustments(sc.id, blockedPlan.version, ['i-reopen'], [])).toThrow();
+        }
+      }
+    } finally {
+      db.close();
+    }
+  });
+
+  it('cross-checks long-term memory Settings UI isolation and scope/kind search filters against Bend features.bend', async () => {
+    const feat = await load('features');
+    const { hasActiveSearchFilters, matchesKindFilter, matchesScopeFilter, memoryEmptyKind, memoryPanelReducer, shownNotes } =
+      await import('../src/web/memory');
+    type ScopeFilter = import('../src/web/memory').MemoryScopeFilter;
+    type KindFilter = import('../src/web/memory').MemoryKindFilter;
+    type PanelState = import('../src/web/memory').MemoryPanelState;
+    type PanelAction = import('../src/web/memory').MemoryPanelAction;
+    type MemoryNote = import('../src/shared/types').MemoryNote;
+    type MemoryKind = import('../src/shared/types').MemoryKind;
+
+    const noteScopes = [
+      { cwd: undefined, groupId: undefined, bend: { $: 'MemUiEverywhere' }, addCwd: '' },
+      { cwd: '/work/a', groupId: undefined, bend: { $: 'MemUiFolderA' }, addCwd: '/work/a' },
+      { cwd: '/work/b', groupId: undefined, bend: { $: 'MemUiFolderB' }, addCwd: '/work/b' },
+      { cwd: undefined, groupId: 'g_1', bend: { $: 'MemUiGroupA' }, addCwd: '' },
+    ] as const;
+    const scopeFilters: { ts: ScopeFilter; bend: { $: string } }[] = [
+      { ts: 'all', bend: { $: 'MemFilterScopeAll' } },
+      { ts: 'everywhere', bend: { $: 'MemFilterScopeEverywhere' } },
+      { ts: 'folder:/work/a', bend: { $: 'MemFilterScopeFolderA' } },
+      { ts: 'folder:/work/b', bend: { $: 'MemFilterScopeFolderB' } },
+      { ts: 'group:g_1', bend: { $: 'MemFilterScopeGroupA' } },
+    ];
+    const noteKinds: { ts: MemoryNote['kind']; addKind: MemoryKind | ''; bend: { $: string } }[] = [
+      { ts: undefined, addKind: '', bend: { $: 'MemUiKindNone' } },
+      { ts: 'fact', addKind: 'fact', bend: { $: 'MemUiKindFact' } },
+      { ts: 'preference', addKind: 'preference', bend: { $: 'MemUiKindPref' } },
+      { ts: 'decision', addKind: 'decision', bend: { $: 'MemUiKindDec' } },
+      { ts: 'temporary', addKind: 'temporary', bend: { $: 'MemUiKindTemp' } },
+    ];
+    const kindFilters: { ts: KindFilter; bend: { $: string } }[] = [
+      { ts: 'all', bend: { $: 'MemFilterKindAll' } },
+      { ts: 'none', bend: { $: 'MemFilterKindNone' } },
+      { ts: 'fact', bend: { $: 'MemFilterKindFact' } },
+      { ts: 'preference', bend: { $: 'MemFilterKindPref' } },
+      { ts: 'decision', bend: { $: 'MemFilterKindDec' } },
+      { ts: 'temporary', bend: { $: 'MemFilterKindTemp' } },
+    ];
+    const states: { ts: MemoryNote['state']; bend: { $: string } }[] = [
+      { ts: 'active', bend: { $: 'MemUiActive' } },
+      { ts: 'pending', bend: { $: 'MemUiPending' } },
+      { ts: 'archived', bend: { $: 'MemUiArchived' } },
+    ];
+
+    // 1. Exhaustive scope filter matrix (4 × 5 = 20 states).
+    for (const sc of noteScopes) {
+      for (const sf of scopeFilters) {
+        expect(matchesScopeFilter({ cwd: sc.cwd, groupId: sc.groupId }, sf.ts)).toBe(
+          Boolean(feat.memory_ui_matches_scope!(sc.bend, sf.bend)),
+        );
+      }
+    }
+
+    // 2. Exhaustive kind filter matrix (5 × 6 = 30 states).
+    for (const nk of noteKinds) {
+      for (const kf of kindFilters) {
+        expect(matchesKindFilter({ kind: nk.ts }, kf.ts)).toBe(Boolean(feat.memory_ui_matches_kind!(nk.bend, kf.bend)));
+      }
+    }
+
+    // 3. Exhaustive active-filter & empty-kind matrix (2 × 5 × 6 = 60 states).
+    for (const hasQuery of [false, true]) {
+      for (const sf of scopeFilters) {
+        for (const kf of kindFilters) {
+          const filter = { query: hasQuery ? 'pnpm' : '   ', scope: sf.ts, kind: kf.ts };
+          expect(hasActiveSearchFilters(filter)).toBe(Boolean(feat.memory_ui_has_active_filter!(hasQuery, sf.bend, kf.bend)));
+          const bendEmpty = feat.memory_ui_empty_kind!(hasQuery, sf.bend, kf.bend) as { $: string };
+          expect(memoryEmptyKind(filter)).toBe(bendEmpty.$ === 'MemUiNoMatch' ? 'no-match' : 'empty');
+        }
+      }
+    }
+
+    // 4. Exhaustive shownNotes cross-check across state × scope × kind × tab × filters × text match.
+    for (const ns of states) {
+      for (const nsc of noteScopes) {
+        for (const nk of noteKinds) {
+          const sample: MemoryNote = {
+            id: 'm_bend',
+            text: 'Uses pnpm for builds',
+            ...(nsc.cwd ? { cwd: nsc.cwd } : {}),
+            ...(nsc.groupId ? { groupId: nsc.groupId } : {}),
+            ...(nk.ts ? { kind: nk.ts } : {}),
+            basis: 'user',
+            state: ns.ts,
+            author: { kind: 'user' },
+            createdAt: 1,
+            updatedAt: 1,
+          };
+          for (const tab of states) {
+            for (const sf of scopeFilters) {
+              for (const kf of kindFilters) {
+                for (const textOk of [true, false]) {
+                  const query = textOk ? 'pnpm' : 'definitely-absent-token';
+                  const actual = shownNotes([sample], tab.ts, { query, scope: sf.ts, kind: kf.ts }).length === 1;
+                  const expected = Boolean(feat.memory_ui_note_matches!(ns.bend, nsc.bend, nk.bend, tab.bend, sf.bend, kf.bend, textOk));
+                  expect(actual).toBe(expected);
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+
+    // 5. Cross-check Add-a-note vs Search/browse isolation reducer across all 8 action kinds.
+    const toBendScope = (cwd: string) =>
+      cwd === '/work/a' ? { $: 'MemUiFolderA' } : cwd === '/work/b' ? { $: 'MemUiFolderB' } : { $: 'MemUiEverywhere' };
+    const toBendKind = (k: MemoryKind | '') => noteKinds.find((x) => x.addKind === k)!.bend;
+    const toBendScopeFilter = (s: ScopeFilter) => scopeFilters.find((x) => x.ts === s)!.bend;
+    const toBendKindFilter = (k: KindFilter) => kindFilters.find((x) => x.ts === k)!.bend;
+
+    const initialStates: PanelState[] = [
+      {
+        add: { text: 'Use pnpm', cwd: '/work/a', kind: 'preference' },
+        search: { query: 'deploy', scope: 'folder:/work/b', kind: 'decision' },
+      },
+      {
+        add: { text: '', cwd: '', kind: '' },
+        search: { query: '', scope: 'all', kind: 'all' },
+      },
+    ];
+    const toBendState = (st: PanelState) => ({
+      $: 'MemUiPanelState',
+      add: {
+        $: 'MemUiAddDraft',
+        has_text: Boolean(st.add.text.trim()),
+        scope: toBendScope(st.add.cwd),
+        kind: toBendKind(st.add.kind),
+      },
+      search: {
+        $: 'MemUiSearchState',
+        has_query: Boolean(st.search.query.trim()),
+        scope: toBendScopeFilter(st.search.scope),
+        kind: toBendKindFilter(st.search.kind),
+      },
+    });
+    const actions: { ts: PanelAction; bend: Record<string, unknown> }[] = [
+      { ts: { type: 'set-add-text', text: '' }, bend: { $: 'MemActSetAddText', has_text: false } },
+      { ts: { type: 'set-add-text', text: 'Prefer Vitest' }, bend: { $: 'MemActSetAddText', has_text: true } },
+      { ts: { type: 'set-add-cwd', cwd: '/work/b' }, bend: { $: 'MemActSetAddScope', scope: { $: 'MemUiFolderB' } } },
+      { ts: { type: 'set-add-cwd', cwd: '' }, bend: { $: 'MemActSetAddScope', scope: { $: 'MemUiEverywhere' } } },
+      { ts: { type: 'set-add-kind', kind: 'fact' }, bend: { $: 'MemActSetAddKind', kind: { $: 'MemUiKindFact' } } },
+      { ts: { type: 'clear-add-after-submit' }, bend: { $: 'MemActClearAddSubmit' } },
+      { ts: { type: 'set-search-query', query: '' }, bend: { $: 'MemActSetSearchQuery', has_query: false } },
+      { ts: { type: 'set-search-query', query: 'pnpm' }, bend: { $: 'MemActSetSearchQuery', has_query: true } },
+      {
+        ts: { type: 'set-search-scope', scope: 'everywhere' },
+        bend: { $: 'MemActSetSearchScope', scope: { $: 'MemFilterScopeEverywhere' } },
+      },
+      {
+        ts: { type: 'set-search-scope', scope: 'group:g_1' },
+        bend: { $: 'MemActSetSearchScope', scope: { $: 'MemFilterScopeGroupA' } },
+      },
+      {
+        ts: { type: 'set-search-scope', scope: 'all' },
+        bend: { $: 'MemActSetSearchScope', scope: { $: 'MemFilterScopeAll' } },
+      },
+      { ts: { type: 'set-search-kind', kind: 'none' }, bend: { $: 'MemActSetSearchKind', kind: { $: 'MemFilterKindNone' } } },
+      { ts: { type: 'reset-search' }, bend: { $: 'MemActResetSearch' } },
+    ];
+    for (const initial of initialStates) {
+      for (const act of actions) {
+        const nextTs = memoryPanelReducer(initial, act.ts);
+        const nextBend = feat.memory_ui_reduce!(toBendState(initial), act.bend) as {
+          add: { has_text: boolean; scope: { $: string }; kind: { $: string } };
+          search: { has_query: boolean; scope: { $: string }; kind: { $: string } };
+        };
+        expect(Boolean(nextTs.add.text.trim())).toBe(Boolean(nextBend.add.has_text));
+        expect(toBendScope(nextTs.add.cwd).$).toBe(nextBend.add.scope.$);
+        expect(toBendKind(nextTs.add.kind).$).toBe(nextBend.add.kind.$);
+        expect(Boolean(nextTs.search.query.trim())).toBe(Boolean(nextBend.search.has_query));
+        expect(toBendScopeFilter(nextTs.search.scope).$).toBe(nextBend.search.scope.$);
+        expect(toBendKindFilter(nextTs.search.kind).$).toBe(nextBend.search.kind.$);
+      }
+    }
+  });
+
+  it('cross-checks Bend project ledger auto-switch promotion and UI Add/Search isolation & category filtering against real Store and src/web/projectLedger.ts', async () => {
+    const feat = await load('features');
+    const { ledgerPanelReducer, matchesLedgerCategory, hasActiveLedgerFilters, ledgerEmptyKind, shownLedgerEntries } =
+      await import('../src/web/projectLedger');
+    type LedgerCategory = import('../src/shared/types').LedgerCategory;
+    type LedgerState = import('../src/shared/types').LedgerState;
+    type LedgerEntry = import('../src/shared/types').ProjectLedgerEntry;
+    type CatFilter = import('../src/web/projectLedger').LedgerCategoryFilter;
+    type PanelState = import('../src/web/projectLedger').LedgerPanelState;
+    type PanelAction = import('../src/web/projectLedger').LedgerPanelAction;
+
+    // 1. Live SQLite Store + Orchestrator.taskReviewChanged() cross-check against `project_ledger_state_on_auto_switch`.
+    const states: { ts: LedgerState; bend: Record<string, unknown> }[] = [
+      { ts: 'active', bend: { $: 'MemUiActive' } },
+      { ts: 'pending', bend: { $: 'MemUiPending' } },
+      { ts: 'archived', bend: { $: 'MemUiArchived' } },
+    ];
+    const tagToState: Record<string, LedgerState> = {
+      MemUiActive: 'active',
+      MemUiPending: 'pending',
+      MemUiArchived: 'archived',
+    };
+    const db = openDatabase(':memory:');
+    try {
+      const store = new Store(db);
+      const settings = new SettingsStore(db);
+      const hub = new Hub();
+      const orch = new Orchestrator(store, hub, settings);
+      for (const switchToAuto of [true, false]) {
+        for (const st of states) {
+          const gid = `g_bend_ledger_${switchToAuto ? 'auto' : 'manual'}_${st.ts}`;
+          const eid = `pl_${gid}`;
+          store.createGroup({ id: gid, name: gid });
+          store.setTaskGroup(gid, true, 'Goal', 50, { review: switchToAuto ? 'manual' : 'auto' });
+          store.saveProjectLedgerEntry({
+            id: eid,
+            groupId: gid,
+            category: 'constraint',
+            text: 'Test entry',
+            state: st.ts,
+            author: { kind: 'agent', name: 'Claude', provider: 'claude' },
+            createdAt: 100,
+            updatedAt: 100,
+          });
+          store.setTaskGroup(gid, true, 'Goal', 50, { review: switchToAuto ? 'auto' : 'manual' });
+          orch.taskReviewChanged(gid);
+          const actual = store.projectLedgerEntry(eid)!.state;
+          const bendNext = feat.project_ledger_state_on_auto_switch!(st.bend, switchToAuto) as { $: string };
+          expect(actual, `${st.ts}/auto=${switchToAuto}`).toBe(tagToState[bendNext.$]);
+        }
+      }
+    } finally {
+      db.close();
+    }
+
+    // 2. Exhaustive category filter cross-check.
+    const categories: { ts: LedgerCategory; bend: Record<string, unknown> }[] = [
+      { ts: 'constraint', bend: { $: 'LedgerCatConstraint' } },
+      { ts: 'decision', bend: { $: 'LedgerCatDecision' } },
+      { ts: 'open_question', bend: { $: 'LedgerCatOpenQuestion' } },
+      { ts: 'correction', bend: { $: 'LedgerCatCorrection' } },
+    ];
+    const catFilters: { ts: CatFilter; bend: Record<string, unknown> }[] = [
+      { ts: 'all', bend: { $: 'LedgerFilterAll' } },
+      { ts: 'constraint', bend: { $: 'LedgerFilterConstraint' } },
+      { ts: 'decision', bend: { $: 'LedgerFilterDecision' } },
+      { ts: 'open_question', bend: { $: 'LedgerFilterOpenQuestion' } },
+      { ts: 'correction', bend: { $: 'LedgerFilterCorrection' } },
+    ];
+
+    for (const c of categories) {
+      for (const cf of catFilters) {
+        expect(matchesLedgerCategory({ category: c.ts }, cf.ts)).toBe(Boolean(feat.ledger_ui_matches_category!(c.bend, cf.bend)));
+        for (const textOk of [true, false]) {
+          const sample: LedgerEntry = {
+            id: 'pl_x',
+            groupId: 'g1',
+            category: c.ts,
+            text: 'alpha sentinel',
+            state: 'active',
+            author: { kind: 'user' },
+            createdAt: 1,
+            updatedAt: 1,
+          };
+          const actual = shownLedgerEntries([sample], { category: cf.ts, query: textOk ? 'alpha' : 'zzz-nomatch' }).length === 1;
+          expect(actual).toBe(Boolean(feat.ledger_ui_entry_matches!(c.bend, cf.bend, textOk)));
+        }
+      }
+    }
+
+    // 3. Active filter & empty-state cross-check.
+    for (const hasQuery of [false, true]) {
+      for (const cf of catFilters) {
+        const filter = { query: hasQuery ? 'wal' : '   ', category: cf.ts };
+        expect(hasActiveLedgerFilters(filter)).toBe(Boolean(feat.ledger_ui_has_active_filter!(hasQuery, cf.bend)));
+        const bendEmpty = feat.ledger_ui_empty_kind!(hasQuery, cf.bend) as { $: string };
+        expect(ledgerEmptyKind(filter)).toBe(bendEmpty.$ === 'MemUiNoMatch' ? 'no-match' : 'empty');
+      }
+    }
+
+    // 4. Add-entry vs Search/filter reducer isolation cross-check across all 6 action kinds.
+    const toBendCat = (c: LedgerCategory) => categories.find((x) => x.ts === c)!.bend;
+    const toBendCatFilter = (c: CatFilter) => catFilters.find((x) => x.ts === c)!.bend;
+    const toBendState = (st: PanelState) => ({
+      $: 'LedgerUiPanelState',
+      add: {
+        $: 'LedgerUiAddDraft',
+        has_text: Boolean(st.add.text.trim()),
+        category: toBendCat(st.add.category),
+      },
+      search: {
+        $: 'LedgerUiSearchState',
+        has_query: Boolean(st.search.query.trim()),
+        category: toBendCatFilter(st.search.category),
+      },
+    });
+    const initials: PanelState[] = [
+      { add: { text: 'Use WAL', category: 'decision' }, search: { query: 'local', category: 'constraint' } },
+      { add: { text: '', category: 'constraint' }, search: { query: '', category: 'all' } },
+    ];
+    const actions: { ts: PanelAction; bend: Record<string, unknown> }[] = [
+      { ts: { type: 'set-add-text', text: '' }, bend: { $: 'LedgerActSetAddText', has_text: false } },
+      { ts: { type: 'set-add-text', text: 'Pin Node 24' }, bend: { $: 'LedgerActSetAddText', has_text: true } },
+      ...categories.map((c) => ({
+        ts: { type: 'set-add-category', category: c.ts } as PanelAction,
+        bend: { $: 'LedgerActSetAddCategory', category: c.bend },
+      })),
+      { ts: { type: 'clear-add-after-submit' }, bend: { $: 'LedgerActClearAddSubmit' } },
+      { ts: { type: 'set-search-query', query: '' }, bend: { $: 'LedgerActSetSearchQuery', has_query: false } },
+      { ts: { type: 'set-search-query', query: 'node' }, bend: { $: 'LedgerActSetSearchQuery', has_query: true } },
+      ...catFilters.map((cf) => ({
+        ts: { type: 'set-search-category', category: cf.ts } as PanelAction,
+        bend: { $: 'LedgerActSetSearchCategory', category: cf.bend },
+      })),
+      { ts: { type: 'reset-search' }, bend: { $: 'LedgerActResetSearch' } },
+      { ts: { type: 'reset-all' }, bend: { $: 'LedgerActResetAll' } },
+    ];
+    for (const init of initials) {
+      for (const act of actions) {
+        const nextTs = ledgerPanelReducer(init, act.ts);
+        const nextBend = feat.ledger_ui_reduce!(toBendState(init), act.bend) as {
+          add: { has_text: boolean; category: { $: string } };
+          search: { has_query: boolean; category: { $: string } };
+        };
+        expect(Boolean(nextTs.add.text.trim())).toBe(Boolean(nextBend.add.has_text));
+        expect(toBendCat(nextTs.add.category).$).toBe(nextBend.add.category.$);
+        expect(Boolean(nextTs.search.query.trim())).toBe(Boolean(nextBend.search.has_query));
+        expect(toBendCatFilter(nextTs.search.category).$).toBe(nextBend.search.category.$);
+      }
+    }
+  });
+
+  it('cross-checks project sharing invariants against bend/project_share.bend', async () => {
+    const ps = await load('project_share');
+    const gist = { owner: 'alice', id: 'a1b2c3d4e5f60718293a4b5c6d7e8f90' };
+    const base = 'https://harnessrelay.app/share/';
+
+    // 1. Viewer link classification & target=_top / target=_blank+noopener policy across all 6 link classes + adversarial inputs.
+    const linkCases: Array<{ href: string; bend: { $: string } }> = [
+      { href: '', bend: { $: 'InEmpty' } },
+      { href: '   ', bend: { $: 'InEmpty' } },
+      { href: '#board', bend: { $: 'InHashAnchor' } },
+      { href: '  #overview  ', bend: { $: 'InHashAnchor' } },
+      { href: 'relay-share-page:task-1.html#msg-abc', bend: { $: 'InValidProjectPage' } },
+      { href: 'relay-share-page:index.html', bend: { $: 'InValidProjectPage' } },
+      { href: 'relay-share-page:../evil.html', bend: { $: 'InInvalidProjectPage' } },
+      { href: 'relay-share-page:index.html#anchor', bend: { $: 'InInvalidProjectPage' } },
+      { href: 'relay-share-page:task-0.html', bend: { $: 'InInvalidProjectPage' } },
+      { href: 'relay-share-page:task-10000.html', bend: { $: 'InInvalidProjectPage' } },
+      { href: 'https://example.com/report', bend: { $: 'InExternalSafe' } },
+      { href: '  MAILTO:team@example.com  ', bend: { $: 'InExternalSafe' } },
+      { href: 'javascript:alert(1)', bend: { $: 'InUnsafeScheme' } },
+      { href: '  JAVASCRIPT:alert(1)', bend: { $: 'InUnsafeScheme' } },
+      { href: 'data:text/html,<h1>x</h1>', bend: { $: 'InUnsafeScheme' } },
+    ];
+    const modeMap: Record<string, string> = {
+      'same-page': 'LinkSamePage',
+      'same-gist-top': 'LinkSameGistTop',
+      'external-blank': 'LinkExternalBlank',
+      blocked: 'LinkBlocked',
+    };
+    for (const tc of linkCases) {
+      const bendMode = ps.viewer_link_mode!(tc.bend) as { $: string };
+      expect(modeMap[classifyViewerLink(tc.href)], tc.href).toBe(bendMode.$);
+      const plan = viewerLinkPlan(tc.href, gist, base);
+      const actualTop = Boolean(plan && !plan.blocked && plan.target === '_top');
+      const actualBlankNoopener = Boolean(plan && !plan.blocked && plan.target === '_blank' && plan.rel === 'noopener noreferrer');
+      expect(actualTop, tc.href).toBe(Boolean(ps.link_uses_top_target!(bendMode)));
+      expect(actualBlankNoopener, tc.href).toBe(Boolean(ps.link_uses_blank_noopener!(bendMode)));
+    }
+
+    // 2. Upload transport mode (0 subpages -> single-gist; >=1 subpages -> multi-page-git).
+    for (const hasSubpages of [false, true]) {
+      const bendUpload = ps.project_share_upload_mode!(hasSubpages) as { $: string };
+      expect(projectShareUploadMode(hasSubpages ? 2 : 0)).toBe(bendUpload.$ === 'UploadMultiPageGit' ? 'multi-page-git' : 'single-gist');
+    }
+
+    // 3. Task shareability (exhaustive 2×2).
+    for (const streaming of [false, true]) {
+      for (const hasMessages of [false, true]) {
+        expect(projectTaskShareable(streaming, hasMessages ? 3 : 0)).toBe(Boolean(ps.project_task_shareable!(streaming, hasMessages)));
+      }
+    }
+
+    // 4. Share creation gate (exhaustive 2^6 = 64 combinations including task count cap).
+    for (const busy of [false, true]) {
+      for (const hasContent of [false, true]) {
+        for (const selectedStreaming of [false, true]) {
+          for (const filesReady of [false, true]) {
+            for (const filesOverLimit of [false, true]) {
+              for (const tasksOverLimit of [false, true]) {
+                expect(projectShareCanCreate({ busy, hasContent, selectedStreaming, filesReady, filesOverLimit, tasksOverLimit })).toBe(
+                  Boolean(ps.project_share_can_create!(busy, hasContent, selectedStreaming, filesReady, filesOverLimit, tasksOverLimit)),
+                );
+              }
+            }
+          }
+        }
+      }
+    }
+
+    // 5. Ledger & message privacy filters (exhaustive).
+    const ledgerStates: Array<{ ts: 'active' | 'pending' | 'archived'; bend: { $: string } }> = [
+      { ts: 'active', bend: { $: 'LedgerActive' } },
+      { ts: 'pending', bend: { $: 'LedgerPending' } },
+      { ts: 'archived', bend: { $: 'LedgerArchived' } },
+    ];
+    for (const ls of ledgerStates) {
+      expect(projectLedgerShareable(ls.ts)).toBe(Boolean(ps.project_ledger_shareable!(ls.bend)));
+    }
+    for (const held of [false, true]) {
+      for (const hasText of [false, true]) {
+        expect(projectMessageShareable(held, hasText)).toBe(Boolean(ps.project_message_shareable!(held, hasText)));
+      }
+    }
+
+    // 6. SVG map label visual-width ellipsis rule across empty, zero-budget, CJK, emoji, and ASCII titles.
+    const svgLabelCases: Array<{ label: string; budget: number; nonEmpty: boolean; hasBudget: boolean; exceeds: boolean }> = [
+      { label: '', budget: 0, nonEmpty: false, hasBudget: false, exceeds: false },
+      { label: '', budget: 0, nonEmpty: false, hasBudget: false, exceeds: true },
+      { label: '', budget: 21, nonEmpty: false, hasBudget: true, exceeds: false },
+      { label: '', budget: 21, nonEmpty: false, hasBudget: true, exceeds: true },
+      { label: '核心', budget: 0, nonEmpty: true, hasBudget: false, exceeds: false },
+      { label: '加入主畫面 E2E 驗收、文件更新與 Pages 部署', budget: 0, nonEmpty: true, hasBudget: false, exceeds: true },
+      { label: 'Backend API', budget: 21, nonEmpty: true, hasBudget: true, exceeds: false },
+      { label: '核心戰鬥', budget: 21, nonEmpty: true, hasBudget: true, exceeds: false },
+      { label: '加入主畫面 E2E 驗收、文件更新與 Pages 部署', budget: 21, nonEmpty: true, hasBudget: true, exceeds: true },
+      { label: '區網雙人對戰流程、輸入與大廳 QR 介面整合', budget: 21, nonEmpty: true, hasBudget: true, exceeds: true },
+      { label: '🚀 Very long English task title that exceeds box width', budget: 21, nonEmpty: true, hasBudget: true, exceeds: true },
+    ];
+    for (const c of svgLabelCases) {
+      expect(clipSvgLabel(c.label, c.budget).endsWith('…')).toBe(Boolean(ps.svg_label_uses_ellipsis!(c.nonEmpty, c.hasBudget, c.exceeds)));
+    }
+  });
+
+  it('office preview notice, text-action guards, reads-as-page, link/image allowlists, and ZIP gate match bend/features.bend', async () => {
+    const features = await load('features');
+
+    // 1. Every rendered Office data kind maps to an explicit notice kind.
+    const dataKinds = [
+      { ts: 'document' as const, bend: { $: 'OfficeDataDocument' }, noticeTag: 'OfficeNoticeDocument', fmt: 'docx' as const },
+      { ts: 'spreadsheet' as const, bend: { $: 'OfficeDataSpreadsheet' }, noticeTag: 'OfficeNoticeSpreadsheet', fmt: 'xlsx' as const },
+      { ts: 'presentation' as const, bend: { $: 'OfficeDataPresentation' }, noticeTag: 'OfficeNoticePresentation', fmt: 'pptx' as const },
+      { ts: 'embedded-pdf' as const, bend: { $: 'OfficeDataEmbeddedPdf' }, noticeTag: 'OfficeNoticeIworkPdf', fmt: 'pages' as const },
+      { ts: 'embedded-image' as const, bend: { $: 'OfficeDataEmbeddedImage' }, noticeTag: 'OfficeNoticeIworkImage', fmt: 'pages' as const },
+    ];
+    const noticeTagMap: Record<string, string> = {
+      document: 'OfficeNoticeDocument',
+      spreadsheet: 'OfficeNoticeSpreadsheet',
+      presentation: 'OfficeNoticePresentation',
+      'iwork-pdf': 'OfficeNoticeIworkPdf',
+      'iwork-image': 'OfficeNoticeIworkImage',
+    };
+    for (const dk of dataKinds) {
+      const tsNotice = officeNoticeKind(dk.fmt, dk.ts);
+      const bendNotice = features.office_notice_kind!(dk.bend) as { $: string };
+      expect(noticeTagMap[tsNotice]).toBe(bendNotice.$);
+      expect(bendNotice.$).toBe(dk.noticeTag);
+      expect(Boolean(features.office_notice_is_explicit!(bendNotice))).toBe(true);
+    }
+
+    // 2. Exhaustive cross-check of office_allows_text_actions and office_copy_allowed (2^8 = 256 cases).
+    for (const isOffice of [false, true]) {
+      expect(officeAllowsTextActions(isOffice)).toBe(Boolean(features.office_allows_text_actions!(isOffice)));
+    }
+    for (const editing of [false, true]) {
+      for (const pdf of [false, true]) {
+        for (const office of [false, true]) {
+          for (const failed of [false, true]) {
+            for (const isText of [false, true]) {
+              for (const truncated of [false, true]) {
+                for (const whole of [false, true]) {
+                  for (const hasText of [false, true]) {
+                    const tsCopy =
+                      copyableText(
+                        {
+                          path: office ? 'memo.rtf' : 'notes.txt',
+                          size: hasText ? 10 : 0,
+                          mtime: 0,
+                          kind: isText ? 'text' : 'binary',
+                          ...(isText ? { text: hasText ? '{\\rtf1 hi}' : '' } : {}),
+                          ...(truncated ? { truncated: true } : {}),
+                          ...(whole ? { whole: true } : {}),
+                        },
+                        { editing, pdf, office, failed },
+                      ) !== undefined;
+                    const bendCopy = Boolean(
+                      features.office_copy_allowed!(editing, pdf, office, failed, isText, truncated, whole, hasText),
+                    );
+                    expect(tsCopy).toBe(bendCopy);
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+
+    // 3. Exhaustive cross-check of isFileEditable against office_editable (2^4 = 16 cases).
+    for (const pdf of [false, true]) {
+      for (const office of [false, true]) {
+        for (const failed of [false, true]) {
+          for (const canEditPreview of [false, true]) {
+            const tsEditable = isFileEditable({ pdf, office, failed, canEditPreview });
+            const bendEditable = Boolean(features.office_editable!(pdf, office, failed, canEditPreview));
+            expect(tsEditable).toBe(bendEditable);
+          }
+        }
+      }
+    }
+
+    // 4. Exhaustive cross-check of previewReadsAsPage against office_reads_as_page (2^4 = 16 cases).
+    for (const editing of [false, true]) {
+      for (const pdf of [false, true]) {
+        for (const office of [false, true]) {
+          for (const isMedia of [false, true]) {
+            const tsReads = previewReadsAsPage(isMedia ? 'image' : 'binary', { editing, pdf, office });
+            const bendReads = Boolean(features.office_reads_as_page!(editing, pdf, office, isMedia));
+            expect(tsReads).toBe(bendReads);
+          }
+        }
+      }
+    }
+
+    // 4. Hyperlink allowlist parity against office_href_allowed.
+    const hrefCases: Array<{ url: string; bend: { $: string } }> = [
+      { url: 'http://example.com', bend: { $: 'HrefHttp' } },
+      { url: 'https://example.com/doc', bend: { $: 'HrefHttps' } },
+      { url: 'mailto:a@example.com', bend: { $: 'HrefMailto' } },
+      { url: 'javascript:alert(1)', bend: { $: 'HrefJavascript' } },
+      { url: 'data:text/html,hi', bend: { $: 'HrefData' } },
+      { url: 'file:///etc/passwd', bend: { $: 'HrefFile' } },
+      { url: 'vbscript:msgbox(1)', bend: { $: 'HrefOther' } },
+    ];
+    for (const hc of hrefCases) {
+      expect(safeOfficeHref(hc.url) !== undefined, hc.url).toBe(Boolean(features.office_href_allowed!(hc.bend)));
+    }
+
+    // 5. Embedded image allowlist parity against office_image_allowed.
+    const imgCases: Array<{ external: boolean; path: string; bend: { $: string } }> = [
+      { external: false, path: 'word/media/pic.png', bend: { $: 'ImgRaster' } },
+      { external: true, path: 'https://evil.example/pic.png', bend: { $: 'ImgRaster' } },
+      { external: false, path: 'word/media/pic.svg', bend: { $: 'ImgSvg' } },
+      { external: true, path: 'https://evil.example/pic.svg', bend: { $: 'ImgSvg' } },
+      { external: false, path: 'word/media/obj.emf', bend: { $: 'ImgOther' } },
+    ];
+    for (const ic of imgCases) {
+      const tsOk = !ic.external && safeOfficeImageMime(ic.path) !== undefined;
+      expect(tsOk).toBe(Boolean(features.office_image_allowed!(ic.external, ic.bend)));
+    }
+
+    // 6. ZIP entry safety gate parity against office_zip_entry_allowed (2^3 = 8 cases).
+    for (const encrypted of [false, true]) {
+      for (const safePath of [false, true]) {
+        for (const withinBudget of [false, true]) {
+          const pathOk = normalizeZipPath(safePath ? 'word/document.xml' : '../secret.xml') !== null;
+          expect(pathOk).toBe(safePath);
+          const tsOk = !encrypted && pathOk && withinBudget;
+          expect(tsOk).toBe(Boolean(features.office_zip_entry_allowed!(encrypted, safePath, withinBudget)));
+        }
+      }
+    }
+  });
+
+  it('cross-project links, shared ledger, and semi-auto Lead relay match bend/projects.bend', async () => {
+    const proj = await load('projects');
+
+    // 1. canCreateProjectLink (2^6 = 64 cases)
+    for (const sameProject of [false, true]) {
+      for (const fromIsProject of [false, true]) {
+        for (const toIsProject of [false, true]) {
+          for (const alreadyLinked of [false, true]) {
+            for (const underLimit of [false, true]) {
+              for (const closesDependsCycle of [false, true]) {
+                const ts = canCreateProjectLink({
+                  sameProject,
+                  fromIsProject,
+                  toIsProject,
+                  alreadyLinked,
+                  underLimit,
+                  closesDependsCycle,
+                });
+                const bend = Boolean(
+                  proj.can_create_project_link!(sameProject, fromIsProject, toIsProject, alreadyLinked, underLimit, closesDependsCycle),
+                );
+                expect(ts).toBe(bend);
+              }
+            }
+          }
+        }
+      }
+    }
+
+    // 2. ledgerEntryExternallyVisible (3 * 2 = 6 cases)
+    const ledgerStates = [
+      ['active', { $: 'LvActive' }],
+      ['pending', { $: 'LvPending' }],
+      ['archived', { $: 'LvArchived' }],
+    ] as const;
+    for (const [state, bState] of ledgerStates) {
+      for (const shared of [false, true]) {
+        expect(ledgerEntryExternallyVisible(state, shared)).toBe(Boolean(proj.ledger_entry_externally_visible!(bState, shared)));
+      }
+    }
+
+    // 3. crossProjectLinkAllowsIntent (3 * 3 * 3 * 4 = 108 cases)
+    const rels = [
+      ['depends-on', { $: 'RelDependsOn' }],
+      ['peer', { $: 'RelPeer' }],
+      ['reference', { $: 'RelReference' }],
+    ] as const;
+    const dirs = [
+      ['outgoing', { $: 'DirOutgoing' }],
+      ['incoming', { $: 'DirIncoming' }],
+      ['peer', { $: 'DirPeer' }],
+    ] as const;
+    const intents = [
+      ['question', { $: 'XpQuestion' }],
+      ['notice', { $: 'XpNotice' }],
+      ['request', { $: 'XpRequest' }],
+    ] as const;
+    const origins = [
+      ['user', { $: 'XpUser' }],
+      ['lead', { $: 'XpLead' }],
+      ['task', { $: 'XpTask' }],
+      ['system', { $: 'XpSystem' }],
+    ] as const;
+    for (const [rel, bRel] of rels) {
+      for (const [dir, bDir] of dirs) {
+        for (const [intent, bIntent] of intents) {
+          for (const [origin, bOrigin] of origins) {
+            expect(crossProjectLinkAllowsIntent(rel, dir, intent, origin)).toBe(
+              Boolean(proj.cross_project_link_allows_intent!(bRel, bDir, bIntent, bOrigin)),
+            );
+          }
+        }
+      }
+    }
+
+    // 4. crossProjectPermissionBlocked (3 * 3 * 3 = 27 cases)
+    const perms = [
+      ['read-only', { $: 'ReadOnly' }],
+      ['edit', { $: 'Edit' }],
+      ['full', { $: 'Full' }],
+    ] as const;
+    for (const [intent, bIntent] of intents) {
+      for (const [fp, bFp] of perms) {
+        for (const [tp, bTp] of perms) {
+          expect(crossProjectPermissionBlocked(intent, fp, tp)).toBe(Boolean(proj.cross_project_permission_blocked!(bIntent, bFp, bTp)));
+        }
+      }
+    }
+
+    // 5. crossProjectSendDisposition (exhaustive over all combinations)
+    const reviews = [
+      ['auto', { $: 'ReviewAuto' }],
+      ['manual', { $: 'ReviewManual' }],
+    ] as const;
+    const sendMap: Record<string, string> = {
+      XpReject: 'reject',
+      XpHold: 'hold',
+      XpHandBack: 'hand_back',
+      XpSkip: 'skip',
+      XpSend: 'send',
+    };
+    for (const hasLink of [false, true]) {
+      for (const intentAllowed of [false, true]) {
+        for (const [origin, bOrigin] of origins) {
+          for (const [intent, bIntent] of intents) {
+            for (const [senderReview, bRev] of reviews) {
+              for (const hopExceeded of [false, true]) {
+                for (const closesCycle of [false, true]) {
+                  for (const permissionBlocked of [false, true]) {
+                    for (const inCooldown of [false, true]) {
+                      const ts = crossProjectSendDisposition({
+                        hasLink,
+                        intentAllowed,
+                        origin,
+                        intent,
+                        senderReview,
+                        hopExceeded,
+                        closesCycle,
+                        permissionBlocked,
+                        inCooldown,
+                      });
+                      const raw = proj.cross_project_send_disposition!(
+                        hasLink,
+                        intentAllowed,
+                        bOrigin,
+                        bIntent,
+                        bRev,
+                        hopExceeded,
+                        closesCycle,
+                        permissionBlocked,
+                        inCooldown,
+                      ) as { $: string };
+                      expect(ts).toBe(sendMap[raw.$]);
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+
+    // 6. crossProjectTargetAction (3 * 2 * 2 * 2 = 24 cases)
+    const targetMap: Record<string, string> = {
+      XpAutoAnswer: 'auto_answer',
+      XpDeliverOnly: 'deliver_only',
+      XpProposeAdjustment: 'propose_adjustment',
+      XpTargetHandBack: 'hand_back',
+    };
+    for (const [intent, bIntent] of intents) {
+      for (const hopExceeded of [false, true]) {
+        for (const closesCycle of [false, true]) {
+          for (const leadPaused of [false, true]) {
+            const ts = crossProjectTargetAction({ intent, hopExceeded, closesCycle, leadPaused });
+            const raw = proj.cross_project_target_action!(bIntent, hopExceeded, closesCycle, leadPaused) as { $: string };
+            expect(ts).toBe(targetMap[raw.$]);
+          }
+        }
+      }
+    }
+
+    // 7. Semi-auto invariants: crossProjectRequestAutoApplies & crossProjectAdjustmentRelayAutoApplies
+    for (const [rev, bRev] of reviews) {
+      expect(crossProjectRequestAutoApplies(rev)).toBe(Boolean(proj.cross_project_request_auto_applies!(bRev)));
+      expect(crossProjectRequestAutoApplies(rev)).toBe(false);
+    }
+    for (const [intent, bIntent] of intents) {
+      expect(crossProjectAdjustmentRelayAutoApplies(intent)).toBe(Boolean(proj.cross_project_adjustment_relay_auto_applies!(bIntent)));
+    }
+
+    // 8. Global Cross-Project Map interactive canvas, zoom/density, fullscreen details, and Escape invariants.
+    for (const expanded of [false, true]) {
+      for (const narrow of [false, true]) {
+        expect(xpMapUsesGraphCanvas(expanded, narrow)).toBe(Boolean(proj.xp_map_uses_graph_canvas!(expanded, narrow)));
+      }
+    }
+    for (const density of ['compact', 'detailed'] as readonly ProjectsMapDensity[]) {
+      for (const zoom of [0.5, XP_MAP_ZOOM.semanticCompact, 0.75, 1.0, 1.35]) {
+        const semantic = zoom <= XP_MAP_ZOOM.semanticCompact;
+        expect(xpMapEffectiveCompact(density, zoom)).toBe(Boolean(proj.xp_map_effective_compact!(density === 'compact', semantic)));
+      }
+    }
+    const detailsTag: Record<ReturnType<typeof xpMapFullscreenDetailsMode>, string> = {
+      hidden: 'XpDetailsHidden',
+      'side-by-side': 'XpDetailsSideBySide',
+      'modal-sheet': 'XpDetailsModalSheet',
+    };
+    for (const expanded of [false, true]) {
+      for (const narrow of [false, true]) {
+        for (const hasSelected of [false, true]) {
+          const ts = xpMapFullscreenDetailsMode(expanded, narrow, hasSelected);
+          const bend = proj.xp_map_fullscreen_details_mode!(expanded, narrow, hasSelected) as { $: string };
+          expect(detailsTag[ts]).toBe(bend.$);
+        }
+      }
+    }
+    const escTag: Record<ReturnType<typeof xpMapFullscreenEscapeAction>, string> = {
+      'close-details': 'XpEscCloseDetails',
+      'close-fullscreen': 'XpEscCloseFullscreen',
+    };
+    for (const narrow of [false, true]) {
+      for (const hasSelected of [false, true]) {
+        const ts = xpMapFullscreenEscapeAction(narrow, hasSelected);
+        const bend = proj.xp_map_fullscreen_escape!(narrow, hasSelected) as { $: string };
+        expect(escTag[ts]).toBe(bend.$);
+      }
+    }
+
+    // 9. Ask-the-Project suggested cross-project relay dispatch gate (`ask_relay_dispatches`).
+    for (const userConfirmed of [false, true]) {
+      for (const targetLinked of [false, true]) {
+        for (const hasMessage of [false, true]) {
+          expect(askRelayDispatches(userConfirmed, targetLinked, hasMessage)).toBe(
+            Boolean(proj.ask_relay_dispatches!(userConfirmed, targetLinked, hasMessage)),
+          );
+        }
+      }
+    }
+  });
+
+  it('sidebar pinning and drag-and-drop reordering match Bend 2 model exhaustively', async () => {
+    const features = await load('features');
+    // 1. Pin effect parity (2^2 = 4 cases).
+    const pinEffectTag: Record<ReturnType<typeof sidebarPinEffect>, string> = {
+      noop: 'PinNoop',
+      'prepend-top': 'PinPrependTop',
+      clear: 'PinClear',
+    };
+    for (const alreadyPinned of [false, true]) {
+      for (const pinOn of [false, true]) {
+        const ts = sidebarPinEffect(alreadyPinned, pinOn);
+        const bend = features.sidebar_pin_effect!(alreadyPinned, pinOn) as { $: string };
+        expect(pinEffectTag[ts]).toBe(bend.$);
+      }
+    }
+
+    // 2. Reorder item admission gate parity (2^2 = 4 cases) + real applyReorder check.
+    for (const inScope of [false, true]) {
+      for (const seen of [false, true]) {
+        const ts = sidebarReorderAcceptsItem(inScope, seen);
+        const bend = Boolean(features.sidebar_reorder_accepts_item!(inScope, seen));
+        expect(ts).toBe(bend);
+      }
+    }
+    expect(applyReorder(['a', 'b'], ['outsider', 'b', 'b', 'a'])).toEqual(['b', 'a']);
+
+    // 3. Move across groups resets sort_order parity (2 cases).
+    for (const changedGroup of [false, true]) {
+      expect(sidebarMoveResetsSortOrder(changedGroup)).toBe(Boolean(features.sidebar_move_resets_sort_order!(changedGroup)));
+    }
+
+    // 4. Accessible step-move gate parity (2^2 * 2 = 8 cases).
+    const stepCases: Array<{ hasPrev: boolean; hasNext: boolean; index: number; length: number }> = [
+      { hasPrev: false, hasNext: false, index: 0, length: 1 },
+      { hasPrev: false, hasNext: true, index: 0, length: 2 },
+      { hasPrev: true, hasNext: false, index: 1, length: 2 },
+      { hasPrev: true, hasNext: true, index: 1, length: 3 },
+    ];
+    const dirBend: Record<SidebarStepDirection, { $: string }> = {
+      up: { $: 'StepUp' },
+      down: { $: 'StepDown' },
+    };
+    for (const sc of stepCases) {
+      for (const dir of ['up', 'down'] as const) {
+        const ts = sidebarCanStepMove(sc.index, sc.length, dir);
+        const bend = Boolean(features.sidebar_can_step_move!(sc.hasPrev, sc.hasNext, dirBend[dir]));
+        expect(ts).toBe(bend);
+      }
+    }
+
+    // 5. Exhaustive drag-and-drop scope isolation & project boundary gate (5 * 4 * 2 * 2 = 80 cases).
+    const drags: Array<{ ts: SidebarDragKind; bend: { $: string } }> = [
+      { ts: 'pinned-conv', bend: { $: 'DragPinnedConv' } },
+      { ts: 'pinned-group', bend: { $: 'DragPinnedGroup' } },
+      { ts: 'project', bend: { $: 'DragProject' } },
+      { ts: 'group', bend: { $: 'DragGroup' } },
+      { ts: 'conversation', bend: { $: 'DragConv' } },
+    ];
+    const zones: Array<{ ts: SidebarDropZone; bend: { $: string } }> = [
+      { ts: 'pinned', bend: { $: 'ZonePinned' } },
+      { ts: 'projects', bend: { $: 'ZoneProjects' } },
+      { ts: 'groups', bend: { $: 'ZoneGroups' } },
+      { ts: 'chats', bend: { $: 'ZoneChats' } },
+    ];
+    const outcomeTag: Record<ReturnType<typeof sidebarDropAction>, string> = {
+      ignore: 'DropIgnore',
+      'reorder-pinned': 'DropReorderPinned',
+      'reorder-projects': 'DropReorderProjects',
+      'reorder-groups': 'DropReorderGroups',
+      'reorder-conversations': 'DropReorderConvs',
+      'move-group': 'DropMoveGroup',
+      'confirm-project-move': 'DropConfirmProjectMove',
+    };
+    for (const d of drags) {
+      for (const z of zones) {
+        for (const sameSection of [false, true]) {
+          for (const involvesProject of [false, true]) {
+            const ts = sidebarDropAction(d.ts, z.ts, sameSection, involvesProject);
+            const bend = features.sidebar_drop_action!(d.bend, z.bend, sameSection, involvesProject) as { $: string };
+            expect(outcomeTag[ts], `${d.ts} -> ${z.ts} same=${sameSection} proj=${involvesProject}`).toBe(bend.$);
+          }
+        }
+      }
+    }
+  });
+
+  it('cross-checks cloud AI member company-prefix display names and short @mention handles against bend/features.bend', async () => {
+    const features = await load('features');
+    const companies = Object.values(PROVIDER_COMPANY);
+    const allProviders: Provider[] = [...PROVIDERS, 'acp:qwen-code', 'acp:minimax'];
+    const customList = [
+      { id: 'qwen-code', name: 'Qwen Code' },
+      { id: 'minimax', name: 'MiniMax Agent' },
+    ];
+    expect(CLOUD_PROVIDERS).toHaveLength(6);
+    expect(CLOUD_PROVIDERS.length + OPEN_PROVIDERS.length).toBe(PROVIDERS.length);
+
+    for (const p of allProviders) {
+      const kind = isCloudProvider(p) ? { $: 'ProviderCloud' } : isOpenProvider(p) ? { $: 'ProviderOpen' } : { $: 'ProviderCustomAcp' };
+      const bendHasPrefix = Boolean(features.provider_has_company_prefix!(kind));
+      const tsHasPrefix = providerHasCompanyPrefix(p);
+      expect(tsHasPrefix, `providerHasCompanyPrefix(${p})`).toBe(bendHasPrefix);
+
+      const label = providerLabel(p, customList);
+      if (isCloudProvider(p)) {
+        expect(label.startsWith(`${PROVIDER_COMPANY[p]} `), `${p} label=${label}`).toBe(true);
+      } else {
+        for (const c of companies) {
+          expect(label.startsWith(`${c} `), `non-cloud ${p} label=${label}`).toBe(false);
+        }
+      }
+
+      const handle = providerShortName(p, customList);
+      const handleHasCompanyPrefix = companies.some((c) => handle === c || handle.startsWith(`${c} `));
+      const bendHandleHasPrefix = Boolean(features.short_handle_has_company_prefix!(kind));
+      expect(handleHasCompanyPrefix, `short handle for ${p}: ${handle}`).toBe(bendHandleHasPrefix);
+      if (isCloudProvider(p)) {
+        expect(handle).toBe(PROVIDER_SHORT_NAME[p]);
+        expect(PROVIDER_LABEL[p]).toContain(handle);
+      }
+    }
+  });
+
+  it('cross-checks default Relay browser access, user-applied kit counting, and 2-step first-run onboarding against bend/features.bend', async () => {
+    const features = await load('features');
+    // 1. Exhaustive check of `relay_group_effective_access` driven against BOTH pure `resolveRelayGroupProviders()` AND real `ToolLibrary`.
+    const groups: Array<{ group: 'browser' | 'mail'; kindTag: string }> = [
+      { group: 'browser', kindTag: 'RGDefaultEnabled' },
+      { group: 'mail', kindTag: 'RGOptIn' },
+    ];
+    const storedStates = ['unset', 'empty', 'explicit'] as const;
+    const storedTag: Record<(typeof storedStates)[number], string> = {
+      unset: 'RSUnset',
+      empty: 'RSExplicitEmpty',
+      explicit: 'RSExplicitList',
+    };
+    const allWithCustom = [...PROVIDERS, 'acp:demo' as const];
+    for (const { group, kindTag } of groups) {
+      expect(isDefaultEnabledRelayGroup(group)).toBe(group === 'browser');
+      for (const st of storedStates) {
+        for (const onDemand of [false, true]) {
+          const stored = st === 'unset' ? undefined : st === 'empty' ? { [group]: [] } : { [group]: ['claude' as const] };
+          const onDemandList = onDemand ? [group] : [];
+          const resolved = resolveRelayGroupProviders(group, stored, onDemandList, allWithCustom, (l) =>
+            l.filter((x): x is (typeof allWithCustom)[number] => allWithCustom.includes(x as never)),
+          );
+          const tsTag = resolved.length === 0 ? 'RENone' : resolved.length === allWithCustom.length ? 'REAllMembers' : 'REExplicit';
+          const bend = features.relay_group_effective_access!({ $: kindTag }, { $: storedTag[st] }, onDemand) as { $: string };
+          expect(tsTag, `pure ${group} ${st} onDemand=${onDemand}`).toBe(bend.$);
+
+          // Drive real `ToolLibrary` backed by SQLite so persisted defaults & overrides match the formal model.
+          const db = openDatabase(':memory:');
+          try {
+            if (st !== 'unset' || onDemand) {
+              db.prepare("INSERT INTO app_settings (key, value) VALUES ('tool_library', ?)").run(
+                JSON.stringify({
+                  mcpServers: [],
+                  skills: [],
+                  memory: { all: '' },
+                  relayTools: stored ?? {},
+                  ...(onDemand ? { onDemandRelay: [group] } : {}),
+                }),
+              );
+            }
+            const lib = new ToolLibrary(db, undefined, undefined, () => ['acp:demo']);
+            const libProviders = lib.relayProviders(group);
+            const libTag =
+              libProviders.length === 0 ? 'RENone' : libProviders.length === allWithCustom.length ? 'REAllMembers' : 'REExplicit';
+            expect(libTag, `ToolLibrary ${group} ${st} onDemand=${onDemand}`).toBe(bend.$);
+          } finally {
+            db.close();
+          }
+        }
+      }
+    }
+
+    // 2. Exhaustive check of `rec_counts_as_user_applied` against `countsAsUserAppliedRecommendation()`.
+    for (const applied of [false, true]) {
+      for (const isDefault of [false, true]) {
+        const status = applied ? ('always' as const) : ('not-applied' as const);
+        const item = isDefault ? { kind: 'relay' as const, group: 'browser' as const, status } : { kind: 'skill' as const, status };
+        const ts = countsAsUserAppliedRecommendation(item);
+        const bend = Boolean(features.rec_counts_as_user_applied!(applied, isDefault));
+        expect(ts, `applied=${applied} default=${isDefault}`).toBe(bend);
+      }
+    }
+
+    // 3. Exhaustive check of `first_run_steps_shown` against `shouldShowFirstRunSteps()`.
+    for (const hasConversations of [false, true]) {
+      for (const hasBase of [false, true]) {
+        const guide = hasBase ? parseGuide('89', null) : null;
+        const ts = shouldShowFirstRunSteps(guide, hasConversations);
+        const bend = Boolean(features.first_run_steps_shown!(hasConversations, hasBase));
+        expect(ts, `hasConv=${hasConversations} hasBase=${hasBase}`).toBe(bend);
+      }
+    }
+  });
+
+  it('cross-checks HTTPS Home Screen session restore and persistent 2-step Tailscale setup against security.bend', async () => {
+    const sec = await load('security');
+    const bools = [false, true];
+
+    // 1. https_session_restore_allowed vs httpsSessionRestoreAllowed() across all 2^7 = 128 states.
+    for (const isHttps of bools) {
+      for (const isLoopbackHost of bools) {
+        for (const hostAllowed of bools) {
+          for (const originExactMatch of bools) {
+            for (const secFetchSiteOk of bools) {
+              for (const hasValidHostCookie of bools) {
+                for (const withinRateLimit of bools) {
+                  const bendAllowed = Boolean(
+                    sec.https_session_restore_allowed!(
+                      isHttps,
+                      isLoopbackHost,
+                      hostAllowed,
+                      originExactMatch,
+                      secFetchSiteOk,
+                      hasValidHostCookie,
+                      withinRateLimit,
+                    ),
+                  );
+                  const tsAllowed = httpsSessionRestoreAllowed({
+                    isHttps,
+                    isLoopbackHost,
+                    hostAllowed,
+                    originExactMatch,
+                    secFetchSiteOk,
+                    hasValidHostCookie,
+                    withinRateLimit,
+                  });
+                  expect(
+                    tsAllowed,
+                    JSON.stringify({
+                      isHttps,
+                      isLoopbackHost,
+                      hostAllowed,
+                      originExactMatch,
+                      secFetchSiteOk,
+                      hasValidHostCookie,
+                      withinRateLimit,
+                    }),
+                  ).toBe(bendAllowed);
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+
+    // 2. Real POST /api/auth/restore HTTP handler parity against security.bend.
+    const restoreDb = openDatabase(':memory:');
+    try {
+      const store = new Store(restoreDb);
+      const settings = new SettingsStore(restoreDb);
+      const hub = new Hub();
+      const orch = new Orchestrator(store, hub, settings);
+      const auth = new AuthStore(restoreDb);
+      const host = 'phone-box.tail1234.ts.net';
+      const app = createApp({
+        auth,
+        store,
+        settings,
+        hub,
+        orchestrator: orch,
+        providers: new ProviderService(settings),
+        extraHosts: [host],
+      });
+      const { code } = auth.createCode(60_000);
+      const claimed = auth.redeem(code, 'Safari · iPhone')!;
+      const validCookie = `__Host-relay_session=${claimed.cookie}`;
+
+      // Valid HTTPS same-origin restore succeeds (matches Bend True).
+      expect(Boolean(sec.https_session_restore_allowed!(true, false, true, true, true, true, true))).toBe(true);
+      const okRes = await app.request('http://127.0.0.1:8787/api/auth/restore', {
+        method: 'POST',
+        headers: {
+          Host: host,
+          Origin: `https://${host}`,
+          'Content-Type': 'application/json',
+          'X-Forwarded-Proto': 'https',
+          'Sec-Fetch-Site': 'same-origin',
+          Cookie: validCookie,
+        },
+        body: '{}',
+      });
+      expect(okRes.status).toBe(200);
+      const okBody = (await okRes.json()) as { key?: string };
+      expect(typeof okBody.key).toBe('string');
+
+      // Plain HTTP, missing Origin, loopback, wrong-port origin, cross-site Sec-Fetch-Site, and invalid cookie all fail (matches Bend False).
+      const deniedCases: Array<{
+        name: string;
+        headers: Record<string, string>;
+        args: [boolean, boolean, boolean, boolean, boolean, boolean, boolean];
+      }> = [
+        {
+          name: 'plain-http',
+          headers: { Host: host, Origin: `http://${host}`, 'Content-Type': 'application/json', Cookie: validCookie },
+          args: [false, false, true, false, true, true, true],
+        },
+        {
+          name: 'missing-origin',
+          headers: {
+            Host: host,
+            'Content-Type': 'application/json',
+            'X-Forwarded-Proto': 'https',
+            'Sec-Fetch-Site': 'same-origin',
+            Cookie: validCookie,
+          },
+          args: [true, false, true, false, true, true, true],
+        },
+        {
+          name: 'loopback',
+          headers: {
+            Host: '127.0.0.1:8787',
+            Origin: 'https://127.0.0.1:8787',
+            'Content-Type': 'application/json',
+            'X-Forwarded-Proto': 'https',
+            Cookie: validCookie,
+          },
+          args: [true, true, true, true, true, true, true],
+        },
+        {
+          name: 'different-port-origin',
+          headers: {
+            Host: host,
+            Origin: `https://${host}:9999`,
+            'Content-Type': 'application/json',
+            'X-Forwarded-Proto': 'https',
+            Cookie: validCookie,
+          },
+          args: [true, false, true, false, true, true, true],
+        },
+        {
+          name: 'cross-site-fetch',
+          headers: {
+            Host: host,
+            Origin: `https://${host}`,
+            'Content-Type': 'application/json',
+            'X-Forwarded-Proto': 'https',
+            'Sec-Fetch-Site': 'cross-site',
+            Cookie: validCookie,
+          },
+          args: [true, false, true, true, false, true, true],
+        },
+        {
+          name: 'invalid-cookie',
+          headers: {
+            Host: host,
+            Origin: `https://${host}`,
+            'Content-Type': 'application/json',
+            'X-Forwarded-Proto': 'https',
+            'Sec-Fetch-Site': 'same-origin',
+            Cookie: '__Host-relay_session=bogus',
+          },
+          args: [true, false, true, true, true, false, true],
+        },
+      ];
+      for (const tc of deniedCases) {
+        expect(Boolean(sec.https_session_restore_allowed!(...tc.args)), tc.name).toBe(false);
+        const r = await app.request('http://127.0.0.1:8787/api/auth/restore', {
+          method: 'POST',
+          headers: tc.headers,
+          body: '{}',
+        });
+        expect(r.status, tc.name).toBeGreaterThanOrEqual(400);
+      }
+    } finally {
+      restoreDb.close();
+    }
+
+    // 3. tailscale_persistent_plan vs persistentSharePlan() across all 2^3 = 8 cases.
+    const planTag: Record<ReturnType<typeof persistentSharePlan>['kind'], string> = {
+      shared: 'TsPlanShared',
+      share: 'TsPlanShare',
+      'ports-taken': 'TsPlanPortsTaken',
+      unknown: 'TsPlanUnknown',
+    };
+    const allPortsBusy = {
+      TCP: { '443': { HTTP: true }, '8443': { HTTP: true }, '10000': { HTTP: true } },
+    };
+    const persistentBg = {
+      TCP: { '443': { HTTPS: true } },
+      Web: { 'my-mac.tail1234.ts.net:443': { Handlers: { '/': { Proxy: 'http://127.0.0.1:8787' } } } },
+    };
+    const foregroundOnly = {
+      Foreground: {
+        s1: {
+          TCP: { '443': { HTTPS: true } },
+          Web: { 'my-mac.tail1234.ts.net:443': { Handlers: { '/': { Proxy: 'http://127.0.0.1:8787' } } } },
+        },
+      },
+    };
+    const foregroundAllTaken = {
+      TCP: { '8443': { HTTP: true }, '10000': { HTTP: true } },
+      Foreground: {
+        s1: {
+          TCP: { '443': { HTTPS: true } },
+          Web: { 'my-mac.tail1234.ts.net:443': { Handlers: { '/': { Proxy: 'http://127.0.0.1:9999' } } } },
+        },
+      },
+    };
+    for (const statusReadable of bools) {
+      for (const hasPersistentShare of bools) {
+        for (const hasFreeHttpsPort of bools) {
+          const bendPlan = (sec.tailscale_persistent_plan!(statusReadable, hasPersistentShare, hasFreeHttpsPort) as { $: string }).$;
+          const statusJson = !statusReadable
+            ? 'not json {'
+            : hasPersistentShare
+              ? JSON.stringify(persistentBg)
+              : hasFreeHttpsPort
+                ? JSON.stringify(foregroundOnly)
+                : JSON.stringify(allPortsBusy);
+          const tsPlan = persistentSharePlan(statusJson, 8787);
+          expect(planTag[tsPlan.kind], JSON.stringify({ statusReadable, hasPersistentShare, hasFreeHttpsPort })).toBe(bendPlan);
+        }
+      }
+    }
+    expect(persistentSharePlan(JSON.stringify(foregroundAllTaken), 8787)).toEqual({ kind: 'ports-taken' });
+
+    // 4. tailscale_setup_ready vs isTailscaleSetupReady() across all 2^4 = 16 states.
+    for (const installed of bools) {
+      for (const running of bools) {
+        for (const persistent of bools) {
+          for (const hostAllowed of bools) {
+            const bendReady = Boolean(sec.tailscale_setup_ready!(installed, running, persistent, hostAllowed));
+            const tsReady = isTailscaleSetupReady({ installed, running, persistent, hostAllowed });
+            expect(tsReady, JSON.stringify({ installed, running, persistent, hostAllowed })).toBe(bendReady);
+          }
+        }
+      }
+    }
+
+    // 5a. local_chrome_cdp_url_allowed vs localChromeCdpUrlAllowed() AND parseLocalCdpUrl() across all 2^5 = 32 states.
+    const relayTestPort = 8787;
+    for (const isHttp of bools) {
+      for (const isLoopbackHost of bools) {
+        for (const hasValidPort of bools) {
+          for (const isRelayPort of bools) {
+            for (const hasCredentialsOrExtra of bools) {
+              const bendOk = Boolean(
+                sec.local_chrome_cdp_url_allowed!(isHttp, isLoopbackHost, hasValidPort, isRelayPort, hasCredentialsOrExtra),
+              );
+              const tsOk = localChromeCdpUrlAllowed({
+                isHttp,
+                isLoopbackHost,
+                hasValidPort,
+                isRelayPort,
+                hasCredentialsOrExtra,
+              });
+              expect(tsOk, JSON.stringify({ isHttp, isLoopbackHost, hasValidPort, isRelayPort, hasCredentialsOrExtra })).toBe(bendOk);
+              // Construct a representative real URL when (hasValidPort || !isRelayPort) is realizable.
+              if (hasValidPort || !isRelayPort) {
+                const scheme = isHttp ? 'http' : 'https';
+                const creds = hasCredentialsOrExtra ? 'user:pass@' : '';
+                const host = isLoopbackHost ? '127.0.0.1' : 'example.com';
+                const portPart = hasValidPort ? `:${isRelayPort ? relayTestPort : 9222}` : '';
+                const parsed = parseLocalCdpUrl(`${scheme}://${creds}${host}${portPart}`, [relayTestPort]);
+                expect('url' in parsed, `parseLocalCdpUrl ${scheme}://${creds}${host}${portPart}`).toBe(bendOk);
+              }
+            }
+          }
+        }
+      }
+    }
+
+    // 5b. local_chrome_turn_allowed vs localChromeTurnAllowed() AND real ToolLibrary.localChromeForTurn() across all 2^9 = 512 states.
+    const db = openDatabase(':memory:');
+    try {
+      const lib = new ToolLibrary(db);
+      for (const enabled of bools) {
+        lib.update({ localChrome: enabled });
+        for (const modeConfigOk of bools) {
+          if (modeConfigOk) {
+            lib.localChromeRelayPorts = () => [8787];
+            lib.update({ localChromeMode: 'cdp', localChromeCdpUrl: 'http://127.0.0.1:9222' });
+          } else {
+            // Simulate a previously saved CDP URL whose port later collided with Harness Relay's own port.
+            lib.localChromeRelayPorts = () => [];
+            lib.update({ localChromeMode: 'cdp', localChromeCdpUrl: 'http://127.0.0.1:8787' });
+            lib.localChromeRelayPorts = () => [8787];
+          }
+          for (const hasBrowserAccess of bools) {
+            for (const unattended of bools) {
+              for (const desktopAvailable of bools) {
+                for (const npxAvailable of bools) {
+                  lib.localChromeProbe = () => ({ desktopAvailable, npxAvailable, chromeAvailable: true });
+                  lib.localChromeNpx = () => (npxAvailable ? '/usr/bin/npx' : undefined);
+                  for (const cliSupportsStdioMcp of bools) {
+                    for (const sandboxedMcp of bools) {
+                      // Pick a real provider matching (cliSupportsStdioMcp, sandboxedMcp) when one exists:
+                      // (false, false) => copilot; (true, false) => claude; (true, true) => grok.
+                      const realProvider = !cliSupportsStdioMcp ? 'copilot' : sandboxedMcp ? 'grok' : 'claude';
+                      for (const isFullAccess of bools) {
+                        const bendAllowed = Boolean(
+                          sec.local_chrome_turn_allowed!(
+                            enabled,
+                            hasBrowserAccess,
+                            unattended,
+                            desktopAvailable,
+                            npxAvailable,
+                            cliSupportsStdioMcp,
+                            sandboxedMcp,
+                            isFullAccess,
+                            modeConfigOk,
+                          ),
+                        );
+                        const tsAllowed = localChromeTurnAllowed({
+                          enabled,
+                          hasBrowserAccess,
+                          unattended,
+                          desktopAvailable,
+                          npxAvailable,
+                          cliSupportsStdioMcp,
+                          sandboxedMcp,
+                          isFullAccess,
+                          modeConfigOk,
+                        });
+                        expect(
+                          tsAllowed,
+                          JSON.stringify({
+                            enabled,
+                            hasBrowserAccess,
+                            unattended,
+                            desktopAvailable,
+                            npxAvailable,
+                            cliSupportsStdioMcp,
+                            sandboxedMcp,
+                            isFullAccess,
+                            modeConfigOk,
+                          }),
+                        ).toBe(bendAllowed);
+                        if (
+                          cliSupportsLocalChromeMcp(realProvider) === cliSupportsStdioMcp &&
+                          isGatewaySandboxedMcp(realProvider) === sandboxedMcp
+                        ) {
+                          const spec = lib.localChromeForTurn({
+                            provider: realProvider,
+                            hasBrowserAccess,
+                            unattended,
+                            permission: isFullAccess ? 'full' : 'edit',
+                            existingMcpNames: [],
+                          });
+                          expect(Boolean(spec), `real ToolLibrary (${realProvider}, modeConfigOk=${modeConfigOk})`).toBe(bendAllowed);
+                          if (spec) {
+                            expect(spec.args).toContain('--browserUrl');
+                            expect(spec.args).toContain('http://127.0.0.1:9222');
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    } finally {
+      db.close();
+    }
+
+    // 6. browser_back_action vs browserBackAction() across all history/verdict states.
+    const backTag: Record<ReturnType<typeof browserBackAction>, string> = {
+      refuse: 'BackRefuse',
+      ask: 'BackAskViaGoTo',
+      history: 'BackHistoryEntry',
+    };
+    const verdicts: (NavigationVerdict | undefined)[] = ['allow', 'ask', 'block', 'moved', 'mixed', undefined];
+    for (const hasPrevWebEntry of bools) {
+      for (const verdict of verdicts) {
+        const isBlockedOrMovedOrMixed = verdict === 'block' || verdict === 'moved' || verdict === 'mixed';
+        const needsAsk = verdict === 'ask';
+        const bendTag = (sec.browser_back_action!(hasPrevWebEntry, isBlockedOrMovedOrMixed, needsAsk) as { $: string }).$;
+        const tsAction = browserBackAction(hasPrevWebEntry, verdict);
+        expect(backTag[tsAction], JSON.stringify({ hasPrevWebEntry, verdict })).toBe(bendTag);
+      }
+    }
+
+    // 7a. tool_request_allowed vs toolRequestAllowed() across all 2^5 = 32 states.
+    for (const isUnattended of bools) {
+      for (const isAttached of bools) {
+        for (const isUnavailable of bools) {
+          for (const isNeedsFullAccess of bools) {
+            for (const alreadyPending of bools) {
+              const bendOk = Boolean(sec.tool_request_allowed!(isUnattended, isAttached, isUnavailable, isNeedsFullAccess, alreadyPending));
+              const tsOk = toolRequestAllowed({
+                isUnattended,
+                isAttached,
+                isUnavailable,
+                isNeedsFullAccess,
+                alreadyPending,
+              });
+              expect(tsOk, JSON.stringify({ isUnattended, isAttached, isUnavailable, isNeedsFullAccess, alreadyPending })).toBe(bendOk);
+            }
+          }
+        }
+      }
+    }
+
+    // 7b. tool_request_apply_action vs toolRequestApplyAction() across all 2*2*6*2*2 = 96 states.
+    const applyStatuses: readonly { ts: CapabilityStatus | 'missing'; bend: { $: string } }[] = [
+      { ts: 'missing', bend: { $: 'CapMissing' } },
+      { ts: 'attached', bend: { $: 'CapAttached' } },
+      { ts: 'needs-setup', bend: { $: 'CapNeedsSetup' } },
+      { ts: 'needs-full-access', bend: { $: 'CapNeedsFullAccess' } },
+      { ts: 'unavailable', bend: { $: 'CapUnavailable' } },
+      { ts: 'can-enable', bend: { $: 'CapCanEnable' } },
+    ];
+    const applyTag: Record<ReturnType<typeof toolRequestApplyAction>, string> = {
+      refuse: 'ToolReqRefuse',
+      'open-settings': 'ToolReqOpenSettings',
+      'already-attached': 'ToolReqAlreadyAttached',
+      enable: 'ToolReqEnable',
+    };
+    for (const isUnattended of bools) {
+      for (const isConfirmedByUser of bools) {
+        for (const st of applyStatuses) {
+          for (const isLocalBrowser of bools) {
+            for (const isDesktopReady of bools) {
+              const bendTag = (
+                sec.tool_request_apply_action!(isUnattended, isConfirmedByUser, st.bend, isLocalBrowser, isDesktopReady) as {
+                  $: string;
+                }
+              ).$;
+              const tsAction = toolRequestApplyAction({
+                isUnattended,
+                isConfirmedByUser,
+                status: st.ts,
+                isLocalBrowser,
+                isDesktopReady,
+              });
+              expect(
+                applyTag[tsAction],
+                JSON.stringify({ isUnattended, isConfirmedByUser, status: st.ts, isLocalBrowser, isDesktopReady }),
+              ).toBe(bendTag);
+            }
+          }
+        }
+      }
+    }
+
+    // 7c. Real capabilityTools() prepare/send cross-check against Bend tool_request_allowed & tool_request_apply_action.
+    {
+      const dir = mkdtempSync(join(tmpdir(), 'relay-bend-cap-'));
+      const db = openDatabase(join(dir, 'relay.db'));
+      try {
+        const store = new Store(db);
+        const settings = new SettingsStore(db);
+        const outbox = new Outbox(db);
+        let desktopOk = true;
+        settings.tools.browserStatus = () => ({ using: '/usr/bin/chromium' });
+        settings.tools.localChromeProbe = () => ({ desktopAvailable: desktopOk, npxAvailable: true, chromeAvailable: true });
+        settings.tools.localChromeNpx = () => '/usr/bin/npx';
+        const conv = {
+          id: 'conv-bend-cap',
+          title: 'Bend Cap',
+          createdAt: Date.now(),
+          updatedAt: Date.now(),
+          agents: [{ id: 'a1', name: 'Claude', provider: 'claude' as const, role: 'Dev' }],
+          settings: { mode: 'roundtable' as const, rounds: 1, maxHops: 4, cwd: dir, permission: 'edit' as const },
+          messages: [],
+          agentState: {},
+          worktrees: {},
+        };
+        store.create(conv);
+        const tools = capabilityTools({ store, settings, outbox });
+        const reqTool = tools.find((t) => t.name === RELAY_REQUEST_TOOL)!;
+        expect(reqTool.direct).toBe(true);
+        const ctx = {
+          convId: conv.id,
+          agentId: 'a1',
+          agentName: 'Claude',
+          provider: 'claude' as const,
+          messageId: 'm1',
+          cwd: dir,
+          permission: 'edit' as const,
+          lang: 'en' as const,
+          unattended: false,
+          signal: new AbortController().signal,
+        };
+
+        // Stale desktop loss -> ToolReqRefuse (never needsSetupFirst)
+        const prop = await reqTool.prepare!({ id: 'local_browser', reason: 'Inspect tab' }, ctx);
+        const { item } = outbox.add(
+          {
+            convId: conv.id,
+            messageId: 'm1',
+            agentId: 'a1',
+            agentName: 'Claude',
+            tool: RELAY_REQUEST_TOOL,
+            title: prop.title,
+            preview: prop.preview,
+          },
+          prop.args,
+        );
+        desktopOk = false;
+        const stale = await outbox.answer(conv.id, item.id, 'send', () => reqTool);
+        expect(stale.status).toBe('failed');
+        expect(stale.result).toMatch(/cannot be enabled|無法啟用/i);
+
+        // Already-attached idempotent settlement -> ToolReqAlreadyAttached
+        desktopOk = true;
+        const prop2 = await reqTool.prepare!({ id: 'local_browser', reason: 'Inspect tab again' }, ctx);
+        const { item: item2 } = outbox.add(
+          {
+            convId: conv.id,
+            messageId: 'm1',
+            agentId: 'a1',
+            agentName: 'Claude',
+            tool: RELAY_REQUEST_TOOL,
+            title: prop2.title,
+            preview: prop2.preview,
+          },
+          prop2.args,
+        );
+        settings.tools.update({ localChrome: true });
+        const already = await outbox.answer(conv.id, item2.id, 'send', () => reqTool);
+        expect(already.status).toBe('sent');
+        expect(already.result).toMatch(/already enabled|已經啟用/i);
+      } finally {
+        db.close();
+        rmSync(dir, { recursive: true, force: true });
+      }
+    }
+  });
+
+  it('matches simplified Common App auth invariants (ICS feed, Google JSON import, Outlook PowerShell send, hosted Codex status)', async () => {
+    const sec = await load('security');
+    const feat = await load('features');
+    const bools = [false, true] as const;
+
+    // 1. ics_url_allowed vs checkIcsUrl() across all 2^5 = 32 combinations.
+    for (const isHttps of bools) {
+      for (const isLoopback of bools) {
+        for (const hasUserinfo of bools) {
+          for (const hasHash of bools) {
+            for (const isRelayPort of bools) {
+              const bendAllowed = Boolean(sec.ics_url_allowed!(isHttps, isLoopback, hasUserinfo, hasHash, isRelayPort));
+              const proto = isHttps ? 'https' : 'http';
+              const host = isLoopback ? '127.0.0.1' : 'calendar.google.com';
+              const port = isRelayPort ? ':8787' : isHttps ? '' : ':8080';
+              const auth = hasUserinfo ? 'user:pass@' : '';
+              const hash = hasHash ? '#frag' : '';
+              const url = `${proto}://${auth}${host}${port}/calendar/ical/basic.ics${hash}`;
+              // Note: relayPorts() includes 8787 only when host is local/loopback; pass matching own list when testing relay port.
+              const own = isRelayPort ? [host] : [];
+              const tsAllowed = checkIcsUrl(url, own).ok;
+              expect(tsAllowed, JSON.stringify({ isHttps, isLoopback, hasUserinfo, hasHash, isRelayPort, url })).toBe(bendAllowed);
+            }
+          }
+        }
+      }
+    }
+
+    // 2. ics_can_write, ics_edit_decision, & caldav_discover_may_reuse_secret vs real TS functions.
+    for (const writeIntent of bools) {
+      expect(Boolean(sec.ics_can_write!(true, writeIntent))).toBe(false);
+      expect(icsCanWrite()).toBe(false);
+    }
+    const editTag: Record<'keep' | 'update' | 'reject', string> = { keep: 'IcsKeep', update: 'IcsUpdate', reject: 'IcsReject' };
+    for (const wasIcs of bools) {
+      for (const urlUnchanged of bools) {
+        for (const urlIsMasked of bools) {
+          const bendDecision = (sec.ics_edit_decision!(wasIcs, urlUnchanged, urlIsMasked) as { $: string }).$;
+          const tsDecision = icsEditDecision(wasIcs, urlUnchanged, urlIsMasked);
+          expect(editTag[tsDecision], JSON.stringify({ wasIcs, urlUnchanged, urlIsMasked })).toBe(bendDecision);
+        }
+      }
+    }
+    for (const keptIsIcs of bools) {
+      for (const hostFits of bools) {
+        const bendReuse = Boolean(sec.caldav_discover_may_reuse_secret!(keptIsIcs, hostFits));
+        expect(caldavDiscoverMayReuseSecret(keptIsIcs, hostFits), JSON.stringify({ keptIsIcs, hostFits })).toBe(bendReuse);
+      }
+    }
+    const icsDb = openDatabase(':memory:');
+    try {
+      const icsSettings = new SettingsStore(icsDb);
+      const secretUrl =
+        'https://calendar.google.com/calendar/ical/user%40gmail.com/private-deadbeef1234567890abcdef/basic.ics?key=topsecret';
+      const view = icsSettings.connectors.saveCalendar('gcal-ics', {
+        name: 'My Google Calendar',
+        url: secretUrl,
+        kind: 'ics',
+        username: '',
+      });
+      const shown = view.calendar.find((c) => c.id === 'gcal-ics')!;
+      expect(shown.url).toBe(maskIcsUrl(secretUrl));
+      expect(shown.url).not.toContain('deadbeef1234567890abcdef');
+      expect(shown.url).not.toContain('topsecret');
+    } finally {
+      icsDb.close();
+    }
+
+    // 3. google_client_json_accepted vs parseGoogleClientJson() across all 2^4 = 16 combinations.
+    for (const withinSize of bools) {
+      for (const isInstalled of bools) {
+        for (const hasValidClientId of bools) {
+          for (const hasValidSecret of bools) {
+            const bendAccepted = Boolean(sec.google_client_json_accepted!(withinSize, isInstalled, hasValidClientId, hasValidSecret));
+            let raw: string;
+            if (!withinSize) {
+              raw = 'x'.repeat(70_000);
+            } else {
+              const payload = {
+                client_id: hasValidClientId ? '123456-abc.apps.googleusercontent.com' : '',
+                client_secret: hasValidSecret ? 'GOCSPX-valid-secret-123' : '',
+              };
+              raw = JSON.stringify(isInstalled ? { installed: payload } : { web: payload });
+            }
+            const tsAccepted = parseGoogleClientJson(raw).ok;
+            expect(tsAccepted, JSON.stringify({ withinSize, isInstalled, hasValidClientId, hasValidSecret })).toBe(bendAccepted);
+          }
+        }
+      }
+    }
+
+    // 4. outlook_ps_can_send & outlook_ps_outbox_sender_matches vs real TS functions across all combinations.
+    for (const hasSendSession of bools) {
+      for (const sameAccount of bools) {
+        for (const sameTenant of bools) {
+          const bendCanSend = Boolean(sec.outlook_ps_can_send!(hasSendSession, sameAccount, sameTenant));
+          expect(outlookPsCanSend(hasSendSession, sameAccount, sameTenant)).toBe(bendCanSend);
+        }
+      }
+    }
+    for (const connected of bools) {
+      for (const hasPinned of bools) {
+        for (const sameAccount of bools) {
+          for (const sameTenant of bools) {
+            const bendMatch = Boolean(sec.outlook_ps_outbox_sender_matches!(connected, hasPinned, sameAccount, sameTenant));
+            const tsMatch = outlookPsOutboxSenderMatches(
+              connected,
+              hasPinned ? 'alice@contoso.com' : undefined,
+              hasPinned ? 'tenant-a' : undefined,
+              sameAccount ? 'ALICE@contoso.com' : 'bob@fabrikam.com',
+              sameTenant ? 'tenant-a' : 'tenant-b',
+            );
+            expect(tsMatch, JSON.stringify({ connected, hasPinned, sameAccount, sameTenant })).toBe(bendMatch);
+          }
+        }
+      }
+    }
+
+    // 5. hosted_codex_effective_status vs hostedCodexEffectiveStatus() across all 6 * 2 * 2 = 24 states.
+    const statusMap = [
+      ['connected', { $: 'HostedConnected' }],
+      ['available', { $: 'HostedAvailable' }],
+      ['needs-auth', { $: 'HostedNeedsAuth' }],
+      ['not-found', { $: 'HostedNotFound' }],
+      ['disabled', { $: 'HostedDisabled' }],
+      ['unknown', { $: 'HostedUnknown' }],
+    ] as const;
+    const tagToStatus = Object.fromEntries(statusMap.map(([s, b]) => [b.$, s]));
+    for (const [tsRaw, bendRaw] of statusMap) {
+      for (const hasProfile of bools) {
+        for (const verified of bools) {
+          const bendOut = (feat.hosted_codex_effective_status!(bendRaw, hasProfile, verified) as { $: string }).$;
+          const tsOut = hostedCodexEffectiveStatus(tsRaw, hasProfile, verified);
+          expect(tsOut, JSON.stringify({ tsRaw, hasProfile, verified })).toBe(tagToStatus[bendOut]);
+        }
+      }
+    }
+  });
+
+  it('cross-checks Bend desktop_default_keep_awake and desktop_default_open_at_login against real TS code', async () => {
+    const inst = await load('install_lifecycle');
+    const { parsePrefs, resolveKeepAwake } = await import('../desktop/src/prefs');
+    const { finalizeDefaultOpenAtLogin, resolveDefaultOpenAtLogin } = await import('../desktop/src/lifecycle');
+
+    const keepAwakeCases = [
+      { tag: 'KeepAwakeUnset', raw: undefined, json: '{}' },
+      { tag: 'KeepAwakeUnset', raw: 'yes', json: '{"keepAwake": "yes"}' },
+      { tag: 'KeepAwakeTrue', raw: true, json: '{"keepAwake": true}' },
+      { tag: 'KeepAwakeFalse', raw: false, json: '{"keepAwake": false}' },
+    ];
+    for (const c of keepAwakeCases) {
+      const bendVal = Boolean(inst.desktop_default_keep_awake!({ $: c.tag }));
+      expect(resolveKeepAwake(c.raw), c.json).toBe(bendVal);
+      expect(parsePrefs(c.json).keepAwake, c.json).toBe(bendVal);
+    }
+
+    const bools = [false, true] as const;
+    for (const initialized of bools) {
+      for (const currentlyOn of bools) {
+        for (const hasExistingInstall of bools) {
+          const bendDec = inst.desktop_default_open_at_login!(initialized, currentlyOn, hasExistingInstall);
+          const tsDec = resolveDefaultOpenAtLogin({ initialized, currentlyOn, hasExistingInstall });
+          expect(tsDec.enableInOs, `${initialized}/${currentlyOn}/${hasExistingInstall}`).toBe(Boolean(inst.oal_enable_in_os!(bendDec)));
+          expect(tsDec.persistInitialized, `${initialized}/${currentlyOn}/${hasExistingInstall}`).toBe(
+            Boolean(inst.oal_persist_initialized!(bendDec)),
+          );
+
+          for (const enableOk of bools) {
+            const bendOut = inst.desktop_default_open_at_login_outcome!(bendDec, enableOk);
+            const tsOut = finalizeDefaultOpenAtLogin(tsDec, enableOk);
+            expect(tsOut.enableInOs, `out:${initialized}/${currentlyOn}/${hasExistingInstall}/${enableOk}`).toBe(
+              Boolean(inst.oal_enable_in_os!(bendOut)),
+            );
+            expect(tsOut.persistInitialized, `out:${initialized}/${currentlyOn}/${hasExistingInstall}/${enableOk}`).toBe(
+              Boolean(inst.oal_persist_initialized!(bendOut)),
+            );
+          }
+        }
+      }
+    }
+  });
+
+  it('cross-checks Bend web_app_dir_choice and wsl_server_copy_action against real TS code', async () => {
+    const inst = await load('install_lifecycle');
+    const wsl = await load('wsl_setup');
+    const { resolveWebAppDir, webAppDirChoice } = await import('../src/server/web');
+    const { COPY_SCRIPT, wslServerCopyAction } = await import('../desktop/src/wsl');
+    const { spawnSync } = await import('node:child_process');
+    const { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } = await import('node:fs');
+    const { tmpdir } = await import('node:os');
+    const { join } = await import('node:path');
+
+    const bools = [false, true] as const;
+    const sourceTag = { env: 'WebSourceEnv', bundled: 'WebSourceBundled', cwd: 'WebSourceCwd' } as const;
+    for (const hasEnv of bools) {
+      for (const envHasIndex of bools) {
+        for (const bundledHasIndex of bools) {
+          const tsSource = webAppDirChoice({ hasEnv, envHasIndex, bundledHasIndex });
+          const bendSource = inst.web_app_dir_choice!(hasEnv, envHasIndex, bundledHasIndex) as { $: string };
+          expect(sourceTag[tsSource], `${hasEnv}/${envHasIndex}/${bundledHasIndex}`).toBe(bendSource.$);
+
+          for (const cwdHasIndex of bools) {
+            const dir = mkdtempSync(join(tmpdir(), 'relay-bend-web-'));
+            try {
+              const envDir = join(dir, 'env-web');
+              const bundledDir = join(dir, 'bundled-web');
+              const cwdDir = join(dir, 'cwd');
+              if (envHasIndex) {
+                mkdirSync(envDir, { recursive: true });
+                writeFileSync(join(envDir, 'index.html'), '<title>Env</title>');
+              }
+              if (bundledHasIndex) {
+                mkdirSync(bundledDir, { recursive: true });
+                writeFileSync(join(bundledDir, 'index.html'), '<title>Bundled</title>');
+              }
+              if (cwdHasIndex) {
+                mkdirSync(join(cwdDir, 'dist', 'web'), { recursive: true });
+                writeFileSync(join(cwdDir, 'dist', 'web', 'index.html'), '<title>Cwd</title>');
+              }
+              const resolved = resolveWebAppDir(hasEnv ? { RELAY_WEB_DIR: envDir } : {}, cwdDir, { bundledDir });
+              expect(sourceTag[resolved.source], `real:${hasEnv}/${envHasIndex}/${bundledHasIndex}/${cwdHasIndex}`).toBe(bendSource.$);
+              const tsFound = existsSync(join(resolved.dir, 'index.html'));
+              const bendFound = Boolean(inst.web_app_dir_found!(hasEnv, envHasIndex, bundledHasIndex, cwdHasIndex));
+              expect(tsFound, `found:${hasEnv}/${envHasIndex}/${bundledHasIndex}/${cwdHasIndex}`).toBe(bendFound);
+            } finally {
+              rmSync(dir, { recursive: true, force: true });
+            }
+          }
+        }
+      }
+    }
+
+    const copyTag = {
+      reuse: 'WslCopyReuse',
+      install: 'WslCopyInstall',
+      'fail-incomplete': 'WslCopyFailIncomplete',
+    } as const;
+    for (const hasComplete of bools) {
+      for (const hasServerMjs of bools) {
+        for (const hasWebIndex of bools) {
+          for (const srcValid of bools) {
+            const tsAction = wslServerCopyAction({ hasComplete, hasServerMjs, hasWebIndex, srcValid });
+            const bendAction = wsl.wsl_server_copy_action!(hasComplete, hasServerMjs, hasWebIndex, srcValid) as { $: string };
+            expect(copyTag[tsAction], `copy:${hasComplete}/${hasServerMjs}/${hasWebIndex}/${srcValid}`).toBe(bendAction.$);
+            expect(tsAction === 'reuse').toBe(Boolean(wsl.is_wsl_copy_reuse!(bendAction)));
+
+            if (process.platform !== 'win32') {
+              const dir = mkdtempSync(join(tmpdir(), 'relay-bend-wsl-copy-'));
+              try {
+                const src = join(dir, 'src');
+                const dest = join(dir, 'servers', 'k1');
+                mkdirSync(src, { recursive: true });
+                writeFileSync(join(src, 'server.mjs'), 'src-server');
+                if (srcValid) {
+                  mkdirSync(join(src, 'web'), { recursive: true });
+                  writeFileSync(join(src, 'web', 'index.html'), 'src-web');
+                }
+                if (hasComplete || hasServerMjs || hasWebIndex) {
+                  mkdirSync(dest, { recursive: true });
+                  if (hasComplete) writeFileSync(join(dest, '.complete'), '');
+                  if (hasServerMjs) writeFileSync(join(dest, 'server.mjs'), 'cached-server');
+                  if (hasWebIndex) {
+                    mkdirSync(join(dest, 'web'), { recursive: true });
+                    writeFileSync(join(dest, 'web', 'index.html'), 'cached-web');
+                  }
+                }
+                const run = spawnSync('/bin/sh', ['-c', COPY_SCRIPT], {
+                  env: { PATH: process.env.PATH, RELAY_SERVER_SRC: src, RELAY_SERVER_DEST: dest },
+                  encoding: 'utf8',
+                });
+                if (bendAction.$ === 'WslCopyReuse') {
+                  expect(run.status).toBe(0);
+                  expect(readFileSync(join(dest, 'server.mjs'), 'utf8')).toBe('cached-server');
+                  expect(readFileSync(join(dest, 'web', 'index.html'), 'utf8')).toBe('cached-web');
+                } else if (bendAction.$ === 'WslCopyInstall') {
+                  expect(run.status).toBe(0);
+                  expect(readFileSync(join(dest, 'server.mjs'), 'utf8')).toBe('src-server');
+                  expect(readFileSync(join(dest, 'web', 'index.html'), 'utf8')).toBe('src-web');
+                  expect(existsSync(join(dest, '.complete'))).toBe(true);
+                } else {
+                  expect(run.status).not.toBe(0);
+                }
+              } finally {
+                rmSync(dir, { recursive: true, force: true });
+              }
+            }
+          }
+        }
+      }
+    }
+  });
+
+  it('cross-checks Bend desktop update rollback laws against real TS code', async () => {
+    const inst = await load('install_lifecycle');
+    const { hasSchemaAdvanced, shouldOfferCrashRollback, validateRollbackRecord } = await import('../desktop/src/rollback');
+    const { macStaging } = await import('../desktop/src/update');
+    const { Updates } = await import('../src/server/updates');
+    const { shouldOffer } = await import('../src/web/update');
+
+    const bools = [false, true] as const;
+    const goodSha = 'a'.repeat(64);
+
+    // 1. desktop_rollback_validate vs validateRollbackRecord across all platforms and boolean combinations.
+    const platforms = [
+      { bend: { $: 'RollbackMac' }, platform: 'darwin' as const, kind: 'mac' as const },
+      { bend: { $: 'RollbackLinux' }, platform: 'linux' as const, kind: 'linux' as const },
+      { bend: { $: 'RollbackWin' }, platform: 'win32' as const, kind: 'win' as const },
+      { bend: { $: 'RollbackOther' }, platform: 'freebsd' as const, kind: 'mac' as const },
+    ];
+    for (const hasRecord of bools) {
+      for (const packaged of bools) {
+        for (const matchesRunning of bools) {
+          for (const sameAsPrevious of bools) {
+            for (const kindMatches of bools) {
+              for (const p of platforms) {
+                for (const hasLocalBackup of bools) {
+                  for (const dirWritable of bools) {
+                    for (const validTag of bools) {
+                      const bendOut = (
+                        inst.desktop_rollback_validate!(
+                          hasRecord,
+                          packaged,
+                          matchesRunning,
+                          sameAsPrevious,
+                          kindMatches,
+                          p.bend,
+                          hasLocalBackup,
+                          dirWritable,
+                          validTag,
+                        ) as { $: string }
+                      ).$;
+                      const app = '/Applications/Harness Relay.app';
+                      const macPrev = macStaging(app).previous;
+                      const prevVer = sameAsPrevious ? '2026-12-29' : validTag ? '2026-12-28' : 'not-a-tag';
+                      const prevSemver = sameAsPrevious ? '2026.12.29' : '2026.12.28';
+                      const wrongKind = p.kind === 'mac' ? 'linux' : 'mac';
+                      const record = hasRecord
+                        ? {
+                            format: 1 as const,
+                            previousVersion: prevVer,
+                            previousSemver: prevSemver,
+                            updatedToVersion: matchesRunning ? '2026-12-29' : '2026-12-27',
+                            updatedToSemver: matchesRunning ? '2026.12.29' : '2026.12.27',
+                            updatedAt: 1000,
+                            kind: kindMatches ? p.kind : wrongKind,
+                            ...(p.kind === 'mac' ? { backupPath: macPrev } : { backupPath: '/tmp/backup-file', backupSha256: goodSha }),
+                          }
+                        : undefined;
+                      const tsOut = validateRollbackRecord(record, {
+                        platform: p.platform,
+                        packaged,
+                        currentVersion: '2026-12-29',
+                        currentSemver: '2026.12.29',
+                        macApp: p.platform === 'darwin' && kindMatches ? app : undefined,
+                        appImage: p.platform === 'linux' && kindMatches ? '/home/u/Harness-Relay.AppImage' : undefined,
+                        exists: () => hasLocalBackup,
+                        canWrite: () => dirWritable,
+                      });
+                      const tsTag = !tsOut.valid ? 'RollbackInvalid' : tsOut.offline ? 'RollbackValidOffline' : 'RollbackValidOnline';
+                      expect(
+                        tsTag,
+                        JSON.stringify({
+                          hasRecord,
+                          packaged,
+                          matchesRunning,
+                          sameAsPrevious,
+                          platform: p.platform,
+                          kindMatches,
+                          hasLocalBackup,
+                          dirWritable,
+                          validTag,
+                        }),
+                      ).toBe(bendOut);
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+
+    // 2. desktop_crash_rollback_offer vs shouldOfferCrashRollback across all 24 states.
+    const errKinds = [
+      { bend: { $: 'StartErrPortInUse' }, ts: { kind: 'port-in-use' as const, port: 8787 } },
+      { bend: { $: 'StartErrExited' }, ts: { kind: 'exited' as const, code: 1, log: 'boom' } },
+      { bend: { $: 'StartErrTimeout' }, ts: { kind: 'timeout' as const, log: '' } },
+    ];
+    for (const hasRecord of bools) {
+      for (const pending of bools) {
+        for (const alreadyPrompted of bools) {
+          for (const err of errKinds) {
+            const bendVal = Boolean(inst.desktop_crash_rollback_offer!(hasRecord, pending, alreadyPrompted, err.bend));
+            const tsVal = shouldOfferCrashRollback({
+              record: hasRecord
+                ? {
+                    format: 1,
+                    previousVersion: '2026-12-28',
+                    previousSemver: '2026.12.28',
+                    updatedToVersion: '2026-12-29',
+                    updatedToSemver: '2026.12.29',
+                    updatedAt: 1000,
+                    kind: 'mac',
+                    ...(pending ? { pendingVerification: true } : {}),
+                  }
+                : undefined,
+              error: err.ts,
+              alreadyPrompted,
+            });
+            expect(tsVal, JSON.stringify({ hasRecord, pending, err: err.ts.kind, alreadyPrompted })).toBe(bendVal);
+          }
+        }
+      }
+    }
+
+    // 3. desktop_rollback_api_gate vs Updates.rollback() across all states.
+    for (const inProgress of bools) {
+      for (const hasParent of bools) {
+        for (const hasOffer of bools) {
+          const bendTag = (inst.desktop_rollback_api_gate!(inProgress, hasParent, hasOffer) as { $: string }).$;
+          let say: ((u: import('../src/shared/types').DesktopUpdate) => void) | undefined;
+          const updates = new Updates(hasParent ? { send: () => {}, onUpdate: (fn) => (say = fn) } : undefined, async () => '2026-12-29');
+          if (hasParent) {
+            say?.({
+              updates: true,
+              ...(hasOffer ? { rollback: { version: '2026-12-28', updatedAt: 1000, offline: true } } : {}),
+              ...(inProgress ? { progress: { kind: 'installing' } } : {}),
+            });
+          } else if (inProgress) {
+            continue;
+          }
+          const tsRes = updates.rollback();
+          const tsTag = tsRes === 'under-way' ? 'RbApiUnderWay' : tsRes === 'asked' ? 'RbApiAsked' : 'RbApiNone';
+          expect(tsTag, JSON.stringify({ inProgress, hasParent, hasOffer })).toBe(bendTag);
+        }
+      }
+    }
+
+    // 4. desktop_update_dialog_should_offer vs shouldOffer() across all 2^6 = 64 states.
+    for (const hasAvailable of bools) {
+      for (const isApp of bools) {
+        for (const hasProgress of bools) {
+          for (const matchesDismissed of bools) {
+            for (const matchesClosed of bools) {
+              for (const matchesRolledBack of bools) {
+                const bendVal = Boolean(
+                  inst.desktop_update_dialog_should_offer!(
+                    hasAvailable,
+                    isApp,
+                    hasProgress,
+                    matchesDismissed,
+                    matchesClosed,
+                    matchesRolledBack,
+                  ),
+                );
+                const tsVal = shouldOffer(
+                  {
+                    updates: true,
+                    current: '2026-12-28',
+                    ...(hasAvailable ? { available: { version: '2026-12-29', changes: 'https://example.com' } } : {}),
+                    ...(hasProgress ? { progress: { kind: 'installing' } } : {}),
+                    ...(matchesRolledBack ? { rolledBackFrom: '2026-12-29' } : {}),
+                  },
+                  matchesDismissed ? '2026-12-29' : null,
+                  isApp,
+                  matchesClosed ? '2026-12-29' : undefined,
+                );
+                expect(tsVal).toBe(bendVal);
+              }
+            }
+          }
+        }
+      }
+    }
+
+    // 5. desktop_rollback_schema_advanced vs hasSchemaAdvanced() across all 8 states.
+    for (const hasLive of bools) {
+      for (const hasSnap of bools) {
+        for (const liveGt of bools) {
+          const bendVal = Boolean(inst.desktop_rollback_schema_advanced!(hasLive, hasSnap, liveGt));
+          const tsVal = hasSchemaAdvanced(hasLive ? (liveGt ? 111 : 110) : undefined, hasSnap ? 110 : undefined);
+          expect(tsVal, JSON.stringify({ hasLive, hasSnap, liveGt })).toBe(bendVal);
+        }
+      }
+    }
+  });
+
+  it('matches open-source coding agent dry-run invariants (bend/open_dry_run.bend)', async () => {
+    const mod = await load('open_dry_run');
+    const bools = [false, true] as const;
+
+    // 1. Pre-flight admission gate: exhaustive 2^3 cross-check
+    const gateTag = {
+      allowed: 'GateAllowed',
+      'not-open': 'GateNotOpen',
+      'not-implemented': 'GateNotImplemented',
+      busy: 'GateBusy',
+    } as const;
+    for (const isOpen of bools) {
+      for (const implemented of bools) {
+        for (const busy of bools) {
+          const tsGate = openDryRunGate({ isOpen, implemented, busy });
+          const bendGate = mod.open_dry_run_gate!(isOpen, implemented, busy) as { $: string };
+          expect(gateTag[tsGate], `gate:${isOpen}/${implemented}/${busy}`).toBe(bendGate.$);
+          expect(tsGate === 'allowed').toBe(Boolean(mod.gate_is_allowed!(bendGate)));
+        }
+      }
+    }
+
+    // 2. Immutable least-privilege policy cross-check
+    const tsPolicy = openDryRunPolicy();
+    const bendPolicy = mod.open_dry_run_policy!() as { $: string };
+    expect(Boolean(mod.policy_is_safe!(bendPolicy))).toBe(true);
+    expect(tsPolicy).toEqual({
+      permission: 'read-only',
+      isolatedCwd: true,
+      ephemeralState: true,
+      allowMcp: false,
+      allowNative: false,
+      allowApprovals: false,
+      useSavedBinOnly: true,
+    });
+
+    // 3. Outcome classification: exhaustive 2^7 cross-check
+    const outcomeTag = {
+      ok: 'DryRunOk',
+      'missing-model': 'DryRunMissingModel',
+      'missing-backend': 'DryRunMissingBackend',
+      'sandbox-refused': 'DryRunSandboxRefused',
+      cancelled: 'DryRunCancelled',
+      timeout: 'DryRunTimeout',
+      'cli-error': 'DryRunCliError',
+      'empty-reply': 'DryRunEmptyReply',
+    } as const;
+    for (const hasModel of bools) {
+      for (const hasBackend of bools) {
+        for (const sandboxOk of bools) {
+          for (const cancelled of bools) {
+            for (const timedOut of bools) {
+              for (const cliOk of bools) {
+                for (const hasReply of bools) {
+                  const tsOutcome = classifyOpenDryRunOutcome({
+                    hasModel,
+                    hasBackend,
+                    sandboxOk,
+                    cancelled,
+                    timedOut,
+                    cliOk,
+                    hasReply,
+                  });
+                  const bendOutcome = mod.open_dry_run_outcome!(hasModel, hasBackend, sandboxOk, cancelled, timedOut, cliOk, hasReply) as {
+                    $: string;
+                  };
+                  expect(
+                    outcomeTag[tsOutcome],
+                    `outcome:${hasModel}/${hasBackend}/${sandboxOk}/${cancelled}/${timedOut}/${cliOk}/${hasReply}`,
+                  ).toBe(bendOutcome.$);
+                  expect(isOpenDryRunSuccess(tsOutcome)).toBe(Boolean(mod.is_dry_run_ok!(bendOutcome)));
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+
+    // 4. Settings UI button enablement: exhaustive 2^4 cross-check
+    for (const installed of bools) {
+      for (const tooOld of bools) {
+        for (const hasBackend of bools) {
+          for (const running of bools) {
+            const tsEnabled = canStartOpenDryRun({ installed, tooOld, hasBackend, running });
+            const bendEnabled = Boolean(mod.open_dry_run_button_enabled!(installed, tooOld, hasBackend, running));
+            expect(tsEnabled, `btn:${installed}/${tooOld}/${hasBackend}/${running}`).toBe(bendEnabled);
+          }
+        }
+      }
+    }
+
+    // 5. Real-code cross-check: drive OpenDryRunService for admission refusal (not-open & busy),
+    // missing-model, missing-backend, sandbox-refused, cancelled, cli-error, empty-reply, and ok.
+    const dir = mkdtempSync(join(tmpdir(), 'relay-bend-open-dry-run-'));
+    try {
+      const db = openDatabase(join(dir, 'relay.db'));
+      try {
+        const settings = new SettingsStore(db);
+        const providers = {
+          models: async () => ({
+            provider: 'pi' as const,
+            models: [{ id: 'openai/gpt-test' }],
+            efforts: [],
+            cliDefaultModel: 'openai/gpt-test',
+            source: 'cli' as const,
+          }),
+        };
+        let sandboxAvailableOk = true;
+        let releaseSlow: (() => void) | undefined;
+        const svc = new OpenDryRunService({
+          settings,
+          providers,
+          runners: {
+            pi: {
+              provider: 'pi',
+              run: async (o) => {
+                expect(o.permission).toBe('read-only');
+                expect(o.stateKey).toBeUndefined();
+                expect(o.mcpServers).toBeUndefined();
+                expect(o.requestApproval).toBeUndefined();
+                if (o.model === 'openai/slow') {
+                  await new Promise<void>((resolve) => {
+                    releaseSlow = resolve;
+                    o.signal.addEventListener('abort', () => resolve(), { once: true });
+                  });
+                  if (o.signal.aborted) throw new Error('aborted');
+                }
+                if (o.model === 'openai/boom') throw new Error('upstream 500');
+                if (o.model === 'openai/empty') return {};
+                o.onEvent({ type: 'text', text: 'OK' });
+                return { inputTokens: 4, outputTokens: 1 };
+              },
+            },
+          },
+          here: {
+            platform: 'darwin',
+            sandboxAvailable: async () => (sandboxAvailableOk ? { ok: true } : { ok: false, reason: 'sandbox unavailable' }),
+          },
+          tmpRoot: join(dir, 'tmp'),
+        });
+        await expect(svc.run('claude')).rejects.toMatchObject({ status: 400 });
+        const badModel = await svc.run('pi', { model: 'not-a-backend-model' });
+        expect(outcomeTag[badModel.outcome]).toBe(
+          (mod.open_dry_run_outcome!(false, false, true, false, false, true, true) as { $: string }).$,
+        );
+        const noBackend = await svc.run('pi', { model: 'openai/gpt-test' });
+        expect(outcomeTag[noBackend.outcome]).toBe(
+          (mod.open_dry_run_outcome!(true, false, true, false, false, true, true) as { $: string }).$,
+        );
+        settings.backends.setApiKey('openai', 'sk-bend-verify-key');
+        sandboxAvailableOk = false;
+        const sandboxRefused = await svc.run('pi', { model: 'openai/gpt-test' });
+        expect(outcomeTag[sandboxRefused.outcome]).toBe(
+          (mod.open_dry_run_outcome!(true, true, false, false, false, true, true) as { $: string }).$,
+        );
+        expect(sandboxRefused.ok).toBe(false);
+        sandboxAvailableOk = true;
+        const cliErr = await svc.run('pi', { model: 'openai/boom' });
+        expect(outcomeTag[cliErr.outcome]).toBe(
+          (mod.open_dry_run_outcome!(true, true, true, false, false, false, false) as { $: string }).$,
+        );
+        const empty = await svc.run('pi', { model: 'openai/empty' });
+        expect(outcomeTag[empty.outcome]).toBe((mod.open_dry_run_outcome!(true, true, true, false, false, true, false) as { $: string }).$);
+        const slow = svc.run('pi', { model: 'openai/slow' });
+        await new Promise((r) => setTimeout(r, 20));
+        await expect(svc.run('pi', { model: 'openai/gpt-test' })).rejects.toMatchObject({ status: 409 });
+        expect(svc.cancel('pi')).toBe(true);
+        const cancelled = await slow;
+        releaseSlow?.();
+        expect(outcomeTag[cancelled.outcome]).toBe(
+          (mod.open_dry_run_outcome!(true, true, true, true, false, false, false) as { $: string }).$,
+        );
+        const ok = await svc.run('pi', { model: 'openai/gpt-test' });
+        expect(outcomeTag[ok.outcome]).toBe((mod.open_dry_run_outcome!(true, true, true, false, false, true, true) as { $: string }).$);
+        expect(ok.ok).toBe(true);
+      } finally {
+        db.close();
+      }
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('cross-checks Bend wsl_bridge_port_allowed and wsl_bridge_fallback_allowed against real TS code', async () => {
+    const wsl = await load('wsl_setup');
+    const { BLOCKED_WINDOWS_SYSTEM_PORTS, WSL_BRIDGE_UNREACHABLE_CODES, wslBridgeFallbackAllowed, wslBridgePortAllowed } =
+      await import('../src/shared/wslBridge');
+    const { createServer: createHttpServer } = await import('node:http');
+    const { Socket } = await import('node:net');
+    const { WslBridgeClient } = await import('../desktop/src/wslBridge');
+    const { pinnedSend } = await import('../src/server/oauth/net');
+    const { setWslHostBridge, WslHostBridge } = await import('../src/server/wslHostBridge');
+
+    const bools = [false, true] as const;
+
+    // 1. Exhaustive 2^3 = 8 cross-check of wslBridgePortAllowed vs Bend wsl_bridge_port_allowed,
+    //    plus boundary port values and every blocked Windows system port.
+    for (const validPort of bools) {
+      for (const isSystemPort of bools) {
+        for (const isForbiddenPort of bools) {
+          const ports = !validPort
+            ? [-1, 0, 65536, 8090.5, Number.NaN]
+            : isSystemPort
+              ? [...BLOCKED_WINDOWS_SYSTEM_PORTS]
+              : [1, 8090, 65535];
+          for (const port of ports) {
+            const forbiddenPorts = new Set<number>(isForbiddenPort ? [port, 8787] : [8787]);
+            const tsAllowed = wslBridgePortAllowed({ port, forbiddenPorts });
+            const bendAllowed = Boolean(wsl.wsl_bridge_port_allowed!(validPort, isSystemPort, isForbiddenPort));
+            expect(tsAllowed, `port:${port}/${validPort}/${isSystemPort}/${isForbiddenPort}`).toBe(bendAllowed);
+          }
+        }
+      }
+    }
+
+    // 2. Exhaustive 2^4 = 16 cross-check of wslBridgeFallbackAllowed vs Bend wsl_bridge_fallback_allowed
+    //    across all 4 unreachable errnos plus non-unreachable codes & undefined.
+    const unreachableCodes = [...WSL_BRIDGE_UNREACHABLE_CODES];
+    const nonUnreachableCodes: Array<string | undefined> = [undefined, 'ETIMEDOUT', 'ECONNRESET', 'EPIPE'];
+    for (const isLoopback of bools) {
+      for (const isRelayPort of bools) {
+        for (const bridgeConnected of bools) {
+          for (const isUnreachableErr of bools) {
+            const codes = isUnreachableErr ? unreachableCodes : nonUnreachableCodes;
+            const bendFallback = Boolean(wsl.wsl_bridge_fallback_allowed!(isLoopback, isRelayPort, bridgeConnected, isUnreachableErr));
+            for (const errorCode of codes) {
+              const tsFallback = wslBridgeFallbackAllowed({
+                isLoopbackHost: isLoopback,
+                isRelayPort,
+                bridgeConnected,
+                errorCode,
+              });
+              expect(tsFallback, `fallback:${isLoopback}/${isRelayPort}/${bridgeConnected}/${String(errorCode)}`).toBe(bendFallback);
+            }
+          }
+        }
+      }
+    }
+
+    // 3. Drive real WslHostBridge + WslBridgeClient + pinnedSend to prove real code enforces the model.
+    const mockSrv = createHttpServer((_req, res) => {
+      res.writeHead(200, { 'Content-Type': 'text/plain' });
+      res.end('ok-via-bridge');
+    });
+    const mockPort = await new Promise<number>((resolve, reject) => {
+      mockSrv.once('error', reject);
+      mockSrv.listen(0, '127.0.0.1', () => resolve((mockSrv.address() as { port: number }).port));
+    });
+    const bridge = new WslHostBridge({
+      keepaliveMs: 0,
+      localDial: (host, port) => {
+        const fake = new Socket();
+        queueMicrotask(() => fake.emit('error', Object.assign(new Error(`refused ${host}:${port}`), { code: 'ECONNREFUSED' })));
+        return fake;
+      },
+    });
+    const info = await bridge.start();
+    const client = new WslBridgeClient({ tunnelPort: info.port, token: info.token, serverPort: 8787 });
+    client.start();
+    try {
+      expect(await bridge.waitUntilConnected(3000)).toBe(true);
+      setWslHostBridge(bridge);
+      // Allowed non-Relay loopback port traverses the bridge on local ECONNREFUSED.
+      const res = await pinnedSend(new URL(`http://127.0.0.1:${mockPort}/`), { method: 'GET', headers: {}, timeoutMs: 5000 }, undefined);
+      expect(res.status).toBe(200);
+      expect(await res.text()).toBe('ok-via-bridge');
+      expect(bridge.stats().streamsOpened).toBe(1);
+      // Blocked Windows system port & Relay serverPort are refused by real bridge enforcement.
+      await expect(bridge.openStream(445)).rejects.toMatchObject({ code: 'EFORBIDDEN' });
+      await expect(bridge.openStream(8787)).rejects.toMatchObject({ code: 'EFORBIDDEN' });
+    } finally {
+      setWslHostBridge(undefined);
+      client.stop();
+      await bridge.stop();
+      await new Promise<void>((resolve) => mockSrv.close(() => resolve()));
+    }
+  });
+
+  it('cross-checks Bend policy_handoff_allowed and policy_handoff_apply_action against real TS code', async () => {
+    const sec = await load('security');
+    const { policyHandoffAllowed, policyHandoffApplyAction } = await import('../src/shared/policyHandoff');
+    const bools = [false, true] as const;
+
+    for (const isUnattended of bools) {
+      for (const isDiscovery of bools) {
+        for (const isSubModel of bools) {
+          for (const hasCandidates of bools) {
+            for (const alreadyAttached of bools) {
+              const tsRes = policyHandoffAllowed({ isUnattended, isDiscovery, isSubModel, hasCandidates, alreadyAttached });
+              const bendRes = Boolean(sec.policy_handoff_allowed!(isUnattended, isDiscovery, isSubModel, hasCandidates, alreadyAttached));
+              expect(tsRes, `allowed:${isUnattended}/${isDiscovery}/${isSubModel}/${hasCandidates}/${alreadyAttached}`).toBe(bendRes);
+            }
+          }
+        }
+      }
+    }
+
+    const actionTag = {
+      refuse: 'HandoffRefuse',
+      dismiss: 'HandoffDismiss',
+      'switch-member': 'HandoffSwitchMember',
+      'add-and-switch': 'HandoffAddAndSwitch',
+    } as const;
+    for (const isUserConfirmed of bools) {
+      for (const isIdle of bools) {
+        for (const isPending of bools) {
+          for (const isDismiss of bools) {
+            for (const optionValid of bools) {
+              for (const isExistingMember of bools) {
+                for (const targetReady of bools) {
+                  for (const targetPaused of bools) {
+                    const tsAction = policyHandoffApplyAction({
+                      isUserConfirmed,
+                      isIdle,
+                      isPending,
+                      isDismiss,
+                      optionValid,
+                      isExistingMember,
+                      targetReady,
+                      targetPaused,
+                    });
+                    const bendAction = sec.policy_handoff_apply_action!(
+                      isUserConfirmed,
+                      isIdle,
+                      isPending,
+                      isDismiss,
+                      optionValid,
+                      isExistingMember,
+                      targetReady,
+                      targetPaused,
+                    ) as { $: string };
+                    expect(
+                      actionTag[tsAction],
+                      `apply:${isUserConfirmed}/${isIdle}/${isPending}/${isDismiss}/${optionValid}/${isExistingMember}/${targetReady}/${targetPaused}`,
+                    ).toBe(bendAction.$);
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
     }
   });
 });

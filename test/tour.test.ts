@@ -4,18 +4,18 @@ import { scrollBy, TOPIC_LINKS } from '../src/web/components/Onboarding';
 import { itemTab, routeFromHash } from '../src/web/route';
 import {
   changed,
+  countsAsUserAppliedRecommendation,
+  countUserAppliedRecommendations,
   dismissKitsPrompt,
   guideOnStart,
-  markKitsSetupDone,
   markRead,
   parseGuide,
   pendingTour,
   quietTour,
   readKitsCollapsed,
   readKitsPromptDismissed,
-  readKitsSetupDone,
   shouldAutoExpandKits,
-  shouldOfferKitSetup,
+  shouldShowFirstRunSteps,
   shouldShowKitPrompt,
   TOUR_STEPS,
   TOUR_VERSION,
@@ -103,7 +103,7 @@ describe('guided tour', () => {
   it('welcomes a first visit (the home page offers the tour), then asks about the topics left', () => {
     expect(guideOnStart(parseGuide(null, null))).toBe('welcome');
     // One topic read: the others are left, none of them read before.
-    const one = parseGuide(null, guide({ seen: { welcome: 17 } }));
+    const one = parseGuide(null, guide({ seen: { welcome: 91 } }));
     expect(guideOnStart(one)).toBe('ask');
     expect(unread(one)).toEqual(ALL.slice(1));
     expect(unread(one).some((id) => changed(one, id))).toBe(false);
@@ -117,9 +117,10 @@ describe('guided tour', () => {
     // The version the last tour had, or a test's: nothing to read.
     expect(guideOnStart(parseGuide(String(TOUR_VERSION), null))).toBeNull();
     expect(guideOnStart(parseGuide('999', null))).toBeNull();
-    // An older one: the topics changed since, plus three that did not exist yet.
+    // An older one: the topics changed since, plus those that did not exist yet.
     const old = parseGuide('20', null);
     expect(unread(old)).toEqual([
+      'welcome',
       'agents',
       'apps',
       'chat',
@@ -138,6 +139,7 @@ describe('guided tour', () => {
     const last = parseGuide('47', null);
     // Getting a member ready now tells of the lead member's long-term memory and suggestions (53): changed too.
     expect(unread(last)).toEqual([
+      'welcome',
       'agents',
       'apps',
       'chat',
@@ -151,12 +153,21 @@ describe('guided tour', () => {
       'customize',
       'labs',
     ]);
-    expect(unread(last).filter((id) => changed(last, id))).toEqual(['agents', 'apps', 'chat', 'team', 'replies', 'automations', 'phone']);
+    expect(unread(last).filter((id) => changed(last, id))).toEqual([
+      'welcome',
+      'agents',
+      'apps',
+      'chat',
+      'team',
+      'replies',
+      'automations',
+      'phone',
+    ]);
     // The tour before it had versions.
     expect(unread(parseGuide('1', null))).toEqual(ALL);
     // A topic read since counts, whatever the old version.
     // Getting a member ready read in 63, before it told of one-click local Ollama (71): asked about again, as changed.
-    const before = parseGuide('20', guide({ seen: { agents: 63, chat: 64 } }));
+    const before = parseGuide('20', guide({ seen: { welcome: 91, agents: 63, chat: 64 } }));
     expect(unread(before)[0]).toBe('agents');
     expect(changed(before, 'agents')).toBe(true);
     const agents = TOUR_STEPS.findIndex((s) => s.id === 'agents');
@@ -166,14 +177,16 @@ describe('guided tour', () => {
     expect(en.tour.steps[agents]!.body).toContain('ACP');
     expect(en.tour.steps[agents]!.body).toContain('avatars');
     expect(en.tour.steps[agents]!.body).toContain('Pause');
+    expect(en.tour.steps[agents]!.body).toContain('dry-run');
     expect(zhTW.tour.steps[agents]!.body).toContain('搜尋設定');
     expect(zhTW.tour.steps[agents]!.body).toContain('代理設定');
     expect(zhTW.tour.steps[agents]!.body).toContain('Ollama');
     expect(zhTW.tour.steps[agents]!.body).toContain('ACP');
     expect(zhTW.tour.steps[agents]!.body).toContain('卡通頭像');
     expect(zhTW.tour.steps[agents]!.body).toContain('暫停');
-    expect(changed(parseGuide('20', guide({ seen: { agents: 80 } })), 'agents')).toBe(true);
-    expect(unread(parseGuide('20', guide({ seen: { agents: 81, chat: 64 } })))).toEqual([
+    expect(zhTW.tour.steps[agents]!.body).toContain('乾跑測試');
+    expect(changed(parseGuide('20', guide({ seen: { agents: 94 } })), 'agents')).toBe(true);
+    expect(unread(parseGuide('20', guide({ seen: { welcome: 91, agents: 95, chat: 64 } })))).toEqual([
       'apps',
       'team',
       'replies',
@@ -206,7 +219,7 @@ describe('guided tour', () => {
   });
 
   it('marks a topic read in an earlier revision as changed', () => {
-    const state = parseGuide(null, guide({ seen: { welcome: 17, agents: 20 } }));
+    const state = parseGuide(null, guide({ seen: { welcome: 91, agents: 20 } }));
     expect(unread(state)[0]).toBe('agents');
     expect(changed(state, 'agents')).toBe(true);
     expect(changed(state, 'chat')).toBe(false);
@@ -214,16 +227,17 @@ describe('guided tour', () => {
   });
 
   it('stops asking after "Not now" until a topic changes', () => {
-    expect(guideOnStart(parseGuide(null, guide({ seen: { welcome: 17 }, quiet: TOUR_VERSION })))).toBeNull();
+    expect(guideOnStart(parseGuide(null, guide({ seen: { welcome: 91 }, quiet: TOUR_VERSION })))).toBeNull();
     // Answered before the newest topic changed: asked about it.
     const newest = TOUR_STEPS.find((s) => s.revision === TOUR_VERSION)!;
-    expect(guideOnStart(parseGuide(null, guide({ seen: { welcome: 17 }, quiet: TOUR_VERSION - 1 })))).toBe('ask');
+    const older = TOUR_STEPS.find((s) => s.revision < TOUR_VERSION)!;
+    expect(guideOnStart(parseGuide(null, guide({ seen: { [older.id]: older.revision }, quiet: TOUR_VERSION - 1 })))).toBe('ask');
     const rest = guide({
-      seen: Object.fromEntries(TOUR_STEPS.filter((s) => s.id !== 'welcome').map((s) => [s.id, s.revision])),
+      seen: Object.fromEntries(TOUR_STEPS.filter((s) => s.id !== older.id).map((s) => [s.id, s.revision])),
       quiet: TOUR_VERSION - 1,
     });
     // Only a topic older than the answer left: not asked.
-    expect(newest.id).not.toBe('welcome');
+    expect(newest.id).not.toBe(older.id);
     expect(guideOnStart(parseGuide(null, rest))).toBeNull();
   });
 
@@ -245,7 +259,7 @@ describe('guided tour', () => {
       expect(pendingTour()).toBe('ask');
       quietTour();
       expect(pendingTour()).toBeNull();
-      expect(JSON.parse(values.get('relay:guide')!)).toEqual({ seen: { welcome: 17 }, quiet: TOUR_VERSION });
+      expect(JSON.parse(values.get('relay:guide')!)).toEqual({ seen: { welcome: 91 }, quiet: TOUR_VERSION });
       for (const id of ALL) markRead(id as TopicId);
       expect(unread(parseGuide(null, values.get('relay:guide')!))).toEqual([]);
       // The tour's old key is left as it was.
@@ -257,6 +271,7 @@ describe('guided tour', () => {
     try {
       expect(pendingTour()).toBe('ask');
       for (const id of [
+        'welcome',
         'agents',
         'chat',
         'team',
@@ -322,35 +337,79 @@ describe('guided tour', () => {
     // The topics changed? Raise TOUR_VERSION in src/web/tour.ts and give it to each topic changed, so
     // that browsers which read them are asked about them again, then update both values here. For a
     // change not worth asking about again (a typo), update only the fingerprint.
-    expect({ version: TOUR_VERSION, fingerprint }).toEqual({ version: 84, fingerprint: '2a15838b6fdb' });
+    expect({ version: TOUR_VERSION, fingerprint }).toEqual({ version: 97, fingerprint: '24d4fc67c076' });
+    const repliesIdx = TOUR_STEPS.findIndex((s) => s.id === 'replies');
+    expect(en.tour.steps[repliesIdx]!.body).toContain('model policy');
+    expect(zhTW.tour.steps[repliesIdx]!.body).toContain('模型政策');
+    expect(en.tour.steps[0]!.body).toContain('Anthropic Claude Code');
+    expect(en.tour.steps[0]!.body).toContain('OpenAI Codex');
+    expect(en.tour.steps[0]!.body).toContain('GitHub Copilot');
+    expect(zhTW.tour.steps[0]!.body).toContain('Anthropic Claude Code');
+    expect(zhTW.tour.steps[0]!.body).toContain('OpenAI Codex');
+    expect(zhTW.tour.steps[0]!.body).toContain('GitHub Copilot');
+    expect(changed(parseGuide(null, guide({ seen: { welcome: 17 } })), 'welcome')).toBe(true);
+    const phoneIdx = TOUR_STEPS.findIndex((s) => s.id === 'phone');
+    expect(en.tour.steps[phoneIdx]!.body).toContain('2-step Tailscale setup');
+    expect(en.tour.steps[phoneIdx]!.body).toContain('Home Screen');
+    expect(en.tour.steps[phoneIdx]!.body).toContain('iPhone Shortcut');
+    expect(zhTW.tour.steps[phoneIdx]!.body).toContain('兩步 Tailscale 設定');
+    expect(zhTW.tour.steps[phoneIdx]!.body).toContain('加入主畫面');
+    expect(zhTW.tour.steps[phoneIdx]!.body).toContain('iPhone Apple 捷徑');
+    expect(changed(parseGuide(null, guide({ seen: { phone: 90 } })), 'phone')).toBe(true);
+    const teamIdx = TOUR_STEPS.findIndex((s) => s.id === 'team');
+    expect(en.tour.steps[teamIdx]!.body).toContain('Pin chats, groups & projects');
+    expect(en.tour.steps[teamIdx]!.body).toContain('drag to reorder');
+    expect(zhTW.tour.steps[teamIdx]!.body).toContain('對話、群組與專案皆可釘選並拖曳排序');
+    expect(changed(parseGuide(null, guide({ seen: { team: 80 } })), 'team')).toBe(true);
+    const tasksIdx = TOUR_STEPS.findIndex((s) => s.id === 'tasks');
+    expect(en.tour.steps[tasksIdx]!.body).toContain('auto-advance');
+    expect(en.tour.steps[tasksIdx]!.body).toContain('extra folders');
+    expect(en.tour.steps[tasksIdx]!.body).toContain('share');
+    expect(zhTW.tour.steps[tasksIdx]!.body).toContain('自動往下進行');
+    expect(zhTW.tour.steps[tasksIdx]!.body).toContain('多資料夾');
+    expect(zhTW.tour.steps[tasksIdx]!.body).toContain('分享');
     const appsIdx = TOUR_STEPS.findIndex((s) => s.id === 'apps');
     expect(en.tour.steps[appsIdx]!.body).toContain('custom ACP');
+    expect(en.tour.steps[appsIdx]!.body).toContain('Browser');
+    expect(en.tour.steps[appsIdx]!.body).toContain('without OAuth setup');
+    expect(en.tour.steps[appsIdx]!.body).toContain('Shadow DOM');
+    expect(en.tour.steps[appsIdx]!.body).toContain('local Chromium');
+    expect(en.tour.steps[appsIdx]!.body).toContain('suggest & enable tools in chat');
     expect(zhTW.tour.steps[appsIdx]!.body).toContain('自訂 ACP');
-    expect(changed(parseGuide(null, guide({ seen: { apps: 69 } })), 'apps')).toBe(true);
-    const phoneIdx = TOUR_STEPS.findIndex((s) => s.id === 'phone');
-    expect(en.tour.steps[phoneIdx]!.body).toContain('iPhone Shortcut');
-    expect(zhTW.tour.steps[phoneIdx]!.body).toContain('iPhone Apple 捷徑');
-    expect(changed(parseGuide(null, guide({ seen: { phone: 23 } })), 'phone')).toBe(true);
+    expect(zhTW.tour.steps[appsIdx]!.body).toContain('內建瀏覽器');
+    expect(zhTW.tour.steps[appsIdx]!.body).toContain('免設 OAuth 快速連結');
+    expect(zhTW.tour.steps[appsIdx]!.body).toContain('Shadow DOM');
+    expect(zhTW.tour.steps[appsIdx]!.body).toContain('本機瀏覽器');
+    expect(zhTW.tour.steps[appsIdx]!.body).toContain('主動建議並一鍵啟用');
+    expect(changed(parseGuide(null, guide({ seen: { apps: 93 } })), 'apps')).toBe(true);
   });
 
-  it('offers the first-run scenario kit setup only until completed, skipped, onboarded, or a chat exists', () => {
-    expect(shouldOfferKitSetup(null, false, false)).toBe(true);
-    expect(shouldOfferKitSetup(parseGuide(null, guide({ seen: { welcome: 17 } })), false, false)).toBe(true);
-    expect(shouldOfferKitSetup(null, true, false)).toBe(false);
-    expect(shouldOfferKitSetup(null, false, true)).toBe(false);
-    expect(shouldOfferKitSetup(parseGuide('999', null), false, false)).toBe(false);
-    const store = storage();
-    try {
-      expect(readKitsSetupDone()).toBe(false);
-      markKitsSetupDone();
-      expect(readKitsSetupDone()).toBe(true);
-      expect(store.get('relay:kits-setup-done')).toBe('1');
-    } finally {
-      vi.unstubAllGlobals();
-    }
+  it('shows the 2-step first-run guide only on a fresh setup until a chat exists or an old tour base was completed', () => {
+    expect(shouldShowFirstRunSteps(null, false)).toBe(true);
+    expect(shouldShowFirstRunSteps(parseGuide(null, guide({ seen: { welcome: 17 } })), false)).toBe(true);
+    expect(shouldShowFirstRunSteps(null, true)).toBe(false);
+    expect(shouldShowFirstRunSteps(parseGuide('999', null), false)).toBe(false);
   });
 
-  it('auto-expands Recommended kits only while nothing is applied and not collapsed, and gates creation prompts until applied or dismissed', () => {
+  it('auto-expands Recommended kits only while nothing is applied and not collapsed, ignores default-on Browser when counting user-applied kits, and gates creation prompts until applied or dismissed', () => {
+    expect(countsAsUserAppliedRecommendation({ kind: 'relay', group: 'browser', status: 'always' })).toBe(false);
+    expect(countsAsUserAppliedRecommendation({ kind: 'relay', group: 'browser', status: 'on-demand' })).toBe(false);
+    expect(countsAsUserAppliedRecommendation({ kind: 'relay', group: 'mail', status: 'always' })).toBe(true);
+    expect(countsAsUserAppliedRecommendation({ kind: 'skill', status: 'on-demand' })).toBe(true);
+    expect(countsAsUserAppliedRecommendation({ kind: 'skill', status: 'not-applied' })).toBe(false);
+    expect(
+      countUserAppliedRecommendations([
+        { kind: 'relay', group: 'browser', status: 'always' },
+        { kind: 'skill', status: 'not-applied' },
+      ]),
+    ).toBe(0);
+    expect(
+      countUserAppliedRecommendations([
+        { kind: 'relay', group: 'browser', status: 'always' },
+        { kind: 'skill', status: 'on-demand' },
+      ]),
+    ).toBe(1);
+
     expect(shouldAutoExpandKits(0, false)).toBe(true);
     expect(shouldAutoExpandKits(0, true)).toBe(false);
     expect(shouldAutoExpandKits(1, false)).toBe(false);

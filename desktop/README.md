@@ -43,8 +43,11 @@ src/wsl.ts           on Windows, the server in WSL2 by default: the app's own di
                      the server copied in and run there through wsl.exe, its messages over stdio, Windows' paths
 src/wslMigrate.ts    first-time native Windows → WSL2 data migration: copies relay.db, rewrites Windows paths to /mnt/…,
                      encrypts Windows Credential Manager secrets under a fresh secrets.key, and copies portable folders
+src/wslBridge.ts     Windows-side authenticated reverse loopback bridge client: connects into WSL2 over localhost forwarding
+                     so WSL2 NAT mode can reach local model servers and HTTP MCP servers bound to Windows' 127.0.0.1
 src/selftest.ts      what the app needs of the server over HTTP (smoke.ts and --smoke-test)
 src/update.ts        updates to GitHub's newest release, switching once no conversation has agents at work
+src/rollback.ts      keeps a recoverable snapshot of the previous version and database before each update, and executes rollback across macOS, Linux, and Windows (offline cache or signed installer download)
 src/updateSource.ts  where the app downloads its updates from (RELAY_UPDATES_REPO, RELAY_UPDATES_TOKEN at build time),
                      and the Release workflow's checks that the repository can be read before anything is built,
                      that the installers were built with them and that an app can download the copies
@@ -54,7 +57,7 @@ src/displayPicker.ts what a meeting's getDisplayMedia gets: macOS's own picker o
                      own picker of screens and windows; the system's audio (loopback) beside the video
 ../src/server/tailscale.ts  sharing with the tailnet (tailscale serve)
 src/autostart.ts     open at login on Linux
-src/prefs.ts         desktop.json: the port, the window's size, the tailnet name, the language, where the server runs, and the fallback default folder
+src/prefs.ts         desktop.json: keep-awake (on by default), open-at-login initialization marker, the port, the window's size, the tailnet name, the language, where the server runs, and the fallback default folder
 src/profile.ts       the window's browser folder, kept from agents
 src/log.ts           the server's log
 src/manifest.ts      the app folder's package.json
@@ -70,13 +73,13 @@ electron-builder.yml the installers; entitlements.mac.plist and macos/ (the micr
                      nsis/installer.nsh (copies a per-install versioned icon.ico, refreshes existing Windows shortcuts—Desktop, OneDrive-split local Desktop, Start Menu, Taskbar pin—and Apps & Features DisplayIcon to bust the Shell icon cache, and flushes Explorer via SHChangeNotify + ie4uinit -show)
 ```
 
-The server's side of the app is `src/server/parent.ts` (the messages over Electron's `parentPort`, or in WSL2 over the server's stdin and stdout: listening, sign-in links, busy, shut down, updates, Windows WSL2 status/setup, live Tailscale phone-address lookup, and in WSL2 Windows' folder dialog), `src/server/updates.ts` (updates in the chat) and `src/server/desktopWsl.ts` (Windows WSL2 guided setup in Settings and New chat).
+The server's side of the app is `src/server/parent.ts` (the messages over Electron's `parentPort`, or in WSL2 over the server's stdin and stdout: listening, sign-in links, busy, shut down, updates, Windows WSL2 status/setup, WSL2 loopback bridge handshake, live Tailscale phone-address lookup, and in WSL2 Windows' folder dialog), `src/server/updates.ts` (updates in the chat), `src/server/desktopWsl.ts` (Windows WSL2 guided setup in Settings and New chat), and `src/server/wslHostBridge.ts` (WSL2-side authenticated Windows loopback bridge).
 
 The app preview lives in a separate frame inside the chat window. In `src/lifecycle.ts`, `guardContents()` permits a subframe redirect within its current origin. It blocks cross-origin subframe redirects and keeps them from opening the system browser. Main-frame navigation follows the window’s existing rules. The packaged smoke test starts a static preview through the server, checks the assigned origin and stops it. [Preview architecture](../docs/architecture.md#app-previews)
 
 ## Tests and checks
 
-- **Unit tests.** Everything here but `main.ts` runs without Electron and is tested from the root `test/` with the rest (`npm test`): `desktop-app.test.ts`, `desktop-env.test.ts`, `desktop-supervisor.test.ts`, `desktop-tailscale.test.ts`, `desktop-traymenu.test.ts`, `desktop-update.test.ts`, `desktop-wsl.test.ts`, `desktop-wsl-migrate.test.ts`, and `parent.test.ts` for the server's side. Keep `electron` imports in `main.ts` only, so they can be.
+- **Unit tests.** Everything here but `main.ts` runs without Electron and is tested from the root `test/` with the rest (`npm test`): `desktop-app.test.ts`, `desktop-env.test.ts`, `desktop-rollback.test.ts`, `desktop-supervisor.test.ts`, `desktop-tailscale.test.ts`, `desktop-traymenu.test.ts`, `desktop-update.test.ts`, `desktop-wsl.test.ts`, `desktop-wsl-migrate.test.ts`, `wsl-bridge.test.ts`, and `parent.test.ts` for the server's side. Keep `electron` imports in `main.ts` only, so they can be.
 - **The bundled server** (`scripts/smoke.ts`) and **the packaged app** (`scripts/check-package.ts`, which runs the app's own `--smoke-test`). In both, a team of the end-to-end tests' fake `claude`, `codex` and `grok` ([`e2e/fake-cli/`](../e2e/fake-cli/)) answers a question, so the server finds each CLI, speaks its protocol and streams the reply; the real CLIs are never started. CI ([`ci.yml`](../.github/workflows/ci.yml)) typechecks the app, builds it, runs `smoke.ts`, and packages it for Linux and Windows, with a made-up token for its updates, and runs `check-package.ts`; the [Release workflow](../.github/workflows/release.yml) runs both on each system before it publishes. The Release workflow also checks the app's updates: first, in a job of its own, that the write token is set and that the read token is not it, with a warning when both belong to one account or GitHub does not say whose they are; before anything is installed, the update source (the repository's name, a fine-grained read token, and that an app built with them could read the repository's releases); before the copies are published, that every installer was built with this run's repository and token (their fingerprints); and after them, before the release itself, that an app can download the copies. What the app's own checks do is in the [developer guide](../docs/developer-guide.md#the-desktop-app), and the Release workflow's in [Releasing](../docs/developer-guide.md#releasing).
 - Run `npm run desktop:typecheck` before you commit a change here (see [AGENTS.md](../AGENTS.md)).
 

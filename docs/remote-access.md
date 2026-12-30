@@ -26,19 +26,21 @@ In the computer’s sidebar, **Open on another device** (at the top right of Hom
 
 <img src="media/mobile-sidebar-en.png" alt="The Connect your phone and Settings rows in the desktop sidebar" width="267">
 
-## With the desktop app
+## With the desktop app or Settings on this computer
 
-Choose **Share with your phone (Tailscale)…** in the desktop app’s menu. If the computer needs Tailscale, open its official download page from the dialog. Install it, sign in, then return and choose **Check connection**. Once private HTTPS sharing is ready, the app opens the **Open on another device** card (**Settings → Notifications**) on the computer with phone pairing expanded. On a phone, tap the connection status to expand the same controls.
+Open **Settings → Notifications → Open on another device** on the computer (or choose **Share with your phone (Tailscale)…** in the desktop app’s menu). The card walks through the two computer-side Tailscale steps first, with live status badges so you know both are finished before generating a phone QR code:
 
-1. If the phone needs Tailscale, expand **Need Tailscale on your phone?** and scan the download code with the phone camera. Sign in with the same account as the computer and allow the VPN connection. The download code works at any time.
-2. Once the phone is connected, click **Sign in another device** on the computer and scan the new sign-in QR code. It contains the actual shared address and a single-use sign-in code valid for ten minutes. The computer generates it locally. Start here if the phone already has Tailscale. Click the button again if the code expires.
-3. For lock-screen notifications, follow [Add it to the home screen](#4-add-it-to-the-home-screen), enable notifications and send a test.
+1. **Step 1 — Install and sign in to Tailscale**: download and install Tailscale on this computer (on a Mac, the Tailscale app is enough) and sign in to your Tailscale account. Click **Check again** once connected.
+2. **Step 2 — Click “Set up Tailscale on this computer”**: Harness Relay configures persistent background sharing (`tailscale serve --bg`), verifies afterward that `tailscale serve status --json` confirms a top-level background rule (upgrading any temporary foreground share so it survives computer restarts), remembers this computer's `.ts.net` hostname automatically (in `desktop.json` for the desktop app and `app_settings` for standalone `npm start`), and enables **Open at login** in the desktop app.
+3. Once both steps show ready, expand **Need Tailscale on your other device?** if the phone still needs Tailscale and scan the download code with the phone camera, signing in to the same account.
+4. Click **Sign in another device** on the computer and scan the new sign-in QR code. It contains the actual shared HTTPS address and a single-use sign-in code valid for ten minutes.
+5. For lock-screen notifications, follow [Add it to the home screen](#4-add-it-to-the-home-screen), enable notifications and send a test.
 
 <img src="media/mobile-pairing-guide-en.png" alt="Phone pairing and the home screen guide in one Settings card on the computer" width="640">
 
-- **The first time**, if Serve or HTTPS is not enabled for your tailnet yet, the app opens Tailscale's page for it in your browser. Allow it there, then choose **Share with your phone** again.
-- **On Linux**, if Tailscale does not let your user change its settings, the app shows the command to run once: `sudo tailscale set --operator=$USER`.
-- **The tailnet name** is added by the app when it starts, so you never set `RELAY_ALLOWED_HOSTS` yourself. The app remembers the name, so a start before Tailscale connects (at login, say) still lets the phone in. Only when the server does not know the name yet (Tailscale was never connected while the app ran) does sharing offer to restart it. When generating the sign-in QR code, the server asks the desktop app for the live Tailscale Serve address, so on Windows with WSL2 the app queries Windows' Tailscale directly.
+- **The first time**, if Serve or HTTPS is not enabled for your tailnet yet, Harness Relay shows Tailscale's approval link (and the desktop app opens it in your browser). Allow it there, then click **Set up Tailscale on this computer** (or choose **Share with your phone**) again.
+- **On Linux**, if Tailscale does not let your user change its settings, the card shows the one command to run once with a Copy button: `sudo tailscale set --operator=$USER`.
+- **The tailnet name** is saved automatically when setup succeeds, so you never set `RELAY_ALLOWED_HOSTS` yourself (and both the desktop app and standalone `npm start` keep allowing that `.ts.net` host after restarting the computer). When generating the sign-in QR code, the server asks the desktop app for the live Tailscale Serve address, so on Windows with WSL2 the app queries Windows' Tailscale directly.
 - **What the computer already shares stays.** The app shares on HTTPS port 443, unless another service is shared there: then on 8443, or 10000, and the address it shows has that port (`https://my-computer.tail1234.ts.net:8443`). If all three are taken, share it by hand as in step 1, with another `--https` port. If the app cannot read what the computer shares (`tailscale serve status` fails or does not answer), it shares nothing and says so, rather than risk taking over a port or Funnel.
 - **Signing in the phone** works as with `npm start`: see [step 3](#3-open-it-on-your-phone).
 - **On a Mac**, the Tailscale app is enough: the desktop app uses it when the `tailscale` command is not installed.
@@ -70,7 +72,7 @@ https://my-computer.tail1234.ts.net/
 
 ## 2. Start Harness Relay with that name
 
-To block DNS rebinding, the server answers only requests addressed to `localhost` or `127.0.0.1`. Add the name from step 1, without `https://` or the trailing `/`:
+To block DNS rebinding, the server answers only requests addressed to `localhost` or `127.0.0.1`. Add the name from step 1, without `https://` or the trailing `/` (or click **Set up Tailscale on this computer** in **Settings → Notifications → Open on another device**, which saves it in the server's settings automatically):
 
 ```bash
 RELAY_ALLOWED_HOSTS=my-computer.tail1234.ts.net npm start
@@ -113,11 +115,11 @@ In Harness Relay, open **Settings → Notifications → Open on another device**
 
 ### iPhone and iPad (Safari)
 
-1. Open the address in Safari.
+1. Open the address in Safari and sign in by scanning the QR code (or entering the code).
 2. Tap **Share** (if you don't see it, tap **⋯** first), then **Add to Home Screen**. You may have to scroll down the list.
 3. If you see **Open as Web App**, keep it on. Change the name if you like, and tap **Add**.
 
-The icon opens Harness Relay as a web app: full screen, without Safari's address bar, with its own place in the app switcher. The web app keeps its own storage apart from Safari, so the guided tour opens once more there, and the language starts from your phone's setting. Chrome and Edge on iOS have **Add to Home Screen** in their share menu too.
+The icon opens Harness Relay as a web app: full screen, without Safari's address bar, with its own place in the app switcher. On iOS / iPadOS 17.2 and later (and macOS Safari **Add to Dock**), Safari copies your HTTPS session cookie into the Home Screen web app without `localStorage`; when the web app first opens over HTTPS, Harness Relay automatically exchanges that inherited `__Host-` session cookie for an independent Home Screen session (`POST /api/auth/restore`) without asking for a new code or signing Safari out. Other client-only preferences (like the guided tour or language override) start fresh in the web app. Chrome and Edge on iOS have **Add to Home Screen** in their share menu too.
 
 ### Android (Chrome)
 
@@ -178,7 +180,7 @@ In **Settings → Advanced → Members' work history → AgentsView**, keep `htt
 
 Your phone can reach Harness Relay only while the computer is awake and the server is running.
 
-With the desktop app, turn on **Open at login** and **Keep this computer awake while running** in its menu: it starts again after a restart, and the computer stays awake while it runs. The rest of this section is for `npm start`.
+With the desktop app, **Open at login** and **Keep this computer awake while running** are on by default for new installs (you can check or toggle them in its menu): it starts again after a restart, and the computer stays awake while it runs. The rest of this section is for `npm start`.
 
 ### macOS
 

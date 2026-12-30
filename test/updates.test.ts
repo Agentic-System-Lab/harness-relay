@@ -349,3 +349,61 @@ describe("the page's watch on the server's version", () => {
     }
   });
 });
+
+describe("the desktop app's rollback, as the server and web UI handle it", () => {
+  const rollback = { version: '2026-11-10', updatedAt: 1000, offline: true };
+
+  it('asks the app to roll back only when a previous version is kept and no update/rollback is under way', () => {
+    const app = fakeApp();
+    const updates = new Updates(app.parent, version);
+    expect(updates.rollback()).toBe('none');
+    app.say({ updates: true });
+    expect(updates.rollback()).toBe('none');
+    app.say({ updates: true, rollback, progress: { kind: 'rolling-back', phase: 'restoring' } });
+    expect(updates.rollback()).toBe('under-way');
+    app.say({ updates: true, rollback });
+    expect(updates.rollback()).toBe('asked');
+    expect(app.sent).toEqual([{ type: 'update-rollback' }]);
+  });
+
+  it('suppresses the automatic update dialog for the version the user just rolled back from, until a newer one arrives', () => {
+    const rolledBack: UpdateStatus = {
+      updates: true,
+      current: '2026-11-10',
+      available: { version: '2026-11-11', changes: 'https://github.com/x/y/compare/2026-11-10...2026-11-11' },
+      rolledBackFrom: '2026-11-11',
+    };
+    expect(shouldOffer(rolledBack, null, true)).toBe(false);
+    // A newer fix release IS offered again automatically.
+    const newerFix: UpdateStatus = {
+      ...rolledBack,
+      available: { version: '2026-11-11.1', changes: 'https://github.com/x/y/compare/2026-11-10...2026-11-11.1' },
+    };
+    expect(shouldOffer(newerFix, null, true)).toBe(true);
+  });
+
+  it('polls rapidly during rollback download/restore and renders localized status lines for all rollback phases', () => {
+    const base: UpdateStatus = { updates: true, current: '2026-11-11' };
+    expect(pollDelay({ ...base, progress: { kind: 'rolling-back', phase: 'downloading', percent: 30 } })).toBe(2000);
+    expect(pollDelay({ ...base, progress: { kind: 'rolling-back', phase: 'restoring' } })).toBe(2000);
+    expect(pollDelay({ ...base, progress: { kind: 'rolling-back', phase: 'waiting' } })).toBe(60_000);
+
+    for (const [messages, lang] of [
+      [en, 'en'],
+      [zhTW, 'zh-TW'],
+    ] as const) {
+      expect(updateLine({ ...base, progress: { kind: 'rolling-back', phase: 'downloading', percent: 45 } }, messages, lang)).toEqual({
+        text: messages.settings.version.rollbackDownloading(45),
+        tone: 'news',
+      });
+      expect(updateLine({ ...base, progress: { kind: 'rolling-back', phase: 'restoring' } }, messages, lang)).toEqual({
+        text: messages.settings.version.rollbackRestoring,
+        tone: 'news',
+      });
+      expect(updateLine({ ...base, progress: { kind: 'rolling-back', phase: 'waiting' } }, messages, lang)).toEqual({
+        text: messages.settings.version.rollbackWaiting,
+        tone: 'news',
+      });
+    }
+  });
+});

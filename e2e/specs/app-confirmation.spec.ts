@@ -83,9 +83,9 @@ test.describe('Slack workspace posting', () => {
     await row.getByRole('button', { name: 'Enable sending' }).click();
     await expect(row).toContainText('Demo bot · Demo workspace');
     await expect(direct.getByText(accessLabel, { exact: true })).toBeVisible();
-    await expect(direct.getByRole('button', { name: 'Claude Code', exact: true })).toBeHidden();
+    await expect(direct.getByRole('button', { name: 'Anthropic Claude Code', exact: true })).toBeHidden();
     await direct.getByText(accessLabel, { exact: true }).click();
-    await direct.getByRole('button', { name: 'Claude Code', exact: true }).click();
+    await direct.getByRole('button', { name: 'Anthropic Claude Code', exact: true }).click();
     await expect(direct).toContainText('Members who can draft messages · 1');
     await direct.locator(':scope > summary').click();
     await expect(direct.getByText('Members who can draft messages · 1', { exact: true })).toBeHidden();
@@ -403,8 +403,9 @@ test('Mail keeps Google sign-in separate from manual mailboxes and saves iCloud 
   await gmail.click();
   await expect(mail.getByRole('button', { name: 'Sign in with Google', exact: true })).toBeDisabled();
   await expect(mail.getByRole('button', { name: 'Set up Google sign-in', exact: true })).toBeVisible();
-  await expect(mail.getByRole('form')).toHaveCount(0);
-  await expect(mail.locator('input[type=password]')).toHaveCount(0);
+  await expect(mail.getByRole('form', { name: 'Quick direct connect: Gmail App Password (30 seconds, no 7-day expiry)' })).toBeVisible();
+  await expect(mail.getByRole('form', { name: 'Add a mail account' })).toHaveCount(0);
+  await expect(mail.getByRole('form', { name: 'Google sign-in settings' })).toHaveCount(0);
   for (const width of [320, 390]) {
     await page.setViewportSize({ width, height: 844 });
     const panel = (await mail.boundingBox())!;
@@ -804,7 +805,7 @@ test.describe('Google Docs editing with Relay confirmation', () => {
     await expect(drive.getByRole('group', { name: email })).toContainText('Can create and edit Google Docs after your confirmation');
     await expect(drive.getByRole('button', { name: 'Enable file search and reading' })).toBeVisible();
     await drive.getByText('Choose members to enable this tool', { exact: true }).click();
-    await drive.getByRole('button', { name: 'Claude Code', exact: true }).click();
+    await drive.getByRole('button', { name: 'Anthropic Claude Code', exact: true }).click();
     await expect(drive).toContainText('Members using this tool · 1');
 
     await openTeamChat(page, relay, [{ name: 'Claude', provider: 'claude' }], { permission: 'full' }, 'Google Docs decisions');

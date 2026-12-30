@@ -132,6 +132,16 @@ export function appBrowserDirs(env: NodeJS.ProcessEnv = process.env): string[] {
 }
 
 /**
+ * The desktop app's rollback folder (`userData/rollback`): holds `state.json`, backed-up previous
+ * AppImage/Windows installers, and SHA-256 trust metadata. Protected from both reading and editing by
+ * sandboxed agents (`protectedReads`, `agentFolders`). Named in `RELAY_APP_ROLLBACK_DIR`.
+ */
+export function appRollbackDirs(env: NodeJS.ProcessEnv = process.env): string[] {
+  const dir = env.RELAY_APP_ROLLBACK_DIR?.trim();
+  return dir && isAbsolute(dir) ? [dir] : [];
+}
+
+/**
  * In WSL2, where the desktop app runs the server on Windows by default (desktop/src/wsl.ts): the
  * Windows folders the app names, as WSL reads them (RELAY_WINDOWS_PROTECTED, a JSON list,
  * `windowsProtectedFolders` there): the Windows user's AppData (the browsers' profiles with their
@@ -191,6 +201,15 @@ export function makeCodespaceGhDir(env: NodeJS.ProcessEnv = process.env, home = 
  */
 export function relayDatabaseFiles(dataDir = DATA_DIR, env: NodeJS.ProcessEnv = process.env): string[] {
   return [...['relay.db', 'relay.db-wal', 'relay.db-shm'].map((f) => join(dataDir, f)), secretsKeyFile(dataDir, env)];
+}
+
+/**
+ * Where the desktop app stores pre-update database snapshots and pre-rollback safety copies
+ * (`desktop/src/rollback.ts`): holds copies of `relay.db`, so no agent below full access may read it
+ * (`protectedReads`).
+ */
+export function relayRollbackDir(dataDir = DATA_DIR): string {
+  return join(dataDir, 'rollback');
 }
 
 /**
@@ -298,6 +317,7 @@ export const RUN_TMP_PREFIXES = {
   gateway: 'gateway-',
   hook: 'hook-',
   ask: 'ask-',
+  dryRun: 'dry-run-',
   interactive: 'interactive-',
   teams: 'relay-teams-',
   diarize: 'relay-diarize-',
@@ -309,29 +329,42 @@ export const RUN_TMP_PREFIXES = {
 } as const;
 
 /**
+ * Where open-agent dry runs create their ephemeral empty read-only working directories (`dryRunDir()`).
+ * Kept under `dataDir` (not `relayTmpDir()`, which `protectedReads()` denies reads on, and not
+ * `RUN_TMP_DIR`, which `privateRoots()` denies reads on) so sandboxed CLIs can `uv_cwd()` it read-only
+ * while remaining unable to write anywhere inside it. Swept by `clearRunTmp()` on startup.
+ */
+export const dryRunCwdRoot = (dataDir = DATA_DIR): string => join(dataDir, 'dry-run-cwd');
+
+/**
  * Removes the folders of turns the server was stopped during (`RUN_TMP_PREFIXES`; a turn removes its
  * own when it ends), so that no key stays there outside the credential store: for the server's start,
  * before any turn runs. A link in one (a Cursor turn's to the account's sessions) goes, not what it
  * leads to. One that cannot be removed does not keep the others: it throws once all were tried, naming
  * each that is left.
  */
-export function clearRunTmp(root = relayTmpDir()): void {
-  let names: string[];
-  try {
-    names = readdirSync(root);
-  } catch {
-    return; // none yet
-  }
+export function clearRunTmp(root = relayTmpDir(), dryRoot?: string): void {
+  const effectiveDryRoot = dryRoot ?? (root === relayTmpDir() ? dryRunCwdRoot() : undefined);
+  const sweepDir = (dir: string, match: (name: string) => boolean, left: string[]) => {
+    let names: string[];
+    try {
+      names = readdirSync(dir);
+    } catch {
+      return; // none yet
+    }
+    for (const name of names) {
+      if (!match(name)) continue;
+      try {
+        rmSync(join(dir, name), { recursive: true, force: true });
+      } catch (err) {
+        left.push(`${join(dir, name)} (${(err as Error).message})`);
+      }
+    }
+  };
   const prefixes = Object.values(RUN_TMP_PREFIXES);
   const left: string[] = [];
-  for (const name of names) {
-    if (!prefixes.some((p) => name.startsWith(p))) continue;
-    try {
-      rmSync(join(root, name), { recursive: true, force: true });
-    } catch (err) {
-      left.push(`${join(root, name)} (${(err as Error).message})`);
-    }
-  }
+  sweepDir(root, (name) => prefixes.some((p) => name.startsWith(p)), left);
+  if (effectiveDryRoot) sweepDir(effectiveDryRoot, (name) => name.startsWith(RUN_TMP_PREFIXES.dryRun), left);
   if (left.length) throw new Error(`could not remove ${left.join(', ')}`);
 }
 
@@ -486,6 +519,7 @@ export function protectedReads(
     ...relayDatabaseFiles(o.dataDir, o.env),
     relayTmpDir(o.dataDir),
     relayBrowserDir(o.dataDir),
+    relayRollbackDir(o.dataDir),
     cuaHomeDir(o.env, o.home),
     // With it anything could drive the computer around the computer tools, as with Cua's home.
     ...(computerToken ? [computerToken] : []),
@@ -506,6 +540,7 @@ export function protectedReads(
   const paths = [
     ...browserDataDirs(platform, o.home, xdgConfig),
     ...appBrowserDirs(o.env),
+    ...appRollbackDirs(o.env),
     ...relay,
     ...codespace,
     ...windows,
@@ -761,6 +796,7 @@ export function agentFolders(o: AgentFolderOptions = {}): string[] {
     decisionModelFolder(o.dataDir),
     managedBrowserFolder(o.dataDir),
     ...(o.bins ?? []).map((bin) => dirname(bin)),
+    ...appRollbackDirs(env),
     // In WSL2, the Windows folders the desktop app names: also the Windows home, which holds AppData.
     ...windowsProtectedDirs(env),
   ];

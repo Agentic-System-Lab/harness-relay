@@ -49,6 +49,7 @@ import { withoutMemoryBlocks } from '../../shared/memory';
 import { withoutTaskBlocks } from '../../shared/task';
 import '../taskBoard.css';
 import { withoutHandoffBlocks } from '../../shared/handoffs';
+import { withoutPolicyHandoff } from '../../shared/policyHandoff';
 import { cardEntry, folderName } from '../memory';
 import { approvalExplanation, approvalImpacts, folderShortName } from '../commandExplain';
 import { api } from '../api';
@@ -86,6 +87,7 @@ import {
   type MemoryRecalledPart,
   type TaskPart,
   type SchedulePart,
+  type MemberHandoffPart,
   type OutboxPart,
 } from '../chat';
 import { fallbackExplanation, mentionWarning, messageText, planChecksMentions, planHeadline, planWording, speaker } from '../copy';
@@ -96,13 +98,16 @@ import { ChangesCard, type ApplyState } from './ChangesCard';
 import { StepsCard } from './StepsCard';
 import { RelayUiCard, StreamingUiCard } from './RelayUi';
 import { htmlWidgetArtifactKey, inlineBlockArtifactKey } from '../artifacts';
+import { parseAnnotationMessage, splitAnnotationAttachments, type ParsedAnnotationMessage } from '../widget';
 import { HtmlWidgetCard } from './HtmlWidget';
 import { HandoverCard } from './HandoverCard';
 import { JobCard } from './JobCard';
 import { ChecksCard } from './ChecksCard';
 import { CopyButton } from './CopyButton';
 import { GrokTrustNote, asksGrokTrust } from './GrokTrust';
+import { isSafeSettingsHref } from '../../shared/capabilities';
 import {
+  AppsIcon,
   ArrowUpRightIcon,
   BranchIcon,
   ClockIcon,
@@ -347,6 +352,8 @@ function OutboxCard({ part, convId, agentName }: { part: OutboxPart; convId: str
   const waiting = part.status === 'pending';
   const note = part.preview.note;
   const doc = part.preview.document;
+  const toolReq = part.preview.toolRequest;
+  const safeHref = toolReq && isSafeSettingsHref(toolReq.settingsHref) ? toolReq.settingsHref : '#/settings/apps';
   const saving = note || doc;
   const approve =
     doc && doc.before === null ? t.outbox.document.create : note && note.before === null ? t.outbox.note.create : t.outbox.note.save;
@@ -355,8 +362,11 @@ function OutboxCard({ part, convId, agentName }: { part: OutboxPart; convId: str
   const mail = part.tool === 'mail_send';
   // A fixed command's run whose code changed since it was pinned: Send waits for the user's approval, here.
   const changed = waiting && part.command?.changed?.length ? part.command : undefined;
-  const status =
-    doc && part.status === 'failed'
+  const status = toolReq
+    ? waiting && toolReq.status === 'needs-setup'
+      ? t.outbox.toolRequest.needsSetupBadge
+      : t.outbox.toolRequest.status[part.status]
+    : doc && part.status === 'failed'
       ? t.outbox.document.check
       : saving
         ? t.outbox.note.status[part.status]
@@ -369,12 +379,20 @@ function OutboxCard({ part, convId, agentName }: { part: OutboxPart; convId: str
     <section
       id={`outbox-${part.id}`}
       tabIndex={-1}
-      className={`outbox-card outbox-${part.status}${waiting ? ' decision-card' : ''}`}
-      aria-label={doc ? t.outbox.document.label(agentName) : note ? t.outbox.note.label(agentName) : t.outbox.label(agentName)}
+      className={`outbox-card outbox-${part.status}${waiting ? ' decision-card' : ''}${toolReq ? ' tool-request-card' : ''}`}
+      aria-label={
+        toolReq
+          ? t.outbox.toolRequest.label(agentName)
+          : doc
+            ? t.outbox.document.label(agentName)
+            : note
+              ? t.outbox.note.label(agentName)
+              : t.outbox.label(agentName)
+      }
     >
       <header className="approval-head">
         <span className="approval-icon" aria-hidden>
-          {saving ? <PencilIcon /> : '✉'}
+          {toolReq ? <AppsIcon size={16} /> : saving ? <PencilIcon /> : '✉'}
         </span>
         <strong>{part.title}</strong>
         <span className="approval-waiting">{status}</span>
@@ -389,6 +407,8 @@ function OutboxCard({ part, convId, agentName }: { part: OutboxPart; convId: str
           ))}
         </dl>
       )}
+      {toolReq?.warning && <p className="local-chrome-warn small">{toolReq.warning}</p>}
+      {toolReq?.setupHint && <p className="muted small tool-request-hint">{toolReq.setupHint}</p>}
       {doc && <DocumentPreview document={doc} />}
       {note && <NotePreview note={note} />}
       {part.preview.body && <pre className="outbox-body">{part.preview.body}</pre>}
@@ -402,14 +422,51 @@ function OutboxCard({ part, convId, agentName }: { part: OutboxPart; convId: str
       )}
       {waiting && (
         <>
-          <p className="muted small">{doc ? t.outbox.document.hint : note ? t.outbox.note.hint : t.outbox.hint(mail)}</p>
+          <p className="muted small">
+            {toolReq
+              ? toolReq.status === 'can-enable'
+                ? t.outbox.toolRequest.hintEnable
+                : t.outbox.toolRequest.hintSetup
+              : doc
+                ? t.outbox.document.hint
+                : note
+                  ? t.outbox.note.hint
+                  : t.outbox.hint(mail)}
+          </p>
           <div className="approval-actions">
-            <button type="button" className="primary small-button" disabled={busy} onClick={() => answer('send')}>
-              {saving ? approve : mail ? t.outbox.send : t.outbox.confirm}
-            </button>
-            <button type="button" className="ghost small-button" disabled={busy} onClick={() => answer('discard')}>
-              {t.outbox.discard}
-            </button>
+            {toolReq ? (
+              toolReq.status === 'can-enable' ? (
+                <>
+                  <button type="button" className="primary small-button" disabled={busy} onClick={() => answer('send')}>
+                    {t.outbox.toolRequest.enable}
+                  </button>
+                  <a className="ghost small-button tool-request-link" href={safeHref}>
+                    {t.outbox.toolRequest.openSettings}
+                  </a>
+                  <button type="button" className="ghost small-button" disabled={busy} onClick={() => answer('discard')}>
+                    {t.outbox.toolRequest.dismiss}
+                  </button>
+                </>
+              ) : (
+                <>
+                  <a className="primary small-button tool-request-link" href={safeHref}>
+                    {t.outbox.toolRequest.openSettingsToConnect}
+                  </a>
+                  <button type="button" className="ghost small-button" disabled={busy} onClick={() => answer('discard')}>
+                    {t.outbox.toolRequest.dismiss}
+                  </button>
+                </>
+              )
+            ) : (
+              <>
+                <button type="button" className="primary small-button" disabled={busy} onClick={() => answer('send')}>
+                  {saving ? approve : mail ? t.outbox.send : t.outbox.confirm}
+                </button>
+                <button type="button" className="ghost small-button" disabled={busy} onClick={() => answer('discard')}>
+                  {t.outbox.discard}
+                </button>
+              </>
+            )}
           </div>
         </>
       )}
@@ -433,6 +490,97 @@ function CommandChangedCard({ part, convId }: { part: Extract<MessagePart, { typ
         <span className="approval-waiting">{part.approved ? c.changedApproved : c.changedWaiting}</span>
       </header>
       {!part.approved && <CommandChanges convId={convId} commandId={part.commandId} changed={part.changed} />}
+    </section>
+  );
+}
+
+/**
+ * Policy-refusal member handoff card: shown when a member hit its model's content/safety policy.
+ * Offers existing team members first, then locally ready CLIs, plus Dismiss; never switches without a click.
+ */
+function PolicyHandoffCard({
+  part,
+  convId,
+  messageId,
+  agentName,
+  isLead,
+  running,
+}: {
+  part: MemberHandoffPart;
+  convId: string;
+  messageId: string;
+  agentName: string;
+  isLead?: boolean;
+  running?: boolean;
+}) {
+  const t = useT().policyHandoff;
+  const [busyId, setBusyId] = useState<string | null>(null);
+  const [error, setError] = useState('');
+  const waiting = part.status === 'pending';
+
+  const switchTo = async (optionId: string) => {
+    setBusyId(optionId);
+    setError('');
+    try {
+      await api.answerPolicyHandoff(convId, messageId, { action: 'switch', optionId });
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const dismiss = async () => {
+    setBusyId('__dismiss__');
+    setError('');
+    try {
+      await api.answerPolicyHandoff(convId, messageId, { action: 'dismiss' });
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const stateClass = part.status === 'switched' ? 'outbox-sent' : part.status === 'dismissed' ? 'outbox-discarded' : 'outbox-pending';
+
+  return (
+    <section className={`outbox-card policy-handoff-card ${stateClass}`} aria-label={t.ariaLabel(agentName, isLead)}>
+      <header className="approval-head">
+        <span className="approval-icon" aria-hidden>
+          <FollowUpIcon size={16} />
+        </span>
+        <strong>{t.title}</strong>
+        <span className="approval-waiting">{t.status[part.status]}</span>
+      </header>
+      {waiting ? (
+        <>
+          <p className="policy-handoff-note small">{t.intro(agentName, isLead)}</p>
+          {part.reason && <p className="policy-handoff-reason muted small">{part.reason}</p>}
+          {error && <p className="error-line">{error}</p>}
+          <div className="approval-actions policy-handoff-actions">
+            {part.options.map((opt, idx) => (
+              <button
+                key={opt.id}
+                type="button"
+                className={`${idx === 0 ? 'primary' : 'ghost'} small-button policy-handoff-btn`}
+                disabled={busyId !== null || Boolean(running)}
+                onClick={() => switchTo(opt.id)}
+              >
+                <span className="policy-handoff-dot" style={{ background: providerColor(opt.provider) }} aria-hidden />
+                <span>{busyId === opt.id ? t.switching : opt.kind === 'member' ? t.askMember(opt.name) : t.addAndAsk(opt.name)}</span>
+              </button>
+            ))}
+            <button type="button" className="ghost small-button" disabled={busyId !== null} onClick={dismiss}>
+              {t.dismiss}
+            </button>
+          </div>
+        </>
+      ) : part.status === 'switched' && part.chosen ? (
+        <p className="policy-handoff-note muted small">
+          {part.chosen.added ? t.switchedAdded(part.chosen.name) : t.switched(part.chosen.name)}
+        </p>
+      ) : null}
     </section>
   );
 }
@@ -2244,9 +2392,9 @@ function LeadReviewBox({ on, onChange }: { on: boolean; onChange: (on: boolean) 
 
 /** One of the user's messages, editable in place. */
 /** Files attached to a user message: image thumbnails, and chips for other files and for folders. */
-function Attachments({ msg, convId }: { msg: ChatMessage; convId: string }) {
+function Attachments({ msg, convId, excludeIds }: { msg: ChatMessage; convId: string; excludeIds?: ReadonlySet<string> }) {
   const t = useT();
-  const files = msg.parts.flatMap((p) => (p.type === 'attachment' ? [p] : []));
+  const files = msg.parts.flatMap((p) => (p.type === 'attachment' && !excludeIds?.has(p.id) ? [p] : []));
   if (!files.length) return null;
   const images = files.filter((f) => isInlineImage(f.mimeType));
   const others = files.filter((f) => !isInlineImage(f.mimeType));
@@ -2292,7 +2440,19 @@ const FOLDED_HEIGHT = 240;
 const FOLD_MARGIN = 80;
 
 /** A user message's text; long ones are folded to a few lines with "Show more". */
-function UserBubble({ text, mentions }: { text: string; mentions: string[] }) {
+function UserBubble({
+  text,
+  mentions,
+  annotation,
+  annotationScreenshot,
+  convId,
+}: {
+  text: string;
+  mentions: string[];
+  annotation?: ParsedAnnotationMessage;
+  annotationScreenshot?: { id: string; name: string };
+  convId: string;
+}) {
   const t = useT();
   const body = useRef<HTMLDivElement>(null);
   const [long, setLong] = useState(false);
@@ -2300,13 +2460,16 @@ function UserBubble({ text, mentions }: { text: string; mentions: string[] }) {
 
   useLayoutEffect(() => {
     const el = body.current;
-    if (!el) return;
+    if (!el || annotation) {
+      setLong(false);
+      return;
+    }
     const measure = () => setLong(el.scrollHeight > FOLDED_HEIGHT + FOLD_MARGIN);
     measure();
     const observer = new ResizeObserver(measure);
     observer.observe(el);
     return () => observer.disconnect();
-  }, [text]);
+  }, [text, annotation]);
 
   const toggle = () => {
     setOpen((o) => !o);
@@ -2317,8 +2480,53 @@ function UserBubble({ text, mentions }: { text: string; mentions: string[] }) {
   return (
     <div className={`bubble ${long && !open ? 'folded' : ''}`}>
       <div className="bubble-body" ref={body}>
-        {/* Line breaks as typed: Enter (Shift+Enter with a keyboard) starts a new line. */}
-        <Markdown text={text} mentions={mentions} breaks />
+        {annotation ? (
+          <div className="msg-annotation">
+            {annotation.question && (
+              <div className="msg-annotation-question">
+                <Markdown text={annotation.question} mentions={mentions} breaks />
+              </div>
+            )}
+            <div className="msg-annotation-card">
+              <div className="msg-annotation-meta">
+                <span className="msg-annotation-badge">{t.generativeUi.selectRegion}</span>
+                {annotation.target ? (
+                  <code className="msg-annotation-target ellipsis" title={annotation.target}>
+                    {annotation.target}
+                  </code>
+                ) : (
+                  annotation.area && (
+                    <span className="muted small ellipsis" title={annotation.area}>
+                      {annotation.area}
+                    </span>
+                  )
+                )}
+              </div>
+              {annotationScreenshot && (
+                <a
+                  className="msg-annotation-shot"
+                  href={api.attachmentUrl(convId, annotationScreenshot.id)}
+                  target="_blank"
+                  rel="noreferrer"
+                  title={t.message.openImage(annotationScreenshot.name)}
+                >
+                  <img
+                    src={api.attachmentUrl(convId, annotationScreenshot.id)}
+                    alt={t.generativeUi.annotationScreenshotAlt}
+                    loading="lazy"
+                  />
+                </a>
+              )}
+              <details className="msg-annotation-details">
+                <summary>{t.generativeUi.annotationDetails}</summary>
+                <pre>{annotation.details}</pre>
+              </details>
+            </div>
+          </div>
+        ) : (
+          /* Line breaks as typed: Enter (Shift+Enter with a keyboard) starts a new line. */
+          <Markdown text={text} mentions={mentions} breaks />
+        )}
       </div>
       {long && (
         <button type="button" className="show-more" onClick={toggle} aria-expanded={open}>
@@ -2351,6 +2559,16 @@ function UserMessage({
   // Several skills: each with the member that used it (once the team is known), or none on its CLI.
   const skills = msg.parts.find((p) => p.type === 'text')?.skills;
   const text = messageText(msg);
+  const annotation = useMemo(() => parseAnnotationMessage(text), [text]);
+  const attachmentParts = useMemo(() => msg.parts.flatMap((p) => (p.type === 'attachment' ? [p] : [])), [msg.parts]);
+  const { screenshot: annotationScreenshot } = useMemo(
+    () => splitAnnotationAttachments(attachmentParts, Boolean(annotation)),
+    [attachmentParts, annotation],
+  );
+  const excludedAttachmentIds = useMemo(
+    () => (annotationScreenshot ? new Set([annotationScreenshot.id]) : undefined),
+    [annotationScreenshot],
+  );
   const [draft, setDraft] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
   const sendingRef = useRef(false);
@@ -2367,8 +2585,16 @@ function UserMessage({
   if (draft === null) {
     return (
       <div className="msg-user">
-        <Attachments msg={msg} convId={convId} />
-        {text && <UserBubble text={text} mentions={mentionNames} />}
+        <Attachments msg={msg} convId={convId} excludeIds={excludedAttachmentIds} />
+        {text && (
+          <UserBubble
+            text={text}
+            mentions={mentionNames}
+            annotation={annotation}
+            annotationScreenshot={annotationScreenshot}
+            convId={convId}
+          />
+        )}
         {msg.event !== undefined && <EventBlock event={msg.event} source={msg.eventSource} />}
         <div className="msg-actions">
           <CopyButton className="msg-action icon-action" iconOnly icon={<CopyIcon size={16} />} text={() => text} />
@@ -3106,7 +3332,10 @@ function AgentMessage({
                 const cleaned = live
                   ? withoutTaskBlocks(
                       withoutScheduleBlocks(
-                        withoutHandoffBlocks(withoutMemoryBlocks(withoutProgressTail(withoutStepsTail(splitAsk(s.text).text)))),
+                        withoutPolicyHandoff(
+                          withoutHandoffBlocks(withoutMemoryBlocks(withoutProgressTail(withoutStepsTail(splitAsk(s.text).text)))),
+                          { partial: live },
+                        ),
                       ),
                     )
                   : s.text;
@@ -3257,6 +3486,18 @@ function AgentMessage({
                     hasSchedule={Boolean(hasSchedule)}
                     commandsKey={commandsKey}
                     onEdit={onEditProposal}
+                  />
+                );
+              case 'member-handoff':
+                return (
+                  <PolicyHandoffCard
+                    key={s.key}
+                    part={s.part}
+                    convId={convId}
+                    messageId={msg.id}
+                    agentName={name}
+                    isLead={isLead}
+                    running={running}
                   />
                 );
               case 'notice':

@@ -487,6 +487,45 @@ describe.skipIf(!chromium)('the browser itself', () => {
             `</script>`,
         );
       }
+      if (url.pathname === '/enhanced') {
+        return res.end(
+          `<title>Enhanced</title>` +
+            `<div id="shadow-host"></div>` +
+            `<iframe id="inner" src="/iframe-inner" width="400" height="120"></iframe>` +
+            `<div id="ed" contenteditable="true" aria-label="Note">Old note</div>` +
+            `<input id="ctrl" name="controlled" value="initial" />` +
+            `<select id="plan" name="plan"><option value="free">Free tier</option><option value="pro">Pro plan</option><option value="ent" disabled>Enterprise</option></select>` +
+            `<div role="switch" aria-checked="false" id="sw" onclick="const n = this.getAttribute('aria-checked')==='true'?'false':'true'; this.setAttribute('aria-checked', n); document.getElementById('status').textContent='sw:'+n">Dark mode</div>` +
+            `<details><summary>More info</summary><p>Hidden detail revealed</p></details>` +
+            `<p id="status">ready</p>` +
+            `<script>` +
+            `const host = document.getElementById('shadow-host');` +
+            `const sr = host.attachShadow({ mode: 'open' });` +
+            `sr.innerHTML = '<p>Inside shadow</p><button id="sbtn">Shadow Click</button>';` +
+            `sr.getElementById('sbtn').addEventListener('click', () => { document.getElementById('status').textContent = 'shadow-clicked'; });` +
+            `const ctrl = document.getElementById('ctrl');` +
+            `let tracked = 'initial';` +
+            `const protoDesc = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value');` +
+            `Object.defineProperty(ctrl, 'value', { get() { return protoDesc.get.call(this); }, set(v) { tracked = v; protoDesc.set.call(this, v); } });` +
+            `ctrl.addEventListener('input', () => { if (ctrl.value !== tracked) { tracked = ctrl.value; document.getElementById('status').textContent = 'ctrl:' + ctrl.value; } });` +
+            `document.getElementById('plan').addEventListener('change', (e) => { document.getElementById('status').textContent = 'plan:' + e.target.value; });` +
+            `window.addEventListener('keydown', (e) => { document.getElementById('status').textContent = 'key:' + (e.shiftKey ? 'Shift+' : '') + e.key; });` +
+            `</script>`,
+        );
+      }
+      if (url.pathname === '/iframe-inner') {
+        return res.end(
+          `<p>Frame text</p><button id="fbtn" onclick="document.getElementById('fout').textContent='frame-ok'">Frame Action</button><p id="fout">wait</p>`,
+        );
+      }
+      if (url.pathname === '/scroll-page') {
+        return res.end(
+          `<title>Scroll</title><div style="height:2400px">Top area</div><p id="pos">y=0</p><p id="lazy"></p>` +
+            `<script>window.addEventListener('scroll', () => { document.getElementById('pos').textContent = 'y=' + Math.round(window.scrollY); if (window.scrollY >= 500) document.getElementById('lazy').textContent = 'Lazy loaded item'; });</script>`,
+        );
+      }
+      if (url.pathname === '/back-a') return res.end('<title>Page A</title><a href="/back-b">Go B</a>');
+      if (url.pathname === '/back-b') return res.end('<title>Page B</title><p>On B</p>');
       if (url.pathname === '/slow') return void setTimeout(() => res.end('<title>Slow</title><p>At last</p>'), 800);
       if (url.pathname === '/late-links')
         return res.end('<title>Late links</title><a href="/late">Late page</a><form action="/late"><input name="q"></form>');
@@ -1347,6 +1386,89 @@ describe.skipIf(!chromium)('the browser itself', () => {
       } finally {
         brief.closeAll();
       }
+    },
+    stuck(60_000),
+  );
+
+  it(
+    'reads and interacts with Shadow DOM, same-origin iframes, contenteditable, controlled inputs, ARIA controls, select, scroll, press_key, and back',
+    async () => {
+      const own = ctx({ convId: 'enhanced-1', permission: 'full' });
+      const tools = Object.fromEntries(browserTools(browser).map((tool) => [tool.name, tool]));
+      const opened = await browser.open(own, `http://127.0.0.1:${port}/enhanced`);
+
+      // Shadow DOM, same-origin iframe, contenteditable, controlled input, select, ARIA switch, and <summary> all appear.
+      expect(opened.text).toContain('Inside shadow');
+      expect(opened.text).toContain('button "Shadow Click"');
+      expect(opened.text).toContain('Frame text');
+      expect(opened.text).toContain('button "Frame Action"');
+      expect(opened.text).toContain('editable "Note" value="Old note"');
+      expect(opened.text).toContain('button "Dark mode" not checked');
+      expect(opened.text).toContain('button "More info"');
+
+      // Click inside Shadow DOM.
+      const afterShadow = await browser.click(own, refIn(opened.text, 'button "Shadow Click"'));
+      expect(afterShadow.text).toContain('shadow-clicked');
+
+      // Click inside same-origin iframe.
+      const afterFrame = await browser.click(own, refIn(afterShadow.text, 'button "Frame Action"'));
+      expect(afterFrame.text).toContain('frame-ok');
+
+      // Type into contenteditable replaces existing text cleanly.
+      const afterEdit = await browser.type(own, refIn(afterFrame.text, 'editable "Note"'), 'Fresh note', false);
+      expect(afterEdit.text).toContain('editable "Note" value="Fresh note"');
+      expect(afterEdit.text).not.toContain('Old note');
+
+      // Type into React-style controlled input updates value and fires input event cleanly.
+      const afterCtrl = await browser.type(own, refIn(afterEdit.text, 'field text name=controlled'), 'updated-val', false);
+      expect(afterCtrl.text).toContain('ctrl:updated-val');
+
+      // Typing into <select> directs the agent to browser_select; browser_select chooses an option and rejects disabled/unknown ones.
+      const selectRef = refIn(afterCtrl.text, 'select plan');
+      await expect(browser.type(own, selectRef, 'Pro plan', false)).rejects.toThrow('use browser_select instead');
+      await expect(browser.select(own, selectRef, 'Enterprise')).rejects.toThrow('No option matching "Enterprise"');
+      expect(tools.browser_select!.describe({ ref: selectRef, option: 'Pro plan' }, own).title).toContain('Pro plan');
+      const afterSelect = await browser.select(own, selectRef, 'pro');
+      expect(afterSelect.text).toContain('plan:pro');
+
+      // Typing into a non-editable button refuses cleanly instead of throwing Illegal invocation.
+      const switchRef = refIn(afterSelect.text, 'button "Dark mode"');
+      await expect(browser.type(own, switchRef, 'oops', false)).rejects.toThrow('cannot be typed into');
+
+      // Click ARIA switch and <summary>.
+      const afterSwitch = await browser.click(own, switchRef);
+      expect(afterSwitch.text).toContain('sw:true');
+      expect(afterSwitch.text).toContain('button "Dark mode" checked');
+      const afterSummary = await browser.click(own, refIn(afterSwitch.text, 'button "More info"'));
+      expect(afterSummary.text).toContain('Hidden detail revealed');
+
+      // browser_press_key validates keys & modifiers in describe() before prompting and dispatches real key events.
+      expect(tools.browser_press_key!.describe({ key: 'Tab', modifiers: ['Shift'] }, own).title).toContain('Shift+Tab');
+      expect(() => tools.browser_press_key!.describe({ key: 'F12' }, own)).toThrow('key must be one of');
+      expect(() => tools.browser_press_key!.describe({ key: 'Tab', modifiers: ['Bogus'] }, own)).toThrow('modifiers must be from');
+      const afterKey = await browser.pressKey(own, 'Escape');
+      expect(afterKey.text).toContain('key:Escape');
+      const afterModKey = await browser.pressKey(own, 'Tab', ['Shift']);
+      expect(afterModKey.text).toContain('key:Shift+Tab');
+      await expect(tools.browser_press_key!.run!({ key: 'F12' }, own)).rejects.toThrow('key must be one of');
+
+      // browser_scroll scrolls down/bottom/top and triggers lazy-loaded content.
+      const scrollPage = await browser.open(own, `http://127.0.0.1:${port}/scroll-page`);
+      expect(scrollPage.text).not.toContain('Lazy loaded item');
+      const scrolled = await browser.scroll(own, 'down', 700);
+      expect(scrolled.text).toContain('Lazy loaded item');
+      const atTop = await browser.scroll(own, 'top');
+      expect(atTop.text).toContain('y=0');
+
+      // browser_back returns to the previous page and refuses when no earlier page exists in a fresh tab.
+      const fresh = ctx({ convId: 'enhanced-back', permission: 'full' });
+      const pageA = await browser.open(fresh, `http://127.0.0.1:${port}/back-a`);
+      expect(pageA.title).toBe('Page A');
+      await expect(browser.back(fresh)).rejects.toThrow("There is no earlier page in this tab's history");
+      const pageB = await browser.click(fresh, refIn(pageA.text, 'link "Go B"'));
+      expect(pageB.title).toBe('Page B');
+      const backToA = await browser.back(fresh);
+      expect(backToA.title).toBe('Page A');
     },
     stuck(60_000),
   );

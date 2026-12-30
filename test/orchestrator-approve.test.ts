@@ -74,7 +74,7 @@ describe('Approve for me', () => {
     expect(call.prompt).toContain('<user_message>\nplease install\n</user_message>');
     expect(call.prompt).toContain('command: npm install left-pad');
     expect(call.prompt).toContain("the agent's own description: Install a dependency");
-    expect(call.prompt).toContain('@Alice, a team member running on Claude Code');
+    expect(call.prompt).toContain('@Alice, a team member running on Anthropic Claude Code');
 
     // Saved with the conversation.
     const saved = new Store(db).get(conv.id)!;

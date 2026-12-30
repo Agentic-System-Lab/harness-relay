@@ -145,19 +145,21 @@ describe("what a member's Tools say about its CLI's own setup", () => {
     }
     // The CLI's own sentence goes between the others, as each language writes sentences.
     expect(emptyLibraryText(en, 'claude')).toMatch(
-      /^The tool library is empty\. Claude Code also loads .*lists what it loads in the default folder\. Add MCP servers, skills and memory to the tool library,/,
+      /^The tool library is empty\. Anthropic Claude Code also loads .*lists what it loads in the default folder\. Add MCP servers, skills and memory to the tool library,/,
     );
     expect(emptyLibraryText(zhTW, 'goose')).toMatch(
       /^工具庫還是空的。Goose 在 Harness Relay 裡.*「設定 → 成員 → Goose」，以預設資料夾為準。工具庫可以加入/,
     );
     expect(toolsHintText(en, 'pi')).toMatch(/own setup\. In Harness Relay, Pi runs/);
-    expect(toolsHintText(zhTW, 'codex')).toMatch(/自己的設定之外。Codex 也會載入/);
+    expect(toolsHintText(zhTW, 'codex')).toMatch(/自己的設定之外。OpenAI Codex 也會載入/);
     // A library of other CLIs' memory notes only is not called empty.
     expect(noneForCliText(en, 'claude')).toMatch(
-      /^The tool library has nothing for this CLI yet, only memory for other CLIs\. Claude Code also loads /,
+      /^The tool library has nothing for this CLI yet, only memory for other CLIs\. Anthropic Claude Code also loads /,
     );
     expect(noneForCliText(en, 'claude')).not.toContain('is empty');
-    expect(noneForCliText(zhTW, 'claude')).toMatch(/^工具庫裡還沒有給這個 CLI 的項目，只有給其他 CLI 的記憶。Claude Code 也會載入/);
+    expect(noneForCliText(zhTW, 'claude')).toMatch(
+      /^工具庫裡還沒有給這個 CLI 的項目，只有給其他 CLI 的記憶。Anthropic Claude Code 也會載入/,
+    );
     expect(noneForCliText(zhTW, 'claude')).not.toContain('空的');
   });
 });
@@ -179,7 +181,7 @@ describe('custom ACP providers in tool library UI helpers', () => {
     // Built-in CLIs alone are no longer "All members" once custom ACP CLIs exist.
     expect(givenToText(PROVIDERS, en, choices, false, custom)).not.toBe(en.tools.allMembers);
     expect(givenToText(choices, en, choices, false, custom)).toBe(en.tools.allMembers);
-    expect(givenToText(['claude', 'acp:qwen-code'], en, choices, false, custom)).toBe(en.tools.onlyFor('Claude Code, Qwen Code'));
+    expect(givenToText(['claude', 'acp:qwen-code'], en, choices, false, custom)).toBe(en.tools.onlyFor('Anthropic Claude Code, Qwen Code'));
     expect(givenToText(['acp:minimax'], zhTW, choices, false, custom)).toBe(zhTW.tools.onlyFor('MiniMax CLI'));
     expect(givenToText([], en, choices, true, custom)).toBe(en.tools.onDemand);
     expect(givenToText([], en, choices, false, custom)).toBe(en.tools.offByDefault);

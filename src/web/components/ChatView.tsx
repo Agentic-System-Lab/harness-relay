@@ -656,16 +656,22 @@ export function ChatView({
   }, [id]);
   const listedGroupId = conversations?.find((c) => c.id === id)?.groupId;
   const briefDialogAllowed = briefDialogVisible(state.conv?.briefSynthesis?.state);
+  const closeBriefDialog = useCallback(
+    (convId = id) => {
+      setBriefDialogOpen(false);
+      setBriefOpenedFromLink(false);
+      if (onClearBriefRoute) {
+        onClearBriefRoute(convId);
+      } else if (window.location.hash === hashFor({ page: 'chat', id: convId, brief: true })) {
+        history.replaceState(null, '', hashFor({ page: 'chat', id: convId }));
+      }
+    },
+    [id, onClearBriefRoute],
+  );
   useEffect(() => {
     if (!briefDialogOpen || briefDialogAllowed) return;
-    setBriefDialogOpen(false);
-    setBriefOpenedFromLink(false);
-    if (onClearBriefRoute) {
-      onClearBriefRoute(id);
-    } else if (window.location.hash === hashFor({ page: 'chat', id, brief: true })) {
-      history.replaceState(null, '', hashFor({ page: 'chat', id }));
-    }
-  }, [briefDialogOpen, briefDialogAllowed, id, onClearBriefRoute]);
+    closeBriefDialog(id);
+  }, [briefDialogOpen, briefDialogAllowed, id, closeBriefDialog]);
   const briefDialogMounted = Boolean(
     briefDialogOpen &&
     briefDialogAllowed &&
@@ -1574,22 +1580,28 @@ export function ChatView({
     }
   }, []);
 
-  const onResend = useCallback(async (messageId: string, text: string) => {
-    const c = convRef.current;
-    if (!c) return false;
-    const index = c.messages.findIndex((m) => m.id === messageId);
-    const changed = c.messages.slice(index + 1).filter((m) => m.changes?.some((c) => c.files.length > 0)).length;
-    if (changed > 0 && !confirm(tRef.current.chat.resendConfirm(changed))) return false;
-    try {
-      setError('');
-      stick.current = true;
-      await api.resend(c.id, messageId, text);
-      return true;
-    } catch (e) {
-      setError((e as Error).message);
-      return false;
-    }
-  }, []);
+  const onResend = useCallback(
+    async (messageId: string, text: string) => {
+      const c = convRef.current;
+      if (!c) return false;
+      const index = c.messages.findIndex((m) => m.id === messageId);
+      const changed = c.messages.slice(index + 1).filter((m) => m.changes?.some((c) => c.files.length > 0)).length;
+      if (changed > 0 && !confirm(tRef.current.chat.resendConfirm(changed))) return false;
+      const hadBriefSynthesis = Boolean(c.briefSynthesis || convRef.current?.briefSynthesis);
+      try {
+        setError('');
+        stick.current = true;
+        await api.resend(c.id, messageId, text);
+        closeBriefDialog(c.id);
+        if (hadBriefSynthesis) onChangedRef.current();
+        return true;
+      } catch (e) {
+        setError((e as Error).message);
+        return false;
+      }
+    },
+    [closeBriefDialog],
+  );
 
   const onConfirmPlan = useCallback(async (messageId: string, applyRecommendations?: string[]) => {
     const c = convRef.current;
@@ -1655,23 +1667,29 @@ export function ChatView({
   }, []);
 
   const retrying = useRef(false);
-  const onRetry = useCallback(async (messageId: string) => {
-    const c = convRef.current;
-    if (!c || retrying.current) return; // a double click would get "busy" for the second request
-    const later = c.messages.slice(c.messages.findIndex((m) => m.id === messageId) + 1);
-    const changed = later.filter((m) => m.changes?.some((c) => c.files.length > 0)).length;
-    if (later.length > 0 && !confirm(tRef.current.chat.retryConfirm(later.length, changed))) return;
-    retrying.current = true;
-    try {
-      setError('');
-      stick.current = true;
-      await api.retry(c.id, messageId);
-    } catch (e) {
-      setError((e as Error).message);
-    } finally {
-      retrying.current = false;
-    }
-  }, []);
+  const onRetry = useCallback(
+    async (messageId: string) => {
+      const c = convRef.current;
+      if (!c || retrying.current) return; // a double click would get "busy" for the second request
+      const later = c.messages.slice(c.messages.findIndex((m) => m.id === messageId) + 1);
+      const changed = later.filter((m) => m.changes?.some((c) => c.files.length > 0)).length;
+      if (later.length > 0 && !confirm(tRef.current.chat.retryConfirm(later.length, changed))) return;
+      const hadBriefSynthesis = Boolean(c.briefSynthesis || convRef.current?.briefSynthesis);
+      retrying.current = true;
+      try {
+        setError('');
+        stick.current = true;
+        await api.retry(c.id, messageId);
+        closeBriefDialog(c.id);
+        if (hadBriefSynthesis) onChangedRef.current();
+      } catch (e) {
+        setError((e as Error).message);
+      } finally {
+        retrying.current = false;
+      }
+    },
+    [closeBriefDialog],
+  );
 
   /** Have the replies reviewed again, from the card of a review that failed or was skipped (`reviewAgain()`). */
   const onReviewAgain = useCallback(async (messageId: string) => {
@@ -2245,6 +2263,17 @@ export function ChatView({
                 <span className="chat-project-back-name">{task.group.name}</span>
               </a>
             )}
+            <button
+              type="button"
+              className={`icon-button chat-pin ${isPinned ? 'pinned' : ''}`}
+              disabled={!summary || id in pins}
+              aria-pressed={isPinned}
+              aria-label={isPinned ? t.sidebar.unpin(conv.title) : t.sidebar.pin(conv.title)}
+              title={isPinned ? t.sidebar.unpin(conv.title) : t.sidebar.pin(conv.title)}
+              onClick={() => onPin(id, !isPinned)}
+            >
+              <PinIcon size={14} upright={isPinned} />
+            </button>
             {(meeting || summary?.hasMeeting) && (
               <span className="chat-meeting-icon" title={t.meeting.panelTitle} aria-hidden="true">
                 <MeetingIcon size={17} />
@@ -3195,15 +3224,7 @@ export function ChatView({
               latestMessageId={latestMessageId}
               answeredLead={hasUserAnsweredDiscoveryLead(conv.messages)}
               hasExecutionTasks={Boolean(conversations?.some((c) => c.groupId === taskGroup.id && c.taskRole !== 'discovery'))}
-              onClose={() => {
-                setBriefDialogOpen(false);
-                setBriefOpenedFromLink(false);
-                if (onClearBriefRoute) {
-                  onClearBriefRoute(conv.id);
-                } else if (window.location.hash === hashFor({ page: 'chat', id: conv.id, brief: true })) {
-                  history.replaceState(null, '', hashFor({ page: 'chat', id: conv.id }));
-                }
-              }}
+              onClose={() => closeBriefDialog(conv.id)}
               onSaved={onChanged}
             />
           );
@@ -3266,7 +3287,7 @@ export function ChatView({
           latestReplyId={latestFinishedReply?.id}
           onSelectKey={(key) => selectArtifact(key)}
           onPrefill={showComposer ? onUseStep : undefined}
-          onSendMessage={showComposer && connected ? (text) => send(text, []) : undefined}
+          onSendMessage={showComposer && connected ? (text, attachments) => send(text, attachments ?? []) : undefined}
           onMemberRequested={(kind, afterKey) => setPendingArtifactUpdate({ kind, afterKey })}
           onPreviewFile={(messageId, path) => {
             const msg = conv.messages.find((m) => m.id === messageId);
@@ -3319,7 +3340,7 @@ export function ChatView({
               setPreviewHidden(false);
             }}
             onFeedback={showComposer ? onUseStep : undefined}
-            onSendMessage={showComposer && connected ? (text) => send(text, []) : undefined}
+            onSendMessage={showComposer && connected ? (text, attachments) => send(text, attachments ?? []) : undefined}
           />
         </Deferred>
       )}

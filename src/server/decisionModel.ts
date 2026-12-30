@@ -477,7 +477,11 @@ export async function decideApproval(
     `Agent: ${input.agent.name} (${providerLabel(input.agent.provider)})`,
     `Permission level: ${input.permission}`,
     `Working directories: ${input.cwds.join(', ')}`,
-    ...(input.project?.root ? [`Project folder (readable, never written): ${input.project.root}`] : []),
+    ...(input.project?.root
+      ? [
+          `Project ${input.project.extraRoots?.length ? 'folders' : 'folder'} (readable, never written): ${[input.project.root, ...(input.project.extraRoots ?? [])].join(', ')}`,
+        ]
+      : []),
     `Request kind: ${input.request.kind}${input.request.tool ? ` (${input.request.tool})` : ''}`,
     ...(input.request.outsideSandbox ? ['Note: requested outside the sandbox.'] : []),
     `Request detail:\n${shorten(input.request.command ?? input.request.detail ?? '', 2000)}`,

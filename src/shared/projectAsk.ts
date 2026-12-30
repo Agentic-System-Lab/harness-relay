@@ -161,6 +161,15 @@ export function askAdjustmentStartsReview(userConfirmed: boolean, hasSuggestion:
 }
 
 /**
+ * Whether a suggested cross-project relay from Ask the Project may be dispatched (`ask_relay_dispatches` in
+ * `bend/projects.bend`): only when the user explicitly clicks the action button, the target project is still
+ * explicitly linked, and the relay message is non-empty. Never dispatches automatically during read-only Q&A.
+ */
+export function askRelayDispatches(userConfirmed: boolean, targetLinked: boolean, hasMessage: boolean): boolean {
+  return userConfirmed && targetLinked && hasMessage;
+}
+
+/**
  * Whether a `task_messages` row is visible to (delivered to or counted as waiting for) a project task thread
  * (`task_message_visible_to_thread` in `bend/projects.bend`). User-addressed (`toUser`) and lead-addressed
  * (`toLead`) messages, held messages, and self-sent messages are NEVER delivered to execution tasks.

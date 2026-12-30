@@ -61,7 +61,7 @@ test.describe('how members take turns', () => {
     const lead = await finishedReply(page, 'Lead');
     await expect(lead).toContainText('@Builder, over to you.');
     await expect(lead.locator('.mention', { hasText: '@Builder' })).toBeVisible();
-    await expect(await finishedReply(page, 'Builder')).toContainText('Hello from Builder (Codex)');
+    await expect(await finishedReply(page, 'Builder')).toContainText('Hello from Builder (OpenAI Codex)');
     // The floor came back to the user: once the run is over, nobody else spoke.
     await settled(relay, id);
     await expect(page.locator('.msg-agent')).toHaveCount(2);

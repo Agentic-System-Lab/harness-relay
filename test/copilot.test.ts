@@ -639,10 +639,10 @@ describe("Copilot's subagents and notes about its own run (its runtime events)",
       h.runtime(event('session.model_change', { newModel: 'gpt-5.5', previousModel: 'auto', source: 'sdk' }));
     });
     expect(events).toEqual([
-      { type: 'notice', text: "Copilot compacted the conversation's context to make room." },
-      { type: 'notice', text: "Copilot could not compact the conversation's context: summary too long" },
-      { type: 'notice', text: "Copilot's request to its model failed; retrying: server overloaded" },
-      { type: 'notice', text: 'Copilot switched models from gpt-5.5 to gpt-5.5-mini.' },
+      { type: 'notice', text: "GitHub Copilot compacted the conversation's context to make room." },
+      { type: 'notice', text: "GitHub Copilot could not compact the conversation's context: summary too long" },
+      { type: 'notice', text: "GitHub Copilot's request to its model failed; retrying: server overloaded" },
+      { type: 'notice', text: 'GitHub Copilot switched models from gpt-5.5 to gpt-5.5-mini.' },
     ]);
     expect(COPILOT_EVENTS).toContain('subagent.started');
   });

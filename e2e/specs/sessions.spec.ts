@@ -288,7 +288,7 @@ test.describe('AgentsView', () => {
     expect(thread.map((r) => r.type)).toEqual(['user', 'assistant', 'assistant', 'custom-title']);
     expect(thread[0]!.message.content).toBe('Count the pelicans');
     expect(thread[1]!.message.content[0].text).toMatch(
-      /^\*\*Claude\*\* · claude\n\nHello from Claude \(Claude Code\)\. You said: “Count the pelicans”\./,
+      /^\*\*Claude\*\* · claude\n\nHello from Claude \(Anthropic Claude Code\)\. You said: “Count the pelicans”\./,
     );
     expect(thread[3]!.customTitle).toBe('Pelican report');
 

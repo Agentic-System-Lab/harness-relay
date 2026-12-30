@@ -10,6 +10,13 @@ export interface MailPreset {
   smtp: { host: string; port: number; security: MailSecurity };
 }
 
+export const GMAIL_PRESET: MailPreset = {
+  id: 'gmail',
+  label: 'Gmail',
+  imap: { host: 'imap.gmail.com', port: 993, security: 'tls' },
+  smtp: { host: 'smtp.gmail.com', port: 465, security: 'tls' },
+};
+
 /** Providers whose servers take an app password, and their usual settings. */
 export const MAIL_PRESETS: MailPreset[] = [
   {
@@ -39,6 +46,16 @@ export const CALENDAR_PRESETS = [
   { id: 'icloud', label: 'iCloud', url: ICLOUD_CALENDAR_URL },
   { id: 'fastmail', label: 'Fastmail', url: 'https://caldav.fastmail.com/dav/' },
 ];
+
+/** Read-only iCal (.ics) calendar subscription update payload. */
+export function icsCalendarUpdate(name: string, url: string): CalendarAccountUpdate {
+  return {
+    name: name.trim(),
+    url: url.trim(),
+    kind: 'ics',
+    username: '',
+  };
+}
 
 /** The form of a mail account (every field a string, as inputs keep them). */
 export interface MailForm {

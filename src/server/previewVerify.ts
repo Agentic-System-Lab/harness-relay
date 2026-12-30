@@ -906,7 +906,7 @@ export async function runPreviewVerification(
   const address = new URL(`http://${hostWithPort}`);
   const parentOrigin = `http://127.0.0.1:${server.port}`;
 
-  const readyTimeoutMs = target.mode === 'container' ? 180_000 : 120_000;
+  const readyTimeoutMs = 180_000;
   const verifySignal = AbortSignal.any([opts.signal, AbortSignal.timeout(readyTimeoutMs)]);
 
   try {

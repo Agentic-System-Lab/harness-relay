@@ -41,13 +41,15 @@ interface Props {
   conversations: ConversationSummary[];
   pins: PendingPins;
   onPin: (id: string, pinned: boolean) => void;
+  groupPins: PendingPins;
+  onPinGroup: (id: string, pinned: boolean) => void;
   groups: ConversationGroup[];
   /** When the user last saw each conversation (its updatedAt then). */
   seen: Record<string, number>;
   providers: ProviderStatus[];
   onDeleted: (id: string) => void;
   /** Groups or conversations changed: load them again. */
-  onChanged: () => void;
+  onChanged: () => void | Promise<void>;
   /** Hide the sidebar (wide screens). */
   onCollapse: () => void;
   /** The notification inbox's summary: the bell's unread count. */
@@ -84,6 +86,8 @@ export function Sidebar({
   conversations,
   pins,
   onPin,
+  groupPins,
+  onPinGroup,
   groups,
   seen,
   providers,
@@ -263,6 +267,8 @@ export function Sidebar({
             conversations={conversations}
             pins={pins}
             onPin={onPin}
+            groupPins={groupPins}
+            onPinGroup={onPinGroup}
             groups={groups}
             seen={seen}
             onChanged={onChanged}

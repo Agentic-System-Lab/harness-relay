@@ -208,7 +208,7 @@ test.describe('suggestions to explore', () => {
     // Outside sessions are on by default; verify it is checked and lists the external folder.
     const outside = part.getByRole('checkbox', { name: /Also read my own sessions with these programs outside Harness Relay/ });
     await expect(outside).toBeChecked();
-    await expect(part).toContainText(`Claude Code: ${join(relay.home, '.claude', 'projects')}`);
+    await expect(part).toContainText(`Anthropic Claude Code: ${join(relay.home, '.claude', 'projects')}`);
     // Nothing applies until the card's Save: no look yet, as the row says.
     await expect(part.getByRole('button', { name: 'Look now' })).toBeDisabled();
     await expect(part.getByRole('status')).toHaveText('Save your changes first (Save, at the bottom of this card).');
@@ -238,7 +238,7 @@ test.describe('suggestions to explore', () => {
       .click();
     const card = inbox(page).getByRole('article', { name: s.topic });
     await expect(card).toContainText('Explored for you');
-    await expect(card).toContainText('From: Claude Code (site)');
+    await expect(card).toContainText('From: Anthropic Claude Code (site)');
     await card.getByRole('link', { name: 'Open chat' }).click();
     await expect(page).toHaveURL(new RegExp(`#/c/${s.conversationId}$`));
     expect((await relay.api<Conversation>(`/api/conversations/${s.conversationId}`)).title).toBe(s.topic);

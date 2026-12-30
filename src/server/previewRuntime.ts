@@ -5,7 +5,14 @@ import { tail, type SpawnResult } from './process';
 import { HttpError } from './errors';
 import { randomUUID } from 'node:crypto';
 import { checked, localDocker, checkDockerEngine, type Docker, type DockerOptions } from './previewDocker';
-import { lockedPreviewPackages, fetchPreviewPackage, type LockedPreviewPackage } from './previewDockerPackages';
+import {
+  lockedPreviewPackages,
+  fetchPreviewPackage,
+  parsePreviewPackage,
+  serverNeedsBuild,
+  type LockedPreviewPackage,
+} from './previewDockerPackages';
+import type { PreviewStartProgress } from '../shared/types';
 import {
   APP_PORT,
   EXPORT_DIST,
@@ -293,17 +300,22 @@ async function seedCache(
   pending: LockedPreviewPackage[],
   signal: AbortSignal,
   transfer: (files: ReadonlyMap<string, Buffer>) => Promise<void>,
+  onProgress?: (progress: PreviewStartProgress) => void,
 ): Promise<void> {
   let remaining = MAX_PACKAGES;
   const cached = new Set<string>();
+  const total = pending.length;
+  let done = 0;
+  if (total > 0) onProgress?.({ stage: 'packages', step: 'prepare', done: 0, total });
   // Keep transfer buffers bounded while amortizing Docker exec over small dependencies.
   for (let i = 0; i < pending.length; i += 4) {
     signal.throwIfAborted();
     const batch = new Map<string, Buffer>();
     const stopped = new AbortController();
+    const slice = pending.slice(i, i + 4);
     try {
       await Promise.all(
-        pending.slice(i, i + 4).map(async (pkg) => {
+        slice.map(async (pkg) => {
           const digest = Buffer.from(pkg.integrity.slice(7), 'base64').toString('hex');
           if (cached.has(digest)) return;
           cached.add(digest);
@@ -318,6 +330,8 @@ async function seedCache(
       stopped.abort();
     }
     if (batch.size) await transfer(batch);
+    done = Math.min(total, i + slice.length);
+    if (total > 0) onProgress?.({ stage: 'packages', step: 'prepare', done, total });
   }
 }
 
@@ -328,16 +342,19 @@ export async function startPreviewRuntime(opts: {
   workspace?: string;
   beforeDocker?: () => Promise<void>;
   executables?: ReadonlySet<string>;
+  onProgress?: (progress: PreviewStartProgress) => void;
   signal: AbortSignal;
   owner: string;
 }): Promise<PreviewRuntime> {
   const { files, mode, signal } = opts;
   const label = ownerLabel(opts.owner);
-  const setup = AbortSignal.any([signal, AbortSignal.timeout(4 * 60_000)]);
+  const setup = AbortSignal.any([signal, AbortSignal.timeout(5 * 60_000)]);
   setup.throwIfAborted();
   // Parse and validate once locally, even when Docker is absent. Actual CPU selection follows
   // the verified guest architecture. Only eligible projects need a recovery sweep or an image.
   const packages = lockedPreviewPackages(files, mode, opts.workspace);
+  const projectManifest = opts.workspace === undefined ? files.get('package.json') : files.get(opts.workspace + '/package.json');
+  const shouldRunBuild = mode === 'build' || (projectManifest !== undefined && serverNeedsBuild(parsePreviewPackage(projectManifest)));
   await opts.beforeDocker?.();
   setup.throwIfAborted();
   const docker = await localDocker(setup);
@@ -371,7 +388,10 @@ export async function startPreviewRuntime(opts: {
   try {
     await checkDockerEngine(docker, setup);
     const image = await docker(['image', 'inspect', '--format', '{{.Id}}', IMAGE], { signal: setup });
-    if (image.code !== 0) checked(await docker(['pull', IMAGE], { signal: setup, timeoutMs: 120000 }), t().previewDocker.pull);
+    if (image.code !== 0) {
+      opts.onProgress?.({ stage: 'image', step: 'prepare' });
+      checked(await docker(['pull', IMAGE], { signal: setup, timeoutMs: 120000 }), t().previewDocker.pull);
+    }
     setup.throwIfAborted();
     createSent = true;
     // Do not interrupt create in flight: await the ID even when the user closes the panel here.
@@ -429,7 +449,7 @@ export async function startPreviewRuntime(opts: {
         t().previewDocker.copy,
       );
     };
-    await seedCache(packages[arch], setup, transfer);
+    await seedCache(packages[arch], setup, transfer, opts.onProgress);
     await transfer(
       new Map(Array.from(files, ([name, bytes]) => ['app/' + name, bytes])),
       new Set(Array.from(opts.executables ?? [], (name) => 'app/' + name)),
@@ -439,6 +459,7 @@ export async function startPreviewRuntime(opts: {
     // An absolute path selects it whatever the exec's working directory is.
     const project = opts.workspace === undefined ? '/work/app' : '/work/app/' + opts.workspace;
     const member = opts.workspace === undefined ? [] : ['--workspace=' + project];
+    opts.onProgress?.({ stage: 'install', step: 'build' });
     checked(
       await exec(
         [
@@ -456,8 +477,12 @@ export async function startPreviewRuntime(opts: {
       ),
       t().previewDocker.ci,
     );
-    if (mode === 'build') {
+    if (shouldRunBuild) {
+      opts.onProgress?.({ stage: 'build', step: 'build' });
       checked(await exec([...npm, 'run', 'build', ...member], { timeoutMs: 90000 }), t().previewDocker.build);
+    }
+    if (mode === 'build') {
+      opts.onProgress?.({ stage: 'collect', step: 'build' });
       const result = checked(
         await exec([...NODE, EXPORT_DIST, project + '/dist'], { maxCapture: MAX_DIST, timeoutMs: 15000 }),
         t().previewDocker.collect,
@@ -476,6 +501,7 @@ export async function startPreviewRuntime(opts: {
 
     // The server and attached docker exec both end with the container. Never parse its startup logs
     // for an address. Capture failures on the fixed-port readiness probe and on later requests.
+    opts.onProgress?.({ stage: 'start', step: 'start' });
     const exited = exec([...npm, 'start', ...member], { signal: lifetime.signal, timeoutMs: 7200000, maxCapture: 8192 });
     const server = exited.then((result) => {
       checked(result, t().previewDocker.server);

@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react';
 import '../generativeUi.css';
 import type { AgentConfig, HtmlWidgetPart } from '../../shared/types';
-import { api } from '../api';
+import { api, type AttachmentUpload } from '../api';
 import {
   ARTIFACT_VIEWPORTS,
   downloadArtifactFile,
@@ -12,14 +12,19 @@ import {
   type ArtifactViewport,
   type ConversationArtifacts,
 } from '../artifacts';
+import { dialogsHeld, dialogsOpen } from '../dialogs';
 import { lineCount } from '../files';
 import { useT } from '../i18n';
 import { useDarkTheme } from '../theme';
 import { providerColor } from '../util';
+import { insertTranscript } from '../voice';
 import {
+  annotateEscapeAction,
+  annotationScreenshotUpload,
   artifactAnnotationDraft,
   artifactEditDraft,
   artifactFilename,
+  parseAnnotationScreenshot,
   parseWidgetBridgeMessage,
   prepareWidgetHtml,
   recordWidgetError,
@@ -34,6 +39,74 @@ import { DialogClose } from './DialogShell';
 import { renderMermaidSvg } from './Mermaid';
 import { PanelDivider } from './PanelDivider';
 import { useDialog } from './useDialog';
+import { VoiceButton } from './VoiceInput';
+
+/** Renders a cropped PNG snapshot of an SVG/Mermaid diagram with the user's blue selection highlight. */
+async function captureDiagramRegionScreenshot(dataUrl: string, sel: WidgetRegionSelection, bg: string): Promise<string | undefined> {
+  if (typeof document === 'undefined' || typeof Image === 'undefined') return undefined;
+  return new Promise((resolve) => {
+    const img = new Image();
+    const timer = window.setTimeout(() => resolve(undefined), 1500);
+    const finish = (v: string | undefined) => {
+      window.clearTimeout(timer);
+      resolve(v);
+    };
+    img.onload = () => {
+      try {
+        const natW = Math.max(1, img.naturalWidth || sel.viewportWidth || 640);
+        const natH = Math.max(1, img.naturalHeight || sel.viewportHeight || 360);
+        const rx = (sel.x / 100) * natW;
+        const ry = (sel.y / 100) * natH;
+        const rw = Math.max(2, (sel.width / 100) * natW);
+        const rh = Math.max(2, (sel.height / 100) * natH);
+        const pad = Math.max(28, Math.min(72, Math.round(Math.max(rw, rh) * 0.3)));
+        let cx = Math.max(0, Math.floor(rx - pad));
+        let cy = Math.max(0, Math.floor(ry - pad));
+        let cx2 = Math.min(natW, Math.ceil(rx + rw + pad));
+        let cy2 = Math.min(natH, Math.ceil(ry + rh + pad));
+        const minW = Math.min(natW, 320);
+        const minH = Math.min(natH, 160);
+        if (cx2 - cx < minW) {
+          const mid = (cx + cx2) / 2;
+          cx = Math.max(0, Math.floor(mid - minW / 2));
+          cx2 = Math.min(natW, cx + minW);
+          cx = Math.max(0, cx2 - minW);
+        }
+        if (cy2 - cy < minH) {
+          const mid = (cy + cy2) / 2;
+          cy = Math.max(0, Math.floor(mid - minH / 2));
+          cy2 = Math.min(natH, cy + minH);
+          cy = Math.max(0, cy2 - minH);
+        }
+        const cw = Math.max(2, cx2 - cx);
+        const ch = Math.max(2, cy2 - cy);
+        const scale = Math.min(2, 960 / cw, 640 / ch);
+        const canvas = document.createElement('canvas');
+        canvas.width = Math.max(2, Math.round(cw * scale));
+        canvas.height = Math.max(2, Math.round(ch * scale));
+        const ctx = canvas.getContext('2d');
+        if (!ctx) return finish(undefined);
+        ctx.fillStyle = bg;
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+        ctx.drawImage(img, cx, cy, cw, ch, 0, 0, canvas.width, canvas.height);
+        const bx = (rx - cx) * scale;
+        const by = (ry - cy) * scale;
+        const bw = Math.max(2, rw * scale);
+        const bh = Math.max(2, rh * scale);
+        ctx.fillStyle = 'rgba(37, 99, 235, 0.14)';
+        ctx.fillRect(bx, by, bw, bh);
+        ctx.lineWidth = Math.max(2, Math.round(2 * scale));
+        ctx.strokeStyle = '#2563eb';
+        ctx.strokeRect(bx, by, bw, bh);
+        finish(parseAnnotationScreenshot(canvas.toDataURL('image/png')));
+      } catch {
+        finish(undefined);
+      }
+    };
+    img.onerror = () => finish(undefined);
+    img.src = dataUrl;
+  });
+}
 
 function readThemeTokens(dark: boolean): WidgetThemeTokens {
   const cs = getComputedStyle(document.documentElement);
@@ -385,7 +458,7 @@ export function HtmlWidgetPanel({
   latestReplyId?: string;
   onSelectKey: (key: string) => void;
   onPrefill?: (text: string) => void;
-  onSendMessage?: (text: string) => Promise<boolean>;
+  onSendMessage?: (text: string, attachments?: AttachmentUpload[]) => Promise<boolean>;
   /** Called once a region tag or manual edit is sent to members so the side panel follows the next update. */
   onMemberRequested?: (kind: 'html' | 'svg' | 'mermaid', afterKey: string) => void;
   onPreviewFile?: (messageId: string, path: string) => void;
@@ -400,6 +473,7 @@ export function HtmlWidgetPanel({
   const frameRef = useRef<HTMLIFrameElement>(null);
   const diagramWrapRef = useRef<HTMLDivElement>(null);
   const annotInputRef = useRef<HTMLInputElement>(null);
+  const diagramShotSeq = useRef(0);
 
   const active = artifacts.byKey.get(activeKey) ?? artifacts.groups[artifacts.groups.length - 1]?.latest;
   const group = active ? artifacts.byGroup.get(active.groupKey) : undefined;
@@ -424,8 +498,13 @@ export function HtmlWidgetPanel({
 
   // Pinpoint region/element annotation & @Member tagging state.
   const [annotating, setAnnotating] = useState(false);
+  const annotatingRef = useRef(annotating);
+  annotatingRef.current = annotating;
   const [selection, setSelection] = useState<WidgetRegionSelection | null>(null);
   const [annotNote, setAnnotNote] = useState('');
+  const annotNoteRef = useRef(annotNote);
+  annotNoteRef.current = annotNote;
+  const [annotVoiceError, setAnnotVoiceError] = useState('');
   const [editNote, setEditNote] = useState('');
   const [taggedMembers, setTaggedMembers] = useState<string[]>([]);
   const [sendingTag, setSendingTag] = useState(false);
@@ -458,11 +537,13 @@ export function HtmlWidgetPanel({
     if (prevKey && active?.key && prevKey !== active.key) {
       setView((cur) => (cur === 'edit' ? 'preview' : cur));
     }
+    diagramShotSeq.current++;
     setProposed(null);
     setProblems([]);
     setZoom(100);
     setSelection(null);
     setAnnotNote('');
+    setAnnotVoiceError('');
     setEditNote('');
     setDiagramDrag(null);
     if (active?.agentName && agentsRef.current.some((a) => a.name === active.agentName)) {
@@ -551,8 +632,10 @@ export function HtmlWidgetPanel({
   }, [dark, channelId, srcdoc]);
 
   const resetSelection = (keepAnnotating: boolean) => {
+    diagramShotSeq.current++;
     setSelection(null);
     setAnnotNote('');
+    setAnnotVoiceError('');
     setDiagramDrag(null);
     if (!keepAnnotating) setAnnotating(false);
     frameRef.current?.contentWindow?.postMessage(
@@ -570,14 +653,22 @@ export function HtmlWidgetPanel({
     );
   }, [annotating, view, active?.kind, channelId, srcdoc]);
 
-  // Exit annotation mode on Escape key when panel has focus.
+  // Exit annotation mode on Escape key, yielding to IME composition, dialogs opened over the panel, or active voice recording.
   useEffect(() => {
     if (!annotating) return;
+    const below = dialogsOpen();
     const onKey = (e: globalThis.KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        e.stopPropagation();
-        resetSelection(false);
-      }
+      if (e.key !== 'Escape') return;
+      if (
+        annotateEscapeAction({
+          isComposing: e.isComposing || e.keyCode === 229,
+          dialogsAbove: dialogsOpen() > below,
+          voiceRecording: dialogsHeld() > 0,
+        }) === 'ignore'
+      )
+        return;
+      e.stopPropagation();
+      resetSelection(false);
     };
     window.addEventListener('keydown', onKey, true);
     return () => window.removeEventListener('keydown', onKey, true);
@@ -591,8 +682,9 @@ export function HtmlWidgetPanel({
       if (msg.type === 'relay-widget-prefill') onPrefill?.(msg.text);
       else if (msg.type === 'relay-widget-propose') setProposed(msg.summary);
       else if (msg.type === 'relay-widget-error') setProblems((old) => recordWidgetError(old, { message: msg.message, kind: msg.kind }));
-      else if (msg.type === 'relay-widget-select') {
+      else if (msg.type === 'relay-widget-select' && annotatingRef.current) {
         setSelection(msg.selection);
+        setAnnotVoiceError('');
         setTimeout(() => annotInputRef.current?.focus(), 0);
       }
     };
@@ -634,6 +726,20 @@ export function HtmlWidgetPanel({
 
   const toggleMember = (name: string) => {
     setTaggedMembers((prev) => (prev.includes(name) ? prev.filter((n) => n !== name) : [...prev, name]));
+  };
+
+  const insertAnnotVoice = (spoken: string) => {
+    setAnnotVoiceError('');
+    const el = annotInputRef.current;
+    const current = annotNoteRef.current;
+    const start = el ? (el.selectionStart ?? current.length) : current.length;
+    const end = el ? (el.selectionEnd ?? start) : start;
+    const next = insertTranscript(current, start, end, spoken);
+    setAnnotNote(next.text);
+    requestAnimationFrame(() => {
+      el?.focus();
+      el?.setSelectionRange(next.caret, next.caret);
+    });
   };
 
   const handleEditorKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
@@ -687,14 +793,24 @@ export function HtmlWidgetPanel({
     const top = Math.min(drag.y1, y2);
     const width = Math.max(4, Math.round(Math.abs(x2 - drag.x1) * 10) / 10);
     const height = Math.max(4, Math.round(Math.abs(y2 - drag.y1) * 10) / 10);
-    setSelection({
+    const nextSel: WidgetRegionSelection = {
       mode: 'region',
       x: left,
       y: top,
       width: Math.min(100 - left, width),
       height: Math.min(100 - top, height),
       ...(pt ? { viewportWidth: pt.vw, viewportHeight: pt.vh } : {}),
-    });
+    };
+    setSelection(nextSel);
+    setAnnotVoiceError('');
+    if (activeDiagramUrl) {
+      const seq = ++diagramShotSeq.current;
+      const bg = readThemeTokens(dark).bg;
+      void captureDiagramRegionScreenshot(activeDiagramUrl, nextSel, bg).then((shot) => {
+        if (!shot || diagramShotSeq.current !== seq) return;
+        setSelection((cur) => (cur ? { ...cur, screenshot: shot } : cur));
+      });
+    }
     setTimeout(() => annotInputRef.current?.focus(), 0);
   };
 
@@ -730,10 +846,11 @@ export function HtmlWidgetPanel({
 
   const submitAnnotation = async () => {
     const draft = buildAnnotationText();
-    if (!draft || !onSendMessage) return;
+    if (!draft || !onSendMessage || sendingTag) return;
+    const shot = annotationScreenshotUpload(selection?.screenshot);
     setSendingTag(true);
     try {
-      const ok = await onSendMessage(draft);
+      const ok = await onSendMessage(draft, shot ? [shot] : []);
       if (ok) {
         onMemberRequested?.(active.kind, latestConversationKey());
         resetSelection(false);
@@ -1162,7 +1279,7 @@ export function HtmlWidgetPanel({
           )}
         </div>
 
-        {selection && view === 'preview' && (
+        {annotating && selection && view === 'preview' && (
           <form
             className="ui-annotate-bar ui-annotate-panel-foot"
             aria-label={g.annotatePanelLabel}
@@ -1172,6 +1289,7 @@ export function HtmlWidgetPanel({
             }}
           >
             <div className="ui-annotate-bar-head">
+              {selection.screenshot && <img className="ui-annotate-thumb" src={selection.screenshot} alt={g.annotationScreenshotAlt} />}
               <span className="ui-annotate-target ellipsis" title={activeSelectionSummary}>
                 <strong>{g.selectedTarget}</strong> <code>{activeSelectionSummary}</code>
               </span>
@@ -1180,16 +1298,27 @@ export function HtmlWidgetPanel({
               </button>
             </div>
             <MemberTagPicker agents={agents} selected={taggedMembers} onToggle={toggleMember} />
+            {annotVoiceError && (
+              <p className="error-line small ui-annotate-voice-error" role="alert">
+                {annotVoiceError}
+              </p>
+            )}
             <div className="ui-annotate-row">
-              <input
-                ref={annotInputRef}
-                type="text"
-                className="ui-input"
-                value={annotNote}
-                onChange={(e) => setAnnotNote(e.target.value)}
-                placeholder={g.annotatePlaceholder}
-                aria-label={g.annotatePlaceholder}
-              />
+              <div className="ui-annotate-input-group">
+                <input
+                  ref={annotInputRef}
+                  type="text"
+                  className="ui-input"
+                  value={annotNote}
+                  onChange={(e) => {
+                    setAnnotVoiceError('');
+                    setAnnotNote(e.target.value);
+                  }}
+                  placeholder={g.annotatePlaceholder}
+                  aria-label={g.annotatePlaceholder}
+                />
+                <VoiceButton onText={insertAnnotVoice} onError={setAnnotVoiceError} onOpenSettings={narrow ? onClose : undefined} />
+              </div>
               <div className="ui-card-tools">
                 <button type="submit" className="primary small-button" disabled={sendingTag || !onSendMessage}>
                   {sendingTag ? t.common.sending : g.sendToMember}

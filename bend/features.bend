@@ -159,6 +159,7 @@ type NeedKind is Data:
   NeedConfirm{}
   NeedAnswer{}
   NeedBlocked{}
+  NeedHandoff{}
   NeedHandBack{}
 
 def needs_of(
@@ -167,6 +168,7 @@ def needs_of(
   running: Bool,
   asking: Bool,
   blocked: Bool,
+  handoff: Bool,
   handed_back: Bool
 ) -> NeedKind:
   match waiting confirm:
@@ -179,14 +181,16 @@ def needs_of(
         case True{}:
           NeedNone{}
         case False{}:
-          match asking blocked handed_back:
-            case True{} _ _:
+          match asking blocked handoff handed_back:
+            case True{} _ _ _:
               NeedAnswer{}
-            case False{} True{} _:
+            case False{} True{} _ _:
               NeedBlocked{}
-            case False{} False{} True{}:
+            case False{} False{} True{} _:
+              NeedHandoff{}
+            case False{} False{} False{} True{}:
               NeedHandBack{}
-            case False{} False{} False{}:
+            case False{} False{} False{} False{}:
               NeedNone{}
 
 # App publishing gate (`src/server/publish/`).
@@ -1589,15 +1593,16 @@ def alert_transition_silent(
         case False{}:
           alert_transition(running, False{}, new_reply, run_end)
 
-# Mirrors `projectLedgerNeedsReview()` in `src/shared/projectLedger.ts` (P1 B1 A6):
-# Agent and lead writes to the shared project working state ledger ALWAYS enter `pending`,
-# regardless of `memory.review`; only direct user writes are immediately `active`.
-def project_ledger_needs_review(actor: MemoryActor) -> Bool:
+# Mirrors `projectLedgerNeedsReview()` in `src/shared/projectLedger.ts` (P1 B1):
+# Direct user writes are ALWAYS immediately `active`.
+# Agent and lead writes wait as `pending` when project task review is `manual` (`manual_review = True`),
+# and become immediately `active` when project task review is `auto` (`manual_review = False`).
+def project_ledger_needs_review(actor: MemoryActor, manual_review: Bool) -> Bool:
   match actor:
     case MemActorUser{}:
       False{}
     case _:
-      True{}
+      manual_review
 
 # Mirrors `turnRecalledSources()` in `src/shared/memory.ts`:
 # Which long-term memory sources are disclosed on a member reply.
@@ -1772,4 +1777,711 @@ def inbox_marks_suggestions_read(tab_ready: Bool, tab: InboxTabKind, has_unseen:
     case _ _ _:
       False{}
 
+# Mirrors `src/web/memory.ts` (`memoryPanelReducer`, `matchesScopeFilter`, `matchesKindFilter`,
+# `hasActiveSearchFilters`, `memoryEmptyKind`, `shownNotes`):
+# Strict separation between the top Add-a-note form and the bottom Search & browse section, plus
+# exact scope/kind/state/text filtering and empty-state selection.
+type MemoryUiNoteState is Data:
+  MemUiActive{}
+  MemUiPending{}
+  MemUiArchived{}
+
+type MemoryUiNoteScope is Data:
+  MemUiEverywhere{}
+  MemUiFolderA{}
+  MemUiFolderB{}
+  MemUiGroupA{}
+
+type MemoryUiScopeFilter is Data:
+  MemFilterScopeAll{}
+  MemFilterScopeEverywhere{}
+  MemFilterScopeFolderA{}
+  MemFilterScopeFolderB{}
+  MemFilterScopeGroupA{}
+
+type MemoryUiNoteKind is Data:
+  MemUiKindNone{}
+  MemUiKindFact{}
+  MemUiKindPref{}
+  MemUiKindDec{}
+  MemUiKindTemp{}
+
+type MemoryUiKindFilter is Data:
+  MemFilterKindAll{}
+  MemFilterKindNone{}
+  MemFilterKindFact{}
+  MemFilterKindPref{}
+  MemFilterKindDec{}
+  MemFilterKindTemp{}
+
+type MemoryUiEmptyKind is Data:
+  MemUiEmptyState{}
+  MemUiNoMatch{}
+
+type MemoryUiAddDraft is Data:
+  MemUiAddDraft{has_text: Bool, scope: MemoryUiNoteScope, kind: MemoryUiNoteKind}
+
+type MemoryUiSearchState is Data:
+  MemUiSearchState{has_query: Bool, scope: MemoryUiScopeFilter, kind: MemoryUiKindFilter}
+
+type MemoryUiPanelState is Data:
+  MemUiPanelState{add: MemoryUiAddDraft, search: MemoryUiSearchState}
+
+type MemoryUiAction is Data:
+  MemActSetAddText{has_text: Bool}
+  MemActSetAddScope{scope: MemoryUiNoteScope}
+  MemActSetAddKind{kind: MemoryUiNoteKind}
+  MemActClearAddSubmit{}
+  MemActSetSearchQuery{has_query: Bool}
+  MemActSetSearchScope{scope: MemoryUiScopeFilter}
+  MemActSetSearchKind{kind: MemoryUiKindFilter}
+  MemActResetSearch{}
+
+def memory_ui_panel_add(st: MemoryUiPanelState) -> MemoryUiAddDraft:
+  match st:
+    case MemUiPanelState{add, _}:
+      add
+
+def memory_ui_panel_search(st: MemoryUiPanelState) -> MemoryUiSearchState:
+  match st:
+    case MemUiPanelState{_, search}:
+      search
+
+def memory_ui_reduce(st: MemoryUiPanelState, act: MemoryUiAction) -> MemoryUiPanelState:
+  match st:
+    case MemUiPanelState{MemUiAddDraft{at, asc, ak}, MemUiSearchState{sq, ssc, sk}}:
+      match act:
+        case MemActSetAddText{t}:
+          MemUiPanelState{MemUiAddDraft{t, asc, ak}, MemUiSearchState{sq, ssc, sk}}
+        case MemActSetAddScope{sc}:
+          MemUiPanelState{MemUiAddDraft{at, sc, ak}, MemUiSearchState{sq, ssc, sk}}
+        case MemActSetAddKind{k}:
+          MemUiPanelState{MemUiAddDraft{at, asc, k}, MemUiSearchState{sq, ssc, sk}}
+        case MemActClearAddSubmit{}:
+          MemUiPanelState{MemUiAddDraft{False{}, asc, MemUiKindNone{}}, MemUiSearchState{sq, ssc, sk}}
+        case MemActSetSearchQuery{q}:
+          MemUiPanelState{MemUiAddDraft{at, asc, ak}, MemUiSearchState{q, ssc, sk}}
+        case MemActSetSearchScope{sc}:
+          MemUiPanelState{MemUiAddDraft{at, asc, ak}, MemUiSearchState{sq, sc, sk}}
+        case MemActSetSearchKind{k}:
+          MemUiPanelState{MemUiAddDraft{at, asc, ak}, MemUiSearchState{sq, ssc, k}}
+        case MemActResetSearch{}:
+          MemUiPanelState{MemUiAddDraft{at, asc, ak}, MemUiSearchState{False{}, MemFilterScopeAll{}, MemFilterKindAll{}}}
+
+def memory_ui_state_eq(a: MemoryUiNoteState, b: MemoryUiNoteState) -> Bool:
+  match a b:
+    case MemUiActive{} MemUiActive{}:
+      True{}
+    case MemUiPending{} MemUiPending{}:
+      True{}
+    case MemUiArchived{} MemUiArchived{}:
+      True{}
+    case _ _:
+      False{}
+
+def memory_ui_matches_scope(note_scope: MemoryUiNoteScope, filter: MemoryUiScopeFilter) -> Bool:
+  match note_scope filter:
+    case _ MemFilterScopeAll{}:
+      True{}
+    case MemUiEverywhere{} MemFilterScopeEverywhere{}:
+      True{}
+    case MemUiFolderA{} MemFilterScopeFolderA{}:
+      True{}
+    case MemUiFolderB{} MemFilterScopeFolderB{}:
+      True{}
+    case MemUiGroupA{} MemFilterScopeGroupA{}:
+      True{}
+    case _ _:
+      False{}
+
+def memory_ui_matches_kind(note_kind: MemoryUiNoteKind, filter: MemoryUiKindFilter) -> Bool:
+  match note_kind filter:
+    case _ MemFilterKindAll{}:
+      True{}
+    case MemUiKindNone{} MemFilterKindNone{}:
+      True{}
+    case MemUiKindFact{} MemFilterKindFact{}:
+      True{}
+    case MemUiKindPref{} MemFilterKindPref{}:
+      True{}
+    case MemUiKindDec{} MemFilterKindDec{}:
+      True{}
+    case MemUiKindTemp{} MemFilterKindTemp{}:
+      True{}
+    case _ _:
+      False{}
+
+def memory_ui_note_matches(
+  note_state: MemoryUiNoteState,
+  note_scope: MemoryUiNoteScope,
+  note_kind: MemoryUiNoteKind,
+  tab: MemoryUiNoteState,
+  scope_filter: MemoryUiScopeFilter,
+  kind_filter: MemoryUiKindFilter,
+  text_ok: Bool,
+) -> Bool:
+  Bool.and(
+    text_ok,
+    Bool.and(
+      memory_ui_state_eq(note_state, tab),
+      Bool.and(memory_ui_matches_scope(note_scope, scope_filter), memory_ui_matches_kind(note_kind, kind_filter))
+    )
+  )
+
+def memory_ui_has_active_filter(
+  has_query: Bool,
+  scope: MemoryUiScopeFilter,
+  kind: MemoryUiKindFilter,
+) -> Bool:
+  match has_query scope kind:
+    case False{} MemFilterScopeAll{} MemFilterKindAll{}:
+      False{}
+    case _ _ _:
+      True{}
+
+def memory_ui_empty_from_active(active: Bool) -> MemoryUiEmptyKind:
+  match active:
+    case True{}:
+      MemUiNoMatch{}
+    case False{}:
+      MemUiEmptyState{}
+
+def memory_ui_empty_kind(
+  has_query: Bool,
+  scope: MemoryUiScopeFilter,
+  kind: MemoryUiKindFilter,
+) -> MemoryUiEmptyKind:
+  memory_ui_empty_from_active(memory_ui_has_active_filter(has_query, scope, kind))
+
+# Mirrors `Store.approvePendingProjectLedger()` called by `Orchestrator.taskReviewChanged()`:
+# Switching a project to `auto` task review promotes ONLY `pending` ledger entries to `active`,
+# leaving `active` entries active and `archived` entries archived. Switching to `manual` changes no state.
+def project_ledger_state_on_auto_switch(
+  entry_state: MemoryUiNoteState,
+  switch_to_auto: Bool,
+) -> MemoryUiNoteState:
+  match entry_state switch_to_auto:
+    case MemUiPending{} True{}:
+      MemUiActive{}
+    case s _:
+      s
+
+# Mirrors `src/web/projectLedger.ts` (`ledgerPanelReducer`, `matchesLedgerCategory`,
+# `hasActiveLedgerFilters`, `ledgerEmptyKind`, `shownLedgerEntries`):
+# Strict separation between the Add-entry form and the Search & category filter controls, plus
+# exact category/text filtering and empty-state selection.
+type LedgerUiCategory is Data:
+  LedgerCatConstraint{}
+  LedgerCatDecision{}
+  LedgerCatOpenQuestion{}
+  LedgerCatCorrection{}
+
+type LedgerUiCategoryFilter is Data:
+  LedgerFilterAll{}
+  LedgerFilterConstraint{}
+  LedgerFilterDecision{}
+  LedgerFilterOpenQuestion{}
+  LedgerFilterCorrection{}
+
+type LedgerUiAddDraft is Data:
+  LedgerUiAddDraft{has_text: Bool, category: LedgerUiCategory}
+
+type LedgerUiSearchState is Data:
+  LedgerUiSearchState{has_query: Bool, category: LedgerUiCategoryFilter}
+
+type LedgerUiPanelState is Data:
+  LedgerUiPanelState{add: LedgerUiAddDraft, search: LedgerUiSearchState}
+
+type LedgerUiAction is Data:
+  LedgerActSetAddText{has_text: Bool}
+  LedgerActSetAddCategory{category: LedgerUiCategory}
+  LedgerActClearAddSubmit{}
+  LedgerActSetSearchQuery{has_query: Bool}
+  LedgerActSetSearchCategory{category: LedgerUiCategoryFilter}
+  LedgerActResetSearch{}
+  LedgerActResetAll{}
+
+def ledger_ui_panel_add(st: LedgerUiPanelState) -> LedgerUiAddDraft:
+  match st:
+    case LedgerUiPanelState{add, _}:
+      add
+
+def ledger_ui_panel_search(st: LedgerUiPanelState) -> LedgerUiSearchState:
+  match st:
+    case LedgerUiPanelState{_, search}:
+      search
+
+def ledger_ui_reduce(st: LedgerUiPanelState, act: LedgerUiAction) -> LedgerUiPanelState:
+  match st:
+    case LedgerUiPanelState{LedgerUiAddDraft{at, ac}, LedgerUiSearchState{sq, sc}}:
+      match act:
+        case LedgerActSetAddText{t}:
+          LedgerUiPanelState{LedgerUiAddDraft{t, ac}, LedgerUiSearchState{sq, sc}}
+        case LedgerActSetAddCategory{c}:
+          LedgerUiPanelState{LedgerUiAddDraft{at, c}, LedgerUiSearchState{sq, sc}}
+        case LedgerActClearAddSubmit{}:
+          LedgerUiPanelState{LedgerUiAddDraft{False{}, ac}, LedgerUiSearchState{sq, sc}}
+        case LedgerActSetSearchQuery{q}:
+          LedgerUiPanelState{LedgerUiAddDraft{at, ac}, LedgerUiSearchState{q, sc}}
+        case LedgerActSetSearchCategory{c}:
+          LedgerUiPanelState{LedgerUiAddDraft{at, ac}, LedgerUiSearchState{sq, c}}
+        case LedgerActResetSearch{}:
+          LedgerUiPanelState{LedgerUiAddDraft{at, ac}, LedgerUiSearchState{False{}, LedgerFilterAll{}}}
+        case LedgerActResetAll{}:
+          LedgerUiPanelState{LedgerUiAddDraft{False{}, LedgerCatConstraint{}}, LedgerUiSearchState{False{}, LedgerFilterAll{}}}
+
+def ledger_ui_cat_eq(a: LedgerUiCategory, b: LedgerUiCategory) -> Bool:
+  match a b:
+    case LedgerCatConstraint{} LedgerCatConstraint{}:
+      True{}
+    case LedgerCatDecision{} LedgerCatDecision{}:
+      True{}
+    case LedgerCatOpenQuestion{} LedgerCatOpenQuestion{}:
+      True{}
+    case LedgerCatCorrection{} LedgerCatCorrection{}:
+      True{}
+    case _ _:
+      False{}
+
+def ledger_ui_filter_of(cat: LedgerUiCategory) -> LedgerUiCategoryFilter:
+  match cat:
+    case LedgerCatConstraint{}:
+      LedgerFilterConstraint{}
+    case LedgerCatDecision{}:
+      LedgerFilterDecision{}
+    case LedgerCatOpenQuestion{}:
+      LedgerFilterOpenQuestion{}
+    case LedgerCatCorrection{}:
+      LedgerFilterCorrection{}
+
+def ledger_ui_matches_category(cat: LedgerUiCategory, filter: LedgerUiCategoryFilter) -> Bool:
+  match cat filter:
+    case _ LedgerFilterAll{}:
+      True{}
+    case LedgerCatConstraint{} LedgerFilterConstraint{}:
+      True{}
+    case LedgerCatDecision{} LedgerFilterDecision{}:
+      True{}
+    case LedgerCatOpenQuestion{} LedgerFilterOpenQuestion{}:
+      True{}
+    case LedgerCatCorrection{} LedgerFilterCorrection{}:
+      True{}
+    case _ _:
+      False{}
+
+def ledger_ui_entry_matches(
+  cat: LedgerUiCategory,
+  cat_filter: LedgerUiCategoryFilter,
+  text_ok: Bool,
+) -> Bool:
+  Bool.and(text_ok, ledger_ui_matches_category(cat, cat_filter))
+
+def ledger_ui_has_active_filter(has_query: Bool, cat_filter: LedgerUiCategoryFilter) -> Bool:
+  match has_query cat_filter:
+    case False{} LedgerFilterAll{}:
+      False{}
+    case _ _:
+      True{}
+
+def ledger_ui_empty_kind(has_query: Bool, cat_filter: LedgerUiCategoryFilter) -> MemoryUiEmptyKind:
+  memory_ui_empty_from_active(ledger_ui_has_active_filter(has_query, cat_filter))
+
+# --- Office / OpenDocument / RTF / Apple iWork file preview (`src/web/officeKind.ts`, `src/web/files.ts`) ---
+
+type OfficeDataKind is Data:
+  OfficeDataDocument{}
+  OfficeDataSpreadsheet{}
+  OfficeDataPresentation{}
+  OfficeDataEmbeddedPdf{}
+  OfficeDataEmbeddedImage{}
+
+type OfficeNoticeKind is Data:
+  OfficeNoticeDocument{}
+  OfficeNoticeSpreadsheet{}
+  OfficeNoticePresentation{}
+  OfficeNoticeIworkPdf{}
+  OfficeNoticeIworkImage{}
+
+# Every rendered Office preview maps to an explicit native-Office difference / limitation notice.
+def office_notice_kind(data: OfficeDataKind) -> OfficeNoticeKind:
+  match data:
+    case OfficeDataDocument{}:
+      OfficeNoticeDocument{}
+    case OfficeDataSpreadsheet{}:
+      OfficeNoticeSpreadsheet{}
+    case OfficeDataPresentation{}:
+      OfficeNoticePresentation{}
+    case OfficeDataEmbeddedPdf{}:
+      OfficeNoticeIworkPdf{}
+    case OfficeDataEmbeddedImage{}:
+      OfficeNoticeIworkImage{}
+
+def office_notice_is_explicit(n: OfficeNoticeKind) -> Bool:
+  match n:
+    case OfficeNoticeDocument{}:
+      True{}
+    case OfficeNoticeSpreadsheet{}:
+      True{}
+    case OfficeNoticePresentation{}:
+      True{}
+    case OfficeNoticeIworkPdf{}:
+      True{}
+    case OfficeNoticeIworkImage{}:
+      True{}
+
+# Whether raw text editing / Copy contents are allowed (`officeAllowsTextActions()`, `copyableText()`).
+# Office files (including plain-text RTF) never open in the raw text editor or expose Copy contents.
+def office_allows_text_actions(is_office: Bool) -> Bool:
+  Bool.not(is_office)
+
+def office_copy_allowed(
+  editing: Bool,
+  pdf: Bool,
+  office: Bool,
+  failed: Bool,
+  is_text: Bool,
+  truncated: Bool,
+  whole: Bool,
+  has_text: Bool,
+) -> Bool:
+  match editing:
+    case True{}:
+      False{}
+    case False{}:
+      match pdf:
+        case True{}:
+          False{}
+        case False{}:
+          match office:
+            case True{}:
+              False{}
+            case False{}:
+              match failed:
+                case True{}:
+                  False{}
+                case False{}:
+                  match is_text:
+                    case False{}:
+                      False{}
+                    case True{}:
+                      match truncated:
+                        case True{}:
+                          False{}
+                        case False{}:
+                          Bool.and(whole, has_text)
+
+def office_editable(is_pdf: Bool, is_office: Bool, has_error: Bool, can_edit_preview: Bool) -> Bool:
+  match is_pdf:
+    case True{}:
+      False{}
+    case False{}:
+      match is_office:
+        case True{}:
+          False{}
+        case False{}:
+          match has_error:
+            case True{}:
+              False{}
+            case False{}:
+              can_edit_preview
+
+# Whether an Office file reads as one page in single-column layout (`previewReadsAsPage()`).
+def office_reads_as_page(editing: Bool, pdf: Bool, office: Bool, is_media: Bool) -> Bool:
+  match editing:
+    case True{}:
+      False{}
+    case False{}:
+      match pdf:
+        case True{}:
+          True{}
+        case False{}:
+          match office:
+            case True{}:
+              True{}
+            case False{}:
+              Bool.not(is_media)
+
+# Hyperlink scheme allowlist inside parsed Office content (`safeOfficeHref()`).
+type OfficeHrefScheme is Data:
+  HrefHttp{}
+  HrefHttps{}
+  HrefMailto{}
+  HrefJavascript{}
+  HrefData{}
+  HrefFile{}
+  HrefOther{}
+
+def office_href_allowed(scheme: OfficeHrefScheme) -> Bool:
+  match scheme:
+    case HrefHttp{}:
+      True{}
+    case HrefHttps{}:
+      True{}
+    case HrefMailto{}:
+      True{}
+    case _:
+      False{}
+
+# Embedded archive image allowlist (`safeOfficeImageMime()`, `ImageLoader`).
+type OfficeImageKind is Data:
+  ImgRaster{}
+  ImgSvg{}
+  ImgOther{}
+
+def office_image_allowed(external: Bool, kind: OfficeImageKind) -> Bool:
+  match external:
+    case True{}:
+      False{}
+    case False{}:
+      match kind:
+        case ImgRaster{}:
+          True{}
+        case _:
+          False{}
+
+# ZIP entry safety gate (`ZipArchive.readBytes()`): encrypted, path-escaping, or oversized entries are refused.
+def office_zip_entry_allowed(encrypted: Bool, safe_path: Bool, within_budget: Bool) -> Bool:
+  match encrypted:
+    case True{}:
+      False{}
+    case False{}:
+      Bool.and(safe_path, within_budget)
+
+# --- Sidebar pinning (conversations, groups, projects) & drag-and-drop reordering ---
+
+# Pin toggle effect (`sidebarPinEffect()` in `src/shared/sidebarOrder.ts`):
+# re-pinning an already pinned item is a no-op so its pinnedAt & pinPosition stay intact.
+type SidebarPinEffect is Data:
+  PinNoop{}
+  PinPrependTop{}
+  PinClear{}
+
+def sidebar_pin_effect(already_pinned: Bool, pin_on: Bool) -> SidebarPinEffect:
+  match already_pinned:
+    case True{}:
+      match pin_on:
+        case True{}:
+          PinNoop{}
+        case False{}:
+          PinClear{}
+    case False{}:
+      match pin_on:
+        case True{}:
+          PinPrependTop{}
+        case False{}:
+          PinNoop{}
+
+# Whether a requested id in a reorder payload is accepted into the in-place slot permutation
+# (`sidebarReorderAcceptsItem()` in `src/shared/sidebarOrder.ts`).
+def sidebar_reorder_accepts_item(in_target_scope: Bool, already_seen: Bool) -> Bool:
+  match in_target_scope:
+    case False{}:
+      False{}
+    case True{}:
+      Bool.not(already_seen)
+
+# Whether relocating a conversation resets its manual `sort_order` (`sidebarMoveResetsSortOrder()`).
+def sidebar_move_resets_sort_order(changed_group: Bool) -> Bool:
+  changed_group
+
+# Step direction for accessible touch/keyboard reordering (`sidebarCanStepMove()`).
+type SidebarStepDir is Data:
+  StepUp{}
+  StepDown{}
+
+def sidebar_can_step_move(has_prev: Bool, has_next: Bool, dir: SidebarStepDir) -> Bool:
+  match has_prev has_next dir:
+    case True{} _ StepUp{}:
+      True{}
+    case False{} _ StepUp{}:
+      False{}
+    case _ True{} StepDown{}:
+      True{}
+    case _ False{} StepDown{}:
+      False{}
+
+# Drag-and-drop scope isolation & project boundary gate (`sidebarDropAction()` in `src/shared/sidebarOrder.ts`).
+type SidebarDragKind is Data:
+  DragPinnedConv{}
+  DragPinnedGroup{}
+  DragProject{}
+  DragGroup{}
+  DragConv{}
+
+type SidebarDropZone is Data:
+  ZonePinned{}
+  ZoneProjects{}
+  ZoneGroups{}
+  ZoneChats{}
+
+type SidebarDropOutcome is Data:
+  DropIgnore{}
+  DropReorderPinned{}
+  DropReorderProjects{}
+  DropReorderGroups{}
+  DropReorderConvs{}
+  DropMoveGroup{}
+  DropConfirmProjectMove{}
+
+def sidebar_drop_action(drag: SidebarDragKind, zone: SidebarDropZone, same_section: Bool, involves_project: Bool) -> SidebarDropOutcome:
+  match drag:
+    case DragProject{}:
+      match zone:
+        case ZoneProjects{}:
+          DropReorderProjects{}
+        case _:
+          DropIgnore{}
+    case DragGroup{}:
+      match zone:
+        case ZoneGroups{}:
+          DropReorderGroups{}
+        case _:
+          DropIgnore{}
+    case DragPinnedGroup{}:
+      match zone:
+        case ZonePinned{}:
+          DropReorderPinned{}
+        case _:
+          DropIgnore{}
+    case DragPinnedConv{}:
+      match zone:
+        case ZonePinned{}:
+          DropReorderPinned{}
+        case _:
+          match same_section:
+            case True{}:
+              DropIgnore{}
+            case False{}:
+              match involves_project:
+                case True{}:
+                  DropConfirmProjectMove{}
+                case False{}:
+                  DropMoveGroup{}
+    case DragConv{}:
+      match zone:
+        case ZonePinned{}:
+          DropIgnore{}
+        case _:
+          match same_section:
+            case True{}:
+              DropReorderConvs{}
+            case False{}:
+              match involves_project:
+                case True{}:
+                  DropConfirmProjectMove{}
+                case False{}:
+                  DropMoveGroup{}
+
+# Default Relay tool group access (`resolveRelayGroupProviders()` in `src/shared/apps.ts` and `ToolLibrary` in `src/server/tools.ts`).
+type RelayGroupKind is Data:
+  RGDefaultEnabled{}
+  RGOptIn{}
+
+type RelayStoredState is Data:
+  RSUnset{}
+  RSExplicitEmpty{}
+  RSExplicitList{}
+
+type RelayEffectiveAccess is Data:
+  RENone{}
+  REExplicit{}
+  REAllMembers{}
+
+def relay_group_effective_access(
+  kind: RelayGroupKind,
+  stored: RelayStoredState,
+  on_demand: Bool
+) -> RelayEffectiveAccess:
+  match kind stored on_demand:
+    case _ RSExplicitList{} _:
+      REExplicit{}
+    case _ RSExplicitEmpty{} _:
+      RENone{}
+    case _ RSUnset{} True{}:
+      RENone{}
+    case RGDefaultEnabled{} RSUnset{} False{}:
+      REAllMembers{}
+    case RGOptIn{} RSUnset{} False{}:
+      RENone{}
+
+# User-applied recommendation counting (`countsAsUserAppliedRecommendation()` in `src/web/tour.ts`):
+# default-enabled built-in apps (`relay:browser`) do not suppress scenario kit discovery on
+# New chat / New automation / New project or Recommended scenario kits auto-expand.
+def rec_counts_as_user_applied(is_applied_status: Bool, is_default_relay_app: Bool) -> Bool:
+  match is_applied_status is_default_relay_app:
+    case True{} False{}:
+      True{}
+    case _ _:
+      False{}
+
+# First-run 2-step onboarding guide (`shouldShowFirstRunSteps()` in `src/web/tour.ts`):
+# Add a member -> Try a question (without the removed scenario-kits step 2).
+def first_run_steps_shown(has_conversations: Bool, has_completed_tour_base: Bool) -> Bool:
+  match has_conversations has_completed_tour_base:
+    case False{} False{}:
+      True{}
+    case _ _:
+      False{}
+
+# Cloud AI member company-prefix display naming (`src/shared/types.ts`: `CLOUD_PROVIDERS`,
+# `PROVIDER_COMPANY`, `PROVIDER_LABEL`, `PROVIDER_SHORT_NAME`, `providerHasCompanyPrefix`,
+# `providerShortName`).
+# - All six built-in cloud AI members (`claude`, `codex`, `grok`, `antigravity`, `copilot`, `muse`)
+#   always prepend their backing company name (`Anthropic`, `OpenAI`, `xAI`, `Google`, `GitHub`,
+#   `Meta`) in `PROVIDER_LABEL` / `providerLabel`.
+# - Open-source members and custom ACP harnesses never get a cloud company prefix.
+# - Default chat `@mention` handles (`providerShortName`) never carry a cloud company prefix.
+type ProviderKind is Data:
+  ProviderCloud{}
+  ProviderOpen{}
+  ProviderCustomAcp{}
+
+def provider_has_company_prefix(kind: ProviderKind) -> Bool:
+  match kind:
+    case ProviderCloud{}:
+      True{}
+    case ProviderOpen{}:
+      False{}
+    case ProviderCustomAcp{}:
+      False{}
+
+def short_handle_has_company_prefix(kind: ProviderKind) -> Bool:
+  match kind:
+    case ProviderCloud{}:
+      False{}
+    case ProviderOpen{}:
+      False{}
+    case ProviderCustomAcp{}:
+      False{}
+
+# Hosted Codex connector status promotion (`hostedCodexEffectiveStatus()`, src/shared/apps.ts).
+# Only apps with explicit read-only self-profile verification (Slack) may promote `available` to `connected`.
+type HostedStatus is Data:
+  HostedConnected{}
+  HostedAvailable{}
+  HostedNeedsAuth{}
+  HostedNotFound{}
+  HostedDisabled{}
+  HostedUnknown{}
+
+def hosted_codex_effective_status(
+  raw: HostedStatus,
+  has_profile_verification: Bool,
+  profile_verified: Bool
+) -> HostedStatus:
+  match raw has_profile_verification profile_verified:
+    case HostedAvailable{} True{} True{}:
+      HostedConnected{}
+    case HostedAvailable{} _ _:
+      HostedAvailable{}
+    case HostedConnected{} _ _:
+      HostedConnected{}
+    case HostedNeedsAuth{} _ _:
+      HostedNeedsAuth{}
+    case HostedNotFound{} _ _:
+      HostedNotFound{}
+    case HostedDisabled{} _ _:
+      HostedDisabled{}
+    case HostedUnknown{} _ _:
+      HostedUnknown{}
 

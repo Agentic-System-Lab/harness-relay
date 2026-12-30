@@ -5,6 +5,7 @@ import {
   TASK_LIMITS,
   effectiveMemberPermission,
   permissionAbove,
+  projectRootsOf,
   type AgentConfig,
   type ChatMessage,
   type Conversation,
@@ -22,6 +23,7 @@ import { findThread, isUndone, messageTarget, threadKey, toNobody, type TaskOp }
 import { closesLoop } from '../shared/taskDepends';
 import { taskDelta, type TaskBoardView } from '../shared/taskWake';
 import { renderProjectLedgerBlock } from '../shared/projectLedger';
+import { renderLinkedProjectsBlock } from '../shared/crossProject';
 import { HttpError } from './errors';
 import { isApprovedTaskNote, t } from './i18n';
 import { TASK_LEFT, taskContext, taskDeltaSection, taskMessagesSection } from './prompt';
@@ -813,6 +815,16 @@ export function projectFolderOf(store: Store, conv: Pick<Conversation, 'id' | 's
   return root && conv.settings.cwd === root ? root : undefined;
 }
 
+/**
+ * All folders of the project a chat works in (`root`, then `extraRoots`), when the chat works in the project's
+ * primary folder (`conv.settings.cwd === root`). Empty otherwise.
+ */
+export function projectFoldersOf(store: Store, conv: Pick<Conversation, 'id' | 'settings'>): string[] {
+  const task = store.taskGroupOf(conv.id)?.task;
+  if (!task?.root || conv.settings.cwd !== task.root) return [];
+  return projectRootsOf(task);
+}
+
 /** How a member's `seen` keeps the task group it heard last (`task:<group>:<digest>`) and the task's messages it took (`task-read:<group>:<seq>`). */
 export const TASK_SEEN = 'task:';
 export const TASK_READ_SEEN = 'task-read:';
@@ -856,11 +868,18 @@ export function taskNow(
   const cards = store.taskCards(group.id);
   const self = threads.find((th) => th.id === conv.id) ?? { id: conv.id, title: conv.title };
   const root = group.task.root;
+  const extraRoots = group.task.extraRoots;
   const inIt = projectFolderOf(store, conv) !== undefined;
   const folders = root
-    ? { root, ...(inIt ? { inIt: true } : {}), ...(inIt && !sharesWithProject(store, conv, member) ? { readOnly: true } : {}) }
+    ? {
+        root,
+        ...(extraRoots?.length ? { extraRoots } : {}),
+        ...(inIt ? { inIt: true } : {}),
+        ...(inIt && !sharesWithProject(store, conv, member) ? { readOnly: true } : {}),
+      }
     : undefined;
   const ledgerBlock = renderProjectLedgerBlock(store.projectLedger(group.id));
+  const linkedProjectsBlock = renderLinkedProjectsBlock(store.linkedProjectSummaries(group.id));
   const context = taskContext({
     name: group.name,
     goal: group.task.goal,
@@ -870,12 +889,15 @@ export function taskNow(
     ...(folders ? { folders } : {}),
     review: group.task.review,
     ...(ledgerBlock ? { ledgerBlock } : {}),
+    ...(linkedProjectsBlock ? { linkedProjectsBlock } : {}),
     ...(maxWakes !== undefined ? { maxWakes } : {}),
   });
   const digest = createHash('sha256').update(context).digest('hex').slice(0, 16);
   const key = `${TASK_SEEN}${group.id}:${digest}`;
   const goalDigest = createHash('sha256')
-    .update(JSON.stringify({ name: group.name, goal: group.task.goal, folders, review: group.task.review, ledgerBlock }))
+    .update(
+      JSON.stringify({ name: group.name, goal: group.task.goal, folders, review: group.task.review, ledgerBlock, linkedProjectsBlock }),
+    )
     .digest('hex')
     .slice(0, 16);
   const nextView: TaskBoardView = {

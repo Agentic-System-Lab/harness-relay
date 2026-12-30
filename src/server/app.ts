@@ -25,7 +25,18 @@ import {
 } from './previewTarget';
 import { previewPrivatePath } from './previewFiles';
 import { AppPublisher } from './publish';
-import type { AppPreviewRequest, CommandProposal, PreviewTerminalEvent, PublishRequest, SkillRequest } from '../shared/types';
+import type {
+  AppPreviewRequest,
+  CommandProposal,
+  PinnedItemRef,
+  PreviewTerminalEvent,
+  PublishRequest,
+  SkillRequest,
+  TailscaleDesktopStatus,
+  TailscaleSetupOutcome,
+  TailscaleSetupStatus,
+} from '../shared/types';
+import { isTailscaleSetupReady, normalizeTsNetHost } from './tailscale';
 import { canAdmitCustomAcp, customAcpFingerprint } from '../shared/customAcp';
 import { firstDisallowedPausedProvider } from '../shared/memberPause';
 import {
@@ -45,6 +56,7 @@ import {
   type CustomAcpProbeReport,
 } from '../shared/types';
 import { probeCustomAcpHarness } from './customAcpProbe';
+import { OpenDryRunService } from './openDryRun';
 import { commandFiles, dropPin, takePin } from './fixedCommands';
 import { RECOMMENDED_SCRIPT_CONTENTS, materializeRecommendedScript } from './recommendedScripts';
 import { createRecommendedCliManager, isManagedCliSlug, type RecommendedCliManager } from './recommendedCliInstall';
@@ -53,11 +65,16 @@ import { aboutInfo, relayVersion } from './about';
 import { CliInstaller } from './cliInstall';
 import { SandboxSetup } from './sandboxSetup';
 import { composerSubmitWakesTask, messageTargetKind } from '../shared/projectAsk';
+import { ledgerEntryExternallyVisible, projectLedgerNeedsReview } from '../shared/projectLedger';
+import { isCrossProjectIntent, isProjectLinkRelation } from '../shared/crossProject';
 import { commonAppDependencies, type AppDependencies } from './appDependencies';
 import { GitInstall } from './gitInstall';
 import { CONFIG, ENV_LIMITS, limitsOf } from './config';
 import { APP_SERVERS, DRAFT_APPS, HOSTED_APPS, type DraftApp } from '../shared/apps';
 import { TeamsGraph } from './connectors/teams';
+import { OutlookGraph } from './connectors/outlookPs';
+import { caldavDiscoverMayReuseSecret } from './connectors/icsFeed';
+import { gwsStatus } from './connectors/gwsCli';
 import { githubSignOut, githubStatus } from './connectors/apps';
 import { draftAvailability } from './connectors/draftAvailability';
 import { HostedAppChecks } from './connectors/hostedApps';
@@ -95,6 +112,9 @@ import {
   TRACKING_LIMITS,
   VOICE_MAX_SECONDS,
   cwdsOf,
+  cwdSettings,
+  MAX_CWDS,
+  projectRootsOf,
   pendingPlan,
   PUSH_GONE,
   PUSH_TAKEN,
@@ -119,6 +139,7 @@ import {
   LEDGER_LIMITS,
   type LedgerCategory,
   type ProjectLedgerEntry,
+  type ProjectSharePageInput,
   type Provider,
   type ServerEvent,
   type ReportScreenshots,
@@ -149,7 +170,7 @@ import {
 import { ADJUSTMENT_LIMIT, CHAT_TITLE_CHARS } from './projectAdjustments';
 import { applyDiscoveryLeadEdit } from './projectDiscovery';
 import { plannedThreads } from './projectPlan';
-import { projectRoot } from './projectFolders';
+import { canChangeProjectCwd, projectExtraRootValid, projectFolderNesting, projectRoot } from './projectFolders';
 import { repoRoot } from './workspace';
 import { testDecisionEndpoint } from './decisionModel';
 import { DecisionModelManager, detectDecisionHardware, managedDecisionPreset } from './decisionSetup';
@@ -214,11 +235,15 @@ import { DATA_DIR, type SettingsStore } from './settings';
 import { fileLinkCount, fileLinksIn, megabytesOver, replaceFileLinks, shareFileHref, shareSize } from '../shared/share';
 import {
   ShareError,
+  findProjectShareFiles,
   findShareFiles,
   gistDescription,
   gistFileNames,
+  parseProjectShareFileRefs,
+  parseProjectSharePages,
   parseShareFileRefs,
   readShareFiles,
+  shareProjectToGist,
   shareToGist,
   GhLogin,
   unshareGist,
@@ -340,6 +365,8 @@ export interface AppDeps {
   ollama?: OllamaManager;
   /** Automated compatibility & design/safety probe for user-connected custom ACP harnesses (swappable in tests). */
   probeCustomAcp?: typeof probeCustomAcpHarness;
+  /** Isolated, read-only dry-run model connection tester for open-source coding agents (swappable in tests). */
+  openDryRun?: OpenDryRunService;
   /** Local meeting notes; created on demand when not given. */
   meetings?: MeetingService;
   /** Installs and removes the CLIs from Settings; created when not given (it does nothing until asked). */
@@ -363,6 +390,12 @@ export interface AppDeps {
   desktopApp?: boolean;
   /** Current private HTTPS endpoint for the listening port, from Tailscale Serve. */
   phoneAddress?: () => string | undefined | Promise<string | undefined>;
+  /** Live computer Tailscale status probe for `GET /api/tailscale/status`. */
+  tailscaleStatus?: () => TailscaleDesktopStatus | undefined | Promise<TailscaleDesktopStatus | undefined>;
+  /** Configures persistent (`--bg`) Tailscale Serve sharing for `POST /api/tailscale/setup`. */
+  tailscaleSetup?: () => TailscaleSetupOutcome | Promise<TailscaleSetupOutcome>;
+  /** Called when `POST /api/tailscale/setup` verifies a new `.ts.net` hostname so startup hooks see it immediately. */
+  onTailscaleHostAdded?: (host: string) => void;
   /** This Harness Relay's version, for a problem report (`about.ts`; a fake in tests). */
   version?: () => Promise<string>;
   /** Opens this computer's own folder dialog for the working directory box (a fake in tests). */
@@ -374,6 +407,14 @@ export interface AppDeps {
   gists?: {
     /** `onFilesGist`: told of the files gist as soon as it is made, as it would be left without a page. */
     create(html: string, description: string, files?: GistUpload[], onFilesGist?: (gist: ShareLink) => void): Promise<ShareLink>;
+    /** Multi-page project gist (`index.html` + `task-<n>.html` subpages) + optional files gist. */
+    createProject?(
+      indexHtml: string,
+      pages: ProjectSharePageInput[],
+      description: string,
+      files?: GistUpload[],
+      onFilesGist?: (gist: ShareLink) => void,
+    ): Promise<ShareLink>;
     remove(id: string): Promise<void>;
   };
   /** The desktop app's updates (`updates.ts`); none when it is not given. */
@@ -396,6 +437,8 @@ export interface AppDeps {
   };
   /** Signs gh in for sharing from the share dialog (`GhLogin`: gh's own device sign-in; fakes in tests). */
   teams?: Pick<TeamsGraph, 'status' | 'install' | 'connect' | 'disconnect' | 'connectPosting' | 'disconnectPosting'>;
+  outlookPs?: Pick<OutlookGraph, 'connected' | 'status' | 'install' | 'connect' | 'disconnect' | 'connectSending' | 'disconnectSending'>;
+  gwsCheck?: typeof gwsStatus;
   ghLogin?: Pick<GhLogin, 'start' | 'view' | 'cancel'>;
   /** Browsers' push subscriptions and sending to them (`push.ts`); without it, no push notifications. */
   push?: PushService;
@@ -548,6 +591,55 @@ export function allowedPhoneOrigin(url: string | undefined, extraHosts: readonly
   return allowed ? `https://${host}${portStr ? `:${portStr}` : ''}` : undefined;
 }
 
+/** Normalizes a Host header value for HTTPS comparison (lowercased, default `:443` stripped). */
+export function normalizeHttpsHost(host: string | undefined): string | undefined {
+  const trimmed = host?.trim().toLowerCase();
+  if (!trimmed || /[\s/\\@]/.test(trimmed)) return undefined;
+  return trimmed.endsWith(':443') ? trimmed.slice(0, -4) : trimmed;
+}
+
+/**
+ * Whether `Origin` is an exact `https://` origin whose `host[:port]` (default 443 normalized) matches `Host`.
+ * Rejects plain HTTP, cross-site origins, and same-host different-port origins (e.g. `:9999` vs `:443`).
+ */
+export function exactHttpsOriginMatchesHost(origin: string | undefined, host: string | undefined): boolean {
+  if (!origin || !origin.startsWith('https://')) return false;
+  const target = normalizeHttpsHost(host);
+  if (!target) return false;
+  let parsed: URL;
+  try {
+    parsed = new URL(origin);
+  } catch {
+    return false;
+  }
+  if (parsed.protocol !== 'https:' || parsed.origin !== origin) return false;
+  return parsed.host.toLowerCase() === target;
+}
+
+/** Whether `Sec-Fetch-Site` allows same-origin HTTPS session restore (absent on older browsers, else strictly `same-origin`). */
+export function secFetchSiteAllowsRestore(header: string | undefined): boolean {
+  return header === undefined || header.trim().toLowerCase() === 'same-origin';
+}
+
+/**
+ * Security gate for `POST /api/auth/restore` (restoring a missing `X-Relay-Key` from an inherited HTTPS
+ * `__Host-` cookie when an iOS/macOS Home Screen web app launches after Safari copied cookies without `localStorage`).
+ * Mirrors `https_session_restore_allowed` in `bend/security.bend`.
+ */
+export function httpsSessionRestoreAllowed(o: {
+  isHttps: boolean;
+  isLoopbackHost: boolean;
+  hostAllowed: boolean;
+  originExactMatch: boolean;
+  secFetchSiteOk: boolean;
+  hasValidHostCookie: boolean;
+  withinRateLimit: boolean;
+}): boolean {
+  return (
+    o.isHttps && !o.isLoopbackHost && o.hostAllowed && o.originExactMatch && o.secFetchSiteOk && o.hasValidHostCookie && o.withinRateLimit
+  );
+}
+
 const FORWARDED_HEADERS = ['forwarded', 'x-forwarded-for', 'x-forwarded-host', 'x-forwarded-proto'] as const;
 
 export function createApp({
@@ -562,6 +654,7 @@ export function createApp({
   decisionManager = new DecisionModelManager(),
   ollama = new OllamaManager(DATA_DIR),
   probeCustomAcp = probeCustomAcpHarness,
+  openDryRun = new OpenDryRunService({ settings, providers }),
   meetings = new MeetingService(store.database, voice, hub),
   clis = new CliInstaller(settings, { changed: (p) => providers.invalidate(p), busy: () => orchestrator.anyRunning() }),
   recommendedCli = createRecommendedCliManager(),
@@ -573,15 +666,22 @@ export function createApp({
   extraHosts = [],
   desktopApp = false,
   phoneAddress,
+  tailscaleStatus,
+  tailscaleSetup,
+  onTailscaleHostAdded,
   version = relayVersion,
   folderPicker = systemFolderPicker(),
   gists = {
     create: (html, description, files, onFilesGist) => shareToGist(html, description, undefined, files, { onFilesGist }),
+    createProject: (indexHtml, pages, description, files, onFilesGist) =>
+      shareProjectToGist(indexHtml, pages, description, undefined, files, { onFilesGist }),
     remove: unshareGist,
   },
   screenshotGists = { upload: (files) => uploadScreenshots(files), remove: unshareGist },
   ghLogin = new GhLogin(),
   teams = new TeamsGraph(),
+  outlookPs = new OutlookGraph(),
+  gwsCheck = gwsStatus,
   updates = new Updates(undefined, version),
   desktopWsl = new DesktopWsl(undefined),
   desktopLang,
@@ -624,7 +724,18 @@ export function createApp({
   appDependencies.guard('cua', computer.installGuard());
   appDependencies.onInstalled('cua', () => computer.startImage());
   const hostedApps = new HostedAppChecks(settings);
-  const availableDraftApps = draftAvailability(settings, oauth, providers, teams, hostedApps);
+  const availableDraftApps = draftAvailability(
+    settings,
+    oauth,
+    providers,
+    teams,
+    hostedApps,
+    undefined,
+    undefined,
+    undefined,
+    outlookPs,
+    gwsCheck,
+  );
   /** The gists of report screenshots uploaded since the server started: only these can be deleted here. */
   const screenshots = new Set<string>();
   /**
@@ -646,7 +757,9 @@ export function createApp({
 
   // This server launches coding agents that can edit files, so only the local UI may talk to it:
   // block DNS-rebinding (Host) and cross-site requests (Origin / non-JSON simple POSTs).
-  const allowedExtraHosts = new Set(extraHosts.map((h) => h.trim().toLowerCase()).filter(Boolean));
+  const allowedExtraHosts = new Set(
+    [...extraHosts, ...(settings.tailscaleHost ? [settings.tailscaleHost] : [])].map((h) => h.trim().toLowerCase()).filter(Boolean),
+  );
   const LOCAL_HOST = /^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/i;
   const hostAllowed = (h: string) => LOCAL_HOST.test(h) || allowedExtraHosts.has(h.replace(/:\d+$/, '').toLowerCase());
 
@@ -745,11 +858,12 @@ export function createApp({
   );
 
   /**
-   * What a request takes without a signed-in browser: asking whether it is one, signing in, and the page
-   * an OAuth provider sent the browser back to posting what it got (its state is the proof: the
-   * redirect brings no key, and in the desktop app it comes to the system browser, never signed in).
+   * What a request takes without a signed-in browser: asking whether it is one, signing in, restoring
+   * an HTTPS Home Screen web app session from its inherited `__Host-` cookie (strictly same-origin HTTPS),
+   * and the page an OAuth provider sent the browser back to posting what it got (its state is the proof:
+   * the redirect brings no key, and in the desktop app it comes to the system browser, never signed in).
    */
-  const OPEN = new Set(['GET /api/auth', 'POST /api/auth/login', 'POST /api/oauth/callback']);
+  const OPEN = new Set(['GET /api/auth', 'POST /api/auth/login', 'POST /api/auth/restore', 'POST /api/oauth/callback']);
   /** The OAuth callbacks that named no sign-in lately: after too many, those that name none are refused a while. */
   const callbackMisses: number[] = [];
   /** A schedule's webhook (`POST /api/hooks/:id`): its route checks the token it was given. */
@@ -782,12 +896,35 @@ export function createApp({
 
   const deviceLabel = (c: Context) => browserLabel(c.req.header('user-agent'), c.req.header('X-Relay-iPad') === '1');
   app.get('/api/auth', (c) => {
-    const session = auth?.check(sessionCookieOf(c), c.req.header(AUTH_KEY_HEADER));
+    const keyHeader = c.req.header(AUTH_KEY_HEADER);
+    const session = auth?.check(sessionCookieOf(c), keyHeader);
     if (session && c.req.header('X-Relay-iPad') === '1') {
       const label = deviceLabel(c);
       if (mobileBrowserLabel(label)) auth?.noteIpad(session, label);
     }
-    return c.json({ signedIn: !auth || Boolean(session), ...(desktopApp ? { desktop: true } : {}) });
+    // On HTTPS remote hosts (e.g. Tailscale Serve), an iOS/macOS Home Screen web app inherits Safari's
+    // `__Host-` cookie without `localStorage` (`X-Relay-Key`). Advertise restore only when the inherited
+    // `__Host-` cookie itself is valid and unexpired on a non-loopback HTTPS allowed host.
+    let restore = false;
+    if (auth && !session && !keyHeader) {
+      const host = c.req.header('host') ?? '';
+      const hostname = host.replace(/:\d+$/, '').toLowerCase();
+      const isHttps = isHttpsRequest(c);
+      if (
+        isHttps &&
+        !LOCAL_HOST.test(host) &&
+        allowedExtraHosts.has(hostname) &&
+        secFetchSiteAllowsRestore(c.req.header('sec-fetch-site')) &&
+        Boolean(auth.check(getCookie(c, HOST_SESSION_COOKIE), null))
+      ) {
+        restore = true;
+      }
+    }
+    return c.json({
+      signedIn: !auth || Boolean(session),
+      ...(desktopApp ? { desktop: true } : {}),
+      ...(restore ? { restore: true } : {}),
+    });
   });
 
   app.post('/api/auth/login', async (c) => {
@@ -817,14 +954,115 @@ export function createApp({
     return c.json({ key: signedIn.key });
   });
 
+  /**
+   * Restores a missing `X-Relay-Key` from an inherited HTTPS `__Host-` session cookie (e.g. an iOS 17.2+
+   * or macOS Safari Home Screen / Dock web app that inherited Safari's cookies without `localStorage`).
+   * Strictly refuses plain HTTP, loopback hosts, cross-port/cross-origin callers, and revoked cookies;
+   * mints an independent session and rotates the web app's `__Host-` cookie.
+   */
+  app.post('/api/auth/restore', async (c) => {
+    if (!auth) throw new HttpError(404, 'Signing in is off');
+    const host = c.req.header('host') ?? '';
+    const hostname = host.replace(/:\d+$/, '').toLowerCase();
+    const isHttps = isHttpsRequest(c);
+    const isLoopbackHost = LOCAL_HOST.test(host);
+    const hostInAllowlist = allowedExtraHosts.has(hostname);
+    const originExactMatch = exactHttpsOriginMatchesHost(c.req.header('origin'), host);
+    const secFetchSiteOk = secFetchSiteAllowsRestore(c.req.header('sec-fetch-site'));
+    const sourceId = isHttps ? auth.check(getCookie(c, HOST_SESSION_COOKIE), null) : undefined;
+    const withinRateLimit = sourceId ? !auth.tooManyRestores(sourceId) : true;
+    if (sourceId && !withinRateLimit && isHttps && !isLoopbackHost && hostInAllowlist && originExactMatch && secFetchSiteOk) {
+      throw new HttpError(429, t().signInTooMany);
+    }
+    if (
+      !httpsSessionRestoreAllowed({
+        isHttps,
+        isLoopbackHost,
+        hostAllowed: hostInAllowlist,
+        originExactMatch,
+        secFetchSiteOk,
+        hasValidHostCookie: Boolean(sourceId),
+        withinRateLimit,
+      })
+    ) {
+      return c.json({ error: desktopApp ? t().signedOutDesktop : t().signedOut, code: SIGNED_OUT }, 401);
+    }
+    const signedIn = auth.restoreSession(sourceId!, deviceLabel(c));
+    if (!signedIn) {
+      return c.json({ error: desktopApp ? t().signedOutDesktop : t().signedOut, code: SIGNED_OUT }, 401);
+    }
+    setCookie(c, HOST_SESSION_COOKIE, signedIn.cookie, {
+      path: '/',
+      httpOnly: true,
+      secure: true,
+      sameSite: 'Strict',
+      maxAge: SESSION_MAX_AGE_S,
+    });
+    return c.json({ key: signedIn.key });
+  });
+
   /** A code for another device (a phone), from a browser that is signed in. */
   app.post('/api/auth/codes', async (c) => {
     if (!auth) throw new HttpError(404, 'Signing in is off');
     const url = await Promise.resolve()
       .then(() => phoneAddress?.())
       .catch(() => undefined);
-    const origin = allowedPhoneOrigin(url, extraHosts);
+    const origin = allowedPhoneOrigin(url, [...allowedExtraHosts]);
     return c.json({ ...auth.createCode(CODE_TTL_MS.device), ...(origin ? { phoneUrl: origin } : {}) });
+  });
+
+  /** Builds a `TailscaleSetupStatus` snapshot by merging live probe state with this server's host allowlist. */
+  function buildTailscaleStatus(raw: TailscaleDesktopStatus | undefined): TailscaleSetupStatus {
+    const base: TailscaleDesktopStatus = raw ?? { installed: false, running: false, persistent: false };
+    const dnsName = normalizeTsNetHost(base.dnsName);
+    const hostAllowedForDns = Boolean(dnsName && allowedExtraHosts.has(dnsName));
+    const ready = isTailscaleSetupReady({
+      installed: base.installed,
+      running: base.running,
+      persistent: base.persistent,
+      hostAllowed: hostAllowedForDns,
+    });
+    return {
+      ...base,
+      ...(dnsName ? { dnsName } : {}),
+      hostAllowed: hostAllowedForDns,
+      ready,
+      desktopApp,
+    };
+  }
+
+  app.get('/api/tailscale/status', async (c) => {
+    const raw = await Promise.resolve()
+      .then(() => tailscaleStatus?.())
+      .catch(() => undefined);
+    return c.json(buildTailscaleStatus(raw));
+  });
+
+  app.post('/api/tailscale/setup', async (c) => {
+    const outcome: TailscaleSetupOutcome = await Promise.resolve()
+      .then(() => tailscaleSetup?.() ?? ({ kind: 'missing' } as const))
+      .catch((err: unknown) => ({ kind: 'failed' as const, output: err instanceof Error ? err.message : String(err) }));
+    if (outcome.kind === 'ready') {
+      const dnsName = normalizeTsNetHost(outcome.dnsName);
+      if (dnsName) {
+        allowedExtraHosts.add(dnsName);
+        settings.setTailscaleHost(dnsName);
+        onTailscaleHostAdded?.(dnsName);
+      }
+      const status = buildTailscaleStatus({
+        installed: true,
+        running: true,
+        dnsName: outcome.dnsName,
+        servedUrl: outcome.url,
+        persistent: true,
+        ...(outcome.openAtLogin !== undefined ? { openAtLogin: outcome.openAtLogin } : {}),
+      });
+      return c.json({ outcome, status });
+    }
+    const raw = await Promise.resolve()
+      .then(() => tailscaleStatus?.())
+      .catch(() => undefined);
+    return c.json({ outcome, status: buildTailscaleStatus(raw) });
   });
 
   app.get('/api/auth/sessions', (c) => {
@@ -1577,11 +1815,16 @@ export function createApp({
   app.post('/api/connectors/calendar/discover', async (c) => {
     const b = await body<Record<string, unknown>>(c);
     const v = validateCalendarAccount({ ...b, name: 'x' });
+    if (v.kind === 'ics') throw new HttpError(400, t().connectorBadUrl);
     // The password typed in the form, or the one kept for the account being edited, when the address
-    // is its provider's (the kept one never goes to another server).
+    // is its provider's (the kept one never goes to another server, and an ICS feed URL is never reused here).
     const kept = typeof b.id === 'string' ? settings.connectors.calendar(b.id) : undefined;
-    const keptFits = kept?.account.id === b.id && kept && keptPasswordFits(kept.account.url, v.url);
-    const password = v.password ?? (keptFits ? kept.password : undefined);
+    const keptFits = Boolean(
+      kept &&
+      kept.account.id === b.id &&
+      caldavDiscoverMayReuseSecret(kept.account.kind === 'ics', keptPasswordFits(kept.account.url, v.url)),
+    );
+    const password = v.password ?? (keptFits ? kept?.password : undefined);
     if (!password) throw new HttpError(400, kept && !keptFits ? t().connectorPasswordAgain : t().connectorPasswordRequired);
     try {
       return c.json({ ok: true, calendars: await discoverCalendars(v.url, { username: v.username, password }) });
@@ -1988,6 +2231,21 @@ export function createApp({
     return c.json(await teams.status());
   });
 
+  app.get('/api/apps/outlook', async (c) => c.json(await outlookPs.status()));
+  app.post('/api/apps/outlook/install', async (c) => c.json(await outlookPs.install()));
+  app.post('/api/apps/outlook/signin', async (c) => c.json(await outlookPs.connect()));
+  app.post('/api/apps/outlook/sending', async (c) => c.json(await outlookPs.connectSending()));
+  app.delete('/api/apps/outlook/sending', async (c) => {
+    outlookPs.disconnectSending();
+    return c.json(await outlookPs.status());
+  });
+  app.delete('/api/apps/outlook/signin', async (c) => {
+    outlookPs.disconnect();
+    return c.json(await outlookPs.status());
+  });
+
+  app.get('/api/apps/gws', async (c) => c.json(await gwsCheck()));
+
   app.post('/api/apps/:app/signin', async (c) => {
     const app = c.req.param('app');
     if (!Object.hasOwn(APP_SERVERS, app)) throw new HttpError(404, t().invalidField('app'));
@@ -2186,6 +2444,11 @@ export function createApp({
     if (asked !== 'asked') throw new HttpError(409, asked === 'under-way' ? t().updateUnderWay : t().updateNone);
     return c.json({ ok: true });
   });
+  app.post('/api/update/rollback', (c) => {
+    const asked = updates.rollback();
+    if (asked !== 'asked') throw new HttpError(409, asked === 'under-way' ? t().rollbackUnderWay : t().rollbackNone);
+    return c.json({ ok: true });
+  });
 
   // The language the chat in the desktop app's window shows, as it opens and when the user picks
   // another: the app's menus and dialogs follow it. Nothing to tell without the app. Only from this
@@ -2336,6 +2599,35 @@ export function createApp({
     const p = provider(c);
     const output = await providers.logout(p, account(c, p));
     return c.json({ ok: true, output });
+  });
+
+  // Isolated, read-only dry-run model connection test for open-source coding agents
+  // (`opencode`, `goose`, `cline`, `openhands`, `pi`). Runs in an ephemeral temp directory
+  // inside Harness Relay's OS sandbox with no MCP servers, no native items, and no approvals.
+  app.post('/api/providers/:provider/dry-run', async (c) => {
+    const p = provider(c);
+    const b = await body<{ model?: unknown; effort?: unknown }>(c);
+    if (b.model !== undefined && (typeof b.model !== 'string' || b.model.length > 256)) {
+      throw new HttpError(400, t().invalidField('model'));
+    }
+    if (b.effort !== undefined && (typeof b.effort !== 'string' || b.effort.length > 64)) {
+      throw new HttpError(400, t().invalidField('effort'));
+    }
+    const result = await openDryRun.run(
+      p,
+      {
+        ...(typeof b.model === 'string' && b.model.trim() ? { model: b.model.trim() } : {}),
+        ...(typeof b.effort === 'string' && b.effort.trim() ? { effort: b.effort.trim() } : {}),
+      },
+      c.req.raw.signal,
+    );
+    return c.json(result);
+  });
+
+  app.delete('/api/providers/:provider/dry-run', (c) => {
+    const p = provider(c);
+    if (!isOpenProvider(p)) throw new HttpError(400, t().openDryRunNotOpen);
+    return c.json({ ok: true, cancelled: openDryRun.cancel(p) });
   });
 
   // --- Installing the CLIs ------------------------------------------------------------
@@ -2772,6 +3064,48 @@ export function createApp({
     return c.json(orchestrator.groupWithProgress({ ...group, name }));
   });
 
+  // Pin a group or project to the top of the sidebar (`pinned: true`), or unpin it. Pinning one that is
+  // pinned already keeps its place among the pinned items.
+  app.put('/api/groups/:id/pin', async (c) => {
+    const group = getGroup(c.req.param('id'));
+    const b = await body<{ pinned?: unknown }>(c);
+    if (typeof b.pinned !== 'boolean') throw new HttpError(400, t().invalidField('pinned'));
+    if (!store.setGroupPinned(group.id, b.pinned)) throw new HttpError(404, t().groupNotFound);
+    return c.json({ ok: true });
+  });
+
+  // Reorder projects (`kind: 'project'`) or plain groups (`kind: 'group'`) in the sidebar.
+  app.put('/api/groups/order', async (c) => {
+    const b = await body<{ kind?: unknown; ids?: unknown }>(c);
+    if (b.kind !== 'project' && b.kind !== 'group') throw new HttpError(400, t().invalidField('kind'));
+    if (!Array.isArray(b.ids) || b.ids.length > 500 || !b.ids.every((id): id is string => typeof id === 'string' && id.length > 0)) {
+      throw new HttpError(400, t().invalidField('ids'));
+    }
+    store.reorderGroups(b.kind, b.ids);
+    return c.json({ ok: true });
+  });
+
+  // Reorder pinned items (conversations, groups, and projects together) in the sidebar's Pinned section.
+  app.put('/api/pinned/order', async (c) => {
+    const b = await body<{ items?: unknown }>(c);
+    if (
+      !Array.isArray(b.items) ||
+      b.items.length > 2000 ||
+      !b.items.every(
+        (item): item is PinnedItemRef =>
+          typeof item === 'object' &&
+          item !== null &&
+          ((item as PinnedItemRef).kind === 'conversation' || (item as PinnedItemRef).kind === 'group') &&
+          typeof (item as PinnedItemRef).id === 'string' &&
+          (item as PinnedItemRef).id.length > 0,
+      )
+    ) {
+      throw new HttpError(400, t().invalidField('items'));
+    }
+    store.reorderPinned(b.items);
+    return c.json({ ok: true });
+  });
+
   // Its conversations go to the default group ("Other"); a task group's board goes with it.
   // Its chats go back to Chats, or, with `?chats=delete`, are deleted with it, each as its own delete would (a
   // run stopped first, its worktrees removed); a project's plan is set aside first, so that it starts none meanwhile.
@@ -2780,6 +3114,7 @@ export function createApp({
     const chats = c.req.query('chats');
     if (chats !== undefined && chats !== 'delete') throw new HttpError(400, t().invalidField('chats'));
     const threads = store.getGroup(id)?.task ? store.taskThreads(id).map((thread) => thread.id) : [];
+    const linkedPartnerIds = store.getGroup(id)?.task ? store.linkedProjectSummaries(id).map((lp) => lp.projectId) : [];
     await orchestrator.withProjectDeletion(id, async () => {
       if (chats === 'delete') {
         // Stop and delete every chat together so a slow cleanup does not leave the other chats running.
@@ -2797,6 +3132,10 @@ export function createApp({
       store.deleteGroup(id);
       orchestrator.removeProjectAskFiles(id);
     });
+    const now = Date.now();
+    for (const partnerId of linkedPartnerIds) {
+      hub.emitGlobal({ type: 'board_changed', groupId: partnerId, at: now });
+    }
     // The chats it kept: a review they waited for is settled.
     orchestrator.leftProject(id, threads);
     return c.json({ ok: true });
@@ -2816,7 +3155,9 @@ export function createApp({
       task?: unknown;
       goal?: unknown;
       root?: unknown;
+      extraRoots?: unknown;
       createRoot?: unknown;
+      confirmRemoveExtraRoots?: unknown;
       permission?: unknown;
       leadReview?: unknown;
       review?: unknown;
@@ -2834,7 +3175,9 @@ export function createApp({
         b.start !== undefined ||
         b.budget !== undefined ||
         b.brief !== undefined ||
-        b.skipAdjustmentReview !== undefined)
+        b.skipAdjustmentReview !== undefined ||
+        b.extraRoots !== undefined ||
+        b.confirmRemoveExtraRoots !== undefined)
     )
       throw new HttpError(
         400,
@@ -2847,9 +3190,16 @@ export function createApp({
                 ? 'brief'
                 : b.skipAdjustmentReview !== undefined
                   ? 'skipAdjustmentReview'
-                  : 'budget',
+                  : b.extraRoots !== undefined
+                    ? 'extraRoots'
+                    : b.confirmRemoveExtraRoots !== undefined
+                      ? 'confirmRemoveExtraRoots'
+                      : 'budget',
         ),
       );
+    if (b.confirmRemoveExtraRoots !== undefined && typeof b.confirmRemoveExtraRoots !== 'boolean') {
+      throw new HttpError(400, t().invalidField('confirmRemoveExtraRoots'));
+    }
     if (b.skipAdjustmentReview !== undefined && typeof b.skipAdjustmentReview !== 'boolean') {
       throw new HttpError(400, t().invalidField('skipAdjustmentReview'));
     }
@@ -2886,45 +3236,160 @@ export function createApp({
     if (b.task && start !== undefined && start !== 'clarify' && orchestrator.projectClarificationPending(group.id)) {
       throw new HttpError(409, t().projectClarificationNeedsAnswer);
     }
-    // Its folder (docs/architecture.md, "Project folders"), set once: a folder where edit mode is allowed, made a
-    // repository's own top folder. Multiple projects may share a folder. Checked before anything changes.
+    // Its folder(s) (docs/architecture.md, "Project folders"): primary root set once, extraRoots editable anytime.
+    // Every folder must allow edit mode, be a repository's own top folder, and never duplicate or nest with another.
     let root: string | undefined;
+    let extraRoots: string[] | undefined;
+    let extraRootsChanged = false;
+    const sameRoot = (a: string, b: string) => foldCase(realPath(a)) === foldCase(realPath(b));
     const requestedRoot = b.root === undefined || b.root === null || b.root === '' ? (!group.task ? group.keptRoot : undefined) : b.root;
-    if (b.task && requestedRoot !== undefined) {
-      if (typeof requestedRoot !== 'string') throw new HttpError(400, t().invalidField('root'));
-      const expanded = expandPath(requestedRoot.trim());
-      // Refused before it is made, then as it is (links resolved).
-      const before = relayFolderRefusal({ permission: 'edit', cwd: expanded }, agentFolderOptions(settings));
-      if (before) throw new HttpError(400, before);
-      const sameRoot = (a: string, b: string) => foldCase(realPath(a)) === foldCase(realPath(b));
-      const candidate = realPath(expanded);
-      const hadBefore = group.keptRoot ?? group.task?.root;
-      if (hadBefore && !sameRoot(hadBefore, candidate)) throw new HttpError(409, t().projectRootSet);
-      // Never mkdirSync a new folder inside an existing repository (which projectRoot() would reject anyway).
-      if (b.createRoot === true && !existsSync(candidate)) {
-        let anc = dirname(candidate);
-        while (anc && !existsSync(anc) && dirname(anc) !== anc) anc = dirname(anc);
-        if (existsSync(anc)) {
-          const parentRepo = await repoRoot(anc).catch(() => null);
-          if (parentRepo) throw new HttpError(400, t().projectRootInRepo(parentRepo));
+    const requestedExtraRootsRaw =
+      b.extraRoots !== undefined ? b.extraRoots : !group.task && requestedRoot !== undefined ? group.keptExtraRoots : undefined;
+    let requestedExtraRoots: string[] | undefined;
+    if (b.task && requestedExtraRootsRaw !== undefined) {
+      if (!Array.isArray(requestedExtraRootsRaw) || requestedExtraRootsRaw.some((d) => typeof d !== 'string')) {
+        throw new HttpError(400, t().invalidField('extraRoots'));
+      }
+      requestedExtraRoots = requestedExtraRootsRaw.map((d) => d.trim()).filter(Boolean);
+    }
+    if (b.task && (requestedRoot !== undefined || requestedExtraRoots !== undefined)) {
+      const validateExtraList = (list: readonly string[], checkRefusal: boolean) => {
+        const withinLimit = list.length <= MAX_CWDS;
+        let firstEditRefusal: string | undefined;
+        let dupDir: string | undefined;
+        for (let i = 1; i < list.length; i++) {
+          const dir = list[i]!;
+          if (checkRefusal && !firstEditRefusal) {
+            firstEditRefusal = relayFolderRefusal({ permission: 'edit', cwd: dir }, agentFolderOptions(settings)) ?? undefined;
+          }
+          if (!dupDir && list.slice(0, i).some((prev) => sameRoot(prev, dir))) dupDir = dir;
+        }
+        const nested = projectFolderNesting(list);
+        if (
+          !projectExtraRootValid({
+            withinLimit,
+            notDuplicate: !dupDir,
+            notNested: !nested,
+            editAllowed: !firstEditRefusal,
+          })
+        ) {
+          if (!withinLimit) throw new HttpError(400, t().tooManyCwds(MAX_CWDS));
+          if (firstEditRefusal) throw new HttpError(400, firstEditRefusal);
+          if (dupDir) throw new HttpError(400, t().cwdTwice(dupDir));
+          throw new HttpError(400, t().projectFoldersNested(nested![0], nested![1]));
+        }
+      };
+
+      let expandedRoot: string | undefined;
+      if (requestedRoot !== undefined) {
+        if (typeof requestedRoot !== 'string' || !requestedRoot.trim()) throw new HttpError(400, t().invalidField('root'));
+        expandedRoot = expandPath(requestedRoot.trim());
+        // Refused before it is made, then as it is (links resolved).
+        const before = relayFolderRefusal({ permission: 'edit', cwd: expandedRoot }, agentFolderOptions(settings));
+        if (before) throw new HttpError(400, before);
+        const candidate = realPath(expandedRoot);
+        const hadBefore = group.keptRoot ?? group.task?.root;
+        if (hadBefore && !sameRoot(hadBefore, candidate)) throw new HttpError(409, t().projectRootSet);
+      }
+
+      const effectiveCandidateRoot = expandedRoot ?? group.task?.root;
+      if (requestedExtraRoots !== undefined) {
+        if (!effectiveCandidateRoot) {
+          if (requestedExtraRoots.length > 0) throw new HttpError(400, t().projectExtraRootsRequireRoot);
+        } else {
+          const allCandidate = [effectiveCandidateRoot, ...requestedExtraRoots.map((d) => expandPath(d))];
+          validateExtraList(allCandidate, true);
+          // Check project busy state and unshared-removal confirmation BEFORE creating any directories on disk.
+          const prevExtrasBefore = group.task?.extraRoots ?? [];
+          const willChangeExtras =
+            Boolean(group.task?.root) &&
+            (prevExtrasBefore.length !== allCandidate.length - 1 || prevExtrasBefore.some((r, i) => !sameRoot(r, allCandidate[i + 1]!)));
+          if (willChangeExtras) {
+            if (orchestrator.isProjectFoldersBusy(group.id)) throw new HttpError(409, t().projectFoldersBusy);
+            if (b.confirmRemoveExtraRoots !== true) {
+              await orchestrator.checkRemovedExtraRootsUnshared(group.id, allCandidate.slice(1));
+            }
+          }
         }
       }
-      const asked = validDirectories(requestedRoot, undefined, b.createRoot === true, 'root').cwd;
-      const refused = relayFolderRefusal({ permission: 'edit', cwd: asked }, agentFolderOptions(settings));
-      if (refused) throw new HttpError(400, refused);
-      const resolvedRoot = await projectRoot(asked);
-      root = resolvedRoot;
-      const latest = getGroup(group.id);
-      const had = latest.keptRoot ?? latest.task?.root;
-      if (had && !sameRoot(had, resolvedRoot)) throw new HttpError(409, t().projectRootSet);
+
+      // Check every candidate root/extraRoot for existing-repo-subdir or missing-under-repo conflicts BEFORE creating any directory.
+      const toCheck: string[] = [
+        ...(expandedRoot !== undefined ? [expandedRoot] : []),
+        ...(effectiveCandidateRoot && requestedExtraRoots ? requestedExtraRoots.map((d) => expandPath(d)) : []),
+      ];
+      for (const dir of toCheck) {
+        const candidate = realPath(dir);
+        if (existsSync(candidate)) {
+          if (statSync(candidate).isDirectory()) {
+            const parentRepo = await repoRoot(candidate).catch(() => null);
+            if (parentRepo && !sameRoot(parentRepo, candidate)) throw new HttpError(400, t().projectRootInRepo(parentRepo));
+          }
+        } else if (b.createRoot === true) {
+          let anc = dirname(candidate);
+          while (anc && !existsSync(anc) && dirname(anc) !== anc) anc = dirname(anc);
+          if (existsSync(anc)) {
+            const parentRepo = await repoRoot(anc).catch(() => null);
+            if (parentRepo) throw new HttpError(400, t().projectRootInRepo(parentRepo));
+          }
+        }
+      }
+
+      // Validate (and optionally create) primary + extra folders together so a single 404 CWD_MISSING names all missing paths.
+      let validatedExtras: string[] | undefined;
+      if (requestedRoot !== undefined) {
+        const validated = validDirectories(
+          requestedRoot,
+          requestedExtraRoots !== undefined ? requestedExtraRoots : undefined,
+          b.createRoot === true,
+          'root',
+        );
+        const refused = relayFolderRefusal({ permission: 'edit', cwd: validated.cwd }, agentFolderOptions(settings));
+        if (refused) throw new HttpError(400, refused);
+        const resolvedRoot = await projectRoot(validated.cwd);
+        root = resolvedRoot;
+        const latest = getGroup(group.id);
+        const had = latest.keptRoot ?? latest.task?.root;
+        if (had && !sameRoot(had, resolvedRoot)) throw new HttpError(409, t().projectRootSet);
+        if (requestedExtraRoots !== undefined) validatedExtras = validated.extraCwds ?? [];
+      } else if (requestedExtraRoots !== undefined && effectiveCandidateRoot) {
+        const validated = validDirectories(effectiveCandidateRoot, requestedExtraRoots, b.createRoot === true, 'extraRoots');
+        validatedExtras = validated.extraCwds ?? [];
+      }
+
+      if (validatedExtras !== undefined) {
+        const effectiveRoot = root ?? group.task!.root!;
+        const resolvedExtras: string[] = [];
+        for (const asked of validatedExtras) {
+          const refused = relayFolderRefusal({ permission: 'edit', cwd: asked }, agentFolderOptions(settings));
+          if (refused) throw new HttpError(400, refused);
+          resolvedExtras.push(await projectRoot(asked));
+        }
+        validateExtraList([effectiveRoot, ...resolvedExtras], false);
+        extraRoots = resolvedExtras;
+        const prevExtras = group.task?.extraRoots ?? [];
+        extraRootsChanged =
+          Boolean(group.task?.root) &&
+          (prevExtras.length !== resolvedExtras.length || prevExtras.some((r, i) => !sameRoot(r, resolvedExtras[i]!)));
+      }
+    }
+    // Updating extra folders on an active project syncs every project chat atomically first (refusing while busy or
+    // when removing a folder with unshared changes unless confirmed), before any other metadata writes.
+    if (b.task && extraRootsChanged && extraRoots !== undefined) {
+      await orchestrator.updateProjectExtraRoots(group.id, extraRoots, {
+        confirmRemove: b.confirmRemoveExtraRoots === true,
+      });
+      await previews.stop(projectPreviewOwner(group.id));
     }
     // A plain group again: the lead agent's plan for its chats, under way or waiting, goes with the project.
+    const linkedPartnerIds = !b.task ? store.linkedProjectSummaries(group.id).map((lp) => lp.projectId) : [];
     if (!b.task) orchestrator.prepareProjectRemoval(group.id);
     const reviewBefore = group.task?.review ?? 'auto';
     const threads = b.task ? [] : store.taskThreads(group.id).map((thread) => thread.id);
     if (
       !store.setTaskGroup(group.id, b.task, goal, Date.now(), {
         root,
+        ...(extraRoots !== undefined && !extraRootsChanged ? { extraRoots } : {}),
         permission,
         leadReview,
         review,
@@ -2951,6 +3416,10 @@ export function createApp({
       orchestrator.removeProjectAskFiles(group.id);
       await previews.stop(projectPreviewOwner(group.id));
       orchestrator.leftProject(group.id, threads);
+      const now = Date.now();
+      for (const partnerId of linkedPartnerIds) {
+        hub.emitGlobal({ type: 'board_changed', groupId: partnerId, at: now });
+      }
     }
     if (b.task && (goal !== undefined || brief !== undefined)) {
       orchestrator.clearProjectBriefSyntheses(group.id, { includeRunning: false });
@@ -3026,7 +3495,7 @@ export function createApp({
     return res;
   });
 
-  // P1 B1: Project Working State Ledger CRUD (user writes are immediately active; agent writes enter pending).
+  // P1 B1: Project Working State Ledger CRUD (user writes are immediately active; agent writes follow task review).
   app.get('/api/groups/:id/task/ledger', (c) => {
     const group = getTaskGroup(c.req.param('id'));
     const includeArchived = c.req.query('archived') === '1';
@@ -3034,9 +3503,12 @@ export function createApp({
   });
   app.post('/api/groups/:id/task/ledger', async (c) => {
     const group = getTaskGroup(c.req.param('id'));
-    const b = await body<{ category?: unknown; text?: unknown }>(c);
+    const b = await body<{ category?: unknown; text?: unknown; shared?: unknown }>(c);
     if (typeof b.category !== 'string' || !(LEDGER_CATEGORIES as readonly string[]).includes(b.category)) {
       throw new HttpError(400, t().invalidField('category'));
+    }
+    if (b.shared !== undefined && typeof b.shared !== 'boolean') {
+      throw new HttpError(400, t().invalidField('shared'));
     }
     const text = typeof b.text === 'string' ? b.text.trim() : '';
     if (!text || text.length > LEDGER_LIMITS.maxEntryChars) throw new HttpError(400, t().invalidField('text'));
@@ -3050,20 +3522,24 @@ export function createApp({
       groupId: group.id,
       category: b.category as LedgerCategory,
       text,
-      state: 'active',
+      state: projectLedgerNeedsReview('user', group.task?.review ?? 'auto') ? 'pending' : 'active',
+      ...(b.shared ? { shared: true } : {}),
       author: { kind: 'user' },
       createdAt: now,
       updatedAt: now,
     };
     store.saveProjectLedgerEntry(entry);
     hub.emitGlobal({ type: 'board_changed', groupId: group.id, at: now });
+    if (ledgerEntryExternallyVisible(entry.state, Boolean(entry.shared))) {
+      void orchestrator.notifyLinkedProjectsOfSharedLedger(group.id, entry.text).catch(() => undefined);
+    }
     return c.json({ entry, entries: store.projectLedger(group.id) }, 201);
   });
   app.patch('/api/groups/:id/task/ledger/:entryId', async (c) => {
     const group = getTaskGroup(c.req.param('id'));
     const existing = store.projectLedgerEntry(c.req.param('entryId'));
     if (!existing || existing.groupId !== group.id) throw new HttpError(404, t().messageNotFound);
-    const b = await body<{ category?: unknown; text?: unknown; state?: unknown }>(c);
+    const b = await body<{ category?: unknown; text?: unknown; state?: unknown; shared?: unknown }>(c);
     const next: ProjectLedgerEntry = { ...existing, updatedAt: Date.now() };
     if (b.category !== undefined) {
       if (typeof b.category !== 'string' || !(LEDGER_CATEGORIES as readonly string[]).includes(b.category)) {
@@ -3081,8 +3557,18 @@ export function createApp({
       if (b.state !== 'active' && b.state !== 'archived') throw new HttpError(400, t().invalidField('state'));
       next.state = b.state;
     }
+    if (b.shared !== undefined) {
+      if (typeof b.shared !== 'boolean') throw new HttpError(400, t().invalidField('shared'));
+      if (b.shared) next.shared = true;
+      else delete next.shared;
+    }
+    const wasExternal = ledgerEntryExternallyVisible(existing.state, Boolean(existing.shared));
+    const isExternal = ledgerEntryExternallyVisible(next.state, Boolean(next.shared));
     store.saveProjectLedgerEntry(next);
     hub.emitGlobal({ type: 'board_changed', groupId: group.id, at: next.updatedAt });
+    if (isExternal && (!wasExternal || next.text !== existing.text)) {
+      void orchestrator.notifyLinkedProjectsOfSharedLedger(group.id, next.text).catch(() => undefined);
+    }
     return c.json({ entry: next, entries: store.projectLedger(group.id) });
   });
   app.delete('/api/groups/:id/task/ledger/:entryId', (c) => {
@@ -3092,6 +3578,67 @@ export function createApp({
     store.deleteProjectLedgerEntry(existing.id);
     hub.emitGlobal({ type: 'board_changed', groupId: group.id, at: Date.now() });
     return c.json({ entries: store.projectLedger(group.id) });
+  });
+
+  // Cross-project links, Lead-to-Lead relays, and global cross-project map (Phase 1 - 3).
+  app.get('/api/projects/map', (c) => c.json(orchestrator.projectsMap()));
+  app.get('/api/groups/:id/task/links', (c) => {
+    const group = getTaskGroup(c.req.param('id'));
+    return c.json({ links: store.projectLinks(group.id), linkedProjects: orchestrator.linkedProjectsOf(group.id) });
+  });
+  app.post('/api/groups/:id/task/links', async (c) => {
+    const group = getTaskGroup(c.req.param('id'));
+    const b = await body<{ targetGroupId?: unknown; relation?: unknown; note?: unknown }>(c);
+    if (typeof b.targetGroupId !== 'string' || !b.targetGroupId.trim()) throw new HttpError(400, t().invalidField('targetGroupId'));
+    if (!isProjectLinkRelation(b.relation)) throw new HttpError(400, t().invalidField('relation'));
+    if (b.note !== undefined && typeof b.note !== 'string') throw new HttpError(400, t().invalidField('note'));
+    const res = orchestrator.createProjectLink(group.id, b.targetGroupId.trim(), b.relation, b.note);
+    return c.json(res, 201);
+  });
+  app.patch('/api/groups/:id/task/links/:linkId', async (c) => {
+    const group = getTaskGroup(c.req.param('id'));
+    const b = await body<{ relation?: unknown; note?: unknown }>(c);
+    return c.json(orchestrator.updateProjectLink(group.id, c.req.param('linkId'), b));
+  });
+  app.delete('/api/groups/:id/task/links/:linkId', (c) => {
+    const group = getTaskGroup(c.req.param('id'));
+    return c.json(orchestrator.deleteProjectLink(group.id, c.req.param('linkId')));
+  });
+  app.get('/api/groups/:id/task/relays', (c) => {
+    const group = getTaskGroup(c.req.param('id'));
+    return c.json({ relays: store.projectRelays(group.id) });
+  });
+  app.post('/api/groups/:id/task/relays', async (c) => {
+    const group = getTaskGroup(c.req.param('id'));
+    const b = await body<{ targetGroupId?: unknown; intent?: unknown; text?: unknown; threadId?: unknown }>(c);
+    if (typeof b.targetGroupId !== 'string' || !b.targetGroupId.trim()) throw new HttpError(400, t().invalidField('targetGroupId'));
+    if (!isCrossProjectIntent(b.intent)) throw new HttpError(400, t().invalidField('intent'));
+    if (typeof b.text !== 'string' || !b.text.trim()) throw new HttpError(400, t().invalidField('text'));
+    if (b.threadId !== undefined && typeof b.threadId !== 'string') throw new HttpError(400, t().invalidField('threadId'));
+    const relay = await orchestrator.sendCrossProjectRelay({
+      fromGroupId: group.id,
+      toGroupId: b.targetGroupId.trim(),
+      intent: b.intent,
+      text: b.text,
+      origin: 'user',
+      ...(b.threadId ? { threadId: b.threadId } : {}),
+    });
+    return c.json({ relay, relays: store.projectRelays(group.id) }, 201);
+  });
+  app.post('/api/groups/:id/task/relays/:relayId/approve', (c) => {
+    const group = getTaskGroup(c.req.param('id'));
+    const relay = orchestrator.approveCrossProjectRelay(group.id, c.req.param('relayId'));
+    return c.json({ relay, relays: store.projectRelays(group.id) });
+  });
+  app.post('/api/groups/:id/task/relays/:relayId/retry', (c) => {
+    const group = getTaskGroup(c.req.param('id'));
+    const relay = orchestrator.retryCrossProjectRelay(group.id, c.req.param('relayId'));
+    return c.json({ relay, relays: store.projectRelays(group.id) });
+  });
+  app.post('/api/groups/:id/task/relays/:relayId/dismiss', (c) => {
+    const group = getTaskGroup(c.req.param('id'));
+    const relay = orchestrator.dismissCrossProjectRelay(group.id, c.req.param('relayId'));
+    return c.json({ relay, relays: store.projectRelays(group.id) });
   });
 
   // P1 B11: Restart-surviving readable expired approvals (inspect, dismiss, or user-clicked turn rerun).
@@ -3953,6 +4500,7 @@ export function createApp({
   ): Promise<void> {
     let deferredOpening = false;
     if (!resume) {
+      if (groupId && orchestrator.isUpdatingProjectFolders(groupId)) throw new HttpError(409, t().projectFoldersBusy);
       store.create(conv, request);
       // Started in a group or a project (its board's New chat): in it before its first turn, which then knows
       // the project and the tasks it depends on. No warning: a new chat holds nothing to share yet. In a project
@@ -3968,10 +4516,10 @@ export function createApp({
         );
         const still = dependsOn?.filter((on) => store.groupOf(on) === groupId && !discoveryIds.has(on));
         if (still?.length) store.setTaskDepends(conv.id, groupId, still);
-        const root = store.getGroup(groupId)?.task?.root;
-        if (root) {
+        const groupTask = store.getGroup(groupId)?.task;
+        if (groupTask?.root) {
           try {
-            await orchestrator.giveProjectFolder(conv.id, root);
+            await orchestrator.giveProjectFolder(conv.id, groupTask.root, undefined, groupTask.extraRoots ?? []);
           } catch (err) {
             store.delete(conv.id);
             throw err;
@@ -4054,6 +4602,7 @@ export function createApp({
     }
     const groupId = b.groupId === undefined || b.groupId === null || b.groupId === '' ? undefined : String(b.groupId);
     if (groupId !== undefined && !store.getGroup(groupId)) throw new HttpError(404, t().groupNotFound);
+    if (groupId !== undefined && orchestrator.isUpdatingProjectFolders(groupId)) throw new HttpError(409, t().projectFoldersBusy);
     // A task of a project: the project's tasks it depends on (none in another group, nor in none).
     const dependsOn = b.dependsOn === undefined ? undefined : taskDependsOn(b.dependsOn, groupId);
     const firstMessage = b.firstMessage?.trim();
@@ -4073,9 +4622,11 @@ export function createApp({
       const agents = b.settings?.autoTeam === true ? [] : validateAgents(b.agents, getLimits().maxTeamAgents);
       assertKnownProviders(agents.map((a) => a.provider));
       assertNoPausedAssignment(agents);
-      // In a project with a folder: that folder alone, whatever folders were sent (its team works in its own worktree of it).
-      const root = groupId ? store.getGroup(groupId)?.task?.root : undefined;
-      const asked = root ? { ...(b.settings ?? {}), cwd: root, extraCwds: undefined } : b.settings;
+      // In a project with folder(s): those folders alone, whatever folders were sent (its team works in its own worktree of each).
+      const projectRoots = groupId ? projectRootsOf(store.getGroup(groupId)?.task) : [];
+      const asked = projectRoots.length
+        ? { ...(b.settings ?? {}), cwd: projectRoots[0], extraCwds: projectRoots.length > 1 ? projectRoots.slice(1) : undefined }
+        : b.settings;
       refuseRelayFolderFirst(asked, defaultCwds());
       const s = validateSettings(asked, defaultCwds(), b.createCwd === true);
       const budget = b.budget === undefined ? undefined : validateBudget(b.budget, 'budget');
@@ -4263,8 +4814,8 @@ export function createApp({
         // After the agents: creating a missing working directory is a side effect.
         if (b.settings) refuseRelayFolderFirst(b.settings, conv.settings);
         const next = b.settings ? validateSettings(b.settings, conv.settings, b.createCwd === true) : { ...conv.settings };
-        // A project's chat works in the project's folder alone (its team's worktree of it is what it shares): never another.
-        if (projectFolderOf(store, conv) && (next.cwd !== conv.settings.cwd || next.extraCwds?.length)) {
+        // A project's chat works in the project's folder(s) alone (managed in Project settings): never changed per-chat.
+        if (!canChangeProjectCwd(Boolean(projectFolderOf(store, conv)), cwdsOf(conv.settings), cwdsOf(next))) {
           throw new HttpError(409, t().projectCwdFixed);
         }
         refuseRelayFolder(next);
@@ -4311,10 +4862,12 @@ export function createApp({
     if (b.confirmTask !== true && changesTask(store, conv.id, groupId)) throw new HttpError(409, t().taskMoveUnconfirmed);
     // Into a project with a folder: prepare every moving chat's worktree first so any failure leaves
     // the group, prior project metadata, and every chat's settings untouched.
-    const root = groupId ? store.getGroup(groupId)?.task?.root : undefined;
+    const task = groupId ? store.getGroup(groupId)?.task : undefined;
+    const root = task?.root;
+    const extraRoots = task?.extraRoots ?? [];
     const left = store.taskGroupOf(conv.id)?.id;
     const before = left ? store.taskThreads(left).map((thread) => thread.id) : [];
-    await orchestrator.moveFamilyToProject(conv.id, groupId, root);
+    await orchestrator.moveFamilyToProject(conv.id, groupId, root, extraRoots);
     if (left && left !== groupId) {
       for (const id of before) {
         if (store.groupOf(id) !== left) orchestrator.cancelBriefSynthesisForConversation(id);
@@ -4435,6 +4988,21 @@ export function createApp({
     return c.json({ ok: true });
   });
 
+  // Reorder top-level conversation families within one sidebar section (`groupId`, or `null` for Chats).
+  // Strictly never moves conversations between groups/projects.
+  app.put('/api/conversations/order', async (c) => {
+    const b = await body<{ groupId?: unknown; ids?: unknown }>(c);
+    if (b.groupId !== null && (typeof b.groupId !== 'string' || !b.groupId)) {
+      throw new HttpError(400, t().invalidField('groupId'));
+    }
+    if (b.groupId !== null) getGroup(b.groupId);
+    if (!Array.isArray(b.ids) || b.ids.length > 2000 || !b.ids.every((id): id is string => typeof id === 'string' && id.length > 0)) {
+      throw new HttpError(400, t().invalidField('ids'));
+    }
+    store.reorderConversations(b.groupId, b.ids);
+    return c.json({ ok: true });
+  });
+
   // Pin a conversation to the top of the sidebar (`pinned: true`), or unpin it. Pinning one that is
   // pinned already keeps its place among the pinned ones.
   app.put('/api/conversations/:id/pin', async (c) => {
@@ -4478,6 +5046,23 @@ export function createApp({
     const saved = await saveSchedule(conv, proposalUpdate(proposal, tz, command?.id));
     orchestrator.markProposal(conv.id, messageId, 'created');
     return c.json(saved);
+  });
+
+  // Answer a policy-refusal member handoff card: dismiss it, or switch/add another member to answer the original question.
+  app.post('/api/conversations/:id/messages/:messageId/policy-handoff', async (c) => {
+    const conv = getConv(c.req.param('id'));
+    const messageId = c.req.param('messageId');
+    const b = await body<{ action?: unknown; optionId?: unknown }>(c);
+    if (b.action === 'dismiss') {
+      const res = await orchestrator.answerPolicyHandoff(conv.id, messageId, { action: 'dismiss' });
+      return c.json(res);
+    }
+    if (b.action === 'switch') {
+      if (typeof b.optionId !== 'string' || !b.optionId.trim()) throw new HttpError(400, t().invalidField('optionId'));
+      const res = await orchestrator.answerPolicyHandoff(conv.id, messageId, { action: 'switch', optionId: b.optionId.trim() });
+      return c.json(res);
+    }
+    throw new HttpError(400, t().invalidField('action'));
   });
 
   /**
@@ -4833,6 +5418,129 @@ export function createApp({
     if (!refs) throw new HttpError(400, t().shareBadFiles);
     const found = await findShareFiles(conv, refs, typeof b.upTo === 'string' ? b.upTo : undefined, (id) => store.get(id));
     return c.json({ files: found.map((f) => f.info) });
+  });
+
+  /** Resolves a task conversation strictly belonging to project `groupId` (and optionally in `allowedIds`). */
+  function projectTaskConv(groupId: string, convId: string, allowedIds?: ReadonlySet<string>): Conversation | undefined {
+    if (allowedIds && !allowedIds.has(convId)) return undefined;
+    const threads = store.taskThreads(groupId);
+    if (!threads.some((th) => th.id === convId)) return undefined;
+    return store.get(convId);
+  }
+
+  // Measures files linked across a project's tasks and goal attachments before creating a project share.
+  app.post('/api/groups/:id/task/share/files', async (c) => {
+    const group = getTaskGroup(c.req.param('id'));
+    const b = await body<{ files?: unknown; taskIds?: unknown }>(c);
+    const refs = parseProjectShareFileRefs(b.files);
+    if (!refs) throw new HttpError(400, t().shareBadFiles);
+    let allowedIds: Set<string> | undefined;
+    if (b.taskIds !== undefined) {
+      if (!Array.isArray(b.taskIds) || !b.taskIds.every((x) => typeof x === 'string')) throw new HttpError(400, t().shareBadPages);
+      allowedIds = new Set(b.taskIds);
+    }
+    const found = await findProjectShareFiles(refs, {
+      taskConv: (convId) => projectTaskConv(group.id, convId, allowedIds),
+      lookupConv: (convId) => store.get(convId),
+      storedGoalFile: (attachmentId) => {
+        const [file] = store.storedFileData('project', group.id, attachmentId);
+        return file;
+      },
+    });
+    return c.json({ files: found.map((f) => f.info) });
+  });
+
+  // Shares a project as one multi-file secret gist (`index.html` hub + per-task `task-<n>.html` pages)
+  // plus an optional second secret gist for linked files across its tasks and goal attachments.
+  app.post('/api/groups/:id/task/share', async (c) => {
+    const group = getTaskGroup(c.req.param('id'));
+    const b = await body<{ indexHtml?: unknown; pages?: unknown; files?: unknown; taskIds?: unknown }>(c);
+    if (typeof b.indexHtml !== 'string' || !b.indexHtml.trim()) throw new HttpError(400, t().shareEmpty);
+    const pages = parseProjectSharePages(b.pages);
+    if (!pages) throw new HttpError(400, t().shareBadPages);
+    const refs = parseProjectShareFileRefs(b.files);
+    if (!refs) throw new HttpError(400, t().shareBadFiles);
+    let allowedIds: Set<string> | undefined;
+    if (b.taskIds !== undefined) {
+      if (!Array.isArray(b.taskIds) || !b.taskIds.every((x) => typeof x === 'string')) throw new HttpError(400, t().shareBadPages);
+      allowedIds = new Set(b.taskIds);
+    }
+    const allHtml = [b.indexHtml, ...pages.map((p) => p.html)];
+    const linkedSet = new Set<number>();
+    for (const doc of allHtml) {
+      for (const n of fileLinksIn(doc)) linkedSet.add(n);
+      const bytes = Buffer.byteLength(doc) + fileLinkCount(doc) * SHARE_FILE_URL_MAX;
+      if (bytes > SHARE_MAX_BYTES) throw new HttpError(413, t().shareTooLarge(megabytesOver(bytes), shareSize(SHARE_MAX_BYTES)));
+    }
+    const linked = [...linkedSet];
+    if (linked.some((n) => n >= refs.length)) throw new HttpError(400, t().shareBadFiles);
+
+    const found = await findProjectShareFiles(
+      linked.map((n) => refs[n]!),
+      {
+        taskConv: (convId) => projectTaskConv(group.id, convId, allowedIds),
+        lookupConv: (convId) => store.get(convId),
+        storedGoalFile: (attachmentId) => {
+          const [file] = store.storedFileData('project', group.id, attachmentId);
+          return file;
+        },
+      },
+    );
+    refuseShareFiles(found);
+    await readShareFiles(found);
+    refuseShareFiles(found);
+    const names = gistFileNames(found.map((f) => f.info.name));
+    const files: GistUpload[] = found.map((f, i) => ({ name: names[i]!, data: f.data! }));
+    const fileOf = new Map<number, number>();
+    found.forEach((f, i) => f.info.refs.forEach((r) => fileOf.set(linked[r]!, i)));
+    const rewrite = (doc: string) => replaceFileLinks(doc, (n) => shareFileHref(fileOf.get(n)!));
+    const indexHtml = rewrite(b.indexHtml);
+    const rewrittenPages = pages.map((p) => ({ file: p.file, html: rewrite(p.html) }));
+
+    const record = (link: ShareLink): SharedPage => ({
+      ...link,
+      kind: 'project',
+      conversationId: group.id,
+      groupId: group.id,
+      title: group.name,
+      createdAt: Date.now(),
+      ...(rewrittenPages.length ? { tasks: rewrittenPages.length } : {}),
+      ...(files.length ? { files: files.length } : {}),
+    });
+
+    let pending: string | undefined;
+    const onFilesGist = (gist: ShareLink) => {
+      pending = gist.id;
+      making.add(gist.id);
+      store.addShare({ ...record(gist), unfinished: true });
+    };
+    const recordLeftover = (leftover: ShareLink) => store.addShare({ ...record(leftover), unfinished: true });
+    const createProject =
+      gists.createProject ??
+      ((html, subpages, description, uploadFiles, onFiles) =>
+        subpages.length === 0
+          ? gists.create(html, description, uploadFiles, onFiles)
+          : shareProjectToGist(html, subpages, description, undefined, uploadFiles, {
+              onFilesGist: onFiles,
+              onExtraLeftover: recordLeftover,
+            }));
+    let link: ShareLink;
+    try {
+      link = await gistCall(async () => {
+        try {
+          return await createProject(indexHtml, rewrittenPages, gistDescription(group.name), files, onFilesGist);
+        } catch (err) {
+          if (pending && err instanceof ShareError && (!err.leftover || err.leftover.id !== pending)) store.deleteShare(pending);
+          throw err;
+        }
+      }, recordLeftover);
+    } finally {
+      if (pending) making.delete(pending);
+    }
+    const shared = record(link);
+    if (pending && pending !== link.id) store.replaceShare(pending, shared);
+    else store.addShare(shared);
+    return c.json(shared);
   });
 
   /** A gist call, its trouble reported to the user (gh missing, not signed in…), a gist it left behind to `leftover`. */
@@ -5192,9 +5900,9 @@ export function createApp({
     const id = c.req.param('id') ?? '';
     if (c.req.path.startsWith('/api/groups/')) {
       const group = getTaskGroup(id);
-      const root = group.task?.root;
-      if (!root) throw new HttpError(404, t().fileRootNotFound);
-      if (input && !projectPreviewRequestAllowed(true, input)) throw new HttpError(400, t().previewTarget);
+      const roots = projectRootsOf(group.task);
+      if (!roots.length) throw new HttpError(404, t().fileRootNotFound);
+      if (input && !projectPreviewRequestAllowed(true, input, roots.length)) throw new HttpError(400, t().previewTarget);
       const ownerId = projectPreviewOwner(group.id);
       const conv: Conversation = {
         id: ownerId,
@@ -5202,7 +5910,7 @@ export function createApp({
         createdAt: 0,
         updatedAt: 0,
         agents: [],
-        settings: { mode: 'relay', rounds: 1, maxHops: 1, permission: 'read-only', cwd: root },
+        settings: { mode: 'relay', rounds: 1, maxHops: 1, permission: 'read-only', ...cwdSettings(roots) },
         messages: [],
         agentState: {},
         worktrees: {},
@@ -5264,7 +5972,82 @@ export function createApp({
     const browser = sessions.get(c.req.raw);
     const live = browser && auth ? () => auth.hasSession(browser) : undefined;
     c.header('cache-control', 'no-store');
-    return c.json(await previews.start(ownerId, target, address, parent.origin, c.req.raw.signal, live, alive, browser));
+    const wantsStream = c.req.header('accept')?.toLowerCase().includes('text/event-stream') ?? false;
+    if (!wantsStream) {
+      return c.json(await previews.start(ownerId, target, address, parent.origin, c.req.raw.signal, live, alive, browser));
+    }
+    return streamSSE(c, async (stream) => {
+      const ctrl = new AbortController();
+      const queue: Array<{ data: string; isReady?: boolean }> = [];
+      let done = false;
+      let startedSession: { id: string } | undefined;
+      let readySent = false;
+      let wake: (() => void) | undefined;
+      const abort = () => {
+        ctrl.abort();
+        wake?.();
+      };
+      c.req.raw.signal.addEventListener('abort', abort, { once: true });
+      if (c.req.raw.signal.aborted) abort();
+      stream.onAbort(abort);
+      const unsubRevoke = watchSessionRevoke(c, abort);
+      const push = (payload: unknown, isReady = false) => {
+        queue.push({ data: JSON.stringify(payload), isReady });
+        wake?.();
+      };
+      const running = previews
+        .start(ownerId, target, address, parent.origin, ctrl.signal, live, alive, browser, (progress) => {
+          push({ type: 'progress', ...progress });
+        })
+        .then(
+          (session) => {
+            startedSession = session;
+            push({ type: 'ready', session }, true);
+          },
+          (err: unknown) => {
+            if (ctrl.signal.aborted) return;
+            const status = err instanceof HttpError ? err.status : 500;
+            const message = err instanceof Error ? err.message : t().previewFailed;
+            const code = err instanceof HttpError ? err.code : undefined;
+            push({ type: 'error', status, message, ...(code ? { code } : {}) });
+          },
+        )
+        .finally(() => {
+          done = true;
+          wake?.();
+        });
+      let ping = Date.now();
+      try {
+        while (!stream.aborted && !ctrl.signal.aborted) {
+          while (queue.length && !stream.aborted && !ctrl.signal.aborted) {
+            const item = queue.shift()!;
+            await stream.writeSSE({ data: item.data });
+            if (item.isReady) readySent = true;
+          }
+          if (done || stream.aborted || ctrl.signal.aborted) break;
+          await new Promise<void>((resolve) => {
+            const timer = setTimeout(resolve, 15_000);
+            wake = () => {
+              clearTimeout(timer);
+              resolve();
+            };
+          });
+          wake = undefined;
+          if (!done && !stream.aborted && !ctrl.signal.aborted && Date.now() - ping >= 15_000) {
+            ping = Date.now();
+            await stream.writeSSE({ event: 'ping', data: '' });
+          }
+        }
+      } finally {
+        if (!done) ctrl.abort();
+        unsubRevoke();
+        c.req.raw.signal.removeEventListener('abort', abort);
+        await running.catch(() => {});
+        if (startedSession && !readySent) {
+          await previews.stop(ownerId, startedSession.id).catch(() => {});
+        }
+      }
+    });
   });
   // A container preview's terminal: what it shows, as SSE, for the browser that started it.
   const PREVIEW_STREAM_QUEUE = 2 * 1024 * 1024;
@@ -5450,9 +6233,9 @@ export function createApp({
   function scopeRoots(c: Context): ReturnType<typeof fileRoots> {
     const id = c.req.param('id') ?? '';
     if (c.req.path.startsWith('/api/groups/')) {
-      const root = getTaskGroup(id).task?.root;
-      if (!root || !isSafeConfiguredRoot(root, [root])) throw new HttpError(404, t().fileRootNotFound);
-      return [{ id: 'cwd', path: root }];
+      const roots = projectRootsOf(getTaskGroup(id).task);
+      if (!roots.length || roots.some((r) => !isSafeConfiguredRoot(r, roots))) throw new HttpError(404, t().fileRootNotFound);
+      return roots.map((path, i) => ({ id: i === 0 ? 'cwd' : `cwd:${i}`, path, ...(i ? { cwd: i } : {}) }));
     }
     const conv = getConv(id);
     return fileRoots(conv);

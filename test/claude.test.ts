@@ -409,10 +409,10 @@ describe('claude parser: subagents, background tasks and notes about its own run
       line({ type: 'system', subtype: 'init', tools: [] });
     });
     expect(events).toEqual([
-      { type: 'notice', text: "Claude Code compacted the conversation's context to make room." },
-      { type: 'notice', text: "Claude Code could not compact the conversation's context: Not enough messages to compact" },
-      { type: 'notice', text: "Claude Code's request to its model failed; retrying (attempt 2 of 10): overloaded" },
-      { type: 'notice', text: 'Claude Code switched models from claude-fable-5 to claude-opus-5-5.' },
+      { type: 'notice', text: "Anthropic Claude Code compacted the conversation's context to make room." },
+      { type: 'notice', text: "Anthropic Claude Code could not compact the conversation's context: Not enough messages to compact" },
+      { type: 'notice', text: "Anthropic Claude Code's request to its model failed; retrying (attempt 2 of 10): overloaded" },
+      { type: 'notice', text: 'Anthropic Claude Code switched models from claude-fable-5 to claude-opus-5-5.' },
     ]);
   });
 });

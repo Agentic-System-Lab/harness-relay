@@ -4,6 +4,7 @@ import { HttpError } from '../errors';
 import { t } from '../i18n';
 import { COMPOSE_NAMES, type PreviewService } from '../previewCompose';
 import { previewPlan, shownCommand } from '../previewContainer';
+import { parsePreviewPackage, serverNeedsBuild } from '../previewDockerPackages';
 import { PREVIEW_NODE_MAJOR } from '../previewRuntime';
 import type { NeonDatabase } from './neon';
 
@@ -198,7 +199,17 @@ export function publishSpec(source: PublishSource): PublishSpec {
   }
   if (source.mode === 'server') {
     const ws = workspaceFlag(source.workspace);
-    const build = `npm ci --include=dev${ws ? ws + ' --include-workspace-root' : ''}`;
+    const manifestKey = source.workspace ? source.workspace + '/package.json' : 'package.json';
+    const manifest = source.files.get(manifestKey);
+    let runsBuild = false;
+    if (manifest) {
+      try {
+        runsBuild = serverNeedsBuild(parsePreviewPackage(manifest));
+      } catch {
+        runsBuild = false;
+      }
+    }
+    const build = `npm ci --include=dev${ws ? ws + ' --include-workspace-root' : ''}` + (runsBuild ? ` && npm run build${ws}` : '');
     const start = 'npm start' + ws;
     return {
       kind: 'server',

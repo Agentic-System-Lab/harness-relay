@@ -291,28 +291,30 @@
           <h2 id="share-title">Share it with your phone</h2>
           <p>
             Your phone can open the same chats as your computer, wherever you are. On the computer, open
-            <b>Settings → Notifications → Open on another device</b>: it shows what to set up once, then the code your phone
-            scans to sign in.
+            <b>Settings → Notifications → Open on another device</b>: it walks through the two computer-side Tailscale steps first,
+            verifies the configuration will survive computer restarts, and then generates the sign-in QR code for your phone.
           </p>
           <p>
             Harness Relay stays on your computer, with your members, projects and sign-ins. The phone reaches it through
             <a href="https://tailscale.com">Tailscale</a>, a private network of your own devices, so Harness Relay is never
-            opened to your Wi-Fi or the internet. Install Tailscale on the computer and on the phone (the Tailscale app), signed in
-            to the same Tailscale account. Then, with the desktop app:
+            opened to your Wi-Fi or the internet. Complete these two steps on the computer first:
           </p>
           <ol class="doc-steps">
             <li>
-              Open Harness Relay's menu (the three dots in the menu bar on macOS, in the system tray on Windows and Linux) and
-              choose <b>Share with your phone (Tailscale)…</b>.
+              <b>Step 1 — Install and sign in to Tailscale</b>: install Tailscale on the computer (and on the phone with the
+              Tailscale app) and sign in to the same Tailscale account. On a Mac, the Tailscale app is enough.
             </li>
             <li>
-              The first time, if your tailnet does not allow sharing or HTTPS yet, the app opens Tailscale's page for it in
-              your browser. Allow it there, then choose <b>Share with your phone</b> again.
+              <b>Step 2 — Click “Set up Tailscale on this computer”</b> in <b>Settings → Notifications → Open on another device</b>
+              (or choose <b>Share with your phone (Tailscale)…</b> in the desktop app’s menu bar / system tray). Harness Relay
+              configures persistent background sharing (<code>tailscale serve --bg</code>), verifies it stays active after restarting
+              your computer, saves this computer’s <code>.ts.net</code> address automatically, and enables <b>Open at login</b> in
+              the desktop app.
             </li>
             <li>
-              When sharing is ready, the app opens <b>Settings → Notifications → Open on another device</b> on the computer.
-              If the phone needs Tailscale, scan the download QR code and sign in with the same account.
-              <b>Copy phone address</b> in the tray menu also copies the private HTTPS address.
+              The first time, if your tailnet does not allow Serve or HTTPS yet, Harness Relay shows Tailscale’s approval link.
+              Allow it there, then click <b>Set up Tailscale on this computer</b> again. If the phone needs Tailscale, scan the
+              download QR code on the same page and sign in with the same account.
             </li>
           </ol>
         </section>
@@ -320,15 +322,14 @@
         <section id="sign-in" aria-labelledby="sign-in-title">
           <h2 id="sign-in-title">Sign the phone in</h2>
           <p>
-            With Tailscale connected, open <b>Settings → Notifications → Open on another device</b> on the computer and choose
-            <b>Sign in another device</b>. Scan the sign-in QR code with your phone. It works once, for ten minutes. You can also
+            Once Steps 1 and 2 on the computer show as ready and Tailscale is connected on your phone, click
+            <b>Sign in another device</b> on the computer and scan the sign-in QR code with your phone. It works once, for ten minutes. You can also
             open the private HTTPS address on the phone and enter the code on its <b>Continue on this device</b> page. The same guide shows how to add the home-screen icon and enable notifications.
           </p>
           <ul>
             <li><b>The folders</b> are on the computer, not on the phone.</li>
             <li>
-              <b>Files the members make</b> (a PDF, slides, a spreadsheet): tap the link in the reply, or <b>Download</b> in
-              <b>Files</b>, and the file is saved on the phone.
+              <b>Files the members make</b> (a PDF, Office documents, slides, spreadsheets): open them directly in <b>Files</b> to preview on the phone, or tap the link in the reply / <b>Download</b> in <b>Files</b> to save them on the phone.
             </li>
             <li>
               <b>Conversations keep running</b> on the computer when the phone locks or you close the page. When you come
@@ -349,9 +350,9 @@
           </p>
           <h3 id="iphone-and-ipad">iPhone and iPad</h3>
           <ol class="doc-steps">
-            <li>Open the address in Safari.</li>
+            <li>Open the address in Safari and sign in by scanning the QR code (or entering the code).</li>
             <li>Tap <b>Share</b> (if you don't see it, tap the button with three dots first), then <b>Add to Home Screen</b>.</li>
-            <li>If you see <b>Open as Web App</b>, keep it on, then tap <b>Add</b>.</li>
+            <li>If you see <b>Open as Web App</b>, keep it on, then tap <b>Add</b>. On iOS / iPadOS 17.2 and later, opening the new Home Screen icon carries your HTTPS sign-in over automatically — you do not need to enter a new code.</li>
           </ol>
           <h3 id="android">Android</h3>
           <ol class="doc-steps">
@@ -409,9 +410,9 @@
         <section id="keep-running" aria-labelledby="keep-running-title">
           <h2 id="keep-running-title">Keep it reachable</h2>
           <p>
-            The phone reaches Harness Relay only while the computer is awake and Harness Relay runs. In the app's menu, turn on
-            <b>Open at login</b>, so it starts again after a restart, and <b>Keep this computer awake while running</b>. A
-            MacBook still sleeps when you close its lid.
+            The phone reaches Harness Relay only while the computer is awake and Harness Relay runs. For new desktop installs,
+            <b>Open at login</b> (so it starts again after a restart) and <b>Keep this computer awake while running</b> are on by
+            default—you can check or toggle them in the app's menu. A MacBook still sleeps when you close its lid.
           </p>
           <h3 id="keep-running-from-source">Without the desktop app</h3>
           <p>

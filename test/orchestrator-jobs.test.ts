@@ -153,6 +153,7 @@ describe('background jobs in a conversation', () => {
   it('gives the job tools only while the tool library has them on, in a chat that may edit files', async () => {
     const grants = fakeGateway();
     standInJobs();
+    settings.tools.update({ relayTools: { browser: [] } });
     const conv = solo();
     await orchestrator.send(conv.id, 'first');
     await finish(conv.id);
@@ -191,6 +192,7 @@ describe('background jobs in a conversation', () => {
     try {
       const grants = fakeGateway();
       standInJobs();
+      settings.tools.update({ relayTools: { browser: [] } });
       const conv = solo();
       await orchestrator.send(conv.id, 'first');
       await finish(conv.id);

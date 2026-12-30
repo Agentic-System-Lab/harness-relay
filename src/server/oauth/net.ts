@@ -4,7 +4,8 @@ import { request as httpsRequest } from 'node:https';
 import { isIP, type LookupFunction } from 'node:net';
 import { Readable } from 'node:stream';
 import { t } from '../i18n';
-import { isLocalHost, isPrivateAddress, localAddresses } from '../relaySandbox';
+import { isLocalHost, isLoopbackHost, isPrivateAddress, localAddresses, relayPorts } from '../relaySandbox';
+import { getWslHostBridge, wslBridgeRequestOptions } from '../wslHostBridge';
 import type { ProviderRequest } from './broker';
 
 /*
@@ -92,13 +93,26 @@ const NO_BODY = [101, 204, 205, 304];
  */
 export function pinnedSend(url: URL, r: ProviderRequest, addresses: readonly string[] | undefined): Promise<Response> {
   return new Promise<Response>((resolve, reject) => {
+    const signal = r.signal ? AbortSignal.any([AbortSignal.timeout(r.timeoutMs), r.signal]) : AbortSignal.timeout(r.timeoutMs);
+    const bridge = getWslHostBridge();
+    const targetPort = Number(url.port || (url.protocol === 'https:' ? 443 : 80));
+    const useBridge = Boolean(
+      bridge?.connected() &&
+      (url.protocol === 'http:' || url.protocol === 'https:') &&
+      isLoopbackHost(url.hostname) &&
+      (!addresses || addresses.every((a) => isLoopbackHost(a))) &&
+      !relayPorts().includes(targetPort),
+    );
     const req = (url.protocol === 'https:' ? httpsRequest : httpRequest)(url, {
       method: r.method,
       headers: { ...r.headers, ...(r.body !== undefined ? { 'content-length': String(Buffer.byteLength(r.body)) } : {}) },
-      signal: r.signal ? AbortSignal.any([AbortSignal.timeout(r.timeoutMs), r.signal]) : AbortSignal.timeout(r.timeoutMs),
-      // A connection of its own: none kept for another request, which may have been checked for other addresses.
-      agent: false,
-      ...(addresses ? { lookup: pinnedLookup(addresses) } : {}),
+      signal,
+      // Either pass `createConnection` without `agent` (Node silently ignores `createConnection`
+      // whenever `agent: false` is set, and without `agent` each request still opens its own
+      // non-pooled connection), or use `agent: false` with optional pinned DNS lookup.
+      ...(useBridge
+        ? wslBridgeRequestOptions(url.protocol as 'http:' | 'https:', bridge!, signal)
+        : { agent: false, ...(addresses ? { lookup: pinnedLookup(addresses) } : {}) }),
     });
     req.on('response', (res: IncomingMessage) => {
       try {

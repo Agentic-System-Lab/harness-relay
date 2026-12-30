@@ -1007,7 +1007,7 @@ async function acpSession(
       throw new AgentRunError(f ? t().openCancelled(cli, f.tool, f.reason) : t().openCancelledNoReason(cli));
     }
     // The model refused: the turn failed, so the rows it left open did not finish either.
-    if (result?.stopReason === 'refusal') throw new AgentRunError(t().openRefusal(cli));
+    if (result?.stopReason === 'refusal') throw new AgentRunError(t().openRefusal(cli), false, undefined, undefined, true);
     // A turn the agent ended without finishing it (`endTurn` throws): its open rows did not finish either.
     spec.endTurn?.(result, ctx, sessionId);
     ended = ending;

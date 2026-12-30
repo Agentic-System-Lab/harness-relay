@@ -256,8 +256,8 @@
               <summary>Pin, group and search</summary>
               <ol>
                 <li><a href="#organize" aria-label="Pin, group and search overview">Overview</a></li>
-                <li><a href="#pin-a-conversation">Pin a conversation</a></li>
-                <li><a href="#conversation-groups">Groups</a></li>
+                <li><a href="#pin-a-conversation">Pin chats, groups, and projects</a></li>
+                <li><a href="#conversation-groups">Groups &amp; reordering</a></li>
                 <li><a href="#task-groups">Projects</a></li>
                 <li><a href="#search-conversations">Search</a></li>
                 <li><a href="#ask-lead">Ask the lead member</a></li>
@@ -395,22 +395,25 @@
 
         <section id="organize" aria-labelledby="organize-title">
           <h2 id="organize-title">Pin, group and search</h2>
-          <h3 id="pin-a-conversation">Pin a conversation</h3>
+          <h3 id="pin-a-conversation">Pin chats, groups, and projects</h3>
           <p>
-            In an open chat, choose <b>⋯ → Pin</b> at the top right, or <b>Pin</b> in its row's <b>⋯</b> in the sidebar.
-            With a mouse you can also point at the row and click the pin in its top-left corner.
-            The chat appears under <b>Pinned</b> above your projects and groups and stays in its group too. Choose
-            <b>Unpin</b> in either <b>⋯</b>, or the yellow pin in the sidebar, to remove it from <b>Pinned</b>. Pins are the
-            same in every browser you use.
+            You can pin conversations, plain groups, and projects to the top of the sidebar. In an open chat or on a
+            project’s page, click the pin button to the left of its title (or choose <b>⋯ → Pin</b> at the top right of
+            a chat), or choose <b>Pin</b> in any conversation’s, group’s, or project’s <b>⋯</b> in the sidebar. With a
+            mouse you can also point at any row and click the pin in its top-left corner.
+            Pinned items appear together under <b>Pinned</b> above your projects and groups (newest pinned first) while
+            staying in their original section too. Pinned groups and projects start collapsed to keep <b>Pinned</b>
+            compact—click their chevron to expand their chats in place. Choose <b>Unpin</b> in <b>⋯</b>, or click the
+            yellow pin, to remove an item from <b>Pinned</b>. Pins and order sync across every browser you use.
           </p>
           <figure class="doc-figure">
             <picture>
               <source media="(max-width: 600px)" srcset="../../assets/media/docs/pin-phone-en.webp" width="390" height="680" />
               <img src="../../assets/media/docs/pin-en.webp" width="1280" height="660" loading="lazy" alt="The open More menu shows Unpin for the pinned desktop chat and Pin for the unpinned phone chat." />
             </picture>
-            <figcaption>Open ⋯ on desktop or phone to pin or unpin the chat.</figcaption>
+            <figcaption>Open ⋯ on desktop or phone to pin, unpin, or reorder items.</figcaption>
           </figure>
-          <h3 id="conversation-groups">Groups</h3>
+          <h3 id="conversation-groups">Groups &amp; reordering</h3>
           <ul>
             <li>
               <b>Make a group</b>: choose <b>New group</b> in the <b>▾</b> beside <b>New chat</b>—the group name field
@@ -418,15 +421,23 @@
               A group sorts chats that aren't in a project: its chats share nothing.
             </li>
             <li>
-              <b>Move a conversation</b>: drag it onto a group (where it can go is outlined, and the place under the
-              pointer says <b>Drop to move it here</b>), or choose <b>Move to…</b> in its <b>⋯</b> and pick a project, a
-              group or <b>Chats</b>. On a phone or tablet, use <b>Move to…</b>.
+              <b>Drag to reorder</b>: with a mouse, drag items to arrange them in your preferred order across every
+              section—among <b>Pinned</b> items (mixing chats, projects, and groups), among <b>Projects</b>, among
+              <b>Groups</b>, among chats inside a group or project, and among standalone chats in <b>Chats</b>. A blue
+              insertion line shows where the item will land, and your custom order is saved across reloads and devices.
+              On a phone, tablet, or keyboard, open any row’s <b>⋯</b> and choose <b>Move up</b> or <b>Move down</b>.
+            </li>
+            <li>
+              <b>Move a conversation between groups</b>: drag it onto another group, project, or <b>Chats</b> (where it
+              can go is outlined, and the place under the pointer says <b>Drop to move it here</b>; reordering within
+              the same project never triggers the project move warning), or choose <b>Move to…</b> in its <b>⋯</b> and
+              pick a project, a group or <b>Chats</b>. On a phone or tablet, use <b>Move to…</b>.
             </li>
             <li>
               <b>Chats</b> comes last and always exists: conversations in no group are there. Deleting a group moves its
               conversations back to <b>Chats</b>, unless you tick <b>Also delete the N chats in it</b> in its dialog.
             </li>
-            <li>Click a group's name to collapse it. To rename or delete it, choose <b>Rename group</b> or <b>Delete group</b> in its <b>⋯</b>.</li>
+            <li>Click a group's name to collapse it. To pin, reorder, rename, or delete it, open its <b>⋯</b> menu.</li>
           </ul>
           <p>
             Once you have groups, the lead member sorts each new conversation for you: it reads the first message and puts
@@ -548,14 +559,16 @@
               <tr>
                 <th scope="row">Harness Relay stops mid-run</th>
                 <td>
-                  An update, a restart or a crash: once it is back, the team carries on by itself, the members it cut off
-                  first. Their replies say <b>(cut off when Harness Relay stopped)</b>, and each is told that what it did is
-                  done. After two times in a row, or once you changed the team's mode, it waits for you: press
-                  <b>Let the team continue</b>. Until it carries on, <b>Stop</b> stops it as it starts. A team design, the
-                  team checks or the lead member's review that was under way does not carry on by itself: a note says what
-                  to press. A run cut off while it was still being set up carries on from its start; when an automation's
-                  team design is cut off that way in its own chat, its event is sent again a few minutes later. If you had
-                  answered one member alone, that member carries on and the others still wait for your answer.
+                  An update, a restart or a crash: once it is back, the conversation carries on by itself — interrupted
+                  turns resume with the cut-off members first (marked <b>(cut off when Harness Relay stopped)</b> and told
+                  that what they did is done), and an interrupted team design, team checks run, lead member's review, side
+                  follow-up, or cross-project relay also carries on automatically. After 10 times in a row by default (adjustable
+                  from 0–20 in <b>Settings → Advanced → Runtime limits</b>), or once you changed the team's mode, it waits
+                  for you: press <b>Let the team continue</b> (or the button the note names). Until it carries on,
+                  <b>Stop</b> stops it as it starts. A run cut off while it was still being set up carries on from its
+                  start; if an automation's run in its own chat cannot carry on (e.g. limit set to 0), its event is sent
+                  again a few minutes later. If you had answered one member alone, that member carries on and the others
+                  still wait for your answer.
                 </td>
               </tr>
               <tr>
@@ -642,15 +655,15 @@
           <h2 id="files-title">Browse the files</h2>
           <p>
             <b>⋯ → Files</b>, at the top of the chat, opens the conversation's folder. Click a file to preview it:
-            code with line numbers, formatted Markdown, CSV and TSV tables (with <b>Preview</b> / <b>Source</b>), Jupyter notebook cells and their saved outputs, images and videos;
-            audio files play with your browser's own controls. Nothing in a file scrolls sideways, at any width: long lines
-            wrap, each line's number beside its first row, and a Markdown, CSV or TSV table too wide for the panel shows a card for each
+            code with line numbers, formatted Markdown, CSV and TSV tables (with <b>Preview</b> / <b>Source</b>), Jupyter notebook cells and their saved outputs, PDFs page by page, common Office, OpenDocument, RTF, and single-file Apple iWork files (<code>.docx</code>, <code>.xlsx</code>, <code>.pptx</code>, <code>.odt</code>, <code>.ods</code>, <code>.odp</code>, <code>.rtf</code>, <code>.pages</code>, <code>.numbers</code>, <code>.key</code>), images and videos;
+            audio files play with your browser's own controls. Every Office preview is parsed locally in the browser without running macros or loading remote content, and displays an explicit notice at the top explaining differences and limitations compared to native Office (such as layout, pagination, formula recalculation, charts, animations, or cover-only previews for modern iWork files). Nothing in a file scrolls sideways, at any width: long lines
+            wrap, each line's number beside its first row, and a Markdown, CSV/TSV, or Office table too wide for the panel shows a card for each
             row, each cell under its column's name. Only a formula too wide to wrap, or a diagram you show at actual size,
             scrolls in its own box.
           </p>
           <ul>
-            <li><b>Download</b> saves any file to the device you are using, a phone included, also one that cannot be previewed, such as a PDF or slides.</li>
-            <li><b>Copy contents</b> puts all of a text file on the clipboard, such as code, Markdown (its source) or a CSV, in one click. Files that are not text, empty files, text that is not UTF-8 and files over 512 KB, which show their beginning only, have none: download those. Where there is little room it shows its icon only, or moves under <b>⋯</b>.</li>
+            <li><b>Download</b> saves any file to the device you are using, a phone included, including files that cannot be previewed or when you need native Office layout and editing.</li>
+            <li><b>Copy contents</b> puts all of a text file on the clipboard, such as code, Markdown (its source) or a CSV, in one click. Files that are not text, empty files, text that is not UTF-8, PDFs, Office/RTF files, and files over 512 KB, which show their beginning only, have none: download those. Where there is little room it shows its icon only, or moves under <b>⋯</b>.</li>
             <li><b>Copy path</b> copies the file's full path.</li>
             <li>
               The download button at the end of the toolbar saves the folder you are in as a ZIP file; so does the one
@@ -683,8 +696,8 @@
             <b>View code</b>, and live <b>Edit</b> (with Reset and <code>@Member</code> handoff), step across versions
             (<code>v1</code>, <code>v2</code>…) with automatic sync when a newer version arrives, test <b>Fit / Tablet / Mobile</b>
             widths or diagram zoom, copy or download (HTML, SVG, or 2× PNG), and expand to <b>Fullscreen</b>. Click
-            <b>Point &amp; ask</b> to pick an element or drag a box and tag <code>@Member</code> to ask a question or request a change (<b>Reselect</b> clears
-            all selection overlays); runtime or offline-isolation errors appear below with <b>Ask @Member to fix</b>.
+            <b>Point &amp; ask</b> to pick an element or drag a box, preview the selected-region screenshot, type or dictate with the microphone button, and tag <code>@Member</code> to ask a question or request a change (<b>Reselect</b> clears
+            all selection overlays)—sent questions appear directly in the chat bubble with both your question and the highlighted region screenshot; runtime or offline-isolation errors appear below with <b>Ask @Member to fix</b>.
           </p>
           <h3 id="app-preview">Try an app the team made</h3>
           <p>Select an HTML page, a Node project’s <code>package.json</code>, or a <code>Dockerfile</code> or compose file and choose <b>Preview app</b>. The same button appears beside a file link in a reply. For a folder containing <code>index.html</code>, <code>package.json</code>, <code>Dockerfile</code>, or a compose file, choose <b>Preview this folder</b> (the button appears only for eligible folders). In parallel mode a reply opens the member’s own files.</p>
@@ -695,7 +708,7 @@
             </a>
             <figcaption>Try the page directly in the preview panel.</figcaption>
           </figure>
-          <p>Relay detects how to start the app. A static HTML page opens directly, including from a folder with <code>index.html</code>; in a folder too large to copy whole, such as the top of a big folder, it opens with only itself and the files it uses. For an npm project with a lockfile, Relay runs <code>npm start</code> if the project has a start script or a default <code>server.js</code>, or <code>npm run build</code> for a build-only frontend. A <code>Dockerfile</code> or <code>compose.yaml</code> runs in any language: the panel shows its build in a terminal, then the app’s page once it serves one; a program that runs in a terminal stays there, where you type into it, run it again with other arguments or open a shell.</p>
+          <p>Relay detects how to start the app and shows live build and startup progress with a progress bar while preparing it. A static HTML page opens directly, including from a folder with <code>index.html</code>; in a folder too large to copy whole, such as the top of a big folder, it opens with only itself and the files it uses. For an npm project with a lockfile, Relay runs <code>npm start</code> if the project has a start script or a default <code>server.js</code> (running <code>npm run build</code> first whenever a build script is also present), or <code>npm run build</code> for a build-only frontend. A <code>Dockerfile</code> or <code>compose.yaml</code> runs in any language: the panel shows its build in a terminal, then the app’s page once it serves one; a program that runs in a terminal stays there, where you type into it, run it again with other arguments or open a shell.</p>
           <figure class="doc-figure">
             <a href="../../assets/media/docs/app-preview-terminal-en.webp">
               <img src="../../assets/media/docs/app-preview-terminal-en.webp" width="768" height="450" alt="A terminal app built from its Dockerfile in the preview panel, with Run again, Command and Open a shell above it." loading="lazy" />
@@ -709,7 +722,7 @@
             </a>
             <figcaption>Choose Install Docker on the computer running Relay. The preview opens automatically when the engine is ready.</figcaption>
           </figure>
-          <p>Choose <b>Point &amp; ask</b> to click an element or drag a box on the running page and tag <code>@Member</code> with a question or change request (<b>Reselect</b> clears the selection box); when the member finishes updating files in the open preview folder, the preview refreshes automatically (container previews below full access prompt you with <b>Rebuild preview</b> first). Switch to <b>Edit</b> to edit text files in writable preview folders and save to refresh or rebuild the preview right away, or hand your edits to a member (read-only folders and worktrees show read-only code and let you tag a member via <b>Point &amp; ask</b>). Choose <b>Add errors to message</b> and describe what you clicked before sending. Agents in this conversation can also verify the app end-to-end before reporting done with <code>preview_verify</code> (building, launching, and rendering it inside an isolated preview and headless browser to catch console errors, CSP violations, failed assets, and blank pages) or inspect the running preview read-only with <code>preview_observe</code> (status, snapshot version, recent logs, captured iframe console errors, and an optional read-only HTTP probe scoped strictly to this conversation’s preview, with secrets masked). Use <b>Refresh</b> to reload the app's page within its current run. After an edit, <b>Rebuild preview</b> loads a fresh copy. Reloading the Relay chat closes the preview. <b>Stop preview</b> closes the run and discards temporary backend data. Phones also need a <a href="https://github.com/Agentic-System-Lab/harness-relay/blob/main/docs/remote-access.md#app-previews">dedicated HTTPS preview domain</a>.</p>
+          <p>Choose <b>Point &amp; ask</b> to click an element or drag a box on the running page, preview the selected-region screenshot, type or dictate with the microphone button, and tag <code>@Member</code> with a question or change request (<b>Reselect</b> clears the selection box)—sent questions appear directly in the chat bubble with both your question and the highlighted region screenshot; when the member finishes updating files in the open preview folder, the preview refreshes automatically (container previews below full access prompt you with <b>Rebuild preview</b> first). Switch to <b>Edit</b> to edit text files in writable preview folders and save to refresh or rebuild the preview right away, or hand your edits to a member (read-only folders and worktrees show read-only code and let you tag a member via <b>Point &amp; ask</b>). Choose <b>Add errors to message</b> and describe what you clicked before sending. Agents in this conversation can also verify the app end-to-end before reporting done with <code>preview_verify</code> (building, launching, and rendering it inside an isolated preview and headless browser to catch console errors, CSP violations, failed assets, and blank pages) or inspect the running preview read-only with <code>preview_observe</code> (status, snapshot version, recent logs, captured iframe console errors, and an optional read-only HTTP probe scoped strictly to this conversation’s preview, with secrets masked). Use <b>Refresh</b> to reload the app's page within its current run. After an edit, <b>Rebuild preview</b> loads a fresh copy. Reloading the Relay chat closes the preview. <b>Stop preview</b> closes the run and discards temporary backend data. Phones also need a <a href="https://github.com/Agentic-System-Lab/harness-relay/blob/main/docs/remote-access.md#app-previews">dedicated HTTPS preview domain</a>.</p>
           <h3 id="app-publish">Publish an app</h3>
           <p>Once a preview works, <b>Publish</b> in the preview panel puts it online in your own free accounts: <a href="https://render.com">Render</a> runs the site or backend, and <a href="https://neon.com">Neon</a> keeps its PostgreSQL database. Set them up once in <b>Settings → Advanced → Publish to the cloud</b> with their API keys (step by step: <a href="#render-setup">Render</a>, <a href="#neon-setup">Neon</a>), and have the GitHub CLI (<code>gh</code>) signed in, as for sharing. Render builds each app from a private repository in your GitHub account, so let <a href="https://github.com/apps/render/installations/new">Render's GitHub app</a> access your repositories.</p>
           <figure class="doc-figure">
@@ -782,8 +795,9 @@
             conversations</b> gives the new link for each.
           </p>
           <p>
-            <b>Settings → Advanced → Shared conversations</b> lists every link you made. Removing one deletes it on GitHub, so the
-            link and its files stop working.
+            <b>Settings → Advanced → Shared conversations</b> lists every link you made (both single conversations and
+            <a href="../projects/#share">shared projects</a>). Removing one deletes it on GitHub, so the link and its
+            files stop working.
           </p>
         </section>
 

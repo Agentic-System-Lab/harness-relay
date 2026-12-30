@@ -16,22 +16,31 @@ const settings = {
   nativeOff: () => [],
   nativeItems: () => ({}),
 };
-const names = { slack: 'slack.slack_read_user_profile' };
-function catalog(app: HostedApp) {
+const names = { slack: 'slack.slack_read_user_profile' } as const;
+function catalog(app: keyof typeof names) {
   const name = names[app];
+  const tools: Record<
+    string,
+    {
+      name: string;
+      _meta: { connector_id: string | undefined; link_id: string };
+      annotations: { readOnlyHint: boolean };
+      inputSchema: { type: string; required?: string[] };
+    }
+  > = {
+    [name]: {
+      name,
+      _meta: { connector_id: HOSTED_APPS[app].codexConnector, link_id: 'link-fixture' },
+      annotations: { readOnlyHint: true },
+      inputSchema: { type: 'object' },
+    },
+  };
   return {
     data: [
       {
         name: 'codex_apps',
         httpOrigin: 'https://chatgpt.com',
-        tools: {
-          [name]: {
-            name,
-            _meta: { connector_id: HOSTED_APPS[app].codexConnector, link_id: 'link-fixture' },
-            annotations: { readOnlyHint: true },
-            inputSchema: { type: 'object' },
-          },
-        },
+        tools,
       },
     ],
     nextCursor: null,
@@ -169,6 +178,11 @@ describe('hosted connector checks', () => {
     expect(codexHostedSnapshot([{ id: HOSTED_APPS.slack.codexConnector, isAccessible: true, isEnabled: true }]).slack).toBe('unknown');
     expect(codexHostedSnapshot([{ id: HOSTED_APPS.slack.codexConnector, enabled: true, callable: true }])).toEqual({
       slack: 'available',
+      gmail: 'not-found',
+      'google-calendar': 'not-found',
+      'google-drive': 'not-found',
+      'outlook-mail': 'not-found',
+      'outlook-calendar': 'not-found',
     });
     expect(codexHostedSnapshot([{ id: HOSTED_APPS.slack.codexConnector, enabled: false, callable: false }]).slack).toBe('disabled');
     expect(codexHostedSnapshot([{ id: 'third-party-copy', runtimeName: 'Slack', enabled: true, callable: true }]).slack).toBe('not-found');

@@ -73,7 +73,7 @@ test.describe('lead review', () => {
     await expect(card).toContainText('The fake lead agent read 1 reply.');
     await expect(card.locator('.review-point')).toHaveCount(1);
     await expect(card.locator('.review-point')).toContainText('Risk');
-    await expect(card.locator('.review-quote')).toHaveText('Hello from Claude (Claude');
+    await expect(card.locator('.review-quote')).toHaveText('Hello from Claude (Anthropic');
     await expect(card).toContainText('The fake lead agent flags what @Claude said first.');
     await expect(card.locator('.review-step')).toHaveText([
       /You\s*Try the answer yourself\./,
@@ -83,7 +83,7 @@ test.describe('lead review', () => {
     const breakdown = page.locator('.question-usage').first();
     await breakdown.locator('summary').click();
     const table = breakdown.getByRole('table', { name: 'Question usage' });
-    await expect(table.locator('tbody th')).toHaveText(['Team planning', /Model check · Claude Code/, /@Claude/, 'Lead review']);
+    await expect(table.locator('tbody th')).toHaveText(['Team planning', /Model check · Anthropic Claude Code/, /@Claude/, 'Lead review']);
     await expect(table.locator('tfoot td')).toHaveText(['480', '160', '$0.0048']);
     await breakdown.locator('summary').click();
 
@@ -95,14 +95,14 @@ test.describe('lead review', () => {
           return h ? [...h].map((r) => (r as Range).toString()) : [];
         }),
       )
-      .toEqual(['Hello from Claude (Claude']);
+      .toEqual(['Hello from Claude (Anthropic']);
     const tag = reply.getByRole('button', { name: /1 to note/ });
     await expect(tag).toBeVisible();
     await tag.click();
     await expect(card).toHaveClass(/flash/);
     // The point's @name goes to the words it quotes, shown for a moment over their mark, and focus goes to their reply.
     await card.getByRole('button', { name: '@Claude' }).click();
-    await expect.poll(() => focusedWords(page)).toEqual(['Hello from Claude (Claude']);
+    await expect.poll(() => focusedWords(page)).toEqual(['Hello from Claude (Anthropic']);
     await expect(reply).toBeFocused();
     await expect.poll(() => focusedWords(page), { timeout: 5_000 }).toEqual([]);
 
@@ -119,12 +119,14 @@ test.describe('lead review', () => {
           return h ? [...h].map((r) => (r as Range).toString()) : [];
         }),
       )
-      .toEqual(['Hello from Claude (Claude', 'Hello from Claude (Claude']);
+      .toEqual(['Hello from Claude (Anthropic', 'Hello from Claude (Anthropic']);
 
     // The lead agent read the reply as it was written, and ran on its own state.
     const conv = await settled(relay, id);
     expect(conv.settings.leadReview).toBe(true);
-    expect(relay.fakeLog().some((e) => e.prompt?.includes('<reply n="1" from="@Claude (Claude Code)">\nHello from Claude'))).toBe(true);
+    expect(relay.fakeLog().some((e) => e.prompt?.includes('<reply n="1" from="@Claude (Anthropic Claude Code)">\nHello from Claude'))).toBe(
+      true,
+    );
 
     await page.reload();
     const followup = page.locator('.question-usage').nth(1);
@@ -171,7 +173,7 @@ test.describe('lead review', () => {
     const id = await openTeamChat(page, relay, [{ name: 'Claude', provider: 'claude' }], { leadReview: true });
     await send(page, 'Go e2e:slowreview');
     await finishedReply(page, 'Claude');
-    await expect(reviewCards(page).last()).toContainText("The lead member (Claude Code) is reviewing the team's replies…");
+    await expect(reviewCards(page).last()).toContainText("The lead member (Anthropic Claude Code) is reviewing the team's replies…");
     await expect(composer(page)).toHaveAttribute('placeholder', /The lead member is reviewing the replies/);
     // While it reviews, its card shows the team design card's mark, turning; stopped, its ✦ instead.
     const mark = reviewCards(page).last().locator('.logo-motion.plan-logo.turning');
@@ -190,7 +192,7 @@ test.describe('lead review', () => {
     );
     const prompt = relay.fakeLog().findLast((e) => e.prompt?.includes('with your review'))!.prompt!;
     expect(prompt).toContain('<message from="user">\nGo e2e:slowreview\n</message>');
-    expect(prompt).toContain('<reply n="2" from="@Claude (Claude Code)">');
+    expect(prompt).toContain('<reply n="2" from="@Claude (Anthropic Claude Code)">');
 
     // The failed card that ends the chat has the replies reviewed again (the stopped one before it does not): the
     // review alone, reading the same replies, on the same card.
@@ -390,7 +392,7 @@ test.describe('lead review', () => {
     // The point's @name links to the words it quotes, marked in the reply as in the chat (no script runs there).
     const target = /<a class="review-reply-link" href="#(quote-[^"]+-0)">@Claude<\/a>/.exec(body)?.[1];
     expect(target).toBeDefined();
-    expect(body).toContain(`<mark class="review-quote-mark risk" id="${target}">Hello from Claude (Claude</mark>`);
+    expect(body).toContain(`<mark class="review-quote-mark risk" id="${target}">Hello from Claude (Anthropic</mark>`);
     expect(body).toContain('Try the answer yourself.');
     // The design card's box, the step's button and the reply's tag are the app's own.
     expect(body).not.toContain('class="plan-review"');
@@ -427,7 +429,7 @@ test.describe('lead review', () => {
     await expect(reviewCards(page)).toHaveCount(2);
     const reply = await finishedReply(page, 'Claude');
     const card = reviewCards(page).last();
-    await expect(card.locator('.review-quote')).toHaveText('Hello from Claude (Claude');
+    await expect(card.locator('.review-quote')).toHaveText('Hello from Claude (Anthropic');
     await settled(relay, id);
     // The words are the reply's first: with the card in view, they are far above it.
     const messages = page.locator('.messages');
@@ -439,7 +441,7 @@ test.describe('lead review', () => {
 
     await card.getByRole('button', { name: '@Claude' }).click();
     await expect.poll(() => markOffCentre(page, 'risk')).toBeLessThan(30);
-    await expect.poll(() => focusedWords(page)).toEqual(['Hello from Claude (Claude']);
+    await expect.poll(() => focusedWords(page)).toEqual(['Hello from Claude (Anthropic']);
     // It stays there: the chat does not follow its end again.
     await page.waitForTimeout(500);
     expect(await markOffCentre(page, 'risk')).toBeLessThan(30);
@@ -591,7 +593,7 @@ test.describe('lead review', () => {
       await expect(firstTable.locator('tbody th')).toHaveText([
         'Decision model · First question · 72% · Not passed (threshold 85%)',
         'Team planning',
-        /Model check · Claude Code/,
+        /Model check · Anthropic Claude Code/,
         /@Claude/,
         'Decision model · Lead review · 96% · Passed · skip review (threshold 85%)',
       ]);
@@ -800,7 +802,7 @@ test.describe('lead review in Chinese, on a narrow phone', () => {
       await expect(firstTable.locator('tbody th')).toHaveText([
         '決策模型 · 首題分流 · 72% · 未過（閾值 85%）',
         '組隊規劃',
-        /模型檢查 · Claude Code/,
+        /模型檢查 · Anthropic Claude Code/,
         /@Claude/,
       ]);
       await expect(firstTable.locator('tbody tr').first().locator('td')).toHaveText(['—', '—', '—']);

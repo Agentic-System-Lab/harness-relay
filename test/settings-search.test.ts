@@ -290,7 +290,7 @@ describe('settings search: ranking', () => {
     expect(zhHits[0]).toBe('claude#limit');
     expect(zhHits).not.toContain('codex');
     const claudeLimit = entries.en.find((e) => e.id === 'claude#limit')!;
-    expect(claudeLimit).toMatchObject({ section: 'claude', anchor: 'settings-limit-claude', where: ['Members', 'Claude Code'] });
+    expect(claudeLimit).toMatchObject({ section: 'claude', anchor: 'settings-limit-claude', where: ['Members', 'Anthropic Claude Code'] });
     const openIds = entries.en.filter((e) => e.id.endsWith('#limit')).map((e) => e.id);
     expect(openIds).toEqual(['claude#limit', 'copilot#limit', 'opencode#limit', 'goose#limit']);
     const stepHits = ids(searchSettings(entries.en, 'steps per turn'));
@@ -348,6 +348,12 @@ describe('settings search: ranking', () => {
     expect(ids(searchSettings(entries.en, 'Microchip'))).toContain('apps#recommended-kit:hardware-design');
     expect(ids(searchSettings(entries.en, 'OWASP'))).toContain('apps#recommended-kit:cybersecurity');
     expect(ids(searchSettings(entries.en, 'Semgrep'))).toContain('apps#recommended-kit:cybersecurity');
+    expect(ids(searchSettings(entries.en, 'Manim'))).toContain('apps#recommended-kit:marketing-research');
+    expect(ids(searchSettings(entries.en, 'Manim'))).toContain('apps#recommended-kit:deep-research');
+    expect(ids(searchSettings(entries.en, 'HyperFrames'))).toContain('apps#recommended-kit:marketing-research');
+    expect(ids(searchSettings(entries.en, 'HyperFrames'))).toContain('apps#recommended-kit:product-design');
+    expect(ids(searchSettings(entries['zh-TW'], '數學動畫'))).toContain('apps#recommended-kit:deep-research');
+    expect(ids(searchSettings(entries['zh-TW'], '程式化影片'))).toContain('apps#recommended-kit:marketing-research');
     expect(ids(searchSettings(entries.en, 'Trivy'))).toContain('apps#recommended-kit:cybersecurity');
     expect(ids(searchSettings(entries.en, 'Socket'))).toContain('apps#recommended-kit:cybersecurity');
     expect(ids(searchSettings(entries.en, 'Promptfoo'))).toContain('apps#recommended-kit:cybersecurity');
@@ -389,7 +395,7 @@ describe('settings search: what the page shows', () => {
     expect(entryShown(entry('claude#env'), all)).toBe(true);
     expect(first('en', 'environment variables')).toBe('claude#env');
     expect(first('zh-TW', '環境變數')).toBe('claude#env');
-    expect(entry('claude#env').where).toEqual(['Members', 'Claude Code']);
+    expect(entry('claude#env').where).toEqual(['Members', 'Anthropic Claude Code']);
   });
 
   it('lists every other card, row and member whatever the page has', () => {

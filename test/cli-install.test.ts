@@ -1697,12 +1697,12 @@ describe('updating what it installed', () => {
     clis.install('codex');
     await ended(clis, 'codex');
     // Nothing kept yet.
-    await expect(withLang('en', () => clis.rollBack('codex'))).rejects.toThrow(/keeps no earlier version of Codex/);
+    await expect(withLang('en', () => clis.rollBack('codex'))).rejects.toThrow(/keeps no earlier version of OpenAI Codex/);
     state.version = '20.0.0';
     clis.update('codex');
     await ended(clis, 'codex');
     busy = true;
-    await expect(withLang('en', () => clis.rollBack('codex'))).rejects.toThrow(/before rolling Codex back/);
+    await expect(withLang('en', () => clis.rollBack('codex'))).rejects.toThrow(/before rolling OpenAI Codex back/);
     busy = false;
     state.mode = 'hold';
     state.version = '30.0.0';
@@ -1824,7 +1824,7 @@ describe('updating what it installed', () => {
     clis.install('codex');
     await ended(clis, 'codex');
     busy = true;
-    expect(() => withLang('en', () => clis.update('codex'))).toThrow(/before updating Codex/);
+    expect(() => withLang('en', () => clis.update('codex'))).toThrow(/before updating OpenAI Codex/);
     expect(() => clis.update('codex')).toThrow(expect.objectContaining({ status: 409 }));
     busy = false;
     state.mode = 'hold';

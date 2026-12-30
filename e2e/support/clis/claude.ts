@@ -8,7 +8,7 @@ export const claude: CliFacts = {
   provider: 'claude',
   bin: 'claude',
   name: 'Claude',
-  label: 'Claude Code',
+  label: 'Anthropic Claude Code',
   implemented: true,
   version: 'v2.1.999',
   sandbox: 'own',

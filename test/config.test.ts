@@ -21,7 +21,7 @@ describe('server configuration from the environment', () => {
       jobWakesInARow: 10,
       turnRetries: 2,
       modelSwitches: 2,
-      restartResumes: 2,
+      restartResumes: 10,
       turnHeartbeatMinutes: 15,
       freshHistoryMaxChars: 200_000,
       eventRetries: 2,
@@ -338,23 +338,24 @@ describe('server configuration from the environment', () => {
     expect(readConfig({ RELAY_JOBS_PER_CHAT: '3', RELAY_JOBS_RUNNING: '2' }).problems).toHaveLength(1);
   });
 
-  it('reads the automatic retries, model switches and restarts carried on from 0 (off) to 5', () => {
-    const set = readConfig({ RELAY_TURN_RETRIES: '0', RELAY_MODEL_SWITCHES: ' 5 ', RELAY_RESTART_RESUMES: '1' });
+  it('reads the automatic retries, model switches (0 to 5) and restarts carried on (0 to 20)', () => {
+    const set = readConfig({ RELAY_TURN_RETRIES: '0', RELAY_MODEL_SWITCHES: ' 5 ', RELAY_RESTART_RESUMES: '15' });
     expect(set.problems).toEqual([]);
-    expect(limitsOf(set.config)).toEqual({ ...DEFAULT_LIMITS, turnRetries: 0, modelSwitches: 5, restartResumes: 1 });
-    for (const [name, value] of [
-      ['RELAY_TURN_RETRIES', '6'],
-      ['RELAY_TURN_RETRIES', '-1'],
-      ['RELAY_MODEL_SWITCHES', 'two'],
-      ['RELAY_RESTART_RESUMES', '1.5'],
+    expect(limitsOf(set.config)).toEqual({ ...DEFAULT_LIMITS, turnRetries: 0, modelSwitches: 5, restartResumes: 15 });
+    for (const [name, value, max] of [
+      ['RELAY_TURN_RETRIES', '6', 5],
+      ['RELAY_TURN_RETRIES', '-1', 5],
+      ['RELAY_MODEL_SWITCHES', 'two', 5],
+      ['RELAY_RESTART_RESUMES', '1.5', 20],
+      ['RELAY_RESTART_RESUMES', '21', 20],
     ] as const) {
       const { config, problems } = readConfig({ [name]: value });
       expect(problems, `${name}=${value}`).toEqual([
-        expect.stringMatching(new RegExp(`^${name}=${value.replace('.', '\\.')} is not a whole number from 0 to 5\\.$`)),
+        expect.stringMatching(new RegExp(`^${name}=${value.replace('.', '\\.')} is not a whole number from 0 to ${max}\\.$`)),
       ]);
       expect(limitsOf(config)).toEqual(DEFAULT_LIMITS);
     }
-    expect(readEnvLimits({ RELAY_TURN_RETRIES: '0', RELAY_RESTART_RESUMES: '9' })).toEqual({ turnRetries: 0 });
+    expect(readEnvLimits({ RELAY_TURN_RETRIES: '0', RELAY_RESTART_RESUMES: '25' })).toEqual({ turnRetries: 0 });
   });
 
   it("reads an automation's event retries (0 off), their first wait in minutes and the reminder in hours (0 off)", () => {

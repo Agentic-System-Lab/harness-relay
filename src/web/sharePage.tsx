@@ -50,6 +50,7 @@ import {
   fileLinkRoom,
   fitSharePage,
   cssWithoutKatex,
+  escapeHtml,
   SHARE_LONG_MATH,
   linkedFileRefs,
   type ShareAnchor,
@@ -87,7 +88,7 @@ export class ShareTooLargeError extends Error {
 }
 
 /** Every rule of the app's stylesheets, but KaTeX's (`cssWithoutKatex`: formulas are MathML there). */
-function appCss(): string {
+export function appCss(): string {
   const rules: string[] = [];
   for (const sheet of Array.from(document.styleSheets)) {
     try {
@@ -100,7 +101,7 @@ function appCss(): string {
 }
 
 /** The Harness Relay mark as SVG markup. */
-function svgOf(node: React.ReactNode): string {
+export function svgOf(node: React.ReactNode): string {
   const box = document.createElement('div');
   const root = createRoot(box);
   flushSync(() => root.render(node));
@@ -287,7 +288,14 @@ function unfoldablePlans(root: HTMLElement, t: Messages): void {
  * `long`: whether each role is too long for its lines on any screen (see shareRoleFolds).
  * Returns the room those links need for their addresses on GitHub.
  */
-function strip(root: HTMLElement, t: Messages, convId = '', files: ShareFileRef[] = [], long = new Map<Element, boolean>()): number {
+function strip(
+  root: HTMLElement,
+  t: Messages,
+  convId = '',
+  files: ShareFileRef[] = [],
+  long = new Map<Element, boolean>(),
+  fileIndex?: (ref: ShareFileRef) => number,
+): number {
   unfoldablePlans(root, t);
   mathAsMathml(root);
   // The cards that waited for a decision stay, neutral and with nothing to press (shareDecision): each
@@ -319,7 +327,7 @@ function strip(root: HTMLElement, t: Messages, convId = '', files: ShareFileRef[
   root.querySelectorAll('input, textarea, select').forEach((el) => el.remove());
   for (const { slot, html } of decisions) if (root.contains(slot)) slot.outerHTML = html;
   const plans = Array.from(root.querySelectorAll('a')).map((a) => {
-    const plan = anchorPlan(anchorOf(a, false), convId, files);
+    const plan = anchorPlan(anchorOf(a, false), convId, files, fileIndex);
     if (plan.as === 'link') {
       a.setAttribute('href', plan.href);
       plan.remove.forEach((name) => a.removeAttribute(name));
@@ -436,8 +444,8 @@ function linkReviewPoints(page: HTMLElement, messages: ChatMessage[], marked: Se
   }
 }
 
-/** Renders one side follow-up message's Markdown to static HTML (synchronous, no buttons/scripts, links sanitized via `anchorPlan`) for a shared page. */
-function renderStaticMarkdown(text: string, breaks: boolean, convId: string, media?: { mediaBase: string; t: Messages }): string {
+/** Renders one side follow-up or project brief Markdown block to static HTML (synchronous, no buttons/scripts, links sanitized via `anchorPlan`) for a shared page. */
+export function renderStaticMarkdown(text: string, breaks: boolean, convId: string, media?: { mediaBase: string; t: Messages }): string {
   if (!text.trim()) return '';
   const box = document.createElement('div');
   const root = createRoot(box);
@@ -784,6 +792,14 @@ export async function sharePage(o: {
   lang: string;
   convId?: string;
   files?: ShareFileRef[];
+  /** Global file placeholder index override (used when sharing a project with unified cross-task file refs). */
+  fileIndex?: (ref: ShareFileRef) => number;
+  /** Optional zero-JS project navigation bar inserted below the top info bar (for task subpages of a shared project). */
+  projectNavHtml?: string;
+  /** Optional task purpose line kept at the top of the message list on a shared project task subpage. */
+  taskPurpose?: string;
+  /** Skip drawing the 1200×630 OG card (subpages inside a shared project do not need their own card). */
+  skipCard?: boolean;
 }): Promise<SharePage> {
   const { t } = o;
   const range = messagesUpTo(o.messages, o.upTo);
@@ -822,7 +838,7 @@ export async function sharePage(o: {
   const marked = markShareQuotes(page, range);
   const css = appCss();
   // Each link to a file grows to its address on GitHub once the server fills it in.
-  const room = strip(page, t, o.convId, o.files, rolesTooLong(copies, css, o.lang));
+  const room = strip(page, t, o.convId, o.files, rolesTooLong(copies, css, o.lang), o.fileIndex);
   // After strip(), which leaves links into the page as text.
   linkReviewPoints(page, range, marked);
   const avatarsEnabled = o.avatarsEnabled ?? true;
@@ -847,6 +863,13 @@ export async function sharePage(o: {
 
   const now = new Date();
   const sharedOn = t.share.page.sharedOn(new Intl.DateTimeFormat(o.lang, { dateStyle: 'long' }).format(now));
+  if (o.taskPurpose) {
+    list.insertAdjacentHTML(
+      'afterbegin',
+      `<div class="msg-system task-purpose-note"><span>${escapeHtml(t.taskGroup.part.purpose(o.taskPurpose))}</span></div>`,
+    );
+  }
+  if (o.projectNavHtml) page.insertAdjacentHTML('afterbegin', o.projectNavHtml);
   // At the top, the title, the day and that this is a copy (10.5); the foot keeps the time too.
   page.insertAdjacentHTML('afterbegin', shareInfoBar({ title: o.title, shared: sharedOn, copy: t.share.page.copy }));
   const date = new Intl.DateTimeFormat(o.lang, { dateStyle: 'medium', timeStyle: 'short' }).format(now);
@@ -876,17 +899,19 @@ export async function sharePage(o: {
   // What link previews show of the page (the share links read it): what it is, and its card.
   const description = shareSummary(range, t.share.page);
   const colours = getComputedStyle(document.documentElement);
-  const drawn = drawShareCard({
-    title: o.title,
-    label: t.share.page.card,
-    shared: sharedOn,
-    agents: shareAgents(range).map((p) => ({
-      name: providerLabel(p),
-      color: colours.getPropertyValue(isBuiltinProvider(p) ? `--${p}` : '--acp').trim() || '#71717a',
-    })),
-    lang: o.lang,
-    font: getComputedStyle(document.body).fontFamily || 'sans-serif',
-  });
+  const drawn = o.skipCard
+    ? undefined
+    : drawShareCard({
+        title: o.title,
+        label: t.share.page.card,
+        shared: sharedOn,
+        agents: shareAgents(range).map((p) => ({
+          name: providerLabel(p),
+          color: colours.getPropertyValue(isBuiltinProvider(p) ? `--${p}` : '--acp').trim() || '#71717a',
+        })),
+        lang: o.lang,
+        font: getComputedStyle(document.body).fontFamily || 'sans-serif',
+      });
   const doc = (withCard: boolean) =>
     shareDocument({ lang: o.lang, title: o.title, css, body: page.outerHTML, icon, description, card: withCard ? drawn : undefined });
   const base = byteLength(doc(false));

@@ -613,7 +613,7 @@ module.exports = {
   provider: 'antigravity',
   bin: 'agy',
   aliases: [],
-  label: 'Antigravity',
+  label: 'Google Antigravity',
   name: 'Antigravity',
   version: VERSION,
   versionRe: /^1\.5\.999$/m,

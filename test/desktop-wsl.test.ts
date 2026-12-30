@@ -55,6 +55,7 @@ import {
   wslNodeUrl,
   wslPathOf,
   wslProblem,
+  wslServerCopyAction,
   wslServerLaunch,
   wslText,
   type WslHost,
@@ -174,13 +175,17 @@ describe('where the server runs', () => {
     expect(serverRuntime({ platform: 'win32', choice: 'wsl', nativeData: true })).toBe('wsl');
   });
 
-  it('names a build of the server by its version and its file', () => {
+  it('names a build of the server by its version, server.mjs, and web/index.html', () => {
     const a = serverKey('2026-12-02', { size: 10, mtimeMs: 1000.4 });
     expect(a).toMatch(/^[0-9a-f]{16}$/);
     expect(serverKey('2026-12-02', { size: 10, mtimeMs: 1000 })).toBe(a);
     // A build of the day keeps its version: its file tells it apart.
     expect(serverKey('2026-12-02', { size: 11, mtimeMs: 1000 })).not.toBe(a);
     expect(serverKey('2026-12-03', { size: 10, mtimeMs: 1000 })).not.toBe(a);
+    // Including web/index.html distinguishes builds where only the web UI changed.
+    const withWeb = serverKey('2026-12-02', { size: 10, mtimeMs: 1000 }, { size: 500, mtimeMs: 2000 });
+    expect(withWeb).not.toBe(a);
+    expect(serverKey('2026-12-02', { size: 10, mtimeMs: 1000 }, { size: 501, mtimeMs: 2000 })).not.toBe(withWeb);
   });
 });
 
@@ -321,9 +326,36 @@ describe('starting the server in WSL2', () => {
     );
   });
 
-  it('wslEnv names exactly the variables it passes', () => {
+  it('wslEnv names exactly the variables it passes and strips Windows case-variant collisions', () => {
     expect(wslEnv({ A: '1' }, { B: '2', C: '3' })).toMatchObject({ A: '1', B: '2', C: '3', WSLENV: 'B/u:C/u', WSL_UTF8: '1' });
     expect(wslEnv({}, {}).WSLENV).toBe('');
+    const clean = wslEnv(
+      { Path: 'C:\\Windows', WslEnv: 'WT_SESSION', wsl_utf8: '0', relay_web_dir: 'C:\\stale\\web', port: '9999' },
+      { RELAY_WEB_DIR: '/home/relay/web', PORT: '8787' },
+    );
+    expect(clean.WSLENV).toBe('RELAY_WEB_DIR/u:PORT/u');
+    expect(clean.WSL_UTF8).toBe('1');
+    expect(clean.RELAY_WEB_DIR).toBe('/home/relay/web');
+    expect(clean.PORT).toBe('8787');
+    expect(Object.keys(clean).filter((k) => k.toLowerCase() === 'wslenv')).toEqual(['WSLENV']);
+    expect(Object.keys(clean).filter((k) => k.toLowerCase() === 'wsl_utf8')).toEqual(['WSL_UTF8']);
+    expect(Object.keys(clean).filter((k) => k.toLowerCase() === 'relay_web_dir')).toEqual(['RELAY_WEB_DIR']);
+    expect(Object.keys(clean).filter((k) => k.toLowerCase() === 'port')).toEqual(['PORT']);
+    // wslServerLaunch also keeps WSLENV and RELAY_WEB_DIR free of case-variant shadows, and clears
+    // a stale lowercase value when the canonical uppercase key is an unreachable Windows share.
+    const launched = wslServerLaunch(
+      { ...serverEnv, relay_web_dir: 'C:\\stale\\web', port: '9999', relay_voice_dir: '/stale/voice' },
+      {
+        windowsEnv: { ...windowsEnv, WslEnv: 'WT_SESSION', relay_web_dir: 'C:\\stale\\web' },
+        serverDir: '/home/relay/.harness-relay/server/abc',
+      },
+    );
+    expect(Object.keys(launched.env).filter((k) => k.toLowerCase() === 'wslenv')).toEqual(['WSLENV']);
+    expect(Object.keys(launched.env).filter((k) => k.toLowerCase() === 'relay_web_dir')).toEqual(['RELAY_WEB_DIR']);
+    expect(launched.env.RELAY_WEB_DIR).toBe('/home/relay/.harness-relay/server/abc/web');
+    expect(launched.env.PORT).toBe('8787');
+    expect(launched.env.RELAY_VOICE_DIR).toBeUndefined();
+    expect(launched.env.WSLENV!.split(':')).not.toContain('RELAY_VOICE_DIR/u');
   });
 });
 
@@ -438,6 +470,56 @@ describe('the server in WSL2, as the supervisor sees it', () => {
     await new Promise((r) => setImmediate(r));
     expect(messages.at(-1)).toEqual({ type: 'busy', conversations: 0 });
     expect(output).toEqual([]);
+  });
+
+  it('delivers a held wsl-bridge request to Supervisor after state transitions to running', async () => {
+    const { Supervisor } = await import('../desktop/src/supervisor');
+    const { start, made } = fakeSpawn();
+    const requests: unknown[] = [];
+    const supervisor = new Supervisor({
+      fork: () =>
+        spawnWslServer(
+          { file: 'wsl.exe', args: [], env: {} },
+          () => {},
+          start,
+          async () => true,
+        ),
+      portFree: async () => true,
+    });
+    supervisor.on('request', (r) => requests.push(r));
+    const starting = supervisor.start({}, 8787);
+    await new Promise((r) => setImmediate(r));
+    const token = 'a'.repeat(64);
+    made[0]!.child.stdout.write(
+      `${PARENT_LINE}{"type":"listening","host":"127.0.0.1","port":8787}\n${PARENT_LINE}{"type":"wsl-bridge","port":51234,"token":"${token}"}\n`,
+    );
+    const state = await starting;
+    await new Promise((r) => setImmediate(r));
+    expect(state).toEqual({ kind: 'running', url: 'http://127.0.0.1:8787', port: 8787 });
+    expect(requests).toEqual([{ type: 'wsl-bridge', port: 51234, token }]);
+  });
+
+  it('drops held post-listening messages if server is killed before the deferred microtask runs', async () => {
+    const { start, made } = fakeSpawn();
+    let reach!: (ok: boolean) => void;
+    const server = spawnWslServer(
+      { file: 'wsl.exe', args: [], env: {} },
+      () => {},
+      start,
+      () => new Promise((done) => (reach = done)),
+    );
+    const received: unknown[] = [];
+    server.onMessage((m) => {
+      received.push(m);
+      if ((m as { type?: string }).type === 'listening') server.kill();
+    });
+    made[0]!.child.stdout.write(
+      `${PARENT_LINE}{"type":"listening","host":"127.0.0.1","port":8787}\n${PARENT_LINE}{"type":"wsl-bridge","port":51234,"token":"${'b'.repeat(64)}"}\n`,
+    );
+    await new Promise((r) => setImmediate(r));
+    reach(true);
+    await new Promise((r) => setImmediate(r));
+    expect(received).toEqual([{ type: 'listening', host: '127.0.0.1', port: 8787 }]);
   });
 
   it('stops a server Windows never reaches, saying why, so that its start fails rather than show an empty window', async () => {
@@ -654,6 +736,36 @@ describe('setting the distribution up', () => {
       expect(run('k2').status).toBe(0);
       expect(readFileSync(join(servers, 'k2', 'server.mjs'), 'utf8')).toBe('two');
       expect(readdirSync(servers)).toEqual(['k2']);
+      // Self-heals when .complete exists but web/index.html (or server.mjs) was removed from the cached copy.
+      rmSync(join(servers, 'k2', 'web', 'index.html'));
+      expect(run('k2').status).toBe(0);
+      expect(readFileSync(join(servers, 'k2', 'web', 'index.html'), 'utf8')).toBe('<title>');
+      rmSync(join(servers, 'k2', 'server.mjs'));
+      expect(run('k2').status).toBe(0);
+      expect(readFileSync(join(servers, 'k2', 'server.mjs'), 'utf8')).toBe('two');
+      // Fails closed without creating .complete when the Windows source bundle is missing web/index.html or server.mjs.
+      const incompleteSrc = join(dir, 'incomplete-src');
+      mkdirSync(incompleteSrc, { recursive: true });
+      writeFileSync(join(incompleteSrc, 'server.mjs'), 'only-server');
+      const bad = spawnSync('/bin/sh', ['-c', COPY_SCRIPT], {
+        env: { PATH: process.env.PATH, RELAY_SERVER_SRC: incompleteSrc, RELAY_SERVER_DEST: join(servers, 'k3') },
+        encoding: 'utf8',
+      });
+      expect(bad.status).not.toBe(0);
+      expect(existsSync(join(servers, 'k3', '.complete'))).toBe(false);
+      const noServerSrc = join(dir, 'no-server-src');
+      mkdirSync(join(noServerSrc, 'web'), { recursive: true });
+      writeFileSync(join(noServerSrc, 'web', 'index.html'), '<title>');
+      const badServer = spawnSync('/bin/sh', ['-c', COPY_SCRIPT], {
+        env: { PATH: process.env.PATH, RELAY_SERVER_SRC: noServerSrc, RELAY_SERVER_DEST: join(servers, 'k4') },
+        encoding: 'utf8',
+      });
+      expect(badServer.status).not.toBe(0);
+      expect(existsSync(join(servers, 'k4', '.complete'))).toBe(false);
+      // Pure copy action gate matches script behavior.
+      expect(wslServerCopyAction({ hasComplete: true, hasServerMjs: true, hasWebIndex: true, srcValid: false })).toBe('reuse');
+      expect(wslServerCopyAction({ hasComplete: true, hasServerMjs: true, hasWebIndex: false, srcValid: true })).toBe('install');
+      expect(wslServerCopyAction({ hasComplete: true, hasServerMjs: true, hasWebIndex: false, srcValid: false })).toBe('fail-incomplete');
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

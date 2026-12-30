@@ -17,7 +17,9 @@ import {
 import { DEV_WEB_DIR } from '../support/paths';
 import { en } from '../../src/web/locales/en';
 import { zhTW } from '../../src/web/locales/zh-TW';
+import type { VoiceStatus } from '../../src/shared/types';
 import { withClis } from '../support/clis';
+import { syntheticMicrophone } from '../support/voice';
 
 // Codex and Grok besides Claude Code, the one CLI a test server has by default: tests here use them.
 withClis('codex', 'grok');
@@ -615,6 +617,8 @@ test('users can manually edit an artifact live and select a region inside it to 
   const annotForm = panel.getByRole('form', { name: 'Select a region to ask a member a question or request a change' });
   await expect(annotForm).toBeVisible();
   await expect(annotForm).toContainText('h1');
+  await expect(annotForm.locator('.ui-annotate-thumb')).toBeVisible();
+  await expect(annotForm.locator('.mic-button')).toBeVisible();
   await expect(annotForm.getByRole('button', { name: 'Fill input box' })).toHaveCount(0);
   await expect(panel.frameLocator('iframe').locator('#__relay_annot_box')).toBeVisible();
 
@@ -632,6 +636,14 @@ test('users can manually edit an artifact live and select a region inside it to 
   await annotForm.getByRole('textbox').fill('Make this heading bold blue e2e:canvas=v2');
   await annotForm.getByRole('button', { name: 'Send' }).click();
   await expect(annotForm).toHaveCount(0);
+  // The chat stream directly renders the Point & ask question paired with the selected-region screenshot card (not duplicated in .msg-attachments).
+  const userMsg = page.locator('.msg-user').last();
+  await expect(userMsg.locator('.msg-annotation')).toBeVisible();
+  await expect(userMsg.locator('.msg-annotation-question')).toContainText('@Codex Make this heading bold blue');
+  const shotImg = userMsg.locator('.msg-annotation-shot img');
+  await expect(shotImg).toBeVisible();
+  await expect.poll(() => shotImg.evaluate((el: HTMLImageElement) => el.complete && el.naturalWidth > 0)).toBe(true);
+  await expect(userMsg.locator('.msg-attachments')).toHaveCount(0);
   // Codex receives the tagged annotation, replies with v2, and the right side panel advances to v2 / 2 in sync.
   const codexReply = await finishedReply(page, 'Codex');
   await expect(codexReply).toContainText('Make this heading bold blue');
@@ -1145,6 +1157,8 @@ test('user can edit files live inside App Preview and select a region to tag a t
   const annotBar = panel.locator('.ui-annotate-bar');
   await expect(annotBar).toBeVisible();
   await expect(annotBar).toContainText('button#cta');
+  await expect(annotBar.locator('.ui-annotate-thumb')).toBeVisible();
+  await expect(annotBar.locator('.mic-button')).toBeVisible();
   // No "Fill input box" button in the region selection bar.
   await expect(annotBar.getByRole('button', { name: 'Fill input box' })).toHaveCount(0);
 
@@ -1161,10 +1175,16 @@ test('user can edit files live inside App Preview and select a region to tag a t
   await annotBar.locator('input.ui-input').fill('Make this CTA wider e2e:write=live-site/index.html');
   await annotBar.getByRole('button', { name: 'Send', exact: true }).click();
 
-  // The routed message tags @Codex with <preview_annotation ...>, only Codex replies,
-  // and the already-open App Preview automatically refreshes with Codex's updated page.
-  await expect(page.locator('.msg-user').last()).toContainText('@Codex Make this CTA wider');
-  await expect(page.locator('.msg-user').last()).toContainText('<preview_annotation');
+  // The routed message tags @Codex with <preview_annotation ...> and renders question + region screenshot UI in chat;
+  // only Codex replies, and the already-open App Preview automatically refreshes with Codex's updated page.
+  const sentMsg = page.locator('.msg-user').last();
+  await expect(sentMsg.locator('.msg-annotation')).toBeVisible();
+  await expect(sentMsg.locator('.msg-annotation-question')).toContainText('@Codex Make this CTA wider');
+  await expect(sentMsg.locator('.msg-annotation-target')).toContainText('button#cta');
+  const sentShot = sentMsg.locator('.msg-annotation-shot img');
+  await expect(sentShot).toBeVisible();
+  await expect.poll(() => sentShot.evaluate((el: HTMLImageElement) => el.complete && el.naturalWidth > 0)).toBe(true);
+  await expect(sentMsg.locator('.msg-attachments')).toHaveCount(0);
   await expect(replies(page, 'Codex')).toHaveCount(1);
   await finishedReply(page, 'Codex');
   await expect(replies(page, 'Claude')).toHaveCount(0);
@@ -1203,6 +1223,8 @@ test.describe('zh-TW Point & ask', () => {
     const annotBar = panel.locator('.ui-annotate-bar');
     await expect(annotBar).toBeVisible();
     await expect(annotBar.locator('input.ui-input')).toHaveAttribute('placeholder', zhTW.generativeUi.annotatePlaceholder);
+    await expect(annotBar.locator('.ui-annotate-thumb')).toBeVisible();
+    await expect(annotBar.locator('.mic-button')).toBeVisible();
 
     // Check 320px narrow mobile fits without horizontal page overflow.
     await page.setViewportSize({ width: 320, height: 640 });
@@ -1214,8 +1236,13 @@ test.describe('zh-TW Point & ask', () => {
     await annotBar.getByRole('button', { name: '@Claude' }).click();
     await annotBar.locator('input.ui-input').fill('這個按鈕的點擊事件預計連到哪個 API？先說明就好不用改檔');
     await annotBar.getByRole('button', { name: '送出給成員', exact: true }).click();
-    await expect(page.locator('.msg-user').last()).toContainText('@Claude 這個按鈕的點擊事件預計連到哪個 API？');
-    await expect(page.locator('.msg-user').last()).toContainText('<preview_annotation');
+    const zhMsg = page.locator('.msg-user').last();
+    await expect(zhMsg.locator('.msg-annotation')).toBeVisible();
+    await expect(zhMsg.locator('.msg-annotation-badge')).toHaveText('圈選提問');
+    await expect(zhMsg.locator('.msg-annotation-question')).toContainText('@Claude 這個按鈕的點擊事件預計連到哪個 API？');
+    const zhShot = zhMsg.locator('.msg-annotation-shot img');
+    await expect(zhShot).toBeVisible();
+    await expect.poll(() => zhShot.evaluate((el: HTMLImageElement) => el.complete && el.naturalWidth > 0)).toBe(true);
     await finishedReply(page, 'Claude');
   });
 });
@@ -1417,4 +1444,183 @@ test('project board Files previews static HTML directly in App preview without c
   expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(1);
   await panel.getByRole('button', { name: 'Close' }).click();
   await expect(panel).toHaveCount(0);
+});
+
+test('Point & ask supports voice input (Escape cancels recording without exiting) and sends question with selected-region screenshot UI', async ({
+  page,
+  relay,
+}) => {
+  const site = join(relay.workDir, 'voice-preview');
+  mkdirSync(site);
+  writeFileSync(
+    join(site, 'index.html'),
+    '<!doctype html><meta charset="utf-8"><title>Voice Preview</title><style>body{font-family:system-ui;padding:24px;background:#ffffff;color:#111827}button{padding:10px 18px;border-radius:8px;border:0;background:#2563eb;color:#fff;font-size:15px}</style><h1 id="title">Checkout Card</h1><button id="pay-btn">Pay Now</button>',
+  );
+  await openTeamChat(page, relay, [{ name: 'Claude', provider: 'claude' }]);
+  const voiceStatus = await relay.api<VoiceStatus>('/api/voice');
+  await syntheticMicrophone(page, voiceStatus);
+  let transcript = 'Why is this button blue?';
+  await page.route('**/api/voice/transcribe', (route) => route.fulfill({ json: { text: transcript } }));
+
+  try {
+    // 1. Interactive view (HtmlWidgetPanel): voice recording, Escape cancels recording while preserving selection, then dictate & send.
+    await send(page, 'Draw canvas e2e:canvas');
+    await finishedReply(page, 'Claude');
+    const widgetPanel = page.locator('aside.ui-widget-panel');
+    await expect(widgetPanel).toBeVisible();
+    await widgetPanel.getByRole('button', { name: 'Point & ask' }).click();
+    await widgetPanel.frameLocator('iframe').getByRole('heading').click();
+    const widgetForm = widgetPanel.getByRole('form', { name: en.generativeUi.annotatePanelLabel });
+    await expect(widgetForm).toBeVisible();
+    await expect(widgetForm.locator('.ui-annotate-thumb')).toBeVisible();
+
+    const widgetMic = widgetForm.getByRole('button', { name: en.voice.start, exact: true });
+    await expect(widgetMic).toBeVisible();
+    await widgetMic.click();
+    const widgetStop = widgetForm.getByRole('button', { name: en.voice.stop, exact: true });
+    await expect(widgetStop).toBeVisible();
+
+    // Pressing Escape while recording cancels ONLY the voice recording — Point & ask and selection stay open!
+    await page.keyboard.press('Escape');
+    await expect(widgetMic).toBeVisible();
+    await expect(widgetForm).toBeVisible();
+
+    // Record again, wait > 350ms so synthetic tone passes silence gate, stop to transcribe into input, then send.
+    await widgetMic.click();
+    await expect(widgetStop).toBeVisible();
+    await page.waitForTimeout(450);
+    await widgetStop.click();
+    await expect(widgetForm.locator('input.ui-input')).toHaveValue('Why is this button blue?');
+    await widgetForm.getByRole('button', { name: 'Send', exact: true }).click();
+    await expect(widgetForm).toHaveCount(0);
+
+    const widgetMsg = page.locator('.msg-user').last();
+    await expect(widgetMsg.locator('.msg-annotation')).toBeVisible();
+    await expect(widgetMsg.locator('.msg-annotation-question')).toContainText('Why is this button blue?');
+    const widgetShot = widgetMsg.locator('.msg-annotation-shot img');
+    await expect(widgetShot).toBeVisible();
+    await expect.poll(() => widgetShot.evaluate((el: HTMLImageElement) => el.complete && el.naturalWidth > 0)).toBe(true);
+    await finishedReply(page, 'Claude');
+    await widgetPanel.getByRole('button', { name: 'Close' }).click();
+
+    // 2. App Preview: voice recording, Escape guard, dictation insertion, and question + screenshot UI in chat.
+    await chooseChatAction(page, 'Files');
+    const files = page.getByRole('dialog', { name: 'Files' });
+    await files.getByRole('button', { name: 'voice-preview', exact: true }).click();
+    await files.getByRole('button', { name: 'Preview this folder' }).click();
+    const previewPanel = page.getByLabel('App preview', { exact: true });
+    await previewControls(previewPanel);
+    const frame = previewPanel.frameLocator('iframe');
+    await expect(frame.locator('#pay-btn')).toBeVisible();
+
+    await previewPanel.getByRole('button', { name: 'Point & ask' }).click();
+    await frame.locator('#pay-btn').click();
+    const previewBar = previewPanel.locator('.ui-annotate-bar');
+    await expect(previewBar).toBeVisible();
+    await expect(previewBar.locator('.ui-annotate-thumb')).toBeVisible();
+
+    transcript = 'Make the Pay Now button green';
+    const previewMic = previewBar.getByRole('button', { name: en.voice.start, exact: true });
+    await previewMic.click();
+    const previewStop = previewBar.getByRole('button', { name: en.voice.stop, exact: true });
+    await expect(previewStop).toBeVisible();
+    // Escape cancels voice recording without exiting App Preview Point & ask.
+    await page.keyboard.press('Escape');
+    await expect(previewMic).toBeVisible();
+    await expect(previewBar).toBeVisible();
+
+    await previewMic.click();
+    await expect(previewStop).toBeVisible();
+    await page.waitForTimeout(450);
+    await previewStop.click();
+    await expect(previewBar.locator('input.ui-input')).toHaveValue('Make the Pay Now button green');
+    await previewBar.getByRole('button', { name: 'Send', exact: true }).click();
+    await expect(previewBar).toHaveCount(0);
+
+    const previewMsg = page.locator('.msg-user').last();
+    await expect(previewMsg.locator('.msg-annotation')).toBeVisible();
+    await expect(previewMsg.locator('.msg-annotation-question')).toContainText('Make the Pay Now button green');
+    await expect(previewMsg.locator('.msg-annotation-target')).toContainText('button#pay-btn');
+    const previewShot = previewMsg.locator('.msg-annotation-shot img');
+    await expect(previewShot).toBeVisible();
+    await expect.poll(() => previewShot.evaluate((el: HTMLImageElement) => el.complete && el.naturalWidth > 0)).toBe(true);
+    await expect(previewMsg.locator('.msg-attachments')).toHaveCount(0);
+    await finishedReply(page, 'Claude');
+  } finally {
+    await page.unrouteAll({ behavior: 'ignoreErrors' });
+  }
+});
+
+test('App preview streams live startup progress bar without overflow at 320px and loads tokens.css', async ({ page, relay }) => {
+  const dir = join(relay.workDir, 'progress-preview');
+  mkdirSync(join(dir, 'styles'), { recursive: true });
+  writeFileSync(join(dir, 'styles', 'tokens.css'), ':root { --brand: #1d4ed8; } body { color: var(--brand); }');
+  writeFileSync(
+    join(dir, 'index.html'),
+    '<!doctype html><link rel="stylesheet" href="styles/tokens.css"><main id="ok">Tokens loaded</main>',
+  );
+
+  await page.setViewportSize({ width: 320, height: 640 });
+  await openTeamChat(page, relay, [{ name: 'Claude', provider: 'claude' }]);
+  // Wrap POST .../preview SSE fetch on the active page with a controllable ReadableStream
+  // that forwards the real server's SSE response while pausing between determinate progress chunks.
+  await page.evaluate(() => {
+    const origFetch = window.fetch.bind(window);
+    let finished = false;
+    window.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+      const method = (init?.method ?? 'GET').toUpperCase();
+      if (!finished && method === 'POST' && /\/api\/conversations\/[^/]+\/preview$/.test(url)) {
+        const realRes = await origFetch(input, init);
+        const realSse = await realRes.text();
+        if (init?.signal?.aborted) throw new DOMException('Aborted', 'AbortError');
+        const enc = new TextEncoder();
+        const stream = new ReadableStream<Uint8Array>({
+          start(controller) {
+            controller.enqueue(
+              enc.encode(`data: ${JSON.stringify({ type: 'progress', stage: 'packages', step: 'prepare', done: 12, total: 24 })}\n\n`),
+            );
+            (window as unknown as Record<string, () => void>).__advancePreviewStage = () => {
+              controller.enqueue(enc.encode(`data: ${JSON.stringify({ type: 'progress', stage: 'build', step: 'build' })}\n\n`));
+            };
+            (window as unknown as Record<string, () => void>).__finishPreviewStream = () => {
+              finished = true;
+              controller.enqueue(enc.encode(realSse));
+              controller.close();
+            };
+          },
+        });
+        return new Response(stream, {
+          status: realRes.status,
+          headers: { 'content-type': 'text/event-stream; charset=utf-8' },
+        });
+      }
+      return origFetch(input, init);
+    };
+  });
+  await chooseChatAction(page, 'Files');
+  const files = page.getByRole('dialog', { name: 'Files' });
+  await files.getByRole('button', { name: 'progress-preview', exact: true }).click();
+  await files.getByRole('button', { name: 'Preview this folder' }).click();
+
+  const previewPanel = page.getByLabel('App preview', { exact: true });
+  const bar = previewPanel.locator('.preview-progress');
+  await expect(bar).toBeVisible();
+  await expect(bar).toHaveAttribute('role', 'progressbar');
+  await expect(bar).toHaveAttribute('aria-valuenow', '34');
+  await expect(previewPanel.locator('.app-preview-status')).toContainText('Downloading packages (12/24)…');
+  // No horizontal overflow at 320px while showing the step rail, determinate progress bar, and stage label.
+  const overflow320 = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+  expect(overflow320).toBeLessThanOrEqual(1);
+
+  await page.evaluate(() => (window as unknown as Record<string, () => void>).__advancePreviewStage?.());
+  await expect(bar).toHaveAttribute('aria-valuenow', '76');
+  await expect(previewPanel.locator('.app-preview-status')).toContainText('Building app…');
+
+  await page.evaluate(() => (window as unknown as Record<string, () => void>).__finishPreviewStream?.());
+  const frame = previewPanel.frameLocator('iframe');
+  await expect(frame.locator('#ok')).toHaveText('Tokens loaded');
+  // Verify styles/tokens.css was NOT stripped by secret filtering.
+  const color = await frame.locator('#ok').evaluate((el) => getComputedStyle(el).color);
+  expect(color).toBe('rgb(29, 78, 216)');
 });

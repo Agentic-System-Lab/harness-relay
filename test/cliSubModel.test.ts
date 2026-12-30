@@ -192,12 +192,12 @@ describe("RLM's sub-model through a CLI: one question", () => {
     const { runners } = answering();
     await expect(
       askThroughCli(deps(runners, { settings: settings([]) }), { provider: 'muse', account: 'gone' }, req, signal()),
-    ).rejects.toThrow('the Muse Code account gone is not set up');
+    ).rejects.toThrow('the Meta Muse Code account gone is not set up');
     const failing = fake(async () => {
       throw new Error('not signed in');
     });
     await expect(askThroughCli(deps(failing.runners), { provider: 'muse', account: '' }, req, signal())).rejects.toThrow(
-      'Muse Code: not signed in',
+      'Meta Muse Code: not signed in',
     );
     // The run's own signal ends it: its folder goes all the same.
     const stop = new AbortController();

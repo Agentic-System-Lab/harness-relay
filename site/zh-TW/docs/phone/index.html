@@ -286,26 +286,26 @@
       <div class="doc-body">
         <section id="share" aria-labelledby="share-title">
           <h2 id="share-title">分享到手機</h2>
-          <p>手機可以在任何地方打開和電腦上一樣的對話。在電腦上打開<b>設定 → 通知 → 在其他裝置打開</b>：那裡會列出第一次要準備的事，再給你手機要掃的登入碼。</p>
+          <p>手機可以在任何地方打開和電腦上一樣的對話。在電腦上打開<b>設定 → 通知 → 在其他裝置打開</b>：那裡會先引導你完成電腦端的兩步 Tailscale 設定，驗證重新啟動電腦後也能保持生效，接著再給你手機要掃的登入碼。</p>
           <p>
             Harness Relay 留在你的電腦上，你的成員、專案與登入都在那裡。手機透過 <a href="https://tailscale.com">Tailscale</a>（只連接你自己裝置的私人網路）連到它，不必把
-            Harness Relay 開放到 Wi-Fi 或網際網路。電腦與手機都裝好 Tailscale（手機用 Tailscale App），登入同一個 Tailscale 帳號。接著用桌面 app：
+            Harness Relay 開放到 Wi-Fi 或網際網路。請先在這台電腦完成以下兩步：
           </p>
           <ol class="doc-steps">
-            <li>打開 Harness Relay 的選單（macOS 在選單列，Windows 與 Linux 在系統匣，圖示是三個圓點），選<b>分享到手機（Tailscale）…</b>。</li>
-            <li>第一次分享時，如果你的 tailnet 還不允許分享或 HTTPS，app 會在瀏覽器打開 Tailscale 的對應頁面。在那裡允許之後，再選一次<b>分享到手機</b>。</li>
-            <li>分享就緒後，電腦會打開<b>設定 → 通知 → 在其他裝置打開</b>。手機還沒裝 Tailscale 時，先掃下載碼並登入相同帳號。同一個系統匣選單也可以<b>複製手機網址</b>。</li>
+            <li><b>第 1 步 — 安裝並登入 Tailscale</b>：在電腦與手機都裝好 Tailscale（手機用 Tailscale App），登入同一個 Tailscale 帳號。在 Mac 上裝好 Tailscale App 即可。</li>
+            <li><b>第 2 步 — 點擊「設定這台電腦的 Tailscale」</b>：在<b>設定 → 通知 → 在其他裝置打開</b>直接點擊按鈕（或在桌面 app 的選單列／系統匣選<b>分享到手機（Tailscale）…</b>）。Harness Relay 會設定持久的背景分享（<code>tailscale serve --bg</code>）、驗證重開機後仍自動生效、自動保存這台電腦的 <code>.ts.net</code> 網址，並在桌面 app 開啟<b>登入時自動啟動</b>。</li>
+            <li>第一次設定時，如果你的 tailnet 還不允許 Serve 或 HTTPS，畫面上會顯示 Tailscale 的核准連結。在瀏覽器允許之後，再按一次<b>設定這台電腦的 Tailscale</b>。手機還沒裝 Tailscale 時，先掃描同一頁的下載碼並登入相同帳號。</li>
           </ol>
         </section>
 
         <section id="sign-in" aria-labelledby="sign-in-title">
           <h2 id="sign-in-title">讓手機登入</h2>
           <p>
-            手機連上 Tailscale 後，在電腦開啟<b>設定 → 通知 → 在其他裝置打開</b>，按<b>讓另一個裝置登入</b>，用手機掃描登入碼。這組代碼十分鐘內可使用一次。也可以在手機打開私有 HTTPS 網址，在<b>在這台裝置繼續</b>頁面輸入代碼。同一頁有 iPhone 和 Android 圖解，接著可以加入主畫面並開啟通知。
+            電腦端第 1、2 步都顯示完成且手機連上 Tailscale 後，在電腦按<b>讓另一個裝置登入</b>，用手機掃描登入碼。這組代碼十分鐘內可使用一次。也可以在手機打開私有 HTTPS 網址，在<b>在這台裝置繼續</b>頁面輸入代碼。同一頁有 iPhone 和 Android 圖解，接著可以加入主畫面並開啟通知。
           </p>
           <ul>
             <li><b>資料夾</b>在那台電腦上，不在手機上。</li>
-            <li><b>成員做的檔案</b>（PDF、簡報、試算表）：點回覆裡的連結，或在<b>檔案</b>裡按<b>下載</b>，檔案就會存到手機上。</li>
+            <li><b>成員做的檔案</b>（PDF、Office 文件、簡報、試算表）：可直接在手機上的<b>檔案</b>面板預覽，或點回覆裡的連結／在<b>檔案</b>裡按<b>下載</b>存到手機上。</li>
             <li><b>對話會繼續跑</b>：手機鎖定或關掉頁面時，對話仍在電腦上進行。回來後頁面會補上進度。</li>
             <li><b>用手機登入成員</b>：選會顯示連結或代碼的方式。Codex 的 <b>ChatGPT 瀏覽器登入</b>會在電腦上開瀏覽器，請改用 <b>ChatGPT 裝置碼</b>。</li>
           </ul>
@@ -316,9 +316,9 @@
           <p>把圖示（Harness Relay 的三個圓點）放到主畫面，點一下就會像 App 一樣全螢幕打開對話。手機的 Tailscale 要開著、而且連得到那台電腦，圖示才能用。</p>
           <h3 id="iphone-and-ipad">iPhone 與 iPad</h3>
           <ol class="doc-steps">
-            <li>用 Safari 打開網址。</li>
+            <li>用 Safari 打開網址，掃碼（或輸入代碼）完成登入。</li>
             <li>點<b>分享</b>（看不到的話，先點有三個點的按鈕），再點<b>加入主畫面</b>。</li>
-            <li>如果有<b>以網頁 App 開啟</b>，保持開啟，然後點<b>加入</b>。</li>
+            <li>如果有<b>以網頁 App 開啟</b>，保持開啟，然後點<b>加入</b>。在 iOS / iPadOS 17.2 以上版本，從主畫面圖示打開時會自動延續你在 Safari 的 HTTPS 登入狀態，不需要重新輸入新代碼。</li>
           </ol>
           <h3 id="android">Android</h3>
           <ol class="doc-steps">
@@ -364,7 +364,7 @@
         <section id="keep-running" aria-labelledby="keep-running-title">
           <h2 id="keep-running-title">讓它一直連得到</h2>
           <p>
-            只有電腦醒著、Harness Relay 在執行時，手機才連得到它。在 app 的選單開啟<b>登入時自動啟動</b>，重新開機後它就會再啟動；再開啟<b>執行時不讓電腦睡著</b>。MacBook 闔上螢幕時仍會睡著。
+            只有電腦醒著、Harness Relay 在執行時，手機才連得到它。桌面 app 的新安裝預設已開啟<b>登入時自動啟動</b>（重新開機後會自動啟動）與<b>執行時不讓電腦睡著</b>，你也可以隨時在 app 的選單確認或切換。MacBook 闔上螢幕時仍會睡著。
           </p>
           <h3 id="keep-running-from-source">不用桌面 app 時</h3>
           <p>

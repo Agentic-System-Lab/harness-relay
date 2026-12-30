@@ -78,6 +78,11 @@ export const LINK_WORDS: Record<
     opening(title?: string): string;
     open: string;
     cardAlt(title: string): string;
+    projectTitle: string;
+    projectAbout(owner?: string): string;
+    projectOpening(title?: string): string;
+    projectOpen: string;
+    projectCardAlt(title: string): string;
     siteAlt: string;
   }
 > = {
@@ -87,6 +92,11 @@ export const LINK_WORDS: Record<
     opening: (title) => (title ? `Opening “${title}”…` : 'Opening the shared conversation…'),
     open: 'Open the shared conversation',
     cardAlt: (title) => `${title}, a conversation shared from Harness Relay`,
+    projectTitle: 'Shared project',
+    projectAbout: (owner) => (owner ? `A project @${owner} shared from Harness Relay.` : 'A project shared from Harness Relay.'),
+    projectOpening: (title) => (title ? `Opening “${title}”…` : 'Opening the shared project…'),
+    projectOpen: 'Open the shared project',
+    projectCardAlt: (title) => `${title}, a project shared from Harness Relay`,
     siteAlt: 'Harness Relay: a team of AI agents on your computer',
   },
   'zh-TW': {
@@ -95,6 +105,11 @@ export const LINK_WORDS: Record<
     opening: (title) => (title ? `正在打開「${title}」…` : '正在打開分享的對話…'),
     open: '打開分享的對話',
     cardAlt: (title) => `「${title}」，從 Harness Relay 分享的對話`,
+    projectTitle: '分享的專案',
+    projectAbout: (owner) => (owner ? `@${owner} 從 Harness Relay 分享的專案。` : '從 Harness Relay 分享的專案。'),
+    projectOpening: (title) => (title ? `正在打開「${title}」…` : '正在打開分享的專案…'),
+    projectOpen: '打開分享的專案',
+    projectCardAlt: (title) => `「${title}」，從 Harness Relay 分享的專案`,
     siteAlt: 'Harness Relay：在你電腦上的 AI agent 團隊',
   },
 };
@@ -149,10 +164,11 @@ export function clip(text: string, max: number): string {
 /** Text on one line, without control characters. */
 const oneLine = (s: string) => s.replace(/[\u0000-\u001f\u007f\s]+/g, ' ').trim();
 
-/** What the start of a page says of itself: its language, generator, title, description and card (as written, entities decoded). */
+/** What the start of a page says of itself: its language, generator, share kind, title, description and card (as written, entities decoded). */
 export interface Head {
   lang?: string;
   generator?: string;
+  kind?: 'project';
   title?: string;
   description?: string;
   card?: string;
@@ -203,6 +219,7 @@ export function headOf(html: string): Head {
     if (content === undefined) continue;
     const name = a.get('name')?.toLowerCase();
     if (name === 'generator' && out.generator === undefined) out.generator = content;
+    else if (name === 'share-kind' && out.kind === undefined && content.trim().toLowerCase() === 'project') out.kind = 'project';
     else if (name === 'description' && out.description === undefined) out.description = content;
     else if (name === 'share-card' && out.card === undefined) out.card = content;
   }
@@ -312,7 +329,8 @@ export async function readHead(gist: Required<SharedGist>, fetcher: Fetcher): Pr
 /** What a share's page says for previews. */
 export interface Preview {
   lang: Lang;
-  /** The conversation's title (none: the page of a shared conversation in general). */
+  kind?: 'project';
+  /** The conversation's or project's title (none: the page of a shared conversation in general). */
   title?: string;
   description: string;
   /** The picture's address, and whether it is the page's own card. */
@@ -352,10 +370,12 @@ export function previewOf(gist: SharedGist, read: Read | undefined, link: string
   // Only a page Harness Relay made lends its words: the viewer shows no other.
   if (!isSharedPage(head.generator)) return general(lang);
   const card = cardData(head) !== undefined;
+  const project = head.kind === 'project';
   return {
     lang,
+    ...(project ? { kind: 'project' as const } : {}),
     title: titleOf(head),
-    description: descriptionOf(head) ?? LINK_WORDS[lang].about(gist.owner),
+    description: descriptionOf(head) ?? (project ? LINK_WORDS[lang].projectAbout(gist.owner) : LINK_WORDS[lang].about(gist.owner)),
     image: card ? `${link}/card.png` : siteCard(lang),
     ownCard: card,
     url: link,
@@ -384,7 +404,11 @@ const MARK =
 /** The page: the tags previews read, and for a reader the way on to the viewer (`goOn`: the script that takes it). */
 export function previewPage(p: Preview, goOn: boolean): string {
   const words = LINK_WORDS[p.lang];
-  const title = p.title ?? words.title;
+  const project = p.kind === 'project';
+  const title = p.title ?? (project ? words.projectTitle : words.title);
+  const opening = project ? words.projectOpening(p.title) : words.opening(p.title);
+  const openLabel = project ? words.projectOpen : words.open;
+  const cardAlt = project ? words.projectCardAlt(title) : words.cardAlt(title);
   const e = escapeHtml;
   const meta = (attr: 'name' | 'property', key: string, value: string) => `<meta ${attr}="${key}" content="${e(value)}">`;
   return [
@@ -409,7 +433,7 @@ export function previewPage(p: Preview, goOn: boolean): string {
     meta('property', 'og:image:type', 'image/png'),
     meta('property', 'og:image:width', String(CARD_SIZE.width)),
     meta('property', 'og:image:height', String(CARD_SIZE.height)),
-    meta('property', 'og:image:alt', p.ownCard ? words.cardAlt(title) : words.siteAlt),
+    meta('property', 'og:image:alt', p.ownCard ? cardAlt : words.siteAlt),
     meta('name', 'twitter:card', 'summary_large_image'),
     meta('name', 'twitter:title', title),
     meta('name', 'twitter:description', p.description),
@@ -428,8 +452,8 @@ export function previewPage(p: Preview, goOn: boolean): string {
     '</head>',
     '<body>',
     MARK,
-    `<p>${e(words.opening(p.title))}</p>`,
-    `<a id="open" href="${e(p.viewer)}">${e(words.open)}</a>`,
+    `<p>${e(opening)}</p>`,
+    `<a id="open" href="${e(p.viewer)}">${e(openLabel)}</a>`,
     goOn ? `<script>${GO_ON}</script>` : '',
     '</body>',
     '</html>',

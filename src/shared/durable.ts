@@ -86,11 +86,13 @@ export function canAdvancePhase(from: DurableRunPhase, to: DurableRunPhase): boo
  * - `retry_tracked`: a tracking schedule's run: its schedule tries it again, its own tries counted (`retryTracked()`);
  * - `resume_session` / `resume_fresh`: the team's turns carry on, the members cut off in their sessions after a
  *   shutdown, in fresh ones after a crash (one of their CLIs may still be running);
- * - `hand_back`: turns were left, or the step its end was about to take, but it carried on `limit` times in a row
- *   already (each step a restart takes counts, `DurableRunStore.takeRecoveryStep()`): a note says so, and what waits
- *   waits for the user;
+ * - `hand_back`: turns were left, or the phase/step it was in, but it carried on `limit` times in a row
+ *   already (each step a restart takes counts, `DurableRunStore.takeRecoveryStep()` / `carryOn()`): a note says so,
+ *   and what waits waits for the user;
  * - `answer`, `auto_fix`, `drain_queue`: the step its end was about to take (the team just designed answers, a team
- *   checks fix starts, the messages that waited go), while restarts are left, as for turns.
+ *   checks fix starts, the messages that waited go), while restarts are left, as for turns;
+ * - `resume_planning`, `resume_checks`, `resume_lead_review`: an interrupted team design (message, automation, skills,
+ *   or confirmed-team check), team checks run, or lead review, carried on automatically while restarts are left.
  */
 export type RecoveryStep =
   | 'settle'
@@ -102,10 +104,13 @@ export type RecoveryStep =
   | 'hand_back'
   | 'answer'
   | 'auto_fix'
-  | 'drain_queue';
+  | 'drain_queue'
+  | 'resume_planning'
+  | 'resume_checks'
+  | 'resume_lead_review';
 
-/** The step a run's end was about to take when Harness Relay stopped. */
-export type PendingStep = 'answer' | 'auto_fix' | 'drain_queue';
+/** The step or non-turn phase a run was about to take / was executing when Harness Relay stopped. */
+export type PendingStep = 'answer' | 'auto_fix' | 'drain_queue' | 'resume_planning' | 'resume_checks' | 'resume_lead_review';
 
 export interface RecoveryInput {
   /** The conversation is running, or reserved by a request, or a command holds its folder. */
@@ -121,7 +126,7 @@ export interface RecoveryInput {
   tracked: boolean;
   /** Turns left to take, in the mode the conversation is still in (`restartSchedule()`). */
   turnsLeft: boolean;
-  /** The step its end was about to take, when its turns were over. */
+  /** The step its end was about to take, or the resumable phase it was interrupted in, when no turns are left. */
   next?: PendingStep;
   /** `stoppedCleanly()` ran: no CLI of the run is left running. */
   clean: boolean;
@@ -137,9 +142,9 @@ export function resumesAfterRestart(resumes: number, limit: number): boolean {
 }
 
 /**
- * The restarts a run carried on, once one more did (`DurableRunStore.carryOn()` for its turns, `takeRecoveryStep()` for
- * the step its end was about to take): `recoveryStep()` bounds them by the limit, so a start that never gets past it (a
- * crash each time) ends there, handed back.
+ * The restarts a run carried on, once one more did (`DurableRunStore.carryOn()` for its turns/phases, `takeRecoveryStep()`
+ * for the step its end was about to take): `recoveryStep()` bounds them by the limit, so a start that never gets past it
+ * (a crash each time) ends there, handed back.
  */
 export function resumesAfterStep(resumes: number): number {
   return resumes + 1;

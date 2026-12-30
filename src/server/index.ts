@@ -18,7 +18,7 @@ import { signInLink } from './signin';
 import { exitAfterRunDatabaseReads, exitOnUncaughtException, lockDataDir, openDatabase, runDatabaseReadsLeft } from './db';
 import { Hub } from './hub';
 import { Orchestrator } from './orchestrator';
-import { findTailscale, resolvePhoneAddress, Tailscale } from './tailscale';
+import { findTailscale, inspectTailscale, resolvePhoneAddress, setupPersistentTailscale, Tailscale } from './tailscale';
 import { desktopParent } from './parent';
 import { parentFolderPicker } from './folderPicker';
 import { Updates } from './updates';
@@ -27,11 +27,13 @@ import { apiPort, DEFAULT_HOST, devWebPort, isDevRun } from './ports';
 import { killAll, runProcess } from './process';
 import { defaultInteractiveDeps } from './interactive';
 import { ProviderService } from './providers';
+import { OpenDryRunService } from './openDryRun';
 import { PushService } from './push';
 import { Scheduler } from './scheduler';
 import { checkTrigger } from './watch';
 import { IdleWatcher } from './idle';
 import { GatewaySocketPathError, ToolGateway, guideTool, outboxTool } from './gateway';
+import { capabilityTools } from './capabilities';
 import { WorkspaceIndexRegistry, workspaceIndexTool } from './workspaceIndex';
 import { LlmCostProxy } from './llmCostProxy';
 import { jobTools } from './jobs';
@@ -39,8 +41,11 @@ import { findBrowser } from './browser/find';
 import { BrowserService } from './browser/session';
 import { browserTools } from './browser/tools';
 import { handoverWindowAt, macGuiSession } from './browser/handover';
+import { BREW_DIRS, findOnPath } from './executable';
 import { messagingTools } from './connectors/messaging';
 import { TeamsGraph } from './connectors/teams';
+import { OutlookGraph } from './connectors/outlookPs';
+import { gwsStatus } from './connectors/gwsCli';
 import { appTools, githubStatus } from './connectors/apps';
 import { connectorTools } from './connectors/tools';
 import { Outbox } from './outbox';
@@ -85,12 +90,14 @@ import {
   gatewayNode,
   sandboxAvailable,
   localAddresses,
+  noteBridgePort,
   noteListeningPort,
   servingPort,
   relayPorts,
   relaySandboxHostRoot,
   relaySandboxRoot,
 } from './relaySandbox';
+import { getWslHostBridge, setWslHostBridge, WslHostBridge } from './wslHostBridge';
 import { Store } from './store';
 import { MeetingService, meetingTranscriptTool } from './meetings';
 import { TtsService } from './tts';
@@ -107,7 +114,7 @@ import { cuaAvailable, findCua, previousCua, rollbackCua, uninstallCua, usableCu
 import { ComputerService } from './computer/session';
 import { computerTools } from './computer/tools';
 import { GitInstall } from './gitInstall';
-import { serveWebApp, webAppDir } from './web';
+import { resolveWebAppDir, serveWebApp } from './web';
 import { NativeSetupService } from './native';
 import { plannerContext } from './planner';
 
@@ -177,6 +184,7 @@ const store = new Store(db);
 keepMuseGrantsIn(store.sessionGrants('muse'));
 const hub = new Hub();
 const providers = new ProviderService(settings);
+const openDryRun = new OpenDryRunService({ settings, providers });
 // What each CLI loads by itself: Settings shows it, and the lead agent reads it when it designs a team.
 const native = new NativeSetupService(settings);
 const voice = new VoiceService(settings);
@@ -187,6 +195,27 @@ const meetings = new MeetingService(db, voice, hub);
 // Sends each conversation to AgentsView, when its address is set.
 const agentsView = new AgentsViewSync(() => settings.agentsViewUrl);
 const teams = new TeamsGraph();
+const outlookPs = new OutlookGraph();
+let gwsConnected = false;
+let gwsCheckedAt = 0;
+let gwsProbeInFlight: Promise<Awaited<ReturnType<typeof gwsStatus>>> | undefined;
+const GWS_STATUS_TTL_MS = 30_000;
+const gwsCheck: typeof gwsStatus = async (...args) => {
+  const res = await gwsStatus(...args);
+  gwsConnected = res.status === 'connected';
+  gwsCheckedAt = Date.now();
+  return res;
+};
+const refreshGwsInBackground = () => {
+  if (gwsProbeInFlight || Date.now() - gwsCheckedAt < GWS_STATUS_TTL_MS) return;
+  gwsProbeInFlight = gwsCheck()
+    .catch(() => ({ status: 'missing' as const }))
+    .finally(() => {
+      gwsProbeInFlight = undefined;
+    });
+};
+// Probe once at startup so users who already ran `gwscli auth login` get Drive tools without visiting Settings first.
+void gwsCheck().catch(() => {});
 const orchestrator = new Orchestrator(
   store,
   hub,
@@ -271,11 +300,12 @@ const browser = new BrowserService({
   dataDir: DATA_DIR,
   // The browser set in Settings, else RELAY_BROWSER's, else one found on this computer.
   executable: () => findBrowser({ configured: settings.tools.browserPath() ?? CONFIG.browser }),
-  // Harness Relay's own ports, the gateway's HTTP endpoint, and the cost proxy: never opened by its browser.
+  // Harness Relay's own ports, the gateway's HTTP endpoint, the cost proxy, and WSL bridge forwarders: never opened by its browser.
   relayPorts: () => [
     ...relayPorts(),
     ...(gateway.httpPort() ? [gateway.httpPort()!] : []),
     ...(costProxy?.listeningPort() ? [costProxy.listeningPort()!] : []),
+    ...(getWslHostBridge()?.activeForwarderPorts() ?? []),
   ],
   own: () => localAddresses(),
   // Where a hand-over's window opens (`browser_hand_over`): beside the desktop app, or on this computer when
@@ -327,6 +357,22 @@ orchestrator.costProxy = costProxy;
 gateway.register([
   outboxTool((id) => outbox.list(id)),
   guideTool(),
+  ...capabilityTools({
+    store,
+    settings,
+    outbox,
+    emitConversation: (conv) => orchestrator.emitConversation(conv),
+    probe: {
+      github: async () => (await githubStatus().catch(() => ({ status: 'missing' as const }))).status === 'connected',
+      teams: async () => (await teams.status().catch(() => ({ status: 'signed-out' as const }))).status === 'connected',
+      gws: () => {
+        refreshGwsInBackground();
+        return gwsConnected;
+      },
+      outlookPs: () => outlookPs.connected(),
+      computer: () => computer.unavailable() === undefined,
+    },
+  }),
   workspaceIndexTool(workspaceIndexRegistry, {
     offered: () => settings.costOptimization().workspaceIndex,
     defaultMaxRows: () => CONFIG.workspaceIndexMaxRows,
@@ -338,13 +384,23 @@ gateway.register([
   ...browserTools(browser),
   ...computerTools(computer, () => relayTmpDir()),
   ...messagingTools(settings.slackPosting, teams),
-  ...connectorTools(settings.connectors, settings.oauth),
+  ...connectorTools(settings.connectors, settings.oauth, outlookPs),
   ...appTools(
     settings.oauth,
     () => settings.tools.obsidianVaults(),
     () => agentFolderOptions(settings),
     undefined,
     teams,
+    {
+      connected: () => {
+        refreshGwsInBackground();
+        return gwsConnected;
+      },
+      onFailure: () => {
+        gwsCheckedAt = 0;
+        refreshGwsInBackground();
+      },
+    },
   ),
 ]);
 // Settings → Advanced → Labs: code that calls the tools above, in Harness Relay's own sandbox (`runCode.ts`), offered
@@ -387,6 +443,22 @@ settings.tools.browserStatus = () => {
   const using = findBrowser({ configured: settings.tools.browserPath() ?? CONFIG.browser });
   return { ...(CONFIG.browser ? { env: CONFIG.browser } : {}), ...(using ? { using } : {}) };
 };
+settings.tools.localChromeProbe = () => {
+  const desktopAvailable = Boolean(
+    CONFIG.headlessWindows
+      ? true
+      : handoverWindowAt({ desktop: Boolean(parent), platform: process.platform, env: process.env, macGui: macGuiSession }),
+  );
+  const npxAvailable = Boolean(findOnPath('npx', process.env, process.platform, BREW_DIRS));
+  const chromeAvailable = Boolean(findBrowser({ configured: settings.tools.browserPath() ?? CONFIG.browser }));
+  return { desktopAvailable, npxAvailable, chromeAvailable };
+};
+settings.tools.localChromeRelayPorts = () => [
+  ...relayPorts(),
+  ...(gateway.httpPort() ? [gateway.httpPort()!] : []),
+  ...(costProxy?.listeningPort() ? [costProxy.listeningPort()!] : []),
+  ...(getWslHostBridge()?.activeForwarderPorts() ?? []),
+];
 // Available while it listens (over HTTP no Node.js is needed); without a Node.js, the CLIs that start its
 // program (Claude Code; Cline, OpenHands and Pi in full access) get none, which the reason says.
 settings.tools.gatewayStatus = () => {
@@ -492,13 +564,19 @@ hub.subscribeAll((_convId, e) => {
 });
 
 // The desktop app, when it started this server (desktop/); undefined for `npm start` and `npm run dev`.
+const isWslDesktopParent = process.env.RELAY_PARENT === 'stdio';
 const parent = desktopParent();
 // Read once: the agents' CLIs, which take this environment, must not take their stdin for the app's.
 delete process.env.RELAY_PARENT;
-const extraHosts = (process.env.RELAY_ALLOWED_HOSTS ?? '')
-  .split(',')
-  .map((h) => h.trim().toLowerCase())
-  .filter(Boolean);
+const extraHosts = [
+  ...new Set([
+    ...(process.env.RELAY_ALLOWED_HOSTS ?? '')
+      .split(',')
+      .map((h) => h.trim().toLowerCase())
+      .filter(Boolean),
+    ...(settings.tailscaleHost ? [settings.tailscaleHost] : []),
+  ]),
+];
 // What the desktop app says of its updates, for the chat to show (only the version otherwise).
 const updates = new Updates(parent, relayVersion);
 const desktopWsl = new DesktopWsl(parent);
@@ -563,6 +641,8 @@ const app = createApp({
   previews,
   publisher,
   teams,
+  outlookPs,
+  gwsCheck,
   auth,
   shareIntake,
   store,
@@ -570,6 +650,7 @@ const app = createApp({
   hub,
   orchestrator,
   providers,
+  openDryRun,
   voice,
   tts,
   decisionManager,
@@ -595,6 +676,21 @@ const app = createApp({
         return bin ? new Tailscale(bin, process.env).servedUrl(port) : Promise.resolve(undefined);
       },
     }),
+  tailscaleStatus: () => {
+    const port = servingPort();
+    if (parent) return parent.tailscaleStatus(port);
+    const bin = findTailscale(process.env);
+    return inspectTailscale(bin ? new Tailscale(bin, process.env) : undefined, port);
+  },
+  tailscaleSetup: () => {
+    const port = servingPort();
+    if (parent) return parent.tailscaleSetup(port);
+    const bin = findTailscale(process.env);
+    return setupPersistentTailscale(bin ? new Tailscale(bin, process.env) : undefined, port);
+  },
+  onTailscaleHostAdded: (host) => {
+    if (!extraHosts.includes(host)) extraHosts.push(host);
+  },
   updates,
   desktopWsl,
   desktopLang,
@@ -608,8 +704,15 @@ const app = createApp({
 
 // --- Static web app (production build) ------------------------------------------
 
-const built = serveWebApp(app, webAppDir());
+const webResolved = resolveWebAppDir();
+if (webResolved.fellBackFromEnv) {
+  console.warn(`[server] RELAY_WEB_DIR (${webResolved.envDir}) has no index.html; serving bundled web UI from ${webResolved.dir} instead.`);
+}
+const built = serveWebApp(app, webResolved.dir);
 if (!built) {
+  if (!isDevRun()) {
+    console.error(`[server] Web UI is not built (checked ${webResolved.dir}; RELAY_WEB_DIR=${process.env.RELAY_WEB_DIR ?? '(unset)'}).`);
+  }
   app.get('/', (c) => c.text(`Web UI is not built. Run \`npm run dev\` (http://localhost:${devWebPort()}) or \`npm run build\` first.`));
 }
 
@@ -671,6 +774,22 @@ await gateway
     ),
   );
 await costProxy.start().catch((err: unknown) => console.error('[server] could not start LLM cost proxy:', err));
+// In Windows desktop WSL2 mode, open an authenticated loopback bridge listener so the Windows
+// desktop app can forward WSL2 -> Windows localhost requests (local model servers, MCP servers)
+// even under WSL2's default NAT networking mode.
+let wslHostBridge: WslHostBridge | undefined;
+let wslBridgeInfo: { port: number; token: string } | undefined;
+if (parent && isWslDesktopParent) {
+  const bridge = new WslHostBridge();
+  try {
+    wslBridgeInfo = await bridge.start();
+    wslHostBridge = bridge;
+    noteBridgePort(wslBridgeInfo.port);
+    setWslHostBridge(bridge);
+  } catch (err: unknown) {
+    console.error('[server] could not start WSL host loopback bridge:', err);
+  }
+}
 
 const port = apiPort();
 const host = process.env.HOST ?? DEFAULT_HOST;
@@ -689,6 +808,9 @@ const server = serve({ fetch: app.fetch, port, hostname: host }, (info) => {
     // log, which agents could read), so no code is printed.
     parent.onSignInLink(() => signInLink(auth.createCode(CODE_TTL_MS.desktop).code, { host, port: info.port }));
     parent.send({ type: 'listening', host, port: info.port });
+    if (wslBridgeInfo) {
+      parent.send({ type: 'wsl-bridge', port: wslBridgeInfo.port, token: wslBridgeInfo.token });
+    }
   } else {
     // Only this terminal gets the code (nothing keeps it but its hash): a browser opens the link once.
     // With `npm run dev`, the link is Vite's, also when an older build is there.
@@ -711,7 +833,12 @@ const server = serve({ fetch: app.fetch, port, hostname: host }, (info) => {
   // Reconnect a previously configured managed ollaya decision model in the background.
   void decisionManager.restore(settings);
   // Reconnect or restart a managed local Ollama daemon if local Ollama models were connected.
-  void ollama.restore(settings, () => providers.backendsChanged());
+  // In WSL2 desktop mode, briefly wait for the Windows loopback bridge so a Windows Ollama daemon
+  // on 127.0.0.1:11434 is discovered on cold startup.
+  void (async () => {
+    if (wslHostBridge) await wslHostBridge.waitUntilConnected(3000);
+    await ollama.restore(settings, () => providers.backendsChanged());
+  })();
 });
 // A preview app's WebSockets (see `AppPreviews.upgrade`); no other route of this server upgrades.
 (server as import('node:http').Server).on('upgrade', (request, socket, head) => {
@@ -754,11 +881,17 @@ async function shutdown(code = 0): Promise<void> {
   void gateway.stop();
   workspaceIndexRegistry.closeAll();
   void costProxy.stop();
+  if (wslHostBridge) {
+    setWslHostBridge(undefined);
+    noteBridgePort(undefined);
+    void wslHostBridge.stop();
+  }
   browser.closeAll();
   clearInterval(shareIntakePruneTimer);
   // The chats' computers are suspended, to wake with the next server.
   const computersStopped = computer.shutdown();
   providers.shutdown();
+  openDryRun.shutdown();
   meetings.shutdown();
   voice.shutdown();
   tts.shutdown();
@@ -773,6 +906,7 @@ async function shutdown(code = 0): Promise<void> {
     gitInstall.shutdown(),
     appDependencies.shutdown(),
     teams.shutdown(),
+    outlookPs.shutdown(),
     computersStopped,
   ]);
   // Let stopped runs write their final state while the database is still open.
@@ -808,6 +942,7 @@ parent?.onBusy(
     appDependencies.running() +
     computer.busy() +
     teams.running() +
+    outlookPs.running() +
     publisher.busy() +
     ollama.running(),
 );

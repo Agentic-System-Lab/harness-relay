@@ -168,9 +168,9 @@ describe('RFC-003 B10: buildAttention() priority, dedupe, determinism, and laten
     ...over,
   });
 
-  it('orders all 16 attention kinds strictly by ATTENTION_PRIORITY and dedupes stalled behind reply-timeout', () => {
-    expect(ATTENTION_KINDS.length).toBe(16);
-    expect(Object.values(ATTENTION_PRIORITY)).toEqual(Array.from({ length: 16 }, (_, i) => i + 1));
+  it('orders all 17 attention kinds strictly by ATTENTION_PRIORITY and dedupes stalled behind reply-timeout', () => {
+    expect(ATTENTION_KINDS.length).toBe(17);
+    expect(Object.values(ATTENTION_PRIORITY)).toEqual(Array.from({ length: 17 }, (_, i) => i + 1));
 
     const board: TaskBoard = {
       groupId: 'g1',
@@ -208,6 +208,7 @@ describe('RFC-003 B10: buildAttention() priority, dedupe, determinism, and laten
         mkConv('c_ans', { asking: true, updatedAt: 400 }),
         mkConv('c_conf', { confirmTeam: true, updatedAt: 450 }),
         mkConv('c_blk', { blocked: true, updatedAt: 350 }),
+        mkConv('c_ph', { policyHandoff: true, updatedAt: 340 }),
         mkConv('c_rev', { handedBack: true, handBackReason: 'task-review', updatedAt: 300 }),
         mkConv('c_timeout', { handedBack: true, handBackReason: 'task-reply-timeout', updatedAt: 250 }),
         mkConv('c_hb', { handedBack: true, handBackReason: 'task-wakes', updatedAt: 260 }),
@@ -241,6 +242,7 @@ describe('RFC-003 B10: buildAttention() priority, dedupe, determinism, and laten
       'reply-timeout',
       'handback',
       'blocked',
+      'handoff',
       'outbox',
       'ledger-review',
       'memory-review',
