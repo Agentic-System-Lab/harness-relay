@@ -17621,6 +17621,7 @@ summary:focus-visible,
 /* Words sit about 1px low in their line (Chinese and English alike, an underline under some): lifted, they
    are in its middle as the eye sees it, and as far from the messages above as from the box below. */
 .composer-context > *,
+.still-working > *,
 .team-status > * {
   translate: 0 -1px;
 }

@@ -587,15 +587,18 @@ export async function linesOverBoxRoom(page: Page): Promise<{ gap: number; inLin
     lines: [...document.querySelectorAll('.composer-dock > :is(.team-status, .still-working), .composer-context')]
       .filter((line) => (line as HTMLElement).offsetParent)
       .map((line) => line.getBoundingClientRect())
-      .map((r) => ({ top: r.top, bottom: r.bottom })),
+      .map((r) => ({ left: r.left, right: r.right, top: r.top, bottom: r.bottom })),
     box: document.querySelector('.composer')!.getBoundingClientRect().top,
   }));
-  const top = Math.floor(lines[0]!.top - 40);
-  const end = Math.ceil(lines[lines.length - 1]!.bottom);
-  const shot = await page.screenshot({ clip: { x: 0, y: top, width: page.viewportSize()!.width, height: end - top } });
+  const last = lines[lines.length - 1]!;
+  const left = Math.floor(last.left);
+  const width = Math.ceil(last.right) - left;
+  const top = Math.floor(last.top);
+  const end = Math.ceil(last.bottom);
+  const shot = await page.screenshot({ clip: { x: left, y: top, width, height: end - top } });
   // The rows with ink (text or an icon: far enough from the background's colour), in CSS pixels.
   const ink = await page.evaluate(
-    async ({ data, top }) => {
+    async ({ data, top, width }) => {
       const image = new Image();
       image.src = `data:image/png;base64,${data}`;
       await image.decode();
@@ -605,7 +608,7 @@ export async function linesOverBoxRoom(page: Page): Promise<{ gap: number; inLin
       const context = canvas.getContext('2d')!;
       context.drawImage(image, 0, 0);
       const px = context.getImageData(0, 0, canvas.width, canvas.height).data;
-      const scale = image.width / innerWidth;
+      const scale = image.width / width;
       const rows: number[] = [];
       for (let y = 0; y < canvas.height; y++)
         for (let x = 0; x < canvas.width; x++) {
@@ -617,11 +620,10 @@ export async function linesOverBoxRoom(page: Page): Promise<{ gap: number; inLin
         }
       return { rows, pixel: 1 / scale };
     },
-    { data: shot.toString('base64'), top },
+    { data: shot.toString('base64'), top, width },
   );
   // Not the box's own edge and shadow, which reach a few pixels over its top.
   const rows = ink.rows.filter((y) => y < box - 5);
-  const last = lines[lines.length - 1]!;
   const words = rows.filter((y) => y >= last.top && y < last.bottom);
   return {
     gap: box - last.bottom,
