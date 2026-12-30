@@ -287,6 +287,7 @@ test.describe('Import transcript file upload', () => {
       mimeType: 'application/x-subrip',
       buffer: Buffer.from(SAMPLE_SRT, 'utf8'),
     });
+    await expect(dialog).toContainText('2 segments ready');
     // Editing the textarea after upload updates the live edited segment count instead of keeping stale metadata.
     const box = dialog.getByRole('textbox', { name: 'Transcript text' });
     await box.fill(`${SAMPLE_SRT}\n\n3\n00:00:25,000 --> 00:00:30,000\nDave: Shipped!`);
@@ -312,6 +313,7 @@ test.describe('Import transcript file upload', () => {
       buffer: Buffer.from(SAMPLE_SRT, 'utf8'),
     });
     await expect(dialog.getByRole('alert')).toBeHidden();
+    await expect(dialog).toContainText('2 segments ready');
     await dialog.getByRole('button', { name: 'Import transcript' }).click();
     await expect(dialog).toBeHidden();
     const meetingPanel = page.locator('.meeting-panel');
