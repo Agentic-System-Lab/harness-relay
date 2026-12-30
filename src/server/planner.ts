@@ -47,6 +47,7 @@ import {
   type UsagePayer,
   attachmentLabel,
 } from '../shared/types';
+import { DESIGN_CLARIFY_QUESTIONS_MAX } from '../shared/designClarify';
 import { MAX_PLAN_RECOMMENDATIONS, canAttachOnDemandTool, canProposeRecommendation, recommendedToolById } from '../shared/recommendedTools';
 import { unknownMentions } from '../shared/mentions';
 import { roundUsd } from '../shared/budget';
@@ -640,6 +641,11 @@ export interface PlanConversation {
    * on each one's CLI, and the lead says which member uses it (`skillsForPlan()`).
    */
   skills?: readonly SkillUse[];
+  /**
+   * Whether the lead member may choose `"clarify"` to ask the user brief clarifying questions before
+   * assembling a team (only for interactive, non-scheduled runs below the consecutive clarify cap).
+   */
+  allowClarify?: boolean;
 }
 
 /** A project as the lead reads it when it designs the team of one of its chats. */
@@ -679,6 +685,16 @@ ${p.others.length ? p.others.map((o) => line(o.title, o.purpose)).join('\n') : '
 /** The parts of a TeamPlan the planner decides. */
 export type PlanDecision = Required<Pick<TeamPlan, 'source' | 'name' | 'reason' | 'settings' | 'agents'>> &
   Pick<TeamPlan, 'presetId' | 'basedOn' | 'description' | 'fallback' | 'attachedTools' | 'recommendedTools'>;
+
+/** The lead member chose to ask brief clarifying questions before assembling the team. */
+export interface PlanClarifyDecision {
+  source: 'clarify';
+  questions: string;
+  reason: string;
+}
+
+/** Result of an interactive Auto Team design turn: either a team plan or a clarifying pause. */
+export type PlanResult = PlanDecision | PlanClarifyDecision;
 
 const MODES: Mode[] = ['roundtable', 'parallel', 'relay'];
 const FALLBACK_PRESET = 'builtin-general';
@@ -1171,9 +1187,10 @@ export function buildPlannerPrompt(
     : current
       ? 'The user asked a new question in this conversation.'
       : 'The user started a new conversation with this question.';
+  const canClarify = Boolean(!scheduled && conv.allowClarify);
   const options = canKeep
-    ? 'keep the current team, use one of the templates below as it is, adapt one of them to this question, or design a new team from scratch'
-    : 'use one of the templates below as it is, adapt one of them to this question, or design a new team from scratch';
+    ? `keep the current team, use one of the templates below as it is, adapt one of them to this question, design a new team from scratch${canClarify ? ', or ask the user brief clarifying questions first when critical details are missing' : ''}`
+    : `use one of the templates below as it is, adapt one of them to this question, design a new team from scratch${canClarify ? ', or ask the user brief clarifying questions first when critical details are missing' : ''}`;
 
   const choices = [
     ...(canKeep
@@ -1181,9 +1198,14 @@ export function buildPlannerPrompt(
           '"keep": the current team suits this question as it is, for example a follow-up on the work it just did. Prefer this whenever it is true: its members keep what they learned in this conversation. Your reason tells the user why the team still fits.',
         ]
       : []),
-    '"template": a template fits the question as it is (its members, roles, mode and rounds all suit it). Prefer this over a new team whenever it is true; do not change a good template just to change it. Your reason tells the user why this template fits.',
-    '"adapted": a template is close, but this question needs changes: members added, removed or swapped, roles rewritten for it, another mode, or more or fewer rounds. Start from that template, return the whole changed team and the template\'s id as "baseTemplateId". Your reason tells the user what you changed and why.',
+    `"template": a template fits the question as it is (its members, roles, mode and rounds all suit it${guides ? ', and its providers are available without needing role adjustments for a different model guide' : ''}). Prefer this over a new team whenever it is true; do not change a good template just to change it. Your reason tells the user why this template fits.`,
+    `"adapted": a template is close, but this question needs changes: members added, removed or swapped, roles rewritten for this task's specific constraints${guides ? ' or tailored to the assigned model\'s prompting guide ("guide: …")' : ''}, another mode, or more or fewer rounds. Start from that template, return the whole changed team and the template's id as "baseTemplateId". Your reason tells the user what you changed and why.`,
     `"custom": no template is close${current ? ' and the current team does not fit' : ''}; design a team from scratch. Your reason tells the user why none of the templates fits.`,
+    ...(canClarify
+      ? [
+          '"clarify": ONLY when critical requirements (scope, goal, constraints, target platform/audience, or acceptance criteria) are genuinely ambiguous and guessing would likely pick the wrong team or send work in the wrong direction. Ask 2-4 concise, high-leverage questions (with short options when helpful) in "questions" (written in the language of the user\'s question) and explain briefly in "reason" why clarifying first helps design the right team. Never choose "clarify" for clear, self-contained requests, routine follow-ups, or once the user already answered or asked to proceed.',
+        ]
+      : []),
   ];
 
   return `${opening} Choose the team that answers it: ${options}. ${review} Choose for this question, with the conversation so far in mind.
@@ -1261,9 +1283,13 @@ Reply with only one of these JSON objects, in a \`\`\`json code block:
 ${canKeep ? '- current team as it is: {"choice": "keep", "reason": "<why it still fits: one or two sentences for the user>"}\n' : ''}- template as it is: {"choice": "template", "templateId": "<id>", "reason": "<why it fits: one or two sentences for the user>"}
 - adapted template: {"choice": "adapted", "baseTemplateId": "<id>", ${TEAM_FIELDS}, "reason": "<what you changed and why: one or two sentences for the user>"}
 - new team: {"choice": "custom", ${TEAM_FIELDS}, "reason": "<why no template fits: one or two sentences for the user>"}${
+    canClarify
+      ? '\n- clarify before assembling a team (only when genuinely ambiguous): {"choice": "clarify", "questions": "<2-4 concise clarifying questions for the user, with short options when helpful>", "reason": "<why clarifying first helps design the right team>"}'
+      : ''
+  }${
     conv.skills?.length
       ? `
-Whichever you pick, add to it "skills": [{"skill": "<skill name>", "member": "<the member's name>"}], one for each skill the user picked.`
+Whichever team choice you pick, add to it "skills": [{"skill": "<skill name>", "member": "<the member's name>"}], one for each skill the user picked.`
       : ''
   }`;
 }
@@ -1394,9 +1420,15 @@ const planMemberSchema = (providers: readonly Provider[]) =>
   });
 
 /** The team design (`buildPlannerPrompt()`, `decidePlan()`): one object for every choice, the others' fields null. */
-function buildPlanSchema(providers: readonly Provider[]): OutputSchema {
+function buildPlanSchema(providers: readonly Provider[], allowClarify = false): OutputSchema {
   return strictObject({
-    choice: { type: 'string', enum: ['keep', 'template', 'adapted', 'custom'] },
+    choice: {
+      type: 'string',
+      enum: allowClarify ? ['keep', 'template', 'adapted', 'custom', 'clarify'] : ['keep', 'template', 'adapted', 'custom'],
+    },
+    ...(allowClarify
+      ? { questions: orNull('string', 'For "clarify": 2-4 concise clarifying questions for the user (with options when helpful)') }
+      : {}),
     templateId: orNull('string', 'For "template": the template\'s id'),
     baseTemplateId: orNull('string', 'For "adapted": the id of the template it starts from'),
     name: orNull('string', 'For "adapted" and "custom": a short team name'),
@@ -1447,11 +1479,13 @@ function buildPlanSchema(providers: readonly Provider[]): OutputSchema {
   });
 }
 
-export const PLAN_SCHEMA: OutputSchema = buildPlanSchema(PROVIDERS);
+export const PLAN_SCHEMA: OutputSchema = buildPlanSchema(PROVIDERS, false);
+export const PLAN_CLARIFY_SCHEMA: OutputSchema = buildPlanSchema(PROVIDERS, true);
 
-export function planSchema(providers?: readonly Provider[]): OutputSchema {
+export function planSchema(providers?: readonly Provider[], allowClarify = false): OutputSchema {
   const all = providerEnum(providers);
-  return all.length === PROVIDERS.length ? PLAN_SCHEMA : buildPlanSchema(all);
+  if (all.length === PROVIDERS.length) return allowClarify ? PLAN_CLARIFY_SCHEMA : PLAN_SCHEMA;
+  return buildPlanSchema(all, allowClarify);
 }
 
 /** The changed team (`buildRevisePrompt()`, `decideRevision()`): null for what a member keeps. */
@@ -1831,6 +1865,32 @@ function applyPlanToolsAndRecommendations(
     ...(attachedTools.length ? { attachedTools } : {}),
     ...(recommendedTools.length ? { recommendedTools } : {}),
   };
+}
+
+/**
+ * Turn the lead's JSON into either a team plan or (when `allowClarify` is true and `choice === "clarify"`)
+ * a clarifying-questions pause before assembling the team.
+ */
+export function decidePlanOrClarify(
+  raw: Record<string, any>,
+  ctx: PlannerContext,
+  lead: LeadAgentSettings,
+  current?: PlanConversation['current'],
+  convPermission?: Permission,
+  allowClarify = false,
+): PlanResult {
+  if (raw.choice === 'clarify') {
+    if (!allowClarify) throw new Error(t().planUnparsable);
+    const questions = String(raw.questions ?? '')
+      .trim()
+      .slice(0, DESIGN_CLARIFY_QUESTIONS_MAX);
+    if (!questions) throw new Error(t().planUnparsable);
+    const reason = String(raw.reason ?? '')
+      .trim()
+      .slice(0, 800);
+    return { source: 'clarify', questions, reason };
+  }
+  return decidePlan(raw, ctx, lead, current, convPermission);
 }
 
 /**

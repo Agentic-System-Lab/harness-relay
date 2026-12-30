@@ -198,6 +198,14 @@ describe('shared/ollama pure helpers', () => {
 });
 
 describe('server/ollama parsers & path safety', () => {
+  it('selects the verified Ollama 0.40.26 Linux archive for Settings', () => {
+    expect(selectOllamaAsset('linux', 'x64')).toMatchObject({
+      url: 'https://github.com/ollama/ollama/releases/download/v0.40.26/ollama-linux-amd64.tar.zst',
+      size: 1_757_318_934,
+      sha256: 'af4d3fd9162092b20626fcf1c28903d45fffe4b32a58a10343121467122a802d',
+    });
+  });
+
   it('parses macOS vm_stat, Linux /proc/meminfo, nvidia-smi, and /api/show context', () => {
     const vmStat = [
       'Mach Virtual Memory Statistics: (page size of 16384 bytes)',

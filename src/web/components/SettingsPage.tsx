@@ -8,6 +8,7 @@ import {
   PROVIDERS,
   PROVIDER_LABEL,
   SANDBOX_TERMINAL_SUPPORT,
+  TECH_DEPTHS,
   accountUsable,
   agentLimitValid,
   catalogFor,
@@ -43,6 +44,7 @@ import {
   type SettingsView,
   type SuggestionSettings,
   type SuggestionsView,
+  type TechDepth,
   type UpdateStatus,
 } from '../../shared/types';
 import { api, orCreateCwd } from '../api';
@@ -603,6 +605,7 @@ export function SettingsPage({
                   leadByKind={settings.leadByKind}
                   chatTitles={settings.chatTitles}
                   focusReading={settings.focusReading}
+                  techDepth={settings.techDepth}
                   providers={providers}
                   providerSettings={settings.providers}
                   catalog={catalog}
@@ -1283,6 +1286,7 @@ function LeadCard({
   leadByKind: savedLeadByKind,
   chatTitles,
   focusReading,
+  techDepth: savedTechDepth,
   providers,
   providerSettings,
   catalog,
@@ -1294,6 +1298,8 @@ function LeadCard({
   chatTitles: boolean;
   /** Whether chats open in focus reading, as saved (its row's draft until the card's Save). */
   focusReading: boolean;
+  /** Default technical explanation depth, as saved (its row's draft until the card's Save). */
+  techDepth: TechDepth;
   providers: ProviderStatus[];
   providerSettings: ProviderSettingsView[];
   catalog: ProviderModels[];
@@ -1312,6 +1318,8 @@ function LeadCard({
   useEffect(() => setTitles(chatTitles), [chatTitles]);
   const [focus, setFocus] = useState(focusReading);
   useEffect(() => setFocus(focusReading), [focusReading]);
+  const [techDepth, setTechDepth] = useState<TechDepth>(savedTechDepth);
+  useEffect(() => setTechDepth(savedTechDepth), [savedTechDepth]);
   const [memoryDraft, setMemoryDraft] = useState<Partial<MemorySettings>>({});
   const [memorySaved, setMemorySaved] = useState<MemoryView>();
   const [suggestionsDraft, setSuggestionsDraft] = useState<Partial<SuggestionSettings>>({});
@@ -1342,6 +1350,7 @@ function LeadCard({
     !routingChanged &&
     titles === chatTitles &&
     focus === focusReading &&
+    techDepth === savedTechDepth &&
     !changes(memoryDraft) &&
     !changes(suggestionsDraft);
 
@@ -1352,12 +1361,13 @@ function LeadCard({
     setBusy(true);
     setError('');
     try {
-      if (!leadUnchanged || routingChanged || titles !== chatTitles || focus !== focusReading) {
+      if (!leadUnchanged || routingChanged || titles !== chatTitles || focus !== focusReading || techDepth !== savedTechDepth) {
         const view = await api.updateSettings({
           ...(leadUnchanged ? {} : { lead: leadUpdate(lead) }),
           ...(routingChanged ? { leadByKind: routingDraft } : {}),
           ...(titles !== chatTitles ? { chatTitles: titles } : {}),
           ...(focus !== focusReading ? { focusReading: focus } : {}),
+          ...(techDepth !== savedTechDepth ? { techDepth } : {}),
         });
         // The next chat this browser opens opens as it will stay (`focusReading()`).
         saveFocusReading(browserStorage(), view.focusReading);
@@ -1527,6 +1537,9 @@ function LeadCard({
         <LibraryCategory id={LEAD_ROWS.focus} title={t.focus.title} hint={t.focus.summary}>
           <FocusReadingSection on={focus} onChange={setFocus} />
         </LibraryCategory>
+        <LibraryCategory id={LEAD_ROWS.techDepth} title={t.techDepth.title} hint={t.techDepth.summary}>
+          <TechDepthSection value={techDepth} onChange={setTechDepth} />
+        </LibraryCategory>
       </div>
       {/* One Save for the whole card, at its bottom right, its "Saved" beside it. */}
       <div className="button-row end">
@@ -1570,6 +1583,33 @@ function FocusReadingSection({ on, onChange }: { on: boolean; onChange: (on: boo
         <input type="checkbox" checked={on} onChange={(e) => onChange(e.target.checked)} />
         <span>{t.focus.on}</span>
       </label>
+    </div>
+  );
+}
+
+/**
+ * Settings → Members → Lead member → Technical explanation depth (`SettingsView.techDepth`):
+ * controls whether members default to plain language, balanced explanations, or full engineering details.
+ */
+function TechDepthSection({ value, onChange }: { value: TechDepth; onChange: (depth: TechDepth) => void }) {
+  const t = useT();
+  return (
+    <div className="chat-titles tech-depth-section">
+      <p className="muted small">{t.techDepth.hint}</p>
+      <div className="tech-depth-radios" role="radiogroup" aria-label={t.techDepth.title}>
+        {TECH_DEPTHS.map((d) => {
+          const opt = t.techDepth.options[d];
+          return (
+            <label key={d} className="tech-depth-radio">
+              <input type="radio" name="settings-tech-depth" checked={value === d} onChange={() => onChange(d)} />
+              <span className="tech-depth-radio-copy">
+                <span className="tech-depth-radio-label">{opt.label}</span>
+                <span className="small muted">{opt.hint}</span>
+              </span>
+            </label>
+          );
+        })}
+      </div>
     </div>
   );
 }

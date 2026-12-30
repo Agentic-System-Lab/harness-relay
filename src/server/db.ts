@@ -1480,7 +1480,11 @@ const MIGRATIONS: string[] = [
   // 110: restart auto-resume tracking on cross-project relays (`project_relays.resumes`, `lang`).
   `ALTER TABLE project_relays ADD COLUMN resumes INTEGER NOT NULL DEFAULT 0;
    ALTER TABLE project_relays ADD COLUMN lang TEXT;`,
-  // 111: Labs Proactive assistant — waiting/answered items (never storing raw screenshots),
+  // 111: technical explanation depth override on conversations (`conversations.tech_depth`) and
+  // projects (`conversation_groups.task_tech_depth`): `plain` | `balanced` | `technical`, NULL = inherit.
+  `ALTER TABLE conversations ADD COLUMN tech_depth TEXT;
+   ALTER TABLE conversation_groups ADD COLUMN task_tech_depth TEXT;`,
+  // 112: Labs Proactive assistant — waiting/answered items (never storing raw screenshots),
   //      implicit/explicit feedback events, and local EMA threshold calibration buckets.
   `CREATE TABLE IF NOT EXISTS proactive_items (
     id TEXT PRIMARY KEY,
@@ -1638,23 +1642,29 @@ function repairEarlyCrossProjectNumbering(db: Database, version: number): number
 }
 
 /**
- * On the `labs-proactive` branch before `main`'s migrations 105–110 were merged in, the proactive
- * tables migration had number 105 (now 111). A data folder migrated by that earlier build is at
- * `user_version = 105` with `proactive_items` already present, without `conversation_groups.task_extra_roots`.
- * Apply migration 105 (`MIGRATIONS[104]`) so subsequent migrations 106–111 (where 111 is idempotent)
- * run cleanly without skipping `task_extra_roots`.
+ * On the `labs-proactive` branch before `main`'s migrations 105–111 were merged in, the proactive
+ * tables migration had number 105 (before 105–111) or 111 (before 111). A data folder migrated by
+ * those earlier builds is at `user_version = 105` or `111` with `proactive_items` already present,
+ * without `conversation_groups.task_extra_roots` (105) or `conversations.tech_depth` (111).
+ * Apply the missing migration (`MIGRATIONS[104]` or `MIGRATIONS[110]`) so subsequent migrations
+ * (where 112 is idempotent) run cleanly without skipping `task_extra_roots` or `tech_depth`.
  */
 function repairEarlyProactiveNumbering(db: Database, version: number): number {
-  if (version !== 105) return version;
+  if (version !== 105 && version !== 111) return version;
   const has = (sql: string) => Boolean(db.prepare(sql).get());
-  const early =
-    has("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'proactive_items'") &&
-    !has("SELECT 1 FROM pragma_table_info('conversation_groups') WHERE name = 'task_extra_roots'");
-  if (!early) return version;
+  if (!has("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'proactive_items'")) return version;
+  if (version === 105) {
+    if (has("SELECT 1 FROM pragma_table_info('conversation_groups') WHERE name = 'task_extra_roots'")) return version;
+    transaction(db, () => {
+      db.exec(MIGRATIONS[104]!);
+    });
+    return 105;
+  }
+  if (has("SELECT 1 FROM pragma_table_info('conversations') WHERE name = 'tech_depth'")) return version;
   transaction(db, () => {
-    db.exec(MIGRATIONS[104]!);
+    db.exec(MIGRATIONS[110]!);
   });
-  return 105;
+  return 111;
 }
 
 function migrate(db: Database): void {

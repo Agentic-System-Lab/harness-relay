@@ -25,6 +25,7 @@ import ./bend/ui_layout.bend as UiLayout
 import ./bend/task_map.bend as TaskMap
 import ./bend/project_share.bend as ProjShare
 import ./bend/open_dry_run.bend as OpenDryRun
+import ./bend/chat_clarify.bend as ChatClarify
 
 # ============================================================================
 # Harness Relay Formal Laws (Bend 2)
@@ -11626,3 +11627,158 @@ law proactive_native_host_respects_capture_gate:
   for ok: Bool
   for ex: Bool
   {Proact.proactive_host_can_capture(Proact.HostNative{}, md, tr, p, i, m, w, ok, ex) == Proact.proactive_capture_gate(md, tr, p, i, m, w, ok, ex) : Bool}
+
+# --- 26. On-demand team-design clarification, project task alerts & relay_guide ---
+
+law design_clarify_refuses_schedule:
+  for unattended: Bool
+  for no_clarify: Bool
+  for r: ChatClarify.ClarifyRounds
+  {ChatClarify.design_clarify_allowed(True{}, unattended, no_clarify, r) == False{} : Bool}
+
+law design_clarify_refuses_unattended:
+  for is_sched: Bool
+  for no_clarify: Bool
+  for r: ChatClarify.ClarifyRounds
+  {ChatClarify.design_clarify_allowed(is_sched, True{}, no_clarify, r) == False{} : Bool}
+
+law design_clarify_refuses_explicit_skip:
+  for is_sched: Bool
+  for unattended: Bool
+  for r: ChatClarify.ClarifyRounds
+  {ChatClarify.design_clarify_allowed(is_sched, unattended, True{}, r) == False{} : Bool}
+
+law design_clarify_refuses_at_cap:
+  for is_sched: Bool
+  for unattended: Bool
+  for no_clarify: Bool
+  {ChatClarify.design_clarify_allowed(is_sched, unattended, no_clarify, ChatClarify.Rounds2Plus{}) == False{} : Bool}
+
+law design_clarify_allowed_interactive_below_cap:
+  {Bool.and(
+    ChatClarify.design_clarify_allowed(False{}, False{}, False{}, ChatClarify.Rounds0{}),
+    ChatClarify.design_clarify_allowed(False{}, False{}, False{}, ChatClarify.Rounds1{})
+  ) == True{} : Bool}
+
+law design_clarify_resumes_auto_team_only_for_clarify_pause:
+  {Bool.and(
+    ChatClarify.resumes_with_auto_team(True{}),
+    Bool.not(ChatClarify.resumes_with_auto_team(False{}))
+  ) == True{} : Bool}
+
+law design_clarify_skip_requires_pause_and_idle:
+  for has_pause: Bool
+  for busy: Bool
+  {ChatClarify.skip_clarify_allowed(has_pause, busy) == Bool.and(has_pause, Bool.not(busy)) : Bool}
+
+law design_clarify_triggers_answer_need_when_idle:
+  for asking: Bool
+  for running: Bool
+  {ChatClarify.clarify_triggers_answer_need(asking, running) == Bool.and(asking, Bool.not(running)) : Bool}
+
+law task_user_message_notifies_iff_sent_to_user:
+  for sent: Bool
+  for to_user: Bool
+  {ChatClarify.task_user_message_notifies(sent, to_user) == Bool.and(sent, to_user) : Bool}
+
+law relay_guide_supports_all_four_topics:
+  {Bool.and(
+    ChatClarify.guide_topic_valid(ChatClarify.TopicHandoffs{}),
+    Bool.and(
+      ChatClarify.guide_topic_valid(ChatClarify.TopicPreview{}),
+      Bool.and(
+        ChatClarify.guide_topic_valid(ChatClarify.TopicSchedule{}),
+        ChatClarify.guide_topic_valid(ChatClarify.TopicGenerativeUi{})
+      )
+    )
+  ) == True{} : Bool}
+
+law relay_guide_rejects_unknown_topic:
+  {ChatClarify.guide_topic_valid(ChatClarify.TopicUnknown{}) == False{} : Bool}
+
+# --- 27. Accessible technical communication (src/shared/communication.ts) ---
+
+law tech_depth_conv_override_wins:
+  for c: Focus.TechDepth
+  for p: Focus.OptTechDepth
+  for g: Focus.TechDepth
+  {Focus.resolve_tech_depth(Focus.DepthSome{c}, p, g) == c : Focus.TechDepth}
+
+law tech_depth_project_override_wins:
+  for p: Focus.TechDepth
+  for g: Focus.TechDepth
+  {Focus.resolve_tech_depth(Focus.DepthNone{}, Focus.DepthSome{p}, g) == p : Focus.TechDepth}
+
+law tech_depth_global_fallback:
+  for g: Focus.TechDepth
+  {Focus.resolve_tech_depth(Focus.DepthNone{}, Focus.DepthNone{}, g) == g : Focus.TechDepth}
+
+law delegate_ui_never_unattended:
+  for w: Bool
+  for pm: Bool
+  for r: Bool
+  for c: Bool
+  for res: Bool
+  {Focus.delegate_ui_allowed(w, pm, r, c, True{}, res) == False{} : Bool}
+
+law delegate_ui_never_restricted:
+  for w: Bool
+  for pm: Bool
+  for r: Bool
+  for c: Bool
+  for u: Bool
+  {Focus.delegate_ui_allowed(w, pm, r, c, u, True{}) == False{} : Bool}
+
+law delegate_ui_never_in_plain_mode:
+  for w: Bool
+  for r: Bool
+  for c: Bool
+  for u: Bool
+  for res: Bool
+  {Focus.delegate_ui_allowed(w, True{}, r, c, u, res) == False{} : Bool}
+
+law delegate_ui_allowed_when_ready:
+  {Focus.delegate_ui_allowed(True{}, False{}, False{}, True{}, False{}, False{}) == True{} : Bool}
+
+law delegate_ask_never_unattended:
+  for w: Bool
+  for r: Bool
+  for c: Bool
+  for res: Bool
+  {Focus.delegate_ask_allowed(w, r, c, True{}, res) == False{} : Bool}
+
+law delegate_ask_never_restricted:
+  for w: Bool
+  for r: Bool
+  for c: Bool
+  for u: Bool
+  {Focus.delegate_ask_allowed(w, r, c, u, True{}) == False{} : Bool}
+
+law explain_side_never_when_deleted:
+  for re: Bool
+  for ia: Bool
+  for id: Bool
+  for ip: Bool
+  for ht: Bool
+  for ac: Bool
+  for mp: Bool
+  for tb: Bool
+  for be: Bool
+  {Focus.explain_side_action_allowed(re, ia, id, ip, ht, ac, mp, tb, True{}, be) == False{} : Bool}
+
+law explain_side_never_when_passed:
+  for re: Bool
+  for ia: Bool
+  for id: Bool
+  for ht: Bool
+  for ac: Bool
+  for mp: Bool
+  for tb: Bool
+  for cd: Bool
+  for be: Bool
+  {Focus.explain_side_action_allowed(re, ia, id, True{}, ht, ac, mp, tb, cd, be) == False{} : Bool}
+
+law plan_tech_defaults_never_block:
+  for td: Bool
+  for oq: Bool
+  {Focus.plan_tech_defaults_blocking(td, oq) == False{} : Bool}

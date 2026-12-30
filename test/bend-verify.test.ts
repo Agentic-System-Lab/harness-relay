@@ -15843,4 +15843,198 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
       }
     }
   });
+
+  it('cross-checks Bend chat_clarify model (designClarify, notifications, and relay_guide topics) against real TS code', async () => {
+    const cc = await load('chat_clarify');
+    const { designClarifyAllowed, resumesWithAutoTeam, skipDesignClarifyAllowed, taskUserMessageNotifies } =
+      await import('../src/shared/designClarify');
+    const { needsOf } = await import('../src/shared/notify');
+    const { RELAY_GUIDE_TOPICS, relayGuide } = await import('../src/server/prompt');
+    const { guideTool } = await import('../src/server/gateway');
+
+    const bools = [false, true] as const;
+    const roundPairs = [
+      [0, { $: 'Rounds0' }],
+      [1, { $: 'Rounds1' }],
+      [2, { $: 'Rounds2Plus' }],
+      [3, { $: 'Rounds2Plus' }],
+    ] as const;
+
+    for (const isSchedule of bools) {
+      for (const unattended of bools) {
+        for (const noClarify of bools) {
+          for (const [priorClarifyCount, bendRounds] of roundPairs) {
+            expect(
+              designClarifyAllowed({ isSchedule, unattended, noClarify, priorClarifyCount }),
+              `design_clarify:${isSchedule}/${unattended}/${noClarify}/${priorClarifyCount}`,
+            ).toBe(Boolean(cc.design_clarify_allowed!(isSchedule, unattended, noClarify, bendRounds)));
+          }
+        }
+      }
+    }
+
+    for (const isClarifyDesign of bools) {
+      expect(resumesWithAutoTeam(isClarifyDesign ? { clarifyDesign: true } : {}), `resume:${isClarifyDesign}`).toBe(
+        Boolean(cc.resumes_with_auto_team!(isClarifyDesign)),
+      );
+    }
+
+    for (const hasClarifyPause of bools) {
+      for (const busy of bools) {
+        expect(skipDesignClarifyAllowed({ hasClarifyPause, busy }), `skip:${hasClarifyPause}/${busy}`).toBe(
+          Boolean(cc.skip_clarify_allowed!(hasClarifyPause, busy)),
+        );
+      }
+    }
+
+    for (const asking of bools) {
+      for (const running of bools) {
+        expect(needsOf({ asking, running }) === 'answer', `need:${asking}/${running}`).toBe(
+          Boolean(cc.clarify_triggers_answer_need!(asking, running)),
+        );
+      }
+    }
+
+    for (const sent of bools) {
+      for (const toUser of bools) {
+        expect(taskUserMessageNotifies(sent, toUser), `task_user_msg:${sent}/${toUser}`).toBe(
+          Boolean(cc.task_user_message_notifies!(sent, toUser)),
+        );
+      }
+    }
+
+    const topicPairs = [
+      ['handoffs', { $: 'TopicHandoffs' }],
+      ['preview', { $: 'TopicPreview' }],
+      ['schedule', { $: 'TopicSchedule' }],
+      ['generative-ui', { $: 'TopicGenerativeUi' }],
+      ['unknown', { $: 'TopicUnknown' }],
+    ] as const;
+    const tool = guideTool('darwin');
+    for (const [topic, bendTopic] of topicPairs) {
+      const bendValid = Boolean(cc.guide_topic_valid!(bendTopic));
+      const tsValid = (RELAY_GUIDE_TOPICS as readonly string[]).includes(topic);
+      expect(tsValid, `topic:${topic}`).toBe(bendValid);
+      const res = await tool.run!({ topic }, {} as never);
+      expect(!res.isError, `tool:${topic}`).toBe(bendValid);
+      if (bendValid) {
+        expect(res.text).toBe(relayGuide(topic as (typeof RELAY_GUIDE_TOPICS)[number], 'darwin'));
+      }
+    }
+  });
+
+  it('cross-checks Bend accessible technical communication laws against real TS code', async () => {
+    const focus = await load('focus');
+    const { resolveTechDepth, delegateUiAllowed, delegateAskAllowed, explainSideActionAllowed, planTechDefaultsBlocking } =
+      await import('../src/shared/communication');
+
+    const depthToBend = {
+      plain: { $: 'DepthPlain' },
+      balanced: { $: 'DepthBalanced' },
+      technical: { $: 'DepthTechnical' },
+    } as const;
+    const tagToDepth = {
+      DepthPlain: 'plain',
+      DepthBalanced: 'balanced',
+      DepthTechnical: 'technical',
+    } as const;
+    const optDepths = [undefined, 'plain', 'balanced', 'technical'] as const;
+    const depths = ['plain', 'balanced', 'technical'] as const;
+    const optToBend = (d: (typeof optDepths)[number]) => (d ? { $: 'DepthSome', val: depthToBend[d] } : { $: 'DepthNone' });
+
+    for (const c of optDepths) {
+      for (const p of optDepths) {
+        for (const g of depths) {
+          const tsRes = resolveTechDepth(c, p, g);
+          const bendRes = focus.resolve_tech_depth!(optToBend(c), optToBend(p), depthToBend[g]) as { $: keyof typeof tagToDepth };
+          expect(tsRes, `depth:${c}/${p}/${g}`).toBe(tagToDepth[bendRes.$]);
+        }
+      }
+    }
+
+    const bools = [false, true] as const;
+    for (const waiting of bools) {
+      for (const plainMode of bools) {
+        for (const running of bools) {
+          for (const connected of bools) {
+            for (const unattended of bools) {
+              for (const restrictedCard of bools) {
+                const tsUi = delegateUiAllowed({ waiting, plainMode, running, connected, unattended, restrictedCard });
+                const bendUi = Boolean(focus.delegate_ui_allowed!(waiting, plainMode, running, connected, unattended, restrictedCard));
+                expect(tsUi, `ui:${waiting}/${plainMode}/${running}/${connected}/${unattended}/${restrictedCard}`).toBe(bendUi);
+              }
+            }
+          }
+        }
+      }
+    }
+
+    for (const waiting of bools) {
+      for (const running of bools) {
+        for (const connected of bools) {
+          for (const unattended of bools) {
+            for (const restrictedCard of bools) {
+              const tsAsk = delegateAskAllowed({ waiting, running, connected, unattended, restrictedCard });
+              const bendAsk = Boolean(focus.delegate_ask_allowed!(waiting, running, connected, unattended, restrictedCard));
+              expect(tsAsk, `ask:${waiting}/${running}/${connected}/${unattended}/${restrictedCard}`).toBe(bendAsk);
+            }
+          }
+        }
+      }
+    }
+
+    for (const replyExists of bools) {
+      for (const isAgentReply of bools) {
+        for (const isDone of bools) {
+          for (const isPassed of bools) {
+            for (const hasReplyText of bools) {
+              for (const afterCutoff of bools) {
+                for (const memberPresent of bools) {
+                  for (const threadBusy of bools) {
+                    for (const convDeleted of bools) {
+                      for (const budgetExceeded of bools) {
+                        const tsExplain = explainSideActionAllowed({
+                          replyExists,
+                          isAgentReply,
+                          isDone,
+                          isPassed,
+                          hasReplyText,
+                          afterCutoff,
+                          memberPresent,
+                          threadBusy,
+                          convDeleted,
+                          budgetExceeded,
+                        });
+                        const bendExplain = Boolean(
+                          focus.explain_side_action_allowed!(
+                            replyExists,
+                            isAgentReply,
+                            isDone,
+                            isPassed,
+                            hasReplyText,
+                            afterCutoff,
+                            memberPresent,
+                            threadBusy,
+                            convDeleted,
+                            budgetExceeded,
+                          ),
+                        );
+                        expect(tsExplain).toBe(bendExplain);
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+
+    for (const td of bools) {
+      for (const oq of bools) {
+        expect(planTechDefaultsBlocking(td, oq)).toBe(Boolean(focus.plan_tech_defaults_blocking!(td, oq)));
+      }
+    }
+  });
 });
