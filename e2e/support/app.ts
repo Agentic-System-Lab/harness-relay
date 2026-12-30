@@ -590,8 +590,8 @@ export async function linesOverBoxRoom(page: Page): Promise<{ gap: number; inLin
       .map((r) => ({ top: r.top, bottom: r.bottom })),
     box: document.querySelector('.composer')!.getBoundingClientRect().top,
   }));
-  const top = lines[0]!.top - 40;
-  const end = lines[lines.length - 1]!.bottom;
+  const top = Math.floor(lines[0]!.top - 40);
+  const end = Math.ceil(lines[lines.length - 1]!.bottom);
   const shot = await page.screenshot({ clip: { x: 0, y: top, width: page.viewportSize()!.width, height: end - top } });
   // The rows with ink (text or an icon: far enough from the background's colour), in CSS pixels.
   const ink = await page.evaluate(
