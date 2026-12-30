@@ -61,7 +61,7 @@ test.describe('project sharing (multi-file secret gist)', () => {
     });
     await page.goto(`${relay.base}/#/c/${task1.id}`);
     await expect(composer(page)).toBeVisible();
-    await send(page, 'Implement the launch API endpoint');
+    await send(page, 'Implement the launch API endpoint e2e:long');
     await finishedReply(page, 'Backend');
     await settled(relay, task1.id);
 
@@ -175,8 +175,19 @@ test.describe('project sharing (multi-file secret gist)', () => {
     // Click into Task 1 from the hub -> navigates in the SAME tab (top hash updates to /task-1.html)!
     await shared.frame.locator('#tasks a.share-task-title', { hasText: 'Backend API' }).click();
     await expect(shared.page).toHaveURL(new RegExp(`#relay-e2e/${gistId}/task-1\\.html$`));
-    await expect(shared.frame.getByText('Implement the launch API endpoint', { exact: true })).toBeVisible({ timeout: 15_000 });
+    await expect(shared.frame.getByText('Implement the launch API endpoint e2e:long', { exact: true })).toBeVisible({ timeout: 15_000 });
     await expect(shared.frame.locator('.share-project-nav')).toContainText('Q4 Launch Project');
+    // Shared project task subpages also fold long member replies to key points by default, expandable with zero JS.
+    const taskReply = shared.frame.locator('.msg-agent').first();
+    const taskFold = taskReply.locator('details.share-focus-fold');
+    await expect(taskFold).toBeVisible();
+    await expect(taskFold).not.toHaveAttribute('open', '');
+    expect(await taskReply.locator('.focus-answer').evaluate((el) => el.getBoundingClientRect().height)).toBeLessThanOrEqual(200);
+    await taskFold.locator('summary').click();
+    await expect(taskFold).toHaveAttribute('open', '');
+    expect(await taskReply.locator('.focus-answer').evaluate((el) => el.getBoundingClientRect().height)).toBeGreaterThan(600);
+    await taskFold.locator('summary').click();
+    await expect(taskFold).not.toHaveAttribute('open', '');
     await snap(shared.page, '03-shared-project-task-subpage.png');
 
     // Navigate to Next task -> task-2.html in the same tab.

@@ -15093,3 +15093,157 @@ def Laws.explain_side_never_when_passed(re, ia, id, ht, ac, mp, tb, cd, be):
 
 def Laws.plan_tech_defaults_never_block(td, oq):
   {==}
+
+# --- Shared-page focus folding ---------------------------------------------
+
+def Laws.shared_focus_non_agent_never_folds(p, l, w, fl, fa, d, c):
+  {==}
+
+def Laws.shared_focus_passed_reply_never_folds(a, l, w, fl, fa, d, c):
+  match a:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.shared_focus_live_reply_never_folds(a, p, w, fl, fa, d, c):
+  match a p:
+    case False{} _:
+      {==}
+    case True{} True{}:
+      {==}
+    case True{} False{}:
+      {==}
+
+def Laws.shared_focus_waiting_reply_never_folds(a, p, l, fl, fa, d, c):
+  match a p l:
+    case False{} _ _:
+      {==}
+    case True{} True{} _:
+      {==}
+    case True{} False{} True{}:
+      {==}
+    case True{} False{} False{}:
+      {==}
+
+def Laws.shared_focus_flagged_reply_never_folds(a, p, l, w, fa, d, c):
+  match a p l w:
+    case False{} _ _ _:
+      {==}
+    case True{} True{} _ _:
+      {==}
+    case True{} False{} True{} _:
+      {==}
+    case True{} False{} False{} True{}:
+      {==}
+    case True{} False{} False{} False{}:
+      {==}
+
+def Laws.shared_focus_failed_reply_never_folds(a, p, l, w, fl, d, c):
+  match a p l w fl:
+    case False{} _ _ _ _:
+      {==}
+    case True{} True{} _ _ _:
+      {==}
+    case True{} False{} True{} _ _:
+      {==}
+    case True{} False{} False{} True{} _:
+      {==}
+    case True{} False{} False{} False{} True{}:
+      {==}
+    case True{} False{} False{} False{} False{}:
+      {==}
+
+def Laws.shared_focus_nothing_surviving_never_folds(a, p, l, w, fl, fa):
+  match a p l w fl fa:
+    case False{} _ _ _ _ _:
+      {==}
+    case True{} True{} _ _ _ _:
+      {==}
+    case True{} False{} True{} _ _ _:
+      {==}
+    case True{} False{} False{} True{} _ _:
+      {==}
+    case True{} False{} False{} False{} True{} _:
+      {==}
+    case True{} False{} False{} False{} False{} True{}:
+      {==}
+    case True{} False{} False{} False{} False{} False{}:
+      {==}
+
+def Laws.shared_focus_no_has_shows_whole(folds, open, qt):
+  match folds:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.shared_focus_open_details_reveals_all(folds, hs, qt):
+  match folds hs:
+    case False{} _:
+      {==}
+    case True{} False{}:
+      {==}
+    case True{} True{}:
+      {==}
+
+def Laws.shared_focus_quote_target_reveals_all(folds, hs, open):
+  match folds hs open:
+    case False{} _ _:
+      {==}
+    case True{} False{} _:
+      {==}
+    case True{} True{} True{}:
+      {==}
+    case True{} True{} False{}:
+      {==}
+
+def Laws.shared_focus_answer_never_hidden(folds, hs, open, qt):
+  match folds hs open qt:
+    case False{} _ _ _:
+      {==}
+    case True{} False{} _ _:
+      {==}
+    case True{} True{} True{} _:
+      {==}
+    case True{} True{} False{} True{}:
+      {==}
+    case True{} True{} False{} False{}:
+      {==}
+
+def Laws.shared_focus_cards_that_ask_never_hidden(folds, hs, open, qt, answer):
+  match folds hs open qt:
+    case False{} _ _ _:
+      {==}
+    case True{} False{} _ _:
+      {==}
+    case True{} True{} True{} _:
+      {==}
+    case True{} True{} False{} True{}:
+      {==}
+    case True{} True{} False{} False{}:
+      {==}
+
+def Laws.shared_focus_notes_never_hidden(folds, hs, open, qt, answer):
+  match folds hs open qt:
+    case False{} _ _ _:
+      {==}
+    case True{} False{} _ _:
+      {==}
+    case True{} True{} True{} _:
+      {==}
+    case True{} True{} False{} True{}:
+      {==}
+    case True{} True{} False{} False{}:
+      {==}
+
+def Laws.shared_focus_default_closed_folds_eligible(d, c):
+  match d c:
+    case True{} True{}:
+      {==}
+    case True{} False{}:
+      {==}
+    case False{} True{}:
+      {==}
+    case False{} False{}:
+      {==}

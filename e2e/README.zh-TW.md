@@ -45,7 +45,7 @@ Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。�
 | [範本](#範本) | [`templates.spec.ts`](specs/templates.spec.ts) | 8 | [使用者說明 → 範本](../docs/user-guide.zh-TW.md#範本) |
 | [修改對話的團隊](#修改對話的團隊) | [`team.spec.ts`](specs/team.spec.ts) | 5 | [使用者說明 → 對話中修改團隊](../docs/user-guide.zh-TW.md#對話中修改團隊) |
 | [首席 agent 的審閱](#首席-agent-的審閱) | [`review.spec.ts`](specs/review.spec.ts) | 16 | [使用者說明 → 首席 agent 審閱](../docs/user-guide.zh-TW.md#首席成員審閱)、[架構 → 首席 agent 審閱](../docs/architecture.zh-TW.md#首席成員審閱) |
-| [重點閱讀](#重點閱讀) | [`focus.spec.ts`](specs/focus.spec.ts) | 13 | [使用者說明 → 重點閱讀](../docs/user-guide.zh-TW.md#重點閱讀)、[架構 → 重點閱讀](../docs/architecture.zh-TW.md#重點閱讀) |
+| [重點閱讀](#重點閱讀) | [`focus.spec.ts`](specs/focus.spec.ts) | 18 | [使用者說明 → 重點閱讀](../docs/user-guide.zh-TW.md#重點閱讀)、[架構 → 重點閱讀](../docs/architecture.zh-TW.md#重點閱讀) |
 | [非技術友善溝通與白話輔助](#非技術友善溝通與白話輔助) | [`accessible-tech.spec.ts`](specs/accessible-tech.spec.ts) | 3 | [使用者說明 → 技術說明程度與白話輔助](../docs/user-guide.zh-TW.md#技術說明程度與白話輔助)、[架構 → 非技術友善溝通與技術說明程度](../docs/architecture.zh-TW.md#非技術友善溝通與技術說明程度) |
 | [團隊檢查](#團隊檢查) | [`checks.spec.ts`](specs/checks.spec.ts) | 13 | [使用者說明 → 團隊檢查](../docs/user-guide.zh-TW.md#團隊檢查)、[架構 → 團隊檢查](../docs/architecture.zh-TW.md#團隊檢查) |
 | [成員的模型與推理強度](#成員的模型與推理強度) | [`models.spec.ts`](specs/models.spec.ts) | 13 | [使用者說明 → 預設模型與推理強度](../docs/user-guide.zh-TW.md#預設模型與推理強度)、[團隊成員](../docs/user-guide.zh-TW.md#團隊成員) |
@@ -262,7 +262,9 @@ Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。�
 | 回到對話時說明之後新增了什麼、標出上次看到的位置，讀過後就不再顯示 | Claude Code | 讀到底後，對話最新的回覆記在 `localStorage`（`relay:readUpTo`）。離開對話期間，透過 API 送出的訊息得到回答；回到對話時，提示寫 *Since you were last here, @Claude sent 1 reply.*，在提示條裡一行置中，**Read from there** 在文字後 8px、× 接在它後面，各自垂直置中；**Read from there**（先捲走）把 **Where you left off** 捲進畫面，提示隨即消失。再讀到底後重新載入，兩者都不會出現。 |
 | 離開分頁期間有新回覆，回到分頁時也會提示，× 可關掉提示 | Claude Code | 讀到底後頁面轉到背景（`visibilityState` 為 hidden），新回覆進來：列表跟著捲動，但閱讀位置不動。回到前景時，提示寫 *Since you were last here, @Claude sent 1 reply.*，並標出上次看到的位置；閱讀位置移到最新回覆，按 **Dismiss this note**（×）提示就消失。 |
 | 在手機上：提示的文字換行，「從那裡讀」在旁邊或下面，× 留在提示條的行尾，手指點得到 | Claude Code | Pixel 7 的觸控下各一個測試。兩個測試裡，× 都在提示條的行尾、不超出螢幕，在文字與「從那裡讀」的右邊、對它們垂直置中（× 以前會單獨掉到下一行，孤零零地在提示條中間），文字從提示條左緣開始、換成兩行以上。中文 390px（*你上次看到這裡之後，@Analyst 回覆了 1 則。*）：**從那裡讀** 與 × 和文字在同一行，各自垂直置中。英文 320px：按鈕旁放不下 10 個全形字寬，**Read from there** 排到文字下面、和文字同一條左緣，文字比它寬。**Read from there** 高 44px、× 44×44px，畫面不會左右捲動，點 × 提示就消失。 |
-| 在重點閱讀中分享的對話，每則回覆都是完整的，不帶本輪重點 | Claude Code | 兩位成員、沒開首席審閱，畫面上有收合的回覆和本輪重點，本輪重點在對話最後，帶著說明勾哪一項能開啟審閱的小字；分享頁（假 `gh` 的 gist）有回覆的最後一段，沒有本輪重點和它的按鈕。 |
+| 分享出去的對話預設將每位符合條件的成員回覆收合到重點，提供零腳本切換鈕且不帶本輪重點 | Claude Code | 兩位成員、沒開首席審閱，包含分享前先在畫面上展開的長回覆、帶工具呼叫的短回覆（工具列被 `SHARE_DROP` 移除）、失敗回覆與正在等待使用者的長回覆（`e2e:ask`）：分享頁保有所有文字且無本輪重點與 `<script>`，在分享檢視頁打開時兩則長回覆預設收合（`<= 200px`，顯示 **Show full reply**），短回覆、失敗回覆與等待中的回覆保持完整且沒有切換鈕，點擊可各自獨立展開（**Key points only**）與再收合；即使在設定中關閉重點閱讀後再分享，分享頁仍預設收合重點。 |
+| 分享頁上被審閱標記的回覆保持完整，點審閱備註的引用連結以零腳本自動展開收合回覆 | Claude Code | 第一輪帶首席審閱**注意**（`e2e:reviewquote=list`、`e2e:reviewkind=note`），第二輪帶**風險**標記。在分享檢視頁中，第一輪預設收合（`<= 200px`），點審閱卡片的 `@Claude` 連結透過 `:has(:target)` 自動展開回覆並捲動顯示 `<mark>` 引用；第二輪保持完整、沒有切換鈕。 |
+| 在觸控手機（繁體中文與深色 320px）：分享頁重點收合維持 44px 觸控高度、零橫向捲動，點按可展開與收合 | Claude Code | 於 390px（`zh-TW` 淺色觸控）與 320px／768px／1280px（`zh-TW` 深色），分享頁成員回覆預設顯示重點（**顯示完整回覆**，觸控高度 `>= 44px`、零橫向捲動），點按展開全文（**只看重點**），再點按收合。 |
 | 在手機上：收合的回覆與本輪重點都不超出寬度，按鈕手指點得到 | Claude Code | 320px、Pixel 7 的觸控下，收合回覆的 **Show full reply** 與本輪重點的一行都有 44px 高，每位成員的名稱在句子上面、成員之間有間隔，畫面不會左右捲動，點過本輪重點的一行不會留下底線（觸控沒有懸停），點一下就展開回覆。 |
 | 在手機上：一輪以首席成員的審閱結束時，停在本輪重點頂端，審閱在它下面，一輪結束時與打開對話時都一樣 | Claude Code | 320px、Pixel 7 的觸控、回覆很長時，一輪與審閱結束後，列表停在本輪重點頂端距列表頂端 16px 的地方（WebKit 的進位誤差容許 ±1），而不是最底部；**捲到最新的訊息**出現，按下會捲到底；重新載入後打開對話也一樣，而且停在那裡就算讀過這一輪：只記到提問為止時，打開對話會先出現「之後新增了什麼」的提示，列表停在它下方的本輪重點，再打開一次就沒有提示。 |
 | 在手機上：從按鈕再審閱同一張卡片，審閱寫好後列表會再停到本輪重點 | Claude Code | 用一個每次都略過審閱的假決策模型，一輪以略過的卡片結束；按**仍要審閱**後，同一張卡片（同一個 id）寫出已完成的審閱，連同本輪重點比螢幕高，列表再次停在本輪重點頂端距列表頂端 16px 的地方（±1），而不是跟著捲到卡片底部。 |

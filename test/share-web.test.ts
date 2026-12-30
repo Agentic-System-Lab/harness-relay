@@ -34,11 +34,15 @@ import {
   SHARE_DECISIONS,
   SHARE_DROP,
   SHARE_CSS,
+  SHARE_FOCUS_FOLD,
   SHARE_FOLD,
   SHARE_KEEP_BUTTONS,
   SHARE_WIDEST,
+  shareFocusFold,
+  shareFocusFolds,
   shareFold,
   shareRoleFolds,
+  type FocusFoldElement,
   type FoldElement,
   stillStreaming,
   byteLength,
@@ -1220,5 +1224,191 @@ describe('member character profile modals on a shared page', () => {
     });
     expect(withoutProfile).not.toContain('share-member-profile-link');
     expect(withoutProfile).toContain('<span class="avatar side-follow-up-avatar" aria-hidden="true">A</span>');
+  });
+});
+
+class FakeFocusElement implements FocusFoldElement {
+  classes: Set<string>;
+  styles = new Map<string, string>();
+  inserted: string[] = [];
+  constructor(cls = '') {
+    this.classes = new Set(cls.split(' ').filter(Boolean));
+  }
+  classList = {
+    add: (...names: string[]) => names.forEach((n) => this.classes.add(n)),
+    remove: (...names: string[]) => names.forEach((n) => this.classes.delete(n)),
+  };
+  style = {
+    setProperty: (name: string, value: string) => {
+      this.styles.set(name, value);
+    },
+    removeProperty: (name: string) => {
+      this.styles.delete(name);
+    },
+  };
+  insertAdjacentHTML(where: 'afterend' | 'beforebegin' | 'beforeend', html: string): void {
+    this.inserted.push(`${where} ${html}`);
+  }
+}
+
+describe("a member reply's default key-points fold on a shared page", () => {
+  const words = { more: en.focus.showFull, less: en.focus.showLead };
+  const baseFacts = {
+    isAgent: true,
+    passed: false,
+    live: false,
+    waiting: false,
+    flagged: false,
+    failed: false,
+    hasVisibleDetail: false,
+  };
+
+  it('emits a closed zero-JS <details> toggle with escaped labels in both English and Traditional Chinese', () => {
+    const html = shareFocusFold(words);
+    expect(html).toBe(
+      `<details class="${SHARE_FOCUS_FOLD.details}"><summary class="show-more focus-toggle">` +
+        `<span class="${SHARE_FOCUS_FOLD.more}">Show full reply</span>` +
+        `<span class="${SHARE_FOCUS_FOLD.less}">Key points only</span>` +
+        '</summary></details>',
+    );
+    expect(html).not.toMatch(/<details[^>]*\bopen\b/);
+    expect(html).not.toMatch(/<script|<button|<input|\son\w+=/i);
+
+    const zh = shareFocusFold({ more: zhTW.focus.showFull, less: zhTW.focus.showLead });
+    expect(zh).toContain('顯示完整回覆');
+    expect(zh).toContain('只看重點');
+
+    const escaped = shareFocusFold({ more: '<b>Show</b>', less: '"Hide"' });
+    expect(escaped).toContain('&lt;b&gt;Show&lt;/b&gt;');
+    expect(escaped).toContain('&quot;Hide&quot;');
+  });
+
+  it('folds eligible tall answers to their rounded-up cut height, preserves fade mask, and always starts closed', () => {
+    const reply = new FakeFocusElement('msg-agent focus-folded');
+    const body = new FakeFocusElement('msg-body');
+    const answer = new FakeFocusElement('focus-answer focus-cut');
+    answer.styles.set('--focus-cut', '99px');
+
+    shareFocusFolds([{ reply, body, answer, facts: baseFacts, lead: { cut: 148.2, masked: true } }], words);
+    // Live-screen .focus-folded class is cleared (shared page folds via <details> + CSS :has()).
+    expect(reply.classes.has('focus-folded')).toBe(false);
+    expect(answer.classes.has(SHARE_FOCUS_FOLD.cut)).toBe(true);
+    expect(answer.classes.has(SHARE_FOCUS_FOLD.masked)).toBe(true);
+    expect(answer.styles.get('--focus-cut')).toBe('149px');
+    expect(answer.inserted).toEqual([`afterend ${shareFocusFold(words)}`]);
+  });
+
+  it('folds a short answer that still has surviving detail text without adding focus-cut', () => {
+    const reply = new FakeFocusElement('msg-agent');
+    const body = new FakeFocusElement('msg-body');
+    const answer = new FakeFocusElement('focus-answer focus-cut masked');
+    answer.styles.set('--focus-cut', '196px');
+
+    shareFocusFolds([{ reply, body, answer, facts: { ...baseFacts, hasVisibleDetail: true }, lead: undefined }], words);
+    expect(answer.classes.has(SHARE_FOCUS_FOLD.cut)).toBe(false);
+    expect(answer.classes.has(SHARE_FOCUS_FOLD.masked)).toBe(false);
+    expect(answer.styles.has('--focus-cut')).toBe(false);
+    expect(answer.inserted).toEqual([`afterend ${shareFocusFold(words)}`]);
+  });
+
+  it('places the toggle before .msg-actions or at end of .msg-body when no .focus-answer exists', () => {
+    const withActions = {
+      reply: new FakeFocusElement('msg-agent'),
+      body: new FakeFocusElement('msg-body'),
+      actions: new FakeFocusElement('msg-actions'),
+      facts: { ...baseFacts, hasVisibleDetail: true },
+    };
+    const withoutActions = {
+      reply: new FakeFocusElement('msg-agent'),
+      body: new FakeFocusElement('msg-body'),
+      facts: { ...baseFacts, hasVisibleDetail: true },
+    };
+    shareFocusFolds([withActions, withoutActions], words);
+    expect(withActions.actions.inserted).toEqual([`beforebegin ${shareFocusFold(words)}`]);
+    expect(withoutActions.body.inserted).toEqual([`beforeend ${shareFocusFold(words)}`]);
+  });
+
+  it('clears stale fold state and emits no toggle for ineligible or empty-after-strip replies', () => {
+    const cases = [
+      { ...baseFacts, hasVisibleDetail: false }, // no lead and no visible detail
+      { ...baseFacts, passed: true },
+      { ...baseFacts, live: true },
+      { ...baseFacts, waiting: true },
+      { ...baseFacts, flagged: true },
+      { ...baseFacts, failed: true },
+      { ...baseFacts, isAgent: false },
+    ];
+    for (const facts of cases) {
+      const reply = new FakeFocusElement('msg-agent focus-folded');
+      const body = new FakeFocusElement('msg-body');
+      const answer = new FakeFocusElement('focus-answer focus-cut masked');
+      answer.styles.set('--focus-cut', '196px');
+      const lead = facts.hasVisibleDetail === false && facts === cases[0] ? undefined : { cut: 196, masked: false };
+      shareFocusFolds([{ reply, body, answer, facts, lead }], words);
+      expect(reply.classes.has('focus-folded')).toBe(false);
+      expect(answer.classes.has(SHARE_FOCUS_FOLD.cut)).toBe(false);
+      expect(answer.classes.has(SHARE_FOCUS_FOLD.masked)).toBe(false);
+      expect(answer.styles.has('--focus-cut')).toBe(false);
+      expect(answer.inserted).toEqual([]);
+      expect(body.inserted).toEqual([]);
+    }
+  });
+
+  it('folds via CSS :has() only where supported, auto-unfolds on descendant :target, adapts on narrow widths, and meets 44px touch height', () => {
+    const rules = cssRules(SHARE_CSS);
+    const supports = '@supports selector(:has(*))';
+    const ruleFor = (selector: string) => rules.filter((r) => r.selectors.includes(selector));
+
+    // Toggle hidden without :has(), block inside @supports selector(:has(*)).
+    expect(ruleFor(`.${SHARE_FOCUS_FOLD.details}`).map((r) => [r.at, r.decls.display])).toEqual([
+      [[], 'none'],
+      [[supports], 'block'],
+    ]);
+
+    // Every :has() rule stays directly inside @supports selector(:has(*)).
+    for (const r of rules.filter((r) => r.selectors.some((s) => s.includes(':has(')))) {
+      expect(r.at, r.selectors.join()).toEqual([supports]);
+    }
+
+    // Detail hiding & answer clipping honor :not([open]) and :not(:has(:target)).
+    const detailRule = ruleFor(
+      `.msg-agent:has(> .msg-body > .${SHARE_FOCUS_FOLD.details}:not([open])):not(:has(:target)) .${SHARE_FOCUS_FOLD.detail}`,
+    );
+    expect(detailRule.map((r) => r.decls.display)).toEqual(['none']);
+
+    const cutRule = ruleFor(
+      `.msg-agent:has(> .msg-body > .${SHARE_FOCUS_FOLD.details}:not([open])):not(:has(:target)) .${SHARE_FOCUS_FOLD.answer}.${SHARE_FOCUS_FOLD.cut}`,
+    );
+    expect(cutRule[0]?.decls).toMatchObject({
+      'max-height': 'var(--share-focus-cut)',
+      overflow: 'hidden',
+      'mask-image': 'var(--share-focus-mask)',
+    });
+    expect(ruleFor(`.msg-agent:has(:target) > .msg-body > .${SHARE_FOCUS_FOLD.details}`).map((r) => r.decls.display)).toEqual(['none']);
+
+    // Narrow viewports fall back to 196px with fade mask so wrapped text never hard-clips mid-line.
+    const narrowCut = rules.find(
+      (r) =>
+        r.at.includes('@media (max-width: 840px)') &&
+        r.selectors.includes(`.share-page .msg-agent .${SHARE_FOCUS_FOLD.answer}.${SHARE_FOCUS_FOLD.cut}`),
+    );
+    expect(narrowCut?.decls['--share-focus-cut']).toBe('196px');
+    expect(narrowCut?.decls['--share-focus-mask']).toContain('linear-gradient');
+
+    // Summary resets margin, hides disclosure marker, toggles more/less labels, and keeps 44px touch height.
+    const summary = ruleFor(`.${SHARE_FOCUS_FOLD.details} > summary`);
+    expect(summary.find((r) => r.at.length === 0)?.decls).toMatchObject({
+      width: 'fit-content',
+      margin: '0',
+      'list-style': 'none',
+      cursor: 'pointer',
+    });
+    expect(summary.find((r) => r.at.includes('@media (pointer: coarse)'))?.decls['min-height']).toBe('44px');
+    for (const s of [
+      `.${SHARE_FOCUS_FOLD.details}[open] .${SHARE_FOCUS_FOLD.more}`,
+      `.${SHARE_FOCUS_FOLD.details}:not([open]) .${SHARE_FOCUS_FOLD.less}`,
+    ]) {
+      expect(ruleFor(s).map((r) => r.decls.display)).toEqual(['none']);
+    }
   });
 });
