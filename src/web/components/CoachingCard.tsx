@@ -14,6 +14,7 @@ export function CoachingCard({
   snapshot,
   dismissedNudges,
   onStartPlaybook,
+  onStartProject,
   onOpenMindsetTour,
   onDismissCard,
   onDismissNudge,
@@ -21,6 +22,7 @@ export function CoachingCard({
   snapshot: CoachingSnapshot;
   dismissedNudges: ReadonlySet<CoachingNudgeKind>;
   onStartPlaybook: (playbook: CoachingPlaybookId) => void;
+  onStartProject: () => void;
   onOpenMindsetTour: () => void;
   onDismissCard: () => void;
   onDismissNudge: (kind: CoachingNudgeKind) => void;
@@ -86,9 +88,9 @@ export function CoachingCard({
                         {copy.action}
                       </button>
                     ) : (
-                      <a className="ghost small-button button-link" href={action.href}>
+                      <button type="button" className="ghost small-button" onClick={onStartProject}>
                         {copy.action}
-                      </a>
+                      </button>
                     )}
                   </div>
                 )}

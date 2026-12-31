@@ -280,7 +280,7 @@ describe('AI collaboration coaching & mindset progression', () => {
     expect(actionForCoachingStage('delegate')).toEqual({ kind: 'playbook', playbook: 'brief-review' });
     expect(actionForCoachingStage('orchestrate')).toEqual({ kind: 'playbook', playbook: 'compare-options' });
     expect(actionForCoachingStage('trust')).toEqual({ kind: 'playbook', playbook: 'live-prototype' });
-    expect(actionForCoachingStage('compound')).toEqual({ kind: 'route', href: '#/new-project' });
+    expect(actionForCoachingStage('compound')).toEqual({ kind: 'project' });
 
     expect(targetForCoachingNudge('try-folder')).toEqual({ href: '#/settings/cwd' });
     expect(targetForCoachingNudge('split-project')).toEqual({ href: '#/new-project' });

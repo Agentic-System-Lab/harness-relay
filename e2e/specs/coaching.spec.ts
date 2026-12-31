@@ -40,7 +40,14 @@ test('AI collaboration coaching: 4-stage card, mindset tour, New chat playbooks,
   await expect(card).toBeVisible();
   await expect(page.locator('.home-workflows')).toHaveCount(0);
 
-  // 3. Clicking the first stage action on Home launches New chat pre-filled with the Brief + team review playbook
+  // 3. Clicking Stage 4 ("Start a project") pre-fills New project with a starter name and goal
+  await card.locator('.coaching-stage').nth(3).getByRole('button', { name: 'Start a project' }).click();
+  await expect(page).toHaveURL(/#\/new-project$/);
+  await expect(page.locator('.new-project-fields input').first()).toHaveValue(/Team launch plan/i);
+  await expect(page.locator('textarea').first()).toHaveValue(/Split the work into clear tasks/i);
+
+  // Return to Home and click the first stage action -> launches New chat pre-filled with the Brief + team review playbook
+  await page.goto(`${relay.base}/#/`);
   await card.locator('.coaching-stage').first().getByRole('button', { name: 'Try a brief' }).click();
   await expect(page.locator('#first-question')).toBeVisible();
   await expect(page.locator('#first-question')).toHaveValue(/one-page summary/i);

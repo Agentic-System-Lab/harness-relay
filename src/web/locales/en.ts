@@ -8461,6 +8461,10 @@ export const en: Messages = {
         },
       },
     },
+    projectStarter: {
+      name: 'Team launch plan',
+      goal: 'Plan and deliver [describe your multi-step goal, e.g. a product launch or quarterly review]. Split the work into clear tasks (research, draft deliverables, quality checklist, and final summary) so the team can advance in parallel and pause only when my decision is needed.',
+    },
     nudgeDismiss: 'Dismiss this tip',
     focusTipLabel: 'Workflow tip',
     nudges: {

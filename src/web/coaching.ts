@@ -97,7 +97,7 @@ export function dismissCoachingNudge(kind: CoachingNudgeKind): Set<CoachingNudge
   return next;
 }
 
-export type CoachingStageAction = { kind: 'playbook'; playbook: CoachingPlaybookId } | { kind: 'route'; href: string };
+export type CoachingStageAction = { kind: 'playbook'; playbook: CoachingPlaybookId } | { kind: 'project' };
 
 /** Recommended hands-on starter action for each of the four behavioral milestones. */
 export function actionForCoachingStage(stage: CoachingStageId): CoachingStageAction {
@@ -109,7 +109,7 @@ export function actionForCoachingStage(stage: CoachingStageId): CoachingStageAct
     case 'trust':
       return { kind: 'playbook', playbook: 'live-prototype' };
     case 'compound':
-      return { kind: 'route', href: hashFor({ page: 'newProject' }) };
+      return { kind: 'project' };
   }
 }
 

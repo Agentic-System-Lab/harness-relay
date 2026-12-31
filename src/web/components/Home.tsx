@@ -49,6 +49,7 @@ export function Home({
     dismissed: boolean;
     dismissedNudges: ReadonlySet<CoachingNudgeKind>;
     onStartPlaybook: (playbook: CoachingPlaybookId) => void;
+    onStartProject: () => void;
     onOpenMindsetTour: () => void;
     onDismissCard: () => void;
     onDismissNudge: (kind: CoachingNudgeKind) => void;
@@ -187,6 +188,7 @@ export function Home({
               snapshot={coaching.snapshot}
               dismissedNudges={coaching.dismissedNudges}
               onStartPlaybook={coaching.onStartPlaybook}
+              onStartProject={coaching.onStartProject}
               onOpenMindsetTour={coaching.onOpenMindsetTour}
               onDismissCard={coaching.onDismissCard}
               onDismissNudge={coaching.onDismissNudge}

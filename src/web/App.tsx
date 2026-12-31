@@ -305,6 +305,14 @@ function RelayApp() {
     setChatDraft({ ...emptyChatDraft, pendingPlaybook: playbook });
     navigate({ page: 'new' });
   }, []);
+  const startCoachingProject = useCallback(() => {
+    setProjectDraft({
+      ...emptyProjectDraft,
+      name: t.coaching.projectStarter.name,
+      goal: t.coaching.projectStarter.goal,
+    });
+    navigate({ page: 'newProject' });
+  }, [t.coaching.projectStarter.name, t.coaching.projectStarter.goal]);
   const startNewMeeting = useCallback(async () => {
     setSidebarOpen(false);
     try {
@@ -1160,6 +1168,7 @@ function RelayApp() {
                           dismissed: homeCoachingDismissed,
                           dismissedNudges,
                           onStartPlaybook: startCoachingPlaybook,
+                          onStartProject: startCoachingProject,
                           onOpenMindsetTour: () => openTourAt('mindset'),
                           onDismissCard: () => {
                             dismissHomeCoaching();
