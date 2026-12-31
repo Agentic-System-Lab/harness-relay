@@ -1780,6 +1780,9 @@ describe('GET/POST/DELETE /api/workspace/ask — persisted background HTTP API &
       expect(finished.messages[1]?.text).toBe('Fresh Stage 1 coaching starts here.');
       expect(seenPrompts).toHaveLength(1);
       expect(seenPrompts[0]).not.toContain('Old unrelated history');
+      expect(seenPrompts[0]).toContain('Workflow Whiteboards (Blueprint Canvas)');
+      expect(seenPrompts[0]).toContain('Lock hollow blueprint');
+      expect(seenPrompts[0]).toContain('Generate tasks from blueprint');
     } finally {
       runners.claude = origRunner;
     }

@@ -150,6 +150,33 @@
   flex-wrap: wrap;
 }
 
+.wb-panel .small-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-height: 30px;
+  line-height: 1.2;
+}
+
+.wb-panel button svg,
+.wb-head-left > svg {
+  display: block;
+  flex-shrink: 0;
+}
+
+.wb-panel .wb-icon-btn {
+  width: 30px;
+  height: 30px;
+  padding: 0;
+}
+
+.wb-zoom-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
 /* Sub-toolbar (page switcher + breadcrumbs + canvas tools) */
 .wb-subbar {
   display: flex;
@@ -936,6 +963,12 @@
   .wb-tree-row,
   .wb-comment-fab {
     min-height: 44px;
+  }
+
+  .wb-panel .wb-icon-btn {
+    width: 44px;
+    height: 44px;
+    padding: 0;
   }
 
   .wb-comment-fab {

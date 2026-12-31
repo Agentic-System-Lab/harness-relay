@@ -766,15 +766,17 @@ export function WhiteboardPanel({
                   </div>
                 )}
               </div>
-              <button
-                type="button"
-                className="ghost small-button"
-                aria-label={fullscreen ? w.exitFullscreen : w.fullscreen}
-                title={fullscreen ? w.exitFullscreen : w.fullscreen}
-                onClick={() => setFullscreen((v) => !v)}
-              >
-                <ExpandIcon size={14} />
-              </button>
+              {!fullscreen && (
+                <button
+                  type="button"
+                  className="ghost small-button wb-icon-btn"
+                  aria-label={w.fullscreen}
+                  title={w.fullscreen}
+                  onClick={() => setFullscreen(true)}
+                >
+                  <ExpandIcon size={14} />
+                </button>
+              )}
             </>
           )}
           {onClose && !fullscreen && <DialogClose onClick={onClose} label={w.close} />}
@@ -998,30 +1000,30 @@ export function WhiteboardPanel({
                   {w.toProject}
                 </button>
               )}
-              <div style={{ display: 'inline-flex', alignItems: 'center', gap: 2 }}>
+              <div className="wb-zoom-group">
                 <button
                   type="button"
-                  className="ghost small-button"
+                  className="ghost small-button wb-icon-btn"
                   aria-label={w.zoomOut}
                   disabled={zoom <= WHITEBOARD_ZOOM.min}
                   onClick={() => setZoom((z) => clampWhiteboardZoom(z - WHITEBOARD_ZOOM.step))}
                 >
-                  <MinusIcon size={13} />
+                  <MinusIcon size={14} />
                 </button>
                 <button type="button" className="ghost small-button" onClick={() => setZoom(1)}>
                   {Math.round(zoom * 100)}%
                 </button>
                 <button
                   type="button"
-                  className="ghost small-button"
+                  className="ghost small-button wb-icon-btn"
                   aria-label={w.zoomIn}
                   disabled={zoom >= WHITEBOARD_ZOOM.max}
                   onClick={() => setZoom((z) => clampWhiteboardZoom(z + WHITEBOARD_ZOOM.step))}
                 >
-                  <PlusIcon size={13} />
+                  <PlusIcon size={14} />
                 </button>
-                <button type="button" className="ghost small-button" aria-label={w.zoomFit} title={w.zoomFit} onClick={fitView}>
-                  <FitViewIcon size={13} />
+                <button type="button" className="ghost small-button wb-icon-btn" aria-label={w.zoomFit} title={w.zoomFit} onClick={fitView}>
+                  <FitViewIcon size={14} />
                 </button>
               </div>
             </div>
