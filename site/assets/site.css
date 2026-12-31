@@ -7335,3 +7335,230 @@ body:has(.avatar-dialog[open]) {
     grid-template-columns: minmax(0, 1fr);
   }
 }
+
+/* ---------- Pricing and legal pages ---------- */
+
+.pricing-hero .lead {
+  margin-top: 24px;
+  max-width: 680px;
+}
+
+.pricing-hero + .section {
+  border-top: 1px solid var(--border);
+}
+
+.pricing-status {
+  margin-top: 24px;
+  font-weight: 500;
+  color: var(--text);
+}
+
+.claim-box {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  margin-top: 24px;
+  padding: 18px 22px;
+  border: 1px solid var(--text);
+  border-radius: 18px;
+  background: var(--surface);
+  box-shadow: var(--card-shadow);
+}
+
+.claim-box[hidden] {
+  display: none;
+}
+
+.claim-box-label {
+  margin-bottom: 4px;
+  font-size: 14px;
+  line-height: 22px;
+  color: var(--muted);
+}
+
+.claim-box code {
+  font-size: 16px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+
+.pricing-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: clamp(20px, 2.4vw, 28px);
+  margin-top: clamp(48px, 6vw, 72px);
+}
+
+.pricing-card {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+  padding: clamp(24px, 2.6vw, 32px);
+  border: 1px solid var(--border);
+  border-radius: 22px;
+  background: var(--bg);
+  box-shadow: var(--card-shadow);
+}
+
+.pricing-card.featured {
+  border-color: var(--text);
+  box-shadow: var(--shadow);
+}
+
+.pricing-card h2 {
+  font-size: 22px;
+  line-height: 32px;
+  letter-spacing: -0.015em;
+}
+
+:lang(zh) .pricing-card h2 {
+  letter-spacing: 0;
+}
+
+.pricing-price {
+  font-family: var(--display);
+  font-size: clamp(32px, 3vw, 40px);
+  font-weight: 700;
+  line-height: 1.1;
+  letter-spacing: -0.025em;
+}
+
+.pricing-price span {
+  font-family: var(--font);
+  font-size: 15px;
+  font-weight: 400;
+  letter-spacing: 0;
+  color: var(--muted);
+}
+
+.pricing-desc {
+  color: var(--muted);
+  font-size: 15px;
+  line-height: 1.6;
+}
+
+.pricing-list {
+  list-style: none;
+  margin: 4px 0 0;
+  padding: 20px 0 8px;
+  border-top: 1px solid var(--border);
+  display: grid;
+  align-content: start;
+  gap: 12px;
+  flex: 1;
+  font-size: 15px;
+  line-height: 1.55;
+}
+
+.pricing-list li {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 10px;
+}
+
+.pricing-list li::before {
+  content: '✓';
+  font-weight: 700;
+  color: var(--text);
+}
+
+.pricing-card .btn {
+  width: 100%;
+  justify-content: center;
+  margin-top: 8px;
+  white-space: normal;
+  text-align: center;
+}
+
+/* Legal pages (terms, privacy, refund): reading scale and rhythm matching .doc-head and .doc-body. */
+.legal-page {
+  padding-block: clamp(72px, 8.5vw, 112px);
+}
+
+.legal-article {
+  max-width: 720px;
+  font-size: 16px;
+  line-height: 28px;
+}
+
+.legal-head {
+  display: grid;
+  gap: 16px;
+  margin-bottom: clamp(40px, 5vw, 56px);
+  padding-bottom: clamp(24px, 3vw, 32px);
+  border-bottom: 1px solid var(--border);
+}
+
+.legal-head h1 {
+  font-size: clamp(32px, 3.2vw, 42px);
+  line-height: 1.2;
+  letter-spacing: -0.02em;
+  font-stretch: 94%;
+}
+
+:lang(zh) .legal-head h1 {
+  font-size: clamp(30px, 3vw, 38px);
+  line-height: 1.25;
+  letter-spacing: -0.01em;
+}
+
+.legal-meta {
+  font-size: 15px;
+  line-height: 24px;
+  color: var(--muted);
+}
+
+.legal-body > section + section {
+  margin-top: clamp(40px, 5vw, 52px);
+}
+
+.legal-body h2 {
+  margin: 0 0 16px;
+  font-size: 22px;
+  line-height: 32px;
+  font-weight: 650;
+  letter-spacing: -0.01em;
+  font-stretch: 96%;
+}
+
+:lang(zh) .legal-body h2 {
+  letter-spacing: 0;
+}
+
+.legal-body h3 {
+  margin: 28px 0 10px;
+  font-size: 18px;
+  line-height: 28px;
+  font-weight: 650;
+}
+
+.legal-body p,
+.legal-body ul,
+.legal-body ol {
+  margin: 0 0 18px;
+}
+
+.legal-body p:last-child,
+.legal-body ul:last-child,
+.legal-body ol:last-child {
+  margin-bottom: 0;
+}
+
+.legal-body ul,
+.legal-body ol {
+  padding-left: 1.3em;
+}
+
+.legal-body li + li {
+  margin-top: 10px;
+}
+
+@media (max-width: 920px) {
+  .pricing-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

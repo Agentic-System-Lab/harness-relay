@@ -31,68 +31,6 @@
     <link rel="icon" href="../../favicon.svg" type="image/svg+xml" />
     <link rel="preload" href="../../assets/fonts/bricolage-grotesque-latin.woff2" as="font" type="font/woff2" crossorigin />
     <link rel="stylesheet" href="../../assets/site.css" />
-    <style>
-      .pricing-grid {
-        display: grid;
-        grid-template-columns: repeat(auto-fit, minmax(min(260px, 100%), 1fr));
-        gap: 20px;
-        margin: 32px 0 40px;
-      }
-      .pricing-card {
-        border: 1px solid var(--border, rgba(128, 128, 128, 0.25));
-        border-radius: 16px;
-        padding: 24px;
-        display: flex;
-        flex-direction: column;
-        gap: 14px;
-        background: var(--surface, transparent);
-      }
-      .pricing-card.featured {
-        border-color: var(--accent, #d97757);
-        box-shadow: 0 8px 28px rgba(0, 0, 0, 0.06);
-      }
-      .pricing-price {
-        font-size: 36px;
-        font-weight: 700;
-        line-height: 1.1;
-      }
-      .pricing-price span {
-        font-size: 15px;
-        font-weight: 400;
-        opacity: 0.72;
-      }
-      .pricing-list {
-        list-style: none;
-        padding: 0;
-        margin: 0;
-        display: flex;
-        flex-direction: column;
-        gap: 8px;
-        flex: 1;
-      }
-      .pricing-list li::before {
-        content: '✓ ';
-        font-weight: 700;
-      }
-      .claim-box {
-        border: 1px solid var(--accent, #d97757);
-        border-radius: 12px;
-        padding: 16px 20px;
-        margin: 16px 0 24px;
-        display: flex;
-        flex-wrap: wrap;
-        gap: 12px;
-        align-items: center;
-        justify-content: space-between;
-      }
-      .claim-box[hidden] {
-        display: none;
-      }
-      .claim-box code {
-        font-size: 16px;
-        font-weight: 600;
-      }
-    </style>
     <script>
       document.documentElement.classList.add('js');
       try {
@@ -176,82 +114,99 @@
       </div>
     </header>
 
-    <main id="main" class="wrap" style="padding-top: 48px; padding-bottom: 64px">
-      <h1>透明單純的價格方案</h1>
-      <p style="max-width: 680px; opacity: 0.85">
-        從免費的基礎多 AI 協作開始，隨時升級至 Pro 解除專案與團隊上限。所有 AI CLI 與模型帳號均由你自行連接，Harness Relay 不加收任何 token 費用。
-      </p>
+    <main id="main">
+      <section class="hero pricing-hero" aria-labelledby="pricing-title">
+        <div class="wrap">
+          <h1 id="pricing-title">透明單純的價格方案</h1>
+          <p class="lead">
+            從免費的基礎多 AI 協作開始，隨時升級至 Pro 解除專案與團隊上限。所有 AI CLI 與模型帳號均由你自行連接，Harness Relay 不加收任何 token 費用。
+          </p>
 
-      <p id="checkout-status" role="status" hidden style="margin: 16px 0; font-weight: 500"></p>
-      <div id="claim-box" class="claim-box" hidden>
-        <div>
-          <div style="font-size: 13px; opacity: 0.75">你的 Pro 授權碼</div>
-          <code id="claimed-key"></code>
+          <p id="checkout-status" class="pricing-status" role="status" hidden></p>
+          <div id="claim-box" class="claim-box" hidden>
+            <div>
+              <div class="claim-box-label">你的 Pro 授權碼</div>
+              <code id="claimed-key"></code>
+            </div>
+            <button id="copy-claimed-key" type="button" class="btn btn-primary">複製授權碼</button>
+          </div>
+
+          <div class="pricing-grid">
+            <section class="pricing-card">
+              <h2>Free</h2>
+              <div class="pricing-price">免費 <span>永久可用</span></div>
+              <p class="pricing-desc">基礎多 AI 協作，直接在本機開始使用。</p>
+              <ul class="pricing-list">
+                <li>最多 1 個專案（Project）</li>
+                <li>每個對話最多 3 位團隊成員</li>
+                <li>最多 3 個自動化排程（Automation）</li>
+                <li>最多 3 份會議筆記（Meeting Notes）</li>
+                <li>支援全 11 款 coding-agent CLI 與自訂 ACP</li>
+                <li>本機作業系統沙盒與 Git worktree 隔離</li>
+              </ul>
+              <a class="btn btn-ghost" href="../#start">免費下載</a>
+            </section>
+
+            <section class="pricing-card featured">
+              <h2>Pro Monthly</h2>
+              <div class="pricing-price">US$9.99 <span>／月</span></div>
+              <p class="pricing-desc">完整功能，隨時取消。</p>
+              <ul class="pricing-list">
+                <li>專案數量無上限</li>
+                <li>團隊成員數無上限（依伺服器技術上限）</li>
+                <li>自動化排程無上限</li>
+                <li>會議筆記無上限</li>
+                <li>持續享有所有最新功能更新</li>
+                <li>最多啟用 3 台裝置，含 14 天離線寬限期</li>
+                <li>透過 Paddle 客戶入口隨時取消</li>
+              </ul>
+              <button type="button" class="btn btn-primary" data-paddle-plan="pro_monthly">立即訂閱 — US$9.99／月</button>
+            </section>
+
+            <section class="pricing-card">
+              <h2>Pro Perpetual</h2>
+              <div class="pricing-price">US$79.99 <span>買斷</span></div>
+              <p class="pricing-desc">永久使用既有版本，含一年更新。</p>
+              <ul class="pricing-list">
+                <li>專案、成員、自動化與會議筆記皆無上限</li>
+                <li>購買日起一年內發布之所有版本均享純離線 Ed25519 永久授權</li>
+                <li>滿一年後仍永久可用既有 Pro 版本，未來可依需求選購續約更新</li>
+                <li>最多啟用 3 台裝置（可自助停用舊機）</li>
+                <li>一次付費，絕不自動續扣</li>
+              </ul>
+              <button type="button" class="btn btn-primary" data-paddle-plan="pro_perpetual">一次買斷 — US$79.99</button>
+            </section>
+          </div>
         </div>
-        <button id="copy-claimed-key" type="button" class="btn btn-primary">複製授權碼</button>
-      </div>
+      </section>
 
-      <div class="pricing-grid">
-        <section class="pricing-card">
-          <h2>Free</h2>
-          <div class="pricing-price">免費 <span>永久可用</span></div>
-          <p>基礎多 AI 協作，直接在本機開始使用。</p>
-          <ul class="pricing-list">
-            <li>最多 1 個專案（Project）</li>
-            <li>每個對話最多 3 位團隊成員</li>
-            <li>最多 3 個自動化排程（Automation）</li>
-            <li>最多 3 份會議筆記（Meeting Notes）</li>
-            <li>支援全 11 款 coding-agent CLI 與自訂 ACP</li>
-            <li>本機作業系統沙盒與 Git worktree 隔離</li>
-          </ul>
-          <a class="btn btn-ghost" href="../#start">免費下載</a>
-        </section>
-
-        <section class="pricing-card featured">
-          <h2>Pro Monthly</h2>
-          <div class="pricing-price">US$9.99 <span>／月</span></div>
-          <p>完整功能，隨時取消。</p>
-          <ul class="pricing-list">
-            <li>專案數量無上限</li>
-            <li>團隊成員數無上限（依伺服器技術上限）</li>
-            <li>自動化排程無上限</li>
-            <li>會議筆記無上限</li>
-            <li>持續享有所有最新功能更新</li>
-            <li>最多啟用 3 台裝置，含 14 天離線寬限期</li>
-            <li>透過 Paddle 客戶入口隨時取消</li>
-          </ul>
-          <button type="button" class="btn btn-primary" data-paddle-plan="pro_monthly">立即訂閱 — US$9.99／月</button>
-        </section>
-
-        <section class="pricing-card">
-          <h2>Pro Perpetual</h2>
-          <div class="pricing-price">US$79.99 <span>買斷</span></div>
-          <p>永久使用既有版本，含一年更新。</p>
-          <ul class="pricing-list">
-            <li>專案、成員、自動化與會議筆記皆無上限</li>
-            <li>購買日起一年內發布之所有版本均享純離線 Ed25519 永久授權</li>
-            <li>滿一年後仍永久可用既有 Pro 版本，未來可依需求選購續約更新</li>
-            <li>最多啟用 3 台裝置（可自助停用舊機）</li>
-            <li>一次付費，絕不自動續扣</li>
-          </ul>
-          <button type="button" class="btn btn-primary" data-paddle-plan="pro_perpetual">一次買斷 — US$79.99</button>
-        </section>
-      </div>
-
-      <section style="max-width: 780px">
-        <h2>常見問題</h2>
-        <h3>「永久使用既有版本，含一年更新」實際怎麼運作？</h3>
-        <p>
-          Harness Relay 採用日期版號（<code>YYYY-MM-DD</code>）。Pro 買斷授權內含經 Ed25519 簽章的 <code>updatesUntil</code> 日期（購買日加一年）。凡是在該日期（含）以前發布的版本，即使完全離線也能永久以 Pro 使用；滿一年後，桌面版更新器也不會誤將你自動升級到超過期限的版本，未來有需要新功能時再選擇續購一年更新即可。
-        </p>
-        <h3>取消 Pro 月繳後，既有資料會消失嗎？</h3>
-        <p>
-          不會。取消後仍可使用完整 Pro 至本期結束；期滿後系統優雅切換回 Free 方案，所有既有專案、對話、自動化與會議筆記皆保留並可隨時閱讀或刪除。
-        </p>
-        <h3>付款、稅務與發票如何處理？</h3>
-        <p>
-          所有付款、各國營業稅／增值稅（VAT/GST）與電子發票皆由 Paddle.com 作為 Merchant of Record 代為處理。請參閱我們的<a href="../terms/">服務條款</a>、<a href="../privacy/">隱私權政策</a>與<a href="../refund/">退款政策</a>。
-        </p>
+      <section class="section" id="faq" aria-labelledby="pricing-faq-title">
+        <div class="wrap faq-grid">
+          <div class="section-head">
+            <h2 id="pricing-faq-title">常見問題</h2>
+            <p class="lead">關於授權方式、取消與稅務發票的常見疑問。</p>
+          </div>
+          <div class="faq">
+            <div>
+              <h3>「永久使用既有版本，含一年更新」實際怎麼運作？</h3>
+              <p>
+                Harness Relay 採用日期版號（<code>YYYY-MM-DD</code>）。Pro 買斷授權內含經 Ed25519 簽章的 <code>updatesUntil</code> 日期（購買日加一年）。凡是在該日期（含）以前發布的版本，即使完全離線也能永久以 Pro 使用；滿一年後，桌面版更新器也不會誤將你自動升級到超過期限的版本，未來有需要新功能時再選擇續購一年更新即可。
+              </p>
+            </div>
+            <div>
+              <h3>取消 Pro 月繳後，既有資料會消失嗎？</h3>
+              <p>
+                不會。取消後仍可使用完整 Pro 至本期結束；期滿後系統優雅切換回 Free 方案，所有既有專案、對話、自動化與會議筆記皆保留並可隨時閱讀或刪除。
+              </p>
+            </div>
+            <div>
+              <h3>付款、稅務與發票如何處理？</h3>
+              <p>
+                所有付款、各國營業稅／增值稅（VAT/GST）與電子發票皆由 Paddle.com 作為 Merchant of Record 代為處理。請參閱我們的<a href="../terms/">服務條款</a>、<a href="../privacy/">隱私權政策</a>與<a href="../refund/">退款政策</a>。
+              </p>
+            </div>
+          </div>
+        </div>
       </section>
     </main>
 

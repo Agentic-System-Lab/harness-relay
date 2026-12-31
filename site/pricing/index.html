@@ -31,68 +31,6 @@
     <link rel="icon" href="../favicon.svg" type="image/svg+xml" />
     <link rel="preload" href="../assets/fonts/bricolage-grotesque-latin.woff2" as="font" type="font/woff2" crossorigin />
     <link rel="stylesheet" href="../assets/site.css" />
-    <style>
-      .pricing-grid {
-        display: grid;
-        grid-template-columns: repeat(auto-fit, minmax(min(260px, 100%), 1fr));
-        gap: 20px;
-        margin: 32px 0 40px;
-      }
-      .pricing-card {
-        border: 1px solid var(--border, rgba(128, 128, 128, 0.25));
-        border-radius: 16px;
-        padding: 24px;
-        display: flex;
-        flex-direction: column;
-        gap: 14px;
-        background: var(--surface, transparent);
-      }
-      .pricing-card.featured {
-        border-color: var(--accent, #d97757);
-        box-shadow: 0 8px 28px rgba(0, 0, 0, 0.06);
-      }
-      .pricing-price {
-        font-size: 36px;
-        font-weight: 700;
-        line-height: 1.1;
-      }
-      .pricing-price span {
-        font-size: 15px;
-        font-weight: 400;
-        opacity: 0.72;
-      }
-      .pricing-list {
-        list-style: none;
-        padding: 0;
-        margin: 0;
-        display: flex;
-        flex-direction: column;
-        gap: 8px;
-        flex: 1;
-      }
-      .pricing-list li::before {
-        content: '✓ ';
-        font-weight: 700;
-      }
-      .claim-box {
-        border: 1px solid var(--accent, #d97757);
-        border-radius: 12px;
-        padding: 16px 20px;
-        margin: 16px 0 24px;
-        display: flex;
-        flex-wrap: wrap;
-        gap: 12px;
-        align-items: center;
-        justify-content: space-between;
-      }
-      .claim-box[hidden] {
-        display: none;
-      }
-      .claim-box code {
-        font-size: 16px;
-        font-weight: 600;
-      }
-    </style>
     <script>
       document.documentElement.classList.add('js');
       try {
@@ -178,82 +116,99 @@
       </div>
     </header>
 
-    <main id="main" class="wrap" style="padding-top: 48px; padding-bottom: 64px">
-      <h1>Simple pricing for your local AI team</h1>
-      <p style="max-width: 680px; opacity: 0.85">
-        Start free with basic multi-AI collaboration, or upgrade to Pro to remove workspace limits. You always bring your own AI CLIs and model accounts — Harness Relay never marks up your tokens.
-      </p>
+    <main id="main">
+      <section class="hero pricing-hero" aria-labelledby="pricing-title">
+        <div class="wrap">
+          <h1 id="pricing-title">Simple pricing for your local AI team</h1>
+          <p class="lead">
+            Start free with basic multi-AI collaboration, or upgrade to Pro to remove workspace limits. You always bring your own AI CLIs and model accounts — Harness Relay never marks up your tokens.
+          </p>
 
-      <p id="checkout-status" role="status" hidden style="margin: 16px 0; font-weight: 500"></p>
-      <div id="claim-box" class="claim-box" hidden>
-        <div>
-          <div style="font-size: 13px; opacity: 0.75">Your Pro license key</div>
-          <code id="claimed-key"></code>
+          <p id="checkout-status" class="pricing-status" role="status" hidden></p>
+          <div id="claim-box" class="claim-box" hidden>
+            <div>
+              <div class="claim-box-label">Your Pro license key</div>
+              <code id="claimed-key"></code>
+            </div>
+            <button id="copy-claimed-key" type="button" class="btn btn-primary">Copy key</button>
+          </div>
+
+          <div class="pricing-grid">
+            <section class="pricing-card">
+              <h2>Free</h2>
+              <div class="pricing-price">US$0 <span>forever</span></div>
+              <p class="pricing-desc">Basic multi-AI collaboration on your own machine.</p>
+              <ul class="pricing-list">
+                <li>Up to 1 project</li>
+                <li>Up to 3 members per conversation</li>
+                <li>Up to 3 automations</li>
+                <li>Up to 3 meeting notes</li>
+                <li>All 11 coding-agent CLIs + custom ACP</li>
+                <li>Local OS sandboxes &amp; git worktrees</li>
+              </ul>
+              <a class="btn btn-ghost" href="../#start">Download Free</a>
+            </section>
+
+            <section class="pricing-card featured">
+              <h2>Pro Monthly</h2>
+              <div class="pricing-price">US$9.99 <span>/ month</span></div>
+              <p class="pricing-desc">Full features, cancel anytime.</p>
+              <ul class="pricing-list">
+                <li>Unlimited projects</li>
+                <li>Unlimited team members (up to server limit)</li>
+                <li>Unlimited automations</li>
+                <li>Unlimited meeting notes</li>
+                <li>Always includes the latest releases</li>
+                <li>Up to 3 active devices &amp; 14-day offline grace</li>
+                <li>Cancel anytime via Paddle Customer Portal</li>
+              </ul>
+              <button type="button" class="btn btn-primary" data-paddle-plan="pro_monthly">Subscribe — US$9.99/month</button>
+            </section>
+
+            <section class="pricing-card">
+              <h2>Pro Perpetual</h2>
+              <div class="pricing-price">US$79.99 <span>one-time</span></div>
+              <p class="pricing-desc">Perpetual use of your version, includes 1 year of updates.</p>
+              <ul class="pricing-list">
+                <li>Unlimited projects, members, automations &amp; meeting notes</li>
+                <li>Permanent offline Ed25519 license for every version released within 1 year</li>
+                <li>Never stops working after year 1 — optional update extension later</li>
+                <li>Up to 3 active devices (self-service deactivation)</li>
+                <li>Zero recurring billing</li>
+              </ul>
+              <button type="button" class="btn btn-primary" data-paddle-plan="pro_perpetual">Buy once — US$79.99</button>
+            </section>
+          </div>
         </div>
-        <button id="copy-claimed-key" type="button" class="btn btn-primary">Copy key</button>
-      </div>
+      </section>
 
-      <div class="pricing-grid">
-        <section class="pricing-card">
-          <h2>Free</h2>
-          <div class="pricing-price">US$0 <span>forever</span></div>
-          <p>Basic multi-AI collaboration on your own machine.</p>
-          <ul class="pricing-list">
-            <li>Up to 1 project</li>
-            <li>Up to 3 members per conversation</li>
-            <li>Up to 3 automations</li>
-            <li>Up to 3 meeting notes</li>
-            <li>All 11 coding-agent CLIs + custom ACP</li>
-            <li>Local OS sandboxes &amp; git worktrees</li>
-          </ul>
-          <a class="btn btn-ghost" href="../#start">Download Free</a>
-        </section>
-
-        <section class="pricing-card featured">
-          <h2>Pro Monthly</h2>
-          <div class="pricing-price">US$9.99 <span>/ month</span></div>
-          <p>Full features, cancel anytime.</p>
-          <ul class="pricing-list">
-            <li>Unlimited projects</li>
-            <li>Unlimited team members (up to server limit)</li>
-            <li>Unlimited automations</li>
-            <li>Unlimited meeting notes</li>
-            <li>Always includes the latest releases</li>
-            <li>Up to 3 active devices &amp; 14-day offline grace</li>
-            <li>Cancel anytime via Paddle Customer Portal</li>
-          </ul>
-          <button type="button" class="btn btn-primary" data-paddle-plan="pro_monthly">Subscribe — US$9.99/month</button>
-        </section>
-
-        <section class="pricing-card">
-          <h2>Pro Perpetual</h2>
-          <div class="pricing-price">US$79.99 <span>one-time</span></div>
-          <p>Perpetual use of your version, includes 1 year of updates.</p>
-          <ul class="pricing-list">
-            <li>Unlimited projects, members, automations &amp; meeting notes</li>
-            <li>Permanent offline Ed25519 license for every version released within 1 year</li>
-            <li>Never stops working after year 1 — optional update extension later</li>
-            <li>Up to 3 active devices (self-service deactivation)</li>
-            <li>Zero recurring billing</li>
-          </ul>
-          <button type="button" class="btn btn-primary" data-paddle-plan="pro_perpetual">Buy once — US$79.99</button>
-        </section>
-      </div>
-
-      <section style="max-width: 780px">
-        <h2>Frequently asked questions</h2>
-        <h3>How does “perpetual use + 1 year of updates” work?</h3>
-        <p>
-          Harness Relay versions are dated (<code>YYYY-MM-DD</code>). Your Pro Perpetual license embeds an Ed25519-signed <code>updatesUntil</code> date one year from purchase. Any Harness Relay build released on or before that date unlocks Pro forever—even completely offline. After one year, the desktop updater will never force an upgrade past your covered date, and you can optionally extend updates for another year whenever you want newer features.
-        </p>
-        <h3>What happens if I cancel Pro Monthly?</h3>
-        <p>
-          You keep full Pro access until the end of your paid billing period. After that, Harness Relay switches to Free without ever locking or deleting your existing projects, chats, automations, or meeting notes.
-        </p>
-        <h3>How are taxes and invoices handled?</h3>
-        <p>
-          Payments, VAT/GST/sales tax, and invoices are handled by Paddle.com as our Merchant of Record. See our <a href="../terms/">Terms of Service</a>, <a href="../privacy/">Privacy Policy</a>, and <a href="../refund/">Refund Policy</a>.
-        </p>
+      <section class="section" id="faq" aria-labelledby="pricing-faq-title">
+        <div class="wrap faq-grid">
+          <div class="section-head">
+            <h2 id="pricing-faq-title">Frequently asked questions</h2>
+            <p class="lead">How perpetual updates, cancellation, taxes, and invoices work.</p>
+          </div>
+          <div class="faq">
+            <div>
+              <h3>How does “perpetual use + 1 year of updates” work?</h3>
+              <p>
+                Harness Relay versions are dated (<code>YYYY-MM-DD</code>). Your Pro Perpetual license embeds an Ed25519-signed <code>updatesUntil</code> date one year from purchase. Any Harness Relay build released on or before that date unlocks Pro forever—even completely offline. After one year, the desktop updater will never force an upgrade past your covered date, and you can optionally extend updates for another year whenever you want newer features.
+              </p>
+            </div>
+            <div>
+              <h3>What happens if I cancel Pro Monthly?</h3>
+              <p>
+                You keep full Pro access until the end of your paid billing period. After that, Harness Relay switches to Free without ever locking or deleting your existing projects, chats, automations, or meeting notes.
+              </p>
+            </div>
+            <div>
+              <h3>How are taxes and invoices handled?</h3>
+              <p>
+                Payments, VAT/GST/sales tax, and invoices are handled by Paddle.com as our Merchant of Record. See our <a href="../terms/">Terms of Service</a>, <a href="../privacy/">Privacy Policy</a>, and <a href="../refund/">Refund Policy</a>.
+              </p>
+            </div>
+          </div>
+        </div>
       </section>
     </main>
 
