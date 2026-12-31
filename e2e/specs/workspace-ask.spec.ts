@@ -81,7 +81,7 @@ test.describe('Ask the Lead Member (side follow-up panel, background execution, 
     await expect(panel).toBeVisible();
     await expect(page.locator('.main > .app-preview-resize')).toBeVisible();
     await expect(panel).toContainText('Read-only');
-    await expect(panel.locator('.lead-ask-starter')).toHaveCount(4);
+    await expect(panel.locator('.lead-ask-starter')).toHaveCount(5);
     await expect(panel.locator('.mic-button')).toBeVisible();
 
     // Ask with e2e:askbadroute to verify server strips hallucinated / disallowed routes.
@@ -176,10 +176,10 @@ test.describe('Ask the Lead Member (side follow-up panel, background execution, 
     await expect(panel).toBeVisible();
     await expect(panel.locator('.lead-ask-route-item.gone')).toContainText('No longer available');
 
-    // Clear resets the persisted Q&A session cleanly and restores the 4 starter prompts.
+    // Clear resets the persisted Q&A session cleanly and restores the 5 starter prompts.
     await panel.locator('.lead-ask-clear').click();
     await expect(panel.locator('.side-follow-up-msg')).toHaveCount(0);
-    await expect(panel.locator('.lead-ask-starter')).toHaveCount(4);
+    await expect(panel.locator('.lead-ask-starter')).toHaveCount(5);
   });
 
   test('runs in the background after closing the panel, shows running & new-reply indicators on buttons, and notifies in Inbox', async ({
@@ -507,7 +507,7 @@ test.describe('Ask the Lead Member (side follow-up panel, background execution, 
 
       // 6. Clear removes all messages and uploaded attachments from disk (previous URL returns 404).
       await panel.locator('.lead-ask-clear').click();
-      await expect(panel.locator('.lead-ask-starter')).toHaveCount(4);
+      await expect(panel.locator('.lead-ask-starter')).toHaveCount(5);
       const goneRes = await page.request.get(`${relay.base}${fileHref}`);
       expect(goneRes.status()).toBe(404);
     } finally {
