@@ -14,7 +14,10 @@ import ./chat_clarify.bend as ChatClarify
 # 4. Lead Brief Coach is strictly subordinate to `design_clarify_allowed`: it NEVER activates on
 #    scheduled runs, unattended runs, explicit skip, or at/above `MAX_DESIGN_CLARIFY_ROUNDS`.
 # 5. The Home 4-stage milestone card automatically hides once all 4 stages are completed, when no
-#    member is ready, or when dismissed; and `next_stage` is `StageNone` iff all 4 stages are done.
+#    member is ready, or when dismissed; New chat's 4 team workflow playbooks likewise hide once
+#    all 4 stages are completed, while the coaching snapshot is unloaded, when coaching is off,
+#    once a question is typed, or inside a project; and `next_stage` is `StageNone` iff all 4
+#    stages are done.
 # 6. Workflow nudges follow strict deterministic priority (`try-folder` > `try-team-review` >
 #    `split-project` > `save-memory` > `automate-repeat` > `try-branch`), never returning a
 #    dismissed nudge kind.
@@ -68,6 +71,23 @@ def coaching_home_card_visible(enabled: Bool, has_ready_member: Bool, all_done: 
     case True{} True{} False{} False{}:
       True{}
     case _ _ _ _:
+      False{}
+
+def coaching_new_chat_playbooks_visible(
+  enabled: Bool,
+  snapshot_loaded: Bool,
+  all_done: Bool,
+  has_question: Bool,
+  in_project: Bool
+) -> Bool:
+  match enabled snapshot_loaded all_done:
+    case True{} True{} False{}:
+      match has_question in_project:
+        case False{} False{}:
+          True{}
+        case _ _:
+          False{}
+    case _ _ _:
       False{}
 
 def pick_nudge(dismissed: Bool, elig: Bool, kind: NudgeKind, fallback: NudgeKind) -> NudgeKind:

@@ -1247,6 +1247,8 @@ function RelayApp() {
                 setError={setChatError}
                 providers={providers}
                 catalog={catalog}
+                coachingSnapshot={coachingSnapshot}
+                onCoachingLoaded={setCoachingSnapshot}
                 onCreated={(conv) => {
                   setChatDraft(emptyChatDraft);
                   showCreated('new', conv.id);

@@ -6,7 +6,7 @@
 
 它們如何運作、怎麼執行單一測試、怎麼撰寫新測試，見開發者說明的[端對端測試](../docs/developer-guide.zh-TW.md#端對端測試)。這一頁是情境清單：新增、修改或刪除端對端測試時，請在同一個 commit 裡一起修改這一頁與[英文版](README.md)（見 [AGENTS.md](../AGENTS.md) 的「Documentation」）。
 
-目前共有 87 個 spec 檔、1003 個測試，在每個執行的瀏覽器中各跑一次（預設是 Chromium）。有些只在某些系統上執行，或只在 Harness Relay 自己的沙箱能運作的地方執行：見[平台與瀏覽器](#平台與瀏覽器)。
+目前共有 87 個 spec 檔、1004 個測試，在每個執行的瀏覽器中各跑一次（預設是 Chromium）。有些只在某些系統上執行，或只在 Harness Relay 自己的沙箱能運作的地方執行：見[平台與瀏覽器](#平台與瀏覽器)。
 
 ## 執行
 
@@ -47,7 +47,7 @@ Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。�
 | [首席 agent 的審閱](#首席-agent-的審閱) | [`review.spec.ts`](specs/review.spec.ts) | 16 | [使用者說明 → 首席 agent 審閱](../docs/user-guide.zh-TW.md#首席成員審閱)、[架構 → 首席 agent 審閱](../docs/architecture.zh-TW.md#首席成員審閱) |
 | [重點閱讀](#重點閱讀) | [`focus.spec.ts`](specs/focus.spec.ts) | 18 | [使用者說明 → 重點閱讀](../docs/user-guide.zh-TW.md#重點閱讀)、[架構 → 重點閱讀](../docs/architecture.zh-TW.md#重點閱讀) |
 | [非技術友善溝通與白話輔助](#非技術友善溝通與白話輔助) | [`accessible-tech.spec.ts`](specs/accessible-tech.spec.ts) | 3 | [使用者說明 → 技術說明程度與白話輔助](../docs/user-guide.zh-TW.md#技術說明程度與白話輔助)、[架構 → 非技術友善溝通與技術說明程度](../docs/architecture.zh-TW.md#非技術友善溝通與技術說明程度) |
-| [AI 協作引導](#ai-協作引導) | [`coaching.spec.ts`](specs/coaching.spec.ts) | 3 | [使用者說明 → AI 協作引導](../docs/user-guide.zh-TW.md#ai-協作引導)、[架構 → AI 協作引導與四階段思維養成](../docs/architecture.zh-TW.md#ai-協作引導與四階段思維養成) |
+| [AI 協作引導](#ai-協作引導) | [`coaching.spec.ts`](specs/coaching.spec.ts) | 4 | [使用者說明 → AI 協作引導](../docs/user-guide.zh-TW.md#ai-協作引導)、[架構 → AI 協作引導與四階段思維養成](../docs/architecture.zh-TW.md#ai-協作引導與四階段思維養成) |
 | [團隊檢查](#團隊檢查) | [`checks.spec.ts`](specs/checks.spec.ts) | 13 | [使用者說明 → 團隊檢查](../docs/user-guide.zh-TW.md#團隊檢查)、[架構 → 團隊檢查](../docs/architecture.zh-TW.md#團隊檢查) |
 | [成員的模型與推理強度](#成員的模型與推理強度) | [`models.spec.ts`](specs/models.spec.ts) | 13 | [使用者說明 → 預設模型與推理強度](../docs/user-guide.zh-TW.md#預設模型與推理強度)、[團隊成員](../docs/user-guide.zh-TW.md#團隊成員) |
 | [成員如何輪流發言](#成員如何輪流發言) | [`turns.spec.ts`](specs/turns.spec.ts) | 65 | [架構 → 發言排程](../docs/architecture.zh-TW.md#發言排程模式)、[agent 之間如何共享上下文](../docs/architecture.zh-TW.md#agent-之間如何共享上下文) |
@@ -256,7 +256,8 @@ Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。�
 
 | 情境 | CLI | 檢查的內容 |
 | --- | --- | --- |
-| AI 協作引導：四階段進度卡、心法導覽、新對話工作法、設定開關、問首席健檢與多寬度檢查 | — | 首頁顯示 `0 / 4` 四階段進度卡且於 `320px`／`390px`／`768px`／`1280px` 零橫向溢位；點**Mindset guide**直接開啟功能導覽至**Work like an AI lead**並呈現四階段清單；點擊階段動作帶入結構化起手式並於新對話顯示三組團隊工作法與白話安全護欄（零溢位）；**快速問首席成員**內建個人協作健檢提問；於設定 → 首席成員關閉**Collaboration coaching**後，首頁進度卡、新對話工作法與安全護欄皆正確隱藏。 |
+| AI 協作引導：四階段進度卡、心法導覽、新對話工作法、設定開關、問首席健檢與多寬度檢查 | — | 首頁顯示 `0 / 4` 四階段進度卡且於 `320px`／`390px`／`768px`／`1280px` 零橫向溢位；點**Mindset guide**直接開啟功能導覽至**Work like an AI lead**並呈現四階段清單；點擊階段動作帶入結構化起手式並於新對話顯示四組團隊工作法（零溢位）；**快速問首席成員**內建個人協作健檢提問；於設定 → 首席成員關閉**Collaboration coaching**後，首頁進度卡與新對話工作法皆正確隱藏。 |
+| 四項實戰習慣全部體驗過後，新對話自動隱藏四項團隊工作法 | Claude Code | 完成 3 / 4 項真實習慣（雙成員可編輯對話並寫入檔案）時，新對話仍顯示四項團隊工作法；完成第 4 項習慣（`POST /api/memory/notes` → `4 / 4`）後，首頁進度卡與新對話的四項團隊工作法皆自動隱藏（不論頁內導覽或直接載入 `#/new`），同時保留經典範例膠囊並於 `320px`–`1280px` 維持零橫向溢位；`/api/coaching` 失敗時採預設隱藏不閃爍。 |
 | 首次使用光影聚焦引導（未連接成員）：首頁加入成員 → 設定連接區塊 | — | 尚無可用成員時（`tour: true, spotlight: true`），首頁顯示光影聚焦遮罩（`Step 1 of 3`）、阻擋亮區外誤觸、於 `320px`／`390px`／`768px`／`1280px` 零橫向溢位，點選亮起的**Add your first member**後平順切換至設定連接成員聚焦步驟。 |
 | 首次使用光影聚焦引導（成員就緒）：首頁試問一題 → 新對話 → 送出解鎖 | Claude Code | 有可用成員時（`tour: true, spotlight: true`），首頁聚焦**Try a question**（`Step 2 of 3`），點入後聚焦新對話卡片（`Step 3 of 3`）且於 `320px`–`1280px` 零橫向溢位，送出第一個問題後自動解除聚焦遮罩。 |
 

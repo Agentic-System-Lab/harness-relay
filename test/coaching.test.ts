@@ -4,6 +4,7 @@ import {
   coachingBriefCoachActive,
   coachingFocusTipVisible,
   coachingHomeCardVisible,
+  coachingNewChatPlaybooksVisible,
   evaluateCoachingStages,
   firstRunSpotlightStep,
   isCoachingNudge,
@@ -319,12 +320,106 @@ describe('AI collaboration coaching & mindset progression', () => {
     expect(isCoherentMultiStepChat(['ok', 'thanks', 'yes', 'sure', '好', '謝謝', '收到', 'ok'])).toBe(false);
   });
 
-  it('enforces Home card, Lead Brief Coach, and Focus tip visibility invariants', () => {
+  it('enforces Home card, New chat playbooks, Lead Brief Coach, and Focus tip visibility invariants', () => {
     expect(coachingHomeCardVisible({ enabled: true, hasReadyMember: true, completedCount: 0, dismissed: false })).toBe(true);
     expect(coachingHomeCardVisible({ enabled: false, hasReadyMember: true, completedCount: 0, dismissed: false })).toBe(false);
     expect(coachingHomeCardVisible({ enabled: true, hasReadyMember: false, completedCount: 0, dismissed: false })).toBe(false);
     expect(coachingHomeCardVisible({ enabled: true, hasReadyMember: true, completedCount: 4, dismissed: false })).toBe(false);
     expect(coachingHomeCardVisible({ enabled: true, hasReadyMember: true, completedCount: 2, dismissed: true })).toBe(false);
+
+    // New chat 4 team workflow playbooks: visible for 0..3 experienced habits, hidden once all 4 are done,
+    // while coaching snapshot is still loading, when coaching is off, once a question is typed, or inside a project
+    for (const completedCount of [0, 1, 2, 3]) {
+      expect(
+        coachingNewChatPlaybooksVisible({
+          enabled: true,
+          snapshotLoaded: true,
+          completedCount,
+          hasQuestion: false,
+          inProject: false,
+        }),
+      ).toBe(true);
+    }
+    for (const completedCount of [4, 5]) {
+      expect(
+        coachingNewChatPlaybooksVisible({
+          enabled: true,
+          snapshotLoaded: true,
+          completedCount,
+          hasQuestion: false,
+          inProject: false,
+        }),
+      ).toBe(false);
+    }
+    expect(
+      coachingNewChatPlaybooksVisible({
+        enabled: false,
+        snapshotLoaded: true,
+        completedCount: 0,
+        hasQuestion: false,
+        inProject: false,
+      }),
+    ).toBe(false);
+    expect(
+      coachingNewChatPlaybooksVisible({
+        enabled: true,
+        snapshotLoaded: false,
+        completedCount: 0,
+        hasQuestion: false,
+        inProject: false,
+      }),
+    ).toBe(false);
+    expect(
+      coachingNewChatPlaybooksVisible({
+        enabled: true,
+        snapshotLoaded: true,
+        completedCount: 2,
+        hasQuestion: true,
+        inProject: false,
+      }),
+    ).toBe(false);
+    expect(
+      coachingNewChatPlaybooksVisible({
+        enabled: true,
+        snapshotLoaded: true,
+        completedCount: 2,
+        hasQuestion: false,
+        inProject: true,
+      }),
+    ).toBe(false);
+
+    // End-to-end snapshot check: 3/4 stages -> visible, 4/4 stages -> hidden
+    const snap3 = buildCoachingSnapshot(true, {
+      ...zeroSignals(),
+      repliesWithFileChanges: 1,
+      multiMemberChats: 1,
+    });
+    expect(snap3.completedCount).toBe(3);
+    expect(
+      coachingNewChatPlaybooksVisible({
+        enabled: snap3.enabled,
+        snapshotLoaded: true,
+        completedCount: snap3.completedCount,
+        hasQuestion: false,
+        inProject: false,
+      }),
+    ).toBe(true);
+    const snap4 = buildCoachingSnapshot(true, {
+      ...zeroSignals(),
+      repliesWithFileChanges: 1,
+      multiMemberChats: 1,
+      userMemoryCount: 1,
+    });
+    expect(snap4.completedCount).toBe(4);
+    expect(
+      coachingNewChatPlaybooksVisible({
+        enabled: snap4.enabled,
+        snapshotLoaded: true,
+        completedCount: snap4.completedCount,
+        hasQuestion: false,
+        inProject: false,
+      }),
+    ).toBe(false);
 
     expect(
       coachingBriefCoachActive({

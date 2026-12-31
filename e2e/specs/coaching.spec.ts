@@ -220,6 +220,72 @@ test('AI collaboration coaching: 4-stage card, mindset tour, New chat playbooks,
   await expect(page.locator('.coaching-playbooks')).toBeHidden();
 });
 
+test('New chat hides the 4 team workflow playbooks once all 4 collaboration habits are experienced', async ({ page, relay }) => {
+  // 1. Experience 3 of 4 habits (delegate + orchestrate + trust) via a real 2-member editable chat that writes a file
+  const created = await relay.api<{ id: string }>('/api/conversations', {
+    method: 'POST',
+    body: {
+      firstMessage: 'e2e:write=coaching-note.txt Draft a short summary',
+      agents: [
+        { name: 'Writer', provider: 'claude' },
+        { name: 'Reviewer', provider: 'claude' },
+      ],
+      settings: { mode: 'roundtable', rounds: 1, maxHops: 4, permission: 'edit', cwd: relay.workDir },
+    },
+  });
+  await page.goto(`${relay.base}/#/c/${created.id}`);
+  await expect(page.locator('.composer .stop')).toBeHidden({ timeout: 30_000 });
+  await expect.poll(async () => (await relay.api<{ completedCount: number }>('/api/coaching')).completedCount, { timeout: 15_000 }).toBe(3);
+
+  // At 3 / 4 habits, New chat still shows the 4 team workflow playbooks alongside example pills
+  const examplePills = page.getByRole('group', { name: 'Example questions' });
+  await page.goto(`${relay.base}/#/new`);
+  await expect(examplePills).toBeVisible();
+  await expect(page.locator('.coaching-playbooks')).toBeVisible();
+  await expect(page.locator('.coaching-playbook-btn')).toHaveCount(4);
+
+  // 2. Experience the 4th habit (compound: add a user Long-term memory note) -> 4 / 4 completed
+  await relay.api('/api/memory/notes', {
+    method: 'POST',
+    body: { text: 'Prefer concise tables for decisions.' },
+  });
+  const snap4 = await relay.api<{ completedCount: number; nextStage: string | null }>('/api/coaching');
+  expect(snap4.completedCount).toBe(4);
+  expect(snap4.nextStage).toBeNull();
+
+  // Home hides the 4-stage progress card, and Guided tour shows 4 / 4 progress
+  await page.goto(`${relay.base}/#/`);
+  await expect(page.locator('.coaching-card')).toHaveCount(0);
+
+  // Navigating to New chat (in-app link and direct URL load) no longer shows the 4 team workflow playbooks,
+  // while classic example pills remain visible with 0px horizontal overflow across responsive viewports
+  await page.locator('.home-start').click();
+  await expect(page).toHaveURL(/#\/new$/);
+  await expect(page.locator('#first-question')).toBeVisible();
+  await expect(examplePills).toBeVisible();
+  await expect(page.locator('.coaching-playbooks')).toHaveCount(0);
+
+  await page.goto(`${relay.base}/#/new`);
+  await expect(page.locator('#first-question')).toBeVisible();
+  await expect(examplePills).toBeVisible();
+  await expect(page.locator('.coaching-playbooks')).toHaveCount(0);
+
+  for (const width of [320, 390, 768, 1280]) {
+    await page.setViewportSize({ width, height: 800 });
+    const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+    expect(overflow, `horizontal overflow at ${width}px on New chat (4/4 completed)`).toBeLessThanOrEqual(1);
+  }
+  await page.setViewportSize({ width: 1280, height: 800 });
+
+  // 3. Fail-closed: if /api/coaching fails, New chat still loads cleanly without showing playbooks
+  await page.route('**/api/coaching', (route) => route.fulfill({ status: 500, body: 'error' }));
+  await page.goto(`${relay.base}/#/new`);
+  await expect(page.locator('#first-question')).toBeVisible();
+  await expect(examplePills).toBeVisible();
+  await expect(page.locator('.coaching-playbooks')).toHaveCount(0);
+  await page.unroute('**/api/coaching');
+});
+
 test.describe('first-run spotlight guide (no member connected yet)', () => {
   test.use({ tour: true, spotlight: true, missingClis: [...PROVIDERS], openBackend: false });
 

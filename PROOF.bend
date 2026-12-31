@@ -15684,6 +15684,61 @@ def Laws.coaching_dismissed_hides_home_card(e, r, done):
     case True{} True{} True{}:
       {==}
 
+def Laws.coaching_off_hides_new_chat_playbooks(sl, done, hq, ip):
+  {==}
+
+def Laws.coaching_unloaded_hides_new_chat_playbooks(e, done, hq, ip):
+  match e:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.coaching_all_done_hides_new_chat_playbooks(e, sl, hq, ip):
+  match e sl:
+    case False{} _:
+      {==}
+    case True{} False{}:
+      {==}
+    case True{} True{}:
+      {==}
+
+def Laws.coaching_all_four_stages_hide_new_chat_playbooks(e, sl, hq, ip):
+  match e sl:
+    case False{} _:
+      {==}
+    case True{} False{}:
+      {==}
+    case True{} True{}:
+      {==}
+
+def Laws.coaching_question_hides_new_chat_playbooks(e, sl, done, ip):
+  match e sl done:
+    case False{} _ _:
+      {==}
+    case True{} False{} _:
+      {==}
+    case True{} True{} False{}:
+      {==}
+    case True{} True{} True{}:
+      {==}
+
+def Laws.coaching_project_hides_new_chat_playbooks(e, sl, done, hq):
+  match e sl done hq:
+    case False{} _ _ _:
+      {==}
+    case True{} False{} _ _:
+      {==}
+    case True{} True{} False{} False{}:
+      {==}
+    case True{} True{} False{} True{}:
+      {==}
+    case True{} True{} True{} _:
+      {==}
+
+def Laws.coaching_new_chat_playbooks_visible_when_incomplete_and_ready():
+  {==}
+
 def Laws.coaching_next_stage_none_when_all_done():
   {==}
 
