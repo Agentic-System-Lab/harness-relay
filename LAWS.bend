@@ -12499,6 +12499,59 @@ law coaching_split_project_requires_min_turns:
   for c: Bool
   {Coach.split_project_eligible(False{}, ip, c) == False{} : Bool}
 
+# --- Ask the Lead Member feature guide completeness (bend/features.bend) ----
+
+law workspace_ask_guide_requires_all_cards:
+  for a: Bool
+  for l: Bool
+  for act: Bool
+  for sec: Bool
+  for r: Bool
+  {Feat.workspace_ask_guide_complete(False{}, a, l, act, sec, r) == False{} : Bool}
+
+law workspace_ask_guide_requires_all_apps:
+  for c: Bool
+  for l: Bool
+  for act: Bool
+  for sec: Bool
+  for r: Bool
+  {Feat.workspace_ask_guide_complete(c, False{}, l, act, sec, r) == False{} : Bool}
+
+law workspace_ask_guide_requires_all_library:
+  for c: Bool
+  for a: Bool
+  for act: Bool
+  for sec: Bool
+  for r: Bool
+  {Feat.workspace_ask_guide_complete(c, a, False{}, act, sec, r) == False{} : Bool}
+
+law workspace_ask_guide_requires_all_actions:
+  for c: Bool
+  for a: Bool
+  for l: Bool
+  for sec: Bool
+  for r: Bool
+  {Feat.workspace_ask_guide_complete(c, a, l, False{}, sec, r) == False{} : Bool}
+
+law workspace_ask_guide_requires_all_project_sections:
+  for c: Bool
+  for a: Bool
+  for l: Bool
+  for act: Bool
+  for r: Bool
+  {Feat.workspace_ask_guide_complete(c, a, l, act, False{}, r) == False{} : Bool}
+
+law workspace_ask_guide_rejects_invalid_refs:
+  for c: Bool
+  for a: Bool
+  for l: Bool
+  for act: Bool
+  for sec: Bool
+  {Feat.workspace_ask_guide_complete(c, a, l, act, sec, False{}) == False{} : Bool}
+
+law workspace_ask_guide_accepts_complete_valid:
+  {Feat.workspace_ask_guide_complete(True{}, True{}, True{}, True{}, True{}, True{}) == True{} : Bool}
+
 # --- 29. Commercial Licensing, Free/Pro Quotas & Perpetual Updates ----------
 
 law licensing_no_token_is_free:
