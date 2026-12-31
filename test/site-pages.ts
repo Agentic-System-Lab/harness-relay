@@ -12,6 +12,7 @@ export const DOC_SLUGS = [
   'install/',
   'agents/',
   'first-chat/',
+  'ai-collaboration/',
   'teams/',
   'permissions/',
   'conversations/',

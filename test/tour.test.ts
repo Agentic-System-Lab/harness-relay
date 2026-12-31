@@ -63,12 +63,15 @@ describe('guided tour', () => {
       const links = Array.isArray(raw) ? raw : [raw];
       for (const link of links) {
         const route = routeFromHash(link.href);
-        // A page this version has, never the home page an unknown address opens.
-        expect(route.page, id).not.toBe('home');
+        // A page this version has, never the home page an unknown address opens (except explicit Home workflow cards).
+        if (link.homeWorkflows) expect(route.page, id).toBe('home');
+        else expect(route.page, id).not.toBe('home');
         if (link.item) expect(route, id).toEqual({ page: 'settings', section: itemTab(link.item), item: link.item });
         else if (link.section) expect(route, id).toEqual({ page: 'settings', section: link.section });
       }
     }
+    // Mindset topic opens the team workflow playbooks UI on Home.
+    expect(TOPIC_LINKS.mindset).toEqual({ href: '#/', homeWorkflows: true });
     // While the team works: the tool library's Background jobs row itself.
     expect(TOPIC_LINKS.team).toEqual({ href: '#/settings/tools/jobs', item: 'jobs' });
     expect(TOPIC_LINKS.computer).toEqual({ href: '#/settings/apps/computer', item: 'computer' });
@@ -123,6 +126,7 @@ describe('guided tour', () => {
       'welcome',
       'agents',
       'apps',
+      'mindset',
       'chat',
       'team',
       'replies',
@@ -134,7 +138,15 @@ describe('guided tour', () => {
       'customize',
       'labs',
     ]);
-    expect(unread(old).filter((id) => !changed(old, id))).toEqual(['replies', 'previews', 'tasks', 'computer', 'customize', 'labs']);
+    expect(unread(old).filter((id) => !changed(old, id))).toEqual([
+      'mindset',
+      'replies',
+      'previews',
+      'tasks',
+      'computer',
+      'customize',
+      'labs',
+    ]);
     expect(guideOnStart(old)).toBe('ask');
     const last = parseGuide('47', null);
     // Getting a member ready now tells of the lead member's long-term memory and suggestions (53): changed too.
@@ -142,6 +154,7 @@ describe('guided tour', () => {
       'welcome',
       'agents',
       'apps',
+      'mindset',
       'chat',
       'team',
       'replies',
@@ -192,6 +205,7 @@ describe('guided tour', () => {
     expect(changed(parseGuide('20', guide({ seen: { agents: 94 } })), 'agents')).toBe(true);
     expect(unread(parseGuide('20', guide({ seen: { welcome: 91, agents: 95, chat: 98 } })))).toEqual([
       'apps',
+      'mindset',
       'team',
       'replies',
       'previews',
@@ -277,13 +291,14 @@ describe('guided tour', () => {
       for (const id of [
         'welcome',
         'agents',
+        'apps',
+        'mindset',
         'chat',
         'team',
         'replies',
         'previews',
         'tasks',
         'automations',
-        'apps',
         'phone',
         'computer',
         'labs',
@@ -341,7 +356,11 @@ describe('guided tour', () => {
     // The topics changed? Raise TOUR_VERSION in src/web/tour.ts and give it to each topic changed, so
     // that browsers which read them are asked about them again, then update both values here. For a
     // change not worth asking about again (a typo), update only the fingerprint.
-    expect({ version: TOUR_VERSION, fingerprint }).toEqual({ version: 99, fingerprint: '7906a9fcc5e4' });
+    expect({ version: TOUR_VERSION, fingerprint }).toEqual({ version: 100, fingerprint: 'f59a72bb84e7' });
+    const mindsetIdx = TOUR_STEPS.findIndex((s) => s.id === 'mindset');
+    expect(mindsetIdx).toBe(3);
+    expect(en.tour.steps[mindsetIdx]!.body).toContain('sandboxed edits');
+    expect(zhTW.tour.steps[mindsetIdx]!.body).toContain('沙盒改檔差異');
     const repliesIdx = TOUR_STEPS.findIndex((s) => s.id === 'replies');
     expect(en.tour.steps[repliesIdx]!.body).toContain('model policy');
     expect(en.tour.steps[repliesIdx]!.body).toContain('Explain plainly');

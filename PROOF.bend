@@ -25,6 +25,7 @@ import ./bend/project_share.bend as ProjShare
 import ./bend/open_dry_run.bend as OpenDryRun
 import ./bend/chat_clarify.bend as ChatClarify
 import ./bend/workspace_ops.bend as WorkOps
+import ./bend/coaching.bend as Coach
 import ./LAWS.bend as Laws
 
 # ============================================================================
@@ -15650,4 +15651,664 @@ def Laws.channel_auth_denies_invalid_credentials(e, hc):
       {==}
     case True{} True{}:
       {==}
+
+# --- AI collaboration coaching & mindset progression (bend/coaching.bend) ---
+
+def Laws.coaching_off_hides_home_card(r, done, d):
+  {==}
+
+def Laws.coaching_all_done_hides_home_card(e, r, d):
+  match e r:
+    case False{} _:
+      {==}
+    case True{} False{}:
+      {==}
+    case True{} True{}:
+      {==}
+
+def Laws.coaching_no_member_hides_home_card(e, done, d):
+  match e:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.coaching_dismissed_hides_home_card(e, r, done):
+  match e r done:
+    case False{} _ _:
+      {==}
+    case True{} False{} _:
+      {==}
+    case True{} True{} False{}:
+      {==}
+    case True{} True{} True{}:
+      {==}
+
+def Laws.coaching_next_stage_none_when_all_done():
+  {==}
+
+def Laws.coaching_off_suppresses_nudge(run, need, ef, df, et, dt, ep, dp, em, dm, ea, da, eb, db):
+  {==}
+
+def Laws.coaching_running_suppresses_nudge(en, need, ef, df, et, dt, ep, dp, em, dm, ea, da, eb, db):
+  match en:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.coaching_pending_need_suppresses_nudge(en, run, ef, df, et, dt, ep, dp, em, dm, ea, da, eb, db):
+  match en run:
+    case False{} _:
+      {==}
+    case True{} False{}:
+      {==}
+    case True{} True{}:
+      {==}
+
+def Laws.coaching_try_folder_priority(et, dt, ep, dp, em, dm, ea, da, eb, db):
+  {==}
+
+def Laws.coaching_brief_coach_off_when_disabled(ac, sc, un, nc, pr):
+  {==}
+
+def Laws.coaching_brief_coach_off_on_schedule(cm, ac, un, nc, pr):
+  match cm ac:
+    case False{} _:
+      {==}
+    case True{} False{}:
+      {==}
+    case True{} True{}:
+      {==}
+
+def Laws.coaching_brief_coach_off_when_unattended(cm, ac, sc, nc, pr):
+  match cm ac sc:
+    case False{} _ _:
+      {==}
+    case True{} False{} _:
+      {==}
+    case True{} True{} False{}:
+      {==}
+    case True{} True{} True{}:
+      {==}
+
+def Laws.coaching_brief_coach_off_when_skipped(cm, ac, sc, un, pr):
+  match cm ac sc un:
+    case False{} _ _ _:
+      {==}
+    case True{} False{} _ _:
+      {==}
+    case True{} True{} False{} False{}:
+      {==}
+    case True{} True{} False{} True{}:
+      {==}
+    case True{} True{} True{} _:
+      {==}
+
+def Laws.coaching_brief_coach_off_at_cap(cm, ac, sc, un, nc):
+  match cm ac sc un nc:
+    case False{} _ _ _ _:
+      {==}
+    case True{} False{} _ _ _:
+      {==}
+    case True{} True{} False{} False{} False{}:
+      {==}
+    case True{} True{} False{} False{} True{}:
+      {==}
+    case True{} True{} False{} True{} _:
+      {==}
+    case True{} True{} True{} _ _:
+      {==}
+
+def Laws.coaching_focus_tip_off_on_share(en, run, need, n):
+  match en run need:
+    case False{} _ _:
+      {==}
+    case True{} False{} False{}:
+      {==}
+    case True{} False{} True{}:
+      {==}
+    case True{} True{} _:
+      {==}
+
+def Laws.coaching_focus_tip_off_when_pending_need(en, run, sh, n):
+  match en run:
+    case False{} _:
+      {==}
+    case True{} False{}:
+      {==}
+    case True{} True{}:
+      {==}
+
+def Laws.coaching_focus_tip_off_when_running(en, need, sh, n):
+  match en:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.coaching_focus_tip_off_when_no_nudge(en, run, need, sh):
+  match en run need sh:
+    case False{} _ _ _:
+      {==}
+    case True{} False{} False{} False{}:
+      {==}
+    case True{} False{} False{} True{}:
+      {==}
+    case True{} False{} True{} _:
+      {==}
+    case True{} True{} _ _:
+      {==}
+
+def Laws.spotlight_off_when_coaching_disabled(fr, pl, rm, mc, d, mo, r):
+  {==}
+
+def Laws.spotlight_off_after_first_chat(cm, pl, rm, mc, d, mo, r):
+  match cm:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.spotlight_off_when_dismissed(cm, fr, pl, rm, mc, mo, r):
+  match cm fr pl:
+    case False{} _ _:
+      {==}
+    case True{} False{} _:
+      {==}
+    case True{} True{} False{}:
+      {==}
+    case True{} True{} True{}:
+      {==}
+
+def Laws.spotlight_off_when_modal_open(cm, fr, pl, rm, mc, d, r):
+  match cm fr pl d:
+    case False{} _ _ _:
+      {==}
+    case True{} False{} _ _:
+      {==}
+    case True{} True{} False{} _:
+      {==}
+    case True{} True{} True{} False{}:
+      {==}
+    case True{} True{} True{} True{}:
+      {==}
+
+def Laws.spotlight_home_requires_member_first(mc):
+  match mc:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.spotlight_settings_connect_when_no_member(mc):
+  match mc:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.spotlight_settings_stays_on_connect_until_confirmed():
+  {==}
+
+def Laws.spotlight_new_chat_guides_ask_when_ready(mc):
+  match mc:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.spotlight_off_before_providers_loaded(cm, fr, rm, mc, d, mo, r):
+  match cm fr:
+    case False{} _:
+      {==}
+    case True{} False{}:
+      {==}
+    case True{} True{}:
+      {==}
+
+def Laws.spotlight_settings_start_chat_when_ready():
+  {==}
+
+def Laws.spotlight_home_start_chat_when_ready(mc):
+  match mc:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.coaching_next_stage_delegate_when_incomplete(o, t, c):
+  {==}
+
+def Laws.coaching_next_stage_orchestrate_when_incomplete(t, c):
+  {==}
+
+def Laws.coaching_next_stage_trust_when_incomplete(c):
+  {==}
+
+def Laws.coaching_next_stage_compound_when_incomplete():
+  {==}
+
+def Laws.coaching_brief_coach_off_when_clarify_disallowed(cm, sc, un, nc, pr):
+  match cm:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.coaching_focus_tip_off_when_disabled(run, need, sh, n):
+  {==}
+
+def Laws.coaching_try_team_review_priority(ep, dp, em, dm, ea, da, eb, db):
+  {==}
+
+def Laws.coaching_split_project_priority(em, dm, ea, da, eb, db):
+  {==}
+
+def Laws.coaching_save_memory_priority(ea, da, eb, db):
+  {==}
+
+def Laws.coaching_automate_priority(eb, db):
+  {==}
+
+def Laws.coaching_branch_priority():
+  {==}
+
+def coach_not_folder_from_branch(db: Bool, eb: Bool) -> {Coach.is_nudge_folder(Coach.pick_nudge(db, eb, Coach.NudgeTryBranch{}, Coach.NudgeNone{})) == False{} : Bool}:
+  match db eb:
+    case False{} True{}:
+      {==}
+    case False{} False{}:
+      {==}
+    case True{} _:
+      {==}
+
+def coach_not_folder_from_automate(da: Bool, ea: Bool, db: Bool, eb: Bool) -> {Coach.is_nudge_folder(Coach.pick_nudge(da, ea, Coach.NudgeAutomateRepeat{}, Coach.pick_nudge(db, eb, Coach.NudgeTryBranch{}, Coach.NudgeNone{}))) == False{} : Bool}:
+  match da ea:
+    case False{} True{}:
+      {==}
+    case False{} False{}:
+      coach_not_folder_from_branch(db, eb)
+    case True{} _:
+      coach_not_folder_from_branch(db, eb)
+
+def coach_not_folder_from_memory(dm: Bool, em: Bool, da: Bool, ea: Bool, db: Bool, eb: Bool) -> {Coach.is_nudge_folder(Coach.pick_nudge(dm, em, Coach.NudgeSaveMemory{}, Coach.pick_nudge(da, ea, Coach.NudgeAutomateRepeat{}, Coach.pick_nudge(db, eb, Coach.NudgeTryBranch{}, Coach.NudgeNone{})))) == False{} : Bool}:
+  match dm em:
+    case False{} True{}:
+      {==}
+    case False{} False{}:
+      coach_not_folder_from_automate(da, ea, db, eb)
+    case True{} _:
+      coach_not_folder_from_automate(da, ea, db, eb)
+
+def coach_not_folder_from_project(dp: Bool, ep: Bool, dm: Bool, em: Bool, da: Bool, ea: Bool, db: Bool, eb: Bool) -> {Coach.is_nudge_folder(Coach.pick_nudge(dp, ep, Coach.NudgeSplitProject{}, Coach.pick_nudge(dm, em, Coach.NudgeSaveMemory{}, Coach.pick_nudge(da, ea, Coach.NudgeAutomateRepeat{}, Coach.pick_nudge(db, eb, Coach.NudgeTryBranch{}, Coach.NudgeNone{}))))) == False{} : Bool}:
+  match dp ep:
+    case False{} True{}:
+      {==}
+    case False{} False{}:
+      coach_not_folder_from_memory(dm, em, da, ea, db, eb)
+    case True{} _:
+      coach_not_folder_from_memory(dm, em, da, ea, db, eb)
+
+def coach_not_folder_from_team(dt: Bool, et: Bool, dp: Bool, ep: Bool, dm: Bool, em: Bool, da: Bool, ea: Bool, db: Bool, eb: Bool) -> {Coach.is_nudge_folder(Coach.pick_nudge(dt, et, Coach.NudgeTryTeamReview{}, Coach.pick_nudge(dp, ep, Coach.NudgeSplitProject{}, Coach.pick_nudge(dm, em, Coach.NudgeSaveMemory{}, Coach.pick_nudge(da, ea, Coach.NudgeAutomateRepeat{}, Coach.pick_nudge(db, eb, Coach.NudgeTryBranch{}, Coach.NudgeNone{})))))) == False{} : Bool}:
+  match dt et:
+    case False{} True{}:
+      {==}
+    case False{} False{}:
+      coach_not_folder_from_project(dp, ep, dm, em, da, ea, db, eb)
+    case True{} _:
+      coach_not_folder_from_project(dp, ep, dm, em, da, ea, db, eb)
+
+def coach_not_folder_from_folder(ef: Bool, dt: Bool, et: Bool, dp: Bool, ep: Bool, dm: Bool, em: Bool, da: Bool, ea: Bool, db: Bool, eb: Bool) -> {Coach.is_nudge_folder(Coach.pick_nudge(True{}, ef, Coach.NudgeTryFolder{}, Coach.pick_nudge(dt, et, Coach.NudgeTryTeamReview{}, Coach.pick_nudge(dp, ep, Coach.NudgeSplitProject{}, Coach.pick_nudge(dm, em, Coach.NudgeSaveMemory{}, Coach.pick_nudge(da, ea, Coach.NudgeAutomateRepeat{}, Coach.pick_nudge(db, eb, Coach.NudgeTryBranch{}, Coach.NudgeNone{}))))))) == False{} : Bool}:
+  coach_not_folder_from_team(dt, et, dp, ep, dm, em, da, ea, db, eb)
+
+def Laws.coaching_dismissed_folder_never_returned(en, run, need, ef, dt, et, dp, ep, dm, em, da, ea, db, eb):
+  match en run need:
+    case True{} False{} False{}:
+      coach_not_folder_from_folder(ef, dt, et, dp, ep, dm, em, da, ea, db, eb)
+    case False{} _ _:
+      {==}
+    case True{} True{} _:
+      {==}
+    case True{} False{} True{}:
+      {==}
+
+def coach_not_team_from_branch(db: Bool, eb: Bool) -> {Coach.is_nudge_team_review(Coach.pick_nudge(db, eb, Coach.NudgeTryBranch{}, Coach.NudgeNone{})) == False{} : Bool}:
+  match db eb:
+    case False{} True{}:
+      {==}
+    case False{} False{}:
+      {==}
+    case True{} _:
+      {==}
+
+def coach_not_team_from_automate(da: Bool, ea: Bool, db: Bool, eb: Bool) -> {Coach.is_nudge_team_review(Coach.pick_nudge(da, ea, Coach.NudgeAutomateRepeat{}, Coach.pick_nudge(db, eb, Coach.NudgeTryBranch{}, Coach.NudgeNone{}))) == False{} : Bool}:
+  match da ea:
+    case False{} True{}:
+      {==}
+    case False{} False{}:
+      coach_not_team_from_branch(db, eb)
+    case True{} _:
+      coach_not_team_from_branch(db, eb)
+
+def coach_not_team_from_memory(dm: Bool, em: Bool, da: Bool, ea: Bool, db: Bool, eb: Bool) -> {Coach.is_nudge_team_review(Coach.pick_nudge(dm, em, Coach.NudgeSaveMemory{}, Coach.pick_nudge(da, ea, Coach.NudgeAutomateRepeat{}, Coach.pick_nudge(db, eb, Coach.NudgeTryBranch{}, Coach.NudgeNone{})))) == False{} : Bool}:
+  match dm em:
+    case False{} True{}:
+      {==}
+    case False{} False{}:
+      coach_not_team_from_automate(da, ea, db, eb)
+    case True{} _:
+      coach_not_team_from_automate(da, ea, db, eb)
+
+def coach_not_team_from_project(dp: Bool, ep: Bool, dm: Bool, em: Bool, da: Bool, ea: Bool, db: Bool, eb: Bool) -> {Coach.is_nudge_team_review(Coach.pick_nudge(dp, ep, Coach.NudgeSplitProject{}, Coach.pick_nudge(dm, em, Coach.NudgeSaveMemory{}, Coach.pick_nudge(da, ea, Coach.NudgeAutomateRepeat{}, Coach.pick_nudge(db, eb, Coach.NudgeTryBranch{}, Coach.NudgeNone{}))))) == False{} : Bool}:
+  match dp ep:
+    case False{} True{}:
+      {==}
+    case False{} False{}:
+      coach_not_team_from_memory(dm, em, da, ea, db, eb)
+    case True{} _:
+      coach_not_team_from_memory(dm, em, da, ea, db, eb)
+
+def coach_not_team_from_team(et: Bool, dp: Bool, ep: Bool, dm: Bool, em: Bool, da: Bool, ea: Bool, db: Bool, eb: Bool) -> {Coach.is_nudge_team_review(Coach.pick_nudge(True{}, et, Coach.NudgeTryTeamReview{}, Coach.pick_nudge(dp, ep, Coach.NudgeSplitProject{}, Coach.pick_nudge(dm, em, Coach.NudgeSaveMemory{}, Coach.pick_nudge(da, ea, Coach.NudgeAutomateRepeat{}, Coach.pick_nudge(db, eb, Coach.NudgeTryBranch{}, Coach.NudgeNone{})))))) == False{} : Bool}:
+  coach_not_team_from_project(dp, ep, dm, em, da, ea, db, eb)
+
+def coach_not_team_from_folder(df: Bool, ef: Bool, et: Bool, dp: Bool, ep: Bool, dm: Bool, em: Bool, da: Bool, ea: Bool, db: Bool, eb: Bool) -> {Coach.is_nudge_team_review(Coach.pick_nudge(df, ef, Coach.NudgeTryFolder{}, Coach.pick_nudge(True{}, et, Coach.NudgeTryTeamReview{}, Coach.pick_nudge(dp, ep, Coach.NudgeSplitProject{}, Coach.pick_nudge(dm, em, Coach.NudgeSaveMemory{}, Coach.pick_nudge(da, ea, Coach.NudgeAutomateRepeat{}, Coach.pick_nudge(db, eb, Coach.NudgeTryBranch{}, Coach.NudgeNone{}))))))) == False{} : Bool}:
+  match df ef:
+    case False{} True{}:
+      {==}
+    case False{} False{}:
+      coach_not_team_from_team(et, dp, ep, dm, em, da, ea, db, eb)
+    case True{} _:
+      coach_not_team_from_team(et, dp, ep, dm, em, da, ea, db, eb)
+
+def Laws.coaching_dismissed_team_review_never_returned(en, run, need, df, ef, et, dp, ep, dm, em, da, ea, db, eb):
+  match en run need:
+    case True{} False{} False{}:
+      coach_not_team_from_folder(df, ef, et, dp, ep, dm, em, da, ea, db, eb)
+    case False{} _ _:
+      {==}
+    case True{} True{} _:
+      {==}
+    case True{} False{} True{}:
+      {==}
+
+def coach_not_project_from_branch(db: Bool, eb: Bool) -> {Coach.is_nudge_project(Coach.pick_nudge(db, eb, Coach.NudgeTryBranch{}, Coach.NudgeNone{})) == False{} : Bool}:
+  match db eb:
+    case False{} True{}:
+      {==}
+    case False{} False{}:
+      {==}
+    case True{} _:
+      {==}
+
+def coach_not_project_from_automate(da: Bool, ea: Bool, db: Bool, eb: Bool) -> {Coach.is_nudge_project(Coach.pick_nudge(da, ea, Coach.NudgeAutomateRepeat{}, Coach.pick_nudge(db, eb, Coach.NudgeTryBranch{}, Coach.NudgeNone{}))) == False{} : Bool}:
+  match da ea:
+    case False{} True{}:
+      {==}
+    case False{} False{}:
+      coach_not_project_from_branch(db, eb)
+    case True{} _:
+      coach_not_project_from_branch(db, eb)
+
+def coach_not_project_from_memory(dm: Bool, em: Bool, da: Bool, ea: Bool, db: Bool, eb: Bool) -> {Coach.is_nudge_project(Coach.pick_nudge(dm, em, Coach.NudgeSaveMemory{}, Coach.pick_nudge(da, ea, Coach.NudgeAutomateRepeat{}, Coach.pick_nudge(db, eb, Coach.NudgeTryBranch{}, Coach.NudgeNone{})))) == False{} : Bool}:
+  match dm em:
+    case False{} True{}:
+      {==}
+    case False{} False{}:
+      coach_not_project_from_automate(da, ea, db, eb)
+    case True{} _:
+      coach_not_project_from_automate(da, ea, db, eb)
+
+def coach_not_project_from_project(ep: Bool, dm: Bool, em: Bool, da: Bool, ea: Bool, db: Bool, eb: Bool) -> {Coach.is_nudge_project(Coach.pick_nudge(True{}, ep, Coach.NudgeSplitProject{}, Coach.pick_nudge(dm, em, Coach.NudgeSaveMemory{}, Coach.pick_nudge(da, ea, Coach.NudgeAutomateRepeat{}, Coach.pick_nudge(db, eb, Coach.NudgeTryBranch{}, Coach.NudgeNone{}))))) == False{} : Bool}:
+  coach_not_project_from_memory(dm, em, da, ea, db, eb)
+
+def coach_not_project_from_team(dt: Bool, et: Bool, ep: Bool, dm: Bool, em: Bool, da: Bool, ea: Bool, db: Bool, eb: Bool) -> {Coach.is_nudge_project(Coach.pick_nudge(dt, et, Coach.NudgeTryTeamReview{}, Coach.pick_nudge(True{}, ep, Coach.NudgeSplitProject{}, Coach.pick_nudge(dm, em, Coach.NudgeSaveMemory{}, Coach.pick_nudge(da, ea, Coach.NudgeAutomateRepeat{}, Coach.pick_nudge(db, eb, Coach.NudgeTryBranch{}, Coach.NudgeNone{})))))) == False{} : Bool}:
+  match dt et:
+    case False{} True{}:
+      {==}
+    case False{} False{}:
+      coach_not_project_from_project(ep, dm, em, da, ea, db, eb)
+    case True{} _:
+      coach_not_project_from_project(ep, dm, em, da, ea, db, eb)
+
+def coach_not_project_from_folder(df: Bool, ef: Bool, dt: Bool, et: Bool, ep: Bool, dm: Bool, em: Bool, da: Bool, ea: Bool, db: Bool, eb: Bool) -> {Coach.is_nudge_project(Coach.pick_nudge(df, ef, Coach.NudgeTryFolder{}, Coach.pick_nudge(dt, et, Coach.NudgeTryTeamReview{}, Coach.pick_nudge(True{}, ep, Coach.NudgeSplitProject{}, Coach.pick_nudge(dm, em, Coach.NudgeSaveMemory{}, Coach.pick_nudge(da, ea, Coach.NudgeAutomateRepeat{}, Coach.pick_nudge(db, eb, Coach.NudgeTryBranch{}, Coach.NudgeNone{}))))))) == False{} : Bool}:
+  match df ef:
+    case False{} True{}:
+      {==}
+    case False{} False{}:
+      coach_not_project_from_team(dt, et, ep, dm, em, da, ea, db, eb)
+    case True{} _:
+      coach_not_project_from_team(dt, et, ep, dm, em, da, ea, db, eb)
+
+def Laws.coaching_dismissed_project_never_returned(en, run, need, df, ef, dt, et, ep, dm, em, da, ea, db, eb):
+  match en run need:
+    case True{} False{} False{}:
+      coach_not_project_from_folder(df, ef, dt, et, ep, dm, em, da, ea, db, eb)
+    case False{} _ _:
+      {==}
+    case True{} True{} _:
+      {==}
+    case True{} False{} True{}:
+      {==}
+
+def coach_not_memory_from_branch(db: Bool, eb: Bool) -> {Coach.is_nudge_memory(Coach.pick_nudge(db, eb, Coach.NudgeTryBranch{}, Coach.NudgeNone{})) == False{} : Bool}:
+  match db eb:
+    case False{} True{}:
+      {==}
+    case False{} False{}:
+      {==}
+    case True{} _:
+      {==}
+
+def coach_not_memory_from_automate(da: Bool, ea: Bool, db: Bool, eb: Bool) -> {Coach.is_nudge_memory(Coach.pick_nudge(da, ea, Coach.NudgeAutomateRepeat{}, Coach.pick_nudge(db, eb, Coach.NudgeTryBranch{}, Coach.NudgeNone{}))) == False{} : Bool}:
+  match da ea:
+    case False{} True{}:
+      {==}
+    case False{} False{}:
+      coach_not_memory_from_branch(db, eb)
+    case True{} _:
+      coach_not_memory_from_branch(db, eb)
+
+def coach_not_memory_from_memory(em: Bool, da: Bool, ea: Bool, db: Bool, eb: Bool) -> {Coach.is_nudge_memory(Coach.pick_nudge(True{}, em, Coach.NudgeSaveMemory{}, Coach.pick_nudge(da, ea, Coach.NudgeAutomateRepeat{}, Coach.pick_nudge(db, eb, Coach.NudgeTryBranch{}, Coach.NudgeNone{})))) == False{} : Bool}:
+  coach_not_memory_from_automate(da, ea, db, eb)
+
+def coach_not_memory_from_project(dp: Bool, ep: Bool, em: Bool, da: Bool, ea: Bool, db: Bool, eb: Bool) -> {Coach.is_nudge_memory(Coach.pick_nudge(dp, ep, Coach.NudgeSplitProject{}, Coach.pick_nudge(True{}, em, Coach.NudgeSaveMemory{}, Coach.pick_nudge(da, ea, Coach.NudgeAutomateRepeat{}, Coach.pick_nudge(db, eb, Coach.NudgeTryBranch{}, Coach.NudgeNone{}))))) == False{} : Bool}:
+  match dp ep:
+    case False{} True{}:
+      {==}
+    case False{} False{}:
+      coach_not_memory_from_memory(em, da, ea, db, eb)
+    case True{} _:
+      coach_not_memory_from_memory(em, da, ea, db, eb)
+
+def coach_not_memory_from_team(dt: Bool, et: Bool, dp: Bool, ep: Bool, em: Bool, da: Bool, ea: Bool, db: Bool, eb: Bool) -> {Coach.is_nudge_memory(Coach.pick_nudge(dt, et, Coach.NudgeTryTeamReview{}, Coach.pick_nudge(dp, ep, Coach.NudgeSplitProject{}, Coach.pick_nudge(True{}, em, Coach.NudgeSaveMemory{}, Coach.pick_nudge(da, ea, Coach.NudgeAutomateRepeat{}, Coach.pick_nudge(db, eb, Coach.NudgeTryBranch{}, Coach.NudgeNone{})))))) == False{} : Bool}:
+  match dt et:
+    case False{} True{}:
+      {==}
+    case False{} False{}:
+      coach_not_memory_from_project(dp, ep, em, da, ea, db, eb)
+    case True{} _:
+      coach_not_memory_from_project(dp, ep, em, da, ea, db, eb)
+
+def coach_not_memory_from_folder(df: Bool, ef: Bool, dt: Bool, et: Bool, dp: Bool, ep: Bool, em: Bool, da: Bool, ea: Bool, db: Bool, eb: Bool) -> {Coach.is_nudge_memory(Coach.pick_nudge(df, ef, Coach.NudgeTryFolder{}, Coach.pick_nudge(dt, et, Coach.NudgeTryTeamReview{}, Coach.pick_nudge(dp, ep, Coach.NudgeSplitProject{}, Coach.pick_nudge(True{}, em, Coach.NudgeSaveMemory{}, Coach.pick_nudge(da, ea, Coach.NudgeAutomateRepeat{}, Coach.pick_nudge(db, eb, Coach.NudgeTryBranch{}, Coach.NudgeNone{}))))))) == False{} : Bool}:
+  match df ef:
+    case False{} True{}:
+      {==}
+    case False{} False{}:
+      coach_not_memory_from_team(dt, et, dp, ep, em, da, ea, db, eb)
+    case True{} _:
+      coach_not_memory_from_team(dt, et, dp, ep, em, da, ea, db, eb)
+
+def Laws.coaching_dismissed_memory_never_returned(en, run, need, df, ef, dt, et, dp, ep, em, da, ea, db, eb):
+  match en run need:
+    case True{} False{} False{}:
+      coach_not_memory_from_folder(df, ef, dt, et, dp, ep, em, da, ea, db, eb)
+    case False{} _ _:
+      {==}
+    case True{} True{} _:
+      {==}
+    case True{} False{} True{}:
+      {==}
+
+def coach_not_automate_from_branch(db: Bool, eb: Bool) -> {Coach.is_nudge_automate(Coach.pick_nudge(db, eb, Coach.NudgeTryBranch{}, Coach.NudgeNone{})) == False{} : Bool}:
+  match db eb:
+    case False{} True{}:
+      {==}
+    case False{} False{}:
+      {==}
+    case True{} _:
+      {==}
+
+def coach_not_automate_from_automate(ea: Bool, db: Bool, eb: Bool) -> {Coach.is_nudge_automate(Coach.pick_nudge(True{}, ea, Coach.NudgeAutomateRepeat{}, Coach.pick_nudge(db, eb, Coach.NudgeTryBranch{}, Coach.NudgeNone{}))) == False{} : Bool}:
+  coach_not_automate_from_branch(db, eb)
+
+def coach_not_automate_from_memory(dm: Bool, em: Bool, ea: Bool, db: Bool, eb: Bool) -> {Coach.is_nudge_automate(Coach.pick_nudge(dm, em, Coach.NudgeSaveMemory{}, Coach.pick_nudge(True{}, ea, Coach.NudgeAutomateRepeat{}, Coach.pick_nudge(db, eb, Coach.NudgeTryBranch{}, Coach.NudgeNone{})))) == False{} : Bool}:
+  match dm em:
+    case False{} True{}:
+      {==}
+    case False{} False{}:
+      coach_not_automate_from_automate(ea, db, eb)
+    case True{} _:
+      coach_not_automate_from_automate(ea, db, eb)
+
+def coach_not_automate_from_project(dp: Bool, ep: Bool, dm: Bool, em: Bool, ea: Bool, db: Bool, eb: Bool) -> {Coach.is_nudge_automate(Coach.pick_nudge(dp, ep, Coach.NudgeSplitProject{}, Coach.pick_nudge(dm, em, Coach.NudgeSaveMemory{}, Coach.pick_nudge(True{}, ea, Coach.NudgeAutomateRepeat{}, Coach.pick_nudge(db, eb, Coach.NudgeTryBranch{}, Coach.NudgeNone{}))))) == False{} : Bool}:
+  match dp ep:
+    case False{} True{}:
+      {==}
+    case False{} False{}:
+      coach_not_automate_from_memory(dm, em, ea, db, eb)
+    case True{} _:
+      coach_not_automate_from_memory(dm, em, ea, db, eb)
+
+def coach_not_automate_from_team(dt: Bool, et: Bool, dp: Bool, ep: Bool, dm: Bool, em: Bool, ea: Bool, db: Bool, eb: Bool) -> {Coach.is_nudge_automate(Coach.pick_nudge(dt, et, Coach.NudgeTryTeamReview{}, Coach.pick_nudge(dp, ep, Coach.NudgeSplitProject{}, Coach.pick_nudge(dm, em, Coach.NudgeSaveMemory{}, Coach.pick_nudge(True{}, ea, Coach.NudgeAutomateRepeat{}, Coach.pick_nudge(db, eb, Coach.NudgeTryBranch{}, Coach.NudgeNone{})))))) == False{} : Bool}:
+  match dt et:
+    case False{} True{}:
+      {==}
+    case False{} False{}:
+      coach_not_automate_from_project(dp, ep, dm, em, ea, db, eb)
+    case True{} _:
+      coach_not_automate_from_project(dp, ep, dm, em, ea, db, eb)
+
+def coach_not_automate_from_folder(df: Bool, ef: Bool, dt: Bool, et: Bool, dp: Bool, ep: Bool, dm: Bool, em: Bool, ea: Bool, db: Bool, eb: Bool) -> {Coach.is_nudge_automate(Coach.pick_nudge(df, ef, Coach.NudgeTryFolder{}, Coach.pick_nudge(dt, et, Coach.NudgeTryTeamReview{}, Coach.pick_nudge(dp, ep, Coach.NudgeSplitProject{}, Coach.pick_nudge(dm, em, Coach.NudgeSaveMemory{}, Coach.pick_nudge(True{}, ea, Coach.NudgeAutomateRepeat{}, Coach.pick_nudge(db, eb, Coach.NudgeTryBranch{}, Coach.NudgeNone{}))))))) == False{} : Bool}:
+  match df ef:
+    case False{} True{}:
+      {==}
+    case False{} False{}:
+      coach_not_automate_from_team(dt, et, dp, ep, dm, em, ea, db, eb)
+    case True{} _:
+      coach_not_automate_from_team(dt, et, dp, ep, dm, em, ea, db, eb)
+
+def Laws.coaching_dismissed_automate_never_returned(en, run, need, df, ef, dt, et, dp, ep, dm, em, ea, db, eb):
+  match en run need:
+    case True{} False{} False{}:
+      coach_not_automate_from_folder(df, ef, dt, et, dp, ep, dm, em, ea, db, eb)
+    case False{} _ _:
+      {==}
+    case True{} True{} _:
+      {==}
+    case True{} False{} True{}:
+      {==}
+
+def coach_not_branch_from_branch(eb: Bool) -> {Coach.is_nudge_branch(Coach.pick_nudge(True{}, eb, Coach.NudgeTryBranch{}, Coach.NudgeNone{})) == False{} : Bool}:
+  {==}
+
+def coach_not_branch_from_automate(da: Bool, ea: Bool, eb: Bool) -> {Coach.is_nudge_branch(Coach.pick_nudge(da, ea, Coach.NudgeAutomateRepeat{}, Coach.pick_nudge(True{}, eb, Coach.NudgeTryBranch{}, Coach.NudgeNone{}))) == False{} : Bool}:
+  match da ea:
+    case False{} True{}:
+      {==}
+    case False{} False{}:
+      coach_not_branch_from_branch(eb)
+    case True{} _:
+      coach_not_branch_from_branch(eb)
+
+def coach_not_branch_from_memory(dm: Bool, em: Bool, da: Bool, ea: Bool, eb: Bool) -> {Coach.is_nudge_branch(Coach.pick_nudge(dm, em, Coach.NudgeSaveMemory{}, Coach.pick_nudge(da, ea, Coach.NudgeAutomateRepeat{}, Coach.pick_nudge(True{}, eb, Coach.NudgeTryBranch{}, Coach.NudgeNone{})))) == False{} : Bool}:
+  match dm em:
+    case False{} True{}:
+      {==}
+    case False{} False{}:
+      coach_not_branch_from_automate(da, ea, eb)
+    case True{} _:
+      coach_not_branch_from_automate(da, ea, eb)
+
+def coach_not_branch_from_project(dp: Bool, ep: Bool, dm: Bool, em: Bool, da: Bool, ea: Bool, eb: Bool) -> {Coach.is_nudge_branch(Coach.pick_nudge(dp, ep, Coach.NudgeSplitProject{}, Coach.pick_nudge(dm, em, Coach.NudgeSaveMemory{}, Coach.pick_nudge(da, ea, Coach.NudgeAutomateRepeat{}, Coach.pick_nudge(True{}, eb, Coach.NudgeTryBranch{}, Coach.NudgeNone{}))))) == False{} : Bool}:
+  match dp ep:
+    case False{} True{}:
+      {==}
+    case False{} False{}:
+      coach_not_branch_from_memory(dm, em, da, ea, eb)
+    case True{} _:
+      coach_not_branch_from_memory(dm, em, da, ea, eb)
+
+def coach_not_branch_from_team(dt: Bool, et: Bool, dp: Bool, ep: Bool, dm: Bool, em: Bool, da: Bool, ea: Bool, eb: Bool) -> {Coach.is_nudge_branch(Coach.pick_nudge(dt, et, Coach.NudgeTryTeamReview{}, Coach.pick_nudge(dp, ep, Coach.NudgeSplitProject{}, Coach.pick_nudge(dm, em, Coach.NudgeSaveMemory{}, Coach.pick_nudge(da, ea, Coach.NudgeAutomateRepeat{}, Coach.pick_nudge(True{}, eb, Coach.NudgeTryBranch{}, Coach.NudgeNone{})))))) == False{} : Bool}:
+  match dt et:
+    case False{} True{}:
+      {==}
+    case False{} False{}:
+      coach_not_branch_from_project(dp, ep, dm, em, da, ea, eb)
+    case True{} _:
+      coach_not_branch_from_project(dp, ep, dm, em, da, ea, eb)
+
+def coach_not_branch_from_folder(df: Bool, ef: Bool, dt: Bool, et: Bool, dp: Bool, ep: Bool, dm: Bool, em: Bool, da: Bool, ea: Bool, eb: Bool) -> {Coach.is_nudge_branch(Coach.pick_nudge(df, ef, Coach.NudgeTryFolder{}, Coach.pick_nudge(dt, et, Coach.NudgeTryTeamReview{}, Coach.pick_nudge(dp, ep, Coach.NudgeSplitProject{}, Coach.pick_nudge(dm, em, Coach.NudgeSaveMemory{}, Coach.pick_nudge(da, ea, Coach.NudgeAutomateRepeat{}, Coach.pick_nudge(True{}, eb, Coach.NudgeTryBranch{}, Coach.NudgeNone{}))))))) == False{} : Bool}:
+  match df ef:
+    case False{} True{}:
+      {==}
+    case False{} False{}:
+      coach_not_branch_from_team(dt, et, dp, ep, dm, em, da, ea, eb)
+    case True{} _:
+      coach_not_branch_from_team(dt, et, dp, ep, dm, em, da, ea, eb)
+
+def Laws.coaching_dismissed_branch_never_returned(en, run, need, df, ef, dt, et, dp, ep, dm, em, da, ea, eb):
+  match en run need:
+    case True{} False{} False{}:
+      coach_not_branch_from_folder(df, ef, dt, et, dp, ep, dm, em, da, ea, eb)
+    case False{} _ _:
+      {==}
+    case True{} True{} _:
+      {==}
+    case True{} False{} True{}:
+      {==}
+
+def Laws.coaching_handoff_draft_refused_for_non_action(t):
+  match t:
+    case Coach.HandoffTargetNew{}:
+      {==}
+    case Coach.HandoffTargetNewProject{}:
+      {==}
+    case Coach.HandoffTargetSchedule{}:
+      {==}
+    case Coach.HandoffTargetOther{}:
+      {==}
+
+def Laws.coaching_handoff_draft_refused_for_modal_or_other(k):
+  match k:
+    case Coach.HandoffKindAction{}:
+      {==}
+    case Coach.HandoffKindOther{}:
+      {==}
+
+def Laws.coaching_handoff_project_name_only_on_new_project(k):
+  match k:
+    case Coach.HandoffKindAction{}:
+      {==}
+    case Coach.HandoffKindOther{}:
+      {==}
+
+def Laws.coaching_split_project_requires_coherence(tm, ip):
+  match tm ip:
+    case False{} _:
+      {==}
+    case True{} False{}:
+      {==}
+    case True{} True{}:
+      {==}
+
+def Laws.coaching_split_project_excluded_in_project(tm, c):
+  match tm:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.coaching_split_project_requires_min_turns(ip, c):
+  {==}
 

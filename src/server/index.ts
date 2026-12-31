@@ -877,6 +877,8 @@ const server = serve({ fetch: app.fetch, port, hostname: host }, (info) => {
   void decisionManager.restore(settings);
   // Restore built-in Tailscale-only preview HTTPS listener if DuckDNS/Cloudflare auto-TLS is configured.
   void previewTls.startIfConfigured(CONFIG.previewDomain);
+  // Warm provider status cache on boot so Home and first-run spotlight know member readiness without a cold wait.
+  void providers.statusAll().catch(() => undefined);
   // Reconnect or restart a managed local Ollama daemon if local Ollama models were connected.
   // In WSL2 desktop mode, briefly wait for the Windows loopback bridge so a Windows Ollama daemon
   // on 127.0.0.1:11434 is discovered on cold startup.
