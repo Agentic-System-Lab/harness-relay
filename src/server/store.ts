@@ -3911,7 +3911,8 @@ export class Store {
         'UPDATE conversations SET cwd = ?, extra_cwds = ?, task_unshared = CASE WHEN ? THEN 1 ELSE COALESCE(task_unshared, 0) END WHERE id = ?',
       );
       for (const { conv, copied, worktree, worktrees } of chats) {
-        folder.run(root, extraJson, copied ? 1 : 0, conv.id);
+        const markUnshared = copied && conv.taskRole !== 'discovery';
+        folder.run(root, extraJson, markUnshared ? 1 : 0, conv.id);
         for (const wt of worktrees ?? (worktree ? [worktree] : [])) {
           this.saveWorktree(conv.id, TEAM_WORKTREE, wt);
         }
@@ -5407,20 +5408,23 @@ export class Store {
         briefs.set(b.conversation_id, parsed.state);
       }
     }
-    return kept.map((r) => ({
-      id: r.id,
-      title: this.cache.get(r.id)?.title ?? r.title,
-      ...(r.task_purpose
-        ? { purpose: r.task_purpose, purposeBy: r.task_purpose_by === 'agent' ? ('agent' as const) : ('user' as const) }
-        : {}),
-      ...(parseTaskRole(r.task_role) ? { role: parseTaskRole(r.task_role) } : {}),
-      ...(briefs.has(r.id) ? { briefSynthesisState: briefs.get(r.id) } : {}),
-      ...(root && (this.cache.get(r.id)?.settings.cwd ?? r.cwd) === root
-        ? { folder: true, ...(r.task_unshared === null ? {} : { unshared: r.task_unshared === 1 }) }
-        : {}),
-      ...(depends.get(r.id)?.length ? { dependsOn: depends.get(r.id) } : {}),
-      ...(r.held ? { held: true as const, ...(r.opening_error ? { openingError: r.opening_error } : {}) } : {}),
-    }));
+    return kept.map((r) => {
+      const role = parseTaskRole(r.task_role);
+      return {
+        id: r.id,
+        title: this.cache.get(r.id)?.title ?? r.title,
+        ...(r.task_purpose
+          ? { purpose: r.task_purpose, purposeBy: r.task_purpose_by === 'agent' ? ('agent' as const) : ('user' as const) }
+          : {}),
+        ...(role ? { role } : {}),
+        ...(briefs.has(r.id) ? { briefSynthesisState: briefs.get(r.id) } : {}),
+        ...(root && role !== 'discovery' && (this.cache.get(r.id)?.settings.cwd ?? r.cwd) === root
+          ? { folder: true, ...(r.task_unshared === null ? {} : { unshared: r.task_unshared === 1 }) }
+          : {}),
+        ...(depends.get(r.id)?.length ? { dependsOn: depends.get(r.id) } : {}),
+        ...(r.held ? { held: true as const, ...(r.opening_error ? { openingError: r.opening_error } : {}) } : {}),
+      };
+    });
   }
 
   /** Sets or clears a conversation's special project role (`'discovery'` or `null`). */

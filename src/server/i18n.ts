@@ -1996,7 +1996,7 @@ const zhTW = {
   projectDiscoveryTitle: '需求釐清',
   projectDiscoveryPurpose: '與首席成員透過對話釐清專案範圍、限制與驗收標準，再整理成目標並規劃任務。',
   projectDiscoveryRole:
-    '首席成員：在動工前先透過簡潔、有結構的問題釐清專案需求、範圍、非目標、限制與驗收標準。只讀取資料夾與附加檔案，不修改檔案。',
+    '首席成員：在動工前先透過簡潔、有結構的問題釐清專案需求、範圍、非目標、限制與驗收標準。檢視資料夾與附加檔案，不修改專案檔案。',
   projectBriefEmpty: '這則對話還沒有可以整理的需求討論內容',
   projectBriefWrongGroup: '這個對話不屬於這個專案',
   projectBriefNotDiscovery: '這個對話不是需求釐清對話',
@@ -2034,6 +2034,7 @@ const zhTW = {
   projectSecretLine: (path: string) => `${path}：新增的內容裡有看起來像密鑰的值`,
   projectCwdFixed: '這個對話使用專案資料夾，工作目錄請到專案設定修改',
   projectApplyShares: '這個對話的成果要用「分享到專案」放進專案資料夾',
+  discoveryCannotApply: '需求釐清對話只用於釐清需求，不能套用檔案變更',
   projectFilesReadOnly: '這裡只能看。要改檔案，請從專案裡的對話打開檔案面板。',
   projectSharing: '正在將變更分享到專案。請在分享完成後再試一次。',
   projectMovePending: '對話正在處理其他變更。請在操作完成後再移動。',
@@ -4364,7 +4365,7 @@ const en: ServerMessages = {
   projectDiscoveryTitle: 'Clarify requirements',
   projectDiscoveryPurpose: 'Clarify project scope, constraints, and acceptance criteria with the lead member before planning tasks.',
   projectDiscoveryRole:
-    'Lead member: clarify project requirements, scope, non-goals, constraints, and acceptance criteria through concise, structured questions before planning or implementation. Read-only.',
+    'Lead member: clarify project requirements, scope, non-goals, constraints, and acceptance criteria through concise, structured questions before planning or implementation. Inspect files without modifying project deliverables.',
   projectBriefEmpty: 'This conversation has no discussion to summarize yet',
   projectBriefWrongGroup: 'This conversation does not belong to this project',
   projectBriefNotDiscovery: 'This conversation is not a requirements-clarification chat',
@@ -4407,6 +4408,7 @@ const en: ServerMessages = {
   projectSecretLine: (path: string) => `${path}: an added line holds what looks like a secret`,
   projectCwdFixed: 'This chat uses the project’s folders: manage extra folders in Project settings',
   projectApplyShares: 'Share this chat’s work with the project to put it in the project’s folder',
+  discoveryCannotApply: 'Requirements-clarification chats cannot apply file changes',
   projectFilesReadOnly: 'Read only here. To change files, open the Files panel from one of the project’s chats.',
   projectSharing: 'Changes are being shared with the project. Try again when sharing finishes.',
   projectMovePending: 'A chat is being updated. Wait for the update to finish before moving it.',
