@@ -3318,8 +3318,8 @@
                     <span class="more-group-count">4 項</span>
                   </summary>
                   <ul class="more">
-                    <li><b>自動任務</b>在設定的時間、某件事發生時（新郵件、即將開始的行程、新的 pull request 或失敗的 CI、資料夾中的檔案），或由 webhook 觸發，把訊息傳給團隊。執行時可能沒人看著，所以預設拒絕權限範圍以外的動作，也可選設軟預算上限（美元或 token），達上限即暫停交還給你。給它一個目標，每次執行都回報進度，達成後自動關閉。</li>
-                    <li><b>所有成員共用的工具庫與推薦情境工具包</b>在<a href="docs/tools/#recommended-kits">推薦情境工具包</a>從十二種工作情境一鍵套用審核過的離線技能、官方 HTTPS MCP（Context7、DeepWiki、Figma、PostHog、Linear、Sentry、Notion、Meshy 3D、Spline 3D、Socket 等）與內建工具，預設按需自動掛載省 token、不做自動升版，並可逐項客製化或停用；自動組隊也能依任務在確認卡上動態推薦工具。你仍能隨時手動加入自訂 MCP、skill、記憶、hook、團隊檢查與背景工作。</li>
+                    <li><b>自動任務與外部事件通道</b>在設定的時間、某件事發生時（新郵件、即將開始的行程、新的 pull request 或失敗的 CI、資料夾中的檔案），或由專屬驗證權杖保護的 webhook／<a href="docs/automations/#webhook">外部事件通道</a>（表單、Stripe／GitHub／LINE Webhook、通訊橋接，支援選填 HMAC 簽章密鑰與絕不暴露主服務的選用隔離式外網接收器，內容一律只存為不受信任的 <code>&lt;event&gt;</code> 資料）觸發，把訊息傳給團隊。執行時可能沒人看著，所以預設拒絕權限範圍以外的動作，也可選設軟預算上限（美元或 token），達上限即暫停交還給你。給它一個目標，每次執行都回報進度，達成後自動關閉。</li>
+                    <li><b>所有成員共用的工具庫、動作安全護欄與推薦情境工具包</b>在<a href="docs/tools/#recommended-kits">推薦情境工具包</a>從十二種工作情境一鍵套用審核過的離線技能、官方 HTTPS MCP（Context7、DeepWiki、Figma、PostHog、Linear、Sentry、Notion、Meshy 3D、Spline 3D、Socket 等）與內建工具，預設按需自動掛載省 token、不做自動升版，並可逐項客製化或停用；自動組隊也能依任務在確認卡上動態推薦工具。你仍能隨時手動加入自訂 MCP、skill、記憶、<a href="docs/tools/#action-guard">動作安全護欄與稽核紀錄</a>、hook、團隊檢查與背景工作。</li>
                     <li><b>在聊天中使用常用 App</b>隔離內建瀏覽器預設即開放給所有成員使用，支援捲動、下拉選單、按鍵、Shadow DOM、同源 iframe 與富文本編輯，並可於本機桌面選用進階「連接我的本機瀏覽器」模式（支援 Chrome、Edge、Brave、Arc、Vivaldi 等 Chromium 瀏覽器）；Gmail、行事曆、Google Drive 與 Outlook 皆可在<a href="docs/tools/#common-apps">常用 App 設定</a>免設 OAuth 快速連結（託管連接器、Gmail 應用程式密碼、唯讀 <code>.ics</code> 訂閱連結、Outlook Graph 裝置登入或本機 <code>gwscli</code>）。當你要求使用個人本機瀏覽器或其他尚未啟用的工具時，成員也能主動檢查 Harness Relay 能提供的能力，並在對話裡送出卡片讓你一鍵啟用或直達設定頁；開啟新對話或新增自動任務時，也可直接點附件旁的「常用 App」預先勾選。</li>
                     <li><b>實驗室，試了才開</b>讓成員在沙箱裡寫程式來用 Harness Relay 的工具、用你選的模型分段閱讀長文字，或透過 ollaya 一鍵安裝開源 System 1 決策模型（Laya / Winnow，免 Python）加速分流與審核而不影響回答品質：<a href="docs/tools/#labs">實驗室</a>。</li>
                   </ul>
@@ -3373,7 +3373,7 @@
                 </tr>
                 <tr>
                   <th scope="row">替我核准</th>
-                  <td>「允許修改檔案」能做的事；超出的動作先由首席成員審查，只有它認為可能不安全的才問你。推送與發佈一律問你。</td>
+                  <td>「允許修改檔案」能做的事；超出的動作先由首席成員審查，只有它認為可能不安全的才問你。推送、發佈與<a href="docs/tools/#action-guard">動作安全護欄</a>一律問你，跨對話待送出項目也可在收件匣一次集中簽核。</td>
                 </tr>
                 <tr>
                   <th scope="row">完全存取</th>

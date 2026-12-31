@@ -118,6 +118,7 @@ import {
 } from '../util';
 import { AccountPicker } from './AccountPicker';
 import { BackendsCard } from './BackendsSettings';
+import { ChannelsCard } from './ChannelsSettings';
 import { CustomAcpMemberCard, CustomAcpSettings } from './CustomAcpSettings';
 import { LabsCard } from './LabsSettings';
 import { LimitsCard } from './LimitsSettings';
@@ -174,6 +175,8 @@ interface Props {
   onInstallUpdate: () => Promise<void>;
   /** Has the desktop app roll back to the previous version (it asks the user first). */
   onRollbackUpdate?: () => Promise<void>;
+  /** Refreshes the sidebar conversations/groups when starter packs or channel tests create chats. */
+  onWorkspaceChanged?: () => void;
 }
 
 /** The CLIs with a sign-in of their own, and so with accounts and API keys (not the open agents). */
@@ -214,6 +217,7 @@ export function SettingsPage({
   onCheckUpdate,
   onInstallUpdate,
   onRollbackUpdate,
+  onWorkspaceChanged,
 }: Props) {
   const { t, lang, setLang } = useI18n();
   const category = categoryOf(section);
@@ -813,6 +817,7 @@ export function SettingsPage({
               <SandboxSetupCard />
               <LimitsCard />
               <HandoffsCard />
+              <ChannelsCard onConversationsChanged={onWorkspaceChanged} />
               {settings && <SessionsCard settings={settings} onSettings={setSettings} onHomeChanged={() => void refreshProviders(true)} />}
               <RemotePreviewCard />
               <PublishCard />

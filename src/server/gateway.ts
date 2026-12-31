@@ -383,6 +383,8 @@ export class ToolGateway {
   /** The interactive commands' password helpers' grants, by token: one a session, for each of its prompts. */
   private readonly askGrants = new Map<string, AskpassHandler>();
   private readonly tools = new Map<string, GatewayTool>();
+  /** Optional universal Action Guard evaluator that can tighten a tool's effective tier (`read` < `act` < `send`). */
+  actionGuard?: (toolName: string, baseTier: GatewayTier) => { tier: GatewayTier; label?: string; reason?: string };
   readonly socketPath: string;
   /**
    * Each token serves one connection, its file removed once the shim showed it: on Windows, where
@@ -1037,7 +1039,14 @@ export class ToolGateway {
   ): Promise<GatewayResult> {
     const missing = tool.unavailable?.();
     if (missing) return { text: `${tool.name} cannot be used now: ${missing}`, isError: true };
-    const decision = gatewayDecision(tool.tier, ctx.permission, Boolean(ctx.ask), ctx.unattended);
+    const guarded = this.actionGuard?.(tool.name, tool.tier);
+    const effectiveTier: GatewayTier = guarded?.tier ?? tool.tier;
+    const forcedAskByGuard = tool.tier !== 'send' && effectiveTier === 'send';
+    const decision = forcedAskByGuard
+      ? ctx.ask
+        ? 'ask'
+        : 'refuse'
+      : gatewayDecision(effectiveTier, ctx.permission, Boolean(ctx.ask), ctx.unattended);
     if (decision === 'refuse')
       return {
         text: `The user's settings refuse ${tool.name} in this conversation without asking; do not try it another way.`,
@@ -1090,12 +1099,16 @@ export class ToolGateway {
       // no folder lock either: no gateway call writes in the working directory but computer_download, which a
       // read-only run (the only one an approval would have to lock the folder for) is refused.
       const answered = tool.asking?.(ctx);
-      const reason = described.detail;
+      const guardNote = forcedAskByGuard
+        ? guarded?.reason || (guarded?.label ? `Action Guard "${guarded.label}" requires your confirmation.` : undefined)
+        : undefined;
+      const reason = [guardNote, described.detail].filter(Boolean).join(' — ') || undefined;
       const answer = await ctx.ask!({
         kind: 'other',
         tool: gatewayApprovalTool(tool.name),
         detail: described.title,
         ...(reason ? { reason } : {}),
+        ...(forcedAskByGuard ? { noRule: true, guardBlocked: true as const } : {}),
         noLock: true,
       }).finally(() => answered?.());
       if (!answer.allow) return { text: `The user declined ${tool.name}${answer.note ? `: ${answer.note}` : ''}.`, isError: true };

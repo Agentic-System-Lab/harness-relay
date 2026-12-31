@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type MouseEvent } from 'react';
 import { createPortal } from 'react-dom';
 import type { AttentionDigest, AttentionItem } from '../../shared/attention';
-import type { InboxItem, InboxSummary, Suggestion } from '../../shared/types';
+import type { GlobalOutboxItem, InboxItem, InboxSummary, Suggestion } from '../../shared/types';
 import { api } from '../api';
 import { OPEN_ADJUSTMENTS, OPEN_BRIEF, OPEN_LEAD_ASK, OPEN_PENDING_LEDGER, OPEN_PENDING_MESSAGE } from '../alerts';
 import { useT } from '../i18n';
@@ -57,6 +57,9 @@ export function InboxDialog({ summary, onClose, onChanged, onOpened }: Props) {
   const [activeTab, setActiveTab] = useState<InboxTab>('attention');
   const [items, setItems] = useState<InboxItem[]>();
   const [attention, setAttention] = useState<AttentionDigest>();
+  const [outbox, setOutbox] = useState<GlobalOutboxItem[]>();
+  const [outboxPendingCount, setOutboxPendingCount] = useState<number>();
+  const [selectedOutbox, setSelectedOutbox] = useState<Set<string>>(() => new Set());
   const [suggestions, setSuggestions] = useState<{ list: Suggestion[]; chats: Record<string, string> }>();
   const [error, setError] = useState<string>();
   const [busy, setBusy] = useState(false);
@@ -81,6 +84,22 @@ export function InboxDialog({ summary, onClose, onChanged, onOpened }: Props) {
       .catch(
         () => live && setAttention({ version: 1, generatedAt: Date.now(), scope: { kind: 'all' }, items: [], counts: {}, truncated: 0 }),
       );
+    api
+      .globalOutbox({ status: 'pending' })
+      .then((res) => {
+        if (!live) return;
+        setOutbox(res.items);
+        setOutboxPendingCount(res.pendingCount);
+        setSelectedOutbox((prev) => {
+          const valid = new Set(res.items.map((x) => x.id));
+          return new Set([...prev].filter((id) => valid.has(id)));
+        });
+      })
+      .catch(() => {
+        if (!live) return;
+        setOutbox([]);
+        setOutboxPendingCount(0);
+      });
     loadSuggestions(() => live);
     return () => {
       live = false;
@@ -92,19 +111,20 @@ export function InboxDialog({ summary, onClose, onChanged, onOpened }: Props) {
   // Prefer tabs with active badge counts (Needs attention -> unread Notifications -> Suggestions), falling back to read Notifications history before empty.
   useEffect(() => {
     if (initialTabApplied.current || userPickedTab.current) return;
-    if (items === undefined || attention === undefined || suggestions === undefined) return;
+    if (items === undefined || attention === undefined || outbox === undefined || suggestions === undefined) return;
     initialTabApplied.current = true;
     const unreadNotifs = items.filter((i) => !i.read).length;
+    const nonOutbox = attention.items.filter((ai) => ai.kind !== 'outbox');
     setActiveTab(
       defaultInboxTab({
         notifications: unreadNotifs,
         readNotifications: items.length - unreadNotifs,
-        attention: attention.items.length + attention.truncated,
+        attention: nonOutbox.length + attention.truncated + outbox.length,
         suggestions: suggestions.list.length,
       }),
     );
     setTabReady(true);
-  }, [items, attention, suggestions]);
+  }, [items, attention, outbox, suggestions]);
 
   // Mark unseen suggestions as seen only once the user is actually viewing the Suggestions tab.
   useEffect(() => {
@@ -244,7 +264,71 @@ export function InboxDialog({ summary, onClose, onChanged, onOpened }: Props) {
     selectTab(nextInboxTab(tab, e.key), true);
   };
 
-  const attentionTotal = attention ? attention.items.length + attention.truncated : (summary.attentionCount ?? 0);
+  const reloadOutbox = async () => {
+    try {
+      const res = await api.globalOutbox({ status: 'pending' });
+      setOutbox(res.items);
+      setOutboxPendingCount(res.pendingCount);
+      const valid = new Set(res.items.map((x) => x.id));
+      setSelectedOutbox((prev) => new Set([...prev].filter((id) => valid.has(id))));
+    } catch {
+      /* ignore */
+    }
+  };
+
+  const answerOneOutbox = async (item: GlobalOutboxItem, action: 'send' | 'discard') => {
+    setBusy(true);
+    setError(undefined);
+    try {
+      const res = await api.batchAnswerOutbox(action, [{ convId: item.convId, itemId: item.id }]);
+      const failed = res.results.find((r) => !r.ok);
+      if (failed?.error) setError(failed.error);
+      await reloadOutbox();
+      onChanged();
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const answerBatchOutbox = async (action: 'send' | 'discard') => {
+    if (!outbox || !selectedOutbox.size) return;
+    const chosen = outbox.filter((item) => selectedOutbox.has(item.id));
+    if (!chosen.length) return;
+    setBusy(true);
+    setError(undefined);
+    try {
+      let firstError: string | undefined;
+      for (let i = 0; i < chosen.length; i += 30) {
+        const chunk = chosen.slice(i, i + 30);
+        const res = await api.batchAnswerOutbox(
+          action,
+          chunk.map((item) => ({ convId: item.convId, itemId: item.id })),
+        );
+        const failed = res.results.find((r) => !r.ok);
+        if (!firstError && failed?.error) firstError = failed.error;
+      }
+      if (firstError) setError(firstError);
+      setSelectedOutbox(new Set());
+      await reloadOutbox();
+      onChanged();
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const nonOutboxAttention = attention ? attention.items.filter((ai) => ai.kind !== 'outbox') : [];
+  const nonOutboxAttentionTotal = attention
+    ? Object.entries(attention.counts).reduce((sum, [kind, n]) => (kind === 'outbox' ? sum : sum + (n ?? 0)), 0)
+    : 0;
+  const effectiveOutboxCount = outboxPendingCount ?? outbox?.length ?? 0;
+  const attentionTotal =
+    attention !== undefined && outbox !== undefined
+      ? Math.max(nonOutboxAttention.length, nonOutboxAttentionTotal) + effectiveOutboxCount
+      : (summary.attentionCount ?? 0);
   const notificationsUnread = items ? unread : summary.unread;
   const suggestionsTotal = suggestions ? suggestions.list.length : (summary.suggestionsCount ?? 0);
   const suggestionsUnseen = suggestions ? unseenIds(suggestions.list).length : (summary.suggestions?.unread ?? 0);
@@ -323,71 +407,181 @@ export function InboxDialog({ summary, onClose, onChanged, onOpened }: Props) {
             <>
               {activeTab === 'attention' && (
                 <section className="inbox-attention">
-                  {attention === undefined ? (
+                  {attention === undefined || outbox === undefined ? (
                     <Loading label={m.loading} />
-                  ) : attention.items.length === 0 ? (
+                  ) : nonOutboxAttention.length === 0 && outbox.length === 0 ? (
                     <p className="inbox-empty muted">{m.attentionEmpty}</p>
                   ) : (
                     <>
-                      <ul className="attention-list">
-                        {attention.items.map((ai: AttentionItem) => (
-                          <li key={ai.key} className={`attention-item attention-${ai.kind}`}>
-                            <div className="attention-main">
-                              <span className="attention-kind-pill small">{t.longTerm.attentionKindLabels[ai.kind] ?? ai.kind}</span>
-                              <a className="attention-title" href={attentionHref(ai)} onClick={(e) => openAttention(ai, e)}>
-                                {ai.title}
-                              </a>
-                              {ai.detail && <span className="muted small attention-detail">{ai.detail}</span>}
+                      {outbox.length > 0 && (
+                        <div className="inbox-outbox-block">
+                          <div className="inbox-outbox-head">
+                            <strong>{t.workspaceOps.outbox.title(outbox.length)}</strong>
+                            <div className="button-row">
+                              <label className="check-row small">
+                                <input
+                                  type="checkbox"
+                                  checked={selectedOutbox.size === outbox.length && outbox.length > 0}
+                                  onChange={(e) => setSelectedOutbox(e.target.checked ? new Set(outbox.map((x) => x.id)) : new Set())}
+                                  disabled={busy}
+                                />
+                                <span>{t.workspaceOps.outbox.selectAll}</span>
+                              </label>
+                              {selectedOutbox.size > 0 && (
+                                <>
+                                  <button
+                                    type="button"
+                                    className="primary small-button"
+                                    disabled={busy}
+                                    onClick={() => void answerBatchOutbox('send')}
+                                  >
+                                    {t.workspaceOps.outbox.batchApprove(selectedOutbox.size)}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className="ghost small-button"
+                                    disabled={busy}
+                                    onClick={() => void answerBatchOutbox('discard')}
+                                  >
+                                    {t.workspaceOps.outbox.batchDiscard(selectedOutbox.size)}
+                                  </button>
+                                </>
+                              )}
                             </div>
-                            {ai.kind === 'expired-approval' && ai.ref.conversationId && ai.ref.approvalId && (
-                              <div className="button-row">
-                                <button
-                                  type="button"
-                                  className="primary small-button"
-                                  disabled={busy}
-                                  onClick={async () => {
-                                    setBusy(true);
-                                    try {
-                                      await api.rerunExpiredApproval(ai.ref.conversationId!, ai.ref.approvalId!);
-                                      setAttention(await api.attention());
-                                      onChanged();
-                                    } catch (e) {
-                                      setError((e as Error).message);
-                                    } finally {
-                                      setBusy(false);
-                                    }
-                                  }}
-                                >
-                                  {t.longTerm.attentionRerun}
-                                </button>
-                                <button
-                                  type="button"
-                                  className="ghost small-button"
-                                  disabled={busy}
-                                  onClick={async () => {
-                                    setBusy(true);
-                                    try {
-                                      await api.dismissExpiredApproval(ai.ref.conversationId!, ai.ref.approvalId!);
-                                      setAttention(await api.attention());
-                                      onChanged();
-                                    } catch (e) {
-                                      setError((e as Error).message);
-                                    } finally {
-                                      setBusy(false);
-                                    }
-                                  }}
-                                >
-                                  {t.longTerm.attentionDismiss}
-                                </button>
-                              </div>
-                            )}
-                          </li>
-                        ))}
-                      </ul>
-                      {attention.truncated > 0 && (
-                        <p className="muted small attention-truncated">
-                          {m.attentionTruncated(attention.items.length, attention.items.length + attention.truncated)}
-                        </p>
+                          </div>
+                          <ul className="attention-list">
+                            {outbox.map((item) => {
+                              const checked = selectedOutbox.has(item.id);
+                              return (
+                                <li key={item.id} className="attention-item inbox-outbox-item">
+                                  <div className="inbox-outbox-row">
+                                    <input
+                                      type="checkbox"
+                                      aria-label={item.title}
+                                      checked={checked}
+                                      disabled={busy}
+                                      onChange={(e) =>
+                                        setSelectedOutbox((prev) => {
+                                          const next = new Set(prev);
+                                          if (e.target.checked) next.add(item.id);
+                                          else next.delete(item.id);
+                                          return next;
+                                        })
+                                      }
+                                    />
+                                    <div className="attention-main">
+                                      <span className="attention-kind-pill small">{item.tool}</span>
+                                      <a
+                                        className="attention-title"
+                                        href={hashFor({ page: 'chat', id: item.convId })}
+                                        onClick={() => {
+                                          onClose();
+                                          onOpened();
+                                        }}
+                                      >
+                                        {item.title}
+                                      </a>
+                                      <span className="muted small attention-detail">
+                                        {item.conversationTitle} · {item.agentName} · {relativeTime(item.createdAt, t)}
+                                      </span>
+                                      {item.preview.fields.length > 0 && (
+                                        <div className="inbox-outbox-fields small muted">
+                                          {item.preview.fields.slice(0, 3).map((f, idx) => (
+                                            <span key={idx}>
+                                              <strong>{f.label}:</strong> {f.value}
+                                            </span>
+                                          ))}
+                                        </div>
+                                      )}
+                                    </div>
+                                  </div>
+                                  <div className="button-row">
+                                    <button
+                                      type="button"
+                                      className="primary small-button"
+                                      disabled={busy}
+                                      onClick={() => void answerOneOutbox(item, 'send')}
+                                    >
+                                      {t.workspaceOps.outbox.approve}
+                                    </button>
+                                    <button
+                                      type="button"
+                                      className="ghost small-button"
+                                      disabled={busy}
+                                      onClick={() => void answerOneOutbox(item, 'discard')}
+                                    >
+                                      {t.workspaceOps.outbox.discard}
+                                    </button>
+                                  </div>
+                                </li>
+                              );
+                            })}
+                          </ul>
+                        </div>
+                      )}
+                      {nonOutboxAttention.length > 0 && (
+                        <>
+                          <ul className="attention-list">
+                            {nonOutboxAttention.map((ai: AttentionItem) => (
+                              <li key={ai.key} className={`attention-item attention-${ai.kind}`}>
+                                <div className="attention-main">
+                                  <span className="attention-kind-pill small">{t.longTerm.attentionKindLabels[ai.kind] ?? ai.kind}</span>
+                                  <a className="attention-title" href={attentionHref(ai)} onClick={(e) => openAttention(ai, e)}>
+                                    {ai.title}
+                                  </a>
+                                  {ai.detail && <span className="muted small attention-detail">{ai.detail}</span>}
+                                </div>
+                                {ai.kind === 'expired-approval' && ai.ref.conversationId && ai.ref.approvalId && (
+                                  <div className="button-row">
+                                    <button
+                                      type="button"
+                                      className="primary small-button"
+                                      disabled={busy}
+                                      onClick={async () => {
+                                        setBusy(true);
+                                        try {
+                                          await api.rerunExpiredApproval(ai.ref.conversationId!, ai.ref.approvalId!);
+                                          setAttention(await api.attention());
+                                          onChanged();
+                                        } catch (e) {
+                                          setError((e as Error).message);
+                                        } finally {
+                                          setBusy(false);
+                                        }
+                                      }}
+                                    >
+                                      {t.longTerm.attentionRerun}
+                                    </button>
+                                    <button
+                                      type="button"
+                                      className="ghost small-button"
+                                      disabled={busy}
+                                      onClick={async () => {
+                                        setBusy(true);
+                                        try {
+                                          await api.dismissExpiredApproval(ai.ref.conversationId!, ai.ref.approvalId!);
+                                          setAttention(await api.attention());
+                                          onChanged();
+                                        } catch (e) {
+                                          setError((e as Error).message);
+                                        } finally {
+                                          setBusy(false);
+                                        }
+                                      }}
+                                    >
+                                      {t.longTerm.attentionDismiss}
+                                    </button>
+                                  </div>
+                                )}
+                              </li>
+                            ))}
+                          </ul>
+                          {attention.truncated > 0 && (
+                            <p className="muted small attention-truncated">
+                              {m.attentionTruncated(nonOutboxAttention.length, nonOutboxAttention.length + attention.truncated)}
+                            </p>
+                          )}
+                        </>
                       )}
                     </>
                   )}

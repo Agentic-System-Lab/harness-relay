@@ -1484,6 +1484,44 @@ const MIGRATIONS: string[] = [
   // projects (`conversation_groups.task_tech_depth`): `plain` | `balanced` | `technical`, NULL = inherit.
   `ALTER TABLE conversations ADD COLUMN tech_depth TEXT;
    ALTER TABLE conversation_groups ADD COLUMN task_tech_depth TEXT;`,
+  // 112: universal workspace operations primitives: Action Guard rules, Inbound Channels, and Ops Audit Log.
+  `CREATE TABLE IF NOT EXISTS action_guard_rules (
+     id           TEXT PRIMARY KEY,
+     tool_pattern TEXT NOT NULL,
+     label        TEXT NOT NULL,
+     reason       TEXT NOT NULL,
+     tier         TEXT NOT NULL DEFAULT 'send',
+     enabled      INTEGER NOT NULL DEFAULT 1,
+     created_at   INTEGER NOT NULL,
+     updated_at   INTEGER NOT NULL
+   );
+   CREATE INDEX IF NOT EXISTS action_guard_rules_enabled ON action_guard_rules(enabled, updated_at);
+   CREATE TABLE IF NOT EXISTS inbound_channels (
+     id                     TEXT PRIMARY KEY,
+     kind                   TEXT NOT NULL,
+     name                   TEXT NOT NULL,
+     secret_hash            TEXT NOT NULL,
+     event_filter           TEXT NOT NULL DEFAULT '',
+     prompt_template        TEXT NOT NULL DEFAULT '',
+     target_conversation_id TEXT,
+     target_group_id        TEXT,
+     enabled                INTEGER NOT NULL DEFAULT 1,
+     event_count            INTEGER NOT NULL DEFAULT 0,
+     last_event_at          INTEGER,
+     created_at             INTEGER NOT NULL,
+     updated_at             INTEGER NOT NULL
+   );
+   CREATE INDEX IF NOT EXISTS inbound_channels_enabled ON inbound_channels(enabled, updated_at);
+   CREATE TABLE IF NOT EXISTS ops_audit_log (
+     id              TEXT PRIMARY KEY,
+     category        TEXT NOT NULL,
+     action          TEXT NOT NULL,
+     summary         TEXT NOT NULL,
+     actor           TEXT NOT NULL,
+     conversation_id TEXT,
+     created_at      INTEGER NOT NULL
+   );
+   CREATE INDEX IF NOT EXISTS ops_audit_log_created ON ops_audit_log(created_at DESC);`,
 ];
 
 /**

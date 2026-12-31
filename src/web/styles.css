@@ -20576,3 +20576,243 @@ mark.side-follow-up-mark:focus-visible {
     min-height: 44px;
   }
 }
+
+/* Universal workspace primitives: Action Guard, Inbound Channels, and Global Outbox */
+.ops-preset-row {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 10px 0;
+}
+
+.ops-preset-row .button-row,
+.ops-form .button-row,
+.ops-audit-body .button-row {
+  justify-content: flex-start;
+}
+
+.ops-form {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin: 12px 0;
+}
+
+.ops-form-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+  gap: 10px;
+}
+
+.ops-form-grid-2 {
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+}
+
+.ops-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.ops-field input,
+.ops-field select,
+.ops-field textarea {
+  width: 100%;
+  min-width: 0;
+}
+
+.ops-list {
+  list-style: none;
+  margin: 12px 0 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.ops-list-item {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background-color: var(--surface);
+}
+
+.ops-list-item.is-muted {
+  opacity: 0.65;
+}
+
+.ops-list-main {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  flex: 1 1 220px;
+}
+
+.ops-list-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.ops-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  border: 1px solid var(--border);
+  background-color: var(--bg);
+  color: var(--muted);
+}
+
+.ops-endpoint-text code,
+.ops-code-line code {
+  font-family: var(--mono);
+  font-size: 12px;
+  word-break: break-all;
+}
+
+.ops-token-box,
+.ops-tunnel-box {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  margin: 10px 0;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background-color: var(--surface);
+}
+
+.ops-tunnel-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.ops-tunnel-controls select {
+  min-width: 180px;
+}
+
+.ops-code-line {
+  padding: 6px 8px;
+  border-radius: 6px;
+  background-color: var(--bg);
+  border: 1px solid var(--border);
+  overflow-x: auto;
+}
+
+.ops-status-line {
+  color: var(--accent);
+}
+
+.ops-inline-link {
+  color: inherit;
+  text-decoration: underline;
+}
+
+.ops-audit-details {
+  margin-top: 14px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
+}
+
+.ops-audit-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.ops-audit-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.ops-audit-item {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 8px;
+  font-size: 12px;
+}
+
+.ops-audit-summary {
+  flex: 1 1 200px;
+  overflow-wrap: anywhere;
+}
+
+.inbox-outbox-block {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-bottom: 14px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--border);
+}
+
+.inbox-outbox-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.inbox-outbox-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  flex: 1 1 220px;
+  min-width: 0;
+}
+
+.inbox-outbox-row input[type='checkbox'] {
+  margin-top: 4px;
+}
+
+.inbox-outbox-fields {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  margin-top: 2px;
+  overflow-wrap: anywhere;
+}
+
+@media (pointer: coarse) {
+  .ops-preset-row button,
+  .ops-form input,
+  .ops-form select,
+  .ops-form button,
+  .ops-tunnel-controls select,
+  .ops-tunnel-controls button,
+  .ops-audit-body button,
+  .ops-audit-details summary,
+  .ops-list-item button,
+  .ops-token-box button,
+  .inbox-outbox-head button,
+  .inbox-outbox-item button {
+    min-height: 44px;
+  }
+  .inbox-outbox-row {
+    min-height: 44px;
+  }
+  .inbox-outbox-row input[type='checkbox'] {
+    min-width: 24px;
+    min-height: 24px;
+    padding: 10px;
+  }
+}

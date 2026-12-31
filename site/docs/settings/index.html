@@ -425,7 +425,8 @@
             operational bounds:
           </p>
           <ul>
-            <li><b>Tool library</b>: user-written shared memory files, custom MCP servers (stdio and HTTP), custom skills, hooks, and background job settings.</li>
+            <li><b>Tool library</b>: user-written shared memory files, custom MCP servers (stdio and HTTP), custom skills, <a href="../tools/#action-guard">action guard &amp; audit log</a>, hooks, and background job settings.</li>
+            <li><b>Inbound channels &amp; webhooks</b>: token-authenticated external event bridges (web forms, payment hooks, GitHub/LINE callbacks, messaging bridges) with loopback-only default ingestion, optional platform HMAC signing secrets in your credential store, and an opt-in one-click isolated public webhook receiver (<a href="../automations/#webhook">learn more</a>).</li>
             <li><b>Labs</b>: opt-in experimental features including sandboxed <code>run_code</code> execution and RLM mode.</li>
             <li><b>Remote app previews</b> (<code>RELAY_PREVIEW_DOMAIN</code>): set up a dedicated HTTPS preview domain — either with one-click DuckDNS / Cloudflare automatic wildcard DNS &amp; Let&rsquo;s Encrypt HTTPS over Tailscale or manually — and run the built-in 3-step check (<a href="../phone/#app-previews">preview apps on your phone</a>).</li>
             <li><b>Publish to cloud</b>: save credentials for one-click publishing to Render, Neon, and Cloudflare.</li>

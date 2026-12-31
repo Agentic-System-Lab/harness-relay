@@ -939,7 +939,7 @@ function scheduleRules(
   turnUnattended = refuseApprovals,
 ): string {
   const s = ownSchedule(conv);
-  if (!s && !conv.messages.some((m) => m.scheduled)) return '';
+  if (!s && !conv.messages.some((m) => m.scheduled || m.event !== undefined)) return '';
   // Unattended runs never run unsandboxed full access, never auto-approve via Approve for me,
   // and never bypass approvals via conversation always-allow rules.
   const refused =
@@ -948,7 +948,7 @@ function scheduleRules(
       : turnUnattended
         ? ' In the runs a schedule starts, full access is capped, Approve for me does not auto-approve unattended runs, and always-allow rules do not apply while unattended; anything your file access does not cover waits for the user.'
         : '';
-  const fromHook = conv.messages.some((m) => m.event !== undefined && !m.eventSource) || Boolean(s?.hook);
+  const fromHook = conv.messages.some((m) => m.event !== undefined && (!m.eventSource || m.eventSource === 'webhook')) || Boolean(s?.hook);
   /** The sources an <event> block came from in this conversation, or that its automation waits for (any of them). */
   const from = (source: EventSource) =>
     conv.messages.some((m) => m.eventSource === source) ||

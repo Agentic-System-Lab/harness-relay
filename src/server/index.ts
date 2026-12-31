@@ -116,6 +116,8 @@ import { GitInstall } from './gitInstall';
 import { resolveWebAppDir, serveWebApp } from './web';
 import { NativeSetupService } from './native';
 import { plannerContext } from './planner';
+import { ChannelTunnelService } from './channelTunnel';
+import { WorkspaceOpsService } from './workspaceOps';
 
 // A failure in a background task (a run winding down, a stream write) must not take the server — and
 // every other conversation — down with it.
@@ -180,6 +182,8 @@ const tts = new TtsService(settings);
 const decisionManager = new DecisionModelManager(DATA_DIR);
 const ollama = new OllamaManager(DATA_DIR);
 const meetings = new MeetingService(db, voice, hub);
+const workspaceOps = new WorkspaceOpsService(db, store, secrets);
+const channelTunnel = new ChannelTunnelService();
 // Sends each conversation to AgentsView, when its address is set.
 const agentsView = new AgentsViewSync(() => settings.agentsViewUrl);
 const teams = new TeamsGraph();
@@ -284,6 +288,10 @@ const orchestrator = new Orchestrator(
 // Harness Relay's (the gateway), and the outbox of what they asked to send.
 const outbox = new Outbox(db);
 const gateway = new ToolGateway(DATA_DIR, relayTmpDir(), () => gatewayNode());
+gateway.actionGuard = (toolName, baseTier) => {
+  const res = workspaceOps.evaluateGuard(toolName, baseTier);
+  return res.matchedRule ? { tier: res.tier, label: res.matchedRule.label, reason: res.matchedRule.reason } : { tier: res.tier };
+};
 const browser = new BrowserService({
   dataDir: DATA_DIR,
   // The browser set in Settings, else RELAY_BROWSER's, else one found on this computer.
@@ -293,6 +301,7 @@ const browser = new BrowserService({
     ...relayPorts(),
     ...(gateway.httpPort() ? [gateway.httpPort()!] : []),
     ...(costProxy?.listeningPort() ? [costProxy.listeningPort()!] : []),
+    ...(channelTunnel.activeIngressPort() ? [channelTunnel.activeIngressPort()!] : []),
     ...(getWslHostBridge()?.activeForwarderPorts() ?? []),
   ],
   own: () => localAddresses(),
@@ -426,6 +435,7 @@ orchestrator.interactiveDeps = {
   askpass: (ask) => gateway.askpassGrant(ask) ?? (gateway.unavailable() === 'no-node' ? 'no-node' : 'off'),
 };
 orchestrator.outbox = outbox;
+orchestrator.workspaceOps = workspaceOps;
 orchestrator.reconcileOutbox();
 settings.tools.browserStatus = () => {
   const using = findBrowser({ configured: settings.tools.browserPath() ?? CONFIG.browser });
@@ -445,6 +455,7 @@ settings.tools.localChromeRelayPorts = () => [
   ...relayPorts(),
   ...(gateway.httpPort() ? [gateway.httpPort()!] : []),
   ...(costProxy?.listeningPort() ? [costProxy.listeningPort()!] : []),
+  ...(channelTunnel.activeIngressPort() ? [channelTunnel.activeIngressPort()!] : []),
   ...(getWslHostBridge()?.activeForwarderPorts() ?? []),
 ];
 // Available while it listens (over HTTP no Node.js is needed); without a Node.js, the CLIs that start its
@@ -669,6 +680,8 @@ const app = createApp({
   decisionManager,
   ollama,
   meetings,
+  ops: workspaceOps,
+  channelTunnel,
   clis,
   sandboxSetup,
   gitInstall,
@@ -916,6 +929,7 @@ async function shutdown(code = 0): Promise<void> {
   ollama.stop();
   // Installs under way stop; each cleans up after itself (on Windows, the user's PATH put back).
   const installsStopped = Promise.all([
+    channelTunnel.stop(),
     previews.close(),
     previewTls.stop(),
     publisher.close(),

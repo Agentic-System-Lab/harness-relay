@@ -842,3 +842,12 @@ App 預覽的工具列是「重新整理」「在新視窗開啟」「發布」�
 | 這個連結已經用過或過期了 | 登入碼已過期 |
 | 這是分享的副本 | （分享頁現況沒有這句） |
 | 這個分享已經不在了 | 這個網址沒有指向分享的對話；GitHub 上沒有這個分享的對話 |
+
+### 11.7 跨領域通用控制面（集中簽核、動作安全護欄、外部事件通道）
+
+這三個原生能力沿用既有的設定頁折疊列、卡片、膠囊按鈕與收件匣清單樣式，不另立獨立外掛頁或次級視覺語言：
+
+- **收件匣集中簽核（Global Outbox）**：顯示在鈴鐺 **收件匣 → 需要你處理** 分頁最上方（`.inbox-outbox-block`），以單筆 `.primary`／`.ghost` 按鈕與整批核准／捨棄操作呈現，每列最多顯示 3 個精簡預覽欄位（`.inbox-outbox-fields`），下方待處理清單自動過濾重複的 `kind === 'outbox'` 項目，避免重複計數與重複顯示。
+- **動作安全護欄（Action Guard）**：放在 **設定 → 工具 → 工具庫** 的原生 `<details>` 折疊列（`#settings-tools-guard`），主表單按鈕靠左對齊（與工具庫其他折疊列一致），不顯示無作用的 `read` 選項，並於折疊式**近期操作紀錄**顯示稽核明細與一鍵複製 JSON。
+- **外部事件與通訊通道（Inbound Channels）**：放在 **設定 → 進階** 的獨立卡片（`#settings-channels`），內含預設關閉的**外網公開接收（隔離通道）**區塊（`.ops-tunnel-box`：狀態標章、服務選擇器、一鍵啟停按鈕與缺少工具時的安裝指令提示）、一次性 Bearer 權杖揭示框（`.ops-token-box`）與選填 HMAC 簽章密鑰（存於金鑰庫，卡片僅顯示 `HMAC` 標章、絕不回傳明文）。
+- **多裝置與觸控規範**：320px 窄螢幕、390px 手機、768px 平板與 1280px 桌面寬度下皆保持零橫向溢位（`scrollWidth <= clientWidth + 1`）；於 `@media (pointer: coarse)` 觸控裝置上，所有按鈕、輸入欄與選單（`.ops-preset-row button`、`.ops-form input/select/button`、`.ops-tunnel-controls button/select`、`.inbox-outbox-head button`、`.inbox-outbox-item button`）最小高度皆 ≥ 44px。

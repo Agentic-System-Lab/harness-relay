@@ -6,7 +6,7 @@ What the end-to-end tests (`npm run test:e2e`) try today, area by area. They dri
 
 How they work, how to run one and how to write one is in the developer guide, [End-to-end tests](../docs/developer-guide.md#end-to-end-tests). This page is the list of scenarios: when you add, change or remove an end-to-end test, change this page and [its Chinese copy](README.zh-TW.md) in the same commit ([AGENTS.md](../AGENTS.md), "Documentation").
 
-There are 999 tests in 85 spec files, in each browser that runs them (Chromium by default). Some run only on some systems, or only where Harness Relay's own sandbox works: see [Platforms and browsers](#platforms-and-browsers).
+There are 1000 tests in 86 spec files, in each browser that runs them (Chromium by default). Some run only on some systems, or only where Harness Relay's own sandbox works: see [Platforms and browsers](#platforms-and-browsers).
 
 ## Running them
 
@@ -89,6 +89,7 @@ In the tables below, the CLI column says which CLIs a test runs with: **each** m
 | [Projects](#projects) | [`task-groups.spec.ts`](specs/task-groups.spec.ts), [`project-goal.spec.ts`](specs/project-goal.spec.ts), [`project-adjustments.spec.ts`](specs/project-adjustments.spec.ts), [`task-review.spec.ts`](specs/task-review.spec.ts), [`project-discovery.spec.ts`](specs/project-discovery.spec.ts), [`project-ask.spec.ts`](specs/project-ask.spec.ts), [`project-share.spec.ts`](specs/project-share.spec.ts), [`cross-project.spec.ts`](specs/cross-project.spec.ts) | 81 | [User guide → Projects](../docs/user-guide.md#projects), [Architecture → Projects](../docs/architecture.md#projects) |
 | [The lead agent's help outside a team](#the-lead-agents-help-outside-a-team) | [`lead-drafts.spec.ts`](specs/lead-drafts.spec.ts) | 8 | [User guide → Templates](../docs/user-guide.md#templates), [Team checks](../docs/user-guide.md#team-checks), [Automations](../docs/user-guide.md#automations), [Groups](../docs/user-guide.md#groups), [Architecture → Auto team](../docs/architecture.md#auto-team) |
 | [Automations](#automations) | [`schedule.spec.ts`](specs/schedule.spec.ts) | 13 | [User guide → Automations](../docs/user-guide.md#automations), [Architecture → Schedules](../docs/architecture.md#schedules) |
+| [Action guard, Global Outbox & Inbound channels](#action-guard-global-outbox--inbound-channels) | [`workspace-ops.spec.ts`](specs/workspace-ops.spec.ts) | 1 | [User guide → Action guard](../docs/user-guide.md#action-guard), [Architecture → Approvals](../docs/architecture.md#approvals) |
 | [Settings](#settings) | [`settings.spec.ts`](specs/settings.spec.ts) | 28 | [User guide → Signing in](../docs/user-guide.md#signing-in), [Labs](../docs/user-guide.md#labs), [Lead agent](../docs/user-guide.md#lead-member), [Open agents → Model backends](../docs/open-agents.md#model-backends) |
 | [Pausing and resuming members](#pausing-and-resuming-members) | [`member-pause.spec.ts`](specs/member-pause.spec.ts) | 2 | [User guide → Pausing and resuming a member](../docs/user-guide.md#pausing-and-resuming-a-member), [Architecture → Providers](../docs/architecture.md#providers-status-login-and-models) |
 | [Open-source agent dry-run connection test](#open-source-agent-dry-run-connection-test) | [`open-dry-run.spec.ts`](specs/open-dry-run.spec.ts) | 4 | [User guide → Model connections](../docs/user-guide.md#model-connections), [Open agents → Model backends](../docs/open-agents.md#model-backends) |
@@ -1024,6 +1025,14 @@ The tool library's **Open member settings** leads to Settings' **Members**, with
 | Shows an actionable error for an unconfigured backend via custom model ID | Pi | Selecting **Custom model ID…**, entering `xai/grok-unconfigured`, and running the dry run displays **Model connection not configured** naming `xai`. |
 | Fits cleanly with zero horizontal overflow at 320px, 375px, 768px, and 1280px in English and zh-TW | Pi | Verifies zero horizontal overflow and within-viewport bounds across narrow phone, phone, tablet, and desktop widths in both English and Traditional Chinese. |
 | Touch target ≥44px on coarse-pointer devices | Pi | Under touch emulation (`hasTouch: true`, 375×812), verifies the **Test connection** button meets the ≥44px touch target height. |
+
+## Action guard, Global Outbox & Inbound channels
+
+[`workspace-ops.spec.ts`](specs/workspace-ops.spec.ts): universal Action Guard rules & activity log (`#/settings/tools/guard`), Inbound channels & isolated public webhook receiver controls (`#/settings/channels`), and Bell Inbox opening cleanly across desktop, tablet, and narrow mobile widths.
+
+| Scenario | CLIs | What it checks |
+| --- | --- | --- |
+| Action guard CRUD, activity log, Inbound channels + HMAC signing secret + isolated tunnel panel, Inbox, and zero overflow across 320px–1280px | Claude Code | Quick-adds a preset guard rule, adds a custom wildcard rule, toggles rule state, opens Recent activity log, verifies zero horizontal overflow on `#/settings/tools/guard` at 320px–1280px, creates an Inbound channel with an optional platform HMAC signing secret, verifies the one-time `hrc_` Bearer token reveal and HMAC badge, checks the isolated public webhook receiver box, sends a test event with an **Open chat** link, opens the Bell Inbox cleanly, and verifies zero horizontal overflow across 320px, 390px, 768px, and 1280px. |
 
 ## Custom ACP harnesses
 

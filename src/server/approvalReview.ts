@@ -142,7 +142,15 @@ export function userMessages(messages: ChatMessage[]): string[] {
   const texts = messages
     .filter(
       (m) =>
-        m.author.kind === 'user' && !m.suggested && m.eventSource !== 'job' && !m.autoFix && !m.taskWake && !m.cardAnswer && !m.uiReply,
+        m.author.kind === 'user' &&
+        !m.suggested &&
+        m.eventSource !== 'job' &&
+        m.eventSource !== 'webhook' &&
+        !(m.event !== undefined && !m.scheduled && !m.eventSource) &&
+        !m.autoFix &&
+        !m.taskWake &&
+        !m.cardAnswer &&
+        !m.uiReply,
     )
     .map(userText)
     .filter(Boolean)

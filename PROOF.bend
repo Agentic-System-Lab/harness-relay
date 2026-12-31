@@ -24,6 +24,7 @@ import ./bend/task_map.bend as TaskMap
 import ./bend/project_share.bend as ProjShare
 import ./bend/open_dry_run.bend as OpenDryRun
 import ./bend/chat_clarify.bend as ChatClarify
+import ./bend/workspace_ops.bend as WorkOps
 import ./LAWS.bend as Laws
 
 # ============================================================================
@@ -15521,4 +15522,132 @@ def Laws.csp_preview_port_suffix_never_on_default_443(syntax_valid, is_localhost
 
 def Laws.csp_preview_port_suffix_allows_valid_custom_port():
   {==}
+
+# --- Universal Workspace Operations (Action Guard & Inbound Channels) --------
+
+def Laws.guard_tier_never_weakens(base, rule):
+  match base rule:
+    case WorkOps.GuardRead{} WorkOps.GuardRead{}:
+      {==}
+    case WorkOps.GuardRead{} WorkOps.GuardAct{}:
+      {==}
+    case WorkOps.GuardRead{} WorkOps.GuardSend{}:
+      {==}
+    case WorkOps.GuardAct{} WorkOps.GuardRead{}:
+      {==}
+    case WorkOps.GuardAct{} WorkOps.GuardAct{}:
+      {==}
+    case WorkOps.GuardAct{} WorkOps.GuardSend{}:
+      {==}
+    case WorkOps.GuardSend{} WorkOps.GuardRead{}:
+      {==}
+    case WorkOps.GuardSend{} WorkOps.GuardAct{}:
+      {==}
+    case WorkOps.GuardSend{} WorkOps.GuardSend{}:
+      {==}
+
+def Laws.guard_send_blocks_allow_rules(base_allow_ok):
+  {==}
+
+def Laws.guard_send_blocks_approve_for_me(base_auto_ok):
+  {==}
+
+def Laws.guard_send_never_runs_gateway_tool_automatically(base_tier, perm, can_ask, unattended):
+  match base_tier can_ask:
+    case WorkOps.GuardRead{} True{}:
+      {==}
+    case WorkOps.GuardRead{} False{}:
+      {==}
+    case WorkOps.GuardAct{} True{}:
+      {==}
+    case WorkOps.GuardAct{} False{}:
+      {==}
+    case WorkOps.GuardSend{} True{}:
+      {==}
+    case WorkOps.GuardSend{} False{}:
+      {==}
+
+def Laws.channel_ingest_denies_disabled(hash_ok, rate_ok):
+  {==}
+
+def Laws.channel_ingest_denies_bad_token(enabled, rate_ok):
+  match enabled:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.channel_ingest_denies_rate_limited(enabled, hash_ok):
+  match enabled hash_ok:
+    case False{} _:
+      {==}
+    case True{} False{}:
+      {==}
+    case True{} True{}:
+      {==}
+
+def Laws.channel_event_filter_blocks_unmatched():
+  {==}
+
+def Laws.isolated_ingress_denies_non_post(p, j, b, a):
+  {==}
+
+def Laws.isolated_ingress_denies_non_ingest_path(m, j, b, a):
+  match m:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.isolated_ingress_denies_non_json(m, p, b, a):
+  match m p:
+    case False{} _:
+      {==}
+    case True{} False{}:
+      {==}
+    case True{} True{}:
+      {==}
+
+def Laws.isolated_ingress_denies_oversized_body(m, p, j, a):
+  match m p j:
+    case False{} _ _:
+      {==}
+    case True{} False{} _:
+      {==}
+    case True{} True{} False{}:
+      {==}
+    case True{} True{} True{}:
+      {==}
+
+def Laws.isolated_ingress_denies_unauthenticated(m, p, j, b):
+  match m p j b:
+    case False{} _ _ _:
+      {==}
+    case True{} False{} _ _:
+      {==}
+    case True{} True{} False{} _:
+      {==}
+    case True{} True{} True{} False{}:
+      {==}
+    case True{} True{} True{} True{}:
+      {==}
+
+def Laws.channel_auth_denies_disabled(b, hc, hv):
+  {==}
+
+def Laws.channel_auth_denies_unconfigured_hmac_without_bearer(e, hv):
+  match e:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.channel_auth_denies_invalid_credentials(e, hc):
+  match e hc:
+    case False{} _:
+      {==}
+    case True{} False{}:
+      {==}
+    case True{} True{}:
+      {==}
 

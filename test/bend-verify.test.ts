@@ -16518,4 +16518,176 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
       }
     }
   });
+
+  it('cross-checks Action Guard monotone tightening, Gateway full-access override, and Inbound Channel gating against bend/workspace_ops.bend', async () => {
+    const workOps = await load('workspace_ops');
+    const { evaluateActionGuard, channelEventAccepted } = await import('../src/shared/workspaceOps');
+    const { ToolGateway } = await import('../src/server/gateway');
+    const tiers = ['read', 'act', 'send'] as const;
+    const perms = ['read-only', 'edit', 'full'] as const;
+    const bools = [false, true] as const;
+
+    const bendTier = (t: (typeof tiers)[number]) =>
+      t === 'read' ? { $: 'GuardRead' } : t === 'act' ? { $: 'GuardAct' } : { $: 'GuardSend' };
+    const bendPerm = (p: (typeof perms)[number]) =>
+      p === 'read-only' ? { $: 'GwPermReadOnly' } : p === 'edit' ? { $: 'GwPermEdit' } : { $: 'GwPermFull' };
+    const tierTag = (t: (typeof tiers)[number]) => (t === 'read' ? 'GuardRead' : t === 'act' ? 'GuardAct' : 'GuardSend');
+
+    // 1. Exhaustive 3x3 cross-check of tighten_tier against evaluateActionGuard()
+    for (const base of tiers) {
+      for (const ruleTier of tiers) {
+        const tsRes = evaluateActionGuard('test_tool', base, [
+          { id: 'r', toolPattern: '*test*', label: 'Test', reason: 'Why', tier: ruleTier, enabled: true, createdAt: 1, updatedAt: 1 },
+        ]);
+        const bendRes = workOps.tighten_tier!(bendTier(base), bendTier(ruleTier)) as { $: string };
+        expect(tierTag(tsRes.tier), `tighten:${base}/${ruleTier}`).toBe(bendRes.$);
+      }
+    }
+
+    // 2. Exhaustive 3 x 2 x 3 x 3 x 2 x 2 cross-check of gateway_guarded_decision against real ToolGateway.call()
+    const tmpDir = mkdtempSync(join(tmpdir(), 'relay-bend-workops-'));
+    try {
+      for (const baseTier of tiers) {
+        for (const ruleMatched of bools) {
+          for (const ruleTier of tiers) {
+            for (const perm of perms) {
+              for (const canAsk of bools) {
+                for (const unattended of bools) {
+                  const bendOut = (
+                    workOps.gateway_guarded_decision!(
+                      bendTier(baseTier),
+                      ruleMatched,
+                      bendTier(ruleTier),
+                      bendPerm(perm),
+                      canAsk,
+                      unattended,
+                    ) as { $: string }
+                  ).$;
+
+                  const gw = new ToolGateway(tmpDir, tmpDir, () => undefined);
+                  if (ruleMatched) {
+                    gw.actionGuard = (name, bt) => {
+                      const ev = evaluateActionGuard(name, bt, [
+                        {
+                          id: 'g',
+                          toolPattern: '*',
+                          label: 'Guard',
+                          reason: 'Guard reason',
+                          tier: ruleTier,
+                          enabled: true,
+                          createdAt: 1,
+                          updatedAt: 1,
+                        },
+                      ]);
+                      return { tier: ev.tier, label: ev.matchedRule?.label, reason: ev.matchedRule?.reason };
+                    };
+                  }
+                  let outcome = '';
+                  const tool = {
+                    name: 'probe_tool',
+                    group: 'browser' as const,
+                    tier: baseTier,
+                    description: 'Probe',
+                    inputSchema: { type: 'object', properties: {} },
+                    describe: () => ({ title: 'Probe tool' }),
+                    run: async () => {
+                      outcome = 'GwRun';
+                      return { text: 'ok' };
+                    },
+                    send: async () => 'sent',
+                  };
+                  const ctx = {
+                    convId: 'c',
+                    agentId: 'a',
+                    agentName: 'Claude',
+                    messageId: 'm',
+                    cwd: tmpDir,
+                    permission: perm,
+                    unattended,
+                    signal: new AbortController().signal,
+                    ...(canAsk
+                      ? {
+                          ask: async () => {
+                            outcome = 'GwAsk';
+                            return { allow: false };
+                          },
+                        }
+                      : {}),
+                    toOutbox: (item: { tool: string; title: string; preview: { fields: { label: string; value: string }[] } }) => {
+                      outcome = 'GwOutbox';
+                      return {
+                        id: 'o1',
+                        convId: 'c',
+                        messageId: 'm',
+                        agentId: 'a',
+                        agentName: 'Claude',
+                        tool: item.tool,
+                        title: item.title,
+                        preview: item.preview,
+                        status: 'pending' as const,
+                        createdAt: 1,
+                      };
+                    },
+                  };
+                  const res = await gw.call(tool, {}, ctx);
+                  if (!outcome && res.isError) outcome = 'GwRefuse';
+                  expect(outcome, `gw:${baseTier}/${ruleMatched}/${ruleTier}/${perm}/${canAsk}/${unattended}`).toBe(bendOut);
+                }
+              }
+            }
+          }
+        }
+      }
+    } finally {
+      rmSync(tmpDir, { recursive: true, force: true });
+    }
+
+    // 3. Exhaustive 2x2 cross-check of channel_event_accepted against channelEventAccepted()
+    for (const hasFilter of bools) {
+      for (const matches of bools) {
+        const filter = hasFilter ? 'order.paid, support.ticket' : '';
+        const eventType = matches ? 'ORDER.PAID' : 'other.event';
+        expect(channelEventAccepted(filter, eventType), `filter:${hasFilter}/${matches}`).toBe(
+          Boolean(workOps.channel_event_accepted!(hasFilter, matches)),
+        );
+      }
+    }
+
+    // 4. Exhaustive 2^5 cross-check of isolated_ingress_allowed against isolatedIngressAllowed()
+    const { isolatedIngressAllowed, channelAuthAccepted } = await import('../src/shared/workspaceOps');
+    for (const isPost of bools) {
+      for (const isIngestPath of bools) {
+        for (const isJson of bools) {
+          for (const bodyWithinLimit of bools) {
+            for (const authOk of bools) {
+              const tsOk = isolatedIngressAllowed({
+                method: isPost ? 'POST' : 'GET',
+                path: isIngestPath ? '/api/channels/5aa2d865-cb69-4fbc-8969-29a9c10b2496/ingest' : '/api/settings',
+                contentType: isJson ? 'application/json; charset=utf-8' : 'text/plain',
+                bodyWithinLimit,
+                authOk,
+              });
+              expect(tsOk, `ingress:${isPost}/${isIngestPath}/${isJson}/${bodyWithinLimit}/${authOk}`).toBe(
+                Boolean(workOps.isolated_ingress_allowed!(isPost, isIngestPath, isJson, bodyWithinLimit, authOk)),
+              );
+            }
+          }
+        }
+      }
+    }
+
+    // 5. Exhaustive 2^4 cross-check of channel_auth_accepted against channelAuthAccepted()
+    for (const enabled of bools) {
+      for (const bearerMatch of bools) {
+        for (const hmacConfigured of bools) {
+          for (const hmacValid of bools) {
+            const tsOk = channelAuthAccepted({ enabled, bearerMatch, hmacConfigured, hmacValid });
+            expect(tsOk, `auth:${enabled}/${bearerMatch}/${hmacConfigured}/${hmacValid}`).toBe(
+              Boolean(workOps.channel_auth_accepted!(enabled, bearerMatch, hmacConfigured, hmacValid)),
+            );
+          }
+        }
+      }
+    }
+  });
 });

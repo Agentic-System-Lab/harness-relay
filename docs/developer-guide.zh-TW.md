@@ -32,6 +32,7 @@ src/
   shared/policyHandoff.ts  模型政策拒答偵測（`splitPolicyHandoff`、`isPolicyRefusalErrorText`、`detectVerbalPolicyRefusal`）、候選成員排序（`selectPolicyHandoffCandidates`）與 Bend 驗證的切換閘門（`policyHandoffAllowed`、`policyHandoffApplyAction`）
   shared/previewDomain.ts  遠端應用程式預覽網域格式驗證、同主網域 eTLD+1 隔離（`previewDomainSharesSite`）、即時覆寫解析（`resolvePreviewDomain`）與遠端預覽拒絕原因（`remotePreviewFailureReason`）
   shared/recommendedTools.ts  靜態精選情境工具包目錄、內建離線技能規格、官方第一方 HTTPS MCP 清單與純安全決策函式（以 Bend 交叉驗證）
+  shared/workspaceOps.ts      純動作安全護欄（Action Guard）萬用字元評估與常見高風險操作預設清單
   shared/connectorAccounts.ts  郵件及行事曆帳號的名稱與識別
   shared/mentions.ts       伺服器與介面共用的 @ 規則（只看 Markdown 中的一般文字），以及沒有成員叫這個名字的 @
   shared/links.ts          沒包起來的網址在哪裡結束，後面直接接中文時也是（伺服器與介面共用）
@@ -160,6 +161,9 @@ src/
     llmQuery.ts            RLM 模式的子模型（設定 → 進階 → 實驗室）：用「設定」裡的模型連線做一次沒有工具的單純補全，是伺服器唯一自己發出的推論請求
     cliSubModel.ts         透過 CLI 問 RLM 模式的子模型（cli:<provider>[:<account>][/<model>]）：以使用者的某個帳號跑一回合沒有工具、唯讀的 Claude Code、Copilot 或 Muse Code，在它自己的空資料夾裡（RunOptions.toolless）
     outbox.ts              待送出匣，保存待寄的訊息、Google 文件變更與 Obsidian 筆記提案，各自等候使用者確認或捨棄
+    workspaceOps.ts        動作安全護欄規則、外部事件通道（SHA-256 雜湊權杖驗證與選用 SecretStore HMAC 簽章密鑰）與操作稽核日誌的 SQLite 服務
+    workspaceOpsRoutes.ts  跨對話集中待送出匣批次核准、動作安全護欄、稽核日誌、僅限本機 loopback 的外部事件接收／測試與隔離外網通道控制 API 路由
+    channelTunnel.ts       隔離式一鍵外網 Webhook 接收器：僅綁定 127.0.0.1:0 且只接受 POST /api/channels/<uuid>/ingest、JSON 與大小上限的獨立接收伺服器、Stripe／GitHub／LINE HMAC 驗簽，以及 cloudflared／tailscale funnel（:8443）啟動器
     handoffs.ts            依工作目錄保存的密鑰與固定指令：密鑰的值在憑證儲存區，名稱、指令和它們的鎖定在 app_settings
     fixedCommands.ts       固定指令的鎖定（資料夾裡的程式碼），以及它在 Harness Relay 自己的沙箱裡的執行：只開放它的主機、密鑰放在檔案裡、輸出經過遮蔽
     handoffGaps.ts         回覆漏掉的密鑰與指令卡片：先在同一個 session 再問一次，再由 Harness Relay 自己補上（handoffGaps、secretsScripts；由 Orchestrator 的 fillGaps 詢問並補上）
@@ -428,7 +432,7 @@ src/
                            Flow（三步驟建立流程共用的部分）、SkillMenu（文字框的 / 技能選單，邏輯在 src/web/skills.ts）、AccountPicker（成員用它的 CLI 哪個帳號執行）、RoleText（角色說明，超過幾行就收合）、
                            BranchDialog（從一則回覆開新對話）、QueueTray（等團隊處理的訊息，以及為什麼在等）、QuestionUsage（問題用量明細：一個問題的各階段、token 與費用）、MessageFiles（等著隨訊息送出的檔案與資料夾）、
                            CodeView（有行號、上色的文字，長行換行）、TextContent（文字檔：Markdown 會渲染，其他當程式碼）、NotebookPreview（Jupyter notebook）、DelimitedPreview（CSV／TSV 表格預覽，支援分批載入與卡片堆疊）、OfficePreview（Office／OpenDocument／RTF／Apple iWork 預覽，明確顯示與原生 Office 的差異說明、工作表分頁、投影片卡片與內嵌 iWork 預覽）、useStackedTables（比檔案瀏覽還寬的 Markdown、CSV／TSV 與 Office 表格改成一列一張卡片）、LocalMedia（這台電腦上的圖片、影片或音訊，經 /media 提供）、MathTex（KaTeX 公式）、Mermaid（mermaid 區塊，畫成圖片，支援下載與展開至側邊面板）、SvgBlock（獨立 svg 區塊，以無腳本圖片顯示，支援程式碼檢視、下載與展開至側邊面板）、
-                           RelayUi、RelayUiChart（互動式回覆的 relay-ui 卡片與圖表）、HtmlWidget（在沙箱 iframe 裡的 relay-html 畫布，以及統一的互動畫面與圖表側邊面板：預覽／程式碼切換、版本歷史、多項切換、響應式寬度與縮放、重新載入、下載、全螢幕與執行錯誤回報）、GenerativeUiSettings（設定 → 工具 → 工具庫 → 互動式回覆）、CostOptimizationSettings（設定 → 工具 → 工具庫 → 省 Token 優化）、
+                           RelayUi、RelayUiChart（互動式回覆的 relay-ui 卡片與圖表）、HtmlWidget（在沙箱 iframe 裡的 relay-html 畫布，以及統一的互動畫面與圖表側邊面板：預覽／程式碼切換、版本歷史、多項切換、響應式寬度與縮放、重新載入、下載、全螢幕與執行錯誤回報）、GenerativeUiSettings（設定 → 工具 → 工具庫 → 互動式回覆）、CostOptimizationSettings（設定 → 工具 → 工具庫 → 省 Token 優化）、ActionGuardSettings（設定 → 工具 → 工具庫 → 動作安全護欄與稽核日誌）、ChannelsSettings（設定 → 進階 → 外部事件與通訊通道）、
                            AppPreview（對話或專案頁旁的 app 預覽）、PreviewTerminal（容器預覽的終端機）、PreviewDockerDialog（為容器預覽安裝 Docker）、GitInstallDialog（需要 Git，以及安裝它）、
                            ConnectorsSettings（設定 → 工具 → 郵件與行事曆帳號）、ICloudCalendar（iCloud 行事曆的表單）、GithubConnectionRow、GoogleProjectConnection（常用 App 裡的 GitHub 與 Google 列）、PhoneLink（在其他裝置打開，附手機的狀態）、
                            MeetingPanel（對話旁的會議筆記：即時逐字稿、隨手筆記與錄音）、MeetingCard（對話裡的會議卡片）、GlobalMeetingStrip（在別的對話錄音中的會議）、
@@ -1011,6 +1015,14 @@ Docker 映像檔（`Dockerfile`，[用 Docker 執行](docker.zh-TW.md)）設定�
 | `PUT /api/generative-ui/settings` | `{ on }` → `GenerativeUiSettingsView`：開啟或關閉互動式回覆（`SettingsStore.setGenerativeUi()`，`app_settings` 鍵 `generative_ui`），從此以它為準、不再看環境變數（`on` 不是布林值時回 400） |
 | `GET /api/cost-optimization/settings` | → `CostOptimizationSettingsView`：「設定 → 工具 → 工具庫 → 省 Token 優化」（`costProxy`、`costProxySource`、`workspaceIndex`、`workspaceIndexSource`、`workspaceIndexMinFiles`、`workspaceIndexMaxFileKb`、`workspaceIndexMaxFiles`） |
 | `PUT /api/cost-optimization/settings` | `{ costProxy?, workspaceIndex?, workspaceIndexMinFiles?, workspaceIndexMaxFileKb?, workspaceIndexMaxFiles? }` → `CostOptimizationSettingsView`：即時更新工具輸出壓縮強度與 `workspace_index` 開關／門檻／上限（`SettingsStore.setCostOptimization()`；無效值或空白內容回 400） |
+| `GET /api/outbox` | `?status=&limit=` → `{ items: GlobalOutboxItem[], pendingCount }`：跨對話集中待送出匣清單（顯示於收件匣「需要你處理」分頁） |
+| `POST /api/outbox/batch` | `{ action: 'send' \| 'discard', items: { convId, itemId }[] }` → `{ results, pendingCount }`：跨對話批次核准送出或退回待確認項目並寫入稽核紀錄 |
+| `GET /api/guard/rules`、`POST /api/guard/rules`、`PUT /api/guard/rules/:id`、`DELETE /api/guard/rules/:id` | 通用動作安全護欄（`ActionGuardRule`）CRUD；啟用中的 `send` 級別規則會優先於「總是允許」、「替我核准」以及完全存取下的內建 Gateway 工具 |
+| `GET /api/audit` | `?limit=&category=` → `{ entries: OpsAuditEntry[] }`：近期動作安全護欄、待送出匣與外部事件通道的操作稽核紀錄 |
+| `GET /api/channels`、`POST /api/channels`、`PATCH /api/channels/:id`、`DELETE /api/channels/:id` | 外部事件與通訊通道 CRUD（建立時僅回傳一次原始 Bearer `token`，資料庫只保存 SHA-256 雜湊值；選填的 Stripe／GitHub／LINE 平台簽章密鑰僅保存於 `SecretStore`） |
+| `POST /api/channels/:id/test` | `{ eventType?, payload? }` → `{ ok, conversationId, messageId }`：從介面送出一筆測試 `<event>` 至指定對話（或自動建立新對話） |
+| `POST /api/channels/:id/ingest` | 僅限本機 loopback 呼叫的 Webhook 接收端點（`Authorization: Bearer <token>` 或 `X-Relay-Token`，常數時間 SHA-256 驗證、選用平台 HMAC 驗簽、速率限制、事件篩選、位元組上限）；外部內容一律只存為不受信任的 `msg.event` 資料（絕不寫入 `msg.parts`，亦不作為「替我核准」的使用者意圖） |
+| `GET /api/channels/tunnel`、`POST /api/channels/tunnel/start`、`POST /api/channels/tunnel/stop` | 選用「隔離式外網公開接收器」（`ChannelTunnelService`）的狀態與一鍵啟停：啟動專屬 `127.0.0.1:0` 獨立接收伺服器（絕不暴露 `:8787` 主服務），僅透過 `cloudflared` Quick Tunnel 或 `tailscale funnel --bg --https=8443` 公開 `POST /api/channels/<uuid>/ingest` |
 | `POST /api/conversations/:id/messages/:messageId/ui-answer` | `{ partId, values, delegated? }` → `{ queued, summary }`（202）：驗證並保存使用者對等待中 `relay-ui` 決策卡的回答（`Orchestrator.answerUi()`），持久化 `UiPart.answer` 與 `ChatMessage.uiReply`，並以 `<ui_response>` 喚醒提問成員（選填布林值 `delegated` 會將記錄摘要與使用者回覆包裝為交由團隊採用建議預設的決策；欄位無效或 `delegated` 非布林值回 400、找不到回 404、已回答／未等待／忙碌中回 409） |
 | `GET /api/conversations/:id/messages/:messageId/widget-file?path=` | → `{ html }`：讀取該則訊息媒體根目錄下的 `.html`/`.htm` 檔供沙盒畫布顯示（`resolveDownload()`，上限 `UI_LIMITS.htmlFileBytes` = 512 KiB；非 HTML、`.git` 或超出根目錄回 404，過大回 413） |
 | `PUT /api/backends/:id` | `{ apiKey }` → `ModelBackendsView`：把 API 來源的金鑰存進金鑰儲存區（`backend-<id>-api-key`）；`null` 或 `""` 移除。其他 id 回應 404 |

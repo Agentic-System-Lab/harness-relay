@@ -460,7 +460,7 @@ agent 從不使用它的 CLI 自己的提問表單（Claude Code、Codex、Grok�
 
 ### 工具庫：MCP 伺服器、skill 與記憶
 
-開啟**設定 → 工具 → 工具庫**。這裡有八列，預設都是收合的。依工作需要展開 **MCP 伺服器**、**Skills**、**記憶**、**[背景工作](#背景工作)**、**[互動式回覆](#互動式回覆)**、**[省 Token 優化](#省-token-優化)**、**Hooks** 與**團隊檢查預設**；每一列都有自己的網址，打開就會展開它（`#/settings/tools/<列>`：`mcp`、`skills`、`memory`、`jobs`、`ui`、`cost`、`hooks`、`checks`）。（[長期記憶](#長期記憶)屬於[首席成員](#首席成員)。）你選的成員會拿到工具庫的項目，也會載入各 CLI 自己的設定。
+開啟**設定 → 工具 → 工具庫**。這裡有九列，預設都是收合的。依工作需要展開 **MCP 伺服器**、**Skills**、**記憶**、**[背景工作](#背景工作)**、**[互動式回覆](#互動式回覆)**、**[省 Token 優化](#省-token-優化)**、**[動作安全護欄](#動作安全護欄)**、**Hooks** 與**團隊檢查預設**；每一列都有自己的網址，打開就會展開它（`#/settings/tools/<列>`：`mcp`、`skills`、`memory`、`jobs`、`ui`、`cost`、`guard`、`hooks`、`checks`）。（[長期記憶](#長期記憶)屬於[首席成員](#首席成員)。）你選的成員會拿到工具庫的項目，也會載入各 CLI 自己的設定。
 
 有登入的 CLI 保有它自己資料夾裡的設定（預設帳號是你的 `~/.claude`、`~/.codex/config.toml`、`~/.grok`、`~/.gemini`、`~/.copilot` 與 `~/.config/muse`），這個資料夾會隨 [設定 → 進階 → 成員的工作紀錄](#成員的工作紀錄各-cli-自己的資料夾與-agentsview) 或帳號移動；但不論資料夾或帳號，有些 CLI 仍會自己讀你家目錄的部分內容（例如 Grok 與 Codex：讀 `~/.agents/skills` 的 skill）。「設定 → 成員 → 該 CLI」列出每個帳號會載入的 skill、MCP 伺服器與 hook，也標出在那裡設成不載入的。開源 agent 則用 Harness Relay 自己的設定資料夾。變更從成員的下一回合開始生效。
 
@@ -499,6 +499,14 @@ agent 從不使用它的 CLI 自己的提問表單（Claude Code、Codex、Grok�
 - **本機工具輸出壓縮代理**（預設**中度**）：將所有支援自訂端點的 CLI、五個開源 agent（OpenCode、Goose、Cline、OpenHands、Pi）與 `backend` 認證模式的客製化 ACP 使用 OpenAI／Anthropic／xAI API 金鑰的回合，以及預設 Claude Code、使用 OpenAI API 金鑰的 Codex 與第一方 Grok 回合，導經僅監聽 `127.0.0.1` 的本機代理。每段新工具輸出只在首次出現時壓縮一次並依內容雜湊鎖定，絕不破壞先前輪次的 Prompt Cache。會將重複或編輯後行號偏移的重讀檔案（含 Cline `read_files` 等 JSON 包裝格式）折疊為跨工具指標、精簡通過的測試紀錄（保留失敗與總結）、將重複 `grep` 路徑分組，並在**重度**模式下摘要大型同構 JSON 陣列。錯誤輸出絕不修改。每當成員回合在成功的請求中實際省下工具輸出字元，[問題用量明細](#問題用量明細)就會在該成員下方顯示**省 Token 優化**列（壓縮處數、跨工具指標次數、快取前綴穩定度與保守估計的 `省 ~N` 輸入 token）與頁尾的**估計節省輸入**列。**限制**：第一方 Codex ChatGPT OAuth（`chatgpt.com/backend-api/` 混有非推論控制面 API）、Antigravity（Google 私有 Cloud Code／Gemini 協議與消費者登入政策要求直連）、第一方 GitHub Copilot（無第一方 base URL 覆寫，僅 BYOK 自訂端點可走代理）、Muse Code（Meta 專屬 Model API）與 `own` 認證模式的客製化 ACP 維持直連。
 - **唯讀 `workspace_index` SQLite 工具**（預設**開啟**、最少 10 檔門檻、單檔上限 2048 KB、最多 10,000 檔）：於記憶體增量維護工作區 `files`、`symbols`（TS/JS、Python、Go、Rust）與 `headings`（Markdown／JSON／中繼資料）索引，讓達檔案門檻的工作區可一次完成跨檔結構、排序統計或大量符號查詢，同時在極小資料夾自動不掛載以避免白付 MCP schema 成本。強制唯讀 `SELECT` 查詢並跳過符號連結、`.env`／金鑰檔與受保護路徑。
 - **哪些問題能最大化省 Token**：反覆「修改 → 重讀同一批檔案 → 跑大量通過的測試」的多輪除錯與重構迴圈、跨檔 grep／符號查詢（10 檔以上），以及在支援路由上進行的多工具呼叫長對話（已壓縮的工具輸出會在後續每次 API 呼叫持續重用）；單輪純問答或首次讀取全新檔案則本來就幾乎不會觸發壓縮。
+
+#### 動作安全護欄
+
+**動作安全護欄**是工具庫的第七列（`#/settings/tools/guard`），讓你為所有對話設定通用的萬用字元安全規則（例如 `*refund*`、`*deploy*`、`*delete*`、`*mail*send*`、`*browser_click*`），嚴格收緊高風險動作的核准把關：
+
+- **一律必須你親點（`send` 等級）**：設為「一律由我確認」的啟用規則會優先於**替我核准**、對話已儲存的**本對話都允許**規則，甚至在**完全存取**下也對 Harness Relay 內建工具（郵件、行事曆、瀏覽器、Teams、Slack、Google Drive、Obsidian、固定指令）生效。完全存取下的 CLI 原生 shell 指令與第三方 MCP 伺服器不經過 Harness Relay 核准流程，高風險流程建議維持**可編輯＋替我核准**。
+- **收件匣跨對話集中簽核**：所有對話中等待你確認的待送出匣動作，會集中顯示在頂端鈴鐺**收件匣 → 需要你處理**分頁最上方，附帶重點欄位預覽與單筆／批次**核准並送出**與**捨棄**，不必逐個切換對話處理。
+- **近期稽核紀錄與外部事件通道**：在動作安全護欄內展開**近期操作紀錄**即可檢視或複製 JSON 格式的護欄異動、攔截、簽核與外部事件稽核紀錄。若要把外部表單、Stripe／GitHub／LINE Webhook 或通訊橋接導入對話，請打開**設定 → 進階 → 外部事件與通訊通道**（`#/settings/channels`）：直接接收預設僅限本機 loopback，需要接收外網服務時可一鍵開啟**外網公開接收（隔離通道）**（`cloudflared` 或 `tailscale funnel :8443`），透過獨立隔離埠運作絕不暴露主服務（`:8787`），並支援每通道獨立 Bearer 權杖與選填的平台 HMAC 簽章密鑰（存於系統金鑰庫）。
 
 ### 常用 App
 

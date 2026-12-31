@@ -25,6 +25,7 @@ import ./bend/task_map.bend as TaskMap
 import ./bend/project_share.bend as ProjShare
 import ./bend/open_dry_run.bend as OpenDryRun
 import ./bend/chat_clarify.bend as ChatClarify
+import ./bend/workspace_ops.bend as WorkOps
 
 # ============================================================================
 # Harness Relay Formal Laws (Bend 2)
@@ -11974,3 +11975,94 @@ law csp_preview_port_suffix_never_on_default_443:
 
 law csp_preview_port_suffix_allows_valid_custom_port:
   {Sec.csp_preview_port_suffix(True{}, False{}, True{}, False{}) == True{} : Bool}
+
+# --- Universal Workspace Operations (Action Guard & Inbound Channels) --------
+
+law guard_tier_never_weakens:
+  for base: WorkOps.GuardTier
+  for rule: WorkOps.GuardTier
+  {WorkOps.tier_gte(WorkOps.tighten_tier(base, rule), base) == True{} : Bool}
+
+law guard_send_blocks_allow_rules:
+  for base_allow_ok: Bool
+  {WorkOps.allow_rule_may_bypass(True{}, base_allow_ok) == False{} : Bool}
+
+law guard_send_blocks_approve_for_me:
+  for base_auto_ok: Bool
+  {WorkOps.approve_for_me_may_auto(True{}, base_auto_ok) == False{} : Bool}
+
+law guard_send_never_runs_gateway_tool_automatically:
+  for base_tier: WorkOps.GuardTier
+  for perm: WorkOps.GwPerm
+  for can_ask: Bool
+  for unattended: Bool
+  {WorkOps.is_gw_run(WorkOps.gateway_guarded_decision(base_tier, True{}, WorkOps.GuardSend{}, perm, can_ask, unattended)) == False{} : Bool}
+
+law channel_ingest_denies_disabled:
+  for hash_ok: Bool
+  for rate_ok: Bool
+  {WorkOps.channel_ingest_allowed(False{}, hash_ok, rate_ok) == False{} : Bool}
+
+law channel_ingest_denies_bad_token:
+  for enabled: Bool
+  for rate_ok: Bool
+  {WorkOps.channel_ingest_allowed(enabled, False{}, rate_ok) == False{} : Bool}
+
+law channel_ingest_denies_rate_limited:
+  for enabled: Bool
+  for hash_ok: Bool
+  {WorkOps.channel_ingest_allowed(enabled, hash_ok, False{}) == False{} : Bool}
+
+law channel_event_filter_blocks_unmatched:
+  {WorkOps.channel_event_accepted(True{}, False{}) == False{} : Bool}
+
+law isolated_ingress_denies_non_post:
+  for p: Bool
+  for j: Bool
+  for b: Bool
+  for a: Bool
+  {WorkOps.isolated_ingress_allowed(False{}, p, j, b, a) == False{} : Bool}
+
+law isolated_ingress_denies_non_ingest_path:
+  for m: Bool
+  for j: Bool
+  for b: Bool
+  for a: Bool
+  {WorkOps.isolated_ingress_allowed(m, False{}, j, b, a) == False{} : Bool}
+
+law isolated_ingress_denies_non_json:
+  for m: Bool
+  for p: Bool
+  for b: Bool
+  for a: Bool
+  {WorkOps.isolated_ingress_allowed(m, p, False{}, b, a) == False{} : Bool}
+
+law isolated_ingress_denies_oversized_body:
+  for m: Bool
+  for p: Bool
+  for j: Bool
+  for a: Bool
+  {WorkOps.isolated_ingress_allowed(m, p, j, False{}, a) == False{} : Bool}
+
+law isolated_ingress_denies_unauthenticated:
+  for m: Bool
+  for p: Bool
+  for j: Bool
+  for b: Bool
+  {WorkOps.isolated_ingress_allowed(m, p, j, b, False{}) == False{} : Bool}
+
+law channel_auth_denies_disabled:
+  for b: Bool
+  for hc: Bool
+  for hv: Bool
+  {WorkOps.channel_auth_accepted(False{}, b, hc, hv) == False{} : Bool}
+
+law channel_auth_denies_unconfigured_hmac_without_bearer:
+  for e: Bool
+  for hv: Bool
+  {WorkOps.channel_auth_accepted(e, False{}, False{}, hv) == False{} : Bool}
+
+law channel_auth_denies_invalid_credentials:
+  for e: Bool
+  for hc: Bool
+  {WorkOps.channel_auth_accepted(e, False{}, hc, False{}) == False{} : Bool}

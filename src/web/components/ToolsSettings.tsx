@@ -33,6 +33,7 @@ import { SkillPreviewDialog, type SkillPreviewTarget } from './SkillPreviewDialo
 import { JobsSection } from './JobsSettings';
 import { GenerativeUiSection } from './GenerativeUiSettings';
 import { CostOptimizationSection } from './CostOptimizationSettings';
+import { ActionGuardSection } from './ActionGuardSettings';
 import { ConnectorsSettings } from './ConnectorsSettings';
 import { McpSignIn } from './McpSignIn';
 import { SectionTitle } from './SectionTitle';
@@ -265,6 +266,7 @@ export function ToolsCard({
             <JobsSection />
             <GenerativeUiSection />
             <CostOptimizationSection />
+            <ActionGuardSection />
             {settings && (
               <>
                 <ChecksDefaultSection part="hooks" defaults={settings.checksDefault} env={env} />
