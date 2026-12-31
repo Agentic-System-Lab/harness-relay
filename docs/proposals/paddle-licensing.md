@@ -9,8 +9,8 @@ Harness Relay offers three tiers powered by **Paddle Billing** (Merchant of Reco
 | Tier | Price | Entitlements |
 | --- | --- | --- |
 | **Free** | US$0 | Full multi-AI collaboration, up to **1 project**, **3 team members** per conversation, **3 automations**, and **3 meeting notes**. |
-| **Pro Monthly** | US$9 / month | Unlimited projects, team members (up to server/runtime caps), automations, and meeting notes. Cancel anytime via Paddle Customer Portal. Includes a **14-day offline grace period** and up to **3 active devices**. |
-| **Pro Perpetual** | US$79 one-time | Unlimited quotas on any version released on or before `updatesUntil` (purchase date + 1 year). Works **offline forever** via Ed25519 signature verification; up to **3 active devices**. Optional 1-year update extensions available after expiry. |
+| **Pro Monthly** | US$9.99 / month | Unlimited projects, team members (up to server/runtime caps), automations, and meeting notes. Cancel anytime via Paddle Customer Portal. Includes a **14-day offline grace period** and up to **3 active devices**. |
+| **Pro Perpetual** | US$79.99 one-time | Unlimited quotas on any version released on or before `updatesUntil` (purchase date + 1 year). Works **offline forever** via Ed25519 signature verification; up to **3 active devices**. Optional 1-year update extensions available after expiry. |
 
 ## Cryptographic License Token (`hr1`)
 

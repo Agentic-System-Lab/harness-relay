@@ -1515,7 +1515,7 @@ sequenceDiagram
 
 ## 商業授權與 Free／Pro 額度
 
-Harness Relay 透過 Paddle Billing 與 Cloudflare Worker + D1 授權服務（`licensing/`）提供 Free、Pro Monthly（US$9／月，隨時取消，含 14 天離線寬限期）與 Pro Perpetual（US$79 買斷，永久離線使用涵蓋版本並含一年更新）三種方案（見 `docs/proposals/paddle-licensing.zh-TW.md`，並於 `bend/licensing.bend` 完成形式化驗證）：
+Harness Relay 透過 Paddle Billing 與 Cloudflare Worker + D1 授權服務（`licensing/`）提供 Free、Pro Monthly（US$9.99／月，隨時取消，含 14 天離線寬限期）與 Pro Perpetual（US$79.99 買斷，永久離線使用涵蓋版本並含一年更新）三種方案（見 `docs/proposals/paddle-licensing.zh-TW.md`，並於 `bend/licensing.bend` 完成形式化驗證）：
 
 - **共用純規則（`src/shared/licensing.ts`）**：`evaluateLicense()` 判斷 `hr1.<payload>.<sig>` Ed25519 憑證狀態；`checkQuota()` 實作 Free 上限（1 個專案、每對話 3 位成員、3 個自動化、3 份會議筆記）與優雅降級（降級後既有資料仍完整可讀、可編輯、可縮減人數與可刪除）；`isReleaseCoveredByLicense()` 比對日期版號（`YYYY-MM-DD`）與買斷版 `updatesUntil`。
 - **伺服器授權管理（`src/server/licensing.ts`）**：原始授權碼與簽章憑證僅存於 `SecretStore`（系統憑證管理員或 AES-256-GCM 加密 `secrets`），絕不回傳明文給前端（`GET /api/license` 僅顯示遮罩 `keyHint`）。所有專案、團隊、範本、自動化與會議筆記新建入口統一經過 `assertQuota()` 與 `effectiveMaxTeamAgents()`（超額回傳 `402 LICENSE_QUOTA_EXCEEDED`），背景每 24 小時續簽月繳憑證，並透過 `ServerToDesktop`（`license-updates-until`）通知桌面 App。

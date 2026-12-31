@@ -6955,7 +6955,7 @@ export const en: Messages = {
     plan: {
       title: 'Plan & license',
       subtitle:
-        'Free includes up to 1 project, 3 members per chat, 3 automations and 3 meeting notes. Pro Monthly (US$9/mo, cancel anytime) or Pro Perpetual (US$79 one-time, includes 1 year of updates) removes all caps across up to 3 devices.',
+        'Free includes up to 1 project, 3 members per chat, 3 automations and 3 meeting notes. Pro Monthly (US$9.99/mo, cancel anytime) or Pro Perpetual (US$79.99 one-time, includes 1 year of updates) removes all caps across up to 3 devices.',
       planNames: {
         free: 'Free',
         pro_monthly: 'Pro Monthly',
@@ -6981,7 +6981,7 @@ export const en: Messages = {
       refresh: 'Refresh status',
       manageBilling: 'Manage subscription',
       deactivateThis: 'Deactivate this device',
-      upgradeCta: 'Upgrade to Pro (US$9/mo or US$79 one-time)',
+      upgradeCta: 'Upgrade to Pro (US$9.99/mo or US$79.99 one-time)',
       updatesUntilLine: (date) => `Includes updates released on or before ${date}. Versions within this window work offline forever.`,
       renewsAtLine: (date) => `Current billing period ends ${date}. Cancel anytime via Manage subscription.`,
       cancelsAtLine: (date) => `Subscription scheduled to end on ${date}.`,

@@ -110,7 +110,7 @@ describe('Cloudflare Licensing Worker (Paddle Billing)', () => {
     expect(await dup.json()).toEqual({ ok: true, duplicate: true });
   });
 
-  it('provisions Pro Perpetual ($79), claims key once, enforces 3 devices, and extends updates +1 year', async () => {
+  it('provisions Pro Perpetual ($79.99), claims key once, enforces 3 devices, and extends updates +1 year', async () => {
     const { env, publicSpki } = setupWorker();
     const now = Date.UTC(2026, 11, 31, 12, 0, 0);
     const ts = Math.floor(now / 1000);

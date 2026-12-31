@@ -28,8 +28,8 @@ npx wrangler d1 execute harness-relay-licensing --remote --file=licensing/schema
 In the **Paddle Billing Dashboard**:
 1. Create one Product: **Harness Relay Pro**.
 2. Add two Prices under it:
-   - **Pro Monthly**: US$9 / month (Recurring, monthly).
-   - **Pro Perpetual**: US$79 (One-time, `billing_cycle: null`).
+   - **Pro Monthly**: US$9.99 / month (Recurring, monthly).
+   - **Pro Perpetual**: US$79.99 (One-time, `billing_cycle: null`).
    - *(Optional)* **1-Year Updates Extension**: One-time price for extending perpetual `updates_until` by +1 year.
 3. Add a Webhook Notification Destination pointing to `https://license.harnessrelay.app/webhooks/paddle` subscribed to:
    - `transaction.completed`

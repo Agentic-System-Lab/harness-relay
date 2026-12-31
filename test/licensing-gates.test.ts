@@ -453,7 +453,7 @@ describe('Free/Pro quota enforcement across all entry points', () => {
         },
         {
           id: 'msg-agent',
-          author: { kind: 'agent', agentId: 'a-1', name: 'Agent1', provider: 'claude' },
+          author: { kind: 'agent', agentId: 'a-1' },
           parts: [{ type: 'text', text: 'Ready to help' }],
           status: 'done',
           createdAt: Date.now(),

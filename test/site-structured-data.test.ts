@@ -231,7 +231,7 @@ describe("the landing page's structured data", () => {
     }
   });
 
-  it('says the app offers Free, Pro Monthly ($9), and Pro Perpetual ($79) as the page’s common questions do, under LICENSE', () => {
+  it('says the app offers Free, Pro Monthly ($9.99), and Pro Perpetual ($79.99) as the page’s common questions do, under LICENSE', () => {
     const license = read('LICENSE');
     expect(license).toContain('royalty-free');
     expect(license).toContain('only for your own internal business purposes or for non-commercial or\npersonal use');
@@ -242,8 +242,8 @@ describe("the landing page's structured data", () => {
     };
     const expectedOffers = [
       { '@type': 'Offer', name: 'Free', price: '0', priceCurrency: 'USD' },
-      { '@type': 'Offer', name: 'Pro Monthly', price: '9', priceCurrency: 'USD' },
-      { '@type': 'Offer', name: 'Pro Perpetual', price: '79', priceCurrency: 'USD' },
+      { '@type': 'Offer', name: 'Pro Monthly', price: '9.99', priceCurrency: 'USD' },
+      { '@type': 'Offer', name: 'Pro Perpetual', price: '79.99', priceCurrency: 'USD' },
     ];
     for (const { file, lang } of PAGES) {
       const p = page(file);

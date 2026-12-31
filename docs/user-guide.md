@@ -1497,8 +1497,8 @@ If a member cannot fulfill your request because of its own model's content, safe
 Open **Settings → Advanced → Plan & license** (`#/settings/plan`) to see your current plan, Free quota usage, and active devices:
 
 - **Free**: includes up to **1 project**, **3 team members** per conversation, **3 automations**, and **3 meeting notes**.
-- **Pro Monthly (US$9/month)**: lifts all workspace caps across up to **3 devices**, includes a **14-day offline grace period**, and can be canceled anytime via **Manage subscription** (Paddle Customer Portal).
-- **Pro Perpetual (US$79 one-time)**: permanently unlocks Pro offline on any version released on or before `updatesUntil` (1 year from purchase) across up to **3 devices**. When a newer release comes out after your 1-year update window, the desktop updater keeps you on your forever-Pro version instead of auto-upgrading until you optionally extend updates.
+- **Pro Monthly (US$9.99/month)**: lifts all workspace caps across up to **3 devices**, includes a **14-day offline grace period**, and can be canceled anytime via **Manage subscription** (Paddle Customer Portal).
+- **Pro Perpetual (US$79.99 one-time)**: permanently unlocks Pro offline on any version released on or before `updatesUntil` (1 year from purchase) across up to **3 devices**. When a newer release comes out after your 1-year update window, the desktop updater keeps you on your forever-Pro version instead of auto-upgrading until you optionally extend updates.
 - **Graceful downgrade**: if a subscription ends or you deactivate a device, all existing projects, conversations, automations, and meeting notes stay readable, editable, and deletable.
 
 ## 5. Tips for writing roles

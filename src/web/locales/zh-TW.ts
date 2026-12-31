@@ -6766,7 +6766,7 @@ export const zhTW = {
     plan: {
       title: '方案與授權',
       subtitle:
-        'Free 方案包含最多 1 個專案、每對話 3 位成員、3 個自動化與 3 份會議筆記。升級 Pro 月繳（US$9／月，隨時取消）或 Pro 買斷（US$79，永久使用既有版本並含一年更新）即可解除上限，最多啟用 3 台裝置。',
+        'Free 方案包含最多 1 個專案、每對話 3 位成員、3 個自動化與 3 份會議筆記。升級 Pro 月繳（US$9.99／月，隨時取消）或 Pro 買斷（US$79.99，永久使用既有版本並含一年更新）即可解除上限，最多啟用 3 台裝置。',
       planNames: {
         free: 'Free',
         pro_monthly: 'Pro 月繳',
@@ -6792,7 +6792,7 @@ export const zhTW = {
       refresh: '重新整理狀態',
       manageBilling: '管理訂閱／取消',
       deactivateThis: '停用此裝置',
-      upgradeCta: '升級至 Pro（US$9／月 或 US$79 買斷）',
+      upgradeCta: '升級至 Pro（US$9.99／月 或 US$79.99 買斷）',
       updatesUntilLine: (date: string) => `包含 ${date}（含）以前發布的所有更新；期限內的版本可離線永久使用。`,
       renewsAtLine: (date: string) => `本期訂閱至 ${date}，可隨時透過「管理訂閱」取消。`,
       cancelsAtLine: (date: string) => `訂閱已設定於 ${date} 結束。`,

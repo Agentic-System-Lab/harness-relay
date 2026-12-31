@@ -2460,13 +2460,14 @@ const zhTW = {
     museMeta: ['Meta 帳號', '開啟下方連結，在任何一台裝置的瀏覽器登入 Meta 帳號，確認頁面上的代碼和下方的一樣。'],
   } as Record<string, [string, string]>,
   license: {
-    quotaProjects: (limit: number) => `Free 方案最多只能建立 ${limit} 個專案。升級至 Pro（月繳 US$9 或買斷 US$79）即可解除專案數量上限。`,
+    quotaProjects: (limit: number) =>
+      `Free 方案最多只能建立 ${limit} 個專案。升級至 Pro（月繳 US$9.99 或買斷 US$79.99）即可解除專案數量上限。`,
     quotaMembers: (limit: number) =>
-      `Free 方案每個對話最多只能有 ${limit} 位成員。升級至 Pro（月繳 US$9 或買斷 US$79）即可解除成員數量上限。`,
+      `Free 方案每個對話最多只能有 ${limit} 位成員。升級至 Pro（月繳 US$9.99 或買斷 US$79.99）即可解除成員數量上限。`,
     quotaAutomations: (limit: number) =>
-      `Free 方案最多只能建立 ${limit} 個自動化排程。升級至 Pro（月繳 US$9 或買斷 US$79）即可解除數量上限。`,
+      `Free 方案最多只能建立 ${limit} 個自動化排程。升級至 Pro（月繳 US$9.99 或買斷 US$79.99）即可解除數量上限。`,
     quotaMeetingNotes: (limit: number) =>
-      `Free 方案最多只能保留 ${limit} 份會議筆記。刪除舊筆記或升級至 Pro（月繳 US$9 或買斷 US$79）即可解除上限。`,
+      `Free 方案最多只能保留 ${limit} 份會議筆記。刪除舊筆記或升級至 Pro（月繳 US$9.99 或買斷 US$79.99）即可解除上限。`,
     keyRequired: '請輸入授權碼。',
     keyNotFound: '找不到這組授權碼，請確認輸入是否正確。',
     invalidToken: '授權憑證無效或簽章驗證失敗。',
@@ -4879,13 +4880,13 @@ const en: ServerMessages = {
   },
   license: {
     quotaProjects: (limit) =>
-      `The Free plan includes up to ${limit} project. Upgrade to Pro (US$9/mo or US$79 one-time) for unlimited projects.`,
+      `The Free plan includes up to ${limit} project. Upgrade to Pro (US$9.99/mo or US$79.99 one-time) for unlimited projects.`,
     quotaMembers: (limit) =>
-      `The Free plan allows up to ${limit} members per conversation. Upgrade to Pro (US$9/mo or US$79 one-time) for larger teams.`,
+      `The Free plan allows up to ${limit} members per conversation. Upgrade to Pro (US$9.99/mo or US$79.99 one-time) for larger teams.`,
     quotaAutomations: (limit) =>
-      `The Free plan includes up to ${limit} automations. Upgrade to Pro (US$9/mo or US$79 one-time) for unlimited automations.`,
+      `The Free plan includes up to ${limit} automations. Upgrade to Pro (US$9.99/mo or US$79.99 one-time) for unlimited automations.`,
     quotaMeetingNotes: (limit) =>
-      `The Free plan includes up to ${limit} meeting notes. Delete an older note or upgrade to Pro (US$9/mo or US$79 one-time) for unlimited meeting notes.`,
+      `The Free plan includes up to ${limit} meeting notes. Delete an older note or upgrade to Pro (US$9.99/mo or US$79.99 one-time) for unlimited meeting notes.`,
     keyRequired: 'Enter a license key first.',
     keyNotFound: 'That license key was not found. Double-check it and try again.',
     invalidToken: 'The license token is invalid or failed signature verification.',
