@@ -16574,3 +16574,35 @@ def Laws.project_chat_without_folder_never_shares_work(is_disc, p):
 def Laws.project_exec_writable_chat_shares_work():
   {==}
 
+def Laws.discovery_chat_always_isolated(is_sugg, has_folder):
+  match is_sugg has_folder:
+    case True{} True{}:
+      {==}
+    case True{} False{}:
+      {==}
+    case False{} True{}:
+      {==}
+    case False{} False{}:
+      {==}
+
+def Laws.project_folder_chat_always_isolated(is_sugg, is_disc):
+  match is_sugg is_disc:
+    case True{} True{}:
+      {==}
+    case True{} False{}:
+      {==}
+    case False{} True{}:
+      {==}
+    case False{} False{}:
+      {==}
+
+def Laws.discovery_chat_never_applies_work(is_team, has_folder):
+  {==}
+
+def Laws.project_team_worktree_never_applies_work(is_disc):
+  match is_disc:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+

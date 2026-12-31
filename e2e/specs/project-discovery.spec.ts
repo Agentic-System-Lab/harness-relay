@@ -45,8 +45,14 @@ test('New project with Clarify requirements opens an Approve-for-me discovery ch
     await page.setViewportSize({ width, height: 740 });
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth);
     expect(overflow).toBe(false);
-    const box = await bar.getByRole('button', { name: en.taskGroup.discovery.finalize }).boundingBox();
-    expect(box?.height ?? 0).toBeGreaterThanOrEqual(44);
+    const buttons = bar.locator('.discovery-bar-actions button');
+    const count = await buttons.count();
+    expect(count).toBeGreaterThanOrEqual(1);
+    for (let i = 0; i < count; i++) {
+      const box = await buttons.nth(i).boundingBox();
+      expect(box?.height ?? 0).toBeGreaterThanOrEqual(44);
+      expect((box?.x ?? 0) + (box?.width ?? 0)).toBeLessThanOrEqual(width);
+    }
   }
   await page.setViewportSize({ width: 1280, height: 800 });
 

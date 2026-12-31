@@ -2,7 +2,7 @@
  * Project requirements clarification (discovery) chats, lossless brief synthesis (`project-brief.md`),
  * and PlanCard assumptions/openQuestions pivot (`src/server/projectDiscovery.ts`, `orchestrator.ts`, `app.ts`).
  */
-import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -13,6 +13,7 @@ import {
   PROJECT_BRIEF_FILENAME,
   PROJECT_BRIEF_LIMITS,
   TASK_LIMITS,
+  TEAM_WORKTREE,
   permissionLevel,
   type ChatMessage,
   type TaskBoard,
@@ -29,6 +30,8 @@ import {
 } from '../src/server/projectDiscovery';
 import { briefDialogShouldCloseOnClear } from '../src/shared/notify';
 import {
+  chatAllowsApplyWork,
+  chatRequiresOwnWorktree,
   discoveryBarActionAllowed,
   discoveryBarMode,
   discoveryCanStartSynthesis,
@@ -278,6 +281,7 @@ describe('project discovery pure helpers', () => {
 describe('project discovery HTTP API & orchestrator workflow', () => {
   let app: ReturnType<typeof createApp>;
   let store: InstanceType<typeof Store>;
+  let settings: InstanceType<typeof SettingsStore>;
   let hub: InstanceType<typeof Hub>;
   let orchestrator: InstanceType<typeof Orchestrator>;
   const noPicker = { available: () => false, pick: async () => [] };
@@ -292,7 +296,7 @@ describe('project discovery HTTP API & orchestrator workflow', () => {
 
   beforeEach(() => {
     const db = openDatabase(':memory:');
-    const settings = new SettingsStore(db);
+    settings = new SettingsStore(db);
     store = new Store(db);
     hub = new Hub();
     orchestrator = new Orchestrator(store, hub, settings);
@@ -1660,10 +1664,17 @@ describe('project discovery HTTP API & orchestrator workflow', () => {
       expect(projectChatSharesWork(false, true, 'edit')).toBe(true);
       expect(projectChatSharesWork(false, true, 'read-only')).toBe(false);
       expect(projectChatSharesWork(false, false, 'edit')).toBe(false);
+      expect(chatRequiresOwnWorktree(false, false, true)).toBe(true);
+      expect(chatRequiresOwnWorktree(false, false, false)).toBe(false);
+      expect(chatAllowsApplyWork(true, true, false)).toBe(false);
+      expect(chatAllowsApplyWork(true, false, true)).toBe(false);
+      expect(chatAllowsApplyWork(false, true, true)).toBe(false);
+      expect(chatAllowsApplyWork(false, false, true)).toBe(true);
 
       const origClaude = runners.claude;
       let approvalChecks = 0;
       let firstTurnAnswer: { allow: boolean } | undefined;
+      let inspectRunCwd: string | undefined;
       runners.claude = {
         ...origClaude,
         run: async (opts) => {
@@ -1680,14 +1691,17 @@ describe('project discovery HTTP API & orchestrator workflow', () => {
             opts.onEvent({ type: 'text', text: JSON.stringify(structured) });
             return { sessionId: 'review-sess', structured, costUsd: 0.001 };
           }
-          // Lead discovery turn: request approval for an inspection command, then emit a stray <task-share>
+          // Lead discovery turn: request approval for an inspection command, write a scratch file inside the isolated worktree,
+          // and emit a stray <task-share> to verify recordChanges() and share guards hold even when files are modified.
           if (opts.requestApproval && opts.prompt.includes('Inspect repository history')) {
+            inspectRunCwd = opts.cwd;
             firstTurnAnswer = await opts.requestApproval({
               kind: 'command',
               command: 'git log -n 5',
               detail: 'git log -n 5',
               reason: 'Inspect recent commits to clarify requirements',
             });
+            writeFileSync(join(opts.cwd, 'discovery-scratch.txt'), 'scratch output from discovery\n');
             opts.onEvent({
               type: 'text',
               text: 'Checked recent commits. What is the target audience?\n<task-share>Should never be shared from discovery</task-share>',
@@ -1742,7 +1756,7 @@ describe('project discovery HTTP API & orchestrator workflow', () => {
           expect(sharesWithProject(store, conv), tc.name).toBe(false);
         }
 
-        // 3. Edit-refused folder fallback (no project root -> falls back to defaultCwd = Harness Relay's own repo -> read-only)
+        // 3. Edit-refused folder fallback: both folderless defaultCwd = Harness Relay repo AND explicit refused project root
         const gRefused = (await (await send('POST', '/api/groups', { name: 'RefusedDirProj' })).json()) as { id: string };
         expect(
           (
@@ -1763,7 +1777,23 @@ describe('project discovery HTTP API & orchestrator workflow', () => {
         expect(refusedConv.settings.approvals).toBeUndefined();
         expect(permissionLevel(refusedConv.settings)).toBe('read-only');
 
-        // 4. Approve-for-me actually auto-approves safe inspection commands during discovery AND blocks <task-share> / shareWork()
+        const editableDefault = join(root, 'editable-default-for-refused-root');
+        mkdirSync(editableDefault, { recursive: true });
+        settings.setDefaultCwd(editableDefault);
+        const gRefusedRoot = (await (await send('POST', '/api/groups', { name: 'RefusedExplicitRoot' })).json()) as { id: string };
+        store.setTaskGroup(gRefusedRoot.id, true, 'Inspect Relay root directly', 1, {
+          root: process.cwd(),
+          start: 'clarify',
+          permission: 'auto',
+        });
+        const refusedRootRes = await send('POST', `/api/groups/${gRefusedRoot.id}/task/clarify`, {});
+        expect(refusedRootRes.status).toBe(201);
+        const { conversationId: refusedRootId } = (await refusedRootRes.json()) as { conversationId: string };
+        await vi.waitFor(() => expect(orchestrator.isRunning(refusedRootId)).toBe(false));
+        expect(permissionLevel(store.get(refusedRootId)!.settings)).toBe('read-only');
+
+        // 4. Approve-for-me auto-approves safe inspection commands during discovery, isolates writes in worktree,
+        // never sets task_unshared, omits folder/unshared from taskThreads, and refuses HTTP task-share & apply.
         const inspectDir = join(root, 'inspect-proj');
         mkdirSync(inspectDir, { recursive: true });
         writeFileSync(join(inspectDir, 'README.md'), '# Initial\n');
@@ -1787,13 +1817,141 @@ describe('project discovery HTTP API & orchestrator workflow', () => {
         const inspectConv = store.get(inspectId)!;
         expect(permissionLevel(inspectConv.settings)).toBe('auto');
         expect(sharesWithProject(store, inspectConv)).toBe(false);
-        // Stray <task-share> was ignored (no share action recorded) and direct shareWork() is refused.
+        expect(inspectRunCwd).toBeTruthy();
+        expect(realpathSync(inspectRunCwd!)).not.toBe(realpathSync(inspectDir));
+        // Scratch file stayed isolated in the worktree and never touched the project folder on disk.
+        expect(existsSync(join(inspectDir, 'discovery-scratch.txt'))).toBe(false);
+        const leadReply = inspectConv.messages.find((m) => m.author.kind === 'agent')!;
+        expect(leadReply.changes?.some((c) => c.isolated && c.files.some((f) => f.path === 'discovery-scratch.txt'))).toBe(true);
+        // Stray <task-share> was ignored and recordChanges() did NOT mark task_unshared = true.
         expect(inspectConv.messages.some((m) => m.parts.some((p) => p.type === 'task' && p.actions.some((a) => a.kind === 'share')))).toBe(
           false,
         );
-        const shareRefused = await orchestrator.shareWork(inspectId, 'Manual share attempt');
-        expect(shareRefused.status).toBe('refused');
         expect(store.taskUnshared(inspectId)).not.toBe(true);
+        const discThread = store.taskThreads(gInspect.id).find((th) => th.id === inspectId);
+        expect(discThread?.role).toBe('discovery');
+        expect(discThread?.folder).toBeUndefined();
+        expect(discThread?.unshared).toBeUndefined();
+        // HTTP task-share and apply endpoints both refuse discovery chats.
+        const shareHttp = await send('POST', `/api/conversations/${inspectId}/task-share`, { summary: 'HTTP share attempt' });
+        expect(shareHttp.status).toBe(200);
+        expect(((await shareHttp.json()) as { status: string }).status).toBe('refused');
+        const applyTeamHttp = await send('POST', `/api/conversations/${inspectId}/agents/${TEAM_WORKTREE}/apply`, {});
+        expect(applyTeamHttp.status).toBe(409);
+
+        // 5. Branching a discovery chat with worktree edits keeps role='discovery' and never marks task_unshared = 1.
+        const branchHttp = await send('POST', `/api/conversations/${inspectId}/messages/${leadReply.id}/branch`, { kind: 'child' });
+        expect(branchHttp.status).toBe(200);
+        const branched = (await branchHttp.json()) as { id: string; taskRole?: string };
+        expect(branched.taskRole).toBe('discovery');
+        expect(store.taskUnshared(branched.id)).not.toBe(true);
+        const branchedThread = store.taskThreads(gInspect.id).find((th) => th.id === branched.id);
+        expect(branchedThread?.role).toBe('discovery');
+        expect(branchedThread?.folder).toBeUndefined();
+        expect(branchedThread?.unshared).toBeUndefined();
+      } finally {
+        runners.claude = origClaude;
+      }
+    },
+    stuck(30_000),
+  );
+
+  it(
+    'isolates folderless discovery chats from defaultCwd, refuses parallel-mode per-agent apply, and does not block extra-root removal',
+    async () => {
+      const origClaude = runners.claude;
+      const runCwds: string[] = [];
+      let writeTarget: { cwdFile?: string; extraFile?: string } = {};
+      let wroteExtra = false;
+      runners.claude = {
+        ...origClaude,
+        run: async (opts) => {
+          runCwds.push(opts.cwd);
+          if (writeTarget.cwdFile) writeFileSync(join(opts.cwd, writeTarget.cwdFile), 'isolated discovery write\n');
+          if (writeTarget.extraFile && opts.addDirs?.[0]) {
+            writeFileSync(join(opts.addDirs[0], writeTarget.extraFile), 'isolated extra write\n');
+            wroteExtra = true;
+          }
+          opts.onEvent({ type: 'text', text: 'Reviewed files in isolated worktree.' });
+          return { sessionId: `disc-iso-${runCwds.length}`, costUsd: 0.01 };
+        },
+      };
+      try {
+        // 1. Folderless project with editable defaultCwd: discovery chat still runs in an isolated team worktree,
+        // never mutates defaultCwd directly, and refuses applyAgentWork (team and per-agent in parallel mode).
+        const editableDefault = join(root, 'folderless-default-cwd');
+        mkdirSync(editableDefault, { recursive: true });
+        writeFileSync(join(editableDefault, 'base.txt'), 'original\n');
+        settings.setDefaultCwd(editableDefault);
+
+        const gFolderless = (await (await send('POST', '/api/groups', { name: 'FolderlessProj' })).json()) as { id: string };
+        expect(
+          (
+            await send('PUT', `/api/groups/${gFolderless.id}/task`, {
+              task: true,
+              goal: 'Explore requirements without a project folder',
+              start: 'clarify',
+            })
+          ).status,
+        ).toBe(200);
+        writeTarget = { cwdFile: 'folderless-scratch.txt' };
+        const fRes = await send('POST', `/api/groups/${gFolderless.id}/task/clarify`, {});
+        expect(fRes.status).toBe(201);
+        const { conversationId: fId } = (await fRes.json()) as { conversationId: string };
+        await vi.waitFor(() => expect(orchestrator.isRunning(fId)).toBe(false));
+        const fConv = store.get(fId)!;
+        expect(permissionLevel(fConv.settings)).toBe('auto');
+        expect(runCwds[0]).toBeTruthy();
+        expect(realpathSync(runCwds[0]!)).not.toBe(realpathSync(editableDefault));
+        expect(existsSync(join(editableDefault, 'folderless-scratch.txt'))).toBe(false);
+        expect((await send('POST', `/api/conversations/${fId}/agents/${TEAM_WORKTREE}/apply`, {})).status).toBe(409);
+
+        // 2. Switching a discovery chat to parallel mode and writing in a real per-agent worktree still refuses /apply.
+        const patchParallel = await send('PATCH', `/api/conversations/${fId}`, {
+          agents: fConv.agents.map((a) => ({ ...a, name: 'Lead' })),
+          settings: { ...fConv.settings, mode: 'parallel' },
+        });
+        expect(patchParallel.status).toBe(200);
+        writeTarget = { cwdFile: 'parallel-scratch.txt' };
+        const msgRes = await send('POST', `/api/conversations/${fId}/messages`, { text: 'Check another detail' });
+        expect(msgRes.status).toBe(202);
+        await vi.waitFor(() => expect(orchestrator.isRunning(fId)).toBe(false));
+        const updatedParallel = store.get(fId)!;
+        const leadAgentId = updatedParallel.agents[0]!.id;
+        expect(updatedParallel.worktrees[leadAgentId]?.length ?? 0).toBeGreaterThan(0);
+        expect(existsSync(join(editableDefault, 'parallel-scratch.txt'))).toBe(false);
+        expect((await send('POST', `/api/conversations/${fId}/agents/${leadAgentId}/apply`, {})).status).toBe(409);
+
+        // 3. Discovery worktree edits inside a removed extra project folder do NOT block extra-root removal.
+        const mainRoot = join(root, 'extra-main-root');
+        const extraRoot = join(root, 'extra-side-root');
+        mkdirSync(mainRoot, { recursive: true });
+        mkdirSync(extraRoot, { recursive: true });
+        writeFileSync(join(mainRoot, 'index.ts'), 'export const a = 1;\n');
+        writeFileSync(join(extraRoot, 'side.ts'), 'export const b = 2;\n');
+        const gExtra = (await (await send('POST', '/api/groups', { name: 'ExtraRootsProj' })).json()) as { id: string };
+        expect(
+          (
+            await send('PUT', `/api/groups/${gExtra.id}/task`, {
+              task: true,
+              goal: 'Clarify multi-repo project',
+              root: mainRoot,
+              extraRoots: [extraRoot],
+              start: 'clarify',
+            })
+          ).status,
+        ).toBe(200);
+        writeTarget = { extraFile: 'discovery-extra-scratch.txt' };
+        const eRes = await send('POST', `/api/groups/${gExtra.id}/task/clarify`, {});
+        expect(eRes.status).toBe(201);
+        const { conversationId: eId } = (await eRes.json()) as { conversationId: string };
+        await vi.waitFor(() => expect(orchestrator.isRunning(eId)).toBe(false));
+        expect(wroteExtra).toBe(true);
+        expect(existsSync(join(extraRoot, 'discovery-extra-scratch.txt'))).toBe(false);
+
+        await expect(orchestrator.checkRemovedExtraRootsUnshared(gExtra.id, [])).resolves.toBeUndefined();
+        await expect(orchestrator.updateProjectExtraRoots(gExtra.id, [])).resolves.toBeUndefined();
+        expect(store.get(eId)!.settings.extraCwds ?? []).toEqual([]);
       } finally {
         runners.claude = origClaude;
       }

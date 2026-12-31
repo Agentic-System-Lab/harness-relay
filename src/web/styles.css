@@ -18826,7 +18826,8 @@ mark.side-follow-up-mark:focus-visible {
   flex-wrap: wrap;
   align-items: center;
   gap: 8px;
-  flex: 0 0 auto;
+  flex: 0 1 auto;
+  max-width: 100%;
 }
 .global-brief-strip {
   display: flex;

@@ -37,8 +37,8 @@ export interface TaskRelation {
  * the project, and its box in the map with a short mark. Only a task in the project's folder has any, and only once it
  * is known (`unshared` absent: a chat from before it was kept, which the row still offers to share).
  */
-export function hasUnshared(thread: Pick<TaskThread, 'folder' | 'unshared'> | undefined): boolean {
-  return Boolean(thread?.folder && thread.unshared);
+export function hasUnshared(thread: Pick<TaskThread, 'folder' | 'unshared' | 'role'> | undefined): boolean {
+  return Boolean(thread?.role !== 'discovery' && thread?.folder && thread.unshared);
 }
 
 /**

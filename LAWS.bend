@@ -12688,3 +12688,22 @@ law project_chat_without_folder_never_shares_work:
 
 law project_exec_writable_chat_shares_work:
   {Proj.project_chat_shares_work(False{}, True{}, Perm.Edit{}) == True{} : Bool}
+
+law discovery_chat_always_isolated:
+  for is_sugg: Bool
+  for has_folder: Bool
+  {Proj.chat_requires_own_worktree(is_sugg, has_folder, True{}) == True{} : Bool}
+
+law project_folder_chat_always_isolated:
+  for is_sugg: Bool
+  for is_disc: Bool
+  {Proj.chat_requires_own_worktree(is_sugg, True{}, is_disc) == True{} : Bool}
+
+law discovery_chat_never_applies_work:
+  for is_team: Bool
+  for has_folder: Bool
+  {Proj.chat_allows_apply_work(True{}, is_team, has_folder) == False{} : Bool}
+
+law project_team_worktree_never_applies_work:
+  for is_disc: Bool
+  {Proj.chat_allows_apply_work(is_disc, True{}, True{}) == False{} : Bool}

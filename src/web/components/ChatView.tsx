@@ -1560,7 +1560,9 @@ export function ChatView({
   const tRef = useRef(t);
   tRef.current = t;
   // A project's chat working in its folder: its team's result is shared with the project, not applied.
-  const projectFolder = chatProjectFolder(state.conv ?? undefined, conversations, groups);
+  // Discovery chats never share or apply worktree changes.
+  const isDiscoveryChat = state.conv?.taskRole === 'discovery';
+  const projectFolder = isDiscoveryChat ? undefined : chatProjectFolder(state.conv ?? undefined, conversations, groups);
   const projectFolderRef = useRef(projectFolder);
   projectFolderRef.current = projectFolder;
 
@@ -1580,7 +1582,7 @@ export function ChatView({
 
   const onApply = useCallback(async (agentId: string): Promise<string | void> => {
     const c = convRef.current;
-    if (!c) return;
+    if (!c || c.taskRole === 'discovery') return;
     try {
       if (agentId === TEAM_WORKTREE && projectFolderRef.current) {
         // Shared as the board's Share is: secrets, check-config drift and failed team checks each ask before override.
@@ -1793,8 +1795,11 @@ export function ChatView({
   const messages = state.conv?.messages;
   const worktrees = state.conv?.worktrees;
   const applyStates = useMemo(
-    () => findApplyStates(messages ?? [], worktrees ?? {}, projectFolder ? TEAM_WORKTREE : undefined),
-    [messages, worktrees, projectFolder],
+    () =>
+      isDiscoveryChat
+        ? new Map<string, ReturnType<typeof findApplyStates> extends Map<string, infer V> ? V : never>()
+        : findApplyStates(messages ?? [], worktrees ?? {}, projectFolder ? TEAM_WORKTREE : undefined),
+    [isDiscoveryChat, messages, worktrees, projectFolder],
   );
   // A string, so that it changes only when a card saves a command: a proposed schedule reads the commands again then.
   const commandsKey = useMemo(() => savedCommandsKey(messages ?? []), [messages]);
@@ -1861,7 +1866,7 @@ export function ChatView({
   }, []);
   const onApplyAnyway = useCallback(async (agentId: string, how: 'force' | 'confirm') => {
     const c = convRef.current;
-    if (!c) return;
+    if (!c || c.taskRole === 'discovery') return;
     if (agentId === TEAM_WORKTREE && projectFolderRef.current) {
       const k = tRef.current.taskGroup;
       let opts: { force?: boolean; skipChecks?: boolean; confirmChecks?: boolean } =

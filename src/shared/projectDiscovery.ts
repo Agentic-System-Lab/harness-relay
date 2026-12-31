@@ -210,3 +210,27 @@ export function discoveryPermissionLevel(projectPermission: PermissionLevel | un
 export function projectChatSharesWork(isDiscovery: boolean, hasProjectFolder: boolean, effectivePermission: Permission): boolean {
   return !isDiscovery && hasProjectFolder && effectivePermission !== 'read-only';
 }
+
+/**
+ * Whether a writable conversation must run in its own isolated team worktree rather than writing
+ * directly to the user's working directory: always true for suggestion explorations, project chats
+ * using a project folder, and requirements-clarification (`discovery`) chats (including folderless
+ * projects whose `cwd` is `defaultCwd`).
+ * Mirrors `chat_requires_own_worktree` in `bend/projects.bend`.
+ */
+export function chatRequiresOwnWorktree(isSuggestion: boolean, hasProjectFolder: boolean, isDiscovery: boolean): boolean {
+  return isSuggestion || hasProjectFolder || isDiscovery;
+}
+
+/**
+ * Whether `Orchestrator.applyAgentWork()` may apply worktree changes directly into the working
+ * directory: refused for requirements-clarification (`discovery`) chats (for both team and per-agent
+ * worktrees, whether foldered or folderless) and refused for a project folder's team worktree (which
+ * reaches the project folder only through `shareWork()`).
+ * Mirrors `chat_allows_apply_work` in `bend/projects.bend`.
+ */
+export function chatAllowsApplyWork(isDiscovery: boolean, isTeamWorktree: boolean, hasProjectFolder: boolean): boolean {
+  if (isDiscovery) return false;
+  if (isTeamWorktree && hasProjectFolder) return false;
+  return true;
+}

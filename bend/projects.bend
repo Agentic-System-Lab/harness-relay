@@ -2771,3 +2771,37 @@ def project_chat_shares_work(
       True{}
     case _ _ _:
       False{}
+
+# Mirrors `chatRequiresOwnWorktree()` in `src/shared/projectDiscovery.ts` and `Orchestrator` `ownWorktree`:
+# A writable discovery chat ALWAYS runs in its own isolated team worktree (even in a folderless project
+# whose `cwd` is `defaultCwd`), never writing directly to the user's working directory.
+def chat_requires_own_worktree(
+  is_suggestion: Bool,
+  has_project_folder: Bool,
+  is_discovery: Bool
+) -> Bool:
+  match is_suggestion has_project_folder is_discovery:
+    case True{} _ _:
+      True{}
+    case _ True{} _:
+      True{}
+    case _ _ True{}:
+      True{}
+    case False{} False{} False{}:
+      False{}
+
+# Mirrors `chatAllowsApplyWork()` in `src/shared/projectDiscovery.ts` and `Orchestrator.applyAgentWork()`:
+# Discovery chats NEVER apply worktree edits directly (neither team nor per-agent worktrees, foldered or
+# folderless), and project-folder team worktrees reach the project folder only through `shareWork()`.
+def chat_allows_apply_work(
+  is_discovery: Bool,
+  is_team_worktree: Bool,
+  has_project_folder: Bool
+) -> Bool:
+  match is_discovery is_team_worktree has_project_folder:
+    case True{} _ _:
+      False{}
+    case False{} True{} True{}:
+      False{}
+    case False{} _ _:
+      True{}

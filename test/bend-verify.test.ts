@@ -470,6 +470,8 @@ import { LongTermMemory, applyTidy } from '../src/server/memory';
 import { endpointProblem } from '../src/server/push';
 import { retryDelayMs } from '../src/shared/tracking';
 import {
+  chatAllowsApplyWork,
+  chatRequiresOwnWorktree,
   discoveryBarActionAllowed,
   discoveryBarMode,
   discoveryCanStartSynthesis,
@@ -17339,6 +17341,30 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
             if (isDiscovery) store.setTaskRole(id, 'discovery');
             const conv = store.get(id)!;
             expect(sharesWithProject(store, conv), `storeShare:${isDiscovery}/${hasProjectFolder}/${perm}`).toBe(bendShares);
+          }
+        }
+      }
+
+      // 3. Exhaustive 2 x 2 x 2 cross-check of chat_requires_own_worktree and chat_allows_apply_work.
+      for (const isSuggestion of [false, true]) {
+        for (const hasProjectFolder of [false, true]) {
+          for (const isDiscovery of [false, true]) {
+            const bendOwn = Boolean(projects.chat_requires_own_worktree!(isSuggestion, hasProjectFolder, isDiscovery));
+            expect(
+              chatRequiresOwnWorktree(isSuggestion, hasProjectFolder, isDiscovery),
+              `ownWt:${isSuggestion}/${hasProjectFolder}/${isDiscovery}`,
+            ).toBe(bendOwn);
+          }
+        }
+      }
+      for (const isDiscovery of [false, true]) {
+        for (const isTeamWorktree of [false, true]) {
+          for (const hasProjectFolder of [false, true]) {
+            const bendApply = Boolean(projects.chat_allows_apply_work!(isDiscovery, isTeamWorktree, hasProjectFolder));
+            expect(
+              chatAllowsApplyWork(isDiscovery, isTeamWorktree, hasProjectFolder),
+              `applyWork:${isDiscovery}/${isTeamWorktree}/${hasProjectFolder}`,
+            ).toBe(bendApply);
           }
         }
       }

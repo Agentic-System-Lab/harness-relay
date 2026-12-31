@@ -6219,7 +6219,7 @@ export interface TaskGroupInfo {
   budget?: BudgetLimit;
 }
 
-/** Special role of a thread inside a project (`'discovery'` for a read-only requirements clarification chat). */
+/** Special role of a thread inside a project (`'discovery'` for a requirements clarification chat). */
 export type TaskThreadRole = 'discovery';
 
 /** Why an idle project task is stalling downstream held tasks or another task awaiting its reply (`TaskThread.stalled`). */

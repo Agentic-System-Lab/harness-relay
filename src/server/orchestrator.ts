@@ -355,6 +355,8 @@ import {
   syncedDiscoveryLeadAgent,
 } from './projectDiscovery';
 import {
+  chatAllowsApplyWork,
+  chatRequiresOwnWorktree,
   discoveryCanStartSynthesis,
   discoveryClarifyAction,
   discoveryPermissionLevel,
@@ -6818,6 +6820,7 @@ export class Orchestrator {
     const labels = projectRootLabels([root, ...currentExtra]);
     const unsharedHits: string[] = [];
     for (const conv of affectedChats) {
+      if (conv.taskRole === 'discovery') continue;
       for (const removed of removedRoots) {
         const wts = Object.values(conv.worktrees ?? {})
           .flat()
@@ -9206,9 +9209,13 @@ export class Orchestrator {
       await this.giveProjectFolder(id, joined, copyFrom, extraRoots).catch((err) =>
         console.warn('[orchestrator] could not give a branch its project folder:', (err as Error).message),
       );
-      // Its source's worktree copied: it has to share what its source had not.
-      const source = conv.settings.cwd === joined ? this.store.taskUnshared(conv.id) : undefined;
-      if (source !== undefined) this.store.setTaskUnshared(id, source);
+      // Its source's worktree copied: it has to share what its source had not (discovery chats never share).
+      if (chat.taskRole === 'discovery') {
+        this.store.setTaskUnshared(id, false);
+      } else {
+        const source = conv.settings.cwd === joined ? this.store.taskUnshared(conv.id) : undefined;
+        if (source !== undefined) this.store.setTaskUnshared(id, source);
+      }
       chat = this.store.get(id) ?? chat;
     }
     // The diffs of the copied replies stay viewable here, also once the original is deleted.
@@ -10195,8 +10202,13 @@ export class Orchestrator {
       // A chat that explores a suggestion, which may run with no one watching, never takes the folders from the
       // user's own chats: its team works in its own worktree, and what it changes reaches them once applied. A
       // project's chat working in its folder never writes there either: its team works in its own worktree of
-      // it, which it shares back (`shareWork()`).
-      const ownWorktree = exploresSuggestion(conv) || projectFolderOf(this.store, conv) !== undefined;
+      // it, which it shares back (`shareWork()`). A requirements-clarification (`discovery`) chat always works in
+      // its own isolated worktree too (even in folderless projects), and never shares or applies changes back.
+      const ownWorktree = chatRequiresOwnWorktree(
+        exploresSuggestion(conv),
+        projectFolderOf(this.store, conv) !== undefined,
+        conv.taskRole === 'discovery',
+      );
       // The review alone writes nothing: it takes no folder, and reads the team's work where it is.
       if (writes && isReadOnlyReview) ws.isolated = ws.team = pending || ownWorktree;
       else if (writes) decide(writes, pending || ownWorktree);
@@ -11530,8 +11542,10 @@ export class Orchestrator {
     const conv = this.store.get(convId);
     if (!conv || this.deleting.has(convId)) throw new HttpError(404, t().conversationNotFound);
     const team = agentId === TEAM_WORKTREE;
-    // A project's chat puts its team's work into the project's folder by sharing it (`shareWork()`), checked first.
-    if (team && projectFolderOf(this.store, conv)) throw new HttpError(409, t().projectApplyShares);
+    // Discovery chats never apply changes; a project's chat puts its team's work into the project's folder via `shareWork()`.
+    if (!chatAllowsApplyWork(conv.taskRole === 'discovery', team, Boolean(projectFolderOf(this.store, conv)))) {
+      throw new HttpError(409, conv.taskRole === 'discovery' ? t().discoveryCannotApply : t().projectApplyShares);
+    }
     if (!conv.worktrees[agentId]?.length) throw new HttpError(404, team ? t().noTeamWorktree : t().noWorktree);
     if (conv.worktrees[agentId]!.some((w) => w.needsReset)) throw new HttpError(409, t().resultStale);
     const abort = new AbortController();
