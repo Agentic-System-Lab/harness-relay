@@ -1,8 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { needsOf } from '../shared/notify';
+import { firstRunSpotlightStep } from '../shared/coaching';
 import { workspaceAskButtonStatus } from '../shared/workspaceAsk';
 import {
   cwdsOf,
+  type CoachingNudgeKind,
+  type CoachingPlaybookId,
+  type CoachingSnapshot,
   type ConversationGroup,
   ConversationSummary,
   GitRequirement,
@@ -27,6 +31,7 @@ import { meetingManager } from './meetingManager';
 import { ttsPlayer } from './ttsPlayer';
 import { replyElementId, revealMessage } from './review';
 import { Home } from './components/Home';
+import { FirstRunSpotlight } from './components/FirstRunSpotlight';
 import { taskGroupName, taskThreads } from './taskGroups';
 import { InboxButton } from './components/InboxButton';
 import { LogoSpinner } from './components/Logo';
@@ -93,7 +98,15 @@ import {
 import { useDialogsHeld, useDialogsOpen } from './components/useDialog';
 import { useSidebarDrawer } from './components/useSidebarDrawer';
 import { type ReportKind } from './report';
-import { pendingTour, readGuide, shouldShowFirstRunSteps } from './tour';
+import { pendingTour, readGuide, shouldShowFirstRunSteps, type TopicId } from './tour';
+import {
+  dismissCoachingNudge,
+  dismissHomeCoaching,
+  dismissSpotlight,
+  readDismissedNudges,
+  readHomeCoachingDismissed,
+  readSpotlightDismissed,
+} from './coaching';
 
 // Loaded when first opened, not with the page: Settings and its panels, and the guided tour.
 const SettingsPage = lazyPart(() => import('./components/SettingsPage').then((m) => m.SettingsPage));
@@ -231,7 +244,12 @@ function RelayApp() {
   // left to read, the home page asks about them.
   const [tourStart] = useState(pendingTour);
   const [tourOpen, setTourOpen] = useState(false);
+  const [tourTopic, setTourTopic] = useState<TopicId | undefined>(undefined);
   const [tourAsk, setTourAsk] = useState(tourStart === 'ask');
+  const [coachingSnapshot, setCoachingSnapshot] = useState<CoachingSnapshot | null>(null);
+  const [homeCoachingDismissed, setHomeCoachingDismissed] = useState(() => readHomeCoachingDismissed());
+  const [spotlightDismissed, setSpotlightDismissed] = useState(() => readSpotlightDismissed());
+  const [dismissedNudges, setDismissedNudges] = useState<Set<CoachingNudgeKind>>(() => readDismissedNudges());
   const [reportOpen, setReportOpen] = useState<false | { kind?: ReportKind }>(false);
   const openReport = useCallback((kind?: ReportKind) => setReportOpen({ kind }), []);
   // Global read-only Ask the Lead Member right-hand side panel (runs in the background on the server).
@@ -260,13 +278,30 @@ function RelayApp() {
     setLeadAskOpen((open) => !open);
   }, []);
   const openTour = () => {
+    setTourTopic(undefined);
     setTourAsk(false);
     setTourOpen(true);
   };
+  const openTourAt = useCallback((topic: TopicId) => {
+    setTourTopic(topic);
+    setTourAsk(false);
+    setTourOpen(true);
+  }, []);
   const closeTour = () => {
+    setTourTopic(undefined);
     setTourAsk(false);
     setTourOpen(false);
   };
+  const refreshCoaching = useCallback(() => {
+    api
+      .coaching()
+      .then((snap) => setCoachingSnapshot(snap))
+      .catch(() => undefined);
+  }, []);
+  const startCoachingPlaybook = useCallback((playbook: CoachingPlaybookId) => {
+    setChatDraft({ ...emptyChatDraft, pendingPlaybook: playbook });
+    navigate({ page: 'new' });
+  }, []);
   const startNewMeeting = useCallback(async () => {
     setSidebarOpen(false);
     try {
@@ -307,6 +342,9 @@ function RelayApp() {
   const [scheduleError, setScheduleError] = useState('');
   const [settingsReturn, setSettingsReturn] = useState<SettingsReturn>();
   const [conversations, setConversations] = useState<ConversationSummary[]>([]);
+  useEffect(() => {
+    if (route.page === 'home' || route.page === 'settings' || route.page === 'new') refreshCoaching();
+  }, [route.page, conversations.length, refreshCoaching]);
   /** The chats waiting for the user's decision: the menu button says so while the drawer is closed (10.6). */
   const deciding = conversations.filter((c) => c.waiting).length;
   const [pins, setPins] = useState<PendingPins>({});
@@ -1112,6 +1150,35 @@ function RelayApp() {
                   firstRunSteps={firstRunSteps}
                   // How many members can answer (undefined until the server said): none, and the first step is adding one.
                   members={providers.length ? providers.filter((p) => providerState(p) === 'ok').length : undefined}
+                  coaching={
+                    coachingSnapshot && !firstRunSteps
+                      ? {
+                          snapshot: coachingSnapshot,
+                          dismissed: homeCoachingDismissed,
+                          dismissedNudges,
+                          onStartPlaybook: startCoachingPlaybook,
+                          onOpenMindsetTour: () => openTourAt('mindset'),
+                          onDismissCard: () => {
+                            dismissHomeCoaching();
+                            setHomeCoachingDismissed(true);
+                          },
+                          onDismissNudge: (kind) => setDismissedNudges(dismissCoachingNudge(kind)),
+                        }
+                      : coachingSnapshot && spotlightDismissed
+                        ? {
+                            snapshot: coachingSnapshot,
+                            dismissed: homeCoachingDismissed,
+                            dismissedNudges,
+                            onStartPlaybook: startCoachingPlaybook,
+                            onOpenMindsetTour: () => openTourAt('mindset'),
+                            onDismissCard: () => {
+                              dismissHomeCoaching();
+                              setHomeCoachingDismissed(true);
+                            },
+                            onDismissNudge: (kind) => setDismissedNudges(dismissCoachingNudge(kind)),
+                          }
+                        : undefined
+                  }
                   onNewMeeting={() => void startNewMeeting()}
                   onNewGroup={() => {
                     setCollapsed(false);
@@ -1185,6 +1252,7 @@ function RelayApp() {
                 onPin={pinConversation}
                 onChanged={refreshConversations}
                 onDeleted={handleConversationDeleted}
+                onOpenMindsetTour={() => openTourAt('mindset')}
               />
             )}
             {route.page === 'task' && (
@@ -1266,7 +1334,7 @@ function RelayApp() {
         )}
         {tourOpen && (
           <Deferred onClose={closeTour}>
-            <Onboarding onClose={closeTour} />
+            <Onboarding onClose={closeTour} initialTopic={tourTopic} />
           </Deferred>
         )}
         {reportOpen && (
@@ -1320,6 +1388,24 @@ function RelayApp() {
             onClose={closeGitInstall}
           />
         )}
+        <FirstRunSpotlight
+          step={firstRunSpotlightStep({
+            coachingMode: coachingSnapshot ? coachingSnapshot.enabled : true,
+            firstRunSteps,
+            providersLoaded: providers.length > 0,
+            hasReadyMember: providers.some((p) => providerState(p) === 'ok'),
+            dismissed: spotlightDismissed,
+            modalOpen: Boolean(
+              tourOpen || inboxOpen || reportOpen || sandboxOpen || envItems || offer || gitOffer || leadAskOpen || branchSource,
+            ),
+            route: route.page === 'home' || route.page === 'settings' || route.page === 'new' ? route.page : 'other',
+          })}
+          settingsSection={route.page === 'settings' ? route.section : undefined}
+          onDismiss={() => {
+            dismissSpotlight();
+            setSpotlightDismissed(true);
+          }}
+        />
       </div>
     </MemberProfileProvider>
   );

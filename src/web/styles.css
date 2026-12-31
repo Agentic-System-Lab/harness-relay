@@ -20816,3 +20816,467 @@ mark.side-follow-up-mark:focus-visible {
     padding: 10px;
   }
 }
+
+/* AI collaboration coaching: 4-stage milestone card, New Chat playbooks, safety cue, Focus tip, Tour progress */
+.coaching-card {
+  width: min(680px, 100%);
+  max-width: 100%;
+  margin-top: 24px;
+  padding: 16px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  text-align: left;
+  box-sizing: border-box;
+}
+
+.coaching-card-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+}
+
+.coaching-card-heading {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-width: 0;
+}
+
+.coaching-card-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--muted);
+  flex-shrink: 0;
+}
+
+.coaching-card-heading h2 {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+.coaching-card-progress {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--muted);
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  padding: 2px 8px;
+}
+
+.coaching-card-head-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.coaching-card-sub {
+  margin: 6px 0 12px;
+  line-height: 1.5;
+}
+
+.coaching-stages {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.coaching-stage {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 12px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  min-width: 0;
+}
+
+.coaching-stage.next {
+  border-color: var(--text);
+}
+
+.coaching-stage.done {
+  opacity: 0.88;
+}
+
+.coaching-stage-mark {
+  width: 22px;
+  height: 22px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  margin-top: 1px;
+}
+
+.coaching-stage.done .coaching-stage-mark {
+  border-color: var(--ok);
+  background: color-mix(in srgb, var(--ok) 14%, transparent);
+  color: var(--ok);
+}
+
+.coaching-stage.next .coaching-stage-mark {
+  border-color: var(--text);
+  color: var(--text);
+}
+
+.coaching-stage-body {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  flex: 1;
+}
+
+.coaching-stage-title-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.coaching-stage-title {
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+.coaching-next-pill {
+  font-size: 11px;
+  font-weight: 500;
+  padding: 1px 7px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+}
+
+.coaching-stage-desc {
+  margin: 0;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.coaching-stage-action {
+  margin-top: 6px;
+  display: flex;
+}
+
+.coaching-nudge-strip,
+.focus-coaching-tip {
+  margin-top: 12px;
+  padding: 10px 12px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+}
+
+.coaching-nudge-text,
+.focus-coaching-tip-text {
+  margin: 0;
+  flex: 1 1 200px;
+  min-width: 0;
+  color: var(--text);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.coaching-nudge-actions,
+.focus-coaching-tip-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.coaching-playbooks {
+  margin-top: 10px;
+  padding: 12px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.coaching-playbooks-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 8px;
+}
+
+.coaching-playbooks-title {
+  font-weight: 600;
+  color: var(--text);
+}
+
+.coaching-playbook-list {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.coaching-playbook-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  padding: 10px 12px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+  min-width: 0;
+}
+
+.coaching-playbook-btn:hover {
+  border-color: var(--text);
+}
+
+.coaching-playbook-label {
+  font-size: 13.5px;
+  font-weight: 600;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+
+.coaching-playbook-badge {
+  font-size: 11.5px;
+  color: var(--muted);
+  line-height: 1.3;
+}
+
+.coaching-safety-cue {
+  margin: 10px 0 0;
+  padding: 8px 12px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.tour-milestones {
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+}
+
+.tour-milestones-progress {
+  margin: 0 0 8px;
+  font-weight: 500;
+}
+
+.tour-milestones-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.tour-milestones-list li {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+}
+
+.tour-milestones-list li > div {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.tour-milestones-list strong {
+  font-size: 13.5px;
+  font-weight: 600;
+}
+
+@media (max-width: 640px) {
+  .coaching-stages,
+  .coaching-playbook-list {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .coaching-card {
+    padding: 12px;
+  }
+}
+
+@media (pointer: coarse) {
+  .coaching-card button,
+  .coaching-card a.small-button,
+  .coaching-playbook-btn,
+  .focus-coaching-tip button,
+  .focus-coaching-tip a.small-button {
+    min-height: 44px;
+  }
+  .coaching-card-dismiss,
+  .coaching-nudge-close,
+  .focus-coaching-tip-close {
+    min-width: 44px;
+    min-height: 44px;
+  }
+}
+
+/* First-run light-and-shadow spotlight overlay (FirstRunSpotlight.tsx) */
+.spotlight-root {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  pointer-events: none;
+}
+
+.spotlight-scrim {
+  position: fixed;
+  background: rgba(12, 12, 16, 0.62);
+  backdrop-filter: blur(1.5px);
+  pointer-events: auto;
+  transition: background 0.2s ease;
+}
+
+.spotlight-scrim-full {
+  inset: 0;
+}
+
+.spotlight-ring {
+  position: fixed;
+  border-radius: 14px;
+  border: 2px solid rgba(255, 255, 255, 0.92);
+  box-shadow:
+    0 0 0 4px rgba(255, 255, 255, 0.22),
+    0 0 28px 6px rgba(255, 255, 255, 0.28);
+  pointer-events: none;
+  animation: spotlight-halo 2.2s ease-in-out infinite;
+}
+
+@keyframes spotlight-halo {
+  0%,
+  100% {
+    box-shadow:
+      0 0 0 4px rgba(255, 255, 255, 0.22),
+      0 0 24px 4px rgba(255, 255, 255, 0.24);
+  }
+  50% {
+    box-shadow:
+      0 0 0 7px rgba(255, 255, 255, 0.34),
+      0 0 36px 8px rgba(255, 255, 255, 0.38);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .spotlight-ring {
+    animation: none;
+  }
+}
+
+.spotlight-popover {
+  position: fixed;
+  z-index: 62;
+  width: min(400px, calc(100vw - 24px));
+  max-width: calc(100vw - 24px);
+  padding: 14px 16px;
+  background: var(--bg);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  box-shadow: var(--shadow);
+  pointer-events: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  box-sizing: border-box;
+}
+
+.spotlight-popover-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.spotlight-step-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  padding: 2px 9px;
+}
+
+.spotlight-popover-title {
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+.spotlight-popover-body {
+  margin: 0;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.spotlight-popover-actions {
+  margin-top: 4px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+@media (pointer: coarse) {
+  .spotlight-popover button,
+  .spotlight-popover a.button-link {
+    min-height: 44px;
+  }
+}
+
+.tour-milestones summary {
+  cursor: pointer;
+  list-style: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.tour-milestones summary::-webkit-details-marker {
+  display: none;
+}
+
+.tour-milestones[open] .tour-milestones-list {
+  margin-top: 8px;
+}

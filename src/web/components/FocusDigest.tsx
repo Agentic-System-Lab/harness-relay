@@ -1,6 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
+import type { CoachingNudgeKind } from '../../shared/types';
+import { coachingFocusTipVisible } from '../../shared/coaching';
 import { buildRoundDigestScript } from '../../shared/speechScript';
 import { api } from '../api';
+import { targetForCoachingNudge } from '../coaching';
 import { asksForReview, type NeedsItem, type RoundDigest } from '../focus';
 import { useI18n } from '../i18n';
 import { replyElementId, revealMessage, revealQuote, reviewElementId } from '../review';
@@ -26,6 +29,10 @@ export function FocusDigest({
   digest,
   running,
   leadReview,
+  coachingEnabled,
+  coachingNudge,
+  onDismissCoachingNudge,
+  onOpenMindsetTour,
 }: {
   convId?: string;
   convTitle?: string;
@@ -34,6 +41,11 @@ export function FocusDigest({
   running: boolean;
   /** Lead review is on for the chat: without it, the digest says how to get the lead member's review. */
   leadReview: boolean;
+  /** Optional quiet workflow coaching tip shown only when idle, nothing needs the user, and coaching is on. */
+  coachingEnabled?: boolean;
+  coachingNudge?: CoachingNudgeKind | null;
+  onDismissCoachingNudge?: (kind: CoachingNudgeKind) => void;
+  onOpenMindsetTour?: () => void;
 }) {
   const { t, lang } = useI18n();
   const ttsSnap = useTtsSnapshot();
@@ -58,7 +70,16 @@ export function FocusDigest({
   // The round's review skipped or failed: said where its summary would be (its card, under the digest, can have it done).
   const note = running || review ? undefined : digest.reviewNote;
   const hint = asksForReview({ running, reviewed: Boolean(review || note), leadReview, lines: lines.length });
-  if (!items.length && !review && !note && !lines.length) return null;
+  const showCoachingTip = coachingFocusTipVisible({
+    enabled: Boolean(coachingEnabled),
+    running,
+    hasPendingNeed: items.length > 0,
+    isSharePage: false,
+    nudge: coachingNudge ?? null,
+  });
+  const nudgeCopy = showCoachingTip && coachingNudge ? t.coaching.nudges[coachingNudge] : undefined;
+  const nudgeTarget = showCoachingTip && coachingNudge ? targetForCoachingNudge(coachingNudge) : undefined;
+  if (!items.length && !review && !note && !lines.length && !showCoachingTip) return null;
 
   const label = (item: NeedsItem): string => {
     // A member by its @name, as in the chat; the lead member by its name alone.
@@ -254,6 +275,33 @@ export function FocusDigest({
             })}
           </ul>
           {hint && <p className="muted small focus-hint">{t.focus.noReview}</p>}
+        </div>
+      )}
+      {showCoachingTip && coachingNudge && nudgeCopy && nudgeTarget && (
+        <div className="focus-coaching-tip" role="note" aria-label={t.coaching.focusTipLabel}>
+          <p className="focus-coaching-tip-text small">{nudgeCopy.text}</p>
+          <div className="focus-coaching-tip-actions">
+            {nudgeTarget.openTour && onOpenMindsetTour ? (
+              <button type="button" className="ghost small-button" onClick={onOpenMindsetTour}>
+                {nudgeCopy.action}
+              </button>
+            ) : nudgeTarget.href ? (
+              <a className="ghost small-button button-link" href={nudgeTarget.href}>
+                {nudgeCopy.action}
+              </a>
+            ) : null}
+            {onDismissCoachingNudge && (
+              <button
+                type="button"
+                className="icon-button focus-coaching-tip-close"
+                aria-label={t.coaching.nudgeDismiss}
+                title={t.coaching.nudgeDismiss}
+                onClick={() => onDismissCoachingNudge(coachingNudge)}
+              >
+                ×
+              </button>
+            )}
+          </div>
         </div>
       )}
     </section>

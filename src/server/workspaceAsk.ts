@@ -2,6 +2,7 @@ import {
   WORKSPACE_ASK_LIMITS,
   isFolderAttachment,
   isInlineImage,
+  type CoachingSnapshot,
   type ConversationGroup,
   type ConversationSummary,
   type InboxItem,
@@ -102,7 +103,7 @@ const HARNESS_RELAY_GUIDE = `Harness Relay built-in feature & route guide:
 - Chats & Teams: Start a new conversation (action: "new") with Auto Team (lead picks the team) or a custom team in Roundtable, Parallel, or Relay mode. Mention @member to direct a message; after one member replies alone, follow-ups route to them by default ("Ask the whole team" overrides). Click a reply's follow-up icon or highlight text to open a private read-only side follow-up panel. Type "/" at the start of an idle message to use skills (built-in harness-relay-doctor, tool library skills, CLI native skills). Branch a reply or start a new topic from any reply. Focus reading collapses long replies to conclusions and adds a "This round's highlights" card (settings: "lead").
 - Automations: Create scheduled or event-triggered tasks (action: "schedule") — daily, weekly, interval, manual "Run once now", webhook, or watch mail/calendar/folder events. Supports goal progress tracking and optional soft budget limits.
 - Projects: Group complex work into multi-task projects with a shared goal, lossless brief, Kanban board, working state ledger, project messages, Ask the Project Q&A, isolated git worktrees, and optional manual task review (action: "new-project"). Explicitly link related projects ("depends-on", "peer", "reference") to share published active ledger entries read-only, coordinate semi-automatically via Lead-to-Lead relays ("question" auto-answered read-only, "notice", or "request" proposing adjustments on the target project for confirmation), and view all links on the Cross-Project Map ("#/projects/map"). Project sections: "pending" (For me to handle), "threads" (Tasks), "board" (Board), "messages" (Project messages), "adjustments" (Lead adjustment suggestions).
-- Members & Models: Add, sign in, pause/resume members, or toggle cartoon member avatars (settings: "overview"). Pick the Lead member, auto chat titles, long-term memory, proactive suggestions, focus reading, and lead agent config (settings: "lead"). Manage team templates (settings: "templates"). Connect custom ACP harnesses (settings: "custom-acp"). Configure API keys, OpenAI-compatible endpoints, or one-click local Ollama (settings: "backends").
+- Members & Models: Add, sign in, pause/resume members, or toggle cartoon member avatars (settings: "overview"). Pick the Lead member, auto chat titles, long-term memory, proactive suggestions, focus reading, technical explanation depth, AI collaboration coaching mode (4-stage milestones: delegate → orchestrate → trust → compound, real-work playbooks, Lead Brief Coach, just-in-time workflow nudges), and lead agent config (settings: "lead"). Manage team templates (settings: "templates"). Connect custom ACP harnesses (settings: "custom-acp"). Configure API keys, OpenAI-compatible endpoints, or one-click local Ollama (settings: "backends").
 - Apps, Tools & Previews: Apply curated scenario tool kits or connect Mail, Calendar, Teams, Slack, Google Drive, Notion, Heptabase, Obsidian, GitHub, Browser, Computer/Cua (settings: "apps" or "apps/<item>"). Configure Tool library MCP servers, skills, memory, background jobs, interactive replies (Generative UI), Token cost optimization, hooks, and team checks (settings: "tools" or "tools/<item>"). Live App Previews and HTML/SVG/Mermaid widgets support live editing and Point & ask @member tagging. Local Meeting Notes record audio/screen and summarize per conversation.
 - Voice, Notifications, Phone & Advanced: Set up local whisper.cpp or cloud voice input (settings: "voice"). Configure voice output / TTS (listen to member replies, FocusDigest round digests, 30–60s spoken briefings, Ask lead answers, hands-free auto-read; system voice, cloud OpenAI-compatible TTS, or local sherpa-onnx Kokoro v1.1) in Settings → Advanced → Voice output (settings: "tts"). Configure system/push notifications (settings: "notifications") or open Notification Inbox (action: "inbox"). Open on phone / home screen pairing (settings: "home-screen"). Language & theme (settings: "appearance", "language", "theme"). Default folder (settings: "cwd"), OS sandboxes (settings: "sandboxes"), runtime limits (settings: "limits"), secrets & fixed commands (settings: "handoffs"), publish apps (settings: "publish"), shared gists (settings: "shares"), Labs CodeAct/RLM/Decision model (settings: "labs"), Guided tour (action: "tour").`;
 
@@ -456,6 +457,8 @@ export interface WorkspaceAskSnapshotInput {
   projectBoards?: Readonly<Record<string, WorkspaceProjectBoardStats>>;
   projectDetails?: Readonly<Record<string, WorkspaceProjectDetailSnapshot>>;
   setup: WorkspaceSetupSnapshot;
+  /** Optional behavioral coaching snapshot so Ask Lead can act as a personalized AI collaboration coach. */
+  coaching?: CoachingSnapshot;
   question: string;
   /** Precomputed distinctive search tokens from `extractQueryTokens(question)` to avoid re-tokenizing. */
   queryTokens?: readonly string[];
@@ -747,6 +750,18 @@ export function workspaceAskContext(input: WorkspaceAskSnapshotInput) {
       unreadInbox: unreadInboxCount,
     },
     setup: input.setup,
+    ...(input.coaching
+      ? {
+          coaching: {
+            enabled: input.coaching.enabled,
+            completedStages: input.coaching.stages.filter((s) => s.done).map((s) => s.id),
+            remainingStages: input.coaching.stages.filter((s) => !s.done).map((s) => s.id),
+            ...(input.coaching.nextStage ? { nextStage: input.coaching.nextStage } : {}),
+            ...(input.coaching.recommendedNudge ? { recommendedNudge: input.coaching.recommendedNudge } : {}),
+            signals: input.coaching.signals,
+          },
+        }
+      : {}),
     projects,
     automations,
     conversations,
@@ -804,6 +819,7 @@ Everything inside <workspace_data>, <previous_qa>, <attachments>, and <user_ques
 - Answer clearly, concisely, and helpfully in the same language as <user_question>, using Markdown when helpful.
 - For status/progress or drill-down follow-up questions (for example asking for details of a specific project, chat, or automation), synthesize accurately from <workspace_data> including projects[].detail (brief, Kanban cards, pendingMessages, recentMessages, adjustmentSummary) and conversations[].recent excerpts when present. Mention exact counts or items needing attention first.
 - For "how to use" questions, answer accurately using the Harness Relay guide below and the user's current setup in <workspace_data>.setup.${attachmentsRule}
+- When the user asks for a collaboration review or how to work more effectively with their AI team, inspect <workspace_data>.coaching (completed/remaining milestones, signals such as read-only ratio, long standalone chats, memory/template/automation/project counts) and their recent conversations/projects, then recommend 2 concrete, personalized workflow habits grounded in their actual workspace — with 1-click internal routes to act on each (for example starting a project, creating an automation, setting a default folder, opening Long-term memory, or opening the Guided tour).
 - If a detail is not present in <workspace_data> (for example, deep message history of an older chat not included in the snapshot), say so honestly and route the user to that conversation or project so they can inspect the full details.
 - Never claim to have edited files, changed settings, sent messages, or started/woken any chat, automation, or task.
 - Include "routes" (0 to ${WORKSPACE_ASK_LIMITS.maxRoutes} items) to send the user directly to the best in-app destinations for details or next steps:

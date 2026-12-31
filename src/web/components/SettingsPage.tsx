@@ -611,6 +611,7 @@ export function SettingsPage({
                   chatTitles={settings.chatTitles}
                   focusReading={settings.focusReading}
                   techDepth={settings.techDepth}
+                  coachingMode={settings.coachingMode}
                   providers={providers}
                   providerSettings={settings.providers}
                   catalog={catalog}
@@ -1294,6 +1295,7 @@ function LeadCard({
   chatTitles,
   focusReading,
   techDepth: savedTechDepth,
+  coachingMode: savedCoachingMode,
   providers,
   providerSettings,
   catalog,
@@ -1307,6 +1309,8 @@ function LeadCard({
   focusReading: boolean;
   /** Default technical explanation depth, as saved (its row's draft until the card's Save). */
   techDepth: TechDepth;
+  /** Whether AI collaboration coaching mode is enabled, as saved (its row's draft until the card's Save). */
+  coachingMode: boolean;
   providers: ProviderStatus[];
   providerSettings: ProviderSettingsView[];
   catalog: ProviderModels[];
@@ -1327,6 +1331,8 @@ function LeadCard({
   useEffect(() => setFocus(focusReading), [focusReading]);
   const [techDepth, setTechDepth] = useState<TechDepth>(savedTechDepth);
   useEffect(() => setTechDepth(savedTechDepth), [savedTechDepth]);
+  const [coachingMode, setCoachingMode] = useState(savedCoachingMode);
+  useEffect(() => setCoachingMode(savedCoachingMode), [savedCoachingMode]);
   const [memoryDraft, setMemoryDraft] = useState<Partial<MemorySettings>>({});
   const [memorySaved, setMemorySaved] = useState<MemoryView>();
   const [suggestionsDraft, setSuggestionsDraft] = useState<Partial<SuggestionSettings>>({});
@@ -1358,6 +1364,7 @@ function LeadCard({
     titles === chatTitles &&
     focus === focusReading &&
     techDepth === savedTechDepth &&
+    coachingMode === savedCoachingMode &&
     !changes(memoryDraft) &&
     !changes(suggestionsDraft);
 
@@ -1368,13 +1375,21 @@ function LeadCard({
     setBusy(true);
     setError('');
     try {
-      if (!leadUnchanged || routingChanged || titles !== chatTitles || focus !== focusReading || techDepth !== savedTechDepth) {
+      if (
+        !leadUnchanged ||
+        routingChanged ||
+        titles !== chatTitles ||
+        focus !== focusReading ||
+        techDepth !== savedTechDepth ||
+        coachingMode !== savedCoachingMode
+      ) {
         const view = await api.updateSettings({
           ...(leadUnchanged ? {} : { lead: leadUpdate(lead) }),
           ...(routingChanged ? { leadByKind: routingDraft } : {}),
           ...(titles !== chatTitles ? { chatTitles: titles } : {}),
           ...(focus !== focusReading ? { focusReading: focus } : {}),
           ...(techDepth !== savedTechDepth ? { techDepth } : {}),
+          ...(coachingMode !== savedCoachingMode ? { coachingMode } : {}),
         });
         // The next chat this browser opens opens as it will stay (`focusReading()`).
         saveFocusReading(browserStorage(), view.focusReading);
@@ -1547,6 +1562,9 @@ function LeadCard({
         <LibraryCategory id={LEAD_ROWS.techDepth} title={t.techDepth.title} hint={t.techDepth.summary}>
           <TechDepthSection value={techDepth} onChange={setTechDepth} />
         </LibraryCategory>
+        <LibraryCategory id={LEAD_ROWS.coaching} title={t.coaching.settings.title} hint={t.coaching.settings.summary}>
+          <CoachingModeSection on={coachingMode} onChange={setCoachingMode} />
+        </LibraryCategory>
       </div>
       {/* One Save for the whole card, at its bottom right, its "Saved" beside it. */}
       <div className="button-row end">
@@ -1617,6 +1635,23 @@ function TechDepthSection({ value, onChange }: { value: TechDepth; onChange: (de
           );
         })}
       </div>
+    </div>
+  );
+}
+
+/**
+ * Settings → Members → Lead member → Collaboration coaching (`SettingsView.coachingMode`):
+ * controls 4-stage progress, real-work workflow playbooks, Lead Brief Coach, and quiet workflow tips.
+ */
+function CoachingModeSection({ on, onChange }: { on: boolean; onChange: (on: boolean) => void }) {
+  const t = useT();
+  return (
+    <div className="chat-titles">
+      <p className="muted small">{t.coaching.settings.hint}</p>
+      <label className="check-row">
+        <input type="checkbox" checked={on} onChange={(e) => onChange(e.target.checked)} />
+        <span>{t.coaching.settings.on}</span>
+      </label>
     </div>
   );
 }

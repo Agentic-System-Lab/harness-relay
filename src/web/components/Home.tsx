@@ -1,10 +1,12 @@
 import { Fragment } from 'react';
-import type { ConversationSummary } from '../../shared/types';
+import type { CoachingNudgeKind, CoachingPlaybookId, CoachingSnapshot, ConversationSummary } from '../../shared/types';
+import { coachingHomeCardVisible } from '../../shared/coaching';
 import { fromHomeScreen } from '../alerts';
 import { hashFor, settingsHref } from '../route';
 import { useT } from '../i18n';
 import { useSeasonalTheme } from '../seasonal';
 import { AnimatedLogo } from './Logo';
+import { CoachingCard } from './CoachingCard';
 import { MenuButton } from './MenuButton';
 import { CheckIcon, ChevronIcon } from './icons';
 import { createItems } from './createMenu';
@@ -21,6 +23,7 @@ export function Home({
   welcome,
   firstRunSteps,
   members,
+  coaching,
   onNewMeeting,
   onNewGroup,
 }: {
@@ -32,6 +35,16 @@ export function Home({
   firstRunSteps?: boolean;
   /** How many members can answer; undefined until known. */
   members?: number;
+  /** Optional 4-stage AI collaboration milestone card shown while coaching mode is on and milestones remain. */
+  coaching?: {
+    snapshot: CoachingSnapshot;
+    dismissed: boolean;
+    dismissedNudges: ReadonlySet<CoachingNudgeKind>;
+    onStartPlaybook: (playbook: CoachingPlaybookId) => void;
+    onOpenMindsetTour: () => void;
+    onDismissCard: () => void;
+    onDismissNudge: (kind: CoachingNudgeKind) => void;
+  };
   /** Starts a fresh conversation ready for local meeting notes. */
   onNewMeeting?: () => void;
   /** New group, from the ▾: its name field opens in the sidebar. */
@@ -41,6 +54,15 @@ export function Home({
   const seasonal = useSeasonalTheme();
   // No member can answer yet: adding one is the first step, not a question.
   const noMember = members === 0;
+  const showCoachingCard = Boolean(
+    coaching &&
+    coachingHomeCardVisible({
+      enabled: coaching.snapshot.enabled,
+      hasReadyMember: (members ?? 0) > 0,
+      completedCount: coaching.snapshot.completedCount,
+      dismissed: coaching.dismissed,
+    }),
+  );
   return (
     <div className="page-center">
       <div className="home-hero">
@@ -101,6 +123,16 @@ export function Home({
           <a className="home-waiting" href={settingsHref('home-screen')}>
             {t.homeScreen.title}
           </a>
+        )}
+        {showCoachingCard && coaching && (
+          <CoachingCard
+            snapshot={coaching.snapshot}
+            dismissedNudges={coaching.dismissedNudges}
+            onStartPlaybook={coaching.onStartPlaybook}
+            onOpenMindsetTour={coaching.onOpenMindsetTour}
+            onDismissCard={coaching.onDismissCard}
+            onDismissNudge={coaching.onDismissNudge}
+          />
         )}
       </div>
     </div>

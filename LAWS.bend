@@ -26,6 +26,7 @@ import ./bend/project_share.bend as ProjShare
 import ./bend/open_dry_run.bend as OpenDryRun
 import ./bend/chat_clarify.bend as ChatClarify
 import ./bend/workspace_ops.bend as WorkOps
+import ./bend/coaching.bend as Coach
 
 # ============================================================================
 # Harness Relay Formal Laws (Bend 2)
@@ -12066,3 +12067,216 @@ law channel_auth_denies_invalid_credentials:
   for e: Bool
   for hc: Bool
   {WorkOps.channel_auth_accepted(e, False{}, hc, False{}) == False{} : Bool}
+
+# --- AI collaboration coaching & mindset progression (bend/coaching.bend) ---
+
+law coaching_off_hides_home_card:
+  for r: Bool
+  for done: Bool
+  for d: Bool
+  {Coach.coaching_home_card_visible(False{}, r, done, d) == False{} : Bool}
+
+law coaching_all_done_hides_home_card:
+  for e: Bool
+  for r: Bool
+  for d: Bool
+  {Coach.coaching_home_card_visible(e, r, True{}, d) == False{} : Bool}
+
+law coaching_no_member_hides_home_card:
+  for e: Bool
+  for done: Bool
+  for d: Bool
+  {Coach.coaching_home_card_visible(e, False{}, done, d) == False{} : Bool}
+
+law coaching_dismissed_hides_home_card:
+  for e: Bool
+  for r: Bool
+  for done: Bool
+  {Coach.coaching_home_card_visible(e, r, done, True{}) == False{} : Bool}
+
+law coaching_next_stage_none_when_all_done:
+  {Coach.next_stage(True{}, True{}, True{}, True{}) == Coach.StageNone{} : Coach.StageId}
+
+law coaching_off_suppresses_nudge:
+  for run: Bool
+  for need: Bool
+  for ef: Bool
+  for df: Bool
+  for ep: Bool
+  for dp: Bool
+  for em: Bool
+  for dm: Bool
+  for ea: Bool
+  for da: Bool
+  for eb: Bool
+  for db: Bool
+  {Coach.select_coaching_nudge(False{}, run, need, ef, df, ep, dp, em, dm, ea, da, eb, db) == Coach.NudgeNone{} : Coach.NudgeKind}
+
+law coaching_running_suppresses_nudge:
+  for en: Bool
+  for need: Bool
+  for ef: Bool
+  for df: Bool
+  for ep: Bool
+  for dp: Bool
+  for em: Bool
+  for dm: Bool
+  for ea: Bool
+  for da: Bool
+  for eb: Bool
+  for db: Bool
+  {Coach.select_coaching_nudge(en, True{}, need, ef, df, ep, dp, em, dm, ea, da, eb, db) == Coach.NudgeNone{} : Coach.NudgeKind}
+
+law coaching_pending_need_suppresses_nudge:
+  for en: Bool
+  for run: Bool
+  for ef: Bool
+  for df: Bool
+  for ep: Bool
+  for dp: Bool
+  for em: Bool
+  for dm: Bool
+  for ea: Bool
+  for da: Bool
+  for eb: Bool
+  for db: Bool
+  {Coach.select_coaching_nudge(en, run, True{}, ef, df, ep, dp, em, dm, ea, da, eb, db) == Coach.NudgeNone{} : Coach.NudgeKind}
+
+law coaching_try_folder_priority:
+  for ep: Bool
+  for dp: Bool
+  for em: Bool
+  for dm: Bool
+  for ea: Bool
+  for da: Bool
+  for eb: Bool
+  for db: Bool
+  {Coach.select_coaching_nudge(True{}, False{}, False{}, True{}, False{}, ep, dp, em, dm, ea, da, eb, db) == Coach.NudgeTryFolder{} : Coach.NudgeKind}
+
+law coaching_brief_coach_off_when_disabled:
+  for ac: Bool
+  for sc: Bool
+  for un: Bool
+  for nc: Bool
+  for pr: ChatClarify.ClarifyRounds
+  {Coach.brief_coach_active(False{}, ac, sc, un, nc, pr) == False{} : Bool}
+
+law coaching_brief_coach_off_on_schedule:
+  for cm: Bool
+  for ac: Bool
+  for un: Bool
+  for nc: Bool
+  for pr: ChatClarify.ClarifyRounds
+  {Coach.brief_coach_active(cm, ac, True{}, un, nc, pr) == False{} : Bool}
+
+law coaching_brief_coach_off_when_unattended:
+  for cm: Bool
+  for ac: Bool
+  for sc: Bool
+  for nc: Bool
+  for pr: ChatClarify.ClarifyRounds
+  {Coach.brief_coach_active(cm, ac, sc, True{}, nc, pr) == False{} : Bool}
+
+law coaching_brief_coach_off_when_skipped:
+  for cm: Bool
+  for ac: Bool
+  for sc: Bool
+  for un: Bool
+  for pr: ChatClarify.ClarifyRounds
+  {Coach.brief_coach_active(cm, ac, sc, un, True{}, pr) == False{} : Bool}
+
+law coaching_brief_coach_off_at_cap:
+  for cm: Bool
+  for ac: Bool
+  for sc: Bool
+  for un: Bool
+  for nc: Bool
+  {Coach.brief_coach_active(cm, ac, sc, un, nc, ChatClarify.Rounds2Plus{}) == False{} : Bool}
+
+law coaching_safety_cue_off_on_share:
+  for cm: Bool
+  for d: Coach.Depth
+  {Coach.safety_cue_visible(cm, d, True{}) == False{} : Bool}
+
+law coaching_safety_cue_off_when_technical:
+  for cm: Bool
+  for sh: Bool
+  {Coach.safety_cue_visible(cm, Coach.DepthTechnical{}, sh) == False{} : Bool}
+
+law coaching_safety_cue_off_when_disabled:
+  for d: Coach.Depth
+  for sh: Bool
+  {Coach.safety_cue_visible(False{}, d, sh) == False{} : Bool}
+
+law coaching_focus_tip_off_on_share:
+  for en: Bool
+  for run: Bool
+  for need: Bool
+  for n: Coach.NudgeKind
+  {Coach.focus_coaching_tip_visible(en, run, need, True{}, n) == False{} : Bool}
+
+law coaching_focus_tip_off_when_pending_need:
+  for en: Bool
+  for run: Bool
+  for sh: Bool
+  for n: Coach.NudgeKind
+  {Coach.focus_coaching_tip_visible(en, run, True{}, sh, n) == False{} : Bool}
+
+law coaching_focus_tip_off_when_running:
+  for en: Bool
+  for need: Bool
+  for sh: Bool
+  for n: Coach.NudgeKind
+  {Coach.focus_coaching_tip_visible(en, True{}, need, sh, n) == False{} : Bool}
+
+law coaching_focus_tip_off_when_no_nudge:
+  for en: Bool
+  for run: Bool
+  for need: Bool
+  for sh: Bool
+  {Coach.focus_coaching_tip_visible(en, run, need, sh, Coach.NudgeNone{}) == False{} : Bool}
+
+law spotlight_off_when_coaching_disabled:
+  for fr: Bool
+  for pl: Bool
+  for rm: Bool
+  for d: Bool
+  for mo: Bool
+  for r: Coach.SpotlightRoute
+  {Coach.first_run_spotlight_step(False{}, fr, pl, rm, d, mo, r) == Coach.SpotlightNone{} : Coach.SpotlightStep}
+
+law spotlight_off_after_first_chat:
+  for cm: Bool
+  for pl: Bool
+  for rm: Bool
+  for d: Bool
+  for mo: Bool
+  for r: Coach.SpotlightRoute
+  {Coach.first_run_spotlight_step(cm, False{}, pl, rm, d, mo, r) == Coach.SpotlightNone{} : Coach.SpotlightStep}
+
+law spotlight_off_when_dismissed:
+  for cm: Bool
+  for fr: Bool
+  for pl: Bool
+  for rm: Bool
+  for mo: Bool
+  for r: Coach.SpotlightRoute
+  {Coach.first_run_spotlight_step(cm, fr, pl, rm, True{}, mo, r) == Coach.SpotlightNone{} : Coach.SpotlightStep}
+
+law spotlight_off_when_modal_open:
+  for cm: Bool
+  for fr: Bool
+  for pl: Bool
+  for rm: Bool
+  for d: Bool
+  for r: Coach.SpotlightRoute
+  {Coach.first_run_spotlight_step(cm, fr, pl, rm, d, True{}, r) == Coach.SpotlightNone{} : Coach.SpotlightStep}
+
+law spotlight_home_requires_member_first:
+  {Coach.first_run_spotlight_step(True{}, True{}, True{}, False{}, False{}, False{}, Coach.RouteHome{}) == Coach.SpotlightHomeAddMember{} : Coach.SpotlightStep}
+
+law spotlight_settings_connect_when_no_member:
+  {Coach.first_run_spotlight_step(True{}, True{}, True{}, False{}, False{}, False{}, Coach.RouteSettings{}) == Coach.SpotlightSettingsConnect{} : Coach.SpotlightStep}
+
+law spotlight_new_chat_guides_ask_when_ready:
+  {Coach.first_run_spotlight_step(True{}, True{}, True{}, True{}, False{}, False{}, Coach.RouteNew{}) == Coach.SpotlightNewChatAsk{} : Coach.SpotlightStep}

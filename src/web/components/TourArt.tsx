@@ -71,6 +71,56 @@ function Mark({ x, y, start, scale = 1 }: { x: number; y: number; start: number;
 }
 
 const PICTURES: Record<TopicId, () => ReactNode> = {
+  // Four-stage AI team collaboration progression: Brief → Team → Guardrails → Compound.
+  mindset: () => (
+    <svg viewBox="0 0 400 300" focusable="false">
+      {/* Stage 1: Brief with files */}
+      <g className="enter" style={at(0.1)}>
+        <rect className="tour-art-card" x="28" y="34" width="154" height="96" rx="14" />
+        <Glyph x={42} y={48}>
+          <PaperclipIcon size={18} />
+        </Glyph>
+        <rect className="tour-art-line strong" x="72" y="53" width="66" height="8" rx="4" />
+        <rect className="tour-art-line" x="44" y="80" width="118" height="7" rx="3.5" />
+        <rect className="tour-art-line short" x="44" y="96" width="84" height="7" rx="3.5" />
+        <Check cx={164} cy={52} r={11} start={0.45} />
+      </g>
+      {/* Stage 2: Split roles & review */}
+      <g className="enter" style={at(0.28)}>
+        <rect className="tour-art-card" x="218" y="34" width="154" height="96" rx="14" />
+        <circle cx="242" cy="58" r="7" fill="var(--claude)" />
+        <circle cx="262" cy="58" r="7" fill="var(--codex)" />
+        <circle cx="282" cy="58" r="7" fill="var(--grok)" />
+        <rect className="tour-art-line strong" x="234" y="80" width="112" height="7" rx="3.5" />
+        <rect className="tour-art-line short" x="234" y="96" width="82" height="7" rx="3.5" />
+        <Check cx={354} cy={52} r={11} start={0.65} />
+      </g>
+      {/* Stage 3: Trust guardrails & iterate */}
+      <g className="enter" style={at(0.46)}>
+        <rect className="tour-art-card" x="28" y="162" width="154" height="96" rx="14" />
+        <Glyph x={42} y={176}>
+          <BranchIcon size={18} />
+        </Glyph>
+        <rect className="tour-art-line strong" x="72" y="181" width="76" height="8" rx="4" />
+        <rect className="tour-art-line" x="44" y="208" width="112" height="7" rx="3.5" />
+        <rect className="tour-art-line short" x="44" y="224" width="90" height="7" rx="3.5" />
+        <Check cx={164} cy={180} r={11} start={0.85} />
+      </g>
+      {/* Stage 4: Compound into memory & automations */}
+      <g className="enter" style={at(0.64)}>
+        <rect className="tour-art-card" x="218" y="162" width="154" height="96" rx="14" />
+        <Glyph x={232} y={176}>
+          <ClockIcon size={18} />
+        </Glyph>
+        <rect className="tour-art-line strong" x="262" y="181" width="76" height="8" rx="4" />
+        <rect className="tour-art-line" x="234" y="208" width="116" height="7" rx="3.5" />
+        <rect className="tour-art-line short" x="234" y="224" width="80" height="7" rx="3.5" />
+        <Check cx={354} cy={180} r={11} start={1.05} />
+      </g>
+      {/* Connecting lines */}
+      <path className="tour-art-link" d="M184 82h32M295 132v28M216 210h-32" />
+    </svg>
+  ),
   // A task assistant at work: your request goes into Harness Relay, and a result comes out (lines
   // added and removed, and a check that passes).
   welcome: () => (

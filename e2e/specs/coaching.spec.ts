@@ -1,0 +1,140 @@
+import { expect, test } from '../fixtures';
+import { PROVIDERS } from '../../src/shared/types';
+
+test('AI collaboration coaching: 4-stage card, mindset tour, New chat playbooks, settings toggle, Ask lead starter, and responsive viewports', async ({
+  page,
+  relay,
+}) => {
+  // 1. Home page shows the 4-stage AI collaboration milestone card
+  await page.goto(`${relay.base}/#/`);
+  const card = page.locator('.coaching-card');
+  await expect(card).toBeVisible();
+  await expect(card.locator('.coaching-card-progress')).toContainText('0 / 4');
+  await expect(card.locator('.coaching-stage')).toHaveCount(4);
+
+  // Check zero horizontal overflow on Home across 320 / 390 / 768 / 1280px
+  for (const width of [320, 390, 768, 1280]) {
+    await page.setViewportSize({ width, height: 800 });
+    const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+    expect(overflow, `horizontal overflow at ${width}px on Home`).toBeLessThanOrEqual(1);
+  }
+  await page.setViewportSize({ width: 1280, height: 800 });
+
+  // 2. Clicking "Mindset guide" opens the Guided tour directly to the new mindset topic with live milestones
+  await card.getByRole('button', { name: 'Mindset guide' }).click();
+  await expect(page.locator('#tour-topic-title')).toHaveText('Work like an AI lead');
+  await page.locator('.tour-milestones summary').click();
+  await expect(page.locator('.tour-milestones-list li')).toHaveCount(4);
+  await page.locator('.tour-head button').last().click();
+  await expect(page.locator('.tour')).toBeHidden();
+
+  // 3. Clicking the first stage action launches New chat pre-filled with the Brief + team review playbook
+  await card.locator('.coaching-stage').first().getByRole('button', { name: 'Try a brief' }).click();
+  await expect(page.locator('#first-question')).toBeVisible();
+  await expect(page.locator('#first-question')).toHaveValue(/one-page summary/i);
+
+  // Clearing the input reveals the 3 workflow playbooks strip and plain-language safety guardrail cue
+  await page.locator('#first-question').fill('');
+  await expect(page.locator('.coaching-playbooks')).toBeVisible();
+  await expect(page.locator('.coaching-playbook-btn')).toHaveCount(3);
+  await expect(page.locator('.coaching-safety-cue')).toBeVisible();
+
+  // Responsive overflow check on New chat across 320 / 390 / 768 / 1280px
+  for (const width of [320, 390, 768, 1280]) {
+    await page.setViewportSize({ width, height: 800 });
+    const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+    expect(overflow, `horizontal overflow at ${width}px on New chat`).toBeLessThanOrEqual(1);
+  }
+  await page.setViewportSize({ width: 1280, height: 800 });
+
+  // 4. Ask Lead panel includes the personal collaboration coaching starter
+  await page
+    .getByRole('button', { name: /Ask the lead member/i })
+    .first()
+    .click();
+  await expect(page.locator('.lead-ask-starter', { hasText: 'more done with less effort' })).toBeVisible();
+
+  // 5. Turning off Collaboration coaching in Settings → Members → Lead member hides the Home card & playbooks
+  await page.goto(`${relay.base}/#/settings/lead`);
+  const coachingRow = page.locator('#settings-lead-coaching');
+  await expect(coachingRow).toBeVisible();
+  await coachingRow.locator('summary').click();
+  const checkbox = coachingRow.locator('input[type="checkbox"]');
+  await expect(checkbox).toBeChecked();
+  await checkbox.uncheck();
+  await page.locator('#settings-lead button.primary').click();
+  await expect(page.locator('#settings-lead .saved-note')).toBeVisible();
+
+  await page.goto(`${relay.base}/#/`);
+  await expect(page.locator('.coaching-card')).toBeHidden();
+
+  await page.goto(`${relay.base}/#/new`);
+  await expect(page.locator('.coaching-playbooks')).toBeHidden();
+  await expect(page.locator('.coaching-safety-cue')).toBeHidden();
+});
+
+test.describe('first-run spotlight guide (no member connected yet)', () => {
+  test.use({ tour: true, spotlight: true, missingClis: [...PROVIDERS], openBackend: false });
+
+  test('spotlights Add your first member on Home, blocks outside clicks, and advances to Settings connect panel', async ({
+    page,
+    relay,
+  }) => {
+    await page.goto(`${relay.base}/#/`);
+    const spotlight = page.locator('.spotlight-root[data-spotlight-step="home-add-member"]');
+    await expect(spotlight).toBeVisible();
+    await expect(spotlight.locator('.spotlight-ring')).toBeVisible();
+    await expect(spotlight.locator('.spotlight-popover')).toContainText('Step 1 of 3');
+
+    // Clicking the surrounding dark scrim cannot open sidebar or navigate away
+    await spotlight
+      .locator('.spotlight-scrim')
+      .first()
+      .click({ position: { x: 10, y: 10 }, force: true });
+    await expect(page).toHaveURL(/#\/?$/);
+
+    // Zero horizontal overflow across 320 / 390 / 768 / 1280px
+    for (const width of [320, 390, 768, 1280]) {
+      await page.setViewportSize({ width, height: 800 });
+      const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+      expect(overflow, `spotlight overflow at ${width}px on Home`).toBeLessThanOrEqual(1);
+    }
+    await page.setViewportSize({ width: 1280, height: 800 });
+
+    // Clicking the illuminated Add your first member button advances into Settings connect spotlight
+    await page.locator('.home-start').click();
+    await expect(page.locator('.spotlight-root[data-spotlight-step="settings-connect-member"]')).toBeVisible();
+    await expect(page.locator('#settings-overview')).toBeVisible();
+  });
+});
+
+test.describe('first-run spotlight guide (member ready -> first new chat)', () => {
+  test.use({ tour: true, spotlight: true });
+
+  test('spotlights Try a question on Home -> New chat form, and unlocks once the first chat is sent', async ({ page, relay }) => {
+    await page.goto(`${relay.base}/#/`);
+    const homeSpot = page.locator('.spotlight-root[data-spotlight-step="home-start-chat"]');
+    await expect(homeSpot).toBeVisible();
+    await expect(homeSpot.locator('.spotlight-popover')).toContainText('Step 2 of 3');
+
+    // Click the illuminated Try a question CTA to enter Step 3 on New chat
+    await page.locator('.home-start').click();
+    const newSpot = page.locator('.spotlight-root[data-spotlight-step="new-chat-ask"]');
+    await expect(newSpot).toBeVisible();
+    await expect(newSpot.locator('.spotlight-popover')).toContainText('Step 3 of 3');
+
+    // Responsive check on Step 3 spotlight
+    for (const width of [320, 390, 768, 1280]) {
+      await page.setViewportSize({ width, height: 800 });
+      const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+      expect(overflow, `spotlight overflow at ${width}px on New chat`).toBeLessThanOrEqual(1);
+    }
+    await page.setViewportSize({ width: 1280, height: 800 });
+
+    // Type and submit inside the illuminated New chat card -> unlocks spotlight
+    await page.locator('#first-question').fill('Say hello from my first spotlight-guided chat');
+    await page.getByRole('button', { name: 'Send question' }).click();
+    await expect(page).toHaveURL(/#\/c\//);
+    await expect(page.locator('.spotlight-root')).toBeHidden();
+  });
+});

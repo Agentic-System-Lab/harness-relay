@@ -25,6 +25,7 @@ import ./bend/project_share.bend as ProjShare
 import ./bend/open_dry_run.bend as OpenDryRun
 import ./bend/chat_clarify.bend as ChatClarify
 import ./bend/workspace_ops.bend as WorkOps
+import ./bend/coaching.bend as Coach
 import ./LAWS.bend as Laws
 
 # ============================================================================
@@ -15650,4 +15651,216 @@ def Laws.channel_auth_denies_invalid_credentials(e, hc):
       {==}
     case True{} True{}:
       {==}
+
+# --- AI collaboration coaching & mindset progression (bend/coaching.bend) ---
+
+def Laws.coaching_off_hides_home_card(r, done, d):
+  {==}
+
+def Laws.coaching_all_done_hides_home_card(e, r, d):
+  match e r:
+    case False{} _:
+      {==}
+    case True{} False{}:
+      {==}
+    case True{} True{}:
+      {==}
+
+def Laws.coaching_no_member_hides_home_card(e, done, d):
+  match e:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.coaching_dismissed_hides_home_card(e, r, done):
+  match e r done:
+    case False{} _ _:
+      {==}
+    case True{} False{} _:
+      {==}
+    case True{} True{} False{}:
+      {==}
+    case True{} True{} True{}:
+      {==}
+
+def Laws.coaching_next_stage_none_when_all_done():
+  {==}
+
+def Laws.coaching_off_suppresses_nudge(run, need, ef, df, ep, dp, em, dm, ea, da, eb, db):
+  {==}
+
+def Laws.coaching_running_suppresses_nudge(en, need, ef, df, ep, dp, em, dm, ea, da, eb, db):
+  match en:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.coaching_pending_need_suppresses_nudge(en, run, ef, df, ep, dp, em, dm, ea, da, eb, db):
+  match en run:
+    case False{} _:
+      {==}
+    case True{} False{}:
+      {==}
+    case True{} True{}:
+      {==}
+
+def Laws.coaching_try_folder_priority(ep, dp, em, dm, ea, da, eb, db):
+  {==}
+
+def Laws.coaching_brief_coach_off_when_disabled(ac, sc, un, nc, pr):
+  {==}
+
+def Laws.coaching_brief_coach_off_on_schedule(cm, ac, un, nc, pr):
+  match cm ac:
+    case False{} _:
+      {==}
+    case True{} False{}:
+      {==}
+    case True{} True{}:
+      {==}
+
+def Laws.coaching_brief_coach_off_when_unattended(cm, ac, sc, nc, pr):
+  match cm ac sc:
+    case False{} _ _:
+      {==}
+    case True{} False{} _:
+      {==}
+    case True{} True{} False{}:
+      {==}
+    case True{} True{} True{}:
+      {==}
+
+def Laws.coaching_brief_coach_off_when_skipped(cm, ac, sc, un, pr):
+  match cm ac sc un:
+    case False{} _ _ _:
+      {==}
+    case True{} False{} _ _:
+      {==}
+    case True{} True{} False{} False{}:
+      {==}
+    case True{} True{} False{} True{}:
+      {==}
+    case True{} True{} True{} _:
+      {==}
+
+def Laws.coaching_brief_coach_off_at_cap(cm, ac, sc, un, nc):
+  match cm ac sc un nc:
+    case False{} _ _ _ _:
+      {==}
+    case True{} False{} _ _ _:
+      {==}
+    case True{} True{} False{} False{} False{}:
+      {==}
+    case True{} True{} False{} False{} True{}:
+      {==}
+    case True{} True{} False{} True{} _:
+      {==}
+    case True{} True{} True{} _ _:
+      {==}
+
+def Laws.coaching_safety_cue_off_on_share(cm, d):
+  match cm d:
+    case False{} _:
+      {==}
+    case True{} Coach.DepthPlain{}:
+      {==}
+    case True{} Coach.DepthBalanced{}:
+      {==}
+    case True{} Coach.DepthTechnical{}:
+      {==}
+
+def Laws.coaching_safety_cue_off_when_technical(cm, sh):
+  match cm:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.coaching_safety_cue_off_when_disabled(d, sh):
+  {==}
+
+def Laws.coaching_focus_tip_off_on_share(en, run, need, n):
+  match en run need:
+    case False{} _ _:
+      {==}
+    case True{} False{} False{}:
+      {==}
+    case True{} False{} True{}:
+      {==}
+    case True{} True{} _:
+      {==}
+
+def Laws.coaching_focus_tip_off_when_pending_need(en, run, sh, n):
+  match en run:
+    case False{} _:
+      {==}
+    case True{} False{}:
+      {==}
+    case True{} True{}:
+      {==}
+
+def Laws.coaching_focus_tip_off_when_running(en, need, sh, n):
+  match en:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.coaching_focus_tip_off_when_no_nudge(en, run, need, sh):
+  match en run need sh:
+    case False{} _ _ _:
+      {==}
+    case True{} False{} False{} False{}:
+      {==}
+    case True{} False{} False{} True{}:
+      {==}
+    case True{} False{} True{} _:
+      {==}
+    case True{} True{} _ _:
+      {==}
+
+def Laws.spotlight_off_when_coaching_disabled(fr, pl, rm, d, mo, r):
+  {==}
+
+def Laws.spotlight_off_after_first_chat(cm, pl, rm, d, mo, r):
+  match cm:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.spotlight_off_when_dismissed(cm, fr, pl, rm, mo, r):
+  match cm fr pl:
+    case False{} _ _:
+      {==}
+    case True{} False{} _:
+      {==}
+    case True{} True{} False{}:
+      {==}
+    case True{} True{} True{}:
+      {==}
+
+def Laws.spotlight_off_when_modal_open(cm, fr, pl, rm, d, r):
+  match cm fr pl d:
+    case False{} _ _ _:
+      {==}
+    case True{} False{} _ _:
+      {==}
+    case True{} True{} False{} _:
+      {==}
+    case True{} True{} True{} False{}:
+      {==}
+    case True{} True{} True{} True{}:
+      {==}
+
+def Laws.spotlight_home_requires_member_first():
+  {==}
+
+def Laws.spotlight_settings_connect_when_no_member():
+  {==}
+
+def Laws.spotlight_new_chat_guides_ask_when_ready():
+  {==}
 

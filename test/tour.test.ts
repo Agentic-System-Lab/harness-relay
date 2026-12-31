@@ -123,6 +123,7 @@ describe('guided tour', () => {
       'welcome',
       'agents',
       'apps',
+      'mindset',
       'chat',
       'team',
       'replies',
@@ -134,7 +135,15 @@ describe('guided tour', () => {
       'customize',
       'labs',
     ]);
-    expect(unread(old).filter((id) => !changed(old, id))).toEqual(['replies', 'previews', 'tasks', 'computer', 'customize', 'labs']);
+    expect(unread(old).filter((id) => !changed(old, id))).toEqual([
+      'mindset',
+      'replies',
+      'previews',
+      'tasks',
+      'computer',
+      'customize',
+      'labs',
+    ]);
     expect(guideOnStart(old)).toBe('ask');
     const last = parseGuide('47', null);
     // Getting a member ready now tells of the lead member's long-term memory and suggestions (53): changed too.
@@ -142,6 +151,7 @@ describe('guided tour', () => {
       'welcome',
       'agents',
       'apps',
+      'mindset',
       'chat',
       'team',
       'replies',
@@ -192,6 +202,7 @@ describe('guided tour', () => {
     expect(changed(parseGuide('20', guide({ seen: { agents: 94 } })), 'agents')).toBe(true);
     expect(unread(parseGuide('20', guide({ seen: { welcome: 91, agents: 95, chat: 98 } })))).toEqual([
       'apps',
+      'mindset',
       'team',
       'replies',
       'previews',
@@ -277,13 +288,14 @@ describe('guided tour', () => {
       for (const id of [
         'welcome',
         'agents',
+        'apps',
+        'mindset',
         'chat',
         'team',
         'replies',
         'previews',
         'tasks',
         'automations',
-        'apps',
         'phone',
         'computer',
         'labs',
@@ -341,7 +353,11 @@ describe('guided tour', () => {
     // The topics changed? Raise TOUR_VERSION in src/web/tour.ts and give it to each topic changed, so
     // that browsers which read them are asked about them again, then update both values here. For a
     // change not worth asking about again (a typo), update only the fingerprint.
-    expect({ version: TOUR_VERSION, fingerprint }).toEqual({ version: 99, fingerprint: '7906a9fcc5e4' });
+    expect({ version: TOUR_VERSION, fingerprint }).toEqual({ version: 100, fingerprint: '7c5fa3d38f8c' });
+    const mindsetIdx = TOUR_STEPS.findIndex((s) => s.id === 'mindset');
+    expect(mindsetIdx).toBe(3);
+    expect(en.tour.steps[mindsetIdx]!.body).toContain('guardrails');
+    expect(zhTW.tour.steps[mindsetIdx]!.body).toContain('安全護欄');
     const repliesIdx = TOUR_STEPS.findIndex((s) => s.id === 'replies');
     expect(en.tour.steps[repliesIdx]!.body).toContain('model policy');
     expect(en.tour.steps[repliesIdx]!.body).toContain('Explain plainly');

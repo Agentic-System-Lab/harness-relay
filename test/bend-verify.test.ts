@@ -16690,4 +16690,342 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
       }
     }
   });
+
+  it('cross-checks coaching.bend exhaustively against src/shared/coaching.ts', async () => {
+    const coach = await load('coaching');
+    const {
+      evaluateCoachingStages,
+      nextCoachingStage,
+      selectCoachingNudge,
+      coachingHomeCardVisible,
+      coachingBriefCoachActive,
+      coachingSafetyCueVisible,
+      coachingFocusTipVisible,
+    } = await import('../src/shared/coaching');
+    const bools = [false, true] as const;
+
+    const stageMap: Record<string, string | null> = {
+      StageNone: null,
+      StageDelegate: 'delegate',
+      StageOrchestrate: 'orchestrate',
+      StageTrust: 'trust',
+      StageCompound: 'compound',
+    };
+    const nudgeMap: Record<string, string | null> = {
+      NudgeNone: null,
+      NudgeTryFolder: 'try-folder',
+      NudgeSplitProject: 'split-project',
+      NudgeSaveMemory: 'save-memory',
+      NudgeAutomateRepeat: 'automate-repeat',
+      NudgeTryBranch: 'try-branch',
+    };
+
+    // 1. Exhaustive stage evaluators + next_stage
+    for (const att of bools) {
+      for (const chg of bools) {
+        for (const ed of bools) {
+          const stages = evaluateCoachingStages({
+            completedChats: 0,
+            editableCompletedChats: ed ? 1 : 0,
+            chatsWithAttachments: att ? 1 : 0,
+            repliesWithFileChanges: chg ? 1 : 0,
+            multiMemberChats: 0,
+            reviewedChats: 0,
+            branchedChats: 0,
+            sideFollowUpCount: 0,
+            longStandaloneChats: 0,
+            memoryCount: 0,
+            customTemplateCount: 0,
+            scheduleCount: 0,
+            projectCount: 0,
+          });
+          expect(stages[0]!.done).toBe(Boolean(coach.evaluate_stage_delegate!(att, chg, ed)));
+        }
+      }
+    }
+    for (const multi of bools) {
+      for (const rev of bools) {
+        const stages = evaluateCoachingStages({
+          completedChats: 0,
+          editableCompletedChats: 0,
+          chatsWithAttachments: 0,
+          repliesWithFileChanges: 0,
+          multiMemberChats: multi ? 1 : 0,
+          reviewedChats: rev ? 1 : 0,
+          branchedChats: 0,
+          sideFollowUpCount: 0,
+          longStandaloneChats: 0,
+          memoryCount: 0,
+          customTemplateCount: 0,
+          scheduleCount: 0,
+          projectCount: 0,
+        });
+        expect(stages[1]!.done).toBe(Boolean(coach.evaluate_stage_orchestrate!(multi, rev)));
+      }
+    }
+    for (const ed of bools) {
+      for (const br of bools) {
+        for (const sf of bools) {
+          const stages = evaluateCoachingStages({
+            completedChats: 0,
+            editableCompletedChats: ed ? 1 : 0,
+            chatsWithAttachments: 0,
+            repliesWithFileChanges: 0,
+            multiMemberChats: 0,
+            reviewedChats: 0,
+            branchedChats: br ? 1 : 0,
+            sideFollowUpCount: sf ? 1 : 0,
+            longStandaloneChats: 0,
+            memoryCount: 0,
+            customTemplateCount: 0,
+            scheduleCount: 0,
+            projectCount: 0,
+          });
+          expect(stages[2]!.done).toBe(Boolean(coach.evaluate_stage_trust!(ed, br, sf)));
+        }
+      }
+    }
+    for (const mem of bools) {
+      for (const tpl of bools) {
+        for (const sch of bools) {
+          for (const prj of bools) {
+            const stages = evaluateCoachingStages({
+              completedChats: 0,
+              editableCompletedChats: 0,
+              chatsWithAttachments: 0,
+              repliesWithFileChanges: 0,
+              multiMemberChats: 0,
+              reviewedChats: 0,
+              branchedChats: 0,
+              sideFollowUpCount: 0,
+              longStandaloneChats: 0,
+              memoryCount: mem ? 1 : 0,
+              customTemplateCount: tpl ? 1 : 0,
+              scheduleCount: sch ? 1 : 0,
+              projectCount: prj ? 1 : 0,
+            });
+            expect(stages[3]!.done).toBe(Boolean(coach.evaluate_stage_compound!(mem, tpl, sch, prj)));
+          }
+        }
+      }
+    }
+
+    for (const d of bools) {
+      for (const o of bools) {
+        for (const tr of bools) {
+          for (const c of bools) {
+            const tsNext = nextCoachingStage([
+              { id: 'delegate', done: d },
+              { id: 'orchestrate', done: o },
+              { id: 'trust', done: tr },
+              { id: 'compound', done: c },
+            ]);
+            const bendNext = (coach.next_stage!(d, o, tr, c) as { $: string }).$;
+            expect(tsNext).toBe(stageMap[bendNext]);
+          }
+        }
+      }
+    }
+
+    // 2. Exhaustive Home card visibility
+    for (const enabled of bools) {
+      for (const hasReadyMember of bools) {
+        for (const allDone of bools) {
+          for (const dismissed of bools) {
+            const tsVis = coachingHomeCardVisible({
+              enabled,
+              hasReadyMember,
+              completedCount: allDone ? 4 : 2,
+              dismissed,
+            });
+            expect(tsVis).toBe(Boolean(coach.coaching_home_card_visible!(enabled, hasReadyMember, allDone, dismissed)));
+          }
+        }
+      }
+    }
+
+    // 3. Exhaustive Brief Coach subordination
+    const rounds = [
+      { n: 0, bend: { $: 'Rounds0' } },
+      { n: 1, bend: { $: 'Rounds1' } },
+      { n: 2, bend: { $: 'Rounds2Plus' } },
+    ] as const;
+    for (const coachingMode of bools) {
+      for (const allowClarify of bools) {
+        for (const isSchedule of bools) {
+          for (const unattended of bools) {
+            for (const noClarify of bools) {
+              for (const r of rounds) {
+                const tsActive = coachingBriefCoachActive({
+                  coachingMode,
+                  allowClarify,
+                  isSchedule,
+                  unattended,
+                  noClarify,
+                  priorClarifyCount: r.n,
+                });
+                expect(tsActive).toBe(
+                  Boolean(coach.brief_coach_active!(coachingMode, allowClarify, isSchedule, unattended, noClarify, r.bend)),
+                );
+              }
+            }
+          }
+        }
+      }
+    }
+
+    // 4. Exhaustive safety cue visibility
+    const depths = [
+      { ts: 'plain' as const, bend: { $: 'DepthPlain' } },
+      { ts: 'balanced' as const, bend: { $: 'DepthBalanced' } },
+      { ts: 'technical' as const, bend: { $: 'DepthTechnical' } },
+    ];
+    for (const coachingMode of bools) {
+      for (const d of depths) {
+        for (const isSharePage of bools) {
+          expect(coachingSafetyCueVisible({ coachingMode, techDepth: d.ts, isSharePage })).toBe(
+            Boolean(coach.safety_cue_visible!(coachingMode, d.bend, isSharePage)),
+          );
+        }
+      }
+    }
+
+    // 5. Exhaustive Focus tip visibility
+    const nudgeVariants = [
+      { ts: null, bend: { $: 'NudgeNone' } },
+      { ts: 'try-folder' as const, bend: { $: 'NudgeTryFolder' } },
+      { ts: 'split-project' as const, bend: { $: 'NudgeSplitProject' } },
+      { ts: 'save-memory' as const, bend: { $: 'NudgeSaveMemory' } },
+      { ts: 'automate-repeat' as const, bend: { $: 'NudgeAutomateRepeat' } },
+      { ts: 'try-branch' as const, bend: { $: 'NudgeTryBranch' } },
+    ];
+    for (const enabled of bools) {
+      for (const running of bools) {
+        for (const hasPendingNeed of bools) {
+          for (const isSharePage of bools) {
+            for (const n of nudgeVariants) {
+              expect(coachingFocusTipVisible({ enabled, running, hasPendingNeed, isSharePage, nudge: n.ts })).toBe(
+                Boolean(coach.focus_coaching_tip_visible!(enabled, running, hasPendingNeed, isSharePage, n.bend)),
+              );
+            }
+          }
+        }
+      }
+    }
+
+    // 6. Priority & dismissal cross-check of select_coaching_nudge
+    for (const enabled of bools) {
+      for (const running of bools) {
+        for (const hasPendingNeed of bools) {
+          for (const dismissFolder of bools) {
+            for (const dismissProject of bools) {
+              for (const dismissMemory of bools) {
+                for (const dismissAutomate of bools) {
+                  for (const dismissBranch of bools) {
+                    const dismissed = new Set<'try-folder' | 'split-project' | 'save-memory' | 'automate-repeat' | 'try-branch'>();
+                    if (dismissFolder) dismissed.add('try-folder');
+                    if (dismissProject) dismissed.add('split-project');
+                    if (dismissMemory) dismissed.add('save-memory');
+                    if (dismissAutomate) dismissed.add('automate-repeat');
+                    if (dismissBranch) dismissed.add('try-branch');
+                    const tsNudge = selectCoachingNudge({
+                      enabled,
+                      running,
+                      hasPendingNeed,
+                      dismissed,
+                      signals: {
+                        completedChats: 5,
+                        editableCompletedChats: 0,
+                        chatsWithAttachments: 0,
+                        repliesWithFileChanges: 0,
+                        multiMemberChats: 0,
+                        reviewedChats: 0,
+                        branchedChats: 0,
+                        sideFollowUpCount: 0,
+                        longStandaloneChats: 1,
+                        memoryCount: 0,
+                        customTemplateCount: 0,
+                        scheduleCount: 0,
+                        projectCount: 0,
+                      },
+                    });
+                    const bendNudge = (
+                      coach.select_coaching_nudge!(
+                        enabled,
+                        running,
+                        hasPendingNeed,
+                        true,
+                        dismissFolder,
+                        true,
+                        dismissProject,
+                        true,
+                        dismissMemory,
+                        true,
+                        dismissAutomate,
+                        true,
+                        dismissBranch,
+                      ) as { $: string }
+                    ).$;
+                    expect(tsNudge).toBe(nudgeMap[bendNudge]);
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+
+    // 7. Exhaustive cross-check of first_run_spotlight_step against firstRunSpotlightStep()
+    const { firstRunSpotlightStep } = await import('../src/shared/coaching');
+    const routes = [
+      { ts: 'home' as const, bend: { $: 'RouteHome' } },
+      { ts: 'settings' as const, bend: { $: 'RouteSettings' } },
+      { ts: 'new' as const, bend: { $: 'RouteNew' } },
+      { ts: 'other' as const, bend: { $: 'RouteOther' } },
+    ];
+    const stepMap: Record<string, string | null> = {
+      SpotlightNone: null,
+      SpotlightHomeAddMember: 'home-add-member',
+      SpotlightSettingsConnect: 'settings-connect-member',
+      SpotlightSettingsStartChat: 'settings-start-chat',
+      SpotlightHomeStartChat: 'home-start-chat',
+      SpotlightNewChatAsk: 'new-chat-ask',
+    };
+    for (const coachingMode of bools) {
+      for (const firstRunSteps of bools) {
+        for (const providersLoaded of bools) {
+          for (const hasReadyMember of bools) {
+            for (const dismissed of bools) {
+              for (const modalOpen of bools) {
+                for (const r of routes) {
+                  const tsStep = firstRunSpotlightStep({
+                    coachingMode,
+                    firstRunSteps,
+                    providersLoaded,
+                    hasReadyMember,
+                    dismissed,
+                    modalOpen,
+                    route: r.ts,
+                  });
+                  const bendStep = (
+                    coach.first_run_spotlight_step!(
+                      coachingMode,
+                      firstRunSteps,
+                      providersLoaded,
+                      hasReadyMember,
+                      dismissed,
+                      modalOpen,
+                      r.bend,
+                    ) as { $: string }
+                  ).$;
+                  expect(tsStep).toBe(stepMap[bendStep]);
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  });
 });

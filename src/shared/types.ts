@@ -8426,6 +8426,12 @@ export interface SettingsView {
    * May be overridden per project or per conversation (`src/shared/communication.ts`).
    */
   techDepth: TechDepth;
+  /**
+   * AI collaboration coaching mode (`src/shared/coaching.ts`): 4-stage behavioral milestones,
+   * real-work workflow playbooks, Lead Brief Coach clarifications, just-in-time workflow nudges,
+   * and plain-language safety reassurance. On by default (`RELAY_COACHING_MODE=off` disables).
+   */
+  coachingMode: boolean;
   /** Whether deterministic quiet-run & repeat-failure silence is enabled (`RELAY_QUIET_RUNS`, default on). */
   quietRuns: boolean;
   /**
@@ -8599,6 +8605,8 @@ export interface SettingsUpdate {
   focusReading?: boolean;
   /** Default technical explanation depth (`SettingsView.techDepth`). */
   techDepth?: TechDepth;
+  /** Whether AI collaboration coaching mode is enabled (`SettingsView.coachingMode`). */
+  coachingMode?: boolean;
   /** Whether deterministic quiet-run & repeat-failure silence is enabled (`SettingsView.quietRuns`). */
   quietRuns?: boolean;
   /** Whether member character avatars and clickable role profile modals are enabled (`SettingsView.memberAvatars`). */
@@ -10398,4 +10406,77 @@ export interface OpsAuditEntry {
 
 export interface GlobalOutboxItem extends OutboxItem {
   conversationTitle: string;
+}
+
+// --- AI collaboration coaching & mindset milestones (src/shared/coaching.ts) -----------------
+
+/** The four progressive behavioral milestones for learning AI team collaboration. */
+export const COACHING_STAGES = ['delegate', 'orchestrate', 'trust', 'compound'] as const;
+export type CoachingStageId = (typeof COACHING_STAGES)[number];
+
+/** Just-in-time workflow upgrade nudges derived from real usage patterns (at most one active at a time). */
+export const COACHING_NUDGE_KINDS = ['try-folder', 'split-project', 'save-memory', 'automate-repeat', 'try-branch'] as const;
+export type CoachingNudgeKind = (typeof COACHING_NUDGE_KINDS)[number];
+
+/** First-mile real-work playbooks offered on New Chat when collaboration coaching is on. */
+export const COACHING_PLAYBOOK_IDS = ['brief-review', 'compare-options', 'live-prototype'] as const;
+export type CoachingPlaybookId = (typeof COACHING_PLAYBOOK_IDS)[number];
+
+/** Guided first-run spotlight steps from connecting the first member to sending the first new chat. */
+export const SPOTLIGHT_STEPS = [
+  'home-add-member',
+  'settings-connect-member',
+  'settings-start-chat',
+  'home-start-chat',
+  'new-chat-ask',
+] as const;
+export type FirstRunSpotlightStep = (typeof SPOTLIGHT_STEPS)[number];
+
+/** Read-only behavioral signals aggregated from SQLite to evaluate coaching stages and workflow nudges. */
+export interface CoachingSignals {
+  /** Total conversations that have at least one finished agent reply. */
+  completedChats: number;
+  /** Completed conversations using an editable permission (`edit`, `auto`, or `full`). */
+  editableCompletedChats: number;
+  /** Conversations that included at least one uploaded file/folder attachment. */
+  chatsWithAttachments: number;
+  /** Finished agent replies that recorded file changes in a working directory or worktree. */
+  repliesWithFileChanges: number;
+  /** Conversations where 2 or more distinct agent members replied. */
+  multiMemberChats: number;
+  /** Conversations with at least one completed lead review. */
+  reviewedChats: number;
+  /** Conversations created by branching from a reply or topic. */
+  branchedChats: number;
+  /** Private side follow-up threads started by the user. */
+  sideFollowUpCount: number;
+  /** Standalone (non-project) conversations with 8 or more user turns. */
+  longStandaloneChats: number;
+  /** Active (non-archived) long-term memories. */
+  memoryCount: number;
+  /** Saved custom team templates. */
+  customTemplateCount: number;
+  /** Configured automations (schedules). */
+  scheduleCount: number;
+  /** Multi-task projects. */
+  projectCount: number;
+  /** User-turn count of the requested conversation, when `conversationId` was queried. */
+  currentChatUserTurns?: number;
+  /** Whether the requested conversation already belongs to a project. */
+  currentChatInProject?: boolean;
+}
+
+export interface CoachingStageStatus {
+  id: CoachingStageId;
+  done: boolean;
+}
+
+/** `GET /api/coaching`: behavioral milestone progress, active coaching nudge, and summary signals. */
+export interface CoachingSnapshot {
+  enabled: boolean;
+  stages: CoachingStageStatus[];
+  completedCount: number;
+  nextStage: CoachingStageId | null;
+  recommendedNudge: CoachingNudgeKind | null;
+  signals: CoachingSignals;
 }

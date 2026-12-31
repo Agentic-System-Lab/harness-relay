@@ -159,6 +159,9 @@ import { HtmlWidgetPanel } from './HtmlWidget';
 import { SideFollowUpPanel } from './SideFollowUpPanel';
 import { appendSideFollowUpDelta, upsertSideFollowUpMessage, upsertSideFollowUpThread, type SideFollowUpTarget } from '../sideFollowUp';
 import { buildDelegateReplyMessage, delegateAskAllowed, explainSideActionAllowed, resolveTechDepth } from '../../shared/communication';
+import { selectCoachingNudge } from '../../shared/coaching';
+import type { CoachingNudgeKind, CoachingSnapshot } from '../../shared/types';
+import { dismissCoachingNudge, readDismissedNudges } from '../coaching';
 import { MessageItem } from './MessageItem';
 import { QuestionUsage } from './QuestionUsage';
 import { questionUsage } from '../questionUsage';
@@ -346,6 +349,7 @@ interface Props {
   onPin: (id: string, pinned: boolean) => void;
   onChanged: () => void;
   onDeleted?: (id: string) => void;
+  onOpenMindsetTour?: () => void;
 }
 
 /**
@@ -619,6 +623,7 @@ export function ChatView({
   onPin,
   onChanged,
   onDeleted,
+  onOpenMindsetTour,
 }: Props) {
   const { t, lang } = useI18n();
   const [state, dispatch] = useReducer(reducer, { conv: null, running: false, active: [], command: false, held: false, preparing: false });
@@ -1132,6 +1137,8 @@ export function ChatView({
   // the server says, so that a chat opens as it will stay; never seen here, every reply whole until then.
   const [focusOn, setFocusOn] = useState(() => focusReading(browserStorage()));
   const [globalTechDepth, setGlobalTechDepth] = useState<TechDepth>('plain');
+  const [coachingSnapshot, setCoachingSnapshot] = useState<CoachingSnapshot | null>(null);
+  const [dismissedNudges, setDismissedNudges] = useState<Set<CoachingNudgeKind>>(() => readDismissedNudges());
   useEffect(() => {
     let live = true;
     api.getSettings().then(
@@ -1149,6 +1156,20 @@ export function ChatView({
       live = false;
     };
   }, [id]);
+  const doneReplyCount = state.conv?.messages.filter((m) => m.author.kind === 'agent' && m.status === 'done').length ?? 0;
+  useEffect(() => {
+    if (!focusOn || state.running || doneReplyCount === 0) return;
+    let live = true;
+    api
+      .coaching(id)
+      .then((snap) => {
+        if (live) setCoachingSnapshot(snap);
+      })
+      .catch(() => undefined);
+    return () => {
+      live = false;
+    };
+  }, [id, focusOn, state.running, doneReplyCount]);
   // What came in since the user last read this chat to its end in this browser, read as it opens and as
   // the page comes back in front: the note under the header (until dismissed) and the line where they
   // left off (until they send).
@@ -2089,14 +2110,31 @@ export function ChatView({
   // Focus reading's digest of the round: above the lead member's review when the list ends with it, so the
   // review's whole card comes after it; else after the last message (`digestBefore()`).
   const digestAt = focusOn ? digestBefore(conv.messages) : undefined;
+  const focusNeeds = focusOn ? needsYou({ messages: conv.messages, pause: conv.pause, running }) : [];
+  const activeCoachingNudge =
+    focusOn && coachingSnapshot
+      ? selectCoachingNudge({
+          enabled: coachingSnapshot.enabled,
+          running,
+          hasPendingNeed: focusNeeds.length > 0,
+          signals: coachingSnapshot.signals,
+          dismissed: dismissedNudges,
+          conversationUserTurns: conv.messages.filter((m) => m.author.kind === 'user').length,
+          conversationInProject: Boolean(taskGroup),
+        })
+      : null;
   const focusDigest = focusOn ? (
     <FocusDigest
       convId={id}
       convTitle={conv.title}
-      items={needsYou({ messages: conv.messages, pause: conv.pause, running })}
+      items={focusNeeds}
       digest={roundDigest(conv.messages)}
       running={running}
       leadReview={Boolean(conv.settings.leadReview)}
+      coachingEnabled={Boolean(coachingSnapshot?.enabled)}
+      coachingNudge={activeCoachingNudge}
+      onDismissCoachingNudge={(kind) => setDismissedNudges(dismissCoachingNudge(kind))}
+      onOpenMindsetTour={onOpenMindsetTour}
     />
   ) : null;
   const latestPlanId = conv.messages.findLast((m) => m.plan?.status === 'ready')?.id;

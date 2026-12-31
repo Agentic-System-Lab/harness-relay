@@ -24,6 +24,8 @@ interface TestFixtures {
   lang: Lang;
   signIn: boolean;
   tour: boolean;
+  /** Whether the first-run light-and-shadow spotlight overlay stays active (skipped otherwise for existing tests). */
+  spotlight: boolean;
   /** Whether seasonal holiday appearance themes stay at their default (on) instead of off for deterministic visual/animation tests. */
   seasonal: boolean;
   /** Whether New chat may ask to install what the sandboxes lack (`src/web/sandboxSetup.ts`); answered already otherwise. */
@@ -51,6 +53,7 @@ export const test = base.extend<TestFixtures, WorkerFixtures>({
   lang: ['en', { option: true }],
   signIn: [true, { option: true }],
   tour: [false, { option: true }],
+  spotlight: [false, { option: true }],
   seasonal: [false, { option: true }],
   sandboxAsk: [false, { option: true }],
   envNotice: [false, { option: true }],
@@ -86,16 +89,20 @@ export const test = base.extend<TestFixtures, WorkerFixtures>({
     { timeout: process.platform === 'win32' ? 180_000 : 120_000 },
   ],
 
-  page: async ({ page, relay, lang, signIn, tour, seasonal, sandboxAsk, envNotice }, use) => {
-    // Before the app's own scripts: the tour done (unless asked for), seasonal holiday backdrops off
+  page: async ({ page, relay, lang, signIn, tour, spotlight, seasonal, sandboxAsk, envNotice }, use) => {
+    // Before the app's own scripts: the tour done (unless asked for), the first-run spotlight guide skipped
+    // (unless asked for), seasonal holiday backdrops off
     // (unless asked for, so animation/pixel-room tests stay deterministic on holiday dates), the sandboxes'
     // setup answered (unless asked for: New chat would ask on a computer whose sandboxes lack something),
     // the notice of the keys a CLI is not given seen (unless asked for: a spec's `serverEnv` may hold one),
     // the language picked (once: a test may change it, and a reload must keep that).
     await page.addInitScript(
-      ({ lang, tour, seasonal, sandboxAsk, envNotice }) => {
+      ({ lang, tour, spotlight, seasonal, sandboxAsk, envNotice }) => {
         try {
           if (!tour) localStorage.setItem('relay:onboarded', '999');
+          if (!spotlight && localStorage.getItem('relay:first-run-spotlight-dismissed') === null) {
+            localStorage.setItem('relay:first-run-spotlight-dismissed', '1');
+          }
           if (!seasonal && localStorage.getItem('relay:seasonal') === null) localStorage.setItem('relay:seasonal', 'off');
           if (!sandboxAsk) localStorage.setItem('relay:sandbox-setup-asked', '1');
           if (!envNotice) localStorage.setItem('relay:withheld-env-seen', '1');
@@ -104,7 +111,7 @@ export const test = base.extend<TestFixtures, WorkerFixtures>({
           /* storage unavailable */
         }
       },
-      { lang, tour, seasonal, sandboxAsk, envNotice },
+      { lang, tour, spotlight, seasonal, sandboxAsk, envNotice },
     );
     if (signIn) {
       await page.goto(`${relay.base}/#code=${await relay.newSignInCode()}`);

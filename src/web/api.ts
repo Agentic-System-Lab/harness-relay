@@ -28,6 +28,7 @@ import type {
   ActionGuardTier,
   ChannelTunnelProvider,
   ChannelTunnelStatus,
+  CoachingSnapshot,
   GlobalOutboxItem,
   InboundChannel,
   InboundChannelKind,
@@ -906,6 +907,13 @@ export const api = {
   deleteProjectAsk: (id: string, askId: string) =>
     request<{ ok: true }>('DELETE', `/api/groups/${encodeURIComponent(id)}/task/asks/${encodeURIComponent(askId)}`),
   workspaceAskThread: (signal?: AbortSignal) => request<WorkspaceAskThread>('GET', '/api/workspace/ask', undefined, signal),
+  coaching: (conversationId?: string, signal?: AbortSignal) =>
+    request<CoachingSnapshot>(
+      'GET',
+      conversationId ? `/api/coaching?conversationId=${encodeURIComponent(conversationId)}` : '/api/coaching',
+      undefined,
+      signal,
+    ),
   /** Live SSE stream for global Ask-the-Lead text deltas and thread updates (uses header auth via fetch). */
   workspaceAskEvents: async (signal: AbortSignal, resent = false): Promise<Response> => {
     const key = readKey();

@@ -1,0 +1,444 @@
+import { describe, expect, it, vi } from 'vitest';
+import {
+  buildCoachingSnapshot,
+  coachingBriefCoachActive,
+  coachingFocusTipVisible,
+  coachingHomeCardVisible,
+  coachingSafetyCueVisible,
+  evaluateCoachingStages,
+  firstRunSpotlightStep,
+  isCoachingNudge,
+  isCoachingPlaybook,
+  isCoachingStage,
+  isSpotlightStep,
+  nextCoachingStage,
+  selectCoachingNudge,
+  spotlightStepNumber,
+} from '../src/shared/coaching';
+import {
+  actionForCoachingStage,
+  dismissCoachingNudge,
+  dismissHomeCoaching,
+  dismissSpotlight,
+  readDismissedNudges,
+  readHomeCoachingDismissed,
+  readSpotlightDismissed,
+  resetHomeCoachingDismissed,
+  resetSpotlightDismissed,
+  spotlightTargetSelector,
+  targetForCoachingNudge,
+} from '../src/web/coaching';
+import { readConfig } from '../src/server/config';
+import { openDatabase } from '../src/server/db';
+import { Hub } from '../src/server/hub';
+import { Store } from '../src/server/store';
+import { SettingsStore } from '../src/server/settings';
+import { createApp } from '../src/server/app';
+import { Orchestrator } from '../src/server/orchestrator';
+import { ProviderService } from '../src/server/providers';
+import { buildPlannerPrompt } from '../src/server/planner';
+import { buildWorkspaceAskPrompt, workspaceAskContext } from '../src/server/workspaceAsk';
+import { settingsEntries } from '../src/web/settingsSearch';
+import { en } from '../src/web/locales/en';
+import { zhTW } from '../src/web/locales/zh-TW';
+import type { CoachingSignals, CoachingSnapshot } from '../src/shared/types';
+
+function zeroSignals(): CoachingSignals {
+  return {
+    completedChats: 0,
+    editableCompletedChats: 0,
+    chatsWithAttachments: 0,
+    repliesWithFileChanges: 0,
+    multiMemberChats: 0,
+    reviewedChats: 0,
+    branchedChats: 0,
+    sideFollowUpCount: 0,
+    longStandaloneChats: 0,
+    memoryCount: 0,
+    customTemplateCount: 0,
+    scheduleCount: 0,
+    projectCount: 0,
+  };
+}
+
+describe('AI collaboration coaching & mindset progression', () => {
+  it('validates stage, nudge, and playbook identifiers', () => {
+    expect(isCoachingStage('delegate')).toBe(true);
+    expect(isCoachingStage('compound')).toBe(true);
+    expect(isCoachingStage('unknown')).toBe(false);
+    expect(isCoachingNudge('try-folder')).toBe(true);
+    expect(isCoachingNudge('nope')).toBe(false);
+    expect(isCoachingPlaybook('brief-review')).toBe(true);
+    expect(isCoachingPlaybook('invalid')).toBe(false);
+  });
+
+  it('evaluates 4 behavioral milestones and computes nextStage accurately', () => {
+    const empty = evaluateCoachingStages(zeroSignals());
+    expect(empty.every((s) => !s.done)).toBe(true);
+    expect(nextCoachingStage(empty)).toBe('delegate');
+
+    const s1 = evaluateCoachingStages({ ...zeroSignals(), chatsWithAttachments: 1 });
+    expect(s1.find((s) => s.id === 'delegate')?.done).toBe(true);
+    expect(nextCoachingStage(s1)).toBe('orchestrate');
+
+    const s2 = evaluateCoachingStages({ ...zeroSignals(), chatsWithAttachments: 1, multiMemberChats: 1 });
+    expect(nextCoachingStage(s2)).toBe('trust');
+
+    const s3 = evaluateCoachingStages({
+      ...zeroSignals(),
+      chatsWithAttachments: 1,
+      reviewedChats: 1,
+      branchedChats: 1,
+    });
+    expect(nextCoachingStage(s3)).toBe('compound');
+
+    const all = evaluateCoachingStages({
+      ...zeroSignals(),
+      repliesWithFileChanges: 1,
+      multiMemberChats: 1,
+      sideFollowUpCount: 1,
+      memoryCount: 1,
+    });
+    expect(all.every((s) => s.done)).toBe(true);
+    expect(nextCoachingStage(all)).toBeNull();
+  });
+
+  it('enforces priority order, dismissal, and suppression rules for workflow nudges', () => {
+    const fullSignals: CoachingSignals = {
+      ...zeroSignals(),
+      completedChats: 5,
+      longStandaloneChats: 1,
+    };
+    expect(selectCoachingNudge({ enabled: true, running: false, hasPendingNeed: false, signals: fullSignals })).toBe('try-folder');
+
+    // Never interrupts active run, pending decision, or disabled mode
+    expect(selectCoachingNudge({ enabled: false, running: false, hasPendingNeed: false, signals: fullSignals })).toBeNull();
+    expect(selectCoachingNudge({ enabled: true, running: true, hasPendingNeed: false, signals: fullSignals })).toBeNull();
+    expect(selectCoachingNudge({ enabled: true, running: false, hasPendingNeed: true, signals: fullSignals })).toBeNull();
+
+    // Respects priority chain as each higher-priority nudge is dismissed
+    expect(
+      selectCoachingNudge({
+        enabled: true,
+        running: false,
+        hasPendingNeed: false,
+        signals: fullSignals,
+        dismissed: new Set(['try-folder']),
+      }),
+    ).toBe('split-project');
+    expect(
+      selectCoachingNudge({
+        enabled: true,
+        running: false,
+        hasPendingNeed: false,
+        signals: fullSignals,
+        dismissed: new Set(['try-folder', 'split-project']),
+      }),
+    ).toBe('save-memory');
+    expect(
+      selectCoachingNudge({
+        enabled: true,
+        running: false,
+        hasPendingNeed: false,
+        signals: fullSignals,
+        dismissed: new Set(['try-folder', 'split-project', 'save-memory']),
+      }),
+    ).toBe('automate-repeat');
+    expect(
+      selectCoachingNudge({
+        enabled: true,
+        running: false,
+        hasPendingNeed: false,
+        signals: fullSignals,
+        dismissed: new Set(['try-folder', 'split-project', 'save-memory', 'automate-repeat']),
+      }),
+    ).toBe('try-branch');
+    expect(
+      selectCoachingNudge({
+        enabled: true,
+        running: false,
+        hasPendingNeed: false,
+        signals: fullSignals,
+        dismissed: new Set(['try-folder', 'split-project', 'save-memory', 'automate-repeat', 'try-branch']),
+      }),
+    ).toBeNull();
+  });
+
+  it('enforces Home card, Lead Brief Coach, safety cue, and Focus tip visibility invariants', () => {
+    expect(coachingHomeCardVisible({ enabled: true, hasReadyMember: true, completedCount: 0, dismissed: false })).toBe(true);
+    expect(coachingHomeCardVisible({ enabled: false, hasReadyMember: true, completedCount: 0, dismissed: false })).toBe(false);
+    expect(coachingHomeCardVisible({ enabled: true, hasReadyMember: false, completedCount: 0, dismissed: false })).toBe(false);
+    expect(coachingHomeCardVisible({ enabled: true, hasReadyMember: true, completedCount: 4, dismissed: false })).toBe(false);
+    expect(coachingHomeCardVisible({ enabled: true, hasReadyMember: true, completedCount: 2, dismissed: true })).toBe(false);
+
+    expect(
+      coachingBriefCoachActive({
+        coachingMode: true,
+        allowClarify: true,
+        isSchedule: false,
+        unattended: false,
+        noClarify: false,
+        priorClarifyCount: 0,
+      }),
+    ).toBe(true);
+    expect(
+      coachingBriefCoachActive({
+        coachingMode: true,
+        allowClarify: true,
+        isSchedule: true,
+        unattended: false,
+        noClarify: false,
+        priorClarifyCount: 0,
+      }),
+    ).toBe(false);
+    expect(
+      coachingBriefCoachActive({
+        coachingMode: true,
+        allowClarify: true,
+        isSchedule: false,
+        unattended: false,
+        noClarify: false,
+        priorClarifyCount: 2,
+      }),
+    ).toBe(false);
+
+    expect(coachingSafetyCueVisible({ coachingMode: true, techDepth: 'plain', isSharePage: false })).toBe(true);
+    expect(coachingSafetyCueVisible({ coachingMode: true, techDepth: 'balanced', isSharePage: false })).toBe(true);
+    expect(coachingSafetyCueVisible({ coachingMode: true, techDepth: 'technical', isSharePage: false })).toBe(false);
+    expect(coachingSafetyCueVisible({ coachingMode: true, techDepth: 'plain', isSharePage: true })).toBe(false);
+    expect(coachingSafetyCueVisible({ coachingMode: false, techDepth: 'plain', isSharePage: false })).toBe(false);
+
+    expect(
+      coachingFocusTipVisible({ enabled: true, running: false, hasPendingNeed: false, isSharePage: false, nudge: 'save-memory' }),
+    ).toBe(true);
+    expect(coachingFocusTipVisible({ enabled: true, running: false, hasPendingNeed: true, isSharePage: false, nudge: 'save-memory' })).toBe(
+      false,
+    );
+    expect(coachingFocusTipVisible({ enabled: true, running: false, hasPendingNeed: false, isSharePage: true, nudge: 'save-memory' })).toBe(
+      false,
+    );
+  });
+
+  it('persists Home dismissal and per-nudge dismissal in browser storage and resolves stage/nudge actions', () => {
+    const store = new Map<string, string>();
+    vi.stubGlobal('localStorage', {
+      getItem: (k: string) => store.get(k) ?? null,
+      setItem: (k: string, v: string) => void store.set(k, v),
+      removeItem: (k: string) => void store.delete(k),
+    });
+    try {
+      expect(readHomeCoachingDismissed()).toBe(false);
+      dismissHomeCoaching();
+      expect(readHomeCoachingDismissed()).toBe(true);
+      resetHomeCoachingDismissed();
+      expect(readHomeCoachingDismissed()).toBe(false);
+
+      expect(readDismissedNudges().size).toBe(0);
+      const after = dismissCoachingNudge('try-folder');
+      expect(after.has('try-folder')).toBe(true);
+      expect(readDismissedNudges().has('try-folder')).toBe(true);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+
+    expect(actionForCoachingStage('delegate')).toEqual({ kind: 'playbook', playbook: 'brief-review' });
+    expect(actionForCoachingStage('orchestrate')).toEqual({ kind: 'playbook', playbook: 'compare-options' });
+    expect(actionForCoachingStage('trust')).toEqual({ kind: 'playbook', playbook: 'live-prototype' });
+    expect(actionForCoachingStage('compound')).toEqual({ kind: 'route', href: '#/new-project' });
+
+    expect(targetForCoachingNudge('try-folder')).toEqual({ href: '#/settings/cwd' });
+    expect(targetForCoachingNudge('split-project')).toEqual({ href: '#/new-project' });
+    expect(targetForCoachingNudge('save-memory')).toEqual({ href: '#/settings/lead' });
+    expect(targetForCoachingNudge('automate-repeat')).toEqual({ href: '#/schedule' });
+    expect(targetForCoachingNudge('try-branch')).toEqual({ openTour: 'mindset' });
+  });
+
+  it('parses RELAY_COACHING_MODE config and exposes GET /api/coaching and PUT /api/settings coachingMode', async () => {
+    expect(readConfig({}).config.coachingMode).toBe(true);
+    expect(readConfig({ RELAY_COACHING_MODE: 'off' }).config.coachingMode).toBe(false);
+    expect(readConfig({ RELAY_COACHING_MODE: 'on' }).config.coachingMode).toBe(true);
+    expect(readConfig({ RELAY_COACHING_MODE: 'invalid' }).problems.length).toBeGreaterThan(0);
+
+    const db = openDatabase(':memory:');
+    const store = new Store(db);
+    const settings = new SettingsStore(db);
+    const hub = new Hub();
+    const providers = new ProviderService(settings);
+    const orchestrator = new Orchestrator(store, hub, settings);
+    const app = createApp({ auth: null, store, settings, hub, orchestrator, providers });
+    const headers = {
+      host: '127.0.0.1:8789',
+      origin: 'http://127.0.0.1:8789',
+      'content-type': 'application/json',
+      'x-relay-lang': 'en',
+    };
+    const req = (path: string, method = 'GET', body?: unknown) =>
+      app.request(`http://127.0.0.1:8789${path}`, {
+        method,
+        headers,
+        ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+      });
+
+    // Default enabled, 0/4 stages complete
+    const s0 = (await (await req('/api/settings')).json()) as { coachingMode: boolean };
+    expect(s0.coachingMode).toBe(true);
+
+    const c0 = (await (await req('/api/coaching')).json()) as CoachingSnapshot;
+    expect(c0.enabled).toBe(true);
+    expect(c0.completedCount).toBe(0);
+    expect(c0.nextStage).toBe('delegate');
+    expect(c0.recommendedNudge).toBeNull();
+
+    // Seed real SQLite rows across two read-only chats to verify behavioral aggregation
+    db.prepare(
+      `INSERT INTO conversations (id, title, created_at, updated_at, mode, rounds, max_hops, permission, cwd, auto_team)
+       VALUES ('c1', 'First', 1, 1, 'roundtable', 1, 4, 'read-only', '/tmp', 1),
+              ('c2', 'Second', 2, 2, 'roundtable', 1, 4, 'read-only', '/tmp', 1)`,
+    ).run();
+    db.prepare(
+      `INSERT INTO messages (id, conversation_id, seq, author_kind, agent_id, agent_name, provider, created_at, status)
+       VALUES ('m1', 'c1', 1, 'agent', 'a1', 'Claude', 'claude', 1, 'done'),
+              ('m2', 'c1', 2, 'agent', 'a2', 'Codex', 'codex', 2, 'done'),
+              ('m3', 'c2', 1, 'agent', 'a1', 'Claude', 'claude', 3, 'done')`,
+    ).run();
+
+    const c1 = (await (await req('/api/coaching?conversationId=c1')).json()) as CoachingSnapshot;
+    expect(c1.signals.completedChats).toBe(2);
+    expect(c1.signals.editableCompletedChats).toBe(0);
+    expect(c1.signals.multiMemberChats).toBe(1);
+    expect(c1.stages.find((s) => s.id === 'orchestrate')?.done).toBe(true);
+    expect(c1.recommendedNudge).toBe('try-folder');
+
+    // Invalid coachingMode value is rejected with 400
+    const bad = await req('/api/settings', 'PUT', { coachingMode: 'yes' });
+    expect(bad.status).toBe(400);
+
+    // Turning coachingMode off disables coaching snapshot and recommended nudge
+    const offRes = await req('/api/settings', 'PUT', { coachingMode: false });
+    expect(offRes.status).toBe(200);
+    const sOff = (await offRes.json()) as { coachingMode: boolean };
+    expect(sOff.coachingMode).toBe(false);
+
+    const cOff = (await (await req('/api/coaching')).json()) as CoachingSnapshot;
+    expect(cOff.enabled).toBe(false);
+    expect(cOff.recommendedNudge).toBeNull();
+  });
+
+  it('wires Lead Brief Coach into buildPlannerPrompt and coaching snapshot into Ask Lead', () => {
+    const baseCtx = {
+      available: ['claude' as const],
+      presets: [],
+      catalog: [],
+      providers: [],
+    };
+    const baseSettings = { mode: 'roundtable' as const, rounds: 1, maxHops: 4, permission: 'read-only' as const, cwd: '/tmp' };
+
+    const withCoach = buildPlannerPrompt('Help me write a proposal', baseSettings, baseCtx, {
+      allowClarify: true,
+      coachingMode: true,
+    });
+    expect(withCoach).toContain('Collaboration coaching is enabled');
+
+    const withoutCoach = buildPlannerPrompt('Help me write a proposal', baseSettings, baseCtx, {
+      allowClarify: true,
+      coachingMode: false,
+    });
+    expect(withoutCoach).not.toContain('Collaboration coaching is enabled');
+
+    const scheduledCoach = buildPlannerPrompt('Weekly digest', baseSettings, baseCtx, {
+      allowClarify: true,
+      coachingMode: true,
+      schedule: { newChat: true },
+    });
+    expect(scheduledCoach).not.toContain('Collaboration coaching is enabled');
+
+    const snap = buildCoachingSnapshot(true, { ...zeroSignals(), completedChats: 3 });
+    const askCtx = workspaceAskContext({
+      conversations: [],
+      groups: [],
+      notifications: [],
+      setup: {
+        lead: 'Claude',
+        focusReading: true,
+        longTermMemory: true,
+        suggestions: true,
+        costOptimization: false,
+        voiceMode: 'local',
+        voiceReady: false,
+        connectedApps: [],
+        pausedProviders: [],
+        customAcpCount: 0,
+      },
+      coaching: snap,
+      question: 'How can I collaborate better with my team?',
+    });
+    const askPrompt = buildWorkspaceAskPrompt(askCtx, 'How can I collaborate better with my team?');
+    expect(askPrompt).toContain('"recommendedNudge":"try-folder"');
+    expect(askPrompt).toContain('personal');
+    expect(askPrompt).toContain('AI collaboration coaching mode');
+  });
+
+  it('indexes Collaboration coaching in Settings search in both English and 繁體中文', () => {
+    const enEntries = settingsEntries(en);
+    const zhEntries = settingsEntries(zhTW);
+    expect(enEntries.some((e) => e.anchor === 'settings-lead-coaching')).toBe(true);
+    expect(zhEntries.some((e) => e.anchor === 'settings-lead-coaching')).toBe(true);
+    expect(en.sidebar.askLeadStarters.some((s) => s.includes('more done with less effort'))).toBe(true);
+    expect(zhTW.sidebar.askLeadStarters.some((s) => s.includes('更省力'))).toBe(true);
+  });
+
+  it('resolves first-run spotlight steps, targets, and browser dismissal persistence', () => {
+    expect(isSpotlightStep('home-add-member')).toBe(true);
+    expect(isSpotlightStep('new-chat-ask')).toBe(true);
+    expect(isSpotlightStep('bogus')).toBe(false);
+
+    const base = {
+      coachingMode: true,
+      firstRunSteps: true,
+      providersLoaded: true,
+      hasReadyMember: false,
+      dismissed: false,
+      modalOpen: false,
+    };
+    expect(firstRunSpotlightStep({ ...base, route: 'home' })).toBe('home-add-member');
+    expect(firstRunSpotlightStep({ ...base, route: 'settings' })).toBe('settings-connect-member');
+    expect(firstRunSpotlightStep({ ...base, hasReadyMember: true, route: 'settings' })).toBe('settings-start-chat');
+    expect(firstRunSpotlightStep({ ...base, hasReadyMember: true, route: 'home' })).toBe('home-start-chat');
+    expect(firstRunSpotlightStep({ ...base, hasReadyMember: true, route: 'new' })).toBe('new-chat-ask');
+
+    // Off whenever disabled, after first chat, dismissed, modal open, or still loading providers
+    expect(firstRunSpotlightStep({ ...base, coachingMode: false, route: 'home' })).toBeNull();
+    expect(firstRunSpotlightStep({ ...base, firstRunSteps: false, route: 'home' })).toBeNull();
+    expect(firstRunSpotlightStep({ ...base, dismissed: true, route: 'home' })).toBeNull();
+    expect(firstRunSpotlightStep({ ...base, modalOpen: true, route: 'home' })).toBeNull();
+    expect(firstRunSpotlightStep({ ...base, providersLoaded: false, route: 'home' })).toBeNull();
+
+    expect(spotlightStepNumber('home-add-member')).toBe(1);
+    expect(spotlightStepNumber('settings-connect-member')).toBe(1);
+    expect(spotlightStepNumber('settings-start-chat')).toBe(2);
+    expect(spotlightStepNumber('home-start-chat')).toBe(2);
+    expect(spotlightStepNumber('new-chat-ask')).toBe(3);
+
+    expect(spotlightTargetSelector('home-add-member')).toBe('.home-start');
+    expect(spotlightTargetSelector('settings-connect-member', 'overview')).toBe('#settings-overview');
+    expect(spotlightTargetSelector('settings-connect-member', 'claude')).toBe('#settings-claude');
+    expect(spotlightTargetSelector('settings-start-chat')).toBe('.overview-next-step a.primary');
+    expect(spotlightTargetSelector('new-chat-ask')).toBe('.first-task');
+
+    const map = new Map<string, string>();
+    vi.stubGlobal('localStorage', {
+      getItem: (k: string) => map.get(k) ?? null,
+      setItem: (k: string, v: string) => void map.set(k, v),
+      removeItem: (k: string) => void map.delete(k),
+    });
+    try {
+      expect(readSpotlightDismissed()).toBe(false);
+      dismissSpotlight();
+      expect(readSpotlightDismissed()).toBe(true);
+      resetSpotlightDismissed();
+      expect(readSpotlightDismissed()).toBe(false);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+});

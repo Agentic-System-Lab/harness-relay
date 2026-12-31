@@ -353,6 +353,7 @@ export const zhTW = {
     askLeadStarters: [
       '目前有哪些事情需要我處理？',
       '整理所有進行中的專案和自動任務進度',
+      '看看我最近怎麼跟團隊合作，有哪裡可以更省力？',
       '怎麼設定自動任務或連接常用 App？',
       '專案、重點閱讀和語音輸入要怎麼用？',
     ] as readonly string[],
@@ -6905,6 +6906,7 @@ export const zhTW = {
         suggestions: '提議, 建議, 探索, 推薦, 探索主題, 收件匣, suggestion, explore',
         focus: '重點, 本輪重點, 結論, 摘要, 收合, 展開, 完整回覆, 閱讀, focus, summary',
         techDepth: '白話, 技術, 深度, 新手, 說明程度, 溝通, 術語, plain, technical, jargon, depth',
+        coaching: '引導, 教練, 新手, 協作, 心法, 里程碑, 工作法, 提示, coaching, beginner, mindset, playbook',
         config:
           '首席成員設定, 代理設定, 首席代理, agent config, mcp, mcp server, skill, hook, tool, 工具, 內建工具, 記憶, memory, 指示, instructions, plugin, subagent',
         member:
@@ -7896,6 +7898,11 @@ export const zhTW = {
         action: '開啟工具',
       },
       {
+        title: 'AI 協作心法與四階段',
+        body: '從單輪發問轉向團隊指揮：帶上檔案與目標交辦任務、看本輪重點與審閱拍板、放心用隔離副本與安全護欄，再把好習慣沉澱成長期記憶、範本或自動任務。',
+        action: '試試團隊工作法',
+      },
+      {
         title: '開始新對話',
         body: '寫下要的結果、點範例或開新會議筆記（可即時錄音或上傳逐字稿檔）；資料夾與權限在「更多設定」，也能在「團隊設定」調低單一成員權限。支援本機或雲端語音輸入與附加檔案，也可從回覆分支。',
         action: '開始新對話',
@@ -8165,6 +8172,121 @@ export const zhTW = {
       technical: {
         label: '完整工程細節',
         hint: '直接討論架構、檔案與實作細節。',
+      },
+    },
+  },
+
+  coaching: {
+    settings: {
+      title: 'AI 協作引導',
+      summary: '四階段協作進度、團隊工作法起手式、需求對齊引導與情境升級提示',
+      hint: '協助新手從單輪問答轉向指揮 AI 團隊：追蹤 4 個實戰里程碑、在新對話提供團隊工作法範例、在需求模糊時由首席成員簡短釐清，並在合適時機安靜提示更省力的做法。',
+      on: '開啟 AI 協作引導與習慣提示',
+    },
+    card: {
+      title: 'AI 協作四階段',
+      subtitle: '四個最能拉開生產力差距的工作習慣，實際體驗過一次就會自動打勾。',
+      progress: (done: number, total: number): string => `${done} / ${total}`,
+      openGuide: '看心法指南',
+      dismiss: '收起協作進度',
+      nextBadge: '下一步',
+    },
+    tourProgress: (done: number, total: number): string => `你的實戰進度：已體驗 ${done} / ${total} 個習慣`,
+    stages: {
+      delegate: {
+        title: '從發問到交辦',
+        summary: '附上檔案或指定資料夾並講清目標，讓團隊直接交出成果檔。',
+        action: '試試交辦範本',
+      },
+      orchestrate: {
+        title: '分工與審閱拍板',
+        summary: '讓多位成員分工或開啟首席審閱，你只需看本輪重點做決定。',
+        action: '試試方案比較',
+      },
+      trust: {
+        title: '安心授權與迭代',
+        summary: '用「替我核准」在隔離副本改檔，或用分支與私下追問微調，不必重來。',
+        action: '做互動預覽稿',
+      },
+      compound: {
+        title: '把好習慣複利化',
+        summary: '把偏好寫進長期記憶、存成範本、設自動任務，或拆成多任務專案。',
+        action: '建立新專案',
+      },
+    },
+    playbooks: {
+      title: '試試團隊工作法',
+      hint: '帶結構的起手式，一次體驗分工、審閱與互動迭代：',
+      items: {
+        'brief-review': {
+          label: '分工整理＋審閱',
+          badge: '含首席審閱',
+          text: '請幫我把這批零散筆記整理成一頁可直接交付的摘要。\n- 讀者對象：［誰會看這份文件］\n- 目標：［希望達成的決定或共識］\n- 完成標準：［需要的段落、語氣與長度］\n請團隊分工起草與審閱，並產出一份乾淨的文件檔。（我會把筆記附上或貼在下面）',
+        },
+        'compare-options': {
+          label: '雙角度比較方案',
+          badge: '多角色評估',
+          text: '我正在兩個方向之間做選擇：\n- 方案 A：［簡述方案 A］\n- 方案 B：［簡述方案 B］\n- 限制與優先順序：［預算、時程、目標對象］\n請安排不同成員分別評估優缺點、指出盲點，並用互動比較卡整理給我拍板。',
+        },
+        'live-prototype': {
+          label: '做互動預覽稿',
+          badge: '即時預覽',
+          text: '請幫我做一個乾淨、可互動的單頁 HTML 原型：［描述想做的小工具、儀表板或畫面］，讓我可以直接在 App 預覽裡點開試用，並帶上範例資料方便我指出想調整的地方。',
+        },
+      },
+    },
+    safetyCue: '安全護欄：團隊會先在隔離副本裡動手，你確認過才會套用到原資料夾；對外寄信或高風險操作一定會先停下來等你點頭。',
+    nudgeDismiss: '不再顯示這條提示',
+    focusTipLabel: '協作小提示',
+    nudges: {
+      'try-folder': {
+        text: '小提示：指定一個工作資料夾，團隊會在隔離副本直接幫你改檔並列出差異，不用再手動複製貼上。',
+        action: '設定預設資料夾',
+      },
+      'split-project': {
+        text: '小提示：這段對話已經累積不少步驟，轉成「專案」可以拆成幾個子任務並行推進、進度更清楚。',
+        action: '建立新專案',
+      },
+      'save-memory': {
+        text: '小提示：把常用的語氣、格式或工作規則記進「長期記憶」，之後每個新團隊都會自動記得。',
+        action: '開啟長期記憶',
+      },
+      'automate-repeat': {
+        text: '小提示：有每週或每天重複做的工作嗎？交給首席成員存成「自動任務」，時間到就會自動跑好。',
+        action: '建立自動任務',
+      },
+      'try-branch': {
+        text: '小提示：想換個方向試試卻不想重頭來？試試從回覆點「分支」，或反白一段文字私下追問。',
+        action: '看協作心法',
+      },
+    },
+    spotlight: {
+      ariaLabel: '首次使用聚焦引導',
+      stepBadge: (step: number, total: number): string => `步驟 ${step} / ${total}`,
+      skip: '跳過引導',
+      goConnect: '前往設定連接成員',
+      goNewChat: '前往開始新對話',
+      steps: {
+        'home-add-member': {
+          title: '先連接第一位 AI 成員',
+          body: '點亮起的按鈕前往設定，登入或接上任一位你手邊的 AI 助手。',
+        },
+        'settings-connect-member': {
+          title: '登入或連接任一位成員',
+          body: '在亮起的區塊裡選擇一位 AI 工具完成登入或連線；只要有一位準備好，就會自動帶你進入下一步。',
+        },
+        'settings-start-chat': {
+          title: '太好了，第一位成員已就緒',
+          body: '點亮起的按鈕前往新對話，開始把第一個任務交給團隊。',
+        },
+        'home-start-chat': {
+          title: '開啟你的第一個新對話',
+          body: '成員已經準備好了，點亮起的按鈕進入新對話，體驗團隊協作。',
+        },
+        'new-chat-ask': {
+          title: '選一組工作法或輸入任務，按下送出',
+          body: '點下方「試試團隊工作法」起手式，或直接寫下想交辦的事再按「送出問題」；送出後即完成引導、全面解鎖工作區。',
+        },
       },
     },
   },

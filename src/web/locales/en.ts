@@ -286,6 +286,7 @@ export const en: Messages = {
     askLeadStarters: [
       'What needs my attention right now?',
       'Summarize my active projects and automations',
+      'Review how I work with my team—how can I get more done with less effort?',
       'How do I set up automations or connect apps?',
       'How do Projects, Focus reading, and voice input work?',
     ],
@@ -7101,6 +7102,7 @@ export const en: Messages = {
         suggestions: 'suggest, explore, ideas, topics, inbox, auto explore',
         focus: 'key points, conclusion, summary, digest, fold, collapse, full reply, reading, TL;DR',
         techDepth: 'plain language, technical, depth, beginner, non-technical, jargon, communication, explain',
+        coaching: 'coaching, beginner, guide, mindset, milestones, playbooks, workflow, habits, onboarding, tips',
         config:
           'lead config, agent config, mcp, mcp server, skill, skills, hook, hooks, tool, tools, memory, instructions, plugins, subagents, override, custom',
         member:
@@ -8104,6 +8106,11 @@ export const en: Messages = {
         action: 'Open Tools',
       },
       {
+        title: 'Work like an AI lead',
+        body: 'Brief your team with files and a clear goal, review results together, trust reversible guardrails, and save habits to memory, templates, or automations.',
+        action: 'Try a workflow',
+      },
+      {
         title: 'Start a chat',
         body: 'Ask a question, tap an example, or start meeting notes (record or upload VTT/SRT/TXT). Set folders & access in More settings, cap members read-only, use voice input, or attach files.',
         action: 'Start a new chat',
@@ -8390,6 +8397,122 @@ export const en: Messages = {
       technical: {
         label: 'Full technical details',
         hint: 'Discuss architecture, files, and implementation trade-offs directly.',
+      },
+    },
+  },
+
+  coaching: {
+    settings: {
+      title: 'Collaboration coaching',
+      summary: '4-stage progress, real-work playbooks, brief coaching, and quiet workflow tips',
+      hint: 'Helps newcomers shift from single-turn Q&A to directing an AI team: tracks 4 hands-on milestones, adds team workflow playbooks on New chat, asks brief clarifying questions when a request is vague, and offers quiet tips when a better workflow fits.',
+      on: 'Guide me toward effective AI team workflows',
+    },
+    card: {
+      title: 'AI team workflow progress',
+      subtitle: 'Four hands-on shifts that unlock the biggest productivity gains—each checks off once you try it.',
+      progress: (done: number, total: number) => `${done} / ${total}`,
+      openGuide: 'Mindset guide',
+      dismiss: 'Hide workflow progress',
+      nextBadge: 'Next',
+    },
+    tourProgress: (done: number, total: number) => `Your progress: ${done} of ${total} habits tried`,
+    stages: {
+      delegate: {
+        title: 'Brief with context, not one-liners',
+        summary: 'Attach a file or let the team work on a folder so they hand back a real deliverable.',
+        action: 'Try a brief',
+      },
+      orchestrate: {
+        title: 'Split roles and review',
+        summary: 'Let two or more members collaborate or turn on Lead review so you only make key calls.',
+        action: 'Compare options',
+      },
+      trust: {
+        title: 'Trust guardrails and iterate',
+        summary: 'Use Approve for me, branch a reply, or ask privately in a side panel instead of starting over.',
+        action: 'Build & iterate',
+      },
+      compound: {
+        title: 'Compound your workflow',
+        summary: 'Save preferences to Long-term memory, build a template, automate routines, or split a Project.',
+        action: 'Start a project',
+      },
+    },
+    playbooks: {
+      title: 'Try a team workflow',
+      hint: 'Structured starting briefs designed to show multi-member roles, review, and live iteration:',
+      items: {
+        'brief-review': {
+          label: 'Brief + team review',
+          badge: 'Lead review on',
+          text: 'Help me turn my rough notes into a clear, one-page summary.\n- Audience: [who will read this]\n- Goal: [decision or takeaway]\n- What done looks like: [key sections, tone, length]\nPlease divide drafting and review across the team, and attach a clean deliverable file. (I will attach or paste my notes below.)',
+        },
+        'compare-options': {
+          label: 'Compare two approaches',
+          badge: 'Multi-angle',
+          text: 'I need to choose between two directions:\n- Option A: [describe option A]\n- Option B: [describe option B]\n- Constraints & priorities: [budget, timeline, audience]\nHave different members argue the trade-offs, flag blind spots, and present an interactive comparison so I can decide.',
+        },
+        'live-prototype': {
+          label: 'Build a live preview & iterate',
+          badge: 'Live preview',
+          text: 'Build a clean, interactive single-page HTML prototype for [describe the tool, dashboard, or screen] so I can open it in App Preview right away. Keep the layout focused and include sample data so I can point at parts to refine.',
+        },
+      },
+    },
+    safetyCue:
+      'Guardrails: your team edits in an isolated copy until you apply changes; external sends or risky actions always pause for your approval.',
+    nudgeDismiss: 'Dismiss this tip',
+    focusTipLabel: 'Workflow tip',
+    nudges: {
+      'try-folder': {
+        text: 'Tip: assign a working folder so your team can edit files directly in an isolated copy and show you diffs—no manual copy-pasting.',
+        action: 'Set default folder',
+      },
+      'split-project': {
+        text: 'Tip: this conversation has grown into several steps. Turning multi-step work into a Project lets subtasks run in parallel.',
+        action: 'New project',
+      },
+      'save-memory': {
+        text: 'Tip: save recurring tone, format, or domain rules to Long-term memory so every future team remembers automatically.',
+        action: 'Open memory',
+      },
+      'automate-repeat': {
+        text: 'Tip: do you run similar checks or digests every week? Turn repeating work into an Automation that runs on schedule.',
+        action: 'New automation',
+      },
+      'try-branch': {
+        text: 'Tip: want to try another angle without starting over? Branch from any reply or highlight text for a private side follow-up.',
+        action: 'View mindset guide',
+      },
+    },
+    spotlight: {
+      ariaLabel: 'First-run step-by-step guide',
+      stepBadge: (step: number, total: number) => `Step ${step} of ${total}`,
+      skip: 'Skip guide',
+      goConnect: 'Open Settings to connect',
+      goNewChat: 'Start a new chat',
+      steps: {
+        'home-add-member': {
+          title: 'Connect your first AI member',
+          body: 'Click the highlighted button to open Settings and sign in or connect one AI assistant.',
+        },
+        'settings-connect-member': {
+          title: 'Sign in or connect any member',
+          body: 'Choose an AI tool you use (or connect a local model) inside the highlighted panel. Once one member is ready, the next step unlocks automatically.',
+        },
+        'settings-start-chat': {
+          title: 'Your first member is ready',
+          body: 'Click the highlighted button to start your first conversation with your AI team.',
+        },
+        'home-start-chat': {
+          title: 'Start your first new chat',
+          body: 'Your member is ready. Click the highlighted button to open New chat and hand off your first task.',
+        },
+        'new-chat-ask': {
+          title: 'Pick a workflow or type a task, then send',
+          body: 'Choose a team workflow starter or enter what you want done, then click Send question. Sending unlocks the full workspace.',
+        },
       },
     },
   },

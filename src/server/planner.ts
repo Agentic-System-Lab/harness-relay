@@ -646,6 +646,12 @@ export interface PlanConversation {
    * assembling a team (only for interactive, non-scheduled runs below the consecutive clarify cap).
    */
   allowClarify?: boolean;
+  /**
+   * Whether AI collaboration coaching mode is enabled (`SettingsStore.coachingMode`): when combined
+   * with `allowClarify`, instructs the lead member to act as a brief coach for noticeably vague
+   * requests by asking 2-3 option-backed questions and explaining in `reason` why clarifying helps.
+   */
+  coachingMode?: boolean;
 }
 
 /** A project as the lead reads it when it designs the team of one of its chats. */
@@ -1188,6 +1194,7 @@ export function buildPlannerPrompt(
       ? 'The user asked a new question in this conversation.'
       : 'The user started a new conversation with this question.';
   const canClarify = Boolean(!scheduled && conv.allowClarify);
+  const briefCoach = Boolean(canClarify && conv.coachingMode);
   const options = canKeep
     ? `keep the current team, use one of the templates below as it is, adapt one of them to this question, design a new team from scratch${canClarify ? ', or ask the user brief clarifying questions first when critical details are missing' : ''}`
     : `use one of the templates below as it is, adapt one of them to this question, design a new team from scratch${canClarify ? ', or ask the user brief clarifying questions first when critical details are missing' : ''}`;
@@ -1203,7 +1210,11 @@ export function buildPlannerPrompt(
     `"custom": no template is close${current ? ' and the current team does not fit' : ''}; design a team from scratch. Your reason tells the user why none of the templates fits.`,
     ...(canClarify
       ? [
-          '"clarify": ONLY when critical requirements (scope, goal, constraints, target platform/audience, or acceptance criteria) are genuinely ambiguous and guessing would likely pick the wrong team or send work in the wrong direction. Ask 2-4 concise, high-leverage questions (with short options when helpful) in "questions" (written in the language of the user\'s question) and explain briefly in "reason" why clarifying first helps design the right team. Never choose "clarify" for clear, self-contained requests, routine follow-ups, or once the user already answered or asked to proceed.',
+          `"clarify": ONLY when critical requirements (scope, goal, constraints, target platform/audience, or acceptance criteria) are genuinely ambiguous and guessing would likely pick the wrong team or send work in the wrong direction. Ask 2-4 concise, high-leverage questions (with short options when helpful) in "questions" (written in the language of the user's question) and explain briefly in "reason" why clarifying first helps design the right team.${
+            briefCoach
+              ? ' Collaboration coaching is enabled: when the user gives a noticeably underspecified one-line request (missing audience, deliverable format, success criteria, or source files), prefer a friendly 2-3 question brief with concrete choices and add one short plain-language sentence in "reason" teaching why sharing that context yields a far better first draft (still never clarify clear, self-contained requests or routine follow-ups).'
+              : ''
+          } Never choose "clarify" for clear, self-contained requests, routine follow-ups, or once the user already answered or asked to proceed.`,
         ]
       : []),
   ];

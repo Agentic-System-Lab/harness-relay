@@ -340,6 +340,7 @@ import {
   skipDesignClarifyAllowed,
   taskUserMessageNotifies,
 } from '../shared/designClarify';
+import { buildCoachingSnapshot, coachingBriefCoachActive } from '../shared/coaching';
 import type { ProjectBriefAlertEvent, TaskUserMessageAlertEvent, WorkspaceAskAlertEvent } from './alerts';
 import { AdjustmentReviews, type ProposedProjectAdjustments } from './adjustmentReviews';
 import { quiescenceHasSignal } from './projectAdjustments';
@@ -12059,6 +12060,14 @@ export class Orchestrator {
       noClarify: Boolean(run.noClarify),
       priorClarifyCount: countTrailingDesignClarifies(conv.messages, LEAD_SKILL_AGENT_ID),
     });
+    const briefCoach = coachingBriefCoachActive({
+      coachingMode: this.settings.coachingMode,
+      allowClarify,
+      isSchedule: run.designFor !== undefined,
+      unattended: unattendedDesign,
+      noClarify: Boolean(run.noClarify),
+      priorClarifyCount: countTrailingDesignClarifies(conv.messages, LEAD_SKILL_AGENT_ID),
+    });
     const editAllowed =
       conv.settings.permission !== 'full' ||
       !unattendedDesign ||
@@ -12097,6 +12106,7 @@ export class Orchestrator {
         ...(skills?.length ? { skills } : {}),
         ...(budgets.length ? { budgets } : {}),
         allowClarify,
+        ...(briefCoach ? { coachingMode: true } : {}),
       });
       const planOutputSchema = planSchema(planCtx.available, allowClarify);
       const { turnRetries: retryLimit, modelSwitches: switchLimit } = liveLimits;
@@ -15197,6 +15207,7 @@ export class Orchestrator {
         projectBoards,
         ...(projectDetails ? { projectDetails } : {}),
         setup,
+        coaching: buildCoachingSnapshot(this.settings.coachingMode, this.store.coachingSignals()),
         question,
         queryTokens: tokens,
         knownSecretValues: known,
