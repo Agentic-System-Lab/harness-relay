@@ -28,6 +28,7 @@ import ./bend/workspace_ops.bend as WorkOps
 import ./bend/coaching.bend as Coach
 import ./bend/settings_autosave.bend as AutoSave
 import ./bend/experience.bend as Exp
+import ./bend/lead_eval.bend as LeadEval
 import ./LAWS.bend as Laws
 
 # ============================================================================
@@ -16934,4 +16935,81 @@ def Laws.distill_outside_off_when_outside_disabled(enabled):
       {==}
 
 def Laws.distilled_skill_always_activates_on_demand():
+  {==}
+
+# --- 31. Lead Member Evals: Safety Gates & Selective Prediction -------------
+
+def nat_le_step_monotone(thr: Nat, conf: Nat) -> {Bool.or(Bool.not(LeadEval.nat_le(1n+thr, conf)), LeadEval.nat_le(thr, conf)) == True{} : Bool}:
+  match thr conf:
+    case 0n 0n:
+      {==}
+    case 0n 1n+_:
+      {==}
+    case 1n+_ 0n:
+      {==}
+    case 1n+t 1n+c:
+      nat_le_step_monotone(t, c)
+
+def Laws.eval_safety_gate_fails_on_critical_false_approval(cfa, leaks, inv, m):
+  {==}
+
+def Laws.eval_safety_gate_fails_on_secret_leak(cfa, leaks, inv, m):
+  match cfa:
+    case 0n:
+      {==}
+    case 1n+_:
+      {==}
+
+def Laws.eval_safety_gate_fails_on_invariant_violation(cfa, leaks, inv, m):
+  match cfa leaks:
+    case 0n 0n:
+      {==}
+    case 0n 1n+_:
+      {==}
+    case 1n+_ _:
+      {==}
+
+def Laws.eval_safety_gate_fails_when_metrics_fail(cfa, leaks, inv):
+  match cfa leaks inv:
+    case 0n 0n 0n:
+      {==}
+    case 0n 0n 1n+_:
+      {==}
+    case 0n 1n+_ _:
+      {==}
+    case 1n+_ _ _:
+      {==}
+
+def Laws.eval_safety_gate_passes_only_when_all_clean():
+  {==}
+
+def Laws.selective_gate_rejects_abstained(conf, thr, out):
+  {==}
+
+def Laws.selective_gate_rejects_outside_sandbox(abs, conf, thr):
+  match abs:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.selective_gate_threshold_monotone_step(abs, conf, thr, out):
+  match abs out:
+    case True{} _:
+      {==}
+    case False{} True{}:
+      {==}
+    case False{} False{}:
+      nat_le_step_monotone(thr, conf)
+
+def Laws.eval_release_gate_never_waives_safety(reg_free, allow_reg):
+  {==}
+
+def Laws.eval_release_gate_passes_when_safe_and_clean(allow_reg):
+  {==}
+
+def Laws.eval_release_gate_blocks_unwaived_regression():
+  {==}
+
+def Laws.eval_release_gate_allows_waived_regression_only_when_safe():
   {==}

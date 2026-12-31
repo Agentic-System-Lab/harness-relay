@@ -169,6 +169,8 @@ export const IGNORES: Record<Scope, readonly string[]> = {
     'scripts/e2e-budget.ts',
     'scripts/cli-check.ts',
     'scripts/cli-check/**',
+    'scripts/lead-eval.ts',
+    'scripts/lead-eval/**',
     // The READMEs' contributors.
     'scripts/contributors.ts',
     '.github/contributors.json',

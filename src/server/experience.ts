@@ -238,7 +238,7 @@ export const DREAM_BRIEFING =
   'Your job is to extract recurring, concrete user working habits into precision-scoped skills — NEVER generic advice — and refine or tighten triggers on existing distilled skills so unrelated tasks never false-trigger. ' +
   'Do not answer any conversation, and do not use tools. Reply with only the requested JSON object.';
 
-const DREAM_OUTPUT_SCHEMA: OutputSchema = {
+export const DREAM_OUTPUT_SCHEMA: OutputSchema = {
   type: 'object',
   properties: {
     summary: { type: 'string' },

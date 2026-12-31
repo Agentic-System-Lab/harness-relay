@@ -181,6 +181,10 @@ describe('needsOf', () => {
     expect(runs('scripts/docker/check.ts')).toEqual(['windows']);
     expect(runs('scripts/docker/publish.ts')).toEqual(['windows']);
     expect(runs('scripts/docker/offline.ts')).toEqual(['windows']);
+    // Lead eval scripts & datasets are tested on Windows too, but not shipped in the desktop app or E2E bundle.
+    expect(runs('scripts/lead-eval.ts', 'scripts/lead-eval/suites/approve.ts', 'scripts/lead-eval/datasets/approve.jsonl')).toEqual([
+      'windows',
+    ]);
     // What the image is made of runs everything as before.
     expect(runs('package.json', 'Dockerfile')).toEqual(['windows', 'desktop', 'e2e']);
   });
