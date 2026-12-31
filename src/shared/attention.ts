@@ -44,6 +44,7 @@ export interface AttentionRef {
   noteId?: string;
   approvalId?: string;
   distilledSkillId?: string;
+  proposalKind?: 'new' | 'refine' | 'retire';
 }
 
 export interface AttentionItem {
@@ -342,7 +343,7 @@ export function buildAttention(src: AttentionSources, scope: AttentionDigest['sc
         title: sk.name,
         detail: snippet(sk.detail),
         since: sk.at,
-        ref: { distilledSkillId: sk.id },
+        ref: { distilledSkillId: sk.id, proposalKind: sk.proposalKind },
       });
     }
   }

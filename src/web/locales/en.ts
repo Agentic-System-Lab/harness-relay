@@ -2729,6 +2729,8 @@ export const en: Messages = {
       runs: 'No distillation passes recorded yet.',
     },
     inboxApprove: 'Approve',
+    inboxApproveRefine: 'Apply update',
+    inboxApproveRetire: 'Archive',
     inboxDecline: 'Decline',
   },
   suggestions: {

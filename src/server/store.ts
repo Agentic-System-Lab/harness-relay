@@ -10453,34 +10453,38 @@ export class Store {
   }
 
   recordExperienceDreamRun(r: ExperienceDreamRun): void {
-    this.db
-      .prepare(
-        `INSERT INTO experience_dream_runs (
-          id, started_at, ended_at, auto, dry_run, scanned_chats, scanned_outside, scanned_memories,
-          observed, created, auto_refined, proposed_refines, retired, shadow_blocked, summary, error
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      )
-      .run(
-        r.id,
-        r.startedAt,
-        r.endedAt,
-        r.auto ? 1 : 0,
-        r.dryRun ? 1 : 0,
-        r.scannedChats,
-        r.scannedOutside,
-        r.scannedMemories,
-        r.observed,
-        r.created,
-        r.autoRefined,
-        r.proposedRefines,
-        r.retired,
-        r.shadowBlocked,
-        nul(r.summary),
-        nul(r.error),
-      );
-    this.db
-      .prepare('DELETE FROM experience_dream_runs WHERE id NOT IN (SELECT id FROM experience_dream_runs ORDER BY started_at DESC LIMIT 60)')
-      .run();
+    transaction(this.db, () => {
+      this.db
+        .prepare(
+          `INSERT INTO experience_dream_runs (
+            id, started_at, ended_at, auto, dry_run, scanned_chats, scanned_outside, scanned_memories,
+            observed, created, auto_refined, proposed_refines, retired, shadow_blocked, summary, error
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        )
+        .run(
+          r.id,
+          r.startedAt,
+          r.endedAt,
+          r.auto ? 1 : 0,
+          r.dryRun ? 1 : 0,
+          r.scannedChats,
+          r.scannedOutside,
+          r.scannedMemories,
+          r.observed,
+          r.created,
+          r.autoRefined,
+          r.proposedRefines,
+          r.retired,
+          r.shadowBlocked,
+          nul(r.summary),
+          nul(r.error),
+        );
+      this.db
+        .prepare(
+          'DELETE FROM experience_dream_runs WHERE id NOT IN (SELECT id FROM experience_dream_runs ORDER BY started_at DESC LIMIT 60)',
+        )
+        .run();
+    });
   }
 
   experienceDigests(limit = 80): ExperienceEpisodeDigest[] {
@@ -10505,6 +10509,11 @@ export class Store {
           source_updated = excluded.source_updated`,
       )
       .run(d.sourceKey, d.sourceKind, d.sourceId, d.title, nul(d.cwd), nul(normCwd), d.digestText, d.sourceUpdated, d.createdAt);
+    this.db
+      .prepare(
+        'DELETE FROM experience_digests WHERE source_key NOT IN (SELECT source_key FROM experience_digests ORDER BY source_updated DESC LIMIT 300)',
+      )
+      .run();
   }
 
   /** Pending distilled skills and proposals waiting for user confirmation in Notifications -> Needs attention. */

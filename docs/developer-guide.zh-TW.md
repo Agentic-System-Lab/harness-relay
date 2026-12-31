@@ -402,7 +402,7 @@ src/
                            SettingsPage、SettingsSearch（設定的搜尋框與它的結果）、UsagePanel（設定頁中帳號的方案用量）、CliFeatures（帳號的 subagent 與 workflow）、CopyButton、Logo、Onboarding（使用導覽）、TourArt（使用導覽每個主題的圖）、TourNudge（首頁詢問要不要看剩下的主題）、CoachingCard（首頁四階段 AI 協作進度卡與安靜情境升級提示）、CoachingNudgeArt（嵌在協作小提示裡的循環 SVG 操作示範小動畫，例如從回覆分支與反白私下追問）、FirstRunSpotlight（首次使用光影聚焦引導遮罩，引導新手從連接第一位成員一路完成第一個新對話）、
                            MemberDots、MemberAvatar（成員原畫風卡通角色、可點擊角色名稱 `MemberIdentity` 與帶微動畫的 `MemberProfileModal` 對話框）、icons、VoiceInput（麥克風、安裝說明對話框、安裝進度）、
                            VoiceSettings（設定 → 進階 → 語音輸入）、TtsSettings（設定 → 進階 → 語音輸出）、TtsPlaybackStrip（跨對話與對話框內嵌的朗讀列）、LabsSettings（設定 → 進階 → 實驗室：成員怎麼使用 Harness Relay 的工具）、ToolsSettings（設定 → 工具裡的常用 App 與工具庫，各是一張卡片，共用一次讀到的資料：`useToolLibrary()`）、
-                           LongTermMemory（首席成員 → 長期記憶）、SuggestionsSection（首席成員 → 主動提議探索）、SuggestionCard（一則提議，在設定與收件匣裡）、
+                           LongTermMemory（首席成員 → 長期記憶）、ExperienceSection（首席成員 → 經驗沈澱）、SuggestionsSection（首席成員 → 主動提議探索）、SuggestionCard（一則提議，在設定與收件匣裡）、
                            JobsSettings（工具庫 → 背景工作）、JobCard（背景工作在啟動它的回覆裡的卡片）、
                            StepsCard（agent 要使用者在 Harness Relay 之外做的步驟，在對話中勾選並回覆）、
                            HandoffCards（密鑰、固定指令與互動指令的卡片）、HandoffsSettings（設定 →「密鑰與固定指令」）、HandoverCard（交給使用者的瀏覽器：它的卡片、畫面串流的面板）、
@@ -1076,16 +1076,19 @@ Docker 映像檔（`Dockerfile`，[用 Docker 執行](docker.zh-TW.md)）設定�
 | `PATCH /api/memory/notes/:id` | `{ text?, cwd?, pinned?, state? }` → `MemoryView`：改了內容的記憶就成為使用者的；`cwd: null` 表示所有對話；`state: "active"` 保留一則等待中的記憶（agent 的修正會把它取代的記憶擱置）或還原一則擱置的記憶，`"archived"` 把它擱置；不認得的記憶回 404 |
 | `DELETE /api/memory/notes/:id` | → `MemoryView`：永久刪除這則記憶（等待中的記憶就這樣捨棄）；回覆中它的卡片也會更新；不認得的記憶回 404 |
 | `POST /api/memory/tidy` | → `MemoryView`：讓首席 agent 現在在背景整理記憶（`tidying`）；記憶關閉時、正在整理時，或沒有使用中的記憶時回 409 |
-| `GET /api/experience` | → `ExperienceView`：[經驗沈澱](architecture.zh-TW.md#經驗沈澱技能整理)的設定（`enabled`、`autoDream`、`outside`、`autoApplyRefines`）、所有沈澱技能（含版本快照）、觀察中習慣、近期整理紀錄、`lastDream`、`dreaming`、`digestsSinceLast` 與偵測到的 `outsideFolders` |
-| `PUT /api/experience/settings` | `{ enabled?, autoDream?, outside?, autoApplyRefines? }`（布林值）→ `ExperienceView`；關閉功能或關閉 `outside` 時會中止進行中的整理 |
+| `GET /api/experience` | → `ExperienceView`：[經驗沈澱](architecture.zh-TW.md#經驗沈澱)的設定（`enabled`、`autoDream`、`outside`、`autoApplyRefines`）、所有沈澱技能（含版本快照）、觀察中習慣、近期整理紀錄、`lastDream`、`dreaming`、`pendingCount`、`chats`（來源對話標題）與偵測到的 `outsideFolders` |
+| `PUT /api/experience/settings` | `{ enabled?, autoDream?, outside?, autoApplyRefines? }`（布林值）→ `ExperienceView`；關閉 `enabled`、`outside` 或（自動整理中）`autoDream` 時會中止進行中的整理 |
 | `POST /api/experience/dream` | `{ dryRun?: boolean }` → `ExperienceView`（`dryRun: true` 時回 `{ preview, view }`）：在背景立即整理（`dreaming`）或執行零寫入預覽掃描；關閉或正在整理時回 409 |
-| `POST /api/experience/skills/:id/approve` | → `ExperienceView`：確認啟用待審核的新技能（以 `O_NOFOLLOW` 寫入 `data/skills/<slug>/SKILL.md` 並一律以 `onDemand: true` 與對應 `cwd` 作用域註冊），或套用待確認的微調提案 |
-| `POST /api/experience/skills/:id/decline` | `{ reason? }`（最多 500 字元）→ `ExperienceView`：退回待審核新技能（原因將告知後續整理）或捨棄待確認的微調提案 |
-| `PATCH /api/experience/skills/:id` | `{ name?, description?, whenToUse?, doNotUseWhen?, body?, scope?, cwd?, state? }` → `ExperienceView`：編輯沈澱技能（修改內容後會標記 `userEdited: true` 使後續 dreaming 不自動覆寫）、切換全域／專案資料夾作用域，或封存／還原 |
-| `POST /api/experience/skills/:id/rollback` | `{ version }` → `ExperienceView`：將技能還原至指定版本快照，重新寫入 `SKILL.md` 並更新工具庫登錄 |
-| `DELETE /api/experience/skills/:id` | → `ExperienceView`：刪除沈澱技能、自工具庫移除登錄並清理其資料夾 |
+| `POST /api/experience/skills/:id/approve` | → `ExperienceView`：確認啟用待審核的新技能（以 `O_NOFOLLOW` 寫入 `data/skills/distilled/<slug>/SKILL.md` 並一律以 `onDemand: true` 與對應 `cwd` 作用域註冊），或套用待確認的微調／封存提案 |
+| `POST /api/experience/skills/:id/decline` | `{ reason? }`（最多 300 字元）→ `ExperienceView`：退回待審核新技能（原因將告知後續整理）或捨棄待確認的微調／封存提案 |
+| `PATCH /api/experience/skills/:id` | `{ name?, description?, whenToUse?, doNotUseWhen?, body?, scope?, cwd? }` → `ExperienceView`：編輯沈澱技能（標記 `userEdited: true` 使後續 dreaming 不自動覆寫）或切換全域／專案資料夾作用域 |
+| `POST /api/experience/skills/:id/archive` | → `ExperienceView`：封存沈澱技能並自工具庫移除登錄 |
+| `POST /api/experience/skills/:id/restore` | → `ExperienceView`：還原已封存或已退回的技能為使用中、重新寫入 `SKILL.md` 並以按需載入登錄（非封存／退回或達啟用上限時回 409） |
+| `POST /api/experience/skills/:id/rollback` | `{ version }` → `ExperienceView`：將啟用中的技能還原至指定版本快照、標記 `userEdited: true`、重新寫入 `SKILL.md` 並更新工具庫登錄 |
+| `POST /api/experience/skills/:id/feedback` | `{ kind: 'false-trigger' }` → `ExperienceView`：記錄一次誤觸發回饋以供後續 dreaming 收窄觸發條件 |
+| `DELETE /api/experience/skills/:id` | → `ExperienceView`：刪除沈澱技能、自工具庫移除登錄並安全清理其資料夾 |
 | `POST /api/experience/patterns/:id/promote` | → `ExperienceView`：將觀察中的習慣直接升格為待審核技能 |
-| `DELETE /api/experience/patterns/:id` | → `ExperienceView`：捨棄一筆觀察中的習慣 |
+| `POST /api/experience/patterns/:id/dismiss` | → `ExperienceView`：捨棄一筆觀察中的習慣，後續整理不再累積 |
 | `GET /api/suggestions` | → `SuggestionsView`：[主動提議探索](architecture.zh-TW.md#主動提議探索)的設定（`enabled`、`autoExplore`、`outside`；預設開、關、開：使用者改過之前，`enabled` 依 `RELAY_SUGGESTIONS`）、保留的每則提議（等回覆的在前，其餘由新到舊）、`chats`（提議來自的、或探索提議的對話中還在的那些，它們現在的標題，依 id）、上次查看（`lastPass`：時間、讀了幾個對話與外部對話、提議了幾則，沒有新內容時是 `quiet`，或它的 `error`）、首席 agent 現在是否正在查看（`looking`），以及 `outsideFolders`（每個 CLI 放對話的位置，資料夾或資料庫，以及在不在這台電腦上） |
 | `GET /api/suggestions/inbox` | → `SuggestionsView`，其中的 `suggestions` 是收件匣顯示的提議：等回覆的，以及最近 3 天內未經詢問就探索的；關閉時一則都沒有 |
 | `PUT /api/suggestions/settings` | `{ enabled?, autoExplore?, outside? }`（布林值）→ `SuggestionsView`；關閉這項功能或 `outside` 時，正在進行的查看會停止 |

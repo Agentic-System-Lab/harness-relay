@@ -11883,7 +11883,9 @@ export class Orchestrator {
         if (e.detail && e.detail.includes('SKILL.md')) {
           const normDetail = e.detail.replace(/\\/g, '/');
           for (const sk of this.store.distilledSkills()) {
-            if (sk.state === 'active' && sk.skillPath && normDetail.includes(sk.skillPath.replace(/\\/g, '/'))) {
+            if (sk.state !== 'active' || !sk.skillPath) continue;
+            const normSkillDir = sk.skillPath.replace(/\\/g, '/').replace(/\/+$/, '');
+            if (normDetail.includes(`${normSkillDir}/SKILL.md`)) {
               this.experience.recordUsedByPath(sk.skillPath);
               break;
             }

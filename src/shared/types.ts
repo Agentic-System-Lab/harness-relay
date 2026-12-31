@@ -3019,7 +3019,7 @@ export interface ExperienceSettings {
 
 export type ExperienceEvidenceSource =
   | { kind: 'chat'; conversationId: string; title?: string }
-  | { kind: 'outside'; cli: OutsideCli; project?: string }
+  | { kind: 'outside'; cli: OutsideCli; project?: string; sourceKey?: string }
   | { kind: 'memory'; noteId: string };
 
 export interface ShadowEvalResult {

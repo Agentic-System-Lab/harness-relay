@@ -1045,7 +1045,12 @@ export function validateExperienceSkillPatch(input: unknown): {
   }
   if (b.cwd !== undefined) {
     if (b.cwd !== null && typeof b.cwd !== 'string') bad(t().invalidField('cwd'));
-    out.cwd = b.cwd === null ? null : b.cwd.trim() || null;
+    if (typeof b.cwd === 'string') {
+      if (b.cwd.length > 1000 || /[\0\r\n]/.test(b.cwd)) bad(t().invalidField('cwd'));
+      out.cwd = b.cwd.trim() || null;
+    } else {
+      out.cwd = null;
+    }
   }
   return out;
 }

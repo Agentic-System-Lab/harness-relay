@@ -74,7 +74,7 @@ import {
   recommendedToolById,
   validateSkillFormat,
 } from '../shared/recommendedTools';
-import { distilledSkillMatchesCwds } from '../shared/experience';
+import { distilledSkillMatchesCwds, distilledSkillOnDemandOnActivate } from '../shared/experience';
 import type { McpServerSpec } from './agents/types';
 import type { Database } from './db';
 import { HttpError } from './errors';
@@ -1115,13 +1115,14 @@ export class ToolLibrary {
    * so they never pollute always-on agent briefings (Bend: `distilled_skill_on_demand_on_activate`).
    */
   registerDistilledSkill(opts: { path: string; cwd?: string; distilledId: string }): void {
+    const forceOnDemand = distilledSkillOnDemandOnActivate(true);
     const existing = this.data.skills.find((s) => s.path === opts.path || s.distilledId === opts.distilledId);
     if (existing) {
       existing.path = opts.path;
       existing.distilledId = opts.distilledId;
       if (opts.cwd) existing.cwd = opts.cwd;
       else delete existing.cwd;
-      if (!existing.providers.length) existing.onDemand = true;
+      if (!existing.providers.length) existing.onDemand = forceOnDemand;
     } else {
       if (this.data.skills.length >= TOOL_LIMITS.maxSkills) {
         throw new HttpError(400, t().tooManySkills(TOOL_LIMITS.maxSkills));
@@ -1129,7 +1130,7 @@ export class ToolLibrary {
       this.data.skills.push({
         path: opts.path,
         providers: [],
-        onDemand: true,
+        onDemand: forceOnDemand,
         ...(opts.cwd ? { cwd: opts.cwd } : {}),
         distilledId: opts.distilledId,
       });

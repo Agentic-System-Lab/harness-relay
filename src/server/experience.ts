@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto';
-import { closeSync, constants, existsSync, lstatSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, writeSync } from 'node:fs';
+import { closeSync, constants, lstatSync, mkdirSync, openSync, readFileSync, realpathSync, renameSync, rmSync, writeSync } from 'node:fs';
 import { join, relative, resolve, sep } from 'node:path';
 import {
   EXPERIENCE_LIMITS,
@@ -31,6 +31,7 @@ import {
   evaluateLexicalShadowTrigger,
   hashSkillContent,
   isLowPrecisionSkill,
+  normPathMatches,
   renderDistilledSkillMd,
   sanitizeSkillSlug,
   validateDistilledSpecificity,
@@ -114,10 +115,43 @@ function newId(prefix: string): string {
   return `${prefix}_${randomBytes(5).toString('hex')}`;
 }
 
-/** Ensures `target` stays strictly inside `root` with no symlink escape. */
+const MAX_SLUG_LEN = 56;
+const DREAM_QUIET_BACKOFF_MS = 4 * 3_600_000;
+
+/** Produces a unique kebab-case slug guaranteed <= 56 chars so sanitizeSkillSlug(slug) === slug always holds. */
+function uniqueSlug(input: string, taken: ReadonlySet<string>): string {
+  const base = sanitizeSkillSlug(input);
+  if (!taken.has(base)) return base;
+  let n = 2;
+  while (n < 10_000) {
+    const suffix = `-${n++}`;
+    const trimmed = base.slice(0, Math.max(2, MAX_SLUG_LEN - suffix.length)).replace(/-+$/g, '') || 'habit';
+    const candidate = `${trimmed}${suffix}`;
+    if (!taken.has(candidate)) return candidate;
+  }
+  return `habit-${randomBytes(4).toString('hex')}`;
+}
+
+/** Ensures `target` stays strictly inside `root` with no path escape. */
 function isInsideRoot(root: string, target: string): boolean {
   const rel = relative(resolve(root), resolve(target));
   return Boolean(rel) && rel !== '..' && !rel.startsWith(`..${sep}`) && !rel.includes('\0');
+}
+
+/** Verifies `path` is a regular directory (never a symlink, including dangling symlinks), creating it if missing. */
+function ensureRealDir(dir: string): void {
+  try {
+    const st = lstatSync(dir);
+    if (!st.isDirectory() || st.isSymbolicLink()) throw new Error('Distilled skill target is not a regular directory');
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') {
+      mkdirSync(dir, { recursive: true });
+      const st = lstatSync(dir);
+      if (!st.isDirectory() || st.isSymbolicLink()) throw new Error('Distilled skill target is not a regular directory');
+    } else {
+      throw err;
+    }
+  }
 }
 
 /** Reads a regular `SKILL.md` without following symlinks (`O_NOFOLLOW`), returning undefined if missing or symlink. */
@@ -137,22 +171,19 @@ function readSkillFileSafe(filePath: string): string | undefined {
   }
 }
 
-/** Writes `SKILL.md` atomically into `<root>/<slug>/SKILL.md` without following symlinks. */
+/** Writes `SKILL.md` atomically into `<root>/<slug>/SKILL.md` without following symlinks (including dangling symlinks). */
 function writeSkillFileSafe(root: string, slug: string, content: string): { dir: string; file: string; hash: string } {
   const safeSlug = sanitizeSkillSlug(slug);
   const dir = resolve(root, safeSlug);
   if (!isInsideRoot(root, dir)) throw new Error('Invalid distilled skill folder path');
-  mkdirSync(root, { recursive: true });
-  if (existsSync(dir)) {
-    const st = lstatSync(dir);
-    if (!st.isDirectory() || st.isSymbolicLink()) throw new Error('Distilled skill target is not a regular directory');
-  } else {
-    mkdirSync(dir, { recursive: true });
-  }
+  ensureRealDir(resolve(root));
+  ensureRealDir(dir);
   const file = join(dir, SKILL_FILE);
-  if (existsSync(file)) {
+  try {
     const st = lstatSync(file);
     if (st.isSymbolicLink() || !st.isFile()) throw new Error('Refusing to write through symlink');
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err;
   }
   const tmp = join(dir, `.${SKILL_FILE}.${randomBytes(4).toString('hex')}.tmp`);
   const flags = constants.O_CREAT | constants.O_EXCL | constants.O_WRONLY | (constants.O_NOFOLLOW ?? 0);
@@ -164,6 +195,23 @@ function writeSkillFileSafe(root: string, slug: string, content: string): { dir:
   }
   renameSync(tmp, file);
   return { dir, file, hash: hashSkillContent(content) };
+}
+
+/** Safely deletes a distilled skill folder only if `root` and `dir` are non-symlink directories and `dir` lives inside `realpath(root)`. */
+function removeSkillDirSafe(root: string, targetDir: string): void {
+  if (!isInsideRoot(root, targetDir)) return;
+  try {
+    const rootSt = lstatSync(resolve(root));
+    if (!rootSt.isDirectory() || rootSt.isSymbolicLink()) return;
+    const realRoot = realpathSync(resolve(root));
+    const st = lstatSync(targetDir);
+    if (!st.isDirectory() || st.isSymbolicLink()) return;
+    const realTarget = realpathSync(targetDir);
+    if (!isInsideRoot(realRoot, realTarget)) return;
+    rmSync(realTarget, { recursive: true, force: true });
+  } catch {
+    /* already gone or unsafe */
+  }
 }
 
 export interface DreamOpRaw {
@@ -421,6 +469,7 @@ export class ExperienceDistillation {
   private dreamRun?: { abort: AbortController; done: Promise<void>; auto: boolean };
   private timer?: ReturnType<typeof setInterval>;
   private closing = false;
+  private lastAutoQuietAt?: number;
   private readonly now: () => number;
   private readonly skillsRoot: string;
 
@@ -518,7 +567,9 @@ export class ExperienceDistillation {
     this.saveMeta(meta);
     const off = before.enabled && !meta.settings.enabled;
     const autoOff = before.autoDream && !meta.settings.autoDream && this.dreamRun?.auto;
-    if (off || autoOff) this.dreamRun?.abort.abort();
+    const outsideOff = before.outside && !meta.settings.outside;
+    if (off || autoOff || outsideOff) this.dreamRun?.abort.abort();
+    if (patch.enabled || patch.outside) this.lastAutoQuietAt = undefined;
     return this.view();
   }
 
@@ -614,6 +665,7 @@ export class ExperienceDistillation {
     const now = this.now();
     if (meta.lastDreamSuccessAt && now - meta.lastDreamSuccessAt < EXPERIENCE_LIMITS.dreamHours * 3_600_000) return;
     if (meta.lastDreamErrorAt && now - meta.lastDreamErrorAt < 15 * 60_000) return;
+    if (this.lastAutoQuietAt && now - this.lastAutoQuietAt < DREAM_QUIET_BACKOFF_MS) return;
     const pendingNew = this.store.distilledSkills().filter((s) => s.state === 'pending').length;
     if (pendingNew >= EXPERIENCE_LIMITS.maxPendingSkills) return;
     const since = meta.since ?? now - EXPERIENCE_LIMITS.firstDays * 86_400_000;
@@ -637,9 +689,14 @@ export class ExperienceDistillation {
     const abort = new AbortController();
     const lang = auto ? (this.meta().lang ?? currentLang()) : currentLang();
     const startedAt = this.now();
-    const done = withLang(lang, () => this.runDream(lang, abort.signal, auto, startedAt))
+    let changed = !auto;
+    const done = withLang(lang, async () => {
+      const ran = await this.runDream(lang, abort.signal, auto, startedAt);
+      if (ran) changed = true;
+    })
       .catch((err) => {
         if (abort.signal.aborted) return;
+        changed = true;
         const msg = (err as Error).message;
         const meta = this.meta();
         const streak = (meta.dreamFailureStreak ?? 0) + 1;
@@ -667,7 +724,7 @@ export class ExperienceDistillation {
       })
       .finally(() => {
         this.dreamRun = undefined;
-        this.hooks.onChanged?.();
+        if (changed) this.hooks.onChanged?.();
       });
     this.dreamRun = { abort, done, auto };
   }
@@ -723,13 +780,13 @@ export class ExperienceDistillation {
     return { chatDigests, outsideDigests, memories };
   }
 
-  private async runDream(lang: Lang, signal: AbortSignal, auto: boolean, startedAt: number): Promise<void> {
+  private async runDream(lang: Lang, signal: AbortSignal, auto: boolean, startedAt: number): Promise<boolean> {
     this.syncDiskEdits();
     const meta = this.meta();
     const cfg = meta.settings;
     const since = meta.since ?? startedAt - EXPERIENCE_LIMITS.firstDays * 86_400_000;
     const { chatDigests, outsideDigests, memories } = await this.collectSignals(cfg, since, signal);
-    if (signal.aborted) return;
+    if (signal.aborted) return false;
 
     // Persist new digests so shadow eval and future passes have a durable replay corpus.
     this.store.experienceWrites(() => {
@@ -753,8 +810,10 @@ export class ExperienceDistillation {
 
     const newEpisodeCount = chatDigests.length + outsideDigests.length;
     if (auto && newEpisodeCount < EXPERIENCE_LIMITS.minNewEpisodes) {
-      return;
+      this.lastAutoQuietAt = this.now();
+      return false;
     }
+    this.lastAutoQuietAt = undefined;
     if (!recentDigests.length && !memories.length && !activeAndPending.length) {
       this.store.recordExperienceDreamRun({
         id: newId('dr'),
@@ -773,7 +832,7 @@ export class ExperienceDistillation {
         shadowBlocked: 0,
         summary: t().experienceNothingToDream,
       });
-      return;
+      return true;
     }
 
     const prompt = buildDreamPrompt({
@@ -848,12 +907,12 @@ export class ExperienceDistillation {
         lastErr = undefined;
         break;
       } catch (err) {
-        if (signal.aborted) return;
+        if (signal.aborted) return false;
         lastErr = err;
       }
     }
     if (lastErr) throw lastErr;
-    if (signal.aborted) return;
+    if (signal.aborted) return false;
 
     const { actions, summary } = parseDreamReply(reply);
     const stats = this.applyDreamActions(actions, recentDigests, cfg);
@@ -876,6 +935,7 @@ export class ExperienceDistillation {
       ...stats,
       ...(summary ? { summary: summary.slice(0, 1000) } : {}),
     });
+    return true;
   }
 
   private resolveEvidence(
@@ -894,7 +954,7 @@ export class ExperienceDistillation {
         out.push({ kind: 'chat', conversationId: d.sourceId, title: d.title });
       } else {
         const cli = d.sourceId.split(':')[0] as 'claude' | 'codex' | 'grok' | 'copilot' | 'antigravity' | 'muse';
-        out.push({ kind: 'outside', cli, ...(d.cwd ? { project: d.cwd } : {}) });
+        out.push({ kind: 'outside', cli, ...(d.cwd ? { project: d.cwd } : {}), sourceKey: d.sourceKey });
       }
     }
     for (const id of memoryIds ?? []) {
@@ -909,7 +969,13 @@ export class ExperienceDistillation {
 
   private mergeEvidence(a: readonly ExperienceEvidenceSource[], b: readonly ExperienceEvidenceSource[]): ExperienceEvidenceSource[] {
     const keyOf = (e: ExperienceEvidenceSource) =>
-      e.kind === 'chat' ? `chat:${e.conversationId}` : e.kind === 'memory' ? `mem:${e.noteId}` : `out:${e.cli}:${e.project ?? ''}`;
+      e.kind === 'chat'
+        ? `chat:${e.conversationId}`
+        : e.kind === 'memory'
+          ? `mem:${e.noteId}`
+          : e.sourceKey
+            ? e.sourceKey
+            : `out:${e.cli}:${e.project ?? ''}`;
     const seen = new Set<string>();
     const out: ExperienceEvidenceSource[] = [];
     for (const e of [...a, ...b]) {
@@ -919,6 +985,33 @@ export class ExperienceDistillation {
       out.push(e);
     }
     return out;
+  }
+
+  /** Maps stored evidence sources (chats + outside CLI sessions) to digest `sourceKey`s so shadow eval never misclassifies positives as negatives. */
+  private evidenceDigestKeys(sources: readonly ExperienceEvidenceSource[], digests: readonly ExperienceEpisodeDigest[]): Set<string> {
+    const keys = new Set<string>();
+    const outsideMatchSpecs: Array<{ cli: string; normCwd?: string }> = [];
+    for (const e of sources) {
+      if (e.kind === 'chat') {
+        keys.add(`chat:${e.conversationId}`);
+      } else if (e.kind === 'outside') {
+        if (e.sourceKey) keys.add(e.sourceKey);
+        else outsideMatchSpecs.push({ cli: e.cli, normCwd: e.project ? normalizeMemoryPath(e.project) : undefined });
+      }
+    }
+    if (outsideMatchSpecs.length) {
+      for (const d of digests) {
+        if (d.sourceKind !== 'outside') continue;
+        const cli = d.sourceId.split(':')[0] ?? '';
+        const dNorm = d.normalizedCwd ?? (d.cwd ? normalizeMemoryPath(d.cwd) : undefined);
+        if (
+          outsideMatchSpecs.some((spec) => spec.cli === cli && (!spec.normCwd || (dNorm ? normPathMatches(spec.normCwd, [dNorm]) : false)))
+        ) {
+          keys.add(d.sourceKey);
+        }
+      }
+    }
+    return keys;
   }
 
   /** Runs shadow false-trigger evaluation against positive evidence digests and negative unrelated digests. */
@@ -933,15 +1026,20 @@ export class ExperienceDistillation {
     digests: readonly ExperienceEpisodeDigest[];
   }): ShadowEvalResult {
     const positives: string[] = [];
-    const negatives: string[] = [];
+    const sameProjectNegs: string[] = [];
+    const otherNegs: string[] = [];
     for (const d of args.digests) {
       if (args.evidenceKeys.has(d.sourceKey)) {
         if (positives.length < EXPERIENCE_LIMITS.shadowPositiveSamples) positives.push(`${d.title}\n${d.digestText}`);
       } else {
-        // For project skills, prefer same-project unrelated tasks first, then global distractors.
-        if (negatives.length < EXPERIENCE_LIMITS.shadowNegativeSamples) negatives.push(`${d.title}\n${d.digestText}`);
+        const dNorm = d.normalizedCwd ?? (d.cwd ? normalizeMemoryPath(d.cwd) : undefined);
+        const sameProject = args.scope === 'project' && args.normalizedCwd && dNorm ? normPathMatches(args.normalizedCwd, [dNorm]) : false;
+        if (sameProject) sameProjectNegs.push(`${d.title}\n${d.digestText}`);
+        else otherNegs.push(`${d.title}\n${d.digestText}`);
       }
     }
+    // For project skills, prioritize same-project unrelated tasks first, then global distractors.
+    const negatives = [...sameProjectNegs, ...otherNegs].slice(0, EXPERIENCE_LIMITS.shadowNegativeSamples);
     return evaluateLexicalShadowTrigger({
       name: args.name,
       description: args.description,
@@ -970,7 +1068,8 @@ export class ExperienceDistillation {
     const digestByKey = new Map(digests.map((d) => [d.sourceKey, d]));
     const currentSkills = this.store.distilledSkills();
     const byId = new Map(currentSkills.map((s) => [s.id, s]));
-    const takenSlugs = new Set(currentSkills.filter((s) => s.state !== 'declined').map((s) => s.slug.toLowerCase()));
+    // Reserve every existing slug (including declined) so restored skills can never overwrite another skill on disk.
+    const takenSlugs = new Set(currentSkills.map((s) => s.slug.toLowerCase()));
     let pendingCount = currentSkills.filter((s) => s.state === 'pending').length;
     let observingCount = this.store.experiencePatterns().filter((p) => p.state === 'observing').length;
 
@@ -999,7 +1098,7 @@ export class ExperienceDistillation {
             scope,
             ...(cwd ? { cwd, normalizedCwd: normalizeMemoryPath(cwd) } : {}),
             evidenceSources: mergedEv,
-            evidenceCount: Math.max(existing.evidenceCount + (ev.length ? 1 : 0), mergedEv.length),
+            evidenceCount: Math.max(1, mergedEv.length),
             updatedAt: now,
             lastSeenAt: now,
           });
@@ -1042,9 +1141,10 @@ export class ExperienceDistillation {
         const linkedPattern = act.patternId ? this.store.experiencePattern(act.patternId) : undefined;
         const resolvedEv = this.resolveEvidence(act.sourceKeys, act.memoryIds, digestByKey);
         const combinedEv = linkedPattern ? this.mergeEvidence(linkedPattern.evidenceSources, resolvedEv) : resolvedEv;
-        const evidenceCount = Math.max(combinedEv.length, linkedPattern?.evidenceCount ?? 0);
+        const evidenceCount = combinedEv.length;
         const hasMinEvidence = evidenceCount >= EXPERIENCE_LIMITS.minEvidence;
-        const evidenceKeys = new Set(act.sourceKeys ?? []);
+        const evidenceKeys = this.evidenceDigestKeys(combinedEv, digests);
+        for (const k of act.sourceKeys ?? []) evidenceKeys.add(k);
         const shadowEval = this.runShadowEval({
           name,
           description,
@@ -1085,10 +1185,8 @@ export class ExperienceDistillation {
           continue;
         }
 
-        // Guarantee unique kebab-case slug.
-        let slug = sanitizeSkillSlug(act.slug || name);
-        let n = 2;
-        while (takenSlugs.has(slug)) slug = `${sanitizeSkillSlug(act.slug || name)}-${n++}`;
+        // Guarantee unique kebab-case slug strictly <= 56 chars (never truncated into a collision on disk).
+        const slug = uniqueSlug(act.slug || name, takenSlugs);
         takenSlugs.add(slug);
 
         const skill: DistilledSkill = {
@@ -1143,7 +1241,7 @@ export class ExperienceDistillation {
           shadowBlocked++;
           continue;
         }
-        const evidenceKeys = new Set(target.evidenceSources.flatMap((e) => (e.kind === 'chat' ? [`chat:${e.conversationId}`] : [])));
+        const evidenceKeys = this.evidenceDigestKeys(target.evidenceSources, digests);
         const shadowEval = this.runShadowEval({
           name,
           description,
@@ -1454,13 +1552,19 @@ export class ExperienceDistillation {
   /** Restores an archived or declined skill back to active, re-materializing its SKILL.md and registering on-demand. */
   restoreSkill(id: string): ExperienceView {
     const sk = this.findSkill(id);
-    const activeCount = this.store.distilledSkills().filter((s) => s.state === 'active' && s.id !== id).length;
+    if (sk.state !== 'archived' && sk.state !== 'declined') {
+      throw new HttpError(409, t().experienceNoPendingAction);
+    }
+    const allSkills = this.store.distilledSkills();
+    const activeCount = allSkills.filter((s) => s.state === 'active' && s.id !== id).length;
     if (activeCount >= EXPERIENCE_LIMITS.maxActiveSkills) {
       throw new HttpError(409, t().experienceFull(EXPERIENCE_LIMITS.maxActiveSkills));
     }
+    const otherSlugs = new Set(allSkills.filter((s) => s.id !== id).map((s) => s.slug.toLowerCase()));
+    const slug = otherSlugs.has(sk.slug.toLowerCase()) ? uniqueSlug(sk.slug, otherSlugs) : sk.slug;
     const now = this.now();
     const md = renderDistilledSkillMd({
-      slug: sk.slug,
+      slug,
       name: sk.name,
       description: sk.description,
       whenToUse: sk.whenToUse,
@@ -1469,9 +1573,11 @@ export class ExperienceDistillation {
       scope: sk.scope,
       cwd: sk.cwd,
     });
-    const written = writeSkillFileSafe(this.skillsRoot, sk.slug, md);
+    const written = writeSkillFileSafe(this.skillsRoot, slug, md);
+    const hasVersions = this.store.distilledSkillVersions(id, 1).length > 0;
     const restored: DistilledSkill = {
       ...sk,
+      slug,
       state: 'active',
       skillPath: written.dir,
       contentHash: written.hash,
@@ -1480,7 +1586,25 @@ export class ExperienceDistillation {
     delete restored.archivedAt;
     delete restored.proposal;
     delete restored.declinedReason;
-    this.store.saveDistilledSkill(restored);
+    this.store.experienceWrites(() => {
+      this.store.saveDistilledSkill(restored);
+      if (!hasVersions) {
+        this.store.saveDistilledSkillVersion({
+          id: newId('dv'),
+          skillId: restored.id,
+          version: restored.currentVersion,
+          name: restored.name,
+          description: restored.description,
+          whenToUse: restored.whenToUse,
+          doNotUseWhen: restored.doNotUseWhen,
+          body: restored.body,
+          contentHash: written.hash,
+          author: 'user',
+          reason: 'Restored',
+          createdAt: now,
+        });
+      }
+    });
     this.settings.tools.registerDistilledSkill({
       path: written.dir,
       ...(restored.scope === 'project' && restored.cwd ? { cwd: restored.cwd } : {}),
@@ -1581,9 +1705,10 @@ export class ExperienceDistillation {
     return this.view();
   }
 
-  /** One-click rollback of an active distilled skill to a prior version snapshot. */
+  /** One-click rollback of an active distilled skill to a prior version snapshot (marks `userEdited = true` so dreaming won't silently re-apply the reverted change). */
   rollbackSkill(id: string, targetVersion: number): ExperienceView {
     const sk = this.findSkill(id);
+    if (sk.state !== 'active') throw new HttpError(409, t().experienceNoPendingAction);
     const versions = this.store.distilledSkillVersions(id, EXPERIENCE_LIMITS.maxVersionsPerSkill);
     const snap = versions.find((v) => v.version === targetVersion);
     if (!snap) throw new HttpError(404, t().experienceVersionNotFound);
@@ -1609,6 +1734,7 @@ export class ExperienceDistillation {
       body: snap.body,
       skillPath: written.dir,
       contentHash: written.hash,
+      userEdited: true,
       currentVersion: nextVersion,
       updatedAt: now,
     };
@@ -1631,13 +1757,11 @@ export class ExperienceDistillation {
       });
       this.store.pruneDistilledSkillVersions(sk.id, EXPERIENCE_LIMITS.maxVersionsPerSkill);
     });
-    if (restored.state === 'active') {
-      this.settings.tools.registerDistilledSkill({
-        path: written.dir,
-        ...(restored.scope === 'project' && restored.cwd ? { cwd: restored.cwd } : {}),
-        distilledId: restored.id,
-      });
-    }
+    this.settings.tools.registerDistilledSkill({
+      path: written.dir,
+      ...(restored.scope === 'project' && restored.cwd ? { cwd: restored.cwd } : {}),
+      distilledId: restored.id,
+    });
     this.hooks.onChanged?.();
     return this.view();
   }
@@ -1647,14 +1771,7 @@ export class ExperienceDistillation {
     const sk = this.findSkill(id);
     if (sk.skillPath) this.settings.tools.unregisterDistilledSkill(sk.skillPath);
     this.settings.tools.unregisterDistilledSkill(sk.id);
-    if (sk.skillPath && isInsideRoot(this.skillsRoot, sk.skillPath)) {
-      try {
-        const st = lstatSync(sk.skillPath);
-        if (st.isDirectory() && !st.isSymbolicLink()) rmSync(sk.skillPath, { recursive: true, force: true });
-      } catch {
-        /* already gone */
-      }
-    }
+    if (sk.skillPath) removeSkillDirSafe(this.skillsRoot, sk.skillPath);
     this.store.deleteDistilledSkill(id);
     this.hooks.onChanged?.();
     return this.view();
@@ -1664,17 +1781,18 @@ export class ExperienceDistillation {
   promotePattern(id: string): ExperienceView {
     const p = this.store.experiencePattern(id);
     if (!p) throw new HttpError(404, t().experiencePatternNotFound);
+    if (p.state !== 'observing') throw new HttpError(409, t().experienceNoPendingAction);
+    const allSkills = this.store.distilledSkills();
+    const pendingCount = allSkills.filter((s) => s.state === 'pending').length;
+    if (pendingCount >= EXPERIENCE_LIMITS.maxPendingSkills) {
+      throw new HttpError(409, t().experienceFull(EXPERIENCE_LIMITS.maxPendingSkills));
+    }
     const now = this.now();
-    const takenSlugs = new Set(
-      this.store
-        .distilledSkills()
-        .filter((s) => s.state !== 'declined')
-        .map((s) => s.slug.toLowerCase()),
-    );
-    let slug = sanitizeSkillSlug(p.title);
-    let n = 2;
-    while (takenSlugs.has(slug)) slug = `${sanitizeSkillSlug(p.title)}-${n++}`;
-    const whenToUse = `Tasks matching "${p.title}" (${p.scope === 'project' && p.cwd ? `in ${p.cwd}` : 'across workspaces'}).`;
+    const takenSlugs = new Set(allSkills.map((s) => s.slug.toLowerCase()));
+    const slug = uniqueSlug(p.title, takenSlugs);
+    const scope: ExperienceScope = p.scope === 'project' && p.cwd ? 'project' : 'global';
+    const cwd = scope === 'project' ? p.cwd : undefined;
+    const whenToUse = `Tasks matching "${p.title}" (${scope === 'project' && cwd ? `in ${cwd}` : 'across workspaces'}).`;
     const doNotUseWhen = 'Unrelated questions, quick factual lookups, or tasks outside this workflow.';
     const description = buildSkillDescription(p.summary, whenToUse, doNotUseWhen);
     const body = `1. Confirm the task matches this workflow before starting.\n2. Apply the recurring habit:\n   ${p.summary}\n3. Verify outputs against the user's expectations before wrapping up.`;
@@ -1686,8 +1804,8 @@ export class ExperienceDistillation {
       whenToUse,
       doNotUseWhen,
       body,
-      scope: p.scope,
-      ...(p.scope === 'project' && p.cwd ? { cwd: p.cwd, normalizedCwd: p.normalizedCwd ?? normalizeMemoryPath(p.cwd) } : {}),
+      scope,
+      ...(cwd ? { cwd, normalizedCwd: p.normalizedCwd ?? normalizeMemoryPath(cwd) } : {}),
       state: 'pending',
       userEdited: false,
       evidenceCount: p.evidenceCount,

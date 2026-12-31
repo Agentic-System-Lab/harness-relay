@@ -2726,6 +2726,8 @@ export const zhTW = {
       runs: '還沒有經驗沈澱紀錄。',
     },
     inboxApprove: '確認啟用',
+    inboxApproveRefine: '套用微調',
+    inboxApproveRetire: '確認封存',
     inboxDecline: '拒絕',
   },
   suggestions: {

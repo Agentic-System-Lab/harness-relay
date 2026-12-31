@@ -81,7 +81,7 @@ test.describe('experience distillation (skill dreaming)', () => {
     await expect(part.getByRole('checkbox', { name: /Auto-apply refinements/ })).toBeChecked();
     await expect(part.getByRole('checkbox', { name: /outside Harness Relay/ })).toBeChecked();
 
-    // Unchecking outside saves cleanly and re-enabling works via the Lead card's single Save button.
+    // Unchecking outside auto-saves immediately (no Save button, #533) and re-enabling works cleanly.
     await part.getByRole('checkbox', { name: /outside Harness Relay/ }).uncheck();
     await saveLead(page);
     let view = await relay.api<ExperienceView>('/api/experience');

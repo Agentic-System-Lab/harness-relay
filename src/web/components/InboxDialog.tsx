@@ -599,7 +599,11 @@ export function InboxDialog({ summary, onClose, onChanged, onOpened }: Props) {
                                         }
                                       }}
                                     >
-                                      {t.experience.inboxApprove}
+                                      {ai.ref.proposalKind === 'retire'
+                                        ? t.experience.inboxApproveRetire
+                                        : ai.ref.proposalKind === 'refine'
+                                          ? t.experience.inboxApproveRefine
+                                          : t.experience.inboxApprove}
                                     </button>
                                     <button
                                       type="button"

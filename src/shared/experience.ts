@@ -57,17 +57,32 @@ export function distilledSkillOnDemandOnActivate(isDistilled: boolean): boolean 
   return isDistilled;
 }
 
+/** Normalizes a canonical filesystem path to forward slashes for cross-platform containment checks. */
+function canonicalSlashPath(raw: string): string {
+  const slashed = raw.replace(/\\/g, '/');
+  if (/^[a-zA-Z]:\/?$/.test(slashed)) return `${slashed[0]!.toLowerCase()}:/`;
+  const trimmed = slashed.replace(/\/+$/, '') || '/';
+  if (/^[a-zA-Z]:\//.test(trimmed)) return `${trimmed[0]!.toLowerCase()}${trimmed.slice(1)}`;
+  return trimmed;
+}
+
 /**
  * Canonical path containment check for project-scoped distilled skills:
  * matches when any canonical conversation cwd equals `skillNormCwd` or is a subdirectory inside it.
+ * Handles both POSIX and Windows paths (backslash normalization, trailing separators, drive-letter casing).
  */
 export function normPathMatches(skillNormCwd: string | undefined, convNormCwds: readonly string[]): boolean {
   if (!skillNormCwd) return false;
-  const cleanSkill = skillNormCwd.replace(/\/+$/, '') || '/';
+  const cleanSkill = canonicalSlashPath(skillNormCwd);
+  const winSkill = /^[a-z]:\//.test(cleanSkill);
+  const cmpSkill = winSkill ? cleanSkill.toLowerCase() : cleanSkill;
   for (const raw of convNormCwds) {
-    const cleanConv = raw.replace(/\/+$/, '') || '/';
-    if (cleanConv === cleanSkill) return true;
-    if (cleanSkill !== '/' && cleanConv.startsWith(`${cleanSkill}/`)) return true;
+    if (!raw) continue;
+    const cleanConv = canonicalSlashPath(raw);
+    const cmpConv = winSkill ? cleanConv.toLowerCase() : cleanConv;
+    if (cmpConv === cmpSkill) return true;
+    const prefix = cmpSkill.endsWith('/') ? cmpSkill : `${cmpSkill}/`;
+    if (cmpSkill !== '/' && cmpConv.startsWith(prefix)) return true;
   }
   return false;
 }
@@ -118,13 +133,15 @@ function yamlSingleLine(text: string): string {
 /**
  * Builds the compact, precision-focused front matter `description` combining positive trigger and
  * explicit negative boundary ("Do NOT use when ...") so both the Lead planner and member briefings
- * reject unrelated tasks.
+ * reject unrelated tasks. Replaces any prior auto-appended `Do NOT use when:` clause so updating
+ * `doNotUseWhen` never leaves stale boundaries behind.
  */
 export function buildSkillDescription(description: string, whenToUse: string, doNotUseWhen: string): string {
-  const base = cleanDistillText(description, EXPERIENCE_LIMITS.descriptionChars).replace(/\s+/g, ' ');
+  const rawBase = cleanDistillText(description, EXPERIENCE_LIMITS.descriptionChars).replace(/\s+/g, ' ');
+  const strippedBase = rawBase.replace(/\s*Do NOT use when:\s*.*$/i, '').trim();
   const neg = cleanDistillText(doNotUseWhen, 140).replace(/\s+/g, ' ');
   const pos = cleanDistillText(whenToUse, 140).replace(/\s+/g, ' ');
-  let out = base || pos;
+  let out = strippedBase || pos;
   if (neg && !/do not use|don't use|not for|排除|不要用於|不適用於/i.test(out)) {
     const suffix = ` Do NOT use when: ${neg}`;
     if (out.length + suffix.length <= EXPERIENCE_LIMITS.descriptionChars) out += suffix;
@@ -145,14 +162,16 @@ export function renderDistilledSkillMd(skill: {
   cwd?: string;
 }): string {
   const desc = buildSkillDescription(skill.description, skill.whenToUse, skill.doNotUseWhen);
-  const scopeLine = skill.scope === 'project' && skill.cwd ? `Project folder (${skill.cwd})` : 'Global (applies across workspaces)';
+  const safeName = (skill.name || skill.slug).replace(/[\r\n\0]+/g, ' ').trim() || skill.slug;
+  const safeCwd = skill.cwd?.replace(/[\r\n\0]+/g, ' ').trim();
+  const scopeLine = skill.scope === 'project' && safeCwd ? `Project folder (${safeCwd})` : 'Global (applies across workspaces)';
   return [
     '---',
     `name: ${skill.slug}`,
     `description: ${yamlSingleLine(desc)}`,
     '---',
     '',
-    `# ${skill.name.trim() || skill.slug}`,
+    `# ${safeName}`,
     '',
     `**Scope:** ${scopeLine}`,
     '',

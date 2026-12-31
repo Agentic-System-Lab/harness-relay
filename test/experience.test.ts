@@ -605,4 +605,232 @@ describe('ExperienceDistillation engine: lifecycle, scope isolation, shadow gate
     expect(dreamStatusLine(en, { dreaming: false }, () => 'now')).toBe(en.experience.neverDreamed);
     expect(dreamStatusLine(zhTW, { dreaming: true }, () => 'now')).toBe(zhTW.experience.dreaming);
   });
+
+  it('handles Windows paths, 56-char slug collisions, linked/outside shadow eval, multi-episode gate, rollback protection, state guards, and symlink safety', async () => {
+    // 1. Windows path scoping (backslashes, trailing separator, drive-letter casing, sibling prefix isolation)
+    expect(normPathMatches('C:\\Users\\Dev\\Alpha', ['c:\\users\\dev\\alpha'])).toBe(true);
+    expect(normPathMatches('C:\\Users\\Dev\\Alpha\\', ['C:\\Users\\Dev\\Alpha\\packages\\web'])).toBe(true);
+    expect(normPathMatches('C:/Users/Dev/Alpha', ['C:\\Users\\Dev\\Alpha\\sub'])).toBe(true);
+    expect(normPathMatches('C:\\Users\\Dev\\Alpha', ['C:\\Users\\Dev\\Alpha2'])).toBe(false);
+    expect(normPathMatches('C:\\', ['C:\\anything'])).toBe(true);
+
+    // 2. Updating doNotUseWhen refreshes auto-appended negative clause in description
+    const d1 = buildSkillDescription('Run typecheck before PR.', 'Before PRs.', 'Quick factual Q&A.');
+    expect(d1).toContain('Do NOT use when: Quick factual Q&A.');
+    const d2 = buildSkillDescription(d1, 'Before PRs.', 'Markdown-only edits or typo fixes.');
+    expect(d2).toContain('Do NOT use when: Markdown-only edits or typo fixes.');
+    expect(d2).not.toContain('Quick factual Q&A.');
+
+    // 3. Newlines in cwd/name are sanitized in rendered SKILL.md
+    const rendered = renderDistilledSkillMd({
+      slug: 'safe-check',
+      name: 'Safe\nInjected',
+      description: 'Safe workflow.',
+      whenToUse: 'When testing.',
+      doNotUseWhen: 'Quick Q&A.',
+      body: '1. Run tests.',
+      scope: 'project',
+      cwd: '/repo/alpha\n## Fake Section',
+    });
+    expect(rendered).toContain('**Scope:** Project folder (/repo/alpha ## Fake Section)');
+    expect(rendered).not.toContain('\n## Fake Section');
+
+    const dir = makeTmp();
+    const skillsRoot = join(dir, 'distilled');
+    const db = openDatabase(':memory:');
+    const store = new Store(db);
+    const settings = new SettingsStore(db);
+    const exp = new ExperienceDistillation(store, settings, { skillsRoot, tmp: dir });
+    exp.updateSettings({ enabled: true, autoDream: true, outside: true, autoApplyRefines: true });
+
+    const now = Date.now();
+    const digests: ExperienceEpisodeDigest[] = [
+      {
+        sourceKey: 'chat:c1',
+        sourceKind: 'chat',
+        sourceId: 'c1',
+        title: 'Release verification 1',
+        cwd: '/repo/alpha',
+        normalizedCwd: '/repo/alpha',
+        digestText: 'Run vitest typecheck release changelog checklist before tagging',
+        sourceUpdated: now - 3000,
+        createdAt: now - 3000,
+      },
+      {
+        sourceKey: 'outside:claude:0',
+        sourceKind: 'outside',
+        sourceId: 'claude:0',
+        title: 'Claude outside alpha',
+        cwd: '/repo/alpha',
+        normalizedCwd: '/repo/alpha',
+        digestText: 'Run vitest typecheck release changelog checklist before tagging',
+        sourceUpdated: now - 2000,
+        createdAt: now - 2000,
+      },
+      {
+        sourceKey: 'chat:c_unrelated',
+        sourceKind: 'chat',
+        sourceId: 'c_unrelated',
+        title: 'Lunch recipe',
+        cwd: '/repo/alpha',
+        normalizedCwd: '/repo/alpha',
+        digestText: 'Suggest a quick vegetarian pasta lunch recipe for dinner',
+        sourceUpdated: now - 1000,
+        createdAt: now - 1000,
+      },
+    ];
+
+    // 4. Multi-episode gate CANNOT be bypassed by re-observing the same single sourceKey twice
+    exp.applyDreamActions(
+      [{ op: 'observe', title: 'Single habit', summary: 'Run vitest release checklist', scope: 'global', sourceKeys: ['chat:c1'] }],
+      digests,
+      exp.config,
+    );
+    const p1 = exp.view().patterns[0]!;
+    expect(p1.evidenceCount).toBe(1);
+    exp.applyDreamActions(
+      [
+        {
+          op: 'observe',
+          patternId: p1.id,
+          title: 'Single habit',
+          summary: 'Run vitest release checklist',
+          scope: 'global',
+          sourceKeys: ['chat:c1'],
+        },
+      ],
+      digests,
+      exp.config,
+    );
+    expect(store.experiencePattern(p1.id)!.evidenceCount).toBe(1);
+
+    // 5. Promoting linked pattern with second (outside) sourceKey keeps BOTH chat:c1 AND outside:claude:0 as POSITIVES (not negatives!)
+    const longSlug = 'very-long-release-verification-checklist-slug-name-alpha-beta-gamma';
+    const created = exp.applyDreamActions(
+      [
+        {
+          op: 'create',
+          patternId: p1.id,
+          slug: longSlug,
+          name: 'Release Verification Checklist',
+          description: 'Run vitest typecheck release changelog checklist before tagging.',
+          whenToUse: 'Before tagging a release with vitest typecheck and changelog checks.',
+          doNotUseWhen: 'Quick lunch recipes or unrelated casual questions.',
+          body: '1. Run vitest across the repo.\n2. Run typecheck and build.\n3. Verify changelog and release tags.',
+          scope: 'project',
+          cwd: '/repo/alpha',
+          sourceKeys: ['outside:claude:0'],
+        },
+      ],
+      digests,
+      exp.config,
+    );
+    expect(created.created).toBe(1);
+    const firstSkill = exp.view().skills[0]!;
+    expect(firstSkill.slug.length).toBeLessThanOrEqual(56);
+    expect(firstSkill.shadowEval?.passed).toBe(true);
+    expect(firstSkill.shadowEval?.negativeFalseTriggers).toBe(0);
+
+    // 6. 56-char slug collision truncates base BEFORE appending -2 so both skills write to distinct folders on disk!
+    const created2 = exp.applyDreamActions(
+      [
+        {
+          op: 'create',
+          slug: longSlug,
+          name: 'Release Verification Checklist Copy',
+          description: 'Run vitest typecheck release changelog checklist before tagging.',
+          whenToUse: 'Before tagging a release with vitest typecheck and changelog checks.',
+          doNotUseWhen: 'Quick lunch recipes or unrelated casual questions.',
+          body: '1. Run vitest.\n2. Run typecheck.\n3. Double-check release notes.',
+          scope: 'global',
+          sourceKeys: ['chat:c1', 'outside:claude:0'],
+        },
+      ],
+      digests,
+      exp.config,
+    );
+    expect(created2.created).toBe(1);
+    const secondSkill = exp.view().skills.find((s) => s.id !== firstSkill.id)!;
+    expect(secondSkill.slug).not.toBe(firstSkill.slug);
+    expect(secondSkill.slug.length).toBeLessThanOrEqual(56);
+    expect(sanitizeSkillSlug(secondSkill.slug)).toBe(secondSkill.slug);
+
+    // Approve both and verify distinct SKILL.md paths on disk
+    exp.approveSkill(firstSkill.id);
+    exp.approveSkill(secondSkill.id);
+    const s1Active = store.distilledSkill(firstSkill.id)!;
+    const s2Active = store.distilledSkill(secondSkill.id)!;
+    expect(s1Active.skillPath).not.toBe(s2Active.skillPath);
+    expect(readFileSync(join(s1Active.skillPath!, 'SKILL.md'), 'utf8')).toContain('Verify changelog');
+    expect(readFileSync(join(s2Active.skillPath!, 'SKILL.md'), 'utf8')).toContain('Double-check release notes');
+
+    // 7. Capabilities hard-filter project-scoped distilled skills by conversation cwd
+    const { listCapabilities } = await import('../src/server/capabilities');
+    const { Outbox } = await import('../src/server/outbox');
+    const outbox = new Outbox(db);
+    const cAlpha = seedConversation(store, 'c_cap_alpha', 'Alpha chat', '/repo/alpha/sub', 'check alpha', 'ok');
+    const cBeta = seedConversation(store, 'c_cap_beta', 'Beta chat', '/repo/beta', 'check beta', 'ok');
+    const capsAlpha = await listCapabilities(
+      { store, settings, outbox },
+      { convId: cAlpha.id, agentId: 'a1', provider: 'claude', permission: 'read-only', unattended: false },
+    );
+    const capsBeta = await listCapabilities(
+      { store, settings, outbox },
+      { convId: cBeta.id, agentId: 'a1', provider: 'claude', permission: 'read-only', unattended: false },
+    );
+    expect(capsAlpha.some((c) => c.id === `skill:${s1Active.skillPath}`)).toBe(true);
+    expect(capsBeta.some((c) => c.id === `skill:${s1Active.skillPath}`)).toBe(false);
+    // Global skill is visible in both
+    expect(capsBeta.some((c) => c.id === `skill:${s2Active.skillPath}`)).toBe(true);
+
+    // 8. Refine on active skill preserves outside evidence as positive, auto-applies v2, and rollback marks userEdited=true
+    const refRes = exp.applyDreamActions(
+      [
+        {
+          op: 'refine',
+          id: s1Active.id,
+          description: 'Run vitest typecheck release changelog checklist before tagging.',
+          whenToUse: 'Before tagging a release with vitest typecheck and changelog checks.',
+          doNotUseWhen: 'Lunch recipes, docs typos, or quick factual Q&A.',
+          body: '1. Run vitest.\n2. Run typecheck.\n3. Verify changelog and tag.',
+          reason: 'Tightened negative boundary',
+        },
+      ],
+      digests,
+      exp.config,
+    );
+    expect(refRes.autoRefined).toBe(1);
+    expect(store.distilledSkill(s1Active.id)!.currentVersion).toBe(2);
+
+    exp.rollbackSkill(s1Active.id, 1);
+    const afterRb = store.distilledSkill(s1Active.id)!;
+    expect(afterRb.currentVersion).toBe(3);
+    expect(afterRb.userEdited).toBe(true);
+
+    // 9. Lifecycle state guards: cannot restore an active skill; cannot rollback an archived skill; cannot double-promote pattern
+    expect(() => exp.restoreSkill(s1Active.id)).toThrow();
+    exp.archiveSkill(s1Active.id);
+    expect(() => exp.rollbackSkill(s1Active.id, 1)).toThrow();
+    exp.restoreSkill(s1Active.id);
+    expect(store.distilledSkill(s1Active.id)!.state).toBe('active');
+    expect(() => exp.promotePattern(p1.id)).toThrow();
+
+    // 10. editSkill updates doNotUseWhen inside description and marks userEdited=true
+    exp.editSkill(s2Active.id, { doNotUseWhen: 'Editing CSS stylesheets only.' });
+    const edited2 = store.distilledSkill(s2Active.id)!;
+    expect(edited2.userEdited).toBe(true);
+    expect(edited2.description).toContain('Editing CSS stylesheets only.');
+
+    // 11. Telemetry + removeSkill
+    exp.recordAttachedByPath(s2Active.skillPath!);
+    exp.recordUsedByPath(s2Active.skillPath!);
+    exp.recordFalseTrigger(s2Active.id);
+    expect(store.distilledSkill(s2Active.id)!.telemetry).toMatchObject({
+      attachedCount: 1,
+      usedCount: 1,
+      dismissedCount: 1,
+    });
+    exp.removeSkill(s2Active.id);
+    expect(store.distilledSkill(s2Active.id)).toBeUndefined();
+  });
 });

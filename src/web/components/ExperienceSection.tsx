@@ -80,7 +80,6 @@ export function ExperienceSection({ onSaved }: { onSaved?: () => void }) {
     try {
       const next = await call();
       if (mountedRef.current) applyServerView(next);
-      window.dispatchEvent(new Event(EXPERIENCE_CHANGED));
       return true;
     } catch (e) {
       if (mountedRef.current) setError(m.failed((e as Error).message));
@@ -489,6 +488,7 @@ function DistilledSkillCard({
   const [draftCwd, setDraftCwd] = useState(skill.cwd ?? '');
 
   useEffect(() => {
+    if (editing) return;
     setDraftName(skill.name);
     setDraftDesc(skill.description);
     setDraftWhen(skill.whenToUse);
@@ -496,7 +496,7 @@ function DistilledSkillCard({
     setDraftBody(skill.body);
     setDraftScope(skill.scope);
     setDraftCwd(skill.cwd ?? '');
-  }, [skill]);
+  }, [skill, editing]);
 
   const pending = isSkillPending(skill);
   const prop = skill.proposal;
@@ -621,7 +621,17 @@ function DistilledSkillCard({
                   <span className="muted">{m.reason}:</span> {prop.reason}
                 </p>
               )}
+              {prop.name && prop.name !== skill.name && (
+                <p>
+                  <strong>{m.nameLabel}:</strong> {prop.name}
+                </p>
+              )}
               {prop.description && <p>{prop.description}</p>}
+              {prop.whenToUse && (
+                <p>
+                  <strong>{m.whenToUse}:</strong> {prop.whenToUse}
+                </p>
+              )}
               {prop.doNotUseWhen && (
                 <p>
                   <strong>{m.doNotUseWhen}:</strong> {prop.doNotUseWhen}
