@@ -1727,4 +1727,61 @@ describe('GET/POST/DELETE /api/workspace/ask — persisted background HTTP API &
       settings.update('claude', { paused: false });
     }
   });
+
+  it('startWorkspaceAsk with coachingStage clears prior Ask Lead history before starting the fresh coaching turn', async () => {
+    const app = makeApp();
+    settings.setDefaultCwd(project);
+    const origRunner = runners.claude;
+    const seenPrompts: string[] = [];
+    runners.claude = {
+      ...origRunner,
+      async run(req) {
+        seenPrompts.push(req.prompt);
+        const reply = JSON.stringify({
+          answer: 'Fresh Stage 1 coaching starts here.',
+          routes: [],
+        });
+        req.onEvent({ type: 'text', text: reply });
+        return { text: reply, structured: { answer: 'Fresh Stage 1 coaching starts here.', routes: [] } };
+      },
+    };
+    try {
+      // Seed an earlier Ask Lead turn so the thread is non-empty.
+      const prev = store.appendWorkspaceAskTurn({
+        question: 'Old unrelated history question',
+        leadProvider: 'claude',
+        leadName: 'Claude Code',
+        lang: 'en',
+      });
+      expect(prev.ok).toBe(true);
+      if (prev.ok) {
+        store.finishWorkspaceAskMessage(prev.agentMessageId, { status: 'done', text: 'Old reply', routes: [] });
+      }
+      expect(orchestrator.workspaceAskThread().messages).toHaveLength(2);
+
+      // Launching stage coaching via POST /api/workspace/ask must wipe prior history and start cleanly at turn 1.
+      const res = await app.request('/api/workspace/ask', {
+        method: 'POST',
+        headers: { ...HOST, 'content-type': 'application/json', 'x-relay-lang': 'en' },
+        body: JSON.stringify({
+          question: 'Guide me through Stage 1 (Brief with context)',
+          coachingStage: 'delegate',
+        }),
+      });
+      expect(res.status).toBe(200);
+      const started = (await res.json()) as WorkspaceAskThread;
+      expect(started.messages).toHaveLength(2);
+      expect(started.messages[0]?.text).toBe('Guide me through Stage 1 (Brief with context)');
+      expect(started.messages.some((m) => m.text.includes('Old unrelated history'))).toBe(false);
+
+      await orchestrator.workspaceAsksSettled();
+      const finished = orchestrator.workspaceAskThread();
+      expect(finished.messages).toHaveLength(2);
+      expect(finished.messages[1]?.text).toBe('Fresh Stage 1 coaching starts here.');
+      expect(seenPrompts).toHaveLength(1);
+      expect(seenPrompts[0]).not.toContain('Old unrelated history');
+    } finally {
+      runners.claude = origRunner;
+    }
+  });
 });

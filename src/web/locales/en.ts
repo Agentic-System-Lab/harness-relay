@@ -286,6 +286,7 @@ export const en: Messages = {
     askLeadStarters: [
       'What needs my attention right now?',
       'Summarize my active projects and automations',
+      'Review how I work with my team—how can I get more done with less effort?',
       'How do I set up automations or connect apps?',
       'How do Projects, Focus reading, and voice input work?',
     ],
@@ -7101,6 +7102,7 @@ export const en: Messages = {
         suggestions: 'suggest, explore, ideas, topics, inbox, auto explore',
         focus: 'key points, conclusion, summary, digest, fold, collapse, full reply, reading, TL;DR',
         techDepth: 'plain language, technical, depth, beginner, non-technical, jargon, communication, explain',
+        coaching: 'coaching, beginner, guide, mindset, milestones, playbooks, workflow, habits, onboarding, tips',
         config:
           'lead config, agent config, mcp, mcp server, skill, skills, hook, hooks, tool, tools, memory, instructions, plugins, subagents, override, custom',
         member:
@@ -8080,6 +8082,7 @@ export const en: Messages = {
     read: 'Read',
     changed: 'Updated',
     close: 'Close the tour',
+    previous: 'Previous',
     next: 'Next',
     done: 'Done',
     ask: {
@@ -8102,6 +8105,11 @@ export const en: Messages = {
         title: 'Apps & scenario kits',
         body: 'Built-in Browser is on (Shadow DOM, optional local Chromium); quick-connect mail/Drive without OAuth setup, apply custom ACP kits, or let members suggest & enable tools in chat.',
         action: 'Open Tools',
+      },
+      {
+        title: 'Work like an AI lead',
+        body: 'Brief your team with files and a clear goal, review results together, trust sandboxed edits and tracked diffs, and pin rules in Long-term memory, templates, or automations.',
+        action: 'Try a workflow',
       },
       {
         title: 'Start a chat',
@@ -8390,6 +8398,153 @@ export const en: Messages = {
       technical: {
         label: 'Full technical details',
         hint: 'Discuss architecture, files, and implementation trade-offs directly.',
+      },
+    },
+  },
+
+  coaching: {
+    settings: {
+      title: 'Collaboration coaching',
+      summary: '4-stage progress, real-work playbooks, brief coaching, and quiet workflow tips',
+      hint: 'Helps newcomers shift from single-turn Q&A to directing an AI team: tracks 4 hands-on milestones, adds team workflow playbooks on New chat, asks brief clarifying questions when a request is vague, and offers quiet tips when a better workflow fits.',
+      on: 'Guide me toward effective AI team workflows',
+    },
+    card: {
+      title: 'AI team workflow progress',
+      subtitle: 'Four hands-on shifts that unlock the biggest productivity gains—each checks off once you try it.',
+      progress: (done: number, total: number) => `${done} / ${total}`,
+      openGuide: 'Mindset guide',
+      dismiss: 'Hide workflow progress',
+      nextBadge: 'Next',
+    },
+    tourProgress: (done: number, total: number) => `Your progress: ${done} of ${total} habits tried`,
+    stages: {
+      delegate: {
+        title: 'Brief with context, not one-liners',
+        summary: 'Attach a file or work in a real folder so your team hands back an actual deliverable.',
+        action: 'Guide me with Lead',
+      },
+      orchestrate: {
+        title: 'Split roles and review',
+        summary: 'Let two or more members collaborate or turn on Lead review so you only make key calls.',
+        action: 'Guide me with Lead',
+      },
+      trust: {
+        title: 'Trust guardrails and iterate',
+        summary: 'Review sandboxed file diffs, branch a reply, or ask privately in a side panel instead of starting over.',
+        action: 'Guide me with Lead',
+      },
+      compound: {
+        title: 'Compound your workflow',
+        summary: 'Pin a rule in Long-term memory, save a team template, automate routines, or split a Project.',
+        action: 'Guide me with Lead',
+      },
+    },
+    stageCoachPrompts: {
+      delegate:
+        'Coach me through Stage 1 (Brief with context, not one-liners). First explain how this changes my mindset and way of working, then guide me step-by-step to shape my first real task—including any files or working folder to bring along—so I can launch it in one click.',
+      orchestrate:
+        'Coach me through Stage 2 (Split roles and review). First explain how multi-role collaboration and Lead review change how I work, then guide me step-by-step to shape a real task and prepare a ready-to-launch brief with Lead review on.',
+      trust:
+        'Coach me through Stage 3 (Trust guardrails and iterate). First explain how sandboxed edits, tracked diffs, live previews, and branching change how I iterate, then guide me step-by-step to frame a real task (and any files or folder) ready to launch in one click.',
+      compound:
+        'Coach me through Stage 4 (Compound your workflow). First explain how pinning rules in Long-term memory, templates, Automations, and Projects multiply productivity, then help me pick one real workflow and prepare a ready-to-launch Project or Automation brief.',
+    },
+    handoff: {
+      cta: 'Open & pre-fill',
+      leadReviewOn: 'Lead review on',
+      filesCarried: (n: number) => (n === 1 ? '1 attached file carried over' : `${n} attached files carried over`),
+      loadingFiles: 'Preparing attached files…',
+    },
+    playbooks: {
+      title: 'Try a team workflow',
+      hint: 'Structured starting briefs—from clarifying a rough idea to team review and live iteration:',
+      items: {
+        'ask-first': {
+          label: 'Help me frame this',
+          badge: 'Ask me first',
+          text: "I have a rough idea and I'm not sure how to structure it yet: [describe what's on your mind in 1–2 sentences]. Before doing the work, please ask me 2–3 quick questions with options to clarify the goal, audience, and deliverable—then assemble the right team.",
+        },
+        'brief-review': {
+          label: 'Brief + team review',
+          badge: 'Lead review on',
+          text: 'Help me turn my rough notes into a clear, one-page summary.\n- Audience: [who will read this]\n- Goal: [decision or takeaway]\n- What done looks like: [key sections, tone, length]\nPlease divide drafting and review across the team, and attach a clean deliverable file. (I will attach or paste my notes below.)',
+        },
+        'compare-options': {
+          label: 'Compare two approaches',
+          badge: 'Multi-angle',
+          text: 'I need to choose between two directions:\n- Option A: [describe option A]\n- Option B: [describe option B]\n- Constraints & priorities: [budget, timeline, audience]\nHave different members argue the trade-offs, flag blind spots, and present an interactive comparison so I can decide.',
+        },
+        'live-prototype': {
+          label: 'Build a live preview & iterate',
+          badge: 'Live preview',
+          text: 'Build a clean, interactive single-page HTML prototype for [describe the tool, dashboard, or screen] so I can open it in App Preview right away. Keep the layout focused and include sample data so I can point at parts to refine.',
+        },
+      },
+    },
+    projectStarter: {
+      name: 'Team launch plan',
+      goal: 'Plan and deliver [describe your multi-step goal, e.g. a product launch or quarterly review]. Split the work into clear tasks (research, draft deliverables, quality checklist, and final summary) so the team can advance in parallel and pause only when my decision is needed.',
+    },
+    nudgeDismiss: 'Dismiss this tip',
+    focusTipLabel: 'Workflow tip',
+    nudges: {
+      'try-folder': {
+        text: 'Tip: drop a file into the prompt or choose your working folder so your team can produce real files and show you diffs—no manual copy-pasting.',
+        action: 'Set default folder',
+      },
+      'try-team-review': {
+        text: "Tip: you've only worked with one member so far. Try a multi-role brief with Lead review on so the team drafts, critiques, and summarizes the key calls for you.",
+        action: 'Try team + review',
+      },
+      'split-project': {
+        text: 'Tip: when a chat grows into many steps, turning multi-step work into a Project lets subtasks run in parallel on a shared board.',
+        action: 'New project',
+      },
+      'save-memory': {
+        text: 'Tip: your team already saves helpful habits to Long-term memory automatically. Review, edit, or pin your key rules so every future team follows them.',
+        action: 'Review memory',
+      },
+      'automate-repeat': {
+        text: 'Tip: do you run similar checks or digests every week? Turn repeating work into an Automation that runs on schedule.',
+        action: 'New automation',
+      },
+      'try-branch': {
+        text: 'Tip: want to try another angle without starting over? Branch from any reply or highlight text for a private side follow-up.',
+        action: 'View mindset guide',
+      },
+    },
+    spotlight: {
+      ariaLabel: 'First-run step-by-step guide',
+      stepBadge: (step: number, total: number) => `Step ${step} of ${total}`,
+      skip: 'Skip guide',
+      nextStep: 'Next step',
+      connectMore: 'Connect another member',
+      scrollToTarget: 'Back to highlighted area',
+      readyCount: (n: number) => (n === 1 ? '1 member ready' : `${n} members ready`),
+      goConnect: 'Open Settings to connect',
+      goNewChat: 'Start a new chat',
+      steps: {
+        'home-add-member': {
+          title: 'Connect your first AI member',
+          body: 'Click the highlighted button to open Settings and sign in or connect one or more AI assistants.',
+        },
+        'settings-connect-member': {
+          title: 'Connect one or more AI members',
+          body: 'Sign in or connect the AI tools you want on your team inside the highlighted panel. Once you finish connecting them, click Next step below.',
+        },
+        'settings-start-chat': {
+          title: 'Your team is ready',
+          body: 'Click the highlighted button to start your first conversation with your AI team.',
+        },
+        'home-start-chat': {
+          title: 'Start your first new chat',
+          body: 'Your member is ready. Click the highlighted button to open New chat and hand off your first task.',
+        },
+        'new-chat-ask': {
+          title: 'Pick a workflow or type a task, then send',
+          body: 'Choose a team workflow starter or enter what you want done, then click Send question. Sending unlocks the full workspace.',
+        },
       },
     },
   },

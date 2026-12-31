@@ -106,7 +106,8 @@ export function NewProject({
     let live = true;
     api.getSettings().then(
       (s) => {
-        if (live && s.techDepth) setGlobalTechDepth(s.techDepth);
+        if (!live) return;
+        if (s.techDepth) setGlobalTechDepth(s.techDepth);
       },
       () => undefined,
     );

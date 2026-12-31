@@ -90,6 +90,25 @@ export function isValidWorkspaceActionTarget(value: string): value is WorkspaceA
   return ACTION_TARGET_SET.has(value);
 }
 
+export type WorkspaceAskDraftTarget = 'new' | 'new-project' | 'schedule';
+
+/**
+ * Pure gate (`coaching_handoff_draft_allowed` in `bend/coaching.bend`):
+ * pre-filled creation drafts are ONLY permitted on `'action'` routes targeting a creation form
+ * (`'new'`, `'new-project'`, or `'schedule'`), never on existing chats/projects/settings/modals.
+ */
+export function workspaceAskDraftAllowed(kind: WorkspaceAskRouteKind, target: string): target is WorkspaceAskDraftTarget {
+  return kind === 'action' && (target === 'new' || target === 'new-project' || target === 'schedule');
+}
+
+/**
+ * Pure gate (`coaching_handoff_project_name_allowed` in `bend/coaching.bend`):
+ * `draft.projectName` is ONLY permitted on `'action'` routes targeting `'new-project'`.
+ */
+export function workspaceAskProjectNameAllowed(kind: WorkspaceAskRouteKind, target: string): boolean {
+  return kind === 'action' && target === 'new-project';
+}
+
 /**
  * Accepts only known internal Settings targets: `<section>`, `apps/<item>`, or `tools/<item>`.
  * Rejects external URLs, path traversal, hashes, queries, and unknown sections.
