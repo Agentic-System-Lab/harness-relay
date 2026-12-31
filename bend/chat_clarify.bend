@@ -73,6 +73,7 @@ type GuideTopic is Data:
   TopicPreview{}
   TopicSchedule{}
   TopicGenerativeUi{}
+  TopicWhiteboard{}
   TopicUnknown{}
 
 def guide_topic_valid(t: GuideTopic) -> Bool:

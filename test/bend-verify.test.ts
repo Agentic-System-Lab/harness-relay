@@ -15932,6 +15932,7 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
       ['preview', { $: 'TopicPreview' }],
       ['schedule', { $: 'TopicSchedule' }],
       ['generative-ui', { $: 'TopicGenerativeUi' }],
+      ['whiteboard', { $: 'TopicWhiteboard' }],
       ['unknown', { $: 'TopicUnknown' }],
     ] as const;
     const tool = guideTool('darwin');
@@ -16688,6 +16689,145 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
           }
         }
       }
+    }
+  });
+
+  it('matches bend/whiteboard.bend exhaustively against src/shared/whiteboard.ts and real WhiteboardService', async () => {
+    const wbMod = await load('whiteboard');
+    const {
+      blueprintLockStatus,
+      classifyWhiteboardNodeDiff,
+      effectiveWhiteboardScope,
+      linkedNodeAutoSolidifies,
+      whiteboardCommentDispatchAllowed,
+      whiteboardNodeFillStyle,
+      whiteboardPageInActiveTree,
+      whiteboardPageReparentAllowed,
+      whiteboardRollupSuggestsSolid,
+    } = await import('../src/shared/whiteboard');
+    const { WhiteboardService } = await import('../src/server/whiteboard');
+    const { openDatabase } = await import('../src/server/db');
+    const { Hub } = await import('../src/server/hub');
+
+    const statusToBend = {
+      planned: { $: 'StatusPlanned' },
+      in_progress: { $: 'StatusInProgress' },
+      done: { $: 'StatusDone' },
+      blocked: { $: 'StatusBlocked' },
+    } as const;
+    const fillFromBend: Record<string, string> = {
+      FillHollow: 'hollow',
+      FillPartial: 'partial',
+      FillSolid: 'solid',
+      FillBlocked: 'blocked',
+    };
+    const diffFromBend: Record<string, string> = {
+      DiffUnchanged: 'unchanged',
+      DiffAdded: 'added',
+      DiffRemoved: 'removed',
+      DiffSolidified: 'solidified',
+      DiffReopened: 'reopened',
+      DiffChanged: 'changed',
+    };
+    const statusFromBend: Record<string, string> = {
+      StatusPlanned: 'planned',
+      StatusInProgress: 'in_progress',
+      StatusDone: 'done',
+      StatusBlocked: 'blocked',
+    };
+    const statuses = ['planned', 'in_progress', 'done', 'blocked'] as const;
+    const bools = [false, true] as const;
+
+    // 1. node_fill_style & blueprint_lock_status
+    for (const s of statuses) {
+      const bendFill = (wbMod.node_fill_style!(statusToBend[s]) as { $: string }).$;
+      expect(whiteboardNodeFillStyle(s)).toBe(fillFromBend[bendFill]);
+      for (const reset of bools) {
+        const bendLocked = (wbMod.blueprint_lock_status!(reset, statusToBend[s]) as { $: string }).$;
+        expect(blueprintLockStatus(reset, s)).toBe(statusFromBend[bendLocked]);
+      }
+    }
+
+    // 2. page_reparent_allowed (2^3) & page_in_active_tree (2)
+    for (const isSelf of bools) {
+      for (const isDesc of bools) {
+        for (const tooDeep of bools) {
+          expect(whiteboardPageReparentAllowed(isSelf, isDesc, tooDeep)).toBe(
+            Boolean(wbMod.page_reparent_allowed!(isSelf, isDesc, tooDeep)),
+          );
+        }
+      }
+    }
+    for (const archived of bools) {
+      expect(whiteboardPageInActiveTree(archived)).toBe(Boolean(wbMod.page_in_active_tree!(archived)));
+    }
+
+    // 3. rollup_suggests_solid (2 x 2 x 4)
+    for (const hasChildren of bools) {
+      for (const allDone of bools) {
+        for (const ps of statuses) {
+          expect(whiteboardRollupSuggestsSolid(hasChildren, allDone, ps)).toBe(
+            Boolean(wbMod.rollup_suggests_solid!(hasChildren, allDone, statusToBend[ps])),
+          );
+        }
+      }
+    }
+
+    // 4. classify_node_diff (2 x 2 x 4 x 4 x 2 = 128 cases)
+    for (const inFrom of bools) {
+      for (const inTo of bools) {
+        for (const fs of statuses) {
+          for (const ts of statuses) {
+            for (const changed of bools) {
+              const bendDiff = (wbMod.classify_node_diff!(inFrom, inTo, statusToBend[fs], statusToBend[ts], changed) as { $: string }).$;
+              expect(classifyWhiteboardNodeDiff(inFrom, inTo, fs, ts, changed)).toBe(diffFromBend[bendDiff]);
+            }
+          }
+        }
+      }
+    }
+
+    // 5. comment_dispatch_allowed & effective_whiteboard_scope
+    expect(whiteboardCommentDispatchAllowed('open')).toBe(Boolean(wbMod.comment_dispatch_allowed!({ $: 'CommentOpen' })));
+    expect(whiteboardCommentDispatchAllowed('resolved')).toBe(Boolean(wbMod.comment_dispatch_allowed!({ $: 'CommentResolved' })));
+    for (const inProject of bools) {
+      const bendScope = (wbMod.effective_whiteboard_scope!(inProject) as { $: string }).$;
+      expect(effectiveWhiteboardScope(inProject)).toBe(bendScope === 'ScopeProject' ? 'project' : 'conversation');
+    }
+
+    // 6. linked_node_auto_solidifies (2 x 2 x 4 = 16 cases) driven through real WhiteboardService + SQLite!
+    const db = openDatabase(':memory:');
+    try {
+      const wb = new WhiteboardService(db, new Hub());
+      for (const review of ['auto', 'manual'] as const) {
+        for (const userApproved of bools) {
+          for (const current of statuses) {
+            const bendAllow = Boolean(
+              wbMod.linked_node_auto_solidifies!(
+                review === 'auto' ? { $: 'ReviewAuto' } : { $: 'ReviewManual' },
+                userApproved,
+                statusToBend[current],
+              ),
+            );
+            expect(linkedNodeAutoSolidifies(review, userApproved, current)).toBe(bendAllow);
+            const gid = `g_${review}_${userApproved}_${current}`;
+            const now = Date.now();
+            db.prepare(
+              'INSERT INTO conversation_groups (id, name, position, created_at, task_since, task_goal) VALUES (?, ?, 0, ?, ?, ?)',
+            ).run(gid, gid, now, now, 'goal');
+            const board = wb.getOrCreate('project', gid);
+            wb.upsertPage('project', gid, {
+              pageId: board.pages[0]!.id,
+              title: 'Overview',
+              graph: { nodes: [{ id: 'n1', label: 'Node', actor: 'ai', status: current, refs: { threadId: 'th1' } }] },
+            });
+            const updated = wb.syncLinkedTaskDone(gid, 'th1', { review, userApproved });
+            expect(updated.includes('n1')).toBe(bendAllow);
+          }
+        }
+      }
+    } finally {
+      db.close();
     }
   });
 });

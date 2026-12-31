@@ -733,7 +733,7 @@ export type RelayToolGroup = (typeof RELAY_TOOL_GROUPS)[number];
  * `workspace` (read-only SQLite workspace metadata index, on by default via Settings → Tools → Tool library
  * or `RELAY_WORKSPACE_INDEX=off`).
  */
-export type GatewayGroup = RelayToolGroup | 'jobs' | 'meeting' | 'preview' | 'workspace' | 'memory';
+export type GatewayGroup = RelayToolGroup | 'jobs' | 'meeting' | 'preview' | 'workspace' | 'memory' | 'whiteboard';
 
 /** The name agents see Harness Relay's gateway under (`mcp__relay__browser_open` in Claude Code). */
 export const GATEWAY_SERVER_NAME = 'relay';
@@ -1688,7 +1688,8 @@ export interface MemoryNoteUpdate {
 /** Global/project SSE push event (P2 B9). */
 export type GlobalServerEvent =
   | { type: 'board_changed'; groupId?: string; at: number }
-  | { type: 'attention_changed'; groupId?: string; conversationId?: string; at: number };
+  | { type: 'attention_changed'; groupId?: string; conversationId?: string; at: number }
+  | { type: 'whiteboard_changed'; scope: WhiteboardScope; scopeId: string; groupId?: string; at: number };
 
 /** Persisted detached background job record surviving server restarts (P2 B13). */
 export interface DetachedJobRecord {
@@ -2652,6 +2653,7 @@ export interface ProjectShareSections {
   board: boolean;
   messages: boolean;
   ledger: boolean;
+  whiteboard?: boolean;
 }
 
 /**
@@ -7359,7 +7361,8 @@ export type ServerEvent =
   | { type: 'meeting-segment'; meetingId: string; segment: MeetingSegment }
   | { type: 'side_follow_up_thread'; thread: SideFollowUpThread }
   | { type: 'side_follow_up_message'; threadId: string; message: SideFollowUpMessage }
-  | { type: 'side_follow_up_delta'; threadId: string; messageId: string; text: string };
+  | { type: 'side_follow_up_delta'; threadId: string; messageId: string; text: string }
+  | { type: 'whiteboard'; board: WhiteboardView };
 
 // ---------------------------------------------------------------------------
 // Provider settings, health and login
@@ -10398,4 +10401,202 @@ export interface OpsAuditEntry {
 
 export interface GlobalOutboxItem extends OutboxItem {
   conversationTitle: string;
+}
+
+// ---------------------------------------------------------------------------
+// Hierarchical Workflow Whiteboard (Blueprint Canvas)
+
+export type WhiteboardScope = 'project' | 'conversation';
+
+export const WHITEBOARD_ACTORS = ['code', 'ai', 'human'] as const;
+export type WhiteboardActor = (typeof WHITEBOARD_ACTORS)[number];
+
+export const WHITEBOARD_NODE_STATUSES = ['planned', 'in_progress', 'done', 'blocked'] as const;
+export type WhiteboardNodeStatus = (typeof WHITEBOARD_NODE_STATUSES)[number];
+
+export type WhiteboardFillStyle = 'hollow' | 'partial' | 'solid' | 'blocked';
+
+export type WhiteboardEdgeStyle = 'solid' | 'dashed';
+
+export type WhiteboardCommentTarget = 'node' | 'group' | 'edge' | 'canvas';
+
+export type WhiteboardCommentStatus = 'open' | 'resolved';
+
+export type WhiteboardRevisionKind = 'snapshot' | 'blueprint_lock';
+
+export type WhiteboardNodeDiffKind = 'unchanged' | 'added' | 'removed' | 'solidified' | 'reopened' | 'changed';
+
+export const WHITEBOARD_LIMITS = {
+  maxPages: 100,
+  maxDepth: 12,
+  maxGroupsPerPage: 40,
+  maxNodesPerPage: 200,
+  maxEdgesPerPage: 300,
+  maxNotesPerPage: 16,
+  maxComments: 500,
+  maxRevisions: 50,
+  titleChars: 120,
+  subtitleChars: 400,
+  labelChars: 140,
+  noteChars: 800,
+  evidenceChars: 600,
+  commentChars: 2000,
+  summaryChars: 600,
+} as const;
+
+export interface WhiteboardLegendItem {
+  actor: WhiteboardActor;
+  label: string;
+}
+
+export interface WhiteboardNodeRef {
+  threadId?: string;
+  cardId?: string;
+  files?: string[];
+  commandName?: string;
+  skillName?: string;
+  messageId?: string;
+}
+
+export interface WhiteboardGroup {
+  id: string;
+  title: string;
+  subtitle?: string;
+  order: number;
+  /** Optional nested detail page ID for drilling into this stage. */
+  childPageId?: string;
+  x?: number;
+  y?: number;
+}
+
+export interface WhiteboardNode {
+  id: string;
+  groupId?: string;
+  label: string;
+  note?: string;
+  actor: WhiteboardActor;
+  status: WhiteboardNodeStatus;
+  /** Optional nested detail page ID for drilling into this step. */
+  childPageId?: string;
+  /** Implementation evidence recorded when marking the node done (files, tests, commit). */
+  evidence?: string;
+  /** Optional links to Harness Relay tasks, board cards, files, fixed commands, or skills. */
+  refs?: WhiteboardNodeRef;
+  x?: number;
+  y?: number;
+}
+
+export interface WhiteboardEdge {
+  id: string;
+  /** Source group ID or node ID. */
+  from: string;
+  /** Target group ID or node ID. */
+  to: string;
+  label?: string;
+  style?: WhiteboardEdgeStyle;
+}
+
+export interface WhiteboardGraph {
+  subtitle?: string;
+  groups: WhiteboardGroup[];
+  nodes: WhiteboardNode[];
+  edges: WhiteboardEdge[];
+  notes?: string[];
+  legend?: WhiteboardLegendItem[];
+}
+
+export interface WhiteboardPage {
+  id: string;
+  boardId: string;
+  title: string;
+  parentPageId: string | null;
+  /** Optional group ID or node ID on the parent page that opens this child page. */
+  parentTargetId: string | null;
+  sortOrder: number;
+  archived: boolean;
+  graph: WhiteboardGraph;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface WhiteboardComment {
+  id: string;
+  boardId: string;
+  pageId: string;
+  targetType: WhiteboardCommentTarget;
+  targetId?: string;
+  x?: number;
+  y?: number;
+  body: string;
+  authorKind: 'user' | 'agent';
+  authorName: string;
+  status: WhiteboardCommentStatus;
+  resolution?: string;
+  sentMessageId?: string;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface WhiteboardRevisionSummary {
+  id: string;
+  version: number;
+  label: string;
+  kind: WhiteboardRevisionKind;
+  summary?: string;
+  pageCount: number;
+  nodeCount: number;
+  doneCount: number;
+  createdAt: number;
+  createdBy: string;
+}
+
+export interface WhiteboardRevision extends WhiteboardRevisionSummary {
+  boardId: string;
+  pages: WhiteboardPage[];
+}
+
+export interface WhiteboardView {
+  id: string;
+  scope: WhiteboardScope;
+  scopeId: string;
+  title: string;
+  version: number;
+  lockedRevisionId?: string;
+  legend?: WhiteboardLegendItem[];
+  pages: WhiteboardPage[];
+  comments: WhiteboardComment[];
+  revisions: WhiteboardRevisionSummary[];
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface WhiteboardNodeDiff {
+  nodeId: string;
+  kind: WhiteboardNodeDiffKind;
+  before?: WhiteboardNode;
+  after?: WhiteboardNode;
+}
+
+export interface WhiteboardPageDiff {
+  pageId: string;
+  title: string;
+  kind: 'unchanged' | 'added' | 'removed' | 'modified';
+  nodes: WhiteboardNodeDiff[];
+}
+
+export interface WhiteboardDiff {
+  fromVersion: number;
+  toVersion: number;
+  fromLabel: string;
+  toLabel: string;
+  pages: WhiteboardPageDiff[];
+  summary: {
+    addedNodes: number;
+    removedNodes: number;
+    solidifiedNodes: number;
+    reopenedNodes: number;
+    changedNodes: number;
+    addedPages: number;
+    removedPages: number;
+  };
 }

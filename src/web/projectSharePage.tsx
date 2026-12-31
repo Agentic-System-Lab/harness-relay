@@ -22,6 +22,7 @@ import {
   type ShareFileRef,
   type SideFollowUpThread,
   type TaskBoard,
+  type WhiteboardView,
 } from '../shared/types';
 import { fileLinkCount } from '../shared/share';
 import { BoardIcon, LinkIcon } from './components/icons';
@@ -214,6 +215,7 @@ export async function buildProjectShare(o: {
   ledger: readonly ProjectLedgerEntry[];
   sections: ProjectShareSections;
   briefText?: string;
+  whiteboard?: WhiteboardView | null;
   files: ProjectShareFileRef[];
   providers?: readonly ProviderStatus[];
   avatarsEnabled?: boolean;
@@ -304,6 +306,7 @@ export async function buildProjectShare(o: {
     messageCounts,
     goalFileIndices,
     briefHtml,
+    whiteboard: o.whiteboard,
     boardIconSvg: svgOf(<BoardIcon size={14} />),
     logoSvg: svgOf(<Logo size={20} />),
     linkIconSvg: svgOf(<LinkIcon size={14} />),

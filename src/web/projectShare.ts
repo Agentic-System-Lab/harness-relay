@@ -16,7 +16,9 @@ import {
   type TaskCard,
   type TaskCardStatus,
   type TaskMessage,
+  type WhiteboardView,
 } from '../shared/types';
+import { exportWhiteboardMarkdown, exportWhiteboardShareHtml } from '../shared/whiteboard';
 import {
   isProjectShareAnchor,
   PROJECT_SHARE_INDEX,
@@ -308,6 +310,7 @@ export function renderProjectHubHtml(o: {
   messageCounts?: ReadonlyMap<string, number>;
   goalFileIndices: ReadonlyMap<string, number>;
   briefHtml?: string;
+  whiteboard?: WhiteboardView | null;
   boardIconSvg: string;
   logoSvg: string;
   linkIconSvg: string;
@@ -328,6 +331,7 @@ export function renderProjectHubHtml(o: {
   const progress = projectProgress(board, threads);
 
   const showMap = sections.map && threads.length > 0;
+  const showWhiteboard = Boolean(sections.whiteboard && o.whiteboard && o.whiteboard.pages.some((pg) => !pg.archived));
   const showBoard = sections.board && board.cards.length > 0;
   const showMessages = sections.messages && sharedMessages.length > 0;
   const showLedger = sections.ledger && activeLedger.length > 0;
@@ -336,6 +340,7 @@ export function renderProjectHubHtml(o: {
   // Section jump nav
   const jumpItems: [string, string][] = [];
   if (sections.goal) jumpItems.push(['#overview', p.navOverview]);
+  if (showWhiteboard) jumpItems.push(['#whiteboard', t.whiteboard.panelTitle]);
   if (showMap) jumpItems.push(['#map', p.navMap]);
   if (showTasks) jumpItems.push(['#tasks', `${p.navTasks} (${threads.length})`]);
   if (showBoard) jumpItems.push(['#board', `${p.navBoard} (${board.cards.length})`]);
@@ -576,6 +581,11 @@ export function renderProjectHubHtml(o: {
       '</ul></section>'
     : '';
 
+  const whiteboardHtml =
+    showWhiteboard && o.whiteboard
+      ? `<section id="whiteboard" class="share-project-section"><h2>${escapeHtml(t.whiteboard.panelTitle)}</h2>${exportWhiteboardShareHtml(o.whiteboard, lang === 'zh-TW' ? 'zh-TW' : 'en')}</section>`
+      : '';
+
   return (
     '<div class="share-project-page">' +
     shareInfoBar({ title: board.name, shared: o.sharedOn, copy: t.share.page.copy }) +
@@ -583,6 +593,7 @@ export function renderProjectHubHtml(o: {
     headerHtml +
     jumpHtml +
     progressHtml +
+    whiteboardHtml +
     mapHtml +
     tasksHtml +
     boardHtml +
@@ -608,6 +619,7 @@ export function projectMarkdown(o: {
   ledger: readonly ProjectLedgerEntry[];
   sections: ProjectShareSections;
   briefText?: string;
+  whiteboard?: WhiteboardView | null;
   t: Messages;
 }): string {
   const { board, threads, sections, t } = o;
@@ -627,6 +639,10 @@ export function projectMarkdown(o: {
       );
     }
     if (o.briefText?.trim()) lines.push('', `## ${p.briefHeading}`, '', o.briefText.trim());
+  }
+
+  if (sections.whiteboard && o.whiteboard) {
+    lines.push('', `## ${t.whiteboard.panelTitle}`, '', exportWhiteboardMarkdown(o.whiteboard, 'en').trim());
   }
 
   if (threads.length > 0) {

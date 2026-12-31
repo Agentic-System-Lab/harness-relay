@@ -682,6 +682,8 @@ import { guardByName, realPath, scanGuard, writeGuard, type WriteGuard } from '.
 import { costOf, coverAll, protectedPathsMax, unseen, type Unseen } from './treeScan';
 import { turnHooks, type TurnHooks } from './hooks';
 import type { MeetingService } from './meetings';
+import { blueprintToPlannedThreads, splitWhiteboardPatches } from '../shared/whiteboard';
+import type { WhiteboardService } from './whiteboard';
 
 /** Sensitive directory names never offered as one-click blocked-folder grants. */
 const BLOCKED_FOLDER_DENY_NAMES = new Set([
@@ -2511,6 +2513,8 @@ export class Orchestrator {
   jobs!: JobManager;
   /** Local meeting notes service (`meetings.ts`): supplies transcript deltas and the `meeting_transcript` tool. */
   meetings?: MeetingService;
+  /** Hierarchical workflow whiteboard service (`whiteboard.ts`): supplies `<whiteboard_state>`, patches, and task-done sync. */
+  whiteboards?: WhiteboardService;
   /** App preview manager (`appPreviews.ts`): grants the read-only `preview_observe` tool scoped to each conversation. */
   previews?: AppPreviews;
   /** Harness Relay's own tools (`gateway.ts`), when the server runs them, and their outbox. */
@@ -2705,6 +2709,11 @@ export class Orchestrator {
     this.meetings = meetings;
   }
 
+  /** Workflow whiteboard service: supplies `<whiteboard_state>` context, patch handling, and linked-task solidification. */
+  useWhiteboards(whiteboards: WhiteboardService): void {
+    this.whiteboards = whiteboards;
+  }
+
   /** App preview manager: supplies the read-only `preview_observe` tool for each conversation's own preview. */
   usePreviews(previews: AppPreviews): void {
     this.previews = previews;
@@ -2879,6 +2888,7 @@ export class Orchestrator {
   async deleteConversation(convId: string): Promise<void> {
     this.deleting.add(convId);
     this.meetings?.onConversationDeleted(convId);
+    this.whiteboards?.deleteForScope('conversation', convId);
     try {
       // A branch being made from it is still copying its attached files.
       await Promise.allSettled([...(this.branching.get(convId) ?? [])]);
@@ -7730,6 +7740,38 @@ export class Orchestrator {
       return conv ? hasUserAnsweredDiscoveryLead(conv.messages) : false;
     });
     return projectClarificationBlocksPlan({ startClarify, hasExecTasks, hasDiscovery, anyDiscoveryAnswered });
+  }
+
+  /**
+   * Generates a proposed `ProjectPlan` directly from the project's hierarchical whiteboard stages and edges,
+   * so the user can review and launch execution tasks straight from a locked hollow blueprint.
+   */
+  planProjectFromWhiteboard(groupId: string, pageId?: string): void {
+    if (this.closing) throw new HttpError(503, t().shuttingDown);
+    if (this.updatingProjectFolders.has(groupId)) throw new HttpError(409, t().projectFoldersBusy);
+    if (this.startingPlans.has(groupId) || this.deletingProjects.has(groupId)) throw new HttpError(409, t().projectPlanStarting);
+    const group = this.store.getGroup(groupId);
+    if (!group?.task) throw new HttpError(404, t().groupNotFound);
+    const board = this.whiteboards?.get('project', groupId);
+    if (!board) throw new HttpError(404, 'Whiteboard not found');
+    const existingTitles = this.store.taskThreads(groupId).map((th) => th.title);
+    const lang = currentLang();
+    const threads = blueprintToPlannedThreads(board, pageId, existingTitles, lang);
+    if (!threads.length) throw new HttpError(400, 'Whiteboard has no new stages or nodes to plan');
+    this.planning.get(groupId)?.abort();
+    const direction =
+      lang === 'zh-TW'
+        ? `依白板「${board.title}」（V${board.version}）拆出 ${threads.length} 個執行任務，沿著藍圖階段依賴循序推進。`
+        : `Derived ${threads.length} execution task(s) directly from whiteboard "${board.title}" (V${board.version}) following stage dependencies.`;
+    this.store.setTaskPlan(groupId, {
+      state: 'proposed',
+      mode: 'review',
+      version: randomUUID(),
+      at: Date.now(),
+      direction,
+      threads,
+    });
+    this.hub.emitGlobal({ type: 'board_changed', groupId, at: Date.now() });
   }
 
   planProject(
@@ -15323,6 +15365,11 @@ export class Orchestrator {
     } else if (step === 'unshared') {
       this.handBack(conv, 'task-unshared', t().taskUnshared.note(waiting));
     } else if (step === 'release') {
+      this.whiteboards?.syncLinkedTaskDone(group.id, conv.id, {
+        review: group.task.review,
+        userApproved: false,
+        evidence: `Task "${conv.title}" completed`,
+      });
       this.releaseOpenings(group.id, unattendedFrom ? { unattended: unattendedFrom } : undefined);
       const prog = this.projectTaskProgress(group.id);
       if (prog && prog.total > 0 && prog.done === prog.total) {
@@ -15413,6 +15460,11 @@ export class Orchestrator {
     this.store.upgradeThreadCardsEvidence(group.id, convId, 'user', {
       summary: 'Approved by user',
       verifiedBy: 'user',
+    });
+    this.whiteboards?.syncLinkedTaskDone(group.id, convId, {
+      review: group.task.review,
+      userApproved: true,
+      evidence: `Task "${conv.title}" approved by user`,
     });
     this.goOn(group.id, [convId], convId);
   }
@@ -20430,6 +20482,9 @@ export class Orchestrator {
         hasMeeting && repair === undefined
           ? this.meetings?.forPrompt(conv.id, currentLang(), run.meetingPromptedBy?.get(agent.id))
           : undefined;
+      const lastWbKey = [...state.seen].findLast((k) => k.startsWith('wb:'));
+      const whiteboardDelta = repair === undefined ? this.whiteboards?.forPrompt(conv.id, lastWbKey?.slice(3)) : undefined;
+      const hasWhiteboardTools = Boolean(this.whiteboards);
       const groups: GatewayGroup[] = [
         ...tools.relayGroups,
         ...(jobsOn ? (['jobs'] as const) : []),
@@ -20437,6 +20492,7 @@ export class Orchestrator {
         ...(hasPreview ? (['preview'] as const) : []),
         ...(hasWorkspaceIndex ? (['workspace'] as const) : []),
         ...(this.memory.config.enabled ? (['memory'] as const) : []),
+        ...(hasWhiteboardTools ? (['whiteboard'] as const) : []),
       ];
       const relay =
         this.gateway && this.outbox && groups.length && (full || !isGatewayFullAccessOnly(agent.provider))
@@ -20514,7 +20570,8 @@ export class Orchestrator {
         // then, its CLI started or not, gives the session nothing.
         state.seen = given;
         if (repair === undefined) inputs = projectInputs(this.store, this.store.groupOf(conv.id), `${conv.id}\0${agent.id}`);
-        const promptSuffix = (inputs?.prompt ?? '') + (meetingDelta?.block ?? '');
+        const wbBlock = whiteboardDelta ? `\n\n${whiteboardDelta.block}` : '';
+        const promptSuffix = (inputs?.prompt ?? '') + (meetingDelta?.block ?? '') + wbBlock;
         const turnPrompt = fitPromptForProvider ? fitPromptForProvider(promptSuffix) : prompt + promptSuffix;
         if (compactedEvent) this.store.durable.appendEvent(conv.id, run.durableRunId, 'history_compacted', compactedEvent);
         const heartbeat = activeHeartbeat;
@@ -20800,6 +20857,9 @@ export class Orchestrator {
         if (meetingDelta) {
           (run.meetingPromptedBy ??= new Map()).set(agent.id, meetingDelta.maxSeq);
           run.meetingPromptedSeq = Math.max(run.meetingPromptedSeq ?? -1, meetingDelta.maxSeq);
+        }
+        if (whiteboardDelta) {
+          given.push(`wb:${whiteboardDelta.digest}`);
         }
         if (result.sessionId) state.sessionId = result.sessionId;
         // It ended well: its session holds what it was given and what the user steered into it, as the reply.
@@ -21100,6 +21160,22 @@ export class Orchestrator {
         ...(unattendedRun ? { unattended: run.unattended ?? conv.id } : {}),
         ...(run.refuseApprovals ? { refuseApprovals: true } : {}),
       };
+      if (this.whiteboards) {
+        let wbChanged = false;
+        for (const p of msg.parts) {
+          if (p.type !== 'text' || !p.text.includes('<whiteboard-patch')) continue;
+          const parsed = splitWhiteboardPatches(p.text);
+          if (parsed.ops.length) {
+            this.whiteboards.applyPatchesForConversation(conv.id, parsed.ops, currentLang());
+            p.text = parsed.text;
+            wbChanged = true;
+          }
+        }
+        if (wbChanged) {
+          this.store.saveMessage(conv.id, msg, true);
+          this.hub.emit(conv.id, { type: 'message', message: msg });
+        }
+      }
       sending = this.store.holdSending(conv.id);
       const task = await this.takeTask(conv, msg, agent, true, 0, turnProvenance);
       // From here on, what its blocks owe is settled once, however the turn ends (`owed`).

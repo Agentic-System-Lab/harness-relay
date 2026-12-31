@@ -35,6 +35,20 @@ import type {
   OpsAuditEntry,
   OutboxStatus,
   TechDepth,
+  WhiteboardComment,
+  WhiteboardCommentStatus,
+  WhiteboardCommentTarget,
+  WhiteboardDiff,
+  WhiteboardGraph,
+  WhiteboardLegendItem,
+  WhiteboardNodeRef,
+  WhiteboardNodeStatus,
+  WhiteboardPage,
+  WhiteboardRevision,
+  WhiteboardRevisionKind,
+  WhiteboardRevisionSummary,
+  WhiteboardScope,
+  WhiteboardView,
 } from '../shared/types';
 import { parsePreviewStartEvent, sseMessages } from './appPreview';
 import type { DraftApp, DraftAppAvailability } from '../shared/apps';
@@ -1933,4 +1947,127 @@ export const api = {
   deleteChannel: (id: string) => request<{ ok: true }>('DELETE', `/api/channels/${encodeURIComponent(id)}`),
   testChannel: (id: string, b?: { eventType?: string; payload?: unknown }) =>
     request<{ ok: true; conversationId: string; messageId: string }>('POST', `/api/channels/${encodeURIComponent(id)}/test`, b ?? {}),
+
+  // Hierarchical Workflow Whiteboard (Blueprint Canvas)
+  getWhiteboard: (scope: WhiteboardScope, scopeId: string) =>
+    request<{ board: WhiteboardView | null }>('GET', `/api/whiteboards/${encodeURIComponent(scope)}/${encodeURIComponent(scopeId)}`),
+  createWhiteboard: (scope: WhiteboardScope, scopeId: string, b?: { title?: string; initialPageTitle?: string }) =>
+    request<{ board: WhiteboardView }>('POST', `/api/whiteboards/${encodeURIComponent(scope)}/${encodeURIComponent(scopeId)}`, b ?? {}),
+  updateWhiteboardMeta: (scope: WhiteboardScope, scopeId: string, b: { title?: string; legend?: WhiteboardLegendItem[] }) =>
+    request<{ board: WhiteboardView }>('PATCH', `/api/whiteboards/${encodeURIComponent(scope)}/${encodeURIComponent(scopeId)}`, b),
+  createWhiteboardPage: (
+    scope: WhiteboardScope,
+    scopeId: string,
+    b: {
+      pageId?: string;
+      title: string;
+      parentPageId?: string | null;
+      parentTargetId?: string | null;
+      sortOrder?: number;
+      archived?: boolean;
+      graph?: WhiteboardGraph;
+    },
+  ) =>
+    request<{ board: WhiteboardView; page: WhiteboardPage }>(
+      'POST',
+      `/api/whiteboards/${encodeURIComponent(scope)}/${encodeURIComponent(scopeId)}/pages`,
+      b,
+    ),
+  updateWhiteboardPage: (
+    scope: WhiteboardScope,
+    scopeId: string,
+    pageId: string,
+    b: {
+      title?: string;
+      parentPageId?: string | null;
+      parentTargetId?: string | null;
+      sortOrder?: number;
+      archived?: boolean;
+      graph?: WhiteboardGraph;
+    },
+  ) =>
+    request<{ board: WhiteboardView; page: WhiteboardPage }>(
+      'PUT',
+      `/api/whiteboards/${encodeURIComponent(scope)}/${encodeURIComponent(scopeId)}/pages/${encodeURIComponent(pageId)}`,
+      b,
+    ),
+  deleteWhiteboardPage: (scope: WhiteboardScope, scopeId: string, pageId: string) =>
+    request<{ board: WhiteboardView }>(
+      'DELETE',
+      `/api/whiteboards/${encodeURIComponent(scope)}/${encodeURIComponent(scopeId)}/pages/${encodeURIComponent(pageId)}`,
+    ),
+  setWhiteboardNodeStatuses: (
+    scope: WhiteboardScope,
+    scopeId: string,
+    updates: { pageId?: string; nodeId: string; status: WhiteboardNodeStatus; evidence?: string; refs?: WhiteboardNodeRef }[],
+  ) =>
+    request<{ board: WhiteboardView; updated: string[]; missing: string[] }>(
+      'POST',
+      `/api/whiteboards/${encodeURIComponent(scope)}/${encodeURIComponent(scopeId)}/nodes/status`,
+      { updates },
+    ),
+  addWhiteboardComment: (
+    scope: WhiteboardScope,
+    scopeId: string,
+    b: { pageId: string; targetType?: WhiteboardCommentTarget; targetId?: string; x?: number; y?: number; body: string },
+  ) =>
+    request<{ board: WhiteboardView; comment: WhiteboardComment }>(
+      'POST',
+      `/api/whiteboards/${encodeURIComponent(scope)}/${encodeURIComponent(scopeId)}/comments`,
+      b,
+    ),
+  updateWhiteboardComment: (
+    scope: WhiteboardScope,
+    scopeId: string,
+    commentId: string,
+    b: { body?: string; status?: WhiteboardCommentStatus; resolution?: string },
+  ) =>
+    request<{ board: WhiteboardView }>(
+      'PATCH',
+      `/api/whiteboards/${encodeURIComponent(scope)}/${encodeURIComponent(scopeId)}/comments/${encodeURIComponent(commentId)}`,
+      b,
+    ),
+  deleteWhiteboardComment: (scope: WhiteboardScope, scopeId: string, commentId: string) =>
+    request<{ board: WhiteboardView }>(
+      'DELETE',
+      `/api/whiteboards/${encodeURIComponent(scope)}/${encodeURIComponent(scopeId)}/comments/${encodeURIComponent(commentId)}`,
+    ),
+  sendWhiteboardComments: (
+    scope: WhiteboardScope,
+    scopeId: string,
+    b?: { conversationId?: string; commentIds?: string[]; targetAgent?: string },
+  ) =>
+    request<{ board: WhiteboardView; messageId: string; queued: boolean; conversationId: string; sentCount: number }>(
+      'POST',
+      `/api/whiteboards/${encodeURIComponent(scope)}/${encodeURIComponent(scopeId)}/comments/send`,
+      b ?? {},
+    ),
+  createWhiteboardRevision: (
+    scope: WhiteboardScope,
+    scopeId: string,
+    b: { kind: WhiteboardRevisionKind; label?: string; summary?: string; resetToPlanned?: boolean },
+  ) =>
+    request<{ board: WhiteboardView; revision: WhiteboardRevisionSummary }>(
+      'POST',
+      `/api/whiteboards/${encodeURIComponent(scope)}/${encodeURIComponent(scopeId)}/revisions`,
+      b,
+    ),
+  getWhiteboardRevision: (scope: WhiteboardScope, scopeId: string, revId: string) =>
+    request<{ revision: WhiteboardRevision }>(
+      'GET',
+      `/api/whiteboards/${encodeURIComponent(scope)}/${encodeURIComponent(scopeId)}/revisions/${encodeURIComponent(revId)}`,
+    ),
+  diffWhiteboard: (scope: WhiteboardScope, scopeId: string, fromId: string, toId = 'current') =>
+    request<{ diff: WhiteboardDiff }>(
+      'GET',
+      `/api/whiteboards/${encodeURIComponent(scope)}/${encodeURIComponent(scopeId)}/diff?from=${encodeURIComponent(fromId)}&to=${encodeURIComponent(toId)}`,
+    ),
+  cloneWhiteboardToProject: (convId: string, groupId: string, title?: string) =>
+    request<{ group: ConversationGroup; board: WhiteboardView }>(
+      'POST',
+      `/api/whiteboards/conversation/${encodeURIComponent(convId)}/clone-to-project`,
+      { groupId, ...(title ? { title } : {}) },
+    ),
+  planProjectFromWhiteboard: (groupId: string, pageId?: string) =>
+    request<TaskBoard>('POST', `/api/groups/${encodeURIComponent(groupId)}/task/plan-from-whiteboard`, pageId ? { pageId } : {}),
 };

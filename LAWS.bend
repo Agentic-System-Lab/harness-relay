@@ -26,6 +26,7 @@ import ./bend/project_share.bend as ProjShare
 import ./bend/open_dry_run.bend as OpenDryRun
 import ./bend/chat_clarify.bend as ChatClarify
 import ./bend/workspace_ops.bend as WorkOps
+import ./bend/whiteboard.bend as WB
 
 # ============================================================================
 # Harness Relay Formal Laws (Bend 2)
@@ -11554,7 +11555,10 @@ law relay_guide_supports_all_four_topics:
       ChatClarify.guide_topic_valid(ChatClarify.TopicPreview{}),
       Bool.and(
         ChatClarify.guide_topic_valid(ChatClarify.TopicSchedule{}),
-        ChatClarify.guide_topic_valid(ChatClarify.TopicGenerativeUi{})
+        Bool.and(
+          ChatClarify.guide_topic_valid(ChatClarify.TopicGenerativeUi{}),
+          ChatClarify.guide_topic_valid(ChatClarify.TopicWhiteboard{})
+        )
       )
     )
   ) == True{} : Bool}
@@ -12066,3 +12070,83 @@ law channel_auth_denies_invalid_credentials:
   for e: Bool
   for hc: Bool
   {WorkOps.channel_auth_accepted(e, False{}, hc, False{}) == False{} : Bool}
+
+# --- 28. Hierarchical Workflow Whiteboard ----------------------------------
+
+law wb_planned_is_hollow:
+  {WB.node_fill_style(WB.StatusPlanned{}) == WB.FillHollow{} : WB.FillStyle}
+
+law wb_done_is_solid:
+  {WB.node_fill_style(WB.StatusDone{}) == WB.FillSolid{} : WB.FillStyle}
+
+law wb_blueprint_lock_always_hollow:
+  for s: WB.NodeStatus
+  {WB.node_fill_style(WB.blueprint_lock_status(True{}, s)) == WB.FillHollow{} : WB.FillStyle}
+
+law wb_reparent_rejects_self:
+  for d: Bool
+  for m: Bool
+  {WB.page_reparent_allowed(True{}, d, m) == False{} : Bool}
+
+law wb_reparent_rejects_descendant:
+  for s: Bool
+  for m: Bool
+  {WB.page_reparent_allowed(s, True{}, m) == False{} : Bool}
+
+law wb_reparent_rejects_deep:
+  for s: Bool
+  for d: Bool
+  {WB.page_reparent_allowed(s, d, True{}) == False{} : Bool}
+
+law wb_archived_excluded_from_active:
+  {WB.page_in_active_tree(True{}) == False{} : Bool}
+
+law wb_empty_child_never_suggests_solid:
+  for all_done: Bool
+  for parent: WB.NodeStatus
+  {WB.rollup_suggests_solid(False{}, all_done, parent) == False{} : Bool}
+
+law wb_done_parent_never_suggests_solid:
+  for has_c: Bool
+  for all_done: Bool
+  {WB.rollup_suggests_solid(has_c, all_done, WB.StatusDone{}) == False{} : Bool}
+
+law wb_incomplete_children_never_suggest_solid:
+  for has_c: Bool
+  for parent: WB.NodeStatus
+  {WB.rollup_suggests_solid(has_c, False{}, parent) == False{} : Bool}
+
+law wb_diff_planned_to_done_solidifies:
+  for ch: Bool
+  {WB.classify_node_diff(True{}, True{}, WB.StatusPlanned{}, WB.StatusDone{}, ch) == WB.DiffSolidified{} : WB.DiffKind}
+
+law wb_diff_done_to_planned_reopens:
+  for ch: Bool
+  {WB.classify_node_diff(True{}, True{}, WB.StatusDone{}, WB.StatusPlanned{}, ch) == WB.DiffReopened{} : WB.DiffKind}
+
+law wb_diff_new_node_added:
+  for f: WB.NodeStatus
+  for t: WB.NodeStatus
+  for ch: Bool
+  {WB.classify_node_diff(False{}, True{}, f, t, ch) == WB.DiffAdded{} : WB.DiffKind}
+
+law wb_diff_missing_node_removed:
+  for f: WB.NodeStatus
+  for t: WB.NodeStatus
+  for ch: Bool
+  {WB.classify_node_diff(True{}, False{}, f, t, ch) == WB.DiffRemoved{} : WB.DiffKind}
+
+law wb_resolved_comment_never_dispatched:
+  {WB.comment_dispatch_allowed(WB.CommentResolved{}) == False{} : Bool}
+
+law wb_manual_review_blocks_unapproved_solidify:
+  for s: WB.NodeStatus
+  {WB.linked_node_auto_solidifies(WB.ReviewManual{}, False{}, s) == False{} : Bool}
+
+law wb_done_node_solidify_idempotent:
+  for r: WB.TaskReviewMode
+  for a: Bool
+  {WB.linked_node_auto_solidifies(r, a, WB.StatusDone{}) == False{} : Bool}
+
+law wb_project_chat_uses_project_scope:
+  {WB.effective_whiteboard_scope(True{}) == WB.ScopeProject{} : WB.BoardScope}

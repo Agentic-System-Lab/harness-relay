@@ -1254,6 +1254,15 @@ How the copy works (the nesting rules below apply to child branches):
 
 **Settings → Advanced → Shared conversations** lists every link you made, the newest first, with what it holds (and how many files went along) and when: open the page, its chat, its gist on GitHub or the gist with its files, and remove the ones that should go, one at a time or several at once. Removing one deletes all of its gists on GitHub (`gh gist delete`): the page's and the one with its files, so the link and the files' links stop working (GitHub may keep serving a removed file from its cache for a few minutes); the share leaves the list only once both are gone, and stays with the reason when one could not be deleted, so you can remove it again. One you already deleted on GitHub just leaves the list. A gist made while `gh` was signed in to another GitHub account stays until you switch back to that account (`gh auth switch`).
 
+### Workflow whiteboard
+
+Both individual chats (via **⋯ → Whiteboard**) and projects (via the **Whiteboard** section on the project page, or inside any task or requirements-clarification chat) include a persistent **multi-layer workflow whiteboard**:
+
+- **Hollow blueprint vs. solid progress**: colors distinguish **Code** (grey), **AI** (blue), and **Human** (orange) steps, while fill distinguishes **hollow outline** (planned, not built yet) from **solid fill** (implemented and verified).
+- **Multi-level drill-down & archive**: start with an overview layer, drill into any stage or node as a nested child page (with unlimited hierarchy up to 12 levels), and move superseded pages into **Archived**. When every node in a child page turns solid, the parent node prompts you to flip it solid too.
+- **Anchored comments & blueprint locking**: pin comments directly on nodes or stages and click **Send comments to team** to revise the diagram in chat. Once agreed, click **Lock hollow blueprint** to snapshot a clean hollow version (`V2`, `V3`, …), then use **Diff** to highlight newly solidified, added, or changed nodes at any point.
+- **Blueprint to execution**: convert a chat whiteboard into a new project in one click, generate proposed project tasks with dependencies directly from whiteboard stages, link nodes to tasks (auto-solidifying on completion or manual approval), export as **SVG / PNG / Markdown / JSON**, or include the multi-page whiteboard inside a shared project link.
+
 ### Sharing a project
 
 Click **Share** in a project's header (or **⋯ → Share project** on the project's row in the sidebar) to share the whole project as a public link (secret gist) or copy it as Markdown. Choose which overview sections to include — **Goal, progress and requirements brief**, **Task dependency map** (static SVG), **Board cards** (4-column Kanban with notes, evidence and source links), **Project messages**, and **Project working state ledger** (active entries only) — and check which task conversations to attach (streaming or empty tasks cannot be included until finished).

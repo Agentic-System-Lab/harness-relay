@@ -119,6 +119,7 @@ import {
   SlidersIcon,
   SparkleIcon,
   TrashIcon,
+  WhiteboardIcon,
 } from './icons';
 import { Deferred, lazyPart } from './Deferred';
 import { ProjectMessages } from './ProjectMessages';
@@ -144,6 +145,7 @@ import { dependsGraph, type DependsGraph } from '../../shared/taskDepends';
 /** The Files and App preview panels, loaded when first opened (as the chat's). */
 const FileBrowser = lazyPart(() => import('./FileBrowser').then((m) => m.FileBrowser));
 const AppPreview = lazyPart(() => import('./AppPreview').then((m) => m.AppPreview));
+const WhiteboardPanel = lazyPart(() => import('./WhiteboardPanel').then((m) => m.WhiteboardPanel));
 
 /** How often the board looks again while it is on screen (the sidebar's list is polled as often). */
 const POLL_MS = 4000;
@@ -1145,6 +1147,15 @@ export function TaskBoard({
                     />
                   )}
                 </button>
+                <button
+                  type="button"
+                  className="ghost small-button task-whiteboard-btn"
+                  onClick={() => scrollInContainer(document.getElementById(`${id}-whiteboard`), { behavior: 'smooth', block: 'start' })}
+                  title={t.whiteboard.buttonTitle}
+                >
+                  <WhiteboardIcon size={14} />
+                  <span className="task-band-btn-label">{t.whiteboard.button}</span>
+                </button>
                 {board.root && (
                   <button
                     type="button"
@@ -1226,6 +1237,16 @@ export function TaskBoard({
                     />
                   )}
                   {askOverview.buttonStatus !== 'idle' && <span className="visually-hidden"> · {askHeaderTitle}</span>}
+                </button>
+                <button
+                  type="button"
+                  className="ghost small-button task-whiteboard-btn"
+                  onClick={() => scrollInContainer(document.getElementById(`${id}-whiteboard`), { behavior: 'smooth', block: 'start' })}
+                  title={t.whiteboard.buttonTitle}
+                  data-testid="project-whiteboard-jump"
+                >
+                  <WhiteboardIcon size={14} />
+                  <span className="ellipsis">{t.whiteboard.button}</span>
                 </button>
                 {/* The whole project's files, every chat's folder in it (only read here). */}
                 {board.root && (
@@ -1667,6 +1688,21 @@ export function TaskBoard({
                 <p className="task-empty">{k.noThreads}</p>
               );
             })()}
+          </section>
+
+          <section className="task-section project-whiteboard-section" aria-labelledby={`${id}-whiteboard`}>
+            <h2 id={`${id}-whiteboard`}>{t.whiteboard.panelTitle}</h2>
+            <Deferred>
+              <WhiteboardPanel
+                scope="project"
+                scopeId={id}
+                variant="inline"
+                projectThreads={threads}
+                onProjectAction={() => {
+                  void Promise.all([load(), onChanged?.()]);
+                }}
+              />
+            </Deferred>
           </section>
 
           <section className="task-section project-ledger-section" aria-labelledby={`${id}-ledger`}>

@@ -4807,3 +4807,36 @@ a.task-badge span {
     line-height: 20px;
   }
 }
+
+/* Read-only zero-JS embedded whiteboard inside shared project pages (site/share). */
+.wb-share {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.wb-share-page {
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface);
+  overflow: hidden;
+}
+
+.wb-share-page > summary {
+  cursor: pointer;
+  padding: 10px 14px;
+  font-weight: 600;
+  font-size: 13.5px;
+}
+
+.wb-share-svg {
+  overflow-x: auto;
+  padding: 8px;
+  border-top: 1px solid var(--border);
+}
+
+.wb-share-svg svg {
+  display: block;
+  max-width: none;
+  height: auto;
+}

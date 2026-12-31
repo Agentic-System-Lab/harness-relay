@@ -50,6 +50,7 @@ src/
   shared/projectAsk.ts     「詢問整個專案」與專案訊息純邏輯不變量：專案頁預設詢問首席成員、閒置廣播提醒、送出後自動展開回答面板守衛（`projectAskAutoOpensPanel`、`resolveAutoOpenProjectAsk`）、頁首按鈕狀態與開啟目標（`projectAskButtonStatus`、`projectAskHeaderOpenTarget`、`summarizeProjectAsks`）、情境／診斷／唯讀入口與跨重整未讀規則（`projectAskScenario`、`projectAskShowsDiagnose`、`projectAskEntryWakesTask`、`projectAskIsUnread`、`projectAskSeenAdvances`）、`toLead` 任務隔離、內容／編輯／上傳隔離／無工具守衛（`projectAskHasContent`、`projectAskCanEdit`、`projectAskUploadsAllowed`、`projectAskToolless`）、背景提交與追問守衛、唯讀任務推薦條件、明確啟動專案調整檢視守衛、專案訊息時間排序預設值與比較器（最新優先／最舊優先），以及即時 SSE 增量與單調合併規則（對應 `bend/projects.bend`）
   shared/crossProject.ts   跨專案關聯與首席對首席通訊純函式不變量：建立連結與循環依賴檢核（`canCreateProjectLink`、`crossProjectLinkClosesDependsCycle`）、關聯意圖白名單、權限天花板、半自動送出／接收狀態機（`crossProjectSendDisposition`、`crossProjectTargetAction`、`crossProjectRequestAutoApplies`）、`<task-relay>` 解析器（`splitRelayBlocks`），以及固定 token 預算的 `<linked_projects>` 渲染器（對應 `bend/projects.bend`）
   shared/projectShare.ts   專案分享純邏輯不變量與驗證器：子頁檔名（`index.html`、`task-<n>.html`）與錨點白名單、`relay-share-page:` 連結建立與解析、檢視器連結安全分類（`classifyViewerLink`）、上傳模式（`projectShareUploadMode`）、任務資格與建立關卡（`projectTaskShareable`、`projectShareCanCreate`）以及隱私過濾（`projectLedgerShareable`、`projectMessageShareable`，於 `bend/project_share.bend` 證明）
+  shared/whiteboard.ts     階層式流程白板純邏輯（空心／實心填色編碼、空心藍圖鎖定、無環限深多層頁樹、封存排除、子頁進度彙總、版本視覺差異、階段自動排版、SVG／Markdown／零 JS 分享頁匯出、藍圖轉專案規劃、`<whiteboard-patch>` 解析器，於 `bend/whiteboard.bend` 證明）
   shared/workspaceAsk.ts   全工作區「快速問首席成員」純邏輯不變量：嚴格唯讀／絕不喚醒／不掛載本機工作目錄執行政策（`workspaceAskRunPolicy`）、內容與隔離上傳附件沙箱守衛（`workspaceAskHasContent`、`workspaceAskUploadsAllowed`）、背景送出／提交／狀態守衛與站內白名單導向規則（對話、自動任務、專案、設定、快捷入口，對應 `bend/features.bend`）
   server/tailscale.ts       從 Tailscale Serve 取得手機用的私有 HTTPS 網址；桌面 App 也用它設定分享
   shared/auth.ts           讓瀏覽器登入（伺服器與介面共用）：一次性代碼（Crockford base 32）、連結的 #code= 片段、瀏覽器的名稱、金鑰標頭
@@ -266,6 +267,7 @@ src/
     tts.ts                 語音輸出（TtsService）：設定持久化（含 `streamRead` 與自訂參考音檔逐字稿）、透過鎖定主機且不跟隨轉址的 `pinnedSend()` 呼叫雲端 OpenAI 相容 `/audio/speech`、依平台與 GPU 差異化選配的本機神經語音（Apple Silicon MLX Metal GPU `mlx-metal` 與 Linux x64／arm64（含 DGX Spark／GB10 與 Jetson 統一記憶體主機）／WSL2／Windows x64 NVIDIA CUDA GPU `qwen-cuda` 執行固定版 `Qwen/Qwen3-TTS-12Hz-0.6B-Base`，CUDA 13.0+ 自動採用 `cu130` wheel，支援中英等多國語言與 3–10 秒台灣音色零樣本複製，內建 `assets/tts-ref-tw-female.wav` 並可上傳／試聽／重置自訂 WAV；跨平台 CPU `sherpa-cpu` 使用 `sherpa-onnx` + Kokoro v1.1；含 GPU VRAM／統一記憶體／系統 RAM 適配偵測、SHA-256 驗證、序列化常駐工作行程與自動退回、繁中口語用語與 OOV 符號正規化、明確逾時處理、暫存 WAV 即時清除）、有界 LRU 音訊快取，以及以 `llmComplete()` 產生並可退回規則摘要的第三階段口語簡報
     ttsWorker.ts           常駐 stdin/stdout JSON-lines 本機語音工作行程（`LocalTtsWorker` 呼叫固定版 `sherpa-onnx` v2.0.3 `libsherpa-onnx-c-api` 支援 CPU，`MlxTtsWorker` 呼叫 Apple Silicon Metal `mlx-audio` Qwen3-TTS 0.6B Base，`CudaTtsWorker` 呼叫 PyTorch CUDA `qwen-tts` Qwen3-TTS 0.6B Base；由 `process.ts` 管理、不開 TCP 埠、強制離線且關閉遙測、閒置 10 分鐘退出、伺服器重啟或 stdin EOF 時乾淨結束不留殘留）
     meetings.ts            會議筆記（MeetingService）：伺服器上一次只錄一場，分頁不見時暫停，每個音訊串流依序交給 VoiceService 轉錄，存進 SQLite、經 SSE 送出；綁定所屬對話的 meeting_transcript 工具
+    whiteboard.ts          階層式流程白板（WhiteboardService）：SQLite 持久化白板、多層頁面、節點評論與版本快照、專案／對話範圍解析、SSE 即時推播、綁定任務自動翻實心、精簡 `<whiteboard_state>` 提示注入與內建 `whiteboard_*` Gateway MCP 工具
     diarization.ts         會議筆記可選的本機多人語者區分（sherpa-onnx，模型固定版本並檢查 checksum，需要時才下載），一場會議各段之間的說話者只在記憶體裡對應
     cliInstall.ts          從設定頁把 CLI 裝進專屬的資料夾（資料資料夾中的 clis/<provider>）：用 npm（僅對需要的配方以 `--allow-scripts` 明確允許其安裝腳本，其餘一律停用腳本，並清除繼承的 `npm_config_*` 腳本與 prefix 覆寫；Claude Code、Codex 與 Copilot 沒有 npm 時，先把 Node.js 官方版本放進資料夾，核對過檢查碼）、官方腳本（bash，或 Windows 上的 PowerShell 或 Git Bash，以那個資料夾當家目錄）或 uv（缺少時先裝進資料夾）（CLI_RECIPES），在背景安裝、確認能執行、拿掉它在資料夾外留下指向資料夾的連結（Windows 上則把使用者的 PATH 還原成腳本執行前的樣子），能在原處更新（新版能執行前把資料夾移到旁邊，不能執行就移回來；被換下的那份留著供退回，退回時放回它並刪掉較新的那份），也能再移除
     cliReplacing.ts        設定正在替換程式的 CLI（更新，或換回保留的那份）：替換期間不會用它開始執行
@@ -316,6 +318,8 @@ src/
     report.ts              用電子郵件回報問題：信件的主旨與內容、一起附上的資訊、截圖的連結、mailto 與 Gmail 連結（報告太長放不進連結時改用剪貼簿）
     sharePage.tsx          從畫面上的聊天室做出分享頁（複製、拿掉不要的、樣式、圖片轉成 data URL 並控制在 10 MB 內、附檔的佔位連結）；要分享的訊息裡的檔案連結
     projectShare.ts        純專案分享建構器：靜態 SVG 任務依賴地圖、專案總覽 HTML、任務子頁頂部導覽列、OG 摘要／成員、Markdown 匯出與跨任務附檔選取邏輯
+    whiteboard.ts          流程白板純用戶端輔助：縮放／符合畫面計算、七階段範例藍圖範本，以及 SVG／PNG／Markdown／JSON 下載工具
+    whiteboard.css         WhiteboardPanel 樣式（建築格線畫布、深淺色 WCAG AA 三角色空心／實心 tokens、頁樹選單、評論抽屜、差異列與響應式觸控版面）
     projectSharePage.tsx   離屏 React 任務對話渲染器與多頁專案分享打包器（`index.html`＋`task-<n>.html`）
     tools.ts               團隊編輯器的工具選擇：工具庫項目、依 CLI 的預設、成員的例外設定
     leadCard.ts            設定 → 成員 → 首席成員：整張卡片唯一的「儲存」，各列的草稿（和已儲存的設定不同的部分），自訂代理設定那一列的輔助函式
@@ -423,7 +427,7 @@ src/
                            NewSchedule（「新自動任務」頁面）、NewProject（「新專案」頁面）、
                            ReportDialog（側邊欄的「回報問題」）、StarDialog（它旁邊的星星：到 GitHub 給 repo 一顆星星）、
                            VersionSettings（設定 → 進階 → 版本）、UpdateDialog（新版本，只提示一次）、
-                           TaskBoard（專案看板，#/task/<id>；樣式在 src/web/taskBoard.css）、TaskMap（它的任務地圖，由 src/web/taskMap.ts 排版）、CrossProjectPanel（專案看板上的關聯專案、對外共享帳本與半自動首席對首席通訊面板）、CrossProjectRelayList（具限定高度捲動、搜尋、意圖／狀態過濾與排序的跨專案往來紀錄元件，供 CrossProjectPanel 與 ProjectsMapView 共用）、ProjectsMapView（全站跨專案關聯地圖 #/projects/map，具備 SVG 連線路由、縮放／全覽／拖曳、精簡詳細切換與全螢幕檢視，由 src/web/projectsMap.ts 排版）、
+                           TaskBoard（專案看板，#/task/<id>；樣式在 src/web/taskBoard.css）、TaskMap（它的任務地圖，由 src/web/taskMap.ts 排版）、WhiteboardPanel（階層式空心／實心流程白板，供對話側邊欄與專案頁共用，含多層頁樹、釘選評論、藍圖鎖定、版本差異、匯出與全螢幕）、CrossProjectPanel（專案看板上的關聯專案、對外共享帳本與半自動首席對首席通訊面板）、CrossProjectRelayList（具限定高度捲動、搜尋、意圖／狀態過濾與排序的跨專案往來紀錄元件，供 CrossProjectPanel 與 ProjectsMapView 共用）、ProjectsMapView（全站跨專案關聯地圖 #/projects/map，具備 SVG 連線路由、縮放／全覽／拖曳、精簡詳細切換與全螢幕檢視，由 src/web/projectsMap.ts 排版）、
                            TaskDepends（DependsPicker 與 DependsEditor：任務依賴哪些任務）、TaskDialogs（轉成專案、專案設定、移動警告，以及新專案共用的欄位）、ProjectAdjustments（看板上 lead 建議的調整）、
                            ChecksEditor、ChecksCard（團隊檢查：設定，以及對話裡的檢查卡片）、PublishDialog、PublishSettings（發布到雲端，以及設定 → 進階 → 發布到雲端）、
                            ResultCard（成果卡片，經 filePlaces.ts 開啟）、PdfPreview（檔案面板裡的 PDF，用 pdf.js 繪製）、AgentEnvSettings（設定 → 成員 → 各登入成員卡片裡的環境變數摺疊區）、createMenu（新對話 ▾ 和首頁的選項）、
