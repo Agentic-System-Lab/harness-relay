@@ -6,7 +6,7 @@
  */
 import { execFileSync } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { basename, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import { TEAM_WORKTREE, type Conversation } from '../src/shared/types';
 import {
@@ -146,9 +146,10 @@ describe('several working directories', () => {
   it("records the others' changes when one repository cannot be snapshotted", async () => {
     const docs = docsFolder();
     execFileSync('git', ['init', '-q'], { cwd: docs });
-    // A repository inside it without a commit: git cannot snapshot docs around it.
-    mkdirSync(join(docs, 'sub'));
-    execFileSync('git', ['init', '-q'], { cwd: join(docs, 'sub') });
+    // Block Harness Relay's bare store path for docs with a regular file so snapshotting docs fails.
+    const docsStore = repoStore(docs);
+    mkdirSync(dirname(docsStore), { recursive: true });
+    writeFileSync(docsStore, 'not a repository\n');
     const conv = conversation({ mode: 'roundtable', extraCwds: [docs] });
     conv.agents = [agents[0]!];
     await orchestrator.send(conv.id, 'go');
@@ -157,6 +158,22 @@ describe('several working directories', () => {
     expect(alice!.status).toBe('done');
     expect(alice!.changes!.map((c) => c.root)).toEqual([project]);
     expect(alice!.changes![0]!.files.map((f) => f.path).sort()).toEqual(['Alice.txt', 'shared.txt']);
+    await orchestrator.cleanupWorktrees(conv);
+  });
+
+  it('still snapshots an outer working directory when an inner folder was initialized first without a commit', async () => {
+    const docs = docsFolder();
+    const child = join(docs, 'child-chat');
+    mkdirSync(child);
+    execFileSync('git', ['init', '-q'], { cwd: child });
+    const conv = conversation({ mode: 'roundtable', extraCwds: [docs] });
+    conv.agents = [agents[0]!];
+    await orchestrator.send(conv.id, 'go');
+    await finish(conv.id);
+    const [alice] = agentMessages(conv);
+    expect(alice!.status).toBe('done');
+    expect(alice!.changes!.map((c) => c.root)).toEqual([project, docs]);
+    expect(alice!.changes![1]!.files.map((f) => f.path)).toEqual(['Alice.txt']);
     await orchestrator.cleanupWorktrees(conv);
   });
 

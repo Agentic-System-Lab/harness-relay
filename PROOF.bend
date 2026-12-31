@@ -16375,3 +16375,116 @@ def Laws.workspace_ask_guide_rejects_invalid_refs(c, a, l, act, sec):
 def Laws.workspace_ask_guide_accepts_complete_valid():
   {==}
 
+# --- Unborn nested git repository staging recovery (`src/server/workspace.ts`) ---
+
+def Laws.unborn_repo_preskip_rejects_non_dir_dotgit(head_sym, ref_safe, loose, packed, reftable, commondir):
+  {==}
+
+def Laws.unborn_repo_preskip_rejects_detached_or_unreadable_head(is_dir, ref_safe, loose, packed, reftable, commondir):
+  match is_dir:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.unborn_repo_preskip_rejects_unsafe_ref_path(is_dir, head_sym, loose, packed, reftable, commondir):
+  match is_dir head_sym:
+    case False{} _:
+      {==}
+    case True{} False{}:
+      {==}
+    case True{} True{}:
+      {==}
+
+def Laws.unborn_repo_preskip_never_skips_loose_ref(is_dir, head_sym, ref_safe, packed, reftable, commondir):
+  match is_dir head_sym ref_safe:
+    case False{} _ _:
+      {==}
+    case True{} False{} _:
+      {==}
+    case True{} True{} False{}:
+      {==}
+    case True{} True{} True{}:
+      {==}
+
+def Laws.unborn_repo_preskip_never_skips_packed_refs(is_dir, head_sym, ref_safe, loose, reftable, commondir):
+  match is_dir head_sym ref_safe loose:
+    case False{} _ _ _:
+      {==}
+    case True{} False{} _ _:
+      {==}
+    case True{} True{} False{} _:
+      {==}
+    case True{} True{} True{} False{}:
+      {==}
+    case True{} True{} True{} True{}:
+      {==}
+
+def Laws.unborn_repo_preskip_never_skips_reftable(is_dir, head_sym, ref_safe, loose, packed, commondir):
+  match is_dir head_sym ref_safe loose packed:
+    case False{} _ _ _ _:
+      {==}
+    case True{} False{} _ _ _:
+      {==}
+    case True{} True{} False{} _ _:
+      {==}
+    case True{} True{} True{} False{} False{}:
+      {==}
+    case True{} True{} True{} False{} True{}:
+      {==}
+    case True{} True{} True{} True{} _:
+      {==}
+
+def Laws.unborn_repo_preskip_never_skips_commondir(is_dir, head_sym, ref_safe, loose, packed, reftable):
+  match is_dir head_sym ref_safe loose packed reftable:
+    case False{} _ _ _ _ _:
+      {==}
+    case True{} False{} _ _ _ _:
+      {==}
+    case True{} True{} False{} _ _ _:
+      {==}
+    case True{} True{} True{} False{} False{} False{}:
+      {==}
+    case True{} True{} True{} False{} False{} True{}:
+      {==}
+    case True{} True{} True{} False{} True{} _:
+      {==}
+    case True{} True{} True{} True{} _ _:
+      {==}
+
+def Laws.unborn_repo_preskip_allows_clear_unborn():
+  {==}
+
+def Laws.unborn_stage_retry_stops_on_success(below, reported, found):
+  {==}
+
+def Laws.unborn_stage_retry_stops_at_cap(ok, reported, found):
+  match ok:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.unborn_stage_retry_requires_reported_unborn(ok, below, found):
+  match ok below:
+    case False{} False{}:
+      {==}
+    case False{} True{}:
+      {==}
+    case True{} _:
+      {==}
+
+def Laws.unborn_stage_retry_requires_new_progress(ok, below, reported):
+  match ok below reported:
+    case False{} False{} _:
+      {==}
+    case False{} True{} False{}:
+      {==}
+    case False{} True{} True{}:
+      {==}
+    case True{} _ _:
+      {==}
+
+def Laws.unborn_stage_retry_allows_bounded_progress():
+  {==}
+
