@@ -66,12 +66,7 @@ export function Home({
   const t = useT();
   const seasonal = useSeasonalTheme();
   const workflowsRef = useRef<HTMLElement | null>(null);
-  const workflowsShown = Boolean(workflows);
-  useEffect(() => {
-    if (workflowsShown && workflowsRef.current) {
-      scrollInContainer(workflowsRef.current, { block: 'nearest' });
-    }
-  }, [workflowsShown]);
+  const coachingRef = useRef<HTMLDivElement | null>(null);
   // No member can answer yet: adding one is the first step, not a question.
   const noMember = members === 0;
   const showCoachingCard = Boolean(
@@ -83,6 +78,15 @@ export function Home({
       dismissed: coaching.dismissed,
     }),
   );
+  // Show the standalone 3-card workflow panel only when the 4-stage CoachingCard is not already on screen
+  // (for example, once all 4 milestones are complete), avoiding duplicate playbook cards on Home.
+  const showFallbackWorkflows = Boolean(workflows && !showCoachingCard);
+  const workflowsShown = Boolean(workflows);
+  useEffect(() => {
+    if (!workflowsShown) return;
+    const target = showCoachingCard ? coachingRef.current : workflowsRef.current;
+    if (target) scrollInContainer(target, { block: 'nearest' });
+  }, [workflowsShown, showCoachingCard]);
   return (
     <div className="page-center">
       <div className="home-hero">
@@ -144,7 +148,7 @@ export function Home({
             {t.homeScreen.title}
           </a>
         )}
-        {workflows && (
+        {showFallbackWorkflows && workflows && (
           <section ref={workflowsRef} className="home-workflows coaching-playbooks" aria-label={t.coaching.playbooks.title}>
             <div className="home-workflows-head">
               <div className="coaching-playbooks-head">
@@ -178,14 +182,16 @@ export function Home({
           </section>
         )}
         {showCoachingCard && coaching && (
-          <CoachingCard
-            snapshot={coaching.snapshot}
-            dismissedNudges={coaching.dismissedNudges}
-            onStartPlaybook={coaching.onStartPlaybook}
-            onOpenMindsetTour={coaching.onOpenMindsetTour}
-            onDismissCard={coaching.onDismissCard}
-            onDismissNudge={coaching.onDismissNudge}
-          />
+          <div ref={coachingRef} className="home-coaching-wrap">
+            <CoachingCard
+              snapshot={coaching.snapshot}
+              dismissedNudges={coaching.dismissedNudges}
+              onStartPlaybook={coaching.onStartPlaybook}
+              onOpenMindsetTour={coaching.onOpenMindsetTour}
+              onDismissCard={coaching.onDismissCard}
+              onDismissNudge={coaching.onDismissNudge}
+            />
+          </div>
         )}
       </div>
     </div>

@@ -33,15 +33,15 @@ test('AI collaboration coaching: 4-stage card, mindset tour, New chat playbooks,
   await page.locator('.tour-foot').getByRole('button', { name: 'Next' }).click();
   await expect(page.locator('#tour-topic-title')).toHaveText('Work like an AI lead');
 
-  // Clicking "Try a workflow" closes the tour, stays on Home, and shows the 3-card team workflow UI on Home
+  // Clicking "Try a workflow" closes the tour, stays on Home, and shows the 4-stage CoachingCard
+  // without duplicating a second playbook card above it
   await page.locator('.tour-foot').getByRole('link', { name: 'Try a workflow' }).click();
   await expect(page.locator('.tour')).toBeHidden();
-  const homeWorkflows = page.locator('.home-workflows');
-  await expect(homeWorkflows).toBeVisible();
-  await expect(homeWorkflows.locator('.coaching-playbook-btn')).toHaveCount(3);
+  await expect(card).toBeVisible();
+  await expect(page.locator('.home-workflows')).toHaveCount(0);
 
-  // 3. Clicking the first workflow playbook on Home launches New chat pre-filled with the Brief + team review playbook
-  await homeWorkflows.locator('.coaching-playbook-btn').first().click();
+  // 3. Clicking the first stage action on Home launches New chat pre-filled with the Brief + team review playbook
+  await card.locator('.coaching-stage').first().getByRole('button', { name: 'Try a brief' }).click();
   await expect(page.locator('#first-question')).toBeVisible();
   await expect(page.locator('#first-question')).toHaveValue(/one-page summary/i);
 

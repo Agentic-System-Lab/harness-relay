@@ -21026,6 +21026,12 @@ mark.side-follow-up-mark:focus-visible {
   flex-shrink: 0;
 }
 
+.home-coaching-wrap {
+  width: 100%;
+  display: flex;
+  justify-content: center;
+}
+
 .home-workflows {
   width: min(680px, 100%);
   margin-top: 20px;
