@@ -17118,6 +17118,35 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
     }
   });
 
+  it('cross-checks workspace_ask_guide_complete exhaustively against bend/features.bend and audits live HARNESS_RELAY_GUIDE', async () => {
+    const feat = await load('features');
+    const { auditWorkspaceAskGuide, workspaceAskGuideComplete } = await import('../src/shared/workspaceAsk');
+    const { HARNESS_RELAY_GUIDE } = await import('../src/server/workspaceAsk');
+    const bools = [false, true] as const;
+
+    for (const cardsOk of bools) {
+      for (const appsOk of bools) {
+        for (const libraryOk of bools) {
+          for (const actionsOk of bools) {
+            for (const sectionsOk of bools) {
+              for (const refsValid of bools) {
+                const tsResult = workspaceAskGuideComplete({ cardsOk, appsOk, libraryOk, actionsOk, sectionsOk, refsValid });
+                const bendResult = Boolean(
+                  feat.workspace_ask_guide_complete!(cardsOk, appsOk, libraryOk, actionsOk, sectionsOk, refsValid),
+                );
+                expect(tsResult, JSON.stringify({ cardsOk, appsOk, libraryOk, actionsOk, sectionsOk, refsValid })).toBe(bendResult);
+              }
+            }
+          }
+        }
+      }
+    }
+
+    const liveAudit = auditWorkspaceAskGuide(HARNESS_RELAY_GUIDE);
+    expect(liveAudit.complete).toBe(true);
+    expect(liveAudit.invalidRefs).toEqual([]);
+  });
+
   it('cross-checks unborn nested git repository pre-skip and bounded staging retry against bend/security.bend', async () => {
     const sec = await load('security');
     const { isClearlyUnbornRepo, shouldRetryUnbornStage, MAX_UNBORN_RETRIES } = await import('../src/server/workspace');
