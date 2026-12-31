@@ -1147,6 +1147,43 @@ def csp_preview_port_suffix(
     case _ _ _ _:
       False{}
 
+# Unborn nested git repository pre-skip guard (`isClearlyUnbornRepo()`, src/server/workspace.ts).
+# Pre-skips a nested folder during `git add` recovery ONLY when `dir` and `.git` are real directories
+# (not symlinks or `.git` files), `HEAD` is a regular file with a symbolic `ref:` pointing to a safe
+# `refs/...` path (walking intermediate segments without following symlinks), and neither the loose
+# ref, `packed-refs`, `reftable`, nor `commondir` exists. Conservative so committed or unusual nested
+# repositories are never falsely skipped.
+def unborn_repo_preskip_allowed(
+  dot_git_is_real_dir: Bool,
+  head_is_symbolic_ref: Bool,
+  ref_path_safe: Bool,
+  has_loose_ref: Bool,
+  has_packed_refs: Bool,
+  has_reftable: Bool,
+  has_commondir: Bool
+) -> Bool:
+  match dot_git_is_real_dir head_is_symbolic_ref ref_path_safe has_loose_ref has_packed_refs has_reftable has_commondir:
+    case True{} True{} True{} False{} False{} False{} False{}:
+      True{}
+    case _ _ _ _ _ _ _:
+      False{}
+
+# Bounded retry gate for excluding unborn nested git repositories during `stageOnce()`
+# (`shouldRetryUnbornStage()`, src/server/workspace.ts).
+# Retries ONLY when `git add` failed, attempts remain below `MAX_UNBORN_RETRIES`, stderr reported an
+# unborn nested repo, and at least one new path was added to the exclude list (strict progress & cap).
+def unborn_stage_retry_allowed(
+  exit_code_zero: Bool,
+  below_max_retries: Bool,
+  has_reported_unborn: Bool,
+  found_new: Bool
+) -> Bool:
+  match exit_code_zero below_max_retries has_reported_unborn found_new:
+    case False{} True{} True{} True{}:
+      True{}
+    case _ _ _ _:
+      False{}
+
 
 
 

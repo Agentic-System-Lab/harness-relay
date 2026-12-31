@@ -17117,4 +17117,123 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
       }
     }
   });
+
+  it('cross-checks unborn nested git repository pre-skip and bounded staging retry against bend/security.bend', async () => {
+    const sec = await load('security');
+    const { isClearlyUnbornRepo, shouldRetryUnbornStage, MAX_UNBORN_RETRIES } = await import('../src/server/workspace');
+    const { mkdtempSync, mkdirSync, symlinkSync, writeFileSync, rmSync } = await import('node:fs');
+    const { tmpdir } = await import('node:os');
+    const { join } = await import('node:path');
+    const bools = [false, true] as const;
+
+    // 1. Exhaustive 2^7 cross-check of unborn_repo_preskip_allowed against real filesystem fixtures.
+    const root = mkdtempSync(join(tmpdir(), 'relay-bend-unborn-'));
+    try {
+      let i = 0;
+      for (const dotGitIsRealDir of bools) {
+        for (const headIsSymRef of bools) {
+          for (const refPathSafe of bools) {
+            for (const hasLooseRef of bools) {
+              for (const hasPackedRefs of bools) {
+                for (const hasReftable of bools) {
+                  for (const hasCommondir of bools) {
+                    const dir = join(root, `c-${i++}`);
+                    mkdirSync(dir, { recursive: true });
+                    const dotGit = join(dir, '.git');
+                    if (!dotGitIsRealDir) {
+                      writeFileSync(dotGit, 'gitdir: ../elsewhere\n');
+                    } else {
+                      mkdirSync(dotGit, { recursive: true });
+                      const refName = refPathSafe ? 'refs/heads/main' : '../escape';
+                      if (headIsSymRef) {
+                        writeFileSync(join(dotGit, 'HEAD'), `ref: ${refName}\n`);
+                      } else {
+                        writeFileSync(join(dotGit, 'HEAD'), '0123456789abcdef0123456789abcdef01234567\n');
+                      }
+                      if (hasLooseRef && refPathSafe) {
+                        mkdirSync(join(dotGit, 'refs', 'heads'), { recursive: true });
+                        writeFileSync(join(dotGit, 'refs', 'heads', 'main'), '0123456789abcdef0123456789abcdef01234567\n');
+                      }
+                      if (hasPackedRefs) writeFileSync(join(dotGit, 'packed-refs'), '# pack-refs\n');
+                      if (hasReftable) mkdirSync(join(dotGit, 'reftable'), { recursive: true });
+                      if (hasCommondir) writeFileSync(join(dotGit, 'commondir'), '../shared.git\n');
+                    }
+                    expect(
+                      isClearlyUnbornRepo(dir),
+                      `preskip:${dotGitIsRealDir}/${headIsSymRef}/${refPathSafe}/${hasLooseRef}/${hasPackedRefs}/${hasReftable}/${hasCommondir}`,
+                    ).toBe(
+                      Boolean(
+                        sec.unborn_repo_preskip_allowed!(
+                          dotGitIsRealDir,
+                          headIsSymRef,
+                          refPathSafe,
+                          hasLooseRef,
+                          hasPackedRefs,
+                          hasReftable,
+                          hasCommondir,
+                        ),
+                      ),
+                    );
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+
+      // Concrete security cases: malformed refs (NUL, backslash, colon, non-refs/) and symlinks.
+      const makeUnborn = (name: string, headContent = 'ref: refs/heads/main\n') => {
+        const d = join(root, name);
+        mkdirSync(join(d, '.git'), { recursive: true });
+        writeFileSync(join(d, '.git', 'HEAD'), headContent);
+        return d;
+      };
+      expect(isClearlyUnbornRepo(makeUnborn('bad-nul', 'ref: refs/heads/main\0x\n'))).toBe(false);
+      expect(isClearlyUnbornRepo(makeUnborn('bad-bs', 'ref: refs\\heads\\main\n'))).toBe(false);
+      expect(isClearlyUnbornRepo(makeUnborn('bad-colon', 'ref: refs/heads/C:main\n'))).toBe(false);
+      expect(isClearlyUnbornRepo(makeUnborn('bad-nonref', 'ref: HEAD\n'))).toBe(false);
+      expect(isClearlyUnbornRepo(makeUnborn('bad-dotseg', 'ref: refs/./heads/main\n'))).toBe(false);
+      expect(isClearlyUnbornRepo(makeUnborn('bad-emptyseg', 'ref: refs//heads/main\n'))).toBe(false);
+      if (process.platform !== 'win32') {
+        const realRepo = makeUnborn('real-unborn');
+        const linkDir = join(root, 'link-dir');
+        symlinkSync(realRepo, linkDir);
+        expect(isClearlyUnbornRepo(linkDir)).toBe(false);
+
+        const symDotGitDir = join(root, 'sym-dotgit');
+        mkdirSync(symDotGitDir, { recursive: true });
+        symlinkSync(join(realRepo, '.git'), join(symDotGitDir, '.git'));
+        expect(isClearlyUnbornRepo(symDotGitDir)).toBe(false);
+
+        const symRefsDir = makeUnborn('sym-refs');
+        const ext = join(root, 'ext-refs');
+        mkdirSync(ext, { recursive: true });
+        symlinkSync(ext, join(symRefsDir, '.git', 'refs'));
+        expect(isClearlyUnbornRepo(symRefsDir)).toBe(false);
+
+        const symHeadDir = join(root, 'sym-head');
+        mkdirSync(join(symHeadDir, '.git'), { recursive: true });
+        symlinkSync(join(realRepo, '.git', 'HEAD'), join(symHeadDir, '.git', 'HEAD'));
+        expect(isClearlyUnbornRepo(symHeadDir)).toBe(false);
+      }
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+
+    // 2. Exhaustive 2^4 cross-check of unborn_stage_retry_allowed against shouldRetryUnbornStage().
+    for (const exitCodeZero of bools) {
+      for (const belowMax of bools) {
+        for (const hasReportedUnborn of bools) {
+          for (const foundNew of bools) {
+            const attempt = belowMax ? MAX_UNBORN_RETRIES - 1 : MAX_UNBORN_RETRIES;
+            expect(
+              shouldRetryUnbornStage({ attempt, maxRetries: MAX_UNBORN_RETRIES, exitCodeZero, hasReportedUnborn, foundNew }),
+              `retry:${exitCodeZero}/${belowMax}/${hasReportedUnborn}/${foundNew}`,
+            ).toBe(Boolean(sec.unborn_stage_retry_allowed!(exitCodeZero, belowMax, hasReportedUnborn, foundNew)));
+          }
+        }
+      }
+    }
+  });
 });
