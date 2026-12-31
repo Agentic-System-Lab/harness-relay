@@ -8235,7 +8235,6 @@ export const zhTW = {
         },
       },
     },
-    safetyCue: '安全護欄：團隊會先在隔離副本裡動手，你確認過才會套用到原資料夾；對外寄信或高風險操作一定會先停下來等你點頭。',
     nudgeDismiss: '不再顯示這條提示',
     focusTipLabel: '協作小提示',
     nudges: {
@@ -8264,19 +8263,22 @@ export const zhTW = {
       ariaLabel: '首次使用聚焦引導',
       stepBadge: (step: number, total: number): string => `步驟 ${step} / ${total}`,
       skip: '跳過引導',
+      nextStep: '下一步',
+      connectMore: '連接其他成員',
+      readyCount: (n: number): string => `已就緒 ${n} 位成員`,
       goConnect: '前往設定連接成員',
       goNewChat: '前往開始新對話',
       steps: {
         'home-add-member': {
           title: '先連接第一位 AI 成員',
-          body: '點亮起的按鈕前往設定，登入或接上任一位你手邊的 AI 助手。',
+          body: '點亮起的按鈕前往設定，登入或接上你想加入團隊的一位或多位 AI 助手。',
         },
         'settings-connect-member': {
-          title: '登入或連接任一位成員',
-          body: '在亮起的區塊裡選擇一位 AI 工具完成登入或連線；只要有一位準備好，就會自動帶你進入下一步。',
+          title: '登入或連接想加入的成員',
+          body: '在亮起的區塊裡完成一位或多位 AI 工具的登入與連線；全部都連好後，按下方「下一步」進入新對話。',
         },
         'settings-start-chat': {
-          title: '太好了，第一位成員已就緒',
+          title: '太好了，成員已就緒',
           body: '點亮起的按鈕前往新對話，開始把第一個任務交給團隊。',
         },
         'home-start-chat': {

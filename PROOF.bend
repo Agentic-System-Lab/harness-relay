@@ -15760,27 +15760,6 @@ def Laws.coaching_brief_coach_off_at_cap(cm, ac, sc, un, nc):
     case True{} True{} True{} _ _:
       {==}
 
-def Laws.coaching_safety_cue_off_on_share(cm, d):
-  match cm d:
-    case False{} _:
-      {==}
-    case True{} Coach.DepthPlain{}:
-      {==}
-    case True{} Coach.DepthBalanced{}:
-      {==}
-    case True{} Coach.DepthTechnical{}:
-      {==}
-
-def Laws.coaching_safety_cue_off_when_technical(cm, sh):
-  match cm:
-    case False{}:
-      {==}
-    case True{}:
-      {==}
-
-def Laws.coaching_safety_cue_off_when_disabled(d, sh):
-  {==}
-
 def Laws.coaching_focus_tip_off_on_share(en, run, need, n):
   match en run need:
     case False{} _ _:
@@ -15821,17 +15800,17 @@ def Laws.coaching_focus_tip_off_when_no_nudge(en, run, need, sh):
     case True{} True{} _ _:
       {==}
 
-def Laws.spotlight_off_when_coaching_disabled(fr, pl, rm, d, mo, r):
+def Laws.spotlight_off_when_coaching_disabled(fr, pl, rm, mc, d, mo, r):
   {==}
 
-def Laws.spotlight_off_after_first_chat(cm, pl, rm, d, mo, r):
+def Laws.spotlight_off_after_first_chat(cm, pl, rm, mc, d, mo, r):
   match cm:
     case False{}:
       {==}
     case True{}:
       {==}
 
-def Laws.spotlight_off_when_dismissed(cm, fr, pl, rm, mo, r):
+def Laws.spotlight_off_when_dismissed(cm, fr, pl, rm, mc, mo, r):
   match cm fr pl:
     case False{} _ _:
       {==}
@@ -15842,7 +15821,7 @@ def Laws.spotlight_off_when_dismissed(cm, fr, pl, rm, mo, r):
     case True{} True{} True{}:
       {==}
 
-def Laws.spotlight_off_when_modal_open(cm, fr, pl, rm, d, r):
+def Laws.spotlight_off_when_modal_open(cm, fr, pl, rm, mc, d, r):
   match cm fr pl d:
     case False{} _ _ _:
       {==}
@@ -15855,12 +15834,585 @@ def Laws.spotlight_off_when_modal_open(cm, fr, pl, rm, d, r):
     case True{} True{} True{} True{}:
       {==}
 
-def Laws.spotlight_home_requires_member_first():
+def Laws.spotlight_home_requires_member_first(mc):
+  match mc:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.spotlight_settings_connect_when_no_member(mc):
+  match mc:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.spotlight_settings_stays_on_connect_until_confirmed():
   {==}
 
-def Laws.spotlight_settings_connect_when_no_member():
+def Laws.spotlight_new_chat_guides_ask_when_ready(mc):
+  match mc:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.spotlight_off_before_providers_loaded(cm, fr, rm, mc, d, mo, r):
+  match cm fr:
+    case False{} _:
+      {==}
+    case True{} False{}:
+      {==}
+    case True{} True{}:
+      {==}
+
+def Laws.spotlight_settings_start_chat_when_ready():
   {==}
 
-def Laws.spotlight_new_chat_guides_ask_when_ready():
+def Laws.spotlight_home_start_chat_when_ready(mc):
+  match mc:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.coaching_next_stage_delegate_when_incomplete(o, t, c):
   {==}
+
+def Laws.coaching_next_stage_orchestrate_when_incomplete(t, c):
+  {==}
+
+def Laws.coaching_next_stage_trust_when_incomplete(c):
+  {==}
+
+def Laws.coaching_next_stage_compound_when_incomplete():
+  {==}
+
+def Laws.coaching_brief_coach_off_when_clarify_disallowed(cm, sc, un, nc, pr):
+  match cm:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.coaching_focus_tip_off_when_disabled(run, need, sh, n):
+  {==}
+
+def Laws.coaching_split_project_priority(em, dm, ea, da, eb, db):
+  {==}
+
+def Laws.coaching_save_memory_priority(ea, da, eb, db):
+  {==}
+
+def Laws.coaching_automate_priority(eb, db):
+  {==}
+
+def Laws.coaching_branch_priority():
+  {==}
+
+def Laws.coaching_dismissed_folder_never_returned(en, run, need, ef, dp, ep, dm, em, da, ea, db, eb):
+  match en run need:
+    case True{} False{} False{}:
+      match dp ep:
+        case False{} True{}:
+          {==}
+        case False{} False{}:
+          match dm em:
+            case False{} True{}:
+              {==}
+            case False{} False{}:
+              match da ea:
+                case False{} True{}:
+                  {==}
+                case False{} False{}:
+                  match db eb:
+                    case False{} True{}:
+                      {==}
+                    case False{} False{}:
+                      {==}
+                    case True{} _:
+                      {==}
+                case True{} _:
+                  match db eb:
+                    case False{} True{}:
+                      {==}
+                    case False{} False{}:
+                      {==}
+                    case True{} _:
+                      {==}
+            case True{} _:
+              match da ea:
+                case False{} True{}:
+                  {==}
+                case False{} False{}:
+                  match db eb:
+                    case False{} True{}:
+                      {==}
+                    case False{} False{}:
+                      {==}
+                    case True{} _:
+                      {==}
+                case True{} _:
+                  match db eb:
+                    case False{} True{}:
+                      {==}
+                    case False{} False{}:
+                      {==}
+                    case True{} _:
+                      {==}
+        case True{} _:
+          match dm em:
+            case False{} True{}:
+              {==}
+            case False{} False{}:
+              match da ea:
+                case False{} True{}:
+                  {==}
+                case False{} False{}:
+                  match db eb:
+                    case False{} True{}:
+                      {==}
+                    case False{} False{}:
+                      {==}
+                    case True{} _:
+                      {==}
+                case True{} _:
+                  match db eb:
+                    case False{} True{}:
+                      {==}
+                    case False{} False{}:
+                      {==}
+                    case True{} _:
+                      {==}
+            case True{} _:
+              match da ea:
+                case False{} True{}:
+                  {==}
+                case False{} False{}:
+                  match db eb:
+                    case False{} True{}:
+                      {==}
+                    case False{} False{}:
+                      {==}
+                    case True{} _:
+                      {==}
+                case True{} _:
+                  match db eb:
+                    case False{} True{}:
+                      {==}
+                    case False{} False{}:
+                      {==}
+                    case True{} _:
+                      {==}
+    case False{} _ _:
+      {==}
+    case True{} True{} _:
+      {==}
+    case True{} False{} True{}:
+      {==}
+
+def Laws.coaching_dismissed_project_never_returned(en, run, need, df, ef, ep, dm, em, da, ea, db, eb):
+  match en run need:
+    case True{} False{} False{}:
+      match df ef:
+        case False{} True{}:
+          {==}
+        case False{} False{}:
+          match dm em:
+            case False{} True{}:
+              {==}
+            case False{} False{}:
+              match da ea:
+                case False{} True{}:
+                  {==}
+                case False{} False{}:
+                  match db eb:
+                    case False{} True{}:
+                      {==}
+                    case False{} False{}:
+                      {==}
+                    case True{} _:
+                      {==}
+                case True{} _:
+                  match db eb:
+                    case False{} True{}:
+                      {==}
+                    case False{} False{}:
+                      {==}
+                    case True{} _:
+                      {==}
+            case True{} _:
+              match da ea:
+                case False{} True{}:
+                  {==}
+                case False{} False{}:
+                  match db eb:
+                    case False{} True{}:
+                      {==}
+                    case False{} False{}:
+                      {==}
+                    case True{} _:
+                      {==}
+                case True{} _:
+                  match db eb:
+                    case False{} True{}:
+                      {==}
+                    case False{} False{}:
+                      {==}
+                    case True{} _:
+                      {==}
+        case True{} _:
+          match dm em:
+            case False{} True{}:
+              {==}
+            case False{} False{}:
+              match da ea:
+                case False{} True{}:
+                  {==}
+                case False{} False{}:
+                  match db eb:
+                    case False{} True{}:
+                      {==}
+                    case False{} False{}:
+                      {==}
+                    case True{} _:
+                      {==}
+                case True{} _:
+                  match db eb:
+                    case False{} True{}:
+                      {==}
+                    case False{} False{}:
+                      {==}
+                    case True{} _:
+                      {==}
+            case True{} _:
+              match da ea:
+                case False{} True{}:
+                  {==}
+                case False{} False{}:
+                  match db eb:
+                    case False{} True{}:
+                      {==}
+                    case False{} False{}:
+                      {==}
+                    case True{} _:
+                      {==}
+                case True{} _:
+                  match db eb:
+                    case False{} True{}:
+                      {==}
+                    case False{} False{}:
+                      {==}
+                    case True{} _:
+                      {==}
+    case False{} _ _:
+      {==}
+    case True{} True{} _:
+      {==}
+    case True{} False{} True{}:
+      {==}
+
+def Laws.coaching_dismissed_memory_never_returned(en, run, need, df, ef, dp, ep, em, da, ea, db, eb):
+  match en run need:
+    case True{} False{} False{}:
+      match df ef:
+        case False{} True{}:
+          {==}
+        case False{} False{}:
+          match dp ep:
+            case False{} True{}:
+              {==}
+            case False{} False{}:
+              match da ea:
+                case False{} True{}:
+                  {==}
+                case False{} False{}:
+                  match db eb:
+                    case False{} True{}:
+                      {==}
+                    case False{} False{}:
+                      {==}
+                    case True{} _:
+                      {==}
+                case True{} _:
+                  match db eb:
+                    case False{} True{}:
+                      {==}
+                    case False{} False{}:
+                      {==}
+                    case True{} _:
+                      {==}
+            case True{} _:
+              match da ea:
+                case False{} True{}:
+                  {==}
+                case False{} False{}:
+                  match db eb:
+                    case False{} True{}:
+                      {==}
+                    case False{} False{}:
+                      {==}
+                    case True{} _:
+                      {==}
+                case True{} _:
+                  match db eb:
+                    case False{} True{}:
+                      {==}
+                    case False{} False{}:
+                      {==}
+                    case True{} _:
+                      {==}
+        case True{} _:
+          match dp ep:
+            case False{} True{}:
+              {==}
+            case False{} False{}:
+              match da ea:
+                case False{} True{}:
+                  {==}
+                case False{} False{}:
+                  match db eb:
+                    case False{} True{}:
+                      {==}
+                    case False{} False{}:
+                      {==}
+                    case True{} _:
+                      {==}
+                case True{} _:
+                  match db eb:
+                    case False{} True{}:
+                      {==}
+                    case False{} False{}:
+                      {==}
+                    case True{} _:
+                      {==}
+            case True{} _:
+              match da ea:
+                case False{} True{}:
+                  {==}
+                case False{} False{}:
+                  match db eb:
+                    case False{} True{}:
+                      {==}
+                    case False{} False{}:
+                      {==}
+                    case True{} _:
+                      {==}
+                case True{} _:
+                  match db eb:
+                    case False{} True{}:
+                      {==}
+                    case False{} False{}:
+                      {==}
+                    case True{} _:
+                      {==}
+    case False{} _ _:
+      {==}
+    case True{} True{} _:
+      {==}
+    case True{} False{} True{}:
+      {==}
+
+def Laws.coaching_dismissed_automate_never_returned(en, run, need, df, ef, dp, ep, dm, em, ea, db, eb):
+  match en run need:
+    case True{} False{} False{}:
+      match df ef:
+        case False{} True{}:
+          {==}
+        case False{} False{}:
+          match dp ep:
+            case False{} True{}:
+              {==}
+            case False{} False{}:
+              match dm em:
+                case False{} True{}:
+                  {==}
+                case False{} False{}:
+                  match db eb:
+                    case False{} True{}:
+                      {==}
+                    case False{} False{}:
+                      {==}
+                    case True{} _:
+                      {==}
+                case True{} _:
+                  match db eb:
+                    case False{} True{}:
+                      {==}
+                    case False{} False{}:
+                      {==}
+                    case True{} _:
+                      {==}
+            case True{} _:
+              match dm em:
+                case False{} True{}:
+                  {==}
+                case False{} False{}:
+                  match db eb:
+                    case False{} True{}:
+                      {==}
+                    case False{} False{}:
+                      {==}
+                    case True{} _:
+                      {==}
+                case True{} _:
+                  match db eb:
+                    case False{} True{}:
+                      {==}
+                    case False{} False{}:
+                      {==}
+                    case True{} _:
+                      {==}
+        case True{} _:
+          match dp ep:
+            case False{} True{}:
+              {==}
+            case False{} False{}:
+              match dm em:
+                case False{} True{}:
+                  {==}
+                case False{} False{}:
+                  match db eb:
+                    case False{} True{}:
+                      {==}
+                    case False{} False{}:
+                      {==}
+                    case True{} _:
+                      {==}
+                case True{} _:
+                  match db eb:
+                    case False{} True{}:
+                      {==}
+                    case False{} False{}:
+                      {==}
+                    case True{} _:
+                      {==}
+            case True{} _:
+              match dm em:
+                case False{} True{}:
+                  {==}
+                case False{} False{}:
+                  match db eb:
+                    case False{} True{}:
+                      {==}
+                    case False{} False{}:
+                      {==}
+                    case True{} _:
+                      {==}
+                case True{} _:
+                  match db eb:
+                    case False{} True{}:
+                      {==}
+                    case False{} False{}:
+                      {==}
+                    case True{} _:
+                      {==}
+    case False{} _ _:
+      {==}
+    case True{} True{} _:
+      {==}
+    case True{} False{} True{}:
+      {==}
+
+def Laws.coaching_dismissed_branch_never_returned(en, run, need, df, ef, dp, ep, dm, em, da, ea, eb):
+  match en run need:
+    case True{} False{} False{}:
+      match df ef:
+        case False{} True{}:
+          {==}
+        case False{} False{}:
+          match dp ep:
+            case False{} True{}:
+              {==}
+            case False{} False{}:
+              match dm em:
+                case False{} True{}:
+                  {==}
+                case False{} False{}:
+                  match da ea:
+                    case False{} True{}:
+                      {==}
+                    case False{} False{}:
+                      {==}
+                    case True{} _:
+                      {==}
+                case True{} _:
+                  match da ea:
+                    case False{} True{}:
+                      {==}
+                    case False{} False{}:
+                      {==}
+                    case True{} _:
+                      {==}
+            case True{} _:
+              match dm em:
+                case False{} True{}:
+                  {==}
+                case False{} False{}:
+                  match da ea:
+                    case False{} True{}:
+                      {==}
+                    case False{} False{}:
+                      {==}
+                    case True{} _:
+                      {==}
+                case True{} _:
+                  match da ea:
+                    case False{} True{}:
+                      {==}
+                    case False{} False{}:
+                      {==}
+                    case True{} _:
+                      {==}
+        case True{} _:
+          match dp ep:
+            case False{} True{}:
+              {==}
+            case False{} False{}:
+              match dm em:
+                case False{} True{}:
+                  {==}
+                case False{} False{}:
+                  match da ea:
+                    case False{} True{}:
+                      {==}
+                    case False{} False{}:
+                      {==}
+                    case True{} _:
+                      {==}
+                case True{} _:
+                  match da ea:
+                    case False{} True{}:
+                      {==}
+                    case False{} False{}:
+                      {==}
+                    case True{} _:
+                      {==}
+            case True{} _:
+              match dm em:
+                case False{} True{}:
+                  {==}
+                case False{} False{}:
+                  match da ea:
+                    case False{} True{}:
+                      {==}
+                    case False{} False{}:
+                      {==}
+                    case True{} _:
+                      {==}
+                case True{} _:
+                  match da ea:
+                    case False{} True{}:
+                      {==}
+                    case False{} False{}:
+                      {==}
+                    case True{} _:
+                      {==}
+    case False{} _ _:
+      {==}
+    case True{} True{} _:
+      {==}
+    case True{} False{} True{}:
+      {==}
 

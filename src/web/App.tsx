@@ -44,7 +44,7 @@ import { SeasonalBackdrop } from './components/SeasonalBackdrop';
 import { MemberProfileProvider } from './components/MemberAvatar';
 import { TourNudge } from './components/TourNudge';
 import { UpdateDialog } from './components/UpdateDialog';
-import { hashFor, routeFromHash, type Route, type SettingsReturn } from './route';
+import { hashFor, routeFromHash, settingsHref, type Route, type SettingsReturn } from './route';
 import {
   askSignedIn,
   runFirstCheck,
@@ -249,6 +249,7 @@ function RelayApp() {
   const [coachingSnapshot, setCoachingSnapshot] = useState<CoachingSnapshot | null>(null);
   const [homeCoachingDismissed, setHomeCoachingDismissed] = useState(() => readHomeCoachingDismissed());
   const [spotlightDismissed, setSpotlightDismissed] = useState(() => readSpotlightDismissed());
+  const [spotlightMembersConfirmed, setSpotlightMembersConfirmed] = useState(false);
   const [dismissedNudges, setDismissedNudges] = useState<Set<CoachingNudgeKind>>(() => readDismissedNudges());
   const [reportOpen, setReportOpen] = useState<false | { kind?: ReportKind }>(false);
   const openReport = useCallback((kind?: ReportKind) => setReportOpen({ kind }), []);
@@ -1151,7 +1152,7 @@ function RelayApp() {
                   // How many members can answer (undefined until the server said): none, and the first step is adding one.
                   members={providers.length ? providers.filter((p) => providerState(p) === 'ok').length : undefined}
                   coaching={
-                    coachingSnapshot && !firstRunSteps
+                    coachingSnapshot && (!firstRunSteps || spotlightDismissed)
                       ? {
                           snapshot: coachingSnapshot,
                           dismissed: homeCoachingDismissed,
@@ -1164,20 +1165,7 @@ function RelayApp() {
                           },
                           onDismissNudge: (kind) => setDismissedNudges(dismissCoachingNudge(kind)),
                         }
-                      : coachingSnapshot && spotlightDismissed
-                        ? {
-                            snapshot: coachingSnapshot,
-                            dismissed: homeCoachingDismissed,
-                            dismissedNudges,
-                            onStartPlaybook: startCoachingPlaybook,
-                            onOpenMindsetTour: () => openTourAt('mindset'),
-                            onDismissCard: () => {
-                              dismissHomeCoaching();
-                              setHomeCoachingDismissed(true);
-                            },
-                            onDismissNudge: (kind) => setDismissedNudges(dismissCoachingNudge(kind)),
-                          }
-                        : undefined
+                      : undefined
                   }
                   onNewMeeting={() => void startNewMeeting()}
                   onNewGroup={() => {
@@ -1294,6 +1282,10 @@ function RelayApp() {
                   catalog={catalog}
                   refreshProviders={refreshProviderInfo}
                   onWorkspaceChanged={refreshConversations}
+                  onCoachingChanged={(enabled) => {
+                    setCoachingSnapshot((prev) => (prev ? { ...prev, enabled } : prev));
+                    refreshCoaching();
+                  }}
                   onShowTour={openTour}
                   firstRunSteps={firstRunSteps}
                   onOpenReport={openReport}
@@ -1388,24 +1380,46 @@ function RelayApp() {
             onClose={closeGitInstall}
           />
         )}
-        <FirstRunSpotlight
-          step={firstRunSpotlightStep({
-            coachingMode: coachingSnapshot ? coachingSnapshot.enabled : true,
-            firstRunSteps,
-            providersLoaded: providers.length > 0,
-            hasReadyMember: providers.some((p) => providerState(p) === 'ok'),
-            dismissed: spotlightDismissed,
-            modalOpen: Boolean(
-              tourOpen || inboxOpen || reportOpen || sandboxOpen || envItems || offer || gitOffer || leadAskOpen || branchSource,
-            ),
-            route: route.page === 'home' || route.page === 'settings' || route.page === 'new' ? route.page : 'other',
-          })}
-          settingsSection={route.page === 'settings' ? route.section : undefined}
-          onDismiss={() => {
-            dismissSpotlight();
-            setSpotlightDismissed(true);
-          }}
-        />
+        {(() => {
+          const readyCount = providers.filter((p) => providerState(p) === 'ok').length;
+          return (
+            <FirstRunSpotlight
+              step={firstRunSpotlightStep({
+                coachingMode: Boolean(coachingSnapshot?.enabled),
+                firstRunSteps,
+                providersLoaded: providers.length > 0,
+                hasReadyMember: readyCount > 0,
+                membersConfirmed: spotlightMembersConfirmed,
+                dismissed: spotlightDismissed,
+                modalOpen: Boolean(
+                  dialogs > 0 ||
+                  tourOpen ||
+                  inboxOpen ||
+                  reportOpen ||
+                  sandboxOpen ||
+                  envItems ||
+                  offer ||
+                  gitOffer?.open ||
+                  leadAskOpen ||
+                  branchSource,
+                ),
+                route: route.page === 'home' || route.page === 'settings' || route.page === 'new' ? route.page : 'other',
+              })}
+              settingsSection={route.page === 'settings' ? route.section : undefined}
+              readyCount={readyCount}
+              onConfirmMembers={() => {
+                setSpotlightMembersConfirmed(true);
+                if (route.page === 'settings' && route.section && route.section !== 'overview' && route.section !== 'members') {
+                  location.hash = settingsHref('overview');
+                }
+              }}
+              onDismiss={() => {
+                dismissSpotlight();
+                setSpotlightDismissed(true);
+              }}
+            />
+          );
+        })()}
       </div>
     </MemberProfileProvider>
   );

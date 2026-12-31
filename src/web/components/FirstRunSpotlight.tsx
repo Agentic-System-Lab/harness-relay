@@ -1,9 +1,10 @@
-import { useEffect, useLayoutEffect, useState, type CSSProperties } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react';
 import type { FirstRunSpotlightStep } from '../../shared/types';
 import { spotlightStepNumber } from '../../shared/coaching';
 import { spotlightTargetSelector } from '../coaching';
 import { useT } from '../i18n';
 import { hashFor, settingsHref, type SettingsSection } from '../route';
+import { scrollInContainer } from '../scroll';
 import { SparkleIcon } from './icons';
 
 interface HoleRect {
@@ -16,9 +17,22 @@ interface HoleRect {
 }
 
 const PAD = 6;
+const FOCUSABLE =
+  'a[href], button:not([disabled]), input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), summary, [tabindex]:not([tabindex="-1"])';
 
-function measureTarget(selector: string): HoleRect | null {
-  const el = document.querySelector<HTMLElement>(selector);
+function findTarget(selector: string): HTMLElement | null {
+  if (!selector) return null;
+  if (selector.startsWith('#') && !/[\s,>+~[:.]/.test(selector.slice(1))) {
+    return document.getElementById(selector.slice(1));
+  }
+  try {
+    return document.querySelector<HTMLElement>(selector);
+  } catch {
+    return null;
+  }
+}
+
+function measureTarget(el: HTMLElement | null): HoleRect | null {
   if (!el) return null;
   const r = el.getBoundingClientRect();
   if (r.width <= 0 || r.height <= 0) return null;
@@ -32,6 +46,12 @@ function measureTarget(selector: string): HoleRect | null {
   return { top, left, right, bottom, width: right - left, height: bottom - top };
 }
 
+function sameHole(a: HoleRect | null, b: HoleRect | null): boolean {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  return a.top === b.top && a.left === b.left && a.right === b.right && a.bottom === b.bottom;
+}
+
 /**
  * Light-and-shadow guided spotlight overlay (`src/shared/coaching.ts`, `bend/coaching.bend`).
  * Guides a brand-new user step-by-step from connecting their first AI member to starting and
@@ -39,6 +59,8 @@ function measureTarget(selector: string): HoleRect | null {
  * - Four opaque-ish blocker scrim rectangles surround the live target cutout so clicks outside
  *   the illuminated target are blocked while clicks, typing, scrolling, and IME input inside the
  *   cutout pass straight through natively.
+ * - Keyboard focus is confined to the illuminated target and the step popover, and Escape
+ *   dismisses the guide cleanly.
  * - A soft light halo highlights the exact next control (`prefers-reduced-motion: reduce` keeps
  *   it static).
  * - A floating step card explains the current step, offers a fallback action link if the target
@@ -47,106 +69,174 @@ function measureTarget(selector: string): HoleRect | null {
 export function FirstRunSpotlight({
   step,
   settingsSection,
+  readyCount = 0,
+  onConfirmMembers,
   onDismiss,
 }: {
   step: FirstRunSpotlightStep | null;
   settingsSection?: SettingsSection;
+  /** Number of currently ready AI members (used in Step 1 so users can connect multiple members before advancing). */
+  readyCount?: number;
+  /** Called when the user finishes connecting one or more members in Step 1 and clicks Next step. */
+  onConfirmMembers?: () => void;
   onDismiss: () => void;
 }) {
   const t = useT();
   const [hole, setHole] = useState<HoleRect | null>(null);
+  const [settled, setSettled] = useState(false);
   const [viewport, setViewport] = useState(() => ({ w: window.innerWidth, h: window.innerHeight }));
+  const popoverRef = useRef<HTMLElement | null>(null);
+  const skipRef = useRef<HTMLButtonElement | null>(null);
+  const scrolledKeyRef = useRef('');
 
   const selector = step ? spotlightTargetSelector(step, settingsSection) : '';
 
   useLayoutEffect(() => {
     if (!step || !selector) {
       setHole(null);
+      setSettled(false);
+      scrolledKeyRef.current = '';
       return;
     }
-    const update = () => {
-      setViewport({ w: window.innerWidth, h: window.innerHeight });
-      setHole(measureTarget(selector));
-    };
-    update();
-    // Re-measure across initial mount/lazy Settings load transitions.
-    const t1 = window.setTimeout(update, 80);
-    const t2 = window.setTimeout(update, 260);
-    const t3 = window.setTimeout(update, 600);
-
-    const onResize = () => update();
-    const onScroll = () => update();
-    window.addEventListener('resize', onResize, { passive: true });
-    window.addEventListener('scroll', onScroll, { passive: true, capture: true });
-
+    setSettled(false);
+    const stepKey = `${step}:${selector}`;
+    let raf = 0;
+    let observedTarget: HTMLElement | null = null;
     let ro: ResizeObserver | undefined;
-    const target = document.querySelector<HTMLElement>(selector);
-    if (target && typeof ResizeObserver !== 'undefined') {
-      ro = new ResizeObserver(update);
-      ro.observe(target);
-    }
-    const mo = new MutationObserver(update);
+
+    const syncObserver = (el: HTMLElement | null) => {
+      if (el === observedTarget) return;
+      ro?.disconnect();
+      observedTarget = el;
+      if (el && typeof ResizeObserver !== 'undefined') {
+        ro = new ResizeObserver(scheduleUpdate);
+        ro.observe(el);
+      }
+    };
+
+    const runUpdate = () => {
+      raf = 0;
+      const vw = window.innerWidth;
+      const vh = window.innerHeight;
+      setViewport((prev) => (prev.w === vw && prev.h === vh ? prev : { w: vw, h: vh }));
+      const el = findTarget(selector);
+      syncObserver(el);
+      // Scroll a newly mounted target into view inside its own scroll container once per step transition.
+      if (el && scrolledKeyRef.current !== stepKey) {
+        scrolledKeyRef.current = stepKey;
+        const r = el.getBoundingClientRect();
+        if (r.top < 0 || r.bottom > vh) {
+          scrollInContainer(el, { block: 'nearest' });
+        }
+      }
+      const next = measureTarget(el);
+      if (next) setSettled(true);
+      setHole((prev) => (sameHole(prev, next) ? prev : next));
+    };
+
+    const scheduleUpdate = () => {
+      if (raf) return;
+      raf = window.requestAnimationFrame(runUpdate);
+    };
+
+    runUpdate();
+    // Re-measure across lazy route/Settings mount transitions and mark settled once mount has had a moment.
+    const t1 = window.setTimeout(scheduleUpdate, 80);
+    const t2 = window.setTimeout(() => {
+      setSettled(true);
+      scheduleUpdate();
+    }, 260);
+    const t3 = window.setTimeout(scheduleUpdate, 600);
+
+    window.addEventListener('resize', scheduleUpdate, { passive: true });
+    window.addEventListener('scroll', scheduleUpdate, { passive: true, capture: true });
+
+    const mo = new MutationObserver(scheduleUpdate);
     mo.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['class', 'open', 'hidden'] });
 
     return () => {
+      if (raf) window.cancelAnimationFrame(raf);
       window.clearTimeout(t1);
       window.clearTimeout(t2);
       window.clearTimeout(t3);
-      window.removeEventListener('resize', onResize);
-      window.removeEventListener('scroll', onScroll, { capture: true });
+      window.removeEventListener('resize', scheduleUpdate);
+      window.removeEventListener('scroll', scheduleUpdate, { capture: true });
       ro?.disconnect();
       mo.disconnect();
     };
   }, [step, selector]);
 
-  // Keep the highlighted target scrolled into view when a step first opens (only if partially hidden).
+  // Keyboard confinement & Escape dismissal while spotlight is active.
   useEffect(() => {
-    if (!step || !selector) return;
-    const el = document.querySelector<HTMLElement>(selector);
-    if (!el) return;
-    const r = el.getBoundingClientRect();
-    if (r.top < 0 || r.bottom > window.innerHeight) {
-      el.scrollIntoView({ block: 'nearest', behavior: 'instant' as ScrollBehavior });
-    }
-  }, [step, selector]);
+    if (!step) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        onDismiss();
+      }
+    };
+    const onFocusIn = (e: FocusEvent) => {
+      const node = e.target as Node | null;
+      if (!node) return;
+      if (popoverRef.current?.contains(node)) return;
+      const target = findTarget(selector);
+      if (target && target.contains(node)) return;
+      // Redirect stray keyboard focus back into the illuminated target or the spotlight popover's Skip button.
+      const focusTarget = target?.matches(FOCUSABLE) ? target : target?.querySelector<HTMLElement>(FOCUSABLE);
+      (focusTarget ?? skipRef.current)?.focus({ preventScroll: true });
+    };
+    window.addEventListener('keydown', onKeyDown, true);
+    document.addEventListener('focusin', onFocusIn, true);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown, true);
+      document.removeEventListener('focusin', onFocusIn, true);
+    };
+  }, [step, selector, onDismiss]);
 
   if (!step) return null;
 
   const s = t.coaching.spotlight;
   const copy = s.steps[step];
   const stepNum = spotlightStepNumber(step);
+  const inSubMemberCard =
+    step === 'settings-connect-member' && Boolean(settingsSection && settingsSection !== 'overview' && settingsSection !== 'members');
 
   // Fallback direct action when the highlighted control isn't currently mounted (e.g., user is on
   // another Settings card after connecting a member, or navigated to another hash).
   const fallbackAction: { href: string; label: string } | null =
     !hole && (step === 'home-add-member' || step === 'settings-connect-member')
       ? { href: settingsHref('overview'), label: s.goConnect }
-      : !hole && (step === 'settings-start-chat' || step === 'home-start-chat')
+      : !hole && (step === 'settings-start-chat' || step === 'home-start-chat' || step === 'new-chat-ask')
         ? { href: hashFor({ page: 'new' }), label: s.goNewChat }
         : null;
 
-  // Smart popover placement: below target when room exists, above target when room exists,
-  // otherwise docked cleanly at top/bottom edge so it never overlaps the primary submit button.
+  // Smart popover placement: prefer clear space above/below the target; on tall cards on wide
+  // screens dock at the top-right corner so neither the card's left header nor bottom submit CTA is covered.
   const popoverStyle: CSSProperties = (() => {
     const margin = 12;
-    const estHeight = 148;
-    const isLargeTarget = hole ? hole.height > viewport.h * 0.52 : false;
+    const estHeight = 152;
     if (!hole) {
       return { bottom: margin, left: '50%', transform: 'translateX(-50%)' };
-    }
-    if (isLargeTarget) {
-      // Dock cleanly at the top edge when a tall form (New chat / Settings overview) is illuminated
-      // so the primary bottom CTA remains 100% unobstructed.
-      return { top: margin, left: '50%', transform: 'translateX(-50%)' };
     }
     const spaceBelow = viewport.h - hole.bottom;
     const spaceAbove = hole.top;
     const centerX = Math.max(margin, Math.min(hole.left + hole.width / 2 - 200, viewport.w - Math.min(400, viewport.w - 24) - margin));
-    if (spaceBelow >= estHeight + margin) {
+    const isLargeTarget = hole.height > viewport.h * 0.52;
+    if (!isLargeTarget && spaceBelow >= estHeight + margin) {
       return { top: hole.bottom + margin, left: centerX };
     }
     if (spaceAbove >= estHeight + margin) {
       return { bottom: viewport.h - hole.top + margin, left: centerX };
+    }
+    if (spaceBelow >= estHeight + margin) {
+      return { top: hole.bottom + margin, left: centerX };
+    }
+    if (isLargeTarget && viewport.w >= 960) {
+      return { top: margin, right: margin };
+    }
+    if (isLargeTarget) {
+      return { top: margin, left: '50%', transform: 'translateX(-50%)' };
     }
     return { bottom: margin, left: '50%', transform: 'translateX(-50%)' };
   })();
@@ -195,22 +285,40 @@ export function FirstRunSpotlight({
             aria-hidden="true"
           />
         </>
-      ) : (
+      ) : settled ? (
         <div className="spotlight-scrim spotlight-scrim-full" onPointerDown={stop} onClick={stop} aria-hidden="true" />
-      )}
-      <aside className="spotlight-popover" style={popoverStyle} role="region" aria-live="polite" aria-label={copy.title}>
+      ) : null}
+      <aside ref={popoverRef} className="spotlight-popover" style={popoverStyle} role="region" aria-live="polite" aria-label={copy.title}>
         <div className="spotlight-popover-head">
           <span className="spotlight-step-badge">
             <SparkleIcon size={13} />
             <span>{s.stepBadge(stepNum, 3)}</span>
           </span>
-          <button type="button" className="ghost small-button spotlight-skip" onClick={onDismiss}>
+          <button ref={skipRef} type="button" className="ghost small-button spotlight-skip" onClick={onDismiss}>
             {s.skip}
           </button>
         </div>
         <strong className="spotlight-popover-title">{copy.title}</strong>
         <p className="spotlight-popover-body small muted">{copy.body}</p>
-        {fallbackAction && (
+        {step === 'settings-connect-member' && (
+          <div className="spotlight-popover-actions">
+            {readyCount > 0 && <span className="spotlight-ready-count">{s.readyCount(readyCount)}</span>}
+            {inSubMemberCard && (
+              <a className="ghost small-button button-link" href={settingsHref('overview')}>
+                {s.connectMore}
+              </a>
+            )}
+            <button
+              type="button"
+              className="primary small-button spotlight-next-step"
+              disabled={readyCount === 0}
+              onClick={() => onConfirmMembers?.()}
+            >
+              {s.nextStep}
+            </button>
+          </div>
+        )}
+        {step !== 'settings-connect-member' && settled && fallbackAction && (
           <div className="spotlight-popover-actions">
             <a className="primary small-button button-link" href={fallbackAction.href}>
               {fallbackAction.label}

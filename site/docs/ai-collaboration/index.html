@@ -331,14 +331,17 @@
             You can also open <b>Ask the lead member</b> from the sidebar and click <b>Review how I work with my team—how can I get more done with less effort?</b> The lead member inspects your recent conversations, projects, and milestones (read-only) and suggests two concrete improvements tailored to your actual work, each with a one-click jump inside the app.
           </p>
           <div class="doc-note">
-            <p>Workflow tips never appear while a team is working, when a decision card waits for you, or on shared conversation links. Dismiss any tip once and it stays hidden.</p>
+            <svg aria-hidden="true"><use href="#i-info" /></svg>
+            <div>
+              <p>Workflow tips never appear while a team is working, when a decision card waits for you, or on shared conversation links. Dismiss any tip once and it stays hidden.</p>
+            </div>
           </div>
         </section>
 
         <section id="guardrails" aria-labelledby="guardrails-title">
           <h2 id="guardrails-title">Trusting guardrails instead of copy-pasting</h2>
           <p>
-            On <b>New chat</b> and <b>New project</b>, a plain-language guardrail line reminds you how Harness Relay keeps your computer safe when you move beyond read-only chat:
+            When you move beyond read-only chat, Harness Relay protects your computer automatically with two core guardrails:
           </p>
           <ul>
             <li>Your team edits inside an isolated copy of your folder first; changes reach your real files only when you review and apply them.</li>
@@ -360,10 +363,10 @@
           <section id="coaching-settings" aria-labelledby="coaching-settings-title">
             <h2 id="coaching-settings-title">Turning collaboration coaching on or off</h2>
             <p>
-              <b>Collaboration coaching</b> is on by default for new installs. Experienced users can turn it off anytime in <b>Settings → Members → Lead member → Collaboration coaching</b> (or start the server with <code>RELAY_COACHING_MODE=off</code>). Turning it off hides the home progress card, the New chat workflow playbooks strip, plain-language guardrail cues, Focus reading workflow tips, and Lead Brief Coach prompts—without affecting manual team confirmation, permissions, or security rules.
+              <b>Collaboration coaching</b> is on by default for new installs. Experienced users can turn it off anytime in <b>Settings → Members → Lead member → Collaboration coaching</b> (or start the server with <code>RELAY_COACHING_MODE=off</code>). Turning it off hides the first-run spotlight guide, the home progress card, the New chat workflow playbooks strip, Focus reading workflow tips, and Lead Brief Coach prompts—without affecting manual team confirmation, permissions, or security rules.
             </p>
             <p>
-              Lead Brief Coach never activates on scheduled or unattended runs, after you click <b>Skip &amp; design team</b>, or once the consecutive clarification cap is reached. Switching <b>Technical explanation depth</b> to <b>Full technical details</b> also hides the plain-language guardrail cue automatically. See the <a href="https://github.com/Agentic-System-Lab/harness-relay/blob/main/docs/user-guide.md#ai-collaboration-coaching">user guide</a> for full details.
+              Lead Brief Coach never activates on scheduled or unattended runs, after you click <b>Skip &amp; design team</b>, or once the consecutive clarification cap is reached. See the <a href="https://github.com/Agentic-System-Lab/harness-relay/blob/main/docs/user-guide.md#ai-collaboration-coaching">user guide</a> for full details.
             </p>
           </section>
         </details>

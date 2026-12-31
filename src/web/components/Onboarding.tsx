@@ -228,8 +228,11 @@ export function Onboarding({ onClose, initialTopic }: { onClose: () => void; ini
               <p>{text.body}</p>
               {step.id === 'mindset' && (
                 <details className="tour-milestones">
-                  <summary className="tour-milestones-progress small muted">
-                    {t.coaching.tourProgress(coaching?.completedCount ?? 0, coaching?.stages.length ?? 4)}
+                  <summary className="tour-milestones-progress small">
+                    <span>{t.coaching.tourProgress(coaching?.completedCount ?? 0, coaching?.stages.length ?? 4)}</span>
+                    <span className="tour-milestones-chevron" aria-hidden="true">
+                      <ChevronIcon size={14} />
+                    </span>
                   </summary>
                   <ol className="tour-milestones-list">
                     {(['delegate', 'orchestrate', 'trust', 'compound'] as const).map((stageId, idx) => {

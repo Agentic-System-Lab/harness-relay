@@ -15,7 +15,6 @@ import {
   type TechDepth,
 } from '../../shared/types';
 import { resolveTechDepth } from '../../shared/communication';
-import { coachingSafetyCueVisible } from '../../shared/coaching';
 import { api, orCreateCwd } from '../api';
 import type { DraftApp } from '../../shared/apps';
 import { taskWithApps } from '../draftApps';
@@ -168,12 +167,6 @@ export function NewChat({
 
   if (!team || !lead) return <div className="page-center muted">{loadError || <Loading page />}</div>;
 
-  const effectiveTechDepth = resolveTechDepth(team.settings.techDepth, project?.task?.techDepth, globalTechDepth);
-  const showSafetyCue = coachingSafetyCueVisible({
-    coachingMode,
-    techDepth: effectiveTechDepth,
-    isSharePage: false,
-  });
   const applyPlaybook = (pbId: CoachingPlaybookId) => {
     const pb = t.coaching.playbooks.items[pbId];
     const nextTeam = pbId === 'brief-review' ? { ...team, settings: { ...team.settings, leadReview: true } } : team;
@@ -313,7 +306,6 @@ export function NewChat({
           )}
         </>
       )}
-      {showSafetyCue && <p className="coaching-safety-cue small muted">{t.coaching.safetyCue}</p>}
       {/* A new task of a project: what it depends on, at once on the project's map and told to both sides. */}
       {project && selectableTasks.length > 0 && (
         <>

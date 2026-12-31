@@ -4,7 +4,6 @@ import {
   coachingBriefCoachActive,
   coachingFocusTipVisible,
   coachingHomeCardVisible,
-  coachingSafetyCueVisible,
   evaluateCoachingStages,
   firstRunSpotlightStep,
   isCoachingNudge,
@@ -164,7 +163,50 @@ describe('AI collaboration coaching & mindset progression', () => {
     ).toBeNull();
   });
 
-  it('enforces Home card, Lead Brief Coach, safety cue, and Focus tip visibility invariants', () => {
+  it('scopes split-project nudge to the active chat so longStandaloneChats never leaks into projects or short chats', () => {
+    const signals: CoachingSignals = {
+      ...zeroSignals(),
+      completedChats: 1,
+      editableCompletedChats: 1,
+      longStandaloneChats: 2,
+    };
+    // Global (Home) evaluation sees longStandaloneChats
+    expect(selectCoachingNudge({ enabled: true, running: false, hasPendingNeed: false, signals })).toBe('split-project');
+    // Active chat inside a Project or with < 8 turns must NOT show split-project
+    expect(
+      selectCoachingNudge({
+        enabled: true,
+        running: false,
+        hasPendingNeed: false,
+        signals,
+        conversationUserTurns: 10,
+        conversationInProject: true,
+      }),
+    ).toBeNull();
+    expect(
+      selectCoachingNudge({
+        enabled: true,
+        running: false,
+        hasPendingNeed: false,
+        signals,
+        conversationUserTurns: 2,
+        conversationInProject: false,
+      }),
+    ).toBeNull();
+    // Active standalone chat with >= 8 turns DOES show split-project
+    expect(
+      selectCoachingNudge({
+        enabled: true,
+        running: false,
+        hasPendingNeed: false,
+        signals: { ...signals, longStandaloneChats: 0 },
+        conversationUserTurns: 8,
+        conversationInProject: false,
+      }),
+    ).toBe('split-project');
+  });
+
+  it('enforces Home card, Lead Brief Coach, and Focus tip visibility invariants', () => {
     expect(coachingHomeCardVisible({ enabled: true, hasReadyMember: true, completedCount: 0, dismissed: false })).toBe(true);
     expect(coachingHomeCardVisible({ enabled: false, hasReadyMember: true, completedCount: 0, dismissed: false })).toBe(false);
     expect(coachingHomeCardVisible({ enabled: true, hasReadyMember: false, completedCount: 0, dismissed: false })).toBe(false);
@@ -201,12 +243,6 @@ describe('AI collaboration coaching & mindset progression', () => {
         priorClarifyCount: 2,
       }),
     ).toBe(false);
-
-    expect(coachingSafetyCueVisible({ coachingMode: true, techDepth: 'plain', isSharePage: false })).toBe(true);
-    expect(coachingSafetyCueVisible({ coachingMode: true, techDepth: 'balanced', isSharePage: false })).toBe(true);
-    expect(coachingSafetyCueVisible({ coachingMode: true, techDepth: 'technical', isSharePage: false })).toBe(false);
-    expect(coachingSafetyCueVisible({ coachingMode: true, techDepth: 'plain', isSharePage: true })).toBe(false);
-    expect(coachingSafetyCueVisible({ coachingMode: false, techDepth: 'plain', isSharePage: false })).toBe(false);
 
     expect(
       coachingFocusTipVisible({ enabled: true, running: false, hasPendingNeed: false, isSharePage: false, nudge: 'save-memory' }),
@@ -324,6 +360,113 @@ describe('AI collaboration coaching & mindset progression', () => {
     expect(cOff.recommendedNudge).toBeNull();
   });
 
+  it('aggregates every Store.coachingSignals() metric accurately and excludes failed/skipped reviews and scheduled/project threads', () => {
+    const db = openDatabase(':memory:');
+    const store = new Store(db);
+
+    // Groups: 1 real project (task_since set) + 1 plain group (task_since NULL)
+    db.prepare(
+      `INSERT INTO conversation_groups (id, name, position, created_at, task_since)
+       VALUES ('proj1', 'Launch Project', 0, 1, 1),
+              ('grp1', 'Plain Folder', 1, 1, NULL)`,
+    ).run();
+
+    // Conversations:
+    // - c_edit: editable standalone chat with attachment, file change, ready review, 8 user turns
+    // - c_proj: project chat with 9 user turns (must NOT count in longStandaloneChats)
+    // - c_sched: scheduled chat with 9 user turns (must NOT count in longStandaloneChats)
+    // - c_branch: branched chat with failed & skipped reviews (must NOT count in reviewedChats)
+    db.prepare(
+      `INSERT INTO conversations (id, title, created_at, updated_at, mode, rounds, max_hops, permission, cwd, auto_team, group_id, branch)
+       VALUES ('c_edit', 'Editable', 1, 1, 'roundtable', 1, 4, 'auto', '/tmp', 1, 'grp1', NULL),
+              ('c_proj', 'Project Task', 2, 2, 'roundtable', 1, 4, 'edit', '/tmp', 1, 'proj1', NULL),
+              ('c_sched', 'Scheduled Digest', 3, 3, 'roundtable', 1, 4, 'read-only', '/tmp', 1, NULL, NULL),
+              ('c_branch', 'Branched', 4, 4, 'roundtable', 1, 4, 'read-only', '/tmp', 1, NULL, '{"sourceId":"c_edit"}')`,
+    ).run();
+
+    // Schedule linked to c_sched
+    db.prepare(
+      `INSERT INTO schedules (conversation_id, text, repeat, time_zone, lang, enabled, approvals, missed, updated_at)
+       VALUES ('c_sched', 'Daily summary', '{"kind":"daily","time":"09:00"}', 'UTC', 'en', 1, 'skip', 'skip', 1)`,
+    ).run();
+
+    // Agent done messages
+    db.prepare(
+      `INSERT INTO messages (id, conversation_id, seq, author_kind, agent_id, agent_name, provider, created_at, status)
+       VALUES ('m_a1', 'c_edit', 1, 'agent', 'a1', 'Claude', 'claude', 1, 'done'),
+              ('m_a2', 'c_proj', 1, 'agent', 'a1', 'Claude', 'claude', 2, 'done')`,
+    ).run();
+
+    // Attachment part on c_edit + file change on m_a1
+    db.prepare(
+      `INSERT INTO message_parts (message_id, idx, type, text)
+       VALUES ('m_a1', 0, 'attachment', '{"name":"spec.md"}')`,
+    ).run();
+    db.prepare(
+      `INSERT INTO message_changes (message_id, idx, path, status, added, deleted)
+       VALUES ('m_a1', 0, 'spec.md', 'modified', 10, 2)`,
+    ).run();
+
+    // Reviews: ready on c_edit (counts), failed & skipped on c_branch (must NOT count!)
+    db.prepare(
+      `INSERT INTO messages (id, conversation_id, seq, author_kind, created_at, status, review)
+       VALUES ('m_rev_ok', 'c_edit', 2, 'system', 2, 'done', '{"status":"ready","summary":"Looks solid"}'),
+              ('m_rev_fail', 'c_branch', 2, 'system', 2, 'done', '{"status":"failed","error":"timeout"}'),
+              ('m_rev_skip', 'c_branch', 3, 'system', 3, 'done', '{"status":"skipped","reason":"simple"}')`,
+    ).run();
+
+    // 8 user turns on c_edit (counts), 9 on c_proj (excluded), 9 on c_sched (excluded)
+    const insUser = db.prepare(
+      `INSERT INTO messages (id, conversation_id, seq, author_kind, created_at, status) VALUES (?, ?, ?, 'user', ?, 'done')`,
+    );
+    for (let i = 0; i < 8; i++) insUser.run(`u_e_${i}`, 'c_edit', 10 + i, 10 + i);
+    for (let i = 0; i < 9; i++) insUser.run(`u_p_${i}`, 'c_proj', 10 + i, 10 + i);
+    for (let i = 0; i < 9; i++) insUser.run(`u_s_${i}`, 'c_sched', 10 + i, 10 + i);
+
+    // Side follow-up thread
+    db.prepare(
+      `INSERT INTO side_follow_up_threads (id, conversation_id, message_id, agent_id, agent_name, provider, kind, created_at, updated_at)
+       VALUES ('sf1', 'c_edit', 'm_a1', 'a1', 'Claude', 'claude', 'message', 1, 1)`,
+    ).run();
+
+    // Memories: 1 active (counts) + 1 archived (excluded)
+    db.prepare(
+      `INSERT INTO memories (id, text, basis, state, author, created_at, updated_at)
+       VALUES ('mem1', 'Prefer concise tables', 'user', 'active', 'user', 1, 1),
+              ('mem2', 'Old archived note', 'user', 'archived', 'user', 1, 1)`,
+    ).run();
+
+    // Custom preset
+    db.prepare(
+      `INSERT INTO presets (id, name, description, mode, rounds, max_hops, permission, created_at)
+       VALUES ('pre1', 'Review Squad', 'Draft + review', 'roundtable', 1, 4, 'read-only', 1)`,
+    ).run();
+
+    const sigEdit = store.coachingSignals('c_edit');
+    expect(sigEdit.completedChats).toBe(2);
+    expect(sigEdit.editableCompletedChats).toBe(2);
+    expect(sigEdit.chatsWithAttachments).toBe(1);
+    expect(sigEdit.repliesWithFileChanges).toBe(1);
+    expect(sigEdit.reviewedChats).toBe(1);
+    expect(sigEdit.branchedChats).toBe(1);
+    expect(sigEdit.sideFollowUpCount).toBe(1);
+    expect(sigEdit.longStandaloneChats).toBe(1);
+    expect(sigEdit.memoryCount).toBe(1);
+    expect(sigEdit.customTemplateCount).toBe(1);
+    expect(sigEdit.scheduleCount).toBe(1);
+    expect(sigEdit.projectCount).toBe(1);
+    expect(sigEdit.currentChatUserTurns).toBe(8);
+    expect(sigEdit.currentChatInProject).toBe(false);
+
+    const sigProj = store.coachingSignals('c_proj');
+    expect(sigProj.currentChatUserTurns).toBe(9);
+    expect(sigProj.currentChatInProject).toBe(true);
+
+    const sigUnknown = store.coachingSignals('does-not-exist');
+    expect(sigUnknown.currentChatUserTurns).toBeUndefined();
+    expect(sigUnknown.currentChatInProject).toBeUndefined();
+  });
+
   it('wires Lead Brief Coach into buildPlannerPrompt and coaching snapshot into Ask Lead', () => {
     const baseCtx = {
       available: ['claude' as const],
@@ -397,12 +540,17 @@ describe('AI collaboration coaching & mindset progression', () => {
       firstRunSteps: true,
       providersLoaded: true,
       hasReadyMember: false,
+      membersConfirmed: false,
       dismissed: false,
       modalOpen: false,
     };
     expect(firstRunSpotlightStep({ ...base, route: 'home' })).toBe('home-add-member');
     expect(firstRunSpotlightStep({ ...base, route: 'settings' })).toBe('settings-connect-member');
-    expect(firstRunSpotlightStep({ ...base, hasReadyMember: true, route: 'settings' })).toBe('settings-start-chat');
+    // Stays on settings-connect-member even with ready member(s) until user clicks Next step (membersConfirmed: true)
+    expect(firstRunSpotlightStep({ ...base, hasReadyMember: true, membersConfirmed: false, route: 'settings' })).toBe(
+      'settings-connect-member',
+    );
+    expect(firstRunSpotlightStep({ ...base, hasReadyMember: true, membersConfirmed: true, route: 'settings' })).toBe('settings-start-chat');
     expect(firstRunSpotlightStep({ ...base, hasReadyMember: true, route: 'home' })).toBe('home-start-chat');
     expect(firstRunSpotlightStep({ ...base, hasReadyMember: true, route: 'new' })).toBe('new-chat-ask');
 

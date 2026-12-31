@@ -70,16 +70,19 @@ export function FocusDigest({
   // The round's review skipped or failed: said where its summary would be (its card, under the digest, can have it done).
   const note = running || review ? undefined : digest.reviewNote;
   const hint = asksForReview({ running, reviewed: Boolean(review || note), leadReview, lines: lines.length });
-  const showCoachingTip = coachingFocusTipVisible({
-    enabled: Boolean(coachingEnabled),
-    running,
-    hasPendingNeed: items.length > 0,
-    isSharePage: false,
-    nudge: coachingNudge ?? null,
-  });
+  const hasDigestContent = Boolean(review || note || lines.length);
+  const showCoachingTip =
+    hasDigestContent &&
+    coachingFocusTipVisible({
+      enabled: Boolean(coachingEnabled),
+      running,
+      hasPendingNeed: items.length > 0,
+      isSharePage: false,
+      nudge: coachingNudge ?? null,
+    });
   const nudgeCopy = showCoachingTip && coachingNudge ? t.coaching.nudges[coachingNudge] : undefined;
   const nudgeTarget = showCoachingTip && coachingNudge ? targetForCoachingNudge(coachingNudge) : undefined;
-  if (!items.length && !review && !note && !lines.length && !showCoachingTip) return null;
+  if (!items.length && !hasDigestContent) return null;
 
   const label = (item: NeedsItem): string => {
     // A member by its @name, as in the chat; the lead member by its name alone.

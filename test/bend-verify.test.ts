@@ -16699,7 +16699,6 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
       selectCoachingNudge,
       coachingHomeCardVisible,
       coachingBriefCoachActive,
-      coachingSafetyCueVisible,
       coachingFocusTipVisible,
     } = await import('../src/shared/coaching');
     const bools = [false, true] as const;
@@ -16874,23 +16873,7 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
       }
     }
 
-    // 4. Exhaustive safety cue visibility
-    const depths = [
-      { ts: 'plain' as const, bend: { $: 'DepthPlain' } },
-      { ts: 'balanced' as const, bend: { $: 'DepthBalanced' } },
-      { ts: 'technical' as const, bend: { $: 'DepthTechnical' } },
-    ];
-    for (const coachingMode of bools) {
-      for (const d of depths) {
-        for (const isSharePage of bools) {
-          expect(coachingSafetyCueVisible({ coachingMode, techDepth: d.ts, isSharePage })).toBe(
-            Boolean(coach.safety_cue_visible!(coachingMode, d.bend, isSharePage)),
-          );
-        }
-      }
-    }
-
-    // 5. Exhaustive Focus tip visibility
+    // 4. Exhaustive Focus tip visibility
     const nudgeVariants = [
       { ts: null, bend: { $: 'NudgeNone' } },
       { ts: 'try-folder' as const, bend: { $: 'NudgeTryFolder' } },
@@ -16913,7 +16896,7 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
       }
     }
 
-    // 6. Priority & dismissal cross-check of select_coaching_nudge
+    // 5. Priority, dismissal, and mixed-eligibility cross-check of select_coaching_nudge
     for (const enabled of bools) {
       for (const running of bools) {
         for (const hasPendingNeed of bools) {
@@ -16976,6 +16959,57 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
       }
     }
 
+    // 5b. Mixed eligibility combinations of select_coaching_nudge driven by real CoachingSignals
+    for (const eligFolder of bools) {
+      for (const eligProject of bools) {
+        for (const eligMemory of bools) {
+          for (const eligAutomate of bools) {
+            for (const eligBranch of bools) {
+              const completedChats = eligAutomate ? 4 : eligMemory || eligBranch ? 3 : eligFolder ? 2 : 0;
+              const tsNudge = selectCoachingNudge({
+                enabled: true,
+                running: false,
+                hasPendingNeed: false,
+                signals: {
+                  completedChats,
+                  editableCompletedChats: eligFolder ? 0 : 1,
+                  chatsWithAttachments: 0,
+                  repliesWithFileChanges: 0,
+                  multiMemberChats: 0,
+                  reviewedChats: 0,
+                  branchedChats: eligBranch ? 0 : 1,
+                  sideFollowUpCount: 0,
+                  longStandaloneChats: eligProject ? 1 : 0,
+                  memoryCount: eligMemory ? 0 : 1,
+                  customTemplateCount: 0,
+                  scheduleCount: eligAutomate ? 0 : 1,
+                  projectCount: 0,
+                },
+              });
+              const bendNudge = (
+                coach.select_coaching_nudge!(
+                  true,
+                  false,
+                  false,
+                  completedChats >= 2 && eligFolder,
+                  false,
+                  eligProject,
+                  false,
+                  completedChats >= 3 && eligMemory,
+                  false,
+                  completedChats >= 4 && eligAutomate,
+                  false,
+                  completedChats >= 3 && eligBranch,
+                  false,
+                ) as { $: string }
+              ).$;
+              expect(tsNudge).toBe(nudgeMap[bendNudge]);
+            }
+          }
+        }
+      }
+    }
+
     // 7. Exhaustive cross-check of first_run_spotlight_step against firstRunSpotlightStep()
     const { firstRunSpotlightStep } = await import('../src/shared/coaching');
     const routes = [
@@ -16996,30 +17030,34 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
       for (const firstRunSteps of bools) {
         for (const providersLoaded of bools) {
           for (const hasReadyMember of bools) {
-            for (const dismissed of bools) {
-              for (const modalOpen of bools) {
-                for (const r of routes) {
-                  const tsStep = firstRunSpotlightStep({
-                    coachingMode,
-                    firstRunSteps,
-                    providersLoaded,
-                    hasReadyMember,
-                    dismissed,
-                    modalOpen,
-                    route: r.ts,
-                  });
-                  const bendStep = (
-                    coach.first_run_spotlight_step!(
+            for (const membersConfirmed of bools) {
+              for (const dismissed of bools) {
+                for (const modalOpen of bools) {
+                  for (const r of routes) {
+                    const tsStep = firstRunSpotlightStep({
                       coachingMode,
                       firstRunSteps,
                       providersLoaded,
                       hasReadyMember,
+                      membersConfirmed,
                       dismissed,
                       modalOpen,
-                      r.bend,
-                    ) as { $: string }
-                  ).$;
-                  expect(tsStep).toBe(stepMap[bendStep]);
+                      route: r.ts,
+                    });
+                    const bendStep = (
+                      coach.first_run_spotlight_step!(
+                        coachingMode,
+                        firstRunSteps,
+                        providersLoaded,
+                        hasReadyMember,
+                        membersConfirmed,
+                        dismissed,
+                        modalOpen,
+                        r.bend,
+                      ) as { $: string }
+                    ).$;
+                    expect(tsStep).toBe(stepMap[bendStep]);
+                  }
                 }
               }
             }

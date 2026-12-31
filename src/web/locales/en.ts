@@ -8460,8 +8460,6 @@ export const en: Messages = {
         },
       },
     },
-    safetyCue:
-      'Guardrails: your team edits in an isolated copy until you apply changes; external sends or risky actions always pause for your approval.',
     nudgeDismiss: 'Dismiss this tip',
     focusTipLabel: 'Workflow tip',
     nudges: {
@@ -8490,19 +8488,22 @@ export const en: Messages = {
       ariaLabel: 'First-run step-by-step guide',
       stepBadge: (step: number, total: number) => `Step ${step} of ${total}`,
       skip: 'Skip guide',
+      nextStep: 'Next step',
+      connectMore: 'Connect another member',
+      readyCount: (n: number) => (n === 1 ? '1 member ready' : `${n} members ready`),
       goConnect: 'Open Settings to connect',
       goNewChat: 'Start a new chat',
       steps: {
         'home-add-member': {
           title: 'Connect your first AI member',
-          body: 'Click the highlighted button to open Settings and sign in or connect one AI assistant.',
+          body: 'Click the highlighted button to open Settings and sign in or connect one or more AI assistants.',
         },
         'settings-connect-member': {
-          title: 'Sign in or connect any member',
-          body: 'Choose an AI tool you use (or connect a local model) inside the highlighted panel. Once one member is ready, the next step unlocks automatically.',
+          title: 'Connect one or more AI members',
+          body: 'Sign in or connect the AI tools you want on your team inside the highlighted panel. Once you finish connecting them, click Next step below.',
         },
         'settings-start-chat': {
-          title: 'Your first member is ready',
+          title: 'Your team is ready',
           body: 'Click the highlighted button to start your first conversation with your AI team.',
         },
         'home-start-chat': {

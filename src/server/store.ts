@@ -14,6 +14,7 @@ import { crossProjectRequestAutoApplies } from '../shared/crossProject';
 import { discoveryBarMode, discoveryIsCompleted } from '../shared/projectDiscovery';
 import { workspaceAskHasContent } from '../shared/workspaceAsk';
 import { emptyBudgetUsage, normalizeBudgetLimit, roundUsd } from '../shared/budget';
+import { COACHING_SPLIT_PROJECT_MIN_TURNS } from '../shared/coaching';
 import { parseCompactionUsage } from '../shared/compaction';
 import {
   applyReorder,
@@ -10132,7 +10133,11 @@ export class Store {
         )) AS multi_member_chats,
         (SELECT COUNT(DISTINCT conversation_id)
            FROM messages
-          WHERE author_kind = 'system' AND status = 'done' AND review IS NOT NULL AND review != '') AS reviewed_chats,
+          WHERE author_kind = 'system'
+            AND status = 'done'
+            AND review IS NOT NULL
+            AND json_valid(review)
+            AND json_extract(review, '$.status') = 'ready') AS reviewed_chats,
         (SELECT COUNT(*) FROM conversations WHERE branch IS NOT NULL AND branch != '') AS branched_chats,
         (SELECT COUNT(*) FROM side_follow_up_threads) AS side_follow_up_count,
         (SELECT COUNT(*) FROM (
@@ -10140,15 +10145,17 @@ export class Store {
              FROM messages m
              JOIN conversations c ON c.id = m.conversation_id
              LEFT JOIN conversation_groups g ON g.id = c.group_id
-            WHERE m.author_kind = 'user' AND (g.task_since IS NULL)
+            WHERE m.author_kind = 'user'
+              AND (g.task_since IS NULL)
+              AND NOT EXISTS (SELECT 1 FROM schedules sc WHERE sc.conversation_id = c.id)
             GROUP BY m.conversation_id
-           HAVING COUNT(*) >= 8
+           HAVING COUNT(*) >= ?
         )) AS long_standalone_chats,
         (SELECT COUNT(*) FROM memories WHERE state = 'active') AS memory_count,
         (SELECT COUNT(*) FROM presets) AS custom_template_count,
         (SELECT COUNT(*) FROM schedules) AS schedule_count,
         (SELECT COUNT(*) FROM conversation_groups WHERE task_since IS NOT NULL) AS project_count`,
-    ).get() as Record<string, number>;
+    ).get(COACHING_SPLIT_PROJECT_MIN_TURNS) as Record<string, number>;
 
     let currentChatUserTurns: number | undefined;
     let currentChatInProject: boolean | undefined;

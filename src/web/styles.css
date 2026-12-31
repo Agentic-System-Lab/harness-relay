@@ -21075,16 +21075,6 @@ mark.side-follow-up-mark:focus-visible {
   line-height: 1.3;
 }
 
-.coaching-safety-cue {
-  margin: 10px 0 0;
-  padding: 8px 12px;
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: 10px;
-  line-height: 1.5;
-  overflow-wrap: anywhere;
-}
-
 .tour-milestones {
   margin-top: 14px;
   padding-top: 12px;
@@ -21092,14 +21082,54 @@ mark.side-follow-up-mark:focus-visible {
 }
 
 .tour-milestones-progress {
-  margin: 0 0 8px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface);
+  color: var(--text);
   font-weight: 500;
+  cursor: pointer;
+  list-style: none;
+  user-select: none;
+  transition:
+    background 0.15s ease,
+    border-color 0.15s ease;
+}
+
+.tour-milestones-progress::-webkit-details-marker {
+  display: none;
+}
+
+.tour-milestones-progress:hover {
+  background: var(--surface-2);
+  border-color: var(--text-muted, var(--muted));
+}
+
+.tour-milestones-progress:focus-visible {
+  outline: 2px solid var(--focus, var(--text));
+  outline-offset: 2px;
+}
+
+.tour-milestones-chevron {
+  display: inline-flex;
+  align-items: center;
+  flex: 0 0 auto;
+  color: var(--muted);
+  transition: transform 0.18s ease;
+}
+
+.tour-milestones[open] .tour-milestones-chevron {
+  transform: rotate(90deg);
 }
 
 .tour-milestones-list {
   list-style: none;
-  margin: 0;
-  padding: 0;
+  margin: 10px 0 0;
+  padding: 0 2px;
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -21137,6 +21167,7 @@ mark.side-follow-up-mark:focus-visible {
   .coaching-card button,
   .coaching-card a.small-button,
   .coaching-playbook-btn,
+  .tour-milestones-progress,
   .focus-coaching-tip button,
   .focus-coaching-tip a.small-button {
     min-height: 44px;
@@ -21153,7 +21184,7 @@ mark.side-follow-up-mark:focus-visible {
 .spotlight-root {
   position: fixed;
   inset: 0;
-  z-index: 60;
+  z-index: 55;
   pointer-events: none;
 }
 
@@ -21202,7 +21233,7 @@ mark.side-follow-up-mark:focus-visible {
 
 .spotlight-popover {
   position: fixed;
-  z-index: 62;
+  z-index: 57;
   width: min(400px, calc(100vw - 24px));
   max-width: calc(100vw - 24px);
   padding: 14px 16px;
@@ -21252,10 +21283,18 @@ mark.side-follow-up-mark:focus-visible {
 }
 
 .spotlight-popover-actions {
-  margin-top: 4px;
+  margin-top: 6px;
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
   gap: 8px;
+}
+
+.spotlight-ready-count {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--ok);
+  margin-right: auto;
 }
 
 @media (pointer: coarse) {
@@ -21263,20 +21302,4 @@ mark.side-follow-up-mark:focus-visible {
   .spotlight-popover a.button-link {
     min-height: 44px;
   }
-}
-
-.tour-milestones summary {
-  cursor: pointer;
-  list-style: none;
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-}
-
-.tour-milestones summary::-webkit-details-marker {
-  display: none;
-}
-
-.tour-milestones[open] .tour-milestones-list {
-  margin-top: 8px;
 }

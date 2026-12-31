@@ -33,11 +33,10 @@ test('AI collaboration coaching: 4-stage card, mindset tour, New chat playbooks,
   await expect(page.locator('#first-question')).toBeVisible();
   await expect(page.locator('#first-question')).toHaveValue(/one-page summary/i);
 
-  // Clearing the input reveals the 3 workflow playbooks strip and plain-language safety guardrail cue
+  // Clearing the input reveals the 3 workflow playbooks strip
   await page.locator('#first-question').fill('');
   await expect(page.locator('.coaching-playbooks')).toBeVisible();
   await expect(page.locator('.coaching-playbook-btn')).toHaveCount(3);
-  await expect(page.locator('.coaching-safety-cue')).toBeVisible();
 
   // Responsive overflow check on New chat across 320 / 390 / 768 / 1280px
   for (const width of [320, 390, 768, 1280]) {
@@ -70,7 +69,6 @@ test('AI collaboration coaching: 4-stage card, mindset tour, New chat playbooks,
 
   await page.goto(`${relay.base}/#/new`);
   await expect(page.locator('.coaching-playbooks')).toBeHidden();
-  await expect(page.locator('.coaching-safety-cue')).toBeHidden();
 });
 
 test.describe('first-run spotlight guide (no member connected yet)', () => {
@@ -105,13 +103,45 @@ test.describe('first-run spotlight guide (no member connected yet)', () => {
     await page.locator('.home-start').click();
     await expect(page.locator('.spotlight-root[data-spotlight-step="settings-connect-member"]')).toBeVisible();
     await expect(page.locator('#settings-overview')).toBeVisible();
+    // Next step button is disabled while 0 members are ready
+    await expect(page.locator('.spotlight-next-step')).toBeDisabled();
+
+    // Navigating to a specific member card (#settings-claude) moves the spotlight cutout onto that card
+    // and shows "Connect another member" link back to overview
+    await page.goto(`${relay.base}/#/settings/claude`);
+    await expect(page.locator('.spotlight-root[data-spotlight-step="settings-connect-member"]')).toBeVisible();
+    await expect(page.locator('#settings-claude')).toBeVisible();
+    await expect(page.locator('.spotlight-popover a', { hasText: 'Connect another member' })).toBeVisible();
+
+    // Pressing Escape dismisses the spotlight cleanly and persists across reload
+    await page.keyboard.press('Escape');
+    await expect(page.locator('.spotlight-root')).toBeHidden();
+    await page.reload();
+    await expect(page.locator('.spotlight-root')).toBeHidden();
   });
 });
 
 test.describe('first-run spotlight guide (member ready -> first new chat)', () => {
   test.use({ tour: true, spotlight: true });
 
-  test('spotlights Try a question on Home -> New chat form, and unlocks once the first chat is sent', async ({ page, relay }) => {
+  test('stays on Settings connect step so multiple members can be connected, then advances on Next step click', async ({ page, relay }) => {
+    await page.goto(`${relay.base}/#/settings/overview`);
+    const connectSpot = page.locator('.spotlight-root[data-spotlight-step="settings-connect-member"]');
+    await expect(connectSpot).toBeVisible();
+    await expect(connectSpot.locator('.spotlight-ready-count')).toContainText(/ready/i);
+    const nextBtn = connectSpot.locator('.spotlight-next-step');
+    await expect(nextBtn).toBeEnabled();
+
+    // Clicking Next step advances to Step 2 (illuminating Start a new chat)
+    await nextBtn.click();
+    await expect(page.locator('.spotlight-root[data-spotlight-step="settings-start-chat"]')).toBeVisible();
+    await expect(page.locator('.spotlight-popover')).toContainText('Step 2 of 3');
+  });
+
+  test('spotlights Try a question on Home -> New chat form, pauses for dialogs, and unlocks once the first chat is sent', async ({
+    page,
+    relay,
+  }) => {
     await page.goto(`${relay.base}/#/`);
     const homeSpot = page.locator('.spotlight-root[data-spotlight-step="home-start-chat"]');
     await expect(homeSpot).toBeVisible();
@@ -136,5 +166,19 @@ test.describe('first-run spotlight guide (member ready -> first new chat)', () =
     await page.getByRole('button', { name: 'Send question' }).click();
     await expect(page).toHaveURL(/#\/c\//);
     await expect(page.locator('.spotlight-root')).toBeHidden();
+  });
+
+  test('clicking Skip guide hides spotlight, persists across reload, and reveals the Home coaching card', async ({ page, relay }) => {
+    await page.goto(`${relay.base}/#/`);
+    const homeSpot = page.locator('.spotlight-root[data-spotlight-step="home-start-chat"]');
+    await expect(homeSpot).toBeVisible();
+
+    await homeSpot.locator('.spotlight-skip').click();
+    await expect(page.locator('.spotlight-root')).toBeHidden();
+    await expect(page.locator('.coaching-card')).toBeVisible();
+
+    await page.reload();
+    await expect(page.locator('.spotlight-root')).toBeHidden();
+    await expect(page.locator('.coaching-card')).toBeVisible();
   });
 });

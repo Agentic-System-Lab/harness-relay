@@ -177,6 +177,8 @@ interface Props {
   onRollbackUpdate?: () => Promise<void>;
   /** Refreshes the sidebar conversations/groups when starter packs or channel tests create chats. */
   onWorkspaceChanged?: () => void;
+  /** Syncs the global coaching snapshot immediately when Collaboration coaching is toggled. */
+  onCoachingChanged?: (enabled: boolean) => void;
 }
 
 /** The CLIs with a sign-in of their own, and so with accounts and API keys (not the open agents). */
@@ -218,6 +220,7 @@ export function SettingsPage({
   onInstallUpdate,
   onRollbackUpdate,
   onWorkspaceChanged,
+  onCoachingChanged,
 }: Props) {
   const { t, lang, setLang } = useI18n();
   const category = categoryOf(section);
@@ -616,6 +619,7 @@ export function SettingsPage({
                   providerSettings={settings.providers}
                   catalog={catalog}
                   onSettings={setSettings}
+                  onCoachingChanged={onCoachingChanged}
                 />
               )}
               <div className="provider-list" id="settings-add-members">
@@ -1300,6 +1304,7 @@ function LeadCard({
   providerSettings,
   catalog,
   onSettings,
+  onCoachingChanged,
 }: {
   lead: LeadAgentSettings;
   leadByKind?: Partial<Record<LeadRunKind, LeadAgentSettings>>;
@@ -1315,6 +1320,7 @@ function LeadCard({
   providerSettings: ProviderSettingsView[];
   catalog: ProviderModels[];
   onSettings: (s: SettingsView) => void;
+  onCoachingChanged?: (enabled: boolean) => void;
 }) {
   const { lang, t } = useI18n();
   const [lead, setLead] = useState<LeadAgentSettings>(saved);
@@ -1395,6 +1401,7 @@ function LeadCard({
         saveFocusReading(browserStorage(), view.focusReading);
         setRoutingDraft({});
         onSettings(view);
+        if (coachingMode !== savedCoachingMode) onCoachingChanged?.(view.coachingMode);
       }
       // A draft changed again while it was saved stays, to be saved next.
       if (changes(memoryDraft)) {

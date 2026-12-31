@@ -1004,7 +1004,6 @@ Even with a clean workspace, getting real leverage from an AI team takes a minds
 - **Lead Brief Coach**: when a new interactive request is noticeably vague (missing audience, format, files, or acceptance criteria), the lead member asks 2–3 quick multiple-choice questions before designing the team and explains in one plain sentence why sharing that context yields a better first draft. Clear requests proceed immediately, and scheduled/unattended runs or skipped prompts never pause.
 - **Quiet just-in-time workflow tips**: when the team is idle and nothing urgent needs your decision, Harness Relay surfaces at most one dismissible tip at a time when it spots a common beginner bottleneck (staying read-only across chats, a standalone chat exceeding 8 user turns, zero saved memories, zero automations after repeated chats, or zero branches/side follow-ups). Tips never appear while running, when a decision waits, or on shared pages.
 - **Personal collaboration review in Ask lead**: open **Ask the lead member** and pick **Review how I work with my team—how can I get more done with less effort?** to get two personalized workflow suggestions grounded in your actual workspace with one-click in-app routes.
-- **Plain-language safety guardrails**: on **New chat** and **New project** (whenever Technical explanation depth is not **Full technical details**), a short reassurance explains that the team edits in an isolated copy until you apply changes and always pauses before external sends or risky actions.
 
 ### Approvals
 

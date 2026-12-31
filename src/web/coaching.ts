@@ -5,7 +5,7 @@ import {
   type CoachingStageId,
   type FirstRunSpotlightStep,
 } from '../shared/types';
-import { hashFor, settingsCard, settingsHref, type SettingsSection } from './route';
+import { hashFor, sectionId, settingsHref, type SettingsSection } from './route';
 
 /*
  * Client-side persistence and navigation helpers for AI collaboration coaching
@@ -146,9 +146,7 @@ export function spotlightTargetSelector(step: FirstRunSpotlightStep, settingsSec
       return '.home-start';
     case 'settings-connect-member': {
       if (settingsSection && settingsSection !== 'members' && settingsSection !== 'overview') {
-        const card = settingsCard(settingsSection);
-        const safeId = card.startsWith('acp:') ? `settings-acp-${card.slice(4)}` : `settings-${card}`;
-        return `#${safeId}`;
+        return `#${sectionId(settingsSection)}`;
       }
       return '#settings-overview';
     }

@@ -328,14 +328,17 @@
             你也可以隨時打開側邊欄的<b>快速問首席成員</b>，點選<b>看看我最近怎麼跟團隊合作，有哪裡可以更省力？</b>首席成員會以唯讀方式檢視你最近的對話、專案與里程碑進度，針對你的真實工作提出兩個具體改進建議，並附上一鍵前往按鈕。
           </p>
           <div class="doc-note">
-            <p>協作小提示絕不會在團隊工作中、有決定卡等你處理時，或分享出去的靜態對話頁出現；點掉任一條後也不會再重複打擾。</p>
+            <svg aria-hidden="true"><use href="#i-info" /></svg>
+            <div>
+              <p>協作小提示絕不會在團隊工作中、有決定卡等你處理時，或分享出去的靜態對話頁出現；點掉任一條後也不會再重複打擾。</p>
+            </div>
           </div>
         </section>
 
         <section id="guardrails" aria-labelledby="guardrails-title">
           <h2 id="guardrails-title">信任安全護欄，不再手動複製貼上</h2>
           <p>
-            在<b>新對話</b>與<b>新專案</b>畫面裡，白話安全護欄提示會用直白的方式提醒你 Harness Relay 如何保護你的電腦：
+            當你從唯讀對話跨出第一步、把工作資料夾交給團隊時，Harness Relay 會用兩道核心安全護欄保護你的電腦：
           </p>
           <ul>
             <li>團隊會先在資料夾的隔離副本裡修改檔案，你看過差異確認滿意，變更才會套用到原本的資料夾。</li>
@@ -357,10 +360,10 @@
           <section id="coaching-settings" aria-labelledby="coaching-settings-title">
             <h2 id="coaching-settings-title">開啟或關閉 AI 協作引導</h2>
             <p>
-              <b>AI 協作引導</b>預設為開啟。熟悉多成員工作流後，隨時可在<b>設定 → 成員 → 首席成員 → AI 協作引導</b>關閉（或啟動伺服器時設定 <code>RELAY_COACHING_MODE=off</code>）。關閉後會同步隱藏首頁四階段進度卡、新對話的團隊工作法列、白話安全護欄提示、本輪重點的協作小提示與需求對齊教練提示，不影響任何權限與安全機制。
+              <b>AI 協作引導</b>預設為開啟。熟悉多成員工作流後，隨時可在<b>設定 → 成員 → 首席成員 → AI 協作引導</b>關閉（或啟動伺服器時設定 <code>RELAY_COACHING_MODE=off</code>）。關閉後會同步隱藏首次光影聚焦引導、首頁四階段進度卡、新對話的團隊工作法列、本輪重點的協作小提示與需求對齊教練提示，不影響任何權限與安全機制。
             </p>
             <p>
-              首席成員的需求對齊引導絕不會在排程或無人值守執行、按下「跳過，直接組隊」後，或達到連續釐清上限時觸發；將<b>技術說明程度</b>切換為<b>完整工程細節</b>時也會自動隱藏白話安全護欄提示。完整細節可參考<a href="https://github.com/Agentic-System-Lab/harness-relay/blob/main/docs/user-guide.zh-TW.md#ai-%E5%8D%94%E4%BD%9C%E5%BC%95%E5%B0%8E">使用說明</a>。
+              首席成員的需求對齊引導絕不會在排程或無人值守執行、按下「跳過，直接組隊」後，或達到連續釐清上限時觸發。完整細節可參考<a href="https://github.com/Agentic-System-Lab/harness-relay/blob/main/docs/user-guide.zh-TW.md#ai-%E5%8D%94%E4%BD%9C%E5%BC%95%E5%B0%8E">使用說明</a>。
             </p>
           </section>
         </details>

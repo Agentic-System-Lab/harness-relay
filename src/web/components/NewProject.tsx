@@ -8,8 +8,6 @@ import {
   type TaskReview,
   type TechDepth,
 } from '../../shared/types';
-import { resolveTechDepth } from '../../shared/communication';
-import { coachingSafetyCueVisible } from '../../shared/coaching';
 import type { DraftApp } from '../../shared/apps';
 import { api, orCreateCwd } from '../api';
 import { autoTeam } from '../autoTeam';
@@ -104,14 +102,12 @@ export function NewProject({
   const setBusy = (creating: boolean) => update({ creating });
   const [error, setError] = useState('');
   const [globalTechDepth, setGlobalTechDepth] = useState<TechDepth>('plain');
-  const [coachingMode, setCoachingMode] = useState(true);
   useEffect(() => {
     let live = true;
     api.getSettings().then(
       (s) => {
         if (!live) return;
         if (s.techDepth) setGlobalTechDepth(s.techDepth);
-        setCoachingMode(s.coachingMode);
       },
       () => undefined,
     );
@@ -301,11 +297,6 @@ export function NewProject({
           )}
         </div>
         <ProjectFolderField id="project-root" value={folders} onChange={(root) => edit({ root })} />
-        {coachingSafetyCueVisible({
-          coachingMode,
-          techDepth: resolveTechDepth(undefined, draft.techDepth, globalTechDepth),
-          isSharePage: false,
-        }) && <p className="coaching-safety-cue small muted">{t.coaching.safetyCue}</p>}
         <details className="chat-options more-settings">
           <summary>
             <strong>{t.newChat.options}</strong>

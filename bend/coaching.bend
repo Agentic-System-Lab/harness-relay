@@ -6,8 +6,8 @@ import ./chat_clarify.bend as ChatClarify
 #
 # Invariants proved in LAWS.bend / PROOF.bend:
 # 1. When coaching mode is off (`enabled == False`), Home coaching card, Focus coaching tip,
-#    safety reassurance cue, Brief Coach, and workflow nudges are ALL strictly off / None.
-# 2. Shared pages (`is_share == True`) NEVER display coaching tips or safety reassurance cues.
+#    Brief Coach, and workflow nudges are ALL strictly off / None.
+# 2. Shared pages (`is_share == True`) NEVER display coaching tips.
 # 3. Focus coaching nudges NEVER appear while a team is running (`running == True`) or while any
 #    item needs the user's decision/answer (`has_pending_need == True`), preserving the single-
 #    attention-point design rule.
@@ -17,7 +17,6 @@ import ./chat_clarify.bend as ChatClarify
 #    member is ready, or when dismissed; and `next_stage` is `StageNone` iff all 4 stages are done.
 # 6. Workflow nudges follow strict deterministic priority (`try-folder` > `split-project` >
 #    `save-memory` > `automate-repeat` > `try-branch`), never returning a dismissed nudge kind.
-# 7. Plain-language safety reassurance cues hide when `TechDepth` is `DepthTechnical`.
 
 type StageId is Data:
   StageNone{}
@@ -33,11 +32,6 @@ type NudgeKind is Data:
   NudgeSaveMemory{}
   NudgeAutomateRepeat{}
   NudgeTryBranch{}
-
-type Depth is Data:
-  DepthPlain{}
-  DepthBalanced{}
-  DepthTechnical{}
 
 def evaluate_stage_delegate(has_attachments: Bool, has_file_changes: Bool, has_editable_chat: Bool) -> Bool:
   Bool.or(has_attachments, Bool.or(has_file_changes, has_editable_chat))
@@ -74,6 +68,83 @@ def coaching_home_card_visible(enabled: Bool, has_ready_member: Bool, all_done: 
     case _ _ _ _:
       False{}
 
+def select_branch_nudge(dismissed_branch: Bool, elig_branch: Bool) -> NudgeKind:
+  match dismissed_branch elig_branch:
+    case False{} True{}:
+      NudgeTryBranch{}
+    case False{} False{}:
+      NudgeNone{}
+    case True{} _:
+      NudgeNone{}
+
+def select_automate_nudge(
+  dismissed_automate: Bool,
+  elig_automate: Bool,
+  elig_branch: Bool,
+  dismissed_branch: Bool
+) -> NudgeKind:
+  match dismissed_automate elig_automate:
+    case False{} True{}:
+      NudgeAutomateRepeat{}
+    case False{} False{}:
+      select_branch_nudge(dismissed_branch, elig_branch)
+    case True{} _:
+      select_branch_nudge(dismissed_branch, elig_branch)
+
+def select_memory_nudge(
+  dismissed_memory: Bool,
+  elig_memory: Bool,
+  elig_automate: Bool,
+  dismissed_automate: Bool,
+  elig_branch: Bool,
+  dismissed_branch: Bool
+) -> NudgeKind:
+  match dismissed_memory elig_memory:
+    case False{} True{}:
+      NudgeSaveMemory{}
+    case False{} False{}:
+      select_automate_nudge(dismissed_automate, elig_automate, elig_branch, dismissed_branch)
+    case True{} _:
+      select_automate_nudge(dismissed_automate, elig_automate, elig_branch, dismissed_branch)
+
+def select_project_nudge(
+  dismissed_project: Bool,
+  elig_project: Bool,
+  elig_memory: Bool,
+  dismissed_memory: Bool,
+  elig_automate: Bool,
+  dismissed_automate: Bool,
+  elig_branch: Bool,
+  dismissed_branch: Bool
+) -> NudgeKind:
+  match dismissed_project elig_project:
+    case False{} True{}:
+      NudgeSplitProject{}
+    case False{} False{}:
+      select_memory_nudge(dismissed_memory, elig_memory, elig_automate, dismissed_automate, elig_branch, dismissed_branch)
+    case True{} _:
+      select_memory_nudge(dismissed_memory, elig_memory, elig_automate, dismissed_automate, elig_branch, dismissed_branch)
+
+def select_folder_nudge(
+  dismissed_folder: Bool,
+  elig_folder: Bool,
+  elig_project: Bool,
+  dismissed_project: Bool,
+  elig_memory: Bool,
+  dismissed_memory: Bool,
+  elig_automate: Bool,
+  dismissed_automate: Bool,
+  elig_branch: Bool,
+  dismissed_branch: Bool
+) -> NudgeKind:
+  match dismissed_folder elig_folder:
+    case False{} True{}:
+      NudgeTryFolder{}
+    case False{} False{}:
+      select_project_nudge(dismissed_project, elig_project, elig_memory, dismissed_memory, elig_automate, dismissed_automate, elig_branch, dismissed_branch)
+    case True{} _:
+      select_project_nudge(dismissed_project, elig_project, elig_memory, dismissed_memory, elig_automate, dismissed_automate, elig_branch, dismissed_branch)
+
 def select_coaching_nudge(
   enabled: Bool,
   running: Bool,
@@ -91,27 +162,18 @@ def select_coaching_nudge(
 ) -> NudgeKind:
   match enabled running has_pending_need:
     case True{} False{} False{}:
-      match elig_folder dismissed_folder:
-        case True{} False{}:
-          NudgeTryFolder{}
-        case _ _:
-          match elig_project dismissed_project:
-            case True{} False{}:
-              NudgeSplitProject{}
-            case _ _:
-              match elig_memory dismissed_memory:
-                case True{} False{}:
-                  NudgeSaveMemory{}
-                case _ _:
-                  match elig_automate dismissed_automate:
-                    case True{} False{}:
-                      NudgeAutomateRepeat{}
-                    case _ _:
-                      match elig_branch dismissed_branch:
-                        case True{} False{}:
-                          NudgeTryBranch{}
-                        case _ _:
-                          NudgeNone{}
+      select_folder_nudge(
+        dismissed_folder,
+        elig_folder,
+        elig_project,
+        dismissed_project,
+        elig_memory,
+        dismissed_memory,
+        elig_automate,
+        dismissed_automate,
+        elig_branch,
+        dismissed_branch
+      )
     case _ _ _:
       NudgeNone{}
 
@@ -129,21 +191,47 @@ def brief_coach_active(
     case _ _:
       False{}
 
-def safety_cue_visible(coaching_mode: Bool, depth: Depth, is_share: Bool) -> Bool:
-  match coaching_mode depth is_share:
-    case True{} DepthPlain{} False{}:
-      True{}
-    case True{} DepthBalanced{} False{}:
-      True{}
-    case _ _ _:
-      False{}
-
 def has_nudge(n: NudgeKind) -> Bool:
   match n:
     case NudgeNone{}:
       False{}
     case _:
       True{}
+
+def is_nudge_folder(n: NudgeKind) -> Bool:
+  match n:
+    case NudgeTryFolder{}:
+      True{}
+    case _:
+      False{}
+
+def is_nudge_project(n: NudgeKind) -> Bool:
+  match n:
+    case NudgeSplitProject{}:
+      True{}
+    case _:
+      False{}
+
+def is_nudge_memory(n: NudgeKind) -> Bool:
+  match n:
+    case NudgeSaveMemory{}:
+      True{}
+    case _:
+      False{}
+
+def is_nudge_automate(n: NudgeKind) -> Bool:
+  match n:
+    case NudgeAutomateRepeat{}:
+      True{}
+    case _:
+      False{}
+
+def is_nudge_branch(n: NudgeKind) -> Bool:
+  match n:
+    case NudgeTryBranch{}:
+      True{}
+    case _:
+      False{}
 
 def focus_coaching_tip_visible(
   enabled: Bool,
@@ -173,17 +261,23 @@ type SpotlightStep is Data:
   SpotlightHomeStartChat{}
   SpotlightNewChatAsk{}
 
-def spotlight_step_for_route(has_ready_member: Bool, route: SpotlightRoute) -> SpotlightStep:
-  match has_ready_member route:
-    case False{} RouteSettings{}:
+def spotlight_step_for_route(has_ready_member: Bool, members_confirmed: Bool, route: SpotlightRoute) -> SpotlightStep:
+  match has_ready_member members_confirmed route:
+    case False{} _ RouteSettings{}:
       SpotlightSettingsConnect{}
-    case False{} _:
+    case False{} _ _:
       SpotlightHomeAddMember{}
-    case True{} RouteNew{}:
+    case True{} False{} RouteSettings{}:
+      SpotlightSettingsConnect{}
+    case True{} False{} RouteNew{}:
       SpotlightNewChatAsk{}
-    case True{} RouteSettings{}:
+    case True{} False{} _:
+      SpotlightHomeStartChat{}
+    case True{} True{} RouteNew{}:
+      SpotlightNewChatAsk{}
+    case True{} True{} RouteSettings{}:
       SpotlightSettingsStartChat{}
-    case True{} _:
+    case True{} True{} _:
       SpotlightHomeStartChat{}
 
 def first_run_spotlight_step(
@@ -191,6 +285,7 @@ def first_run_spotlight_step(
   first_run: Bool,
   providers_loaded: Bool,
   has_ready_member: Bool,
+  members_confirmed: Bool,
   dismissed: Bool,
   modal_open: Bool,
   route: SpotlightRoute
@@ -199,7 +294,7 @@ def first_run_spotlight_step(
     case True{} True{} True{}:
       match dismissed modal_open:
         case False{} False{}:
-          spotlight_step_for_route(has_ready_member, route)
+          spotlight_step_for_route(has_ready_member, members_confirmed, route)
         case _ _:
           SpotlightNone{}
     case _ _ _:

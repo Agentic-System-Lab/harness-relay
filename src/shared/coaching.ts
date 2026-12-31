@@ -10,7 +10,6 @@ import {
   type CoachingStageId,
   type CoachingStageStatus,
   type FirstRunSpotlightStep,
-  type TechDepth,
 } from './types';
 import { designClarifyAllowed } from './designClarify';
 
@@ -62,6 +61,7 @@ export function firstRunSpotlightStep(p: {
   firstRunSteps: boolean;
   providersLoaded: boolean;
   hasReadyMember: boolean;
+  membersConfirmed?: boolean;
   dismissed: boolean;
   modalOpen: boolean;
   route: FirstRunSpotlightRoute;
@@ -69,6 +69,9 @@ export function firstRunSpotlightStep(p: {
   if (!p.coachingMode || !p.firstRunSteps || !p.providersLoaded || p.dismissed || p.modalOpen) return null;
   if (!p.hasReadyMember) {
     return p.route === 'settings' ? 'settings-connect-member' : 'home-add-member';
+  }
+  if (p.route === 'settings' && !p.membersConfirmed) {
+    return 'settings-connect-member';
   }
   if (p.route === 'new') return 'new-chat-ask';
   if (p.route === 'settings') return 'settings-start-chat';
@@ -133,11 +136,17 @@ export function selectCoachingNudge(p: {
   const s = p.signals;
   const userTurns = p.conversationUserTurns ?? s.currentChatUserTurns ?? 0;
   const inProject = p.conversationInProject ?? s.currentChatInProject ?? false;
+  const scopedChat =
+    p.conversationUserTurns !== undefined ||
+    p.conversationInProject !== undefined ||
+    s.currentChatUserTurns !== undefined ||
+    s.currentChatInProject !== undefined;
+  const splitEligible = scopedChat ? userTurns >= COACHING_SPLIT_PROJECT_MIN_TURNS && !inProject : s.longStandaloneChats > 0;
 
   if (s.completedChats >= COACHING_TRY_FOLDER_MIN_CHATS && s.editableCompletedChats === 0 && !dismissed?.has('try-folder')) {
     return 'try-folder';
   }
-  if (((userTurns >= COACHING_SPLIT_PROJECT_MIN_TURNS && !inProject) || s.longStandaloneChats > 0) && !dismissed?.has('split-project')) {
+  if (splitEligible && !dismissed?.has('split-project')) {
     return 'split-project';
   }
   if (s.completedChats >= COACHING_SAVE_MEMORY_MIN_CHATS && s.memoryCount === 0 && !dismissed?.has('save-memory')) {
@@ -192,15 +201,6 @@ export function coachingBriefCoachActive(p: {
     noClarify: p.noClarify,
     priorClarifyCount: p.priorClarifyCount,
   });
-}
-
-/**
- * Whether the plain-language safety reassurance cue is shown on New Chat / New Project:
- * shown only when coaching mode is on, explanation depth is not `technical`, and never on shared pages.
- * Mirrors `safety_cue_visible` in `bend/coaching.bend`.
- */
-export function coachingSafetyCueVisible(p: { coachingMode: boolean; techDepth: TechDepth; isSharePage: boolean }): boolean {
-  return p.coachingMode && p.techDepth !== 'technical' && !p.isSharePage;
 }
 
 /**
