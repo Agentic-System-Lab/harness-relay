@@ -14,6 +14,7 @@ import { crossProjectRequestAutoApplies } from '../shared/crossProject';
 import { discoveryBarMode, discoveryIsCompleted } from '../shared/projectDiscovery';
 import { workspaceAskHasContent } from '../shared/workspaceAsk';
 import { emptyBudgetUsage, normalizeBudgetLimit, roundUsd } from '../shared/budget';
+import { COACHING_SPLIT_PROJECT_MIN_TURNS, isCoherentMultiStepChat } from '../shared/coaching';
 import { parseCompactionUsage } from '../shared/compaction';
 import {
   applyReorder,
@@ -38,6 +39,7 @@ import type {
   AgentConfig,
   AgentSessionState,
   AgentWorktree,
+  CoachingSignals,
   FileChange,
   MessageChanges,
   ChatMessage,
@@ -10097,6 +10099,126 @@ export class Store {
     this.db
       .prepare("INSERT INTO app_settings (key, value) VALUES ('suggestions', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value")
       .run(json);
+  }
+
+  /**
+   * Read-only behavioral signals aggregated from SQLite to evaluate AI collaboration coaching
+   * milestones and just-in-time workflow nudges (`src/shared/coaching.ts`, `GET /api/coaching`).
+   */
+  coachingSignals(conversationId?: string): CoachingSignals {
+    if (this.dirty.size) {
+      for (const id of [...this.dirty.keys()]) this.flush(id);
+    }
+    const row = this.stmt(
+      `SELECT
+        (SELECT COUNT(DISTINCT conversation_id) FROM messages WHERE author_kind = 'agent' AND status = 'done') AS completed_chats,
+        (SELECT COUNT(DISTINCT m.conversation_id)
+           FROM messages m
+           JOIN conversations c ON c.id = m.conversation_id
+          WHERE m.author_kind = 'agent' AND m.status = 'done' AND c.permission IN ('edit', 'full')) AS editable_completed_chats,
+        (SELECT COUNT(DISTINCT m.conversation_id)
+           FROM message_parts p
+           JOIN messages m ON m.id = p.message_id
+          WHERE p.type = 'attachment') AS chats_with_attachments,
+        (SELECT COUNT(DISTINCT mc.message_id)
+           FROM message_changes mc
+           JOIN messages m ON m.id = mc.message_id
+          WHERE m.author_kind = 'agent' AND m.status = 'done') AS replies_with_file_changes,
+        (SELECT COUNT(*) FROM (
+           SELECT conversation_id
+             FROM messages
+            WHERE author_kind = 'agent' AND status = 'done' AND agent_id IS NOT NULL
+            GROUP BY conversation_id
+           HAVING COUNT(DISTINCT agent_id) >= 2
+        )) AS multi_member_chats,
+        (SELECT COUNT(DISTINCT conversation_id)
+           FROM messages
+          WHERE author_kind = 'system'
+            AND status = 'done'
+            AND review IS NOT NULL
+            AND json_valid(review)
+            AND json_extract(review, '$.status') = 'ready') AS reviewed_chats,
+        (SELECT COUNT(*) FROM conversations WHERE branch IS NOT NULL AND branch != '') AS branched_chats,
+        (SELECT COUNT(*) FROM side_follow_up_threads) AS side_follow_up_count,
+        (SELECT COUNT(*) FROM memories WHERE state = 'active') AS memory_count,
+        (SELECT COUNT(*)
+           FROM memories
+          WHERE state = 'active'
+            AND (pinned = 'user' OR (json_valid(author) AND json_extract(author, '$.kind') = 'user'))) AS user_memory_count,
+        (SELECT COUNT(*) FROM presets) AS custom_template_count,
+        (SELECT COUNT(*) FROM schedules) AS schedule_count,
+        (SELECT COUNT(*) FROM conversation_groups WHERE task_since IS NOT NULL) AS project_count`,
+    ).get() as Record<string, number>;
+
+    // Evaluate standalone long-chat coherence: only count non-project, non-schedule chats with >= 8 user turns
+    // whose turns actually form a coherent, related multi-step thread (not 8 unrelated scratchpad questions).
+    const candidateRows = this.stmt(
+      `SELECT m.conversation_id AS id
+         FROM messages m
+         JOIN conversations c ON c.id = m.conversation_id
+         LEFT JOIN conversation_groups g ON g.id = c.group_id
+        WHERE m.author_kind = 'user'
+          AND (g.task_since IS NULL)
+          AND NOT EXISTS (SELECT 1 FROM schedules sc WHERE sc.conversation_id = c.id)
+        GROUP BY m.conversation_id
+       HAVING COUNT(*) >= ?`,
+    ).all(COACHING_SPLIT_PROJECT_MIN_TURNS) as { id: string }[];
+
+    const userTurnsStmt = this.stmt(
+      `SELECT COALESCE(
+                (SELECT GROUP_CONCAT(p.text, ' ')
+                   FROM message_parts p
+                  WHERE p.message_id = m.id AND p.type = 'text'),
+                ''
+              ) AS text
+         FROM messages m
+        WHERE m.conversation_id = ? AND m.author_kind = 'user'
+        ORDER BY m.seq ASC`,
+    );
+
+    let longStandaloneChats = 0;
+    for (const cand of candidateRows) {
+      const turns = (userTurnsStmt.all(cand.id) as { text: string }[]).map((r) => r.text);
+      if (isCoherentMultiStepChat(turns)) longStandaloneChats += 1;
+    }
+
+    let currentChatUserTurns: number | undefined;
+    let currentChatInProject: boolean | undefined;
+    let currentChatCoherent: boolean | undefined;
+    if (conversationId) {
+      const convRow = this.stmt(
+        `SELECT CASE WHEN g.task_since IS NOT NULL THEN 1 ELSE 0 END AS in_project
+           FROM conversations c
+           LEFT JOIN conversation_groups g ON g.id = c.group_id
+          WHERE c.id = ?`,
+      ).get(conversationId) as { in_project: number } | undefined;
+      if (convRow) {
+        const turns = (userTurnsStmt.all(conversationId) as { text: string }[]).map((r) => r.text);
+        currentChatUserTurns = turns.length;
+        currentChatInProject = Boolean(convRow.in_project);
+        currentChatCoherent = isCoherentMultiStepChat(turns);
+      }
+    }
+
+    return {
+      completedChats: Number(row?.completed_chats ?? 0),
+      editableCompletedChats: Number(row?.editable_completed_chats ?? 0),
+      chatsWithAttachments: Number(row?.chats_with_attachments ?? 0),
+      repliesWithFileChanges: Number(row?.replies_with_file_changes ?? 0),
+      multiMemberChats: Number(row?.multi_member_chats ?? 0),
+      reviewedChats: Number(row?.reviewed_chats ?? 0),
+      branchedChats: Number(row?.branched_chats ?? 0),
+      sideFollowUpCount: Number(row?.side_follow_up_count ?? 0),
+      longStandaloneChats,
+      memoryCount: Number(row?.memory_count ?? 0),
+      userMemoryCount: Number(row?.user_memory_count ?? 0),
+      customTemplateCount: Number(row?.custom_template_count ?? 0),
+      scheduleCount: Number(row?.schedule_count ?? 0),
+      projectCount: Number(row?.project_count ?? 0),
+      ...(currentChatUserTurns !== undefined ? { currentChatUserTurns } : {}),
+      ...(currentChatInProject !== undefined ? { currentChatInProject } : {}),
+      ...(currentChatCoherent !== undefined ? { currentChatCoherent } : {}),
+    };
   }
 }
 

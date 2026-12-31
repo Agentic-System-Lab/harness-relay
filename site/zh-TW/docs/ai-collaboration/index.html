@@ -1,0 +1,392 @@
+<!doctype html>
+<html lang="zh-Hant-TW">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>思維轉型與四階段 · Harness Relay 文件</title>
+    <meta
+      name="description"
+      content="Harness Relay 文件：從單輪問答轉向指揮 AI 團隊，透過四階段實戰里程碑、團隊工作法起手式、需求對齊引導與安全護欄真正提效。"
+    />
+    <link rel="canonical" href="https://harnessrelay.app/zh-TW/docs/ai-collaboration/" />
+    <link rel="alternate" hreflang="en" href="https://harnessrelay.app/docs/ai-collaboration/" />
+    <link rel="alternate" hreflang="zh-TW" href="https://harnessrelay.app/zh-TW/docs/ai-collaboration/" />
+    <link rel="alternate" hreflang="x-default" href="https://harnessrelay.app/docs/ai-collaboration/" />
+    <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)" />
+    <meta name="theme-color" content="#141415" media="(prefers-color-scheme: dark)" />
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="Harness Relay" />
+    <meta property="og:title" content="思維轉型與四階段 · Harness Relay 文件" />
+    <meta
+      property="og:description"
+      content="認識讓 AI 協作真正拉開生產力差距的四個實戰習慣：帶著檔案與目標交辦、分工與審閱拍板、信任可逆護欄並持續迭代、把好做法複利化。"
+    />
+    <meta property="og:url" content="https://harnessrelay.app/zh-TW/docs/ai-collaboration/" />
+    <meta property="og:image" content="https://harnessrelay.app/assets/media/og-zh-TW.png?v=a9b8ad2eaa" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta property="og:locale" content="zh_TW" />
+    <meta property="og:locale:alternate" content="en_US" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <link rel="icon" href="../../../favicon.svg" type="image/svg+xml" />
+    <link rel="preload" href="../../../assets/fonts/bricolage-grotesque-latin.woff2" as="font" type="font/woff2" crossorigin />
+    <link rel="stylesheet" href="../../../assets/site.css" />
+    <script>
+      document.documentElement.classList.add('js');
+      // The theme the visitor picked with the theme button (assets/theme.js), set before anything is drawn
+      // so that it does not flash. Until they pick one, the page follows the system's light or dark mode.
+      try {
+        var theme = localStorage.getItem('harness-relay.theme');
+        if (theme === 'light' || theme === 'dark') document.documentElement.setAttribute('data-theme', theme);
+      } catch (e) {}
+      // The visitor picked English last time: show the English page.
+      try {
+        if (localStorage.getItem('harness-relay.lang') === 'en') location.replace('../../../docs/ai-collaboration/' + location.hash);
+      } catch (e) {}
+    </script>
+    <script src="../../../assets/site.js" defer></script>
+    <script type="module" src="../../../assets/theme.js"></script>
+    <script type="module" src="../../../assets/docs.js"></script>
+    <!-- What search and answer engines read about the page (test/site-docs.test.ts keeps it in step with the page). -->
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@type": "WebPage",
+        "@id": "https://harnessrelay.app/zh-TW/docs/ai-collaboration/#webpage",
+        "url": "https://harnessrelay.app/zh-TW/docs/ai-collaboration/",
+        "name": "思維轉型與四階段 · Harness Relay 文件",
+        "description": "Harness Relay 文件：從單輪問答轉向指揮 AI 團隊，透過四階段實戰里程碑、團隊工作法起手式、需求對齊引導與安全護欄真正提效。",
+        "inLanguage": "zh-TW",
+        "isPartOf": {
+          "@id": "https://harnessrelay.app/#website"
+        },
+        "about": {
+          "@id": "https://harnessrelay.app/#app"
+        }
+      }
+    </script>
+  </head>
+  <body>
+    <svg width="0" height="0" style="position: absolute" aria-hidden="true">
+      <defs>
+        <symbol id="i-github" viewBox="0 0 16 16">
+          <path
+            fill="currentColor"
+            d="M8 0c4.42 0 8 3.58 8 8a8.01 8.01 0 0 1-5.45 7.59c-.4.08-.55-.17-.55-.38 0-.27.01-1.13.01-2.2 0-.75-.25-1.23-.54-1.48 1.78-.2 3.65-.88 3.65-3.95 0-.88-.31-1.59-.82-2.15.08-.2.36-1.02-.08-2.12 0 0-.67-.22-2.2.82-.64-.18-1.32-.27-2-.27-.68 0-1.36.09-2 .27-1.53-1.03-2.2-.82-2.2-.82-.44 1.1-.16 1.92-.08 2.12-.51.56-.82 1.28-.82 2.15 0 3.06 1.86 3.75 3.64 3.95-.23.2-.44.55-.51 1.07-.46.21-1.61.55-2.33-.66-.15-.24-.6-.83-1.23-.82-.67.01-.27.38.01.53.34.19.73.9.82 1.13.16.45.68 1.31 2.69.94 0 .67.01 1.3.01 1.49 0 .21-.15.45-.55.38A8 8 0 0 1 0 8c0-4.42 3.58-8 8-8Z"
+          />
+        </symbol>
+        <symbol id="i-star" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round">
+          <path d="M12 3.86 14.22 9.8l6.34.28-4.97 3.95 1.7 6.11L12 16.64l-5.29 3.5 1.7-6.11-4.97-3.95 6.34-.28Z" />
+        </symbol>
+        <symbol id="i-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+          <circle cx="12" cy="12" r="4" />
+          <path d="M12 2.75v1.5M12 19.75v1.5M2.75 12h1.5M19.75 12h1.5M5.46 5.46l1.06 1.06M17.48 17.48l1.06 1.06M5.46 18.54l1.06-1.06M17.48 6.52l1.06-1.06" />
+        </symbol>
+        <symbol id="i-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M20 13.6A8 8 0 1 1 10.4 4a6.25 6.25 0 0 0 9.6 9.6Z" />
+        </symbol>
+        <symbol id="i-mark" viewBox="0 0 32 32">
+          <circle cx="9" cy="16" r="6" fill="#d97757" />
+          <circle cx="23" cy="10" r="5" fill="#10a37f" />
+          <circle cx="23" cy="23" r="5" fill="#7c5cff" />
+        </symbol>
+        <symbol id="i-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+          <path d="m6.5 9.5 5.5 5.5 5.5-5.5" />
+        </symbol>
+        <symbol id="i-info" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+          <circle cx="12" cy="12" r="8.75" />
+          <path d="M12 11v5.5M12 7.6v.1" />
+        </symbol>
+        <symbol id="i-spark" viewBox="0 0 24 24">
+          <path fill="currentColor" d="M12 2.5c.8 5.9 3.6 8.7 9.5 9.5-5.9.8-8.7 3.6-9.5 9.5-.8-5.9-3.6-8.7-9.5-9.5 5.9-.8 8.7-3.6 9.5-9.5Z" />
+        </symbol>
+        <symbol id="i-shield" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M12 3.5 5 6.2v5.3c0 4.3 2.9 7.7 7 9 4.1-1.3 7-4.7 7-9V6.2Z" />
+          <path d="m9 12 2.2 2.2L15.2 10" />
+        </symbol>
+        <symbol id="i-download" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M12 4v11m-4.5-4.5L12 15l4.5-4.5M5 19.5h14" />
+        </symbol>
+        <symbol id="i-os-mac" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M15 6v12a3 3 0 1 0 3-3H6a3 3 0 1 0 3 3V6a3 3 0 1 0-3 3h12a3 3 0 1 0-3-3" />
+        </symbol>
+        <symbol id="i-os-win" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+          <rect x="3.5" y="4.5" width="17" height="15" rx="2" />
+          <path d="M12 4.5v15M3.5 12h17" />
+        </symbol>
+        <symbol id="i-os-linux" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M12 3c-2.3 0-3.6 1.9-3.6 4.4 0 1.5.4 2.4-.7 3.8C6.4 12.9 5.4 14.8 5.4 17c0 2.6 2.9 4 6.6 4s6.6-1.4 6.6-4c0-2.2-1-4.1-2.3-5.8-1.1-1.4-.7-2.3-.7-3.8C15.6 4.9 14.3 3 12 3Z" />
+          <path d="M9.6 14.6c0-1.6 1-2.7 2.4-2.7s2.4 1.1 2.4 2.7v1.6c0 1.5-1 2.6-2.4 2.6s-2.4-1.1-2.4-2.6Z" />
+          <path d="M10.6 9.2 12 10.3l1.4-1.1" />
+        </symbol>
+        <symbol id="i-search" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+          <circle cx="11" cy="11" r="6.25" />
+          <path d="m16 16 4.25 4.25" />
+        </symbol>
+        <symbol id="i-copy" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+          <rect x="8.5" y="8.5" width="11" height="12" rx="2" />
+          <path d="M15.5 8.5V6.2A1.7 1.7 0 0 0 13.8 4.5H6.2A1.7 1.7 0 0 0 4.5 6.2v9.3a1.7 1.7 0 0 0 1.7 1.7H8.5" />
+        </symbol>
+        <symbol id="i-check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M5 12.5l4.5 4.5L19 7.5" />
+        </symbol>
+      </defs>
+    </svg>
+
+    <a class="skip" href="#main">跳到主要內容</a>
+
+    <header class="site-header">
+      <div class="wrap header-row">
+        <a class="brand" href="../../" aria-label="Harness Relay 首頁">
+          <svg aria-hidden="true"><use href="#i-mark" /></svg>
+          <span>Harness Relay</span>
+        </a>
+        <div class="header-tools">
+          <details class="explore">
+            <summary>探索</summary>
+            <nav aria-label="探索">
+              <a href="../../use-cases/">使用情境</a>
+              <a href="../../#agents">成員</a>
+              <a href="../../#teams">團隊</a>
+              <a href="../../#more">功能</a>
+              <a href="../../#safety">安全</a>
+              <a href="../../#faq">常見問題</a>
+              <a href="../../#start">快速開始</a>
+              <a href="../" aria-current="true">教學文件</a>
+              <a href="https://harnessrelay.substack.com/">部落格</a>
+            </nav>
+          </details>
+          <nav class="lang" aria-label="語言">
+            <a href="../../../docs/ai-collaboration/" hreflang="en" lang="en" data-lang="en">EN</a>
+            <a href="./" hreflang="zh-TW" lang="zh-Hant-TW" aria-current="page" data-lang="zh-TW">中文</a>
+          </nav>
+          <a class="btn btn-ghost" href="https://github.com/Agentic-System-Lab/harness-relay">
+            <svg aria-hidden="true"><use href="#i-github" /></svg>
+            <span class="gh-label">GitHub</span>
+            <span class="stars" data-stars hidden><svg aria-hidden="true"><use href="#i-star" /></svg><span class="stars-n"></span><span class="visually-hidden"> 顆星</span></span>
+          </a>
+          <button class="btn btn-ghost theme-toggle" type="button" data-theme-toggle data-to-dark="切換成深色主題" data-to-light="切換成淺色主題" aria-label="切換成深色主題">
+            <svg class="i-moon" aria-hidden="true"><use href="#i-moon" /></svg>
+            <svg class="i-sun" aria-hidden="true"><use href="#i-sun" /></svg>
+          </button>
+        </div>
+      </div>
+    </header>
+
+    <main id="main" class="wrap doc-layout">
+      <nav class="doc-nav" aria-label="文件" data-doc-nav>
+        <form class="doc-search" role="search" data-doc-search data-empty="沒有符合的頁面。換個詞，或從左邊「開始使用」找。" data-pending="搜尋中…" data-failed="目前無法搜尋。左邊的目錄仍可開。" data-results="找到 {n} 頁">
+          <div class="doc-search-field">
+            <svg aria-hidden="true"><use href="#i-search" /></svg>
+            <label class="visually-hidden" for="doc-q">搜尋文件</label>
+            <input id="doc-q" type="search" placeholder="搜尋文件" autocomplete="off" spellcheck="false" enterkeyhint="search" data-doc-search-input aria-autocomplete="list" aria-controls="doc-search-results" aria-expanded="false" />
+          </div>
+          <p class="visually-hidden" role="status" data-doc-search-status></p>
+          <div class="doc-search-panel" id="doc-search-results" hidden data-doc-search-panel></div>
+        </form>
+        <button class="doc-nav-toggle" type="button" aria-expanded="false" aria-controls="doc-pages" data-doc-nav-toggle>
+          <span>文件</span>
+          <b>思維轉型與四階段</b>
+          <svg aria-hidden="true"><use href="#i-chevron" /></svg>
+        </button>
+        <div class="doc-nav-list" id="doc-pages">
+          <p class="doc-nav-title">開始使用</p>
+          <ul>
+            <li><a href="../">總覽</a></li>
+            <li><a href="../install/">安裝</a></li>
+            <li><a href="../agents/">加入成員</a></li>
+            <li><a href="../first-chat/">第一次對話</a></li>
+          </ul>
+          <p class="doc-nav-title">AI 協作心法</p>
+          <ul>
+            <li><a href="../ai-collaboration/" aria-current="page">思維轉型與四階段</a></li>
+          </ul>
+          <p class="doc-nav-title">和團隊一起工作</p>
+          <ul>
+            <li><a href="../teams/">團隊與對話模式</a></li>
+            <li><a href="../permissions/">權限與核准</a></li>
+            <li><a href="../conversations/">對話</a></li>
+            <li><a href="../meetings/">會議筆記</a></li>
+            <li><a href="../projects/">專案</a></li>
+            <li><a href="../automations/">自動任務</a></li>
+            <li><a href="../tools/">工具</a></li>
+          </ul>
+          <p class="doc-nav-title">設定</p>
+          <ul>
+            <li><a href="../settings/">設定總覽</a></li>
+          </ul>
+          <p class="doc-nav-title">更多</p>
+          <ul>
+            <li><a href="../phone/">在手機上使用</a></li>
+            <li><a href="../avatars/">角色與服裝</a></li>
+            <li><a href="../troubleshooting/">疑難排解</a></li>
+          </ul>
+          <a class="doc-nav-out" href="https://github.com/Agentic-System-Lab/harness-relay/blob/main/README.zh-TW.md#%E6%96%87%E4%BB%B6">
+            <svg aria-hidden="true"><use href="#i-github" /></svg>
+            GitHub 上的技術文件
+          </a>
+        </div>
+      </nav>
+
+      <header class="doc-head">
+        <nav class="doc-crumbs" aria-label="頁面路徑">
+          <ol>
+            <li><a href="../">文件</a></li>
+            <li>AI 協作心法</li>
+            <li aria-current="page">思維轉型與四階段</li>
+          </ol>
+        </nav>
+        <div class="doc-title-row">
+          <h1>思維轉型與四階段</h1>
+          <div class="doc-actions">
+            <button class="doc-copy" type="button" data-doc-copy data-copied="已複製" data-failed="無法複製">
+              <svg aria-hidden="true"><use href="#i-copy" /></svg>
+              <span>複製本頁</span>
+            </button>
+          </div>
+        </div>
+        <p class="lead">
+          讀完你就能掌握四個最關鍵的協作習慣，把 Harness Relay 從單純問答視窗變成真正幫你省下大把時間的 AI 團隊。
+        </p>
+      </header>
+
+      <nav class="doc-toc" aria-label="本頁內容">
+        <p class="doc-toc-title">本頁內容</p>
+        <ol>
+          <li><a href="#mindset-shift">從單輪問答轉向指揮團隊</a></li>
+          <li><a href="#four-stages">四階段實戰里程碑</a></li>
+          <li><a href="#playbooks">團隊工作法起手式與需求對齊引導</a></li>
+          <li><a href="#workflow-tips">情境升級提示與個人協作教練</a></li>
+          <li><a href="#guardrails">信任安全護欄，不再手動複製貼上</a></li>
+          <li><a href="#trouble">遇到問題</a></li>
+          <li>
+            <details>
+              <summary>進階</summary>
+              <ol>
+                <li><a href="#coaching-settings">開啟或關閉 AI 協作引導</a></li>
+              </ol>
+            </details>
+          </li>
+        </ol>
+      </nav>
+
+      <div class="doc-body">
+        <section id="mindset-shift" aria-labelledby="mindset-shift-title">
+          <h2 id="mindset-shift-title">從單輪問答轉向指揮團隊</h2>
+          <p>
+            就算工具再簡單好用，從自己埋頭做到改由 AI 團隊協作，工作思維還是要換檔。剛開始接觸 AI 協作的人，最常卡在這五件事：
+          </p>
+          <ul>
+            <li><b>只打一句模糊的話</b>，忘了附上參考檔案、目標對象與完成標準，結果拿到泛泛的回答。</li>
+            <li><b>一直當純文字聊天室手動複製貼上</b>，沒有把參考檔案或實際工作資料夾交給團隊直接產出成果與差異。</li>
+            <li><b>初稿七十分就重開新對話或自己重寫</b>，忘了可以直接從回覆點「分支」、在預覽裡點著改，或反白文字私下追問。</li>
+            <li><b>每週都在重講一樣的語氣和流程</b>，沒有在長期記憶裡檢視並釘選規則、存成團隊範本或設成自動任務。</li>
+            <li><b>盯著畫面等字一行行跑完</b>，沒有把多步驟工作拆成專案並行推進、只在「等你決定」時回來拍板。</li>
+          </ul>
+          <p>
+            Harness Relay 把這些引導直接融進日常畫面裡，讓你透過做真實工作自然學會，不必先啃一本操作手冊。全新安裝初次開啟時，光影聚焦引導會先把周圍畫面調暗，一步一步帶你連接一位或多位 AI 成員、一直到送出第一個新對話（過程中隨時也可點<b>跳過引導</b>）。
+          </p>
+        </section>
+
+        <section id="four-stages" aria-labelledby="four-stages-title">
+          <h2 id="four-stages-title">四階段實戰里程碑</h2>
+          <p>
+            在首頁（以及功能導覽裡的<b>AI 協作心法與四階段</b>），Harness Relay 會追蹤四個以實際行為為準的里程碑，真正體驗過一次就會自動打勾：
+          </p>
+          <ol>
+            <li><b>從發問到交辦：</b>附上檔案或在工作資料夾交付目標，讓團隊直接產出可打開的成果檔。</li>
+            <li><b>分工與審閱拍板：</b>讓兩位以上成員分工協作或開啟<b>首席審閱</b>，透過<b>本輪重點</b>快速抓重點拍板。</li>
+            <li><b>安心授權與迭代：</b>讓團隊在沙盒裡改檔並檢視差異，或用分支與私下追問微調方向，不必整串重來。</li>
+            <li><b>把好習慣複利化：</b>在<b>長期記憶</b>釘選核心規則、建立自訂團隊範本、設定<b>自動任務</b>，或把複雜工作拆成<b>專案</b>。</li>
+          </ol>
+          <p>
+            點任一階段的<b>請首席帶我開始／體驗／練習／規劃</b>按鈕，就會開啟與首席成員的一對一互動引導：它會先白話說明該階段帶來的思維與工作模式轉變，一步步引導你說出想處理的第一個真實任務，並產出一張一鍵跳轉卡片——點一下就把整理好的提問、工作資料夾、首席審閱設定與附上的檔案直接帶進新對話、新專案或自動任務。四個里程碑全部體驗完後，首頁的進度卡會自動退場；任何時候也可以按右上角收起。
+          </p>
+        </section>
+
+        <section id="playbooks" aria-labelledby="playbooks-title">
+          <h2 id="playbooks-title">團隊工作法起手式與需求對齊引導</h2>
+          <p>
+            在<b>新對話</b>的快速範例下方，<b>試試團隊工作法</b>提供四組帶結構的真實起手式，從不知道怎麼下筆到多成員分工審閱都能直接套用：
+          </p>
+          <ul>
+            <li><b>幫我釐清需求：</b>只有模糊想法、不知道怎麼問問題時點這張，請團隊動手前先用 2–3 個帶選項的簡短問題幫你釐清目標與產出。</li>
+            <li><b>分工整理＋審閱：</b>自動帶入讀者對象、目標與完成標準欄位，並開啟<b>首席審閱</b>，讓成員分工起草與檢查。</li>
+            <li><b>雙角度比較方案：</b>請不同成員各自評估優缺點、指出盲點，並產出互動比較卡讓你拍板。</li>
+            <li><b>做互動預覽稿：</b>請團隊產出可在 <b>App 預覽</b>直接試用的單頁原型，方便你邊看邊指出想改的地方。</li>
+          </ul>
+          <p>
+            開啟<b>AI 協作引導</b>時，若你送出過於模糊的一句話，首席成員在組隊前會先用 2–3 題簡短選擇題對齊需求，並用一句白話說明為什麼補齊這些資訊能讓第一版品質好很多；需求原本就很清楚時則直接開跑，不額外打擾。
+          </p>
+        </section>
+
+        <section id="workflow-tips" aria-labelledby="workflow-tips-title">
+          <h2 id="workflow-tips-title">情境升級提示與個人協作教練</h2>
+          <p>
+            Harness Relay 不會用彈窗說教，而是觀察六種常見的新手卡關模式（連續純文字對話未附檔或產出檔案、只和單一成員互動而未試過分工或首席審閱、單一對話累積 8 輪以上且主題連貫相關、團隊已自動存下長期記憶但你尚未檢視或釘選規則、多次使用卻未設自動任務、從未試過分支或私下追問），只在團隊閒置且沒有急事等你決定時，安靜顯示最多一條升級小提示（分支與私下追問還直接內嵌對應操作小動畫）。
+          </p>
+          <p>
+            你也可以隨時打開側邊欄的<b>快速問首席成員</b>，點選<b>看看我最近怎麼跟團隊合作，有哪裡可以更省力？</b>首席成員會以唯讀方式檢視你最近的對話、專案與里程碑進度，針對你的真實工作提出兩個具體改進建議，並附上一鍵前往按鈕。
+          </p>
+          <div class="doc-note">
+            <svg aria-hidden="true"><use href="#i-info" /></svg>
+            <div>
+              <p>協作小提示絕不會在團隊工作中、有決定卡等你處理時，或分享出去的靜態對話頁出現；點掉任一條後也不會再重複打擾。</p>
+            </div>
+          </div>
+        </section>
+
+        <section id="guardrails" aria-labelledby="guardrails-title">
+          <h2 id="guardrails-title">信任安全護欄，不再手動複製貼上</h2>
+          <p>
+            當你把檔案或工作資料夾交給團隊直接動手時，Harness Relay 會自動用多層護欄保護你的電腦：
+          </p>
+          <ul>
+            <li>成員一律在系統沙盒內執行，每次改檔都會記錄完整差異供你檢視或復原；在<b>並行模式</b>與<b>專案任務</b>中，更會先在獨立工作副本（worktree）裡改檔，確認後才套用到原資料夾。</li>
+            <li>選用<b>替我核准</b>時，日常安全步驟會順暢進行；任何高風險操作或對外寄信與訊息，一律會停下來等你親手點頭。</li>
+          </ul>
+        </section>
+
+        <section id="trouble" aria-labelledby="trouble-title">
+          <h2 id="trouble-title">遇到問題</h2>
+          <p>
+            如果首頁沒看到協作進度卡或小提示，請到<a href="../settings/">設定 → 成員 → 首席成員</a>確認<b>AI 協作引導</b>為開啟狀態，或隨時從設定打開功能導覽重看<b>AI 協作心法與四階段</b>。
+          </p>
+        </section>
+
+        <p class="doc-next"><a href="../teams/">下一步 → 看成員怎麼輪流</a></p>
+
+        <details class="doc-advanced">
+          <summary>進階</summary>
+          <section id="coaching-settings" aria-labelledby="coaching-settings-title">
+            <h2 id="coaching-settings-title">開啟或關閉 AI 協作引導</h2>
+            <p>
+              <b>AI 協作引導</b>預設為開啟。熟悉多成員工作流後，隨時可在<b>設定 → 成員 → 首席成員 → AI 協作引導</b>關閉（或啟動伺服器時設定 <code>RELAY_COACHING_MODE=off</code>）。關閉後會同步隱藏首次光影聚焦引導、首頁四階段進度卡、新對話的團隊工作法列、本輪重點的協作小提示與需求對齊教練提示，不影響任何權限與安全機制。
+            </p>
+            <p>
+              首席成員的需求對齊引導絕不會在排程或無人值守執行、按下「跳過，直接組隊」後，或達到連續釐清上限時觸發。完整細節可參考<a href="https://github.com/Agentic-System-Lab/harness-relay/blob/main/docs/user-guide.zh-TW.md#ai-%E5%8D%94%E4%BD%9C%E5%BC%95%E5%B0%8E">使用說明</a>。
+            </p>
+          </section>
+        </details>
+
+        <nav class="doc-pager" aria-label="頁面">
+          <a href="../first-chat/" rel="prev"><span>上一頁</span><b>第一次對話</b></a>
+          <a href="../teams/" rel="next"><span>下一頁</span><b>團隊與對話模式</b></a>
+        </nav>
+      </div>
+    </main>
+
+    <footer class="site-footer">
+      <div class="wrap footer-row">
+        <a class="brand" href="../../" aria-label="Harness Relay 首頁">
+          <svg aria-hidden="true"><use href="#i-mark" /></svg>
+          <span>Harness Relay</span>
+        </a>
+        <nav class="footer-links" aria-label="頁尾">
+          <a href="../">文件</a>
+          <a href="https://github.com/Agentic-System-Lab/harness-relay/blob/main/LICENSE">Sustainable Use License 授權</a>
+        </nav>
+      </div>
+    </footer>
+  </body>
+</html>

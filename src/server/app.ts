@@ -63,6 +63,7 @@ import { commandFiles, dropPin, takePin } from './fixedCommands';
 import { RECOMMENDED_SCRIPT_CONTENTS, materializeRecommendedScript } from './recommendedScripts';
 import { createRecommendedCliManager, isManagedCliSlug, type RecommendedCliManager } from './recommendedCliInstall';
 import { canInstallRecommendedCli, canRemoveRecommendedCli, recommendedToolById } from '../shared/recommendedTools';
+import { buildCoachingSnapshot, isCoachingStage } from '../shared/coaching';
 import { aboutInfo, relayVersion } from './about';
 import { CliInstaller } from './cliInstall';
 import { SandboxSetup } from './sandboxSetup';
@@ -1246,6 +1247,7 @@ export function createApp({
       chatTitles?: unknown;
       focusReading?: unknown;
       techDepth?: unknown;
+      coachingMode?: unknown;
       quietRuns?: unknown;
       memberAvatars?: unknown;
       checksDefault?: unknown;
@@ -1255,6 +1257,7 @@ export function createApp({
     if (b.techDepth !== undefined && (typeof b.techDepth !== 'string' || !(TECH_DEPTHS as readonly string[]).includes(b.techDepth))) {
       throw new HttpError(400, t().invalidField('techDepth'));
     }
+    if (b.coachingMode !== undefined && typeof b.coachingMode !== 'boolean') throw new HttpError(400, t().invalidField('coachingMode'));
     if (b.quietRuns !== undefined && typeof b.quietRuns !== 'boolean') throw new HttpError(400, t().invalidField('quietRuns'));
     if (b.memberAvatars !== undefined && typeof b.memberAvatars !== 'boolean') throw new HttpError(400, t().invalidField('memberAvatars'));
     // Validate everything before saving anything; the folders last, since creating them is a side effect.
@@ -1311,6 +1314,7 @@ export function createApp({
     if (typeof b.techDepth === 'string' && (TECH_DEPTHS as readonly string[]).includes(b.techDepth)) {
       settings.setTechDepth(b.techDepth as TechDepth);
     }
+    if (typeof b.coachingMode === 'boolean') settings.setCoachingMode(b.coachingMode);
     if (typeof b.quietRuns === 'boolean') settings.setQuietRuns(b.quietRuns);
     if (typeof b.memberAvatars === 'boolean') settings.setMemberAvatars(b.memberAvatars);
     if (home !== undefined && home !== settings.agentHome) {
@@ -4538,6 +4542,12 @@ export function createApp({
   // never touches host files, mutates workspace state, or wakes any chat, automation, or project task.
   app.get('/api/workspace/ask', (c) => c.json(orchestrator.workspaceAskThread()));
 
+  app.get('/api/coaching', (c) => {
+    const rawConvId = c.req.query('conversationId')?.trim();
+    const convId = rawConvId && rawConvId.length <= 128 ? rawConvId : undefined;
+    return c.json(buildCoachingSnapshot(settings.coachingMode, store.coachingSignals(convId)));
+  });
+
   app.get('/api/workspace/ask/events', (c) => {
     const SSE_MAX_QUEUE_BYTES = 2 * 1024 * 1024;
     const SSE_MAX_QUEUE_EVENTS = 500;
@@ -4618,10 +4628,18 @@ export function createApp({
   });
 
   app.post('/api/workspace/ask', async (c) => {
-    const b = await body<{ question?: unknown; attachments?: AttachmentUpload[] }>(c);
+    const b = await body<{ question?: unknown; attachments?: AttachmentUpload[]; coachingStage?: unknown }>(c);
     const question = taskText(b.question, 'question', WORKSPACE_ASK_LIMITS.questionChars, false);
+    const stage =
+      b.coachingStage === undefined || b.coachingStage === null
+        ? undefined
+        : isCoachingStage(b.coachingStage)
+          ? b.coachingStage
+          : (() => {
+              throw new HttpError(400, t().invalidField('coachingStage'));
+            })();
     const v = voice.status();
-    return c.json(orchestrator.startWorkspaceAsk(question, { mode: v.mode, ready: v.ready }, b.attachments));
+    return c.json(orchestrator.startWorkspaceAsk(question, { mode: v.mode, ready: v.ready }, b.attachments, stage));
   });
 
   app.put('/api/workspace/ask/messages/:messageId', async (c) => {

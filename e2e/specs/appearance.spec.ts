@@ -124,6 +124,8 @@ test.describe('the guided tour', () => {
     await expect(tour(page).getByRole('button', { name: 'Next' })).toHaveCount(0);
     await tour(page).getByRole('button', { name: 'Done' }).click();
     await expect(tour(page)).toBeHidden();
+    // "Take the tour" disappears from Home immediately without needing a reload.
+    await expect(actions.getByRole('button', { name: 'Take the tour' })).toHaveCount(0);
 
     // After a reload, the home page asks about the topics left.
     await page.reload();
@@ -227,6 +229,11 @@ test.describe('the guided tour', () => {
       'quick-connect mail/Drive without OAuth setup, apply custom ACP kits, or let members suggest & enable tools in chat.',
     );
     await expect(tour(page).getByRole('link', { name: 'Open Tools' })).toHaveAttribute('href', /#\/settings\/apps$/);
+    await tour(page).getByRole('button', { name: 'Next' }).click();
+    // Work like an AI lead is new since version 47: unread, not updated.
+    await expect(listed(page, 'Work like an AI lead')).not.toContainText('Updated');
+    await expect(shown(page)).toHaveText('Work like an AI lead');
+    await expect(tour(page)).toContainText('Brief your team with files and a clear goal');
     await tour(page).getByRole('button', { name: 'Next' }).click();
     await expect(shown(page)).toHaveText('Start a chat');
     await expect(tour(page)).toContainText('start meeting notes (record or upload VTT/SRT/TXT)');

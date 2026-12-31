@@ -340,6 +340,7 @@ import {
   skipDesignClarifyAllowed,
   taskUserMessageNotifies,
 } from '../shared/designClarify';
+import { buildCoachingSnapshot, coachingBriefCoachActive } from '../shared/coaching';
 import type { ProjectBriefAlertEvent, TaskUserMessageAlertEvent, WorkspaceAskAlertEvent } from './alerts';
 import { AdjustmentReviews, type ProposedProjectAdjustments } from './adjustmentReviews';
 import { quiescenceHasSignal } from './projectAdjustments';
@@ -12101,6 +12102,14 @@ export class Orchestrator {
       noClarify: Boolean(run.noClarify),
       priorClarifyCount: countTrailingDesignClarifies(conv.messages, LEAD_SKILL_AGENT_ID),
     });
+    const briefCoach = coachingBriefCoachActive({
+      coachingMode: this.settings.coachingMode,
+      allowClarify,
+      isSchedule: run.designFor !== undefined,
+      unattended: unattendedDesign,
+      noClarify: Boolean(run.noClarify),
+      priorClarifyCount: countTrailingDesignClarifies(conv.messages, LEAD_SKILL_AGENT_ID),
+    });
     const editAllowed =
       conv.settings.permission !== 'full' ||
       !unattendedDesign ||
@@ -12139,6 +12148,7 @@ export class Orchestrator {
         ...(skills?.length ? { skills } : {}),
         ...(budgets.length ? { budgets } : {}),
         allowClarify,
+        ...(briefCoach ? { coachingMode: true } : {}),
       });
       const planOutputSchema = planSchema(planCtx.available, allowClarify);
       const { turnRetries: retryLimit, modelSwitches: switchLimit } = liveLimits;
@@ -14798,6 +14808,7 @@ export class Orchestrator {
     question: string,
     voice: { mode: 'local' | 'cloud'; ready: boolean } = { mode: 'local', ready: false },
     attachments?: AttachmentUpload[],
+    coachingStage?: import('../shared/types').CoachingStageId,
   ): WorkspaceAskThread {
     const decoded = decodeAttachments(attachments);
     if (!workspaceAskHasContent(Boolean(question.trim()), decoded.length > 0)) {
@@ -14811,6 +14822,12 @@ export class Orchestrator {
       if (this.closing) throw new HttpError(503, t().shuttingDown);
       if (leadPaused) throw new HttpError(409, t().leadPaused(leadName));
       throw new HttpError(409, t().workspaceAskBusy);
+    }
+    // Interactive stage coaching always starts from a clean slate so prior Ask Lead history never carries over.
+    if (coachingStage) {
+      const cleared = this.store.clearWorkspaceAsk(this.workspaceAskFallbackLead());
+      if (!cleared.ok) throw new HttpError(409, t().workspaceAskBusy);
+      removeWorkspaceAskAttachments();
     }
     // Write isolated attachments before persisting the turn so any disk error leaves no orphan DB row.
     const savedFiles = decoded.length ? writeAttachmentsIn(workspaceAskAttachmentsDir(), decoded) : [];
@@ -14832,7 +14849,7 @@ export class Orchestrator {
       if (savedFiles.length) removeWorkspaceAskAttachments(savedFiles);
       throw new HttpError(409, t().workspaceAskBusy);
     }
-    return this.runWorkspaceAskTurn(question, appended.thread, appended.agentMessageId, leadName, voice, savedFiles, lang);
+    return this.runWorkspaceAskTurn(question, appended.thread, appended.agentMessageId, leadName, voice, savedFiles, lang, coachingStage);
   }
 
   /**
@@ -14921,6 +14938,7 @@ export class Orchestrator {
     voice: { mode: 'local' | 'cloud'; ready: boolean },
     attachments: readonly AttachmentPart[] = [],
     explicitLang?: Lang,
+    coachingStage?: import('../shared/types').CoachingStageId,
   ): WorkspaceAskThread {
     const controller = new AbortController();
     const runState = { messageId: agentMessageId, abort: controller, streamingText: '' };
@@ -14973,10 +14991,19 @@ export class Orchestrator {
         if (!mine()) return;
         const rawHistory = this.store.workspaceAskHistory(agentMessageId);
         const history = sanitizeWorkspaceAskHistory(rawHistory);
-        const reply = await this.askWorkspace(question, history, voice, controller.signal, emitDelta, attachments, {
-          onNotice,
-          onResetStream,
-        });
+        const reply = await this.askWorkspace(
+          question,
+          history,
+          voice,
+          controller.signal,
+          emitDelta,
+          attachments,
+          {
+            onNotice,
+            onResetStream,
+          },
+          coachingStage,
+        );
         clearTimeout(flushTimer);
         flushTimer = undefined;
         if (!mine()) return;
@@ -15089,6 +15116,7 @@ export class Orchestrator {
     onPartialAnswer?: (text: string) => void,
     attachments?: readonly AttachmentPart[],
     opts: { onNotice?: (text: string) => void; onResetStream?: () => void } = {},
+    coachingStage?: import('../shared/types').CoachingStageId,
   ): Promise<WorkspaceAskReply> {
     const conversations = this.store.list(
       (id) => this.isRunning(id),
@@ -15213,6 +15241,7 @@ export class Orchestrator {
     const costOpt = this.settings.costOptimization();
     const setup: WorkspaceSetupSnapshot = {
       lead: `${providerLabel(lead.provider, customList)}${lead.model ? ` (${lead.model})` : ''}`,
+      defaultCwd: this.settings.defaultCwd,
       focusReading: this.settings.focusReading,
       longTermMemory: this.memory.config.enabled,
       suggestions: this.suggestions.view().settings.enabled,
@@ -15239,6 +15268,8 @@ export class Orchestrator {
         projectBoards,
         ...(projectDetails ? { projectDetails } : {}),
         setup,
+        coaching: buildCoachingSnapshot(this.settings.coachingMode, this.store.coachingSignals()),
+        ...(coachingStage ? { coachingStage } : {}),
         question,
         queryTokens: tokens,
         knownSecretValues: known,

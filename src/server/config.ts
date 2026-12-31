@@ -104,6 +104,11 @@ export interface ServerConfig extends ServerLimits {
    */
   techDepth: TechDepth;
   /**
+   * AI collaboration coaching mode (`src/shared/coaching.ts`), until changed in Settings → Members → Lead member
+   * (`SettingsStore.coachingMode`): on unless `RELAY_COACHING_MODE=off`.
+   */
+  coachingMode: boolean;
+  /**
    * Whether deterministic quiet runs and once-per-failure alert deduplication are enabled (`SettingsStore.quietRuns`):
    * on unless `RELAY_QUIET_RUNS=off`.
    */
@@ -400,6 +405,7 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): { config: Serv
     problems.push(`RELAY_TECH_DEPTH=${env.RELAY_TECH_DEPTH} must be plain, balanced or technical.`);
     return 'plain';
   })();
+  const coachingMode = onUnlessOff('RELAY_COACHING_MODE');
   const quietRuns = onUnlessOff('RELAY_QUIET_RUNS');
   const memberAvatars = onUnlessOff('RELAY_MEMBER_AVATARS');
   const longTermMemory = onUnlessOff('RELAY_LONG_TERM_MEMORY');
@@ -579,6 +585,7 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): { config: Serv
     chatTitles,
     focusReading,
     techDepth,
+    coachingMode,
     quietRuns,
     memberAvatars,
     longTermMemory,

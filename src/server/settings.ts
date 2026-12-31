@@ -1339,6 +1339,21 @@ export class SettingsStore {
   }
 
   /**
+   * AI collaboration coaching mode (`src/shared/coaching.ts`): 4-stage behavioral milestones,
+   * real-work workflow playbooks, Lead Brief Coach clarifications, just-in-time workflow nudges,
+   * and plain-language safety reassurance. As Settings says, else `CONFIG.coachingMode` (on unless
+   * `RELAY_COACHING_MODE=off`).
+   */
+  get coachingMode(): boolean {
+    const v = this.appSetting('coaching_mode');
+    return v === undefined ? CONFIG.coachingMode : v !== 'off';
+  }
+
+  setCoachingMode(on: boolean): void {
+    this.saveAppSetting('coaching_mode', on ? 'on' : 'off');
+  }
+
+  /**
    * Deterministic quiet runs and once-per-failure alert deduplication (`RELAY_QUIET_RUNS`, default on).
    * Turning off restores every `done` / `error` alert for system-triggered runs.
    */
@@ -2176,6 +2191,7 @@ export class SettingsStore {
       chatTitles: this.chatTitles,
       focusReading: this.focusReading,
       techDepth: this.techDepth,
+      coachingMode: this.coachingMode,
       quietRuns: this.quietRuns,
       memberAvatars: this.memberAvatars,
       ...(this.checksDefault ? { checksDefault: this.checksDefault } : {}),

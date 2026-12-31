@@ -6,7 +6,7 @@ What the end-to-end tests (`npm run test:e2e`) try today, area by area. They dri
 
 How they work, how to run one and how to write one is in the developer guide, [End-to-end tests](../docs/developer-guide.md#end-to-end-tests). This page is the list of scenarios: when you add, change or remove an end-to-end test, change this page and [its Chinese copy](README.zh-TW.md) in the same commit ([AGENTS.md](../AGENTS.md), "Documentation").
 
-There are 1002 tests in 87 spec files, in each browser that runs them (Chromium by default). Some run only on some systems, or only where Harness Relay's own sandbox works: see [Platforms and browsers](#platforms-and-browsers).
+There are 1005 tests in 88 spec files, in each browser that runs them (Chromium by default). Some run only on some systems, or only where Harness Relay's own sandbox works: see [Platforms and browsers](#platforms-and-browsers).
 
 ## Running them
 
@@ -47,6 +47,7 @@ In the tables below, the CLI column says which CLIs a test runs with: **each** m
 | [The lead agent's review](#the-lead-agents-review) | [`review.spec.ts`](specs/review.spec.ts) | 16 | [User guide → Lead review](../docs/user-guide.md#lead-review), [Architecture → Lead review](../docs/architecture.md#lead-review) |
 | [Focus reading](#focus-reading) | [`focus.spec.ts`](specs/focus.spec.ts) | 18 | [User guide → Focus reading](../docs/user-guide.md#focus-reading), [Architecture → Focus reading](../docs/architecture.md#focus-reading) |
 | [Accessible technical communication](#accessible-technical-communication) | [`accessible-tech.spec.ts`](specs/accessible-tech.spec.ts) | 3 | [User guide → Technical explanation depth & plain-language help](../docs/user-guide.md#technical-explanation-depth--plain-language-help), [Architecture → Accessible technical communication](../docs/architecture.md#accessible-technical-communication) |
+| [AI collaboration coaching](#ai-collaboration-coaching) | [`coaching.spec.ts`](specs/coaching.spec.ts) | 3 | [User guide → AI collaboration coaching](../docs/user-guide.md#ai-collaboration-coaching), [Architecture → AI collaboration coaching & mindset progression](../docs/architecture.md#ai-collaboration-coaching--mindset-progression) |
 | [Team checks](#team-checks) | [`checks.spec.ts`](specs/checks.spec.ts) | 13 | [User guide → Team checks](../docs/user-guide.md#team-checks), [Architecture → Team checks](../docs/architecture.md#team-checks) |
 | [A member's model and reasoning effort](#a-members-model-and-reasoning-effort) | [`models.spec.ts`](specs/models.spec.ts) | 13 | [User guide → Default model and reasoning effort](../docs/user-guide.md#default-model-and-reasoning-effort), [Team members](../docs/user-guide.md#team-members) |
 | [How members take turns](#how-members-take-turns) | [`turns.spec.ts`](specs/turns.spec.ts) | 65 | [Architecture → Turn scheduling](../docs/architecture.md#turn-scheduling-modes), [How agents share context](../docs/architecture.md#how-agents-share-context) |
@@ -246,6 +247,16 @@ The three examples stay on one line on the landing pages and the first-chat guid
 | Settings → Lead member → Technical explanation depth saves, persists across reload, and is searchable | — | Searching `plain language` in Settings finds the Lead member's **Technical explanation depth** row, confirms **Plain language first** is selected by default, switches to **Full technical details**, and verifies saving persists across page reload. |
 | One-click plain-language explain on highlighted text, waiting question delegation, and `relay-ui` recommended delegation work across viewports | Claude Code | At 320px/390px/768px/1280px with zero horizontal overflow and zero selection-bar clipping: highlighting text shows the 2-button floating pill (**Ask @Claude** \| **Explain plainly**) that opens private side follow-up and auto-sends without mutating the main chat; clicking **Let the team decide** on a waiting question (`e2e:ask`) or **Let the team decide (use recommended)** on a waiting `relay-ui` decision card (`e2e:uidecide`) resumes the team with recommended defaults. |
 | Project discovery offers "Leave technical details to the team" and PlanCard shows collapsible `techDefaults` plus one-click question explanation | Claude Code | Creating a project with per-project **Plain language first** depth persists `task.techDepth`, shows **Leave technical details to the team** on the discovery bar, renders `PlanCard`'s `techDefaults` collapsed by default (expandable on click) with zero overflow at 320px–1280px, and opens read-only Ask-the-Project from each open question's **Explain plainly** button. |
+
+## AI collaboration coaching
+
+[`coaching.spec.ts`](specs/coaching.spec.ts): **AI collaboration coaching** (Home 4-stage milestone card, Guided tour `mindset` topic with live progress, New chat workflow playbooks and plain-language safety guardrail cue, Ask Lead coaching starter, and Settings → Members → Lead member toggle).
+
+| Scenario | CLI | What is checked |
+| --- | --- | --- |
+| AI collaboration coaching: 4-stage card, mindset tour, New chat playbooks, settings toggle, Ask lead starter, and responsive viewports | — | Home displays the 4-stage milestone card with `0 / 4` progress and 0px horizontal overflow across `320px`/`390px`/`768px`/`1280px`; **Mindset guide** opens the Guided tour directly to **Work like an AI lead** with live milestone rows; clicking a stage action pre-fills New chat's structured brief and reveals the 3 workflow playbooks plus safety guardrail cue with 0px overflow; **Ask the lead member** includes the personal collaboration coaching starter; disabling **Collaboration coaching** in Settings → Lead member hides the Home card, playbooks, and safety cue. |
+| First-run spotlight guide (0 members): Home Add member → Settings connect | — | With no member connected (`tour: true, spotlight: true`), Home displays the light-and-shadow spotlight (`Step 1 of 3`), blocks clicks outside the illuminated cutout, maintains 0px overflow across `320px`/`390px`/`768px`/`1280px`, and advances cleanly to the Settings connect spotlight when clicking **Add your first member**. |
+| First-run spotlight guide (member ready): Home Try a question → New chat → unlock | Claude Code | With a ready member (`tour: true, spotlight: true`), Home spotlights **Try a question** (`Step 2 of 3`), advances to the illuminated New chat form (`Step 3 of 3`) with 0px overflow across `320px`–`1280px`, and removes the spotlight once the first conversation is sent. |
 
 ## Focus reading
 

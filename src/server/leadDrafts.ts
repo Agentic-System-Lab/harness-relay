@@ -625,7 +625,7 @@ export class LeadDrafts {
             ...(images.length ? { images } : {}),
           }
         : {}),
-      prompt: buildWorkspaceAskPrompt(ctx, input.question, history, known, attachments),
+      prompt: buildWorkspaceAskPrompt(ctx, input.question, history, known, attachments, input.coachingStage),
       systemPrompt: policy.attachesUserUploads && uploadsAllowed ? WORKSPACE_ASK_FILES_BRIEFING : WORKSPACE_ASK_BRIEFING,
       outputSchema: WORKSPACE_ASK_SCHEMA,
       signal,

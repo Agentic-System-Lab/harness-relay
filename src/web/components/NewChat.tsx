@@ -1,9 +1,12 @@
 import { lastAutoConfirm, rememberAutoConfirm } from '../autoConfirm';
 import { useEffect, useRef, useState } from 'react';
 import {
+  COACHING_PLAYBOOK_IDS,
+  cwdSettings,
   cwdsOf,
   permissionLevel,
   projectRootsOf,
+  type CoachingPlaybookId,
   type Conversation,
   type ConversationGroup,
   type LeadAgentSettings,
@@ -51,6 +54,10 @@ export interface NewChatDraft {
   waitForDepends?: boolean;
   /** Skills picked with `/` in the question (those still typed are sent with it). */
   skills?: SkillPick[];
+  /** Optional coaching playbook pre-selected from the Home 4-stage milestone card. */
+  pendingPlaybook?: CoachingPlaybookId;
+  /** Optional working folder(s) and Lead review toggle carried over from a Lead coaching handoff. */
+  pendingHandoff?: { cwds?: string[]; leadReview?: boolean };
 }
 export const emptyChatDraft: NewChatDraft = { question: '', files: [] };
 
@@ -89,6 +96,7 @@ export function NewChat({
   const { maxTeamAgents } = useLimits();
   const [lead, setLead] = useState<LeadAgentSettings | null>(null);
   const [globalTechDepth, setGlobalTechDepth] = useState<TechDepth>('plain');
+  const [coachingMode, setCoachingMode] = useState(true);
   const [defaults, setDefaults] = useState<Team | null>(null);
   const [loadError, setLoadError] = useState('');
   /** The lead agent writes the team checks: the chat cannot be started meanwhile. */
@@ -123,6 +131,7 @@ export function NewChat({
         if (!current) return;
         setLead(settings.lead);
         setGlobalTechDepth(settings.techDepth);
+        setCoachingMode(settings.coachingMode);
         // The default working directory from Settings; answering right away unless the last chat waited to be confirmed.
         const editRefused = root ? false : settings.defaultEditRefused;
         setDefaults(
@@ -144,7 +153,46 @@ export function NewChat({
     };
   }, [lang, projectRootsKey, projectId, projectPermission, projectLeadReview]);
 
+  useEffect(() => {
+    if (!draft.pendingPlaybook || !defaults) return;
+    const pbId = draft.pendingPlaybook;
+    const pb = t.coaching.playbooks.items[pbId];
+    const baseTeam = draft.team && draft.teamFor === teamKey ? draft.team : defaults;
+    const nextTeam = pbId === 'brief-review' ? { ...baseTeam, settings: { ...baseTeam.settings, leadReview: true } } : baseTeam;
+    update({
+      question: pb.text,
+      team: nextTeam,
+      teamFor: teamKey,
+      pendingPlaybook: undefined,
+    });
+    requestAnimationFrame(() => document.getElementById('first-question')?.focus());
+  }, [draft.pendingPlaybook, defaults, teamKey, t]);
+
+  useEffect(() => {
+    if (!draft.pendingHandoff || !defaults) return;
+    const handoff = draft.pendingHandoff;
+    const baseTeam = draft.team && draft.teamFor === teamKey ? draft.team : defaults;
+    const nextSettings = {
+      ...baseTeam.settings,
+      ...(handoff.cwds?.length ? cwdSettings(handoff.cwds) : {}),
+      ...(handoff.leadReview ? { leadReview: true } : {}),
+    };
+    update({
+      team: { ...baseTeam, settings: nextSettings },
+      teamFor: teamKey,
+      pendingHandoff: undefined,
+    });
+    requestAnimationFrame(() => document.getElementById('first-question')?.focus());
+  }, [draft.pendingHandoff, defaults, teamKey]);
+
   if (!team || !lead) return <div className="page-center muted">{loadError || <Loading page />}</div>;
+
+  const applyPlaybook = (pbId: CoachingPlaybookId) => {
+    const pb = t.coaching.playbooks.items[pbId];
+    const nextTeam = pbId === 'brief-review' ? { ...team, settings: { ...team.settings, leadReview: true } } : team;
+    update({ question: pb.text, team: nextTeam, teamFor: teamKey });
+    requestAnimationFrame(() => document.getElementById('first-question')?.focus());
+  };
 
   const budgetDraft = draft.budget ?? budgetToDraft(undefined);
   const parsedBudget = parseBudgetDraft(budgetDraft);
@@ -241,21 +289,42 @@ export function NewChat({
       {/* Examples while the box is empty: one click puts the whole sentence in it, to change or send; none in a
           project, whose chat is about its work. */}
       {!draft.question && !project && (
-        <div className="example-pills" role="group" aria-label={t.newChat.examplesLabel}>
-          {t.newChat.examples.map((example) => (
-            <button
-              key={example.label}
-              type="button"
-              className="example-pill"
-              onClick={() => {
-                onDraft({ ...draft, question: example.text });
-                requestAnimationFrame(() => document.getElementById('first-question')?.focus());
-              }}
-            >
-              {example.label}
-            </button>
-          ))}
-        </div>
+        <>
+          <div className="example-pills" role="group" aria-label={t.newChat.examplesLabel}>
+            {t.newChat.examples.map((example) => (
+              <button
+                key={example.label}
+                type="button"
+                className="example-pill"
+                onClick={() => {
+                  onDraft({ ...draft, question: example.text });
+                  requestAnimationFrame(() => document.getElementById('first-question')?.focus());
+                }}
+              >
+                {example.label}
+              </button>
+            ))}
+          </div>
+          {coachingMode && (
+            <div className="coaching-playbooks" role="region" aria-label={t.coaching.playbooks.title}>
+              <div className="coaching-playbooks-head">
+                <span className="coaching-playbooks-title small">{t.coaching.playbooks.title}</span>
+                <span className="small muted">{t.coaching.playbooks.hint}</span>
+              </div>
+              <div className="coaching-playbook-list">
+                {COACHING_PLAYBOOK_IDS.map((pbId) => {
+                  const pb = t.coaching.playbooks.items[pbId];
+                  return (
+                    <button key={pbId} type="button" className="coaching-playbook-btn" onClick={() => applyPlaybook(pbId)}>
+                      <span className="coaching-playbook-label">{pb.label}</span>
+                      <span className="coaching-playbook-badge">{pb.badge}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+        </>
       )}
       {/* A new task of a project: what it depends on, at once on the project's map and told to both sides. */}
       {project && selectableTasks.length > 0 && (

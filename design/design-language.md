@@ -856,3 +856,15 @@ App 預覽的工具列是「重新整理」「在新視窗開啟」「發布」�
 - **動作安全護欄（Action Guard）**：放在 **設定 → 工具 → 工具庫** 的原生 `<details>` 折疊列（`#settings-tools-guard`），主表單按鈕靠左對齊（與工具庫其他折疊列一致），不顯示無作用的 `read` 選項，並於折疊式**近期操作紀錄**顯示稽核明細與一鍵複製 JSON。
 - **外部事件與通訊通道（Inbound Channels）**：放在 **設定 → 進階** 的獨立卡片（`#settings-channels`），內含預設關閉的**外網公開接收（隔離通道）**區塊（`.ops-tunnel-box`：狀態標章、服務選擇器、一鍵啟停按鈕與缺少工具時的安裝指令提示）、一次性 Bearer 權杖揭示框（`.ops-token-box`）與選填 HMAC 簽章密鑰（存於金鑰庫，卡片僅顯示 `HMAC` 標章、絕不回傳明文）。
 - **多裝置與觸控規範**：320px 窄螢幕、390px 手機、768px 平板與 1280px 桌面寬度下皆保持零橫向溢位（`scrollWidth <= clientWidth + 1`）；於 `@media (pointer: coarse)` 觸控裝置上，所有按鈕、輸入欄與選單（`.ops-preset-row button`、`.ops-form input/select/button`、`.ops-tunnel-controls button/select`、`.inbox-outbox-head button`、`.inbox-outbox-item button`）最小高度皆 ≥ 44px。
+
+### 11.8 AI 協作引導與四階段實戰里程碑（`src/shared/coaching.ts`、`CoachingCard.tsx`）
+
+幫助 AI 協作初學者從「單輪問答」自然過渡到「指揮 AI 團隊」的體驗，完全沿用既有中性表面色（`--surface`／`--bg`／`--border`）與已完成綠勾（`--ok`），絕不使用橘色 `warn` 強調色，不新增頂層導覽或說教式彈窗：
+
+- **開關位置**：**設定 → 成員 → 首席成員 → AI 協作引導**（`#settings-lead-coaching`），預設開啟（`RELAY_COACHING_MODE=off` 可停用），與卡片右下角單一「儲存」共用。
+- **首頁四階段進度卡（`.coaching-card`）**：僅於引導開啟、至少一位成員可用、四階段尚未全數完成且使用者未收起時顯示於首頁主按鈕下方；桌機採 2×2 網格、≤ 640px 改為單欄，依真實行為自動打勾（從發問到交辦 → 分工與審閱拍板 → 安心授權與迭代 → 把好習慣複利化），四階段全數完成後自動退場。
+- **新對話團隊工作法起手式（`.coaching-playbooks`）**：在經典三顆範例膠囊下方提供 3 組結構化起手式（分工整理＋審閱、雙角度比較方案、做互動預覽稿；桌機三欄、≤ 640px 單欄），絕不出現於分享頁。
+- **情境升級小提示（`.coaching-nudge-strip`、`.focus-coaching-tip`）**：同一時間最多一條，嚴格遵守單一焦點原則——僅在團隊閒置、沒有任何待決事項且非分享頁時顯示於本輪重點卡底部或首頁進度卡底部，可逐類單鍵關閉並記於瀏覽器。
+- **功能導覽心法頁（`mindset`、`TourArt.tsx`）**：置於「推薦工具包與常用 App」之後、「開始對話」之前，附 4 階段動態 SVG 圖解與可展開的即時實戰進度清單。
+- **首次使用光影聚焦引導（`FirstRunSpotlight.tsx`）**：全新使用者在送出第一個新對話前，以四塊半透明暗化遮罩（`.spotlight-scrim`）包圍目前應操作的單一元件並加上柔和光暈框（`.spotlight-ring`，`prefers-reduced-motion: reduce` 靜止），阻擋遮罩外誤觸、保留亮區內原生點擊與輸入；依序引導「步驟 1 / 3 連接第一位成員（首頁主鈕 → 設定可用成員／個別成員卡）」→「步驟 2 / 3 前往新對話」→「步驟 3 / 3 送出第一個新對話」，送出後自動全面解鎖。懸浮提示卡（`.spotlight-popover`）始終提供「跳過引導」次要鈕（觸控 ≥ 44px），目標不在畫面時提供直接前往主鈕，並在高表單上自動停靠頂部以免遮住底部送出鍵。
+- **多裝置與觸控規範**：320px、390px、768px、1280px 皆維持零橫向溢位；`@media (pointer: coarse)` 觸控裝置上，所有按鈕、連結與關閉鈕（`.coaching-card button`、`.coaching-card a.small-button`、`.coaching-playbook-btn`、`.focus-coaching-tip button/a`、`.spotlight-popover button/a`）最小高度 ≥ 44px。

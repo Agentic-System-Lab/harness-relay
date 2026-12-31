@@ -1,0 +1,333 @@
+import { expect, test } from '../fixtures';
+import { PROVIDERS } from '../../src/shared/types';
+
+test('AI collaboration coaching: 4-stage card, mindset tour, New chat playbooks, settings toggle, Ask lead starter, and responsive viewports', async ({
+  page,
+  relay,
+}) => {
+  // 1. Home page shows the 4-stage AI collaboration milestone card
+  await page.goto(`${relay.base}/#/`);
+  const card = page.locator('.coaching-card');
+  await expect(card).toBeVisible();
+  await expect(card.locator('.coaching-card-progress')).toContainText('0 / 4');
+  await expect(card.locator('.coaching-stage')).toHaveCount(4);
+
+  // Check zero horizontal overflow on Home across 320 / 390 / 768 / 1280px
+  for (const width of [320, 390, 768, 1280]) {
+    await page.setViewportSize({ width, height: 800 });
+    const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+    expect(overflow, `horizontal overflow at ${width}px on Home`).toBeLessThanOrEqual(1);
+  }
+  await page.setViewportSize({ width: 1280, height: 800 });
+
+  // 2. "Mindset guide" links directly to the corresponding site docs page, and Guided tour
+  //    supports Previous / Next navigation plus "Try a workflow" returning to Home's CoachingCard.
+  const mindsetDocLink = card.getByRole('link', { name: 'Mindset guide' });
+  await expect(mindsetDocLink).toHaveAttribute('href', /\/docs\/ai-collaboration\/#mindset-shift$/);
+  await expect(mindsetDocLink).toHaveAttribute('target', '_blank');
+
+  // Open Guided tour from Settings header to verify the mindset topic & Previous/Next
+  await page.goto(`${relay.base}/#/settings`);
+  await page.locator('#settings-tour').click();
+  await page
+    .locator('.tour-list')
+    .getByRole('button', { name: /Work like an AI lead/ })
+    .click();
+  await expect(page.locator('#tour-topic-title')).toHaveText('Work like an AI lead');
+  await page.locator('.tour-milestones summary').click();
+  await expect(page.locator('.tour-milestones-list li')).toHaveCount(4);
+
+  // Previous / Next buttons navigate smoothly between topics
+  await page.locator('.tour-foot').getByRole('button', { name: 'Previous' }).click();
+  await expect(page.locator('#tour-topic-title')).toHaveText('Apps & scenario kits');
+  await page.locator('.tour-foot').getByRole('button', { name: 'Next' }).click();
+  await expect(page.locator('#tour-topic-title')).toHaveText('Work like an AI lead');
+
+  // Clicking "Try a workflow" closes the tour, navigates to Home, and shows the 4-stage CoachingCard
+  // without duplicating a second playbook card above it
+  await page.locator('.tour-foot').getByRole('link', { name: 'Try a workflow' }).click();
+  await expect(page.locator('.tour')).toBeHidden();
+  await expect(page).toHaveURL(/#\/?$/);
+  await expect(card).toBeVisible();
+  await expect(page.locator('.home-workflows')).toHaveCount(0);
+
+  // 3. Clicking a stage button on Home clears prior Ask Lead history first, starts fresh step-by-step stage coaching,
+  //    and clicking the Lead's one-click handoff route card pre-fills New chat (with prompt, folder, Lead review, & carried files)
+  const handoffFolder = relay.workDir;
+  let capturedStage: string | undefined;
+  const apiOrder: string[] = [];
+  let mockedThread = {
+    leadProvider: 'claude',
+    leadName: 'Anthropic Claude Code',
+    updatedAt: Date.now(),
+    messages: [
+      { id: 'old-u1', seq: 1, role: 'user', text: 'Old unrelated question', status: 'done', createdAt: Date.now() - 5000 },
+      { id: 'old-a1', seq: 2, role: 'agent', text: 'Old answer from earlier', status: 'done', createdAt: Date.now() - 4000 },
+    ] as Array<Record<string, unknown>>,
+  };
+  await page.route('**/api/workspace/ask/stop', async (route) => {
+    apiOrder.push('STOP');
+    await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(mockedThread) });
+  });
+  await page.route('**/api/workspace/ask', async (route) => {
+    const req = route.request();
+    if (req.method() === 'DELETE') {
+      apiOrder.push('DELETE');
+      mockedThread = { ...mockedThread, updatedAt: Date.now(), messages: [] };
+      await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(mockedThread) });
+      return;
+    }
+    if (req.method() === 'POST') {
+      apiOrder.push('POST');
+      const body = req.postDataJSON() as { question?: string; coachingStage?: string };
+      capturedStage = body.coachingStage;
+      mockedThread = {
+        leadProvider: 'claude',
+        leadName: 'Anthropic Claude Code',
+        updatedAt: Date.now(),
+        messages: [
+          { id: 'u1', seq: 1, role: 'user', text: body.question ?? '', status: 'done', createdAt: Date.now() },
+          {
+            id: 'a1',
+            seq: 2,
+            role: 'agent',
+            text: 'Here is how Stage 1 shifts your workflow from one-liners to real deliverables. Click below to jump straight into New chat with your brief and folder.',
+            status: 'done',
+            createdAt: Date.now(),
+            routes: [
+              {
+                kind: 'action',
+                target: 'new',
+                label: 'Open in New chat',
+                reason: 'Starts with your polished brief, folder, and Lead review enabled.',
+                draft: {
+                  prompt: 'Turn my rough Q3 notes into a one-page executive summary with clear next steps.',
+                  cwds: [handoffFolder],
+                  leadReview: true,
+                },
+              },
+              {
+                kind: 'action',
+                target: 'new-project',
+                label: 'Start as a Project',
+                reason: 'Splits the work into parallel tasks.',
+                draft: {
+                  projectName: 'Q3 Launch Plan',
+                  prompt: 'Coordinate research, draft deliverables, and final review in parallel.',
+                  cwds: [handoffFolder],
+                  leadReview: true,
+                },
+              },
+            ],
+          },
+        ],
+      };
+      await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(mockedThread) });
+      return;
+    }
+    await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(mockedThread) });
+  });
+  await page.route('**/api/workspace/ask/events', async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: 'text/event-stream',
+      body: `data: ${JSON.stringify({ type: 'thread', thread: mockedThread })}\n\n`,
+    });
+  });
+
+  await card.locator('.coaching-stage').first().getByRole('button', { name: 'Guide me with Lead' }).click();
+  const leadPanel = page.locator('.lead-ask-panel');
+  await expect(leadPanel).toBeVisible();
+  await expect.poll(() => capturedStage).toBe('delegate');
+  expect(apiOrder).toEqual(['DELETE', 'POST']);
+  await expect(leadPanel).not.toContainText('Old unrelated question');
+  await expect(leadPanel).not.toContainText('Old answer from earlier');
+  const handoffCard = leadPanel.locator('.lead-ask-route-card.is-handoff').first();
+  await expect(handoffCard).toBeVisible();
+  await expect(handoffCard).toContainText(handoffFolder);
+  await expect(handoffCard).toContainText('Lead review on');
+
+  // Attach a reference file in the Ask-Lead panel so we verify it carries over on one-click handoff
+  await leadPanel
+    .locator('input[type="file"]')
+    .first()
+    .setInputFiles({
+      name: 'q3-notes.txt',
+      mimeType: 'text/plain',
+      buffer: Buffer.from('Q3 launch priorities and metrics'),
+    });
+  await expect(handoffCard).toContainText('1 attached file carried over');
+
+  // Click the one-click handoff card -> jumps straight to New chat with prompt, file, folder, and Lead review pre-filled
+  await handoffCard.click();
+  await expect(page).toHaveURL(/#\/new$/);
+  await expect(page.locator('#first-question')).toHaveValue(/one-page executive summary/i);
+  await expect(page.locator('.attach-tray')).toContainText('q3-notes.txt');
+  await expect(page.locator('.more-settings > summary')).toContainText(handoffFolder);
+  await expect(page.locator('.more-settings > summary')).toContainText(/Lead member reviews/i);
+
+  // Also test one-click Project handoff from Ask Lead
+  await page
+    .getByRole('button', { name: /Ask the lead member/i })
+    .first()
+    .click();
+  await expect(leadPanel).toBeVisible();
+  await leadPanel.locator('.lead-ask-route-card.is-handoff').nth(1).click();
+  await expect(page).toHaveURL(/#\/new-project$/);
+  await expect(page.locator('.new-project-fields input').first()).toHaveValue('Q3 Launch Plan');
+  await expect(page.locator('textarea').first()).toHaveValue(/in parallel/i);
+
+  // Unroute mock and verify New chat's 4 workflow playbooks strip
+  await page.unroute('**/api/workspace/ask');
+  await page.unroute('**/api/workspace/ask/events');
+  await page.goto(`${relay.base}/#/new`);
+  await page.locator('#first-question').fill('');
+  await expect(page.locator('.coaching-playbooks')).toBeVisible();
+  await expect(page.locator('.coaching-playbook-btn')).toHaveCount(4);
+  await page.locator('.coaching-playbook-btn').first().click();
+  await expect(page.locator('#first-question')).toHaveValue(/ask me 2–3 quick questions/i);
+
+  // Responsive overflow check on New chat across 320 / 390 / 768 / 1280px
+  for (const width of [320, 390, 768, 1280]) {
+    await page.setViewportSize({ width, height: 800 });
+    const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+    expect(overflow, `horizontal overflow at ${width}px on New chat`).toBeLessThanOrEqual(1);
+  }
+  await page.setViewportSize({ width: 1280, height: 800 });
+
+  // 4. Ask Lead panel includes the personal collaboration coaching starter
+  await page
+    .getByRole('button', { name: /Ask the lead member/i })
+    .first()
+    .click();
+  await expect(page.locator('.lead-ask-starter', { hasText: 'more done with less effort' })).toBeVisible();
+
+  // 5. Turning off Collaboration coaching in Settings → Members → Lead member hides the Home card & playbooks
+  await page.goto(`${relay.base}/#/settings/lead`);
+  const coachingRow = page.locator('#settings-lead-coaching');
+  await expect(coachingRow).toBeVisible();
+  await coachingRow.locator('summary').click();
+  const checkbox = coachingRow.locator('input[type="checkbox"]');
+  await expect(checkbox).toBeChecked();
+  await checkbox.uncheck();
+  await page.locator('#settings-lead button.primary').click();
+  await expect(page.locator('#settings-lead .saved-note')).toBeVisible();
+
+  await page.goto(`${relay.base}/#/`);
+  await expect(page.locator('.coaching-card')).toBeHidden();
+
+  await page.goto(`${relay.base}/#/new`);
+  await expect(page.locator('.coaching-playbooks')).toBeHidden();
+});
+
+test.describe('first-run spotlight guide (no member connected yet)', () => {
+  test.use({ tour: true, spotlight: true, missingClis: [...PROVIDERS], openBackend: false });
+
+  test('spotlights Add your first member on Home, blocks outside clicks, and advances to Settings connect panel', async ({
+    page,
+    relay,
+  }) => {
+    await page.goto(`${relay.base}/#/`);
+    const spotlight = page.locator('.spotlight-root[data-spotlight-step="home-add-member"]');
+    await expect(spotlight).toBeVisible();
+    await expect(spotlight.locator('.spotlight-ring')).toBeVisible();
+    await expect(spotlight.locator('.spotlight-popover')).toContainText('Step 1 of 3');
+
+    // Clicking the surrounding dark scrim cannot open sidebar or navigate away
+    await spotlight
+      .locator('.spotlight-scrim')
+      .first()
+      .click({ position: { x: 10, y: 10 }, force: true });
+    await expect(page).toHaveURL(/#\/?$/);
+
+    // Zero horizontal overflow across 320 / 390 / 768 / 1280px
+    for (const width of [320, 390, 768, 1280]) {
+      await page.setViewportSize({ width, height: 800 });
+      const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+      expect(overflow, `spotlight overflow at ${width}px on Home`).toBeLessThanOrEqual(1);
+    }
+    await page.setViewportSize({ width: 1280, height: 800 });
+
+    // Clicking the illuminated Add your first member button advances into Settings connect spotlight
+    await page.locator('.home-start').click();
+    await expect(page.locator('.spotlight-root[data-spotlight-step="settings-connect-member"]')).toBeVisible();
+    await expect(page.locator('#settings-overview')).toBeVisible();
+    // Next step button is disabled while 0 members are ready
+    await expect(page.locator('.spotlight-next-step')).toBeDisabled();
+
+    // Navigating to a specific member card (#settings-claude) moves the spotlight cutout onto that card
+    // and shows "Connect another member" link back to overview
+    await page.goto(`${relay.base}/#/settings/claude`);
+    await expect(page.locator('.spotlight-root[data-spotlight-step="settings-connect-member"]')).toBeVisible();
+    await expect(page.locator('#settings-claude')).toBeVisible();
+    await expect(page.locator('.spotlight-popover a', { hasText: 'Connect another member' })).toBeVisible();
+
+    // Pressing Escape dismisses the spotlight cleanly and persists across reload
+    await page.keyboard.press('Escape');
+    await expect(page.locator('.spotlight-root')).toBeHidden();
+    await page.reload();
+    await expect(page.locator('.spotlight-root')).toBeHidden();
+  });
+});
+
+test.describe('first-run spotlight guide (member ready -> first new chat)', () => {
+  test.use({ tour: true, spotlight: true });
+
+  test('stays on Settings connect step so multiple members can be connected, then advances on Next step click', async ({ page, relay }) => {
+    await page.goto(`${relay.base}/#/settings/overview`);
+    const connectSpot = page.locator('.spotlight-root[data-spotlight-step="settings-connect-member"]');
+    await expect(connectSpot).toBeVisible();
+    await expect(connectSpot.locator('.spotlight-ready-count')).toContainText(/ready/i);
+    const nextBtn = connectSpot.locator('.spotlight-next-step');
+    await expect(nextBtn).toBeEnabled();
+
+    // Clicking Next step advances to Step 2 (illuminating Start a new chat)
+    await nextBtn.click();
+    await expect(page.locator('.spotlight-root[data-spotlight-step="settings-start-chat"]')).toBeVisible();
+    await expect(page.locator('.spotlight-popover')).toContainText('Step 2 of 3');
+  });
+
+  test('spotlights Try a question on Home -> New chat form, pauses for dialogs, and unlocks once the first chat is sent', async ({
+    page,
+    relay,
+  }) => {
+    await page.goto(`${relay.base}/#/`);
+    const homeSpot = page.locator('.spotlight-root[data-spotlight-step="home-start-chat"]');
+    await expect(homeSpot).toBeVisible();
+    await expect(homeSpot.locator('.spotlight-popover')).toContainText('Step 2 of 3');
+
+    // Click the illuminated Try a question CTA to enter Step 3 on New chat
+    await page.locator('.home-start').click();
+    const newSpot = page.locator('.spotlight-root[data-spotlight-step="new-chat-ask"]');
+    await expect(newSpot).toBeVisible();
+    await expect(newSpot.locator('.spotlight-popover')).toContainText('Step 3 of 3');
+
+    // Responsive check on Step 3 spotlight
+    for (const width of [320, 390, 768, 1280]) {
+      await page.setViewportSize({ width, height: 800 });
+      const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+      expect(overflow, `spotlight overflow at ${width}px on New chat`).toBeLessThanOrEqual(1);
+    }
+    await page.setViewportSize({ width: 1280, height: 800 });
+
+    // Type and submit inside the illuminated New chat card -> unlocks spotlight
+    await page.locator('#first-question').fill('Say hello from my first spotlight-guided chat');
+    await page.getByRole('button', { name: 'Send question' }).click();
+    await expect(page).toHaveURL(/#\/c\//);
+    await expect(page.locator('.spotlight-root')).toBeHidden();
+  });
+
+  test('clicking Skip guide hides spotlight, persists across reload, and reveals the Home coaching card', async ({ page, relay }) => {
+    await page.goto(`${relay.base}/#/`);
+    const homeSpot = page.locator('.spotlight-root[data-spotlight-step="home-start-chat"]');
+    await expect(homeSpot).toBeVisible();
+
+    await homeSpot.locator('.spotlight-skip').click();
+    await expect(page.locator('.spotlight-root')).toBeHidden();
+    await expect(page.locator('.coaching-card')).toBeVisible();
+
+    await page.reload();
+    await expect(page.locator('.spotlight-root')).toBeHidden();
+    await expect(page.locator('.coaching-card')).toBeVisible();
+  });
+});
