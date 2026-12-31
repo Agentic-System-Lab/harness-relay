@@ -246,6 +246,23 @@ export function FirstRunSpotlight({
     e.stopPropagation();
   };
 
+  // Forward wheel scrolling over the dimmed scrim to the underlying page scroller so scrolling
+  // inside long Settings or New chat pages never freezes even if the pointer rests on the scrim.
+  const forwardWheel = (e: React.WheelEvent) => {
+    const scroller =
+      document.querySelector<HTMLElement>('.settings-page, .creation-page, .page-center') ??
+      document.querySelector<HTMLElement>('main.main');
+    if (scroller && scroller.scrollHeight > scroller.clientHeight) {
+      scroller.scrollTop += e.deltaY;
+    }
+  };
+
+  const targetElExists = !hole && Boolean(findTarget(selector));
+  const scrollBackToTarget = () => {
+    const el = findTarget(selector);
+    if (el) scrollInContainer(el, { block: 'center' });
+  };
+
   return (
     <div className="spotlight-root" data-spotlight-step={step} aria-label={s.ariaLabel}>
       {hole ? (
@@ -256,6 +273,7 @@ export function FirstRunSpotlight({
             style={{ top: 0, left: 0, right: 0, height: hole.top }}
             onPointerDown={stop}
             onClick={stop}
+            onWheel={forwardWheel}
             aria-hidden="true"
           />
           <div
@@ -263,6 +281,7 @@ export function FirstRunSpotlight({
             style={{ top: hole.bottom, left: 0, right: 0, bottom: 0 }}
             onPointerDown={stop}
             onClick={stop}
+            onWheel={forwardWheel}
             aria-hidden="true"
           />
           <div
@@ -270,6 +289,7 @@ export function FirstRunSpotlight({
             style={{ top: hole.top, left: 0, width: hole.left, height: hole.height }}
             onPointerDown={stop}
             onClick={stop}
+            onWheel={forwardWheel}
             aria-hidden="true"
           />
           <div
@@ -277,6 +297,7 @@ export function FirstRunSpotlight({
             style={{ top: hole.top, left: hole.right, right: 0, height: hole.height }}
             onPointerDown={stop}
             onClick={stop}
+            onWheel={forwardWheel}
             aria-hidden="true"
           />
           <div
@@ -286,7 +307,13 @@ export function FirstRunSpotlight({
           />
         </>
       ) : settled ? (
-        <div className="spotlight-scrim spotlight-scrim-full" onPointerDown={stop} onClick={stop} aria-hidden="true" />
+        <div
+          className="spotlight-scrim spotlight-scrim-full"
+          onPointerDown={stop}
+          onClick={stop}
+          onWheel={forwardWheel}
+          aria-hidden="true"
+        />
       ) : null}
       <aside ref={popoverRef} className="spotlight-popover" style={popoverStyle} role="region" aria-live="polite" aria-label={copy.title}>
         <div className="spotlight-popover-head">
@@ -303,6 +330,11 @@ export function FirstRunSpotlight({
         {step === 'settings-connect-member' && (
           <div className="spotlight-popover-actions">
             {readyCount > 0 && <span className="spotlight-ready-count">{s.readyCount(readyCount)}</span>}
+            {settled && targetElExists && (
+              <button type="button" className="ghost small-button" onClick={scrollBackToTarget}>
+                {s.scrollToTarget}
+              </button>
+            )}
             {inSubMemberCard && (
               <a className="ghost small-button button-link" href={settingsHref('overview')}>
                 {s.connectMore}
@@ -318,11 +350,19 @@ export function FirstRunSpotlight({
             </button>
           </div>
         )}
-        {step !== 'settings-connect-member' && settled && fallbackAction && (
+        {step !== 'settings-connect-member' && settled && (targetElExists || fallbackAction) && (
           <div className="spotlight-popover-actions">
-            <a className="primary small-button button-link" href={fallbackAction.href}>
-              {fallbackAction.label}
-            </a>
+            {targetElExists ? (
+              <button type="button" className="primary small-button" onClick={scrollBackToTarget}>
+                {s.scrollToTarget}
+              </button>
+            ) : (
+              fallbackAction && (
+                <a className="primary small-button button-link" href={fallbackAction.href}>
+                  {fallbackAction.label}
+                </a>
+              )
+            )}
           </div>
         )}
       </aside>

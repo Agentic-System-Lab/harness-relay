@@ -148,7 +148,7 @@ export function spotlightTargetSelector(step: FirstRunSpotlightStep, settingsSec
       if (settingsSection && settingsSection !== 'members' && settingsSection !== 'overview') {
         return `#${sectionId(settingsSection)}`;
       }
-      return '#settings-overview';
+      return '.settings-panels';
     }
     case 'settings-start-chat':
       return '.overview-next-step a.primary';

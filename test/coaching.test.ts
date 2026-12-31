@@ -568,7 +568,7 @@ describe('AI collaboration coaching & mindset progression', () => {
     expect(spotlightStepNumber('new-chat-ask')).toBe(3);
 
     expect(spotlightTargetSelector('home-add-member')).toBe('.home-split');
-    expect(spotlightTargetSelector('settings-connect-member', 'overview')).toBe('#settings-overview');
+    expect(spotlightTargetSelector('settings-connect-member', 'overview')).toBe('.settings-panels');
     expect(spotlightTargetSelector('settings-connect-member', 'claude')).toBe('#settings-claude');
     expect(spotlightTargetSelector('settings-start-chat')).toBe('.overview-next-step a.primary');
     expect(spotlightTargetSelector('new-chat-ask')).toBe('.first-task');

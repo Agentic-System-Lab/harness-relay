@@ -8495,6 +8495,7 @@ export const en: Messages = {
       skip: 'Skip guide',
       nextStep: 'Next step',
       connectMore: 'Connect another member',
+      scrollToTarget: 'Back to highlighted area',
       readyCount: (n: number) => (n === 1 ? '1 member ready' : `${n} members ready`),
       goConnect: 'Open Settings to connect',
       goNewChat: 'Start a new chat',

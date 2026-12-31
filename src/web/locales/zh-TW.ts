@@ -8270,6 +8270,7 @@ export const zhTW = {
       skip: '跳過引導',
       nextStep: '下一步',
       connectMore: '連接其他成員',
+      scrollToTarget: '回到亮起區塊',
       readyCount: (n: number): string => `已就緒 ${n} 位成員`,
       goConnect: '前往設定連接成員',
       goNewChat: '前往開始新對話',
