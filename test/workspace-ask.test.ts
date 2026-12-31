@@ -1783,23 +1783,91 @@ describe('GET/POST/DELETE /api/workspace/ask — persisted background HTTP API &
       expect(seenPrompts[0]).toContain('Workflow Whiteboards (Blueprint Canvas)');
       expect(seenPrompts[0]).toContain('Lock hollow blueprint');
       expect(seenPrompts[0]).toContain('Generate tasks from blueprint');
+      expect(seenPrompts[0]).toContain('"tools/guard"');
+      expect(seenPrompts[0]).toContain('settings: "channels"');
+      expect(seenPrompts[0]).toContain('settings: "remote-preview"');
+      expect(seenPrompts[0]).toContain('settings: "sessions"');
+      expect(seenPrompts[0]).toContain('settings: "browsers"');
+      expect(seenPrompts[0]).toContain('settings: "version"');
     } finally {
       runners.claude = origRunner;
     }
   });
 
-  it('keeps HARNESS_RELAY_GUIDE in sync with every Settings card and Tool library item so Ask Lead never misses a feature', async () => {
+  it('keeps HARNESS_RELAY_GUIDE in sync with every CATEGORY_SECTIONS card, APPS_ITEMS, LIBRARY_ITEMS, action, and project section (and rejects stale/invalid refs)', async () => {
     const { HARNESS_RELAY_GUIDE } = await import('../src/server/workspaceAsk');
-    const { CATEGORY_SECTIONS, LIBRARY_ITEMS, SETTINGS_CATEGORIES } = await import('../src/web/route');
+    const { WORKSPACE_ASK_APPS_ITEMS, WORKSPACE_ASK_GUIDE_SETTINGS_CARDS, WORKSPACE_ASK_LIBRARY_ITEMS, auditWorkspaceAskGuide } =
+      await import('../src/shared/workspaceAsk');
+    const { APPS_ITEMS, CATEGORY_SECTIONS, LIBRARY_ITEMS } = await import('../src/web/route');
     const { PROVIDERS } = await import('../src/shared/types');
-    const skip = new Set<string>([...SETTINGS_CATEGORIES, ...PROVIDERS]);
-    const allCards = Object.values(CATEGORY_SECTIONS).flat();
-    for (const card of allCards) {
-      if (skip.has(card)) continue;
-      expect(HARNESS_RELAY_GUIDE, `HARNESS_RELAY_GUIDE missing settings card "${card}"`).toContain(`"${card}"`);
-    }
-    for (const item of LIBRARY_ITEMS) {
-      expect(HARNESS_RELAY_GUIDE, `HARNESS_RELAY_GUIDE missing library item "tools/${item}"`).toContain(`"tools/${item}"`);
-    }
+
+    // 1. Live HARNESS_RELAY_GUIDE must be 100% complete with zero missing targets and zero invalid refs.
+    const audit = auditWorkspaceAskGuide(HARNESS_RELAY_GUIDE);
+    expect(audit).toEqual({
+      complete: true,
+      missingCards: [],
+      missingApps: [],
+      missingLibrary: [],
+      missingActions: [],
+      missingProjectSections: [],
+      invalidRefs: [],
+    });
+
+    // 2. Direct 1-to-1 sync check against `src/web/route.ts` so adding any card/item there immediately flags drift.
+    const skip = new Set<string>(['members', 'teams', 'advanced', ...PROVIDERS]);
+    const expectedCards = Object.values(CATEGORY_SECTIONS)
+      .flat()
+      .filter((card) => !skip.has(card));
+    expect(WORKSPACE_ASK_GUIDE_SETTINGS_CARDS).toEqual(expectedCards);
+    expect(WORKSPACE_ASK_APPS_ITEMS).toEqual(APPS_ITEMS);
+    expect(WORKSPACE_ASK_LIBRARY_ITEMS).toEqual(LIBRARY_ITEMS);
+
+    // 3. Negative checks: removing any item, mentioning it only in prose, or introducing a dead route must fail `complete`.
+    const missingCard = auditWorkspaceAskGuide(HARNESS_RELAY_GUIDE.replaceAll('"channels"', '"removed"'));
+    expect(missingCard.complete).toBe(false);
+    expect(missingCard.missingCards).toContain('channels');
+    expect(missingCard.invalidRefs).toEqual(['settings:removed']);
+
+    // Prose-only `"version"` outside a `settings:` clause must not satisfy Settings card coverage.
+    const proseOnlyCard = auditWorkspaceAskGuide(HARNESS_RELAY_GUIDE.replace('(settings: "version")', '(check "version" in the app)'));
+    expect(proseOnlyCard.complete).toBe(false);
+    expect(proseOnlyCard.missingCards).toEqual(['version']);
+
+    const missingLib = auditWorkspaceAskGuide(HARNESS_RELAY_GUIDE.replace('"tools/guard"', '"tools/nonexistent"'));
+    expect(missingLib.complete).toBe(false);
+    expect(missingLib.missingLibrary).toEqual(['guard']);
+    expect(missingLib.invalidRefs).toEqual(['settings:tools/nonexistent']);
+
+    const missingApp = auditWorkspaceAskGuide(HARNESS_RELAY_GUIDE.replace('"apps/browser"', '"apps/unknown"'));
+    expect(missingApp.complete).toBe(false);
+    expect(missingApp.missingApps).toEqual(['browser']);
+    expect(missingApp.invalidRefs).toEqual(['settings:apps/unknown']);
+
+    // Deduplicates invalid refs even when a bogus `apps/...` target appears inside `settings:`.
+    const dedupApp = auditWorkspaceAskGuide(`${HARNESS_RELAY_GUIDE}\n- Extra (settings: "apps/unknown").`);
+    expect(dedupApp.complete).toBe(false);
+    expect(dedupApp.invalidRefs).toEqual(['settings:apps/unknown']);
+
+    // Catches `or`-joined invalid settings and multi-target invalid actions.
+    const orSettings = auditWorkspaceAskGuide(`${HARNESS_RELAY_GUIDE}\n- Extra (settings: "overview" or "bogus-card").`);
+    expect(orSettings.complete).toBe(false);
+    expect(orSettings.invalidRefs).toEqual(['settings:bogus-card']);
+
+    const missingAction = auditWorkspaceAskGuide(HARNESS_RELAY_GUIDE.replace('action: "tour"', 'action: "new", "bogus-act"'));
+    expect(missingAction.complete).toBe(false);
+    expect(missingAction.missingActions).toEqual(['tour']);
+    expect(missingAction.invalidRefs).toEqual(['action:bogus-act']);
+
+    // Validates Project sections strictly inside `Project sections:` (rejects invalid sections and prose-only mentions).
+    const missingSection = auditWorkspaceAskGuide(HARNESS_RELAY_GUIDE.replace('"adjustments"', '"removed-sec"'));
+    expect(missingSection.complete).toBe(false);
+    expect(missingSection.missingProjectSections).toEqual(['adjustments']);
+    expect(missingSection.invalidRefs).toEqual(['project-section:removed-sec']);
+
+    const proseOnlySection = auditWorkspaceAskGuide(
+      HARNESS_RELAY_GUIDE.replace('"board" (Board), ', '') + '\n- Prose mention of "board" outside Project sections.',
+    );
+    expect(proseOnlySection.complete).toBe(false);
+    expect(proseOnlySection.missingProjectSections).toEqual(['board']);
   });
 });

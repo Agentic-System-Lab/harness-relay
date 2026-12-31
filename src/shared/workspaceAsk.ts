@@ -286,3 +286,122 @@ export function workspaceAskButtonStatus(
   if (latestUnreadKind === 'workspaceAsk') return 'unread';
   return 'idle';
 }
+
+/** Category top-level headings in Settings (not individual feature cards, except `apps`, `notifications`, `appearance` which also own cards). */
+const GUIDE_CATEGORY_ONLY_SECTIONS = new Set<string>(['members', 'teams', 'advanced']);
+const PROVIDER_SET = new Set<string>(PROVIDERS);
+
+/** Non-provider Settings cards that `HARNESS_RELAY_GUIDE` must document so Ask the Lead Member never misses a feature. */
+export const WORKSPACE_ASK_GUIDE_SETTINGS_CARDS: readonly string[] = WORKSPACE_ASK_SETTINGS_SECTIONS.filter(
+  (s) => !GUIDE_CATEGORY_ONLY_SECTIONS.has(s) && !PROVIDER_SET.has(s),
+);
+
+export interface WorkspaceAskGuideAudit {
+  complete: boolean;
+  missingCards: string[];
+  missingApps: string[];
+  missingLibrary: string[];
+  missingActions: string[];
+  missingProjectSections: string[];
+  invalidRefs: string[];
+}
+
+/**
+ * Pure completeness gate (`workspace_ask_guide_complete` in `bend/features.bend`):
+ * the built-in Ask-the-Lead feature guide is complete iff every Settings card, Common app,
+ * Tool library item, action target, and project section is documented AND every route target
+ * referenced in the guide passes live allowlist validation.
+ */
+export function workspaceAskGuideComplete(input: {
+  cardsOk: boolean;
+  appsOk: boolean;
+  libraryOk: boolean;
+  actionsOk: boolean;
+  sectionsOk: boolean;
+  refsValid: boolean;
+}): boolean {
+  return input.cardsOk && input.appsOk && input.libraryOk && input.actionsOk && input.sectionsOk && input.refsValid;
+}
+
+/**
+ * Audits `HARNESS_RELAY_GUIDE` against the live Ask-the-Lead route allowlists so newly added
+ * Settings cards, Common apps, Tool library items, actions, or project sections cannot silently
+ * fall out of sync, and no typo/dead route can sneak into the guide prompt.
+ */
+export function auditWorkspaceAskGuide(guide: string): WorkspaceAskGuideAudit {
+  const seenSettings = new Set<string>();
+  const seenApps = new Set<string>();
+  const seenLibrary = new Set<string>();
+  const seenActions = new Set<string>();
+  const seenProjectSections = new Set<string>();
+  const invalidRefs = new Set<string>();
+
+  // 1. Extract every `settings: "a", "b"` or `settings: "a" or "b"` list in the guide.
+  for (const m of guide.matchAll(/\bsettings:\s*("[^"]+"(?:\s*(?:,|\bor\b)\s*"[^"]+")*)/g)) {
+    for (const q of m[1]!.matchAll(/"([^"]+)"/g)) {
+      const target = q[1]!;
+      if (isValidWorkspaceSettingsTarget(target)) {
+        seenSettings.add(target);
+        if (target.startsWith('apps/')) seenApps.add(target.slice('apps/'.length));
+        else if (target.startsWith('tools/')) seenLibrary.add(target.slice('tools/'.length));
+      } else {
+        invalidRefs.add(`settings:${target}`);
+      }
+    }
+  }
+
+  // 2. Extract every standalone `"apps/..."` and `"tools/..."` reference in the guide.
+  for (const m of guide.matchAll(/"((?:apps|tools)\/[^"]+)"/g)) {
+    const target = m[1]!;
+    if (isValidWorkspaceSettingsTarget(target)) {
+      if (target.startsWith('apps/')) seenApps.add(target.slice('apps/'.length));
+      else if (target.startsWith('tools/')) seenLibrary.add(target.slice('tools/'.length));
+    } else {
+      invalidRefs.add(`settings:${target}`);
+    }
+  }
+
+  // 3. Extract every `action: "a"` / `action: "a", "b"` / `action: "a" or "b"` reference.
+  for (const m of guide.matchAll(/\baction:\s*("[^"]+"(?:\s*(?:,|\bor\b)\s*"[^"]+")*)/g)) {
+    for (const q of m[1]!.matchAll(/"([^"]+)"/g)) {
+      const target = q[1]!;
+      if (isValidWorkspaceActionTarget(target)) seenActions.add(target);
+      else invalidRefs.add(`action:${target}`);
+    }
+  }
+
+  // 4. Extract every quoted section name from `Project sections: ...` clauses.
+  for (const m of guide.matchAll(/\bProject sections:\s*([^\n.]+)/g)) {
+    for (const q of m[1]!.matchAll(/"([^"]+)"/g)) {
+      const sec = q[1]!;
+      if (isValidWorkspaceProjectSection(sec)) seenProjectSections.add(sec);
+      else invalidRefs.add(`project-section:${sec}`);
+    }
+  }
+
+  const missingCards = WORKSPACE_ASK_GUIDE_SETTINGS_CARDS.filter((card) => !seenSettings.has(card));
+  const missingApps = WORKSPACE_ASK_APPS_ITEMS.filter((item) => !seenApps.has(item));
+  const missingLibrary = WORKSPACE_ASK_LIBRARY_ITEMS.filter((item) => !seenLibrary.has(item));
+  const missingActions = WORKSPACE_ASK_ACTION_TARGETS.filter((act) => !seenActions.has(act));
+  const missingProjectSections = WORKSPACE_ASK_PROJECT_SECTIONS.filter((sec) => !seenProjectSections.has(sec));
+  const invalidRefList = [...invalidRefs];
+
+  const complete = workspaceAskGuideComplete({
+    cardsOk: missingCards.length === 0,
+    appsOk: missingApps.length === 0,
+    libraryOk: missingLibrary.length === 0,
+    actionsOk: missingActions.length === 0,
+    sectionsOk: missingProjectSections.length === 0,
+    refsValid: invalidRefList.length === 0,
+  });
+
+  return {
+    complete,
+    missingCards,
+    missingApps,
+    missingLibrary,
+    missingActions,
+    missingProjectSections,
+    invalidRefs: invalidRefList,
+  };
+}

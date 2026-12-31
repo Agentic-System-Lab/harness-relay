@@ -16313,6 +16313,69 @@ def Laws.coaching_split_project_excluded_in_project(tm, c):
 def Laws.coaching_split_project_requires_min_turns(ip, c):
   {==}
 
+# --- Ask the Lead Member feature guide completeness (bend/features.bend) ----
+
+def Laws.workspace_ask_guide_requires_all_cards(a, l, act, sec, r):
+  {==}
+
+def Laws.workspace_ask_guide_requires_all_apps(c, l, act, sec, r):
+  match c:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.workspace_ask_guide_requires_all_library(c, a, act, sec, r):
+  match c a:
+    case False{} _:
+      {==}
+    case True{} False{}:
+      {==}
+    case True{} True{}:
+      {==}
+
+def Laws.workspace_ask_guide_requires_all_actions(c, a, l, sec, r):
+  match c a l:
+    case False{} _ _:
+      {==}
+    case True{} False{} _:
+      {==}
+    case True{} True{} False{}:
+      {==}
+    case True{} True{} True{}:
+      {==}
+
+def Laws.workspace_ask_guide_requires_all_project_sections(c, a, l, act, r):
+  match c a l act:
+    case False{} _ _ _:
+      {==}
+    case True{} False{} _ _:
+      {==}
+    case True{} True{} False{} _:
+      {==}
+    case True{} True{} True{} False{}:
+      {==}
+    case True{} True{} True{} True{}:
+      {==}
+
+def Laws.workspace_ask_guide_rejects_invalid_refs(c, a, l, act, sec):
+  match c a l act sec:
+    case False{} _ _ _ _:
+      {==}
+    case True{} False{} _ _ _:
+      {==}
+    case True{} True{} False{} _ _:
+      {==}
+    case True{} True{} True{} False{} _:
+      {==}
+    case True{} True{} True{} True{} False{}:
+      {==}
+    case True{} True{} True{} True{} True{}:
+      {==}
+
+def Laws.workspace_ask_guide_accepts_complete_valid():
+  {==}
+
 # --- 28. Hierarchical Workflow Whiteboard ----------------------------------
 
 def Laws.wb_planned_is_hollow():
