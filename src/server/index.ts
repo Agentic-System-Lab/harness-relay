@@ -99,6 +99,7 @@ import {
 import { getWslHostBridge, setWslHostBridge, WslHostBridge } from './wslHostBridge';
 import { Store } from './store';
 import { MeetingService, meetingTranscriptTool } from './meetings';
+import { WhiteboardService, whiteboardTools } from './whiteboard';
 import { TtsService } from './tts';
 import { VoiceService } from './voice';
 import { DecisionModelManager } from './decisionSetup';
@@ -182,6 +183,7 @@ const tts = new TtsService(settings);
 const decisionManager = new DecisionModelManager(DATA_DIR);
 const ollama = new OllamaManager(DATA_DIR);
 const meetings = new MeetingService(db, voice, hub);
+const whiteboards = new WhiteboardService(db, hub);
 const workspaceOps = new WorkspaceOpsService(db, store, secrets);
 const channelTunnel = new ChannelTunnelService();
 // Sends each conversation to AgentsView, when its address is set.
@@ -350,6 +352,7 @@ const workspaceIndexRegistry = new WorkspaceIndexRegistry(16, {
 });
 const costProxy = new LlmCostProxy({ maxBodyBytes: CONFIG.costProxyMaxBodyMb * 1024 * 1024 });
 orchestrator.useMeetings(meetings);
+orchestrator.useWhiteboards(whiteboards);
 orchestrator.costProxy = costProxy;
 gateway.register([
   outboxTool((id) => outbox.list(id)),
@@ -376,6 +379,7 @@ gateway.register([
     defaultMaxChars: () => CONFIG.workspaceIndexMaxChars,
   }),
   meetingTranscriptTool(meetings),
+  ...whiteboardTools(whiteboards),
   // Background jobs (Settings → Tools → Tool library): granted only to turns of chats that may edit files while they are on.
   ...jobTools(() => settings.limits().jobMaxHours),
   ...browserTools(browser),
@@ -680,6 +684,7 @@ const app = createApp({
   decisionManager,
   ollama,
   meetings,
+  whiteboards,
   ops: workspaceOps,
   channelTunnel,
   clis,

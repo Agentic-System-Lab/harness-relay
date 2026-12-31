@@ -51,6 +51,7 @@ src/
   shared/projectAsk.ts     「詢問整個專案」與專案訊息純邏輯不變量：專案頁預設詢問首席成員、閒置廣播提醒、送出後自動展開回答面板守衛（`projectAskAutoOpensPanel`、`resolveAutoOpenProjectAsk`）、頁首按鈕狀態與開啟目標（`projectAskButtonStatus`、`projectAskHeaderOpenTarget`、`summarizeProjectAsks`）、情境／診斷／唯讀入口與跨重整未讀規則（`projectAskScenario`、`projectAskShowsDiagnose`、`projectAskEntryWakesTask`、`projectAskIsUnread`、`projectAskSeenAdvances`）、`toLead` 任務隔離、內容／編輯／上傳隔離／無工具守衛（`projectAskHasContent`、`projectAskCanEdit`、`projectAskUploadsAllowed`、`projectAskToolless`）、背景提交與追問守衛、唯讀任務推薦條件、明確啟動專案調整檢視守衛、專案訊息時間排序預設值與比較器（最新優先／最舊優先），以及即時 SSE 增量與單調合併規則（對應 `bend/projects.bend`）
   shared/crossProject.ts   跨專案關聯與首席對首席通訊純函式不變量：建立連結與循環依賴檢核（`canCreateProjectLink`、`crossProjectLinkClosesDependsCycle`）、關聯意圖白名單、權限天花板、半自動送出／接收狀態機（`crossProjectSendDisposition`、`crossProjectTargetAction`、`crossProjectRequestAutoApplies`）、`<task-relay>` 解析器（`splitRelayBlocks`），以及固定 token 預算的 `<linked_projects>` 渲染器（對應 `bend/projects.bend`）
   shared/projectShare.ts   專案分享純邏輯不變量與驗證器：子頁檔名（`index.html`、`task-<n>.html`）與錨點白名單、`relay-share-page:` 連結建立與解析、檢視器連結安全分類（`classifyViewerLink`）、上傳模式（`projectShareUploadMode`）、任務資格與建立關卡（`projectTaskShareable`、`projectShareCanCreate`）以及隱私過濾（`projectLedgerShareable`、`projectMessageShareable`，於 `bend/project_share.bend` 證明）
+  shared/whiteboard.ts     階層式流程白板純邏輯（空心／實心填色編碼、空心藍圖鎖定、無環限深多層頁樹、封存排除、子頁進度彙總、版本視覺差異、階段自動排版、SVG／Markdown／零 JS 分享頁匯出、藍圖轉專案規劃、`<whiteboard-patch>` 解析器，於 `bend/whiteboard.bend` 證明）
   shared/workspaceAsk.ts   全工作區「快速問首席成員」純邏輯不變量：嚴格唯讀／絕不喚醒／不掛載本機工作目錄執行政策（`workspaceAskRunPolicy`）、內容與隔離上傳附件沙箱守衛（`workspaceAskHasContent`、`workspaceAskUploadsAllowed`）、背景送出／提交／狀態守衛與站內白名單導向規則（對話、自動任務、專案、設定、快捷入口，對應 `bend/features.bend`）
   server/tailscale.ts       從 Tailscale Serve 取得手機用的私有 HTTPS 網址；桌面 App 也用它設定分享
   shared/auth.ts           讓瀏覽器登入（伺服器與介面共用）：一次性代碼（Crockford base 32）、連結的 #code= 片段、瀏覽器的名稱、金鑰標頭
@@ -267,6 +268,7 @@ src/
     tts.ts                 語音輸出（TtsService）：設定持久化（含 `streamRead` 與自訂參考音檔逐字稿）、透過鎖定主機且不跟隨轉址的 `pinnedSend()` 呼叫雲端 OpenAI 相容 `/audio/speech`、依平台與 GPU 差異化選配的本機神經語音（Apple Silicon MLX Metal GPU `mlx-metal` 與 Linux x64／arm64（含 DGX Spark／GB10 與 Jetson 統一記憶體主機）／WSL2／Windows x64 NVIDIA CUDA GPU `qwen-cuda` 執行固定版 `Qwen/Qwen3-TTS-12Hz-0.6B-Base`，CUDA 13.0+ 自動採用 `cu130` wheel，支援中英等多國語言與 3–10 秒台灣音色零樣本複製，內建 `assets/tts-ref-tw-female.wav` 並可上傳／試聽／重置自訂 WAV；跨平台 CPU `sherpa-cpu` 使用 `sherpa-onnx` + Kokoro v1.1；含 GPU VRAM／統一記憶體／系統 RAM 適配偵測、SHA-256 驗證、序列化常駐工作行程與自動退回、繁中口語用語與 OOV 符號正規化、明確逾時處理、暫存 WAV 即時清除）、有界 LRU 音訊快取，以及以 `llmComplete()` 產生並可退回規則摘要的第三階段口語簡報
     ttsWorker.ts           常駐 stdin/stdout JSON-lines 本機語音工作行程（`LocalTtsWorker` 呼叫固定版 `sherpa-onnx` v2.0.3 `libsherpa-onnx-c-api` 支援 CPU，`MlxTtsWorker` 呼叫 Apple Silicon Metal `mlx-audio` Qwen3-TTS 0.6B Base，`CudaTtsWorker` 呼叫 PyTorch CUDA `qwen-tts` Qwen3-TTS 0.6B Base；由 `process.ts` 管理、不開 TCP 埠、強制離線且關閉遙測、閒置 10 分鐘退出、伺服器重啟或 stdin EOF 時乾淨結束不留殘留）
     meetings.ts            會議筆記（MeetingService）：伺服器上一次只錄一場，分頁不見時暫停，每個音訊串流依序交給 VoiceService 轉錄，存進 SQLite、經 SSE 送出；綁定所屬對話的 meeting_transcript 工具
+    whiteboard.ts          階層式流程白板（WhiteboardService）：SQLite 持久化白板、多層頁面、節點評論與版本快照、專案／對話範圍解析、SSE 即時推播、綁定任務自動翻實心、精簡 `<whiteboard_state>` 提示注入與內建 `whiteboard_*` Gateway MCP 工具
     diarization.ts         會議筆記可選的本機多人語者區分（sherpa-onnx，模型固定版本並檢查 checksum，需要時才下載），一場會議各段之間的說話者只在記憶體裡對應
     cliInstall.ts          從設定頁把 CLI 裝進專屬的資料夾（資料資料夾中的 clis/<provider>）：用 npm（僅對需要的配方以 `--allow-scripts` 明確允許其安裝腳本，其餘一律停用腳本，並清除繼承的 `npm_config_*` 腳本與 prefix 覆寫；Claude Code、Codex 與 Copilot 沒有 npm 時，先把 Node.js 官方版本放進資料夾，核對過檢查碼）、官方腳本（bash，或 Windows 上的 PowerShell 或 Git Bash，以那個資料夾當家目錄）或 uv（缺少時先裝進資料夾）（CLI_RECIPES），在背景安裝、確認能執行、拿掉它在資料夾外留下指向資料夾的連結（Windows 上則把使用者的 PATH 還原成腳本執行前的樣子），能在原處更新（新版能執行前把資料夾移到旁邊，不能執行就移回來；被換下的那份留著供退回，退回時放回它並刪掉較新的那份），也能再移除
     cliReplacing.ts        設定正在替換程式的 CLI（更新，或換回保留的那份）：替換期間不會用它開始執行
@@ -318,6 +320,8 @@ src/
     report.ts              用電子郵件回報問題：信件的主旨與內容、一起附上的資訊、截圖的連結、mailto 與 Gmail 連結（報告太長放不進連結時改用剪貼簿）
     sharePage.tsx          從畫面上的聊天室做出分享頁（複製、拿掉不要的、樣式、圖片轉成 data URL 並控制在 10 MB 內、附檔的佔位連結）；要分享的訊息裡的檔案連結
     projectShare.ts        純專案分享建構器：靜態 SVG 任務依賴地圖、專案總覽 HTML、任務子頁頂部導覽列、OG 摘要／成員、Markdown 匯出與跨任務附檔選取邏輯
+    whiteboard.ts          流程白板純用戶端輔助：縮放／符合畫面計算、七階段範例藍圖範本，以及 SVG／PNG／Markdown／JSON 下載工具
+    whiteboard.css         WhiteboardPanel 樣式（建築格線畫布、深淺色 WCAG AA 三角色空心／實心 tokens、頁樹選單、評論抽屜、差異列與響應式觸控版面）
     projectSharePage.tsx   離屏 React 任務對話渲染器與多頁專案分享打包器（`index.html`＋`task-<n>.html`）
     tools.ts               團隊編輯器的工具選擇：工具庫項目、依 CLI 的預設、成員的例外設定
     leadCard.ts            設定 → 成員 → 首席成員：整張卡片唯一的「儲存」，各列的草稿（和已儲存的設定不同的部分），自訂代理設定那一列的輔助函式
@@ -425,7 +429,7 @@ src/
                            NewSchedule（「新自動任務」頁面）、NewProject（「新專案」頁面）、
                            ReportDialog（側邊欄的「回報問題」）、StarDialog（它旁邊的星星：到 GitHub 給 repo 一顆星星）、
                            VersionSettings（設定 → 進階 → 版本）、UpdateDialog（新版本，只提示一次）、
-                           TaskBoard（專案看板，#/task/<id>；樣式在 src/web/taskBoard.css）、TaskMap（它的任務地圖，由 src/web/taskMap.ts 排版）、CrossProjectPanel（專案看板上的關聯專案、對外共享帳本與半自動首席對首席通訊面板）、CrossProjectRelayList（具限定高度捲動、搜尋、意圖／狀態過濾與排序的跨專案往來紀錄元件，供 CrossProjectPanel 與 ProjectsMapView 共用）、ProjectsMapView（全站跨專案關聯地圖 #/projects/map，具備 SVG 連線路由、縮放／全覽／拖曳、精簡詳細切換與全螢幕檢視，由 src/web/projectsMap.ts 排版）、
+                           TaskBoard（專案看板，#/task/<id>；樣式在 src/web/taskBoard.css）、TaskMap（它的任務地圖，由 src/web/taskMap.ts 排版）、WhiteboardPanel（階層式空心／實心流程白板，供對話側邊欄與專案頁共用，含多層頁樹、釘選評論、藍圖鎖定、版本差異、匯出與全螢幕）、CrossProjectPanel（專案看板上的關聯專案、對外共享帳本與半自動首席對首席通訊面板）、CrossProjectRelayList（具限定高度捲動、搜尋、意圖／狀態過濾與排序的跨專案往來紀錄元件，供 CrossProjectPanel 與 ProjectsMapView 共用）、ProjectsMapView（全站跨專案關聯地圖 #/projects/map，具備 SVG 連線路由、縮放／全覽／拖曳、精簡詳細切換與全螢幕檢視，由 src/web/projectsMap.ts 排版）、
                            TaskDepends（DependsPicker 與 DependsEditor：任務依賴哪些任務）、TaskDialogs（轉成專案、專案設定、移動警告，以及新專案共用的欄位）、ProjectAdjustments（看板上 lead 建議的調整）、
                            ChecksEditor、ChecksCard（團隊檢查：設定，以及對話裡的檢查卡片）、PublishDialog、PublishSettings（發布到雲端，以及設定 → 進階 → 發布到雲端）、
                            ResultCard（成果卡片，經 filePlaces.ts 開啟）、PdfPreview（檔案面板裡的 PDF，用 pdf.js 繪製）、AgentEnvSettings（設定 → 成員 → 各登入成員卡片裡的環境變數摺疊區）、createMenu（新對話 ▾ 和首頁的選項）、
@@ -1158,6 +1162,23 @@ Docker 映像檔（`Dockerfile`，[用 Docker 執行](docker.zh-TW.md)）設定�
 | `POST /api/conversations/:id/meeting/import` | `{ text, title? }` → `{ meeting }`：匯入貼上或上傳的純文字、VTT 或 SRT 逐字稿（上限 512 KB，拒絕含 NUL 位元組的內容） |
 | `POST /api/conversations/:id/meeting/summarize` | `{ runner?, template?, instructions?, elapsedMs? }` → `{ meeting }`：結束進行中錄音、重設提示游標並觸發摘要回合（`runner: 'lead'` 僅執行首席成員，對話還沒有團隊時給它一人的團隊：首席 agent 的 CLI、帳號、模型與推理強度，以它的 CLI 命名，不先設計團隊：`Orchestrator.leadAlone()`，執行開始時才成為團隊，`soleMember`；設計等待確認、對話忙碌或首席 agent 現在無法執行時不給，摘要照全團隊的方式送出；`'team'` 由全團隊協作；`template`：`auto`（預設，自動偵測：格式交給成員決定）、`onepage`、`decisions` 或 `client`，沒給或其他值都當成 `auto`：`meetingSummaryTemplate()`；選填的 `instructions` 字串由 `meetingSummaryInstructions()` 正規化並限制在 `MEETING_LIMITS.maxSummaryInstructionsChars` 字元內） |
 | `DELETE /api/conversations/:id/meeting` | → `{ meeting }`：清除逐字稿段落與速記並重設回 `'prep'` |
+| `GET /api/whiteboards/:scope/:scopeId` | → `{ board: WhiteboardView \| null }`：讀取對話或專案的流程白板（`scope` 為 `'conversation'` 或 `'project'`） |
+| `POST /api/whiteboards/:scope/:scopeId` | `{ title?, initialPageTitle?, legend? }` → `{ board }`：建立或取得該範圍的白板 |
+| `PATCH /api/whiteboards/:scope/:scopeId` | `{ title?, legend? }` → `{ board }`：更新白板標題與三色角色圖例 |
+| `POST /api/whiteboards/:scope/:scopeId/pages` | `{ title?, parentPageId?, parentTargetId?, sortOrder?, archived?, graph? }` → `{ board, page }`：新增頁面（若為新建空白根頁則自動沿用） |
+| `PUT /api/whiteboards/:scope/:scopeId/pages/:pageId` | `{ title?, parentPageId?, parentTargetId?, sortOrder?, archived?, graph? }` → `{ board, page }`：更新該白板既有的頁面（找不到回 404；拒絕循環、超深或封存最後一頁） |
+| `DELETE /api/whiteboards/:scope/:scopeId/pages/:pageId` | → `{ board }`：刪除頁面（最後一個啟用頁面不可刪除，回 400） |
+| `POST /api/whiteboards/:scope/:scopeId/nodes/status` | `{ updates: [{ pageId?, nodeId, status, evidence?, refs? }] }` → `{ board, updated, missing }`：批次切換空心／實心狀態（含 `refs` 清理與批次上限） |
+| `POST /api/whiteboards/:scope/:scopeId/comments` | `{ pageId, targetType?, targetId?, x?, y?, body, authorName? }` → `{ board, comment }`：新增錨點評論 |
+| `PATCH /api/whiteboards/:scope/:scopeId/comments/:commentId` | `{ body?, status?, resolution? }` → `{ board }`：編輯、標記已解決或重開評論 |
+| `DELETE /api/whiteboards/:scope/:scopeId/comments/:commentId` | → `{ board }`：刪除評論 |
+| `POST /api/whiteboards/:scope/:scopeId/comments/send` | `{ conversationId?, commentIds?, targetAgent? }` → `{ board, messageId, queued, conversationId, sentCount }`：將未解決評論打包為 `<whiteboard_comments>` 送入對話或專案任務 |
+| `POST /api/whiteboards/:scope/:scopeId/revisions` | `{ kind?, label?, summary?, resetToPlanned? }` → `{ board, revision }`：建立快照或鎖定空心藍圖（`blueprint_lock`） |
+| `GET /api/whiteboards/:scope/:scopeId/revisions/:revId` | → `{ revision }`：讀取指定版本快照 |
+| `GET /api/whiteboards/:scope/:scopeId/diff` | `?from=<revId>&to=<revId\|current>` → `{ diff }`：計算版本間節點結構與空心／實心差異 |
+| `GET /api/whiteboards/:scope/:scopeId/export` | `?format=svg\|md\|json&theme=dark\|light&pageId=...`：匯出獨立 SVG（附 `Content-Security-Policy: sandbox`）、Markdown 或 JSON |
+| `POST /api/whiteboards/conversation/:scopeId/clone-to-project` | `{ groupId, title? }` → `{ group, board }`：將對話白板複製至經 `PUT /api/groups/:id/task` 建立的專案 |
+| `POST /api/groups/:id/task/plan-from-whiteboard` | `{ pageId? }` → `TaskBoard`：由專案白板頂層階段與箭頭產生待確認的 `ProjectPlan` |
 
 建立對話與傳送訊息可附上 `requestId`（隨機 32 位小寫十六進位字元）。同一路徑用相同 ID 與內容重試，回傳原對話或原本的 `queued` 結果。不同內容使用同一 ID 會收到 409。
 
@@ -1685,6 +1706,7 @@ npx vitest test/store.test.ts
 - `test/i18n.test.ts`：語言偵測（伺服器 header 與瀏覽器）、語言在非同步工作中的傳遞、雙語範本、兩份介面字典結構相同、專案區塊沒套用的原因（前面的程式碼區塊沒結尾、聊天可能把它顯示成程式碼、Harness Relay 沒能寫入）與確認任務後少掉什麼，兩種語言都有、各語言的訊息在要用時才載入，且語言切換顯示的名稱和各語言訊息裡的一致、最後選的語言才會顯示（即使先選的較晚載入完成）、載入不了的選擇會回報（除非之後又選了別的）。
 - `test/voice.test.ts`：用假的下載、程序與引擎測試語音輸入：固定版本的下載清單、背景安裝（引擎、模型、檢查），涵蓋 Linux、macOS 預編譯 Metal 版（優先於 Homebrew、`RELAY_VOICE_ENGINE_BASE_URL` 鏡像站覆寫、自訂目錄移除與沿用既有 Homebrew 執行檔）與 macOS 的 Homebrew 備援、`.github/workflows/whisper-macos.yml` 合約檢查、SHA-256 不符、取消、硬碟空間、自訂引擎路徑、引擎無法啟動、引擎只聽 127.0.0.1 並藏在隨機路徑後、語音轉文字與辨識語言、切換與刪除模型、設定，以及 HTTP 路由。也測試從 `RELAY_VOICE_MODEL_BASE_URL` 與 `RELAY_VOICE_ENGINE_BASE_URL` 指定的資料夾下載（鏡像給的內容不同時會被 SHA-256 擋下），以及 `RELAY_VOICE_DIR` 指定的資料夾：引擎提供的是 Harness Relay 自己的空資料夾（絕不是使用者自己的 `public`），在那裡移除語音輸入只刪 Harness Relay 的檔案，資料夾變空才一起刪掉。設了 `RELAY_VOICE_PROVIDED` 時：照原樣使用那裡的檔案、顯示為已附帶，絕不在那裡下載、移除或寫入任何東西（安裝、取消與每一種刪除都以請求的語言拒絕）。
 - `test/diarization.test.ts`：用假的下載與假的 sherpa-onnx 測試會議筆記的多人語者分離（`src/server/diarization.ts`）：固定版本的封存檔與模型、WAV 標頭與切片、解析執行檔的輸出、兩種語言的說話者名稱、靠 anchor 讓各段的說話者一致、結束時的全域分群只精排它自己標的；安裝（檢查 SHA-256，並開啟）、把多人的一段拆成數段、`mic-only` 模式下分離 `me` 音軌、捨棄時丟掉排隊中的片段、切換模式時清掉狀態；暖機（關閉時不跑、一次一個、`WARM_AGAIN_MS` 內不重跑但過了會、安裝完一定跑、關機時停止），以及暖機中移除（同時再移除一次會被拒絕，暖機的程序結束後才刪檔案）；設了 `RELAY_VOICE_PROVIDED` 時，照原樣使用隨安裝附帶的檔案，絕不安裝或移除。
+- `test/whiteboard.test.ts`：階層式流程白板：共用純邏輯（三角色正規化、座標邊界限制、無環且有深度上限的樹狀頁面、封存排除、子頁全部實心時建議父節點翻實心、版本比對、決定性自動排版、每頁獨立 `<defs>` ID 的防 XSS SVG、Markdown、免 JS 專案分享 HTML、`<whiteboard_comments>` 跳脫、`<whiteboard-patch>` 解析、`blueprintToPlannedThreads`）、SQLite `WhiteboardService` 與 HTTP 路由（跨來源 403、跨白板 `pageId` 隔離、封存／刪除最後一頁防呆、評論派送、版本快照與 Diff、沙盒化 SVG 匯出、`clone-to-project`、`plan-from-whiteboard`）、限範圍 `whiteboard_*` MCP 工具與金鑰遮罩、`<whiteboard-patch>` 持久化，以及 `TaskReview` 手動／自動連動翻實心。
 - `test/meetings.test.ts`：會議筆記：還在途中時使用者按了停止的「結束並摘要」，在錄音停止、說話者整理之前就被拒絕（`STOP_HELD`），在它每段等待中（整理說話者、找首席成員）按下的，也在逐字稿的游標移動或送出任何東西之前就被拒絕；依停頓切音訊（`meetingCutter`）、共用的工具（時間戳記、標題、WebVTT 與文字逐字稿、逐字稿上傳檔案驗證與 UTF-8／UTF-16 解碼（`isTranscriptFileType()`、`validateTranscriptFileMeta()`、`decodeTranscriptBytes()`、`validateTranscriptUpload()`）、摘要提示、每種摘要格式、預設的「自動偵測」把格式交給成員決定，以及選填的其他整理需求（`meetingSummaryInstructions()`、不切斷代理字對的截斷與中英文單／多行提示格式）；認得整理會議的要求靠它的第一行，`isMeetingSummaryRequest()`；對話依哪一則回覆命名，`meetingSummaryTitleFrom()`；對話還沒有團隊時只由首席成員整理，以首席 agent 的 CLI 命名，但設計等待確認時不會）、`MeetingService` 與它的 HTTP 路由（同時只錄一場、透過 SSE 轉文字、空檔、加星號、租約、轉錄中捨棄或刪除對話、提示標籤經過跳脫、`meeting_transcript` 只限它的對話、匯入、拒絕二進位與超長內容、篩選、摘要）；瀏覽器端（`src/web/meetingCapture.ts`、`src/web/meetingSetup.ts`）：每種桌面 app 與瀏覽器能擷取什麼、分辨開始失敗的原因（關掉選擇畫面、macOS 的選擇畫面 10 秒內沒選、系統拒絕擷取螢幕）、什麼時候先暖機語音引擎（只在開始或繼續錄音之前），以及語音引擎的安裝按鈕什麼時候也一起安裝語者分離，還有依 app 與系統說明要到哪裡允許系統聲音。
 - `test/meeting-capture.test.ts`：用假的媒體、音訊節點與計時器測試瀏覽器端的會議擷取（`src/web/meetingCapture.ts` 的 `MeetingCaptureSession`）：還沒要媒體就拒絕的情況（沒有來源、沒有 `AudioContext`）；沒有系統聲音或一開始就已結束（macOS 拒絕「系統錄音」）：只有它時算失敗，有麥克風時繼續並附上提醒，並停止分享讓系統的指示消失；分享的影像軌保留但停用（停止它會讓 loopback 聲音中斷），擷取畫面時則播放它；依 app 與瀏覽器決定的音訊模式，以及先要分享再要麥克風、並包含系統聲音；分享結束（沒有麥克風時剛才說的話照樣送出、工作階段結束；有麥克風時提醒分享已停止、它的音量表歸零，除非擷取畫面否則停止分享）；麥克風或選擇畫面被拒絕，以及已允許的麥克風在音訊接不上時也會停止；worklet 接到靜音的 gain 節點，與 ScriptProcessor 的備援；停止（每條音軌、context、Wake Lock 與計時器；切段器裡還有的語音照樣送出，`flush: false` 時丟掉）。
 - `test/voice-web.test.ts`：瀏覽器端的語音輸入：WAV 編碼、靜音判斷、把辨識結果插入游標處，以及麥克風、設定頁與會議筆記顯示的狀態（隨安裝附帶的檔案不提供安裝、下載或移除；所選模型不在其中時改帶到設定頁，`meetingSetupAsks()`）。

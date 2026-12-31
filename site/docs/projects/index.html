@@ -261,6 +261,7 @@
           <li><a href="#messages">Send and find project messages</a></li>
           <li><a href="#review">Review the division of work</a></li>
           <li><a href="#membership">Move tasks and manage the project</a></li>
+          <li><a href="#whiteboard">Workflow whiteboard</a></li>
           <li><a href="#share">Share a project</a></li>
           <li><a href="#cross-project">Link related projects &amp; lead-to-lead relay</a></li>
           <li><a href="#trouble">If something goes wrong</a></li>
@@ -565,6 +566,40 @@
             <li>
               <b>Make it a plain group</b>, in the project's <b>⋯</b>, stops the sharing and deletes the board’s cards, goal attachments and
               project messages (asked first); the group keeps its goal. Deleting a project removes its board and messages. By default its chats move back to <b>Chats</b>. Choosing <b>Also delete the chats in it</b> permanently deletes those chats and their unshared changes.
+            </li>
+          </ul>
+        </section>
+
+        <section id="whiteboard" aria-labelledby="whiteboard-title">
+          <h2 id="whiteboard-title">Workflow whiteboard</h2>
+          <p>
+            Open the persistent multi-layer <b>Workflow whiteboard</b> from any chat’s <b>⋯ → Whiteboard</b> menu or
+            directly on a project page to design complex AI, code, and human workflows visually before building—and track
+            what is actually built at a glance.
+          </p>
+          <ul>
+            <li>
+              <b>Dual visual encoding:</b> node colors mark who runs each step—<b>Code</b> (grey), <b>AI</b> (blue), and
+              <b>Human</b> (orange)—while fill marks completion: <b>hollow outline</b> for agreed blueprint steps not yet
+              built, and <b>solid fill</b> once implemented and verified with evidence.
+            </li>
+            <li>
+              <b>Multi-level drill-down &amp; archive:</b> start with an overview layer of numbered stages and feedback
+              loops, then drill into any stage or node as a nested child page (up to 12 levels deep) from the top-left
+              layer tree or breadcrumbs. Move older iterations into <b>Archived</b> without losing history; when every
+              node in a child layer turns solid, the parent node prompts you to flip it solid too.
+            </li>
+            <li>
+              <b>Anchored comments, blueprint lock &amp; diff:</b> pin comments directly on nodes or stages and click
+              <b>Send comments to team</b> to revise the diagram in chat. Lock the agreed design with
+              <b>Lock hollow blueprint</b> to save a clean hollow snapshot (<code>V2</code>, <code>V3</code>…), and use
+              <b>Diff</b> anytime to highlight newly solidified, added, removed, or changed nodes.
+            </li>
+            <li>
+              <b>Blueprint to execution &amp; export:</b> promote a chat whiteboard into a new project in one click,
+              generate a proposed project plan with stage dependencies directly from the whiteboard, link nodes to tasks
+              so they solidify on completion (or after manual approval), export as <b>SVG, PNG, Markdown, or JSON</b>,
+              or include the multi-page whiteboard inside a shared project link.
             </li>
           </ul>
         </section>

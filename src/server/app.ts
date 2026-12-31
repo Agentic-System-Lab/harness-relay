@@ -101,6 +101,7 @@ import {
   PROJECT_BRIEF_LIMITS,
   PROJECT_PLAN_LIMITS,
   TASK_LIMITS,
+  WHITEBOARD_LIMITS,
   LANGS,
   PROVIDER_LABEL,
   isOpenProvider,
@@ -334,6 +335,14 @@ import {
 } from './validate';
 import { buildMeetingSummaryPrompt, meetingSummaryInstructions, meetingSummaryTemplate } from '../shared/meeting';
 import { MeetingService } from './meetings';
+import { WhiteboardService, isWhiteboardScope } from './whiteboard';
+import {
+  exportWhiteboardMarkdown,
+  exportWhiteboardPageSvg,
+  formatWhiteboardCommentsPrompt,
+  sanitizeNodeRef,
+  whiteboardCommentDispatchAllowed,
+} from '../shared/whiteboard';
 import { TtsService } from './tts';
 import { VoiceService } from './voice';
 import { existingFolder, systemFolderPicker, type FolderPicker } from './folderPicker';
@@ -373,6 +382,8 @@ export interface AppDeps {
   openDryRun?: OpenDryRunService;
   /** Local meeting notes; created on demand when not given. */
   meetings?: MeetingService;
+  /** Hierarchical workflow whiteboard; created on demand when not given. */
+  whiteboards?: WhiteboardService;
   /** Universal workspace operations (Action Guard, Inbound Channels, Ops Audit); created when not given. */
   ops?: WorkspaceOpsService;
   /** Isolated public webhook ingress & one-click tunnel manager; created when not given. */
@@ -663,6 +674,7 @@ export function createApp({
   probeCustomAcp = probeCustomAcpHarness,
   openDryRun = new OpenDryRunService({ settings, providers }),
   meetings = new MeetingService(store.database, voice, hub),
+  whiteboards = new WhiteboardService(store.database, hub),
   ops = new WorkspaceOpsService(store.database, store),
   channelTunnel = new ChannelTunnelService(),
   clis = new CliInstaller(settings, { changed: (p) => providers.invalidate(p), busy: () => orchestrator.anyRunning() }),
@@ -2776,6 +2788,270 @@ export function createApp({
   // --- Meeting notes -------------------------------------------------------------
 
   if (!orchestrator.meetings) orchestrator.useMeetings(meetings);
+  if (!orchestrator.whiteboards) orchestrator.useWhiteboards?.(whiteboards);
+
+  // ---- Hierarchical Workflow Whiteboard -----------------------------------
+  const wbScope = (rawScope: string, rawId: string) => {
+    if (!isWhiteboardScope(rawScope)) throw new HttpError(400, t().invalidField('scope'));
+    if (!rawId) throw new HttpError(400, t().invalidField('scopeId'));
+    return { scope: rawScope, scopeId: rawId };
+  };
+
+  app.get('/api/whiteboards/:scope/:scopeId', (c) => {
+    const { scope, scopeId } = wbScope(c.req.param('scope'), c.req.param('scopeId'));
+    whiteboards.assertScopeExists(scope, scopeId);
+    return c.json({ board: whiteboards.get(scope, scopeId) });
+  });
+
+  app.post('/api/whiteboards/:scope/:scopeId', async (c) => {
+    const { scope, scopeId } = wbScope(c.req.param('scope'), c.req.param('scopeId'));
+    const b = await body<{ title?: unknown; initialPageTitle?: unknown }>(c);
+    const board = whiteboards.getOrCreate(scope, scopeId, {
+      title: typeof b.title === 'string' ? b.title : undefined,
+      initialPageTitle: typeof b.initialPageTitle === 'string' ? b.initialPageTitle : undefined,
+      lang: currentLang(),
+    });
+    return c.json({ board });
+  });
+
+  app.patch('/api/whiteboards/:scope/:scopeId', async (c) => {
+    const { scope, scopeId } = wbScope(c.req.param('scope'), c.req.param('scopeId'));
+    const b = await body<{ title?: unknown; legend?: unknown }>(c);
+    const board = whiteboards.updateMeta(scope, scopeId, {
+      ...(b.title !== undefined ? { title: typeof b.title === 'string' ? b.title : '' } : {}),
+      ...(b.legend !== undefined ? { legend: b.legend } : {}),
+    });
+    return c.json({ board });
+  });
+
+  app.post('/api/whiteboards/:scope/:scopeId/pages', async (c) => {
+    const { scope, scopeId } = wbScope(c.req.param('scope'), c.req.param('scopeId'));
+    const b = await body<{
+      pageId?: unknown;
+      title?: unknown;
+      parentPageId?: unknown;
+      parentTargetId?: unknown;
+      sortOrder?: unknown;
+      archived?: unknown;
+      graph?: unknown;
+    }>(c);
+    const res = whiteboards.upsertPage(
+      scope,
+      scopeId,
+      {
+        pageId: typeof b.pageId === 'string' ? b.pageId : undefined,
+        title: typeof b.title === 'string' ? b.title : undefined,
+        parentPageId: b.parentPageId === null || typeof b.parentPageId === 'string' ? (b.parentPageId as string | null) : undefined,
+        parentTargetId: b.parentTargetId === null || typeof b.parentTargetId === 'string' ? (b.parentTargetId as string | null) : undefined,
+        sortOrder: typeof b.sortOrder === 'number' ? b.sortOrder : undefined,
+        archived: typeof b.archived === 'boolean' ? b.archived : undefined,
+        graph: b.graph,
+      },
+      currentLang(),
+    );
+    return c.json(res);
+  });
+
+  app.put('/api/whiteboards/:scope/:scopeId/pages/:pageId', async (c) => {
+    const { scope, scopeId } = wbScope(c.req.param('scope'), c.req.param('scopeId'));
+    const pageId = c.req.param('pageId');
+    const b = await body<{
+      title?: unknown;
+      parentPageId?: unknown;
+      parentTargetId?: unknown;
+      sortOrder?: unknown;
+      archived?: unknown;
+      graph?: unknown;
+    }>(c);
+    const res = whiteboards.upsertPage(
+      scope,
+      scopeId,
+      {
+        pageId,
+        requireExisting: true,
+        title: typeof b.title === 'string' ? b.title : undefined,
+        parentPageId: b.parentPageId === null || typeof b.parentPageId === 'string' ? (b.parentPageId as string | null) : undefined,
+        parentTargetId: b.parentTargetId === null || typeof b.parentTargetId === 'string' ? (b.parentTargetId as string | null) : undefined,
+        sortOrder: typeof b.sortOrder === 'number' ? b.sortOrder : undefined,
+        archived: typeof b.archived === 'boolean' ? b.archived : undefined,
+        graph: b.graph,
+      },
+      currentLang(),
+    );
+    return c.json(res);
+  });
+
+  app.delete('/api/whiteboards/:scope/:scopeId/pages/:pageId', (c) => {
+    const { scope, scopeId } = wbScope(c.req.param('scope'), c.req.param('scopeId'));
+    const board = whiteboards.deletePage(scope, scopeId, c.req.param('pageId'));
+    return c.json({ board });
+  });
+
+  app.post('/api/whiteboards/:scope/:scopeId/nodes/status', async (c) => {
+    const { scope, scopeId } = wbScope(c.req.param('scope'), c.req.param('scopeId'));
+    const b = await body<{ updates?: unknown }>(c);
+    if (!Array.isArray(b.updates)) throw new HttpError(400, t().invalidField('updates'));
+    const updates = b.updates.slice(0, WHITEBOARD_LIMITS.maxNodesPerPage).flatMap((u) => {
+      if (!u || typeof u !== 'object' || Array.isArray(u)) return [];
+      const o = u as Record<string, unknown>;
+      if (typeof o.nodeId !== 'string' || typeof o.status !== 'string') return [];
+      const refs = o.refs && typeof o.refs === 'object' && !Array.isArray(o.refs) ? sanitizeNodeRef(o.refs) : undefined;
+      return [
+        {
+          nodeId: o.nodeId,
+          status: o.status as 'planned' | 'in_progress' | 'done' | 'blocked',
+          ...(typeof o.pageId === 'string' ? { pageId: o.pageId } : {}),
+          ...(typeof o.evidence === 'string' ? { evidence: o.evidence } : {}),
+          ...(refs ? { refs } : {}),
+        },
+      ];
+    });
+    return c.json(whiteboards.setNodeStatuses(scope, scopeId, updates));
+  });
+
+  app.post('/api/whiteboards/:scope/:scopeId/comments', async (c) => {
+    const { scope, scopeId } = wbScope(c.req.param('scope'), c.req.param('scopeId'));
+    const b = await body<{
+      pageId?: unknown;
+      targetType?: unknown;
+      targetId?: unknown;
+      x?: unknown;
+      y?: unknown;
+      body?: unknown;
+      authorName?: unknown;
+    }>(c);
+    if (typeof b.pageId !== 'string' || !b.pageId) throw new HttpError(400, t().invalidField('pageId'));
+    const res = whiteboards.addComment(scope, scopeId, {
+      pageId: b.pageId,
+      targetType: typeof b.targetType === 'string' ? (b.targetType as 'node' | 'group' | 'edge' | 'canvas') : 'canvas',
+      targetId: typeof b.targetId === 'string' ? b.targetId : undefined,
+      x: typeof b.x === 'number' ? b.x : undefined,
+      y: typeof b.y === 'number' ? b.y : undefined,
+      body: typeof b.body === 'string' ? b.body : '',
+      authorKind: 'user',
+      authorName: typeof b.authorName === 'string' ? b.authorName : 'User',
+    });
+    return c.json(res);
+  });
+
+  app.patch('/api/whiteboards/:scope/:scopeId/comments/:commentId', async (c) => {
+    const { scope, scopeId } = wbScope(c.req.param('scope'), c.req.param('scopeId'));
+    const b = await body<{ body?: unknown; status?: unknown; resolution?: unknown }>(c);
+    const board = whiteboards.updateComment(scope, scopeId, c.req.param('commentId'), {
+      ...(typeof b.body === 'string' ? { body: b.body } : {}),
+      ...(b.status === 'open' || b.status === 'resolved' ? { status: b.status } : {}),
+      ...(typeof b.resolution === 'string' ? { resolution: b.resolution } : {}),
+    });
+    return c.json({ board });
+  });
+
+  app.delete('/api/whiteboards/:scope/:scopeId/comments/:commentId', (c) => {
+    const { scope, scopeId } = wbScope(c.req.param('scope'), c.req.param('scopeId'));
+    return c.json({ board: whiteboards.deleteComment(scope, scopeId, c.req.param('commentId')) });
+  });
+
+  app.post('/api/whiteboards/:scope/:scopeId/comments/send', async (c) => {
+    const { scope, scopeId } = wbScope(c.req.param('scope'), c.req.param('scopeId'));
+    const board = whiteboards.get(scope, scopeId);
+    if (!board) throw new HttpError(404, 'Whiteboard not found');
+    const b = await body<{ conversationId?: unknown; commentIds?: unknown; targetAgent?: unknown }>(c);
+    let targetConvId = scope === 'conversation' ? scopeId : typeof b.conversationId === 'string' ? b.conversationId : '';
+    if (scope === 'project') {
+      const threads = store.taskThreads(scopeId);
+      if (!targetConvId) {
+        const discovery = threads.find((th) => th.role === 'discovery');
+        targetConvId = discovery?.id ?? threads[0]?.id ?? '';
+      }
+      if (!targetConvId || !threads.some((th) => th.id === targetConvId)) {
+        throw new HttpError(400, t().invalidField('conversationId'));
+      }
+    }
+    const idFilter = Array.isArray(b.commentIds) ? new Set(b.commentIds.filter((x): x is string => typeof x === 'string')) : null;
+    const eligible = board.comments.filter((cm) => whiteboardCommentDispatchAllowed(cm.status) && (!idFilter || idFilter.has(cm.id)));
+    if (!eligible.length) throw new HttpError(400, 'No open comments to send');
+    const rawPrompt = formatWhiteboardCommentsPrompt(board, eligible, currentLang());
+    const mention = typeof b.targetAgent === 'string' && b.targetAgent.trim() ? `@${b.targetAgent.trim().replace(/^@/, '')} ` : '';
+    const sendRes = await orchestrator.send(targetConvId, `${mention}${rawPrompt}`);
+    const latestUserMsgId = store.get(targetConvId)?.messages.findLast((m) => m.author.kind === 'user')?.id ?? `queued-${Date.now()}`;
+    const updated = whiteboards.markCommentsSent(
+      scope,
+      scopeId,
+      eligible.map((cm) => cm.id),
+      latestUserMsgId,
+    );
+    return c.json({
+      board: updated,
+      messageId: latestUserMsgId,
+      queued: sendRes.queued,
+      conversationId: targetConvId,
+      sentCount: eligible.length,
+    });
+  });
+
+  app.post('/api/whiteboards/:scope/:scopeId/revisions', async (c) => {
+    const { scope, scopeId } = wbScope(c.req.param('scope'), c.req.param('scopeId'));
+    const b = await body<{ kind?: unknown; label?: unknown; summary?: unknown; resetToPlanned?: unknown }>(c);
+    const res = whiteboards.createRevision(scope, scopeId, {
+      kind: b.kind === 'blueprint_lock' ? 'blueprint_lock' : 'snapshot',
+      label: typeof b.label === 'string' ? b.label : undefined,
+      summary: typeof b.summary === 'string' ? b.summary : undefined,
+      resetToPlanned: typeof b.resetToPlanned === 'boolean' ? b.resetToPlanned : undefined,
+      createdBy: 'User',
+    });
+    return c.json(res);
+  });
+
+  app.get('/api/whiteboards/:scope/:scopeId/revisions/:revId', (c) => {
+    const { scope, scopeId } = wbScope(c.req.param('scope'), c.req.param('scopeId'));
+    return c.json({ revision: whiteboards.getRevision(scope, scopeId, c.req.param('revId')) });
+  });
+
+  app.get('/api/whiteboards/:scope/:scopeId/diff', (c) => {
+    const { scope, scopeId } = wbScope(c.req.param('scope'), c.req.param('scopeId'));
+    const fromId = c.req.query('from') ?? '';
+    const toId = c.req.query('to') ?? 'current';
+    if (!fromId) throw new HttpError(400, t().invalidField('from'));
+    return c.json({ diff: whiteboards.diffRevisions(scope, scopeId, fromId, toId) });
+  });
+
+  app.get('/api/whiteboards/:scope/:scopeId/export', (c) => {
+    const { scope, scopeId } = wbScope(c.req.param('scope'), c.req.param('scopeId'));
+    const board = whiteboards.get(scope, scopeId);
+    if (!board) throw new HttpError(404, 'Whiteboard not found');
+    const format = c.req.query('format') ?? 'svg';
+    const theme = c.req.query('theme') === 'light' ? 'light' : 'dark';
+    const pageId = c.req.query('pageId');
+    const lang = currentLang();
+    if (format === 'json') {
+      return c.json(board);
+    }
+    if (format === 'md' || format === 'markdown') {
+      return c.text(exportWhiteboardMarkdown(board, lang), 200, { 'Content-Type': 'text/markdown; charset=utf-8' });
+    }
+    const page = (pageId ? board.pages.find((p) => p.id === pageId) : undefined) ?? board.pages.find((p) => !p.archived) ?? board.pages[0];
+    if (!page) throw new HttpError(404, 'Page not found');
+    const svg = exportWhiteboardPageSvg(board, page, { theme, lang });
+    return c.text(svg, 200, {
+      'Content-Type': 'image/svg+xml; charset=utf-8',
+      'Content-Security-Policy': 'sandbox',
+      'Content-Disposition': 'attachment; filename="whiteboard.svg"',
+    });
+  });
+
+  app.post('/api/whiteboards/conversation/:scopeId/clone-to-project', async (c) => {
+    const convId = c.req.param('scopeId');
+    getConv(convId);
+    const srcBoard = whiteboards.get('conversation', convId);
+    if (!srcBoard) throw new HttpError(404, 'Whiteboard not found');
+    const b = await body<{ groupId?: unknown; title?: unknown }>(c);
+    const groupId = typeof b.groupId === 'string' ? b.groupId.trim() : '';
+    const group = groupId ? store.getGroup(groupId) : undefined;
+    if (!group?.task) throw new HttpError(404, t().groupNotFound);
+    const title = typeof b.title === 'string' && b.title.trim() ? b.title.trim() : undefined;
+    const projectBoard = whiteboards.cloneToProject(convId, group.id, title);
+    hub.emitGlobal({ type: 'board_changed', groupId: group.id, at: Date.now() });
+    return c.json({ group, board: projectBoard });
+  });
 
   app.get('/api/meetings/active', (c) => c.json({ active: meetings.active() }));
 
@@ -3092,6 +3368,7 @@ export function createApp({
       }
       await previews.stop(projectPreviewOwner(id));
       store.deleteGroup(id);
+      whiteboards.deleteForScope('project', id);
       orchestrator.removeProjectAskFiles(id);
     });
     const now = Date.now();
@@ -3356,7 +3633,9 @@ export function createApp({
     }
     // A plain group again: the lead agent's plan for its chats, under way or waiting, goes with the project.
     const linkedPartnerIds = !b.task ? store.linkedProjectSummaries(group.id).map((lp) => lp.projectId) : [];
-    if (!b.task) orchestrator.prepareProjectRemoval(group.id);
+    if (!b.task) {
+      orchestrator.prepareProjectRemoval(group.id);
+    }
     const reviewBefore = group.task?.review ?? 'auto';
     const threads = b.task ? [] : store.taskThreads(group.id).map((thread) => thread.id);
     if (
@@ -3387,6 +3666,7 @@ export function createApp({
     }
     // A plain group again: a review its chats waited for is settled, and any board preview stops.
     if (!b.task) {
+      whiteboards.deleteForScope('project', group.id);
       orchestrator.removeProjectAskFiles(group.id);
       await previews.stop(projectPreviewOwner(group.id));
       orchestrator.leftProject(group.id, threads);
@@ -3685,6 +3965,13 @@ export function createApp({
     if (b.mode !== 'review' && b.mode !== 'auto') throw new HttpError(400, t().invalidField('mode'));
     const request = b.request === undefined ? '' : taskText(b.request, 'request', REVISE_REQUEST_MAX);
     orchestrator.planProject(group.id, b.mode, request);
+    return c.json(orchestrator.taskBoard(group.id));
+  });
+
+  app.post('/api/groups/:id/task/plan-from-whiteboard', async (c) => {
+    const group = getTaskGroup(c.req.param('id'));
+    const b = await body<{ pageId?: unknown }>(c);
+    orchestrator.planProjectFromWhiteboard(group.id, typeof b.pageId === 'string' ? b.pageId : undefined);
     return c.json(orchestrator.taskBoard(group.id));
   });
 

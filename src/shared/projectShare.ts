@@ -105,7 +105,15 @@ export function projectTaskShareable(streaming: boolean, messageCount: number): 
 
 /** Whether any optional project content section is enabled in `sections`. */
 export function hasProjectShareContent(sections: ProjectShareSections, selectedTaskCount: number): boolean {
-  return sections.goal || sections.map || sections.board || sections.messages || sections.ledger || selectedTaskCount > 0;
+  return (
+    sections.goal ||
+    sections.map ||
+    sections.board ||
+    sections.messages ||
+    sections.ledger ||
+    Boolean(sections.whiteboard) ||
+    selectedTaskCount > 0
+  );
 }
 
 /**
@@ -163,6 +171,7 @@ export function defaultProjectShareSections(o: {
   hasCards: boolean;
   hasMessages: boolean;
   hasActiveLedger: boolean;
+  hasWhiteboard?: boolean;
 }): ProjectShareSections {
   return {
     goal: true,
@@ -170,5 +179,6 @@ export function defaultProjectShareSections(o: {
     board: o.hasCards,
     messages: o.hasMessages,
     ledger: o.hasActiveLedger,
+    ...(o.hasWhiteboard ? { whiteboard: true } : {}),
   };
 }

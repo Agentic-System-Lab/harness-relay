@@ -1522,6 +1522,63 @@ const MIGRATIONS: string[] = [
      created_at      INTEGER NOT NULL
    );
    CREATE INDEX IF NOT EXISTS ops_audit_log_created ON ops_audit_log(created_at DESC);`,
+  // Hierarchical Workflow Whiteboard (Blueprint Canvas): boards, multi-layer pages, anchored comments, and revisions.
+  `CREATE TABLE IF NOT EXISTS whiteboards (
+     id                 TEXT PRIMARY KEY,
+     scope              TEXT NOT NULL,
+     scope_id           TEXT NOT NULL,
+     title              TEXT NOT NULL,
+     version            INTEGER NOT NULL DEFAULT 1,
+     locked_revision_id TEXT,
+     legend_json        TEXT,
+     created_at         INTEGER NOT NULL,
+     updated_at         INTEGER NOT NULL,
+     UNIQUE(scope, scope_id)
+   );
+   CREATE INDEX IF NOT EXISTS whiteboards_scope ON whiteboards(scope, scope_id);
+   CREATE TABLE IF NOT EXISTS whiteboard_pages (
+     id               TEXT PRIMARY KEY,
+     board_id         TEXT NOT NULL REFERENCES whiteboards(id) ON DELETE CASCADE,
+     title            TEXT NOT NULL,
+     parent_page_id   TEXT,
+     parent_target_id TEXT,
+     sort_order       INTEGER NOT NULL DEFAULT 0,
+     archived         INTEGER NOT NULL DEFAULT 0,
+     graph_json       TEXT NOT NULL,
+     created_at       INTEGER NOT NULL,
+     updated_at       INTEGER NOT NULL
+   );
+   CREATE INDEX IF NOT EXISTS whiteboard_pages_board ON whiteboard_pages(board_id, archived, sort_order);
+   CREATE TABLE IF NOT EXISTS whiteboard_comments (
+     id              TEXT PRIMARY KEY,
+     board_id        TEXT NOT NULL REFERENCES whiteboards(id) ON DELETE CASCADE,
+     page_id         TEXT NOT NULL REFERENCES whiteboard_pages(id) ON DELETE CASCADE,
+     target_type     TEXT NOT NULL,
+     target_id       TEXT,
+     x               REAL,
+     y               REAL,
+     body            TEXT NOT NULL,
+     author_kind     TEXT NOT NULL,
+     author_name     TEXT NOT NULL,
+     status          TEXT NOT NULL DEFAULT 'open',
+     resolution      TEXT,
+     sent_message_id TEXT,
+     created_at      INTEGER NOT NULL,
+     updated_at      INTEGER NOT NULL
+   );
+   CREATE INDEX IF NOT EXISTS whiteboard_comments_board ON whiteboard_comments(board_id, page_id, status);
+   CREATE TABLE IF NOT EXISTS whiteboard_revisions (
+     id         TEXT PRIMARY KEY,
+     board_id   TEXT NOT NULL REFERENCES whiteboards(id) ON DELETE CASCADE,
+     version    INTEGER NOT NULL,
+     label      TEXT NOT NULL,
+     kind       TEXT NOT NULL,
+     summary    TEXT,
+     pages_json TEXT NOT NULL,
+     created_at INTEGER NOT NULL,
+     created_by TEXT NOT NULL
+   );
+   CREATE INDEX IF NOT EXISTS whiteboard_revisions_board ON whiteboard_revisions(board_id, version DESC);`,
 ];
 
 /**

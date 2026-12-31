@@ -27,6 +27,7 @@ import {
   type TaskCardStatus,
   type TaskThread,
   type TechDepth,
+  type WhiteboardView,
 } from '../../shared/types';
 import {
   buildPlanQuestionExplainPrompt,
@@ -119,6 +120,7 @@ import {
   SlidersIcon,
   SparkleIcon,
   TrashIcon,
+  WhiteboardIcon,
 } from './icons';
 import { Deferred, lazyPart } from './Deferred';
 import { ProjectMessages } from './ProjectMessages';
@@ -144,6 +146,7 @@ import { dependsGraph, type DependsGraph } from '../../shared/taskDepends';
 /** The Files and App preview panels, loaded when first opened (as the chat's). */
 const FileBrowser = lazyPart(() => import('./FileBrowser').then((m) => m.FileBrowser));
 const AppPreview = lazyPart(() => import('./AppPreview').then((m) => m.AppPreview));
+const WhiteboardPanel = lazyPart(() => import('./WhiteboardPanel').then((m) => m.WhiteboardPanel));
 
 /** How often the board looks again while it is on screen (the sidebar's list is polled as often). */
 const POLL_MS = 4000;
@@ -635,12 +638,26 @@ export function TaskBoard({
     }
   }, [id]);
 
+  const [projectWhiteboard, setProjectWhiteboard] = useState<WhiteboardView | null | undefined>(undefined);
+  const wbAsked = useRef(0);
+  const loadWhiteboard = useCallback(async () => {
+    const n = ++wbAsked.current;
+    try {
+      const res = await api.getWhiteboard('project', id);
+      if (n !== wbAsked.current) return;
+      setProjectWhiteboard(res.board);
+    } catch {
+      /* keep current whiteboard state on transient poll/SSE error */
+    }
+  }, [id]);
+
   const hasStreamingAsk = Boolean(
     board?.asks?.some((a) => a.status === 'streaming') || board?.messages.some((m) => m.ask?.status === 'streaming'),
   );
   useEffect(() => {
     lastBoardJson.current = '';
     setBoard(undefined);
+    setProjectWhiteboard(undefined);
     setRootsOpen(false);
     setLedger([]);
     setLedgerLoaded(false);
@@ -648,16 +665,25 @@ export function TaskBoard({
     dispatchLedger({ type: 'reset-all' });
     void load();
     void loadLedger();
-    // P2 B9: subscribe to global SSE push events for immediate TaskBoard & Ledger refresh (with polling fallback).
+    void loadWhiteboard();
+    // P2 B9: subscribe to global SSE push events for immediate TaskBoard, Ledger & Whiteboard refresh (with polling fallback).
     let es: EventSource | undefined;
     if (typeof EventSource !== 'undefined') {
       try {
         es = new EventSource(api.globalEventsUrl(id));
-        es.onmessage = () => {
-          if (document.visibilityState === 'visible') {
-            void load();
-            void loadLedger();
+        es.onmessage = (ev) => {
+          if (document.visibilityState !== 'visible') return;
+          try {
+            const parsed = JSON.parse(ev.data) as { type?: string };
+            if (parsed.type === 'whiteboard_changed') {
+              void loadWhiteboard();
+              return;
+            }
+          } catch {
+            /* refresh all on unrecognized payload */
           }
+          void load();
+          void loadLedger();
         };
       } catch {
         /* fallback to polling */
@@ -667,13 +693,14 @@ export function TaskBoard({
       if (document.visibilityState === 'visible') {
         void load();
         void loadLedger();
+        void loadWhiteboard();
       }
     }, POLL_MS);
     return () => {
       clearInterval(timer);
       es?.close();
     };
-  }, [id, load, loadLedger]);
+  }, [id, load, loadLedger, loadWhiteboard]);
 
   // Poll slightly faster while any Ask-the-Project run is answering in the background so status updates promptly.
   useEffect(() => {
@@ -1145,6 +1172,15 @@ export function TaskBoard({
                     />
                   )}
                 </button>
+                <button
+                  type="button"
+                  className="ghost small-button task-whiteboard-btn"
+                  onClick={() => scrollInContainer(document.getElementById(`${id}-whiteboard`), { behavior: 'smooth', block: 'start' })}
+                  title={t.whiteboard.buttonTitle}
+                >
+                  <WhiteboardIcon size={14} />
+                  <span className="task-band-btn-label">{t.whiteboard.button}</span>
+                </button>
                 {board.root && (
                   <button
                     type="button"
@@ -1226,6 +1262,16 @@ export function TaskBoard({
                     />
                   )}
                   {askOverview.buttonStatus !== 'idle' && <span className="visually-hidden"> · {askHeaderTitle}</span>}
+                </button>
+                <button
+                  type="button"
+                  className="ghost small-button task-whiteboard-btn"
+                  onClick={() => scrollInContainer(document.getElementById(`${id}-whiteboard`), { behavior: 'smooth', block: 'start' })}
+                  title={t.whiteboard.buttonTitle}
+                  data-testid="project-whiteboard-jump"
+                >
+                  <WhiteboardIcon size={14} />
+                  <span className="ellipsis">{t.whiteboard.button}</span>
                 </button>
                 {/* The whole project's files, every chat's folder in it (only read here). */}
                 {board.root && (
@@ -1667,6 +1713,23 @@ export function TaskBoard({
                 <p className="task-empty">{k.noThreads}</p>
               );
             })()}
+          </section>
+
+          <section className="task-section project-whiteboard-section" aria-labelledby={`${id}-whiteboard`}>
+            <h2 id={`${id}-whiteboard`}>{t.whiteboard.panelTitle}</h2>
+            <Deferred>
+              <WhiteboardPanel
+                scope="project"
+                scopeId={id}
+                variant="inline"
+                board={projectWhiteboard}
+                onBoardChange={setProjectWhiteboard}
+                projectThreads={threads}
+                onProjectAction={() => {
+                  void Promise.all([load(), loadWhiteboard(), onChanged?.()]);
+                }}
+              />
+            </Deferred>
           </section>
 
           <section className="task-section project-ledger-section" aria-labelledby={`${id}-ledger`}>

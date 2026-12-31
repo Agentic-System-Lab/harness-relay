@@ -16,6 +16,7 @@ import {
   type ShareFileInfo,
   type SharedPage,
   type TaskBoard,
+  type WhiteboardView,
 } from '../../shared/types';
 import {
   defaultProjectShareSections,
@@ -96,18 +97,24 @@ export function ProjectShareDialog({ board, threads, ledger, onClose }: Props) {
   // Load full Conversation objects + project brief text on mount so we can extract linked files and copy Markdown.
   const [convMap, setConvMap] = useState<Record<string, Conversation>>({});
   const [briefText, setBriefText] = useState<string>('');
+  const [whiteboard, setWhiteboard] = useState<WhiteboardView | null>(null);
   const [loadingData, setLoadingData] = useState(true);
 
   useEffect(() => {
     let alive = true;
     const loadAll = async () => {
       try {
-        const [briefRes, ...convs] = await Promise.all([
+        const [briefRes, wbRes, ...convs] = await Promise.all([
           api.projectBrief(board.groupId).catch(() => ({ brief: '' })),
+          api.getWhiteboard('project', board.groupId).catch(() => ({ board: null })),
           ...threads.map((c) => api.getConversation(c.id).catch(() => undefined)),
         ]);
         if (!alive) return;
         setBriefText(briefRes.brief ?? '');
+        setWhiteboard(wbRes.board ?? null);
+        if (wbRes.board?.pages.some((pg) => !pg.archived)) {
+          setSections((prev) => (prev.whiteboard === undefined ? { ...prev, whiteboard: true } : prev));
+        }
         const map: Record<string, Conversation> = {};
         for (const conv of convs) {
           if (conv) map[conv.id] = conv;
@@ -253,6 +260,7 @@ export function ProjectShareDialog({ board, threads, ledger, onClose }: Props) {
       ledger,
       sections,
       briefText,
+      whiteboard,
       t,
     });
 
@@ -274,6 +282,7 @@ export function ProjectShareDialog({ board, threads, ledger, onClose }: Props) {
         ledger,
         sections,
         briefText,
+        whiteboard,
         files: take,
         providers,
         avatarsEnabled,
@@ -377,6 +386,18 @@ export function ProjectShareDialog({ board, threads, ledger, onClose }: Props) {
               <label className="check-row">
                 <input type="checkbox" checked={sections.map} onChange={() => toggleSection('map')} />
                 <span>{p.sectionMap}</span>
+              </label>
+            )}
+            {whiteboard && whiteboard.pages.some((pg) => !pg.archived) && (
+              <label className="check-row">
+                <input
+                  type="checkbox"
+                  checked={Boolean(sections.whiteboard)}
+                  onChange={() => setSections((prev) => ({ ...prev, whiteboard: !prev.whiteboard }))}
+                />
+                <span>
+                  {p.sectionWhiteboard} <span className="muted small">({whiteboard.pages.filter((pg) => !pg.archived).length})</span>
+                </span>
               </label>
             )}
             {board.cards.length > 0 && (

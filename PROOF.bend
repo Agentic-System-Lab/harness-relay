@@ -26,6 +26,7 @@ import ./bend/open_dry_run.bend as OpenDryRun
 import ./bend/chat_clarify.bend as ChatClarify
 import ./bend/workspace_ops.bend as WorkOps
 import ./bend/coaching.bend as Coach
+import ./bend/whiteboard.bend as WB
 import ./LAWS.bend as Laws
 
 # ============================================================================
@@ -16373,6 +16374,96 @@ def Laws.workspace_ask_guide_rejects_invalid_refs(c, a, l, act, sec):
       {==}
 
 def Laws.workspace_ask_guide_accepts_complete_valid():
+  {==}
+
+# --- 28. Hierarchical Workflow Whiteboard ----------------------------------
+
+def Laws.wb_planned_is_hollow():
+  {==}
+
+def Laws.wb_done_is_solid():
+  {==}
+
+def Laws.wb_blueprint_lock_always_hollow(s):
+  {==}
+
+def Laws.wb_reparent_rejects_self(d, m):
+  {==}
+
+def Laws.wb_reparent_rejects_descendant(s, m):
+  match s:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.wb_reparent_rejects_deep(s, d):
+  match s d:
+    case False{} False{}:
+      {==}
+    case False{} True{}:
+      {==}
+    case True{} _:
+      {==}
+
+def Laws.wb_archived_excluded_from_active():
+  {==}
+
+def Laws.wb_empty_child_never_suggests_solid(all_done, parent):
+  {==}
+
+def Laws.wb_done_parent_never_suggests_solid(has_c, all_done):
+  match has_c all_done:
+    case False{} _:
+      {==}
+    case True{} False{}:
+      {==}
+    case True{} True{}:
+      {==}
+
+def Laws.wb_incomplete_children_never_suggest_solid(has_c, parent):
+  match has_c:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.wb_diff_planned_to_done_solidifies(ch):
+  {==}
+
+def Laws.wb_diff_done_to_planned_reopens(ch):
+  {==}
+
+def Laws.wb_diff_new_node_added(f, t, ch):
+  {==}
+
+def Laws.wb_diff_missing_node_removed(f, t, ch):
+  {==}
+
+def Laws.wb_resolved_comment_never_dispatched():
+  {==}
+
+def Laws.wb_manual_review_blocks_unapproved_solidify(s):
+  match s:
+    case WB.StatusDone{}:
+      {==}
+    case WB.StatusPlanned{}:
+      {==}
+    case WB.StatusInProgress{}:
+      {==}
+    case WB.StatusBlocked{}:
+      {==}
+
+def Laws.wb_done_node_solidify_idempotent(r, a):
+  match r a:
+    case WB.ReviewAuto{} _:
+      {==}
+    case WB.ReviewManual{} False{}:
+      {==}
+    case WB.ReviewManual{} True{}:
+      {==}
+
+def Laws.wb_project_chat_uses_project_scope():
   {==}
 
 # --- Unborn nested git repository staging recovery (`src/server/workspace.ts`) ---

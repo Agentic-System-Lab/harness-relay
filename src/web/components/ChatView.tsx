@@ -24,6 +24,7 @@ import {
   type ServerEvent,
   type SkillRequest,
   type TechDepth,
+  type WhiteboardView,
 } from '../../shared/types';
 import { api, ApiError, orCreateCwd, type AttachmentUpload } from '../api';
 import { prefersReducedMotion, scrollInContainer } from '../scroll';
@@ -140,6 +141,7 @@ import {
   ComputerIcon,
   FolderIcon,
   MeetingIcon,
+  WhiteboardIcon,
   MoreIcon,
   PanelIcon,
   PinIcon,
@@ -185,6 +187,7 @@ import type { FilePlace } from './ResultCard';
 const AppPreview = lazyPart(() => import('./AppPreview').then((m) => m.AppPreview));
 const ComputerPanel = lazyPart(() => import('./ComputerPanel').then((m) => m.ComputerPanel));
 const MeetingPanel = lazyPart(() => import('./MeetingPanel').then((m) => m.MeetingPanel));
+const WhiteboardPanel = lazyPart(() => import('./WhiteboardPanel').then((m) => m.WhiteboardPanel));
 const FileBrowser = lazyPart(() => import('./FileBrowser').then((m) => m.FileBrowser));
 const ScheduleDrawer = lazyPart(() => import('./ScheduleDrawer').then((m) => m.ScheduleDrawer));
 const ShareDialog = lazyPart(() => import('./ShareDialog').then((m) => m.ShareDialog));
@@ -704,6 +707,8 @@ export function ChatView({
   // Local meeting notes side panel (shares the same right-hand slot with AppPreview, ComputerPanel and HtmlWidgetPanel).
   const [meeting, setMeeting] = useState<MeetingView | null>(null);
   const [meetingOpen, setMeetingOpen] = useState(() => Boolean(openMeeting));
+  const [whiteboard, setWhiteboard] = useState<WhiteboardView | null>(null);
+  const [whiteboardOpen, setWhiteboardOpen] = useState(false);
   const [meetingSummaryToken, setMeetingSummaryToken] = useState(() => (openMeeting?.summarize ? openMeeting.token : 0));
   const [meetingJump, setMeetingJump] = useState<{ ms: number; token: number }>();
   const [attachFile, setAttachFile] = useState<{ file: File; token: number }>();
@@ -870,17 +875,51 @@ export function ChatView({
     const seen = artifactDealt.current.seen;
     const candidate = autoOpenHtmlArtifact(artifacts, {
       isFresh: (msgId) => seen.fresh(msgId),
-      panelOpen: Boolean((appPreview && !previewHidden) || computerOpen || meetingOpen || activeArtifactKey || sideFollowUp),
+      panelOpen: Boolean(
+        (appPreview && !previewHidden) || computerOpen || meetingOpen || whiteboardOpen || activeArtifactKey || sideFollowUp,
+      ),
       narrow: matchMedia('(max-width: 1100px)').matches,
     });
     seen.dealt(finished);
     if (candidate) openArtifact(candidate.key);
-  }, [state.conv, artifacts, appPreview, previewHidden, computerOpen, meetingOpen, activeArtifactKey, sideFollowUp, openArtifact]);
+  }, [
+    state.conv,
+    artifacts,
+    appPreview,
+    previewHidden,
+    computerOpen,
+    meetingOpen,
+    whiteboardOpen,
+    activeArtifactKey,
+    sideFollowUp,
+    openArtifact,
+  ]);
+
+  const whiteboardScope = useMemo(() => {
+    const convSummary = conversations?.find((c) => c.id === id);
+    const projectGroup = convSummary?.groupId ? groups?.find((g) => g.id === convSummary.groupId && g.task) : undefined;
+    return projectGroup ? { scope: 'project' as const, scopeId: projectGroup.id } : { scope: 'conversation' as const, scopeId: id };
+  }, [conversations, groups, id]);
+
+  useEffect(() => {
+    let live = true;
+    setWhiteboard(null);
+    api.getWhiteboard(whiteboardScope.scope, whiteboardScope.scopeId).then(
+      (r) => {
+        if (live) setWhiteboard(r.board);
+      },
+      () => undefined,
+    );
+    return () => {
+      live = false;
+    };
+  }, [whiteboardScope.scope, whiteboardScope.scopeId]);
 
   useEffect(() => {
     if (!openMeeting) return;
     setAppPreview(null);
     setComputerOpen(false);
+    setWhiteboardOpen(false);
     closeArtifact();
     setSideFollowUp(null);
     setMeetingOpen(true);
@@ -897,6 +936,7 @@ export function ChatView({
         if (r.meeting && (r.meeting.status === 'recording' || r.meeting.status === 'paused')) {
           closeArtifact();
           setSideFollowUp(null);
+          setWhiteboardOpen(false);
           setMeetingOpen(true);
         }
       },
@@ -914,6 +954,7 @@ export function ChatView({
       if ((e as CustomEvent<string>).detail !== id) return;
       setAppPreview(null);
       setMeetingOpen(false);
+      setWhiteboardOpen(false);
       closeArtifact();
       setSideFollowUp(null);
       setComputerOpen(true);
@@ -925,6 +966,7 @@ export function ChatView({
     if (appPreview) {
       setComputerOpen(false);
       setMeetingOpen(false);
+      setWhiteboardOpen(false);
       closeArtifact();
       setSideFollowUp(null);
     }
@@ -932,6 +974,7 @@ export function ChatView({
   useEffect(() => {
     closeArtifact();
     setSideFollowUp(null);
+    setWhiteboardOpen(false);
   }, [id, closeArtifact]);
   const openFilePreview = useCallback((target: PreviewSelection) => {
     setFilesOpen(false);
@@ -1305,6 +1348,10 @@ export function ChatView({
         } else {
           // Flush any queued deltas before non-delta events so exact event ordering is always preserved.
           flushDeltas();
+        }
+        if (e.type === 'whiteboard') {
+          setWhiteboard(e.board);
+          return;
         }
         if (e.type === 'meeting') {
           setMeeting(e.meeting);
@@ -2289,7 +2336,7 @@ export function ChatView({
 
   return (
     <div
-      className={`${(appPreview && !previewHidden) || computerOpen || meetingOpen || activeArtifactKey || (sideFollowUp && sideFollowUpReply) ? 'chat previewing' : 'chat'}${focusOn ? ' focus-reading' : ''}`}
+      className={`${(appPreview && !previewHidden) || computerOpen || meetingOpen || whiteboardOpen || activeArtifactKey || (sideFollowUp && sideFollowUpReply) ? 'chat previewing' : 'chat'}${focusOn ? ' focus-reading' : ''}`}
       ref={chatRef}
       style={previewWidth === undefined ? undefined : { ['--preview-width' as string]: `${previewWidth}px` }}
     >
@@ -2476,6 +2523,7 @@ export function ChatView({
                       if (!meetingOpen) {
                         setAppPreview(null);
                         setComputerOpen(false);
+                        setWhiteboardOpen(false);
                         closeArtifact();
                         setSideFollowUp(null);
                       }
@@ -2490,6 +2538,26 @@ export function ChatView({
             })()}
             <button
               type="button"
+              className={`ghost small-button head-button whiteboard-head-button ${whiteboardOpen ? 'on' : ''}`}
+              aria-pressed={whiteboardOpen}
+              title={t.whiteboard.buttonTitle}
+              data-testid="chat-whiteboard-btn"
+              onClick={openFromHead(() => {
+                if (!whiteboardOpen) {
+                  setAppPreview(null);
+                  setComputerOpen(false);
+                  setMeetingOpen(false);
+                  closeArtifact();
+                  setSideFollowUp(null);
+                }
+                setWhiteboardOpen((open) => !open);
+              })}
+            >
+              <WhiteboardIcon size={16} />
+              <span className="button-label">{t.whiteboard.button}</span>
+            </button>
+            <button
+              type="button"
               className={`ghost small-button head-button computer-head-button ${computerOpen ? 'on' : ''}`}
               aria-pressed={computerOpen}
               title={t.computer.buttonTitle}
@@ -2497,6 +2565,7 @@ export function ChatView({
                 if (!computerOpen) {
                   setAppPreview(null);
                   setMeetingOpen(false);
+                  setWhiteboardOpen(false);
                   closeArtifact();
                   setSideFollowUp(null);
                 }
@@ -3340,6 +3409,26 @@ export function ChatView({
       {share && (
         <Deferred onClose={() => setShare(null)}>
           <ShareDialog conv={conv} upTo={share.upTo} chat={() => chatRef.current} onClose={() => setShare(null)} />
+        </Deferred>
+      )}
+      {whiteboardOpen && (
+        <Deferred onClose={() => setWhiteboardOpen(false)}>
+          <WhiteboardPanel
+            scope={whiteboardScope.scope}
+            scopeId={whiteboardScope.scopeId}
+            board={whiteboard}
+            onBoardChange={setWhiteboard}
+            variant="panel"
+            targetConversationId={conv.id}
+            onClose={() => setWhiteboardOpen(false)}
+            onResize={resizePreview}
+            onProjectAction={(res) => {
+              if (res.kind === 'project' && res.groupId) {
+                onChangedRef.current();
+                location.hash = hashFor({ page: 'task', id: res.groupId });
+              }
+            }}
+          />
         </Deferred>
       )}
       {meetingOpen && (

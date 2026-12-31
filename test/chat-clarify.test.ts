@@ -54,7 +54,7 @@ afterAll(() => removeTree(root, { restore: true }));
 
 describe('Item 1: on-demand relay_guide covers schedule and generative-ui with compact briefing indexes', () => {
   it('compresses schedule proposals and generative UI into compact self-sufficient indexes and serves full guides via relay_guide', async () => {
-    expect(RELAY_GUIDE_TOPICS).toEqual(['handoffs', 'preview', 'schedule', 'generative-ui']);
+    expect(RELAY_GUIDE_TOPICS).toEqual(['handoffs', 'preview', 'schedule', 'generative-ui', 'whiteboard']);
 
     const compactSchedule = proposalRules(false);
     const fullSchedule = scheduleGuide();

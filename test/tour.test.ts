@@ -356,7 +356,7 @@ describe('guided tour', () => {
     // The topics changed? Raise TOUR_VERSION in src/web/tour.ts and give it to each topic changed, so
     // that browsers which read them are asked about them again, then update both values here. For a
     // change not worth asking about again (a typo), update only the fingerprint.
-    expect({ version: TOUR_VERSION, fingerprint }).toEqual({ version: 100, fingerprint: 'f59a72bb84e7' });
+    expect({ version: TOUR_VERSION, fingerprint }).toEqual({ version: 101, fingerprint: '4ccfdc71da46' });
     const mindsetIdx = TOUR_STEPS.findIndex((s) => s.id === 'mindset');
     expect(mindsetIdx).toBe(3);
     expect(en.tour.steps[mindsetIdx]!.body).toContain('sandboxed edits');
@@ -388,9 +388,11 @@ describe('guided tour', () => {
     const tasksIdx = TOUR_STEPS.findIndex((s) => s.id === 'tasks');
     expect(en.tour.steps[tasksIdx]!.body).toContain('auto-advance');
     expect(en.tour.steps[tasksIdx]!.body).toContain('extra folders');
+    expect(en.tour.steps[tasksIdx]!.body).toContain('whiteboards');
     expect(en.tour.steps[tasksIdx]!.body).toContain('share');
     expect(zhTW.tour.steps[tasksIdx]!.body).toContain('自動往下進行');
     expect(zhTW.tour.steps[tasksIdx]!.body).toContain('多資料夾');
+    expect(zhTW.tour.steps[tasksIdx]!.body).toContain('流程白板');
     expect(zhTW.tour.steps[tasksIdx]!.body).toContain('分享');
     const appsIdx = TOUR_STEPS.findIndex((s) => s.id === 'apps');
     expect(en.tour.steps[appsIdx]!.body).toContain('custom ACP');

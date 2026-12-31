@@ -590,3 +590,35 @@ export function SkipForwardIcon({ size }: { size?: number }) {
     </Svg>
   );
 }
+
+/** Hierarchical workflow whiteboard: connected blueprint nodes inside a canvas frame. */
+export function WhiteboardIcon({ size }: { size?: number }) {
+  return (
+    <Svg size={size}>
+      <rect x="3" y="4" width="18" height="16" rx="2.5" />
+      <rect x="6" y="7.5" width="4.5" height="3.5" rx="0.8" />
+      <rect x="13.5" y="13" width="4.5" height="3.5" rx="0.8" />
+      <path d="M10.5 9.25h2a1.5 1.5 0 0 1 1.5 1.5V13" />
+    </Svg>
+  );
+}
+
+/** Speech bubble with lines: anchored whiteboard comments. */
+export function CommentBubbleIcon({ size }: { size?: number }) {
+  return (
+    <Svg size={size}>
+      <path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5Z" />
+    </Svg>
+  );
+}
+
+/** Stacked layers: multi-level whiteboard page hierarchy. */
+export function LayersIcon({ size }: { size?: number }) {
+  return (
+    <Svg size={size}>
+      <polygon points="12 2 2 7 12 12 22 7 12 2" />
+      <polyline points="2 12 12 17 22 12" />
+      <polyline points="2 17 12 22 22 17" />
+    </Svg>
+  );
+}

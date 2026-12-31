@@ -225,12 +225,14 @@ a.group-board {
 /* When the sticky bar is narrow (phones or desktop with side panel open), collapse Files, Share & Project settings
    to compact icon buttons while keeping Ask lead labelled; below 360px collapse all four to icons. */
 @container (max-width: 560px) {
+  .task-band-actions .task-whiteboard-btn .task-band-btn-label,
   .task-band-actions .task-files .task-band-btn-label,
   .task-band-actions .task-share .task-band-btn-label,
   .task-band-actions .task-adjust .task-band-btn-label {
     display: none;
   }
 
+  .task-band-actions .task-whiteboard-btn,
   .task-band-actions .task-files,
   .task-band-actions .task-share,
   .task-band-actions .task-adjust {
@@ -245,6 +247,7 @@ a.group-board {
   }
 
   .task-band-actions .task-ask-lead-btn,
+  .task-band-actions .task-whiteboard-btn,
   .task-band-actions .task-files,
   .task-band-actions .task-share,
   .task-band-actions .task-adjust {
@@ -2493,6 +2496,7 @@ a.task-badge span {
 }
 
 .task-ask-lead-btn,
+.task-whiteboard-btn,
 .task-files,
 .task-share,
 .task-adjust {
@@ -4806,4 +4810,37 @@ a.task-badge span {
     padding-block: 12px;
     line-height: 20px;
   }
+}
+
+/* Read-only zero-JS embedded whiteboard inside shared project pages (site/share). */
+.wb-share {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.wb-share-page {
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface);
+  overflow: hidden;
+}
+
+.wb-share-page > summary {
+  cursor: pointer;
+  padding: 10px 14px;
+  font-weight: 600;
+  font-size: 13.5px;
+}
+
+.wb-share-svg {
+  overflow-x: auto;
+  padding: 8px;
+  border-top: 1px solid var(--border);
+}
+
+.wb-share-svg svg {
+  display: block;
+  max-width: none;
+  height: auto;
 }
