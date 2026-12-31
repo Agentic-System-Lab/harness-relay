@@ -898,7 +898,16 @@ test('missing GitHub CLI and browser install in their rows and refresh after com
     route.fulfill({ json: { status: states.github === 'ready' ? 'signed-out' : 'missing' } }),
   );
   await page.route('**/api/tools', async (route) => {
-    const response = await route.fetch();
+    // Retry transient keep-alive resets on Windows when route.fetch() hits an idle socket closing during reload.
+    let response;
+    for (let attempt = 1; ; attempt++) {
+      try {
+        response = await route.fetch();
+        break;
+      } catch (err) {
+        if (attempt >= 3 || !/ECONNRESET|ECONNREFUSED|socket hang up/.test(String(err))) throw err;
+      }
+    }
     const tools = await response.json();
     await route.fulfill({ json: { ...tools, browser: states.browser === 'ready' ? { using: '/installed/browser' } : {} } });
   });
@@ -926,27 +935,31 @@ test('missing GitHub CLI and browser install in their rows and refresh after com
       });
     });
   }
-  await page.goto(relay.base + '/#/settings/apps');
-  for (const name of ['github', 'browser'] as const) {
-    const row = page.getByRole('listitem', { name: name === 'github' ? 'GitHub' : 'Browser', exact: true });
-    const summary = row.locator('.app-options > summary');
-    await summary.click();
-    expect(clicks[name]).toBe(0);
-    await row.getByRole('button', { name: name === 'github' ? 'Install GitHub CLI' : 'Install a browser', exact: true }).click();
-    await expect(row.getByRole('status')).toContainText('Installing');
-    await page.reload();
-    await summary.click();
-    await expect(row.getByRole('status')).toContainText('Installing');
-    if (name === 'github') {
-      states[name] = 'failed';
-      await expect(row.getByRole('alert')).toHaveText('Download interrupted');
-      await row.getByRole('button', { name: 'Retry installation' }).click();
+  try {
+    await page.goto(relay.base + '/#/settings/apps');
+    for (const name of ['github', 'browser'] as const) {
+      const row = page.getByRole('listitem', { name: name === 'github' ? 'GitHub' : 'Browser', exact: true });
+      const summary = row.locator('.app-options > summary');
+      await summary.click();
+      expect(clicks[name]).toBe(0);
+      await row.getByRole('button', { name: name === 'github' ? 'Install GitHub CLI' : 'Install a browser', exact: true }).click();
       await expect(row.getByRole('status')).toContainText('Installing');
+      await page.reload();
+      await summary.click();
+      await expect(row.getByRole('status')).toContainText('Installing');
+      if (name === 'github') {
+        states[name] = 'failed';
+        await expect(row.getByRole('alert')).toHaveText('Download interrupted');
+        await row.getByRole('button', { name: 'Retry installation' }).click();
+        await expect(row.getByRole('status')).toContainText('Installing');
+      }
+      states[name] = 'ready';
+      if (name === 'github') await expect(row.getByRole('button', { name: 'Sign in to GitHub' })).toBeVisible();
+      else await expect(row.getByRole('textbox', { name: 'Browser to start' })).toHaveAttribute('placeholder', '/installed/browser');
+      expect(clicks[name]).toBe(name === 'github' ? 2 : 1);
     }
-    states[name] = 'ready';
-    if (name === 'github') await expect(row.getByRole('button', { name: 'Sign in to GitHub' })).toBeVisible();
-    else await expect(row.getByRole('textbox', { name: 'Browser to start' })).toHaveAttribute('placeholder', '/installed/browser');
-    expect(clicks[name]).toBe(name === 'github' ? 2 : 1);
+  } finally {
+    await page.unrouteAll({ behavior: 'ignoreErrors' });
   }
 });
 

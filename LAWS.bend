@@ -12552,6 +12552,101 @@ law workspace_ask_guide_rejects_invalid_refs:
 law workspace_ask_guide_accepts_complete_valid:
   {Feat.workspace_ask_guide_complete(True{}, True{}, True{}, True{}, True{}, True{}) == True{} : Bool}
 
+# --- Unborn nested git repository staging recovery (`src/server/workspace.ts`) ---
+
+law unborn_repo_preskip_rejects_non_dir_dotgit:
+  for head_sym: Bool
+  for ref_safe: Bool
+  for loose: Bool
+  for packed: Bool
+  for reftable: Bool
+  for commondir: Bool
+  {Sec.unborn_repo_preskip_allowed(False{}, head_sym, ref_safe, loose, packed, reftable, commondir) == False{} : Bool}
+
+law unborn_repo_preskip_rejects_detached_or_unreadable_head:
+  for is_dir: Bool
+  for ref_safe: Bool
+  for loose: Bool
+  for packed: Bool
+  for reftable: Bool
+  for commondir: Bool
+  {Sec.unborn_repo_preskip_allowed(is_dir, False{}, ref_safe, loose, packed, reftable, commondir) == False{} : Bool}
+
+law unborn_repo_preskip_rejects_unsafe_ref_path:
+  for is_dir: Bool
+  for head_sym: Bool
+  for loose: Bool
+  for packed: Bool
+  for reftable: Bool
+  for commondir: Bool
+  {Sec.unborn_repo_preskip_allowed(is_dir, head_sym, False{}, loose, packed, reftable, commondir) == False{} : Bool}
+
+law unborn_repo_preskip_never_skips_loose_ref:
+  for is_dir: Bool
+  for head_sym: Bool
+  for ref_safe: Bool
+  for packed: Bool
+  for reftable: Bool
+  for commondir: Bool
+  {Sec.unborn_repo_preskip_allowed(is_dir, head_sym, ref_safe, True{}, packed, reftable, commondir) == False{} : Bool}
+
+law unborn_repo_preskip_never_skips_packed_refs:
+  for is_dir: Bool
+  for head_sym: Bool
+  for ref_safe: Bool
+  for loose: Bool
+  for reftable: Bool
+  for commondir: Bool
+  {Sec.unborn_repo_preskip_allowed(is_dir, head_sym, ref_safe, loose, True{}, reftable, commondir) == False{} : Bool}
+
+law unborn_repo_preskip_never_skips_reftable:
+  for is_dir: Bool
+  for head_sym: Bool
+  for ref_safe: Bool
+  for loose: Bool
+  for packed: Bool
+  for commondir: Bool
+  {Sec.unborn_repo_preskip_allowed(is_dir, head_sym, ref_safe, loose, packed, True{}, commondir) == False{} : Bool}
+
+law unborn_repo_preskip_never_skips_commondir:
+  for is_dir: Bool
+  for head_sym: Bool
+  for ref_safe: Bool
+  for loose: Bool
+  for packed: Bool
+  for reftable: Bool
+  {Sec.unborn_repo_preskip_allowed(is_dir, head_sym, ref_safe, loose, packed, reftable, True{}) == False{} : Bool}
+
+law unborn_repo_preskip_allows_clear_unborn:
+  {Sec.unborn_repo_preskip_allowed(True{}, True{}, True{}, False{}, False{}, False{}, False{}) == True{} : Bool}
+
+law unborn_stage_retry_stops_on_success:
+  for below: Bool
+  for reported: Bool
+  for found: Bool
+  {Sec.unborn_stage_retry_allowed(True{}, below, reported, found) == False{} : Bool}
+
+law unborn_stage_retry_stops_at_cap:
+  for ok: Bool
+  for reported: Bool
+  for found: Bool
+  {Sec.unborn_stage_retry_allowed(ok, False{}, reported, found) == False{} : Bool}
+
+law unborn_stage_retry_requires_reported_unborn:
+  for ok: Bool
+  for below: Bool
+  for found: Bool
+  {Sec.unborn_stage_retry_allowed(ok, below, False{}, found) == False{} : Bool}
+
+law unborn_stage_retry_requires_new_progress:
+  for ok: Bool
+  for below: Bool
+  for reported: Bool
+  {Sec.unborn_stage_retry_allowed(ok, below, reported, False{}) == False{} : Bool}
+
+law unborn_stage_retry_allows_bounded_progress:
+  {Sec.unborn_stage_retry_allowed(False{}, True{}, True{}, True{}) == True{} : Bool}
+
 # --- 29. Commercial Licensing, Free/Pro Quotas & Perpetual Updates ----------
 
 law licensing_no_token_is_free:
