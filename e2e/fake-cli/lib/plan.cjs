@@ -950,6 +950,7 @@ function plan(prompt, turn) {
     return [{ type: 'text', ...projectBriefReply(prompt) }];
   if (/Reply with only this JSON object:\n\{"changes"/.test(prompt)) return [{ type: 'text', text: tidyReply(prompt) }];
   if (/Reply with only this JSON object:\n\{"suggestions"/.test(prompt)) return [{ type: 'text', text: suggestReply(prompt) }];
+  if (/Reply with ONLY this JSON object:\n\{"actions":/.test(prompt)) return [{ type: 'text', text: dreamReply(prompt) }];
   if (/Reply with only this JSON object: \{"decision": "approve" \| "ask"/.test(prompt))
     return [{ type: 'text', ...approvalReply(prompt) }];
   if (/Reply with only this JSON object:\n\{"summary":/.test(prompt)) return [{ type: 'text', text: approvalExplainReply(prompt) }];
@@ -1272,6 +1273,56 @@ function suggestReply(prompt) {
     add(`Outside: “${said}”`, `You asked ${m[2]} “${said}”.`, `Look further into: ${said}`, m[1]);
   }
   return json({ suggestions: out.slice(0, room) });
+}
+
+function dreamReply(prompt) {
+  const digestMatches = [...prompt.matchAll(/<digest key="([^"]+)" kind="([^"]+)"(?: cwd="([^"]+)")? title="([^"]*)">/g)];
+  const activeSkills = [...prompt.matchAll(/<skill id="(ds_[^"]+)" slug="([^"]+)"[^>]*state="active"[^>]*>/g)];
+  const keys = digestMatches.map((m) => m[1]);
+  const projectDigest = digestMatches.find((m) => m[3]);
+  const actions = [];
+  if (activeSkills.length > 0) {
+    const [, id] = activeSkills[0];
+    actions.push({
+      op: 'refine',
+      id,
+      description:
+        'Run targeted unit tests and typecheck before summarizing PR diffs. Do NOT use for quick factual Q&A or unrelated docs edits.',
+      whenToUse: 'Before finalizing code changes, pull requests, or multi-file refactors with unit tests and typecheck.',
+      doNotUseWhen: 'Quick conceptual Q&A, single-line typo fixes, or unrelated chat questions.',
+      body: '1. Inspect changed files and run the smallest affected unit test file first.\n2. Run typecheck across modified modules and confirm zero regressions.\n3. Summarize test evidence and risk areas concisely before concluding.',
+      reason: 'Tightened trigger boundaries to avoid false triggers on quick Q&A.',
+    });
+  } else if (keys.length >= 2) {
+    actions.push({
+      op: 'create',
+      slug: 'pr-verify-checklist',
+      name: 'PR Verification Checklist',
+      description:
+        'Run targeted unit tests and typecheck before finishing code changes. Do NOT use for casual Q&A or unrelated brainstorming.',
+      whenToUse: 'When completing code changes, bug fixes, or pull requests that require verification.',
+      doNotUseWhen: 'Casual Q&A, conceptual explanations, or unrelated brainstorming chats.',
+      body: '1. Run the smallest targeted unit test suite covering the modified module.\n2. Run typecheck to catch cross-file contract mismatches.\n3. Report exact verification results before wrapping up.',
+      scope: 'global',
+      sourceKeys: keys.slice(0, 2),
+    });
+    if (projectDigest && projectDigest[3]) {
+      actions.push({
+        op: 'observe',
+        title: 'Project release checklist',
+        summary: 'Verify changelogs and locale parity in this repository before tagging.',
+        scope: 'project',
+        cwd: projectDigest[3],
+        sourceKeys: [projectDigest[1]],
+      });
+    }
+  }
+  return json({
+    actions,
+    summary: actions.length
+      ? `Distilled ${actions.length} recurring workflow action(s) from ${keys.length} episode digest(s).`
+      : 'No recurring work patterns met the multi-episode threshold.',
+  });
 }
 
 /** The tool library's memory a briefing holds (its `<memory>` block), on one line; '' when none. */

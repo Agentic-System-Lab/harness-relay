@@ -395,6 +395,14 @@ On by default, in **Settings → Members → Lead member → Long-term memory** 
 
 Notes stay when you delete the chat they came from. They are kept on this computer, in Harness Relay's database; agents get the pinned and the matching ones in their prompts, which go to each CLI's model provider like the rest of the chat. A shared chat leaves both its memory cards and recalled-memory disclosures out. They are matched to what you say by words, so a pinned note is the way to give one to every chat. This is not the tool library's **Memory** row, which holds notes you write for every agent's briefing.
 
+#### Experience distillation
+
+On by default in **Settings → Members → Lead member → Experience distillation**. While Long-term memory keeps facts and preferences, Experience distillation periodically ("dreaming") condenses recurring workflows from your Harness Relay conversations, active long-term memory notes, and (when ticked, on by default) your own external CLI sessions (Claude Code, Codex, and others) into reusable **on-demand** skills (`SKILL.md`).
+
+- **Global vs. Project folder scope**: repository-specific habits stay scoped to their project folder (`cwd`) and are never surfaced in unrelated workspaces; cross-workspace working habits are Global.
+- **Precision without false triggers**: patterns must recur across multiple sessions, define both **When to use** and **Do NOT use when** exclusion boundaries, and pass a shadow replay check against unrelated tasks before proposing or applying updates.
+- **New skills wait for your confirmation; unedited existing skills auto-refine with rollback**: new distilled skills always appear in **Notifications → Needs attention** (with inline **Approve** / **Decline** buttons) and in Settings before activating. Unedited active skills auto-apply refinements and trigger tightening by default, saving version snapshots for one-click rollback; once you edit a skill, dreaming never overwrites it silently and instead sends a review proposal.
+
 #### Suggestions to explore
 
 On by default, in **Settings → Members → Lead member → Suggestions to explore** (**Suggest topics to explore from my chats** turns it off and on immediately, as its other switches do). Now and then, the lead member reads what you asked lately in your chats and suggests up to three topics you may want to explore further. Each one says what to explore, why it was suggested (from what you said, naming the chat) and where it came from (**From**: the chats' titles as they are now, or for a session outside Harness Relay its program and folder's name, such as **Claude Code (site)**). A chat explores one only when you choose **Explore**, unless you turn on exploring without asking (below), which is off until you turn it on. Reading your own sessions outside Harness Relay (below) is on by default; you can untick it anytime in Settings.

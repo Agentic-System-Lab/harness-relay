@@ -1011,6 +1011,15 @@ Harness Relay 提供給成員的 MCP 伺服器、skill 與記憶，每個 CLI �
 | 首席成員整理 `update`／`merge` | `maybeTidy()`／`POST /api/memory/tidy` → `applyTidy()` → `memoryNeedsReview('lead', …)` | 一律 `pending` | `review` 開啟時為 `pending`；否則 `active` |
 | 使用者於設定新增／編輯／改範圍 | `POST /api/memory/notes`／`PATCH /api/memory/notes/:id` → `LongTermMemory.add()`／`edit()` → `memoryNeedsReview('user', …)` | 立即 `active` | 立即 `active` |
 
+## 經驗沈澱
+
+定期將使用者長期重複的工作模式濃縮成精準作用域 `SKILL.md` 技能的程序性整理機制（類 dreaming，`src/server/experience.ts` 的 `ExperienceDistillation`，透過 `orchestrator.experience` 取得；純邏輯與防誤觸發回測在 `src/shared/experience.ts`；形式化不變量證明於 `bend/experience.bend` 與 `bend/features.bend`）。預設開啟於「設定 → 成員 → 首席成員」，除非 `RELAY_EXPERIENCE_DISTILLATION=off`（`CONFIG.experienceDistillation`；單元與端對端測試預設設為 `off`）。
+
+- **與長期記憶的分工。** 長期記憶保存陳述性事實與偏好（`memories`）；經驗沈澱保存可重複執行的工作流程、檢查清單與避雷防線，核准後實體化為 `<dataDir>/skills/distilled/<slug>/SKILL.md` 並預設以 **`on-demand` 按需模式**註冊進 `ToolLibrary`（絕不塞進常駐簡報；Bend `distilled_skill_on_demand_on_activate`）。
+- **資料來源與多事件證據門檻。** 定期從已完成對話（經 `redactSecrets()` 脫敏寫入 `experience_digests`）、使用中長期記憶，以及（當 `outside` 勾選時，預設開啟、可獨立取消勾選；Bend `distill_outside_allowed`）透過 `outsideHistory.ts` 讀取的外部 CLI 工作階段（Claude Code、Codex 等）蒐集訊號。單次觀察會先留在 `experience_patterns`（`observing`）；須跨 `EXPERIENCE_LIMITS.minEvidence`（2）場以上獨立來源且通過反泛化檢核（`validateDistilledSpecificity()`）才會提議新技能。
+- **防誤觸發與全域／專案資料夾隔離。** 每個沈澱技能皆強制包含適用時機（`whenToUse`）、明確排除條件（`doNotUseWhen`）以及作用域（`global` 全域或 `project` 綁定正規化 `cwd`）。`project` 範圍技能在 `planner.ts`（`libraryForLead()`）與 `tools.ts`（`ToolLibrary.forAgent()`）皆依對話 `cwds` 硬過濾（對應 Bend `distilled_scope_matches`），避免跨專案誤觸發。任何 `create` 或 `refine` 進入決策前皆會透過 `runShadowEval()`（`evaluateLexicalShadowTrigger()`）對正樣本與不相關負樣本做離線回測，零誤觸發才放行；執行期亦追蹤掛載次數（`recordAttachedByPath`）、實際讀取 `SKILL.md` 次數（`recordUsedByPath`）與使用者回報誤觸發（`recordFalseTrigger`），回饋給下次 dreaming 收窄觸發條件。
+- **人機邊界、需要你處理與版本回滾。** 整理回合使用 `LeadRunKind = 'distill'`，並強制 `leadRunForcedAllOff('distill') = true`（空資料夾唯讀、`freshState: true`、略過所有 CLI 原生項目）。依 `distillActionDecision()`（Bend `distill_action_decision`）：新技能（`create`）一律先進入 `pending` 並出現在**通知 → 需要你處理**（`src/shared/attention.ts` 的 `skill-review`，支援就地確認啟用／拒絕或跳轉設定檢視）；尚未手動編輯的既有啟用技能在 `autoApplyRefines` 開啟時預設直接套用微調與觸發收窄，並在覆寫前於 `experience_skill_versions` 留下快照供一鍵回滾；一旦使用者手動修改（由 `userEdited` 或 `SKILL.md` SHA-256 `contentHash` 偵測），dreaming 絕不靜默覆寫，改送微調提案至「需要你處理」；退場（`retire`）亦一律等使用者確認。
+
 ## 主動提議探索
 
 首席 agent 從使用者最近說過的話裡，找出使用者可能想進一步了解的主題（`src/server/suggestions.ts`，`Suggestions`，透過 `orchestrator.suggestions` 取得），預設開啟，在設定 → 成員 → 首席成員切換：依使用者儲存的選擇，沒有時依 `CONFIG.suggestions`（除非 `RELAY_SUGGESTIONS=off` 否則開啟，測試會設成 off；`defaultSettings()`），所以使用者儲存的選擇（包括關閉）會保留；讀取外部對話（`outside`）也預設開啟，不先問就探索則要使用者開啟才會使用。關閉時什麼都不讀、不執行任何查看，收件匣也不顯示任何提議。每則提議都等使用者回覆；只有使用者按**探索**才會開對話去探索，或是開啟**不先問我，直接探索**時立刻以「替我核准」探索。

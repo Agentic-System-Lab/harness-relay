@@ -144,6 +144,7 @@ src/
     memoryScope.ts         記憶作用域路徑正規化（`normalizeMemoryPath`、`normalizeMemoryCwds`）：解析 realpath 與 git repository／worktree 根目錄，同時保留原始 `cwd` 並維持跨 repo 硬隔離
     memoryEmbeddings.ts    選用本機語意向量召回層（`LocalMemoryEmbeddings`）：嚴格限定本機 loopback 的 Ollama／OpenAI 相容端點，支援換模型重建與離線自動回退字詞檢索
     memoryTools.ts         唯讀 `memory_search` MCP gateway 工具（`tier: 'read'`、`group: 'memory'`），僅回傳作用中且在作用域內的筆記並以 `dataBody()` 跳脫包裝
+    experience.ts          經驗沈澱（設定 → 成員 → 首席成員，預設開啟）：對話摘要、選用外部 CLI 紀錄、dreaming 定期整合（`leadFor('distill')`、`leadRunForcedAllOff`）、字詞負樣本防誤觸發回測、按需技能註冊與正規 `cwd` 硬隔離、未編輯技能自動微調與版本回滾、磁碟雜湊比對保護手動編輯技能
     suggestions.ts         主動提議探索（首席成員的，預設開啟）：首席 agent 查看使用者最近說了什麼（何時、讀什麼、它的 prompt、保留哪些提議）、探索、沒興趣、忘掉、收件匣的部分（Suggestions）
     outsideHistory.ts      使用者在 Harness Relay 以外自己用各 CLI 的對話，除非關掉（預設開啟）都會為提議讀取：使用者打的 prompt，不含 Harness Relay 執行的對話（依它的執行回報的 id、CLI 自己的標記與對話的時間），也不含其他程式與 subagent 的，密鑰先遮掉；檔案只讀一部分，不跟著連結走；CLI 的資料庫以唯讀開啟，旁邊不留下任何檔案
     outsideReaders.ts      這些對話每個 CLI 一個讀取器（READERS）：各自放在哪裡、某個時間之後有哪些變動，以及從一段對話取出使用者打的 prompt
@@ -323,6 +324,7 @@ src/
     autoSave.ts            首席成員卡片與執行上限卡片共用的單一序列即時自動儲存狀態機（於 `bend/settings_autosave.bend` 形式證明）
     leadCard.ts            設定 → 成員 → 首席成員：即時自動儲存 patch 計算（`leadSettingsPatch`、`memorySettingsPatch`、`suggestionSettingsPatch`）、草稿與自訂代理設定輔助函式
     memory.ts              設定 → 成員 → 首席成員 → 長期記憶的純邏輯：新增表單與搜尋篩選隔離 reducer（`memoryPanelReducer`，對應 `bend/features.bend`）、依狀態／適用範圍／類型篩選與中英文適用範圍／類型關鍵字比對、資料夾與專案群組選項、記憶作者、取代關係與整理狀態文字
+    experience.ts          設定 → 成員 → 首席成員 → 經驗沈澱的純邏輯：分頁計數、預設開啟分頁、適用範圍篩選、資料夾尾段顯示與整理狀態文字（`components/ExperienceSection.tsx`）
     suggestions.ts         主動提議探索的純邏輯：設定裡依狀態分類的清單、提議來自哪裡、卡片提供哪些按鈕、上次查看的文字、鈴鐺的數字、收件匣還沒看過的提議
     steps.ts               步驟卡片（StepsCard）的純邏輯：它的狀態、勾選送出途中的方框、送出的回答、用幾個字描述一步、把步驟寫成待辦清單
     handoffs.ts            密鑰、固定指令與互動指令卡片的純邏輯（HandoffCards）：使用者輸入的內容、卡片提供哪些動作、一次執行怎麼顯示
@@ -400,7 +402,7 @@ src/
                            SettingsPage、SettingsSearch（設定的搜尋框與它的結果）、UsagePanel（設定頁中帳號的方案用量）、CliFeatures（帳號的 subagent 與 workflow）、CopyButton、Logo、Onboarding（使用導覽）、TourArt（使用導覽每個主題的圖）、TourNudge（首頁詢問要不要看剩下的主題）、CoachingCard（首頁四階段 AI 協作進度卡與安靜情境升級提示）、CoachingNudgeArt（嵌在協作小提示裡的循環 SVG 操作示範小動畫，例如從回覆分支與反白私下追問）、FirstRunSpotlight（首次使用光影聚焦引導遮罩，引導新手從連接第一位成員一路完成第一個新對話）、
                            MemberDots、MemberAvatar（成員原畫風卡通角色、可點擊角色名稱 `MemberIdentity` 與帶微動畫的 `MemberProfileModal` 對話框）、icons、VoiceInput（麥克風、安裝說明對話框、安裝進度）、
                            VoiceSettings（設定 → 進階 → 語音輸入）、TtsSettings（設定 → 進階 → 語音輸出）、TtsPlaybackStrip（跨對話與對話框內嵌的朗讀列）、LabsSettings（設定 → 進階 → 實驗室：成員怎麼使用 Harness Relay 的工具）、ToolsSettings（設定 → 工具裡的常用 App 與工具庫，各是一張卡片，共用一次讀到的資料：`useToolLibrary()`）、
-                           LongTermMemory（首席成員 → 長期記憶）、SuggestionsSection（首席成員 → 主動提議探索）、SuggestionCard（一則提議，在設定與收件匣裡）、
+                           LongTermMemory（首席成員 → 長期記憶）、ExperienceSection（首席成員 → 經驗沈澱）、SuggestionsSection（首席成員 → 主動提議探索）、SuggestionCard（一則提議，在設定與收件匣裡）、
                            JobsSettings（工具庫 → 背景工作）、JobCard（背景工作在啟動它的回覆裡的卡片）、
                            StepsCard（agent 要使用者在 Harness Relay 之外做的步驟，在對話中勾選並回覆）、
                            HandoffCards（密鑰、固定指令與互動指令的卡片）、HandoffsSettings（設定 →「密鑰與固定指令」）、HandoverCard（交給使用者的瀏覽器：它的卡片、畫面串流的面板）、
@@ -674,6 +676,7 @@ web app manifest，以及手機放到主畫面（或瀏覽器為安裝的 App �
 | `RELAY_MEMBER_AVATARS` | `on` | 在「設定 → 成員 → 可用的成員」最上方改過之前，是否預設啟用成員卡通角色、依角色名稱與身份動態著裝與可點擊角色資訊對話框（`SettingsStore.memberAvatars`、`src/shared/avatar.ts`）。`off` 一開始是關閉；`on` 或 `off` 以外的值會讓伺服器無法啟動 |
 | `RELAY_LONG_TERM_MEMORY` | `on` | 在「設定 → 成員 → 首席成員」改過之前，長期記憶要不要開啟（`src/server/memory.ts` 的 `LongTermMemory.config`；使用者儲存的選擇，包括關閉，都會保留）。`off` 一開始是關閉；`on` 或 `off` 以外的值會讓伺服器無法啟動。單元測試（`test/setup.ts`）和端對端測試的伺服器（`e2e/support/relay.ts`）把它設為 `off`，長期記憶的測試再把它打開 |
 | `RELAY_SUGGESTIONS` | `on` | 在「設定 → 成員 → 首席成員」改過之前，首席 agent 要不要從使用者的對話主動提議探索的主題（`src/server/suggestions.ts` 的 `Suggestions.config`；使用者儲存的選擇，包括關閉，都會保留；讀取外部對話不論如何都預設開啟，直到使用者關掉，不先問就探索則要使用者開啟）。`off` 一開始是關閉；`on` 或 `off` 以外的值會讓伺服器無法啟動。單元測試（`test/setup.ts`）和端對端測試的伺服器（`e2e/support/relay.ts`）把它設為 `off`，主動提議探索的測試再把它打開 |
+| `RELAY_EXPERIENCE_DISTILLATION` | `on` | 在「設定 → 成員 → 首席成員」改過之前，是否啟用經驗沈澱／技能定期整理（`src/server/experience.ts` 的 `ExperienceDistillation.config`；`autoDream`、`outside`、`autoApplyRefines` 預設開啟；新技能與手動編輯過的技能一律等使用者確認）。`test/setup.ts` 與 `e2e/support/relay.ts` 設為 `off` |
 | `RELAY_BACKGROUND_JOBS` | `on` | 在「設定 → 工具 → 工具庫 → 背景工作」改過之前，成員能不能啟動背景工作（`src/server/settings.ts` 的 `SettingsStore.jobsOn()`；使用者儲存的選擇，包括關閉，都會保留）。`off` 一開始是關閉；`on` 或 `off` 以外的值會讓伺服器無法啟動。單元測試（`test/setup.ts`）和端對端測試的伺服器（`e2e/support/relay.ts`）把它設為 `off`，背景工作的測試再把它打開 |
 | `RELAY_GENERATIVE_UI` | `on` | 在「設定 → 工具 → 工具庫 → 互動式回覆」改過之前，成員能不能回傳互動式回覆（`relay-ui` 原生卡片與 `relay-html` 沙盒畫布；`src/server/settings.ts` 的 `SettingsStore.generativeUiOn()`，使用者儲存的選擇都會保留）。`off` 一開始是關閉；`on` 或 `off` 以外的值會讓伺服器無法啟動 |
 | `RELAY_COST_PROXY` | `medium` | 在「設定 → 工具 → 工具庫 → 省 Token 優化」改過之前，本機 LLM 工具輸出壓縮代理的預設強度（`src/server/llmCostProxy.ts`、`SettingsStore.costOptimization()`）。接受 `off`、`on`（等同 `medium`）、`light`、`medium`、`heavy`；其他值會讓伺服器無法啟動。單元測試（`test/setup.ts`）與端對端測試（`e2e/support/relay.ts`）預設設為 `off` |
@@ -1073,6 +1076,19 @@ Docker 映像檔（`Dockerfile`，[用 Docker 執行](docker.zh-TW.md)）設定�
 | `PATCH /api/memory/notes/:id` | `{ text?, cwd?, pinned?, state? }` → `MemoryView`：改了內容的記憶就成為使用者的；`cwd: null` 表示所有對話；`state: "active"` 保留一則等待中的記憶（agent 的修正會把它取代的記憶擱置）或還原一則擱置的記憶，`"archived"` 把它擱置；不認得的記憶回 404 |
 | `DELETE /api/memory/notes/:id` | → `MemoryView`：永久刪除這則記憶（等待中的記憶就這樣捨棄）；回覆中它的卡片也會更新；不認得的記憶回 404 |
 | `POST /api/memory/tidy` | → `MemoryView`：讓首席 agent 現在在背景整理記憶（`tidying`）；記憶關閉時、正在整理時，或沒有使用中的記憶時回 409 |
+| `GET /api/experience` | → `ExperienceView`：[經驗沈澱](architecture.zh-TW.md#經驗沈澱)的設定（`enabled`、`autoDream`、`outside`、`autoApplyRefines`）、所有沈澱技能（含版本快照）、觀察中習慣、近期整理紀錄、`lastDream`、`dreaming`、`pendingCount`、`chats`（來源對話標題）與偵測到的 `outsideFolders` |
+| `PUT /api/experience/settings` | `{ enabled?, autoDream?, outside?, autoApplyRefines? }`（布林值）→ `ExperienceView`；關閉 `enabled`、`outside` 或（自動整理中）`autoDream` 時會中止進行中的整理 |
+| `POST /api/experience/dream` | `{ dryRun?: boolean }` → `ExperienceView`（`dryRun: true` 時回 `{ preview, view }`）：在背景立即整理（`dreaming`）或執行零寫入預覽掃描；關閉或正在整理時回 409 |
+| `POST /api/experience/skills/:id/approve` | → `ExperienceView`：確認啟用待審核的新技能（以 `O_NOFOLLOW` 寫入 `data/skills/distilled/<slug>/SKILL.md` 並一律以 `onDemand: true` 與對應 `cwd` 作用域註冊），或套用待確認的微調／封存提案 |
+| `POST /api/experience/skills/:id/decline` | `{ reason? }`（最多 300 字元）→ `ExperienceView`：退回待審核新技能（原因將告知後續整理）或捨棄待確認的微調／封存提案 |
+| `PATCH /api/experience/skills/:id` | `{ name?, description?, whenToUse?, doNotUseWhen?, body?, scope?, cwd? }` → `ExperienceView`：編輯沈澱技能（標記 `userEdited: true` 使後續 dreaming 不自動覆寫）或切換全域／專案資料夾作用域 |
+| `POST /api/experience/skills/:id/archive` | → `ExperienceView`：封存沈澱技能並自工具庫移除登錄 |
+| `POST /api/experience/skills/:id/restore` | → `ExperienceView`：還原已封存或已退回的技能為使用中、重新寫入 `SKILL.md` 並以按需載入登錄（非封存／退回或達啟用上限時回 409） |
+| `POST /api/experience/skills/:id/rollback` | `{ version }` → `ExperienceView`：將啟用中的技能還原至指定版本快照、標記 `userEdited: true`、重新寫入 `SKILL.md` 並更新工具庫登錄 |
+| `POST /api/experience/skills/:id/feedback` | `{ kind: 'false-trigger' }` → `ExperienceView`：記錄一次誤觸發回饋以供後續 dreaming 收窄觸發條件 |
+| `DELETE /api/experience/skills/:id` | → `ExperienceView`：刪除沈澱技能、自工具庫移除登錄並安全清理其資料夾 |
+| `POST /api/experience/patterns/:id/promote` | → `ExperienceView`：將觀察中的習慣直接升格為待審核技能 |
+| `POST /api/experience/patterns/:id/dismiss` | → `ExperienceView`：捨棄一筆觀察中的習慣，後續整理不再累積 |
 | `GET /api/suggestions` | → `SuggestionsView`：[主動提議探索](architecture.zh-TW.md#主動提議探索)的設定（`enabled`、`autoExplore`、`outside`；預設開、關、開：使用者改過之前，`enabled` 依 `RELAY_SUGGESTIONS`）、保留的每則提議（等回覆的在前，其餘由新到舊）、`chats`（提議來自的、或探索提議的對話中還在的那些，它們現在的標題，依 id）、上次查看（`lastPass`：時間、讀了幾個對話與外部對話、提議了幾則，沒有新內容時是 `quiet`，或它的 `error`）、首席 agent 現在是否正在查看（`looking`），以及 `outsideFolders`（每個 CLI 放對話的位置，資料夾或資料庫，以及在不在這台電腦上） |
 | `GET /api/suggestions/inbox` | → `SuggestionsView`，其中的 `suggestions` 是收件匣顯示的提議：等回覆的，以及最近 3 天內未經詢問就探索的；關閉時一則都沒有 |
 | `PUT /api/suggestions/settings` | `{ enabled?, autoExplore?, outside? }`（布林值）→ `SuggestionsView`；關閉這項功能或 `outside` 時，正在進行的查看會停止 |

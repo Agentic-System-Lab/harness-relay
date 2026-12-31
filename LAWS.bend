@@ -28,6 +28,7 @@ import ./bend/chat_clarify.bend as ChatClarify
 import ./bend/workspace_ops.bend as WorkOps
 import ./bend/coaching.bend as Coach
 import ./bend/settings_autosave.bend as AutoSave
+import ./bend/experience.bend as Exp
 
 # ============================================================================
 # Harness Relay Formal Laws (Bend 2)
@@ -12849,3 +12850,86 @@ law settings_autosave_reset_waits_for_inflight:
 
 law settings_autosave_reset_preserves_newer_edits:
   {AutoSave.reset_keeps_field_edit(True{}) == True{} : Bool}
+
+# --- Experience Distillation (Skill Dreaming) --------------------------------
+
+law distill_leaves_out_all_whatever_the_lead_config:
+  for has_lead_custom: Bool
+  {Feat.resolve_native_source(Feat.RoleLead{}, has_lead_custom, Feat.lead_run_forced_all_off(Feat.LeadDistill{})) == Feat.SourceForcedAllOff{} : Feat.NativeSource}
+
+law distill_never_turns_workflows_on:
+  for source: Feat.NativeSource
+  for perm: Perm.Permission
+  for full_access_only: Bool
+  for requested_on: Bool
+  {Feat.run_allows_native_workflows(source, Feat.lead_run_may_turn_on(Feat.LeadDistill{}), perm, full_access_only, requested_on) == False{} : Bool}
+
+law skill_review_attention_targets_lead_distill:
+  for has_group: Bool
+  for has_conv: Bool
+  for has_item_id: Bool
+  {Proj.attention_target(Proj.AttnSkillReview{}, has_group, has_conv, has_item_id) == Proj.TargetLeadDistill{} : Proj.AttentionTarget}
+
+law distill_create_always_proposes_when_gates_pass:
+  for user_edited: Bool
+  for auto_apply_refines: Bool
+  {Exp.distill_action_decision(Exp.OpCreate{}, True{}, True{}, user_edited, auto_apply_refines) == Exp.DecPropose{} : Exp.DistillDecision}
+
+law distill_create_blocks_without_evidence:
+  for shadow_passed: Bool
+  for user_edited: Bool
+  for auto_apply_refines: Bool
+  {Exp.distill_action_decision(Exp.OpCreate{}, False{}, shadow_passed, user_edited, auto_apply_refines) == Exp.DecBlock{} : Exp.DistillDecision}
+
+law distill_create_blocks_without_shadow_pass:
+  for has_min_evidence: Bool
+  for user_edited: Bool
+  for auto_apply_refines: Bool
+  {Exp.distill_action_decision(Exp.OpCreate{}, has_min_evidence, False{}, user_edited, auto_apply_refines) == Exp.DecBlock{} : Exp.DistillDecision}
+
+law distill_refine_blocks_without_shadow_pass:
+  for has_min_evidence: Bool
+  for user_edited: Bool
+  for auto_apply_refines: Bool
+  {Exp.distill_action_decision(Exp.OpRefine{}, has_min_evidence, False{}, user_edited, auto_apply_refines) == Exp.DecBlock{} : Exp.DistillDecision}
+
+law distill_refine_never_auto_applies_user_edited:
+  for has_min_evidence: Bool
+  for auto_apply_refines: Bool
+  {Exp.distill_action_decision(Exp.OpRefine{}, has_min_evidence, True{}, True{}, auto_apply_refines) == Exp.DecPropose{} : Exp.DistillDecision}
+
+law distill_refine_auto_applies_unedited_when_enabled:
+  for has_min_evidence: Bool
+  {Exp.distill_action_decision(Exp.OpRefine{}, has_min_evidence, True{}, False{}, True{}) == Exp.DecAutoApply{} : Exp.DistillDecision}
+
+law distill_refine_proposes_unedited_when_auto_off:
+  for has_min_evidence: Bool
+  {Exp.distill_action_decision(Exp.OpRefine{}, has_min_evidence, True{}, False{}, False{}) == Exp.DecPropose{} : Exp.DistillDecision}
+
+law distill_retire_always_proposes:
+  for has_min_evidence: Bool
+  for shadow_passed: Bool
+  for user_edited: Bool
+  for auto_apply_refines: Bool
+  {Exp.distill_action_decision(Exp.OpRetire{}, has_min_evidence, shadow_passed, user_edited, auto_apply_refines) == Exp.DecPropose{} : Exp.DistillDecision}
+
+law distilled_global_scope_matches_all:
+  for cwd_matches: Bool
+  {Exp.distilled_scope_matches(Exp.ScopeGlobal{}, cwd_matches) == True{} : Bool}
+
+law distilled_project_scope_requires_cwd_match:
+  {Exp.distilled_scope_matches(Exp.ScopeProject{}, False{}) == False{} : Bool}
+
+law distilled_project_scope_allows_cwd_match:
+  {Exp.distilled_scope_matches(Exp.ScopeProject{}, True{}) == True{} : Bool}
+
+law distill_outside_off_when_disabled:
+  for outside_enabled: Bool
+  {Exp.distill_outside_allowed(False{}, outside_enabled) == False{} : Bool}
+
+law distill_outside_off_when_outside_disabled:
+  for enabled: Bool
+  {Exp.distill_outside_allowed(enabled, False{}) == False{} : Bool}
+
+law distilled_skill_always_activates_on_demand:
+  {Exp.distilled_skill_on_demand_on_activate(True{}) == True{} : Bool}

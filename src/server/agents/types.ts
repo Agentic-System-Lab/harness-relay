@@ -271,6 +271,8 @@ export const stateKeys = {
   draft: (key: string): string => `draft.${key}`,
   /** The lead agent looking through the user's chats for topics to suggest (`Suggestions`), which no conversation owns. */
   suggestions: (): string => 'suggestions',
+  /** The lead agent distilling long-term work patterns into reusable skills (`ExperienceDistillation`). */
+  experience: (): string => 'experience',
 };
 
 /** The model backends one open-agent run may use, with their secrets (never sent to the client). */

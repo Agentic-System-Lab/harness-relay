@@ -67,6 +67,7 @@ export const LEAD_ROWS = {
   routing: 'settings-lead-routing',
   chatTitles: 'settings-lead-titles',
   longTerm: 'settings-lead-memory',
+  experience: 'settings-lead-experience',
   suggestions: 'settings-lead-suggestions',
   focus: 'settings-lead-focus',
   techDepth: 'settings-lead-tech-depth',
@@ -165,6 +166,7 @@ export function settingsEntries(t: Messages, customAcp: readonly CustomAcpHarnes
   leadRow('routing', t.longTerm.routingTitle, t.longTerm.routingSummary);
   leadRow('chatTitles', s.chatTitles, s.chatTitlesSummary);
   leadRow('longTerm', t.longTerm.title, t.longTerm.summary);
+  leadRow('experience', t.experience.title, t.experience.summary);
   leadRow('suggestions', t.suggestions.title, t.suggestions.summary);
   leadRow('focus', t.focus.title, t.focus.summary);
   leadRow('techDepth', t.techDepth.title, t.techDepth.summary);

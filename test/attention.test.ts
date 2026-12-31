@@ -168,9 +168,9 @@ describe('RFC-003 B10: buildAttention() priority, dedupe, determinism, and laten
     ...over,
   });
 
-  it('orders all 17 attention kinds strictly by ATTENTION_PRIORITY and dedupes stalled behind reply-timeout', () => {
-    expect(ATTENTION_KINDS.length).toBe(17);
-    expect(Object.values(ATTENTION_PRIORITY)).toEqual(Array.from({ length: 17 }, (_, i) => i + 1));
+  it('orders all 18 attention kinds strictly by ATTENTION_PRIORITY and dedupes stalled behind reply-timeout', () => {
+    expect(ATTENTION_KINDS.length).toBe(18);
+    expect(Object.values(ATTENTION_PRIORITY)).toEqual(Array.from({ length: 18 }, (_, i) => i + 1));
 
     const board: TaskBoard = {
       groupId: 'g1',
@@ -230,6 +230,16 @@ describe('RFC-003 B10: buildAttention() priority, dedupe, determinism, and laten
         },
       ],
       memoryReview: { count: 3, oldestAt: 90 },
+      skillReview: [
+        {
+          id: 'ds_1',
+          name: 'PR checklist',
+          detail: 'Run format, typecheck, tests before PR',
+          scope: 'global',
+          proposalKind: 'new',
+          at: 95,
+        },
+      ],
     };
 
     const d = buildAttention(src, { kind: 'all' }, 1000);
@@ -246,6 +256,7 @@ describe('RFC-003 B10: buildAttention() priority, dedupe, determinism, and laten
       'outbox',
       'ledger-review',
       'memory-review',
+      'skill-review',
       'brief',
       'opening-error',
       'stalled',
@@ -256,6 +267,12 @@ describe('RFC-003 B10: buildAttention() priority, dedupe, determinism, and laten
       title: 'Proj',
       detail: 'Deploy on GitHub Pages only',
       ref: { groupId: 'g1', ledgerEntryId: 'pl_1', conversationId: 'c_stalled' },
+    });
+    const skillItem = d.items.find((x) => x.kind === 'skill-review');
+    expect(skillItem).toMatchObject({
+      key: 'skill-review:ds_1',
+      title: 'PR checklist',
+      ref: { distilledSkillId: 'ds_1' },
     });
     // c_timeout must NOT appear twice (stalled deduped behind reply-timeout)
     expect(d.items.filter((x) => x.ref.conversationId === 'c_timeout').map((x) => x.kind)).toEqual(['reply-timeout']);

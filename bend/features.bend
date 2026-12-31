@@ -554,6 +554,7 @@ type LeadRun is Data:
   LeadDataDraft{}
   LeadProjectDraft{}
   LeadSuggest{}
+  LeadDistill{}
   LeadDoctor{}
 
 def lead_run_forced_all_off(run: LeadRun) -> Bool:
@@ -563,6 +564,8 @@ def lead_run_forced_all_off(run: LeadRun) -> Bool:
     case LeadProjectDraft{}:
       True{}
     case LeadSuggest{}:
+      True{}
+    case LeadDistill{}:
       True{}
     case _:
       False{}

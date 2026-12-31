@@ -8,6 +8,7 @@ import {
   nativeOffFor,
   nativeOnFor,
   sameLeadNative,
+  type ExperienceSettings,
   type LeadAgentSettings,
   type LeadNativeConfig,
   type LeadRunKind,
@@ -387,6 +388,15 @@ export function suggestionSettingsPatch(
   saved: SuggestionSettings,
   current: SuggestionSettings,
 ): { patch: Partial<SuggestionSettings>; changed: boolean } {
+  const patch = draftWith(saved, {}, current);
+  return { patch, changed: changes(patch) };
+}
+
+/** Computes the minimal `PUT /api/experience/settings` patch between `saved` and `current`. */
+export function experienceSettingsPatch(
+  saved: ExperienceSettings,
+  current: ExperienceSettings,
+): { patch: Partial<ExperienceSettings>; changed: boolean } {
   const patch = draftWith(saved, {}, current);
   return { patch, changed: changes(patch) };
 }

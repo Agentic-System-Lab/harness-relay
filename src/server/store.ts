@@ -16,6 +16,7 @@ import { workspaceAskHasContent } from '../shared/workspaceAsk';
 import { emptyBudgetUsage, normalizeBudgetLimit, roundUsd } from '../shared/budget';
 import { COACHING_SPLIT_PROJECT_MIN_TURNS, isCoherentMultiStepChat } from '../shared/coaching';
 import { parseCompactionUsage } from '../shared/compaction';
+import type { AttentionSkillReviewSource } from '../shared/attention';
 import {
   applyReorder,
   compareConversationFamilies,
@@ -59,8 +60,20 @@ import type {
   AlertKind,
   ActiveBriefSynthesis,
   DetachedJobRecord,
+  DistilledSkill,
+  DistilledSkillProposal,
+  DistilledSkillState,
+  DistilledSkillTelemetry,
+  DistilledSkillVersion,
+  ExperienceDreamRun,
+  ExperienceEpisodeDigest,
+  ExperienceEvidenceSource,
+  ExperiencePattern,
+  ExperiencePatternState,
+  ExperienceScope,
   ExpiredApprovalRecord,
   InboxItem,
+  ShadowEvalResult,
   LinkedProjectSummary,
   ProjectLink,
   ProjectLinkRelation,
@@ -10224,6 +10237,518 @@ export class Store {
       ...(currentChatCoherent !== undefined ? { currentChatCoherent } : {}),
     };
   }
+
+  // --- Experience distillation (periodic skill dreaming) ---------------------------------------
+
+  experienceMeta(): string | undefined {
+    return (this.db.prepare("SELECT value FROM app_settings WHERE key = 'experience_distillation'").get() as { value: string } | undefined)
+      ?.value;
+  }
+
+  saveExperienceMeta(json: string): void {
+    this.db
+      .prepare(
+        "INSERT INTO app_settings (key, value) VALUES ('experience_distillation', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+      )
+      .run(json);
+  }
+
+  experienceWrites<T>(fn: () => T): T {
+    return transaction(this.db, fn);
+  }
+
+  distilledSkills(): DistilledSkill[] {
+    const rows = this.db.prepare('SELECT * FROM experience_skills ORDER BY updated_at DESC').all() as unknown as DistilledSkillRow[];
+    return rows.map(toDistilledSkill);
+  }
+
+  distilledSkill(id: string): DistilledSkill | undefined {
+    const row = this.db.prepare('SELECT * FROM experience_skills WHERE id = ?').get(id) as unknown as DistilledSkillRow | undefined;
+    return row ? toDistilledSkill(row) : undefined;
+  }
+
+  distilledSkillByPath(skillPath: string): DistilledSkill | undefined {
+    const row = this.db.prepare('SELECT * FROM experience_skills WHERE skill_path = ?').get(skillPath) as unknown as
+      DistilledSkillRow | undefined;
+    return row ? toDistilledSkill(row) : undefined;
+  }
+
+  saveDistilledSkill(s: DistilledSkill): void {
+    const normCwd = s.scope === 'project' && s.cwd ? (s.normalizedCwd ?? normalizeMemoryPath(s.cwd)) : undefined;
+    this.db
+      .prepare(
+        `INSERT INTO experience_skills (
+          id, slug, name, description, when_to_use, do_not_use_when, body, scope, cwd, normalized_cwd,
+          state, skill_path, content_hash, user_edited, evidence_count, evidence_json, shadow_eval_json,
+          telemetry_json, proposal_json, current_version, declined_reason, created_at, updated_at, archived_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(id) DO UPDATE SET
+          slug = excluded.slug,
+          name = excluded.name,
+          description = excluded.description,
+          when_to_use = excluded.when_to_use,
+          do_not_use_when = excluded.do_not_use_when,
+          body = excluded.body,
+          scope = excluded.scope,
+          cwd = excluded.cwd,
+          normalized_cwd = excluded.normalized_cwd,
+          state = excluded.state,
+          skill_path = excluded.skill_path,
+          content_hash = excluded.content_hash,
+          user_edited = excluded.user_edited,
+          evidence_count = excluded.evidence_count,
+          evidence_json = excluded.evidence_json,
+          shadow_eval_json = excluded.shadow_eval_json,
+          telemetry_json = excluded.telemetry_json,
+          proposal_json = excluded.proposal_json,
+          current_version = excluded.current_version,
+          declined_reason = excluded.declined_reason,
+          updated_at = excluded.updated_at,
+          archived_at = excluded.archived_at`,
+      )
+      .run(
+        s.id,
+        s.slug,
+        s.name,
+        s.description,
+        s.whenToUse,
+        s.doNotUseWhen,
+        s.body,
+        s.scope,
+        nul(s.scope === 'project' ? s.cwd : undefined),
+        nul(normCwd),
+        s.state,
+        nul(s.skillPath),
+        nul(s.contentHash),
+        s.userEdited ? 1 : 0,
+        s.evidenceCount,
+        JSON.stringify(s.evidenceSources ?? []),
+        nul(s.shadowEval ? JSON.stringify(s.shadowEval) : undefined),
+        JSON.stringify(s.telemetry ?? { attachedCount: 0, usedCount: 0, dismissedCount: 0 }),
+        nul(s.proposal ? JSON.stringify(s.proposal) : undefined),
+        s.currentVersion,
+        nul(s.declinedReason),
+        s.createdAt,
+        s.updatedAt,
+        nul(s.archivedAt),
+      );
+  }
+
+  deleteDistilledSkill(id: string): void {
+    transaction(this.db, () => {
+      this.db.prepare('DELETE FROM experience_skill_versions WHERE skill_id = ?').run(id);
+      this.db.prepare('DELETE FROM experience_skills WHERE id = ?').run(id);
+    });
+  }
+
+  distilledSkillVersions(skillId: string, limit = 15): DistilledSkillVersion[] {
+    const rows = this.db
+      .prepare('SELECT * FROM experience_skill_versions WHERE skill_id = ? ORDER BY version DESC LIMIT ?')
+      .all(skillId, limit) as unknown as DistilledSkillVersionRow[];
+    return rows.map(toDistilledSkillVersion);
+  }
+
+  allDistilledSkillVersions(limitPerSkill = 15): Record<string, DistilledSkillVersion[]> {
+    const rows = this.db
+      .prepare('SELECT * FROM experience_skill_versions ORDER BY skill_id, version DESC')
+      .all() as unknown as DistilledSkillVersionRow[];
+    const out: Record<string, DistilledSkillVersion[]> = {};
+    for (const r of rows) {
+      const list = out[r.skill_id] ?? [];
+      if (list.length < limitPerSkill) {
+        list.push(toDistilledSkillVersion(r));
+        out[r.skill_id] = list;
+      }
+    }
+    return out;
+  }
+
+  saveDistilledSkillVersion(v: DistilledSkillVersion): void {
+    this.db
+      .prepare(
+        `INSERT INTO experience_skill_versions (
+          id, skill_id, version, name, description, when_to_use, do_not_use_when, body, content_hash, author, reason, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(
+        v.id,
+        v.skillId,
+        v.version,
+        v.name,
+        v.description,
+        v.whenToUse,
+        v.doNotUseWhen,
+        v.body,
+        v.contentHash,
+        v.author,
+        nul(v.reason),
+        v.createdAt,
+      );
+  }
+
+  pruneDistilledSkillVersions(skillId: string, keep: number): void {
+    this.db
+      .prepare(
+        `DELETE FROM experience_skill_versions
+         WHERE skill_id = ?
+           AND id NOT IN (SELECT id FROM experience_skill_versions WHERE skill_id = ? ORDER BY version DESC LIMIT ?)`,
+      )
+      .run(skillId, skillId, keep);
+  }
+
+  experiencePatterns(): ExperiencePattern[] {
+    const rows = this.db.prepare('SELECT * FROM experience_patterns ORDER BY last_seen_at DESC').all() as unknown as ExperiencePatternRow[];
+    return rows.map(toExperiencePattern);
+  }
+
+  experiencePattern(id: string): ExperiencePattern | undefined {
+    const row = this.db.prepare('SELECT * FROM experience_patterns WHERE id = ?').get(id) as unknown as ExperiencePatternRow | undefined;
+    return row ? toExperiencePattern(row) : undefined;
+  }
+
+  saveExperiencePattern(p: ExperiencePattern): void {
+    const normCwd = p.scope === 'project' && p.cwd ? (p.normalizedCwd ?? normalizeMemoryPath(p.cwd)) : undefined;
+    this.db
+      .prepare(
+        `INSERT INTO experience_patterns (
+          id, title, summary, scope, cwd, normalized_cwd, evidence_count, evidence_json, state, created_at, updated_at, last_seen_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(id) DO UPDATE SET
+          title = excluded.title,
+          summary = excluded.summary,
+          scope = excluded.scope,
+          cwd = excluded.cwd,
+          normalized_cwd = excluded.normalized_cwd,
+          evidence_count = excluded.evidence_count,
+          evidence_json = excluded.evidence_json,
+          state = excluded.state,
+          updated_at = excluded.updated_at,
+          last_seen_at = excluded.last_seen_at`,
+      )
+      .run(
+        p.id,
+        p.title,
+        p.summary,
+        p.scope,
+        nul(p.scope === 'project' ? p.cwd : undefined),
+        nul(normCwd),
+        p.evidenceCount,
+        JSON.stringify(p.evidenceSources ?? []),
+        p.state,
+        p.createdAt,
+        p.updatedAt,
+        p.lastSeenAt,
+      );
+  }
+
+  deleteExperiencePattern(id: string): void {
+    this.db.prepare('DELETE FROM experience_patterns WHERE id = ?').run(id);
+  }
+
+  experienceDreamRuns(limit = 20): ExperienceDreamRun[] {
+    const rows = this.db
+      .prepare('SELECT * FROM experience_dream_runs ORDER BY started_at DESC LIMIT ?')
+      .all(limit) as unknown as ExperienceDreamRunRow[];
+    return rows.map(toExperienceDreamRun);
+  }
+
+  recordExperienceDreamRun(r: ExperienceDreamRun): void {
+    transaction(this.db, () => {
+      this.db
+        .prepare(
+          `INSERT INTO experience_dream_runs (
+            id, started_at, ended_at, auto, dry_run, scanned_chats, scanned_outside, scanned_memories,
+            observed, created, auto_refined, proposed_refines, retired, shadow_blocked, summary, error
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        )
+        .run(
+          r.id,
+          r.startedAt,
+          r.endedAt,
+          r.auto ? 1 : 0,
+          r.dryRun ? 1 : 0,
+          r.scannedChats,
+          r.scannedOutside,
+          r.scannedMemories,
+          r.observed,
+          r.created,
+          r.autoRefined,
+          r.proposedRefines,
+          r.retired,
+          r.shadowBlocked,
+          nul(r.summary),
+          nul(r.error),
+        );
+      this.db
+        .prepare(
+          'DELETE FROM experience_dream_runs WHERE id NOT IN (SELECT id FROM experience_dream_runs ORDER BY started_at DESC LIMIT 60)',
+        )
+        .run();
+    });
+  }
+
+  experienceDigests(limit = 80): ExperienceEpisodeDigest[] {
+    const rows = this.db
+      .prepare('SELECT * FROM experience_digests ORDER BY source_updated DESC LIMIT ?')
+      .all(limit) as unknown as ExperienceDigestRow[];
+    return rows.map(toExperienceDigest);
+  }
+
+  saveExperienceDigest(d: ExperienceEpisodeDigest): void {
+    const normCwd = d.cwd ? (d.normalizedCwd ?? normalizeMemoryPath(d.cwd)) : undefined;
+    this.db
+      .prepare(
+        `INSERT INTO experience_digests (
+          source_key, source_kind, source_id, title, cwd, normalized_cwd, digest_text, source_updated, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(source_key) DO UPDATE SET
+          title = excluded.title,
+          cwd = excluded.cwd,
+          normalized_cwd = excluded.normalized_cwd,
+          digest_text = excluded.digest_text,
+          source_updated = excluded.source_updated`,
+      )
+      .run(d.sourceKey, d.sourceKind, d.sourceId, d.title, nul(d.cwd), nul(normCwd), d.digestText, d.sourceUpdated, d.createdAt);
+    this.db
+      .prepare(
+        'DELETE FROM experience_digests WHERE source_key NOT IN (SELECT source_key FROM experience_digests ORDER BY source_updated DESC LIMIT 300)',
+      )
+      .run();
+  }
+
+  /** Pending distilled skills and proposals waiting for user confirmation in Notifications -> Needs attention. */
+  pendingSkillReviewItems(): AttentionSkillReviewSource[] {
+    const rows = this.db
+      .prepare(
+        `SELECT * FROM experience_skills
+         WHERE state = 'pending' OR (state = 'active' AND proposal_json IS NOT NULL)
+         ORDER BY updated_at ASC`,
+      )
+      .all() as unknown as DistilledSkillRow[];
+    return rows.map((r) => {
+      const s = toDistilledSkill(r);
+      const proposalKind: 'new' | 'refine' | 'retire' = s.state === 'pending' ? 'new' : s.proposal?.op === 'retire' ? 'retire' : 'refine';
+      const scopeTag = s.scope === 'project' && s.cwd ? `[${s.cwd.split(/[\\/]/).filter(Boolean).pop() ?? s.cwd}] ` : '';
+      const detail =
+        proposalKind === 'new'
+          ? `${scopeTag}${s.description}`
+          : `${scopeTag}${s.proposal?.reason || s.proposal?.description || s.description}`;
+      return {
+        id: s.id,
+        name: s.name,
+        proposalKind,
+        scope: s.scope,
+        ...(s.cwd ? { cwd: s.cwd } : {}),
+        detail,
+        at: s.proposal?.at ?? s.updatedAt,
+      };
+    });
+  }
+}
+
+interface DistilledSkillRow {
+  id: string;
+  slug: string;
+  name: string;
+  description: string;
+  when_to_use: string;
+  do_not_use_when: string;
+  body: string;
+  scope: string;
+  cwd: string | null;
+  normalized_cwd: string | null;
+  state: string;
+  skill_path: string | null;
+  content_hash: string | null;
+  user_edited: number;
+  evidence_count: number;
+  evidence_json: string;
+  shadow_eval_json: string | null;
+  telemetry_json: string;
+  proposal_json: string | null;
+  current_version: number;
+  declined_reason: string | null;
+  created_at: number;
+  updated_at: number;
+  archived_at: number | null;
+}
+
+const DISTILLED_SKILL_STATES: readonly DistilledSkillState[] = ['pending', 'active', 'archived', 'declined'];
+
+function toDistilledSkill(r: DistilledSkillRow): DistilledSkill {
+  const evidence = parseJson<unknown>(r.evidence_json, []);
+  const telemetryRaw = parseJson<Partial<DistilledSkillTelemetry>>(r.telemetry_json, {});
+  const shadowEval = r.shadow_eval_json ? parseJson<ShadowEvalResult | undefined>(r.shadow_eval_json, undefined) : undefined;
+  const proposal = r.proposal_json ? parseJson<DistilledSkillProposal | undefined>(r.proposal_json, undefined) : undefined;
+  const scope: ExperienceScope = r.scope === 'project' ? 'project' : 'global';
+  return {
+    id: r.id,
+    slug: r.slug,
+    name: r.name,
+    description: r.description,
+    whenToUse: r.when_to_use,
+    doNotUseWhen: r.do_not_use_when,
+    body: r.body,
+    scope,
+    ...(scope === 'project' && r.cwd ? { cwd: r.cwd } : {}),
+    ...(scope === 'project' && r.normalized_cwd ? { normalizedCwd: r.normalized_cwd } : {}),
+    state: (DISTILLED_SKILL_STATES as readonly string[]).includes(r.state) ? (r.state as DistilledSkillState) : 'archived',
+    ...(r.skill_path ? { skillPath: r.skill_path } : {}),
+    ...(r.content_hash ? { contentHash: r.content_hash } : {}),
+    userEdited: Boolean(r.user_edited),
+    evidenceCount: Number(r.evidence_count ?? 0),
+    evidenceSources: Array.isArray(evidence) ? (evidence as ExperienceEvidenceSource[]) : [],
+    ...(shadowEval ? { shadowEval } : {}),
+    telemetry: {
+      attachedCount: Number(telemetryRaw.attachedCount ?? 0),
+      usedCount: Number(telemetryRaw.usedCount ?? 0),
+      dismissedCount: Number(telemetryRaw.dismissedCount ?? 0),
+      ...(typeof telemetryRaw.lastAttachedAt === 'number' ? { lastAttachedAt: telemetryRaw.lastAttachedAt } : {}),
+      ...(typeof telemetryRaw.lastUsedAt === 'number' ? { lastUsedAt: telemetryRaw.lastUsedAt } : {}),
+      ...(typeof telemetryRaw.lastDismissedAt === 'number' ? { lastDismissedAt: telemetryRaw.lastDismissedAt } : {}),
+    },
+    ...(proposal ? { proposal } : {}),
+    currentVersion: Number(r.current_version ?? 1),
+    ...(r.declined_reason ? { declinedReason: r.declined_reason } : {}),
+    createdAt: r.created_at,
+    updatedAt: r.updated_at,
+    ...(r.archived_at !== null ? { archivedAt: r.archived_at } : {}),
+  };
+}
+
+interface DistilledSkillVersionRow {
+  id: string;
+  skill_id: string;
+  version: number;
+  name: string;
+  description: string;
+  when_to_use: string;
+  do_not_use_when: string;
+  body: string;
+  content_hash: string;
+  author: string;
+  reason: string | null;
+  created_at: number;
+}
+
+function toDistilledSkillVersion(r: DistilledSkillVersionRow): DistilledSkillVersion {
+  const author = r.author === 'user' || r.author === 'rollback' ? r.author : 'lead';
+  return {
+    id: r.id,
+    skillId: r.skill_id,
+    version: r.version,
+    name: r.name,
+    description: r.description,
+    whenToUse: r.when_to_use,
+    doNotUseWhen: r.do_not_use_when,
+    body: r.body,
+    contentHash: r.content_hash,
+    author,
+    ...(r.reason ? { reason: r.reason } : {}),
+    createdAt: r.created_at,
+  };
+}
+
+interface ExperiencePatternRow {
+  id: string;
+  title: string;
+  summary: string;
+  scope: string;
+  cwd: string | null;
+  normalized_cwd: string | null;
+  evidence_count: number;
+  evidence_json: string;
+  state: string;
+  created_at: number;
+  updated_at: number;
+  last_seen_at: number;
+}
+
+const EXPERIENCE_PATTERN_STATES: readonly ExperiencePatternState[] = ['observing', 'promoted', 'dismissed'];
+
+function toExperiencePattern(r: ExperiencePatternRow): ExperiencePattern {
+  const evidence = parseJson<unknown>(r.evidence_json, []);
+  const scope: ExperienceScope = r.scope === 'project' ? 'project' : 'global';
+  return {
+    id: r.id,
+    title: r.title,
+    summary: r.summary,
+    scope,
+    ...(scope === 'project' && r.cwd ? { cwd: r.cwd } : {}),
+    ...(scope === 'project' && r.normalized_cwd ? { normalizedCwd: r.normalized_cwd } : {}),
+    evidenceCount: Number(r.evidence_count ?? 1),
+    evidenceSources: Array.isArray(evidence) ? (evidence as ExperienceEvidenceSource[]) : [],
+    state: (EXPERIENCE_PATTERN_STATES as readonly string[]).includes(r.state) ? (r.state as ExperiencePatternState) : 'dismissed',
+    createdAt: r.created_at,
+    updatedAt: r.updated_at,
+    lastSeenAt: r.last_seen_at,
+  };
+}
+
+interface ExperienceDreamRunRow {
+  id: string;
+  started_at: number;
+  ended_at: number;
+  auto: number;
+  dry_run: number;
+  scanned_chats: number;
+  scanned_outside: number;
+  scanned_memories: number;
+  observed: number;
+  created: number;
+  auto_refined: number;
+  proposed_refines: number;
+  retired: number;
+  shadow_blocked: number;
+  summary: string | null;
+  error: string | null;
+}
+
+function toExperienceDreamRun(r: ExperienceDreamRunRow): ExperienceDreamRun {
+  return {
+    id: r.id,
+    startedAt: r.started_at,
+    endedAt: r.ended_at,
+    auto: Boolean(r.auto),
+    dryRun: Boolean(r.dry_run),
+    scannedChats: r.scanned_chats,
+    scannedOutside: r.scanned_outside,
+    scannedMemories: r.scanned_memories,
+    observed: r.observed,
+    created: r.created,
+    autoRefined: r.auto_refined,
+    proposedRefines: r.proposed_refines,
+    retired: r.retired,
+    shadowBlocked: r.shadow_blocked,
+    ...(r.summary ? { summary: r.summary } : {}),
+    ...(r.error ? { error: r.error } : {}),
+  };
+}
+
+interface ExperienceDigestRow {
+  source_key: string;
+  source_kind: string;
+  source_id: string;
+  title: string;
+  cwd: string | null;
+  normalized_cwd: string | null;
+  digest_text: string;
+  source_updated: number;
+  created_at: number;
+}
+
+function toExperienceDigest(r: ExperienceDigestRow): ExperienceEpisodeDigest {
+  return {
+    sourceKey: r.source_key,
+    sourceKind: r.source_kind === 'outside' ? 'outside' : 'chat',
+    sourceId: r.source_id,
+    title: r.title,
+    ...(r.cwd ? { cwd: r.cwd } : {}),
+    ...(r.normalized_cwd ? { normalizedCwd: r.normalized_cwd } : {}),
+    digestText: r.digest_text,
+    sourceUpdated: r.source_updated,
+    createdAt: r.created_at,
+  };
 }
 
 interface SuggestionRow {

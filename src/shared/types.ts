@@ -1054,6 +1054,10 @@ export interface SkillView {
   providers: Provider[];
   /** When true (and providers is empty), the lead agent may attach this skill on demand per task. */
   onDemand?: boolean;
+  /** Optional canonical working-directory scope for project-scoped distilled skills. */
+  cwd?: string;
+  /** Distilled skill id when managed by Experience Distillation. */
+  distilledId?: string;
   /** Why agents cannot use it right now (no SKILL.md, a name another skill has). */
   problem?: string;
 }
@@ -2993,6 +2997,214 @@ export const SUGGESTION_LIMITS = {
   kept: 300,
 } as const;
 
+// --- Experience distillation (periodic skill dreaming) ----------------------------------------
+
+export type ExperienceScope = 'global' | 'project';
+export type DistilledSkillState = 'pending' | 'active' | 'archived' | 'declined';
+export type ExperiencePatternState = 'observing' | 'promoted' | 'dismissed';
+export type DistillOp = 'create' | 'refine' | 'retire';
+export type DistillDecision = 'block' | 'propose' | 'auto-apply';
+
+/** Settings for Settings → Members → Lead member → Experience distillation. */
+export interface ExperienceSettings {
+  /** Master switch (on unless `RELAY_EXPERIENCE_DISTILLATION=off`). */
+  enabled: boolean;
+  /** Run dreaming consolidation automatically in the background once cadence and new-evidence gates are met. */
+  autoDream: boolean;
+  /** Also read the user's own sessions with coding-agent CLIs outside Harness Relay (`outsideHistory.ts`). */
+  outside: boolean;
+  /** Auto-apply refinements / trigger tightening on unedited active distilled skills (with version snapshot + rollback). New skills and user-edited skills ALWAYS wait for confirmation. */
+  autoApplyRefines: boolean;
+}
+
+export type ExperienceEvidenceSource =
+  | { kind: 'chat'; conversationId: string; title?: string }
+  | { kind: 'outside'; cli: OutsideCli; project?: string; sourceKey?: string }
+  | { kind: 'memory'; noteId: string };
+
+export interface ShadowEvalResult {
+  positiveTotal: number;
+  positiveMatched: number;
+  negativeTotal: number;
+  negativeFalseTriggers: number;
+  passed: boolean;
+  checkedAt: number;
+}
+
+export interface DistilledSkillTelemetry {
+  attachedCount: number;
+  usedCount: number;
+  dismissedCount: number;
+  lastAttachedAt?: number;
+  lastUsedAt?: number;
+  lastDismissedAt?: number;
+}
+
+export interface DistilledSkillProposal {
+  op: 'refine' | 'retire';
+  name?: string;
+  description?: string;
+  whenToUse?: string;
+  doNotUseWhen?: string;
+  body?: string;
+  reason?: string;
+  shadowEval?: ShadowEvalResult;
+  at: number;
+}
+
+export interface DistilledSkill {
+  id: string;
+  slug: string;
+  name: string;
+  description: string;
+  whenToUse: string;
+  doNotUseWhen: string;
+  body: string;
+  scope: ExperienceScope;
+  /** Original folder path when `scope === 'project'`. */
+  cwd?: string;
+  /** Canonical normalized folder path for hard-filtering when `scope === 'project'`. */
+  normalizedCwd?: string;
+  state: DistilledSkillState;
+  /** Disk folder `<dataDir>/skills/distilled/<slug>` once materialized and registered. */
+  skillPath?: string;
+  /** SHA-256 of the last SKILL.md written by Harness Relay; divergence marks the skill user-edited. */
+  contentHash?: string;
+  /** True once the user edits SKILL.md on disk or via the UI: dreaming never auto-overwrites it. */
+  userEdited: boolean;
+  evidenceCount: number;
+  evidenceSources: ExperienceEvidenceSource[];
+  shadowEval?: ShadowEvalResult;
+  telemetry: DistilledSkillTelemetry;
+  /** Pending refinement (for user-edited skills or when autoApplyRefines is off) or retirement awaiting user decision. */
+  proposal?: DistilledSkillProposal;
+  currentVersion: number;
+  declinedReason?: string;
+  createdAt: number;
+  updatedAt: number;
+  archivedAt?: number;
+}
+
+export interface DistilledSkillVersion {
+  id: string;
+  skillId: string;
+  version: number;
+  name: string;
+  description: string;
+  whenToUse: string;
+  doNotUseWhen: string;
+  body: string;
+  contentHash: string;
+  author: 'lead' | 'user' | 'rollback';
+  reason?: string;
+  createdAt: number;
+}
+
+export interface ExperiencePattern {
+  id: string;
+  title: string;
+  summary: string;
+  scope: ExperienceScope;
+  cwd?: string;
+  normalizedCwd?: string;
+  evidenceCount: number;
+  evidenceSources: ExperienceEvidenceSource[];
+  state: ExperiencePatternState;
+  createdAt: number;
+  updatedAt: number;
+  lastSeenAt: number;
+}
+
+export interface ExperienceDreamRun {
+  id: string;
+  startedAt: number;
+  endedAt: number;
+  auto: boolean;
+  dryRun: boolean;
+  scannedChats: number;
+  scannedOutside: number;
+  scannedMemories: number;
+  observed: number;
+  created: number;
+  autoRefined: number;
+  proposedRefines: number;
+  retired: number;
+  shadowBlocked: number;
+  summary?: string;
+  error?: string;
+}
+
+export interface ExperienceEpisodeDigest {
+  sourceKey: string;
+  sourceKind: 'chat' | 'outside';
+  sourceId: string;
+  title: string;
+  cwd?: string;
+  normalizedCwd?: string;
+  digestText: string;
+  sourceUpdated: number;
+  createdAt: number;
+}
+
+export interface ExperienceDryRunPreview {
+  scannedChats: number;
+  scannedOutside: number;
+  scannedMemories: number;
+  newDigests: number;
+  stalePatterns: number;
+  lowPrecisionSkills: { id: string; name: string; attachedCount: number; usedCount: number; dismissedCount: number }[];
+  summary: string;
+}
+
+export interface ExperienceView {
+  settings: ExperienceSettings;
+  skills: DistilledSkill[];
+  patterns: ExperiencePattern[];
+  versions: Record<string, DistilledSkillVersion[]>;
+  chats: Record<string, string>;
+  dreamRuns: ExperienceDreamRun[];
+  lastDream?: ExperienceDreamRun;
+  dreaming: boolean;
+  pendingCount: number;
+  outsideFolders: OutsideFolder[];
+}
+
+export const EXPERIENCE_LIMITS = {
+  /** Automatic dreaming cadence cooldown (hours). */
+  dreamHours: 24,
+  /** Minimum new finished chats or outside sessions since last dream before auto-dream fires. */
+  minNewEpisodes: 3,
+  /** Minimum distinct evidence episodes/sources before a pattern may become a pending skill. */
+  minEvidence: 2,
+  /** Maximum active distilled skills kept at once to preserve high signal-to-noise. */
+  maxActiveSkills: 16,
+  /** Maximum pending skill proposals awaiting confirmation at once. */
+  maxPendingSkills: 5,
+  /** Maximum observing patterns kept in the buffer. */
+  maxPatterns: 30,
+  /** Observing patterns unseen for this many days decay automatically. */
+  patternDecayDays: 30,
+  /** Maximum versions retained per distilled skill for rollback. */
+  maxVersionsPerSkill: 15,
+  /** Skill field budgets. */
+  nameChars: 80,
+  descriptionChars: 320,
+  triggerChars: 240,
+  bodyChars: 3500,
+  summaryChars: 500,
+  /** Episode scan budgets per dream pass. */
+  maxChatsPerPass: 24,
+  maxChatDigestChars: 1200,
+  maxOutsideSessions: 20,
+  maxOutsideChars: 800,
+  maxOutsideTotalChars: 10_000,
+  maxMemoriesPerPass: 60,
+  firstDays: 21,
+  /** Shadow replay sample sizes. */
+  shadowPositiveSamples: 4,
+  shadowNegativeSamples: 6,
+} as const;
+
 /** Quiet hours for push notifications: defers non-urgent pushes until the window ends. */
 export interface QuietHours {
   enabled: boolean;
@@ -3536,18 +3748,20 @@ export const LEAD_RUN_KINDS = [
   'data-draft',
   'project-draft',
   'suggest',
+  'distill',
   'doctor',
 ] as const;
 export type LeadRunKind = (typeof LEAD_RUN_KINDS)[number];
 
 /**
  * The lead runs that read what lies beyond the chat it answers in: the user's own sessions with the CLIs and their
- * chats (`suggest`), a project board's chats (`data-draft`) and a project folder's files (`project-draft`). They leave
+ * chats (`suggest`, `distill`), a project board's chats (`data-draft`) and a project folder's files (`project-draft`). They leave
  * out everything the CLI loads by itself and turn nothing on, whatever the config says (Bend:
  * `lead_run_forced_all_off`). The other lead runs read agents' replies, requests and notes too (review, Approve for me,
  * tidying memory) with the config loaded, as before it existed.
  */
-export const leadRunForcedAllOff = (kind: LeadRunKind): boolean => kind === 'data-draft' || kind === 'project-draft' || kind === 'suggest';
+export const leadRunForcedAllOff = (kind: LeadRunKind): boolean =>
+  kind === 'data-draft' || kind === 'project-draft' || kind === 'suggest' || kind === 'distill';
 
 /**
  * The lead runs that may turn on what the config turns on (workflows, ultracode): only a built-in skill's turn (the

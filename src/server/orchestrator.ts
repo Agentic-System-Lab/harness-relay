@@ -372,6 +372,7 @@ import { assignSkills, leadOnlySkills, skillOf, skillRequestOf, skillsOf, skillT
 import type { SkillInfo } from './tools';
 import { LongTermMemory, memorySeenKey, type MemoryCardRef } from './memory';
 import { Suggestions } from './suggestions';
+import { ExperienceDistillation } from './experience';
 import { collectTurnRecalledNotes, mergeRecalledMemoryNotes, splitMemory, type MemoryOp } from '../shared/memory';
 import { mayReviewAgain, reviewStart, unfinishedReview } from '../shared/review';
 import { findThread, splitTask, type TaskOp } from '../shared/task';
@@ -2315,6 +2316,7 @@ export class Orchestrator {
   readonly memory: LongTermMemory;
   /** Suggestions to explore: topics the lead agent finds in the user's chats, and the chats that explore them. */
   readonly suggestions: Suggestions;
+  readonly experience: ExperienceDistillation;
   /**
    * The lead agent changing a team at the user's request (team drawer), by conversation: the latest
    * request, and any it replaced whose lead process has not ended yet. Only the latest one answers.
@@ -2650,6 +2652,11 @@ export class Orchestrator {
       modelFor: (p, chosen, account) => this.modelFor(p, chosen, account),
       effortFor: (p, model, chosen, account) => this.effortFor(p, model, chosen, account),
     });
+    this.experience = new ExperienceDistillation(store, settings, {
+      modelFor: (p, chosen, account) => this.modelFor(p, chosen, account),
+      effortFor: (p, model, chosen, account) => this.effortFor(p, model, chosen, account),
+      onChanged: () => this.hub.emitGlobal({ type: 'attention_changed', conversationId: '', at: Date.now() }),
+    });
     this.useJobs(new JobManager({ ...defaultJobDeps(), limits: () => this.settings.limits() }));
     this.jobs.onPersist = (rec) => this.store.saveBackgroundJob(rec);
     this.jobs.onStatusChange = (id, status, exitCode, endedAt) => this.store.updateBackgroundJobStatus(id, status, exitCode, endedAt);
@@ -2784,6 +2791,8 @@ export class Orchestrator {
       // The lead agent looking through the chats for topics to suggest, which no conversation owns either (once it
       // is asked: a pass a run's end starts by itself reads first, and often stops there).
       ...(this.suggestions.asking ? ['suggestions'] : []),
+      // The lead agent distilling experience into skills, which no conversation owns either.
+      ...(this.experience.dreaming ? ['experience'] : []),
       // A fixed command's run (Try it, the outbox, a schedule): an update would stop it halfway, a post half sent.
       ...[...this.commandRuns.entries()].map(([id, r]) => r.convId ?? `command:${id}`),
       // A background job: an update would stop it, and its work with it.
@@ -2813,7 +2822,8 @@ export class Orchestrator {
       this.drafts.busy ||
       this.revisions.size > 0 ||
       this.memory.tidying ||
-      this.suggestions.looking
+      this.suggestions.looking ||
+      this.experience.dreaming
     );
   }
 
@@ -2978,6 +2988,7 @@ export class Orchestrator {
       this.workspaceAsksSettled(),
       this.memory.settled(),
       this.suggestions.settled(),
+      this.experience.settled(),
     ]);
     await Promise.race([all, new Promise((r) => setTimeout(r, ms).unref())]);
   }
@@ -9470,12 +9481,13 @@ export class Orchestrator {
 
   /** The tool library's skills a member gets, when it can read them (they are read from their SKILL.md). */
   private librarySkills(
-    settings: Pick<ConversationSettings, 'permission'>,
+    settings: Pick<ConversationSettings, 'permission'> & Partial<Pick<ConversationSettings, 'cwd' | 'extraCwds'>>,
     agent: Pick<AgentConfig, 'provider' | 'tools' | 'account' | 'permission'>,
   ): SkillInfo[] {
     const memberPerm = effectiveMemberPermission(settings.permission, agent.permission);
     const { nativeOff, nativeItems } = this.settings.runNative(agent.provider, agent.account, memberPerm);
-    return canReadFiles(agent.provider, nativeOff, nativeItems) ? this.settings.tools.forAgent(agent).skills : [];
+    const cwds = settings.cwd ? cwdsOf({ cwd: settings.cwd, extraCwds: settings.extraCwds }) : [];
+    return canReadFiles(agent.provider, nativeOff, nativeItems) ? this.settings.tools.forAgent(agent, cwds).skills : [];
   }
 
   /**
@@ -9824,7 +9836,7 @@ export class Orchestrator {
             : undefined;
         // What the library gives them: each member's own tools, all of it; a CLI with no member here, its defaults.
         const given = (members.length ? members : [{ provider, account: account || undefined }]).map((m) => ({
-          tools: this.settings.tools.forAgent(m),
+          tools: this.settings.tools.forAgent(m, cwdsOf(conv.settings)),
           skills: this.librarySkills(conv.settings, m).map((k) => k.name),
         }));
         const union = <T>(lists: T[][]): T[] => [...new Set(lists.flat())];
@@ -10598,6 +10610,8 @@ export class Orchestrator {
             if (!this.closing) this.memory.maybeTidy();
             // And looks through the chats for topics to suggest, once a day at most, when enough is new.
             if (!this.closing) this.suggestions.maybeLook();
+            // And distills recurring work patterns into reusable skills when enough new episodes accumulate.
+            if (!this.closing) this.experience.maybeDream();
             // What its end starts (`afterRunEnd()`). A stopped run's own next steps (a design's answer, a fix) never start;
             // what waits starts as wherever the chat comes free, which the Stop holds until the user goes on (a message
             // they sent as it wound down).
@@ -11162,6 +11176,7 @@ export class Orchestrator {
     this.drafts.stopAll();
     this.memory.stopAll();
     this.suggestions.stopAll();
+    this.experience.stopAll();
     this.stopInteractive();
     for (const r of this.commandRuns.values()) r.abort.abort();
     for (const entry of this.costProxyRoutes.values()) entry.handle.close();
@@ -11865,6 +11880,17 @@ export class Orchestrator {
           ...(e.agent ? { agent: e.agent } : {}),
           ...(e.model ? { model: e.model } : {}),
         });
+        if (e.detail && e.detail.includes('SKILL.md')) {
+          const normDetail = e.detail.replace(/\\/g, '/');
+          for (const sk of this.store.distilledSkills()) {
+            if (sk.state !== 'active' || !sk.skillPath) continue;
+            const normSkillDir = sk.skillPath.replace(/\\/g, '/').replace(/\/+$/, '');
+            if (normDetail.includes(`${normSkillDir}/SKILL.md`)) {
+              this.experience.recordUsedByPath(sk.skillPath);
+              break;
+            }
+          }
+        }
         this.hub.emit(convId, { type: 'message', message: msg });
         break;
       }
@@ -12405,6 +12431,7 @@ export class Orchestrator {
             const agent = agents.find((a) => a.name === memberName);
             if (agent && agent.tools?.[key] !== false) {
               agent.tools = { ...(agent.tools ?? {}), [key]: true };
+              if (key.startsWith('skill:')) this.experience.recordAttachedByPath(key.slice('skill:'.length));
             }
           }
         }
@@ -14220,6 +14247,7 @@ export class Orchestrator {
       scope.kind === 'project' ? { groupId: scope.groupId, convIds: convIds ?? [] } : undefined,
     );
     const memoryReview = scope.kind === 'all' ? this.store.pendingMemoryReviewSummary() : undefined;
+    const skillReview = scope.kind === 'all' ? this.store.pendingSkillReviewItems() : undefined;
     const ledgerPending = boards.flatMap(({ groupId, groupName }) =>
       this.store
         .projectLedger(groupId)
@@ -14254,6 +14282,7 @@ export class Orchestrator {
         ledgerPending,
         expiredApprovals,
         ...(memoryReview ? { memoryReview } : {}),
+        ...(skillReview?.length ? { skillReview } : {}),
       },
       scope,
       this.clock(),
@@ -20354,7 +20383,7 @@ export class Orchestrator {
       // Read on every turn, so library changes reach agents at their next turn. Its MCP servers that
       // signed in themselves get an access token each, good for a while yet; one whose sign-in needs
       // renewing is left out, with a note the agent (its briefing) and the user (the reply) see.
-      const tools = await this.settings.mcpOAuth.forTurn(this.settings.tools.forAgent(agent));
+      const tools = await this.settings.mcpOAuth.forTurn(this.settings.tools.forAgent(agent, cwdsOf(conv.settings)));
       /** Said in the reply by an attempt before this one, which failed: not said again (this attempt's own may repeat). */
       const earlier = new Set(msg.parts.flatMap((p) => (p.type === 'notice' ? [p.text] : [])));
       const told = (text: string) => earlier.has(text);

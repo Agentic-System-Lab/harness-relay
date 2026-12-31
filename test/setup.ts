@@ -26,6 +26,7 @@ if (process.platform !== 'win32' && process.env.PATH) process.env.PATH = pathWit
 process.env.RELAY_CHAT_TITLES = 'off';
 process.env.RELAY_LONG_TERM_MEMORY = 'off';
 process.env.RELAY_SUGGESTIONS = 'off';
+process.env.RELAY_EXPERIENCE_DISTILLATION = 'off';
 process.env.RELAY_BACKGROUND_JOBS = 'off';
 process.env.RELAY_WORKSPACE_INDEX = 'off';
 process.env.RELAY_COST_PROXY = 'off';

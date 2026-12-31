@@ -62,7 +62,8 @@ export async function openToolCategory(page: Page, name: string): Promise<Locato
  */
 export async function openLeadPart(
   page: Page,
-  name: 'Name new chats' | 'Long-term memory' | 'Suggestions to explore' | 'Focus reading',
+  name:
+    'Name new chats' | 'Long-term memory' | 'Experience distillation' | '經驗沈澱（技能整理）' | 'Suggestions to explore' | 'Focus reading',
 ): Promise<Locator> {
   const part = page.locator('#settings-lead .library-category').and(page.getByRole('group', { name, exact: true }));
   await expect(part).toBeVisible();

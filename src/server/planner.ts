@@ -48,6 +48,7 @@ import {
   attachmentLabel,
 } from '../shared/types';
 import { DESIGN_CLARIFY_QUESTIONS_MAX } from '../shared/designClarify';
+import { distilledSkillMatchesCwds } from '../shared/experience';
 import { MAX_PLAN_RECOMMENDATIONS, canAttachOnDemandTool, canProposeRecommendation, recommendedToolById } from '../shared/recommendedTools';
 import { unknownMentions } from '../shared/mentions';
 import { roundUsd } from '../shared/budget';
@@ -55,6 +56,7 @@ import { uiPlainText } from '../shared/ui';
 import { dataAttr, dataBody, dataLine } from './gateway';
 import { CONFIG } from './config';
 import { currentLang, t } from './i18n';
+import { normalizeMemoryCwds, normalizeMemoryPath } from './memoryScope';
 import { probeCompleteness, type NativeProblem } from './native';
 import { guideMark, guidesForLead, resolveRoleGuide, roleGuidesForLead, unlistedFamily } from './roleGuides';
 import { validateAgents } from './validate';
@@ -186,10 +188,12 @@ export function cliToolsForLead(setup: Pick<NativeSetup, 'skills' | 'mcpServers'
   };
 }
 
-/** The tool library's items members can be given, as the lead names them (unusable skills and unsigned-in OAuth apps are left out). */
+/** The tool library's items members can be given, as the lead names them (unusable skills, out-of-scope project skills, and unsigned-in OAuth apps are left out). */
 export function libraryForLead(
   view: Pick<ToolLibraryView, 'mcpServers' | 'skills' | 'memory'> & Partial<Pick<ToolLibraryView, 'relayTools' | 'gateway'>>,
+  convCwds?: readonly string[],
 ): LibraryItem[] {
+  const normConvCwds = convCwds ? normalizeMemoryCwds(convCwds) : undefined;
   const items: LibraryItem[] = [
     ...view.mcpServers
       .filter((m) => !m.app || m.oauth?.status === 'signed-in')
@@ -200,7 +204,13 @@ export function libraryForLead(
         ...(m.onDemand && !m.providers.length ? { onDemand: true } : {}),
       })),
     ...view.skills
-      .filter((sk) => !sk.problem)
+      .filter((sk) => {
+        if (sk.problem) return false;
+        if (sk.cwd && normConvCwds !== undefined) {
+          return distilledSkillMatchesCwds('project', normalizeMemoryPath(sk.cwd), normConvCwds);
+        }
+        return true;
+      })
       .map((sk) => ({
         name: `skill:${sk.name}`,
         key: toolKey('skill', sk.path),
@@ -571,7 +581,8 @@ export async function plannerContext(
   });
   let library: LibraryItem[] | undefined;
   try {
-    library = libraryForLead(src.library());
+    const convCwds = [cwd, ...(addDirs ?? [])].filter((c): c is string => Boolean(c));
+    library = libraryForLead(src.library(), convCwds);
   } catch (err) {
     console.warn('[planner] could not read the tool library:', (err as Error).message);
   }

@@ -20,6 +20,7 @@ export const ATTENTION_KINDS = [
   'adjustments',
   'ledger-review',
   'memory-review',
+  'skill-review',
   'brief',
   'opening-error',
   'stalled',
@@ -28,7 +29,7 @@ export const ATTENTION_KINDS = [
 
 export type AttentionKind = (typeof ATTENTION_KINDS)[number];
 
-/** Fixed total priority order (1..17): live turn blocks first, then agent asks, stops, then deferred items. */
+/** Fixed total priority order (1..18): live turn blocks first, then agent asks, stops, then deferred items. */
 export const ATTENTION_PRIORITY: Record<AttentionKind, number> = Object.fromEntries(ATTENTION_KINDS.map((k, i) => [k, i + 1])) as Record<
   AttentionKind,
   number
@@ -42,6 +43,8 @@ export interface AttentionRef {
   outboxId?: string;
   noteId?: string;
   approvalId?: string;
+  distilledSkillId?: string;
+  proposalKind?: 'new' | 'refine' | 'retire';
 }
 
 export interface AttentionItem {
@@ -110,6 +113,16 @@ export interface AttentionExpiredApprovalSource {
   expiredAt: number;
 }
 
+export interface AttentionSkillReviewSource {
+  id: string;
+  name: string;
+  proposalKind: 'new' | 'refine' | 'retire';
+  scope: 'global' | 'project';
+  cwd?: string;
+  detail: string;
+  at: number;
+}
+
 export type AttentionBoard = Pick<TaskBoard, 'threads' | 'pendingForUser' | 'adjustmentPlan'>;
 
 export interface AttentionSources {
@@ -120,6 +133,7 @@ export interface AttentionSources {
   briefs?: readonly AttentionBriefSource[];
   ledgerPending?: readonly AttentionLedgerPendingSource[];
   memoryReview?: { count: number; oldestAt?: number };
+  skillReview?: readonly AttentionSkillReviewSource[];
   expiredApprovals?: readonly AttentionExpiredApprovalSource[];
 }
 
@@ -317,6 +331,21 @@ export function buildAttention(src: AttentionSources, scope: AttentionDigest['sc
       since: src.memoryReview.oldestAt ?? now,
       ref: {},
     });
+  }
+
+  // 5b. Pending distilled skill proposals awaiting user confirmation (global scope only)
+  if (scope.kind === 'all') {
+    for (const sk of src.skillReview ?? []) {
+      add({
+        key: `skill-review:${sk.id}`,
+        kind: 'skill-review',
+        priority: ATTENTION_PRIORITY['skill-review'],
+        title: sk.name,
+        detail: snippet(sk.detail),
+        since: sk.at,
+        ref: { distilledSkillId: sk.id, proposalKind: sk.proposalKind },
+      });
+    }
   }
 
   // 6. Expired approvals surviving restart (P1 B11 populates this; empty in P0)

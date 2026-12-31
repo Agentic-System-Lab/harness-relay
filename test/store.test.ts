@@ -49,9 +49,11 @@ function reopen(): Database {
   return db;
 }
 
+/** What a rewind to before schema 113 takes away: experience distillation tables (`experience_skills`, `experience_skill_versions`, `experience_patterns`, `experience_dream_runs`, `experience_digests`). */
+const UNDO_SCHEMA_113 =
+  'DROP INDEX IF EXISTS experience_digests_updated; DROP TABLE IF EXISTS experience_digests; DROP INDEX IF EXISTS experience_dream_runs_started; DROP TABLE IF EXISTS experience_dream_runs; DROP INDEX IF EXISTS experience_patterns_state; DROP TABLE IF EXISTS experience_patterns; DROP INDEX IF EXISTS experience_skill_versions_skill; DROP TABLE IF EXISTS experience_skill_versions; DROP INDEX IF EXISTS experience_skills_scope; DROP INDEX IF EXISTS experience_skills_state; DROP TABLE IF EXISTS experience_skills;';
 /** What a rewind to before schema 112 takes away: universal workspace ops tables (`action_guard_rules`, `inbound_channels`, `ops_audit_log`). */
-const UNDO_SCHEMA_112 =
-  'DROP INDEX IF EXISTS ops_audit_log_created; DROP TABLE IF EXISTS ops_audit_log; DROP INDEX IF EXISTS inbound_channels_enabled; DROP TABLE IF EXISTS inbound_channels; DROP INDEX IF EXISTS action_guard_rules_enabled; DROP TABLE IF EXISTS action_guard_rules;';
+const UNDO_SCHEMA_112 = `${UNDO_SCHEMA_113} DROP INDEX IF EXISTS ops_audit_log_created; DROP TABLE IF EXISTS ops_audit_log; DROP INDEX IF EXISTS inbound_channels_enabled; DROP TABLE IF EXISTS inbound_channels; DROP INDEX IF EXISTS action_guard_rules_enabled; DROP TABLE IF EXISTS action_guard_rules;`;
 /** What a rewind to before schema 111 takes away: `conversations.tech_depth` and `conversation_groups.task_tech_depth`. */
 const UNDO_SCHEMA_111 = `${UNDO_SCHEMA_112} ALTER TABLE conversations DROP COLUMN tech_depth; ALTER TABLE conversation_groups DROP COLUMN task_tech_depth;`;
 const UNDO_SCHEMA_110 = `${UNDO_SCHEMA_111} ALTER TABLE project_relays DROP COLUMN resumes; ALTER TABLE project_relays DROP COLUMN lang;`;
@@ -5425,7 +5427,7 @@ describe('Store schedules', () => {
     // 1. Pre-merge DB at schema 102 (migrations 98..103 present, main's migration 97 missing, 104..105 not yet run).
     db.exec(`${UNDO_SCHEMA_104} ALTER TABLE project_ask_messages DROP COLUMN attachments_json; PRAGMA user_version = 102;`);
     const repaired102 = reopen();
-    expect(Number((repaired102.prepare('PRAGMA user_version').get() as { user_version: number }).user_version)).toBe(112);
+    expect(Number((repaired102.prepare('PRAGMA user_version').get() as { user_version: number }).user_version)).toBe(113);
     const askCols = (repaired102.prepare("PRAGMA table_info('project_ask_messages')").all() as { name: string }[]).map((c) => c.name);
     expect(askCols).toContain('attachments_json');
     expect(askCols).toContain('resumes');
@@ -5436,7 +5438,7 @@ describe('Store schedules', () => {
     // 2. Intermediate pre-merge DB at schema 97 (only migration 98 applied, 97 & 99..105 missing).
     repaired102.exec(`${UNDO_SCHEMA_99} ALTER TABLE project_ask_messages DROP COLUMN attachments_json; PRAGMA user_version = 97;`);
     const repaired97 = reopen();
-    expect(Number((repaired97.prepare('PRAGMA user_version').get() as { user_version: number }).user_version)).toBe(112);
+    expect(Number((repaired97.prepare('PRAGMA user_version').get() as { user_version: number }).user_version)).toBe(113);
     const askCols2 = (repaired97.prepare("PRAGMA table_info('project_ask_messages')").all() as { name: string }[]).map((c) => c.name);
     expect(askCols2).toContain('attachments_json');
     expect(askCols2).toContain('notices_json');
@@ -5447,7 +5449,7 @@ describe('Store schedules', () => {
   it('migrates schema 103 to 104 adding resumes, lang, and notices_json columns to workspace_ask, project_ask, and side_follow_up messages', () => {
     db.exec(`${UNDO_SCHEMA_104} PRAGMA user_version = 103;`);
     const upgraded = reopen();
-    expect(Number((upgraded.prepare('PRAGMA user_version').get() as { user_version: number }).user_version)).toBe(112);
+    expect(Number((upgraded.prepare('PRAGMA user_version').get() as { user_version: number }).user_version)).toBe(113);
     for (const table of ['workspace_ask_messages', 'project_ask_messages', 'side_follow_up_messages']) {
       const cols = (upgraded.prepare(`PRAGMA table_info('${table}')`).all() as { name: string }[]).map((c) => c.name);
       expect(cols, table).toEqual(expect.arrayContaining(['resumes', 'lang', 'notices_json']));
@@ -5460,7 +5462,7 @@ describe('Store schedules', () => {
     store.setTaskGroup('g105', true, 'Ship multi-folder', Date.now(), { root: '/tmp/primary' });
     db.exec(`${UNDO_SCHEMA_105} PRAGMA user_version = 104;`);
     const upgraded = reopen();
-    expect(Number((upgraded.prepare('PRAGMA user_version').get() as { user_version: number }).user_version)).toBe(112);
+    expect(Number((upgraded.prepare('PRAGMA user_version').get() as { user_version: number }).user_version)).toBe(113);
     const cols = (upgraded.prepare("PRAGMA table_info('conversation_groups')").all() as { name: string }[]).map((c) => c.name);
     expect(cols).toContain('task_extra_roots');
     const storeAfter = new Store(upgraded);
@@ -5478,7 +5480,7 @@ describe('Store schedules', () => {
     store.setTaskGroup('g106', true, 'Share the project', Date.now());
     db.exec(`${UNDO_SCHEMA_106} PRAGMA user_version = 105;`);
     const upgraded = reopen();
-    expect(Number((upgraded.prepare('PRAGMA user_version').get() as { user_version: number }).user_version)).toBe(112);
+    expect(Number((upgraded.prepare('PRAGMA user_version').get() as { user_version: number }).user_version)).toBe(113);
     const cols = (upgraded.prepare("PRAGMA table_info('shares')").all() as { name: string }[]).map((c) => c.name);
     expect(cols).toEqual(expect.arrayContaining(['kind', 'group_id', 'tasks']));
     const storeAfter = new Store(upgraded);
@@ -5513,7 +5515,7 @@ describe('Store schedules', () => {
 
     db.exec(`${UNDO_SCHEMA_107} PRAGMA user_version = 106;`);
     const upgraded = reopen();
-    expect(Number((upgraded.prepare('PRAGMA user_version').get() as { user_version: number }).user_version)).toBe(112);
+    expect(Number((upgraded.prepare('PRAGMA user_version').get() as { user_version: number }).user_version)).toBe(113);
     const groupCols = (upgraded.prepare("PRAGMA table_info('conversation_groups')").all() as { name: string }[]).map((c) => c.name);
     expect(groupCols).toEqual(expect.arrayContaining(['pinned_at', 'pin_position', 'task_position']));
     const convCols = (upgraded.prepare("PRAGMA table_info('conversations')").all() as { name: string }[]).map((c) => c.name);
@@ -5551,7 +5553,7 @@ describe('Store schedules', () => {
     store.setTaskGroup('g108b', true, 'Web', Date.now());
     db.exec(`${UNDO_SCHEMA_108} PRAGMA user_version = 107;`);
     const upgraded = reopen();
-    expect(Number((upgraded.prepare('PRAGMA user_version').get() as { user_version: number }).user_version)).toBe(112);
+    expect(Number((upgraded.prepare('PRAGMA user_version').get() as { user_version: number }).user_version)).toBe(113);
     const ledgerCols = (upgraded.prepare("PRAGMA table_info('project_ledger')").all() as { name: string }[]).map((c) => c.name);
     expect(ledgerCols).toContain('shared');
     const storeAfter = new Store(upgraded);
@@ -5588,7 +5590,7 @@ describe('Store schedules', () => {
     store.setTaskGroup('g109b', true, 'Web', 2000);
     db.exec(`${UNDO_SCHEMA_109} PRAGMA user_version = 108;`);
     const upgraded = reopen();
-    expect(Number((upgraded.prepare('PRAGMA user_version').get() as { user_version: number }).user_version)).toBe(112);
+    expect(Number((upgraded.prepare('PRAGMA user_version').get() as { user_version: number }).user_version)).toBe(113);
     const askCols = (upgraded.prepare("PRAGMA table_info('project_ask_messages')").all() as { name: string }[]).map((c) => c.name);
     expect(askCols).toContain('suggested_relays_json');
     const storeAfter = new Store(upgraded);
@@ -5651,7 +5653,7 @@ describe('Store schedules', () => {
       `${UNDO_SCHEMA_109} DROP INDEX IF EXISTS project_links_pair; ALTER TABLE conversations DROP COLUMN sort_order; ALTER TABLE conversations DROP COLUMN pin_position; ALTER TABLE conversation_groups DROP COLUMN task_position; ALTER TABLE conversation_groups DROP COLUMN pin_position; ALTER TABLE conversation_groups DROP COLUMN pinned_at; PRAGMA user_version = 107;`,
     );
     const repaired = reopen();
-    expect(Number((repaired.prepare('PRAGMA user_version').get() as { user_version: number }).user_version)).toBe(112);
+    expect(Number((repaired.prepare('PRAGMA user_version').get() as { user_version: number }).user_version)).toBe(113);
     const groupCols = (repaired.prepare("PRAGMA table_info('conversation_groups')").all() as { name: string }[]).map((c) => c.name);
     expect(groupCols).toEqual(expect.arrayContaining(['pinned_at', 'pin_position', 'task_position']));
     const ledgerCols = (repaired.prepare("PRAGMA table_info('project_ledger')").all() as { name: string }[]).map((c) => c.name);
@@ -5676,7 +5678,7 @@ describe('Store schedules', () => {
     store.setTaskGroup('g110b', true, 'Web', 2000);
     db.exec(`${UNDO_SCHEMA_110} PRAGMA user_version = 109;`);
     const upgraded = reopen();
-    expect(Number((upgraded.prepare('PRAGMA user_version').get() as { user_version: number }).user_version)).toBe(112);
+    expect(Number((upgraded.prepare('PRAGMA user_version').get() as { user_version: number }).user_version)).toBe(113);
     const relayCols = (upgraded.prepare("PRAGMA table_info('project_relays')").all() as { name: string }[]).map((c) => c.name);
     expect(relayCols).toEqual(expect.arrayContaining(['resumes', 'lang']));
     const storeAfter = new Store(upgraded);
@@ -5708,7 +5710,7 @@ describe('Store schedules', () => {
   it('migrates schema 110 to 111 adding tech_depth and task_tech_depth and persisting them across restarts', () => {
     db.exec(`${UNDO_SCHEMA_111} PRAGMA user_version = 110;`);
     const upgraded = reopen();
-    expect(Number((upgraded.prepare('PRAGMA user_version').get() as { user_version: number }).user_version)).toBe(112);
+    expect(Number((upgraded.prepare('PRAGMA user_version').get() as { user_version: number }).user_version)).toBe(113);
     const tables = (
       upgraded
         .prepare(
@@ -5733,6 +5735,38 @@ describe('Store schedules', () => {
     const storeReloaded = new Store(reopen());
     expect(storeReloaded.getGroup('g111')?.task?.techDepth).toBe('plain');
     expect(storeReloaded.get('c111')?.settings.techDepth).toBe('technical');
+  });
+
+  it('migrates schema 112 to 113 adding experience distillation tables and persisting distilled skills across restarts', () => {
+    db.exec(`${UNDO_SCHEMA_113} PRAGMA user_version = 112;`);
+    const upgraded = reopen();
+    expect(Number((upgraded.prepare('PRAGMA user_version').get() as { user_version: number }).user_version)).toBe(113);
+    const storeAfter = new Store(upgraded);
+    const now = Date.now();
+    storeAfter.saveDistilledSkill({
+      id: 'ds_mig_113',
+      slug: 'mig-check',
+      name: 'Migration check',
+      description: 'Verify schema migration. Do not use for UI styling.',
+      whenToUse: 'When adding SQLite schema migrations.',
+      doNotUseWhen: 'When editing CSS only.',
+      body: '## Steps\n1. Add UNDO_SCHEMA_N.',
+      scope: 'global',
+      state: 'pending',
+      userEdited: false,
+      evidenceCount: 2,
+      evidenceSources: [{ kind: 'chat', conversationId: 'c1' }],
+      telemetry: { attachedCount: 0, usedCount: 0, dismissedCount: 0 },
+      currentVersion: 1,
+      createdAt: now,
+      updatedAt: now,
+    });
+    const storeReloaded = new Store(reopen());
+    expect(storeReloaded.distilledSkill('ds_mig_113')).toMatchObject({
+      slug: 'mig-check',
+      scope: 'global',
+      state: 'pending',
+    });
   });
 
   it('round-trips memory-recalled message parts and sanitizes malformed persisted entries', () => {

@@ -2115,6 +2115,7 @@ type AttentionRouteKind is Data:
   AttnLedgerReview{}
   AttnAdjustments{}
   AttnBrief{}
+  AttnSkillReview{}
   AttnOther{}
 
 type AttentionTarget is Data:
@@ -2123,6 +2124,7 @@ type AttentionTarget is Data:
   TargetPending{}
   TargetAdjustments{}
   TargetBrief{}
+  TargetLeadDistill{}
   TargetChat{}
   TargetProject{}
   TargetLeadSettings{}
@@ -2146,6 +2148,8 @@ def attention_target(
       TargetAdjustments{}
     case AttnBrief{} _ True{} _:
       TargetBrief{}
+    case AttnSkillReview{} _ _ _:
+      TargetLeadDistill{}
     case _ _ True{} _:
       TargetChat{}
     case _ True{} False{} _:
