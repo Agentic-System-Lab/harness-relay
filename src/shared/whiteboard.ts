@@ -121,7 +121,8 @@ export function effectiveWhiteboardScope(inProject: boolean): WhiteboardScope {
 const cut = (s: string, max: number): string => ([...s].length > max ? [...s].slice(0, max).join('') : s);
 const cleanLine = (v: unknown, max: number): string => (typeof v === 'string' ? cut(v.replace(/\s+/g, ' ').trim(), max) : '');
 const cleanBlock = (v: unknown, max: number): string => (typeof v === 'string' ? cut(v.trim(), max) : '');
-const finiteNum = (v: unknown): number | undefined => (typeof v === 'number' && Number.isFinite(v) ? Math.round(v) : undefined);
+const finiteNum = (v: unknown): number | undefined =>
+  typeof v === 'number' && Number.isFinite(v) ? Math.max(-10_000, Math.min(50_000, Math.round(v))) : undefined;
 
 export function isWhiteboardActor(v: unknown): v is WhiteboardActor {
   return typeof v === 'string' && (WHITEBOARD_ACTORS as readonly string[]).includes(v);
@@ -164,8 +165,8 @@ export function sanitizeLegend(raw: unknown): WhiteboardLegendItem[] | undefined
   return WHITEBOARD_ACTORS.filter((a) => byActor.has(a)).map((actor) => ({ actor, label: byActor.get(actor)! }));
 }
 
-function sanitizeNodeRef(raw: unknown): WhiteboardNodeRef | undefined {
-  if (!raw || typeof raw !== 'object') return undefined;
+export function sanitizeNodeRef(raw: unknown): WhiteboardNodeRef | undefined {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
   const o = raw as Record<string, unknown>;
   const threadId = cleanLine(o.threadId, 120) || undefined;
   const cardId = cleanLine(o.cardId, 120) || undefined;
@@ -929,20 +930,24 @@ export function exportWhiteboardPageSvg(
   const legend = page.graph.legend ?? board.legend ?? defaultWhiteboardLegend(lang);
   const solidHollowText = lang === 'zh-TW' ? '實心 = 已完成   空心 = 待施工' : 'Solid = Done   Hollow = Planned';
 
+  const safePageKey = sanitizeId(page.id, 'p');
+  const gridId = `wb-grid-${safePageKey}`;
+  const arrowId = `wb-arrow-${safePageKey}`;
+
   const parts: string[] = [];
   parts.push(
     `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${layout.width} ${layout.height}" width="${layout.width}" height="${layout.height}" role="img" aria-label="${escXml(page.title)}">`,
   );
   parts.push(`<defs>
-    <pattern id="wb-grid" width="32" height="32" patternUnits="userSpaceOnUse">
+    <pattern id="${gridId}" width="32" height="32" patternUnits="userSpaceOnUse">
       <path d="M 32 0 L 0 0 0 32" fill="none" stroke="${theme.grid}" stroke-width="1"/>
     </pattern>
-    <marker id="wb-arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+    <marker id="${arrowId}" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
       <path d="M 0 1 L 8 5 L 0 9 z" fill="${theme.edge}"/>
     </marker>
   </defs>`);
   parts.push(`<rect width="${layout.width}" height="${layout.height}" fill="${theme.bg}"/>`);
-  parts.push(`<rect width="${layout.width}" height="${layout.height}" fill="url(#wb-grid)"/>`);
+  parts.push(`<rect width="${layout.width}" height="${layout.height}" fill="url(#${gridId})"/>`);
 
   // Header
   const font = `-apple-system, BlinkMacSystemFont, "Noto Sans TC", "Segoe UI", sans-serif`;
@@ -976,7 +981,7 @@ export function exportWhiteboardPageSvg(
   // Edges (drawn under nodes/groups or cleanly between them)
   for (const le of layout.edges) {
     const dash = le.edge.style === 'dashed' || le.isFeedback ? ' stroke-dasharray="5 4"' : '';
-    parts.push(`<path d="${le.path}" fill="none" stroke="${theme.edge}" stroke-width="1.5"${dash} marker-end="url(#wb-arrow)"/>`);
+    parts.push(`<path d="${le.path}" fill="none" stroke="${theme.edge}" stroke-width="1.5"${dash} marker-end="url(#${arrowId})"/>`);
     if (le.edge.label) {
       const tw = Math.max(36, le.edge.label.length * 10 + 12);
       parts.push(`<rect x="${le.labelX - tw / 2}" y="${le.labelY - 11}" width="${tw}" height="16" rx="4" fill="${theme.edgeLabelBg}"/>`);
@@ -1270,19 +1275,27 @@ export function formatWhiteboardCommentsPrompt(
       : `Please revise whiteboard "${board.title}" (V${board.version}) based on the following ${eligible.length} anchored comment(s), then resolve them:`,
   );
   lines.push('');
-  lines.push(`<whiteboard_comments board_id="${board.id}" version="${board.version}">`);
+  const escCommentText = (s: string) =>
+    s
+      .replace(/<\s*\/?\s*whiteboard_comments/gi, '<\\whiteboard_comments')
+      .replace(/[\r\n]+/g, ' ')
+      .replace(/"/g, "'");
+  lines.push(`<whiteboard_comments board_id="${sanitizeId(board.id, 'wb')}" version="${board.version}">`);
   for (const c of eligible) {
     const page = pageById.get(c.pageId);
     let targetLabel: string = c.targetType;
     if (page && c.targetId) {
       const node = page.graph.nodes.find((n) => n.id === c.targetId);
       const group = page.graph.groups.find((g) => g.id === c.targetId);
-      if (node) targetLabel = `node "${node.label}" (${node.id})`;
-      else if (group) targetLabel = `stage "${group.title}" (${group.id})`;
-      else targetLabel = `${c.targetType} (${c.targetId})`;
+      if (node) targetLabel = `node "${escCommentText(node.label)}" (${sanitizeId(node.id, 'n')})`;
+      else if (group) targetLabel = `stage "${escCommentText(group.title)}" (${sanitizeId(group.id, 'g')})`;
+      else targetLabel = `${c.targetType} (${sanitizeId(c.targetId, 't')})`;
     }
+    const safePageTitle = escCommentText(page?.title ?? c.pageId);
     const safeBody = c.body.replace(/<\s*\/?\s*whiteboard_comments/gi, '<\\whiteboard_comments');
-    lines.push(`- [comment ${c.id}] page="${page?.title ?? c.pageId}" (${c.pageId}) target=${targetLabel}: ${safeBody}`);
+    lines.push(
+      `- [comment ${sanitizeId(c.id, 'c')}] page="${safePageTitle}" (${sanitizeId(c.pageId, 'p')}) target=${targetLabel}: ${safeBody}`,
+    );
   }
   lines.push('</whiteboard_comments>');
   return lines.join('\n');

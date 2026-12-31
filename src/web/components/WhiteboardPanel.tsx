@@ -127,6 +127,23 @@ export function WhiteboardPanel({
     void refresh();
   }, [scope, scopeId, externalBoard, refresh]);
 
+  // Reset ephemeral UI state when switching to a different whiteboard scope/target.
+  useEffect(() => {
+    setActivePageId(null);
+    setSelectedNodeId(null);
+    setActiveDiff(null);
+    setQuickAdd(null);
+    setCommentTargetNodeId('');
+    setCommentDraft('');
+    setTreeOpen(false);
+    setArchiveOpen(false);
+    setExportOpen(false);
+    setDiffMenuOpen(false);
+    setCommentsOpen(false);
+    setToast(null);
+    setError(null);
+  }, [scope, scopeId]);
+
   // Auto-dismiss transient toast messages.
   useEffect(() => {
     if (!toast) return;
@@ -1468,11 +1485,20 @@ export function WhiteboardPanel({
                             <button
                               type="button"
                               className="ghost small-button"
+                              disabled={busy}
                               onClick={async () => {
-                                const res = await api.updateWhiteboardComment(scope, scopeId, cm.id, {
-                                  status: cm.status === 'open' ? 'resolved' : 'open',
-                                });
-                                setBoard(res.board);
+                                setBusy(true);
+                                setError(null);
+                                try {
+                                  const res = await api.updateWhiteboardComment(scope, scopeId, cm.id, {
+                                    status: cm.status === 'open' ? 'resolved' : 'open',
+                                  });
+                                  setBoard(res.board);
+                                } catch (err) {
+                                  setError((err as Error).message);
+                                } finally {
+                                  setBusy(false);
+                                }
                               }}
                             >
                               {cm.status === 'open' ? w.commentResolve : w.commentReopen}
@@ -1480,9 +1506,18 @@ export function WhiteboardPanel({
                             <button
                               type="button"
                               className="ghost small-button"
+                              disabled={busy}
                               onClick={async () => {
-                                const res = await api.deleteWhiteboardComment(scope, scopeId, cm.id);
-                                setBoard(res.board);
+                                setBusy(true);
+                                setError(null);
+                                try {
+                                  const res = await api.deleteWhiteboardComment(scope, scopeId, cm.id);
+                                  setBoard(res.board);
+                                } catch (err) {
+                                  setError((err as Error).message);
+                                } finally {
+                                  setBusy(false);
+                                }
                               }}
                             >
                               {w.commentDelete}

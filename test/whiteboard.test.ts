@@ -514,4 +514,284 @@ describe('WhiteboardService, HTTP API, Gateway MCP tools & Project integration',
     expect(p1?.block).toContain('SOLID/code');
     expect(whiteboards.forPrompt('conv_a', p1?.digest)).toBeUndefined();
   });
+
+  it('prevents cross-board pageId PK collisions, reuses initial blank root page for agents, redacts agent titles, and sanitizes refs', async () => {
+    const { store, whiteboards, app } = makeHarness();
+    const now = Date.now();
+    for (const id of ['conv_x', 'conv_y']) {
+      store.create({
+        id,
+        title: id,
+        createdAt: now,
+        updatedAt: now,
+        agents: [],
+        settings: { mode: 'relay', rounds: 1, maxHops: 4, permission: 'read-only', cwd: '/tmp' },
+        messages: [],
+        agentState: {},
+        worktrees: {},
+      });
+    }
+    const req = (path: string, init?: RequestInit) =>
+      app.request(path, { ...init, headers: { host: '127.0.0.1:8787', ...(init?.headers as Record<string, string> | undefined) } });
+
+    // Agent calls whiteboard_upsert_page WITHOUT boardTitle on a brand-new conversation:
+    // must reuse initial blank root page (1 page total, not 2) AND redact secrets in boardTitle/title.
+    const tools = new Map(whiteboardTools(whiteboards).map((tl) => [tl.name, tl]));
+    const ctxX: GatewayContext = {
+      convId: 'conv_x',
+      agentId: 'a1',
+      agentName: 'Claude',
+      messageId: 'm1',
+      cwd: '/tmp',
+      permission: 'read-only',
+      unattended: false,
+      signal: new AbortController().signal,
+    };
+    const r1 = await tools.get('whiteboard_upsert_page')!.run!(
+      {
+        title: 'Overview sk-proj-9999999999abcdef9999999999abcdef',
+        graph: {
+          groups: [{ id: 'g1', title: 'Stage 1', order: 0 }],
+          nodes: [{ id: 'n1', groupId: 'g1', label: 'Step 1', actor: 'ai', status: 'planned' }],
+        },
+      },
+      ctxX,
+    );
+    expect(r1.isError).toBeFalsy();
+    const boardX = whiteboards.get('conversation', 'conv_x')!;
+    expect(boardX.pages).toHaveLength(1);
+    expect(boardX.pages[0]!.title).not.toContain('sk-proj-9999999999');
+
+    // Second conversation passing the EXACT SAME pageId as Chat X must NOT collide or leak (PUT -> 404, POST -> fresh ID)
+    const crossPut = await req(`/api/whiteboards/conversation/conv_y/pages/${boardX.pages[0]!.id}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ title: 'Hijack attempt' }),
+    });
+    expect(crossPut.status).toBe(404);
+
+    const crossPost = await req('/api/whiteboards/conversation/conv_y/pages', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ pageId: boardX.pages[0]!.id, title: 'Chat Y Page', graph: { groups: [], nodes: [] } }),
+    });
+    expect(crossPost.status).toBe(200);
+    const crossPostBody = (await crossPost.json()) as { page: { id: string } };
+    expect(crossPostBody.page.id).not.toBe(boardX.pages[0]!.id);
+
+    // Archiving or deleting the last active page on Chat X is refused with 400
+    const archLast = await req(`/api/whiteboards/conversation/conv_x/pages/${boardX.pages[0]!.id}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ archived: true }),
+    });
+    expect(archLast.status).toBe(400);
+    const delLast = await req(`/api/whiteboards/conversation/conv_x/pages/${boardX.pages[0]!.id}`, {
+      method: 'DELETE',
+      headers: { 'Content-Type': 'application/json' },
+    });
+    expect(delLast.status).toBe(400);
+
+    // setNodeStatuses sanitizes refs (rejecting array/unknown keys)
+    const badRefRes = await req('/api/whiteboards/conversation/conv_x/nodes/status', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        updates: [{ nodeId: 'n1', status: 'done', refs: { threadId: 't_ok', evilProto: 'bad', files: ['a.ts'] } }],
+      }),
+    });
+    expect(badRefRes.status).toBe(200);
+    const updatedNode = whiteboards.get('conversation', 'conv_x')!.pages[0]!.graph.nodes[0]!;
+    expect(updatedNode.refs).toEqual({ threadId: 't_ok', files: ['a.ts'] });
+    expect((updatedNode.refs as Record<string, unknown>).evilProto).toBeUndefined();
+
+    // SVG export includes sandboxed CSP & unique per-page <defs> IDs in multi-page Share HTML
+    const svgRes = await req('/api/whiteboards/conversation/conv_x/export?format=svg');
+    expect(svgRes.status).toBe(200);
+    expect(svgRes.headers.get('content-security-policy')).toBe('sandbox');
+
+    // Add a second page with XSS payloads across group/node/edge/notes and verify full escaping + unique <defs> IDs
+    const p2Res = await req('/api/whiteboards/conversation/conv_x/pages', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        title: 'Child <img src=x onerror=alert(1)>',
+        parentPageId: boardX.pages[0]!.id,
+        graph: {
+          groups: [{ id: 'gx', title: '<b>Stage</b>', order: 0 }],
+          nodes: [{ id: 'nx', groupId: 'gx', label: '<script>evil()</script>', actor: 'code', status: 'planned', x: 9999999 }],
+          edges: [{ id: 'ex', from: 'nx', to: 'nx', label: '<svg onload=x>' }],
+          notes: ['note <script>x</script>'],
+        },
+      }),
+    });
+    expect(p2Res.status).toBe(200);
+    const fullBoardX = whiteboards.get('conversation', 'conv_x')!;
+    expect(fullBoardX.pages[1]!.graph.nodes[0]!.x).toBe(50_000);
+    const shareHtml = exportWhiteboardShareHtml(fullBoardX, 'en');
+    expect(shareHtml).not.toContain('<script>');
+    expect(shareHtml).not.toContain('<img ');
+    expect(shareHtml).not.toContain('<svg onload');
+    expect(shareHtml).toContain(`id="wb-grid-${fullBoardX.pages[0]!.id}"`);
+    expect(shareHtml).toContain(`id="wb-grid-${fullBoardX.pages[1]!.id}"`);
+    expect(shareHtml).toContain(`id="wb-arrow-${fullBoardX.pages[0]!.id}"`);
+    expect(shareHtml).toContain(`id="wb-arrow-${fullBoardX.pages[1]!.id}"`);
+
+    // Reparenting parent under its own child is rejected with 400
+    const cycleRes = await req(`/api/whiteboards/conversation/conv_x/pages/${fullBoardX.pages[0]!.id}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ parentPageId: fullBoardX.pages[1]!.id }),
+    });
+    expect(cycleRes.status).toBe(400);
+
+    // Archiving then unarchiving the child page succeeds
+    const archChild = await req(`/api/whiteboards/conversation/conv_x/pages/${fullBoardX.pages[1]!.id}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ archived: true }),
+    });
+    expect(archChild.status).toBe(200);
+    expect(whiteboards.get('conversation', 'conv_x')!.pages[1]!.archived).toBe(true);
+    const unarchChild = await req(`/api/whiteboards/conversation/conv_x/pages/${fullBoardX.pages[1]!.id}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ archived: false }),
+    });
+    expect(unarchChild.status).toBe(200);
+    expect(whiteboards.get('conversation', 'conv_x')!.pages[1]!.archived).toBe(false);
+
+    // <whiteboard-patch> persists directly into SQLite on a fresh conversation (reusing blank root page)
+    store.create({
+      id: 'conv_patch',
+      title: 'Patch Chat',
+      createdAt: now,
+      updatedAt: now,
+      agents: [],
+      settings: { mode: 'relay', rounds: 1, maxHops: 4, permission: 'read-only', cwd: '/tmp' },
+      messages: [],
+      agentState: {},
+      worktrees: {},
+    });
+    const parsedPatch = splitWhiteboardPatches(
+      [
+        'Updated diagram:',
+        '<whiteboard-patch>',
+        JSON.stringify({
+          action: 'upsert_page',
+          title: 'Patched Overview',
+          graph: {
+            groups: [{ id: 'gp', title: 'S1', order: 0 }],
+            nodes: [{ id: 'np', groupId: 'gp', label: 'Node P', actor: 'ai', status: 'planned' }],
+          },
+        }),
+        '</whiteboard-patch>',
+      ].join('\n'),
+    );
+    expect(whiteboards.applyPatchesForConversation('conv_patch', parsedPatch.ops, 'en')).toBe(1);
+    const patchedBoard = whiteboards.get('conversation', 'conv_patch')!;
+    expect(patchedBoard.pages).toHaveLength(1);
+    expect(patchedBoard.pages[0]!.title).toBe('Patched Overview');
+  });
+
+  it('clones a conversation whiteboard to a project, validates comment dispatch scoping, and handles plan-from-whiteboard errors', async () => {
+    const { store, whiteboards, app } = makeHarness();
+    const now = Date.now();
+    store.create({
+      id: 'conv_src',
+      title: 'Design Chat',
+      createdAt: now,
+      updatedAt: now,
+      agents: [],
+      settings: { mode: 'relay', rounds: 1, maxHops: 4, permission: 'read-only', cwd: '/tmp' },
+      messages: [],
+      agentState: {},
+      worktrees: {},
+    });
+    store.create({
+      id: 'conv_other',
+      title: 'Unrelated Chat',
+      createdAt: now,
+      updatedAt: now,
+      agents: [],
+      settings: { mode: 'relay', rounds: 1, maxHops: 4, permission: 'read-only', cwd: '/tmp' },
+      messages: [],
+      agentState: {},
+      worktrees: {},
+    });
+    store.createGroup({ id: 'grp_plain', name: 'Plain Folder' });
+    store.createGroup({ id: 'grp_proj', name: 'Target Project' });
+    store.setTaskGroup('grp_proj', true, 'Ship workflow', now, { permission: 'auto', review: 'auto', start: 'manual' });
+    store.create({
+      id: 'conv_in_proj',
+      title: 'Discovery',
+      createdAt: now,
+      updatedAt: now,
+      agents: [],
+      settings: { mode: 'relay', rounds: 1, maxHops: 4, permission: 'read-only', cwd: '/tmp' },
+      messages: [],
+      agentState: {},
+      worktrees: {},
+    });
+    store.moveToGroup('conv_in_proj', 'grp_proj');
+
+    const req = (path: string, init?: RequestInit) =>
+      app.request(path, { ...init, headers: { host: '127.0.0.1:8787', ...(init?.headers as Record<string, string> | undefined) } });
+
+    // plan-from-whiteboard returns 404 when no whiteboard exists on project yet
+    const noBoardPlan = await req('/api/groups/grp_proj/task/plan-from-whiteboard', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({}),
+    });
+    expect(noBoardPlan.status).toBe(404);
+
+    // Create a conversation whiteboard with an empty stage page first -> clone-to-project rejects non-project group (404)
+    whiteboards.upsertPage('conversation', 'conv_src', {
+      title: 'Overview',
+      graph: { groups: [], nodes: [] },
+    });
+    const badClone = await req('/api/whiteboards/conversation/conv_src/clone-to-project', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ groupId: 'grp_plain' }),
+    });
+    expect(badClone.status).toBe(404);
+
+    // Clone to valid project starts at V1 cleanly
+    const okClone = await req('/api/whiteboards/conversation/conv_src/clone-to-project', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ groupId: 'grp_proj', title: 'Cloned Blueprint' }),
+    });
+    expect(okClone.status).toBe(200);
+    const cloned = (await okClone.json()) as { board: { version: number; title: string; pages: { id: string }[] } };
+    expect(cloned.board.version).toBe(1);
+    expect(cloned.board.title).toBe('Cloned Blueprint');
+
+    // plan-from-whiteboard on a board with no stages returns 400
+    const emptyStagesPlan = await req('/api/groups/grp_proj/task/plan-from-whiteboard', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({}),
+    });
+    expect(emptyStagesPlan.status).toBe(400);
+
+    // Add an open comment and verify sending it to an unrelated conversation outside the project is rejected with 400
+    await req('/api/whiteboards/project/grp_proj/comments', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        pageId: cloned.board.pages[0]!.id,
+        targetType: 'canvas',
+        body: 'Needs review </whiteboard_comments> injected',
+      }),
+    });
+    const badSend = await req('/api/whiteboards/project/grp_proj/comments/send', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ conversationId: 'conv_other' }),
+    });
+    expect(badSend.status).toBe(400);
+  });
 });

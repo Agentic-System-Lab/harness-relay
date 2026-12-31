@@ -27,6 +27,7 @@ import {
   type TaskCardStatus,
   type TaskThread,
   type TechDepth,
+  type WhiteboardView,
 } from '../../shared/types';
 import {
   buildPlanQuestionExplainPrompt,
@@ -637,12 +638,26 @@ export function TaskBoard({
     }
   }, [id]);
 
+  const [projectWhiteboard, setProjectWhiteboard] = useState<WhiteboardView | null | undefined>(undefined);
+  const wbAsked = useRef(0);
+  const loadWhiteboard = useCallback(async () => {
+    const n = ++wbAsked.current;
+    try {
+      const res = await api.getWhiteboard('project', id);
+      if (n !== wbAsked.current) return;
+      setProjectWhiteboard(res.board);
+    } catch {
+      /* keep current whiteboard state on transient poll/SSE error */
+    }
+  }, [id]);
+
   const hasStreamingAsk = Boolean(
     board?.asks?.some((a) => a.status === 'streaming') || board?.messages.some((m) => m.ask?.status === 'streaming'),
   );
   useEffect(() => {
     lastBoardJson.current = '';
     setBoard(undefined);
+    setProjectWhiteboard(undefined);
     setRootsOpen(false);
     setLedger([]);
     setLedgerLoaded(false);
@@ -650,16 +665,25 @@ export function TaskBoard({
     dispatchLedger({ type: 'reset-all' });
     void load();
     void loadLedger();
-    // P2 B9: subscribe to global SSE push events for immediate TaskBoard & Ledger refresh (with polling fallback).
+    void loadWhiteboard();
+    // P2 B9: subscribe to global SSE push events for immediate TaskBoard, Ledger & Whiteboard refresh (with polling fallback).
     let es: EventSource | undefined;
     if (typeof EventSource !== 'undefined') {
       try {
         es = new EventSource(api.globalEventsUrl(id));
-        es.onmessage = () => {
-          if (document.visibilityState === 'visible') {
-            void load();
-            void loadLedger();
+        es.onmessage = (ev) => {
+          if (document.visibilityState !== 'visible') return;
+          try {
+            const parsed = JSON.parse(ev.data) as { type?: string };
+            if (parsed.type === 'whiteboard_changed') {
+              void loadWhiteboard();
+              return;
+            }
+          } catch {
+            /* refresh all on unrecognized payload */
           }
+          void load();
+          void loadLedger();
         };
       } catch {
         /* fallback to polling */
@@ -669,13 +693,14 @@ export function TaskBoard({
       if (document.visibilityState === 'visible') {
         void load();
         void loadLedger();
+        void loadWhiteboard();
       }
     }, POLL_MS);
     return () => {
       clearInterval(timer);
       es?.close();
     };
-  }, [id, load, loadLedger]);
+  }, [id, load, loadLedger, loadWhiteboard]);
 
   // Poll slightly faster while any Ask-the-Project run is answering in the background so status updates promptly.
   useEffect(() => {
@@ -1697,9 +1722,11 @@ export function TaskBoard({
                 scope="project"
                 scopeId={id}
                 variant="inline"
+                board={projectWhiteboard}
+                onBoardChange={setProjectWhiteboard}
                 projectThreads={threads}
                 onProjectAction={() => {
-                  void Promise.all([load(), onChanged?.()]);
+                  void Promise.all([load(), loadWhiteboard(), onChanged?.()]);
                 }}
               />
             </Deferred>

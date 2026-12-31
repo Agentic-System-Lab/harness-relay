@@ -31,6 +31,7 @@ import {
   linkedNodeAutoSolidifies,
   normalizeWhiteboardGraph,
   sanitizeLegend,
+  sanitizeNodeRef,
   whiteboardCommentDispatchAllowed,
   whiteboardDigest,
   whiteboardPageDepth,
@@ -177,6 +178,7 @@ export function isWhiteboardScope(v: string): v is WhiteboardScope {
 
 export interface UpsertPageInput {
   pageId?: string;
+  requireExisting?: boolean;
   title?: string;
   parentPageId?: string | null;
   parentTargetId?: string | null;
@@ -322,16 +324,33 @@ export class WhiteboardService {
   ): { board: WhiteboardView; page: WhiteboardPage } {
     const board = this.getOrCreate(scope, scopeId, { lang });
     const now = Date.now();
-    const existing = input.pageId ? board.pages.find((p) => p.id === input.pageId) : undefined;
+    let existing = input.pageId ? board.pages.find((p) => p.id === input.pageId) : undefined;
+    if (input.requireExisting && !existing) {
+      throw new HttpError(404, 'Page not found');
+    }
+
+    // Reuse the initial empty root page when creating a root page on a blank freshly-created board,
+    // so agents drawing via MCP or <whiteboard-patch> don't leave an empty orphan root page at index 0.
+    if (
+      !existing &&
+      !input.pageId &&
+      !input.parentPageId &&
+      board.pages.length === 1 &&
+      !board.pages[0]!.archived &&
+      board.pages[0]!.graph.groups.length === 0 &&
+      board.pages[0]!.graph.nodes.length === 0
+    ) {
+      existing = board.pages[0]!;
+    }
 
     if (!existing && board.pages.length >= WHITEBOARD_LIMITS.maxPages) {
       throw new HttpError(400, `Maximum ${WHITEBOARD_LIMITS.maxPages} pages per whiteboard reached`);
     }
 
-    const pageId = existing
-      ? existing.id
-      : (input.pageId ? cleanLine(input.pageId, 80).replace(/[^A-Za-z0-9_.-]/g, '_') : '') || `wbp_${randomUUID().slice(0, 12)}`;
-    const title = cleanLine(input.title, WHITEBOARD_LIMITS.titleChars) || existing?.title || (lang === 'zh-TW' ? '新頁面' : 'New Page');
+    // Never trust arbitrary caller-supplied primary keys on INSERT (prevents cross-board PK collision).
+    const pageId = existing ? existing.id : `wbp_${randomUUID().slice(0, 12)}`;
+    const rawTitle = cleanLine(input.title, WHITEBOARD_LIMITS.titleChars) || existing?.title || (lang === 'zh-TW' ? '新頁面' : 'New Page');
+    const title = input.byAgent ? redactKeyFormats(rawTitle).text : rawTitle;
 
     let parentPageId: string | null = existing ? existing.parentPageId : null;
     if (input.parentPageId !== undefined) {
@@ -344,7 +363,7 @@ export class WhiteboardService {
           if (!canReparentWhiteboardPage(board.pages, existing.id, parent.id)) {
             throw new HttpError(400, 'Invalid parent page (cycle or max depth exceeded)');
           }
-        } else if (whiteboardPageDepth(board.pages, parent.id) >= WHITEBOARD_LIMITS.maxDepth) {
+        } else if (whiteboardPageDepth(board.pages, parent.id) > WHITEBOARD_LIMITS.maxDepth) {
           throw new HttpError(400, 'Maximum page nesting depth exceeded');
         }
         parentPageId = parent.id;
@@ -355,6 +374,10 @@ export class WhiteboardService {
       input.parentTargetId !== undefined ? cleanLine(input.parentTargetId, 80) || null : existing ? existing.parentTargetId : null;
 
     const archived = input.archived !== undefined ? Boolean(input.archived) : existing ? existing.archived : false;
+    if (existing && !existing.archived && archived) {
+      const activeCount = board.pages.filter((p) => !p.archived).length;
+      if (activeCount <= 1) throw new HttpError(400, 'Cannot archive the last active page');
+    }
     const sortOrder =
       typeof input.sortOrder === 'number' && Number.isFinite(input.sortOrder)
         ? Math.trunc(input.sortOrder)
@@ -528,7 +551,7 @@ export class WhiteboardService {
     const missingIds: string[] = [];
     const modifiedPages = new Map<string, WhiteboardPage>();
 
-    for (const u of updates) {
+    for (const u of updates.slice(0, WHITEBOARD_LIMITS.maxNodesPerPage)) {
       if (!isWhiteboardNodeStatus(u.status)) continue;
       const candidates = u.pageId ? board.pages.filter((p) => p.id === u.pageId) : board.pages;
       let found = false;
@@ -541,7 +564,8 @@ export class WhiteboardService {
           u.evidence !== undefined
             ? cut(u.byAgent ? redactKeyFormats(u.evidence.trim()).text : u.evidence.trim(), WHITEBOARD_LIMITS.evidenceChars) || undefined
             : old.evidence;
-        const refs = u.refs !== undefined ? { ...old.refs, ...u.refs } : old.refs;
+        const cleanRefs = u.refs !== undefined ? sanitizeNodeRef(u.refs) : undefined;
+        const refs = cleanRefs ? { ...old.refs, ...cleanRefs } : old.refs;
         const nextNodes = [...page.graph.nodes];
         nextNodes[idx] = {
           ...old,
@@ -826,8 +850,9 @@ export class WhiteboardService {
     return diffWhiteboardPages(resolveSide(fromId), resolveSide(toId));
   }
 
-  /** Copies a conversation's whiteboard into a newly created project scope (preserving pages, comments, revisions). */
+  /** Copies a conversation's whiteboard into a project scope (preserving pages and comments, starting the project board at V1). */
   cloneToProject(convId: string, groupId: string, newTitle?: string): WhiteboardView | null {
+    this.assertScopeExists('project', groupId);
     const src = this.get('conversation', convId);
     if (!src) return null;
     const existingDest = this.get('project', groupId);
@@ -858,13 +883,12 @@ export class WhiteboardService {
       this.db
         .prepare(
           `INSERT INTO whiteboards (id, scope, scope_id, title, version, locked_revision_id, legend_json, created_at, updated_at)
-           VALUES (?, 'project', ?, ?, ?, NULL, ?, ?, ?)`,
+           VALUES (?, 'project', ?, ?, 1, NULL, ?, ?, ?)`,
         )
         .run(
           newBoardId,
           groupId,
           cleanLine(newTitle, WHITEBOARD_LIMITS.titleChars) || src.title,
-          src.version,
           nul(src.legend ? JSON.stringify(src.legend) : undefined),
           now,
           now,
@@ -1234,29 +1258,16 @@ export function whiteboardTools(service: WhiteboardService): GatewayTool[] {
       async run(args, ctx) {
         const resolved = resolveCtx(ctx.convId);
         const existing = service.get(resolved.scope, resolved.scopeId);
-        let board = existing;
         if (typeof args.boardTitle === 'string' && args.boardTitle.trim()) {
-          if (existing) board = service.updateMeta(resolved.scope, resolved.scopeId, { title: args.boardTitle });
-          else board = service.getOrCreate(resolved.scope, resolved.scopeId, { title: args.boardTitle, lang: ctx.lang });
-        }
-        // When an agent draws the first root page on a blank freshly-created board without specifying pageId,
-        // reuse the initial empty root page instead of leaving an empty orphan root page behind.
-        let targetPageId = typeof args.pageId === 'string' ? args.pageId : undefined;
-        if (
-          !targetPageId &&
-          !args.parentPageId &&
-          board &&
-          board.pages.length === 1 &&
-          board.pages[0]!.graph.groups.length === 0 &&
-          board.pages[0]!.graph.nodes.length === 0
-        ) {
-          targetPageId = board.pages[0]!.id;
+          const safeBoardTitle = redactKeyFormats(args.boardTitle.trim()).text;
+          if (existing) service.updateMeta(resolved.scope, resolved.scopeId, { title: safeBoardTitle });
+          else service.getOrCreate(resolved.scope, resolved.scopeId, { title: safeBoardTitle, lang: ctx.lang });
         }
         const { board: savedBoard, page } = service.upsertPage(
           resolved.scope,
           resolved.scopeId,
           {
-            pageId: targetPageId,
+            pageId: typeof args.pageId === 'string' ? args.pageId : undefined,
             title: typeof args.title === 'string' ? args.title : undefined,
             parentPageId:
               args.parentPageId === null || typeof args.parentPageId === 'string' ? (args.parentPageId as string | null) : undefined,

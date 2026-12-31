@@ -641,8 +641,9 @@ export function projectMarkdown(o: {
     if (o.briefText?.trim()) lines.push('', `## ${p.briefHeading}`, '', o.briefText.trim());
   }
 
-  if (sections.whiteboard && o.whiteboard) {
-    lines.push('', `## ${t.whiteboard.panelTitle}`, '', exportWhiteboardMarkdown(o.whiteboard, 'en').trim());
+  if (sections.whiteboard && o.whiteboard?.pages.some((pg) => !pg.archived)) {
+    const mdLang = t.langName === '繁體中文' ? 'zh-TW' : 'en';
+    lines.push('', `## ${t.whiteboard.panelTitle}`, '', exportWhiteboardMarkdown(o.whiteboard, mdLang).trim());
   }
 
   if (threads.length > 0) {

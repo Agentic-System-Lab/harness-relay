@@ -100,6 +100,7 @@ import {
   PROJECT_BRIEF_LIMITS,
   PROJECT_PLAN_LIMITS,
   TASK_LIMITS,
+  WHITEBOARD_LIMITS,
   LANGS,
   PROVIDER_LABEL,
   isOpenProvider,
@@ -338,6 +339,7 @@ import {
   exportWhiteboardMarkdown,
   exportWhiteboardPageSvg,
   formatWhiteboardCommentsPrompt,
+  sanitizeNodeRef,
   whiteboardCommentDispatchAllowed,
 } from '../shared/whiteboard';
 import { TtsService } from './tts';
@@ -2862,6 +2864,7 @@ export function createApp({
       scopeId,
       {
         pageId,
+        requireExisting: true,
         title: typeof b.title === 'string' ? b.title : undefined,
         parentPageId: b.parentPageId === null || typeof b.parentPageId === 'string' ? (b.parentPageId as string | null) : undefined,
         parentTargetId: b.parentTargetId === null || typeof b.parentTargetId === 'string' ? (b.parentTargetId as string | null) : undefined,
@@ -2884,17 +2887,18 @@ export function createApp({
     const { scope, scopeId } = wbScope(c.req.param('scope'), c.req.param('scopeId'));
     const b = await body<{ updates?: unknown }>(c);
     if (!Array.isArray(b.updates)) throw new HttpError(400, t().invalidField('updates'));
-    const updates = b.updates.flatMap((u) => {
-      if (!u || typeof u !== 'object') return [];
+    const updates = b.updates.slice(0, WHITEBOARD_LIMITS.maxNodesPerPage).flatMap((u) => {
+      if (!u || typeof u !== 'object' || Array.isArray(u)) return [];
       const o = u as Record<string, unknown>;
       if (typeof o.nodeId !== 'string' || typeof o.status !== 'string') return [];
+      const refs = o.refs && typeof o.refs === 'object' && !Array.isArray(o.refs) ? sanitizeNodeRef(o.refs) : undefined;
       return [
         {
           nodeId: o.nodeId,
           status: o.status as 'planned' | 'in_progress' | 'done' | 'blocked',
           ...(typeof o.pageId === 'string' ? { pageId: o.pageId } : {}),
           ...(typeof o.evidence === 'string' ? { evidence: o.evidence } : {}),
-          ...(o.refs && typeof o.refs === 'object' ? { refs: o.refs as Record<string, unknown> } : {}),
+          ...(refs ? { refs } : {}),
         },
       ];
     });
@@ -3023,7 +3027,11 @@ export function createApp({
     const page = (pageId ? board.pages.find((p) => p.id === pageId) : undefined) ?? board.pages.find((p) => !p.archived) ?? board.pages[0];
     if (!page) throw new HttpError(404, 'Page not found');
     const svg = exportWhiteboardPageSvg(board, page, { theme, lang });
-    return c.text(svg, 200, { 'Content-Type': 'image/svg+xml; charset=utf-8' });
+    return c.text(svg, 200, {
+      'Content-Type': 'image/svg+xml; charset=utf-8',
+      'Content-Security-Policy': 'sandbox',
+      'Content-Disposition': 'attachment; filename="whiteboard.svg"',
+    });
   });
 
   app.post('/api/whiteboards/conversation/:scopeId/clone-to-project', async (c) => {
@@ -3623,7 +3631,6 @@ export function createApp({
     const linkedPartnerIds = !b.task ? store.linkedProjectSummaries(group.id).map((lp) => lp.projectId) : [];
     if (!b.task) {
       orchestrator.prepareProjectRemoval(group.id);
-      whiteboards.deleteForScope('project', group.id);
     }
     const reviewBefore = group.task?.review ?? 'auto';
     const threads = b.task ? [] : store.taskThreads(group.id).map((thread) => thread.id);
@@ -3655,6 +3662,7 @@ export function createApp({
     }
     // A plain group again: a review its chats waited for is settled, and any board preview stops.
     if (!b.task) {
+      whiteboards.deleteForScope('project', group.id);
       orchestrator.removeProjectAskFiles(group.id);
       await previews.stop(projectPreviewOwner(group.id));
       orchestrator.leftProject(group.id, threads);
