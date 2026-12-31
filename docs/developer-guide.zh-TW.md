@@ -320,7 +320,8 @@ src/
     projectShare.ts        純專案分享建構器：靜態 SVG 任務依賴地圖、專案總覽 HTML、任務子頁頂部導覽列、OG 摘要／成員、Markdown 匯出與跨任務附檔選取邏輯
     projectSharePage.tsx   離屏 React 任務對話渲染器與多頁專案分享打包器（`index.html`＋`task-<n>.html`）
     tools.ts               團隊編輯器的工具選擇：工具庫項目、依 CLI 的預設、成員的例外設定
-    leadCard.ts            設定 → 成員 → 首席成員：整張卡片唯一的「儲存」，各列的草稿（和已儲存的設定不同的部分），自訂代理設定那一列的輔助函式
+    autoSave.ts            首席成員卡片與執行上限卡片共用的單一序列即時自動儲存狀態機（於 `bend/settings_autosave.bend` 形式證明）
+    leadCard.ts            設定 → 成員 → 首席成員：即時自動儲存 patch 計算（`leadSettingsPatch`、`memorySettingsPatch`、`suggestionSettingsPatch`）、草稿與自訂代理設定輔助函式
     memory.ts              設定 → 成員 → 首席成員 → 長期記憶的純邏輯：新增表單與搜尋篩選隔離 reducer（`memoryPanelReducer`，對應 `bend/features.bend`）、依狀態／適用範圍／類型篩選與中英文適用範圍／類型關鍵字比對、資料夾與專案群組選項、記憶作者、取代關係與整理狀態文字
     suggestions.ts         主動提議探索的純邏輯：設定裡依狀態分類的清單、提議來自哪裡、卡片提供哪些按鈕、上次查看的文字、鈴鐺的數字、收件匣還沒看過的提議
     steps.ts               步驟卡片（StepsCard）的純邏輯：它的狀態、勾選送出途中的方框、送出的回答、用幾個字描述一步、把步驟寫成待辦清單

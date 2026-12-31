@@ -29,7 +29,8 @@ import {
   type MemoryKindFilter,
   type MemoryScopeFilter,
 } from '../memory';
-import { changes, draftWith } from '../leadCard';
+import { autoSaveCanActOnSaved, autoSaveShowsRetry, autoSaveStep, type AutoSavePhase } from '../autoSave';
+import { DEFAULT_MEMORY_EMBEDDING, memorySettingsPatch } from '../leadCard';
 import { PinIcon, SearchIcon } from './icons';
 import { Loading } from './Loading';
 
@@ -40,18 +41,9 @@ const TIDY_POLL_MS = 3000;
  * Settings → Members → Lead member → Long-term memory: its switches, the lead agent's tidying, an isolated
  * Add-a-note card, and a visually separated Search & browse section with state tabs, text search, and
  * scope/kind filters. On by default; turned off with no notes kept, only its explanation and the switch
- * that turns it on again (`memoryManaged()`). Its switches are the lead card's draft (`settingsDraft`, saved
- * by the card's one Save, which hands back the view it saved as `saved`); its notes and tidying act at once.
+ * that turns it on again (`memoryManaged()`). Every switch and option saves immediately on change.
  */
-export function LongTermMemorySection({
-  settingsDraft,
-  onDraft,
-  saved,
-}: {
-  settingsDraft: Partial<MemorySettings>;
-  onDraft: (draft: Partial<MemorySettings>) => void;
-  saved?: MemoryView;
-}) {
+export function LongTermMemorySection({ onSaved }: { onSaved?: () => void }) {
   const { t, lang } = useI18n();
   const m = t.longTerm;
   const settingsHeadingId = useId();
@@ -59,6 +51,9 @@ export function LongTermMemorySection({
   const browseHeadingId = useId();
   const searchInputRef = useRef<HTMLInputElement>(null);
   const [view, setView] = useState<MemoryView>();
+  const [desired, setDesired] = useState<MemorySettings>();
+  const [savePhase, setSavePhase] = useState<AutoSavePhase>('idle');
+  const [saveError, setSaveError] = useState('');
   const [folders, setFolders] = useState<string[]>([]);
   const [error, setError] = useState('');
   const [filter, setFilter] = useState<MemoryState>();
@@ -66,32 +61,122 @@ export function LongTermMemorySection({
   const [preview, setPreview] = useState<MemoryTidyPreview>();
   const [busy, setBusy] = useState(false);
 
+  const mountedRef = useRef(true);
+  const viewRef = useRef<MemoryView | undefined>(undefined);
+  const desiredRef = useRef<MemorySettings | undefined>(undefined);
+  const phaseRef = useRef<AutoSavePhase>('idle');
+  const onSavedRef = useRef(onSaved);
+  onSavedRef.current = onSaved;
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  const applyServerView = (next: MemoryView) => {
+    viewRef.current = next;
+    setView(next);
+    if (phaseRef.current === 'idle' || !desiredRef.current) {
+      desiredRef.current = next.settings;
+      setDesired(next.settings);
+    }
+  };
+
   const run = async (call: () => Promise<MemoryView>): Promise<boolean> => {
     setBusy(true);
     setError('');
     try {
-      setView(await call());
+      const next = await call();
+      if (mountedRef.current) applyServerView(next);
       return true;
     } catch (e) {
-      setError((e as Error).message);
+      if (mountedRef.current) setError((e as Error).message);
       return false;
     } finally {
-      setBusy(false);
+      if (mountedRef.current) setBusy(false);
     }
+  };
+
+  const dispatchSettingsSave = (patchToSend: Partial<MemorySettings>) => {
+    void api.memorySettings(patchToSend).then(
+      (updated) => {
+        if (!mountedRef.current) return;
+        viewRef.current = updated;
+        setView(updated);
+        const cur = desiredRef.current ?? updated.settings;
+        const evalNext = memorySettingsPatch(updated.settings, cur);
+        const step = autoSaveStep(phaseRef.current, {
+          kind: 'response-ok',
+          stillChanged: evalNext.changed,
+          valid: evalNext.valid,
+        });
+        phaseRef.current = step.phase;
+        setSavePhase(step.phase);
+        if (step.clearError) setSaveError('');
+        if (step.syncDraftFromServer) {
+          desiredRef.current = updated.settings;
+          setDesired(updated.settings);
+        }
+        if (step.showSaved) onSavedRef.current?.();
+        if (step.dispatch) dispatchSettingsSave(evalNext.patch);
+      },
+      (err: Error) => {
+        if (!mountedRef.current) return;
+        const confirmed = viewRef.current?.settings;
+        const cur = desiredRef.current;
+        const evalNext = confirmed && cur ? memorySettingsPatch(confirmed, cur) : { patch: {}, valid: false, changed: false };
+        const step = autoSaveStep(phaseRef.current, {
+          kind: 'response-err',
+          stillChanged: evalNext.changed,
+          valid: evalNext.valid,
+        });
+        phaseRef.current = step.phase;
+        setSavePhase(step.phase);
+        if (step.clearError) setSaveError('');
+        if (step.showError) setSaveError(err.message);
+        if (step.dispatch) dispatchSettingsSave(evalNext.patch);
+      },
+    );
+  };
+
+  const setting = (patch: Partial<MemorySettings>) => {
+    const confirmed = viewRef.current?.settings;
+    if (!confirmed) return;
+    const base = desiredRef.current ?? confirmed;
+    const next: MemorySettings = { ...base, ...patch };
+    desiredRef.current = next;
+    setDesired(next);
+    const evalNext = memorySettingsPatch(confirmed, next);
+    const step = autoSaveStep(phaseRef.current, { kind: 'edit', valid: evalNext.valid, changed: evalNext.changed });
+    phaseRef.current = step.phase;
+    setSavePhase(step.phase);
+    if (step.clearError) setSaveError('');
+    if (step.dispatch) dispatchSettingsSave(evalNext.patch);
+  };
+
+  const retrySave = () => {
+    const confirmed = viewRef.current?.settings;
+    const cur = desiredRef.current;
+    if (!confirmed || !cur) return;
+    const evalNext = memorySettingsPatch(confirmed, cur);
+    const step = autoSaveStep(phaseRef.current, { kind: 'retry', valid: evalNext.valid, changed: evalNext.changed });
+    phaseRef.current = step.phase;
+    setSavePhase(step.phase);
+    if (step.clearError) setSaveError('');
+    if (step.dispatch) dispatchSettingsSave(evalNext.patch);
   };
 
   useEffect(() => {
     void run(() => api.memory());
     api
       .cwds()
-      .then((w) => setFolders(w.dirs.map((d) => d.path)))
+      .then((w) => {
+        if (mountedRef.current) setFolders(w.dirs.map((d) => d.path));
+      })
       .catch(() => undefined);
   }, []);
-
-  // What the card's Save saved.
-  useEffect(() => {
-    if (saved) setView(saved);
-  }, [saved]);
 
   // While the lead agent tidies, its changes show up as they are made.
   useEffect(() => {
@@ -99,7 +184,9 @@ export function LongTermMemorySection({
     const timer = setInterval(() => {
       api
         .memory()
-        .then(setView)
+        .then((next) => {
+          if (mountedRef.current) applyServerView(next);
+        })
         .catch(() => undefined);
     }, TIDY_POLL_MS);
     return () => clearInterval(timer);
@@ -113,21 +200,15 @@ export function LongTermMemorySection({
   const isFiltered = hasActiveSearchFilters(panel.search);
   const emptyKind = memoryEmptyKind(panel.search);
   const when = (ms: number) => new Date(ms).toLocaleString(lang, { dateStyle: 'medium', timeStyle: 'short' });
-  // As the user set them, saved or not; what acts at once (Tidy up now) follows what is saved.
-  const settings = { ...view.settings, ...settingsDraft };
+  const settings = desired ?? view.settings;
   const embedding: MemoryEmbeddingSettings = {
-    enabled: false,
-    provider: 'ollama',
-    baseUrl: 'http://127.0.0.1:11434',
-    model: 'nomic-embed-text',
-    ...(view.settings.embedding ?? {}),
-    ...(settingsDraft.embedding ?? {}),
+    ...DEFAULT_MEMORY_EMBEDDING,
+    ...(settings.embedding ?? {}),
   };
   const managed = memoryManaged({ ...view, settings });
-  const setting = (patch: Partial<MemorySettings>) => onDraft(draftWith(view.settings, settingsDraft, patch));
   const setEmbedding = (patch: Partial<MemoryEmbeddingSettings>) => setting({ embedding: { ...embedding, ...patch } });
-  // Tidy up now acts on what is saved: not while a switch here waits for the card's Save.
-  const unsaved = changes(settingsDraft);
+  const pendingEval = memorySettingsPatch(view.settings, settings);
+  const canActOnSaved = autoSaveCanActOnSaved(savePhase, pendingEval.changed);
   const options = folderOptions(view.notes, folders);
   const groups = groupOptions(view.notes);
   // Keep a selected folder/group visible in both Add-a-note and Search pickers even if its last note was deleted.
@@ -151,6 +232,16 @@ export function LongTermMemorySection({
           <input type="checkbox" checked={settings.enabled} disabled={busy} onChange={(e) => setting({ enabled: e.target.checked })} />
           <span>{m.enabled}</span>
         </label>
+        {saveError && (
+          <div className="autosave-error-row" role="alert">
+            <p className="error-line small">{saveError}</p>
+            {autoSaveShowsRetry(savePhase) && (
+              <button type="button" className="ghost small-button" onClick={retrySave}>
+                {t.common.retry}
+              </button>
+            )}
+          </div>
+        )}
         {managed && (
           <fieldset className="memory-options" disabled={!settings.enabled || busy}>
             <label className="check-row">
@@ -166,12 +257,12 @@ export function LongTermMemorySection({
 
             <div className="button-row memory-tidy">
               <span className="muted small" role="status">
-                {unsaved ? t.settings.saveFirst : tidyStatus(t, view, when)}
+                {tidyStatus(t, view, when)}
               </span>
               <button
                 type="button"
                 className="ghost small-button"
-                disabled={view.tidying || !counts.active || !view.settings.enabled || unsaved}
+                disabled={view.tidying || !counts.active || !view.settings.enabled || !canActOnSaved}
                 onClick={() => void run(() => api.tidyMemory())}
               >
                 {m.tidyNow}
@@ -262,18 +353,20 @@ export function LongTermMemorySection({
                   <button
                     type="button"
                     className="ghost small-button"
-                    disabled={view.tidying || !counts.active || !view.settings.enabled || unsaved}
+                    disabled={view.tidying || !counts.active || !view.settings.enabled || !canActOnSaved}
                     onClick={async () => {
                       setBusy(true);
                       setError('');
                       try {
                         const res = await api.previewTidyMemory();
-                        setPreview(res.preview);
-                        setView(res.view);
+                        if (mountedRef.current) {
+                          setPreview(res.preview);
+                          applyServerView(res.view);
+                        }
                       } catch (e) {
-                        setError((e as Error).message);
+                        if (mountedRef.current) setError((e as Error).message);
                       } finally {
-                        setBusy(false);
+                        if (mountedRef.current) setBusy(false);
                       }
                     }}
                   >

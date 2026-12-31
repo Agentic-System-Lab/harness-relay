@@ -169,67 +169,72 @@ test.describe('limits the environment sets', () => {
     await maxTeam.fill('2');
     await expect(group('Teams & turns').locator('summary')).not.toContainText('A value needs fixing');
 
-    // Cross-field validation blocks saving jobsPerChat > jobsRunning.
+    // No manual Save button: valid changes save immediately on change.
+    await expect(card.getByRole('button', { name: 'Save', exact: true })).toHaveCount(0);
+
+    // Cross-field validation blocks auto-saving jobsPerChat > jobsRunning.
     const jobsPerChat = card.locator('#runtime-limit-jobsPerChat');
-    const save = card.getByRole('button', { name: 'Save' });
     await jobsPerChat.fill('5');
     await expect(card).toContainText('Background jobs per chat (5) cannot exceed the server-wide limit (3).');
-    await expect(save).toBeDisabled();
+    expect((await relay.api<{ jobsPerChat: number }>('/api/limits')).jobsPerChat).toBe(1);
     await jobsPerChat.fill('1');
 
-    // Cross-limit conflict on maxAutoTeamAgents > maxTeamAgents must show the error without the contradictory "capped" hint.
+    // Cross-limit conflict on maxAutoTeamAgents > maxTeamAgents must show the error without the contradictory "capped" hint and never save.
     await card.locator('#runtime-limit-maxAutoTeamAgents').fill('6');
     await expect(card).toContainText('Max auto-designed team members (6) cannot exceed Max team members (2).');
     await expect(card.locator('[data-limit-key="maxAutoTeamAgents"]')).not.toContainText('Currently capped at the team member limit');
-    await expect(save).toBeDisabled();
+    expect((await relay.api<{ maxAutoTeamAgents: number }>('/api/limits')).maxAutoTeamAgents).toBe(5);
 
-    // Raise team size, auto-team cap, turn timeout, check auto-fixes, job limits, and project plan cap live.
+    // Raise team size, auto-team cap, turn timeout, check auto-fixes, job limits, and project plan cap live (auto-saved immediately).
     await card.locator('#runtime-limit-maxTeamAgents').fill('4');
+    // Still blocked by 6 > 4 until maxAutoTeamAgents is lowered to 3.
+    await expect(card).toContainText('Max auto-designed team members (6) cannot exceed Max team members (4).');
     await card.locator('#runtime-limit-maxAutoTeamAgents').fill('3');
+    await expect(card).toContainText('Saved — takes effect immediately.');
     await card.locator('#runtime-limit-turnTimeoutMinutes').fill('120');
     await card.locator('#runtime-limit-checkAutoFixes').fill('5');
     await card.locator('#runtime-limit-jobsPerChat').fill('2');
     await card.locator('#runtime-limit-jobsRunning').fill('6');
     await card.locator('#runtime-limit-projectPlanMaxThreads').fill('10');
-    await expect(save).toBeEnabled();
-    await save.click();
     await expect(card).toContainText('Saved — takes effect immediately.');
     await expect(card.locator('[data-limit-key="maxTeamAgents"]')).toContainText('Custom');
     await expect(card.locator('[data-limit-key="checkAutoFixes"]')).toContainText('Custom');
     await expect(card.locator('[data-limit-key="projectPlanMaxThreads"]')).toContainText('Custom');
 
-    expect(await relay.api('/api/limits')).toEqual({
-      maxAccounts: 2,
-      maxTeamAgents: 4,
-      maxAutoTeamAgents: 3,
-      turnTimeoutMinutes: 120,
-      checkAutoFixes: 5,
-      jobsPerChat: 2,
-      jobsRunning: 6,
-      jobMaxHours: 48,
-      jobWakesInARow: 5,
-      turnRetries: 1,
-      modelSwitches: 2,
-      restartResumes: 10,
-      turnHeartbeatMinutes: 15,
-      freshHistoryMaxChars: 200_000,
-      eventRetries: 2,
-      eventRetryMinutes: 2,
-      pauseReminderHours: 8,
-      autonomousBudgetUsd: 20,
-      autonomousBudgetTokens: 20_000_000,
-      projectPlanMaxThreads: 10,
-      projectAdjustmentLimit: 8,
-      projectTaskWakes: 3,
-      projectMaxDependsOn: 10,
-      projectMaxCards: 200,
-      expectReplyReminderHours: 4,
-      expectReplyTimeoutHours: 24,
-      taskWakeBatchSeconds: 3,
-      taskWakeWindowMinutes: 10,
-      taskWakesPerWindow: 3,
-      globalMaxConcurrentRuns: 0,
-    });
+    await expect
+      .poll(() => relay.api('/api/limits'))
+      .toEqual({
+        maxAccounts: 2,
+        maxTeamAgents: 4,
+        maxAutoTeamAgents: 3,
+        turnTimeoutMinutes: 120,
+        checkAutoFixes: 5,
+        jobsPerChat: 2,
+        jobsRunning: 6,
+        jobMaxHours: 48,
+        jobWakesInARow: 5,
+        turnRetries: 1,
+        modelSwitches: 2,
+        restartResumes: 10,
+        turnHeartbeatMinutes: 15,
+        freshHistoryMaxChars: 200_000,
+        eventRetries: 2,
+        eventRetryMinutes: 2,
+        pauseReminderHours: 8,
+        autonomousBudgetUsd: 20,
+        autonomousBudgetTokens: 20_000_000,
+        projectPlanMaxThreads: 10,
+        projectAdjustmentLimit: 8,
+        projectTaskWakes: 3,
+        projectMaxDependsOn: 10,
+        projectMaxCards: 200,
+        expectReplyReminderHours: 4,
+        expectReplyTimeoutHours: 24,
+        taskWakeBatchSeconds: 3,
+        taskWakeWindowMinutes: 10,
+        taskWakesPerWindow: 3,
+        globalMaxConcurrentRuns: 0,
+      });
 
     // Live effect: a 3-member preset is now accepted immediately without restarting the server.
     const three = ['A', 'B', 'C'].map((name) => ({ name, provider: 'claude', role: '' }));
@@ -252,13 +257,26 @@ test.describe('limits the environment sets', () => {
     await page.getByRole('radiogroup', { name: 'Actions outside the permission' }).getByRole('radio', { name: 'Ask me' }).click();
     await expect(page.getByText('while you are away the member waits (up to 2 hours per turn)')).toBeVisible();
 
-    // Return, make an unsaved draft edit on checkAutoFixes, and reset maxAutoTeamAgents alone: unsaved edit stays intact.
+    // Return, edit checkAutoFixes (auto-saved immediately) and reset maxAutoTeamAgents alone: checkAutoFixes stays 7.
     await page.goto(`${relay.base}/#/settings/limits`);
     await open('Teams & turns');
     await card.locator('#runtime-limit-checkAutoFixes').fill('7');
     await card.locator('[data-limit-key="maxAutoTeamAgents"] button', { hasText: 'Reset' }).click();
     await expect(card.locator('[data-limit-key="maxAutoTeamAgents"]')).toContainText('Default');
     await expect(card.locator('#runtime-limit-checkAutoFixes')).toHaveValue('7');
+    await expect.poll(async () => (await relay.api<{ checkAutoFixes: number }>('/api/limits')).checkAutoFixes).toBe(7);
+
+    // A transient save failure shows the error and Retry button, keeps the typed value, and Retry persists it.
+    await page.route('**/api/settings/limits', (route) => route.fulfill({ status: 500, json: { error: 'Limits write failed' } }), {
+      times: 1,
+    });
+    await card.locator('#runtime-limit-checkAutoFixes').fill('8');
+    await expect(card.locator('.error-line')).toContainText('Limits write failed');
+    await expect(card.locator('#runtime-limit-checkAutoFixes')).toHaveValue('8');
+    await card.getByRole('button', { name: 'Retry', exact: true }).click();
+    await expect(card).toContainText('Saved — takes effect immediately.');
+    await expect.poll(async () => (await relay.api<{ checkAutoFixes: number }>('/api/limits')).checkAutoFixes).toBe(8);
+
     await card.getByRole('button', { name: 'Reset all' }).click();
     await expect(card).toContainText('Reset all limits to environment or default values');
     await expect(card.locator('#runtime-limit-maxTeamAgents')).toHaveValue('2');

@@ -320,7 +320,8 @@ src/
     projectShare.ts        pure project-share builders: static SVG task dependency map, project hub HTML, task subpage navigation bar, OG summary/agents, Markdown export, cross-task file selection helpers
     projectSharePage.tsx   off-screen React task conversation renderer and multi-page project share builder (`index.html` + `task-<n>.html`)
     tools.ts               the team editor's tool picker: library items, defaults per CLI, an agent's exceptions
-    leadCard.ts            Settings → Members → Lead member: the card's one Save, its rows' drafts (what differs from what is saved), the Agent config row's own-config helpers
+    autoSave.ts            serialized single-flight immediate auto-save state machine shared by LeadCard, LongTermMemorySection, SuggestionsSection and LimitsCard (formally proved in `bend/settings_autosave.bend`)
+    leadCard.ts            Settings → Members → Lead member: immediate auto-save patch helpers (`leadSettingsPatch`, `memorySettingsPatch`, `suggestionSettingsPatch`), draft helpers, and Agent config own-config helpers
     memory.ts              Settings → Members → Lead member → Long-term memory's pure logic: isolated Add-a-note vs. Search/browse reducer (`memoryPanelReducer`, modeled in `bend/features.bend`), notes by state with scope/kind filters and bilingual scope/kind keyword matching, folder and project-group choices, who wrote a note, which note replaced one, what it says of tidying
     suggestions.ts         suggestions to explore's pure logic: Settings' lists by state, where a suggestion came from, what its card offers, the last pass in words, the bell's count, the inbox's unseen ones
     steps.ts               a steps card's pure logic (StepsCard): where it stands, the boxes while ticks are on their way, the answer it sends, a step in a few words, the steps as a task list

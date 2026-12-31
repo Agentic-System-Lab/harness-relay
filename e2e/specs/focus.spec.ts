@@ -169,7 +169,6 @@ test.describe('focus reading', () => {
     const on = row.getByRole('checkbox', { name: 'Open chats in focus reading' });
     await expect(on).toBeChecked();
     await on.uncheck();
-    expect((await relay.api<SettingsView>('/api/settings')).focusReading).toBe(true);
     await saveLead(page);
     expect((await relay.api<SettingsView>('/api/settings')).focusReading).toBe(false);
 

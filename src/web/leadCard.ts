@@ -1,4 +1,5 @@
 import {
+  LEAD_RUN_KINDS,
   NATIVE_OFF_SUPPORT,
   NATIVE_ON_SUPPORT,
   isBuiltinProvider,
@@ -6,19 +7,23 @@ import {
   nativeItemsFor,
   nativeOffFor,
   nativeOnFor,
+  sameLeadNative,
   type LeadAgentSettings,
   type LeadNativeConfig,
   type LeadRunKind,
+  type MemoryEmbeddingSettings,
+  type MemorySettings,
   type Provider,
   type ProviderAccountView,
   type SettingsUpdate,
+  type SuggestionSettings,
+  type TechDepth,
 } from '../shared/types';
 import { nativeOffTotal } from './native';
 
 /**
- * Settings → Members → Lead member: one Save, at the card's bottom right, for everything in it. The lead
- * agent's choice, naming new chats, and the switches of long-term memory and suggestions to explore are drafts
- * until then; each part's draft holds only what differs from what is saved.
+ * Settings → Members → Lead member: every change saves immediately without a Save button.
+ * Pure helpers here compute minimal patches and sanitize drafts while keeping each CLI's choices.
  */
 
 /** A part's draft after the user changed `patch`: a change back to the saved value leaves the draft. */
@@ -171,4 +176,148 @@ export function routingDraftWith(
   if (sameRoutingEntry(next, saved?.[kind])) delete out[kind];
   else out[kind] = next;
   return out;
+}
+
+/** Local snapshot of the `PUT /api/settings` fields edited inside `LeadCard`. */
+export interface LeadCardSettingsSnapshot {
+  lead: LeadAgentSettings;
+  leadByKind: Partial<Record<LeadRunKind, LeadAgentSettings>>;
+  chatTitles: boolean;
+  focusReading: boolean;
+  techDepth: TechDepth;
+  coachingMode: boolean;
+}
+
+export function sameLeadSettings(a: LeadAgentSettings, b: LeadAgentSettings): boolean {
+  return (
+    a.provider === b.provider &&
+    (a.model ?? '') === (b.model ?? '') &&
+    (a.effort ?? '') === (b.effort ?? '') &&
+    (a.account ?? '') === (b.account ?? '') &&
+    sameLeadNative(a.native, b.native)
+  );
+}
+
+/** Minimal `PUT /api/settings` payload turning `saved` into `current`, or undefined when identical. */
+export function leadSettingsPatch(saved: LeadCardSettingsSnapshot, current: LeadCardSettingsSnapshot): SettingsUpdate | undefined {
+  const patch: SettingsUpdate = {};
+  let hasAny = false;
+
+  if (!sameLeadSettings(current.lead, saved.lead)) {
+    patch.lead = leadUpdate(current.lead);
+    hasAny = true;
+  }
+
+  const routing: Partial<Record<LeadRunKind, LeadAgentSettings | null>> = {};
+  let routingDirty = false;
+  for (const kind of LEAD_RUN_KINDS) {
+    const cur = current.leadByKind[kind];
+    const prev = saved.leadByKind[kind];
+    if (!sameRoutingEntry(cur, prev)) {
+      routing[kind] = cur ?? null;
+      routingDirty = true;
+    }
+  }
+  if (routingDirty) {
+    patch.leadByKind = routing;
+    hasAny = true;
+  }
+
+  if (current.chatTitles !== saved.chatTitles) {
+    patch.chatTitles = current.chatTitles;
+    hasAny = true;
+  }
+  if (current.focusReading !== saved.focusReading) {
+    patch.focusReading = current.focusReading;
+    hasAny = true;
+  }
+  if (current.techDepth !== saved.techDepth) {
+    patch.techDepth = current.techDepth;
+    hasAny = true;
+  }
+  if (current.coachingMode !== saved.coachingMode) {
+    patch.coachingMode = current.coachingMode;
+    hasAny = true;
+  }
+
+  return hasAny ? patch : undefined;
+}
+
+const LOOPBACK_HOSTS = new Set(['127.0.0.1', 'localhost', '::1', '[::1]']);
+
+/** Client-side mirror of `validateMemorySettings` embedding checks so partial edits never spam HTTP 400. */
+export function isValidMemoryEmbedding(embedding: MemoryEmbeddingSettings): boolean {
+  if (embedding.provider !== 'ollama' && embedding.provider !== 'openai-local') return false;
+  const raw = embedding.baseUrl.trim();
+  if (!raw) return false;
+  try {
+    const u = new URL(raw);
+    if (u.protocol !== 'http:' && u.protocol !== 'https:') return false;
+    if (u.username || u.password) return false;
+    if (!LOOPBACK_HOSTS.has(u.hostname.toLowerCase())) return false;
+  } catch {
+    return false;
+  }
+  const model = embedding.model.trim();
+  return model.length > 0 && model.length <= 160;
+}
+
+export const DEFAULT_MEMORY_EMBEDDING: MemoryEmbeddingSettings = {
+  enabled: false,
+  provider: 'ollama',
+  baseUrl: 'http://127.0.0.1:11434',
+  model: 'nomic-embed-text',
+};
+
+/** Computes the minimal `PUT /api/memory/settings` patch and whether it is valid to auto-save. */
+export function memorySettingsPatch(
+  saved: MemorySettings,
+  current: MemorySettings,
+): { patch: Partial<MemorySettings>; valid: boolean; changed: boolean } {
+  const normalizedSaved: MemorySettings = {
+    ...saved,
+    embedding: { ...DEFAULT_MEMORY_EMBEDDING, ...(saved.embedding ?? {}) },
+  };
+  const normalizedCurrent: MemorySettings = {
+    ...current,
+    embedding: { ...DEFAULT_MEMORY_EMBEDDING, ...(current.embedding ?? {}) },
+  };
+  // Normalize trimmed embedding strings for comparison against server-trimmed values.
+  const trimmedEmbedding: MemoryEmbeddingSettings = {
+    ...normalizedCurrent.embedding!,
+    baseUrl: normalizedCurrent.embedding!.baseUrl.trim(),
+    model: normalizedCurrent.embedding!.model.trim(),
+  };
+  const candidate: MemorySettings = { ...normalizedCurrent, embedding: trimmedEmbedding };
+  const patch = draftWith(normalizedSaved, {}, candidate);
+  const changed = changes(patch);
+  if (!changed) return { patch: {}, valid: true, changed: false };
+
+  if (
+    patch.archiveRetentionDays !== undefined &&
+    (!Number.isInteger(patch.archiveRetentionDays) || patch.archiveRetentionDays < 0 || patch.archiveRetentionDays > 365)
+  ) {
+    return { patch: {}, valid: false, changed: true };
+  }
+
+  if (patch.embedding !== undefined) {
+    if (!patch.embedding.enabled && !isValidMemoryEmbedding(patch.embedding)) {
+      // Turning local vector recall off must always succeed even if URL/model was half-edited.
+      const fallback = isValidMemoryEmbedding(normalizedSaved.embedding!) ? normalizedSaved.embedding! : DEFAULT_MEMORY_EMBEDDING;
+      patch.embedding = { ...fallback, enabled: false };
+    } else if (!isValidMemoryEmbedding(patch.embedding)) {
+      return { patch: {}, valid: false, changed: true };
+    }
+  }
+
+  return { patch, valid: true, changed: true };
+}
+
+/** Computes the minimal `PUT /api/suggestions/settings` patch between `saved` and `current`. */
+export function suggestionSettingsPatch(
+  saved: SuggestionSettings,
+  current: SuggestionSettings,
+): { patch: Partial<SuggestionSettings>; changed: boolean } {
+  const patch = draftWith(saved, {}, current);
+  return { patch, changed: changes(patch) };
 }

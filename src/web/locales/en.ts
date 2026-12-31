@@ -84,6 +84,7 @@ export const en: Messages = {
     partBroken:
       'This part of the page ran into a problem and could not be shown. Reload the page; if it happens again, please report the problem.',
     reload: 'Reload',
+    retry: 'Retry',
   },
   dialogs: {
     discardTitle: 'Discard what you typed?',
@@ -7036,9 +7037,9 @@ export const en: Messages = {
       inheritSummary: (cli: string, off: number, on: number) =>
         `Currently inheriting ${cli}’s account settings (${[off && `${off} left out`, on && `${on} turned on`].filter(Boolean).join(', ')}).`,
       offHint:
-        '“Leave out” applies only to the lead member’s runs: regular team members and the CLI’s own settings files are not affected. Save at the bottom of this card to apply.',
+        '“Leave out” applies only to the lead member’s runs: regular team members and the CLI’s own settings files are not affected. Changes save immediately.',
       featuresHint:
-        'Applies only to the lead member’s runs: regular team members and the CLI’s own settings stay as they are. Save at the bottom of this card to apply.',
+        'Applies only to the lead member’s runs: regular team members and the CLI’s own settings stay as they are. Changes save immediately.',
       readOnlySubagents:
         'Background lead member runs are read-only, so Harness Relay always keeps subagents and workflows off for this CLI on them.',
       workflowsNote: {
@@ -7047,7 +7048,6 @@ export const en: Messages = {
         grok: "Off by default, and always off in the lead member's background runs, which are read-only. Once on, only the built-in doctor in a chat with full access can run background workflows and deep research, which can use many tokens.",
       },
     },
-    saveFirst: 'Save your changes first (Save, at the bottom of this card).',
     leadNotReady: (p) => `${p} is not available right now; sign in first or pick another member.`,
     leadPaused: (p) => `${p} is paused right now: resume it first, or pick another lead member.`,
     leadNoBackend: (p) => `${p} needs a model. Set one up under Settings → Members → Model connections or pick another member.`,
@@ -7810,7 +7810,7 @@ export const en: Messages = {
 
   runtimeLimits: {
     title: 'Runtime limits',
-    hint: "Adjust the limits that shape team size, project planning and coordination, turn timeouts, automatic check fixes, recovery from failures, automations' retries and reminders, and background jobs on the fly. Saved values take effect immediately without restarting the server and override startup environment variables.",
+    hint: "Adjust the limits that shape team size, project planning and coordination, turn timeouts, automatic check fixes, recovery from failures, automations' retries and reminders, and background jobs on the fly. Changes save and take effect immediately without restarting the server and override startup environment variables.",
     groups: {
       team: 'Teams & turns',
       projects: 'Projects',

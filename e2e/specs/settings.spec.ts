@@ -876,8 +876,8 @@ test.describe('settings', () => {
   test('another CLI can be the lead agent', async ({ page, relay }) => {
     await page.getByRole('link', { name: 'Settings', exact: true }).click();
     const lead = page.locator('#settings-lead');
+    await expect(lead.getByRole('button', { name: 'Save', exact: true })).toHaveCount(0);
     await lead.getByRole('radio', { name: 'OpenAI Codex' }).click();
-    await lead.getByRole('button', { name: 'Save', exact: true }).click();
     await expect(lead.locator('.saved-note')).toHaveText('Saved');
     await page.getByRole('button', { name: 'New chat' }).first().click();
     await expect(page.getByText(/OpenAI Codex will choose a team/)).toBeVisible();

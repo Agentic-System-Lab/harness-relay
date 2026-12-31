@@ -26,6 +26,7 @@ import ./bend/open_dry_run.bend as OpenDryRun
 import ./bend/chat_clarify.bend as ChatClarify
 import ./bend/workspace_ops.bend as WorkOps
 import ./bend/coaching.bend as Coach
+import ./bend/settings_autosave.bend as AutoSave
 import ./LAWS.bend as Laws
 
 # ============================================================================
@@ -16487,4 +16488,133 @@ def Laws.unborn_stage_retry_requires_new_progress(ok, below, reported):
 
 def Laws.unborn_stage_retry_allows_bounded_progress():
   {==}
+
+# --- Settings immediate auto-save (Lead member & Runtime limits) -------------
+
+def Laws.settings_autosave_no_manual_save_button(card):
+  match card:
+    case AutoSave.CardLead{}:
+      {==}
+    case AutoSave.CardRuntimeLimits{}:
+      {==}
+
+def Laws.settings_autosave_inputs_never_disabled(phase):
+  match phase:
+    case AutoSave.PhaseIdle{}:
+      {==}
+    case AutoSave.PhaseSaving{}:
+      {==}
+    case AutoSave.PhaseSavingDirty{}:
+      {==}
+    case AutoSave.PhaseFailed{}:
+      {==}
+
+def Laws.settings_autosave_valid_edit_from_idle_dispatches():
+  {==}
+
+def Laws.settings_autosave_valid_edit_from_failed_recovers():
+  {==}
+
+def Laws.settings_autosave_single_flight_from_saving(valid, changed):
+  match valid changed:
+    case False{} _:
+      {==}
+    case True{} False{}:
+      {==}
+    case True{} True{}:
+      {==}
+
+def Laws.settings_autosave_single_flight_from_dirty(valid, changed):
+  match valid changed:
+    case False{} _:
+      {==}
+    case True{} False{}:
+      {==}
+    case True{} True{}:
+      {==}
+
+def Laws.settings_autosave_invalid_edit_never_dispatches(phase, changed):
+  match phase:
+    case AutoSave.PhaseIdle{}:
+      {==}
+    case AutoSave.PhaseSaving{}:
+      {==}
+    case AutoSave.PhaseSavingDirty{}:
+      {==}
+    case AutoSave.PhaseFailed{}:
+      {==}
+
+def Laws.settings_autosave_unchanged_edit_never_dispatches(phase, valid):
+  match phase valid:
+    case AutoSave.PhaseIdle{} False{}:
+      {==}
+    case AutoSave.PhaseIdle{} True{}:
+      {==}
+    case AutoSave.PhaseSaving{} False{}:
+      {==}
+    case AutoSave.PhaseSaving{} True{}:
+      {==}
+    case AutoSave.PhaseSavingDirty{} False{}:
+      {==}
+    case AutoSave.PhaseSavingDirty{} True{}:
+      {==}
+    case AutoSave.PhaseFailed{} False{}:
+      {==}
+    case AutoSave.PhaseFailed{} True{}:
+      {==}
+
+def Laws.settings_autosave_ok_drains_valid_pending_from_saving():
+  {==}
+
+def Laws.settings_autosave_ok_drains_valid_pending_from_dirty():
+  {==}
+
+def Laws.settings_autosave_ok_never_clobbers_invalid_draft_from_saving():
+  {==}
+
+def Laws.settings_autosave_ok_never_clobbers_invalid_draft_from_dirty():
+  {==}
+
+def Laws.settings_autosave_ok_settles_and_shows_saved(valid):
+  match valid:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.settings_autosave_error_from_saving_stops_without_loop():
+  {==}
+
+def Laws.settings_autosave_error_from_dirty_retries_newer_once():
+  {==}
+
+def Laws.settings_autosave_retry_never_dispatches_outside_failed(valid, changed):
+  {==}
+
+def Laws.settings_autosave_retry_dispatches_when_failed_valid_changed():
+  {==}
+
+def Laws.settings_autosave_retry_button_only_when_failed(phase):
+  match phase:
+    case AutoSave.PhaseIdle{}:
+      {==}
+    case AutoSave.PhaseSaving{}:
+      {==}
+    case AutoSave.PhaseSavingDirty{}:
+      {==}
+    case AutoSave.PhaseFailed{}:
+      {==}
+
+def Laws.settings_autosave_actions_require_settled(phase, pending):
+  match phase pending:
+    case AutoSave.PhaseIdle{} False{}:
+      {==}
+    case AutoSave.PhaseIdle{} True{}:
+      {==}
+    case AutoSave.PhaseSaving{} _:
+      {==}
+    case AutoSave.PhaseSavingDirty{} _:
+      {==}
+    case AutoSave.PhaseFailed{} _:
+      {==}
 

@@ -17719,6 +17719,29 @@ summary:focus-visible,
   font-size: 13px;
 }
 
+.lead-save-footer {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 8px;
+  min-height: 20px;
+}
+
+.autosave-error-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.autosave-error-row .error-line {
+  margin: 0;
+  flex: 1 1 180px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
 /* Soft budget settings fields and header badges. */
 .budget-fields {
   margin-top: 12px;

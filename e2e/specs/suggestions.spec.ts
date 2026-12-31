@@ -209,10 +209,9 @@ test.describe('suggestions to explore', () => {
     const outside = part.getByRole('checkbox', { name: /Also read my own sessions with these programs outside Harness Relay/ });
     await expect(outside).toBeChecked();
     await expect(part).toContainText(`Anthropic Claude Code: ${join(relay.home, '.claude', 'projects')}`);
-    // Nothing applies until the card's Save: no look yet, as the row says.
-    await expect(part.getByRole('button', { name: 'Look now' })).toBeDisabled();
-    await expect(part.getByRole('status')).toHaveText('Save your changes first (Save, at the bottom of this card).');
+    // Changes save immediately without a Save button, so Look now becomes ready right away.
     await saveLead(page);
+    await expect(part.getByRole('button', { name: 'Look now' })).toBeEnabled();
 
     await part.getByRole('button', { name: 'Look now' }).click();
     await expect(part.getByRole('status')).toContainText('1 outside session, 1 suggestion', { timeout: TURN_MS });

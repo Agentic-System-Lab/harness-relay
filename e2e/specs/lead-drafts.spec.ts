@@ -252,36 +252,32 @@ test.describe('naming new chats', () => {
     await expect(titles).toBeChecked();
     await titles.uncheck();
     // Nothing applies until the card's one Save, which saves the rows together: long-term memory turned on too.
-    const memory = await openLeadPart(page, 'Long-term memory');
-    await memory.getByRole('checkbox', { name: 'Let members read and save long-term memory' }).check();
-    expect((await relay.api<SettingsView>('/api/settings')).chatTitles).toBe(true);
-    expect((await relay.api<MemoryView>('/api/memory')).settings.enabled).toBe(false);
-    // Folded and opened again, the rows keep what was changed.
+    const card = page.locator('#settings-lead');
+    await expect(card.getByRole('button', { name: 'Save', exact: true })).toHaveCount(0);
+    // Turning off Name new chats saves immediately without any Save button.
+    await expect.poll(async () => (await relay.api<SettingsView>('/api/settings')).chatTitles).toBe(false);
+    await expect(card.locator('.saved-note')).toHaveText('Saved');
+    await expect(row.locator('.saved-note')).toHaveCount(0);
+    // Folded and opened again, the row keeps its saved value.
     await row.locator(':scope > summary').click();
     await row.locator(':scope > summary').click();
     await expect(titles).not.toBeChecked();
-    // Save at the card's bottom right, below the rows; no "Saved" in the rows.
-    const card = page.locator('#settings-lead');
-    const save = card.getByRole('button', { name: 'Save', exact: true });
-    const [rows, button] = await Promise.all([card.locator('.lead-rows').boundingBox(), save.boundingBox()]);
-    expect(Math.abs(rows!.x + rows!.width - (button!.x + button!.width))).toBeLessThanOrEqual(1);
-    expect(button!.y).toBeGreaterThanOrEqual(rows!.y + rows!.height);
-    // A part that fails to save says why and keeps its change for the next Save; the parts before it are saved.
+
+    // A part that fails to auto-save says why, keeps the user's change, and offers Retry without disturbing earlier saved parts.
+    const memory = await openLeadPart(page, 'Long-term memory');
     await page.route('**/api/memory/settings', (route) => route.fulfill({ status: 500, json: { error: 'The disk is full' } }), {
       times: 1,
     });
-    await save.click();
-    await expect(card.locator('.error-line')).toContainText('The disk is full');
-    await expect.poll(async () => (await relay.api<SettingsView>('/api/settings')).chatTitles).toBe(false);
+    await memory.getByRole('checkbox', { name: 'Let members read and save long-term memory' }).check();
+    await expect(memory.locator('.error-line')).toContainText('The disk is full');
+    expect((await relay.api<SettingsView>('/api/settings')).chatTitles).toBe(false);
     expect((await relay.api<MemoryView>('/api/memory')).settings.enabled).toBe(false);
     await expect(memory.getByRole('checkbox', { name: 'Let members read and save long-term memory' })).toBeChecked();
-    await expect(save).toBeEnabled();
+    await memory.getByRole('button', { name: 'Retry', exact: true }).click();
+    await expect(memory.locator('.error-line')).toHaveCount(0);
     await saveLead(page);
-    await expect(card.locator('.error-line')).toHaveCount(0);
-    await expect(row.locator('.saved-note')).toHaveCount(0);
     expect((await relay.api<SettingsView>('/api/settings')).chatTitles).toBe(false);
     expect((await relay.api<MemoryView>('/api/memory')).settings.enabled).toBe(true);
-    await expect(save).toBeDisabled();
     await page.reload();
     await openLeadPart(page, 'Name new chats');
     await expect(titles).not.toBeChecked();

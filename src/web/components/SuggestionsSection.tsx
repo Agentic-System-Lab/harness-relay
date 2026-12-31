@@ -1,8 +1,9 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { SUGGESTION_LIMITS, type SuggestionSettings, type SuggestionState, type SuggestionsView } from '../../shared/types';
 import { api } from '../api';
+import { autoSaveCanActOnSaved, autoSaveShowsRetry, autoSaveStep, type AutoSavePhase } from '../autoSave';
 import { useI18n } from '../i18n';
-import { changes, draftWith } from '../leadCard';
+import { suggestionSettingsPatch } from '../leadCard';
 import { hashFor } from '../route';
 import {
   outsidePlaces,
@@ -23,51 +24,139 @@ const LOOK_POLL_MS = 3000;
  * Settings → Members → Lead member → Suggestions to explore: its switches (the outside sessions it may read, by
  * folder), the lead agent's passes and Look now, and every suggestion by state, to explore, decline or
  * forget. On by default; turned off with none kept, only its explanation and the switch that turns it on again.
- * Its switches are the lead card's draft (`settingsDraft`, saved by the card's one Save, which hands back the view it
- * saved as `saved`); Look now and the answers act at once.
+ * Every switch saves immediately on change.
  */
-export function SuggestionsSection({
-  settingsDraft,
-  onDraft,
-  saved,
-}: {
-  settingsDraft: Partial<SuggestionSettings>;
-  onDraft: (draft: Partial<SuggestionSettings>) => void;
-  saved?: SuggestionsView;
-}) {
+export function SuggestionsSection({ onSaved }: { onSaved?: () => void }) {
   const { t, lang } = useI18n();
   const m = t.suggestions;
   const [view, setView] = useState<SuggestionsView>();
+  const [desired, setDesired] = useState<SuggestionSettings>();
+  const [savePhase, setSavePhase] = useState<AutoSavePhase>('idle');
+  const [saveError, setSaveError] = useState('');
   const [error, setError] = useState('');
   const [filter, setFilter] = useState<SuggestionState>();
   const [busy, setBusy] = useState(false);
+
+  const mountedRef = useRef(true);
+  const viewRef = useRef<SuggestionsView | undefined>(undefined);
+  const desiredRef = useRef<SuggestionSettings | undefined>(undefined);
+  const phaseRef = useRef<AutoSavePhase>('idle');
+  const onSavedRef = useRef(onSaved);
+  onSavedRef.current = onSaved;
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  const applyServerView = (next: SuggestionsView) => {
+    viewRef.current = next;
+    setView(next);
+    if (phaseRef.current === 'idle' || !desiredRef.current) {
+      desiredRef.current = next.settings;
+      setDesired(next.settings);
+    }
+  };
 
   const run = async (call: () => Promise<SuggestionsView>): Promise<boolean> => {
     setBusy(true);
     setError('');
     try {
-      setView(await call());
+      const next = await call();
+      if (mountedRef.current) applyServerView(next);
       return true;
     } catch (e) {
-      setError(m.failed((e as Error).message));
+      if (mountedRef.current) setError(m.failed((e as Error).message));
       return false;
     } finally {
-      setBusy(false);
+      if (mountedRef.current) setBusy(false);
     }
+  };
+
+  const dispatchSettingsSave = (patchToSend: Partial<SuggestionSettings>) => {
+    void api.suggestionSettings(patchToSend).then(
+      (updated) => {
+        if (!mountedRef.current) return;
+        viewRef.current = updated;
+        setView(updated);
+        const cur = desiredRef.current ?? updated.settings;
+        const evalNext = suggestionSettingsPatch(updated.settings, cur);
+        const step = autoSaveStep(phaseRef.current, {
+          kind: 'response-ok',
+          stillChanged: evalNext.changed,
+          valid: true,
+        });
+        phaseRef.current = step.phase;
+        setSavePhase(step.phase);
+        if (step.clearError) setSaveError('');
+        if (step.syncDraftFromServer) {
+          desiredRef.current = updated.settings;
+          setDesired(updated.settings);
+        }
+        if (step.showSaved) onSavedRef.current?.();
+        if (step.dispatch) dispatchSettingsSave(evalNext.patch);
+      },
+      (err: Error) => {
+        if (!mountedRef.current) return;
+        const confirmed = viewRef.current?.settings;
+        const cur = desiredRef.current;
+        const evalNext = confirmed && cur ? suggestionSettingsPatch(confirmed, cur) : { patch: {}, changed: false };
+        const step = autoSaveStep(phaseRef.current, {
+          kind: 'response-err',
+          stillChanged: evalNext.changed,
+          valid: true,
+        });
+        phaseRef.current = step.phase;
+        setSavePhase(step.phase);
+        if (step.clearError) setSaveError('');
+        if (step.showError) setSaveError(m.failed(err.message));
+        if (step.dispatch) dispatchSettingsSave(evalNext.patch);
+      },
+    );
+  };
+
+  const setting = (patch: Partial<SuggestionSettings>) => {
+    const confirmed = viewRef.current?.settings;
+    if (!confirmed) return;
+    const base = desiredRef.current ?? confirmed;
+    const next: SuggestionSettings = { ...base, ...patch };
+    desiredRef.current = next;
+    setDesired(next);
+    const evalNext = suggestionSettingsPatch(confirmed, next);
+    const step = autoSaveStep(phaseRef.current, { kind: 'edit', valid: true, changed: evalNext.changed });
+    phaseRef.current = step.phase;
+    setSavePhase(step.phase);
+    if (step.clearError) setSaveError('');
+    if (step.dispatch) dispatchSettingsSave(evalNext.patch);
+  };
+
+  const retrySave = () => {
+    const confirmed = viewRef.current?.settings;
+    const cur = desiredRef.current;
+    if (!confirmed || !cur) return;
+    const evalNext = suggestionSettingsPatch(confirmed, cur);
+    const step = autoSaveStep(phaseRef.current, { kind: 'retry', valid: true, changed: evalNext.changed });
+    phaseRef.current = step.phase;
+    setSavePhase(step.phase);
+    if (step.clearError) setSaveError('');
+    if (step.dispatch) dispatchSettingsSave(evalNext.patch);
   };
 
   useEffect(() => {
     void run(() => api.suggestions());
     // Answered in the inbox, over this page: the list as it is now.
-    const reload = () => void api.suggestions().then(setView, () => undefined);
+    const reload = () =>
+      void api.suggestions().then(
+        (next) => {
+          if (mountedRef.current) applyServerView(next);
+        },
+        () => undefined,
+      );
     window.addEventListener(SUGGESTIONS_CHANGED, reload);
     return () => window.removeEventListener(SUGGESTIONS_CHANGED, reload);
   }, []);
-
-  // What the card's Save saved.
-  useEffect(() => {
-    if (saved) setView(saved);
-  }, [saved]);
 
   // While the lead agent looks, what it suggests shows up once it is done.
   useEffect(() => {
@@ -75,7 +164,9 @@ export function SuggestionsSection({
     const timer = setInterval(() => {
       api
         .suggestions()
-        .then(setView)
+        .then((next) => {
+          if (mountedRef.current) applyServerView(next);
+        })
         .catch(() => undefined);
     }, LOOK_POLL_MS);
     return () => clearInterval(timer);
@@ -87,12 +178,10 @@ export function SuggestionsSection({
   const state = filter ?? firstSuggestionFilter(counts);
   const shown = suggestionsIn(view.suggestions, state);
   const when = (ms: number) => new Date(ms).toLocaleString(lang, { dateStyle: 'medium', timeStyle: 'short' });
-  // As the user set them, saved or not; what acts at once (Look now) follows what is saved.
-  const settings = { ...view.settings, ...settingsDraft };
+  const settings = desired ?? view.settings;
   const managed = suggestionsManaged({ ...view, settings });
-  const setting = (patch: Partial<SuggestionSettings>) => onDraft(draftWith(view.settings, settingsDraft, patch));
-  // Look now reads as saved (outside sessions included): not while a switch here waits for the card's Save.
-  const unsaved = changes(settingsDraft);
+  const pendingEval = suggestionSettingsPatch(view.settings, settings);
+  const canActOnSaved = autoSaveCanActOnSaved(savePhase, pendingEval.changed);
   const waiting = counts.waiting >= SUGGESTION_LIMITS.maxWaiting;
   const places = outsidePlaces(view.outsideFolders);
 
@@ -103,6 +192,16 @@ export function SuggestionsSection({
         <input type="checkbox" checked={settings.enabled} disabled={busy} onChange={(e) => setting({ enabled: e.target.checked })} />
         <span>{m.enabled}</span>
       </label>
+      {saveError && (
+        <div className="autosave-error-row" role="alert">
+          <p className="error-line small">{saveError}</p>
+          {autoSaveShowsRetry(savePhase) && (
+            <button type="button" className="ghost small-button" onClick={retrySave}>
+              {t.common.retry}
+            </button>
+          )}
+        </div>
+      )}
       {managed && (
         <>
           <fieldset className="memory-options" disabled={!settings.enabled || busy}>
@@ -134,12 +233,12 @@ export function SuggestionsSection({
             </p>
             <div className="button-row memory-tidy">
               <span className="muted small" role="status">
-                {unsaved ? t.settings.saveFirst : passStatus(t, view, when)}
+                {passStatus(t, view, when)}
               </span>
               <button
                 type="button"
                 className="ghost small-button"
-                disabled={view.looking || waiting || !view.settings.enabled || unsaved}
+                disabled={view.looking || waiting || !view.settings.enabled || !canActOnSaved}
                 onClick={() => void run(() => api.lookForSuggestions())}
               >
                 {m.lookNow}

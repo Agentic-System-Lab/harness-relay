@@ -27,6 +27,7 @@ import ./bend/open_dry_run.bend as OpenDryRun
 import ./bend/chat_clarify.bend as ChatClarify
 import ./bend/workspace_ops.bend as WorkOps
 import ./bend/coaching.bend as Coach
+import ./bend/settings_autosave.bend as AutoSave
 
 # ============================================================================
 # Harness Relay Formal Laws (Bend 2)
@@ -12645,3 +12646,78 @@ law unborn_stage_retry_requires_new_progress:
 
 law unborn_stage_retry_allows_bounded_progress:
   {Sec.unborn_stage_retry_allowed(False{}, True{}, True{}, True{}) == True{} : Bool}
+
+# --- Settings immediate auto-save (Lead member & Runtime limits) -------------
+
+law settings_autosave_no_manual_save_button:
+  for card: AutoSave.SettingsCardKind
+  {AutoSave.shows_manual_save_button(card) == False{} : Bool}
+
+law settings_autosave_inputs_never_disabled:
+  for phase: AutoSave.AutoSavePhase
+  {AutoSave.disables_inputs_while_saving(phase) == False{} : Bool}
+
+law settings_autosave_valid_edit_from_idle_dispatches:
+  {AutoSave.auto_save_step(AutoSave.PhaseIdle{}, AutoSave.EvEdit{True{}, True{}}) == AutoSave.Step{AutoSave.PhaseSaving{}, True{}, False{}, True{}, False{}, False{}} : AutoSave.AutoSaveStep}
+
+law settings_autosave_valid_edit_from_failed_recovers:
+  {AutoSave.auto_save_step(AutoSave.PhaseFailed{}, AutoSave.EvEdit{True{}, True{}}) == AutoSave.Step{AutoSave.PhaseSaving{}, True{}, False{}, True{}, False{}, False{}} : AutoSave.AutoSaveStep}
+
+law settings_autosave_single_flight_from_saving:
+  for valid: Bool
+  for changed: Bool
+  {AutoSave.step_dispatch(AutoSave.auto_save_step(AutoSave.PhaseSaving{}, AutoSave.EvEdit{valid, changed})) == False{} : Bool}
+
+law settings_autosave_single_flight_from_dirty:
+  for valid: Bool
+  for changed: Bool
+  {AutoSave.step_dispatch(AutoSave.auto_save_step(AutoSave.PhaseSavingDirty{}, AutoSave.EvEdit{valid, changed})) == False{} : Bool}
+
+law settings_autosave_invalid_edit_never_dispatches:
+  for phase: AutoSave.AutoSavePhase
+  for changed: Bool
+  {AutoSave.step_dispatch(AutoSave.auto_save_step(phase, AutoSave.EvEdit{False{}, changed})) == False{} : Bool}
+
+law settings_autosave_unchanged_edit_never_dispatches:
+  for phase: AutoSave.AutoSavePhase
+  for valid: Bool
+  {AutoSave.step_dispatch(AutoSave.auto_save_step(phase, AutoSave.EvEdit{valid, False{}})) == False{} : Bool}
+
+law settings_autosave_ok_drains_valid_pending_from_saving:
+  {AutoSave.auto_save_step(AutoSave.PhaseSaving{}, AutoSave.EvResponseOk{True{}, True{}}) == AutoSave.Step{AutoSave.PhaseSaving{}, True{}, False{}, True{}, False{}, False{}} : AutoSave.AutoSaveStep}
+
+law settings_autosave_ok_drains_valid_pending_from_dirty:
+  {AutoSave.auto_save_step(AutoSave.PhaseSavingDirty{}, AutoSave.EvResponseOk{True{}, True{}}) == AutoSave.Step{AutoSave.PhaseSaving{}, True{}, False{}, True{}, False{}, False{}} : AutoSave.AutoSaveStep}
+
+law settings_autosave_ok_never_clobbers_invalid_draft_from_saving:
+  {AutoSave.auto_save_step(AutoSave.PhaseSaving{}, AutoSave.EvResponseOk{True{}, False{}}) == AutoSave.Step{AutoSave.PhaseIdle{}, False{}, False{}, True{}, False{}, False{}} : AutoSave.AutoSaveStep}
+
+law settings_autosave_ok_never_clobbers_invalid_draft_from_dirty:
+  {AutoSave.auto_save_step(AutoSave.PhaseSavingDirty{}, AutoSave.EvResponseOk{True{}, False{}}) == AutoSave.Step{AutoSave.PhaseIdle{}, False{}, False{}, True{}, False{}, False{}} : AutoSave.AutoSaveStep}
+
+law settings_autosave_ok_settles_and_shows_saved:
+  for valid: Bool
+  {AutoSave.auto_save_step(AutoSave.PhaseSaving{}, AutoSave.EvResponseOk{False{}, valid}) == AutoSave.Step{AutoSave.PhaseIdle{}, False{}, True{}, True{}, False{}, True{}} : AutoSave.AutoSaveStep}
+
+law settings_autosave_error_from_saving_stops_without_loop:
+  {AutoSave.auto_save_step(AutoSave.PhaseSaving{}, AutoSave.EvResponseErr{True{}, True{}}) == AutoSave.Step{AutoSave.PhaseFailed{}, False{}, False{}, False{}, True{}, False{}} : AutoSave.AutoSaveStep}
+
+law settings_autosave_error_from_dirty_retries_newer_once:
+  {AutoSave.auto_save_step(AutoSave.PhaseSavingDirty{}, AutoSave.EvResponseErr{True{}, True{}}) == AutoSave.Step{AutoSave.PhaseSaving{}, True{}, False{}, True{}, False{}, False{}} : AutoSave.AutoSaveStep}
+
+law settings_autosave_retry_never_dispatches_outside_failed:
+  for valid: Bool
+  for changed: Bool
+  {AutoSave.step_dispatch(AutoSave.auto_save_step(AutoSave.PhaseSaving{}, AutoSave.EvRetry{valid, changed})) == False{} : Bool}
+
+law settings_autosave_retry_dispatches_when_failed_valid_changed:
+  {AutoSave.auto_save_step(AutoSave.PhaseFailed{}, AutoSave.EvRetry{True{}, True{}}) == AutoSave.Step{AutoSave.PhaseSaving{}, True{}, False{}, True{}, False{}, False{}} : AutoSave.AutoSaveStep}
+
+law settings_autosave_retry_button_only_when_failed:
+  for phase: AutoSave.AutoSavePhase
+  {AutoSave.shows_retry_button(phase) == Bool.and(Bool.not(AutoSave.is_settled(phase)), Bool.not(AutoSave.in_flight(phase))) : Bool}
+
+law settings_autosave_actions_require_settled:
+  for phase: AutoSave.AutoSavePhase
+  for pending: Bool
+  {AutoSave.can_act_on_saved(phase, pending) == Bool.and(AutoSave.is_settled(phase), Bool.not(pending)) : Bool}

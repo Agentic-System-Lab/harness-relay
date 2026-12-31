@@ -209,9 +209,9 @@ test('AI collaboration coaching: 4-stage card, mindset tour, New chat playbooks,
   await coachingRow.locator('summary').click();
   const checkbox = coachingRow.locator('input[type="checkbox"]');
   await expect(checkbox).toBeChecked();
+  await expect(page.locator('#settings-lead').getByRole('button', { name: 'Save', exact: true })).toHaveCount(0);
   await checkbox.uncheck();
-  await page.locator('#settings-lead button.primary').click();
-  await expect(page.locator('#settings-lead .saved-note')).toBeVisible();
+  await expect(page.locator('#settings-lead .saved-note')).toHaveText('Saved');
 
   await page.goto(`${relay.base}/#/`);
   await expect(page.locator('.coaching-card')).toBeHidden();

@@ -153,6 +153,7 @@ export const zhTW = {
     partFailed: '這部分的頁面無法載入（Harness Relay 可能剛更新過）。重新載入頁面再試一次。',
     partBroken: '這部分的頁面出了問題，無法顯示。請重新載入頁面；如果再次發生，請回報問題。',
     reload: '重新載入',
+    retry: '重試',
   },
   // The dialogs' shared parts (components/DialogShell.tsx, DiscardConfirm.tsx) and the states pages share (design §8.8).
   dialogs: {
@@ -6842,8 +6843,8 @@ export const zhTW = {
       inheritDefault: (cli: string) => `目前沿用 ${cli} 帳號的設定（沒有排除任何項目）。`,
       inheritSummary: (cli: string, off: number, on: number) =>
         `目前沿用 ${cli} 帳號的設定（${[off && `不載入 ${off} 項`, on && `開啟 ${on} 項功能`].filter(Boolean).join('、')}）。`,
-      offHint: '這裡的「不載入」只套用在首席成員自己的執行：團隊成員與 CLI 自己的設定檔都不受影響。改好後請按這張卡片最下方的「儲存」。',
-      featuresHint: '這裡的開關只套用在首席成員自己的執行：團隊成員與 CLI 自己的設定都維持原樣。改好後請按這張卡片最下方的「儲存」。',
+      offHint: '這裡的「不載入」只套用在首席成員自己的執行：團隊成員與 CLI 自己的設定檔都不受影響。變動會立即儲存。',
+      featuresHint: '這裡的開關只套用在首席成員自己的執行：團隊成員與 CLI 自己的設定都維持原樣。變動會立即儲存。',
       readOnlySubagents: '首席成員的背景執行都是唯讀的，所以這個 CLI 的 subagent 與 workflow 在背景執行中一律維持關閉。',
       workflowsNote: {
         claude:
@@ -6851,7 +6852,6 @@ export const zhTW = {
         grok: '預設關閉，在首席成員唯讀的背景執行中一律關閉。開啟後，只有在完全存取的對話裡執行的內建 doctor 能執行背景 workflow 與 deep research，可能用掉很多 token。',
       } as Partial<Record<Provider, string>>,
     },
-    saveFirst: '請先儲存改動（這張卡片最下方的「儲存」）。',
     leadNotReady: (p: string) => `${p} 目前無法使用，請先登入或改選其他成員。`,
     leadPaused: (p: string) => `${p} 目前已暫停：請先恢復，或改選其他首席成員。`,
     leadNoBackend: (p: string) => `${p} 需要模型才能執行：請到「設定 → 成員 → 模型連線」設定，或改選其他成員。`,
@@ -7611,7 +7611,7 @@ export const zhTW = {
 
   runtimeLimits: {
     title: '執行上限與環境參數',
-    hint: '動態調整影響團隊規模、專案規劃與任務協作、回合逾時、自動修正、失敗後的復原、自動化的事件重試與提醒，以及背景工作的上限。儲存後立即生效，不需要重新啟動伺服器；這裡儲存的值優先於啟動時的環境變數。',
+    hint: '動態調整影響團隊規模、專案規劃與任務協作、回合逾時、自動修正、失敗後的復原、自動化的事件重試與提醒，以及背景工作的上限。變動後立即儲存並生效，不需要重新啟動伺服器；這裡的值優先於啟動時的環境變數。',
     groups: {
       team: '團隊與問答',
       projects: '專案',
