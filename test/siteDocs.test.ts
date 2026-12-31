@@ -27,5 +27,7 @@ describe("the app's links to the website's docs", () => {
     expect(siteDocUrl('zh-TW', 'projectGoal')).toBe(`${HARNESS_RELAY_URL}zh-TW/docs/projects/#goal-examples`);
     expect(siteDocUrl('en', 'remotePreview')).toBe(`${HARNESS_RELAY_URL}docs/phone/#app-previews`);
     expect(siteDocUrl('zh-TW', 'remotePreview')).toBe(`${HARNESS_RELAY_URL}zh-TW/docs/phone/#app-previews`);
+    expect(siteDocUrl('en', 'aiCollaboration')).toBe(`${HARNESS_RELAY_URL}docs/ai-collaboration/#mindset-shift`);
+    expect(siteDocUrl('zh-TW', 'aiCollaboration')).toBe(`${HARNESS_RELAY_URL}zh-TW/docs/ai-collaboration/#mindset-shift`);
   });
 });

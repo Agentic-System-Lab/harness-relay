@@ -1,8 +1,9 @@
 import type { CoachingNudgeKind, CoachingPlaybookId, CoachingSnapshot } from '../../shared/types';
 import { selectCoachingNudge } from '../../shared/coaching';
 import { actionForCoachingStage, targetForCoachingNudge } from '../coaching';
-import { useT } from '../i18n';
-import { CheckIcon, SparkleIcon } from './icons';
+import { useI18n } from '../i18n';
+import { siteDocUrl } from '../siteDocs';
+import { CheckIcon, ExternalIcon, SparkleIcon } from './icons';
 
 /**
  * Compact 4-stage AI collaboration milestone card shown on the Home page while coaching mode is on
@@ -27,7 +28,7 @@ export function CoachingCard({
   onDismissCard: () => void;
   onDismissNudge: (kind: CoachingNudgeKind) => void;
 }) {
-  const t = useT();
+  const { t, lang } = useI18n();
   const c = t.coaching;
   const activeNudge = selectCoachingNudge({
     enabled: snapshot.enabled,
@@ -50,9 +51,10 @@ export function CoachingCard({
           <span className="coaching-card-progress">{c.card.progress(snapshot.completedCount, snapshot.stages.length)}</span>
         </div>
         <div className="coaching-card-head-actions">
-          <button type="button" className="ghost small-button" onClick={onOpenMindsetTour}>
+          <a className="ghost small-button button-link" href={siteDocUrl(lang, 'aiCollaboration')} target="_blank" rel="noreferrer">
             {c.card.openGuide}
-          </button>
+            <ExternalIcon size={12} />
+          </a>
           <button
             type="button"
             className="icon-button coaching-card-dismiss"

@@ -20,9 +20,19 @@ test('AI collaboration coaching: 4-stage card, mindset tour, New chat playbooks,
   }
   await page.setViewportSize({ width: 1280, height: 800 });
 
-  // 2. Clicking "Mindset guide" opens the Guided tour directly to the new mindset topic with live milestones
-  //    plus Previous / Next navigation and a "Try a workflow" button that reveals the team workflow UI on Home.
-  await card.getByRole('button', { name: 'Mindset guide' }).click();
+  // 2. "Mindset guide" links directly to the corresponding site docs page, and Guided tour
+  //    supports Previous / Next navigation plus "Try a workflow" returning to Home's CoachingCard.
+  const mindsetDocLink = card.getByRole('link', { name: 'Mindset guide' });
+  await expect(mindsetDocLink).toHaveAttribute('href', /\/docs\/ai-collaboration\/#mindset-shift$/);
+  await expect(mindsetDocLink).toHaveAttribute('target', '_blank');
+
+  // Open Guided tour from Settings header to verify the mindset topic & Previous/Next
+  await page.goto(`${relay.base}/#/settings`);
+  await page.locator('#settings-tour').click();
+  await page
+    .locator('.tour-list')
+    .getByRole('button', { name: /Work like an AI lead/ })
+    .click();
   await expect(page.locator('#tour-topic-title')).toHaveText('Work like an AI lead');
   await page.locator('.tour-milestones summary').click();
   await expect(page.locator('.tour-milestones-list li')).toHaveCount(4);
@@ -33,10 +43,11 @@ test('AI collaboration coaching: 4-stage card, mindset tour, New chat playbooks,
   await page.locator('.tour-foot').getByRole('button', { name: 'Next' }).click();
   await expect(page.locator('#tour-topic-title')).toHaveText('Work like an AI lead');
 
-  // Clicking "Try a workflow" closes the tour, stays on Home, and shows the 4-stage CoachingCard
+  // Clicking "Try a workflow" closes the tour, navigates to Home, and shows the 4-stage CoachingCard
   // without duplicating a second playbook card above it
   await page.locator('.tour-foot').getByRole('link', { name: 'Try a workflow' }).click();
   await expect(page.locator('.tour')).toBeHidden();
+  await expect(page).toHaveURL(/#\/?$/);
   await expect(card).toBeVisible();
   await expect(page.locator('.home-workflows')).toHaveCount(0);
 
