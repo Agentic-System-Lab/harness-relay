@@ -8200,7 +8200,7 @@ export const en: Messages = {
       },
       {
         title: 'Customize settings',
-        body: 'Manage templates in Settings → Teams, tools (MCP, skills, memory, token cost optimization—in Question usage—action guard, hooks, checks) in Tools, and channels & limits in Advanced.',
+        body: 'Manage templates in Settings → Teams, tools (MCP, skills, memory, token cost optimization in Question usage, action guard) in Tools, and Plan & license, channels & limits in Advanced.',
         action: ['Open Tool library', 'Open Runtime limits'],
       },
       {

@@ -41,6 +41,28 @@ export function LicenseCard() {
     void load();
   }, [load]);
 
+  // Keep LicenseCard live when background 24h refreshes or another tab updates license status.
+  useEffect(() => {
+    if (typeof EventSource === 'undefined') return;
+    let es: EventSource | undefined;
+    try {
+      es = new EventSource(api.globalEventsUrl());
+      es.onmessage = (msg) => {
+        try {
+          const ev = JSON.parse(msg.data) as { type?: string };
+          if (ev.type === 'license_changed') void load();
+        } catch {
+          // Ignore malformed SSE frames.
+        }
+      };
+    } catch {
+      // Ignore EventSource unavailability.
+    }
+    return () => {
+      es?.close();
+    };
+  }, [load]);
+
   const activate = async () => {
     const trimmed = keyInput.trim();
     if (!trimmed) return;
@@ -54,6 +76,8 @@ export function LicenseCard() {
       setNotice(p.activatedNotice);
     } catch (err) {
       setError((err as Error).message);
+      // Refresh view so a 409 DEVICE_LIMIT_REACHED response immediately reveals the active device list.
+      void load();
     } finally {
       setBusy(false);
     }
@@ -79,7 +103,8 @@ export function LicenseCard() {
     setError('');
     setNotice('');
     try {
-      const next = await api.deactivateLicense(deviceId);
+      const keyFallback = !view?.canRefresh ? keyInput.trim() || undefined : undefined;
+      const next = await api.deactivateLicense(deviceId, keyFallback);
       setView(next);
       setNotice(p.deactivatedNotice);
     } catch (err) {
@@ -111,8 +136,8 @@ export function LicenseCard() {
       <p className="muted small">{p.subtitle}</p>
 
       {view && (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem', marginTop: '0.75rem' }}>
-          <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '0.5rem' }}>
+        <div className="license-body">
+          <div className="license-status-row">
             <strong>{planLabel}</strong>
             <span className="muted small">· {statusLabel}</span>
             {view.keyHint && <span className="muted small">({view.keyHint})</span>}
@@ -148,13 +173,7 @@ export function LicenseCard() {
             </p>
           )}
 
-          <div
-            style={{
-              display: 'grid',
-              gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))',
-              gap: '0.5rem',
-            }}
-          >
+          <div className="license-quotas">
             <div className="small">
               <span className="muted">{p.quotaProjects}: </span>
               <strong>
@@ -202,19 +221,13 @@ export function LicenseCard() {
             </button>
           </div>
 
-          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', alignItems: 'center' }}>
+          <div className="license-actions">
             {view.tier === 'free' && (
-              <a
-                className="primary small-button"
-                href={view.pricingUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-                style={{ textDecoration: 'none' }}
-              >
+              <a className="primary small-button" href={view.pricingUrl} target="_blank" rel="noopener noreferrer">
                 {p.upgradeCta}
               </a>
             )}
-            {view.keyHint && (
+            {view.canRefresh && (
               <button type="button" className="ghost small-button" disabled={busy} onClick={() => void refresh()}>
                 {p.refresh}
               </button>
@@ -236,13 +249,9 @@ export function LicenseCard() {
               <p className="muted small" style={{ marginBottom: '0.35rem' }}>
                 {p.devicesHeading(view.devices.length, view.maxDevices)}
               </p>
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '0.35rem' }}>
+              <div className="license-devices">
                 {view.devices.map((d) => (
-                  <div
-                    key={d.deviceId}
-                    className="small"
-                    style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.5rem' }}
-                  >
+                  <div key={d.deviceId} className="small license-device-row">
                     <span>
                       <strong>{d.deviceName}</strong> <span className="muted">({d.platform})</span>
                       {d.current ? ` · ${p.thisDevice}` : ''}

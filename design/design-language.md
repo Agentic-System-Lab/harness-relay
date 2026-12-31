@@ -863,3 +863,11 @@ App 預覽的工具列是「重新整理」「在新視窗開啟」「發布」�
 - **功能導覽心法頁（`mindset`、`TourArt.tsx`）**：置於「推薦工具包與常用 App」之後、「開始對話」之前，附 4 階段動態 SVG 圖解與可展開的即時實戰進度清單。
 - **首次使用光影聚焦引導（`FirstRunSpotlight.tsx`）**：全新使用者在送出第一個新對話前，以四塊半透明暗化遮罩（`.spotlight-scrim`）包圍目前應操作的單一元件並加上柔和光暈框（`.spotlight-ring`，`prefers-reduced-motion: reduce` 靜止），阻擋遮罩外誤觸、保留亮區內原生點擊與輸入；依序引導「步驟 1 / 3 連接第一位成員（首頁主鈕 → 設定可用成員／個別成員卡）」→「步驟 2 / 3 前往新對話」→「步驟 3 / 3 送出第一個新對話」，送出後自動全面解鎖。懸浮提示卡（`.spotlight-popover`）始終提供「跳過引導」次要鈕（觸控 ≥ 44px），目標不在畫面時提供直接前往主鈕，並在高表單上自動停靠頂部以免遮住底部送出鍵。
 - **多裝置與觸控規範**：320px、390px、768px、1280px 皆維持零橫向溢位；`@media (pointer: coarse)` 觸控裝置上，所有按鈕、連結與關閉鈕（`.coaching-card button`、`.coaching-card a.small-button`、`.coaching-playbook-btn`、`.focus-coaching-tip button/a`、`.spotlight-popover button/a`）最小高度 ≥ 44px。
+
+### 11.9 方案與授權（`Settings → 進階 → 方案與授權`，`LicenseSettings.tsx`）
+
+延用設定頁 `.card`、`.input-row`、`.primary`、`.ghost`、`.small-button` 與 `.warn-text` 既定視覺語彙，置於 **設定 → 進階** 的版本卡正下方（`#settings-plan`），絕不以彈窗或橫幅強迫推銷：
+
+- **資訊階層**：頂端以粗體顯示目前方案（Free／Pro 月繳／Pro 買斷）與遮罩金鑰提示（`HRPRO-••••-XXXX`，永不顯示明文），接著以響應式四格呈現目前額度與用量（專案、團隊成員、自動化、會議筆記），下方為單列授權碼輸入框與啟用鈕，以及依方案條件顯示的「升級至 Pro」「重新整理狀態」「管理訂閱／取消（Paddle Customer Portal）」「停用此裝置」與已啟用裝置清單（最多 3 台）。
+- **版本保護連動**：當買斷版（Pro Perpetual）遇到晚於 `updatesUntil` 的 GitHub 新版本時，**版本**卡（`VersionSettings.tsx`）以 `.warn-text` 溫和提醒「目前版本可永久以 Pro 使用，續購一年更新即可升級」，不提供會導致降級的一鍵更新按鈕，並提供 `#/settings/plan` 跳轉連結。
+- **官網定價與法務頁（`site/pricing/`、`site/terms/`、`site/privacy/`、`site/refund/`，雙語）**：共用 `site/assets/site.css` 淺深色主題與頂部 Explore／頁尾導覽；定價卡以 `repeat(auto-fit, minmax(260px, 1fr))` 自適應 320px–1280px 螢幕，保持零橫向溢位與觸控按鈕最小高度 ≥ 44px。

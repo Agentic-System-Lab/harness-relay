@@ -10511,6 +10511,8 @@ export interface LicenseView {
   lastRefreshedAt?: number;
   limits: LicenseLimitsView;
   usage: LicenseUsageView;
+  /** Whether online status refresh is available (true when a license key is stored; false for air-gapped `hr1.` tokens). */
+  canRefresh: boolean;
   /** Whether Paddle Customer Portal is available (true for active/grace/expired Monthly licenses with a key). */
   canManageBilling: boolean;
   pricingUrl: string;

@@ -597,7 +597,10 @@ const licensing = new LicenseService({
     parent?.send({ type: 'license-updates-until', updatesUntil });
   },
 });
-orchestrator.setTeamMemberCap((configured) => licensing.effectiveMaxTeamAgents(configured));
+orchestrator.setTeamMemberCap(
+  (configured) => licensing.effectiveMaxTeamAgents(configured),
+  (requestedCount) => licensing.assertQuota({ resource: 'members', requestedCount }),
+);
 licensing.start();
 const desktopWsl = new DesktopWsl(parent);
 const clis = new CliInstaller(settings, { changed: (p) => providers.invalidate(p), busy: () => orchestrator.anyRunning() });

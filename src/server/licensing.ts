@@ -43,6 +43,7 @@ const SETTING_DEVICE_ID = 'license_device_id';
 const SETTING_DEVICES = 'license_devices_json';
 const SETTING_LAST_REFRESH = 'license_last_refreshed_at';
 const SETTING_REVOKED = 'license_revoked';
+const SETTING_EXPIRED = 'license_expired';
 
 function decodeBase64Url(input: string): Buffer {
   const pad = (4 - (input.length % 4)) % 4;
@@ -231,13 +232,21 @@ export class LicenseService {
     const rawToken = this.getSecret(SECRET_LICENSE_TOKEN);
     const hasKey = Boolean(this.getSecret(SECRET_LICENSE_KEY));
     const revoked = this.getSetting(SETTING_REVOKED) === '1';
+    const serverExpired = this.getSetting(SETTING_EXPIRED) === '1';
     if (!rawToken) {
       return {
-        evaluated: { tier: 'free', plan: 'free', status: revoked ? 'revoked' : 'free' },
+        evaluated: { tier: 'free', plan: 'free', status: revoked ? 'revoked' : serverExpired ? 'expired' : 'free' },
         hasKey,
       };
     }
     const verified = verifyLicenseToken(rawToken, this.publicKeySpki);
+    if (serverExpired && !revoked && verified.valid && verified.payload?.plan === 'pro_monthly') {
+      return {
+        evaluated: { tier: 'free', plan: 'pro_monthly', status: 'expired' },
+        payload: verified.payload,
+        hasKey,
+      };
+    }
     const evaluated = evaluateLicense(verified.payload, {
       signatureValid: verified.valid,
       expectedDeviceId: this.deviceId(),
@@ -308,6 +317,7 @@ export class LicenseService {
       ...(lastRefreshedAt && Number.isFinite(lastRefreshedAt) ? { lastRefreshedAt } : {}),
       limits: limitsForTier(evaluated.tier, this.enforce),
       usage,
+      canRefresh: hasKey,
       canManageBilling: hasKey && evaluated.plan === 'pro_monthly',
       pricingUrl,
     };
@@ -351,6 +361,7 @@ export class LicenseService {
       }
       this.setSecret(SECRET_LICENSE_TOKEN, trimmed);
       this.deleteSetting(SETTING_REVOKED);
+      this.deleteSetting(SETTING_EXPIRED);
       this.setSetting(SETTING_LAST_REFRESH, String(this.now()));
       this.onChange?.({ updatesUntil: this.updatesUntil() });
       return;
@@ -402,6 +413,7 @@ export class LicenseService {
     this.setSecret(SECRET_LICENSE_KEY, normalized);
     this.setSecret(SECRET_LICENSE_TOKEN, data.token);
     this.deleteSetting(SETTING_REVOKED);
+    this.deleteSetting(SETTING_EXPIRED);
     this.setSetting(SETTING_LAST_REFRESH, String(this.now()));
     if (Array.isArray(data.devices)) this.setSetting(SETTING_DEVICES, JSON.stringify(data.devices));
     this.onChange?.({ updatesUntil: this.updatesUntil() });
@@ -435,11 +447,22 @@ export class LicenseService {
     };
 
     if (!res.ok) {
-      if (data.code === 'LICENSE_REVOKED' || data.code === 'DEVICE_NOT_ACTIVATED') {
+      if (data.code === 'LICENSE_REVOKED') {
         this.setSetting(SETTING_REVOKED, '1');
-        if (data.code === 'DEVICE_NOT_ACTIVATED') {
-          this.deleteSecret(SECRET_LICENSE_TOKEN);
-        }
+        this.deleteSetting(SETTING_EXPIRED);
+        this.onChange?.({ updatesUntil: this.updatesUntil() });
+      } else if (data.code === 'DEVICE_NOT_ACTIVATED') {
+        // Remote deactivation returns this device cleanly to Free rather than falsely flagging a refund revocation.
+        this.deleteSecret(SECRET_LICENSE_KEY);
+        this.deleteSecret(SECRET_LICENSE_TOKEN);
+        this.deleteSetting(SETTING_REVOKED);
+        this.deleteSetting(SETTING_EXPIRED);
+        this.deleteSetting(SETTING_DEVICES);
+        this.deleteSetting(SETTING_LAST_REFRESH);
+        this.onChange?.({ updatesUntil: this.updatesUntil() });
+      } else if (data.code === 'LICENSE_EXPIRED') {
+        // Online server explicitly confirmed the monthly subscription ended; end local grace immediately.
+        this.setSetting(SETTING_EXPIRED, '1');
         this.onChange?.({ updatesUntil: this.updatesUntil() });
       }
       if (opts?.silent) return false;
@@ -461,24 +484,33 @@ export class LicenseService {
 
     this.setSecret(SECRET_LICENSE_TOKEN, data.token);
     this.deleteSetting(SETTING_REVOKED);
+    this.deleteSetting(SETTING_EXPIRED);
     this.setSetting(SETTING_LAST_REFRESH, String(this.now()));
     if (Array.isArray(data.devices)) this.setSetting(SETTING_DEVICES, JSON.stringify(data.devices));
     this.onChange?.({ updatesUntil: this.updatesUntil() });
     return true;
   }
 
-  /** Deactivates this device (or another device ID on the same license) to free an activation slot. */
-  async deactivate(targetDeviceId?: string): Promise<void> {
+  /**
+   * Deactivates this device (or another device ID on the same license) to free an activation slot.
+   * Accepts an optional `licenseKey` fallback so an unactivated 4th device that hit `DEVICE_LIMIT_REACHED`
+   * can release one of its older slots before retrying activation.
+   */
+  async deactivate(targetDeviceId?: string, opts?: { licenseKey?: string }): Promise<void> {
     const myId = this.deviceId();
     const target = targetDeviceId?.trim() || myId;
-    const key = this.getSecret(SECRET_LICENSE_KEY);
+    const rawKey = this.getSecret(SECRET_LICENSE_KEY) || (opts?.licenseKey?.trim() ? normalizeLicenseKey(opts.licenseKey) : null);
 
-    if (key) {
+    if (target !== myId && !rawKey) {
+      throw new HttpError(400, t().license.noActiveLicense);
+    }
+
+    if (rawKey) {
       try {
         const res = await this.fetcher(`${this.apiUrl}/v1/licenses/deactivate`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ licenseKey: key, deviceId: myId, targetDeviceId: target }),
+          body: JSON.stringify({ licenseKey: rawKey, deviceId: myId, targetDeviceId: target }),
         });
         if (res.ok) {
           const data = (await res.json().catch(() => ({}))) as { devices?: LicenseDeviceView[] };
@@ -497,6 +529,7 @@ export class LicenseService {
       this.deleteSecret(SECRET_LICENSE_KEY);
       this.deleteSecret(SECRET_LICENSE_TOKEN);
       this.deleteSetting(SETTING_REVOKED);
+      this.deleteSetting(SETTING_EXPIRED);
       this.deleteSetting(SETTING_DEVICES);
       this.deleteSetting(SETTING_LAST_REFRESH);
     }

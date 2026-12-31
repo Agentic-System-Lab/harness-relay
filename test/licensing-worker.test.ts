@@ -357,5 +357,269 @@ describe('Cloudflare Licensing Worker (Paddle Billing)', () => {
     );
     expect(refAfterRefund.status).toBe(403);
     expect(((await refAfterRefund.json()) as { code: string }).code).toBe('LICENSE_REVOKED');
+
+    // A stale/retried monthly transaction.completed must NEVER reactivate a revoked license.
+    const lateRenewal = JSON.stringify({
+      event_id: 'evt_sub_late_tx',
+      event_type: 'transaction.completed',
+      occurred_at: '2026-12-06T00:00:00Z',
+      data: {
+        id: 'txn_sub_2',
+        customer_id: 'ctm_sub',
+        subscription_id: 'sub_1',
+        billing_period: { ends_at: '2027-02-01T00:00:00Z' },
+        items: [{ price: { id: env.PADDLE_PRICE_PRO_MONTHLY } }],
+      },
+    });
+    const lateTime = Date.UTC(2026, 11, 6);
+    await handleRequest(
+      new Request('https://license.harnessrelay.app/webhooks/paddle', {
+        method: 'POST',
+        headers: { 'Paddle-Signature': paddleSig(lateRenewal, env.PADDLE_WEBHOOK_SECRET, Math.floor(lateTime / 1000)) },
+        body: lateRenewal,
+      }),
+      env,
+      { now: () => lateTime },
+    );
+    const stillRevoked = await handleRequest(
+      new Request('https://license.harnessrelay.app/v1/licenses/refresh', {
+        method: 'POST',
+        body: JSON.stringify({ licenseKey, deviceId: 'dev-sub' }),
+      }),
+      env,
+      { now: () => lateTime },
+    );
+    expect(stillRevoked.status).toBe(403);
+    expect(((await stillRevoked.json()) as { code: string }).code).toBe('LICENSE_REVOKED');
+  });
+
+  it('covers subscription states, partial adjustments, claim expiry/purge, CORS origin rejection, email hook resilience, and expired-perpetual extension', async () => {
+    const { env, publicSpki } = setupWorker();
+    env.EMAIL_WEBHOOK_URL = 'https://mailer.example.com/send';
+    env.EMAIL_WEBHOOK_SECRET = 'mail_secret';
+    const emailCalls: string[] = [];
+    const now = Date.UTC(2026, 0, 1, 0, 0, 0);
+
+    // 1. Disallowed CORS origin does not receive Access-Control-Allow-Origin.
+    const badOrigin = await handleRequest(
+      new Request('https://license.harnessrelay.app/v1/checkout/claim', {
+        method: 'POST',
+        headers: { Origin: 'https://evil.example' },
+        body: JSON.stringify({ transactionId: 'txn_missing', email: 'a@b.com' }),
+      }),
+      env,
+      { now: () => now },
+    );
+    expect(badOrigin.status).toBe(202);
+    expect(badOrigin.headers.get('Access-Control-Allow-Origin')).toBeNull();
+
+    // 2. Provision Pro Monthly while EMAIL_WEBHOOK_URL fails — webhook must still succeed (200).
+    const subTx = JSON.stringify({
+      event_id: 'evt_m_life',
+      event_type: 'transaction.completed',
+      occurred_at: '2026-01-01T00:00:00Z',
+      data: {
+        id: 'txn_m_life',
+        customer_id: 'ctm_life',
+        subscription_id: 'sub_life',
+        customer: { email: 'life@example.com' },
+        billing_period: { ends_at: '2026-02-01T00:00:00Z' },
+        items: [{ price: { id: env.PADDLE_PRICE_PRO_MONTHLY } }],
+      },
+    });
+    const whOk = await handleRequest(
+      new Request('https://license.harnessrelay.app/webhooks/paddle', {
+        method: 'POST',
+        headers: { 'Paddle-Signature': paddleSig(subTx, env.PADDLE_WEBHOOK_SECRET, Math.floor(now / 1000)) },
+        body: subTx,
+      }),
+      env,
+      {
+        now: () => now,
+        fetcher: async (u) => {
+          emailCalls.push(String(u));
+          throw new Error('SMTP down');
+        },
+      },
+    );
+    expect(whOk.status).toBe(200);
+    expect(emailCalls).toEqual(['https://mailer.example.com/send']);
+
+    // Claim key and verify partial refund does NOT revoke license.
+    const claimed = (await (
+      await handleRequest(
+        new Request('https://license.harnessrelay.app/v1/checkout/claim', {
+          method: 'POST',
+          body: JSON.stringify({ transactionId: 'txn_m_life', email: 'life@example.com' }),
+        }),
+        env,
+        { now: () => now },
+      )
+    ).json()) as { licenseKey: string };
+
+    await handleRequest(
+      new Request('https://license.harnessrelay.app/v1/licenses/activate', {
+        method: 'POST',
+        body: JSON.stringify({ licenseKey: claimed.licenseKey, deviceId: 'dev-life' }),
+      }),
+      env,
+      { now: () => now },
+    );
+
+    const partialAdj = JSON.stringify({
+      event_id: 'evt_partial_adj',
+      event_type: 'adjustment.updated',
+      occurred_at: '2026-01-02T00:00:00Z',
+      data: { action: 'refund', type: 'partial', status: 'approved', transaction_id: 'txn_m_life', subscription_id: 'sub_life' },
+    });
+    const t2 = Date.UTC(2026, 0, 2);
+    await handleRequest(
+      new Request('https://license.harnessrelay.app/webhooks/paddle', {
+        method: 'POST',
+        headers: { 'Paddle-Signature': paddleSig(partialAdj, env.PADDLE_WEBHOOK_SECRET, Math.floor(t2 / 1000)) },
+        body: partialAdj,
+      }),
+      env,
+      { now: () => t2 },
+    );
+    expect(
+      (
+        await handleRequest(
+          new Request('https://license.harnessrelay.app/v1/licenses/refresh', {
+            method: 'POST',
+            body: JSON.stringify({ licenseKey: claimed.licenseKey, deviceId: 'dev-life' }),
+          }),
+          env,
+          { now: () => t2 },
+        )
+      ).status,
+    ).toBe(200);
+
+    // 3. subscription.updated with scheduled cancel keeps access through period_end_at, then expires after period_end_at.
+    const cancelSched = JSON.stringify({
+      event_id: 'evt_sub_sched_cancel',
+      event_type: 'subscription.updated',
+      occurred_at: '2026-01-10T00:00:00Z',
+      data: {
+        id: 'sub_life',
+        status: 'active',
+        scheduled_change: { action: 'cancel' },
+        current_billing_period: { ends_at: '2026-02-01T00:00:00Z' },
+      },
+    });
+    const t10 = Date.UTC(2026, 0, 10);
+    await handleRequest(
+      new Request('https://license.harnessrelay.app/webhooks/paddle', {
+        method: 'POST',
+        headers: { 'Paddle-Signature': paddleSig(cancelSched, env.PADDLE_WEBHOOK_SECRET, Math.floor(t10 / 1000)) },
+        body: cancelSched,
+      }),
+      env,
+      { now: () => t10 },
+    );
+    const refBeforeEnd = await handleRequest(
+      new Request('https://license.harnessrelay.app/v1/licenses/refresh', {
+        method: 'POST',
+        body: JSON.stringify({ licenseKey: claimed.licenseKey, deviceId: 'dev-life' }),
+      }),
+      env,
+      { now: () => t10 },
+    );
+    expect(refBeforeEnd.status).toBe(200);
+    expect(verifyLicenseToken(((await refBeforeEnd.json()) as { token: string }).token, publicSpki).payload?.cancelAtPeriodEnd).toBe(true);
+
+    // subscription.canceled + past period_end_at => LICENSE_EXPIRED (403).
+    const canceled = JSON.stringify({
+      event_id: 'evt_sub_canceled',
+      event_type: 'subscription.canceled',
+      occurred_at: '2026-02-02T00:00:00Z',
+      data: { id: 'sub_life', status: 'canceled', current_billing_period: { ends_at: '2026-02-01T00:00:00Z' } },
+    });
+    const tAfter = Date.UTC(2026, 1, 2);
+    await handleRequest(
+      new Request('https://license.harnessrelay.app/webhooks/paddle', {
+        method: 'POST',
+        headers: { 'Paddle-Signature': paddleSig(canceled, env.PADDLE_WEBHOOK_SECRET, Math.floor(tAfter / 1000)) },
+        body: canceled,
+      }),
+      env,
+      { now: () => tAfter },
+    );
+    const refExpired = await handleRequest(
+      new Request('https://license.harnessrelay.app/v1/licenses/refresh', {
+        method: 'POST',
+        body: JSON.stringify({ licenseKey: claimed.licenseKey, deviceId: 'dev-life' }),
+      }),
+      env,
+      { now: () => tAfter },
+    );
+    expect(refExpired.status).toBe(403);
+    expect(((await refExpired.json()) as { code: string }).code).toBe('LICENSE_EXPIRED');
+
+    // 4. Unclaimed checkout_claims expires (410) and purges plaintext license_key from D1.
+    const perpTx = JSON.stringify({
+      event_id: 'evt_unclaimed',
+      event_type: 'transaction.completed',
+      occurred_at: '2026-01-01T00:00:00Z',
+      data: {
+        id: 'txn_unclaimed',
+        customer_id: 'ctm_u',
+        customer: { email: 'u@example.com' },
+        items: [{ price: { id: env.PADDLE_PRICE_PRO_PERPETUAL } }],
+      },
+    });
+    await handleRequest(
+      new Request('https://license.harnessrelay.app/webhooks/paddle', {
+        method: 'POST',
+        headers: { 'Paddle-Signature': paddleSig(perpTx, env.PADDLE_WEBHOOK_SECRET, Math.floor(now / 1000)) },
+        body: perpTx,
+      }),
+      env,
+      { now: () => now },
+    );
+    const expiredAt = now + 31 * 60_000;
+    const expiredClaim = await handleRequest(
+      new Request('https://license.harnessrelay.app/v1/checkout/claim', {
+        method: 'POST',
+        body: JSON.stringify({ transactionId: 'txn_unclaimed', email: 'u@example.com' }),
+      }),
+      env,
+      { now: () => expiredAt },
+    );
+    expect(expiredClaim.status).toBe(410);
+    const purgedRow = await env.DB.prepare('SELECT license_key FROM checkout_claims WHERE transaction_id = ?')
+      .bind('txn_unclaimed')
+      .first<{ license_key: string | null }>();
+    expect(purgedRow?.license_key).toBeNull();
+
+    // 5. Extending an already-expired Pro Perpetual license via custom_data.license_key starts +1 year from occurred_at.
+    const perpKeyRow = await env.DB.prepare('SELECT id, updates_until FROM licenses WHERE paddle_transaction_id = ?')
+      .bind('txn_unclaimed')
+      .first<{ id: string; updates_until: string }>();
+    expect(perpKeyRow?.updates_until).toBe('2027-01-01');
+    const lateExtTime = Date.UTC(2028, 5, 15);
+    const lateExt = JSON.stringify({
+      event_id: 'evt_late_ext',
+      event_type: 'transaction.completed',
+      occurred_at: '2028-06-15T00:00:00Z',
+      data: {
+        id: 'txn_late_ext',
+        customer_id: 'ctm_u',
+        items: [{ price: { id: env.PADDLE_PRICE_UPDATES_EXTEND } }],
+      },
+    });
+    await handleRequest(
+      new Request('https://license.harnessrelay.app/webhooks/paddle', {
+        method: 'POST',
+        headers: { 'Paddle-Signature': paddleSig(lateExt, env.PADDLE_WEBHOOK_SECRET, Math.floor(lateExtTime / 1000)) },
+        body: lateExt,
+      }),
+      env,
+      { now: () => lateExtTime },
+    );
+    const updatedPerp = await env.DB.prepare('SELECT updates_until FROM licenses WHERE id = ?')
+      .bind(perpKeyRow!.id)
+      .first<{ updates_until: string }>();
+    expect(updatedPerp?.updates_until).toBe('2029-06-15');
   });
 });

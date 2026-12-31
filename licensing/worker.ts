@@ -375,185 +375,205 @@ async function handlePaddleWebhook(req: Request, env: Env, deps: Required<Worker
   const data = event.data && typeof event.data === 'object' ? (event.data as Record<string, unknown>) : undefined;
   if (!eventId || !eventType || !data) return jsonResponse({ error: 'Malformed Paddle event' }, 400);
 
-  // Idempotency guard: ignore events already processed.
-  const seen = await env.DB.prepare('SELECT event_id FROM paddle_events WHERE event_id = ?').bind(eventId).first();
-  if (seen) return jsonResponse({ ok: true, duplicate: true });
-
   const occurredAt = parseEpochMs(event.occurred_at, now);
 
-  if (eventType === 'transaction.completed') {
-    const txId = typeof data.id === 'string' ? data.id : undefined;
-    const customerId = typeof data.customer_id === 'string' ? data.customer_id : null;
-    const subscriptionId = typeof data.subscription_id === 'string' ? data.subscription_id : null;
-    const email = extractEmail(data);
-    const emailHash = email ? await sha256Hex(email) : null;
-    const emailHint = maskEmail(email) ?? null;
-    const priceIds = extractPriceIds(data);
-    const periodEnd = extractPeriodEnd(data) ?? null;
+  // Opportunistically purge expired unclaimed plaintext keys from checkout_claims.
+  await env.DB.prepare('UPDATE checkout_claims SET license_key = NULL WHERE expires_at < ? AND license_key IS NOT NULL').bind(now).run();
 
-    if (env.PADDLE_PRICE_UPDATES_EXTEND && priceIds.includes(env.PADDLE_PRICE_UPDATES_EXTEND)) {
-      // Extend an existing Pro Perpetual license by +1 year from max(current updates_until, occurredAt).
-      const customKey = extractCustomLicenseKey(data);
-      let existing: LicenseRow | null = customKey ? await findLicenseByKey(env.DB, customKey) : null;
-      if (!existing && customerId) {
-        existing = await env.DB.prepare(
-          `SELECT * FROM licenses WHERE paddle_customer_id = ? AND plan = 'pro_perpetual' ORDER BY created_at DESC LIMIT 1`,
-        )
-          .bind(customerId)
-          .first<LicenseRow>();
-      }
-      if (existing && existing.status !== 'revoked') {
-        const baseIso =
-          existing.updates_until && existing.updates_until > isoDateFromEpoch(occurredAt)
-            ? existing.updates_until
-            : isoDateFromEpoch(occurredAt);
-        const baseEpoch = Date.parse(`${baseIso}T00:00:00Z`);
-        const nextUntil = addOneYearIsoDate(Number.isFinite(baseEpoch) ? baseEpoch : occurredAt);
-        await env.DB.prepare('UPDATE licenses SET updates_until = ?, updated_at = ? WHERE id = ?').bind(nextUntil, now, existing.id).run();
-      }
-    } else if (priceIds.includes(env.PADDLE_PRICE_PRO_PERPETUAL)) {
-      const existing = txId ? await env.DB.prepare('SELECT id FROM licenses WHERE paddle_transaction_id = ?').bind(txId).first() : null;
-      if (!existing) {
-        const licenseKey = generateLicenseKey(deps.randomBytes);
-        const keyHash = await sha256Hex(licenseKey);
-        const keyHint = maskLicenseKey(licenseKey);
-        const id = crypto.randomUUID();
-        const updatesUntil = addOneYearIsoDate(occurredAt);
-        await env.DB.prepare(
-          `INSERT INTO licenses (
-             id, license_key_hash, key_hint, plan, status, paddle_customer_id, paddle_transaction_id,
-             email_hash, email_hint, updates_until, max_devices, created_at, updated_at
-           ) VALUES (?, ?, ?, 'pro_perpetual', 'active', ?, ?, ?, ?, ?, ?, ?, ?)`,
-        )
-          .bind(id, keyHash, keyHint, customerId, txId ?? null, emailHash, emailHint, updatesUntil, LICENSE_DEFAULTS.maxDevices, now, now)
-          .run();
-        if (txId && emailHash) {
-          await env.DB.prepare(
-            `INSERT OR REPLACE INTO checkout_claims (transaction_id, email_hash, license_key, license_id, expires_at)
-             VALUES (?, ?, ?, ?, ?)`,
-          )
-            .bind(txId, emailHash, licenseKey, id, now + CHECKOUT_CLAIM_TTL_MS)
-            .run();
-        }
-        if (email) {
-          await notifyEmailHook(env, deps.fetcher, { email, licenseKey, plan: 'pro_perpetual', updatesUntil });
-        }
-      }
-    } else if (priceIds.includes(env.PADDLE_PRICE_PRO_MONTHLY)) {
-      // Monthly initial payment or renewal: update existing subscription row if present, else mint a new key.
-      const existing = subscriptionId
-        ? await env.DB.prepare('SELECT * FROM licenses WHERE paddle_subscription_id = ?').bind(subscriptionId).first<LicenseRow>()
-        : txId
-          ? await env.DB.prepare('SELECT * FROM licenses WHERE paddle_transaction_id = ?').bind(txId).first<LicenseRow>()
-          : null;
-      if (existing) {
-        await env.DB.prepare(
-          `UPDATE licenses
-           SET status = 'active',
-               paddle_customer_id = COALESCE(?, paddle_customer_id),
-               period_end_at = COALESCE(?, period_end_at),
-               cancel_at_period_end = 0,
-               updated_at = ?
-           WHERE id = ?`,
-        )
-          .bind(customerId, periodEnd, now, existing.id)
-          .run();
-      } else {
-        const licenseKey = generateLicenseKey(deps.randomBytes);
-        const keyHash = await sha256Hex(licenseKey);
-        const keyHint = maskLicenseKey(licenseKey);
-        const id = crypto.randomUUID();
-        await env.DB.prepare(
-          `INSERT INTO licenses (
-             id, license_key_hash, key_hint, plan, status, paddle_customer_id, paddle_subscription_id,
-             paddle_transaction_id, email_hash, email_hint, period_end_at, max_devices, created_at, updated_at
-           ) VALUES (?, ?, ?, 'pro_monthly', 'active', ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        )
-          .bind(
-            id,
-            keyHash,
-            keyHint,
-            customerId,
-            subscriptionId,
-            txId ?? null,
-            emailHash,
-            emailHint,
-            periodEnd,
-            LICENSE_DEFAULTS.maxDevices,
-            now,
-            now,
-          )
-          .run();
-        if (txId && emailHash) {
-          await env.DB.prepare(
-            `INSERT OR REPLACE INTO checkout_claims (transaction_id, email_hash, license_key, license_id, expires_at)
-             VALUES (?, ?, ?, ?, ?)`,
-          )
-            .bind(txId, emailHash, licenseKey, id, now + CHECKOUT_CLAIM_TTL_MS)
-            .run();
-        }
-        if (email) {
-          await notifyEmailHook(env, deps.fetcher, { email, licenseKey, plan: 'pro_monthly' });
-        }
-      }
-    }
-  } else if (
-    eventType === 'subscription.created' ||
-    eventType === 'subscription.activated' ||
-    eventType === 'subscription.updated' ||
-    eventType === 'subscription.canceled' ||
-    eventType === 'subscription.past_due' ||
-    eventType === 'subscription.paused'
-  ) {
-    const subId = typeof data.id === 'string' ? data.id : undefined;
-    if (subId) {
-      const paddleStatus = typeof data.status === 'string' ? data.status : '';
-      const scheduledChange =
-        data.scheduled_change && typeof data.scheduled_change === 'object' ? (data.scheduled_change as Record<string, unknown>) : undefined;
-      const cancelScheduled = scheduledChange?.action === 'cancel' || eventType === 'subscription.canceled' || paddleStatus === 'canceled';
-      const mappedStatus: LicenseRow['status'] =
-        eventType === 'subscription.canceled' || paddleStatus === 'canceled'
-          ? 'canceled'
-          : eventType === 'subscription.past_due' ||
-              eventType === 'subscription.paused' ||
-              paddleStatus === 'past_due' ||
-              paddleStatus === 'paused'
-            ? 'past_due'
-            : 'active';
-      const periodEnd = extractPeriodEnd(data) ?? null;
-      await env.DB.prepare(
-        `UPDATE licenses
-         SET status = CASE WHEN status = 'revoked' THEN 'revoked' ELSE ? END,
-             period_end_at = COALESCE(?, period_end_at),
-             cancel_at_period_end = ?,
-             updated_at = ?
-         WHERE paddle_subscription_id = ?`,
-      )
-        .bind(mappedStatus, periodEnd, cancelScheduled ? 1 : 0, now, subId)
-        .run();
-    }
-  } else if (eventType === 'adjustment.created' || eventType === 'adjustment.updated') {
-    const action = typeof data.action === 'string' ? data.action : '';
-    const status = typeof data.status === 'string' ? data.status : '';
-    const txId = typeof data.transaction_id === 'string' ? data.transaction_id : undefined;
-    const subId = typeof data.subscription_id === 'string' ? data.subscription_id : undefined;
-    if ((action === 'refund' || action === 'chargeback') && (status === 'approved' || status === 'completed')) {
-      if (txId) {
-        await env.DB.prepare(`UPDATE licenses SET status = 'revoked', updated_at = ? WHERE paddle_transaction_id = ?`)
-          .bind(now, txId)
-          .run();
-      }
-      if (subId) {
-        await env.DB.prepare(`UPDATE licenses SET status = 'revoked', updated_at = ? WHERE paddle_subscription_id = ?`)
-          .bind(now, subId)
-          .run();
-      }
-    }
-  }
-
-  await env.DB.prepare('INSERT INTO paddle_events (event_id, event_type, occurred_at, processed_at) VALUES (?, ?, ?, ?)')
+  // Upfront atomic idempotency guard: claim event_id before performing mutations so concurrent duplicate
+  // webhooks cannot double-provision or double-extend `updates_until`.
+  const claimed = await env.DB.prepare(
+    'INSERT OR IGNORE INTO paddle_events (event_id, event_type, occurred_at, processed_at) VALUES (?, ?, ?, ?)',
+  )
     .bind(eventId, eventType, occurredAt, now)
     .run();
+  if ((claimed.meta?.changes ?? 0) === 0) return jsonResponse({ ok: true, duplicate: true });
+
+  try {
+    if (eventType === 'transaction.completed') {
+      const txId = typeof data.id === 'string' ? data.id : undefined;
+      const customerId = typeof data.customer_id === 'string' ? data.customer_id : null;
+      const subscriptionId = typeof data.subscription_id === 'string' ? data.subscription_id : null;
+      const email = extractEmail(data);
+      const emailHash = email ? await sha256Hex(email) : null;
+      const emailHint = maskEmail(email) ?? null;
+      const priceIds = extractPriceIds(data);
+      const periodEnd = extractPeriodEnd(data) ?? null;
+
+      if (env.PADDLE_PRICE_UPDATES_EXTEND && priceIds.includes(env.PADDLE_PRICE_UPDATES_EXTEND)) {
+        // Extend an existing Pro Perpetual license by +1 year from max(current updates_until, occurredAt).
+        const customKey = extractCustomLicenseKey(data);
+        let existing: LicenseRow | null = customKey ? await findLicenseByKey(env.DB, customKey) : null;
+        if (!existing && customerId) {
+          existing = await env.DB.prepare(
+            `SELECT * FROM licenses WHERE paddle_customer_id = ? AND plan = 'pro_perpetual' ORDER BY created_at DESC LIMIT 1`,
+          )
+            .bind(customerId)
+            .first<LicenseRow>();
+        }
+        if (existing && existing.status !== 'revoked') {
+          const baseIso =
+            existing.updates_until && existing.updates_until > isoDateFromEpoch(occurredAt)
+              ? existing.updates_until
+              : isoDateFromEpoch(occurredAt);
+          const baseEpoch = Date.parse(`${baseIso}T00:00:00Z`);
+          const nextUntil = addOneYearIsoDate(Number.isFinite(baseEpoch) ? baseEpoch : occurredAt);
+          await env.DB.prepare('UPDATE licenses SET updates_until = ?, updated_at = ? WHERE id = ?')
+            .bind(nextUntil, now, existing.id)
+            .run();
+        }
+      } else if (priceIds.includes(env.PADDLE_PRICE_PRO_PERPETUAL)) {
+        const existing = txId ? await env.DB.prepare('SELECT id FROM licenses WHERE paddle_transaction_id = ?').bind(txId).first() : null;
+        if (!existing) {
+          const licenseKey = generateLicenseKey(deps.randomBytes);
+          const keyHash = await sha256Hex(licenseKey);
+          const keyHint = maskLicenseKey(licenseKey);
+          const id = crypto.randomUUID();
+          const updatesUntil = addOneYearIsoDate(occurredAt);
+          await env.DB.prepare(
+            `INSERT INTO licenses (
+               id, license_key_hash, key_hint, plan, status, paddle_customer_id, paddle_transaction_id,
+               email_hash, email_hint, updates_until, max_devices, created_at, updated_at
+             ) VALUES (?, ?, ?, 'pro_perpetual', 'active', ?, ?, ?, ?, ?, ?, ?, ?)`,
+          )
+            .bind(id, keyHash, keyHint, customerId, txId ?? null, emailHash, emailHint, updatesUntil, LICENSE_DEFAULTS.maxDevices, now, now)
+            .run();
+          if (txId && emailHash) {
+            await env.DB.prepare(
+              `INSERT OR REPLACE INTO checkout_claims (transaction_id, email_hash, license_key, license_id, expires_at)
+               VALUES (?, ?, ?, ?, ?)`,
+            )
+              .bind(txId, emailHash, licenseKey, id, now + CHECKOUT_CLAIM_TTL_MS)
+              .run();
+          }
+          if (email) {
+            await notifyEmailHook(env, deps.fetcher, { email, licenseKey, plan: 'pro_perpetual', updatesUntil });
+          }
+        }
+      } else if (priceIds.includes(env.PADDLE_PRICE_PRO_MONTHLY)) {
+        // Monthly initial payment or renewal: update existing subscription row if present (preserving revoked status), else mint a new key.
+        const existing = subscriptionId
+          ? await env.DB.prepare('SELECT * FROM licenses WHERE paddle_subscription_id = ?').bind(subscriptionId).first<LicenseRow>()
+          : txId
+            ? await env.DB.prepare('SELECT * FROM licenses WHERE paddle_transaction_id = ?').bind(txId).first<LicenseRow>()
+            : null;
+        if (existing) {
+          await env.DB.prepare(
+            `UPDATE licenses
+             SET status = CASE WHEN status = 'revoked' THEN 'revoked' ELSE 'active' END,
+                 paddle_customer_id = COALESCE(?, paddle_customer_id),
+                 period_end_at = COALESCE(?, period_end_at),
+                 cancel_at_period_end = 0,
+                 updated_at = ?
+             WHERE id = ?`,
+          )
+            .bind(customerId, periodEnd, now, existing.id)
+            .run();
+        } else {
+          const licenseKey = generateLicenseKey(deps.randomBytes);
+          const keyHash = await sha256Hex(licenseKey);
+          const keyHint = maskLicenseKey(licenseKey);
+          const id = crypto.randomUUID();
+          await env.DB.prepare(
+            `INSERT INTO licenses (
+               id, license_key_hash, key_hint, plan, status, paddle_customer_id, paddle_subscription_id,
+               paddle_transaction_id, email_hash, email_hint, period_end_at, max_devices, created_at, updated_at
+             ) VALUES (?, ?, ?, 'pro_monthly', 'active', ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          )
+            .bind(
+              id,
+              keyHash,
+              keyHint,
+              customerId,
+              subscriptionId,
+              txId ?? null,
+              emailHash,
+              emailHint,
+              periodEnd,
+              LICENSE_DEFAULTS.maxDevices,
+              now,
+              now,
+            )
+            .run();
+          if (txId && emailHash) {
+            await env.DB.prepare(
+              `INSERT OR REPLACE INTO checkout_claims (transaction_id, email_hash, license_key, license_id, expires_at)
+               VALUES (?, ?, ?, ?, ?)`,
+            )
+              .bind(txId, emailHash, licenseKey, id, now + CHECKOUT_CLAIM_TTL_MS)
+              .run();
+          }
+          if (email) {
+            await notifyEmailHook(env, deps.fetcher, { email, licenseKey, plan: 'pro_monthly' });
+          }
+        }
+      }
+    } else if (
+      eventType === 'subscription.created' ||
+      eventType === 'subscription.activated' ||
+      eventType === 'subscription.updated' ||
+      eventType === 'subscription.canceled' ||
+      eventType === 'subscription.past_due' ||
+      eventType === 'subscription.paused'
+    ) {
+      const subId = typeof data.id === 'string' ? data.id : undefined;
+      if (subId) {
+        const paddleStatus = typeof data.status === 'string' ? data.status : '';
+        const scheduledChange =
+          data.scheduled_change && typeof data.scheduled_change === 'object'
+            ? (data.scheduled_change as Record<string, unknown>)
+            : undefined;
+        const cancelScheduled =
+          scheduledChange?.action === 'cancel' || eventType === 'subscription.canceled' || paddleStatus === 'canceled';
+        const mappedStatus: LicenseRow['status'] =
+          eventType === 'subscription.canceled' || paddleStatus === 'canceled'
+            ? 'canceled'
+            : eventType === 'subscription.past_due' ||
+                eventType === 'subscription.paused' ||
+                paddleStatus === 'past_due' ||
+                paddleStatus === 'paused'
+              ? 'past_due'
+              : 'active';
+        const periodEnd = extractPeriodEnd(data) ?? null;
+        await env.DB.prepare(
+          `UPDATE licenses
+           SET status = CASE WHEN status = 'revoked' THEN 'revoked' ELSE ? END,
+               period_end_at = COALESCE(?, period_end_at),
+               cancel_at_period_end = ?,
+               updated_at = ?
+           WHERE paddle_subscription_id = ?`,
+        )
+          .bind(mappedStatus, periodEnd, cancelScheduled ? 1 : 0, now, subId)
+          .run();
+      }
+    } else if (eventType === 'adjustment.created' || eventType === 'adjustment.updated') {
+      const action = typeof data.action === 'string' ? data.action : '';
+      const status = typeof data.status === 'string' ? data.status : '';
+      const adjType = typeof data.type === 'string' ? data.type : 'full';
+      const txId = typeof data.transaction_id === 'string' ? data.transaction_id : undefined;
+      const subId = typeof data.subscription_id === 'string' ? data.subscription_id : undefined;
+      // Only full refunds/chargebacks revoke the license; partial adjustments (e.g. VAT/goodwill credits) keep it active.
+      if (adjType !== 'partial' && (action === 'refund' || action === 'chargeback') && (status === 'approved' || status === 'completed')) {
+        if (txId) {
+          await env.DB.prepare(`UPDATE licenses SET status = 'revoked', updated_at = ? WHERE paddle_transaction_id = ?`)
+            .bind(now, txId)
+            .run();
+        }
+        if (subId) {
+          await env.DB.prepare(`UPDATE licenses SET status = 'revoked', updated_at = ? WHERE paddle_subscription_id = ?`)
+            .bind(now, subId)
+            .run();
+        }
+      }
+    }
+  } catch (err) {
+    // Release the idempotency claim so Paddle can retry transient DB failures cleanly.
+    await env.DB.prepare('DELETE FROM paddle_events WHERE event_id = ?')
+      .bind(eventId)
+      .run()
+      .catch(() => {});
+    throw err;
+  }
 
   return jsonResponse({ ok: true });
 }
@@ -573,6 +593,7 @@ async function handleCheckoutClaim(req: Request, env: Env, deps: Required<Worker
   if (!txId || !email) return jsonResponse({ error: 'transactionId and email are required' }, 400, headers);
 
   const now = deps.now();
+  await env.DB.prepare('UPDATE checkout_claims SET license_key = NULL WHERE expires_at < ? AND license_key IS NOT NULL').bind(now).run();
   const row = await env.DB.prepare(
     `SELECT c.transaction_id, c.email_hash, c.license_key, c.expires_at, c.claimed_at, l.plan, l.updates_until
      FROM checkout_claims c
@@ -671,6 +692,23 @@ async function handleActivate(req: Request, env: Env, deps: Required<WorkerDeps>
     )
       .bind(row.id, deviceId, deviceName, platform, now, now)
       .run();
+    // Guard against concurrent activation races exceeding max_devices.
+    const postDevices = await listActiveDevices(env.DB, row.id, deviceId);
+    if (postDevices.length > row.max_devices) {
+      await env.DB.prepare('UPDATE activations SET revoked_at = ? WHERE license_id = ? AND device_id = ?')
+        .bind(now, row.id, deviceId)
+        .run();
+      const remaining = await listActiveDevices(env.DB, row.id, deviceId);
+      return jsonResponse(
+        {
+          error: `Device limit reached (${row.max_devices}). Deactivate an existing device first.`,
+          code: 'DEVICE_LIMIT_REACHED',
+          maxDevices: row.max_devices,
+          devices: remaining,
+        },
+        409,
+      );
+    }
   }
 
   const payload = buildPayload(row, deviceId, now);

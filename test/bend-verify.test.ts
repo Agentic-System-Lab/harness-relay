@@ -17117,4 +17117,149 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
       }
     }
   });
+
+  it('cross-checks commercial licensing, Free/Pro quotas, and desktop update guard against bend/licensing.bend', async () => {
+    const lic = await load('licensing');
+    const { checkQuota, evaluateLicense, isReleaseCoveredByLicense } = await import('../src/shared/licensing');
+    const bools = [false, true] as const;
+
+    const plans = [
+      { ts: 'free' as const, bend: { $: 'PlanFree' } },
+      { ts: 'pro_monthly' as const, bend: { $: 'PlanProMonthly' } },
+      { ts: 'pro_perpetual' as const, bend: { $: 'PlanProPerpetual' } },
+    ];
+    const statusMap: Record<string, string> = {
+      StatusFree: 'free',
+      StatusActive: 'active',
+      StatusGrace: 'grace',
+      StatusExpired: 'expired',
+      StatusUpdatesExpired: 'updates_expired',
+      StatusRevoked: 'revoked',
+      StatusInvalid: 'invalid',
+    };
+    const tierMap: Record<string, string> = { TierFree: 'free', TierPro: 'pro' };
+
+    const now = Date.UTC(2026, 11, 15);
+    for (const hasToken of bools) {
+      for (const sigValid of bools) {
+        for (const deviceMatch of bools) {
+          for (const revoked of bools) {
+            for (const plan of plans) {
+              for (const nowLeExpires of bools) {
+                for (const nowGtPeriodEnd of bools) {
+                  for (const buildLeUpdatesUntil of bools) {
+                    if (hasToken && plan.ts === 'free') continue;
+                    const payload = !hasToken
+                      ? undefined
+                      : plan.ts === 'pro_monthly'
+                        ? {
+                            v: 1 as const,
+                            licenseId: 'lic-1',
+                            keyHint: 'HRPRO-••••-1111',
+                            plan: 'pro_monthly' as const,
+                            deviceId: deviceMatch ? 'dev-1' : 'dev-other',
+                            maxDevices: 3,
+                            issuedAt: now - 1000,
+                            expiresAt: nowLeExpires ? now + 86_400_000 : now - 1000,
+                            periodEndAt: nowGtPeriodEnd ? now - 500 : now + 43_200_000,
+                          }
+                        : {
+                            v: 1 as const,
+                            licenseId: 'lic-2',
+                            keyHint: 'HRPRO-••••-2222',
+                            plan: 'pro_perpetual' as const,
+                            deviceId: deviceMatch ? 'dev-1' : 'dev-other',
+                            maxDevices: 3,
+                            issuedAt: now - 1000,
+                            updatesUntil: '2027-12-31',
+                          };
+                    const tsEval = evaluateLicense(payload, {
+                      signatureValid: sigValid,
+                      expectedDeviceId: 'dev-1',
+                      now,
+                      buildDate: buildLeUpdatesUntil ? '2027-12-31' : '2028-01-01',
+                      revoked,
+                    });
+                    const bendTier = (
+                      lic.evaluate_license_tier!(
+                        hasToken,
+                        sigValid,
+                        deviceMatch,
+                        revoked,
+                        plan.bend,
+                        nowLeExpires,
+                        buildLeUpdatesUntil,
+                      ) as {
+                        $: string;
+                      }
+                    ).$;
+                    const bendStatus = (
+                      lic.evaluate_license_status!(
+                        hasToken,
+                        sigValid,
+                        deviceMatch,
+                        revoked,
+                        plan.bend,
+                        nowLeExpires,
+                        nowGtPeriodEnd,
+                        buildLeUpdatesUntil,
+                      ) as { $: string }
+                    ).$;
+                    expect(tsEval.tier).toBe(tierMap[bendTier]);
+                    expect(tsEval.status).toBe(statusMap[bendStatus]);
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+
+    const tiers = [
+      { ts: 'free' as const, bend: { $: 'TierFree' } },
+      { ts: 'pro' as const, bend: { $: 'TierPro' } },
+    ];
+    const kinds = [
+      { ts: 'projects' as const, bend: { $: 'QuotaProject' }, cap: 1 },
+      { ts: 'members' as const, bend: { $: 'QuotaMembers' }, cap: 3 },
+      { ts: 'automations' as const, bend: { $: 'QuotaAutomation' }, cap: 3 },
+      { ts: 'meeting_notes' as const, bend: { $: 'QuotaMeeting' }, cap: 3 },
+    ];
+    for (const tier of tiers) {
+      for (const enforced of bools) {
+        for (const kind of kinds) {
+          for (const isNew of bools) {
+            for (const belowCap of bools) {
+              for (const withinExisting of bools) {
+                const action =
+                  kind.ts === 'members'
+                    ? {
+                        resource: 'members' as const,
+                        requestedCount: belowCap ? kind.cap : kind.cap + 1,
+                        existingCount: withinExisting ? kind.cap + 2 : kind.cap,
+                      }
+                    : {
+                        resource: kind.ts,
+                        currentCount: belowCap ? kind.cap - 1 : kind.cap,
+                        isNew,
+                      };
+                const tsAllowed = checkQuota(tier.ts, action, enforced).allowed;
+                const bendAllowed = Boolean(lic.check_quota!(tier.bend, enforced, kind.bend, isNew, belowCap, withinExisting));
+                expect(tsAllowed).toBe(bendAllowed);
+              }
+            }
+          }
+        }
+      }
+    }
+
+    for (const hasCutoff of bools) {
+      for (const relLe of bools) {
+        const tsCovered = isReleaseCoveredByLicense(relLe ? '2027-12-31' : '2028-01-01', hasCutoff ? '2027-12-31' : undefined);
+        const bendCovered = Boolean(lic.desktop_update_covered!(hasCutoff, relLe));
+        expect(tsCovered).toBe(bendCovered);
+      }
+    }
+  });
 });

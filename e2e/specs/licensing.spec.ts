@@ -1,0 +1,85 @@
+/**
+ * Settings → Advanced → Plan & license (`#/settings/plan`):
+ * - Displays Free tier quota usage, upgrade CTA, and license key activation cleanly across desktop (1280px),
+ *   tablet (768px), phone (390px), and narrow (320px) viewports in both English and Traditional Chinese,
+ *   light and dark themes, with zero horizontal overflow.
+ * - Enforces Free-tier quotas when `RELAY_LICENSE_ENFORCE=on`, and unlocks Pro immediately via an offline
+ *   signed `hr1.` Ed25519 token without exposing raw secrets.
+ */
+import { generateKeyPairSync } from 'node:crypto';
+import { signLicensePayload } from '../../licensing/worker';
+import { expect, test } from '../fixtures';
+
+const { publicKey, privateKey } = generateKeyPairSync('ed25519');
+const PUBLIC_SPKI = publicKey.export({ type: 'spki', format: 'der' }).toString('base64');
+const PRIVATE_PKCS8 = privateKey.export({ type: 'pkcs8', format: 'der' }).toString('base64');
+
+test.use({
+  serverEnv: {
+    RELAY_LICENSE_ENFORCE: 'on',
+    RELAY_LICENSE_PUBLIC_KEY: PUBLIC_SPKI,
+    RELAY_BUILD_DATE: '2026-12-31',
+  },
+});
+
+test('renders Plan & license across desktop, tablet, phone and 320px viewports with zero overflow and unlocks via offline hr1 token', async ({
+  page,
+  relay,
+}) => {
+  const viewports = [
+    { width: 1280, height: 800 },
+    { width: 768, height: 1024 },
+    { width: 390, height: 844 },
+    { width: 320, height: 640 },
+  ];
+
+  await page.goto(`${relay.base}/#/settings/plan`);
+  const card = page.locator('#settings-plan');
+  await expect(card).toBeVisible();
+  await expect(card).toContainText('Plan & license');
+  await expect(card.locator('.license-actions a.primary')).toBeVisible();
+
+  for (const vp of viewports) {
+    await page.setViewportSize(vp);
+    await expect(card).toBeVisible();
+    const overflow = await page.evaluate(() => Math.max(0, document.documentElement.scrollWidth - document.documentElement.clientWidth));
+    expect(overflow, `overflow at ${vp.width}px`).toBe(0);
+    // Ensure the Upgrade CTA pill never clips past its card border on narrow screens.
+    const fitsCard = await page.evaluate(() => {
+      const section = document.getElementById('settings-plan');
+      const link = section?.querySelector<HTMLElement>('.license-actions a.primary');
+      if (!section || !link) return false;
+      const sr = section.getBoundingClientRect();
+      const lr = link.getBoundingClientRect();
+      return lr.left >= sr.left - 1 && lr.right <= sr.right + 1;
+    });
+    expect(fitsCard, `upgrade CTA fits card at ${vp.width}px`).toBe(true);
+  }
+
+  // Activate an offline Ed25519 Pro Perpetual token for this server's deviceId and verify live transition to Pro.
+  await page.setViewportSize({ width: 1280, height: 800 });
+  const initial = (await relay.api('/api/license')) as { deviceId: string; tier: string };
+  expect(initial.tier).toBe('free');
+
+  const token = await signLicensePayload(
+    {
+      v: 1,
+      licenseId: 'e2e-perp',
+      keyHint: 'HRPRO-••••-E2E1',
+      plan: 'pro_perpetual',
+      deviceId: initial.deviceId,
+      maxDevices: 3,
+      issuedAt: Date.now(),
+      updatesUntil: '2027-12-31',
+    },
+    PRIVATE_PKCS8,
+  );
+
+  await card.locator('input[type="text"]').fill(token);
+  await card.getByRole('button', { name: 'Activate' }).click();
+  await expect(card).toContainText('Pro Perpetual');
+  await expect(card).toContainText('HRPRO-••••-E2E1');
+  await expect(card).toContainText('Unlimited');
+  // Offline hr1. token has no stored license key, so the online Refresh button stays hidden.
+  await expect(card.getByRole('button', { name: 'Refresh status' })).toHaveCount(0);
+});

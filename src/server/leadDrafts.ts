@@ -222,6 +222,12 @@ export class LeadDrafts {
   private latest = new Map<string, { abort: AbortController; done: Promise<unknown> }>();
   private all = new Set<Promise<unknown>>();
   private closing = false;
+  private teamMemberCap?: (configuredMax: number) => number;
+
+  /** Registers an optional runtime ceiling on team member counts (used by Free/Pro licensing). */
+  setTeamMemberCap(fn: (configuredMax: number) => number): void {
+    this.teamMemberCap = fn;
+  }
 
   constructor(
     private store: Store,
@@ -276,10 +282,14 @@ export class LeadDrafts {
     };
     const rawCtx = await this.planner.context(undefined, undefined, false, 'edit');
     const liveLimits = this.settings.limits();
+    const rawMaxTeam = rawCtx.maxTeamAgents ?? liveLimits.maxTeamAgents;
+    const rawMaxAuto = rawCtx.maxAutoTeamAgents ?? liveLimits.maxAutoTeamAgents;
+    const maxTeamAgents = this.teamMemberCap ? this.teamMemberCap(rawMaxTeam) : rawMaxTeam;
+    const maxAutoTeamAgents = this.teamMemberCap ? this.teamMemberCap(rawMaxAuto) : rawMaxAuto;
     const ctx = {
       ...rawCtx,
-      maxTeamAgents: rawCtx.maxTeamAgents ?? liveLimits.maxTeamAgents,
-      maxAutoTeamAgents: rawCtx.maxAutoTeamAgents ?? liveLimits.maxAutoTeamAgents,
+      maxTeamAgents,
+      maxAutoTeamAgents,
     };
     const fresh = draft.agents.every((a) => !a.role.trim());
     const answer = await this.run({

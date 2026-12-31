@@ -116,11 +116,15 @@ function initPricing() {
         return;
       }
       setStatus('');
+      const themeAttr = document.documentElement.getAttribute('data-theme');
+      const isDark =
+        themeAttr === 'dark' ||
+        (!themeAttr && typeof window.matchMedia === 'function' && window.matchMedia('(prefers-color-scheme: dark)').matches);
       window.Paddle.Checkout.open({
         items: [{ priceId, quantity: 1 }],
         settings: {
           displayMode: 'overlay',
-          theme: document.documentElement.getAttribute('data-theme') === 'dark' ? 'dark' : 'light',
+          theme: isDark ? 'dark' : 'light',
           locale: isZh ? 'zh-Hant' : 'en',
         },
       });

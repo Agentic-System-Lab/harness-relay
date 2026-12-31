@@ -147,9 +147,14 @@ export class MeetingService {
     return Boolean(this.db.prepare('SELECT 1 FROM meetings WHERE conversation_id = ?').get(conversationId));
   }
 
-  /** Total number of saved meeting notes across all conversations (used for Free/Pro quota checks). */
+  /** Whether a conversation currently occupies a Free/Pro meeting-notes quota slot (excludes discarded rows). */
+  countsTowardQuota(conversationId: string): boolean {
+    return Boolean(this.db.prepare('SELECT 1 FROM meetings WHERE conversation_id = ? AND last_prompt_seq != -2').get(conversationId));
+  }
+
+  /** Total number of active/saved meeting notes across all conversations (excludes discarded rows). */
   count(): number {
-    const row = this.db.prepare('SELECT COUNT(*) AS n FROM meetings').get() as { n: number } | undefined;
+    const row = this.db.prepare('SELECT COUNT(*) AS n FROM meetings WHERE last_prompt_seq != -2').get() as { n: number } | undefined;
     return row?.n ?? 0;
   }
 
@@ -202,10 +207,15 @@ export class MeetingService {
   ): MeetingView {
     const existing = this.db.prepare('SELECT * FROM meetings WHERE conversation_id = ?').get(conversationId) as MeetingRow | undefined;
     if (existing) {
+      if (existing.last_prompt_seq === -2) {
+        this.db
+          .prepare('UPDATE meetings SET last_prompt_seq = -1, updated_at = ? WHERE conversation_id = ?')
+          .run(this.now(), conversationId);
+      }
       if (opts.title !== undefined || opts.context !== undefined || opts.audioMode !== undefined || opts.captureScreen !== undefined) {
         return this.update(conversationId, opts);
       }
-      return this.toView(existing);
+      return this.get(conversationId)!;
     }
     const ts = this.now();
     const title = String(opts.title ?? '')
@@ -242,7 +252,8 @@ export class MeetingService {
     const ts = this.now();
     this.db
       .prepare(
-        `UPDATE meetings SET title = ?, notes = ?, context_json = ?, audio_mode = ?, capture_screen = ?, updated_at = ?
+        `UPDATE meetings SET title = ?, notes = ?, context_json = ?, audio_mode = ?, capture_screen = ?,
+         last_prompt_seq = CASE WHEN last_prompt_seq = -2 THEN -1 ELSE last_prompt_seq END, updated_at = ?
          WHERE conversation_id = ?`,
       )
       .run(title, notes, JSON.stringify(context), audioMode, captureScreen, ts, conversationId);
@@ -277,7 +288,8 @@ export class MeetingService {
     this.db
       .prepare(
         `UPDATE meetings SET status = 'recording', started_at = ?, ended_at = NULL, paused_reason = NULL,
-         audio_mode = ?, capture_screen = ?, title = ?, updated_at = ? WHERE conversation_id = ?`,
+         audio_mode = ?, capture_screen = ?, title = ?,
+         last_prompt_seq = CASE WHEN last_prompt_seq = -2 THEN -1 ELSE last_prompt_seq END, updated_at = ? WHERE conversation_id = ?`,
       )
       .run(startedAt, audioMode, captureScreen, title, ts, conversationId);
     this.activeLease = {
@@ -566,7 +578,8 @@ export class MeetingService {
       const nextStatus: MeetingStatus = row.status === 'prep' ? 'ended' : row.status;
       this.db
         .prepare(
-          `UPDATE meetings SET source = CASE WHEN status = 'prep' THEN 'import' ELSE source END, status = ?, elapsed_ms = ?, updated_at = ? WHERE id = ?`,
+          `UPDATE meetings SET source = CASE WHEN status = 'prep' THEN 'import' ELSE source END, status = ?, elapsed_ms = ?,
+           last_prompt_seq = CASE WHEN last_prompt_seq = -2 THEN -1 ELSE last_prompt_seq END, updated_at = ? WHERE id = ?`,
         )
         .run(nextStatus, maxEnd, ts, row.id);
     });
@@ -587,7 +600,7 @@ export class MeetingService {
       this.db
         .prepare(
           `UPDATE meetings SET status = 'prep', started_at = NULL, ended_at = NULL, elapsed_ms = 0,
-           notes = '', paused_reason = NULL, last_prompt_seq = -1, updated_at = ? WHERE id = ?`,
+           notes = '', paused_reason = NULL, last_prompt_seq = -2, updated_at = ? WHERE id = ?`,
         )
         .run(ts, row.id);
     });

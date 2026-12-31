@@ -34,7 +34,7 @@
     <style>
       .pricing-grid {
         display: grid;
-        grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+        grid-template-columns: repeat(auto-fit, minmax(min(260px, 100%), 1fr));
         gap: 20px;
         margin: 32px 0 40px;
       }
@@ -85,14 +85,12 @@
         align-items: center;
         justify-content: space-between;
       }
+      .claim-box[hidden] {
+        display: none;
+      }
       .claim-box code {
         font-size: 16px;
         font-weight: 600;
-      }
-      .legal-prose {
-        max-width: 780px;
-        margin: 0 auto;
-        padding: 48px 0 64px;
       }
     </style>
     <script>

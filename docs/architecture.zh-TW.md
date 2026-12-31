@@ -1513,6 +1513,14 @@ sequenceDiagram
 - **更新退回前一版（`desktop/src/rollback.ts`）。** 切換到新版前，桌面 app 會保留前一版程式（macOS 將換下來的 `.old` 留存為 `.<name>.previous`；Linux 將目前 AppImage 複製到 `userData/rollback/previous.AppImage` 並記下 SHA-256；Windows 將已快取的 `current-installer.exe` 升遷為 `previous-installer.exe` 並把新驗證的安裝檔存為 `current-installer.exe`，首次升級尚未快取時則於退回時向鏡像／GitHub 下載該版 tag 的官方安裝檔），在停止伺服器後為 `relay.db` 建立更新前快照存於 `dataDir/rollback/pre-update.db`（WSL2 模式下為 `WSL_DATA_DIR/rollback/pre-update.db`，皆列入 `protectedReads()` 防止沙箱內 agent 讀取；`userData/rollback` 亦透過 `RELAY_APP_ROLLBACK_DIR` 列入 `protectedReads()` 與 `agentFolders()` 禁止讀取與編輯），並寫入帶 `pendingVerification: true` 的 `userData/rollback/state.json`。新版啟動後只要伺服器順利進入 `running` 即清除 `pendingVerification`；若更新後首次啟動失敗（`exited` 或 `timeout`，不含 `port-in-use`），啟動失敗對話框會直接提供一鍵退回（先為目前資料庫另存安全備份，再還原更新前快照）。平常亦可從系統列選單或「設定 → 進階 → 版本」退回（`POST /api/update/rollback`、`update-rollback` 訊息）。還原前 macOS 會重驗 `.previous` 簽章／Team ID／bundle ID／版本、Linux 重驗 SHA-256、Windows 重驗 SHA-256 與 Authenticode 簽署者 CN，且 `state.json` 內的備份與快照路徑皆強制釘選至固定目錄。macOS／Linux 會先對調程式再動資料庫，且清除退回狀態與快取升遷只在重啟／安裝程序成功啟動後才提交。若 SQLite 的 `PRAGMA user_version`（以串流方式直接從檔案標頭與含累積檢查碼驗證的 WAL 幀讀取）未升高，現有資料庫維持原樣以保留新版建立的對話；若已升高，確認對話框會提供「退回並還原更新前資料庫」（先另存 `before-rollback-*.db` 安全備份）或「只退回程式」。退回時會在 `desktop.json` 記下 `rolledBackFrom`，讓 `UpdateDialog` 不再自動彈出該壞版，直到下一個更新的版本推出為止；下次啟動若已無有效退回紀錄，會自動清理過期的 `previous.AppImage`、`previous-installer.exe` 與 `pre-update.db`（保留 `before-rollback-*.db` 安全備份）。
 - **它自己的檢查。** `--smoke-test` 讓打包好的 app 在出貨時的 Electron 裡檢查自己（伺服器在 utility process 裡、端對端測試的假 claude、codex 與 grok 組成的團隊回答一個問題、sandbox 視窗登入）後結束；`desktop/scripts/check-package.ts` 會執行它，並檢查 fuses 與 resources，在 CI（Linux 與 Windows；在 Windows 上也讓伺服器在 WSL2 中執行一次，`--smoke-test-wsl`）以及每次發佈前都會跑。
 
+## 商業授權與 Free／Pro 額度
+
+Harness Relay 透過 Paddle Billing 與 Cloudflare Worker + D1 授權服務（`licensing/`）提供 Free、Pro Monthly（US$9／月，隨時取消，含 14 天離線寬限期）與 Pro Perpetual（US$79 買斷，永久離線使用涵蓋版本並含一年更新）三種方案（見 `docs/proposals/paddle-licensing.zh-TW.md`，並於 `bend/licensing.bend` 完成形式化驗證）：
+
+- **共用純規則（`src/shared/licensing.ts`）**：`evaluateLicense()` 判斷 `hr1.<payload>.<sig>` Ed25519 憑證狀態；`checkQuota()` 實作 Free 上限（1 個專案、每對話 3 位成員、3 個自動化、3 份會議筆記）與優雅降級（降級後既有資料仍完整可讀、可編輯、可縮減人數與可刪除）；`isReleaseCoveredByLicense()` 比對日期版號（`YYYY-MM-DD`）與買斷版 `updatesUntil`。
+- **伺服器授權管理（`src/server/licensing.ts`）**：原始授權碼與簽章憑證僅存於 `SecretStore`（系統憑證管理員或 AES-256-GCM 加密 `secrets`），絕不回傳明文給前端（`GET /api/license` 僅顯示遮罩 `keyHint`）。所有專案、團隊、範本、自動化與會議筆記新建入口統一經過 `assertQuota()` 與 `effectiveMaxTeamAgents()`（超額回傳 `402 LICENSE_QUOTA_EXCEEDED`），背景每 24 小時續簽月繳憑證，並透過 `ServerToDesktop`（`license-updates-until`）通知桌面 App。
+- **桌面更新器保護（`desktop/src/update.ts`、`desktop/src/main.ts`）**：當 GitHub 新版本晚於買斷版的 `updatesUntil` 時，停止自動提供一鍵升級並回報 `updateBlockedByLicense`，避免用戶誤升而降級。
+
 ## 安全性
 
 這個伺服器可以啟動有寫入權限的 coding agent，因此只允許本機介面使用：

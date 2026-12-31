@@ -209,6 +209,14 @@ agent 會修改你的檔案、執行指令，所以 Harness Relay 讓它們只�
 </table>
 <!-- contributors:end -->
 
+## 方案與價格
+
+- **Free（免費）**：基礎多 AI 協作，上限 **1 個專案**、每對話 **3 位成員**、**3 個自動化排程**、**3 份會議筆記**。
+- **Pro Monthly（US$9／月）**：專案、成員、自動化與會議筆記皆無上限，最多啟用 **3 台裝置**，含 **14 天離線寬限期**，可隨時透過 Paddle 客戶入口取消。
+- **Pro Perpetual（US$79 買斷）**：永久離線使用購買日起一年內（`updatesUntil`）發布的既有版本（Ed25519 簽章驗證），最多啟用 **3 台裝置**，並附桌面更新器保護，不會誤升超過更新期限的版本。
+
+詳見 [harnessrelay.app/zh-TW/pricing/](https://harnessrelay.app/zh-TW/pricing/)，購買後可於 **設定 → 進階 → 方案與授權** 輸入授權碼啟用。
+
 ## 授權
 
 Harness Relay 的程式碼以 [Sustainable Use License](LICENSE)（1.0 版，由 n8n 撰寫；SPDX 代號 [`SUL-1.0`](https://spdx.org/licenses/SUL-1.0.html)）授權，屬於 [fair-code](https://faircode.io/) 授權。你可以為了自己公司內部的業務（包括在工作上）、個人或非商業用途使用與修改它，也可以免費、為非商業目的分享給別人，修改過的也可以，但要附上它的條款（改過的話，還要註明你改了它）。你不能販售它：不能收費散布它，也不能收費提供給別人使用，例如代管服務。它是原始碼公開（source-available）的軟體，不是開放原始碼促進會（OSI）所定義的開源軟體。它包含的第三方套件與字型沿用各自的授權。以上只是摘要，條款以 [LICENSE](LICENSE) 為準。

@@ -1952,6 +1952,10 @@ export const api = {
   activateLicense: (licenseKey: string, deviceName?: string) =>
     request<LicenseView>('POST', '/api/license/activate', { licenseKey, ...(deviceName ? { deviceName } : {}) }),
   refreshLicense: () => request<LicenseView>('POST', '/api/license/refresh', {}),
-  deactivateLicense: (deviceId?: string) => request<LicenseView>('POST', '/api/license/deactivate', deviceId ? { deviceId } : {}),
+  deactivateLicense: (deviceId?: string, licenseKey?: string) =>
+    request<LicenseView>('POST', '/api/license/deactivate', {
+      ...(deviceId ? { deviceId } : {}),
+      ...(licenseKey ? { licenseKey } : {}),
+    }),
   licensePortal: () => request<{ url: string }>('POST', '/api/license/portal', {}),
 };

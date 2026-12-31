@@ -2561,10 +2561,13 @@ export class Orchestrator {
   private readonly hasPlanner: boolean;
   private unsubscribeLead?: () => void;
   private teamMemberCap?: (configuredMax: number) => number;
+  private assertTeamMemberQuota?: (requestedCount: number) => void;
 
-  /** Registers an optional runtime ceiling on team member counts (used by Free/Pro licensing). */
-  setTeamMemberCap(fn: (configuredMax: number) => number): void {
+  /** Registers an optional runtime ceiling and quota assertion on team member counts (used by Free/Pro licensing). */
+  setTeamMemberCap(fn: (configuredMax: number) => number, assertQuota?: (requestedCount: number) => void): void {
     this.teamMemberCap = fn;
+    this.assertTeamMemberQuota = assertQuota;
+    this.drafts.setTeamMemberCap(fn);
   }
 
   private effectiveMaxTeamAgents(configuredMax: number): number {
@@ -9159,6 +9162,7 @@ export class Orchestrator {
       if (copied.every((m, i) => conv.messages[i]?.id === m.id)) branch = origin();
       const curParentGroup = this.store.groupOf(conv.id);
       if (curParentGroup && this.updatingProjectFolders.has(curParentGroup)) throw new HttpError(409, t().projectFoldersBusy);
+      if (kind === 'topic') this.assertTeamMemberQuota?.(conv.agents.length);
       const now = Date.now();
       chat = {
         id,
@@ -16577,6 +16581,7 @@ export class Orchestrator {
     // Not while something else holds the conversation: the team could not answer now.
     this.checkAvailable(convId, t().busy);
     if (answer === 'confirm' && msg.plan.agents?.length) {
+      this.assertTeamMemberQuota?.(msg.plan.agents.length);
       const paused = firstDisallowedPausedProvider(msg.plan.agents, (p) => this.isPaused(p));
       if (paused) throw new HttpError(409, t().memberPausedAssign(this.pausedLabel(paused)));
     }
@@ -16659,6 +16664,7 @@ export class Orchestrator {
     // Saving again returns the template already saved from this plan.
     const saved = plan.savedPresetId && this.store.listPresets().find((p) => p.id === plan.savedPresetId);
     if (saved) return saved;
+    this.assertTeamMemberQuota?.(plan.agents.length);
     const preset: TeamPreset = {
       id: `user-${randomUUID()}`,
       name: (name?.trim() || plan.name || plan.agents.map((a) => a.name).join(' · ')).slice(0, MAX_PRESET_NAME),

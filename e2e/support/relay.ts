@@ -392,6 +392,7 @@ async function startRelayOnce(o: StartOptions): Promise<RelayServer> {
     RELAY_BACKGROUND_JOBS: 'off',
     RELAY_WORKSPACE_INDEX: 'off',
     RELAY_COST_PROXY: 'off',
+    RELAY_LICENSE_ENFORCE: 'off',
     ...homes,
     GIT_AUTHOR_NAME: 'Relay E2E',
     GIT_AUTHOR_EMAIL: 'e2e@example.com',

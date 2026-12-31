@@ -11,7 +11,7 @@ const GUIDE_KEY = 'relay:guide';
 export const KITS_COLLAPSED_KEY = 'relay:kits-collapsed';
 /** Set when the user dismisses the scenario tool-kit shortcut in New chat / automation / project. */
 export const KITS_PROMPT_DISMISSED_KEY = 'relay:kits-prompt-dismissed';
-export const TOUR_VERSION = 100;
+export const TOUR_VERSION = 101;
 
 /** Ordered like tour.steps in both locales. Topics added after the checklist also record when they first appeared. */
 export const TOUR_STEPS = [
@@ -27,7 +27,7 @@ export const TOUR_STEPS = [
   { id: 'tasks', revision: 97, introduced: 55 }, // task groups: multi-folder projects (primary + editable extra folders shared across all tasks with atomic worktree shares), per-project technical explanation depth, "Leave technical details to the team" in discovery chats, collapsible skippable technical defaults & one-click plain-language open-question explanations on draft plans, default auto-advance task review + auto-applying eligible automatic task adjustments, single reusable requirements-clarification chat & direct-background lossless brief, plan assumptions/questions, verified cards, Project Working State Ledger (with optional external sharing), explicit cross-project links + semi-automatic Lead-to-Lead relays + global Cross-Project Map (#/projects/map), accented sticky header Ask-the-Lead button, project sharing (multi-file secret gist with overview, static SVG task map, board, messages, active ledger & per-task subpages), project budget, board and member requests
   { id: 'phone', revision: 90 }, // 2-step computer Tailscale setup with persistent --bg sharing across restarts and automatic Home Screen web app session restore without re-entering a code
   { id: 'computer', revision: 49, introduced: 49 }, // the chat's Cua computer: watched, taken control of
-  { id: 'customize', revision: 99, introduced: 62 }, // Settings → Teams (team templates), Settings → Tools (tool library incl. Token cost optimization & Action guard), Settings → Notifications (quiet background runs), and Settings → Advanced (inbound channels & 30 live runtime limits)
+  { id: 'customize', revision: 101, introduced: 62 }, // Settings → Teams (team templates), Settings → Tools (tool library incl. Token cost optimization & Action guard), Settings → Notifications (quiet background runs), and Settings → Advanced (Plan & license, inbound channels & 30 live runtime limits)
   { id: 'labs', revision: 60, introduced: 48 }, // CodeAct, RLM, and Decision model (Laya / SystemOne or fast model connection)
 ] as const satisfies readonly { id: string; revision: number; introduced?: number }[];
 

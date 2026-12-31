@@ -21597,3 +21597,78 @@ mark.side-follow-up-mark:focus-visible {
     min-height: 44px;
   }
 }
+
+/* Plan & license settings card */
+.license-body {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  margin-top: 0.75rem;
+}
+
+.license-status-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.license-quotas {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(185px, 100%), 1fr));
+  gap: 0.5rem 1rem;
+}
+
+.license-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  align-items: center;
+}
+
+.license-actions a.small-button,
+.license-actions button.small-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  max-width: 100%;
+  white-space: normal;
+  text-align: center;
+  line-height: 1.35;
+  text-decoration: none;
+  padding: 6px 14px;
+}
+
+.license-devices {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+}
+
+.license-body .input-row input {
+  min-width: min(200px, 100%);
+}
+
+.license-device-row {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.license-device-row > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+@media (pointer: coarse) {
+  .license-body .input-row input,
+  .license-body .input-row button,
+  .license-actions .small-button,
+  .license-device-row .small-button,
+  .version-update a {
+    min-height: 44px;
+    padding-inline: 14px;
+  }
+}

@@ -2379,7 +2379,7 @@ function run(): void {
 
   async function runUpdate(): Promise<void> {
     const release = update;
-    if (!release || updating) return;
+    if (!release || updating || !isReleaseCoveredByLicense(release.version, licenseUpdatesUntil)) return;
     const system = updateSystem(process.platform, process.arch);
     const asset = system ? release.assets[system] : undefined;
     const plan = installPlan({
@@ -3120,7 +3120,7 @@ function run(): void {
       {
         id: 'update-offer',
         label: update ? t.updateTo(update.version) : '',
-        visible: !updating && !!update,
+        visible: !updating && !!update && isReleaseCoveredByLicense(update.version, licenseUpdatesUntil),
         click: () => void installUpdate(),
       },
       {
