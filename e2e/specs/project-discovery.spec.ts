@@ -8,7 +8,7 @@ import { chooseToCreate, finishedReply, newProjectPage, send, showTaskList, TURN
  * and PlanCard assumptions/openQuestions pivot to clarification.
  */
 
-test('New project with Clarify requirements opens a read-only discovery chat, synthesizes a lossless brief, and plans tasks', async ({
+test('New project with Clarify requirements opens an Approve-for-me discovery chat, synthesizes a lossless brief, and plans tasks', async ({
   page,
   relay,
 }) => {
@@ -24,8 +24,9 @@ test('New project with Clarify requirements opens a read-only discovery chat, sy
   await more.getByRole('radio', { name: new RegExp(en.taskGroup.review.manual.label) }).check();
   await form.getByRole('button', { name: en.taskGroup.create }).click();
 
-  // Navigates straight into the read-only clarification chat with the lead member.
+  // Navigates straight into the clarification chat with the lead member, defaulting to Approve for me.
   await expect(page).toHaveURL(/#\/c\/[^/]+$/, { timeout: TURN_MS });
+  await expect(page.locator('.chat-head .badge').filter({ hasText: en.permissions.auto.label })).toBeVisible();
   await finishedReply(page, 'Lead member');
 
   // Must NOT hand back for task-review even when the project uses manual task review.
@@ -37,6 +38,7 @@ test('New project with Clarify requirements opens a read-only discovery chat, sy
   // Discovery bar is visible above the composer, stays clean at 320px and 390px, and keeps Finalize DISABLED until the user answers.
   const bar = page.getByRole('region', { name: en.taskGroup.discovery.barLabel });
   await expect(bar).toBeVisible();
+  await expect(bar).toContainText(en.taskGroup.discovery.barTitle);
   await expect(bar).toContainText(en.taskGroup.discovery.barNeedAnswerHint);
   await expect(bar.getByRole('button', { name: en.taskGroup.discovery.finalize })).toBeDisabled();
   for (const width of [320, 390]) {

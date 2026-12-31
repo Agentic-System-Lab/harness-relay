@@ -12645,3 +12645,46 @@ law unborn_stage_retry_requires_new_progress:
 
 law unborn_stage_retry_allows_bounded_progress:
   {Sec.unborn_stage_retry_allowed(False{}, True{}, True{}, True{}) == True{} : Bool}
+
+# --- Discovery chat default permission & project-share guard (src/shared/projectDiscovery.ts) ---
+
+law discovery_permission_defaults_to_auto:
+  {Proj.discovery_permission_level(Proj.ProjectPermUnset{}, False{}) == Perm.LevelAuto{} : Perm.PermissionLevel}
+
+law discovery_permission_auto_project_uses_auto:
+  {Proj.discovery_permission_level(Proj.ProjectPermSet{Perm.LevelAuto{}}, False{}) == Perm.LevelAuto{} : Perm.PermissionLevel}
+
+law discovery_permission_full_project_capped_at_auto:
+  {Proj.discovery_permission_level(Proj.ProjectPermSet{Perm.LevelFull{}}, False{}) == Perm.LevelAuto{} : Perm.PermissionLevel}
+
+law discovery_permission_edit_refused_is_read_only:
+  for pp: Proj.ProjectPermChoice
+  {Proj.discovery_permission_level(pp, True{}) == Perm.LevelReadOnly{} : Perm.PermissionLevel}
+
+law discovery_permission_never_full:
+  for pp: Proj.ProjectPermChoice
+  for er: Bool
+  {Proj.perm_level_le(Proj.discovery_permission_level(pp, er), Perm.LevelAuto{}) == True{} : Bool}
+
+law discovery_permission_never_exceeds_project:
+  for lvl: Perm.PermissionLevel
+  for er: Bool
+  {Proj.perm_level_le(Proj.discovery_permission_level(Proj.ProjectPermSet{lvl}, er), lvl) == True{} : Bool}
+
+law discovery_chat_never_shares_work:
+  for has_folder: Bool
+  for p: Perm.Permission
+  {Proj.project_chat_shares_work(True{}, has_folder, p) == False{} : Bool}
+
+law project_chat_read_only_never_shares_work:
+  for is_disc: Bool
+  for has_folder: Bool
+  {Proj.project_chat_shares_work(is_disc, has_folder, Perm.ReadOnly{}) == False{} : Bool}
+
+law project_chat_without_folder_never_shares_work:
+  for is_disc: Bool
+  for p: Perm.Permission
+  {Proj.project_chat_shares_work(is_disc, False{}, p) == False{} : Bool}
+
+law project_exec_writable_chat_shares_work:
+  {Proj.project_chat_shares_work(False{}, True{}, Perm.Edit{}) == True{} : Bool}

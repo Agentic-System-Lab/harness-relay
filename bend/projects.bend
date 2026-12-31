@@ -2709,3 +2709,65 @@ def ask_relay_dispatches(user_confirmed: Bool, target_linked: Bool, has_message:
       True{}
     case _ _ _:
       False{}
+
+# Mirrors `discoveryPermissionLevel()` in `src/shared/projectDiscovery.ts`:
+# A project requirements-clarification (`discovery`) chat defaults to Approve-for-me (`LevelAuto`:
+# Edit + lead-reviewed approvals in an isolated project worktree), falls back to `LevelReadOnly`
+# whenever edit mode is refused on the workspace folders (`edit_refused == True`), never exceeds
+# the project's configured permission level, and caps `LevelFull` at `LevelAuto`.
+type ProjectPermChoice is Data:
+  ProjectPermUnset{}
+  ProjectPermSet{level: P.PermissionLevel}
+
+def discovery_permission_level(
+  project_perm: ProjectPermChoice,
+  edit_refused: Bool
+) -> P.PermissionLevel:
+  match project_perm edit_refused:
+    case _ True{}:
+      P.LevelReadOnly{}
+    case ProjectPermUnset{} False{}:
+      P.LevelAuto{}
+    case ProjectPermSet{P.LevelReadOnly{}} False{}:
+      P.LevelReadOnly{}
+    case ProjectPermSet{P.LevelEdit{}} False{}:
+      P.LevelEdit{}
+    case ProjectPermSet{P.LevelAuto{}} False{}:
+      P.LevelAuto{}
+    case ProjectPermSet{P.LevelFull{}} False{}:
+      P.LevelAuto{}
+
+def perm_level_le(a: P.PermissionLevel, b: P.PermissionLevel) -> Bool:
+  match a b:
+    case P.LevelReadOnly{} _:
+      True{}
+    case P.LevelEdit{} P.LevelReadOnly{}:
+      False{}
+    case P.LevelEdit{} _:
+      True{}
+    case P.LevelAuto{} P.LevelReadOnly{}:
+      False{}
+    case P.LevelAuto{} P.LevelEdit{}:
+      False{}
+    case P.LevelAuto{} _:
+      True{}
+    case P.LevelFull{} P.LevelFull{}:
+      True{}
+    case P.LevelFull{} _:
+      False{}
+
+# Mirrors `projectChatSharesWork()` in `src/shared/projectDiscovery.ts` and `sharesWithProject()`
+# in `src/server/taskGroups.ts`: requirements-clarification (`discovery`) chats NEVER share
+# worktree changes into the project folder, even when running with Edit / Approve-for-me permission.
+def project_chat_shares_work(
+  is_discovery: Bool,
+  has_project_folder: Bool,
+  effective_perm: P.Permission
+) -> Bool:
+  match is_discovery has_project_folder effective_perm:
+    case False{} True{} P.Edit{}:
+      True{}
+    case False{} True{} P.Full{}:
+      True{}
+    case _ _ _:
+      False{}

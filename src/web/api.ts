@@ -785,7 +785,7 @@ export const api = {
     request<TaskBoard>('POST', `/api/groups/${encodeURIComponent(id)}/task/plan`, { mode, ...(ask ? { request: ask } : {}) }),
   /** Reads the saved lossless requirements brief (`project-brief.md`) for a project, when present. */
   projectBrief: (id: string) => request<{ brief: string }>('GET', `/api/groups/${encodeURIComponent(id)}/task/brief`),
-  /** Starts a read-only 1-on-1 requirements-clarification chat with the lead member inside the project. */
+  /** Starts a 1-on-1 requirements-clarification chat with the lead member inside the project. */
   startProjectClarification: (id: string, fromPlan = false) =>
     request<{ conversationId: string }>('POST', `/api/groups/${encodeURIComponent(id)}/task/clarify`, fromPlan ? { fromPlan: true } : {}),
   /** Starts (or reuses an in-flight) read-only background synthesis of a clarification chat into a draft goal and brief. */

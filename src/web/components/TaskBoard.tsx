@@ -2211,7 +2211,7 @@ function PlanCard({
   onPlan: (ask: string) => Promise<boolean>;
   /** Opens Ask-the-Project with a plain-language explanation request for one open question. */
   onExplainQuestion?: (question: string) => void;
-  /** Pivots from the proposed or failed plan into a read-only clarification chat with the lead member. */
+  /** Pivots from the proposed or failed plan into the project's clarification chat with the lead member. */
   onClarify: () => Promise<boolean>;
   onDismiss: () => Promise<boolean>;
   /** Saves a chat as edited; answers why it was refused, or nothing once saved. */
@@ -2738,7 +2738,7 @@ function ThreadRow({
           );
         })()}
       {/* Only while it has something to share (or it is not known yet), and while what the last share said shows. */}
-      {thread?.folder && (thread.unshared !== false || shared) && (
+      {thread?.folder && thread.role !== 'discovery' && (thread.unshared !== false || shared) && (
         <div className="task-share-row">
           <button type="button" className="ghost small-button" disabled={busy || conv.running} onClick={() => void share()}>
             {k.share}

@@ -475,9 +475,11 @@ import {
   discoveryCanStartSynthesis,
   discoveryClarifyAction,
   discoveryIsCompleted,
+  discoveryPermissionLevel,
   discoveryShowsComposer,
   discoveryShowsFollowUpRoute,
   hasUserAnsweredDiscoveryLead,
+  projectChatSharesWork,
   projectClarificationBlocksPlan,
   type DiscoveryMessageLike,
 } from '../src/shared/projectDiscovery';
@@ -585,6 +587,7 @@ import {
   openingAutoGoes,
   openingGoes,
   runEndStep,
+  sharesWithProject,
   taskDone,
   taskStallReason,
   stillUndone,
@@ -17263,6 +17266,84 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
           }
         }
       }
+    }
+  });
+
+  it('cross-checks discovery default permission level and discovery project-share guard against Bend', async () => {
+    const projects = await load('projects');
+    const levelToTag = (lvl: PermissionLevel) => ({
+      $: lvl === 'read-only' ? 'LevelReadOnly' : lvl === 'edit' ? 'LevelEdit' : lvl === 'auto' ? 'LevelAuto' : 'LevelFull',
+    });
+    const permToTag = (p: Permission) => ({ $: p === 'read-only' ? 'ReadOnly' : p === 'edit' ? 'Edit' : 'Full' });
+
+    // 1. Exhaustive 5 x 2 cross-check of discovery_permission_level + perm_level_le.
+    const choices: Array<[PermissionLevel | undefined, { $: string; level?: { $: string } }]> = [
+      [undefined, { $: 'ProjectPermUnset' }],
+      ['read-only', { $: 'ProjectPermSet', level: levelToTag('read-only') }],
+      ['edit', { $: 'ProjectPermSet', level: levelToTag('edit') }],
+      ['auto', { $: 'ProjectPermSet', level: levelToTag('auto') }],
+      ['full', { $: 'ProjectPermSet', level: levelToTag('full') }],
+    ];
+    for (const [tsPerm, bendChoice] of choices) {
+      for (const editRefused of [false, true]) {
+        const tsLevel = discoveryPermissionLevel(tsPerm, editRefused);
+        const bendLevel = projects.discovery_permission_level!(bendChoice, editRefused) as { $: string };
+        expect(levelToTag(tsLevel).$, `discPerm:${tsPerm ?? 'unset'}/${editRefused}`).toBe(bendLevel.$);
+        // Never exceeds LevelAuto (never Full).
+        expect(Boolean(projects.perm_level_le!(bendLevel, levelToTag('auto')))).toBe(true);
+        // Never exceeds the project's configured level.
+        if (tsPerm) {
+          expect(Boolean(projects.perm_level_le!(bendLevel, levelToTag(tsPerm)))).toBe(true);
+        }
+      }
+    }
+
+    // 2. Exhaustive 2 x 2 x 3 cross-check of project_chat_shares_work against projectChatSharesWork() and real Store sharesWithProject().
+    const db = openDatabase(':memory:');
+    try {
+      const store = new Store(db);
+      const projRoot = '/tmp/bend-discovery-share-root';
+      const otherRoot = '/tmp/bend-discovery-other-root';
+      store.createGroup({ id: 'g-share', name: 'ShareProj' });
+      store.setTaskGroup('g-share', true, 'Build feature', 1, { root: projRoot });
+      let seq = 0;
+      for (const isDiscovery of [false, true]) {
+        for (const hasProjectFolder of [false, true]) {
+          for (const perm of ['read-only', 'edit', 'full'] as Permission[]) {
+            const bendShares = Boolean(projects.project_chat_shares_work!(isDiscovery, hasProjectFolder, permToTag(perm)));
+            expect(projectChatSharesWork(isDiscovery, hasProjectFolder, perm), `pureShare:${isDiscovery}/${hasProjectFolder}/${perm}`).toBe(
+              bendShares,
+            );
+
+            const id = `conv-share-${++seq}`;
+            store.create({
+              id,
+              title: id,
+              createdAt: seq,
+              updatedAt: seq,
+              agents: [],
+              settings: {
+                mode: 'roundtable',
+                rounds: 1,
+                maxHops: 4,
+                permission: perm,
+                ...(perm === 'edit' ? { approvals: 'auto' as const } : {}),
+                cwd: hasProjectFolder ? projRoot : otherRoot,
+              },
+              messages: [],
+              agentState: {},
+              worktrees: {},
+              ...(isDiscovery ? { taskRole: 'discovery' as const } : {}),
+            });
+            store.moveToGroup(id, 'g-share');
+            if (isDiscovery) store.setTaskRole(id, 'discovery');
+            const conv = store.get(id)!;
+            expect(sharesWithProject(store, conv), `storeShare:${isDiscovery}/${hasProjectFolder}/${perm}`).toBe(bendShares);
+          }
+        }
+      }
+    } finally {
+      db.close();
     }
   });
 });

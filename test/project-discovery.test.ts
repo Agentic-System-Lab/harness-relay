@@ -6,12 +6,14 @@ import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { stuck } from './timeouts';
 import {
   ATTACHMENT_LIMITS,
   FOLDER_MIME_TYPE,
   PROJECT_BRIEF_FILENAME,
   PROJECT_BRIEF_LIMITS,
   TASK_LIMITS,
+  permissionLevel,
   type ChatMessage,
   type TaskBoard,
 } from '../src/shared/types';
@@ -31,11 +33,13 @@ import {
   discoveryBarMode,
   discoveryCanStartSynthesis,
   discoveryIsCompleted,
+  discoveryPermissionLevel,
   discoveryShowsComposer,
   discoveryShowsFollowUpRoute,
   hasDiscoveryLeadReply,
   hasUserAnsweredDiscoveryLead,
   isDiscoveryUserAnswer,
+  projectChatSharesWork,
   projectClarificationBlocksPlan,
 } from '../src/shared/projectDiscovery';
 import { taskMessageVisibleToRecipient } from '../src/shared/projectAsk';
@@ -54,7 +58,7 @@ const { SettingsStore } = await import('../src/server/settings');
 const { Store } = await import('../src/server/store');
 const { removeTree } = await import('../src/server/fsRemove');
 const { runners } = await import('../src/server/agents');
-const { applyTaskOps, runEndStep } = await import('../src/server/taskGroups');
+const { applyTaskOps, runEndStep, sharesWithProject } = await import('../src/server/taskGroups');
 
 afterAll(() => removeTree(root, { restore: true }));
 
@@ -303,7 +307,7 @@ describe('project discovery HTTP API & orchestrator workflow', () => {
     });
   });
 
-  it('starts a read-only discovery chat, never asks for task-review on its turns, synthesizes read-only, and saves lossless brief preserving attachments', async () => {
+  it('starts a discovery chat with Approve for me by default, never asks for task-review on its turns, synthesizes read-only, and saves lossless brief preserving attachments', async () => {
     const originalClaude = runners.claude;
     const prompts: string[] = [];
     runners.claude = {
@@ -315,6 +319,8 @@ describe('project discovery HTTP API & orchestrator workflow', () => {
       },
     };
     try {
+      const portalDir = join(root, 'portal-proj');
+      mkdirSync(portalDir, { recursive: true });
       const group = (await (await send('POST', '/api/groups', { name: 'Portal' })).json()) as { id: string };
       const initialAttachment = {
         name: 'notes.txt',
@@ -324,6 +330,7 @@ describe('project discovery HTTP API & orchestrator workflow', () => {
       const putRes = await send('PUT', `/api/groups/${group.id}/task`, {
         task: true,
         goal: 'Build a customer portal',
+        root: portalDir,
         review: 'manual',
         start: 'clarify',
         attachments: [initialAttachment],
@@ -341,7 +348,9 @@ describe('project discovery HTTP API & orchestrator workflow', () => {
 
       const chat = store.get(conversationId)!;
       expect(chat.taskRole).toBe('discovery');
-      expect(chat.settings.permission).toBe('read-only');
+      expect(chat.settings.permission).toBe('edit');
+      expect(chat.settings.approvals).toBe('auto');
+      expect(permissionLevel(chat.settings)).toBe('auto');
       expect(chat.settings.autoTeam).toBeFalsy();
       expect(chat.agents).toHaveLength(1);
       // Must NOT trigger task-review hand-back even though project review is 'manual'.
@@ -1633,4 +1642,162 @@ describe('project discovery HTTP API & orchestrator workflow', () => {
       runners.claude = origClaude;
     }
   });
+
+  it(
+    'resolves discovery chat permissions (default Approve for me, project cap, edit-refused fallback), auto-reviews safe inspection commands, and blocks project sharing',
+    async () => {
+      // 1. Pure helper truth table
+      expect(discoveryPermissionLevel(undefined, false)).toBe('auto');
+      expect(discoveryPermissionLevel('auto', false)).toBe('auto');
+      expect(discoveryPermissionLevel('full', false)).toBe('auto');
+      expect(discoveryPermissionLevel('edit', false)).toBe('edit');
+      expect(discoveryPermissionLevel('read-only', false)).toBe('read-only');
+      for (const p of [undefined, 'read-only', 'edit', 'auto', 'full'] as const) {
+        expect(discoveryPermissionLevel(p, true)).toBe('read-only');
+      }
+      expect(projectChatSharesWork(true, true, 'edit')).toBe(false);
+      expect(projectChatSharesWork(true, true, 'full')).toBe(false);
+      expect(projectChatSharesWork(false, true, 'edit')).toBe(true);
+      expect(projectChatSharesWork(false, true, 'read-only')).toBe(false);
+      expect(projectChatSharesWork(false, false, 'edit')).toBe(false);
+
+      const origClaude = runners.claude;
+      let approvalChecks = 0;
+      let firstTurnAnswer: { allow: boolean } | undefined;
+      runners.claude = {
+        ...origClaude,
+        run: async (opts) => {
+          // Approval reviewer turn (Approve for me): approve safe git inspection command
+          if (opts.systemPrompt?.includes('You review the actions coding agents ask to take')) {
+            approvalChecks++;
+            const structured = {
+              decision: 'approve',
+              reason: 'Read-only git log inspection fits the project goal.',
+              summary: null,
+              risk: null,
+              suggestion: null,
+            };
+            opts.onEvent({ type: 'text', text: JSON.stringify(structured) });
+            return { sessionId: 'review-sess', structured, costUsd: 0.001 };
+          }
+          // Lead discovery turn: request approval for an inspection command, then emit a stray <task-share>
+          if (opts.requestApproval && opts.prompt.includes('Inspect repository history')) {
+            firstTurnAnswer = await opts.requestApproval({
+              kind: 'command',
+              command: 'git log -n 5',
+              detail: 'git log -n 5',
+              reason: 'Inspect recent commits to clarify requirements',
+            });
+            opts.onEvent({
+              type: 'text',
+              text: 'Checked recent commits. What is the target audience?\n<task-share>Should never be shared from discovery</task-share>',
+            });
+            return { sessionId: 'disc-approve', costUsd: 0.01 };
+          }
+          opts.onEvent({ type: 'text', text: 'What constraints should we know?' });
+          return { sessionId: 'disc-basic', costUsd: 0.01 };
+        },
+      };
+      try {
+        // 2. Permission matrix on editable project folders
+        const matrix: Array<{
+          name: string;
+          projectPermission?: 'read-only' | 'edit' | 'auto' | 'full';
+          expectedPerm: 'read-only' | 'edit';
+          expectedApprovals?: 'auto';
+          expectedLevel: 'read-only' | 'edit' | 'auto';
+        }> = [
+          { name: 'DefaultUnset', projectPermission: undefined, expectedPerm: 'edit', expectedApprovals: 'auto', expectedLevel: 'auto' },
+          { name: 'AutoProj', projectPermission: 'auto', expectedPerm: 'edit', expectedApprovals: 'auto', expectedLevel: 'auto' },
+          { name: 'FullProj', projectPermission: 'full', expectedPerm: 'edit', expectedApprovals: 'auto', expectedLevel: 'auto' },
+          { name: 'EditProj', projectPermission: 'edit', expectedPerm: 'edit', expectedApprovals: undefined, expectedLevel: 'edit' },
+          {
+            name: 'ReadOnlyProj',
+            projectPermission: 'read-only',
+            expectedPerm: 'read-only',
+            expectedApprovals: undefined,
+            expectedLevel: 'read-only',
+          },
+        ];
+        for (const tc of matrix) {
+          const dir = join(root, `perm-${tc.name}`);
+          mkdirSync(dir, { recursive: true });
+          const g = (await (await send('POST', '/api/groups', { name: tc.name })).json()) as { id: string };
+          const put = await send('PUT', `/api/groups/${g.id}/task`, {
+            task: true,
+            goal: `Build ${tc.name}`,
+            root: dir,
+            start: 'clarify',
+            ...(tc.projectPermission ? { permission: tc.projectPermission } : {}),
+          });
+          expect(put.status, tc.name).toBe(200);
+          const res = await send('POST', `/api/groups/${g.id}/task/clarify`, {});
+          expect(res.status, tc.name).toBe(201);
+          const { conversationId } = (await res.json()) as { conversationId: string };
+          await vi.waitFor(() => expect(orchestrator.isRunning(conversationId)).toBe(false));
+          const conv = store.get(conversationId)!;
+          expect(conv.settings.permission, tc.name).toBe(tc.expectedPerm);
+          expect(conv.settings.approvals, tc.name).toBe(tc.expectedApprovals);
+          expect(permissionLevel(conv.settings), tc.name).toBe(tc.expectedLevel);
+          expect(sharesWithProject(store, conv), tc.name).toBe(false);
+        }
+
+        // 3. Edit-refused folder fallback (no project root -> falls back to defaultCwd = Harness Relay's own repo -> read-only)
+        const gRefused = (await (await send('POST', '/api/groups', { name: 'RefusedDirProj' })).json()) as { id: string };
+        expect(
+          (
+            await send('PUT', `/api/groups/${gRefused.id}/task`, {
+              task: true,
+              goal: 'Inspect self repo',
+              start: 'clarify',
+              permission: 'auto',
+            })
+          ).status,
+        ).toBe(200);
+        const refusedRes = await send('POST', `/api/groups/${gRefused.id}/task/clarify`, {});
+        expect(refusedRes.status).toBe(201);
+        const { conversationId: refusedId } = (await refusedRes.json()) as { conversationId: string };
+        await vi.waitFor(() => expect(orchestrator.isRunning(refusedId)).toBe(false));
+        const refusedConv = store.get(refusedId)!;
+        expect(refusedConv.settings.permission).toBe('read-only');
+        expect(refusedConv.settings.approvals).toBeUndefined();
+        expect(permissionLevel(refusedConv.settings)).toBe('read-only');
+
+        // 4. Approve-for-me actually auto-approves safe inspection commands during discovery AND blocks <task-share> / shareWork()
+        const inspectDir = join(root, 'inspect-proj');
+        mkdirSync(inspectDir, { recursive: true });
+        writeFileSync(join(inspectDir, 'README.md'), '# Initial\n');
+        const gInspect = (await (await send('POST', '/api/groups', { name: 'InspectProj' })).json()) as { id: string };
+        expect(
+          (
+            await send('PUT', `/api/groups/${gInspect.id}/task`, {
+              task: true,
+              goal: 'Inspect repository history and clarify scope',
+              root: inspectDir,
+              start: 'clarify',
+            })
+          ).status,
+        ).toBe(200);
+        const inspectRes = await send('POST', `/api/groups/${gInspect.id}/task/clarify`, {});
+        expect(inspectRes.status).toBe(201);
+        const { conversationId: inspectId } = (await inspectRes.json()) as { conversationId: string };
+        await vi.waitFor(() => expect(orchestrator.isRunning(inspectId)).toBe(false));
+        expect(approvalChecks).toBe(1);
+        expect(firstTurnAnswer?.allow).toBe(true);
+        const inspectConv = store.get(inspectId)!;
+        expect(permissionLevel(inspectConv.settings)).toBe('auto');
+        expect(sharesWithProject(store, inspectConv)).toBe(false);
+        // Stray <task-share> was ignored (no share action recorded) and direct shareWork() is refused.
+        expect(inspectConv.messages.some((m) => m.parts.some((p) => p.type === 'task' && p.actions.some((a) => a.kind === 'share')))).toBe(
+          false,
+        );
+        const shareRefused = await orchestrator.shareWork(inspectId, 'Manual share attempt');
+        expect(shareRefused.status).toBe('refused');
+        expect(store.taskUnshared(inspectId)).not.toBe(true);
+      } finally {
+        runners.claude = origClaude;
+      }
+    },
+    stuck(30_000),
+  );
 });

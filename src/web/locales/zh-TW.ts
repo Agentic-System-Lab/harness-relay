@@ -991,7 +991,7 @@ export const zhTW = {
       },
       clarify: {
         label: '先與首席成員對話釐清需求，再規劃任務',
-        hint: '先開一個唯讀對話與首席成員釐清範圍、限制與驗收標準；定案後一鍵更新目標與規格並規劃任務。',
+        hint: '先開一個與首席成員的一對一對話釐清範圍、限制與驗收標準（預設以「替我核准」在隔離 worktree 中檢視專案，不修改專案資料夾）；定案後一鍵更新目標與規格並規劃任務。',
       },
       auto: { label: '首席成員規劃任務，直接開始', hint: '規劃好就開始，不等你看；你隨時可以介入任何一個任務。' },
       manual: { label: '我自己建立任務', hint: '用專案頁「任務」旁的「新任務」開始，或從側邊欄移入既有對話。' },
@@ -1110,7 +1110,7 @@ export const zhTW = {
       explainQuestion: '白話解讀',
       explainQuestionTitle: '請首席成員用白話說明這題在決定什麼、差別與建議做法',
       clarify: '改與首席成員對話釐清',
-      clarifyHint: '帶著目前目標與待釐清問題開一個唯讀對話，討論定案後再重新規劃。',
+      clarifyHint: '帶著目前目標與待釐清問題與首席成員對話釐清，討論定案後再重新規劃。',
       keep: (title: string) => `開始「${title}」`,
       edit: (title: string) => `編輯「${title}」`,
       titleLabel: '標題',
@@ -1127,7 +1127,7 @@ export const zhTW = {
     discovery: {
       tag: '需求釐清',
       barLabel: '專案需求釐清',
-      barTitle: '需求釐清（唯讀）',
+      barTitle: '需求釐清',
       barHint: '和首席成員對齊範圍與細節後，整理成專案目標與規格，再規劃任務。',
       barHintWithTasks: '隨時可補充或調整需求，更新專案目標與規格，並請首席成員檢視現有任務。',
       barWaitingLeadHint: '等待首席成員提出釐清問題；回答問題後才能整理目標並規劃任務。',

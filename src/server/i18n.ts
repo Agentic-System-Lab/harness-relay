@@ -1996,7 +1996,7 @@ const zhTW = {
   projectDiscoveryTitle: '需求釐清',
   projectDiscoveryPurpose: '與首席成員透過對話釐清專案範圍、限制與驗收標準，再整理成目標並規劃任務。',
   projectDiscoveryRole:
-    '首席成員：在動工前先透過簡潔、有結構的問題釐清專案需求、範圍、非目標、限制與驗收標準。只讀取資料夾與附加檔案，不修改檔案。',
+    '首席成員：在動工前先透過簡潔、有結構的問題釐清專案需求、範圍、非目標、限制與驗收標準。檢視資料夾與附加檔案，不修改專案檔案。',
   projectBriefEmpty: '這則對話還沒有可以整理的需求討論內容',
   projectBriefWrongGroup: '這個對話不屬於這個專案',
   projectBriefNotDiscovery: '這個對話不是需求釐清對話',
@@ -4364,7 +4364,7 @@ const en: ServerMessages = {
   projectDiscoveryTitle: 'Clarify requirements',
   projectDiscoveryPurpose: 'Clarify project scope, constraints, and acceptance criteria with the lead member before planning tasks.',
   projectDiscoveryRole:
-    'Lead member: clarify project requirements, scope, non-goals, constraints, and acceptance criteria through concise, structured questions before planning or implementation. Read-only.',
+    'Lead member: clarify project requirements, scope, non-goals, constraints, and acceptance criteria through concise, structured questions before planning or implementation. Inspect files without modifying project deliverables.',
   projectBriefEmpty: 'This conversation has no discussion to summarize yet',
   projectBriefWrongGroup: 'This conversation does not belong to this project',
   projectBriefNotDiscovery: 'This conversation is not a requirements-clarification chat',

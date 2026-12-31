@@ -24,6 +24,7 @@ import { findThread, isUndone, messageTarget, threadKey, toNobody, type TaskOp }
 import { closesLoop } from '../shared/taskDepends';
 import { taskDelta, type TaskBoardView } from '../shared/taskWake';
 import { renderProjectLedgerBlock } from '../shared/projectLedger';
+import { projectChatSharesWork } from '../shared/projectDiscovery';
 import { renderLinkedProjectsBlock } from '../shared/crossProject';
 import { HttpError } from './errors';
 import { isApprovedTaskNote, t } from './i18n';
@@ -386,11 +387,13 @@ export function undoneOf(actions: readonly TaskPartAction[]): TaskUndone[] {
  */
 export function sharesWithProject(
   store: Store,
-  conv: Pick<Conversation, 'id' | 'settings'>,
+  conv: Pick<Conversation, 'id' | 'settings' | 'taskRole'>,
   member?: Pick<AgentConfig, 'permission'>,
 ): boolean {
-  return (
-    projectFolderOf(store, conv) !== undefined && effectiveMemberPermission(conv.settings.permission, member?.permission) !== 'read-only'
+  return projectChatSharesWork(
+    conv.taskRole === 'discovery',
+    projectFolderOf(store, conv) !== undefined,
+    effectiveMemberPermission(conv.settings.permission, member?.permission),
   );
 }
 

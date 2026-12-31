@@ -1,4 +1,4 @@
-import type { ChatMessage } from './types';
+import type { ChatMessage, Permission, PermissionLevel } from './types';
 
 /*
  * Shared invariants for project requirements-clarification (`taskRole: 'discovery'`) chats.
@@ -182,4 +182,31 @@ export function discoveryShowsComposer(isDiscovery: boolean, mode: DiscoveryBarM
  */
 export function discoveryIsCompleted(isDiscovery: boolean, mode: DiscoveryBarMode, active: boolean): boolean {
   return isDiscovery && mode === 'with-tasks' && !active;
+}
+
+/**
+ * Default permission level for a newly created project requirements-clarification (`discovery`) chat:
+ * defaults to "Approve for me" (`'auto'`, i.e. Edit + lead-reviewed approvals in an isolated project
+ * worktree) so routine inspection commands do not interrupt the user, while:
+ * - falling back to `'read-only'` whenever edit mode is refused on the workspace folders (`editRefused`),
+ * - never exceeding the project's configured permission level (preserving explicit `'read-only'` or `'edit'`),
+ * - capping `'full'` projects at `'auto'` so clarification chats never start with unsandboxed full access.
+ *
+ * Mirrors `discovery_permission_level` in `bend/projects.bend`.
+ */
+export function discoveryPermissionLevel(projectPermission: PermissionLevel | undefined, editRefused: boolean): PermissionLevel {
+  if (editRefused) return 'read-only';
+  if (projectPermission === 'read-only') return 'read-only';
+  if (projectPermission === 'edit') return 'edit';
+  return 'auto';
+}
+
+/**
+ * Whether a project chat's team may share worktree changes into the project folder (`<task-share>`,
+ * `Orchestrator.shareWork()`): requires a non-discovery execution task working in the project folder
+ * with write permission (`effectivePermission !== 'read-only'`).
+ * Mirrors `project_chat_shares_work` in `bend/projects.bend`.
+ */
+export function projectChatSharesWork(isDiscovery: boolean, hasProjectFolder: boolean, effectivePermission: Permission): boolean {
+  return !isDiscovery && hasProjectFolder && effectivePermission !== 'read-only';
 }

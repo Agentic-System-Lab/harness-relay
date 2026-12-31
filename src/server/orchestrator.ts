@@ -357,6 +357,7 @@ import {
 import {
   discoveryCanStartSynthesis,
   discoveryClarifyAction,
+  discoveryPermissionLevel,
   hasUserAnsweredDiscoveryLead,
   projectClarificationBlocksPlan,
 } from '../shared/projectDiscovery';
@@ -4557,7 +4558,8 @@ export class Orchestrator {
     }
     if (!ops.length) return none;
     // A share is done once the reply's other blocks are (`shareFromReply()`): what changed, said once, however many.
-    const shares = finished ? ops.flatMap((op) => (op.kind === 'share' ? [op.text] : [])) : [];
+    // Requirements-clarification (`discovery`) chats never share worktree changes into the project folder.
+    const shares = finished && conv.taskRole !== 'discovery' ? ops.flatMap((op) => (op.kind === 'share' ? [op.text] : [])) : [];
     const known = await getKnownSecrets();
     const done = applyTaskOps(
       this.store,
@@ -7228,6 +7230,13 @@ export class Orchestrator {
       return { known, blanked, result };
     };
     if (!conv || !group || !roots.length) return (await said()).result({ status: 'skipped', reason: 'no-folder' });
+    if (conv.taskRole === 'discovery') {
+      return (await said()).result({
+        status: 'refused',
+        reason: 'failed',
+        detail: 'Requirements-clarification chats cannot share changes into the project folder.',
+      });
+    }
     if (by && (turn?.permission === 'read-only' || !sharesWithProject(this.store, conv, by))) {
       return (await said()).result({
         status: 'refused',
@@ -7800,8 +7809,10 @@ export class Orchestrator {
   }
 
   /**
-   * Starts (or continues an existing) read-only 1-on-1 requirements-clarification chat with the configured lead
+   * Starts (or continues an existing) 1-on-1 requirements-clarification chat with the configured lead
    * member inside a project (`start: 'clarify'`, or pivoting from a proposed PlanCard's assumptions and open questions).
+   * Defaults to "Approve for me" (`permission: 'edit', approvals: 'auto'` in an isolated project worktree, capped
+   * by the project's permission and falling back to `'read-only'` when edit mode is refused on the workspace folders).
    * A project never spawns a duplicate discovery chat when one already exists: re-clarifying from a proposed plan
    * returns the existing discovery chat and, when the plan carries direction/assumptions/open questions, posts a
    * seeded follow-up message there to continue the same conversation.
@@ -7870,17 +7881,18 @@ export class Orchestrator {
     const where = projectRoots.length
       ? cwdSettings(projectRoots)
       : { cwd: this.settings.defaultCwd, extraCwds: this.settings.defaultExtraCwds };
-    const settings = validateSettings(
-      {
-        mode: 'roundtable',
-        rounds: 1,
-        maxHops: 8,
-        permission: 'read-only',
-        autoTeam: false,
-        leadReview: false,
-      },
-      where,
-    );
+    const base = {
+      mode: 'roundtable' as const,
+      rounds: 1,
+      maxHops: 8,
+      autoTeam: false,
+      leadReview: false,
+    };
+    const tentative = validateSettings({ ...base, ...levelSettings(discoveryPermissionLevel(group.task.permission, false), {}) }, where);
+    const editRefused =
+      tentative.permission !== 'read-only' && relayFolderRefusal(tentative, agentFolderOptions(this.settings)) !== undefined;
+    const level = discoveryPermissionLevel(group.task.permission, editRefused);
+    const settings = editRefused ? validateSettings({ ...base, ...levelSettings(level, {}) }, where) : tentative;
     const now = Date.now();
     const chat: Conversation = {
       id: randomUUID(),
@@ -19615,7 +19627,12 @@ export class Orchestrator {
         const sharedNow = msg.parts.some(
           (p) => p.type === 'task' && p.actions.some((a) => a.kind === 'share' && (a.status === 'shared' || a.reason === 'nothing')),
         );
-        if (msg.changes?.some((c) => c.isolated && c.files.length) && !sharedNow && projectFolderOf(this.store, conv))
+        if (
+          conv.taskRole !== 'discovery' &&
+          msg.changes?.some((c) => c.isolated && c.files.length) &&
+          !sharedNow &&
+          projectFolderOf(this.store, conv)
+        )
           this.store.setTaskUnshared(conv.id, true);
         // Recorded again (the run that asked for left-out cards changed files too): the first snapshot is not kept.
         for (const c of earlier ?? []) {
