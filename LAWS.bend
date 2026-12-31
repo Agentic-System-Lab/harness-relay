@@ -9221,6 +9221,45 @@ law css_placement_valid_iff_styled_before_first_click:
   for sheet: UiLayout.StylesheetLoad
   {UiLayout.css_placement_valid(mount, sheet) == UiLayout.styled_before_first_click(mount, sheet) : Bool}
 
+law settings_scroll_card_canonical_policy_valid:
+  for card: UiLayout.SettingsScrollCard
+  for compact: Bool
+  {UiLayout.settings_scroll_box_valid(UiLayout.settings_card_scroll_policy(card, compact)) == True{} : Bool}
+
+law settings_scroll_unbounded_never_valid:
+  for y_auto: Bool
+  for declared_x: UiLayout.OverflowXPolicy
+  for header_out: Bool
+  {UiLayout.settings_scroll_box_valid(UiLayout.BoxSpec{False{}, y_auto, declared_x, header_out}) == False{} : Bool}
+
+law settings_scroll_visible_x_never_valid:
+  for has_cap: Bool
+  for y_auto: Bool
+  for header_out: Bool
+  {UiLayout.settings_scroll_box_valid(UiLayout.BoxSpec{has_cap, y_auto, UiLayout.OverflowXVisible{}, header_out}) == False{} : Bool}
+
+law settings_scroll_without_y_auto_never_valid:
+  for has_cap: Bool
+  for declared_x: UiLayout.OverflowXPolicy
+  for header_out: Bool
+  {UiLayout.settings_scroll_box_valid(UiLayout.BoxSpec{has_cap, False{}, declared_x, header_out}) == False{} : Bool}
+
+law settings_scroll_header_inside_never_valid:
+  for has_cap: Bool
+  for y_auto: Bool
+  for declared_x: UiLayout.OverflowXPolicy
+  {UiLayout.settings_scroll_box_valid(UiLayout.BoxSpec{has_cap, y_auto, declared_x, False{}}) == False{} : Bool}
+
+law settings_scroll_empty_never_scrolls:
+  for overflow: Bool
+  for spec: UiLayout.ScrollBoxSpec
+  {UiLayout.settings_card_scrolls_when_overflow(False{}, overflow, spec) == False{} : Bool}
+
+law settings_scroll_overflow_always_scrolls_for_canonical:
+  for card: UiLayout.SettingsScrollCard
+  for compact: Bool
+  {UiLayout.settings_card_scrolls_when_overflow(True{}, True{}, UiLayout.settings_card_scroll_policy(card, compact)) == True{} : Bool}
+
 # --- Task map: density, semantic zoom, lineage highlighting, filtering & fullscreen details (`src/web/taskMap.ts`) ---
 
 law task_map_complex_defaults_compact:

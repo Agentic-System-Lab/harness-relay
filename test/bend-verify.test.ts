@@ -137,6 +137,9 @@ import {
   requiredOverflowX,
   requiredStylesheetLoad,
   scrollPaneHorizontalLocked,
+  settingsCardScrollPolicy,
+  settingsCardScrollsWhenOverflow,
+  settingsScrollBoxValid,
   sidePanelHeaderPolicy,
   styledBeforeFirstClick,
   stylesheetLoaded,
@@ -146,7 +149,9 @@ import {
   type OverflowXPolicy,
   type PointerKind,
   type RadiusPolicy,
+  type ScrollBoxSpec,
   type ScrollPaneAxis,
+  type SettingsScrollCard,
   type SidePanelKind,
   type StylesheetLoad,
   type WrapPolicy,
@@ -12559,6 +12564,7 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
     // 4. Verify real production CSS stylesheets satisfy the Bend-proven invariants.
     const cssFiles = {
       styles: readFileSync(join(process.cwd(), 'src/web/styles.css'), 'utf8'),
+      handoffs: readFileSync(join(process.cwd(), 'src/web/handoffs.css'), 'utf8'),
       taskBoard: readFileSync(join(process.cwd(), 'src/web/taskBoard.css'), 'utf8'),
       dialogs: readFileSync(join(process.cwd(), 'src/web/dialogs.css'), 'utf8'),
       meetings: readFileSync(join(process.cwd(), 'src/web/meetings.css'), 'utf8'),
@@ -12630,6 +12636,8 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
       ['styles', '.skill-picker-list'],
       ['styles', '.native-list'],
       ['styles', '.share-file-list'],
+      ['styles', '.share-list.share-list-scroll'],
+      ['handoffs', '.handoff-folders-scroll'],
       ['styles', '.group-organizer-body'],
       ['styles', '.modal.sandbox-dialog'],
       ['styles', '.modal.publish-dialog'],
@@ -12798,6 +12806,165 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
     const mapBtnSheet: StylesheetLoad = definingSheets.some((f) => eagerCss.has(f)) ? 'eager' : 'lazy';
     expect(cssPlacementValid('eager', mapBtnSheet)).toBe(true);
     expect(styledBeforeFirstClick('eager', mapBtnSheet)).toBe(true);
+
+    // 6. Exhaustive Settings → Advanced bounded-height scroll card cross-check (Bend <-> TS)
+    //    + real CSS and TSX audit for `HandoffsCard` and `SharesCard`.
+    const cardTag: Record<SettingsScrollCard, string> = { handoffs: 'CardHandoffs', shares: 'CardShares' };
+    const cards: SettingsScrollCard[] = ['handoffs', 'shares'];
+    const boxSpecToBend = (s: ScrollBoxSpec) => ({
+      $: 'BoxSpec',
+      has_max_height: s.hasMaxHeight,
+      y_auto: s.yAuto,
+      declared_x: { $: overflowTag[s.declaredX] },
+      header_outside_scroll: s.headerOutsideScroll,
+    });
+    for (const card of cards) {
+      for (const compact of [false, true]) {
+        const tsSpec = settingsCardScrollPolicy(card, compact);
+        const bendSpec = ui.settings_card_scroll_policy!({ $: cardTag[card] }, compact) as {
+          has_max_height: boolean;
+          y_auto: boolean;
+          declared_x: { $: string };
+          header_outside_scroll: boolean;
+        };
+        expect(tsSpec.hasMaxHeight).toBe(bendSpec.has_max_height);
+        expect(tsSpec.yAuto).toBe(bendSpec.y_auto);
+        expect(overflowTag[tsSpec.declaredX]).toBe(bendSpec.declared_x.$);
+        expect(tsSpec.headerOutsideScroll).toBe(bendSpec.header_outside_scroll);
+        expect(settingsScrollBoxValid(tsSpec)).toBe(true);
+        expect(ui.settings_scroll_box_valid!(bendSpec)).toBe(true);
+      }
+    }
+    for (const hasMaxHeight of [false, true]) {
+      for (const yAuto of [false, true]) {
+        for (const declaredX of overflows) {
+          for (const headerOutsideScroll of [false, true]) {
+            const spec: ScrollBoxSpec = { hasMaxHeight, yAuto, declaredX, headerOutsideScroll };
+            const bendSpec = boxSpecToBend(spec);
+            const validTs = settingsScrollBoxValid(spec);
+            const validBend = ui.settings_scroll_box_valid!(bendSpec);
+            expect(validTs, `settingsScrollBoxValid(${JSON.stringify(spec)})`).toBe(validBend);
+            for (const hasItems of [false, true]) {
+              for (const contentExceedsCap of [false, true]) {
+                const scrollsTs = settingsCardScrollsWhenOverflow(hasItems, contentExceedsCap, spec);
+                const scrollsBend = ui.settings_card_scrolls_when_overflow!(hasItems, contentExceedsCap, bendSpec);
+                expect(scrollsTs, `settingsCardScrollsWhenOverflow(${hasItems},${contentExceedsCap})`).toBe(scrollsBend);
+              }
+            }
+          }
+        }
+      }
+    }
+
+    // Real CSS + TSX verification for Settings → Advanced → Secrets and commands (`HandoffsSettings.tsx`)
+    // and Shared conversations (`SharesSettings.tsx`).
+    const handoffsTsx = readFileSync(join(webDir, 'components/HandoffsSettings.tsx'), 'utf8');
+    const sharesTsx = readFileSync(join(webDir, 'components/SharesSettings.tsx'), 'utf8');
+    const publishTsx = readFileSync(join(webDir, 'components/PublishSettings.tsx'), 'utf8');
+    const browsersTsx = readFileSync(join(webDir, 'components/BrowsersSettings.tsx'), 'utf8');
+
+    // Balanced-brace `@media (...)` extractor so assertions never cross unrelated media blocks.
+    const mediaBodies = (css: string, condition: RegExp): string => {
+      const clean = stripComments(css);
+      const out: string[] = [];
+      let i = 0;
+      while (i < clean.length) {
+        if (clean[i] === '@') {
+          const rest = clean.slice(i);
+          const m = /^@media\s*([^{]+)\{/.exec(rest);
+          if (m) {
+            const start = i + m[0].length;
+            let j = start;
+            let depth = 1;
+            while (j < clean.length && depth > 0) {
+              if (clean[j] === '{') depth++;
+              else if (clean[j] === '}') depth--;
+              j++;
+            }
+            if (condition.test(m[1]!)) out.push(clean.slice(start, j - 1));
+            i = j;
+            continue;
+          }
+        }
+        i++;
+      }
+      return out.join('\n');
+    };
+    const findClosingTag = (tsx: string, openMarker: string, tag: 'div' | 'ul'): { open: number; close: number } => {
+      const open = tsx.indexOf(openMarker);
+      expect(open, `marker ${openMarker} must exist`).toBeGreaterThanOrEqual(0);
+      const tagRe = new RegExp(`<(\\/?)${tag}\\b[^>]*>`, 'g');
+      tagRe.lastIndex = open;
+      let depth = 0;
+      let m: RegExpExecArray | null;
+      while ((m = tagRe.exec(tsx)) !== null) {
+        if (m[1] === '/') {
+          depth--;
+          if (depth === 0) return { open, close: m.index + m[0].length };
+        } else if (!m[0].endsWith('/>')) {
+          depth++;
+        }
+      }
+      throw new Error(`Unclosed <${tag}> for ${openMarker}`);
+    };
+    const mustIndex = (src: string, needle: string): number => {
+      const idx = src.indexOf(needle);
+      expect(idx, `expected "${needle}" to exist`).toBeGreaterThanOrEqual(0);
+      return idx;
+    };
+
+    const handoffsScrollSpan = findClosingTag(handoffsTsx, '<div className="handoff-folders-scroll">', 'div');
+    const handoffsScrollBase = ruleBody(topLevelFiles.handoffs, '.handoff-folders-scroll');
+    const handoffsScrollSpec: ScrollBoxSpec = {
+      hasMaxHeight: /max-height:\s*(?!none\b)[^;]+;/.test(handoffsScrollBase),
+      yAuto: /overflow-y:\s*auto\s*;/.test(handoffsScrollBase),
+      declaredX: declaredOverflowX(handoffsScrollBase),
+      headerOutsideScroll:
+        mustIndex(handoffsTsx, '<SectionTitle section="handoffs">') < handoffsScrollSpan.open &&
+        mustIndex(handoffsTsx, '{c.intro}') < handoffsScrollSpan.open &&
+        mustIndex(handoffsTsx, '{!view.storage &&') < handoffsScrollSpan.open &&
+        handoffsScrollSpan.close < mustIndex(handoffsTsx, '{note.text &&'),
+    };
+    expect(settingsScrollBoxValid(handoffsScrollSpec), 'HandoffsSettings bounded scroll box').toBe(true);
+    expect(settingsCardScrollsWhenOverflow(true, true, handoffsScrollSpec)).toBe(true);
+    expect(settingsCardScrollsWhenOverflow(false, true, handoffsScrollSpec)).toBe(false);
+    const handoffsCompactMedia = mediaBodies(cssFiles.handoffs, /\(max-width:\s*600px\)/);
+    expect(handoffsCompactMedia).toMatch(/\.handoff-folders-scroll\s*\{[^}]*max-height:\s*(?!none\b)/);
+    const handoffsCoarseMedia = mediaBodies(cssFiles.handoffs, /\(pointer:\s*coarse\)/);
+    expect(handoffsCoarseMedia).toMatch(/\.handoff-setting-actions \.small-button[\s\S]*?min-height:\s*44px\s*;/);
+    expect(topLevelFiles.handoffs).not.toMatch(/\.handoff-setting-actions \.small-button[^{]*\{[^}]*min-height:\s*44px/);
+    expect(handoffsTsx).toMatch(
+      /!view\.folders\.length\s*\?\s*\(\s*<p className="muted small">\{c\.empty\}<\/p>\s*\)\s*:\s*\(\s*<div className="handoff-folders-scroll">/,
+    );
+
+    const sharesScrollSpan = findClosingTag(sharesTsx, '<ul className="share-list share-list-scroll">', 'ul');
+    const sharesScrollBase = ruleBody(topLevelFiles.styles, '.share-list.share-list-scroll');
+    const sharesScrollSpec: ScrollBoxSpec = {
+      hasMaxHeight: /max-height:\s*(?!none\b)[^;]+;/.test(sharesScrollBase),
+      yAuto: /overflow-y:\s*auto\s*;/.test(sharesScrollBase),
+      declaredX: declaredOverflowX(sharesScrollBase),
+      headerOutsideScroll:
+        mustIndex(sharesTsx, '<SectionTitle section="shares">') < sharesScrollSpan.open &&
+        mustIndex(sharesTsx, '{l.hint}') < sharesScrollSpan.open &&
+        mustIndex(sharesTsx, 'className="share-list-bar"') < sharesScrollSpan.open &&
+        sharesScrollSpan.close < mustIndex(sharesTsx, '{note.text &&') &&
+        sharesScrollSpan.close < mustIndex(sharesTsx, '{gh && <GhHelp'),
+    };
+    expect(settingsScrollBoxValid(sharesScrollSpec), 'SharesSettings bounded scroll box').toBe(true);
+    expect(settingsCardScrollsWhenOverflow(true, true, sharesScrollSpec)).toBe(true);
+    expect(settingsCardScrollsWhenOverflow(false, true, sharesScrollSpec)).toBe(false);
+    const stylesCompactMedia = mediaBodies(cssFiles.styles, /\(max-width:\s*600px\)/);
+    expect(stylesCompactMedia).toMatch(/\.share-list\.share-list-scroll\s*\{[^}]*max-height:\s*(?!none\b)/);
+    const stylesCoarseMedia = mediaBodies(cssFiles.styles, /\(pointer:\s*coarse\)/);
+    expect(stylesCoarseMedia).toMatch(
+      /\.share-list-bar \.check-row,\s*\.share-list-bar \.small-button,\s*\.share-list-scroll \.share-row \.small-button\s*\{[^}]*min-height:\s*44px\s*;/,
+    );
+    expect(stylesCoarseMedia).toMatch(/\.share-list-scroll \.share-row-check\s*\{[^}]*min-width:\s*44px\s*;[^}]*min-height:\s*44px\s*;/);
+    expect(topLevelFiles.styles).not.toMatch(/\.share-list-scroll \.share-row \.small-button[^{]*\{[^}]*min-height:\s*44px/);
+    expect(topLevelFiles.styles).not.toMatch(/\.share-list-scroll \.share-row-check[^{]*\{[^}]*min-height:\s*44px/);
+    // Sibling cards using `.share-list` must stay unaffected.
+    expect(publishTsx).not.toContain('share-list-scroll');
+    expect(browsersTsx).not.toContain('share-list-scroll');
 
     // Generalized regression guard: no class selector defined exclusively in lazy `crossProject.css` or `filesEdit.css`
     // may be used in a JSX `className` (static or dynamic expression) of any eagerly-mounted component.

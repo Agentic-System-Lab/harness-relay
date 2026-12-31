@@ -20,12 +20,21 @@ import Base
 #     `SidebarGroups.tsx`) MUST reside in an eagerly imported stylesheet (`styles.css`), NEVER only
 #     in a lazy-loaded chunk's stylesheet (`crossProject.css`), or first paint renders unstyled
 #     until the user triggers that lazy route once.
+#   - Settings → Advanced bounded-height scrollable cards (`HandoffsCard`, `SharesCard`):
+#     1. Both `.handoff-folders-scroll` (Secrets and commands) and `.share-list.share-list-scroll`
+#        (Shared conversations) declare a bounded `max-height`, `overflow-y: auto`, and explicit
+#        `overflow-x: hidden` across both desktop and compact mobile viewports.
+#     2. Card headers, descriptions, bulk-action toolbars, and status/error notes remain outside
+#        the scroll container so actions and context never scroll out of view.
+#     3. Empty states render no oversized scroll container; overflowing populated lists always
+#        scroll vertically inside the fixed height cap.
 # Mirrors:
 #   - `src/web/sideFollowUp.ts` (`effectiveOverflowX`, `scrollPaneHorizontalLocked`,
 #     `requiredOverflowX`, `buttonWrapValid`, `sidePanelHeaderPolicy`,
-#     `stylesheetLoaded`, `requiredStylesheetLoad`, `cssPlacementValid`, `styledBeforeFirstClick`)
-#   - `src/web/styles.css`, `src/web/taskBoard.css`, `src/web/dialogs.css`, `src/web/meetings.css`,
-#     `src/web/crossProject.css`
+#     `stylesheetLoaded`, `requiredStylesheetLoad`, `cssPlacementValid`, `styledBeforeFirstClick`,
+#     `settingsCardScrollPolicy`, `settingsScrollBoxValid`, `settingsCardScrollsWhenOverflow`)
+#   - `src/web/styles.css`, `src/web/handoffs.css`, `src/web/taskBoard.css`, `src/web/dialogs.css`,
+#     `src/web/meetings.css`, `src/web/crossProject.css`
 
 type ScrollPaneAxis is Data:
   AxisVerticalOnly{}
@@ -215,3 +224,39 @@ def styled_before_first_click(mount: ComponentMount, sheet: StylesheetLoad) -> B
       stylesheet_loaded(s, False{})
     case MountLazy{} _:
       True{}
+
+# Bounded-height scrollable Settings → Advanced cards (`HandoffsCard`, `SharesCard`).
+type SettingsScrollCard is Data:
+  CardHandoffs{}
+  CardShares{}
+
+type ScrollBoxSpec is Data:
+  BoxSpec{
+    has_max_height: Bool,
+    y_auto: Bool,
+    declared_x: OverflowXPolicy,
+    header_outside_scroll: Bool
+  }
+
+def settings_card_scroll_policy(card: SettingsScrollCard, compact: Bool) -> ScrollBoxSpec:
+  match card compact:
+    case _ _:
+      BoxSpec{True{}, True{}, OverflowXHidden{}, True{}}
+
+def settings_scroll_box_valid(spec: ScrollBoxSpec) -> Bool:
+  match spec:
+    case BoxSpec{True{}, True{}, declared_x, True{}}:
+      scroll_pane_horizontal_locked(AxisVerticalOnly{}, True{}, declared_x)
+    case _:
+      False{}
+
+def settings_card_scrolls_when_overflow(
+  has_items: Bool,
+  content_exceeds_cap: Bool,
+  spec: ScrollBoxSpec
+) -> Bool:
+  match has_items content_exceeds_cap:
+    case True{} True{}:
+      settings_scroll_box_valid(spec)
+    case _ _:
+      False{}

@@ -13463,6 +13463,15 @@ a.share-action {
   flex-wrap: wrap;
 }
 
+.share-list-bar .check-row {
+  align-items: center;
+  margin-bottom: 0;
+}
+
+.share-list-bar .check-row input[type='checkbox'] {
+  margin-top: 0;
+}
+
 .share-list {
   list-style: none;
   margin: 0;
@@ -13470,6 +13479,20 @@ a.share-action {
   border: 1px solid var(--border);
   border-radius: 12px;
   overflow: hidden;
+}
+
+/* Settings → Advanced → Shared conversations: cap the list height so long share histories
+   scroll vertically inside the card while the bulk-action bar stays fixed above. */
+.share-list.share-list-scroll {
+  max-height: min(360px, 50dvh);
+  overflow-y: auto;
+  overflow-x: hidden;
+}
+
+@media (max-width: 600px) {
+  .share-list.share-list-scroll {
+    max-height: min(300px, 50dvh);
+  }
 }
 
 /* Its words keep at least 12rem beside its buttons, else the buttons go under them (design language, 4). */
@@ -13489,9 +13512,18 @@ a.share-action {
   background: var(--surface);
 }
 
-.share-row > input {
+.share-row > input,
+.share-row-check > input {
   margin: 0;
   flex-shrink: 0;
+}
+
+.share-row-check {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  cursor: pointer;
 }
 
 .share-row-text {
@@ -13500,6 +13532,10 @@ a.share-action {
   gap: 1px;
   flex: 1 1 12rem;
   min-width: 0;
+}
+
+.share-row-text > .small {
+  overflow-wrap: anywhere;
 }
 
 .share-row-title {
@@ -13568,6 +13604,24 @@ a.share-row-title:focus-visible .inline-link-icon {
 @media (pointer: coarse) {
   a.share-row-title {
     min-height: 44px;
+  }
+
+  .share-list-bar .check-row,
+  .share-list-bar .small-button,
+  .share-list-scroll .share-row .small-button {
+    min-height: 44px;
+  }
+
+  .share-list-scroll .share-row-check {
+    min-width: 44px;
+    min-height: 44px;
+    margin: -6px -12px -6px -12px;
+  }
+}
+
+@media (max-width: 360px) {
+  .share-list-scroll .share-row-text {
+    flex-basis: 10rem;
   }
 }
 

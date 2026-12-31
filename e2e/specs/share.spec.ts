@@ -1156,3 +1156,190 @@ test.describe("Harness Relay's viewer of shared conversations", () => {
     await context.close();
   });
 });
+
+test.describe('Settings → Advanced → Shared conversations bounded scroll', () => {
+  test('caps list height, scrolls overflowing rows with pinned bulk bar, keeps sibling lists unaffected, and avoids horizontal overflow across 1280px, 768px, and 320px', async ({
+    page,
+    relay,
+  }) => {
+    await page.goto(`${relay.base}/#/settings/shares`);
+    const card = page.locator('#settings-shares');
+    await expect(card).toContainText('Nothing shared yet.');
+    // Empty state renders no scroll box.
+    await expect(card.locator('.share-list-scroll')).toHaveCount(0);
+
+    const now = Date.now();
+    const shares = Array.from({ length: 12 }, (_, i) => ({
+      id: `share-${String(i + 1).padStart(2, '0')}`,
+      kind: i % 3 === 0 ? 'project' : 'conversation',
+      conversationId: `conv-${i + 1}`,
+      groupId: i % 3 === 0 ? `grp-${i + 1}` : undefined,
+      title: `Shared review session #${i + 1} — quarterly architecture and launch readiness checklist`,
+      url: `https://share.harnessrelay.app/relay-e2e/${String(i + 1).padStart(32, 'a')}`,
+      gistUrl: `https://gist.github.com/relay-e2e/${String(i + 1).padStart(32, 'a')}`,
+      filesGist: i % 2 === 0 ? `${String(i + 1).padStart(32, 'b')}` : undefined,
+      files: i % 2 === 0 ? 3 : 0,
+      tasks: i % 3 === 0 ? 4 : undefined,
+      upTo: null,
+      unfinished: i === 5,
+      conversationGone: i === 4,
+      groupGone: false,
+      createdAt: now - (i + 1) * 3_600_000,
+    }));
+
+    await page.route('**/api/shares', async (route) => {
+      if (route.request().method() === 'GET') {
+        return route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify(shares),
+        });
+      }
+      await route.continue();
+    });
+
+    try {
+      await page.reload();
+      const list = card.locator('.share-list.share-list-scroll');
+      await expect(list).toBeVisible();
+      await expect(list.locator('.share-row')).toHaveCount(12);
+      // Sibling cards using `.share-list` stay unaffected.
+      await expect(page.locator('#settings-browsers .share-list-scroll')).toHaveCount(0);
+
+      for (const vp of [
+        { width: 1280, height: 800, maxCap: 360 },
+        { width: 768, height: 1024, maxCap: 360 },
+        { width: 320, height: 568, maxCap: 284 },
+      ]) {
+        await page.setViewportSize({ width: vp.width, height: vp.height });
+        const m = await list.evaluate((el) => {
+          const cs = getComputedStyle(el);
+          return {
+            overflowY: cs.overflowY,
+            overflowX: cs.overflowX,
+            clientHeight: el.clientHeight,
+            scrollHeight: el.scrollHeight,
+            scrollWidth: el.scrollWidth,
+            clientWidth: el.clientWidth,
+            docOverflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+          };
+        });
+        expect(m.overflowY, `overflowY at ${vp.width}px`).toBe('auto');
+        expect(m.overflowX, `overflowX at ${vp.width}px`).toBe('hidden');
+        expect(m.clientHeight, `capped height at ${vp.width}px`).toBeLessThanOrEqual(vp.maxCap + 1);
+        expect(m.scrollHeight, `scrolls vertically at ${vp.width}px`).toBeGreaterThan(m.clientHeight);
+        expect(m.scrollWidth, `no inner horizontal overflow at ${vp.width}px`).toBeLessThanOrEqual(m.clientWidth + 1);
+        expect(m.docOverflow, `no page horizontal overflow at ${vp.width}px`).toBeLessThanOrEqual(1);
+      }
+
+      // Scrolling down keeps the bulk-action bar pinned above the list, and selecting a row updates it.
+      await page.setViewportSize({ width: 1280, height: 800 });
+      await card.scrollIntoViewIfNeeded();
+      const bar = card.locator('.share-list-bar');
+      const offsetBefore = await bar.evaluate(
+        (b) => b.getBoundingClientRect().top - b.closest('#settings-shares')!.getBoundingClientRect().top,
+      );
+      const moved = await list.evaluate((el) => {
+        el.scrollTop = el.scrollHeight;
+        return el.scrollTop;
+      });
+      expect(moved).toBeGreaterThan(200);
+      const offsetAfter = await bar.evaluate(
+        (b) => b.getBoundingClientRect().top - b.closest('#settings-shares')!.getBoundingClientRect().top,
+      );
+      expect(Math.abs(offsetAfter - offsetBefore)).toBeLessThanOrEqual(1);
+
+      await list.locator('.share-row').last().locator('input[type="checkbox"]').check();
+      await expect(bar.getByRole('button', { name: 'Remove selected (1)' })).toBeEnabled();
+    } finally {
+      await page.unrouteAll({ behavior: 'ignoreErrors' });
+    }
+  });
+
+  test.describe('in zh-TW on touch phone', () => {
+    test.use({ lang: 'zh-TW', hasTouch: true, viewport: { width: 390, height: 844 } });
+
+    test('keeps 44px touch targets, bounded scroll height, and zero horizontal overflow at 390px and 320px', async ({ page, relay }) => {
+      const now = Date.now();
+      const shares = Array.from({ length: 10 }, (_, i) => ({
+        id: `zh-share-${i + 1}`,
+        kind: i % 2 === 0 ? 'project' : 'conversation',
+        conversationId: `zh-conv-${i + 1}`,
+        groupId: i % 2 === 0 ? `zh-grp-${i + 1}` : undefined,
+        title: `每週團隊會議紀錄與系統架構檢視分享第 ${i + 1} 回`,
+        url: `https://share.harnessrelay.app/relay-e2e/${String(i + 1).padStart(32, 'c')}`,
+        gistUrl: `https://gist.github.com/relay-e2e/${String(i + 1).padStart(32, 'c')}`,
+        files: i % 2 === 0 ? 2 : 0,
+        tasks: i % 2 === 0 ? 3 : undefined,
+        upTo: null,
+        unfinished: false,
+        conversationGone: false,
+        groupGone: false,
+        createdAt: now - (i + 1) * 3_600_000,
+      }));
+
+      await page.route('**/api/shares', async (route) => {
+        if (route.request().method() === 'GET') {
+          return route.fulfill({
+            status: 200,
+            contentType: 'application/json',
+            body: JSON.stringify(shares),
+          });
+        }
+        await route.continue();
+      });
+
+      try {
+        await page.goto(`${relay.base}/#/settings/shares`);
+        const card = page.locator('#settings-shares');
+        await expect(card.getByRole('heading', { name: '分享的對話' })).toBeVisible();
+        const list = card.locator('.share-list.share-list-scroll');
+        await expect(list).toBeVisible();
+
+        for (const vp of [
+          { width: 390, height: 844, maxCap: 300 },
+          { width: 320, height: 568, maxCap: 284 },
+        ]) {
+          await page.setViewportSize({ width: vp.width, height: vp.height });
+          const m = await list.evaluate((el) => ({
+            clientHeight: el.clientHeight,
+            scrollHeight: el.scrollHeight,
+            scrollWidth: el.scrollWidth,
+            clientWidth: el.clientWidth,
+            docOverflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+          }));
+          expect(m.clientHeight).toBeLessThanOrEqual(vp.maxCap + 1);
+          expect(m.scrollHeight).toBeGreaterThan(m.clientHeight);
+          expect(m.scrollWidth).toBeLessThanOrEqual(m.clientWidth + 1);
+          expect(m.docOverflow).toBeLessThanOrEqual(1);
+        }
+
+        // Coarse-pointer touch targets >= 44px (including per-row checkbox wrapper), and Select all stays vertically centered with Remove selected.
+        await page.setViewportSize({ width: 390, height: 844 });
+        const selectAll = card.locator('.share-list-bar .check-row');
+        const removeSelected = card.locator('.share-list-bar .small-button');
+        const rowCheck = list.locator('.share-row-check').first();
+        const controls = [
+          selectAll,
+          removeSelected,
+          rowCheck,
+          list.locator('a.share-row-title').first(),
+          list.locator('.share-row .small-button').first(),
+        ];
+        for (const ctrl of controls) {
+          const box = await ctrl.boundingBox();
+          expect(box).not.toBeNull();
+          expect(box!.height).toBeGreaterThanOrEqual(44);
+        }
+        const rowCheckBox = await rowCheck.boundingBox();
+        expect(rowCheckBox!.width).toBeGreaterThanOrEqual(44);
+        await rowCheck.tap();
+        await expect(removeSelected).toBeEnabled();
+        const [selectBox, removeBox] = await Promise.all([selectAll.boundingBox(), removeSelected.boundingBox()]);
+        expect(Math.abs(selectBox!.y + selectBox!.height / 2 - (removeBox!.y + removeBox!.height / 2))).toBeLessThanOrEqual(1.5);
+      } finally {
+        await page.unrouteAll({ behavior: 'ignoreErrors' });
+      }
+    });
+  });
+});

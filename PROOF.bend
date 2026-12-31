@@ -12420,6 +12420,61 @@ def Laws.css_placement_valid_iff_styled_before_first_click(mount, sheet):
     case UiLayout.MountLazy{} UiLayout.SheetLazy{}:
       {==}
 
+def Laws.settings_scroll_card_canonical_policy_valid(card, compact):
+  match card compact:
+    case UiLayout.CardHandoffs{} True{}:
+      {==}
+    case UiLayout.CardHandoffs{} False{}:
+      {==}
+    case UiLayout.CardShares{} True{}:
+      {==}
+    case UiLayout.CardShares{} False{}:
+      {==}
+
+def Laws.settings_scroll_unbounded_never_valid(y_auto, declared_x, header_out):
+  {==}
+
+def Laws.settings_scroll_visible_x_never_valid(has_cap, y_auto, header_out):
+  match has_cap y_auto header_out:
+    case True{} True{} True{}:
+      {==}
+    case True{} True{} False{}:
+      {==}
+    case True{} False{} _:
+      {==}
+    case False{} _ _:
+      {==}
+
+def Laws.settings_scroll_without_y_auto_never_valid(has_cap, declared_x, header_out):
+  match has_cap:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.settings_scroll_header_inside_never_valid(has_cap, y_auto, declared_x):
+  match has_cap y_auto:
+    case True{} True{}:
+      {==}
+    case True{} False{}:
+      {==}
+    case False{} _:
+      {==}
+
+def Laws.settings_scroll_empty_never_scrolls(overflow, spec):
+  {==}
+
+def Laws.settings_scroll_overflow_always_scrolls_for_canonical(card, compact):
+  match card compact:
+    case UiLayout.CardHandoffs{} True{}:
+      {==}
+    case UiLayout.CardHandoffs{} False{}:
+      {==}
+    case UiLayout.CardShares{} True{}:
+      {==}
+    case UiLayout.CardShares{} False{}:
+      {==}
+
 # --- Task map: density, semantic zoom, lineage highlighting, filtering & fullscreen details ---
 
 def Laws.task_map_complex_defaults_compact():
