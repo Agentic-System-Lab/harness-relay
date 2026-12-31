@@ -159,7 +159,7 @@ import { HtmlWidgetPanel } from './HtmlWidget';
 import { SideFollowUpPanel } from './SideFollowUpPanel';
 import { appendSideFollowUpDelta, upsertSideFollowUpMessage, upsertSideFollowUpThread, type SideFollowUpTarget } from '../sideFollowUp';
 import { buildDelegateReplyMessage, delegateAskAllowed, explainSideActionAllowed, resolveTechDepth } from '../../shared/communication';
-import { selectCoachingNudge } from '../../shared/coaching';
+import { isCoherentMultiStepChat, selectCoachingNudge } from '../../shared/coaching';
 import type { CoachingNudgeKind, CoachingSnapshot } from '../../shared/types';
 import { dismissCoachingNudge, readDismissedNudges } from '../coaching';
 import { MessageItem } from './MessageItem';
@@ -2113,18 +2113,22 @@ export function ChatView({
   // review's whole card comes after it; else after the last message (`digestBefore()`).
   const digestAt = focusOn ? digestBefore(conv.messages) : undefined;
   const focusNeeds = focusOn ? needsYou({ messages: conv.messages, pause: conv.pause, running }) : [];
-  const activeCoachingNudge =
-    focusOn && coachingSnapshot
-      ? selectCoachingNudge({
-          enabled: coachingSnapshot.enabled,
-          running,
-          hasPendingNeed: focusNeeds.length > 0,
-          signals: coachingSnapshot.signals,
-          dismissed: dismissedNudges,
-          conversationUserTurns: conv.messages.filter((m) => m.author.kind === 'user').length,
-          conversationInProject: Boolean(taskGroup),
-        })
-      : null;
+  const activeCoachingNudge = (() => {
+    if (!focusOn || !coachingSnapshot) return null;
+    const userTurnTexts = conv.messages
+      .filter((m) => m.author.kind === 'user')
+      .map((m) => m.parts.flatMap((p) => (p.type === 'text' ? [p.text] : [])).join(' '));
+    return selectCoachingNudge({
+      enabled: coachingSnapshot.enabled,
+      running,
+      hasPendingNeed: focusNeeds.length > 0,
+      signals: coachingSnapshot.signals,
+      dismissed: dismissedNudges,
+      conversationUserTurns: userTurnTexts.length,
+      conversationInProject: Boolean(taskGroup),
+      conversationCoherent: isCoherentMultiStepChat(userTurnTexts),
+    });
+  })();
   const focusDigest = focusOn ? (
     <FocusDigest
       convId={id}

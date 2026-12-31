@@ -14,7 +14,7 @@ import { crossProjectRequestAutoApplies } from '../shared/crossProject';
 import { discoveryBarMode, discoveryIsCompleted } from '../shared/projectDiscovery';
 import { workspaceAskHasContent } from '../shared/workspaceAsk';
 import { emptyBudgetUsage, normalizeBudgetLimit, roundUsd } from '../shared/budget';
-import { COACHING_SPLIT_PROJECT_MIN_TURNS } from '../shared/coaching';
+import { COACHING_SPLIT_PROJECT_MIN_TURNS, isCoherentMultiStepChat } from '../shared/coaching';
 import { parseCompactionUsage } from '../shared/compaction';
 import {
   applyReorder,
@@ -10140,17 +10140,6 @@ export class Store {
             AND json_extract(review, '$.status') = 'ready') AS reviewed_chats,
         (SELECT COUNT(*) FROM conversations WHERE branch IS NOT NULL AND branch != '') AS branched_chats,
         (SELECT COUNT(*) FROM side_follow_up_threads) AS side_follow_up_count,
-        (SELECT COUNT(*) FROM (
-           SELECT m.conversation_id
-             FROM messages m
-             JOIN conversations c ON c.id = m.conversation_id
-             LEFT JOIN conversation_groups g ON g.id = c.group_id
-            WHERE m.author_kind = 'user'
-              AND (g.task_since IS NULL)
-              AND NOT EXISTS (SELECT 1 FROM schedules sc WHERE sc.conversation_id = c.id)
-            GROUP BY m.conversation_id
-           HAVING COUNT(*) >= ?
-        )) AS long_standalone_chats,
         (SELECT COUNT(*) FROM memories WHERE state = 'active') AS memory_count,
         (SELECT COUNT(*)
            FROM memories
@@ -10159,22 +10148,55 @@ export class Store {
         (SELECT COUNT(*) FROM presets) AS custom_template_count,
         (SELECT COUNT(*) FROM schedules) AS schedule_count,
         (SELECT COUNT(*) FROM conversation_groups WHERE task_since IS NOT NULL) AS project_count`,
-    ).get(COACHING_SPLIT_PROJECT_MIN_TURNS) as Record<string, number>;
+    ).get() as Record<string, number>;
+
+    // Evaluate standalone long-chat coherence: only count non-project, non-schedule chats with >= 8 user turns
+    // whose turns actually form a coherent, related multi-step thread (not 8 unrelated scratchpad questions).
+    const candidateRows = this.stmt(
+      `SELECT m.conversation_id AS id
+         FROM messages m
+         JOIN conversations c ON c.id = m.conversation_id
+         LEFT JOIN conversation_groups g ON g.id = c.group_id
+        WHERE m.author_kind = 'user'
+          AND (g.task_since IS NULL)
+          AND NOT EXISTS (SELECT 1 FROM schedules sc WHERE sc.conversation_id = c.id)
+        GROUP BY m.conversation_id
+       HAVING COUNT(*) >= ?`,
+    ).all(COACHING_SPLIT_PROJECT_MIN_TURNS) as { id: string }[];
+
+    const userTurnsStmt = this.stmt(
+      `SELECT COALESCE(
+                (SELECT GROUP_CONCAT(p.text, ' ')
+                   FROM message_parts p
+                  WHERE p.message_id = m.id AND p.type = 'text'),
+                ''
+              ) AS text
+         FROM messages m
+        WHERE m.conversation_id = ? AND m.author_kind = 'user'
+        ORDER BY m.seq ASC`,
+    );
+
+    let longStandaloneChats = 0;
+    for (const cand of candidateRows) {
+      const turns = (userTurnsStmt.all(cand.id) as { text: string }[]).map((r) => r.text);
+      if (isCoherentMultiStepChat(turns)) longStandaloneChats += 1;
+    }
 
     let currentChatUserTurns: number | undefined;
     let currentChatInProject: boolean | undefined;
+    let currentChatCoherent: boolean | undefined;
     if (conversationId) {
       const convRow = this.stmt(
-        `SELECT
-          (SELECT COUNT(*) FROM messages WHERE conversation_id = ? AND author_kind = 'user') AS user_turns,
-          (SELECT CASE WHEN g.task_since IS NOT NULL THEN 1 ELSE 0 END
-             FROM conversations c
-             LEFT JOIN conversation_groups g ON g.id = c.group_id
-            WHERE c.id = ?) AS in_project`,
-      ).get(conversationId, conversationId) as { user_turns: number; in_project: number | null } | undefined;
-      if (convRow && convRow.in_project !== null) {
-        currentChatUserTurns = Number(convRow.user_turns ?? 0);
+        `SELECT CASE WHEN g.task_since IS NOT NULL THEN 1 ELSE 0 END AS in_project
+           FROM conversations c
+           LEFT JOIN conversation_groups g ON g.id = c.group_id
+          WHERE c.id = ?`,
+      ).get(conversationId) as { in_project: number } | undefined;
+      if (convRow) {
+        const turns = (userTurnsStmt.all(conversationId) as { text: string }[]).map((r) => r.text);
+        currentChatUserTurns = turns.length;
         currentChatInProject = Boolean(convRow.in_project);
+        currentChatCoherent = isCoherentMultiStepChat(turns);
       }
     }
 
@@ -10187,7 +10209,7 @@ export class Store {
       reviewedChats: Number(row?.reviewed_chats ?? 0),
       branchedChats: Number(row?.branched_chats ?? 0),
       sideFollowUpCount: Number(row?.side_follow_up_count ?? 0),
-      longStandaloneChats: Number(row?.long_standalone_chats ?? 0),
+      longStandaloneChats,
       memoryCount: Number(row?.memory_count ?? 0),
       userMemoryCount: Number(row?.user_memory_count ?? 0),
       customTemplateCount: Number(row?.custom_template_count ?? 0),
@@ -10195,6 +10217,7 @@ export class Store {
       projectCount: Number(row?.project_count ?? 0),
       ...(currentChatUserTurns !== undefined ? { currentChatUserTurns } : {}),
       ...(currentChatInProject !== undefined ? { currentChatInProject } : {}),
+      ...(currentChatCoherent !== undefined ? { currentChatCoherent } : {}),
     };
   }
 }

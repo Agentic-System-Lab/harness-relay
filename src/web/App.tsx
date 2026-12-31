@@ -260,6 +260,7 @@ function RelayApp() {
   const [pendingLeadStage, setPendingLeadStage] = useState<{ stage: import('../shared/types').CoachingStageId; nonce: number } | undefined>(
     undefined,
   );
+  const leadStageNonceRef = useRef(0);
   const leadAskOpenRef = useRef(leadAskOpen);
   leadAskOpenRef.current = leadAskOpen;
   const [leadAskWidth, setLeadAskWidth] = useState<number | undefined>(() => {
@@ -312,7 +313,7 @@ function RelayApp() {
   const startCoachingStage = useCallback((stage: import('../shared/types').CoachingStageId) => {
     setSidebarOpen(false);
     setLeadAskOpen(true);
-    setPendingLeadStage({ stage, nonce: Date.now() });
+    setPendingLeadStage({ stage, nonce: ++leadStageNonceRef.current });
   }, []);
   const applyLeadRouteDraft = useCallback(
     (

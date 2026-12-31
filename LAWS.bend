@@ -12482,3 +12482,18 @@ law coaching_handoff_draft_refused_for_modal_or_other:
 law coaching_handoff_project_name_only_on_new_project:
   for k: Coach.HandoffRouteKind
   {Coach.coaching_handoff_project_name_allowed(k, Coach.HandoffTargetNew{}) == False{} : Bool}
+
+law coaching_split_project_requires_coherence:
+  for tm: Bool
+  for ip: Bool
+  {Coach.split_project_eligible(tm, ip, False{}) == False{} : Bool}
+
+law coaching_split_project_excluded_in_project:
+  for tm: Bool
+  for c: Bool
+  {Coach.split_project_eligible(tm, True{}, c) == False{} : Bool}
+
+law coaching_split_project_requires_min_turns:
+  for ip: Bool
+  for c: Bool
+  {Coach.split_project_eligible(False{}, ip, c) == False{} : Bool}

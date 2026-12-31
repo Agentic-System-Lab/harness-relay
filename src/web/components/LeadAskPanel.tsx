@@ -149,6 +149,7 @@ export function LeadAskPanel({
   /** Local File objects uploaded in this Ask-Lead session so one-click handoffs can carry them directly into creation forms. */
   const [sessionFiles, setSessionFiles] = useState<PendingFile[]>([]);
   const consumedStageNonceRef = useRef<number>(0);
+  const stageResettingRef = useRef(false);
   const sendingRef = useRef(false);
   const mountedRef = useRef(true);
   const hasThreadRef = useRef(false);
@@ -187,6 +188,7 @@ export function LeadAskPanel({
     let retries = 0;
 
     const applyEvent = (ev: WorkspaceAskStreamEvent) => {
+      if (stageResettingRef.current) return;
       if (ev.type === 'thread') {
         hasThreadRef.current = true;
         const stillStreaming = ev.thread.messages.some((m) => m.status === 'streaming');
@@ -262,7 +264,7 @@ export function LeadAskPanel({
     api
       .workspaceAskThread(controller.signal)
       .then((loaded) => {
-        if (controller.signal.aborted || syncGenRef.current !== gen) return;
+        if (controller.signal.aborted || syncGenRef.current !== gen || stageResettingRef.current) return;
         hasThreadRef.current = true;
         setThread((prev) => {
           const merged = mergeWorkspaceAskThread(prev, loaded);
@@ -383,16 +385,16 @@ export function LeadAskPanel({
     });
   };
 
-  const submit = async (question = draft, coachingStage?: CoachingStageId) => {
+  const submit = async (question = draft) => {
     const text = question.trim();
-    const attachedNow = coachingStage ? [] : files;
+    const attachedNow = files;
     if ((!text && !attachedNow.length) || busy || sendingRef.current || noMembers) return;
     sendingRef.current = true;
     setError('');
     setSending(true);
     try {
       const uploads = attachedNow.length ? await readUploads(attachedNow, t.composer.readFailed) : undefined;
-      const updated = await api.askWorkspace(text, uploads, coachingStage);
+      const updated = await api.askWorkspace(text, uploads);
       if (!mountedRef.current) return;
       hasThreadRef.current = true;
       setThread((prev) => {
@@ -401,22 +403,20 @@ export function LeadAskPanel({
         return merged;
       });
       setLoadError('');
-      if (!coachingStage) {
-        if (attachedNow.length) {
-          setSessionFiles((prev) => {
-            const seen = new Set(prev.map(pendingFileKey));
-            const added = attachedNow.filter((f) => {
-              const k = pendingFileKey(f);
-              if (seen.has(k)) return false;
-              seen.add(k);
-              return true;
-            });
-            return added.length ? [...prev, ...added] : prev;
+      if (attachedNow.length) {
+        setSessionFiles((prev) => {
+          const seen = new Set(prev.map(pendingFileKey));
+          const added = attachedNow.filter((f) => {
+            const k = pendingFileKey(f);
+            if (seen.has(k)) return false;
+            seen.add(k);
+            return true;
           });
-        }
-        setDraft('');
-        setFiles([]);
+          return added.length ? [...prev, ...added] : prev;
+        });
       }
+      setDraft('');
+      setFiles([]);
       onUpdatedRef.current();
     } catch (e) {
       if (mountedRef.current) setError((e as Error).message);
@@ -426,22 +426,75 @@ export function LeadAskPanel({
     }
   };
 
+  // Every click on a Home 4-stage button clears Ask Lead history & attachments first and starts fresh from step 1.
+  const startStageCoaching = async (stage: CoachingStageId) => {
+    const prompt = t.coaching.stageCoachPrompts[stage].trim();
+    if (!prompt || sendingRef.current || !hasReadyMember) return;
+    sendingRef.current = true;
+    stageResettingRef.current = true;
+    setError('');
+    setSending(true);
+    if (ttsPlayer.getSnapshot().current?.sourceId?.startsWith('lead-ask:')) ttsPlayer.stop();
+    seenAnswersRef.current?.clear();
+    streamOffsetsRef.current.clear();
+    setSessionFiles([]);
+    setDraft('');
+    setFiles([]);
+    setThread((prev) => (prev ? { ...prev, messages: [] } : prev));
+    wasStreamingRef.current = false;
+    try {
+      if (streaming) {
+        await api.stopWorkspaceAsk();
+      }
+      let cleared: WorkspaceAskThread;
+      try {
+        cleared = await api.clearWorkspaceAsk();
+      } catch (e) {
+        if (e instanceof ApiError && e.status === 409) {
+          await api.stopWorkspaceAsk();
+          cleared = await api.clearWorkspaceAsk();
+        } else {
+          throw e;
+        }
+      }
+      if (!mountedRef.current) return;
+      hasThreadRef.current = true;
+      setThread(cleared);
+      stageResettingRef.current = false;
+      const updated = await api.askWorkspace(prompt, undefined, stage);
+      if (!mountedRef.current) return;
+      hasThreadRef.current = true;
+      setThread((prev) => {
+        const merged = mergeWorkspaceAskThread(prev, updated);
+        wasStreamingRef.current = merged.messages.some((m) => m.status === 'streaming');
+        return merged;
+      });
+      setLoadError('');
+      onUpdatedRef.current();
+    } catch (e) {
+      stageResettingRef.current = false;
+      if (mountedRef.current) setError((e as Error).message);
+    } finally {
+      stageResettingRef.current = false;
+      sendingRef.current = false;
+      if (mountedRef.current) setSending(false);
+    }
+  };
+
   // Auto-start guided coaching when the user clicked one of the 4 stage buttons on the Home coaching card.
   useEffect(() => {
     if (!pendingCoachingStage) return;
     if (consumedStageNonceRef.current === pendingCoachingStage.nonce) return;
-    if (thread === undefined) return;
-    if (noMembers) {
+    if (!hasReadyMember) {
       consumedStageNonceRef.current = pendingCoachingStage.nonce;
       onCoachingStageConsumed?.();
       return;
     }
-    if (busy || sendingRef.current) return;
+    if (sending || clearing || stopping || sendingRef.current) return;
     consumedStageNonceRef.current = pendingCoachingStage.nonce;
-    const prompt = t.coaching.stageCoachPrompts[pendingCoachingStage.stage];
     onCoachingStageConsumed?.();
-    void submit(prompt, pendingCoachingStage.stage);
-  }, [pendingCoachingStage, thread, noMembers, busy, t, onCoachingStageConsumed]);
+    void startStageCoaching(pendingCoachingStage.stage);
+  }, [pendingCoachingStage, hasReadyMember, sending, clearing, stopping, t, onCoachingStageConsumed]);
 
   const editMessage = async (messageId: string, question: string): Promise<boolean> => {
     const text = question.trim();

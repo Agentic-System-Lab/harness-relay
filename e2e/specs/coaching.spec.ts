@@ -51,19 +51,34 @@ test('AI collaboration coaching: 4-stage card, mindset tour, New chat playbooks,
   await expect(card).toBeVisible();
   await expect(page.locator('.home-workflows')).toHaveCount(0);
 
-  // 3. Clicking a stage button on Home opens Ask Lead for step-by-step stage coaching,
+  // 3. Clicking a stage button on Home clears prior Ask Lead history first, starts fresh step-by-step stage coaching,
   //    and clicking the Lead's one-click handoff route card pre-fills New chat (with prompt, folder, Lead review, & carried files)
   const handoffFolder = relay.workDir;
   let capturedStage: string | undefined;
+  const apiOrder: string[] = [];
   let mockedThread = {
     leadProvider: 'claude',
     leadName: 'Anthropic Claude Code',
     updatedAt: Date.now(),
-    messages: [] as Array<Record<string, unknown>>,
+    messages: [
+      { id: 'old-u1', seq: 1, role: 'user', text: 'Old unrelated question', status: 'done', createdAt: Date.now() - 5000 },
+      { id: 'old-a1', seq: 2, role: 'agent', text: 'Old answer from earlier', status: 'done', createdAt: Date.now() - 4000 },
+    ] as Array<Record<string, unknown>>,
   };
+  await page.route('**/api/workspace/ask/stop', async (route) => {
+    apiOrder.push('STOP');
+    await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(mockedThread) });
+  });
   await page.route('**/api/workspace/ask', async (route) => {
     const req = route.request();
+    if (req.method() === 'DELETE') {
+      apiOrder.push('DELETE');
+      mockedThread = { ...mockedThread, updatedAt: Date.now(), messages: [] };
+      await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(mockedThread) });
+      return;
+    }
     if (req.method() === 'POST') {
+      apiOrder.push('POST');
       const body = req.postDataJSON() as { question?: string; coachingStage?: string };
       capturedStage = body.coachingStage;
       mockedThread = {
@@ -124,6 +139,9 @@ test('AI collaboration coaching: 4-stage card, mindset tour, New chat playbooks,
   const leadPanel = page.locator('.lead-ask-panel');
   await expect(leadPanel).toBeVisible();
   await expect.poll(() => capturedStage).toBe('delegate');
+  expect(apiOrder).toEqual(['DELETE', 'POST']);
+  await expect(leadPanel).not.toContainText('Old unrelated question');
+  await expect(leadPanel).not.toContainText('Old answer from earlier');
   const handoffCard = leadPanel.locator('.lead-ask-route-card.is-handoff').first();
   await expect(handoffCard).toBeVisible();
   await expect(handoffCard).toContainText(handoffFolder);

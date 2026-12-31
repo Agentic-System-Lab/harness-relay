@@ -17104,5 +17104,17 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
         expect(workspaceAskProjectNameAllowed(k.ts, t.ts)).toBe(Boolean(coach.coaching_handoff_project_name_allowed!(k.bend, t.bend)));
       }
     }
+
+    // 9. Exhaustive cross-check of split_project_eligible (turns >= 8 && !inProject && coherent)
+    const { splitProjectEligible } = await import('../src/shared/coaching');
+    for (const turnsAtMin of bools) {
+      for (const inProject of bools) {
+        for (const coherent of bools) {
+          expect(splitProjectEligible({ userTurns: turnsAtMin ? 8 : 7, inProject, coherent })).toBe(
+            Boolean(coach.split_project_eligible!(turnsAtMin, inProject, coherent)),
+          );
+        }
+      }
+    }
   });
 });

@@ -10477,7 +10477,7 @@ export interface CoachingSignals {
   branchedChats: number;
   /** Private side follow-up threads started by the user. */
   sideFollowUpCount: number;
-  /** Standalone (non-project) conversations with 8 or more user turns. */
+  /** Standalone (non-project, non-schedule) conversations with 8 or more coherent/related user turns. */
   longStandaloneChats: number;
   /** Active (non-archived) long-term memories (including agent auto-saved notes). */
   memoryCount: number;
@@ -10493,6 +10493,8 @@ export interface CoachingSignals {
   currentChatUserTurns?: number;
   /** Whether the requested conversation already belongs to a project. */
   currentChatInProject?: boolean;
+  /** Whether the requested conversation's user turns form a coherent multi-step thread. */
+  currentChatCoherent?: boolean;
 }
 
 export interface CoachingStageStatus {

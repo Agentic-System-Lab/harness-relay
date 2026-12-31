@@ -9,9 +9,11 @@ import {
   isCoachingNudge,
   isCoachingPlaybook,
   isCoachingStage,
+  isCoherentMultiStepChat,
   isSpotlightStep,
   nextCoachingStage,
   selectCoachingNudge,
+  splitProjectEligible,
   spotlightStepNumber,
 } from '../src/shared/coaching';
 import {
@@ -199,16 +201,16 @@ describe('AI collaboration coaching & mindset progression', () => {
     ).toBeNull();
   });
 
-  it('scopes split-project nudge to the active chat so longStandaloneChats never leaks into projects or short chats', () => {
+  it('scopes split-project nudge to coherent multi-step chats so unrelated scratchpad chats, projects, or short chats never trigger', () => {
     const signals: CoachingSignals = {
       ...zeroSignals(),
       completedChats: 1,
       editableCompletedChats: 1,
       longStandaloneChats: 2,
     };
-    // Global (Home) evaluation sees longStandaloneChats
+    // Global (Home) evaluation sees coherent longStandaloneChats
     expect(selectCoachingNudge({ enabled: true, running: false, hasPendingNeed: false, signals })).toBe('split-project');
-    // Active chat inside a Project or with < 8 turns must NOT show split-project
+    // Active chat inside a Project, with < 8 turns, OR with 8+ UNRELATED turns must NOT show split-project
     expect(
       selectCoachingNudge({
         enabled: true,
@@ -217,6 +219,7 @@ describe('AI collaboration coaching & mindset progression', () => {
         signals,
         conversationUserTurns: 10,
         conversationInProject: true,
+        conversationCoherent: true,
       }),
     ).toBeNull();
     expect(
@@ -227,9 +230,21 @@ describe('AI collaboration coaching & mindset progression', () => {
         signals,
         conversationUserTurns: 2,
         conversationInProject: false,
+        conversationCoherent: true,
       }),
     ).toBeNull();
-    // Active standalone chat with >= 8 turns DOES show split-project
+    expect(
+      selectCoachingNudge({
+        enabled: true,
+        running: false,
+        hasPendingNeed: false,
+        signals,
+        conversationUserTurns: 9,
+        conversationInProject: false,
+        conversationCoherent: false,
+      }),
+    ).toBeNull();
+    // Active standalone chat with >= 8 coherent turns DOES show split-project
     expect(
       selectCoachingNudge({
         enabled: true,
@@ -238,8 +253,70 @@ describe('AI collaboration coaching & mindset progression', () => {
         signals: { ...signals, longStandaloneChats: 0 },
         conversationUserTurns: 8,
         conversationInProject: false,
+        conversationCoherent: true,
       }),
     ).toBe('split-project');
+    expect(splitProjectEligible({ userTurns: 8, inProject: false, coherent: true })).toBe(true);
+    expect(splitProjectEligible({ userTurns: 8, inProject: false, coherent: false })).toBe(false);
+
+    // Coherent zh-TW multi-step project thread -> true
+    expect(
+      isCoherentMultiStepChat([
+        '幫我規劃 Q3 新品上線企劃，包含市場分析、定價與發布排程',
+        '把市場分析那段補上競品比較表',
+        '接著寫新聞稿初稿',
+        '改一下新聞稿第二段的語氣，更正式一點',
+        '再幫我補 Q3 發布排程的檢查清單',
+        '好，那定價方案也整理成簡報大綱',
+        '把剛剛的檢查清單和簡報大綱合併成交付文件',
+        '最後再做一次全面風險審核',
+      ]),
+    ).toBe(true);
+
+    // Coherent English multi-step thread -> true
+    expect(
+      isCoherentMultiStepChat([
+        'Plan the checkout redesign with Stripe billing and mobile UX audit',
+        'Expand the Stripe billing migration risks from above',
+        'Draft the checkout error-state copy for declined cards',
+        'Now refine the checkout mobile layout wireframe',
+        'Add QA checklist items for Stripe webhook retries',
+        'Continue with rollout milestones for the checkout redesign',
+        'Revise the rollout timeline to fit two sprints',
+        'Summarize all checkout deliverables into a release brief',
+      ]),
+    ).toBe(true);
+
+    // 8 unrelated zh-TW scratchpad questions -> false
+    expect(
+      isCoherentMultiStepChat([
+        '幫我把這段英文翻譯成中文',
+        '推薦東京五天四夜自由行美食',
+        'Excel VLOOKUP 出現 N/A 怎麼解',
+        '寫一封祝同事生日快樂的訊息',
+        '解釋一下 0050 跟標普五百的差別',
+        'Python 怎麼把 JSON 轉成 CSV',
+        '推薦三本週末適合看的科幻小說',
+        '咖啡手沖水溫大概幾度比較好',
+      ]),
+    ).toBe(false);
+
+    // 8 unrelated English scratchpad questions -> false
+    expect(
+      isCoherentMultiStepChat([
+        'Translate this paragraph into Spanish',
+        'Best ramen shops near Shinjuku station',
+        'Fix VLOOKUP formula returning NA in Excel',
+        'Write a short birthday wish for a teammate',
+        'Explain index funds versus municipal bonds',
+        'Convert JSON lines to CSV in Python',
+        'Recommend three sci-fi novels for a flight',
+        'Ideal water temperature for pour-over coffee',
+      ]),
+    ).toBe(false);
+
+    // 8 short filler replies -> false
+    expect(isCoherentMultiStepChat(['ok', 'thanks', 'yes', 'sure', '好', '謝謝', '收到', 'ok'])).toBe(false);
   });
 
   it('enforces Home card, Lead Brief Coach, and Focus tip visibility invariants', () => {
@@ -452,13 +529,48 @@ describe('AI collaboration coaching & mindset progression', () => {
               ('m_rev_skip', 'c_branch', 3, 'system', 3, 'done', '{"status":"skipped","reason":"simple"}')`,
     ).run();
 
-    // 8 user turns on c_edit (counts), 9 on c_proj (excluded), 9 on c_sched (excluded)
+    // 8 coherent user turns on c_edit (counts), 8 unrelated scratchpad turns on c_branch (excluded!),
+    // 9 on c_proj (excluded), 9 on c_sched (excluded)
     const insUser = db.prepare(
       `INSERT INTO messages (id, conversation_id, seq, author_kind, created_at, status) VALUES (?, ?, ?, 'user', ?, 'done')`,
     );
-    for (let i = 0; i < 8; i++) insUser.run(`u_e_${i}`, 'c_edit', 10 + i, 10 + i);
-    for (let i = 0; i < 9; i++) insUser.run(`u_p_${i}`, 'c_proj', 10 + i, 10 + i);
-    for (let i = 0; i < 9; i++) insUser.run(`u_s_${i}`, 'c_sched', 10 + i, 10 + i);
+    const insPart = db.prepare(`INSERT INTO message_parts (message_id, idx, type, text) VALUES (?, 0, 'text', ?)`);
+    const coherentTurns = [
+      'Plan the Q3 launch roadmap and pricing matrix',
+      'Expand the Q3 launch risks and competitive pricing section',
+      'Next step: draft the launch announcement blog post',
+      'Refine the launch announcement tone for enterprise buyers',
+      'Add a Q3 rollout checklist for the launch',
+      'Continue with pricing FAQ bullets based on above',
+      'Merge the launch checklist and pricing FAQ into one handoff doc',
+      'Revise the final Q3 launch summary for executive review',
+    ];
+    const unrelatedTurns = [
+      'Translate this paragraph into French',
+      'Recommend Kyoto temples for autumn foliage',
+      'Explain how sourdough starter fermentation works',
+      'Write a birthday poem for my dog',
+      'Compare mechanical keyboard switches brown vs red',
+      'Debug an Excel pivot table date filter',
+      'List five stretches for lower back stiffness',
+      'What water temperature brews oolong tea best',
+    ];
+    for (let i = 0; i < coherentTurns.length; i++) {
+      insUser.run(`u_e_${i}`, 'c_edit', 10 + i, 10 + i);
+      insPart.run(`u_e_${i}`, coherentTurns[i]);
+    }
+    for (let i = 0; i < unrelatedTurns.length; i++) {
+      insUser.run(`u_b_${i}`, 'c_branch', 10 + i, 10 + i);
+      insPart.run(`u_b_${i}`, unrelatedTurns[i]);
+    }
+    for (let i = 0; i < 9; i++) {
+      insUser.run(`u_p_${i}`, 'c_proj', 10 + i, 10 + i);
+      insPart.run(`u_p_${i}`, coherentTurns[i % coherentTurns.length]);
+    }
+    for (let i = 0; i < 9; i++) {
+      insUser.run(`u_s_${i}`, 'c_sched', 10 + i, 10 + i);
+      insPart.run(`u_s_${i}`, coherentTurns[i % coherentTurns.length]);
+    }
 
     // Side follow-up thread
     db.prepare(
@@ -497,14 +609,21 @@ describe('AI collaboration coaching & mindset progression', () => {
     expect(sigEdit.projectCount).toBe(1);
     expect(sigEdit.currentChatUserTurns).toBe(8);
     expect(sigEdit.currentChatInProject).toBe(false);
+    expect(sigEdit.currentChatCoherent).toBe(true);
+
+    const sigBranch = store.coachingSignals('c_branch');
+    expect(sigBranch.currentChatUserTurns).toBe(8);
+    expect(sigBranch.currentChatCoherent).toBe(false);
 
     const sigProj = store.coachingSignals('c_proj');
     expect(sigProj.currentChatUserTurns).toBe(9);
     expect(sigProj.currentChatInProject).toBe(true);
+    expect(sigProj.currentChatCoherent).toBe(true);
 
     const sigUnknown = store.coachingSignals('does-not-exist');
     expect(sigUnknown.currentChatUserTurns).toBeUndefined();
     expect(sigUnknown.currentChatInProject).toBeUndefined();
+    expect(sigUnknown.currentChatCoherent).toBeUndefined();
   });
 
   it('wires Lead Brief Coach into buildPlannerPrompt and coaching snapshot into Ask Lead', () => {

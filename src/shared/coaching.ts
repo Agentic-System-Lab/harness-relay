@@ -24,8 +24,191 @@ import { designClarifyAllowed } from './designClarify';
 export const COACHING_TRY_FOLDER_MIN_CHATS = 2;
 /** Minimum completed single-member unreviewed chats before suggesting multi-role collaboration or Lead review. */
 export const COACHING_TRY_TEAM_REVIEW_MIN_CHATS = 2;
-/** Minimum user turns in a standalone chat before suggesting splitting into a multi-task project. */
+/** Minimum coherent/related user turns in a standalone chat before suggesting splitting into a multi-task project. */
 export const COACHING_SPLIT_PROJECT_MIN_TURNS = 8;
+/** Minimum fraction of follow-up turns connected via shared topic terms or continuation cues. */
+const COACHING_COHERENCE_MIN_LINK_RATIO = 0.5;
+/** Maximum trailing turns inspected for coherence so very long chats stay O(1) bounded. */
+const COACHING_COHERENCE_WINDOW = 24;
+
+const EN_STOP_WORDS = new Set([
+  'the',
+  'and',
+  'for',
+  'that',
+  'this',
+  'with',
+  'from',
+  'have',
+  'has',
+  'had',
+  'are',
+  'was',
+  'were',
+  'will',
+  'would',
+  'could',
+  'should',
+  'can',
+  'may',
+  'might',
+  'about',
+  'into',
+  'over',
+  'after',
+  'before',
+  'just',
+  'also',
+  'very',
+  'more',
+  'some',
+  'any',
+  'all',
+  'our',
+  'your',
+  'you',
+  'they',
+  'them',
+  'their',
+  'what',
+  'when',
+  'where',
+  'which',
+  'who',
+  'why',
+  'how',
+  'please',
+  'help',
+  'need',
+  'want',
+  'make',
+  'give',
+  'tell',
+  'show',
+  'write',
+  'create',
+  'thanks',
+  'thank',
+  'hello',
+  'hey',
+  'okay',
+  'sure',
+  'yes',
+  'not',
+  'but',
+  'out',
+  'use',
+  'using',
+  'get',
+  'got',
+  'one',
+  'two',
+  'three',
+  'new',
+  'good',
+  'like',
+]);
+
+const CJK_STOP_CHARS = new Set(
+  '的了是在我你他她它這那也都就不有和與把給請幫一個嗎呢啊吧嘛喔哦嗯好謝謝收到了再更很最從對到讓跟把被用做看寫想問說點下上中前後左右'.split(
+    '',
+  ),
+);
+
+const CONTINUATION_CUE_RE =
+  /(?:接著|繼續|下一步|承上|上面|剛剛|剛才|前一步|上一輪|上一版|這份|那份|這段|那段|改一下|再改|再補|再幫|調整一下|微調|修改|補充|合併|延續|最後再|基於剛剛|根據上面|\b(?:next step|continue|keep going|from above|above|earlier|previous|based on that|revise|refine|adjust|update it|update the|merge those|now add|now write|follow up|part \d|step \d)\b)/i;
+
+/**
+ * Extracts distinctive topical terms from a single user message for cross-turn coherence scoring.
+ * Supports both Latin/ASCII words (length >= 3, stop-word filtered) and CJK 2-character bigrams
+ * (excluding filler particle characters).
+ */
+export function extractCoherenceTerms(text: string): Set<string> {
+  const terms = new Set<string>();
+  const lower = text.toLowerCase();
+  const asciiMatches = lower.match(/[a-z0-9][a-z0-9_-]{1,31}/g);
+  if (asciiMatches) {
+    for (const tok of asciiMatches) {
+      if (tok.length < 3) continue;
+      if (/^\d+$/.test(tok)) continue;
+      if (EN_STOP_WORDS.has(tok)) continue;
+      terms.add(tok);
+    }
+  }
+  const cjkRuns = text.match(/[\u3400-\u9fff\uf900-\ufaff]+/g);
+  if (cjkRuns) {
+    for (const run of cjkRuns) {
+      const chars = [...run].filter((ch) => !CJK_STOP_CHARS.has(ch));
+      for (let i = 0; i + 1 < chars.length; i++) {
+        terms.add(chars[i]! + chars[i + 1]!);
+      }
+    }
+  }
+  return terms;
+}
+
+function windowCoherent(turns: readonly string[]): boolean {
+  if (turns.length < COACHING_SPLIT_PROJECT_MIN_TURNS) return false;
+  const termSets = turns.map(extractCoherenceTerms);
+  const docFreq = new Map<string, number>();
+  for (const set of termSets) {
+    for (const term of set) {
+      docFreq.set(term, (docFreq.get(term) ?? 0) + 1);
+    }
+  }
+  let recurringTerms = 0;
+  let coreTerms = 0;
+  for (const count of docFreq.values()) {
+    if (count >= 2) recurringTerms += 1;
+    if (count >= 3) coreTerms += 1;
+  }
+  // Must have a genuine recurring subject (either >= 2 terms appearing in 2+ turns, or >= 1 core term in 3+ turns)
+  if (recurringTerms < 2 && coreTerms < 1) return false;
+
+  const seenTerms = new Set<string>(termSets[0]);
+  let linkedFollowUps = 0;
+  for (let i = 1; i < turns.length; i++) {
+    const currentTerms = termSets[i]!;
+    let sharesTopic = false;
+    for (const term of currentTerms) {
+      if (seenTerms.has(term)) {
+        sharesTopic = true;
+        break;
+      }
+    }
+    if (sharesTopic || CONTINUATION_CUE_RE.test(turns[i]!)) {
+      linkedFollowUps += 1;
+    }
+    for (const term of currentTerms) seenTerms.add(term);
+  }
+  const requiredLinks = Math.ceil((turns.length - 1) * COACHING_COHERENCE_MIN_LINK_RATIO);
+  return linkedFollowUps >= requiredLinks;
+}
+
+/**
+ * Pure deterministic detector deciding whether a standalone chat's user turns represent a coherent,
+ * related multi-step thread (suitable for splitting into a Project) rather than 8+ unrelated
+ * scratchpad questions or short filler acknowledgements.
+ */
+export function isCoherentMultiStepChat(turns: readonly string[]): boolean {
+  if (turns.length < COACHING_SPLIT_PROJECT_MIN_TURNS) return false;
+  const bounded = turns.length > COACHING_COHERENCE_WINDOW ? turns.slice(-COACHING_COHERENCE_WINDOW) : turns;
+  if (windowCoherent(bounded)) return true;
+  // Also allow a chat that started with a few unrelated warm-up questions before settling into 8+ coherent turns.
+  if (bounded.length > COACHING_SPLIT_PROJECT_MIN_TURNS) {
+    return windowCoherent(bounded.slice(-COACHING_SPLIT_PROJECT_MIN_TURNS));
+  }
+  return false;
+}
+
+/**
+ * Pure gate (`split_project_eligible` in `bend/coaching.bend`):
+ * `split-project` fires for an active chat ONLY when it has >= 8 turns, is NOT already in a project,
+ * AND its user turns are topically coherent/related.
+ */
+export function splitProjectEligible(p: { userTurns: number; inProject: boolean; coherent: boolean }): boolean {
+  return p.userTurns >= COACHING_SPLIT_PROJECT_MIN_TURNS && !p.inProject && p.coherent;
+}
 /** Minimum completed chats before suggesting reviewing/pinning auto-saved long-term memories. */
 export const COACHING_SAVE_MEMORY_MIN_CHATS = 3;
 /** Minimum completed chats before suggesting automating repeating work. */
@@ -132,18 +315,22 @@ export function selectCoachingNudge(p: {
   dismissed?: ReadonlySet<CoachingNudgeKind>;
   conversationUserTurns?: number;
   conversationInProject?: boolean;
+  conversationCoherent?: boolean;
 }): CoachingNudgeKind | null {
   if (!p.enabled || p.running || p.hasPendingNeed) return null;
   const dismissed = p.dismissed;
   const s = p.signals;
   const userTurns = p.conversationUserTurns ?? s.currentChatUserTurns ?? 0;
   const inProject = p.conversationInProject ?? s.currentChatInProject ?? false;
+  const coherent = p.conversationCoherent ?? s.currentChatCoherent ?? false;
   const scopedChat =
     p.conversationUserTurns !== undefined ||
     p.conversationInProject !== undefined ||
+    p.conversationCoherent !== undefined ||
     s.currentChatUserTurns !== undefined ||
-    s.currentChatInProject !== undefined;
-  const splitEligible = scopedChat ? userTurns >= COACHING_SPLIT_PROJECT_MIN_TURNS && !inProject : s.longStandaloneChats > 0;
+    s.currentChatInProject !== undefined ||
+    s.currentChatCoherent !== undefined;
+  const splitEligible = scopedChat ? splitProjectEligible({ userTurns, inProject, coherent }) : s.longStandaloneChats > 0;
 
   if (
     s.completedChats >= COACHING_TRY_FOLDER_MIN_CHATS &&

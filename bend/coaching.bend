@@ -283,3 +283,11 @@ def coaching_handoff_project_name_allowed(kind: HandoffRouteKind, target: Handof
       True{}
     case _ _:
       False{}
+
+# Split-project nudge gate: requires >= 8 user turns, NOT already in a project, AND topical coherence.
+def split_project_eligible(turns_at_min: Bool, in_project: Bool, coherent: Bool) -> Bool:
+  match turns_at_min in_project coherent:
+    case True{} False{} True{}:
+      True{}
+    case _ _ _:
+      False{}

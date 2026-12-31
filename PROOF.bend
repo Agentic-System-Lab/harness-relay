@@ -16293,3 +16293,22 @@ def Laws.coaching_handoff_project_name_only_on_new_project(k):
     case Coach.HandoffKindOther{}:
       {==}
 
+def Laws.coaching_split_project_requires_coherence(tm, ip):
+  match tm ip:
+    case False{} _:
+      {==}
+    case True{} False{}:
+      {==}
+    case True{} True{}:
+      {==}
+
+def Laws.coaching_split_project_excluded_in_project(tm, c):
+  match tm:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.coaching_split_project_requires_min_turns(ip, c):
+  {==}
+

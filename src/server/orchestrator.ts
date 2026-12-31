@@ -14781,6 +14781,12 @@ export class Orchestrator {
       if (leadPaused) throw new HttpError(409, t().leadPaused(leadName));
       throw new HttpError(409, t().workspaceAskBusy);
     }
+    // Interactive stage coaching always starts from a clean slate so prior Ask Lead history never carries over.
+    if (coachingStage) {
+      const cleared = this.store.clearWorkspaceAsk(this.workspaceAskFallbackLead());
+      if (!cleared.ok) throw new HttpError(409, t().workspaceAskBusy);
+      removeWorkspaceAskAttachments();
+    }
     // Write isolated attachments before persisting the turn so any disk error leaves no orphan DB row.
     const savedFiles = decoded.length ? writeAttachmentsIn(workspaceAskAttachmentsDir(), decoded) : [];
     const lang = currentLang();
