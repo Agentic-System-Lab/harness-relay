@@ -388,6 +388,24 @@ export function coachingHomeCardVisible(p: {
 }
 
 /**
+ * Whether the 4 team workflow playbooks strip ("Try a team workflow") is shown on New chat:
+ * only while coaching mode is on, the coaching snapshot has loaded, not all 4 behavioral
+ * milestones are complete, the question box is empty, and the chat is not being created inside
+ * a project. Mirrors `coaching_new_chat_playbooks_visible` in `bend/coaching.bend`.
+ */
+export function coachingNewChatPlaybooksVisible(p: {
+  enabled: boolean;
+  snapshotLoaded: boolean;
+  completedCount: number;
+  hasQuestion: boolean;
+  inProject: boolean;
+}): boolean {
+  return (
+    p.enabled && p.snapshotLoaded && p.completedCount >= 0 && p.completedCount < COACHING_STAGES.length && !p.hasQuestion && !p.inProject
+  );
+}
+
+/**
  * Whether the Lead Brief Coach guidance is active during Auto Team design:
  * strictly subordinate to `designClarifyAllowed` — never activates when coaching is off, for
  * scheduled/unattended runs, after explicit skip, or once the clarification cap is reached.

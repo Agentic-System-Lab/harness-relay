@@ -12094,6 +12094,51 @@ law coaching_dismissed_hides_home_card:
   for done: Bool
   {Coach.coaching_home_card_visible(e, r, done, True{}) == False{} : Bool}
 
+law coaching_off_hides_new_chat_playbooks:
+  for sl: Bool
+  for done: Bool
+  for hq: Bool
+  for ip: Bool
+  {Coach.coaching_new_chat_playbooks_visible(False{}, sl, done, hq, ip) == False{} : Bool}
+
+law coaching_unloaded_hides_new_chat_playbooks:
+  for e: Bool
+  for done: Bool
+  for hq: Bool
+  for ip: Bool
+  {Coach.coaching_new_chat_playbooks_visible(e, False{}, done, hq, ip) == False{} : Bool}
+
+law coaching_all_done_hides_new_chat_playbooks:
+  for e: Bool
+  for sl: Bool
+  for hq: Bool
+  for ip: Bool
+  {Coach.coaching_new_chat_playbooks_visible(e, sl, True{}, hq, ip) == False{} : Bool}
+
+law coaching_all_four_stages_hide_new_chat_playbooks:
+  for e: Bool
+  for sl: Bool
+  for hq: Bool
+  for ip: Bool
+  {Coach.coaching_new_chat_playbooks_visible(e, sl, Coach.all_stages_done(True{}, True{}, True{}, True{}), hq, ip) == False{} : Bool}
+
+law coaching_question_hides_new_chat_playbooks:
+  for e: Bool
+  for sl: Bool
+  for done: Bool
+  for ip: Bool
+  {Coach.coaching_new_chat_playbooks_visible(e, sl, done, True{}, ip) == False{} : Bool}
+
+law coaching_project_hides_new_chat_playbooks:
+  for e: Bool
+  for sl: Bool
+  for done: Bool
+  for hq: Bool
+  {Coach.coaching_new_chat_playbooks_visible(e, sl, done, hq, True{}) == False{} : Bool}
+
+law coaching_new_chat_playbooks_visible_when_incomplete_and_ready:
+  {Coach.coaching_new_chat_playbooks_visible(True{}, True{}, False{}, False{}, False{}) == True{} : Bool}
+
 law coaching_next_stage_none_when_all_done:
   {Coach.next_stage(True{}, True{}, True{}, True{}) == Coach.StageNone{} : Coach.StageId}
 

@@ -16698,6 +16698,7 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
       nextCoachingStage,
       selectCoachingNudge,
       coachingHomeCardVisible,
+      coachingNewChatPlaybooksVisible,
       coachingBriefCoachActive,
       coachingFocusTipVisible,
     } = await import('../src/shared/coaching');
@@ -16841,6 +16842,67 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
               dismissed,
             });
             expect(tsVis).toBe(Boolean(coach.coaching_home_card_visible!(enabled, hasReadyMember, allDone, dismissed)));
+          }
+        }
+      }
+    }
+
+    // 2b. Exhaustive New chat 4-playbook strip visibility (all 32 boolean combinations + all 16 stage vectors)
+    for (const enabled of bools) {
+      for (const snapshotLoaded of bools) {
+        for (const allDone of bools) {
+          for (const hasQuestion of bools) {
+            for (const inProject of bools) {
+              const bendVis = Boolean(coach.coaching_new_chat_playbooks_visible!(enabled, snapshotLoaded, allDone, hasQuestion, inProject));
+              const counts = allDone ? [4, 5] : [0, 1, 2, 3];
+              for (const completedCount of counts) {
+                expect(
+                  coachingNewChatPlaybooksVisible({
+                    enabled,
+                    snapshotLoaded,
+                    completedCount,
+                    hasQuestion,
+                    inProject,
+                  }),
+                ).toBe(bendVis);
+              }
+            }
+          }
+        }
+      }
+    }
+    for (const d of bools) {
+      for (const o of bools) {
+        for (const tr of bools) {
+          for (const c of bools) {
+            const stages = evaluateCoachingStages({
+              completedChats: 0,
+              editableCompletedChats: 0,
+              chatsWithAttachments: d ? 1 : 0,
+              repliesWithFileChanges: 0,
+              multiMemberChats: o ? 1 : 0,
+              reviewedChats: 0,
+              branchedChats: tr ? 1 : 0,
+              sideFollowUpCount: 0,
+              longStandaloneChats: 0,
+              memoryCount: 0,
+              userMemoryCount: c ? 1 : 0,
+              customTemplateCount: 0,
+              scheduleCount: 0,
+              projectCount: 0,
+            });
+            const completedCount = stages.filter((s) => s.done).length;
+            const bendAllDone = Boolean(coach.all_stages_done!(d, o, tr, c));
+            expect(completedCount === 4).toBe(bendAllDone);
+            expect(
+              coachingNewChatPlaybooksVisible({
+                enabled: true,
+                snapshotLoaded: true,
+                completedCount,
+                hasQuestion: false,
+                inProject: false,
+              }),
+            ).toBe(Boolean(coach.coaching_new_chat_playbooks_visible!(true, true, bendAllDone, false, false)));
           }
         }
       }
