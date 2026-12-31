@@ -286,3 +286,90 @@ export function workspaceAskButtonStatus(
   if (latestUnreadKind === 'workspaceAsk') return 'unread';
   return 'idle';
 }
+
+/** Category top-level headings in Settings (not individual feature cards, except `apps`, `notifications`, `appearance` which also own cards). */
+const GUIDE_CATEGORY_ONLY_SECTIONS = new Set<string>(['members', 'teams', 'advanced']);
+const PROVIDER_SET = new Set<string>(PROVIDERS);
+
+/** Non-provider Settings cards that `HARNESS_RELAY_GUIDE` must document so Ask the Lead Member never misses a feature. */
+export const WORKSPACE_ASK_GUIDE_SETTINGS_CARDS: readonly string[] = WORKSPACE_ASK_SETTINGS_SECTIONS.filter(
+  (s) => !GUIDE_CATEGORY_ONLY_SECTIONS.has(s) && !PROVIDER_SET.has(s),
+);
+
+export interface WorkspaceAskGuideAudit {
+  complete: boolean;
+  missingCards: string[];
+  missingApps: string[];
+  missingLibrary: string[];
+  missingActions: string[];
+  missingProjectSections: string[];
+  invalidRefs: string[];
+}
+
+/**
+ * Pure completeness gate (`workspace_ask_guide_complete` in `bend/features.bend`):
+ * the built-in Ask-the-Lead feature guide is complete iff every Settings card, Common app,
+ * Tool library item, action target, and project section is documented AND every route target
+ * referenced in the guide passes live allowlist validation.
+ */
+export function workspaceAskGuideComplete(input: {
+  cardsOk: boolean;
+  appsOk: boolean;
+  libraryOk: boolean;
+  actionsOk: boolean;
+  sectionsOk: boolean;
+  refsValid: boolean;
+}): boolean {
+  return input.cardsOk && input.appsOk && input.libraryOk && input.actionsOk && input.sectionsOk && input.refsValid;
+}
+
+/**
+ * Audits `HARNESS_RELAY_GUIDE` against the live Ask-the-Lead route allowlists so newly added
+ * Settings cards, Common apps, Tool library items, actions, or project sections cannot silently
+ * fall out of sync, and no typo/dead route can sneak into the guide prompt.
+ */
+export function auditWorkspaceAskGuide(guide: string): WorkspaceAskGuideAudit {
+  const missingCards = WORKSPACE_ASK_GUIDE_SETTINGS_CARDS.filter((card) => !guide.includes(`"${card}"`));
+  const missingApps = WORKSPACE_ASK_APPS_ITEMS.filter((item) => !guide.includes(`"apps/${item}"`));
+  const missingLibrary = WORKSPACE_ASK_LIBRARY_ITEMS.filter((item) => !guide.includes(`"tools/${item}"`));
+  const missingActions = WORKSPACE_ASK_ACTION_TARGETS.filter((act) => !guide.includes(`action: "${act}"`));
+  const missingProjectSections = WORKSPACE_ASK_PROJECT_SECTIONS.filter((sec) => !guide.includes(`"${sec}"`));
+
+  const invalidRefs: string[] = [];
+  // Check every `settings: "a", "b"` list in the guide.
+  for (const m of guide.matchAll(/\bsettings:\s*((?:"[^"]+"(?:\s*,\s*)?)+)/g)) {
+    for (const q of m[1]!.matchAll(/"([^"]+)"/g)) {
+      const target = q[1]!;
+      if (!isValidWorkspaceSettingsTarget(target)) invalidRefs.push(`settings:${target}`);
+    }
+  }
+  // Check every standalone `"apps/..."` and `"tools/..."` reference in the guide.
+  for (const m of guide.matchAll(/"((?:apps|tools)\/[^"]+)"/g)) {
+    const target = m[1]!;
+    if (!isValidWorkspaceSettingsTarget(target)) invalidRefs.push(`settings:${target}`);
+  }
+  // Check every `action: "..."` reference in the guide.
+  for (const m of guide.matchAll(/\baction:\s*"([^"]+)"/g)) {
+    const target = m[1]!;
+    if (!isValidWorkspaceActionTarget(target)) invalidRefs.push(`action:${target}`);
+  }
+
+  const complete = workspaceAskGuideComplete({
+    cardsOk: missingCards.length === 0,
+    appsOk: missingApps.length === 0,
+    libraryOk: missingLibrary.length === 0,
+    actionsOk: missingActions.length === 0,
+    sectionsOk: missingProjectSections.length === 0,
+    refsValid: invalidRefs.length === 0,
+  });
+
+  return {
+    complete,
+    missingCards,
+    missingApps,
+    missingLibrary,
+    missingActions,
+    missingProjectSections,
+    invalidRefs,
+  };
+}
