@@ -271,11 +271,12 @@ test.describe('the guided tour', () => {
     await expect(tour(page)).toContainText('link projects for lead relays');
     await expect(tour(page)).toContainText('ask the lead, or share');
     await expect(tour(page)).toContainText('tasks auto-advance');
-    // Automations: schedules, events, quiet runs, Attention Digest, and optional soft budget in More settings.
+    // Automations: schedules, mail, files, inbound channels, quiet runs, cross-chat outbox in Inbox, and soft budgets.
     await listed(page, 'Automations').click();
-    await expect(tour(page)).toContainText('Quiet background runs');
-    await expect(tour(page)).toContainText('Attention Digest');
-    await expect(tour(page)).toContainText('soft budget');
+    await expect(tour(page)).toContainText('inbound channels');
+    await expect(tour(page)).toContainText('Quiet runs suppress empty alerts');
+    await expect(tour(page)).toContainText('cross-chat outbox items in Inbox');
+    await expect(tour(page)).toContainText('soft budgets');
     // Connect other devices: updated in v90 with 2-step Tailscale setup and Home Screen session restore.
     await expect(listed(page, 'Connect other devices')).toContainText('Updated');
     await listed(page, 'Connect other devices').click();
@@ -286,10 +287,11 @@ test.describe('the guided tour', () => {
     await expect(tour(page)).toContainText('RLM');
     await expect(tour(page)).not.toContainText('long-term memory');
     await expect(tour(page)).not.toContainText('background jobs');
-    // Customize settings (the last topic): Tools, Notifications quiet runs, and 30 limits under Advanced.
+    // Customize settings (the last topic): Tools (including action guard), and channels & limits in Advanced.
     await listed(page, 'Customize settings').click();
     await expect(tour(page)).toContainText('tools (MCP, skills, memory');
-    await expect(tour(page)).toContainText('30 limits in Advanced');
+    await expect(tour(page)).toContainText('action guard, hooks, checks');
+    await expect(tour(page)).toContainText('channels & limits in Advanced');
     await expect(tour(page).getByRole('link', { name: 'Open Tool library' })).toHaveAttribute('href', /#\/settings\/tools$/);
     await expect(tour(page).getByRole('link', { name: 'Open Runtime limits' })).toHaveAttribute('href', /#\/settings\/limits$/);
     await tour(page).getByRole('link', { name: 'Open Runtime limits' }).click();
