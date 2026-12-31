@@ -97,20 +97,11 @@ export function dismissCoachingNudge(kind: CoachingNudgeKind): Set<CoachingNudge
   return next;
 }
 
-export type CoachingStageAction = { kind: 'playbook'; playbook: CoachingPlaybookId } | { kind: 'project' };
+export type CoachingStageAction = { kind: 'coach'; stage: CoachingStageId };
 
-/** Recommended hands-on starter action for each of the four behavioral milestones. */
+/** Clicking any of the four behavioral milestones launches interactive step-by-step Lead coaching. */
 export function actionForCoachingStage(stage: CoachingStageId): CoachingStageAction {
-  switch (stage) {
-    case 'delegate':
-      return { kind: 'playbook', playbook: 'brief-review' };
-    case 'orchestrate':
-      return { kind: 'playbook', playbook: 'compare-options' };
-    case 'trust':
-      return { kind: 'playbook', playbook: 'live-prototype' };
-    case 'compound':
-      return { kind: 'project' };
-  }
+  return { kind: 'coach', stage };
 }
 
 export interface CoachingNudgeTarget {

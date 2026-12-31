@@ -12470,3 +12470,15 @@ law coaching_dismissed_branch_never_returned:
   for ea: Bool
   for eb: Bool
   {Coach.is_nudge_branch(Coach.select_coaching_nudge(en, run, need, ef, df, et, dt, ep, dp, em, dm, ea, da, eb, True{})) == False{} : Bool}
+
+law coaching_handoff_draft_refused_for_non_action:
+  for t: Coach.HandoffTarget
+  {Coach.coaching_handoff_draft_allowed(Coach.HandoffKindOther{}, t) == False{} : Bool}
+
+law coaching_handoff_draft_refused_for_modal_or_other:
+  for k: Coach.HandoffRouteKind
+  {Coach.coaching_handoff_draft_allowed(k, Coach.HandoffTargetOther{}) == False{} : Bool}
+
+law coaching_handoff_project_name_only_on_new_project:
+  for k: Coach.HandoffRouteKind
+  {Coach.coaching_handoff_project_name_allowed(k, Coach.HandoffTargetNew{}) == False{} : Bool}

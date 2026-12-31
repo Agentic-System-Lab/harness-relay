@@ -387,6 +387,60 @@
   outline-offset: -2px;
 }
 
+.lead-ask-route-card.is-handoff {
+  border-color: color-mix(in srgb, var(--info) 45%, var(--border));
+  background: color-mix(in srgb, var(--info) 5%, var(--surface));
+}
+
+.lead-ask-handoff-prompt-box {
+  display: block;
+  padding: 6px 8px;
+  border-radius: 8px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  margin-top: 2px;
+}
+
+.lead-ask-handoff-prompt {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  color: var(--text);
+  line-height: 1.45;
+}
+
+.lead-ask-handoff-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-top: 4px;
+}
+
+.lead-ask-handoff-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+.lead-ask-handoff-cta {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-top: 6px;
+  color: var(--text);
+  font-weight: 600;
+}
+
 .lead-ask-route-icon {
   flex: none;
   margin-top: 2px;

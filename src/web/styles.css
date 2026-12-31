@@ -21000,6 +21000,12 @@ mark.side-follow-up-mark:focus-visible {
   display: flex;
 }
 
+.coaching-stage-coach-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
 .coaching-nudge-strip,
 .focus-coaching-tip {
   margin-top: 12px;

@@ -38,7 +38,7 @@ import { LogoSpinner } from './components/Logo';
 import { GitInstallDialog } from './components/GitInstallDialog';
 import { NewChat, emptyChatDraft } from './components/NewChat';
 import { NewProject, emptyProjectDraft } from './components/NewProject';
-import { NewSchedule, type NewAutomationDraft } from './components/NewSchedule';
+import { NewSchedule, createAutomationDraft, type NewAutomationDraft } from './components/NewSchedule';
 import { SignIn } from './components/SignIn';
 import { SeasonalBackdrop } from './components/SeasonalBackdrop';
 import { MemberProfileProvider } from './components/MemberAvatar';
@@ -257,6 +257,9 @@ function RelayApp() {
   const openReport = useCallback((kind?: ReportKind) => setReportOpen({ kind }), []);
   // Global read-only Ask the Lead Member right-hand side panel (runs in the background on the server).
   const [leadAskOpen, setLeadAskOpen] = useState(false);
+  const [pendingLeadStage, setPendingLeadStage] = useState<{ stage: import('../shared/types').CoachingStageId; nonce: number } | undefined>(
+    undefined,
+  );
   const leadAskOpenRef = useRef(leadAskOpen);
   leadAskOpenRef.current = leadAskOpen;
   const [leadAskWidth, setLeadAskWidth] = useState<number | undefined>(() => {
@@ -306,14 +309,48 @@ function RelayApp() {
     setChatDraft({ ...emptyChatDraft, pendingPlaybook: playbook });
     navigate({ page: 'new' });
   }, []);
-  const startCoachingProject = useCallback(() => {
-    setProjectDraft({
-      ...emptyProjectDraft,
-      name: t.coaching.projectStarter.name,
-      goal: t.coaching.projectStarter.goal,
-    });
-    navigate({ page: 'newProject' });
-  }, [t.coaching.projectStarter.name, t.coaching.projectStarter.goal]);
+  const startCoachingStage = useCallback((stage: import('../shared/types').CoachingStageId) => {
+    setSidebarOpen(false);
+    setLeadAskOpen(true);
+    setPendingLeadStage({ stage, nonce: Date.now() });
+  }, []);
+  const applyLeadRouteDraft = useCallback(
+    (
+      target: import('../shared/workspaceAsk').WorkspaceAskDraftTarget,
+      draft: import('../shared/types').WorkspaceAskRouteDraft,
+      files: import('./components/MessageFiles').PendingFile[],
+    ) => {
+      if (target === 'new') {
+        setChatDraft({
+          ...emptyChatDraft,
+          question: draft.prompt ?? '',
+          files,
+          ...(draft.cwds?.length || draft.leadReview ? { pendingHandoff: { cwds: draft.cwds, leadReview: draft.leadReview } } : {}),
+        });
+        navigate({ page: 'new' });
+      } else if (target === 'new-project') {
+        setProjectDraft({
+          ...emptyProjectDraft,
+          name: draft.projectName ?? '',
+          goal: draft.prompt ?? '',
+          files,
+          ...(draft.cwds?.length ? { root: draft.cwds } : {}),
+          leadReview: Boolean(draft.leadReview),
+        });
+        navigate({ page: 'newProject' });
+      } else if (target === 'schedule') {
+        setScheduleDraft(
+          createAutomationDraft({
+            text: draft.prompt ?? '',
+            files,
+            ...(draft.cwds?.length || draft.leadReview ? { pendingHandoff: { cwds: draft.cwds, leadReview: draft.leadReview } } : {}),
+          }),
+        );
+        navigate({ page: 'schedule' });
+      }
+    },
+    [],
+  );
   const startNewMeeting = useCallback(async () => {
     setSidebarOpen(false);
     try {
@@ -1168,8 +1205,8 @@ function RelayApp() {
                           snapshot: coachingSnapshot,
                           dismissed: homeCoachingDismissed,
                           dismissedNudges,
+                          onCoachStage: startCoachingStage,
                           onStartPlaybook: startCoachingPlaybook,
-                          onStartProject: startCoachingProject,
                           onOpenMindsetTour: () => openTourAt('mindset'),
                           onDismissCard: () => {
                             dismissHomeCoaching();
@@ -1324,6 +1361,9 @@ function RelayApp() {
                   conversations={conversations}
                   groups={groups}
                   syncSignal={workspaceAskSyncSignal}
+                  pendingCoachingStage={pendingLeadStage}
+                  onCoachingStageConsumed={() => setPendingLeadStage(undefined)}
+                  onApplyRouteDraft={applyLeadRouteDraft}
                   onUpdated={refreshConversations}
                   onOpenInbox={() => setInboxOpen(true)}
                   onOpenTour={openTour}

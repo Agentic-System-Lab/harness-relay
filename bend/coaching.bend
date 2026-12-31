@@ -254,3 +254,32 @@ def first_run_spotlight_step(
           SpotlightNone{}
     case _ _ _:
       SpotlightNone{}
+
+# Guided stage coaching -> one-click creation draft handoff allowlists (`src/shared/workspaceAsk.ts`).
+type HandoffRouteKind is Data:
+  HandoffKindAction{}
+  HandoffKindOther{}
+
+type HandoffTarget is Data:
+  HandoffTargetNew{}
+  HandoffTargetNewProject{}
+  HandoffTargetSchedule{}
+  HandoffTargetOther{}
+
+def coaching_handoff_draft_allowed(kind: HandoffRouteKind, target: HandoffTarget) -> Bool:
+  match kind target:
+    case HandoffKindAction{} HandoffTargetNew{}:
+      True{}
+    case HandoffKindAction{} HandoffTargetNewProject{}:
+      True{}
+    case HandoffKindAction{} HandoffTargetSchedule{}:
+      True{}
+    case _ _:
+      False{}
+
+def coaching_handoff_project_name_allowed(kind: HandoffRouteKind, target: HandoffTarget) -> Bool:
+  match kind target:
+    case HandoffKindAction{} HandoffTargetNewProject{}:
+      True{}
+    case _ _:
+      False{}

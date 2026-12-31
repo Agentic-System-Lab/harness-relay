@@ -63,7 +63,7 @@ import { commandFiles, dropPin, takePin } from './fixedCommands';
 import { RECOMMENDED_SCRIPT_CONTENTS, materializeRecommendedScript } from './recommendedScripts';
 import { createRecommendedCliManager, isManagedCliSlug, type RecommendedCliManager } from './recommendedCliInstall';
 import { canInstallRecommendedCli, canRemoveRecommendedCli, recommendedToolById } from '../shared/recommendedTools';
-import { buildCoachingSnapshot } from '../shared/coaching';
+import { buildCoachingSnapshot, isCoachingStage } from '../shared/coaching';
 import { aboutInfo, relayVersion } from './about';
 import { CliInstaller } from './cliInstall';
 import { SandboxSetup } from './sandboxSetup';
@@ -4341,10 +4341,18 @@ export function createApp({
   });
 
   app.post('/api/workspace/ask', async (c) => {
-    const b = await body<{ question?: unknown; attachments?: AttachmentUpload[] }>(c);
+    const b = await body<{ question?: unknown; attachments?: AttachmentUpload[]; coachingStage?: unknown }>(c);
     const question = taskText(b.question, 'question', WORKSPACE_ASK_LIMITS.questionChars, false);
+    const stage =
+      b.coachingStage === undefined || b.coachingStage === null
+        ? undefined
+        : isCoachingStage(b.coachingStage)
+          ? b.coachingStage
+          : (() => {
+              throw new HttpError(400, t().invalidField('coachingStage'));
+            })();
     const v = voice.status();
-    return c.json(orchestrator.startWorkspaceAsk(question, { mode: v.mode, ready: v.ready }, b.attachments));
+    return c.json(orchestrator.startWorkspaceAsk(question, { mode: v.mode, ready: v.ready }, b.attachments, stage));
   });
 
   app.put('/api/workspace/ask/messages/:messageId', async (c) => {

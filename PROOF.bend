@@ -16268,3 +16268,28 @@ def Laws.coaching_dismissed_branch_never_returned(en, run, need, df, ef, dt, et,
     case True{} False{} True{}:
       {==}
 
+def Laws.coaching_handoff_draft_refused_for_non_action(t):
+  match t:
+    case Coach.HandoffTargetNew{}:
+      {==}
+    case Coach.HandoffTargetNewProject{}:
+      {==}
+    case Coach.HandoffTargetSchedule{}:
+      {==}
+    case Coach.HandoffTargetOther{}:
+      {==}
+
+def Laws.coaching_handoff_draft_refused_for_modal_or_other(k):
+  match k:
+    case Coach.HandoffKindAction{}:
+      {==}
+    case Coach.HandoffKindOther{}:
+      {==}
+
+def Laws.coaching_handoff_project_name_only_on_new_project(k):
+  match k:
+    case Coach.HandoffKindAction{}:
+      {==}
+    case Coach.HandoffKindOther{}:
+      {==}
+

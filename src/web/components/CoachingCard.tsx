@@ -1,6 +1,6 @@
-import type { CoachingNudgeKind, CoachingPlaybookId, CoachingSnapshot } from '../../shared/types';
+import type { CoachingNudgeKind, CoachingPlaybookId, CoachingSnapshot, CoachingStageId } from '../../shared/types';
 import { selectCoachingNudge } from '../../shared/coaching';
-import { actionForCoachingStage, targetForCoachingNudge } from '../coaching';
+import { targetForCoachingNudge } from '../coaching';
 import { useI18n } from '../i18n';
 import { siteDocUrl } from '../siteDocs';
 import { CoachingNudgeArt } from './CoachingNudgeArt';
@@ -15,16 +15,16 @@ import { CheckIcon, ExternalIcon, SparkleIcon } from './icons';
 export function CoachingCard({
   snapshot,
   dismissedNudges,
+  onCoachStage,
   onStartPlaybook,
-  onStartProject,
   onOpenMindsetTour,
   onDismissCard,
   onDismissNudge,
 }: {
   snapshot: CoachingSnapshot;
   dismissedNudges: ReadonlySet<CoachingNudgeKind>;
+  onCoachStage: (stage: CoachingStageId) => void;
   onStartPlaybook: (playbook: CoachingPlaybookId) => void;
-  onStartProject: () => void;
   onOpenMindsetTour: () => void;
   onDismissCard: () => void;
   onDismissNudge: (kind: CoachingNudgeKind) => void;
@@ -77,7 +77,6 @@ export function CoachingCard({
         {snapshot.stages.map((stage, index) => {
           const copy = c.stages[stage.id];
           const isNext = !stage.done && snapshot.nextStage === stage.id;
-          const action = actionForCoachingStage(stage.id);
           return (
             <li key={stage.id} className={`coaching-stage${stage.done ? ' done' : ''}${isNext ? ' next' : ''}`}>
               <span className="coaching-stage-mark" aria-hidden="true">
@@ -91,15 +90,10 @@ export function CoachingCard({
                 <p className="coaching-stage-desc small muted">{copy.summary}</p>
                 {!stage.done && (
                   <div className="coaching-stage-action">
-                    {action.kind === 'playbook' ? (
-                      <button type="button" className="ghost small-button" onClick={() => onStartPlaybook(action.playbook)}>
-                        {copy.action}
-                      </button>
-                    ) : (
-                      <button type="button" className="ghost small-button" onClick={onStartProject}>
-                        {copy.action}
-                      </button>
-                    )}
+                    <button type="button" className="ghost small-button coaching-stage-coach-btn" onClick={() => onCoachStage(stage.id)}>
+                      <SparkleIcon size={12} />
+                      <span>{copy.action}</span>
+                    </button>
                   </div>
                 )}
               </div>

@@ -2,6 +2,7 @@ import { lastAutoConfirm, rememberAutoConfirm } from '../autoConfirm';
 import { useEffect, useRef, useState } from 'react';
 import {
   COACHING_PLAYBOOK_IDS,
+  cwdSettings,
   cwdsOf,
   permissionLevel,
   projectRootsOf,
@@ -55,6 +56,8 @@ export interface NewChatDraft {
   skills?: SkillPick[];
   /** Optional coaching playbook pre-selected from the Home 4-stage milestone card. */
   pendingPlaybook?: CoachingPlaybookId;
+  /** Optional working folder(s) and Lead review toggle carried over from a Lead coaching handoff. */
+  pendingHandoff?: { cwds?: string[]; leadReview?: boolean };
 }
 export const emptyChatDraft: NewChatDraft = { question: '', files: [] };
 
@@ -164,6 +167,23 @@ export function NewChat({
     });
     requestAnimationFrame(() => document.getElementById('first-question')?.focus());
   }, [draft.pendingPlaybook, defaults, teamKey, t]);
+
+  useEffect(() => {
+    if (!draft.pendingHandoff || !defaults) return;
+    const handoff = draft.pendingHandoff;
+    const baseTeam = draft.team && draft.teamFor === teamKey ? draft.team : defaults;
+    const nextSettings = {
+      ...baseTeam.settings,
+      ...(handoff.cwds?.length ? cwdSettings(handoff.cwds) : {}),
+      ...(handoff.leadReview ? { leadReview: true } : {}),
+    };
+    update({
+      team: { ...baseTeam, settings: nextSettings },
+      teamFor: teamKey,
+      pendingHandoff: undefined,
+    });
+    requestAnimationFrame(() => document.getElementById('first-question')?.focus());
+  }, [draft.pendingHandoff, defaults, teamKey]);
 
   if (!team || !lead) return <div className="page-center muted">{loadError || <Loading page />}</div>;
 

@@ -7003,6 +7003,8 @@ export const WORKSPACE_ASK_LIMITS = {
   maxSearchHits: 15,
   maxInboxItems: 20,
   maxExcerptChars: 360,
+  draftPromptChars: 4000,
+  draftCwdChars: 512,
 } as const;
 
 /** Kind of verified in-app destination returned by Ask the Lead Member (`POST /api/workspace/ask`). */
@@ -7022,6 +7024,22 @@ export interface WorkspaceAskHistoryEntry {
 }
 
 /** A server-verified in-app destination the lead member recommends for more detail or next steps. */
+/**
+ * Optional pre-filled creation draft attached to an `'action'` route (`'new'`, `'new-project'`, or `'schedule'`)
+ * so clicking the route jumps straight to the destination form with the co-crafted prompt, folder(s),
+ * Lead review setting, and any files attached during the Ask-Lead coaching session.
+ */
+export interface WorkspaceAskRouteDraft {
+  /** Ready-to-send prompt (New chat / New automation) or project goal (New project). */
+  prompt?: string;
+  /** Short project title (allowed only when `target === 'new-project'`). */
+  projectName?: string;
+  /** Optional working folder path(s) to pre-fill on the destination form (never auto-sent). */
+  cwds?: string[];
+  /** Whether to pre-enable Lead review on the destination form. */
+  leadReview?: boolean;
+}
+
 export interface WorkspaceAskRoute {
   kind: WorkspaceAskRouteKind;
   /** Conversation ID (chat/automation), project group ID (project), settings target (`lead`, `apps/mail`, `tools/jobs`, …), or action target. */
@@ -7032,6 +7050,8 @@ export interface WorkspaceAskRoute {
   label: string;
   /** Short explanation of why this destination answers or advances the user's question. */
   reason: string;
+  /** Optional pre-filled draft for `'action'` creation routes (`'new'`, `'new-project'`, `'schedule'`). */
+  draft?: WorkspaceAskRouteDraft;
 }
 
 /** Read-only answer from the lead member across the entire Harness Relay workspace. */

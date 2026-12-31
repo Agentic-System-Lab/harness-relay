@@ -36,7 +36,7 @@ import { createApp } from '../src/server/app';
 import { Orchestrator } from '../src/server/orchestrator';
 import { ProviderService } from '../src/server/providers';
 import { buildPlannerPrompt } from '../src/server/planner';
-import { buildWorkspaceAskPrompt, workspaceAskContext } from '../src/server/workspaceAsk';
+import { buildWorkspaceAskPrompt, decideWorkspaceAsk, sanitizeWorkspaceAskDraft, workspaceAskContext } from '../src/server/workspaceAsk';
 import { settingsEntries } from '../src/web/settingsSearch';
 import { en } from '../src/web/locales/en';
 import { zhTW } from '../src/web/locales/zh-TW';
@@ -313,10 +313,10 @@ describe('AI collaboration coaching & mindset progression', () => {
       vi.unstubAllGlobals();
     }
 
-    expect(actionForCoachingStage('delegate')).toEqual({ kind: 'playbook', playbook: 'brief-review' });
-    expect(actionForCoachingStage('orchestrate')).toEqual({ kind: 'playbook', playbook: 'compare-options' });
-    expect(actionForCoachingStage('trust')).toEqual({ kind: 'playbook', playbook: 'live-prototype' });
-    expect(actionForCoachingStage('compound')).toEqual({ kind: 'project' });
+    expect(actionForCoachingStage('delegate')).toEqual({ kind: 'coach', stage: 'delegate' });
+    expect(actionForCoachingStage('orchestrate')).toEqual({ kind: 'coach', stage: 'orchestrate' });
+    expect(actionForCoachingStage('trust')).toEqual({ kind: 'coach', stage: 'trust' });
+    expect(actionForCoachingStage('compound')).toEqual({ kind: 'coach', stage: 'compound' });
 
     expect(targetForCoachingNudge('try-folder')).toEqual({ href: '#/settings/cwd' });
     expect(targetForCoachingNudge('try-team-review')).toEqual({ playbook: 'brief-review', href: '#/new' });
@@ -559,6 +559,72 @@ describe('AI collaboration coaching & mindset progression', () => {
     expect(askPrompt).toContain('"recommendedNudge":"try-folder"');
     expect(askPrompt).toContain('personal');
     expect(askPrompt).toContain('AI collaboration coaching mode');
+
+    // Stage coaching prompt instructs mindset explanation + step-by-step guidance + handoff draft
+    const stagePrompt = buildWorkspaceAskPrompt(askCtx, 'Coach me on Stage 2', [], [], undefined, 'orchestrate');
+    expect(stagePrompt).toContain('Interactive Stage Coaching Mode (ACTIVE for "orchestrate")');
+    expect(stagePrompt).toContain('Step 1 (Mindset & working-mode shift)');
+    expect(stagePrompt).toContain('one-click launch handoff');
+
+    // Handoff draft sanitization enforces allowlists, redacts secrets, and rejects traversal/URLs
+    expect(
+      sanitizeWorkspaceAskDraft(
+        'action',
+        'new',
+        {
+          prompt: 'Draft the Q3 brief using sk-secret-123456',
+          projectName: 'Should be stripped on new chat',
+          cwds: ['/Users/demo/q3', '../etc/passwd', 'https://evil.test/x', '/Users/demo/q3'],
+          leadReview: true,
+        },
+        ['sk-secret-123456'],
+      ),
+    ).toEqual({
+      prompt: 'Draft the Q3 brief using [redacted]',
+      cwds: ['/Users/demo/q3'],
+      leadReview: true,
+    });
+    expect(
+      sanitizeWorkspaceAskDraft('action', 'new-project', {
+        prompt: 'Plan launch',
+        projectName: 'Q3 Launch',
+        cwds: ['/Users/demo/launch'],
+      }),
+    ).toEqual({
+      prompt: 'Plan launch',
+      projectName: 'Q3 Launch',
+      cwds: ['/Users/demo/launch'],
+    });
+    expect(sanitizeWorkspaceAskDraft('settings', 'lead', { prompt: 'nope' })).toBeUndefined();
+    expect(sanitizeWorkspaceAskDraft('action', 'tour', { prompt: 'nope' })).toBeUndefined();
+
+    const decided = decideWorkspaceAsk(
+      {
+        answer: 'Here is your ready-to-launch brief.',
+        routes: [
+          {
+            kind: 'action',
+            target: 'new',
+            section: '',
+            label: 'Launch in New chat',
+            reason: 'Pre-filled with your brief and folder.',
+            draft: { prompt: 'Summarize Q3 report', cwds: ['/Users/demo/q3'], leadReview: true },
+          },
+          {
+            kind: 'action',
+            target: 'inbox',
+            section: '',
+            label: 'Inbox',
+            reason: 'Check notifications',
+            draft: { prompt: 'must be dropped' },
+          },
+        ],
+      },
+      { conversations: [], groups: [] },
+      'Ready to go',
+    );
+    expect(decided.routes[0]?.draft).toEqual({ prompt: 'Summarize Q3 report', cwds: ['/Users/demo/q3'], leadReview: true });
+    expect(decided.routes[1]?.draft).toBeUndefined();
   });
 
   it('indexes Collaboration coaching in Settings search in both English and 繁體中文', () => {

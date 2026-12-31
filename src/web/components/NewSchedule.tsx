@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import {
+  cwdSettings,
   cwdsOf,
   permissionLevel,
   type Conversation,
@@ -44,6 +45,25 @@ export interface NewAutomationDraft {
   step?: FlowStep;
   /** Left for another page (not Settings, whose link comes back to it): the page offers to continue it, or start over. */
   away?: boolean;
+  /** Optional working folder(s) and Lead review toggle carried over from a Lead coaching handoff. */
+  pendingHandoff?: { cwds?: string[]; leadReview?: boolean };
+}
+
+export function createAutomationDraft(init?: {
+  text?: string;
+  files?: import('./MessageFiles').PendingFile[];
+  pendingHandoff?: { cwds?: string[]; leadReview?: boolean };
+}): NewAutomationDraft {
+  const base = freshDraft();
+  return {
+    ...base,
+    form: {
+      ...base.form,
+      ...(init?.text ? { text: init.text } : {}),
+      ...(init?.files?.length ? { files: init.files } : {}),
+    },
+    ...(init?.pendingHandoff ? { pendingHandoff: init.pendingHandoff } : {}),
+  };
 }
 
 interface Props {
@@ -141,6 +161,21 @@ export function NewSchedule({
     },
     [],
   );
+
+  useEffect(() => {
+    if (!current.pendingHandoff || !defaults) return;
+    const handoff = current.pendingHandoff;
+    const baseTeam = current.team ?? defaults;
+    const nextSettings = {
+      ...baseTeam.settings,
+      ...(handoff.cwds?.length ? cwdSettings(handoff.cwds) : {}),
+      ...(handoff.leadReview ? { leadReview: true } : {}),
+    };
+    update({
+      team: { ...baseTeam, settings: nextSettings },
+      pendingHandoff: undefined,
+    });
+  }, [current.pendingHandoff, defaults]);
 
   if (!team || !lead) return <div className="page-center muted">{loadError || <Loading page />}</div>;
 

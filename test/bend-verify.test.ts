@@ -17082,5 +17082,27 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
         }
       }
     }
+
+    // 8. Exhaustive cross-check of coaching handoff draft allowlists
+    const { workspaceAskDraftAllowed, workspaceAskProjectNameAllowed } = await import('../src/shared/workspaceAsk');
+    const handoffKinds = [
+      { ts: 'action' as const, bend: { $: 'HandoffKindAction' } },
+      { ts: 'chat' as const, bend: { $: 'HandoffKindOther' } },
+      { ts: 'project' as const, bend: { $: 'HandoffKindOther' } },
+      { ts: 'settings' as const, bend: { $: 'HandoffKindOther' } },
+    ];
+    const handoffTargets = [
+      { ts: 'new', bend: { $: 'HandoffTargetNew' } },
+      { ts: 'new-project', bend: { $: 'HandoffTargetNewProject' } },
+      { ts: 'schedule', bend: { $: 'HandoffTargetSchedule' } },
+      { ts: 'inbox', bend: { $: 'HandoffTargetOther' } },
+      { ts: 'tour', bend: { $: 'HandoffTargetOther' } },
+    ];
+    for (const k of handoffKinds) {
+      for (const t of handoffTargets) {
+        expect(workspaceAskDraftAllowed(k.ts, t.ts)).toBe(Boolean(coach.coaching_handoff_draft_allowed!(k.bend, t.bend)));
+        expect(workspaceAskProjectNameAllowed(k.ts, t.ts)).toBe(Boolean(coach.coaching_handoff_project_name_allowed!(k.bend, t.bend)));
+      }
+    }
   });
 });

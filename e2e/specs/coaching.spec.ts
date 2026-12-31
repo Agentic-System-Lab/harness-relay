@@ -51,19 +51,118 @@ test('AI collaboration coaching: 4-stage card, mindset tour, New chat playbooks,
   await expect(card).toBeVisible();
   await expect(page.locator('.home-workflows')).toHaveCount(0);
 
-  // 3. Clicking Stage 4 ("Start a project") pre-fills New project with a starter name and goal
-  await card.locator('.coaching-stage').nth(3).getByRole('button', { name: 'Start a project' }).click();
+  // 3. Clicking a stage button on Home opens Ask Lead for step-by-step stage coaching,
+  //    and clicking the Lead's one-click handoff route card pre-fills New chat (with prompt, folder, Lead review, & carried files)
+  const handoffFolder = relay.workDir;
+  let capturedStage: string | undefined;
+  let mockedThread = {
+    leadProvider: 'claude',
+    leadName: 'Anthropic Claude Code',
+    updatedAt: Date.now(),
+    messages: [] as Array<Record<string, unknown>>,
+  };
+  await page.route('**/api/workspace/ask', async (route) => {
+    const req = route.request();
+    if (req.method() === 'POST') {
+      const body = req.postDataJSON() as { question?: string; coachingStage?: string };
+      capturedStage = body.coachingStage;
+      mockedThread = {
+        leadProvider: 'claude',
+        leadName: 'Anthropic Claude Code',
+        updatedAt: Date.now(),
+        messages: [
+          { id: 'u1', seq: 1, role: 'user', text: body.question ?? '', status: 'done', createdAt: Date.now() },
+          {
+            id: 'a1',
+            seq: 2,
+            role: 'agent',
+            text: 'Here is how Stage 1 shifts your workflow from one-liners to real deliverables. Click below to jump straight into New chat with your brief and folder.',
+            status: 'done',
+            createdAt: Date.now(),
+            routes: [
+              {
+                kind: 'action',
+                target: 'new',
+                label: 'Open in New chat',
+                reason: 'Starts with your polished brief, folder, and Lead review enabled.',
+                draft: {
+                  prompt: 'Turn my rough Q3 notes into a one-page executive summary with clear next steps.',
+                  cwds: [handoffFolder],
+                  leadReview: true,
+                },
+              },
+              {
+                kind: 'action',
+                target: 'new-project',
+                label: 'Start as a Project',
+                reason: 'Splits the work into parallel tasks.',
+                draft: {
+                  projectName: 'Q3 Launch Plan',
+                  prompt: 'Coordinate research, draft deliverables, and final review in parallel.',
+                  cwds: [handoffFolder],
+                  leadReview: true,
+                },
+              },
+            ],
+          },
+        ],
+      };
+      await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(mockedThread) });
+      return;
+    }
+    await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(mockedThread) });
+  });
+  await page.route('**/api/workspace/ask/events', async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: 'text/event-stream',
+      body: `data: ${JSON.stringify({ type: 'thread', thread: mockedThread })}\n\n`,
+    });
+  });
+
+  await card.locator('.coaching-stage').first().getByRole('button', { name: 'Guide me with Lead' }).click();
+  const leadPanel = page.locator('.lead-ask-panel');
+  await expect(leadPanel).toBeVisible();
+  await expect.poll(() => capturedStage).toBe('delegate');
+  const handoffCard = leadPanel.locator('.lead-ask-route-card.is-handoff').first();
+  await expect(handoffCard).toBeVisible();
+  await expect(handoffCard).toContainText(handoffFolder);
+  await expect(handoffCard).toContainText('Lead review on');
+
+  // Attach a reference file in the Ask-Lead panel so we verify it carries over on one-click handoff
+  await leadPanel
+    .locator('input[type="file"]')
+    .first()
+    .setInputFiles({
+      name: 'q3-notes.txt',
+      mimeType: 'text/plain',
+      buffer: Buffer.from('Q3 launch priorities and metrics'),
+    });
+  await expect(handoffCard).toContainText('1 attached file carried over');
+
+  // Click the one-click handoff card -> jumps straight to New chat with prompt, file, folder, and Lead review pre-filled
+  await handoffCard.click();
+  await expect(page).toHaveURL(/#\/new$/);
+  await expect(page.locator('#first-question')).toHaveValue(/one-page executive summary/i);
+  await expect(page.locator('.attach-tray')).toContainText('q3-notes.txt');
+  await expect(page.locator('.more-settings > summary')).toContainText(handoffFolder);
+  await expect(page.locator('.more-settings > summary')).toContainText(/Lead member reviews/i);
+
+  // Also test one-click Project handoff from Ask Lead
+  await page
+    .getByRole('button', { name: /Ask the lead member/i })
+    .first()
+    .click();
+  await expect(leadPanel).toBeVisible();
+  await leadPanel.locator('.lead-ask-route-card.is-handoff').nth(1).click();
   await expect(page).toHaveURL(/#\/new-project$/);
-  await expect(page.locator('.new-project-fields input').first()).toHaveValue(/Team launch plan/i);
-  await expect(page.locator('textarea').first()).toHaveValue(/Split the work into clear tasks/i);
+  await expect(page.locator('.new-project-fields input').first()).toHaveValue('Q3 Launch Plan');
+  await expect(page.locator('textarea').first()).toHaveValue(/in parallel/i);
 
-  // Return to Home and click the first stage action -> launches New chat pre-filled with the Brief + team review playbook
-  await page.goto(`${relay.base}/#/`);
-  await card.locator('.coaching-stage').first().getByRole('button', { name: 'Try a brief' }).click();
-  await expect(page.locator('#first-question')).toBeVisible();
-  await expect(page.locator('#first-question')).toHaveValue(/one-page summary/i);
-
-  // Clearing the input reveals the 4 workflow playbooks strip (starting with Help me frame this)
+  // Unroute mock and verify New chat's 4 workflow playbooks strip
+  await page.unroute('**/api/workspace/ask');
+  await page.unroute('**/api/workspace/ask/events');
+  await page.goto(`${relay.base}/#/new`);
   await page.locator('#first-question').fill('');
   await expect(page.locator('.coaching-playbooks')).toBeVisible();
   await expect(page.locator('.coaching-playbook-btn')).toHaveCount(4);

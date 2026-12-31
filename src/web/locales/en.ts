@@ -8422,23 +8422,39 @@ export const en: Messages = {
       delegate: {
         title: 'Brief with context, not one-liners',
         summary: 'Attach a file or work in a real folder so your team hands back an actual deliverable.',
-        action: 'Try a brief',
+        action: 'Guide me with Lead',
       },
       orchestrate: {
         title: 'Split roles and review',
         summary: 'Let two or more members collaborate or turn on Lead review so you only make key calls.',
-        action: 'Compare options',
+        action: 'Guide me with Lead',
       },
       trust: {
         title: 'Trust guardrails and iterate',
         summary: 'Review sandboxed file diffs, branch a reply, or ask privately in a side panel instead of starting over.',
-        action: 'Build & iterate',
+        action: 'Guide me with Lead',
       },
       compound: {
         title: 'Compound your workflow',
         summary: 'Pin a rule in Long-term memory, save a team template, automate routines, or split a Project.',
-        action: 'Start a project',
+        action: 'Guide me with Lead',
       },
+    },
+    stageCoachPrompts: {
+      delegate:
+        'Coach me through Stage 1 (Brief with context, not one-liners). First explain how this changes my mindset and way of working, then guide me step-by-step to shape my first real task—including any files or working folder to bring along—so I can launch it in one click.',
+      orchestrate:
+        'Coach me through Stage 2 (Split roles and review). First explain how multi-role collaboration and Lead review change how I work, then guide me step-by-step to shape a real task and prepare a ready-to-launch brief with Lead review on.',
+      trust:
+        'Coach me through Stage 3 (Trust guardrails and iterate). First explain how sandboxed edits, tracked diffs, live previews, and branching change how I iterate, then guide me step-by-step to frame a real task (and any files or folder) ready to launch in one click.',
+      compound:
+        'Coach me through Stage 4 (Compound your workflow). First explain how pinning rules in Long-term memory, templates, Automations, and Projects multiply productivity, then help me pick one real workflow and prepare a ready-to-launch Project or Automation brief.',
+    },
+    handoff: {
+      cta: 'Open & pre-fill',
+      leadReviewOn: 'Lead review on',
+      filesCarried: (n: number) => (n === 1 ? '1 attached file carried over' : `${n} attached files carried over`),
+      loadingFiles: 'Preparing attached files…',
     },
     playbooks: {
       title: 'Try a team workflow',

@@ -5,13 +5,16 @@ import {
   isFolderAttachment,
   isInlineImage,
   providerLabel,
+  type CoachingStageId,
   type ConversationGroup,
   type ConversationSummary,
   type WorkspaceAskMessage,
   type WorkspaceAskRoute,
+  type WorkspaceAskRouteDraft,
   type WorkspaceAskStreamEvent,
   type WorkspaceAskThread,
 } from '../../shared/types';
+import { workspaceAskDraftAllowed, type WorkspaceAskDraftTarget } from '../../shared/workspaceAsk';
 import { ApiError, api } from '../api';
 import { sseMessages } from '../appPreview';
 import { enterSends, isImeComposing, isTouchScreen } from '../chat';
@@ -57,6 +60,10 @@ const ASK_POLL_MS = 900;
 
 const opensElsewhere = (e: MouseEvent<HTMLAnchorElement>) => e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0;
 
+function pendingFileKey(f: PendingFile): string {
+  return f.file ? `file:${f.file.name}:${f.file.size}:${f.file.lastModified}` : `folder:${f.id}`;
+}
+
 function RouteIcon({ route }: { route: WorkspaceAskRoute }) {
   if (route.kind === 'project') return <BoardIcon size={15} />;
   if (route.kind === 'automation') return <ClockIcon size={15} />;
@@ -75,6 +82,11 @@ interface Props {
   groups: readonly ConversationGroup[];
   /** Changes whenever background Ask-the-Lead status changes in InboxSummary (keeps panel synced across tabs). */
   syncSignal: string;
+  /** Optional stage-coaching request triggered by clicking one of the 4 stages on the Home coaching card. */
+  pendingCoachingStage?: { stage: CoachingStageId; nonce: number };
+  onCoachingStageConsumed?: () => void;
+  /** One-click handoff from a Lead coaching reply into New chat, New project, or New automation with draft + files. */
+  onApplyRouteDraft?: (target: WorkspaceAskDraftTarget, draft: WorkspaceAskRouteDraft, files: PendingFile[]) => void;
   onUpdated: () => void;
   onOpenInbox: () => void;
   onOpenTour: () => void;
@@ -95,6 +107,9 @@ export function LeadAskPanel({
   conversations,
   groups,
   syncSignal,
+  pendingCoachingStage,
+  onCoachingStageConsumed,
+  onApplyRouteDraft,
   onUpdated,
   onOpenInbox,
   onOpenTour,
@@ -128,8 +143,12 @@ export function LeadAskPanel({
   const [sending, setSending] = useState(false);
   const [stopping, setStopping] = useState(false);
   const [clearing, setClearing] = useState(false);
+  const [handoffBusyKey, setHandoffBusyKey] = useState<string | null>(null);
   const [error, setError] = useState('');
   const { addFiles, removeFile, onPaste, dragging, dropZone } = useMessageFiles(files, setFiles, setError);
+  /** Local File objects uploaded in this Ask-Lead session so one-click handoffs can carry them directly into creation forms. */
+  const [sessionFiles, setSessionFiles] = useState<PendingFile[]>([]);
+  const consumedStageNonceRef = useRef<number>(0);
   const sendingRef = useRef(false);
   const mountedRef = useRef(true);
   const hasThreadRef = useRef(false);
@@ -364,15 +383,16 @@ export function LeadAskPanel({
     });
   };
 
-  const submit = async (question = draft) => {
+  const submit = async (question = draft, coachingStage?: CoachingStageId) => {
     const text = question.trim();
-    if ((!text && !files.length) || busy || sendingRef.current || noMembers) return;
+    const attachedNow = coachingStage ? [] : files;
+    if ((!text && !attachedNow.length) || busy || sendingRef.current || noMembers) return;
     sendingRef.current = true;
     setError('');
     setSending(true);
     try {
-      const uploads = files.length ? await readUploads(files, t.composer.readFailed) : undefined;
-      const updated = await api.askWorkspace(text, uploads);
+      const uploads = attachedNow.length ? await readUploads(attachedNow, t.composer.readFailed) : undefined;
+      const updated = await api.askWorkspace(text, uploads, coachingStage);
       if (!mountedRef.current) return;
       hasThreadRef.current = true;
       setThread((prev) => {
@@ -381,8 +401,22 @@ export function LeadAskPanel({
         return merged;
       });
       setLoadError('');
-      setDraft('');
-      setFiles([]);
+      if (!coachingStage) {
+        if (attachedNow.length) {
+          setSessionFiles((prev) => {
+            const seen = new Set(prev.map(pendingFileKey));
+            const added = attachedNow.filter((f) => {
+              const k = pendingFileKey(f);
+              if (seen.has(k)) return false;
+              seen.add(k);
+              return true;
+            });
+            return added.length ? [...prev, ...added] : prev;
+          });
+        }
+        setDraft('');
+        setFiles([]);
+      }
       onUpdatedRef.current();
     } catch (e) {
       if (mountedRef.current) setError((e as Error).message);
@@ -391,6 +425,23 @@ export function LeadAskPanel({
       if (mountedRef.current) setSending(false);
     }
   };
+
+  // Auto-start guided coaching when the user clicked one of the 4 stage buttons on the Home coaching card.
+  useEffect(() => {
+    if (!pendingCoachingStage) return;
+    if (consumedStageNonceRef.current === pendingCoachingStage.nonce) return;
+    if (thread === undefined) return;
+    if (noMembers) {
+      consumedStageNonceRef.current = pendingCoachingStage.nonce;
+      onCoachingStageConsumed?.();
+      return;
+    }
+    if (busy || sendingRef.current) return;
+    consumedStageNonceRef.current = pendingCoachingStage.nonce;
+    const prompt = t.coaching.stageCoachPrompts[pendingCoachingStage.stage];
+    onCoachingStageConsumed?.();
+    void submit(prompt, pendingCoachingStage.stage);
+  }, [pendingCoachingStage, thread, noMembers, busy, t, onCoachingStageConsumed]);
 
   const editMessage = async (messageId: string, question: string): Promise<boolean> => {
     const text = question.trim();
@@ -471,6 +522,7 @@ export function LeadAskPanel({
       if (!mountedRef.current) return;
       if (ttsSnap.current?.sourceId?.startsWith('lead-ask:')) ttsPlayer.stop();
       seenAnswersRef.current?.clear();
+      setSessionFiles([]);
       hasThreadRef.current = true;
       setThread(updated);
       wasStreamingRef.current = false;
@@ -500,6 +552,52 @@ export function LeadAskPanel({
     if (narrowRef.current) onClose();
     if (action === 'inbox') onOpenInbox();
     else onOpenTour();
+  };
+
+  /** Unique local PendingFile objects collected in this session plus anything currently staged in the composer tray. */
+  const localCarriedFiles = useMemo(() => {
+    const out: PendingFile[] = [];
+    const seen = new Set<string>();
+    for (const f of [...sessionFiles, ...files]) {
+      const k = pendingFileKey(f);
+      if (seen.has(k)) continue;
+      seen.add(k);
+      out.push(f);
+    }
+    return out;
+  }, [sessionFiles, files]);
+
+  /** Non-folder server attachments from earlier turns (used as fallback if the page was reloaded mid-coaching). */
+  const persistedSingleAttachments = useMemo(
+    () => messages.flatMap((m) => (m.role === 'user' && m.attachments ? m.attachments.filter((a) => !isFolderAttachment(a)) : [])),
+    [messages],
+  );
+  const carriedFileCount = localCarriedFiles.length || persistedSingleAttachments.length;
+
+  const handleHandoffClick = async (key: string, target: WorkspaceAskDraftTarget, routeDraft: WorkspaceAskRouteDraft) => {
+    if (!onApplyRouteDraft || handoffBusyKey) return;
+    let carried: PendingFile[] = localCarriedFiles;
+    if (!carried.length && persistedSingleAttachments.length) {
+      setHandoffBusyKey(key);
+      try {
+        const fetched: PendingFile[] = [];
+        for (const att of persistedSingleAttachments) {
+          const res = await fetch(api.workspaceAskAttachmentUrl(att.id), { credentials: 'same-origin' });
+          if (!res.ok) continue;
+          const blob = await res.blob();
+          const file = new File([blob], att.name, { type: att.mimeType || blob.type || 'application/octet-stream' });
+          fetched.push({ id: Date.now() + fetched.length, file });
+        }
+        carried = fetched;
+      } catch {
+        carried = [];
+      } finally {
+        if (mountedRef.current) setHandoffBusyKey(null);
+      }
+    }
+    onApplyRouteDraft(target, routeDraft, carried);
+    onNavigated();
+    onClose();
   };
 
   return (
@@ -672,6 +770,61 @@ export function LeadAskPanel({
                                       </span>
                                       <span className="lead-ask-route-arrow" aria-hidden="true">
                                         <ArrowUpRightIcon size={15} />
+                                      </span>
+                                    </button>
+                                  </li>
+                                );
+                              }
+                              if (route.draft && workspaceAskDraftAllowed(route.kind, route.target) && onApplyRouteDraft) {
+                                const draftTarget = route.target;
+                                const routeDraft = route.draft;
+                                const busyHere = handoffBusyKey === key;
+                                return (
+                                  <li key={key} className="lead-ask-route-item is-handoff">
+                                    <button
+                                      type="button"
+                                      className="lead-ask-route-card is-handoff"
+                                      disabled={Boolean(handoffBusyKey)}
+                                      onClick={() => void handleHandoffClick(key, draftTarget, routeDraft)}
+                                    >
+                                      <span className="lead-ask-route-icon" aria-hidden="true">
+                                        <SparkleIcon size={15} />
+                                      </span>
+                                      <span className="lead-ask-route-copy">
+                                        <span className="lead-ask-route-top">
+                                          <span className="lead-ask-route-label">{route.label}</span>
+                                          <span className="task-tag">{kindLabel}</span>
+                                        </span>
+                                        {route.reason && <span className="muted small lead-ask-route-reason">{route.reason}</span>}
+                                        {routeDraft.prompt && (
+                                          <span className="lead-ask-handoff-prompt-box">
+                                            <span className="lead-ask-handoff-prompt small">{routeDraft.prompt}</span>
+                                          </span>
+                                        )}
+                                        <span className="lead-ask-handoff-chips">
+                                          {routeDraft.projectName && (
+                                            <span className="lead-ask-handoff-chip">{routeDraft.projectName}</span>
+                                          )}
+                                          {routeDraft.cwds?.map((cwd) => (
+                                            <span key={cwd} className="lead-ask-handoff-chip">
+                                              <FolderIcon size={12} />
+                                              <span>{cwd}</span>
+                                            </span>
+                                          ))}
+                                          {routeDraft.leadReview && (
+                                            <span className="lead-ask-handoff-chip">{t.coaching.handoff.leadReviewOn}</span>
+                                          )}
+                                          {carriedFileCount > 0 && (
+                                            <span className="lead-ask-handoff-chip">
+                                              <PaperclipIcon size={12} />
+                                              <span>{t.coaching.handoff.filesCarried(carriedFileCount)}</span>
+                                            </span>
+                                          )}
+                                        </span>
+                                        <span className="lead-ask-handoff-cta small">
+                                          <span>{busyHere ? t.coaching.handoff.loadingFiles : t.coaching.handoff.cta}</span>
+                                          <ArrowUpRightIcon size={13} />
+                                        </span>
                                       </span>
                                     </button>
                                   </li>

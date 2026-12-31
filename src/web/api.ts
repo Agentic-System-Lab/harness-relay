@@ -930,8 +930,12 @@ export const api = {
     }
     return res;
   },
-  askWorkspace: (question: string, attachments?: AttachmentUpload[]) =>
-    request<WorkspaceAskThread>('POST', '/api/workspace/ask', { question, ...(attachments?.length ? { attachments } : {}) }),
+  askWorkspace: (question: string, attachments?: AttachmentUpload[], coachingStage?: import('../shared/types').CoachingStageId) =>
+    request<WorkspaceAskThread>('POST', '/api/workspace/ask', {
+      question,
+      ...(attachments?.length ? { attachments } : {}),
+      ...(coachingStage ? { coachingStage } : {}),
+    }),
   editWorkspaceAsk: (messageId: string, question: string) =>
     request<WorkspaceAskThread>('PUT', `/api/workspace/ask/messages/${encodeURIComponent(messageId)}`, { question }),
   retryWorkspaceAsk: (messageId: string) =>
