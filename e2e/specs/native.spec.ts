@@ -279,6 +279,7 @@ test.describe('lead member agent config', () => {
     await box.getByRole('tab', { name: /^Skills/ }).click();
     await expect(box.locator('.native-list')).toContainText('e2e-lead-only');
     await box.getByRole('checkbox', { name: "Leave e2e-lead-only out of Harness Relay's runs" }).check();
+    await saveLead(page);
     await askAgain(box);
     await expect(box.locator('.native-list li', { hasText: 'e2e-lead-only' })).toContainText('left out');
 
@@ -289,8 +290,7 @@ test.describe('lead member agent config', () => {
       .toBeLessThanOrEqual(0);
     await page.setViewportSize({ width: 1280, height: 800 });
 
-    // The card's one Save keeps it.
-    await saveLead(page);
+    // Already saved automatically; persists across reload.
     await page.reload();
     await page.locator('#settings-lead-config > summary').click();
     await expect(

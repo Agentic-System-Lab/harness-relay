@@ -17434,4 +17434,136 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
       db.close();
     }
   });
+
+  it('cross-checks settings_autosave.bend exhaustively against src/web/autoSave.ts and audits LeadCard/LimitsCard/Memory/Suggestions', async () => {
+    const mod = await load('settings_autosave');
+    const {
+      autoSaveCanActOnSaved,
+      autoSaveCanStartReset,
+      autoSaveCanSyncExternalRefresh,
+      autoSaveDisablesInputs,
+      autoSaveInFlight,
+      autoSaveResetKeepsEdit,
+      autoSaveSettled,
+      autoSaveShowsRetry,
+      autoSaveStep,
+      cardShowsManualSaveButton,
+    } = await import('../src/web/autoSave');
+    const bools = [false, true] as const;
+
+    const phases = [
+      { ts: 'idle' as const, bend: { $: 'PhaseIdle' } },
+      { ts: 'saving' as const, bend: { $: 'PhaseSaving' } },
+      { ts: 'saving-dirty' as const, bend: { $: 'PhaseSavingDirty' } },
+      { ts: 'failed' as const, bend: { $: 'PhaseFailed' } },
+    ] as const;
+    const phaseNameFromBend: Record<string, (typeof phases)[number]['ts']> = {
+      PhaseIdle: 'idle',
+      PhaseSaving: 'saving',
+      PhaseSavingDirty: 'saving-dirty',
+      PhaseFailed: 'failed',
+    };
+
+    // 1. Card manual-save button policy & phase predicates.
+    for (const card of [
+      { ts: 'lead' as const, bend: { $: 'CardLead' } },
+      { ts: 'limits' as const, bend: { $: 'CardRuntimeLimits' } },
+    ]) {
+      expect(cardShowsManualSaveButton(card.ts), `manual-save:${card.ts}`).toBe(Boolean(mod.shows_manual_save_button!(card.bend)));
+    }
+    for (const p of phases) {
+      expect(autoSaveInFlight(p.ts), `inFlight:${p.ts}`).toBe(Boolean(mod.in_flight!(p.bend)));
+      expect(autoSaveSettled(p.ts), `settled:${p.ts}`).toBe(Boolean(mod.is_settled!(p.bend)));
+      expect(autoSaveDisablesInputs(p.ts), `disables:${p.ts}`).toBe(Boolean(mod.disables_inputs_while_saving!(p.bend)));
+      expect(autoSaveShowsRetry(p.ts), `retryBtn:${p.ts}`).toBe(Boolean(mod.shows_retry_button!(p.bend)));
+      expect(autoSaveCanStartReset(p.ts), `canStartReset:${p.ts}`).toBe(Boolean(mod.reset_can_start!(p.bend)));
+      for (const pending of bools) {
+        expect(autoSaveCanActOnSaved(p.ts, pending), `canAct:${p.ts}/${pending}`).toBe(Boolean(mod.can_act_on_saved!(p.bend, pending)));
+        expect(autoSaveCanSyncExternalRefresh(p.ts, pending), `canSync:${p.ts}/${pending}`).toBe(
+          Boolean(mod.can_sync_external_refresh!(p.bend, pending)),
+        );
+      }
+    }
+    for (const edited of bools) {
+      expect(autoSaveResetKeepsEdit(edited), `resetKeeps:${edited}`).toBe(Boolean(mod.reset_keeps_field_edit!(edited)));
+    }
+
+    // 2. Exhaustive 4 phases × 4 events × 4 bool pairs = 64 transitions across all 6 output fields.
+    for (const p of phases) {
+      for (const a of bools) {
+        for (const b of bools) {
+          const events = [
+            {
+              label: `edit(${a},${b})`,
+              ts: { kind: 'edit' as const, valid: a, changed: b },
+              bend: { $: 'EvEdit', valid: a, changed: b },
+            },
+            {
+              label: `ok(${a},${b})`,
+              ts: { kind: 'response-ok' as const, stillChanged: a, valid: b },
+              bend: { $: 'EvResponseOk', still_changed: a, valid: b },
+            },
+            {
+              label: `err(${a},${b})`,
+              ts: { kind: 'response-err' as const, stillChanged: a, valid: b },
+              bend: { $: 'EvResponseErr', still_changed: a, valid: b },
+            },
+            {
+              label: `retry(${a},${b})`,
+              ts: { kind: 'retry' as const, valid: a, changed: b },
+              bend: { $: 'EvRetry', valid: a, changed: b },
+            },
+          ] as const;
+
+          for (const ev of events) {
+            const tsStep = autoSaveStep(p.ts, ev.ts);
+            const bendStep = mod.auto_save_step!(p.bend, ev.bend);
+            const bendPhase = mod.step_phase!(bendStep) as { $: string };
+            expect(tsStep, `${p.ts} + ${ev.label}`).toEqual({
+              phase: phaseNameFromBend[bendPhase.$],
+              dispatch: Boolean(mod.step_dispatch!(bendStep)),
+              showSaved: Boolean(mod.step_show_saved!(bendStep)),
+              clearError: Boolean(mod.step_clear_error!(bendStep)),
+              showError: Boolean(mod.step_show_error!(bendStep)),
+              syncDraftFromServer: Boolean(mod.step_sync_draft!(bendStep)),
+            });
+          }
+        }
+      }
+    }
+
+    // 3. Static audit of the real UI components: no manual Save button on LeadCard/LimitsCard/Memory/Suggestions,
+    // inputs never disable on saving state, external refresh guards and reset serialization stay wired.
+    const limitsSrc = readFileSync(new URL('../src/web/components/LimitsSettings.tsx', import.meta.url), 'utf8');
+    expect(limitsSrc).not.toContain('t.common.save');
+    expect(limitsSrc).toContain('autoSaveStep(');
+    expect(limitsSrc).toContain('autoSaveCanStartReset(');
+    expect(limitsSrc).toContain('mergeLimitsAfterReset(');
+    const limitInputMatch = limitsSrc.match(/<input[\s\S]*?id=\{inputId\}[\s\S]*?\/>/);
+    expect(limitInputMatch).not.toBeNull();
+    expect(limitInputMatch![0]).not.toMatch(/\bdisabled=/);
+
+    const settingsSrc = readFileSync(new URL('../src/web/components/SettingsPage.tsx', import.meta.url), 'utf8');
+    const leadStart = settingsSrc.indexOf('function LeadCard(');
+    const leadEnd = settingsSrc.indexOf('function ChatTitlesSection(');
+    expect(leadStart).toBeGreaterThan(-1);
+    expect(leadEnd).toBeGreaterThan(leadStart);
+    const leadCardSrc = settingsSrc.slice(leadStart, leadEnd);
+    expect(leadCardSrc).not.toContain('t.common.save');
+    expect(leadCardSrc).toContain('autoSaveStep(');
+
+    const memorySrc = readFileSync(new URL('../src/web/components/LongTermMemory.tsx', import.meta.url), 'utf8');
+    expect(memorySrc).toContain('autoSaveStep(');
+    expect(memorySrc).toContain('autoSaveCanActOnSaved(');
+    expect(memorySrc).toContain('autoSaveCanSyncExternalRefresh(');
+    expect(memorySrc).not.toContain('settingsDraft');
+    expect(memorySrc).not.toMatch(/disabled=\{[^}]*savePhase/);
+
+    const suggestionsSrc = readFileSync(new URL('../src/web/components/SuggestionsSection.tsx', import.meta.url), 'utf8');
+    expect(suggestionsSrc).toContain('autoSaveStep(');
+    expect(suggestionsSrc).toContain('autoSaveCanActOnSaved(');
+    expect(suggestionsSrc).toContain('autoSaveCanSyncExternalRefresh(');
+    expect(suggestionsSrc).not.toContain('settingsDraft');
+    expect(suggestionsSrc).not.toMatch(/disabled=\{[^}]*savePhase/);
+  });
 });

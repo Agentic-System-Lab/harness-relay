@@ -19,7 +19,7 @@ import {
   withSubagents,
 } from '../native';
 
-/** Controlled draft for Settings → Members → Lead member → Agent config (saved with the Lead card's Save). */
+/** Controlled state for Settings → Members → Lead member → Agent config (auto-saved immediately by `LeadCard`). */
 export interface LeadCliFeaturesDraft {
   off: NativePart[];
   on: NativeOnPart[];
@@ -29,8 +29,7 @@ export interface LeadCliFeaturesDraft {
 /**
  * Whether one account's runs of a CLI (or, with `leadDraft`, only the lead member's runs) may use
  * its own subagents and workflows (docs/architecture.md, "What each CLI loads by itself"): subagents
- * on by default, workflows off. On a member card each change saves immediately; inside the Lead
- * member card it updates the card's draft until Save.
+ * on by default, workflows off. On both member cards and the Lead member card, each change saves immediately.
  */
 export function CliFeatures({
   provider,

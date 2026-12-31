@@ -21,7 +21,6 @@ import {
   isEndpointCli,
   isOpenProvider,
   providerLabel,
-  sameLeadNative,
   type AccountStatus,
   type AgentLimits,
   type BuiltinProvider,
@@ -32,8 +31,6 @@ import {
   type LeadRunKind,
   type LoginMethod,
   type LoginSessionView,
-  type MemorySettings,
-  type MemoryView,
   type OpenDryRunResult,
   type OpenProvider,
   type Provider,
@@ -41,26 +38,25 @@ import {
   type ProviderModels,
   type ProviderSettingsView,
   type ProviderStatus,
+  type SettingsUpdate,
   type SettingsView,
-  type SuggestionSettings,
-  type SuggestionsView,
   type TechDepth,
   type UpdateStatus,
 } from '../../shared/types';
 import { api, orCreateCwd } from '../api';
+import { autoSaveShowsRetry, autoSaveStep, type AutoSavePhase } from '../autoSave';
 import { LANG_NAMES, useI18n, useT, type Messages } from '../i18n';
 import {
-  changes,
   leadCardShown,
   leadConfigurable,
   leadNativeCounts,
-  leadUpdate,
-  routingDraftWith,
+  leadSettingsPatch,
   routingWithModel,
   routingWithProvider,
   switchLeadNative,
   toggleLeadNative,
   type KeptLeadNative,
+  type LeadCardSettingsSnapshot,
 } from '../leadCard';
 import { useLimits } from '../limits';
 import { scrollInContainer } from '../scroll';
@@ -1289,9 +1285,10 @@ function LeadRoutingModelSelect({
 
 /**
  * The agent that designs the team in auto-team conversations, and what it does besides, each on unless turned off
- * here, a folded row each: naming new chats (`ChatTitlesSection`), long-term memory (`LongTermMemorySection`),
- * suggestions to explore (`SuggestionsSection`) and focus reading (`FocusReadingSection`). One Save, at the card's bottom right, saves all of it together:
- * until then the choice and the rows' switches are drafts (`src/web/leadCard.ts`).
+ * here, a folded row each: agent config, per-task routing, naming new chats (`ChatTitlesSection`), long-term memory
+ * (`LongTermMemorySection`), suggestions to explore (`SuggestionsSection`), focus reading (`FocusReadingSection`),
+ * technical explanation depth (`TechDepthSection`), and collaboration coaching (`CoachingModeSection`). Every change
+ * saves immediately without a Save button (`src/web/autoSave.ts`, `src/web/leadCard.ts`).
  */
 function LeadCard({
   lead: saved,
@@ -1308,13 +1305,13 @@ function LeadCard({
 }: {
   lead: LeadAgentSettings;
   leadByKind?: Partial<Record<LeadRunKind, LeadAgentSettings>>;
-  /** Whether the lead agent names new chats, as saved (its row's draft until the card's Save). */
+  /** Whether the lead agent names new chats, as saved. */
   chatTitles: boolean;
-  /** Whether chats open in focus reading, as saved (its row's draft until the card's Save). */
+  /** Whether chats open in focus reading, as saved. */
   focusReading: boolean;
-  /** Default technical explanation depth, as saved (its row's draft until the card's Save). */
+  /** Default technical explanation depth, as saved. */
   techDepth: TechDepth;
-  /** Whether AI collaboration coaching mode is enabled, as saved (its row's draft until the card's Save). */
+  /** Whether AI collaboration coaching mode is enabled, as saved. */
   coachingMode: boolean;
   providers: ProviderStatus[];
   providerSettings: ProviderSettingsView[];
@@ -1323,104 +1320,146 @@ function LeadCard({
   onCoachingChanged?: (enabled: boolean) => void;
 }) {
   const { lang, t } = useI18n();
-  const [lead, setLead] = useState<LeadAgentSettings>(saved);
-  const [routingDraft, setRoutingDraft] = useState<Partial<Record<LeadRunKind, LeadAgentSettings | null>>>({});
-  const savedRoutingKey = JSON.stringify(savedLeadByKind ?? null);
-  useEffect(() => setRoutingDraft({}), [savedRoutingKey]);
-  // A failed save is shown as an error, so it cannot pass for "saved".
+  const makeSnapshot = (
+    l: LeadAgentSettings,
+    lbk: Partial<Record<LeadRunKind, LeadAgentSettings>> | undefined,
+    ct: boolean,
+    fr: boolean,
+    td: TechDepth,
+    cm: boolean,
+  ): LeadCardSettingsSnapshot => ({
+    lead: l,
+    leadByKind: lbk ?? {},
+    chatTitles: ct,
+    focusReading: fr,
+    techDepth: td,
+    coachingMode: cm,
+  });
+
+  const initialSnap = makeSnapshot(saved, savedLeadByKind, chatTitles, focusReading, savedTechDepth, savedCoachingMode);
+  const [current, setCurrent] = useState<LeadCardSettingsSnapshot>(initialSnap);
+  const [savePhase, setSavePhase] = useState<AutoSavePhase>('idle');
+  // A failed save is shown as an error with a Retry action, so it cannot pass for "saved".
   const [error, setError] = useState('');
-  const [busy, setBusy] = useState(false);
-  // The rows' drafts, and the views their parts were saved as (handed back to them).
-  const [titles, setTitles] = useState(chatTitles);
-  useEffect(() => setTitles(chatTitles), [chatTitles]);
-  const [focus, setFocus] = useState(focusReading);
-  useEffect(() => setFocus(focusReading), [focusReading]);
-  const [techDepth, setTechDepth] = useState<TechDepth>(savedTechDepth);
-  useEffect(() => setTechDepth(savedTechDepth), [savedTechDepth]);
-  const [coachingMode, setCoachingMode] = useState(savedCoachingMode);
-  useEffect(() => setCoachingMode(savedCoachingMode), [savedCoachingMode]);
-  const [memoryDraft, setMemoryDraft] = useState<Partial<MemorySettings>>({});
-  const [memorySaved, setMemorySaved] = useState<MemoryView>();
-  const [suggestionsDraft, setSuggestionsDraft] = useState<Partial<SuggestionSettings>>({});
-  const [suggestionsSaved, setSuggestionsSaved] = useState<SuggestionsView>();
+  const [savedShown, flashSaved] = useSavedNote();
+
+  const mountedRef = useRef(true);
+  const savedRef = useRef<LeadCardSettingsSnapshot>(initialSnap);
+  const currentRef = useRef<LeadCardSettingsSnapshot>(initialSnap);
+  const phaseRef = useRef<AutoSavePhase>('idle');
+  const onSettingsRef = useRef(onSettings);
+  onSettingsRef.current = onSettings;
+  const onCoachingChangedRef = useRef(onCoachingChanged);
+  onCoachingChangedRef.current = onCoachingChanged;
+
   /** The model and effort picked for each CLI while switching between them, so switching back restores them. */
   const kept = useRef<Partial<Record<Provider, ModelChoice>>>({});
-  /** The lead-only native config draft picked for each CLI while switching between them. */
+  /** The lead-only native config picked for each CLI while switching between them. */
   const keptNative = useRef<KeptLeadNative>({});
-  // Saving any other setting returns a new (equal) lead object: keep the user's unsaved edits then.
-  const savedNativeKey = JSON.stringify(saved.native ?? null);
-  useEffect(() => setLead(saved), [saved.provider, saved.model, saved.effort, saved.account, savedNativeKey]);
 
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  // Keep synced with external settings refreshes only when idle (never clobber in-flight or failed edits).
+  const savedNativeKey = JSON.stringify(saved.native ?? null);
+  const savedRoutingKey = JSON.stringify(savedLeadByKind ?? null);
+  useEffect(() => {
+    const nextSaved = makeSnapshot(saved, savedLeadByKind, chatTitles, focusReading, savedTechDepth, savedCoachingMode);
+    savedRef.current = nextSaved;
+    if (phaseRef.current === 'idle') {
+      currentRef.current = nextSaved;
+      setCurrent(nextSaved);
+    }
+  }, [
+    saved.provider,
+    saved.model,
+    saved.effort,
+    saved.account,
+    savedNativeKey,
+    savedRoutingKey,
+    chatTitles,
+    focusReading,
+    savedTechDepth,
+    savedCoachingMode,
+  ]);
+
+  const dispatchSave = (patchToSend: SettingsUpdate) => {
+    const prevCoaching = savedRef.current.coachingMode;
+    void api.updateSettings(patchToSend).then(
+      (view) => {
+        if (!mountedRef.current) return;
+        const confirmed = makeSnapshot(view.lead, view.leadByKind, view.chatTitles, view.focusReading, view.techDepth, view.coachingMode);
+        savedRef.current = confirmed;
+        // The next chat this browser opens opens as it will stay (`focusReading()`).
+        saveFocusReading(browserStorage(), view.focusReading);
+        onSettingsRef.current(view);
+        if (view.coachingMode !== prevCoaching) onCoachingChangedRef.current?.(view.coachingMode);
+
+        const nextPatch = leadSettingsPatch(confirmed, currentRef.current);
+        const step = autoSaveStep(phaseRef.current, {
+          kind: 'response-ok',
+          stillChanged: Boolean(nextPatch),
+          valid: true,
+        });
+        phaseRef.current = step.phase;
+        setSavePhase(step.phase);
+        if (step.clearError) setError('');
+        if (step.syncDraftFromServer) {
+          currentRef.current = confirmed;
+          setCurrent(confirmed);
+        }
+        if (step.showSaved) flashSaved();
+        if (step.dispatch && nextPatch) dispatchSave(nextPatch);
+      },
+      (e: Error) => {
+        if (!mountedRef.current) return;
+        const nextPatch = leadSettingsPatch(savedRef.current, currentRef.current);
+        const step = autoSaveStep(phaseRef.current, {
+          kind: 'response-err',
+          stillChanged: Boolean(nextPatch),
+          valid: true,
+        });
+        phaseRef.current = step.phase;
+        setSavePhase(step.phase);
+        if (step.clearError) setError('');
+        if (step.showError) setError(e.message);
+        if (step.dispatch && nextPatch) dispatchSave(nextPatch);
+      },
+    );
+  };
+
+  const applyEdit = (updater: (prev: LeadCardSettingsSnapshot) => LeadCardSettingsSnapshot) => {
+    const next = updater(currentRef.current);
+    currentRef.current = next;
+    setCurrent(next);
+    const patch = leadSettingsPatch(savedRef.current, next);
+    const step = autoSaveStep(phaseRef.current, { kind: 'edit', valid: true, changed: Boolean(patch) });
+    phaseRef.current = step.phase;
+    setSavePhase(step.phase);
+    if (step.clearError) setError('');
+    if (step.dispatch && patch) dispatchSave(patch);
+  };
+
+  const retrySave = () => {
+    const patch = leadSettingsPatch(savedRef.current, currentRef.current);
+    const step = autoSaveStep(phaseRef.current, { kind: 'retry', valid: true, changed: Boolean(patch) });
+    phaseRef.current = step.phase;
+    setSavePhase(step.phase);
+    if (step.clearError) setError('');
+    if (step.dispatch && patch) dispatchSave(patch);
+  };
+
+  const { lead, leadByKind, chatTitles: titles, focusReading: focus, techDepth, coachingMode } = current;
   const status = providers.find((p) => p.provider === lead.provider);
   const ps = providerSettings.find((p) => p.provider === lead.provider);
   const accountSettings = ps?.accounts.find((a) => a.id === (lead.account ?? '')) ?? ps?.accounts[0];
   // As its account runs it: that account's models and defaults.
   const pm = catalogFor(catalog, lead.provider, lead.account);
   const account = accountOf(status, lead.account);
-  const leadUnchanged =
-    lead.provider === saved.provider &&
-    (lead.model ?? '') === (saved.model ?? '') &&
-    (lead.effort ?? '') === (saved.effort ?? '') &&
-    (lead.account ?? '') === (saved.account ?? '') &&
-    sameLeadNative(lead.native, saved.native);
-  const routingChanged = Object.keys(routingDraft).length > 0;
-  const unchanged =
-    leadUnchanged &&
-    !routingChanged &&
-    titles === chatTitles &&
-    focus === focusReading &&
-    techDepth === savedTechDepth &&
-    coachingMode === savedCoachingMode &&
-    !changes(memoryDraft) &&
-    !changes(suggestionsDraft);
-
-  const [savedShown, flashSaved] = useSavedNote();
-
-  // Each part as it changed, one after another; a part saved stays saved if a later one fails.
-  const save = async () => {
-    setBusy(true);
-    setError('');
-    try {
-      if (
-        !leadUnchanged ||
-        routingChanged ||
-        titles !== chatTitles ||
-        focus !== focusReading ||
-        techDepth !== savedTechDepth ||
-        coachingMode !== savedCoachingMode
-      ) {
-        const view = await api.updateSettings({
-          ...(leadUnchanged ? {} : { lead: leadUpdate(lead) }),
-          ...(routingChanged ? { leadByKind: routingDraft } : {}),
-          ...(titles !== chatTitles ? { chatTitles: titles } : {}),
-          ...(focus !== focusReading ? { focusReading: focus } : {}),
-          ...(techDepth !== savedTechDepth ? { techDepth } : {}),
-          ...(coachingMode !== savedCoachingMode ? { coachingMode } : {}),
-        });
-        // The next chat this browser opens opens as it will stay (`focusReading()`).
-        saveFocusReading(browserStorage(), view.focusReading);
-        setRoutingDraft({});
-        onSettings(view);
-        if (coachingMode !== savedCoachingMode) onCoachingChanged?.(view.coachingMode);
-      }
-      // A draft changed again while it was saved stays, to be saved next.
-      if (changes(memoryDraft)) {
-        const sent = memoryDraft;
-        setMemorySaved(await api.memorySettings(sent));
-        setMemoryDraft((now) => (now === sent ? {} : now));
-      }
-      if (changes(suggestionsDraft)) {
-        const sent = suggestionsDraft;
-        setSuggestionsSaved(await api.suggestionSettings(sent));
-        setSuggestionsDraft((now) => (now === sent ? {} : now));
-      }
-      flashSaved();
-    } catch (e) {
-      setError((e as Error).message);
-    } finally {
-      setBusy(false);
-    }
-  };
 
   const customProviders = providers.filter((p) => isCustomAcpProvider(p.provider));
   const leadName = providerLabel(lead.provider, providers);
@@ -1435,20 +1474,26 @@ function LeadCard({
         customProviders={customProviders}
         providers={providers}
         onPick={(p) => {
-          const own = switchLeadNative(keptNative.current, lead.provider, lead.native, p);
-          keptNative.current = own.kept;
-          const next = switchProvider(lead, p, kept.current);
-          kept.current = next.kept;
-          setLead({ ...next.value, native: own.native });
+          applyEdit((prev) => {
+            const own = switchLeadNative(keptNative.current, prev.lead.provider, prev.lead.native, p);
+            keptNative.current = own.kept;
+            const next = switchProvider(prev.lead, p, kept.current);
+            kept.current = next.kept;
+            return { ...prev, lead: { ...next.value, native: own.native } };
+          });
         }}
       />
-      <AccountPicker status={status} value={lead.account} onChange={(a) => setLead({ ...lead, account: a })} />
+      <AccountPicker
+        status={status}
+        value={lead.account}
+        onChange={(a) => applyEdit((prev) => ({ ...prev, lead: { ...prev.lead, account: a } }))}
+      />
       <ModelPicker
         key={`${lead.provider}|${lead.account ?? ''}`}
         catalog={pm}
         model={lead.model ?? ''}
         effort={lead.effort ?? ''}
-        onChange={(v) => setLead({ ...lead, model: v.model, effort: v.effort })}
+        onChange={(v) => applyEdit((prev) => ({ ...prev, lead: { ...prev.lead, model: v.model, effort: v.effort } }))}
         inheritModelLabel={inheritModelLabel(pm, lead.provider, t)}
         inheritEffortLabel={(model) => {
           const e = pm && inheritedEffort(pm, model);
@@ -1500,7 +1545,7 @@ function LeadCard({
             account={accountSettings}
             value={lead.native}
             saved={saved.provider === lead.provider ? saved.native : undefined}
-            onChange={(native) => setLead({ ...lead, native })}
+            onChange={(native) => applyEdit((prev) => ({ ...prev, lead: { ...prev.lead, native } }))}
           />
         </LibraryCategory>
         <LibraryCategory id={LEAD_ROWS.routing} title={t.longTerm.routingTitle} hint={t.longTerm.routingSummary}>
@@ -1513,7 +1558,7 @@ function LeadCard({
             </p>
             <div className="lead-routing-list">
               {LEAD_RUN_KINDS.map((kind) => {
-                const eff = kind in routingDraft ? routingDraft[kind] : savedLeadByKind?.[kind];
+                const eff = leadByKind[kind];
                 const curProvider = eff?.provider ?? '';
                 const curModel = eff?.model ?? '';
                 const kindLabel = t.longTerm.routingKindLabels[kind] ?? kind;
@@ -1527,7 +1572,13 @@ function LeadCard({
                       value={curProvider}
                       onChange={(e) => {
                         const nextP = e.target.value as Provider | '';
-                        setRoutingDraft((d) => routingDraftWith(savedLeadByKind, d, kind, routingWithProvider(eff, nextP)));
+                        applyEdit((prev) => {
+                          const nextEntry = routingWithProvider(prev.leadByKind[kind], nextP);
+                          const nextRouting = { ...prev.leadByKind };
+                          if (nextEntry) nextRouting[kind] = nextEntry;
+                          else delete nextRouting[kind];
+                          return { ...prev, leadByKind: nextRouting };
+                        });
                       }}
                     >
                       <option value="">{t.longTerm.routingInherit}</option>
@@ -1545,7 +1596,13 @@ function LeadCard({
                       model={curModel}
                       onChange={(model) => {
                         if (!curProvider) return;
-                        setRoutingDraft((d) => routingDraftWith(savedLeadByKind, d, kind, routingWithModel(eff, model)));
+                        applyEdit((prev) => {
+                          const nextEntry = routingWithModel(prev.leadByKind[kind], model);
+                          const nextRouting = { ...prev.leadByKind };
+                          if (nextEntry) nextRouting[kind] = nextEntry;
+                          else delete nextRouting[kind];
+                          return { ...prev, leadByKind: nextRouting };
+                        });
                       }}
                     />
                   </div>
@@ -1555,39 +1612,44 @@ function LeadCard({
           </div>
         </LibraryCategory>
         <LibraryCategory id={LEAD_ROWS.chatTitles} title={t.settings.chatTitles} hint={t.settings.chatTitlesSummary}>
-          <ChatTitlesSection on={titles} onChange={setTitles} />
+          <ChatTitlesSection on={titles} onChange={(next) => applyEdit((prev) => ({ ...prev, chatTitles: next }))} />
         </LibraryCategory>
         <LibraryCategory id={LEAD_ROWS.longTerm} title={t.longTerm.title} hint={t.longTerm.summary}>
-          <LongTermMemorySection settingsDraft={memoryDraft} onDraft={setMemoryDraft} saved={memorySaved} />
+          <LongTermMemorySection onSaved={flashSaved} />
         </LibraryCategory>
         <LibraryCategory id={LEAD_ROWS.suggestions} title={t.suggestions.title} hint={t.suggestions.summary}>
-          <SuggestionsSection settingsDraft={suggestionsDraft} onDraft={setSuggestionsDraft} saved={suggestionsSaved} />
+          <SuggestionsSection onSaved={flashSaved} />
         </LibraryCategory>
         <LibraryCategory id={LEAD_ROWS.focus} title={t.focus.title} hint={t.focus.summary}>
-          <FocusReadingSection on={focus} onChange={setFocus} />
+          <FocusReadingSection on={focus} onChange={(next) => applyEdit((prev) => ({ ...prev, focusReading: next }))} />
         </LibraryCategory>
         <LibraryCategory id={LEAD_ROWS.techDepth} title={t.techDepth.title} hint={t.techDepth.summary}>
-          <TechDepthSection value={techDepth} onChange={setTechDepth} />
+          <TechDepthSection value={techDepth} onChange={(next) => applyEdit((prev) => ({ ...prev, techDepth: next }))} />
         </LibraryCategory>
         <LibraryCategory id={LEAD_ROWS.coaching} title={t.coaching.settings.title} hint={t.coaching.settings.summary}>
-          <CoachingModeSection on={coachingMode} onChange={setCoachingMode} />
+          <CoachingModeSection on={coachingMode} onChange={(next) => applyEdit((prev) => ({ ...prev, coachingMode: next }))} />
         </LibraryCategory>
       </div>
-      {/* One Save for the whole card, at its bottom right, its "Saved" beside it. */}
-      <div className="button-row end">
+      <div className="lead-save-footer">
         <SavedNote shown={savedShown} />
-        <button className="primary" onClick={save} disabled={busy || unchanged}>
-          {t.common.save}
-        </button>
       </div>
-      {error && <p className="error-line">{error}</p>}
+      {error && (
+        <div className="autosave-error-row" role="alert">
+          <p className="error-line">{error}</p>
+          {autoSaveShowsRetry(savePhase) && (
+            <button type="button" className="ghost small-button" onClick={retrySave}>
+              {t.common.retry}
+            </button>
+          )}
+        </div>
+      )}
     </section>
   );
 }
 
 /**
  * Settings → Members → Lead member → Name new chats: whether the lead agent names new chats after their first
- * message (`AutoGrouper`), a draft of the card's until its Save.
+ * message (`AutoGrouper`), saved immediately on change by `LeadCard`.
  */
 function ChatTitlesSection({ on, onChange }: { on: boolean; onChange: (on: boolean) => void }) {
   const t = useT();
@@ -1604,7 +1666,7 @@ function ChatTitlesSection({ on, onChange }: { on: boolean; onChange: (on: boole
 
 /**
  * Settings → Members → Lead member → Focus reading: whether chats open in focus reading (`src/web/focus.ts`: each
- * finished reply folded to its conclusion, the round's digest after it), a draft of the card's until its Save.
+ * finished reply folded to its conclusion, the round's digest after it), saved immediately on change by `LeadCard`.
  */
 function FocusReadingSection({ on, onChange }: { on: boolean; onChange: (on: boolean) => void }) {
   const t = useT();
@@ -1666,8 +1728,8 @@ function CoachingModeSection({ on, onChange }: { on: boolean; onChange: (on: boo
 /**
  * Settings → Members → Lead member → Agent config: lead-only overrides for what its CLI loads by
  * itself (MCP servers, skills, hooks, built-in tools, instructions, memory, plugins, subagents and
- * workflows), independent of the chosen account's settings for regular team members. Draft of the
- * Lead member card until Save.
+ * workflows), independent of the chosen account's settings for regular team members. Saved
+ * immediately on change by `LeadCard`.
  */
 function LeadAgentConfigSection({
   provider,

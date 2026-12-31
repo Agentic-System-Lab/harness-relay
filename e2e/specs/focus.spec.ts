@@ -162,14 +162,13 @@ test.describe('focus reading', () => {
     // A single member's line would say what its reply already shows: no digest for one member, no review.
     await expect(digest(page)).toHaveCount(0);
 
-    // Settings → Members → Lead member → Focus reading: a folded row of its card, on, saved with the card's Save.
+    // Settings → Members → Lead member → Focus reading: a folded row of its card, on, auto-saved on change.
     await page.getByRole('link', { name: 'Settings', exact: true }).click();
     const row = await openLeadPart(page, 'Focus reading');
     await expect(row.locator(':scope > summary')).toContainText('Fold replies to their conclusions and sum up each round');
     const on = row.getByRole('checkbox', { name: 'Open chats in focus reading' });
     await expect(on).toBeChecked();
     await on.uncheck();
-    expect((await relay.api<SettingsView>('/api/settings')).focusReading).toBe(true);
     await saveLead(page);
     expect((await relay.api<SettingsView>('/api/settings')).focusReading).toBe(false);
 

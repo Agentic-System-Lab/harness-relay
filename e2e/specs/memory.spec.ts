@@ -150,17 +150,15 @@ test.describe('long-term memory', () => {
     await expect(enabled).not.toBeChecked();
     await expect(memory.getByRole('button', { name: 'Add a note' })).toHaveCount(0);
     await expect(memory.getByRole('button', { name: 'Tidy up now' })).toHaveCount(0);
-    // Turned on, the rest shows and focus stays on the checkbox; it is saved only with the card's Save, then kept.
+    // Turned on, the rest shows, focus stays on the checkbox, and it saves immediately without a Save button.
     await enabled.focus();
     await page.keyboard.press('Space');
     await expect(enabled).toBeChecked();
     await expect(enabled).toBeFocused();
     await expect(memory.getByRole('button', { name: 'Add a note' })).toBeVisible();
-    await expect(memory.getByRole('button', { name: 'Tidy up now' })).toBeDisabled();
-    expect((await relay.api<MemoryView>('/api/memory')).settings.enabled).toBe(false);
     await saveLead(page);
     await expect(memory.getByRole('button', { name: 'Tidy up now' })).toBeVisible();
-    expect((await relay.api<MemoryView>('/api/memory')).settings.enabled).toBe(true);
+    await expect.poll(async () => (await relay.api<MemoryView>('/api/memory')).settings.enabled).toBe(true);
     await page.reload();
     await leadMemory(page);
     await expect(enabled).toBeChecked();
