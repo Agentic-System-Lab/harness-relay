@@ -21,15 +21,27 @@ test('AI collaboration coaching: 4-stage card, mindset tour, New chat playbooks,
   await page.setViewportSize({ width: 1280, height: 800 });
 
   // 2. Clicking "Mindset guide" opens the Guided tour directly to the new mindset topic with live milestones
+  //    plus Previous / Next navigation and a "Try a workflow" button that reveals the team workflow UI on Home.
   await card.getByRole('button', { name: 'Mindset guide' }).click();
   await expect(page.locator('#tour-topic-title')).toHaveText('Work like an AI lead');
   await page.locator('.tour-milestones summary').click();
   await expect(page.locator('.tour-milestones-list li')).toHaveCount(4);
-  await page.locator('.tour-head button').last().click();
-  await expect(page.locator('.tour')).toBeHidden();
 
-  // 3. Clicking the first stage action launches New chat pre-filled with the Brief + team review playbook
-  await card.locator('.coaching-stage').first().getByRole('button', { name: 'Try a brief' }).click();
+  // Previous / Next buttons navigate smoothly between topics
+  await page.locator('.tour-foot').getByRole('button', { name: 'Previous' }).click();
+  await expect(page.locator('#tour-topic-title')).toHaveText('Apps & scenario kits');
+  await page.locator('.tour-foot').getByRole('button', { name: 'Next' }).click();
+  await expect(page.locator('#tour-topic-title')).toHaveText('Work like an AI lead');
+
+  // Clicking "Try a workflow" closes the tour, stays on Home, and shows the 3-card team workflow UI on Home
+  await page.locator('.tour-foot').getByRole('link', { name: 'Try a workflow' }).click();
+  await expect(page.locator('.tour')).toBeHidden();
+  const homeWorkflows = page.locator('.home-workflows');
+  await expect(homeWorkflows).toBeVisible();
+  await expect(homeWorkflows.locator('.coaching-playbook-btn')).toHaveCount(3);
+
+  // 3. Clicking the first workflow playbook on Home launches New chat pre-filled with the Brief + team review playbook
+  await homeWorkflows.locator('.coaching-playbook-btn').first().click();
   await expect(page.locator('#first-question')).toBeVisible();
   await expect(page.locator('#first-question')).toHaveValue(/one-page summary/i);
 

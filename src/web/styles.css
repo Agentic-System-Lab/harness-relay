@@ -9047,9 +9047,21 @@ mark.side-follow-up-mark.flash {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  justify-content: flex-end;
+  justify-content: space-between;
   gap: 8px;
   padding: 12px 24px 18px;
+}
+
+.tour-foot-links,
+.tour-foot-nav {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.tour-foot-nav {
+  margin-left: auto;
 }
 
 /* One height for both, the link with its border and the button without: Next stays in one place. */
@@ -21014,6 +21026,28 @@ mark.side-follow-up-mark:focus-visible {
   flex-shrink: 0;
 }
 
+.home-workflows {
+  width: min(680px, 100%);
+  margin-top: 20px;
+  padding: 14px 16px;
+  border-radius: 14px;
+  text-align: left;
+  box-sizing: border-box;
+}
+
+.home-workflows-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.home-workflows-icon {
+  display: inline-flex;
+  align-items: center;
+  color: var(--text);
+}
+
 .coaching-playbooks {
   margin-top: 10px;
   padding: 12px;
@@ -21164,6 +21198,7 @@ mark.side-follow-up-mark:focus-visible {
 }
 
 @media (pointer: coarse) {
+  .tour-foot .small-button,
   .coaching-card button,
   .coaching-card a.small-button,
   .coaching-playbook-btn,

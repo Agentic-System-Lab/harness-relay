@@ -106,6 +106,7 @@ import {
   readDismissedNudges,
   readHomeCoachingDismissed,
   readSpotlightDismissed,
+  resetHomeCoachingDismissed,
 } from './coaching';
 
 // Loaded when first opened, not with the page: Settings and its panels, and the guided tour.
@@ -250,6 +251,7 @@ function RelayApp() {
   const [homeCoachingDismissed, setHomeCoachingDismissed] = useState(() => readHomeCoachingDismissed());
   const [spotlightDismissed, setSpotlightDismissed] = useState(() => readSpotlightDismissed());
   const [spotlightMembersConfirmed, setSpotlightMembersConfirmed] = useState(false);
+  const [showHomeWorkflows, setShowHomeWorkflows] = useState(false);
   const [dismissedNudges, setDismissedNudges] = useState<Set<CoachingNudgeKind>>(() => readDismissedNudges());
   const [reportOpen, setReportOpen] = useState<false | { kind?: ReportKind }>(false);
   const openReport = useCallback((kind?: ReportKind) => setReportOpen({ kind }), []);
@@ -1167,6 +1169,14 @@ function RelayApp() {
                         }
                       : undefined
                   }
+                  workflows={
+                    showHomeWorkflows
+                      ? {
+                          onStartPlaybook: startCoachingPlaybook,
+                          onDismiss: () => setShowHomeWorkflows(false),
+                        }
+                      : undefined
+                  }
                   onNewMeeting={() => void startNewMeeting()}
                   onNewGroup={() => {
                     setCollapsed(false);
@@ -1326,7 +1336,17 @@ function RelayApp() {
         )}
         {tourOpen && (
           <Deferred onClose={closeTour}>
-            <Onboarding onClose={closeTour} initialTopic={tourTopic} />
+            <Onboarding
+              onClose={closeTour}
+              initialTopic={tourTopic}
+              onShowHomeWorkflows={() => {
+                resetHomeCoachingDismissed();
+                setHomeCoachingDismissed(false);
+                dismissSpotlight();
+                setSpotlightDismissed(true);
+                setShowHomeWorkflows(true);
+              }}
+            />
           </Deferred>
         )}
         {reportOpen && (

@@ -63,12 +63,15 @@ describe('guided tour', () => {
       const links = Array.isArray(raw) ? raw : [raw];
       for (const link of links) {
         const route = routeFromHash(link.href);
-        // A page this version has, never the home page an unknown address opens.
-        expect(route.page, id).not.toBe('home');
+        // A page this version has, never the home page an unknown address opens (except explicit Home workflow cards).
+        if (link.homeWorkflows) expect(route.page, id).toBe('home');
+        else expect(route.page, id).not.toBe('home');
         if (link.item) expect(route, id).toEqual({ page: 'settings', section: itemTab(link.item), item: link.item });
         else if (link.section) expect(route, id).toEqual({ page: 'settings', section: link.section });
       }
     }
+    // Mindset topic opens the team workflow playbooks UI on Home.
+    expect(TOPIC_LINKS.mindset).toEqual({ href: '#/', homeWorkflows: true });
     // While the team works: the tool library's Background jobs row itself.
     expect(TOPIC_LINKS.team).toEqual({ href: '#/settings/tools/jobs', item: 'jobs' });
     expect(TOPIC_LINKS.computer).toEqual({ href: '#/settings/apps/computer', item: 'computer' });

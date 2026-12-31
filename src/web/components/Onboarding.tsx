@@ -23,6 +23,8 @@ export interface TopicLink {
   section?: SettingsSection;
   item?: SettingsItem;
   anchor?: string;
+  /** Shows the interactive team workflow playbooks UI on the Home page. */
+  homeWorkflows?: boolean;
 }
 
 /**
@@ -32,7 +34,7 @@ export interface TopicLink {
 export const TOPIC_LINKS: Partial<Record<TopicId, TopicLink | readonly TopicLink[]>> = {
   agents: { href: settingsHref('overview'), section: 'overview' },
   apps: { href: settingsHref('apps'), section: 'apps', anchor: RECOMMENDED_TOOLS_ANCHOR },
-  mindset: { href: hashFor({ page: 'new' }) },
+  mindset: { href: hashFor({ page: 'home' }), homeWorkflows: true },
   chat: { href: hashFor({ page: 'new' }) },
   team: { href: itemHref('jobs'), item: 'jobs' },
   replies: { href: settingsHref('tts'), section: 'tts' },
@@ -76,7 +78,17 @@ function firstTopic(): number {
  * shown. Opened on a first visit, from the question the page asks about the topics left (TourNudge)
  * and from Settings. On a phone it is a sheet at the bottom showing the topic or, with All topics, the list.
  */
-export function Onboarding({ onClose, initialTopic }: { onClose: () => void; initialTopic?: TopicId }) {
+export function Onboarding({
+  onClose,
+  initialTopic,
+  onShowHomeWorkflows,
+}: {
+  onClose: () => void;
+  /** Optional topic to jump straight to when opening the tour (e.g. 'mindset'). */
+  initialTopic?: TopicId;
+  /** Reveals the interactive team workflow playbooks UI on the Home page. */
+  onShowHomeWorkflows?: () => void;
+}) {
   const t = useT();
   const [i, setI] = useState(() => {
     if (initialTopic) {
@@ -255,26 +267,34 @@ export function Onboarding({ onClose, initialTopic }: { onClose: () => void; ini
               )}
             </div>
             <div className={`tour-foot ${scrolls ? 'scrolls' : ''}`}>
-              {links.map((link, n) =>
-                actions[n] ? (
-                  <a
-                    key={link.href}
-                    className="ghost small-button tour-go"
-                    href={link.href}
-                    onClick={() => {
-                      if (link.anchor) revealAnchor(link.anchor);
-                      else if (link.item) revealItem(link.item);
-                      else if (link.section) scrollToSection(link.section);
-                      onClose();
-                    }}
-                  >
-                    {actions[n]}
-                  </a>
-                ) : null,
-              )}
-              <button ref={primary} type="button" className="primary small-button" onClick={() => (last ? onClose() : show(i + 1))}>
-                {last ? t.tour.done : t.tour.next}
-              </button>
+              <div className="tour-foot-links">
+                {links.map((link, n) =>
+                  actions[n] ? (
+                    <a
+                      key={link.href}
+                      className="ghost small-button tour-go"
+                      href={link.href}
+                      onClick={() => {
+                        if (link.homeWorkflows) onShowHomeWorkflows?.();
+                        else if (link.anchor) revealAnchor(link.anchor);
+                        else if (link.item) revealItem(link.item);
+                        else if (link.section) scrollToSection(link.section);
+                        onClose();
+                      }}
+                    >
+                      {actions[n]}
+                    </a>
+                  ) : null,
+                )}
+              </div>
+              <div className="tour-foot-nav">
+                <button type="button" className="ghost small-button tour-prev" disabled={i === 0} onClick={() => show(i - 1)}>
+                  {t.tour.previous}
+                </button>
+                <button ref={primary} type="button" className="primary small-button" onClick={() => (last ? onClose() : show(i + 1))}>
+                  {last ? t.tour.done : t.tour.next}
+                </button>
+              </div>
             </div>
           </section>
         </div>

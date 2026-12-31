@@ -1,14 +1,21 @@
-import { Fragment } from 'react';
-import type { CoachingNudgeKind, CoachingPlaybookId, CoachingSnapshot, ConversationSummary } from '../../shared/types';
+import { Fragment, useEffect, useRef } from 'react';
+import {
+  COACHING_PLAYBOOK_IDS,
+  type CoachingNudgeKind,
+  type CoachingPlaybookId,
+  type CoachingSnapshot,
+  type ConversationSummary,
+} from '../../shared/types';
 import { coachingHomeCardVisible } from '../../shared/coaching';
 import { fromHomeScreen } from '../alerts';
 import { hashFor, settingsHref } from '../route';
+import { scrollInContainer } from '../scroll';
 import { useT } from '../i18n';
 import { useSeasonalTheme } from '../seasonal';
 import { AnimatedLogo } from './Logo';
 import { CoachingCard } from './CoachingCard';
 import { MenuButton } from './MenuButton';
-import { CheckIcon, ChevronIcon } from './icons';
+import { CheckIcon, ChevronIcon, SparkleIcon } from './icons';
 import { createItems } from './createMenu';
 
 /**
@@ -24,6 +31,7 @@ export function Home({
   firstRunSteps,
   members,
   coaching,
+  workflows,
   onNewMeeting,
   onNewGroup,
 }: {
@@ -45,6 +53,11 @@ export function Home({
     onDismissCard: () => void;
     onDismissNudge: (kind: CoachingNudgeKind) => void;
   };
+  /** Interactive 3-card team workflow playbooks panel shown on Home when opened from the Guided tour. */
+  workflows?: {
+    onStartPlaybook: (playbook: CoachingPlaybookId) => void;
+    onDismiss: () => void;
+  };
   /** Starts a fresh conversation ready for local meeting notes. */
   onNewMeeting?: () => void;
   /** New group, from the ▾: its name field opens in the sidebar. */
@@ -52,6 +65,13 @@ export function Home({
 }) {
   const t = useT();
   const seasonal = useSeasonalTheme();
+  const workflowsRef = useRef<HTMLElement | null>(null);
+  const workflowsShown = Boolean(workflows);
+  useEffect(() => {
+    if (workflowsShown && workflowsRef.current) {
+      scrollInContainer(workflowsRef.current, { block: 'nearest' });
+    }
+  }, [workflowsShown]);
   // No member can answer yet: adding one is the first step, not a question.
   const noMember = members === 0;
   const showCoachingCard = Boolean(
@@ -123,6 +143,39 @@ export function Home({
           <a className="home-waiting" href={settingsHref('home-screen')}>
             {t.homeScreen.title}
           </a>
+        )}
+        {workflows && (
+          <section ref={workflowsRef} className="home-workflows coaching-playbooks" aria-label={t.coaching.playbooks.title}>
+            <div className="home-workflows-head">
+              <div className="coaching-playbooks-head">
+                <span className="home-workflows-icon" aria-hidden="true">
+                  <SparkleIcon size={15} />
+                </span>
+                <span className="coaching-playbooks-title small">{t.coaching.playbooks.title}</span>
+                <span className="small muted">{t.coaching.playbooks.hint}</span>
+              </div>
+              <button
+                type="button"
+                className="icon-button coaching-card-dismiss"
+                aria-label={t.coaching.card.dismiss}
+                title={t.coaching.card.dismiss}
+                onClick={workflows.onDismiss}
+              >
+                ×
+              </button>
+            </div>
+            <div className="coaching-playbook-list">
+              {COACHING_PLAYBOOK_IDS.map((pbId) => {
+                const pb = t.coaching.playbooks.items[pbId];
+                return (
+                  <button key={pbId} type="button" className="coaching-playbook-btn" onClick={() => workflows.onStartPlaybook(pbId)}>
+                    <span className="coaching-playbook-label">{pb.label}</span>
+                    <span className="coaching-playbook-badge">{pb.badge}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </section>
         )}
         {showCoachingCard && coaching && (
           <CoachingCard

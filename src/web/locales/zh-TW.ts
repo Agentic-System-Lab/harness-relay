@@ -7874,6 +7874,7 @@ export const zhTW = {
     read: '已看過',
     changed: '有更新',
     close: '關閉導覽',
+    previous: '上一個',
     next: '下一個',
     done: '完成',
     ask: {

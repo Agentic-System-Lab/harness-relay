@@ -8082,6 +8082,7 @@ export const en: Messages = {
     read: 'Read',
     changed: 'Updated',
     close: 'Close the tour',
+    previous: 'Previous',
     next: 'Next',
     done: 'Done',
     ask: {
