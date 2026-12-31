@@ -1793,8 +1793,9 @@ describe('GET/POST/DELETE /api/workspace/ask — persisted background HTTP API &
 
   it('keeps HARNESS_RELAY_GUIDE in sync with every CATEGORY_SECTIONS card, APPS_ITEMS, LIBRARY_ITEMS, action, and project section (and rejects stale/invalid refs)', async () => {
     const { HARNESS_RELAY_GUIDE } = await import('../src/server/workspaceAsk');
-    const { auditWorkspaceAskGuide } = await import('../src/shared/workspaceAsk');
-    const { APPS_ITEMS, CATEGORY_SECTIONS, LIBRARY_ITEMS, SETTINGS_CATEGORIES } = await import('../src/web/route');
+    const { WORKSPACE_ASK_APPS_ITEMS, WORKSPACE_ASK_GUIDE_SETTINGS_CARDS, WORKSPACE_ASK_LIBRARY_ITEMS, auditWorkspaceAskGuide } =
+      await import('../src/shared/workspaceAsk');
+    const { APPS_ITEMS, CATEGORY_SECTIONS, LIBRARY_ITEMS } = await import('../src/web/route');
     const { PROVIDERS } = await import('../src/shared/types');
 
     // 1. Live HARNESS_RELAY_GUIDE must be 100% complete with zero missing targets and zero invalid refs.
@@ -1809,45 +1810,61 @@ describe('GET/POST/DELETE /api/workspace/ask — persisted background HTTP API &
       invalidRefs: [],
     });
 
-    // 2. Direct cross-check against `src/web/route.ts` so adding a card/item there immediately flags drift.
-    const skip = new Set<string>([
-      ...SETTINGS_CATEGORIES.filter((c) => !['apps', 'notifications', 'appearance'].includes(c)),
-      ...PROVIDERS,
-    ]);
-    for (const card of Object.values(CATEGORY_SECTIONS).flat()) {
-      if (skip.has(card)) continue;
-      expect(HARNESS_RELAY_GUIDE, `HARNESS_RELAY_GUIDE missing CATEGORY_SECTIONS card "${card}"`).toContain(`"${card}"`);
-    }
-    for (const app of APPS_ITEMS) {
-      expect(HARNESS_RELAY_GUIDE, `HARNESS_RELAY_GUIDE missing APPS_ITEMS "apps/${app}"`).toContain(`"apps/${app}"`);
-    }
-    for (const item of LIBRARY_ITEMS) {
-      expect(HARNESS_RELAY_GUIDE, `HARNESS_RELAY_GUIDE missing LIBRARY_ITEMS "tools/${item}"`).toContain(`"tools/${item}"`);
-    }
+    // 2. Direct 1-to-1 sync check against `src/web/route.ts` so adding any card/item there immediately flags drift.
+    const skip = new Set<string>(['members', 'teams', 'advanced', ...PROVIDERS]);
+    const expectedCards = Object.values(CATEGORY_SECTIONS)
+      .flat()
+      .filter((card) => !skip.has(card));
+    expect(WORKSPACE_ASK_GUIDE_SETTINGS_CARDS).toEqual(expectedCards);
+    expect(WORKSPACE_ASK_APPS_ITEMS).toEqual(APPS_ITEMS);
+    expect(WORKSPACE_ASK_LIBRARY_ITEMS).toEqual(LIBRARY_ITEMS);
 
-    // 3. Negative checks: removing any item or introducing a dead route target must fail `complete`.
+    // 3. Negative checks: removing any item, mentioning it only in prose, or introducing a dead route must fail `complete`.
     const missingCard = auditWorkspaceAskGuide(HARNESS_RELAY_GUIDE.replaceAll('"channels"', '"removed"'));
     expect(missingCard.complete).toBe(false);
     expect(missingCard.missingCards).toContain('channels');
-    expect(missingCard.invalidRefs).toContain('settings:removed');
+    expect(missingCard.invalidRefs).toEqual(['settings:removed']);
+
+    // Prose-only `"version"` outside a `settings:` clause must not satisfy Settings card coverage.
+    const proseOnlyCard = auditWorkspaceAskGuide(HARNESS_RELAY_GUIDE.replace('(settings: "version")', '(check "version" in the app)'));
+    expect(proseOnlyCard.complete).toBe(false);
+    expect(proseOnlyCard.missingCards).toEqual(['version']);
 
     const missingLib = auditWorkspaceAskGuide(HARNESS_RELAY_GUIDE.replace('"tools/guard"', '"tools/nonexistent"'));
     expect(missingLib.complete).toBe(false);
     expect(missingLib.missingLibrary).toEqual(['guard']);
-    expect(missingLib.invalidRefs).toContain('settings:tools/nonexistent');
+    expect(missingLib.invalidRefs).toEqual(['settings:tools/nonexistent']);
 
     const missingApp = auditWorkspaceAskGuide(HARNESS_RELAY_GUIDE.replace('"apps/browser"', '"apps/unknown"'));
     expect(missingApp.complete).toBe(false);
     expect(missingApp.missingApps).toEqual(['browser']);
-    expect(missingApp.invalidRefs).toContain('settings:apps/unknown');
+    expect(missingApp.invalidRefs).toEqual(['settings:apps/unknown']);
 
-    const missingAction = auditWorkspaceAskGuide(HARNESS_RELAY_GUIDE.replace('action: "tour"', 'action: "bogus"'));
+    // Deduplicates invalid refs even when a bogus `apps/...` target appears inside `settings:`.
+    const dedupApp = auditWorkspaceAskGuide(`${HARNESS_RELAY_GUIDE}\n- Extra (settings: "apps/unknown").`);
+    expect(dedupApp.complete).toBe(false);
+    expect(dedupApp.invalidRefs).toEqual(['settings:apps/unknown']);
+
+    // Catches `or`-joined invalid settings and multi-target invalid actions.
+    const orSettings = auditWorkspaceAskGuide(`${HARNESS_RELAY_GUIDE}\n- Extra (settings: "overview" or "bogus-card").`);
+    expect(orSettings.complete).toBe(false);
+    expect(orSettings.invalidRefs).toEqual(['settings:bogus-card']);
+
+    const missingAction = auditWorkspaceAskGuide(HARNESS_RELAY_GUIDE.replace('action: "tour"', 'action: "new", "bogus-act"'));
     expect(missingAction.complete).toBe(false);
     expect(missingAction.missingActions).toEqual(['tour']);
-    expect(missingAction.invalidRefs).toContain('action:bogus');
+    expect(missingAction.invalidRefs).toEqual(['action:bogus-act']);
 
+    // Validates Project sections strictly inside `Project sections:` (rejects invalid sections and prose-only mentions).
     const missingSection = auditWorkspaceAskGuide(HARNESS_RELAY_GUIDE.replace('"adjustments"', '"removed-sec"'));
     expect(missingSection.complete).toBe(false);
     expect(missingSection.missingProjectSections).toEqual(['adjustments']);
+    expect(missingSection.invalidRefs).toEqual(['project-section:removed-sec']);
+
+    const proseOnlySection = auditWorkspaceAskGuide(
+      HARNESS_RELAY_GUIDE.replace('"board" (Board), ', '') + '\n- Prose mention of "board" outside Project sections.',
+    );
+    expect(proseOnlySection.complete).toBe(false);
+    expect(proseOnlySection.missingProjectSections).toEqual(['board']);
   });
 });

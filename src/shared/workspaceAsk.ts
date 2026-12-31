@@ -329,30 +329,62 @@ export function workspaceAskGuideComplete(input: {
  * fall out of sync, and no typo/dead route can sneak into the guide prompt.
  */
 export function auditWorkspaceAskGuide(guide: string): WorkspaceAskGuideAudit {
-  const missingCards = WORKSPACE_ASK_GUIDE_SETTINGS_CARDS.filter((card) => !guide.includes(`"${card}"`));
-  const missingApps = WORKSPACE_ASK_APPS_ITEMS.filter((item) => !guide.includes(`"apps/${item}"`));
-  const missingLibrary = WORKSPACE_ASK_LIBRARY_ITEMS.filter((item) => !guide.includes(`"tools/${item}"`));
-  const missingActions = WORKSPACE_ASK_ACTION_TARGETS.filter((act) => !guide.includes(`action: "${act}"`));
-  const missingProjectSections = WORKSPACE_ASK_PROJECT_SECTIONS.filter((sec) => !guide.includes(`"${sec}"`));
+  const seenSettings = new Set<string>();
+  const seenApps = new Set<string>();
+  const seenLibrary = new Set<string>();
+  const seenActions = new Set<string>();
+  const seenProjectSections = new Set<string>();
+  const invalidRefs = new Set<string>();
 
-  const invalidRefs: string[] = [];
-  // Check every `settings: "a", "b"` list in the guide.
-  for (const m of guide.matchAll(/\bsettings:\s*((?:"[^"]+"(?:\s*,\s*)?)+)/g)) {
+  // 1. Extract every `settings: "a", "b"` or `settings: "a" or "b"` list in the guide.
+  for (const m of guide.matchAll(/\bsettings:\s*("[^"]+"(?:\s*(?:,|\bor\b)\s*"[^"]+")*)/g)) {
     for (const q of m[1]!.matchAll(/"([^"]+)"/g)) {
       const target = q[1]!;
-      if (!isValidWorkspaceSettingsTarget(target)) invalidRefs.push(`settings:${target}`);
+      if (isValidWorkspaceSettingsTarget(target)) {
+        seenSettings.add(target);
+        if (target.startsWith('apps/')) seenApps.add(target.slice('apps/'.length));
+        else if (target.startsWith('tools/')) seenLibrary.add(target.slice('tools/'.length));
+      } else {
+        invalidRefs.add(`settings:${target}`);
+      }
     }
   }
-  // Check every standalone `"apps/..."` and `"tools/..."` reference in the guide.
+
+  // 2. Extract every standalone `"apps/..."` and `"tools/..."` reference in the guide.
   for (const m of guide.matchAll(/"((?:apps|tools)\/[^"]+)"/g)) {
     const target = m[1]!;
-    if (!isValidWorkspaceSettingsTarget(target)) invalidRefs.push(`settings:${target}`);
+    if (isValidWorkspaceSettingsTarget(target)) {
+      if (target.startsWith('apps/')) seenApps.add(target.slice('apps/'.length));
+      else if (target.startsWith('tools/')) seenLibrary.add(target.slice('tools/'.length));
+    } else {
+      invalidRefs.add(`settings:${target}`);
+    }
   }
-  // Check every `action: "..."` reference in the guide.
-  for (const m of guide.matchAll(/\baction:\s*"([^"]+)"/g)) {
-    const target = m[1]!;
-    if (!isValidWorkspaceActionTarget(target)) invalidRefs.push(`action:${target}`);
+
+  // 3. Extract every `action: "a"` / `action: "a", "b"` / `action: "a" or "b"` reference.
+  for (const m of guide.matchAll(/\baction:\s*("[^"]+"(?:\s*(?:,|\bor\b)\s*"[^"]+")*)/g)) {
+    for (const q of m[1]!.matchAll(/"([^"]+)"/g)) {
+      const target = q[1]!;
+      if (isValidWorkspaceActionTarget(target)) seenActions.add(target);
+      else invalidRefs.add(`action:${target}`);
+    }
   }
+
+  // 4. Extract every quoted section name from `Project sections: ...` clauses.
+  for (const m of guide.matchAll(/\bProject sections:\s*([^\n.]+)/g)) {
+    for (const q of m[1]!.matchAll(/"([^"]+)"/g)) {
+      const sec = q[1]!;
+      if (isValidWorkspaceProjectSection(sec)) seenProjectSections.add(sec);
+      else invalidRefs.add(`project-section:${sec}`);
+    }
+  }
+
+  const missingCards = WORKSPACE_ASK_GUIDE_SETTINGS_CARDS.filter((card) => !seenSettings.has(card));
+  const missingApps = WORKSPACE_ASK_APPS_ITEMS.filter((item) => !seenApps.has(item));
+  const missingLibrary = WORKSPACE_ASK_LIBRARY_ITEMS.filter((item) => !seenLibrary.has(item));
+  const missingActions = WORKSPACE_ASK_ACTION_TARGETS.filter((act) => !seenActions.has(act));
+  const missingProjectSections = WORKSPACE_ASK_PROJECT_SECTIONS.filter((sec) => !seenProjectSections.has(sec));
+  const invalidRefList = [...invalidRefs];
 
   const complete = workspaceAskGuideComplete({
     cardsOk: missingCards.length === 0,
@@ -360,7 +392,7 @@ export function auditWorkspaceAskGuide(guide: string): WorkspaceAskGuideAudit {
     libraryOk: missingLibrary.length === 0,
     actionsOk: missingActions.length === 0,
     sectionsOk: missingProjectSections.length === 0,
-    refsValid: invalidRefs.length === 0,
+    refsValid: invalidRefList.length === 0,
   });
 
   return {
@@ -370,6 +402,6 @@ export function auditWorkspaceAskGuide(guide: string): WorkspaceAskGuideAudit {
     missingLibrary,
     missingActions,
     missingProjectSections,
-    invalidRefs,
+    invalidRefs: invalidRefList,
   };
 }
