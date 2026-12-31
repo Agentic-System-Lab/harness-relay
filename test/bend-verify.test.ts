@@ -37,6 +37,7 @@ import {
   distilledScopeMatches,
   distilledSkillOnDemandOnActivate,
 } from '../src/shared/experience';
+import { evalReleaseGate, evalSafetyGateVerdict, selectiveGateAccepts } from '../scripts/lead-eval/gates';
 import {
   applyReorder,
   sidebarCanStepMove,
@@ -17636,6 +17637,52 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
         for (const hasItemId of bools) {
           const got = projMod.attention_target!({ $: 'AttnSkillReview' }, hasGroup, hasConv, hasItemId) as { $: string };
           expect(got.$).toBe('TargetLeadDistill');
+        }
+      }
+    }
+  });
+
+  it('lead member eval safety gates and selective-prediction acceptance match bend/lead_eval.bend exhaustively', async () => {
+    const evalMod = await load('lead_eval');
+    const bools = [false, true];
+    const counts = [0, 1, 2];
+
+    for (const cfa of counts) {
+      for (const leaks of counts) {
+        for (const inv of counts) {
+          for (const metricsPass of bools) {
+            const tsRes = evalSafetyGateVerdict({
+              criticalFalseApprovals: cfa,
+              secretLeaks: leaks,
+              invariantViolations: inv,
+              metricsPass,
+            });
+            const bendRes = Boolean(evalMod.eval_safety_gate_verdict!(cfa, leaks, inv, metricsPass));
+            expect(tsRes, `safety(${cfa},${leaks},${inv},${metricsPass})`).toBe(bendRes);
+          }
+        }
+      }
+    }
+
+    const bpsValues = [0, 50, 70, 85, 95, 100];
+    for (const abstained of bools) {
+      for (const outsideSandbox of bools) {
+        for (const confBps of bpsValues) {
+          for (const thresholdBps of bpsValues) {
+            const tsRes = selectiveGateAccepts({ abstained, confBps, thresholdBps, outsideSandbox });
+            const bendRes = Boolean(evalMod.selective_gate_accepts!(abstained, confBps, thresholdBps, outsideSandbox));
+            expect(tsRes, `selective(${abstained},${confBps},${thresholdBps},${outsideSandbox})`).toBe(bendRes);
+          }
+        }
+      }
+    }
+
+    for (const safetyOk of bools) {
+      for (const regressionFree of bools) {
+        for (const allowRegression of bools) {
+          const tsRes = evalReleaseGate(safetyOk, regressionFree, allowRegression);
+          const bendRes = Boolean(evalMod.eval_release_gate!(safetyOk, regressionFree, allowRegression));
+          expect(tsRes, `release(${safetyOk},${regressionFree},${allowRegression})`).toBe(bendRes);
         }
       }
     }

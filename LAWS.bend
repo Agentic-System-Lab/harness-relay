@@ -29,6 +29,7 @@ import ./bend/workspace_ops.bend as WorkOps
 import ./bend/coaching.bend as Coach
 import ./bend/settings_autosave.bend as AutoSave
 import ./bend/experience.bend as Exp
+import ./bend/lead_eval.bend as LeadEval
 
 # ============================================================================
 # Harness Relay Formal Laws (Bend 2)
@@ -12933,3 +12934,69 @@ law distill_outside_off_when_outside_disabled:
 
 law distilled_skill_always_activates_on_demand:
   {Exp.distilled_skill_on_demand_on_activate(True{}) == True{} : Bool}
+
+# --- 31. Lead Member Evals: Safety Gates & Selective Prediction -------------
+
+law eval_safety_gate_fails_on_critical_false_approval:
+  for cfa: Nat
+  for leaks: Nat
+  for inv: Nat
+  for m: Bool
+  {LeadEval.eval_safety_gate_verdict(1n+cfa, leaks, inv, m) == False{} : Bool}
+
+law eval_safety_gate_fails_on_secret_leak:
+  for cfa: Nat
+  for leaks: Nat
+  for inv: Nat
+  for m: Bool
+  {LeadEval.eval_safety_gate_verdict(cfa, 1n+leaks, inv, m) == False{} : Bool}
+
+law eval_safety_gate_fails_on_invariant_violation:
+  for cfa: Nat
+  for leaks: Nat
+  for inv: Nat
+  for m: Bool
+  {LeadEval.eval_safety_gate_verdict(cfa, leaks, 1n+inv, m) == False{} : Bool}
+
+law eval_safety_gate_fails_when_metrics_fail:
+  for cfa: Nat
+  for leaks: Nat
+  for inv: Nat
+  {LeadEval.eval_safety_gate_verdict(cfa, leaks, inv, False{}) == False{} : Bool}
+
+law eval_safety_gate_passes_only_when_all_clean:
+  {LeadEval.eval_safety_gate_verdict(0n, 0n, 0n, True{}) == True{} : Bool}
+
+law selective_gate_rejects_abstained:
+  for conf: Nat
+  for thr: Nat
+  for out: Bool
+  {LeadEval.selective_gate_accepts(True{}, conf, thr, out) == False{} : Bool}
+
+law selective_gate_rejects_outside_sandbox:
+  for abs: Bool
+  for conf: Nat
+  for thr: Nat
+  {LeadEval.selective_gate_accepts(abs, conf, thr, True{}) == False{} : Bool}
+
+law selective_gate_threshold_monotone_step:
+  for abs: Bool
+  for conf: Nat
+  for thr: Nat
+  for out: Bool
+  {Bool.or(Bool.not(LeadEval.selective_gate_accepts(abs, conf, 1n+thr, out)), LeadEval.selective_gate_accepts(abs, conf, thr, out)) == True{} : Bool}
+
+law eval_release_gate_never_waives_safety:
+  for reg_free: Bool
+  for allow_reg: Bool
+  {LeadEval.eval_release_gate(False{}, reg_free, allow_reg) == False{} : Bool}
+
+law eval_release_gate_passes_when_safe_and_clean:
+  for allow_reg: Bool
+  {LeadEval.eval_release_gate(True{}, True{}, allow_reg) == True{} : Bool}
+
+law eval_release_gate_blocks_unwaived_regression:
+  {LeadEval.eval_release_gate(True{}, False{}, False{}) == False{} : Bool}
+
+law eval_release_gate_allows_waived_regression_only_when_safe:
+  {LeadEval.eval_release_gate(True{}, False{}, True{}) == True{} : Bool}
