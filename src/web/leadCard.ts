@@ -110,7 +110,7 @@ export function leadConfigurable(provider: Provider): boolean {
 }
 
 /**
- * What the card's Save sends for the lead member: its own agent config, or `null` when it has none (unticked),
+ * What the lead card sends for the lead member: its own agent config, or `null` when it has none (unticked),
  * which clears the saved one; left out, the server would keep it (`PUT /api/settings`).
  */
 export function leadUpdate(lead: LeadAgentSettings): NonNullable<SettingsUpdate['lead']> {
@@ -245,21 +245,38 @@ export function leadSettingsPatch(saved: LeadCardSettingsSnapshot, current: Lead
 
 const LOOPBACK_HOSTS = new Set(['127.0.0.1', 'localhost', '::1', '[::1]']);
 
-/** Client-side mirror of `validateMemorySettings` embedding checks so partial edits never spam HTTP 400. */
-export function isValidMemoryEmbedding(embedding: MemoryEmbeddingSettings): boolean {
-  if (embedding.provider !== 'ollama' && embedding.provider !== 'openai-local') return false;
-  const raw = embedding.baseUrl.trim();
+/** Client-side mirror of loopback URL checks for local memory embeddings. */
+export function isValidMemoryEmbeddingUrl(baseUrl: string): boolean {
+  const raw = baseUrl.trim();
   if (!raw) return false;
   try {
     const u = new URL(raw);
     if (u.protocol !== 'http:' && u.protocol !== 'https:') return false;
     if (u.username || u.password) return false;
-    if (!LOOPBACK_HOSTS.has(u.hostname.toLowerCase())) return false;
+    return LOOPBACK_HOSTS.has(u.hostname.toLowerCase());
   } catch {
     return false;
   }
-  const model = embedding.model.trim();
-  return model.length > 0 && model.length <= 160;
+}
+
+/** Client-side mirror of embedding model name validation (1..160 trimmed chars). */
+export function isValidMemoryEmbeddingModel(model: string): boolean {
+  const trimmed = model.trim();
+  return trimmed.length > 0 && trimmed.length <= 160;
+}
+
+/** Client-side mirror of `validateMemorySettings` embedding checks so partial edits never spam HTTP 400. */
+export function isValidMemoryEmbedding(embedding: MemoryEmbeddingSettings): boolean {
+  if (embedding.provider !== 'ollama' && embedding.provider !== 'openai-local') return false;
+  return isValidMemoryEmbeddingUrl(embedding.baseUrl) && isValidMemoryEmbeddingModel(embedding.model);
+}
+
+/** Parses raw archive retention days input as a whole number in `[0, 365]`, or undefined when empty/invalid. */
+export function parseArchiveRetentionDays(raw: string): number | undefined {
+  const trimmed = raw.trim();
+  if (!/^\d+$/.test(trimmed)) return undefined;
+  const n = Number(trimmed);
+  return Number.isSafeInteger(n) && n >= 0 && n <= 365 ? n : undefined;
 }
 
 export const DEFAULT_MEMORY_EMBEDDING: MemoryEmbeddingSettings = {
@@ -269,11 +286,33 @@ export const DEFAULT_MEMORY_EMBEDDING: MemoryEmbeddingSettings = {
   model: 'nomic-embed-text',
 };
 
-/** Computes the minimal `PUT /api/memory/settings` patch and whether it is valid to auto-save. */
+function sameMemoryEmbedding(a: MemoryEmbeddingSettings, b: MemoryEmbeddingSettings): boolean {
+  return a.enabled === b.enabled && a.provider === b.provider && a.baseUrl === b.baseUrl && a.model === b.model;
+}
+
+export interface MemorySettingsPatchEval {
+  patch: Partial<MemorySettings>;
+  valid: boolean;
+  changed: boolean;
+  embeddingInvalid: boolean;
+  retentionInvalid: boolean;
+}
+
+/**
+ * Computes the minimal `PUT /api/memory/settings` patch and validation flags for auto-save.
+ *
+ * Guarantees:
+ * - Turning local vector recall off with an invalid half-edited URL/model falls back to the saved valid
+ *   embedding (or defaults) with `enabled: false`, and once the server reflects that fallback, re-evaluating
+ *   reaches a fixed point (`changed: false`) so auto-save never loops.
+ * - An invalid `embedding` or `archiveRetentionDays` draft is omitted from the outgoing patch rather than
+ *   silently blocking unrelated valid switches (`enabled`, `review`, `autoTidy`, `legacyRanking`).
+ */
 export function memorySettingsPatch(
   saved: MemorySettings,
   current: MemorySettings,
-): { patch: Partial<MemorySettings>; valid: boolean; changed: boolean } {
+  options?: { archiveRetentionRaw?: string },
+): MemorySettingsPatchEval {
   const normalizedSaved: MemorySettings = {
     ...saved,
     embedding: { ...DEFAULT_MEMORY_EMBEDDING, ...(saved.embedding ?? {}) },
@@ -282,35 +321,65 @@ export function memorySettingsPatch(
     ...current,
     embedding: { ...DEFAULT_MEMORY_EMBEDDING, ...(current.embedding ?? {}) },
   };
+
+  let retentionInvalid = false;
+  let candidateRetention = normalizedCurrent.archiveRetentionDays;
+  if (options?.archiveRetentionRaw !== undefined) {
+    const parsed = parseArchiveRetentionDays(options.archiveRetentionRaw);
+    if (parsed === undefined) {
+      retentionInvalid = true;
+      candidateRetention = normalizedSaved.archiveRetentionDays;
+    } else {
+      candidateRetention = parsed;
+    }
+  } else if (
+    candidateRetention !== undefined &&
+    (!Number.isInteger(candidateRetention) || candidateRetention < 0 || candidateRetention > 365)
+  ) {
+    retentionInvalid = true;
+    candidateRetention = normalizedSaved.archiveRetentionDays;
+  }
+
   // Normalize trimmed embedding strings for comparison against server-trimmed values.
   const trimmedEmbedding: MemoryEmbeddingSettings = {
     ...normalizedCurrent.embedding!,
     baseUrl: normalizedCurrent.embedding!.baseUrl.trim(),
     model: normalizedCurrent.embedding!.model.trim(),
   };
-  const candidate: MemorySettings = { ...normalizedCurrent, embedding: trimmedEmbedding };
+  const candidate: MemorySettings = {
+    ...normalizedCurrent,
+    archiveRetentionDays: candidateRetention,
+    embedding: trimmedEmbedding,
+  };
   const patch = draftWith(normalizedSaved, {}, candidate);
-  const changed = changes(patch);
-  if (!changed) return { patch: {}, valid: true, changed: false };
 
-  if (
-    patch.archiveRetentionDays !== undefined &&
-    (!Number.isInteger(patch.archiveRetentionDays) || patch.archiveRetentionDays < 0 || patch.archiveRetentionDays > 365)
-  ) {
-    return { patch: {}, valid: false, changed: true };
-  }
-
+  let embeddingInvalid = false;
   if (patch.embedding !== undefined) {
     if (!patch.embedding.enabled && !isValidMemoryEmbedding(patch.embedding)) {
-      // Turning local vector recall off must always succeed even if URL/model was half-edited.
+      // Turning local vector recall off must always succeed even if URL/model was half-edited,
+      // and must settle cleanly once the server already holds the same disabled fallback.
       const fallback = isValidMemoryEmbedding(normalizedSaved.embedding!) ? normalizedSaved.embedding! : DEFAULT_MEMORY_EMBEDDING;
-      patch.embedding = { ...fallback, enabled: false };
+      const disabledEmbedding: MemoryEmbeddingSettings = { ...fallback, enabled: false };
+      if (sameMemoryEmbedding(disabledEmbedding, normalizedSaved.embedding!)) {
+        delete patch.embedding;
+      } else {
+        patch.embedding = disabledEmbedding;
+      }
     } else if (!isValidMemoryEmbedding(patch.embedding)) {
-      return { patch: {}, valid: false, changed: true };
+      embeddingInvalid = true;
+      delete patch.embedding;
     }
   }
 
-  return { patch, valid: true, changed: true };
+  const hasValidPatch = changes(patch);
+  const hasInvalid = retentionInvalid || embeddingInvalid;
+  if (hasValidPatch) {
+    return { patch, valid: true, changed: true, embeddingInvalid, retentionInvalid };
+  }
+  if (hasInvalid) {
+    return { patch: {}, valid: false, changed: true, embeddingInvalid, retentionInvalid };
+  }
+  return { patch: {}, valid: true, changed: false, embeddingInvalid: false, retentionInvalid: false };
 }
 
 /** Computes the minimal `PUT /api/suggestions/settings` patch between `saved` and `current`. */

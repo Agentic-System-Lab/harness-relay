@@ -251,7 +251,7 @@ test.describe('naming new chats', () => {
     const titles = row.getByRole('checkbox', { name: en.settings.chatTitlesOn });
     await expect(titles).toBeChecked();
     await titles.uncheck();
-    // Nothing applies until the card's one Save, which saves the rows together: long-term memory turned on too.
+    // The Lead member card renders no manual Save button and saves immediately on change.
     const card = page.locator('#settings-lead');
     await expect(card.getByRole('button', { name: 'Save', exact: true })).toHaveCount(0);
     // Turning off Name new chats saves immediately without any Save button.
@@ -278,6 +278,65 @@ test.describe('naming new chats', () => {
     await saveLead(page);
     expect((await relay.api<SettingsView>('/api/settings')).chatTitles).toBe(false);
     expect((await relay.api<MemoryView>('/api/memory')).settings.enabled).toBe(true);
+
+    // Clearing archiveRetentionDays shows an inline alert without coercing to 0, and invalid embedding URL shows
+    // inline validation without blocking unrelated switches or looping when vector recall is turned off.
+    const adv = memory.locator('details.memory-advanced');
+    await adv.locator(':scope > summary').click();
+    const retentionInput = adv.getByLabel(en.longTerm.archiveRetention);
+    await retentionInput.fill('');
+    await expect(adv).toContainText(en.longTerm.archiveRetentionError);
+    expect((await relay.api<MemoryView>('/api/memory')).settings.archiveRetentionDays ?? 30).toBe(30);
+    await retentionInput.fill('45');
+    await expect.poll(async () => (await relay.api<MemoryView>('/api/memory')).settings.archiveRetentionDays).toBe(45);
+
+    const embToggle = adv.getByRole('checkbox', { name: en.longTerm.embeddingEnabled });
+    await embToggle.check();
+    await expect.poll(async () => (await relay.api<MemoryView>('/api/memory')).settings.embedding?.enabled).toBe(true);
+    const embUrl = adv.getByLabel(en.longTerm.embeddingUrl);
+    await embUrl.fill('http://192.168.1.50:11434');
+    await expect(adv).toContainText(en.longTerm.embeddingUrlError);
+    await expect(adv.locator(':scope > summary')).toContainText(en.longTerm.advancedNeedsFix);
+    // Unrelated memory switch still saves immediately while embedding URL is invalid.
+    const reviewToggle = memory.getByRole('checkbox', { name: en.longTerm.review });
+    await reviewToggle.check();
+    await expect.poll(async () => (await relay.api<MemoryView>('/api/memory')).settings.review).toBe(true);
+    await expect(embUrl).toHaveValue('http://192.168.1.50:11434');
+    // Turning local vector recall off with the invalid URL settles cleanly in a single PUT (never loops).
+    let disablePuts = 0;
+    await page.route('**/api/memory/settings', async (route) => {
+      if (route.request().method() === 'PUT') disablePuts += 1;
+      await route.continue();
+    });
+    await embToggle.uncheck();
+    await expect.poll(async () => (await relay.api<MemoryView>('/api/memory')).settings.embedding?.enabled).toBe(false);
+    await page.waitForTimeout(250);
+    expect(disablePuts).toBe(1);
+    await page.unroute('**/api/memory/settings');
+
+    // SuggestionsSection transient failure shows Retry and persists on Retry.
+    const suggestions = await openLeadPart(page, 'Suggestions to explore');
+    await page.route('**/api/suggestions/settings', (route) => route.fulfill({ status: 500, json: { error: 'Suggestions store busy' } }), {
+      times: 1,
+    });
+    await suggestions.getByRole('checkbox', { name: en.suggestions.enabled }).check();
+    await expect(suggestions.locator('.error-line')).toContainText('Suggestions store busy');
+    await suggestions.getByRole('button', { name: 'Retry', exact: true }).click();
+    await expect(suggestions.locator('.error-line')).toHaveCount(0);
+    await expect.poll(async () => (await relay.api<{ settings: { enabled: boolean } }>('/api/suggestions')).settings.enabled).toBe(true);
+
+    // LeadCard itself (`PUT /api/settings`) transient failure shows Retry and persists on Retry.
+    await page.route('**/api/settings', (route) => route.fulfill({ status: 500, json: { error: 'Lead save failed' } }), {
+      times: 1,
+    });
+    await titles.check();
+    await expect(card.locator(':scope > .autosave-error-row .error-line')).toContainText('Lead save failed');
+    await card.locator(':scope > .autosave-error-row').getByRole('button', { name: 'Retry', exact: true }).click();
+    await expect(card.locator(':scope > .autosave-error-row')).toHaveCount(0);
+    await expect.poll(async () => (await relay.api<SettingsView>('/api/settings')).chatTitles).toBe(true);
+    await titles.uncheck();
+    await expect.poll(async () => (await relay.api<SettingsView>('/api/settings')).chatTitles).toBe(false);
+
     await page.reload();
     await openLeadPart(page, 'Name new chats');
     await expect(titles).not.toBeChecked();

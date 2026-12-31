@@ -87,6 +87,19 @@ def disables_inputs_while_saving(phase: AutoSavePhase) -> Bool:
     case PhaseFailed{}:
       False{}
 
+def can_sync_external_refresh(phase: AutoSavePhase, has_pending_change: Bool) -> Bool:
+  match phase has_pending_change:
+    case PhaseIdle{} False{}:
+      True{}
+    case _ _:
+      False{}
+
+def reset_can_start(phase: AutoSavePhase) -> Bool:
+  Bool.not(in_flight(phase))
+
+def reset_keeps_field_edit(edited_after_reset_start: Bool) -> Bool:
+  edited_after_reset_start
+
 def shows_retry_button(phase: AutoSavePhase) -> Bool:
   match phase:
     case PhaseIdle{}:

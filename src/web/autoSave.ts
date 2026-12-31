@@ -61,6 +61,21 @@ export function autoSaveDisablesInputs(_phase: AutoSavePhase): boolean {
   return false;
 }
 
+/** Whether an external server refresh (poll, note action, SSE) may overwrite local draft state. */
+export function autoSaveCanSyncExternalRefresh(phase: AutoSavePhase, hasPendingChange: boolean): boolean {
+  return phase === 'idle' && !hasPendingChange;
+}
+
+/** Single-flight reset guard: a reset may start only once no auto-save request is in flight. */
+export function autoSaveCanStartReset(phase: AutoSavePhase): boolean {
+  return !autoSaveInFlight(phase);
+}
+
+/** Whether a completed reset must preserve a field value edited after the reset started. */
+export function autoSaveResetKeepsEdit(editedAfterResetStart: boolean): boolean {
+  return editedAfterResetStart;
+}
+
 /** Retry is offered only when the last save attempt failed. */
 export function autoSaveShowsRetry(phase: AutoSavePhase): boolean {
   return phase === 'failed';

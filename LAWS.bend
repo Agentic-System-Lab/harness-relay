@@ -12699,6 +12699,10 @@ law settings_autosave_ok_settles_and_shows_saved:
   for valid: Bool
   {AutoSave.auto_save_step(AutoSave.PhaseSaving{}, AutoSave.EvResponseOk{False{}, valid}) == AutoSave.Step{AutoSave.PhaseIdle{}, False{}, True{}, True{}, False{}, True{}} : AutoSave.AutoSaveStep}
 
+law settings_autosave_ok_settles_from_dirty:
+  for valid: Bool
+  {AutoSave.auto_save_step(AutoSave.PhaseSavingDirty{}, AutoSave.EvResponseOk{False{}, valid}) == AutoSave.Step{AutoSave.PhaseIdle{}, False{}, True{}, True{}, False{}, True{}} : AutoSave.AutoSaveStep}
+
 law settings_autosave_error_from_saving_stops_without_loop:
   {AutoSave.auto_save_step(AutoSave.PhaseSaving{}, AutoSave.EvResponseErr{True{}, True{}}) == AutoSave.Step{AutoSave.PhaseFailed{}, False{}, False{}, False{}, True{}, False{}} : AutoSave.AutoSaveStep}
 
@@ -12706,9 +12710,10 @@ law settings_autosave_error_from_dirty_retries_newer_once:
   {AutoSave.auto_save_step(AutoSave.PhaseSavingDirty{}, AutoSave.EvResponseErr{True{}, True{}}) == AutoSave.Step{AutoSave.PhaseSaving{}, True{}, False{}, True{}, False{}, False{}} : AutoSave.AutoSaveStep}
 
 law settings_autosave_retry_never_dispatches_outside_failed:
+  for phase: AutoSave.AutoSavePhase
   for valid: Bool
   for changed: Bool
-  {AutoSave.step_dispatch(AutoSave.auto_save_step(AutoSave.PhaseSaving{}, AutoSave.EvRetry{valid, changed})) == False{} : Bool}
+  {Bool.and(Bool.not(AutoSave.shows_retry_button(phase)), AutoSave.step_dispatch(AutoSave.auto_save_step(phase, AutoSave.EvRetry{valid, changed}))) == False{} : Bool}
 
 law settings_autosave_retry_dispatches_when_failed_valid_changed:
   {AutoSave.auto_save_step(AutoSave.PhaseFailed{}, AutoSave.EvRetry{True{}, True{}}) == AutoSave.Step{AutoSave.PhaseSaving{}, True{}, False{}, True{}, False{}, False{}} : AutoSave.AutoSaveStep}
@@ -12721,3 +12726,19 @@ law settings_autosave_actions_require_settled:
   for phase: AutoSave.AutoSavePhase
   for pending: Bool
   {AutoSave.can_act_on_saved(phase, pending) == Bool.and(AutoSave.is_settled(phase), Bool.not(pending)) : Bool}
+
+law settings_autosave_external_refresh_never_clobbers_pending:
+  for phase: AutoSave.AutoSavePhase
+  {AutoSave.can_sync_external_refresh(phase, True{}) == False{} : Bool}
+
+law settings_autosave_external_refresh_requires_settled:
+  for phase: AutoSave.AutoSavePhase
+  for pending: Bool
+  {AutoSave.can_sync_external_refresh(phase, pending) == Bool.and(AutoSave.is_settled(phase), Bool.not(pending)) : Bool}
+
+law settings_autosave_reset_waits_for_inflight:
+  for phase: AutoSave.AutoSavePhase
+  {AutoSave.reset_can_start(phase) == Bool.not(AutoSave.in_flight(phase)) : Bool}
+
+law settings_autosave_reset_preserves_newer_edits:
+  {AutoSave.reset_keeps_field_edit(True{}) == True{} : Bool}

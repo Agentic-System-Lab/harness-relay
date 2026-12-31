@@ -2467,6 +2467,7 @@ export const zhTW = {
     archiveRetention: '擱置記憶保留天數',
     archiveRetentionHint:
       '已擱置的記憶超過指定天數後由系統自動清除（0 = 永不自動清除；可由 RELAY_MEMORY_ARCHIVE_RETENTION_DAYS 設定預設值）。',
+    archiveRetentionError: '請輸入 0 到 365 之間的整數。',
     legacyRanking: '使用舊版純關鍵字排序（關閉多訊號加權）',
     legacyRankingHint: '開啟後退回僅依 BM25 相關度排序，停用時效、來源信任與隊友訊息召回加權（RELAY_MEMORY_LEGACY_RANKING）。',
     embeddingTitle: '本機語意向量召回（選用，僅限本機）',
@@ -2475,7 +2476,10 @@ export const zhTW = {
       '僅允許連線本機 loopback（127.0.0.1 / localhost / [::1]）的 Ollama 或 OpenAI 相容端點，離線時自動退回關鍵字檢索（RELAY_MEMORY_EMBEDDING_*）。',
     embeddingProvider: '向量端點格式',
     embeddingUrl: '本機端點網址',
+    embeddingUrlError: '請輸入本機（localhost、127.0.0.1 或 ::1）的 http:// 或 https:// 位址。',
     embeddingModel: '向量模型名稱',
+    embeddingModelError: '請輸入向量模型名稱（最多 160 個字元）。',
+    advancedNeedsFix: '需修正',
     indexBadge: (mode: 'fts5' | 'scan'): string => (mode === 'fts5' ? '索引：FTS5' : '索引：掃描回退'),
     purgedNotice: (n: number) => `系統已依保留期自動清除 ${n} 則過期擱置記憶。`,
     proposalBanner: (op: 'archive' | 'pin'): string => (op === 'archive' ? '提案：擱置這則記憶' : '提案：釘選這則記憶'),

@@ -16582,14 +16582,29 @@ def Laws.settings_autosave_ok_settles_and_shows_saved(valid):
     case True{}:
       {==}
 
+def Laws.settings_autosave_ok_settles_from_dirty(valid):
+  match valid:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
 def Laws.settings_autosave_error_from_saving_stops_without_loop():
   {==}
 
 def Laws.settings_autosave_error_from_dirty_retries_newer_once():
   {==}
 
-def Laws.settings_autosave_retry_never_dispatches_outside_failed(valid, changed):
-  {==}
+def Laws.settings_autosave_retry_never_dispatches_outside_failed(phase, valid, changed):
+  match phase:
+    case AutoSave.PhaseIdle{}:
+      {==}
+    case AutoSave.PhaseSaving{}:
+      {==}
+    case AutoSave.PhaseSavingDirty{}:
+      {==}
+    case AutoSave.PhaseFailed{}:
+      {==}
 
 def Laws.settings_autosave_retry_dispatches_when_failed_valid_changed():
   {==}
@@ -16618,3 +16633,40 @@ def Laws.settings_autosave_actions_require_settled(phase, pending):
     case AutoSave.PhaseFailed{} _:
       {==}
 
+def Laws.settings_autosave_external_refresh_never_clobbers_pending(phase):
+  match phase:
+    case AutoSave.PhaseIdle{}:
+      {==}
+    case AutoSave.PhaseSaving{}:
+      {==}
+    case AutoSave.PhaseSavingDirty{}:
+      {==}
+    case AutoSave.PhaseFailed{}:
+      {==}
+
+def Laws.settings_autosave_external_refresh_requires_settled(phase, pending):
+  match phase pending:
+    case AutoSave.PhaseIdle{} False{}:
+      {==}
+    case AutoSave.PhaseIdle{} True{}:
+      {==}
+    case AutoSave.PhaseSaving{} _:
+      {==}
+    case AutoSave.PhaseSavingDirty{} _:
+      {==}
+    case AutoSave.PhaseFailed{} _:
+      {==}
+
+def Laws.settings_autosave_reset_waits_for_inflight(phase):
+  match phase:
+    case AutoSave.PhaseIdle{}:
+      {==}
+    case AutoSave.PhaseSaving{}:
+      {==}
+    case AutoSave.PhaseSavingDirty{}:
+      {==}
+    case AutoSave.PhaseFailed{}:
+      {==}
+
+def Laws.settings_autosave_reset_preserves_newer_edits():
+  {==}

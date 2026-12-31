@@ -7,7 +7,7 @@ import {
   type ServerLimitKey,
 } from '../../shared/types';
 import { api } from '../api';
-import { autoSaveShowsRetry, autoSaveStep, type AutoSavePhase } from '../autoSave';
+import { autoSaveCanStartReset, autoSaveShowsRetry, autoSaveStep, type AutoSavePhase } from '../autoSave';
 import { useT } from '../i18n';
 import { applyLimits } from '../limits';
 import { sectionId } from '../route';
@@ -19,6 +19,7 @@ import {
   hasSavedLimits,
   inheritedLimit,
   limitsDraftFrom,
+  mergeLimitsAfterReset,
   resetAllLimitsPatch,
   type LimitsDraft,
 } from '../runtimeLimits';
@@ -46,6 +47,10 @@ export function LimitsCard() {
   const draftRef = useRef<LimitsDraft | undefined>(undefined);
   const phaseRef = useRef<AutoSavePhase>('idle');
   const inFlightRef = useRef<Promise<void>>(Promise.resolve());
+  const resettingRef = useRef(false);
+  const editSeqRef = useRef(0);
+  const keyEditSeqRef = useRef<Partial<Record<ServerLimitKey, number>>>({});
+  const failedResetRef = useRef<{ kind: 'one'; key: ServerLimitKey } | { kind: 'all' } | undefined>(undefined);
   const rlRef = useRef(rl);
   rlRef.current = rl;
 
@@ -74,6 +79,16 @@ export function LimitsCard() {
 
   const evaluation = useMemo(() => (view && draft ? evaluateLimitsDraft(view, draft) : undefined), [view, draft]);
   const anySaved = hasSavedLimits(view);
+
+  const waitForIdleFlight = async (): Promise<boolean> => {
+    while (!autoSaveCanStartReset(phaseRef.current)) {
+      const pending = inFlightRef.current;
+      await pending;
+      if (!mountedRef.current) return false;
+      if (inFlightRef.current === pending && !autoSaveCanStartReset(phaseRef.current)) break;
+    }
+    return mountedRef.current;
+  };
 
   const dispatchAutoSave = (patch: LimitsSettingsPatch) => {
     const req = api.updateLimitsSettings(patch).then(
@@ -127,6 +142,9 @@ export function LimitsCard() {
     const curView = viewRef.current;
     const curDraft = draftRef.current;
     if (!curView || !curDraft) return;
+    failedResetRef.current = undefined;
+    editSeqRef.current += 1;
+    keyEditSeqRef.current[key] = editSeqRef.current;
     const nextDraft: LimitsDraft = { ...curDraft, [key]: raw };
     draftRef.current = nextDraft;
     setDraft(nextDraft);
@@ -144,6 +162,13 @@ export function LimitsCard() {
   };
 
   const retrySave = () => {
+    if (failedResetRef.current) {
+      const pendingReset = failedResetRef.current;
+      failedResetRef.current = undefined;
+      if (pendingReset.kind === 'one') void resetOne(pendingReset.key);
+      else void resetAll();
+      return;
+    }
     const curView = viewRef.current;
     const curDraft = draftRef.current;
     if (!curView || !curDraft) return;
@@ -160,13 +185,16 @@ export function LimitsCard() {
   };
 
   const resetOne = async (key: ServerLimitKey) => {
-    if (!viewRef.current || !draftRef.current) return;
+    if (!viewRef.current || !draftRef.current || resettingRef.current) return;
+    resettingRef.current = true;
     setResetting(true);
+    failedResetRef.current = undefined;
     try {
-      // Wait for any in-flight auto-save to settle so reset never races an earlier PUT.
-      await inFlightRef.current;
-      if (!mountedRef.current || !viewRef.current || !draftRef.current) return;
+      // Drain all in-flight and queued auto-saves before starting a reset (single-flight).
+      if (!(await waitForIdleFlight())) return;
+      if (!viewRef.current || !draftRef.current) return;
       const curView = viewRef.current;
+      const resetStartSeq = editSeqRef.current;
       const inherited = inheritedLimit(curView, key);
       if (curView.sources[key] === 'saved') {
         phaseRef.current = 'saving';
@@ -178,7 +206,13 @@ export function LimitsCard() {
             viewRef.current = updated;
             setView(updated);
             applyLimits(updated.effective);
-            const merged: LimitsDraft = { ...(draftRef.current ?? limitsDraftFrom(updated)), [key]: String(updated.effective[key]) };
+            const merged = mergeLimitsAfterReset(
+              updated,
+              draftRef.current ?? limitsDraftFrom(updated),
+              keyEditSeqRef.current,
+              resetStartSeq,
+              key,
+            );
             draftRef.current = merged;
             setDraft(merged);
             const evalAfter = evaluateLimitsDraft(updated, merged);
@@ -189,11 +223,28 @@ export function LimitsCard() {
             });
             phaseRef.current = step.phase;
             setSavePhase(step.phase);
-            setNote({ text: rlRef.current.resetOneDone(SERVER_LIMIT_SPECS[key].env) });
+            if (step.syncDraftFromServer) {
+              const synced = limitsDraftFrom(updated);
+              draftRef.current = synced;
+              setDraft(synced);
+            }
+            if (step.showSaved) {
+              setNote({ text: rlRef.current.resetOneDone(SERVER_LIMIT_SPECS[key].env) });
+            } else if (step.clearError) {
+              setNote((prev) => (prev?.error ? undefined : prev));
+            }
             if (step.dispatch) dispatchAutoSave(evalAfter.patch);
           },
           (e: Error) => {
             if (!mountedRef.current) return;
+            if (phaseRef.current === 'saving') {
+              const step = autoSaveStep('saving', { kind: 'response-err', stillChanged: true, valid: true });
+              failedResetRef.current = { kind: 'one', key };
+              phaseRef.current = step.phase;
+              setSavePhase(step.phase);
+              if (step.showError) setNote({ text: e.message, error: true });
+              return;
+            }
             const curV = viewRef.current;
             const curD = draftRef.current;
             const evalAfter = curV && curD ? evaluateLimitsDraft(curV, curD) : undefined;
@@ -204,7 +255,8 @@ export function LimitsCard() {
             });
             phaseRef.current = step.phase;
             setSavePhase(step.phase);
-            setNote({ text: e.message, error: true });
+            if (step.clearError) setNote(undefined);
+            if (step.showError) setNote({ text: e.message, error: true });
             if (step.dispatch && evalAfter) dispatchAutoSave(evalAfter.patch);
           },
         );
@@ -226,17 +278,22 @@ export function LimitsCard() {
       setSavePhase(step.phase);
       if (step.dispatch) dispatchAutoSave(evalAfter.patch);
     } finally {
+      resettingRef.current = false;
       if (mountedRef.current) setResetting(false);
     }
   };
 
   const resetAll = async () => {
-    if (!viewRef.current) return;
+    if (!viewRef.current || resettingRef.current) return;
+    resettingRef.current = true;
     setResetting(true);
+    failedResetRef.current = undefined;
     try {
-      await inFlightRef.current;
-      if (!mountedRef.current || !viewRef.current) return;
+      // Drain all in-flight and queued auto-saves before starting a reset (single-flight).
+      if (!(await waitForIdleFlight())) return;
+      if (!viewRef.current) return;
       const curView = viewRef.current;
+      const resetStartSeq = editSeqRef.current;
       const patch = resetAllLimitsPatch(curView);
       if (Object.keys(patch).length > 0) {
         phaseRef.current = 'saving';
@@ -248,18 +305,57 @@ export function LimitsCard() {
             viewRef.current = updated;
             setView(updated);
             applyLimits(updated.effective);
-            const synced = limitsDraftFrom(updated);
-            draftRef.current = synced;
-            setDraft(synced);
-            phaseRef.current = 'idle';
-            setSavePhase('idle');
-            setNote({ text: rlRef.current.resetAllDone });
+            const merged = mergeLimitsAfterReset(
+              updated,
+              draftRef.current ?? limitsDraftFrom(updated),
+              keyEditSeqRef.current,
+              resetStartSeq,
+            );
+            draftRef.current = merged;
+            setDraft(merged);
+            const evalAfter = evaluateLimitsDraft(updated, merged);
+            const step = autoSaveStep(phaseRef.current, {
+              kind: 'response-ok',
+              stillChanged: evalAfter.changed,
+              valid: evalAfter.valid,
+            });
+            phaseRef.current = step.phase;
+            setSavePhase(step.phase);
+            if (step.syncDraftFromServer) {
+              const synced = limitsDraftFrom(updated);
+              draftRef.current = synced;
+              setDraft(synced);
+            }
+            if (step.showSaved) {
+              setNote({ text: rlRef.current.resetAllDone });
+            } else if (step.clearError) {
+              setNote((prev) => (prev?.error ? undefined : prev));
+            }
+            if (step.dispatch) dispatchAutoSave(evalAfter.patch);
           },
           (e: Error) => {
             if (!mountedRef.current) return;
-            phaseRef.current = 'idle';
-            setSavePhase('idle');
-            setNote({ text: e.message, error: true });
+            if (phaseRef.current === 'saving') {
+              const step = autoSaveStep('saving', { kind: 'response-err', stillChanged: true, valid: true });
+              failedResetRef.current = { kind: 'all' };
+              phaseRef.current = step.phase;
+              setSavePhase(step.phase);
+              if (step.showError) setNote({ text: e.message, error: true });
+              return;
+            }
+            const curV = viewRef.current;
+            const curD = draftRef.current;
+            const evalAfter = curV && curD ? evaluateLimitsDraft(curV, curD) : undefined;
+            const step = autoSaveStep(phaseRef.current, {
+              kind: 'response-err',
+              stillChanged: Boolean(evalAfter?.changed),
+              valid: Boolean(evalAfter?.valid),
+            });
+            phaseRef.current = step.phase;
+            setSavePhase(step.phase);
+            if (step.clearError) setNote(undefined);
+            if (step.showError) setNote({ text: e.message, error: true });
+            if (step.dispatch && evalAfter) dispatchAutoSave(evalAfter.patch);
           },
         );
         inFlightRef.current = req;
@@ -273,6 +369,7 @@ export function LimitsCard() {
       setSavePhase('idle');
       setNote(undefined);
     } finally {
+      resettingRef.current = false;
       if (mountedRef.current) setResetting(false);
     }
   };

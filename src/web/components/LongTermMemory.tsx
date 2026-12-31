@@ -29,13 +29,21 @@ import {
   type MemoryKindFilter,
   type MemoryScopeFilter,
 } from '../memory';
-import { autoSaveCanActOnSaved, autoSaveShowsRetry, autoSaveStep, type AutoSavePhase } from '../autoSave';
-import { DEFAULT_MEMORY_EMBEDDING, memorySettingsPatch } from '../leadCard';
+import { autoSaveCanActOnSaved, autoSaveCanSyncExternalRefresh, autoSaveShowsRetry, autoSaveStep, type AutoSavePhase } from '../autoSave';
+import {
+  DEFAULT_MEMORY_EMBEDDING,
+  isValidMemoryEmbeddingModel,
+  isValidMemoryEmbeddingUrl,
+  memorySettingsPatch,
+  parseArchiveRetentionDays,
+} from '../leadCard';
 import { PinIcon, SearchIcon } from './icons';
 import { Loading } from './Loading';
 
 /** How often the view is read again while the lead agent tidies the notes. */
 const TIDY_POLL_MS = 3000;
+
+const retentionStringOf = (s: MemorySettings) => String(s.archiveRetentionDays ?? MEMORY_LIMITS.archiveRetentionDays);
 
 /**
  * Settings → Members → Lead member → Long-term memory: its switches, the lead agent's tidying, an isolated
@@ -52,6 +60,7 @@ export function LongTermMemorySection({ onSaved }: { onSaved?: () => void }) {
   const searchInputRef = useRef<HTMLInputElement>(null);
   const [view, setView] = useState<MemoryView>();
   const [desired, setDesired] = useState<MemorySettings>();
+  const [archiveRetentionRaw, setArchiveRetentionRaw] = useState<string>('');
   const [savePhase, setSavePhase] = useState<AutoSavePhase>('idle');
   const [saveError, setSaveError] = useState('');
   const [folders, setFolders] = useState<string[]>([]);
@@ -64,6 +73,7 @@ export function LongTermMemorySection({ onSaved }: { onSaved?: () => void }) {
   const mountedRef = useRef(true);
   const viewRef = useRef<MemoryView | undefined>(undefined);
   const desiredRef = useRef<MemorySettings | undefined>(undefined);
+  const archiveRetentionRawRef = useRef<string>('');
   const phaseRef = useRef<AutoSavePhase>('idle');
   const onSavedRef = useRef(onSaved);
   onSavedRef.current = onSaved;
@@ -76,11 +86,20 @@ export function LongTermMemorySection({ onSaved }: { onSaved?: () => void }) {
   }, []);
 
   const applyServerView = (next: MemoryView) => {
+    const prevConfirmed = viewRef.current?.settings;
+    const hasPending = Boolean(
+      prevConfirmed &&
+      desiredRef.current &&
+      memorySettingsPatch(prevConfirmed, desiredRef.current, { archiveRetentionRaw: archiveRetentionRawRef.current }).changed,
+    );
     viewRef.current = next;
     setView(next);
-    if (phaseRef.current === 'idle' || !desiredRef.current) {
+    if (!desiredRef.current || autoSaveCanSyncExternalRefresh(phaseRef.current, hasPending)) {
       desiredRef.current = next.settings;
       setDesired(next.settings);
+      const raw = retentionStringOf(next.settings);
+      archiveRetentionRawRef.current = raw;
+      setArchiveRetentionRaw(raw);
     }
   };
 
@@ -106,7 +125,7 @@ export function LongTermMemorySection({ onSaved }: { onSaved?: () => void }) {
         viewRef.current = updated;
         setView(updated);
         const cur = desiredRef.current ?? updated.settings;
-        const evalNext = memorySettingsPatch(updated.settings, cur);
+        const evalNext = memorySettingsPatch(updated.settings, cur, { archiveRetentionRaw: archiveRetentionRawRef.current });
         const step = autoSaveStep(phaseRef.current, {
           kind: 'response-ok',
           stillChanged: evalNext.changed,
@@ -118,6 +137,9 @@ export function LongTermMemorySection({ onSaved }: { onSaved?: () => void }) {
         if (step.syncDraftFromServer) {
           desiredRef.current = updated.settings;
           setDesired(updated.settings);
+          const raw = retentionStringOf(updated.settings);
+          archiveRetentionRawRef.current = raw;
+          setArchiveRetentionRaw(raw);
         }
         if (step.showSaved) onSavedRef.current?.();
         if (step.dispatch) dispatchSettingsSave(evalNext.patch);
@@ -126,7 +148,10 @@ export function LongTermMemorySection({ onSaved }: { onSaved?: () => void }) {
         if (!mountedRef.current) return;
         const confirmed = viewRef.current?.settings;
         const cur = desiredRef.current;
-        const evalNext = confirmed && cur ? memorySettingsPatch(confirmed, cur) : { patch: {}, valid: false, changed: false };
+        const evalNext =
+          confirmed && cur
+            ? memorySettingsPatch(confirmed, cur, { archiveRetentionRaw: archiveRetentionRawRef.current })
+            : { patch: {}, valid: false, changed: false, embeddingInvalid: false, retentionInvalid: false };
         const step = autoSaveStep(phaseRef.current, {
           kind: 'response-err',
           stillChanged: evalNext.changed,
@@ -148,7 +173,25 @@ export function LongTermMemorySection({ onSaved }: { onSaved?: () => void }) {
     const next: MemorySettings = { ...base, ...patch };
     desiredRef.current = next;
     setDesired(next);
-    const evalNext = memorySettingsPatch(confirmed, next);
+    const evalNext = memorySettingsPatch(confirmed, next, { archiveRetentionRaw: archiveRetentionRawRef.current });
+    const step = autoSaveStep(phaseRef.current, { kind: 'edit', valid: evalNext.valid, changed: evalNext.changed });
+    phaseRef.current = step.phase;
+    setSavePhase(step.phase);
+    if (step.clearError) setSaveError('');
+    if (step.dispatch) dispatchSettingsSave(evalNext.patch);
+  };
+
+  const handleRetentionChange = (raw: string) => {
+    const confirmed = viewRef.current?.settings;
+    if (!confirmed) return;
+    archiveRetentionRawRef.current = raw;
+    setArchiveRetentionRaw(raw);
+    const parsed = parseArchiveRetentionDays(raw);
+    const base = desiredRef.current ?? confirmed;
+    const next: MemorySettings = parsed !== undefined ? { ...base, archiveRetentionDays: parsed } : base;
+    desiredRef.current = next;
+    setDesired(next);
+    const evalNext = memorySettingsPatch(confirmed, next, { archiveRetentionRaw: raw });
     const step = autoSaveStep(phaseRef.current, { kind: 'edit', valid: evalNext.valid, changed: evalNext.changed });
     phaseRef.current = step.phase;
     setSavePhase(step.phase);
@@ -160,7 +203,7 @@ export function LongTermMemorySection({ onSaved }: { onSaved?: () => void }) {
     const confirmed = viewRef.current?.settings;
     const cur = desiredRef.current;
     if (!confirmed || !cur) return;
-    const evalNext = memorySettingsPatch(confirmed, cur);
+    const evalNext = memorySettingsPatch(confirmed, cur, { archiveRetentionRaw: archiveRetentionRawRef.current });
     const step = autoSaveStep(phaseRef.current, { kind: 'retry', valid: evalNext.valid, changed: evalNext.changed });
     phaseRef.current = step.phase;
     setSavePhase(step.phase);
@@ -207,7 +250,11 @@ export function LongTermMemorySection({ onSaved }: { onSaved?: () => void }) {
   };
   const managed = memoryManaged({ ...view, settings });
   const setEmbedding = (patch: Partial<MemoryEmbeddingSettings>) => setting({ embedding: { ...embedding, ...patch } });
-  const pendingEval = memorySettingsPatch(view.settings, settings);
+  const pendingEval = memorySettingsPatch(view.settings, settings, { archiveRetentionRaw });
+  const retentionInvalid = pendingEval.retentionInvalid;
+  const embeddingUrlInvalid = embedding.enabled && !isValidMemoryEmbeddingUrl(embedding.baseUrl);
+  const embeddingModelInvalid = embedding.enabled && !isValidMemoryEmbeddingModel(embedding.model);
+  const advancedNeedsFix = retentionInvalid || embeddingUrlInvalid || embeddingModelInvalid;
   const canActOnSaved = autoSaveCanActOnSaved(savePhase, pendingEval.changed);
   const options = folderOptions(view.notes, folders);
   const groups = groupOptions(view.notes);
@@ -274,6 +321,7 @@ export function LongTermMemorySection({ onSaved }: { onSaved?: () => void }) {
                 <span className="small">{m.advancedTitle}</span>
                 <span className="memory-index-badge small">
                   {m.advancedBadge(settings.archiveRetentionDays ?? MEMORY_LIMITS.archiveRetentionDays, view.index, embedding.enabled)}
+                  {advancedNeedsFix ? ` · ${m.advancedNeedsFix}` : ''}
                 </span>
               </summary>
               <div className="memory-advanced-body">
@@ -287,15 +335,20 @@ export function LongTermMemorySection({ onSaved }: { onSaved?: () => void }) {
                     <span className="small">{m.archiveRetention}</span>
                     <input
                       type="number"
+                      inputMode="numeric"
                       min={0}
                       max={365}
-                      value={settings.archiveRetentionDays ?? MEMORY_LIMITS.archiveRetentionDays}
-                      onChange={(e) => {
-                        const n = Math.max(0, Math.min(365, Math.floor(Number(e.target.value) || 0)));
-                        setting({ archiveRetentionDays: n });
-                      }}
+                      step={1}
+                      value={archiveRetentionRaw}
+                      aria-invalid={retentionInvalid || undefined}
+                      onChange={(e) => handleRetentionChange(e.target.value)}
                     />
                     <span className="muted small">{m.archiveRetentionHint}</span>
+                    {retentionInvalid && (
+                      <p className="error-line small" role="alert">
+                        {m.archiveRetentionError}
+                      </p>
+                    )}
                   </label>
                 </div>
 
@@ -333,8 +386,14 @@ export function LongTermMemorySection({ onSaved }: { onSaved?: () => void }) {
                           type="url"
                           value={embedding.baseUrl}
                           placeholder="http://127.0.0.1:11434"
+                          aria-invalid={embeddingUrlInvalid || undefined}
                           onChange={(e) => setEmbedding({ baseUrl: e.target.value })}
                         />
+                        {embeddingUrlInvalid && (
+                          <p className="error-line small" role="alert">
+                            {m.embeddingUrlError}
+                          </p>
+                        )}
                       </label>
                       <label className="memory-tuning-field">
                         <span className="small">{m.embeddingModel}</span>
@@ -342,8 +401,14 @@ export function LongTermMemorySection({ onSaved }: { onSaved?: () => void }) {
                           type="text"
                           value={embedding.model}
                           placeholder="nomic-embed-text"
+                          aria-invalid={embeddingModelInvalid || undefined}
                           onChange={(e) => setEmbedding({ model: e.target.value })}
                         />
+                        {embeddingModelInvalid && (
+                          <p className="error-line small" role="alert">
+                            {m.embeddingModelError}
+                          </p>
+                        )}
                       </label>
                     </div>
                   )}

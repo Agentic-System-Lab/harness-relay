@@ -2458,6 +2458,7 @@ export const en: Messages = {
     archiveRetention: 'Archived note retention (days)',
     archiveRetentionHint:
       'Archived notes older than this are purged automatically by the system (0 = keep forever; default env: RELAY_MEMORY_ARCHIVE_RETENTION_DAYS).',
+    archiveRetentionError: 'Enter a whole number from 0 to 365.',
     legacyRanking: 'Use legacy keyword-only ranking (disable multi-signal scoring)',
     legacyRankingHint:
       'Reverts recall to legacy BM25-only scoring without recency, basis trust, or teammate query boosts (RELAY_MEMORY_LEGACY_RANKING).',
@@ -2467,7 +2468,10 @@ export const en: Messages = {
       'Connects strictly to a loopback (127.0.0.1 / localhost / [::1]) Ollama or OpenAI-compatible server; falls back cleanly to lexical search when offline (RELAY_MEMORY_EMBEDDING_*).',
     embeddingProvider: 'Local provider format',
     embeddingUrl: 'Loopback endpoint URL',
+    embeddingUrlError: 'Enter a local http:// or https:// address on localhost, 127.0.0.1, or ::1.',
     embeddingModel: 'Embedding model name',
+    embeddingModelError: 'Enter an embedding model name (up to 160 characters).',
+    advancedNeedsFix: 'Needs fix',
     indexBadge: (mode: 'fts5' | 'scan') => (mode === 'fts5' ? 'Index: FTS5' : 'Index: scan fallback'),
     purgedNotice: (n: number) => `System purged ${n} expired archived ${n === 1 ? 'note' : 'notes'} per retention policy.`,
     proposalBanner: (op: 'archive' | 'pin') => (op === 'archive' ? 'Proposal: set this note aside' : 'Proposal: pin this note'),

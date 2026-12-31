@@ -1,3 +1,4 @@
+import { devices } from '@playwright/test';
 import { expect, test } from '../fixtures';
 import {
   chooseChatAction,
@@ -360,5 +361,128 @@ test.describe('limits the environment sets', () => {
       expect(await overflow(), `${lang} at 390`).toEqual([]);
       expect(await resetBeside('eventRetries'), `${lang} at 390`).toEqual({ sameLine: true, atEnd: true });
     }
+  });
+
+  test('serializes rapid edits single-flight, preserves mid-reset edits, and retries failed resets', async ({ page, relay }) => {
+    const card = page.locator('#settings-limits');
+    const open = (title: string) =>
+      card
+        .locator('.runtime-limits-group', { has: page.locator('summary', { hasText: title }) })
+        .locator('summary')
+        .click();
+
+    await page.goto(`${relay.base}/#/settings/limits`);
+    await open('Teams & turns');
+    const autoFixes = card.locator('#runtime-limit-checkAutoFixes');
+
+    // 1. Rapid edits while first PUT is held: single-flight (at most 1 concurrent PUT), input stays enabled, final value wins.
+    let activePuts = 0;
+    let maxConcurrentPuts = 0;
+    let releaseFirst!: () => void;
+    const firstHeld = new Promise<void>((r) => (releaseFirst = r));
+    let firstSeen!: () => void;
+    const gotFirst = new Promise<void>((r) => (firstSeen = r));
+    let seenCount = 0;
+
+    await page.route('**/api/settings/limits', async (route) => {
+      if (route.request().method() !== 'PUT') return route.continue();
+      seenCount += 1;
+      activePuts += 1;
+      maxConcurrentPuts = Math.max(maxConcurrentPuts, activePuts);
+      if (seenCount === 1) {
+        firstSeen();
+        await firstHeld;
+      }
+      try {
+        await route.continue();
+      } finally {
+        activePuts -= 1;
+      }
+    });
+
+    await autoFixes.fill('5');
+    await gotFirst;
+    await expect(autoFixes).toBeEnabled();
+    // Second rapid edit while first PUT is still in-flight must NOT fire a concurrent PUT.
+    await autoFixes.fill('7');
+    await page.waitForTimeout(100);
+    expect(maxConcurrentPuts).toBe(1);
+    expect(seenCount).toBe(1);
+    releaseFirst();
+    await expect.poll(async () => (await relay.api<{ checkAutoFixes: number }>('/api/limits')).checkAutoFixes).toBe(7);
+    expect(maxConcurrentPuts).toBe(1);
+    await page.unroute('**/api/settings/limits');
+
+    // 2. Failed resetOne shows Retry and clicking Retry actually resets the saved limit.
+    await page.route(
+      '**/api/settings/limits',
+      (route) => {
+        if (route.request().method() === 'PUT') return route.fulfill({ status: 500, json: { error: 'Reset failed once' } });
+        return route.continue();
+      },
+      { times: 1 },
+    );
+    await card.locator('[data-limit-key="checkAutoFixes"] button', { hasText: 'Reset' }).click();
+    await expect(card.locator('.autosave-error-row .error-line')).toContainText('Reset failed once');
+    await card.locator('.autosave-error-row').getByRole('button', { name: 'Retry', exact: true }).click();
+    await expect(card.locator('[data-limit-key="checkAutoFixes"]')).toContainText('Default');
+    await expect.poll(async () => (await relay.api<{ checkAutoFixes: number }>('/api/limits')).checkAutoFixes).toBe(3);
+
+    // 3. Editing a field while Reset all is in-flight preserves and saves the mid-reset edit without clobbering it.
+    await card.locator('#runtime-limit-maxTeamAgents').fill('4');
+    await expect.poll(async () => (await relay.api<{ maxTeamAgents: number }>('/api/limits')).maxTeamAgents).toBe(4);
+    await autoFixes.fill('6');
+    await expect.poll(async () => (await relay.api<{ checkAutoFixes: number }>('/api/limits')).checkAutoFixes).toBe(6);
+
+    let releaseReset!: () => void;
+    const resetHeld = new Promise<void>((r) => (releaseReset = r));
+    let resetSeen!: () => void;
+    const gotReset = new Promise<void>((r) => (resetSeen = r));
+    let heldOnce = false;
+    await page.route('**/api/settings/limits', async (route) => {
+      if (route.request().method() === 'PUT' && !heldOnce) {
+        heldOnce = true;
+        resetSeen();
+        await resetHeld;
+      }
+      await route.continue();
+    });
+
+    await card.getByRole('button', { name: 'Reset all' }).click();
+    await gotReset;
+    await autoFixes.fill('9');
+    releaseReset();
+
+    await expect.poll(async () => (await relay.api<{ maxTeamAgents: number }>('/api/limits')).maxTeamAgents).toBe(2);
+    await expect.poll(async () => (await relay.api<{ checkAutoFixes: number }>('/api/limits')).checkAutoFixes).toBe(9);
+    await expect(autoFixes).toHaveValue('9');
+    await page.unroute('**/api/settings/limits');
+  });
+});
+
+test.describe('autosave retry touch targets on a phone', () => {
+  const { viewport, userAgent, deviceScaleFactor, isMobile, hasTouch } = devices['Pixel 7'];
+  test.use({ viewport: { ...viewport, width: 360 }, userAgent, deviceScaleFactor, isMobile, hasTouch });
+
+  test('Retry button in .autosave-error-row is at least 44px tall with no sideways overflow', async ({ page, relay, browserName }) => {
+    test.skip(browserName === 'firefox', 'no mobile emulation in Firefox');
+    await page.goto(`${relay.base}/#/settings/limits`);
+    const card = page.locator('#settings-limits');
+    await card
+      .locator('.runtime-limits-group', { has: page.locator('summary', { hasText: 'Teams & turns' }) })
+      .locator('summary')
+      .click();
+    await page.route(
+      '**/api/settings/limits',
+      (route) => route.fulfill({ status: 500, json: { error: 'Temporary failure while saving limits' } }),
+      { times: 1 },
+    );
+    await card.locator('#runtime-limit-checkAutoFixes').fill('5');
+    const retryBtn = card.locator('.autosave-error-row').getByRole('button', { name: 'Retry', exact: true });
+    await expect(retryBtn).toBeVisible();
+    const box = (await retryBtn.boundingBox())!;
+    expect(box.height).toBeGreaterThanOrEqual(44);
+    const sideways = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+    expect(sideways).toBeLessThanOrEqual(0);
   });
 });

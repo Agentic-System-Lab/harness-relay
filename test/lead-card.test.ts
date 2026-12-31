@@ -652,26 +652,77 @@ describe('immediate auto-save state machine and Lead/Memory/Suggestions patch bu
         model: 'nomic-embed-text',
       },
     };
-    expect(memorySettingsPatch(saved, { ...saved })).toEqual({ patch: {}, valid: true, changed: false });
+    expect(memorySettingsPatch(saved, { ...saved })).toEqual({
+      patch: {},
+      valid: true,
+      changed: false,
+      embeddingInvalid: false,
+      retentionInvalid: false,
+    });
     expect(memorySettingsPatch(saved, { ...saved, archiveRetentionDays: 45 })).toEqual({
       patch: { archiveRetentionDays: 45 },
       valid: true,
       changed: true,
+      embeddingInvalid: false,
+      retentionInvalid: false,
     });
-    // Half-edited invalid URL while enabled blocks auto-save cleanly instead of spamming HTTP 400.
+    // Empty or out-of-range raw archiveRetentionDays never coerces to 0 and never dispatches.
+    expect(memorySettingsPatch(saved, { ...saved }, { archiveRetentionRaw: '' })).toEqual({
+      patch: {},
+      valid: false,
+      changed: true,
+      embeddingInvalid: false,
+      retentionInvalid: true,
+    });
+    expect(memorySettingsPatch(saved, { ...saved }, { archiveRetentionRaw: '400' })).toEqual({
+      patch: {},
+      valid: false,
+      changed: true,
+      embeddingInvalid: false,
+      retentionInvalid: true,
+    });
+    expect(memorySettingsPatch(saved, { ...saved }, { archiveRetentionRaw: '45' })).toEqual({
+      patch: { archiveRetentionDays: 45 },
+      valid: true,
+      changed: true,
+      embeddingInvalid: false,
+      retentionInvalid: false,
+    });
+    // Half-edited invalid URL while enabled blocks saving embedding without spamming HTTP 400.
     expect(
       memorySettingsPatch(saved, {
         ...saved,
         embedding: { ...saved.embedding, baseUrl: 'http://127.0.0.1:abc' },
       }),
-    ).toEqual({ patch: {}, valid: false, changed: true });
-    // Turning embedding off falls back to the saved valid loopback URL/model so disabling always succeeds.
-    expect(
-      memorySettingsPatch(saved, {
-        ...saved,
-        embedding: { ...saved.embedding, enabled: false, baseUrl: 'not-a-url', model: '' },
-      }),
-    ).toEqual({
+    ).toEqual({ patch: {}, valid: false, changed: true, embeddingInvalid: true, retentionInvalid: false });
+    // An invalid embedding draft never silently blocks unrelated valid memory switches from saving.
+    const withInvalidAndToggle = {
+      ...saved,
+      review: true,
+      embedding: { ...saved.embedding, baseUrl: 'http://192.168.1.50:11434' },
+    };
+    expect(memorySettingsPatch(saved, withInvalidAndToggle)).toEqual({
+      patch: { review: true },
+      valid: true,
+      changed: true,
+      embeddingInvalid: true,
+      retentionInvalid: false,
+    });
+    // Once the server confirms `{ review: true }`, re-evaluating leaves only the invalid embedding (stops cleanly, preserves draft).
+    expect(memorySettingsPatch({ ...saved, review: true }, withInvalidAndToggle)).toEqual({
+      patch: {},
+      valid: false,
+      changed: true,
+      embeddingInvalid: true,
+      retentionInvalid: false,
+    });
+    // Turning embedding off falls back to the saved valid loopback URL/model so disabling always succeeds...
+    const disabledWithBadUrl = {
+      ...saved,
+      embedding: { ...saved.embedding, enabled: false, baseUrl: 'not-a-url', model: '' },
+    };
+    const disableEval = memorySettingsPatch(saved, disabledWithBadUrl);
+    expect(disableEval).toEqual({
       patch: {
         embedding: {
           enabled: false,
@@ -682,6 +733,18 @@ describe('immediate auto-save state machine and Lead/Memory/Suggestions patch bu
       },
       valid: true,
       changed: true,
+      embeddingInvalid: false,
+      retentionInvalid: false,
+    });
+    // ...and once the server returns that disabled fallback, re-evaluating against the still-unreplaced local draft
+    // reaches a fixed point (`changed: false`) so auto-save settles to idle instead of looping infinitely.
+    const serverAfterDisable = { ...saved, embedding: disableEval.patch.embedding! };
+    expect(memorySettingsPatch(serverAfterDisable, disabledWithBadUrl)).toEqual({
+      patch: {},
+      valid: true,
+      changed: false,
+      embeddingInvalid: false,
+      retentionInvalid: false,
     });
     expect(
       suggestionSettingsPatch({ enabled: true, autoExplore: false, outside: true }, { enabled: true, autoExplore: true, outside: true }),

@@ -1649,7 +1649,7 @@ function LeadCard({
 
 /**
  * Settings → Members → Lead member → Name new chats: whether the lead agent names new chats after their first
- * message (`AutoGrouper`), a draft of the card's until its Save.
+ * message (`AutoGrouper`), saved immediately on change by `LeadCard`.
  */
 function ChatTitlesSection({ on, onChange }: { on: boolean; onChange: (on: boolean) => void }) {
   const t = useT();
@@ -1666,7 +1666,7 @@ function ChatTitlesSection({ on, onChange }: { on: boolean; onChange: (on: boole
 
 /**
  * Settings → Members → Lead member → Focus reading: whether chats open in focus reading (`src/web/focus.ts`: each
- * finished reply folded to its conclusion, the round's digest after it), a draft of the card's until its Save.
+ * finished reply folded to its conclusion, the round's digest after it), saved immediately on change by `LeadCard`.
  */
 function FocusReadingSection({ on, onChange }: { on: boolean; onChange: (on: boolean) => void }) {
   const t = useT();
@@ -1728,8 +1728,8 @@ function CoachingModeSection({ on, onChange }: { on: boolean; onChange: (on: boo
 /**
  * Settings → Members → Lead member → Agent config: lead-only overrides for what its CLI loads by
  * itself (MCP servers, skills, hooks, built-in tools, instructions, memory, plugins, subagents and
- * workflows), independent of the chosen account's settings for regular team members. Draft of the
- * Lead member card until Save.
+ * workflows), independent of the chosen account's settings for regular team members. Saved
+ * immediately on change by `LeadCard`.
  */
 function LeadAgentConfigSection({
   provider,

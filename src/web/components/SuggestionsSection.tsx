@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { SUGGESTION_LIMITS, type SuggestionSettings, type SuggestionState, type SuggestionsView } from '../../shared/types';
 import { api } from '../api';
-import { autoSaveCanActOnSaved, autoSaveShowsRetry, autoSaveStep, type AutoSavePhase } from '../autoSave';
+import { autoSaveCanActOnSaved, autoSaveCanSyncExternalRefresh, autoSaveShowsRetry, autoSaveStep, type AutoSavePhase } from '../autoSave';
 import { useI18n } from '../i18n';
 import { suggestionSettingsPatch } from '../leadCard';
 import { hashFor } from '../route';
@@ -52,9 +52,11 @@ export function SuggestionsSection({ onSaved }: { onSaved?: () => void }) {
   }, []);
 
   const applyServerView = (next: SuggestionsView) => {
+    const prevConfirmed = viewRef.current?.settings;
+    const hasPending = Boolean(prevConfirmed && desiredRef.current && suggestionSettingsPatch(prevConfirmed, desiredRef.current).changed);
     viewRef.current = next;
     setView(next);
-    if (phaseRef.current === 'idle' || !desiredRef.current) {
+    if (!desiredRef.current || autoSaveCanSyncExternalRefresh(phaseRef.current, hasPending)) {
       desiredRef.current = next.settings;
       setDesired(next.settings);
     }

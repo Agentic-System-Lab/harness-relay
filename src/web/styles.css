@@ -17742,6 +17742,12 @@ summary:focus-visible,
   overflow-wrap: anywhere;
 }
 
+@media (pointer: coarse) {
+  .autosave-error-row .small-button {
+    min-height: 44px;
+  }
+}
+
 /* Soft budget settings fields and header badges. */
 .budget-fields {
   margin-top: 12px;

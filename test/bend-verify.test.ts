@@ -17266,12 +17266,15 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
     }
   });
 
-  it('cross-checks settings_autosave.bend exhaustively against src/web/autoSave.ts and audits LeadCard/LimitsCard', async () => {
+  it('cross-checks settings_autosave.bend exhaustively against src/web/autoSave.ts and audits LeadCard/LimitsCard/Memory/Suggestions', async () => {
     const mod = await load('settings_autosave');
     const {
       autoSaveCanActOnSaved,
+      autoSaveCanStartReset,
+      autoSaveCanSyncExternalRefresh,
       autoSaveDisablesInputs,
       autoSaveInFlight,
+      autoSaveResetKeepsEdit,
       autoSaveSettled,
       autoSaveShowsRetry,
       autoSaveStep,
@@ -17304,9 +17307,16 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
       expect(autoSaveSettled(p.ts), `settled:${p.ts}`).toBe(Boolean(mod.is_settled!(p.bend)));
       expect(autoSaveDisablesInputs(p.ts), `disables:${p.ts}`).toBe(Boolean(mod.disables_inputs_while_saving!(p.bend)));
       expect(autoSaveShowsRetry(p.ts), `retryBtn:${p.ts}`).toBe(Boolean(mod.shows_retry_button!(p.bend)));
+      expect(autoSaveCanStartReset(p.ts), `canStartReset:${p.ts}`).toBe(Boolean(mod.reset_can_start!(p.bend)));
       for (const pending of bools) {
         expect(autoSaveCanActOnSaved(p.ts, pending), `canAct:${p.ts}/${pending}`).toBe(Boolean(mod.can_act_on_saved!(p.bend, pending)));
+        expect(autoSaveCanSyncExternalRefresh(p.ts, pending), `canSync:${p.ts}/${pending}`).toBe(
+          Boolean(mod.can_sync_external_refresh!(p.bend, pending)),
+        );
       }
+    }
+    for (const edited of bools) {
+      expect(autoSaveResetKeepsEdit(edited), `resetKeeps:${edited}`).toBe(Boolean(mod.reset_keeps_field_edit!(edited)));
     }
 
     // 2. Exhaustive 4 phases × 4 events × 4 bool pairs = 64 transitions across all 6 output fields.
@@ -17353,11 +17363,13 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
       }
     }
 
-    // 3. Static audit of the real UI components: neither LeadCard nor LimitsCard renders a manual Save button,
-    // and LimitsCard's number inputs never bind `disabled` to saving state.
+    // 3. Static audit of the real UI components: no manual Save button on LeadCard/LimitsCard/Memory/Suggestions,
+    // inputs never disable on saving state, external refresh guards and reset serialization stay wired.
     const limitsSrc = readFileSync(new URL('../src/web/components/LimitsSettings.tsx', import.meta.url), 'utf8');
     expect(limitsSrc).not.toContain('t.common.save');
     expect(limitsSrc).toContain('autoSaveStep(');
+    expect(limitsSrc).toContain('autoSaveCanStartReset(');
+    expect(limitsSrc).toContain('mergeLimitsAfterReset(');
     const limitInputMatch = limitsSrc.match(/<input[\s\S]*?id=\{inputId\}[\s\S]*?\/>/);
     expect(limitInputMatch).not.toBeNull();
     expect(limitInputMatch![0]).not.toMatch(/\bdisabled=/);
@@ -17370,5 +17382,19 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
     const leadCardSrc = settingsSrc.slice(leadStart, leadEnd);
     expect(leadCardSrc).not.toContain('t.common.save');
     expect(leadCardSrc).toContain('autoSaveStep(');
+
+    const memorySrc = readFileSync(new URL('../src/web/components/LongTermMemory.tsx', import.meta.url), 'utf8');
+    expect(memorySrc).toContain('autoSaveStep(');
+    expect(memorySrc).toContain('autoSaveCanActOnSaved(');
+    expect(memorySrc).toContain('autoSaveCanSyncExternalRefresh(');
+    expect(memorySrc).not.toContain('settingsDraft');
+    expect(memorySrc).not.toMatch(/disabled=\{[^}]*savePhase/);
+
+    const suggestionsSrc = readFileSync(new URL('../src/web/components/SuggestionsSection.tsx', import.meta.url), 'utf8');
+    expect(suggestionsSrc).toContain('autoSaveStep(');
+    expect(suggestionsSrc).toContain('autoSaveCanActOnSaved(');
+    expect(suggestionsSrc).toContain('autoSaveCanSyncExternalRefresh(');
+    expect(suggestionsSrc).not.toContain('settingsDraft');
+    expect(suggestionsSrc).not.toMatch(/disabled=\{[^}]*savePhase/);
   });
 });
