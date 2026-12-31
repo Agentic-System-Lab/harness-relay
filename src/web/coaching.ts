@@ -116,6 +116,8 @@ export function actionForCoachingStage(stage: CoachingStageId): CoachingStageAct
 export interface CoachingNudgeTarget {
   href?: string;
   openTour?: 'mindset';
+  /** Visual UI micro-animation shown directly inside the tip strip when no single route applies. */
+  art?: CoachingNudgeKind;
 }
 
 /** Destination for a just-in-time workflow coaching nudge's one-click action. */
@@ -130,7 +132,7 @@ export function targetForCoachingNudge(kind: CoachingNudgeKind): CoachingNudgeTa
     case 'automate-repeat':
       return { href: hashFor({ page: 'schedule' }) };
     case 'try-branch':
-      return { openTour: 'mindset' };
+      return { art: 'try-branch' };
   }
 }
 

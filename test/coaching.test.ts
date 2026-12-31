@@ -286,7 +286,7 @@ describe('AI collaboration coaching & mindset progression', () => {
     expect(targetForCoachingNudge('split-project')).toEqual({ href: '#/new-project' });
     expect(targetForCoachingNudge('save-memory')).toEqual({ href: '#/settings/lead' });
     expect(targetForCoachingNudge('automate-repeat')).toEqual({ href: '#/schedule' });
-    expect(targetForCoachingNudge('try-branch')).toEqual({ openTour: 'mindset' });
+    expect(targetForCoachingNudge('try-branch')).toEqual({ art: 'try-branch' });
   });
 
   it('parses RELAY_COACHING_MODE config and exposes GET /api/coaching and PUT /api/settings coachingMode', async () => {

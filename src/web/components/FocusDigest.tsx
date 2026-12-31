@@ -9,6 +9,7 @@ import { useI18n } from '../i18n';
 import { replyElementId, revealMessage, revealQuote, reviewElementId } from '../review';
 import { ttsPlayer } from '../ttsPlayer';
 import { useTtsSnapshot } from '../useTts';
+import { CoachingNudgeArt } from './CoachingNudgeArt';
 import { SparkleIcon, SpeakerIcon, StopSquareIcon } from './icons';
 import { Logo, LogoSpinner } from './Logo';
 import '../tts.css';
@@ -281,8 +282,11 @@ export function FocusDigest({
         </div>
       )}
       {showCoachingTip && coachingNudge && nudgeCopy && nudgeTarget && (
-        <div className="focus-coaching-tip" role="note" aria-label={t.coaching.focusTipLabel}>
-          <p className="focus-coaching-tip-text small">{nudgeCopy.text}</p>
+        <div className={`focus-coaching-tip${nudgeTarget.art ? ' has-art' : ''}`} role="note" aria-label={t.coaching.focusTipLabel}>
+          <div className="coaching-nudge-main">
+            <p className="focus-coaching-tip-text small">{nudgeCopy.text}</p>
+            {nudgeTarget.art && <CoachingNudgeArt kind={nudgeTarget.art} />}
+          </div>
           <div className="focus-coaching-tip-actions">
             {nudgeTarget.openTour && onOpenMindsetTour ? (
               <button type="button" className="ghost small-button" onClick={onOpenMindsetTour}>

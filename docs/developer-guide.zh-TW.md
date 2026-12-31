@@ -396,7 +396,7 @@ src/
                            「請首席 agent 調整」）、LeadAsk（團隊設定、範本編輯器、團隊檢查和排程表單共用的首席 agent 輸入框）、
                            GroupOrganizer（側邊欄的「整理群組」）、ModelPicker、CliPicker（選 CLI：可水平捲動的一排）、ChatView、
                            MessageItem（含 plan 卡片）、ChangesCard、Composer、Markdown、
-                           SettingsPage、SettingsSearch（設定的搜尋框與它的結果）、UsagePanel（設定頁中帳號的方案用量）、CliFeatures（帳號的 subagent 與 workflow）、CopyButton、Logo、Onboarding（使用導覽）、TourArt（使用導覽每個主題的圖）、TourNudge（首頁詢問要不要看剩下的主題）、CoachingCard（首頁四階段 AI 協作進度卡與安靜情境升級提示）、FirstRunSpotlight（首次使用光影聚焦引導遮罩，引導新手從連接第一位成員一路完成第一個新對話）、
+                           SettingsPage、SettingsSearch（設定的搜尋框與它的結果）、UsagePanel（設定頁中帳號的方案用量）、CliFeatures（帳號的 subagent 與 workflow）、CopyButton、Logo、Onboarding（使用導覽）、TourArt（使用導覽每個主題的圖）、TourNudge（首頁詢問要不要看剩下的主題）、CoachingCard（首頁四階段 AI 協作進度卡與安靜情境升級提示）、CoachingNudgeArt（嵌在協作小提示裡的循環 SVG 操作示範小動畫，例如從回覆分支與反白私下追問）、FirstRunSpotlight（首次使用光影聚焦引導遮罩，引導新手從連接第一位成員一路完成第一個新對話）、
                            MemberDots、MemberAvatar（成員原畫風卡通角色、可點擊角色名稱 `MemberIdentity` 與帶微動畫的 `MemberProfileModal` 對話框）、icons、VoiceInput（麥克風、安裝說明對話框、安裝進度）、
                            VoiceSettings（設定 → 進階 → 語音輸入）、TtsSettings（設定 → 進階 → 語音輸出）、TtsPlaybackStrip（跨對話與對話框內嵌的朗讀列）、LabsSettings（設定 → 進階 → 實驗室：成員怎麼使用 Harness Relay 的工具）、ToolsSettings（設定 → 工具裡的常用 App 與工具庫，各是一張卡片，共用一次讀到的資料：`useToolLibrary()`）、
                            LongTermMemory（首席成員 → 長期記憶）、SuggestionsSection（首席成員 → 主動提議探索）、SuggestionCard（一則提議，在設定與收件匣裡）、

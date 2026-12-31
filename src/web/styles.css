@@ -21014,10 +21014,251 @@ mark.side-follow-up-mark:focus-visible {
   gap: 8px 12px;
 }
 
+.coaching-nudge-strip.has-art,
+.focus-coaching-tip.has-art {
+  align-items: flex-start;
+}
+
+.coaching-nudge-main {
+  flex: 1 1 220px;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.coaching-nudge-art {
+  width: min(260px, 100%);
+  max-width: 100%;
+  border-radius: 10px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  padding: 6px;
+  box-sizing: border-box;
+}
+
+.coaching-nudge-art svg {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+.nudge-art-card {
+  fill: var(--bg);
+  stroke: var(--border);
+  stroke-width: 1.2;
+}
+
+.nudge-art-ink-strong {
+  fill: var(--text);
+  opacity: 0.72;
+}
+
+.nudge-art-line {
+  fill: var(--muted);
+  opacity: 0.34;
+}
+
+.nudge-art-divider {
+  stroke: var(--border);
+  stroke-width: 1;
+}
+
+.nudge-art-dot {
+  fill: var(--muted);
+  opacity: 0.45;
+}
+
+.nudge-art-select {
+  fill: var(--claude);
+  opacity: 0;
+  transform-box: fill-box;
+  transform-origin: left center;
+  animation: nudge-select-loop 5.6s ease-in-out infinite;
+}
+
+.nudge-art-float {
+  opacity: 0;
+  animation: nudge-float-loop 5.6s ease-in-out infinite;
+}
+
+.nudge-art-pill {
+  fill: var(--bg);
+  stroke: var(--text);
+  stroke-width: 1.2;
+}
+
+.nudge-art-glyph {
+  color: var(--text);
+}
+
+.nudge-art-branch-btn {
+  fill: var(--surface);
+  stroke: var(--border);
+  stroke-width: 1;
+  animation: nudge-branch-btn-loop 5.6s ease-in-out infinite;
+}
+
+.nudge-art-branch-ring {
+  fill: none;
+  stroke: var(--text);
+  stroke-width: 1.5;
+  opacity: 0;
+  animation: nudge-branch-ring-loop 5.6s ease-in-out infinite;
+}
+
+.nudge-art-branch-glyph {
+  color: var(--text);
+}
+
+.nudge-art-fork-line {
+  stroke: var(--text);
+  stroke-width: 1.4;
+  stroke-linecap: round;
+  stroke-dasharray: 48;
+  stroke-dashoffset: 48;
+  opacity: 0;
+  animation: nudge-fork-line-loop 5.6s ease-in-out infinite;
+}
+
+.nudge-art-fork {
+  opacity: 0;
+  animation: nudge-fork-card-loop 5.6s ease-in-out infinite;
+}
+
+@keyframes nudge-select-loop {
+  0%,
+  4% {
+    opacity: 0;
+    transform: scaleX(0);
+  }
+  16%,
+  40% {
+    opacity: 0.28;
+    transform: scaleX(1);
+  }
+  48%,
+  100% {
+    opacity: 0;
+    transform: scaleX(1);
+  }
+}
+
+@keyframes nudge-float-loop {
+  0%,
+  14% {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  22%,
+  40% {
+    opacity: 1;
+    transform: translateY(0);
+  }
+  48%,
+  100% {
+    opacity: 0;
+    transform: translateY(2px);
+  }
+}
+
+@keyframes nudge-branch-btn-loop {
+  0%,
+  50% {
+    stroke: var(--border);
+  }
+  58%,
+  90% {
+    stroke: var(--text);
+  }
+  96%,
+  100% {
+    stroke: var(--border);
+  }
+}
+
+@keyframes nudge-branch-ring-loop {
+  0%,
+  50% {
+    opacity: 0;
+  }
+  58%,
+  72% {
+    opacity: 0.75;
+  }
+  88%,
+  100% {
+    opacity: 0;
+  }
+}
+
+@keyframes nudge-fork-line-loop {
+  0%,
+  56% {
+    opacity: 0;
+    stroke-dashoffset: 48;
+  }
+  68%,
+  90% {
+    opacity: 0.85;
+    stroke-dashoffset: 0;
+  }
+  96%,
+  100% {
+    opacity: 0;
+    stroke-dashoffset: 0;
+  }
+}
+
+@keyframes nudge-fork-card-loop {
+  0%,
+  64% {
+    opacity: 0;
+    transform: translateX(-6px);
+  }
+  74%,
+  90% {
+    opacity: 1;
+    transform: translateX(0);
+  }
+  96%,
+  100% {
+    opacity: 0;
+    transform: translateX(0);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .nudge-art-select {
+    animation: none;
+    opacity: 0.26;
+    transform: scaleX(1);
+  }
+  .nudge-art-float,
+  .nudge-art-fork {
+    animation: none;
+    opacity: 1;
+    transform: none;
+  }
+  .nudge-art-branch-btn {
+    animation: none;
+    stroke: var(--text);
+  }
+  .nudge-art-branch-ring {
+    animation: none;
+    opacity: 0.55;
+  }
+  .nudge-art-fork-line {
+    animation: none;
+    opacity: 0.8;
+    stroke-dashoffset: 0;
+  }
+}
+
 .coaching-nudge-text,
 .focus-coaching-tip-text {
   margin: 0;
-  flex: 1 1 200px;
+  flex: 0 0 auto;
   min-width: 0;
   color: var(--text);
   line-height: 1.5;

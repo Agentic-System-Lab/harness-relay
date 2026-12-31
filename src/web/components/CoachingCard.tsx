@@ -3,6 +3,7 @@ import { selectCoachingNudge } from '../../shared/coaching';
 import { actionForCoachingStage, targetForCoachingNudge } from '../coaching';
 import { useI18n } from '../i18n';
 import { siteDocUrl } from '../siteDocs';
+import { CoachingNudgeArt } from './CoachingNudgeArt';
 import { CheckIcon, ExternalIcon, SparkleIcon } from './icons';
 
 /**
@@ -107,18 +108,21 @@ export function CoachingCard({
         })}
       </ol>
       {activeNudge && nudgeCopy && nudgeTarget && (
-        <div className="coaching-nudge-strip" role="note">
-          <p className="coaching-nudge-text small">{nudgeCopy.text}</p>
+        <div className={`coaching-nudge-strip${nudgeTarget.art ? ' has-art' : ''}`} role="note">
+          <div className="coaching-nudge-main">
+            <p className="coaching-nudge-text small">{nudgeCopy.text}</p>
+            {nudgeTarget.art && <CoachingNudgeArt kind={nudgeTarget.art} />}
+          </div>
           <div className="coaching-nudge-actions">
             {nudgeTarget.openTour ? (
               <button type="button" className="ghost small-button" onClick={onOpenMindsetTour}>
                 {nudgeCopy.action}
               </button>
-            ) : (
+            ) : nudgeTarget.href ? (
               <a className="ghost small-button button-link" href={nudgeTarget.href}>
                 {nudgeCopy.action}
               </a>
-            )}
+            ) : null}
             <button
               type="button"
               className="icon-button coaching-nudge-close"
