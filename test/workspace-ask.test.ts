@@ -1787,4 +1787,19 @@ describe('GET/POST/DELETE /api/workspace/ask — persisted background HTTP API &
       runners.claude = origRunner;
     }
   });
+
+  it('keeps HARNESS_RELAY_GUIDE in sync with every Settings card and Tool library item so Ask Lead never misses a feature', async () => {
+    const { HARNESS_RELAY_GUIDE } = await import('../src/server/workspaceAsk');
+    const { CATEGORY_SECTIONS, LIBRARY_ITEMS, SETTINGS_CATEGORIES } = await import('../src/web/route');
+    const { PROVIDERS } = await import('../src/shared/types');
+    const skip = new Set<string>([...SETTINGS_CATEGORIES, ...PROVIDERS]);
+    const allCards = Object.values(CATEGORY_SECTIONS).flat();
+    for (const card of allCards) {
+      if (skip.has(card)) continue;
+      expect(HARNESS_RELAY_GUIDE, `HARNESS_RELAY_GUIDE missing settings card "${card}"`).toContain(`"${card}"`);
+    }
+    for (const item of LIBRARY_ITEMS) {
+      expect(HARNESS_RELAY_GUIDE, `HARNESS_RELAY_GUIDE missing library item "tools/${item}"`).toContain(`"tools/${item}"`);
+    }
+  });
 });
