@@ -274,17 +274,22 @@ ${access}
   const short = (c: string) => c.slice(0, 12);
   const one = ws.folders.length === 1;
   if (ws.kind === 'team') {
-    const why = ws.project
-      ? "This chat is one of a project's chats, which never write in the project's folder"
-      : `Another conversation was changing the user's working director${one ? 'y' : 'ies'}`;
+    const isDiscovery = conv.taskRole === 'discovery';
+    const why = isDiscovery
+      ? "This chat is a requirements-clarification chat, which never writes directly to the user's working directory"
+      : ws.project
+        ? "This chat is one of a project's chats, which never write in the project's folder"
+        : `Another conversation was changing the user's working director${one ? 'y' : 'ies'}`;
     const own = one
       ? `- ${why}, so this conversation's team works in its OWN git worktree, a copy of it: ${ws.folders[0]!.cwd} (branch ${ws.folders[0]!.branch}), from a snapshot (${short(ws.folders[0]!.base)}) of the user's working directory ${ws.folders[0]!.userCwd}, which you must not modify.`
       : `- ${why}, so this conversation's team works in its OWN git worktrees, copies of them, which you must not modify:
 ${ws.folders.map((f) => `  - ${f.cwd} (branch ${f.branch}), from a snapshot (${short(f.base)}) of ${f.userCwd}`).join('\n')}
   You start in ${ws.folders[0]!.cwd}; use full paths for the others.`;
-    const reaches = ws.project
-      ? "what is in the project's folder reaches it when shared (see the project's Files line); the user may also apply the team's result"
-      : `the user reviews them and applies the team's result to the working director${one ? 'y' : 'ies'} when ready`;
+    const reaches = isDiscovery
+      ? 'this is a requirements-clarification chat, so its isolated worktree is never shared with the project or applied to the working directory — inspect files and answer questions without modifying project files'
+      : ws.project
+        ? "what is in the project's folder reaches it when shared (see the project's Files line); the user may also apply the team's result"
+        : `the user reviews them and applies the team's result to the working director${one ? 'y' : 'ies'} when ready`;
     return `${own}
 - All agents of this conversation share ${one ? 'this worktree' : 'these worktrees'} and take turns in ${one ? 'it' : 'them'}. Teammates may be changing the same files. Name the files you changed in your reply so others can review them.
 - Files git ignores (installed dependencies, build output) are not in the copy: install or build them there if you need them.
@@ -1394,7 +1399,7 @@ export function taskContext(o: {
         : ' Separate product/experience questions from pure implementation details: ask the user in plain words about goals, user experience, scope, constraints, and acceptance criteria, while handling routine technical architecture choices with sensible recommended defaults (noting them briefly). Prefer a ```relay-ui decision card with recommended: true defaults and plain-language trade-offs when choices help.';
   const discovery =
     o.self.role === 'discovery'
-      ? `\nDiscovery mode: this chat is a read-only requirements-clarification conversation between the user and the lead member before planning or executing tasks. Read the project folder and any attached goal files for context, then ask concise, structured questions.${discoveryDepthRule} Do NOT start implementing or modifying files, and do NOT emit <task-card>, <task-message>, or <ledger> blocks. Once the key requirements are settled, summarize the agreed conclusions concisely in plain user-facing terms and let the user know they can click Finalize goal & plan tasks to save the updated goal and brief and generate the task plan.`
+      ? `\nDiscovery mode: this chat is a requirements-clarification conversation between the user and the lead member before planning or executing tasks. Inspect the project folder and any attached goal files for context, then ask concise, structured questions.${discoveryDepthRule} Do NOT start implementing or modifying project files, and do NOT emit <task-card>, <task-message>, <task-share>, or <ledger> blocks. Once the key requirements are settled, summarize the agreed conclusions concisely in plain user-facing terms and let the user know they can click Finalize goal & plan tasks to save the updated goal and brief and generate the task plan.`
       : '';
   const review =
     o.review === 'manual' && o.self.role !== 'discovery'

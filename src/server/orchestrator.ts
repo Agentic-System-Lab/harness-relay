@@ -355,8 +355,11 @@ import {
   syncedDiscoveryLeadAgent,
 } from './projectDiscovery';
 import {
+  chatAllowsApplyWork,
+  chatRequiresOwnWorktree,
   discoveryCanStartSynthesis,
   discoveryClarifyAction,
+  discoveryPermissionLevel,
   hasUserAnsweredDiscoveryLead,
   projectClarificationBlocksPlan,
 } from '../shared/projectDiscovery';
@@ -4557,7 +4560,8 @@ export class Orchestrator {
     }
     if (!ops.length) return none;
     // A share is done once the reply's other blocks are (`shareFromReply()`): what changed, said once, however many.
-    const shares = finished ? ops.flatMap((op) => (op.kind === 'share' ? [op.text] : [])) : [];
+    // Requirements-clarification (`discovery`) chats never share worktree changes into the project folder.
+    const shares = finished && conv.taskRole !== 'discovery' ? ops.flatMap((op) => (op.kind === 'share' ? [op.text] : [])) : [];
     const known = await getKnownSecrets();
     const done = applyTaskOps(
       this.store,
@@ -6816,6 +6820,7 @@ export class Orchestrator {
     const labels = projectRootLabels([root, ...currentExtra]);
     const unsharedHits: string[] = [];
     for (const conv of affectedChats) {
+      if (conv.taskRole === 'discovery') continue;
       for (const removed of removedRoots) {
         const wts = Object.values(conv.worktrees ?? {})
           .flat()
@@ -7228,6 +7233,13 @@ export class Orchestrator {
       return { known, blanked, result };
     };
     if (!conv || !group || !roots.length) return (await said()).result({ status: 'skipped', reason: 'no-folder' });
+    if (conv.taskRole === 'discovery') {
+      return (await said()).result({
+        status: 'refused',
+        reason: 'failed',
+        detail: 'Requirements-clarification chats cannot share changes into the project folder.',
+      });
+    }
     if (by && (turn?.permission === 'read-only' || !sharesWithProject(this.store, conv, by))) {
       return (await said()).result({
         status: 'refused',
@@ -7800,8 +7812,10 @@ export class Orchestrator {
   }
 
   /**
-   * Starts (or continues an existing) read-only 1-on-1 requirements-clarification chat with the configured lead
+   * Starts (or continues an existing) 1-on-1 requirements-clarification chat with the configured lead
    * member inside a project (`start: 'clarify'`, or pivoting from a proposed PlanCard's assumptions and open questions).
+   * Defaults to "Approve for me" (`permission: 'edit', approvals: 'auto'` in an isolated project worktree, capped
+   * by the project's permission and falling back to `'read-only'` when edit mode is refused on the workspace folders).
    * A project never spawns a duplicate discovery chat when one already exists: re-clarifying from a proposed plan
    * returns the existing discovery chat and, when the plan carries direction/assumptions/open questions, posts a
    * seeded follow-up message there to continue the same conversation.
@@ -7870,17 +7884,18 @@ export class Orchestrator {
     const where = projectRoots.length
       ? cwdSettings(projectRoots)
       : { cwd: this.settings.defaultCwd, extraCwds: this.settings.defaultExtraCwds };
-    const settings = validateSettings(
-      {
-        mode: 'roundtable',
-        rounds: 1,
-        maxHops: 8,
-        permission: 'read-only',
-        autoTeam: false,
-        leadReview: false,
-      },
-      where,
-    );
+    const base = {
+      mode: 'roundtable' as const,
+      rounds: 1,
+      maxHops: 8,
+      autoTeam: false,
+      leadReview: false,
+    };
+    const tentative = validateSettings({ ...base, ...levelSettings(discoveryPermissionLevel(group.task.permission, false), {}) }, where);
+    const editRefused =
+      tentative.permission !== 'read-only' && relayFolderRefusal(tentative, agentFolderOptions(this.settings)) !== undefined;
+    const level = discoveryPermissionLevel(group.task.permission, editRefused);
+    const settings = editRefused ? validateSettings({ ...base, ...levelSettings(level, {}) }, where) : tentative;
     const now = Date.now();
     const chat: Conversation = {
       id: randomUUID(),
@@ -9194,9 +9209,13 @@ export class Orchestrator {
       await this.giveProjectFolder(id, joined, copyFrom, extraRoots).catch((err) =>
         console.warn('[orchestrator] could not give a branch its project folder:', (err as Error).message),
       );
-      // Its source's worktree copied: it has to share what its source had not.
-      const source = conv.settings.cwd === joined ? this.store.taskUnshared(conv.id) : undefined;
-      if (source !== undefined) this.store.setTaskUnshared(id, source);
+      // Its source's worktree copied: it has to share what its source had not (discovery chats never share).
+      if (chat.taskRole === 'discovery') {
+        this.store.setTaskUnshared(id, false);
+      } else {
+        const source = conv.settings.cwd === joined ? this.store.taskUnshared(conv.id) : undefined;
+        if (source !== undefined) this.store.setTaskUnshared(id, source);
+      }
       chat = this.store.get(id) ?? chat;
     }
     // The diffs of the copied replies stay viewable here, also once the original is deleted.
@@ -10183,8 +10202,13 @@ export class Orchestrator {
       // A chat that explores a suggestion, which may run with no one watching, never takes the folders from the
       // user's own chats: its team works in its own worktree, and what it changes reaches them once applied. A
       // project's chat working in its folder never writes there either: its team works in its own worktree of
-      // it, which it shares back (`shareWork()`).
-      const ownWorktree = exploresSuggestion(conv) || projectFolderOf(this.store, conv) !== undefined;
+      // it, which it shares back (`shareWork()`). A requirements-clarification (`discovery`) chat always works in
+      // its own isolated worktree too (even in folderless projects), and never shares or applies changes back.
+      const ownWorktree = chatRequiresOwnWorktree(
+        exploresSuggestion(conv),
+        projectFolderOf(this.store, conv) !== undefined,
+        conv.taskRole === 'discovery',
+      );
       // The review alone writes nothing: it takes no folder, and reads the team's work where it is.
       if (writes && isReadOnlyReview) ws.isolated = ws.team = pending || ownWorktree;
       else if (writes) decide(writes, pending || ownWorktree);
@@ -11518,8 +11542,10 @@ export class Orchestrator {
     const conv = this.store.get(convId);
     if (!conv || this.deleting.has(convId)) throw new HttpError(404, t().conversationNotFound);
     const team = agentId === TEAM_WORKTREE;
-    // A project's chat puts its team's work into the project's folder by sharing it (`shareWork()`), checked first.
-    if (team && projectFolderOf(this.store, conv)) throw new HttpError(409, t().projectApplyShares);
+    // Discovery chats never apply changes; a project's chat puts its team's work into the project's folder via `shareWork()`.
+    if (!chatAllowsApplyWork(conv.taskRole === 'discovery', team, Boolean(projectFolderOf(this.store, conv)))) {
+      throw new HttpError(409, conv.taskRole === 'discovery' ? t().discoveryCannotApply : t().projectApplyShares);
+    }
     if (!conv.worktrees[agentId]?.length) throw new HttpError(404, team ? t().noTeamWorktree : t().noWorktree);
     if (conv.worktrees[agentId]!.some((w) => w.needsReset)) throw new HttpError(409, t().resultStale);
     const abort = new AbortController();
@@ -19615,7 +19641,12 @@ export class Orchestrator {
         const sharedNow = msg.parts.some(
           (p) => p.type === 'task' && p.actions.some((a) => a.kind === 'share' && (a.status === 'shared' || a.reason === 'nothing')),
         );
-        if (msg.changes?.some((c) => c.isolated && c.files.length) && !sharedNow && projectFolderOf(this.store, conv))
+        if (
+          conv.taskRole !== 'discovery' &&
+          msg.changes?.some((c) => c.isolated && c.files.length) &&
+          !sharedNow &&
+          projectFolderOf(this.store, conv)
+        )
           this.store.setTaskUnshared(conv.id, true);
         // Recorded again (the run that asked for left-out cards changed files too): the first snapshot is not kept.
         for (const c of earlier ?? []) {

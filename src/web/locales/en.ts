@@ -908,7 +908,7 @@ export const en: Messages = {
       },
       clarify: {
         label: 'Clarify requirements with the lead member first',
-        hint: 'Start a read-only chat with the lead member to align on scope, constraints, and acceptance criteria, then finalize the goal and brief to plan tasks.',
+        hint: 'Start a 1-on-1 chat with the lead member to align on scope, constraints, and acceptance criteria (defaults to Approve for me in an isolated worktree without modifying the project folder), then finalize the goal and brief to plan tasks.',
       },
       auto: {
         label: 'The lead member plans the tasks and starts them',
@@ -1040,7 +1040,8 @@ export const en: Messages = {
       explainQuestion: 'Explain plainly',
       explainQuestionTitle: 'Ask the lead member to explain this question, trade-offs, and recommendation in plain language',
       clarify: 'Clarify with the lead member',
-      clarifyHint: 'Open a read-only chat seeded with the goal and open questions, then re-plan once requirements are settled.',
+      clarifyHint:
+        'Open a clarification chat with the lead member seeded with the goal and open questions, then re-plan once requirements are settled.',
       keep: (title) => `Start “${title}”`,
       edit: (title) => `Edit “${title}”`,
       titleLabel: 'Title',
@@ -1060,7 +1061,7 @@ export const en: Messages = {
     discovery: {
       tag: 'Clarification',
       barLabel: 'Project requirements clarification',
-      barTitle: 'Requirements clarification (read-only)',
+      barTitle: 'Requirements clarification',
       barHint: 'Once scope and details are clear, synthesize them into the project goal and brief, then plan tasks.',
       barHintWithTasks: 'Refine requirements anytime, update the project goal and brief, and let the lead member review existing tasks.',
       barWaitingLeadHint: 'Waiting for the lead member’s clarifying questions; answer them before finalizing the goal and planning tasks.',

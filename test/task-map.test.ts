@@ -406,6 +406,8 @@ describe('unshared changes', () => {
     // Not in the project's folder: nothing of its can be shared with the project.
     expect(hasUnshared({ unshared: true })).toBe(false);
     expect(hasUnshared({ folder: false, unshared: true })).toBe(false);
+    // Discovery chats never share worktree changes into the project folder.
+    expect(hasUnshared({ role: 'discovery', folder: true, unshared: true })).toBe(false);
     expect(hasUnshared(undefined)).toBe(false);
   });
 });

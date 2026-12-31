@@ -15685,6 +15685,61 @@ def Laws.coaching_dismissed_hides_home_card(e, r, done):
     case True{} True{} True{}:
       {==}
 
+def Laws.coaching_off_hides_new_chat_playbooks(sl, done, hq, ip):
+  {==}
+
+def Laws.coaching_unloaded_hides_new_chat_playbooks(e, done, hq, ip):
+  match e:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.coaching_all_done_hides_new_chat_playbooks(e, sl, hq, ip):
+  match e sl:
+    case False{} _:
+      {==}
+    case True{} False{}:
+      {==}
+    case True{} True{}:
+      {==}
+
+def Laws.coaching_all_four_stages_hide_new_chat_playbooks(e, sl, hq, ip):
+  match e sl:
+    case False{} _:
+      {==}
+    case True{} False{}:
+      {==}
+    case True{} True{}:
+      {==}
+
+def Laws.coaching_question_hides_new_chat_playbooks(e, sl, done, ip):
+  match e sl done:
+    case False{} _ _:
+      {==}
+    case True{} False{} _:
+      {==}
+    case True{} True{} False{}:
+      {==}
+    case True{} True{} True{}:
+      {==}
+
+def Laws.coaching_project_hides_new_chat_playbooks(e, sl, done, hq):
+  match e sl done hq:
+    case False{} _ _ _:
+      {==}
+    case True{} False{} _ _:
+      {==}
+    case True{} True{} False{} False{}:
+      {==}
+    case True{} True{} False{} True{}:
+      {==}
+    case True{} True{} True{} _:
+      {==}
+
+def Laws.coaching_new_chat_playbooks_visible_when_incomplete_and_ready():
+  {==}
+
 def Laws.coaching_next_stage_none_when_all_done():
   {==}
 
@@ -16488,6 +16543,124 @@ def Laws.unborn_stage_retry_requires_new_progress(ok, below, reported):
 
 def Laws.unborn_stage_retry_allows_bounded_progress():
   {==}
+
+def Laws.discovery_permission_defaults_to_auto():
+  {==}
+
+def Laws.discovery_permission_auto_project_uses_auto():
+  {==}
+
+def Laws.discovery_permission_full_project_capped_at_auto():
+  {==}
+
+def Laws.discovery_permission_edit_refused_is_read_only(pp):
+  match pp:
+    case Proj.ProjectPermUnset{}:
+      {==}
+    case Proj.ProjectPermSet{Perm.LevelReadOnly{}}:
+      {==}
+    case Proj.ProjectPermSet{Perm.LevelEdit{}}:
+      {==}
+    case Proj.ProjectPermSet{Perm.LevelAuto{}}:
+      {==}
+    case Proj.ProjectPermSet{Perm.LevelFull{}}:
+      {==}
+
+def Laws.discovery_permission_never_full(pp, er):
+  match pp er:
+    case Proj.ProjectPermUnset{} True{}:
+      {==}
+    case Proj.ProjectPermUnset{} False{}:
+      {==}
+    case Proj.ProjectPermSet{Perm.LevelReadOnly{}} True{}:
+      {==}
+    case Proj.ProjectPermSet{Perm.LevelReadOnly{}} False{}:
+      {==}
+    case Proj.ProjectPermSet{Perm.LevelEdit{}} True{}:
+      {==}
+    case Proj.ProjectPermSet{Perm.LevelEdit{}} False{}:
+      {==}
+    case Proj.ProjectPermSet{Perm.LevelAuto{}} True{}:
+      {==}
+    case Proj.ProjectPermSet{Perm.LevelAuto{}} False{}:
+      {==}
+    case Proj.ProjectPermSet{Perm.LevelFull{}} True{}:
+      {==}
+    case Proj.ProjectPermSet{Perm.LevelFull{}} False{}:
+      {==}
+
+def Laws.discovery_permission_never_exceeds_project(lvl, er):
+  match lvl er:
+    case Perm.LevelReadOnly{} True{}:
+      {==}
+    case Perm.LevelReadOnly{} False{}:
+      {==}
+    case Perm.LevelEdit{} True{}:
+      {==}
+    case Perm.LevelEdit{} False{}:
+      {==}
+    case Perm.LevelAuto{} True{}:
+      {==}
+    case Perm.LevelAuto{} False{}:
+      {==}
+    case Perm.LevelFull{} True{}:
+      {==}
+    case Perm.LevelFull{} False{}:
+      {==}
+
+def Laws.discovery_chat_never_shares_work(has_folder, p):
+  {==}
+
+def Laws.project_chat_read_only_never_shares_work(is_disc, has_folder):
+  match is_disc has_folder:
+    case True{} _:
+      {==}
+    case False{} True{}:
+      {==}
+    case False{} False{}:
+      {==}
+
+def Laws.project_chat_without_folder_never_shares_work(is_disc, p):
+  match is_disc:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.project_exec_writable_chat_shares_work():
+  {==}
+
+def Laws.discovery_chat_always_isolated(is_sugg, has_folder):
+  match is_sugg has_folder:
+    case True{} True{}:
+      {==}
+    case True{} False{}:
+      {==}
+    case False{} True{}:
+      {==}
+    case False{} False{}:
+      {==}
+
+def Laws.project_folder_chat_always_isolated(is_sugg, is_disc):
+  match is_sugg is_disc:
+    case True{} True{}:
+      {==}
+    case True{} False{}:
+      {==}
+    case False{} True{}:
+      {==}
+    case False{} False{}:
+      {==}
+
+def Laws.discovery_chat_never_applies_work(is_team, has_folder):
+  {==}
+
+def Laws.project_team_worktree_never_applies_work(is_disc):
+  match is_disc:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
 
 # --- Settings immediate auto-save (Lead member & Runtime limits) -------------
 

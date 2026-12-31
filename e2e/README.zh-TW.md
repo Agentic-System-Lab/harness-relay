@@ -6,7 +6,7 @@
 
 它們如何運作、怎麼執行單一測試、怎麼撰寫新測試，見開發者說明的[端對端測試](../docs/developer-guide.zh-TW.md#端對端測試)。這一頁是情境清單：新增、修改或刪除端對端測試時，請在同一個 commit 裡一起修改這一頁與[英文版](README.md)（見 [AGENTS.md](../AGENTS.md) 的「Documentation」）。
 
-目前共有 87 個 spec 檔、1003 個測試，在每個執行的瀏覽器中各跑一次（預設是 Chromium）。有些只在某些系統上執行，或只在 Harness Relay 自己的沙箱能運作的地方執行：見[平台與瀏覽器](#平台與瀏覽器)。
+目前共有 87 個 spec 檔、1004 個測試，在每個執行的瀏覽器中各跑一次（預設是 Chromium）。有些只在某些系統上執行，或只在 Harness Relay 自己的沙箱能運作的地方執行：見[平台與瀏覽器](#平台與瀏覽器)。
 
 ## 執行
 
@@ -47,7 +47,7 @@ Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。�
 | [首席 agent 的審閱](#首席-agent-的審閱) | [`review.spec.ts`](specs/review.spec.ts) | 16 | [使用者說明 → 首席 agent 審閱](../docs/user-guide.zh-TW.md#首席成員審閱)、[架構 → 首席 agent 審閱](../docs/architecture.zh-TW.md#首席成員審閱) |
 | [重點閱讀](#重點閱讀) | [`focus.spec.ts`](specs/focus.spec.ts) | 18 | [使用者說明 → 重點閱讀](../docs/user-guide.zh-TW.md#重點閱讀)、[架構 → 重點閱讀](../docs/architecture.zh-TW.md#重點閱讀) |
 | [非技術友善溝通與白話輔助](#非技術友善溝通與白話輔助) | [`accessible-tech.spec.ts`](specs/accessible-tech.spec.ts) | 3 | [使用者說明 → 技術說明程度與白話輔助](../docs/user-guide.zh-TW.md#技術說明程度與白話輔助)、[架構 → 非技術友善溝通與技術說明程度](../docs/architecture.zh-TW.md#非技術友善溝通與技術說明程度) |
-| [AI 協作引導](#ai-協作引導) | [`coaching.spec.ts`](specs/coaching.spec.ts) | 3 | [使用者說明 → AI 協作引導](../docs/user-guide.zh-TW.md#ai-協作引導)、[架構 → AI 協作引導與四階段思維養成](../docs/architecture.zh-TW.md#ai-協作引導與四階段思維養成) |
+| [AI 協作引導](#ai-協作引導) | [`coaching.spec.ts`](specs/coaching.spec.ts) | 4 | [使用者說明 → AI 協作引導](../docs/user-guide.zh-TW.md#ai-協作引導)、[架構 → AI 協作引導與四階段思維養成](../docs/architecture.zh-TW.md#ai-協作引導與四階段思維養成) |
 | [團隊檢查](#團隊檢查) | [`checks.spec.ts`](specs/checks.spec.ts) | 13 | [使用者說明 → 團隊檢查](../docs/user-guide.zh-TW.md#團隊檢查)、[架構 → 團隊檢查](../docs/architecture.zh-TW.md#團隊檢查) |
 | [成員的模型與推理強度](#成員的模型與推理強度) | [`models.spec.ts`](specs/models.spec.ts) | 13 | [使用者說明 → 預設模型與推理強度](../docs/user-guide.zh-TW.md#預設模型與推理強度)、[團隊成員](../docs/user-guide.zh-TW.md#團隊成員) |
 | [成員如何輪流發言](#成員如何輪流發言) | [`turns.spec.ts`](specs/turns.spec.ts) | 65 | [架構 → 發言排程](../docs/architecture.zh-TW.md#發言排程模式)、[agent 之間如何共享上下文](../docs/architecture.zh-TW.md#agent-之間如何共享上下文) |
@@ -256,7 +256,8 @@ Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。�
 
 | 情境 | CLI | 檢查的內容 |
 | --- | --- | --- |
-| AI 協作引導：四階段進度卡、心法導覽、新對話工作法、設定開關、問首席健檢與多寬度檢查 | — | 首頁顯示 `0 / 4` 四階段進度卡且於 `320px`／`390px`／`768px`／`1280px` 零橫向溢位；點**Mindset guide**直接開啟功能導覽至**Work like an AI lead**並呈現四階段清單；點擊階段動作帶入結構化起手式並於新對話顯示三組團隊工作法與白話安全護欄（零溢位）；**快速問首席成員**內建個人協作健檢提問；於設定 → 首席成員關閉**Collaboration coaching**後，首頁進度卡、新對話工作法與安全護欄皆正確隱藏。 |
+| AI 協作引導：四階段進度卡、心法導覽、新對話工作法、設定開關、問首席健檢與多寬度檢查 | — | 首頁顯示 `0 / 4` 四階段進度卡且於 `320px`／`390px`／`768px`／`1280px` 零橫向溢位；點**Mindset guide**直接開啟功能導覽至**Work like an AI lead**並呈現四階段清單；點擊階段動作帶入結構化起手式並於新對話顯示四組團隊工作法（零溢位）；**快速問首席成員**內建個人協作健檢提問；於設定 → 首席成員關閉**Collaboration coaching**後，首頁進度卡與新對話工作法皆正確隱藏。 |
+| 四項實戰習慣全部體驗過後，新對話自動隱藏四項團隊工作法 | Claude Code | 完成 3 / 4 項真實習慣（雙成員可編輯對話並寫入檔案）時，新對話仍顯示四項團隊工作法，而整頁重載且 `/api/coaching` 回傳 HTTP 500 時採預設隱藏（正常重載僅送出單次 `/api/coaching` 並恢復顯示）；完成第 4 項習慣（`POST /api/memory/notes` → `4 / 4`）後，功能導覽顯示 `4 / 4` 且點「試試團隊工作法」仍可在首頁按需展開並帶入新對話，同時自動隱藏首頁進度卡與新對話的四項團隊工作法（不論頁內導覽或整頁重載 `#/new`），保留經典範例膠囊並於 `320px`–`1280px` 維持零橫向溢位。 |
 | 首次使用光影聚焦引導（未連接成員）：首頁加入成員 → 設定連接區塊 | — | 尚無可用成員時（`tour: true, spotlight: true`），首頁顯示光影聚焦遮罩（`Step 1 of 3`）、阻擋亮區外誤觸、於 `320px`／`390px`／`768px`／`1280px` 零橫向溢位，點選亮起的**Add your first member**後平順切換至設定連接成員聚焦步驟。 |
 | 首次使用光影聚焦引導（成員就緒）：首頁試問一題 → 新對話 → 送出解鎖 | Claude Code | 有可用成員時（`tour: true, spotlight: true`），首頁聚焦**Try a question**（`Step 2 of 3`），點入後聚焦新對話卡片（`Step 3 of 3`）且於 `320px`–`1280px` 零橫向溢位，送出第一個問題後自動解除聚焦遮罩。 |
 
@@ -900,9 +901,9 @@ Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。�
 | [展開過長的預定第一則訊息於左側內捲動且不擠壓頂端標題列，頂端返回連結可直回專案首頁](specs/task-review.spec.ts) | — | 開啟帶有 40 行預定第一則訊息的等待中專案任務，展開 `.held-opening-preview`，驗證 `.held-opening-preview p` 於區域內上下捲動（`scrollHeight > clientHeight`、`scrollTop > 0`），頂端 `.chat-head` 高度與位置絲毫不受擠壓且 1280px 與 390px 皆無橫向溢位，並驗證點擊 `.chat-project-back` 可直接回到 `#/task/<id>`。 |
 | [自動往下進行模式立即啟用成員寫入的專案工作狀態帳本，且從手動審核切回自動時一併啟用待確認條目](specs/task-review.spec.ts) | Claude Code | 在 `auto` 自動往下進行專案中，成員透過 `<ledger category="constraint">`（`e2e:ledger=constraint`）寫入的條目會立即轉為 `active`、不帶待確認標籤也不進入**待我處理**；在 `manual` 手動審核專案中，`<ledger category="decision">` 先進入 `pending` 並顯示於**待我處理**，於**專案設定**切回自動往下進行並儲存後立即生效並清空**待我處理**。 |
 | [專案工作狀態帳本支援搜尋、類型篩選、獨立新增草稿、固定高度捲動與多尺寸響應式排版](specs/task-review.spec.ts) | — | 建立涵蓋 4 種類型的 10 筆帳本條目，驗證 `.project-ledger-scroll` 在桌機固定上限 280px（手機 ≤ 240px）並可正常垂直捲動、桌機新增列垂直置中誤差 ≤ 1px、新增草稿與搜尋篩選彼此隔離，測試帶筆數的類型篩選膠囊、複合關鍵字與雙語中繼詞搜尋、Esc 清除、清除鍵還原焦點、無符合結果＋重設篩選，以及 1280px、768px、390px、320px 零橫向溢位。 |
-| [新專案選「先與首席成員對話釐清需求」會開啟唯讀釐清對話、整理無損規格並規劃任務](specs/project-discovery.spec.ts) | Claude Code | 建立新專案選**先與首席成員對話釐清需求，再規劃任務**（Clarify requirements with the lead member first）會直接開啟唯讀一對一需求釐清對話，不觸發 `task-review` 人工審核交還，省略單一首席成員多餘的追問切換列（`.follow-up-route`），在使用者尚未回答首席成員問題前維持停用**整理目標並規劃任務**（顯示先作答提示、`#/c/<id>/brief` 直達僅顯示先作答視窗、專案頁顯示導回作答的需求釐清橫幅，且專案設定鎖定直接規劃選項），於使用者回答後才開放，在 320px、390px 與 1280px 下需求釐清列與整理規格對話框皆無橫向捲動且窄螢幕按鈕高度 ≥ 44px；點**整理目標並規劃任務**（Finalize goal & plan tasks）預設以排版好的**預覽**方式呈現完整需求規格（支援一鍵**移除規格／復原**，以及附友善排版工具列的**編輯**模式），使用者確認儲存後回到專案頁顯示更新目標、點開即排版閱讀的**需求規格**膠囊（附**下載檔案**）、需求釐清標籤與首席成員規劃卡。 |
+| [新專案選「先與首席成員對話釐清需求」會開啟預設「替我核准」釐清對話、整理無損規格並規劃任務](specs/project-discovery.spec.ts) | Claude Code | 建立新專案選**先與首席成員對話釐清需求，再規劃任務**（Clarify requirements with the lead member first）會直接開啟預設「替我核准」（`.chat-head .badge`）的一對一需求釐清對話，不觸發 `task-review` 人工審核交還，省略單一首席成員多餘的追問切換列（`.follow-up-route`），在使用者尚未回答首席成員問題前維持停用**整理目標並規劃任務**（顯示先作答提示、`#/c/<id>/brief` 直達僅顯示先作答視窗、專案頁顯示導回作答的需求釐清橫幅，且專案設定鎖定直接規劃選項），於使用者回答後才開放，在 320px、390px 與 1280px 下需求釐清列與整理規格對話框皆無橫向捲動且窄螢幕按鈕高度 ≥ 44px；點**整理目標並規劃任務**（Finalize goal & plan tasks）預設以排版好的**預覽**方式呈現完整需求規格（支援一鍵**移除規格／復原**，以及附友善排版工具列的**編輯**模式），使用者確認儲存後回到專案頁顯示更新目標、點開即排版閱讀的**需求規格**膠囊（附**下載檔案**）、需求釐清標籤與首席成員規劃卡。 |
 | [首席成員於自動組隊中提出釐清問題、進入需要你處理與通知、支援跳過直接組隊與多尺寸響應式排版](specs/chat-clarify.spec.ts) | Claude Code | 提問帶 `e2e:clarifydesign` 時，首席成員在自動組隊設計階段直接提出釐清問題並暫停（不前置繁重的新對話精靈），顯示 `❓` 提示列與**跳過，直接組隊**按鈕（於 320px、390px、768px 與 1280px 驗證零橫向溢位與按鈕邊界），同步出現在收件匣**需要你處理**與通知，回覆或點**跳過，直接組隊**（含繁體中文）後立即完成組隊與回覆；並驗證對話中成員 `[ASK_USER]` 同樣列入**需要你處理**。 |
-| [規劃卡顯示關鍵假設與待釐清問題，並可一鍵轉進帶入上下文的釐清對話](specs/project-discovery.spec.ts) | Claude Code | 專案目標帶 `e2e:planquestions` 規劃後，規劃卡呈現**這次規劃的假設**（Key assumptions）、**建議先釐清的問題**（Worth clarifying first）與**改與首席成員對話釐清**（Clarify with the lead member）；點選後開啟唯讀釐清對話並自動帶入假設與待釐清問題。 |
+| [規劃卡顯示關鍵假設與待釐清問題，並可一鍵轉進帶入上下文的釐清對話](specs/project-discovery.spec.ts) | Claude Code | 專案目標帶 `e2e:planquestions` 規劃後，規劃卡呈現**這次規劃的假設**（Key assumptions）、**建議先釐清的問題**（Worth clarifying first）與**改與首席成員對話釐清**（Clarify with the lead member）；點選後開啟需求釐清對話並自動帶入假設與待釐清問題。 |
 | [規格整理失敗時提供重新整理與改由自己填寫的降級流程](specs/project-discovery.spec.ts) | Claude Code | 整理規格失敗時（`e2e:brieffail`），對話框顯示錯誤與**重新整理**、**改由我自己填寫**按鈕；點選**改由我自己填寫**後可自行編輯並儲存專案目標與 `project-brief.md`。 |
 | [整理後需求釐清列切換為等待確認規劃，專案已有執行任務後改為已完成並導向專案調整任務](specs/project-discovery.spec.ts) | Claude Code | 驗證整理儲存後需求釐清列不再維持原本的「整理目標並規劃任務」主按鈕，而是切換為「已完成整理，任務規劃等待確認」（主要連結**前往確認規劃**＋次要鈕**重新整理目標**）；驗證專案頁 `.project-progress-head.is-phase` 將「等待確認規劃」靠左緊接在「專案進度」旁；驗證任務頁頂端 `.chat-project-back` 返回連結可一鍵回到 `#/task/<id>`；並驗證專案已有執行任務後，需求釐清列切換為**需求釐清已完成**並提供主要按鈕**前往調整任務**（`#/task/<id>/adjustments`），不再重複顯示更新目標按鈕，且閒置時隱藏下方輸入框與訊息重試／編輯重送按鈕（保留分支等唯讀與延伸操作），點擊後在 1280×800、1024×768、768×1024、390×844 與 320×740 各種尺寸裝置皆將展開的調整任務面板置中呈現於螢幕中央、零橫向溢位。 |
 | [背景規格整理直接於背景執行不彈窗，離開畫面後透過頂端橫幅與收件匣通知，點擊直接跳回整理視窗](specs/project-discovery.spec.ts) | Claude Code | 按**整理目標並規劃任務**（`e2e:slowbrief=2`）直接於背景啟動規格整理、不彈出等待視窗（對話底部需求釐清列顯示整理中進度與**停止整理**）。前往首頁時頂端 `GlobalBriefStrip` 即時追蹤（點**檢視**跳回 `#/c/<id>` 不彈窗）並於完成後翻轉為**檢視並儲存**（於 320px、390px、768px、1280px 驗證無橫向捲動且窄螢幕按鈕 ≥ 44px）。通知收件匣亦列出以專案名稱為標題並連向 `#/c/<id>/brief` 的未讀通知；點擊直接跳回已開啟且載入完成草稿的 `ProjectBriefDialog`（不重複整理），關閉後清乾淨網址並於重新載入後保留草稿，確認儲存後清除伺服器暫存，從 `noDraftNotice` 點**重新整理**會關閉視窗於背景重跑並支援**捨棄草稿**。 |

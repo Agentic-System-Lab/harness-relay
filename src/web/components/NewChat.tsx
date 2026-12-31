@@ -7,6 +7,7 @@ import {
   permissionLevel,
   projectRootsOf,
   type CoachingPlaybookId,
+  type CoachingSnapshot,
   type Conversation,
   type ConversationGroup,
   type LeadAgentSettings,
@@ -15,6 +16,7 @@ import {
   type TaskThreadRole,
   type TechDepth,
 } from '../../shared/types';
+import { coachingNewChatPlaybooksVisible } from '../../shared/coaching';
 import { resolveTechDepth } from '../../shared/communication';
 import { api, orCreateCwd } from '../api';
 import type { DraftApp } from '../../shared/apps';
@@ -76,6 +78,10 @@ interface Props {
   project?: ConversationGroup;
   /** That project's tasks, in its order: the new one may depend on them. */
   tasks?: readonly { id: string; title: string; taskRole?: TaskThreadRole }[];
+  /** Latest coaching snapshot from App (used for live updates while NewChat stays mounted). */
+  coachingSnapshot?: CoachingSnapshot | null;
+  /** Reports freshly loaded coaching snapshot (or null on error) back to App to keep Home/spotlight in sync and invalidate stale fetches. */
+  onCoachingLoaded?: (snapshot: CoachingSnapshot | null) => void;
 }
 
 export function NewChat({
@@ -91,12 +97,15 @@ export function NewChat({
   onCreated,
   project,
   tasks = [],
+  coachingSnapshot,
+  onCoachingLoaded,
 }: Props) {
   const { t, lang } = useI18n();
   const { maxTeamAgents } = useLimits();
   const [lead, setLead] = useState<LeadAgentSettings | null>(null);
   const [globalTechDepth, setGlobalTechDepth] = useState<TechDepth>('plain');
   const [coachingMode, setCoachingMode] = useState(true);
+  const [coaching, setCoaching] = useState<CoachingSnapshot | null>(null);
   const [defaults, setDefaults] = useState<Team | null>(null);
   const [loadError, setLoadError] = useState('');
   /** The lead agent writes the team checks: the chat cannot be started meanwhile. */
@@ -104,6 +113,17 @@ export function NewChat({
   /** The draft now: what the lead agent writes lands on it, not on the draft as it was when it was asked. */
   const latest = useRef(draft);
   latest.current = draft;
+  const onCoachingLoadedRef = useRef(onCoachingLoaded);
+  onCoachingLoadedRef.current = onCoachingLoaded;
+  const lastPropCoaching = useRef(coachingSnapshot);
+  useEffect(() => {
+    if (coachingSnapshot === lastPropCoaching.current) return;
+    lastPropCoaching.current = coachingSnapshot;
+    if (coachingSnapshot) {
+      setCoaching(coachingSnapshot);
+      setCoachingMode(coachingSnapshot.enabled);
+    }
+  }, [coachingSnapshot]);
   const update = (patch: Partial<NewChatDraft>) => {
     const next = { ...latest.current, ...patch };
     latest.current = next;
@@ -125,13 +145,15 @@ export function NewChat({
 
   useEffect(() => {
     let current = true;
-    api
-      .getSettings()
-      .then((settings) => {
+    Promise.all([api.getSettings(), api.coaching().catch(() => null)])
+      .then(([settings, snap]) => {
         if (!current) return;
         setLead(settings.lead);
         setGlobalTechDepth(settings.techDepth);
         setCoachingMode(settings.coachingMode);
+        setCoaching(snap);
+        if (snap) lastPropCoaching.current = snap;
+        onCoachingLoadedRef.current?.(snap);
         // The default working directory from Settings; answering right away unless the last chat waited to be confirmed.
         const editRefused = root ? false : settings.defaultEditRefused;
         setDefaults(
@@ -305,7 +327,13 @@ export function NewChat({
               </button>
             ))}
           </div>
-          {coachingMode && (
+          {coachingNewChatPlaybooksVisible({
+            enabled: coachingMode && Boolean(coaching?.enabled),
+            snapshotLoaded: coaching !== null,
+            completedCount: coaching?.completedCount ?? 0,
+            hasQuestion: Boolean(draft.question),
+            inProject: Boolean(project),
+          }) && (
             <div className="coaching-playbooks" role="region" aria-label={t.coaching.playbooks.title}>
               <div className="coaching-playbooks-head">
                 <span className="coaching-playbooks-title small">{t.coaching.playbooks.title}</span>
