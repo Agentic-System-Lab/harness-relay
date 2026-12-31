@@ -16713,6 +16713,7 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
     const nudgeMap: Record<string, string | null> = {
       NudgeNone: null,
       NudgeTryFolder: 'try-folder',
+      NudgeTryTeamReview: 'try-team-review',
       NudgeSplitProject: 'split-project',
       NudgeSaveMemory: 'save-memory',
       NudgeAutomateRepeat: 'automate-repeat',
@@ -16722,24 +16723,23 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
     // 1. Exhaustive stage evaluators + next_stage
     for (const att of bools) {
       for (const chg of bools) {
-        for (const ed of bools) {
-          const stages = evaluateCoachingStages({
-            completedChats: 0,
-            editableCompletedChats: ed ? 1 : 0,
-            chatsWithAttachments: att ? 1 : 0,
-            repliesWithFileChanges: chg ? 1 : 0,
-            multiMemberChats: 0,
-            reviewedChats: 0,
-            branchedChats: 0,
-            sideFollowUpCount: 0,
-            longStandaloneChats: 0,
-            memoryCount: 0,
-            customTemplateCount: 0,
-            scheduleCount: 0,
-            projectCount: 0,
-          });
-          expect(stages[0]!.done).toBe(Boolean(coach.evaluate_stage_delegate!(att, chg, ed)));
-        }
+        const stages = evaluateCoachingStages({
+          completedChats: 0,
+          editableCompletedChats: 1,
+          chatsWithAttachments: att ? 1 : 0,
+          repliesWithFileChanges: chg ? 1 : 0,
+          multiMemberChats: 0,
+          reviewedChats: 0,
+          branchedChats: 0,
+          sideFollowUpCount: 0,
+          longStandaloneChats: 0,
+          memoryCount: 0,
+          userMemoryCount: 0,
+          customTemplateCount: 0,
+          scheduleCount: 0,
+          projectCount: 0,
+        });
+        expect(stages[0]!.done).toBe(Boolean(coach.evaluate_stage_delegate!(att, chg)));
       }
     }
     for (const multi of bools) {
@@ -16755,6 +16755,7 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
           sideFollowUpCount: 0,
           longStandaloneChats: 0,
           memoryCount: 0,
+          userMemoryCount: 0,
           customTemplateCount: 0,
           scheduleCount: 0,
           projectCount: 0,
@@ -16762,29 +16763,30 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
         expect(stages[1]!.done).toBe(Boolean(coach.evaluate_stage_orchestrate!(multi, rev)));
       }
     }
-    for (const ed of bools) {
+    for (const chg of bools) {
       for (const br of bools) {
         for (const sf of bools) {
           const stages = evaluateCoachingStages({
             completedChats: 0,
-            editableCompletedChats: ed ? 1 : 0,
+            editableCompletedChats: 1,
             chatsWithAttachments: 0,
-            repliesWithFileChanges: 0,
+            repliesWithFileChanges: chg ? 1 : 0,
             multiMemberChats: 0,
             reviewedChats: 0,
             branchedChats: br ? 1 : 0,
             sideFollowUpCount: sf ? 1 : 0,
             longStandaloneChats: 0,
             memoryCount: 0,
+            userMemoryCount: 0,
             customTemplateCount: 0,
             scheduleCount: 0,
             projectCount: 0,
           });
-          expect(stages[2]!.done).toBe(Boolean(coach.evaluate_stage_trust!(ed, br, sf)));
+          expect(stages[2]!.done).toBe(Boolean(coach.evaluate_stage_trust!(chg, br, sf)));
         }
       }
     }
-    for (const mem of bools) {
+    for (const userMem of bools) {
       for (const tpl of bools) {
         for (const sch of bools) {
           for (const prj of bools) {
@@ -16798,12 +16800,13 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
               branchedChats: 0,
               sideFollowUpCount: 0,
               longStandaloneChats: 0,
-              memoryCount: mem ? 1 : 0,
+              memoryCount: 1,
+              userMemoryCount: userMem ? 1 : 0,
               customTemplateCount: tpl ? 1 : 0,
               scheduleCount: sch ? 1 : 0,
               projectCount: prj ? 1 : 0,
             });
-            expect(stages[3]!.done).toBe(Boolean(coach.evaluate_stage_compound!(mem, tpl, sch, prj)));
+            expect(stages[3]!.done).toBe(Boolean(coach.evaluate_stage_compound!(userMem, tpl, sch, prj)));
           }
         }
       }
@@ -16877,6 +16880,7 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
     const nudgeVariants = [
       { ts: null, bend: { $: 'NudgeNone' } },
       { ts: 'try-folder' as const, bend: { $: 'NudgeTryFolder' } },
+      { ts: 'try-team-review' as const, bend: { $: 'NudgeTryTeamReview' } },
       { ts: 'split-project' as const, bend: { $: 'NudgeSplitProject' } },
       { ts: 'save-memory' as const, bend: { $: 'NudgeSaveMemory' } },
       { ts: 'automate-repeat' as const, bend: { $: 'NudgeAutomateRepeat' } },
@@ -16901,55 +16905,63 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
       for (const running of bools) {
         for (const hasPendingNeed of bools) {
           for (const dismissFolder of bools) {
-            for (const dismissProject of bools) {
-              for (const dismissMemory of bools) {
-                for (const dismissAutomate of bools) {
-                  for (const dismissBranch of bools) {
-                    const dismissed = new Set<'try-folder' | 'split-project' | 'save-memory' | 'automate-repeat' | 'try-branch'>();
-                    if (dismissFolder) dismissed.add('try-folder');
-                    if (dismissProject) dismissed.add('split-project');
-                    if (dismissMemory) dismissed.add('save-memory');
-                    if (dismissAutomate) dismissed.add('automate-repeat');
-                    if (dismissBranch) dismissed.add('try-branch');
-                    const tsNudge = selectCoachingNudge({
-                      enabled,
-                      running,
-                      hasPendingNeed,
-                      dismissed,
-                      signals: {
-                        completedChats: 5,
-                        editableCompletedChats: 0,
-                        chatsWithAttachments: 0,
-                        repliesWithFileChanges: 0,
-                        multiMemberChats: 0,
-                        reviewedChats: 0,
-                        branchedChats: 0,
-                        sideFollowUpCount: 0,
-                        longStandaloneChats: 1,
-                        memoryCount: 0,
-                        customTemplateCount: 0,
-                        scheduleCount: 0,
-                        projectCount: 0,
-                      },
-                    });
-                    const bendNudge = (
-                      coach.select_coaching_nudge!(
+            for (const dismissTeamReview of bools) {
+              for (const dismissProject of bools) {
+                for (const dismissMemory of bools) {
+                  for (const dismissAutomate of bools) {
+                    for (const dismissBranch of bools) {
+                      const dismissed = new Set<
+                        'try-folder' | 'try-team-review' | 'split-project' | 'save-memory' | 'automate-repeat' | 'try-branch'
+                      >();
+                      if (dismissFolder) dismissed.add('try-folder');
+                      if (dismissTeamReview) dismissed.add('try-team-review');
+                      if (dismissProject) dismissed.add('split-project');
+                      if (dismissMemory) dismissed.add('save-memory');
+                      if (dismissAutomate) dismissed.add('automate-repeat');
+                      if (dismissBranch) dismissed.add('try-branch');
+                      const tsNudge = selectCoachingNudge({
                         enabled,
                         running,
                         hasPendingNeed,
-                        true,
-                        dismissFolder,
-                        true,
-                        dismissProject,
-                        true,
-                        dismissMemory,
-                        true,
-                        dismissAutomate,
-                        true,
-                        dismissBranch,
-                      ) as { $: string }
-                    ).$;
-                    expect(tsNudge).toBe(nudgeMap[bendNudge]);
+                        dismissed,
+                        signals: {
+                          completedChats: 5,
+                          editableCompletedChats: 5,
+                          chatsWithAttachments: 0,
+                          repliesWithFileChanges: 0,
+                          multiMemberChats: 0,
+                          reviewedChats: 0,
+                          branchedChats: 0,
+                          sideFollowUpCount: 0,
+                          longStandaloneChats: 1,
+                          memoryCount: 2,
+                          userMemoryCount: 0,
+                          customTemplateCount: 0,
+                          scheduleCount: 0,
+                          projectCount: 0,
+                        },
+                      });
+                      const bendNudge = (
+                        coach.select_coaching_nudge!(
+                          enabled,
+                          running,
+                          hasPendingNeed,
+                          true,
+                          dismissFolder,
+                          true,
+                          dismissTeamReview,
+                          true,
+                          dismissProject,
+                          true,
+                          dismissMemory,
+                          true,
+                          dismissAutomate,
+                          true,
+                          dismissBranch,
+                        ) as { $: string }
+                      ).$;
+                      expect(tsNudge).toBe(nudgeMap[bendNudge]);
+                    }
                   }
                 }
               }
@@ -16961,49 +16973,54 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
 
     // 5b. Mixed eligibility combinations of select_coaching_nudge driven by real CoachingSignals
     for (const eligFolder of bools) {
-      for (const eligProject of bools) {
-        for (const eligMemory of bools) {
-          for (const eligAutomate of bools) {
-            for (const eligBranch of bools) {
-              const completedChats = eligAutomate ? 4 : eligMemory || eligBranch ? 3 : eligFolder ? 2 : 0;
-              const tsNudge = selectCoachingNudge({
-                enabled: true,
-                running: false,
-                hasPendingNeed: false,
-                signals: {
-                  completedChats,
-                  editableCompletedChats: eligFolder ? 0 : 1,
-                  chatsWithAttachments: 0,
-                  repliesWithFileChanges: 0,
-                  multiMemberChats: 0,
-                  reviewedChats: 0,
-                  branchedChats: eligBranch ? 0 : 1,
-                  sideFollowUpCount: 0,
-                  longStandaloneChats: eligProject ? 1 : 0,
-                  memoryCount: eligMemory ? 0 : 1,
-                  customTemplateCount: 0,
-                  scheduleCount: eligAutomate ? 0 : 1,
-                  projectCount: 0,
-                },
-              });
-              const bendNudge = (
-                coach.select_coaching_nudge!(
-                  true,
-                  false,
-                  false,
-                  completedChats >= 2 && eligFolder,
-                  false,
-                  eligProject,
-                  false,
-                  completedChats >= 3 && eligMemory,
-                  false,
-                  completedChats >= 4 && eligAutomate,
-                  false,
-                  completedChats >= 3 && eligBranch,
-                  false,
-                ) as { $: string }
-              ).$;
-              expect(tsNudge).toBe(nudgeMap[bendNudge]);
+      for (const eligTeamReview of bools) {
+        for (const eligProject of bools) {
+          for (const eligMemory of bools) {
+            for (const eligAutomate of bools) {
+              for (const eligBranch of bools) {
+                const completedChats = eligAutomate ? 4 : eligMemory || eligBranch ? 3 : eligFolder || eligTeamReview ? 2 : 0;
+                const tsNudge = selectCoachingNudge({
+                  enabled: true,
+                  running: false,
+                  hasPendingNeed: false,
+                  signals: {
+                    completedChats,
+                    editableCompletedChats: completedChats,
+                    chatsWithAttachments: eligFolder ? 0 : 1,
+                    repliesWithFileChanges: 0,
+                    multiMemberChats: eligTeamReview ? 0 : 1,
+                    reviewedChats: 0,
+                    branchedChats: eligBranch ? 0 : 1,
+                    sideFollowUpCount: 0,
+                    longStandaloneChats: eligProject ? 1 : 0,
+                    memoryCount: 1,
+                    userMemoryCount: eligMemory ? 0 : 1,
+                    customTemplateCount: 0,
+                    scheduleCount: eligAutomate ? 0 : 1,
+                    projectCount: 0,
+                  },
+                });
+                const bendNudge = (
+                  coach.select_coaching_nudge!(
+                    true,
+                    false,
+                    false,
+                    completedChats >= 2 && eligFolder,
+                    false,
+                    completedChats >= 2 && eligTeamReview,
+                    false,
+                    eligProject,
+                    false,
+                    completedChats >= 3 && eligMemory,
+                    false,
+                    completedChats >= 4 && eligAutomate,
+                    false,
+                    completedChats >= 3 && eligBranch,
+                    false,
+                  ) as { $: string }
+                ).$;
+                expect(tsNudge).toBe(nudgeMap[bendNudge]);
+              }
             }
           }
         }

@@ -20,11 +20,13 @@ import { designClarifyAllowed } from './designClarify';
  * `Onboarding.tsx`).
  */
 
-/** Minimum completed chats before suggesting folder/worktree collaboration over read-only copy-paste. */
+/** Minimum completed text-only chats (no attachments or file changes) before suggesting files/folders. */
 export const COACHING_TRY_FOLDER_MIN_CHATS = 2;
+/** Minimum completed single-member unreviewed chats before suggesting multi-role collaboration or Lead review. */
+export const COACHING_TRY_TEAM_REVIEW_MIN_CHATS = 2;
 /** Minimum user turns in a standalone chat before suggesting splitting into a multi-task project. */
 export const COACHING_SPLIT_PROJECT_MIN_TURNS = 8;
-/** Minimum completed chats before suggesting saving preferences to long-term memory. */
+/** Minimum completed chats before suggesting reviewing/pinning auto-saved long-term memories. */
 export const COACHING_SAVE_MEMORY_MIN_CHATS = 3;
 /** Minimum completed chats before suggesting automating repeating work. */
 export const COACHING_AUTOMATE_MIN_CHATS = 4;
@@ -87,17 +89,17 @@ export function spotlightStepNumber(step: FirstRunSpotlightStep): 1 | 2 | 3 {
 
 /**
  * Evaluates the 4 behavioral collaboration milestones from real SQLite activity signals:
- * 1. `delegate`: gave files/folders or produced file changes (briefing with real context)
+ * 1. `delegate`: attached a file/image or produced tracked file changes (briefing with real context)
  * 2. `orchestrate`: worked with 2+ members or completed a lead review (delegation & review)
- * 3. `trust`: used editable/auto-approved workspace, branched a reply, or asked a private side follow-up
- * 4. `compound`: saved long-term memory, custom team template, automation, or multi-task project
+ * 3. `trust`: produced tracked file changes, branched a reply, or asked a private side follow-up
+ * 4. `compound`: wrote or pinned a Long-term memory rule, saved a custom team template, created an automation, or started a multi-task project
  * Mirrors `evaluate_stage_*` in `bend/coaching.bend`.
  */
 export function evaluateCoachingStages(signals: CoachingSignals): CoachingStageStatus[] {
-  const delegate = signals.chatsWithAttachments > 0 || signals.repliesWithFileChanges > 0 || signals.editableCompletedChats > 0;
+  const delegate = signals.chatsWithAttachments > 0 || signals.repliesWithFileChanges > 0;
   const orchestrate = signals.multiMemberChats > 0 || signals.reviewedChats > 0;
-  const trust = signals.editableCompletedChats > 0 || signals.branchedChats > 0 || signals.sideFollowUpCount > 0;
-  const compound = signals.memoryCount > 0 || signals.customTemplateCount > 0 || signals.scheduleCount > 0 || signals.projectCount > 0;
+  const trust = signals.repliesWithFileChanges > 0 || signals.branchedChats > 0 || signals.sideFollowUpCount > 0;
+  const compound = signals.userMemoryCount > 0 || signals.customTemplateCount > 0 || signals.scheduleCount > 0 || signals.projectCount > 0;
   return [
     { id: 'delegate', done: delegate },
     { id: 'orchestrate', done: orchestrate },
@@ -116,7 +118,7 @@ export function nextCoachingStage(stages: readonly CoachingStageStatus[]): Coach
 
 /**
  * Selects at most ONE highest-leverage just-in-time workflow nudge, in strict priority order:
- *   `try-folder` > `split-project` > `save-memory` > `automate-repeat` > `try-branch`
+ *   `try-folder` > `try-team-review` > `split-project` > `save-memory` > `automate-repeat` > `try-branch`
  *
  * Returns `null` whenever coaching mode is off, a run is active, a pending decision/answer needs
  * the user's attention, or every eligible nudge has been dismissed.
@@ -143,13 +145,31 @@ export function selectCoachingNudge(p: {
     s.currentChatInProject !== undefined;
   const splitEligible = scopedChat ? userTurns >= COACHING_SPLIT_PROJECT_MIN_TURNS && !inProject : s.longStandaloneChats > 0;
 
-  if (s.completedChats >= COACHING_TRY_FOLDER_MIN_CHATS && s.editableCompletedChats === 0 && !dismissed?.has('try-folder')) {
+  if (
+    s.completedChats >= COACHING_TRY_FOLDER_MIN_CHATS &&
+    s.repliesWithFileChanges === 0 &&
+    s.chatsWithAttachments === 0 &&
+    !dismissed?.has('try-folder')
+  ) {
     return 'try-folder';
+  }
+  if (
+    s.completedChats >= COACHING_TRY_TEAM_REVIEW_MIN_CHATS &&
+    s.multiMemberChats === 0 &&
+    s.reviewedChats === 0 &&
+    !dismissed?.has('try-team-review')
+  ) {
+    return 'try-team-review';
   }
   if (splitEligible && !dismissed?.has('split-project')) {
     return 'split-project';
   }
-  if (s.completedChats >= COACHING_SAVE_MEMORY_MIN_CHATS && s.memoryCount === 0 && !dismissed?.has('save-memory')) {
+  if (
+    s.completedChats >= COACHING_SAVE_MEMORY_MIN_CHATS &&
+    s.memoryCount > 0 &&
+    s.userMemoryCount === 0 &&
+    !dismissed?.has('save-memory')
+  ) {
     return 'save-memory';
   }
   if (s.completedChats >= COACHING_AUTOMATE_MIN_CHATS && s.scheduleCount === 0 && !dismissed?.has('automate-repeat')) {

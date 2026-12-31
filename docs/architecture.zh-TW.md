@@ -315,10 +315,10 @@ Harness Relay 讓執行撐過兩種中斷：成員發言時模型失敗，以及
 為了協助新手從單輪問答自然過渡到指揮 AI 團隊且不打擾日常操作，Harness Relay 採用純函式並經 Bend 2 形式驗證的協作引導模型（`src/shared/coaching.ts`、`bend/coaching.bend`，並於 `test/bend-verify.test.ts` 交叉檢查）：
 
 - **設定與唯讀統計**：`SettingsStore.coachingMode`（`app_settings` 鍵 `coaching_mode`，環境變數預設 `RELAY_COACHING_MODE`，預設開啟）透過 `SettingsView.coachingMode` 與 `PUT /api/settings` 控制。`GET /api/coaching`（需登入、唯讀，可選 `?conversationId=`）透過單次 SQLite 聚合查詢（`Store.coachingSignals()`，不變動資料庫 schema）回傳 `CoachingSnapshot`（`stages`、`completedCount`、`nextStage`、`recommendedNudge`、`signals`）。
-- **四階段行為里程碑（`evaluateCoachingStages`）**：`delegate`（附檔、改檔或可編輯對話）、`orchestrate`（多成員對話或首席審閱）、`trust`（可編輯／替我核准、分支或私下側邊追問）與 `compound`（長期記憶、自訂範本、自動任務或專案）。呈現於首頁 `CoachingCard.tsx`（四項完成、無可用成員、已收起或關閉引導時自動隱藏）與功能導覽 `mindset` 主題（`Onboarding.tsx`、`TourArt.tsx`）。
+- **四階段行為里程碑（`evaluateCoachingStages`）**：`delegate`（附檔或實際改檔差異）、`orchestrate`（多成員對話或已完成首席審閱）、`trust`（實際改檔差異、分支或私下側邊追問）與 `compound`（使用者主動寫入或釘選的長期記憶 `userMemoryCount`、自訂範本、自動任務或專案）。呈現於首頁 `CoachingCard.tsx`（四項完成、無可用成員、已收起或關閉引導時自動隱藏）與功能導覽 `mindset` 主題（`Onboarding.tsx`、`TourArt.tsx`）。
 - **首次使用光影聚焦引導（`firstRunSpotlightStep`、`FirstRunSpotlight.tsx`）**：全新使用者在建立第一個對話前（滿足 `coachingMode && firstRunSteps && providersLoaded && !dismissed && !modalOpen`），決定當下引導步驟（`home-add-member` → `settings-connect-member` → `settings-start-chat`／`home-start-chat` → `new-chat-ask`），以四塊遮罩包圍亮起目標以阻擋外部誤觸並保留亮區內原生互動；送出第一個對話或點「跳過引導」即自動解除。已在 `bend/coaching.bend` 形式證明並於 `test/bend-verify.test.ts` 窮舉交叉驗證。
 - **需求對齊教練（`coachingBriefCoachActive`）**：嚴格從屬於 `designClarifyAllowed()`——僅於互動對話、未達連續釐清上限且開啟引導時，在 `buildPlannerPrompt()` 加入白話引導指引，讓首席成員對過於模糊的需求先問 2–3 題附選項問題並在 `reason` 說明原因；排程、無人值守、跳過或達上限時絕不觸發。
-- **單一情境提示引擎（`selectCoachingNudge`）與 Ask Lead 協作健檢**：依嚴格優先序（`try-folder` > `split-project` > `save-memory` > `automate-repeat` > `try-branch`）選出最多一條未關閉的升級提示，且在關閉引導、團隊執行中、有任何待決事項或分享頁時嚴格抑制（`coachingFocusTipVisible`）。`workspaceAskContext()` 同步納入唯讀協作快照，讓**快速問首席成員**能針對真實工作紀錄提供個人化協作建議。
+- **單一情境提示引擎（`selectCoachingNudge`）與 Ask Lead 協作健檢**：依嚴格優先序（`try-folder` > `try-team-review` > `split-project` > `save-memory` > `automate-repeat` > `try-branch`）選出最多一條未關閉的升級提示（其中 `try-branch` 直接以 `CoachingNudgeArt.tsx` 內嵌循環 SVG 操作小動畫），且在關閉引導、團隊執行中、有任何待決事項或分享頁時嚴格抑制（`coachingFocusTipVisible`）。`workspaceAskContext()` 同步納入唯讀協作快照，讓**快速問首席成員**能針對真實工作紀錄提供個人化協作建議。
 
 ## 成員卡通角色與動態著裝
 

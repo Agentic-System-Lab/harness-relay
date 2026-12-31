@@ -15,8 +15,9 @@ import ./chat_clarify.bend as ChatClarify
 #    scheduled runs, unattended runs, explicit skip, or at/above `MAX_DESIGN_CLARIFY_ROUNDS`.
 # 5. The Home 4-stage milestone card automatically hides once all 4 stages are completed, when no
 #    member is ready, or when dismissed; and `next_stage` is `StageNone` iff all 4 stages are done.
-# 6. Workflow nudges follow strict deterministic priority (`try-folder` > `split-project` >
-#    `save-memory` > `automate-repeat` > `try-branch`), never returning a dismissed nudge kind.
+# 6. Workflow nudges follow strict deterministic priority (`try-folder` > `try-team-review` >
+#    `split-project` > `save-memory` > `automate-repeat` > `try-branch`), never returning a
+#    dismissed nudge kind.
 
 type StageId is Data:
   StageNone{}
@@ -28,22 +29,23 @@ type StageId is Data:
 type NudgeKind is Data:
   NudgeNone{}
   NudgeTryFolder{}
+  NudgeTryTeamReview{}
   NudgeSplitProject{}
   NudgeSaveMemory{}
   NudgeAutomateRepeat{}
   NudgeTryBranch{}
 
-def evaluate_stage_delegate(has_attachments: Bool, has_file_changes: Bool, has_editable_chat: Bool) -> Bool:
-  Bool.or(has_attachments, Bool.or(has_file_changes, has_editable_chat))
+def evaluate_stage_delegate(has_attachments: Bool, has_file_changes: Bool) -> Bool:
+  Bool.or(has_attachments, has_file_changes)
 
 def evaluate_stage_orchestrate(has_multi_member: Bool, has_reviewed: Bool) -> Bool:
   Bool.or(has_multi_member, has_reviewed)
 
-def evaluate_stage_trust(has_editable_chat: Bool, has_branched: Bool, has_side_followup: Bool) -> Bool:
-  Bool.or(has_editable_chat, Bool.or(has_branched, has_side_followup))
+def evaluate_stage_trust(has_file_changes: Bool, has_branched: Bool, has_side_followup: Bool) -> Bool:
+  Bool.or(has_file_changes, Bool.or(has_branched, has_side_followup))
 
-def evaluate_stage_compound(has_memory: Bool, has_template: Bool, has_schedule: Bool, has_project: Bool) -> Bool:
-  Bool.or(has_memory, Bool.or(has_template, Bool.or(has_schedule, has_project)))
+def evaluate_stage_compound(has_user_memory: Bool, has_template: Bool, has_schedule: Bool, has_project: Bool) -> Bool:
+  Bool.or(has_user_memory, Bool.or(has_template, Bool.or(has_schedule, has_project)))
 
 def next_stage(delegate: Bool, orchestrate: Bool, trust: Bool, compound: Bool) -> StageId:
   match delegate orchestrate trust compound:
@@ -68,82 +70,12 @@ def coaching_home_card_visible(enabled: Bool, has_ready_member: Bool, all_done: 
     case _ _ _ _:
       False{}
 
-def select_branch_nudge(dismissed_branch: Bool, elig_branch: Bool) -> NudgeKind:
-  match dismissed_branch elig_branch:
+def pick_nudge(dismissed: Bool, elig: Bool, kind: NudgeKind, fallback: NudgeKind) -> NudgeKind:
+  match dismissed elig:
     case False{} True{}:
-      NudgeTryBranch{}
-    case False{} False{}:
-      NudgeNone{}
-    case True{} _:
-      NudgeNone{}
-
-def select_automate_nudge(
-  dismissed_automate: Bool,
-  elig_automate: Bool,
-  elig_branch: Bool,
-  dismissed_branch: Bool
-) -> NudgeKind:
-  match dismissed_automate elig_automate:
-    case False{} True{}:
-      NudgeAutomateRepeat{}
-    case False{} False{}:
-      select_branch_nudge(dismissed_branch, elig_branch)
-    case True{} _:
-      select_branch_nudge(dismissed_branch, elig_branch)
-
-def select_memory_nudge(
-  dismissed_memory: Bool,
-  elig_memory: Bool,
-  elig_automate: Bool,
-  dismissed_automate: Bool,
-  elig_branch: Bool,
-  dismissed_branch: Bool
-) -> NudgeKind:
-  match dismissed_memory elig_memory:
-    case False{} True{}:
-      NudgeSaveMemory{}
-    case False{} False{}:
-      select_automate_nudge(dismissed_automate, elig_automate, elig_branch, dismissed_branch)
-    case True{} _:
-      select_automate_nudge(dismissed_automate, elig_automate, elig_branch, dismissed_branch)
-
-def select_project_nudge(
-  dismissed_project: Bool,
-  elig_project: Bool,
-  elig_memory: Bool,
-  dismissed_memory: Bool,
-  elig_automate: Bool,
-  dismissed_automate: Bool,
-  elig_branch: Bool,
-  dismissed_branch: Bool
-) -> NudgeKind:
-  match dismissed_project elig_project:
-    case False{} True{}:
-      NudgeSplitProject{}
-    case False{} False{}:
-      select_memory_nudge(dismissed_memory, elig_memory, elig_automate, dismissed_automate, elig_branch, dismissed_branch)
-    case True{} _:
-      select_memory_nudge(dismissed_memory, elig_memory, elig_automate, dismissed_automate, elig_branch, dismissed_branch)
-
-def select_folder_nudge(
-  dismissed_folder: Bool,
-  elig_folder: Bool,
-  elig_project: Bool,
-  dismissed_project: Bool,
-  elig_memory: Bool,
-  dismissed_memory: Bool,
-  elig_automate: Bool,
-  dismissed_automate: Bool,
-  elig_branch: Bool,
-  dismissed_branch: Bool
-) -> NudgeKind:
-  match dismissed_folder elig_folder:
-    case False{} True{}:
-      NudgeTryFolder{}
-    case False{} False{}:
-      select_project_nudge(dismissed_project, elig_project, elig_memory, dismissed_memory, elig_automate, dismissed_automate, elig_branch, dismissed_branch)
-    case True{} _:
-      select_project_nudge(dismissed_project, elig_project, elig_memory, dismissed_memory, elig_automate, dismissed_automate, elig_branch, dismissed_branch)
+      kind
+    case _ _:
+      fallback
 
 def select_coaching_nudge(
   enabled: Bool,
@@ -151,6 +83,8 @@ def select_coaching_nudge(
   has_pending_need: Bool,
   elig_folder: Bool,
   dismissed_folder: Bool,
+  elig_team_review: Bool,
+  dismissed_team_review: Bool,
   elig_project: Bool,
   dismissed_project: Bool,
   elig_memory: Bool,
@@ -162,17 +96,31 @@ def select_coaching_nudge(
 ) -> NudgeKind:
   match enabled running has_pending_need:
     case True{} False{} False{}:
-      select_folder_nudge(
+      pick_nudge(
         dismissed_folder,
         elig_folder,
-        elig_project,
-        dismissed_project,
-        elig_memory,
-        dismissed_memory,
-        elig_automate,
-        dismissed_automate,
-        elig_branch,
-        dismissed_branch
+        NudgeTryFolder{},
+        pick_nudge(
+          dismissed_team_review,
+          elig_team_review,
+          NudgeTryTeamReview{},
+          pick_nudge(
+            dismissed_project,
+            elig_project,
+            NudgeSplitProject{},
+            pick_nudge(
+              dismissed_memory,
+              elig_memory,
+              NudgeSaveMemory{},
+              pick_nudge(
+                dismissed_automate,
+                elig_automate,
+                NudgeAutomateRepeat{},
+                pick_nudge(dismissed_branch, elig_branch, NudgeTryBranch{}, NudgeNone{})
+              )
+            )
+          )
+        )
       )
     case _ _ _:
       NudgeNone{}
@@ -201,6 +149,13 @@ def has_nudge(n: NudgeKind) -> Bool:
 def is_nudge_folder(n: NudgeKind) -> Bool:
   match n:
     case NudgeTryFolder{}:
+      True{}
+    case _:
+      False{}
+
+def is_nudge_team_review(n: NudgeKind) -> Bool:
+  match n:
+    case NudgeTryTeamReview{}:
       True{}
     case _:
       False{}

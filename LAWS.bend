@@ -12102,6 +12102,8 @@ law coaching_off_suppresses_nudge:
   for need: Bool
   for ef: Bool
   for df: Bool
+  for et: Bool
+  for dt: Bool
   for ep: Bool
   for dp: Bool
   for em: Bool
@@ -12110,13 +12112,15 @@ law coaching_off_suppresses_nudge:
   for da: Bool
   for eb: Bool
   for db: Bool
-  {Coach.select_coaching_nudge(False{}, run, need, ef, df, ep, dp, em, dm, ea, da, eb, db) == Coach.NudgeNone{} : Coach.NudgeKind}
+  {Coach.select_coaching_nudge(False{}, run, need, ef, df, et, dt, ep, dp, em, dm, ea, da, eb, db) == Coach.NudgeNone{} : Coach.NudgeKind}
 
 law coaching_running_suppresses_nudge:
   for en: Bool
   for need: Bool
   for ef: Bool
   for df: Bool
+  for et: Bool
+  for dt: Bool
   for ep: Bool
   for dp: Bool
   for em: Bool
@@ -12125,13 +12129,15 @@ law coaching_running_suppresses_nudge:
   for da: Bool
   for eb: Bool
   for db: Bool
-  {Coach.select_coaching_nudge(en, True{}, need, ef, df, ep, dp, em, dm, ea, da, eb, db) == Coach.NudgeNone{} : Coach.NudgeKind}
+  {Coach.select_coaching_nudge(en, True{}, need, ef, df, et, dt, ep, dp, em, dm, ea, da, eb, db) == Coach.NudgeNone{} : Coach.NudgeKind}
 
 law coaching_pending_need_suppresses_nudge:
   for en: Bool
   for run: Bool
   for ef: Bool
   for df: Bool
+  for et: Bool
+  for dt: Bool
   for ep: Bool
   for dp: Bool
   for em: Bool
@@ -12140,9 +12146,11 @@ law coaching_pending_need_suppresses_nudge:
   for da: Bool
   for eb: Bool
   for db: Bool
-  {Coach.select_coaching_nudge(en, run, True{}, ef, df, ep, dp, em, dm, ea, da, eb, db) == Coach.NudgeNone{} : Coach.NudgeKind}
+  {Coach.select_coaching_nudge(en, run, True{}, ef, df, et, dt, ep, dp, em, dm, ea, da, eb, db) == Coach.NudgeNone{} : Coach.NudgeKind}
 
 law coaching_try_folder_priority:
+  for et: Bool
+  for dt: Bool
   for ep: Bool
   for dp: Bool
   for em: Bool
@@ -12151,7 +12159,7 @@ law coaching_try_folder_priority:
   for da: Bool
   for eb: Bool
   for db: Bool
-  {Coach.select_coaching_nudge(True{}, False{}, False{}, True{}, False{}, ep, dp, em, dm, ea, da, eb, db) == Coach.NudgeTryFolder{} : Coach.NudgeKind}
+  {Coach.select_coaching_nudge(True{}, False{}, False{}, True{}, False{}, et, dt, ep, dp, em, dm, ea, da, eb, db) == Coach.NudgeTryFolder{} : Coach.NudgeKind}
 
 law coaching_brief_coach_off_when_disabled:
   for ac: Bool
@@ -12326,6 +12334,17 @@ law coaching_focus_tip_off_when_disabled:
   for n: Coach.NudgeKind
   {Coach.focus_coaching_tip_visible(False{}, run, need, sh, n) == False{} : Bool}
 
+law coaching_try_team_review_priority:
+  for ep: Bool
+  for dp: Bool
+  for em: Bool
+  for dm: Bool
+  for ea: Bool
+  for da: Bool
+  for eb: Bool
+  for db: Bool
+  {Coach.select_coaching_nudge(True{}, False{}, False{}, False{}, False{}, True{}, False{}, ep, dp, em, dm, ea, da, eb, db) == Coach.NudgeTryTeamReview{} : Coach.NudgeKind}
+
 law coaching_split_project_priority:
   for em: Bool
   for dm: Bool
@@ -12333,28 +12352,30 @@ law coaching_split_project_priority:
   for da: Bool
   for eb: Bool
   for db: Bool
-  {Coach.select_coaching_nudge(True{}, False{}, False{}, False{}, False{}, True{}, False{}, em, dm, ea, da, eb, db) == Coach.NudgeSplitProject{} : Coach.NudgeKind}
+  {Coach.select_coaching_nudge(True{}, False{}, False{}, False{}, False{}, False{}, False{}, True{}, False{}, em, dm, ea, da, eb, db) == Coach.NudgeSplitProject{} : Coach.NudgeKind}
 
 law coaching_save_memory_priority:
   for ea: Bool
   for da: Bool
   for eb: Bool
   for db: Bool
-  {Coach.select_coaching_nudge(True{}, False{}, False{}, False{}, False{}, False{}, False{}, True{}, False{}, ea, da, eb, db) == Coach.NudgeSaveMemory{} : Coach.NudgeKind}
+  {Coach.select_coaching_nudge(True{}, False{}, False{}, False{}, False{}, False{}, False{}, False{}, False{}, True{}, False{}, ea, da, eb, db) == Coach.NudgeSaveMemory{} : Coach.NudgeKind}
 
 law coaching_automate_priority:
   for eb: Bool
   for db: Bool
-  {Coach.select_coaching_nudge(True{}, False{}, False{}, False{}, False{}, False{}, False{}, False{}, False{}, True{}, False{}, eb, db) == Coach.NudgeAutomateRepeat{} : Coach.NudgeKind}
+  {Coach.select_coaching_nudge(True{}, False{}, False{}, False{}, False{}, False{}, False{}, False{}, False{}, False{}, False{}, True{}, False{}, eb, db) == Coach.NudgeAutomateRepeat{} : Coach.NudgeKind}
 
 law coaching_branch_priority:
-  {Coach.select_coaching_nudge(True{}, False{}, False{}, False{}, False{}, False{}, False{}, False{}, False{}, False{}, False{}, True{}, False{}) == Coach.NudgeTryBranch{} : Coach.NudgeKind}
+  {Coach.select_coaching_nudge(True{}, False{}, False{}, False{}, False{}, False{}, False{}, False{}, False{}, False{}, False{}, False{}, False{}, True{}, False{}) == Coach.NudgeTryBranch{} : Coach.NudgeKind}
 
 law coaching_dismissed_folder_never_returned:
   for en: Bool
   for run: Bool
   for need: Bool
   for ef: Bool
+  for dt: Bool
+  for et: Bool
   for dp: Bool
   for ep: Bool
   for dm: Bool
@@ -12363,7 +12384,24 @@ law coaching_dismissed_folder_never_returned:
   for ea: Bool
   for db: Bool
   for eb: Bool
-  {Coach.is_nudge_folder(Coach.select_coaching_nudge(en, run, need, ef, True{}, ep, dp, em, dm, ea, da, eb, db)) == False{} : Bool}
+  {Coach.is_nudge_folder(Coach.select_coaching_nudge(en, run, need, ef, True{}, et, dt, ep, dp, em, dm, ea, da, eb, db)) == False{} : Bool}
+
+law coaching_dismissed_team_review_never_returned:
+  for en: Bool
+  for run: Bool
+  for need: Bool
+  for df: Bool
+  for ef: Bool
+  for et: Bool
+  for dp: Bool
+  for ep: Bool
+  for dm: Bool
+  for em: Bool
+  for da: Bool
+  for ea: Bool
+  for db: Bool
+  for eb: Bool
+  {Coach.is_nudge_team_review(Coach.select_coaching_nudge(en, run, need, ef, df, et, True{}, ep, dp, em, dm, ea, da, eb, db)) == False{} : Bool}
 
 law coaching_dismissed_project_never_returned:
   for en: Bool
@@ -12371,6 +12409,8 @@ law coaching_dismissed_project_never_returned:
   for need: Bool
   for df: Bool
   for ef: Bool
+  for dt: Bool
+  for et: Bool
   for ep: Bool
   for dm: Bool
   for em: Bool
@@ -12378,7 +12418,7 @@ law coaching_dismissed_project_never_returned:
   for ea: Bool
   for db: Bool
   for eb: Bool
-  {Coach.is_nudge_project(Coach.select_coaching_nudge(en, run, need, ef, df, ep, True{}, em, dm, ea, da, eb, db)) == False{} : Bool}
+  {Coach.is_nudge_project(Coach.select_coaching_nudge(en, run, need, ef, df, et, dt, ep, True{}, em, dm, ea, da, eb, db)) == False{} : Bool}
 
 law coaching_dismissed_memory_never_returned:
   for en: Bool
@@ -12386,6 +12426,8 @@ law coaching_dismissed_memory_never_returned:
   for need: Bool
   for df: Bool
   for ef: Bool
+  for dt: Bool
+  for et: Bool
   for dp: Bool
   for ep: Bool
   for em: Bool
@@ -12393,7 +12435,7 @@ law coaching_dismissed_memory_never_returned:
   for ea: Bool
   for db: Bool
   for eb: Bool
-  {Coach.is_nudge_memory(Coach.select_coaching_nudge(en, run, need, ef, df, ep, dp, em, True{}, ea, da, eb, db)) == False{} : Bool}
+  {Coach.is_nudge_memory(Coach.select_coaching_nudge(en, run, need, ef, df, et, dt, ep, dp, em, True{}, ea, da, eb, db)) == False{} : Bool}
 
 law coaching_dismissed_automate_never_returned:
   for en: Bool
@@ -12401,6 +12443,8 @@ law coaching_dismissed_automate_never_returned:
   for need: Bool
   for df: Bool
   for ef: Bool
+  for dt: Bool
+  for et: Bool
   for dp: Bool
   for ep: Bool
   for dm: Bool
@@ -12408,7 +12452,7 @@ law coaching_dismissed_automate_never_returned:
   for ea: Bool
   for db: Bool
   for eb: Bool
-  {Coach.is_nudge_automate(Coach.select_coaching_nudge(en, run, need, ef, df, ep, dp, em, dm, ea, True{}, eb, db)) == False{} : Bool}
+  {Coach.is_nudge_automate(Coach.select_coaching_nudge(en, run, need, ef, df, et, dt, ep, dp, em, dm, ea, True{}, eb, db)) == False{} : Bool}
 
 law coaching_dismissed_branch_never_returned:
   for en: Bool
@@ -12416,6 +12460,8 @@ law coaching_dismissed_branch_never_returned:
   for need: Bool
   for df: Bool
   for ef: Bool
+  for dt: Bool
+  for et: Bool
   for dp: Bool
   for ep: Bool
   for dm: Bool
@@ -12423,4 +12469,4 @@ law coaching_dismissed_branch_never_returned:
   for da: Bool
   for ea: Bool
   for eb: Bool
-  {Coach.is_nudge_branch(Coach.select_coaching_nudge(en, run, need, ef, df, ep, dp, em, dm, ea, da, eb, True{})) == False{} : Bool}
+  {Coach.is_nudge_branch(Coach.select_coaching_nudge(en, run, need, ef, df, et, dt, ep, dp, em, dm, ea, da, eb, True{})) == False{} : Bool}

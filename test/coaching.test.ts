@@ -54,6 +54,7 @@ function zeroSignals(): CoachingSignals {
     sideFollowUpCount: 0,
     longStandaloneChats: 0,
     memoryCount: 0,
+    userMemoryCount: 0,
     customTemplateCount: 0,
     scheduleCount: 0,
     projectCount: 0,
@@ -66,7 +67,9 @@ describe('AI collaboration coaching & mindset progression', () => {
     expect(isCoachingStage('compound')).toBe(true);
     expect(isCoachingStage('unknown')).toBe(false);
     expect(isCoachingNudge('try-folder')).toBe(true);
+    expect(isCoachingNudge('try-team-review')).toBe(true);
     expect(isCoachingNudge('nope')).toBe(false);
+    expect(isCoachingPlaybook('ask-first')).toBe(true);
     expect(isCoachingPlaybook('brief-review')).toBe(true);
     expect(isCoachingPlaybook('invalid')).toBe(false);
   });
@@ -76,8 +79,18 @@ describe('AI collaboration coaching & mindset progression', () => {
     expect(empty.every((s) => !s.done)).toBe(true);
     expect(nextCoachingStage(empty)).toBe('delegate');
 
+    // A plain-text chat in the default editable folder with agent auto-saved memory must NOT falsely check off Stages 1, 3, or 4
+    const plainEditable = evaluateCoachingStages({
+      ...zeroSignals(),
+      completedChats: 2,
+      editableCompletedChats: 2,
+      memoryCount: 2,
+    });
+    expect(plainEditable.every((s) => !s.done)).toBe(true);
+
     const s1 = evaluateCoachingStages({ ...zeroSignals(), chatsWithAttachments: 1 });
     expect(s1.find((s) => s.id === 'delegate')?.done).toBe(true);
+    expect(s1.find((s) => s.id === 'trust')?.done).toBe(false);
     expect(nextCoachingStage(s1)).toBe('orchestrate');
 
     const s2 = evaluateCoachingStages({ ...zeroSignals(), chatsWithAttachments: 1, multiMemberChats: 1 });
@@ -97,6 +110,7 @@ describe('AI collaboration coaching & mindset progression', () => {
       multiMemberChats: 1,
       sideFollowUpCount: 1,
       memoryCount: 1,
+      userMemoryCount: 1,
     });
     expect(all.every((s) => s.done)).toBe(true);
     expect(nextCoachingStage(all)).toBeNull();
@@ -106,7 +120,10 @@ describe('AI collaboration coaching & mindset progression', () => {
     const fullSignals: CoachingSignals = {
       ...zeroSignals(),
       completedChats: 5,
+      editableCompletedChats: 5,
       longStandaloneChats: 1,
+      memoryCount: 2,
+      userMemoryCount: 0,
     };
     expect(selectCoachingNudge({ enabled: true, running: false, hasPendingNeed: false, signals: fullSignals })).toBe('try-folder');
 
@@ -124,6 +141,15 @@ describe('AI collaboration coaching & mindset progression', () => {
         signals: fullSignals,
         dismissed: new Set(['try-folder']),
       }),
+    ).toBe('try-team-review');
+    expect(
+      selectCoachingNudge({
+        enabled: true,
+        running: false,
+        hasPendingNeed: false,
+        signals: fullSignals,
+        dismissed: new Set(['try-folder', 'try-team-review']),
+      }),
     ).toBe('split-project');
     expect(
       selectCoachingNudge({
@@ -131,16 +157,17 @@ describe('AI collaboration coaching & mindset progression', () => {
         running: false,
         hasPendingNeed: false,
         signals: fullSignals,
-        dismissed: new Set(['try-folder', 'split-project']),
+        dismissed: new Set(['try-folder', 'try-team-review', 'split-project']),
       }),
     ).toBe('save-memory');
+    // When no memories have been auto-saved yet (memoryCount === 0), save-memory does not fire
     expect(
       selectCoachingNudge({
         enabled: true,
         running: false,
         hasPendingNeed: false,
-        signals: fullSignals,
-        dismissed: new Set(['try-folder', 'split-project', 'save-memory']),
+        signals: { ...fullSignals, memoryCount: 0 },
+        dismissed: new Set(['try-folder', 'try-team-review', 'split-project']),
       }),
     ).toBe('automate-repeat');
     expect(
@@ -149,7 +176,16 @@ describe('AI collaboration coaching & mindset progression', () => {
         running: false,
         hasPendingNeed: false,
         signals: fullSignals,
-        dismissed: new Set(['try-folder', 'split-project', 'save-memory', 'automate-repeat']),
+        dismissed: new Set(['try-folder', 'try-team-review', 'split-project', 'save-memory']),
+      }),
+    ).toBe('automate-repeat');
+    expect(
+      selectCoachingNudge({
+        enabled: true,
+        running: false,
+        hasPendingNeed: false,
+        signals: fullSignals,
+        dismissed: new Set(['try-folder', 'try-team-review', 'split-project', 'save-memory', 'automate-repeat']),
       }),
     ).toBe('try-branch');
     expect(
@@ -158,7 +194,7 @@ describe('AI collaboration coaching & mindset progression', () => {
         running: false,
         hasPendingNeed: false,
         signals: fullSignals,
-        dismissed: new Set(['try-folder', 'split-project', 'save-memory', 'automate-repeat', 'try-branch']),
+        dismissed: new Set(['try-folder', 'try-team-review', 'split-project', 'save-memory', 'automate-repeat', 'try-branch']),
       }),
     ).toBeNull();
   });
@@ -283,6 +319,7 @@ describe('AI collaboration coaching & mindset progression', () => {
     expect(actionForCoachingStage('compound')).toEqual({ kind: 'project' });
 
     expect(targetForCoachingNudge('try-folder')).toEqual({ href: '#/settings/cwd' });
+    expect(targetForCoachingNudge('try-team-review')).toEqual({ playbook: 'brief-review', href: '#/new' });
     expect(targetForCoachingNudge('split-project')).toEqual({ href: '#/new-project' });
     expect(targetForCoachingNudge('save-memory')).toEqual({ href: '#/settings/lead' });
     expect(targetForCoachingNudge('automate-repeat')).toEqual({ href: '#/schedule' });
@@ -377,11 +414,11 @@ describe('AI collaboration coaching & mindset progression', () => {
     // - c_sched: scheduled chat with 9 user turns (must NOT count in longStandaloneChats)
     // - c_branch: branched chat with failed & skipped reviews (must NOT count in reviewedChats)
     db.prepare(
-      `INSERT INTO conversations (id, title, created_at, updated_at, mode, rounds, max_hops, permission, cwd, auto_team, group_id, branch)
-       VALUES ('c_edit', 'Editable', 1, 1, 'roundtable', 1, 4, 'auto', '/tmp', 1, 'grp1', NULL),
-              ('c_proj', 'Project Task', 2, 2, 'roundtable', 1, 4, 'edit', '/tmp', 1, 'proj1', NULL),
-              ('c_sched', 'Scheduled Digest', 3, 3, 'roundtable', 1, 4, 'read-only', '/tmp', 1, NULL, NULL),
-              ('c_branch', 'Branched', 4, 4, 'roundtable', 1, 4, 'read-only', '/tmp', 1, NULL, '{"sourceId":"c_edit"}')`,
+      `INSERT INTO conversations (id, title, created_at, updated_at, mode, rounds, max_hops, permission, approvals, cwd, auto_team, group_id, branch)
+       VALUES ('c_edit', 'Editable', 1, 1, 'roundtable', 1, 4, 'edit', 'auto', '/tmp', 1, 'grp1', NULL),
+              ('c_proj', 'Project Task', 2, 2, 'roundtable', 1, 4, 'edit', NULL, '/tmp', 1, 'proj1', NULL),
+              ('c_sched', 'Scheduled Digest', 3, 3, 'roundtable', 1, 4, 'read-only', NULL, '/tmp', 1, NULL, NULL),
+              ('c_branch', 'Branched', 4, 4, 'roundtable', 1, 4, 'read-only', NULL, '/tmp', 1, NULL, '{"sourceId":"c_edit"}')`,
     ).run();
 
     // Schedule linked to c_sched
@@ -429,11 +466,13 @@ describe('AI collaboration coaching & mindset progression', () => {
        VALUES ('sf1', 'c_edit', 'm_a1', 'a1', 'Claude', 'claude', 'message', 1, 1)`,
     ).run();
 
-    // Memories: 1 active (counts) + 1 archived (excluded)
+    // Memories: 1 agent auto-saved active + 1 user-authored active + 1 agent active pinned by user + 1 archived (excluded)
     db.prepare(
-      `INSERT INTO memories (id, text, basis, state, author, created_at, updated_at)
-       VALUES ('mem1', 'Prefer concise tables', 'user', 'active', 'user', 1, 1),
-              ('mem2', 'Old archived note', 'user', 'archived', 'user', 1, 1)`,
+      `INSERT INTO memories (id, text, basis, state, pinned, author, created_at, updated_at)
+       VALUES ('mem_agent', 'Auto-saved tone note', 'inferred', 'active', NULL, '{"kind":"agent","name":"Claude","provider":"claude"}', 1, 1),
+              ('mem_user', 'Prefer concise tables', 'user', 'active', NULL, '{"kind":"user"}', 1, 1),
+              ('mem_pinned', 'Always include TL;DR', 'checked', 'active', 'user', '{"kind":"agent","name":"Claude","provider":"claude"}', 1, 1),
+              ('mem_arch', 'Old archived note', 'user', 'archived', 'user', '{"kind":"user"}', 1, 1)`,
     ).run();
 
     // Custom preset
@@ -451,7 +490,8 @@ describe('AI collaboration coaching & mindset progression', () => {
     expect(sigEdit.branchedChats).toBe(1);
     expect(sigEdit.sideFollowUpCount).toBe(1);
     expect(sigEdit.longStandaloneChats).toBe(1);
-    expect(sigEdit.memoryCount).toBe(1);
+    expect(sigEdit.memoryCount).toBe(3);
+    expect(sigEdit.userMemoryCount).toBe(2);
     expect(sigEdit.customTemplateCount).toBe(1);
     expect(sigEdit.scheduleCount).toBe(1);
     expect(sigEdit.projectCount).toBe(1);

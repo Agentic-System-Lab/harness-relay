@@ -8108,7 +8108,7 @@ export const en: Messages = {
       },
       {
         title: 'Work like an AI lead',
-        body: 'Brief your team with files and a clear goal, review results together, trust reversible guardrails, and save habits to memory, templates, or automations.',
+        body: 'Brief your team with files and a clear goal, review results together, trust sandboxed edits and tracked diffs, and pin rules in Long-term memory, templates, or automations.',
         action: 'Try a workflow',
       },
       {
@@ -8421,7 +8421,7 @@ export const en: Messages = {
     stages: {
       delegate: {
         title: 'Brief with context, not one-liners',
-        summary: 'Attach a file or let the team work on a folder so they hand back a real deliverable.',
+        summary: 'Attach a file or work in a real folder so your team hands back an actual deliverable.',
         action: 'Try a brief',
       },
       orchestrate: {
@@ -8431,19 +8431,24 @@ export const en: Messages = {
       },
       trust: {
         title: 'Trust guardrails and iterate',
-        summary: 'Use Approve for me, branch a reply, or ask privately in a side panel instead of starting over.',
+        summary: 'Review sandboxed file diffs, branch a reply, or ask privately in a side panel instead of starting over.',
         action: 'Build & iterate',
       },
       compound: {
         title: 'Compound your workflow',
-        summary: 'Save preferences to Long-term memory, build a template, automate routines, or split a Project.',
+        summary: 'Pin a rule in Long-term memory, save a team template, automate routines, or split a Project.',
         action: 'Start a project',
       },
     },
     playbooks: {
       title: 'Try a team workflow',
-      hint: 'Structured starting briefs designed to show multi-member roles, review, and live iteration:',
+      hint: 'Structured starting briefs—from clarifying a rough idea to team review and live iteration:',
       items: {
+        'ask-first': {
+          label: 'Help me frame this',
+          badge: 'Ask me first',
+          text: "I have a rough idea and I'm not sure how to structure it yet: [describe what's on your mind in 1–2 sentences]. Before doing the work, please ask me 2–3 quick questions with options to clarify the goal, audience, and deliverable—then assemble the right team.",
+        },
         'brief-review': {
           label: 'Brief + team review',
           badge: 'Lead review on',
@@ -8469,16 +8474,20 @@ export const en: Messages = {
     focusTipLabel: 'Workflow tip',
     nudges: {
       'try-folder': {
-        text: 'Tip: assign a working folder so your team can edit files directly in an isolated copy and show you diffs—no manual copy-pasting.',
+        text: 'Tip: drop a file into the prompt or choose your working folder so your team can produce real files and show you diffs—no manual copy-pasting.',
         action: 'Set default folder',
       },
+      'try-team-review': {
+        text: "Tip: you've only worked with one member so far. Try a multi-role brief with Lead review on so the team drafts, critiques, and summarizes the key calls for you.",
+        action: 'Try team + review',
+      },
       'split-project': {
-        text: 'Tip: this conversation has grown into several steps. Turning multi-step work into a Project lets subtasks run in parallel.',
+        text: 'Tip: when a chat grows into many steps, turning multi-step work into a Project lets subtasks run in parallel on a shared board.',
         action: 'New project',
       },
       'save-memory': {
-        text: 'Tip: save recurring tone, format, or domain rules to Long-term memory so every future team remembers automatically.',
-        action: 'Open memory',
+        text: 'Tip: your team already saves helpful habits to Long-term memory automatically. Review, edit, or pin your key rules so every future team follows them.',
+        action: 'Review memory',
       },
       'automate-repeat': {
         text: 'Tip: do you run similar checks or digests every week? Turn repeating work into an Automation that runs on schedule.',

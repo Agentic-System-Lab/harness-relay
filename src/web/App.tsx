@@ -1261,6 +1261,7 @@ function RelayApp() {
                 onChanged={refreshConversations}
                 onDeleted={handleConversationDeleted}
                 onOpenMindsetTour={() => openTourAt('mindset')}
+                onStartCoachingPlaybook={startCoachingPlaybook}
               />
             )}
             {route.page === 'task' && (

@@ -350,6 +350,7 @@ interface Props {
   onChanged: () => void;
   onDeleted?: (id: string) => void;
   onOpenMindsetTour?: () => void;
+  onStartCoachingPlaybook?: (playbook: import('../../shared/types').CoachingPlaybookId) => void;
 }
 
 /**
@@ -624,6 +625,7 @@ export function ChatView({
   onChanged,
   onDeleted,
   onOpenMindsetTour,
+  onStartCoachingPlaybook,
 }: Props) {
   const { t, lang } = useI18n();
   const [state, dispatch] = useReducer(reducer, { conv: null, running: false, active: [], command: false, held: false, preparing: false });
@@ -2135,6 +2137,7 @@ export function ChatView({
       coachingNudge={activeCoachingNudge}
       onDismissCoachingNudge={(kind) => setDismissedNudges(dismissCoachingNudge(kind))}
       onOpenMindsetTour={onOpenMindsetTour}
+      onStartCoachingPlaybook={onStartCoachingPlaybook}
     />
   ) : null;
   const latestPlanId = conv.messages.findLast((m) => m.plan?.status === 'ready')?.id;

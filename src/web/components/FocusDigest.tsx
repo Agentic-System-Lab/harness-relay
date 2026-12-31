@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import type { CoachingNudgeKind } from '../../shared/types';
+import type { CoachingNudgeKind, CoachingPlaybookId } from '../../shared/types';
 import { coachingFocusTipVisible } from '../../shared/coaching';
 import { buildRoundDigestScript } from '../../shared/speechScript';
 import { api } from '../api';
@@ -34,6 +34,7 @@ export function FocusDigest({
   coachingNudge,
   onDismissCoachingNudge,
   onOpenMindsetTour,
+  onStartCoachingPlaybook,
 }: {
   convId?: string;
   convTitle?: string;
@@ -47,6 +48,7 @@ export function FocusDigest({
   coachingNudge?: CoachingNudgeKind | null;
   onDismissCoachingNudge?: (kind: CoachingNudgeKind) => void;
   onOpenMindsetTour?: () => void;
+  onStartCoachingPlaybook?: (playbook: CoachingPlaybookId) => void;
 }) {
   const { t, lang } = useI18n();
   const ttsSnap = useTtsSnapshot();
@@ -288,7 +290,11 @@ export function FocusDigest({
             {nudgeTarget.art && <CoachingNudgeArt kind={nudgeTarget.art} />}
           </div>
           <div className="focus-coaching-tip-actions">
-            {nudgeTarget.openTour && onOpenMindsetTour ? (
+            {nudgeTarget.playbook && onStartCoachingPlaybook ? (
+              <button type="button" className="ghost small-button" onClick={() => onStartCoachingPlaybook(nudgeTarget.playbook!)}>
+                {nudgeCopy.action}
+              </button>
+            ) : nudgeTarget.openTour && onOpenMindsetTour ? (
               <button type="button" className="ghost small-button" onClick={onOpenMindsetTour}>
                 {nudgeCopy.action}
               </button>

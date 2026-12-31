@@ -10415,11 +10415,18 @@ export const COACHING_STAGES = ['delegate', 'orchestrate', 'trust', 'compound'] 
 export type CoachingStageId = (typeof COACHING_STAGES)[number];
 
 /** Just-in-time workflow upgrade nudges derived from real usage patterns (at most one active at a time). */
-export const COACHING_NUDGE_KINDS = ['try-folder', 'split-project', 'save-memory', 'automate-repeat', 'try-branch'] as const;
+export const COACHING_NUDGE_KINDS = [
+  'try-folder',
+  'try-team-review',
+  'split-project',
+  'save-memory',
+  'automate-repeat',
+  'try-branch',
+] as const;
 export type CoachingNudgeKind = (typeof COACHING_NUDGE_KINDS)[number];
 
 /** First-mile real-work playbooks offered on New Chat when collaboration coaching is on. */
-export const COACHING_PLAYBOOK_IDS = ['brief-review', 'compare-options', 'live-prototype'] as const;
+export const COACHING_PLAYBOOK_IDS = ['ask-first', 'brief-review', 'compare-options', 'live-prototype'] as const;
 export type CoachingPlaybookId = (typeof COACHING_PLAYBOOK_IDS)[number];
 
 /** Guided first-run spotlight steps from connecting the first member to sending the first new chat. */
@@ -10436,7 +10443,7 @@ export type FirstRunSpotlightStep = (typeof SPOTLIGHT_STEPS)[number];
 export interface CoachingSignals {
   /** Total conversations that have at least one finished agent reply. */
   completedChats: number;
-  /** Completed conversations using an editable permission (`edit`, `auto`, or `full`). */
+  /** Completed conversations using an editable permission (`edit` or `full`). */
   editableCompletedChats: number;
   /** Conversations that included at least one uploaded file/folder attachment. */
   chatsWithAttachments: number;
@@ -10452,8 +10459,10 @@ export interface CoachingSignals {
   sideFollowUpCount: number;
   /** Standalone (non-project) conversations with 8 or more user turns. */
   longStandaloneChats: number;
-  /** Active (non-archived) long-term memories. */
+  /** Active (non-archived) long-term memories (including agent auto-saved notes). */
   memoryCount: number;
+  /** Active long-term memories written or pinned by the user (`author.kind === 'user' || pinned === 'user'`). */
+  userMemoryCount: number;
   /** Saved custom team templates. */
   customTemplateCount: number;
   /** Configured automations (schedules). */

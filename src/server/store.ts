@@ -10115,7 +10115,7 @@ export class Store {
         (SELECT COUNT(DISTINCT m.conversation_id)
            FROM messages m
            JOIN conversations c ON c.id = m.conversation_id
-          WHERE m.author_kind = 'agent' AND m.status = 'done' AND c.permission IN ('edit', 'auto', 'full')) AS editable_completed_chats,
+          WHERE m.author_kind = 'agent' AND m.status = 'done' AND c.permission IN ('edit', 'full')) AS editable_completed_chats,
         (SELECT COUNT(DISTINCT m.conversation_id)
            FROM message_parts p
            JOIN messages m ON m.id = p.message_id
@@ -10152,6 +10152,10 @@ export class Store {
            HAVING COUNT(*) >= ?
         )) AS long_standalone_chats,
         (SELECT COUNT(*) FROM memories WHERE state = 'active') AS memory_count,
+        (SELECT COUNT(*)
+           FROM memories
+          WHERE state = 'active'
+            AND (pinned = 'user' OR (json_valid(author) AND json_extract(author, '$.kind') = 'user'))) AS user_memory_count,
         (SELECT COUNT(*) FROM presets) AS custom_template_count,
         (SELECT COUNT(*) FROM schedules) AS schedule_count,
         (SELECT COUNT(*) FROM conversation_groups WHERE task_since IS NOT NULL) AS project_count`,
@@ -10185,6 +10189,7 @@ export class Store {
       sideFollowUpCount: Number(row?.side_follow_up_count ?? 0),
       longStandaloneChats: Number(row?.long_standalone_chats ?? 0),
       memoryCount: Number(row?.memory_count ?? 0),
+      userMemoryCount: Number(row?.user_memory_count ?? 0),
       customTemplateCount: Number(row?.custom_template_count ?? 0),
       scheduleCount: Number(row?.schedule_count ?? 0),
       projectCount: Number(row?.project_count ?? 0),

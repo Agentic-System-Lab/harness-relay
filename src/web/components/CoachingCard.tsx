@@ -114,7 +114,11 @@ export function CoachingCard({
             {nudgeTarget.art && <CoachingNudgeArt kind={nudgeTarget.art} />}
           </div>
           <div className="coaching-nudge-actions">
-            {nudgeTarget.openTour ? (
+            {nudgeTarget.playbook ? (
+              <button type="button" className="ghost small-button" onClick={() => onStartPlaybook(nudgeTarget.playbook!)}>
+                {nudgeCopy.action}
+              </button>
+            ) : nudgeTarget.openTour ? (
               <button type="button" className="ghost small-button" onClick={onOpenMindsetTour}>
                 {nudgeCopy.action}
               </button>

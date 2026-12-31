@@ -63,10 +63,12 @@ test('AI collaboration coaching: 4-stage card, mindset tour, New chat playbooks,
   await expect(page.locator('#first-question')).toBeVisible();
   await expect(page.locator('#first-question')).toHaveValue(/one-page summary/i);
 
-  // Clearing the input reveals the 3 workflow playbooks strip
+  // Clearing the input reveals the 4 workflow playbooks strip (starting with Help me frame this)
   await page.locator('#first-question').fill('');
   await expect(page.locator('.coaching-playbooks')).toBeVisible();
-  await expect(page.locator('.coaching-playbook-btn')).toHaveCount(3);
+  await expect(page.locator('.coaching-playbook-btn')).toHaveCount(4);
+  await page.locator('.coaching-playbook-btn').first().click();
+  await expect(page.locator('#first-question')).toHaveValue(/ask me 2–3 quick questions/i);
 
   // Responsive overflow check on New chat across 320 / 390 / 768 / 1280px
   for (const width of [320, 390, 768, 1280]) {

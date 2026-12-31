@@ -116,6 +116,8 @@ export function actionForCoachingStage(stage: CoachingStageId): CoachingStageAct
 export interface CoachingNudgeTarget {
   href?: string;
   openTour?: 'mindset';
+  /** Playbook to launch in New Chat when the user clicks the nudge action. */
+  playbook?: CoachingPlaybookId;
   /** Visual UI micro-animation shown directly inside the tip strip when no single route applies. */
   art?: CoachingNudgeKind;
 }
@@ -125,6 +127,8 @@ export function targetForCoachingNudge(kind: CoachingNudgeKind): CoachingNudgeTa
   switch (kind) {
     case 'try-folder':
       return { href: settingsHref('cwd') };
+    case 'try-team-review':
+      return { playbook: 'brief-review', href: hashFor({ page: 'new' }) };
     case 'split-project':
       return { href: hashFor({ page: 'newProject' }) };
     case 'save-memory':
