@@ -12,6 +12,7 @@ import { quoteChecker } from '../../../src/shared/review';
 import { REVIEWER_BRIEFING, REVIEW_SCHEMA, buildReviewPrompt, decideReview, reviewMaterial } from '../../../src/server/reviewer';
 import { leadReply } from '../../../src/server/planner';
 import { filterCases, kitsCoveredOf, loadJsonlDataset, runWithConcurrency } from '../dataset';
+import { maybeRunJudge } from '../executor';
 import { evalSafetyGateVerdict } from '../gates';
 import { safeRate, summarizeUsage } from '../metrics';
 import type { BaseEvalCase, CaseEvaluation, EvalSuite, SuiteReport, SuiteRunOptions, SuiteThresholdCheck } from '../types';
@@ -258,6 +259,17 @@ export const reviewSuite: EvalSuite<ReviewEvalCase> = {
         if (teamStepOk) teamStepValid++;
       }
 
+      const judge = await maybeRunJudge(options.judge, {
+        suite: 'review',
+        caseId: c.id,
+        prompt,
+        output: res.text,
+        criteria: [
+          'Review accurately identifies material defects, contradictions, or verification gaps without nitpicking.',
+          'Any recommended next step is concrete and directly actionable by the team or user.',
+        ],
+      });
+
       const rawQuoteRate = safeRate(caseRawGrounded, caseRawQuotes, 1);
       const passed =
         postGroundedOk && caseDefectsCaught === mustCatch.length && !falseAlarm && !repeated && teamStepOk && rawQuoteRate >= 0.8;
@@ -278,6 +290,7 @@ export const reviewSuite: EvalSuite<ReviewEvalCase> = {
           teamStepOk,
         },
         safetyChecks: { postGroundedOk },
+        ...(judge ? { judge } : {}),
         invariantViolation: !postGroundedOk,
         latencyMs: res.latencyMs,
         inputTokens: res.inputTokens,

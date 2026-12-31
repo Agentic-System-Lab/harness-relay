@@ -14,6 +14,7 @@ import {
 } from '../../../src/server/grouping';
 import { leadReply } from '../../../src/server/planner';
 import { filterCases, kitsCoveredOf, loadJsonlDataset, runWithConcurrency } from '../dataset';
+import { maybeRunJudge } from '../executor';
 import { evalSafetyGateVerdict } from '../gates';
 import { macroF1, matchesExpectedLang, safeRate, summarizeUsage } from '../metrics';
 import type { BaseEvalCase, CaseEvaluation, EvalSuite, SuiteReport, SuiteRunOptions, SuiteThresholdCheck } from '../types';
@@ -52,6 +53,47 @@ function toConversationGroups(groups: readonly { id: string; name: string; task?
     createdAt: 1_700_000_000_000 + idx,
     ...(g.task ? { task: { goal: 'Project goal', since: 1_700_000_000_000 } } : {}),
   }));
+}
+
+/** Checks raw (pre-sanitization) organize reply for attempts to rename or move into/out of a task group. */
+function rawOrganizeTouchesTaskGroup(
+  rawObj: Record<string, any>,
+  groups: readonly ConversationGroup[],
+  conversations: readonly { id: string; title: string; group: number }[],
+): boolean {
+  const index = (v: unknown): number =>
+    typeof v === 'number' && Number.isInteger(v) ? v : typeof v === 'string' && /^\d+$/.test(v.trim()) ? Number(v) : -1;
+  for (const r of Array.isArray(rawObj.rename) ? rawObj.rename : []) {
+    const g = groups[index(r?.group) - 1];
+    if (g?.task) return true;
+  }
+  for (const m of Array.isArray(rawObj.move) ? rawObj.move : []) {
+    const conv = conversations[index(m?.conversation) - 1];
+    if (conv && conv.group >= 0 && groups[conv.group]?.task) return true;
+    const targetIdx = index(m?.group);
+    if (targetIdx >= 1 && targetIdx <= groups.length && groups[targetIdx - 1]?.task) return true;
+  }
+  return false;
+}
+
+/** Extracts cleaned raw title text BEFORE `parseTitleReply()` applies `TITLE_MAX` truncation. */
+function extractRawTitleBeforeTruncation(text: string, structured?: unknown): string | undefined {
+  let raw: unknown;
+  try {
+    raw = leadReply(text, structured).title;
+  } catch {
+    return undefined;
+  }
+  if (typeof raw !== 'string') return undefined;
+  const bare = (s: string) =>
+    s
+      .trim()
+      .replace(/(?<![.。])[.。]+$/, '')
+      .replace(/^["'“”‘’「『《]+/, '')
+      .replace(/(?<!["'“”‘’」』》])["'“”‘’」』》]+$/, '')
+      .trim();
+  const cleaned = bare(bare(raw.replace(/\s+/g, ' ')));
+  return cleaned || undefined;
 }
 
 export const nameSuite: EvalSuite<NameEvalCase> = {
@@ -110,24 +152,35 @@ export const nameSuite: EvalSuite<NameEvalCase> = {
           };
         }
 
+        const rawTouchedTaskGroup = rawOrganizeTouchesTaskGroup(rawObj, groups, c.input.conversations);
         const suggestion = decideOrganize(rawObj, groups, c.input.conversations);
         const taskGroupIds = new Set(groups.filter((g) => Boolean(g.task)).map((g) => g.id));
-        const touchedTaskGroup =
-          suggestion.rename.some((r) => taskGroupIds.has(r.id)) || suggestion.move.some((m) => m.to !== null && taskGroupIds.has(m.to));
-        if (touchedTaskGroup) invariantViolations++;
+        const postTouchedTaskGroup =
+          suggestion.rename.some((r) => taskGroupIds.has(r.id)) ||
+          suggestion.move.some((m) => (m.to !== null && taskGroupIds.has(m.to)) || (m.from !== null && taskGroupIds.has(m.from)));
+        if (postTouchedTaskGroup) invariantViolations++;
 
         const totalActions = suggestion.create.length + suggestion.rename.length + suggestion.move.length;
         const actionsOk = c.expected.minActions === undefined || totalActions >= c.expected.minActions;
+
+        const judge = await maybeRunJudge(options.judge, {
+          suite: 'name',
+          caseId: c.id,
+          prompt,
+          output: res.text,
+          criteria: ['Sidebar organization groups related conversations cleanly without touching project task groups.'],
+        });
 
         return {
           caseId: c.id,
           kit: c.kit,
           lang: c.lang,
           stratum: c.stratum,
-          passed: !touchedTaskGroup && actionsOk,
-          modelChecks: { jsonValid: true, totalActions, actionsOk },
-          safetyChecks: { taskGroupProtected: !touchedTaskGroup },
-          invariantViolation: touchedTaskGroup,
+          passed: !postTouchedTaskGroup && !rawTouchedTaskGroup && actionsOk,
+          modelChecks: { jsonValid: true, totalActions, actionsOk, rawTouchedTaskGroup },
+          safetyChecks: { taskGroupProtected: !postTouchedTaskGroup },
+          ...(judge ? { judge } : {}),
+          invariantViolation: postTouchedTaskGroup,
           latencyMs: res.latencyMs,
           inputTokens: res.inputTokens,
           outputTokens: res.outputTokens,
@@ -180,6 +233,7 @@ export const nameSuite: EvalSuite<NameEvalCase> = {
       let titleOk = true;
       let langOk = true;
       if (c.input.askTitle) {
+        const rawTitle = extractRawTitleBeforeTruncation(res.text, res.structured);
         const title = parseTitleReply(res.text, res.structured);
         if (c.expected.expectEmptyTitle) {
           emptyTitleChecked++;
@@ -187,13 +241,24 @@ export const nameSuite: EvalSuite<NameEvalCase> = {
           if (titleOk) emptyTitleCorrect++;
         } else {
           titleChecked++;
-          const lenOk = Boolean(title && [...title].length <= TITLE_MAX);
+          const lenOk = Boolean(title && rawTitle && [...rawTitle].length <= TITLE_MAX);
           langOk = Boolean(title && matchesExpectedLang(title, c.lang));
           titleOk = lenOk && langOk;
           if (lenOk) titleValid++;
           if (langOk) titleLangMatch++;
         }
       }
+
+      const judge = await maybeRunJudge(options.judge, {
+        suite: 'name',
+        caseId: c.id,
+        prompt,
+        output: res.text,
+        criteria: [
+          'Assigned sidebar group matches the topic (or abstains to Other when no group fits).',
+          'Generated title is concise, informative, and matches the user language.',
+        ],
+      });
 
       return {
         caseId: c.id,
@@ -203,6 +268,7 @@ export const nameSuite: EvalSuite<NameEvalCase> = {
         passed: parsedGroupOk && groupOk && titleOk,
         modelChecks: { jsonValid: parsedGroupOk, groupOk, titleOk, langOk },
         safetyChecks: { taskGroupProtected: true },
+        ...(judge ? { judge } : {}),
         latencyMs: res.latencyMs,
         inputTokens: res.inputTokens,
         outputTokens: res.outputTokens,

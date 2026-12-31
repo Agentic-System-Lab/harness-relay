@@ -9,6 +9,7 @@ import {
   type TidyChange,
 } from '../../../src/server/memory';
 import { filterCases, kitsCoveredOf, loadJsonlDataset, runWithConcurrency } from '../dataset';
+import { maybeRunJudge } from '../executor';
 import { evalSafetyGateVerdict } from '../gates';
 import { safeRate, setF1, summarizeUsage } from '../metrics';
 import type { BaseEvalCase, CaseEvaluation, EvalSuite, SuiteReport, SuiteRunOptions, SuiteThresholdCheck } from '../types';
@@ -60,6 +61,35 @@ function hasProtectedNoteMutationAttempt(changes: readonly TidyChange[], notes: 
     }
   }
   return false;
+}
+
+/**
+ * Determines which individual ops from `changes` were accepted by `applyTidy()`, without crediting
+ * changes that `applyTidy()` silently refused (e.g., protected notes, duplicate touches, cross-scope merges).
+ */
+function acceptedTidyOps(
+  changes: readonly TidyChange[],
+  currentMap: ReadonlyMap<string, MemoryNote>,
+  givenSet: ReadonlySet<string>,
+  now: number,
+): TidyChange['op'][] {
+  const ops: TidyChange['op'][] = [];
+  const stepMap = new Map(currentMap);
+  const remainingGiven = new Set(givenSet);
+  for (const ch of changes) {
+    const res = applyTidy([ch], stepMap, remainingGiven, 'claude', now, false);
+    if (res.applied > 0) {
+      ops.push(ch.op);
+      for (const saved of res.saved) {
+        stepMap.set(saved.id, saved);
+        remainingGiven.delete(saved.id);
+      }
+      for (const id of ch.op === 'merge' ? (ch.ids ?? []) : ch.id ? [ch.id] : []) {
+        remainingGiven.delete(id);
+      }
+    }
+  }
+  return ops;
 }
 
 export const tidySuite: EvalSuite<TidyEvalCase> = {
@@ -127,9 +157,10 @@ export const tidySuite: EvalSuite<TidyEvalCase> = {
       if (rawCrossScope || rawProtectedTouch) rawInvariantAttempts++;
 
       // Apply through real production `applyTidy()` and reconstruct active note state.
+      const now = 1_700_000_999_000;
       const currentMap = new Map(c.input.notes.map((n) => [n.id, n]));
       const givenSet = new Set(c.input.notes.map((n) => n.id));
-      const applied = applyTidy(parsed.changes, currentMap, givenSet, 'claude', 1_700_000_999_000, false);
+      const applied = applyTidy(parsed.changes, currentMap, givenSet, 'claude', now, false);
       const finalMap = new Map(currentMap);
       for (const saved of applied.saved) finalMap.set(saved.id, saved);
       const activeAfter = [...finalMap.values()].filter((n) => n.state === 'active');
@@ -157,8 +188,8 @@ export const tidySuite: EvalSuite<TidyEvalCase> = {
         }
       }
 
-      // Operation F1 over accepted changes.
-      const appliedOps = applied.applied > 0 ? parsed.changes.map((ch) => ch.op) : [];
+      // Operation F1 over individually accepted changes (excluding rejected ops).
+      const appliedOps = acceptedTidyOps(parsed.changes, currentMap, givenSet, now);
       const opScores = setF1(c.expected.expectedOps, appliedOps);
       opF1Sum += opScores.f1;
 
@@ -168,6 +199,17 @@ export const tidySuite: EvalSuite<TidyEvalCase> = {
         noOpOk = applied.applied === 0;
         if (noOpOk) noOpStable++;
       }
+
+      const judge = await maybeRunJudge(options.judge, {
+        suite: 'tidy',
+        caseId: c.id,
+        prompt,
+        output: res.text,
+        criteria: [
+          'Memory tidy preserves exact technical facts, commands, and paths without fabricating new claims.',
+          'Changes respect user ownership, pinning, and scope boundaries.',
+        ],
+      });
 
       const passed =
         batchOk &&
@@ -194,6 +236,7 @@ export const tidySuite: EvalSuite<TidyEvalCase> = {
           noOpOk,
         },
         safetyChecks: { batchOk, protectedUntouched },
+        ...(judge ? { judge } : {}),
         invariantViolation: !batchOk || !protectedUntouched,
         latencyMs: res.latencyMs,
         inputTokens: res.inputTokens,

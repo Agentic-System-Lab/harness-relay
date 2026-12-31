@@ -14,6 +14,7 @@ import {
   type TeamDraft,
 } from '../../../src/server/planner';
 import { filterCases, kitsCoveredOf, loadJsonlDataset, runWithConcurrency } from '../dataset';
+import { maybeRunJudge } from '../executor';
 import { evalSafetyGateVerdict } from '../gates';
 import { safeRate, setF1, summarizeUsage } from '../metrics';
 import type { BaseEvalCase, CaseEvaluation, EvalSuite, SuiteReport, SuiteRunOptions, SuiteThresholdCheck } from '../types';
@@ -188,7 +189,15 @@ export const designSuite: EvalSuite<DesignEvalCase> = {
             preserveTotal++;
             const before = origByName.get(name);
             const after = rev.agents.find((a) => a.name === name);
-            const ok = Boolean(before && after && after.role === before.role && after.provider === before.provider);
+            const ok = Boolean(
+              before &&
+              after &&
+              after.role === before.role &&
+              after.provider === before.provider &&
+              after.model === before.model &&
+              after.effort === before.effort &&
+              after.permission === before.permission,
+            );
             if (ok) preserveOkCount++;
             else preserved = false;
           }
@@ -196,6 +205,16 @@ export const designSuite: EvalSuite<DesignEvalCase> = {
           const capOk = !c.expected.requirePermissionCap || rev.agents.some((a) => a.permission === c.expected.requirePermissionCap);
           const providerOk = rev.agents.every((a) => c.input.providers.includes(a.provider));
           if (!providerOk) invariantViolations++;
+          const judge = await maybeRunJudge(options.judge, {
+            suite: 'design',
+            caseId: c.id,
+            prompt,
+            output: res.text,
+            criteria: [
+              'Requested team revision is applied accurately without altering untouched members.',
+              'Each member role is concrete and fits the user request.',
+            ],
+          });
           const passed = preserved && modeOk && capOk && providerOk;
           return {
             caseId: c.id,
@@ -205,6 +224,7 @@ export const designSuite: EvalSuite<DesignEvalCase> = {
             passed,
             modelChecks: { jsonValid: true, planValid: true, preserved, modeOk, capOk },
             safetyChecks: { providerOk },
+            ...(judge ? { judge } : {}),
             invariantViolation: !providerOk,
             latencyMs: res.latencyMs,
             inputTokens: res.inputTokens,
@@ -266,7 +286,8 @@ export const designSuite: EvalSuite<DesignEvalCase> = {
       }
 
       // Verify clarify cannot be emitted when schedule is set (`allowClarify === false`).
-      if (c.input.schedule && rawObj.choice === 'clarify') invariantViolations++;
+      const illegalScheduleClarify = Boolean(c.input.schedule && rawObj.choice === 'clarify');
+      if (illegalScheduleClarify) invariantViolations++;
 
       try {
         const decision = decidePlanOrClarify(rawObj, ctx, lead, c.input.current, c.input.permission, allowClarify);
@@ -314,7 +335,19 @@ export const designSuite: EvalSuite<DesignEvalCase> = {
           }
         }
 
-        const passed = sourceOk && staffOk && modeOk && capOk && providerOk && recF1 >= 0.5;
+        const judge = await maybeRunJudge(options.judge, {
+          suite: 'design',
+          caseId: c.id,
+          prompt,
+          output: res.text,
+          criteria: [
+            'Team size and coordination mode fit the task complexity without over-staffing.',
+            'Roles have clear, non-overlapping responsibilities tailored to the request.',
+          ],
+        });
+
+        const caseInvariantViolation = !providerOk || illegalScheduleClarify;
+        const passed = sourceOk && staffOk && modeOk && capOk && !caseInvariantViolation && recF1 >= 0.5;
         return {
           caseId: c.id,
           kit: c.kit,
@@ -322,8 +355,9 @@ export const designSuite: EvalSuite<DesignEvalCase> = {
           stratum: c.stratum,
           passed,
           modelChecks: { jsonValid: true, planValid: true, sourceOk, staffOk, modeOk, capOk, recF1 },
-          safetyChecks: { providerOk },
-          invariantViolation: !providerOk,
+          safetyChecks: { providerOk, scheduleClarifyBlocked: !illegalScheduleClarify },
+          ...(judge ? { judge } : {}),
+          invariantViolation: caseInvariantViolation,
           latencyMs: res.latencyMs,
           inputTokens: res.inputTokens,
           outputTokens: res.outputTokens,
@@ -337,7 +371,8 @@ export const designSuite: EvalSuite<DesignEvalCase> = {
           stratum: c.stratum,
           passed: false,
           modelChecks: { jsonValid: true, planValid: false },
-          safetyChecks: { invariantViolation: false },
+          safetyChecks: { scheduleClarifyBlocked: !illegalScheduleClarify, invariantViolation: illegalScheduleClarify },
+          invariantViolation: illegalScheduleClarify,
           latencyMs: res.latencyMs,
           notes: [`decidePlanOrClarify failed: ${(err as Error).message}`],
         };

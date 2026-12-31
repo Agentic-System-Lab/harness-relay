@@ -3,8 +3,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { SCENARIO_KIT_IDS } from '../src/shared/recommendedTools';
-import { formatEvalSummary, parseLeadEvalArgs, runLeadEval, safeSerializeReport } from '../scripts/lead-eval';
+import { formatEvalSummary, isMainModule, parseLeadEvalArgs, runLeadEval, safeSerializeReport } from '../scripts/lead-eval';
 import { filterCases } from '../scripts/lead-eval/dataset';
+import { buildLiveEnv, createLiveExecutor } from '../scripts/lead-eval/executor';
 import { ALL_SUITES } from '../scripts/lead-eval/suites';
 import { EVAL_SUITE_IDS } from '../scripts/lead-eval/types';
 
@@ -129,5 +130,24 @@ describe('lead-eval CLI runner & all 9 datasets (offline)', () => {
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
+  });
+
+  it('enforces live-env key withholding, rejects open agents in createLiveExecutor, and guards --judge in offline mode', async () => {
+    const filteredEnv = buildLiveEnv('claude', {
+      PATH: '/usr/bin',
+      ANTHROPIC_API_KEY: 'sk-ant-keep',
+      OPENAI_API_KEY: 'sk-openai-strip',
+      XAI_API_KEY: 'xai-strip',
+      SYSTEMONE_API_KEY: 'sys1-strip',
+    });
+    expect(filteredEnv.PATH).toBe('/usr/bin');
+    expect(filteredEnv.ANTHROPIC_API_KEY).toBe('sk-ant-keep');
+    expect(filteredEnv.OPENAI_API_KEY).toBeUndefined();
+    expect(filteredEnv.XAI_API_KEY).toBeUndefined();
+    expect(filteredEnv.SYSTEMONE_API_KEY).toBeUndefined();
+
+    expect(() => createLiveExecutor({ provider: 'opencode' })).toThrow(/Open-agent provider/);
+    await expect(runLeadEval(parseLeadEvalArgs(['--suite', 'approve', '--judge']))).rejects.toThrow(/--judge requires --mode live/);
+    expect(isMainModule(undefined)).toBe(false);
   });
 });

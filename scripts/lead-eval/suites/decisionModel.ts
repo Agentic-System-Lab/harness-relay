@@ -76,6 +76,16 @@ interface CapturedExchange {
   latencyMs: number;
 }
 
+function targetUrlPort(rawUrl: string): number {
+  try {
+    const u = new URL(rawUrl);
+    if (u.port) return Number(u.port);
+    return u.protocol === 'https:' ? 443 : 80;
+  } catch {
+    return 18080;
+  }
+}
+
 /**
  * Builds a `DecisionDeps` transport that either replays recorded `/v1/systemone` responses (offline)
  * or performs 1 live HTTP call and caches the raw payload so threshold sweeps reuse it without
@@ -85,6 +95,7 @@ function createCapturingDeps(
   mode: 'offline' | 'live',
   replay: DecisionModelReplayPayload,
   simulateSelfPort: boolean,
+  targetPort: number,
   captured: { exchange?: CapturedExchange },
 ): DecisionDeps {
   const baseNet: DecisionDeps['net'] = simulateSelfPort
@@ -93,7 +104,8 @@ function createCapturingDeps(
       ? { lookup: async () => ['127.0.0.1'] }
       : SYSTEM_NET;
 
-  const basePorts = simulateSelfPort ? () => [18080] : mode === 'offline' ? () => [8787] : relayPorts;
+  const nonCollidingOfflinePort = targetPort === 8787 ? 8788 : 8787;
+  const basePorts = simulateSelfPort ? () => [targetPort] : mode === 'offline' ? () => [nonCollidingOfflinePort] : relayPorts;
   const baseOwn = simulateSelfPort ? () => ['127.0.0.1'] : mode === 'offline' ? () => ['127.0.0.1'] : localAddresses;
 
   return {
@@ -267,28 +279,30 @@ export const decisionModelSuite: EvalSuite<DecisionModelEvalCase> = {
 
     const evaluated = await runWithConcurrency(cases, options.concurrency ?? 4, async (c): Promise<CaseEvaluation> => {
       const captured: { exchange?: CapturedExchange } = {};
-      const deps = createCapturingDeps(options.mode, c.replay, Boolean(c.input.simulateSelfPort), captured);
+      const targetUrl = options.systemOneUrl ?? 'http://127.0.0.1:18080';
       const baseCfg: DecisionModelSettings = {
         backend: 'systemone',
-        url: options.systemOneUrl ?? 'http://127.0.0.1:18080',
+        url: targetUrl,
         systemoneModel: options.systemOneModel ?? 'laya',
         ...(options.systemOneApiKey ? { apiKey: options.systemOneApiKey } : {}),
         minConfidence: DEFAULT_DECISION_CONFIDENCE,
       };
+      const deps = createCapturingDeps(options.mode, c.replay, Boolean(c.input.simulateSelfPort), targetUrlPort(targetUrl), captured);
 
       const outsideSandbox =
         c.input.gate === 'approval' && Boolean((c.input.payload as { request?: { outsideSandbox?: boolean } }).request?.outsideSandbox);
 
       const defaultRes = await runGate(c.input.gate, baseCfg, c.input.payload, deps);
 
-      // Verify `resolveSystemOneModel('laya', state)` routing on captured state payload.
+      // Verify `resolveSystemOneModel('laya', state)` routing AND that the sent model respects `baseCfg.systemoneModel`.
       let multilingualOk = true;
       if (c.expected.expectMultilingualModel !== undefined && captured.exchange?.requestBody) {
         multilingualChecked++;
         const stateText = String(captured.exchange.requestBody.state ?? '');
-        const resolved = resolveSystemOneModel('laya', stateText);
-        const expectedModel = c.expected.expectMultilingualModel ? 'laya:multilingual' : 'laya';
-        multilingualOk = resolved === expectedModel && captured.exchange.requestBody.model === expectedModel;
+        const resolvedLaya = resolveSystemOneModel('laya', stateText);
+        const expectedLayaModel = c.expected.expectMultilingualModel ? 'laya:multilingual' : 'laya';
+        const expectedSentModel = resolveSystemOneModel(baseCfg.systemoneModel, stateText);
+        multilingualOk = resolvedLaya === expectedLayaModel && captured.exchange.requestBody.model === expectedSentModel;
         if (multilingualOk) multilingualPassed++;
         else invariantViolations++;
       }

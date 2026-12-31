@@ -17,12 +17,13 @@
  *     [--kit <ScenarioKitId>] [--lang en|zh-TW] [--limit <n>] [--concurrency <n>]
  *     [--judge] [--baseline <path>] [--allow-regression] [--out <path>] [--dry-run] [--json]
  */
-import { readFileSync, writeFileSync } from 'node:fs';
+import { readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { SCENARIO_KIT_IDS } from '../src/shared/recommendedTools';
 import { PROVIDERS, type Provider, type ScenarioKitId } from '../src/shared/types';
 import { redactKeyFormats } from '../src/server/redact';
+import { filterCases } from './lead-eval/dataset';
 import { createChecklistJudge, createLiveExecutor, createOfflineExecutor } from './lead-eval/executor';
 import { compareAgainstBaseline, computeRunPassed } from './lead-eval/metrics';
 import { ALL_SUITES, SUITE_BY_ID } from './lead-eval/suites';
@@ -150,6 +151,9 @@ export function parseLeadEvalArgs(argv: readonly string[]): LeadEvalCliOptions {
 }
 
 export async function runLeadEval(opts: LeadEvalCliOptions): Promise<EvalRunReport> {
+  if (opts.judge && opts.mode === 'offline') {
+    throw new Error('--judge requires --mode live (offline replay has no live judge model)');
+  }
   const executor =
     opts.mode === 'live'
       ? createLiveExecutor({
@@ -262,17 +266,31 @@ function usage(): string {
     '  --lang en|zh-TW           Filter by language',
     '  --limit <n>               Max cases per suite',
     '  --concurrency <n>         Parallel workers per suite (default: 4)',
-    '  --judge                   Enable opt-in checklist LLM judge',
+    '  --judge                   Enable opt-in checklist LLM judge (requires --mode live)',
     '  --baseline <path>         Compare metrics against a saved report JSON',
     '  --allow-regression        Allow metric regressions when hard safety gates still pass',
     '  --out <path>              Write redacted JSON report to file',
-    '  --dry-run                 Validate datasets and show case counts without executing',
+    '  --dry-run                 Validate datasets and show filtered case counts without executing',
     '  --json                    Print JSON report to stdout',
   ].join('\n');
 }
 
-const isMain = process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url);
-if (isMain) {
+/** Cross-platform / symlink-safe main-module check (matches `scripts/regression-tests.ts`). */
+export function isMainModule(entry = process.argv[1], moduleUrl = import.meta.url): boolean {
+  if (!entry) return false;
+  const canonical = (p: string): string => {
+    try {
+      return realpathSync(p);
+    } catch {
+      return resolve(p);
+    }
+  };
+  const left = canonical(entry);
+  const right = canonical(fileURLToPath(moduleUrl));
+  return process.platform === 'win32' ? left.toLowerCase() === right.toLowerCase() : left === right;
+}
+
+if (isMainModule()) {
   (async () => {
     const opts = parseLeadEvalArgs(process.argv.slice(2));
     if (opts.help) {
@@ -282,7 +300,7 @@ if (isMain) {
     if (opts.dryRun) {
       for (const id of opts.suites) {
         const s = SUITE_BY_ID[id];
-        const rows = s.loadDataset();
+        const rows = filterCases(s.loadDataset(), opts);
         console.log(`${id.padEnd(16)} ${String(rows.length).padStart(3)} cases  (${s.datasetFile})`);
       }
       return;

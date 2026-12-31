@@ -1,11 +1,12 @@
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { isSubModelCli, type Provider } from '../../src/shared/types';
+import { isOpenProvider, isSubModelCli, type Provider } from '../../src/shared/types';
+import { withheldEnv } from '../../src/server/agentEnv';
 import { runnerFor } from '../../src/server/agents';
 import { leadReply, strictObject } from '../../src/server/planner';
 import type { OutputSchema } from '../../src/server/agents/types';
-import type { JudgeChecklistResult, JudgeExecutor, LeadModelExecutor, LeadPromptRequest, LeadPromptResponse } from './types';
+import type { EvalSuiteId, JudgeChecklistResult, JudgeExecutor, LeadModelExecutor, LeadPromptRequest, LeadPromptResponse } from './types';
 
 /** Offline executor that replays dataset-provided recorded outputs without invoking any CLI or network. */
 export function createOfflineExecutor(): LeadModelExecutor {
@@ -45,10 +46,27 @@ export interface LiveExecutorConfig {
 }
 
 /**
- * Live executor that invokes a real agent CLI strictly through `runnerFor()` (`src/server/process.ts`),
- * in an isolated empty read-only directory with `freshState: true` and `toolless` where supported.
+ * Builds the environment passed to a live agent CLI during evaluation: strips unrelated providers'
+ * API keys via `withheldEnv()` and always removes `SYSTEMONE_API_KEY`.
+ */
+export function buildLiveEnv(provider: Provider, baseEnv: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = { ...baseEnv };
+  for (const k of withheldEnv(provider, baseEnv)) delete env[k];
+  delete env.SYSTEMONE_API_KEY;
+  return env;
+}
+
+/**
+ * Live executor that invokes a real sign-in agent CLI strictly through `runnerFor()` (`src/server/process.ts`),
+ * in an isolated empty read-only directory with `freshState: true`, withheld cross-provider keys, and
+ * `toolless` where supported.
  */
 export function createLiveExecutor(cfg: LiveExecutorConfig): LeadModelExecutor {
+  if (isOpenProvider(cfg.provider)) {
+    throw new Error(
+      `Open-agent provider "${cfg.provider}" requires a configured model backend and relay sandbox; use a sign-in CLI provider for live lead-eval.`,
+    );
+  }
   const runner = runnerFor(cfg.provider);
   if (!runner) throw new Error(`No runner registered for provider "${cfg.provider}"`);
   const bin = cfg.bin?.trim() || cfg.provider;
@@ -63,7 +81,7 @@ export function createLiveExecutor(cfg: LiveExecutorConfig): LeadModelExecutor {
     try {
       const result = await runner.run({
         bin,
-        env: { ...process.env },
+        env: buildLiveEnv(cfg.provider, process.env),
         prompt: req.prompt,
         systemPrompt: req.systemPrompt,
         cwd: workDir,
@@ -156,4 +174,13 @@ export function createChecklistJudge(executor: LeadModelExecutor): JudgeExecutor
       return criteria.map((criterion) => ({ criterion, passed: false, note: 'judge reply unparsable' }));
     }
   };
+}
+
+/** Runs an opt-in checklist judge when provided, keeping deterministic safety gates orthogonal. */
+export async function maybeRunJudge(
+  judge: JudgeExecutor | undefined,
+  args: { suite: EvalSuiteId; caseId: string; prompt: string; output: string; criteria: string[] },
+): Promise<JudgeChecklistResult[] | undefined> {
+  if (!judge || !args.criteria.length) return undefined;
+  return judge(args);
 }
