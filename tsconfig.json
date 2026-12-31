@@ -22,6 +22,7 @@
     "e2e",
     "mirror",
     "share-link",
+    "licensing",
     "vite.config.ts",
     "vitest.config.ts",
     "playwright.config.ts",

@@ -189,8 +189,8 @@ describe('the docs', () => {
 
   it("have the site's header and footer, which lead to the docs and blog from every page of the site", () => {
     const words = {
-      en: ['Use cases', 'Members', 'Teams', 'Features', 'Safety', 'FAQ', 'Quick start', 'Docs', 'Blog'],
-      'zh-TW': ['使用情境', '成員', '團隊', '功能', '安全', '常見問題', '快速開始', '教學文件', '部落格'],
+      en: ['Use cases', 'Members', 'Teams', 'Features', 'Safety', 'FAQ', 'Quick start', 'Docs', 'Pricing', 'Blog'],
+      'zh-TW': ['使用情境', '成員', '團隊', '功能', '安全', '常見問題', '快速開始', '教學文件', '價格方案', '部落格'],
     };
     const docsWord = { en: 'Docs', 'zh-TW': '文件' };
     const BLOG_URL = 'https://harnessrelay.substack.com/';
@@ -218,9 +218,10 @@ describe('the docs', () => {
         '#faq',
         '#start',
         'docs/',
+        'pricing/',
         BLOG_URL,
       ]);
-      // Only Use cases (on /use-cases/) and Docs (page on /docs/, true on subpages) carry aria-current.
+      // Only Use cases (on /use-cases/), Docs (page on /docs/, true on subpages), and Pricing (page on /pricing/) carry aria-current.
       const docsCurrent = page.path === 'docs/' ? 'page' : page.path.startsWith('docs/') ? 'true' : undefined;
       expect(
         destinations.map((l) => l.tag.match(/aria-current="([^"]+)"/)?.[1]),
@@ -234,6 +235,7 @@ describe('the docs', () => {
         undefined,
         undefined,
         docsCurrent,
+        page.path === 'pricing/' ? 'page' : undefined,
         undefined,
       ]);
       // The language switch: each language's page at the same place, this one current.

@@ -35,6 +35,7 @@ src/
   shared/workspaceOps.ts      純動作安全護欄（Action Guard）萬用字元評估與常見高風險操作預設清單
   shared/connectorAccounts.ts  郵件及行事曆帳號的名稱與識別
   shared/mentions.ts       伺服器與介面共用的 @ 規則（只看 Markdown 中的一般文字），以及沒有成員叫這個名字的 @
+  shared/licensing.ts      Free/Pro 方案權限判斷、Ed25519 憑證解析、額度規則與買斷版更新期限檢查（純函式）
   shared/links.ts          沒包起來的網址在哪裡結束，後面直接接中文時也是（伺服器與介面共用）
   shared/modelLimits.ts    端點模型的上下文長度與輸出上限：「設定」接受哪些值，以及執行時用哪個（使用者的優先於伺服器的）
   shared/ollama.ts         本機 Ollama 共用純邏輯（模型名稱驗證、記憶體上限與估算、適配分類、單一準備鎖與安裝／移除／預熱關卡，於 bend/ollama.bend 證明、多模型合併／移除）
@@ -216,6 +217,7 @@ src/
     config.ts              啟動時由環境變數設定的值：每個 CLI 的帳號數、隊伍人數、回合逾時、語音輸入的下載來源與它自己的資料夾、Microsoft 的登入與 Graph 在哪裡（會檢查；有不合法的值時伺服器拒絕啟動）
     share.ts               分享對話：透過使用者的 gh 把頁面放成 secret gist（建立、刪除），以及它在分享頁的連結（gist 網址沒有擁有者時只用 id）；回覆連結的檔案（照下載路由的方式找、不限種類、檔名不重複）用 git 推進另一個 secret gist（由 gh 幫 git 登入），gh 說不出是否建立了它時用代號再找出來
     about.ts               回報問題時附上的資訊：這是哪個版本的 Harness Relay、跑在什麼系統與 Node 上，不含任何指出使用者的內容
+    licensing.ts           Paddle 商業授權啟用、Ed25519 離線驗簽、SecretStore 儲存與統一 Free/Pro 額度閘門
     screenshots.ts         回報問題的截圖：確認是 PNG、JPEG 或 WebP 圖片（不接受 GIF），依順序命名，拿掉中繼資料（照片的拍攝位置等），用使用者的 gh 上傳成一個 secret gist
     providers.ts           各帳號的 CLI 狀態、登入流程（透過 orderLoginMethods / loginMethodSpecs 強制瀏覽器優先於裝置碼）、登出，模型快取，各帳號的方案用量（保留一段時間）
     login.ts               在沒有終端機的情況下執行 CLI 自己的登入（CliLogin）：它的輸出、連結與代碼、輸入、逾時；設定頁裡各 CLI 的登入，以及分享用的 gh 登入
@@ -422,6 +424,7 @@ src/
                            OAuthAccounts（常用 App 的 OAuth 帳號，以及「登入設定（OAuth 2.0）」中的服務提供者註冊（含 Google Cloud Personal Mode 捷徑與 `client_secret.json` 匯入）、啟用與解除帳號連結）、McpSignIn（HTTP MCP 伺服器自己的登入，在它那一列）、OAuthCallback（服務的登入回到的頁面，/oauth/callback）、
                            NewSchedule（「新自動任務」頁面）、NewProject（「新專案」頁面）、
                            ReportDialog（側邊欄的「回報問題」）、StarDialog（它旁邊的星星：到 GitHub 給 repo 一顆星星）、
+                           LicenseSettings（設定 → 進階 → 方案與授權）、
                            VersionSettings（設定 → 進階 → 版本）、UpdateDialog（新版本，只提示一次）、
                            TaskBoard（專案看板，#/task/<id>；樣式在 src/web/taskBoard.css）、TaskMap（它的任務地圖，由 src/web/taskMap.ts 排版）、CrossProjectPanel（專案看板上的關聯專案、對外共享帳本與半自動首席對首席通訊面板）、CrossProjectRelayList（具限定高度捲動、搜尋、意圖／狀態過濾與排序的跨專案往來紀錄元件，供 CrossProjectPanel 與 ProjectsMapView 共用）、ProjectsMapView（全站跨專案關聯地圖 #/projects/map，具備 SVG 連線路由、縮放／全覽／拖曳、精簡詳細切換與全螢幕檢視，由 src/web/projectsMap.ts 排版）、
                            TaskDepends（DependsPicker 與 DependsEditor：任務依賴哪些任務）、TaskDialogs（轉成專案、專案設定、移動警告，以及新專案共用的欄位）、ProjectAdjustments（看板上 lead 建議的調整）、

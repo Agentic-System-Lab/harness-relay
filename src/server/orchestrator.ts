@@ -2559,6 +2559,16 @@ export class Orchestrator {
   private readonly planner: PlannerSource;
   private readonly hasPlanner: boolean;
   private unsubscribeLead?: () => void;
+  private teamMemberCap?: (configuredMax: number) => number;
+
+  /** Registers an optional runtime ceiling on team member counts (used by Free/Pro licensing). */
+  setTeamMemberCap(fn: (configuredMax: number) => number): void {
+    this.teamMemberCap = fn;
+  }
+
+  private effectiveMaxTeamAgents(configuredMax: number): number {
+    return this.teamMemberCap ? this.teamMemberCap(configuredMax) : configuredMax;
+  }
 
   constructor(
     private store: Store,
@@ -4819,7 +4829,7 @@ export class Orchestrator {
       if (part.status !== 'pending') throw new HttpError(409, t().policyHandoff.alreadyAnswered);
       refusingAgent = msg.author.kind === 'agent' ? this.agentById(conv, msg.author.agentId) : undefined;
 
-      const maxAgents = this.settings.limits().maxTeamAgents;
+      const maxAgents = this.effectiveMaxTeamAgents(this.settings.limits().maxTeamAgents);
       const targetPaused = this.isPaused(option.provider);
       const available = Boolean(ctx?.available.includes(option.provider));
       const hasRoom = conv.agents.length < maxAgents;
@@ -12069,10 +12079,12 @@ export class Orchestrator {
     try {
       const rawCtx = await this.planner.context(conv.settings.cwd, conv.settings.extraCwds, true, designPerm);
       const liveLimits = this.settings.limits();
+      const cappedTeamMax = this.effectiveMaxTeamAgents(rawCtx.maxTeamAgents ?? liveLimits.maxTeamAgents);
+      const cappedAutoMax = Math.min(rawCtx.maxAutoTeamAgents ?? liveLimits.maxAutoTeamAgents, cappedTeamMax);
       ctx = {
         ...rawCtx,
-        maxTeamAgents: rawCtx.maxTeamAgents ?? liveLimits.maxTeamAgents,
-        maxAutoTeamAgents: rawCtx.maxAutoTeamAgents ?? liveLimits.maxAutoTeamAgents,
+        maxTeamAgents: cappedTeamMax,
+        maxAutoTeamAgents: cappedAutoMax,
       };
       this.activity(conv.id, msg, { type: 'tool_end', id: discovery, ok: true });
       run.abort.signal.throwIfAborted();
@@ -16707,10 +16719,12 @@ export class Orchestrator {
       // The folder the team will work in: the drawer's, saved or not.
       const rawCtx = await this.planner.context(place.cwd, place.extraCwds, false, revisePerm);
       const liveLimits = this.settings.limits();
+      const cappedTeamMax = this.effectiveMaxTeamAgents(rawCtx.maxTeamAgents ?? liveLimits.maxTeamAgents);
+      const cappedAutoMax = Math.min(rawCtx.maxAutoTeamAgents ?? liveLimits.maxAutoTeamAgents, cappedTeamMax);
       ctx = {
         ...rawCtx,
-        maxTeamAgents: rawCtx.maxTeamAgents ?? liveLimits.maxTeamAgents,
-        maxAutoTeamAgents: rawCtx.maxAutoTeamAgents ?? liveLimits.maxAutoTeamAgents,
+        maxTeamAgents: cappedTeamMax,
+        maxAutoTeamAgents: cappedAutoMax,
       };
       if (signal.aborted) throw stopped();
       const budgets = this.budgetStatusesFor(conv);

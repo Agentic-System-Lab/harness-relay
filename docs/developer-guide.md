@@ -35,6 +35,7 @@ src/
   shared/workspaceOps.ts      Pure Action Guard glob evaluator and common high-risk action guard presets
   shared/connectorAccounts.ts  labels and identities for mail and calendar accounts
   shared/mentions.ts       the @mention rule shared by the server and the UI (Markdown prose only), and the names no member has
+  shared/licensing.ts      pure Free/Pro entitlement evaluation, Ed25519 token parsing, quota rules, and perpetual update checks
   shared/links.ts          where a bare URL ends, also right before Chinese text written after it (server and UI)
   shared/modelLimits.ts    an endpoint model's context window and output limit: what Settings takes, and what a run uses (the user's over the server's)
   shared/ollama.ts         local Ollama pure helpers (model tag validation, memory budget & estimation, fit evaluation, single-flight preparation/install/uninstall/warm-up gates proved in bend/ollama.bend, multi-model merge/remove)
@@ -216,6 +217,7 @@ src/
     config.ts              what the environment sets at startup: accounts per CLI, team size, the turn timeout, voice input's download folders and its own folder, where Microsoft's sign-in and Graph are (checked; the server refuses to start on a value that is not valid)
     share.ts               sharing a conversation: the page as a secret gist through the user's gh (create, delete), its link on the viewer (by the id alone for a gist address without its owner); the files its replies link to (found as the download route finds them, of any kind, named apart) in a second secret gist that git pushes them into, signed in by gh, found again by its token when gh cannot say it made it
     about.ts               which Harness Relay this is and on what (its version, the system, Node), for a problem report: nothing that names the user
+    licensing.ts           Paddle Billing license activation, Ed25519 offline verification, SecretStore persistence, and single Free/Pro quota gate
     screenshots.ts         a problem report's screenshots: checked to be PNG, JPEG or WebP images (no GIF), named by their place, without their metadata (a photo's location), uploaded as one secret gist through the user's gh
     providers.ts           CLI status, login sessions (canonical browser-before-device ordering via orderLoginMethods / loginMethodSpecs) and logout per account, model cache, each account's plan usage (kept a while)
     login.ts               a CLI's own sign-in run without a terminal (CliLogin): its output, links and codes, input, timeout; the CLIs' in Settings and gh's for sharing
@@ -422,6 +424,7 @@ src/
                            OAuthAccounts (OAuth accounts in Common apps, plus provider registration with Google Cloud Personal Mode link & client_secret.json import, enablement and account disconnection in Sign-in settings), McpSignIn (an HTTP MCP server's own sign-in, in its row), OAuthCallback (the page a provider's sign-in comes back to, /oauth/callback),
                            NewSchedule (the New automation page), NewProject (the New project page),
                            ReportDialog (the sidebar's Report a problem), StarDialog (the star beside it: star the repository on GitHub),
+                           LicenseSettings (Settings → Advanced → Plan & license),
                            VersionSettings (Settings → Advanced → Version), UpdateDialog (a new version, offered once),
                            TaskBoard (a project's board, #/task/<id>; its styles in src/web/taskBoard.css), TaskMap (its map of tasks, laid out by src/web/taskMap.ts), CrossProjectPanel (linked projects, shared ledger surface, and semi-auto Lead-to-Lead relays on a project board), CrossProjectRelayList (bounded scrollable relay timeline with search, intent/status filters, and sorting shared by CrossProjectPanel and ProjectsMapView), ProjectsMapView (global Cross-Project Map at #/projects/map with SVG edge routing, zoom/fit/pan, density, and fullscreen overlay, laid out by src/web/projectsMap.ts),
                            TaskDepends (DependsPicker and DependsEditor: what a task depends on), TaskDialogs (Make it a project, Project settings, the move warning, and the fields New project shares with them), ProjectAdjustments (the lead's suggested adjustments on the board),

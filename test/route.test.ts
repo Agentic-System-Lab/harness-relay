@@ -184,6 +184,7 @@ describe('client routes', () => {
       advanced: [
         'advanced',
         'version',
+        'plan',
         'cwd',
         'voice',
         'tts',

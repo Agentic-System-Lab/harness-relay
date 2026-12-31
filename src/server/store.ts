@@ -3268,6 +3268,19 @@ export class Store {
   }
 
   /** Save an edited definition and its file changes together. Routine scheduler writes leave the originals alone. */
+  /** Total number of conversations with a schedule/automation (used for Free/Pro quota checks). */
+  countSchedules(): number {
+    const row = this.db.prepare('SELECT COUNT(*) AS n FROM schedules').get() as { n: number } | undefined;
+    return row?.n ?? 0;
+  }
+
+  /** Total number of active projects (task groups) (used for Free/Pro quota checks). */
+  countProjects(): number {
+    const row = this.db.prepare('SELECT COUNT(*) AS n FROM conversation_groups WHERE task_since IS NOT NULL').get() as
+      { n: number } | undefined;
+    return row?.n ?? 0;
+  }
+
   setSchedule(conv: Conversation, schedule: ConversationSchedule, add: AttachmentData[], remove: string[]): void {
     transaction(this.db, () => {
       this.saveSchedule({ ...conv, schedule });

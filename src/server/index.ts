@@ -23,7 +23,8 @@ import { findTailscale, inspectTailscale, resolvePhoneAddress, setupPersistentTa
 import { desktopParent } from './parent';
 import { parentFolderPicker } from './folderPicker';
 import { Updates } from './updates';
-import { relayVersion } from './about';
+import { bundledVersion, relayVersion } from './about';
+import { LicenseService } from './licensing';
 import { apiPort, DEFAULT_HOST, devWebPort, isDevRun } from './ports';
 import { killAll, runProcess } from './process';
 import { defaultInteractiveDeps } from './interactive';
@@ -586,6 +587,18 @@ const extraHosts = [
 ];
 // What the desktop app says of its updates, for the chat to show (only the version otherwise).
 const updates = new Updates(parent, relayVersion);
+const licensing = new LicenseService({
+  db,
+  secrets,
+  buildVersion: bundledVersion,
+  enforce: process.env.RELAY_LICENSE_ENFORCE !== 'off',
+  onChange: ({ updatesUntil }) => {
+    hub.emitGlobal({ type: 'license_changed', at: Date.now() });
+    parent?.send({ type: 'license-updates-until', updatesUntil });
+  },
+});
+orchestrator.setTeamMemberCap((configured) => licensing.effectiveMaxTeamAgents(configured));
+licensing.start();
 const desktopWsl = new DesktopWsl(parent);
 const clis = new CliInstaller(settings, { changed: (p) => providers.invalidate(p), busy: () => orchestrator.anyRunning() });
 // On Windows: the user's PATH put back, as it was before an install this server's last run did not see end.
@@ -680,6 +693,7 @@ const app = createApp({
   decisionManager,
   ollama,
   meetings,
+  licensing,
   ops: workspaceOps,
   channelTunnel,
   clis,
@@ -923,6 +937,7 @@ async function shutdown(code = 0): Promise<void> {
   providers.shutdown();
   openDryRun.shutdown();
   meetings.shutdown();
+  licensing.stop();
   voice.shutdown();
   tts.shutdown();
   decisionManager.stop();

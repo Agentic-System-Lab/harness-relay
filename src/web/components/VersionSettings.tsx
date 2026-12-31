@@ -82,6 +82,16 @@ export function VersionCard({ status, onUpdate, onRollback }: Props) {
               </a>
             </>
           )}
+          {!offer && status?.updateBlockedByLicense && (
+            <>
+              <a className="small" href="#/settings/plan">
+                {v.managePlan}
+              </a>
+              <a className="small" href={status.updateBlockedByLicense.changes} target="_blank" rel="noopener noreferrer">
+                {v.whatChanged}
+              </a>
+            </>
+          )}
         </div>
       )}
       {offer && asked === offer.version && (

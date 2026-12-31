@@ -597,6 +597,7 @@ export function settingsEntries(t: Messages, customAcp: readonly CustomAcpHarnes
 
   // Advanced, in page order.
   card('version', s.version.title, s.version.hint, 'version');
+  card('plan', s.plan.title, s.plan.subtitle, 'plan');
   card('cwd', s.cwd, s.cwdHint, 'cwd');
   entries.push(
     {

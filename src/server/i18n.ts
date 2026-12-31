@@ -2459,6 +2459,29 @@ const zhTW = {
     copilotDevice: ['GitHub 帳號（裝置代碼）', '開啟下方的 GitHub 連結，在任何一台裝置的瀏覽器輸入顯示的代碼並授權。'],
     museMeta: ['Meta 帳號', '開啟下方連結，在任何一台裝置的瀏覽器登入 Meta 帳號，確認頁面上的代碼和下方的一樣。'],
   } as Record<string, [string, string]>,
+  license: {
+    quotaProjects: (limit: number) => `Free 方案最多只能建立 ${limit} 個專案。升級至 Pro（月繳 US$9 或買斷 US$79）即可解除專案數量上限。`,
+    quotaMembers: (limit: number) =>
+      `Free 方案每個對話最多只能有 ${limit} 位成員。升級至 Pro（月繳 US$9 或買斷 US$79）即可解除成員數量上限。`,
+    quotaAutomations: (limit: number) =>
+      `Free 方案最多只能建立 ${limit} 個自動化排程。升級至 Pro（月繳 US$9 或買斷 US$79）即可解除數量上限。`,
+    quotaMeetingNotes: (limit: number) =>
+      `Free 方案最多只能保留 ${limit} 份會議筆記。刪除舊筆記或升級至 Pro（月繳 US$9 或買斷 US$79）即可解除上限。`,
+    keyRequired: '請輸入授權碼。',
+    keyNotFound: '找不到這組授權碼，請確認輸入是否正確。',
+    invalidToken: '授權憑證無效或簽章驗證失敗。',
+    wrongDevice: '這份離線授權憑證屬於另一台裝置。',
+    revoked: '此授權已被撤銷（例如已完成退款）。',
+    expired: '此 Pro 月繳訂閱已到期，請重新訂閱或改用 Pro 買斷方案。',
+    deviceLimitReached: (max: number) => `此授權已達裝置啟用上限（最多 ${max} 台）。請先反啟用一台既有裝置後再試。`,
+    deviceDeactivated: '此裝置的授權已被停用，請重新輸入授權碼啟用。',
+    noActiveLicense: '目前尚未啟用任何 Pro 授權。',
+    serverUnreachable: '無法連線至授權伺服器，請檢查網路連線後再試。',
+    activateFailed: '啟用授權失敗，請稍後再試。',
+    refreshFailed: '重新整理授權狀態失敗，請稍後再試。',
+    deactivateFailed: '反啟用裝置失敗，請稍後再試。',
+    portalFailed: '無法開啟帳單管理入口，請稍後再試或由 Paddle 購買信件開啟。',
+  },
 };
 
 export type ServerMessages = typeof zhTW;
@@ -4853,6 +4876,30 @@ const en: ServerMessages = {
       'Meta account',
       'Open the link below in a browser on any device, sign in to your Meta account, and check that the page shows the code below.',
     ],
+  },
+  license: {
+    quotaProjects: (limit) =>
+      `The Free plan includes up to ${limit} project. Upgrade to Pro (US$9/mo or US$79 one-time) for unlimited projects.`,
+    quotaMembers: (limit) =>
+      `The Free plan allows up to ${limit} members per conversation. Upgrade to Pro (US$9/mo or US$79 one-time) for larger teams.`,
+    quotaAutomations: (limit) =>
+      `The Free plan includes up to ${limit} automations. Upgrade to Pro (US$9/mo or US$79 one-time) for unlimited automations.`,
+    quotaMeetingNotes: (limit) =>
+      `The Free plan includes up to ${limit} meeting notes. Delete an older note or upgrade to Pro (US$9/mo or US$79 one-time) for unlimited meeting notes.`,
+    keyRequired: 'Enter a license key first.',
+    keyNotFound: 'That license key was not found. Double-check it and try again.',
+    invalidToken: 'The license token is invalid or failed signature verification.',
+    wrongDevice: 'That offline license token was issued for another device.',
+    revoked: 'This license has been revoked (for example, after a refund).',
+    expired: 'This Pro Monthly subscription has expired. Renew your subscription or switch to Pro Perpetual.',
+    deviceLimitReached: (max) => `This license is already active on ${max} devices. Deactivate an older device first and try again.`,
+    deviceDeactivated: 'This device was deactivated. Enter your license key again to reactivate.',
+    noActiveLicense: 'No Pro license is active on this device.',
+    serverUnreachable: 'Could not reach the licensing server. Check your network connection and try again.',
+    activateFailed: 'Could not activate that license key. Try again shortly.',
+    refreshFailed: 'Could not refresh the license status. Try again shortly.',
+    deactivateFailed: 'Could not deactivate that device. Try again shortly.',
+    portalFailed: 'Could not open the billing portal. Try again shortly or open it from your Paddle receipt email.',
   },
 };
 

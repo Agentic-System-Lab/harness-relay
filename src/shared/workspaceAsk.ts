@@ -45,6 +45,7 @@ export const WORKSPACE_ASK_SETTINGS_SECTIONS = [
   'theme',
   'advanced',
   'version',
+  'plan',
   'cwd',
   'voice',
   'tts',

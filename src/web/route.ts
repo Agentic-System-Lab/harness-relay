@@ -67,6 +67,7 @@ export const CATEGORY_SECTIONS = {
   advanced: [
     'advanced',
     'version',
+    'plan',
     'cwd',
     'voice',
     'tts',

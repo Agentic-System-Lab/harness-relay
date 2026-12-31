@@ -147,6 +147,12 @@ export class MeetingService {
     return Boolean(this.db.prepare('SELECT 1 FROM meetings WHERE conversation_id = ?').get(conversationId));
   }
 
+  /** Total number of saved meeting notes across all conversations (used for Free/Pro quota checks). */
+  count(): number {
+    const row = this.db.prepare('SELECT COUNT(*) AS n FROM meetings').get() as { n: number } | undefined;
+    return row?.n ?? 0;
+  }
+
   /** Returns the full meeting view for a conversation, or null when none exists yet. */
   get(conversationId: string): MeetingView | null {
     this.checkLease();

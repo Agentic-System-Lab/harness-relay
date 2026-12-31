@@ -146,6 +146,7 @@ import { AccountSignInProvider } from './OAuthAccounts';
 import { RecommendedTools } from './RecommendedTools';
 import { TemplateLibrary } from './TemplateLibrary';
 import { LibraryCategory, ToolsCard, useToolLibrary } from './ToolsSettings';
+import { LicenseCard } from './LicenseSettings';
 import { VersionCard } from './VersionSettings';
 import { VoiceCard } from './VoiceSettings';
 import { TtsCard } from './TtsSettings';
@@ -788,8 +789,9 @@ export function SettingsPage({
             </CategoryPanel>
 
             <CategoryPanel category="advanced" shown={shownCategory}>
-              {/* What is changed most first (the version, the default folder, voice input, the tool library), Labs last. */}
+              {/* What is changed most first (the version, plan & license, default folder, voice input), Labs last. */}
               <VersionCard status={update} onUpdate={onInstallUpdate} onRollback={onRollbackUpdate} />
+              <LicenseCard />
 
               <section className="card" id={sectionId('cwd')}>
                 <SectionTitle section="cwd">{t.settings.cwd}</SectionTitle>

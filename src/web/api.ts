@@ -173,6 +173,7 @@ import type {
   SkillRequest,
   LimitsSettingsPatch,
   LimitsSettingsView,
+  LicenseView,
   PreviewAutoCheckResult,
   PreviewAutoSetupRequest,
   PreviewDomainSettingsView,
@@ -1933,4 +1934,12 @@ export const api = {
   deleteChannel: (id: string) => request<{ ok: true }>('DELETE', `/api/channels/${encodeURIComponent(id)}`),
   testChannel: (id: string, b?: { eventType?: string; payload?: unknown }) =>
     request<{ ok: true; conversationId: string; messageId: string }>('POST', `/api/channels/${encodeURIComponent(id)}/test`, b ?? {}),
+
+  // Commercial licensing (Free / Pro Monthly / Pro Perpetual)
+  license: () => request<LicenseView>('GET', '/api/license'),
+  activateLicense: (licenseKey: string, deviceName?: string) =>
+    request<LicenseView>('POST', '/api/license/activate', { licenseKey, ...(deviceName ? { deviceName } : {}) }),
+  refreshLicense: () => request<LicenseView>('POST', '/api/license/refresh', {}),
+  deactivateLicense: (deviceId?: string) => request<LicenseView>('POST', '/api/license/deactivate', deviceId ? { deviceId } : {}),
+  licensePortal: () => request<{ url: string }>('POST', '/api/license/portal', {}),
 };
