@@ -688,6 +688,20 @@ const zhTW = {
   memoryDryRunSummary: (scanned: number, rule: number, near: number) =>
     `預覽掃描 ${scanned} 則使用中記憶：${rule} 則完全重複、${near} 則近重複候選。`,
 
+  // Experience distillation (Settings → Members → Lead member)
+  experienceOff: '經驗沈澱已關閉。',
+  experienceDreaming: '首席成員正在進行經驗沈澱，請等它完成。',
+  experienceDreamUnparsable: '首席成員的回覆裡沒有 JSON 格式的經驗沈澱結果。',
+  experienceNothingToDream: '目前還沒有新的對話、記憶或外部紀錄可供經驗沈澱。',
+  experienceSkillNotFound: '找不到這個沈澱技能。',
+  experiencePatternNotFound: '找不到這個觀察中模式。',
+  experienceVersionNotFound: '找不到這個技能版本快照。',
+  experienceNoPendingAction: '這個技能目前沒有待確認的動作。',
+  experienceScopeNeedsFolder: '專案資料夾範圍的技能必須指定資料夾路徑。',
+  experienceFull: (max: number) => `啟用中的沈澱技能已達上限 ${max} 個，請先封存或移除部分技能。`,
+  experienceDryRunSummary: (chats: number, outside: number, memories: number, lowPrecision: number) =>
+    `預覽掃描 ${chats} 場對話、${outside} 筆外部 CLI 紀錄、${memories} 則記憶；發現 ${lowPrecision} 個待收窄觸發條件的技能。`,
+
   // Suggestions to explore (Settings → Members → Lead member)
   suggestions: {
     notFound: '找不到這則提議',
@@ -2992,6 +3006,19 @@ const en: ServerMessages = {
   memoryPinnedFull: (max: number) => `Pinned notes are at their limit (${max}): unpin one before accepting.`,
   memoryDryRunSummary: (scanned: number, rule: number, near: number) =>
     `Preview scanned ${scanned} active notes: ${rule} exact duplicate(s), ${near} near-duplicate candidate(s).`,
+
+  experienceOff: 'Experience distillation is off.',
+  experienceDreaming: 'The lead member is distilling experience right now: wait until it finishes.',
+  experienceDreamUnparsable: "The lead member's reply held no distillation actions as JSON.",
+  experienceNothingToDream: 'There are no new conversations, memories, or external sessions to distill yet.',
+  experienceSkillNotFound: 'Distilled skill not found.',
+  experiencePatternNotFound: 'Observing pattern not found.',
+  experienceVersionNotFound: 'Skill version snapshot not found.',
+  experienceNoPendingAction: 'This skill has no pending action to confirm.',
+  experienceScopeNeedsFolder: 'A project-scoped skill needs a folder path.',
+  experienceFull: (max: number) => `Active distilled skills are at their limit (${max}): archive or delete one first.`,
+  experienceDryRunSummary: (chats: number, outside: number, memories: number, lowPrecision: number) =>
+    `Preview scanned ${chats} chats, ${outside} external CLI sessions, and ${memories} memories; ${lowPrecision} skill(s) flagged for tighter triggers.`,
 
   suggestions: {
     notFound: 'Suggestion not found',

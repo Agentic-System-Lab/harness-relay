@@ -136,6 +136,11 @@ export interface ServerConfig extends ServerLimits {
    */
   suggestions: boolean;
   /**
+   * Whether experience distillation (periodic skill dreaming) is on (`ExperienceDistillation.config`), until it is
+   * changed in Settings → Members → Lead member: on unless `RELAY_EXPERIENCE_DISTILLATION=off`.
+   */
+  experienceDistillation: boolean;
+  /**
    * Whether members may start background jobs (`SettingsStore.jobsOn()`, `src/server/jobs.ts`), until it is
    * changed in Settings → Tools → Tool library: on unless `RELAY_BACKGROUND_JOBS=off`.
    */
@@ -437,6 +442,7 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): { config: Serv
     model: memoryEmbeddingModel,
   };
   const suggestions = onUnlessOff('RELAY_SUGGESTIONS');
+  const experienceDistillation = onUnlessOff('RELAY_EXPERIENCE_DISTILLATION');
   const backgroundJobs = onUnlessOff('RELAY_BACKGROUND_JOBS');
   const generativeUi = onUnlessOff('RELAY_GENERATIVE_UI');
   if (rlmModel && env.RELAY_RUN_CODE?.trim().toLowerCase() === 'off')
@@ -593,6 +599,7 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): { config: Serv
     memoryLegacyRanking,
     memoryEmbedding,
     suggestions,
+    experienceDistillation,
     backgroundJobs,
     generativeUi,
     ...(rlmModel ? { rlmModel } : {}),

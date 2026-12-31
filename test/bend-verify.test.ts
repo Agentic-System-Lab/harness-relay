@@ -32,6 +32,12 @@ import {
 } from '../src/shared/crossProject';
 import { ledgerEntryExternallyVisible } from '../src/shared/projectLedger';
 import {
+  distillActionDecision,
+  distillOutsideAllowed,
+  distilledScopeMatches,
+  distilledSkillOnDemandOnActivate,
+} from '../src/shared/experience';
+import {
   applyReorder,
   sidebarCanStepMove,
   sidebarDropAction,
@@ -4975,6 +4981,7 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
       'data-draft': 'LeadDataDraft',
       'project-draft': 'LeadProjectDraft',
       suggest: 'LeadSuggest',
+      distill: 'LeadDistill',
       doctor: 'LeadDoctor',
     };
     expect(Object.keys(bendKind).sort()).toEqual([...LEAD_RUN_KINDS].sort());
@@ -17532,7 +17539,7 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
       }
     }
 
-    // 3. Static audit of the real UI components: no manual Save button on LeadCard/LimitsCard/Memory/Suggestions,
+    // 3. Static audit of the real UI components: no manual Save button on LeadCard/LimitsCard/Memory/Experience/Suggestions,
     // inputs never disable on saving state, external refresh guards and reset serialization stay wired.
     const limitsSrc = readFileSync(new URL('../src/web/components/LimitsSettings.tsx', import.meta.url), 'utf8');
     expect(limitsSrc).not.toContain('t.common.save');
@@ -17559,11 +17566,78 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
     expect(memorySrc).not.toContain('settingsDraft');
     expect(memorySrc).not.toMatch(/disabled=\{[^}]*savePhase/);
 
+    const experienceSrc = readFileSync(new URL('../src/web/components/ExperienceSection.tsx', import.meta.url), 'utf8');
+    expect(experienceSrc).toContain('autoSaveStep(');
+    expect(experienceSrc).toContain('autoSaveCanActOnSaved(');
+    expect(experienceSrc).toContain('autoSaveCanSyncExternalRefresh(');
+    expect(experienceSrc).not.toContain('settingsDraft');
+    expect(experienceSrc).not.toMatch(/disabled=\{[^}]*savePhase/);
+
     const suggestionsSrc = readFileSync(new URL('../src/web/components/SuggestionsSection.tsx', import.meta.url), 'utf8');
     expect(suggestionsSrc).toContain('autoSaveStep(');
     expect(suggestionsSrc).toContain('autoSaveCanActOnSaved(');
     expect(suggestionsSrc).toContain('autoSaveCanSyncExternalRefresh(');
     expect(suggestionsSrc).not.toContain('settingsDraft');
     expect(suggestionsSrc).not.toMatch(/disabled=\{[^}]*savePhase/);
+  });
+
+  it('experience distillation governance, scoping, outside opt-in, and skill-review attention routing match Bend exhaustively', async () => {
+    const expMod = await load('experience');
+    const projMod = await load('projects');
+    const bools = [false, true];
+    const ops: { ts: 'create' | 'refine' | 'retire'; bend: { $: string } }[] = [
+      { ts: 'create', bend: { $: 'OpCreate' } },
+      { ts: 'refine', bend: { $: 'OpRefine' } },
+      { ts: 'retire', bend: { $: 'OpRetire' } },
+    ];
+    const decMap: Record<string, string> = {
+      block: 'DecBlock',
+      propose: 'DecPropose',
+      'auto-apply': 'DecAutoApply',
+    };
+    for (const op of ops) {
+      for (const hasMinEvidence of bools) {
+        for (const shadowPassed of bools) {
+          for (const userEdited of bools) {
+            for (const autoApplyRefines of bools) {
+              const tsRes = distillActionDecision({
+                op: op.ts,
+                hasMinEvidence,
+                shadowPassed,
+                userEdited,
+                autoApplyRefines,
+              });
+              const bendRes = expMod.distill_action_decision!(op.bend, hasMinEvidence, shadowPassed, userEdited, autoApplyRefines) as {
+                $: string;
+              };
+              expect(decMap[tsRes], `${op.ts}/${hasMinEvidence}/${shadowPassed}/${userEdited}/${autoApplyRefines}`).toBe(bendRes.$);
+            }
+          }
+        }
+      }
+    }
+    const scopes: { ts: 'global' | 'project'; bend: { $: string } }[] = [
+      { ts: 'global', bend: { $: 'ScopeGlobal' } },
+      { ts: 'project', bend: { $: 'ScopeProject' } },
+    ];
+    for (const sc of scopes) {
+      for (const cwdMatches of bools) {
+        expect(distilledScopeMatches(sc.ts, cwdMatches)).toBe(Boolean(expMod.distilled_scope_matches!(sc.bend, cwdMatches)));
+      }
+    }
+    for (const enabled of bools) {
+      for (const outside of bools) {
+        expect(distillOutsideAllowed(enabled, outside)).toBe(Boolean(expMod.distill_outside_allowed!(enabled, outside)));
+      }
+      expect(distilledSkillOnDemandOnActivate(enabled)).toBe(Boolean(expMod.distilled_skill_on_demand_on_activate!(enabled)));
+    }
+    for (const hasGroup of bools) {
+      for (const hasConv of bools) {
+        for (const hasItemId of bools) {
+          const got = projMod.attention_target!({ $: 'AttnSkillReview' }, hasGroup, hasConv, hasItemId) as { $: string };
+          expect(got.$).toBe('TargetLeadDistill');
+        }
+      }
+    }
   });
 });

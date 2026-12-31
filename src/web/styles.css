@@ -16616,6 +16616,234 @@ body:has([role='dialog'][aria-modal='true']) .app-preview-resize {
   white-space: nowrap;
 }
 
+/* Experience distillation (Settings → Members → Lead member; ExperienceSection.tsx): mobile-safe cards,
+   wrapping segmented filters, version history list, and 44px touch targets on coarse pointers. */
+.experience-section {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+
+.experience-actions {
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.experience-preview-banner {
+  margin: 0;
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px solid color-mix(in srgb, var(--info) 35%, var(--border));
+  background: color-mix(in srgb, var(--info) 8%, var(--bg));
+}
+
+.experience-list-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.experience-tabs,
+.experience-scope-filter {
+  max-width: 100%;
+  flex-wrap: wrap;
+}
+
+.experience-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+
+.experience-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--bg);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.experience-card.is-pending {
+  border-color: color-mix(in srgb, var(--warn) 55%, var(--border));
+}
+
+.experience-card-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 6px 10px;
+}
+
+.experience-card-title-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 8px;
+  min-width: 0;
+}
+
+.experience-card-title {
+  font-size: 14.5px;
+  line-height: 1.35;
+}
+
+.experience-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.experience-badge-warn {
+  border-color: color-mix(in srgb, var(--warn) 55%, var(--border));
+  color: var(--warn);
+}
+
+.experience-badge-protected {
+  border-color: color-mix(in srgb, var(--info) 50%, var(--border));
+  color: var(--info);
+}
+
+.experience-card-desc {
+  margin: 0;
+}
+
+.experience-triggers {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+}
+
+.experience-workflow-details {
+  min-width: 0;
+}
+
+.experience-workflow-details summary {
+  cursor: pointer;
+  user-select: none;
+}
+
+.experience-workflow-pre {
+  margin: 6px 0 0;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  white-space: pre-wrap;
+  word-break: break-word;
+  font-size: 12.5px;
+  line-height: 1.5;
+  overflow-x: auto;
+}
+
+.experience-proposal-box {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px solid color-mix(in srgb, var(--warn) 45%, var(--border));
+  background: color-mix(in srgb, var(--warn) 8%, var(--bg));
+}
+
+.experience-proposal-box p {
+  margin: 0;
+}
+
+.experience-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+}
+
+.experience-sources {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  align-items: center;
+}
+
+.experience-source-tag {
+  padding: 1px 6px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+}
+
+.experience-card-actions {
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.experience-decline-row {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.experience-edit-form {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.experience-edit-form label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.experience-scope-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.experience-cwd-input {
+  flex: 1 1 12rem;
+  min-width: 0;
+}
+
+.experience-versions-list {
+  margin: 4px 0 0;
+  padding: 8px 0 0;
+  list-style: none;
+  border-top: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.experience-version-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 10px;
+}
+
+@media (pointer: coarse) {
+  .experience-card-actions button,
+  .experience-actions button,
+  .experience-version-row button,
+  .experience-tabs button,
+  .experience-scope-filter button {
+    min-height: 44px;
+  }
+}
+
 /* Suggestions to explore (the lead member's; SuggestionCard.tsx): a card each, in Settings and at the top of the inbox. A
    waiting one is edged in the info colour; its buttons are a finger's height on touch, as a decision's. */
 .suggestions-section {

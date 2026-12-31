@@ -191,6 +191,7 @@ describe('guided tour', () => {
     expect(en.tour.steps[agents]!.body).toContain('avatars');
     expect(en.tour.steps[agents]!.body).toContain('Pause');
     expect(en.tour.steps[agents]!.body).toContain('dry-run');
+    expect(en.tour.steps[agents]!.body).toContain('experience distillation');
     expect(zhTW.tour.steps[agents]!.body).toContain('搜尋設定');
     expect(zhTW.tour.steps[agents]!.body).toContain('代理設定');
     expect(zhTW.tour.steps[agents]!.body).toContain('Ollama');
@@ -198,12 +199,13 @@ describe('guided tour', () => {
     expect(zhTW.tour.steps[agents]!.body).toContain('卡通頭像');
     expect(zhTW.tour.steps[agents]!.body).toContain('暫停');
     expect(zhTW.tour.steps[agents]!.body).toContain('乾跑測試');
+    expect(zhTW.tour.steps[agents]!.body).toContain('經驗沈澱');
     const chat = TOUR_STEPS.findIndex((s) => s.id === 'chat');
     expect(en.tour.steps[chat]!.body).toContain('upload VTT/SRT/TXT');
     expect(zhTW.tour.steps[chat]!.body).toContain('上傳逐字稿檔');
     expect(changed(parseGuide('20', guide({ seen: { chat: 64 } })), 'chat')).toBe(true);
     expect(changed(parseGuide('20', guide({ seen: { agents: 94 } })), 'agents')).toBe(true);
-    expect(unread(parseGuide('20', guide({ seen: { welcome: 91, agents: 95, chat: 98 } })))).toEqual([
+    expect(unread(parseGuide('20', guide({ seen: { welcome: 91, agents: 101, chat: 98 } })))).toEqual([
       'apps',
       'mindset',
       'team',
@@ -356,7 +358,7 @@ describe('guided tour', () => {
     // The topics changed? Raise TOUR_VERSION in src/web/tour.ts and give it to each topic changed, so
     // that browsers which read them are asked about them again, then update both values here. For a
     // change not worth asking about again (a typo), update only the fingerprint.
-    expect({ version: TOUR_VERSION, fingerprint }).toEqual({ version: 100, fingerprint: 'f59a72bb84e7' });
+    expect({ version: TOUR_VERSION, fingerprint }).toEqual({ version: 101, fingerprint: 'de6abdffef59' });
     const mindsetIdx = TOUR_STEPS.findIndex((s) => s.id === 'mindset');
     expect(mindsetIdx).toBe(3);
     expect(en.tour.steps[mindsetIdx]!.body).toContain('sandboxed edits');

@@ -36,6 +36,10 @@ import type {
   OpsAuditEntry,
   OutboxStatus,
   TechDepth,
+  ExperienceDryRunPreview,
+  ExperienceScope,
+  ExperienceSettings,
+  ExperienceView,
 } from '../shared/types';
 import { parsePreviewStartEvent, sseMessages } from './appPreview';
 import type { DraftApp, DraftAppAvailability } from '../shared/apps';
@@ -1453,6 +1457,35 @@ export const api = {
     request<SuggestionsView>('POST', `/api/suggestions/${encodeURIComponent(id)}/decline`, reason ? { reason } : {}),
   forgetSuggestion: (id: string) => request<SuggestionsView>('DELETE', `/api/suggestions/${encodeURIComponent(id)}`),
   readSuggestions: (ids: string[]) => request<{ read: number }>('POST', '/api/suggestions/read', { ids }),
+  // Experience distillation (Settings → Members → Lead member): periodic skill dreaming.
+  experience: () => request<ExperienceView>('GET', '/api/experience'),
+  experienceSettings: (s: Partial<ExperienceSettings>) => request<ExperienceView>('PUT', '/api/experience/settings', s),
+  dreamExperience: () => request<ExperienceView>('POST', '/api/experience/dream', {}),
+  dryRunExperience: () =>
+    request<{ preview: ExperienceDryRunPreview; view: ExperienceView }>('POST', '/api/experience/dream', { dryRun: true }),
+  approveExperienceSkill: (id: string) => request<ExperienceView>('POST', `/api/experience/skills/${encodeURIComponent(id)}/approve`),
+  declineExperienceSkill: (id: string, reason?: string) =>
+    request<ExperienceView>('POST', `/api/experience/skills/${encodeURIComponent(id)}/decline`, reason ? { reason } : {}),
+  editExperienceSkill: (
+    id: string,
+    patch: {
+      name?: string;
+      description?: string;
+      whenToUse?: string;
+      doNotUseWhen?: string;
+      body?: string;
+      scope?: ExperienceScope;
+      cwd?: string | null;
+    },
+  ) => request<ExperienceView>('PATCH', `/api/experience/skills/${encodeURIComponent(id)}`, patch),
+  archiveExperienceSkill: (id: string) => request<ExperienceView>('POST', `/api/experience/skills/${encodeURIComponent(id)}/archive`),
+  restoreExperienceSkill: (id: string) => request<ExperienceView>('POST', `/api/experience/skills/${encodeURIComponent(id)}/restore`),
+  rollbackExperienceSkill: (id: string, version: number) =>
+    request<ExperienceView>('POST', `/api/experience/skills/${encodeURIComponent(id)}/rollback`, { version }),
+  feedbackExperienceSkill: (id: string) => request<ExperienceView>('POST', `/api/experience/skills/${encodeURIComponent(id)}/feedback`),
+  removeExperienceSkill: (id: string) => request<ExperienceView>('DELETE', `/api/experience/skills/${encodeURIComponent(id)}`),
+  promoteExperiencePattern: (id: string) => request<ExperienceView>('POST', `/api/experience/patterns/${encodeURIComponent(id)}/promote`),
+  dismissExperiencePattern: (id: string) => request<ExperienceView>('POST', `/api/experience/patterns/${encodeURIComponent(id)}/dismiss`),
   startAppSignIn: (app: keyof typeof import('../shared/apps').APP_SERVERS) =>
     request<OAuthSignInView>('POST', `/api/apps/${app}/signin`, { origin: location.origin }),
   addObsidianVaults: (paths: string[]) => request<ToolLibraryView>('POST', '/api/apps/obsidian', { paths }),

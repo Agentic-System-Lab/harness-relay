@@ -315,6 +315,10 @@ import {
   validateSuggestionDecline,
   validateSuggestionRead,
   validateSuggestionSettings,
+  validateExperienceDecline,
+  validateExperienceRollback,
+  validateExperienceSettings,
+  validateExperienceSkillPatch,
   validConnectorId,
   validOAuthProvider,
   validOAuthUses,
@@ -2089,6 +2093,37 @@ export function createApp({
     const read = suggestions.markRead(validateSuggestionRead(await body<unknown>(c)));
     return c.json({ read });
   });
+
+  // Experience distillation (src/server/experience.ts): periodic skill dreaming and review lifecycle.
+  const experience = orchestrator.experience;
+  app.get('/api/experience', (c) => c.json(experience.view()));
+  app.put('/api/experience/settings', async (c) => c.json(experience.updateSettings(validateExperienceSettings(await body<unknown>(c)))));
+  app.post('/api/experience/dream', async (c) => {
+    const b = await body<{ dryRun?: unknown }>(c).catch(() => ({}) as { dryRun?: unknown });
+    if (b && b.dryRun === true) {
+      const preview = await experience.dryRunDream();
+      return c.json({ preview, view: experience.view() });
+    }
+    return c.json(experience.dreamNow());
+  });
+  app.post('/api/experience/skills/:id/approve', (c) => c.json(experience.approveSkill(c.req.param('id'))));
+  app.post('/api/experience/skills/:id/decline', async (c) => {
+    const { reason } = validateExperienceDecline(await body<unknown>(c).catch(() => ({})));
+    return c.json(experience.declineSkill(c.req.param('id'), reason));
+  });
+  app.patch('/api/experience/skills/:id', async (c) =>
+    c.json(experience.editSkill(c.req.param('id'), validateExperienceSkillPatch(await body<unknown>(c)))),
+  );
+  app.post('/api/experience/skills/:id/archive', (c) => c.json(experience.archiveSkill(c.req.param('id'))));
+  app.post('/api/experience/skills/:id/restore', (c) => c.json(experience.restoreSkill(c.req.param('id'))));
+  app.post('/api/experience/skills/:id/rollback', async (c) => {
+    const { version } = validateExperienceRollback(await body<unknown>(c));
+    return c.json(experience.rollbackSkill(c.req.param('id'), version));
+  });
+  app.post('/api/experience/skills/:id/feedback', (c) => c.json(experience.recordFalseTrigger(c.req.param('id'))));
+  app.delete('/api/experience/skills/:id', (c) => c.json(experience.removeSkill(c.req.param('id'))));
+  app.post('/api/experience/patterns/:id/promote', (c) => c.json(experience.promotePattern(c.req.param('id'))));
+  app.post('/api/experience/patterns/:id/dismiss', (c) => c.json(experience.dismissPattern(c.req.param('id'))));
 
   // Read the selected provider account's status. Hosted service credentials are managed by the provider.
   app.post('/api/apps/:app/hosted/:provider', async (c) => {

@@ -11,12 +11,12 @@ const GUIDE_KEY = 'relay:guide';
 export const KITS_COLLAPSED_KEY = 'relay:kits-collapsed';
 /** Set when the user dismisses the scenario tool-kit shortcut in New chat / automation / project. */
 export const KITS_PROMPT_DISMISSED_KEY = 'relay:kits-prompt-dismissed';
-export const TOUR_VERSION = 100;
+export const TOUR_VERSION = 101;
 
 /** Ordered like tour.steps in both locales. Topics added after the checklist also record when they first appeared. */
 export const TOUR_STEPS = [
   { id: 'welcome', revision: 91 }, // cloud AI members named with their backing companies (Anthropic Claude Code, OpenAI Codex, GitHub Copilot)
-  { id: 'agents', revision: 95 }, // signing in, pausing/resuming members without signing out or deleting, member character avatars & clickable role profiles, the open agents' model connections (incl. one-click local Ollama install & quick-connect) and isolated read-only dry-run connection tests, custom ACP harnesses with automated compatibility checks, per-task lead model routing (auto-populated member model dropdown), simplified long-term memory (FTS5/optional local vector recall, retention & dry-run tidy), suggestions and agent config, Settings' search
+  { id: 'agents', revision: 101 }, // signing in, pausing/resuming members, avatars, open agents, custom ACP, per-task lead routing, long-term memory, experience distillation (periodic skill dreaming with global/project scopes, shadow trigger eval & rollback), suggestions, agent config, Settings' search
   { id: 'apps', revision: 94 }, // built-in Browser ready for all members by default (scroll, dropdowns, keys, Shadow DOM/iframes/contenteditable, opt-in local Chromium browser MCP), proactive in-chat tool capability discovery & user-confirmed enable/setup cards (`relay_capabilities`, `relay_request_tool`), zero-OAuth quick-connect for Gmail, Calendar, Drive & Outlook (Claude/Codex hosted connectors, Gmail App Password, read-only .ics feeds, Outlook Graph device sign-in, local gwscli, Google Personal Mode + JSON import), recommended scenario kits, on-demand tool scoping, Auto Team tool suggestions, common apps and the tool library (for built-in and custom ACP CLIs)
   { id: 'mindset', revision: 100, introduced: 100 }, // AI collaboration coaching & 4-stage mindset progression (delegate → orchestrate → trust → compound), workflow playbooks, Lead Brief Coach, just-in-time nudges, Ask Lead coaching review, plain-language guardrails
   { id: 'chat', revision: 98 }, // examples, meeting notes (live recording or transcript file upload), More settings, per-member read-only cap in Team settings, attachments, local/cloud voice input

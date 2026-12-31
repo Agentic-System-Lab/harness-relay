@@ -27,6 +27,7 @@ import ./bend/chat_clarify.bend as ChatClarify
 import ./bend/workspace_ops.bend as WorkOps
 import ./bend/coaching.bend as Coach
 import ./bend/settings_autosave.bend as AutoSave
+import ./bend/experience.bend as Exp
 import ./LAWS.bend as Laws
 
 # ============================================================================
@@ -16842,4 +16843,95 @@ def Laws.settings_autosave_reset_waits_for_inflight(phase):
       {==}
 
 def Laws.settings_autosave_reset_preserves_newer_edits():
+  {==}
+
+# --- Experience Distillation (Skill Dreaming) --------------------------------
+
+def Laws.distill_leaves_out_all_whatever_the_lead_config(has_lead_custom):
+  match has_lead_custom:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.distill_never_turns_workflows_on(source, perm, full_access_only, requested_on):
+  match source:
+    case Feat.SourceForcedAllOff{}:
+      {==}
+    case Feat.SourceAccount{}:
+      {==}
+    case Feat.SourceLeadCustom{}:
+      {==}
+
+def Laws.skill_review_attention_targets_lead_distill(has_group, has_conv, has_item_id):
+  match has_group has_conv has_item_id:
+    case False{} False{} False{}:
+      {==}
+    case False{} False{} True{}:
+      {==}
+    case False{} True{} False{}:
+      {==}
+    case False{} True{} True{}:
+      {==}
+    case True{} False{} False{}:
+      {==}
+    case True{} False{} True{}:
+      {==}
+    case True{} True{} False{}:
+      {==}
+    case True{} True{} True{}:
+      {==}
+
+def Laws.distill_create_always_proposes_when_gates_pass(user_edited, auto_apply_refines):
+  {==}
+
+def Laws.distill_create_blocks_without_evidence(shadow_passed, user_edited, auto_apply_refines):
+  match shadow_passed:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.distill_create_blocks_without_shadow_pass(has_min_evidence, user_edited, auto_apply_refines):
+  match has_min_evidence:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.distill_refine_blocks_without_shadow_pass(has_min_evidence, user_edited, auto_apply_refines):
+  {==}
+
+def Laws.distill_refine_never_auto_applies_user_edited(has_min_evidence, auto_apply_refines):
+  {==}
+
+def Laws.distill_refine_auto_applies_unedited_when_enabled(has_min_evidence):
+  {==}
+
+def Laws.distill_refine_proposes_unedited_when_auto_off(has_min_evidence):
+  {==}
+
+def Laws.distill_retire_always_proposes(has_min_evidence, shadow_passed, user_edited, auto_apply_refines):
+  {==}
+
+def Laws.distilled_global_scope_matches_all(cwd_matches):
+  {==}
+
+def Laws.distilled_project_scope_requires_cwd_match():
+  {==}
+
+def Laws.distilled_project_scope_allows_cwd_match():
+  {==}
+
+def Laws.distill_outside_off_when_disabled(outside_enabled):
+  {==}
+
+def Laws.distill_outside_off_when_outside_disabled(enabled):
+  match enabled:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.distilled_skill_always_activates_on_demand():
   {==}

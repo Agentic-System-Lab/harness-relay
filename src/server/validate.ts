@@ -108,6 +108,8 @@ import {
   type MemoryScope,
   type MemorySettings,
   type SuggestionSettings,
+  type ExperienceScope,
+  type ExperienceSettings,
   type ModelEndpointUpdate,
   type Mode,
   type Permission,
@@ -990,6 +992,69 @@ export function validateSuggestionRead(input: unknown): readonly string[] | 'all
     bad(t().invalidField('ids'));
   }
   return b.ids as string[];
+}
+
+export function validateExperienceSettings(input: unknown): Partial<ExperienceSettings> {
+  const b = (input ?? {}) as Record<string, unknown>;
+  if (!b || typeof b !== 'object' || Array.isArray(b)) bad(t().invalidField('settings'));
+  const out: Partial<ExperienceSettings> = {};
+  for (const key of ['enabled', 'autoDream', 'outside', 'autoApplyRefines'] as const) {
+    if (b[key] === undefined) continue;
+    if (typeof b[key] !== 'boolean') bad(t().invalidField(key));
+    out[key] = b[key];
+  }
+  return out;
+}
+
+export function validateExperienceDecline(input: unknown): { reason?: string } {
+  const b = (input ?? {}) as Record<string, unknown>;
+  if (!b || typeof b !== 'object' || Array.isArray(b)) bad(t().invalidField('reason'));
+  if (b.reason === undefined || b.reason === null) return {};
+  if (typeof b.reason !== 'string' || b.reason.length > 300) bad(t().invalidField('reason'));
+  return b.reason.trim() ? { reason: b.reason } : {};
+}
+
+export function validateExperienceSkillPatch(input: unknown): {
+  name?: string;
+  description?: string;
+  whenToUse?: string;
+  doNotUseWhen?: string;
+  body?: string;
+  scope?: ExperienceScope;
+  cwd?: string | null;
+} {
+  const b = (input ?? {}) as Record<string, unknown>;
+  if (!b || typeof b !== 'object' || Array.isArray(b)) bad(t().invalidField('skill'));
+  const out: {
+    name?: string;
+    description?: string;
+    whenToUse?: string;
+    doNotUseWhen?: string;
+    body?: string;
+    scope?: ExperienceScope;
+    cwd?: string | null;
+  } = {};
+  for (const key of ['name', 'description', 'whenToUse', 'doNotUseWhen', 'body'] as const) {
+    if (b[key] === undefined) continue;
+    if (typeof b[key] !== 'string') bad(t().invalidField(key));
+    out[key] = b[key];
+  }
+  if (b.scope !== undefined) {
+    if (b.scope !== 'global' && b.scope !== 'project') bad(t().invalidField('scope'));
+    out.scope = b.scope;
+  }
+  if (b.cwd !== undefined) {
+    if (b.cwd !== null && typeof b.cwd !== 'string') bad(t().invalidField('cwd'));
+    out.cwd = b.cwd === null ? null : b.cwd.trim() || null;
+  }
+  return out;
+}
+
+export function validateExperienceRollback(input: unknown): { version: number } {
+  const b = (input ?? {}) as Record<string, unknown>;
+  if (!b || typeof b !== 'object' || Array.isArray(b)) bad(t().invalidField('version'));
+  if (typeof b.version !== 'number' || !Number.isInteger(b.version) || b.version < 1) bad(t().invalidField('version'));
+  return { version: b.version };
 }
 
 /** A note's text: a string of at most `MEMORY_LIMITS.noteChars` that is not blank. */

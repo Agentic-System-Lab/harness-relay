@@ -389,6 +389,7 @@ async function startRelayOnce(o: StartOptions): Promise<RelayServer> {
     RELAY_FOCUS_READING: 'off',
     RELAY_LONG_TERM_MEMORY: 'off',
     RELAY_SUGGESTIONS: 'off',
+    RELAY_EXPERIENCE_DISTILLATION: 'off',
     RELAY_BACKGROUND_JOBS: 'off',
     RELAY_WORKSPACE_INDEX: 'off',
     RELAY_COST_PROXY: 'off',

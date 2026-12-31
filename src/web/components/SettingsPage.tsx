@@ -136,6 +136,7 @@ import { HomeScreenGuide } from './HomeScreenGuide';
 import { SessionsCard } from './SessionsSettings';
 import { SharesCard } from './SharesSettings';
 import { SuggestionsSection } from './SuggestionsSection';
+import { ExperienceSection } from './ExperienceSection';
 import { PublishCard } from './PublishSettings';
 import { HandoffsCard } from './HandoffsSettings';
 import { AccountSignInProvider } from './OAuthAccounts';
@@ -1351,7 +1352,6 @@ function LeadCard({
   onSettingsRef.current = onSettings;
   const onCoachingChangedRef = useRef(onCoachingChanged);
   onCoachingChangedRef.current = onCoachingChanged;
-
   /** The model and effort picked for each CLI while switching between them, so switching back restores them. */
   const kept = useRef<Partial<Record<Provider, ModelChoice>>>({});
   /** The lead-only native config picked for each CLI while switching between them. */
@@ -1616,6 +1616,9 @@ function LeadCard({
         </LibraryCategory>
         <LibraryCategory id={LEAD_ROWS.longTerm} title={t.longTerm.title} hint={t.longTerm.summary}>
           <LongTermMemorySection onSaved={flashSaved} />
+        </LibraryCategory>
+        <LibraryCategory id={LEAD_ROWS.experience} title={t.experience.title} hint={t.experience.summary}>
+          <ExperienceSection onSaved={flashSaved} />
         </LibraryCategory>
         <LibraryCategory id={LEAD_ROWS.suggestions} title={t.suggestions.title} hint={t.suggestions.summary}>
           <SuggestionsSection onSaved={flashSaved} />
