@@ -1481,6 +1481,24 @@ def workspace_ask_button_status(
     case False{} WAskUnreadNone{}:
       WAskBtnIdle{}
 
+# Mirrors `workspaceAskGuideComplete()` in `src/shared/workspaceAsk.ts`:
+# the built-in Ask-the-Lead feature guide is complete iff every Settings card, Common app,
+# Tool library item, action target, and project section is covered AND every referenced route
+# passes server allowlist validation.
+def workspace_ask_guide_complete(
+  cards_ok: Bool,
+  apps_ok: Bool,
+  library_ok: Bool,
+  actions_ok: Bool,
+  sections_ok: Bool,
+  refs_valid: Bool
+) -> Bool:
+  match cards_ok apps_ok library_ok actions_ok sections_ok refs_valid:
+    case True{} True{} True{} True{} True{} True{}:
+      True{}
+    case _ _ _ _ _ _:
+      False{}
+
 
 
 
