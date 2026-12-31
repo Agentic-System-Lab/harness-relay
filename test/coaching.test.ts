@@ -340,7 +340,7 @@ describe('AI collaboration coaching & mindset progression', () => {
         }),
       ).toBe(true);
     }
-    for (const completedCount of [4, 5]) {
+    for (const completedCount of [-1, 4, 5, Number.NaN, Number.POSITIVE_INFINITY]) {
       expect(
         coachingNewChatPlaybooksVisible({
           enabled: true,

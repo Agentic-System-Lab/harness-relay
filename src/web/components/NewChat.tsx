@@ -80,8 +80,8 @@ interface Props {
   tasks?: readonly { id: string; title: string; taskRole?: TaskThreadRole }[];
   /** Latest coaching snapshot from App (used for live updates while NewChat stays mounted). */
   coachingSnapshot?: CoachingSnapshot | null;
-  /** Reports freshly loaded coaching snapshot back to App so Home and spotlight stay in sync. */
-  onCoachingLoaded?: (snapshot: CoachingSnapshot) => void;
+  /** Reports freshly loaded coaching snapshot (or null on error) back to App to keep Home/spotlight in sync and invalidate stale fetches. */
+  onCoachingLoaded?: (snapshot: CoachingSnapshot | null) => void;
 }
 
 export function NewChat({
@@ -119,7 +119,10 @@ export function NewChat({
   useEffect(() => {
     if (coachingSnapshot === lastPropCoaching.current) return;
     lastPropCoaching.current = coachingSnapshot;
-    if (coachingSnapshot) setCoaching(coachingSnapshot);
+    if (coachingSnapshot) {
+      setCoaching(coachingSnapshot);
+      setCoachingMode(coachingSnapshot.enabled);
+    }
   }, [coachingSnapshot]);
   const update = (patch: Partial<NewChatDraft>) => {
     const next = { ...latest.current, ...patch };
@@ -149,10 +152,8 @@ export function NewChat({
         setGlobalTechDepth(settings.techDepth);
         setCoachingMode(settings.coachingMode);
         setCoaching(snap);
-        if (snap) {
-          lastPropCoaching.current = snap;
-          onCoachingLoadedRef.current?.(snap);
-        }
+        if (snap) lastPropCoaching.current = snap;
+        onCoachingLoadedRef.current?.(snap);
         // The default working directory from Settings; answering right away unless the last chat waited to be confirmed.
         const editRefused = root ? false : settings.defaultEditRefused;
         setDefaults(

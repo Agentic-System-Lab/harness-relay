@@ -400,7 +400,9 @@ export function coachingNewChatPlaybooksVisible(p: {
   hasQuestion: boolean;
   inProject: boolean;
 }): boolean {
-  return p.enabled && p.snapshotLoaded && p.completedCount < COACHING_STAGES.length && !p.hasQuestion && !p.inProject;
+  return (
+    p.enabled && p.snapshotLoaded && p.completedCount >= 0 && p.completedCount < COACHING_STAGES.length && !p.hasQuestion && !p.inProject
+  );
 }
 
 /**

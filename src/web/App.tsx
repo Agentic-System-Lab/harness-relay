@@ -300,10 +300,18 @@ function RelayApp() {
     setTourOpen(false);
     setTourStart(pendingTour());
   };
+  const coachingReqSeqRef = useRef(0);
+  const applyCoachingSnapshot = useCallback((snap: CoachingSnapshot | null) => {
+    coachingReqSeqRef.current += 1;
+    if (snap) setCoachingSnapshot(snap);
+  }, []);
   const refreshCoaching = useCallback(() => {
+    const seq = ++coachingReqSeqRef.current;
     api
       .coaching()
-      .then((snap) => setCoachingSnapshot(snap))
+      .then((snap) => {
+        if (seq === coachingReqSeqRef.current) setCoachingSnapshot(snap);
+      })
       .catch(() => undefined);
   }, []);
   const startCoachingPlaybook = useCallback((playbook: CoachingPlaybookId) => {
@@ -393,7 +401,7 @@ function RelayApp() {
   const [settingsReturn, setSettingsReturn] = useState<SettingsReturn>();
   const [conversations, setConversations] = useState<ConversationSummary[]>([]);
   useEffect(() => {
-    if (route.page === 'home' || route.page === 'settings' || route.page === 'new') refreshCoaching();
+    if (route.page === 'home' || route.page === 'settings') refreshCoaching();
   }, [route.page, conversations.length, refreshCoaching]);
   /** The chats waiting for the user's decision: the menu button says so while the drawer is closed (10.6). */
   const deciding = conversations.filter((c) => c.waiting).length;
@@ -1248,7 +1256,7 @@ function RelayApp() {
                 providers={providers}
                 catalog={catalog}
                 coachingSnapshot={coachingSnapshot}
-                onCoachingLoaded={setCoachingSnapshot}
+                onCoachingLoaded={applyCoachingSnapshot}
                 onCreated={(conv) => {
                   setChatDraft(emptyChatDraft);
                   showCreated('new', conv.id);
