@@ -124,6 +124,8 @@ test.describe('the guided tour', () => {
     await expect(tour(page).getByRole('button', { name: 'Next' })).toHaveCount(0);
     await tour(page).getByRole('button', { name: 'Done' }).click();
     await expect(tour(page)).toBeHidden();
+    // "Take the tour" disappears from Home immediately without needing a reload.
+    await expect(actions.getByRole('button', { name: 'Take the tour' })).toHaveCount(0);
 
     // After a reload, the home page asks about the topics left.
     await page.reload();

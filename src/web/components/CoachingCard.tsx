@@ -51,8 +51,13 @@ export function CoachingCard({
           <span className="coaching-card-progress">{c.card.progress(snapshot.completedCount, snapshot.stages.length)}</span>
         </div>
         <div className="coaching-card-head-actions">
-          <a className="ghost small-button button-link" href={siteDocUrl(lang, 'aiCollaboration')} target="_blank" rel="noreferrer">
-            {c.card.openGuide}
+          <a
+            className="ghost small-button button-link coaching-guide-link"
+            href={siteDocUrl(lang, 'aiCollaboration')}
+            target="_blank"
+            rel="noreferrer"
+          >
+            <span>{c.card.openGuide}</span>
             <ExternalIcon size={12} />
           </a>
           <button

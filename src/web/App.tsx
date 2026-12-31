@@ -243,7 +243,7 @@ function RelayApp() {
   const t = useT();
   // The guided tour: on a first visit the home page offers it beside a first question; else, with topics
   // left to read, the home page asks about them.
-  const [tourStart] = useState(pendingTour);
+  const [tourStart, setTourStart] = useState(pendingTour);
   const [tourOpen, setTourOpen] = useState(false);
   const [tourTopic, setTourTopic] = useState<TopicId | undefined>(undefined);
   const [tourAsk, setTourAsk] = useState(tourStart === 'ask');
@@ -294,6 +294,7 @@ function RelayApp() {
     setTourTopic(undefined);
     setTourAsk(false);
     setTourOpen(false);
+    setTourStart(pendingTour());
   };
   const refreshCoaching = useCallback(() => {
     api

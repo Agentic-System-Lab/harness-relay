@@ -20890,6 +20890,12 @@ mark.side-follow-up-mark:focus-visible {
   flex-shrink: 0;
 }
 
+.coaching-guide-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
 .coaching-card-sub {
   margin: 6px 0 12px;
   line-height: 1.5;

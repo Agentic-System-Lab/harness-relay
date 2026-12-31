@@ -143,7 +143,7 @@ export function spotlightTargetSelector(step: FirstRunSpotlightStep, settingsSec
   switch (step) {
     case 'home-add-member':
     case 'home-start-chat':
-      return '.home-start';
+      return '.home-split';
     case 'settings-connect-member': {
       if (settingsSection && settingsSection !== 'members' && settingsSection !== 'overview') {
         return `#${sectionId(settingsSection)}`;
