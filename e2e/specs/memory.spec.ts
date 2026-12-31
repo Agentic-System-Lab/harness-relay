@@ -186,7 +186,7 @@ test.describe('long-term memory in a new install', () => {
     // In the lead member's card, a folded row each, with a few words, as the tool library's.
     await page.goto(`${relay.base}/#/settings/lead`);
     const rows = page.locator('#settings-lead .library-category');
-    await expect(rows).toHaveCount(7);
+    await expect(rows).toHaveCount(8);
     // The lead member's own agent config first, followed by per-task lead routing.
     await expect(rows.nth(0).locator(':scope > summary')).toContainText(
       'MCP servers, skills, hooks, tools, instructions and memory for the lead member alone',
@@ -200,6 +200,9 @@ test.describe('long-term memory in a new install', () => {
     await expect(rows.nth(5).locator(':scope > summary')).toContainText('Fold replies to their conclusions and sum up each round');
     await expect(rows.nth(6).locator(':scope > summary')).toContainText(
       'Control whether members lead with plain language or full engineering detail',
+    );
+    await expect(rows.nth(7).locator(':scope > summary')).toContainText(
+      '4-stage progress, real-work playbooks, brief coaching, and quiet workflow tips',
     );
     for (const row of await rows.all()) expect(await row.evaluate((d) => (d as HTMLDetailsElement).open)).toBe(false);
     await expect(page.locator('#settings-lead').getByRole('checkbox')).toHaveCount(0);
