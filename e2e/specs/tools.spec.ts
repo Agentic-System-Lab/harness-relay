@@ -634,6 +634,7 @@ test('the browser to start is set in Settings: a path with no file there is refu
     'Background jobs',
     'Interactive replies',
     'Token cost optimization',
+    'Action guard',
     'Hooks',
     'Default team checks',
   ];
