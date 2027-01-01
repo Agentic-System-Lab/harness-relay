@@ -141,6 +141,7 @@ import {
   FolderIcon,
   MeetingIcon,
   MoreIcon,
+  OfficeIcon,
   PanelIcon,
   PinIcon,
   PreviewIcon,
@@ -186,6 +187,7 @@ const AppPreview = lazyPart(() => import('./AppPreview').then((m) => m.AppPrevie
 const ComputerPanel = lazyPart(() => import('./ComputerPanel').then((m) => m.ComputerPanel));
 const MeetingPanel = lazyPart(() => import('./MeetingPanel').then((m) => m.MeetingPanel));
 const FileBrowser = lazyPart(() => import('./FileBrowser').then((m) => m.FileBrowser));
+const ConversationVirtualOffice = lazyPart(() => import('./VirtualOfficeEmbeds').then((m) => m.ConversationVirtualOffice));
 const ScheduleDrawer = lazyPart(() => import('./ScheduleDrawer').then((m) => m.ScheduleDrawer));
 const ShareDialog = lazyPart(() => import('./ShareDialog').then((m) => m.ShareDialog));
 
@@ -701,6 +703,8 @@ export function ChatView({
   const [previewHidden, setPreviewHidden] = useState(false);
   // The chat's computer (Cua), in the panel the app preview takes: one or the other.
   const [computerOpen, setComputerOpen] = useState(false);
+  // Inline 2.5D virtual office studio for this conversation (subset of its parent project/group & unified HQ).
+  const [officeOpen, setOfficeOpen] = useState(false);
   // Local meeting notes side panel (shares the same right-hand slot with AppPreview, ComputerPanel and HtmlWidgetPanel).
   const [meeting, setMeeting] = useState<MeetingView | null>(null);
   const [meetingOpen, setMeetingOpen] = useState(() => Boolean(openMeeting));
@@ -2425,6 +2429,16 @@ export function ChatView({
               <span className="button-label">{t.chat.teamSettings}</span>
             </button>
             <button
+              type="button"
+              className={`ghost small-button head-button office-head-button ${officeOpen ? 'on' : ''}`}
+              aria-pressed={officeOpen}
+              onClick={openFromHead(() => setOfficeOpen((open) => !open))}
+              title={t.office.chatButtonTitle}
+            >
+              <OfficeIcon size={16} />
+              <span className="button-label">{t.office.chatButton}</span>
+            </button>
+            <button
               className={`ghost small-button head-button preview-head-button ${previewShown ? 'on' : ''}`}
               aria-pressed={previewShown}
               disabled={!appPreview && !ready}
@@ -2625,6 +2639,19 @@ export function ChatView({
           </div>
         </div>
       </header>
+
+      {officeOpen && (
+        <Deferred inPage onClose={() => setOfficeOpen(false)}>
+          <ConversationVirtualOffice
+            conv={conv}
+            group={listed?.groupId ? groups?.find((g) => g.id === listed.groupId) : undefined}
+            activeAgentIds={active}
+            waitingApproval={decisions.length > 0 || Boolean(listed?.waiting)}
+            providers={providers}
+            onClose={() => setOfficeOpen(false)}
+          />
+        </Deferred>
+      )}
 
       {/* Neutral, its dot amber, or blue while a card waits for the user (one amber place on the screen). The draft stays. */}
       {!connected && !gone && (

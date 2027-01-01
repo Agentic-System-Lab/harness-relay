@@ -3591,6 +3591,8 @@ export function createApp({
 
   // Cross-project links, Lead-to-Lead relays, and global cross-project map (Phase 1 - 3).
   app.get('/api/projects/map', (c) => c.json(orchestrator.projectsMap()));
+  // Unified Agent Virtual Office read-only snapshot (all groups, projects, conversations & live states).
+  app.get('/api/office', (c) => c.json(orchestrator.virtualOffice()));
   app.get('/api/groups/:id/task/links', (c) => {
     const group = getTaskGroup(c.req.param('id'));
     return c.json({ links: store.projectLinks(group.id), linkedProjects: orchestrator.linkedProjectsOf(group.id) });

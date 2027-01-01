@@ -147,7 +147,13 @@ import type {
   WorkspaceAskReply,
   WorkspaceAskStreamEvent,
   WorkspaceAskThread,
+  VirtualOfficeAgentState,
+  VirtualOfficeAttentionKind,
+  VirtualOfficeMember,
+  VirtualOfficeRoom,
+  VirtualOfficeSnapshot,
 } from '../shared/types';
+import { computeRoomState } from '../shared/virtualOffice';
 import { titleFrom } from '../shared/conversationTitle';
 import {
   BUDGET_EXCEEDED,
@@ -14201,6 +14207,77 @@ export class Orchestrator {
       };
     });
     return { projects, links, relays };
+  }
+
+  /**
+   * Read-only snapshot of the unified Agent Virtual Office (`GET /api/office`).
+   * Zero LLM calls and zero database writes: combines all groups, projects, conversations,
+   * full member outfits/roles, and live in-memory run activity.
+   */
+  virtualOffice(): VirtualOfficeSnapshot {
+    const groups = this.listGroups();
+    const summaries = this.store.list(
+      (id) => this.isRunning(id),
+      (id) => this.isWaiting(id),
+      (id) => this.grouper.isSorting(id),
+    );
+    const meta = this.store.virtualOfficeMeta();
+
+    const rooms: VirtualOfficeRoom[] = summaries.map((s) => {
+      const activeSet = this.runs.get(s.id)?.active;
+      const cfg = meta.settings.get(s.id) ?? { mode: 'roundtable' as const, permission: 'read-only' as const };
+      const rawAgents = meta.agents.get(s.id) ?? [];
+      const statuses = meta.agentStatus.get(s.id);
+      const speakers = meta.recentSpeakers.get(s.id);
+      const tools = meta.streamingTools.get(s.id);
+
+      let attention: VirtualOfficeAttentionKind | undefined;
+      if (s.waiting) attention = 'approval';
+      else if (s.confirmTeam) attention = 'confirm-team';
+      else if (s.asking) attention = 'asking';
+      else if (s.blocked) attention = 'blocked';
+      else if (s.handedBack) attention = 'handed-back';
+      else if (s.policyHandoff) attention = 'policy-handoff';
+
+      const agents: VirtualOfficeMember[] = rawAgents.map((a) => {
+        const working = Boolean(activeSet?.has(a.id));
+        const msgStatus = statuses?.get(a.id);
+        let state: VirtualOfficeAgentState = 'idle';
+        if (working) state = 'working';
+        else if (attention && a.id === speakers?.lastSpeakerId) state = 'needs-user';
+        else if (msgStatus === 'error') state = 'error';
+        else if (msgStatus === 'done') state = 'done';
+        const activity = working ? tools?.get(a.id) : undefined;
+        return {
+          id: a.id,
+          name: a.name,
+          provider: a.provider,
+          role: a.role,
+          ...(a.isLead ? { isLead: true } : {}),
+          state,
+          ...(activity ? { activity } : {}),
+        };
+      });
+
+      return {
+        id: s.id,
+        title: s.title,
+        ...(s.groupId ? { groupId: s.groupId } : {}),
+        updatedAt: s.updatedAt,
+        mode: cfg.mode,
+        permission: cfg.permission,
+        ...(s.taskRole ? { taskRole: s.taskRole } : {}),
+        ...(s.taskPurpose ? { taskPurpose: s.taskPurpose } : {}),
+        state: computeRoomState({ running: s.running, attention, lastStatus: s.lastStatus }),
+        ...(attention ? { attention } : {}),
+        running: s.running,
+        agents,
+        ...(speakers?.lastSpeakerId ? { lastSpeakerId: speakers.lastSpeakerId } : {}),
+        ...(speakers?.handoffFromId ? { handoffFromId: speakers.handoffFromId } : {}),
+      };
+    });
+
+    return { generatedAt: Date.now(), groups, rooms };
   }
 
   /** Lightweight read-only board slice for `attentionDigest()` (zero DB writes, no budget-usage flush). */

@@ -633,6 +633,17 @@ p {
   flex: none;
 }
 
+.sidebar-action-office {
+  grid-column: 1 / -1;
+  text-decoration: none;
+}
+
+.sidebar-action-office[aria-current='page'] {
+  color: var(--text);
+  background: var(--surface);
+  border-color: var(--text);
+}
+
 .sidebar-action > span {
   min-width: 0;
   overflow: hidden;

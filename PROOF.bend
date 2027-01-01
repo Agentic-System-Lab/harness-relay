@@ -29,6 +29,7 @@ import ./bend/coaching.bend as Coach
 import ./bend/settings_autosave.bend as AutoSave
 import ./bend/experience.bend as Exp
 import ./bend/lead_eval.bend as LeadEval
+import ./bend/virtual_office.bend as VOffice
 import ./LAWS.bend as Laws
 
 # ============================================================================
@@ -17012,4 +17013,44 @@ def Laws.eval_release_gate_blocks_unwaived_regression():
   {==}
 
 def Laws.eval_release_gate_allows_waived_regression_only_when_safe():
+  {==}
+
+def vo_implies_true(b: Bool) -> {Bool.or(Bool.not(b), True{}) == True{} : Bool}:
+  match b:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.vo_all_scope_contains_every_subset(s, in_proj, m_grp, m_conv):
+  vo_implies_true(VOffice.room_in_scope(s, in_proj, m_grp, m_conv))
+
+def Laws.vo_project_scope_never_includes_non_project(m_grp, m_conv):
+  {==}
+
+def Laws.vo_group_scope_never_includes_project(m_grp, m_conv):
+  {==}
+
+def Laws.vo_conversation_scope_exact_match(in_proj, m_grp, m_conv):
+  {==}
+
+def Laws.vo_attention_precedes_all_other_states(running, last):
+  {==}
+
+def Laws.vo_running_wins_without_attention(last):
+  {==}
+
+def Laws.vo_filter_needs_user_only_matches_needs_user(running):
+  {==}
+
+def Laws.vo_filter_is_subset_of_all(f, running, st):
+  vo_implies_true(VOffice.room_matches_filter(f, running, st))
+
+def Laws.vo_lounge_only_in_unfiltered_all(f):
+  {==}
+
+def Laws.vo_lounge_hidden_in_group_and_conv(f):
+  {==}
+
+def Laws.vo_lounge_shown_in_all_unfiltered():
   {==}

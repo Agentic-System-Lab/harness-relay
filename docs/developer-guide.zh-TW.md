@@ -388,6 +388,7 @@ src/
     projectLedger.ts       專案工作狀態帳本介面純邏輯：新增表單與搜尋／類型篩選隔離 reducer（`ledgerPanelReducer`，對應 `bend/features.bend`）、依類型篩選與各類型筆數統計（`matchesLedgerCategory`、`ledgerCategoryCounts`）、雙語關鍵字與類型／狀態比對（`matchesLedgerQuery`），以及空狀態與無符合結果判定（`ledgerEmptyKind`）
     projectsMap.ts         全站跨專案關聯地圖的分層排版、篩選、避障 SVG 繞線（`projectMapLines`、`projectMapArrowPath`、`projectMapFocusNeighborhood`）、縮放／全螢幕狀態（`xpMapUsesGraphCanvas`、`xpMapEffectiveCompact`、`xpMapFullscreenDetailsMode`、`xpMapFullscreenEscapeAction`，於 `bend/projects.bend` 形式證明），以及跨專案往來紀錄搜尋／篩選／排序（`filterAndSortRelays`、`countRelaysByIntent`）
     crossProject.css       `CrossProjectPanel`、`CrossProjectRelayList` 與 `ProjectsMapView` 的樣式
+    virtualOffice.css      2.5D 手繪等距虛擬辦公室（`VirtualOfficeStage`、`VirtualOfficePage`、`VirtualOfficeEmbeds`）的版面與深淺色工作室色票
     workspaceAsk.ts        `LeadAskPanel` 的純用戶端導向解析（`resolveWorkspaceRoute`）與單調合併快照工具（`mergeWorkspaceAskThread`）
     questionUsage.ts       問題用量明細的邏輯：一個問題已完成的階段、可計費的 token 與費用小計（`rowCountsInReportedSubtotal`，於 bend/cost_optimization.bend 證明），以及每回合工具壓縮節省估算（`totalEstimatedSavedTokens`）
     connectors.ts          郵件與行事曆帳號表單的非 React 部分：各服務常用的伺服器、新帳號的 id、表單要儲存什麼
@@ -428,7 +429,7 @@ src/
                            NewSchedule（「新自動任務」頁面）、NewProject（「新專案」頁面）、
                            ReportDialog（側邊欄的「回報問題」）、StarDialog（它旁邊的星星：到 GitHub 給 repo 一顆星星）、
                            VersionSettings（設定 → 進階 → 版本）、UpdateDialog（新版本，只提示一次）、
-                           TaskBoard（專案看板，#/task/<id>；樣式在 src/web/taskBoard.css）、TaskMap（它的任務地圖，由 src/web/taskMap.ts 排版）、CrossProjectPanel（專案看板上的關聯專案、對外共享帳本與半自動首席對首席通訊面板）、CrossProjectRelayList（具限定高度捲動、搜尋、意圖／狀態過濾與排序的跨專案往來紀錄元件，供 CrossProjectPanel 與 ProjectsMapView 共用）、ProjectsMapView（全站跨專案關聯地圖 #/projects/map，具備 SVG 連線路由、縮放／全覽／拖曳、精簡詳細切換與全螢幕檢視，由 src/web/projectsMap.ts 排版）、
+                           TaskBoard（專案看板，#/task/<id>；樣式在 src/web/taskBoard.css）、TaskMap（它的任務地圖，由 src/web/taskMap.ts 排版）、CrossProjectPanel（專案看板上的關聯專案、對外共享帳本與半自動首席對首席通訊面板）、CrossProjectRelayList（具限定高度捲動、搜尋、意圖／狀態過濾與排序的跨專案往來紀錄元件，供 CrossProjectPanel 與 ProjectsMapView 共用）、ProjectsMapView（全站跨專案關聯地圖 #/projects/map，具備 SVG 連線路由、縮放／全覽／拖曳、精簡詳細切換與全螢幕檢視，由 src/web/projectsMap.ts 排版）、VirtualOfficeStage／VirtualOfficePage／VirtualOfficeEmbeds（2.5D 手繪等距 Agent 虛擬辦公室，支援全區統一空間 #/office 與專案／群組／對話子空間切片，由 src/shared/virtualOffice.ts、GET /api/office 與 bend/virtual_office.bend 支撐）、
                            TaskDepends（DependsPicker 與 DependsEditor：任務依賴哪些任務）、TaskDialogs（轉成專案、專案設定、移動警告，以及新專案共用的欄位）、ProjectAdjustments（看板上 lead 建議的調整）、
                            ChecksEditor、ChecksCard（團隊檢查：設定，以及對話裡的檢查卡片）、PublishDialog、PublishSettings（發布到雲端，以及設定 → 進階 → 發布到雲端）、
                            ResultCard（成果卡片，經 filePlaces.ts 開啟）、PdfPreview（檔案面板裡的 PDF，用 pdf.js 繪製）、AgentEnvSettings（設定 → 成員 → 各登入成員卡片裡的環境變數摺疊區）、createMenu（新對話 ▾ 和首頁的選項）、

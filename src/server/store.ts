@@ -2442,6 +2442,113 @@ export class Store {
       .sort((a, b) => b.updatedAt - a.updatedAt);
   }
 
+  /**
+   * Read-only metadata used by `Orchestrator.virtualOffice()` (`GET /api/office`) so the
+   * unified virtual office can render every conversation's agents, outfits, and live speaking/handoff cues
+   * in O(1) indexed queries with zero full-conversation deserialization.
+   */
+  virtualOfficeMeta(): {
+    settings: Map<string, { mode: Mode; permission: Permission }>;
+    agents: Map<string, { id: string; name: string; provider: Provider; role: string; isLead?: boolean }[]>;
+    agentStatus: Map<string, Map<string, MessageStatus>>;
+    recentSpeakers: Map<string, { lastSpeakerId?: string; handoffFromId?: string }>;
+    streamingTools: Map<string, Map<string, string>>;
+  } {
+    const settings = new Map<string, { mode: Mode; permission: Permission }>();
+    for (const r of this.db.prepare('SELECT id, mode, permission FROM conversations').all() as {
+      id: string;
+      mode: Mode;
+      permission: Permission;
+    }[]) {
+      settings.set(r.id, { mode: r.mode, permission: r.permission });
+    }
+
+    const agents = new Map<string, { id: string; name: string; provider: Provider; role: string; isLead?: boolean }[]>();
+    for (const a of this.db
+      .prepare(
+        'SELECT conversation_id, agent_id, name, provider, role, follows_lead FROM conversation_agents ORDER BY conversation_id, position',
+      )
+      .all() as {
+      conversation_id: string;
+      agent_id: string;
+      name: string;
+      provider: Provider;
+      role: string;
+      follows_lead: number | null;
+    }[]) {
+      const list = agents.get(a.conversation_id) ?? [];
+      list.push({
+        id: a.agent_id,
+        name: a.name,
+        provider: a.provider,
+        role: a.role,
+        ...(a.follows_lead ? { isLead: true } : {}),
+      });
+      agents.set(a.conversation_id, list);
+    }
+
+    const agentStatus = new Map<string, Map<string, MessageStatus>>();
+    for (const r of this.db
+      .prepare(
+        `SELECT m.conversation_id, m.agent_id, m.status
+         FROM messages m
+         JOIN (
+           SELECT conversation_id, agent_id, MAX(seq) AS seq
+           FROM messages
+           WHERE author_kind = 'agent' AND agent_id IS NOT NULL
+           GROUP BY conversation_id, agent_id
+         ) l ON l.conversation_id = m.conversation_id AND l.agent_id = m.agent_id AND l.seq = m.seq`,
+      )
+      .all() as { conversation_id: string; agent_id: string; status: MessageStatus }[]) {
+      let byAgent = agentStatus.get(r.conversation_id);
+      if (!byAgent) {
+        byAgent = new Map();
+        agentStatus.set(r.conversation_id, byAgent);
+      }
+      byAgent.set(r.agent_id, r.status);
+    }
+
+    const recentSpeakers = new Map<string, { lastSpeakerId?: string; handoffFromId?: string }>();
+    for (const r of this.db
+      .prepare(
+        `SELECT conversation_id, agent_id, MAX(seq) AS last_seq
+         FROM messages
+         WHERE author_kind = 'agent' AND agent_id IS NOT NULL
+         GROUP BY conversation_id, agent_id
+         ORDER BY conversation_id, last_seq DESC`,
+      )
+      .all() as { conversation_id: string; agent_id: string; last_seq: number }[]) {
+      const entry = recentSpeakers.get(r.conversation_id);
+      if (!entry) {
+        recentSpeakers.set(r.conversation_id, { lastSpeakerId: r.agent_id });
+      } else if (!entry.handoffFromId && entry.lastSpeakerId !== r.agent_id) {
+        entry.handoffFromId = r.agent_id;
+      }
+    }
+
+    const streamingTools = new Map<string, Map<string, string>>();
+    for (const r of this.db
+      .prepare(
+        `SELECT m.conversation_id, m.agent_id, json_extract(p.data, '$.name') AS tool_name
+         FROM messages m
+         JOIN message_parts p ON p.message_id = m.id
+         WHERE m.author_kind = 'agent' AND m.status = 'streaming' AND m.agent_id IS NOT NULL
+           AND p.type = 'tool' AND json_valid(p.data)
+         ORDER BY m.seq ASC, p.idx ASC`,
+      )
+      .all() as { conversation_id: string; agent_id: string; tool_name: string | null }[]) {
+      if (!r.tool_name) continue;
+      let byAgent = streamingTools.get(r.conversation_id);
+      if (!byAgent) {
+        byAgent = new Map();
+        streamingTools.set(r.conversation_id, byAgent);
+      }
+      byAgent.set(r.agent_id, r.tool_name);
+    }
+
+    return { settings, agents, agentStatus, recentSpeakers, streamingTools };
+  }
+
   get(id: string): Conversation | undefined {
     const cached = this.cache.get(id);
     if (cached) {

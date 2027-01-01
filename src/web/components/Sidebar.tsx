@@ -22,7 +22,18 @@ import { chatDeleteConfirmKind } from '../chat';
 import { branchCount, readHealthNames, readyCount, writeHealthNames, type PendingPins } from '../sidebar';
 import { Deferred, lazyPart } from './Deferred';
 import { InboxButton } from './InboxButton';
-import { ArrowDownIcon, ChevronIcon, PanelIcon, PlusIcon, ReportIcon, SearchIcon, SettingsIcon, SparkleIcon, StarIcon } from './icons';
+import {
+  ArrowDownIcon,
+  ChevronIcon,
+  OfficeIcon,
+  PanelIcon,
+  PlusIcon,
+  ReportIcon,
+  SearchIcon,
+  SettingsIcon,
+  SparkleIcon,
+  StarIcon,
+} from './icons';
 import { MenuButton } from './MenuButton';
 import { createItems } from './createMenu';
 import { Logo, LogoSpinner } from './Logo';
@@ -254,6 +265,15 @@ export function Sidebar({
               </button>
             );
           })()}
+          <a
+            href={hashFor({ page: 'office', scope: { kind: 'all' } })}
+            className="sidebar-action sidebar-action-office"
+            aria-current={route.page === 'office' ? 'page' : undefined}
+            title={t.office.navTitle}
+          >
+            <OfficeIcon size={15} />
+            <span>{t.office.title}</span>
+          </a>
         </div>
       </div>
 

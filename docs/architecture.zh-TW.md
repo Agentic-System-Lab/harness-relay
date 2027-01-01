@@ -330,6 +330,18 @@ Harness Relay 讓執行撐過兩種中斷：成員發言時模型失敗，以及
 - **角色名稱與外觀語言一致**：內建範本（`src/server/presets.ts`）依 `zh-TW`／`en` 提供在地化角色名稱並同步更新隊內 `@提及`；自動組隊與首席成員代填 prompt（`src/server/planner.ts`）依目前介面語言（`currentLang()`）指示產出對應語言的角色名稱。
 - **設定開關與 Bend 驗證**：預設開啟（`SettingsView.memberAvatars`、`SettingsStore.memberAvatars`、`app_settings` 鍵 `member_avatars`、環境變數 `RELAY_MEMBER_AVATARS`、瀏覽器快取 `src/web/avatars.ts` 的 `relay:memberAvatars`），可在**設定 → 成員 → 可用的成員**最上方關閉；關閉後恢復為彩色字母圓圈並停用點擊開啟角色對話框。不變量（包含分享頁名片連結規則與對話框捲動區域規則）在 `bend/avatars.bend` 建模證明並於 `test/bend-verify.test.ts` 交叉檢查。
 
+## Agent 虛擬辦公室（2.5D 手繪等距工作室）
+
+Harness Relay 提供與成員賽璐璐原畫風格一致的即時 **2.5D 手繪等距虛擬辦公室**（`src/shared/virtualOffice.ts`、`src/web/components/VirtualOfficeStage.tsx`、`VirtualOfficePage.tsx`、`VirtualOfficeEmbeds.tsx`、`src/web/virtualOffice.css`），支援淺色與深色工作室主題及完整角色互動。
+
+- **同心圓統一總部與嚴格子集層級**：`buildUnifiedOffice()` 與 `layoutIsometricCampus()` 將**茶水休憩區（Break Lounge）**置於座標圓心 `(0, 0)`，外圍以同心圓廣場與三個常駐、可動態擴張的大空間環繞——**專案空間大區**（動態容納每個專案空間與其任務對話）、**群組空間大區**（動態容納每個群組空間與其對話）、以及**獨立對話大區**（動態容納獨立對話室）。`sliceOfficeWorld(world, scope, filter)` 以同一套等距渲染引擎切出四種視角子集：
+  - 統一全區總部（`#/office`，側邊欄「虛擬辦公室」按鈕）
+  - 專案辦公室（`#/office/project/<id>`、側邊欄專案 `⋯` 選單，以及專案頁 `TaskBoard` 內與關聯圖／列表並列的「辦公室」分頁）
+  - 群組辦公室（`#/office/group/<id>`、側邊欄群組 `⋯` 選單，或在全區總部直接點擊群組翼區標題鑽入）
+  - 對話辦公室（`#/office/chat/<id>`，以及對話頁 `⋯ → 辦公室` 開啟的即時工作室劇場條，透過 `buildLiveConversationRoom()` 直接融合 SSE 串流狀態）
+- **唯讀後端快照（`GET /api/office`）**：`Orchestrator.virtualOffice()` 結合 `listGroups()`、`store.list()`、索引化的 `store.virtualOfficeMeta()`（模式、完整成員角色、各成員最近狀態、交棒對象與串流中工具名）以及記憶體內的 `Run.active`，零模型呼叫、零資料庫寫入，受標準 `/api/` 驗證與來源檢查保護。
+- **形式驗證**：子集包含性（`vo_all_scope_contains_every_subset` 與專案／群組／對話隔離）、房間狀態緊急度優先序、篩選單調性與茶水休憩區顯示規則皆於 `bend/virtual_office.bend`（`LAWS.bend` / `PROOF.bend`）完成機械證明，並於 `test/bend-verify.test.ts` 窮舉交叉比對 TypeScript 實作。
+
 ## 團隊檢查
 
 在可修改檔案的對話中，Harness Relay 用同一份規則檢查所有成員的工作，包含完全存取的對話。清單是`settings.checks`（`CheckList`），由 `ChecksEditor` 編輯，入口在團隊設定的**進階設定**和範本編輯器的**團隊檢查**，也會隨團隊從範本複製過來（`templateChecks()`：從團隊設計用到或改編的範本，只複製進還沒有清單的對話；對話有了清單之後，就算是空的，換團隊或換範本都不會覆蓋）。新對話和新自動任務一開始帶著設定 → 工具 → 工具庫裡的預設（`SettingsView.checksDefault`，存在 `app_settings` 的 `checks_default`，經由 `PUT /api/settings`；`src/web/checks.ts` 的 `startingChecks()`），在那裡可以修改或拿掉；這份複本會帶著標記（`fromDefault`），直到被改過（在編輯器裡任何修改都會拿掉標記），有自己規則的範本會合併進帶標記的複本（`src/server/checks.ts` 的 `mergeDefaultChecks()`：預設的規則在前，清單滿了也會全部保留；兩邊的受保護路徑，各一次；兩邊的指令，同一行指令和資料夾只留一個，兩邊都有的用範本的時間上限，沙箱的例外要兩邊都開才開；範本有 commit 格式時用範本的；不超過清單的上限），範本沒加任何東西時才保留標記（沒有規則的範本保留它；使用者改過的清單不會動）。範本和預設本身都不會帶標記；改預設不會動到之前建立的對話和自動任務。規則（`src/server/checks.ts`；畫面也用到的部分在 `src/shared/checks.ts`）：

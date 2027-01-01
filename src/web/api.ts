@@ -40,6 +40,7 @@ import type {
   ExperienceScope,
   ExperienceSettings,
   ExperienceView,
+  VirtualOfficeSnapshot,
 } from '../shared/types';
 import { parsePreviewStartEvent, sseMessages } from './appPreview';
 import type { DraftApp, DraftAppAvailability } from '../shared/apps';
@@ -1978,4 +1979,7 @@ export const api = {
   deleteChannel: (id: string) => request<{ ok: true }>('DELETE', `/api/channels/${encodeURIComponent(id)}`),
   testChannel: (id: string, b?: { eventType?: string; payload?: unknown }) =>
     request<{ ok: true; conversationId: string; messageId: string }>('POST', `/api/channels/${encodeURIComponent(id)}/test`, b ?? {}),
+
+  // Unified Agent Virtual Office (read-only snapshot)
+  virtualOffice: () => request<VirtualOfficeSnapshot>('GET', '/api/office'),
 };

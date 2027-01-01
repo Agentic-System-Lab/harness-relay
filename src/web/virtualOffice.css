@@ -1,0 +1,931 @@
+/* 2.5D Hand-Drawn Isometric Virtual Office (Candidate A — Cozy Cel-Shaded Studio) */
+
+:root {
+  --vo-canvas-bg: #faf9f6;
+  --vo-canvas-dot: rgba(92, 67, 50, 0.08);
+  --vo-ink: #5c4332;
+  --vo-ink-soft: rgba(92, 67, 50, 0.42);
+  --vo-floor-top: #f2dab4;
+  --vo-floor-plank: #e6c695;
+  --vo-floor-project: #f0d7af;
+  --vo-floor-group: #f4dfbe;
+  --vo-floor-lounge: #ecdfc6;
+  --vo-floor-hall: #f6ead4;
+  --vo-floor-hall-line: #ead7b7;
+  --vo-corridor: #e7d1ae;
+  --vo-slab-left: #cfa97c;
+  --vo-slab-right: #b89164;
+  --vo-wall-left: #fbf3e4;
+  --vo-wall-right: #f2e5cf;
+  --vo-wall-trim: #b5885b;
+  --vo-wall-base: #d8be98;
+  --vo-glass: rgba(186, 224, 245, 0.34);
+  --vo-glass-sheen: rgba(255, 255, 255, 0.55);
+  --vo-wood: #c59563;
+  --vo-wood-dark: #9c6e42;
+  --vo-wood-light: #e0b98c;
+  --vo-rug: #e4d4b7;
+  --vo-rug-edge: #c4aa82;
+  --vo-sofa: #7fa67c;
+  --vo-sofa-shade: #628860;
+  --vo-plant: #5f9959;
+  --vo-plant-light: #81b878;
+  --vo-pot: #c77d58;
+  --vo-monitor-off: #4a5568;
+  --vo-monitor-on: #dbeafe;
+  --vo-monitor-frame: #374151;
+  --vo-window-sky: #dff2fe;
+  --vo-sunbeam: rgba(255, 241, 194, 0.28);
+  --vo-shadow: rgba(66, 42, 24, 0.18);
+  --vo-plate-bg: rgba(255, 253, 249, 0.94);
+  --vo-plate-border: rgba(92, 67, 50, 0.24);
+  --vo-warn-pill-bg: #d97706;
+  --vo-warn-pill-fg: #ffffff;
+  --vo-working-pill-bg: rgba(37, 99, 235, 0.12);
+  --vo-working-pill-border: rgba(37, 99, 235, 0.35);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme='light']) {
+    --vo-canvas-bg: #1c1b1a;
+    --vo-canvas-dot: rgba(235, 213, 185, 0.08);
+    --vo-ink: #241b16;
+    --vo-ink-soft: rgba(235, 213, 185, 0.26);
+    --vo-floor-top: #4b3d32;
+    --vo-floor-plank: #403329;
+    --vo-floor-project: #493b31;
+    --vo-floor-group: #4f4135;
+    --vo-floor-lounge: #443930;
+    --vo-floor-hall: #393029;
+    --vo-floor-hall-line: #443930;
+    --vo-corridor: #4a3d33;
+    --vo-slab-left: #352a22;
+    --vo-slab-right: #292019;
+    --vo-wall-left: #3c342e;
+    --vo-wall-right: #332c27;
+    --vo-wall-trim: #7b5c3f;
+    --vo-wall-base: #584638;
+    --vo-glass: rgba(147, 197, 253, 0.16);
+    --vo-glass-sheen: rgba(255, 255, 255, 0.18);
+    --vo-wood: #7d5b3d;
+    --vo-wood-dark: #5e422b;
+    --vo-wood-light: #997351;
+    --vo-rug: #57493c;
+    --vo-rug-edge: #6d5c4c;
+    --vo-sofa: #4e6e50;
+    --vo-sofa-shade: #3d573f;
+    --vo-plant: #4c8248;
+    --vo-plant-light: #69a063;
+    --vo-pot: #9c5b3e;
+    --vo-monitor-off: #27303f;
+    --vo-monitor-on: #1e3a5f;
+    --vo-monitor-frame: #1f2937;
+    --vo-window-sky: #25364a;
+    --vo-sunbeam: rgba(251, 191, 36, 0.11);
+    --vo-shadow: rgba(0, 0, 0, 0.42);
+    --vo-plate-bg: rgba(38, 35, 33, 0.94);
+    --vo-plate-border: rgba(235, 213, 185, 0.22);
+    --vo-warn-pill-bg: #d97706;
+    --vo-warn-pill-fg: #ffffff;
+    --vo-working-pill-bg: rgba(96, 165, 250, 0.18);
+    --vo-working-pill-border: rgba(96, 165, 250, 0.42);
+  }
+}
+
+:root[data-theme='dark'] {
+  --vo-canvas-bg: #1c1b1a;
+  --vo-canvas-dot: rgba(235, 213, 185, 0.08);
+  --vo-ink: #241b16;
+  --vo-ink-soft: rgba(235, 213, 185, 0.26);
+  --vo-floor-top: #4b3d32;
+  --vo-floor-plank: #403329;
+  --vo-floor-project: #493b31;
+  --vo-floor-group: #4f4135;
+  --vo-floor-lounge: #443930;
+  --vo-floor-hall: #393029;
+  --vo-floor-hall-line: #443930;
+  --vo-corridor: #4a3d33;
+  --vo-slab-left: #352a22;
+  --vo-slab-right: #292019;
+  --vo-wall-left: #3c342e;
+  --vo-wall-right: #332c27;
+  --vo-wall-trim: #7b5c3f;
+  --vo-wall-base: #584638;
+  --vo-glass: rgba(147, 197, 253, 0.16);
+  --vo-glass-sheen: rgba(255, 255, 255, 0.18);
+  --vo-wood: #7d5b3d;
+  --vo-wood-dark: #5e422b;
+  --vo-wood-light: #997351;
+  --vo-rug: #57493c;
+  --vo-rug-edge: #6d5c4c;
+  --vo-sofa: #4e6e50;
+  --vo-sofa-shade: #3d573f;
+  --vo-plant: #4c8248;
+  --vo-plant-light: #69a063;
+  --vo-pot: #9c5b3e;
+  --vo-monitor-off: #27303f;
+  --vo-monitor-on: #1e3a5f;
+  --vo-monitor-frame: #1f2937;
+  --vo-window-sky: #25364a;
+  --vo-sunbeam: rgba(251, 191, 36, 0.11);
+  --vo-shadow: rgba(0, 0, 0, 0.42);
+  --vo-plate-bg: rgba(38, 35, 33, 0.94);
+  --vo-plate-border: rgba(235, 213, 185, 0.22);
+  --vo-warn-pill-bg: #d97706;
+  --vo-warn-pill-fg: #ffffff;
+  --vo-working-pill-bg: rgba(96, 165, 250, 0.18);
+  --vo-working-pill-border: rgba(96, 165, 250, 0.42);
+}
+
+/* --- Full-page Virtual Office layout ------------------------------------------- */
+
+.vo-page {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
+  background: var(--bg);
+}
+
+.vo-head {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 16px 24px 12px;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg);
+  flex-shrink: 0;
+}
+
+.sidebar-collapsed .vo-head {
+  padding-left: 136px;
+}
+
+.vo-head-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.vo-head-title-block {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.vo-breadcrumbs {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.vo-crumb {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  padding: 2px 6px;
+  margin: -2px -6px;
+  border-radius: 8px;
+  cursor: pointer;
+}
+
+.vo-crumb:hover {
+  color: var(--text);
+  background: var(--surface);
+}
+
+.vo-crumb.current {
+  color: var(--text);
+  font-weight: 600;
+  cursor: default;
+  background: transparent;
+}
+
+.vo-crumb-sep {
+  opacity: 0.55;
+  user-select: none;
+}
+
+.vo-title-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.vo-title-row h1 {
+  margin: 0;
+  font-size: 20px;
+  line-height: 28px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.vo-stats {
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.vo-head-controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.vo-scope-select {
+  height: 36px;
+  max-width: 240px;
+  padding: 0 10px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--bg);
+  color: var(--text);
+  font: inherit;
+  font-size: 13.5px;
+  cursor: pointer;
+}
+
+.vo-filter-group {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  gap: 2px;
+}
+
+.vo-filter-btn {
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  padding: 5px 10px;
+  border-radius: 8px;
+  cursor: pointer;
+  white-space: nowrap;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.vo-filter-btn:hover {
+  color: var(--text);
+}
+
+.vo-filter-btn.on {
+  background: var(--bg);
+  color: var(--text);
+  box-shadow: 0 1px 2px rgb(0 0 0 / 0.08);
+}
+
+.vo-filter-btn.is-warn.on {
+  color: var(--warn);
+}
+
+.vo-body {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  position: relative;
+  overflow: hidden;
+}
+
+.vo-main {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  position: relative;
+}
+
+/* --- Reusable 2.5D Isometric Stage Viewport ------------------------------------ */
+
+.vo-stage-shell {
+  position: relative;
+  flex: 1;
+  min-height: 260px;
+  width: 100%;
+  overflow: hidden;
+  background-color: var(--vo-canvas-bg);
+  background-image: radial-gradient(var(--vo-canvas-dot) 1.25px, transparent 1.25px);
+  background-size: 20px 20px;
+  touch-action: none;
+  user-select: none;
+}
+
+.vo-stage-shell.is-embedded {
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  min-height: 360px;
+  height: 460px;
+}
+
+.vo-stage-shell.is-compact {
+  flex: none;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  min-height: 220px;
+  height: 240px;
+}
+
+.vo-stage-viewport {
+  width: 100%;
+  height: 100%;
+  cursor: grab;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+}
+
+.vo-stage-viewport.is-panning {
+  cursor: grabbing;
+}
+
+.vo-svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+  overflow: visible;
+}
+
+.vo-stage-toolbar {
+  position: absolute;
+  right: 12px;
+  bottom: 12px;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  background: var(--vo-plate-bg);
+  box-shadow: var(--shadow);
+  z-index: 4;
+}
+
+.vo-stage-toolbar button {
+  min-width: 32px;
+  height: 32px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: 12.5px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+.vo-stage-toolbar button:hover {
+  background: var(--surface);
+}
+
+.vo-zoom-readout {
+  font-family: var(--mono);
+  font-size: 12px;
+  color: var(--muted);
+  min-width: 44px;
+  text-align: center;
+}
+
+.vo-stage-hint {
+  position: absolute;
+  left: 12px;
+  bottom: 12px;
+  padding: 5px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--vo-plate-bg);
+  font-size: 12px;
+  color: var(--muted);
+  pointer-events: none;
+  z-index: 3;
+}
+
+.vo-empty {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 24px;
+  text-align: center;
+  color: var(--muted);
+}
+
+.vo-empty p {
+  margin: 0;
+  max-width: 360px;
+  font-size: 14px;
+  line-height: 22px;
+}
+
+/* --- SVG interactive room, zone & character styles ----------------------------- */
+
+.vo-zone-label-group {
+  cursor: pointer;
+}
+
+.vo-zone-label-group:hover .vo-zone-pill {
+  stroke: var(--text);
+}
+
+.vo-room-group {
+  cursor: pointer;
+  outline: none;
+}
+
+.vo-room-group:focus-visible .vo-room-floor-hit,
+.vo-room-group:hover .vo-room-floor-hit {
+  stroke: var(--info);
+  stroke-width: 2;
+  stroke-opacity: 0.72;
+}
+
+.vo-room-group.is-selected .vo-room-floor-hit {
+  stroke: var(--info);
+  stroke-width: 2.6;
+  stroke-opacity: 0.95;
+}
+
+.vo-room-group.is-needs-user .vo-room-floor-hit {
+  stroke: var(--warn);
+  stroke-width: 2.4;
+  stroke-opacity: 0.92;
+}
+
+.vo-agent-node {
+  cursor: pointer;
+  outline: none;
+}
+
+.vo-agent-node:hover .vo-agent-sprite,
+.vo-agent-node:focus-visible .vo-agent-sprite {
+  filter: drop-shadow(0 3px 6px rgba(0, 0, 0, 0.24));
+}
+
+.vo-agent-mover {
+  will-change: transform;
+}
+
+.vo-agent-mover.is-strolling {
+  animation: vo-agent-stroll var(--vo-walk-dur, 12s) ease-in-out var(--vo-walk-delay, 0s) infinite;
+}
+
+.vo-agent-sprite {
+  transform-box: fill-box;
+  transform-origin: center bottom;
+}
+
+.vo-agent-node.is-working .vo-agent-sprite {
+  animation: vo-work-bounce 1.05s ease-in-out var(--vo-bob-delay, 0s) infinite;
+}
+
+.vo-agent-node.is-strolling .vo-agent-sprite {
+  animation: vo-stroll-gait var(--vo-walk-dur, 12s) ease-in-out var(--vo-walk-delay, 0s) infinite;
+}
+
+.vo-agent-node.is-idle:not(.is-strolling) .vo-agent-sprite,
+.vo-agent-node.is-done:not(.is-strolling) .vo-agent-sprite {
+  animation: vo-idle-breathe 2.8s ease-in-out var(--vo-bob-delay, 0s) infinite;
+}
+
+.vo-agent-node.is-needs-user .vo-agent-sprite {
+  animation: vo-attention-bob 1.5s ease-in-out var(--vo-bob-delay, 0s) infinite;
+}
+
+.vo-working-halo {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: vo-halo-pulse 1.6s ease-in-out var(--vo-bob-delay, 0s) infinite;
+}
+
+.vo-working-dot {
+  animation: vo-dot-pulse 1.35s ease-in-out var(--vo-bob-delay, 0s) infinite;
+  transform-box: fill-box;
+  transform-origin: center;
+}
+
+.vo-screen-line {
+  animation: vo-screen-flicker 1.4s ease-in-out infinite;
+}
+
+.vo-handoff-arc {
+  stroke-dasharray: 5 4;
+  animation: vo-handoff-march 1.25s linear infinite;
+}
+
+@keyframes vo-agent-stroll {
+  0%,
+  26% {
+    transform: translate(0px, 0px);
+  }
+  46%,
+  74% {
+    transform: translate(var(--vo-walk-x, 0px), var(--vo-walk-y, 0px));
+  }
+  94%,
+  100% {
+    transform: translate(0px, 0px);
+  }
+}
+
+@keyframes vo-stroll-gait {
+  0%,
+  13%,
+  26%,
+  46%,
+  60%,
+  74%,
+  94%,
+  100% {
+    transform: translateY(0px) rotate(0deg);
+  }
+  7%,
+  53%,
+  67% {
+    transform: translateY(-1.8px) rotate(0.6deg);
+  }
+  31%,
+  41%,
+  79%,
+  89% {
+    transform: translateY(-3.2px) rotate(-2.2deg);
+  }
+  36%,
+  84% {
+    transform: translateY(-0.5px) rotate(2.2deg);
+  }
+}
+
+@keyframes vo-work-bounce {
+  0%,
+  100% {
+    transform: translateY(0px) scaleY(1) rotate(0deg);
+  }
+  35% {
+    transform: translateY(-4px) scaleY(1.03) rotate(-1.5deg);
+  }
+  70% {
+    transform: translateY(-1.5px) scaleY(0.99) rotate(1.5deg);
+  }
+}
+
+@keyframes vo-idle-breathe {
+  0%,
+  100% {
+    transform: translateY(0px) rotate(0deg);
+  }
+  50% {
+    transform: translateY(-2px) rotate(0.9deg);
+  }
+}
+
+@keyframes vo-attention-bob {
+  0%,
+  100% {
+    transform: translateY(0px) rotate(0deg);
+  }
+  28% {
+    transform: translateY(-5px) rotate(-2.4deg);
+  }
+  52% {
+    transform: translateY(-1px) rotate(2.2deg);
+  }
+  72% {
+    transform: translateY(-3.5px) rotate(-1.2deg);
+  }
+}
+
+@keyframes vo-halo-pulse {
+  0%,
+  100% {
+    opacity: 0.9;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.42;
+    transform: scale(1.12);
+  }
+}
+
+@keyframes vo-dot-pulse {
+  0%,
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.48;
+    transform: scale(0.84);
+  }
+}
+
+@keyframes vo-screen-flicker {
+  0%,
+  100% {
+    opacity: 0.92;
+  }
+  50% {
+    opacity: 0.45;
+  }
+}
+
+@keyframes vo-handoff-march {
+  to {
+    stroke-dashoffset: -18;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .vo-agent-mover.is-strolling,
+  .vo-agent-node.is-working .vo-agent-sprite,
+  .vo-agent-node.is-strolling .vo-agent-sprite,
+  .vo-agent-node.is-idle:not(.is-strolling) .vo-agent-sprite,
+  .vo-agent-node.is-done:not(.is-strolling) .vo-agent-sprite,
+  .vo-agent-node.is-needs-user .vo-agent-sprite,
+  .vo-working-halo,
+  .vo-working-dot,
+  .vo-screen-line,
+  .vo-handoff-arc {
+    animation: none;
+  }
+}
+
+/* --- Inspector Drawer (Desktop right panel / Narrow bottom card) --------------- */
+
+.vo-inspector {
+  width: 310px;
+  flex-shrink: 0;
+  border-left: 1px solid var(--border);
+  background: var(--bg);
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.vo-inspector-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 14px 16px;
+  border-bottom: 1px solid var(--border);
+}
+
+.vo-inspector-head h2 {
+  margin: 0;
+  font-size: 15px;
+  line-height: 22px;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.vo-inspector-body {
+  padding: 14px 16px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  flex: 1;
+}
+
+.vo-inspector-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.vo-inspector-attention {
+  padding: 10px 12px;
+  border-radius: 10px;
+  border-left: 3px solid var(--warn);
+  background: color-mix(in srgb, var(--warn) 10%, var(--surface));
+  font-size: 13px;
+  line-height: 20px;
+  color: var(--text);
+}
+
+.vo-inspector-members {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.vo-inspector-member {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+}
+
+.vo-inspector-member-left {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.vo-inspector-member-activity {
+  font-size: 12px;
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.vo-inspector-state {
+  font-size: 12px;
+  font-weight: 500;
+  white-space: nowrap;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.vo-inspector-state.is-working {
+  color: var(--info);
+}
+
+.vo-inspector-state.is-needs-user {
+  color: var(--warn);
+}
+
+.vo-inspector-state.is-done {
+  color: var(--ok);
+}
+
+.vo-inspector-state.is-error {
+  color: var(--danger);
+}
+
+.vo-inspector-state.is-idle {
+  color: var(--muted);
+}
+
+.vo-inspector-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 12px 16px;
+  border-top: 1px solid var(--border);
+  background: var(--bg);
+}
+
+.vo-inspector-actions > * {
+  flex: 1 1 auto;
+  justify-content: center;
+}
+
+/* --- Inline Conversation Virtual Office Strip (inside ChatView) ---------------- */
+
+.vo-inline-panel {
+  border-bottom: 1px solid var(--border);
+  background: var(--surface);
+  padding: 10px 16px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.vo-inline-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.vo-inline-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.vo-head-controls a,
+.vo-inline-actions a,
+.vo-inspector-actions a {
+  text-decoration: none;
+}
+
+.vo-inline-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+/* --- Embedded Project Office Wrapper (inside TaskBoard) ------------------------ */
+
+.vo-project-embed {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.vo-project-embed-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+/* --- Responsive & Touch Rules (Design 10.7) ------------------------------------ */
+
+@media (max-width: 820px) {
+  .vo-head,
+  .sidebar-collapsed .vo-head {
+    padding: 62px 14px 10px;
+  }
+
+  .vo-body {
+    flex-direction: column;
+  }
+
+  .vo-inspector {
+    width: 100%;
+    max-height: 44%;
+    border-left: 0;
+    border-top: 1px solid var(--border);
+  }
+
+  .vo-stage-hint {
+    display: none;
+  }
+
+  .vo-inline-panel {
+    padding: 8px 12px 10px;
+  }
+
+  .vo-stage-shell.is-compact {
+    height: 210px;
+    min-height: 190px;
+  }
+}
+
+@media (max-width: 480px) {
+  .vo-scope-select {
+    max-width: 100%;
+    width: 100%;
+  }
+
+  .vo-head-controls {
+    width: 100%;
+  }
+
+  .vo-filter-group {
+    width: 100%;
+    justify-content: space-between;
+  }
+
+  .vo-filter-btn {
+    flex: 1;
+    justify-content: center;
+  }
+}
+
+@media (pointer: coarse) {
+  .vo-filter-btn,
+  .vo-scope-select,
+  .vo-stage-toolbar button,
+  .vo-crumb {
+    min-height: 44px;
+  }
+}

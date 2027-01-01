@@ -38,6 +38,7 @@ import {
   distilledSkillOnDemandOnActivate,
 } from '../src/shared/experience';
 import { evalReleaseGate, evalSafetyGateVerdict, selectiveGateAccepts } from '../scripts/lead-eval/gates';
+import { buildUnifiedOffice, computeRoomState, sliceOfficeWorld } from '../src/shared/virtualOffice';
 import {
   applyReorder,
   sidebarCanStepMove,
@@ -17683,6 +17684,105 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
           const tsRes = evalReleaseGate(safetyOk, regressionFree, allowRegression);
           const bendRes = Boolean(evalMod.eval_release_gate!(safetyOk, regressionFree, allowRegression));
           expect(tsRes, `release(${safetyOk},${regressionFree},${allowRegression})`).toBe(bendRes);
+        }
+      }
+    }
+  });
+
+  it('virtual office subset containment, state urgency, filter monotonicity, and lounge visibility match bend/virtual_office.bend exhaustively', async () => {
+    const vo = await load('virtual_office');
+    const bools = [false, true];
+    const lastStatuses = [
+      { ts: undefined, bend: { $: 'LastNone' } },
+      { ts: 'done' as const, bend: { $: 'LastDone' } },
+      { ts: 'error' as const, bend: { $: 'LastError' } },
+    ];
+    const stateToBend = {
+      'needs-user': 'StateNeedsUser',
+      working: 'StateWorking',
+      error: 'StateError',
+      done: 'StateDone',
+      idle: 'StateIdle',
+    } as const;
+
+    // 1. Exhaustive room state urgency check (`computeRoomState` vs `room_state_of`)
+    for (const hasAttention of bools) {
+      for (const running of bools) {
+        for (const ls of lastStatuses) {
+          const tsState = computeRoomState({
+            running,
+            attention: hasAttention ? 'approval' : undefined,
+            lastStatus: ls.ts,
+          });
+          const bendState = vo.room_state_of!(hasAttention, running, ls.bend) as { $: string };
+          expect(bendState.$, `room_state(${hasAttention},${running},${ls.ts})`).toBe(stateToBend[tsState]);
+        }
+      }
+    }
+
+    // 2. Exhaustive subset containment + filter + lounge visibility check (`sliceOfficeWorld` vs `room_visible` & `lounge_shown`)
+    const scopes = [
+      { ts: { kind: 'all' as const }, bend: { $: 'ScopeAll' } },
+      { ts: { kind: 'project' as const, groupId: 'p1' }, bend: { $: 'ScopeProject' } },
+      { ts: { kind: 'group' as const, groupId: 'g1' }, bend: { $: 'ScopeGroup' } },
+      { ts: { kind: 'conversation' as const, convId: 'r-target' }, bend: { $: 'ScopeConversation' } },
+    ];
+    const filters = [
+      { ts: 'all' as const, bend: { $: 'FilterAll' } },
+      { ts: 'working' as const, bend: { $: 'FilterWorking' } },
+      { ts: 'needs-user' as const, bend: { $: 'FilterNeedsUser' } },
+    ];
+
+    for (const inProject of bools) {
+      for (const matchesGroup of bools) {
+        for (const matchesConv of bools) {
+          for (const running of bools) {
+            for (const hasAttention of bools) {
+              const roomState = computeRoomState({ running, attention: hasAttention ? 'asking' : undefined });
+              const roomId = matchesConv ? 'r-target' : 'r-other';
+              const groupId = matchesGroup ? (inProject ? 'p1' : 'g1') : inProject ? 'p2' : 'g2';
+              const world = buildUnifiedOffice({
+                generatedAt: 1,
+                groups: [
+                  { id: 'p1', name: 'P1', task: { goal: 'G', since: 1 } },
+                  { id: 'p2', name: 'P2', task: { goal: 'G', since: 1 } },
+                  { id: 'g1', name: 'G1' },
+                  { id: 'g2', name: 'G2' },
+                ],
+                rooms: [
+                  {
+                    id: roomId,
+                    title: 'Room',
+                    groupId,
+                    updatedAt: 1,
+                    mode: 'roundtable',
+                    permission: 'read-only',
+                    state: roomState,
+                    attention: hasAttention ? 'asking' : undefined,
+                    running,
+                    agents: [],
+                  },
+                ],
+              });
+
+              for (const sc of scopes) {
+                for (const fl of filters) {
+                  const sliced = sliceOfficeWorld(world, sc.ts, fl.ts);
+                  const tsVisible = sliced.zones.some((z) => z.rooms.some((r) => r.id === roomId));
+                  const bendVisible = Boolean(
+                    vo.room_visible!(sc.bend, fl.bend, inProject, matchesGroup, matchesConv, running, {
+                      $: stateToBend[roomState],
+                    }),
+                  );
+                  expect(
+                    tsVisible,
+                    `visible(${sc.ts.kind},${fl.ts},${inProject},${matchesGroup},${matchesConv},${running},${hasAttention})`,
+                  ).toBe(bendVisible);
+                  expect(sliced.showLounge, `lounge(${sc.ts.kind},${fl.ts})`).toBe(Boolean(vo.lounge_shown!(sc.bend, fl.bend)));
+                }
+              }
+            }
+          }
         }
       }
     }

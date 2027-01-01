@@ -1,0 +1,463 @@
+import { mkdirSync, mkdtempSync, realpathSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterAll, beforeEach, describe, expect, it } from 'vitest';
+import { removeTree } from '../src/server/fsRemove';
+import type { Conversation, ConversationGroup, VirtualOfficeRoom, VirtualOfficeSnapshot } from '../src/shared/types';
+import {
+  OTHER_ZONE_ID,
+  buildLiveConversationRoom,
+  buildUnifiedOffice,
+  computeRoomState,
+  isoPoint,
+  isoPoly,
+  layoutIsometricCampus,
+  roomFurnishing,
+  sliceOfficeWorld,
+} from '../src/shared/virtualOffice';
+import { hashFor, routeFromHash } from '../src/web/route';
+
+const root = realpathSync(mkdtempSync(join(tmpdir(), 'relay-vo-')));
+process.env.RELAY_DATA_DIR = join(root, 'data');
+
+const { createApp } = await import('../src/server/app');
+const { AuthStore } = await import('../src/server/auth');
+const { openDatabase } = await import('../src/server/db');
+const { Hub } = await import('../src/server/hub');
+const { Orchestrator } = await import('../src/server/orchestrator');
+const { ProviderService } = await import('../src/server/providers');
+const { SettingsStore } = await import('../src/server/settings');
+const { Store } = await import('../src/server/store');
+
+afterAll(() => removeTree(root, { restore: true }));
+
+function sampleSnapshot(): VirtualOfficeSnapshot {
+  const groups: ConversationGroup[] = [
+    { id: 'proj-1', name: 'Launch Website', task: { goal: 'Ship v2 website', since: 1000 } },
+    { id: 'proj-empty', name: 'Empty Project', task: { goal: 'TBD', since: 1200 } },
+    { id: 'grp-1', name: 'Design Reviews' },
+  ];
+  const rooms: VirtualOfficeRoom[] = [
+    {
+      id: 'c-proj-a',
+      title: 'Homepage Hero',
+      groupId: 'proj-1',
+      updatedAt: 5000,
+      mode: 'relay',
+      permission: 'edit',
+      state: 'working',
+      running: true,
+      lastSpeakerId: 'a1',
+      handoffFromId: 'a2',
+      agents: [
+        { id: 'a1', name: 'Claude', provider: 'claude', role: 'Frontend engineer', state: 'working', activity: 'edit_file' },
+        { id: 'a2', name: 'Codex', provider: 'codex', role: 'Architect', state: 'done' },
+      ],
+    },
+    {
+      id: 'c-proj-b',
+      title: 'Deploy Checklist',
+      groupId: 'proj-1',
+      updatedAt: 4000,
+      mode: 'roundtable',
+      permission: 'read-only',
+      state: 'needs-user',
+      attention: 'approval',
+      running: false,
+      lastSpeakerId: 'a3',
+      agents: [{ id: 'a3', name: 'Grok', provider: 'grok', role: 'Security reviewer', state: 'needs-user' }],
+    },
+    {
+      id: 'c-grp-a',
+      title: 'Brand Palette',
+      groupId: 'grp-1',
+      updatedAt: 3000,
+      mode: 'parallel',
+      permission: 'read-only',
+      state: 'done',
+      running: false,
+      agents: [
+        { id: 'a4', name: 'Grok', provider: 'grok', role: 'Visual designer', state: 'done' },
+        { id: 'a5', name: 'Claude', provider: 'claude', role: 'Copywriter', state: 'idle' },
+      ],
+    },
+    {
+      id: 'c-solo',
+      title: 'Quick Scratchpad',
+      updatedAt: 2000,
+      mode: 'roundtable',
+      permission: 'read-only',
+      state: 'idle',
+      running: false,
+      agents: [{ id: 'a6', name: 'Claude', provider: 'claude', role: 'Assistant', state: 'idle' }],
+    },
+  ];
+  return { generatedAt: 9999, groups, rooms };
+}
+
+describe('virtualOffice pure world & subset model', () => {
+  it('builds a unified HQ world containing project suites, group wings, and standalone open studio', () => {
+    const world = buildUnifiedOffice(sampleSnapshot());
+    expect(world.zones.map((z) => [z.id, z.kind, z.rooms.length])).toEqual([
+      ['proj-1', 'project', 2],
+      ['proj-empty', 'project', 0],
+      ['grp-1', 'group', 1],
+      [OTHER_ZONE_ID, 'other', 1],
+    ]);
+    // Urgent room (needs-user) sorts first inside its project suite
+    expect(world.zones[0]!.rooms.map((r) => r.id)).toEqual(['c-proj-b', 'c-proj-a']);
+    expect(world.summary).toEqual({
+      totalZones: 4,
+      projectZones: 2,
+      groupZones: 1,
+      totalRooms: 4,
+      workingRooms: 1,
+      needsUserRooms: 1,
+      totalAgents: 6,
+      workingAgents: 1,
+    });
+  });
+
+  it('guarantees every project, group, and conversation scope is an exact subset of Unified HQ', () => {
+    const world = buildUnifiedOffice(sampleSnapshot());
+    const allSliced = sliceOfficeWorld(world, { kind: 'all' });
+    const allRoomIds = new Set(allSliced.zones.flatMap((z) => z.rooms.map((r) => r.id)));
+    expect(allSliced.showLounge).toBe(true);
+    expect(allSliced.loungeGuests.length).toBeGreaterThan(0);
+
+    // Project subset
+    const projSliced = sliceOfficeWorld(world, { kind: 'project', groupId: 'proj-1' });
+    expect(projSliced.showLounge).toBe(false);
+    expect(projSliced.zones.map((z) => z.id)).toEqual(['proj-1']);
+    for (const r of projSliced.zones[0]!.rooms) expect(allRoomIds.has(r.id)).toBe(true);
+
+    // Group subset never includes project suites
+    const grpAsProj = sliceOfficeWorld(world, { kind: 'group', groupId: 'proj-1' });
+    expect(grpAsProj.zones).toEqual([]);
+    const grpSliced = sliceOfficeWorld(world, { kind: 'group', groupId: 'grp-1' });
+    expect(grpSliced.showLounge).toBe(false);
+    expect(grpSliced.zones.map((z) => z.id)).toEqual(['grp-1']);
+    expect(grpSliced.zones[0]!.rooms.map((r) => r.id)).toEqual(['c-grp-a']);
+
+    // Conversation subset includes parent zone breadcrumb context and exact single room
+    const convSliced = sliceOfficeWorld(world, { kind: 'conversation', convId: 'c-proj-a' });
+    expect(convSliced.showLounge).toBe(false);
+    expect(convSliced.parentZone?.id).toBe('proj-1');
+    expect(convSliced.focusRoom?.id).toBe('c-proj-a');
+    expect(convSliced.zones).toHaveLength(1);
+    expect(convSliced.zones[0]!.rooms.map((r) => r.id)).toEqual(['c-proj-a']);
+  });
+
+  it('filters monotonically without ever introducing out-of-scope rooms and hides lounge when filtered', () => {
+    const world = buildUnifiedOffice(sampleSnapshot());
+    const workingOnly = sliceOfficeWorld(world, { kind: 'all' }, 'working');
+    expect(workingOnly.showLounge).toBe(false);
+    expect(workingOnly.zones.flatMap((z) => z.rooms.map((r) => r.id))).toEqual(['c-proj-a']);
+
+    const needsOnly = sliceOfficeWorld(world, { kind: 'all' }, 'needs-user');
+    expect(needsOnly.showLounge).toBe(false);
+    expect(needsOnly.zones.flatMap((z) => z.rooms.map((r) => r.id))).toEqual(['c-proj-b']);
+  });
+
+  it('enforces room state urgency precedence (attention > running > error > done > idle)', () => {
+    expect(computeRoomState({ running: true, attention: 'approval', lastStatus: 'error' })).toBe('needs-user');
+    expect(computeRoomState({ running: true, lastStatus: 'error' })).toBe('working');
+    expect(computeRoomState({ running: false, lastStatus: 'error' })).toBe('error');
+    expect(computeRoomState({ running: false, lastStatus: 'done' })).toBe('done');
+    expect(computeRoomState({ running: false })).toBe('idle');
+  });
+
+  it('selects deterministic furnishing and fuses live Conversation SSE state cleanly', () => {
+    expect(roomFurnishing({ mode: 'roundtable', agents: [] })).toBe('roundtable');
+    expect(roomFurnishing({ mode: 'parallel', agents: [] })).toBe('studio');
+    expect(roomFurnishing({ mode: 'relay', agents: [] })).toBe('workbench');
+
+    const conv: Conversation = {
+      id: 'live-1',
+      title: 'Live Chat',
+      createdAt: 100,
+      updatedAt: 200,
+      agents: [
+        { id: 'ag-1', name: 'Claude', provider: 'claude', role: 'Engineer' },
+        { id: 'ag-2', name: 'Codex', provider: 'codex', role: 'Reviewer' },
+      ],
+      settings: { mode: 'relay', rounds: 1, maxHops: 4, permission: 'edit', cwd: '/tmp' },
+      messages: [
+        {
+          id: 'm1',
+          author: { kind: 'agent', agentId: 'ag-2' },
+          parts: [{ type: 'text', text: 'Reviewed.' }],
+          createdAt: 120,
+          status: 'done',
+        },
+        {
+          id: 'm2',
+          author: { kind: 'agent', agentId: 'ag-1' },
+          parts: [{ type: 'tool', id: 't1', name: 'run_command', detail: 'npm test', status: 'running' }],
+          createdAt: 150,
+          status: 'streaming',
+        },
+      ],
+      agentState: {},
+      worktrees: {},
+    };
+
+    const room = buildLiveConversationRoom({ conv, groupId: 'proj-1', activeAgentIds: ['ag-1'], waitingApproval: false });
+    expect(room.running).toBe(true);
+    expect(room.state).toBe('working');
+    expect(room.lastSpeakerId).toBe('ag-1');
+    expect(room.handoffFromId).toBe('ag-2');
+    expect(room.agents[0]?.state).toBe('working');
+    expect(room.agents[0]?.activity).toBe('run_command');
+    expect(room.agents[1]?.state).toBe('done');
+  });
+
+  it('produces non-overlapping 2.5D isometric campus geometry and stays fast under large scale (60 rooms / 240 agents)', () => {
+    // Geometry sanity
+    const origin = isoPoint(0, 0, 0);
+    expect(origin).toEqual({ x: 0, y: 0 });
+    expect(
+      isoPoly([
+        [0, 0],
+        [1, 0],
+        [1, 1],
+      ]),
+    ).toContain(',');
+
+    // Stress & performance test: 6 projects + 4 groups + 60 rooms + 240 agents
+    const groups: ConversationGroup[] = [
+      ...Array.from({ length: 6 }, (_, i) => ({
+        id: `p-${i}`,
+        name: `Project ${i}`,
+        task: { goal: `Goal ${i}`, since: 1000 + i },
+      })),
+      ...Array.from({ length: 4 }, (_, i) => ({
+        id: `g-${i}`,
+        name: `Group ${i}`,
+      })),
+    ];
+    const rooms: VirtualOfficeRoom[] = Array.from({ length: 60 }, (_, i) => ({
+      id: `r-${i}`,
+      title: `Conversation Room ${i}`,
+      groupId: i < 50 ? groups[i % groups.length]!.id : undefined,
+      updatedAt: 10_000 + i,
+      mode: i % 3 === 0 ? 'roundtable' : i % 3 === 1 ? 'parallel' : 'relay',
+      permission: 'edit',
+      state: i % 7 === 0 ? 'working' : i % 11 === 0 ? 'needs-user' : 'idle',
+      attention: i % 11 === 0 ? 'asking' : undefined,
+      running: i % 7 === 0,
+      agents: Array.from({ length: 4 }, (__, j) => ({
+        id: `a-${i}-${j}`,
+        name: `Agent${j}`,
+        provider: (['claude', 'codex', 'grok', 'antigravity'] as const)[j]!,
+        role: 'Engineer',
+        state: i % 7 === 0 && j === 0 ? 'working' : 'idle',
+      })),
+    }));
+
+    const t0 = performance.now();
+    const world = buildUnifiedOffice({ generatedAt: Date.now(), groups, rooms });
+    const sliced = sliceOfficeWorld(world, { kind: 'all' });
+    const layout = layoutIsometricCampus(sliced);
+    const elapsedMs = performance.now() - t0;
+
+    expect(elapsedMs).toBeLessThan(200);
+    expect(layout.macroSpaces.map((m) => m.kind).sort()).toEqual(['groups', 'projects', 'standalone']);
+    expect(layout.zones).toHaveLength(11);
+    expect(layout.lounge).toBeDefined();
+    // Break Lounge sits at exact center (0, 0)
+    expect(layout.lounge!.gx + layout.lounge!.gw / 2).toBeCloseTo(0, 5);
+    expect(layout.lounge!.gy + layout.lounge!.gd / 2).toBeCloseTo(0, 5);
+    expect(layout.ring).toBeDefined();
+    expect(layout.viewBox.width).toBeGreaterThan(0);
+    expect(layout.viewBox.height).toBeGreaterThan(0);
+
+    // Verify all 3 macro-spaces and the central Break Lounge are pairwise non-overlapping
+    const topBoxes = [
+      ...layout.macroSpaces.map((m) => ({ name: m.kind, gx: m.gx, gy: m.gy, gw: m.gw, gd: m.gd })),
+      { name: 'lounge', gx: layout.lounge!.gx, gy: layout.lounge!.gy, gw: layout.lounge!.gw, gd: layout.lounge!.gd },
+    ];
+    for (let i = 0; i < topBoxes.length; i++) {
+      const a = topBoxes[i]!;
+      for (let j = i + 1; j < topBoxes.length; j++) {
+        const b = topBoxes[j]!;
+        const overlapX = a.gx < b.gx + b.gw && a.gx + a.gw > b.gx;
+        const overlapY = a.gy < b.gy + b.gd && a.gy + a.gd > b.gy;
+        expect(overlapX && overlapY, `${a.name} overlaps ${b.name}`).toBe(false);
+      }
+    }
+
+    // Verify no two zones overlap on the isometric grid
+    for (let i = 0; i < layout.zones.length; i++) {
+      const a = layout.zones[i]!;
+      for (let j = i + 1; j < layout.zones.length; j++) {
+        const b = layout.zones[j]!;
+        const overlapX = a.gx < b.gx + b.gw && a.gx + a.gw > b.gx;
+        const overlapY = a.gy < b.gy + b.gd && a.gy + a.gd > b.gy;
+        expect(overlapX && overlapY).toBe(false);
+      }
+    }
+
+    // Verify every strolling agent stays strictly inside its own room or Break Lounge footprint,
+    // while working agents stay anchored at their workstation.
+    for (const z of layout.zones) {
+      for (const r of z.rooms) {
+        for (const s of r.seats) {
+          expect(s.motion.targetGx).toBeGreaterThanOrEqual(r.gx);
+          expect(s.motion.targetGx).toBeLessThanOrEqual(r.gx + r.gw);
+          expect(s.motion.targetGy).toBeGreaterThanOrEqual(r.gy);
+          expect(s.motion.targetGy).toBeLessThanOrEqual(r.gy + r.gd);
+          if (s.agent.state === 'working' || s.agent.state === 'needs-user') {
+            expect(s.motion.strollSec).toBe(0);
+            expect(s.motion.dx).toBe(0);
+            expect(s.motion.dy).toBe(0);
+          } else {
+            expect(s.motion.strollSec).toBeGreaterThan(0);
+          }
+        }
+      }
+    }
+    for (const g of layout.lounge!.guests) {
+      expect(g.motion.strollSec).toBeGreaterThan(0);
+      expect(g.motion.targetGx).toBeGreaterThanOrEqual(layout.lounge!.gx);
+      expect(g.motion.targetGx).toBeLessThanOrEqual(layout.lounge!.gx + layout.lounge!.gw);
+      expect(g.motion.targetGy).toBeGreaterThanOrEqual(layout.lounge!.gy);
+      expect(g.motion.targetGy).toBeLessThanOrEqual(layout.lounge!.gy + layout.lounge!.gd);
+    }
+
+    // Even an empty Unified HQ keeps all 3 permanent macro-spaces around the central Break Lounge
+    const emptyLayout = layoutIsometricCampus(
+      sliceOfficeWorld(buildUnifiedOffice({ generatedAt: 1, groups: [], rooms: [] }), { kind: 'all' }),
+    );
+    expect(emptyLayout.macroSpaces.map((m) => m.kind).sort()).toEqual(['groups', 'projects', 'standalone']);
+    expect(emptyLayout.lounge).toBeDefined();
+  });
+
+  it('round-trips virtual office hash routes for all 4 scopes', () => {
+    const routes = [
+      { page: 'office' as const, scope: { kind: 'all' as const } },
+      { page: 'office' as const, scope: { kind: 'project' as const, groupId: 'proj/1' } },
+      { page: 'office' as const, scope: { kind: 'group' as const, groupId: 'grp-2' } },
+      { page: 'office' as const, scope: { kind: 'conversation' as const, convId: 'conv-3' } },
+    ];
+    for (const r of routes) {
+      expect(routeFromHash(hashFor(r))).toEqual(r);
+    }
+  });
+});
+
+describe('GET /api/office HTTP API', () => {
+  let app: ReturnType<typeof createApp>;
+  let store: InstanceType<typeof Store>;
+  let cwd: string;
+  let seq = 0;
+  const HOST = { host: '127.0.0.1:8787' };
+
+  beforeEach(() => {
+    const db = openDatabase(':memory:');
+    const settings = new SettingsStore(db);
+    store = new Store(db);
+    const hub = new Hub();
+    const orchestrator = new Orchestrator(store, hub, settings);
+    app = createApp({ auth: null, store, settings, hub, orchestrator, providers: new ProviderService(settings) });
+    cwd = join(root, `ws-${++seq}`);
+    mkdirSync(cwd, { recursive: true });
+  });
+
+  it('returns groups, projects, rooms, full agent roles, and recent speaker handoff metadata', async () => {
+    const grp: ConversationGroup = { id: 'grp-design', name: 'Design Team' };
+    const proj: ConversationGroup = {
+      id: 'proj-core',
+      name: 'Core Rewrite',
+      task: { goal: 'Ship new engine', since: 1000, root: cwd },
+    };
+    store.createGroup(grp);
+    store.createGroup(proj);
+
+    const now = Date.now();
+    const c1: Conversation = {
+      id: 'conv-arch',
+      title: 'Architecture Sync',
+      createdAt: now - 3000,
+      updatedAt: now - 1000,
+      agents: [
+        { id: 'a1', name: 'Codex', provider: 'codex', role: 'System Architect' },
+        { id: 'a2', name: 'Claude', provider: 'claude', role: 'Builder Engineer' },
+      ],
+      settings: { mode: 'relay', rounds: 1, maxHops: 4, permission: 'edit', cwd },
+      messages: [
+        {
+          id: 'm1',
+          author: { kind: 'agent', agentId: 'a1' },
+          parts: [{ type: 'text', text: 'Blueprint ready.' }],
+          createdAt: now - 2000,
+          status: 'done',
+        },
+        {
+          id: 'm2',
+          author: { kind: 'agent', agentId: 'a2' },
+          parts: [{ type: 'text', text: 'Implementing now.' }],
+          createdAt: now - 1000,
+          status: 'done',
+        },
+      ],
+      agentState: {},
+      worktrees: {},
+    };
+    store.create(c1);
+    store.moveToGroup(c1.id, proj.id);
+
+    const c2: Conversation = {
+      id: 'conv-mood',
+      title: 'Moodboard Ideas',
+      createdAt: now - 2000,
+      updatedAt: now - 1500,
+      agents: [{ id: 'a3', name: 'Grok', provider: 'grok', role: 'Visual Designer' }],
+      settings: { mode: 'roundtable', rounds: 1, maxHops: 2, permission: 'read-only', cwd },
+      messages: [],
+      agentState: {},
+      worktrees: {},
+    };
+    store.create(c2);
+    store.moveToGroup(c2.id, grp.id);
+
+    const res = await app.request('/api/office', { method: 'GET', headers: HOST });
+    expect(res.status).toBe(200);
+    const snap = (await res.json()) as VirtualOfficeSnapshot;
+    expect(snap.groups.map((g) => g.id).sort()).toEqual([grp.id, proj.id].sort());
+    expect(snap.rooms).toHaveLength(2);
+
+    const r1 = snap.rooms.find((r) => r.id === c1.id)!;
+    expect(r1.groupId).toBe(proj.id);
+    expect(r1.mode).toBe('relay');
+    expect(r1.lastSpeakerId).toBe('a2');
+    expect(r1.handoffFromId).toBe('a1');
+    expect(r1.agents.map((a) => [a.name, a.role, a.state])).toEqual([
+      ['Codex', 'System Architect', 'done'],
+      ['Claude', 'Builder Engineer', 'done'],
+    ]);
+
+    const r2 = snap.rooms.find((r) => r.id === c2.id)!;
+    expect(r2.groupId).toBe(grp.id);
+    expect(r2.agents[0]?.role).toBe('Visual Designer');
+  });
+
+  it('rejects unauthenticated requests when auth middleware is enabled', async () => {
+    const db = openDatabase(':memory:');
+    const auth = new AuthStore(db);
+    const settings = new SettingsStore(db);
+    const localStore = new Store(db);
+    const hub = new Hub();
+    const orchestrator = new Orchestrator(localStore, hub, settings);
+    const guarded = createApp({
+      auth,
+      store: localStore,
+      settings,
+      hub,
+      orchestrator,
+      providers: new ProviderService(settings),
+    });
+    const res = await guarded.request('/api/office', { method: 'GET', headers: HOST });
+    expect(res.status).toBe(401);
+  });
+});
