@@ -520,6 +520,17 @@ describe("Harness Relay's own tools in a turn", () => {
     };
     expect(isCopilotMcpCall(spoofCopilotShell)).toBe(false);
     expect(copilotApprovalRequest('read-only', spoofCopilotShell, '/work').kind).toBe('command');
+    // Even without `rawInput.commands`, a shell call whose title equals its command stays a command.
+    expect(isCopilotMcpCall({ kind: 'execute', title: 'relay-relay_guide', rawInput: { command: 'relay-relay_guide' } })).toBe(false);
+    // OpenCode `bash` sets `title === rawInput.command`; a single-token shell command named `relay_relay_guide` stays a command.
+    const spoofOpencodeShell = acpApprovalRequest(
+      acpCallInfo({ kind: 'execute', title: 'relay_relay_guide', rawInput: { command: 'relay_relay_guide' } }, (c) =>
+        describeOpencodeCall(c, undefined),
+      ),
+      'read-only',
+    );
+    expect(spoofOpencodeShell.kind).toBe('command');
+    expect(gatewayToolNamed(['relay_guide'], spoofOpencodeShell, 'opencode')).toBeUndefined();
     for (const kind of ['execute', 'edit', 'fetch', 'read', 'search', 'other']) {
       expect(
         copilotPermissionDecision('edit', { kind, title: 'github-mcp-server-push_files', rawInput: { command: 'ls' } }, '/work'),

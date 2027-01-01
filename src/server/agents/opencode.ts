@@ -854,7 +854,11 @@ export function describeOpencodeCall(call: AcpToolCall, earlier: AcpToolCall | u
   }
   const title = text(call.title);
   if (call.kind === 'other' && title) return { tool: title };
+  // Real OpenCode `bash` calls set `title` equal to `rawInput.command` with `kind: 'execute'`; never
+  // reclassify a shell command (even a single-token executable named `relay_relay_guide`) as MCP.
+  const isShellCommand = call.kind === 'execute' && typeof input.command === 'string' && input.command.trim() === title;
   if (
+    !isShellCommand &&
     title &&
     /^[A-Za-z0-9_-]+$/.test(title) &&
     (title.startsWith(`${GATEWAY_SERVER_NAME}_`) || /^(?:mcp_|mcp__)/i.test(title) || title.includes('__'))

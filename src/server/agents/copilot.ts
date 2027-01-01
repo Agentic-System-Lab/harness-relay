@@ -1177,11 +1177,15 @@ export function copilotConfigPath(cwd: string, path: string, dir: string): boole
  * locally below full access.
  */
 export function isCopilotMcpCall(call: CopilotToolCall): boolean {
-  if (call.kind === 'execute' && typeof call.rawInput?.command === 'string' && Array.isArray(call.rawInput?.commands)) {
-    return false;
-  }
   const title = call.title?.trim();
   if (!title) return false;
+  if (
+    call.kind === 'execute' &&
+    typeof call.rawInput?.command === 'string' &&
+    (Array.isArray(call.rawInput?.commands) || call.rawInput.command.trim() === title)
+  ) {
+    return false;
+  }
   if (
     title.startsWith(`${GATEWAY_SERVER_NAME}-`) ||
     title.startsWith(`${GATEWAY_SERVER_NAME}:`) ||
@@ -1194,13 +1198,7 @@ export function isCopilotMcpCall(call: CopilotToolCall): boolean {
     return true;
   }
   // Third-party Copilot MCP tools use `<server>-<tool>` (a single identifier token with a hyphen).
-  if (/^[a-z0-9][a-z0-9_.-]*-[a-z0-9_]+$/i.test(title)) {
-    if (call.kind === 'execute' && typeof call.rawInput?.command === 'string' && call.rawInput.command.trim() === title) {
-      return false;
-    }
-    return true;
-  }
-  return false;
+  return /^[a-z0-9][a-z0-9_.-]*-[a-z0-9_]+$/i.test(title);
 }
 
 /** A write, edit, delete or move. */
