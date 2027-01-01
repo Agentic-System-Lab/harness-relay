@@ -251,6 +251,13 @@ export function VirtualOfficePage({ scope, conversations, groups, providers }: V
     return o.statusIdle;
   };
 
+  const titleHref =
+    scope.kind === 'project'
+      ? hashFor({ page: 'task', id: scope.groupId })
+      : scope.kind === 'conversation'
+        ? hashFor({ page: 'chat', id: scope.convId })
+        : undefined;
+
   return (
     <div className="vo-page">
       <header className="vo-head">
@@ -345,8 +352,17 @@ export function VirtualOfficePage({ scope, conversations, groups, providers }: V
 
             <div className="vo-title-row">
               <h1 className="vo-title-heading">
-                {scope.kind === 'all' && <OfficeIcon size={20} />}
-                <span>{scope.kind === 'all' ? o.title : scopeName}</span>
+                {titleHref ? (
+                  <a className="vo-title-link" href={titleHref} title={scope.kind === 'project' ? t.taskGroup.board : o.openChat}>
+                    <span className="vo-title-link-text">{scopeName}</span>
+                    <ArrowUpRightIcon size={16} />
+                  </a>
+                ) : (
+                  <>
+                    {scope.kind === 'all' && <OfficeIcon size={20} />}
+                    <span>{scope.kind === 'all' ? o.title : scopeName}</span>
+                  </>
+                )}
               </h1>
               {sliced && (
                 <span className="vo-stats">
@@ -413,13 +429,6 @@ export function VirtualOfficePage({ scope, conversations, groups, providers }: V
                   </button>
                 ))}
               </div>
-            )}
-
-            {scope.kind === 'project' && (
-              <a className="ghost small-button" href={hashFor({ page: 'task', id: scope.groupId })}>
-                <span>{t.taskGroup.board}</span>
-                <ArrowUpRightIcon size={14} />
-              </a>
             )}
           </div>
         </div>

@@ -189,10 +189,16 @@ test.describe('Agent Virtual Office (2.5D Isometric Studio)', () => {
       }
     }
 
-    // Also verify zero horizontal overflow and single-row scrollable breadcrumbs on a project sub-scope at narrow mobile widths.
+    // Also verify zero horizontal overflow, single-row scrollable breadcrumbs, no duplicate Board button,
+    // and clickable underlined title link on a project sub-scope at narrow mobile widths.
     await page.goto(`${relay.base}/#/office/project/${encodeURIComponent(projGroup.id)}`);
     await expect(page.locator('.vo-room-group')).toHaveCount(1);
     await expect(page.locator('.vo-breadcrumbs .vo-crumb').first()).toBeVisible();
+    await expect(page.locator('.vo-head-controls a')).toHaveCount(0);
+    const projectTitleLink = page.locator('.vo-title-heading a.vo-title-link');
+    await expect(projectTitleLink).toBeVisible();
+    await expect(projectTitleLink).toHaveAttribute('href', `#/task/${encodeURIComponent(projGroup.id)}`);
+    await expect(projectTitleLink.locator('svg')).toBeVisible();
     for (const vp of [
       { width: 390, height: 844 },
       { width: 320, height: 640 },
@@ -214,6 +220,10 @@ test.describe('Agent Virtual Office (2.5D Isometric Studio)', () => {
     await page.goto(`${relay.base}/#/office/chat/${encodeURIComponent(projectChatId)}`);
     await page.setViewportSize({ width: 768, height: 560 });
     await expect(page.locator('.vo-head-controls a')).toHaveCount(0);
+    const chatTitleLink = page.locator('.vo-title-heading a.vo-title-link');
+    await expect(chatTitleLink).toBeVisible();
+    await expect(chatTitleLink).toHaveAttribute('href', `#/c/${encodeURIComponent(projectChatId)}`);
+    await expect(chatTitleLink.locator('svg')).toBeVisible();
     await expect(page.locator('.vo-inspector-head')).toBeVisible();
     await expect(page.locator('.vo-inspector-resize')).toBeVisible();
     const mainBox = await page.locator('.vo-main').boundingBox();
