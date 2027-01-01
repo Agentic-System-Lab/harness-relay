@@ -17268,3 +17268,48 @@ def Laws.vo_reply_error_not_suppressed_by_silent_teammate(last_silent):
       {==}
     case True{}:
       {==}
+
+def Laws.vo_conversation_never_multi_floor(exceeds_cap):
+  {==}
+
+def Laws.vo_within_cap_never_multi_floor(s):
+  match s:
+    case VOffice.ScopeAll{}:
+      {==}
+    case VOffice.ScopeMacroProjects{}:
+      {==}
+    case VOffice.ScopeMacroGroups{}:
+      {==}
+    case VOffice.ScopeMacroStandalone{}:
+      {==}
+    case VOffice.ScopeProject{}:
+      {==}
+    case VOffice.ScopeGroup{}:
+      {==}
+    case VOffice.ScopeConversation{}:
+      {==}
+
+def Laws.vo_single_floor_never_shows_building_overview(has_floor):
+  {==}
+
+def Laws.vo_multi_floor_starts_on_building_overview():
+  {==}
+
+def Laws.vo_selecting_floor_exits_building_overview(multi):
+  match multi:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.vo_every_all_floor_keeps_central_lounge():
+  {==}
+
+def Laws.vo_small_office_always_full_lod(px):
+  {==}
+
+def Laws.vo_single_room_always_full_lod(small, px):
+  {==}
+
+def Laws.vo_dense_mobile_overview_drops_to_overview_lod():
+  {==}

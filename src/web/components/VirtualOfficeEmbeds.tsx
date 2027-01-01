@@ -1,12 +1,19 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { Conversation, ConversationGroup, ConversationSummary, ProviderStatus, VirtualOfficeSnapshot } from '../../shared/types';
-import { buildLiveConversationRoom, buildUnifiedOffice, officeConvSignature, sliceOfficeWorld } from '../../shared/virtualOffice';
+import {
+  buildLiveConversationRoom,
+  buildUnifiedOffice,
+  officeConvSignature,
+  partitionOfficeFloors,
+  sliceOfficeWorld,
+} from '../../shared/virtualOffice';
 import { api } from '../api';
 import { navigate } from '../App';
 import { useT } from '../i18n';
 import { hashFor } from '../route';
 import { ArrowUpRightIcon, OfficeIcon } from './icons';
 import { Loading } from './Loading';
+import { VirtualOfficeBuildingOverview, VirtualOfficeFloorBar } from './VirtualOfficeBuilding';
 import { VirtualOfficeStage } from './VirtualOfficeStage';
 import '../virtualOffice.css';
 
@@ -29,6 +36,7 @@ export function ProjectVirtualOffice({
   const o = t.office;
   const [snapshot, setSnapshot] = useState<VirtualOfficeSnapshot | undefined>();
   const [error, setError] = useState('');
+  const [activeFloor, setActiveFloor] = useState<number | null>(null);
 
   const mountedRef = useRef(true);
   const reqSeqRef = useRef(0);
@@ -68,10 +76,24 @@ export function ProjectVirtualOffice({
     return () => window.clearInterval(timer);
   }, [anyRunning, load]);
 
+  useEffect(() => {
+    setActiveFloor(null);
+  }, [groupId]);
+
   const sliced = useMemo(() => {
     if (!snapshot) return undefined;
     return sliceOfficeWorld(buildUnifiedOffice(snapshot), { kind: 'project', groupId });
   }, [snapshot, groupId]);
+
+  const buildingPlan = useMemo(() => (sliced ? partitionOfficeFloors(sliced) : undefined), [sliced]);
+  const effectiveFloor =
+    buildingPlan?.multiFloor && activeFloor !== null ? Math.min(Math.max(1, activeFloor), buildingPlan.floors.length) : null;
+  const stageSliced =
+    buildingPlan && !buildingPlan.multiFloor
+      ? buildingPlan.floors[0]?.sliced
+      : effectiveFloor !== null
+        ? buildingPlan?.floors[effectiveFloor - 1]?.sliced
+        : undefined;
 
   return (
     <div className="vo-project-embed">
@@ -105,16 +127,31 @@ export function ProjectVirtualOffice({
           </div>
         </div>
       ) : (
-        sliced && (
-          <VirtualOfficeStage
-            sliced={sliced}
-            providers={providers}
-            onSelectRoom={(room) => navigate({ page: 'chat', id: room.id })}
-            onOpenRoom={(room) => navigate({ page: 'chat', id: room.id })}
-            variant="embedded"
-            emptyMessage={o.emptyZone}
-          />
-        )
+        buildingPlan &&
+        (buildingPlan.multiFloor && effectiveFloor === null ? (
+          <VirtualOfficeBuildingOverview plan={buildingPlan} onSelectFloor={setActiveFloor} variant="embedded" />
+        ) : (
+          <>
+            {buildingPlan.multiFloor && effectiveFloor !== null && (
+              <VirtualOfficeFloorBar
+                plan={buildingPlan}
+                activeFloor={effectiveFloor}
+                onSelectFloor={setActiveFloor}
+                onBackToOverview={() => setActiveFloor(null)}
+              />
+            )}
+            {stageSliced && (
+              <VirtualOfficeStage
+                sliced={stageSliced}
+                providers={providers}
+                onSelectRoom={(room) => navigate({ page: 'chat', id: room.id })}
+                onOpenRoom={(room) => navigate({ page: 'chat', id: room.id })}
+                variant="embedded"
+                emptyMessage={o.emptyZone}
+              />
+            )}
+          </>
+        ))
       )}
     </div>
   );

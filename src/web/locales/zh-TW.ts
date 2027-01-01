@@ -8614,6 +8614,25 @@ export const zhTW = {
     jumpAll: '查看全部空間',
     loungeHint: '空閒成員會在這裡小憩',
     dragHint: '拖曳可移動視野，滾輪可縮放',
+    dragHintTouch: '單指拖曳平移，雙指捏合縮放',
+    buildingTitle: '辦公大樓樓層',
+    floorLabel: (n: number): string => `${n}F`,
+    allFloors: '全棟樓層',
+    buildingHint: (floors: number, maxPerFloor: number): string =>
+      `共 ${floors} 層樓（每層最多 ${maxPerFloor} 間對話室，中央皆設茶水休憩區），點選任一樓層進入 2.5D 工作室`,
+    floorHint: (floor: number, totalFloors: number, floorRooms: number, totalRooms: number): string =>
+      `目前檢視 ${floor}F（共 ${totalFloors} 層）· 本層 ${floorRooms} / 共 ${totalRooms} 間對話室`,
+    enterFloor: (n: number): string => `進入 ${n}F`,
+    floorQuiet: '目前皆待機',
+    floorPriorityTag: '優先關注',
+    floorLoungeIncluded: '中央茶水休憩區',
+    floorBreakdown: (projects: number, groups: number, standalone: number): string => {
+      const parts: string[] = [];
+      if (projects > 0) parts.push(`專案 ${projects}`);
+      if (groups > 0) parts.push(`群組 ${groups}`);
+      if (standalone > 0) parts.push(`獨立 ${standalone}`);
+      return parts.join(' · ');
+    },
   },
 };
 

@@ -111,7 +111,7 @@ Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。�
 | [回報問題](#回報問題) | [`report.spec.ts`](specs/report.spec.ts) | 9 | [使用者說明 → 回報問題](../docs/user-guide.zh-TW.md#回報問題)、[架構 → 回報問題](../docs/architecture.zh-TW.md#回報問題) |
 | [使用導覽與主題](#使用導覽與主題) | [`appearance.spec.ts`](specs/appearance.spec.ts) | 14 | [使用者說明 → 介面語言與使用導覽](../docs/user-guide.zh-TW.md#介面語言與使用導覽) |
 | [成員卡通角色圖案](#成員卡通角色圖案) | [`avatars.spec.ts`](specs/avatars.spec.ts) | 6 | [使用者說明 → 成員卡通角色圖案](../docs/user-guide.zh-TW.md#成員卡通角色圖案)、[架構 → 成員卡通角色與動態著裝](../docs/architecture.zh-TW.md#成員卡通角色與動態著裝) |
-| [Agent 虛擬辦公室](#agent-虛擬辦公室) | [`virtual-office.spec.ts`](specs/virtual-office.spec.ts) | 2 | [架構 → Agent 虛擬辦公室](../docs/architecture.zh-TW.md#agent-虛擬辦公室25d-手繪等距工作室)、[官網文件 → 虛擬辦公室](../site/zh-TW/docs/avatars/index.html) |
+| [Agent 虛擬辦公室](#agent-虛擬辦公室) | [`virtual-office.spec.ts`](specs/virtual-office.spec.ts) | 4 | [架構 → Agent 虛擬辦公室](../docs/architecture.zh-TW.md#agent-虛擬辦公室25d-手繪等距工作室)、[官網文件 → 虛擬辦公室](../site/zh-TW/docs/avatars/index.html) |
 | [通知與提示音](#通知與提示音) | [`notifications.spec.ts`](specs/notifications.spec.ts) | 10 | [使用者說明 → 通知與提示音](../docs/user-guide.zh-TW.md#通知與提示音)、[通知收件匣](../docs/user-guide.zh-TW.md#通知收件匣)、[架構 → 通知](../docs/architecture.zh-TW.md#通知) |
 | [環境變數設定的上限](#環境變數設定的上限) | [`limits.spec.ts`](specs/limits.spec.ts) | 6 | [開發者說明 → 環境變數](../docs/developer-guide.zh-TW.md#環境變數) |
 | [語言](#語言) | [`i18n.spec.ts`](specs/i18n.spec.ts) | 7 | [架構 → 語言](../docs/architecture.zh-TW.md#語言) |
@@ -1245,7 +1245,7 @@ Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。�
 
 ## Agent 虛擬辦公室
 
-[`virtual-office.spec.ts`](specs/virtual-office.spec.ts)：2.5D 手繪等距 Agent 虛擬辦公室（`#/office`）、三大區子空間（`#/office/wing/{projects,groups,standalone}`）、專案子空間（`#/office/project/:id` 與專案看板「辦公室」分頁）、群組子空間（`#/office/group/:id`）與單一對話工作室（`#/office/chat/:id` 與對話頁內嵌即時工作室條）、點擊角色開啟 `.member-profile-dialog`、附底線標題連結、單行橫向捲動麵包屑、窄螢幕底部可拖拉面板，以及 320px–1280px 深淺色零橫向溢位檢查。
+[`virtual-office.spec.ts`](specs/virtual-office.spec.ts)：2.5D 手繪等距 Agent 虛擬辦公室（`#/office`）、三大區子空間（`#/office/wing/{projects,groups,standalone}`）、專案子空間（`#/office/project/:id` 與專案看板「辦公室」分頁）、群組子空間（`#/office/group/:id`）與單一對話工作室（`#/office/chat/:id` 與對話頁內嵌即時工作室條）、點擊角色開啟 `.member-profile-dialog`、附底線標題連結、單行橫向捲動麵包屑、窄螢幕底部可拖拉面板、320px–1280px 深淺色零橫向溢位檢查，以及 328 間對話室多樓層預覽／每層最多 50 間切換與桌機／手機效能驗證。
 
 | 情境 | CLI | 檢查的內容 |
 | --- | --- | --- |

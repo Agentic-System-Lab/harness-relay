@@ -8842,5 +8842,24 @@ export const en: Messages = {
     jumpAll: 'View all spaces',
     loungeHint: 'Idle members unwind here',
     dragHint: 'Drag to pan · scroll to zoom',
+    dragHintTouch: 'Drag to pan · pinch to zoom',
+    buildingTitle: 'Office floors',
+    floorLabel: (n: number) => `${n}F`,
+    allFloors: 'All floors',
+    buildingHint: (floors: number, maxPerFloor: number) =>
+      `${floors} floors (up to ${maxPerFloor} rooms per floor, each with a central Break Lounge) — pick a floor to enter its 2.5D studio`,
+    floorHint: (floor: number, totalFloors: number, floorRooms: number, totalRooms: number) =>
+      `Viewing ${floor}F of ${totalFloors}F · ${floorRooms} of ${totalRooms} rooms`,
+    enterFloor: (n: number) => `Enter ${n}F`,
+    floorQuiet: 'All idle',
+    floorPriorityTag: 'Priority',
+    floorLoungeIncluded: 'Central Break Lounge',
+    floorBreakdown: (projects: number, groups: number, standalone: number) => {
+      const parts: string[] = [];
+      if (projects > 0) parts.push(`${projects} project`);
+      if (groups > 0) parts.push(`${groups} group`);
+      if (standalone > 0) parts.push(`${standalone} standalone`);
+      return parts.join(' · ');
+    },
   },
 };

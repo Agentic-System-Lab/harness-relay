@@ -283,7 +283,7 @@ test.describe('Agent Virtual Office (2.5D Isometric Studio)', () => {
       body: { title: '東京三天兩夜深度行程規劃與美食交通完整攻略指南' },
     });
     await page.reload();
-    await expect(page.locator('.vo-breadcrumbs')).toBeVisible();
+    await expect(page.locator('.vo-breadcrumbs .vo-crumb.current')).toBeVisible();
     for (const vp of [
       { width: 390, height: 844 },
       { width: 320, height: 640 },
@@ -378,5 +378,162 @@ test.describe('Agent Virtual Office — mobile touch header alignment', () => {
         expect(Math.abs(filterMid - selectMid), `select-filter center (${lang}) at ${vp.width}`).toBeLessThanOrEqual(1);
       }
     }
+  });
+});
+
+function buildLargeOfficeSnapshot(roomCount = 328) {
+  const groups: ConversationGroup[] = [
+    ...Array.from({ length: 10 }, (_, i) => ({
+      id: `proj-${i}`,
+      name: `Project ${i + 1}`,
+      task: { goal: `Ship milestone ${i + 1}`, since: 1000 + i },
+    })),
+    ...Array.from({ length: 12 }, (_, i) => ({
+      id: `grp-${i}`,
+      name: `Group ${i + 1}`,
+    })),
+  ];
+  const providers = ['claude', 'codex', 'grok', 'antigravity', 'copilot'] as const;
+  const modes = ['roundtable', 'relay', 'parallel'] as const;
+  const rooms = Array.from({ length: roomCount }, (_, i) => {
+    const groupId = i < 40 ? `proj-${i % 10}` : i < 100 ? `grp-${(i - 40) % 12}` : undefined;
+    const needsUser = i % 17 === 0 && i < 323; // 19 rooms
+    return {
+      id: `big-room-${i}`,
+      title: `Conversation Room #${i + 1}`,
+      ...(groupId ? { groupId } : {}),
+      updatedAt: 1_700_000_000_000 + i * 1000,
+      mode: modes[i % 3]!,
+      permission: 'edit' as const,
+      state: (needsUser ? 'needs-user' : i % 5 === 0 ? 'done' : 'idle') as 'needs-user' | 'done' | 'idle',
+      ...(needsUser ? { attention: 'asking' as const } : {}),
+      running: false,
+      agents: Array.from({ length: (i % 3) + 2 }, (__, j) => ({
+        id: `big-a-${i}-${j}`,
+        name: ['Claude', 'Codex', 'Grok', 'Architect', 'Builder'][(i + j) % 5]!,
+        provider: providers[(i + j) % providers.length]!,
+        role: 'Engineer',
+        state: (needsUser && j === 0 ? 'needs-user' : i % 5 === 0 ? 'done' : 'idle') as 'needs-user' | 'done' | 'idle',
+      })),
+    };
+  });
+  return { generatedAt: Date.now(), groups, rooms };
+}
+
+test.describe('Agent Virtual Office — multi-floor 328-room performance (desktop)', () => {
+  test('opens lightweight 7-floor building overview, enters <= 50-room floors with central lounge, and stays fast during pan/zoom', async ({
+    page,
+    relay,
+  }) => {
+    const snap = buildLargeOfficeSnapshot(328);
+    await page.route('**/api/office', (route) =>
+      route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(snap) }),
+    );
+
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.goto(`${relay.base}/#/office`);
+
+    // 1. Lands on lightweight Building Overview (7 floors, never mounts all 328 rooms at once)
+    await expect(page.locator('.vo-building-overview')).toBeVisible();
+    await expect(page.locator('.vo-floor-card')).toHaveCount(7);
+    await expect(page.locator('.vo-tower-slab')).toHaveCount(7);
+    await expect(page.locator('.vo-room-group')).toHaveCount(0);
+
+    const overviewOverflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+    expect(overviewOverflow).toBeLessThanOrEqual(1);
+
+    // 2. Enter 1F via building tower slab -> renders <= 50 rooms + central Break Lounge + floor switcher bar
+    await page.locator('.vo-tower-slab').first().click();
+    await expect(page.locator('.vo-svg')).toBeVisible();
+    await expect(page.locator('.vo-floor-bar')).toBeVisible();
+    await expect(page.locator('.vo-floor-tab')).toHaveCount(7);
+    await expect(page.locator('.vo-room-group')).toHaveCount(50);
+    await expect(page.locator('.vo-svg text', { hasText: /Break Lounge|茶水休憩區/ })).toBeVisible();
+
+    const floor1Metrics = await page.evaluate(() => {
+      const svg = document.querySelector('.vo-svg');
+      return {
+        svgNodes: svg ? svg.querySelectorAll('*').length : 0,
+        activeAnims: document.getAnimations ? document.getAnimations().length : 0,
+      };
+    });
+    expect(floor1Metrics.svgNodes, 'bounded SVG DOM size on 50-room floor').toBeLessThan(6000);
+    expect(floor1Metrics.activeAnims, 'no runaway idle animations on 50-room floor').toBeLessThan(80);
+
+    // 3. Switch to 7F (28 rooms) and back to All floors overview
+    await page.locator('.vo-floor-tab').nth(6).click();
+    await expect(page.locator('.vo-room-group')).toHaveCount(28);
+    await expect(page.locator('.vo-svg text', { hasText: /Break Lounge|茶水休憩區/ })).toBeVisible();
+    await page.locator('.vo-floor-overview-btn').click();
+    await expect(page.locator('.vo-building-overview')).toBeVisible();
+
+    // 4. Filter to Needs you (19 rooms <= 50) -> skips multi-floor overview and renders 19 rooms directly
+    await page.locator('.vo-filter-btn.is-warn').click();
+    await expect(page.locator('.vo-building-overview')).toHaveCount(0);
+    await expect(page.locator('.vo-room-group')).toHaveCount(19);
+  });
+});
+
+test.describe('Agent Virtual Office — multi-floor 328-room mobile touch performance', () => {
+  test.use({ hasTouch: true, isMobile: true });
+
+  test('renders mobile-first floor overview, overview LOD on 50-room floor, >= 44px touch targets, and zero overflow', async ({
+    page,
+    relay,
+  }) => {
+    const snap = buildLargeOfficeSnapshot(328);
+    await page.route('**/api/office', (route) =>
+      route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(snap) }),
+    );
+
+    await page.goto(`${relay.base}/#/office`);
+    await expect(page.locator('.vo-building-overview')).toBeVisible();
+    await expect(page.locator('.vo-floor-card')).toHaveCount(7);
+    await expect(page.locator('.vo-floor-quick-pill')).toHaveCount(7);
+
+    // Verify zero horizontal overflow and >= 44px touch targets across 390px and 320px
+    for (const vp of [
+      { width: 390, height: 844 },
+      { width: 320, height: 640 },
+    ]) {
+      await page.setViewportSize(vp);
+      const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+      expect(overflow, `mobile overview overflow at ${vp.width}`).toBeLessThanOrEqual(1);
+      const pillBox = await page.locator('.vo-floor-quick-pill').first().boundingBox();
+      expect(pillBox).not.toBeNull();
+      expect(pillBox!.height, `quick floor pill >= 44px at ${vp.width}`).toBeGreaterThanOrEqual(44);
+    }
+
+    // Enter 1F on mobile -> overview LOD with zero WebP images & minimal SVG nodes + >= 44px elevator controls
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.locator('.vo-floor-quick-pill').first().click();
+    await expect(page.locator('.vo-svg')).toBeVisible();
+    await expect(page.locator('.vo-stage-shell')).toHaveAttribute('data-lod', 'overview');
+    await expect(page.locator('.vo-room-group')).toHaveCount(50);
+
+    const mobileStageMetrics = await page.evaluate(() => {
+      const svg = document.querySelector('.vo-svg');
+      return {
+        svgNodes: svg ? svg.querySelectorAll('*').length : 0,
+        images: svg ? svg.querySelectorAll('image').length : 0,
+        activeAnims: document.getAnimations ? document.getAnimations().length : 0,
+        overflow: document.documentElement.scrollWidth - window.innerWidth,
+      };
+    });
+    expect(mobileStageMetrics.svgNodes, 'mobile overview LOD stays ultra-light').toBeLessThan(1500);
+    expect(mobileStageMetrics.images, 'mobile overview LOD avoids decoding 150 tiny WebP sprites').toBe(0);
+    expect(mobileStageMetrics.activeAnims, 'mobile overview LOD avoids runaway CSS animations').toBeLessThanOrEqual(10);
+    expect(mobileStageMetrics.overflow, 'mobile 1F zero overflow').toBeLessThanOrEqual(1);
+
+    const overviewBtnBox = await page.locator('.vo-floor-overview-btn').boundingBox();
+    const floorTabBox = await page.locator('.vo-floor-tab').first().boundingBox();
+    expect(overviewBtnBox!.height, 'mobile All floors button >= 44px').toBeGreaterThanOrEqual(44);
+    expect(floorTabBox!.height, 'mobile floor tab >= 44px').toBeGreaterThanOrEqual(44);
+
+    // Zooming in on mobile upgrades LOD cleanly and keeps viewport responsive
+    const zoomInBtn = page.locator('.vo-stage-toolbar button').nth(1);
+    for (let i = 0; i < 4; i++) await zoomInBtn.click();
+    const lodAfterZoom = await page.locator('.vo-stage-shell').getAttribute('data-lod');
+    expect(['medium', 'full']).toContain(lodAfterZoom);
   });
 });

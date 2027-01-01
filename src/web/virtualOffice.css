@@ -501,11 +501,35 @@ button.vo-crumb:hover {
   cursor: grabbing;
 }
 
+.vo-svg-layer {
+  width: 100%;
+  height: 100%;
+  transform-origin: center center;
+}
+
+.vo-stage-shell.is-interacting .vo-svg-layer {
+  will-change: transform;
+}
+
 .vo-svg {
   width: 100%;
   height: 100%;
   display: block;
   overflow: visible;
+}
+
+.vo-hint-touch {
+  display: none;
+}
+
+@media (pointer: coarse) {
+  .vo-hint-mouse {
+    display: none;
+  }
+
+  .vo-hint-touch {
+    display: inline;
+  }
 }
 
 .vo-stage-toolbar {
@@ -908,6 +932,30 @@ button.vo-crumb:hover {
     opacity: 0.72;
     transform: translateY(-2.5px);
   }
+}
+
+/* Pause SVG animations during active pan/pinch/wheel gestures so the GPU layer moves at 60/120fps cleanly. */
+.vo-stage-shell.is-interacting .vo-agent-mover,
+.vo-stage-shell.is-interacting .vo-agent-sprite,
+.vo-stage-shell.is-interacting .vo-nameplate-bob,
+.vo-stage-shell.is-interacting .vo-working-halo,
+.vo-stage-shell.is-interacting .vo-working-dot,
+.vo-stage-shell.is-interacting .vo-screen-line,
+.vo-stage-shell.is-interacting .vo-handoff-arc,
+.vo-stage-shell.is-interacting .vo-steam {
+  animation-play-state: paused !important;
+}
+
+/* Suppress ambient idle strolling & breathing when zoomed out or rendering dense floors (> 24 visible rooms). */
+.vo-stage-shell.is-quiet-motion .vo-agent-mover.is-strolling,
+.vo-stage-shell.is-quiet-motion .vo-agent-node.is-strolling .vo-agent-sprite,
+.vo-stage-shell.is-quiet-motion .vo-agent-node.is-idle .vo-agent-sprite,
+.vo-stage-shell.is-quiet-motion .vo-agent-node.is-done .vo-agent-sprite,
+.vo-stage-shell.is-quiet-motion .vo-nameplate-node.is-strolling .vo-nameplate-bob,
+.vo-stage-shell.is-quiet-motion .vo-nameplate-node.is-idle .vo-nameplate-bob,
+.vo-stage-shell.is-quiet-motion .vo-nameplate-node.is-done .vo-nameplate-bob,
+.vo-stage-shell.is-quiet-motion .vo-steam {
+  animation: none !important;
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -1395,5 +1443,500 @@ button.vo-crumb:hover {
 
   .vo-inspector-head {
     padding-top: 0;
+  }
+}
+
+/* --- Multi-Floor Building Overview & Floor Elevator Switcher ------------------- */
+
+.vo-building-overview {
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+  overflow-y: auto;
+  overflow-x: hidden;
+  background: var(--vo-canvas-bg);
+  padding: 20px 24px 28px;
+  box-sizing: border-box;
+  -webkit-overflow-scrolling: touch;
+}
+
+.vo-building-overview.is-embedded {
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  max-height: 520px;
+  padding: 14px 16px 18px;
+}
+
+.vo-building-inner {
+  max-width: 1180px;
+  margin: 0 auto;
+  display: grid;
+  grid-template-columns: minmax(290px, 370px) minmax(0, 1fr);
+  gap: 20px;
+  align-items: start;
+}
+
+.vo-tower-panel {
+  position: sticky;
+  top: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 14px 16px 12px;
+  border-radius: 16px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  min-width: 0;
+}
+
+.vo-tower-panel-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.vo-tower-panel-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.vo-tower-svg {
+  width: 100%;
+  height: auto;
+  max-height: 62vh;
+  display: block;
+  overflow: visible;
+}
+
+.vo-tower-slab {
+  cursor: pointer;
+  outline: none;
+  transition: transform 0.16s ease;
+}
+
+.vo-tower-slab:focus-visible .vo-tower-slab-top {
+  stroke: var(--info);
+  stroke-width: 2.4;
+}
+
+.vo-tower-legend {
+  margin: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+}
+
+.vo-tower-lounge-swatch {
+  width: 10px;
+  height: 10px;
+  border-radius: 3px;
+  background: var(--vo-sofa);
+  border: 1px solid var(--vo-ink);
+  flex-shrink: 0;
+}
+
+.vo-floor-directory {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+
+.vo-floor-quick-rail {
+  display: none;
+}
+
+.vo-floor-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(250px, 1fr));
+  gap: 12px;
+  min-width: 0;
+}
+
+.vo-floor-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 13px 14px;
+  border-radius: 14px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  min-width: 0;
+  width: 100%;
+  box-sizing: border-box;
+  transition:
+    border-color 0.15s ease,
+    background-color 0.15s ease,
+    transform 0.15s ease;
+}
+
+.vo-floor-card:hover,
+.vo-floor-card.is-hovered,
+.vo-floor-card:focus-visible {
+  border-color: color-mix(in srgb, var(--info) 55%, var(--border));
+  background: color-mix(in srgb, var(--info) 5%, var(--surface));
+  transform: translateY(-1px);
+  outline: none;
+}
+
+.vo-floor-card.is-needs-user {
+  border-color: color-mix(in srgb, var(--warn) 45%, var(--border));
+}
+
+.vo-floor-card.is-needs-user:hover,
+.vo-floor-card.is-needs-user.is-hovered,
+.vo-floor-card.is-needs-user:focus-visible {
+  border-color: var(--warn);
+}
+
+.vo-floor-card-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+
+.vo-floor-card-id {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.vo-floor-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 36px;
+  height: 24px;
+  padding: 0 8px;
+  border-radius: 8px;
+  background: var(--vo-floor-base);
+  border: 1px solid var(--vo-ink-soft);
+  color: var(--vo-arch-title);
+  font-family: var(--mono);
+  font-size: 12.5px;
+  font-weight: 700;
+  flex-shrink: 0;
+}
+
+.vo-floor-room-count {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.vo-floor-priority {
+  font-size: 11px;
+  font-weight: 600;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--warn) 14%, transparent);
+  color: var(--warn);
+  white-space: nowrap;
+}
+
+.vo-floor-enter {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--muted);
+  flex-shrink: 0;
+}
+
+.vo-floor-status-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.vo-floor-pill {
+  display: inline-flex;
+  align-items: center;
+  font-size: 12px;
+  font-weight: 500;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.vo-floor-pill.is-warn {
+  border-color: color-mix(in srgb, var(--warn) 40%, var(--border));
+  background: color-mix(in srgb, var(--warn) 12%, var(--bg));
+  color: var(--warn);
+  font-weight: 600;
+}
+
+.vo-floor-pill.is-working {
+  border-color: var(--vo-working-pill-border);
+  background: var(--vo-working-pill-bg);
+  color: var(--info);
+  font-weight: 600;
+}
+
+.vo-floor-pill.is-lounge {
+  border-color: color-mix(in srgb, var(--vo-sofa) 42%, var(--border));
+  color: var(--vo-arch-title);
+}
+
+.vo-floor-mosaic {
+  display: flex;
+  gap: 2px;
+  height: 7px;
+  width: 100%;
+  border-radius: 999px;
+  overflow: hidden;
+  background: var(--bg);
+  padding: 1px;
+  box-sizing: border-box;
+}
+
+.vo-floor-mosaic-cell {
+  flex: 1 1 0;
+  min-width: 2px;
+  border-radius: 2px;
+  background: color-mix(in srgb, var(--vo-wood) 45%, transparent);
+}
+
+.vo-floor-mosaic-cell.is-needs-user {
+  background: var(--vo-warn-pill-bg);
+}
+
+.vo-floor-mosaic-cell.is-working {
+  background: #4f83f1;
+}
+
+.vo-floor-mosaic-cell.is-error {
+  background: var(--danger);
+}
+
+.vo-floor-mosaic-cell.is-done {
+  background: #34a853;
+}
+
+.vo-floor-breakdown {
+  line-height: 18px;
+}
+
+.vo-floor-highlights {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  min-width: 0;
+}
+
+.vo-floor-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+  padding: 2px 7px;
+  border-radius: 6px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  font-size: 11.5px;
+  color: var(--muted);
+}
+
+.vo-floor-chip-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 140px;
+}
+
+.vo-floor-chip-count {
+  font-family: var(--mono);
+  font-size: 10.5px;
+  opacity: 0.78;
+  flex-shrink: 0;
+}
+
+/* Elevator / Floor Switcher Bar above the 2.5D stage */
+.vo-floor-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 16px;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface);
+  flex-shrink: 0;
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
+}
+
+.vo-floor-overview-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 10px;
+  border-radius: 9px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--text);
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.vo-floor-overview-btn:hover {
+  border-color: color-mix(in srgb, var(--text) 28%, var(--border));
+}
+
+.vo-floor-tabs {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+  overscroll-behavior-x: contain;
+  touch-action: pan-x;
+  scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
+}
+
+.vo-floor-tabs::-webkit-scrollbar {
+  display: none;
+}
+
+.vo-floor-tab,
+.vo-floor-quick-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  height: 32px;
+  min-width: 40px;
+  padding: 0 10px;
+  border-radius: 9px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--muted);
+  font-family: var(--mono);
+  font-size: 12.5px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.vo-floor-tab:hover,
+.vo-floor-quick-pill:hover {
+  color: var(--text);
+  border-color: color-mix(in srgb, var(--text) 26%, var(--border));
+}
+
+.vo-floor-tab.on {
+  background: var(--text);
+  color: var(--bg);
+  border-color: var(--text);
+}
+
+.vo-floor-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  flex-shrink: 0;
+}
+
+.vo-floor-dot.is-warn {
+  background: var(--vo-warn-pill-bg);
+}
+
+.vo-floor-dot.is-working {
+  background: #4f83f1;
+}
+
+.vo-floor-bar-meta {
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+@media (max-width: 920px) {
+  .vo-building-overview {
+    padding: 12px 12px 20px;
+  }
+
+  .vo-building-inner {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 12px;
+  }
+
+  .vo-tower-panel {
+    display: none;
+  }
+
+  .vo-floor-quick-rail {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    overflow-x: auto;
+    overflow-y: hidden;
+    overscroll-behavior-x: contain;
+    touch-action: pan-x;
+    scrollbar-width: none;
+    -webkit-overflow-scrolling: touch;
+    padding-bottom: 2px;
+  }
+
+  .vo-floor-quick-rail::-webkit-scrollbar {
+    display: none;
+  }
+
+  .vo-floor-grid {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 10px;
+  }
+
+  .vo-floor-bar {
+    padding: 8px 12px;
+    gap: 6px;
+  }
+
+  .vo-floor-bar-meta {
+    display: none;
+  }
+}
+
+@media (pointer: coarse) {
+  .vo-floor-overview-btn,
+  .vo-floor-tab,
+  .vo-floor-quick-pill {
+    height: 44px;
+    min-height: 44px;
+    min-width: 44px;
+  }
+
+  .vo-floor-card {
+    padding: 14px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .vo-tower-slab,
+  .vo-floor-card {
+    transition: none;
   }
 }

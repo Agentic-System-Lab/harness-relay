@@ -18,7 +18,13 @@ import type {
   VirtualOfficeScope,
   VirtualOfficeSnapshot,
 } from '../../shared/types';
-import { buildUnifiedOffice, officeConvSignature, sliceOfficeWorld, type OfficeZone } from '../../shared/virtualOffice';
+import {
+  buildUnifiedOffice,
+  officeConvSignature,
+  partitionOfficeFloors,
+  sliceOfficeWorld,
+  type OfficeZone,
+} from '../../shared/virtualOffice';
 import { api } from '../api';
 import { navigate } from '../App';
 import { useT } from '../i18n';
@@ -26,6 +32,7 @@ import { hashFor } from '../route';
 import { ArrowUpRightIcon, ChevronIcon, OfficeIcon } from './icons';
 import { Loading } from './Loading';
 import { MemberIdentity } from './MemberAvatar';
+import { VirtualOfficeBuildingOverview, VirtualOfficeFloorBar } from './VirtualOfficeBuilding';
 import { VirtualOfficeStage } from './VirtualOfficeStage';
 import '../virtualOffice.css';
 
@@ -46,6 +53,7 @@ export function VirtualOfficePage({ scope, conversations, groups, providers }: V
   const [snapshot, setSnapshot] = useState<VirtualOfficeSnapshot | undefined>();
   const [error, setError] = useState('');
   const [filter, setFilter] = useState<VirtualOfficeFilter>('all');
+  const [activeFloor, setActiveFloor] = useState<number | null>(null);
   const [selectedRoomId, setSelectedRoomId] = useState<string | undefined>(scope.kind === 'conversation' ? scope.convId : undefined);
   const [inspectorHeight, setInspectorHeight] = useState<number | null>(null);
   const [resizingInspector, setResizingInspector] = useState(false);
@@ -149,7 +157,7 @@ export function VirtualOfficePage({ scope, conversations, groups, providers }: V
     return () => window.clearInterval(timer);
   }, [anyRunning, load]);
 
-  // Keep selection aligned when switching scope.
+  // Keep selection and floor overview aligned when switching scope or filter.
   useEffect(() => {
     if (scope.kind === 'conversation') {
       setSelectedRoomId(scope.convId);
@@ -157,10 +165,28 @@ export function VirtualOfficePage({ scope, conversations, groups, providers }: V
     } else {
       setSelectedRoomId(undefined);
     }
+    setActiveFloor(null);
   }, [scope]);
+
+  useEffect(() => {
+    setActiveFloor(null);
+    if (scope.kind !== 'conversation') setSelectedRoomId(undefined);
+  }, [filter, scope.kind]);
 
   const world = useMemo(() => (snapshot ? buildUnifiedOffice(snapshot) : undefined), [snapshot]);
   const sliced = useMemo(() => (world ? sliceOfficeWorld(world, scope, filter) : undefined), [world, scope, filter]);
+  const buildingPlan = useMemo(() => (sliced ? partitionOfficeFloors(sliced) : undefined), [sliced]);
+
+  // Clamp activeFloor if the number of floors shrinks after a live refresh.
+  const effectiveFloorNumber =
+    buildingPlan?.multiFloor && activeFloor !== null ? Math.min(Math.max(1, activeFloor), buildingPlan.floors.length) : null;
+  const currentFloor =
+    buildingPlan && !buildingPlan.multiFloor
+      ? buildingPlan.floors[0]
+      : effectiveFloorNumber !== null
+        ? buildingPlan?.floors[effectiveFloorNumber - 1]
+        : undefined;
+  const stageSliced = currentFloor?.sliced ?? sliced;
 
   const selectedRoom: VirtualOfficeRoom | undefined = useMemo(() => {
     if (!world || !selectedRoomId) return undefined;
@@ -366,7 +392,20 @@ export function VirtualOfficePage({ scope, conversations, groups, providers }: V
                 </span>
               )}
             </div>
-            <p className="vo-head-subtitle muted small">{scope.kind === 'all' ? o.allHint : o.subsetHint(scopeName)}</p>
+            <p className="vo-head-subtitle muted small">
+              {buildingPlan?.multiFloor
+                ? effectiveFloorNumber === null
+                  ? o.buildingHint(buildingPlan.floors.length, buildingPlan.maxRoomsPerFloor)
+                  : o.floorHint(
+                      effectiveFloorNumber,
+                      buildingPlan.floors.length,
+                      currentFloor?.sliced.summary.totalRooms ?? 0,
+                      buildingPlan.summary.totalRooms,
+                    )
+                : scope.kind === 'all'
+                  ? o.allHint
+                  : o.subsetHint(scopeName)}
+            </p>
           </div>
 
           <div className="vo-head-controls">
@@ -451,19 +490,47 @@ export function VirtualOfficePage({ scope, conversations, groups, providers }: V
               </button>
             </div>
           ) : (
-            sliced && (
-              <VirtualOfficeStage
-                sliced={sliced}
-                providers={providers}
-                selectedRoomId={selectedRoom?.id}
-                onSelectRoom={(room) => setSelectedRoomId(room.id)}
-                onOpenRoom={(room) => navigate({ page: 'chat', id: room.id })}
-                onEnterZone={onEnterZone}
-                onEnterMacro={onEnterMacro}
-                variant="full"
-                emptyMessage={filter !== 'all' ? o.emptyFiltered : o.empty}
+            sliced &&
+            buildingPlan &&
+            (buildingPlan.multiFloor && effectiveFloorNumber === null ? (
+              <VirtualOfficeBuildingOverview
+                plan={buildingPlan}
+                onSelectFloor={(floor) => {
+                  setSelectedRoomId(undefined);
+                  setActiveFloor(floor);
+                }}
               />
-            )
+            ) : (
+              <>
+                {buildingPlan.multiFloor && effectiveFloorNumber !== null && (
+                  <VirtualOfficeFloorBar
+                    plan={buildingPlan}
+                    activeFloor={effectiveFloorNumber}
+                    onSelectFloor={(floor) => {
+                      setSelectedRoomId(undefined);
+                      setActiveFloor(floor);
+                    }}
+                    onBackToOverview={() => {
+                      setSelectedRoomId(undefined);
+                      setActiveFloor(null);
+                    }}
+                  />
+                )}
+                {stageSliced && (
+                  <VirtualOfficeStage
+                    sliced={stageSliced}
+                    providers={providers}
+                    selectedRoomId={selectedRoom?.id}
+                    onSelectRoom={(room) => setSelectedRoomId(room.id)}
+                    onOpenRoom={(room) => navigate({ page: 'chat', id: room.id })}
+                    onEnterZone={onEnterZone}
+                    onEnterMacro={onEnterMacro}
+                    variant="full"
+                    emptyMessage={filter !== 'all' ? o.emptyFiltered : o.empty}
+                  />
+                )}
+              </>
+            ))
           )}
         </div>
 
