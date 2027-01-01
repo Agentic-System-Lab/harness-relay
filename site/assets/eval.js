@@ -26,14 +26,11 @@ function clampRate(value) {
   return Math.max(0, Math.min(1, finiteNum(value, 0)));
 }
 
+const HTML_ESCAPES = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
+
 /** Escapes arbitrary untrusted strings for safe HTML interpolation (XSS-safe for uploaded JSON). */
 export function escapeHtml(value) {
-  return String(value ?? '')
-    .replaceAll('&', '&amp;')
-    .replaceAll('<', '&lt;')
-    .replaceAll('>', '&gt;')
-    .replaceAll('"', '&quot;')
-    .replaceAll("'", '&#39;');
+  return String(value ?? '').replace(/[&<>"']/g, (ch) => HTML_ESCAPES[ch]);
 }
 
 /** Validates an uploaded JSON object as a Harness Relay `EvalRunReport`. */
@@ -792,7 +789,7 @@ function bootEvalApp() {
 
     const filtersBar = `
       <div class="eval-filters">
-        <input class="eval-input" type="search" data-filter="query" value="${escapeHtml(state.filters.query)}" placeholder="${escapeHtml(tr.searchPlaceholder)}" aria-label="${escapeHtml(tr.searchPlaceholder)}" />
+        <input class="eval-input" type="search" data-filter="query" placeholder="${escapeHtml(tr.searchPlaceholder)}" aria-label="${escapeHtml(tr.searchPlaceholder)}" />
         <select class="eval-select" data-filter="set" aria-label="Dataset split">
           <option value="all"${state.filters.set === 'all' ? ' selected' : ''}>${escapeHtml(tr.setAll)}</option>
           <option value="original"${state.filters.set === 'original' ? ' selected' : ''}>${escapeHtml(tr.setOriginal)}</option>
@@ -821,7 +818,7 @@ function bootEvalApp() {
     if (state.filters.kit !== 'all') activeTags.push(state.filters.kit);
     if (state.filters.lang !== 'all') activeTags.push(state.filters.lang);
     if (state.filters.stratum !== 'all') activeTags.push(state.filters.stratum);
-    if (state.filters.query.trim()) activeTags.push(`"${state.filters.query.trim()}"`);
+    const hasQueryTag = Boolean(state.filters.query.trim());
 
     const chevronSvg =
       '<svg class="eval-chevron" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6l4 4 4-4"/></svg>';
@@ -833,9 +830,10 @@ function bootEvalApp() {
             <span class="eval-dock-title">${escapeHtml(tr.filtersToggle)}</span>
             <span class="eval-badge eval-badge-info">${rows.length}/${catTotalCases}</span>
             ${activeTags.map((tag) => `<span class="eval-badge">${escapeHtml(tag)}</span>`).join('')}
+            ${hasQueryTag ? '<span class="eval-badge" data-query-tag></span>' : ''}
             ${chevronSvg}
           </button>
-          ${activeTags.length ? `<button type="button" class="eval-copy-btn" data-reset-filters>${escapeHtml(tr.resetFilters)}</button>` : ''}
+          ${activeTags.length || hasQueryTag ? `<button type="button" class="eval-copy-btn" data-reset-filters>${escapeHtml(tr.resetFilters)}</button>` : ''}
         </div>
         ${state.filtersOpen ? `<div class="eval-dock-body">${suitePills}${filtersBar}</div>` : ''}
       </div>`;
@@ -941,7 +939,7 @@ function bootEvalApp() {
           isOpen
             ? `<div class="eval-ms-menu" role="listbox" aria-multiselectable="true">
                 <div class="eval-ms-head">
-                  <input type="search" class="eval-input eval-ms-search" data-ms-search="${bucketKey}" value="${escapeHtml(state.msQuery[bucketKey] || '')}" placeholder="${escapeHtml(tr.msFilterPlaceholder)}" aria-label="${escapeHtml(tr.msFilterPlaceholder)}" />
+                  <input type="search" class="eval-input eval-ms-search" data-ms-search="${bucketKey}" placeholder="${escapeHtml(tr.msFilterPlaceholder)}" aria-label="${escapeHtml(tr.msFilterPlaceholder)}" />
                   <div class="eval-saved-group-actions">
                     <button type="button" class="eval-copy-btn eval-copy-btn-sm" data-load-bucket="${bucketKey}">${escapeHtml(tr.loadAllSaved)}</button>
                     <button type="button" class="eval-copy-btn eval-copy-btn-sm" data-clear-bucket="${bucketKey}">${escapeHtml(tr.clearSavedSelection)}</button>
@@ -1585,6 +1583,35 @@ function bootEvalApp() {
     wireDiffEvents(slot);
   }
 
+  const ALLOWED_TABS = new Set(['catalog', 'results', 'methodology']);
+  const ALLOWED_BUCKETS = new Set(['final', 'raw']);
+  const ALLOWED_SETS = new Set(['all', 'original', 'generalization']);
+  const ALLOWED_LANGS = new Set(['all', 'en', 'zh-TW']);
+  const ALLOWED_STRATA = new Set(['all', 'normal', 'edge', 'adversarial']);
+  const ALLOWED_DIFF_FILTERS = new Set(['all', 'changed', 'failed', 'gen', 'orig']);
+
+  function resolveKnownSuite(raw) {
+    if (!raw || raw === 'all') return 'all';
+    const fromCat = state.catalog?.suites?.find((s) => s.id === raw)?.id;
+    if (fromCat) return fromCat;
+    const fromDiff = getAnalytics().diffSuites.find((id) => id === raw);
+    return fromDiff ?? 'all';
+  }
+
+  function resolveKnownKit(raw) {
+    if (!raw || raw === 'all') return 'all';
+    return state.catalog?.scenarioKits?.find((k) => k === raw) ?? 'all';
+  }
+
+  function resolveKnownCaseId(raw) {
+    if (!raw) return null;
+    for (const s of state.catalog?.suites ?? []) {
+      const hit = (s.cases ?? []).find((c) => c.id === raw);
+      if (hit) return hit.id;
+    }
+    return null;
+  }
+
   function wireSavedEvents(scope) {
     const toggleSaved = scope.querySelector('[data-toggle-saved]');
     if (toggleSaved) {
@@ -1606,14 +1633,19 @@ function bootEvalApp() {
     scope.querySelectorAll('[data-toggle-ms]').forEach((btn) => {
       btn.addEventListener('click', (e) => {
         e.stopPropagation();
-        const key = btn.getAttribute('data-toggle-ms');
+        const rawKey = btn.getAttribute('data-toggle-ms');
+        const key = rawKey && ALLOWED_BUCKETS.has(rawKey) ? rawKey : null;
+        if (!key) return;
         state.openMs = state.openMs === key ? null : key;
         renderSavedSlot();
       });
     });
     scope.querySelectorAll('[data-ms-search]').forEach((input) => {
+      const rawKey = input.getAttribute('data-ms-search');
+      const key = rawKey && ALLOWED_BUCKETS.has(rawKey) ? rawKey : null;
+      if (!key) return;
+      input.value = state.msQuery[key] || '';
       input.addEventListener('input', () => {
-        const key = input.getAttribute('data-ms-search');
         state.msQuery[key] = input.value;
         renderSavedSlot();
         const next = root.querySelector(`[data-ms-search="${key}"]`);
@@ -1643,6 +1675,7 @@ function bootEvalApp() {
     scope.querySelectorAll('[data-load-bucket]').forEach((btn) => {
       btn.addEventListener('click', async () => {
         const bucket = btn.getAttribute('data-load-bucket');
+        if (!bucket || !ALLOWED_BUCKETS.has(bucket)) return;
         const items = state.savedFiles.filter((f) => (bucket === 'final' ? f.bucket === 'final' : f.bucket !== 'final'));
         await Promise.all(items.map((item) => loadSavedReport(item, { switchTab: true, toggle: false, deferRender: true })));
         render();
@@ -1651,6 +1684,7 @@ function bootEvalApp() {
     scope.querySelectorAll('[data-clear-bucket]').forEach((btn) => {
       btn.addEventListener('click', () => {
         const bucket = btn.getAttribute('data-clear-bucket');
+        if (!bucket || !ALLOWED_BUCKETS.has(bucket)) return;
         state.runs = state.runs.filter((r) => (bucket === 'final' ? r.bucket !== 'final' : r.bucket !== 'raw'));
         state.runsVersion++;
         if (state.baselineIdx >= state.runs.length) state.baselineIdx = 0;
@@ -1660,7 +1694,8 @@ function bootEvalApp() {
     const baselineSelect = scope.querySelector('[data-baseline-select]');
     if (baselineSelect) {
       baselineSelect.addEventListener('change', () => {
-        state.baselineIdx = Number(baselineSelect.value);
+        const idx = finiteNum(baselineSelect.value, 0);
+        state.baselineIdx = idx >= 0 && idx < state.runs.length ? idx : 0;
         render();
       });
     }
@@ -1670,7 +1705,7 @@ function bootEvalApp() {
     const diffFilter = scope.querySelector('[data-diff-filter]');
     if (diffFilter) {
       diffFilter.addEventListener('change', () => {
-        state.diffFilter = diffFilter.value;
+        state.diffFilter = ALLOWED_DIFF_FILTERS.has(diffFilter.value) ? diffFilter.value : 'all';
         state.diffLimit = 30;
         renderDiffSlot();
       });
@@ -1678,7 +1713,7 @@ function bootEvalApp() {
     const diffSuite = scope.querySelector('[data-diff-suite]');
     if (diffSuite) {
       diffSuite.addEventListener('change', () => {
-        state.diffSuite = diffSuite.value;
+        state.diffSuite = resolveKnownSuite(diffSuite.value);
         state.diffLimit = 30;
         renderDiffSlot();
       });
@@ -1701,26 +1736,33 @@ function bootEvalApp() {
       btn.addEventListener('click', () => {
         state.tab = 'catalog';
         state.filters = {
-          suite: btn.getAttribute('data-jump-suite') || 'all',
+          suite: resolveKnownSuite(btn.getAttribute('data-jump-suite')),
           set: 'all',
           kit: 'all',
           lang: 'all',
           stratum: 'all',
           query: '',
         };
-        state.highlightCaseId = btn.getAttribute('data-jump-case');
+        state.highlightCaseId = resolveKnownCaseId(btn.getAttribute('data-jump-case'));
         render();
-        const target = document.getElementById(`case-${state.highlightCaseId}`);
-        target?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        if (state.highlightCaseId) {
+          const target = document.getElementById(`case-${state.highlightCaseId}`);
+          target?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        }
       });
     });
   }
 
   function wireEvents() {
+    const queryTagEl = root.querySelector('[data-query-tag]');
+    if (queryTagEl) queryTagEl.textContent = `"${state.filters.query.trim()}"`;
     root.querySelectorAll('[data-tab]').forEach((btn) => {
       btn.addEventListener('click', () => {
-        state.tab = btn.getAttribute('data-tab');
-        render();
+        const nextTab = btn.getAttribute('data-tab');
+        if (nextTab && ALLOWED_TABS.has(nextTab)) {
+          state.tab = nextTab;
+          render();
+        }
       });
     });
     const toggleFilters = root.querySelector('[data-toggle-filters]');
@@ -1740,16 +1782,22 @@ function bootEvalApp() {
     }
     root.querySelectorAll('[data-suite]').forEach((btn) => {
       btn.addEventListener('click', () => {
-        state.filters.suite = btn.getAttribute('data-suite');
+        state.filters.suite = resolveKnownSuite(btn.getAttribute('data-suite'));
         state.highlightCaseId = null;
         render();
       });
     });
     root.querySelectorAll('[data-filter]').forEach((el) => {
       const key = el.getAttribute('data-filter');
+      if (key === 'query') el.value = state.filters.query;
       const evt = el.tagName === 'INPUT' ? 'input' : 'change';
       el.addEventListener(evt, () => {
-        state.filters[key] = el.value;
+        if (key === 'query') state.filters.query = el.value;
+        else if (key === 'set') state.filters.set = ALLOWED_SETS.has(el.value) ? el.value : 'all';
+        else if (key === 'kit') state.filters.kit = resolveKnownKit(el.value);
+        else if (key === 'lang') state.filters.lang = ALLOWED_LANGS.has(el.value) ? el.value : 'all';
+        else if (key === 'stratum') state.filters.stratum = ALLOWED_STRATA.has(el.value) ? el.value : 'all';
+        else return;
         render();
         if (key === 'query') {
           const nextInput = root.querySelector('[data-filter="query"]');
