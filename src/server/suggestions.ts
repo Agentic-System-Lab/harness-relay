@@ -24,6 +24,7 @@ import { HttpError } from './errors';
 import { dataAttr, dataBody } from './gateway';
 import { contextLang, currentLang, t, withLang } from './i18n';
 import { draftsDir } from './leadDrafts';
+import { applyLeadPromptOverlay } from './leadProfile';
 import { outsideFolders, promptLine, readOutside, redactSecrets, type OutsideSession, type RelayRuns } from './outsideHistory';
 import { READERS } from './outsideReaders';
 import { leadReply, strictObject } from './planner';
@@ -501,7 +502,7 @@ export class Suggestions {
         ...this.settings.leadRunNative(lead, 'suggest'),
         sandboxTerminal: this.settings.sandboxTerminal(lead.provider),
         prompt,
-        systemPrompt: SUGGEST_BRIEFING,
+        systemPrompt: applyLeadPromptOverlay(SUGGEST_BRIEFING, 'suggest', { provider: lead.provider, model, effort }),
         ...(toolless ? { toolless: true } : { outputSchema: SUGGEST_SCHEMA }),
         cwd: own.cwd,
         permission: 'read-only',

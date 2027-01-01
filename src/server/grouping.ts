@@ -12,6 +12,7 @@ import { stateKeys, type OutputSchema } from './agents/types';
 import { decideGroup } from './decisionModel';
 import { HttpError } from './errors';
 import { t } from './i18n';
+import { applyLeadPromptOverlay } from './leadProfile';
 import { leadReply, strictObject } from './planner';
 import type { SettingsStore } from './settings';
 import type { Store } from './store';
@@ -248,7 +249,7 @@ export class AutoGrouper {
       ...this.settings.leadRunNative(lead, 'name'),
       sandboxTerminal: this.settings.sandboxTerminal(lead.provider),
       prompt,
-      systemPrompt: GROUPER_BRIEFING,
+      systemPrompt: applyLeadPromptOverlay(GROUPER_BRIEFING, 'name', { provider: lead.provider, model, effort }),
       outputSchema: leadName ? groupSchema(leadGroups.length > 0, true) : GROUP_SCHEMA,
       cwd: conv.settings.cwd,
       permission: 'read-only',

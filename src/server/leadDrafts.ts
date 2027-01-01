@@ -46,6 +46,7 @@ import { HttpError } from './errors';
 import { ORGANIZER_BRIEFING, ORGANIZE_LIMITS, ORGANIZE_SCHEMA, buildOrganizePrompt, decideOrganize } from './grouping';
 import { TurnHeartbeat } from './heartbeat';
 import { t } from './i18n';
+import { applyLeadPromptOverlay } from './leadProfile';
 import {
   TEMPLATE_BRIEFING,
   TEMPLATE_SCHEMA,
@@ -851,8 +852,11 @@ export class LeadDrafts {
                   ...(readDirs.length ? { readDirs } : {}),
                   ...(effectiveAttachmentsDir ? { attachmentsDir: effectiveAttachmentsDir } : {}),
                   ...(images.length ? { images } : {}),
-                  systemPrompt:
+                  systemPrompt: applyLeadPromptOverlay(
                     hasFiles || (hasUploads && d.filesSystemPrompt) ? (d.filesSystemPrompt ?? PROJECT_FILES_PLAN_BRIEFING) : d.systemPrompt,
+                    leadKind,
+                    { provider: lead.provider, model, effort },
+                  ),
                   ...(useToolless ? { toolless: true } : { outputSchema: d.outputSchema }),
                   cwd: d.cwds?.[0] ?? projectRootDir ?? goal?.cwd ?? own!.cwd,
                   ...(d.cwds && d.cwds.length > 1

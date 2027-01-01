@@ -277,7 +277,7 @@ ${material.recent}
 
 Highlights: point out only what matters, the most important first; fewer is better, and none is fine when nothing needs a closer look. At most ${REVIEW_LIMITS.highlights}. Each has a kind:
 ${REVIEW_KINDS.map((k) => `- ${k}: ${KIND_HELP[k]}`).join('\n')}
-A highlight about one reply gives its number as "reply", and as "quote" the words of that reply it is about: copied exactly from the reply, as plain text without Markdown, a phrase or a sentence (under 200 characters), so that they can be found and marked in the reply. Leave out "reply" and "quote" for a point about the replies as a whole. Do not point out what the replies already make plain.
+A highlight about one reply gives its number as "reply", and as "quote" the words of that reply it is about: copied exactly from the reply, as plain text without Markdown, a phrase or a sentence (under 200 characters), so that they can be found and marked in the reply (never quote the "(Files this turn changed: ...)" metadata line). Leave out "reply" and "quote" for a point about the replies as a whole. Do not point out what the replies already make plain.
 
 Next steps: at most ${REVIEW_LIMITS.nextSteps} concrete steps that move the work on, the most important first. "by": "team" for work the team can do, with "message": the message the user can send the team to ask for it, naming the members who should do it with @Name; "by": "user" for what only the user can do (decide, try it on their own machine, deploy, give access). None when the work is done and nothing is left to do.
 

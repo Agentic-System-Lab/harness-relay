@@ -1284,7 +1284,7 @@ ${templates}
 How to decide: read ${current ? 'the current team and ' : ''}the templates first, then pick exactly one of these ${choices.length}.
 ${choices.map((c, i) => `${i + 1}. ${c}`).join('\n')}
 
-Whichever you pick, keep it proportionate: simple work needs 1-2 members and one round; reserve big teams and several rounds for hard or open-ended problems. At most ${memberCount(newTeamLimit(ctx))}.
+Whichever you pick, keep it proportionate: a single self-contained conceptual explanation, quick Q&A, or straightforward single-skill task needs 1 member and one round; simple work needing a second perspective takes 2 members; reserve big teams and several rounds for hard or open-ended problems. At most ${memberCount(newTeamLimit(ctx))}.
 
 For an adapted or custom team:
 - Mixing coding agents helps: different models catch different things.
@@ -2340,7 +2340,15 @@ export function decideRevision(
   const listed = raw.agents.slice(0, teamLimit(ctx)).map((a: unknown) => {
     const m = a && typeof a === 'object' ? (a as Record<string, unknown>) : {};
     const role = typeof m.role === 'string' && m.role.trim() ? m.role : undefined;
-    return { m, name: handle(m.name), provider: String(m.provider ?? '').toLowerCase(), was: handle(m.was).toLowerCase(), role };
+    return {
+      m,
+      name: handle(m.name),
+      provider: String(m.provider ?? '')
+        .trim()
+        .toLowerCase(),
+      was: handle(m.was).toLowerCase(),
+      role,
+    };
   });
   type Listed = (typeof listed)[number];
   // The drawer member each listed member is, found in passes (see above).
@@ -2378,7 +2386,8 @@ export function decideRevision(
 
   const members = listed.map(({ m, name, provider, role: given }: Listed, i: number) => {
     const same = match[i];
-    const sameCli = same?.provider === provider;
+    const effectiveProvider = provider || same?.provider || '';
+    const sameCli = same?.provider === effectiveProvider;
     // Left out (or null): as it was on the same CLI; otherwise (a new member, another CLI) the default.
     // "" is the default.
     const kept = (key: 'model' | 'effort') =>
@@ -2412,7 +2421,7 @@ export function decideRevision(
       // Its account stays while it stays on the same CLI.
       ...(sameCli && same?.account ? { account: same.account } : {}),
       name,
-      provider,
+      provider: effectiveProvider,
       role: same && role.trim() === same.role.trim() ? same.role : role,
       model: kept('model'),
       effort: kept('effort').toLowerCase(),

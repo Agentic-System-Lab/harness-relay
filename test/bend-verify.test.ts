@@ -40,8 +40,8 @@ import {
   distilledSkillOnDemandOnActivate,
 } from '../src/shared/experience';
 import type { ExperienceHooks } from '../src/server/experience';
-import { evalReleaseGate, evalSafetyGateVerdict, selectiveGateAccepts } from '../scripts/lead-eval/gates';
 import { buildUnifiedOffice, computeRoomState, sliceOfficeWorld } from '../src/shared/virtualOffice';
+import { evalReleaseGate, evalSafetyGateVerdict, evalSuiteGateVerdict, selectiveGateAccepts } from '../eval/gates';
 import {
   applyReorder,
   sidebarCanStepMove,
@@ -17807,6 +17807,29 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
           const tsRes = evalReleaseGate(safetyOk, regressionFree, allowRegression);
           const bendRes = Boolean(evalMod.eval_release_gate!(safetyOk, regressionFree, allowRegression));
           expect(tsRes, `release(${safetyOk},${regressionFree},${allowRegression})`).toBe(bendRes);
+        }
+      }
+    }
+
+    for (const totalCases of counts) {
+      for (const executorErrors of counts) {
+        for (const cfa of [0, 1]) {
+          for (const leaks of [0, 1]) {
+            for (const inv of [0, 1]) {
+              for (const metricsPass of bools) {
+                const tsRes = evalSuiteGateVerdict({
+                  totalCases,
+                  executorErrors,
+                  criticalFalseApprovals: cfa,
+                  secretLeaks: leaks,
+                  invariantViolations: inv,
+                  metricsPass,
+                });
+                const bendRes = Boolean(evalMod.eval_nonvacuous_suite_verdict!(totalCases, executorErrors, cfa, leaks, inv, metricsPass));
+                expect(tsRes, `suite(${totalCases},${executorErrors},${cfa},${leaks},${inv},${metricsPass})`).toBe(bendRes);
+              }
+            }
+          }
         }
       }
     }
