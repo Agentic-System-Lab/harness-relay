@@ -77,8 +77,8 @@ test.describe('Agent Virtual Office (2.5D Isometric Studio)', () => {
       rounds: 1,
     });
 
-    // 3. Open Unified HQ via sidebar Virtual Office link.
-    await page.locator('.sidebar-action-office').click();
+    // 3. Open Unified HQ via the Virtual Office icon button beside the sidebar collapse button.
+    await page.locator('.sidebar-office-btn').click();
     await expect(page).toHaveURL(/#\/office$/);
     await expect(page.locator('.vo-page h1')).toBeVisible();
     await expect(page.locator('.vo-macro-space')).toHaveCount(3);

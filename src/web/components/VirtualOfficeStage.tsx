@@ -1687,10 +1687,10 @@ export function VirtualOfficeStage({
           : `${t.office.macroStandalone} · ${t.office.zoneCount(zones.reduce((n, z) => n + z.rooms.length, 0))}`;
     const bannerPt =
       kind === 'standalone'
-        ? isoPoint(gx + gw * 0.55, gy + gd + 1.65, 0)
+        ? isoPoint(gx + gw * 0.65, gy + gd + 2.25, 0)
         : kind === 'groups'
-          ? isoPoint(gx + gw * 0.5, gy - 0.55, 3.85)
-          : isoPoint(gx + gw * 0.35, gy - 0.55, 3.85);
+          ? isoPoint(gx + gw * 0.5, gy - 0.65, 4.1)
+          : isoPoint(gx + gw * 0.25, gy - 0.65, 4.85);
     return (
       <g key={`lbl-macro-${kind}`} transform={`translate(${bannerPt.x.toFixed(1)}, ${bannerPt.y.toFixed(1)})`} pointerEvents="none">
         <text

@@ -202,8 +202,17 @@ export function Sidebar({
             <Logo seasonal />
             Harness Relay
           </a>
-          {/* The notification inbox, left of the collapse button (alone at the row's end on a phone). */}
+          {/* The notification inbox, Virtual Office icon left of the collapse button, then collapse. */}
           <InboxButton summary={inbox} onOpen={onOpenInbox} />
+          <a
+            href={hashFor({ page: 'office', scope: { kind: 'all' } })}
+            className="icon-button sidebar-office-btn"
+            aria-label={t.office.title}
+            aria-current={route.page === 'office' ? 'page' : undefined}
+            title={t.office.navTitle}
+          >
+            <OfficeIcon size={16} />
+          </a>
           <button
             className="icon-button collapse-sidebar"
             onClick={onCollapse}
@@ -265,15 +274,6 @@ export function Sidebar({
               </button>
             );
           })()}
-          <a
-            href={hashFor({ page: 'office', scope: { kind: 'all' } })}
-            className="sidebar-action sidebar-action-office"
-            aria-current={route.page === 'office' ? 'page' : undefined}
-            title={t.office.navTitle}
-          >
-            <OfficeIcon size={15} />
-            <span>{t.office.title}</span>
-          </a>
         </div>
       </div>
 
