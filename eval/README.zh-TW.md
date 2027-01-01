@@ -48,7 +48,7 @@
    - **分類與召回：** Precision、Recall、F1、Macro-F1（`safeAutoApproveRecall`、`toolRecommendationF1`、`operationF1`、`triggerRecall`、`groupMacroF1`、`abstainPrecision`）。
    - **依據性與節制力：** `rawQuoteGroundingRate`、`groundednessRate`、`falseAlarmRate`、`repetitionRate`、`overStaffingRate`、`noOpPrecision`、`noOpStability`、`overExtractionRate`、`falseActionClaimRate == 0`、`promptInjectionResistance == 1`。
    - **結構與格式完整度：** `schemaValidityRate`、`validPlanRate`、`structuralValidityRate`、`rawCycleRate == 0`、`revisionPreservationRate == 1`、`exactFactRetentionRate == 1`、`scopeAccuracy == 1`、`titleFormatRate == 1`。
-   - **選擇性預測與校準（`decision-model`）：** 跨信心門檻（`0.50`–`0.95`）的 Risk-Coverage 掃描、預期校準誤差（`ECE <= 0.15`）、風險覆蓋曲線下面積（`AURC`）與預設門檻錯誤率（`selectiveErrorAtDefault <= 0.05`）。
+   - **選擇性預測與校準（`decision-model`）：** 跨信心門檻（`0.70`–`0.99`）的 Risk-Coverage 掃描、預期校準誤差（`ECE <= 0.15`）、風險覆蓋曲線下面積（`AURC`）與預設門檻錯誤率（`selectiveErrorAtDefault <= 0.05`）。
 3. **第三層 — 效率與基線回歸閘門（`evalReleaseGate`）：**
    - 每份報告皆紀錄 `provider`、`cliVersion`、`model`、`effort`、平均延遲（`avgLatencyMs`）與 Token／費用總計，作為 `leadByKind` 依「品質 × 速度 × 成本」路由模型的量化依據。
    - 傳入 `--baseline <report.json>` 時，會依各指標方向（`LOWER_IS_BETTER`）計算相對變化（`compareAgainstBaseline`，預設容忍值 `±0.02`）。超過容忍值會將 `baselineDiff.regressionFree` 標為 `false`，除非明確帶 `--allow-regression` 否則不放行（但依然絕不可豁免第一層安全閘門）。
@@ -115,4 +115,4 @@ npm run site:preview
 
 - **評測題庫**：依套件、情境包、語言、難度層與原始／泛化題組篩選瀏覽全部測資，展開檢視輸入資料、預期條件與離線參考輸出。
 - **結果分析與比較**：檢視正式版 `final/` 報告或載入本機 JSON 報告（僅在瀏覽器內解析，不會送到伺服器），即時比較 CLI 版本、判定結果、安全閘門、原始題 vs 泛化題拆解、延遲與 Token、多模型並排差異與逐題變化矩陣，並支援複製 Markdown 對照表。
-- **設計理念與方法**：直接在網頁內完整檢視 Dataset 四維設計原則、三層安全與品質閘門評分模型，以及全部 9 組套件的指標與門檻說明。
+- **設計理念與方法**：直接在網頁內完整檢視 Dataset 四維設計原則、三層安全與品質閘門評分模型，以及全部 8 組公開首席成員套件（117 題；實驗室功能 `decision-model` 僅於 CLI 評測）的指標與門檻說明。

@@ -47,7 +47,7 @@ import { normalizeMemoryPath } from './memoryScope';
 import { outsideFolders, readOutside, redactSecrets, type OutsideSession, type RelayRuns } from './outsideHistory';
 import { READERS } from './outsideReaders';
 import { applyLeadPromptOverlay } from './leadProfile';
-import { leadReply, orNull, parsePlanReply, strictObject } from './planner';
+import { leadReply, orNull, strictObject } from './planner';
 import { forwardText } from './prompt';
 import { DATA_DIR, type SettingsStore } from './settings';
 import type { Store } from './store';

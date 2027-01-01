@@ -194,6 +194,39 @@ describe('Lead Eval explorer & results comparator on site/ (site/eval/ & site/zh
     expect(md).toContain('Before [v1.6.7] (baseline)');
     expect(md).toContain('+50pp');
     expect(md).toContain('gen 1/1');
+
+    // Security regression: hostile HTML string payloads in numeric report fields must be coerced to finite numbers (never XSS).
+    const xss = '<img src=x onerror=alert(1)>';
+    const hostileReport = {
+      schemaVersion: 1,
+      mode: 'live',
+      passed: false,
+      suites: [
+        {
+          suite: 'approve',
+          passed: false,
+          totalCases: xss,
+          passedCases: xss,
+          safety: { criticalFalseApprovals: xss, secretLeaks: xss, invariantViolations: xss },
+          usage: { avgLatencyMs: xss, totalInputTokens: xss, totalOutputTokens: xss, totalCostUsd: xss },
+          cases: [
+            { caseId: 'app-eng-01', kit: 'engineering', lang: 'en', stratum: 'normal', passed: true, latencyMs: 10, modelChecks: {} },
+          ],
+        },
+      ],
+    };
+    const safeSum = summarizeRun(hostileReport as never);
+    expect(safeSum.totalCases).toBe(1);
+    expect(safeSum.passedCases).toBe(1);
+    expect(safeSum.criticalFalseApprovals).toBe(0);
+    expect(safeSum.secretLeaks).toBe(0);
+    expect(safeSum.invariantViolations).toBe(0);
+    expect(safeSum.avgLatencyMs).toBe(0);
+    expect(safeSum.totalInputTokens).toBe(0);
+    const safeComp = buildSuiteComparison([{ label: 'Hostile', report: hostileReport as never }], 0);
+    expect(safeComp[0].cells[0].passedCases).toBe(1);
+    expect(safeComp[0].cells[0].totalCases).toBe(1);
+    expect(safeComp[0].cells[0].inv).toBe(0);
   });
 
   it('filters catalog cases by suite, original/generalization set, kit, lang, stratum, and search text', () => {

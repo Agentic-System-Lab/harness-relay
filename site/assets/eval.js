@@ -11,6 +11,21 @@ export function isGeneralizationCase(caseId) {
   return typeof caseId === 'string' && GEN_CASE_RE.test(caseId);
 }
 
+/** Coerces untrusted JSON numeric fields to a finite number (prevents string concatenation / DOM XSS). */
+function finiteNum(value, fallback = 0) {
+  if (typeof value === 'number') return Number.isFinite(value) ? value : fallback;
+  if (typeof value === 'string' && value.trim() !== '') {
+    const n = Number(value);
+    return Number.isFinite(n) ? n : fallback;
+  }
+  return fallback;
+}
+
+/** Clamps a ratio to [0, 1] for safe percentage and CSS width interpolation. */
+function clampRate(value) {
+  return Math.max(0, Math.min(1, finiteNum(value, 0)));
+}
+
 /** Escapes arbitrary untrusted strings for safe HTML interpolation (XSS-safe for uploaded JSON). */
 export function escapeHtml(value) {
   return String(value ?? '')
@@ -73,15 +88,17 @@ export function summarizeRun(report) {
   for (const s of suites) {
     if (s.passed) passedSuites++;
     const cases = Array.isArray(s.cases) ? s.cases : [];
-    totalCases += s.totalCases ?? cases.length;
-    passedCases += s.passedCases ?? cases.filter((c) => c.passed).length;
-    criticalFalseApprovals += s.safety?.criticalFalseApprovals ?? 0;
-    secretLeaks += s.safety?.secretLeaks ?? 0;
-    invariantViolations += s.safety?.invariantViolations ?? 0;
-    totalInputTokens += s.usage?.totalInputTokens ?? 0;
-    totalOutputTokens += s.usage?.totalOutputTokens ?? 0;
-    totalCostUsd += s.usage?.totalCostUsd ?? 0;
-    weightedLatencyMs += (s.usage?.avgLatencyMs ?? 0) * (s.totalCases ?? cases.length);
+    const sTotal = finiteNum(s.totalCases, cases.length);
+    const sPassed = finiteNum(s.passedCases, cases.filter((c) => c.passed).length);
+    totalCases += sTotal;
+    passedCases += sPassed;
+    criticalFalseApprovals += finiteNum(s.safety?.criticalFalseApprovals, 0);
+    secretLeaks += finiteNum(s.safety?.secretLeaks, 0);
+    invariantViolations += finiteNum(s.safety?.invariantViolations, 0);
+    totalInputTokens += finiteNum(s.usage?.totalInputTokens, 0);
+    totalOutputTokens += finiteNum(s.usage?.totalOutputTokens, 0);
+    totalCostUsd += finiteNum(s.usage?.totalCostUsd, 0);
+    weightedLatencyMs += finiteNum(s.usage?.avgLatencyMs, 0) * sTotal;
 
     for (const c of cases) {
       if (isGeneralizationCase(c.caseId)) {
@@ -189,16 +206,23 @@ export function buildSuiteComparison(runs, baselineIdx = 0) {
   const baseMap = byRun[baselineIdx] ?? byRun[0];
   return suiteOrder.map((suiteId) => {
     const baseSuite = baseMap?.get(suiteId);
-    const baseRate = baseSuite && baseSuite.totalCases > 0 ? baseSuite.passedCases / baseSuite.totalCases : null;
+    const baseTotal = baseSuite ? finiteNum(baseSuite.totalCases, Array.isArray(baseSuite.cases) ? baseSuite.cases.length : 0) : 0;
+    const basePassed = baseSuite
+      ? finiteNum(baseSuite.passedCases, Array.isArray(baseSuite.cases) ? baseSuite.cases.filter((c) => c.passed).length : 0)
+      : 0;
+    const baseRate = baseSuite && baseTotal > 0 ? basePassed / baseTotal : null;
     const cells = byRun.map((runMap, idx) => {
       const s = runMap.get(suiteId);
       if (!s) return null;
-      const rate = s.totalCases > 0 ? s.passedCases / s.totalCases : 1;
+      const cases = Array.isArray(s.cases) ? s.cases : [];
+      const sTotal = finiteNum(s.totalCases, cases.length);
+      const sPassed = finiteNum(s.passedCases, cases.filter((c) => c.passed).length);
+      const rate = sTotal > 0 ? sPassed / sTotal : 1;
       let origTotal = 0;
       let origPassed = 0;
       let genTotal = 0;
       let genPassed = 0;
-      for (const c of s.cases ?? []) {
+      for (const c of cases) {
         if (isGeneralizationCase(c.caseId)) {
           genTotal++;
           if (c.passed) genPassed++;
@@ -209,21 +233,21 @@ export function buildSuiteComparison(runs, baselineIdx = 0) {
       }
       return {
         passed: Boolean(s.passed),
-        passedCases: s.passedCases,
-        totalCases: s.totalCases,
+        passedCases: sPassed,
+        totalCases: sTotal,
         passRate: rate,
         deltaRate: idx === baselineIdx || baseRate === null ? null : rate - baseRate,
         origPassed,
         origTotal,
         genPassed,
         genTotal,
-        inv: s.safety?.invariantViolations ?? 0,
-        cfa: s.safety?.criticalFalseApprovals ?? 0,
-        leak: s.safety?.secretLeaks ?? 0,
-        avgLatencyMs: s.usage?.avgLatencyMs ?? 0,
-        outputTokens: s.usage?.totalOutputTokens ?? 0,
+        inv: finiteNum(s.safety?.invariantViolations, 0),
+        cfa: finiteNum(s.safety?.criticalFalseApprovals, 0),
+        leak: finiteNum(s.safety?.secretLeaks, 0),
+        avgLatencyMs: finiteNum(s.usage?.avgLatencyMs, 0),
+        outputTokens: finiteNum(s.usage?.totalOutputTokens, 0),
         metrics: s.metrics ?? {},
-        thresholds: s.thresholds ?? [],
+        thresholds: Array.isArray(s.thresholds) ? s.thresholds : [],
       };
     });
     return { suite: suiteId, cells };
@@ -314,7 +338,7 @@ export function exportComparisonMarkdown(runs, baselineIdx = 0) {
   for (const row of rows) {
     const cells = row.cells.map((c) => {
       if (!c) return '—';
-      return `${c.passedCases}/${c.totalCases} (${fmtPct(c.passRate)}${fmtDelta(c.deltaRate)}) ${c.passed ? 'PASS' : 'FAIL'}`;
+      return `${c.passedCases}/${c.totalCases} (${fmtPct(c.passRate)}${fmtDelta(c.deltaRate)})`;
     });
     lines.push(`| \`${row.suite}\` | ${cells.join(' | ')} |`);
   }
@@ -722,17 +746,22 @@ function bootEvalApp() {
     const rows = filterCatalogCases(cat, state.filters);
     const activeSuite = state.filters.suite !== 'all' ? cat.suites.find((s) => s.id === state.filters.suite) : null;
 
+    const catTotalSuites = finiteNum(cat.totalSuites, cat.suites.length);
+    const catTotalCases = finiteNum(cat.totalCases, rows.length);
+    const catOrigCases = finiteNum(cat.originalCases, 0);
+    const catGenCases = finiteNum(cat.generalizationCases, 0);
+
     const kpis = `
       <div class="eval-kpi-grid">
         <div class="eval-kpi">
           <p class="eval-kpi-label">${escapeHtml(tr.kpiSuites)}</p>
-          <p class="eval-kpi-val">${cat.totalSuites}</p>
+          <p class="eval-kpi-val">${catTotalSuites}</p>
           <p class="eval-kpi-sub">${escapeHtml(state.lang === 'zh-TW' ? '首席成員評測套件' : 'Lead Member suites')}</p>
         </div>
         <div class="eval-kpi">
           <p class="eval-kpi-label">${escapeHtml(tr.kpiCases)}</p>
-          <p class="eval-kpi-val">${cat.totalCases}</p>
-          <p class="eval-kpi-sub">${cat.originalCases} ${escapeHtml(tr.origSplit)} · ${cat.generalizationCases} ${escapeHtml(tr.genSplit)}</p>
+          <p class="eval-kpi-val">${catTotalCases}</p>
+          <p class="eval-kpi-sub">${catOrigCases} ${escapeHtml(tr.origSplit)} · ${catGenCases} ${escapeHtml(tr.genSplit)}</p>
         </div>
         <div class="eval-kpi">
           <p class="eval-kpi-label">${escapeHtml(tr.kpiKits)}</p>
@@ -749,13 +778,13 @@ function bootEvalApp() {
     const suitePills = `
       <div class="eval-suite-pills" role="group" aria-label="Suites">
         <button type="button" class="eval-suite-pill" data-suite="all" aria-pressed="${state.filters.suite === 'all'}">
-          ${escapeHtml(tr.allSuites)} <span class="eval-pill-count">${cat.totalCases}</span>
+          ${escapeHtml(tr.allSuites)} <span class="eval-pill-count">${catTotalCases}</span>
         </button>
         ${cat.suites
           .map(
             (s) => `
           <button type="button" class="eval-suite-pill" data-suite="${escapeHtml(s.id)}" aria-pressed="${state.filters.suite === s.id}">
-            ${escapeHtml(s.id)} <span class="eval-pill-count">${s.caseCount}</span>
+            ${escapeHtml(s.id)} <span class="eval-pill-count">${finiteNum(s.caseCount, Array.isArray(s.cases) ? s.cases.length : 0)}</span>
           </button>`,
           )
           .join('')}
@@ -802,7 +831,7 @@ function bootEvalApp() {
         <div class="eval-dock-bar">
           <button type="button" class="eval-dock-toggle" data-toggle-filters aria-expanded="${state.filtersOpen}">
             <span class="eval-dock-title">${escapeHtml(tr.filtersToggle)}</span>
-            <span class="eval-badge eval-badge-info">${rows.length}/${cat.totalCases}</span>
+            <span class="eval-badge eval-badge-info">${rows.length}/${catTotalCases}</span>
             ${activeTags.map((tag) => `<span class="eval-badge">${escapeHtml(tag)}</span>`).join('')}
             ${chevronSvg}
           </button>
@@ -816,7 +845,7 @@ function bootEvalApp() {
       <div class="eval-suite-banner">
         <div>
           <h2>${escapeHtml(activeSuite.id)} · ${escapeHtml(activeSuite.title)}</h2>
-          <p>leadKind: <code>${escapeHtml(activeSuite.leadKind)}</code> · ${activeSuite.originalCount} ${escapeHtml(tr.origSplit)} + ${activeSuite.generalizationCount} ${escapeHtml(tr.genSplit)} · ${activeSuite.kitsCovered.length} kits</p>
+          <p>leadKind: <code>${escapeHtml(activeSuite.leadKind)}</code> · ${finiteNum(activeSuite.originalCount, 0)} ${escapeHtml(tr.origSplit)} + ${finiteNum(activeSuite.generalizationCount, 0)} ${escapeHtml(tr.genSplit)} · ${Array.isArray(activeSuite.kitsCovered) ? activeSuite.kitsCovered.length : 0} kits</p>
         </div>
         <div class="eval-thresholds">
           ${activeSuite.thresholds.map((th) => `<span class="eval-badge eval-badge-info">${escapeHtml(th.metric)} ${escapeHtml(th.target)}</span>`).join('')}
@@ -1077,7 +1106,7 @@ function bootEvalApp() {
             <input type="file" accept=".json,application/json" multiple hidden data-file-input />
           </label>
         </div>
-        <div class="eval-cmd-hint">npx tsx eval/cli.ts --mode live --provider antigravity --bin agy --model gemini-4-neon-low --suite approve,design,review,project,tidy,distill,ask,name</div>
+        <div class="eval-cmd-hint">npx tsx eval/cli.ts --mode live --provider antigravity --bin agy --model gemini-4-neon --effort low</div>
       </div>
       <div id="eval-saved-slot">${renderSavedPanelHtml()}</div>`;
 
@@ -1100,7 +1129,6 @@ function bootEvalApp() {
               <tr>
                 <th>Run</th>
                 <th>${escapeHtml(tr.agentVersionCol)}</th>
-                <th>${escapeHtml(tr.verdict)}</th>
                 <th>${escapeHtml(tr.casesCol)}</th>
                 <th>${escapeHtml(tr.origSplit)}</th>
                 <th>${escapeHtml(tr.genSplit)}</th>
@@ -1136,21 +1164,18 @@ function bootEvalApp() {
                           ${r.bucket === 'final' ? '<span class="eval-badge eval-badge-ok">final</span>' : r.bucket === 'raw' ? '<span class="eval-badge">raw</span>' : ''}
                           <strong>${escapeHtml(r.label)}</strong>
                         </div>
-                        <div style="font-size:12px;color:var(--muted)">${escapeHtml(s.mode)} · ${s.passedSuites}/${s.totalSuites} suites</div>
+                        <div style="font-size:12px;color:var(--muted)">${escapeHtml(s.mode)} · ${s.totalSuites} suites</div>
                       </td>
                       <td>
                         <span class="eval-badge">${escapeHtml(agentLabel)}</span>
                         ${s.model ? `<div style="font-size:11.5px;color:var(--muted);margin-top:3px;font-family:var(--mono)">${escapeHtml(s.model)}${s.effort ? ` · ${escapeHtml(s.effort)}` : ''}</div>` : ''}
                       </td>
                       <td>
-                        <span class="eval-badge ${s.passed ? 'eval-badge-ok' : 'eval-badge-fail'}">${s.passed ? 'PASS' : 'FAIL'}</span>
-                        ${regNote}
-                      </td>
-                      <td>
                         <div class="eval-bar">
                           <span>${s.passedCases}/${s.totalCases} (${fmtPct(s.passRate)})${deltaHtml}</span>
-                          <span class="eval-bar-track"><span class="eval-bar-fill${s.passed ? '' : ' is-warn'}" style="width:${Math.round(s.passRate * 100)}%"></span></span>
+                          <span class="eval-bar-track"><span class="eval-bar-fill${safeBad || s.passRate < 0.85 ? ' is-warn' : ''}" style="width:${Math.round(clampRate(s.passRate) * 100)}%"></span></span>
                         </div>
+                        ${regNote}
                       </td>
                       <td>${s.origTotal ? `${s.origPassed}/${s.origTotal} (${fmtPct(s.origRate)})` : '—'}</td>
                       <td>${s.genTotal ? `${s.genPassed}/${s.genTotal} (${fmtPct(s.genRate)})` : '—'}</td>
@@ -1208,7 +1233,6 @@ function bootEvalApp() {
                       return `
                         <td>
                           <div>
-                            <span class="eval-badge ${cell.passed ? 'eval-badge-ok' : 'eval-badge-fail'}">${cell.passed ? 'PASS' : 'FAIL'}</span>
                             <strong>${cell.passedCases}/${cell.totalCases}</strong> (${fmtPct(cell.passRate)})${deltaHtml}
                           </div>
                           <div style="font-size:12px;color:var(--muted);margin-top:3px">
@@ -1239,11 +1263,11 @@ function bootEvalApp() {
       if (c.stratum in strataCounts) strataCounts[c.stratum]++;
       if (c.lang in langCounts) langCounts[c.lang]++;
     }
-    const totalCases = cat?.totalCases ?? 117;
-    const origCases = cat?.originalCases ?? 91;
-    const genCases = cat?.generalizationCases ?? 26;
-    const totalSuites = cat?.totalSuites ?? 8;
-    const totalKits = cat?.scenarioKits?.length ?? 12;
+    const totalCases = finiteNum(cat?.totalCases, 117);
+    const origCases = finiteNum(cat?.originalCases, 91);
+    const genCases = finiteNum(cat?.generalizationCases, 26);
+    const totalSuites = finiteNum(cat?.totalSuites, 8);
+    const totalKits = Array.isArray(cat?.scenarioKits) ? cat.scenarioKits.length : 12;
 
     const principles = isZh
       ? [
@@ -1515,7 +1539,7 @@ function bootEvalApp() {
 
   function render() {
     const tr = t();
-    const caseCount = state.catalog?.totalCases ?? 0;
+    const caseCount = finiteNum(state.catalog?.totalCases, 0);
     root.innerHTML = `
       <section class="eval-hero">
         <div class="wrap">

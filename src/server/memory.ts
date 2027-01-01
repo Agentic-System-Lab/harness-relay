@@ -49,7 +49,7 @@ import { currentLang, t, withLang } from './i18n';
 import { LocalMemoryEmbeddings, isLoopbackEmbeddingUrl, type EmbedFetchFn } from './memoryEmbeddings';
 import { normalizeMemoryCwds, normalizeMemoryPath } from './memoryScope';
 import { applyLeadPromptOverlay } from './leadProfile';
-import { leadReply, orNull, parsePlanReply, strictObject } from './planner';
+import { leadReply, orNull, strictObject } from './planner';
 import { forwardText, isPass, memoryLine, renderBudgetedMemoryLines } from './prompt';
 import type { SettingsStore } from './settings';
 import type { Store } from './store';
