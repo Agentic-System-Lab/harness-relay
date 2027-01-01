@@ -5136,7 +5136,9 @@ button.ask-example:hover {
   grid-row: 1;
   display: inline-flex;
   align-items: center;
+  min-width: 0;
   min-height: 24px;
+  overflow-wrap: anywhere;
 }
 
 .app-mock-plan-head > .app-mock-plan-by {

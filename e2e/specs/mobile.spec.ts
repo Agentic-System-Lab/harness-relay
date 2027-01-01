@@ -1926,6 +1926,15 @@ test.describe('on a phone', () => {
             let right = btnRect.right - 1;
             while (hit(right + 1, cy) && right < cardRect.right + 10) right++;
 
+            const activitySummary = el.querySelector<HTMLElement>('.tool-group > summary');
+            const activityClear = activitySummary
+              ? (() => {
+                  const ar = activitySummary.getBoundingClientRect();
+                  const hitEl = document.elementFromPoint(btnRect.left + btnRect.width / 2, ar.top + ar.height / 2);
+                  return Boolean(hitEl && !btn.contains(hitEl));
+                })()
+              : true;
+
             return {
               pageOverflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
               cardOverflow: el.scrollWidth - el.clientWidth,
@@ -1946,11 +1955,13 @@ test.describe('on a phone', () => {
               btnMidY: (btnRect.top + btnRect.bottom) / 2,
               tapHeight: bottom - top + 1,
               tapWidth: right - left + 1,
+              activityClear,
             };
           });
 
           expect(metrics.pageOverflow, `${lang} ${width}px page overflow`).toBeLessThanOrEqual(1);
           expect(metrics.cardOverflow, `${lang} ${width}px card overflow`).toBeLessThanOrEqual(1);
+          expect(metrics.activityClear, `${lang} ${width}px PlanActivity summary not intercepted`).toBe(true);
           // Hide/收合 stays on the exact top row beside Team design, vertically centered and flush right.
           expect(Math.abs(metrics.btnTop - metrics.titleTop), `${lang} ${width}px top row`).toBeLessThanOrEqual(1.5);
           expect(Math.abs(metrics.btnMidY - metrics.titleMidY), `${lang} ${width}px vertical center`).toBeLessThanOrEqual(1);

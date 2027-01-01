@@ -486,7 +486,33 @@ test.describe('a new chat', () => {
         expect(Math.abs(pos.byMidY - pos.titleMidY), `desktop ${width}px single row`).toBeLessThanOrEqual(1);
       }
     }
+    // Even an extra-long unbreakable lead model string on wide desktop keeps Hide pinned top-right with zero overflow.
     await page.setViewportSize({ width: 1280, height: 800 });
+    await expanded.locator('.plan-head-by').evaluate((el) => {
+      el.textContent =
+        'Lead member: Custom OpenAI-Compatible Endpoint · very-long-unbreakable-model-identifier-with-many-segments-v2027-rc1';
+    });
+    const longPos = await expanded.evaluate((el) => {
+      const head = el.querySelector<HTMLElement>('.plan-head')!;
+      const title = el.querySelector<HTMLElement>('.plan-head-title')!;
+      const btn = el.querySelector<HTMLElement>('.plan-fold')!;
+      const headRect = head.getBoundingClientRect();
+      const titleRect = title.getBoundingClientRect();
+      const btnRect = btn.getBoundingClientRect();
+      return {
+        cardOverflow: el.scrollWidth - el.clientWidth,
+        titleTop: titleRect.top,
+        titleMidY: (titleRect.top + titleRect.bottom) / 2,
+        btnTop: btnRect.top,
+        btnMidY: (btnRect.top + btnRect.bottom) / 2,
+        btnRight: btnRect.right,
+        headRight: headRect.right,
+      };
+    });
+    expect(longPos.cardOverflow, 'wide desktop long lead overflow').toBeLessThanOrEqual(1);
+    expect(Math.abs(longPos.btnTop - longPos.titleTop), 'wide desktop long lead top row').toBeLessThanOrEqual(1.5);
+    expect(Math.abs(longPos.btnMidY - longPos.titleMidY), 'wide desktop long lead centered').toBeLessThanOrEqual(1);
+    expect(Math.abs(longPos.btnRight - longPos.headRight), 'wide desktop long lead flush right').toBeLessThanOrEqual(1.5);
     await expanded.getByRole('button', { name: 'Hide' }).click();
     await expect(folded).toBeVisible();
   });
