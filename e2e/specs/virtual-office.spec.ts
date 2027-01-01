@@ -591,5 +591,62 @@ test.describe('Agent Virtual Office — multi-floor 328-room mobile touch perfor
     expect(['medium', 'full']).toContain(mobilePinched.lod);
     expect(mobilePinched.renderedRooms, 'frustum culling trims off-screen rooms on mobile pinch').toBeLessThan(50);
     expect(mobilePinched.interacting, 'no stuck interacting state after pinch ends').toBe(false);
+
+    // Touch swipe-right on Virtual Office must NOT open the sidebar drawer; only the top-left menu button opens it.
+    const isDrawerOpen = () =>
+      page.locator('.app').evaluate(async (el) => {
+        for (let i = 0; i < 2; i++) await new Promise((done) => requestAnimationFrame(() => done(undefined)));
+        return el.classList.contains('sidebar-open');
+      });
+    const swipeRightOn = async (selector: string) => {
+      await page.locator(selector).evaluate((el) => {
+        const r = el.getBoundingClientRect();
+        const x0 = r.left + r.width * 0.25;
+        const y0 = r.top + r.height * 0.5;
+        const legacy = document as Document & {
+          createTouch(view: Window, target: EventTarget, id: number, pageX: number, pageY: number, screenX: number, screenY: number): Touch;
+          createTouchList(...touches: Touch[]): TouchList;
+        };
+        let constructible = true;
+        try {
+          new Touch({ identifier: 0, target: el, clientX: x0, clientY: y0 });
+        } catch {
+          constructible = false;
+        }
+        const makeList = (pts: [number, number][]) => {
+          const arr = pts.map(([x, y]) =>
+            constructible
+              ? new Touch({ identifier: 0, target: el, clientX: x, clientY: y, pageX: x, pageY: y, screenX: x, screenY: y })
+              : legacy.createTouch(window, el, 0, x, y, x, y),
+          );
+          return (constructible ? arr : legacy.createTouchList(...arr)) as Touch[];
+        };
+        const fire = (type: 'touchstart' | 'touchmove' | 'touchend', x: number, active: boolean) => {
+          const touches = makeList(active ? [[x, y0]] : []);
+          const changed = makeList([[x, y0]]);
+          el.dispatchEvent(
+            new TouchEvent(type, {
+              bubbles: true,
+              cancelable: true,
+              composed: true,
+              touches,
+              targetTouches: touches,
+              changedTouches: changed,
+            }),
+          );
+        };
+        fire('touchstart', x0, true);
+        for (let i = 1; i <= 6; i++) fire('touchmove', x0 + i * 25, true);
+        fire('touchend', x0 + 150, false);
+      });
+    };
+
+    expect(await isDrawerOpen(), 'drawer starts closed').toBe(false);
+    await swipeRightOn('.vo-stage-viewport');
+    expect(await isDrawerOpen(), 'touch swipe-right on Virtual Office never opens sidebar').toBe(false);
+
+    await page.locator('.menu-button').click();
+    expect(await isDrawerOpen(), 'top-left menu button opens sidebar').toBe(true);
+    await expect(page.locator('.sidebar')).toBeInViewport({ ratio: 1 });
   });
 });
