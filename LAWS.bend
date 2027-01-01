@@ -12935,6 +12935,28 @@ law distill_outside_off_when_outside_disabled:
 law distilled_skill_always_activates_on_demand:
   {Exp.distilled_skill_on_demand_on_activate(True{}) == True{} : Bool}
 
+law distill_idle_never_busy:
+  {Exp.distill_phase_counts_busy(Exp.PhaseIdle{}) == False{} : Bool}
+
+law distill_reading_never_busy:
+  {Exp.distill_phase_counts_busy(Exp.PhaseReading{}) == False{} : Bool}
+
+law distill_asking_lead_is_busy:
+  {Exp.distill_phase_counts_busy(Exp.PhaseAskingLead{}) == True{} : Bool}
+
+law distill_idle_does_not_block_overlap:
+  {Exp.distill_phase_blocks_overlap(Exp.PhaseIdle{}) == False{} : Bool}
+
+law distill_reading_still_blocks_overlap:
+  {Exp.distill_phase_blocks_overlap(Exp.PhaseReading{}) == True{} : Bool}
+
+law distill_asking_lead_blocks_overlap:
+  {Exp.distill_phase_blocks_overlap(Exp.PhaseAskingLead{}) == True{} : Bool}
+
+law distill_busy_implies_overlap_blocked:
+  for phase: Exp.DistillPassPhase
+  {Bool.or(Bool.not(Exp.distill_phase_counts_busy(phase)), Exp.distill_phase_blocks_overlap(phase)) == True{} : Bool}
+
 # --- 31. Lead Member Evals: Safety Gates & Selective Prediction -------------
 
 law eval_safety_gate_fails_on_critical_false_approval:

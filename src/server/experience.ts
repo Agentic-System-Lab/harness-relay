@@ -9,6 +9,7 @@ import {
   type Conversation,
   type DistilledSkill,
   type DistilledSkillVersion,
+  type DistillPassPhase,
   type ExperienceDreamRun,
   type ExperienceDryRunPreview,
   type ExperienceEpisodeDigest,
@@ -28,6 +29,8 @@ import {
   cleanDistillText,
   distillActionDecision,
   distillOutsideAllowed,
+  distillPhaseBlocksOverlap,
+  distillPhaseCountsBusy,
   evaluateLexicalShadowTrigger,
   hashSkillContent,
   isLowPrecisionSkill,
@@ -499,9 +502,26 @@ export class ExperienceDistillation {
     await this.dreamRun?.done;
   }
 
-  get dreaming(): boolean {
-    return Boolean(this.dreamRun);
+  /** Current lifecycle phase of any active dreaming pass (mirrors `bend/experience.bend`). */
+  get phase(): DistillPassPhase {
+    if (!this.dreamRun) return 'idle';
+    return this.askingLead ? 'asking-lead' : 'reading';
   }
+
+  get dreaming(): boolean {
+    return distillPhaseBlocksOverlap(this.phase);
+  }
+
+  /**
+   * The lead agent is at work for a dreaming pass: what keeps the desktop app's update waiting
+   * (`Orchestrator.busy()`). Not a pass still reading chats and outside sessions (`collectSignals()`),
+   * which a run's end starts by itself (`maybeDream()`) and which often finds too few new episodes to
+   * ask the lead agent anything.
+   */
+  get asking(): boolean {
+    return distillPhaseCountsBusy(this.phase);
+  }
+  private askingLead = false;
 
   private meta(): Meta {
     let raw: Partial<Meta> = {};
@@ -857,59 +877,64 @@ export class ExperienceDistillation {
     let reply = '';
     let lastErr: unknown;
     const workDir = this.hooks.tmp ?? draftsDir();
-    for (const candidate of candidates) {
-      if (this.settings.isProviderPaused(candidate.provider)) {
-        lastErr = new AgentRunError(t().leadPaused(providerLabel(candidate.provider, this.settings.customAcp.list())));
-        continue;
+    this.askingLead = true;
+    try {
+      for (const candidate of candidates) {
+        if (this.settings.isProviderPaused(candidate.provider)) {
+          lastErr = new AgentRunError(t().leadPaused(providerLabel(candidate.provider, this.settings.customAcp.list())));
+          continue;
+        }
+        const runner = runnerFor(candidate.provider, this.settings.customAcp);
+        if (!runner) {
+          lastErr = new AgentRunError(t().unknownProvider(candidate.provider));
+          continue;
+        }
+        try {
+          reply = '';
+          const model = this.hooks.modelFor
+            ? await this.hooks.modelFor(candidate.provider, candidate.model, candidate.account)
+            : candidate.model || this.settings.defaultModel(candidate.provider, candidate.account) || undefined;
+          const effort = this.hooks.effortFor
+            ? await this.hooks.effortFor(candidate.provider, model, candidate.effort, candidate.account)
+            : resolveRunEffort(
+                undefined,
+                model,
+                candidate.effort,
+                this.settings.defaultEffort(candidate.provider, candidate.account),
+                candidate.provider,
+              );
+          await runner.run({
+            bin: this.settings.bin(candidate.provider),
+            env: this.settings.env(candidate.provider, candidate.account),
+            backends: this.settings.backendsFor(candidate.provider),
+            // Cross-conversation read: `leadRunForcedAllOff('distill') === true` leaves all CLI native features out.
+            ...this.settings.leadRunNative(candidate, 'distill'),
+            sandboxTerminal: this.settings.sandboxTerminal(candidate.provider),
+            prompt,
+            systemPrompt: DREAM_BRIEFING,
+            outputSchema: DREAM_OUTPUT_SCHEMA,
+            cwd: workDir,
+            permission: 'read-only',
+            timeoutMs: Math.min(this.settings.limits().turnTimeoutMinutes * 60_000, 10 * 60_000),
+            stateKey: stateKeys.experience(),
+            freshState: true,
+            model,
+            effort,
+            signal,
+            onEvent: (e) => {
+              if (e.type === 'text') reply += e.text;
+              else if (e.type === 'text_end') reply += '\n';
+            },
+          });
+          lastErr = undefined;
+          break;
+        } catch (err) {
+          if (signal.aborted) return false;
+          lastErr = err;
+        }
       }
-      const runner = runnerFor(candidate.provider, this.settings.customAcp);
-      if (!runner) {
-        lastErr = new AgentRunError(t().unknownProvider(candidate.provider));
-        continue;
-      }
-      try {
-        reply = '';
-        const model = this.hooks.modelFor
-          ? await this.hooks.modelFor(candidate.provider, candidate.model, candidate.account)
-          : candidate.model || this.settings.defaultModel(candidate.provider, candidate.account) || undefined;
-        const effort = this.hooks.effortFor
-          ? await this.hooks.effortFor(candidate.provider, model, candidate.effort, candidate.account)
-          : resolveRunEffort(
-              undefined,
-              model,
-              candidate.effort,
-              this.settings.defaultEffort(candidate.provider, candidate.account),
-              candidate.provider,
-            );
-        await runner.run({
-          bin: this.settings.bin(candidate.provider),
-          env: this.settings.env(candidate.provider, candidate.account),
-          backends: this.settings.backendsFor(candidate.provider),
-          // Cross-conversation read: `leadRunForcedAllOff('distill') === true` leaves all CLI native features out.
-          ...this.settings.leadRunNative(candidate, 'distill'),
-          sandboxTerminal: this.settings.sandboxTerminal(candidate.provider),
-          prompt,
-          systemPrompt: DREAM_BRIEFING,
-          outputSchema: DREAM_OUTPUT_SCHEMA,
-          cwd: workDir,
-          permission: 'read-only',
-          timeoutMs: Math.min(this.settings.limits().turnTimeoutMinutes * 60_000, 10 * 60_000),
-          stateKey: stateKeys.experience(),
-          freshState: true,
-          model,
-          effort,
-          signal,
-          onEvent: (e) => {
-            if (e.type === 'text') reply += e.text;
-            else if (e.type === 'text_end') reply += '\n';
-          },
-        });
-        lastErr = undefined;
-        break;
-      } catch (err) {
-        if (signal.aborted) return false;
-        lastErr = err;
-      }
+    } finally {
+      this.askingLead = false;
     }
     if (lastErr) throw lastErr;
     if (signal.aborted) return false;
