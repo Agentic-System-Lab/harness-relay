@@ -560,6 +560,7 @@ const zhTW = {
   permission: { 'read-only': '唯讀', edit: '允許修改檔案', full: '完全存取' } as Record<Permission, string>,
   grokRefusedReadOnly: '唯讀模式不允許，已告知 Grok 改用唯讀工具',
   grokRefusedPublish: '「允許修改檔案」不包括推送或發佈',
+  grokRefusedMcp: '外部 MCP 工具在「完全存取」以下需要確認',
   grokCancelledNoReason: 'Grok 自行中止了這一輪（stopReason: cancelled），沒有給出原因。',
   grokCancelled: (tool: string, reason: string | undefined) => `Grok 在執行工具「${tool}」時中止了這一輪${reason ? `（${reason}）` : ''}。`,
   grokCancelHint: (permission: string) => `目前的權限是「${permission}」；若這個操作是必要的，可以把權限改成「完全存取」再試。`,
@@ -2872,6 +2873,7 @@ const en: ServerMessages = {
   permission: { 'read-only': 'Read-only', edit: 'Allow file changes', full: 'Full access' },
   grokRefusedReadOnly: 'Not allowed in read-only mode; Grok was told to use read-only tools',
   grokRefusedPublish: 'Pushing or publishing is not allowed with "Allow file changes"',
+  grokRefusedMcp: 'External MCP tools require approval below "Full access"',
   grokCancelledNoReason: 'Grok ended the turn by itself (stopReason: cancelled) without giving a reason.',
   grokCancelled: (tool, reason) => `Grok ended the turn while running "${tool}"${reason ? ` (${reason})` : ''}.`,
   grokCancelHint: (permission) =>

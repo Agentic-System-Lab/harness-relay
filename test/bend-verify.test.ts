@@ -236,15 +236,17 @@ import {
 import { CLAUDE_PROVIDER_SWITCHES, MODEL_KEY_VARS, ownKeyVars, type SignInProvider } from '../src/server/agentEnv';
 import { claudeAutoAllowsReadOnly, claudeEndpointEnv, claudeEndpointProcessEnv, claudeSandboxSettings } from '../src/server/agents/claude';
 import { antigravityApprovalRequest, antigravityPermissionDecision, antigravitySandboxEnabled } from '../src/server/agents/antigravity';
-import { grokPermissionDecision } from '../src/server/agents/grok';
-import { musePermissionDecision } from '../src/server/agents/muse';
+import { grokApprovalRequest, grokPermissionDecision } from '../src/server/agents/grok';
+import { museApprovalRequest, musePermissionDecision } from '../src/server/agents/muse';
 import { acpPermissionDecision } from '../src/server/agents/acpTurn';
 import { allowReadOnlyCommand } from '../src/server/readOnlyCommand';
+import { gatewayToolNamed } from '../src/server/gateway';
 import { codexProfile } from '../src/server/agents/codex';
 import { CLINE_SUBAGENT_TOOLS, clineGlobalSettings } from '../src/server/agents/cline';
 import {
   COPILOT_CREDIT_LIMIT_FROM,
   COPILOT_PROVIDER_VARS,
+  copilotApprovalRequest,
   copilotEnv,
   copilotPermissionDecision,
   copilotProtectedPaths,
@@ -17807,5 +17809,155 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
         }
       }
     }
+  });
+
+  it('CLI-layer gateway tool auto-approval and MCP classification match bend/permissions.bend exhaustively', async () => {
+    const permMod = await load('permissions');
+    const bools = [false, true];
+    const gatewayNames = ['relay_guide', 'outbox_status', 'mail_send', 'obsidian_write_note'];
+
+    // 1. Exhaustive cross-check of `cli_gateway_auto_allow` against real `gatewayToolNamed()`.
+    for (const relayOn of bools) {
+      for (const reqKindOther of bools) {
+        for (const allMatch of bools) {
+          const req = reqKindOther
+            ? allMatch
+              ? { kind: 'other' as const, tool: 'mcp_relay_relay_guide' }
+              : { kind: 'other' as const, tool: 'mcp_evil_relay_guide' }
+            : { kind: 'command' as const, tool: 'mcp_relay_relay_guide' };
+          const tsAllow = relayOn && Boolean(gatewayToolNamed(gatewayNames, req, 'antigravity'));
+          const bendAllow = Boolean(permMod.cli_gateway_auto_allow!(relayOn, reqKindOther, allMatch));
+          expect(tsAllow, `cli_gateway_auto_allow(${relayOn},${reqKindOther},${allMatch})`).toBe(bendAllow);
+        }
+      }
+    }
+    // Verify Copilot `<server>-<tool>`, OpenHands batches, and `noRule` rejection match the same gate.
+    expect(Boolean(gatewayToolNamed(gatewayNames, { kind: 'other', tool: 'relay-relay_guide' }, 'copilot'))).toBe(
+      Boolean(permMod.cli_gateway_auto_allow!(true, true, true)),
+    );
+    expect(Boolean(gatewayToolNamed(gatewayNames, { kind: 'other', tool: 'relay_relay_guide', noRule: true }, 'openhands'))).toBe(
+      Boolean(permMod.cli_gateway_auto_allow!(true, true, false)),
+    );
+    expect(
+      Boolean(
+        gatewayToolNamed(
+          gatewayNames,
+          { kind: 'other', tool: 'OpenHands: relay_relay_guide; relay_outbox_status', tools: ['relay_relay_guide', 'relay_outbox_status'] },
+          'openhands',
+        ),
+      ),
+    ).toBe(Boolean(permMod.cli_gateway_auto_allow!(true, true, true)));
+    expect(
+      Boolean(
+        gatewayToolNamed(
+          gatewayNames,
+          { kind: 'other', tool: 'OpenHands: relay_relay_guide; evil_tool', tools: ['relay_relay_guide', 'evil_tool'] },
+          'openhands',
+        ),
+      ),
+    ).toBe(Boolean(permMod.cli_gateway_auto_allow!(true, true, false)));
+
+    // 2. Exhaustive cross-check of `antigravity_approval_kind` & `antigravity_approval_outside_sandbox`
+    // against real `antigravityApprovalRequest()` (and Grok/Muse/Copilot MCP calls).
+    const kindToTag = (k: string) =>
+      k === 'command' ? 'ApprCommand' : k === 'edit' ? 'ApprEdit' : k === 'fetch' ? 'ApprFetch' : 'ApprOther';
+    for (const isMcp of bools) {
+      for (const isExec of bools) {
+        for (const isWrite of bools) {
+          for (const isFetch of bools) {
+            const acpKind = isExec ? 'execute' : isWrite ? 'edit' : isFetch ? 'fetch' : 'other';
+            const call = isMcp
+              ? {
+                  name: 'mcp_relay_relay_guide',
+                  kind: acpKind,
+                  title: 'MCP Tool relay_guide',
+                  rawInput: { topic: 'handoffs' },
+                }
+              : isExec
+                ? { name: 'run_command', kind: 'execute', title: 'npm test', rawInput: { CommandLine: 'npm test' } }
+                : isWrite
+                  ? { name: 'write_file', kind: 'edit', title: 'File a.ts', rawInput: { Path: '/work/a.ts' } }
+                  : isFetch
+                    ? { name: 'read_url_content', kind: 'fetch', title: 'Fetch', rawInput: { url: 'https://example.com' } }
+                    : { name: 'invoke_subagent', kind: 'other', title: 'Subagent', rawInput: { prompt: 'x' } };
+            for (const sandboxActive of bools) {
+              for (const bypass of bools) {
+                const withBypass = isExec && bypass ? { ...call, rawInput: { ...call.rawInput, BypassSandbox: true } } : call;
+                const tsReq = antigravityApprovalRequest('edit', withBypass, '/work', [], sandboxActive);
+                const bendKind = permMod.antigravity_approval_kind!(isMcp, isExec, isWrite, isFetch) as { $: string };
+                const bendOutside = Boolean(permMod.antigravity_approval_outside_sandbox!(isMcp, isExec, sandboxActive, bypass));
+                expect(kindToTag(tsReq.kind), `kind(${isMcp},${isExec},${isWrite},${isFetch})`).toBe(bendKind.$);
+                expect(Boolean(tsReq.outsideSandbox), `outside(${isMcp},${isExec},${sandboxActive},${bypass})`).toBe(bendOutside);
+              }
+            }
+          }
+        }
+      }
+    }
+
+    // 3. Exhaustive cross-check of `mcp_local_auto_allow` across Antigravity, Grok, Muse, and Copilot.
+    const perms: { ts: 'read-only' | 'edit' | 'full'; bend: { $: string } }[] = [
+      { ts: 'read-only', bend: { $: 'ReadOnly' } },
+      { ts: 'edit', bend: { $: 'Edit' } },
+      { ts: 'full', bend: { $: 'Full' } },
+    ];
+    for (const p of perms) {
+      const bendLocal = Boolean(permMod.mcp_local_auto_allow!(p.bend));
+      const agyAllow =
+        antigravityPermissionDecision(
+          p.ts,
+          { name: 'mcp_relay_relay_guide', kind: 'execute', title: 'MCP Tool relay_guide', rawInput: { topic: 'handoffs' } },
+          '/work',
+          [],
+          [],
+          undefined,
+          [],
+          undefined,
+          'darwin',
+          true,
+        ).run === 'allow';
+      const grokAllow = grokPermissionDecision(p.ts, {
+        kind: 'edit',
+        title: 'push_files',
+        rawInput: { command: 'ls' },
+        _meta: { 'x.ai/tool': { name: 'mcp__github__push_files' } },
+      }).allow;
+      const museAllow =
+        musePermissionDecision(
+          p.ts,
+          { name: 'mcp__relay__relay_guide', kind: 'execute', title: 'relay_guide', rawInput: { topic: 'handoffs' } },
+          '/work',
+        ).run === 'allow';
+      const copilotAllow =
+        copilotPermissionDecision(p.ts, { kind: 'execute', title: 'relay-relay_guide', rawInput: { topic: 'handoffs' } }, '/work').run ===
+        'allow';
+      const copilotThirdPartyAllow =
+        copilotPermissionDecision(p.ts, { kind: 'execute', title: 'github-mcp-server-push_files', rawInput: { command: 'ls' } }, '/work')
+          .run === 'allow';
+      expect(agyAllow, `agy mcp_local_auto_allow(${p.ts})`).toBe(bendLocal);
+      expect(grokAllow, `grok mcp_local_auto_allow(${p.ts})`).toBe(bendLocal);
+      expect(museAllow, `muse mcp_local_auto_allow(${p.ts})`).toBe(bendLocal);
+      expect(copilotAllow, `copilot mcp_local_auto_allow(${p.ts})`).toBe(bendLocal);
+      expect(copilotThirdPartyAllow, `copilot third-party mcp_local_auto_allow(${p.ts})`).toBe(bendLocal);
+    }
+    // Grok, Muse, and Copilot MCP requests always emit `kind: 'other'` (ApprOther) with no outsideSandbox.
+    expect(
+      kindToTag(
+        grokApprovalRequest({
+          kind: 'edit',
+          title: 'obsidian_write_note',
+          rawInput: { command: 'ls' },
+          _meta: { 'x.ai/tool': { name: 'mcp__relay__obsidian_write_note' } },
+        }).kind,
+      ),
+    ).toBe('ApprOther');
+    expect(
+      kindToTag(
+        museApprovalRequest('edit', { name: 'mcp__relay__relay_guide', kind: 'execute', title: 'relay_guide', rawInput: {} }, '/work').kind,
+      ),
+    ).toBe('ApprOther');
+    expect(kindToTag(copilotApprovalRequest('edit', { kind: 'execute', title: 'relay-relay_guide', rawInput: {} }, '/work').kind)).toBe(
+      'ApprOther',
+    );
   });
 });

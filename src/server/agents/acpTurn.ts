@@ -63,6 +63,8 @@ export interface AcpCallInfo {
   url?: string;
   /** The tool's own name, when the agent says. */
   tool?: string;
+  /** Every acting tool's exact name in a verified multi-call batch of `other` tools (OpenHands). */
+  tools?: string[];
   /** The agent's stated reason. */
   reason?: string;
   /** The call's input as the agent gave it (`rawInput`), for a card that has no command, file or URL to show. */
@@ -324,7 +326,12 @@ export function acpCallInfo(call: AcpToolCall, describe?: (call: AcpToolCall) =>
     ...(text(input.description) ? { reason: input.description } : {}),
     ...(Object.keys(input).length ? { input } : {}),
   };
-  const info: AcpCallInfo = { ...base, ...(describe?.(call) ?? {}) };
+  const extra = describe?.(call) ?? {};
+  const info: AcpCallInfo = { ...base, ...extra };
+  // When `describe` classifies the call as non-execute (e.g. an MCP tool whose input happens to have a
+  // `command` field such as `computer_shell`) without explicitly providing `command`, drop the
+  // speculative `base.command` so `acpApprovalRequest` keeps `kind: 'other'` with its `tool` intact.
+  if (extra.kind && extra.kind !== 'execute' && extra.command === undefined) delete info.command;
   const named = Boolean(
     info.tool || (info.title && (info.title !== 'tool' || text(call.title))) || info.command || info.path || info.url || info.input,
   );
@@ -410,6 +417,7 @@ export function acpApprovalRequest(info: AcpCallInfo, permission: Permission): A
   return {
     kind: 'other',
     tool: info.tool || info.title,
+    ...(info.tools?.length ? { tools: info.tools } : {}),
     ...(detail ? { detail } : {}),
     reason: info.title,
     ...(permission === 'read-only' ? { readOnlySandbox: true } : {}),

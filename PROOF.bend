@@ -17040,3 +17040,45 @@ def Laws.eval_release_gate_blocks_unwaived_regression():
 
 def Laws.eval_release_gate_allows_waived_regression_only_when_safe():
   {==}
+
+# --- CLI-layer gateway tool approval & MCP classification ---
+
+def Laws.cli_gateway_auto_allow_never_without_relay(req_kind_other, all_match):
+  {==}
+
+def Laws.cli_gateway_auto_allow_never_non_other_kind(relay_on, all_match):
+  match relay_on:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.cli_gateway_auto_allow_never_unmatched_or_mixed(relay_on, req_kind_other):
+  match relay_on req_kind_other:
+    case True{} True{}:
+      {==}
+    case True{} False{}:
+      {==}
+    case False{} _:
+      {==}
+
+def Laws.cli_gateway_auto_allow_passes_when_relay_other_matched():
+  {==}
+
+def Laws.antigravity_mcp_always_other_kind(is_execute, is_write, is_fetch):
+  {==}
+
+def Laws.antigravity_mcp_never_outside_sandbox(is_execute, sandbox_active, bypass_sandbox):
+  {==}
+
+def Laws.antigravity_non_mcp_execute_preserves_outside_sandbox(sandbox_active, bypass_sandbox):
+  {==}
+
+def Laws.mcp_below_full_never_locally_auto_allowed_readonly():
+  {==}
+
+def Laws.mcp_below_full_never_locally_auto_allowed_edit():
+  {==}
+
+def Laws.mcp_full_access_auto_allows():
+  {==}
