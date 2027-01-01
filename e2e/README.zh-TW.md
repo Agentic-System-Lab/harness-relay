@@ -6,7 +6,7 @@
 
 它們如何運作、怎麼執行單一測試、怎麼撰寫新測試，見開發者說明的[端對端測試](../docs/developer-guide.zh-TW.md#端對端測試)。這一頁是情境清單：新增、修改或刪除端對端測試時，請在同一個 commit 裡一起修改這一頁與[英文版](README.md)（見 [AGENTS.md](../AGENTS.md) 的「Documentation」）。
 
-目前共有 88 個 spec 檔、1006 個測試，在每個執行的瀏覽器中各跑一次（預設是 Chromium）。有些只在某些系統上執行，或只在 Harness Relay 自己的沙箱能運作的地方執行：見[平台與瀏覽器](#平台與瀏覽器)。
+目前共有 88 個 spec 檔、1007 個測試，在每個執行的瀏覽器中各跑一次（預設是 Chromium）。有些只在某些系統上執行，或只在 Harness Relay 自己的沙箱能運作的地方執行：見[平台與瀏覽器](#平台與瀏覽器)。
 
 ## 執行
 
@@ -111,7 +111,7 @@ Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。�
 | [回報問題](#回報問題) | [`report.spec.ts`](specs/report.spec.ts) | 9 | [使用者說明 → 回報問題](../docs/user-guide.zh-TW.md#回報問題)、[架構 → 回報問題](../docs/architecture.zh-TW.md#回報問題) |
 | [使用導覽與主題](#使用導覽與主題) | [`appearance.spec.ts`](specs/appearance.spec.ts) | 14 | [使用者說明 → 介面語言與使用導覽](../docs/user-guide.zh-TW.md#介面語言與使用導覽) |
 | [成員卡通角色圖案](#成員卡通角色圖案) | [`avatars.spec.ts`](specs/avatars.spec.ts) | 6 | [使用者說明 → 成員卡通角色圖案](../docs/user-guide.zh-TW.md#成員卡通角色圖案)、[架構 → 成員卡通角色與動態著裝](../docs/architecture.zh-TW.md#成員卡通角色與動態著裝) |
-| [Agent 虛擬辦公室](#agent-虛擬辦公室) | [`virtual-office.spec.ts`](specs/virtual-office.spec.ts) | 4 | [架構 → Agent 虛擬辦公室](../docs/architecture.zh-TW.md#agent-虛擬辦公室25d-手繪等距工作室)、[官網文件 → 虛擬辦公室](../site/zh-TW/docs/avatars/index.html) |
+| [Agent 虛擬辦公室](#agent-虛擬辦公室) | [`virtual-office.spec.ts`](specs/virtual-office.spec.ts) | 5 | [架構 → Agent 虛擬辦公室](../docs/architecture.zh-TW.md#agent-虛擬辦公室25d-手繪等距工作室)、[官網文件 → 虛擬辦公室](../site/zh-TW/docs/avatars/index.html) |
 | [通知與提示音](#通知與提示音) | [`notifications.spec.ts`](specs/notifications.spec.ts) | 10 | [使用者說明 → 通知與提示音](../docs/user-guide.zh-TW.md#通知與提示音)、[通知收件匣](../docs/user-guide.zh-TW.md#通知收件匣)、[架構 → 通知](../docs/architecture.zh-TW.md#通知) |
 | [環境變數設定的上限](#環境變數設定的上限) | [`limits.spec.ts`](specs/limits.spec.ts) | 6 | [開發者說明 → 環境變數](../docs/developer-guide.zh-TW.md#環境變數) |
 | [語言](#語言) | [`i18n.spec.ts`](specs/i18n.spec.ts) | 7 | [架構 → 語言](../docs/architecture.zh-TW.md#語言) |
@@ -1253,6 +1253,7 @@ Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。�
 | 手機觸控標題列對齊、等高下拉選單與篩選器及 ≥ 44px 觸控目標（`en` 與 `zh-TW`） | Claude Code | 在觸控模式（`hasTouch: true, isMobile: true`）於 `zh-TW` 深色與 `en` 淺色下的 `412×915`、`390×844`、`360×780` 與 `320×640`，驗證 `#/office` 不顯示多餘根麵包屑、標題旁圖示與 `.menu-button` 保持避讓、帶明確下拉箭頭的「全部空間／All spaces」與「全部｜工作中｜需要你處理」維持等高且垂直置中、觸控目標 ≥ 44px 且零橫向溢位。 |
 | 328 間對話室多樓層建築總覽、每層 ≤ 50 間切換、平移／滾輪縮放與視窗裁切（桌機） | Claude Code | 以 328 間對話室（10 專案、12 群組、獨立對話、19 間需要你處理）攔截 `GET /api/office` 於 `1280×800` 驗證 `#/office` 先開啟 7 層輕量整棟樓層預覽（`.vo-tower-slab` 與 `.vo-floor-card`，零預載 `.vo-room-group`、零橫向溢位），點擊 2.5D 塔樓 `1F` 進入 50 間對話室與中央茶水休憩區並驗證 SVG 節點與動畫數受控，實際執行滑鼠拖曳平移與滾輪縮放確認 LOD 升級至 `full` 且視窗裁切生效（`< 50` 間渲染），切換至 `7F`（28 間）與回到全棟樓層，以及篩選「需要你處理」（19 間 ≤ 50）直接略過多樓層總覽。 |
 | 328 間對話室手機觸控多樓層預覽、`overview` 細節分層、雙指捏合縮放與 ≥ 44px 觸控目標 | Claude Code | 在觸控模式（`hasTouch: true, isMobile: true`）涵蓋 `820×1024`、`390×844` 與 `320×640` 驗證快速選層列與電梯樓層列零橫向溢位且觸控高 ≥ 44px，確認 `1F` 以 `data-lod="overview"` 渲染（SVG 節點 `< 1500`、`0` 張 `<image>`、動畫數 `<= 10`），並實際派發雙指捏合縮放手勢驗證放大、LOD 升級、視窗裁切生效（`< 50` 間渲染）、手勢結束後無殘留互動狀態，以及觸控右滑不會開啟側邊欄（僅能點擊左上角 `.menu-button` 開啟）。 |
+| 觸控任意方向自由拖曳移動視野、冒泡 `lostpointercapture` 防護、雙指縮放銜接單指拖曳、輕點保留與內嵌側邊欄防護 | Claude Code | 在觸控模式（`hasTouch: true, isMobile: true`）驗證 `.vo-stage-viewport` 與 `.vo-svg` 直接具備 `touch-action: none` 與 `data-touch-canvas="true"`，從 `.vo-room-floor-hit`、`.vo-room-plate`、`.vo-agent-node` 與 `.vo-macro-banner-btn` 起手往四個對角方向拖曳並模擬子元素冒泡 `lostpointercapture` 與尾隨點擊（另於 Chromium 以硬體層級 CDP `Input.dispatchTouchEvent` 驗證單指自由平移與雙指縮放放開一指後銜接單指平移），確認視野平順移動且不誤觸選取／導覽／殘留互動狀態，輕點仍能開啟 `.vo-inspector` 與 `.member-profile-dialog`，並確認在對話頁內嵌虛擬辦公室中向右拖曳可平順平移且不會觸發行動版側邊欄。 |
 
 ## 使用導覽與主題
 

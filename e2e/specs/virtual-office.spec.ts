@@ -650,3 +650,294 @@ test.describe('Agent Virtual Office — multi-floor 328-room mobile touch perfor
     await expect(page.locator('.sidebar')).toBeInViewport({ ratio: 1 });
   });
 });
+
+test.describe('Agent Virtual Office — touch free-pan and tap preservation', () => {
+  test.use({ hasTouch: true, isMobile: true });
+
+  test('pans freely in any direction from canvas and SVG targets despite bubbled lostpointercapture, preserves taps, and blocks drawer swipe in inline embeds', async ({
+    page,
+    relay,
+    browserName,
+  }) => {
+    // Create one real conversation with 2 agents so we can verify both full `#/office` and inline ChatView embed.
+    const conv = await relay.api<{ id: string }>('/api/conversations', {
+      method: 'POST',
+      body: {
+        title: 'Touch Studio',
+        agents: [
+          { name: 'Architect', provider: 'codex', role: 'System Architect' },
+          { name: 'Builder', provider: 'claude', role: 'Implementation Engineer' },
+        ],
+        settings: { mode: 'relay', rounds: 1, maxHops: 2, permission: 'read-only', cwd: relay.workDir },
+      },
+    });
+    const proj = await relay.api<ConversationGroup>('/api/groups', { body: { name: 'Mobile Lab' } });
+    await relay.api(`/api/groups/${encodeURIComponent(proj.id)}/task`, {
+      method: 'PUT',
+      body: { task: true, goal: 'Verify touch navigation' },
+    });
+    await relay.api(`/api/conversations/${encodeURIComponent(conv.id)}/group`, {
+      method: 'PUT',
+      body: { groupId: proj.id, confirmTask: true },
+    });
+
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto(`${relay.base}/#/office`);
+    await expect(page.locator('.vo-svg')).toBeVisible();
+    await expect(page.locator('.vo-room-plate').first()).toBeVisible();
+    await expect(page.locator('.vo-agent-node').first()).toBeVisible();
+
+    // 1. Verify direct touch-action & drawer-swipe-guard attributes on stage viewport and SVG.
+    const touchCss = await page.evaluate(() => {
+      const vp = document.querySelector('.vo-stage-viewport') as HTMLElement;
+      const svg = document.querySelector('.vo-svg') as SVGSVGElement;
+      return {
+        vpTouchAction: getComputedStyle(vp).touchAction,
+        svgTouchAction: getComputedStyle(svg).touchAction,
+        touchCanvasAttr: vp.getAttribute('data-touch-canvas'),
+      };
+    });
+    expect(touchCss.vpTouchAction).toBe('none');
+    expect(touchCss.svgTouchAction).toBe('none');
+    expect(touchCss.touchCanvasAttr).toBe('true');
+
+    const readStageTransform = () =>
+      page.evaluate(() => {
+        const g = document.querySelector('.vo-svg > g[transform]') as SVGGElement | null;
+        const raw = g?.getAttribute('transform') ?? '';
+        const m = /translate\(([-\d.]+),\s*([-\d.]+)\)\s*scale\(([-\d.]+)\)/.exec(raw);
+        if (!m) throw new Error(`Unexpected stage transform: ${raw}`);
+        return { tx: Number(m[1]), ty: Number(m[2]), scale: Number(m[3]) };
+      });
+
+    // 2. Cross-browser (Chromium + WebKit) regression test:
+    // Start a 1-finger touch drag on child SVG elements (floor, room plate, mascot sprite, macro banner),
+    // emit a bubbling `lostpointercapture` from the child when capture transfers to `.vo-stage-viewport`,
+    // and verify the viewport pans freely in all 4 diagonal directions without firing accidental clicks.
+    const dragCases: readonly { selector: string; dx: number; dy: number; pointerId: number }[] = [
+      { selector: '.vo-room-floor-hit', dx: 110, dy: 75, pointerId: 31 },
+      { selector: '.vo-room-plate', dx: -130, dy: -85, pointerId: 32 },
+      { selector: '.vo-agent-node', dx: -95, dy: 90, pointerId: 33 },
+      { selector: '.vo-macro-banner-btn.is-projects', dx: 105, dy: -70, pointerId: 34 },
+    ];
+    for (const c of dragCases) {
+      const before = await readStageTransform();
+      await page.evaluate(({ selector, dx, dy, pointerId }) => {
+        const target = document.querySelector(selector) as Element | null;
+        if (!target) throw new Error(`Missing target ${selector}`);
+        const r = target.getBoundingClientRect();
+        const x0 = r.left + r.width / 2;
+        const y0 = r.top + r.height / 2;
+        const fire = (el: Element, type: string, x: number, y: number) => {
+          el.dispatchEvent(
+            new PointerEvent(type, {
+              bubbles: true,
+              cancelable: true,
+              pointerId,
+              pointerType: 'touch',
+              clientX: x,
+              clientY: y,
+            }),
+          );
+        };
+        fire(target, 'pointerdown', x0, y0);
+        fire(target, 'pointermove', x0 + dx * 0.2, y0 + dy * 0.2);
+        // Simulate browser transferring implicit touch capture from child SVG node to `.vo-stage-viewport`.
+        target.dispatchEvent(
+          new PointerEvent('lostpointercapture', {
+            bubbles: true,
+            cancelable: false,
+            pointerId,
+            pointerType: 'touch',
+          }),
+        );
+        fire(target, 'pointermove', x0 + dx * 0.65, y0 + dy * 0.65);
+        fire(target, 'pointermove', x0 + dx, y0 + dy);
+        fire(target, 'pointerup', x0 + dx, y0 + dy);
+        // Trailing synthetic click emitted by mobile browsers after touch release must be swallowed.
+        target.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, clientX: x0 + dx, clientY: y0 + dy }));
+      }, c);
+      await page.waitForTimeout(40);
+      const after = await readStageTransform();
+      expect(Math.sign(after.tx - before.tx), `panX sign from ${c.selector}`).toBe(Math.sign(c.dx));
+      expect(Math.abs(after.tx - before.tx), `panX magnitude from ${c.selector}`).toBeGreaterThan(40);
+      expect(Math.sign(after.ty - before.ty), `panY sign from ${c.selector}`).toBe(Math.sign(c.dy));
+      expect(Math.abs(after.ty - before.ty), `panY magnitude from ${c.selector}`).toBeGreaterThan(25);
+      await expect(page).toHaveURL(/#\/office$/);
+      await expect(page.locator('.vo-inspector')).toHaveCount(0);
+      await expect(page.locator('.member-profile-dialog')).toHaveCount(0);
+      const interacting = await page.locator('.vo-stage-shell').evaluate((el) => el.classList.contains('is-interacting'));
+      expect(interacting, `clean gesture end after ${c.selector}`).toBe(false);
+    }
+
+    // Reset view before hardware touch / tap checks.
+    await page.locator('.vo-stage-toolbar button').last().click();
+    await page.waitForTimeout(40);
+
+    // 3. Real hardware-level touch input via Chromium CDP (`Input.dispatchTouchEvent`):
+    // Exercises real Chromium touch hit-testing, implicit pointer capture transfer, and pinch-to-pan handoff.
+    if (browserName === 'chromium') {
+      const cdp = await page.context().newCDPSession(page);
+      const cdpDrag = async (x0: number, y0: number, x1: number, y1: number, steps = 8) => {
+        await cdp.send('Input.dispatchTouchEvent', {
+          type: 'touchStart',
+          touchPoints: [{ x: Math.round(x0), y: Math.round(y0), id: 1 }],
+        });
+        for (let i = 1; i <= steps; i++) {
+          const x = Math.round(x0 + ((x1 - x0) * i) / steps);
+          const y = Math.round(y0 + ((y1 - y0) * i) / steps);
+          await cdp.send('Input.dispatchTouchEvent', {
+            type: 'touchMove',
+            touchPoints: [{ x, y, id: 1 }],
+          });
+        }
+        await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+      };
+
+      // Drag right-and-down starting directly on the room plate -> pans cleanly, drawer stays closed, inspector stays closed.
+      const plateBox = await page.locator('.vo-room-plate').first().boundingBox();
+      expect(plateBox).not.toBeNull();
+      const px0 = plateBox!.x + plateBox!.width / 2;
+      const py0 = plateBox!.y + plateBox!.height / 2;
+      const beforePlateDrag = await readStageTransform();
+      await cdpDrag(px0, py0, px0 + 110, py0 + 80);
+      await page.waitForTimeout(80);
+      const afterPlateDrag = await readStageTransform();
+      expect(afterPlateDrag.tx - beforePlateDrag.tx, 'real CDP touch drag right from room plate').toBeGreaterThan(40);
+      expect(afterPlateDrag.ty - beforePlateDrag.ty, 'real CDP touch drag down from room plate').toBeGreaterThan(25);
+      await expect(page.locator('.vo-inspector')).toHaveCount(0);
+      expect(await page.locator('.app').evaluate((el) => el.classList.contains('sidebar-open'))).toBe(false);
+
+      // Drag left-and-up starting directly on a mascot sprite -> pans cleanly, profile modal stays closed.
+      const agentBox = await page.locator('.vo-agent-node').first().boundingBox();
+      expect(agentBox).not.toBeNull();
+      const ax0 = agentBox!.x + agentBox!.width / 2;
+      const ay0 = agentBox!.y + agentBox!.height / 2;
+      const beforeAgentDrag = await readStageTransform();
+      await cdpDrag(ax0, ay0, ax0 - 100, ay0 - 70);
+      await page.waitForTimeout(80);
+      const afterAgentDrag = await readStageTransform();
+      expect(afterAgentDrag.tx - beforeAgentDrag.tx, 'real CDP touch drag left from mascot').toBeLessThan(-40);
+      expect(afterAgentDrag.ty - beforeAgentDrag.ty, 'real CDP touch drag up from mascot').toBeLessThan(-25);
+      await expect(page.locator('.member-profile-dialog')).toHaveCount(0);
+
+      // Real 2-finger pinch zoom -> lift 1 finger -> continue 1-finger pan smoothly.
+      const vpBox = await page.locator('.vo-stage-viewport').boundingBox();
+      expect(vpBox).not.toBeNull();
+      const cx = Math.round(vpBox!.x + vpBox!.width / 2);
+      const cy = Math.round(vpBox!.y + vpBox!.height / 2);
+      await cdp.send('Input.dispatchTouchEvent', {
+        type: 'touchStart',
+        touchPoints: [
+          { x: cx - 30, y: cy, id: 1 },
+          { x: cx + 30, y: cy, id: 2 },
+        ],
+      });
+      await cdp.send('Input.dispatchTouchEvent', {
+        type: 'touchMove',
+        touchPoints: [
+          { x: cx - 90, y: cy, id: 1 },
+          { x: cx + 90, y: cy, id: 2 },
+        ],
+      });
+      // Lift finger 2 while keeping finger 1 down.
+      await cdp.send('Input.dispatchTouchEvent', {
+        type: 'touchEnd',
+        touchPoints: [{ x: cx - 90, y: cy, id: 1 }],
+      });
+      await page.waitForTimeout(40);
+      const afterPinchBeforePan = await readStageTransform();
+      expect(afterPinchBeforePan.scale, 'real CDP 2-finger pinch zoomed in').toBeGreaterThan(1.5);
+      // Continue dragging with finger 1 alone.
+      for (let i = 1; i <= 5; i++) {
+        await cdp.send('Input.dispatchTouchEvent', {
+          type: 'touchMove',
+          touchPoints: [{ x: cx - 90 + i * 20, y: cy + i * 12, id: 1 }],
+        });
+      }
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+      await page.waitForTimeout(80);
+      const afterPinchPan = await readStageTransform();
+      expect(afterPinchPan.tx - afterPinchBeforePan.tx, '1-finger pan continues after pinch').toBeGreaterThan(30);
+      expect(afterPinchPan.ty - afterPinchBeforePan.ty, '1-finger vertical pan continues after pinch').toBeGreaterThan(15);
+
+      await page.locator('.vo-stage-toolbar button').last().click();
+      await page.waitForTimeout(40);
+      await cdp.detach();
+    }
+
+    // 4. Short taps still work cleanly on interactive targets (room plate -> inspector, mascot -> profile dialog).
+    await page.locator('.vo-room-plate').first().tap();
+    await expect(page.locator('.vo-inspector')).toBeVisible();
+    await page.locator('.vo-inspector-head button').click();
+    await expect(page.locator('.vo-inspector')).toHaveCount(0);
+
+    await page.locator('.vo-agent-node').first().tap();
+    await expect(page.locator('.member-profile-dialog')).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(page.locator('.member-profile-dialog')).toBeHidden();
+
+    // 5. Inline ConversationVirtualOffice inside ChatView also pans freely without opening the mobile sidebar drawer.
+    await page.goto(`${relay.base}/#/c/${encodeURIComponent(conv.id)}`);
+    const chatActions = await openChatActions(page);
+    await chatActions.locator('.office-head-button').click();
+    await expect(page.locator('.vo-inline-panel .vo-stage-viewport')).toBeVisible();
+    const inlineBefore = await readStageTransform();
+    await page.locator('.vo-inline-panel .vo-stage-viewport').evaluate((vp) => {
+      const r = vp.getBoundingClientRect();
+      const x0 = r.left + r.width * 0.25;
+      const y0 = r.top + r.height * 0.5;
+      const fireTouch = (type: 'touchstart' | 'touchmove' | 'touchend', x: number, active: boolean) => {
+        const legacy = document as Document & {
+          createTouch(view: Window, target: EventTarget, id: number, pageX: number, pageY: number, screenX: number, screenY: number): Touch;
+          createTouchList(...touches: Touch[]): TouchList;
+        };
+        let constructible = true;
+        try {
+          new Touch({ identifier: 0, target: vp, clientX: x, clientY: y0 });
+        } catch {
+          constructible = false;
+        }
+        const makeList = (pts: [number, number][]) => {
+          const arr = pts.map(([px, py]) =>
+            constructible
+              ? new Touch({ identifier: 0, target: vp, clientX: px, clientY: py, pageX: px, pageY: py, screenX: px, screenY: py })
+              : legacy.createTouch(window, vp, 0, px, py, px, py),
+          );
+          return (constructible ? arr : legacy.createTouchList(...arr)) as Touch[];
+        };
+        const touches = makeList(active ? [[x, y0]] : []);
+        const changed = makeList([[x, y0]]);
+        vp.dispatchEvent(
+          new TouchEvent(type, {
+            bubbles: true,
+            cancelable: true,
+            composed: true,
+            touches,
+            targetTouches: touches,
+            changedTouches: changed,
+          }),
+        );
+      };
+      const firePtr = (type: string, x: number) =>
+        vp.dispatchEvent(
+          new PointerEvent(type, { bubbles: true, cancelable: true, pointerId: 41, pointerType: 'touch', clientX: x, clientY: y0 }),
+        );
+      fireTouch('touchstart', x0, true);
+      firePtr('pointerdown', x0);
+      for (let i = 1; i <= 6; i++) {
+        fireTouch('touchmove', x0 + i * 25, true);
+        firePtr('pointermove', x0 + i * 25);
+      }
+      fireTouch('touchend', x0 + 150, false);
+      firePtr('pointerup', x0 + 150);
+    });
+    await page.waitForTimeout(60);
+    const inlineAfter = await readStageTransform();
+    expect(inlineAfter.tx - inlineBefore.tx, 'inline office touch drag right pans smoothly').toBeGreaterThan(40);
+    expect(
+      await page.locator('.app').evaluate((el) => el.classList.contains('sidebar-open')),
+      'inline office touch drag right never opens sidebar drawer',
+    ).toBe(false);
+  });
+});

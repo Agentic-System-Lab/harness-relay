@@ -5,8 +5,8 @@ import { DRAWER_MEDIA, SidebarSwipe, scrollTakesSwipe, swipeWay, type SideScroll
 /** Form fields, where moving the finger moves the caret, a selection or a slider. */
 const FIELDS = 'input, textarea, select, [contenteditable]:not([contenteditable="false"])';
 
-/** What the finger moves itself: form fields, and a video's or a sound's controls (their seek bar). */
-const CONTROLS = `${FIELDS}, video, audio`;
+/** What the finger moves itself: form fields, media seek bars, and full-touch pannable canvases (e.g. Virtual Office). */
+const CONTROLS = `${FIELDS}, video, audio, [data-touch-canvas]`;
 
 /** The boxes from `el` up that are wider inside than they show, with how they scroll sideways. */
 function sideScrolls(el: Element | null): SideScroll[] {

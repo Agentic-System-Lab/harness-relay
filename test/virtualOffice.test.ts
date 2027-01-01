@@ -14,10 +14,14 @@ import {
   isoPoint,
   isoPoly,
   layoutIsometricCampus,
+  officeDragThresholdPx,
   officeMaxZoom,
+  officePointerDownAction,
+  officePointerReleaseOutcome,
   partitionOfficeFloors,
   rectIntersects,
   roomFurnishing,
+  shouldReleaseLostCapture,
   sliceOfficeWorld,
   visibleSvgBounds,
 } from '../src/shared/virtualOffice';
@@ -601,6 +605,43 @@ describe('virtualOffice pure world & subset model', () => {
     // Center moves to (cx - panX / zoom, cy - panY / zoom) = (-300, +200)
     expect((visPannedRight.minX + visPannedRight.maxX) / 2).toBeCloseTo(-300, 3);
     expect((visPannedRight.minY + visPannedRight.maxY) / 2).toBeCloseTo(200, 3);
+  });
+
+  it('governs touch/pointer panning, bubbled lostpointercapture immunity, and pinch-to-pan transitions cleanly', () => {
+    expect(officeDragThresholdPx('touch')).toBe(6);
+    expect(officeDragThresholdPx('mouse')).toBe(4);
+    expect(officeDragThresholdPx('pen')).toBe(4);
+
+    // Touch, pen, and primary mouse start a drag on both empty canvas and SVG interactive targets (room plates, mascots, banners).
+    for (const device of ['touch', 'pen', 'mouse-primary'] as const) {
+      expect(officePointerDownAction({ device, target: 'canvas', activePointers: 0 })).toBe('start-drag');
+      expect(officePointerDownAction({ device, target: 'svg-interactive', activePointers: 0 })).toBe('start-drag');
+      expect(officePointerDownAction({ device, target: 'canvas', activePointers: 1 })).toBe('start-pinch');
+      expect(officePointerDownAction({ device, target: 'svg-interactive', activePointers: 1 })).toBe('start-pinch');
+      // Native HTML controls are always ignored (never tracked, no ghost pointers).
+      expect(officePointerDownAction({ device, target: 'native-control', activePointers: 0 })).toBe('ignore');
+      expect(officePointerDownAction({ device, target: 'native-control', activePointers: 1 })).toBe('ignore');
+    }
+    // Secondary mouse buttons never start stage gestures.
+    expect(officePointerDownAction({ device: 'mouse-secondary', target: 'canvas', activePointers: 0 })).toBe('ignore');
+    expect(officePointerDownAction({ device: 'mouse-secondary', target: 'svg-interactive', activePointers: 1 })).toBe('ignore');
+
+    // Bubbled `lostpointercapture` from child SVG elements losing implicit touch capture NEVER aborts panning/pinching.
+    expect(shouldReleaseLostCapture({ isOwnTarget: false, stillCaptured: true, isTracked: true })).toBe(false);
+    expect(shouldReleaseLostCapture({ isOwnTarget: false, stillCaptured: false, isTracked: true })).toBe(false);
+    expect(shouldReleaseLostCapture({ isOwnTarget: true, stillCaptured: true, isTracked: true })).toBe(false);
+    expect(shouldReleaseLostCapture({ isOwnTarget: true, stillCaptured: false, isTracked: false })).toBe(false);
+    expect(shouldReleaseLostCapture({ isOwnTarget: true, stillCaptured: false, isTracked: true })).toBe(true);
+
+    // Release transitions: pending tap preserves click; active pan commits + suppresses click; pinch hands off smoothly to 1-finger pan.
+    expect(officePointerReleaseOutcome({ mode: 'idle', remainingPointers: 0, isDragOwner: false })).toBe('noop');
+    expect(officePointerReleaseOutcome({ mode: 'drag-pending', remainingPointers: 0, isDragOwner: true })).toBe('tap-end');
+    expect(officePointerReleaseOutcome({ mode: 'drag-pending', remainingPointers: 1, isDragOwner: false })).toBe('noop');
+    expect(officePointerReleaseOutcome({ mode: 'drag-panning', remainingPointers: 0, isDragOwner: true })).toBe('commit-and-suppress');
+    expect(officePointerReleaseOutcome({ mode: 'drag-panning', remainingPointers: 1, isDragOwner: false })).toBe('noop');
+    expect(officePointerReleaseOutcome({ mode: 'pinch', remainingPointers: 2, isDragOwner: false })).toBe('rebaseline-pinch');
+    expect(officePointerReleaseOutcome({ mode: 'pinch', remainingPointers: 1, isDragOwner: false })).toBe('pinch-to-pan');
+    expect(officePointerReleaseOutcome({ mode: 'pinch', remainingPointers: 0, isDragOwner: false })).toBe('commit-and-suppress');
   });
 });
 

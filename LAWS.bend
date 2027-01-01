@@ -13345,3 +13345,59 @@ law vo_single_room_always_full_lod:
 
 law vo_dense_mobile_overview_drops_to_overview_lod:
   {VOffice.office_lod(False{}, False{}, VOffice.PxSmall{}) == VOffice.LodOverview{} : VOffice.OfficeLodKind}
+
+law vo_touch_canvas_starts_drag:
+  {VOffice.pointer_down_action(VOffice.PtrTouch{}, VOffice.TargetCanvas{}, False{}) == VOffice.ActionStartDrag{} : VOffice.PointerDownAction}
+
+law vo_touch_svg_interactive_starts_drag:
+  {VOffice.pointer_down_action(VOffice.PtrTouch{}, VOffice.TargetSvgInteractive{}, False{}) == VOffice.ActionStartDrag{} : VOffice.PointerDownAction}
+
+law vo_native_control_never_starts_stage_gesture:
+  for dev: VOffice.PointerDeviceKind
+  for active: Bool
+  {VOffice.pointer_down_action(dev, VOffice.TargetNativeControl{}, active) == VOffice.ActionIgnore{} : VOffice.PointerDownAction}
+
+law vo_secondary_mouse_never_starts_stage_gesture:
+  for target: VOffice.StageTargetKind
+  for active: Bool
+  {VOffice.pointer_down_action(VOffice.PtrMouseSecondary{}, target, active) == VOffice.ActionIgnore{} : VOffice.PointerDownAction}
+
+law vo_second_touch_canvas_enters_pinch:
+  {VOffice.pointer_down_action(VOffice.PtrTouch{}, VOffice.TargetCanvas{}, True{}) == VOffice.ActionStartPinch{} : VOffice.PointerDownAction}
+
+law vo_second_touch_svg_enters_pinch:
+  {VOffice.pointer_down_action(VOffice.PtrTouch{}, VOffice.TargetSvgInteractive{}, True{}) == VOffice.ActionStartPinch{} : VOffice.PointerDownAction}
+
+law vo_bubbled_lost_capture_never_aborts_gesture:
+  for still_captured: Bool
+  for is_tracked: Bool
+  {VOffice.should_release_lost_capture(False{}, still_captured, is_tracked) == False{} : Bool}
+
+law vo_active_capture_never_aborts_gesture:
+  for is_own: Bool
+  for is_tracked: Bool
+  {VOffice.should_release_lost_capture(is_own, True{}, is_tracked) == False{} : Bool}
+
+law vo_untracked_lost_capture_noop:
+  for is_own: Bool
+  for still_captured: Bool
+  {VOffice.should_release_lost_capture(is_own, still_captured, False{}) == False{} : Bool}
+
+law vo_own_lost_capture_releases_tracked_pointer:
+  {VOffice.should_release_lost_capture(True{}, False{}, True{}) == True{} : Bool}
+
+law vo_pending_drag_release_preserves_tap:
+  for rem: VOffice.RemainingPointersKind
+  {VOffice.pointer_release_outcome(VOffice.ModeDragPending{}, rem, True{}) == VOffice.OutcomeTapEnd{} : VOffice.PointerReleaseOutcome}
+
+law vo_panning_drag_release_commits_and_suppresses_click:
+  for rem: VOffice.RemainingPointersKind
+  {VOffice.pointer_release_outcome(VOffice.ModeDragPanning{}, rem, True{}) == VOffice.OutcomeCommitAndSuppress{} : VOffice.PointerReleaseOutcome}
+
+law vo_pinch_to_single_finger_continues_panning:
+  for owner: Bool
+  {VOffice.pointer_release_outcome(VOffice.ModePinch{}, VOffice.RemOne{}, owner) == VOffice.OutcomePinchToPan{} : VOffice.PointerReleaseOutcome}
+
+law vo_pinch_final_release_commits_and_suppresses_click:
+  for owner: Bool
+  {VOffice.pointer_release_outcome(VOffice.ModePinch{}, VOffice.RemZero{}, owner) == VOffice.OutcomeCommitAndSuppress{} : VOffice.PointerReleaseOutcome}
