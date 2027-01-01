@@ -13243,3 +13243,19 @@ law vo_lounge_hidden_in_macro_spaces:
 
 law vo_lounge_shown_in_all_unfiltered:
   {VOffice.lounge_shown(VOffice.ScopeAll{}, VOffice.FilterAll{}) == True{} : Bool}
+
+law vo_reply_error_suppressed_while_running:
+  for has_other: Bool
+  for failed: Bool
+  for last_silent: Bool
+  {VOffice.reply_error_needs_user(True{}, has_other, failed, last_silent) == False{} : Bool}
+
+law vo_reply_error_yields_to_higher_need:
+  for running: Bool
+  for failed: Bool
+  for last_silent: Bool
+  {VOffice.reply_error_needs_user(running, True{}, failed, last_silent) == False{} : Bool}
+
+law vo_reply_error_not_suppressed_by_silent_teammate:
+  for last_silent: Bool
+  {VOffice.reply_error_needs_user(False{}, False{}, True{}, last_silent) == True{} : Bool}

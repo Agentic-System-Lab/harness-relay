@@ -17179,3 +17179,20 @@ def Laws.vo_lounge_hidden_in_macro_spaces(f):
 
 def Laws.vo_lounge_shown_in_all_unfiltered():
   {==}
+
+def Laws.vo_reply_error_suppressed_while_running(has_other, failed, last_silent):
+  {==}
+
+def Laws.vo_reply_error_yields_to_higher_need(running, failed, last_silent):
+  match running:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.vo_reply_error_not_suppressed_by_silent_teammate(last_silent):
+  match last_silent:
+    case False{}:
+      {==}
+    case True{}:
+      {==}

@@ -166,3 +166,15 @@ def lounge_shown(scope: OfficeScopeKind, filter: OfficeFilterKind) -> Bool:
       False{}
     case ScopeConversation{}:
       False{}
+
+# Whether an unresolved failed reply in the current round surfaces as `needs-user` (`reply-error`)
+# across both Notification Inbox (`buildAttention`) and Virtual Office (`Orchestrator.virtualOffice` / `buildLiveConversationRoom`).
+# `last_silent` (whether the single latest agent message was silent) must NOT suppress a current-round failed reply
+# from another agent in the same round.
+def reply_error_needs_user(
+  running: Bool,
+  has_other_need: Bool,
+  round_has_failed_reply: Bool,
+  last_silent: Bool,
+) -> Bool:
+  Bool.and(Bool.not(running), Bool.and(Bool.not(has_other_need), round_has_failed_reply))

@@ -246,8 +246,35 @@ test.describe('Agent Virtual Office (2.5D Isometric Studio)', () => {
     await page.mouse.up();
     const inspAfter = await page.locator('.vo-inspector').boundingBox();
     expect(inspAfter!.height, 'dragging handle up expands inspector').toBeGreaterThan(inspBefore!.height + 50);
+
+    // Keyboard resize (ArrowDown shrinks, ArrowUp expands) and double-click reset.
+    const resizeHandle = page.locator('.vo-inspector-resize');
+    await resizeHandle.focus();
+    await page.keyboard.press('ArrowDown');
+    const inspAfterKeyDown = await page.locator('.vo-inspector').boundingBox();
+    expect(inspAfterKeyDown!.height, 'ArrowDown shrinks inspector').toBeLessThan(inspAfter!.height);
+    await resizeHandle.dblclick();
+    const inspAfterReset = await page.locator('.vo-inspector').boundingBox();
+    expect(Math.abs(inspAfterReset!.height - inspBefore!.height), 'double-click resets inspector height').toBeLessThanOrEqual(4);
+
     const shortOverflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
     expect(shortOverflow, 'no overflow after inspector resize').toBeLessThanOrEqual(1);
+
+    // Verify clicking the underlined chat title link actually navigates to #/c/:id,
+    // and clicking the underlined project title link actually navigates to #/task/:id.
+    await chatTitleLink.click();
+    await expect(page).toHaveURL(new RegExp(`#/c/${encodeURIComponent(projectChatId)}$`));
+    await page.goto(`${relay.base}/#/office/project/${encodeURIComponent(projGroup.id)}`);
+    await page.locator('.vo-title-heading a.vo-title-link').click();
+    await expect(page).toHaveURL(new RegExp(`#/task/${encodeURIComponent(projGroup.id)}$`));
+
+    // Verify nonexistent scope renders fallback heading without a broken underlined link.
+    await page.goto(`${relay.base}/#/office/project/nonexistent-project-id`);
+    await expect(page.locator('.vo-empty')).toBeVisible();
+    await expect(page.locator('.vo-title-heading a.vo-title-link')).toHaveCount(0);
+
+    // Navigate back to chat scope for horizontal breadcrumb scroll check.
+    await page.goto(`${relay.base}/#/office/chat/${encodeURIComponent(projectChatId)}`);
 
     // Verify breadcrumbs actually scroll horizontally when long at narrow widths (e.g. 320px, 390px)
     // and clear the floating menu button without overflowing the page.

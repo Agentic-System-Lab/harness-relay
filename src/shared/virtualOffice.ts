@@ -2,6 +2,7 @@ import { handBackReason } from './handBack';
 import type {
   Conversation,
   ConversationGroup,
+  ConversationSummary,
   VirtualOfficeAgentState,
   VirtualOfficeAttentionKind,
   VirtualOfficeFilter,
@@ -336,6 +337,32 @@ export function sliceOfficeWorld(world: OfficeWorld, scope: VirtualOfficeScope, 
   };
 }
 
+/** Shared refresh-signature helper for Virtual Office views so every attention transition triggers a reload. */
+export function officeConvSignature(
+  conversations: readonly Pick<
+    ConversationSummary,
+    | 'id'
+    | 'updatedAt'
+    | 'running'
+    | 'waiting'
+    | 'asking'
+    | 'confirmTeam'
+    | 'blocked'
+    | 'handedBack'
+    | 'policyHandoff'
+    | 'failedReply'
+    | 'lastStatus'
+    | 'lastSilent'
+  >[],
+): string {
+  return conversations
+    .map(
+      (c) =>
+        `${c.id}:${c.updatedAt}:${c.running ? 1 : 0}:${c.waiting ? 1 : 0}:${c.asking ? 1 : 0}:${c.confirmTeam ? 1 : 0}:${c.blocked ? 1 : 0}:${c.handedBack ? 1 : 0}:${c.policyHandoff ? 1 : 0}:${c.failedReply ? 1 : 0}:${c.lastStatus ?? ''}:${c.lastSilent ?? ''}`,
+    )
+    .join('|');
+}
+
 /**
  * Fuse a live `Conversation` (from ChatView SSE) into a `VirtualOfficeRoom` so the
  * conversation's own virtual office reacts immediately to streaming turns, tools, and approvals.
@@ -355,30 +382,33 @@ export function buildLiveConversationRoom(input: {
   let attention: VirtualOfficeAttentionKind | undefined;
   const lastAgentMsg = [...conv.messages].reverse().find((m) => m.author.kind === 'agent');
   const awaitingPlan = conv.messages.some((m) => m.plan?.awaitingConfirmation);
-  const pendingPolicyHandoff = conv.messages.some((m) => m.parts.some((p) => p.type === 'member-handoff' && p.status === 'pending'));
-  let hasFailedRoundReply = false;
-  if (!running) {
-    const seenAgents = new Set<string>();
-    for (let i = conv.messages.length - 1; i >= 0; i -= 1) {
-      const m = conv.messages[i]!;
-      if (m.author.kind === 'user') break;
-      if (m.author.kind !== 'agent') continue;
-      const key = m.author.agentId ?? '';
-      if (seenAgents.has(key)) continue;
-      seenAgents.add(key);
-      if (m.status === 'error' && !m.silent && m.limitRetryAt === undefined) {
-        hasFailedRoundReply = true;
-        break;
+  // Scan only the current round (after the latest user message) to match Store.list().
+  let pendingPolicyHandoff = false;
+  const roundErrorAgentIds = new Set<string>();
+  const seenRoundAgents = new Set<string>();
+  for (let i = conv.messages.length - 1; i >= 0; i -= 1) {
+    const m = conv.messages[i]!;
+    if (m.author.kind === 'user') break;
+    if (m.author.kind !== 'agent') continue;
+    if (m.status !== 'streaming' && !pendingPolicyHandoff && m.parts.some((p) => p.type === 'member-handoff' && p.status === 'pending')) {
+      pendingPolicyHandoff = true;
+    }
+    const key = m.author.agentId ?? '';
+    if (!seenRoundAgents.has(key)) {
+      seenRoundAgents.add(key);
+      if (!running && m.status === 'error' && !m.silent && m.limitRetryAt === undefined) {
+        roundErrorAgentIds.add(key);
       }
     }
   }
+  const hasFailedRoundReply = roundErrorAgentIds.size > 0;
   if (waitingApproval) attention = 'approval';
   else if (awaitingPlan) attention = 'confirm-team';
   else if (!running && conv.pause) attention = 'asking';
   else if (!running && lastAgentMsg?.parts.some((p) => p.type === 'progress' && p.status === 'blocked')) attention = 'blocked';
   else if (!running && pendingPolicyHandoff) attention = 'policy-handoff';
   else if (!running && handBackReason(conv.messages)) attention = 'handed-back';
-  else if (!running && !lastAgentMsg?.silent && hasFailedRoundReply) attention = 'reply-error';
+  else if (!running && hasFailedRoundReply) attention = 'reply-error';
 
   // Find latest 2 distinct agent speakers for relay/handoff visualization.
   const speakers: string[] = [];
@@ -410,13 +440,14 @@ export function buildLiveConversationRoom(input: {
     }
   }
 
-  const anyErrorAgent = attention === 'reply-error' && conv.agents.some((a) => statusByAgent.get(a.id) === 'error');
+  const anyRoundErrorAgent = attention === 'reply-error' && conv.agents.some((a) => roundErrorAgentIds.has(a.id));
   const agents: VirtualOfficeMember[] = conv.agents.map((a) => {
     const isWorking = activeSet.has(a.id);
     const msgStatus = statusByAgent.get(a.id);
     let state: VirtualOfficeAgentState = 'idle';
     if (isWorking) state = 'working';
-    else if (attention === 'reply-error' && (msgStatus === 'error' || (!anyErrorAgent && a.id === lastSpeakerId))) state = 'needs-user';
+    else if (attention === 'reply-error' && (roundErrorAgentIds.has(a.id) || (!anyRoundErrorAgent && a.id === lastSpeakerId)))
+      state = 'needs-user';
     else if (attention && attention !== 'reply-error' && a.id === lastSpeakerId) state = 'needs-user';
     else if (msgStatus === 'error') state = 'error';
     else if (msgStatus === 'done') state = 'done';

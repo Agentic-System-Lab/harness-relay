@@ -14241,14 +14241,9 @@ export class Orchestrator {
     );
     const meta = this.store.virtualOfficeMeta(this.runs.keys());
 
-    const rooms: VirtualOfficeRoom[] = summaries.map((s) => {
-      const activeSet = this.runs.get(s.id)?.active;
-      const cfg = meta.settings.get(s.id) ?? { mode: 'roundtable' as const, permission: 'read-only' as const };
-      const rawAgents = meta.agents.get(s.id) ?? [];
-      const statuses = meta.agentStatus.get(s.id);
-      const speakers = meta.recentSpeakers.get(s.id);
-      const tools = meta.streamingTools.get(s.id);
-
+    const attentionByConv = new Map<string, VirtualOfficeAttentionKind | undefined>();
+    const replyErrorConvIds: string[] = [];
+    for (const s of summaries) {
       let attention: VirtualOfficeAttentionKind | undefined;
       if (s.waiting) attention = 'approval';
       else if (s.confirmTeam) attention = 'confirm-team';
@@ -14256,15 +14251,32 @@ export class Orchestrator {
       else if (!s.running && s.blocked) attention = 'blocked';
       else if (!s.running && s.policyHandoff) attention = 'policy-handoff';
       else if (!s.running && s.handedBack) attention = 'handed-back';
-      else if (!s.running && !s.lastSilent && (s.failedReply ?? s.lastStatus === 'error')) attention = 'reply-error';
+      else if (!s.running && (s.failedReply ?? (!s.lastSilent && s.lastStatus === 'error'))) attention = 'reply-error';
+      attentionByConv.set(s.id, attention);
+      if (attention === 'reply-error') replyErrorConvIds.push(s.id);
+    }
+    const roundErrors = replyErrorConvIds.length > 0 ? this.store.currentRoundErrorAgents(replyErrorConvIds) : undefined;
 
-      const anyErrorAgent = attention === 'reply-error' && rawAgents.some((a) => statuses?.get(a.id) === 'error');
+    const rooms: VirtualOfficeRoom[] = summaries.map((s) => {
+      const activeSet = this.runs.get(s.id)?.active;
+      const cfg = meta.settings.get(s.id) ?? { mode: 'roundtable' as const, permission: 'read-only' as const };
+      const rawAgents = meta.agents.get(s.id) ?? [];
+      const statuses = meta.agentStatus.get(s.id);
+      const speakers = meta.recentSpeakers.get(s.id);
+      const tools = meta.streamingTools.get(s.id);
+      const attention = attentionByConv.get(s.id);
+      const currentErrorAgents = attention === 'reply-error' ? roundErrors?.get(s.id) : undefined;
+      const anyRoundErrorAgent = Boolean(currentErrorAgents && rawAgents.some((a) => currentErrorAgents.has(a.id)));
+
       const agents: VirtualOfficeMember[] = rawAgents.map((a) => {
         const working = Boolean(activeSet?.has(a.id));
         const msgStatus = statuses?.get(a.id);
         let state: VirtualOfficeAgentState = 'idle';
         if (working) state = 'working';
-        else if (attention === 'reply-error' && (msgStatus === 'error' || (!anyErrorAgent && a.id === speakers?.lastSpeakerId)))
+        else if (
+          attention === 'reply-error' &&
+          (currentErrorAgents?.has(a.id) || (!anyRoundErrorAgent && a.id === speakers?.lastSpeakerId))
+        )
           state = 'needs-user';
         else if (attention && attention !== 'reply-error' && a.id === speakers?.lastSpeakerId) state = 'needs-user';
         else if (msgStatus === 'error') state = 'error';
@@ -14372,8 +14384,8 @@ export class Orchestrator {
     }));
     const replyErrors: Record<string, string> = {};
     for (const c of conversations) {
-      if (c.running || c.lastSilent || needsOf(c)) continue;
-      if (!(c.failedReply ?? c.lastStatus === 'error')) continue;
+      if (c.running || needsOf(c)) continue;
+      if (!(c.failedReply ?? (!c.lastSilent && c.lastStatus === 'error'))) continue;
       const full = this.store.get(c.id);
       if (!full) continue;
       let errLine: string | undefined;

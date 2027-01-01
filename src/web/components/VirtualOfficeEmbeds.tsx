@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { Conversation, ConversationGroup, ConversationSummary, ProviderStatus, VirtualOfficeSnapshot } from '../../shared/types';
-import { buildLiveConversationRoom, buildUnifiedOffice, sliceOfficeWorld } from '../../shared/virtualOffice';
+import { buildLiveConversationRoom, buildUnifiedOffice, officeConvSignature, sliceOfficeWorld } from '../../shared/virtualOffice';
 import { api } from '../api';
 import { navigate } from '../App';
 import { useT } from '../i18n';
@@ -52,14 +52,7 @@ export function ProjectVirtualOffice({
     }
   }, []);
 
-  const sig = useMemo(
-    () =>
-      conversations
-        .filter((c) => c.groupId === groupId)
-        .map((c) => `${c.id}:${c.updatedAt}:${c.running ? 1 : 0}:${c.waiting ? 1 : 0}:${c.asking ? 1 : 0}`)
-        .join('|'),
-    [conversations, groupId],
-  );
+  const sig = useMemo(() => officeConvSignature(conversations.filter((c) => c.groupId === groupId)), [conversations, groupId]);
 
   useEffect(() => {
     void load();

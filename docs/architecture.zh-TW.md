@@ -334,13 +334,14 @@ Harness Relay 讓執行撐過兩種中斷：成員發言時模型失敗，以及
 
 Harness Relay 提供與成員賽璐璐原畫風格一致的即時 **2.5D 手繪等距虛擬辦公室**（`src/shared/virtualOffice.ts`、`src/web/components/VirtualOfficeStage.tsx`、`VirtualOfficePage.tsx`、`VirtualOfficeEmbeds.tsx`、`src/web/virtualOffice.css`），支援淺色與深色工作室主題及完整角色互動。
 
-- **同心圓統一總部與嚴格子集層級**：`buildUnifiedOffice()` 與 `layoutIsometricCampus()` 將**茶水休憩區（Break Lounge）**置於座標圓心 `(0, 0)`，外圍以同心圓廣場與三個常駐、可動態擴張的大空間環繞——**專案空間大區**（動態容納每個專案空間與其任務對話）、**群組空間大區**（動態容納每個群組空間與其對話）、以及**獨立對話大區**（動態容納獨立對話室）。`sliceOfficeWorld(world, scope, filter)` 以同一套等距渲染引擎切出四種視角子集：
-  - 統一全區總部（`#/office`，側邊欄「虛擬辦公室」按鈕）
+- **同心圓統一總部與嚴格子集層級**：`buildUnifiedOffice()` 與 `layoutIsometricCampus()` 將**茶水休憩區（Break Lounge）**置於座標圓心 `(0, 0)`，以木質走道連接外圍三個常駐、可動態擴張的大空間——**專案空間大區**（動態容納每個專案空間與其任務對話）、**群組空間大區**（動態容納每個群組空間與其對話）、以及**獨立對話大區**（動態容納獨立對話室）。`sliceOfficeWorld(world, scope, filter)` 以同一套等距渲染引擎切出所有層級子集，並提供永遠單行可橫向捲動的麵包屑列（`虛擬辦公室 › 大區 › 專案／群組 › 對話`）、畫布上可直接點擊的三大區膠囊、專案與對話子頁附底線與 `↗` 連結圖示的可點擊主標題、「全部空間」下拉選單與「全部｜工作中｜需要你處理」篩選列，以及 `<= 820px` 窄螢幕底部可上下拖拉調整高度的房間詳情抽屜：
+  - 全部空間（`#/office`，側邊欄「虛擬辦公室」按鈕）
+  - 三大區（`#/office/wing/projects`、`#/office/wing/groups`、`#/office/wing/standalone`）
   - 專案辦公室（`#/office/project/<id>`、側邊欄專案 `⋯` 選單，以及專案頁 `TaskBoard` 內與關聯圖／列表並列的「辦公室」分頁）
   - 群組辦公室（`#/office/group/<id>`、側邊欄群組 `⋯` 選單，或在全區總部直接點擊群組翼區標題鑽入）
   - 對話辦公室（`#/office/chat/<id>`，以及對話頁 `⋯ → 辦公室` 開啟的即時工作室劇場條，透過 `buildLiveConversationRoom()` 直接融合 SSE 串流狀態）
-- **唯讀後端快照（`GET /api/office`）**：`Orchestrator.virtualOffice()` 結合 `listGroups()`、`store.list()`、索引化的 `store.virtualOfficeMeta()`（模式、完整成員角色、各成員最近狀態、交棒對象與串流中工具名）以及記憶體內的 `Run.active`，零模型呼叫、零資料庫寫入，受標準 `/api/` 驗證與來源檢查保護。
-- **形式驗證**：子集包含性（`vo_all_scope_contains_every_subset` 與專案／群組／對話隔離）、房間狀態緊急度優先序、篩選單調性與茶水休憩區顯示規則皆於 `bend/virtual_office.bend`（`LAWS.bend` / `PROOF.bend`）完成機械證明，並於 `test/bend-verify.test.ts` 窮舉交叉比對 TypeScript 實作。
+- **唯讀後端快照（`GET /api/office`）與「沒能完成（`reply-error`）」一致性**：`Orchestrator.virtualOffice()` 結合 `listGroups()`、`store.list()`（包含本回合未自動重試且非靜音的失敗回覆 `failedReply`，與通知收件匣「需要你處理」`src/shared/attention.ts`、`Orchestrator.attentionDigest()` 採同一套規則）、索引化的 `store.virtualOfficeMeta()`（並疊加 `Store.cache` 確保串流中工具名零延遲顯示）、僅在 `reply-error` 房間查詢的 `store.currentRoundErrorAgents()`，以及記憶體內的 `Run.active`，零模型呼叫、零資料庫寫入，受標準 `/api/` 驗證與來源檢查保護。
+- **形式驗證**：子集包含性（`vo_all_scope_contains_every_subset`、三大區分割與兩兩互斥、專案／群組／對話隔離）、房間狀態緊急度優先序、`reply-error` 需要你處理條件（`reply_error_needs_user`）、篩選單調性與茶水休憩區顯示規則皆於 `bend/virtual_office.bend`（`LAWS.bend` / `PROOF.bend`）完成機械證明，並於 `test/bend-verify.test.ts` 窮舉交叉比對 TypeScript 實作。
 
 ## 團隊檢查
 

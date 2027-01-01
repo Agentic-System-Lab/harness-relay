@@ -6,7 +6,7 @@
 
 它們如何運作、怎麼執行單一測試、怎麼撰寫新測試，見開發者說明的[端對端測試](../docs/developer-guide.zh-TW.md#端對端測試)。這一頁是情境清單：新增、修改或刪除端對端測試時，請在同一個 commit 裡一起修改這一頁與[英文版](README.md)（見 [AGENTS.md](../AGENTS.md) 的「Documentation」）。
 
-目前共有 88 個 spec 檔、1005 個測試，在每個執行的瀏覽器中各跑一次（預設是 Chromium）。有些只在某些系統上執行，或只在 Harness Relay 自己的沙箱能運作的地方執行：見[平台與瀏覽器](#平台與瀏覽器)。
+目前共有 88 個 spec 檔、1006 個測試，在每個執行的瀏覽器中各跑一次（預設是 Chromium）。有些只在某些系統上執行，或只在 Harness Relay 自己的沙箱能運作的地方執行：見[平台與瀏覽器](#平台與瀏覽器)。
 
 ## 執行
 
@@ -111,7 +111,7 @@ Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。�
 | [回報問題](#回報問題) | [`report.spec.ts`](specs/report.spec.ts) | 9 | [使用者說明 → 回報問題](../docs/user-guide.zh-TW.md#回報問題)、[架構 → 回報問題](../docs/architecture.zh-TW.md#回報問題) |
 | [使用導覽與主題](#使用導覽與主題) | [`appearance.spec.ts`](specs/appearance.spec.ts) | 14 | [使用者說明 → 介面語言與使用導覽](../docs/user-guide.zh-TW.md#介面語言與使用導覽) |
 | [成員卡通角色圖案](#成員卡通角色圖案) | [`avatars.spec.ts`](specs/avatars.spec.ts) | 6 | [使用者說明 → 成員卡通角色圖案](../docs/user-guide.zh-TW.md#成員卡通角色圖案)、[架構 → 成員卡通角色與動態著裝](../docs/architecture.zh-TW.md#成員卡通角色與動態著裝) |
-| [Agent 虛擬辦公室](#agent-虛擬辦公室) | [`virtual-office.spec.ts`](specs/virtual-office.spec.ts) | 1 | [架構 → 2.5D Agent 虛擬辦公室](../docs/architecture.zh-TW.md#25d-agent-虛擬辦公室)、[官網文件 → 虛擬辦公室](../site/zh-TW/docs/avatars/index.html) |
+| [Agent 虛擬辦公室](#agent-虛擬辦公室) | [`virtual-office.spec.ts`](specs/virtual-office.spec.ts) | 2 | [架構 → Agent 虛擬辦公室](../docs/architecture.zh-TW.md#agent-虛擬辦公室25d-手繪等距工作室)、[官網文件 → 虛擬辦公室](../site/zh-TW/docs/avatars/index.html) |
 | [通知與提示音](#通知與提示音) | [`notifications.spec.ts`](specs/notifications.spec.ts) | 10 | [使用者說明 → 通知與提示音](../docs/user-guide.zh-TW.md#通知與提示音)、[通知收件匣](../docs/user-guide.zh-TW.md#通知收件匣)、[架構 → 通知](../docs/architecture.zh-TW.md#通知) |
 | [環境變數設定的上限](#環境變數設定的上限) | [`limits.spec.ts`](specs/limits.spec.ts) | 6 | [開發者說明 → 環境變數](../docs/developer-guide.zh-TW.md#環境變數) |
 | [語言](#語言) | [`i18n.spec.ts`](specs/i18n.spec.ts) | 7 | [架構 → 語言](../docs/architecture.zh-TW.md#語言) |
@@ -1245,11 +1245,12 @@ Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。�
 
 ## Agent 虛擬辦公室
 
-[`virtual-office.spec.ts`](specs/virtual-office.spec.ts)：2.5D 手繪等距 Agent 虛擬辦公室（`#/office`）、專案子空間（`#/office/project/:id` 與專案看板「辦公室」分頁）、群組子空間（`#/office/group/:id`）與單一對話工作室（`#/office/chat/:id` 與對話頁內嵌即時工作室條）、點擊角色開啟 `.member-profile-dialog`，以及 320px–1280px 深淺色零橫向溢位檢查。
+[`virtual-office.spec.ts`](specs/virtual-office.spec.ts)：2.5D 手繪等距 Agent 虛擬辦公室（`#/office`）、三大區子空間（`#/office/wing/{projects,groups,standalone}`）、專案子空間（`#/office/project/:id` 與專案看板「辦公室」分頁）、群組子空間（`#/office/group/:id`）與單一對話工作室（`#/office/chat/:id` 與對話頁內嵌即時工作室條）、點擊角色開啟 `.member-profile-dialog`、附底線標題連結、單行橫向捲動麵包屑、窄螢幕底部可拖拉面板，以及 320px–1280px 深淺色零橫向溢位檢查。
 
 | 情境 | CLI | 檢查的內容 |
 | --- | --- | --- |
-| 統一總部、專案／群組／對話子空間、對話與看板內嵌與響應式版面 | Claude Code、Codex、Grok | 在對話頁開啟內嵌即時虛擬辦公室（`⋯ → 辦公室`）並點擊角色開啟 `.member-profile-dialog`；建立專案、群組與獨立對話後進入全區總部（`#/office`）驗證三個常駐大區與 3 間對話室；點擊房間名牌開啟 `.vo-inspector` 並聚焦至單一對話子空間、以麵包屑返回並驗證專案／群組子空間與專案看板的「辦公室」分頁；最後於 `1280×800`、`820×1024`、`360×780` 與 `320×640` 的深淺色主題檢查零橫向溢位。 |
+| 統一總部、大區／專案／群組／對話子空間、對話與看板內嵌、底部面板拖拉、麵包屑捲動與響應式版面 | Claude Code、Codex、Grok | 在對話頁開啟內嵌即時虛擬辦公室（`⋯ → 辦公室`）並點擊角色開啟 `.member-profile-dialog`；建立專案、群組與獨立對話後進入全部空間（`#/office`）驗證三個常駐大區與 3 間對話室；點擊畫布大區膠囊進入 `#/office/wing/*`；點擊房間名牌開啟 `.vo-inspector` 並聚焦至單一對話子空間；驗證專案與對話頁附底線標題連結點擊後直接跳轉至 `#/task/:id` 與 `#/c/:id` 且控制列無重複按鈕；驗證專案看板的「辦公室」分頁、`768×560` 下底部面板不裁切且可拖拉／鍵盤調整高度與雙擊重設、`390px`／`320px` 長麵包屑可實際橫向捲動、未自動重試的失敗回覆（`reply-error`）會顯示於「需要你處理」，並於 `1280×800`、`820×1024`、`390×844`、`360×780` 與 `320×640` 的深淺色主題檢查零橫向溢位。 |
+| 手機觸控標題列對齊、等高下拉選單與篩選器及 ≥ 44px 觸控目標（`en` 與 `zh-TW`） | Claude Code | 在觸控模式（`hasTouch: true, isMobile: true`）於 `zh-TW` 深色與 `en` 淺色下的 `412×915`、`390×844`、`360×780` 與 `320×640`，驗證 `#/office` 不顯示多餘根麵包屑、標題旁圖示與 `.menu-button` 保持避讓、帶明確下拉箭頭的「全部空間／All spaces」與「全部｜工作中｜需要你處理」維持等高且垂直置中、觸控目標 ≥ 44px 且零橫向溢位。 |
 
 ## 使用導覽與主題
 

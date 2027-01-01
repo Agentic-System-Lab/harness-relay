@@ -470,18 +470,159 @@ describe('RFC-003 B10: buildAttention() priority, dedupe, determinism, and laten
       payload: { messageId: 'm_rl', at: Date.now() + 60_000 },
     });
 
-    const digest = orch.attentionDigest({ kind: 'all' });
-    const errItems = digest.items.filter((i) => i.kind === 'reply-error');
-    expect(errItems).toEqual([
-      expect.objectContaining({
-        key: 'reply-error:c_partial_err',
-        kind: 'reply-error',
-        title: 'Partial Failure',
-        detail: 'Claude: Process exited with code 1',
-        ref: { conversationId: 'c_partial_err' },
-      }),
-    ]);
-    expect(digest.items.some((i) => i.ref.conversationId === 'c_auto_retry')).toBe(false);
+    // 3. Partial-round failure where another agent finished with `silent: 'quiet-pass'` (`lastSilent` truthy)
+    //    -> MUST STILL surface in Inbox Needs Attention!
+    store.create({
+      id: 'c_partial_silent',
+      title: 'Partial Failure + Silent Peer',
+      createdAt: 100,
+      updatedAt: 220,
+      settings: { cwd: '/repo', mode: 'roundtable', rounds: 1, maxHops: 4, permission: 'read-only', approvals: 'deny', autoTeam: false },
+      agents: [
+        { id: 'a4', name: 'Claude', provider: 'claude', role: 'Builder' },
+        { id: 'a5', name: 'Codex', provider: 'codex', role: 'Reviewer' },
+      ],
+      messages: [
+        { id: 'u3', author: { kind: 'user' }, createdAt: 110, status: 'done', parts: [{ type: 'text', text: 'Go' }] },
+        {
+          id: 'm_err_s',
+          author: { kind: 'agent', agentId: 'a4' },
+          agentName: 'Claude',
+          createdAt: 120,
+          status: 'error',
+          error: 'Crash before reply',
+          parts: [],
+        },
+        {
+          id: 'm_quiet',
+          author: { kind: 'agent', agentId: 'a5' },
+          agentName: 'Codex',
+          createdAt: 130,
+          status: 'done',
+          silent: 'quiet-pass',
+          parts: [{ type: 'text', text: '' }],
+        },
+      ],
+      agentState: {},
+      worktrees: {},
+    });
+
+    // 4. Error cleared by a newer user message -> must NOT surface.
+    store.create({
+      id: 'c_cleared_user',
+      title: 'Cleared By User',
+      createdAt: 100,
+      updatedAt: 230,
+      settings: { cwd: '/repo', mode: 'roundtable', rounds: 1, maxHops: 4, permission: 'read-only', approvals: 'deny', autoTeam: false },
+      agents: [{ id: 'a6', name: 'Claude', provider: 'claude', role: 'Builder' }],
+      messages: [
+        { id: 'u4a', author: { kind: 'user' }, createdAt: 110, status: 'done', parts: [{ type: 'text', text: 'Go' }] },
+        {
+          id: 'm_old_err',
+          author: { kind: 'agent', agentId: 'a6' },
+          agentName: 'Claude',
+          createdAt: 120,
+          status: 'error',
+          error: 'Old failure',
+          parts: [],
+        },
+        { id: 'u4b', author: { kind: 'user' }, createdAt: 130, status: 'done', parts: [{ type: 'text', text: 'New round' }] },
+      ],
+      agentState: {},
+      worktrees: {},
+    });
+
+    // 5. Error cleared by same agent retrying successfully in the same round -> must NOT surface.
+    store.create({
+      id: 'c_retried_ok',
+      title: 'Retried OK',
+      createdAt: 100,
+      updatedAt: 240,
+      settings: { cwd: '/repo', mode: 'roundtable', rounds: 1, maxHops: 4, permission: 'read-only', approvals: 'deny', autoTeam: false },
+      agents: [{ id: 'a7', name: 'Claude', provider: 'claude', role: 'Builder' }],
+      messages: [
+        { id: 'u5', author: { kind: 'user' }, createdAt: 110, status: 'done', parts: [{ type: 'text', text: 'Go' }] },
+        {
+          id: 'm_first_err',
+          author: { kind: 'agent', agentId: 'a7' },
+          agentName: 'Claude',
+          createdAt: 120,
+          status: 'error',
+          error: 'Transient',
+          parts: [],
+        },
+        {
+          id: 'm_retry_done',
+          author: { kind: 'agent', agentId: 'a7' },
+          agentName: 'Claude',
+          createdAt: 130,
+          status: 'done',
+          parts: [{ type: 'text', text: 'Recovered!' }],
+        },
+      ],
+      agentState: {},
+      worktrees: {},
+    });
+
+    // 6. Silent error (`silent: 'repeat-failure'`) -> must NOT surface.
+    store.create({
+      id: 'c_silent_err',
+      title: 'Silent Error',
+      createdAt: 100,
+      updatedAt: 250,
+      settings: { cwd: '/repo', mode: 'roundtable', rounds: 1, maxHops: 4, permission: 'read-only', approvals: 'deny', autoTeam: false },
+      agents: [{ id: 'a8', name: 'Claude', provider: 'claude', role: 'Builder' }],
+      messages: [
+        { id: 'u6', author: { kind: 'user' }, createdAt: 110, status: 'done', parts: [{ type: 'text', text: 'Go' }] },
+        {
+          id: 'm_silent_err',
+          author: { kind: 'agent', agentId: 'a8' },
+          agentName: 'Claude',
+          createdAt: 120,
+          status: 'error',
+          silent: 'repeat-failure',
+          error: 'Suppressed',
+          parts: [],
+        },
+      ],
+      agentState: {},
+      worktrees: {},
+    });
+
+    // Verify warm-cache path AND cold-cache SQLite path (`new Store(db)`) produce identical results.
+    for (const [label, targetOrch] of [
+      ['warm-cache', orch],
+      ['cold-cache', new Orchestrator(new Store(db), new Hub(), settings)],
+    ] as const) {
+      const digest = targetOrch.attentionDigest({ kind: 'all' });
+      const errIds = digest.items
+        .filter((i) => i.kind === 'reply-error')
+        .map((i) => i.ref.conversationId)
+        .sort();
+      expect(errIds, label).toEqual(['c_partial_err', 'c_partial_silent']);
+      const partialItem = digest.items.find((i) => i.key === 'reply-error:c_partial_err');
+      expect(partialItem, label).toEqual(
+        expect.objectContaining({
+          key: 'reply-error:c_partial_err',
+          kind: 'reply-error',
+          title: 'Partial Failure',
+          detail: 'Claude: Process exited with code 1',
+          ref: { conversationId: 'c_partial_err' },
+        }),
+      );
+      const silentPeerItem = digest.items.find((i) => i.key === 'reply-error:c_partial_silent');
+      expect(silentPeerItem, label).toEqual(
+        expect.objectContaining({
+          key: 'reply-error:c_partial_silent',
+          kind: 'reply-error',
+          detail: 'Claude: Crash before reply',
+        }),
+      );
+      expect(
+        digest.items.some((i) => i.ref.conversationId === 'c_auto_retry'),
+        label,
+      ).toBe(false);
+    }
     db.close();
   });
 });

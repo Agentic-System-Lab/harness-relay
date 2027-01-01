@@ -184,8 +184,8 @@ export function buildAttention(src: AttentionSources, scope: AttentionDigest['sc
   for (const c of src.conversations) {
     const need = needsOf(c);
     if (!need) {
-      const hasFailedReply = c.failedReply ?? c.lastStatus === 'error';
-      if (!c.running && !c.lastSilent && hasFailedReply) {
+      const hasFailedReply = c.failedReply ?? (!c.lastSilent && c.lastStatus === 'error');
+      if (!c.running && hasFailedReply) {
         const errDetail = src.replyErrors?.[c.id];
         add(
           {

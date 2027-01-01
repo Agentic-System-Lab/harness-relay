@@ -40,7 +40,8 @@ import {
   distilledSkillOnDemandOnActivate,
 } from '../src/shared/experience';
 import type { ExperienceHooks } from '../src/server/experience';
-import { buildUnifiedOffice, computeRoomState, sliceOfficeWorld } from '../src/shared/virtualOffice';
+import { buildAttention } from '../src/shared/attention';
+import { buildLiveConversationRoom, buildUnifiedOffice, computeRoomState, sliceOfficeWorld } from '../src/shared/virtualOffice';
 import { evalReleaseGate, evalSafetyGateVerdict, evalSuiteGateVerdict, selectiveGateAccepts } from '../eval/gates';
 import {
   applyReorder,
@@ -18094,6 +18095,89 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
                 }
               }
             }
+          }
+        }
+      }
+    }
+
+    // 3. Exhaustive reply-error attention parity check (`reply_error_needs_user` vs Inbox `buildAttention` & live Virtual Office)
+    for (const running of bools) {
+      for (const hasOtherNeed of bools) {
+        for (const failedReply of bools) {
+          for (const lastSilent of bools) {
+            const bendNeeds = Boolean(vo.reply_error_needs_user!(running, hasOtherNeed, failedReply, lastSilent));
+            const digest = buildAttention(
+              {
+                conversations: [
+                  {
+                    id: 'c-parity',
+                    title: 'Parity Room',
+                    agents: [],
+                    createdAt: 1,
+                    updatedAt: 2,
+                    running,
+                    waiting: hasOtherNeed,
+                    failedReply,
+                    lastStatus: failedReply ? 'error' : 'done',
+                    ...(lastSilent ? { lastSilent: 'quiet-pass' as const } : {}),
+                  },
+                ],
+                boards: [],
+                replyTimeouts: [],
+                outbox: [],
+                briefs: [],
+                ledgerPending: [],
+                expiredApprovals: [],
+              },
+              { kind: 'all' },
+            );
+            const inboxHasReplyError = digest.items.some((i) => i.kind === 'reply-error');
+            expect(inboxHasReplyError, `inbox reply-error(${running},${hasOtherNeed},${failedReply},${lastSilent})`).toBe(bendNeeds);
+
+            const liveRoom = buildLiveConversationRoom({
+              conv: {
+                id: 'c-parity',
+                title: 'Parity Room',
+                createdAt: 1,
+                updatedAt: 2,
+                agents: [
+                  { id: 'a1', name: 'Claude', provider: 'claude', role: 'Builder' },
+                  { id: 'a2', name: 'Codex', provider: 'codex', role: 'Reviewer' },
+                ],
+                settings: { mode: 'roundtable', rounds: 1, maxHops: 2, permission: 'read-only', cwd: '/tmp' },
+                messages: [
+                  { id: 'u1', author: { kind: 'user' }, parts: [{ type: 'text', text: 'Go' }], createdAt: 1, status: 'done' },
+                  ...(failedReply
+                    ? [
+                        {
+                          id: 'm1',
+                          author: { kind: 'agent' as const, agentId: 'a1' },
+                          parts: [],
+                          createdAt: 2,
+                          status: 'error' as const,
+                          error: 'boom',
+                        },
+                      ]
+                    : []),
+                  {
+                    id: 'm2',
+                    author: { kind: 'agent', agentId: 'a2' },
+                    parts: [{ type: 'text', text: 'ok' }],
+                    createdAt: 3,
+                    status: 'done',
+                    ...(lastSilent ? { silent: 'quiet-pass' as const } : {}),
+                  },
+                ],
+                agentState: {},
+                worktrees: {},
+              },
+              activeAgentIds: running ? ['a1'] : [],
+              waitingApproval: hasOtherNeed,
+            });
+            expect(
+              liveRoom.attention === 'reply-error',
+              `live vo reply-error(${running},${hasOtherNeed},${failedReply},${lastSilent})`,
+            ).toBe(bendNeeds);
           }
         }
       }

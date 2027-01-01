@@ -2338,30 +2338,40 @@ export class Store {
     );
     // Conversations where at least one member's latest reply in the current round ended with an error,
     // was not kept quiet, and has no pending automatic `usage_reset` retry timer.
+    // Pre-filtering on non-silent error messages avoids a full GROUP BY scan when the DB has no errors.
     const failedRoundReplies = new Set(
       (
-        this.db
-          .prepare(
-            `SELECT DISTINCT m.conversation_id
-             FROM (SELECT conversation_id, MAX(CASE WHEN author_kind = 'user' THEN seq END) AS u FROM messages GROUP BY conversation_id) c
-             JOIN (
-               SELECT conversation_id, COALESCE(agent_id, '') AS aid, MAX(seq) AS seq
-               FROM messages
-               WHERE author_kind = 'agent'
-               GROUP BY conversation_id, COALESCE(agent_id, '')
-             ) latest ON latest.conversation_id = c.conversation_id AND latest.seq > COALESCE(c.u, -1)
-             JOIN messages m ON m.conversation_id = latest.conversation_id AND m.seq = latest.seq
-             WHERE m.status = 'error' AND (m.silent IS NULL OR m.silent = '')
-               AND NOT EXISTS (
-                 SELECT 1 FROM durable_timers t
-                 WHERE t.conversation_id = m.conversation_id
-                   AND t.kind = 'usage_reset'
-                   AND t.status IN ('pending', 'claimed')
-                   AND json_valid(t.payload)
-                   AND json_extract(t.payload, '$.messageId') = m.id
-               )`,
-          )
-          .all() as { conversation_id: string }[]
+        this.stmt(
+          `SELECT DISTINCT m.conversation_id
+           FROM (
+             SELECT DISTINCT conversation_id
+             FROM messages
+             WHERE author_kind = 'agent' AND status = 'error' AND (silent IS NULL OR silent = '')
+           ) err_convs
+           JOIN messages m ON m.conversation_id = err_convs.conversation_id
+           WHERE m.author_kind = 'agent'
+             AND m.status = 'error'
+             AND (m.silent IS NULL OR m.silent = '')
+             AND m.seq > COALESCE(
+               (SELECT MAX(u.seq) FROM messages u WHERE u.conversation_id = m.conversation_id AND u.author_kind = 'user'),
+               -1
+             )
+             AND NOT EXISTS (
+               SELECT 1 FROM messages newer
+               WHERE newer.conversation_id = m.conversation_id
+                 AND newer.author_kind = 'agent'
+                 AND COALESCE(newer.agent_id, '') = COALESCE(m.agent_id, '')
+                 AND newer.seq > m.seq
+             )
+             AND NOT EXISTS (
+               SELECT 1 FROM durable_timers t
+               WHERE t.conversation_id = m.conversation_id
+                 AND t.kind = 'usage_reset'
+                 AND t.status IN ('pending', 'claimed')
+                 AND json_valid(t.payload)
+                 AND json_extract(t.payload, '$.messageId') = m.id
+             )`,
+        ).all() as { conversation_id: string }[]
       ).map((r) => r.conversation_id),
     );
     const schedules = new Map(
@@ -2567,11 +2577,60 @@ export class Store {
       }
     }
 
-    // Query streaming tool names (`p.tool_name`) only for currently running conversations.
+    // Query streaming tool names (`p.tool_name`) only for currently running conversations not already in `this.cache`.
     const streamingTools = new Map<string, Map<string, string>>();
     const activeIds = activeConvIds ? [...new Set(activeConvIds)] : [];
-    if (activeIds.length > 0) {
-      const placeholders = activeIds.map(() => '?').join(', ');
+    const activeSet = new Set(activeIds);
+
+    // Overlay in-memory cached conversations so buffered streaming writes (1s flush) are immediately visible.
+    for (const [convId, conv] of this.cache) {
+      settings.set(convId, { mode: conv.settings.mode, permission: conv.settings.permission });
+      agents.set(
+        convId,
+        conv.agents.map((a) => ({
+          id: a.id,
+          name: a.name,
+          provider: a.provider,
+          role: a.role,
+          ...(a.followsLead ? { isLead: true } : {}),
+        })),
+      );
+      const byAgent = new Map<string, MessageStatus>();
+      const speakers: string[] = [];
+      let toolsByAgent: Map<string, string> | undefined;
+      for (let i = conv.messages.length - 1; i >= 0; i -= 1) {
+        const m = conv.messages[i]!;
+        if (m.author.kind !== 'agent' || !m.author.agentId) continue;
+        const aid = m.author.agentId;
+        if (!byAgent.has(aid)) byAgent.set(aid, m.status);
+        if (speakers.length < 2 && !speakers.includes(aid)) speakers.push(aid);
+        if (activeSet.has(convId) && m.status === 'streaming' && !toolsByAgent?.has(aid)) {
+          for (let p = m.parts.length - 1; p >= 0; p -= 1) {
+            const part = m.parts[p]!;
+            if (part.type === 'tool') {
+              toolsByAgent ??= new Map();
+              toolsByAgent.set(aid, part.name);
+              break;
+            }
+          }
+        }
+      }
+      if (byAgent.size > 0) agentStatus.set(convId, byAgent);
+      else agentStatus.delete(convId);
+      if (speakers.length > 0) {
+        recentSpeakers.set(convId, {
+          lastSpeakerId: speakers[0],
+          ...(speakers[1] ? { handoffFromId: speakers[1] } : {}),
+        });
+      } else {
+        recentSpeakers.delete(convId);
+      }
+      if (toolsByAgent && toolsByAgent.size > 0) streamingTools.set(convId, toolsByAgent);
+    }
+
+    const uncachedActiveIds = activeIds.filter((id) => !this.cache.has(id));
+    if (uncachedActiveIds.length > 0) {
+      const placeholders = uncachedActiveIds.map(() => '?').join(', ');
       for (const r of this.db
         .prepare(
           `SELECT m.conversation_id, m.agent_id, p.tool_name
@@ -2582,7 +2641,7 @@ export class Store {
              AND p.type = 'tool' AND p.tool_name IS NOT NULL
            ORDER BY m.seq ASC, p.idx ASC`,
         )
-        .all(...activeIds) as { conversation_id: string; agent_id: string; tool_name: string | null }[]) {
+        .all(...uncachedActiveIds) as { conversation_id: string; agent_id: string; tool_name: string | null }[]) {
         if (!r.tool_name) continue;
         let byAgent = streamingTools.get(r.conversation_id);
         if (!byAgent) {
@@ -2594,6 +2653,78 @@ export class Store {
     }
 
     return { settings, agents, agentStatus, recentSpeakers, streamingTools };
+  }
+
+  /**
+   * Returns agent IDs whose latest message in the current round (since the latest user message)
+   * ended with a non-silent error and has no pending automatic `usage_reset` retry timer.
+   * Called only for conversations currently in `reply-error` attention state.
+   */
+  currentRoundErrorAgents(convIds: readonly string[]): Map<string, Set<string>> {
+    const result = new Map<string, Set<string>>();
+    const uncached: string[] = [];
+    for (const id of convIds) {
+      const cached = this.cache.get(id);
+      if (!cached) {
+        uncached.push(id);
+        continue;
+      }
+      const seen = new Set<string>();
+      const failed = new Set<string>();
+      for (let i = cached.messages.length - 1; i >= 0; i -= 1) {
+        const m = cached.messages[i]!;
+        if (m.author.kind === 'user') break;
+        if (m.author.kind !== 'agent') continue;
+        const key = m.author.agentId ?? '';
+        if (seen.has(key)) continue;
+        seen.add(key);
+        if (m.status === 'error' && !m.silent && m.limitRetryAt === undefined && m.author.agentId) {
+          failed.add(m.author.agentId);
+        }
+      }
+      if (failed.size > 0) result.set(id, failed);
+    }
+    if (uncached.length > 0) {
+      const placeholders = uncached.map(() => '?').join(', ');
+      for (const r of this.db
+        .prepare(
+          `SELECT DISTINCT m.conversation_id, m.agent_id
+           FROM messages m
+           WHERE m.conversation_id IN (${placeholders})
+             AND m.author_kind = 'agent'
+             AND m.agent_id IS NOT NULL
+             AND m.status = 'error'
+             AND (m.silent IS NULL OR m.silent = '')
+             AND m.seq > COALESCE(
+               (SELECT MAX(u.seq) FROM messages u WHERE u.conversation_id = m.conversation_id AND u.author_kind = 'user'),
+               -1
+             )
+             AND NOT EXISTS (
+               SELECT 1 FROM messages newer
+               WHERE newer.conversation_id = m.conversation_id
+                 AND newer.author_kind = 'agent'
+                 AND newer.agent_id = m.agent_id
+                 AND newer.seq > m.seq
+             )
+             AND NOT EXISTS (
+               SELECT 1 FROM durable_timers t
+               WHERE t.conversation_id = m.conversation_id
+                 AND t.kind = 'usage_reset'
+                 AND t.status IN ('pending', 'claimed')
+                 AND json_valid(t.payload)
+                 AND json_extract(t.payload, '$.messageId') = m.id
+             )`,
+        )
+        .all(...uncached) as { conversation_id: string; agent_id: string }[]) {
+        let set = result.get(r.conversation_id);
+        if (!set) {
+          set = new Set();
+          result.set(r.conversation_id, set);
+        }
+        set.add(r.agent_id);
+      }
+    }
+    return result;
   }
 
   get(id: string): Conversation | undefined {

@@ -18,7 +18,7 @@ import type {
   VirtualOfficeScope,
   VirtualOfficeSnapshot,
 } from '../../shared/types';
-import { buildUnifiedOffice, sliceOfficeWorld, type OfficeZone } from '../../shared/virtualOffice';
+import { buildUnifiedOffice, officeConvSignature, sliceOfficeWorld, type OfficeZone } from '../../shared/virtualOffice';
 import { api } from '../api';
 import { navigate } from '../App';
 import { useT } from '../i18n';
@@ -132,16 +132,7 @@ export function VirtualOfficePage({ scope, conversations, groups, providers }: V
   }, []);
 
   // Load initially and refresh whenever sidebar conversations/groups change.
-  const convSignature = useMemo(
-    () =>
-      conversations
-        .map(
-          (c) =>
-            `${c.id}:${c.updatedAt}:${c.running ? 1 : 0}:${c.waiting ? 1 : 0}:${c.asking ? 1 : 0}:${c.confirmTeam ? 1 : 0}:${c.failedReply ? 1 : 0}:${c.lastStatus ?? ''}`,
-        )
-        .join('|'),
-    [conversations],
-  );
+  const convSignature = useMemo(() => officeConvSignature(conversations), [conversations]);
   const groupSignature = useMemo(() => groups.map((g) => `${g.id}:${g.name}:${Boolean(g.task)}`).join('|'), [groups]);
 
   useEffect(() => {
@@ -252,11 +243,16 @@ export function VirtualOfficePage({ scope, conversations, groups, providers }: V
   };
 
   const titleHref =
-    scope.kind === 'project'
-      ? hashFor({ page: 'task', id: scope.groupId })
-      : scope.kind === 'conversation'
-        ? hashFor({ page: 'chat', id: scope.convId })
-        : undefined;
+    !notFound && world
+      ? scope.kind === 'project'
+        ? hashFor({ page: 'task', id: scope.groupId })
+        : scope.kind === 'conversation'
+          ? hashFor({ page: 'chat', id: scope.convId })
+          : undefined
+      : undefined;
+
+  const inspectorMaxH = Math.max(136, Math.floor((bodyRef.current?.getBoundingClientRect().height ?? 560) - 110));
+  const inspectorValueNow = Math.round(inspectorHeight ?? inspectorRef.current?.getBoundingClientRect().height ?? 220);
 
   return (
     <div className="vo-page">
@@ -482,7 +478,10 @@ export function VirtualOfficePage({ scope, conversations, groups, providers }: V
               className="vo-inspector-resize"
               role="separator"
               aria-orientation="horizontal"
-              aria-label={o.inspectorTitle}
+              aria-label={o.resizeInspector}
+              aria-valuemin={136}
+              aria-valuemax={inspectorMaxH}
+              aria-valuenow={inspectorValueNow}
               tabIndex={0}
               onPointerDown={onInspectorResizeDown}
               onPointerMove={onInspectorResizeMove}

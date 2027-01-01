@@ -283,10 +283,13 @@ button.vo-crumb:hover {
   align-items: center;
   gap: 8px;
   margin: 0;
+  max-width: 100%;
+  min-width: 0;
   font-size: 19px;
   line-height: 24px;
   font-weight: 600;
   color: var(--text);
+  overflow-wrap: anywhere;
 }
 
 .vo-title-heading svg {
@@ -301,12 +304,15 @@ button.vo-crumb:hover {
   display: inline-flex;
   align-items: center;
   gap: 6px;
+  max-width: 100%;
+  min-width: 0;
   color: inherit;
   text-decoration: none;
   border-radius: 6px;
 }
 
 .vo-title-link-text {
+  overflow-wrap: anywhere;
   text-decoration: underline;
   text-underline-offset: 4px;
   text-decoration-thickness: 1.5px;
@@ -1365,16 +1371,6 @@ button.vo-crumb:hover {
     inset: -10px 0;
   }
 
-  .vo-inspector-resize {
-    height: 28px;
-  }
-
-  .vo-inspector-resize::after {
-    content: '';
-    position: absolute;
-    inset: -8px 0;
-  }
-
   .vo-stage-toolbar button {
     min-width: 44px;
     min-height: 44px;
@@ -1390,5 +1386,14 @@ button.vo-crumb:hover {
   .vo-breadcrumbs {
     margin-left: 52px;
     max-width: calc(100% - 52px);
+  }
+
+  /* Full 44px touch drag strip without negative insets that would clip at the top or cover the Close button below. */
+  .vo-inspector-resize {
+    height: 44px;
+  }
+
+  .vo-inspector-head {
+    padding-top: 0;
   }
 }

@@ -578,6 +578,78 @@ describe('GET /api/office HTTP API', () => {
     expect(rFail.agents[0]?.state).toBe('needs-user');
     const needsFiltered = sliceOfficeWorld(buildUnifiedOffice(snapWithFail), { kind: 'all' }, 'needs-user');
     expect(needsFiltered.zones.flatMap((z) => z.rooms.map((r) => r.id))).toContain(cFailed.id);
+
+    // Multi-round isolation: Round 1 error on a1 (idle in Round 2) must NOT highlight a1 as needs-user
+    // when Round 2 fails on a2 (and a3 finishes with silent: 'quiet-pass').
+    const cMultiRound: Conversation = {
+      id: 'conv-multi-round',
+      title: 'Multi Round Error Isolation',
+      createdAt: now - 500,
+      updatedAt: now,
+      agents: [
+        { id: 'mr-a1', name: 'Claude', provider: 'claude', role: 'Architect' },
+        { id: 'mr-a2', name: 'Codex', provider: 'codex', role: 'Builder' },
+        { id: 'mr-a3', name: 'Grok', provider: 'grok', role: 'Reviewer' },
+      ],
+      settings: { mode: 'roundtable', rounds: 1, maxHops: 2, permission: 'read-only', cwd },
+      messages: [
+        { id: 'mr-u1', author: { kind: 'user' }, parts: [{ type: 'text', text: 'Round 1' }], createdAt: now - 400, status: 'done' },
+        { id: 'mr-m1', author: { kind: 'agent', agentId: 'mr-a1' }, parts: [], createdAt: now - 350, status: 'error', error: 'Old R1 err' },
+        { id: 'mr-u2', author: { kind: 'user' }, parts: [{ type: 'text', text: 'Round 2' }], createdAt: now - 200, status: 'done' },
+        { id: 'mr-m2', author: { kind: 'agent', agentId: 'mr-a2' }, parts: [], createdAt: now - 150, status: 'error', error: 'New R2 err' },
+        {
+          id: 'mr-m3',
+          author: { kind: 'agent', agentId: 'mr-a3' },
+          parts: [{ type: 'text', text: '' }],
+          createdAt: now - 100,
+          status: 'done',
+          silent: 'quiet-pass',
+        },
+      ],
+      agentState: {},
+      worktrees: {},
+    };
+    store.create(cMultiRound);
+    const snapMulti = (await (await app.request('/api/office', { method: 'GET', headers: HOST })).json()) as VirtualOfficeSnapshot;
+    const rMulti = snapMulti.rooms.find((r) => r.id === cMultiRound.id)!;
+    expect(rMulti.attention).toBe('reply-error');
+    expect(rMulti.agents.find((a) => a.id === 'mr-a1')?.state).toBe('error'); // historical R1 error, NOT needs-user
+    expect(rMulti.agents.find((a) => a.id === 'mr-a2')?.state).toBe('needs-user'); // current R2 error -> needs-user
+    expect(rMulti.agents.find((a) => a.id === 'mr-a3')?.state).toBe('done');
+
+    // buildLiveConversationRoom() matches: historical policy-handoff clears after a new user message,
+    // and current-round error isolation matches Orchestrator.virtualOffice().
+    const liveWithOldHandoff = buildLiveConversationRoom({
+      conv: {
+        ...cMultiRound,
+        messages: [
+          { id: 'h-u1', author: { kind: 'user' }, parts: [{ type: 'text', text: 'R1' }], createdAt: 1, status: 'done' },
+          {
+            id: 'h-m1',
+            author: { kind: 'agent', agentId: 'mr-a1' },
+            parts: [{ type: 'member-handoff', source: 'api', reason: 'retry', options: [], status: 'pending' }],
+            createdAt: 2,
+            status: 'done',
+          },
+          { id: 'h-u2', author: { kind: 'user' }, parts: [{ type: 'text', text: 'R2' }], createdAt: 3, status: 'done' },
+          {
+            id: 'h-m2',
+            author: { kind: 'agent', agentId: 'mr-a2' },
+            parts: [{ type: 'text', text: 'All good' }],
+            createdAt: 4,
+            status: 'done',
+          },
+        ],
+      },
+      activeAgentIds: [],
+    });
+    expect(liveWithOldHandoff.attention).toBeUndefined();
+    expect(liveWithOldHandoff.state).toBe('done');
+
+    const liveMulti = buildLiveConversationRoom({ conv: cMultiRound, activeAgentIds: [] });
+    expect(liveMulti.attention).toBe('reply-error');
+    expect(liveMulti.agents.find((a) => a.id === 'mr-a1')?.state).toBe('error');
+    expect(liveMulti.agents.find((a) => a.id === 'mr-a2')?.state).toBe('needs-user');
   });
 
   it('rejects unauthenticated requests when auth middleware is enabled', async () => {
