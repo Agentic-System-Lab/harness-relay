@@ -49,7 +49,8 @@ import { draftsDir } from './leadDrafts';
 import { normalizeMemoryPath } from './memoryScope';
 import { outsideFolders, readOutside, redactSecrets, type OutsideSession, type RelayRuns } from './outsideHistory';
 import { READERS } from './outsideReaders';
-import { parsePlanReply } from './planner';
+import { applyLeadPromptOverlay } from './leadProfile';
+import { leadReply, orNull, strictObject } from './planner';
 import { forwardText } from './prompt';
 import { DATA_DIR, type SettingsStore } from './settings';
 import type { Store } from './store';
@@ -241,44 +242,36 @@ export const DREAM_BRIEFING =
   'Your job is to extract recurring, concrete user working habits into precision-scoped skills — NEVER generic advice — and refine or tighten triggers on existing distilled skills so unrelated tasks never false-trigger. ' +
   'Do not answer any conversation, and do not use tools. Reply with only the requested JSON object.';
 
-export const DREAM_OUTPUT_SCHEMA: OutputSchema = {
-  type: 'object',
-  properties: {
-    summary: { type: 'string' },
-    actions: {
-      type: 'array',
-      items: {
-        type: 'object',
-        properties: {
-          op: { type: 'string', enum: ['observe', 'create', 'refine', 'retire'] },
-          id: { type: 'string' },
-          patternId: { type: 'string' },
-          slug: { type: 'string' },
-          name: { type: 'string' },
-          title: { type: 'string' },
-          description: { type: 'string' },
-          whenToUse: { type: 'string' },
-          doNotUseWhen: { type: 'string' },
-          body: { type: 'string' },
-          summary: { type: 'string' },
-          scope: { type: 'string', enum: ['global', 'project'] },
-          cwd: { type: 'string' },
-          reason: { type: 'string' },
-          sourceKeys: { type: 'array', items: { type: 'string' } },
-          memoryIds: { type: 'array', items: { type: 'string' } },
-        },
-        required: ['op'],
-      },
-    },
+export const DREAM_OUTPUT_SCHEMA: OutputSchema = strictObject({
+  summary: orNull('string'),
+  actions: {
+    type: 'array',
+    items: strictObject({
+      op: { type: 'string', enum: ['observe', 'create', 'refine', 'retire'] },
+      id: orNull('string'),
+      patternId: orNull('string'),
+      slug: orNull('string'),
+      name: orNull('string'),
+      title: orNull('string'),
+      description: orNull('string'),
+      whenToUse: orNull('string'),
+      doNotUseWhen: orNull('string'),
+      body: orNull('string'),
+      summary: orNull('string'),
+      scope: { anyOf: [{ type: 'string', enum: ['global', 'project'] }, { type: 'null' }] },
+      cwd: orNull('string'),
+      reason: orNull('string'),
+      sourceKeys: { anyOf: [{ type: 'array', items: { type: 'string' } }, { type: 'null' }] },
+      memoryIds: { anyOf: [{ type: 'array', items: { type: 'string' } }, { type: 'null' }] },
+    }),
   },
-  required: ['actions'],
-};
+});
 
 /** Parses the structured JSON dreaming response from the lead agent. */
-export function parseDreamReply(text: string): { actions: DreamOpRaw[]; summary?: string } {
+export function parseDreamReply(text: string, structured?: unknown): { actions: DreamOpRaw[]; summary?: string } {
   let v: Record<string, unknown>;
   try {
-    v = parsePlanReply(text);
+    v = leadReply(text, structured);
   } catch {
     throw new Error(t().experienceDreamUnparsable);
   }
@@ -394,7 +387,7 @@ Rules (follow strictly):
    - Use \`"scope": "global"\` ONLY for cross-workspace personal habits (writing style, review sequence, communication format).
 5. **Periodic optimization (\`refine\` / \`retire\`)**:
    - For active skills with \`low_precision="true"\` or \`dismissed > 0\`, emit \`{"op": "refine", "id": "...", ...}\` to **tighten** \`description\`, \`whenToUse\`, and \`doNotUseWhen\` so unrelated tasks stop triggering it.
-   - Also refine active skills when new episodes reveal edge cases, better ordering, or outdated steps.
+   - Also refine active skills when new episodes reveal edge cases, better ordering, or outdated steps. Emitting \`refine\` on a \`user_edited="true"\` skill is safe: Harness Relay always proposes the refinement for the user's approval rather than silently overwriting their edits.
    - Emit \`{"op": "retire", "id": "...", "reason": "..."}\` only if a skill is clearly obsolete, superseded, or consistently rejected.
 6. **Language**: Write \`name\`, \`description\`, \`whenToUse\`, \`doNotUseWhen\`, \`body\`, \`title\`, \`summary\`, and \`reason\` in ${langName} (keep \`slug\` lowercase ASCII kebab-case).
 7. When nothing warrants a change, return \`{"actions": [], "summary": "..."}\`.
@@ -875,6 +868,7 @@ export class ExperienceDistillation {
         : [preferredLead];
 
     let reply = '';
+    let structured: unknown;
     let lastErr: unknown;
     const workDir = this.hooks.tmp ?? draftsDir();
     this.askingLead = true;
@@ -891,6 +885,7 @@ export class ExperienceDistillation {
         }
         try {
           reply = '';
+          structured = undefined;
           const model = this.hooks.modelFor
             ? await this.hooks.modelFor(candidate.provider, candidate.model, candidate.account)
             : candidate.model || this.settings.defaultModel(candidate.provider, candidate.account) || undefined;
@@ -903,7 +898,7 @@ export class ExperienceDistillation {
                 this.settings.defaultEffort(candidate.provider, candidate.account),
                 candidate.provider,
               );
-          await runner.run({
+          const runResult = await runner.run({
             bin: this.settings.bin(candidate.provider),
             env: this.settings.env(candidate.provider, candidate.account),
             backends: this.settings.backendsFor(candidate.provider),
@@ -911,7 +906,7 @@ export class ExperienceDistillation {
             ...this.settings.leadRunNative(candidate, 'distill'),
             sandboxTerminal: this.settings.sandboxTerminal(candidate.provider),
             prompt,
-            systemPrompt: DREAM_BRIEFING,
+            systemPrompt: applyLeadPromptOverlay(DREAM_BRIEFING, 'distill', { provider: candidate.provider, model, effort }),
             outputSchema: DREAM_OUTPUT_SCHEMA,
             cwd: workDir,
             permission: 'read-only',
@@ -926,6 +921,7 @@ export class ExperienceDistillation {
               else if (e.type === 'text_end') reply += '\n';
             },
           });
+          structured = runResult.structured;
           lastErr = undefined;
           break;
         } catch (err) {
@@ -939,7 +935,7 @@ export class ExperienceDistillation {
     if (lastErr) throw lastErr;
     if (signal.aborted) return false;
 
-    const { actions, summary } = parseDreamReply(reply);
+    const { actions, summary } = parseDreamReply(reply, structured);
     const stats = this.applyDreamActions(actions, recentDigests, cfg);
     const nowDone = this.now();
     const after = this.meta();

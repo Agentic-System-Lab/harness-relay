@@ -3,11 +3,11 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { SCENARIO_KIT_IDS } from '../src/shared/recommendedTools';
-import { formatEvalSummary, isMainModule, parseLeadEvalArgs, runLeadEval, safeSerializeReport } from '../scripts/lead-eval';
-import { filterCases } from '../scripts/lead-eval/dataset';
-import { buildLiveEnv, createLiveExecutor } from '../scripts/lead-eval/executor';
-import { ALL_SUITES } from '../scripts/lead-eval/suites';
-import { EVAL_SUITE_IDS } from '../scripts/lead-eval/types';
+import { formatEvalSummary, isMainModule, parseLeadEvalArgs, runLeadEval, safeSerializeReport } from '../eval/cli';
+import { filterCases } from '../eval/dataset';
+import { buildLiveEnv, createLiveExecutor } from '../eval/executor';
+import { ALL_SUITES } from '../eval/suites';
+import { EVAL_SUITE_IDS } from '../eval/types';
 
 describe('lead-eval CLI runner & all 9 datasets (offline)', () => {
   it('parses CLI flags and validates suite, kit, mode, and numeric arguments', () => {

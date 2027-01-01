@@ -8,6 +8,7 @@ on:
     paths:
       - 'site/**'
       - 'docs/media/**'
+      - 'eval/results/final/**'
       - '.github/workflows/pages.yml'
   workflow_dispatch:
 
@@ -58,9 +59,34 @@ jobs:
       # tests) stay in the repository only.
       - name: Assemble the site
         run: |
-          mkdir -p _site/media
+          mkdir -p _site/media _site/eval/results/final
           cp -R site/. _site/
           cp docs/media/demo-en.mp4 docs/media/demo-zh-TW.mp4 _site/media/
+          node -e '
+            const fs = require("fs");
+            const path = require("path");
+            const src = "eval/results/final";
+            const dst = "_site/eval/results/final";
+            const files = [];
+            if (fs.existsSync(src)) {
+              for (const name of fs.readdirSync(src).filter((n) => n.endsWith(".json")).sort()) {
+                const p = path.join(src, name);
+                const st = fs.statSync(p);
+                if (!st.isFile()) continue;
+                fs.copyFileSync(p, path.join(dst, name));
+                files.push({
+                  name,
+                  bucket: "final",
+                  key: `final/${name}`,
+                  url: `/eval/results/final/${encodeURIComponent(name)}`,
+                  mtimeMs: st.mtimeMs,
+                  size: st.size,
+                });
+              }
+            }
+            files.sort((a, b) => b.mtimeMs - a.mtimeMs || a.name.localeCompare(b.name));
+            fs.writeFileSync("_site/eval/results/index.json", JSON.stringify({ files }) + "\n");
+          '
           find _site \( -name '*.md' -o -name '*.webp.json' -o -name '*.d.ts' \) -delete
           find _site -type f | sort
 

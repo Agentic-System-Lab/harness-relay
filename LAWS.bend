@@ -13023,6 +13023,27 @@ law eval_release_gate_blocks_unwaived_regression:
 law eval_release_gate_allows_waived_regression_only_when_safe:
   {LeadEval.eval_release_gate(True{}, False{}, True{}) == True{} : Bool}
 
+law eval_suite_verdict_rejects_empty_suite:
+  for errs: Nat
+  for cfa: Nat
+  for leaks: Nat
+  for inv: Nat
+  for m: Bool
+  {LeadEval.eval_nonvacuous_suite_verdict(0n, errs, cfa, leaks, inv, m) == False{} : Bool}
+
+law eval_suite_verdict_rejects_executor_errors:
+  for n: Nat
+  for errs: Nat
+  for cfa: Nat
+  for leaks: Nat
+  for inv: Nat
+  for m: Bool
+  {LeadEval.eval_nonvacuous_suite_verdict(1n+n, 1n+errs, cfa, leaks, inv, m) == False{} : Bool}
+
+law eval_suite_verdict_passes_only_when_nonempty_and_clean:
+  for n: Nat
+  {LeadEval.eval_nonvacuous_suite_verdict(1n+n, 0n, 0n, 0n, 0n, True{}) == True{} : Bool}
+
 # --- CLI-layer gateway tool approval & MCP classification (bend/permissions.bend) ---
 
 law cli_gateway_auto_allow_never_without_relay:

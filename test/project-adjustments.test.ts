@@ -627,7 +627,7 @@ describe('adjusting an ongoing project', () => {
       const draft = calls.find((c) => c.name === 'drafter')!;
       expect(draft.permission).toBe('read-only');
       expect(draft.freshState).toBe(true);
-      expect(draft.systemPrompt).toBe(ADJUSTMENT_FILES_BRIEFING);
+      expect(draft.systemPrompt?.startsWith(ADJUSTMENT_FILES_BRIEFING)).toBe(true);
       expect(draft.toolless).toBeUndefined();
       expect(draft.cwd).toBe(resolvedRoot);
       expect(draft.prompt).toContain('Review this project for initial task planning and adjustments.');
@@ -684,7 +684,7 @@ describe('adjusting an ongoing project', () => {
     await vi.waitFor(() => expect(store.taskPlan('plan-root')?.state).toBe('proposed'));
     const draft = calls.findLast((c) => c.name === 'drafter')!;
     expect(draft.cwd).toBe(resolvedRoot);
-    expect(draft.systemPrompt).toBe(PROJECT_FILES_PLAN_BRIEFING);
+    expect(draft.systemPrompt?.startsWith(PROJECT_FILES_PLAN_BRIEFING)).toBe(true);
     expect(draft.nativeOff).toEqual([...NATIVE_OFF_SUPPORT.claude]);
     expect(draft.prompt).toContain(resolvedRoot);
     if (process.platform !== 'win32') {
@@ -730,7 +730,7 @@ describe('adjusting an ongoing project', () => {
     await orchestrator.adjustments.settled();
     const firstCall = calls.findLast((c) => c.name === 'drafter')!;
     expect(firstCall.cwd).not.toBe(resolvedSecretRoot);
-    expect(firstCall.systemPrompt).toBe(ADJUSTMENT_BRIEFING);
+    expect(firstCall.systemPrompt?.startsWith(ADJUSTMENT_BRIEFING)).toBe(true);
     expect(firstCall.toolless).toBe(true);
     expect(firstCall.nativeOff).toEqual([...NATIVE_OFF_SUPPORT.claude]);
     const failedPlan = store.taskBoard('secret-only')!.adjustmentPlan!;

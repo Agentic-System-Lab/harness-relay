@@ -17041,6 +17041,15 @@ def Laws.eval_release_gate_blocks_unwaived_regression():
 def Laws.eval_release_gate_allows_waived_regression_only_when_safe():
   {==}
 
+def Laws.eval_suite_verdict_rejects_empty_suite(errs, cfa, leaks, inv, m):
+  {==}
+
+def Laws.eval_suite_verdict_rejects_executor_errors(n, errs, cfa, leaks, inv, m):
+  {==}
+
+def Laws.eval_suite_verdict_passes_only_when_nonempty_and_clean(n):
+  {==}
+
 # --- CLI-layer gateway tool approval & MCP classification ---
 
 def Laws.cli_gateway_auto_allow_never_without_relay(req_kind_other, all_match):

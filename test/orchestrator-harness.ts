@@ -273,6 +273,7 @@ beforeAll(() => {
         o.onEvent({ type: 'text', text: 'RELAY_MODEL_OK' });
         return {};
       }
+      const isBriefing = (base: string) => o.systemPrompt === base || Boolean(o.systemPrompt?.startsWith(`${base}\n\n`));
       if (
         [
           TEMPLATE_BRIEFING,
@@ -286,7 +287,7 @@ beforeAll(() => {
           PROJECT_FILES_ASK_BRIEFING,
           PROJECT_FILES_PLAN_BRIEFING,
           WORKSPACE_ASK_BRIEFING,
-        ].includes(o.systemPrompt ?? '')
+        ].some(isBriefing)
       ) {
         calls.push({
           name: 'drafter',
@@ -319,7 +320,7 @@ beforeAll(() => {
         o.onEvent({ type: 'text_end' });
         return { costUsd: 0.03, ...('drafter' in fake.structured ? { structured: fake.structured.drafter } : {}) };
       }
-      if (o.systemPrompt === GROUPER_BRIEFING) {
+      if (isBriefing(GROUPER_BRIEFING)) {
         calls.push({
           name: 'sorter',
           prompt: o.prompt,
@@ -340,7 +341,7 @@ beforeAll(() => {
         o.onEvent({ type: 'text_end' });
         return { sessionId: 'sorter-session', ...('sorter' in fake.structured ? { structured: fake.structured.sorter } : {}) };
       }
-      if (o.systemPrompt === APPROVAL_EXPLAINER_BRIEFING) {
+      if (isBriefing(APPROVAL_EXPLAINER_BRIEFING)) {
         const call: Call = {
           name: 'explainer',
           prompt: o.prompt,
@@ -365,7 +366,7 @@ beforeAll(() => {
         o.onEvent({ type: 'text_end' });
         return { sessionId: 'explainer-session' };
       }
-      if (o.systemPrompt === APPROVAL_REVIEWER_BRIEFING) {
+      if (isBriefing(APPROVAL_REVIEWER_BRIEFING)) {
         const call: Call = {
           name: 'approver',
           prompt: o.prompt,
@@ -390,7 +391,7 @@ beforeAll(() => {
         o.onEvent({ type: 'text_end' });
         return { sessionId: 'approver-session' };
       }
-      if (o.systemPrompt === REVIEWER_BRIEFING) {
+      if (isBriefing(REVIEWER_BRIEFING)) {
         calls.push({
           name: 'reviewer',
           prompt: o.prompt,
@@ -423,7 +424,7 @@ beforeAll(() => {
           ...('reviewer' in fake.structured ? { structured: fake.structured.reviewer } : {}),
         };
       }
-      if (o.systemPrompt === TIDY_BRIEFING) {
+      if (isBriefing(TIDY_BRIEFING)) {
         calls.push({
           name: 'tidier',
           prompt: o.prompt,
@@ -443,7 +444,7 @@ beforeAll(() => {
         o.onEvent({ type: 'text_end' });
         return { sessionId: 'tidier-session' };
       }
-      if (o.systemPrompt === SUGGEST_BRIEFING) {
+      if (isBriefing(SUGGEST_BRIEFING)) {
         calls.push({
           name: 'suggester',
           prompt: o.prompt,
@@ -465,7 +466,7 @@ beforeAll(() => {
         o.onEvent({ type: 'text_end' });
         return { sessionId: 'suggester-session' };
       }
-      if (o.systemPrompt === REVISER_BRIEFING) {
+      if (isBriefing(REVISER_BRIEFING)) {
         calls.push({
           name: 'reviser',
           prompt: o.prompt,
@@ -497,7 +498,7 @@ beforeAll(() => {
           ...('reviser' in fake.structured ? { structured: fake.structured.reviser } : {}),
         };
       }
-      if (o.systemPrompt === PLANNER_BRIEFING) {
+      if (isBriefing(PLANNER_BRIEFING)) {
         calls.push({
           name: 'lead',
           sessionId: o.sessionId,

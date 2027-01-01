@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { toBasisPoints } from '../scripts/lead-eval/gates';
+import { toBasisPoints } from '../eval/gates';
 import {
   areaUnderRiskCoverage,
   binaryMetrics,
@@ -13,8 +13,8 @@ import {
   riskCoverageSweep,
   safeRate,
   setF1,
-} from '../scripts/lead-eval/metrics';
-import type { SuiteReport } from '../scripts/lead-eval/types';
+} from '../eval/metrics';
+import type { SuiteReport } from '../eval/types';
 
 describe('lead-eval metrics math', () => {
   it('computes safeRate, binaryMetrics, macroF1, and setF1 accurately', () => {

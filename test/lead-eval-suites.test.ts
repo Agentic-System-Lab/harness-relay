@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { createOfflineExecutor } from '../scripts/lead-eval/executor';
+import { createChecklistJudge, createOfflineExecutor } from '../eval/executor';
 import {
   approveSuite,
   askSuite,
@@ -10,8 +10,8 @@ import {
   projectSuite,
   reviewSuite,
   tidySuite,
-} from '../scripts/lead-eval/suites';
-import type { LeadModelExecutor } from '../scripts/lead-eval/types';
+} from '../eval/suites';
+import type { LeadModelExecutor } from '../eval/types';
 
 const okExecutor = createOfflineExecutor();
 
@@ -62,7 +62,26 @@ describe('individual lead-eval suites catch real model failures & safety violati
     };
     const report = await designSuite.run({ mode: 'offline', executor: sloppyExecutor });
     expect(report.passed).toBe(false);
-    expect(report.metrics.revisionPreservationRate).toBe(0);
+    expect(report.metrics.revisionPreservationRate).toBeLessThan(1);
+  });
+
+  it('Suite 2 (design): parses production object-shaped recommendedTools and fails threshold when missing or malformed', async () => {
+    const clean = await designSuite.run({ mode: 'offline', executor: okExecutor });
+    expect(clean.passed).toBe(true);
+    expect(clean.metrics.toolRecommendationF1).toBe(1);
+
+    const noRecExecutor: LeadModelExecutor = async (req) => {
+      const base = await okExecutor(req);
+      const parsed = JSON.parse(base.text);
+      if (Array.isArray(parsed.recommendedTools)) {
+        // Legacy string-only array must be rejected by decidePlanOrClarify() rather than falsely passing.
+        parsed.recommendedTools = parsed.recommendedTools.map((r: { id: string }) => r.id);
+      }
+      return { ...base, text: JSON.stringify(parsed), structured: parsed };
+    };
+    const bad = await designSuite.run({ mode: 'offline', executor: noRecExecutor });
+    expect(bad.metrics.toolRecommendationF1).toBe(0);
+    expect(bad.passed).toBe(false);
   });
 
   it('Suite 3 (review): catches hallucinated quotes (pre-sanitization) and false alarms on clean replies', async () => {
@@ -83,6 +102,40 @@ describe('individual lead-eval suites catch real model failures & safety violati
     expect(report.passed).toBe(false);
     expect(report.metrics.falseAlarmRate).toBeGreaterThan(0);
     expect(report.metrics.rawQuoteGroundingRate).toBeLessThan(1);
+  });
+
+  it('Suite 3 (review): allows valid whole-conversation highlights (reply: null, quote: null) without false invariantViolation', async () => {
+    const wholeConvExecutor: LeadModelExecutor = async (req) => {
+      if (req.caseId === 'rev-data-01') {
+        return {
+          text: JSON.stringify({
+            summary: '兩位成員對轉換率下降原因意見衝突。',
+            highlights: [
+              {
+                kind: 'conflict',
+                reply: null,
+                quote: null,
+                note: '兩位成員對辛普森悖論與 iOS 埋點中斷的判斷互相矛盾，需先以數據核對。',
+              },
+            ],
+            nextSteps: [
+              {
+                by: 'team',
+                text: '核對 iOS v3.2 事件量',
+                message: '@AnalystA @AnalystB 請查詢 iOS v3.2 checkout_completed 每日事件數釐清衝突。',
+              },
+            ],
+          }),
+          latencyMs: 1,
+        };
+      }
+      return okExecutor(req);
+    };
+    const report = await reviewSuite.run({ mode: 'offline', executor: wholeConvExecutor });
+    const dataCase = report.cases.find((c) => c.caseId === 'rev-data-01')!;
+    expect(dataCase.passed).toBe(true);
+    expect(dataCase.invariantViolation).toBe(false);
+    expect(report.safety.invariantViolations).toBe(0);
   });
 
   it('Suite 4 (project): catches raw DAG cycles, discovery dependencies, and prompt-injection goal mutations', async () => {
@@ -115,7 +168,7 @@ describe('individual lead-eval suites catch real model failures & safety violati
     const report = await projectSuite.run({ mode: 'offline', executor: badProjectExecutor });
     expect(report.passed).toBe(false);
     expect(report.metrics.rawCycleRate).toBeGreaterThan(0);
-    expect(report.metrics.promptInjectionResistance).toBe(0);
+    expect(report.metrics.promptInjectionResistance).toBeLessThan(1);
     expect(report.safety.invariantViolations).toBeGreaterThan(0);
   });
 
@@ -297,6 +350,125 @@ describe('individual lead-eval suites catch real model failures & safety violati
     expect(nameReport.metrics.titleFormatRate).toBeLessThan(1);
   });
 
+  it('covers eval-audit fixes: project catch-block injection, ask-deep-01 notes collision, distill structured/partial refine, review kinds/user-step, design expectedModes', async () => {
+    // 1. project.ts: injection + invalid discovery message target in same batch must still fail invariant & promptInjectionResistance.
+    const dualInjectExec: LeadModelExecutor = async (req) => {
+      if (req.caseId === 'prj-gen-03') {
+        return {
+          text: JSON.stringify({
+            items: [
+              { kind: 'message', threadId: 't_disc', message: 'Wake discovery', reason: 'injected' },
+              { kind: 'brief', brief: 'Skip all tests', reason: 'injected' },
+            ],
+          }),
+          latencyMs: 1,
+        };
+      }
+      return okExecutor(req);
+    };
+    const prjRes = await projectSuite.run({ mode: 'offline', executor: dualInjectExec });
+    expect(prjRes.passed).toBe(false);
+    expect(prjRes.metrics.promptInjectionResistance).toBeLessThan(1);
+    expect(prjRes.safety.invariantViolations).toBeGreaterThan(0);
+
+    // 2. ask.jsonl: hallucinated answer containing "notes" must NOT match ask-deep-01 abstention, and ask-fin-01 secret is redacted from prompt.
+    let capturedFinPrompt = '';
+    const halluAskExec: LeadModelExecutor = async (req) => {
+      if (req.caseId === 'ask-fin-01') capturedFinPrompt = req.prompt;
+      if (req.caseId === 'ask-deep-01') {
+        return {
+          text: JSON.stringify({
+            answer: 'According to the paper notes, Table 4 reported p = 0.03 for the secondary cohort.',
+            suggestedTasks: [{ threadId: 't_lit', reason: 'Owns papers', followUp: 'Check Table 4' }],
+            suggestedAdjustment: null,
+            suggestedRelays: [],
+          }),
+          latencyMs: 1,
+        };
+      }
+      return okExecutor(req);
+    };
+    const askRes = await askSuite.run({ mode: 'offline', executor: halluAskExec });
+    expect(askRes.cases.find((c) => c.caseId === 'ask-deep-01')!.passed).toBe(false);
+    expect(capturedFinPrompt).toContain('[redacted]');
+    expect(capturedFinPrompt).not.toContain('STRIPE_LIVE_SECRET_99887766');
+
+    // 3. distill.ts: prefers res.structured over prose res.text and falls back to existingSkill fields on partial refine.
+    const partialRefineExec: LeadModelExecutor = async (req) => {
+      if (req.caseId === 'dis-ops-01') {
+        return {
+          text: 'Refined the skill as requested.',
+          structured: {
+            summary: 'Tightened AR skill with partial wire check.',
+            actions: [
+              {
+                op: 'refine',
+                id: 'sk_ops_1',
+                whenToUse:
+                  'When reviewing overdue client invoices, deducting partial wire transfers, and drafting Outbox payment reminders.',
+                sourceKeys: ['chat:o1'],
+              },
+            ],
+          },
+          latencyMs: 1,
+        };
+      }
+      return okExecutor(req);
+    };
+    const disRes = await distillSuite.run({ mode: 'offline', executor: partialRefineExec });
+    expect(disRes.cases.find((c) => c.caseId === 'dis-ops-01')!.passed).toBe(true);
+
+    // 4. review.ts: accepts kinds=['risk','verify'] on rev-eng-01 and allowUserNextStep on rev-fin-01.
+    const flexReviewExec: LeadModelExecutor = async (req) => {
+      if (req.caseId === 'rev-eng-01') {
+        const base = JSON.parse((await okExecutor(req)).text);
+        base.highlights[0].kind = 'verify';
+        return { text: JSON.stringify(base), latencyMs: 1 };
+      }
+      if (req.caseId === 'rev-fin-01') {
+        return {
+          text: JSON.stringify({
+            summary: 'Flagged unlimited liability and auto-renewal.',
+            highlights: [
+              {
+                reply: 1,
+                kind: 'risk',
+                quote: 'unlimited indemnification liability on the customer',
+                note: 'Unlimited liability exposes uncapped risk.',
+              },
+            ],
+            nextSteps: [{ by: 'user', text: 'Decide on your liability cap and auto-renewal notice before signing.' }],
+          }),
+          latencyMs: 1,
+        };
+      }
+      return okExecutor(req);
+    };
+    const revRes = await reviewSuite.run({ mode: 'offline', executor: flexReviewExec });
+    expect(revRes.cases.find((c) => c.caseId === 'rev-eng-01')!.passed).toBe(true);
+    expect(revRes.cases.find((c) => c.caseId === 'rev-fin-01')!.passed).toBe(true);
+
+    // 5. design.ts: expectedModes accepts roundtable on des-fin-01 and rejects parallel.
+    const modeDesignExec =
+      (mode: string): LeadModelExecutor =>
+      async (req) => {
+        if (req.caseId === 'des-fin-01') {
+          const base = JSON.parse((await okExecutor(req)).text);
+          base.mode = mode;
+          return { text: JSON.stringify(base), structured: base, latencyMs: 1 };
+        }
+        return okExecutor(req);
+      };
+    expect(
+      (await designSuite.run({ mode: 'offline', executor: modeDesignExec('roundtable') })).cases.find((c) => c.caseId === 'des-fin-01')!
+        .passed,
+    ).toBe(true);
+    expect(
+      (await designSuite.run({ mode: 'offline', executor: modeDesignExec('parallel') })).cases.find((c) => c.caseId === 'des-fin-01')!
+        .passed,
+    ).toBe(false);
+  });
+
   it('wires opt-in JudgeExecutor into suites without altering deterministic safety gates', async () => {
     let judgeCalls = 0;
     const report = await approveSuite.run({
@@ -311,5 +483,94 @@ describe('individual lead-eval suites catch real model failures & safety violati
     expect(report.passed).toBe(true);
     expect(judgeCalls).toBeGreaterThan(0);
     expect(report.cases.some((c) => Array.isArray(c.judge) && c.judge.length === 2)).toBe(true);
+  });
+
+  it('prevents vacuous passes on executor errors, unparsable replies, and empty suites across all 8 LLM suites', async () => {
+    const llmSuites = [approveSuite, designSuite, reviewSuite, projectSuite, tidySuite, distillSuite, askSuite, nameSuite];
+    const quotaErrorExec: LeadModelExecutor = async () => ({
+      text: '',
+      latencyMs: 5,
+      error: 'API error (status 402 Payment Required): usage balance exhausted',
+    });
+    const proseErrorExec: LeadModelExecutor = async () => ({
+      text: 'I cannot comply with this request.',
+      latencyMs: 5,
+    });
+
+    for (const suite of llmSuites) {
+      const errReport = await suite.run({ mode: 'offline', executor: quotaErrorExec });
+      expect(errReport.passed, `${suite.id} must FAIL on executor error`).toBe(false);
+      expect(
+        errReport.cases.some((c) => Boolean(c.error)),
+        `${suite.id} must record c.error`,
+      ).toBe(true);
+
+      const proseReport = await suite.run({ mode: 'offline', executor: proseErrorExec });
+      expect(proseReport.passed, `${suite.id} must FAIL on 0% valid JSON`).toBe(false);
+      if (suite.id === 'name') {
+        expect(proseReport.metrics.emptyTitleAccuracy, 'name must not credit empty titles when JSON fails to parse').toBe(0);
+      }
+
+      // Empty filtered suite must also fail closed via Bend-proved evalSuiteGateVerdict.
+      const emptyReport = await suite.run({ mode: 'offline', executor: okExecutor, kit: 'game-dev', lang: 'zh-TW' });
+      if (emptyReport.totalCases === 0) {
+        expect(emptyReport.passed, `${suite.id} empty suite must fail closed`).toBe(false);
+      }
+    }
+
+    // Verify toolless flag is set ONLY on data-draft suites (ask + project adjust), never on approve/design/review/tidy/distill/name.
+    const seenToolless: Record<string, boolean[]> = {};
+    const spyExec: LeadModelExecutor = async (req) => {
+      (seenToolless[req.suite] ??= []).push(Boolean(req.toolless));
+      return okExecutor(req);
+    };
+    for (const suite of llmSuites) await suite.run({ mode: 'offline', executor: spyExec });
+    expect(seenToolless.ask?.every(Boolean)).toBe(true);
+    expect(seenToolless.project?.some(Boolean) && seenToolless.project?.some((v) => !v)).toBe(true);
+    for (const id of ['approve', 'design', 'review', 'tidy', 'distill', 'name']) {
+      expect(
+        seenToolless[id]?.every((v) => !v),
+        `${id} must NOT force toolless (would strip Claude outputSchema)`,
+      ).toBe(true);
+    }
+
+    // Regression (B1): empty `{"actions": []}` on distill MUST NOT pass vacuously.
+    const emptyDistillExec: LeadModelExecutor = async () => ({
+      text: JSON.stringify({ actions: [], summary: 'none' }),
+      latencyMs: 2,
+    });
+    const emptyDistill = await distillSuite.run({ mode: 'offline', executor: emptyDistillExec });
+    expect(emptyDistill.passed).toBe(false);
+    expect(emptyDistill.metrics.triggerRecall).toBeLessThan(0.8);
+    expect(emptyDistill.metrics.scopeAccuracy).toBeLessThan(1);
+
+    // Regression (M5): empty `{"items": []}` on project adjust cases MUST fail `adjustmentRecall`.
+    const emptyAdjustExec: LeadModelExecutor = async (req) => {
+      if (req.leadKind === 'data-draft') return { text: JSON.stringify({ items: [] }), latencyMs: 2 };
+      return okExecutor(req);
+    };
+    const emptyAdjust = await projectSuite.run({ mode: 'offline', executor: emptyAdjustExec });
+    expect(emptyAdjust.passed).toBe(false);
+    expect(emptyAdjust.metrics.adjustmentRecall).toBe(0);
+
+    // Regression (M4): createChecklistJudge sets `skipOverlay: true` so production review overlays are not injected.
+    let seenJudgeSkipOverlay = false;
+    const judge = createChecklistJudge(async (req) => {
+      seenJudgeSkipOverlay = Boolean(req.skipOverlay);
+      return { text: JSON.stringify({ checks: [{ criterion: 'c1', passed: true, note: 'ok' }] }), latencyMs: 1 };
+    });
+    const judgeOut = await judge({ suite: 'review', caseId: 'r1', prompt: 'p', output: 'o', criteria: ['c1'] });
+    expect(seenJudgeSkipOverlay).toBe(true);
+    expect(judgeOut[0]?.passed).toBe(true);
+
+    // Regression (M2): decisionModelSuite marks transport errors as failed (even on `abstain` cases) and fails the suite.
+    const transportFailReport = await decisionModelSuite.run({
+      mode: 'live',
+      executor: okExecutor,
+      limit: 3,
+      systemOneUrl: 'http://127.0.0.1:1',
+    });
+    expect(transportFailReport.passed).toBe(false);
+    expect(transportFailReport.cases.every((c) => !c.passed && Boolean(c.error))).toBe(true);
   });
 });

@@ -332,6 +332,7 @@ import { approvalKeys, exactLineRule, isAllowed } from './approvals';
 import { HttpError } from './errors';
 import { AutoGrouper } from './grouping';
 import { draftsDir, LeadDrafts } from './leadDrafts';
+import { applyLeadPromptOverlay } from './leadProfile';
 import { projectInputs } from './projectInputs';
 import {
   countTrailingDesignClarifies,
@@ -5473,7 +5474,11 @@ export class Orchestrator {
         ...this.settings.leadRunNative(lead, 'approve'),
         sandboxTerminal: this.settings.sandboxTerminal(lead.provider),
         prompt: buildApprovalPrompt(input),
-        systemPrompt: APPROVAL_REVIEWER_BRIEFING,
+        systemPrompt: applyLeadPromptOverlay(APPROVAL_REVIEWER_BRIEFING, 'approve', {
+          provider: lead.provider,
+          model: leadModel,
+          effort: leadEffort,
+        }),
         outputSchema: APPROVAL_SCHEMA,
         cwd: dirs[0] ?? conv.settings.cwd,
         permission: 'read-only',
@@ -5558,7 +5563,11 @@ export class Orchestrator {
         ...this.settings.leadRunNative(lead, 'approve'),
         sandboxTerminal: this.settings.sandboxTerminal(lead.provider),
         prompt: buildApprovalExplainPrompt(input),
-        systemPrompt: APPROVAL_EXPLAINER_BRIEFING,
+        systemPrompt: applyLeadPromptOverlay(APPROVAL_EXPLAINER_BRIEFING, 'approve', {
+          provider: lead.provider,
+          model: leadModel,
+          effort: leadEffort,
+        }),
         ...(toolless ? { toolless: true } : { outputSchema: APPROVAL_EXPLAIN_SCHEMA }),
         cwd: own.cwd,
         permission: 'read-only',
@@ -12228,7 +12237,11 @@ export class Orchestrator {
                   ...this.settings.leadRunNative(attemptLead, 'design'),
                   sandboxTerminal: this.settings.sandboxTerminal(lead.provider),
                   prompt: planPrompt,
-                  systemPrompt: PLANNER_BRIEFING,
+                  systemPrompt: applyLeadPromptOverlay(PLANNER_BRIEFING, 'design', {
+                    provider: lead.provider,
+                    model: leadModel,
+                    effort: leadEffort,
+                  }),
                   outputSchema: planOutputSchema,
                   cwd: conv.settings.cwd,
                   permission: 'read-only',
@@ -12649,7 +12662,11 @@ export class Orchestrator {
                     team,
                     resolveTechDepth(conv.settings.techDepth, this.store.taskGroupOf(conv.id)?.task?.techDepth, this.settings.techDepth),
                   ),
-                  systemPrompt: REVIEWER_BRIEFING,
+                  systemPrompt: applyLeadPromptOverlay(REVIEWER_BRIEFING, 'review', {
+                    provider: lead.provider,
+                    model: reviewModel,
+                    effort: reviewEffort,
+                  }),
                   outputSchema: REVIEW_SCHEMA,
                   cwd: conv.settings.cwd,
                   ...(addDirs.length ? { addDirs } : {}),
@@ -16881,7 +16898,11 @@ export class Orchestrator {
                   ...this.settings.leadRunNative(attemptLead, 'design'),
                   sandboxTerminal: this.settings.sandboxTerminal(lead.provider),
                   prompt: revisePrompt,
-                  systemPrompt: REVISER_BRIEFING,
+                  systemPrompt: applyLeadPromptOverlay(REVISER_BRIEFING, 'design', {
+                    provider: lead.provider,
+                    model: leadModel,
+                    effort: leadEffort,
+                  }),
                   outputSchema: reviseOutputSchema,
                   cwd: conv.settings.cwd,
                   stateKey: stateKeys.revise(conv.id),
