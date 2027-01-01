@@ -37,7 +37,16 @@ beforeAll(() => {
   runners.claude = {
     provider: 'claude',
     async run(o) {
-      const reply = replies.get(o.systemPrompt ?? '');
+      const sp = o.systemPrompt ?? '';
+      let reply = replies.get(sp);
+      if (reply === undefined) {
+        for (const [k, v] of replies) {
+          if (sp.startsWith(`${k}\n\n`)) {
+            reply = v;
+            break;
+          }
+        }
+      }
       if (reply === undefined) throw new Error(`unexpected run: ${o.systemPrompt?.slice(0, 60)}`);
       o.onEvent({ type: 'text', text: reply });
       o.onEvent({ type: 'text_end' });

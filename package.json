@@ -21,6 +21,8 @@
     "test:e2e": "playwright test",
     "test:e2e:install": "playwright install chromium",
     "test:e2e:live": "playwright test -c playwright.live.config.ts",
+    "eval": "tsx eval/cli.ts",
+    "eval:site": "tsx eval/export-catalog.ts",
     "site:preview": "tsx scripts/preview-site.ts",
     "icons": "tsx scripts/app-icons.ts",
     "demo": "tsx scripts/demo/index.ts",

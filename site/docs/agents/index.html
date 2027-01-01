@@ -156,6 +156,7 @@
               <a href="../../#faq">FAQ</a>
               <a href="../../#start">Quick start</a>
               <a href="../" aria-current="true">Docs</a>
+              <a href="../../eval/">Evals</a>
               <a href="https://harnessrelay.substack.com/">Blog</a>
             </nav>
           </details>
@@ -561,7 +562,9 @@
             In <b>Settings → Members → Lead member → Per-task model routing (optional)</b>, you can assign a different
             ready member or model to any background lead task. Leave a row empty to inherit the default lead member above
             (nothing is hard-coded; if an overridden member fails or is paused, background tidying falls back to the default
-            lead member).
+            lead member). Each task automatically applies provider- and model-specific prompt guardrails for whichever member
+            actually runs it—including delegated and fallback runs—and you can compare live cross-provider results in the
+            <a href="../../eval/">Lead Eval Explorer</a>.
           </p>
           <ul>
             <li><b>Auto-team design</b>: chooses the team members, roles, and collaboration mode for a new question when Auto team is on.</li>

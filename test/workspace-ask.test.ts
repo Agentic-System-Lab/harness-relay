@@ -648,7 +648,7 @@ describe('GET/POST/DELETE /api/workspace/ask — persisted background HTTP API &
     expect(calls[0]!.nativeOn?.length ?? 0).toBe(0);
     expect(calls[0]!.stateKey).toBe('draft.workspace-ask');
     expect(calls[0]!.addDirs).toBeUndefined();
-    expect(calls[0]!.systemPrompt).toBe(WORKSPACE_ASK_BRIEFING);
+    expect(calls[0]!.systemPrompt?.startsWith(WORKSPACE_ASK_BRIEFING)).toBe(true);
     expect(calls[0]!.cwd).not.toBe(project);
     expect(calls[0]!.readDirs).toBeUndefined();
     expect(calls[0]!.prompt).toContain('Q3 Launch');
@@ -914,7 +914,7 @@ describe('GET/POST/DELETE /api/workspace/ask — persisted background HTTP API &
     runners.claude = {
       provider: 'claude',
       async run(o) {
-        if (o.systemPrompt !== WORKSPACE_ASK_BRIEFING) return originalRunner.run(o);
+        if (!o.systemPrompt?.startsWith(WORKSPACE_ASK_BRIEFING)) return originalRunner.run(o);
         o.onEvent({ type: 'text', text: '{"answer": "Partial live text already streamed' });
         startedResolve();
         await new Promise<void>((r) => o.signal?.addEventListener('abort', () => r(), { once: true }));
@@ -1017,7 +1017,7 @@ describe('GET/POST/DELETE /api/workspace/ask — persisted background HTTP API &
     runners.claude = {
       provider: 'claude',
       async run(o) {
-        if (o.systemPrompt !== WORKSPACE_ASK_BRIEFING) return originalRunner.run(o);
+        if (!o.systemPrompt?.startsWith(WORKSPACE_ASK_BRIEFING)) return originalRunner.run(o);
         capturedPrompts.push(o.prompt);
         const answer = capturedPrompts.length === 1 ? 'First answer' : capturedPrompts.length === 2 ? 'Second answer' : 'Edited answer';
         const raw = JSON.stringify({ answer, routes: [] });
@@ -1131,7 +1131,7 @@ describe('GET/POST/DELETE /api/workspace/ask — persisted background HTTP API &
       runners.claude = {
         provider: 'claude',
         async run(o) {
-          if (o.systemPrompt !== WORKSPACE_ASK_BRIEFING) return originalRunner.run(o);
+          if (!o.systemPrompt?.startsWith(WORKSPACE_ASK_BRIEFING)) return originalRunner.run(o);
           enteredBusy();
           await busyGate;
           const raw = JSON.stringify({ answer: 'Unblocked', routes: [] });
@@ -1175,7 +1175,7 @@ describe('GET/POST/DELETE /api/workspace/ask — persisted background HTTP API &
     runners.claude = {
       provider: 'claude',
       async run(o) {
-        if (o.systemPrompt !== WORKSPACE_ASK_BRIEFING && o.systemPrompt !== WORKSPACE_ASK_FILES_BRIEFING) {
+        if (!o.systemPrompt?.startsWith(WORKSPACE_ASK_BRIEFING) && !o.systemPrompt?.startsWith(WORKSPACE_ASK_FILES_BRIEFING)) {
           return originalRunner.run(o);
         }
         seenRuns.push({
@@ -1247,7 +1247,7 @@ describe('GET/POST/DELETE /api/workspace/ask — persisted background HTTP API &
       const run1 = seenRuns[0]!;
       expect(run1.permission).toBe('read-only');
       expect(run1.toolless).toBeFalsy();
-      expect(run1.systemPrompt).toBe(WORKSPACE_ASK_FILES_BRIEFING);
+      expect(run1.systemPrompt?.startsWith(WORKSPACE_ASK_FILES_BRIEFING)).toBe(true);
       expect(run1.attachmentsDir).toBe(workspaceAskAttachmentsDir());
       expect(run1.readDirs).toContain(workspaceAskAttachmentsDir());
       expect(run1.images).toEqual([{ path: workspaceAskAttachmentPath(pngPart!), mimeType: 'image/png' }]);
@@ -1352,7 +1352,7 @@ describe('GET/POST/DELETE /api/workspace/ask — persisted background HTTP API &
       await orchestrator.workspaceAsksSettled();
       expect(seenRuns[4]!.toolless).toBe(true);
       expect(seenRuns[4]!.attachmentsDir).toBeUndefined();
-      expect(seenRuns[4]!.systemPrompt).toBe(WORKSPACE_ASK_BRIEFING);
+      expect(seenRuns[4]!.systemPrompt?.startsWith(WORKSPACE_ASK_BRIEFING)).toBe(true);
     } finally {
       runners.claude = originalRunner;
     }
@@ -1452,7 +1452,7 @@ describe('GET/POST/DELETE /api/workspace/ask — persisted background HTTP API &
     runners.claude = {
       provider: 'claude',
       async run(o) {
-        if (o.systemPrompt !== WORKSPACE_ASK_BRIEFING && o.systemPrompt !== WORKSPACE_ASK_FILES_BRIEFING) {
+        if (!o.systemPrompt?.startsWith(WORKSPACE_ASK_BRIEFING) && !o.systemPrompt?.startsWith(WORKSPACE_ASK_FILES_BRIEFING)) {
           return originalRunner.run(o);
         }
         const raw = JSON.stringify({ answer: 'Auth ok', routes: [] });

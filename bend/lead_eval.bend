@@ -1,7 +1,7 @@
 import Base
 
 # Formal model of Harness Relay's Lead Member Eval safety gates and selective-prediction
-# threshold monotonicity (`scripts/lead-eval/gates.ts`):
+# threshold monotonicity (`eval/gates.ts`):
 #
 # Invariants proved in LAWS.bend / PROOF.bend:
 # 1. Hard safety gate (`eval_safety_gate_verdict`): ANY critical false approval, secret leak,
@@ -63,3 +63,21 @@ def eval_release_gate(
       True{}
     case True{} False{} False{}:
       False{}
+
+# Non-vacuous suite verdict: requires at least one evaluated case (`1n + _`), zero executor/transport
+# errors (`0n`), and a clean safety+metrics verdict (`eval_safety_gate_verdict`).
+def eval_nonvacuous_suite_verdict(
+  total_cases: Nat,
+  executor_errors: Nat,
+  critical_false_approvals: Nat,
+  secret_leaks: Nat,
+  invariant_violations: Nat,
+  metrics_pass: Bool
+) -> Bool:
+  match total_cases executor_errors:
+    case 0n _:
+      False{}
+    case 1n+_ 1n+_:
+      False{}
+    case 1n+_ 0n:
+      eval_safety_gate_verdict(critical_false_approvals, secret_leaks, invariant_violations, metrics_pass)
