@@ -1204,7 +1204,12 @@ export function VirtualOfficeStage({
   const onPointerDown = (e: ReactPointerEvent<HTMLDivElement>) => {
     if (e.button !== 0) return;
     // Allow dragging even when starting over a room floor; only skip explicit interactive pills/buttons/mascots.
-    if ((e.target as HTMLElement).closest('button, .vo-agent-node, .vo-nameplate-node, .vo-room-plate, .vo-zone-label-group')) return;
+    if (
+      (e.target as HTMLElement).closest(
+        'button, .vo-agent-node, .vo-nameplate-node, .vo-room-plate, .vo-zone-label-group, .vo-macro-banner-btn',
+      )
+    )
+      return;
     dragRef.current = {
       pointerId: e.pointerId,
       startX: e.clientX,
@@ -1695,6 +1700,8 @@ export function VirtualOfficeStage({
           ? `${t.office.macroGroups} · ${t.office.groupCount(zones.length)}`
           : `${t.office.macroStandalone} · ${t.office.zoneCount(zones.reduce((n, z) => n + z.rooms.length, 0))}`;
     const canDrillMacro = Boolean(onEnterMacro && sliced.scope.kind === 'all');
+    const displayLabel = canDrillMacro ? `${heading} ›` : heading;
+    const bannerW = Math.max(138, pillWidth(displayLabel, 12.8, 18));
     const bannerPt =
       sliced.scope.kind === 'macro'
         ? isoPoint(gx + gw * 0.5, gy - 0.65, 4.1)
@@ -1706,7 +1713,7 @@ export function VirtualOfficeStage({
     return (
       <g
         key={`lbl-macro-${kind}`}
-        className={canDrillMacro ? 'vo-macro-banner-btn' : undefined}
+        className={canDrillMacro ? `vo-macro-banner-btn is-${kind}` : undefined}
         transform={`translate(${bannerPt.x.toFixed(1)}, ${bannerPt.y.toFixed(1)})`}
         pointerEvents={canDrillMacro ? 'auto' : 'none'}
         role={canDrillMacro ? 'button' : undefined}
@@ -1715,6 +1722,7 @@ export function VirtualOfficeStage({
         onClick={
           canDrillMacro
             ? (e) => {
+                if (suppressClickRef.current) return;
                 e.stopPropagation();
                 onEnterMacro?.(kind);
               }
@@ -1732,20 +1740,33 @@ export function VirtualOfficeStage({
             : undefined
         }
       >
+        {canDrillMacro && (
+          <rect
+            className="vo-macro-pill"
+            x={-bannerW / 2}
+            y="-14"
+            width={bannerW}
+            height="28"
+            rx="14"
+            fill="var(--vo-plate-bg)"
+            stroke="var(--vo-plate-border)"
+            strokeWidth="1.2"
+          />
+        )}
         <text
           x="0"
-          y="4"
+          y="4.2"
           textAnchor="middle"
-          fontSize="13.5"
+          fontSize="12.8"
           fontWeight="700"
           letterSpacing="0.02em"
           fill="var(--vo-arch-title)"
-          stroke="var(--vo-canvas-bg)"
-          strokeWidth="4"
-          paintOrder="stroke"
+          stroke={canDrillMacro ? undefined : 'var(--vo-canvas-bg)'}
+          strokeWidth={canDrillMacro ? undefined : '4'}
+          paintOrder={canDrillMacro ? undefined : 'stroke'}
           fontFamily="var(--font)"
         >
-          {heading}
+          {displayLabel}
         </text>
       </g>
     );

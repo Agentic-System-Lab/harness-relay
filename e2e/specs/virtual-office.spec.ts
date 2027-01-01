@@ -92,9 +92,16 @@ test.describe('Agent Virtual Office (2.5D Isometric Studio)', () => {
     await expect(page).toHaveURL(/#\/office\/chat\//);
     await expect(page.locator('.vo-room-group')).toHaveCount(1);
 
-    // Drill up via breadcrumb to All HQ, then verify Project Suite, Group Wing, and Macro Wing clickable breadcrumbs.
+    // Drill up via breadcrumb to All HQ, then verify clicking each of the 3 canvas macro-space banners directly.
     await page.locator('.vo-breadcrumbs button.vo-crumb').first().click();
     await expect(page).toHaveURL(/#\/office$/);
+    for (const macro of ['projects', 'groups', 'standalone'] as const) {
+      await page.locator(`.vo-macro-banner-btn.is-${macro}`).click();
+      await expect(page).toHaveURL(new RegExp(`#/office/wing/${macro}$`));
+      await expect(page.locator(`.vo-macro-space.is-${macro}`)).toHaveCount(1);
+      await page.locator('.vo-breadcrumbs button.vo-crumb').first().click();
+      await expect(page).toHaveURL(/#\/office$/);
+    }
 
     // Project scope: clickable Projects Wing breadcrumb drills up to `#/office/wing/projects`.
     await page.goto(`${relay.base}/#/office/project/${encodeURIComponent(projGroup.id)}`);

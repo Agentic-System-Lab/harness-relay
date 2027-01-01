@@ -541,8 +541,11 @@ button.vo-crumb:hover {
   cursor: pointer;
 }
 
-.vo-zone-label-group:hover .vo-zone-pill {
+.vo-zone-label-group:hover .vo-zone-pill,
+.vo-macro-banner-btn:hover .vo-macro-pill,
+.vo-macro-banner-btn:focus-visible .vo-macro-pill {
   stroke: var(--text);
+  stroke-width: 1.55;
 }
 
 .vo-macro-banner-btn:hover text,
