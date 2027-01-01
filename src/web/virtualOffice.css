@@ -198,7 +198,7 @@
 .vo-crumb {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: 6px;
   border: 0;
   background: transparent;
   color: var(--muted);
@@ -207,6 +207,12 @@
   margin: -2px -6px;
   border-radius: 8px;
   cursor: pointer;
+}
+
+.vo-crumb svg {
+  width: 1.12em;
+  height: 1.12em;
+  flex-shrink: 0;
 }
 
 .vo-crumb:hover {
@@ -236,7 +242,7 @@
 .vo-title-heading {
   display: inline-flex;
   align-items: center;
-  gap: 10px;
+  gap: 12px;
   margin: 0;
   font-size: 19px;
   line-height: 24px;
@@ -245,11 +251,10 @@
 }
 
 .vo-title-heading svg {
-  width: 1.2em;
-  height: 1.2em;
+  width: 1.12em;
+  height: 1.12em;
   flex-shrink: 0;
   color: var(--text);
-  transform: translateY(0.04em);
 }
 
 .vo-stats {
@@ -997,10 +1002,16 @@
 .vo-inline-title {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
   font-size: 13px;
   font-weight: 600;
   color: var(--text);
+}
+
+.vo-inline-title svg {
+  width: 1.12em;
+  height: 1.12em;
+  flex-shrink: 0;
 }
 
 .vo-head-controls a,
