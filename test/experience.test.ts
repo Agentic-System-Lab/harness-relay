@@ -1,12 +1,14 @@
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { buildAttention } from '../src/shared/attention';
 import {
   buildSkillDescription,
   distillActionDecision,
   distillOutsideAllowed,
+  distillPhaseBlocksOverlap,
+  distillPhaseCountsBusy,
   distilledSkillMatchesCwds,
   distilledSkillOnDemandOnActivate,
   evaluateLexicalShadowTrigger,
@@ -18,9 +20,16 @@ import {
   validateDistilledSpecificity,
 } from '../src/shared/experience';
 import type { Conversation, ExperienceEpisodeDigest, ExperienceSettings } from '../src/shared/types';
+import { runners } from '../src/server/agents/index';
 import { createApp } from '../src/server/app';
 import { openDatabase } from '../src/server/db';
-import { ExperienceDistillation, buildConversationDigest, buildDreamPrompt, parseDreamReply } from '../src/server/experience';
+import {
+  ExperienceDistillation,
+  buildConversationDigest,
+  buildDreamPrompt,
+  parseDreamReply,
+  type ExperienceHooks,
+} from '../src/server/experience';
 import { Hub } from '../src/server/hub';
 import { Orchestrator } from '../src/server/orchestrator';
 import { libraryForLead } from '../src/server/planner';
@@ -832,5 +841,225 @@ describe('ExperienceDistillation engine: lifecycle, scope isolation, shadow gate
     });
     exp.removeSkill(s2Active.id);
     expect(store.distilledSkill(s2Active.id)).toBeUndefined();
+  });
+
+  it('keeps Orchestrator.busy() at 0 while auto-dream reads signals after a turn and only counts asking the lead agent', async () => {
+    expect(distillPhaseCountsBusy('idle')).toBe(false);
+    expect(distillPhaseCountsBusy('reading')).toBe(false);
+    expect(distillPhaseCountsBusy('asking-lead')).toBe(true);
+    expect(distillPhaseBlocksOverlap('idle')).toBe(false);
+    expect(distillPhaseBlocksOverlap('reading')).toBe(true);
+    expect(distillPhaseBlocksOverlap('asking-lead')).toBe(true);
+
+    const dir = makeTmp();
+    const db = openDatabase(':memory:');
+    const store = new Store(db);
+    const settings = new SettingsStore(db);
+    const hub = new Hub();
+    const orch = new Orchestrator(store, hub, settings);
+    const origClaude = runners.claude;
+    const origCodex = runners.codex;
+    let releaseRead: (() => void) | undefined;
+    let releaseRead2: (() => void) | undefined;
+    let releaseLead: (() => void) | undefined;
+    let releaseFallback: (() => void) | undefined;
+
+    try {
+      // 1. Reproduce the exact desktop smoke-test race end-to-end via an actual Orchestrator turn:
+      //    a single read-only chat finishes -> Orchestrator's run-end hook triggers `experience.maybeDream()`
+      //    with `outside=true` -> async `collectSignals()` / `readOutside()` runs -> immediately after
+      //    `!orch.isRunning(conv.id)` is observed, `Orchestrator.busy()` MUST be 0 while `dreaming` is true.
+      const readGate = new Promise<void>((r) => (releaseRead = r));
+      let onReadStart!: () => void;
+      const readEntered = new Promise<void>((r) => (onReadStart = r));
+      let leadCalls = 0;
+
+      Object.assign((orch.experience as unknown as { hooks: ExperienceHooks }).hooks, {
+        tmp: dir,
+        outsideFolders: () => [],
+        readOutside: async () => {
+          onReadStart();
+          await readGate;
+          return [];
+        },
+      });
+      runners.claude = {
+        provider: 'claude',
+        async run({ stateKey, onEvent }) {
+          if (stateKey === 'experience') {
+            leadCalls++;
+            onEvent({ type: 'text', text: '{"actions": [], "summary": "ok"}' });
+            return {};
+          }
+          onEvent({ type: 'text', text: 'Yes, loud and clear.' });
+          return {};
+        },
+      };
+
+      const now = Date.now();
+      const conv: Conversation = {
+        id: 'c_smoke_1',
+        title: 'Desktop app check',
+        createdAt: now,
+        updatedAt: now,
+        settings: { mode: 'roundtable', cwd: dir, permission: 'read-only', autoTeam: false, rounds: 1, maxHops: 4 },
+        agents: [{ id: 'a1', name: 'Claude', provider: 'claude', role: 'Helper' }],
+        agentState: {},
+        worktrees: {},
+        messages: [],
+      };
+      store.create(conv);
+
+      orch.experience.updateSettings({ enabled: true, autoDream: true, outside: true });
+      await orch.send(conv.id, 'Can you hear me?');
+      await vi.waitFor(() => expect(orch.isRunning(conv.id)).toBe(false));
+      await readEntered;
+
+      expect(orch.experience.phase).toBe('reading');
+      expect(orch.experience.dreaming).toBe(true);
+      expect(orch.experience.asking).toBe(false);
+      expect(orch.busy()).toBe(0);
+      expect(orch.anyRunning()).toBe(true);
+      expect(() => orch.experience.dreamNow()).toThrow();
+
+      releaseRead!();
+      await orch.experience.settled();
+      expect(leadCalls).toBe(0);
+      expect(orch.experience.phase).toBe('idle');
+      expect(orch.experience.dreaming).toBe(false);
+      expect(orch.experience.asking).toBe(false);
+      expect(orch.busy()).toBe(0);
+      expect(orch.anyRunning()).toBe(false);
+
+      // 2. Manual dreamNow() transitions reading (busy=0) -> asking-lead (busy=1) -> idle (busy=0) on completion.
+      const readGate2 = new Promise<void>((r) => (releaseRead2 = r));
+      let onReadStart2!: () => void;
+      const readEntered2 = new Promise<void>((r) => (onReadStart2 = r));
+      const leadGate = new Promise<void>((r) => (releaseLead = r));
+      let onLeadStart!: () => void;
+      const leadEntered = new Promise<void>((r) => (onLeadStart = r));
+
+      Object.assign((orch.experience as unknown as { hooks: ExperienceHooks }).hooks, {
+        readOutside: async () => {
+          onReadStart2();
+          await readGate2;
+          return [];
+        },
+      });
+      runners.claude = {
+        provider: 'claude',
+        async run({ onEvent }) {
+          leadCalls++;
+          onLeadStart();
+          await leadGate;
+          onEvent({ type: 'text', text: '{"actions": [], "summary": "done"}' });
+          return {};
+        },
+      };
+
+      orch.experience.dreamNow();
+      await readEntered2;
+      expect(orch.experience.phase).toBe('reading');
+      expect(orch.busy()).toBe(0);
+
+      releaseRead2!();
+      await leadEntered;
+      expect(orch.experience.phase).toBe('asking-lead');
+      expect(orch.experience.asking).toBe(true);
+      expect(orch.busy()).toBe(1);
+
+      releaseLead!();
+      await orch.experience.settled();
+      expect(leadCalls).toBe(1);
+      expect(orch.experience.phase).toBe('idle');
+      expect(orch.experience.asking).toBe(false);
+      expect(orch.busy()).toBe(0);
+
+      // 3. Fallback candidate: when preferred distill lead fails, asking stays true through the fallback lead
+      //    and resets to 0 once the fallback completes.
+      Object.assign((orch.experience as unknown as { hooks: ExperienceHooks }).hooks, {
+        readOutside: async () => [],
+      });
+      settings.setLead({ provider: 'claude' });
+      settings.setLeadByKind({ distill: { provider: 'codex' } });
+      const fallbackGate = new Promise<void>((r) => (releaseFallback = r));
+      let onFallbackStart!: () => void;
+      const fallbackEntered = new Promise<void>((r) => (onFallbackStart = r));
+      let preferredSawAsking = false;
+      runners.codex = {
+        provider: 'codex',
+        async run() {
+          preferredSawAsking = orch.experience.asking && orch.busy() === 1;
+          throw new Error('preferred distill lead failed');
+        },
+      };
+      runners.claude = {
+        provider: 'claude',
+        async run({ onEvent }) {
+          onFallbackStart();
+          await fallbackGate;
+          onEvent({ type: 'text', text: '{"actions": [], "summary": "fallback ok"}' });
+          return {};
+        },
+      };
+      orch.experience.dreamNow();
+      await fallbackEntered;
+      expect(preferredSawAsking).toBe(true);
+      expect(orch.experience.phase).toBe('asking-lead');
+      expect(orch.experience.asking).toBe(true);
+      expect(orch.busy()).toBe(1);
+      releaseFallback!();
+      await orch.experience.settled();
+      expect(orch.experience.phase).toBe('idle');
+      expect(orch.experience.asking).toBe(false);
+      expect(orch.busy()).toBe(0);
+      settings.setLeadByKind({});
+
+      // 4. Lead failure resets asking/busy back to 0.
+      runners.claude = {
+        provider: 'claude',
+        async run() {
+          throw new Error('simulated lead failure');
+        },
+      };
+      orch.experience.dreamNow();
+      await orch.experience.settled();
+      expect(orch.experience.phase).toBe('idle');
+      expect(orch.experience.asking).toBe(false);
+      expect(orch.busy()).toBe(0);
+
+      // 5. Disabling experience distillation mid-ask aborts and resets asking/busy back to 0.
+      let onAbortLeadStart!: () => void;
+      const abortLeadEntered = new Promise<void>((r) => (onAbortLeadStart = r));
+      runners.claude = {
+        provider: 'claude',
+        async run({ signal }) {
+          onAbortLeadStart();
+          await new Promise<void>((resolve) => {
+            if (signal?.aborted) return resolve();
+            signal?.addEventListener('abort', () => resolve(), { once: true });
+          });
+          return {};
+        },
+      };
+      orch.experience.dreamNow();
+      await abortLeadEntered;
+      expect(orch.busy()).toBe(1);
+      orch.experience.updateSettings({ enabled: false });
+      await vi.waitFor(() => expect(orch.experience.dreaming).toBe(false));
+      expect(orch.experience.phase).toBe('idle');
+      expect(orch.experience.asking).toBe(false);
+      expect(orch.busy()).toBe(0);
+    } finally {
+      releaseRead?.();
+      releaseRead2?.();
+      releaseLead?.();
+      releaseFallback?.();
+      runners.claude = origClaude;
+      runners.codex = origCodex;
+      orch.stopAll();
+      await orch.settled(5_000);
+      db.close();
+    }
   });
 });

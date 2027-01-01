@@ -16937,6 +16937,33 @@ def Laws.distill_outside_off_when_outside_disabled(enabled):
 def Laws.distilled_skill_always_activates_on_demand():
   {==}
 
+def Laws.distill_idle_never_busy():
+  {==}
+
+def Laws.distill_reading_never_busy():
+  {==}
+
+def Laws.distill_asking_lead_is_busy():
+  {==}
+
+def Laws.distill_idle_does_not_block_overlap():
+  {==}
+
+def Laws.distill_reading_still_blocks_overlap():
+  {==}
+
+def Laws.distill_asking_lead_blocks_overlap():
+  {==}
+
+def Laws.distill_busy_implies_overlap_blocked(phase):
+  match phase:
+    case Exp.PhaseIdle{}:
+      {==}
+    case Exp.PhaseReading{}:
+      {==}
+    case Exp.PhaseAskingLead{}:
+      {==}
+
 # --- 31. Lead Member Evals: Safety Gates & Selective Prediction -------------
 
 def nat_le_step_monotone(thr: Nat, conf: Nat) -> {Bool.or(Bool.not(LeadEval.nat_le(1n+thr, conf)), LeadEval.nat_le(thr, conf)) == True{} : Bool}:

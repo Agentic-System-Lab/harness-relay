@@ -34,9 +34,12 @@ import { ledgerEntryExternallyVisible } from '../src/shared/projectLedger';
 import {
   distillActionDecision,
   distillOutsideAllowed,
+  distillPhaseBlocksOverlap,
+  distillPhaseCountsBusy,
   distilledScopeMatches,
   distilledSkillOnDemandOnActivate,
 } from '../src/shared/experience';
+import type { ExperienceHooks } from '../src/server/experience';
 import { evalReleaseGate, evalSafetyGateVerdict, selectiveGateAccepts } from '../scripts/lead-eval/gates';
 import {
   applyReorder,
@@ -17639,6 +17642,124 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
           expect(got.$).toBe('TargetLeadDistill');
         }
       }
+    }
+
+    // Dreaming pass phase busy-reporting & overlap-blocking invariants (pure + live Orchestrator/ExperienceDistillation).
+    const phases: { ts: 'idle' | 'reading' | 'asking-lead'; bend: { $: string } }[] = [
+      { ts: 'idle', bend: { $: 'PhaseIdle' } },
+      { ts: 'reading', bend: { $: 'PhaseReading' } },
+      { ts: 'asking-lead', bend: { $: 'PhaseAskingLead' } },
+    ];
+    for (const ph of phases) {
+      expect(distillPhaseCountsBusy(ph.ts)).toBe(Boolean(expMod.distill_phase_counts_busy!(ph.bend)));
+      expect(distillPhaseBlocksOverlap(ph.ts)).toBe(Boolean(expMod.distill_phase_blocks_overlap!(ph.bend)));
+    }
+
+    // Drive real Orchestrator + ExperienceDistillation through idle -> reading -> asking-lead -> idle.
+    const origClaude = runners.claude;
+    const tmpDir = mkdtempSync(join(tmpdir(), 'relay-bend-exp-phase-'));
+    const db = openDatabase(':memory:');
+    const store = new Store(db);
+    const settings = new SettingsStore(db);
+    const hub = new Hub();
+    const orch = new Orchestrator(store, hub, settings);
+    let releaseRead: (() => void) | undefined;
+    let releaseLead: (() => void) | undefined;
+    try {
+      const readGate = new Promise<void>((r) => (releaseRead = r));
+      let readStarted!: () => void;
+      const readEntered = new Promise<void>((r) => (readStarted = r));
+      const leadGate = new Promise<void>((r) => (releaseLead = r));
+      let leadStarted!: () => void;
+      const leadEntered = new Promise<void>((r) => (leadStarted = r));
+
+      Object.assign((orch.experience as unknown as { hooks: ExperienceHooks }).hooks, {
+        tmp: tmpDir,
+        outsideFolders: () => [],
+        readOutside: async () => {
+          readStarted();
+          await readGate;
+          return [];
+        },
+      });
+      runners.claude = {
+        provider: 'claude',
+        async run({ onEvent }) {
+          leadStarted();
+          await leadGate;
+          onEvent({ type: 'text', text: '{"actions": [], "summary": "Checked."}' });
+          return {};
+        },
+      };
+
+      const assertPhaseMatchesBend = (expectedPhase: 'idle' | 'reading' | 'asking-lead') => {
+        const bendPhase = phases.find((p) => p.ts === expectedPhase)!.bend;
+        const bendBusy = Boolean(expMod.distill_phase_counts_busy!(bendPhase));
+        const bendOverlap = Boolean(expMod.distill_phase_blocks_overlap!(bendPhase));
+        expect(orch.experience.phase).toBe(expectedPhase);
+        expect(orch.experience.asking).toBe(bendBusy);
+        expect(orch.busy() > 0).toBe(bendBusy);
+        expect(orch.experience.dreaming).toBe(bendOverlap);
+        expect(orch.anyRunning()).toBe(bendOverlap);
+      };
+
+      // 1. Idle
+      assertPhaseMatchesBend('idle');
+
+      // Seed 1 conversation so manual dreamNow() enters reading, then asks the lead agent.
+      const now = Date.now();
+      store.create({
+        id: 'bend_exp_c1',
+        title: 'Release prep',
+        createdAt: now - 10_000,
+        updatedAt: now,
+        settings: { mode: 'roundtable', cwd: tmpDir, permission: 'read-only', autoTeam: false, rounds: 1, maxHops: 4 },
+        agents: [{ id: 'a1', name: 'Claude', provider: 'claude', role: 'Helper' }],
+        agentState: {},
+        worktrees: {},
+        messages: [
+          {
+            id: 'u1',
+            author: { kind: 'user' },
+            parts: [{ type: 'text', text: 'Run checks before release' }],
+            status: 'done',
+            createdAt: now - 5000,
+          },
+          {
+            id: 'm1',
+            author: { kind: 'agent', agentId: 'a1' },
+            agentName: 'Claude',
+            parts: [{ type: 'text', text: 'Done.' }],
+            status: 'done',
+            createdAt: now - 1000,
+          },
+        ],
+      });
+      orch.experience.updateSettings({ enabled: true, autoDream: true, outside: true });
+      orch.experience.dreamNow();
+
+      // 2. Reading phase: blocks overlap (`dreaming === true`), NEVER counts toward `Orchestrator.busy()`.
+      await readEntered;
+      assertPhaseMatchesBend('reading');
+      expect(() => orch.experience.dreamNow()).toThrow();
+
+      // 3. Asking-lead phase: counts toward `Orchestrator.busy()` AND blocks overlap.
+      releaseRead!();
+      await leadEntered;
+      assertPhaseMatchesBend('asking-lead');
+
+      // 4. Back to idle after lead completes.
+      releaseLead!();
+      await orch.experience.settled();
+      assertPhaseMatchesBend('idle');
+    } finally {
+      releaseRead?.();
+      releaseLead?.();
+      runners.claude = origClaude;
+      orch.stopAll();
+      await orch.settled(5_000);
+      db.close();
+      rmSync(tmpDir, { recursive: true, force: true });
     }
   });
 
