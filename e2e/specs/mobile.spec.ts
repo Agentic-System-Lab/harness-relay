@@ -1959,7 +1959,7 @@ test.describe('on a phone', () => {
                   [document.documentElement, ...document.querySelectorAll<HTMLElement>('*')]
                     .filter(
                       (el) =>
-                        !el.matches('.settings-categories > ul, .cli-picker, .example-pills, textarea, pre') &&
+                        !el.matches('.settings-categories > ul, .example-pills, textarea, pre') &&
                         el.scrollWidth > el.clientWidth + 1 &&
                         (el === document.documentElement || ['auto', 'scroll'].includes(getComputedStyle(el).overflowX)),
                     )
@@ -2449,28 +2449,87 @@ test.describe('on a phone', () => {
     }
   });
 
-  test("on a narrow phone, voice input's languages stay on one row that scrolls sideways, in either language", async ({ page, relay }) => {
-    const row = page.locator('.segmented.voice-languages');
-    for (const lang of ['en', 'zh-TW'] as const) {
-      await page.evaluate((l) => localStorage.setItem('relay:lang', l), lang);
+  test('Lead member CLI, Tool library memory scope, and voice recognition language use native dropdowns across all device sizes, in either language', async ({
+    page,
+    relay,
+  }) => {
+    const widths = [280, 320, 390, 768, 1024, 1280];
+    const checkSelectFits = async (sel: Locator, desc: string) => {
+      await expect(sel, desc).toBeVisible();
+      const box = await sel.boundingBox();
+      expect(box, desc).toBeTruthy();
+      expect(box!.height, `${desc} touch height`).toBeGreaterThanOrEqual(44);
+      expect(await sel.evaluate((el) => el.scrollWidth <= el.clientWidth + 1), `${desc} no self scroll`).toBe(true);
+      expect(
+        await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth),
+        `${desc} page no sideways scroll`,
+      ).toBeLessThanOrEqual(1);
+    };
+
+    for (const [lang, theme] of [
+      ['en', 'light'],
+      ['zh-TW', 'dark'],
+    ] as const) {
+      await page.evaluate(
+        ([l, th]) => {
+          localStorage.setItem('relay:lang', l);
+          localStorage.setItem('relay:theme', th);
+        },
+        [lang, theme] as const,
+      );
+
+      // 1. Settings → Members → Lead member CLI dropdown (`select.cli-picker`).
+      await page.setViewportSize(viewport);
+      await page.goto(`${relay.base}/#/settings/lead`);
+      await page.reload();
+      const leadSelect = page.locator('#settings-lead select.cli-picker');
+      await expect(page.locator('#settings-lead .segmented.cli-picker')).toHaveCount(0);
+      for (const width of widths) {
+        await page.setViewportSize({ width, height: 640 });
+        await checkSelectFits(leadSelect, `Lead CLI (${lang}/${theme}) at ${width}px`);
+        // Brand color dot sits vertically centered inside the dropdown wrapper.
+        const dotDelta = await page.locator('#settings-lead .cli-picker-wrap').evaluate((wrap) => {
+          const dot = wrap.querySelector<HTMLElement>('.cli-picker-dot')!.getBoundingClientRect();
+          const sel = wrap.querySelector<HTMLElement>('select.cli-picker')!.getBoundingClientRect();
+          return Math.abs(dot.top + dot.height / 2 - (sel.top + sel.height / 2));
+        });
+        expect(dotDelta, `Lead CLI dot vertical alignment at ${width}px`).toBeLessThanOrEqual(1);
+      }
+
+      // 2. Settings → Tools → Tool library → Memory scope dropdown (`select.memory-scopes`).
+      await page.setViewportSize(viewport);
+      await page.goto(`${relay.base}/#/settings/tools`);
+      const memDetails = page.locator('#settings-tools details.library-category', {
+        hasText: lang === 'en' ? en.tools.memory : zhTW.tools.memory,
+      });
+      if (!(await memDetails.evaluate((d) => (d as HTMLDetailsElement).open))) {
+        await memDetails.locator('> summary').click();
+      }
+      const memSelect = memDetails.locator('select.memory-scopes');
+      await expect(memDetails.locator('.segmented.memory-scopes')).toHaveCount(0);
+      for (const width of widths) {
+        await page.setViewportSize({ width, height: 640 });
+        await checkSelectFits(memSelect, `Memory scope (${lang}/${theme}) at ${width}px`);
+      }
+
+      // 3. Settings → Advanced → Voice input → Recognition language dropdown (`select.voice-languages`).
       await page.setViewportSize(viewport);
       await page.goto(`${relay.base}/#/settings/voice`);
-      await page.reload();
-      await expect(row.locator('button')).toHaveCount(4);
-      for (const width of [320, 280]) {
+      const voiceSelect = page.locator('#settings-voice select.voice-languages');
+      await expect(page.locator('#settings-voice .segmented.voice-languages')).toHaveCount(0);
+      await expect(voiceSelect.locator('option')).toHaveCount(4);
+      for (const width of widths) {
         await page.setViewportSize({ width, height: 640 });
-        const line = await row
-          .locator('button')
-          .evaluateAll((bs) => [...new Set(bs.map((b) => Math.round(b.getBoundingClientRect().top)))]);
-        expect(line, `${lang} at ${width}px`).toHaveLength(1);
-        // Each name whole, on one line of its own; the row scrolls, the page does not.
-        expect(await row.locator('button').evaluateAll((bs) => bs.every((b) => b.scrollHeight <= b.clientHeight + 1))).toBe(true);
-        expect(await row.evaluate((el) => el.scrollWidth > el.clientWidth)).toBe(true);
-        expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(
-          1,
-        );
+        await checkSelectFits(voiceSelect, `Voice language (${lang}/${theme}) at ${width}px`);
       }
     }
+
+    // Verify selecting a language through the dropdown persists to the server.
+    const voiceSelect = page.locator('#settings-voice select.voice-languages');
+    await voiceSelect.selectOption('zh');
+    await expect(voiceSelect).toHaveValue('zh');
+    await page.reload();
+    await expect(page.locator('#settings-voice select.voice-languages')).toHaveValue('zh');
   });
 
   test("on a narrow phone, a new schedule of any kind does not scroll sideways, in either language, nor does a chat's Automation", async ({

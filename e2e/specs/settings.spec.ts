@@ -208,12 +208,13 @@ test.describe('first ready member becomes lead automatically', () => {
     const lead = page.locator('#settings-lead');
     await expect(lead).toBeVisible();
     const adopted = (['opencode', 'goose'] as const).find((p) => belowFull(p));
+    const leadSelect = lead.getByRole('combobox', { name: 'Lead member' });
     if (adopted) {
-      await expect(lead.getByRole('radio', { name: adopted === 'opencode' ? 'OpenCode' : 'Goose', exact: true })).toBeChecked();
+      await expect(leadSelect).toHaveValue(adopted);
       await expect(lead.locator('.warn-line')).toHaveCount(0);
     } else {
       // None adopted: the lead member stays the default, Claude Code, which is not installed here, and the card says so.
-      await expect(lead.getByRole('radio', { name: 'Anthropic Claude Code', exact: true })).toBeChecked();
+      await expect(leadSelect).toHaveValue('claude');
       await expect(lead.locator('.warn-line')).toBeVisible();
     }
     expect((await relay.api<{ lead: { provider: string } }>('/api/settings')).lead.provider).toBe(adopted ?? 'claude');
@@ -821,7 +822,7 @@ test.describe('settings', () => {
       await expect(note).toHaveCount(0);
 
       const lead = page.locator('#settings-lead');
-      await lead.getByRole('radio', { name: 'Cline', exact: true }).click();
+      await lead.getByRole('combobox', { name: 'Lead member' }).selectOption('cline');
       await expect(lead.locator('.model-picker-note')).toBeVisible();
       await expect(lead.locator('.model-picker-note')).toContainText("Cline does not use this endpoint's context window");
 
@@ -877,7 +878,7 @@ test.describe('settings', () => {
     await page.getByRole('link', { name: 'Settings', exact: true }).click();
     const lead = page.locator('#settings-lead');
     await expect(lead.getByRole('button', { name: 'Save', exact: true })).toHaveCount(0);
-    await lead.getByRole('radio', { name: 'OpenAI Codex' }).click();
+    await lead.getByRole('combobox', { name: 'Lead member' }).selectOption('codex');
     await expect(lead.locator('.saved-note')).toHaveText('Saved');
     await page.getByRole('button', { name: 'New chat' }).first().click();
     await expect(page.getByText(/OpenAI Codex will choose a team/)).toBeVisible();

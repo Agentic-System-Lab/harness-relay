@@ -143,6 +143,8 @@ import {
   buttonStylePolicy,
   buttonWrapValid,
   cssPlacementValid,
+  dropdownPickerPolicy,
+  dropdownPickerValid,
   effectiveOverflowX,
   requiredOverflowX,
   requiredStylesheetLoad,
@@ -155,8 +157,11 @@ import {
   stylesheetLoaded,
   type ButtonLabelKind,
   type ComponentMount,
+  type DropdownPickerKind,
   type HeaderControlKind,
   type OverflowXPolicy,
+  type PickerControlKind,
+  type PickerSpec,
   type PointerKind,
   type RadiusPolicy,
   type ScrollBoxSpec,
@@ -164,6 +169,7 @@ import {
   type SettingsScrollCard,
   type SidePanelKind,
   type StylesheetLoad,
+  type ViewportClass,
   type WrapPolicy,
 } from '../src/web/sideFollowUp';
 import {
@@ -13040,6 +13046,124 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
             ).toBe(true);
           }
         }
+      }
+    }
+
+    // 7. Exhaustive uniform dropdown-picker policy cross-check (Bend <-> TS) across all viewport sizes
+    //    and pointer types, plus real TSX & CSS source audit for CliPicker, VoiceSettings, and ToolsSettings.
+    const pickerTag: Record<DropdownPickerKind, string> = {
+      cli: 'PickerCli',
+      'voice-language': 'PickerVoiceLanguage',
+      'memory-scope': 'PickerMemoryScope',
+    };
+    const viewportTag: Record<ViewportClass, string> = {
+      'narrow-phone': 'ViewportNarrowPhone',
+      phone: 'ViewportPhone',
+      tablet: 'ViewportTablet',
+      desktop: 'ViewportDesktop',
+    };
+    const controlTag: Record<PickerControlKind, string> = {
+      'native-select': 'ControlNativeSelect',
+      'horizontal-segmented': 'ControlHorizontalSegmented',
+    };
+    const pickers: DropdownPickerKind[] = ['cli', 'voice-language', 'memory-scope'];
+    const viewports: ViewportClass[] = ['narrow-phone', 'phone', 'tablet', 'desktop'];
+    const controls: PickerControlKind[] = ['native-select', 'horizontal-segmented'];
+    const pickerSpecToBend = (s: PickerSpec) => ({
+      $: 'PickerSpec',
+      control: { $: controlTag[s.control] },
+      horizontal_scroll: s.horizontalScroll,
+      touch_height_44: s.touchHeight44,
+      preserves_paused_guard: s.preservesPausedGuard,
+    });
+    for (const picker of pickers) {
+      for (const viewport of viewports) {
+        for (const pointer of pointers) {
+          const tsSpec = dropdownPickerPolicy(picker, viewport, pointer);
+          const bendSpec = ui.dropdown_picker_policy!(
+            { $: pickerTag[picker] },
+            { $: viewportTag[viewport] },
+            { $: pointerTag[pointer] },
+          ) as {
+            control: { $: string };
+            horizontal_scroll: boolean;
+            touch_height_44: boolean;
+            preserves_paused_guard: boolean;
+          };
+          expect(controlTag[tsSpec.control]).toBe(bendSpec.control.$);
+          expect(tsSpec.horizontalScroll).toBe(bendSpec.horizontal_scroll);
+          expect(tsSpec.touchHeight44).toBe(bendSpec.touch_height_44);
+          expect(tsSpec.preservesPausedGuard).toBe(bendSpec.preserves_paused_guard);
+          expect(dropdownPickerValid(pointer, tsSpec)).toBe(true);
+          expect(ui.dropdown_picker_valid!({ $: pointerTag[pointer] }, bendSpec)).toBe(true);
+        }
+      }
+    }
+    for (const pointer of pointers) {
+      for (const control of controls) {
+        for (const horizontalScroll of [false, true]) {
+          for (const touchHeight44 of [false, true]) {
+            for (const preservesPausedGuard of [false, true]) {
+              const spec: PickerSpec = { control, horizontalScroll, touchHeight44, preservesPausedGuard };
+              const tsValid = dropdownPickerValid(pointer, spec);
+              const bendValid = ui.dropdown_picker_valid!({ $: pointerTag[pointer] }, pickerSpecToBend(spec));
+              expect(tsValid, `dropdownPickerValid(${pointer}, ${JSON.stringify(spec)})`).toBe(bendValid);
+            }
+          }
+        }
+      }
+    }
+
+    // Real TSX + CSS verification for CliPicker, VoiceSettings recognition language, and ToolsSettings memory scopes.
+    const cliPickerTsx = readFileSync(join(webDir, 'components/CliPicker.tsx'), 'utf8');
+    const voiceSettingsTsx = readFileSync(join(webDir, 'components/VoiceSettings.tsx'), 'utf8');
+    const toolsSettingsTsx = readFileSync(join(webDir, 'components/ToolsSettings.tsx'), 'utf8');
+    const stylesClean = stripComments(cssFiles.styles);
+    expect(stylesClean).not.toMatch(/\.segmented\.cli-picker\b/);
+    expect(stylesClean).not.toMatch(/\.segmented\.voice-languages\b/);
+    const hasCoarseSelect44 =
+      /select\.cli-picker[\s\S]*?min-height:\s*44px\s*;/.test(stylesCoarseMedia) &&
+      /select\.voice-languages[\s\S]*?min-height:\s*44px\s*;/.test(stylesCoarseMedia) &&
+      /select\.memory-scopes[\s\S]*?min-height:\s*44px\s*;/.test(stylesCoarseMedia);
+    expect(hasCoarseSelect44, 'coarse-pointer min-height: 44px for all three dropdown pickers').toBe(true);
+
+    const realPickerSpecs: Record<DropdownPickerKind, PickerSpec> = {
+      cli: {
+        control:
+          /<select\b[^>]*className="cli-picker"/.test(cliPickerTsx) && !cliPickerTsx.includes('segmented cli-picker')
+            ? 'native-select'
+            : 'horizontal-segmented',
+        horizontalScroll: /overflow-x:\s*(?:auto|scroll)/.test(ruleBody(topLevelFiles.styles, 'select.cli-picker')),
+        touchHeight44: hasCoarseSelect44,
+        preservesPausedGuard:
+          cliPickerTsx.includes('memberCanBeAssigned') &&
+          /disabled=\{disabled\}/.test(cliPickerTsx) &&
+          /!memberCanBeAssigned\(\{\s*paused,\s*alreadyOnSameProvider:\s*false\s*\}\)/.test(cliPickerTsx),
+      },
+      'voice-language': {
+        control:
+          /<select\b[^>]*className="voice-languages"/.test(voiceSettingsTsx) && !voiceSettingsTsx.includes('segmented voice-languages')
+            ? 'native-select'
+            : 'horizontal-segmented',
+        horizontalScroll: /overflow-x:\s*(?:auto|scroll)/.test(ruleBody(topLevelFiles.styles, 'select.voice-languages')),
+        touchHeight44: hasCoarseSelect44,
+        preservesPausedGuard: true,
+      },
+      'memory-scope': {
+        control:
+          /<select\b[^>]*className="cli-picker memory-scopes"/.test(toolsSettingsTsx) &&
+          !toolsSettingsTsx.includes('segmented cli-picker memory-scopes')
+            ? 'native-select'
+            : 'horizontal-segmented',
+        horizontalScroll: /overflow-x:\s*(?:auto|scroll)/.test(ruleBody(topLevelFiles.styles, 'select.cli-picker')),
+        touchHeight44: hasCoarseSelect44,
+        preservesPausedGuard: true,
+      },
+    };
+    for (const picker of pickers) {
+      for (const pointer of pointers) {
+        expect(dropdownPickerValid(pointer, realPickerSpecs[picker]), `real ${picker} picker on ${pointer}`).toBe(true);
+        expect(ui.dropdown_picker_valid!({ $: pointerTag[pointer] }, pickerSpecToBend(realPickerSpecs[picker]))).toBe(true);
       }
     }
   });

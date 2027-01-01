@@ -6101,7 +6101,7 @@ export const en: Messages = {
     addSelected: (n) => `Add ${n}`,
     memory: 'Memory',
     memoryHint:
-      "Notes for members, such as your preferences and project conventions, put in members' briefings in every conversation. Everyone gets \"All members\"; each CLI's tab goes only to that CLI's members, after the shared part.",
+      "Notes for members, such as your preferences and project conventions, put in members' briefings in every conversation. Everyone gets \"All members\"; each CLI's entry goes only to that CLI's members, after the shared part.",
     memoryFor: (scope) => `Memory: ${scope}`,
     memoryPlaceholder: 'For example: Lead with the conclusion. Indent code with 2 spaces.',
     checksDefault: 'Default team checks',

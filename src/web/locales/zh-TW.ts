@@ -5949,7 +5949,7 @@ export const zhTW = {
     addSelected: (n: number) => `加入 ${n} 個`,
     memory: '記憶',
     memoryHint:
-      '寫給成員的筆記，例如你的偏好和專案慣例，每個對話都會放進成員的說明裡。「所有成員」每個人都收到；各 CLI 的分頁只給該 CLI 的成員，接在共用記憶後面。',
+      '寫給成員的筆記，例如你的偏好和專案慣例，每個對話都會放進成員的說明裡。「所有成員」每個人都收到；各 CLI 的選項只給該 CLI 的成員，接在共用記憶後面。',
     memoryFor: (scope: string) => `記憶：${scope}`,
     memoryPlaceholder: '例如：先給結論再說明。程式碼使用 2 個空格縮排。',
     checksDefault: '團隊檢查預設',

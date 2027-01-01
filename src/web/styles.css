@@ -2571,15 +2571,12 @@ p {
   color: var(--danger);
 }
 
-/* A choice of CLI (nine of them, `CliPicker`), of a schedule's kind (five, `.schedule-kinds`), of the
-   permission level (four in a chat, `.levels`) or of voice input's language (four, `.voice-languages`),
-   and the states long-term memory's notes and the suggestions to explore are listed by (three each, in
-   the lead member's card, `.memory-list-head`): one row, each name whole, that scrolls sideways where it
-   does not fit (a 320px phone); the chosen CLI is scrolled into view. */
-.segmented.cli-picker,
+/* A choice of a schedule's kind (five, `.schedule-kinds`), of the permission level (four in a chat,
+   `.levels`), and the states long-term memory's notes and the suggestions to explore are listed by
+   (three each, in the lead member's card, `.memory-list-head`): one row, each name whole, that scrolls
+   sideways where it does not fit (a 320px phone); the chosen item is scrolled into view. */
 .segmented.schedule-kinds,
 .segmented.levels,
-.segmented.voice-languages,
 .memory-list-head .segmented {
   max-width: 100%;
   overflow-x: auto;
@@ -2589,18 +2586,59 @@ p {
 }
 
 /* Spread over the row where they fit, never narrower than their names. */
-.segmented.cli-picker button,
 .segmented.schedule-kinds button,
 .segmented.levels button,
-.segmented.voice-languages button,
 .memory-list-head .segmented button {
   flex: 1 0 auto;
   scroll-snap-align: start;
 }
 
-.segmented.cli-picker button.paused:disabled {
-  opacity: 0.45;
-  cursor: not-allowed;
+/* Native dropdown pickers used across every viewport size (CLI picker, Tool library shared memory
+   scope, and Voice input recognition language): zero horizontal overflow, uniform appearance, and
+   44px touch targets on coarse pointers. */
+.cli-picker-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+  width: 100%;
+  min-width: 0;
+}
+
+.cli-picker-dot {
+  position: absolute;
+  left: 11px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--accent, var(--text));
+  pointer-events: none;
+}
+
+.cli-picker-dot.all {
+  background: var(--muted);
+}
+
+select.cli-picker {
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  padding-left: 26px;
+}
+
+select.voice-languages {
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+}
+
+@media (pointer: coarse) {
+  select.cli-picker,
+  select.voice-languages,
+  select.memory-scopes {
+    min-height: 44px;
+  }
 }
 
 .segmented.wide {
@@ -2613,19 +2651,19 @@ p {
    below its label so adjacent labels cannot collide), and wrap text inside a button only when that
    single label is wider than the entire row (e.g. English labels on a 320px phone). Use :where()
    so .segmented.wide keeps its 440px desktop cap and @media (pointer: coarse) min-width: 44px wins. */
-.voice-row :where(.segmented:not(.voice-languages)),
+.voice-row :where(.segmented),
 .custom-acp-auth-field :where(.segmented) {
   max-width: 100%;
 }
 
-.voice-row :where(.segmented:not(.voice-languages)),
+.voice-row :where(.segmented),
 .custom-acp-auth-field :where(.segmented),
 .segmented.wide:where(:not(.levels):not(.schedule-kinds)) {
   flex-wrap: wrap;
   min-width: 0;
 }
 
-.voice-row :where(.segmented:not(.voice-languages)) button,
+.voice-row :where(.segmented) button,
 .custom-acp-auth-field :where(.segmented) button,
 .segmented.wide:where(:not(.levels):not(.schedule-kinds)) button {
   flex: 1 0 auto;
@@ -12274,20 +12312,6 @@ mark.side-follow-up-mark.flash {
   flex-wrap: wrap;
   gap: 8px;
   margin-top: 4px;
-}
-
-.memory-scopes button {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-}
-
-.scope-dot {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: var(--accent, var(--text));
 }
 
 /* Picking skills from a folder */
