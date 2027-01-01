@@ -12480,6 +12480,78 @@ def Laws.settings_scroll_overflow_always_scrolls_for_canonical(card, compact):
     case UiLayout.CardShares{} False{}:
       {==}
 
+def Laws.dropdown_picker_canonical_policy_valid(picker, viewport, pointer):
+  match picker viewport pointer:
+    case _ _ UiLayout.PointerFine{}:
+      {==}
+    case _ _ UiLayout.PointerCoarse{}:
+      {==}
+
+def Laws.dropdown_picker_always_native_select(picker, viewport, pointer):
+  match picker viewport pointer:
+    case _ _ UiLayout.PointerFine{}:
+      {==}
+    case _ _ UiLayout.PointerCoarse{}:
+      {==}
+
+def Laws.dropdown_picker_never_horizontal_scroll(picker, viewport, pointer):
+  match picker viewport pointer:
+    case _ _ UiLayout.PointerFine{}:
+      {==}
+    case _ _ UiLayout.PointerCoarse{}:
+      {==}
+
+def Laws.dropdown_picker_segmented_never_valid(pointer, hscroll, touch_44, guard):
+  match pointer:
+    case UiLayout.PointerFine{}:
+      {==}
+    case UiLayout.PointerCoarse{}:
+      {==}
+
+def Laws.dropdown_picker_horizontal_scroll_never_valid(pointer, ctrl, touch_44, guard):
+  match pointer ctrl:
+    case UiLayout.PointerFine{} UiLayout.ControlNativeSelect{}:
+      {==}
+    case UiLayout.PointerFine{} UiLayout.ControlHorizontalSegmented{}:
+      {==}
+    case UiLayout.PointerCoarse{} UiLayout.ControlNativeSelect{}:
+      {==}
+    case UiLayout.PointerCoarse{} UiLayout.ControlHorizontalSegmented{}:
+      {==}
+
+def Laws.dropdown_picker_coarse_requires_44(ctrl, hscroll, guard):
+  match ctrl hscroll:
+    case UiLayout.ControlNativeSelect{} False{}:
+      {==}
+    case UiLayout.ControlNativeSelect{} True{}:
+      {==}
+    case UiLayout.ControlHorizontalSegmented{} _:
+      {==}
+
+def Laws.dropdown_picker_missing_paused_guard_never_valid(pointer, ctrl, hscroll, touch_44):
+  match pointer ctrl hscroll touch_44:
+    case UiLayout.PointerFine{} UiLayout.ControlNativeSelect{} False{} _:
+      {==}
+    case UiLayout.PointerFine{} UiLayout.ControlNativeSelect{} True{} _:
+      {==}
+    case UiLayout.PointerFine{} UiLayout.ControlHorizontalSegmented{} _ _:
+      {==}
+    case UiLayout.PointerCoarse{} UiLayout.ControlNativeSelect{} False{} True{}:
+      {==}
+    case UiLayout.PointerCoarse{} UiLayout.ControlNativeSelect{} False{} False{}:
+      {==}
+    case UiLayout.PointerCoarse{} UiLayout.ControlNativeSelect{} True{} _:
+      {==}
+    case UiLayout.PointerCoarse{} UiLayout.ControlHorizontalSegmented{} _ _:
+      {==}
+
+def Laws.dropdown_picker_viewport_uniform(picker, vp1, vp2, pointer):
+  match picker vp1 vp2 pointer:
+    case _ _ _ UiLayout.PointerFine{}:
+      {==}
+    case _ _ _ UiLayout.PointerCoarse{}:
+      {==}
+
 # --- Task map: density, semantic zoom, lineage highlighting, filtering & fullscreen details ---
 
 def Laws.task_map_complex_defaults_compact():

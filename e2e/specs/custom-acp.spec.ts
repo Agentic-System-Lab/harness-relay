@@ -551,9 +551,9 @@ test.describe('custom ACP harnesses', () => {
     );
 
     const memoryCat = await openToolCategory(page, en.tools.memory);
-    const qwenTab = memoryCat.getByRole('tab', { name: 'Qwen Code', exact: true });
-    await expect(qwenTab).toBeVisible();
-    await qwenTab.click();
+    const memSelect = memoryCat.getByRole('combobox', { name: en.tools.memory });
+    await expect(memSelect.locator(`option[value="${qwen.harness.provider}"]`)).toHaveText('Qwen Code');
+    await memSelect.selectOption(qwen.harness.provider);
     const memBox = memoryCat.locator('textarea');
     await memBox.fill('Always output concise unified diffs for Qwen Code.');
     const saveMemoryBtn = memoryCat.getByRole('button', { name: en.common.save });
@@ -561,7 +561,9 @@ test.describe('custom ACP harnesses', () => {
     await expect(saveMemoryBtn).toBeDisabled();
     await page.reload();
     const reloadedMemCat = await openToolCategory(page, en.tools.memory);
-    await reloadedMemCat.getByRole('tab', { name: 'Qwen Code', exact: true }).click();
+    const reloadedMemSelect = reloadedMemCat.getByRole('combobox', { name: en.tools.memory });
+    await expect(reloadedMemSelect.locator(`option[value="${qwen.harness.provider}"]`)).toHaveText('Qwen Code •');
+    await reloadedMemSelect.selectOption(qwen.harness.provider);
     await expect(reloadedMemCat.locator('textarea')).toHaveValue('Always output concise unified diffs for Qwen Code.');
 
     // 4. Cross-device responsive check across 1280px, 768px, 390px, and 320px (en light + zh-TW dark).
@@ -690,8 +692,9 @@ test.describe('custom ACP harnesses', () => {
     const afterMcpRow = afterMcp.locator('.lib-row', { hasText: 'acp-only-mcp' });
     await expect(afterMcpRow).toContainText(en.tools.offByDefault);
     const afterMem = await openToolCategory(page, en.tools.memory);
-    await expect(afterMem.getByRole('tab', { name: 'Qwen Code', exact: true })).toHaveCount(0);
-    await expect(afterMem.getByRole('tab', { name: 'Enterprise ACP Coding Harness', exact: true })).toBeVisible();
+    const afterMemSelect = afterMem.getByRole('combobox', { name: en.tools.memory });
+    await expect(afterMemSelect.locator(`option[value="${qwen.harness.provider}"]`)).toHaveCount(0);
+    await expect(afterMemSelect.locator(`option[value="${longHarness.harness.provider}"]`)).toHaveText('Enterprise ACP Coding Harness');
   });
 
   test.describe('touch targets', () => {

@@ -9265,6 +9265,58 @@ law settings_scroll_overflow_always_scrolls_for_canonical:
   for compact: Bool
   {UiLayout.settings_card_scrolls_when_overflow(True{}, True{}, UiLayout.settings_card_scroll_policy(card, compact)) == True{} : Bool}
 
+law dropdown_picker_canonical_policy_valid:
+  for picker: UiLayout.DropdownPickerKind
+  for viewport: UiLayout.ViewportClass
+  for pointer: UiLayout.PointerKind
+  {UiLayout.dropdown_picker_valid(pointer, UiLayout.dropdown_picker_policy(picker, viewport, pointer)) == True{} : Bool}
+
+law dropdown_picker_always_native_select:
+  for picker: UiLayout.DropdownPickerKind
+  for viewport: UiLayout.ViewportClass
+  for pointer: UiLayout.PointerKind
+  {UiLayout.picker_control(UiLayout.dropdown_picker_policy(picker, viewport, pointer)) == UiLayout.ControlNativeSelect{} : UiLayout.PickerControlKind}
+
+law dropdown_picker_never_horizontal_scroll:
+  for picker: UiLayout.DropdownPickerKind
+  for viewport: UiLayout.ViewportClass
+  for pointer: UiLayout.PointerKind
+  {UiLayout.picker_horizontal_scroll(UiLayout.dropdown_picker_policy(picker, viewport, pointer)) == False{} : Bool}
+
+law dropdown_picker_segmented_never_valid:
+  for pointer: UiLayout.PointerKind
+  for hscroll: Bool
+  for touch_44: Bool
+  for guard: Bool
+  {UiLayout.dropdown_picker_valid(pointer, UiLayout.PickerSpec{UiLayout.ControlHorizontalSegmented{}, hscroll, touch_44, guard}) == False{} : Bool}
+
+law dropdown_picker_horizontal_scroll_never_valid:
+  for pointer: UiLayout.PointerKind
+  for ctrl: UiLayout.PickerControlKind
+  for touch_44: Bool
+  for guard: Bool
+  {UiLayout.dropdown_picker_valid(pointer, UiLayout.PickerSpec{ctrl, True{}, touch_44, guard}) == False{} : Bool}
+
+law dropdown_picker_coarse_requires_44:
+  for ctrl: UiLayout.PickerControlKind
+  for hscroll: Bool
+  for guard: Bool
+  {UiLayout.dropdown_picker_valid(UiLayout.PointerCoarse{}, UiLayout.PickerSpec{ctrl, hscroll, False{}, guard}) == False{} : Bool}
+
+law dropdown_picker_missing_paused_guard_never_valid:
+  for pointer: UiLayout.PointerKind
+  for ctrl: UiLayout.PickerControlKind
+  for hscroll: Bool
+  for touch_44: Bool
+  {UiLayout.dropdown_picker_valid(pointer, UiLayout.PickerSpec{ctrl, hscroll, touch_44, False{}}) == False{} : Bool}
+
+law dropdown_picker_viewport_uniform:
+  for picker: UiLayout.DropdownPickerKind
+  for vp1: UiLayout.ViewportClass
+  for vp2: UiLayout.ViewportClass
+  for pointer: UiLayout.PointerKind
+  {UiLayout.picker_control(UiLayout.dropdown_picker_policy(picker, vp1, pointer)) == UiLayout.picker_control(UiLayout.dropdown_picker_policy(picker, vp2, pointer)) : UiLayout.PickerControlKind}
+
 # --- Task map: density, semantic zoom, lineage highlighting, filtering & fullscreen details (`src/web/taskMap.ts`) ---
 
 law task_map_complex_defaults_compact:

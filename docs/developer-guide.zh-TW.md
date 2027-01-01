@@ -398,7 +398,7 @@ src/
     components/            Sidebar（新對話與它旁邊的 ▾ 選單；新群組覆蓋整個新對話按鈕；搜尋與問首席成員動作列）、SidebarGroups（各段：已釘選、專案、群組、對話；拖放；每一列的 ⋯ 選單）、MenuButton（▾ 與 ⋯ 的選單）、SidebarSearch（搜尋對話框：開啟即分區列出正在進行中、需要你回覆、新回覆的對話，並支援全文搜尋）、LeadAskPanel（全工作區唯讀「快速問首席成員」右側追問面板，沿用私下追問介面、支援背景執行、保留範例提問、語音輸入、完成通知與經驗證的站內導向卡）、
                            Home（app 打開時有動畫的 logo 與標語）、NewChat、TemplateEditor（範本對話框）、TeamEditor、TeamReviser（團隊設定的
                            「請首席 agent 調整」）、LeadAsk（團隊設定、範本編輯器、團隊檢查和排程表單共用的首席 agent 輸入框）、
-                           GroupOrganizer（側邊欄的「整理群組」）、ModelPicker、CliPicker（選 CLI：可水平捲動的一排）、ChatView、
+                           GroupOrganizer（側邊欄的「整理群組」）、ModelPicker、CliPicker（選 CLI：所有尺寸裝置皆為原生下拉式選單）、ChatView、
                            MessageItem（含 plan 卡片）、ChangesCard、Composer、Markdown、
                            SettingsPage、SettingsSearch（設定的搜尋框與它的結果）、UsagePanel（設定頁中帳號的方案用量）、CliFeatures（帳號的 subagent 與 workflow）、CopyButton、Logo、Onboarding（使用導覽）、TourArt（使用導覽每個主題的圖）、TourNudge（首頁詢問要不要看剩下的主題）、CoachingCard（首頁四階段 AI 協作進度卡與安靜情境升級提示）、CoachingNudgeArt（嵌在協作小提示裡的循環 SVG 操作示範小動畫，例如從回覆分支與反白私下追問）、FirstRunSpotlight（首次使用光影聚焦引導遮罩，引導新手從連接第一位成員一路完成第一個新對話）、
                            MemberDots、MemberAvatar（成員原畫風卡通角色、可點擊角色名稱 `MemberIdentity` 與帶微動畫的 `MemberProfileModal` 對話框）、icons、VoiceInput（麥克風、安裝說明對話框、安裝進度）、

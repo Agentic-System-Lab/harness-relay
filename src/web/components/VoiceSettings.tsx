@@ -1,12 +1,11 @@
-import { useEffect, useRef, useState } from 'react';
-import { VOICE_CLOUD_APIS, VOICE_LANGUAGES, VOICE_MODES, type VoiceStatus } from '../../shared/types';
+import { useEffect, useId, useState } from 'react';
+import { VOICE_CLOUD_APIS, VOICE_LANGUAGES, VOICE_MODES, type VoiceLanguage, type VoiceStatus } from '../../shared/types';
 import { api } from '../api';
 import { useI18n } from '../i18n';
 import { siteDocUrl } from '../siteDocs';
 import { useVoiceStatus } from '../useVoice';
 import { formatBytes } from '../util';
 import { diarizationActions, modelActions, offersInstall, setupBytes, voicePill, type VoicePill } from '../voice';
-import { revealChosen } from './CliPicker';
 import { JobProgress } from './VoiceInput';
 import { sectionId, settingsHref } from '../route';
 import { SectionTitle } from './SectionTitle';
@@ -29,14 +28,12 @@ export function VoiceCard({ refreshKey = 0, active = true }: { refreshKey?: numb
   const [busy, setBusy] = useState(false);
   const [bin, setBin] = useState('');
   const [cloudModel, setCloudModel] = useState('');
+  const languageId = useId();
   useEffect(() => setBin(status?.bin ?? ''), [status?.bin]);
   useEffect(() => setCloudModel(status?.cloud.model ?? ''), [status?.cloud.model]);
   useEffect(() => {
     if (active) void refresh();
   }, [active, refreshKey, refresh]);
-  // The languages are one row that scrolls sideways where they do not fit: the chosen one is scrolled into view.
-  const languagesRow = useRef<HTMLDivElement>(null);
-  useEffect(() => revealChosen(languagesRow.current), [status?.language]);
 
   const act = async (fn: () => Promise<VoiceStatus>, ok?: string) => {
     setBusy(true);
@@ -322,22 +319,26 @@ export function VoiceCard({ refreshKey = 0, active = true }: { refreshKey?: numb
       )}
 
       <div className="voice-row">
-        <span className="voice-label">{t.voice.language}</span>
+        <label className="voice-label" htmlFor={languageId}>
+          {t.voice.language}
+        </label>
         <div className="voice-value voice-language">
-          <div ref={languagesRow} className="segmented voice-languages" role="radiogroup" aria-label={t.voice.language}>
+          <select
+            id={languageId}
+            className="voice-languages"
+            value={VOICE_LANGUAGES.includes(status.language) ? status.language : 'auto'}
+            disabled={busy}
+            onChange={(e) => {
+              const next = e.target.value as VoiceLanguage;
+              if (status.language !== next) void act(() => api.updateVoice({ language: next }));
+            }}
+          >
             {VOICE_LANGUAGES.map((l) => (
-              <button
-                key={l}
-                role="radio"
-                aria-checked={status.language === l}
-                className={status.language === l ? 'on' : ''}
-                disabled={busy}
-                onClick={() => status.language !== l && void act(() => api.updateVoice({ language: l }))}
-              >
+              <option key={l} value={l}>
                 {t.voice.languages[l]}
-              </button>
+              </option>
             ))}
-          </div>
+          </select>
           <p className="muted small">{!isCloud && selectedModel?.englishOnly ? t.voice.languageEnglishOnly : t.voice.languageHint}</p>
         </div>
       </div>

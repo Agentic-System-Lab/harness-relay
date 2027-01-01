@@ -476,3 +476,32 @@ export function settingsScrollBoxValid(spec: ScrollBoxSpec): boolean {
 export function settingsCardScrollsWhenOverflow(hasItems: boolean, contentExceedsCap: boolean, spec: ScrollBoxSpec): boolean {
   return hasItems && contentExceedsCap && settingsScrollBoxValid(spec);
 }
+
+export type DropdownPickerKind = 'cli' | 'voice-language' | 'memory-scope';
+export type ViewportClass = 'narrow-phone' | 'phone' | 'tablet' | 'desktop';
+export type PickerControlKind = 'native-select' | 'horizontal-segmented';
+
+export interface PickerSpec {
+  control: PickerControlKind;
+  horizontalScroll: boolean;
+  touchHeight44: boolean;
+  preservesPausedGuard: boolean;
+}
+
+/** Canonical uniform dropdown-picker policy across every viewport size and pointer kind. Mirrors `bend/ui_layout.bend`. */
+export function dropdownPickerPolicy(_picker: DropdownPickerKind, _viewport: ViewportClass, pointer: PointerKind): PickerSpec {
+  return {
+    control: 'native-select',
+    horizontalScroll: false,
+    touchHeight44: pointer === 'coarse',
+    preservesPausedGuard: true,
+  };
+}
+
+/** Whether a picker implementation upholds the uniform dropdown, zero-horizontal-scroll, 44px coarse touch, and paused-guard contract. Mirrors `bend/ui_layout.bend`. */
+export function dropdownPickerValid(pointer: PointerKind, spec: PickerSpec): boolean {
+  if (spec.control !== 'native-select') return false;
+  if (spec.horizontalScroll) return false;
+  if (pointer === 'coarse' && !spec.touchHeight44) return false;
+  return spec.preservesPausedGuard;
+}
