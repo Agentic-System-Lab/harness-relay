@@ -331,9 +331,13 @@ test('converting a group with existing chats plans and adjusts tasks using the g
   await expect(dialog.getByRole('radio', { name: /starts them/ })).toHaveCount(0);
 
   await dialog.getByRole('textbox', { name: en.taskGroup.goalLabel }).fill('Ship Mobile App v1 with auth and home feed.');
+  // Replace the auto-suggested folder chip (arrives after a 250ms debounce) with the prepared repo folder.
+  await expect(dialog.locator('.cwd-chip')).toHaveCount(1);
+  await dialog.locator('.cwd-chip-remove').first().click();
   const rootInput = dialog.getByLabel(en.taskGroup.rootLabel, { exact: true });
   await rootInput.fill(folder);
   await rootInput.press('Enter');
+  await expect(dialog.locator('.cwd-chip')).toHaveCount(1);
   const attach = dialog.getByRole('button', { name: en.composer.attachFilesOrFolder });
   await attach.click();
   const pickFile = page.waitForEvent('filechooser');
