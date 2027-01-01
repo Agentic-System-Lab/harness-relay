@@ -47,8 +47,14 @@ import {
   buildUnifiedOffice,
   computeOfficeLod,
   computeRoomState,
+  officePointerDownAction,
+  officePointerReleaseOutcome,
   partitionOfficeFloors,
+  shouldReleaseLostCapture,
   sliceOfficeWorld,
+  type OfficePointerDevice,
+  type OfficeStageGestureMode,
+  type OfficeStageTarget,
 } from '../src/shared/virtualOffice';
 import { evalReleaseGate, evalSafetyGateVerdict, evalSuiteGateVerdict, selectiveGateAccepts } from '../eval/gates';
 import {
@@ -18402,6 +18408,75 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
           });
           const bendLod = vo.office_lod!(isSingleRoom, isSmallOffice, band.bend) as { $: string };
           expect(bendLod.$, `lod(${isSingleRoom},${isSmallOffice},${band.px})`).toBe(lodToBend[tsLod]);
+        }
+      }
+    }
+
+    // 6. Exhaustive stage touch/pointer gesture state-machine parity (`pointer_down_action`, `should_release_lost_capture`, `pointer_release_outcome`)
+    const devices: { ts: OfficePointerDevice; bend: { $: string } }[] = [
+      { ts: 'touch', bend: { $: 'PtrTouch' } },
+      { ts: 'pen', bend: { $: 'PtrPen' } },
+      { ts: 'mouse-primary', bend: { $: 'PtrMousePrimary' } },
+      { ts: 'mouse-secondary', bend: { $: 'PtrMouseSecondary' } },
+    ];
+    const targets: { ts: OfficeStageTarget; bend: { $: string } }[] = [
+      { ts: 'canvas', bend: { $: 'TargetCanvas' } },
+      { ts: 'svg-interactive', bend: { $: 'TargetSvgInteractive' } },
+      { ts: 'native-control', bend: { $: 'TargetNativeControl' } },
+    ];
+    const actionToBend = { ignore: 'ActionIgnore', 'start-drag': 'ActionStartDrag', 'start-pinch': 'ActionStartPinch' } as const;
+    for (const dev of devices) {
+      for (const tgt of targets) {
+        for (const hasActive of bools) {
+          const tsAction = officePointerDownAction({
+            device: dev.ts,
+            target: tgt.ts,
+            activePointers: hasActive ? 1 : 0,
+          });
+          const bendAction = vo.pointer_down_action!(dev.bend, tgt.bend, hasActive) as { $: string };
+          expect(bendAction.$, `pointerDown(${dev.ts},${tgt.ts},${hasActive})`).toBe(actionToBend[tsAction]);
+        }
+      }
+    }
+
+    for (const isOwnTarget of bools) {
+      for (const stillCaptured of bools) {
+        for (const isTracked of bools) {
+          const tsRelease = shouldReleaseLostCapture({ isOwnTarget, stillCaptured, isTracked });
+          const bendRelease = Boolean(vo.should_release_lost_capture!(isOwnTarget, stillCaptured, isTracked));
+          expect(tsRelease, `lostCapture(${isOwnTarget},${stillCaptured},${isTracked})`).toBe(bendRelease);
+        }
+      }
+    }
+
+    const modes: { ts: OfficeStageGestureMode; bend: { $: string } }[] = [
+      { ts: 'idle', bend: { $: 'ModeIdle' } },
+      { ts: 'drag-pending', bend: { $: 'ModeDragPending' } },
+      { ts: 'drag-panning', bend: { $: 'ModeDragPanning' } },
+      { ts: 'pinch', bend: { $: 'ModePinch' } },
+    ];
+    const remainings = [
+      { count: 0, bend: { $: 'RemZero' } },
+      { count: 1, bend: { $: 'RemOne' } },
+      { count: 2, bend: { $: 'RemMany' } },
+    ] as const;
+    const outcomeToBend = {
+      noop: 'OutcomeNoop',
+      'tap-end': 'OutcomeTapEnd',
+      'commit-and-suppress': 'OutcomeCommitAndSuppress',
+      'pinch-to-pan': 'OutcomePinchToPan',
+      'rebaseline-pinch': 'OutcomeRebaselinePinch',
+    } as const;
+    for (const m of modes) {
+      for (const rem of remainings) {
+        for (const isDragOwner of bools) {
+          const tsOutcome = officePointerReleaseOutcome({
+            mode: m.ts,
+            remainingPointers: rem.count,
+            isDragOwner,
+          });
+          const bendOutcome = vo.pointer_release_outcome!(m.bend, rem.bend, isDragOwner) as { $: string };
+          expect(bendOutcome.$, `release(${m.ts},${rem.count},${isDragOwner})`).toBe(outcomeToBend[tsOutcome]);
         }
       }
     }

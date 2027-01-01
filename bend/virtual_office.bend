@@ -236,3 +236,134 @@ def office_lod(is_single_room: Bool, is_small_office: Bool, px_band: RoomPxBand)
               LodMedium{}
             case PxLarge{}:
               LodFull{}
+
+# Stage pointer & touch pan/pinch gesture state machine (`VirtualOfficeStage.tsx`, `src/shared/virtualOffice.ts`):
+# - Touch browsers grant implicit pointer capture to hit child SVG elements; transferring capture to
+#   `.vo-stage-viewport` emits a bubbling `lostpointercapture` from the child. Only a `lostpointercapture`
+#   targeting the viewport itself while capture is actually lost may release a tracked pointer.
+# - Any non-control touch/pen/primary-mouse pointerdown on the canvas or SVG interactive elements starts
+#   a drag (0 active pointers) or enters pinch (1+ active pointers), so users can pan freely from anywhere
+#   while taps below slop preserve clicks.
+
+type PointerDeviceKind is Data:
+  PtrTouch{}
+  PtrPen{}
+  PtrMousePrimary{}
+  PtrMouseSecondary{}
+
+type StageTargetKind is Data:
+  TargetCanvas{}
+  TargetSvgInteractive{}
+  TargetNativeControl{}
+
+type PointerDownAction is Data:
+  ActionIgnore{}
+  ActionStartDrag{}
+  ActionStartPinch{}
+
+type StageGestureMode is Data:
+  ModeIdle{}
+  ModeDragPending{}
+  ModeDragPanning{}
+  ModePinch{}
+
+type RemainingPointersKind is Data:
+  RemZero{}
+  RemOne{}
+  RemMany{}
+
+type PointerReleaseOutcome is Data:
+  OutcomeNoop{}
+  OutcomeTapEnd{}
+  OutcomeCommitAndSuppress{}
+  OutcomePinchToPan{}
+  OutcomeRebaselinePinch{}
+
+def pointer_down_action(
+  device: PointerDeviceKind,
+  target: StageTargetKind,
+  has_active_pointer: Bool,
+) -> PointerDownAction:
+  match device:
+    case PtrMouseSecondary{}:
+      ActionIgnore{}
+    case PtrTouch{}:
+      match target:
+        case TargetNativeControl{}:
+          ActionIgnore{}
+        case TargetCanvas{}:
+          match has_active_pointer:
+            case True{}:
+              ActionStartPinch{}
+            case False{}:
+              ActionStartDrag{}
+        case TargetSvgInteractive{}:
+          match has_active_pointer:
+            case True{}:
+              ActionStartPinch{}
+            case False{}:
+              ActionStartDrag{}
+    case PtrPen{}:
+      match target:
+        case TargetNativeControl{}:
+          ActionIgnore{}
+        case TargetCanvas{}:
+          match has_active_pointer:
+            case True{}:
+              ActionStartPinch{}
+            case False{}:
+              ActionStartDrag{}
+        case TargetSvgInteractive{}:
+          match has_active_pointer:
+            case True{}:
+              ActionStartPinch{}
+            case False{}:
+              ActionStartDrag{}
+    case PtrMousePrimary{}:
+      match target:
+        case TargetNativeControl{}:
+          ActionIgnore{}
+        case TargetCanvas{}:
+          match has_active_pointer:
+            case True{}:
+              ActionStartPinch{}
+            case False{}:
+              ActionStartDrag{}
+        case TargetSvgInteractive{}:
+          match has_active_pointer:
+            case True{}:
+              ActionStartPinch{}
+            case False{}:
+              ActionStartDrag{}
+
+def should_release_lost_capture(is_own_target: Bool, still_captured: Bool, is_tracked: Bool) -> Bool:
+  Bool.and(is_own_target, Bool.and(Bool.not(still_captured), is_tracked))
+
+def pointer_release_outcome(
+  mode: StageGestureMode,
+  remaining: RemainingPointersKind,
+  is_drag_owner: Bool,
+) -> PointerReleaseOutcome:
+  match mode:
+    case ModeIdle{}:
+      OutcomeNoop{}
+    case ModeDragPending{}:
+      match is_drag_owner:
+        case True{}:
+          OutcomeTapEnd{}
+        case False{}:
+          OutcomeNoop{}
+    case ModeDragPanning{}:
+      match is_drag_owner:
+        case True{}:
+          OutcomeCommitAndSuppress{}
+        case False{}:
+          OutcomeNoop{}
+    case ModePinch{}:
+      match remaining:
+        case RemZero{}:
+          OutcomeCommitAndSuppress{}
+        case RemOne{}:
+          OutcomePinchToPan{}
+        case RemMany{}:
+          OutcomeRebaselinePinch{}

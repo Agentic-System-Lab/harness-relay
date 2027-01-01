@@ -17313,3 +17313,75 @@ def Laws.vo_single_room_always_full_lod(small, px):
 
 def Laws.vo_dense_mobile_overview_drops_to_overview_lod():
   {==}
+
+def Laws.vo_touch_canvas_starts_drag():
+  {==}
+
+def Laws.vo_touch_svg_interactive_starts_drag():
+  {==}
+
+def Laws.vo_native_control_never_starts_stage_gesture(dev, active):
+  match dev:
+    case VOffice.PtrTouch{}:
+      {==}
+    case VOffice.PtrPen{}:
+      {==}
+    case VOffice.PtrMousePrimary{}:
+      {==}
+    case VOffice.PtrMouseSecondary{}:
+      {==}
+
+def Laws.vo_secondary_mouse_never_starts_stage_gesture(target, active):
+  {==}
+
+def Laws.vo_second_touch_canvas_enters_pinch():
+  {==}
+
+def Laws.vo_second_touch_svg_enters_pinch():
+  {==}
+
+def Laws.vo_bubbled_lost_capture_never_aborts_gesture(still_captured, is_tracked):
+  {==}
+
+def Laws.vo_active_capture_never_aborts_gesture(is_own, is_tracked):
+  match is_own:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.vo_untracked_lost_capture_noop(is_own, still_captured):
+  match is_own still_captured:
+    case False{} _:
+      {==}
+    case True{} True{}:
+      {==}
+    case True{} False{}:
+      {==}
+
+def Laws.vo_own_lost_capture_releases_tracked_pointer():
+  {==}
+
+def Laws.vo_pending_drag_release_preserves_tap(rem):
+  {==}
+
+def Laws.vo_panning_drag_release_commits_and_suppresses_click(rem):
+  {==}
+
+def Laws.vo_pinch_to_single_finger_continues_panning(owner):
+  {==}
+
+def Laws.vo_pinch_final_release_commits_and_suppresses_click(owner):
+  {==}
+
+def Laws.vo_pinch_three_fingers_rebaselines(owner):
+  {==}
+
+def Laws.vo_non_owner_pending_drag_release_noop(rem):
+  {==}
+
+def Laws.vo_non_owner_panning_drag_release_noop(rem):
+  {==}
+
+def Laws.vo_idle_release_noop(rem, owner):
+  {==}

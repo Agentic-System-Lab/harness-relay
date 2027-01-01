@@ -1311,3 +1311,60 @@ export function visibleSvgBounds(input: {
 export function rectIntersects(a: SvgRect, b: SvgRect): boolean {
   return a.minX <= b.maxX && a.maxX >= b.minX && a.minY <= b.maxY && a.maxY >= b.minY;
 }
+
+// --- Stage Pointer & Touch Gesture State Machine ---------------------------------
+
+export type OfficePointerDevice = 'touch' | 'pen' | 'mouse-primary' | 'mouse-secondary';
+export type OfficeStageTarget = 'canvas' | 'svg-interactive' | 'native-control';
+export type OfficePointerDownAction = 'ignore' | 'start-drag' | 'start-pinch';
+export type OfficeStageGestureMode = 'idle' | 'drag-pending' | 'drag-panning' | 'pinch';
+export type OfficePointerReleaseOutcome = 'noop' | 'tap-end' | 'commit-and-suppress' | 'pinch-to-pan' | 'rebaseline-pinch';
+
+/** Movement slop (in CSS pixels) before a pointer press commits from tap/click to viewport panning. */
+export function officeDragThresholdPx(pointerType: string): number {
+  return pointerType === 'touch' ? 6 : 4;
+}
+
+/**
+ * Decide how the Virtual Office stage handles a `pointerdown` event.
+ * - Native HTML controls and secondary mouse buttons are always ignored (never tracked, so no ghost pointers).
+ * - Touch, pen, and primary mouse presses anywhere on the SVG canvas — including over rooms, mascots,
+ *   nameplates, room plates, zone labels, and macro banners — start a pending drag (0 active pointers)
+ *   or enter 2-finger pinch (1+ active pointers), so users can pan freely from anywhere while short taps
+ *   below slop still activate click targets normally.
+ */
+export function officePointerDownAction(input: {
+  device: OfficePointerDevice;
+  target: OfficeStageTarget;
+  activePointers: number;
+}): OfficePointerDownAction {
+  if (input.device === 'mouse-secondary') return 'ignore';
+  if (input.target === 'native-control') return 'ignore';
+  return input.activePointers >= 1 ? 'start-pinch' : 'start-drag';
+}
+
+/**
+ * Decide whether a `lostpointercapture` event should release a tracked stage pointer.
+ * Touch devices grant implicit pointer capture to hit child SVG elements; transferring capture to
+ * `.vo-stage-viewport` emits a bubbling `lostpointercapture` from the child. Only a `lostpointercapture`
+ * dispatched on the viewport itself while capture is actually gone may release the pointer.
+ */
+export function shouldReleaseLostCapture(input: { isOwnTarget: boolean; stillCaptured: boolean; isTracked: boolean }): boolean {
+  return input.isOwnTarget && !input.stillCaptured && input.isTracked;
+}
+
+/**
+ * Decide the state transition when a tracked pointer is released (`pointerup` / `pointercancel` / own `lostpointercapture`).
+ */
+export function officePointerReleaseOutcome(input: {
+  mode: OfficeStageGestureMode;
+  remainingPointers: number;
+  isDragOwner: boolean;
+}): OfficePointerReleaseOutcome {
+  if (input.mode === 'idle') return 'noop';
+  if (input.mode === 'drag-pending') return input.isDragOwner ? 'tap-end' : 'noop';
+  if (input.mode === 'drag-panning') return input.isDragOwner ? 'commit-and-suppress' : 'noop';
+  if (input.remainingPointers >= 2) return 'rebaseline-pinch';
+  if (input.remainingPointers === 1) return 'pinch-to-pan';
+  return 'commit-and-suppress';
+}
