@@ -8094,6 +8094,23 @@ details.sub summary {
   flex-wrap: wrap;
 }
 
+.plan-head-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  min-height: 24px;
+}
+
+.plan-head-title > svg {
+  flex: none;
+}
+
+.plan-head-title > strong {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
 /* Its muted words beside the title ("Checked before applying: the folder with @X's result in it") wrap,
    a long name too. */
 .plan-head > .muted {
@@ -17543,8 +17560,9 @@ summary:focus-visible,
     height: 44px;
   }
 
-  /* Elsewhere (a folded team design's View team) the button is itself a finger's height. */
-  .route-choice:not(.composer-context .route-choice),
+  /* Elsewhere (a folded team design's View team) the button is itself a finger's height; an expanded
+     card's top-right Hide keeps the title row's height and extends its 44px touch reach via ::after. */
+  .route-choice:not(.composer-context .route-choice):not(.plan-fold),
   .skill-cancel:not(.composer-context .skill-cancel),
   .schedule-skills-design .small-button {
     min-height: 44px;
@@ -17596,9 +17614,68 @@ summary:focus-visible,
   white-space: nowrap;
 }
 
+/* Expanded foldable team design: keep Hide pinned in the top-right corner beside Team design on
+   every width, moving the lead subtitle onto a full-width second row when the card is narrow. */
+.plan-card:has(> .plan-head > .plan-fold) {
+  container-type: inline-size;
+  container-name: plan-card;
+}
+
+.plan-head:has(> .plan-fold) {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 4px 8px;
+}
+
+.plan-head:has(> .plan-fold) > .plan-head-by {
+  display: flex;
+  align-items: center;
+  min-height: 24px;
+}
+
 .plan-head .plan-fold {
   margin-left: auto;
+  grid-column: -2 / -1;
+  grid-row: 1;
+  justify-self: end;
+  align-self: start;
+  flex: none;
+  white-space: nowrap;
   font-size: 13px;
+  min-height: 24px;
+}
+
+@container plan-card (max-width: 560px) {
+  .plan-head:has(> .plan-fold) {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+
+  .plan-head:has(> .plan-fold) > .plan-head-by {
+    grid-column: 1 / -1;
+    grid-row: 2;
+    min-height: 0;
+    display: block;
+  }
+}
+
+@media (pointer: coarse) {
+  /* Visual height stays aligned with the 24px title row while touch reach extends 44x44 into the
+     card's top/right padding (14px up, 6px down, 12px right) without overlapping controls below. */
+  .plan-head .plan-fold {
+    position: relative;
+    min-height: 24px;
+  }
+
+  .plan-head .plan-fold::after {
+    content: '';
+    position: absolute;
+    top: -14px;
+    right: -12px;
+    left: auto;
+    width: max(44px, calc(100% + 16px));
+    height: 44px;
+  }
 }
 
 /* New chat's examples under the box: pills that put a whole question in it. */

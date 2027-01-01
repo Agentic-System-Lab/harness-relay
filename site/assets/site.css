@@ -5115,13 +5115,36 @@ button.ask-example:hover {
   border: 1px solid var(--border);
   border-radius: 12px;
   background: var(--bg);
+  container-type: inline-size;
+  container-name: mock-plan-card;
 }
 
 .app-mock-plan-head {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
+  display: grid;
+  grid-template-columns: auto auto minmax(0, 1fr) auto;
+  align-items: start;
   gap: 4px 8px;
+}
+
+.app-mock-plan-head > svg {
+  grid-row: 1;
+  align-self: start;
+  margin-top: 3px;
+}
+
+.app-mock-plan-head > b {
+  grid-row: 1;
+  display: inline-flex;
+  align-items: center;
+  min-height: 24px;
+}
+
+.app-mock-plan-head > .app-mock-plan-by {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  min-height: 24px;
+  overflow-wrap: anywhere;
 }
 
 .app-mock-plan-by,
@@ -5150,6 +5173,27 @@ button.ask-example:hover {
 
 .app-mock-plan-head .app-mock-plan-toggle {
   margin-left: auto;
+  grid-column: -2 / -1;
+  grid-row: 1;
+  justify-self: end;
+  align-self: start;
+  display: inline-flex;
+  align-items: center;
+  min-height: 24px;
+  white-space: nowrap;
+}
+
+@container mock-plan-card (max-width: 520px) {
+  .app-mock-plan-head {
+    grid-template-columns: auto minmax(0, 1fr) auto;
+  }
+
+  .app-mock-plan-head > .app-mock-plan-by {
+    grid-column: 1 / -1;
+    grid-row: 2;
+    min-height: 0;
+    display: block;
+  }
 }
 
 html:not(.js) .app-mock-plan-toggle {
@@ -5240,6 +5284,21 @@ html:not(.js) .app-mock-plan-toggle {
 @media (pointer: coarse) {
   .app-mock-plan-toggle {
     min-height: 44px;
+  }
+
+  .app-mock-plan-head .app-mock-plan-toggle {
+    position: relative;
+    min-height: 24px;
+  }
+
+  .app-mock-plan-head .app-mock-plan-toggle::after {
+    content: '';
+    position: absolute;
+    top: -14px;
+    right: -12px;
+    left: auto;
+    width: max(44px, calc(100% + 16px));
+    height: 44px;
   }
 
   .app-mock-plan-folded {
