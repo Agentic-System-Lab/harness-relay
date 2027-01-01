@@ -13401,3 +13401,20 @@ law vo_pinch_to_single_finger_continues_panning:
 law vo_pinch_final_release_commits_and_suppresses_click:
   for owner: Bool
   {VOffice.pointer_release_outcome(VOffice.ModePinch{}, VOffice.RemZero{}, owner) == VOffice.OutcomeCommitAndSuppress{} : VOffice.PointerReleaseOutcome}
+
+law vo_pinch_three_fingers_rebaselines:
+  for owner: Bool
+  {VOffice.pointer_release_outcome(VOffice.ModePinch{}, VOffice.RemMany{}, owner) == VOffice.OutcomeRebaselinePinch{} : VOffice.PointerReleaseOutcome}
+
+law vo_non_owner_pending_drag_release_noop:
+  for rem: VOffice.RemainingPointersKind
+  {VOffice.pointer_release_outcome(VOffice.ModeDragPending{}, rem, False{}) == VOffice.OutcomeNoop{} : VOffice.PointerReleaseOutcome}
+
+law vo_non_owner_panning_drag_release_noop:
+  for rem: VOffice.RemainingPointersKind
+  {VOffice.pointer_release_outcome(VOffice.ModeDragPanning{}, rem, False{}) == VOffice.OutcomeNoop{} : VOffice.PointerReleaseOutcome}
+
+law vo_idle_release_noop:
+  for rem: VOffice.RemainingPointersKind
+  for owner: Bool
+  {VOffice.pointer_release_outcome(VOffice.ModeIdle{}, rem, owner) == VOffice.OutcomeNoop{} : VOffice.PointerReleaseOutcome}

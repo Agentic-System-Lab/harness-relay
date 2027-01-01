@@ -1901,17 +1901,31 @@ export function VirtualOfficeStage({
 
   const scheduleClearSuppressClick = useCallback(() => {
     if (suppressClickTimerRef.current !== null) window.clearTimeout(suppressClickTimerRef.current);
+    // Keep click/dblclick suppressed across slow mobile LOD commits (~380ms); a genuinely new
+    // gesture clears it immediately on the next fresh pointerdown so rapid taps are never lost.
     suppressClickTimerRef.current = window.setTimeout(() => {
       suppressClickTimerRef.current = null;
       suppressClickRef.current = false;
-    }, 80);
+    }, 380);
   }, []);
+
+  // Reset active gesture state if content disappears mid-drag (e.g. a live poll empties a filtered view),
+  // preventing ghost pointers or stuck `is-interacting` state when content later returns.
+  useEffect(() => {
+    if (hasContent) return;
+    pointersRef.current.clear();
+    dragRef.current = null;
+    pinchRef.current = null;
+    clearSuppressClick();
+    setPanning(false);
+    setInteractingDom(false);
+  }, [hasContent, clearSuppressClick, setInteractingDom]);
 
   const startPinchFromPointers = (el: HTMLDivElement) => {
     const entries = [...pointersRef.current.entries()];
     if (entries.length < 2) return;
-    const [id0, p0] = entries[0]!;
-    const [id1, p1] = entries[1]!;
+    const [, p0] = entries[0]!;
+    const [, p1] = entries[1]!;
     const startDist = Math.max(12, Math.hypot(p1.x - p0.x, p1.y - p0.y));
     const rect = el.getBoundingClientRect();
     const startMidX = (p0.x + p1.x) / 2 - (rect.left + rect.width / 2);
@@ -1928,8 +1942,8 @@ export function VirtualOfficeStage({
     dragRef.current = null;
     setPanning(true);
     setInteractingDom(true);
-    // Capture EVERY active pointer so lifting finger 1 outside the viewport never leaks a ghost pointer.
-    for (const pid of [id0, id1]) {
+    // Capture EVERY active pointer (including 3+ fingers) so lifting any finger outside the viewport never leaks a ghost pointer.
+    for (const pid of pointersRef.current.keys()) {
       try {
         el.setPointerCapture(pid);
       } catch {
@@ -1954,15 +1968,21 @@ export function VirtualOfficeStage({
         ? 'svg-interactive'
         : 'canvas';
 
+    // Count distinct *other* tracked pointers so a reused pointerId (e.g. after an OS/chrome interruption)
+    // never falsely triggers 2-finger pinch with only 1 live pointer.
+    const hadSamePointer = pointersRef.current.has(e.pointerId);
+    const otherActivePointers = hadSamePointer ? pointersRef.current.size - 1 : pointersRef.current.size;
+
     const action = officePointerDownAction({
       device,
       target,
-      activePointers: pointersRef.current.size,
+      activePointers: otherActivePointers,
     });
     if (action === 'ignore') return;
 
-    if (pointersRef.current.size === 0) {
+    if (otherActivePointers === 0) {
       clearSuppressClick();
+      pinchRef.current = null;
     }
 
     pointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
@@ -2130,10 +2150,20 @@ export function VirtualOfficeStage({
   // Window-level safety net: clean up uncaptured pointers released outside the viewport or on tab/app blur.
   useEffect(() => {
     const onWindowPointerEnd = (e: PointerEvent) => {
+      const tracked = pointersRef.current.has(e.pointerId) || dragRef.current?.pointerId === e.pointerId;
+      if (!tracked) return;
       const vp = viewportRef.current;
-      if (!vp) return;
-      if (pointersRef.current.has(e.pointerId) || dragRef.current?.pointerId === e.pointerId) {
+      if (vp) {
         releasePointerRef.current(vp, e.pointerId);
+        return;
+      }
+      // Viewport unmounted mid-gesture (e.g. filtered view became empty): clean up tracked state directly.
+      pointersRef.current.delete(e.pointerId);
+      if (dragRef.current?.pointerId === e.pointerId) dragRef.current = null;
+      if (pointersRef.current.size < 2) pinchRef.current = null;
+      if (pointersRef.current.size === 0) {
+        setPanning(false);
+        setInteractingDom(false);
       }
     };
     const onWindowBlur = () => {
@@ -2192,7 +2222,8 @@ export function VirtualOfficeStage({
     if (!suppressClickRef.current) return;
     e.preventDefault();
     e.stopPropagation();
-    clearSuppressClick();
+    // Do NOT clear suppressClickRef here so a paired `dblclick` right after a click-then-drag is also
+    // swallowed by `onDoubleClickCapture`; the next fresh `pointerdown` or fallback timer clears it.
   };
 
   const onDoubleClickCapture = (e: ReactMouseEvent<HTMLDivElement>) => {
@@ -2227,6 +2258,7 @@ export function VirtualOfficeStage({
   }, []);
 
   const handleRoomOpen = useCallback((room: VirtualOfficeRoom) => {
+    if (suppressClickRef.current) return;
     onOpenRoomRef.current?.(room);
   }, []);
 

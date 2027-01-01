@@ -17373,3 +17373,15 @@ def Laws.vo_pinch_to_single_finger_continues_panning(owner):
 
 def Laws.vo_pinch_final_release_commits_and_suppresses_click(owner):
   {==}
+
+def Laws.vo_pinch_three_fingers_rebaselines(owner):
+  {==}
+
+def Laws.vo_non_owner_pending_drag_release_noop(rem):
+  {==}
+
+def Laws.vo_non_owner_panning_drag_release_noop(rem):
+  {==}
+
+def Laws.vo_idle_release_noop(rem, owner):
+  {==}
