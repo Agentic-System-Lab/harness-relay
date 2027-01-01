@@ -22,6 +22,11 @@ import Base
 # 7. External CLI history (`outsideHistory`) is NEVER read unless both Experience Distillation and the
 #    user's `outside` switch are enabled.
 # 8. Newly activated distilled skills ALWAYS register as `on-demand` (never `always-on`).
+# 9. Dreaming pass busy reporting (`DistillPassPhase`): `Orchestrator.busy()` counts a pass ONLY while
+#    the lead agent is actively asked (`PhaseAskingLead`), NEVER while idle (`PhaseIdle`) or while a
+#    background pass is only reading chats and outside sessions (`PhaseReading`, which often stops
+#    before asking anything). Both `PhaseReading` and `PhaseAskingLead` still block overlapping passes
+#    and CLI installs (`distill_phase_blocks_overlap`), so `busy => overlap_blocked` holds always.
 
 type DistillOp is Data:
   OpCreate{}
@@ -78,3 +83,26 @@ def distilled_skill_on_demand_on_activate(is_distilled: Bool) -> Bool:
       True{}
     case False{}:
       False{}
+
+type DistillPassPhase is Data:
+  PhaseIdle{}
+  PhaseReading{}
+  PhaseAskingLead{}
+
+def distill_phase_counts_busy(phase: DistillPassPhase) -> Bool:
+  match phase:
+    case PhaseIdle{}:
+      False{}
+    case PhaseReading{}:
+      False{}
+    case PhaseAskingLead{}:
+      True{}
+
+def distill_phase_blocks_overlap(phase: DistillPassPhase) -> Bool:
+  match phase:
+    case PhaseIdle{}:
+      False{}
+    case PhaseReading{}:
+      True{}
+    case PhaseAskingLead{}:
+      True{}

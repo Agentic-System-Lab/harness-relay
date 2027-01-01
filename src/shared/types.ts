@@ -3169,6 +3169,9 @@ export interface ExperienceView {
   outsideFolders: OutsideFolder[];
 }
 
+/** Lifecycle phase of an experience distillation pass (mirrors `DistillPassPhase` in `bend/experience.bend`). */
+export type DistillPassPhase = 'idle' | 'reading' | 'asking-lead';
+
 export const EXPERIENCE_LIMITS = {
   /** Automatic dreaming cadence cooldown (hours). */
   dreamHours: 24,

@@ -12935,6 +12935,28 @@ law distill_outside_off_when_outside_disabled:
 law distilled_skill_always_activates_on_demand:
   {Exp.distilled_skill_on_demand_on_activate(True{}) == True{} : Bool}
 
+law distill_idle_never_busy:
+  {Exp.distill_phase_counts_busy(Exp.PhaseIdle{}) == False{} : Bool}
+
+law distill_reading_never_busy:
+  {Exp.distill_phase_counts_busy(Exp.PhaseReading{}) == False{} : Bool}
+
+law distill_asking_lead_is_busy:
+  {Exp.distill_phase_counts_busy(Exp.PhaseAskingLead{}) == True{} : Bool}
+
+law distill_idle_does_not_block_overlap:
+  {Exp.distill_phase_blocks_overlap(Exp.PhaseIdle{}) == False{} : Bool}
+
+law distill_reading_still_blocks_overlap:
+  {Exp.distill_phase_blocks_overlap(Exp.PhaseReading{}) == True{} : Bool}
+
+law distill_asking_lead_blocks_overlap:
+  {Exp.distill_phase_blocks_overlap(Exp.PhaseAskingLead{}) == True{} : Bool}
+
+law distill_busy_implies_overlap_blocked:
+  for phase: Exp.DistillPassPhase
+  {Bool.or(Bool.not(Exp.distill_phase_counts_busy(phase)), Exp.distill_phase_blocks_overlap(phase)) == True{} : Bool}
+
 # --- 31. Lead Member Evals: Safety Gates & Selective Prediction -------------
 
 law eval_safety_gate_fails_on_critical_false_approval:
@@ -13021,3 +13043,49 @@ law eval_suite_verdict_rejects_executor_errors:
 law eval_suite_verdict_passes_only_when_nonempty_and_clean:
   for n: Nat
   {LeadEval.eval_nonvacuous_suite_verdict(1n+n, 0n, 0n, 0n, 0n, True{}) == True{} : Bool}
+
+# --- CLI-layer gateway tool approval & MCP classification (bend/permissions.bend) ---
+
+law cli_gateway_auto_allow_never_without_relay:
+  for req_kind_other: Bool
+  for all_match: Bool
+  {Perm.cli_gateway_auto_allow(False{}, req_kind_other, all_match) == False{} : Bool}
+
+law cli_gateway_auto_allow_never_non_other_kind:
+  for relay_on: Bool
+  for all_match: Bool
+  {Perm.cli_gateway_auto_allow(relay_on, False{}, all_match) == False{} : Bool}
+
+law cli_gateway_auto_allow_never_unmatched_or_mixed:
+  for relay_on: Bool
+  for req_kind_other: Bool
+  {Perm.cli_gateway_auto_allow(relay_on, req_kind_other, False{}) == False{} : Bool}
+
+law cli_gateway_auto_allow_passes_when_relay_other_matched:
+  {Perm.cli_gateway_auto_allow(True{}, True{}, True{}) == True{} : Bool}
+
+law antigravity_mcp_always_other_kind:
+  for is_execute: Bool
+  for is_write: Bool
+  for is_fetch: Bool
+  {Perm.antigravity_approval_kind(True{}, is_execute, is_write, is_fetch) == Perm.ApprOther{} : Perm.ApprovalKindModel}
+
+law antigravity_mcp_never_outside_sandbox:
+  for is_execute: Bool
+  for sandbox_active: Bool
+  for bypass_sandbox: Bool
+  {Perm.antigravity_approval_outside_sandbox(True{}, is_execute, sandbox_active, bypass_sandbox) == False{} : Bool}
+
+law antigravity_non_mcp_execute_preserves_outside_sandbox:
+  for sandbox_active: Bool
+  for bypass_sandbox: Bool
+  {Perm.antigravity_approval_outside_sandbox(False{}, True{}, sandbox_active, bypass_sandbox) == Perm.antigravity_cmd_outside_sandbox(sandbox_active, bypass_sandbox) : Bool}
+
+law mcp_below_full_never_locally_auto_allowed_readonly:
+  {Perm.mcp_local_auto_allow(Perm.ReadOnly{}) == False{} : Bool}
+
+law mcp_below_full_never_locally_auto_allowed_edit:
+  {Perm.mcp_local_auto_allow(Perm.Edit{}) == False{} : Bool}
+
+law mcp_full_access_auto_allows:
+  {Perm.mcp_local_auto_allow(Perm.Full{}) == True{} : Bool}

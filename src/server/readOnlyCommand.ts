@@ -103,6 +103,42 @@ const SUMS: ReadOptions = {
   long: ['check', 'quiet', 'status', 'strict', 'tag', 'binary', 'text', 'warn', 'zero', 'algorithm='],
 };
 
+const FD: ReadOptions = {
+  // Strictly exclude -x/-X/--exec/--exec-batch (run commands), -l/--list-details (spawns ls),
+  // --ignore-file (reads arbitrary files), and --base-directory/--search-path (changes search root).
+  flags: 'HIisgpFu0a1L',
+  values: 'detEScj',
+  long: [
+    'hidden',
+    'no-ignore',
+    'no-ignore-vcs',
+    'no-ignore-parent',
+    'ignore-case',
+    'case-sensitive',
+    'glob',
+    'full-path',
+    'fixed-strings',
+    'unrestricted',
+    'print0',
+    'absolute-path',
+    'follow',
+    'prune',
+    'one-file-system',
+    'strip-cwd-prefix',
+    'quiet',
+    'max-depth=',
+    'min-depth=',
+    'exact-depth=',
+    'extension=',
+    'type=',
+    'exclude=',
+    'size=',
+    'color=',
+    'max-results=',
+    'threads=',
+  ],
+};
+
 const READ_PROGRAMS: Record<string, ReadOptions> = {
   cat: {
     flags: 'AbeEnstTuv',
@@ -154,6 +190,10 @@ const READ_PROGRAMS: Record<string, ReadOptions> = {
   printf: {},
   true: { any: true },
   tr: { flags: 'cdst', long: ['complement', 'delete', 'squeeze-repeats', 'truncate-set1'] },
+  rev: {},
+  fold: { flags: 'bs', values: 'w', long: ['bytes', 'spaces', 'width='] },
+  paste: { flags: 'sz', values: 'd', long: ['serial', 'zero-terminated', 'delimiters='] },
+  comm: { flags: '123iz', long: ['check-order', 'nocheck-order', 'output-delimiter=', 'total', 'zero-terminated'] },
   wc: { flags: 'clmwL', long: ['lines', 'words', 'chars', 'bytes', 'max-line-length', 'files0-from='] },
   // Not -C / --compile (writes a compiled magic file), -z / -Z / --uncompress / --uncompress-noreport (run decompression programs).
   file: {
@@ -194,7 +234,7 @@ const READ_PROGRAMS: Record<string, ReadOptions> = {
   },
   // Not -z / --search-zip (runs decompression programs), --pre / --pre-glob (runs a given program), --hostname-bin.
   rg: {
-    flags: 'iIlLnNoqsSuUvwxF.0HhcP',
+    flags: 'abpiIlLnNoqsSuUvwxF.0HhcP',
     values: 'ABCegmtTjfrEMd',
     long: [
       'ignore-case',
@@ -214,10 +254,15 @@ const READ_PROGRAMS: Record<string, ReadOptions> = {
       'column',
       'heading',
       'no-heading',
+      'pretty',
       'hidden',
       'no-ignore',
       'no-ignore-vcs',
       'no-ignore-parent',
+      'no-ignore-dot',
+      'no-ignore-global',
+      'no-ignore-exclude',
+      'line-buffered',
       'follow',
       'glob=',
       'iglob=',
@@ -272,6 +317,8 @@ const READ_PROGRAMS: Record<string, ReadOptions> = {
   grep: GREP,
   egrep: GREP,
   fgrep: GREP,
+  fd: FD,
+  fdfind: FD,
   // Not -o / --output, -T (temporary files elsewhere), --compress-program (runs a program).
   sort: {
     flags: 'bdfgihMnRrsuVcCmz',
@@ -489,8 +536,22 @@ const FIND_VALUES = new Set([
   '-flags',
 ]);
 
-/** Strictly read-only `sed -n '<N>[,<M>|$]p' [files...]` line-range print script. */
-const SED_PRINT_RANGE = /^[1-9]\d*(,([1-9]\d*|\$))?p$/;
+/** Strictly read-only `sed -n '<N>[,<M>|$]p[;…]' [files...]` line-range print script. */
+const SED_PRINT_RANGE = /^[1-9]\d*(,([1-9]\d*|\$))?p(;[1-9]\d*(,([1-9]\d*|\$))?p)*$/;
+
+/** Unary file-existence/type predicates safe for `test [!] -<flag> <path>`. */
+const TEST_FILE_FLAGS = new Set(['-e', '-f', '-d', '-r', '-w', '-x', '-s', '-L', '-h']);
+
+/** Parse strictly read-only `test [!] -(e|f|d|r|w|x|s|L|h) <path>`, returning its path operand or undefined. */
+function parseReadOnlyTest(args: readonly string[]): string | undefined {
+  let i = 0;
+  if (args[0] === '!') i = 1;
+  if (args.length - i !== 2) return undefined;
+  const flag = args[i]!;
+  const target = args[i + 1]!;
+  if (!TEST_FILE_FLAGS.has(flag) || !target || target === '-') return undefined;
+  return target;
+}
 
 /** Parse `sed -n '<N>[,<M>|$]p' [--] [files...]`, returning its file operands or undefined when not strictly read-only. */
 function parseReadOnlySed(args: readonly string[]): string[] | undefined {
@@ -586,13 +647,19 @@ function parseReadOnlyUniq(args: readonly string[]): string[] | undefined {
 }
 
 const isKnownReadProgram = (program: string): boolean =>
-  program === 'find' || program === 'sed' || program === 'cd' || program === 'uniq' || Object.hasOwn(COMPILED_PROGRAMS, program);
+  program === 'find' ||
+  program === 'sed' ||
+  program === 'cd' ||
+  program === 'uniq' ||
+  program === 'test' ||
+  Object.hasOwn(COMPILED_PROGRAMS, program);
 
 /** Whether every option of a reading program's arguments is on its allowlist. */
 function readOptionsOk(program: string, args: readonly string[]): boolean {
   if (program === 'sed') return parseReadOnlySed(args) !== undefined;
   if (program === 'cd') return parseReadOnlyCd(args) !== undefined;
   if (program === 'uniq') return parseReadOnlyUniq(args) !== undefined;
+  if (program === 'test') return parseReadOnlyTest(args) !== undefined;
   if (program === 'find') {
     for (let i = 0; i < args.length; i++) {
       const a = args[i]!;
@@ -832,6 +899,8 @@ const UNSANDBOXED_FORBIDDEN: Record<string, { short?: string; long?: readonly st
   du: { short: 'LH', long: ['dereference'] },
   tree: { short: 'l' },
   rg: { short: 'fL', long: ['file', 'ignore-file', 'follow'] },
+  fd: { short: 'L', long: ['follow'] },
+  fdfind: { short: 'L', long: ['follow'] },
   // On macOS, BSD `grep -r` and `grep -d recurse` follow symlinks by default; disallow recursive/device grep without a sandbox.
   grep: { short: 'fdDrR', long: ['file', 'recursive', 'dereference-recursive', 'exclude-from', 'directories', 'devices'] },
   egrep: { short: 'fdDrR', long: ['file', 'recursive', 'dereference-recursive', 'exclude-from', 'directories', 'devices'] },
@@ -866,6 +935,10 @@ function extractUnsandboxedPaths(program: string, args: readonly string[]): Extr
   if (program === 'uniq') {
     const files = parseReadOnlyUniq(args);
     return files ? { paths: files, subtreeCheck: false } : undefined;
+  }
+  if (program === 'test') {
+    const target = parseReadOnlyTest(args);
+    return target ? { paths: [target], subtreeCheck: false } : undefined;
   }
   if (program === 'find') {
     const paths: string[] = [];
@@ -938,6 +1011,10 @@ function extractUnsandboxedPaths(program: string, args: readonly string[]): Extr
   if (program === 'rg') {
     const paths = hasExplicitPattern || rgFilesOnly ? positional : positional.slice(1);
     return { paths: paths.length ? paths : ['.'], subtreeCheck: true };
+  }
+  if (program === 'fd' || program === 'fdfind') {
+    const paths = positional.length > 1 ? positional.slice(1) : ['.'];
+    return { paths, subtreeCheck: true };
   }
   if (program === 'grep' || program === 'egrep' || program === 'fgrep') {
     const paths = hasExplicitPattern ? positional : positional.slice(1);

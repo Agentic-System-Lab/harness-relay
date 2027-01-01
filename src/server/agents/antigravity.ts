@@ -15,7 +15,7 @@ import {
 import { homedir } from 'node:os';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { versionBefore } from '../../shared/cliVersions';
-import { PROVIDER_LABEL, type Permission } from '../../shared/types';
+import { GATEWAY_SERVER_NAME, PROVIDER_LABEL, type Permission } from '../../shared/types';
 import { cachedCliVersion, cliVersion } from '../cliVersion';
 import { isPublishCommand } from '../commands';
 import { findOnPath } from '../executable';
@@ -1061,18 +1061,81 @@ export function agentConfigPath(cwd: string, path: string, dir: string): boolean
   return inGit[0] === 'modules' && inGit.some((p, i) => i > 0 && (p === 'hooks' || p === 'config'));
 }
 
-/** A web search or fetch. */
-const isWeb = (call: AntigravityToolCall) => call.kind === 'fetch' || call.name === 'search_web' || call.name === 'read_url_content';
+/** Whether an Antigravity call carries explicit shell command input (`CommandLine` or `command`). */
+const hasShellCommandInput = (call: AntigravityToolCall): boolean =>
+  call.rawInput?.CommandLine !== undefined || call.rawInput?.command !== undefined;
 
-/** A write, edit, delete or move. */
+/**
+ * Whether an Antigravity tool call is an MCP tool call rather than a built-in shell/file/web tool:
+ * - `name` begins with `mcp_` / `mcp__`, starts with `relay_`, or carries an MCP server separator
+ *   (`:`, `/`, `.`, `__`) — none of agy's built-in tools use those; OR
+ * - `name` is absent, no shell command input (`CommandLine`/`command`) is present, and `title` starts
+ *   with `MCP Tool ` (as agy 1.6.x titles MCP tool calls even when `kind` is `execute`).
+ * Never true for `run_command` or an unnamed call carrying `CommandLine`/`command`.
+ */
+export function isAntigravityMcpCall(call: AntigravityToolCall): boolean {
+  // PascalCase `CommandLine` is exclusively Antigravity's built-in shell tool (`run_command`), never an MCP tool.
+  if (call.rawInput?.CommandLine !== undefined) return false;
+  const name = call.name?.trim();
+  if (name) {
+    if (name === 'run_command') return false;
+    return /^(?:mcp_|mcp__)/i.test(name) || /[:/.]|__/.test(name) || name.startsWith(`${GATEWAY_SERVER_NAME}_`);
+  }
+  if (hasShellCommandInput(call)) return false;
+  return typeof call.title === 'string' && /^MCP Tool\s+\S/.test(call.title.trim());
+}
+
+/** Whether an Antigravity tool call runs a shell command (never true for an MCP tool call). */
+export function isAntigravityCommand(call: AntigravityToolCall): boolean {
+  if (isAntigravityMcpCall(call)) return false;
+  return call.kind === 'execute' || call.name === 'run_command';
+}
+
+/**
+ * Merge a `session/request_permission` tool call with its earlier `session/update` (`tool_call`)
+ * metadata so fields omitted on the permission request (such as `name` or `rawInput`) are preserved,
+ * without allowing a permission request to downgrade an earlier shell command call into a
+ * non-command call.
+ */
+export function mergeAntigravityToolCall(call: AntigravityToolCall, earlier?: AntigravityToolCall): AntigravityToolCall {
+  if (!earlier) return call;
+  const rawInput =
+    call.rawInput && Object.keys(call.rawInput).length
+      ? earlier.rawInput && Object.keys(earlier.rawInput).length
+        ? { ...earlier.rawInput, ...call.rawInput }
+        : call.rawInput
+      : earlier.rawInput;
+  const merged: AntigravityToolCall = {
+    ...earlier,
+    ...call,
+    ...(call.kind ? { kind: call.kind } : earlier.kind ? { kind: earlier.kind } : {}),
+    ...(call.name ? { name: call.name } : earlier.name ? { name: earlier.name } : {}),
+    ...(call.title ? { title: call.title } : earlier.title ? { title: earlier.title } : {}),
+    ...(rawInput ? { rawInput } : {}),
+    ...(call.locations?.length ? { locations: call.locations } : earlier.locations?.length ? { locations: earlier.locations } : {}),
+  };
+  if (isAntigravityCommand(earlier) && !isAntigravityCommand(merged)) {
+    merged.kind = 'execute';
+    merged.name = earlier.name === 'run_command' || !earlier.name ? 'run_command' : earlier.name;
+  }
+  return merged;
+}
+
+/** A web search or fetch (never an MCP tool call). */
+const isWeb = (call: AntigravityToolCall) =>
+  !isAntigravityMcpCall(call) && (call.kind === 'fetch' || call.name === 'search_web' || call.name === 'read_url_content');
+
+/** A write, edit, delete or move (never an MCP tool call). */
 const isWrite = (call: AntigravityToolCall) =>
-  call.kind === 'edit' || call.kind === 'delete' || call.kind === 'move' || call.name === 'write_file' || call.name === 'edit_file';
+  !isAntigravityMcpCall(call) &&
+  (call.kind === 'edit' || call.kind === 'delete' || call.kind === 'move' || call.name === 'write_file' || call.name === 'edit_file');
 
 /**
  * A read of a file or folder, or a search of its files, with the place it reads given: one whose place
- * is not known could be of a protected folder, and asks.
+ * is not known could be of a protected folder, and asks (never an MCP tool call).
  */
 const isRead = (call: AntigravityToolCall) =>
+  !isAntigravityMcpCall(call) &&
   (call.kind === 'read' || call.name === 'read_file' || call.name === 'list_dir' || (call.kind === 'search' && !isWeb(call))) &&
   antigravityPaths(call).length > 0;
 
@@ -1111,9 +1174,12 @@ export function antigravityPermissionDecision(
   if (paths.some((path) => protectedPaths.some((p) => within(cwd, path, p)))) return { run: 'refuse', reason: t().antigravityProtected };
   // A write to one of the team's protected paths: refused before writing.
   if (isWrite(call) && paths.some((path) => isGuarded(guard, resolve(cwd, path)))) return { run: 'refuse', reason: t().guardRefused };
+  // MCP tool calls always go through approval (so Relay gateway tools are matched by `gatewayToolNamed`
+  // and third-party MCP tools ask the user — never misclassified as built-in shell/read/write/web tools).
+  if (isAntigravityMcpCall(call)) return { run: 'ask' };
   if (isWeb(call)) return { run: 'allow' };
   if (isRead(call)) return { run: 'allow' };
-  if (call.kind === 'execute' || call.name === 'run_command') {
+  if (isAntigravityCommand(call)) {
     const bypass = isAntigravitySandboxBypass(call);
     if (bypass) return { run: 'ask' };
     const cmdLine = call.rawInput?.CommandLine;
@@ -1165,7 +1231,20 @@ export function antigravityApprovalRequest(
 ): ApprovalRequest {
   const input = call.rawInput ?? {};
   const summary = typeof input.toolSummary === 'string' && input.toolSummary ? input.toolSummary : undefined;
-  if (call.kind === 'execute' || call.name === 'run_command') {
+  if (isAntigravityMcpCall(call)) {
+    const tool = call.name || call.title || call.kind || 'tool';
+    const detail =
+      summarizeInput(input, { wholePaths: true }) ??
+      (Object.keys(input).length ? clip(JSON.stringify(input), 300) : undefined) ??
+      acpContentText(call.content);
+    return {
+      kind: 'other',
+      tool,
+      ...(detail ? { detail } : {}),
+      reason: summary ?? call.title,
+    };
+  }
+  if (isAntigravityCommand(call)) {
     const outsideSandbox = !sandboxed || isAntigravitySandboxBypass(call);
     return { kind: 'command', detail: antigravityCommand(call), reason: summary, ...(outsideSandbox ? { outsideSandbox: true } : {}) };
   }
@@ -1249,17 +1328,21 @@ export function createAntigravityUpdateHandler(emit: (e: AgentEvent) => void) {
 
   const remember = (id: string, u: Record<string, any>): CallState => {
     const c = calls.get(id) ?? {};
-    if (typeof u.kind === 'string') c.kind = u.kind;
-    if (typeof u.name === 'string' && u.name) c.name = u.name;
+    const wasCommand = isAntigravityCommand(c);
+    if (typeof u.kind === 'string' && (!wasCommand || u.kind === 'execute')) c.kind = u.kind;
+    if (typeof u.name === 'string' && u.name && !wasCommand) c.name = u.name;
     if (typeof u.title === 'string' && u.title) c.title = u.title;
-    if (u.rawInput && typeof u.rawInput === 'object' && Object.keys(u.rawInput).length) c.rawInput = u.rawInput;
+    if (u.rawInput && typeof u.rawInput === 'object' && Object.keys(u.rawInput).length) {
+      c.rawInput = c.rawInput ? { ...c.rawInput, ...u.rawInput } : u.rawInput;
+    }
     if (Array.isArray(u.locations) && u.locations.length) c.locations = u.locations;
     calls.set(id, c);
     return c;
   };
 
   const detailOf = (c: CallState): string | undefined => {
-    if (c.kind === 'execute' || c.name === 'run_command') return clip(antigravityCommand(c));
+    if (isAntigravityCommand(c)) return clip(antigravityCommand(c));
+    if (isAntigravityMcpCall(c)) return summarizeInput(c.rawInput) ?? (c.title ? clip(c.title) : undefined);
     const path = antigravityPath(c);
     if (path) return clipPath(path);
     return summarizeInput(c.rawInput) ?? (c.title ? clip(c.title) : undefined);
@@ -1268,7 +1351,8 @@ export function createAntigravityUpdateHandler(emit: (e: AgentEvent) => void) {
   const start = (id: string, c: CallState) => {
     open.add(id);
     const detail = detailOf(c);
-    emit({ type: 'tool_start', id, name: KIND_NAME[c.kind ?? ''] ?? (c.name || c.title || 'tool'), ...(detail ? { detail } : {}) });
+    const name = isAntigravityMcpCall(c) ? c.name || c.title || 'tool' : (KIND_NAME[c.kind ?? ''] ?? (c.name || c.title || 'tool'));
+    emit({ type: 'tool_start', id, name, ...(detail ? { detail } : {}) });
   };
 
   const finish = (id: string, c: CallState, u: Record<string, any>) => {
@@ -1277,7 +1361,7 @@ export function createAntigravityUpdateHandler(emit: (e: AgentEvent) => void) {
     const out = u.rawOutput && typeof u.rawOutput === 'object' ? (u.rawOutput as Record<string, any>) : undefined;
     const code = typeof out?.exit_code === 'number' ? out.exit_code : undefined;
     const raw = typeof out?.output === 'string' ? out.output : acpContentText(u.content);
-    const command = c.kind === 'execute' || c.name === 'run_command';
+    const command = isAntigravityCommand(c);
     const printed = raw ? (command ? antigravityCommandOutput(raw) : raw) : '';
     const why = refused.get(id);
     const ok = u.status === 'completed' && !why && (code === undefined || code === 0);
@@ -1350,6 +1434,11 @@ export function createAntigravityUpdateHandler(emit: (e: AgentEvent) => void) {
 
   return {
     handle,
+    /** Earlier `tool_call` fields remembered for `toolCallId` (for permission requests that omit `name` or `rawInput`). */
+    call(toolCallId: string): AntigravityToolCall | undefined {
+      const c = calls.get(toolCallId);
+      return c ? { toolCallId, ...c } : undefined;
+    },
     /** Remember why a call was refused, to show under it. */
     refused(toolCallId: string, label: string) {
       refused.set(toolCallId, label);
@@ -1565,7 +1654,7 @@ async function antigravityTurn(
     const u = params?.update;
     endedCalls.note(params?.sessionId, u);
     // A command running (or just backgrounded): its process group, while agy is still its parent.
-    if ((u?.sessionUpdate === 'tool_call' || u?.sessionUpdate === 'tool_call_update') && (u.kind === 'execute' || u.name === 'run_command'))
+    if ((u?.sessionUpdate === 'tool_call' || u?.sessionUpdate === 'tool_call_update') && isAntigravityCommand(u as AntigravityToolCall))
       noteGroups();
     if (opening) return;
     if (!sessionId || params?.sessionId !== sessionId) return;
@@ -1574,7 +1663,8 @@ async function antigravityTurn(
   conn.onRequest = async (method, params, withdrawn) => {
     if (method !== 'session/request_permission') throw new RpcError(-32601, `${method} is not supported`);
     const options: { optionId: string; kind: string }[] = Array.isArray(params?.options) ? params.options : [];
-    const call = (params?.toolCall ?? {}) as AntigravityToolCall;
+    const rawCall = (params?.toolCall ?? {}) as AntigravityToolCall;
+    const call = mergeAntigravityToolCall(rawCall, rawCall.toolCallId ? updates.call(String(rawCall.toolCallId)) : undefined);
     const verdict = antigravityPermissionDecision(
       o.permission,
       call,

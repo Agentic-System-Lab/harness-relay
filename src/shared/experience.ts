@@ -1,10 +1,18 @@
 import { createHash } from 'node:crypto';
-import { EXPERIENCE_LIMITS, type DistillDecision, type DistillOp, type ExperienceScope, type ShadowEvalResult } from './types';
+import {
+  EXPERIENCE_LIMITS,
+  type DistillDecision,
+  type DistillOp,
+  type DistillPassPhase,
+  type ExperienceScope,
+  type ShadowEvalResult,
+} from './types';
 
 /*
  * Pure domain logic for Experience Distillation (Skill Dreaming):
  * - Mirrors `bend/experience.bend` (`distillActionDecision`, `distilledScopeMatches`,
- *   `distillOutsideAllowed`, `distilledSkillOnDemandOnActivate`).
+ *   `distillOutsideAllowed`, `distilledSkillOnDemandOnActivate`, `distillPhaseCountsBusy`,
+ *   `distillPhaseBlocksOverlap`).
  * - Pure SKILL.md rendering, slug sanitization, content hashing, anti-overgeneralization heuristics,
  *   and deterministic lexical shadow-trigger verification (paired with lead-level semantic shadow checks).
  */
@@ -55,6 +63,22 @@ export function distillOutsideAllowed(enabled: boolean, outsideEnabled: boolean)
 /** Mirrors `distilled_skill_on_demand_on_activate` in `bend/experience.bend`. */
 export function distilledSkillOnDemandOnActivate(isDistilled: boolean): boolean {
   return isDistilled;
+}
+
+/**
+ * Mirrors `distill_phase_counts_busy` in `bend/experience.bend`:
+ * only asking the lead agent counts toward `Orchestrator.busy()` (not reading chats and outside sessions).
+ */
+export function distillPhaseCountsBusy(phase: DistillPassPhase): boolean {
+  return phase === 'asking-lead';
+}
+
+/**
+ * Mirrors `distill_phase_blocks_overlap` in `bend/experience.bend`:
+ * any in-flight pass (reading or asking the lead agent) blocks overlapping passes and CLI installs.
+ */
+export function distillPhaseBlocksOverlap(phase: DistillPassPhase): boolean {
+  return phase !== 'idle';
 }
 
 /** Normalizes a canonical filesystem path to forward slashes for cross-platform containment checks. */
