@@ -1191,23 +1191,15 @@ export function isGatewayFullAccessOnly(provider: Provider): boolean {
 export const gatewayApprovalTool = (name: string) => `${GATEWAY_SERVER_NAME}:${name}`;
 
 /**
- * The gateway's tool a CLI's own approval request is about, if it is one: a request for a tool (kind
- * `other`) named exactly as the CLI names the gateway's (`mcp__relay__browser_open` in Claude Code,
- * `relay:browser_open` in Codex, `relay_browser_open` in OpenCode, `relay/browser_open`,
- * `relay__browser_open`, `relay.browser_open`; and only from Antigravity, `mcp_relay_browser_open`, as
- * agy 1.5.10 names it in its `session/request_permission`: in OpenCode's `<server>_<tool>` that name is a
- * library server `mcp`'s tool `relay_browser_open`), never a command, a path or a URL with such words in it,
- * nor another server's tool of the same name. OpenCode's one underscore could join a library server's
- * name and its tool into the same words (`relay_mail` and `search`), so no library server may be named
- * so (`reservedMcpName()`), and a run that has the gateway is given none that is. The turn answers such
- * a request yes, and the gateway decides by the tool's tier (`Orchestrator`).
+ * Whether a single CLI-formatted tool name matches one of Harness Relay's gateway tools:
+ * `mcp__relay__<tool>` (Claude Code, Pi, Muse, Grok), `relay:<tool>` (Codex), `relay_<tool>`
+ * (OpenCode, OpenHands), `relay__<tool>` (Goose, Cline), `relay/<tool>`, `relay.<tool>`;
+ * from Antigravity alone, `mcp_relay_<tool>` and `mcp_relay__<tool>` (in OpenCode's `<server>_<tool>`
+ * `mcp_relay_…` would be a library server `mcp`'s tool `relay_…`); and from Copilot alone,
+ * `relay-<tool>` (Copilot joins `<server>-<tool>` with `-`; restricted to tool names containing no `-`
+ * so a library server `relay-mail` with tool `x` (`relay-mail-x`) can never collide with server `relay`).
  */
-export function gatewayToolNamed(
-  names: readonly string[],
-  req: Pick<ApprovalRequest, 'kind' | 'tool'>,
-  provider?: Provider,
-): string | undefined {
-  if (req.kind !== 'other' || !req.tool) return undefined;
+function matchGatewayToolName(names: readonly string[], tool: string, provider?: Provider): string | undefined {
   const s = GATEWAY_SERVER_NAME;
   return names.find((n) =>
     [
@@ -1217,9 +1209,40 @@ export function gatewayToolNamed(
       `${s}__${n}`,
       `${s}/${n}`,
       `${s}.${n}`,
-      ...(provider === 'antigravity' ? [`mcp_${s}_${n}`] : []),
-    ].includes(req.tool!),
+      ...(provider === 'antigravity' ? [`mcp_${s}_${n}`, `mcp_${s}__${n}`] : []),
+      ...(provider === 'copilot' && !n.includes('-') ? [`${s}-${n}`] : []),
+    ].includes(tool),
   );
+}
+
+/**
+ * The gateway's tool a CLI's own approval request is about, if it is one: a request for a tool (kind
+ * `other`) named exactly as the CLI names the gateway's (`matchGatewayToolName()`), never a command,
+ * a path or a URL with such words in it, nor another server's tool of the same name. When a request
+ * covers a verified batch of `other` tools (`req.tools`, OpenHands), it matches only if EVERY tool in
+ * the batch is one of the gateway's tools (a mixed batch with any non-gateway tool still asks).
+ * OpenCode's one underscore could join a library server's name and its tool into the same words
+ * (`relay_mail` and `search`), so no library server may be named so (`reservedMcpName()`), and a run
+ * that has the gateway is given none that is. The turn answers such a request yes, and the gateway
+ * decides by the tool's tier (`Orchestrator`).
+ */
+export function gatewayToolNamed(
+  names: readonly string[],
+  req: Pick<ApprovalRequest, 'kind' | 'tool' | 'tools'>,
+  provider?: Provider,
+): string | undefined {
+  if (req.kind !== 'other') return undefined;
+  if (req.tools?.length) {
+    let first: string | undefined;
+    for (const t of req.tools) {
+      const matched = t ? matchGatewayToolName(names, t, provider) : undefined;
+      if (!matched) return undefined;
+      if (!first) first = matched;
+    }
+    return first;
+  }
+  if (!req.tool) return undefined;
+  return matchGatewayToolName(names, req.tool, provider);
 }
 
 /** Whether a library MCP server's name is the gateway's (`relay`), or starts as its tools' names do in a CLI that joins them with `_` (`relay_…`). */

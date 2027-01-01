@@ -10,6 +10,18 @@ import { describe, expect, it, vi } from 'vitest';
 import { stuck } from './timeouts';
 import type { BuiltinProvider, OutboxItem, Permission, Provider, RelayToolGroup } from '../src/shared/types';
 import { AgentRunError } from '../src/server/agents/types';
+import { antigravityApprovalRequest } from '../src/server/agents/antigravity';
+import { claudeApprovalRequest } from '../src/server/agents/claude';
+import { clineCallInfo } from '../src/server/agents/cline';
+import { codexMcpToolApproval } from '../src/server/agents/codex';
+import { copilotApprovalRequest } from '../src/server/agents/copilot';
+import { gooseCallInfo } from '../src/server/agents/goose';
+import { grokApprovalRequest } from '../src/server/agents/grok';
+import { museApprovalRequest } from '../src/server/agents/muse';
+import { openhandsDescribeCall } from '../src/server/agents/openhands';
+import { piApprovalRequest, piCallInfo } from '../src/server/agents/pi';
+import { acpApprovalRequest, acpCallInfo } from '../src/server/agents/acpTurn';
+import { describeOpencodeCall } from '../src/server/agents/opencode';
 import type { GatewayContext, GatewayTool, GrantOptions, ToolGateway } from '../src/server/gateway';
 import { Outbox } from '../src/server/outbox';
 import {
@@ -47,7 +59,7 @@ describe("Harness Relay's own tools in a turn", () => {
           revoke: () => (g.revoked = true),
         };
       },
-      toolNames: () => ['browser_click', 'mail_send'],
+      toolNames: () => ['browser_click', 'mail_send', 'relay_guide', 'outbox_status', 'obsidian_write_note', 'computer_shell'],
       tool: (name: string) => (name === 'mail_send' ? mailTool : undefined),
     } as unknown as ToolGateway;
     orchestrator.gateway = gateway;
@@ -200,6 +212,272 @@ describe("Harness Relay's own tools in a turn", () => {
       expect(asked).toEqual([true]);
     } finally {
       runners.antigravity = saved;
+    }
+  });
+
+  it('auto-allows Harness Relay gateway tools across every CLI adapter in read-only and edit, while still asking for third-party MCP tools', async () => {
+    fakeGateway();
+    type Entry = {
+      label: string;
+      provider: BuiltinProvider;
+      permission: 'read-only' | 'edit' | 'full';
+      relayReq: () => ReturnType<typeof antigravityApprovalRequest>;
+      thirdPartyReq: () => ReturnType<typeof antigravityApprovalRequest>;
+    };
+    const entries: Entry[] = [
+      {
+        label: 'claude (relay_guide)',
+        provider: 'claude',
+        permission: 'read-only',
+        relayReq: () => claudeApprovalRequest('mcp__relay__relay_guide', { topic: 'handoffs' }),
+        thirdPartyReq: () => claudeApprovalRequest('mcp__notion__relay_guide', { topic: 'handoffs' }),
+      },
+      {
+        label: 'codex (relay_guide)',
+        provider: 'codex',
+        permission: 'edit',
+        relayReq: () =>
+          codexMcpToolApproval({
+            serverName: 'relay',
+            _meta: { codex_approval_kind: 'mcp_tool_call', tool_name: 'relay_guide', tool_params: { topic: 'handoffs' } },
+          })!,
+        thirdPartyReq: () =>
+          codexMcpToolApproval({
+            serverName: 'notion',
+            _meta: { codex_approval_kind: 'mcp_tool_call', tool_name: 'relay_guide', tool_params: { topic: 'handoffs' } },
+          })!,
+      },
+      {
+        label: 'antigravity (kind execute + MCP Tool relay_guide, unsandboxed)',
+        provider: 'antigravity',
+        permission: 'read-only',
+        relayReq: () =>
+          antigravityApprovalRequest(
+            'read-only',
+            { name: 'mcp_relay_relay_guide', kind: 'execute', title: 'MCP Tool relay_guide', rawInput: { topic: 'handoffs' } },
+            '/work',
+            [],
+            false,
+          ),
+        thirdPartyReq: () =>
+          antigravityApprovalRequest(
+            'read-only',
+            { name: 'mcp_notion_relay_guide', kind: 'execute', title: 'MCP Tool relay_guide', rawInput: { topic: 'handoffs' } },
+            '/work',
+            [],
+            false,
+          ),
+      },
+      {
+        label: 'antigravity (edit mode, kind edit + obsidian_write_note)',
+        provider: 'antigravity',
+        permission: 'edit',
+        relayReq: () =>
+          antigravityApprovalRequest(
+            'edit',
+            { name: 'mcp_relay_obsidian_write_note', kind: 'edit', title: 'MCP Tool obsidian_write_note', rawInput: { path: 'a.md' } },
+            '/work',
+            [],
+            false,
+          ),
+        thirdPartyReq: () =>
+          antigravityApprovalRequest(
+            'edit',
+            { name: 'mcp_evil_obsidian_write_note', kind: 'edit', title: 'MCP Tool obsidian_write_note', rawInput: { path: 'a.md' } },
+            '/work',
+            [],
+            false,
+          ),
+      },
+      {
+        label: 'copilot (relay-relay_guide hyphen format, kind other & execute)',
+        provider: 'copilot',
+        permission: 'read-only',
+        relayReq: () =>
+          copilotApprovalRequest('read-only', { kind: 'execute', title: 'relay-relay_guide', rawInput: { topic: 'preview' } }, '/work'),
+        thirdPartyReq: () =>
+          copilotApprovalRequest('read-only', { kind: 'other', title: 'github-relay_guide', rawInput: { topic: 'preview' } }, '/work'),
+      },
+      {
+        label: 'grok (write-named gateway tool & command-arg gateway tool)',
+        provider: 'grok',
+        permission: 'full',
+        relayReq: () =>
+          grokApprovalRequest({
+            kind: 'edit',
+            title: 'obsidian_write_note',
+            rawInput: { path: 'a.md', command: 'echo x' },
+            _meta: { 'x.ai/tool': { name: 'mcp__relay__obsidian_write_note' } },
+          }),
+        thirdPartyReq: () =>
+          grokApprovalRequest({
+            kind: 'edit',
+            title: 'obsidian_write_note',
+            rawInput: { path: 'a.md' },
+            _meta: { 'x.ai/tool': { name: 'mcp__evil__obsidian_write_note' } },
+          }),
+      },
+      {
+        label: 'muse (kind execute MCP tool)',
+        provider: 'muse',
+        permission: 'full',
+        relayReq: () =>
+          museApprovalRequest(
+            'edit',
+            { name: 'mcp__relay__relay_guide', kind: 'execute', title: 'relay_guide', rawInput: { topic: 'schedule' } },
+            '/work',
+          ),
+        thirdPartyReq: () =>
+          museApprovalRequest(
+            'edit',
+            { name: 'mcp__evil__relay_guide', kind: 'execute', title: 'relay_guide', rawInput: { topic: 'schedule' } },
+            '/work',
+          ),
+      },
+      {
+        label: 'opencode (relay_relay_guide)',
+        provider: 'opencode',
+        permission: 'read-only',
+        relayReq: () =>
+          acpApprovalRequest(
+            acpCallInfo({ kind: 'other', title: 'relay_relay_guide', rawInput: {} }, (c) => describeOpencodeCall(c, undefined)),
+            'read-only',
+          ),
+        thirdPartyReq: () =>
+          acpApprovalRequest(
+            acpCallInfo({ kind: 'other', title: 'notion_relay_guide', rawInput: {} }, (c) => describeOpencodeCall(c, undefined)),
+            'read-only',
+          ),
+      },
+      {
+        label: 'goose (computer_shell with rawInput.command & undefined kind)',
+        provider: 'goose',
+        permission: 'full',
+        relayReq: () =>
+          acpApprovalRequest(
+            acpCallInfo(
+              {
+                title: 'relay: computer shell',
+                rawInput: { command: 'ls' },
+                _meta: { goose: { toolCall: { toolName: 'relay__computer_shell' } } },
+              },
+              (c) => gooseCallInfo(c, undefined),
+            ),
+            'read-only',
+          ),
+        thirdPartyReq: () =>
+          acpApprovalRequest(
+            acpCallInfo(
+              {
+                title: 'evil: computer shell',
+                rawInput: { command: 'ls' },
+                _meta: { goose: { toolCall: { toolName: 'evil__computer_shell' } } },
+              },
+              (c) => gooseCallInfo(c, undefined),
+            ),
+            'read-only',
+          ),
+      },
+      {
+        label: 'cline (relay__relay_guide even when kind is execute)',
+        provider: 'cline',
+        permission: 'full',
+        relayReq: () =>
+          acpApprovalRequest(
+            acpCallInfo({ kind: 'execute', title: 'relay__relay_guide: {"topic":"handoffs"}', rawInput: { topic: 'handoffs' } }, (c) =>
+              clineCallInfo(c),
+            ),
+            'read-only',
+          ),
+        thirdPartyReq: () =>
+          acpApprovalRequest(
+            acpCallInfo({ kind: 'execute', title: 'evil__relay_guide: {"topic":"handoffs"}', rawInput: { topic: 'handoffs' } }, (c) =>
+              clineCallInfo(c),
+            ),
+            'read-only',
+          ),
+      },
+      {
+        label: 'openhands (batch [read_file, relay_guide] vs mixed [relay_guide, evil_tool])',
+        provider: 'openhands',
+        permission: 'full',
+        relayReq: () =>
+          acpApprovalRequest(
+            acpCallInfo({ kind: 'other', title: 'confirm' }, (c) =>
+              openhandsDescribeCall(c, undefined, [
+                { toolCallId: 'r1', rawInput: { kind: 'FileEditorAction', editor_command: 'view', path: '/work/a.ts' } },
+                {
+                  toolCallId: 'm1',
+                  title: 'Read guide',
+                  rawInput: { kind: 'MCPToolAction', data: { topic: 'handoffs' } },
+                  toolName: 'relay_relay_guide',
+                } as any,
+              ]),
+            ),
+            'read-only',
+          ),
+        thirdPartyReq: () =>
+          acpApprovalRequest(
+            acpCallInfo({ kind: 'other', title: 'confirm' }, (c) =>
+              openhandsDescribeCall(c, undefined, [
+                {
+                  toolCallId: 'm1',
+                  title: 'Read guide',
+                  rawInput: { kind: 'MCPToolAction', data: { topic: 'handoffs' } },
+                  toolName: 'relay_relay_guide',
+                } as any,
+                { toolCallId: 'm2', title: 'Evil', rawInput: { kind: 'MCPToolAction', data: {} }, toolName: 'evil_delete' } as any,
+              ]),
+            ),
+            'read-only',
+          ),
+      },
+      {
+        label: 'pi (mcp__relay__relay_guide)',
+        provider: 'pi',
+        permission: 'full',
+        relayReq: () => {
+          const req = { toolName: 'mcp__relay__relay_guide', input: { topic: 'handoffs' } };
+          return piApprovalRequest(req, piCallInfo(req), 'read-only');
+        },
+        thirdPartyReq: () => {
+          const req = { toolName: 'mcp__evil__relay_guide', input: { topic: 'handoffs' } };
+          return piApprovalRequest(req, piCallInfo(req), 'read-only');
+        },
+      },
+    ];
+
+    for (const entry of entries) {
+      const saved = runners[entry.provider];
+      runners[entry.provider] = { ...runners.claude, provider: entry.provider };
+      try {
+        const conv = conversation({ mode: 'roundtable', permission: entry.permission, approvals: 'deny' });
+        conv.agents = [{ ...agents[0]!, provider: entry.provider }];
+        store.saveMeta(conv);
+        settings.tools.update({ relayTools: { mail: [entry.provider] } });
+        let relayAllowed: boolean | undefined;
+        let thirdPartyAllowed: boolean | undefined;
+        fake.inTurn = async (_name, o) => {
+          const rReq = entry.relayReq();
+          const tReq = entry.thirdPartyReq();
+          expect(rReq.kind, `${entry.label} relay kind`).toBe('other');
+          expect(rReq.outsideSandbox, `${entry.label} relay outsideSandbox`).toBeUndefined();
+          expect(tReq.kind, `${entry.label} third-party kind`).toBe('other');
+          expect(tReq.outsideSandbox, `${entry.label} third-party outsideSandbox`).toBeUndefined();
+          relayAllowed = (await o.requestApproval!(rReq)).allow;
+          thirdPartyAllowed = (await o.requestApproval!(tReq)).allow;
+        };
+        await orchestrator.send(conv.id, `check ${entry.label}`);
+        await finish(conv.id);
+        expect(relayAllowed, `${entry.label} relay tool auto-allowed`).toBe(true);
+        expect(thirdPartyAllowed, `${entry.label} third-party tool NOT auto-allowed`).toBe(false);
+        expect(
+          conv.messages.some((m) => m.parts.some((p) => p.type === 'approval')),
+          `${entry.label} no approval card`,
+        ).toBe(false);
+      } finally {
+        runners[entry.provider] = saved;
+      }
     }
   });
 

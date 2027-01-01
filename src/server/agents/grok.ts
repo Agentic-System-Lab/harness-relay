@@ -23,7 +23,15 @@ import {
 } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, dirname, join, relative } from 'node:path';
-import { endpointEffort, PROVIDER_LABEL, type NativeOnPart, type NativePart, type Permission, type TokenLimits } from '../../shared/types';
+import {
+  endpointEffort,
+  GATEWAY_SERVER_NAME,
+  PROVIDER_LABEL,
+  type NativeOnPart,
+  type NativePart,
+  type Permission,
+  type TokenLimits,
+} from '../../shared/types';
 import { isPolicyRerouteReason } from '../../shared/policyHandoff';
 import { endpointKeyEnv, endpointRunModel, ENDPOINT_KEY_ENV } from '../backends';
 import { outputReserve, runLimits } from '../contextWindow';
@@ -1061,6 +1069,12 @@ export type GrokDecision =
   /** `reason` goes back to the model; `label` is shown under the tool in the chat. */
   | { allow: false; reason: string; label: string };
 
+/** Whether a Grok tool name identifies an MCP server tool (namespaced with `:`, `/`, `.`, `__`, or `relay_…`). */
+export function isGrokMcpTool(tool: string): boolean {
+  const t = tool.trim();
+  return Boolean(t) && (/[:/.]|__/.test(t) || t.startsWith(`${GATEWAY_SERVER_NAME}_`));
+}
+
 /** Whether to approve a tool call grok asks about under this conversation's permission. */
 export function grokPermissionDecision(
   permission: Permission,
@@ -1071,14 +1085,16 @@ export function grokPermissionDecision(
   const tool = String(call._meta?.['x.ai/tool']?.name ?? '');
   const what = call.title || tool || 'this tool call';
   if (permission === 'read-only') {
-    if (call.kind === 'fetch' || tool === 'web_fetch' || tool === 'web_search') return { allow: true };
-    const command = typeof call.rawInput?.command === 'string' ? call.rawInput.command : undefined;
-    if (
-      (call.kind === 'execute' || call.kind === undefined) &&
-      command !== undefined &&
-      allowReadOnlyCommand({ command, sandboxed: true, shell: 'posix', platform })
-    ) {
-      return { allow: true };
+    if (!isGrokMcpTool(tool)) {
+      if (call.kind === 'fetch' || tool === 'web_fetch' || tool === 'web_search') return { allow: true };
+      const command = typeof call.rawInput?.command === 'string' ? call.rawInput.command : undefined;
+      if (
+        (call.kind === 'execute' || call.kind === undefined) &&
+        command !== undefined &&
+        allowReadOnlyCommand({ command, sandboxed: true, shell: 'posix', platform })
+      ) {
+        return { allow: true };
+      }
     }
     return {
       allow: false,
@@ -1090,7 +1106,7 @@ export function grokPermissionDecision(
     };
   }
   const command = typeof call.rawInput?.command === 'string' ? call.rawInput.command : '';
-  if (isPublishCommand(command)) {
+  if (!isGrokMcpTool(tool) && isPublishCommand(command)) {
     return {
       allow: false,
       reason:
@@ -1107,6 +1123,9 @@ export function grokApprovalRequest(call: GrokToolCall): ApprovalRequest {
   const tool = String(call._meta?.['x.ai/tool']?.name ?? '');
   const input = call.rawInput ?? {};
   const reason = typeof input.description === 'string' && input.description ? input.description : call.title;
+  if (isGrokMcpTool(tool)) {
+    return { kind: 'other', tool, detail: summarizeInput(input, { wholePaths: true }), reason: call.title };
+  }
   if (call.kind === 'execute' || typeof input.command === 'string') {
     return { kind: 'command', detail: String(input.command ?? ''), reason };
   }

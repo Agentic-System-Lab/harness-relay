@@ -24,10 +24,40 @@ describe('isReadOnlyCommand', () => {
     ['rg -n foo src | head -n 20 | wc -l', true],
     ['find src -name "*.ts" -type f', true],
     ["sed -n '1,50p' src/app.ts", true],
+    ["sed -n '1,50p;80,120p' src/app.ts", true],
     ["sed -n '10p' src/app.ts", true],
     ["sed -n '20,$p' src/app.ts", true],
     ["sed -n '1,5p' -- -weird.ts", true],
     ['cat src/a.ts | sed -n "1,10p"', true],
+    // Additional pure read-only search commands/flags & long chains (`rg -a/-b/-p`, `fd`/`fdfind`, `test -f/-d`, `rev`/`fold`/`paste`/`comm`/`false`).
+    ['rg -a -b -n foo src | head -n 20', true],
+    ['rg -p -n foo src | sort | uniq -c | head -n 10', true],
+    ['fd -e ts -t f pattern src | sort | head -n 30', true],
+    ['fdfind -H -d 3 pattern src | wc -l', true],
+    ['test -f package.json && cat package.json', true],
+    ['test ! -d dist || ls -la dist', true],
+    ['cat src/a.ts | fold -w 80 | rev | head -n 10', true],
+    ['paste -d , src/a.ts src/b.ts | comm -12 src/a.ts src/b.ts || true', true],
+    [
+      'rg -n "foo|bar" src 2>/dev/null | grep -v test | sort | uniq -c | head -n 20 && find src -maxdepth 3 -name "*.ts" ! -name "*.test.ts" | sort | head -n 30 && wc -l src/app.ts || true',
+      true,
+    ],
+    // Dangerous `fd` and `test` forms and network fetch commands remain rejected.
+    ['fd -x rm {} src', false],
+    ['fd -X rm src', false],
+    ['fd --exec cat {} src', false],
+    ['fd --exec-batch cat src', false],
+    ['fd -l src', false],
+    ['fd --list-details src', false],
+    ['fd --search-path /etc pattern', false],
+    ['fd --base-directory /etc pattern', false],
+    ['fd --ignore-file /etc/passwd pattern', false],
+    ['test -f a.ts -a -f b.ts', false],
+    ['test a = b', false],
+    ['test -f', false],
+    ['curl -s https://example.com', false],
+    ['wget -qO- https://example.com', false],
+    ['curl -s https://example.com | head -n 20', false],
     // Harmless POSIX /dev/null discard and 2>&1 stderr merge redirections are allowed.
     ['ls server/src 2>/dev/null | head -100', true],
     ['ls server/src 2> /dev/null | head -100', true],
@@ -299,6 +329,14 @@ describe('allowReadOnlyCommand unsandboxed containment', () => {
     expect(check('hexdump -f /etc/hosts src/app.ts')).toBe(false);
     expect(check('rg -f src/app.ts src')).toBe(false);
     expect(check('rg --ignore-file=src/app.ts src')).toBe(false);
+    expect(check('fd -L pattern src')).toBe(false);
+    expect(check('fd --follow pattern src')).toBe(false);
+    expect(check('fd pattern ../outside')).toBe(false);
+    expect(check('fd pattern data')).toBe(false);
+    expect(check('fd -e ts pattern src')).toBe(true);
+    expect(check('test -f src/app.ts')).toBe(true);
+    expect(check('test -f ../outside/secret.txt')).toBe(false);
+    expect(check('test -f data/relay.db')).toBe(false);
     expect(check('grep -f src/app.ts src/app.ts')).toBe(false);
     expect(check('sha256sum -c src/app.ts')).toBe(false);
     expect(check('shasum -c src/app.ts')).toBe(false);
@@ -499,11 +537,26 @@ describe('table-driven CLI entry-point matrix (read-only, edit / Approve for me)
     '%s: auto-allows pure file-reading commands in read-only and edit (Approve for me), gates non-read commands in read-only',
     async (cli) => {
       if (cli === 'pi' && process.platform === 'win32') return;
-      for (const cmd of ['cat a.txt', "sed -n '1,5p' a.txt", 'ls -la', 'head -n 5 a.txt | wc -l']) {
+      for (const cmd of [
+        'cat a.txt',
+        "sed -n '1,5p' a.txt",
+        "sed -n '1,2p;3,5p' a.txt",
+        'ls -la',
+        'head -n 5 a.txt | wc -l',
+        'test -f a.txt && rg -a -n ok a.txt 2>/dev/null | sort | uniq -c | head -n 5 || true',
+      ]) {
         expect(await decideFor(cli, 'read-only', cmd), `${cli} read-only ${cmd}`).toBe(true);
         expect(await decideFor(cli, 'edit', cmd), `${cli} edit ${cmd}`).toBe(true);
       }
-      for (const cmd of ['touch b.txt', 'npm test', 'git status', 'cat a.txt > b.txt', 'rm a.txt']) {
+      for (const cmd of [
+        'touch b.txt',
+        'npm test',
+        'git status',
+        'cat a.txt > b.txt',
+        'rm a.txt',
+        'curl -s https://example.com',
+        'wget -qO- https://example.com',
+      ]) {
         expect(await decideFor(cli, 'read-only', cmd), `${cli} read-only ${cmd}`).toBe(false);
       }
       if (cli === 'antigravity') {

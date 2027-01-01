@@ -43,14 +43,42 @@ describe('what a call of each tier does', () => {
     expect(gatewayToolNamed(names, other('relay__mail_send'))).toBe('mail_send');
     // OpenCode's `<server>_<tool>`, as the real `opencode acp` titles an MCP call.
     expect(gatewayToolNamed(names, other('relay_mail_send'))).toBe('mail_send');
-    // Antigravity's `mcp_<server>_<tool>`, as the real agy 1.5.10 names it in its question; from no other CLI,
-    // where it could be a library server `mcp`'s tool `relay_browser_open` (OpenCode's `<server>_<tool>`).
+    // Antigravity's `mcp_<server>_<tool>` / `mcp_<server>__<tool>`, from Antigravity alone
+    // (in OpenCode's `<server>_<tool>`, `mcp_relay_browser_open` could be library server `mcp`'s tool).
     expect(gatewayToolNamed(names, other('mcp_relay_browser_open'), 'antigravity')).toBe('browser_open');
+    expect(gatewayToolNamed(names, other('mcp_relay__browser_open'), 'antigravity')).toBe('browser_open');
     expect(gatewayToolNamed(names, other('mcp_relay_browser_open'), 'opencode')).toBeUndefined();
     expect(gatewayToolNamed(names, other('mcp_relay_browser_open'))).toBeUndefined();
+    // Copilot's `<server>-<tool>` (`relay-browser_open`), from Copilot alone, and only for tool names without `-`
+    // (so library server `relay-mail` + tool `x` = `relay-mail-x` can never collide with server `relay`).
+    expect(gatewayToolNamed(names, other('relay-browser_open'), 'copilot')).toBe('browser_open');
+    expect(gatewayToolNamed(names, other('relay-mail_send'), 'copilot')).toBe('mail_send');
+    expect(gatewayToolNamed(names, other('relay-browser_open'), 'claude')).toBeUndefined();
+    expect(gatewayToolNamed(names, other('relay-browser_open'))).toBeUndefined();
+    expect(gatewayToolNamed(['foo-bar'], other('relay-foo-bar'), 'copilot')).toBeUndefined();
+    // Verified batches (`req.tools`, OpenHands): matches only when EVERY tool in the batch is a gateway tool.
+    expect(
+      gatewayToolNamed(names, { kind: 'other', tool: 'OpenHands: relay_browser_open', tools: ['relay_browser_open'] }, 'openhands'),
+    ).toBe('browser_open');
+    expect(
+      gatewayToolNamed(
+        names,
+        { kind: 'other', tool: 'OpenHands: relay_browser_open; relay_mail_send', tools: ['relay_browser_open', 'relay_mail_send'] },
+        'openhands',
+      ),
+    ).toBe('browser_open');
+    expect(
+      gatewayToolNamed(
+        names,
+        { kind: 'other', tool: 'OpenHands: relay_browser_open; evil_tool', tools: ['relay_browser_open', 'evil_tool'] },
+        'openhands',
+      ),
+    ).toBeUndefined();
+    expect(gatewayToolNamed(names, { kind: 'command', tool: 'OpenHands: x', tools: ['relay_browser_open'] }, 'openhands')).toBeUndefined();
     for (const tool of [
       'mcp__evil__browser_open',
       'browser_open',
+      'MCP Tool browser_open',
       'mcp__relay__browser_opener',
       'mcp__x-relay__browser_open',
       'mcp__nonrelay__mail_send',

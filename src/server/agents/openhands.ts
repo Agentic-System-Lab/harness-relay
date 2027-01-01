@@ -1005,7 +1005,13 @@ export function openhandsDescribeCall(
     return { ...head, kind: 'edit', ...(paths.length ? { path: [...new Set(paths)].join('\n') } : {}) };
   }
   if (!acting.length) return { ...head, kind: pick.kind };
-  return { ...head, kind: 'other', tool: `OpenHands: ${acting.map(callName).join('; ')}` };
+  const batchOtherTools = !unsure && acting.every((i) => i.kind === 'other' && Boolean(i.tool)) ? acting.map((i) => i.tool!) : undefined;
+  return {
+    ...head,
+    kind: 'other',
+    tool: `OpenHands: ${acting.map(callName).join('; ')}`,
+    ...(batchOtherTools ? { tools: batchOtherTools } : {}),
+  };
 }
 
 /** Why a request about calls Harness Relay cannot tell is not run (when the conversation refuses by itself). */
