@@ -213,13 +213,11 @@ test.describe('the guided tour', () => {
     await expect(shown(page)).toHaveText('Meet Harness Relay');
     await expect(tour(page)).toContainText('Anthropic Claude Code, OpenAI Codex, GitHub Copilot');
     await tour(page).getByRole('button', { name: 'Next' }).click();
-    // Getting a member ready changed since: it tells of Ollama, ACP, dry-run open agents, pausing members, avatars, lead agent config, and Settings' search, now.
+    // Getting a member ready changed since: it tells of Ollama, ACP, dry-run open agents, pausing members, avatars, agent config, memory, experience distillation, and Settings' search, now.
     await expect(shown(page)).toHaveText('Get a member ready');
     await expect(tour(page)).toContainText('(keys, Ollama, ACP) & dry-run open agents.');
-    await expect(tour(page)).toContainText('Pause anytime;');
-    await expect(tour(page)).toContainText(
-      'toggle avatars, route lead tasks by model, set lead agent config & memory, or use Search settings.',
-    );
+    await expect(tour(page)).toContainText('Pause anytime,');
+    await expect(tour(page)).toContainText('set avatars, agent config, memory & experience distillation, or use Search settings.');
     // Apps & scenario kits sits right under Get a member ready and updated since version 47.
     await expect(listed(page, 'Apps & scenario kits')).toContainText('Updated');
     await tour(page).getByRole('button', { name: 'Next' }).click();
