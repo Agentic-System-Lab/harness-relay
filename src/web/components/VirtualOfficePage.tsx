@@ -165,7 +165,7 @@ export function VirtualOfficePage({ scope, conversations, groups, providers }: V
   return (
     <div className="vo-page">
       <header className="vo-head">
-        <div className="vo-head-top">
+        <div className="vo-head-top" data-scope={scope.kind}>
           <div className="vo-head-title-block">
             <nav className="vo-breadcrumbs" aria-label={o.title}>
               <button
@@ -224,9 +224,7 @@ export function VirtualOfficePage({ scope, conversations, groups, providers }: V
                 </span>
               )}
             </div>
-            <p className="muted small" style={{ margin: 0 }}>
-              {scope.kind === 'all' ? o.allHint : o.subsetHint(scopeName)}
-            </p>
+            <p className="vo-head-subtitle muted small">{scope.kind === 'all' ? o.allHint : o.subsetHint(scopeName)}</p>
           </div>
 
           <div className="vo-head-controls">

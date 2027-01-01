@@ -246,6 +246,10 @@
   color: var(--muted);
 }
 
+.vo-head-subtitle {
+  margin: 0;
+}
+
 .vo-head-controls {
   display: flex;
   align-items: center;
@@ -998,11 +1002,59 @@
     padding: 62px 14px 10px;
   }
 
-  .vo-head-controls {
-    width: 100%;
+  .vo-head-top {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    align-items: center;
+    column-gap: 8px;
+    row-gap: 6px;
+  }
+
+  .vo-head-title-block {
+    display: contents;
+  }
+
+  .vo-breadcrumbs {
+    grid-column: 1;
+    grid-row: 1;
     flex-wrap: nowrap;
-    justify-content: space-between;
+    min-width: 0;
+    overflow: hidden;
+  }
+
+  .vo-crumb {
+    white-space: nowrap;
+    flex-shrink: 0;
+    margin: 0;
+    padding: 2px 4px;
+  }
+
+  .vo-crumb:not(:first-child) {
+    flex-shrink: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    max-width: 180px;
+  }
+
+  .vo-head-controls {
+    grid-column: 2;
+    grid-row: 1;
+    width: 100%;
+    min-width: 0;
+    flex-wrap: nowrap;
+    justify-content: flex-end;
     gap: 6px;
+  }
+
+  .vo-title-row {
+    grid-column: 1 / -1;
+    grid-row: 2;
+  }
+
+  .vo-head-subtitle {
+    grid-column: 1 / -1;
+    grid-row: 3;
   }
 
   .vo-scope-select {
@@ -1013,7 +1065,7 @@
   }
 
   .vo-filter-group {
-    margin-left: auto;
+    margin-left: 0;
     flex: 0 0 auto;
   }
 
@@ -1042,7 +1094,40 @@
   }
 }
 
+@media (max-width: 640px) {
+  .vo-breadcrumbs .vo-crumb-sep,
+  .vo-breadcrumbs .vo-crumb:not(:first-child) {
+    display: none;
+  }
+
+  .vo-head-top[data-scope='project'] .vo-head-controls {
+    flex-wrap: wrap;
+  }
+
+  .vo-head-top[data-scope='project'] .vo-scope-select {
+    flex: 1 1 60px;
+    min-width: 60px;
+  }
+}
+
 @media (max-width: 480px) {
+  .vo-head,
+  .sidebar-collapsed .vo-head {
+    padding: 62px 12px 10px;
+  }
+
+  .vo-head-top {
+    column-gap: 6px;
+  }
+
+  .vo-breadcrumbs {
+    font-size: 12px;
+  }
+
+  .vo-head-controls {
+    gap: 4px;
+  }
+
   .vo-scope-select {
     max-width: none;
     padding: 0 6px;
@@ -1050,22 +1135,46 @@
   }
 
   .vo-filter-btn {
-    padding: 4px 7px;
+    padding: 4px 6px;
     font-size: 12px;
   }
 }
 
 @media (max-width: 360px) {
+  .vo-head,
+  .sidebar-collapsed .vo-head {
+    padding: 62px 10px 10px;
+  }
+
+  .vo-head-top {
+    column-gap: 4px;
+  }
+
+  .vo-breadcrumbs {
+    font-size: 11.5px;
+  }
+
+  .vo-crumb {
+    padding: 2px 2px;
+    gap: 3px;
+  }
+
+  .vo-scope-select {
+    padding: 0 4px;
+    font-size: 11.5px;
+  }
+
   .vo-filter-btn {
     padding: 4px 5px;
-    font-size: 11.5px;
+    font-size: 11px;
   }
 }
 
 @media (pointer: coarse) {
   .vo-filter-btn,
   .vo-scope-select,
-  .vo-crumb {
+  .vo-crumb,
+  .vo-head-controls a {
     min-height: 44px;
   }
 
