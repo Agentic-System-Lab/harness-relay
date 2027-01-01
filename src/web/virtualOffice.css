@@ -165,6 +165,8 @@
   border-bottom: 1px solid var(--border);
   background: var(--bg);
   flex-shrink: 0;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .sidebar-collapsed .vo-head {
@@ -177,13 +179,17 @@
   justify-content: space-between;
   gap: 12px;
   flex-wrap: wrap;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .vo-head-title-block {
   display: flex;
   flex-direction: column;
   gap: 2px;
+  flex: 1 1 260px;
   min-width: 0;
+  max-width: 100%;
 }
 
 .vo-breadcrumbs {
@@ -197,6 +203,8 @@
   max-width: 100%;
   overflow-x: auto;
   overflow-y: hidden;
+  overscroll-behavior-x: contain;
+  touch-action: pan-x;
   scrollbar-width: none;
   -webkit-overflow-scrolling: touch;
 }
@@ -406,6 +414,7 @@ button.vo-crumb:hover {
   display: flex;
   flex-direction: column;
   position: relative;
+  overflow: hidden;
 }
 
 /* --- Reusable 2.5D Isometric Stage Viewport (Pure Crisp Canvas) ---------------- */
@@ -893,6 +902,10 @@ button.vo-crumb:hover {
   overflow: hidden;
 }
 
+.vo-inspector-resize {
+  display: none;
+}
+
 .vo-inspector-head {
   display: flex;
   align-items: center;
@@ -900,6 +913,7 @@ button.vo-crumb:hover {
   gap: 8px;
   padding: 14px 16px;
   border-bottom: 1px solid var(--border);
+  flex-shrink: 0;
 }
 
 .vo-inspector-head h2 {
@@ -919,6 +933,7 @@ button.vo-crumb:hover {
   flex-direction: column;
   gap: 14px;
   flex: 1;
+  min-height: 0;
 }
 
 .vo-inspector-badges {
@@ -1008,6 +1023,7 @@ button.vo-crumb:hover {
   padding: 12px 16px;
   border-top: 1px solid var(--border);
   background: var(--bg);
+  flex-shrink: 0;
 }
 
 .vo-inspector-actions > * {
@@ -1098,23 +1114,29 @@ button.vo-crumb:hover {
 
   .vo-head-top {
     flex-direction: column;
+    flex-wrap: nowrap;
     align-items: stretch;
     gap: 8px;
   }
 
   .vo-head-title-block {
+    flex: none;
+    width: 100%;
     gap: 4px;
   }
 
   /* Clear the floating top-left menu button (top: 10px, left: 10px, 36px wide on mouse / 44px on touch). */
-  .vo-head-top[data-scope='all'] .vo-title-row,
-  .vo-breadcrumbs {
+  .vo-head-top[data-scope='all'] .vo-title-row {
     padding-left: 44px;
     min-height: 36px;
     align-items: center;
   }
 
   .vo-breadcrumbs {
+    margin-left: 44px;
+    max-width: calc(100% - 44px);
+    min-height: 36px;
+    align-items: center;
     flex-wrap: nowrap;
     min-width: 0;
   }
@@ -1150,11 +1172,64 @@ button.vo-crumb:hover {
     flex-direction: column;
   }
 
+  .vo-body.is-resizing-inspector {
+    user-select: none;
+  }
+
+  .vo-main {
+    min-height: 110px;
+  }
+
+  .vo-stage-shell {
+    min-height: 0;
+  }
+
   .vo-inspector {
     width: 100%;
-    max-height: 44%;
+    height: clamp(136px, var(--vo-inspector-h, 46%), calc(100% - 110px));
+    max-height: calc(100% - 110px);
+    flex: 0 0 auto;
     border-left: 0;
     border-top: 1px solid var(--border);
+  }
+
+  .vo-inspector-resize {
+    position: relative;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+    height: 22px;
+    cursor: ns-resize;
+    touch-action: none;
+    user-select: none;
+  }
+
+  .vo-inspector-grip {
+    width: 36px;
+    height: 4px;
+    border-radius: 999px;
+    background: color-mix(in srgb, var(--muted) 45%, transparent);
+    transition: background-color 0.15s ease;
+  }
+
+  .vo-inspector-resize:hover .vo-inspector-grip,
+  .vo-inspector-resize:focus-visible .vo-inspector-grip,
+  .vo-inspector.is-resizing .vo-inspector-grip {
+    background: var(--text);
+  }
+
+  .vo-inspector-head {
+    padding: 4px 14px 10px;
+  }
+
+  .vo-inspector-body {
+    padding: 10px 14px;
+    gap: 10px;
+  }
+
+  .vo-inspector-actions {
+    padding: 10px 14px;
   }
 
   .vo-stage-hint {
@@ -1238,9 +1313,7 @@ button.vo-crumb:hover {
 }
 
 @media (pointer: coarse) {
-  .vo-head-top[data-scope='all'] .vo-title-row,
   .vo-breadcrumbs {
-    padding-left: 52px;
     min-height: 44px;
   }
 
@@ -1263,8 +1336,30 @@ button.vo-crumb:hover {
     inset: -10px 0;
   }
 
+  .vo-inspector-resize {
+    height: 28px;
+  }
+
+  .vo-inspector-resize::after {
+    content: '';
+    position: absolute;
+    inset: -8px 0;
+  }
+
   .vo-stage-toolbar button {
     min-width: 44px;
     min-height: 44px;
+  }
+}
+
+@media (max-width: 820px) and (pointer: coarse) {
+  .vo-head-top[data-scope='all'] .vo-title-row {
+    padding-left: 52px;
+    min-height: 44px;
+  }
+
+  .vo-breadcrumbs {
+    margin-left: 52px;
+    max-width: calc(100% - 52px);
   }
 }

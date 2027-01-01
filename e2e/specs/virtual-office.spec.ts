@@ -208,6 +208,72 @@ test.describe('Agent Virtual Office (2.5D Isometric Studio)', () => {
         expect(Math.abs(mid - crumbMids[0]!), `single-row breadcrumbs at ${vp.width}`).toBeLessThanOrEqual(1.5);
       }
     }
+
+    // Verify bottom inspector never clips under the stage on short narrow viewports (e.g. 768x560)
+    // and can be dragged vertically via its resize handle.
+    await page.goto(`${relay.base}/#/office/chat/${encodeURIComponent(projectChatId)}`);
+    await page.setViewportSize({ width: 768, height: 560 });
+    await expect(page.locator('.vo-inspector-head')).toBeVisible();
+    await expect(page.locator('.vo-inspector-resize')).toBeVisible();
+    const mainBox = await page.locator('.vo-main').boundingBox();
+    const headBox = await page.locator('.vo-inspector-head').boundingBox();
+    const inspBefore = await page.locator('.vo-inspector').boundingBox();
+    const gripBox = await page.locator('.vo-inspector-resize').boundingBox();
+    expect(mainBox).not.toBeNull();
+    expect(headBox).not.toBeNull();
+    expect(inspBefore).not.toBeNull();
+    expect(gripBox).not.toBeNull();
+    expect(headBox!.y, 'inspector header stays clear of stage above').toBeGreaterThanOrEqual(mainBox!.y + mainBox!.height - 1);
+    expect(headBox!.height, 'inspector header not crushed').toBeGreaterThanOrEqual(30);
+
+    // Drag handle upward by 100px -> bottom inspector grows taller.
+    const gx = gripBox!.x + gripBox!.width / 2;
+    const gy = gripBox!.y + gripBox!.height / 2;
+    await page.mouse.move(gx, gy);
+    await page.mouse.down();
+    await page.mouse.move(gx, gy - 100, { steps: 6 });
+    await page.mouse.up();
+    const inspAfter = await page.locator('.vo-inspector').boundingBox();
+    expect(inspAfter!.height, 'dragging handle up expands inspector').toBeGreaterThan(inspBefore!.height + 50);
+    const shortOverflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+    expect(shortOverflow, 'no overflow after inspector resize').toBeLessThanOrEqual(1);
+
+    // Verify breadcrumbs actually scroll horizontally when long at narrow widths (e.g. 320px, 390px)
+    // and clear the floating menu button without overflowing the page.
+    await relay.api(`/api/conversations/${encodeURIComponent(projectChatId)}`, {
+      method: 'PATCH',
+      body: { title: '東京三天兩夜深度行程規劃與美食交通完整攻略指南' },
+    });
+    await page.reload();
+    await expect(page.locator('.vo-breadcrumbs')).toBeVisible();
+    for (const vp of [
+      { width: 390, height: 844 },
+      { width: 320, height: 640 },
+    ]) {
+      await page.setViewportSize(vp);
+      const scrollMetrics = await page.evaluate(() => {
+        const nav = document.querySelector('.vo-breadcrumbs') as HTMLElement;
+        nav.scrollLeft = 0;
+        const before = nav.scrollLeft;
+        nav.scrollLeft = 120;
+        const after = nav.scrollLeft;
+        const navRect = nav.getBoundingClientRect();
+        const menuRect = document.querySelector('.menu-button')?.getBoundingClientRect();
+        return {
+          cw: nav.clientWidth,
+          sw: nav.scrollWidth,
+          before,
+          after,
+          navLeft: navRect.left,
+          navRight: navRect.right,
+          menuRight: menuRect ? menuRect.right : 0,
+        };
+      });
+      expect(scrollMetrics.navLeft, `breadcrumbs clear menu button at ${vp.width}`).toBeGreaterThanOrEqual(scrollMetrics.menuRight + 2);
+      expect(scrollMetrics.navRight, `breadcrumbs stay within viewport at ${vp.width}`).toBeLessThanOrEqual(vp.width + 1);
+      expect(scrollMetrics.sw, `breadcrumbs overflow horizontally at ${vp.width}`).toBeGreaterThan(scrollMetrics.cw);
+      expect(scrollMetrics.after, `breadcrumbs actually scroll horizontally at ${vp.width}`).toBeGreaterThan(scrollMetrics.before);
+    }
   });
 });
 

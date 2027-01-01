@@ -1,4 +1,13 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type CSSProperties,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type PointerEvent as ReactPointerEvent,
+} from 'react';
 import type {
   ConversationGroup,
   ConversationSummary,
@@ -38,9 +47,70 @@ export function VirtualOfficePage({ scope, conversations, groups, providers }: V
   const [error, setError] = useState('');
   const [filter, setFilter] = useState<VirtualOfficeFilter>('all');
   const [selectedRoomId, setSelectedRoomId] = useState<string | undefined>(scope.kind === 'conversation' ? scope.convId : undefined);
+  const [inspectorHeight, setInspectorHeight] = useState<number | null>(null);
+  const [resizingInspector, setResizingInspector] = useState(false);
 
   const mountedRef = useRef(true);
   const reqSeqRef = useRef(0);
+  const bodyRef = useRef<HTMLDivElement | null>(null);
+  const inspectorRef = useRef<HTMLElement | null>(null);
+  const resizeDragRef = useRef<{ pointerId: number; startY: number; startH: number } | null>(null);
+
+  const clampInspectorHeight = useCallback((rawH: number): number => {
+    const bodyH = bodyRef.current?.getBoundingClientRect().height ?? 0;
+    const minH = 136;
+    const maxH = bodyH > 0 ? Math.max(minH, Math.floor(bodyH - 110)) : Math.max(minH, Math.round(rawH));
+    return Math.round(Math.min(maxH, Math.max(minH, rawH)));
+  }, []);
+
+  const onInspectorResizeDown = (e: ReactPointerEvent<HTMLDivElement>) => {
+    if (e.button !== 0 && e.pointerType === 'mouse') return;
+    const curH = inspectorRef.current?.getBoundingClientRect().height;
+    if (!curH) return;
+    e.preventDefault();
+    resizeDragRef.current = { pointerId: e.pointerId, startY: e.clientY, startH: curH };
+    setResizingInspector(true);
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {
+      /* ignore */
+    }
+  };
+
+  const onInspectorResizeMove = (e: ReactPointerEvent<HTMLDivElement>) => {
+    const d = resizeDragRef.current;
+    if (!d || d.pointerId !== e.pointerId) return;
+    setInspectorHeight(clampInspectorHeight(d.startH + (d.startY - e.clientY)));
+  };
+
+  const onInspectorResizeEnd = (e: ReactPointerEvent<HTMLDivElement>) => {
+    const d = resizeDragRef.current;
+    if (!d || d.pointerId !== e.pointerId) return;
+    resizeDragRef.current = null;
+    setResizingInspector(false);
+    try {
+      e.currentTarget.releasePointerCapture(e.pointerId);
+    } catch {
+      /* ignore */
+    }
+  };
+
+  const onInspectorResizeKeyDown = (e: ReactKeyboardEvent<HTMLDivElement>) => {
+    const curH = inspectorHeight ?? inspectorRef.current?.getBoundingClientRect().height ?? 220;
+    if (e.key === 'ArrowUp') {
+      e.preventDefault();
+      setInspectorHeight(clampInspectorHeight(curH + 28));
+    } else if (e.key === 'ArrowDown') {
+      e.preventDefault();
+      setInspectorHeight(clampInspectorHeight(curH - 28));
+    } else if (e.key === 'Home') {
+      e.preventDefault();
+      setInspectorHeight(clampInspectorHeight(0));
+    } else if (e.key === 'End') {
+      e.preventDefault();
+      setInspectorHeight(clampInspectorHeight(9999));
+    }
+  };
   useEffect(() => {
     mountedRef.current = true;
     return () => {
@@ -361,7 +431,7 @@ export function VirtualOfficePage({ scope, conversations, groups, providers }: V
         </div>
       </header>
 
-      <div className="vo-body">
+      <div ref={bodyRef} className={`vo-body${resizingInspector ? ' is-resizing-inspector' : ''}`}>
         <div className="vo-main">
           {!snapshot && !error ? (
             <div className="vo-empty">
@@ -399,7 +469,27 @@ export function VirtualOfficePage({ scope, conversations, groups, providers }: V
         </div>
 
         {selectedRoom && (
-          <aside className="vo-inspector" aria-label={o.inspectorTitle}>
+          <aside
+            ref={inspectorRef}
+            className={`vo-inspector${resizingInspector ? ' is-resizing' : ''}`}
+            aria-label={o.inspectorTitle}
+            style={inspectorHeight !== null ? ({ '--vo-inspector-h': `${inspectorHeight}px` } as CSSProperties) : undefined}
+          >
+            <div
+              className="vo-inspector-resize"
+              role="separator"
+              aria-orientation="horizontal"
+              aria-label={o.inspectorTitle}
+              tabIndex={0}
+              onPointerDown={onInspectorResizeDown}
+              onPointerMove={onInspectorResizeMove}
+              onPointerUp={onInspectorResizeEnd}
+              onPointerCancel={onInspectorResizeEnd}
+              onKeyDown={onInspectorResizeKeyDown}
+              onDoubleClick={() => setInspectorHeight(null)}
+            >
+              <span className="vo-inspector-grip" aria-hidden="true" />
+            </div>
             <div className="vo-inspector-head">
               <h2 title={selectedRoom.title}>{selectedRoom.title}</h2>
               <button type="button" className="ghost small-button" onClick={() => setSelectedRoomId(undefined)}>
