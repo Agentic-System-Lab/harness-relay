@@ -2510,6 +2510,12 @@ test.describe('on a phone', () => {
       for (const width of widths) {
         await page.setViewportSize({ width, height: 640 });
         await checkSelectFits(memSelect, `Memory scope (${lang}/${theme}) at ${width}px`);
+        const memDotDelta = await memDetails.locator('.cli-picker-wrap').evaluate((wrap) => {
+          const dot = wrap.querySelector<HTMLElement>('.cli-picker-dot')!.getBoundingClientRect();
+          const sel = wrap.querySelector<HTMLElement>('select.memory-scopes')!.getBoundingClientRect();
+          return Math.abs(dot.top + dot.height / 2 - (sel.top + sel.height / 2));
+        });
+        expect(memDotDelta, `Memory scope dot vertical alignment at ${width}px`).toBeLessThanOrEqual(1);
       }
 
       // 3. Settings → Advanced → Voice input → Recognition language dropdown (`select.voice-languages`).

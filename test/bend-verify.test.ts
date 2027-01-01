@@ -13121,11 +13121,29 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
     const stylesClean = stripComments(cssFiles.styles);
     expect(stylesClean).not.toMatch(/\.segmented\.cli-picker\b/);
     expect(stylesClean).not.toMatch(/\.segmented\.voice-languages\b/);
-    const hasCoarseSelect44 =
-      /select\.cli-picker[\s\S]*?min-height:\s*44px\s*;/.test(stylesCoarseMedia) &&
-      /select\.voice-languages[\s\S]*?min-height:\s*44px\s*;/.test(stylesCoarseMedia) &&
-      /select\.memory-scopes[\s\S]*?min-height:\s*44px\s*;/.test(stylesCoarseMedia);
-    expect(hasCoarseSelect44, 'coarse-pointer min-height: 44px for all three dropdown pickers').toBe(true);
+    expect(stylesClean).not.toMatch(/\.segmented\.memory-scopes\b/);
+    const hasCoarseRuleWith44 = (selectorRe: RegExp): boolean => {
+      for (const m of stylesCoarseMedia.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+        const selectors = m[1] ?? '';
+        const body = m[2] ?? '';
+        if (selectorRe.test(selectors) && /min-height:\s*44px\s*;/.test(body)) return true;
+      }
+      return false;
+    };
+    const hasAnyOverflowXAuto = (selectorRe: RegExp): boolean => {
+      for (const m of stylesClean.matchAll(/([^{}@]+)\{([^{}]*)\}/g)) {
+        const selectors = m[1] ?? '';
+        const body = m[2] ?? '';
+        if (selectorRe.test(selectors) && /overflow-x:\s*(?:auto|scroll)\s*;/.test(body)) return true;
+      }
+      return false;
+    };
+    const hasCoarseCli44 = hasCoarseRuleWith44(/\bselect\.cli-picker\b/);
+    const hasCoarseVoice44 = hasCoarseRuleWith44(/\bselect\.voice-languages\b/);
+    const hasCoarseMemory44 = hasCoarseRuleWith44(/\bselect\.memory-scopes\b/);
+    expect(hasCoarseCli44 && hasCoarseVoice44 && hasCoarseMemory44, 'coarse-pointer min-height: 44px for all three dropdown pickers').toBe(
+      true,
+    );
 
     const realPickerSpecs: Record<DropdownPickerKind, PickerSpec> = {
       cli: {
@@ -13133,10 +13151,11 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
           /<select\b[^>]*className="cli-picker"/.test(cliPickerTsx) && !cliPickerTsx.includes('segmented cli-picker')
             ? 'native-select'
             : 'horizontal-segmented',
-        horizontalScroll: /overflow-x:\s*(?:auto|scroll)/.test(ruleBody(topLevelFiles.styles, 'select.cli-picker')),
-        touchHeight44: hasCoarseSelect44,
+        horizontalScroll: hasAnyOverflowXAuto(/(?:select\.cli-picker|\.cli-picker-wrap)\b/),
+        touchHeight44: hasCoarseCli44,
         preservesPausedGuard:
           cliPickerTsx.includes('memberCanBeAssigned') &&
+          /const disabled = !memberCanBeAssigned\(\{\s*paused,\s*alreadyOnSameProvider:\s*value === p\s*\}\)/.test(cliPickerTsx) &&
           /disabled=\{disabled\}/.test(cliPickerTsx) &&
           /!memberCanBeAssigned\(\{\s*paused,\s*alreadyOnSameProvider:\s*false\s*\}\)/.test(cliPickerTsx),
       },
@@ -13145,8 +13164,8 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
           /<select\b[^>]*className="voice-languages"/.test(voiceSettingsTsx) && !voiceSettingsTsx.includes('segmented voice-languages')
             ? 'native-select'
             : 'horizontal-segmented',
-        horizontalScroll: /overflow-x:\s*(?:auto|scroll)/.test(ruleBody(topLevelFiles.styles, 'select.voice-languages')),
-        touchHeight44: hasCoarseSelect44,
+        horizontalScroll: hasAnyOverflowXAuto(/select\.voice-languages\b/),
+        touchHeight44: hasCoarseVoice44,
         preservesPausedGuard: true,
       },
       'memory-scope': {
@@ -13155,8 +13174,8 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
           !toolsSettingsTsx.includes('segmented cli-picker memory-scopes')
             ? 'native-select'
             : 'horizontal-segmented',
-        horizontalScroll: /overflow-x:\s*(?:auto|scroll)/.test(ruleBody(topLevelFiles.styles, 'select.cli-picker')),
-        touchHeight44: hasCoarseSelect44,
+        horizontalScroll: hasAnyOverflowXAuto(/(?:select\.cli-picker|select\.memory-scopes|\.memory-scopes|\.cli-picker-wrap)\b/),
+        touchHeight44: hasCoarseMemory44,
         preservesPausedGuard: true,
       },
     };

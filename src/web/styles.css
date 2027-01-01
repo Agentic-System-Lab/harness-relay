@@ -164,7 +164,8 @@ button {
   cursor: pointer;
 }
 
-button:disabled {
+button:disabled,
+select:disabled {
   opacity: 0.45;
   cursor: not-allowed;
 }
@@ -2554,12 +2555,6 @@ p {
   white-space: nowrap;
 }
 
-/* Narrower buttons in a member card (290px at its narrowest), so more of each label fits. */
-.agent-card .segmented button {
-  padding-left: 6px;
-  padding-right: 6px;
-}
-
 .segmented button.on {
   background: var(--bg);
   color: var(--accent, var(--text));
@@ -2618,6 +2613,11 @@ p {
 
 .cli-picker-dot.all {
   background: var(--muted);
+}
+
+.cli-picker-wrap:has(select:disabled) .cli-picker-dot,
+.team-fieldset:disabled .cli-picker-dot {
+  opacity: 0.45;
 }
 
 select.cli-picker {

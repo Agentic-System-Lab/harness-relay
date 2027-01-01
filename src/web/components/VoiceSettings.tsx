@@ -326,8 +326,7 @@ export function VoiceCard({ refreshKey = 0, active = true }: { refreshKey?: numb
           <select
             id={languageId}
             className="voice-languages"
-            aria-label={t.voice.language}
-            value={status.language}
+            value={VOICE_LANGUAGES.includes(status.language) ? status.language : 'auto'}
             disabled={busy}
             onChange={(e) => {
               const next = e.target.value as VoiceLanguage;
