@@ -421,12 +421,6 @@ export function VirtualOfficePage({ scope, conversations, groups, providers }: V
                 <ArrowUpRightIcon size={14} />
               </a>
             )}
-            {scope.kind === 'conversation' && (
-              <a className="primary small-button" href={hashFor({ page: 'chat', id: scope.convId })}>
-                <span>{o.openChat}</span>
-                <ArrowUpRightIcon size={14} />
-              </a>
-            )}
           </div>
         </div>
       </header>

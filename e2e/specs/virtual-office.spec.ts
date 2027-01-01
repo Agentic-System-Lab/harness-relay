@@ -213,6 +213,7 @@ test.describe('Agent Virtual Office (2.5D Isometric Studio)', () => {
     // and can be dragged vertically via its resize handle.
     await page.goto(`${relay.base}/#/office/chat/${encodeURIComponent(projectChatId)}`);
     await page.setViewportSize({ width: 768, height: 560 });
+    await expect(page.locator('.vo-head-controls a')).toHaveCount(0);
     await expect(page.locator('.vo-inspector-head')).toBeVisible();
     await expect(page.locator('.vo-inspector-resize')).toBeVisible();
     const mainBox = await page.locator('.vo-main').boundingBox();
